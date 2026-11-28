@@ -240,7 +240,7 @@ test('norn calib: writes calib_time_utc + calib_pct, re-derives cacheR_per_pct f
 
 test('add waiver writes slop-waivers.json in the worktree of the lane holding the finding (said on stderr, stdout the id); revoke drops the entry', () => {
   const s = tmp(), wt = mkTmp('meta-cli-wt-');
-  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: wt });
+  spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: wt, windowsHide: true });
   assert.equal(run(s, 'controller', 'rec', 'add', 'lane', '--name', 'x', '--worktree', wt).code, 0);
   const block = { rule: 'K20', level: 'BLOCK', file: 'Cargo.toml', line: 1, fp: '071af4338ceb359d', new: true, msg: 'a manifest' };
   fs.mkdirSync(path.join(s, 'slop')); fs.writeFileSync(path.join(s, 'slop', 'holds.json'), JSON.stringify({ 'norn/x': { lane: 'x', base: 'b', head: 'h', blocks: [block] } }));
