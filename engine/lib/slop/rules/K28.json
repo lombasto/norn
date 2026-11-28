@@ -3,21 +3,21 @@
   "level": "BLOCK",
   "kind": "waivers",
   "machine": true,
-  "title": "a waiver added to engine/lib/slop/waivers.json with no waiver record",
+  "title": "a waiver added to slop-waivers.json with no waiver record",
   "explain": {
-    "what": "The branch adds or changes an entry of engine/lib/slop/waivers.json (the committed copy of the waivers) that no active waiver record of the same id, rule and scope backs.",
+    "what": "The branch adds or changes an entry of slop-waivers.json (the committed copy of the waivers) that no active waiver record of the same id, rule and scope backs.",
     "why": "Only the owner or the controller waives a finding. A copy entry with no record is a branch waiving its own finding, and CI honours the copy once it is on main.",
     "fix": "Drop the entry. If the finding may stay, the owner or the controller adds the waiver with `norn rec add waiver`: it writes the entry for you."
   },
-  "files": ["engine/lib/slop/waivers.json"],
+  "files": ["slop-waivers.json"],
   "fixture": {
     "hit": {
-      "base": {"engine/lib/slop/waivers.json":"{ \"waivers\": [\n] }\n"},
-      "head": {"engine/lib/slop/waivers.json":"{ \"waivers\": [\n  {\"id\":\"WVR-9\",\"rule\":\"K20\",\"scope\":\"0123456789abcdef\",\"why\":\"mine\",\"by\":\"implementer\",\"at\":\"2026-11-28T00:00:00Z\"}\n] }\n"}
+      "base": {"slop-waivers.json":"{ \"waivers\": [\n] }\n"},
+      "head": {"slop-waivers.json":"{ \"waivers\": [\n  {\"id\":\"WVR-9\",\"rule\":\"K20\",\"scope\":\"0123456789abcdef\",\"why\":\"mine\",\"by\":\"implementer\",\"at\":\"2026-11-28T00:00:00Z\"}\n] }\n"}
     },
     "miss": {
-      "base": {"engine/lib/slop/waivers.json":"{ \"waivers\": [\n  {\"id\":\"WVR-9\",\"rule\":\"K20\",\"scope\":\"0123456789abcdef\",\"why\":\"kept\",\"by\":\"controller\",\"at\":\"2026-11-28T00:00:00Z\"}\n] }\n","a.txt":"a\n"},
-      "head": {"engine/lib/slop/waivers.json":"{ \"waivers\": [\n] }\n","a.txt":"b\n"}
+      "base": {"slop-waivers.json":"{ \"waivers\": [\n  {\"id\":\"WVR-9\",\"rule\":\"K20\",\"scope\":\"0123456789abcdef\",\"why\":\"kept\",\"by\":\"controller\",\"at\":\"2026-11-28T00:00:00Z\"}\n] }\n","a.txt":"a\n"},
+      "head": {"slop-waivers.json":"{ \"waivers\": [\n] }\n","a.txt":"b\n"}
     }
   }
 }

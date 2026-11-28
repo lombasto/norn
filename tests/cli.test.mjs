@@ -238,15 +238,15 @@ test('norn calib: writes calib_time_utc + calib_pct, re-derives cacheR_per_pct f
   assert.equal(fs.readFileSync(bf, 'utf8'), before, 'a refused calib writes nothing');
 });
 
-test('add waiver writes engine/lib/slop/waivers.json in the worktree of the lane holding the finding (said on stderr, stdout the id); revoke drops the entry', () => {
+test('add waiver writes slop-waivers.json in the worktree of the lane holding the finding (said on stderr, stdout the id); revoke drops the entry', () => {
   const s = tmp(), wt = mkTmp('meta-cli-wt-');
   spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: wt, windowsHide: true });
   assert.equal(run(s, 'controller', 'rec', 'add', 'lane', '--name', 'x', '--worktree', wt).code, 0);
   const block = { rule: 'K20', level: 'BLOCK', file: 'Cargo.toml', line: 1, fp: '071af4338ceb359d', new: true, msg: 'a manifest' };
   fs.mkdirSync(path.join(s, 'slop')); fs.writeFileSync(path.join(s, 'slop', 'holds.json'), JSON.stringify({ 'norn/x': { lane: 'x', base: 'b', head: 'h', blocks: [block] } }));
   const add = run(s, 'controller', 'rec', 'add', 'waiver', '--rule', 'K20', '--scope', block.fp, '--why', 'zero dependencies');
-  assert.equal(add.code, 0, add.err); assert.equal(add.out, 'WVR-1'); assert.match(add.err, /engine\/lib\/slop\/waivers\.json rewritten; commit it with the branch/);
-  const file = path.join(wt, 'engine/lib/slop/waivers.json'), entries = () => JSON.parse(fs.readFileSync(file, 'utf8')).waivers;
+  assert.equal(add.code, 0, add.err); assert.equal(add.out, 'WVR-1'); assert.match(add.err, /slop-waivers\.json rewritten; commit it with the branch/);
+  const file = path.join(wt, 'slop-waivers.json'), entries = () => JSON.parse(fs.readFileSync(file, 'utf8')).waivers;
   assert.deepEqual(entries().map(e => [e.id, e.rule, e.scope, e.why, e.by]), [['WVR-1', 'K20', block.fp, 'zero dependencies', 'controller']]);
   const rv = run(s, 'controller', 'rec', 'revoke', 'WVR-1');
   assert.equal(rv.code, 0, rv.err); assert.deepEqual(entries(), [], 'the revoked waiver left the copy');

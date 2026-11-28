@@ -8,7 +8,7 @@
 //   REPORT.md + report.json - the daily report, its one digest line and the main it read to; daily.started / daily.missed - a daily start, the ones that wrote nothing
 //   ratings.jsonl one line per thumb on a model finding { fp, rule, up, by, at } (RM-43: the second voice's precision; the last one counts)
 //   outcomes.jsonl one line per finding the run end acted on { at, branch, lane, run, head, fix, rule, fp, file, line, action } (S1c: autofix | reverted | resume)
-// Waivers are records (WVR-n, waivers.jsonl; waivers.mjs, and their committed copy engine/lib/slop/waivers.json); a block is open while no active waiver covers it.
+// Waivers are records (WVR-n, waivers.jsonl; waivers.mjs, and their committed copy slop-waivers.json); a block is open while no active waiver covers it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { readText } from '../fsnap.mjs';

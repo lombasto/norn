@@ -11,6 +11,7 @@
 !/tests/
 !/tools/
 !/eslint.config.mjs
+!/slop-waivers.json
 !/.github/
 !/README.md
 !/SETUP.md

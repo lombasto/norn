@@ -1,5 +1,5 @@
 // slop-ci-waivers (DEC-a-689): the waivers a slop check honours. The records (WVR-n, waivers.jsonl in the synced state) are the source of
-// truth on a machine; engine/lib/slop/waivers.json in the checked repo is their published copy, committed with the code, so a check with
+// truth on a machine; slop-waivers.json at the root of the checked repo is their published copy, committed with the code, so a check with
 // no state (`norn slop check --ci`: a public repo's CI gets no secret, so no ledger) still sees them. The check honours the copy at the
 // merge base only (a branch cannot waive its own findings); a branch that changes the copy meets K28 (`waiverFile`): each entry it adds
 // must match an active record by id, rule and scope. The writer is `norn rec add waiver` / `revoke` (writeWaiverFile).
@@ -8,7 +8,7 @@ import path from 'node:path';
 import { loadShared } from '../records.mjs';
 import { globToRe } from '../dlvgit.mjs';
 
-export const WAIVER_FILE = 'engine/lib/slop/waivers.json';
+export const WAIVER_FILE = 'slop-waivers.json';
 const live = (until, now) => !(until && Date.parse(until) <= now);
 
 // waiver is a shared kind: in a synced dir a waiver written on another home covers the block here too
@@ -38,7 +38,7 @@ export function writeWaiverFile(state, dir, { add = null, now = Date.now() } = {
   const active = new Map(activeWaivers(state, now).map(w => [w.id, w]));
   const keep = [...ids].filter(id => active.has(id)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map(id => entryOf(active.get(id)));
   const text = render(keep), changed = text !== had && !(had === null && !keep.length);
-  if (changed) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); }
+  if (changed) fs.writeFileSync(file, text);
   return { file, changed };
 }
 

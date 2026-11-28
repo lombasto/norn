@@ -185,7 +185,7 @@ const recommendOf = (f, cmd, by) => {
   if (i < 1) throw new Usage('--recommend must be "key|why"', cmd);
   return { key: f.recommend.slice(0, i).trim(), why: f.recommend.slice(i + 1).trim(), from: by };
 };
-// slop-ci-waivers (DEC-a-689): a waiver's add / revoke also rewrites its committed copy (engine/lib/slop/waivers.json, lib/slop/waivers.mjs) in the
+// slop-ci-waivers (DEC-a-689): a waiver's add / revoke also rewrites its committed copy (slop-waivers.json, lib/slop/waivers.mjs) in the
 // checkout the finding is on: the worktree of the lane whose held / checked finding has the scope's fingerprint, else the project's repo
 function publishWaiver(state, project, id, err) {
   const w = loadShared(state, 'waiver').items[id], fp = w.data.scope;
@@ -195,7 +195,7 @@ function publishWaiver(state, project, id, err) {
   const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout.trim();
   if (!top) { err(`${id}: ${dir} is not a git checkout: ${WAIVER_FILE} not written`); return; }
   const r = writeWaiverFile(state, top, { add: w.state === 'active' ? id : null });
-  if (r.changed) err(`${id}: ${top}/${WAIVER_FILE} rewritten; commit it with the branch (CI honours it once it is on the merge base)`);
+  if (r.changed) err(`${id}: ${r.file} rewritten; commit it with the branch (CI honours it once it is on the merge base)`);
 }
 
 function addData(what, f, cmd, by) {
