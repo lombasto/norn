@@ -294,3 +294,14 @@ test("the lint tool set's installer: npm >= 10's npm.cmd (the entry in a SET var
   assert.deepEqual(resolveShim(shim, ['ci', '--ignore-scripts'], { platform: 'win32', execPath: node, fs: vfs }),
     { exe: node, args: [entry, 'ci', '--ignore-scripts'] });
 });
+
+test('K28: an entry a run adds to slop-waivers.json with no active record of its id, rule and scope is a BLOCK; the record\'s own entry passes', () => {
+  const K28 = loadRules().find(r => r.id === 'K28'), state = mkTmp('meta-slop-w28-');
+  const w = record(state, { kind: 'waiver', ev: 'create', by: 'controller', data: { rule: 'K20', scope: 'crates/a/Cargo.*', why: 'zero dependencies' } });
+  const line = e => '  ' + JSON.stringify({ rule: 'K20', why: 'w', by: 'controller', at: '2026-11-28T00:00:00Z', ...e });
+  const repo = fixtureRepo({ base: { 'slop-waivers.json': '{ "waivers": [\n] }\n' },
+    head: { 'slop-waivers.json': `{ "waivers": [\n${line({ id: w.id, scope: 'crates/a/Cargo.*' })},\n${line({ id: 'WVR-7', scope: 'crates/b/Cargo.*' })},\n${line({ id: 'WVR-8', rule: 'K20', scope: '**' })}\n] }\n` } });
+  const r = slopCheck({ repo, base: 'main', rules: [K28], state });
+  assert.deepEqual(r.blocks.map(b => [b.line, b.snippet]), [[3, 'waiver WVR-7 K20 crates/b/Cargo.*'], [4, 'waiver WVR-8 K20 **']], 'the run\'s own entries hold; the record\'s passes');
+  assert.deepEqual(slopCheck({ repo, base: 'main', rules: [K28], state, machine: false }).ran, [], '--ci does not run it (no records to match)');
+});

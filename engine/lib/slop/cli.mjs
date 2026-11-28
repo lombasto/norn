@@ -5,7 +5,8 @@ import path from 'node:path';
 import { loadRules, slopCheck, gitRun, explainOf, replay, budget, budgetLines } from './check.mjs';
 import { loadState, laneId } from '../records.mjs';
 import { checkBranch, projectSlop } from './runend.mjs';
-import { hostWrite, activeWaivers, covers, findingLine, explainLines, meterSeries, fixOff } from './host.mjs';
+import { hostWrite, findingLine, explainLines, meterSeries, fixOff } from './host.mjs';
+import { activeWaivers, covers, fileWaivers, WAIVER_FILE } from './waivers.mjs';
 import { planFixes, applyFixes, fixCounts } from './fix.mjs';
 import { makeTool } from './tools.mjs';
 import { locReport, formatLoc, mainRef } from './loc.mjs';
@@ -17,7 +18,7 @@ import { subdirOf, inDir } from '../monorepo.mjs';
 
 export const SLOP_USAGE = 'usage: norn slop check [--lane L | --diff base..head] [--ci] [--json] | fix [--lane L] | loc [--since YYYY-MM-DD] [--json] | sweep [--json] | meter [--json] | daily | fixtures | replay <rule>'   // R2 reads the verbs from this first line
   + ' --as <ids,...> [--main REF] [--last N] [--config FILE] [--budget [--ratings FILE]] [--json]    [--project P | --state D] [--repo DIR]   (check: exit 1 = open BLOCK findings;'
-  + ' --ci skips the rules that read the machine state; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; meter: how slopified main is, 0-100 and a band; fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong })';
+  + ' --ci skips the rules that read the machine state; a block is waived by an active WVR record or an entry of slop-waivers.json at the merge base; fix: applies the fix lists of the rules to the open findings in the worktree, commits nothing; meter: how slopified main is, 0-100 and a band; fixtures: the real tools on the rule fixtures, nightly; replay: a rule beside its new form over the last N merges of main, SPEC 3.2; --budget: pass / fail per rule x language against PROVE, the real share from --ratings { fp: real | wrong })';
 const FLAGS = { check: ['lane', 'diff', 'ci!', 'json!'], fix: ['lane'], loc: ['since', 'json!'], sweep: ['json!'], meter: ['json!'], daily: [], fixtures: [], replay: ['as', 'main', 'last', 'config', 'budget!', 'ratings', 'json!'] };
 
 function parse(verb, argv) {
@@ -31,6 +32,8 @@ function parse(verb, argv) {
   return f;
 }
 const toplevel = dir => gitRun(dir, ['rev-parse', '--show-toplevel']).trim();
+// the waivers a check honours: the records (a machine's state) and the committed copy at the merge base (waivers.mjs; --ci has only that)
+const waiversAt = (repo, base, state) => [...(state ? activeWaivers(state) : []), ...fileWaivers(gitRun(repo, ['show', `${base}:${WAIVER_FILE}`], { ok: [0, 128] }) || null)];
 
 /** o: { env, out, err, where(flags) -> { project, state } | null (no project / state named) } */
 export function slopCmd(argv, { env = process.env, out = console.log, err = console.error, where = () => null } = {}) {
@@ -59,7 +62,7 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     repo = toplevel(repo);
     const c = checkBranch({ repo, state, projectDir: project?.project_dir });
     if (!c) { out('slop fix: no lane branch here (detached, on main, or no main to diff against): nothing to fix'); return 0; }
-    const ws = state ? activeWaivers(state) : [], open = c.result.blocks.filter(b => !ws.some(w => covers(w, b)));
+    const ws = waiversAt(repo, c.base, state), open = c.result.blocks.filter(b => !ws.some(w => covers(w, b)));
     const plan = planFixes({ repo, base: c.base, open, rules: projectSlop({ projectDir: project?.project_dir }).rules, off: state ? fixOff(state) : new Set() }), files = applyFixes(repo, plan);
     for (const x of plan.fixed) out('fixed ' + findingLine(x));
     for (const x of plan.left) out(`not fixed (${x.why}) ${findingLine(x.f)}`);
@@ -77,7 +80,7 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     const c = checkBranch({ repo, state, base, head, projectDir: project?.project_dir, machine: !f.ci });
     if (!c) { out('slop check: no lane branch here (detached, on main, or no main to diff against): nothing to check'); return 0; }
     const at = `${c.result.base.slice(0, 7)}..${c.result.head.slice(0, 7)}`;
-    const ws = state ? activeWaivers(state) : [];
+    const ws = waiversAt(repo, c.result.base, state);
     const blocks = c.result.blocks.map(b => ({ ...b, waived: ws.find(x => covers(x, b))?.id, explain: explainOf(b.rule, project?.project_dir) }));
     if (state && !f.diff) hostWrite(state, { type: 'check', branch: c.branch, lane: f.lane, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings });
     if (!c.result.files.length) { out(`slop check: nothing to check: ${at} changes no file`); return 0; }
