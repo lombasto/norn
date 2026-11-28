@@ -62,6 +62,7 @@ for (const rule of [...loadRules(), ...projectRules]) {
       assert.deepEqual(r.ran, [rule.id], `${rule.id} ${which} ran`);
       assert.equal(at.length > 0, want, `${rule.id} ${which}: ${JSON.stringify(r.findings, null, 1)}`);
       assert.equal(r.blocks.length > 0, want && level === 'BLOCK', `${rule.id} ${which}: blocks only at BLOCK`);
+      if (rule.id === 'K20' && which === 'hit') assert.deepEqual(at.filter(f => f.file === 'package.json').map(f => f.snippet), ['manifest package.json', 'dep left-pad@1.3.0'], 'a real dependency holds both its manifest and dependency entry');
       for (const b of at) { assert.equal(b.rule.split('/')[0], rule.id); assert.match(b.fp, /^[0-9a-f]{16}$/); assert.ok(b.file); }
     }
   });

@@ -399,12 +399,12 @@ test('daily: the digest line and the report name the run ends the voice could no
 });
 
 test('slop-ci-waivers: --ci with an empty META_ROOT honours a slop-waivers.json entry at the merge base (exit 0); an uncovered manifest or an entry the branch adds itself is a BLOCK (exit 1)', () => {
-  const entry = { id: 'WVR-a-14', rule: 'K20', scope: 'crates/ok/Cargo.*', why: 'zero dependencies', by: 'controller', at: '2026-11-28T01:33:33Z' };
+  const entry = { id: 'WVR-a-14', rule: 'K20', scope: 'crates/ok/Cargo.*', why: 'serde approved', by: 'controller', at: '2026-11-28T01:33:33Z' };
   const repo = repoWith({ 'slop-waivers.json': `{ "waivers": [\n  ${JSON.stringify(entry)}\n] }\n` }), root = { META_ROOT: mkTmp('meta-slopgate-root-') };
-  git(repo, 'checkout', '-q', '-b', 'feat/x'); commit(repo, { 'crates/ok/Cargo.toml': '[package]\nname = "ok"\n' }, 'covered');
+  git(repo, 'checkout', '-q', '-b', 'feat/x'); commit(repo, { 'crates/ok/Cargo.toml': '[package]\nname = "ok"\n[dependencies]\nserde = "1.0"\n' }, 'covered');
   let r = slopCli(repo, root, '--ci', '--diff', 'main..HEAD');
   assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /^waived \(WVR-a-14\) K20 `crates\/ok\/Cargo\.toml`/m);
-  commit(repo, { 'crates/no/Cargo.toml': '[package]\nname = "no"\n' }, 'uncovered');
+  commit(repo, { 'crates/no/Cargo.toml': '[package]\nname = "no"\n[dependencies]\nserde = "1.0"\n' }, 'uncovered');
   r = slopCli(repo, root, '--ci', '--diff', 'main..HEAD');
   assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stdout, /^BLOCK K20 `crates\/no\/Cargo\.toml`/m);
   commit(repo, { 'slop-waivers.json': `{ "waivers": [\n  ${JSON.stringify(entry)},\n  ${JSON.stringify({ ...entry, id: 'WVR-a-99', scope: 'crates/no/Cargo.*' })}\n] }\n` }, 'self-waived');

@@ -301,8 +301,9 @@ export function depLock(rule, ctx) {
     }
     const key = SIDE_KEY[side];
     if (rule.manifests) for (const { e, file, text } of sideFiles({ files: rule.manifests, exclude: rule.exclude }, ctx, side)) {
-      out.push({ file: e.path, line: 0, msg: `dependency manifest ${file}: needs the owner's approval (a waiver)`, snippet: `manifest ${e.path}` });
-      for (const d of depsOf(file, text)) out.push({ file: e.path, line: 0, msg: `dependency ${d} in ${file}: needs the owner's approval (a waiver)`, snippet: `dep ${d}` });
+      const deps = depsOf(file, text);   // a manifest that adds no dependency (own [package], path deps only) is own code, not held
+      if (deps.length) out.push({ file: e.path, line: 0, msg: `dependency manifest ${file}: needs the owner's approval (a waiver)`, snippet: `manifest ${e.path}` });
+      for (const d of deps) out.push({ file: e.path, line: 0, msg: `dependency ${d} in ${file}: needs the owner's approval (a waiver)`, snippet: `dep ${d}` });
     }
     if (rule.vendor) {
       const tree = new Set(ctx.tree(side));
