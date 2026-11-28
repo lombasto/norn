@@ -1661,7 +1661,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
     const e = record(state, ev, { views: vpaths, onViews: v => { views = v; } });
     if (flags.item) linkItem(state, flags.item, 'lane:' + ev.data.name, by, err);
     if (ev.kind === 'waiver') publishWaiver(state, project, e.id, err);
-    out(cmd.startsWith('add ') ? e.id : `${e.id} ${loadState(state).items[e.id].state}`);
+    out(cmd.startsWith('add ') ? e.id : `${e.id} ${(ev.kind === 'waiver' ? loadShared(state, 'waiver') : loadState(state)).items[e.id].state}`);   // a waiver is a shared kind, not in loadState
     if (cmd === 'add decision' && ev.data.answers && ev.data.owner_words) out(`${ev.data.answers} ${loadState(state).items[ev.data.answers]?.state}`);   // META-Q-RECONCILE R1
     warnViews(views, err);
     if (cmd === 'add decision' || cmd === 'add directive') { const w = pathsWarning(e.id, ev.data, project?.root ? projectHome(project) : process.cwd()); if (w) err(w); }   // RM-a-58: names files, states none
