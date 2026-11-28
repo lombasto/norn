@@ -38,7 +38,7 @@ those of the rule file.
 | `model` | `question` (plain words), `files`, `on` (`code` / `tests`: which branch it reads), `hits` (rule ids whose findings it is sent), `context` (quality files) | no |
 | `register` | `files` (the rule files beside the register's repo sources): K26, a new sentence no register row covers | no |
 | `companion` | `min_shared`, `min_share` (the rule's threshold, at or over the signals' own), `partners_exclude` (lock and generated files), `files`, `exclude`: a changed file whose usual partner in the code signals is not in the branch (K27) | no |
-| `waivers` | none: an entry added to `slop-waivers.json` with no matching active waiver record (K28, below "Waivers on CI") | no |
+| `waivers` | none: an entry added to `engine/lib/slop/waivers.json` with no matching active waiver record (K28, below "Waivers on CI") | no |
 | `diff-check`, `command`, `dup`, `exports`, `refs` | engine-only: level, switch and listed parameters through `overrides.json` | no |
 
 `dup` (K9) and `exports` (K4) read JavaScript with their own scan and TypeScript, Python and Rust through the code graph's reader
@@ -320,10 +320,11 @@ rules a lane's run end uses, on the PR's diff against its merge base with the ta
 and the job lists each finding (`BLOCK <rule> <file>:<line> ...`). `--ci` skips the rules flagged `machine` in their data (K14 reads
 the generated harness files of the machine it runs on; a runner has none) and leaves them out of `ran:`.
 
-### Waivers on CI: `slop-waivers.json`
+### Waivers on CI: `engine/lib/slop/waivers.json`
 
 A runner has no state, so no waiver records (WVR-n live in the private synced ledger; Norn's repo is public and its CI gets no
-secret). Their published copy is `slop-waivers.json` at the root of the checked repo, one entry per line:
+secret). Their published copy is `engine/lib/slop/waivers.json` in the checked repo (the same repo-relative path in every repo; the
+folder the slop engine owns in Norn's, and the repo layout allows nothing new at the root), one entry per line:
 `{ "waivers": [ {"id":"WVR-n","rule":"K20","scope":"<fingerprint | path glob>","why":"...","by":"controller","at":"<ISO>","until":"<ISO>"?} ] }`.
 Every `norn slop check` (local and `--ci`) waives a block an entry covers exactly as a record would (`covers`, `waivers.mjs`), but
 reads the copy **at the merge base only**: a branch never waives its own findings, so a waiver for a PR lands on main first. The

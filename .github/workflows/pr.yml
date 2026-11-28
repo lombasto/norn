@@ -17,7 +17,7 @@ jobs:
   # slop (RM-44 stage B, audit D2): the PR head's diff from its merge base with the target, the rules of a lane's run end; the owner
   # makes `slop` a required status (engine/lib/slop/rules/README.md). This workflow has no path filter on purpose: a required status
   # a filter skips stays pending and blocks the PR. --ci skips the rules flagged `machine` in their data (K14 reads the machine's
-  # generated files; a runner has none). Waivers: the runner has no records, so the check honours slop-waivers.json at the merge base
+  # generated files; a runner has none). Waivers: the runner has no records, so the check honours engine/lib/slop/waivers.json at the merge base
   # (engine/lib/slop/rules/README.md "Waivers on CI"). META_ROOT pins Norn's tool cache (<META_ROOT>/state/tools, tools.mjs): the check installs
   # the locked tool set tools/lint (npm ci --ignore-scripts) once per lock, and actions/cache carries it to the next run. META_ROOT
   # is set on the step because a job's env has no `runner` context and GitHub rejects the whole file for it (the PR check did not
