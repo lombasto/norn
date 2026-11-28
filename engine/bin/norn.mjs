@@ -8,7 +8,7 @@ import path from 'node:path';
 import { inScope } from '../lib/ready.mjs';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { record, loadState, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE } from '../lib/records.mjs';
+import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE } from '../lib/records.mjs';
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { readSources, runMigration, migrateMachine, MigrationError } from '../lib/migrate.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
@@ -92,7 +92,8 @@ import { slopCmd } from '../lib/slop/cli.mjs';
 import { testsCmd } from '../lib/testscli.mjs';
 import { codeCmd } from '../lib/codecli.mjs';
 import { normPath, pathsWarning } from '../lib/declinks.mjs';
-import { findingLine } from '../lib/slop/host.mjs';
+import { findingLine, slopHolds, slopChecks } from '../lib/slop/host.mjs';
+import { writeWaiverFile, WAIVER_FILE } from '../lib/slop/waivers.mjs';
 import { doorCheck, doorWhy } from '../lib/slop/door.mjs';
 import { endCheck, slopPrompt, projectSlop } from '../lib/slop/runend.mjs';
 import { RUST_PARTS, ensureParts, partsOf, graphReads } from '../lib/rustbin.mjs';
@@ -184,6 +185,19 @@ const recommendOf = (f, cmd, by) => {
   if (i < 1) throw new Usage('--recommend must be "key|why"', cmd);
   return { key: f.recommend.slice(0, i).trim(), why: f.recommend.slice(i + 1).trim(), from: by };
 };
+// slop-ci-waivers (DEC-a-689): a waiver's add / revoke also rewrites its committed copy (slop-waivers.json, lib/slop/waivers.mjs) in the
+// checkout the finding is on: the worktree of the lane whose held / checked finding has the scope's fingerprint, else the project's repo
+function publishWaiver(state, project, id, err) {
+  const w = loadShared(state, 'waiver').items[id], fp = w.data.scope;
+  const lane = Object.values(slopHolds(state)).find(h => h.blocks.some(b => b.fp === fp))?.lane ?? slopChecks(state).findLast(c => c.findings.some(f => f.fp === fp))?.lane;
+  const wt = lane && loadState(state).items[laneId(lane, state)]?.data?.worktree, dir = wt || (project?.root ? projectHome(project) : null);
+  if (!dir || !fs.existsSync(dir)) { err(`${id}: no checkout to write ${WAIVER_FILE} into (no lane holds the finding, no project): CI does not see this waiver`); return; }
+  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', windowsHide: true }).stdout.trim();
+  if (!top) { err(`${id}: ${dir} is not a git checkout: ${WAIVER_FILE} not written`); return; }
+  const r = writeWaiverFile(state, top, { add: w.state === 'active' ? id : null });
+  if (r.changed) err(`${id}: ${r.file} rewritten; commit it with the branch (CI honours it once it is on the merge base)`);
+}
+
 function addData(what, f, cmd, by) {
   if (what === 'question') {
     let options = optionsOf(f, cmd), recommend = recommendOf(f, cmd, by), origin, source = f.source;
@@ -1646,7 +1660,8 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
     let views = { refused: [] };
     const e = record(state, ev, { views: vpaths, onViews: v => { views = v; } });
     if (flags.item) linkItem(state, flags.item, 'lane:' + ev.data.name, by, err);
-    out(cmd.startsWith('add ') ? e.id : `${e.id} ${loadState(state).items[e.id].state}`);
+    if (ev.kind === 'waiver') publishWaiver(state, project, e.id, err);
+    out(cmd.startsWith('add ') ? e.id : `${e.id} ${(ev.kind === 'waiver' ? loadShared(state, 'waiver') : loadState(state)).items[e.id].state}`);   // a waiver is a shared kind, not in loadState
     if (cmd === 'add decision' && ev.data.answers && ev.data.owner_words) out(`${ev.data.answers} ${loadState(state).items[ev.data.answers]?.state}`);   // META-Q-RECONCILE R1
     warnViews(views, err);
     if (cmd === 'add decision' || cmd === 'add directive') { const w = pathsWarning(e.id, ev.data, project?.root ? projectHome(project) : process.cwd()); if (w) err(w); }   // RM-a-58: names files, states none

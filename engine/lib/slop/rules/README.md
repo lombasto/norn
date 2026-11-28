@@ -38,6 +38,7 @@ those of the rule file.
 | `model` | `question` (plain words), `files`, `on` (`code` / `tests`: which branch it reads), `hits` (rule ids whose findings it is sent), `context` (quality files) | no |
 | `register` | `files` (the rule files beside the register's repo sources): K26, a new sentence no register row covers | no |
 | `companion` | `min_shared`, `min_share` (the rule's threshold, at or over the signals' own), `partners_exclude` (lock and generated files), `files`, `exclude`: a changed file whose usual partner in the code signals is not in the branch (K27) | no |
+| `waivers` | none: an entry added to `slop-waivers.json` with no matching active waiver record (K28, below "Waivers on CI") | no |
 | `diff-check`, `command`, `dup`, `exports`, `refs` | engine-only: level, switch and listed parameters through `overrides.json` | no |
 
 `dup` (K9) and `exports` (K4) read JavaScript with their own scan and TypeScript, Python and Rust through the code graph's reader
@@ -318,6 +319,22 @@ Every pull request runs the `slop` job of the PR check (`.github/workflows/pr.ym
 rules a lane's run end uses, on the PR's diff against its merge base with the target branch. A new BLOCK finding fails it (exit 1)
 and the job lists each finding (`BLOCK <rule> <file>:<line> ...`). `--ci` skips the rules flagged `machine` in their data (K14 reads
 the generated harness files of the machine it runs on; a runner has none) and leaves them out of `ran:`.
+
+### Waivers on CI: `slop-waivers.json`
+
+A runner has no state, so no waiver records (WVR-n live in the private synced ledger; Norn's repo is public and its CI gets no
+secret). Their published copy is `slop-waivers.json` at the root of the checked repo, one entry per line:
+`{ "waivers": [ {"id":"WVR-n","rule":"K20","scope":"<fingerprint | path glob>","why":"...","by":"controller","at":"<ISO>","until":"<ISO>"?} ] }`.
+Every `norn slop check` (local and `--ci`) waives a block an entry covers exactly as a record would (`covers`, `waivers.mjs`), but
+reads the copy **at the merge base only**: a branch never waives its own findings, so a waiver for a PR lands on main first. The
+records stay the source of truth on a machine; past its `until` an entry no longer counts.
+
+- The writer is `norn rec add waiver` (and `norn rec revoke WVR-n`): it rewrites the copy in the checkout the finding is on (the
+  worktree of the lane whose held or checked finding has the scope's fingerprint, else the project's repo) and says to commit it.
+  A revoked or expired waiver drops out of the copy at the next write.
+- K28 (`waivers`, BLOCK, `machine`) guards the copy: an entry a branch adds or changes with no active record of the same id, rule and
+  scope is a BLOCK (no state: every added entry). A run therefore cannot waive itself: it cannot write a record, and a hand-written
+  entry fails its run end and `norn merge-land`. `--ci` does not run K28 (no records to match); the owner reviews the PR diff.
 
 ### Make it a required status (owner, once)
 
