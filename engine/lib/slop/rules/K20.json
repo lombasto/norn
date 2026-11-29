@@ -2,9 +2,9 @@
   "id": "K20",
   "level": "BLOCK",
   "kind": "imports",
-  "title": "a new dependency: a bare import, a manifest or dependency line, an unpinned vendored file",
+  "title": "a new dependency: a bare import, a manifest that adds a dependency, an unpinned vendored file",
   "explain": {
-    "what": "The branch adds a dependency: an import of an outside package, a change to a manifest or lock file, or a vendored file with no row in VENDOR.md.",
+    "what": "The branch adds a dependency: an import of an outside package, a manifest or lock file change that adds a dependency (one with only its own package or path dependencies is own code), or a vendored file with no row in VENDOR.md.",
     "why": "Each dependency is code we did not write and must trust, update and ship. Norn keeps to Node built-ins unless the owner approves an addition.",
     "fix": "Use a Node built-in or write the small piece yourself. If the dependency is needed, ask the owner; the approval is the waiver. Give a vendored file its row in VENDOR.md."
   },
@@ -40,6 +40,9 @@
     "miss": {
       "base": {"src/a.mjs":"import fs from 'node:fs';\nexport const a = fs;\n","web/vendor/VENDOR.md":"| file | version | sha256 |\n","crates/own/Cargo.toml":"[package]\nname = \"own\"\nversion = \"0.0.0\"\n[dependencies]\nserde = \"1.0\"\n","Cargo.lock":"[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nsource = \"registry+https://example.invalid/index\"\n"},
       "head": {
+        "crates/solo/Cargo.toml": "[package]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+        "crates/solo/Cargo.lock": "version = 4\n\n[[package]]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+        "web/package.json": "{ \"name\": \"web\", \"version\": \"0.1.0\" }\n",
         "crates/own/Cargo.toml": "[package]\nname = \"own\"\nversion = \"0.0.0\"\n[dependencies]\nserde = \"1.0\"\nown-b = { path = \"../own-b\" }\nown-d = {\n  path = \"../own-d\",\n  features = [\"x\"],\n}\n[dependencies.own-c]\npath = \"../own-c\"\nversion = \"0.1\"\n",
         "Cargo.lock": "[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nsource = \"registry+https://example.invalid/index\"\n\n[[package]]\nname = \"own-b\"\nversion = \"0.0.0\"\ndependencies = [\n \"serde\",\n]\n",
         "crates/third_party/wgpu/Cargo.toml": "[package]\nname = \"wgpu\"\nversion = \"1.0.0\"\n[dependencies]\nbitflags = \"2\"\n[dependencies.ash]\nversion = \"0.38\"\n",
