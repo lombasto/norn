@@ -105,5 +105,7 @@ export async function fixture(extra = {}) {
     q.on('error', rej); q.end(o.body); });
   const get = r => req(r);
   const post = (r, b, headers = {}) => req(r, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dash-token': app.token, ...headers }, body: JSON.stringify(b) });
-  return { app, root, pa, pb, url, ledgerDir, get, post, counts, budgetFile, target, rules, done: async () => { await app.close(); fs.rmSync(root, { recursive: true, force: true }); } };
+  return { app, root, pa, pb, url, ledgerDir, get, post, counts, budgetFile, target, rules, done: async () => {
+    // CI-46277363497: the feed hub's close settles once no tick / join is mid-read under state/ (app.close does not wait for it yet)
+    await app.feeds.close(); await app.close(); fs.rmSync(root, { recursive: true, force: true }); } };
 }

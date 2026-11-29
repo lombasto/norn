@@ -23,8 +23,11 @@ const advance = (cur, at) => { const o = { ...(cur || {}) }; for (const [k, v] o
  * o.full (RM-36, a fresh drawer): the catch-up reads the run from its start (poll(cursor, true)), not the backlog window.
  */
 export function createFeeds({ pollMs = 2000, lingerMs = 10000, max = 4 } = {}) {
-  const tailers = new Map();
+  const tailers = new Map(), inflight = new Set();
   let clients = 0;
+  // every tick and join (each a chain of source calls) is tracked until it settles: close() awaits them, since one mid-poll holds file
+  // handles in the run's state (CI-46277363497: on Windows an fs.promises read still open there made the caller's rmSync fail with EPERM)
+  const track = p => { inflight.add(p); p.then(() => inflight.delete(p), () => inflight.delete(p)); return p; };
 
   const write = (res, event, data, id) => { try { res.write(`${id ? `id: ${id}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* gone */ } };
   // send the events a client has not seen; the id rides on the last event of each record (events of one record share `at`)
@@ -70,7 +73,8 @@ export function createFeeds({ pollMs = 2000, lingerMs = 10000, max = 4 } = {}) {
   }
 
   /** -> Promise<false at the cap | true> */
-  async function join(key, open, res, cursor = null, { full = false } = {}) {
+  const join = (...a) => track(joinRun(...a));
+  async function joinRun(key, open, res, cursor = null, { full = false } = {}) {
     if (clients >= max) return false;
     let t = tailers.get(key);
     if (!t) {
@@ -94,12 +98,14 @@ export function createFeeds({ pollMs = 2000, lingerMs = 10000, max = 4 } = {}) {
       noteCtx(t, r.events); deliver(t, c, r.events); c.cursor = advance(c.cursor, r.cursor);
       if (JSON.stringify(c.cursor) === before) break;
     }
-    if (!t.timer && tailers.get(key) === t) { t.cursor = r.cursor; t.timer = setInterval(() => tick(t), pollMs); t.timer.unref?.(); }
+    if (!t.timer && tailers.get(key) === t) { t.cursor = r.cursor; t.timer = setInterval(() => track(tick(t)), pollMs); t.timer.unref?.(); }
     await sendHead(t, c);
     c.joining = false;
     if (ended) finish(t, c);
     return true;
   }
-  const close = () => { for (const t of [...tailers.values()]) { for (const c of t.clients) { try { c.res.end(); } catch { /* gone */ } } stop(t); } };
+  // -> Promise: settles once no tick / join is in flight (the caller may then remove the files the sources read)
+  const close = async () => { for (const t of [...tailers.values()]) { for (const c of t.clients) { try { c.res.end(); } catch { /* gone */ } } stop(t); }
+    await Promise.allSettled([...inflight]); };
   return { join, close, tailers: () => tailers.size, clients: () => clients };
 }
