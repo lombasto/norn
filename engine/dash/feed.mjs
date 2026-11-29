@@ -105,7 +105,7 @@ export function createFeeds({ pollMs = 2000, lingerMs = 10000, max = 4 } = {}) {
     return true;
   }
   // -> Promise: settles once no tick / join is in flight (the caller may then remove the files the sources read)
-  const close = async () => { for (const t of [...tailers.values()]) { for (const c of t.clients) { try { c.res.end(); } catch { /* gone */ } } stop(t); }
+  const close = async () => { for (const t of [...tailers.values()]) { for (const c of t.clients) { try { c.res.end(); } catch { /* the client already left: its tailer is stopped next */ } } stop(t); }
     await Promise.allSettled([...inflight]); };
   return { join, close, tailers: () => tailers.size, clients: () => clients };
 }
