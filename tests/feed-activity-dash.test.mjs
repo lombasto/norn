@@ -4,12 +4,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { record } from '../engine/lib/records.mjs';
 import { transcriptEvents } from '../engine/lib/harness/claude.mjs';
 import { activityOf } from '../engine/dash/activity.mjs';
+import { createFeeds } from '../engine/dash/feed.mjs';
 import { renderActivity, renderFeedEvent } from '../engine/dash/cells.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -90,6 +92,17 @@ test('/api/feed?full=1 replays the whole run past the backlog window; the head c
     assert.deepEqual(h.brief_items, [{ n: 1, title: 'Now' }, { n: 2, title: 'Files' }, { n: 3, title: 'Commits' }]);
     assert.deepEqual(h.notes_done, [1], '"Files: started" is not done');
   } finally { await f.done(); }
+});
+
+test('the feed hub\'s close settles only once a tick mid-poll has finished (CI-46277363497: its open read under state/ broke the rmSync)', async () => {
+  const feeds = createFeeds({ pollMs: 5, lingerMs: 1000 }); let joined = false, slow = null;   // join's catch-up polls fast; the tailer's ticks after it hang
+  const src = { ended: async () => false, head: async () => ({}), poll: async cur => { if (joined) await new Promise(r => { slow = r; }); return { events: [], cursor: cur || {} }; } };
+  const res = Object.assign(new EventEmitter(), { writeHead() {}, write() {}, end() {} });
+  assert.equal(await feeds.join('k', () => src, res), true); joined = true;
+  while (!slow) await new Promise(r => setTimeout(r, 5));   // a tick is now inside poll
+  let closed = false; const c = feeds.close().then(() => { closed = true; });
+  await new Promise(r => setTimeout(r, 30)); assert.equal(closed, false, 'close waits for the poll in flight');
+  slow(); await c; assert.equal(closed, true); assert.equal(feeds.tailers(), 0);
 });
 
 test('Docs opens a file a run touched by its path (code as one block); a path outside the roots is refused', async () => {
