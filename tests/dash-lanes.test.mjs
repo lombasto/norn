@@ -143,8 +143,10 @@ test('the browser: the filter chips survive a live re-render and a reload (the U
     record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'poke the stream', via: 'chat' } });
     assert.ok(await repainted(pg, 'seabed'), 'the stream re-renders the page');
     assert.equal(await pg.ev(`document.querySelector('[data-show=old]').getAttribute('aria-pressed')`), 'true', 'Old is still on after a re-render');
-    await pg.ev('location.reload()');
-    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && document.querySelector('[data-show=old]')?.getAttribute('aria-pressed') === 'true'`, 90000), 'Old is still on after a reload');
+    // the old document is marked: reload() returns before the navigation, and the old page already met the wait below (PR #297's red:
+    // the Needs-you click landed on the page being torn down, and the new one kept needs on)
+    await pg.ev('window.preReload = true; location.reload()');
+    assert.ok(await pg.until(`!window.preReload && document.body.dataset.ready === 'lanes' && document.querySelector('[data-show=old]')?.getAttribute('aria-pressed') === 'true'`, 90000), 'Old is still on after a reload');
     // gen (its open Q-1) is the Needs-you lane; seabed's unreviewed stopped run is Stopped - no Inbox row names it since ui-inbox-ledger
     await pg.ev(`document.querySelector('[data-act=lane-show][data-show=needs]').click()`);
     assert.ok(await pg.until(`document.querySelector('[data-show=needs]')?.getAttribute('aria-pressed') === 'false' && !document.querySelector('#lane-gen') && !!document.querySelector('#lane-seabed')`, 30000), 'Needs you off hides its lanes');
