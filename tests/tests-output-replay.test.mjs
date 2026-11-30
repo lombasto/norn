@@ -7,6 +7,7 @@ import path from 'node:path';
 import { cleanTmp, mkTmp } from './helpers/tmp.mjs';
 import { testsCmd } from '../engine/lib/testscli.mjs';
 import { REPLAY, fam, trimText } from '../engine/lib/outreplay.mjs';
+import { TOKEN_METHOD } from '../engine/lib/tokens.mjs';
 
 after(cleanTmp);
 const PYTEST = ['platform linux -- Python 3.12.0, pytest-8.0.0', 'rootdir: /w', 'collected 40 items', '', ...Array.from({ length: 30 }, (_, i) => `tests/test_m${i}.py ....  [ ${i * 3}%]`),
@@ -63,7 +64,7 @@ test('output-replay: per-family counts, characters, agent-cut share, saving rang
   // the wrap skips the 3 piped calls: their cuts are their own rows; 1 of them was run again with another cut within 3 calls (reported, not gated)
   assert.deepEqual(j.skipped, { 'cut by the agent': 3 });
   assert.deepEqual([j.rerun.cut, j.rerun.rerun], [3, 1]);
-  assert.equal(j.gate.met, j.savings.ceiling.share_cache_read >= REPLAY.gate_share); assert.equal(j.gate.met, true); assert.equal(j.estimate, `tokens = characters / ${REPLAY.chars_per_token}`);
+  assert.equal(j.gate.met, j.savings.ceiling.share_cache_read >= REPLAY.gate_share); assert.equal(j.gate.met, true); assert.equal(j.estimate, TOKEN_METHOD);
   for (const s of [/pytest\s+3\s+2 \(67 %\)/, /saving range/, /\$/, /gate: MET/, /lane-b-20261121-101010-bbbbbb: n\/a - no transcript/]) assert.match(r.out, s);
 });
 

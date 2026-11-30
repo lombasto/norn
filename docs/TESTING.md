@@ -185,7 +185,9 @@ counted by reason (`skipped`) and their cuts reported in the `excluded_*` rows.
 
 ### How a saving is counted
 
-Tokens are characters / 4: an **estimate**, good to about +-25 %, with no tokenizer. A cut token saves one 1 h cache write when it
+Tokens are counted by tokens.mjs `tokensOf` (one pass over the text's bytes, six character classes weighted by a fit to Claude's own
+counts; no tokenizer, no model call): an **estimate**, off by 3 % per turn at the median and 9 % at the 90th centile. A saving is the
+output's tokens less the kept text's. A cut token saves one 1 h cache write when it
 enters the context, and one cache read for each later API call of its session (the transcript's distinct assistant messages after the
 call). Dollars are that weighted share of the run's recorded `total_cost_usd`, using the price weights in `cost.mjs` `WEIGHTS`. It is an
 upper bound: it assumes the session never compacted.
@@ -194,10 +196,9 @@ upper bound: it assumes the session never compacted.
 
 | Key | Value | Meaning |
 |---|---|---|
-| `chars_per_token` | 4 | the token estimate |
 | `gate_share` | 0.01 | gate: the `ceiling` saving is >= 1 % of the runs' cache reads |
 | `rerun_window` | 3 | re-run signal: the same command (before its first pipe), cut, run again with another cut within 3 shell calls |
-| `ceiling_extra` | 400 | characters the ceiling keeps on top of the KEEP lines |
+| `ceiling_extra` | 400 | characters of the other lines the ceiling keeps on top of the KEEP lines |
 | `since_days` | 31 | the default window |
 | `w_write`, `w_read` | `WEIGHTS.cache_create_1h`, `WEIGHTS.cache_read` | the weights of a cache write and a cache read |
 
