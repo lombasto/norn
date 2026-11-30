@@ -104,7 +104,7 @@ test('the PR norn merge-land opened shows on its row and listing line; the newes
   for (const n of [4, 7]) record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: `https://github.com/o/r/pull/${n}`, number: n, repo: 'o/r', head: 'fix/b', base: 'main' } }, { now: () => at(-1), views: false });
   const p7 = row().pr;
   assert.deepEqual({ url: p7.url, number: p7.number, state: p7.state, stuck: p7.stuck }, { url: 'https://github.com/o/r/pull/7', number: 7, state: 'open', stuck: false });
-  assert.match(formatDeliverable(row()), /fix\/b +PR #7 \| clean \| docs b$/, 'RM-b-69 S2: a young open PR is the ask itself - not DUE');
+  assert.match(formatDeliverable(row()), /fix\/b +PR #7 \| +clean \| docs b$/, 'RM-b-69 S2: a young open PR is the ask itself - not DUE');
 });
 
 test('lane-outputs item 6: every PR of a deliverable, newest first, with the GitHub state and merge date (the tick asks, the view reads); a closed PR is never asked again', () => {
