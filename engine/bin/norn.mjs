@@ -1967,6 +1967,13 @@ function fixCmd(argv, env, out, err) {
 const DONE_USAGE = 'norn done [--outcome done|stopped|handoff] [--why "<why>" (stopped: required)] [--handoff-file F | --handoff "<text>" (handoff: required)] [--summary "<one line>"] [--look <image> (done: the picture proof of a look item)] [--run RUN-n --state D (default: $META_RUN_ID, $META_RUN_STATE)]'
   + '   (inside a run, as its last step: writes $META_RESULT_DIR = <state>/results/RUN-n/ (result.json, HANDOFF.md); a run that never runs it ends no-result)';
 const fwdSlash = p => String(p).replace(/\\/g, '/');
+// oh-handoff S8 (Q-b-44): a landing run never hands off - the merge queue or the check-in queues a fresh landing run instead
+function refuseLandingHandoff(run, specFile, outcome) {
+  if (outcome !== 'handoff') return;
+  let stage = null;
+  try { stage = readJsonFile(specFile).stage; } catch { /* no stage: a work run */ }
+  if (isLandingStage(stage)) throw new RunError(`${run} is a landing run (stage ${stage}): it never hands off - finish the landing, or abort the merge and end stopped (--outcome stopped --why "<why>")`);
+}
 async function doneCmd(argv, env, out, err) {
   try {
     const flags = {};
@@ -1983,8 +1990,7 @@ async function doneCmd(argv, env, out, err) {
     if (!state) throw new RunError('no state: give --state D (inside a run, $META_RUN_STATE names it)');
     const specFile = path.join(state, 'runs', `${run}.spec.json`);
     if (!fs.existsSync(specFile)) throw new RunError(`${run} is not a run of ${fwdSlash(state)} (no runs/${run}.spec.json)`);
-    // oh-handoff S8 (Q-b-44): a landing run never hands off - the merge queue or the check-in queues a fresh landing run instead
-    if (flags.outcome === 'handoff') { let stage = null; try { stage = readJsonFile(specFile).stage; } catch { /* no stage: a work run */ } if (isLandingStage(stage)) throw new RunError(`${run} is a landing run (stage ${stage}): it never hands off - finish the landing, or abort the merge and end stopped (--outcome stopped --why "<why>")`); }
+    refuseLandingHandoff(run, specFile, flags.outcome);
     if (flags.handoff !== undefined && flags['handoff-file'] !== undefined) throw new RunError('--handoff and --handoff-file: give one');
     let handoff = flags.handoff;
     if (flags['handoff-file'] !== undefined) { try { handoff = fs.readFileSync(flags['handoff-file'], 'utf8'); } catch (e) { throw new RunError(`--handoff-file ${flags['handoff-file']}: ${e.code || e.message}`); } }
