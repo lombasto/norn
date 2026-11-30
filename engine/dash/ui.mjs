@@ -194,9 +194,11 @@ const dlvWhy = r => r.state === 'unknown' ? `<div class="small mute">${esc(r.unk
 const whyLink = (w, r) => w.url ? ` <a href="${esc(w.url)}" target="_blank" rel="noopener">open</a>`
   : w.run ? ` <span class="link" role="button" tabindex="0" data-feed="${esc(w.run)}" data-project="${esc(r.project)}" title="Open ${esc(w.run)} in the live feed">${esc(w.run)}</span>` : '';
 export const dlvWhyNot = r => (!r.why_not ? '' : `<div class="small dlvwhy" data-why="${esc(r.why_not.kind)}">${r.why_not.warn ? chip('warn', r.why_not.text) : `<span class="mute">${esc(r.why_not.text)}</span>`}${whyLink(r.why_not, r)}</div>`);
-// RM-b-69 S2: the row's PR in the words of the CLI listing (deliverables.mjs prWords); closed or stuck = the owner is asked (warn)
-const dlvPr = pr => { const n = `PR #${pr.number ?? '?'}`, w = pr.state === 'closed' ? `${n} closed` : pr.stuck ? `${n} open (stuck)` : `${n} ${pr.state}`;
-  return `${pr.state === 'closed' || pr.stuck ? chip('warn', w) : esc(w)} <a href="${esc(pr.url)}" target="_blank" rel="noopener">open</a>`; };
+// RM-b-69 S2: the row's PR in the words of the CLI listing (deliverables.mjs prWords); closed or stuck = the owner is asked (warn); pr-ask S4:
+// its GitHub auto-merge - on (merges when its checks pass), refused (warn: the owner merges it), or a draft
+const dlvPr = pr => { const n = `PR #${pr.number ?? '?'}`, w = (pr.state === 'closed' ? `${n} closed` : pr.stuck ? `${n} open (stuck)` : `${n} ${pr.state}`)
+    + (pr.state === 'closed' ? '' : pr.draft ? ' (draft)' : pr.auto ? ': merges when its checks pass' : pr.refused ? `: auto-merge refused (${pr.refused})` : '');
+  return `${pr.state === 'closed' || pr.stuck || (pr.refused && !pr.auto) ? chip('warn', w) : esc(w)} <a href="${esc(pr.url)}" target="_blank" rel="noopener">open</a>`; };
 export function renderDeliverable(r, ctx = {}) {
   if (!r) return '<div class="small mute">deliverable not found (refresh the page)</div>';
   const reached = { done: 1, unknown: 1, merged: 2, installed: 3 }[r.state] ?? 0;

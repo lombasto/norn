@@ -88,17 +88,21 @@ function writeCache(stateDir, cache, before) {
 // a landed deliverable (merged, or superseded: LANE-TRUTH, rm26's PR #28 read 'awaiting your approval' long after it merged) reads
 // merged (no date), every other one open.
 const prWord = c => c.state === 'MERGED' ? 'merged' : c.state === 'CLOSED' ? 'closed' : c.review === 'APPROVED' ? 'approved' : 'open';
-function prsOf(it, merged, prs) {
+function prsOf(it, merged, prs, tries) {
   const evs = it.history.filter(h => h.ev === 'pr' && h.data?.url).reverse(), seen = new Set(), out = [];
   for (const [i, h] of evs.entries()) {
     const url = h.data.url;
     if (seen.has(url)) continue;
     seen.add(url);
     const c = prs[url];
-    out.push({ url, number: h.data.number ?? null, run: h.data.run ?? null, opened: h.ts, state: c ? prWord(c) : merged && i === 0 ? 'merged' : 'open', merged_at: c?.merged_at ?? null, closed_at: c?.closed_at ?? null });
+    out.push({ url, number: h.data.number ?? null, run: h.data.run ?? null, opened: h.ts, state: c ? prWord(c) : merged && i === 0 ? 'merged' : 'open', merged_at: c?.merged_at ?? null, closed_at: c?.closed_at ?? null, ...autoOf(c, tries[url]) });
   }
   return out;
 }
+// pr-ask S4 (DEC-a-706): GitHub auto-merge of a PR - draft (GitHub's answer), auto (on: GitHub's answer, or Norn's later ask that GitHub
+// took), refused (Norn's last ask, in GitHub's words, unless GitHub says it is on). c = the cached answer, t = Norn's last ask (AUTO_FILE)
+const autoOf = (c, t) => { const fresh = !!t && !(Date.parse(c?.at) >= Date.parse(t.at)), auto = fresh ? !!t.on : !!c?.auto;
+  return { draft: !!c?.draft, auto, refused: !auto && t && !t.on ? t.why : null }; };
 // a PR that ended before t: GitHub's merged / closed answer (deliverables-pr.json), or the `merged` event the tick latched for it
 const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'MERGED' ? c.merged_at : c?.state === 'CLOSED' ? c.closed_at : null;
   return Date.parse(end) < t || it.history.some(h => h.ev === 'merged' && h.data?.url === url && Date.parse(h.data.merged_at || h.ts) < t); };
@@ -120,7 +124,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
   const t0 = Date.now();
   const cfg = deliverableConfig(project), stuckH = prStuckH(project.policy);
   const items = Object.values(loadDeliverables(stateDir));
-  const cache = readCache(stateDir), before = JSON.stringify(cache), prCache = readPrs(stateDir);
+  const cache = readCache(stateDir), before = JSON.stringify(cache), prCache = readPrs(stateDir), tries = readAutoTries(stateDir);
   const install = lastInstall(cfg);
   const scanner = repoScanner({ cfg, cache, git, install });
   const qs = questions || Object.values(loadShared(stateDir, 'question').items).filter(i => i.kind === 'question');
@@ -147,7 +151,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const prEv = lastEv(it, ['pr']), prOn = !!prEv?.data?.url && !prEnded(it, prEv.data.url, prCache, Date.parse(doneUtc));
     const prSt = prOn ? (prCache[prEv.data.url] ? prWord(prCache[prEv.data.url]) : 'open') : null;
     const pr = prOn ? { url: prEv.data.url, number: prEv.data.number ?? null, state: prSt, since: prEv.ts,
-      stuck: ['open', 'approved'].includes(prSt) && stuckH > 0 && now - Date.parse(prEv.ts) > stuckH * 3600e3 } : null;
+      stuck: ['open', 'approved'].includes(prSt) && stuckH > 0 && now - Date.parse(prEv.ts) > stuckH * 3600e3, ...autoOf(prCache[prEv.data.url], tries[prEv.data.url]) } : null;
     const superseded = supEv ? { by: supEv.data.by, why: supEv.data.why, at: supEv.ts } : null;
     const park = parkEv ? { why: parkEv.data.why, by: parkEv.by, at: parkEv.ts, days: +((now - Date.parse(parkEv.ts)) / DAY).toFixed(1),
       expired: now - Date.parse(parkEv.ts) > cfg.park_days * DAY } : null;
@@ -167,7 +171,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
       : Number.isFinite(g.behind) && g.behind > cfg.resolve_behind ? { why: `${g.behind} behind main (> ${cfg.resolve_behind})` } : null;
     return { id: it.id, record_state: it.state, state, target, at_target: at_target || ended, repo: fwd(d.repo), branch: d.branch, lane: d.lane ?? null, run: lastDone?.data?.run || d.run || null,
       delivers: d.delivers ?? g.subject ?? '', subject: g.subject ?? null, tip: g.tip, done_tip: tipAtDone, branch_exists: g.exists ?? null, done_utc: doneUtc, days, behind: g.behind, ahead: g.ahead,
-      native: g.native, native_files: g.native_files, pr, prs: prsOf(it, state === 'merged' || state === 'installed' || !!superseded, prCache), merges: mergeTimes(it), park, asked, due, rehearsal, resolve, ...(superseded ? { superseded } : {}), ...(dropped ? { dropped } : {}),
+      native: g.native, native_files: g.native_files, pr, prs: prsOf(it, state === 'merged' || state === 'installed' || !!superseded, prCache, tries), merges: mergeTimes(it), park, asked, due, rehearsal, resolve, ...(superseded ? { superseded } : {}), ...(dropped ? { dropped } : {}),
       merged_how: m?.how ?? null, merge_commit: m?.merge_commit ?? null, merged_at: m?.merged_at ?? null, merge_pr: m?.pr ?? null, merge_latched: !!m?.latched,
       unknown_why: j.unknown, ruling: rulingOf(it.id) };
     };
@@ -340,8 +344,8 @@ export function mergeBacklog(rows = [], { now = Date.now(), max = POLICY_DEFAULT
 export const backlogMax = policy => policy?.merge?.backlog_max ?? POLICY_DEFAULTS.merge.backlog_max;
 export const rehearsalWord = r => !r.rehearsal ? '' : r.rehearsal.clean ? 'clean'
   : `conflict: ${r.rehearsal.files.slice(0, 3).join(', ')}${r.rehearsal.files.length > 3 ? ` +${r.rehearsal.files.length - 3}` : ''}`;
-/** RM-b-69 S2: a row's PR in words: PR #n | PR #n closed | PR #n open (stuck) */
-export const prWords = pr => `PR #${pr.number ?? '?'}${pr.state === 'closed' ? ' closed' : pr.stuck ? ' open (stuck)' : ''}`;
+/** RM-b-69 S2: a row's PR in words: PR #n | PR #n closed | PR #n open (stuck); pr-ask S4: + draft | auto-merge on | auto-merge refused (<words>) */
+export const prWords = pr => `PR #${pr.number ?? '?'}${pr.state === 'closed' ? ' closed' : `${pr.stuck ? ' open (stuck)' : ''}${pr.draft ? ' draft' : pr.auto ? ' auto-merge on' : pr.refused ? ` auto-merge refused (${pr.refused})` : ''}`}`;
 // one listing line: id, state, age, behind main, native, branch, its PR, how it merged / why Norn cannot tell, why it is not merged (not when
 // that why is its open PR: the PR column already says so),
 // park / question, merge rehearsal, what it delivers
@@ -369,7 +373,7 @@ export function askDeliverable(stateDir, id, { project = {}, by = 'checkin', now
   if (row.superseded) return { refused: `${id} is superseded by ${row.superseded.by}: nothing to ask` };
   const held = row.pr && row.pr.state !== 'merged' ? row.pr : null;
   if (held && held.state !== 'closed' && !held.stuck)
-    return { refused: `${id}: PR #${held.number ?? '?'} is open: it waits for the owner on GitHub (${stuckH ? `asked again after ${stuckH} h` : 'never asked while open: policy.pr.stuck_h is 0'})` };
+    return { refused: `${id}: PR #${held.number ?? '?'} is open: ${held.auto ? 'it merges on GitHub when its checks pass' : 'it waits for the owner on GitHub'} (${stuckH ? `asked again after ${stuckH} h` : 'never asked while open: policy.pr.stuck_h is 0'})` };
   if (row.asked) return { refused: `${id} already asked ${row.asked} (one question per deliverable; a park resurfaces after ${cfg.park_days} d, a new PR starts a new cycle)` };
   if (row.park && !row.park.expired) return { refused: `${id} is parked (${row.park.why}); it comes back after ${cfg.park_days} d` };
   const data = held ? prQuestion(row, cfg, ms, by) : mergeQuestion(row, cfg, by);
@@ -401,7 +405,7 @@ function prQuestion(row, cfg, ms, by) {
   const what = closed ? `${n} closed without a merge` : `${n} open ${h} h`, closedAt = row.prs.find(x => x.url === pr.url)?.closed_at;
   const body = [`${id}: ${row.delivers}`, `${what}: ${pr.url}`,
     `repo ${row.repo}, branch ${row.branch} at ${String(row.tip).slice(0, 9)}, lane ${row.lane ?? '-'}, DONE run ${row.run ?? '-'} (${row.done_utc})`,
-    `opened ${pr.since}${closed ? `, closed ${closedAt ?? '(time unknown)'}` : `, still ${pr.state} on GitHub`}; ${row.behind ?? '?'} commits behind main, ${row.ahead ?? '?'} ahead.`].join('\n');
+    `opened ${pr.since}${closed ? `, closed ${closedAt ?? '(time unknown)'}` : `, still ${pr.state} on GitHub${pr.auto ? ' (auto-merge is on; its checks have not passed)' : ''}`}; ${row.behind ?? '?'} commits behind main, ${row.ahead ?? '?'} ahead.`].join('\n');
   const options = [
     { key: 'reopen', text: closed ? `reopen it: \`norn merge-land --branch ${row.branch}\` again - it reopens or re-creates the pull request, and Norn follows it`
       : `approve and merge ${n} on GitHub; or \`norn merge-land --branch ${row.branch}\` again to bring it up to date`, cost: 'a review on GitHub' },
@@ -473,7 +477,15 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
 
 // ---------- DLV-MERGED-TRUTH: the tick latches merges, and asks / applies the 'cannot tell' rulings ----------
 const prFile = stateDir => path.join(stateDir, 'deliverables-pr.json');
-const readPrs = stateDir => { try { return JSON.parse(fs.readFileSync(prFile(stateDir), 'utf8')); } catch { return {}; } };
+export const readPrs = stateDir => { try { return JSON.parse(fs.readFileSync(prFile(stateDir), 'utf8')); } catch { return {}; } };
+// pr-ask S4 (DEC-a-706): Norn's last ask for GitHub auto-merge of each PR, by URL: { head (the PR head it was for), on, why (GitHub's
+// refusal) | null, at }. Written by merge-land and the tick (mergeland.mjs), read by the rows; the tick asks again only on a new head
+export const AUTO_FILE = 'deliverables-automerge.json';
+export const readAutoTries = stateDir => { try { return JSON.parse(fs.readFileSync(path.join(stateDir, AUTO_FILE), 'utf8')); } catch { return {}; } };
+export function noteAutoTry(stateDir, url, t) {
+  const all = { ...readAutoTries(stateDir), [url]: t }, f = path.join(stateDir, AUTO_FILE), tmp = f + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(all)); fs.renameSync(tmp, f);
+}
 // an open PR is asked again at most every 10 min (the tick runs every 15); a merged answer is final. RM-b-69 S3: a CLOSED one too is asked
 // again, as the owner may press GitHub's Reopen - only the row's last PR and only while its deliverable is open (latchMerged's open()), so a
 // PR closed for good costs one `gh pr view` per 10 min until its deliverable lands or is dropped
@@ -499,13 +511,14 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
   const open = () => Object.values(loadDeliverables(stateDir)).filter(i => ['open', 'parked'].includes(i.state) && !mergeLatch(i)?.merged);
   if (gh) {
     const cache = readPrs(stateDir), before = JSON.stringify(cache);
-    const ask = (url, last = false) => {   // lane-outputs item 6: review and closedAt too, so the lane lists every PR as open / approved / merged / closed
+    const ask = (url, last = false) => {   // lane-outputs item 6: review and closedAt too, so the lane lists every PR as open / approved / merged / closed; pr-ask S4: draft, auto-merge, head
       const c = cache[url];
       if (c && !((c.state === 'OPEN' || (last && c.state === 'CLOSED')) && t - Date.parse(c.at) > PR_TTL)) return c;
-      const r = gh(['pr', 'view', url, '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt']);
+      const r = gh(['pr', 'view', url, '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt,isDraft,autoMergeRequest,headRefOid']);
       let j = null; try { j = r.code === 0 ? JSON.parse(r.out) : null; } catch { j = null; }
       if (!j?.state) return null;   // gh absent / offline / not logged in: asked again next tick
-      return (cache[url] = { at: new Date(t).toISOString(), state: j.state, merged_at: j.mergedAt || null, merge_commit: j.mergeCommit?.oid || null, review: j.reviewDecision || null, closed_at: j.closedAt || null });
+      return (cache[url] = { at: new Date(t).toISOString(), state: j.state, merged_at: j.mergedAt || null, merge_commit: j.mergeCommit?.oid || null, review: j.reviewDecision || null, closed_at: j.closedAt || null,
+        draft: !!j.isDraft, auto: !!j.autoMergeRequest, head: j.headRefOid || null });
     };
     for (const it of open()) {
       const p = lastEv(it, ['pr'])?.data;

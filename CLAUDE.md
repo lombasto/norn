@@ -25,7 +25,7 @@ The testing rules (tiers, the run budget, load reds, quarantine, waiting on a te
 ## Git
 
 - Never use `git stash`. Its list is shared by every worktree of this repo, so one worker's pop can take another worker's changes. To set work aside, commit it on your branch, or copy the files into a folder under `%TEMP%`.
-- Commit on your lane branch in small conventional commits (`fix(queue): ...`). The merge step (`norn merge-land`) pushes nothing to `main`: it opens a pull request from the lane branch; the owner approves and merges it. Never merge or push `main` yourself.
+- Commit on your lane branch in small conventional commits (`fix(queue): ...`). The merge step (`norn merge-land`) pushes nothing to `main`: it opens a pull request from the lane branch, and GitHub merges it when its checks pass (auto-merge, `policy.pr.auto_merge`; with it off or refused the owner merges it). Never merge or push `main` yourself.
 
 ## Editing
 
