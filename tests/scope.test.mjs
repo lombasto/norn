@@ -14,6 +14,7 @@ import { adapterFor } from '../engine/lib/harness/index.mjs';
 import { guardRows } from '../engine/lib/guardview.mjs';
 import { binOf } from '../engine/lib/rustbin.mjs';
 import { fwd } from '../engine/lib/config.mjs';
+import { cacheDirOf, logFile } from '../engine/lib/testcache.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 const git = (cwd, ...a) => spawnSync('git', a, { cwd, encoding: 'utf8' });
@@ -259,8 +260,10 @@ test('TEST-GOVERNANCE S1 + test-diet S1: a fake worker (a resumed run too) issui
   assert.ok(refusals(w.state).some(r => /full test suite/.test(r.why)), 'the deny is recorded for the run feed and the Slop list');
 });
 
-test('DEC-a-651 Q4: past the budget the hook lets ONE rerun of a file that failed earlier in the run through (from its transcript); a second rerun and a file that did not fail are refused; under budget nothing changes', () => {
-  const w = world(), tr = path.join(w.root, 'transcript.jsonl'), t = s => `2026-11-20T10:${s}Z`;
+test('DEC-a-651 Q4 + DEC-a-683: past the budget the hook lets ONE rerun of a file that failed earlier in the run through (its test time from the transcript, its failed files and rerun from the run\'s test cache log rows, the output piped away); a second rerun and a file that did not fail are refused; under budget nothing changes', () => {
+  const w = world(), tr = path.join(w.root, 'transcript.jsonl'), t = s => `2026-11-20T10:${s}Z`, cache = cacheDirOf(w.state);
+  fs.mkdirSync(cache, { recursive: true });
+  const row = (at, file, ok, run = 'RUN-1') => fs.appendFileSync(logFile(cache), JSON.stringify({ at: t(at), run, file, key: 'k', how: 'ran', ok, ms: 1000 }) + '\n');
   fs.mkdirSync(path.join(w.state, 'runs'), { recursive: true });
   fs.writeFileSync(path.join(w.state, 'runs', 'RUN-1.spec.json'), JSON.stringify(w.spec));
   const use = (id, ts, command) => JSON.stringify({ type: 'assistant', timestamp: ts, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
@@ -272,12 +275,15 @@ test('DEC-a-651 Q4: past the budget the hook lets ONE rerun of a file that faile
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason : null;
   };
-  add(use('a', t('00:00'), 'norn tests run tests/a.test.mjs tests/b.test.mjs'), res('a', t('01:00'), 'FAIL tests/a.test.mjs 50.0 s\npass tests/b.test.mjs 10.0 s'));
+  add(use('a', t('00:00'), 'norn tests run tests/a.test.mjs tests/b.test.mjs 2>&1 | tail -3'), res('a', t('01:00'), 'tests run: 2 file(s): 2 ran, 0 reused, 1 red'));
+  row('00:50', 'tests/a.test.mjs', false); row('00:55', 'tests/b.test.mjs', true); row('00:55', 'tests/b.test.mjs', false, 'RUN-2');
   assert.equal(hook('norn tests run tests/b.test.mjs'), null, 'under budget: a file that passed runs as before');
   add(use('c', t('01:00'), 'norn tests run tests/c.test.mjs'), res('c', t('03:30'), 'pass tests/c.test.mjs 150.0 s'));
+  row('03:25', 'tests/c.test.mjs', true);
   assert.match(hook('norn tests run tests/b.test.mjs'), /past its budget.*only ONE rerun of files that failed earlier in this run passes: `norn tests run a\.test\.mjs`/, 'a file that did not fail');
   assert.equal(hook('norn tests run tests/a.test.mjs'), null, 'the one rerun of the failed file');
-  add(use('r', t('04:00'), 'norn tests run tests/a.test.mjs'), res('r', t('05:00'), 'pass tests/a.test.mjs 60.0 s'));
+  add(use('r', t('04:00'), 'norn tests run tests/a.test.mjs | tail -1'), res('r', t('05:00'), 'tests run: 1 file(s): 1 ran, 0 reused'));
+  row('04:50', 'tests/a.test.mjs', true);
   assert.match(hook('norn tests run tests/a.test.mjs'), /past its budget.*one rerun of a file that failed earlier in this run is spent/, 'a second rerun');
 });
 

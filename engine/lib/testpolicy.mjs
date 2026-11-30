@@ -22,6 +22,7 @@ import { workInit, onWork } from './progress.mjs';
 import { TIMES_FILE, IMPACT_FILE } from './testtimes.mjs';
 import { fwd } from './config.mjs';
 import { readText } from './fsnap.mjs';
+import { cacheLog } from './testcache.mjs';
 
 export const TEST_MODES = ['light', 'changed', 'off'], BROWSER_MODES = ['ci', 'allow'], FULL_SUITE = ['deny', 'allow'];
 /** the env a run's test process gets while policy.tests.browser = ci: tests/helpers/cdp.mjs skipWhy reads it */
@@ -88,38 +89,36 @@ function unionMs(calls) {
   for (const [a, b] of iv) { if (!cur || a > cur[1]) { if (cur) sum += cur[1] - cur[0]; cur = [a, b]; } else cur[1] = Math.max(cur[1], b); }
   return cur ? sum + cur[1] - cur[0] : 0;
 }
-// a `norn tests run` result line per file it ran or reused (testscli.mjs): "pass tests/a.test.mjs 2.1 s" | "FAIL tests/a.test.mjs ..."
-const RESULT = /^(pass|FAIL) \S*?([\w.-]+\.test\.[cm]?[jt]s)\b/gm;
-/** a tool_result block -> its `norn tests run` result lines as [line, 'pass' | 'FAIL', file name] (its content: a string or text parts) */
-const resultLines = b => [b.content].flat().map(x => (typeof x === 'string' ? x : x?.text ?? '')).flatMap(x => [...x.matchAll(RESULT)]);
 /**
- * a transcript's test facts -> { ms: the wall time of its finished test calls, failed: the test file names a `norn tests run` reported
- * FAIL, reruns: the test calls that started with ms already at budgetMs and ran files (a refused one prints no result line) }
+ * a transcript's test facts + its run's test cache log -> { ms: the wall time of the transcript's finished test calls, failed: the test
+ * file names of the run's log rows with ok false, reruns: 1 when the run's log holds a row written after the test call that brought ms to
+ * budgetMs ended (one command may write several rows: one rerun; a refused one writes none), else 0 }. log: { run: the run id (null: a
+ * session that is no run reads no rows), rows: cacheLog rows }. DEC-a-683: the rows, not the output's result lines - a pipe
+ * (`| tail -30`) cuts those, while `norn tests run` writes its rows whatever happens to its output.
  */
-export function testRunOf(text, budgetMs = Infinity) {
-  const c = workInit(), failed = new Set();
-  let reruns = 0;
+export function testRunOf(text, budgetMs = Infinity, { run = null, rows = [] } = {}) {
+  const c = workInit();
+  let spent = null;   // when the transcript's test time reached the budget
   for (const l of String(text ?? '').split('\n')) {
     if (!l) continue;
     let j; try { j = JSON.parse(l); } catch { continue; }
-    const m = j.message;
-    if (j.type !== 'user' || !Array.isArray(m?.content)) { onWork(c, j); continue; }
-    for (const b of m.content) {   // one result at a time, so the call it closes is the one pushed last
-      const n = c.calls.length, before = unionMs(c.calls);
-      onWork(c, { ...j, message: { ...m, content: [b] } });
-      const call = c.calls.length > n ? c.calls[c.calls.length - 1] : null;
-      if (call?.kind !== 'test') continue;
-      const res = resultLines(b);
-      if (res.length && before >= budgetMs) reruns++;
-      for (const x of res) if (x[1] === 'FAIL') failed.add(x[2]);
-    }
+    onWork(c, j);
+    if (spent === null && j.type === 'user' && unionMs(c.calls) >= budgetMs) spent = Date.parse(j.timestamp);
   }
-  return { ms: unionMs(c.calls), failed: [...failed].sort(), reruns };
+  const mine = run ? rows.filter(r => r?.run === run) : [];
+  const failed = new Set(mine.filter(r => r.ok === false).map(r => fwd(String(r.file)).split('/').pop()));
+  return { ms: unionMs(c.calls), failed: [...failed].sort(), reruns: spent !== null && mine.some(r => Date.parse(r.at) > spent) ? 1 : 0 };
 }
 /** the wall time of a transcript's finished test calls, ms */
 export const testMsOf = text => testRunOf(text).ms;
-/** testRunOf a transcript file (Claude Code's hook payload names it: transcript_path); null when it cannot be read */
-export const readTestRun = (file, budgetMs) => { const t = file ? readOr(file) : null; return t === null ? null : testRunOf(t, budgetMs); };
+/** testRunOf a transcript file (Claude Code's hook payload names it: transcript_path) and the log of test cache folder `dir` (testcache.mjs
+ *  cacheDirOf); null when the transcript cannot be read */
+export function readTestRun(file, budgetMs, { run = null, dir = null } = {}) {
+  const t = file ? readOr(file) : null;
+  if (t === null) return null;
+  let rows = []; try { rows = run && dir ? cacheLog(dir) : []; } catch { /* an unreadable log: nothing failed */ }
+  return testRunOf(t, budgetMs, { run, rows });
+}
 
 // ---------- which test files a run runs (norn tests run --changed; the Done check) ----------
 const stem = f => (/\.m?js$/.test(f) && !f.startsWith('tests/') ? f.split('/').pop().replace(/\.m?js$/, '') : null);
