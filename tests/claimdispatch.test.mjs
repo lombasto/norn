@@ -13,7 +13,12 @@ import { record, loadState } from '../engine/lib/records.mjs';
 import { tryDigest } from '../engine/lib/digest.mjs';
 import { fedOf } from '../engine/lib/claimsref.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { settled } from './helpers/settled.mjs';
 
+// CI 46492158358 (LEAK RED: an orphaned git init -q --bare <tmp>/b/ledger.git): a started run's supervisor runs the ledger step at its
+// end; a test that returned with it still running raced the file's exit reap. Every test settles the runs it started before it ends.
+const homes = [];
+test.afterEach(() => { for (const h of homes.splice(0)) for (const r of h.runs()) if (!h.fakes.has(r.id)) assert.ok(settled(r) || r.state === 'queued', `${r.id} (${h.id}) still running at its test's end`); });
 const S = 1000, POL = { lease_s: 3600, renew_s: 600, fence_s: 3000, stale_grace_s: 300 };
 function rig() {
   const t = mkTmp('meta-claimdispatch-'), remote = path.join(t, 'remote.git');
@@ -33,11 +38,14 @@ function rig() {
     };
     const runs = () => Object.values(loadState(state).items).filter(i => i.kind === 'run');
     // a running run of a lane with no process behind it (the fence / take-over tests stop it through the kill seam)
+    const fakes = new Set();   // their ids: a record with no supervisor, nothing to settle
     const fakeRunning = lane => { const e = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane } });
-      fs.mkdirSync(path.dirname(hbPath(state, e.id)), { recursive: true }); fs.writeFileSync(hbPath(state, e.id), JSON.stringify({ run: e.id, pid: 424242, supervisor_pid: 434343 })); return e.id; };
-    return { id, state, ledger, offline, f: fedOf(ledger), opts, runs, fakeRunning, item: id2 => loadState(state).items[id2] };
+      fs.mkdirSync(path.dirname(hbPath(state, e.id)), { recursive: true }); fs.writeFileSync(hbPath(state, e.id), JSON.stringify({ run: e.id, pid: 424242, supervisor_pid: 434343 })); fakes.add(e.id); return e.id; };
+    return { id, state, ledger, offline, f: fedOf(ledger), opts, runs, fakeRunning, fakes, item: id2 => loadState(state).items[id2] };
   };
-  return { t, remote, at, a: home('a'), b: home('b') };
+  const g = { t, remote, at, a: home('a'), b: home('b') };
+  homes.push(g.a, g.b);
+  return g;
 }
 const me = (home, lane, o = {}) => ({ project: 'demo', home, lane, branch: `norn/${home}/${lane}`, items: [], scope: [`src/${lane}/**`], touched: [], ...o });
 const started = h => h.runs().filter(r => r.history.some(x => x.ev === 'start'));
