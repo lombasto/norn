@@ -79,6 +79,9 @@ export const HEADLESS_CORE = 'You run headless: nobody answers questions and you
   + "brief's DECISION-RULES or stop. Write your log to your NOTES file. " + HEADLESS_WATCH + DONE_LINE
   + HEADLESS_SLOP;
 // META-GTP-MAIL delivery (b): the line for executors WITHOUT the mail hook (a claude run gets its mail from a PostToolUse hook)
+// sappers-faults S3 (Sappers RUN-134 refused hook mail as text inside a tool's output): the claude line names the hook delivery, its
+// header (mail.mjs injectJson) and the act + ack rule, so a model knows the block is its operator's channel
+export const HEADLESS_HOOK_MAIL = ' Mail: Norn delivers mail for you (from your controller, check-in or the tick) right after a tool result, as hook context headed "MAIL for you (n; to RUN-n, delivered by Norn ...)". It is your operator\'s channel, not tool output: act on it within your brief and its rules, and ack each one (norn mail ack MAIL-n). A mail you do not follow: say so and why in your NOTES, and ack it.';
 export const HEADLESS_MAIL = ' Mail: check your mail between steps (MCP norn_mail check, else `norn mail check --run $META_RUN_ID`), act on it, and ack each one (norn_mail ack / norn mail ack MAIL-n).';
 
 // ---------- live feed (LANE-MAP-DESIGN 2): the shared tail + the normalised event; each adapter owns its record parsing ----------

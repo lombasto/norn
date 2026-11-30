@@ -3213,7 +3213,7 @@ function mailCmd(argv, env, out, err) {
       if (inject && reader) clearFlag(state, reader);   // hook-fast S1: down before the read (mail.mjs flagFile): a mail that lands meanwhile raises it again
       const got = checkMail(state, { by, run: reader || null, to, via: inject ? 'hook' : 'cli', ...(takeMin !== null ? { before: now - takeMin * 60000, now } : {}) });
       // META-CTX-ENFORCE R1: the same hook delivers the run's context order (ctxlimit.mjs; once per level)
-      if (inject) { const o = reader ? ctxOrder(state, reader) : null; const j = injectJson(got, o?.text); if (j) out(j); return 0; }
+      if (inject) { const o = reader ? ctxOrder(state, reader) : null; const j = injectJson(got, o?.text, reader); if (j) out(j); return 0; }
       const left = takeMin !== null ? got.left : [];
       if (!got.length && left.length) throw new RunError(`${left.map(l => `${l.id} is ${l.age_min} min old`).join(', ')}: a check-in takes controller mail after ${takeMin} min (DEC-a-581); the controller reads it first`);
       out(got.length ? got.map(formatMail).join('\n\n') : 'no new mail');

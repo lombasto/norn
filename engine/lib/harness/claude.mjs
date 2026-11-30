@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readdirS, readdirA, existsS, existsA } from '../fsnap.mjs';
-import { prompt, modeOf, readText, EMPTY, jsonObject, detectExe, HEADLESS_CORE, feedFiles, logLine, oneLine, argSummary, located, promptArg, slimInput, clip, cut } from './common.mjs';
+import { prompt, modeOf, readText, EMPTY, jsonObject, detectExe, HEADLESS_CORE, HEADLESS_HOOK_MAIL, feedFiles, logLine, oneLine, argSummary, located, promptArg, slimInput, clip, cut } from './common.mjs';
 // a read-only helper (norn delegate, design sec. 3): no project agent file, no shell / edit / subagent tools, no MCP servers
 export const CLAUDE_RO_NOPE = ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit', 'Agent'];
 const caps = { modes: ['write', 'read-only', 'no-tools'], resume: true, mcp: 'flag', output: 'final', usage: 'tokens+cost', skills: 'claude',
@@ -210,5 +210,5 @@ export const instructions = { family: 'claude', label: 'Claude Code', repo: ['CL
 export default {
   family: 'claude', caps, instructions, mailHook: true, command, profileArgs, probe, parse, endData, feed, chatCommand, chatEvents,
   detect: machine => detectExe(machine?.claude?.exe),
-  headless: HEADLESS_CORE + ' Tools: Claude Code tools; Bash is Git Bash (POSIX). Never end a turn waiting for a background job (it dies with you).',
+  headless: HEADLESS_CORE + HEADLESS_HOOK_MAIL + ' Tools: Claude Code tools; Bash is Git Bash (POSIX). Never end a turn waiting for a background job (it dies with you).',
 };
