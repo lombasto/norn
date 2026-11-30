@@ -72,7 +72,7 @@ test('a dropped deliverable is ended, not landed: its row is at its end, never d
   const r = s.row();
   assert.equal(r.record_state, 'dropped'); assert.equal(r.state, 'done'); assert.equal(r.at_target, true); assert.equal(r.due, false);
   assert.equal(r.rehearsal, null); assert.equal(r.resolve, null); assert.equal(r.why_not, null);
-  assert.deepEqual(r.dropped, { why: 'not wanted', by: 'owner', at: at(-1).toISOString() });
+  assert.deepEqual({ ...r.dropped, at: Date.parse(r.dropped.at) }, { why: 'not wanted', by: 'owner', at: at(-1).getTime() });
   assert.equal(isLanded(r), false, 'dropped is not on main'); assert.equal(landedOf(s.dlvs()[s.id]), null);
   assert.equal(laneShipped({ dlvs: [s.dlvs()[s.id]] }), null, 'a lane whose only deliverable is dropped is not shipped');
   assert.equal(whyNotMerged(r), null);

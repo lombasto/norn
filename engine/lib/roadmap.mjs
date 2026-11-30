@@ -8,7 +8,7 @@ import path from 'node:path';
 import { record, readEvents, recordsFile, loadState, loadShared, homeOf, laneIdIn, laneNameIn, homeOfId, copyItems } from './records.mjs';
 import { deliverablesView, deliverableConfig, lastInstall, mergeTimes } from './deliverables.mjs';
 import { scanRepo, makeGit } from './dlvgit.mjs';
-import { landedOf } from './dlvmerge.mjs';
+import { landedOf, lastEv } from './dlvmerge.mjs';
 import { gitDirs, refSha, memo } from './gitfacts.mjs';
 import { writeGuarded, writeGuardedAsync } from './views.mjs';
 import { stuckOf, stuckPolicy, mergesOf, stuckWords } from './stuck.mjs';
@@ -134,6 +134,8 @@ export function reach(node, W) {
   for (const l of L.lane) for (const d of W.dlvByLane[l] || []) dlvs.add(d);
   const br = new Map();
   for (const d of dlvs) {
+    // RM-b-69: dropped = ended, NOT on main: the item reads as if that deliverable were not there (not shipped, not 'waits for its merge')
+    if (d.dropped || d.record_state === 'dropped') continue;
     const sup = !!d.superseded || d.record_state === 'superseded', onMain = sup || d.state === 'merged' || d.state === 'installed';   // unknown = cannot tell: not on main
     const tgtInstall = W.hasInstall && d.target !== 'main';
     br.set(d.branch, { name: d.branch, dlv: d.id, state: sup ? 'superseded' : d.state, on_main: onMain, at_target: sup || (tgtInstall ? d.state === 'installed' : onMain),
@@ -264,7 +266,7 @@ export function unplacedOf(nodes, W) {
   }
   for (const [l, rs] of Object.entries(byLane)) if (!lanes.has(l))
     out.push({ kind: 'lane', id: W.lane(l), why: `${plural(rs.length, 'run')} in 3 d${rs.some(r => r.state === 'running') ? ', live now' : ''}` });
-  for (const d of W.dlv) if ((d.state === 'done' || d.state === 'unknown') && !d.superseded && d.record_state !== 'superseded' && !dlvs.has(d.id) && !brs.has(d.branch) && !(d.lane && lanes.has(d.lane)))
+  for (const d of W.dlv) if ((d.state === 'done' || d.state === 'unknown') && !d.superseded && !d.dropped && !['superseded', 'dropped'].includes(d.record_state) && !dlvs.has(d.id) && !brs.has(d.branch) && !(d.lane && lanes.has(d.lane)))
     out.push({ kind: 'dlv', id: d.id, why: `${d.branch} DONE ${Number(d.days ?? 0).toFixed(0)} d, not on main` });
   for (const i of Object.values(W.items)) if (i.kind === 'directive' && i.state === 'active' && !L.dir.includes(i.id))
     out.push({ kind: 'dir', id: i.id, why: String(i.data?.text ?? '').replace(/\s+/g, ' ').slice(0, 90) });
@@ -277,9 +279,10 @@ export const hasInstallTarget = project => deliverableConfig(project || {}).targ
 
 /** RM-46 S3 (SPEC 3.3): another home's deliverable (records.mjs copyItems) as a read-only deliverables row. Its git facts are that
  * home's: no git from here, only what its record says - LANE-TRUTH: landed by the one rule (dlvmerge.mjs landedOf: a merge that home
- * latched, or superseded) = merged and at its target; else done (the Inbox listed 133 of home a's merged DLVs as DONE, not merged). */
-export const dlvCopyRow = it => { const l = landedOf(it); return { id: it.id, home: it.home, readonly: true, record_state: it.state,
-  state: l && l.how !== 'superseded' ? 'merged' : 'done', target: 'main', at_target: !!l, ...(l && l.how !== 'superseded' ? { merged_how: l.how, merge_pr: l.pr } : {}),
+ * latched, or superseded) = merged and at its target; else done (the Inbox listed 133 of home a's merged DLVs as DONE, not merged).
+ * RM-b-69: a dropped one = done, at its end (ended, not landed), with its why. */
+export const dlvCopyRow = it => { const l = landedOf(it), dr = it.state === 'dropped' ? lastEv(it, ['drop']) : null; return { id: it.id, home: it.home, readonly: true, record_state: it.state,
+  state: l && l.how !== 'superseded' ? 'merged' : 'done', target: 'main', at_target: !!l || !!dr, ...(dr ? { dropped: { why: dr.data.why, by: dr.by, at: dr.ts } } : {}), ...(l && l.how !== 'superseded' ? { merged_how: l.how, merge_pr: l.pr } : {}),
   ...(it.state === 'superseded' ? { superseded: true } : {}), repo: it.data.repo ?? null, branch: it.data.branch ?? null, lane: it.data.lane ?? null, run: it.data.run ?? null,
   delivers: it.data.delivers ?? '', done_utc: it.data.done_utc ?? it.created, merges: mergeTimes(it) }; };
 /** worldOf() filled from the state dir, the deliverables view and git (the engine's scanRepo; branch / sha facts asked lazily) */

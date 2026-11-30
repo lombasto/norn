@@ -86,7 +86,8 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
 - `META deliverables --due` lists every deliverable DONE > 24 h and not merged, not parked (or its 7-day park expired), not yet
   asked. For each row: `META deliverables ask DLV-n` - ONE question per deliverable (it refuses a second; never one per tick).
 - Rule it like any Q: merge = the controller's (an install session when native; the check-in never merges); batch =
-  `META deliverables park DLV-n --why "batched: <install>"`; park = `--why "<the owner's reason>"`. Then `META rec apply`.
+  `META deliverables park DLV-n --why "batched: <install>"`; park = `--why "<the owner's reason>"`; drop (work that will not land: only on the owner's
+  answer or a DEC / DIR naming the DLV) = `META deliverables drop DLV-n --why W`. Then `META rec apply`.
 - Resolve: each row `META deliverables --resolve` lists (DONE, merge rehearsal conflicts or > resolve_behind behind main, not native, open, no live resolve run): `META deliverables resolve DLV-n` once (one cheap run on its own worktree via `norn run --queue`; it refuses native = install-session work).
 
 ## 2d. CI red on main (META-CIWATCH; the digest's "CI red on main" row: run, sha, failing tests; STATUS `CI main:` line)

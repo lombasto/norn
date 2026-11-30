@@ -80,7 +80,7 @@ export function follow(runs, r, seen = new Set()) {
 
 /**
  * makeEval(stateDir, { git }) -> cond => { met: bool, gone: why | null }. gone = the condition can no longer be met (Q withdrawn /
- * superseded, run killed / lost / withdrawn / ended not DONE, DIR revoked / superseded). Records are read once per evaluator.
+ * superseded, run killed / lost / withdrawn / ended not DONE, DLV dropped, DIR revoked / superseded). Records are read once per evaluator.
  * The real git's landing answers are memoized (landKey); an injected one (a test's) is asked every time.
  */
 export function makeEval(stateDir, { git = makeGit() } = {}) {
@@ -94,6 +94,7 @@ export function makeEval(stateDir, { git = makeGit() } = {}) {
   const merged = r => {
     const d = Object.values(dlvs()).find(x => x.data.run === r.id || x.history.some(h => h.ev === 'done' && h.data?.run === r.id));
     if (d?.state === 'superseded') return { met: true, gone: null };
+    if (d?.state === 'dropped') return { met: false, gone: `${d.id} dropped` };   // RM-b-69: ended, its work never lands
     const head = r.end?.head;
     if (!head) return { met: false, gone: `${r.id} ended done with no head sha evidence` };
     const repo = [d?.data.repo, r.data.worktree].find(p => p && fs.existsSync(p));
@@ -106,6 +107,7 @@ export function makeEval(stateDir, { git = makeGit() } = {}) {
       const d = dlvs()[c.id];
       if (!d) return { met: false, gone: `${c.id} does not exist` };
       if (d.state === 'superseded') return { met: true, gone: null };
+      if (d.state === 'dropped') return { met: false, gone: `${c.id} dropped` };
       const dd = d.data, gd = gitDirs(dd.repo || ''), br = r => (gd ? refSha(gd.common, r) : null);
       const extra = `dlv ${c.id} ${lastEv(d, ['done'])?.data?.tip || dd.tip} ${br(`refs/heads/${dd.branch}`)} ${br(`refs/remotes/origin/${dd.branch}`)} ${d.history.length}`;
       return { met: ask(dd.repo || '', 'main', extra, () => dlvMerged(d, { git }).merged), gone: null };   // DLV-MERGED-TRUTH: the one rule (dlvmerge.mjs)
