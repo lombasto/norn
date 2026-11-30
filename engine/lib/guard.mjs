@@ -11,11 +11,12 @@ import { loadState, record, readEvents, recordsFile, fold, RecordError } from '.
 import { measureRun, roleOfRun, familyOf, runTranscript, scan, transcriptTrace } from './standing.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { ctxRole, ctxLimits } from './ctxlimit.mjs';
+import { TOKEN_METHOD } from './tokens.mjs';
 
 export const GUARD_DEFAULTS = POLICY_DEFAULTS.guard;   // policy.guard (policy.mjs: the defaults + settings rows)
 export const GUARD_ACTIONS = ['let-run', 'mail', 'stop'];
-export const SOURCES_METHOD = '~tokens = characters / 4 of each piece of text a run appends (a tool result, the model\'s own text / thinking / tool inputs, '
-  + 'injected user / hook / mail text); it is cached by the next call and read again by every call after that (until a compaction drops the '
+export const SOURCES_METHOD = '~tokens of each piece of text a run appends (a tool result, the model\'s own text / thinking / tool inputs, '
+  + 'injected user / hook / mail text; an image a fixed ~1,500, not measured): ' + TOKEN_METHOD + '. Each piece is cached by the next call and read again by every call after that (until a compaction drops the '
   + 'context below half), so the cache reads it causes = ~tokens x those calls; share = that / the run\'s cache reads (main transcript)';
 const DAY = 86400000;
 export const guardPolicy = policy => ({ ...GUARD_DEFAULTS, ...(policy?.guard || {}) });
@@ -30,10 +31,9 @@ export function contextSources(t) {
   for (let i = 1; i < n; i++) if (ctx[i] < ctx[i - 1] / 2) resets.push(i);   // a compaction: what came before is gone
   const reads = at => Math.max(0, (resets.find(r => r > at) ?? n) - at - 1);
   const by = new Map();
-  for (const [at, src, chars] of t?.items || []) {
+  for (const [at, src, tok] of t?.items || []) {
     let x = by.get(src);
     if (!x) by.set(src, x = { key: src, cls: src.startsWith('tool:') ? 'tool' : src, tokens: 0, reread: 0 });
-    const tok = Math.round(chars / 4);
     x.tokens += tok; x.reread += tok * reads(at);
   }
   const share = v => (cr ? v / cr : null);
@@ -41,7 +41,7 @@ export function contextSources(t) {
   const t1 = n ? ctx[0] : 0, sr = t1 * reads(0);
   const tool = sources.filter(x => x.cls === 'tool').reduce((a, x) => a + x.reread, 0);
   return { turns: n, cache_read: cr, standing: { tokens: t1, reread: sr, share: share(sr) }, sources,
-    max: t?.max ? { ...t.max, tokens: Math.round(t.max.chars / 4) } : null, tool_share: share(tool), last_ctx: n ? ctx[n - 1] : null, ctx };
+    max: t?.max ? { ...t.max } : null, tool_share: share(tool), last_ctx: n ? ctx[n - 1] : null, ctx };
 }
 
 /** the hand-off line of a run's role (policy.context: ctxlimit.mjs ctxRole - check-ins their own row, the chat the controller's) */
