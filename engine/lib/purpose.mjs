@@ -11,6 +11,7 @@
 // No source at all = the finding 'no recorded driver' (lane norn-lifecycle's idle / orphan rules read it; this module only names it).
 import path from 'node:path';
 import { isMergeRun } from './checkins.mjs';
+import { laneIndex } from './laneindex.mjs';
 
 export const NO_DRIVER = 'no recorded driver';
 const num = id => Number(String(id).match(/(\d+)$/)?.[1] ?? 0);
@@ -23,19 +24,18 @@ const idsIn = (s, pre) => [...new Set(String(s ?? '').match(new RegExp(`\\b${pre
 const q = s => encodeURIComponent(s);
 // a landing run (MERGE, a re-staged MERGE2, a deliverable's conflict `resolve`) runs a brief about the merge, not the lane's objective
 const landing = d => isMergeRun(d) || /^(merge\d*|resolve)$/i.test(String(d?.stage ?? ''));
-const taskBriefs = (name, items) => [...new Set(Object.values(items).filter(r => r.kind === 'run' && r.data?.lane === name && r.data.brief && !landing(r.data))
-  .sort((a, b) => num(b.id) - num(a.id)).map(r => r.data.brief))];
-/** the brief files laneDriver may read for lane `name`, newest first (the dash primes them before the call) */
-export const laneBriefFiles = (name, items = {}, briefsDir = null) => { const f = taskBriefs(name, items); return f.length ? f : briefsDir ? [path.join(briefsDir, `${name}.md`)] : []; };
+const taskBriefs = (name, ix) => [...new Set(ix.runs(name).filter(r => r.data.brief && !landing(r.data)).map(r => r.data.brief))];
+/** the brief files laneDriver may read for lane `name`, newest first (the dash primes them before the call); ix = laneIndex(items), built once by a caller that reads many lanes */
+export const laneBriefFiles = (name, items = {}, briefsDir = null, ix = laneIndex(items)) => { const f = taskBriefs(name, ix); return f.length ? f : briefsDir ? [path.join(briefsDir, `${name}.md`)] : []; };
 const base = f => String(f).split(/[\\/]/).pop();   // a run's brief path is Windows-style (backslashes) on any platform
 
 /**
  * laneDriver(name, { items, roadmap, briefTitle, briefsDir, project }) -> { objective (one line) | null, sources: [{ kind, id, title, href }],
  * finding: NO_DRIVER | null }. items = loadState(...).items; roadmap = foldRoadmap(...) ({ items }); briefTitle(path) -> the brief's first
- * heading | null (missing); briefsDir = the project's briefs_dir (the lane's own brief); project = the dashboard's ?project= (hrefs).
+ * heading | null (missing); briefsDir = the project's briefs_dir (the lane's own brief); project = the dashboard's ?project= (hrefs);
+ * ix = laneIndex(items) (laneindex.mjs), passed by a caller that reads many lanes, else built here.
  * href: rm -> the Roadmap item, dir / dec -> Records, q -> Inbox, brief / doc -> the Docs viewer (key brief:<file> / doc:<path>).
  */
-const laneRuns = (name, items) => Object.values(items).filter(r => r.kind === 'run' && r.data?.lane === name).sort((a, b) => num(b.id) - num(a.id));
 // rm: lane links, then run links (newest run first), then the ids a brief heading names; a dropped item drives nothing
 function rmOf(name, runs, heads, roadmap) {
   const rmItems = Object.values(roadmap.items || {}).filter(it => it.state !== 'dropped');
@@ -44,17 +44,16 @@ function rmOf(name, runs, heads, roadmap) {
     .map(id => roadmap.items[id]);
 }
 
-export function laneDriver(name, { items = {}, roadmap = { items: {} }, briefTitle = () => null, briefsDir = null, project = '' } = {}) {
-  const at = `?project=${q(project)}&tab=`, all = Object.values(items);
-  const runs = laneRuns(name, items);
+export function laneDriver(name, { items = {}, roadmap = { items: {} }, briefTitle = () => null, briefsDir = null, project = '', ix = laneIndex(items) } = {}) {
+  const at = `?project=${q(project)}&tab=`, all = ix.all, runs = ix.runs(name);
   // the briefs the lane ran, newest first (a merge brief is about landing, not the objective); else the lane's own brief
-  const heads = laneBriefFiles(name, items, briefsDir).map(f => ({ file: f, head: briefTitle(f) })).filter(b => b.head);
+  const heads = laneBriefFiles(name, items, briefsDir, ix).map(f => ({ file: f, head: briefTitle(f) })).filter(b => b.head);
   const headIds = pre => [...new Set(heads.flatMap(b => idsIn(b.head, pre)))];
   const rm = rmOf(name, runs, heads, roadmap);
   // dir: scoped to the lane or named in a brief heading, not superseded (its restatement is scoped too)
   const dirs = all.filter(d => d.kind === 'directive' && !d.superseded_by && d.state !== 'revoked'
     && ((d.data?.scope || []).includes(name) || headIds('DIR').includes(d.id))).sort((a, b) => num(a.id) - num(b.id));
-  const qs = rm.length || dirs.length ? [] : all.filter(x => (x.kind === 'question' && x.state === 'open' || x.kind === 'decision') && x.data?.lane === name)
+  const qs = rm.length || dirs.length ? [] : ix.records(name).filter(x => x.kind === 'question' && x.state === 'open' || x.kind === 'decision')
     .sort((a, b) => num(a.id) - num(b.id));
   const sources = [
     ...rm.map(it => ({ kind: 'rm', id: it.id, title: plain(it.title), href: `${at}roadmap#rm-${it.id}` })),
@@ -86,11 +85,11 @@ export const ccType = s => String(s ?? '').match(/^(\w+)(\([^)]*\))?!?:/)?.[1]?.
 const themeOf = (it, roadmap) => { let n = it; for (let i = 0; n?.parent && i < 9; i++) n = roadmap.items?.[n.parent]; return n && n !== it && n.kind === 'theme' ? n : null; };
 
 /**
- * laneType(name, { items, roadmap, briefTitle, commits }) -> { type (one of LANE_TYPES) | null, signal (the words that decided it),
- * now: the stage of a landing run in flight (MERGE) | null }. commits = the conventional-commit subjects of the lane's branch tips.
+ * laneType(name, { items, roadmap, briefTitle, commits, ix }) -> { type (one of LANE_TYPES) | null, signal (the words that decided it),
+ * now: the stage of a landing run in flight (MERGE) | null }. commits = the conventional-commit subjects of the lane's branch tips; ix as laneDriver's.
  */
-export function laneType(name, { items = {}, roadmap = { items: {} }, briefTitle = () => null, commits = [] } = {}) {
-  const runs = laneRuns(name, items), last = runs[0]?.data, cur = runs.find(r => !landing(r.data)), d = cur?.data ?? {};
+export function laneType(name, { items = {}, roadmap = { items: {} }, briefTitle = () => null, commits = [], ix = laneIndex(items) } = {}) {
+  const runs = ix.runs(name), last = runs[0]?.data, cur = runs.find(r => !landing(r.data)), d = cur?.data ?? {};
   const now = last && landing(last) && ['queued', 'running'].includes(runs[0].state) ? last.stage : null, is = (type, signal) => ({ type, signal, now });
   if (name === 'checkin' || last?.kind === 'checkin') return is('check-in', `${runs[0]?.id ?? name}: a check-in`);
   if (d.agent === 'planner') return is('design', `${cur.id}: agent planner`);
