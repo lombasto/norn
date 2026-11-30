@@ -7,18 +7,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { fixture } from './helpers/dash-fixture.mjs';
+import { fixture, homeShipped } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 
 const SYNC = ['readFileSync', 'statSync', 'lstatSync', 'existsSync', 'readdirSync', 'openSync', 'readSync', 'fstatSync', 'closeSync',
   'writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'fsyncSync', 'accessSync', 'rmSync'];
 const CP_SYNC = ['spawnSync', 'execFileSync', 'execSync'];   // a sync child process blocks the loop for its whole run
-/** count every sync fs / child_process call until undo(); each as "<fn> <first engine frame>" */
-function census() {
+/** count every sync fs / child_process call until undo() (only: those whose first argument passes it); each as "<fn> <first engine frame>" */
+function census(only = null) {
   const seen = new Map(), orig = {};
   for (const [mod, k] of [...SYNC.map(k => [fs, k]), ...CP_SYNC.map(k => [cp, k])]) {
     orig[k] = mod[k];
     mod[k] = function (...a) {
+      if (only && !only(String(a[0] ?? ''))) return orig[k].apply(this, a);
       const fr = new Error().stack.split('\n').slice(2).filter(l => /engine[\\/]/.test(l) && !/fsnap\.mjs/.test(l)).slice(0, 3)   // the call < its callers
         .map(l => l.trim().replace(/^at /, '').replace(/\(?(file:\/+)?[A-Z]:.*?[\\/](engine[\\/])/i, '$2').replace(/\)$/, '')).join(' < ') || '?';
       const key = k + ' ' + fr; seen.set(key, (seen.get(key) || 0) + 1);
@@ -42,6 +43,24 @@ test('no warmed GET route makes a sync fs call', async () => {
     for (const r of ROUTES) {
       await fetch(f.url + r).then(x => x.text());   // warm: module loads, first folds
       const c = census();
+      let st; try { st = (await fetch(f.url + r)).status; } finally { c.undo(); }
+      const n = [...c.seen.values()].reduce((a, b) => a + b, 0);
+      if (n) out.push(`${r} (${st}): ${n} sync calls\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
+    }
+  } finally { await f.done(); }
+  assert.equal(out.length, 0, out.join('\n'));
+});
+
+// away-lanes S2: on a synced project the Lanes rows read the other homes' deliverable copies (othersShipped) - from the GET snapshot.
+// Counted: the calls on homes/<h>/copy/ (the synced fold's roadmap streams are read sync by loadRoadmap today - not this case's subject)
+test('no warmed Lanes GET on a synced project reads a deliverable copy sync', async () => {
+  const f = await fixture({ synced: true });
+  homeShipped(f);
+  const out = [];
+  try {
+    for (const r of ['/api/lanes', '/api/lanes?project=kestrel', '/api/lane?project=kestrel&lane=b/ship']) {
+      await fetch(f.url + r).then(x => x.text());
+      const c = census(p => /[\\/]homes[\\/][a-z0-9]+[\\/]copy[\\/]/.test(p));
       let st; try { st = (await fetch(f.url + r)).status; } finally { c.undo(); }
       const n = [...c.seen.values()].reduce((a, b) => a + b, 0);
       if (n) out.push(`${r} (${st}): ${n} sync calls\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));

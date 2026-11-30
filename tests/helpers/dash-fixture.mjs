@@ -48,6 +48,15 @@ export function homeCopy(S, root, t = new Date(Date.now() - 3600e3).toISOString(
   }
   return { B, to };
 }
+// away-lanes S2: on a synced fixture, home b gets lane ship (a landed DLV: its work is on main) and lane wait (no DLV), copied as the fetch does
+export function homeShipped(f) {
+  const B = path.join(f.root, 'home-b', 'kestrel'), R = e => record(B, e, { views: false }), to = path.join(f.pa.state, 'homes', 'b');
+  for (const name of ['ship', 'wait']) R({ kind: 'lane', ev: 'create', by: 'controller', data: { name } });
+  const d = R({ kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: 'owner/demo', branch: 'norn/b/ship', lane: 'ship', delivers: 'the ship door' } }).id;
+  R({ kind: 'deliverable', ev: 'merged', id: d, by: 'controller', data: { how: 'pr', pr: 51 } });
+  for (const [from, rel] of [['records.jsonl', 'records.jsonl'], ['deliverables.jsonl', 'copy/deliverables.jsonl']]) fs.copyFileSync(path.join(B, from), path.join(to, rel));
+  return { dlv: d };
+}
 
 export async function fixture(extra = {}) {
   const root = mkTmp('meta-dash-');
