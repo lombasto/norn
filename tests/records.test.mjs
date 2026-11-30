@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { ROLES, record, readEvents, fold, loadState, withLock, withLockAsync, RecordError, recordsFile } from '../engine/lib/records.mjs';
+import { ROLES, record, recordAsync, readEvents, fold, loadState, withLock, withLockAsync, RecordError, recordsFile } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -14,6 +14,40 @@ const tmp = () => mkTmp('meta-rec-');
 let tick = 0;
 const now = () => new Date(Date.UTC(2026, 9, 31, 2, 0, tick++));
 const rec = (dir, e) => record(dir, e, { now, views: false });
+
+for (const ev of ['queue', 'start']) test(`lane-live-work B1: ${ev} reopens its archived lane as launcher, naming the run`, () => {
+  const dir = tmp();
+  const l = rec(dir, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'again' } }).id;
+  rec(dir, { kind: 'lane', ev: 'archive', id: l, by: 'controller', data: {} });
+  const r = rec(dir, { kind: 'run', ev, by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'again' } });
+  const lane = loadState(dir).items[l], un = lane.history.at(-1);
+  assert.equal(lane.state, 'active'); assert.equal(un.ev, 'unarchive'); assert.equal(un.by, 'launcher'); assert.equal(un.data.run, r.id);
+});
+
+test('lane-live-work B3: rec unarchive by checkin stays refused', () => {
+  const dir = tmp(), l = rec(dir, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'again' } }).id;
+  rec(dir, { kind: 'lane', ev: 'archive', id: l, by: 'controller', data: {} });
+  assert.throws(() => rec(dir, { kind: 'lane', ev: 'unarchive', id: l, by: 'checkin', data: {} }), /role/);
+  assert.throws(() => rec(dir, { kind: 'lane', ev: 'unarchive', id: l, by: 'launcher', data: {} }), /role/);
+  assert.equal(loadState(dir).items[l].state, 'archived');
+});
+
+test('lane-live-work B extra batch: two queued runs reopen the lane once', () => {
+  const dir = tmp(), id = rec(dir, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'again' } }).id;
+  rec(dir, { kind: 'lane', ev: 'archive', id, by: 'controller', data: {} });
+  const rs = rec(dir, [1, 2].map(() => ({ kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'again' } })));
+  const l = loadState(dir).items[id]; assert.equal(l.state, 'active');
+  assert.equal(l.history.filter(h => h.ev === 'unarchive').length, 1); assert.equal(l.history.at(-1).data.run, rs[0].id);
+});
+
+test('lane-live-work B extra async: concurrent dispatches reopen once; no role can archive live work', async () => {
+  const dir = tmp(), id = rec(dir, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'again' } }).id;
+  rec(dir, { kind: 'lane', ev: 'archive', id, by: 'controller', data: {} });
+  const rs = await Promise.all([1, 2].map(() => recordAsync(dir, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'again' } }, { views: false })));
+  const l = loadState(dir).items[id]; assert.equal(l.state, 'active');
+  assert.equal(l.history.filter(h => h.ev === 'unarchive').length, 1); assert.ok(rs.some(r => r.id === l.history.at(-1).data.run));
+  for (const by of ['owner', 'controller', 'checkin', 'tick']) assert.throws(() => rec(dir, { kind: 'lane', ev: 'archive', id, by, data: { override: 'keep the live lane active' } }), /cannot be archived.*queued/);
+});
 
 // The design's role table (META-GENERAL-DESIGN 3.4), written out independently of the implementation.
 // O = owner-acting roles (owner + dashboard, the owner's buttons); migration (S2 importer) may replay every event.
@@ -23,7 +57,7 @@ const SPEC = {
     answer: O, apply: [...C, ...K], supersede: [...C, ...K], withdraw: [...C, ...K], reopen: O },
   decision: { create: [...C, ...K, ...O], overrule: O, supersede: [...C, ...K] },
   directive: { create: O, done: [...C, ...K], supersede: [...C, ...K, ...O], revoke: O },
-  lane: { create: [...O, ...C, ...K], park: [...C, ...K], unpark: [...C, ...K], done: [...C, ...K], archive: [...O, ...C, ...K, 'tick'], unarchive: [...O, ...C] },   // META-OOTB F-1: the owner opens a lane (norn lane new, the dashboard's first task) - additive; lifecycle.mjs: the check-in archives an idle / stopped lane, the tick by its rules
+  lane: { create: [...O, ...C, ...K], park: [...C, ...K], unpark: [...C, ...K], done: [...C, ...K], archive: [...O, ...C, ...K, 'tick'], unarchive: [...O, ...C, ...L] },   // launcher unarchives only for this lane's live run
   run: { start: L, end: L, lost: [...L, ...S], kill: [...O, ...C], review: [...K, ...C, ...L] },   // META-CHECKIN-DIET R1: the launcher reviews a routine end (checkins.mjs)
 };
 
@@ -59,7 +93,11 @@ function fixture(kind, ev) {
     if (ev === 'create') return { dir, data: { name: 'gen', worktree: 'w', notes: 'n', branch: 'b' } };
     const l = rec(dir, { kind, ev: 'create', by: 'controller', data: { name: 'gen' } }).id;
     if (ev === 'unpark') rec(dir, { kind, ev: 'park', id: l, by: 'controller', data: { why: 'w' } });
-    if (ev === 'unarchive') rec(dir, { kind, ev: 'archive', id: l, by: 'controller', data: {} });
+    if (ev === 'unarchive') {
+      const r = rec(dir, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen' } });
+      rec(dir, { kind, ev: 'archive', id: l, by: 'migration', data: {} });
+      return { dir, id: l, data: { run: r.id } };
+    }
     return { dir, id: l, data: ev === 'park' ? { why: 'w' } : {} };
   }
   if (kind === 'run') {

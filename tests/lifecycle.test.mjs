@@ -22,6 +22,19 @@ const lane = (state, name, ms, o = {}) => rec(state, { kind: 'lane', ev: 'create
 const archives = (state, name) => loadState(state).items[`L:${name}`].history.filter(h => h.ev === 'archive');
 const noGit = () => null;   // no repo: nothing counts merged by git (rulings only)
 
+for (const live of ['queued', 'claimed', 'running']) test(`lane-live-work B2: tick reopens an archived lane with a ${live} run already on disk`, () => {
+  const state = mkTmp('lc-live-'); lane(state, 'again', T0);
+  rec(state, { kind: 'lane', ev: 'archive', id: 'L:again', by: 'controller', data: {} });
+  // Old state: bypass today's writer, which must reopen in the queue/start act.
+  fs.writeFileSync(recordsFile(state, 'run'), JSON.stringify({ v: 1, seq: 1, ts: new Date(T0).toISOString(), kind: 'run', ev: live === 'running' ? 'start' : 'queue', to: live,
+    id: 'RUN-1', by: 'launcher', run: null, data: { kind: 'worker', executor: 'claude', lane: 'again' } }) + '\n');
+  tickLanes(state, { now: T0 + H, git: noGit, dry: true });
+  assert.equal(loadState(state).items['L:again'].state, 'archived', 'dry means no writes');
+  tickLanes(state, { now: T0 + H, git: noGit });
+  const l = loadState(state).items['L:again']; assert.equal(l.state, 'active');
+  assert.equal(l.history.at(-1).ev, 'unarchive'); assert.equal(l.history.at(-1).by, 'launcher'); assert.equal(l.history.at(-1).data.run, 'RUN-1');
+});
+
 test('home lane rules skip another home without its runs, while keeping own idle lanes and foreign board rows', () => {
   const state = mkTmp('lc-home-rules-'), other = mkTmp('lc-other-home-');
   for (const [dir, id] of [[state, 'a'], [other, 'b']]) {
@@ -118,7 +131,7 @@ test('a done lane whose work is merged is archived archive_days after its end (b
   assert.equal(loadState(state).items['L:merged'].state, 'active');
 });
 
-test('the archived lane\'s worktree goes only when clean and on main; a dirty one stays, recorded as work at risk', () => {
+test('lane-live-work A: only the clean landed lane archives; a dirty lane and its worktree stay active', () => {
   const t = mkTmp('lc-wt-'), repo = path.join(t, 'repo'), state = path.join(t, 'state', 'p');
   const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
   const g = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -132,9 +145,9 @@ test('the archived lane\'s worktree goes only when clean and on main; a dirty on
     rec(state, { kind: 'run', ev: 'landed', id, by: 'checkin', data: { why: 'DEC-2' } });
   }
   const out = tickLanes(state, { now: T0 + 2 * H, project: { root: repo } });
-  assert.deepEqual(out.map(x => [x.id, x.worktree]).sort(), [['L:clean', 'removed'], ['L:dirty', 'kept']]);
+  assert.deepEqual(out.map(x => [x.id, x.worktree]), [['L:clean', 'removed']]);
   assert.equal(fs.existsSync(clean), false); assert.equal(fs.readFileSync(path.join(dirty, 'wip.txt'), 'utf8'), 'not committed');
-  assert.match(archives(state, 'dirty')[0].data.at_risk, /uncommitted changes/);
+  assert.equal(archives(state, 'dirty').length, 0); assert.equal(loadState(state).items['L:dirty'].state, 'active');
 });
 
 test('the gate probe: a lane with a live run is never idle; a lane rule wakes the check-in only for its own findings', () => {
