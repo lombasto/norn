@@ -19,7 +19,8 @@ parsed throws: the reader never answers with a guess. From the shell, the same d
 
 - File: `<state>/code/signals.json`, beside `<state>/code/index.json` (the `norn code history` index).
 - Written by `norn code history`, in the same run as the index and from the same commit. The tick starts `norn code history`
-  detached when HEAD is not the index's commit, so the signals follow the index.
+  detached when HEAD is not the index's commit, or when the index's `tokens_v` is not the token counter's version (`TOKENS_V`,
+  engine/lib/tokens.mjs), so the signals follow the index. The index holds per file `tokens` and `test_tokens` (codeindex.mjs header).
 - Stamp: `sha` (the indexed commit, 12 hex) and `at` (ISO time of the run). A consumer that needs HEAD's answer compares `sha` with
   `git rev-parse --short=12 HEAD`; a different sha means the signals describe that older commit.
 - A monorepo project indexes its own folder: every path is relative to that folder, and only changes inside it count.
