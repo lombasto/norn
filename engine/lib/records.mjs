@@ -108,6 +108,8 @@ export const KINDS = {
     unpark: { from: ['parked'], to: 'open', roles: [...CK, ...OWNER] },
     // META-GTP-MERGEQ piece 0: the work landed another way (another DLV, or a port commit): terminal, never resurfaces
     supersede: { from: ['open', 'parked'], to: 'superseded', roles: [...CK, ...OWNER] },
+    // RM-b-69: the owner does not want the work on main { why, q? }: terminal - ended, NOT landed (never asked, merged or listed again)
+    drop: { from: ['open', 'parked'], to: 'dropped', roles: [...CK, ...OWNER] },
     // RM-7: norn merge-land opened (or found open) the branch's PR to main: { url, number, repo, head, base, merge, run? }
     pr: { from: ['open', 'parked'], to: null, roles: ['launcher', ...CK] },
     // DLV-MERGED-TRUTH: its work is on main { how: pr | git | equivalent | ruling, tip?, pr?, url?, merge_commit?, merged_at?, why?, q? };
@@ -671,13 +673,14 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       str(d.repo, 'repo'); str(d.branch, 'branch', { max: 200 }); str(d.delivers, 'delivers', { max: 300, req: false });
       oneOf(d.target, 'target', ['main', 'install'], false);
       for (const k of ['lane', 'run', 'tip', 'done_utc', 'main', 'source']) str(d[k], k, { req: false });
-      const dup = Object.values(st.items).find(i => i.kind === 'deliverable' && normRepo(i.data.repo) === normRepo(d.repo) && i.data.branch === d.branch);
+      // RM-b-69: a dropped record ended its branch's old work; new work on that branch is a fresh deliverable (deliverables.mjs onRunDone)
+      const dup = Object.values(st.items).find(i => i.kind === 'deliverable' && i.state !== 'dropped' && normRepo(i.data.repo) === normRepo(d.repo) && i.data.branch === d.branch);
       if (dup) fail(`${d.repo} ${d.branch} already has ${dup.id}`);
     }
     if (ev === 'done') for (const k of ['run', 'tip', 'done_utc']) str(d[k], k, { req: false });
     if (ev === 'merged') { oneOf(d.how, 'how', ['pr', 'git', 'equivalent', 'ruling']); for (const k of ['tip', 'url', 'merge_commit', 'merged_at', 'why', 'q']) str(d[k], k, { req: false, max: 600 }); }
     if (ev === 'still_open') for (const k of ['why', 'q']) str(d[k], k, { req: false, max: 600 });
-    if (ev === 'park') { str(d.why, 'why', { max: 600 }); str(d.q, 'q', { req: false }); }
+    if (ev === 'park' || ev === 'drop') { str(d.why, 'why', { max: 600 }); str(d.q, 'q', { req: false }); }
     if (ev === 'supersede') {
       str(d.why, 'why', { max: 600 }); str(d.by, 'by');
       if (new RegExp(`^${NID('DLV')}$`).test(d.by)) {
@@ -973,10 +976,10 @@ function madeUnder(stateDir, d, by, run) {
   const model = r.data.model, effort = r.data.effort ?? null;
   return { ...rest, made_under: { model, effort, below_floor: checkinBelow({ model, effort }).length > 0 } };
 }
-// NORN-WATCH S4: a deliverable a queued run takes as an input (queue field `inputs`) cannot be parked under it
-function inputGuard(stateDir, id) {
+// NORN-WATCH S4: a deliverable a queued run takes as an input (queue field `inputs`) cannot be parked (RM-b-69: or dropped) under it
+function inputGuard(stateDir, id, word) {
   const q = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items).find(r => r.state === 'queued' && (r.data.inputs || []).includes(id));
-  if (q) fail(`${id} cannot be parked: queued run ${q.id}${q.data.lane ? ` (lane ${q.data.lane})` : ''} lists it in its inputs - withdraw that run first (norn stop ${q.id})`);
+  if (q) fail(`${id} cannot be ${word}: queued run ${q.id}${q.data.lane ? ` (lane ${q.data.lane})` : ''} lists it in its inputs - withdraw that run first (norn stop ${q.id})`);
 }
 
 /**
@@ -1146,7 +1149,7 @@ function recordCtx(stateDir, evIn, opts) {
     }
     if (kind === 'lane' && ev.ev === 'archive' && ev.by !== 'migration') archiveGuard(stateDir, laneName(ev.id || '', stateDir), ev);
     if (kind === 'waiver' && ev.ev === 'create' && ev.by === 'checkin') waiverGuard(stateDir, ev.data || {});
-    if (kind === 'deliverable' && ev.ev === 'park' && ev.by !== 'migration') inputGuard(stateDir, ev.id);
+    if (kind === 'deliverable' && ['park', 'drop'].includes(ev.ev) && ev.by !== 'migration') inputGuard(stateDir, ev.id, ev.ev === 'drop' ? 'dropped' : 'parked');
     if (kind === 'mail') mailGuard(stateDir, ev, run, st);
     // META-Q-RECONCILE R1: an owner pick in a decision closes the Q it answers in the same step, or the write is refused
     const caller = ev.by;

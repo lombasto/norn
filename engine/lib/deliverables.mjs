@@ -20,6 +20,9 @@ export const DEFAULTS = { main: 'main', remote: 'origin', branches: ['feat/*', '
   receipt_keys: ['main_merge', 'main_pins_changelog', 'source_head'], receipt_re: '\\bmain\\s+([0-9a-f]{7,40})\\b',
   target: 'install', ask_after_h: 24, park_days: 7, resolve_behind: 100 };
 const DAY = 864e5;
+// RM-b-69 S2: the hours a deliverable's PR may stay open before the owner is asked (project policy.pr.stuck_h, a Settings row); 0 = never
+export const PR_STUCK_H = POLICY_DEFAULTS.pr.stuck_h;
+export const prStuckH = pol => { const n = pol?.pr?.stuck_h; return typeof n === 'number' && n >= 0 ? n : PR_STUCK_H; };
 
 // project.json `deliverables` over the defaults; repo defaults to the project root
 export function deliverableConfig(project = {}) {
@@ -104,9 +107,10 @@ const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'M
  * One row per deliverable. opts: { stateDir, project, now (ms), git (makeGit()), questions (records items, default loaded) }
  * Row: id, record_state open|parked, state done|merged|installed|unknown (cannot tell), state_word, subject (the tip's), merged_how pr|git|equivalent|ruling,
  * merge_commit, merged_at, merge_pr, merge_latched, unknown_why, ruling (the open Q-n asking the owner), target, at_target, repo, branch, lane, run, delivers, tip,
- * done_utc, days, behind, ahead, native, native_files, park {why, days, expired} | null, asked (Q-n since the last park) | null, due,
+ * done_utc, days, behind, ahead, native, native_files, park {why, days, expired} | null, superseded {by, why, at} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
+ * due (no held PR: DONE past ask_after_h; a held PR: closed without a merge, or stuck),
  * why_not (OVERVIEW-TRUTH 2, dlvwhy.mjs whyNotMerged: a DONE row's reason it is not merged, { kind, text, warn, run?, url? }) | null,
- * pr (the last PR) | null, prs (every PR, newest first: url, number, run, opened, state, merged_at, closed_at; prsOf),
+ * pr (the last PR not ended before the last DONE: url, number, state open | approved | closed, since, stuck) | null, prs (every PR, newest first: url, number, run, opened, state, merged_at, closed_at; prsOf),
  * merges (every latched merge's time, every round's: mergeTimes - the stuck clock counts a reused deliverable's past merges after a newer DONE).
  * refresh (git-perf S1; `norn branches --refresh`): ask the slow landing rules again for the tips whose answer predates main's last move.
  */
@@ -114,7 +118,7 @@ const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'M
 export const mergeTimes = it => it.history.filter(h => h.ev === 'merged').map(h => h.data?.merged_at || h.ts);
 export function deliverablesView({ stateDir, project = {}, now = Date.now(), git = makeGit(), questions = null, refresh = false } = {}) {
   const t0 = Date.now();
-  const cfg = deliverableConfig(project);
+  const cfg = deliverableConfig(project), stuckH = prStuckH(project.policy);
   const items = Object.values(loadDeliverables(stateDir));
   const cache = readCache(stateDir), before = JSON.stringify(cache), prCache = readPrs(stateDir);
   const install = lastInstall(cfg);
@@ -135,27 +139,35 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const parkEv = it.state === 'parked' ? lastEv(it, ['park']) : null;
     // META-GTP-MERGEQ piece 0: superseded = terminal (the work landed another way): at its target, never due / resolved / rehearsed
     const supEv = it.state === 'superseded' ? lastEv(it, ['supersede']) : null;
+    // RM-b-69: dropped = terminal too, but ENDED, not landed: at its end (out of the default list), never due / resolved / rehearsed / merged
+    const dropEv = it.state === 'dropped' ? lastEv(it, ['drop']) : null, dropped = dropEv ? { why: dropEv.data.why, by: dropEv.by, at: dropEv.ts } : null, ended = !!(supEv || dropEv);
     // the PR norn merge-land opened; land-reuse (DEC-b-56): one that merged or closed before the last DONE was an earlier round's (a
     // reused deliverable, ci-fix): in prs, not the row's pr, so the queue lands the new round and why_not claims no open PR
-    const prEv = lastEv(it, ['pr']), pr = prEv?.data?.url && !prEnded(it, prEv.data.url, prCache, Date.parse(doneUtc)) ? { url: prEv.data.url, number: prEv.data.number ?? null } : null;
+    // RM-b-69 S2: its state from the tick's GitHub answer (none yet: open), since = merge-land's record of it, stuck = open past policy.pr.stuck_h
+    const prEv = lastEv(it, ['pr']), prOn = !!prEv?.data?.url && !prEnded(it, prEv.data.url, prCache, Date.parse(doneUtc));
+    const prSt = prOn ? (prCache[prEv.data.url] ? prWord(prCache[prEv.data.url]) : 'open') : null;
+    const pr = prOn ? { url: prEv.data.url, number: prEv.data.number ?? null, state: prSt, since: prEv.ts,
+      stuck: ['open', 'approved'].includes(prSt) && stuckH > 0 && now - Date.parse(prEv.ts) > stuckH * 3600e3 } : null;
     const superseded = supEv ? { by: supEv.data.by, why: supEv.data.why, at: supEv.ts } : null;
     const park = parkEv ? { why: parkEv.data.why, by: parkEv.by, at: parkEv.ts, days: +((now - Date.parse(parkEv.ts)) / DAY).toFixed(1),
       expired: now - Date.parse(parkEv.ts) > cfg.park_days * DAY } : null;
-    const since = Date.parse((lastEv(it, ['park', 'unpark']) || it.history[0]).ts);
+    const since = Date.parse((lastEv(it, ['park', 'unpark', 'pr']) || it.history[0]).ts);   // RM-b-69 S2: a new PR starts a new ask cycle
     // OVERVIEW-TRUTH (1): a landed row asks nothing - its question is withdrawn by the tick (closeLandedQuestions), never shown as 'asked'
     const asked = m ? null : qs.filter(q => q.data?.deliverable === it.id && !q.data?.ruling && Date.parse(q.created) >= since).sort((a, b) => Date.parse(b.created) - Date.parse(a.created))[0]?.id ?? null;
     const days = +((now - Date.parse(doneUtc)) / DAY).toFixed(1);
-    const due = !superseded && state === 'done' && now - Date.parse(doneUtc) > cfg.ask_after_h * 3600e3 && (!park || park.expired) && !asked;
+    // RM-b-69 S2: a held PR (not merged) is the ask while it is open and young; closed without a merge, or stuck, it is due at once
+    const held = pr && pr.state !== 'merged';
+    const due = !ended && state === 'done' && (held ? pr.state === 'closed' || pr.stuck : now - Date.parse(doneUtc) > cfg.ask_after_h * 3600e3) && (!park || park.expired) && !asked;
     // META-DLV-R2: the merge rehearsal of a DONE tip onto main, and the resolve flag (conflict, or more than resolve_behind behind)
-    const rehearses = !superseded && state === 'done' && sc.s && g.tip;
+    const rehearses = !ended && state === 'done' && sc.s && g.tip;
     if (rehearses) sc.want.push(g.tip);
     return () => {   // the rehearsals of every row first, batched per repo (ENGINE-GIT, DEC-88: one merge-tree per repo)
     const rehearsal = rehearses ? sc.s.rehearse(g.tip) : null;
-    const resolve = state !== 'done' || superseded ? null : rehearsal && !rehearsal.clean ? { why: `conflict: ${rehearsal.files.join(', ')}` }
+    const resolve = state !== 'done' || ended ? null : rehearsal && !rehearsal.clean ? { why: `conflict: ${rehearsal.files.join(', ')}` }
       : Number.isFinite(g.behind) && g.behind > cfg.resolve_behind ? { why: `${g.behind} behind main (> ${cfg.resolve_behind})` } : null;
-    return { id: it.id, record_state: it.state, state, target, at_target: at_target || !!superseded, repo: fwd(d.repo), branch: d.branch, lane: d.lane ?? null, run: lastDone?.data?.run || d.run || null,
+    return { id: it.id, record_state: it.state, state, target, at_target: at_target || ended, repo: fwd(d.repo), branch: d.branch, lane: d.lane ?? null, run: lastDone?.data?.run || d.run || null,
       delivers: d.delivers ?? g.subject ?? '', subject: g.subject ?? null, tip: g.tip, done_tip: tipAtDone, branch_exists: g.exists ?? null, done_utc: doneUtc, days, behind: g.behind, ahead: g.ahead,
-      native: g.native, native_files: g.native_files, pr, prs: prsOf(it, state === 'merged' || state === 'installed' || !!superseded, prCache), merges: mergeTimes(it), park, asked, due, rehearsal, resolve, ...(superseded ? { superseded } : {}),
+      native: g.native, native_files: g.native_files, pr, prs: prsOf(it, state === 'merged' || state === 'installed' || !!superseded, prCache), merges: mergeTimes(it), park, asked, due, rehearsal, resolve, ...(superseded ? { superseded } : {}), ...(dropped ? { dropped } : {}),
       merged_how: m?.how ?? null, merge_commit: m?.merge_commit ?? null, merged_at: m?.merged_at ?? null, merge_pr: m?.pr ?? null, merge_latched: !!m?.latched,
       unknown_why: j.unknown, ruling: rulingOf(it.id) };
     };
@@ -215,7 +227,8 @@ function worktrees(repo, git) {
     return r;
   };
 }
-const findDlv = (items, repo, branch) => Object.values(items).find(i => sameRepo(i.data.repo, repo) && i.data.branch === branch) || null;
+// live: not dropped (RM-b-69: a later DONE on a dropped branch is new work, a fresh deliverable; a dropped one refuses its `done`)
+const findDlv = (items, repo, branch, { live = false } = {}) => Object.values(items).find(i => !(live && i.state === 'dropped') && sameRepo(i.data.repo, repo) && i.data.branch === branch) || null;
 
 /** Dry run: { rows [{ repo, branch, tip, evidence RUN-n | null (a DONE run; a lane's NOTES are never evidence: gap #3), run, lane, delivers, done_utc, days, behind, ahead, native, action }], scanned, merged, install, git } */
 export function backfillPlan({ stateDir, project = {}, now = Date.now(), git = makeGit() } = {}) {
@@ -304,7 +317,7 @@ export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
   if (!info || isMainBranch(info.branch) || nothingOffMain(r.data.worktree, info.tip, git)) return null;
   const opts = { views: false, ...(now ? { now } : {}) };
   const done_utc = endTs(r);
-  const ex = findDlv(loadDeliverables(stateDir), info.repo, info.branch);
+  const ex = findDlv(loadDeliverables(stateDir), info.repo, info.branch, { live: true });
   if (ex) return record(stateDir, { kind: 'deliverable', ev: 'done', id: ex.id, by: 'launcher', data: { run: r.id, tip: info.tip, done_utc } }, opts);
   const delivers = heading(r.data.brief) || heading(r.data.notes) || info.branch;
   const data = Object.fromEntries(Object.entries({ repo: info.repo, branch: info.branch, tip: info.tip, lane: r.data.lane, run: r.id, delivers, done_utc, source: 'run' }).filter(([, v]) => v));
@@ -326,33 +339,48 @@ export function mergeBacklog(rows = [], { now = Date.now(), max = POLICY_DEFAULT
 export const backlogMax = policy => policy?.merge?.backlog_max ?? POLICY_DEFAULTS.merge.backlog_max;
 export const rehearsalWord = r => !r.rehearsal ? '' : r.rehearsal.clean ? 'clean'
   : `conflict: ${r.rehearsal.files.slice(0, 3).join(', ')}${r.rehearsal.files.length > 3 ? ` +${r.rehearsal.files.length - 3}` : ''}`;
+/** RM-b-69 S2: a row's PR in words: PR #n | PR #n closed | PR #n open (stuck) */
+export const prWords = pr => `PR #${pr.number ?? '?'}${pr.state === 'closed' ? ' closed' : pr.stuck ? ' open (stuck)' : ''}`;
 // one listing line: id, state, age, behind main, native, branch, its PR, how it merged / why Norn cannot tell, why it is not merged (not when
 // that why is its open PR: the PR column already says so),
 // park / question, merge rehearsal, what it delivers
 export function formatDeliverable(r) {
   const how = r.state === 'unknown' ? `${r.state_word}${r.ruling ? ` (ruling ${r.ruling})` : ''}` : r.merged_how === 'equivalent' || r.merged_how === 'ruling' ? `merged (${r.merged_how})` : '';
-  const flag = [how, r.why_not?.kind === 'pr' ? '' : r.why_not?.text, r.superseded ? `superseded by ${r.superseded.by}: ${r.superseded.why}` : r.park ? `parked ${Math.floor(r.park.days)}d${r.park.expired ? ' (expired)' : ''}: ${r.park.why}` : r.asked ? `asked ${r.asked}` : r.due ? 'DUE' : ''].filter(Boolean).join(' | ');
+  const flag = [how, r.why_not?.kind === 'pr' ? '' : r.why_not?.text, r.superseded ? `superseded by ${r.superseded.by}: ${r.superseded.why}` : r.dropped ? `dropped: ${r.dropped.why}` : r.park ? `parked ${Math.floor(r.park.days)}d${r.park.expired ? ' (expired)' : ''}: ${r.park.why}` : r.asked ? `asked ${r.asked}` : r.due ? 'DUE' : ''].filter(Boolean).join(' | ');
   const mt = rehearsalWord(r);
   return [r.id, pad(r.state, 9), pad(`${r.days}d`, 7), pad(r.behind === null ? '' : `-${r.behind}`, 6), pad(r.native === null ? '?' : r.native ? 'native' : '', 6),
-    pad(r.branch, 34), r.pr ? `PR #${r.pr.number ?? '?'} |` : '', flag ? flag + ' |' : '', mt ? mt + ' |' : '', pad(r.delivers, 80).trimEnd()].join(' ').replace(/ +\| ?$/, '');
+    pad(r.branch, 34), r.pr ? `${prWords(r.pr)} |` : '', flag ? flag + ' |' : '', mt ? mt + ' |' : '', pad(r.delivers, 80).trimEnd()].join(' ').replace(/ +\| ?$/, '');
 }
 
 /**
- * The check-in's question for a due deliverable (DELIVERABLES-SPEC 4): ONE per deliverable per park cycle, never one per tick.
- * Refuses (returns { refused }) when the deliverable is merged, already asked since its last park / unpark, or parked and quiet.
+ * The check-in's question for a due deliverable (DELIVERABLES-SPEC 4): ONE per deliverable per cycle, never one per tick. A cycle
+ * starts at the last park, unpark or PR. Refuses (returns { refused }) when the deliverable is merged, ended, its PR open and young
+ * (RM-b-69 S2: the PR is the ask itself), already asked this cycle, or parked and quiet. A held PR (closed without a merge, or stuck)
+ * asks "reopen, park or drop?" (prQuestion), else "merge, batch or park?" (mergeQuestion).
  * opts: { project, by (checkin | controller), now (() => Date, the record clock), nowMs (view clock), git }
  */
 export function askDeliverable(stateDir, id, { project = {}, by = 'checkin', now, nowMs, git } = {}) {
-  const cfg = deliverableConfig(project);
-  const row = deliverablesView({ stateDir, project, now: nowMs ?? (now ? now().getTime() : Date.now()), ...(git ? { git } : {}) }).rows.find(r => r.id === id);
+  const cfg = deliverableConfig(project), ms = nowMs ?? (now ? now().getTime() : Date.now()), stuckH = prStuckH(project.policy);
+  const row = deliverablesView({ stateDir, project, now: ms, ...(git ? { git } : {}) }).rows.find(r => r.id === id);
   if (!row) return { refused: `${id} does not exist` };
+  if (row.dropped) return { refused: `${id} is dropped (${row.dropped.why}): nothing to ask` };
   if (row.state !== 'done') return { refused: `${id} is ${row.state}: nothing to ask` };
   if (row.superseded) return { refused: `${id} is superseded by ${row.superseded.by}: nothing to ask` };
-  if (row.asked) return { refused: `${id} already asked ${row.asked} (one question per deliverable; a park resurfaces after ${cfg.park_days} d)` };
+  const held = row.pr && row.pr.state !== 'merged' ? row.pr : null;
+  if (held && held.state !== 'closed' && !held.stuck)
+    return { refused: `${id}: PR #${held.number ?? '?'} is open: it waits for the owner on GitHub (${stuckH ? `asked again after ${stuckH} h` : 'never asked while open: policy.pr.stuck_h is 0'})` };
+  if (row.asked) return { refused: `${id} already asked ${row.asked} (one question per deliverable; a park resurfaces after ${cfg.park_days} d, a new PR starts a new cycle)` };
   if (row.park && !row.park.expired) return { refused: `${id} is parked (${row.park.why}); it comes back after ${cfg.park_days} d` };
-  const days = Math.floor(row.days);
-  let title = `${id} ${row.branch}: done ${days} d, not on main - merge, batch or park?`;
-  if (title.length > 120) title = title.slice(0, 119) + '~';
+  const data = held ? prQuestion(row, cfg, ms, by) : mergeQuestion(row, cfg, by);
+  const e = record(stateDir, { kind: 'question', ev: 'create', by, data }, { views: project.views || {}, ...(now ? { now } : {}) });
+  return { id: e.id };
+}
+const title120 = s => s.length > 120 ? s.slice(0, 119) + '~' : s;
+const qData = (row, title, body, options, recommend) => ({ title: title120(title), lane: row.lane ?? row.branch.split('/').pop(), body, options, recommend,
+  class: 'iii', blocks: [], source: `deliverable ${row.id}`, deliverable: row.id });
+// "merge, batch or park?": a DONE row with no held PR, past ask_after_h
+function mergeQuestion(row, cfg, by) {
+  const { id } = row;
   const nat = row.native === null ? 'native: unknown' : row.native ? `NATIVE (${row.native_files.join(', ')}${row.native_files.length >= 5 ? ', ...' : ''})` : 'no native code';
   const body = [`${id}: ${row.delivers}`, `repo ${row.repo}, branch ${row.branch} at ${String(row.tip).slice(0, 9)}, lane ${row.lane ?? '-'}, DONE run ${row.run ?? '-'} (${row.done_utc})`,
     `${row.behind ?? '?'} commits behind main, ${row.ahead ?? '?'} ahead; ${nat}; target ${row.target}.`,
@@ -362,23 +390,54 @@ export function askDeliverable(stateDir, id, { project = {}, by = 'checkin', now
     { key: 'batch', text: `batch it into the next fast install: \`norn deliverables park ${id} --why "batched: <install>"\``, cost: 'waits for that install' },
     { key: 'park', text: `park it with the owner's reason: \`norn deliverables park ${id} --why "<reason>"\`; it comes back after ${cfg.park_days} d`, cost: 'stays unmerged' },
   ];
-  const data = { title, lane: row.lane ?? row.branch.split('/').pop(), body, options,
-    recommend: { key: 'merge', why: `finished work belongs on main (rule 9: the proper option first); it is ${row.behind ?? '?'} commits behind and drifting`, from: by },
-    class: 'iii', blocks: [], source: `deliverable ${id}`, deliverable: id };
-  const e = record(stateDir, { kind: 'question', ev: 'create', by, data }, { views: project.views || {}, ...(now ? { now } : {}) });
-  return { id: e.id };
+  return qData(row, `${id} ${row.branch}: done ${Math.floor(row.days)} d, not on main - merge, batch or park?`, body, options,
+    { key: 'merge', why: `finished work belongs on main (rule 9: the proper option first); it is ${row.behind ?? '?'} commits behind and drifting`, from: by });
+}
+// RM-b-69 S2: "reopen, park or drop?" on a PR closed without a merge or open past policy.pr.stuck_h. All three options always (the
+// owner's rule: never trim the alternatives); reopen first - finished work belongs on main
+function prQuestion(row, cfg, ms, by) {
+  const { id, pr } = row, n = `PR #${pr.number ?? '?'}`, closed = pr.state === 'closed', h = Math.floor((ms - Date.parse(pr.since)) / 3600e3);
+  const what = closed ? `${n} closed without a merge` : `${n} open ${h} h`, closedAt = row.prs.find(x => x.url === pr.url)?.closed_at;
+  const body = [`${id}: ${row.delivers}`, `${what}: ${pr.url}`,
+    `repo ${row.repo}, branch ${row.branch} at ${String(row.tip).slice(0, 9)}, lane ${row.lane ?? '-'}, DONE run ${row.run ?? '-'} (${row.done_utc})`,
+    `opened ${pr.since}${closed ? `, closed ${closedAt ?? '(time unknown)'}` : `, still ${pr.state} on GitHub`}; ${row.behind ?? '?'} commits behind main, ${row.ahead ?? '?'} ahead.`].join('\n');
+  const options = [
+    { key: 'reopen', text: closed ? `reopen it: \`norn merge-land --branch ${row.branch}\` again - it reopens or re-creates the pull request, and Norn follows it`
+      : `approve and merge ${n} on GitHub; or \`norn merge-land --branch ${row.branch}\` again to bring it up to date`, cost: 'a review on GitHub' },
+    { key: 'park', text: `park it with the owner's reason: \`norn deliverables park ${id} --why "<reason>"\`; it comes back after ${cfg.park_days} d`, cost: 'stays unmerged' },
+    { key: 'drop', text: `drop it: \`norn deliverables drop ${id} --why "<reason>"\` - the work will not land (terminal)`, cost: 'the work is given up' },
+  ];
+  return { ...qData(row, `${id} ${row.branch}: ${what} - reopen, park or drop?`, body, options,
+    { key: 'reopen', why: `finished work belongs on main (rule 9: the proper option first); ${what}`, from: by }), pr: pr.url };
 }
 
 /**
- * OVERVIEW-TRUTH (1): once a deliverable LANDS (merged, installed or superseded - not only at its install target), every open question
- * it makes moot is withdrawn with the reason (`landed as PR #n`): its "merge, batch or park?", its 'cannot tell' ruling, and any other
- * open question that names it or its branch (a check-in's own question about landing it). The tick runs this right after latchMerged,
- * so the owner's Inbox never asks about work already on main. Returns [{ q, dlv, why }] (written unless dry).
+ * RM-b-69 S2: the tick's ask - every due row whose PR is closed without a merge or stuck (policy.pr.stuck_h) gets ONE question through
+ * askDeliverable (by checkin); never two open questions for one PR (an open one carrying its URL). -> [{ dlv, q (null: dry / refused), why }]
+ */
+export function askPrQuestions(stateDir, { project = {}, now, nowMs, git, dry = false } = {}) {
+  const ms = nowMs ?? (now ? now().getTime() : Date.now()), g = git ? { git } : {};
+  const rows = deliverablesView({ stateDir, project, now: ms, ...g }).rows.filter(r => r.due && r.pr && (r.pr.state === 'closed' || r.pr.stuck));
+  if (!rows.length) return [];
+  const open = Object.values(loadShared(stateDir, 'question').items).filter(q => q.kind === 'question' && q.state === 'open' && q.data?.pr);
+  return rows.filter(r => !open.some(q => q.data.deliverable === r.id && q.data.pr === r.pr.url)).map(r => {
+    const why = r.pr.state === 'closed' ? `PR #${r.pr.number ?? '?'} closed without a merge` : `PR #${r.pr.number ?? '?'} open past ${prStuckH(project.policy)} h`;
+    const a = dry ? {} : askDeliverable(stateDir, r.id, { project, by: 'checkin', now, nowMs: ms, ...g });
+    return { dlv: r.id, q: a.id ?? null, why: a.refused ?? why };
+  });
+}
+
+/**
+ * OVERVIEW-TRUTH (1): once a deliverable LANDS (merged, installed or superseded - not only at its install target) or is DROPPED
+ * (RM-b-69: ended, not landed), every open question it makes moot is withdrawn with the reason (`landed as PR #n`, `DLV-n is dropped`):
+ * its "merge, batch or park?" or "reopen, park or drop?" (RM-b-69 S2: kept while it is unmerged and not dropped), its 'cannot tell' ruling, and any other open question that names it or its branch (a check-in's own
+ * question about landing it). The tick runs this right after latchMerged, so the owner's Inbox never asks about work already on main
+ * or work the owner dropped. Returns [{ q, dlv, why }] (written unless dry).
  */
 export const landedWhy = r => r.superseded ? `superseded by ${r.superseded.by}` : (r.merge_pr ?? r.pr?.number) != null ? `landed as PR #${r.merge_pr ?? r.pr.number}`
   : `landed on main (${r.merged_how === 'equivalent' ? 'its change found on main' : r.merged_how === 'ruling' ? 'the owner ruled it merged' : 'git'}${r.merge_commit ? ` ${String(r.merge_commit).slice(0, 9)}` : ''})`;
 // LANE-TRUTH: the row form of dlvmerge.mjs landedOf (a row's state also carries what git found before the tick latched it)
-export const isLanded = r =>!!r && (r.state === 'merged' || r.state === 'installed' || !!r.superseded);
+export const isLanded = r =>!!r && !r.dropped && (r.state === 'merged' || r.state === 'installed' || !!r.superseded);   // RM-b-69: dropped = never landed
 // a branch names a deliverable only as a whole name: the character after it is no branch-name character (Q-b-75: norn/b/capacity-ux
 // inside norn/b/capacity-ux-s1b names nothing)
 const namesBranch = (t, b) => t.split(b).slice(1).some(after => !/^[\w.\/-]/.test(after));
@@ -393,15 +452,15 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
   // DEC-b-86 (rm7): superseded says the DLV's work landed another way, not that its branch did - one whose branch git reads off main
   // (later commits: state done, judge's ancestor / patch / content rules all failed) names work still to land, so its questions stay
   const rows = deliverablesView({ stateDir, project, now: nowMs ?? (now ? now().getTime() : Date.now()), ...(git ? { git } : {}), questions: open }).rows;
-  const landed = r => isLanded(r) && !(r.superseded && r.state === 'done');
-  if (!rows.some(landed)) return [];
+  const landed = r => isLanded(r) && !(r.superseded && r.state === 'done'), ended = r => landed(r) || !!r.dropped;
+  if (!rows.some(ended)) return [];
   const byId = new Map(rows.map(r => [r.id, r])), out = [];
   for (const q of open) {
     // Q-b-75: a question naming an open deliverable beside a landed one still asks about the open one - it goes when all it names landed
     const named = q.data?.deliverable ? [byId.get(q.data.deliverable)].filter(Boolean) : rows.filter(x => names(q, x) && ofLane(q, x));
-    const r = named.length && named.every(landed) ? named[0] : null;
+    const r = named.length && named.every(ended) ? named[0] : null;
     if (!r) continue;
-    const why = `${landedWhy(r)}: ${r.id} ${r.branch} is on main, nothing left to ask (withdrawn by the tick)`;
+    const why = r.dropped ? `${r.id} is dropped: nothing left to ask` : `${landedWhy(r)}: ${r.id} ${r.branch} is on main, nothing left to ask (withdrawn by the tick)`;
     if (!dry) record(stateDir, { kind: 'question', ev: 'withdraw', id: q.id, by: 'checkin', data: { why } }, { views: project.views || {}, ...(now ? { now } : {}) });
     out.push({ q: q.id, dlv: r.id, why });
   }
@@ -512,6 +571,7 @@ export function resolveDeliverable(stateDir, id, { project = {}, nowMs = Date.no
   const cfg = deliverableConfig(project);
   const row = deliverablesView({ stateDir, project, now: nowMs, git }).rows.find(r => r.id === id);
   if (!row) return { refused: `${id} does not exist` };
+  if (row.dropped) return { refused: `${id} is dropped (${row.dropped.why}): nothing to resolve` };
   if (row.state !== 'done') return { refused: `${id} is ${row.state}: nothing to resolve` };
   if (row.superseded) return { refused: `${id} is superseded by ${row.superseded.by}: nothing to resolve` };
   if (row.native) return { refused: `${id} ${row.branch} is native-touching (${row.native_files.join(', ')}): its rebase / resolve is controller / door work (the door flow), not a resolve run` };
