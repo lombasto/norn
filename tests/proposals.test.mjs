@@ -201,4 +201,3 @@ test('proposalsOf: two planner DONE runs on one notes folder are one proposal, t
   assert.deepEqual(ps[0].stages.map(s => s.state), ['drop', 'open', 'open'], 'a pick on the older run of the folder still counts');
   assert.deepEqual(stalls(state, 30).map(r => r.id), ['RUN-2/S2']);
 });
-

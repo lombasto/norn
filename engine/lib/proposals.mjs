@@ -131,13 +131,13 @@ const LIVE = ['queued', 'claimed', 'running'], H = 3600e3, newest = xs => xs.sor
  * no run queued, claimed or running, and saw nothing for stallH hours - since = the newest of the lane's last run end (the planner's
  * included) and a withdraw of a run on the stage's brief (tickProposals holds the plan on that withdraw: the row says so in held).
  * Report only: it queues nothing; a pick (norn proposal rule), a run, a park or a hold takes the row away.
- * o: { now (ms), stallH, home (a lane id's home; default the state dir's), read, list } ->
+ * items: folded items by id, or their list (the gate's facts). o: { now (ms), stallH, home (a lane id's home; default the state dir's), read, list } ->
  * [{ id RUN-n/S<k>, run, lane, stage, title, plan, last { run, at }, held { run, why } | null, since, hours, cmd }]
  */
 export function stalledPlans(state, items, R, { now = Date.now(), stallH = stallHours(), home, ...o } = {}) {
   const xs = Object.values(items), lid = n => (home !== undefined ? laneIdIn(n, home) : laneId(n, state)), held = new Set(heldLanes(items, now).map(h => h.id)), out = [];
   for (const p of proposalsOf(items, R, o)) {
-    const s = p.stages.find(x => x.state === 'open'), L = p.lane ? items[lid(p.lane)] : null;
+    const s = p.stages.find(x => x.state === 'open'), L = p.lane ? xs.find(i => i.id === lid(p.lane)) : null;
     if (!s || L?.state !== 'active' || held.has(L.id)) continue;
     const runs = xs.filter(i => i.kind === 'run' && i.data?.lane === p.lane);
     if (runs.some(i => LIVE.includes(i.state))) continue;
@@ -153,10 +153,8 @@ export function stalledPlans(state, items, R, { now = Date.now(), stallH = stall
 }
 
 /** the gate probe: a stalled plan stage (from the facts the gate folded at that time) = `plans:stall:RUN-n:S<k>`, a MAJOR wake once */
-export const plansProbe = (policy, home = null) => ({ at, items, runs }) => {
-  const all = Object.fromEntries([...(items || []), ...(runs || [])].map(i => [i.id, i]));
-  return stalledPlans(null, all, { items: {} }, { now: at, stallH: stallHours(policy), home }).map(r => `plans:stall:${r.run}:${r.stage}`);
-};
+export const plansProbe = (policy, home = null) => ({ at, items, runs }) =>
+  stalledPlans(null, [...(items || []), ...(runs || [])], { items: {} }, { now: at, stallH: stallHours(policy), home }).map(r => `plans:stall:${r.run}:${r.stage}`);
 
 /** the roadmap create event of a Later pick: a child item of the planner's item, horizon next, linking the brief (doc:) */
 export const laterItem = (p, s, by) => ({ kind: 'item', ev: 'create', by, data: { kind: 'item', title: `${p.lane} ${s.key}: ${s.title || path.basename(s.brief)}`.slice(0, 200),
