@@ -173,11 +173,14 @@ test('CI reds on main: two successive reds -> one lane (ci-fix), two runs; the s
   const p2 = ciFixPlan(loadState(state), { run: 102 });
   assert.deepEqual([p2.lane, p2.stage, p2.round, p2.create, p2.reset, p2.live], ['ci-fix', 'CI-102', 1, false, true, null]);
   assert.match(p2.line, /reset the lane branch from main/);
-  start(state, p2.lane, T0 + 2 * H, { stage: p2.stage, round: p2.round });
+  const b = start(state, p2.lane, T0 + 2 * H, { stage: p2.stage, round: p2.round });
   const st = loadState(state), lanes = Object.values(st.items).filter(i => i.kind === 'lane');
   assert.deepEqual(lanes.map(l => l.id), ['L:ci-fix'], 'one lane');
   assert.equal(Object.values(st.items).filter(i => i.kind === 'run' && i.data.lane === 'ci-fix').length, 2, 'two runs');
   assert.equal(ciFixPlan(st, { run: 102 }).round, 2, 'the same red again = the next round of its stage');
+  assert.throws(() => rec(state, { kind: 'lane', ev: 'archive', id: 'L:ci-fix', by: 'tick', data: { why: 'earlier run landed' } }), /cannot be archived.*running/);
+  end(state, b, T0 + 3 * H, 'done');
+  rec(state, { kind: 'run', ev: 'landed', id: b, by: 'checkin', data: { why: 'DEC-4 merged' } });
   rec(state, { kind: 'lane', ev: 'archive', id: 'L:ci-fix', by: 'tick', data: { why: 'done, merged, old' } });
   assert.match(ciFixPlan(loadState(state), { run: 103 }).line, /META rec unarchive L:ci-fix/, 'archived by the rules: unarchived, never a new lane');
 });
