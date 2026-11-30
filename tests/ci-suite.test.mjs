@@ -297,12 +297,12 @@ test('pickTests over 22 importers of one changed module: a cap of 20 leaves 2 (n
 });
 
 test('ci-suite --changed BASE --max all: every importer runs and no "left" line; no --max = 20 (the rest named); --max 5 works; --max x is refused', () => {
-  const t = mkTmp('meta-ci-importers-'), g = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8' });
+  const t = mkTmp('meta-ci-importers-'), g = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8', windowsHide: true });
   fs.cpSync(FXI, t, { recursive: true }); fs.writeFileSync(path.join(t, 'known.txt'), '');
   g('init', '-q', '-b', 'main'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base');
   g('switch', '-q', '-c', 'pr'); fs.appendFileSync(path.join(t, 'engine', 'lib', 'hub.mjs'), '// changed\n');
   g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'pr');
-  const run = (...a) => spawnSync(process.execPath, [CI, '--known', 'known.txt', '--concurrency', '6', '--changed', 'main', ...a], { cwd: t, encoding: 'utf8' });
+  const run = (...a) => spawnSync(process.execPath, [CI, '--known', 'known.txt', '--concurrency', '6', '--changed', 'main', ...a], { cwd: t, encoding: 'utf8', windowsHide: true });
   const started = r => [...r.stdout.matchAll(/ci-suite: start (\S+)/g)].map(m => m[1]).sort();
   const all = run('--max', 'all');
   assert.equal(all.status, 0, all.stdout + all.stderr);
