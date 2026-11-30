@@ -115,8 +115,8 @@ const runRec = (id, lane, { state = 'exited', outcome = 'done', start = 2, end =
     ...(['exited', 'lost', 'killed'].includes(state) ? [{ ev: state === 'exited' ? 'end' : state === 'lost' ? 'lost' : 'kill', ts: iso(NOW - end * DAY), data: { outcome } }] : [])] });
 const recd = (id, kind, state, data = {}) => ({ id, kind, state, created: iso(NOW - 5 * DAY), data, history: [] });
 const byId = xs => Object.fromEntries(xs.map(x => [x.id, x]));
-const dlvRow = (id, branch, state, { lane = null, days = 2, superseded = false } = {}) => ({ id, branch, lane, state, target: 'install', record_state: superseded ? 'superseded' : 'open',
-  days, done_utc: iso(NOW - days * DAY), merges: [], ...(superseded ? { superseded: { by: 'abc1234' } } : {}) });
+const dlvRow = (id, branch, state, { lane = null, days = 2, superseded = false, dropped = false } = {}) => ({ id, branch, lane, state, target: 'install', record_state: superseded ? 'superseded' : dropped ? 'dropped' : 'open',
+  days, done_utc: iso(NOW - days * DAY), merges: [], ...(superseded ? { superseded: { by: 'abc1234' } } : {}), ...(dropped ? { dropped: { why: 'not wanted', by: 'owner', at: iso(NOW) } } : {}) });
 const W = (o = {}) => worldOf({ now: NOW, items: byId(o.items || []), dlv: o.dlv || [], branches: o.branches || {}, shas: o.shas || {}, docs: o.docs || [],
   hasInstall: !!o.install });
 const node = (links = [], extra = {}) => ({ id: 'RM-2', kind: 'item', title: 'x', note: '', links, stages: [], horizon: null, caveat: null, legacy: null,
@@ -145,6 +145,9 @@ test('derive rows 4-5: every branch / DLV at the target = shipped; on main but t
   assert.deepEqual(st(node(['branch:feat/b']), W({ branches: br, install: true })), [4, 'shipped', 'past']);
   assert.deepEqual(st(node(['dlv:DLV-1']), W({ dlv: [dlvRow('DLV-1', 'feat/c', 'installed')], install: true })), [4, 'shipped', 'past']);
   assert.deepEqual(st(node(['dlv:DLV-1']), W({ dlv: [dlvRow('DLV-1', 'feat/c', 'done', { superseded: true })], install: true })), [4, 'shipped', 'past'], 'superseded = landed another way');
+  // RM-b-69: dropped = ended, not landed - the item reads as if that deliverable were not there (not shipped, not 'waits for its merge')
+  assert.deepEqual(st(node(['dlv:DLV-1']), W({ dlv: [dlvRow('DLV-1', 'feat/c', 'done', { dropped: true })], install: true })), st(node([]), W({ install: true })), 'dropped = not there');
+  assert.deepEqual(st(node(['dlv:DLV-1', 'dlv:DLV-2']), W({ dlv: [dlvRow('DLV-1', 'feat/c', 'done', { dropped: true }), dlvRow('DLV-2', 'feat/d', 'installed')], install: true })), [4, 'shipped', 'past'], 'the rest shipped');
   const q = runRec('RUN-5', 'a', { state: 'queued', start: 0.1 });
   assert.deepEqual(st(node(['branch:feat/a', 'lane:a']), W({ items: [q], branches: br })), [4, 'shipped', 'past'], 'row 4 beats a queued run');
   const d5 = derive(node(['branch:feat/a', 'branch:feat/b']), W({ branches: br, install: true }));
@@ -235,7 +238,7 @@ test('D3 unplaced: recent / live lanes, DONE-not-merged DLVs and active directiv
   const items = [runRec('RUN-1', 'a', { start: 1, end: 0.5 }), runRec('RUN-2', 'u', { state: 'running', start: 0.2 }), runRec('RUN-3', 'old', { start: 12, end: 10 }),
     runRec('RUN-4', 'ck', { state: 'running', kind: 'checkin' }), runRec('RUN-5', 'kid', { state: 'running', parent: 'RUN-2' }), runRec('RUN-6', 'byrun', { state: 'running' }),
     recd('DIR-1', 'directive', 'active', { text: 'do the thing' }), recd('DIR-2', 'directive', 'active'), recd('DIR-3', 'directive', 'done')];
-  const dlv = [dlvRow('DLV-1', 'feat/x', 'done', { lane: 'zz' }), dlvRow('DLV-2', 'feat/a', 'done', { lane: 'a' }), dlvRow('DLV-3', 'feat/y', 'merged'), dlvRow('DLV-4', 'feat/z', 'done', { superseded: true })];
+  const dlv = [dlvRow('DLV-1', 'feat/x', 'done', { lane: 'zz' }), dlvRow('DLV-2', 'feat/a', 'done', { lane: 'a' }), dlvRow('DLV-3', 'feat/y', 'merged'), dlvRow('DLV-4', 'feat/z', 'done', { superseded: true }), dlvRow('DLV-5', 'feat/w', 'done', { dropped: true })];
   const w = W({ items, dlv });
   const nodes = [node(['lane:a', 'run:RUN-6']), node(['dir:DIR-2'], { state: 'dropped', dropped: { why: 'w', ref: 'DEC-1' } })];
   const u = unplacedOf(nodes, w);

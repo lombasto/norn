@@ -1,7 +1,7 @@
 // Port of meta/dash/tests/policy.test.mjs onto the engine policy (machine budget vs project policy, design D11).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf } from '../engine/lib/policy.mjs';
+import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf } from '../engine/lib/policy.mjs';
 
 const budget=()=>({max_claude_workers:8,max_codex:5,max_astra:5,max_sol:5,usage_rate_cap_pct_per_h:0.43,reset:'2026-11-04T08:00 local',
   calib_time_utc:'2026-10-30T19:45:00Z',calib_pct:64,cacheR_per_pct:40900000,checkin_model:'claude-opus-5-5',checkin_effort:'medium',
@@ -83,4 +83,14 @@ test('lane-collide S1b: policy.collide ships the SPEC 4.3 defaults; collide.mjs 
   assert.deepEqual(collidePolicy({collide:{kinds:{exclusive:'warn'}}}).kinds,{...c.kinds,exclusive:'warn'});
   assert.deepEqual(collidePolicy({collide:{auto:{land_early:false}}}).auto,{...c.auto,land_early:false});
   assert.deepEqual(collidePolicy(undefined),c);
+});
+
+test('RM-b-69 S2: policy.pr.stuck_h - default 72 h, 0 = off; one Settings row beside the merge settings (workers/claude)',()=>{
+  assert.equal(POLICY_DEFAULTS.pr.stuck_h,72);
+  const s=SETTINGS.find(x=>x.key==='policy.pr.stuck_h');
+  assert.ok(s,'the Settings row'); assert.equal(s.recommended,'72'); assert.deepEqual(sectionOf(s),['workers','claude']);
+  const b=merged(budget(),policy());
+  assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.pr.stuck_h').value,72,'the default fills a missing policy block');
+  assert.equal(applySettings(b,{'policy.pr.stuck_h':0}).policy.pr.stuck_h,0,'0 = off');
+  assert.throws(()=>applySettings(b,{'policy.pr.stuck_h':-1}),e=>e.status===400);
 });

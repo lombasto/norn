@@ -10,8 +10,9 @@ const LIVE = ['running', 'queued', 'claimed'];
 export const stoppedLine = text => String(text ?? '').split(/\r?\n/).map(l => l.trim()).filter(l => /\bSTOPPED\b/.test(l)).pop()?.replace(/^[#>*\-\s]+/, '').replace(/^STOPPED\s*[:\-]?\s*/, '') || null;
 
 /**
- * row (a deliverablesView row) -> { kind, text, warn, run?, url?, position? } | null (null: not DONE, landed, parked or superseded).
- *   pr       PR #n open, awaiting approval (a PR merge-land opened; the tick latches it merged)
+ * row (a deliverablesView row) -> { kind, text, warn, run?, url?, position? } | null (null: not DONE, landed, parked, superseded or dropped).
+ *   pr       PR #n open, awaiting approval (a PR merge-land opened; the tick latches it merged); RM-b-69 S2: PR #n closed without a merge
+ *            (warn; + its question once the tick asked the owner: reopen, park or drop)
  *   merging  merging now as RUN-n (a landing run of the lane is running)
  *   queued   merge queued as RUN-n (#k) (k = its place in the fill order), and the merge queue's skip that queued it
  *   mq       the merge queue's (or a follower's PR step's) skip at this tip, in words: not pushed, slop BLOCK, a conflict or red
@@ -23,7 +24,8 @@ export const stoppedLine = text => String(text ?? '').split(/\r?\n/).map(l => l.
  * o: { items (loadState items), queue (runs.mjs queueOf rows: position), readNotes (file) -> text | null, mq (mqwhy.mjs loadMqWhy) }
  */
 export function whyNotMerged(row, { items = {}, queue = [], readNotes = () => null, mq = {}, fill = {} } = {}) {
-  if (!row || row.state !== 'done' || row.superseded || row.record_state === 'parked') return null;
+  if (!row || row.state !== 'done' || row.superseded || row.dropped || row.record_state === 'parked') return null;
+  if (row.pr?.url && row.pr.state === 'closed') return { kind: 'pr', text: `PR #${row.pr.number ?? '?'} closed without a merge${row.asked ? ` (asked ${row.asked})` : ''}`, warn: true, url: row.pr.url };
   if (row.pr?.url) return { kind: 'pr', text: `PR #${row.pr.number ?? '?'} open, awaiting approval`, warn: false, url: row.pr.url };
   const all = Object.values(items), lane = row.lane;
   const runs = lane ? all.filter(r => r.kind === 'run' && r.data?.lane === lane && r.data?.kind !== 'checkin').sort((a, b) => idNum(b.id) - idNum(a.id)) : [];

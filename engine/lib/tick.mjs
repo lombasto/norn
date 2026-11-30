@@ -26,7 +26,7 @@ import { syncStep, tickFetch, syncAlerts, alertLimits, lastFetch } from './sync.
 import { tickMergeq, mqProbe, spawnDetached, mergeqOn } from './mergeq.mjs';
 import { followerPrs, makeGh } from './mergeland.mjs';
 import { tickFix } from './fixer.mjs';
-import { closeLandedQuestions, latchMerged, deliverableConfig } from './deliverables.mjs';
+import { closeLandedQuestions, askPrQuestions, latchMerged, deliverableConfig } from './deliverables.mjs';
 import { sweepAsks, applyRulings } from './runasks.mjs';
 import { tickSlop } from './slop/daily.mjs';
 import { tickTests } from './testscli.mjs';
@@ -533,6 +533,8 @@ function tickPass(o, g = {}) {
     if (!o.dry) try { for (const c of latchMerged(state, { project: p, gh: o.gh || makeGh() })) tickLog(state, `${tag}: ${c.dlv} ${c.ev} - ${c.why}`); } catch (e) { tickLog(state, `${tag}: merge latch: ${e.message}`); }
     // a merge / batch / park question whose deliverable landed meanwhile is stale: withdrawn before the digest (never fails the tick)
     if (!o.dry) try { for (const c of closeLandedQuestions(state, { project: p })) tickLog(state, `${tag}: question ${c.q} withdrawn - ${c.why}`); } catch (e) { tickLog(state, `${tag}: stale questions: ${e.message}`); }
+    // RM-b-69 S2: a deliverable's PR closed without a merge, or open past policy.pr.stuck_h, asks the owner ONCE: reopen, park or drop (never fails the tick)
+    if (!o.dry) try { for (const x of askPrQuestions(state, { project: p })) tickLog(state, `${tag}: ${x.dlv} ${x.q ? `asked ${x.q}` : 'not asked'} - ${x.why}`); } catch (e) { tickLog(state, `${tag}: PR questions: ${e.message}`); }
     // lane-outputs items 7, 9, 10a: the asks of a run no supervisor ended (lost, killed) reach the Inbox; an answered ruling is written
     // into the stage brief that needs it (runasks.mjs; never fails the tick)
     if (!o.dry) try { for (const x of sweepAsks(state, { views: p.views || {}, ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, `${tag}: ${x.run} asks the owner: ${x.posted.map(q => q.id ?? `(refused) ${q.title}`).join(', ')}`); for (const x of applyRulings(state)) tickLog(state, `${tag}: ruling ${x.q} written into ${x.brief}`); } catch (e) { tickLog(state, `${tag}: owner asks: ${e.message}`); }

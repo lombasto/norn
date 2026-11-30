@@ -53,7 +53,9 @@ function waitersOf(stateDir, runs) {
   return out;
 }
 /**
- * The queue: every DONE-not-merged deliverable that is open (not parked, not superseded) and whose branch exists, in score order.
+ * The queue: every DONE-not-merged deliverable that is open (not parked, superseded or dropped) and whose branch exists, in score order.
+ * A row whose PR is open stays a row (landPass skips it: the owner merges it on GitHub); RM-b-69 S2: one whose PR was closed without a
+ * merge is the owner's call (reopen, park or drop: the tick asks) - in held, never picked, updated or batched again.
  * Returns { rows: [{ ...view row, score, dlv_hours, retries, gate, word (rehearsal) }], cfg,
  *   held: [{ id, branch, why }] (META-CATCH S2: a look item's row without its picture proof or a newer pass verdict stays out) }
  */
@@ -67,7 +69,8 @@ export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = mak
   const looks = Object.values((() => { try { return loadRoadmap(stateDir).items; } catch { return {}; } })()).filter(n => n.proof === 'look');
   const rows = [], held = [];
   for (const r of v.rows) {
-    if (r.state !== 'done' || r.record_state !== 'open' || r.superseded || r.branch_exists === false) continue;
+    if (r.state !== 'done' || r.record_state !== 'open' || r.superseded || r.dropped || r.branch_exists === false) continue;
+    if (r.pr?.state === 'closed') { held.push({ id: r.id, branch: r.branch, why: `PR #${r.pr.number ?? '?'} closed without a merge: the owner is asked${r.asked ? ` (asked ${r.asked})` : ''}` }); continue; }
     // META-CATCH S2: the entry check of a look item's row - a proven DONE (an image newer than its start) and a pass verdict newer than the head
     const lk = looks.length ? rowLookItems(looks, r) : [];
     if (lk.length) {

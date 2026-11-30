@@ -34,7 +34,7 @@ export const BRANCH_STATES = ['in progress', 'awaiting merge', 'unknown', 'lost'
 /**
  * branchState(f, { now, staleDays }) -> { state, why } (plain words). f: { merged, live (a run running / queued on it: true or its words), lane (null |
  * { name, state active|parked|archived }), lost (why the lane is lost: its record or worktree is gone, or its last run is lost; null),
- * done (its lane's last run exited DONE), dlv (a deliverable tracks it, not superseded), last (ms of its last commit), detached }
+ * done (its lane's last run exited DONE), dlv (a deliverable tracks it, not superseded or dropped), last (ms of its last commit), detached }
  *   in progress     a run is running or queued on it; or its active lane has unfinished work younger than staleDays
  *   merged          its work is on main (tip on main, or every commit's patch / the squash on main) and its lane is still open
  *   stale           merged with no open lane (prunable), or no commit in staleDays with no live run
@@ -222,7 +222,7 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
   const wtOf = new Map(facts.worktrees.filter(w => w.branch).map(w => [w.branch, w]));
   const prOf = new Map();
   for (const p of facts.prs || []) { const o = prOf.get(p.head); if (!o || (p.state === 'open' && o.state !== 'open') || (o.state !== 'open' && p.number > o.number)) prOf.set(p.head, p); }
-  const openDlvs = dlvs.filter(d => d.kind === 'deliverable' && d.state !== 'superseded');
+  const openDlvs = dlvs.filter(d => d.kind === 'deliverable' && !['superseded', 'dropped'].includes(d.state));
   const dlvOf = (name, lane) => {
     const pick = (xs, via) => { const d = xs.sort((a, b) => idNum(b.id) - idNum(a.id))[0]; return d ? { d, via } : null; };
     return pick(openDlvs.filter(d => d.data?.branch === name), 'branch') || (lane ? pick(openDlvs.filter(d => d.data?.lane === lane), 'lane') : null)

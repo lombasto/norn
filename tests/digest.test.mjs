@@ -70,6 +70,7 @@ test('digest sec 1: every done deliverable (any age) is listed; merged or parked
   assert.deepEqual(ids(dg(state, { git, dlv: [row('DLV-19', { state: 'merged' })] }).sections.finished), []);
   assert.deepEqual(ids(dg(state, { git, dlv: [row('DLV-19', { record_state: 'parked', park: { why: 'owner', expired: false } })] }).sections.finished), []);
   assert.deepEqual(ids(dg(state, { git, dlv: [row('DLV-19', { record_state: 'parked', park: { why: 'owner', expired: true } })] }).sections.finished), ['DLV-19']);
+  assert.deepEqual(ids(dg(state, { git, dlv: [row('DLV-19', { record_state: 'dropped', dropped: { why: 'not wanted' } })] }).sections.finished), [], 'RM-b-69: dropped = ended, its run not listed either');
 });
 
 test('digest sec 4: a crash (exit 143) with no successor is listed with its evidence; gone once a run on the same lane + stage starts', () => {
