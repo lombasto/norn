@@ -69,7 +69,7 @@ test('list: one line per project (config, root ok / MISSING, managed files, stat
   fs.rmSync(path.join(sb.t, 'repos', 'beta'), { recursive: true });
   const r = sb.run('project', 'list');
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /^alpha .*project\.json root ok .* managed 3 .*state .*state\/alpha .*running 0$/m);
+  assert.match(r.out, /^alpha .*project\.json root ok .* managed 3 .*state .*state\/alpha .*running 0 code not indexed$/m);
   assert.match(r.out, /^beta .*root MISSING /m);
   const j = JSON.parse(sb.run('project', 'list', '--json').out);
   assert.deepEqual(j.map(p => [p.name, p.root_exists, p.managed, p.running.length]), [['alpha', true, 3, 0], ['beta', false, 3, 0]]);
