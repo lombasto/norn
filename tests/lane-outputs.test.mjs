@@ -121,6 +121,11 @@ test('laneNext: one state in words after the last run - never a bare DONE', () =
   assert.equal(laneNext({}), null, 'not ended');
   assert.equal(laneNext({ outcome: 'done', asks: [{ id: 'Q-1' }, { id: 'Q-2' }] }).words, 'needs your input: 2 rulings');
   assert.equal(laneNext({ outcome: 'done', prs: [{ number: 7, state: 'open' }] }).words, 'PR #7 awaiting your approval');
+  // pr-ask S4 (DEC-a-706): auto-merge on = GitHub merges it when its checks pass - nothing waits on the owner; refused / draft keep the old words
+  assert.deepEqual(laneNext({ outcome: 'done', prs: [{ number: 7, state: 'open', auto: true }] }), { key: 'merge', words: 'PR #7 merges when its checks pass', cls: 'idle' });
+  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 7, state: 'open', refused: 'not allowed' }] }).words, 'PR #7 awaiting your approval (auto-merge refused: not allowed)');
+  // RM-b-69 S3 gap (a): a lane ended by a drop says so, before any PR word
+  assert.deepEqual(laneNext({ outcome: 'done', dropped: 'not wanted', prs: [{ number: 7, state: 'closed' }] }), { key: 'dropped', words: 'dropped: not wanted', cls: 'idle' });
   assert.equal(laneNext({ outcome: 'done', prs: [{ number: 7, state: 'approved' }] }).words, 'awaiting merge: PR #7 approved');
   assert.equal(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'merged', merged_at: '2026-11-19T20:00:00Z' }, { number: 7, state: 'closed' }] }).words, 'shipped: PR #9 merged 2026-11-19');
   assert.equal(laneNext({ outcome: 'done', stages: [{ key: 'S1', state: 'later', ref: 'RM-40', horizon: 'next' }, { key: 'S2', state: 'drop' }] }).words, 'stages on the roadmap (RM-40, horizon next), none queued');
