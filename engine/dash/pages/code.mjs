@@ -3,7 +3,10 @@
 //   Files    - the rank check line (do the rankings of 90 days ago predict the fixes since), then testparts fileTable: lines, the 26-week growth sparkline + delta, churn 90 d, fan-in, importance, fixes 365 d, fix first (the code
 //              signals, lib/codesignals.mjs); sorts and a folder filter. A row opens the file drawer (#code-file, &file=): its growth chart, the
 //              files that change with it, its last fixes, its last commits and the code viewer (/api/source).
-//   Growth   - lines per top-level area over 26 weeks (widgets timeChart) and the 10 fastest-growing files
+//   Growth   - lines per top-level area over 26 weeks (widgets timeChart), the areas' size now (files, lines, ~tokens, tests %, windows)
+//              and the 10 fastest-growing files
+// Tokens (lane code-tokens S2): the summary's ~tokens in 1M / 200k windows, a tokens column and sort, the folder filter's total line, the
+// drawer's "to read whole" against a worker's hand-off line; all the server's numbers (no count of raw text here), always with "~".
 //   Outliers - widgets outliers() over size, growth and churn (Tukey fences)
 //   Map      - the import-graph map (lib/codemapgraph.mjs, no model) in an iframe sandboxed to scripts only on GET /code-map/ (its own
 //              CSP); none drawn: the not-built text, no iframe; an n/a graph: the reason.
@@ -15,7 +18,7 @@ import { fileTable, codeView, codeHead } from '../testparts.mjs';
 
 export const CODE_SUBS = [['files', 'Files'], ['growth', 'Growth'], ['outliers', 'Outliers'], ['map', 'Map']];
 export const CODE_CAP = 40;
-const SORTS = [['importance', 'importance'], ['fix_first', 'fix first'], ['lines', 'lines'], ['growth', 'growth'], ['churn', 'churn'], ['fan_in', 'fan-in'], ['file', 'file']];
+const SORTS = [['importance', 'importance'], ['fix_first', 'fix first'], ['lines', 'lines'], ['tokens', 'tokens'], ['growth', 'growth'], ['churn', 'churn'], ['fan_in', 'fan-in'], ['file', 'file']];
 const notYet = what => `<p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> ${esc(what)} <span class="mute">(\`norn code history\` writes it; the tick starts it when the sha moves)</span></p>`;
 const SPARK = '▁▂▃▄▅▆▇█';
 const spark = xs => { const lo = Math.min(...xs), hi = Math.max(...xs); return xs.map(v => SPARK[hi > lo ? Math.min(7, Math.floor(8 * (v - lo) / (hi - lo))) : 0]).join(''); };
@@ -26,15 +29,20 @@ const fileBtn = f => `<span class="mono small">${esc(f)}</span>`;
 const naFan = r => `<span class="mute"${r.fan_in_why ? ` title="${esc(r.fan_in_why)}"` : ''}>n/a</span>`;
 const base = f => String(f).split('/').at(-1);
 const NA = '<span class="mute">n/a</span>';
+// a token number always carries ~ (an estimate: lib/tokens.mjs); windows: a total against what a model holds
+const tk = n => (!fin(n) ? '-' : n >= 1e6 ? `~${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
+const xw = w => (w < 10 ? w.toFixed(1) : int(w));
+const TOK_NOT_YET = 'not built yet';
 
 function codeNumbers(d) {
   const t = d.total;
   if (!t) return [];
-  return [{ n: int(t.files), label: 'files' }, { n: int(t.lines), label: 'lines' }, { n: signed(t.added_30d), label: 'lines added in 30 days' }, { n: t.hotspot ? base(t.hotspot) : '-', label: 'top hotspot' }];
+  const tok = fin(t.tokens) ? { n: tk(t.tokens), label: `tokens · ${xw(t.w1m)} x a 1M window · ${xw(t.w200k)} x 200k` } : { n: TOK_NOT_YET, label: 'tokens (`norn code history` counts them)' };
+  return [{ n: int(t.lines), label: 'lines' }, tok, { n: signed(t.added_30d), label: 'lines added in 30 days' }, { n: t.hotspot ? base(t.hotspot) : '-', label: 'top hotspot' }];
 }
 
 // ---- Files ----
-const COLS = [{ key: 'file', label: 'file', html: r => fileBtn(r.file) }, { key: 'lines', label: 'lines', num: true, html: r => int(r.lines) },
+const COLS = [{ key: 'file', label: 'file', html: r => fileBtn(r.file) }, { key: 'lines', label: 'lines', num: true, html: r => int(r.lines) }, { key: 'tokens', label: 'tokens', num: true, html: r => (fin(r.tokens) ? tk(r.tokens) : NA) },
   { key: 'growth', label: '26 w', num: true, html: r => `<span class="mono cspark" aria-hidden="true">${spark(r.growth)}</span> ${esc(deltaText(r))}` },
   { key: 'churn', label: 'churn 90 d', num: true, html: r => int(r.churn_90d) }, { key: 'fan_in', label: 'fan-in', num: true, html: r => (fin(r.fan_in) ? int(r.fan_in) : naFan(r)) },
   { key: 'importance', label: 'importance', num: true, html: r => int(r.importance) },
@@ -42,6 +50,9 @@ const COLS = [{ key: 'file', label: 'file', html: r => fileBtn(r.file) }, { key:
 const fixRank = x => (!x ? ' (not built yet: `norn code history`)' : x.status === 'measured' ? '' : ` (n/a: ${esc(x.reason)})`);
 // the rank check (RM-a-70): does each ranking's top 20 of 90 days ago predict the fixes since? the server words it (codesignals checkLine)
 const checkRow = cs => (cs?.length ? `<p class="small" id="code-check">rank check: ${cs.map(c => esc(c.line)).join(' · ')}</p>` : '');
+// the size of what the folder filter matched (lib/codeindex.mjs sizeOf): an index without tokens says not built yet
+const sizeWords = s => `${int(s.files)} files · ${int(s.lines)} lines · ${fin(s.tokens) ? `${tk(s.tokens)} tokens · ${int(s.per_line)} tokens a line · tests ${int(s.tests_pct)} % · ${xw(s.w1m)} x a 1M window, ${xw(s.w200k)} x 200k` : `tokens ${TOK_NOT_YET}`}`;
+const sizeRow = s => (s ? `<p class="small" id="code-size">${esc(sizeWords(s))}</p>` : '');
 function codeFiles(d) {
   const l = d.list;
   if (!l) return `<div class="card" id="code-files">${notYet('the file index')}</div>`;
@@ -50,18 +61,20 @@ function codeFiles(d) {
   const more = l.matched > l.shown ? ` · <button class="lnk" data-act="code-more" data-limit="${l.shown + CODE_CAP}">show more</button>` : '';
   return `<div class="tablecard" id="code-files"><h3>Every file <span class="mute small">${int(l.matched)}${l.folder ? ` in ${esc(l.folder)}/` : ''} · index at ${esc(d.index?.sha ?? '?')}, ${esc(String(d.index?.at ?? '').slice(0, 16))} · importance = the Borda rank of fan-in and churn; fix first = of churn, fan-in and fixes${fixRank(l.fixes)}</span></h3>
     <div class="tbar">${folder}${sorts}</div>
-    ${checkRow(l.checks)}
+    ${sizeRow(l.size)}${checkRow(l.checks)}
     ${l.rows.length ? fileTable(l.rows, COLS, { sort: { key: l.sort }, act: 'code-file', id: 'code-rows' }) : '<p class="small mute" style="padding:0 12px">no file in this folder</p>'}
     <p class="small mute" style="padding:0 12px" id="code-shown">showing ${int(l.shown)} of ${int(l.matched)}${more}</p></div>`;
 }
 
 // ---- the file drawer ----
+// its tokens, and to read it whole (the Read tool's line numbers too) against a worker's hand-off line (policy.context): the server's numbers
+const tokFacts = f => (!fin(f.tokens) ? `tokens ${TOK_NOT_YET}` : `${tk(f.tokens)} tokens · ${int(f.per_line)} a line${fin(f.read_tokens) ? ` · ${tk(f.read_tokens)} to read whole (${int(f.read_pct)} % of a worker's hand-off line, ${int(f.handoff / 1000)}k)` : ''}`);
 function codeFile(d) {
   if (!d.file_id) return '';
   const f = d.file, s = d.source, x = '<button class="ghost cclose" data-act="code-file-close" aria-label="Close" title="Close (Esc)">&times;</button>';
   const shell = (head, body) => `<aside id="code-file" class="drawer cfile" aria-label="File detail"><div class="dh"><div class="cfhead">${head}</div><span class="spacer"></span>${x}</div>${body}</aside>`;
   if (!f) return shell(`<b class="small mono">${esc(d.file_id)}</b>`, '<p class="small mute">not in the index (new, removed, or the index is older than it)</p>');
-  const facts = `<div class="small">${esc(f.lang)} · born ${esc(f.born ?? '-')} · ${int(f.commits_90d)} commits and ${int(f.churn_90d)} lines churned in 90 days${fin(f.rel_churn) ? ` (${f.rel_churn} per line)` : ''} · fan-in ${fin(f.fan_in) ? int(f.fan_in) : naFan(f)} · importance ${int(f.importance)} · fix first ${fin(f.fix_first) ? int(f.fix_first) : 'n/a'}</div>`;
+  const facts = `<div class="small">${esc(f.lang)} · born ${esc(f.born ?? '-')} · ${int(f.commits_90d)} commits and ${int(f.churn_90d)} lines churned in 90 days${fin(f.rel_churn) ? ` (${f.rel_churn} per line)` : ''} · fan-in ${fin(f.fan_in) ? int(f.fan_in) : naFan(f)} · importance ${int(f.importance)} · fix first ${fin(f.fix_first) ? int(f.fix_first) : 'n/a'} · ${esc(tokFacts(f))}</div>`;
   const chart = timeChart([{ key: 'lines', label: 'lines', points: f.growth.map((y, i) => ({ x: f.days[i], y })) }], { days: f.days, fmt: int, unit: 'lines', id: 'code-file-growth', title: 'lines per week' });
   const together = !f.signals ? '<p class="small mute" id="code-file-partners">not built yet (`norn code history` writes the signals)</p>'
     : f.partners.length ? `<ul class="tlist" id="code-file-partners">${f.partners.map(p => `<li><span class="mono small">${esc(p.file)}</span> <span class="small mute">${int(p.shared)} shared landings · ${Math.round(100 * p.share)} % of this file's · it has ${int(p.landings)}</span></li>`).join('')}</ul>`
@@ -78,10 +91,16 @@ function codeFile(d) {
 // ---- Growth ----
 const FAST_COLS = [{ key: 'file', label: 'file', html: r => fileBtn(r.file) }, { key: 'delta', label: '26 w', num: true, html: r => `${esc(signed(r.delta))} <span class="mute">${esc(deltaText(r))}</span>` },
   { key: 'lines', label: 'lines', num: true, html: r => int(r.lines) }];
+const tokCell = k => r => (fin(r.tokens) ? esc(k(r)) : NA);
+const AREA_COLS = [{ key: 'area', label: 'area', html: r => `<span class="mono small">${esc(r.area)}</span>` }, { key: 'files', label: 'files', num: true, html: r => int(r.files) },
+  { key: 'lines', label: 'lines', num: true, html: r => int(r.lines) }, { key: 'tokens', label: 'tokens', num: true, html: tokCell(r => tk(r.tokens)) },
+  { key: 'per_line', label: 'tokens a line', num: true, html: tokCell(r => int(r.per_line)) }, { key: 'tests_pct', label: 'tests', num: true, html: tokCell(r => `${int(r.tests_pct)} %`) },
+  { key: 'w1m', label: 'x a 1M window', num: true, html: tokCell(r => xw(r.w1m)) }];
 function codeGrowth(d) {
   if (!d.index) return `<div class="card" id="code-growth">${notYet('the growth over time')}</div>`;
-  const fast = d.fastest || [];
-  return `<div class="card" id="code-growth">${timeChart(d.areas || [], { days: d.days || [], fmt: int, unit: 'lines', id: 'code-growth', title: 'lines per top-level area, per week' })}</div>
+  const fast = d.fastest || [], sizes = d.sizes || [];
+  const areaTable = !sizes.length ? '' : `<div class="tablecard" id="code-areas"><h3>Per area <span class="mute small">the chart's areas now${fin(sizes[0].tokens) ? '' : ` · tokens ${TOK_NOT_YET} (\`norn code history\` counts them)`}</span></h3>${fileTable(sizes, AREA_COLS, { id: 'code-area-rows' })}</div>`;
+  return `<div class="card" id="code-growth">${timeChart(d.areas || [], { days: d.days || [], fmt: int, unit: 'lines', id: 'code-growth', title: 'lines per top-level area, per week' })}</div>${areaTable}
     <div class="tablecard" id="code-fastest"><h3>Fastest growing <span class="mute small">the most lines added over 26 weeks</span></h3>${fast.length ? fileTable(fast, FAST_COLS, { act: 'code-file', id: 'code-fast-rows' }) : '<p class="small mute" style="padding:0 12px">no file grew</p>'}</div>`;
 }
 

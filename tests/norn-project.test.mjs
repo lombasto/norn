@@ -18,6 +18,7 @@ import { renderMergeBrief, renderBatchBrief, MERGE_TEMPLATE } from '../engine/li
 import { mergeWtPath } from '../engine/lib/mergewt.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { codeSize, codeSizeWords } from '../engine/lib/setup.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.join(HERE, '..');
@@ -190,4 +191,14 @@ test('MERGE briefs: a project with merge.gate.cmd runs its own test files (from 
   const own = renderMergeBrief({ ...p, merge: { gate: { cmd: 'make test', dir: 'other' } } }, o);
   assert.match(own, /never the full suite \(the project's merge gate `cd other && make test`\)/);
   assert.match(own, /the project's own runner on one test file at a time in other/);
+});
+
+test('code-tokens S2 `norn project list` ends each row with the size from the stored code index; none, or one without tokens: not indexed', () => {
+  const state = mkTmp('meta-plist-code-'), ix = o => { fs.mkdirSync(path.join(state, 'code'), { recursive: true }); fs.writeFileSync(path.join(state, 'code', 'index.json'), JSON.stringify(o)); };
+  assert.equal(codeSize(state), null); assert.equal(codeSizeWords(codeSize(state)), 'code not indexed');
+  ix({ sha: 'abc', files: [{ file: 'a.mjs', lines: 129000, tokens: 5100000, test_tokens: 0 }] });
+  assert.equal(codeSizeWords(codeSize(state)), 'code not indexed', 'an index from before the tokens has none: never counted here');
+  ix({ tokens_v: 'bc6-x', sha: 'abc', files: [{ file: 'a.mjs', lines: 129000, tokens: 5100000, test_tokens: 0 }, { file: 'b.mjs', lines: 962, tokens: 140000, test_tokens: 9 }] });
+  assert.deepEqual(codeSize(state), { files: 2, lines: 129962, tokens: 5240000 });
+  assert.equal(codeSizeWords(codeSize(state)), 'code ~5.2M tokens, 130k lines');
 });
