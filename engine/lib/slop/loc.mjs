@@ -13,7 +13,7 @@ export const CLASS_RULES = [
   ['vendored', ['**/vendor/**', '**/third_party/**', '**/node_modules/**']],
   ['generated', ['**/package-lock.json', '**/*.lock', '**/*.min.js', '**/*.generated.*']],
   ['fixtures', ['tests/fixtures/**', 'tests/golden/**', '**/testdata/**', '**/__snapshots__/**', '**/snapshots/**']],
-  ['tests', ['tests/**', '**/*.test.*', '**/*.spec.*', '**/test_*.py', '**/*_test.py', '**/*_test.rs']],
+  ['tests', ['**/tests/**', '**/tests.rs', '**/*.test.*', '**/*.spec.*', '**/test_*.py', '**/*_test.py', '**/*_test.rs']],
   ['docs', ['**/*.md', '**/*.rst', '**/*.txt', 'docs/**', '**/LICENSE']],
   ['config', ['**/*.json', '**/*.toml', '**/*.yaml', '**/*.yml', '**/*.ini', '**/.gitignore', '**/.gitattributes']],
 ];
