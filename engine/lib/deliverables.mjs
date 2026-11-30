@@ -384,6 +384,9 @@ export const isLanded = r =>!!r && (r.state === 'merged' || r.state === 'install
 const namesBranch = (t, b) => t.split(b).slice(1).some(after => !/^[\w.\/-]/.test(after));
 const names = (q, r) => { const t = [q.data?.title, q.data?.body, q.data?.source].filter(Boolean).join('\n');
   return new RegExp(`(^|[^\\w-])${r.id}(?![\\w-])`).test(t) || (!!r.branch && namesBranch(t, r.branch)); };
+// Q-b-78: a lane's question citing another lane's deliverable (a stop quoting its notes) is not about it. Lane names compared bare: a
+// question of another home's lane reads b/x; a row's lane, null on old rows, reads as its branch's last segment (as the ask does)
+const ofLane = (q, r) => !q.data?.lane || String(q.data.lane).split('/').pop() === (r.lane ?? r.branch?.split('/').pop());
 export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, dry = false } = {}) {
   const open = Object.values(loadShared(stateDir, 'question').items).filter(q => q.kind === 'question' && q.state === 'open');
   if (!open.length) return [];
@@ -395,7 +398,7 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
   const byId = new Map(rows.map(r => [r.id, r])), out = [];
   for (const q of open) {
     // Q-b-75: a question naming an open deliverable beside a landed one still asks about the open one - it goes when all it names landed
-    const named = q.data?.deliverable ? [byId.get(q.data.deliverable)].filter(Boolean) : rows.filter(x => names(q, x));
+    const named = q.data?.deliverable ? [byId.get(q.data.deliverable)].filter(Boolean) : rows.filter(x => names(q, x) && ofLane(q, x));
     const r = named.length && named.every(landed) ? named[0] : null;
     if (!r) continue;
     const why = `${landedWhy(r)}: ${r.id} ${r.branch} is on main, nothing left to ask (withdrawn by the tick)`;
