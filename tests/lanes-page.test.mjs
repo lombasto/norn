@@ -89,7 +89,7 @@ test('the run strip: oldest left, a hand-off bead joined, a fresh start apart, h
   assert.match(strip({ name: 'x', runs: [] }), /no runs/);
   const h = page(), help = h.slice(h.indexOf('class="lhelp'), h.indexOf('</details>', h.indexOf('class="lhelp')));
   assert.ok(!h.includes('class="llegend'), 'no legend footer');
-  for (const w of ['hand-off', 'fresh start', 'open question', 'done → PR → merged (→ installed, for a project that installs)']) assert.ok(help.includes(w), `the ? popover: ${w}`);
+  for (const w of ['hand-off', 'fresh start', 'open question', 'Dropped work', 'done → PR → merged (→ installed, for a project that installs)']) assert.ok(help.includes(w), `the ? popover: ${w}`);
 });
 
 test('the PR track: done -> PR -> merged (-> installed for an install target, c3d33977), the reached steps filled, the current one marked, the PR number linked', () => {
@@ -107,6 +107,9 @@ test('the PR track: done -> PR -> merged (-> installed for an install target, c3
   assert.match(m, /title="done → PR → merged: merged"/);
   assert.match(track({ step: 'done', pr: null }), />done<\/span><\/span>$/, 'no PR yet: the step word');
   assert.equal(track(null), '<span class="ltrack none"></span>');
+  // RM-b-69 S3: a dropped delivery: the word, muted, no pip filled
+  const dr = track({ step: 'dropped', install: false, pr: 8, url: 'https://example.invalid/pr/8' });
+  assert.equal((dr.match(/<i class="on/g) ?? []).length, 0); assert.match(dr, /aria-label="PR track: dropped"/); assert.ok(dr.includes('<span class="small mute">dropped</span>'));
 });
 
 // owner list 2026-11-23 item 3 (SPEC 3 L1-L4): every lane with a run shows its priority (faded when the default), the select only
