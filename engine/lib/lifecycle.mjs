@@ -158,33 +158,57 @@ export const lanesProbe = (policy, home = null) => ({ at, items, runs }) => {
 export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit(), dry = false } = {}) {
   const st = loadState(state), ev = makeEval(state, { git }), main = project.deliverables?.main || 'main';
   const dlvs = deliverables(state);
-  const out = [], home = homeOf(state)?.id ?? null, held = new Set();
+  const out = [], home = homeOf(state)?.id ?? null, held = new Set(), checked = new Set(), verdicts = new Map();
+  const runsByLane = new Map();
+  for (const r of Object.values(st.items)) if (r.kind === 'run' && r.data?.lane) {
+    if (!runsByLane.has(r.data.lane)) runsByLane.set(r.data.lane, []);
+    runsByLane.get(r.data.lane).push(r);
+  }
+  const verdict = wt => {
+    if (!verdicts.has(wt)) verdicts.set(wt, worktreeVerdict(wt, { main, git }));
+    return verdicts.get(wt);
+  };
   const lanes = Object.values(st.items).filter(l => l.kind === 'lane' && (!home || homeOfId(l.id) === home));
   for (const l of lanes) {
-    const name = laneNameIn(l.id, home), runs = Object.values(st.items).filter(r => r.kind === 'run' && r.data?.lane === name), live = runs.find(r => LIVE.includes(r.state));
+    const name = laneNameIn(l.id, home), runs = runsByLane.get(name) || [], live = runs.find(r => LIVE.includes(r.state));
     if (l.state === 'archived' && live) {
       const why = `${live.id} is ${live.state}: a lane with live work stays active`;
       if (!dry) record(state, { kind: 'lane', ev: 'unarchive', id: l.id, by: 'launcher', data: { run: live.id, why } }, { views: project.views || {}, now: () => new Date(now), run: live.id });
       out.push({ id: l.id, rule: 'live', act: 'unarchive', why, run: live.id });
     }
-    if (l.state !== 'archived' && !live && laneWorkHeld(l, name, runs, dlvs.filter(d => d.data?.lane === name), { project, home, main, git })) held.add(name);
   }
+  const workHeld = name => {
+    if (!checked.has(name)) {
+      checked.add(name);
+      const lane = lanes.find(l => laneNameIn(l.id, home) === name);
+      if (laneWorkHeld(lane, name, runsByLane.get(name) || [], dlvs.filter(d => d.data?.lane === name), { project, home, main, git, verdict })) held.add(name);
+    }
+    return held.has(name);
+  };
   const laneDlvs = lane => dlvs.filter(d => d.data.lane === lane && d.state !== 'superseded');
   const dlvMerged = d => ev({ kind: 'dlv', id: d.id }).met;
-  // work the records say is on main is landed and merged here too, so the tick and the Lanes page give one answer
-  const shipped = laneShippedIn(state, undefined, dlvs, [...held]);
-  const landed = (lane, r) => !held.has(lane) && (!!r.landed || !!shipped(lane, r) || (laneDlvs(lane).length > 0 && laneDlvs(lane).every(dlvMerged)));
-  const merged = (lane, r) => !held.has(lane) && (!!shipped(lane, r) || (ev({ kind: 'run', id: r.id, state: 'merged' }).met && laneDlvs(lane).every(dlvMerged)));
-  const seen = { landed: [], merged: [], unlanded: [...held] };
+  // Ask the records first. Probe only when a positive answer or a due archive needs the work veto.
+  const recorded = laneShippedIn(state, undefined, dlvs, []);
+  const shipped = (l, ...runs) => { const why = recorded(l, ...runs); return why && !workHeld(l) ? why : null; };
+  const landed = (l, r) => (!!r.landed || !!recorded(l, r) || (laneDlvs(l).length > 0 && laneDlvs(l).every(dlvMerged))) && !workHeld(l);
+  const { archiveDays } = lanePolicy(project.policy);
+  const merged = (l, r) => {
+    const yes = !!recorded(l, r) || (ev({ kind: 'run', id: r.id, state: 'merged' }).met && laneDlvs(l).every(dlvMerged));
+    // Before the deadline this answer only supplies a date; the archive guard would change nothing yet.
+    return yes && (Date.parse(endTs(r)) + archiveDays * D > now || !workHeld(l));
+  };
+  const seen = { landed: [], merged: [], unlanded: [] };
   const rules = laneRules(st, { now, ...lanePolicy(project.policy), home, shipped,
     landed: (l, r) => landed(l, r) && !!seen.landed.push(l), merged: (l, r) => merged(l, r) && !!seen.merged.push(l) });
+  const due = rules.filter(x => x.act === 'tick' && (!x.at || Date.parse(x.at) <= now));
+  for (const x of due) workHeld(x.lane); // orphan archives also obey the same guard
+  seen.unlanded = [...held];
   // a failed cache write throws (the tick logs it): a silent one leaves the Lanes page on stale landed / merged
   if (!dry) fs.writeFileSync(laneRulesFile(state), JSON.stringify({ at: new Date(now).toISOString(), ...seen }) + '\n');
-  for (const x of rules) {
-    if (x.act !== 'tick' || (x.at && Date.parse(x.at) > now)) continue;
+  for (const x of due) {
     if (held.has(x.lane)) continue; // every archive rule, including orphan, obeys the same work guard
     const wt = (x.run ? st.items[x.run]?.data?.worktree : null) || st.items[x.id]?.data?.worktree;
-    const w = dry ? { worktree: 'none' } : worktreeVerdict(wt, { main, git });
+    const w = dry ? { worktree: 'none' } : { ...verdict(wt) };
     if (w.at_risk) continue;
     const data = { why: `${x.why} - by the tick`, rule: x.rule, ...w };
     // a guard's refusal (records.mjs archiveGuard: a deliverable done and not merged) leaves this lane as it is, the others go on
@@ -196,9 +220,9 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
 }
 
 // STOPPED stages record no deliverable and may never enter lane-paths. Read their worktrees and branch, not just the last DONE.
-function laneWorkHeld(lane, name, runs, dlvs, { project, home, main, git }) {
+function laneWorkHeld(lane, name, runs, dlvs, { project, home, main, git, verdict }) {
   const wts = [...new Set([lane.data?.worktree, ...runs.map(r => r.data?.worktree)].filter(w => w && fs.existsSync(w)))];
-  if (wts.some(w => worktreeVerdict(w, { main, git }).at_risk)) return true;
+  if (wts.some(w => verdict(w).at_risk)) return true;
   const repo = [project.root, ...wts, ...dlvs.map(d => d.data?.repo)].find(r => r && fs.existsSync(r));
   if (!repo) return false;
   const names = [...new Set([...laneBranchNames(name, { home, lane, dlvs }), ...runs.flatMap(r => [r.end?.branch, r.data?.branch])].filter(Boolean))];
