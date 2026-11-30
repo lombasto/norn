@@ -102,8 +102,9 @@ test('the PR norn merge-land opened shows on its row and listing line; the newes
   assert.equal(row().pr, null);
   assert.doesNotMatch(formatDeliverable(row()), /PR #/);
   for (const n of [4, 7]) record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: `https://github.com/o/r/pull/${n}`, number: n, repo: 'o/r', head: 'fix/b', base: 'main' } }, { now: () => at(-1), views: false });
-  assert.deepEqual(row().pr, { url: 'https://github.com/o/r/pull/7', number: 7 });
-  assert.match(formatDeliverable(row()), /fix\/b +PR #7 \| DUE \| clean \| docs b$/);
+  const p7 = row().pr;
+  assert.deepEqual({ url: p7.url, number: p7.number, state: p7.state, stuck: p7.stuck }, { url: 'https://github.com/o/r/pull/7', number: 7, state: 'open', stuck: false });
+  assert.match(formatDeliverable(row()), /fix\/b +PR #7 \| clean \| docs b$/, 'RM-b-69 S2: a young open PR is the ask itself - not DUE');
 });
 
 test('lane-outputs item 6: every PR of a deliverable, newest first, with the GitHub state and merge date (the tick asks, the view reads); a closed PR is never asked again', () => {
@@ -151,7 +152,7 @@ test('land-reuse (DEC-b-56): a PR merged or closed before a newer DONE is histor
   prEv(61, -30); fs.writeFileSync(path.join(state, 'deliverables-pr.json'), JSON.stringify({ [url(61)]: { at: at(-1).toISOString(), state: 'CLOSED', closed_at: at(-29).toISOString() } }));
   assert.equal(row().pr, null);
   prEv(62, -1);
-  assert.deepEqual(row().pr, { url: url(62), number: 62 });
+  assert.deepEqual([row().pr.url, row().pr.number, row().pr.state], [url(62), 62, 'open']);
   assert.equal(row().why_not.kind, 'pr');
 });
 

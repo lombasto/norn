@@ -85,6 +85,7 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   A conflict, a red check or a slop block queues its MERGE by itself, the failure in the brief.
 - `META deliverables --due` lists every deliverable DONE > 24 h and not merged, not parked (or its 7-day park expired), not yet
   asked. For each row: `META deliverables ask DLV-n` - ONE question per deliverable (it refuses a second; never one per tick).
+  A row with an open pull request is not asked about before policy.pr.stuck_h (the PR is the ask); for a closed or stuck one the tick asks by itself.
 - Rule it like any Q: merge = the controller's (an install session when native; the check-in never merges); batch =
   `META deliverables park DLV-n --why "batched: <install>"`; park = `--why "<the owner's reason>"`; drop (work that will not land: only on the owner's
   answer or a DEC / DIR naming the DLV) = `META deliverables drop DLV-n --why W`. Then `META rec apply`.
@@ -190,8 +191,8 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
 - Defaults from BUDGET: claude_model / claude_effort, codex_astra_effort, codex_sol_effort; `lanes[<lane>].effort` overrides.
   checkin_model / checkin_effort select the next check-in itself; they are not worker settings.
 - Write the next stage's brief to {{briefs_dir}}/task-<LANE>-<STAGE>-brief.md (lean, line-ranged reading, cites the rules,
-  stop rule, time budget, the end: `norn done` / `--outcome stopped --why` / `--outcome handoff --handoff-file`) and its three Ready lines (DoR, policy.dod.ready):
-  `Scope: <paths / globs the run may change>`, `Tests: <test files, or a command in backticks>` (the changed files' tests, never the full suite), `Done: <what done means>`. At the run end Norn
+  stop rule, time budget, the end: `norn done` / `--outcome stopped --why` / `--outcome handoff --handoff-file`; a hand-off without a `## Read next` list is refused) and its three Ready lines (DoR, policy.dod.ready):
+  `Scope: <paths / globs the run may change>`, `Tests: <test files, or a command in backticks>` (the changed files' tests, never the full suite), `Done: <what done means>`; optional `Builds on: <the open work it builds on>` (`none` = it only cites it), read by the launcher's Ready check. At the run end Norn
   runs those Tests + the merge gate itself and checks the tree is clean and inside Scope: only that green record makes a DONE count.
 - Launch: `META run --lane <l> --stage <S> --round <n> --executor <x> [--agent <a>] --model <m>
   --effort <e> --brief <f> --budget-min <n> [--item RM-n]`. Only these values exist - any other is refused (exit 2, naming the valid ones): <x> = {{executors}};

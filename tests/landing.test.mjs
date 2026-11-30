@@ -108,7 +108,8 @@ test('land-reuse (DEC-b-56): a reused deliverable whose PR merged lands again af
   const r = await pass(f, x);
   assert.deepEqual(r.land.landed, ['DLV-1'], r.why);
   assert.equal(x.prs.get('feat/a').number, 42);
-  assert.deepEqual(deliverablesView({ stateDir: f.state, project: f.project, git: ghGit() }).rows[0].pr, { url: 'https://github.com/o/r/pull/42', number: 42 });
+  const pr = deliverablesView({ stateDir: f.state, project: f.project, git: ghGit() }).rows[0].pr;
+  assert.deepEqual([pr.url, pr.number], ['https://github.com/o/r/pull/42', 42]);
 });
 
 test('a red quick check (a changed test file fails) queues an LLM MERGE with the failure attached; the same tip is not tried again', async () => {
