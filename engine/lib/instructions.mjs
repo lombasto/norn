@@ -25,6 +25,7 @@ import { ruleLedger, rowCounts } from './rules.mjs';
 import { readEvidence } from './readev.mjs';
 import { auditsView } from './audit.mjs';
 import { subdirOf } from './monorepo.mjs';
+import { tokensOf, TOKEN_METHOD } from './tokens.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ENGINE = path.join(HERE, '..');
 const fwd = p => String(p).replace(/\\/g, '/');
@@ -32,11 +33,6 @@ const key = p => { const a = fwd(path.resolve(p)); return process.platform === '
 const under = (p, dir) => !!dir && (key(p) + '/').startsWith(key(dir).replace(/\/+$/, '') + '/');
 const isFile = f => { try { return fs.statSync(f).isFile(); } catch { return false; } };
 const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
-
-// ---------- size ----------
-export const TOKEN_METHOD = 'tokens ~ ceil(chars / 4): the common rule of thumb of about 4 characters per token for English prose and code '
-  + '(no tokenizer dependency); every size is an estimate, shown with "~"';
-export const estTokens = text => Math.ceil(String(text ?? '').length / 4);
 
 // ---------- the harness data rows (adapters) ----------
 /** [{ family, label, repo [names], user [templates], imports, agents?, skills? }] - Claude Code first, Codex, then the cli presets. */
@@ -237,7 +233,7 @@ export function discover(p, { home, machine = null, git = true } = {}) {
   for (const r of rows.values()) {
     const disk = readText(r.path), exists = disk != null, text = disk ?? r.planned ?? null;   // a missing gen target: the size it will have
     const fm = text != null && /SKILL\.md$/i.test(r.path) ? frontmatter(text).meta : null;
-    const tokens = estTokens(text ?? ''), desc = fm ? estTokens(`${fm.name || ''}: ${fm.description || ''}`) : tokens;
+    const tokens = tokensOf(text ?? ''), desc = fm ? tokensOf(`${fm.name || ''}: ${fm.description || ''}`) : tokens;
     const load = LOADS.find(c => r.loads.some(s => s.class === c)) || 'on-demand';
     const full = r.loads.some(s => ['session', 'checkin', 'chat', 'role'].includes(s.class) && s.part !== 'description');
     const where = under(r.path, p.root) ? 'repo' : under(r.path, ENGINE) ? 'engine' : under(r.path, p.project_dir) ? 'project' : under(r.path, p.state) ? 'state' : under(r.path, home) ? 'home' : 'other';
@@ -622,7 +618,7 @@ export function paragraphs(text, dates, { items = {}, now = Date.now(), staleDay
     const old = age !== null && age > staleDays;
     const src = stated ? 'its stated date' : conf ? 'its confirmation' : dates?.by === 'git' ? 'its last commit' : 'first seen';
     const why = [...cites.map(c => `cites ${c.id}, which is ${c.state}${c.by ? ` (by ${c.by})` : ''}`), ...(old ? [`older than ${staleDays} d (${age} d since ${src}), never confirmed`] : [])];
-    out.push({ anchor, line: start + 1, end, tokens: estTokens(t), head: t.trim().replace(/\s+/g, ' ').slice(0, 100), changed, stated, since, age_days: age,
+    out.push({ anchor, line: start + 1, end, tokens: tokensOf(t), head: t.trim().replace(/\s+/g, ' ').slice(0, 100), changed, stated, since, age_days: age,
       confirmed: !!conf, cites, stale: why.length > 0, why: why.join('; ') });
     start = null;
   };
