@@ -365,8 +365,8 @@ test('S3 (b): a dropped deliverable beside newer open work (same branch, another
   for (const n of ['s', 'o']) { const r = f.row(n); assert.equal(r.dropped, null, n); assert.equal(r.dlv.step, 'done', n); assert.equal(boardOf(r, NOW), 'land', n); }
   assert.notEqual(a.id, b.id, 'the new work on the dropped branch is a deliverable of its own');
   for (const br of ['lane/s', 'lane/o2']) g(f.repo, 'merge', '-q', '--no-ff', '-m', `merge ${br}`, br);
-  f.tick(1);
-  assert.deepEqual([f.paths().s.state, f.paths().o.state], ['merged', 'merged']);
+  assert.deepEqual(f.tick(1), []);
+  assert.deepEqual([f.paths().s, f.paths().o], [undefined, undefined], 'on main by a merge of its own: no path left to walk');
   const out = tickLanes(f.state, { project: f.project, now: NOW + 8 * D });
   assert.deepEqual(out.map(x => [x.id, x.rule]).sort(), [['L:o', 'archive'], ['L:s', 'archive']]);
   assert.ok(fs.existsSync(w1), 'the worktree of the dropped branch stays'); assert.equal(g(f.repo, 'rev-parse', 'refs/heads/lane/o1'), c.tip);
