@@ -71,6 +71,10 @@ test('boardOf: needs you (Inbox rows only), running, stopped, waiting, to land, 
   assert.equal(B({ ruled: true }), 'parked', 'its question answered, waiting for the check-in: Parked');
   assert.equal(B({ outcome: 'done', dlv: { step: 'pr', pr: 7 } }), 'land', 'done, not on main: To land');
   assert.equal(B({ outcome: 'done', dlv: { step: 'merged' } }), 'today');
+  // RM-b-69 S3: a dropped deliverable or lane ended - Done today / Old by its end, never To land, whatever asks about it
+  assert.equal(B({ outcome: 'done', dlv: { step: 'dropped' } }), 'today', 'a dropped delivery is no work to land');
+  assert.equal(B({ outcome: 'done', dlv: { step: 'dropped' }, ended: h(30) }), 'old');
+  assert.equal(B({ dropped: 'not wanted', needs: 1, state: 'parked', ended: h(30) }), 'old', 'a dropped lane: Old by its end, as a shipped one');
   assert.equal(B({ outcome: 'done', ended: h(30) }), 'old');
   assert.equal(B({ state: 'done', outcome: 'stopped' }), 'today', 'a done lane record is done, whatever its last run said');
   assert.deepEqual(LANE_SHOW.map(g => g[0]), ['needs', 'running', 'stopped', 'waiting', 'land', 'away', 'parked', 'today', 'old', 'archived']);
@@ -124,6 +128,9 @@ test('prStep: done -> PR -> merged -> installed, with the PR number of the newes
   assert.deepEqual(prStep([{ id: 'DLV-1', state: 'done', pr: { number: 9, url: 'https://github.com/o/r/pull/9' } }]), { step: 'pr', install: false, pr: 9, url: 'https://github.com/o/r/pull/9', branch: null });
   assert.equal(prStep([{ id: 'DLV-2', state: 'merged', merge_pr: 4 }, { id: 'DLV-1', state: 'done' }]).step, 'merged');
   assert.deepEqual(prStep([{ id: 'DLV-3', state: 'installed', pr: { number: 3 } }]), { step: 'installed', install: false, pr: 3, url: null, branch: null });
+  // RM-b-69 S3: the newest deliverable dropped - step dropped (its PR number kept for the words), never pr / done
+  assert.deepEqual(prStep([{ id: 'DLV-4', state: 'done', pr: { number: 8, url: 'https://github.com/o/r/pull/8' }, dropped: { why: 'w' } }]), { step: 'dropped', install: false, pr: 8, url: 'https://github.com/o/r/pull/8', branch: null });
+  assert.equal(prStep([{ id: 'DLV-5', state: 'done' }, { id: 'DLV-4', state: 'done', dropped: { why: 'w' } }]).step, 'done', 'newer open work: as if the dropped one were not there');
 });
 
 
