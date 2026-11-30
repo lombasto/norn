@@ -1468,7 +1468,7 @@ Plan and land work:
   norn plan                        what happens next, and when (up next, chains, landing, forecast)
   norn instructions                every file that steers the agents: load, ~tokens, cost today, hints, the measured standing context
                                    (suggest: ranked tightening candidates; confirm <file>#<anchor>: "still true"; apply <S-id>: the owner's tap)
-  norn usage                        where the week's tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts)
+  norn usage                        where the week's tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)
   norn tokens check                 the token counter's error per model against the runs' own counts; whether its weights hold
   norn guard                        the usage guard: live runs vs their peers, open alarms (watch / rule / sources)
   norn speed                        worker speed: tok/s, model / tools / tests / idle per ended run, by workers running (the cap's data)
@@ -2963,7 +2963,7 @@ async function initCmd(argv, env, out, err) {
 // ---------- META-GTP-MAIL: norn mail send | check [--inject] | ack | list (agent mail; engine/lib/mail.mjs) ----------
 // ---------- META-GTP-CV piece 2: norn cv (the worker track record per routing key; read-only but for views/CV.md via `norn rec views`) ----------
 // ---------- META-GUARD R1 item 2: norn usage - where the week's tokens went (per lane + stage, top 5 spenders, the context producers) ----------
-const USAGE_USAGE = 'usage: norn usage [--week] [--json] [--sources] [--project project.json | --state D] [--machine F] [--budget F] [--now UTC]    (read-only; default the last 7 days to now, --week = the plan week since the budget reset; --sources reads every run\'s transcript for its context producers)';
+const USAGE_USAGE = 'usage: norn usage [--week] [--json] [--sources] [--project project.json | --state D] [--machine F] [--budget F] [--now UTC]    (read-only; default the last 7 days to now, --week = the plan week since the budget reset; --sources reads every run\'s transcript for its context producers and the files it read)';
 function usageCmd(argv, env, out, err) {
   try {
     const flags = {};
@@ -3067,7 +3067,7 @@ function speedCmd(argv, env, out, err) {
 const GUARD_USAGE = 'usage: norn guard [--json]    (read-only: every live run vs its peers + the open GRD alarms)\n'
   + '       norn guard watch [--json]    (the tick runs it: raise a GRD record per new alarm, close those of ended runs)\n'
   + '       norn guard rule GRD-n --action let-run|mail|stop --why W [--as role]    (the check-in ruling; Norn never kills a run by itself)\n'
-  + '       norn guard sources RUN-n [--json]    (a run\'s context growth by source: tool output by tool, its own text, injected text)\n'
+  + '       norn guard sources RUN-n [--json]    (a run\'s context growth by source: tool output by tool, its own text, injected text; the files it read most)\n'
   + '       [--project project.json | --state D] [--machine F]';
 function guardCmd(argv, env, out, err) {
   try {
