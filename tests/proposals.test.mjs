@@ -150,12 +150,12 @@ test('tickProposals: an active idle lane gets its first open stage queued (no ca
 
 // stalled-plan S1 (DEC-a-679): an open stage of an active lane's plan that nothing queued for policy.plans.stall_hours is a digest row
 const H = 3600e3, lane = state => { if (!loadState(state).items['L:sizing']) record(state, { kind: 'lane', ev: 'create', by: 'owner', data: { name: 'sizing' } }); };
-const stalls = (state, h, o = {}) => stalledPlans(state, loadState(state).items, loadRoadmap(state), { now: Date.parse(loadState(state).items['RUN-1'].end.at) + h * H, stallH: 24, ...o });
+const stalls = (state, h, o = {}) => stalledPlans(state, loadState(state).items, loadRoadmap(state), { now: Date.parse(loadState(state).items['RUN-1'].updated) + h * H, stallH: 24, ...o });
 
 test('stalledPlans: an active lane with a planner DONE and no run past stallH = one row (the first open stage, the plan, the last end, the command)', () => {
   const { state, notesDir } = fixture(); lane(state);
-  const endAt = loadState(state).items['RUN-1'].end.at;
-  assert.deepEqual(stalls(state, 30), [{ id: 'RUN-1/S1', run: 'RUN-1', lane: 'sizing', stage: 'S1', title: 'record the marks (roadmap RM-2)', plan: path.join(notesDir, 'SIZING.md').replace(/\/g, '/'),
+  const endAt = loadState(state).items['RUN-1'].updated;
+  assert.deepEqual(stalls(state, 30), [{ id: 'RUN-1/S1', run: 'RUN-1', lane: 'sizing', stage: 'S1', title: 'record the marks (roadmap RM-2)', plan: path.join(notesDir, 'SIZING.md').replace(/\\/g, '/'),
     last: { run: 'RUN-1', at: endAt }, held: null, since: endAt, hours: 30, cmd: 'norn proposal rule RUN-1 S1 queue' }]);
   assert.deepEqual(stalls(state, 10), [], 'not yet past stallH');
 });
@@ -167,7 +167,7 @@ test('stalledPlans: no row while a run is queued, claimed or running on the lane
   record(busy.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'sizing', stage: 'y', worktree: busy.wt, brief: path.join(busy.state, 'y.md') } });
   record(busy.state, { kind: 'run', ev: 'withdraw', id: 'RUN-2', by: 'owner', data: { why: 'not now' } });
   assert.deepEqual(stalls(busy.state, 30), [], 'running');
-  for (const ev of ['park', 'archive']) { const f = fixture(); lane(f.state); record(f.state, { kind: 'lane', ev, id: 'L:sizing', by: 'owner', data: { why: 'wait' } }); assert.deepEqual(stalls(f.state, 30), [], ev); }
+  for (const ev of ['park', 'archive']) { const f = fixture(); lane(f.state); record(f.state, { kind: 'lane', ev, id: 'L:sizing', by: 'checkin', data: { why: 'wait' } }); assert.deepEqual(stalls(f.state, 30), [], ev); }
   const held = fixture(); lane(held.state);
   record(held.state, { kind: 'lane', ev: 'claim', id: 'L:sizing', by: 'controller', data: { until: new Date(Date.now() + 100 * H).toISOString(), why: 'the chat works on it' } });
   assert.deepEqual(stalls(held.state, 30), [], 'held by the controller');
@@ -183,12 +183,12 @@ test('stalledPlans: no row while a run is queued, claimed or running on the lane
 
 test('stalledPlans: a withdrawn run on the stage brief is the held-by; since = the newest of the planner end, the lane runs and that withdraw', () => {
   const { state, notesDir, wt } = fixture(); lane(state);
-  const t1 = Date.parse(loadState(state).items['RUN-1'].end.at);
+  const t1 = Date.parse(loadState(state).items['RUN-1'].updated);
   record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'sizing', stage: 'S1', worktree: wt, brief: path.join(notesDir, 'brief-S1.md') } }, { now: () => new Date(t1 + 19 * H) });
   record(state, { kind: 'run', ev: 'withdraw', id: 'RUN-2', by: 'owner', data: { why: 'brief lost in the wipe' } }, { now: () => new Date(t1 + 20 * H) });
   assert.deepEqual(stalls(state, 30), [], 'the withdraw 10 h ago restarts the clock');
   const [r] = stalls(state, 50);
-  assert.deepEqual([r.id, r.held, r.since, r.hours], ['RUN-1/S1', { run: 'RUN-2', why: 'brief lost in the wipe' }, new Date(t1 + 20 * H).toISOString(), 30]);
+  assert.deepEqual([r.id, r.held, Date.parse(r.since), r.hours], ['RUN-1/S1', { run: 'RUN-2', why: 'brief lost in the wipe' }, t1 + 20 * H, 30]);
 });
 
 test('proposalsOf: two planner DONE runs on one notes folder are one proposal, the newer run (its picks too); stalledPlans one row for it', () => {
