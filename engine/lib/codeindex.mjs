@@ -15,6 +15,9 @@ import { tokensOf, windowsOf, TOKENS_V } from './tokens.mjs';
 import { classOf } from './slop/classes.mjs';
 import { testRegions } from './slop/lang/rs.mjs';
 
+/** a token count as words: ~840, ~12.4k, ~5.2M (a token number always carries ~) */
+export const tokWord = n => (n >= 1e6 ? `~${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
+
 const DAY = 86400e3, LAST = 5;
 const LANG = { mjs: 'javascript', cjs: 'javascript', js: 'javascript', jsx: 'javascript', ts: 'typescript', tsx: 'typescript', py: 'python', json: 'json', md: 'markdown',
   rs: 'rust', go: 'go', cs: 'csharp', java: 'java', rb: 'ruby', sh: 'shell', ps1: 'powershell', yml: 'yaml', yaml: 'yaml', toml: 'toml', c: 'c', h: 'c', cpp: 'cpp',

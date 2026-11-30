@@ -32,7 +32,7 @@ import { RUST_PARTS, ensurePart, partProblem, binOf, buildOf } from './rustbin.m
 import { frontOf } from './instrchecks.mjs';
 import { repoFacts } from './gitfacts.mjs';
 import { githubRepo } from './overlap.mjs';
-import { tokWord } from './tokens.mjs';
+import { tokWord } from './codeindex.mjs';
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export class SetupError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }

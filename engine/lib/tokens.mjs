@@ -45,5 +45,3 @@ export function readTokens(x) {
 
 /** tokens as multiples of a 200,000 and a 1,000,000 token window */
 export const windowsOf = tokens => ({ w200k: tokens / 200000, w1m: tokens / 1000000 });
-/** a token count as words: ~840, ~12.4k, ~5.2M (a token number always carries ~) */
-export const tokWord = n => (n >= 1e6 ? `~${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
