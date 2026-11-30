@@ -227,8 +227,9 @@ function worktrees(repo, git) {
     return r;
   };
 }
-// live: not dropped (RM-b-69: a later DONE on a dropped branch is new work, a fresh deliverable; a dropped one refuses its `done`)
-const findDlv = (items, repo, branch, { live = false } = {}) => Object.values(items).find(i => !(live && i.state === 'dropped') && sameRepo(i.data.repo, repo) && i.data.branch === branch) || null;
+// live: not ended without a later round (RM-b-69: a later DONE on a dropped - S3: or superseded - branch is new work, a fresh deliverable;
+// those two refuse a `done`, and the supervisor's "deliverable not recorded" lost the work)
+const findDlv = (items, repo, branch, { live = false } = {}) => Object.values(items).find(i => !(live && ['dropped', 'superseded'].includes(i.state)) && sameRepo(i.data.repo, repo) && i.data.branch === branch) || null;
 
 /** Dry run: { rows [{ repo, branch, tip, evidence RUN-n | null (a DONE run; a lane's NOTES are never evidence: gap #3), run, lane, delivers, done_utc, days, behind, ahead, native, action }], scanned, merged, install, git } */
 export function backfillPlan({ stateDir, project = {}, now = Date.now(), git = makeGit() } = {}) {
@@ -453,14 +454,17 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
   // (later commits: state done, judge's ancestor / patch / content rules all failed) names work still to land, so its questions stay
   const rows = deliverablesView({ stateDir, project, now: nowMs ?? (now ? now().getTime() : Date.now()), ...(git ? { git } : {}), questions: open }).rows;
   const landed = r => isLanded(r) && !(r.superseded && r.state === 'done'), ended = r => landed(r) || !!r.dropped;
-  if (!rows.some(ended)) return [];
+  // RM-b-69 S3: a "closed without a merge - reopen, park or drop?" question whose PR reads open again (GitHub's Reopen) asks nothing more;
+  // a stuck PR's question (asked while it was open) is kept: its title names no close
+  const reopened = (q, r) => !!r && !ended(r) && !!q.data?.pr && r.pr?.url === q.data.pr && ['open', 'approved'].includes(r.pr.state) && / closed without a merge - /.test(q.data.title ?? '');
+  if (!rows.some(r => ended(r) || r.pr)) return [];
   const byId = new Map(rows.map(r => [r.id, r])), out = [];
   for (const q of open) {
     // Q-b-75: a question naming an open deliverable beside a landed one still asks about the open one - it goes when all it names landed
     const named = q.data?.deliverable ? [byId.get(q.data.deliverable)].filter(Boolean) : rows.filter(x => names(q, x) && ofLane(q, x));
-    const r = named.length && named.every(ended) ? named[0] : null;
+    const back = q.data?.deliverable ? byId.get(q.data.deliverable) : null, r = reopened(q, back) ? back : named.length && named.every(ended) ? named[0] : null;
     if (!r) continue;
-    const why = r.dropped ? `${r.id} is dropped: nothing left to ask` : `${landedWhy(r)}: ${r.id} ${r.branch} is on main, nothing left to ask (withdrawn by the tick)`;
+    const why = reopened(q, r) ? `PR #${r.pr.number ?? '?'} is open again` : r.dropped ? `${r.id} is dropped: nothing left to ask` : `${landedWhy(r)}: ${r.id} ${r.branch} is on main, nothing left to ask (withdrawn by the tick)`;
     if (!dry) record(stateDir, { kind: 'question', ev: 'withdraw', id: q.id, by: 'checkin', data: { why } }, { views: project.views || {}, ...(now ? { now } : {}) });
     out.push({ q: q.id, dlv: r.id, why });
   }
@@ -470,7 +474,10 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
 // ---------- DLV-MERGED-TRUTH: the tick latches merges, and asks / applies the 'cannot tell' rulings ----------
 const prFile = stateDir => path.join(stateDir, 'deliverables-pr.json');
 const readPrs = stateDir => { try { return JSON.parse(fs.readFileSync(prFile(stateDir), 'utf8')); } catch { return {}; } };
-const PR_TTL = 10 * 60e3;   // an open PR is asked again at most every 10 min (the tick runs every 15); a merged / closed answer is final
+// an open PR is asked again at most every 10 min (the tick runs every 15); a merged answer is final. RM-b-69 S3: a CLOSED one too is asked
+// again, as the owner may press GitHub's Reopen - only the row's last PR and only while its deliverable is open (latchMerged's open()), so a
+// PR closed for good costs one `gh pr view` per 10 min until its deliverable lands or is dropped
+const PR_TTL = 10 * 60e3;
 export const RULING = { merged: 'merged', open: 'open' };   // the option keys of a ruling question
 
 /**
@@ -492,9 +499,9 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
   const open = () => Object.values(loadDeliverables(stateDir)).filter(i => ['open', 'parked'].includes(i.state) && !mergeLatch(i)?.merged);
   if (gh) {
     const cache = readPrs(stateDir), before = JSON.stringify(cache);
-    const ask = url => {   // lane-outputs item 6: review and closedAt too, so the lane lists every PR as open / approved / merged / closed
+    const ask = (url, last = false) => {   // lane-outputs item 6: review and closedAt too, so the lane lists every PR as open / approved / merged / closed
       const c = cache[url];
-      if (c && !(c.state === 'OPEN' && t - Date.parse(c.at) > PR_TTL)) return c;
+      if (c && !((c.state === 'OPEN' || (last && c.state === 'CLOSED')) && t - Date.parse(c.at) > PR_TTL)) return c;
       const r = gh(['pr', 'view', url, '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt']);
       let j = null; try { j = r.code === 0 ? JSON.parse(r.out) : null; } catch { j = null; }
       if (!j?.state) return null;   // gh absent / offline / not logged in: asked again next tick
@@ -504,7 +511,7 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
       const p = lastEv(it, ['pr'])?.data;
       if (!p?.url) continue;
       for (const h of it.history) if (h.ev === 'pr' && h.data?.url && h.data.url !== p.url) ask(h.data.url);   // the earlier rounds' PRs
-      const c = ask(p.url);
+      const c = ask(p.url, true);
       if (!c) continue;
       if (c.state === 'MERGED' && c.merged_at && Date.parse(c.merged_at) >= lastDoneAt(it))
         dlv('merged', it.id, { how: 'pr', pr: p.number ?? null, url: p.url, merged_at: c.merged_at, ...(c.merge_commit ? { merge_commit: c.merge_commit } : {}) }, `PR #${p.number ?? '?'} merged ${c.merged_at}`);

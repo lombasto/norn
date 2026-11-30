@@ -87,12 +87,26 @@ const runN = id => Number(String(id ?? '').match(/-(\d+)$/)?.[1] ?? -1);
  * else the path merged; else a landed ruling. A shipped lane is never parked, "needs you", "to land" or "awaiting approval".
  */
 export function laneShipped({ dlvs = [], path = null, runs = [] } = {}) {
-  const ls = dlvs.map(d => [d, landedOf(d)]), newestDone = Math.max(-1, ...dlvs.flatMap(d => [d.data?.run, ...d.history.filter(h => h.ev === 'done').map(h => h.data?.run)]).map(runN));
+  // RM-b-69 S3: a dropped record ended without landing - left out here (never shipped by a drop); laneDropped answers a lane of drops
+  const live = dlvs.filter(d => d.state !== 'dropped');
+  const ls = live.map(d => [d, landedOf(d)]), newestDone = Math.max(-1, ...live.flatMap(d => [d.data?.run, ...d.history.filter(h => h.ev === 'done').map(h => h.data?.run)]).map(runN));
   const newer = path && path.state !== 'merged' && runN(path.run) > newestDone;
   if (ls.length && ls.every(([, x]) => x) && !newer) return ls.map(([d, x]) => `${d.id} ${x.words}`).join(', ');
   if (path?.state === 'merged') return `${path.branch ?? 'its branch'} on main`;
   const r = runs.find(x => x?.landed);
   return r ? `ruled landed${r.landed.why ? `: ${r.landed.why}` : ''}` : null;
+}
+/**
+ * RM-b-69 S3 (DEC-b-101): a deliverable ENDED when it landed or was dropped. A lane is ended by a drop when every deliverable of it
+ * ended, one was dropped, and no newer work sits on its path: the path's tip (lane-paths.json, or the tip tickPaths reads) is a dropped
+ * record's last tip, or there is no path. Asked after laneShipped (a landed newest record ships the lane). -> { dlv, why } (the newest
+ * dropped record) | null. New commits after the drop are new work: their tip is no dropped tip, so the lane takes the normal path.
+ */
+export function laneDropped({ dlvs = [], path = null } = {}) {
+  const drops = dlvs.filter(d => d.state === 'dropped').sort((a, b) => runN(b.id) - runN(a.id));
+  if (!drops.length || !dlvs.every(d => d.state === 'dropped' || landedOf(d))) return null;
+  if (path?.tip && !drops.some(d => (lastEv(d, ['done'])?.data?.tip || d.data?.tip) === path.tip)) return null;
+  return { dlv: drops[0].id, why: lastEv(drops[0], ['drop'])?.data?.why ?? '' };
 }
 
 const noScan = tip =>({ tip, exists: null, merged: false, installed: false, behind: null, ahead: null, native: null, native_files: [], ref_date: null, subject: null });

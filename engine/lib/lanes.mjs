@@ -119,10 +119,12 @@ export const sortLanes = rows => rows.sort((a, b) => String(b.at ?? '').localeCo
  * named after it ("withdrawn: <why>"). shipped (lane) -> why | null (laneHooks: dlvmerge.mjs laneShipped, the one rule): with no live
  * run the lane reads "shipped: <why>" and is Done today / Old on the board, whatever its last run, its record (parked) or its PR
  * said - no park, land or awaiting-pr on it; the row's `shipped` = that why (null while a run is live), read by boardOf and the dash.
+ * dropped (lane) -> why | null (RM-b-69 S3, laneHooks: dlvmerge.mjs laneDropped): a lane ended by a drop reads "dropped: <why>" the same
+ * way (row `dropped`), never To land.
  */
 export function lanesView(st, { all = false, now = Date.now(), hbAge = null, hbLate = null, staleMs = STALE_MS, cpu = null, talked, wrote, prs = {},
-  idleH = IDLE_H, archiveDays = ARCHIVE_DAYS, landed = (_, r) => !!r.landed, merged = (_, r) => !!r.landed, path = () => null, shipped = () => null, home = null } = {}) {
-  const rules = new Map(laneRules(st, { now, idleH, archiveDays, landed, merged, shipped, home }).map(x => [x.lane, { rule: x.rule, act: x.act, at: x.at, text: x.text }]));
+  idleH = IDLE_H, archiveDays = ARCHIVE_DAYS, landed = (_, r) => !!r.landed, merged = (_, r) => !!r.landed, path = () => null, shipped = () => null, dropped = () => null, home = null } = {}) {
+  const rules = new Map(laneRules(st, { now, idleH, archiveDays, landed, merged, shipped, dropped, home }).map(x => [x.lane, { rule: x.rule, act: x.act, at: x.at, text: x.text }]));
   const items = Object.values(st.items);
   const strips = stripsOf(items, now), asks = asksOf(items);
   const latest = {}, newest = {}, build = {}, living = {}, newer = (m, r) => !m[r.data.lane] || runNum(r.id) > runNum(m[r.data.lane].id);
@@ -136,17 +138,17 @@ export function lanesView(st, { all = false, now = Date.now(), hbAge = null, hbL
   const pos = Object.fromEntries(queueOf(items).map(q => [q.id, q.position]));
   return sortLanes(items.filter(l => l.kind === 'lane' && (all || l.state === 'active' || l.state === 'parked')).map(l => {
     const name = laneNameIn(l.id, home), w = newest[name], r = latest[name] ?? (w?.state === 'withdrawn' ? w : null), ship = l.state !== 'archived' ? shipped(name, r, w) : null;
-    const live = !!living[name], done = ship && !live ? ship : null;
-    const pr = prs[name] ?? null, land = l.state === 'parked' || done ? null : landState(r, build[name], pr);
+    const live = !!living[name], done = ship && !live ? ship : null, drop = !ship && !live && l.state !== 'archived' ? dropped(name) : null, over = done || drop;
+    const pr = prs[name] ?? null, land = l.state === 'parked' || over ? null : landState(r, build[name], pr);
     const tail = w && w !== r && w.state === 'withdrawn' ? ` · then ${w.id} ${runText(w, { now })}` : '';
-    const park = l.state === 'parked' && !done ? [...l.history].reverse().find(h => h.ev === 'park')?.data || {} : null;
+    const park = l.state === 'parked' && !over ? [...l.history].reverse().find(h => h.ev === 'park')?.data || {} : null;
     // parked on a question the owner answered = the owner's part is done; it waits for a check-in to apply the ruling
     const ruled = park?.q && st.items[park.q]?.state === 'answered' ? st.items[park.q] : null;
     // ... and once a check-in applied it (the lane unparked by that apply), the lane says who applied it and what it did until its next run
     const unpark = !park && l.state === 'active' ? l.history.findLast(h => h.ev === 'unpark' && h.data?.q) : null, aq = unpark ? st.items[unpark.data.q] : null;
     const ap = aq?.state === 'applied' && (!r || r.created < unpark.ts) ? aq.history.findLast(h => h.ev === 'apply') : null;
     const rt = r ? runText(r, { now, hbAge, hbLate, staleMs, cpu, items: st.items }) + tail : rules.get(name)?.rule === 'idle' ? rules.get(name).text : 'no runs';
-    const text = done ? `shipped: ${done}` : ap ? `Applied by ${ap.run ?? ap.by}: your ruling on ${aq.id} (${aq.answer?.choice ?? aq.answer?.text ?? '?'}) -> ${(ap.data?.refs || []).join(', ') || 'no refs'}`
+    const text = done ? `shipped: ${done}` : drop ? `dropped: ${drop}` : ap ? `Applied by ${ap.run ?? ap.by}: your ruling on ${aq.id} (${aq.answer?.choice ?? aq.answer?.text ?? '?'}) -> ${(ap.data?.refs || []).join(', ') || 'no refs'}`
       : ruled ? `waiting: your ruling is being applied (you ruled: ${ruled.answer?.choice ?? ruled.answer?.text ?? '?'}, ${ruled.updated}; the next check-in applies ${ruled.id})`
       : park ? (park.q ? `parked by ${park.q}` : `parked: ${park.why ?? ''}`.trimEnd())
       : land ==='awaiting-merge' ? `${LAND_WORDS[land]}${rt.startsWith('queued: ') ? ` - ${rt.slice(8)}` : ''}`
@@ -154,11 +156,11 @@ export function lanesView(st, { all = false, now = Date.now(), hbAge = null, hbL
     // a lost run ended when it was found lost (runs.mjs records `lost`, never `end`): boardOf ages it from there, so a lane lost an hour ago is Stopped, not Old
     const ended = r?.history.findLast(h => h.ev === 'end' || h.ev === 'lost')?.ts ?? l.history.findLast(h => h.ev === 'done')?.ts ?? null, at = live ? r.created : ended ?? l.updated;
     return { name, id: l.id, state: l.state, data: l.data, run: r?.id ?? null, ...(r ? doerOf(r) : { dwarf: null, kind_word: null }), executor: r?.data.executor ?? null, agent: r?.data.agent ?? null, model: r ? r.end?.model ?? r.data.model ?? null : null, effort: r ? r.end?.effort ?? r.data.effort ?? null : null, run_state: r?.state ?? null, text,
-      handoff: park || done || !r ? null : handoffOf(r, st.items, { talked, wrote, now }), created: l.created, ended, at, rule: rules.get(name) ?? null, path: path(name, now),
+      handoff: park || over || !r ? null : handoffOf(r, st.items, { talked, wrote, now }), created: l.created, ended, at, rule: rules.get(name) ?? null, path: path(name, now),
       outcome: r?.end?.outcome ?? null, ruled: !!ruled, started: r?.created ?? null, budget_min: r?.data.budget_min ?? null, runs: (strips[name] ?? []).slice(-STRIP),
       runs_total: strips[name]?.length ?? 0, ask: park?.q && st.items[park.q]?.state === 'open' ? park.q : asks[name] ?? null,
       waits: ['queued', 'claimed'].includes(r?.state) ? (r.data.after || []).filter(c => c.kind === 'run').map(c => c.id) : [],
-      land, pr: land === 'awaiting-pr' ? pr : null, priority: priorityOf(r), position: pos[r?.id] ?? null, shipped: done, live, build: build[name]?.id ?? null };
+      land, pr: land === 'awaiting-pr' ? pr : null, priority: priorityOf(r), position: pos[r?.id] ?? null, shipped: done, dropped: drop, live, build: build[name]?.id ?? null };
   }));
 }
 
@@ -181,7 +183,7 @@ const asksOf = items => { const o = {}; for (const q of items) if (q.kind === 'q
 /** The newest deliverable's track; live or newer work clears step and names the last delivery in words instead. lane = a lanesView row. */
 export function prStep(rows, lane = {}) {
   const r = [...(rows || [])].sort((a, b) => runNum(b.id) - runNum(a.id))[0]; if (!r) return null;
-  const step = isLanded(r) ? (r.state === 'installed' ? 'installed' : 'merged') : r.pr ? 'pr' : 'done';
+  const step = r.dropped ? 'dropped' : isLanded(r) ? (r.state === 'installed' ? 'installed' : 'merged') : r.pr ? 'pr' : 'done';   // RM-b-69 S3: dropped = ended, never To land
   const pr = r.merge_pr ?? r.pr?.number ?? null, older = lane.live || LIVE.includes(lane.run_state) || (r.run && runNum(lane.build !== undefined ? lane.build : lane.run) > runNum(r.run));
   return { step: older ? null : step, install: r.target === 'install', pr, url: /^https:\/\//.test(r.pr?.url ?? '') ? r.pr.url : null, branch: r.branch ?? null,
     ...(older ? { last_step: step === 'pr' ? 'PR open' : step, last: `last delivery ${r.id} ${step === 'pr' ? 'PR open' : step}${pr != null ? `, PR #${pr}` : ''}` } : {}) };
@@ -191,12 +193,12 @@ export function prStep(rows, lane = {}) {
 // or done before today; To land = done with its deliverable not on main yet; At another home = an active lane of another home (the
 // server's `home`) with no run here: its runs live on that home, so it never waits for a launch on this one (MAIL-a-348); Waiting = a
 // run queued, or an own active lane with no run yet that is not idle by its rule. A shipped row (lanesView `shipped`) is Done today /
-// Old by its end, whatever asks about it.
+// Old by its end, whatever asks about it; so is a dropped row (lanesView `dropped`, RM-b-69 S3).
 export const STOPPED_DAYS = 7;
 /** a lanesView row + its needs count -> its board group id */
 export function boardOf(l, now = Date.now()) {
   if (l.state === 'archived') return 'archived';
-  if (l.shipped) return l.ended && now - Date.parse(l.ended) < 864e5 ? 'today' : 'old';
+  if (l.shipped || l.dropped) return l.ended && now - Date.parse(l.ended) < 864e5 ? 'today' : 'old';
   if (l.needs > 0) return 'needs';
   if (l.run_state === 'running') return 'running';
   if (l.home && !l.run_state && l.state === 'active') return 'away';
