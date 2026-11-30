@@ -9,7 +9,8 @@ import path from 'node:path';
 import { record, readEvents, recordsFile, fold, RecordError } from './records.mjs';
 import { queueRun, fillAll, renameRetry } from './runs.mjs';
 import { sendMail } from './mail.mjs';
-import { isMergeStage } from './usageguard.mjs';
+import { isMergeStage, isLandingStage } from './usageguard.mjs';
+import { HANDOFF_CONTENT } from './result.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { MODE_NAMES, pauseFiles, readPause } from './pausemode.mjs';
 
@@ -44,9 +45,12 @@ const isWork = r => r.kind === 'run' && !['checkin', 'interactive', 'audit'].inc
 export const PAUSERS = ['owner', 'dashboard', 'controller'];   // who pauses and resumes (never a check-in or a worker)
 const pauser = (by, verb) => { if (!PAUSERS.includes(by)) throw new PauseError(`a ${by || 'caller with no role'} does not ${verb}: the owner or the controller does`); };
 export const PAUSE_SUBJECT = 'PAUSE: stop at a clean point and hand off';
-export const pauseOrder = (run, why) => `The owner pauses ${run}${why ? ` (${why})` : ''}. Ack this mail, then: finish the step in progress (do not start a new one), `
-  + 'commit your work on your branch, write the hand-off (state, commits, the exact next step, open questions) and end with '
-  + '`norn done --outcome handoff --handoff-file <file>`. Norn marks the hand-off paused: it is not auto-resumed; the owner resumes it.';
+// a landing run (MERGE, resolve) never hands off (oh-handoff S8): it ends stopped, and the merge queue or the check-in queues a fresh one
+export const pauseOrder = (run, why, stage) => `The owner pauses ${run}${why ? ` (${why})` : ''}. Ack this mail, then: finish the step in progress (do not start a new one), `
+  + (isLandingStage(stage) ? 'or abort the merge, and end stopped: `norn done --outcome stopped --why "paused by the owner: <what is landed, what is left>"`. '
+    + 'A landing run never hands off: a fresh landing run lands the branch later.'
+    : `commit your work on your branch, write the hand-off (${HANDOFF_CONTENT}) and end with `
+    + '`norn done --outcome handoff --handoff-file <file>`. Norn marks the hand-off paused: it is not auto-resumed; the owner resumes it.');
 /** the pause order of a run, or of the run its nudge resumed (the order went to that session) -> the pause event data | null */
 export function pauseOf(state, run, spec = {}) {
   const items = runsOf(state);
@@ -60,7 +64,7 @@ export function pauseRun(state, { run, by, why }) {
   if (it.state !== 'running') throw new PauseError(`${run} is ${it.state}, not running`);
   if (!isWork(it)) throw new PauseError(`${run} is a ${it.data.role === 'helper' ? 'helper' : it.data.kind} run: only a work run is paused (a helper ends with its parent)`);
   if (it.pause) throw new PauseError(`${run} was asked to pause at ${it.history.findLast(h => h.ev === 'pause').ts} (${it.pause.mail})`);
-  const m = sendMail(state, { by, to: run, subject: PAUSE_SUBJECT, body: pauseOrder(run, why), urgent: true });
+  const m = sendMail(state, { by, to: run, subject: PAUSE_SUBJECT, body: pauseOrder(run, why, it.data.stage), urgent: true });
   record(state, { kind: 'run', ev: 'pause', id: run, by, data: { mail: m.id, ...(why ? { why: String(why).slice(0, 300) } : {}) } });
   return { run, mail: m.id };
 }

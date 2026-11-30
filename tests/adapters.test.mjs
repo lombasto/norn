@@ -117,3 +117,13 @@ test('checkinExecutor: claude by default; another executor only under the trial 
   const d = checkinExecutor({ B: { ...B, checkin_executor: 'codex-sol', checkin_executor_trial: true }, machine, p, dry: true });
   assert.equal(d.executor, 'fake'); assert.equal(d.trial, 'codex-sol'); assert.equal(d.mcp, undefined, 'fake attaches no MCP'); assert.equal(d.fallback.executor, 'fake');
 });
+
+test('the run prompt (oh-handoff S8): a hand-off names its Read-next list; a landing run (MERGE, resolve) is never offered the hand-off; a resume reads the list first', () => {
+  const p = c => at(buildCommand({ ...BASE, executor: 'claude', ...c }).args, '-p');
+  assert.match(p({}), /norn done --outcome handoff --handoff-file F \(F: .*## Read next.*path\[:from-to\] - why.*- none\)/);
+  for (const stage of ['MERGE', 'resolve']) {
+    assert.doesNotMatch(p({ stage }), /--outcome handoff/, stage);
+    assert.match(p({ stage }), /a landing run never hands off: what you cannot finish, abort the merge and end stopped/, stage);
+  }
+  assert.match(p({ resumes: 1, handoffFile: '/s/H.md' }), /read its hand-off \/s\/H\.md first, then the files its Read-next list names; re-read other files only when a step needs them/);
+});

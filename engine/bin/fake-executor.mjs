@@ -60,7 +60,7 @@ const finishRun = () => {
   if (reads.some(r => r.includes(': FAILED '))) mode = 'stopped';
   if (notes && reads.length) fs.appendFileSync(notes, reads.join('\n') + '\n');
   const end = { done: { outcome: 'done' }, sleep: { outcome: 'done' }, orphan: { outcome: 'done' }, stopped: { outcome: 'stopped', why: 'c - fixture says so' },
-    handoff: { outcome: 'handoff', handoff: 'next: the fake step' } }[mode];
+    handoff: { outcome: 'handoff', handoff: 'next: the fake step\n\n## Read next\n- none' } }[mode];
   const resumed = resumeSid ? `resumed session ${resumeSid} prompt: ${resumePrompt}\n` : '';
   const cannedFile = process.env.FAKE_RESULT || (process.argv.includes('--read-only') ? process.env.FAKE_RO_RESULT : undefined);
   const canned = cannedFile ? fs.readFileSync(cannedFile, 'utf8') : null;

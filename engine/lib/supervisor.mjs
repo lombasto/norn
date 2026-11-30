@@ -21,7 +21,7 @@ import { loadProject } from './config.mjs';
 import { ingestRead } from './adopt.mjs';
 import { holdJob, reapJob, reapGroup, spawnOutside, holdGone } from './jobguard.mjs';
 import { killNames } from './kills.mjs';
-import { usageRefusal } from './usageguard.mjs';
+import { usageRefusal, isLandingStage } from './usageguard.mjs';
 import { readGate, noteCheckin } from './gate.mjs';
 import { ledgerStep } from './ledger.mjs';
 import { syncStep } from './sync.mjs';
@@ -258,7 +258,7 @@ ${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? 
   } catch (e) { logLine(`limit patterns failed: ${e.message}`); }   // a broken project pattern never costs the end record
   if (limit) outcome = 'limit';
   if (nudging) { outcome = 'nudged'; limit = null; auth = null; }   // stopped by the nudge: whatever the killed tree exited with
-  if (ctxForced) { outcome = 'handoff'; limit = null; auth = null; }   // ended at the hard max: a HANDOFF whatever the killed tree exited with
+  if (ctxForced) { outcome = ctxForced.outcome; limit = null; auth = null; }   // ended at the hard max: a HANDOFF (a landing run: STOPPED) whatever the killed tree exited with
   if (rustBlock) outcome = 'stopped';   // NORN-RUST-FRESH: never started, on a Rust part that cannot be had (data.why names it)
   // the result counts unless the outcome is the exit's (a forced hand-off's result is Norn's own: its HANDOFF.md feeds the resume)
   const fromResult = !!byResult && (!byExit || !!ctxForced);
@@ -266,10 +266,10 @@ ${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? 
   const data = { exit: Number.isInteger(code) ? code : null, outcome, outcome_source: outcomeSource, ...(fromResult ? { result: fwdPath(RESULT_DIR), ...(byResult.summary ? { summary: byResult.summary } : {}), ...(byResult.handoff ? { handoff: fwdPath(byResult.handoff) } : {}), ...(byResult.look ? { look: byResult.look } : {}) } : {}), pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted, ...(capped ? { capped: true } : {}) };
   if (limit) { data.reset = limit.reset; data.limit_line = limit.line; }
   if (auth) { data.auth_line = auth.line; data.auth_class = auth.cls; }   // META-AUTH-VENDOR: login | vendor
-  if (outcome === 'stopped') data.why = byResult?.why;
+  if (outcome === 'stopped') data.why = byResult?.why ?? ctxForced?.why;   // a landing run stopped at the hard max: the why even when Norn's result was not written
   if (rustBlock) Object.assign(data, { why: `the run did not start: ${rustBlock}`, rust: rustBlock });
   if (nudging) data.nudge = nudging.mail.id;
-  if (ctxForced) data.ctx_forced = ctxForced;
+  if (ctxForced) data.ctx_forced = ctxForced.at;
   // RM-a-67: how many warn-on-edit lines norn-hook showed this run (its mark), and its A/B group
   try { const cw = warnsOf(state, run); if (cw) data.code_warn = { mode: cw.mode, group: cw.group, shown: cw.shown }; } catch (e) { logLine(`warn record not read: ${e.message}`); }
   // RM-37: a HANDOFF after the owner's pause order (to this run, or to the session its nudge resumed) is a paused hand-off: never auto-resumed
@@ -664,7 +664,8 @@ function nudgeResume() {
 
 // ---------- META-CTX-ENFORCE R1 (owner DIR-56): the hard max in code. Every hbMs the run's CURRENT context (its transcript's last
 // request) is held against its role's hard_max_k from the CURRENT project policy (ctxlimit.mjs); past it the tree is stopped and
-// the run ends as HANDOFF (Norn writes its result + HANDOFF.md; committed work is kept; auto-resume as for any HANDOFF). The no-new-step
+// the run ends as HANDOFF (Norn writes its result + HANDOFF.md; committed work is kept; auto-resume as for any HANDOFF) - a landing
+// run ends STOPPED, never resumed. The no-new-step
 // and hand-off orders before it are the PostToolUse hook's (norn mail check --inject). A claude-shaped run with a transcript only.
 // hook-fast S1: the mail flag (mail.mjs flagFile) for queued mail no sender flagged - another home's, synced in, or a sender that
 // crashed between its record and the flag. The hook (norn-hook) starts Node only on the flag.
@@ -673,6 +674,13 @@ function flagCheck() {
   try { if (mailWaiting(state, run)) raiseFlag(state, run); } catch (e) { logLine(`mail flag check: ${e.message}`); }
 }
 function ctxWatched() { return cmd?.parse === 'claude' && !!spec.session_id && !!spec.projectsDir; }
+const ctxStopWhy = f => `context ${Math.round(f.ctx / 1000)}k past the hard max (${f.hard_max_k}k, role ${f.role}): Norn ended this landing run; a fresh landing run lands the branch`;
+// the hand-off Norn writes at the hard max: its Read-next list is the brief, the run's own log and the branch's diff
+const forcedHandoff = f => ({ run, outcome: 'handoff', summary: `forced at ${Math.round(f.ctx / 1000)}k context (hard max ${f.hard_max_k}k, role ${f.role})`,
+  handoff: `# Forced hand-off (Norn, ${iso()})\n\nThe context reached ${Math.round(f.ctx / 1000)}k, past the hard max (${f.hard_max_k}k) of role ${f.role}: Norn ended this run. `
+    + 'Committed work is kept; anything uncommitted is still in the worktree. Re-check the worktree HEAD + git status, then continue from the brief.\n\n'
+    + `## Read next\n${spec.brief ? `- ${fwdPath(spec.brief)} - the brief\n` : ''}${spec.notes ? `- ${fwdPath(spec.notes)} - this run's own log: what it did and where it stopped\n` : ''}`
+    + '- `git diff --stat main...HEAD` - what the branch changed so far (in the worktree)\n' });
 function ctxWait(why) { if (why !== ctxWaitLast) logLine(`context check waits: ${why}`); ctxWaitLast = why; }
 function ctxCheck() {
   if (finished || ctxForced || nudging || !childPid) return;
@@ -683,16 +691,15 @@ function ctxCheck() {
   const ctx = transcriptCtx(ctxFile), level = ctxLevel(ctx, c);
   if (spec.mail_hook && orderDue(state, run, level)) raiseFlag(state, run);   // hook-fast S1: the hook's order goes out at the next tool call
   if (level !== 'hard_max') return;
-  ctxForced = { ctx, hard_max_k: c.hard_max_k, role: c.role };
-  logLine(`context ${Math.round(ctx / 1000)}k past the hard max (${c.hard_max_k}k, role ${c.role}): stopping the executor, the run ends as HANDOFF`);
-  // the run's result is the hand-off Norn writes for it - unless the worker handed off itself first (its own HANDOFF.md is better)
-  if (spec.role !== 'helper' && spec.kind !== 'checkin' && spec.kind !== 'audit' && readResult(RESULT_DIR, { run, since: supStarted })?.outcome !== 'handoff') {
-    try {
-      writeResult(RESULT_DIR, { run, outcome: 'handoff', summary: `forced at ${Math.round(ctx / 1000)}k context (hard max ${c.hard_max_k}k, role ${c.role})`,
-        handoff: `# Forced hand-off (Norn, ${iso()})\n\nThe context reached ${Math.round(ctx / 1000)}k, past the hard max (${c.hard_max_k}k) of role ${c.role}: Norn ended this run. `
-          + 'Committed work is kept; anything uncommitted is still in the worktree. Re-check the worktree HEAD + git status and the brief, then continue'
-          + `${spec.notes ? ` (this run's own log: ${fwdPath(spec.notes)})` : ''}.` });
-    } catch (e) { logLine(`forced hand-off not written: ${e.message}`); }
+  // oh-handoff S8: a landing run (MERGE, resolve) never hands off - it ends STOPPED and nothing resumes it; the merge queue or the
+  // check-in queues a fresh landing run, as for any unlanded deliverable. ctxForced = what finish needs: the end's outcome and why, and at (its record)
+  const at = { ctx, hard_max_k: c.hard_max_k, role: c.role }, landing = isLandingStage(spec.stage), forced = landing ? 'stopped' : 'handoff';
+  ctxForced = { at, outcome: forced, ...(landing ? { why: ctxStopWhy(at) } : {}) };
+  logLine(`context ${Math.round(ctx / 1000)}k past the hard max (${c.hard_max_k}k, role ${c.role}): stopping the executor, the run ends as ${forced.toUpperCase()}`);
+  // the run's result is the one Norn writes for it - unless the worker ended that way itself first (its own text is better)
+  if (spec.role !== 'helper' && spec.kind !== 'checkin' && spec.kind !== 'audit' && readResult(RESULT_DIR, { run, since: supStarted })?.outcome !== forced) {
+    try { writeResult(RESULT_DIR, landing ? { run, outcome: 'stopped', why: ctxForced.why } : forcedHandoff(at)); }
+    catch (e) { logLine(`forced ${forced} not written: ${e.message}`); }
   }
   killTree(childPid, { state, killer: `${run} supervisor ${process.pid}`, reason: `context ${Math.round(ctx / 1000)}k past the hard max ${c.hard_max_k}k` });
 }

@@ -7,7 +7,7 @@
    "parse": "claude",
    "args": [
     "-p",
-    "Read the brief /b/brief.md and execute it exactly. Your worktree is /w/tree. You run headless: no one answers questions. End with norn done (done) or norn done --outcome stopped --why \"<why>\" or norn done --outcome handoff --handoff-file F (F: state, commits, the exact next step, open questions): that records your outcome; a run that does not run it ends no-result.",
+    "Read the brief /b/brief.md and execute it exactly. Your worktree is /w/tree. You run headless: no one answers questions. End with norn done (done) or norn done --outcome stopped --why \"<why>\" or norn done --outcome handoff --handoff-file F (F: state, commits, the exact next step, open questions, and a ## Read next list: one line per file the next run reads first, path[:from-to] - why, or - none): that records your outcome; a run that does not run it ends no-result.",
     "--model",
     "m-1",
     "--effort",
@@ -31,7 +31,7 @@
    "parse": "claude",
    "args": [
     "-p",
-    "Read the brief /b/brief.md and execute it exactly. Your worktree is /w/tree. You run headless: no one answers questions. End with norn done (done) or norn done --outcome stopped --why \"<why>\" or norn done --outcome handoff --handoff-file F (F: state, commits, the exact next step, open questions): that records your outcome; a run that does not run it ends no-result. AUTO-RESUME (2) after the previous agent's hand-off: read its hand-off /s/results/RUN-0/HANDOFF.md first and continue from its exact next step; re-check the worktree HEAD + git status before your first commit.",
+    "Read the brief /b/brief.md and execute it exactly. Your worktree is /w/tree. You run headless: no one answers questions. End with norn done (done) or norn done --outcome stopped --why \"<why>\" or norn done --outcome handoff --handoff-file F (F: state, commits, the exact next step, open questions, and a ## Read next list: one line per file the next run reads first, path[:from-to] - why, or - none): that records your outcome; a run that does not run it ends no-result. AUTO-RESUME (2) after the previous agent's hand-off: read its hand-off /s/results/RUN-0/HANDOFF.md first, then the files its Read-next list names; re-read other files only when a step needs them; continue from its exact next step; re-check the worktree HEAD + git status before your first commit.",
     "--agent",
     "kestrel-implementer",
     "--model",
@@ -116,7 +116,7 @@
    "parse": "claude",
    "args": [
     "-p",
-    "Read the brief /b/brief.md and execute it exactly. Your worktree is /w/tree. You run headless: no one answers questions. End with norn done (done) or norn done --outcome stopped --why \"<why>\" or norn done --outcome handoff --handoff-file F (F: state, commits, the exact next step, open questions): that records your outcome; a run that does not run it ends no-result.",
+    "Read the brief /b/brief.md and execute it exactly. Your worktree is /w/tree. You run headless: no one answers questions. End with norn done (done) or norn done --outcome stopped --why \"<why>\" or norn done --outcome handoff --handoff-file F (F: state, commits, the exact next step, open questions, and a ## Read next list: one line per file the next run reads first, path[:from-to] - why, or - none): that records your outcome; a run that does not run it ends no-result.",
     "--model",
     "m-1",
     "--effort",
@@ -140,7 +140,7 @@
    "parse": "claude",
    "args": [
     "-p",
-    "Read the brief /b/brief.md and execute it exactly. Your worktree is /w/tree. You run headless: no one answers questions. End with norn done (done) or norn done --outcome stopped --why \"<why>\" or norn done --outcome handoff --handoff-file F (F: state, commits, the exact next step, open questions): that records your outcome; a run that does not run it ends no-result.",
+    "Read the brief /b/brief.md and execute it exactly. Your worktree is /w/tree. You run headless: no one answers questions. End with norn done (done) or norn done --outcome stopped --why \"<why>\" or norn done --outcome handoff --handoff-file F (F: state, commits, the exact next step, open questions, and a ## Read next list: one line per file the next run reads first, path[:from-to] - why, or - none): that records your outcome; a run that does not run it ends no-result.",
     "--agent",
     "kestrel-runner",
     "--model",

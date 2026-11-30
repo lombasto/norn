@@ -16,7 +16,20 @@ const RUN_ID = /^RUN-(?:[a-z][a-z0-9]{0,15}-)?\d+$/;   // a node state dir's run
 const HANDOFF_MAX = 64 * 1024;
 const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').trim();
 
+// oh-handoff S8 (Q-b-44): a hand-off names what the next run reads first - after a hand-off half its reads were re-reads. ONE wording:
+// the orders, the DONE line, the pause order and the refusal below all say it from here
+export const HANDOFF_CONTENT = 'state, commits, the exact next step, open questions, and a `## Read next` list: one line per file the next run reads first, `path[:from-to] - why`, or `- none`';
+const READ_NEXT = /^##[ \t]+Read next[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*- \S/m;
+
 export class ResultError extends Error { constructor(msg) { super(msg); this.code = 2; } }
+
+// a hand-off's text (h, trimmed) -> what is wrong with it, or null (also null for any other outcome)
+function handoffTextError(outcome, h) {
+  if (outcome !== 'handoff') return null;
+  if (!h) return `--outcome handoff needs the hand-off text: --handoff-file F (or --handoff "<text>"): ${HANDOFF_CONTENT}`;
+  if (!READ_NEXT.test(h)) return `the hand-off text has no \`## Read next\` list: add the heading and under it one line per file the next run reads first, \`path[:from-to] - why\`, or \`- none\``;
+  return null;
+}
 
 /** validate { run, outcome, why?, summary?, handoff? (text), look? (image path) } -> { record, handoff }; throws ResultError */
 export function makeResult({ run, outcome = 'done', why, summary, handoff, look, at = new Date().toISOString() }) {
@@ -25,7 +38,8 @@ export function makeResult({ run, outcome = 'done', why, summary, handoff, look,
   const w = oneLine(why), s = oneLine(summary), h = String(handoff ?? '').trim();
   if (outcome === 'stopped' && !w) throw new ResultError('--outcome stopped needs --why "<why>"');
   if (outcome !== 'stopped' && w) throw new ResultError(`--why is for --outcome stopped only (use --summary for a ${outcome} run)`);
-  if (outcome === 'handoff' && !h) throw new ResultError('--outcome handoff needs the hand-off text: --handoff-file F (or --handoff "<text>"): state, commits, the exact next step, open questions');
+  const hm = handoffTextError(outcome, h);
+  if (hm) throw new ResultError(hm);
   if (outcome !== 'handoff' && h) throw new ResultError('--handoff / --handoff-file are for --outcome handoff only');
   if (look !== undefined && outcome !== 'done') throw new ResultError('--look is for --outcome done only (the image a DONE of a look item names)');
   if (h.length > HANDOFF_MAX) throw new ResultError(`the hand-off text is ${h.length} chars: keep it under ${HANDOFF_MAX}`);

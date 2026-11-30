@@ -7,6 +7,8 @@ import path from 'node:path';
 import { isApi, apiRefusal } from './billing.mjs';
 
 export const isMergeStage = stage => String(stage ?? '').toUpperCase() === 'MERGE';
+// a LANDING stage: a MERGE, or the resolve run that brings a branch up to main (landing priority, merge slot; it never hands off)
+export const isLandingStage = stage => isMergeStage(stage) || String(stage ?? '').toLowerCase() === 'resolve';
 // a run on the Claude account = one the Claude worker cap counts (executors.BUILTIN claude / fake); typed executors have their own
 export const onAccount = info => (info?.caps || []).includes('max_claude_workers');
 

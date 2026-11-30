@@ -64,7 +64,17 @@ test('one hand-off wording: the chat turn and a run order share the head', () =>
   const c = ctxLimits({}, 'implementer'), head = HANDOFF_PROMPT.split(' After this turn')[0].replace('{ctx}', '310k').replace('{limit}', '300k');
   assert.ok(runOrder('handoff', 310000, c).startsWith(head), runOrder('handoff', 310000, c));
   assert.match(runOrder('handoff', 310000, c), /norn done --outcome handoff --handoff-file/);
+  assert.match(runOrder('handoff', 310000, c), /## Read next/, 'the order names the Read-next list');
   assert.match(runOrder('no_new_step', 280000, c), /no new step/i);
+  // oh-handoff S8: a landing run (MERGE, resolve) never hands off: finish the landing, or abort the merge and end stopped
+  for (const stage of ['MERGE', 'resolve']) {
+    const o = runOrder('handoff', 310000, c, stage);
+    assert.ok(o.startsWith(head), o);
+    assert.match(o, /finish this landing, or abort the merge and end stopped/);
+    assert.doesNotMatch(o, /--outcome handoff|Hand off NOW/);
+    assert.match(o, /ends this run as STOPPED/);
+    assert.doesNotMatch(runOrder('no_new_step', 280000, c, stage), /you hand off/);
+  }
 });
 
 test('the shown limit = the run role\'s policy hand-off line (+ hard max), not the model window', () => {
@@ -130,11 +140,30 @@ test('fake run: past the hard max the supervisor ends the run as HANDOFF (its re
   assert.deepEqual(end.data.ctx_forced, { ctx: 70000, hard_max_k: 60, role: 'implementer' });
   assert.equal(end.data.outcome_source, 'result');
   assert.match(fs.readFileSync(end.data.handoff, 'utf8'), /^# Forced hand-off[\s\S]*hard max \(60k\)/);
+  assert.match(fs.readFileSync(end.data.handoff, 'utf8'), /\n## Read next\n- .*brief\.md - the brief\n- .*NOTES\.md - [^\n]+\n- `git diff --stat main\.\.\.HEAD` - /, 'the forced hand-off names what to read');
   const resumed = await waitFor(() => loadState(state).items[r.run].history.find(h => h.ev === 'resume'));
   assert.ok(resumed.data.next, JSON.stringify(resumed.data));
   const next = await waitFor(() => { const it = loadState(state).items[resumed.data.next]; return settled(it) && it; });
   assert.ok(next);
   assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'runs', resumed.data.next + '.spec.json'), 'utf8')).ctx_from, pf, 'the resume keeps the policy source');
+});
+
+test('fake landing run: past the hard max the supervisor ends it STOPPED (a why naming the context), and nothing auto-resumes it', async () => {
+  const t = mkTmp('meta-ctx-'), state = path.join(t, 'state', 'demo'), locks = path.join(t, 'state', 'locks'), wt = path.join(t, 'wt'), notes = path.join(t, 'NOTES.md');
+  const projects = path.join(t, 'projects');
+  for (const d of [state, locks, wt]) fs.mkdirSync(d, { recursive: true });
+  const pf = project(t, { implementer: { no_new_step_k: 30, handoff_k: 40, hard_max_k: 60 } });
+  const brief = path.join(t, 'brief.md');
+  fs.writeFileSync(brief, `mode: sleep\nms: 30000\nctx_dir: ${path.join(projects, 'C--wt')}\nctx_steps: 20000,45000,70000\nctx_ms: 100\nresumed_mode: done\n`);
+  const r = startRun({ state, locksDir: locks, executor: 'fake', lane: 'demo', stage: 'resolve', worktree: wt, notes, hbMs: 100, staleMs: 3000, projectsDir: projects, ctx_from: pf,
+    policy: { auto_resume_max: 1, trigger_on_exit: false }, budget: {}, brief });
+  const it = await waitFor(() => { const x = loadState(state).items[r.run]; return settled(x) && x; });
+  const end = it.history.find(h => h.ev === 'end');
+  assert.equal(end.data.outcome, 'stopped');
+  assert.match(end.data.why, /^context 70k past the hard max \(60k, role implementer\): Norn ended this landing run/);
+  assert.equal(end.data.outcome_source, 'result');
+  assert.equal(end.data.handoff, undefined);
+  assert.equal(it.history.find(h => h.ev === 'resume'), undefined, 'never auto-resumed');
 });
 
 test('NORN-CTX-1M: a [1m] run reads its role\'s _1m row (hand-off 500k), a plain run the plain row (200k); every caller through ctxRole', () => {

@@ -8,6 +8,8 @@ import path from 'node:path';
 import { POLICY_DEFAULTS, withDefaults, merged } from './policy.mjs';
 import { loadProject } from './config.mjs';
 import { usageCtx, findTranscript } from './harness/claude.mjs';
+import { isLandingStage } from './usageguard.mjs';
+import { HANDOFF_CONTENT } from './result.mjs';
 
 export const kTok = n => `${Math.round(n / 1000)}k`;
 
@@ -78,12 +80,16 @@ Reply with the hand-off ONLY - no tool calls, no other text - in markdown with e
 ## Next step
 - the one next thing to do
 The records are the memory: name their ids, do not restate them.`;
-/** the order a launched run gets at `level` (the hook's additionalContext) */
-export function runOrder(level, ctx, c) {
+/** the order a launched run gets at `level` (the hook's additionalContext); stage = its spec's: a landing run (MERGE, resolve) never hands off */
+export function runOrder(level, ctx, c, stage) {
+  const landing = isLandingStage(stage);
   if (level === 'no_new_step') return `NORN CONTEXT (from Norn, not the owner): this session's context is ${kTok(ctx)}, past the no-new-step mark (${c.no_new_step_k}k). `
-    + `Start no new step: finish the step you are in and commit it. At ${c.handoff_k}k you hand off; at ${c.hard_max_k}k Norn ends this run.`;
-  return `${handoffHead(ctx, c)} Hand off NOW: start no new step, commit your work (named files), write the hand-off (state, commits, `
-    + `exact next step, open questions, verified vs not) to a file and run \`norn done --outcome handoff --handoff-file <it>\`, then end your turn. `
+    + `Start no new step: finish the step you are in and commit it. At ${c.handoff_k}k ${landing ? 'you finish this landing or end stopped' : 'you hand off'}; at ${c.hard_max_k}k Norn ends this run.`;
+  if (landing) return `${handoffHead(ctx, c)} A landing run never hands off: finish this landing, or abort the merge and end stopped `
+    + '(`norn done --outcome stopped --why "<what is landed, what is left>"`), then end your turn. '
+    + `At ${c.hard_max_k}k (hard max) Norn ends this run as STOPPED whatever its state; the merge queue or the check-in queues a fresh landing run.`;
+  return `${handoffHead(ctx, c)} Hand off NOW: start no new step, commit your work (named files), write the hand-off (${HANDOFF_CONTENT}; verified vs not) `
+    + 'to a file and run `norn done --outcome handoff --handoff-file <it>`, then end your turn. '
     + `At ${c.hard_max_k}k (hard max) Norn ends this run as HANDOFF whatever its state; a fresh run picks the brief up from the hand-off.`;
 }
 
@@ -108,5 +114,5 @@ export function ctxOrder(state, run) {
   fs.mkdirSync(path.dirname(f), { recursive: true });
   const { role: _r, ...marks } = c;   // WORK-SIZING S1: the marks this order went out under (the live policy may change after it)
   fs.writeFileSync(f, JSON.stringify({ sent: [...sent, order], marks, ctx, at: new Date().toISOString() }));
-  return { text: runOrder(order, ctx, c), level: order, ctx, limits: c };
+  return { text: runOrder(order, ctx, c, spec.stage), level: order, ctx, limits: c };
 }

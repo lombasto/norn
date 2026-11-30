@@ -40,6 +40,10 @@ test('makeResult / readResult: outcomes, the why of a stop, the text of a hand-o
   assert.deepEqual(makeResult({ run: 'RUN-3', at: 'T' }).record, { v: 1, run: 'RUN-3', outcome: 'done', at: 'T' });
   assert.throws(() => makeResult({ run: 'RUN-3', outcome: 'stopped' }), ResultError);
   assert.throws(() => makeResult({ run: 'RUN-3', outcome: 'handoff' }), /needs the hand-off text/);
+  // oh-handoff S8: a hand-off names what the next run reads first (## Read next, one line per file, or - none)
+  assert.throws(() => makeResult({ run: 'RUN-3', outcome: 'handoff', handoff: 'next: step 3' }), /## Read next.*path\[:from-to\] - why.*- none/);
+  assert.throws(() => makeResult({ run: 'RUN-3', outcome: 'handoff', handoff: 'next: step 3\n\n## Read next\n' }), /## Read next/, 'the heading without a line');
+  assert.equal(makeResult({ run: 'RUN-3', outcome: 'handoff', handoff: 'next: step 3\n\n## Read next\n- engine/lib/a.mjs:10-40 - the parser\n' }).handoff, 'next: step 3\n\n## Read next\n- engine/lib/a.mjs:10-40 - the parser');
   assert.throws(() => makeResult({ run: 'RUN-3', outcome: 'done', handoff: 'x' }), /for --outcome handoff only/);
   assert.throws(() => makeResult({ run: 'RUN-3', outcome: 'done', why: 'x' }), /--why is for --outcome stopped/);
   assert.throws(() => makeResult({ run: 'RUN-3', outcome: 'finished' }), /--outcome must be/);
@@ -52,8 +56,8 @@ test('makeResult / readResult: outcomes, the why of a stop, the text of a hand-o
   assert.deepEqual(readResult(dir, { run: 'RUN-4', since: Date.now() - 60000 }), { outcome: 'stopped', why: 'the gate is red', summary: 'tried twice', at });
   assert.match(readResult(dir, { run: 'RUN-5' }).error, /names "RUN-4"/);
   assert.match(readResult(dir, { run: 'RUN-4', since: Date.now() + 60000 }).error, /before this run started/);
-  writeResult(dir, { run: 'RUN-4', outcome: 'handoff', handoff: '# next\nstep 3' });
-  assert.equal(fs.readFileSync(readResult(dir, { run: 'RUN-4' }).handoff, 'utf8'), '# next\nstep 3\n');
+  writeResult(dir, { run: 'RUN-4', outcome: 'handoff', handoff: '# next\nstep 3\n\n## Read next\n- none' });
+  assert.equal(fs.readFileSync(readResult(dir, { run: 'RUN-4' }).handoff, 'utf8'), '# next\nstep 3\n\n## Read next\n- none\n');
   fs.rmSync(path.join(dir, 'HANDOFF.md'));
   assert.match(readResult(dir, { run: 'RUN-4' }).error, /handoff without its HANDOFF\.md/);
   fs.writeFileSync(path.join(dir, 'result.json'), '{nope');
@@ -64,14 +68,14 @@ test('norn done: inside a run it writes META_RESULT_DIR; a hand-off from a file;
   const t = mkTmp('meta-run-result-'), state = path.join(t, 'state');
   fs.mkdirSync(path.join(state, 'runs'), { recursive: true });
   fs.writeFileSync(path.join(state, 'runs', 'RUN-7.spec.json'), '{}');
-  const hf = path.join(t, 'h.md'); fs.writeFileSync(hf, 'state: half way\nnext: step 4\n');
+  const hf = path.join(t, 'h.md'); fs.writeFileSync(hf, 'state: half way\nnext: step 4\n\n## Read next\n- none\n');
   const env = { META_RUN_ID: 'RUN-7', META_RUN_STATE: state, META_RESULT_DIR: resultDir(state, 'RUN-7') };
   const ok = meta(['done', '--outcome', 'handoff', '--handoff-file', hf, '--summary', 'half way'], env);
   assert.equal(ok.code, 0, ok.err);
   assert.match(ok.out, /RUN-7 HANDOFF -> .*results\/RUN-7\/result\.json \+ HANDOFF\.md/);
   const r = readResult(resultDir(state, 'RUN-7'), { run: 'RUN-7' });
   assert.equal(r.summary, 'half way');
-  assert.equal(fs.readFileSync(r.handoff, 'utf8'), 'state: half way\nnext: step 4\n');
+  assert.equal(fs.readFileSync(r.handoff, 'utf8'), 'state: half way\nnext: step 4\n\n## Read next\n- none\n');
   assert.match(meta(['done', '--outcome', 'handoff'], env).err, /needs the hand-off text/);
   assert.match(meta(['done', '--outcome', 'handoff', '--handoff', 'a', '--handoff-file', hf], env).err, /give one/);
   assert.match(meta(['done', '--outcome', 'handoff', '--handoff-file', path.join(t, 'nope.md')], env).err, /--handoff-file .*ENOENT/);
@@ -84,6 +88,21 @@ test('norn done: inside a run it writes META_RESULT_DIR; a hand-off from a file;
   assert.equal(outside.code, 0, outside.err);
   assert.equal(readResult(resultDir(state, 'RUN-7'), { run: 'RUN-7' }).why, 'by hand');
   assert.match(meta(['done', '--help']).out, /^usage: norn done/);
+});
+
+test('norn done: a landing run (MERGE, resolve) never hands off - it ends done or stopped', () => {
+  const t = mkTmp('meta-run-result-'), state = path.join(t, 'state');
+  fs.mkdirSync(path.join(state, 'runs'), { recursive: true });
+  const hf = path.join(t, 'h.md'); fs.writeFileSync(hf, 'next: step 4\n\n## Read next\n- none\n');
+  for (const [run, stage] of [['RUN-1', 'MERGE'], ['RUN-2', 'resolve']]) {
+    fs.writeFileSync(path.join(state, 'runs', `${run}.spec.json`), JSON.stringify({ stage }));
+    const env = { META_RUN_ID: run, META_RUN_STATE: state, META_RESULT_DIR: resultDir(state, run) };
+    const h = meta(['done', '--outcome', 'handoff', '--handoff-file', hf], env);
+    assert.notEqual(h.code, 0, stage);
+    assert.match(h.err, /landing run .*end stopped/, stage);
+    assert.equal(readResult(resultDir(state, run), { run }), null, `${stage}: no result written`);
+    assert.equal(meta(['done', '--outcome', 'stopped', '--why', 'conflict in a.mjs'], env).code, 0, stage);
+  }
 });
 
 test('the result is the outcome: a run that ends through the real norn done CLI ends done (source result); the end names its result', async () => {
@@ -114,7 +133,7 @@ test('a hand-off: the end names HANDOFF.md and the auto-resume hands it to the n
   const { id, it, end } = await d.end();
   assert.equal(end.outcome, 'handoff');
   assert.ok(end.handoff.endsWith(`results/${id}/HANDOFF.md`), end.handoff);
-  assert.equal(fs.readFileSync(end.handoff, 'utf8'), 'next: the fake step\n');
+  assert.equal(fs.readFileSync(end.handoff, 'utf8'), 'next: the fake step\n\n## Read next\n- none\n');
   const next = loadState(d.state).items[id].resume?.next;
   assert.ok(next, 'auto-resumed');
   // the resume is a continuation (supervisor.mjs continuation: queue): the first run's exit fill may start it as a new run (CI 44923548243,
