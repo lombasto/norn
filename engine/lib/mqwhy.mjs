@@ -11,7 +11,7 @@ const mqWhyFile = state => path.join(state, 'mq', 'why.json');
 export const loadMqWhy = state => { try { return JSON.parse(fs.readFileSync(mqWhyFile(state), 'utf8')); } catch { return {}; } };
 
 /** note what one pass found: edits { branch: { tip, kind, why } | null (judged, nothing holds it) }; branches not named keep their entry.
- *  kind: unpushed | slop | conflict | red | gate | busy | door | held | target | failed (the words are `why`) */
+ *  kind: unpushed | slop | conflict | red | gate | busy | door | held | target | failed | no-check (no check for the repo) | not-done (no DONE run's commits) (the words are `why`) */
 export function noteMqWhy(state, edits, { by = 'mergeq', now = Date.now() } = {}) {
   const keys = Object.keys(edits || {});
   if (!state || !keys.length) return;

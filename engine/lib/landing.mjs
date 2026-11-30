@@ -13,7 +13,9 @@ import { isLandingStage } from './usageguard.mjs';
 import { mergeWtPath, slotKey, mergeParallel, ensureMergeWorktree, removeMergeWorktree } from './mergewt.mjs';
 import { renderMergeBrief, suiteMode } from './mergebrief.mjs';
 import { openProjectPrs, fwd, s7 } from './mergeland.mjs';
-import { checkinPolicy } from './checkins.mjs';
+import { checkinPolicy, isMergeRun } from './checkins.mjs';
+import { isWork } from './gate.mjs';
+import { landableRun } from './deliverables.mjs';
 import { gateText, subdirOf } from './monorepo.mjs';
 import { fileURLToPath } from 'node:url';
 import { landedMerge } from './intents.mjs';
@@ -51,8 +53,9 @@ export function landOutcome(stateDir, id) {
   return { merge, queued: [...new Set([...cs.map(c => c.queued).filter(Boolean), ...lands])] };
 }
 // a failed landing's status (<state>/mq/land/<DLV>.json) in the words and the kind of its skip (mqwhy.mjs)
-const LAND_WORDS = { conflict: 'merge conflict', red: 'quick check red', slop: 'slop BLOCK', pr: 'PR refused' };
-const LAND_KIND = { conflict: 'conflict', red: 'gate', slop: 'slop', pr: 'failed' };
+const LAND_WORDS = { conflict: 'merge conflict', red: 'quick check red', slop: 'slop BLOCK', pr: 'PR refused', 'no-check': 'no check' };
+const LAND_KIND = { conflict: 'conflict', red: 'gate', slop: 'slop', pr: 'failed', 'no-check': 'no-check' };
+export const NO_CHECK = 'no check exists for this repo: the controller lands it';
 export const QUICK_CHECK = fwd(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'quick-check.mjs'));
 const QUICK_MIN = 30;
 
@@ -61,12 +64,15 @@ const QUICK_MIN = 30;
  * a quick check, never the full suite - quick-check.mjs: the syntax of the files changed since base and their own test files, one at
  * a time. A pytest merge gate (solve-shack) lends its python: the changed .py compile and their test_*.py run in the project's
  * folder. The full suite runs in CI and on main after the backlog lands. policy.merge.suite = skip -> no check at all.
+ * Sappers fault 7: a quick check that counts 0 checks (a Rust repo) is no check, never green - the project's declared merge.gate.cmd
+ * (`declared`) runs then; with none the row is left to the controller (no-check).
  */
 export function landGate(project, { base, cfg }) {
   if (suiteMode(project) === 'skip') return { skip: 'policy merge.suite = skip: a clean merge runs no check' };
   const py = (String(cfg.gate?.cmd || '').match(/^\s*("[^"]+"|\S+)\s+-m\s+pytest\b/) || [])[1]?.replace(/^"|"$/g, '');
   const dir = cfg.gate?.dir ?? subdirOf(project) ?? '';
-  return { cmd: `node "${QUICK_CHECK}" --base ${base}${py ? ` --python "${fwd(py)}"` : ''}${py && dir ? ` --dir "${dir}"` : ''}`, timeout_min: QUICK_MIN };
+  const declared = cfg.gate?.cmd ? { cmd: cfg.gate.cmd, ...(cfg.gate.dir ? { dir: cfg.gate.dir } : {}), timeout_min: cfg.gate.timeout_min ?? QUICK_MIN } : null;
+  return { cmd: `node "${QUICK_CHECK}" --base ${base}${py ? ` --python "${fwd(py)}"` : ''}${py && dir ? ` --dir "${dir}"` : ''}`, timeout_min: QUICK_MIN, declared };
 }
 
 // the MERGE brief of a failed landing: the staged merge of the tip, with what failed put before the meta-merge marker
@@ -99,6 +105,9 @@ export async function landPass(o) {
     if (r.gate === 'door') { out.skips[r.branch] = { tip: r.tip, kind: 'door', why: `native-touching (${(r.native_files || []).join(', ')}): the controller lands it (door work)` }; continue; }
     if (r.gate !== 'stage') continue;
     if (r.red) { out.skips[r.branch] = { tip: r.tip, kind: 'red', why: `red in the merge queue at ${s7(r.red)}: its fix stage merges main itself` }; continue; }
+    // Sappers fault 7: the tip lands only as the work of a DONE run with commits of its own (deliverables.mjs landableRun); a lane with no ended run on record (a backfilled row) has no run to ask
+    const laneRuns = runs.filter(x => x.data?.lane === r.lane && isWork(x.data) && !isMergeRun(x.data)), landable = laneRuns.some(x => x.end?.head) ? landableRun(laneRuns) : null;
+    if (landable?.why) { skip(r, 'not-done', `not landed: ${landable.why}`); continue; }
     const last = loadLand(stateDir, r.id);
     if (last?.tip === r.tip) {   // tried at this tip: its fallback MERGE (or a no-gate note) is the answer until the tip moves
       if (last.status !== 'landed') out.skips[r.branch] = { tip: r.tip, kind: LAND_KIND[last.status] ?? last.status, why: `${LAND_WORDS[last.status] ?? last.status} at ${s7(r.tip)}: ${last.why}${last.queued ? `; ${[runs.find(x => x.id === last.queued)?.data?.stage, last.queued].filter(Boolean).join(' ')} is queued` : '; none queued'}` };
@@ -146,17 +155,24 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
       git(wt, ['merge', '--abort'], { allowFail: true });
       return fail({ kind: 'conflict', what: 'Merge conflict', why: `merging ${r.branch} ${s7(r.tip)} into ${cfg.main} conflicts in ${files.join(', ') || '(git named no file)'}` });
     }
-    let g = null;
+    let g = null, ran = null;
     if (!gate.skip) {
       const log = path.join(stateDir, 'mq', 'land', `${r.id}-gate.log`);
       const root = path.join(landDir(stateDir), 'emptyroot');   // the suite's META_ROOT: an empty folder, never this machine's live state
       fs.mkdirSync(root, { recursive: true });
-      g = await gateRunner({ ...gate, env: { META_ROOT: fwd(root) } }, { cwd: wt, log });
-      if (!g.ok) return fail({ kind: 'red', what: 'Quick check red', why: `\`${gateText(gate)}\` ${g.timedOut ? `timed out after ${gate.timeout_min} min` : `exit ${g.code}`} on the merge of ${s7(r.tip)} into ${cfg.main} ${s7(base)}`, log: g.log }, true);
+      const { declared, ...quick } = gate;
+      ran = quick;
+      g = await gateRunner({ ...quick, env: { META_ROOT: fwd(root) } }, { cwd: wt, log });
+      if (g.ok && /, 0 check\(s\)\s*$/m.test(fs.readFileSync(log, 'utf8'))) {   // the quick check had nothing to check: the declared gate runs, or none does
+        if (!declared) { saveLand(stateDir, r.id, { tip: r.tip, at: ts, status: 'no-check', why: NO_CHECK, log: g.log }); return { gated: true, skip: { kind: 'no-check', why: NO_CHECK }, why: `${r.id}: ${NO_CHECK}` }; }
+        ran = declared;
+        g = await gateRunner({ ...declared, env: { META_ROOT: fwd(root) } }, { cwd: wt, log: path.join(landDir(stateDir), `${r.id}-declared-gate.log`) });
+      }
+      if (!g.ok) return fail({ kind: 'red', what: ran === quick ? 'Quick check red' : 'Merge gate red', why: `\`${gateText(ran)}\` ${g.timedOut ? `timed out after ${ran.timeout_min} min` : `exit ${g.code}`} on the merge of ${s7(r.tip)} into ${cfg.main} ${s7(base)}`, log: g.log }, true);
     }
     const pr = openProjectPrs(project, { wt, branches: [r.branch], git, ...(gh ? { gh } : {}) })[0];
     if (!pr || pr.status === 'refused') return fail({ kind: /slop/i.test(pr?.why || '') ? 'slop' : 'pr', what: /slop/i.test(pr?.why || '') ? 'Slop block' : 'PR refused', why: pr?.why || 'merge-land returned nothing' }, !gate.skip);
-    saveLand(stateDir, r.id, { tip: r.tip, at: ts, status: 'landed', pr: pr.url, gate: gate.skip ? gate.skip : gateText(gate), log: g?.log ?? null });
+    saveLand(stateDir, r.id, { tip: r.tip, at: ts, status: 'landed', pr: pr.url, gate: gate.skip ? gate.skip : gateText(ran), log: g?.log ?? null });
     cli?.(['notify', '--class', 'merge', '--title', `landed ${r.branch}`, '--body', `${r.id} (${r.lane}) merged clean on ${cfg.main} ${s7(base)}, gate ${gate.skip ? 'skipped' : 'green'}: PR ${pr.url}`, '--project', fwd(project.file)]);
     return { landed: true, gated: !gate.skip, why: `${r.id} LANDED by code: PR ${pr.url} (gate ${gate.skip ? 'skipped' : 'green'})` };
   } finally {

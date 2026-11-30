@@ -5,7 +5,7 @@
 // a rebased landing or a deleted branch never turns merged work back into DONE; what cannot be decided asks the owner for one ruling.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fold, readEvents, recordsFile, loadState, loadShared, record } from './records.mjs';
+import { fold, readEvents, recordsFile, loadState, loadShared, record, idNum } from './records.mjs';
 import { makeGit, isAncestor } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
@@ -297,6 +297,21 @@ export function formatBackfill(plan) {
 // DLV-b-109 (home b, 2026-11-27): read-only planner runs ended DONE on fresh lane worktrees; each HEAD was the commit its worktree was made
 // from, so its deliverable latched merged and the parked lanes archived as shipped. A HEAD on main (the local ref or its remote-tracking
 // ref, as dlvgit workOnMain reads main: home b makes worktrees from a fetched origin/main) holds no commit main lacks: nothing delivered.
+// Sappers fault 7 (MAIL-a-357): a STOPPED run's red commits landed because a notes-only planner then ended DONE on the lane. What may
+// land is the work of the lane's newest COMMITTING run, and only when that run ended DONE with its Done check not red (a red one ends
+// STOPPED; policy.dod.ready off runs none). A run commits when its end.head differs from the head before its resume chain (resume_of:
+// a hand-off and its resume are one piece of work) - the end.head of the lane's last earlier run. Commits past the tip by no run (the
+// merge queue's main syncs) are not a run's. runs: the lane's work runs (no MERGE / resolve) -> { run, tip } | { why }
+export function landableRun(runs) {
+  const ended = runs.filter(r => r.end?.head).sort((a, b) => idNum(a.id) - idNum(b.id)), byId = Object.fromEntries(runs.map(r => [r.id, r]));
+  const root = r => { let x = r; for (let i = 0; i < 50 && byId[x.data?.resume_of]; i++) x = byId[x.data.resume_of]; return x; };
+  const headBefore = r => ended.filter(x => idNum(x.id) < idNum(r.id)).at(-1)?.end.head ?? null;
+  const last = ended.findLast(r => r.end.head !== headBefore(root(r)));
+  if (!last) return { why: 'no run of the lane committed' };
+  if (last.end.outcome !== 'done' || last.end.dod?.ok === false) return { why: `its commits at ${last.end.head.slice(0, 7)} are ${last.id}'s, which ended ${last.end.outcome ?? last.state}${last.end.dod?.ok === false ? ' with its Done check red' : ''}: no later run ended DONE with commits of its own` };
+  return { run: last, tip: last.end.head };
+}
+
 // main = DEFAULTS.main, the name judge uses when it has no project (onRunDone gets none); a repo without either ref creates the deliverable as before.
 const nothingOffMain = (wt, tip, git, main = DEFAULTS.main) => [main, `refs/remotes/${DEFAULTS.remote}/${main}`].some(b => isAncestor(wt, tip, b, git));
 /** The launcher, after a run's `end` with outcome done: create the branch's deliverable, or append `done` to the existing one. */

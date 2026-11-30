@@ -340,3 +340,21 @@ test('F-09: a broken deliverables log or an unwritable lane-rules cache fails lo
   fs.mkdirSync(path.join(state, 'lane-rules.json'));   // a directory: the cache write fails
   assert.throws(() => tickLanes(state, { now: T0 + 3 * H, git: noGit }), /EISDIR|EPERM/);
 });
+
+// Sappers fault 7 (MAIL-a-357): RUN-198 ended STOPPED with a red commit, a notes-only planner RUN-202 then ended DONE on the lane -
+// the path to main pushed the STOPPED run's commits and the code landing merged them. Only a DONE run's own commits are landable.
+test('a STOPPED run\'s commits, then a no-commit DONE run on the lane: no push, no MERGE staged - the lane is stuck for the controller', () => {
+  const t = mkTmp('lc-stopped-'), state = path.join(t, 'state', 'p'), f = originFixture(t); fs.mkdirSync(state, { recursive: true });
+  const w = f.wt('p2', 2, { push: false }), head = f.g(w, 'rev-parse', 'HEAD');
+  lane(state, 'p2', T0);
+  const stopped = start(state, 'p2', T0, { worktree: w });
+  rec(state, { kind: 'run', ev: 'end', id: stopped, by: 'launcher', data: { exit: 0, outcome: 'stopped', branch: 'lane/p2', head } }, { now: at(T0 + H) });
+  const notes = start(state, 'p2', T0 + 2 * H, { worktree: w });
+  rec(state, { kind: 'run', ev: 'end', id: notes, by: 'launcher', data: { exit: 0, outcome: 'done', branch: 'lane/p2', head } }, { now: at(T0 + 3 * H) });
+  const calls = [], project = { name: 'p', file: path.join(t, 'project.json'), root: f.repo, briefs_dir: path.join(t, 'briefs') };
+  const out = tickPaths(state, { project, now: T0 + 4 * H, cli: fakeCli(state, calls) });
+  assert.deepEqual(out.map(x => [x.id, x.act]), [['L:p2', 'stuck']]);
+  assert.match(out[0].note, new RegExp(`${stopped}'s, which ended stopped`));
+  assert.throws(() => f.g(f.origin, 'rev-parse', '--verify', 'lane/p2'), 'not pushed');
+  assert.deepEqual(calls, [], 'no MERGE staged');
+});

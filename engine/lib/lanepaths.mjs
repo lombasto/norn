@@ -8,6 +8,7 @@ import { readJsonS } from './fsnap.mjs';
 import { stageArgs, isMergeRun, checkinPolicy } from './checkins.mjs';
 import { isWork } from './gate.mjs';
 import { LIVE, endTs, lanePathsFile } from './lifecycle.mjs';
+import { landableRun } from './deliverables.mjs';
 
 // DLV-a-237 (DEC-a-681, DEC-a-683): ci-fix lanes are reused and a check-in may not unarchive, so a DONE run can end on an archived lane: its
 // work newer than the lane's last archive takes the path to main (push, path row, PR); an archive after the run's end is the lane's closing
@@ -47,6 +48,9 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     // DEC-99: a held lane's branch is the holder's to gate and merge: no push, no MERGE staged under it
     const h = holdOf(holds[l.id], now);
     if (h) { set({ state: 'held', why: `lane ${name} is held by ${holdWho(h)} until ${hhmm(h.until)}: no push, no merge step` }); found('held'); continue; }
+    // Sappers fault 7: only a DONE run's own commits take the path to main - a later STOPPED run's commits under a no-commit DONE are not pushed nor staged
+    const landable = landableRun(work);
+    if (landable.why) { set({ state: 'stuck', why: `not landable: ${landable.why}` }); found('stuck'); continue; }
     const dirty = wt ? String(git(wt, ['status', '--porcelain'], { allowFail: true }) ?? '').split('\n').filter(s => s.trim()).length : 0;
     const risk = dirty ? `${dirty} uncommitted file(s) in ${wt}` : null;
     // land-push: the push comes before the deliverable check - the run end records a deliverable for every DONE branch, so an open one
