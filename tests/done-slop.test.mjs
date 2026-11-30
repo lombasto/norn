@@ -53,7 +53,7 @@ test('norn done: stopped and handoff are never refused; slop off for the project
   assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /RUN-1 STOPPED/);
   assert.equal(slopChecks(fx.state).length, 0, 'no check for a STOPPED (the run end checks it)');
   const ho = fixture();
-  assert.equal(done(ho, '--outcome', 'handoff', '--handoff', 'half way').status, 0); assert.equal(slopChecks(ho.state).length, 0);
+  assert.equal(done(ho, '--outcome', 'handoff', '--handoff', 'half way\n\n## Read next\n- none').status, 0); assert.equal(slopChecks(ho.state).length, 0);
   const off = fixture({ policy: { slop: { enabled: false } } });
   assert.equal(done(off).status, 0); assert.equal(slopChecks(off.state).length, 0);
 });

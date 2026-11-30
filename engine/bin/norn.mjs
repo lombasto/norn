@@ -61,7 +61,7 @@ import { fwd } from '../lib/config.mjs';
 import { newLane, lanePaths, LaneError } from '../lib/lanenew.mjs';
 import { renderMergeBrief, shotsMode, briefMarker } from '../lib/mergebrief.mjs';
 import { openProjectPrs, prLine, LAND_EXIT, makeGh } from '../lib/mergeland.mjs';
-import { isMergeStage } from '../lib/usageguard.mjs';
+import { isMergeStage, isLandingStage } from '../lib/usageguard.mjs';
 import { delegateStart, delegateWait, ASK_MAX_S } from '../lib/delegate.mjs';
 import { askStart, askWait } from '../lib/ask.mjs';
 import { deliverableConfig, loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions } from '../lib/deliverables.mjs';
@@ -1981,7 +1981,10 @@ async function doneCmd(argv, env, out, err) {
     const run = flags.run || env.META_RUN_ID, state = flags.state || env.META_RUN_STATE;
     if (!run) throw new RunError('no run: give --run RUN-n (inside a run, $META_RUN_ID names it)');
     if (!state) throw new RunError('no state: give --state D (inside a run, $META_RUN_STATE names it)');
-    if (!fs.existsSync(path.join(state, 'runs', `${run}.spec.json`))) throw new RunError(`${run} is not a run of ${fwdSlash(state)} (no runs/${run}.spec.json)`);
+    const specFile = path.join(state, 'runs', `${run}.spec.json`);
+    if (!fs.existsSync(specFile)) throw new RunError(`${run} is not a run of ${fwdSlash(state)} (no runs/${run}.spec.json)`);
+    // oh-handoff S8 (Q-b-44): a landing run never hands off - the merge queue or the check-in queues a fresh landing run instead
+    if (flags.outcome === 'handoff') { let stage = null; try { stage = readJsonFile(specFile).stage; } catch { /* no stage: a work run */ } if (isLandingStage(stage)) throw new RunError(`${run} is a landing run (stage ${stage}): it never hands off - finish the landing, or abort the merge and end stopped (--outcome stopped --why "<why>")`); }
     if (flags.handoff !== undefined && flags['handoff-file'] !== undefined) throw new RunError('--handoff and --handoff-file: give one');
     let handoff = flags.handoff;
     if (flags['handoff-file'] !== undefined) { try { handoff = fs.readFileSync(flags['handoff-file'], 'utf8'); } catch (e) { throw new RunError(`--handoff-file ${flags['handoff-file']}: ${e.code || e.message}`); } }
