@@ -7,7 +7,8 @@ import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
 import { classify } from '../engine/lib/testcmd.mjs';
 import { pickTests } from '../engine/lib/cisuite.mjs';
-import { testsPolicy, testsFree, policyWords, fullSuiteDeny, testsCheck, testMsOf, testRunOf, pickRun } from '../engine/lib/testpolicy.mjs';
+import { testsPolicy, testsFree, policyWords, fullSuiteDeny, testsCheck, testMsOf, testRunOf, readTestRun, pickRun } from '../engine/lib/testpolicy.mjs';
+import { cacheDirOf, logFile } from '../engine/lib/testcache.mjs';
 
 const DEF = { mode: 'light', run_budget_min: 3, browser: 'ci', full_suite: 'deny' };
 const FREE = { mode: 'changed', run_budget_min: 0, browser: 'allow', full_suite: 'allow' };
@@ -76,19 +77,49 @@ test('testsCheck (DEC-a-651 Q4): past the budget ONE rerun of files that failed 
   assert.match(testsCheck('node engine/bin/ci-suite.mjs', DEF, { ...past, failed: [] }), /full test suite/, 'the full-suite rule is untouched');
 });
 
-test('testRunOf: the FAIL files of the run\'s `norn tests run` results and its test calls that ran past the budget (a refused one does not count)', () => {
+test('testRunOf (DEC-a-683): the failed files and the rerun past the budget come from this run\'s test cache log rows, never the output (a pipe may cut the result lines)', () => {
   const use = (id, ts, command) => JSON.stringify({ type: 'assistant', timestamp: ts, message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } });
   const res = (id, ts, content, err = false) => JSON.stringify({ type: 'user', timestamp: ts, message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error: err }] } });
-  const t = s => `2026-11-20T10:${s}Z`, B = 180000;
-  const lines = [use('a', t('00:00'), 'norn tests run tests/slop.test.mjs tests/b.test.mjs'),
-    res('a', t('03:10'), 'FAIL tests/slop.test.mjs 150.0 s (3 pass 1 fail)\npass tests/b.test.mjs 40.0 s\ntests run: 2 file(s): 2 ran, 0 reused, 1 red', true)];
-  assert.deepEqual(testRunOf(lines.join('\n'), B), { ms: 190000, failed: ['slop.test.mjs'], reruns: 0 });
-  lines.push(use('r', t('03:20'), 'norn tests run tests/b.test.mjs'), res('r', t('03:20'), 'Norn refused this Bash call: ... past its budget ...', true));
-  assert.equal(testRunOf(lines.join('\n'), B).reruns, 0, 'a refused command ran nothing');
-  lines.push(use('x', t('04:00'), 'norn tests run tests/slop.test.mjs'), res('x', t('05:00'), 'pass tests/slop.test.mjs 60.0 s'));
-  assert.deepEqual(testRunOf(lines.join('\n'), B), { ms: 250000, failed: ['slop.test.mjs'], reruns: 1 });
-  assert.equal(testRunOf(lines.join('\n')).reruns, 0, 'no budget: no rerun counted');
+  const t = s => `2026-11-20T10:${s}Z`, B = 180000, row = (at, file, ok, run = 'RUN-7') => ({ at: t(at), run, file, key: 'k', how: 'ran', ok, ms: 1000 });
+  // RUN-b-955: the FAIL line came before the failure details, `| tail -30` cut it; the log rows were written whatever the pipe kept
+  const lines = [use('a', t('00:00'), 'norn tests run tests/x.test.mjs tests/b.test.mjs 2>&1 | tail -30'), res('a', t('03:10'), '    at TestContext.<anonymous>\ntests run: 2 file(s): 2 ran, 0 reused, 1 red', true)];
+  const rows = [row('01:00', 'tests/x.test.mjs', false), row('03:05', 'tests/b.test.mjs', true)];
+  const of = (rs, run = 'RUN-7') => testRunOf(lines.join('\n'), B, { run, rows: rs }), chk = (cmd, o) => testsCheck(cmd, DEF, { testMs: o.ms, failed: o.failed, reruns: o.reruns });
+  assert.deepEqual(of(rows), { ms: 190000, failed: ['x.test.mjs'], reruns: 0 }, 'the rows the budget-crossing command wrote itself are no rerun');
+  assert.equal(chk('norn tests run tests/x.test.mjs', of(rows)), null, 'the one rerun of the failed file passes');
+  assert.match(chk('norn tests run tests/b.test.mjs', of(rows)), /only ONE rerun of files that failed earlier in this run passes: `norn tests run x\.test\.mjs`/);
+  // the rerun, piped too: one command writing two rows after the budget was spent is ONE rerun; the next test command is refused
+  const more = [...rows, row('04:50', 'tests/x.test.mjs', true), row('04:55', 'tests/x.test.mjs', true)];
+  lines.push(use('x', t('04:00'), 'norn tests run tests/x.test.mjs | grep -E "tests run"'), res('x', t('05:00'), 'tests run: 1 file(s): 1 ran, 0 reused'));
+  assert.deepEqual(of(more), { ms: 250000, failed: ['x.test.mjs'], reruns: 1 });
+  assert.match(chk('norn tests run tests/x.test.mjs', of(more)), /past its budget.*one rerun of a file that failed earlier in this run is spent/);
+  // rows of another run are not this run's; no run id (a session that is no run) reads none
+  assert.deepEqual(of(more.map(r => ({ ...r, run: 'RUN-8' }))), { ms: 250000, failed: [], reruns: 0 });
+  assert.deepEqual(of(more, null), { ms: 250000, failed: [], reruns: 0 });
+  assert.equal(testRunOf(lines.join('\n'), Infinity, { run: 'RUN-7', rows: more }).reruns, 0, 'no budget: no rerun counted');
+  // no log, or no failed row: the plain refusal, as before
+  for (const rs of [[], rows.filter(r => r.ok)]) {
+    const o = of(rs), why = chk('norn tests run tests/x.test.mjs', o);
+    assert.deepEqual(o.failed, []);
+    assert.match(why, /past its budget/);
+    assert.doesNotMatch(why, /rerun/);
+  }
+  // one source: a FAIL result line in the output with no log row is not a failed file
+  assert.deepEqual(testRunOf(res('z', t('06:00'), 'FAIL tests/x.test.mjs 1.0 s'), B, { run: 'RUN-7', rows: [] }).failed, []);
   assert.equal(testMsOf(lines.join('\n')), 250000);
+});
+
+test('readTestRun: the transcript file plus the test cache log of the run state dir (where testcache.mjs writes it), this run\'s rows only; an unreadable transcript is null', () => {
+  const d = mkTmp('meta-tp-run-'), tr = path.join(d, 'transcript.jsonl'), state = path.join(d, 'state', 'norn'), dir = cacheDirOf(state), t = s => `2026-11-20T10:${s}Z`;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(tr, [JSON.stringify({ type: 'assistant', timestamp: t('00:00'), message: { content: [{ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'norn tests run tests/x.test.mjs | tail -3' } }] } }),
+    JSON.stringify({ type: 'user', timestamp: t('03:10'), message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'cut' }] } })].join('\n'));
+  fs.writeFileSync(logFile(dir), [{ at: t('01:00'), run: 'RUN-7', file: 'tests/x.test.mjs', ok: false }, { at: t('01:00'), run: 'RUN-8', file: 'tests/y.test.mjs', ok: false }].map(r => JSON.stringify(r) + '\n').join(''));
+  fs.appendFileSync(logFile(dir), 'not json\n');
+  assert.deepEqual(readTestRun(tr, 180000, { run: 'RUN-7', state }), { ms: 190000, failed: ['x.test.mjs'], reruns: 0 });
+  assert.deepEqual(readTestRun(tr, 180000, { run: 'RUN-7', state: path.join(d, 'none', 'norn') }), { ms: 190000, failed: [], reruns: 0 }, 'no log: nothing failed');
+  assert.deepEqual(readTestRun(tr, 180000, { run: null, state }).failed, [], 'no run id: no rows');
+  assert.equal(readTestRun(path.join(d, 'missing.jsonl'), 180000, { run: 'RUN-7', state }), null);
 });
 
 test('testsCheck: the browser check reads the named file relative to cwd (its default read)', () => {

@@ -63,14 +63,15 @@ export function guardSettings(policy, spec, hook) {
   if (scopeOnFor(policy, spec)) return scopeSettings(spec, hook);
   return testsFree(testsPolicy(policy)) ? undefined : { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [hook] }] } };
 }
-/** a shell call against policy.tests (testpolicy.mjs testsCheck) -> the refusal reason, else null. The run's test time, its failed test
- *  files and its reruns past the budget are read from its transcript (the payload's transcript_path) only for a test command under a budget. */
-export function testsHook(p, policy, worktree) {
+/** a shell call against policy.tests (testpolicy.mjs testsCheck) -> the refusal reason, else null. Only for a test command under a budget:
+ *  the run's test time comes from its transcript (the payload's transcript_path), its failed test files and its rerun past the budget from
+ *  the run's rows (run: the hook's --run / META_RUN_ID) in the test cache log beside state (testpolicy.mjs readTestRun; DEC-a-683). */
+export function testsHook(p, policy, worktree, { run = null, state = null } = {}) {
   const t = p?.tool_name, cmd = p?.tool_input?.command;
   if ((t !== 'Bash' && t !== 'PowerShell') || typeof cmd !== 'string') return null;
   const tp = testsPolicy(policy);
-  const run = tp.run_budget_min > 0 && isTest(cmd) ? readTestRun(p.transcript_path, tp.run_budget_min * 60000) : null;
-  return testsCheck(cmd, tp, { testMs: run?.ms ?? null, failed: run?.failed, reruns: run?.reruns, cwd: p.cwd || worktree || '.' });
+  const tr = tp.run_budget_min > 0 && isTest(cmd) ? readTestRun(p.transcript_path, tp.run_budget_min * 60000, { run, state }) : null;
+  return testsCheck(cmd, tp, { testMs: tr?.ms ?? null, failed: tr?.failed, reruns: tr?.reruns, cwd: p.cwd || worktree || '.' });
 }
 /** the working directories a guarded run gets beyond its worktree and addDirs: the NOTES folder (its shots sit there too) */
 export const notesDir = spec => (spec.notes ? path.dirname(path.resolve(spec.notes)) : null);
@@ -263,7 +264,7 @@ export function scopeCheck({ state, run, payload, env = process.env }) {
   try {
     spec = readSpec(state, run);
     const pol = spec.ctx_from ? specPolicy(spec) : null;
-    why = testsHook(payload, pol, spec.worktree) ?? (pol === null || scopeOnFor(pol, spec) ? checkTool(payload, scopeOf(spec), env) : null);
+    why = testsHook(payload, pol, spec.worktree, { run, state }) ?? (pol === null || scopeOnFor(pol, spec) ? checkTool(payload, scopeOf(spec), env) : null);
   }
   catch (e) {
     const what = !spec ? 'spec' : e.path && spec.brief && path.resolve(e.path) === path.resolve(spec.brief) ? 'brief' : 'brief or policy';
