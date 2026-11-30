@@ -18,7 +18,7 @@ import { writeQueueView, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside, procList, procListAsync } from './jobguard.mjs';
 import { receiptTree } from './kills.mjs';
-import { usageRefusal, onAccount, isMergeStage } from './usageguard.mjs';
+import { usageRefusal, onAccount, isMergeStage, isLandingStage } from './usageguard.mjs';
 import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
 import { limitRefusal, openLimits } from './limitgate.mjs';
 import { briefMarker } from './mergebrief.mjs';
@@ -669,7 +669,6 @@ function checkPriority(o) {
 // to main - runs at the priority of the work it lands (the newest other run of its lane; none = the default P2), never below P1.
 // A priority given (--priority, a re-queue's) is raised to P1 the same way: no landing run waits behind the default.
 export const LANDING_FLOOR = 'P1';
-export const isLandingStage = stage => isMergeStage(stage) || String(stage ?? '').toLowerCase() === 'resolve';
 const higher = (a, b) => PRIORITIES[Math.min(PRIORITIES.indexOf(a), PRIORITIES.indexOf(b))];
 /** the priority of the work a landing run of lane lands: its newest non-landing run's (no priority = the default) */
 export function workPriority(runs, lane) {

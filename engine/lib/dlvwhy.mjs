@@ -1,7 +1,7 @@
 // OVERVIEW-TRUTH (2): why a DONE deliverable is not merged, in words with a link - one rule, read by deliverablesView, so the CLI,
 // the Overview, the Inbox and the drawer say the same thing. Owner report 2026-11-19: done rows read only "done / clean" with no
 // reason they sat unmerged. Pure over a loadState() fold; the MERGE run's STOPPED line comes from its MERGE-NOTES (readNotes).
-import { isLandingStage } from './runs.mjs';
+import { isLandingStage } from './usageguard.mjs';
 import { idNum } from './records.mjs';
 import { mqWhyOf } from './mqwhy.mjs';
 
