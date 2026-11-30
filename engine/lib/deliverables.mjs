@@ -379,19 +379,24 @@ export const landedWhy = r => r.superseded ? `superseded by ${r.superseded.by}` 
   : `landed on main (${r.merged_how === 'equivalent' ? 'its change found on main' : r.merged_how === 'ruling' ? 'the owner ruled it merged' : 'git'}${r.merge_commit ? ` ${String(r.merge_commit).slice(0, 9)}` : ''})`;
 // LANE-TRUTH: the row form of dlvmerge.mjs landedOf (a row's state also carries what git found before the tick latched it)
 export const isLanded = r =>!!r && (r.state === 'merged' || r.state === 'installed' || !!r.superseded);
+// a branch names a deliverable only as a whole name: the character after it is no branch-name character (Q-b-75: norn/b/capacity-ux
+// inside norn/b/capacity-ux-s1b names nothing)
+const namesBranch = (t, b) => t.split(b).slice(1).some(after => !/^[\w.\/-]/.test(after));
 const names = (q, r) => { const t = [q.data?.title, q.data?.body, q.data?.source].filter(Boolean).join('\n');
-  return new RegExp(`(^|[^\\w-])${r.id}(?![\\w-])`).test(t) || (!!r.branch && t.includes(r.branch)); };
+  return new RegExp(`(^|[^\\w-])${r.id}(?![\\w-])`).test(t) || (!!r.branch && namesBranch(t, r.branch)); };
 export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, dry = false } = {}) {
   const open = Object.values(loadShared(stateDir, 'question').items).filter(q => q.kind === 'question' && q.state === 'open');
   if (!open.length) return [];
   // DEC-b-86 (rm7): superseded says the DLV's work landed another way, not that its branch did - one whose branch git reads off main
   // (later commits: state done, judge's ancestor / patch / content rules all failed) names work still to land, so its questions stay
-  const landed = deliverablesView({ stateDir, project, now: nowMs ?? (now ? now().getTime() : Date.now()), ...(git ? { git } : {}), questions: open }).rows
-    .filter(r => isLanded(r) && !(r.superseded && r.state === 'done'));
-  if (!landed.length) return [];
-  const byId = new Map(landed.map(r => [r.id, r])), out = [];
+  const rows = deliverablesView({ stateDir, project, now: nowMs ?? (now ? now().getTime() : Date.now()), ...(git ? { git } : {}), questions: open }).rows;
+  const landed = r => isLanded(r) && !(r.superseded && r.state === 'done');
+  if (!rows.some(landed)) return [];
+  const byId = new Map(rows.map(r => [r.id, r])), out = [];
   for (const q of open) {
-    const r = q.data?.deliverable ? byId.get(q.data.deliverable) : landed.find(x => names(q, x));
+    // Q-b-75: a question naming an open deliverable beside a landed one still asks about the open one - it goes when all it names landed
+    const named = q.data?.deliverable ? [byId.get(q.data.deliverable)].filter(Boolean) : rows.filter(x => names(q, x));
+    const r = named.length && named.every(landed) ? named[0] : null;
     if (!r) continue;
     const why = `${landedWhy(r)}: ${r.id} ${r.branch} is on main, nothing left to ask (withdrawn by the tick)`;
     if (!dry) record(stateDir, { kind: 'question', ev: 'withdraw', id: q.id, by: 'checkin', data: { why } }, { views: project.views || {}, ...(now ? { now } : {}) });
