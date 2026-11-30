@@ -5,23 +5,30 @@
 // Derived only: run records + cost.mjs (usageOfRun, costRollup) + standing.mjs (turns, the context split) + deliverable facts (cv.mjs).
 import { usageOfRun, costRollup, weekStart, parseReset } from './cost.mjs';
 import { measureRun, runTranscript, transcriptTrace } from './standing.mjs';
-import { contextSources, M } from './guard.mjs';
+import { contextSources, fileReads, FILES_METHOD, M } from './guard.mjs';
+import { fwd } from './config.mjs';
 import { runCounts, countsLine, BOOKKEEPING } from './runcount.mjs';
 
 const DAY = 86400000;
 const OUTS = ['done', 'stopped', 'handoff'];
 const zero = () => ({ input: 0, cache_create: 0, cache_read: 0, output: 0 });
+// code-tokens S7: a file a run read -> the project's file: relative to the run's worktree, else a lane / Claude Code worktree copy (readev.mjs), else the full path
+const wtRel = s => s.match(/\/(?:wt|worktrees)\/[^/]+\/(.+)$/)?.[1] ?? null;
+function projectFile(file, wt) {
+  const f = fwd(file), W = wt ? fwd(wt).replace(/\/+$/, '').toLowerCase() + '/' : null;
+  return wtRel(f) ?? (W && f.toLowerCase().startsWith(W) ? f.slice(W.length) : f);   // a lane copy first: a main-checkout run reading state/<p>/wt/<lane>/x
+}
 
 /**
  * parts: [{ project, items (fold items), dlvs: [{ id, runs, merged_at }] }]; o: { now, week (bool: the plan's weekly window from
  * resetAt), resetAt, cacheRPerPct, projectsDir, codexDir, cache, memo, sources (bool: read every run's transcript for its producers) }
- * -> { since, days, window, rows, totals, top, producers? }
+ * -> { since, days, window, rows, totals, top, producers?, files_read? }
  */
 export function usageWeek(parts, o = {}) {
   const now = o.now ?? Date.now(), resetMs = Date.parse(parseReset(o.resetAt) ?? o.resetAt ?? '');
   const week = !!o.week && Number.isFinite(resetMs), since = week ? weekStart(resetMs, now) : now - 7 * DAY;
   const cache = o.cache || new Map(), memo = o.memo || new Map(), smemo = o.smemo || new Map(), perPct = o.cacheRPerPct || null;
-  const rows = new Map(), runsOut = [], prod = new Map(), windowRuns = [];
+  const rows = new Map(), runsOut = [], prod = new Map(), files = new Map(), windowRuns = [];
   for (const p of parts) {
     const inWin = (p.items || []).filter(i => i.kind === 'run' && Date.parse(i.created) >= since && Date.parse(i.created) <= now);
     windowRuns.push(...inWin);
@@ -63,6 +70,13 @@ export function usageWeek(parts, o = {}) {
           const z = prod.get(k) || { lane, key: y.key, cls: y.cls, tokens: 0, reread: 0, runs: 0 };
           z.tokens += y.tokens; z.reread += y.reread; z.runs++; prod.set(k, z);
         }
+        const mine = new Set();   // one run counts once per project file, however many spellings of its path it read
+        for (const y of fileReads(t)) {
+          const file = projectFile(y.file, d.worktree), k = p.project + '|' + file.toLowerCase();
+          const z = files.get(k) || { project: p.project, file, runs: 0, reads: 0, whole: 0, tokens: 0, reread: 0 };
+          if (!mine.has(k)) { mine.add(k); z.runs++; }
+          z.reads += y.reads; z.whole += y.whole; z.tokens += y.tokens; z.reread += y.reread; files.set(k, z);
+        }
         if (o.lean) cache.delete('\u0000standing:' + f);   // a full-week scan: keep the memory flat
       }
     }
@@ -82,11 +96,15 @@ export function usageWeek(parts, o = {}) {
     const cr = totals.tokens.cache_read || null;
     res.producers = { method: 'norn guard sources, summed over the window\'s runs', ranked: [...byKey.values()].sort((a, b) => b.reread - a.reread).map(z => ({ ...z, share: cr ? z.reread / cr : null })),
       lanes: Object.fromEntries([...new Set(all.map(z => z.lane))].map(l => [l, all.filter(z => z.lane === l && z.cls !== 'model').sort((a, b) => b.reread - a.reread).slice(0, 3)])) };
+    res.files_read = [...files.values()].sort((a, b) => b.reread - a.reread).map(z => ({ ...z, share: cr ? z.reread / cr : null }));
   }
   return res;
 }
 
 const pc = x => (x === null || x === undefined ? '-' : '~' + (x < 1 ? x.toFixed(2) : x.toFixed(1)) + ' %');
+/** one row of the files read: file, reads (whole), runs, tokens written, cache reads caused (norn usage --sources, norn guard sources) */
+export const fileLine = (z, pre = '') => `- ${pre}${z.file}: ${z.reads} read${z.reads === 1 ? '' : 's'} (${z.whole} whole)${z.runs ? ` in ${z.runs} run${z.runs === 1 ? '' : 's'}` : ''}, `
+  + `~${M(z.tokens)} tokens written -> ${M(z.reread)} cache reads (${pc(z.share === null ? null : z.share * 100)} of the ${z.runs ? 'window' : 'run'}'s)`;
 /** text for `norn usage` */
 export function formatUsageWeek(u) {
   const L = [`Where the tokens went: ${u.window === 'week' ? 'this plan week' : 'last 7 days'} since ${u.since.slice(0, 16)}Z (${u.days} d) - ${u.totals.runs} runs, ~plan ${pc(u.totals.pct)}, ${u.totals.merged} merged`];
@@ -103,6 +121,11 @@ export function formatUsageWeek(u) {
   if (u.producers) {
     L.push('', 'Context producers (cache reads each causes; norn guard sources RUN-n for one run):');
     for (const z of u.producers.ranked.slice(0, 10)) L.push(`- ${z.key.replace(/^tool:/, 'tool ')}: ~${M(z.tokens)} tokens written -> ${M(z.reread)} cache reads (${pc(z.share === null ? null : z.share * 100)} of the window's), ${z.runs} runs`);
+    const fr = u.files_read || [], many = new Set(fr.map(z => z.project)).size > 1;
+    L.push('', 'Files read most (the ten whose reads caused the most cache reads; --json: all):');
+    for (const z of fr.slice(0, 10)) L.push(fileLine(z, many ? z.project + ': ' : ''));
+    if (!fr.length) L.push('- none: no Read in the window\'s transcripts');
+    L.push(FILES_METHOD);
   }
   L.push('', 'Tokens by type are never added up: a cache read costs 1, a cache write 12.5-20, input 10, output 50 (cost.mjs WEIGHTS). ~plan = the usage calibration.');
   return L.join('\n');

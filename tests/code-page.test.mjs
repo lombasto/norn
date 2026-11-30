@@ -9,17 +9,17 @@ import { code, codeLoad, CODE_SUBS } from '../engine/dash/pages/code.mjs';
 
 const WEEKS = Array.from({ length: 26 }, (_, i) => new Date(Date.parse('2026-05-29T12:00:00Z') + i * 7 * 86400e3).toISOString().slice(0, 10));
 const ramp = (a, b) => WEEKS.map((_, i) => Math.round(a + (b - a) * i / 25));
-const row = (file, o) => ({ file, lines: 100, lang: 'javascript', growth: ramp(80, 100), delta: 20, pct: 25, churn_90d: 300, rel_churn: 3, commits_90d: 4, fan_in: 2, importance: 50, fix_first: 60, fixes_365d: 3, ...o });
-const base = o => ({ project: 'kestrel', index: { at: '2026-11-20T12:00:00Z', sha: 'abc123def456' }, total: { files: 783, lines: 98400, added_30d: 6100, hotspot: 'engine/dash/server.mjs' }, ...o });
-const LIST = { sort: 'importance', folder: '', folders: [['engine', 300], ['engine/dash', 40], ['tests', 252]], limit: 2, matched: 783, shown: 2,
+const row = (file, o) => ({ file, lines: 100, tokens: 1240, test_tokens: 0, per_line: 12.4, lang: 'javascript', growth: ramp(80, 100), delta: 20, pct: 25, churn_90d: 300, rel_churn: 3, commits_90d: 4, fan_in: 2, importance: 50, fix_first: 60, fixes_365d: 3, ...o });
+const base = o => ({ project: 'kestrel', index: { at: '2026-11-20T12:00:00Z', sha: 'abc123def456' }, total: { files: 783, lines: 98400, tokens: 5383003, test_tokens: 1906356, w1m: 5.383003, w200k: 26.915015, added_30d: 6100, hotspot: 'engine/dash/server.mjs' }, ...o });
+const LIST = { sort: 'importance', folder: '', folders: [['engine', 300], ['engine/dash', 40], ['tests', 252]], limit: 2, matched: 783, shown: 2, size: { files: 783, lines: 98400, tokens: 5383003, test_tokens: 1906356, tests_pct: 35, per_line: 54.7, w1m: 5.383003, w200k: 26.915015 },
   rows: [row('engine/dash/server.mjs', { lines: 2180, delta: 640, pct: 41, churn_90d: 3900, importance: 98 }), row('docs/notes.md', { lang: 'markdown', fan_in: null, fan_in_why: 'not a graph language', importance: 97 })] };
 
 test('K3 the summary and Files: at most 4 numbers; the table with growth sparkline + delta, churn, fan-in, importance; sorts, folder filter, show more', () => {
   const h = code(base({ sub: 'files', list: LIST }));
   assert.deepEqual(CODE_SUBS.map(([k]) => k), ['files', 'growth', 'outliers', 'map']);
   assert.equal((h.match(/class="subnum/g) || []).length, 4);
-  assert.match(h, /id="code-sum"[^]*783[^]*files[^]*98,400[^]*lines[^]*\+6,100[^]*lines added in 30 days[^]*server\.mjs[^]*top hotspot/);
-  assert.match(h, /<tr data-act="code-file" data-id="engine\/dash\/server\.mjs" tabindex="0"><td data-label="file"><span class="mono small">engine\/dash\/server\.mjs<\/span><\/td><td data-label="lines" class="num">2,180<\/td><td data-label="26 w" class="num"><span class="mono cspark" aria-hidden="true">[▁-█]{26}<\/span> \+41 %<\/td><td data-label="churn 90 d" class="num">3,900<\/td><td data-label="fan-in" class="num">2<\/td><td data-label="importance" class="num">98<\/td><td data-label="fixes 365 d" class="num">3<\/td><td data-label="fix first" class="num">60<\/td><\/tr>/);
+  assert.match(h, /id="code-sum"[^]*98,400[^]*lines[^]*~5\.4M[^]*tokens · 5\.4 x a 1M window · 27 x 200k[^]*\+6,100[^]*lines added in 30 days[^]*server\.mjs[^]*top hotspot/);
+  assert.match(h, /<tr data-act="code-file" data-id="engine\/dash\/server\.mjs" tabindex="0"><td data-label="file"><span class="mono small">engine\/dash\/server\.mjs<\/span><\/td><td data-label="lines" class="num">2,180<\/td><td data-label="tokens" class="num">~1\.2k<\/td><td data-label="26 w" class="num"><span class="mono cspark" aria-hidden="true">[▁-█]{26}<\/span> \+41 %<\/td><td data-label="churn 90 d" class="num">3,900<\/td><td data-label="fan-in" class="num">2<\/td><td data-label="importance" class="num">98<\/td><td data-label="fixes 365 d" class="num">3<\/td><td data-label="fix first" class="num">60<\/td><\/tr>/);
   assert.match(h, /data-id="docs\/notes\.md"[^]*?<td data-label="fan-in" class="num"><span class="mute" title="not a graph language">n\/a<\/span><\/td>/, 'no graph language: n/a, the reason as its title');
   assert.match(h, /data-act="code-sort" data-sort="importance" aria-pressed="true"[^]*data-sort="fix_first" aria-pressed="false">fix first<[^]*data-sort="lines" aria-pressed="false"/);
   assert.match(code(base({ sub: 'files', list: { ...LIST, sort: 'fix_first' } })), /data-sort="fix_first" aria-pressed="true"/);
@@ -28,6 +28,11 @@ test('K3 the summary and Files: at most 4 numbers; the table with growth sparkli
   assert.match(na, /\(n\/a: 0 of 9 commits carry a type\)[^]*<td data-label="fixes 365 d" class="num"><span class="mute">n\/a<\/span><\/td><td data-label="fix first" class="num"><span class="mute">n\/a<\/span><\/td>/);
   assert.match(h, /<select id="code-folder" data-act="code-folder" aria-label="folder"><option value="" selected>all<\/option><option value="engine">engine \(300\)<\/option><option value="engine\/dash">engine\/dash \(40\)<\/option>/);
   assert.match(code(base({ sub: 'files', list: { ...LIST, folder: 'tests' } })), /<option value="tests" selected>/);
+  assert.doesNotMatch(h.match(/id="code-sum"[^]*?<\/div><\/div>/)[0], /783/, 'the file count left the summary for the total line');
+  assert.match(h, /data-sort="lines" aria-pressed="false">lines<\/button><button class="hf" data-act="code-sort" data-sort="tokens" aria-pressed="false">tokens</);
+  assert.match(h, /<p class="small" id="code-size">783 files · 98,400 lines · ~5\.4M tokens · 55 tokens a line · tests 35 % · 5\.4 x a 1M window, 27 x 200k<\/p>[^]*id="code-rows"/, 'the folder filter\'s total line above the table');
+  const old = code(base({ sub: 'files', total: { ...base().total, tokens: null, test_tokens: null, w1m: null, w200k: null }, list: { ...LIST, size: { ...LIST.size, tokens: null, test_tokens: null, tests_pct: null, per_line: null, w1m: null, w200k: null }, rows: [row('a.mjs', { tokens: null, per_line: null })] } }));
+  assert.match(old, /id="code-sum"[^]*not built yet[^]*id="code-size">783 files · 98,400 lines · tokens not built yet<[^]*<td data-label="tokens" class="num"><span class="mute">n\/a<\/span>/, 'an index without tokens: not built yet, no number');
   assert.match(h, /showing 2 of 783 · <button class="lnk" data-act="code-more" data-limit="42">show more<\/button>/);
   assert.match(code(base({ sub: 'files', list: null, index: null, total: null })), /id="code-files"[^]*not built yet[^]*norn code history/);
   assert.equal((code(base({ sub: 'files', list: null, index: null, total: null })).match(/class="subnum/g) || []).length, 0, 'no index: no number');
@@ -38,6 +43,9 @@ test('the file drawer: its growth chart, its last commits, the code viewer over 
   const h = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, source: { file: 'engine/a.mjs', text: 'const a = 1;\nexport { a };\n', lines: 3 } }));
   assert.match(h, /<aside id="code-file" class="drawer cfile" aria-label="File detail">[^]*engine\/a\.mjs[^]*data-act="code-file-close"/);
   assert.match(h, /id="code-file"[^]*class="tchart" data-chart="code-file-growth"/);
+  const tf = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file: { ...file, tokens: 12400, per_line: 38.2, read_tokens: 13100, handoff: 300000, read_pct: 4 } }));
+  assert.match(tf, /id="code-file"[^]*fix first 60 · ~12\.4k tokens · 38 a line · ~13\.1k to read whole \(4 % of a worker&#39;s hand-off line, 300k\)<\/div>/);
+  assert.match(code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file: { ...file, tokens: null, per_line: null, read_tokens: null } })), /fix first 60 · tokens not built yet<\/div>/);
   assert.match(h, /id="code-file-commits"[^]*abc123de[^]*2026-11-10[^]*feat: grow a[^]*\+2 -0/);
   assert.match(h, /id="code-file"[^]*class="codeview" id="srcview-code"[^]*<tr id="srcl-1">/);
   assert.match(code(base({ sub: 'files', list: LIST, file_id: 'x.bin', file: { ...file, file: 'x.bin' }, source: { error: 'Not a text file' } })), /id="code-file"[^]*Not a text file/);
@@ -60,7 +68,10 @@ test('the file drawer: the files that change together with it and its last fixes
 test('K3 Growth: lines per top-level area over 26 weeks and the 10 fastest-growing files', () => {
   const areas = [{ key: 'engine', label: 'engine', points: WEEKS.map((x, i) => ({ x, y: 1000 + i })) }, { key: 'tests', label: 'tests', points: WEEKS.map((x, i) => ({ x, y: 500 + i })) }];
   const fastest = Array.from({ length: 10 }, (_, i) => row(`engine/f${i}.mjs`, { delta: 100 - i }));
-  const h = code(base({ sub: 'growth', days: WEEKS, areas, fastest }));
+  const sizes = [{ area: 'engine', files: 300, lines: 60000, tokens: 2400000, test_tokens: 0, tests_pct: 0, per_line: 40, w1m: 2.4, w200k: 12 }, { area: 'tests', files: 252, lines: 30000, tokens: 1900000, test_tokens: 1900000, tests_pct: 100, per_line: 63.3, w1m: 1.9, w200k: 9.5 }];
+  const h = code(base({ sub: 'growth', days: WEEKS, areas, sizes, fastest }));
+  assert.match(h, /id="code-areas"[^]*<td data-label="area"><span class="mono small">engine<\/span><\/td><td data-label="files" class="num">300<\/td><td data-label="lines" class="num">60,000<\/td><td data-label="tokens" class="num">~2\.4M<\/td><td data-label="tokens a line" class="num">40<\/td><td data-label="tests" class="num">0 %<\/td><td data-label="x a 1M window" class="num">2\.4<\/td>[^]*tests[^]*100 %/);
+  assert.match(h, /id="code-growth"[^]*id="code-areas"[^]*id="code-fastest"/, 'under the chart, above the fastest');
   assert.match(h, /class="tchart" data-chart="code-growth"[^]*data-series="engine"[^]*data-series="tests"/);
   assert.equal((h.match(/data-act="code-file" data-id="engine\/f\d\.mjs"/g) || []).length, 10);
   assert.match(h, /id="code-fastest"[^]*engine\/f0\.mjs[^]*\+100/);

@@ -18,11 +18,12 @@ import { loadState } from './records.mjs';
 import { threadFile } from './chatact.mjs';
 import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { isTest } from './testcmd.mjs';
+import { tokensOf } from './tokens.mjs';
 // the launch profiles / memory switch live in launchpolicy.mjs (no import cycle with runs.mjs: META-QUEUE-SPEC R1)
 
 export const STANDING_METHOD = 'standing context = the first API call of a session (input + cache create + cache read, from its transcript); '
-  + 'the parts share that measured total out by their characters in the first request the harness recorded (Claude Code: api-request-shape '
-  + '+ blobs; older transcripts: the attachments at ~chars / 4, the rest = the harness base); cache reads = every API message once '
+  + 'the parts share that measured total out by their tokens (tokens.mjs) in the first request the harness recorded (Claude Code: api-request-shape '
+  + '+ blobs; older transcripts: the attachments counted by tokens.mjs, the rest = the harness base); cache reads = every API message once '
   + '(message id + request id; an ended run: its CLI final), counted on the day the run started; Codex: the first token_count of the rollout';
 
 /** the parts, in the order the tab shows them; ours = Norn / the owner can trim it */
@@ -165,18 +166,17 @@ export function splitParts(head) {
       if (c?.type && c.type !== 'text') { segs.push({ part: 'base', name: c.type, text: JSON.stringify(c) }); continue; }
       segs.push(...segments(String(c.text ?? ''), m.role));
     }
-    const tok = shareOut(total, segs.map(s => s.text.length));
+    const tok = shareOut(total, segs.map(s => tokensOf(s.text)));
     segs.forEach((s, i) => { s.tokens = tok[i]; });
   } else {
     method = 'attachments';
-    const est = s => Math.ceil(s.length / 4);
     for (const a of head.attachments) {
       if (a.type === 'skill_listing') segs.push(...skillItems(String(a.content ?? ''), 'skills'));
       else if (a.type === 'hook_additional_context') segs.push({ part: 'hooks', name: 'hook additional context', text: [].concat(a.content ?? []).join('\n') });
       else if (a.type === 'mcp_instructions_delta') segs.push({ part: 'mcp', name: 'MCP instructions', text: [].concat(a.addedBlocks ?? []).join('\n') });
       else if (a.type === 'instructions') for (const f of a.files || []) segs.push({ part: /[\\/]memory[\\/]|MEMORY\.md/i.test(f.path) ? 'memory' : 'claude_md', name: f.path, text: String(f.content ?? '') });
     }
-    for (const s of segs) s.tokens = est(s.text);
+    for (const s of segs) s.tokens = tokensOf(s.text);
     const known = segs.reduce((n, s) => n + s.tokens, 0);
     segs.push({ part: 'base', name: 'the rest (harness base, tools, environment)', text: '', tokens: Math.max(0, total - known) });
   }
@@ -197,21 +197,24 @@ export function roleOfRun(r) {
 }
 const KEY = '\u0000standing:';
 // META-GUARD R1: the one transcript reader also keeps the run's TRACE - per API message [ts, cache_read, input, cache_create, output]
-// and each piece of text appended to the context ([after call #, source, chars]: tool:<key> = a tool result, model = the model's own
+// and each piece of text appended to the context ([after call #, source, tokens (tokens.mjs)]: tool:<key> = a tool result, model = the model's own
 // text / thinking / tool inputs, injected = user / hook / mail text) - for the runaway watch and the context-growth split (guard.mjs).
+// code-tokens S7: a Read result's item also names its file and whether the read was whole: [call, 'tool:Read', tokens, path, whole] (guard.mjs fileReads).
 /** a tool use -> its producer key: Bash / PowerShell running tests = 'test runner'; mcp__* = 'MCP'; else the tool name */
 export function toolKey(name, input) {
   if ((name === 'Bash' || name === 'PowerShell') && isTest(input?.command)) return 'test runner';
   return /^mcp__/.test(name || '') ? 'MCP' : name || 'tool';
 }
-const clen = c => (typeof c === 'string' ? c.length : Array.isArray(c) ? c.reduce((n, b) => n + (b?.type === 'text' ? String(b.text ?? '').length
-  : b?.type === 'image' ? 6000 : JSON.stringify(b ?? '').length), 0) : c ? JSON.stringify(c).length : 0);
+// an image's tokens are not measured: a fixed guess, the same 1,500 the trace counted before the one counter
+const IMAGE_TOKENS = 1500;
+const ctok = c => (typeof c === 'string' ? tokensOf(c) : Array.isArray(c) ? c.reduce((n, b) => n + (b?.type === 'text' ? tokensOf(String(b.text ?? ''))
+  : b?.type === 'image' ? IMAGE_TOKENS : tokensOf(JSON.stringify(b ?? ''))), 0) : c ? tokensOf(JSON.stringify(c)) : 0);
 // WORK-SIZING S1: the MAIN chain's requests too - reqs = the context of each (usageCtx), uses = [request #, tool, path or command] of
 // each tool use - so sizing.mjs finds the first edit and the commits from this one tailed pass (no second read of the transcript)
-const traceInit = () => ({ seen: new Set(), e: [], items: [], tools: {}, max: null, reqs: [], uses: [] });
+const traceInit = () => ({ seen: new Set(), e: [], items: [], tools: {}, reads: {}, max: null, reqs: [], uses: [] });
 const useArg = (name, i = {}) => (name === 'Bash' || name === 'PowerShell' ? String(i.command ?? '').slice(0, 400) : i.file_path ?? i.notebook_path ?? i.path ?? null);
 function onTrace(c, j) {
-  const m = j.message, put = (src, n) => { if (n > 0) c.items.push([c.e.length, src, n]); };
+  const m = j.message, put = (src, n, ...rd) => { if (n > 0) c.items.push([c.e.length, src, n, ...rd]); };
   if (j.type === 'assistant' && m) {
     const u = m.usage, k = (m.id || '') + ':' + (j.requestId || '');
     if (u && !c.seen.has(k)) {   // the call first: what it wrote is read from the NEXT call on
@@ -221,19 +224,22 @@ function onTrace(c, j) {
     }
     for (const b of Array.isArray(m.content) ? m.content : []) {
       if (b?.type === 'tool_use' && !j.isSidechain) c.uses.push([c.reqs.length - 1, String(b.name ?? ''), useArg(b.name, b.input ?? {})]);   // the lines of one message are contiguous: its request is the last
-      if (b?.type === 'tool_use') { c.tools[b.id] = toolKey(b.name, b.input); put('model', JSON.stringify(b.input ?? {}).length); }
-      else if (b?.type === 'text') put('model', String(b.text ?? '').length);
-      else if (b?.type === 'thinking') put('model', String(b.thinking ?? '').length);
+      if (b?.type === 'tool_use') {
+        c.tools[b.id] = toolKey(b.name, b.input); put('model', tokensOf(JSON.stringify(b.input ?? {})));
+        if (b.name === 'Read' && b.input?.file_path) c.reads[b.id] = [String(b.input.file_path), b.input.offset == null && b.input.limit == null];   // the result names its file by tool use id
+      }
+      else if (b?.type === 'text') put('model', tokensOf(String(b.text ?? '')));
+      else if (b?.type === 'thinking') put('model', tokensOf(String(b.thinking ?? '')));
     }
   } else if (j.type === 'user' && m) {
-    if (!Array.isArray(m.content)) { put('injected', clen(m.content)); return; }
+    if (!Array.isArray(m.content)) { put('injected', ctok(m.content)); return; }
     for (const b of m.content) {
-      if (b?.type !== 'tool_result') { put('injected', clen([b])); continue; }
-      const key = c.tools[b.tool_use_id] ?? 'tool', n = clen(b.content);
-      put('tool:' + key, n);
-      if (!c.max || n > c.max.chars) c.max = { tool: key, chars: n, at: c.e.length };
+      if (b?.type !== 'tool_result') { put('injected', ctok([b])); continue; }
+      const key = c.tools[b.tool_use_id] ?? 'tool', n = ctok(b.content);
+      put('tool:' + key, n, ...(key === 'Read' && c.reads[b.tool_use_id] ? c.reads[b.tool_use_id] : []));
+      if (!c.max || n > c.max.tokens) c.max = { tool: key, tokens: n, at: c.e.length };
     }
-  } else if (j.type === 'attachment' && j.attachment?.content) put('injected', clen(j.attachment.content));
+  } else if (j.type === 'attachment' && j.attachment?.content) put('injected', ctok(j.attachment.content));
 }
 /** the trace of one transcript (tailed: only appended lines are parsed again) -> { e, items, max } | null */
 export function transcriptTrace(file, cache = new Map()) {

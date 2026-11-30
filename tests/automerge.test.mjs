@@ -1,0 +1,163 @@
+// pr-ask S4 (DEC-a-706): Norn asks GitHub to merge the pull requests it opens (`gh pr merge <url> --auto --merge`) once their checks pass.
+// merge-land turns auto-merge on after it opened or found the PR (policy.pr.auto_merge on, not a draft); the tick does the same for an
+// open, ready PR of an open deliverable that has none yet; a refusal is kept with GitHub's words and the head it was for, shown on the
+// row, and tried again only on a new head or a new merge-land. Norn never merges and never pushes main. Fake gh: no network.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { openPrs, openProjectPrs, prLine, autoMergeOpen } from '../engine/lib/mergeland.mjs';
+import { makeGit } from '../engine/lib/dlvgit.mjs';
+import { record, fold, readEvents, recordsFile } from '../engine/lib/records.mjs';
+import { deliverablesView, formatDeliverable, askDeliverable, AUTO_FILE } from '../engine/lib/deliverables.mjs';
+import { whyNotMerged } from '../engine/lib/dlvwhy.mjs';
+import { laneNext } from '../engine/lib/laneout.mjs';
+import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { fromTemplate } from './helpers/git-template.mjs';
+
+test.after(cleanTmp);
+const fwd = p => String(p).replace(/\\/g, '/');
+const GENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
+const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+const commit = (repo, file, text, msg) => { fs.writeFileSync(path.join(repo, file), text); g(repo, 'add', file); g(repo, 'commit', '-q', '-m', msg); return g(repo, 'rev-parse', 'HEAD'); };
+// origin (bare) + co/repo on main: base.txt; feat/a (a.txt) pushed
+function buildRepo(root) {
+  const origin = path.join(root, 'origin'), repo = path.join(root, 'co', 'repo');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env: GENV, windowsHide: true });
+  execFileSync('git', ['clone', '-q', origin, repo], { env: GENV, stdio: 'ignore', windowsHide: true });
+  g(repo, 'config', 'commit.gpgsign', 'false'); g(repo, 'config', 'core.autocrlf', 'false'); g(repo, 'checkout', '-q', '-b', 'main');
+  commit(repo, 'base.txt', 'base\n', 'base'); g(repo, 'push', '-q', '-u', 'origin', 'main');
+  g(repo, 'checkout', '-q', '-b', 'feat/a', 'main'); const tip = commit(repo, 'a.txt', 'a\n', 'feat(a): the a file'); g(repo, 'push', '-q', 'origin', 'feat/a');
+  g(repo, 'checkout', '-q', 'main');
+  return { origin, repo, tip };
+}
+// the tested merge: a worktree of main with feat/a merged; the remote URL reads as GitHub o/r (fetches still go to the bare folder)
+function box() {
+  const f = fromTemplate('am-repo', buildRepo, mkTmp('meta-am-repo-')), t = path.dirname(path.dirname(f.repo));
+  const wt = path.join(t, 'mq', 'merge-a'), state = path.join(t, 'st');
+  fs.mkdirSync(state, { recursive: true });
+  g(f.repo, 'worktree', 'add', '-q', '--detach', wt, 'origin/main'); g(wt, 'merge', '-q', '--no-ff', '-m', 'merge: feat/a', 'origin/feat/a');
+  const git = makeGit((repo, args, env, input) => (args[0] === 'remote' && args[1] === 'get-url' ? 'https://github.com/o/r.git\n'
+    : execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], ...(input === undefined ? {} : { input }), env: GENV })));
+  const dlv = record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: fwd(f.repo), branch: 'feat/a', lane: 'a', delivers: 'feat(a): the a file', tip: f.tip } }, { views: false }).id;
+  return { f, wt, state, git, dlv, P: { name: 'am', root: fwd(f.repo), state: fwd(state), deliverables: { main: 'main' }, policy: {} } };
+}
+// a fake gh: `pr list` finds the PRs by head, `pr create` opens one (ready), `pr merge` answers ok or with the refusal's words
+function fakeGh({ refuse = null } = {}) {
+  const prs = new Map(), calls = [];
+  let n = 40;
+  const gh = args => {
+    calls.push(args);
+    const opt = k => args[args.indexOf(k) + 1];
+    if (args[0] === 'pr' && args[1] === 'list') return { code: 0, out: JSON.stringify(prs.has(opt('--head')) ? [prs.get(opt('--head'))] : []), err: '' };
+    if (args[0] === 'pr' && args[1] === 'create') { const pr = { url: `https://github.com/o/r/pull/${++n}`, number: n, isDraft: false, autoMergeRequest: null }; prs.set(opt('--head'), pr); return { code: 0, out: pr.url + '\n', err: '' }; }
+    if (args[0] === 'pr' && args[1] === 'merge') return refuse ? { code: 1, out: '', err: refuse } : { code: 0, out: '', err: '' };
+    return { code: 1, out: '', err: 'unexpected gh call' };
+  };
+  return { gh, prs, calls, merges: () => calls.filter(c => c[0] === 'pr' && c[1] === 'merge') };
+}
+const REFUSED = 'GraphQL: Pull request Auto merge is not allowed for this repository (enablePullRequestAutoMerge)';
+const URL41 = 'https://github.com/o/r/pull/41';
+const tries = state => JSON.parse(fs.readFileSync(path.join(state, AUTO_FILE), 'utf8'));
+const land = (b, gh, o = {}) => openPrs({ repo: b.f.repo, wt: b.wt, branches: ['feat/a'], stateDir: b.state, git: b.git, gh, ...o })[0];
+
+test('merge-land turns auto-merge on after it opened the PR and after it found it: exactly `pr merge <url> --auto --merge`, never --admin', () => {
+  const b = box(), fg = fakeGh();
+  const r = land(b, fg.gh);
+  assert.equal(r.status, 'opened', r.why); assert.equal(r.auto, 'on');
+  assert.deepEqual(fg.merges(), [['pr', 'merge', URL41, '--auto', '--merge']]);
+  assert.match(prLine(r), /^PR OPENED https:\/\/github\.com\/o\/r\/pull\/41: feat\/a -> o\/r main \(recorded on DLV-1\); auto-merge on$/);
+  assert.deepEqual({ ...tries(b.state)[URL41], at: 0 }, { head: b.f.tip, on: true, why: null, at: 0 }, 'the try is kept with its head');
+  const again = land(b, fg.gh);
+  assert.equal(again.status, 'open'); assert.equal(again.auto, 'on');
+  assert.equal(fg.merges().length, 2, 'a found PR is asked again: merge-land ran again');
+  assert.ok(fg.calls.every(c => !c.includes('--admin') && !(c[1] === 'merge' && !c.includes('--auto'))), 'never --admin, never a direct merge');
+  assert.deepEqual(fg.calls.find(c => c[1] === 'list').at(-1), 'url,number,isDraft,autoMergeRequest', 'the list answer holds draft and auto-merge');
+});
+
+test('merge-land: a draft is left alone; the policy off asks nothing; a PR GitHub already auto-merges is not asked again', () => {
+  const b = box(), fg = fakeGh();
+  fg.prs.set('feat/a', { url: URL41, number: 41, isDraft: true, autoMergeRequest: null });
+  const d = land(b, fg.gh);
+  assert.equal(d.auto, 'draft'); assert.match(prLine(d), /; draft: left alone$/); assert.equal(fg.merges().length, 0);
+  fg.prs.set('feat/a', { url: URL41, number: 41, isDraft: false, autoMergeRequest: null });
+  const off = openProjectPrs({ ...b.P, policy: { pr: { auto_merge: false } } }, { wt: b.wt, branches: ['feat/a'], git: b.git, gh: fg.gh, door: null })[0];
+  assert.equal(off.auto, 'off'); assert.match(prLine(off), /; auto-merge off \(policy\.pr\.auto_merge\)$/); assert.equal(fg.merges().length, 0);
+  fg.prs.set('feat/a', { url: URL41, number: 41, isDraft: false, autoMergeRequest: { enabledAt: '2026-11-30T10:00:00Z' } });
+  assert.equal(land(b, fg.gh).auto, 'on'); assert.equal(fg.merges().length, 0, 'already on at GitHub');
+  // the project's policy on (the default): openProjectPrs asks
+  fg.prs.set('feat/a', { url: URL41, number: 41, isDraft: false, autoMergeRequest: null });
+  assert.equal(openProjectPrs(b.P, { wt: b.wt, branches: ['feat/a'], git: b.git, gh: fg.gh, door: null })[0].auto, 'on'); assert.equal(fg.merges().length, 1);
+});
+
+test('a refusal never fails merge-land; it is kept with its words, shown on the row and in the listing, not retried by the tick, retried on a new head', () => {
+  const b = box(), fg = fakeGh({ refuse: REFUSED + '\nmore lines' });
+  const r = land(b, fg.gh);
+  assert.equal(r.status, 'opened'); assert.equal(r.auto, 'refused');
+  assert.equal(prLine(r), `PR OPENED ${URL41}: feat/a -> o/r main (recorded on DLV-1); auto-merge refused: ${REFUSED}`);
+  assert.equal(tries(b.state)[URL41].why, REFUSED); assert.equal(tries(b.state)[URL41].on, false);
+  const row = deliverablesView({ stateDir: b.state, project: b.P }).rows.find(x => x.id === b.dlv);
+  assert.equal(row.pr.refused, REFUSED); assert.equal(row.pr.auto, false);
+  assert.equal(whyNotMerged(row).text, `PR #41 open: auto-merge refused (${REFUSED}) - merge it on GitHub`);
+  assert.equal(whyNotMerged(row).warn, true);
+  assert.match(formatDeliverable(row), /PR #41 auto-merge refused \(GraphQL: Pull request Auto merge is not allowed/);
+  // the tick: GitHub's answer holds the same head - nothing asked again
+  const cache = head => fs.writeFileSync(path.join(b.state, 'deliverables-pr.json'), JSON.stringify({ [URL41]: { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: false, head } }));
+  cache(b.f.tip);
+  assert.deepEqual(autoMergeOpen(b.state, { project: b.P, gh: fg.gh }), []); assert.equal(fg.merges().length, 1);
+  // a new head (the lane pushed a fix): asked again; refused again = kept for that head
+  cache('f'.repeat(40));
+  const t = autoMergeOpen(b.state, { project: b.P, gh: fg.gh });
+  assert.deepEqual(t.map(x => [x.dlv, x.url, x.auto]), [[b.dlv, URL41, 'refused']]); assert.equal(fg.merges().length, 2);
+  assert.equal(tries(b.state)[URL41].head, 'f'.repeat(40));
+  assert.deepEqual(autoMergeOpen(b.state, { project: b.P, gh: fg.gh }), []);
+  // merge-land again asks again whatever the head
+  land(b, fg.gh); assert.equal(fg.merges().length, 3);
+});
+
+test('the tick turns auto-merge on for a ready PR without it (a draft marked ready later); not a draft, not twice, not in a dry tick, not with the policy off', () => {
+  const state = mkTmp('meta-am-tick-'), url = 'https://github.com/o/r/pull/7';
+  const id = record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: 'norn/x', lane: 'x', delivers: 'x' } }, { views: false }).id;
+  record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url, number: 7, repo: 'o/r', head: 'norn/x', base: 'main', merge: 'abc' } }, { views: false });
+  const cache = o => fs.writeFileSync(path.join(state, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: false, head: 'h1', ...o } }));
+  const fg = fakeGh();
+  cache({ draft: true });
+  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), [], 'a draft is the author\'s "not yet"');
+  cache({});   // marked ready on GitHub
+  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh, dry: true }), []); assert.equal(fg.merges().length, 0, 'a dry tick asks nothing');
+  assert.deepEqual(autoMergeOpen(state, { project: { policy: { pr: { auto_merge: false } } }, gh: fg.gh }), []); assert.equal(fg.merges().length, 0);
+  const t = autoMergeOpen(state, { project: {}, gh: fg.gh });
+  assert.deepEqual(t.map(x => [x.dlv, x.auto]), [[id, 'on']]); assert.deepEqual(fg.merges(), [['pr', 'merge', url, '--auto', '--merge']]);
+  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), [], 'not again for the same head');
+  cache({ auto: true, head: 'h2' });
+  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), [], 'GitHub already has it on'); assert.equal(fg.merges().length, 1);
+  cache({ state: 'MERGED', head: 'h3' });
+  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), []);
+  // an answer from before this stage (no draft field) is not acted on: it is asked again first
+  fs.writeFileSync(path.join(state, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date().toISOString(), state: 'OPEN' } }));
+  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), []); assert.equal(fg.merges().length, 1);
+});
+
+test('the words of an open PR by auto-merge state: merges when its checks pass (no owner need), refused, draft, off', () => {
+  const row = pr => ({ id: 'DLV-2', state: 'done', record_state: 'open', lane: 'a', branch: 'norn/a', pr: { url: 'u', number: 9, state: 'open', ...pr } });
+  assert.deepEqual(whyNotMerged(row({ auto: true })), { kind: 'pr', text: 'PR #9 open: merges when its checks pass', warn: false, url: 'u' });
+  assert.equal(whyNotMerged(row({ draft: true })).text, 'PR #9 open (draft), awaiting approval');
+  assert.equal(whyNotMerged(row({})).text, 'PR #9 open, awaiting approval');
+  assert.deepEqual(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'open', auto: true }] }), { key: 'merge', words: 'PR #9 merges when its checks pass', cls: 'idle' });
+  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'open', refused: 'not allowed' }] }).words, 'PR #9 awaiting your approval (auto-merge refused: not allowed)');
+  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'open', draft: true }] }).words, 'PR #9 awaiting your approval (draft)');
+  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'open' }] }).cls, 'needs');
+});
+
+test('a stuck PR with auto-merge on: its question says the checks have not passed; the young open one is refused in the words of auto-merge', () => {
+  const b = box(), url = 'https://github.com/o/r/pull/50';
+  record(b.state, { kind: 'deliverable', ev: 'pr', id: b.dlv, by: 'launcher', data: { url, number: 50, repo: 'o/r', head: 'feat/a', base: 'main', merge: 'abc' } }, { views: false });
+  fs.writeFileSync(path.join(b.state, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: true, head: b.f.tip } }));
+  const project = { ...b.P, policy: { pr: { stuck_h: 1 } } };
+  assert.match(askDeliverable(b.state, b.dlv, { project }).refused, /PR #50 is open: it merges on GitHub when its checks pass/);
+  const a = askDeliverable(b.state, b.dlv, { project, nowMs: Date.now() + 2 * 3600e3 });
+  assert.ok(a.id, JSON.stringify(a));
+  const q = fold(readEvents(recordsFile(b.state, 'question'))).items[a.id];
+  assert.match(q.data.body, /auto-merge is on; its checks have not passed/);
+});

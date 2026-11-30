@@ -85,8 +85,8 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   A conflict, a red check or a slop block queues its MERGE by itself, the failure in the brief.
 - `META deliverables --due` lists every deliverable DONE > 24 h and not merged, not parked (or its 7-day park expired), not yet
   asked. For each row: `META deliverables ask DLV-n` - ONE question per deliverable (it refuses a second; never one per tick).
-  A row with an open pull request is not asked about before policy.pr.stuck_h (the PR is the ask); for a closed or stuck one the tick asks by itself.
-- Rule it like any Q: merge = the controller's (an install session when native; the check-in never merges); batch =
+  A row with an open pull request is not asked about before policy.pr.stuck_h (the PR is the ask: GitHub merges it when its checks pass, policy.pr.auto_merge; off or refused, the owner merges it); for a closed or stuck one the tick asks by itself.
+- Rule it like any Q: merge = through its pull request (an install session when native; nobody merges or pushes main by hand); batch =
   `META deliverables park DLV-n --why "batched: <install>"`; park = `--why "<the owner's reason>"`; drop (work that will not land: only on the owner's
   answer or a DEC / DIR naming the DLV) = `META deliverables drop DLV-n --why W`. Then `META rec apply`.
 - Resolve: each row `META deliverables --resolve` lists (DONE, merge rehearsal conflicts or > resolve_behind behind main, not native, open, no live resolve run): `META deliverables resolve DLV-n` once (one cheap run on its own worktree via `norn run --queue`; it refuses native = install-session work).

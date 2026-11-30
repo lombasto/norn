@@ -29,7 +29,7 @@ The book's "nothing to lose except computer time" (p. 142) does not hold on a sh
 |---|---|---|---|
 | **W: worker** | The light set (policy.tests): the test files that directly cover what you changed, through `norn tests run`; no browser tests | your run, local | while building |
 | **L: landing** | The quick check: syntax plus the changed test files. A MERGE run: the changed and conflicted files' tests plus smoke (ruling Q-26) | the tick (code) or the MERGE run | each deliverable |
-| **P: PR check** | slop, smoke, `node engine/bin/ci-suite.mjs --changed` (.github/workflows/pr.yml) | GitHub runner | each PR |
+| **P: PR check** | slop, smoke, `node engine/bin/ci-suite.mjs --changed --max all` (.github/workflows/pr.yml): the changed files' tests and every test file that imports a changed file, no cap (DEC-a-713: a green PR must mean a green main) | GitHub runner | each PR |
 | **B: batch / main** | The full suite (.github/workflows/ci.yml) | GitHub runner, never local for norn | on main and nightly |
 | **H: heavy** | Timing and speed checks, 390 px browser walks, load tests (.github/workflows/nightly.yml) | alone on the runner | nightly |
 
@@ -71,7 +71,8 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   `// reads:` header below stays: it feeds the key and the picks (`--changed`, the PR pick, `norn tests for`). `norn tests index`
   turns the record into read edges too: a non-code file (a prompt, a preset, a schema, a doc) that a stored pass younger than a day
   read lists that test in impact.json, with its basis (`recorded`, the pass's key and age) that `norn tests for` prints;
-  the lane picks use them: `--changed` ranks them with the importers (under the cap of 20), the light pick runs each one. The PR
+  the lane picks use them: `--changed` ranks them with the importers (under the cap of 20: a worker's `norn tests run --changed`
+  keeps it, to stay inside the run's test budget; the PR job has no cap), the light pick runs each one. The PR
   pick (GitHub CI, no machine cache) has no recorded edges. Code files keep their import edges only. Not recorded: a
   child that is not node (git, cargo, norn-code, a browser), a node child started without its parent's env, and a probe that
   reads nothing (`existsSync`, `statSync`).
@@ -185,7 +186,9 @@ counted by reason (`skipped`) and their cuts reported in the `excluded_*` rows.
 
 ### How a saving is counted
 
-Tokens are characters / 4: an **estimate**, good to about +-25 %, with no tokenizer. A cut token saves one 1 h cache write when it
+Tokens are counted by tokens.mjs `tokensOf` (one pass over the text's bytes, six character classes weighted by a fit to Claude's own
+counts; no tokenizer, no model call): an **estimate**, off by 3 % per turn at the median and 9 % at the 90th centile. A saving is the
+output's tokens less the kept text's. A cut token saves one 1 h cache write when it
 enters the context, and one cache read for each later API call of its session (the transcript's distinct assistant messages after the
 call). Dollars are that weighted share of the run's recorded `total_cost_usd`, using the price weights in `cost.mjs` `WEIGHTS`. It is an
 upper bound: it assumes the session never compacted.
@@ -194,10 +197,9 @@ upper bound: it assumes the session never compacted.
 
 | Key | Value | Meaning |
 |---|---|---|
-| `chars_per_token` | 4 | the token estimate |
 | `gate_share` | 0.01 | gate: the `ceiling` saving is >= 1 % of the runs' cache reads |
 | `rerun_window` | 3 | re-run signal: the same command (before its first pipe), cut, run again with another cut within 3 shell calls |
-| `ceiling_extra` | 400 | characters the ceiling keeps on top of the KEEP lines |
+| `ceiling_extra` | 400 | characters of the other lines the ceiling keeps on top of the KEEP lines |
 | `since_days` | 31 | the default window |
 | `w_write`, `w_read` | `WEIGHTS.cache_create_1h`, `WEIGHTS.cache_read` | the weights of a cache write and a cache read |
 

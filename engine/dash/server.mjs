@@ -588,7 +588,7 @@ export function createDashboard(o) {
       return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: items[l.run]?.data?.stage, steps }, g) }; });
   }
   // what happens next on a lane whose last run ended, in words (laneout.mjs laneNow: needs your input /
-  // PR awaiting approval / shipped / stages on the roadmap / not queued / ended without a result), the run's own last summary line and
+  // PR awaiting approval or merging when its checks pass / shipped / dropped / stages on the roadmap / not queued / ended without a result), the run's own last summary line and
   // the background work its CLI cut off. Read on fs.promises first (the last runs' NOTES, the planner folders; a no-result lane's folder)
   async function withNow(p, rows) {
     const items = st(p).items, ix = ixOf(p), last = new Map(rows.map(l => [l.name, lastRun(l.name, items, ix)]));
@@ -598,7 +598,7 @@ export function createDashboard(o) {
       const r = last.get(l.name), o = outcomeOf(r);
       if (!o || l.shipped) return l;   // LANE-TRUTH: a shipped row says shipped once (its now line); no second 'shipped' chip or stale next step
       const written = ['no-result', 'crash', 'lost', 'killed'].includes(o) ? (await walkOutputs(notesDirOf(p.state, l.name, items, ix))).filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
-      return { ...l, ...laneNow({ lane: l.name, items, ix, R, rows: dl, prop: props.find(x => x.lane === l.name) ?? null, written, notes: r.data.notes ? readText(r.data.notes) : null }) };
+      return { ...l, ...laneNow({ lane: l.name, items, ix, R, rows: dl, prop: props.find(x => x.lane === l.name) ?? null, written, notes: r.data.notes ? readText(r.data.notes) : null, dropped: l.dropped ?? null }) };
     }));
   }
   /**
@@ -614,10 +614,10 @@ export function createDashboard(o) {
     const notesFile = [path.join(dir, 'NOTES.md'), r?.data.notes].filter(Boolean);
     await Promise.all([primeProposals(items), prime({ files: notesFile })]);
     const R = loadRoadmap(p.state), files = await walkOutputs(dir), dl = deliverablesOf(p).rows || [], prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
-    const notes = notesFile.map(readText).find(t => t !== null) ?? null, sh = shippedOf(p)(lane, r);
+    const notes = notesFile.map(readText).find(t => t !== null) ?? null, sh = shippedOf(p)(lane, r), dropped = sh ? null : laneHooks(p.state).dropped(lane);   // RM-b-69 S3: a lane ended by a drop says so
     const written = r && ['no-result', 'crash', 'lost', 'killed'].includes(outcomeOf(r)) ? files.filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
     // away-lanes S2: another home's lane has no run here, so laneNext (after a run) says nothing: its shipped why is the line, as on its row
-    const now = { ...laneNow({ lane, items, R, rows: dl, prop, written, notes, shipped: sh }), ...(!r && sh ? { next: { key: 'shipped', words: `${NEXT_STATES.shipped}: ${sh}`, cls: 'ok' } } : {}) };
+    const now = { ...laneNow({ lane, items, R, rows: dl, prop, written, notes, shipped: sh, dropped }), ...(!r && sh ? { next: { key: 'shipped', words: `${NEXT_STATES.shipped}: ${sh}`, cls: 'ok' } } : {}) };
     return { project: p.name, lane, dir: dir.split(path.sep).join('/'), findings: ownerSummary(notes), outputs: groupOutputs(files, runs), plan: lanePlan(prop, { items, R, rows: dl }),
       asks: laneAsks(items, lane), prs: lanePrs(dl, lane), ...now, written: written.map(f => f.rel),
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };

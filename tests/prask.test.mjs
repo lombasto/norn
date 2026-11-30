@@ -261,3 +261,34 @@ test('S2: the PR merges after its question - the tick latches the merge and with
   assert.deepEqual(w.map(x => x.q), [a[0].q]); assert.match(w[0].why, /landed as PR #7/);
   assert.deepEqual(askPr(s, 2), []);
 });
+
+test('S3 rule 6b: a PR reopened on GitHub - a CLOSED answer is asked again at PR_TTL while the deliverable is open; open again withdraws its "reopen" question', () => {
+  const s = setup();
+  prEv(s, -3); ghSays(s, URL7, 'CLOSED', -2);
+  const a = askPr(s, -1.5); assert.equal(a.length, 1);
+  let asked = 0, says = 'CLOSED';
+  const gh = () => { asked++; return { code: 0, out: JSON.stringify({ state: says, mergedAt: null, mergeCommit: null, reviewDecision: null, closedAt: says === 'CLOSED' ? at(-2).toISOString() : null }), err: '' }; };
+  const latch = h => latchMerged(s.state, { project: s.p, gh, nowMs: NOW + h * 3600e3, now: () => at(h) });
+  latch(-1); assert.equal(asked, 1, 'a CLOSED answer an hour old is asked again'); latch(-0.95); assert.equal(asked, 1, 'closed for good: once per 10 min');
+  assert.deepEqual(closeLandedQuestions(s.state, { project: s.p, nowMs: NOW - 0.9 * 3600e3 }), [], 'still closed: the question stays');
+  says = 'OPEN'; latch(-0.5); assert.equal(asked, 2);
+  assert.equal(s.row().pr.state, 'open');
+  const w = closeLandedQuestions(s.state, { project: s.p, nowMs: NOW, now: () => at(0) });
+  assert.deepEqual(w.map(x => [x.q, x.dlv, x.why]), [[a[0].q, s.id, 'PR #7 is open again']]);
+  assert.equal(s.qs().find(q => q.id === a[0].q).state, 'withdrawn');
+  // a stuck PR's question (asked while it was open) is not withdrawn by this rule
+  const t = setup(); prEv(t, -80); assert.equal(askPr(t).length, 1);
+  assert.deepEqual(closeLandedQuestions(t.state, { project: t.p, nowMs: NOW }), []);
+});
+
+test('S3 rule 6: a later DONE on the branch of a superseded deliverable records a fresh deliverable (the supervisor\'s path), not a lost done', () => {
+  const s = setup();
+  s.ev('supersede', { by: 'abc1234', why: 'landed another way' }, -1);
+  const tip = commit(s.wt, 'c.md', 'c\n', 'fix(b): new work');
+  const run = record(s.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'b', worktree: fwd(s.wt) } }, { views: false }).id;
+  record(s.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done', head: tip } }, { views: false });
+  const e = onRunDone(s.state, run);   // the supervisor's call: no clock of its own
+  assert.equal(e.ev, 'create'); assert.notEqual(e.id, s.id);
+  const d = s.dlvs();
+  assert.equal(d[s.id].state, 'superseded'); assert.deepEqual([d[e.id].state, d[e.id].data.branch, d[e.id].data.tip, d[e.id].data.run], ['open', 'fix/b', tip, run]);
+});

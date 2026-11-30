@@ -11,7 +11,7 @@ import { mergeBacklog, closeLandedQuestions } from '../engine/lib/deliverables.m
 import { dlvWhyNot, renderDeliverable } from '../engine/dash/ui.mjs';
 import { stateOf } from '../engine/dash/cells.mjs';
 import { lanesView, boardOf } from '../engine/lib/lanes.mjs';
-import { laneHooks } from '../engine/lib/lifecycle.mjs';
+import { laneHooks, laneAsksOwner } from '../engine/lib/lifecycle.mjs';
 import { runCounts, countsLine, withdrawClass } from '../engine/lib/runcount.mjs';
 import { record, loadState, recordsFile } from '../engine/lib/records.mjs';
 import { stopRun } from '../engine/lib/runs.mjs';
@@ -33,6 +33,9 @@ test('why not merged: each reason from a fixture, in words with its link, render
   fs.writeFileSync(notes, '# merge\n\nran the suite\n\nSTOPPED: main moved; conflict in engine/lib/x.mjs needs a design call\n');
   const cases = [
     ['pr', row({ pr: { url: 'https://github.com/o/r/pull/15', number: 15 } }), {}, 'PR #15 open, awaiting approval'],
+    // pr-ask S4 (DEC-a-706): auto-merge on - GitHub merges it when its checks pass; refused - the owner merges it
+    ['pr', row({ pr: { url: 'https://github.com/o/r/pull/16', number: 16, auto: true } }), {}, 'PR #16 open: merges when its checks pass'],
+    ['pr', row({ pr: { url: 'https://github.com/o/r/pull/17', number: 17, refused: 'not allowed' } }), {}, 'PR #17 open: auto-merge refused (not allowed) - merge it on GitHub'],
     ['queued', row(), { items: items(lane('a'), run(9, { stage: 'MERGE', state: 'queued', h: -1 })), queue: [{ id: 'RUN-9', position: 2 }] }, 'merge queued as RUN-9 (#2)'],
     // merge-slot: the fill's own words for why the queued merge has not started (mqwhy.mjs loadFillWhy)
     ['queued', row(), { items: items(lane('a'), run(9, { stage: 'MERGE', state: 'queued', h: -1 })), queue: [{ id: 'RUN-9', position: 1 }], fill: { 'RUN-9': { why: 'cap: 4 claude workers running, budget max_claude_workers=3 + merge_workers=1 (1 merging)' } } },
@@ -98,6 +101,13 @@ test('Lanes: a lane whose work is on main is shipped and leaves the active list,
 });
 
 // ---------- (6) run counts and the withdraw why ----------
+// RM-b-69 S3 gap (b): a lane ended by a drop asks the owner nothing in the Inbox (lifecycle.mjs laneAsksOwner), as a shipped one
+test('laneAsksOwner: a lane ended by a drop asks nothing, parked or not; a lane neither shipped nor dropped still asks', () => {
+  const h = { shipped: () => null, dropped: l => (l === 'x' ? 'not wanted' : null), branchOf: () => 'open' };
+  assert.equal(laneAsksOwner(h, 'x'), false); assert.equal(laneAsksOwner(h, 'x', { parked: true }), false);
+  assert.equal(laneAsksOwner(h, 'y'), true); assert.equal(laneAsksOwner(h, 'y', { parked: true }), true);
+});
+
 test('run counts: queue bookkeeping apart, a hand-off chain is one piece of work, unfinished = stopped + lost + crash + no-result with cost', () => {
   const rs = [run(1, { outcome: 'handoff', end: { cost_usd: 2 } }), run(2, { data: { resume_of: 'RUN-1' }, outcome: 'handoff', end: { cost_usd: 1 } }), run(3, { data: { resume_of: 'RUN-2' }, end: { cost_usd: 1 } }),
     run(4, { outcome: 'stopped', end: { cost_usd: 1.5 } }), run(5, { state: 'lost' }), run(6, { outcome: 'crash', end: { cost_usd: 0.25 } }), run(7, { outcome: 'no-result' }), run(8, { state: 'running' }),

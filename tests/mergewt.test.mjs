@@ -79,6 +79,7 @@ function fakeGh({ fail = false } = {}) {
       prs.set(opt('--head'), pr);
       return { code: 0, out: `Creating pull request\n${pr.url}\n`, err: '' };
     }
+    if (args[0] === 'pr' && args[1] === 'merge') return { code: 0, out: '', err: '' };   // pr-ask S4: merge-land turns auto-merge on (policy.pr.auto_merge)
     return { code: 1, out: '', err: 'unexpected gh call' };
   };
   return { gh, prs, calls, creates: () => calls.filter(c => c[1] === 'create') };
@@ -97,7 +98,7 @@ test('merge-land opens one PR per lane branch of the tested merge, records it on
   const [ca, cb] = fg.creates();
   for (const [k, v] of [['--repo', 'o/r'], ['--base', 'main'], ['--head', 'feat/a'], ['--title', 'feat(a): the a file']]) assert.equal(ca[ca.indexOf(k) + 1], v, k);
   assert.equal(cb[cb.indexOf('--title') + 1], 'feat/b', 'no deliverable: the branch is the title');
-  assert.match(prLine(rs[0]), /^PR OPENED https:\/\/github\.com\/o\/r\/pull\/41: feat\/a -> o\/r main \(recorded on DLV-1\)$/);
+  assert.match(prLine(rs[0]), /^PR OPENED https:\/\/github\.com\/o\/r\/pull\/41: feat\/a -> o\/r main \(recorded on DLV-1\); auto-merge on$/);
   const ev = loadDeliverables(state)[da].history.filter(h => h.ev === 'pr');
   assert.equal(ev.length, 1);
   assert.deepEqual(ev[0].data, { url: 'https://github.com/o/r/pull/41', number: 41, repo: 'o/r', head: 'feat/a', base: 'main', merge: head, run: 'RUN-7' });

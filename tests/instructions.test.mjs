@@ -12,7 +12,8 @@ import { mark, slowStep, loopReport } from './helpers/loopwatch.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
 import { record, recordsFile } from '../engine/lib/records.mjs';
 import { standingRuns } from '../engine/lib/standing.mjs';
-import { estTokens, TOKEN_METHOD, discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands } from '../engine/lib/instructions.mjs';
+import { tokensOf, TOKEN_METHOD } from '../engine/lib/tokens.mjs';
+import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands } from '../engine/lib/instructions.mjs';
 import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { guardRows, guardView } from '../engine/lib/guardview.mjs';
@@ -56,11 +57,11 @@ function fx() {
 }
 const byName = (rows, rel) => rows.find(r => r.path.toLowerCase().endsWith(rel.toLowerCase()));
 
-test('token estimate: ceil(chars / 4), no tokenizer dependency, the method written down', () => {
-  assert.equal(estTokens(''), 0);
-  assert.equal(estTokens('abcd'.repeat(10)), 10);
-  assert.equal(estTokens('a'.repeat(4001)), 1001);
-  assert.match(TOKEN_METHOD, /chars? \/ 4/); assert.match(TOKEN_METHOD, /~/);
+test('token estimate: the one counter (tokens.mjs), no tokenizer dependency, the method written down', () => {
+  assert.equal(tokensOf(''), 0);
+  assert.equal(tokensOf('abcd'.repeat(10)), 11); // 40 letters x 0.2323 + 1 word x 0.816
+  assert.equal(tokensOf('a'.repeat(4001)), 931);
+  assert.doesNotMatch(TOKEN_METHOD, /chars? \/ 4/); assert.match(TOKEN_METHOD, /~/);
 });
 
 test('harness data rows: Claude Code, Codex and the Gemini CLI preset name their own instruction files', () => {
@@ -74,7 +75,7 @@ test('discovery per harness on a fixture repo: repo + nested + user + rules + ch
   const rows = discover(f.p, { home: f.home, machine: f.machine });
   const claude = byName(rows, 'repo/CLAUDE.md');
   assert.deepEqual(claude.harness, ['claude']); assert.equal(claude.kind, 'repo'); assert.equal(claude.load, 'session');
-  assert.equal(claude.generated, false); assert.equal(claude.tokens, estTokens(fs.readFileSync(path.join(f.repo, 'CLAUDE.md'), 'utf8')));
+  assert.equal(claude.generated, false); assert.equal(claude.tokens, tokensOf(fs.readFileSync(path.join(f.repo, 'CLAUDE.md'), 'utf8')));
   assert.ok(claude.lines >= 7 && claude.changed && ['git', 'mtime'].includes(claude.changed_by));
   const agents = byName(rows, 'repo/AGENTS.md');   // codex loads it, and claude through the @AGENTS.md import
   assert.deepEqual([...agents.harness].sort(), ['claude', 'codex']); assert.equal(agents.load, 'session');
@@ -220,7 +221,7 @@ test('Context: in Health next to Usage (UX review 2), a one-project tab; rows wi
   // META-UX-BUILD S5: the lint's hints are rows in Slop › To fix (moved, not gone); Context links there
   assert.match(html, /data-go="slop" data-gosub="fix"/);
   assert.ok(guardRows({ ins: VIEW }).some(r => r.id.startsWith('H-') && r.why === 'engine/missing.mjs does not exist'), 'the hint is a Slop row');
-  assert.match(html, /chars \/ 4/);
+  assert.match(html, /weighted by a fit to Claude/);
   const open = renderTab('docs', { groups: [], files: 0, file: 'a1', doc: { ...VIEW.rows[0], text: '# Title\n\nbody' } });   // META-UX-BUILD S3: a file opens in the Docs reader
   assert.match(open, /<h1 id="title">Title<\/h1>/); assert.match(open, /id="doc-body"/);
   // META-STANDING-CONTEXT R1: the measured header (turn 1 per role + the parts), the stale chip, the suggest list, an age badge per paragraph

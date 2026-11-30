@@ -77,16 +77,20 @@ import { reconcile } from '../lib/reconcile.mjs';
 import { cv, cvPart, renderWindow, renderCv, writeCvView, CV_BY } from '../lib/cv.mjs';
 import { sendMail, checkMail, ackMails, listMail, formatMail, injectJson, mailRole, hookWatchdog, clearFlag, qualify, CHECKIN_TAKE_MIN } from '../lib/mail.mjs';
 import { mailWait } from '../lib/mailwait.mjs';
-import { ctxOrder } from '../lib/ctxlimit.mjs';
+import { ctxOrder, ctxLimits, ctxRole } from '../lib/ctxlimit.mjs';
+import { priceBrief, priceLine } from '../lib/readprice.mjs';
+import { TOKEN_METHOD, TOKEN_WEIGHTS, TOKENS_V } from '../lib/tokens.mjs';
 import { isMain } from '../lib/paths.mjs';
 import { shot, parseShotArgs, ShotError, SHOT_USAGE } from '../lib/shot.mjs';
 import { ClaimsError, fedOf } from '../lib/claimsref.mjs';
 import { syncCut, cutLines } from '../lib/synccut.mjs';
 import { localClaims, listClaims, allowPair, releaseWork, takeWork, observeClaims, readSync, updateSync, writeSync } from '../lib/claims.mjs';
-import { guardScan, guardWatch, openGuards, formatGuard, contextSources, GUARD_ACTIONS, SOURCES_METHOD, M as mTok } from '../lib/guard.mjs';
+import { guardScan, guardWatch, openGuards, formatGuard, contextSources, fileReads, GUARD_ACTIONS, SOURCES_METHOD, FILES_METHOD, M as mTok } from '../lib/guard.mjs';
 import { runTranscript, transcriptTrace } from '../lib/standing.mjs';
+import { sessionTranscripts } from '../lib/readev.mjs';
+import { turnsOf, checkOf, refit, CHECK } from '../lib/tokencheck.mjs';
 import { stageSizes, verdict, sizingThresholds } from '../lib/sizing.mjs';
-import { usageWeek, formatUsageWeek } from '../lib/usageweek.mjs';
+import { usageWeek, formatUsageWeek, fileLine } from '../lib/usageweek.mjs';
 import { speedReport, formatSpeed } from '../lib/speed.mjs';
 import { slopCmd } from '../lib/slop/cli.mjs';
 import { testsCmd } from '../lib/testscli.mjs';
@@ -587,12 +591,14 @@ function runCmd(argv, env, out, err) {
     if (flags.item) { if (fit) err(`warning: ${fit.warn}`); linkItem(state, flags.item, 'run:' + r.run, 'launcher', err, { why: fit?.why, project }); }
     if (r.queued) {
       out(`QUEUED ${r.run} lane ${o.lane} ${ex} ${o.model} ${o.effort} position ${r.position} (${r.why})`);
+      const rp = readPrice(o.brief, o.worktree, handoffOf(project?.policy, o)); if (rp) out(rp.line);   // code-tokens S5: the reading list's price, never a gate
       for (const l of r.collide || []) out(l);   // lane-collide S1b: the hold's evidence and SloppaChoppa's pick (SPEC 5.2)
       for (const c of holds) out(`WAITS ${r.run} for the plan review ${c.id} (after run:${c.id}:reviewed: a clean review releases it, findings wait for the check-in's review)`);
       if (o.after?.length) for (const q of fillAll(state)) out(fillWords(q, path.basename(state)));   // S4: met now = starts now
       return 0;
     }
     out(`STARTED ${r.run} lane ${o.lane} ${ex}${o.model === ex ? '' : ' ' + o.model} ${o.effort} supervisor pid ${r.pid} log ${r.log}`);
+    const rp = readPrice(o.brief, o.worktree, handoffOf(project?.policy, o)); if (rp) out(rp.line);
     for (const w of r.warnings || []) out(`WARNING ${r.run}: ${w}`);   // NORN-WATCH S5 durable lane output
     for (const l of r.collide || []) out(l);   // lane-collide S1b: one collide: line per warn hit (SPEC 5.3)
     if (flags.wait) {   // META-OOTB F-1: block until the run ends and say how (the first-task walk-through; exit 1 unless DONE)
@@ -1462,7 +1468,8 @@ Plan and land work:
   norn plan                        what happens next, and when (up next, chains, landing, forecast)
   norn instructions                every file that steers the agents: load, ~tokens, cost today, hints, the measured standing context
                                    (suggest: ranked tightening candidates; confirm <file>#<anchor>: "still true"; apply <S-id>: the owner's tap)
-  norn usage                        where the week's tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts)
+  norn usage                        where the week's tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)
+  norn tokens check                 the token counter's error per model against the runs' own counts; whether its weights hold
   norn guard                        the usage guard: live runs vs their peers, open alarms (watch / rule / sources)
   norn speed                        worker speed: tok/s, model / tools / tests / idle per ended run, by workers running (the cap's data)
   norn size                         the sessions of a lane stage: floor, first edit, peak against the marks they ran under, a verdict
@@ -1592,6 +1599,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
   if (argv[0] === 'tests') return delegate(() => testsCmd(argv.slice(1), { out, err, env, where: f => runWhere(f, env) ?? where(f, env) }));
   if (argv[0] === 'code') return delegate(() => codeCmd(argv.slice(1), { out, err, where: f => where(f, env) }));
   if (argv[0] === 'usage') return usageCmd(argv.slice(1), env, out, err);
+  if (argv[0] === 'tokens') return tokensCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'speed') return speedCmd(argv.slice(1), env, out, err);
   try {
     if (argv[0] !== 'rec') { err(`error: unknown command ${argv[0]} - see norn help`); return 2; }
@@ -2955,7 +2963,7 @@ async function initCmd(argv, env, out, err) {
 // ---------- META-GTP-MAIL: norn mail send | check [--inject] | ack | list (agent mail; engine/lib/mail.mjs) ----------
 // ---------- META-GTP-CV piece 2: norn cv (the worker track record per routing key; read-only but for views/CV.md via `norn rec views`) ----------
 // ---------- META-GUARD R1 item 2: norn usage - where the week's tokens went (per lane + stage, top 5 spenders, the context producers) ----------
-const USAGE_USAGE = 'usage: norn usage [--week] [--json] [--sources] [--project project.json | --state D] [--machine F] [--budget F] [--now UTC]    (read-only; default the last 7 days to now, --week = the plan week since the budget reset; --sources reads every run\'s transcript for its context producers)';
+const USAGE_USAGE = 'usage: norn usage [--week] [--json] [--sources] [--project project.json | --state D] [--machine F] [--budget F] [--now UTC]    (read-only; default the last 7 days to now, --week = the plan week since the budget reset; --sources reads every run\'s transcript for its context producers and the files it read)';
 function usageCmd(argv, env, out, err) {
   try {
     const flags = {};
@@ -2980,6 +2988,46 @@ function usageCmd(argv, env, out, err) {
     return 0;
   } catch (e) {
     if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(USAGE_USAGE); return 2; }
+    throw e;
+  }
+}
+
+// ---------- code-tokens S6: norn tokens check - the counter against the counts in the runs' transcripts (a report: exit 0, writes nothing) ----------
+const TOKENS_USAGE = 'usage: norn tokens check [--project P | --state D] [--days N] [--json] [--machine F] [--now UTC]    (read-only; default the last 14 days)';
+const pctS = v => (v === null ? '-' : (v * 100).toFixed(1) + ' %'), pctT = v => (v === null ? '-' : (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + ' %');
+function tokensCmd(argv, env, out, err) {
+  try {
+    const flags = {};
+    if (argv[0] !== 'check') throw new RunError(argv[0] ? `unexpected ${argv[0]}` : 'tokens needs check');
+    for (let i = 1; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json') { flags.json = true; continue; }
+      if (!['--project', '--state', '--days', '--machine', '--now'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    const days = flags.days === undefined ? 14 : Number(flags.days);
+    if (!(days > 0)) throw new RunError(`--days ${flags.days}: want a number > 0`);
+    const now = flags.now ? Date.parse(flags.now) : Date.now();
+    if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
+    const { state } = where(flags, env), m = machineOf(flags, env);
+    const files = sessionTranscripts(state, loadState(state).items, { projectsDir: projectsDirOf(m.machine, env), now, days });
+    const turns = files.flatMap(turnsOf), c = checkOf(turns), w = c.verdict === 'drift' ? refit(turns) : null;
+    if (flags.json) { out(JSON.stringify({ days, transcripts: files.length, ...c, refit: w, weights: TOKEN_WEIGHTS, version: TOKENS_V }, null, 1)); return 0; }
+    out(`${files.length} transcripts of the last ${days} days, ${turns.length} turns (counter ${TOKENS_V})`);
+    out(`${'model'.padEnd(26)} ${'turns'.padStart(6)} ${'total error'.padStart(12)} ${'median'.padStart(8)} ${'90th'.padStart(8)}`);
+    for (const [k, r] of [...Object.entries(c.models), ['all', c.all]])
+      out(`${k.padEnd(26)} ${String(r.turns).padStart(6)} ${pctT(r.total).padStart(12)} ${pctS(r.median).padStart(8)} ${pctS(r.p90).padStart(8)}${r.drift ? '  drift' : ''}`);
+    if (c.verdict === null) out(`the sample is too small for a verdict: ${turns.length} turns, ${CHECK.min_turns} wanted (try --days)`);
+    else if (c.verdict === 'hold') out(`the weights hold (total within ${CHECK.total_pct} %, median within ${CHECK.median_pct} %)`);
+    else {
+      out(`DRIFT: the counter is off beyond ${CHECK.total_pct} % in total or ${CHECK.median_pct} % per turn at the median`);
+      out('refit weights (now -> refit): ' + Object.keys(TOKEN_WEIGHTS).map(k => `${k} ${TOKEN_WEIGHTS[k]} -> ${w?.[k] === undefined ? '-' : w[k].toFixed(4)}`).join(', '));
+      out('Changing them is a code change to engine/lib/tokens.mjs, with a new TOKENS_V; this check writes nothing.');
+    }
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(TOKENS_USAGE); return 2; }
     throw e;
   }
 }
@@ -3019,7 +3067,7 @@ function speedCmd(argv, env, out, err) {
 const GUARD_USAGE = 'usage: norn guard [--json]    (read-only: every live run vs its peers + the open GRD alarms)\n'
   + '       norn guard watch [--json]    (the tick runs it: raise a GRD record per new alarm, close those of ended runs)\n'
   + '       norn guard rule GRD-n --action let-run|mail|stop --why W [--as role]    (the check-in ruling; Norn never kills a run by itself)\n'
-  + '       norn guard sources RUN-n [--json]    (a run\'s context growth by source: tool output by tool, its own text, injected text)\n'
+  + '       norn guard sources RUN-n [--json]    (a run\'s context growth by source: tool output by tool, its own text, injected text; the files it read most)\n'
   + '       [--project project.json | --state D] [--machine F]';
 function guardCmd(argv, env, out, err) {
   try {
@@ -3047,15 +3095,16 @@ function guardCmd(argv, env, out, err) {
     if (verb === 'sources') {
       const r = loadState(state).items[arg];
       if (!r || r.kind !== 'run') throw new RunError(`no run ${arg}`);
-      const file = runTranscript(r, o), s = file ? contextSources(transcriptTrace(file)) : null;
+      const file = runTranscript(r, o), t = file ? transcriptTrace(file) : null, s = t ? contextSources(t) : null, files = t ? fileReads(t) : [];
       if (!s) throw new RunError(`${arg}: no transcript found`);
       const { ctx, ...v } = s;
-      if (flags.json) { out(JSON.stringify({ run: arg, ...v, method: SOURCES_METHOD }, null, 1)); return 0; }
+      if (flags.json) { out(JSON.stringify({ run: arg, ...v, files_read: files, method: SOURCES_METHOD, files_method: FILES_METHOD }, null, 1)); return 0; }
       const pc = x => (x === null ? '-' : Math.round(x * 100) + ' %');
       out(`${arg}: ${s.turns} calls, cache reads ${mTok(s.cache_read)}; standing context ${mTok(s.standing.tokens)} = ${pc(s.standing.share)} of them`);
       for (const x of s.sources) out(`- ${x.key.replace(/^tool:/, 'tool ')}: ~${mTok(x.tokens)} tokens -> ${mTok(x.reread)} cache reads (${pc(x.share)})`);
       if (s.max) out(`largest tool result: ${s.max.tool} ~${mTok(s.max.tokens)} tokens (call ${s.max.at})`);
       out(SOURCES_METHOD);
+      if (files.length) { out('files read most (the ten whose reads caused the most cache reads; --json: all):'); for (const z of files.slice(0, 10)) out(fileLine(z)); out(FILES_METHOD); }
       return 0;
     }
     if (verb === 'watch') {
@@ -3073,9 +3122,23 @@ function guardCmd(argv, env, out, err) {
   }
 }
 
+// code-tokens S5: a brief file's reading list priced against a hand-off line (k tokens) -> { ...price, handoff_k, line }, the price null
+// when the brief has no list; null = no brief file / unreadable. A line, never a gate: it never throws into a launch or a report
+function readPrice(brief, root, handoffK) {
+  if (!brief || brief === '-') return null;
+  try { const p = priceBrief(fs.readFileSync(brief, 'utf8'), { root }); return { ...p, handoff_k: handoffK, line: priceLine(p, handoffK) }; } catch { return null; }
+}
+const handoffOf = (policy, d) => ctxLimits(policy, ctxRole(d)).handoff_k;
 // ---------- WORK-SIZING S1 (RM-25): norn size - the sessions of a lane stage, their size against the marks they ran under, a verdict ----------
 const SIZE_USAGE = 'usage: norn size [RUN-n | --lane L [--stage STAGE]] [--json] [--project project.json | --state D] [--machine F]    (read-only: RUN-n = the stage of that run; '
-  + 'no --stage = the lane\'s last stage)';
+  + 'no --stage = the lane\'s last stage)\n       norn size --brief F [--agent A] [--model M] [--json] [--project project.json]    (read-only: one brief priced, no run; '
+  + 'its relative paths against the current folder)\n'
+  + 'reading list: the paths under a brief\'s "## Read first" / "## Read next" heading (path or path:from-to), each priced as the Read tool hands '
+  + 'it over, the file whole or the named lines, against the hand-off line of the run\'s role (policy.context; --agent / --model pick it for --brief). '
+  + 'Shown per session (the brief as it is on disk now, its paths against the run\'s worktree) beside the measured floor, first edit and peak; '
+  + 'norn run prints it at a launch. It prices the list read whole once: it knows nothing of what else the run reads, nor how often a file is read '
+  + 'again. A folder, a missing file or a binary is not priced; at most the first 200 entries. A line, never a gate: nothing is refused or stored. '
+  + 'Counted as: ' + TOKEN_METHOD;
 function sizeCmd(argv, env, out, err) {
   try {
     const flags = {}, pos = [];
@@ -3083,10 +3146,19 @@ function sizeCmd(argv, env, out, err) {
       const a = argv[i];
       if (a === '--json') { flags.json = true; continue; }
       if (!a.startsWith('--')) { pos.push(a); continue; }
-      if (!['--lane', '--stage', '--project', '--state', '--machine'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (!['--lane', '--stage', '--project', '--state', '--machine', '--brief', '--agent', '--model'].includes(a)) throw new RunError(`unexpected ${a}`);
       if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
       flags[a.slice(2)] = argv[++i];
     }
+    if (flags.brief) {   // code-tokens S5: one brief priced before any run, for a controller still writing it
+      if (pos.length || flags.lane || flags.stage) throw new RunError('--brief prices one brief: no RUN-n, --lane or --stage with it');
+      if (!fs.existsSync(flags.brief)) throw new RunError(`no brief ${flags.brief}`);
+      const pf = pickProject(flags, env), policy = pf ? loadProject(pf).policy : null;
+      const rp = readPrice(path.resolve(flags.brief), process.cwd(), handoffOf(policy, { agent: flags.agent, model: flags.model }));
+      out(flags.json ? JSON.stringify({ brief: flags.brief, read_price: rp }, null, 1) : rp?.line ?? 'reading list: brief unreadable');
+      return 0;
+    }
+    if (flags.agent || flags.model) throw new RunError('--agent / --model go with --brief');
     if (pos.length > 1 || (pos.length && flags.lane) || (!pos.length && !flags.lane)) throw new RunError('name one run (RUN-n) or one --lane');
     if (pos.length && !RUN_ID_RE.test(pos[0])) throw new RunError(`unexpected ${pos[0]}`);
     const { project, state } = where(flags, env), m = machineOf(flags, env);
@@ -3096,13 +3168,15 @@ function sizeCmd(argv, env, out, err) {
       if (!r || r.kind !== 'run') throw new RunError(`no run ${pos[0]}`);
       at = { lane: r.data.lane, stage: r.data.stage ?? null };
     }
-    const s = stageSizes(state, at, { projectsDir: projectsDirOf(m.machine, env) }), v = verdict(s.sessions, sizingThresholds(project?.policy));
+    const s = stageSizes(state, at, { projectsDir: projectsDirOf(m.machine, env) }), v = verdict(s.sessions, sizingThresholds(project?.policy)), items = loadState(state).items;
+    for (const x of s.sessions) { const d = items[x.run]?.data || {}; x.read_price = readPrice(d.brief, d.worktree, x.marks?.handoff_k ?? handoffOf(project?.policy, d)); }
     if (flags.json) { out(JSON.stringify({ ...s, verdict: v }, null, 1)); return 0; }
     const k = n => (Number.isFinite(n) ? `${Math.round(n / 1000)}k` : '-');
     out(`${s.lane}${s.stage ? ' / ' + s.stage : ''}: ${s.sessions.length} session(s)`);
     for (const x of s.sessions) {
       const z = x.size || {}, mk = x.marks ? `${x.marks.no_new_step_k}/${x.marks.handoff_k}/${x.marks.hard_max_k}k` : 'not recorded';
       out(`- ${x.run} ${x.outcome || '-'}: floor ${k(z.floor)}, first edit ${k(z.first_edit)}, peak ${k(z.peak)}; marks ${mk}; orders ${x.orders.join(', ') || 'none'}; commits ${z.commits ?? '-'}`);
+      out(`  ${x.read_price?.line ?? 'reading list: no brief file'}`);
     }
     out(`verdict: ${v.words}`);
     return 0;

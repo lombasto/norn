@@ -34,6 +34,7 @@ function fakeGh() {
     const opt = k => args[args.indexOf(k) + 1];
     if (args[1] === 'list') return { code: 0, out: JSON.stringify(prs.has(opt('--head')) ? [prs.get(opt('--head'))] : []), err: '' };
     if (args[1] === 'create') { const pr = { url: `https://github.com/o/r/pull/${++n}`, number: n }; prs.set(opt('--head'), pr); return { code: 0, out: pr.url + '\n', err: '' }; }
+    if (args[1] === 'merge') return { code: 0, out: '', err: '' };   // pr-ask S4: merge-land turns GitHub auto-merge on
     return { code: 1, out: '', err: 'unexpected gh call' };
   };
   return { gh, prs };

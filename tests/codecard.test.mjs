@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { tokensOf } from '../engine/lib/tokens.mjs';
 import { cards, cardGroup, markCard, cardReport, reportLines, CARD_LIMITS } from '../engine/lib/codecard.mjs';
 import { warnMarks } from '../engine/lib/codewarn.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
@@ -40,12 +41,12 @@ test('a card per file: what, dependents (top five by fan-in), partners, fixes, t
   assert.deepEqual(c.partners.map(p => p.file), ['lib/leaf.mjs']);
   assert.equal(c.fixes.n_365d, 3); assert.deepEqual(c.tests, ['tests/core.test.mjs']);
   assert.equal(c.stamps.graph.commit, SHA.slice(0, 12)); assert.equal(c.stamps.graph.age_s, 7200); assert.equal(c.stamps.signals.sha, 'c'.repeat(12));
-  assert.match(c.text, /^lib\/core\.mjs · javascript, 3 lines/); assert.match(c.text, /used by 7 files: lib\/u6\.mjs/); assert.match(c.text, /\+2 more/);
+  assert.equal(c.read_tokens, 12); assert.match(c.text, /^lib\/core\.mjs · javascript, 3 lines, ~12 tokens to read whole\n/); assert.match(c.text, /used by 7 files: lib\/u6\.mjs/); assert.match(c.text, /\+2 more/);
   assert.match(c.text, /fixes: 1 in 90 d, 3 in 365 d; last 2026-11-01 fix\(core\): keep the order/); assert.match(c.text, /tests: tests\/core\.test\.mjs/);
   assert.match(c.text, /indexed: graph aaaaaaaaaaaa \(2 h\), signals cccccccccccc \(24 h\), tests eeeeeeeeeeee \(2 d\); measured/);
-  assert.equal(l.file, 'lib/leaf.mjs'); assert.equal(l.dependents.n, 0); assert.deepEqual(l.tests, []); assert.equal(l.partners.na, 'not indexed');
+  assert.equal(l.file, 'lib/leaf.mjs'); assert.equal(l.read_tokens, 4); assert.equal(l.dependents.n, 0); assert.deepEqual(l.tests, []); assert.equal(l.partners.na, 'not indexed');
   assert.match(l.text, /tests: none cover it/);
-  for (const x of r.cards) { assert.ok(x.tokens <= CARD_LIMITS.tokens, `${x.file}: ${x.tokens}`); assert.equal(x.tokens, Math.ceil(x.text.length / CARD_LIMITS.chars_per_token)); }
+  for (const x of r.cards) { assert.ok(x.tokens <= CARD_LIMITS.tokens, `${x.file}: ${x.tokens}`); assert.equal(x.tokens, tokensOf(x.text)); }
 });
 
 test('a part whose index does not exist reads "not indexed", never a guess; long lists are cut to the cap', () => {
@@ -53,6 +54,8 @@ test('a part whose index does not exist reads "not indexed", never a guess; long
   const r = cards({ state: w.state, repo: w.repo, files: ['lib/core.mjs'], graph: { ok: false, why: 'norn-code is not built' }, now: NOW });
   const c = r.cards[0];
   assert.equal(c.lang, null); assert.equal(c.lines, 3);
+  const gone = cards({ state: w.state, repo: w.repo, files: ['lib/gone.mjs'], graph: { ok: false, why: 'x' }, now: NOW }).cards[0];
+  assert.deepEqual([gone.lines, gone.read_tokens], [null, null]); assert.match(gone.text, /^lib\/gone\.mjs · not a graph language, no such file\n/);
   for (const k of ['dependents', 'partners', 'fixes', 'tests']) assert.equal(c[k].na, 'not indexed', k);
   assert.match(c.text, /used by: not indexed/); assert.match(c.text, /changes with: not indexed/); assert.match(c.text, /fixes: not indexed/); assert.match(c.text, /tests: not indexed/);
   assert.equal(r.not_indexed.graph, 'norn-code is not built'); assert.match(r.not_indexed.signals, /none stored/);

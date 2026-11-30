@@ -11,7 +11,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { CODE, COMMENT, classify, exportsOf, isJs, isReason, usesOf } from './scan.mjs';
 import { loadRules, gitRun, blobs, matchAny, patterns, shimFindings } from './check.mjs';
-import { classOf, landings, mainRef, num } from './loc.mjs';
+import { landings, mainRef, num } from './loc.mjs';
+import { classOf } from './classes.mjs';
 
 const METER_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'meter.json');
 export const loadMeter = (file = METER_FILE) => JSON.parse(fs.readFileSync(file, 'utf8'));

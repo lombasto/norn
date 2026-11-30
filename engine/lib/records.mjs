@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { readText, readTextA, readdirS, readdirA, readJsonS, snap, newSnap, prime, forget } from './fsnap.mjs';
 import { writeViews, writeViewsAsync } from './views.mjs';
-import { dlvMerged, laneShipped } from './dlvmerge.mjs';
+import { dlvMerged, laneShipped, laneDropped } from './dlvmerge.mjs';
 import { isAncestor } from './dlvgit.mjs';
 import { ownerPickGuard, carriesOwnerPick, ownerWordsOf, choiceKeyOf } from './qreconcile.mjs';
 import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
@@ -679,8 +679,8 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       str(d.repo, 'repo'); str(d.branch, 'branch', { max: 200 }); str(d.delivers, 'delivers', { max: 300, req: false });
       oneOf(d.target, 'target', ['main', 'install'], false);
       for (const k of ['lane', 'run', 'tip', 'done_utc', 'main', 'source']) str(d[k], k, { req: false });
-      // RM-b-69: a dropped record ended its branch's old work; new work on that branch is a fresh deliverable (deliverables.mjs onRunDone)
-      const dup = Object.values(st.items).find(i => i.kind === 'deliverable' && i.state !== 'dropped' && normRepo(i.data.repo) === normRepo(d.repo) && i.data.branch === d.branch);
+      // RM-b-69: a dropped (S3: or superseded) record ended its branch's old work; new work on that branch is a fresh deliverable (deliverables.mjs onRunDone)
+      const dup = Object.values(st.items).find(i => i.kind === 'deliverable' && !['dropped', 'superseded'].includes(i.state) && normRepo(i.data.repo) === normRepo(d.repo) && i.data.branch === d.branch);
       if (dup) fail(`${d.repo} ${d.branch} already has ${dup.id}`);
     }
     if (ev === 'done') for (const k of ['run', 'tip', 'done_utc']) str(d[k], k, { req: false });
@@ -912,6 +912,8 @@ function archiveGuard(stateDir, lane, ev = {}) {
   const live = runs.find(r => r.kind === 'run' && r.data?.lane === lane && ['queued', 'claimed', 'running'].includes(r.state));
   if (live) fail(`${laneId(lane, stateDir)} cannot be archived: ${live.id} is ${live.state}`);
   if (laneShipped({ dlvs, path: pth ?? null, runs: runs.filter(r => r.kind === 'run' && r.data?.lane === lane) })) return;
+  // RM-b-69 S3: a lane ended by a drop (every deliverable landed or dropped, no newer work on its path) archives: its kept commits are no work at risk
+  if (laneDropped({ dlvs, path: pth ?? null })) return;
   // item 9 (MAIL-20): finished work not on main (lanepaths.mjs tickPaths: lane-paths.json) - only the owner's explicit override drops it
   if (pth && pth.state !== 'merged' && !(['owner', 'dashboard'].includes(ev.by) && String(ev.data?.override ?? '').trim())) {
     const dir = runs.find(r => r.id === pth.run)?.data?.worktree;

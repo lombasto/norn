@@ -3,7 +3,7 @@
 You are the merge worker for lane {{lane}} of project {{project}}. The check-in never merges; you do, on evidence.
 Commit {{sha}} of branch {{branch}} (the lane's READY sha). YOUR merge worktree: {{merge_wt}} (detached at {{main}}; Norn made it
 for this run and removes it when the run ends). Other merges run beside you in their own worktrees: never write in
-{{main_checkout}} (the owner's checkout). {{main}} only takes a pull request the owner approves: `norn merge-land` opens it.
+{{main_checkout}} (the owner's checkout). {{main}} only takes a pull request: `norn merge-land` opens it and GitHub merges it when its checks pass (auto-merge); you never merge or push {{main}}.
 Norn: {{norn}}. NOTES {{notes}} (durable, outside every worktree); end with `{{norn}} done` (or `{{norn}} done --outcome stopped --why "<why>"`): your outcome. A merge run never hands off: what you cannot finish, abort the merge and end stopped.
 STAGED: merge exactly that commit. NEVER touch the lane worktree {{worktree}} - no fetch, rebase, merge, checkout, commit or push
 there (the lane's next stage may be writing in it). Every git command below runs in {{merge_wt}}. Never force-push, never
@@ -22,6 +22,6 @@ push {{main}} by hand, never rewrite {{main}}, never loosen a test. A conflict y
    branch to {{main}} and records it on the deliverable.
    - exit 0 `PR OPENED <url>` / `PR ALREADY OPEN <url>` (one line per branch): done.
    - exit 3 `NOT OPENED <branch>: <why>`: `{{norn}} done --outcome stopped --why "<its words>"`.
-   The owner approves and merges the PR; never merge or push {{main}} yourself.
+   GitHub merges the PR when its checks pass (auto-merge; off or refused: the owner merges it); never merge or push {{main}} yourself.
 7. Notify the owner (`{{norn}} notify --class merge --title "PR {{branch}}" --body "<PR url>, {{sha_short}} tested, {{suite_ran}} + smoke green"`{{shot_flag}}).
    Write NOTES: the PR url, the tested merge sha, the merge-land line, {{suite_ran}} counts + named reds, smoke result, shots paths; end with `{{norn}} done`.

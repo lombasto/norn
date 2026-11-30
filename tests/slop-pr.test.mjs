@@ -94,9 +94,11 @@ test('merge-land: refuses a held branch; the PR of a clean one carries the WARN 
   git(repo, 'worktree', 'add', '-q', '--detach', wt, 'main');
   for (const b of ['feat/bad', 'feat/warn', 'feat/ok']) git(wt, 'merge', '-q', '--no-ff', '-m', 'merge ' + b, 'origin/' + b);
   const ghGit = makeGit((cwd, args) => (args[0] === 'remote' && args[1] === 'get-url' ? 'https://github.com/o/r.git\n' : git(cwd, ...args) + '\n'));
-  const bodies = {};
+  const bodies = {}, merges = [];
   const gh = args => {
     if (args[1] === 'list') return { code: 0, out: '[]', err: '' };
+    if (args[1] === 'merge') { merges.push(args.slice(2)); return { code: 0, out: '', err: '' }; }   // pr-ask S4: merge-land turns auto-merge on (policy.pr.auto_merge)
+    if (args[1] !== 'create') return { code: 1, out: '', err: 'unexpected gh call' };
     bodies[args[args.indexOf('--head') + 1]] = fs.readFileSync(args[args.indexOf('--body-file') + 1], 'utf8');
     return { code: 0, out: `https://github.com/o/r/pull/${Object.keys(bodies).length}\n`, err: '' };
   };
@@ -105,6 +107,8 @@ test('merge-land: refuses a held branch; the PR of a clean one carries the WARN 
   assert.deepEqual(rs.map(r => [r.branch, r.status]), [['feat/bad', 'refused'], ['feat/warn', 'opened'], ['feat/ok', 'opened']], JSON.stringify(rs));
   assert.match(rs[0].why, /1 open slop BLOCK finding\(s\) at [0-9a-f]{7}/);
   assert.deepEqual(Object.keys(bodies), ['feat/warn', 'feat/ok'], 'no PR for the held branch');
+  assert.deepEqual(merges, [1, 2].map(n => [`https://github.com/o/r/pull/${n}`, '--auto', '--merge']), 'auto-merge asked for each opened PR, never for the held branch');
+  assert.deepEqual(rs.map(r => r.auto ?? null), [null, 'on', 'on']);
   const tip = git(repo, 'rev-parse', 'feat/warn');
   const warn = doorCheck({ state, repo, branch: 'feat/warn', head: tip, rules: [K15, WARN], tool: noTool }).check.findings.filter(f => f.level === 'WARN');
   assert.equal(warn.length, 1);

@@ -19,7 +19,8 @@ parsed throws: the reader never answers with a guess. From the shell, the same d
 
 - File: `<state>/code/signals.json`, beside `<state>/code/index.json` (the `norn code history` index).
 - Written by `norn code history`, in the same run as the index and from the same commit. The tick starts `norn code history`
-  detached when HEAD is not the index's commit, so the signals follow the index.
+  detached when HEAD is not the index's commit, or when the index's `tokens_v` is not the token counter's version (`TOKENS_V`,
+  engine/lib/tokens.mjs), so the signals follow the index. The index holds per file `tokens` and `test_tokens` (codeindex.mjs header).
 - Stamp: `sha` (the indexed commit, 12 hex) and `at` (ISO time of the run). A consumer that needs HEAD's answer compares `sha` with
   `git rev-parse --short=12 HEAD`; a different sha means the signals describe that older commit.
 - A monorepo project indexes its own folder: every path is relative to that folder, and only changes inside it count.
@@ -194,8 +195,8 @@ No model, no Node and no git on the tool call (engine/lib/codewarn.mjs, the hook
   limits, files: { <file>: <line> } }`, only the files over a threshold, each with its line ready to print, stamped with the indexed
   commit. Without stored signals the table is removed. A file's dependents are its `fan_in`, its fixes `fixes.n_90d`, its partner the
   first of `partners`.
-- **The line**: dependents, fixes, then the top partner; a part that is 0 or missing is left out. Over the token cap the partner goes
-  first, then the path keeps its tail (`...`).
+- **The line**: dependents, fixes, then the top partner; a part that is 0 or missing is left out. Over the token cap (counted by tokens.mjs) the partner
+  goes first, then the path keeps its tail (`...`): the fewest head characters go that bring the line under the cap.
 - **The hook**: on an Edit / Write / NotebookEdit, norn-hook (the PostToolUse hook) reads the run spec, the switch and the table, and
   prints the edited file's line once per file per run as the hook's `additionalContext` (the channel mail reaches the worker by). A file
   not in the table, no table, or the switch off: nothing. Only claude runs have the Norn hook; codex, cli and fake runs get no line.
@@ -212,5 +213,4 @@ Thresholds (`WARN_LIMITS` in engine/lib/codewarn.mjs, the one place; copied into
 |---|---|---|
 | `dependents` | 10 | in the table from this many importing files ... |
 | `fixes` | 3 | ... or this many fix landings in the short window (`fix_short_days`) |
-| `tokens` | 60 | the line's cap |
-| `chars_per_token` | 4 | tokens are estimated as characters / this |
+| `tokens` | 115 | the line's cap (tokens.mjs): the 240 characters the old 60 (characters / 4) meant, at 0.480 tokens a character over the 174 live lines |

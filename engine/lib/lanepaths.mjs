@@ -6,6 +6,7 @@ import { loadState, loadShared, readEvents, recordsFile, fold, idNum as runNum, 
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { stageArgs, isMergeRun, checkinPolicy } from './checkins.mjs';
+import { laneDropped } from './dlvmerge.mjs';
 import { isWork } from './gate.mjs';
 import { LIVE, endTs, lanePathsFile } from './lifecycle.mjs';
 import { landableRun } from './deliverables.mjs';
@@ -18,7 +19,8 @@ export const pathLane = (l, r) => ['active', 'done'].includes(l.state) || (l.sta
 
 /**
  * The tick's step. o: { project (file, root, briefs_dir, policy, deliverables.main, merge.gate.fast), now (ms), git, cli (args) -> { code, out }
- * (the meta CLI; none = nothing can be queued), dry }. Writes lane-paths.json; -> [{ id, act: pushed | staged | held | at_risk | stuck, note }]
+ * (the meta CLI; none = nothing can be queued), dry }. Writes lane-paths.json (a lane of dropped work: state dropped, silent);
+ * -> [{ id, act: pushed | staged | held | at_risk | stuck, note }]
  * (held / at_risk / stuck only when new: a lane that stays so with the same why says nothing again).
  */
 export function tickPaths(state, { project: p = {}, now = Date.now(), git = makeGit(), cli = null, dry = false } = {}) {
@@ -43,6 +45,9 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     const found = a => { const was = before[name], now_ = paths[name]; if (was?.state !== now_.state || was?.why !== now_.why) out.push({ id: l.id, act: a, note: now_.why }); };
     const ahead = Number(git(dir, ['rev-list', '--count', `${main}..${tip}`], { allowFail: true })?.trim() || 0);
     if (!ahead || workOnMain(dir, tip, main, { git })) { if (ahead || merges.some(m => m.end?.outcome === 'done')) set({ state: 'merged', sha: tip.slice(0, 7) }); continue; }
+    // RM-b-69 S3: work the owner dropped (its tip is a dropped deliverable's) is never pushed, staged, stuck or at risk
+    const drop = laneDropped({ dlvs: dlvs.filter(d => d.data.lane === name), path: { tip } });
+    if (drop) { set({ state: 'dropped', ...drop }); continue; }
     const live = merges.find(m => LIVE.includes(m.state));
     if (live) { set({ state: 'staged', merge: live.id }); continue; }
     // DEC-99: a held lane's branch is the holder's to gate and merge: no push, no MERGE staged under it

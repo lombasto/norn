@@ -65,6 +65,36 @@ test('norn usage [--week] [--json]: the CLI prints the table (read-only)', () =>
   assert.equal(main(['usage', '--bogus', '--state', st], process.env, () => {}, () => {}), 2);
 });
 
+test('--sources: the files the runs read, summed per project file (a worktree copy is the project\'s file), ranked by the cache reads they caused; the producers unchanged', () => {
+  const st = mkTmp('meta-uw-files-'), at = t => ({ now: () => new Date(t), run: null }), L = o => JSON.stringify(o);
+  const asst = (i, cr, cc, tool) => L({ type: 'assistant', timestamp: '2026-11-12T08:00:00Z', requestId: 'q' + i, message: { id: 'm' + i, content: tool ? [{ type: 'tool_use', id: 'tu' + i, name: 'Read', input: tool }] : [],
+    usage: { input_tokens: 0, cache_creation_input_tokens: cc, cache_read_input_tokens: cr, output_tokens: 10 } } });
+  const res = (i, chars) => L({ type: 'user', timestamp: '2026-11-12T08:00:00Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu' + i, content: 'x'.repeat(chars) }] } });
+  const run = (n, wt, reads) => {
+    const tr = path.join(st, 'tr', n + '.jsonl'), lines = [];
+    reads.forEach((input, i) => lines.push(asst(i, 1000 * i, 1000, input), res(i, 4000)));
+    lines.push(asst(reads.length, 1000 * reads.length, 0, null), asst(reads.length + 1, 1000 * reads.length, 0, null));
+    fs.mkdirSync(path.dirname(tr), { recursive: true }); fs.writeFileSync(tr, lines.join('\n') + '\n');
+    const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'water', stage: 'S1', worktree: wt, transcript: tr } }, at('2026-11-12T08:00:00Z')).id;
+    record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, usage: { cache_read_input_tokens: 9000, cache_creation_input_tokens: 1000, input_tokens: 10, output_tokens: 10 } } }, at('2026-11-12T09:00:00Z'));
+  };
+  run('a', 'C:\\dev\\x-water', [{ file_path: 'C:\\dev\\x-water\\src\\sim.rs' }, { file_path: 'C:/dev/x-water/src/sim.rs', offset: 5, limit: 10 }, { file_path: 'D:/elsewhere/notes.md' }]);
+  run('b', 'C:/dev/x', [{ file_path: 'C:/dev/x/state/x/wt/map/src/sim.rs' }]);
+  const part = { project: 'x', items: Object.values(loadState(st).items), dlvs: [] };
+  const u = usageWeek([part], { now: NOW, sources: true });
+  const sim = u.files_read.find(z => z.file === 'src/sim.rs');
+  assert.deepEqual([sim.runs, sim.reads, sim.whole], [2, 3, 2], 'a worktree path and a wt/<lane> copy are one project file; a read with offset / limit is no whole read');
+  assert.ok(u.files_read.some(z => z.file === 'D:/elsewhere/notes.md'), 'a file outside the project keeps its full path');
+  assert.deepEqual(u.files_read.map(z => z.reread), [...u.files_read.map(z => z.reread)].sort((a, b) => b - a));
+  const read = u.producers.ranked.find(z => z.key === 'tool:Read');
+  assert.equal(u.files_read.reduce((a, z) => a + z.reread, 0), read.reread, 'the files share out the Read producer');
+  assert.equal(sim.share, sim.reread / u.totals.tokens.cache_read);
+  const text = formatUsageWeek(u);
+  assert.match(text, /Files read most[^\n]*\n- src\/sim\.rs: 3 reads \(2 whole\) in 2 runs, ~\S+ tokens written -> \S+ cache reads \(~[\d.]+ % of the window's\)/);
+  assert.match(text, /a read of lines counts what was read, not the file/);
+  assert.doesNotMatch(formatUsageWeek(usageWeek([part], { now: NOW })), /Files read most/, 'only with --sources');
+});
+
 test('dashboard: the Spend page shows the top 5, its drawer the lane and stage table; an Agents run node carries its usage-guard chip', async () => {
   const { renderTab } = await import('../engine/dash/ui.mjs');
   const { part } = fixture();
