@@ -84,8 +84,9 @@ test('no stream / chat / file route makes a sync fs call', async () => {
 const WRITES = new Set(['writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'fsyncSync', 'rmSync', 'openSync', ...CP_SYNC]);
 test('no warmed POST write route makes a sync fs write or a sync child process', async () => {
   const f = await fixture({ project: { lane_defaults: { worktree: '${state}/wt/${lane}', notes: '${state}/notes/${lane}/NOTES.md' } } });
-  // resume 3 step 3: two running runs to stop (warm + counted) and a git root for the first-task lane's worktree
-  const runs = [0, 1].map(() => record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'seabed' } }).id);
+  // resume 3 step 3: two running runs to stop (warm + counted) and a git root for the first-task lane's worktree;
+  // they run on gen, not on the lane the archive tap archives: a lane with a live run cannot be archived (records.mjs archiveGuard)
+  const runs = [0, 1].map(() => record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen' } }).id);
   for (const a of [['init', '-q'], ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'root']]) cp.execFileSync('git', ['-C', f.pa.root, ...a]);
   const taps = [
     ['/api/directive', () => ({ project: 'kestrel', text: 'census directive' })],
