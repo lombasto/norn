@@ -188,8 +188,10 @@ export function prStep(rows, lane = {}) {
 }
 // The board groups (ids; labels and page order: pages/lanes.mjs LANE_SHOW). Needs you = an Inbox row names the lane (the server's `needs`, terms.mjs isNeed: never
 // counted here); Stopped = the last run ended without DONE in the last STOPPED_DAYS and nothing asks the owner; Old = that, longer ago
-// or done before today; To land = done with its deliverable not on main yet; Waiting = a run queued, or an active lane with
-// no run yet that is not idle by its rule. A shipped row (lanesView `shipped`) is Done today / Old by its end, whatever asks about it.
+// or done before today; To land = done with its deliverable not on main yet; At another home = an active lane of another home (the
+// server's `home`) with no run here: its runs live on that home, so it never waits for a launch on this one (MAIL-a-348); Waiting = a
+// run queued, or an own active lane with no run yet that is not idle by its rule. A shipped row (lanesView `shipped`) is Done today /
+// Old by its end, whatever asks about it.
 export const STOPPED_DAYS = 7;
 /** a lanesView row + its needs count -> its board group id */
 export function boardOf(l, now = Date.now()) {
@@ -197,6 +199,7 @@ export function boardOf(l, now = Date.now()) {
   if (l.shipped) return l.ended && now - Date.parse(l.ended) < 864e5 ? 'today' : 'old';
   if (l.needs > 0) return 'needs';
   if (l.run_state === 'running') return 'running';
+  if (l.home && !l.run_state && l.state === 'active') return 'away';
   if (['queued', 'claimed'].includes(l.run_state) || (!l.run_state && l.state === 'active' && l.rule?.rule !== 'idle')) return 'waiting';
   if (l.state === 'parked' || l.ruled) return 'parked';
   const age = l.ended ? now - Date.parse(l.ended) : Infinity;

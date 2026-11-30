@@ -25,9 +25,10 @@ export const conflictChips = cs => [...new Set((cs || []).map(c => c.home))].map
   const mine = cs.filter(c => c.home === h), tip = mine.flatMap(c => [`${c.ref}: ${c.n} file${c.n === 1 ? '' : 's'}`, ...(c.files || []).map(x => '  ' + x)]).join('\n');
   return ` <span class="chip bad lane-conflict" title="${esc(tip)}">conflicts with ${esc(h)}</span>`; }).join('');
 // The board groups in page order (lib/lanes.mjs boardOf splits the rows; the server sets row.board). The group buttons are the filter,
-// kept in S.laneShow and the URL as &show=; Parked and Done today start collapsed, Old and Archived are links with counts.
+// kept in S.laneShow and the URL as &show=; At another home (lib/lanes.mjs boardOf: another home's lane with no run here), Parked and
+// Done today start collapsed, Old and Archived are links with counts.
 export const LANE_SHOW = [['needs', 'Needs you'], ['running', 'Running'], ['stopped', 'Stopped'], ['waiting', 'Waiting'], ['land', 'To land'],
-  ['parked', 'Parked'], ['today', 'Done today'], ['old', 'Old'], ['archived', 'Archived']];
+  ['away', 'At another home'], ['parked', 'Parked'], ['today', 'Done today'], ['old', 'Old'], ['archived', 'Archived']];
 export const LANE_SHOW_DEFAULT = ['needs', 'running', 'stopped', 'waiting', 'land'];
 const LINKS = ['old', 'archived'];
 export const laneKey = (project, lane) => `${project}:${lane}`;
@@ -56,7 +57,7 @@ const SHAPE = {
 const shape = t => `<svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">${SHAPE[t] ?? SHAPE.idle}</svg>`;
 // run class (lib/map.mjs runWord) -> token; the tile's token comes from the board group (pace is never a shape)
 const RUN_TOKEN = { running: 'running', done: 'done', handoff: 'handoff', stopped: 'stopped', lost: 'stopped', bad: 'stopped', 'no-result': 'stopped', idle: 'idle' };
-const BOARD_TOKEN = { needs: 'needs', running: 'running', stopped: 'stopped', waiting: 'idle', land: 'done', parked: 'parked', today: 'done', archived: 'idle' };
+const BOARD_TOKEN = { needs: 'needs', running: 'running', stopped: 'stopped', waiting: 'idle', land: 'done', away: 'idle', parked: 'parked', today: 'done', archived: 'idle' };
 const tileToken = l => l.board === 'old' ? (l.outcome === 'done' ? 'done' : 'stopped') : BOARD_TOKEN[l.board] ?? 'idle';
 const groupWord = id => LANE_SHOW.find(g => g[0] === id)?.[1] ?? id;
 
@@ -67,6 +68,7 @@ export function nowLine(l, now) {
   const rule = !l.rule || l.rule.text === t ? '' : ` ${cap(l.rule.text)}.`;   // lifecycle.mjs: which rule acts on it and when
   let m;
   if (l.board === 'needs' && l.ask) return `Waits for your answer to ${l.ask}.${rule}`;
+  if (l.board === 'away') return `Runs at home ${l.home}.`;   // its runs live on that home, never launched here
   if (l.handoff?.text) return `${cap(l.handoff.text)}.`;
   if ((m = t.match(/^running (.*?) for (\d+) min(?: \/ budget (\d+))?(.*)$/))) return `Running ${m[1]} for ${m[2]} min${m[3] ? ` of ${m[3]}` : ''}${m[4] ? ` ${m[4].replace(/^ - /, '- ')}` : ''}.`.replace(/\s+\./, '.');
   if ((m = t.match(/^exited: STOPPED:?\s*(.*)$/))) return `Stopped${at}${m[1] ? `: ${m[1]}` : ''}${ago}.${rule}`;
@@ -114,7 +116,7 @@ function actions(l) {
   const arch = btn('archive', l, 'Archive', 'ghost'), inbox = word => `<button class="primary" data-tab="inbox">${word}</button>`;
   const pr = l.dlv?.url ? `<a class="btn primary" href="${esc(l.dlv.url)}" target="_blank" rel="noopener">Open PR</a>` : '';
   const a = { needs: [inbox(l.ask ? 'Answer' : 'Open Inbox'), feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop') : ''], stopped: [pa, feed, arch],
-    waiting: [feed, arch], land: [pr, feed, arch], parked: [inbox('Open Inbox'), feed], archived: [feed, btn('lane-undo', l, 'Unarchive', 'ghost')] }[l.board] ?? [feed, arch];
+    waiting: [feed, arch], away: [feed, arch], land: [pr, feed, arch], parked: [inbox('Open Inbox'), feed], archived: [feed, btn('lane-undo', l, 'Unarchive', 'ghost')] }[l.board] ?? [feed, arch];
   return a.filter(Boolean).slice(0, 3);
 }
 // ---------- the open row: the lane's flow (runs left to right, hand-offs, helpers, the check-in that started the run, branch + PR),
@@ -222,7 +224,7 @@ export function lanes(d, ctx) {
   const groups = LANE_SHOW.filter(([k]) => show.has(k)).map(([k, w]) => { const rs = rows.filter(l => l.board === k); if (k === 'waiting') rs.sort(fill);
     return !rs.length ? '' : `<section class="lgroup g-${k}" aria-labelledby="lg-${k}"><h2 class="lgh" id="lg-${k}">${esc(w)} <b>${rs.length}</b></h2>${rs.map(l => row(l, ctx, k === 'waiting' ? upOf(d, l) : null)).join('')}</section>`; }).join('');
   const link = ([k, w]) => `<button class="lnk" data-act="lane-show" data-show="${k}" aria-pressed="${show.has(k)}">${esc(w)} <b>${n(k)}</b></button>`;
-  const help = `<details class="lhelp"><summary aria-label="About this list">?</summary><div class="small">Lanes come from LANE records only (no folder scan). A lane's state is its latest run, whatever executor owns it. <b>Needs you</b> holds only the lanes an Inbox row names; <b>Old</b> = ended more than 7 days ago without DONE, or done before today. <b>Waiting</b> = the queued lanes in the order they start. The beads are the lane's runs, oldest first (joined = a hand-off, a gap = a fresh start, "!" = an open question); the pips are done → PR → merged (→ installed, for a project that installs). Hover any of them for its words.</div></details>`;
+  const help = `<details class="lhelp"><summary aria-label="About this list">?</summary><div class="small">Lanes come from LANE records only (no folder scan). A lane's state is its latest run, whatever executor owns it. <b>Needs you</b> holds only the lanes an Inbox row names; <b>Old</b> = ended more than 7 days ago without DONE, or done before today. <b>Waiting</b> = the queued lanes in the order they start. <b>At another home</b> = another home's lanes: they run there, never here. The beads are the lane's runs, oldest first (joined = a hand-off, a gap = a fresh start, "!" = an open question); the pips are done → PR → merged (→ installed, for a project that installs). Hover any of them for its words.</div></details>`;
   return `${backlogLine(d.backlog)}
    ${undo ? `<div class="banner lane-undo" id="lane-undo">Archived ${esc(undo.lane)}. <button data-act="lane-undo" data-project="${esc(undo.project)}" data-lane="${esc(undo.lane)}">Undo</button></div>` : ''}
    <div class="filters lfilters">${filterChips('Show lane groups', LANE_SHOW.filter(g => !LINKS.includes(g[0])).map(([k, w]) => ({ act: 'lane-show', data: { show: k }, text: w, n: n(k), on: show.has(k) })))}
