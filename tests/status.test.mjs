@@ -163,6 +163,17 @@ test('tick: PAUSED exits first; dry tick launches the check-in as RUN kind check
   assert.equal(Object.values(loadState(p.state).items).filter(i => i.kind === 'run').length, 1, 'check-in exit triggers no tick, no resume');
   fs.writeFileSync(path.join(p.state, 'tick.lock'), 'held');
   assert.match(tick(base).msg, /lock held/);
+  // sappers-faults S1: a lock record of a dead pid on this machine is taken over at once (fresh mtime); a live pid or another host is held
+  const lockAt = rec => fs.writeFileSync(path.join(p.state, 'tick.lock'), JSON.stringify({ ts: new Date().toISOString(), start: 0, reason: 'x', ...rec }));
+  const dead = spawnSync(process.execPath, ['-e', '0'], { stdio: 'ignore', windowsHide: true }).pid;
+  lockAt({ pid: process.pid, host: os.hostname() });
+  assert.match(tick(base).msg, /lock held/);
+  lockAt({ pid: dead, host: os.hostname() + '-other' });
+  assert.match(tick(base).msg, /lock held/);
+  assert.match(fs.readFileSync(path.join(p.state, 'tick.log'), 'utf8'), /lock held \(0 min\) - exit/, 'a held exit is logged');
+  lockAt({ pid: dead, host: os.hostname() });
+  assert.doesNotMatch(tick(base).msg, /lock held/);
+  assert.match(fs.readFileSync(path.join(p.state, 'tick.log'), 'utf8'), new RegExp(`tick lock of pid ${dead} \\(dead\\) taken over`));
 });
 
 test('norn tick / norn status CLI on a project (dry), norn runs --unreviewed + review', async () => {

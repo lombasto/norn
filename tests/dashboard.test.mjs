@@ -3,8 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { parseStatus } from '../engine/dash/server.mjs';
 import { parseReset } from '../engine/lib/cost.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
@@ -53,6 +55,16 @@ test('HTTP actions are authenticated, bounded and conflict-aware; buttons go thr
     assert.equal((await f.post('/api/pause', { mode: 'checkins' }, { origin: 'https://evil.example' })).status, 403);
     assert.equal((await f.post('/api/pause', { mode: 'checkins' }, { 'x-dash-token': 'wrong' })).status, 403);
     assert.equal((await f.post('/api/pause', { mode: 'checkins' }, { 'sec-fetch-site': 'cross-site' })).status, 403);
+  } finally { await f.done(); }
+});
+
+test('a tick.lock whose holder pid on this machine is dead is no running tick (sappers-faults S1)', async () => {
+  const f = await fixture();
+  try {
+    const dead = spawnSync(process.execPath, ['-e', '0'], { stdio: 'ignore', windowsHide: true }).pid;
+    fs.writeFileSync(path.join(f.pa.state, 'tick.lock'), JSON.stringify({ pid: dead, ts: new Date().toISOString(), host: os.hostname(), start: 0, reason: 'x' }));
+    assert.equal((await f.post('/api/checkin', {})).status, 200, 'a dead holder\'s fresh lock is free');
+    assert.equal(f.counts.ticks, 1);
   } finally { await f.done(); }
 });
 

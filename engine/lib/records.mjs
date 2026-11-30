@@ -472,10 +472,16 @@ const sleepMs = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 // the host is ours and that pid runs no more (a dashboard restart left home.lock: every publish stalled 2 min on the age rule). A running
 // pid - even a reused one - waits for staleMs as before, so a live holder's lock is never broken early; another host / no pid: age only.
 const lockStart = Math.round(Date.now() - process.uptime() * 1000);
-const lockRecord = () => JSON.stringify({ pid: process.pid, ts: new Date().toISOString(), host: os.hostname(), start: lockStart });
+/** the lock record of this process (records locks; tick.lock adds its reason) */
+export const lockRecord = (extra = {}) => JSON.stringify({ pid: process.pid, ts: new Date().toISOString(), host: os.hostname(), start: lockStart, ...extra });
+/** the one dead-holder rule of every lock (records locks, tick.lock, the dash): the record's pid when its host is ours and that pid runs no more, else null */
+export const deadHolder = text => {
+  let r; try { r = JSON.parse(text); } catch { return null; }   // being written / removed / not a record
+  return r?.host === os.hostname() && Number.isInteger(r.pid) && r.pid > 0 && !running(r.pid) ? r.pid : null;
+};
 const lockBreakable = (text, staleMs) => {
+  if (deadHolder(text) !== null) return true;
   let r; try { r = JSON.parse(text); } catch { return false; }   // being written / removed
-  if (r?.host === os.hostname() && Number.isInteger(r.pid) && r.pid > 0 && !running(r.pid)) return true;
   const ts = Date.parse(r?.ts); return Number.isFinite(ts) && Date.now() - ts > staleMs;
 };
 export function withLock(lockFile, fn, { retryMs = 25, staleMs = 10000, timeoutMs = 60000 } = {}) {

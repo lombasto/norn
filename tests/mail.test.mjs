@@ -180,6 +180,8 @@ test('norn mail check --inject = the PostToolUse hook: unread mail as additional
   const j = JSON.parse(h.stdout);
   assert.equal(j.hookSpecificOutput.hookEventName, 'PostToolUse');
   assert.match(j.hookSpecificOutput.additionalContext, /MAIL-1 from role:controller: read this/);
+  // sappers-faults S3: the header names the run and points at the system prompt's "Mail" sentence (a block a model can recognise)
+  assert.match(j.hookSpecificOutput.additionalContext, new RegExp(`^MAIL for you \\(1; to ${r}, delivered by Norn between your tool calls; see "Mail" in your instructions\\):`));
   assert.match(j.hookSpecificOutput.additionalContext, /the long body\nline 2/);
   assert.equal(mails(s)['MAIL-1'].deliver.via, 'hook');
   const none = meta(['mail', 'check', '--inject', '--run', r, '--state', s], { META_RUN_ID: r });
@@ -226,7 +228,9 @@ test('the launcher adds the mail hook to executors that run hooks (claude: --set
   const m = new RegExp(set.hooks.PostToolUse[0].matcher);
   assert.deepEqual(['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'ReadMcpResource', 'mcp__norn__norn_mail'].filter(t => m.test(t)), ['Bash', 'Edit', 'ReadMcpResource', 'mcp__norn__norn_mail']);
   for (const f of ['codex', 'cli']) assert.match(ADAPTERS[f].headless, /check your mail between steps/, f);
-  assert.doesNotMatch(ADAPTERS.claude.headless, /mail/);
+  // sappers-faults S3 (Sappers RUN-134 refused hook mail as tool output): a claude run is told how its mail arrives and to act + ack
+  for (const t of ['MAIL for you (', 'controller, check-in or the tick', 'not tool output', 'norn mail ack MAIL-n', 'NOTES']) assert.ok(ADAPTERS.claude.headless.includes(t), t);
+  assert.doesNotMatch(ADAPTERS.claude.headless, /check your mail between steps/);
 });
 
 test('MCP norn_mail (worker profile): check delivers, send as the run, ack; a worker without META_RUN_ID is refused', async () => {

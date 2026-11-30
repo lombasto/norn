@@ -22,12 +22,13 @@ import { defaultProjectsDir } from './billing.mjs';
 export const TESTS_USAGE = 'usage: norn tests history [--points N] | check --base REF | for FILE... | index | run [FILE...] [--changed [--base REF]] [-- node flags] | output-replay [--since YYYY-MM-DD]    '
   + '[--project P | --state D] [--repo DIR] [--json]   (check = the merge-time copy-paste advisory of the changed test files, exit 0; for = the test files that cover each FILE, from impact.json; '
   + 'index = cases.json, impact.json and times.json: every test case, what each test file reaches, the median time per file; '
-  + 'run = node test files through the machine\'s result cache under policy.tests, --changed adds the files policy.tests.mode picks for the change; exit 1 = a red; '
+  + 'run = node:test files (any FILE that imports node:test, in any repo) through the machine\'s result cache under policy.tests, --changed adds the files policy.tests.mode picks for the change; exit 1 = a red; '
   + 'output-replay = what trimming command logs would have saved on the project\'s recorded runs since a day (default 31 days back) and the S2 gate, into <state>/trim/replay.json)';
 const FLAGS = { history: ['points'], check: ['base'], for: [], index: [], run: ['changed!', 'base'], 'output-replay': ['since'] };
 const POSITIONAL = new Set(['for', 'run']);   // for: the files to look up; run: the test files
 const fwd = s => s.split('\\').join('/');
 const TEST_GLOB = /^tests\/[^/]+\.test\.mjs$/;
+const NODE_TEST = /['"]node:test['"]/;   // `run`: a named file is a node:test file when it imports node:test
 // check reads tests/*.test.mjs: a pytest project (Solve Shack) is told so, rather than "no test file changed" on every merge
 const NOT_NODE = (repo, kind) => `this project's suite is ${kind ? `a ${kind} suite` : 'neither a node:test suite (tests/*.test.mjs) nor a pytest suite (tests/test_*.py)'} (${repo}): the merge check reads node:test only - nothing checked`;
 
@@ -135,9 +136,12 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
 
   const kind = suiteKind(repo);
   if (verb === 'run') {
-    if (kind === 'node:test') return testsRun(f, { repo, state: w.state, project: w.project, rest, out, err, env, print });
-    if (f.changed && !f._.length) return graphChanged(f, { repo, state: w.state, project: w.project, err, print });
-    err(`error: tests run: runs node:test files (tests/*.test.mjs); this project's suite is ${kind ?? 'neither node:test nor pytest'} - run its test files with their own runner, one at a time (--changed names them with their commands)`); return 2;
+    // named files run in any repo (the scope hook sends every `node --test FILE` here); only --changed depends on the suite kind
+    const notNode = f._.map(fwd).filter(x => fs.existsSync(path.join(repo, x)) && !NODE_TEST.test(fs.readFileSync(path.join(repo, x), 'utf8')));
+    if (notNode.length) { err(`error: tests run: runs node:test files only; no node:test import in ${notNode.join(' ')} - run it with its own runner`); return 2; }
+    if (kind === 'node:test' || !f.changed) return testsRun(f, { repo, state: w.state, project: w.project, rest, out, err, env, print });
+    if (!f._.length) return graphChanged(f, { repo, state: w.state, project: w.project, err, print });
+    err(`error: tests run: --changed with named files needs a node:test suite (tests/*.test.mjs); this project's suite is ${kind ?? 'neither node:test nor pytest'} - run the named files and --changed apart`); return 2;
   }
   if (verb === 'for') {
     if (!f._.length) { err('error: tests for needs one or more files (paths relative to the project folder)'); return 2; }

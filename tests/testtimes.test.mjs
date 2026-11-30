@@ -9,7 +9,7 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { suiteKind, testsFor, repoFile, classify } from '../engine/lib/testtimes.mjs';
-import { gitHistory, copyPaste, tickTests } from '../engine/lib/testscli.mjs';
+import { gitHistory, copyPaste, tickTests, testsCmd } from '../engine/lib/testscli.mjs';
 process.env.TZ = 'UTC';   // the dash prints local time (cells.mjs fmtTime): pin the zone these expectations are written in
 
 test.after(cleanTmp);
@@ -88,6 +88,21 @@ test('a pytest project: check says it reads node:test only (exit 0), history sti
   assert.equal(tickTests({ file: 'p.json', root: repo }, st2, { metaCmd: 'norn.mjs', spawnFn }), null, 'not twice within 30 min');
   assert.deepEqual(calls[0].slice(1, 3), ['tests', 'history']);
   assert.equal(tickTests({ file: 'p.json', root: repo }, st, { metaCmd: 'norn.mjs', spawnFn }), null, 'history written today: nothing to start');
+});
+
+// Sappers RUN-154: the scope hook sends `node --test FILE` to `norn tests run FILE` in any repo, so a named node:test file runs whatever the
+// repo's suite kind (here no tests/ at all); a named file without a node:test import is refused by name
+test('norn tests run FILE in a repo with no tests/*.test.mjs: a node:test file runs (exit 0); a non-node:test file -> exit 2 naming it', async () => {
+  const root = mkTmp('meta-tt-run-'), repo = path.join(root, 'repo'), st = path.join(root, 'state');
+  fs.mkdirSync(path.join(repo, 'tools'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'tools', 'a.test.mjs'), "import test from 'node:test';\ntest('a', () => {});\n");
+  fs.writeFileSync(path.join(repo, 'tools', 'b.mjs'), 'export const b = 1;\n');
+  initRepo(repo);
+  const lines = [], errs = [], norn = (...a) => { lines.length = 0; errs.length = 0; return testsCmd(['run', ...a, '--repo', repo], { out: l => lines.push(l), err: l => errs.push(l), where: () => ({ state: st, project: null }), env: { META_RUN_STATE: st } }); };
+  assert.equal(await norn('tools/a.test.mjs'), 0, errs.join('\n'));
+  assert.ok(lines.some(l => /^pass tools\/a\.test\.mjs /.test(l)), lines.join('\n'));
+  assert.equal(await norn('tools/b.mjs'), 2);
+  assert.match(errs.join('\n'), /tools\/b\.mjs/);
 });
 
 test('testsFor + norn tests for: a source file -> the test files that cover it (impact.json); a test file is itself; unknown says so', () => {
