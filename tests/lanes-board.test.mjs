@@ -3,8 +3,11 @@
 // Pure over a temp records fold.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { lanesView, boardOf, prStep } from '../engine/lib/lanes.mjs';
+import { othersShipped } from '../engine/lib/lifecycle.mjs';
 import { LANE_SHOW } from '../engine/dash/pages/lanes.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -70,7 +73,37 @@ test('boardOf: needs you (Inbox rows only), running, stopped, waiting, to land, 
   assert.equal(B({ outcome: 'done', dlv: { step: 'merged' } }), 'today');
   assert.equal(B({ outcome: 'done', ended: h(30) }), 'old');
   assert.equal(B({ state: 'done', outcome: 'stopped' }), 'today', 'a done lane record is done, whatever its last run said');
-  assert.deepEqual(LANE_SHOW.map(g => g[0]), ['needs', 'running', 'stopped', 'waiting', 'land', 'parked', 'today', 'old', 'archived']);
+  assert.deepEqual(LANE_SHOW.map(g => g[0]), ['needs', 'running', 'stopped', 'waiting', 'land', 'away', 'parked', 'today', 'old', 'archived']);
+});
+
+test('away-lanes S1: another home\'s active lane with no run here is At another home, never Waiting; an own lane is unchanged', () => {
+  const now = Date.parse('2026-11-20T12:00:00Z'), h = n => new Date(now - n * 3600e3).toISOString();
+  const B = l => boardOf({ state: 'active', needs: 0, run_state: null, outcome: null, ended: null, home: 'a', ...l }, now);
+  assert.equal(B({}), 'away', 'its runs live on its own home');
+  assert.equal(B({ shipped: 'DLV-1 on main', ended: h(1) }), 'today');
+  assert.equal(B({ shipped: 'DLV-1 on main', ended: h(30) }), 'old');
+  assert.equal(B({ needs: 1 }), 'needs');
+  assert.equal(B({ state: 'parked' }), 'parked');
+  assert.equal(B({ state: 'archived' }), 'archived');
+  assert.equal(B({ run_state: 'running' }), 'running', 'a run it has keeps its group');
+  assert.equal(B({ run_state: 'queued' }), 'waiting');
+  assert.equal(B({ home: undefined }), 'waiting', 'an own lane with no run still waits for its launch');
+});
+
+test('away-lanes S1: othersShipped finds another home\'s lane by its deliverable copies, in this home\'s lane name', () => {
+  const S = mkTmp('away-b-'), A = mkTmp('away-a-');
+  for (const [dir, id] of [[S, 'b'], [A, 'a']]) fs.writeFileSync(path.join(dir, 'home.json'), JSON.stringify({ id, bare_home: 'a' }) + '\n');
+  const ship = record(A, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'ship' } }).id;
+  record(A, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'open' } });
+  const d = record(A, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: 'o/r', branch: 'feat/ship-x', lane: 'ship', delivers: 'ship' } }).id;
+  record(A, { kind: 'deliverable', ev: 'merged', id: d, by: 'controller', data: { how: 'pr', pr: 51 } });
+  record(A, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: 'o/r', branch: 'feat/open-x', lane: 'open', delivers: 'open' } });
+  const to = path.join(S, 'homes', 'a');
+  for (const [from, rel] of [['home.json', 'home.json'], ['records.jsonl', 'records.jsonl'], ['deliverables.jsonl', 'copy/deliverables.jsonl']]) {
+    fs.mkdirSync(path.dirname(path.join(to, rel)), { recursive: true }); fs.copyFileSync(path.join(A, from), path.join(to, rel));
+  }
+  assert.ok(loadState(S).items[ship], 'home a\'s lane is shared');
+  assert.deepEqual(othersShipped(S), [{ id: ship, home: 'a', state: 'active', why: `${d} PR #51` }], 'the landed copy ships it; the open one does not');
 });
 
 test('prStep: done -> PR -> merged -> installed, with the PR number of the newest deliverable', () => {

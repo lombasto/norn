@@ -18,7 +18,7 @@ const ALL = LANE_SHOW.map(g => g[0]);
 const lane = (name, board, extra = {}) => ({ name, id: `L:${name}`, project: 'k', board, state: 'active', data: {}, run: `RUN-${name.length}`, run_state: 'exited', text: 'exited: DONE', ...extra });
 const ROWS = [lane('ask', 'needs', { ask: 'Q-7', needs: 1 }), lane('go', 'running', { run_state: 'running', text: 'running claude for 5 min / budget 60', started: new Date(Date.now() - 3e5).toISOString(), budget_min: 60 }),
   lane('halt', 'stopped', { text: 'exited: STOPPED: red test' }), lane('wait', 'waiting', { run_state: 'queued', text: 'queued', waits: ['RUN-3'] }),
-  lane('ship', 'land', { dlv: { step: 'pr', pr: 12, url: 'https://example.invalid/pr/12' } }), lane('rest', 'parked', { state: 'parked' }),
+  lane('ship', 'land', { dlv: { step: 'pr', pr: 12, url: 'https://example.invalid/pr/12' } }), lane('far', 'away', { id: 'L:a/far', home: 'a', run: null, run_state: null, text: '' }), lane('rest', 'parked', { state: 'parked' }),
   lane('fresh', 'today'), lane('dusty', 'old'), lane('gone', 'archived', { state: 'archived' })];
 const page = (show = ALL) => renderTab('lanes', { lanes: ROWS }, { project: 'k', now: Date.now(), laneShow: show });
 
@@ -40,15 +40,17 @@ test('every group from rows: its heading and count in page order; Old and Archiv
   const heads = [...h.matchAll(/<h2 class="lgh" id="lg-(\w+)">([^<]+) <b>(\d+)<\/b>/g)].map(m => `${m[1]}:${m[2]}:${m[3]}`);
   assert.deepEqual(heads, LANE_SHOW.map(([k, w]) => `${k}:${w}:1`), 'one panel per group, in LANE_SHOW order');
   for (const k of ['old', 'archived']) assert.match(h, new RegExp(`<button class="lnk" data-act="lane-show" data-show="${k}" aria-pressed="true">[^<]+ <b>1</b>`), k);
-  for (const k of ['needs', 'running', 'stopped', 'waiting', 'land', 'parked', 'today']) assert.match(h, new RegExp(`<button class="hf" data-act="lane-show" data-show="${k}"`), k);
-  assert.deepEqual(LANE_SHOW_DEFAULT, ['needs', 'running', 'stopped', 'waiting', 'land'], 'Parked, Done today, Old and Archived are off by default');
+  for (const k of ['needs', 'running', 'stopped', 'waiting', 'land', 'away', 'parked', 'today']) assert.match(h, new RegExp(`<button class="hf" data-act="lane-show" data-show="${k}"`), k);
+  assert.deepEqual(LANE_SHOW_DEFAULT, ['needs', 'running', 'stopped', 'waiting', 'land'], 'At another home, Parked, Done today, Old and Archived are off by default');
   const d = page(LANE_SHOW_DEFAULT);
-  for (const k of ['rest', 'fresh', 'dusty', 'gone']) assert.ok(!d.includes(`id="lane-${k}"`), `${k} is folded away by default`);
+  for (const k of ['far', 'rest', 'fresh', 'dusty', 'gone']) assert.ok(!d.includes(`id="lane-${k}"`), `${k} is folded away by default`);
   assert.match(d, /data-show="parked" aria-pressed="false">Parked <b>1<\/b>/, 'a folded group still shows its count');
   assert.match(h, /aria-label="Filter lanes"/, 'the filter box is labelled (A-09)');
   assert.match(h, /<details class="lhelp"><summary aria-label="About this list">\?<\/summary>[^]*LANE records only/, 'the LANE-records note is in the ? popover');
   assert.match(h, /id="lane-wait"[^]*?<span class="waits small">waits for RUN-3<\/span>/, 'a waits-for chip');
   assert.match(h, /id="lane-ask"[^]*?<div class="rowacts"><button class="primary" data-tab="inbox">Answer<\/button>/, 'Needs you: Answer first, in the accent');
+  assert.match(d, /data-show="away" aria-pressed="false">At another home <b>1<\/b>/, 'another home\'s lanes: a folded group with its count');
+  assert.match(h, /id="lane-far"[^]*?class="lnow small"[^>]*>Runs at home a\.</, 'another home\'s lane says where it runs');
   assert.match(h, /id="lane-halt"[^]*?class="lnow small"[^>]*>Stopped: red test\.</, 'the now line in plain words');
   for (const r of h.split('<div class="rowacts">').slice(1, -1)) assert.ok((r.split('</div>')[0].match(/<(button|a) /g) ?? []).length <= 3, 'at most 3 actions');
 });

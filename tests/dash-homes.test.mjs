@@ -9,6 +9,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
+import { boardOf } from '../engine/lib/lanes.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -47,7 +48,12 @@ test('rows, chips and pending: Inbox, Lanes, Runs, Records, Roadmap and Delivera
 
     const lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes, l = lanes.find(x => x.id === 'L:b/slop');
     assert.equal(l?.home, 'b', JSON.stringify(lanes.map(x => [x.id, x.home])));
-    has(renderTab('lanes', { lanes }, { now: Date.now(), laneShow: ['needs', 'running', 'stopped', 'waiting', 'land', 'parked', 'today', 'old', 'archived'] }), /class="chip onhome"[^>]*>on b</, 'the lane row shows "on b"');
+    assert.equal(l.board, 'needs', 'its open question Q-b-1 names it: Needs you first');
+    const away = { ...l, needs: 0, ask: null, board: boardOf({ ...l, needs: 0 }) };
+    assert.equal(away.board, 'away', 'with nothing asked, b\'s lane runs on b: At another home, never Waiting');
+    const lh = renderTab('lanes', { lanes: [...lanes.filter(x => x !== l), away] }, { now: Date.now(), laneShow: ['needs', 'running', 'stopped', 'waiting', 'land', 'away', 'parked', 'today', 'old', 'archived'] });
+    has(lh, /class="chip onhome"[^>]*>on b</, 'the lane row shows "on b"');
+    has(lh, /id="lg-away"[\s\S]*?class="lnow small"[^>]*>Runs at home b\.</, 'its group and its now line');
 
     const ag = (await f.get('/api/agents?project=kestrel&window=24h')).data, r = ag.tree.find(n => n.id === 'RUN-b-1');
     assert.ok(r, 'the foreign run is in the Runs tree: ' + JSON.stringify(ag.tree.map(n => n.id)));

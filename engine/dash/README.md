@@ -40,8 +40,8 @@ refreshes the strip only, a record refetches the open page only when the page re
 - Roadmap (`norn road`): themes and items with a status derived from the linked lanes, runs and records (never typed); a tree
   or a board, filters, and the unplaced work that has no item yet.
 - Lanes: the attention board (stage LANES), one list grouped by what the owner must do: Needs you (an Inbox row names the lane),
-  Running, Stopped, Waiting, To land; Parked and Done today folded; Old and Archived as links with counts. The group buttons are the
-  filter (`&show=`), a type filter beside them. A row: the state tile, name + type, the now line, progress and pace (the elapsed-vs-budget
+  Running, Stopped, Waiting, To land; At another home (another home's lanes with no run here: they run there), Parked and Done
+  today folded; Old and Archived as links with counts. The group buttons are the filter (`&show=`), a type filter beside them. A row: the state tile, name + type, the now line, progress and pace (the elapsed-vs-budget
   bar is a CSS animation, no timer), the run strip (the retired Map's lane band as beads: hand-offs joined, helpers, the open question),
   the PR track (done -> PR -> merged -> installed) and at most 3 actions. The chevron opens the lane in place (its flow of runs, the
   brief checklist, why slow, the goal and its links); Esc closes it. One strip legend under the list. Under 700 px a row is a card.

@@ -130,7 +130,8 @@ export function othersShipped(state) {
   const me = homeOf(state); if (!me) return [];
   const st = loadState(state), copies = copyItems(state, 'deliverable'), on = new Map((readJsonS(path.join(state, 'branches.json'))?.refs || []).map(r => [r.name, r]));
   return Object.values(st.items).filter(l => l.kind === 'lane' && l.state !== 'archived' && homeOfId(l.id, me.bare_home) !== me.id).flatMap(l => {
-    const home = homeOfId(l.id, me.bare_home), name = laneNameIn(l.id, home), dlvs = copies.filter(d => d.home === home && d.data?.lane === name);
+    // copyItems has put each copy's lane in this home's form (a/x); the branch names keep the bare name (norn/a/x)
+    const home = homeOfId(l.id, me.bare_home), name = laneNameIn(l.id, home), here = laneNameIn(l.id, me.id), dlvs = copies.filter(d => d.home === home && d.data?.lane === here);
     const why = laneShipped({ dlvs }) || laneBranchNames(name, { home, lane: l, dlvs }).map(b => on.get(b)).filter(r => r?.merged).map(r => `${r.name} on main`)[0] || null;
     return why ? [{ id: l.id, home, state: l.state, why }] : [];
   });
