@@ -134,7 +134,7 @@ test('norn run prints the reading list price under STARTED, the paths against th
   for (const d of [state, wt]) fs.mkdirSync(d, { recursive: true });
   fs.writeFileSync(path.join(wt, 'a.md'), 'one\ntwo\n');
   fs.writeFileSync(brief, 'mode: done\nms: 300\n\n## Read first\n- a.md - a file\n\n## Ready\n\nScope: a.md\nTests: none\nDone: done\n');
-  const r = spawnSync(process.execPath, [META, 'run', '--executor', 'fake', '--lane', 'demo', '--brief', brief, '--worktree', wt, '--state', state, '--no-tick'], { encoding: 'utf8', timeout: 60000 });
+  const r = spawnSync(process.execPath, [META, 'run', '--executor', 'fake', '--lane', 'demo', '--brief', brief, '--worktree', wt, '--state', state, '--no-tick'], { encoding: 'utf8', timeout: 60000, windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
   const n = readTokens('one\ntwo\n'), h = POLICY_DEFAULTS.context.implementer.handoff_k;
   assert.match(r.stdout, new RegExp(`^STARTED .*\\nreading list: 1 file, ~${n} tokens to read whole = 0 % of the hand-off line \\(${h}k\\); heaviest a\\.md ~${n}$`, 'm'));
@@ -147,7 +147,7 @@ test('norn size --brief prices one brief with no run: paths against the current 
   fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: t.replace(/\\/g, '/'), policy: { context: { planner: { no_new_step_k: 80, handoff_k: 100, hard_max_k: 120 } } } }));
   fs.writeFileSync(brief, '# B\n## Read first\n1. lib/x.mjs:2-3 - two lines\n');
   fs.mkdirSync(path.join(t, 'lib')); fs.writeFileSync(path.join(t, 'lib', 'x.mjs'), 'a\nb\nc\nd\n');
-  const before = fs.readdirSync(t).sort(), run = (...a) => spawnSync(process.execPath, [META, 'size', '--brief', brief, '--project', pf, ...a], { encoding: 'utf8', timeout: 60000, cwd: t });
+  const before = fs.readdirSync(t).sort(), run = (...a) => spawnSync(process.execPath, [META, 'size', '--brief', brief, '--project', pf, ...a], { encoding: 'utf8', timeout: 60000, cwd: t, windowsHide: true });
   const r = run('--agent', 'planner'), n = readTokens('b\nc');
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout.trim(), `reading list: 1 file, ~${n} tokens to read whole = 0 % of the hand-off line (100k); heaviest lib/x.mjs ~${n}`);
@@ -156,5 +156,5 @@ test('norn size --brief prices one brief with no run: paths against the current 
   fs.writeFileSync(brief, '# B\nno list\n');
   assert.equal(run().stdout.trim(), 'reading list: none in the brief');
   assert.deepEqual(fs.readdirSync(t).sort(), before, 'nothing written');
-  assert.equal(spawnSync(process.execPath, [META, 'size', '--brief', brief, '--lane', 'x'], { encoding: 'utf8', timeout: 60000 }).status, 2);
+  assert.equal(spawnSync(process.execPath, [META, 'size', '--brief', brief, '--lane', 'x'], { encoding: 'utf8', timeout: 60000, windowsHide: true }).status, 2);
 });

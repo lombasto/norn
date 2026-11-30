@@ -42,8 +42,7 @@ export function priceList(entries, { root = process.cwd() } = {}) {
   const rows = [], not_priced = [], take = entries.slice(0, MAX_ENTRIES);
   for (const e of take) {
     const f = path.isAbsolute(e.path) ? e.path : path.resolve(root, e.path);
-    let st = null;
-    try { st = fs.statSync(f); } catch { /* missing */ }
+    const st = fs.statSync(f, { throwIfNoEntry: false });
     if (!st) { not_priced.push({ path: range(e), why: 'missing' }); continue; }
     if (st.isDirectory()) { not_priced.push({ path: range(e), why: 'folder' }); continue; }
     let buf;
