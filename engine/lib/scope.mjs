@@ -22,7 +22,6 @@ import { hookEntry } from './rustbin.mjs';
 import { isTest } from './testcmd.mjs';
 import { testsPolicy, testsFree, testsCheck, readTestRun } from './testpolicy.mjs';
 import { specPolicy } from './ctxlimit.mjs';
-import { cacheDirOf } from './testcache.mjs';
 
 export const SCOPE_TOOLS = 'Bash|PowerShell|Edit|Write|NotebookEdit';
 /** a refusal stays in the Slop list this long: the Slop trend window (guardView days) */
@@ -66,12 +65,12 @@ export function guardSettings(policy, spec, hook) {
 }
 /** a shell call against policy.tests (testpolicy.mjs testsCheck) -> the refusal reason, else null. Only for a test command under a budget:
  *  the run's test time comes from its transcript (the payload's transcript_path), its failed test files and its rerun past the budget from
- *  the run's rows (run: the hook's --run / META_RUN_ID) in the test cache log beside state (testcache.mjs cacheDirOf; DEC-a-683). */
+ *  the run's rows (run: the hook's --run / META_RUN_ID) in the test cache log beside state (testpolicy.mjs readTestRun; DEC-a-683). */
 export function testsHook(p, policy, worktree, { run = null, state = null } = {}) {
   const t = p?.tool_name, cmd = p?.tool_input?.command;
   if ((t !== 'Bash' && t !== 'PowerShell') || typeof cmd !== 'string') return null;
   const tp = testsPolicy(policy);
-  const tr = tp.run_budget_min > 0 && isTest(cmd) ? readTestRun(p.transcript_path, tp.run_budget_min * 60000, { run, dir: state ? cacheDirOf(state) : null }) : null;
+  const tr = tp.run_budget_min > 0 && isTest(cmd) ? readTestRun(p.transcript_path, tp.run_budget_min * 60000, { run, state }) : null;
   return testsCheck(cmd, tp, { testMs: tr?.ms ?? null, failed: tr?.failed, reruns: tr?.reruns, cwd: p.cwd || worktree || '.' });
 }
 /** the working directories a guarded run gets beyond its worktree and addDirs: the NOTES folder (its shots sit there too) */

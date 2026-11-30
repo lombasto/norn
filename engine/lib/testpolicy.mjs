@@ -22,7 +22,6 @@ import { workInit, onWork } from './progress.mjs';
 import { TIMES_FILE, IMPACT_FILE } from './testtimes.mjs';
 import { fwd } from './config.mjs';
 import { readText } from './fsnap.mjs';
-import { cacheLog } from './testcache.mjs';
 
 export const TEST_MODES = ['light', 'changed', 'off'], BROWSER_MODES = ['ci', 'allow'], FULL_SUITE = ['deny', 'allow'];
 /** the env a run's test process gets while policy.tests.browser = ci: tests/helpers/cdp.mjs skipWhy reads it */
@@ -111,12 +110,15 @@ export function testRunOf(text, budgetMs = Infinity, { run = null, rows = [] } =
 }
 /** the wall time of a transcript's finished test calls, ms */
 export const testMsOf = text => testRunOf(text).ms;
-/** testRunOf a transcript file (Claude Code's hook payload names it: transcript_path) and the log of test cache folder `dir` (testcache.mjs
- *  cacheDirOf); null when the transcript cannot be read */
-export function readTestRun(file, budgetMs, { run = null, dir = null } = {}) {
+// the test cache log of a run's state dir: testcache.mjs logFile(cacheDirOf(state)), spelled here because testcache.mjs reaches scope.mjs
+// (gatelock -> runs), so the hook importing it is an import cycle; the tests write their rows through testcache's own names, pinning both
+const cacheLogOf = state => path.join(path.dirname(path.resolve(state)), 'testcache', 'log.jsonl');
+/** testRunOf a transcript file (Claude Code's hook payload names it: transcript_path) and the test cache log of run state dir `state`;
+ *  null when the transcript cannot be read (a missing or unreadable log: no rows) */
+export function readTestRun(file, budgetMs, { run = null, state = null } = {}) {
   const t = file ? readOr(file) : null;
   if (t === null) return null;
-  let rows = []; try { rows = run && dir ? cacheLog(dir) : []; } catch { /* an unreadable log: nothing failed */ }
+  const rows = (run && state ? readOr(cacheLogOf(state)) ?? '' : '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
   return testRunOf(t, budgetMs, { run, rows });
 }
 

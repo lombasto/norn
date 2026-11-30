@@ -8,7 +8,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { classify } from '../engine/lib/testcmd.mjs';
 import { pickTests } from '../engine/lib/cisuite.mjs';
 import { testsPolicy, testsFree, policyWords, fullSuiteDeny, testsCheck, testMsOf, testRunOf, readTestRun, pickRun } from '../engine/lib/testpolicy.mjs';
-import { logFile } from '../engine/lib/testcache.mjs';
+import { cacheDirOf, logFile } from '../engine/lib/testcache.mjs';
 
 const DEF = { mode: 'light', run_budget_min: 3, browser: 'ci', full_suite: 'deny' };
 const FREE = { mode: 'changed', run_budget_min: 0, browser: 'allow', full_suite: 'allow' };
@@ -109,15 +109,17 @@ test('testRunOf (DEC-a-683): the failed files and the rerun past the budget come
   assert.equal(testMsOf(lines.join('\n')), 250000);
 });
 
-test('readTestRun: the transcript file plus the log of the test cache folder, this run\'s rows only; an unreadable transcript is null', () => {
-  const d = mkTmp('meta-tp-run-'), tr = path.join(d, 'transcript.jsonl'), dir = path.join(d, 'testcache'), t = s => `2026-11-20T10:${s}Z`;
-  fs.mkdirSync(dir);
+test('readTestRun: the transcript file plus the test cache log of the run state dir (where testcache.mjs writes it), this run\'s rows only; an unreadable transcript is null', () => {
+  const d = mkTmp('meta-tp-run-'), tr = path.join(d, 'transcript.jsonl'), state = path.join(d, 'state', 'norn'), dir = cacheDirOf(state), t = s => `2026-11-20T10:${s}Z`;
+  fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(tr, [JSON.stringify({ type: 'assistant', timestamp: t('00:00'), message: { content: [{ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'norn tests run tests/x.test.mjs | tail -3' } }] } }),
     JSON.stringify({ type: 'user', timestamp: t('03:10'), message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: 'cut' }] } })].join('\n'));
   fs.writeFileSync(logFile(dir), [{ at: t('01:00'), run: 'RUN-7', file: 'tests/x.test.mjs', ok: false }, { at: t('01:00'), run: 'RUN-8', file: 'tests/y.test.mjs', ok: false }].map(r => JSON.stringify(r) + '\n').join(''));
-  assert.deepEqual(readTestRun(tr, 180000, { run: 'RUN-7', dir }), { ms: 190000, failed: ['x.test.mjs'], reruns: 0 });
-  assert.deepEqual(readTestRun(tr, 180000, { run: 'RUN-7', dir: path.join(d, 'none') }), { ms: 190000, failed: [], reruns: 0 }, 'no log: nothing failed');
-  assert.equal(readTestRun(path.join(d, 'missing.jsonl'), 180000, { run: 'RUN-7', dir }), null);
+  fs.appendFileSync(logFile(dir), 'not json\n');
+  assert.deepEqual(readTestRun(tr, 180000, { run: 'RUN-7', state }), { ms: 190000, failed: ['x.test.mjs'], reruns: 0 });
+  assert.deepEqual(readTestRun(tr, 180000, { run: 'RUN-7', state: path.join(d, 'none', 'norn') }), { ms: 190000, failed: [], reruns: 0 }, 'no log: nothing failed');
+  assert.deepEqual(readTestRun(tr, 180000, { run: null, state }).failed, [], 'no run id: no rows');
+  assert.equal(readTestRun(path.join(d, 'missing.jsonl'), 180000, { run: 'RUN-7', state }), null);
 });
 
 test('testsCheck: the browser check reads the named file relative to cwd (its default read)', () => {
