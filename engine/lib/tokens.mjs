@@ -10,22 +10,23 @@ export const TOKEN_WEIGHTS = Object.freeze({ letters: 0.2323, words: 0.816, digi
 export const TOKENS_V = 'bc6-' + createHash('sha1').update(JSON.stringify(TOKEN_WEIGHTS)).digest('hex').slice(0, 8);
 export const TOKEN_METHOD = 'tokens ~ one pass over the text\'s bytes: letters, words (runs of letters), digits, punctuation, newlines and blanks, '
   + 'each class weighted by a fit to Claude\'s own counts on this machine\'s runs (2026-11-30); off by 3 % per turn at the median, 9 % at the 90th centile; '
-  + 'a non-ASCII character counts 1; an OpenAI model counts about a third fewer; every size is an estimate, shown with "~"';
+  + 'a non-ASCII character counts 1; an OpenAI model counts about a third fewer; every size is an estimate, shown with "~"; '
+  + '`norn tokens check` measures the error again against the runs\' own counts';
 
 // byte -> class: 1 letter, 2 digit, 3 blank (space, tab, CR), 4 newline, 5 punctuation, 6 a non-ASCII lead byte, 0 the rest (continuation, control)
 const CLS = new Uint8Array(256);
 for (let b = 0; b < 256; b++) CLS[b] = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) ? 1 : b >= 48 && b <= 57 ? 2 : b === 32 || b === 9 || b === 13 ? 3 : b === 10 ? 4 : b >= 33 && b <= 126 ? 5 : b >= 0xc0 ? 6 : 0;
 const bytesOf = x => Buffer.isBuffer(x) ? x : Buffer.from(String(x ?? ''), 'utf8');
 const W = TOKEN_WEIGHTS;
-const weigh = (n, words) => n[1] * W.letters + words * W.words + n[2] * W.digits + n[5] * W.punct + n[4] * W.newlines + n[3] * W.blanks + n[6] * W.other;
-
-// the unrounded weighted count of a buffer
-function raw(buf) {
-  const n = [0, 0, 0, 0, 0, 0, 0];
+/** a string or a Buffer -> the count of each class, keyed as TOKEN_WEIGHTS (code-tokens S6: the check and the refit share this one pass) */
+export function classCounts(x) {
+  const buf = bytesOf(x), n = [0, 0, 0, 0, 0, 0, 0];
   let words = 0, prev = 0;
   for (let i = 0; i < buf.length; i++) { const c = CLS[buf[i]]; n[c]++; if (c === 1 && prev !== 1) words++; prev = c; }
-  return weigh(n, words);
+  return { letters: n[1], words, digits: n[2], punct: n[5], newlines: n[4], blanks: n[3], other: n[6] };
 }
+// the unrounded weighted count of a buffer
+const raw = buf => { const k = classCounts(buf); return k.letters * W.letters + k.words * W.words + k.digits * W.digits + k.punct * W.punct + k.newlines * W.newlines + k.blanks * W.blanks + k.other * W.other; };
 // rounded up; the 1e-9 keeps a float sum that is a whole number plus rounding noise from gaining a token (max: no -0 for an empty text)
 const up = v => Math.max(0, Math.ceil(v - 1e-9));
 

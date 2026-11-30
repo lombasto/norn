@@ -1,7 +1,7 @@
 // code-tokens S1: the one token counter (engine/lib/tokens.mjs). Each expected count is worked out by hand from the weights.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tokensOf, readTokens, TOKEN_METHOD, TOKEN_WEIGHTS, TOKENS_V, windowsOf } from '../engine/lib/tokens.mjs';
+import { tokensOf, readTokens, classCounts, TOKEN_METHOD, TOKEN_WEIGHTS, TOKENS_V, windowsOf } from '../engine/lib/tokens.mjs';
 
 test('one text per class, counted from the weights', () => {
   assert.equal(tokensOf('abcdefghij'), 4); // 10 letters x 0.2323 + 1 word x 0.816 = 3.139
@@ -55,4 +55,10 @@ test('the weights are frozen, the method and the version written down', () => {
   assert.match(TOKEN_METHOD, /3 % per turn at the median, 9 % at the 90th centile/); assert.match(TOKEN_METHOD, /OpenAI/);
   assert.match(TOKENS_V, /^bc6-[0-9a-f]{8}$/);
   assert.deepEqual(windowsOf(300000), { w200k: 1.5, w1m: 0.3 });
+});
+
+test('classCounts: the one pass the counter weighs, and the command that checks it', () => {
+  assert.deepEqual(classCounts('let x = 42;\n\u00e9'), { letters: 4, words: 2, digits: 2, punct: 2, newlines: 1, blanks: 3, other: 1 });
+  assert.deepEqual(classCounts(''), { letters: 0, words: 0, digits: 0, punct: 0, newlines: 0, blanks: 0, other: 0 });
+  assert.match(TOKEN_METHOD, /`norn tokens check`/);
 });

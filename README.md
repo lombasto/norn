@@ -70,6 +70,7 @@ a second machine.
 | `norn rec` | questions, decisions and directives: add, answer, overrule, revoke |
 | `norn digest` | what needs your attention now |
 | `norn usage` | where the week's tokens went, per lane and stage |
+| `norn tokens check` | the token counter's error per model against the runs' own counts; whether its weights hold |
 | `norn slop check` | the slop checks on a lane or a diff |
 | `norn doctor`, `norn smoke` | check the install and every project; an end-to-end self-test in a temp clone |
 | `norn sched show\|install\|remove` | the OS scheduler entry that runs the check-ins |
