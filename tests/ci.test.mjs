@@ -86,7 +86,7 @@ test('ci.yml: each Rust part is built once per job through ensurePart, and norn-
   assert.ok(!s.some(l => /cargo build/.test(l)), 'no second way to build');
 });
 
-test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --changed run as three side-by-side Linux jobs; no full suite', () => {
+test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --changed --max all run as three side-by-side Linux jobs; no full suite', () => {
   const t = WF('pr.yml');
   assert.ok(!t.includes('\t'), 'tabs in YAML');
   assert.deepEqual(block(t, 'on').map(l => l.trim()), ['pull_request:']);
@@ -98,7 +98,9 @@ test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --cha
   assert.equal(jobs.filter(l => l.trim() === 'runs-on: ubuntu-latest').length, 3);
   const runs = jobs.map(l => l.trim()).filter(l => l.startsWith('run: '));
   assert.deepEqual(runs.filter(l => /norn\.mjs|ci-suite/.test(l)), ['run: node engine/bin/norn.mjs smoke',
-    'run: node engine/bin/ci-suite.mjs --changed "origin/${{ github.base_ref }}" --concurrency 4']);
+    'run: node engine/bin/ci-suite.mjs --changed "origin/${{ github.base_ref }}" --max all --concurrency 4'], 'DEC-a-713: every importer of a changed file runs (no cap of 20)');
+  const tj = jobs.slice(jobs.findIndex(l => l.trim() === 'tests:')).map(l => l.trim());
+  assert.equal(tj.find(l => l.startsWith('timeout-minutes:')), 'timeout-minutes: 20', 'tests: room for a hub diff (nearly the whole suite)');
   // slop (d3afd1fe): a `run: |` block - the PR head's diff from its merge base with the target, --ci (no machine-only rules)
   const s = jobs.map(l => l.trim()), at = s.indexOf('- name: slop check of the PR\'s diff from its merge base');
   assert.deepEqual(s.slice(at + 1, at + 7), ['env:', 'META_ROOT: ${{ runner.temp }}/norn', 'shell: bash', 'run: |', 'base=$(git merge-base "origin/${{ github.base_ref }}" HEAD)',

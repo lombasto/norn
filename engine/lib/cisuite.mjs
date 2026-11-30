@@ -78,7 +78,8 @@ export const suiteEnv = env => {
 // name norn.mjs or server.mjs - a closure or a name search picks the whole suite (measured on PRs #11-#17: 79-157 files).
 // Even one level picks 60-120 files when a PR touches a hub (server.mjs, records.mjs, policy.mjs), so the importers are capped
 // (max): (1), (3), (4) and (5) - a test whose `// reads:` header matches a changed file: it asserts on that file's content - always
-// run; the importers run most-changed-imports first, and the rest is named as left to the full suite.
+// run; the importers run most-changed-imports first, and the rest is named as left to the full suite. The cap is a worker's
+// (testpolicy: 20, its test budget); the PR job passes none (ci-suite --max all, DEC-a-713).
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}\/[^'"]+)['"]/g;
 // META-CI-WORKCLASS R4 + test-diet S1: a browser (page) test file is one that imports norn shot's launcher or the CDP helper; ci-suite
 // warms a browser for it, and policy.tests.browser = ci skips its browser tests in a lane run (tests/helpers/cdp.mjs skipWhy)
