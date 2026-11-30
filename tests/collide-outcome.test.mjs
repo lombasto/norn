@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
-import { record, recordsFile } from '../engine/lib/records.mjs';
+import { record, recordsFile, loadState } from '../engine/lib/records.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { landDir } from '../engine/lib/landing.mjs';
 import { collidePass, outcomePass } from '../engine/lib/tick.mjs';
@@ -259,15 +259,17 @@ test('a merged lane with commits left ahead, another home\'s run and a live lane
   const f = recordsFile(r.state, 'run'), ev = JSON.parse(fs.readFileSync(f, 'utf8').trim().split('\n').at(0));
   fs.appendFileSync(f, JSON.stringify({ ...ev, seq: 999, id: 'RUN-b-7', data: { ...ev.data, lane: 'paint', worktree: null } }) + '\n');
   assert.deepEqual(lanes(), [], 'RUN-b-7 is not this home\'s');
-  // a live run on a lane name that was archived before: the case stays open (no close, no reopen next tick)
+  // A start reopens its lane; the case stays open while the run lives, then a later archive closes it.
   record(r.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'ci' } }); record(r.state, { kind: 'lane', ev: 'archive', id: 'L:ci', by: 'owner', data: {} });
   const C = r.run('ci', 'CI-1'), D = r.run('doc', 'S1');
+  assert.equal(loadState(r.state).items['L:ci'].state, 'active', 'starting work reopens an archived lane');
   r.end(D);
   const col = record(r.state, { kind: 'collision', ev: 'open', by: 'launcher', data: { key: 'territory/scopes:ci>doc', kind: 'territory', grade: 'scopes', verdict: 'shadow', door: 'run',
     a: { lane: 'ci', run: C, state: 'running' }, b: { lane: 'doc', run: D, state: 'running' }, files: [], files_n: 0, why: 'scopes', pair: 'ci+doc' } }).id;
   assert.deepEqual(outcomePass(r.state, r.p, { now: Date.now() + 60e3 }), [], 'ci still runs');
   assert.deepEqual(outcomePass(r.state, r.p, { now: Date.now() + 60e3, lanes: new Set(['doc']) }), [], 'doc is still open work the judge sees');
   r.end(C);
+  record(r.state, { kind: 'lane', ev: 'archive', id: 'L:ci', by: 'owner', data: {} });
   assert.deepEqual(outcomePass(r.state, r.p, { now: Date.now() + 60e3 }), [col]);
   assert.equal(casesOf(r.state)[col].outcome.cause, 'archived');
 });

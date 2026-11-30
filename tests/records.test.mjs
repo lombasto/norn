@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ROLES, record, recordAsync, readEvents, fold, loadState, withLock, withLockAsync, RecordError, recordsFile } from '../engine/lib/records.mjs';
+import { tickLanes } from '../engine/lib/lifecycle.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -330,3 +331,28 @@ test('8 processes x 50 appends -> 400 lines, unique consecutive seq, unique ids,
   for (let w = 0; w < 8; w++) assert.equal(evs.filter(e => e.data.title.startsWith(`w${w}-`)).length, 50);
   assert.equal(fs.existsSync(path.join(d, 'records.lock')), false);
 });
+
+
+for (const async of [false, true]) for (const ev of ['queue', 'start']) for (const refused of [false, true])
+  test(`lane-live-work R2: ${async ? 'async' : 'sync'} ${ev} returns its committed event when reopen ${refused ? 'is refused' : 'throws'}`, async t => {
+    const dir = tmp(), id = rec(dir, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'again' } }).id;
+    rec(dir, { kind: 'lane', ev: 'archive', id, by: 'controller', data: {} });
+    const api = async ? fs.promises : fs, key = async ? 'open' : 'openSync', original = api[key];
+    const fail = new RecordError('reopen refused for test', 5);
+    const error = refused ? fail : Object.assign(new Error('reopen EACCES for test'), { code: 'EACCES' });
+    const blocked = (file, mode) => file === recordsFile(dir, 'lane') && mode === 'a';
+    t.mock.method(api, key, async ? async function(file, mode, ...args) {
+      if (blocked(file, mode)) throw error; return original.call(this, file, mode, ...args);
+    } : function(file, mode, ...args) {
+      if (blocked(file, mode)) throw error; return original.call(this, file, mode, ...args);
+    });
+    let out;
+    try { out = await (async ? recordAsync : record)(dir, { kind: 'run', ev, by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'again' } }, { views: false }); }
+    finally { t.mock.restoreAll(); }
+    assert.equal(out.ev, ev); assert.equal(loadState(dir).items[out.id].state, ev === 'queue' ? 'queued' : 'running');
+    assert.equal(loadState(dir).items[id].state, 'archived', 'only the reopen failed');
+    const log = JSON.parse(fs.readFileSync(path.join(dir, 'scope', 'refusals.jsonl'), 'utf8').trim());
+    assert.equal(log.run, out.id); assert.equal(log.target, id); assert.match(log.why, /reopen.*test/);
+    assert.deepEqual(tickLanes(dir, { git: () => null }).map(x => [x.id, x.act]), [[id, 'unarchive']]);
+    assert.equal(loadState(dir).items[id].state, 'active');
+  });

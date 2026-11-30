@@ -1026,6 +1026,16 @@ function runLaneReopens(stateDir, out) {
     return [{ kind: 'lane', ev: 'unarchive', id, by: 'launcher', data: { run: e.id, why: `${e.id} ${e.ev}: live work reopens its lane` } }];
   });
 }
+// Reopening is a repair after dispatch, never part of its success. Use the refusal feed; even a failed note must not undo dispatch.
+function noteReopenFailure(stateDir, out, error) {
+  try {
+    const file = path.join(stateDir, 'scope', 'refusals.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    for (const e of Array.isArray(out) ? out : [out]) if (e?.kind === 'run' && ['queue', 'start'].includes(e.ev) && e.data?.lane)
+      fs.appendFileSync(file, JSON.stringify({ at: new Date().toISOString(), run: e.id, lane: e.data.lane, tool: 'lane unarchive',
+        target: laneId(e.data.lane, stateDir), why: `lane reopen deferred to tick: ${error.message}` }) + '\n');
+  } catch (e) { console.error(`lane reopen refusal could not be logged: ${e.message}`); }
+}
 export function record(stateDir, evIn, opts = {}) {
   const c = recordCtx(stateDir, evIn, opts);
   fs.mkdirSync(stateDir, { recursive: true });
@@ -1038,7 +1048,8 @@ export function record(stateDir, evIn, opts = {}) {
       if (r.views) { const v = writeViews(stateDir, r.st, opts.views || {}); if (opts.onViews) opts.onViews(v); }
       return r.out;
     });
-    for (const e of runLaneReopens(stateDir, out)) record(stateDir, e, { ...opts, run: e.data.run });
+    try { for (const e of runLaneReopens(stateDir, out)) record(stateDir, e, { ...opts, run: e.data.run }); }
+    catch (e) { noteReopenFailure(stateDir, out, e); }
     return out;
   } catch (e) { if (e instanceof RecordError && e.refusal) noteRefusal(stateDir, e.message, e.refusal); throw e; }
 }
@@ -1058,7 +1069,8 @@ export async function recordAsync(stateDir, evIn, opts = {}) {
       if (r.views) { const v = await writeViewsAsync(stateDir, r.st, opts.views || {}, { role: 'dashboard' }); if (opts.onViews) opts.onViews(v); }
       return r.out;
     }));
-    for (const e of runLaneReopens(stateDir, out)) await recordAsync(stateDir, e, { ...opts, run: e.data.run });
+    try { for (const e of runLaneReopens(stateDir, out)) await recordAsync(stateDir, e, { ...opts, run: e.data.run }); }
+    catch (e) { noteReopenFailure(stateDir, out, e); }
     return out;
   } catch (e) { if (e instanceof RecordError && e.refusal) noteRefusal(stateDir, e.message, e.refusal); throw e; }
   finally { if (snap.getStore()) { snap.getStore().folds.delete(stateDir); forget(c.file); } }   // the caller's snapshot reads the write
