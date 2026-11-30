@@ -146,6 +146,8 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
 - Every digest row "Directives with no action" (sec. 5) and every roadmap item on horizon `now` (`META road list`) with a stage
   that is `planned` and has no live or queued run is work to start, in the order an active directive gives (else the roadmap's order).
   A stage that waits on the owner (a PR to open, a question) is not; name it in the ledger line instead.
+- Digest sec. 16 (Plans that stall): rule each stage this pass: `META proposal rule RUN-n S<k> queue|later|drop` (later = an owner
+  or directive hold; cite it), or park the lane with a why. Never leave one unruled.
 - For each, this pass: write the stage's brief from the item's note and stage line (sec. 3: Ready lines, stop rule, time budget),
   and launch it with `--item RM-n` - started when a slot is free, else `--queue` (it waits its turn; queued work is never lost).
   A directive that names no item gets one first (sec. 2e).
