@@ -6,7 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { groupOf, groupOutputs, walkOutputs, writerOf, ownerSummary, summaryLine, ownerAsks, cutoffOf, laneNext, laneNow, lanePrs, stageWhere, notesDirOf } from '../engine/lib/laneout.mjs';
+import { groupOf, groupOutputs, walkOutputs, writerOf, ownerSummary, summaryLine, ownerAsks, cutoffOf, laneNext, laneNow, lanePrs, stageWhere, notesDirOf, laneRuns, lastRun, laneAsks } from '../engine/lib/laneout.mjs';
+import { laneIndex } from '../engine/lib/laneindex.mjs';
 import { postRunAsks, sweepAsks, applyRulings, askedAlready } from '../engine/lib/runasks.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { laneDetail, fileViewer } from '../engine/dash/pages/lanes.mjs';
@@ -230,9 +231,7 @@ test('laneDetail: Findings verbatim first, what happens next, the follow-up, eve
   assert.match(fileViewer({ path: '/x', error: 'Outside the allowed roots' }), /not shown/);
 });
 
-test('lanes-speed: laneRuns, lastRun, laneAsks, notesDirOf and laneNow give the same with one shared lane index as without (merge, helper, withdrawn run, no run)', async () => {
-  const { laneIndex } = await import('../engine/lib/laneindex.mjs');
-  const { laneRuns, lastRun, laneAsks } = await import('../engine/lib/laneout.mjs');
+test('lanes-speed: laneRuns, lastRun, laneAsks, notesDirOf and laneNow give the same with one shared lane index as without (merge, helper, withdrawn run, no run)', () => {
   const end = (ts, outcome = 'done', summary = null) => ({ history: [{ ev: 'start', ts: '2026-11-01T10:00:00Z' }, { ev: 'end', ts }], end: { outcome, ...(summary ? { summary } : {}) } });
   const r = (id, lane, data, state = 'exited', x = end('2026-11-01T11:00:00Z')) => ({ id, kind: 'run', state, created: '2026-11-01T10:00:00Z', data: { kind: 'worker', lane, ...data }, ...(state === 'exited' ? x : { history: [] }) });
   const items = {

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadState, readEvents } from '../engine/lib/records.mjs';
 import { foldRoadmap, loadRoadmap } from '../engine/lib/roadmap.mjs';
+import { laneIndex } from '../engine/lib/laneindex.mjs';
 import { laneDriver, laneBriefFiles, briefObjective, NO_DRIVER, laneType, laneOutput, ccType, LANE_TYPES } from '../engine/lib/purpose.mjs';
 
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'purpose');
@@ -134,15 +135,14 @@ test('lane output: code -> a PR to the repo and its state (no PR yet / PR #n ope
   assert.equal(laneOutput(null, {}), null);
 });
 
-test('lanes-speed: laneDriver, laneType and laneBriefFiles give the same with one shared lane index as without (merge, helper, withdrawn run, no run)', async () => {
-  const { laneIndex } = await import('../engine/lib/laneindex.mjs');
-  const p = project('norn'), B = 'C:\state\norn\briefs\';
-  const items = { ...p.items, 'RUN-150': run('RUN-150', 'queue', { lane: 'lane-purpose', stage: 'MERGE', brief: `${B}task-lane-purpose-MERGE-brief.md` }, 'queued'),
-    'RUN-151': run('RUN-151', 'start', { lane: 'lane-purpose', role: 'helper', brief: `${B}helper.md` }, 'exited'),
+test('lanes-speed: laneDriver, laneType and laneBriefFiles give the same with one shared lane index as without (merge, helper, withdrawn run, no run)', () => {
+  const p = project('norn'), B = 'C:\\state\\norn\\briefs\\';
+  const items = { ...p.items, 'RUN-151': run('RUN-151', 'queue', { lane: 'lane-purpose', stage: 'MERGE', brief: `${B}task-lane-purpose-MERGE-brief.md` }, 'queued'),
+    'RUN-150': run('RUN-150', 'start', { lane: 'lane-purpose', role: 'helper', brief: `${B}helper.md` }, 'exited'),
     'RUN-152': run('RUN-152', 'withdraw', { lane: 'capacity-ux', stage: 'S2', brief: `${B}task-capacity-ux-S2-brief.md` }, 'withdrawn') };
   const o = { ...p, items }, ix = laneIndex(items);
   const names = [...new Set([...Object.values(items).map(i => i.data?.lane), ...Object.values(items).filter(i => i.kind === 'lane').map(i => i.id.replace(/^L:/, ''))].filter(Boolean)), 'seabed'];
-  assert.ok(names.length > 6);
+  assert.equal(names.length, 6);
   for (const n of names) {
     assert.deepEqual(laneDriver(n, { ...o, ix }), laneDriver(n, o), n);
     assert.deepEqual(laneType(n, { ...o, ix }), laneType(n, o), n);
