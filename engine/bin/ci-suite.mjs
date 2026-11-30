@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Run the node suite and fail only on a red NOT listed in tests/KNOWN-REDS.txt.
 // usage: node engine/bin/ci-suite.mjs [--known F] [--concurrency N] [--file-cap S] [--gate-wait MIN]
-//   [--changed BASE [--max N]] [--json F [--census]] [glob ...]   (default: tests/KNOWN-REDS.txt, 3, FILE_CAP_S, GATE_WAIT_MIN, "tests/*.test.mjs", --max 20).
+//   [--changed BASE [--max N|all]] [--json F [--census]] [glob ...]   (default: tests/KNOWN-REDS.txt, 3, FILE_CAP_S, GATE_WAIT_MIN, "tests/*.test.mjs", --max 20).
 //   --changed BASE runs only the matched files the change BASE...HEAD touches (lib/cisuite.mjs pickTests: the
-//   fast PR job; the full suite runs after the merge and nightly); --max N caps the files picked only for importing a changed file.
+//   fast PR job; the full suite runs after the merge and nightly); --max N caps the files picked only for importing a changed file, the
+//   rest named as left to the full suite; --max all = no cap (pr.yml, DEC-a-713: a green PR must mean a green main).
 //   --json F writes one time row per file (lib/cisuite.mjs timeRow: wall_ms, cases_ms, outside_ms, cases) to F; --census adds per file
 //   the git and node processes it started (git_procs, node_procs: censusEnv), the children per spawn site (sites: { "<engine module>" |
 //   "tests": n }) and those run under jobguard (jobguard: censusCount). The census costs time: ci.yml runs it on a dispatch only.
@@ -34,7 +35,7 @@ for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--known') known = argv[++i];
   else if (argv[i] === '--gate-wait') gateWait = Number(argv[++i]);
   else if (argv[i] === '--changed') changed = argv[++i];
-  else if (argv[i] === '--max') max = Number(argv[++i]);
+  else if (argv[i] === '--max') { const v = argv[++i]; max = v === 'all' ? Infinity : v == null || v === '' ? NaN : Number(v); }
   else if (argv[i] === '--concurrency') conc = argv[++i];
   else if (argv[i] === '--json') json = argv[++i];
   else if (argv[i] === '--census') census = true;
@@ -46,7 +47,7 @@ if (!globs.length) globs.push('tests/*.test.mjs');
 if (!(capS > 0)) { console.error('ci-suite: --file-cap needs a number of seconds > 0'); process.exit(2); }
 if (!(gateWait >= 0)) { console.error('ci-suite: --gate-wait needs a number of minutes >= 0'); process.exit(2); }
 if (max != null && !changed) { console.error('ci-suite: --max needs --changed BASE'); process.exit(2); }
-if (max != null && !(max >= 0)) { console.error('ci-suite: --max needs a number of files >= 0'); process.exit(2); }
+if (max != null && !(max >= 0)) { console.error('ci-suite: --max needs a number of files >= 0 or all'); process.exit(2); }
 if (json === undefined || json?.startsWith('--')) { console.error('ci-suite: --json needs a file'); process.exit(2); }
 if (census && !json) { console.error('ci-suite: --census needs --json F'); process.exit(2); }
 if (changed === undefined || changed?.startsWith('--')) { console.error('ci-suite: --changed needs a base ref'); process.exit(2); }
