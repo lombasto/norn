@@ -79,6 +79,12 @@ test('trace + files: a Read result carries its file and whether it was whole; fi
   assert.equal(by[A].tokens + by[B].tokens, read.tokens); assert.equal(by[A].reread + by[B].reread, read.reread, 'the same arithmetic as the source');
   assert.equal(by[B].reread, by[B].tokens * 1, 'written after call 3: cached by 4, read by 5');
   assert.ok(Math.abs(by[A].share - by[A].reread / s.cache_read) < 1e-12);
+  const st = mkTmp('meta-guard-files-st-'), id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'water', transcript: f } }).id, o = [], e = [];
+  const env = { ...process.env, META_ROOT: path.dirname(st) }, cli = (...a) => main(['guard', 'sources', id, '--state', st, ...a], env, x => o.push(x), x => e.push(x));
+  assert.equal(cli(), 0, e.join('\n'));
+  assert.match(o.join('\n'), /files read most[^\n]*\n- C:\/w\/src\/a\.rs: 2 reads \(1 whole\), ~\S+ tokens written -> \S+ cache reads \(~[\d.]+ % of the run's\)\n- C:\/w\/src\/b\.rs: 1 read \(1 whole\)/);
+  o.length = 0; assert.equal(cli('--json'), 0);
+  assert.deepEqual(JSON.parse(o.join('\n')).files_read.map(x => x.file), [A, B]);
 });
 
 // one project: 4 ended peers (worker / kestrel-implementer / high, 6M cache reads, 60 turns), one other-agent run (not a peer), and four live runs
