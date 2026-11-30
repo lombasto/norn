@@ -18,7 +18,7 @@ import { atomicWrite } from './policy.mjs';
 import { CAPS, FILE_CAP, MEASURE_RUN, functionsOf } from './slop/measure.mjs';
 import { parseEslint, makeTool } from './slop/tools.mjs';
 import { blobs } from './slop/check.mjs';
-import { classOf } from './slop/loc.mjs';
+import { classOf } from './slop/classes.mjs';
 import { isJs } from './slop/scan.mjs';
 
 // the one place for the targets' thresholds (the ratchets themselves are measure.mjs's CAPS and FILE_CAP)

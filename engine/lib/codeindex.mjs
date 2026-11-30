@@ -6,13 +6,13 @@
 // Borda count over fan_in and churn_90d (rank aggregation needs no invented weights), scaled 0-100. rel_churn = churn / lines (Nagappan & Ball 2005, relative code churn).
 // Paths are relative to the folder (a monorepo project indexes its own folder: ls-tree lists it, log --relative keeps to it); the graph's
 // are relative to the repo root, so a file here is the graph's prefix + file. The graph's exclusion rule (vendored, generated) drops files.
-// tokens = the blob's tokens (tokens.mjs tokensOf); test_tokens = all of them in a test file (Norn's one rule: slop/loc.mjs classOf), in any other
+// tokens = the blob's tokens (tokens.mjs tokensOf); test_tokens = all of them in a test file (Norn's one rule: slop/classes.mjs classOf), in any other
 // Rust file the tokens of the lines inside its #[cfg(test)] items, and all of a file a `#[cfg(test)] mod x;` names (slop/lang/rs.mjs testRegions);
 // else 0. tokens_v at the top is the counter's version (TOKENS_V): the tick runs history again when it is not the counter's.
 import { execFileSync } from 'node:child_process';
 import { fans, excluded } from './codegraph.mjs';
 import { tokensOf, windowsOf, TOKENS_V } from './tokens.mjs';
-import { classOf } from './slop/loc.mjs';
+import { classOf } from './slop/classes.mjs';
 import { testRegions } from './slop/lang/rs.mjs';
 
 const DAY = 86400e3, LAST = 5;

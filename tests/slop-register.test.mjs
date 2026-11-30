@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { loadRules, effectiveRules, slopCheck } from '../engine/lib/slop/check.mjs';
 import { loadRegister, sentences, uncovered, drift } from '../engine/lib/slop/register.mjs';
 import { renderDaily, dueDeferrals } from '../engine/lib/slop/daily.mjs';
-import { CLASSES, APART } from '../engine/lib/slop/loc.mjs';
+import { CLASSES, APART } from '../engine/lib/slop/classes.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };

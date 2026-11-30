@@ -14,7 +14,7 @@ import { codeIndex } from '../engine/lib/codeindex.mjs';
 import { codeSignals, readSignals, typeOf, checkLine, SIGNAL_LIMITS } from '../engine/lib/codesignals.mjs';
 import { codeCmd, codeAt } from '../engine/lib/codecli.mjs';
 import { rankLines, renderDaily } from '../engine/lib/slop/daily.mjs';
-import { CLASSES, APART } from '../engine/lib/slop/loc.mjs';
+import { CLASSES, APART } from '../engine/lib/slop/classes.mjs';
 
 test.after(cleanTmp);
 const NOW = Date.parse('2026-11-20T12:00:00Z');
