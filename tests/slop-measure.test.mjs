@@ -198,12 +198,18 @@ test('merge-land: the PR body carries the size line of the branch (its merge bas
   git(dir, 'checkout', '-q', '-b', 'feat/ok'); commit(dir, { 'engine/ok.mjs': lines(3) }, 'ok'); git(dir, 'push', '-q', 'origin', 'feat/ok');
   git(dir, 'checkout', '-q', 'main'); git(dir, 'worktree', 'add', '-q', '--detach', wt, 'main'); git(wt, 'merge', '-q', '--no-ff', '-m', 'merge', 'origin/feat/ok');
   const ghGit = makeGit((cwd, args) => (args[0] === 'remote' && args[1] === 'get-url' ? 'https://github.com/o/r.git\n' : git(cwd, ...args) + '\n'));
-  let body = null;
-  const gh = args => { if (args[1] === 'list') return { code: 0, out: '[]', err: '' }; body = fs.readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'); return { code: 0, out: 'https://github.com/o/r/pull/1\n', err: '' }; };
+  let body = null; const merges = [];
+  const gh = args => {
+    if (args[1] === 'list') return { code: 0, out: '[]', err: '' };
+    if (args[1] === 'merge') { merges.push(args.slice(2)); return { code: 0, out: '', err: '' }; }   // pr-ask S4: merge-land turns auto-merge on (policy.pr.auto_merge)
+    if (args[1] !== 'create') return { code: 1, out: '', err: 'unexpected gh call' };
+    body =fs.readFileSync(args[args.indexOf('--body-file') + 1], 'utf8'); return { code: 0, out: 'https://github.com/o/r/pull/1\n', err: '' }; };
   const door = (branch, tip) => ({ check: { head: tip, findings: [] }, open: [] });
   const [r] = openPrs({ repo: dir, wt, branches: ['feat/ok'], git: ghGit, gh, door });
   assert.equal(r.status, 'opened', r.why);
   assert.match(body, /^size: code \+3 net \(engine \+3\)$/m);
+  assert.deepEqual(merges, [['https://github.com/o/r/pull/1', '--auto', '--merge']], 'auto-merge asked for the opened PR');
+  assert.equal(r.auto, 'on');
 });
 
 test('measureReplay: the ratchets over the last merged branches of main, each from its merge base', () => {

@@ -13,7 +13,13 @@ import { record, loadState } from '../engine/lib/records.mjs';
 import { tryDigest } from '../engine/lib/digest.mjs';
 import { fedOf } from '../engine/lib/claimsref.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { settled } from './helpers/settled.mjs';
+import { runEnded } from './helpers/wait.mjs';
 
+// CI 46492158358 (LEAK RED: an orphaned git init -q --bare <tmp>/b/ledger.git): a started run's supervisor runs the ledger step at its
+// end; a test that returned with it still running raced the file's exit reap. Every test settles the runs it started before it ends.
+const homes = [];
+test.afterEach(() => { for (const h of homes.splice(0)) for (const r of h.runs()) if (!h.fakes.has(r.id)) assert.ok(settled(r) || r.state === 'queued', `${r.id} (${h.id}) still running at its test's end`); });
 const S = 1000, POL = { lease_s: 3600, renew_s: 600, fence_s: 3000, stale_grace_s: 300 };
 function rig() {
   const t = mkTmp('meta-claimdispatch-'), remote = path.join(t, 'remote.git');
@@ -33,12 +39,17 @@ function rig() {
     };
     const runs = () => Object.values(loadState(state).items).filter(i => i.kind === 'run');
     // a running run of a lane with no process behind it (the fence / take-over tests stop it through the kill seam)
+    const fakes = new Set();   // their ids: a record with no supervisor, nothing to settle
     const fakeRunning = lane => { const e = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane } });
-      fs.mkdirSync(path.dirname(hbPath(state, e.id)), { recursive: true }); fs.writeFileSync(hbPath(state, e.id), JSON.stringify({ run: e.id, pid: 424242, supervisor_pid: 434343 })); return e.id; };
-    return { id, state, ledger, offline, f: fedOf(ledger), opts, runs, fakeRunning, item: id2 => loadState(state).items[id2] };
+      fs.mkdirSync(path.dirname(hbPath(state, e.id)), { recursive: true }); fs.writeFileSync(hbPath(state, e.id), JSON.stringify({ run: e.id, pid: 424242, supervisor_pid: 434343 })); fakes.add(e.id); return e.id; };
+    return { id, state, ledger, offline, f: fedOf(ledger), opts, runs, fakeRunning, fakes, item: id2 => loadState(state).items[id2] };
   };
-  return { t, remote, at, a: home('a'), b: home('b') };
+  const g = { t, remote, at, a: home('a'), b: home('b') };
+  homes.push(g.a, g.b);
+  return g;
 }
+// wait while each run the test started (not a fakeRunning record, not one still queued) ends and its supervisor exits
+const settle = async g => { for (const h of [g.a, g.b]) for (const r of h.runs()) if (!h.fakes.has(r.id) && r.state !== 'queued') await runEnded(h.state, r.id); };
 const me = (home, lane, o = {}) => ({ project: 'demo', home, lane, branch: `norn/${home}/${lane}`, items: [], scope: [`src/${lane}/**`], touched: [], ...o });
 const started = h => h.runs().filter(r => r.history.some(x => x.ev === 'start'));
 
@@ -52,7 +63,7 @@ test('item overlap: norn run on lane y of home b is refused (exit 3, the holder 
   assert.equal(g.at('work/demo/b/y.json'), null, 'no claim written for b');
 });
 
-test('scope overlap queues the run with "held by a" in the digest; the fill keeps it queued and starts it after a releases', () => {
+test('scope overlap queues the run with "held by a" in the digest; the fill keeps it queued and starts it after a releases', async () => {
   const g = rig();
   const ra = startRun(g.a.opts('x', { scope: 'src/**' }));
   assert.ok(ra.run, 'a starts');
@@ -73,9 +84,10 @@ test('scope overlap queues the run with "held by a" in the digest; the fill keep
   assert.equal(filled[0].queued, rb.run);
   assert.equal(g.at('work/demo/b/y.json').home, 'b');
   assert.equal(tryDigest(g.b.state, {}).sections.claims, undefined, 'the held row leaves with the start');
+  await settle(g);
 });
 
-test('no double start: two homes dispatch overlapping work (b on a stale view of the claims) - exactly one starts', () => {
+test('no double start: two homes dispatch overlapping work (b on a stale view of the claims) - exactly one starts', async () => {
   const g = rig();
   listClaims(g.b.f);   // b's last fetch: before a claims
   const ra = startRun(g.a.opts('x', { scope: null }));   // no Scope: line = the whole repo
@@ -86,6 +98,7 @@ test('no double start: two homes dispatch overlapping work (b on a stale view of
   assert.equal(started(g.a).length + started(g.b).length, 1);
   assert.deepEqual(fillQueue(g.b.state), []);
   assert.equal(started(g.b).length, 0);
+  await settle(g);
 });
 
 test('fence: an unconfirmed claim stops its live run at fence_s (own clock); a renew after a wake keeps it', () => {
@@ -151,7 +164,7 @@ test('release: the tick CAS-deletes the own claim of a lane that is done', () =>
   assert.deepEqual(readSync(g.a.state, 'own'), {});
 });
 
-test('exempt: a check-in starts with no claim and no ledger contact; helpers and audits never claim; a MERGE stage only passes the leader door', () => {
+test('exempt: a check-in starts with no claim and no ledger contact; helpers and audits never claim; a MERGE stage only passes the leader door', async () => {
   const g = rig();
   const ck = startRun(g.b.opts('checkin', { kind: 'checkin', lock: false, git_ledger: g.b.offline, scope: null }));
   assert.ok(ck.run && !ck.queued);
@@ -160,6 +173,7 @@ test('exempt: a check-in starts with no claim and no ledger contact; helpers and
   assert.throws(() => claimDoor(g.b.opts('y', { stage: 'MERGE' })), e => e instanceof RunRefused && e.code === 3 && /MERGE: no merge leader confirmed yet/.test(e.message));
   assert.equal(claimDoor({ ...g.b.opts('y'), state: path.join(g.t, 'solo') }), null, 'a solo state dir (no home.json) never claims');
   assert.equal(spawnSync('git', ['rev-parse', '-q', '--verify', 'refs/heads/claims'], { env: { ...process.env, GIT_DIR: g.remote }, windowsHide: true }).status, 1, 'the claims branch was never written');
+  await settle(g);
 });
 
 // queue-stall (11-21: three queued runs read READY in norn ready / META-QUEUE.md while every fill started none): the walk is the one
