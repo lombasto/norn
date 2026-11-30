@@ -7,7 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { record, recordsFile } from '../engine/lib/records.mjs';
+import { record, recordsFile, loadState } from '../engine/lib/records.mjs';
+import { plansProbe } from '../engine/lib/proposals.mjs';
 import { digest, tryDigest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { sendMail, checkMail, ackMail } from '../engine/lib/mail.mjs';
@@ -282,4 +283,35 @@ test('renderDigest prints the stale_decisions section (RM-a-58): id, title, the 
   assert.equal(L[h + 1], '- DEC-9 stale: engine/a.mjs changed in abc123def456 (4 h ago): newer rule? -> keep');
   assert.equal(L[h + 2], '- DEC-3 stale: docs/x.md changed in 0123456789ab (48 h ago): older rule? -> cut');
   assert.doesNotMatch(renderDigest({ ...d, sections: { ...d.sections, stale_decisions: undefined } }), /Decisions gone stale/, 'only while any');
+});
+
+// stalled-plan S1 (DEC-a-679): a planner DONE on an active lane whose first open stage nobody queued for stall_hours is sec. 16
+function planFixture() {
+  const state = path.join(tmp('meta-dg-plan-'), 'state', 'demo'), notes = path.join(state, 'notes', 'dwarves');
+  fs.mkdirSync(notes, { recursive: true });
+  fs.writeFileSync(path.join(notes, 'NOTES.md'), '# dwarves\n\n## Summary\n\n- a plan\n');
+  fs.writeFileSync(path.join(notes, 'brief-S1.md'), '# dwarves / S1: name the dwarves\n');
+  record(state, { kind: 'lane', ev: 'create', by: 'owner', data: { name: 'dwarves' } }, { now: at(0), run: null });
+  const p = start(state, 0, { lane: 'dwarves', stage: 'plan', agent: 'planner', notes: path.join(notes, 'NOTES.md') });
+  end(state, p.id, 10);
+  return { state, run: p.id };
+}
+
+test('digest sec 16: a stalled plan stage is a row (run, stage, lane, held-by, the command); no stall, no section', () => {
+  const { state, run } = planFixture();
+  assert.equal(dg(state, { min: 10 + 10 * 60 }).sections.stalled, undefined, 'not yet stalled: no section');
+  const d = dg(state, { min: 10 + 30 * 60 });
+  assert.deepEqual(d.sections.stalled.map(r => [r.id, r.stage, r.lane, r.held]), [[`${run}/S1`, 'S1', 'dwarves', null]]);
+  const text = renderDigest(d), L = text.split('\n'), h = L.indexOf('### 16 Plans that stall (rule each this pass) (1)');
+  assert.ok(h >= 0, text);
+  assert.match(L[h + 1], new RegExp(`^- ${run} S1 dwarves: name the dwarves; .*held by none.*next: norn proposal rule ${run} S1 queue$`));
+  assert.doesNotMatch(renderDigest({ ...d, sections: { ...d.sections, stalled: undefined } }), /Plans that stall/);
+});
+
+test('plansProbe: a stalled plan stage is the gate fact plans:stall:RUN-n:S<k>, a MAJOR wake once (lanesProbe shape)', () => {
+  const { state, run } = planFixture();
+  const all = Object.values(loadState(state).items), ctx = h => ({ at: T0 + (10 + h * 60) * 60000, items: all.filter(i => i.kind !== 'run'), runs: all.filter(i => i.kind === 'run') });
+  assert.deepEqual(plansProbe({ plans: { stall_hours: 24 } }, null)(ctx(30)), [`plans:stall:${run}:S1`]);
+  assert.deepEqual(plansProbe({ plans: { stall_hours: 48 } }, null)(ctx(30)), []);
+  assert.deepEqual(plansProbe(undefined, null)(ctx(30)), [`plans:stall:${run}:S1`], 'default policy.plans.stall_hours 24');
 });

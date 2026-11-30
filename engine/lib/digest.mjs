@@ -5,6 +5,7 @@
 // ci (META-CIWATCH: the project's main CI is red - the run, its sha, its failing tests; leaves when a LATER main run is green),
 // overlap (GAP-12: a running lane's changed files overlap a remote branch or open PR; leaves when the lane stops or the overlap goes),
 // lanes (lifecycle.mjs: an idle or stopped lane the check-in must start / resume, park or archive; a worktree an archive left at risk),
+// stalled (stalled-plan S1, proposals.mjs stalledPlans: an open plan stage of an active lane nobody queued past policy.plans.stall_hours),
 // homes (RM-46 S1d: a synced dir's refused cross-home writes and copies that did not fold),
 // stale_decisions (RM-a-58: decisions whose governed paths changed on main in the window - stated / runs links only, LINKS.stale_sources -
 // declinks.mjs's stored index; read only; views.mjs renderDigest prints it as section 15).
@@ -17,7 +18,7 @@ import { makeGit, isAncestor } from './dlvgit.mjs';
 import { makeEval, condText } from './after.mjs';
 import { readiness } from './runs.mjs';
 import { projectCi } from './ciwatch.mjs';
-import { unplacedNow } from './roadmap.mjs';
+import { unplacedNow, loadRoadmap } from './roadmap.mjs';
 import { possibleAnswers } from './qreconcile.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,6 +37,7 @@ import { readCollide } from './intents.mjs';
 import { applyNeed, demotedWhy } from './collide.mjs';
 import { readLinks, staleRows } from './declinks.mjs';
 import { controllerMail } from './mail.mjs';
+import { stalledPlans, stallHours } from './proposals.mjs';
 import { homesStatus, alertLimits } from './sync.mjs';
 
 const H = 3600e3;
@@ -231,6 +233,10 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   const ln = [...laneRules(st, { now, ...lanePolicy(project?.policy), home: homeOf(stateDir)?.id ?? null, shipped: laneShippedIn(stateDir) }).filter(x => x.act === 'checkin').map(x => ({ id: x.id, lane: x.lane, rule: x.rule, run: x.run, why: x.why })),
     ...atRisk(stateDir, items), ...offMain(stateDir, items, now)];
   if (ln.length) sections.lanes = ln;
+  // stalled-plan S1 (DEC-a-679): an approved plan's next stage nobody queued past policy.plans.stall_hours - the check-in rules each
+  // this pass (CHECKIN.md 2i); report only, nothing is queued here. Only while any.
+  const sp = stalledPlans(stateDir, st.items, loadRoadmap(stateDir), { now, stallH: stallHours(project?.policy) });
+  if (sp.length) sections.stalled = sp;
   // RM-46 S2b: the multi-home work claims - queued runs a claim holds ("held by <home>"), drift / fenced / taken-over events, stale
   // claims of other homes (the owner may take them over); only while any is there
   const cl = claimRows(stateDir, st.items);

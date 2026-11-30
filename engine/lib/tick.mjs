@@ -50,7 +50,7 @@ import { stuckSweep, stuckProbe, stuckWake } from './stuck.mjs';
 import { tickDerelicts } from './derelict.mjs';
 import { tickLanes, lanesProbe, laneShippedIn, foldPass } from './lifecycle.mjs';
 import { tickPaths } from './lanepaths.mjs';
-import { tickProposals } from './proposals.mjs';
+import { tickProposals, plansProbe } from './proposals.mjs';
 import { lateNotice, cleanMin } from './pause.mjs';
 import { pauseFiles, readPause, stopsTick, stopsCheckins } from './pausemode.mjs';
 import { fedOf } from './claimsref.mjs';
@@ -126,11 +126,13 @@ export function checkinExecutor({ B = {}, machine = {}, p = {}, minor = false, d
 
 // the gate's probes: NORN-WATCH watched lanes in other states + CHECKIN-V2 piece 1 progress stall (project checkin.stall_idle_min)
 // + META-CIWATCH: a red CI run on the project's main (project.json `ci`; ci:red:<run>, a MAJOR wake once per red run)
+// + stalled-plan S1: a stalled plan stage (proposals.mjs plansProbe; plans:stall:RUN-n:S<k>, a MAJOR wake once per stage)
 export function gateProbes(p, machine = {}) {
-  const m = p?.checkin?.stall_idle_min;
+  const m = p?.checkin?.stall_idle_min, st = p?.state, home = st ? homeOf(st)?.id ?? null : null;   // one home lookup for lanesProbe + plansProbe
   return [watchProbe(p, machine), idleProbe({ minutes: Number.isInteger(m) ? m : STALL_IDLE_MIN, projectsDir: machine?.claude?.projects_dir }),
-    p?.merge?.gate?.fast && p.state ? mqProbe(p.state) : null, p?.ci?.repo && p.state ? ciProbe(p) : null,
-    p?.state ? guardProbe(p.state) : null, p?.state ? stuckProbe(p.state) : null, lanesProbe(p?.policy, p?.state ? homeOf(p.state)?.id ?? null : null)].filter(Boolean);   // lifecycle.mjs: an idle / stopped lane = lanes:<rule>:L:x, MAJOR   // META-CATCH S1: an open stuck flag = stuck:RM-n, MAJOR   // META-GUARD R1: an open usage alarm wakes the check-in   // META-GTP-MERGEQ: a green batch / fix ask wakes the check-in
+    p?.merge?.gate?.fast && st ? mqProbe(st) : null, p?.ci?.repo && st ? ciProbe(p) : null,
+    st ? guardProbe(st) : null, st ? stuckProbe(st) : null, lanesProbe(p?.policy, home),
+    plansProbe(p?.policy, home)].filter(Boolean);   // lifecycle.mjs: an idle / stopped lane = lanes:<rule>:L:x, MAJOR   // META-CATCH S1: an open stuck flag = stuck:RM-n, MAJOR   // META-GUARD R1: an open usage alarm wakes the check-in   // META-GTP-MERGEQ: a green batch / fix ask wakes the check-in
 }
 
 // NORN-WATCH S2: a project's checkin.max_quiet_min overrides the machine's checkin_max_quiet_min for that project (additive)

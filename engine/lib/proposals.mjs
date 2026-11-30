@@ -5,10 +5,12 @@
 // `norn proposal rule` stays for the controller or the owner to steer one stage - queue (launch the brief now, --item = the planner's
 // roadmap item), later (a child roadmap item, horizon next, linking the brief) or drop - each a decision record (data.proposal = the
 // planner run, data.stage = the stage key). Pure over folded items + the snapshot-aware file readers (fsnap.mjs: the dash primes them
-// with primeProposals, never a sync read on a GET), except tickProposals, which acts through the CLI. Node built-ins.
+// with primeProposals, never a sync read on a GET), except tickProposals, which acts through the CLI. stalled-plan S1 (DEC-a-679):
+// stalledPlans reports an open stage nobody queued past policy.plans.stall_hours (digest sec. 16; plansProbe = a MAJOR gate fact once
+// per stage) - read by the tick and the digest only, never by a dash GET. Node built-ins.
 import path from 'node:path';
 import { readText, readTextA, readdirS, readdirA } from './fsnap.mjs';
-import { laneId, NID } from './records.mjs';
+import { laneId, laneIdIn, heldLanes, NID } from './records.mjs';
 
 export const PICKS = ['queue', 'later', 'drop'];
 const BRIEF_RE = /^brief-(S\d+)\.md$/i;
@@ -42,33 +44,36 @@ export function itemOf(R, run) {
   return (open.find(n => n.links.includes('run:' + run.id)) ?? open.find(n => n.links.includes('lane:' + run.data?.lane)))?.id ?? null;
 }
 
-/** the picks recorded on a proposal: Map stage -> the decision (the newest in force) */
-function picksOf(all, id) {
+/** the picks recorded on a proposal (on any planner run of its notes folder: ids): Map stage -> the decision (the newest in force) */
+function picksOf(all, ids) {
   const m = new Map();
-  for (const d of all.filter(i => i.kind === 'decision' && i.data?.proposal === id && i.state === 'in-force').sort((a, b) => String(a.created).localeCompare(String(b.created)))) m.set(d.data.stage, d);
+  for (const d of all.filter(i => i.kind === 'decision' && ids.includes(i.data?.proposal) && i.state === 'in-force').sort((a, b) => String(a.created).localeCompare(String(b.created)))) m.set(d.data.stage, d);
   return m;
 }
 
+const endOf = r => r.history?.findLast(h => ['end', 'kill', 'lost'].includes(h.ev))?.ts ?? null;
 /** every planner DONE with its proposal -> [{ run, lane, executor, worktree, notes, dir, item, summary [lines], plans [paths], ended,
  *  stages [{ key, brief, title, state open | queue | later | drop | launched, dec?, ref? }], open (count) }], newest first.
- *  o.all = also the proposals with no open stage left. o.read / o.list = file readers (tests). */
+ *  One per notes folder: a refresh planner rewrites the same briefs, so the newest planner run of the folder is the proposal and the
+ *  picks on its older runs still count. o.all = also the proposals with no open stage left. o.read / o.list = file readers (tests). */
 export function proposalsOf(items, R, { read = readText, list = listOr, all = false } = {}) {
-  const xs = Object.values(items), out = [];
-  for (const r of xs.filter(isPlannerDone)) {
-    if (!r.data.notes) continue;
-    const dir = path.dirname(r.data.notes), files = list(dir), briefs = files.filter(f => BRIEF_RE.test(f)).sort((a, b) => stageNum(a.match(BRIEF_RE)[1]) - stageNum(b.match(BRIEF_RE)[1]));
+  const xs = Object.values(items), out = [], byDir = new Map();
+  for (const r of xs.filter(x => isPlannerDone(x) && x.data.notes)) { const k = fwd(path.dirname(r.data.notes)).toLowerCase(); (byDir.get(k) ?? byDir.set(k, []).get(k)).push(r); }
+  for (const rs of byDir.values()) {
+    rs.sort((a, b) => String(endOf(b)).localeCompare(String(endOf(a))) || String(b.id).localeCompare(String(a.id), undefined, { numeric: true }));
+    const r = rs[0], dir = path.dirname(r.data.notes), files = list(dir), briefs = files.filter(f => BRIEF_RE.test(f)).sort((a, b) => stageNum(a.match(BRIEF_RE)[1]) - stageNum(b.match(BRIEF_RE)[1]));
     if (!briefs.length) continue;
-    const notes = read(r.data.notes) ?? '', picks = picksOf(xs, r.id);
+    const notes = read(r.data.notes) ?? '', picks = picksOf(xs, rs.map(x => x.id));
     const plans = files.filter(f => /\.md$/i.test(f) && !BRIEF_RE.test(f) && !/^NOTES/i.test(f)).sort((a, b) => Number(!notes.includes(b)) - Number(!notes.includes(a)) || a.localeCompare(b)).map(f => fwd(path.join(dir, f)));
     const stages = briefs.map(f => {
       const key = f.match(BRIEF_RE)[1].toUpperCase(), brief = path.join(dir, f), d = picks.get(key);
-      const launched = !d && xs.find(i => i.kind === 'run' && i.id !== r.id && i.data?.brief && same(i.data.brief, brief) && !['withdrawn'].includes(i.state));
+      const launched = !d && xs.find(i => i.kind === 'run' && !rs.includes(i) && i.data?.brief && same(i.data.brief, brief) && !['withdrawn'].includes(i.state));
       return { key, brief: fwd(brief), title: briefTitle(read(brief)), state: d ? d.data.pick : launched ? 'launched' : 'open', ...(d ? { dec: d.id, ref: d.data.run ?? d.data.item ?? null } : launched ? { ref: launched.id } : {}) };
     });
     const open = stages.filter(s => s.state === 'open').length;
     if (!open && !all) continue;
     out.push({ run: r.id, lane: r.data.lane ?? null, executor: r.data.executor ?? null, worktree: r.data.worktree ?? null, notes: fwd(r.data.notes), dir: fwd(dir),
-      item: itemOf(R, r), summary: summaryOf(notes), plans, ended: r.end?.at ?? r.updated ?? r.created, stages, open });
+      item: itemOf(R, r), summary: summaryOf(notes), plans, ended: endOf(r) ?? r.updated, stages, open });
   }
   return out.sort((a, b) => String(b.ended).localeCompare(String(a.ended)));
 }
@@ -116,6 +121,40 @@ export function tickProposals(state, items, R, { cli = null, loc = ['--state', s
   }
   return out;
 }
+
+/** policy.plans.stall_hours: an open plan stage nobody queued this long stalls (default 24) */
+export const stallHours = policy => (Number.isFinite(policy?.plans?.stall_hours) ? policy.plans.stall_hours : 24);
+const LIVE = ['queued', 'claimed', 'running'], H = 3600e3, newest = xs => xs.sort((a, b) => String(b.at).localeCompare(String(a.at)))[0] ?? null;
+
+/**
+ * stalled-plan S1 (DEC-a-679, NOTES R1): the first open stage of each proposal whose lane is active, not held by the controller, has
+ * no run queued, claimed or running, and saw nothing for stallH hours - since = the newest of the lane's last run end (the planner's
+ * included) and a withdraw of a run on the stage's brief (tickProposals holds the plan on that withdraw: the row says so in held).
+ * Report only: it queues nothing; a pick (norn proposal rule), a run, a park or a hold takes the row away.
+ * items: folded items by id, or their list (the gate's facts). o: { now (ms), stallH, home (a lane id's home; default the state dir's), read, list } ->
+ * [{ id RUN-n/S<k>, run, lane, stage, title, plan, last { run, at }, held { run, why } | null, since, hours, cmd }]
+ */
+export function stalledPlans(state, items, R, { now = Date.now(), stallH = stallHours(), home, ...o } = {}) {
+  const xs = Object.values(items), lid = n => (home !== undefined ? laneIdIn(n, home) : laneId(n, state)), held = new Set(heldLanes(items, now).map(h => h.id)), out = [];
+  for (const p of proposalsOf(items, R, o)) {
+    const s = p.stages.find(x => x.state === 'open'), L = p.lane ? xs.find(i => i.id === lid(p.lane)) : null;
+    if (!s || L?.state !== 'active' || held.has(L.id)) continue;
+    const runs = xs.filter(i => i.kind === 'run' && i.data?.lane === p.lane);
+    if (runs.some(i => LIVE.includes(i.state))) continue;
+    const last = newest(runs.filter(endOf).map(i => ({ run: i.id, at: endOf(i) }))) ?? { run: p.run, at: p.ended };
+    const w = newest(xs.filter(i => i.kind === 'run' && i.state === 'withdrawn' && i.data?.brief && same(i.data.brief, s.brief))
+      .map(i => { const h = [...i.history].reverse().find(x => x.ev === 'withdraw'); return { run: i.id, why: h?.data?.why ?? null, at: h?.ts ?? i.updated }; }));
+    const since = w && String(w.at) > String(last.at) ? w.at : last.at, age = now - Date.parse(since);
+    if (!(age > stallH * H)) continue;
+    out.push({ id: `${p.run}/${s.key}`, run: p.run, lane: p.lane, stage: s.key, title: s.title, plan: p.plans[0] ?? null, last, held: w ? { run: w.run, why: w.why } : null,
+      since, hours: Math.floor(age / H), cmd: `norn proposal rule ${p.run} ${s.key} queue` });
+  }
+  return out;
+}
+
+/** the gate probe: a stalled plan stage (from the facts the gate folded at that time) = `plans:stall:RUN-n:S<k>`, a MAJOR wake once */
+export const plansProbe = (policy, home = null) => ({ at, items, runs }) =>
+  stalledPlans(null, [...(items || []), ...(runs || [])], { items: {} }, { now: at, stallH: stallHours(policy), home }).map(r => `plans:stall:${r.run}:${r.stage}`);
 
 /** the roadmap create event of a Later pick: a child item of the planner's item, horizon next, linking the brief (doc:) */
 export const laterItem = (p, s, by) => ({ kind: 'item', ev: 'create', by, data: { kind: 'item', title: `${p.lane} ${s.key}: ${s.title || path.basename(s.brief)}`.slice(0, 200),
