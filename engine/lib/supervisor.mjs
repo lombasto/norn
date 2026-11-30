@@ -675,6 +675,12 @@ function flagCheck() {
 }
 function ctxWatched() { return cmd?.parse === 'claude' && !!spec.session_id && !!spec.projectsDir; }
 const ctxStopWhy = f => `context ${Math.round(f.ctx / 1000)}k past the hard max (${f.hard_max_k}k, role ${f.role}): Norn ended this landing run; a fresh landing run lands the branch`;
+// the hand-off Norn writes at the hard max: its Read-next list is the brief, the run's own log and the branch's diff
+const forcedHandoff = f => ({ run, outcome: 'handoff', summary: `forced at ${Math.round(f.ctx / 1000)}k context (hard max ${f.hard_max_k}k, role ${f.role})`,
+  handoff: `# Forced hand-off (Norn, ${iso()})\n\nThe context reached ${Math.round(f.ctx / 1000)}k, past the hard max (${f.hard_max_k}k) of role ${f.role}: Norn ended this run. `
+    + 'Committed work is kept; anything uncommitted is still in the worktree. Re-check the worktree HEAD + git status, then continue from the brief.\n\n'
+    + `## Read next\n${spec.brief ? `- ${fwdPath(spec.brief)} - the brief\n` : ''}${spec.notes ? `- ${fwdPath(spec.notes)} - this run's own log: what it did and where it stopped\n` : ''}`
+    + '- `git diff --stat main...HEAD` - what the branch changed so far (in the worktree)\n' });
 function ctxWait(why) { if (why !== ctxWaitLast) logLine(`context check waits: ${why}`); ctxWaitLast = why; }
 function ctxCheck() {
   if (finished || ctxForced || nudging || !childPid) return;
@@ -692,14 +698,8 @@ function ctxCheck() {
   logLine(`context ${Math.round(ctx / 1000)}k past the hard max (${c.hard_max_k}k, role ${c.role}): stopping the executor, the run ends as ${forced.toUpperCase()}`);
   // the run's result is the one Norn writes for it - unless the worker ended that way itself first (its own text is better)
   if (spec.role !== 'helper' && spec.kind !== 'checkin' && spec.kind !== 'audit' && readResult(RESULT_DIR, { run, since: supStarted })?.outcome !== forced) {
-    try {
-      if (landing) writeResult(RESULT_DIR, { run, outcome: 'stopped', why: ctxStopWhy(ctxForced) });
-      else writeResult(RESULT_DIR, { run, outcome: 'handoff', summary: `forced at ${Math.round(ctx / 1000)}k context (hard max ${c.hard_max_k}k, role ${c.role})`,
-        handoff: `# Forced hand-off (Norn, ${iso()})\n\nThe context reached ${Math.round(ctx / 1000)}k, past the hard max (${c.hard_max_k}k) of role ${c.role}: Norn ended this run. `
-          + 'Committed work is kept; anything uncommitted is still in the worktree. Re-check the worktree HEAD + git status, then continue from the brief.\n\n'
-          + `## Read next\n${spec.brief ? `- ${fwdPath(spec.brief)} - the brief\n` : ''}${spec.notes ? `- ${fwdPath(spec.notes)} - this run's own log: what it did and where it stopped\n` : ''}`
-          + '- `git diff --stat main...HEAD` - what the branch changed so far (in the worktree)\n' });
-    } catch (e) { logLine(`forced ${forced} not written: ${e.message}`); }
+    try { writeResult(RESULT_DIR, landing ? { run, outcome: 'stopped', why: ctxStopWhy(ctxForced) } : forcedHandoff(ctxForced)); }
+    catch (e) { logLine(`forced ${forced} not written: ${e.message}`); }
   }
   killTree(childPid, { state, killer: `${run} supervisor ${process.pid}`, reason: `context ${Math.round(ctx / 1000)}k past the hard max ${c.hard_max_k}k` });
 }
