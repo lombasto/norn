@@ -94,3 +94,14 @@ test('RM-b-69 S2: policy.pr.stuck_h - default 72 h, 0 = off; one Settings row be
   assert.equal(applySettings(b,{'policy.pr.stuck_h':0}).policy.pr.stuck_h,0,'0 = off');
   assert.throws(()=>applySettings(b,{'policy.pr.stuck_h':-1}),e=>e.status===400);
 });
+
+test('pr-ask S4 (DEC-a-706): policy.pr.auto_merge - default on; a yes / no Settings row beside policy.pr.stuck_h (workers/claude)',()=>{
+  assert.equal(POLICY_DEFAULTS.pr.auto_merge,true);
+  const s=SETTINGS.find(x=>x.key==='policy.pr.auto_merge');
+  assert.ok(s,'the Settings row'); assert.equal(s.type,'bool'); assert.equal(s.recommended,'on'); assert.deepEqual(sectionOf(s),['workers','claude']);
+  assert.equal(SETTINGS.indexOf(s),SETTINGS.findIndex(x=>x.key==='policy.pr.stuck_h')+1,'right after stuck_h');
+  assert.match(s.help,/as soon as its checks pass/); assert.match(s.help,/Off = the owner merges it by hand/);
+  const b=merged(budget(),policy());
+  assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.pr.auto_merge').value,true,'the default fills a missing policy block');
+  assert.equal(applySettings(b,{'policy.pr.auto_merge':false}).policy.pr.auto_merge,false);
+});

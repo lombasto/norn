@@ -176,32 +176,36 @@ export function cutoffOf(log) {
  */
 export const NEXT_STATES = {
   input: 'needs your input', approval: 'awaiting your approval', merge: 'awaiting merge', roadmap: 'stages on the roadmap', notqueued: 'not queued',
-  shipped: 'shipped', noresult: 'ended without a result', stopped: 'stopped', handoff: 'handed off', closed: 'PR closed', done: 'done',
+  shipped: 'shipped', dropped: 'dropped', noresult: 'ended without a result', stopped: 'stopped', handoff: 'handed off', closed: 'PR closed', done: 'done',
 };
 const day = iso => (iso ? String(iso).slice(0, 10) : '?');
 /**
- * laneNext({ outcome, asks, prs, stages, notQueued, written, deliverable, shipped, why }) -> { key, words, cls } | null (the last run has not ended).
+ * laneNext({ outcome, asks, prs, stages, notQueued, written, deliverable, shipped, dropped, why }) -> { key, words, cls } | null (the last run has not ended).
  *   outcome   the last run's end outcome (done, stopped, handoff, no-result, crash, lost ...)
  *   asks      the lane's open owner questions [{ id, title }]
- *   prs       the lane's PRs, newest first [{ number, state open | approved | merged | closed, merged_at? }]
+ *   prs       the lane's PRs, newest first [{ number, state open | approved | merged | closed, merged_at?, auto?, refused?, draft? }] - pr-ask S4:
+ *             an open one with GitHub auto-merge on merges when its checks pass (awaiting merge, nothing waits on the owner)
  *   stages    the plan's stages [{ key, state open | queue | later | drop | launched, ref?, horizon? }]
  *   notQueued brief files a run proposed and nothing queued
  *   written   files the last run wrote in the notes folder (a no-result run's evidence)
  *   deliverable the lane's newest deliverable state (done | merged | installed) when it has no PR yet
  *   shipped   LANE-TRUTH: why the lane's work is on main (dlvmerge.mjs laneShipped) | null - it decides first: a shipped lane never reads
  *             'awaiting your approval' or 'needs your input' (rm26 read 'PR #28 awaiting your approval' long after #28 merged)
+ *   dropped   RM-b-69 S3: the why of the drop that ended the lane (lifecycle.mjs laneHooks().dropped) | null - after shipped, before all else
  *   why       that deliverable's why_not (dlvwhy.mjs whyNotMerged: the merge queue's skip in words - not pushed, slop BLOCK, conflict and
  *             its MERGE, ...): a done lane waiting to merge says why, never only "no PR yet" (land-push)
  */
-export function laneNext({ outcome = null, asks = [], prs = [], stages = [], notQueued = [], written = [], deliverable = null, shipped = null, why = null } = {}) {
+export function laneNext({ outcome = null, asks = [], prs = [], stages = [], notQueued = [], written = [], deliverable = null, shipped = null, dropped = null, why = null } = {}) {
   if (!outcome) return null;
   const S = NEXT_STATES, n = (k, s) => `${k} ${s}${k === 1 ? '' : 's'}`;
   if (shipped) return { key: 'shipped', words: prs[0]?.state === 'merged' ? `${S.shipped}: PR #${prs[0].number} merged${prs[0].merged_at ? ` ${day(prs[0].merged_at)}` : ''}` : `${S.shipped}: ${shipped}`, cls: 'ok' };
+  if (dropped) return { key: 'dropped', words: `${S.dropped}: ${dropped}`, cls: 'idle' };
   if (asks.length) return { key: 'input', words: `${S.input}: ${n(asks.length, 'ruling')}`, cls: 'needs' };
   if (['no-result', 'crash', 'lost', 'killed'].includes(outcome) && written.length) return { key: 'noresult', words: `${S.noresult}: ${n(written.length, 'file')} written; review`, cls: 'warn' };
   const pr = prs[0];
   if (pr?.state === 'approved') return { key: 'merge', words: `${S.merge}: PR #${pr.number} approved`, cls: 'idle' };
-  if (pr?.state === 'open') return { key: 'approval', words: `PR #${pr.number} ${S.approval}`, cls: 'needs' };
+  if (pr?.state === 'open' && pr.auto) return { key: 'merge', words: `PR #${pr.number} merges when its checks pass`, cls: 'idle' };
+  if (pr?.state === 'open') return { key: 'approval', words: `PR #${pr.number} ${S.approval}${pr.refused ? ` (auto-merge refused: ${pr.refused})` : pr.draft ? ' (draft)' : ''}`, cls: 'needs' };
   if (pr?.state === 'merged') return { key: 'shipped', words: `${S.shipped}: PR #${pr.number} merged ${day(pr.merged_at)}`, cls: 'ok' };
   if (deliverable === 'merged' || deliverable === 'installed') return { key: 'shipped', words: `${S.shipped}: on main`, cls: 'ok' };
   if (deliverable === 'done') return { key: 'merge', words: `${S.merge}: ${why?.text ?? 'no PR yet'}`, cls: why?.warn ? 'warn' : 'idle' };
@@ -251,13 +255,13 @@ export function lanePlan(prop, { items = {}, R = { items: {} }, rows = [] } = {}
     stages: prop.stages.map(s => { const d = s.dec ? items[s.dec] : null; return { ...stageWhere(s, { items, R, rows }), ...(d ? { by: d.by, at: d.created } : {}) }; }) };
 }
 /**
- * laneNow({ lane, items, R, rows, prop, written, notes, shipped, ix }) -> { next, status_line, asks_open, cutoff, not_queued }: the Lanes row's
+ * laneNow({ lane, items, R, rows, prop, written, notes, shipped, dropped, ix }) -> { next, status_line, asks_open, cutoff, not_queued }: the Lanes row's
  * state after its last run (laneNext) and the run's own last summary line (its `norn done` summary, else NOTES.md's summary section)
  */
-export function laneNow({ lane, items = {}, R = { items: {} }, rows = [], prop = null, written = [], notes = null, shipped = null, ix = laneIndex(items) }) {
+export function laneNow({ lane, items = {}, R = { items: {} }, rows = [], prop = null, written = [], notes = null, shipped = null, dropped = null, ix = laneIndex(items) }) {
   const r = lastRun(lane, items, ix), outcome = outcomeOf(r), asks = laneAsks(items, lane, ix), open = asks.filter(a => a.open);
   const notQueued = [...new Set(ix.questions(lane).filter(q => q.data.ask?.kind === 'not-queued' && q.state === 'open').flatMap(q => q.data.ask.briefs || []))];
   const plan = lanePlan(prop, { items, R, rows }), dl = rows.filter(d => d.lane === lane).sort((a, b) => num(b.id) - num(a.id))[0];
-  const next = laneNext({ outcome, asks: open, prs: lanePrs(rows, lane), stages: plan?.stages ?? [], notQueued, written, deliverable: isLanded(dl) && dl.state === 'done' ? 'merged' : dl?.state ?? null, shipped, why: dl?.why_not ?? null });
+  const next = laneNext({ outcome, asks: open, prs: lanePrs(rows, lane), stages: plan?.stages ?? [], notQueued, written, deliverable: isLanded(dl) && dl.state === 'done' ? 'merged' : dl?.state ?? null, shipped, dropped, why: dl?.why_not ?? null });
   return { next, status_line: outcome ? r.end?.summary ?? summaryLine(notes) : null, asks_open: open.length, cutoff: r?.end?.cutoff ?? null, not_queued: notQueued };
 }

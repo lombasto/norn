@@ -1,7 +1,8 @@
 // RM-7: `norn merge-land` - a MERGE run's tested merge goes to main as a pull request, never by a push to main (DIR-3: main only
 // takes an approved PR). For each lane branch of the merge it checks the branch is pushed (origin/<branch>) and that the merge
 // worktree's tested merge holds the branch's commits, then reuses the open PR of that branch to main or opens one (`gh pr create`),
-// and records the PR on the branch's deliverable (a `pr` event). The owner approves and merges the PR; Norn never touches main.
+// and records the PR on the branch's deliverable (a `pr` event). pr-ask S4 (DEC-a-706): it then asks GitHub to merge the PR when its checks
+// pass (auto-merge, policy.pr.auto_merge; never a draft) - with it off or refused the owner merges it; nobody merges or pushes main by hand.
 // Repo = the owner/name of the remote's URL, base = project deliverables.main, title = the deliverable's `delivers` line (the lane
 // brief's heading), else the branch: project data, nothing chosen here. RM-44 D1: a branch whose pushed head has open slop BLOCK
 // findings (its stored check, or the check run now) gets no PR; RM-44 B: an opened PR's body carries that check's WARN list, and
@@ -13,7 +14,7 @@ import path from 'node:path';
 import { boundedSync } from './bounded.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { mergeConfig } from './mergecfg.mjs';
-import { loadDeliverables } from './deliverables.mjs';
+import { loadDeliverables, readPrs, readAutoTries, noteAutoTry } from './deliverables.mjs';
 import { sameRepo } from './dlvmerge.mjs';
 import { record, loadState, laneName, idNum as runNum } from './records.mjs';
 import { readSync, writeSync } from './claims.mjs';
@@ -21,7 +22,7 @@ import { isWork } from './gate.mjs';
 import { isMergeRun } from './checkins.mjs';
 import { LIVE } from './lifecycle.mjs';
 import { pathLane } from './lanepaths.mjs';
-import { slopOn } from './policy.mjs';
+import { slopOn, autoMergeOn } from './policy.mjs';
 import { doorCheck, doorWhy, doorWarns } from './slop/door.mjs';
 import { noteMqWhy } from './mqwhy.mjs';
 import { sizeOfNumstat, sizeLine } from './slop/measure.mjs';
@@ -38,17 +39,26 @@ export const makeGh = () => args => {
   const r = boundedSync('gh', args, { timeout: 180000 });   // proc-hygiene: gh starts git; the timeout kills the tree
   return { code: r.error ? -1 : r.status, out: r.stdout || '', err: r.error ? r.error.message : r.stderr || '' };
 };
+/**
+ * pr-ask S4 (DEC-a-706): ask GitHub to merge one PR as soon as its checks pass - `gh pr merge <url> --auto --merge` (a merge commit, as
+ * main's history is). Never --admin, never a direct merge, never a push: when GitHub merges at once (no check required), that is GitHub's
+ * merge. -> { on, why (GitHub's refusal, its first line) | null }
+ */
+export function autoMerge(gh, url) {
+  const r = gh(['pr', 'merge', url, '--auto', '--merge']);
+  return r.code === 0 ? { on: true, why: null } : { on: false, why: (String(r.err || r.out).trim().split(/\r?\n/)[0] || `exit ${r.code}`).slice(0, 300) };
+}
 /** owner/name of a GitHub remote URL (https or ssh), else null */
 export const ghSlug = url => (String(url || '').trim().match(/github\.com[:/]+([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/) || [])[1] || null;
 
 /**
  * Open (or reuse) the PR of each lane branch of the tested merge in wt. o: { repo, wt, branches, main, remote, stateDir, run, git, gh,
  * door ((branch, tip) -> the slop door's check of that head (doorCheck); door null = SloppaChoppa is off), riskDir (the project's folder in
- * wt, where the risk rank reads git: its paths are the signals'; default wt) }.
- * Returns [{ branch, status: opened | open | refused, url?, number?, ahead?, why, dlv? }].
+ * wt, where the risk rank reads git: its paths are the signals'; default wt), auto (pr-ask S4: turn GitHub auto-merge on, policy.pr.auto_merge) }.
+ * Returns [{ branch, status: opened | open | refused, url?, number?, ahead?, why, dlv?, auto?: on | refused | draft | off, auto_why? }].
  */
 export function openPrs(o) {
-  const { repo, wt, branches, main = 'main', remote = 'origin', stateDir = null, run = null, git = makeGit(), gh = makeGh(), door = null, riskDir = wt } = o;
+  const { repo, wt, branches, main = 'main', remote = 'origin', stateDir = null, run = null, git = makeGit(), gh = makeGh(), door = null, riskDir = wt, auto = true } = o;
   const all = why => branches.map(branch => ({ branch, status: 'refused', why }));
   if (!branches?.length) return [{ branch: '', status: 'refused', why: 'no lane branch named (--branch)' }];
   if ((git(wt, ['status', '--porcelain', '--untracked-files=no'], { allowFail: true }) ?? 'x').trim()) return all(`the merge worktree ${fwd(wt)} has uncommitted changes (or is no git worktree): commit the merge first`);
@@ -75,7 +85,7 @@ export function openPrs(o) {
     if (door) { let why; try { const d = door(branch, tip); why = doorWhy(d); slop = [sizeLine(sizeOfNumstat(git(wt, ['diff', '--numstat', '-z', '-M', `refs/remotes/${remote}/${main}...${tip}`]))), risk(), doorWarns(d)].filter(Boolean).join('\n\n'); } catch (e) { why = `slop check could not run: ${e.message.split(/\r?\n/)[0]}`; } if (why) return res('refused', why); }
     const ahead = Number(git(wt, ['rev-list', '--count', `${head}..${tip}`], { allowFail: true }) || 0);   // merges of main only (the checks above)
     const dlv = dlvs.find(d => d.state !== 'dropped' && sameRepo(d.data.repo, repo) && d.data.branch === branch) || null;   // RM-b-69: a dropped one ended: its branch's PR is new work's
-    const list = gh(['pr', 'list', '--repo', slug, '--head', branch, '--base', main, '--state', 'open', '--json', 'url,number']);
+    const list = gh(['pr', 'list', '--repo', slug, '--head', branch, '--base', main, '--state', 'open', '--json', 'url,number,isDraft,autoMergeRequest']);
     if (list.code !== 0) return res('refused', `gh pr list failed: ${list.err.trim() || 'exit ' + list.code}`);
     let pr = (() => { try { return JSON.parse(list.out || '[]')[0] || null; } catch { return null; } })(), status = 'open';
     if (!pr) {
@@ -94,18 +104,42 @@ export function openPrs(o) {
     }
     if (dlv && stateDir && dlv.state !== 'superseded' && dlv.history.findLast?.(h => h.ev === 'pr')?.data?.url !== pr.url)
       record(stateDir, { kind: 'deliverable', ev: 'pr', id: dlv.id, by: 'launcher', data: { url: pr.url, number: pr.number, repo: slug, head: branch, base: main, merge: head, ...(run ? { run } : {}) } }, { views: false });
-    return res(status, `${branch} -> ${slug} ${main}${ahead ? `; the branch is past the tested merge by ${main} updates only (${ahead} commit(s))` : ''}`, { url: pr.url, number: pr.number, ahead, dlv: dlv?.id ?? null });
+    // pr-ask S4: GitHub merges it when its checks pass; a refusal never fails merge-land (the PR is open either way) and is kept for this head
+    const am = !auto ? { auto: 'off' } : pr.isDraft ? { auto: 'draft' } : pr.autoMergeRequest ? { auto: 'on' } : (() => { const a = autoMerge(gh, pr.url);
+      if (stateDir) noteAutoTry(stateDir, pr.url, { head: tip, on: a.on, why: a.why, at: new Date().toISOString() });
+      return a.on ? { auto: 'on' } : { auto: 'refused', auto_why: a.why }; })();
+    return res(status, `${branch} -> ${slug} ${main}${ahead ? `; the branch is past the tested merge by ${main} updates only (${ahead} commit(s))` : ''}`, { url: pr.url, number: pr.number, ahead, dlv: dlv?.id ?? null, ...am });
   });
 }
 
 /** the words of one branch's result (the CLI's line; the brief tells the worker what each first word means) */
-export const prLine = r => r.status === 'refused' ? `NOT OPENED ${r.branch}: ${r.why}` : `PR ${r.status === 'opened' ? 'OPENED' : 'ALREADY OPEN'} ${r.url}: ${r.why}${r.dlv ? ` (recorded on ${r.dlv})` : ''}`;
+const AUTO_WORDS = { on: 'auto-merge on', draft: 'draft: left alone', off: 'auto-merge off (policy.pr.auto_merge)' };
+export const prLine = r => r.status === 'refused' ? `NOT OPENED ${r.branch}: ${r.why}` : `PR ${r.status === 'opened' ? 'OPENED' : 'ALREADY OPEN'} ${r.url}: ${r.why}${r.dlv ? ` (recorded on ${r.dlv})` : ''}${r.auto ? `; ${r.auto === 'refused' ? `auto-merge refused: ${r.auto_why}` : AUTO_WORDS[r.auto]}` : ''}`;
 
-/** openPrs with a project's settings (project.json deliverables) and its slop door (on unless the project's switch is off; tests pass `door`) */
+/** openPrs with a project's settings (project.json deliverables), its slop door (on unless the project's switch is off; tests pass `door`) and policy.pr.auto_merge */
 export function openProjectPrs(p, { wt, branches, run, git, gh, door: d } = {}) {
   const cfg = mergeConfig(p);
   const door = d !== undefined ? d : slopOn(p.policy) ? (branch, tip) => doorCheck({ state: p.state, repo: cfg.repo, branch, head: tip, projectDir: p.project_dir, main: cfg.main, remote: cfg.remote }) : null;
-  return openPrs({ repo: cfg.repo, wt, branches, main: cfg.main, remote: cfg.remote, stateDir: p.state || null, run, door, riskDir: path.join(wt, subdirOf(p)), ...(git ? { git } : {}), ...(gh ? { gh } : {}) });
+  return openPrs({ repo: cfg.repo, wt, branches, main: cfg.main, remote: cfg.remote, stateDir: p.state || null, run, door, riskDir: path.join(wt, subdirOf(p)), auto: autoMergeOn(p.policy), ...(git ? { git } : {}), ...(gh ? { gh } : {}) });
+}
+
+/**
+ * pr-ask S4 (DEC-a-706): the tick's auto-merge step, after the PR questions - each open deliverable's last PR whose cached GitHub answer
+ * (latchMerged, deliverables-pr.json) is OPEN with the draft / auto-merge fields, no draft (a draft is the author's "not yet": one marked ready
+ * later is taken then), no auto-merge yet, and not asked for its head yet (AUTO_FILE: a refusal is asked again only on a new head or by
+ * merge-land): autoMerge. Policy off or a dry tick: nothing. -> [{ dlv, url, auto: on | refused, why }]
+ */
+export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), dry = false } = {}) {
+  if (dry || !autoMergeOn(project.policy)) return [];
+  const cache = readPrs(stateDir), tries = readAutoTries(stateDir), out = [];
+  for (const it of Object.values(loadDeliverables(stateDir))) {
+    const url = it.state === 'open' ? it.history.findLast(h => h.ev === 'pr' && h.data?.url)?.data.url : null, c = url ? cache[url] : null;
+    if (!c || c.state !== 'OPEN' || typeof c.draft !== 'boolean' || c.draft || c.auto || tries[url]?.head === c.head) continue;
+    const a = autoMerge(gh, url);
+    noteAutoTry(stateDir, url, { head: c.head, on: a.on, why: a.why, at: new Date().toISOString() });
+    out.push({ dlv: it.id, url, auto: a.on ? 'on' : 'refused', why: a.why });
+  }
+  return out;
 }
 
 // RM-46 S6a (multi-home SPEC 4.8): a home that is not the merge leader runs no merge queue and no MERGE stage - its tick hands each lane
