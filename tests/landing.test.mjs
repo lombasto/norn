@@ -199,6 +199,7 @@ test('a DONE branch the queue skips says why on its deliverable and its Lanes ro
 test('a stage-gated row on a held lane is not landed: its skip is kind held (mqwhy shows it); released, it lands', async () => {
   const f = fixture([['feat/h', { 'engine/h.mjs': 'export const h = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
   const id = laneId('h', f.state);
+  record(f.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'h' } }, { views: false });
   record(f.state, { kind: 'lane', ev: 'claim', id, by: 'controller', data: { until: new Date(Date.now() + 30 * 60e3).toISOString() } }, { views: false });
   const r = await pass(f, x);
   assert.deepEqual(r.land.landed, [], r.why);

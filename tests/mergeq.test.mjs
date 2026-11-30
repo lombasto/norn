@@ -444,7 +444,7 @@ test('auto-update leaves native code to the door: no update of a native branch, 
 
 
 // ---------- Sappers DEC-99: a held lane's branch is the holder's to gate and merge - no update, no batch pick, no batch landing ----------
-const claim = (state, lane, untilMs, now = Date.now()) => record(state, { kind: 'lane', ev: 'claim', id: laneId(lane, state), by: 'controller', data: { until: new Date(untilMs).toISOString() } }, { now: () => new Date(now), views: false });
+const claim = (state, lane, untilMs, now = Date.now()) => (record(state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: lane } }, { now: () => new Date(now), views: false }), record(state, { kind: 'lane', ev: 'claim', id: laneId(lane, state), by: 'controller', data: { until: new Date(untilMs).toISOString() } }, { now: () => new Date(now), views: false }));
 
 test('auto-update: a behind, clean row on a held lane is skipped (no push); an expired hold no longer stops it', () => {
   const f = remoteFixture();
@@ -472,7 +472,7 @@ test('fast gate: a held lane\'s clean row is not picked into a batch (kind held)
 test('fast gate: a member whose lane is held after the pick (while the batch gates) is dropped before the batch lands', async () => {
   const f = remoteFixture();
   const state = remoteState(f, ['feat/a', 'feat/c']), locks = path.join(path.dirname(state), 'locks');
-  const project = { name: 't', root: fwd(f.repo), deliverables: { receipts: [] }, merge: { gate: { cmd: 'node -e 0', timeout_min: 2, fast: true }, batch_max: 4 }, policy: { slop: { enabled: false } } };
+  const project = { name: 't', root: fwd(f.repo), state: fwd(state), briefs_dir: fwd(path.join(path.dirname(state), 'briefs')), deliverables: { receipts: [] }, merge: { gate: { cmd: 'node -e 0', timeout_min: 2, fast: true }, batch_max: 4 }, policy: { slop: { enabled: false } } };
   let gated = 0;
   const gateRunner = async (gate, o) => { if (!gated++) claim(state, 'a', Date.now() + 30 * 60e3); fs.mkdirSync(path.dirname(o.log), { recursive: true }); fs.writeFileSync(o.log, ''); return { ok: true, code: 0, ms: 1, timedOut: false, log: fwd(o.log) }; };
   const r = await mergeqRun({ stateDir: state, project, locksDir: locks, gateRunner, hbMs: 60000 });
