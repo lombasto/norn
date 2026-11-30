@@ -79,7 +79,7 @@ import { sendMail, checkMail, ackMails, listMail, formatMail, injectJson, mailRo
 import { mailWait } from '../lib/mailwait.mjs';
 import { ctxOrder, ctxLimits, ctxRole } from '../lib/ctxlimit.mjs';
 import { priceBrief, priceLine } from '../lib/readprice.mjs';
-import { TOKEN_METHOD } from '../lib/tokens.mjs';
+import { TOKEN_METHOD, TOKEN_WEIGHTS, TOKENS_V } from '../lib/tokens.mjs';
 import { isMain } from '../lib/paths.mjs';
 import { shot, parseShotArgs, ShotError, SHOT_USAGE } from '../lib/shot.mjs';
 import { ClaimsError, fedOf } from '../lib/claimsref.mjs';
@@ -87,6 +87,8 @@ import { syncCut, cutLines } from '../lib/synccut.mjs';
 import { localClaims, listClaims, allowPair, releaseWork, takeWork, observeClaims, readSync, updateSync, writeSync } from '../lib/claims.mjs';
 import { guardScan, guardWatch, openGuards, formatGuard, contextSources, GUARD_ACTIONS, SOURCES_METHOD, M as mTok } from '../lib/guard.mjs';
 import { runTranscript, transcriptTrace } from '../lib/standing.mjs';
+import { sessionTranscripts } from '../lib/readev.mjs';
+import { turnsOf, checkOf, refit, CHECK } from '../lib/tokencheck.mjs';
 import { stageSizes, verdict, sizingThresholds } from '../lib/sizing.mjs';
 import { usageWeek, formatUsageWeek } from '../lib/usageweek.mjs';
 import { speedReport, formatSpeed } from '../lib/speed.mjs';
@@ -1467,6 +1469,7 @@ Plan and land work:
   norn instructions                every file that steers the agents: load, ~tokens, cost today, hints, the measured standing context
                                    (suggest: ranked tightening candidates; confirm <file>#<anchor>: "still true"; apply <S-id>: the owner's tap)
   norn usage                        where the week's tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts)
+  norn tokens check                 the token counter's error per model against the runs' own counts; whether its weights hold
   norn guard                        the usage guard: live runs vs their peers, open alarms (watch / rule / sources)
   norn speed                        worker speed: tok/s, model / tools / tests / idle per ended run, by workers running (the cap's data)
   norn size                         the sessions of a lane stage: floor, first edit, peak against the marks they ran under, a verdict
@@ -1596,6 +1599,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
   if (argv[0] === 'tests') return delegate(() => testsCmd(argv.slice(1), { out, err, env, where: f => runWhere(f, env) ?? where(f, env) }));
   if (argv[0] === 'code') return delegate(() => codeCmd(argv.slice(1), { out, err, where: f => where(f, env) }));
   if (argv[0] === 'usage') return usageCmd(argv.slice(1), env, out, err);
+  if (argv[0] === 'tokens') return tokensCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'speed') return speedCmd(argv.slice(1), env, out, err);
   try {
     if (argv[0] !== 'rec') { err(`error: unknown command ${argv[0]} - see norn help`); return 2; }
@@ -2984,6 +2988,46 @@ function usageCmd(argv, env, out, err) {
     return 0;
   } catch (e) {
     if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(USAGE_USAGE); return 2; }
+    throw e;
+  }
+}
+
+// ---------- code-tokens S6: norn tokens check - the counter against the counts in the runs' transcripts (a report: exit 0, writes nothing) ----------
+const TOKENS_USAGE = 'usage: norn tokens check [--project P | --state D] [--days N] [--json] [--machine F] [--now UTC]    (read-only; default the last 14 days)';
+const pctS = v => (v === null ? '-' : (v * 100).toFixed(1) + ' %'), pctT = v => (v === null ? '-' : (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + ' %');
+function tokensCmd(argv, env, out, err) {
+  try {
+    const flags = {};
+    if (argv[0] !== 'check') throw new RunError(argv[0] ? `unexpected ${argv[0]}` : 'tokens needs check');
+    for (let i = 1; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json') { flags.json = true; continue; }
+      if (!['--project', '--state', '--days', '--machine', '--now'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    const days = flags.days === undefined ? 14 : Number(flags.days);
+    if (!(days > 0)) throw new RunError(`--days ${flags.days}: want a number > 0`);
+    const now = flags.now ? Date.parse(flags.now) : Date.now();
+    if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
+    const { state } = where(flags, env), m = machineOf(flags, env);
+    const files = sessionTranscripts(state, loadState(state).items, { projectsDir: projectsDirOf(m.machine, env), now, days });
+    const turns = files.flatMap(turnsOf), c = checkOf(turns), w = c.verdict === 'drift' ? refit(turns) : null;
+    if (flags.json) { out(JSON.stringify({ days, transcripts: files.length, ...c, refit: w, weights: TOKEN_WEIGHTS, version: TOKENS_V }, null, 1)); return 0; }
+    out(`${files.length} transcripts of the last ${days} days, ${turns.length} turns (counter ${TOKENS_V})`);
+    out(`${'model'.padEnd(26)} ${'turns'.padStart(6)} ${'total error'.padStart(12)} ${'median'.padStart(8)} ${'90th'.padStart(8)}`);
+    for (const [k, r] of [...Object.entries(c.models), ['all', c.all]])
+      out(`${k.padEnd(26)} ${String(r.turns).padStart(6)} ${pctT(r.total).padStart(12)} ${pctS(r.median).padStart(8)} ${pctS(r.p90).padStart(8)}${r.drift ? '  drift' : ''}`);
+    if (c.verdict === null) out(`the sample is too small for a verdict: ${turns.length} turns, ${CHECK.min_turns} wanted (try --days)`);
+    else if (c.verdict === 'hold') out(`the weights hold (total within ${CHECK.total_pct} %, median within ${CHECK.median_pct} %)`);
+    else {
+      out(`DRIFT: the counter is off beyond ${CHECK.total_pct} % in total or ${CHECK.median_pct} % per turn at the median`);
+      out('refit weights (now -> refit): ' + Object.keys(TOKEN_WEIGHTS).map(k => `${k} ${TOKEN_WEIGHTS[k]} -> ${w?.[k] === undefined ? '-' : w[k].toFixed(4)}`).join(', '));
+      out('Changing them is a code change to engine/lib/tokens.mjs, with a new TOKENS_V; this check writes nothing.');
+    }
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(TOKENS_USAGE); return 2; }
     throw e;
   }
 }
