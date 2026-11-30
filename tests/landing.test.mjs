@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { record, loadState } from '../engine/lib/records.mjs';
+import { record, loadState, laneId } from '../engine/lib/records.mjs';
 import { loadDeliverables, deliverablesView } from '../engine/lib/deliverables.mjs';
 import { loadMqWhy } from '../engine/lib/mqwhy.mjs';
 import { laneNow } from '../engine/lib/laneout.mjs';
@@ -193,6 +193,21 @@ test('a DONE branch the queue skips says why on its deliverable and its Lanes ro
   const r2 = await pass(f, x);
   assert.deepEqual(r2.land.landed, ['DLV-1'], r2.why);
   assert.equal(loadMqWhy(f.state)['feat/d'], undefined);
+});
+
+// Sappers DEC-99: the controller gates and merges a held lane's branch itself - the code landing leaves it alone until the hold ends
+test('a stage-gated row on a held lane is not landed: its skip is kind held (mqwhy shows it); released, it lands', async () => {
+  const f = fixture([['feat/h', { 'engine/h.mjs': 'export const h = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
+  const id = laneId('h', f.state);
+  record(f.state, { kind: 'lane', ev: 'claim', id, by: 'controller', data: { until: new Date(Date.now() + 30 * 60e3).toISOString() } }, { views: false });
+  const r = await pass(f, x);
+  assert.deepEqual(r.land.landed, [], r.why);
+  assert.equal(r.land.skips['feat/h'].kind, 'held');
+  assert.match(r.land.skips['feat/h'].why, /^lane h is held by the controller until \d\d:\d\dZ/);
+  assert.equal(loadMqWhy(f.state)['feat/h'].kind, 'held');
+  assert.equal(x.calls.length, 0, 'no MERGE queued, no notice');
+  record(f.state, { kind: 'lane', ev: 'release', id, by: 'controller', data: {} }, { views: false });
+  assert.deepEqual((await pass(f, x)).land.landed, ['DLV-1']);
 });
 
 test('landGate: the quick check, never the full suite; a pytest merge gate lends its python and folder; merge.suite = skip runs none', () => {

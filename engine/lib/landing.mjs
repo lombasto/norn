@@ -6,7 +6,7 @@
 // failure attached. One check per pass; <state>/mq/land/<DLV>.json remembers the tip tried, so a failed tip is never retried, a new tip is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fold, readEvents, recordsFile, record, NID } from './records.mjs';
+import { fold, readEvents, recordsFile, record, NID, loadShared, holdOf, holdWho, hhmm, laneId } from './records.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { acquireLock, laneWriter, LEADER_ONLY_PRS } from './runs.mjs';
 import { isLandingStage } from './usageguard.mjs';
@@ -17,6 +17,16 @@ import { checkinPolicy } from './checkins.mjs';
 import { gateText, subdirOf } from './monorepo.mjs';
 import { fileURLToPath } from 'node:url';
 import { landedMerge } from './intents.mjs';
+
+// Sappers DEC-99 (fault 5): a held lane (norn lane claim; the chat's MCP acts) is the controller's to gate and land - the merge queue
+// neither updates, batches nor lands its branch. laneHolds(stateDir, now) -> lane name -> its live hold | null (the lane records of every home)
+export function laneHolds(stateDir, now = Date.now()) {
+  if (!stateDir) return () => null;
+  let items = {};
+  try { items = loadShared(stateDir, 'lane').items; } catch { /* no lane records yet */ }
+  return lane => (lane ? holdOf(items[laneId(lane, stateDir)], now) : null);
+}
+export const heldWhy = h => `lane ${h.lane} is held by ${holdWho(h)} until ${hhmm(h.until)} (it gates and lands it)`;
 
 export const landDir = stateDir => path.join(stateDir, 'mq', 'land');
 const landFile = (stateDir, id) => path.join(landDir(stateDir), `${id}.json`);
@@ -75,7 +85,7 @@ export function fallbackBrief(project, { row, run, failure }) {
  * Returns { landed: [DLV], fallback: [{ id, kind, queued }], why }.
  */
 export async function landPass(o) {
-  const { stateDir, project, locksDir, rows, cfg, git = makeGit(), gateRunner, cli, gh, now = Date.now() } = o;
+  const { stateDir, project, locksDir, rows, cfg, git = makeGit(), gateRunner, cli, gh, now = Date.now() } = o, hold = laneHolds(stateDir, now);
   // skips: { branch: { tip, kind, why } | null } - each row's reason it did not land this pass, for mqwhy.mjs (the Lanes row, the deliverable)
   const out = { landed: [], fallback: [], why: '', skips: {} }, said = [];
   const skip = (r, kind, why) => { out.skips[r.branch] = { tip: r.tip, kind, why }; said.push(`${r.id}: ${why}`); };
@@ -84,6 +94,8 @@ export async function landPass(o) {
   git(cfg.repo, ['fetch', '--quiet', cfg.remote], { allowFail: true });
   for (const r of rows) {
     if (r.pr || r.branch_exists === false || !r.lane || !r.tip) continue;
+    const h = hold(r.lane);
+    if (h) { skip(r, 'held', `${heldWhy(h)}: not landed`); continue; }
     if (r.gate === 'door') { out.skips[r.branch] = { tip: r.tip, kind: 'door', why: `native-touching (${(r.native_files || []).join(', ')}): the controller lands it (door work)` }; continue; }
     if (r.gate !== 'stage') continue;
     if (r.red) { out.skips[r.branch] = { tip: r.tip, kind: 'red', why: `red in the merge queue at ${s7(r.red)}: its fix stage merges main itself` }; continue; }
