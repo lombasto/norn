@@ -283,3 +283,38 @@ test('ci-suite --changed BASE: runs only the picked files of BASE...HEAD; nothin
     const b = run(...a); assert.equal(b.status, 2, b.stdout + b.stderr); assert.match(b.stderr, re);
   }
 });
+
+// pr-ask S5 (DEC-a-713; PR #310 left 99 importers to the full suite and turned main red): the PR job's `--max all` runs every test file
+// that imports a changed file; without --max the cap stays 20. Fixture: one module and 22 test files that import it.
+const FXI = path.join(REPO, 'tests', 'fixtures', 'ci-suite-importers');
+const IMPORTERS = fs.readdirSync(path.join(FXI, 'tests')).map(f => `tests/${f}`).sort();
+test('pickTests over 22 importers of one changed module: a cap of 20 leaves 2 (named), no cap (Infinity) leaves none', () => {
+  const read = f => fs.readFileSync(path.join(FXI, f), 'utf8');
+  assert.equal(IMPORTERS.length, 22);
+  const capped = pickTests(['engine/lib/hub.mjs'], IMPORTERS, read, 20);
+  assert.deepEqual([capped.run.length, capped.left], [20, IMPORTERS.slice(20)]);
+  assert.deepEqual(pickTests(['engine/lib/hub.mjs'], IMPORTERS, read, Infinity), { run: IMPORTERS, left: [] });
+});
+
+test('ci-suite --changed BASE --max all: every importer runs and no "left" line; no --max = 20 (the rest named); --max 5 works; --max x is refused', () => {
+  const t = mkTmp('meta-ci-importers-'), g = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8' });
+  fs.cpSync(FXI, t, { recursive: true }); fs.writeFileSync(path.join(t, 'known.txt'), '');
+  g('init', '-q', '-b', 'main'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base');
+  g('switch', '-q', '-c', 'pr'); fs.appendFileSync(path.join(t, 'engine', 'lib', 'hub.mjs'), '// changed\n');
+  g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'pr');
+  const run = (...a) => spawnSync(process.execPath, [CI, '--known', 'known.txt', '--concurrency', '6', '--changed', 'main', ...a], { cwd: t, encoding: 'utf8' });
+  const started = r => [...r.stdout.matchAll(/ci-suite: start (\S+)/g)].map(m => m[1]).sort();
+  const all = run('--max', 'all');
+  assert.equal(all.status, 0, all.stdout + all.stderr);
+  assert.match(all.stdout, /1 file\(s\) changed since main: 22 test file\(s\) picked/);
+  assert.deepEqual(started(all), IMPORTERS);
+  assert.doesNotMatch(all.stdout, /left to the full suite/);
+  const def = run();
+  assert.equal(def.status, 0, def.stdout + def.stderr);
+  assert.deepEqual(started(def), IMPORTERS.slice(0, 20));
+  assert.match(def.stdout, /2 more import a changed file, left to the full suite after the merge: tests\/i21\.test\.mjs tests\/i22\.test\.mjs/);
+  const five = run('--max', '5');
+  assert.equal(five.status, 0, five.stdout + five.stderr);
+  assert.deepEqual(started(five), IMPORTERS.slice(0, 5));
+  for (const v of ['x', 'All', '-1']) { const b = run('--max', v); assert.equal(b.status, 2, b.stdout + b.stderr); assert.match(b.stderr, /--max needs a number of files >= 0 or all/); }
+});
