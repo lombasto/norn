@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fwd } from './config.mjs';
 import { idNum as num } from './records.mjs';
 import { isLanded } from './deliverables.mjs';
+import { laneIndex } from './laneindex.mjs';
 
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
@@ -47,8 +48,9 @@ export function writerOf(mtime, runs) {
   const t = Date.parse(mtime);
   return [...runs].sort((a, b) => num(b.id) - num(a.id)).find(r => startOf(r) - 60e3 <= t && t <= endAt(r) + 120e3)?.id ?? null;
 }
-/** the lane's runs (helpers aside), from a loadState fold's items */
-export const laneRuns = (lane, items) => Object.values(items || {}).filter(r => r.kind === 'run' && r.data?.lane === lane && r.data.role !== 'helper');
+/** the lane's runs (helpers aside), newest first, from a loadState fold's items; ix = laneIndex(items) (laneindex.mjs), passed by a caller
+ *  that reads many lanes, else built here - the same for every reader below */
+export const laneRuns = (lane, items, ix = laneIndex(items)) => ix.runs(lane).filter(r => r.data.role !== 'helper');
 /** files -> [{ group, label, files [{ ..., group, run }] }] in GROUPS order, empty groups dropped; the report's notes files after the plan */
 export function groupOutputs(files, runs = []) {
   const fs2 = files.map(f => ({ ...f, group: groupOf(f.rel), run: writerOf(f.mtime, runs) }));
@@ -56,8 +58,8 @@ export function groupOutputs(files, runs = []) {
   return GROUPS.map(([g, label]) => ({ group: g, label, files: fs2.filter(f => f.group === g).sort((a, b) => order(a) - order(b) || a.rel.localeCompare(b.rel)) })).filter(x => x.files.length);
 }
 /** the lane's notes folder: its newest run's NOTES folder, else <state>/notes/<lane> */
-export function notesDirOf(state, lane, items) {
-  const n = laneRuns(lane, items).filter(r => r.data.notes).sort((a, b) => num(b.id) - num(a.id))[0]?.data.notes;
+export function notesDirOf(state, lane, items, ix = laneIndex(items)) {
+  const n = laneRuns(lane, items, ix).find(r => r.data.notes)?.data.notes;
   return path.resolve(n ? (/\.md$/i.test(n) ? path.dirname(n) : n) : path.join(state, 'notes', lane));
 }
 
@@ -218,10 +220,10 @@ const endEv = r => (r?.history || []).findLast(h => ['end', 'lost', 'kill'].incl
 /** a run's outcome once it ended: its end's outcome (done, stopped, handoff, no-result, crash ...), lost or killed; null = not ended */
 export const outcomeOf = r => { const e = endEv(r); return !e ? null : e.ev === 'end' ? r.end?.outcome ?? 'done' : e.ev === 'lost' ? 'lost' : 'killed'; };
 /** the lane's newest run (helpers aside) */
-export const lastRun = (lane, items) => laneRuns(lane, items).sort((a, b) => num(b.id) - num(a.id))[0] ?? null;
+export const lastRun = (lane, items, ix = laneIndex(items)) => laneRuns(lane, items, ix)[0] ?? null;
 /** the owner questions on the lane, newest first: [{ id, title, state, open, ask (posted from the notes), origin, answer { choice, text, by, at } }] */
-export function laneAsks(items, lane) {
-  return Object.values(items).filter(q => q.kind === 'question' && q.data?.lane === lane).sort((a, b) => num(b.id) - num(a.id)).map(q => {
+export function laneAsks(items, lane, ix = laneIndex(items)) {
+  return [...ix.questions(lane)].sort((a, b) => num(b.id) - num(a.id)).map(q => {
     const a = (q.history || []).findLast(h => h.ev === 'answer'), o = a && (q.data.options || []).find(x => x.key === a.data?.choice);
     return { id: q.id, title: q.data.title, state: q.state, open: q.state === 'open', ask: !!q.data.ask, origin: q.data.origin ?? null, brief: q.data.brief ?? null,
       ...(a ? { answer: { choice: a.data?.choice ?? null, text: o?.text ?? a.data?.text ?? null, by: a.by, at: a.ts } } : {}) };
@@ -249,12 +251,12 @@ export function lanePlan(prop, { items = {}, R = { items: {} }, rows = [] } = {}
     stages: prop.stages.map(s => { const d = s.dec ? items[s.dec] : null; return { ...stageWhere(s, { items, R, rows }), ...(d ? { by: d.by, at: d.created } : {}) }; }) };
 }
 /**
- * laneNow({ lane, items, R, rows, prop, written, notes, shipped }) -> { next, status_line, asks_open, cutoff, not_queued }: the Lanes row's
+ * laneNow({ lane, items, R, rows, prop, written, notes, shipped, ix }) -> { next, status_line, asks_open, cutoff, not_queued }: the Lanes row's
  * state after its last run (laneNext) and the run's own last summary line (its `norn done` summary, else NOTES.md's summary section)
  */
-export function laneNow({ lane, items = {}, R = { items: {} }, rows = [], prop = null, written = [], notes = null, shipped = null }) {
-  const r = lastRun(lane, items), outcome = outcomeOf(r), asks = laneAsks(items, lane), open = asks.filter(a => a.open);
-  const notQueued = [...new Set(Object.values(items).filter(q => q.kind === 'question' && q.data?.lane === lane && q.data.ask?.kind === 'not-queued' && q.state === 'open').flatMap(q => q.data.ask.briefs || []))];
+export function laneNow({ lane, items = {}, R = { items: {} }, rows = [], prop = null, written = [], notes = null, shipped = null, ix = laneIndex(items) }) {
+  const r = lastRun(lane, items, ix), outcome = outcomeOf(r), asks = laneAsks(items, lane, ix), open = asks.filter(a => a.open);
+  const notQueued = [...new Set(ix.questions(lane).filter(q => q.data.ask?.kind === 'not-queued' && q.state === 'open').flatMap(q => q.data.ask.briefs || []))];
   const plan = lanePlan(prop, { items, R, rows }), dl = rows.filter(d => d.lane === lane).sort((a, b) => num(b.id) - num(a.id))[0];
   const next = laneNext({ outcome, asks: open, prs: lanePrs(rows, lane), stages: plan?.stages ?? [], notQueued, written, deliverable: isLanded(dl) && dl.state === 'done' ? 'merged' : dl?.state ?? null, shipped, why: dl?.why_not ?? null });
   return { next, status_line: outcome ? r.end?.summary ?? summaryLine(notes) : null, asks_open: open.length, cutoff: r?.end?.cutoff ?? null, not_queued: notQueued };
