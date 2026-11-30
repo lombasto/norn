@@ -85,6 +85,19 @@ test('solve-shack model-tab-residual-trail: parked "archive refused" with DLV-24
   assert.equal(loadState(state).items[`L:${L}`].state, 'archived');
 });
 
+test('Sappers DEC-99: a shipped lane whose newest run ended STOPPED waits for the review of that run, then the tick archives it', () => {
+  const state = mkTmp('lt-review-');
+  lane(state, 'p1'); const b = run(state, 'p1', -28, 'done'); const s = run(state, 'p1', -2, 'stopped');
+  const d = dlv(state, 'p1', { run: b }); prEv(state, d, 5, -24); mergedEv(state, d, 5, -20);
+  const h = laneHooks(state), rows = laneRules(loadState(state), { now: NOW, shipped: h.shipped, home: h.home });
+  assert.deepEqual(rows.map(x => [x.rule, x.act, x.text]), [['shipped', 'wait', `stopped: waits for the check-in's review of ${s}`]]);
+  assert.deepEqual(tickLanes(state, { now: NOW, git: noGit }), [], 'unreviewed: not archived');
+  assert.equal(loadState(state).items['L:p1'].state, 'active');
+  rec(state, { kind: 'run', ev: 'review', id: s, by: 'checkin', data: { refs: [] } }, -1);
+  assert.deepEqual(tickLanes(state, { now: NOW, git: noGit }).map(x => [x.id, x.rule]), [['L:p1', 'shipped']], 'reviewed: archived');
+  assert.equal(loadState(state).items['L:p1'].state, 'archived');
+});
+
 test('a deliverable copy: another home\'s merged DLV is merged and at its target, never DONE-not-merged', () => {
   const copy = (evs, state = 'open') => ({ id: 'DLV-a-7', home: 'a', state, created: '2026-11-19T10:00:00Z', data: { branch: 'norn/a/x', lane: 'x', delivers: 'x' },
     history: [{ ev: 'create', ts: '2026-11-19T10:00:00Z' }, ...evs] });
@@ -130,7 +143,8 @@ for (const work of ['commit', 'dirty', 'clean', 'branch-only']) test(`lane-live-
   const d = dlv(state, 'next', { repo, tip, run: first }); mergedEv(state, d, 51);
   if (work === 'commit' || work === 'branch-only') { write(repo, 'later', 'unlanded stage'); commitAll(repo, 'later stage'); }
   if (work === 'dirty') write(repo, 'wip', 'uncommitted stage');
-  run(state, 'next', -2, 'stopped', work === 'branch-only' ? {} : { worktree: repo });
+  const s = run(state, 'next', -2, 'stopped', work === 'branch-only' ? {} : { worktree: repo });
+  rec(state, { kind: 'run', ev: 'review', id: s, by: 'checkin', data: { refs: [] } }, -1);   // DEC-99: reviewed, so only the work guard holds it
   const out = tickLanes(state, { now: NOW, project: project(repo) });
   if (work === 'clean') {
     assert.deepEqual(out.map(x => [x.id, x.rule]), [['L:next', 'shipped']], 'A2: no work left to land still ships');
