@@ -78,13 +78,13 @@ test('--sources: the files the runs read, summed per project file (a worktree co
     const id = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'water', stage: 'S1', worktree: wt, transcript: tr } }, at('2026-11-12T08:00:00Z')).id;
     record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { outcome: 'done', exit: 0, usage: { cache_read_input_tokens: 9000, cache_creation_input_tokens: 1000, input_tokens: 10, output_tokens: 10 } } }, at('2026-11-12T09:00:00Z'));
   };
-  run('a', 'C:\\dev\\x-water', [{ file_path: 'C:\\dev\\x-water\\src\\sim.rs' }, { file_path: 'C:/dev/x-water/src/sim.rs', offset: 5, limit: 10 }, { file_path: 'C:/Users/o/notes.md' }]);
+  run('a', 'C:\\dev\\x-water', [{ file_path: 'C:\\dev\\x-water\\src\\sim.rs' }, { file_path: 'C:/dev/x-water/src/sim.rs', offset: 5, limit: 10 }, { file_path: 'D:/elsewhere/notes.md' }]);
   run('b', 'C:/dev/x', [{ file_path: 'C:/dev/x/state/x/wt/map/src/sim.rs' }]);
   const part = { project: 'x', items: Object.values(loadState(st).items), dlvs: [] };
   const u = usageWeek([part], { now: NOW, sources: true });
   const sim = u.files_read.find(z => z.file === 'src/sim.rs');
   assert.deepEqual([sim.runs, sim.reads, sim.whole], [2, 3, 2], 'a worktree path and a wt/<lane> copy are one project file; a read with offset / limit is no whole read');
-  assert.ok(u.files_read.some(z => z.file === 'C:/Users/o/notes.md'), 'a file outside the project keeps its full path');
+  assert.ok(u.files_read.some(z => z.file === 'D:/elsewhere/notes.md'), 'a file outside the project keeps its full path');
   assert.deepEqual(u.files_read.map(z => z.reread), [...u.files_read.map(z => z.reread)].sort((a, b) => b - a));
   const read = u.producers.ranked.find(z => z.key === 'tool:Read');
   assert.equal(u.files_read.reduce((a, z) => a + z.reread, 0), read.reread, 'the files share out the Read producer');
