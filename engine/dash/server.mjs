@@ -32,7 +32,7 @@ import { runSpeedA, isWorker, speedWords } from '../lib/speed.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, isLanded } from '../lib/deliverables.mjs';
 import { lanesView, sortLanes, handoffOf, boardOf, prStep } from '../lib/lanes.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../lib/purpose.mjs';
-import { lanePolicy, laneHooks, laneRulesFile, lanePathsFile } from '../lib/lifecycle.mjs';
+import { lanePolicy, laneHooks, laneRulesFile, lanePathsFile, othersShipped } from '../lib/lifecycle.mjs';
 import { overlapFile, overlapOn, githubRepo } from '../lib/overlap.mjs';
 import { agentsTree, primeAgents, runTalked, tailA, RUN_WINDOWS, RUN_PARTS, windowMs } from '../lib/agents.mjs';
 import { runProgress, workInit, onWork, mergeWork, sessionsOf, laneSteps } from '../lib/progress.mjs';
@@ -52,7 +52,7 @@ import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
 import { limitLines } from '../lib/limitgate.mjs';
 import { newLaneAsync, LaneError } from '../lib/lanenew.mjs';
 import { proposalsOf, primeProposals } from '../lib/proposals.mjs';
-import { laneNow, lanePlan, laneAsks, lanePrs, ownerSummary, walkOutputs, groupOutputs, laneRuns, notesDirOf, lastRun, outcomeOf } from '../lib/laneout.mjs';
+import { laneNow, lanePlan, laneAsks, lanePrs, ownerSummary, walkOutputs, groupOutputs, laneRuns, notesDirOf, lastRun, outcomeOf, NEXT_STATES } from '../lib/laneout.mjs';
 import { loadRoadmap, checkLinks, linkForm, refTerm, writeRoadmapViewAsync, roadmapViewPath, RoadmapError, dlvCopyRow } from '../lib/roadmap.mjs';
 import { proposalOf, addRuleAsync, adoptDecideAsync, adoptApplyAsync, adoptCloseAsync, AdoptError, interviewOf, readExecutor, consentLine, ANSWER_KEYS, RULES_FILE, AGENT_FILES, laneNameOf } from '../lib/adopt.mjs';
 import { lanePaths } from '../lib/lanenew.mjs';
@@ -290,7 +290,7 @@ export function createDashboard(o) {
       // handoffOf's reads (hoHooks): each running run's result.json, a running hand-off resume's transcript / rollout tail
       return Promise.all([prime({ files: [...auditFiles(p, x.items), ...live.map(r => resultPath(p.state, r.id))], stats: live.map(r => hbPath(p.state, r.id)) }),
         primeAgents(live.filter(r => r.data.resume_of), { projectsDir, codexDir, cache })]); }),
-    readA(p.file), readA(path.join(p.state, 'STATUS.md')),
+    readA(p.file), readA(path.join(p.state, 'STATUS.md')), copyItemsAsync(p.state, 'deliverable'),   // the other homes' DLV copies: shippedOf, /api/deliverables
     prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), ...(p.policy_targets || []), ...RECORD_FILES.filter(f => f !== 'records' && f !== 'runs').map(f => path.join(p.state, f + '.jsonl'))],
       stats: [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), path.join(p.state, 'tick.lock'), p.state, (p.project_dir || p.file) && rulesFile(p), ...(p.docs || []).map(d => d.path), ...agentPaths(p).map(([abs]) => abs)] })])
     .concat(o.budgetFile ? [readA(o.budgetFile, '{}')] : [], o.quietFile ? [readA(o.quietFile)] : [], o.liveUsage ? [readA(o.liveUsage)] : []));
@@ -481,11 +481,18 @@ export function createDashboard(o) {
     }
     return { lanes, repo: await repoSlug(p), docs };
   }
+  // away-lanes S2 (MAIL-a-348): a lane's shipped why - this home's own (laneHooks), else for another home's lane othersShipped's over the
+  // cached fold and the primed copies (primeFor), keyed by the lane's name in this home's form. The Lanes rows and the drawer ask it.
+  function shippedOf(p, s = st(p)) {
+    const own = laneHooks(p.state).shipped, me = homeIdOf(p.state)?.id;
+    const away = new Map(othersShipped(p.state, { st: s }).map(x => [laneNameIn(x.id, me), x.why]));
+    return (l, ...r) => own(l, ...r) ?? away.get(l) ?? null;
+  }
   // the overlap cache (the tick / a lane start refresh it; never a fetch here) and the predicted cross-home conflicts ride along for the chips
   function lanes(p, all) {
     const pol = policyOf(p).policy, ov = overlapOn(pol) ? readJsonS(overlapFile(p.state))?.lanes || {} : {};   // pol: lifecycle.mjs's row rule (idle / stopped / archives in n days)
     const s = st(p), pz = l => pauseState(s.items[l.run]);   // RM-37: the lane's latest run: Pause / pausing / Resume
-    return lanesView(s, { all, hbAge: hbAge(p), hbLate: hbLateOf(p), cpu: sweptCpu(p.state, { read: readJsonS }), ...hoHooks(p), prs: openPrs(p), oldDays: pol.done_lanes.old_days, ...lanePolicy(pol), ...laneHooks(p.state) }).map(l => ({ ...l, project: p.name, ...foreign(p, s, l.id), ...(l.run_state === 'running' && ov[l.name]?.overlaps?.length ? { overlap: ov[l.name].overlaps } : {}), ...(ov[l.name]?.conflicts?.length ? { conflicts: ov[l.name].conflicts } : {}), ...(pz(l) ? { pause: pz(l) } : {}) }));
+    return lanesView(s, { all, hbAge: hbAge(p), hbLate: hbLateOf(p), cpu: sweptCpu(p.state, { read: readJsonS }), ...hoHooks(p), prs: openPrs(p), oldDays: pol.done_lanes.old_days, ...lanePolicy(pol), ...laneHooks(p.state), shipped: shippedOf(p, s) }).map(l => ({ ...l, project: p.name, ...foreign(p, s, l.id), ...(l.run_state === 'running' && ov[l.name]?.overlaps?.length ? { overlap: ov[l.name].overlaps } : {}), ...(ov[l.name]?.conflicts?.length ? { conflicts: ov[l.name].conflicts } : {}), ...(pz(l) ? { pause: pz(l) } : {}) }));
   }
   // gap #9: API billing only - one project's $ per lane: today / 7 days / to date (ended runs = the CLI's figure, running = a live estimate)
   const apiOn = ps => billingOf(policyOf(ps[0]))?.type === 'api';
@@ -602,10 +609,12 @@ export function createDashboard(o) {
     const notesFile = [path.join(dir, 'NOTES.md'), r?.data.notes].filter(Boolean);
     await Promise.all([primeProposals(items), prime({ files: notesFile })]);
     const R = loadRoadmap(p.state), files = await walkOutputs(dir), dl = deliverablesOf(p).rows || [], prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
-    const notes = notesFile.map(readText).find(t => t !== null) ?? null;
+    const notes = notesFile.map(readText).find(t => t !== null) ?? null, sh = shippedOf(p)(lane, r);
     const written = r && ['no-result', 'crash', 'lost', 'killed'].includes(outcomeOf(r)) ? files.filter(f => Date.parse(f.mtime) >= Date.parse(r.created) - 60e3) : [];
+    // away-lanes S2: another home's lane has no run here, so laneNext (after a run) says nothing: its shipped why is the line, as on its row
+    const now = { ...laneNow({ lane, items, R, rows: dl, prop, written, notes, shipped: sh }), ...(!r && sh ? { next: { key: 'shipped', words: `${NEXT_STATES.shipped}: ${sh}`, cls: 'ok' } } : {}) };
     return { project: p.name, lane, dir: dir.split(path.sep).join('/'), findings: ownerSummary(notes), outputs: groupOutputs(files, runs), plan: lanePlan(prop, { items, R, rows: dl }),
-      asks: laneAsks(items, lane), prs: lanePrs(dl, lane), ...laneNow({ lane, items, R, rows: dl, prop, written, notes, shipped: laneHooks(p.state).shipped(lane, r) }), written: written.map(f => f.rel),
+      asks: laneAsks(items, lane), prs: lanePrs(dl, lane), ...now, written: written.map(f => f.rel),
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };
   }
   function lanesWithSpend(ps) {

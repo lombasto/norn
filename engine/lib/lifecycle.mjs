@@ -125,10 +125,12 @@ export function laneShippedIn(state, ps = readJsonS(lanePathsFile(state))?.paths
 }
 /** LANE-TRUTH: the other homes' lanes (read-only here) whose work is on main by what this machine holds: their deliverable copies
  * (records.mjs copyItems) by laneShipped, or one of their branches on main in branches.json -> [{ id, home, state, why }]. Listed for
- * that home (`norn deliverables recheck`), never written: a home writes only its own records. */
-export function othersShipped(state) {
+ * that home (`norn deliverables recheck`) and on this home's Lanes page (the dash passes its cached fold `st` and the primed `copies`),
+ * never written: a home writes only its own records. */
+export function othersShipped(state, { st = null, copies = null } = {}) {
   const me = homeOf(state); if (!me) return [];
-  const st = loadState(state), copies = copyItems(state, 'deliverable'), on = new Map((readJsonS(path.join(state, 'branches.json'))?.refs || []).map(r => [r.name, r]));
+  st ??= loadState(state); copies ??= copyItems(state, 'deliverable');
+  const on = new Map((readJsonS(path.join(state, 'branches.json'))?.refs || []).map(r => [r.name, r]));
   return Object.values(st.items).filter(l => l.kind === 'lane' && l.state !== 'archived' && homeOfId(l.id, me.bare_home) !== me.id).flatMap(l => {
     // copyItems has put each copy's lane in this home's form (a/x); the branch names keep the bare name (norn/a/x)
     const home = homeOfId(l.id, me.bare_home), name = laneNameIn(l.id, home), here = laneNameIn(l.id, me.id), dlvs = copies.filter(d => d.home === home && d.data?.lane === here);
