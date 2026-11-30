@@ -5,7 +5,8 @@
 // with every threshold at zero (one more ESLint pass over the touched files, the lint run's tool): each function reports its number
 // and the message carries it. JS only today: ruff's and clippy's numbers are a follow-up.
 import { gitRun, blobs, diffEntries } from './check.mjs';
-import { classOf, areaOf, landings, num, delta } from './loc.mjs';
+import { areaOf, landings, num, delta } from './loc.mjs';
+import { classOf } from './classes.mjs';
 import { parseEslint } from './tools.mjs';
 import { classify, maskClasses, lineText, usesOf, isJs } from './scan.mjs';
 import { graphAt, fans } from '../codegraph.mjs';

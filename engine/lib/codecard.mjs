@@ -17,15 +17,19 @@ import { runTranscript } from './standing.mjs';
 import { transcriptReads } from './readev.mjs';
 import { defaultProjectsDir } from './billing.mjs';
 import { readJsonS } from './fsnap.mjs';
+import { tokensOf, readTokens } from './tokens.mjs';
+import { tokWord } from './codeindex.mjs';
 
-// the one place for the card's thresholds (listed in docs/code-graph.md); tokens are estimated as characters / chars_per_token
-export const CARD_LIMITS = Object.freeze({ tokens: 400, chars_per_token: 4, dependents: 5, partners: 5, tests: 5, subject: 72, min_group: 15 });
+// the one place for the card's thresholds (listed in docs/code-graph.md); tokens are counted by tokens.mjs. The cap keeps the 1,600
+// characters its old 400 (characters / 4) meant: the counter gives 800 for them (0.499 tokens a character over 160 live cards, 2026-11-30)
+export const CARD_LIMITS = Object.freeze({ tokens: 800, dependents: 5, partners: 5, tests: 5, subject: 72, min_group: 15 });
 const NA = 'not indexed', ENDED = ['exited', 'lost', 'killed'];
 const norm = f => String(f).replace(/\\/g, '/').replace(/^\.\//, '');
 export const ageOf = s => (s < 120 ? `${s} s` : s < 7200 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`);
 const ageAt = (iso, now) => Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
-const tokensOf = t => Math.ceil(t.length / CARD_LIMITS.chars_per_token);
-const linesOf = file => { try { const t = fs.readFileSync(file, 'utf8'); return t ? t.split('\n').length - (t.endsWith('\n') ? 1 : 0) : 0; } catch { return null; } };
+// the file on disk, read once -> its lines and what reading it whole costs (tokens.mjs readTokens); not there -> nulls
+const sizeOn = file => { let t; try { t = fs.readFileSync(file, 'utf8'); } catch { return { lines: null, read_tokens: null }; }
+  return { lines: t ? t.split('\n').length - (t.endsWith('\n') ? 1 : 0) : 0, read_tokens: readTokens(t) }; };
 
 /** the cards of `files` (paths relative to the project folder `repo`) -> { cap, not_indexed: { graph, signals, tests }, cards: [Card] }.
  *  graph / signals / impact: the readers' answers when the caller has them (tests), else read here. */
@@ -52,7 +56,7 @@ function cardOf(file, { g, s, im, fan, stamps, repo }) {
   const partners = x ? x.partners.map(p => ({ file: p.file, shared: p.shared, landings: x.landings })) : { na: NA };
   const fixes = !x ? { na: NA } : s.fixes.status !== 'measured' ? { na: `n/a (${s.fixes.reason})` } : { n_90d: x.fixes.n_90d, n_365d: x.fixes.n_365d, last: x.fixes.last[0] ?? null };
   const t = im ? testsFor(im, [file]).rows[0] : null, tests = t?.known ? t.tests : { na: NA };
-  const c = { file, lang: row?.lang ?? null, lines: linesOf(path.join(repo, file)), ...(row?.excluded ? { excluded: row.why } : {}), dependents: deps, partners, fixes, tests, stamps, basis: 'measured' };
+  const c = { file, lang: row?.lang ?? null, ...sizeOn(path.join(repo, file)), ...(row?.excluded ? { excluded: row.why } : {}), dependents: deps, partners, fixes, tests, stamps, basis: 'measured' };
   return { ...c, ...fit(c) };
 }
 
@@ -70,7 +74,7 @@ function fit(c) {
 const more = (shown, n) => (n > shown ? `, +${n - shown} more` : '');
 function render(c, keep, subject) {
   const d = c.dependents, p = c.partners, fx = c.fixes, t = c.tests, st = c.stamps;
-  const what = `${c.file} · ${c.lang ?? 'not a graph language'}, ${c.lines === null ? 'no such file' : `${c.lines} lines`}${c.excluded ? ` · excluded: ${c.excluded}` : ''}`;
+  const what = `${c.file} · ${c.lang ?? 'not a graph language'}, ${c.lines === null ? 'no such file' : `${c.lines.toLocaleString('en-US')} lines, ${tokWord(c.read_tokens)} tokens to read whole`}${c.excluded ? ` · excluded: ${c.excluded}` : ''}`;
   const used = d.na ? `  used by: ${d.na}` : d.n ? `  used by ${d.n} files: ${d.top.slice(0, keep.dependents).join(', ')}${more(keep.dependents, d.n)}` : '  used by: no file';
   const chg = p.na ? `  changes with: ${p.na}` : p.length ? `  changes with: ${p.slice(0, keep.partners).map(x => `${x.file} ${x.shared}/${x.landings}`).join(', ')}${more(keep.partners, p.length)}` : '  changes with: none over the thresholds';
   const sub = x => (x.length > subject ? x.slice(0, subject - 1) + '…' : x);

@@ -50,14 +50,14 @@ test('trace + sources: each turn\'s context growth split into tool output by too
   const s = contextSources(t);
   assert.equal(s.turns, 4); assert.equal(s.cache_read, 10000 + 11200 + 13400);
   const by = Object.fromEntries(s.sources.map(x => [x.key, x]));
-  assert.deepEqual([by['tool:Read'].tokens, by['tool:Read'].reread], [1000, 2000], 'written after call 1: cached by call 2, read by calls 3 and 4');
-  assert.deepEqual([by['tool:test runner'].tokens, by['tool:test runner'].reread], [2000, 2000]);
-  assert.deepEqual([by.injected.tokens, by.injected.reread], [100, 100]);
+  assert.deepEqual([by['tool:Read'].tokens, by['tool:Read'].reread], [931, 1862], 'tokensOf of 4,000 x; written after call 1: cached by call 2, read by calls 3 and 4');
+  assert.deepEqual([by['tool:test runner'].tokens, by['tool:test runner'].reread], [1860, 1860]);
+  assert.deepEqual([by.injected.tokens, by.injected.reread], [99, 99]);
   assert.equal(by.model.cls, 'model'); assert.equal(by['tool:Read'].cls, 'tool'); assert.equal(by.injected.cls, 'injected');
-  assert.ok(Math.abs(by['tool:test runner'].share - 2000 / 34600) < 1e-9);
+  assert.ok(Math.abs(by['tool:test runner'].share - 1860 / 34600) < 1e-9);
   assert.deepEqual(s.standing, { tokens: 10000, reread: 30000, share: 30000 / 34600 });
-  assert.deepEqual(s.max, { tool: 'test runner', chars: 8000, tokens: 2000, at: 2 });
-  assert.ok(Math.abs(s.tool_share - 4000 / 34600) < 1e-9);
+  assert.deepEqual(s.max, { tool: 'test runner', tokens: 1860, at: 2 });
+  assert.ok(Math.abs(s.tool_share - (1862 + 1860) / 34600) < 1e-9);
 });
 
 // one project: 4 ended peers (worker / kestrel-implementer / high, 6M cache reads, 60 turns), one other-agent run (not a peer), and four live runs
@@ -74,7 +74,7 @@ function fixture() {
   runFile(pdir, 'normal', { n: 30 });
   runFile(pdir, 'runaway', { n: 227, ctx0: 60000, grow: 1100 });
   runFile(pdir, 'over', { n: 12, ctx0: 305000, grow: 300 });
-  runFile(pdir, 'spam', { n: 42, ctx0: 5000, grow: 2500, tool: TESTS, result: 10000, big: { at: 3, chars: 100000 } });
+  runFile(pdir, 'spam', { n: 42, ctx0: 5000, grow: 2500, tool: TESTS, result: 10000, big: { at: 3, chars: 160000 } });
   const ids = { normal: start('normal', '2026-11-13T09:59:00Z', { lane: 'docs' }), runaway: start('runaway', '2026-11-13T09:59:00Z'),
     over: start('over', '2026-11-13T09:59:00Z', { lane: 'map' }), spam: start('spam', '2026-11-13T09:59:00Z', { lane: 'tests' }) };
   return { st, pdir, ids, o: { projectsDir: pdir, now: Date.parse('2026-11-13T11:00:00Z') } };
@@ -95,7 +95,7 @@ test('runaway watch: a RUN-576-shaped run passes k x its peers\' median (same ki
   assert.deepEqual(cls(ids.over), ['over-handoff']);
   assert.match(run(ids.over).flags[0].why, /above the hand-off line \(300k\) for the last 12 calls/);
   assert.deepEqual(cls(ids.spam), ['tool-spam']);
-  assert.match(run(ids.spam).flags[0].why, /% of its cache reads are tool output \(test runner \d+ %\); one test runner result ~25k tokens/);
+  assert.match(run(ids.spam).flags[0].why, /% of its cache reads are tool output \(test runner \d+ %\); one test runner result ~37k tokens/);
   // k and the floor are policy: k 10 quiets the runaway; a 100M floor too
   assert.ok(!guardScan(st, { policy: { guard: { k: 10 } } }, o).runs.find(x => x.id === ids.runaway).flags.some(f => f.cls === 'runaway'));
   assert.ok(!guardScan(st, { policy: { guard: { floor_m: 100 } } }, o).runs.find(x => x.id === ids.runaway).flags.some(f => f.cls === 'runaway'));

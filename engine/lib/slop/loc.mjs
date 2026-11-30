@@ -2,22 +2,11 @@
 // (git grep -I -c), no new tool. Classes code / tests / docs / config; generated, vendored and fixtures are counted apart and
 // never in the totals. Per area (folder depth 2) and per language; one point per day along main's first-parent line; churn per
 // landing (git diff --numstat from its first parent) and the "big landing" flag (over BIG_LANDING changed code lines).
-import { gitRun, matchAny, blobs } from './check.mjs';
+import { gitRun, blobs } from './check.mjs';
+import { CLASSES, APART, classOf } from './classes.mjs';
 import { testRegions } from './lang/rs.mjs';
 
 export const BIG_LANDING = 1500;
-export const CLASSES = ['code', 'tests', 'docs', 'config'];
-export const APART = ['generated', 'vendored', 'fixtures'];
-// first match wins: the apart classes before the counted ones
-export const CLASS_RULES = [
-  ['vendored', ['**/vendor/**', '**/third_party/**', '**/node_modules/**']],
-  ['generated', ['**/package-lock.json', '**/*.lock', '**/*.min.js', '**/*.generated.*']],
-  ['fixtures', ['tests/fixtures/**', 'tests/golden/**', '**/testdata/**', '**/__snapshots__/**', '**/snapshots/**']],
-  ['tests', ['tests/**', '**/*.test.*', '**/*.spec.*', '**/test_*.py', '**/*_test.py', '**/*_test.rs']],
-  ['docs', ['**/*.md', '**/*.rst', '**/*.txt', 'docs/**', '**/LICENSE']],
-  ['config', ['**/*.json', '**/*.toml', '**/*.yaml', '**/*.yml', '**/*.ini', '**/.gitignore', '**/.gitattributes']],
-];
-export const classOf = f => CLASS_RULES.find(([, globs]) => matchAny(globs, f))?.[0] || 'code';
 const LANG = { mjs: 'JavaScript', js: 'JavaScript', cjs: 'JavaScript', ts: 'TypeScript', py: 'Python', rs: 'Rust', md: 'Markdown', json: 'JSON', html: 'HTML',
   css: 'CSS', ps1: 'PowerShell', cs: 'C#', sh: 'Shell', toml: 'TOML', yml: 'YAML', yaml: 'YAML', txt: 'Text', wgsl: 'WGSL' };
 export const langOf = f => { const m = /\.([^./]+)$/.exec(f); return m ? LANG[m[1].toLowerCase()] || m[1].toLowerCase() : '(none)'; };

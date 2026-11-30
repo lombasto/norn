@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { locReport, CLASSES, APART, num, delta } from './loc.mjs';
+import { locReport, num, delta } from './loc.mjs';
+import { CLASSES, APART } from './classes.mjs';
 import { sweep, formatSweep } from './sweep.mjs';
 import { hostWrite, slopReport, slopDir, slopHolds, openBlocks, findingLine, meterSeries, slopChecks, slopLandings } from './host.mjs';
 import { activeWaivers } from './waivers.mjs';

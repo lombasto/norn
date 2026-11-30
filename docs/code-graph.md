@@ -569,7 +569,9 @@ exit:   0 answer; 2 usage; 3 n/a ({ ok: false, why } on stdout with --json, else
 `fans`), the code signals' reader (`readSignals`, docs/code-signals.md) and the tests index (`<state>/tests/impact.json`, `testsFor`).
 File paths are relative to the project folder (the graph's file is `prefix + file`).
 
-- **What**: the graph's `lang` (else "not a graph language") and the file's lines on disk; an excluded file says its rule.
+- **What**: the graph's `lang` (else "not a graph language"), the file's lines on disk and what reading it whole costs (`~46.2k tokens to read
+  whole`: tokens.mjs `readTokens`, the text as the Read tool hands it, line numbers included); a file not on disk says `no such file`; an
+  excluded file says its rule. The card counts its own tokens with tokens.mjs `tokensOf` (since 2026-11-30, lane code-tokens S4).
 - **Used by**: the count of files importing it (depth 1, `ALL_KINDS`) and the top `dependents` of them, most depended-on first (their own
   `fans().in`), then by path.
 - **Changes with**: the signals' `partners` (`shared/landings`), at most `partners`; **fixes**: `n_90d`, `n_365d` and the last fix, or the
@@ -578,7 +580,7 @@ File paths are relative to the project folder (the graph's file is `prefix + fil
   and age; every part is measured. A part whose index does not exist (no graph store, no signals, no impact map, or a file the index does
   not hold) reads `not indexed`, and `--json` carries the reason in `not_indexed`. No part starts an index run.
 - Over the cap, the longest list loses its last entry first (counted in `+N more`), then the fix subject shortens.
-- `--json`: `{ cap, not_indexed: { graph, signals, tests }, cards: [{ file, lang, lines, excluded?, dependents: { n, top } | { na },
+- `--json`: `{ cap, not_indexed: { graph, signals, tests }, cards: [{ file, lang, lines, read_tokens, excluded?, dependents: { n, top } | { na },
   partners: [{ file, shared, landings }] | { na }, fixes: { n_90d, n_365d, last } | { na }, tests: [file] | { na }, stamps, basis, text, tokens }] }`.
 
 Workers get it as the MCP tool `norn_code_card` (`{ files: [path] }`, worker profile) under the per-project switch `policy.code.card`:
@@ -592,8 +594,7 @@ Thresholds (`CARD_LIMITS` in engine/lib/codecard.mjs, the one place):
 
 | key | value | meaning |
 |---|---|---|
-| `tokens` | 400 | a card's most tokens (estimated) |
-| `chars_per_token` | 4 | the estimate: characters / this |
+| `tokens` | 800 | a card's most tokens (tokens.mjs): the 1,600 characters the old 400 (characters / 4) meant, at 0.499 tokens a character over 160 live cards |
 | `dependents` | 5 | importers named |
 | `partners` | 5 | partners named |
 | `tests` | 5 | test files named |

@@ -73,7 +73,7 @@ test('measure: turn-1 context, its cache create, total cache reads and turns of 
   assert.equal(roleOfRun({ data: { kind: 'worker', lane: 'water' } }), 'worker');
 });
 
-test('explain: the standing context split into its parts from the first request, ~tokens shared out by characters of the measured turn 1', () => {
+test('explain: the standing context split into its parts from the first request, ~tokens shared out by tokensOf of the measured turn 1', () => {
   const st = mkTmp('meta-sc-'), f = transcriptFile(path.join(path.dirname(st), 'projects'), 'sid-2');
   const h = transcriptHead(f), s = splitParts(h);
   const by = Object.fromEntries(s.parts.map(p => [p.key, p]));
@@ -88,7 +88,7 @@ test('explain: the standing context split into its parts from the first request,
   const old = w(path.join(path.dirname(st), 'old.jsonl'), [L({ type: 'attachment', attachment: { type: 'skill_listing', content: '- a: b\n- p:q: r\n' } }),
     L({ type: 'attachment', attachment: { type: 'hook_additional_context', content: ['x'.repeat(400)] } }), asst(1, '2026-11-13T10:00:00Z', 1000, 1000)].join('\n') + '\n');
   const o = splitParts(transcriptHead(old));
-  assert.equal(o.method, 'attachments'); assert.ok(o.parts.find(p => p.key === 'hooks').tokens === 100);
+  assert.equal(o.method, 'attachments'); assert.ok(o.parts.find(p => p.key === 'hooks').tokens === 94, 'tokensOf of 400 x');
   assert.equal(o.parts.reduce((n, p) => n + p.tokens, 0), 2002);
 });
 

@@ -9,14 +9,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from './policy.mjs';
+import { tokensOf } from './tokens.mjs';
 
 // the one place for the thresholds: a file is in the table when `dependents` or more files import it, or it had `fixes` or more fix
-// landings in the signals' short window; its line is at most `tokens` (estimated as characters / chars_per_token)
-export const WARN_LIMITS = Object.freeze({ dependents: 10, fixes: 3, tokens: 60, chars_per_token: 4 });
+// landings in the signals' short window; its line is at most `tokens` (counted by tokens.mjs). The cap keeps the 240 characters its old 60
+// (characters / 4) meant: the counter gives 115 for them (0.480 tokens a character over the 174 live warn lines, 2026-11-30)
+export const WARN_LIMITS = Object.freeze({ dependents: 10, fixes: 3, tokens: 115 });
 export const WARN_FILE = 'warn.json';
 export const warnFile = state => path.join(state, 'code', WARN_FILE);
 const markFile = (state, run) => path.join(state, 'code', 'warn', `${run}.txt`);
-const tokensOf = t => Math.ceil(t.length / WARN_LIMITS.chars_per_token);
 const files = n => (n === 1 ? '1 file imports this' : `${n} files import this`);
 
 /** one file's line, or null when it is under every threshold. x: the signals' FileSignals; sig: the stored signals object */
@@ -29,8 +30,8 @@ export function warnLine(file, x, sig) {
   // over the cap the partner goes first, then the path keeps its tail
   let line = `${file}: ${parts.join('; ')}${stamp}`;
   if (tokensOf(line) > WARN_LIMITS.tokens && p) line = `${file}: ${parts.slice(0, -1).join('; ')}${stamp}`;
-  const over = line.length - WARN_LIMITS.tokens * WARN_LIMITS.chars_per_token;
-  return over > 0 ? `...${line.slice(over + 3)}` : line;
+  if (tokensOf(line) <= WARN_LIMITS.tokens) return line;
+  for (let k = 1; ; k++) { const cut = `...${line.slice(k)}`; if (tokensOf(cut) <= WARN_LIMITS.tokens) return cut; }   // the fewest head characters to drop
 }
 
 /** the table of the stored signals `sig` (null: none stored -> null) -> { sha, at, basis, limits, files: { file: line } } */

@@ -11,6 +11,7 @@ import { POLICY_MODELS } from './policy.mjs';
 import { advisory } from './advisory.mjs';
 import { realPath } from './config.mjs';
 import { subdirOf } from './monorepo.mjs';
+import { tokensOf } from './tokens.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
 const lc = p => (process.platform === 'win32' ? fwd(p).toLowerCase() : fwd(p));
@@ -18,7 +19,6 @@ const under = (p, dir) => !!dir && (lc(path.resolve(p)) + '/').startsWith(lc(pat
 const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 const isFile = f => { try { return fs.statSync(f).isFile(); } catch { return false; } };
 const gitOut = (cwd, args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 64 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; };
-const tok = s => Math.ceil(String(s).length / 4);
 
 /** id -> { family, title, fix, info? } (REPORT sec. 3.2). META-UX-BUILD S5: fix = the kind of fix the check's findings need (advisory.mjs
  * FIX_KINDS: none of these carries a patch, so drafts or your call with its two ways); info = the kind of its count-level rows */
@@ -226,8 +226,9 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
       if (every) for (const ln of lanes) if (new RegExp(`(?<![\\w-])${ln.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(l)) add(17, 'medium', r, n, `names lane ${ln}, which the records show closed`, 'delete the line, or move it to the lane\'s notes');
       if (every && /\bnever\b/i.test(l) && !enforced(l, enforce)) never.push(n);
     }
-    const t1k = tok(T(r)) / 1000;
-    if (shout >= 3 && shout / Math.max(t1k, 0.1) > 5) add(14, 'low', r, pl.find(x => /\b(?:MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/.test(x.text))?.n, `${shout} shouted words (~${(shout / Math.max(t1k, 0.1)).toFixed(0)} per 1k tokens)`, 'state the rule and its reason in plain case');
+    // limits kept in characters (code-tokens S1): 5 per 1k at chars / 4 = 5 per 4,000 chars = 2.76 per 1k counted tokens; the floor 0.1k = 0.18k
+    const t1k = tokensOf(T(r) ?? '') / 1000;
+    if (shout >= 3 && shout / Math.max(t1k, 0.18) > 2.76) add(14, 'low', r, pl.find(x => /\b(?:MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/.test(x.text))?.n, `${shout} shouted words (~${(shout / Math.max(t1k, 0.18)).toFixed(0)} per 1k tokens)`, 'state the rule and its reason in plain case');
     if (hist.length) add(16, 'medium', r, hist[0], `${hist.length} history line(s) in an always-loaded file (dates, run ids, "was X", "no longer"): l.${hist.slice(0, 8).join(', ')}${hist.length > 8 ? ', ...' : ''}`, 'move the history to a dated note; keep one rule line');
     if (never.length) add(19, 'info', r, never[0], `${never.length} "never" line(s) name no hook, deny rule, test or gate: l.${never.slice(0, 8).join(', ')}`, 'bind the rule with a hook / deny rule / gate, or accept it as prose');
   }
@@ -236,12 +237,13 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
   let desc = 0;
   for (const r of agents) {
     const t = T(r) ?? '', fm = frontOf(t).meta, pol = p.policy?.executors?.[path.basename(r.path, '.md')] || {};
-    desc += tok(`${fm.name || ''}: ${fm.description || ''}`);
+    desc += tokensOf(`${fm.name || ''}: ${fm.description || ''}`);
     const ln = k => t.split(/\r?\n/).findIndex(l => l.startsWith(`${k}:`)) + 1;
     if (fm.model && pol.model && !String(pol.model).toLowerCase().includes(String(fm.model).toLowerCase()) && String(fm.model) !== String(pol.model)) add(21, 'medium', r, ln('model'), `agent model ${fm.model} differs from policy ${pol.model}`, 'drop `model` from the agent file and let policy pick, or align it');
     if (fm.effort && pol.effort && fm.effort !== pol.effort) add(21, 'medium', r, ln('effort'), `agent effort ${fm.effort} differs from policy ${pol.effort}`, 'drop `effort` from the agent file or align it');
   }
-  if (desc > 15000 && agents[0]) add(21, 'medium', agents[0], 1, `agent descriptions total ~${desc} tokens (over 15,000)`, 'shorten the descriptions: each one costs every session');
+  // 27,000 counted tokens = the 60,000 chars that 15,000 at chars / 4 meant (code-tokens S1: chars / 4 was 1.81 times low)
+  if (desc > 27000 && agents[0]) add(21, 'medium', agents[0], 1, `agent descriptions total ~${desc} tokens (over 27,000)`, 'shorten the descriptions: each one costs every session');
   // ---- 22: hooks (keys only) ----
   for (const f of [root && path.join(root, '.claude', 'settings.json'), root && path.join(root, '.claude', 'settings.local.json'), home && path.join(home, '.claude', 'settings.json')].filter(Boolean)) {
     const t = readText(f); if (t == null) continue;

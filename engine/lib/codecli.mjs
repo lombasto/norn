@@ -1,6 +1,8 @@
 // `norn code history` (SPEC dash-owner-1123 s.7): writes <state>/code/index.json, codeindex.mjs's per-file index of the project folder
 // (git only, no model). tickCode is the tick's hook: it starts the verb detached when HEAD moved past the index. codeAt answers the dash's
 // /api/code: the summary (<= 4 numbers) or one part of the Code tab (files | growth | outliers | file | map), read from that one file.
+// Tokens (lane code-tokens S2): the index's per-file tokens summed per folder filter and per top-level area (codeindex.mjs sizeOf), and the
+// file drawer's "to read whole" against the implementer's hand-off line (ctxlimit.mjs); an index without tokens_v has none (null: not built yet).
 // RM-a-66: history also redraws the import-graph map (Code > Map) from the graph it read (codemapgraph.mjs, no model); `norn code map` draws only that.
 // history also stores the code signals (codesignals.mjs, docs/code-signals.md); `norn code signals` prints them, the Files part joins them.
 // RM-a-58: `norn code links` refreshes <state>/code/declinks.json (declinks.mjs: each decision / directive tied to the paths it governs) and
@@ -16,7 +18,10 @@ import { spawn, execFileSync } from 'node:child_process';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './policy.mjs';
 import { projectHome } from './monorepo.mjs';
-import { codeIndex } from './codeindex.mjs';
+import { codeIndex, sizeOf, tokWord } from './codeindex.mjs';
+import { TOKENS_V, readTokens } from './tokens.mjs';
+import { num as int } from './slop/loc.mjs';
+import { ctxLimits, specPolicy } from './ctxlimit.mjs';
 import { drawGraphMap, graphMapAt } from './codemapgraph.mjs';
 import { codeSignals, writeSignals, readSignals, checkLine } from './codesignals.mjs';
 import { graphAt, graphStatus, dependencies, dependents, cycles, reach, symbols, defsByHash, references, callers, ALL_KINDS, LIMITS } from './codegraph.mjs';
@@ -43,7 +48,7 @@ export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [-
   + 'landings to read first against a bug: trace files, their partners, then symptom words; a batch merge judged per member branch; docs/code-signals.md)\n'
   + 'usage: norn code risk <base>..<head> [--project P | --state D] [--repo DIR] [--json]   (where the diff stands against the last 100 landings before '
   + 'its merge base: a percentile, with the numbers that put it there; engine/lib/slop/rules/README.md)\n'
-  + 'usage: norn code card <file>.. | --report [--project P | --state D] [--repo DIR] [--json]   (card = per file in at most ~400 tokens: language and lines, '
+  + 'usage: norn code card <file>.. | --report [--project P | --state D] [--repo DIR] [--json]   (card = per file in at most ~800 tokens: language, lines and the tokens to read it whole, '
   + 'its dependents, the files that change with it, its fixes, its tests and the indexed commits; a part not indexed says so. --report = the policy.code.card '
   + 'A/B groups compared: tokens, files read and done rate per run, refused under 15 runs per group; docs/code-graph.md)\n'
   + 'usage: norn code warn --report [--project P | --state D] [--json]   (the policy.code.warn A/B groups (warn / control) compared like the card\'s: '
@@ -55,7 +60,7 @@ export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [-
   + 'split a file over the file ratchet, break an import cycle, extract from a function over the function ratchet; proposed, never edited; stored for the Slop page)\n'
   + 'usage: norn code graph index|deps|dependents|cycles|reach|symbols|hash|refs|callers|status ...   (the code graph: the file imports and definitions of JS / TS, Python and Rust; '
   + '`norn code graph` alone prints its usage; docs/code-graph.md)';
-export const CODE_FILE = 'index.json', CODE_CAP = 40, CODE_SORTS = ['importance', 'fix_first', 'lines', 'growth', 'churn', 'fan_in', 'file'];
+export const CODE_FILE = 'index.json', CODE_CAP = 40, CODE_SORTS = ['importance', 'fix_first', 'lines', 'tokens', 'growth', 'churn', 'fan_in', 'file'];
 const FLAGS = { history: [], map: [], signals: ['top'], links: [], why: [], suspects: ['trace', 'since', 'top'], risk: [], card: ['report!'], symbol: [], warn: ['report!'], targets: ['top'] }, START_GAP_MS = 10 * 60e3;
 const indexOf = state => path.join(state, 'code', CODE_FILE);
 
@@ -92,11 +97,11 @@ export function codeCmd(argv, { out, err, where, now } = {}) {
   let ix, sig, graph;
   // the graph first: fan_in is its fan-in (norn-code indexes HEAD when the store does not hold it yet)
   try { graph = graphAt({ state: w.state, repo: dir }); ix = codeIndex(dir, { now: now ?? Date.now(), graph }); sig = codeSignals(dir, ix, { now: now ?? Date.now(), state: w.state }); } catch (e) { err(`error: code history: ${String(e.stderr || e.message).trim()} (${dir})`); return 2; }
-  const file = indexOf(w.state), ms = Date.now() - t0, lines = ix.files.reduce((n, x) => n + x.lines, 0);
+  const file = indexOf(w.state), ms = Date.now() - t0, s = sizeOf(ix.files), lines = s.lines;
   const gm = drawGraphMap({ state: w.state, graph });   // the import-graph map from the same graph (n/a stored as n/a)
-  writeSignals(w.state, sig); writeWarnTable(w.state, sig); atomicWrite(file, JSON.stringify(ix));   // the index last: its sha is what the tick checks
-  if (f.json) out(JSON.stringify({ files: ix.files.length, lines, sha: ix.sha, ms }));
-  else out(`code history: ${ix.files.length} files, ${lines} lines at ${ix.sha} in ${(ms / 1000).toFixed(1)} s -> ${file}; signals: fixes ${sig.fixes.status}, ${sig.landings} landings; graph map: ${gm.drawn ? `drawn at ${gm.sha}` : `n/a: ${gm.why}`}`);
+  writeSignals(w.state, sig); writeWarnTable(w.state, sig); atomicWrite(file, JSON.stringify(ix));   // the index last: its sha and tokens_v are what the tick checks
+  if (f.json) out(JSON.stringify({ files: ix.files.length, lines, tokens: s.tokens, test_tokens: s.test_tokens, sha: ix.sha, ms }));
+  else out(`code history: ${ix.files.length} files, ${int(lines)} lines, ${tokWord(s.tokens)} tokens (${s.w1m.toFixed(1)} x a 1M window; tests ${s.tests_pct ?? 0} %) at ${ix.sha} in ${(ms / 1000).toFixed(1)} s -> ${file}; signals: fixes ${sig.fixes.status}, ${sig.landings} landings; graph map: ${gm.drawn ? `drawn at ${gm.sha}` : `n/a: ${gm.why}`}`);
   return 0;
 }
 
@@ -290,7 +295,7 @@ function graphCmd(argv, { out, err, where }) {
   return 0;
 }
 
-/** the tick's hook: `norn code history` detached when HEAD is not the index's sha (not while one started in the last 10 min; the mark is
+/** the tick's hook: `norn code history` detached when HEAD is not the index's sha or its tokens_v is not the counter's TOKENS_V (not while one started in the last 10 min; the mark is
  *  the start time; history redraws the map too), and `norn code links` when main or the records moved -> the tick-log words | null */
 export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
   if (!p?.file || !p.root) return null;
@@ -300,7 +305,8 @@ export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
   return said.length ? said.join('; ') : null;
 }
 function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
-  if (head === readJsonS(indexOf(state))?.sha) return null;
+  const ix = readJsonS(indexOf(state));
+  if (head === ix?.sha && ix?.tokens_v === TOKENS_V) return null;   // a new counter (or an index from before the tokens) re-counts, as a new commit does
   const mark = path.join(state, 'code', 'history.started');
   try { if (now - Number(fs.readFileSync(mark, 'utf8')) < START_GAP_MS) return null; } catch { /* never started: start it now */ }
   fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, String(now));
@@ -327,9 +333,9 @@ function tickLinks(p, state, { metaCmd, spawnFn, now }) {
 // ---- the Code tab's parts ----
 const areaOf = f => (f.includes('/') ? f.split('/')[0] : '.');
 const rowOf = (x, sg) => { const g = x.growth, d = g.at(-1) - g[0];   // sg: the file's signals (none stored for this index: null)
-  return { file: x.file, lines: x.lines, lang: x.lang, growth: g, delta: d, pct: g[0] ? Math.round(100 * d / g[0]) : null, churn_90d: x.churn_90d, rel_churn: x.rel_churn, commits_90d: x.commits_90d, fan_in: x.fan_in, fan_in_why: x.fan_in_why ?? null, importance: x.importance,
+  return { file: x.file, lines: x.lines, tokens: x.tokens ?? null, test_tokens: x.test_tokens ?? null, per_line: x.tokens != null && x.lines ? Math.round(10 * x.tokens / x.lines) / 10 : null, lang: x.lang, growth: g, delta: d, pct: g[0] ? Math.round(100 * d / g[0]) : null, churn_90d: x.churn_90d, rel_churn: x.rel_churn, commits_90d: x.commits_90d, fan_in: x.fan_in, fan_in_why: x.fan_in_why ?? null, importance: x.importance,
     fix_first: sg?.fix_first ?? null, fixes_365d: sg?.fixes?.n_365d ?? null }; };
-const SORT = { importance: (a, b) => b.importance - a.importance || b.churn_90d - a.churn_90d, fix_first: (a, b) => (b.fix_first ?? -1) - (a.fix_first ?? -1) || b.importance - a.importance, lines: (a, b) => b.lines - a.lines, growth: (a, b) => b.delta - a.delta,
+const SORT = { importance: (a, b) => b.importance - a.importance || b.churn_90d - a.churn_90d, fix_first: (a, b) => (b.fix_first ?? -1) - (a.fix_first ?? -1) || b.importance - a.importance, lines: (a, b) => b.lines - a.lines, tokens: (a, b) => (b.tokens ?? -1) - (a.tokens ?? -1), growth: (a, b) => b.delta - a.delta,
   churn: (a, b) => b.churn_90d - a.churn_90d, fan_in: (a, b) => (b.fan_in ?? -1) - (a.fan_in ?? -1), file: () => 0 };
 const sorted = (rows, k) => [...rows].sort((a, b) => SORT[k](a, b) || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
 /** the folders a filter offers: every directory one or two levels deep, with its file count -> [[folder, n]] by name */
@@ -338,13 +344,20 @@ function foldersOf(files) {
   for (const { file } of files) { const p = file.split('/').slice(0, -1); for (let k = 1; k <= Math.min(2, p.length); k++) { const d = p.slice(0, k).join('/'); m.set(d, (m.get(d) ?? 0) + 1); } }
   return [...m].sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
-/** p: { name, state }; url: the request's URL (part, limit, sort, folder, file) -> the summary | a part ({ list: null } etc. while no index) */
+/** a file's tokens as the Read tool hands it to an agent (tokens.mjs readTokens), from its blob at the index's sha: read when the drawer asks,
+ *  as the card reads lines | null (no repo, or git cannot show it) */
+function readTokensAt(p, sha, file) {
+  if (!p.root) return null;
+  try { return readTokens(execFileSync('git', ['-C', projectHome(p), 'show', `${sha}:./${file}`], { maxBuffer: 1 << 28, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })); } catch { return null; /* gone from git: no number */ }
+}
+/** p: { name, state, root, file (its project.json: the implementer's hand-off line) }; url: the request's URL (part, limit, sort, folder, file) -> the summary | a part ({ list: null } etc. while no index) */
 export async function codeAt(p, url) {
   const ix = await fs.promises.readFile(indexOf(p.state), 'utf8').then(JSON.parse, () => null), q = k => url.searchParams.get(k), part = q('part');
   if (part === null) {
     if (!ix) return { project: p.name, index: null, total: null, commands: { history: 'norn code history' } };
-    const top = sorted(ix.files.map(rowOf), 'importance')[0];
-    return { project: p.name, index: { at: ix.at, sha: ix.sha }, total: { files: ix.files.length, lines: ix.files.reduce((n, x) => n + x.lines, 0), added_30d: ix.added_30d, hotspot: top?.file ?? null }, commands: { history: 'norn code history' } };
+    const top = sorted(ix.files.map(rowOf), 'importance')[0], s = sizeOf(ix.files, Boolean(ix.tokens_v));
+    return { project: p.name, index: { at: ix.at, sha: ix.sha }, total: { files: s.files, lines: s.lines, tokens: s.tokens, test_tokens: s.test_tokens, w1m: s.w1m, w200k: s.w200k, added_30d: ix.added_30d, hotspot: top?.file ?? null },
+      commands: { history: 'norn code history' } };
   }
   if (part === 'map') return { map: graphMapAt(p.state) };   // RM-a-66: the import-graph map's line (codemapgraph.mjs)
   let sig = part === 'files' || part === 'file' ? readSignals(p.state) : null;
@@ -354,7 +367,7 @@ export async function codeAt(p, url) {
     if (!rows) return { list: null };
     const sort = CODE_SORTS.includes(q('sort')) ? q('sort') : 'importance', folder = String(q('folder') ?? '').replace(/\/+$/, ''), lim = Number(q('limit'));
     const hit = sorted(rows.filter(r => !folder || r.file.startsWith(`${folder}/`)), sort), shown = hit.slice(0, Number.isInteger(lim) && lim > 0 ? lim : CODE_CAP);
-    return { list: { sort, folder, folders: foldersOf(ix.files), limit: shown.length, matched: hit.length, shown: shown.length, rows: shown, fixes: sig ? sig.fixes : null,
+    return { list: { sort, folder, folders: foldersOf(ix.files), limit: shown.length, matched: hit.length, shown: shown.length, size: sizeOf(hit, Boolean(ix.tokens_v)), rows: shown, fixes: sig ? sig.fixes : null,
       checks: ['fix_first', 'importance'].map(k => ({ rank: k, status: sig?.check?.status === 'measured' ? sig.check[k].status : sig?.check?.status ?? null, line: checkLine(sig?.check ?? null, k) })) } };
   }
   if (part === 'growth') {
@@ -362,7 +375,8 @@ export async function codeAt(p, url) {
     const by = new Map();
     for (const x of ix.files) { const a = areaOf(x.file), s = by.get(a) ?? ix.weeks.map(() => 0); x.growth.forEach((n, i) => { s[i] += n; }); by.set(a, s); }
     const areas = [...by].sort((a, b) => b[1].at(-1) - a[1].at(-1) || (a[0] < b[0] ? -1 : 1)).map(([a, s]) => ({ key: a, label: a, points: s.map((y, i) => ({ x: ix.weeks[i], y })) }));
-    return { days: ix.weeks, areas, fastest: sorted(rows.filter(r => r.delta > 0), 'growth').slice(0, 10) };
+    const sizes = areas.map(a => ({ area: a.key, ...sizeOf(ix.files.filter(x => areaOf(x.file) === a.key), Boolean(ix.tokens_v)) }));   // the chart's areas, in its order
+    return { days: ix.weeks, areas, sizes, fastest: sorted(rows.filter(r => r.delta > 0), 'growth').slice(0, 10) };
   }
   if (part === 'outliers') {
     if (!rows) return { size: [], growth: [], churn: [] };
@@ -371,8 +385,8 @@ export async function codeAt(p, url) {
   }
   if (part === 'file') {
     const x = ix?.files.find(f => f.file === q('file'));
-    const sg = x && sig?.files[x.file];
-    return { file: x ? { ...rowOf(x, sg), born: x.born, bytes: x.bytes, last: x.last, days: ix.weeks, signals: sig ? sig.sha : null, partners: sg ? sg.partners : null, fixes: sg?.fixes ?? null,
+    const sg = x && sig?.files[x.file], read = x && ix.tokens_v ? readTokensAt(p, ix.sha, x.file) : null, handoff = 1000 * ctxLimits(specPolicy({ ctx_from: p.file }), 'implementer').handoff_k;
+    return { file: x ? { ...rowOf(x, sg), read_tokens: read, handoff, read_pct: read === null ? null : Math.round(100 * read / handoff), born: x.born, bytes: x.bytes, last: x.last, days: ix.weeks, signals: sig ? sig.sha : null, partners: sg ? sg.partners : null, fixes: sg?.fixes ?? null,
       fixes_na: sig && sig.fixes.status !== 'measured' ? sig.fixes.reason : null } : null };
   }
   throw new Error(`unknown code part ${part}`);

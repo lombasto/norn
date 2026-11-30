@@ -32,6 +32,7 @@ import { RUST_PARTS, ensurePart, partProblem, binOf, buildOf } from './rustbin.m
 import { frontOf } from './instrchecks.mjs';
 import { repoFacts } from './gitfacts.mjs';
 import { githubRepo } from './overlap.mjs';
+import { tokWord } from './codeindex.mjs';
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export class SetupError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
@@ -369,8 +370,19 @@ function projectFacts(meta, machine, pr) {
   let running = [];
   try { if (exists(state)) running = Object.values(loadState(state).items).filter(i => i.kind === 'run' && i.state === 'running').map(i => i.id); } catch { /* no records */ }
   return { name: pr.name, config: fwd(file), config_ok: !!p, root: p?.root ?? null, root_exists: !!(p?.root && exists(p.root)),
-    managed: readManifest(meta).entries.filter(e => owners(e).includes(pr.name)).length, state, running };
+    managed: readManifest(meta).entries.filter(e => owners(e).includes(pr.name)).length, state, running, code: codeSize(state) };
 }
+/** a project's size from its stored code index (<state>/code/index.json, `norn code history`): read, never counted -> { files, lines, tokens } |
+ *  null (no index, or one without tokens) */
+export function codeSize(state) {
+  let ix = null;
+  try { ix = JSON.parse(fs.readFileSync(path.join(state, 'code', 'index.json'), 'utf8')); } catch { /* not indexed */ }
+  if (!ix?.tokens_v || !Array.isArray(ix.files)) return null;
+  const sum = k => ix.files.reduce((n, x) => n + x[k], 0);   // not codeindex.mjs sizeOf: it imports slop/, which imports this module
+  return { files: ix.files.length, lines: sum('lines'), tokens: sum('tokens') };
+}
+/** the words a project list row ends with: `code ~5.2M tokens, 130k lines` | `code not indexed` */
+export const codeSizeWords = c => (!c ? 'code not indexed' : `code ${tokWord(c.tokens)} tokens, ${c.lines >= 1000 ? `${Math.round(c.lines / 1000)}k` : c.lines} lines`);
 
 export function projectList({ json = false, env = process.env, out }) {
   const meta = metaRoot(env);
@@ -379,7 +391,7 @@ export function projectList({ json = false, env = process.env, out }) {
   const rows = machine.projects.map(pr => projectFacts(meta, machine, pr));
   if (json) { out(JSON.stringify(rows, null, 1)); return 0; }
   if (!rows.length) { out('no projects registered'); return 0; }
-  for (const r of rows) out(`${r.name} ${r.config}${r.config_ok ? '' : ' (UNREADABLE)'} root ${r.root_exists ? 'ok' : 'MISSING'} ${r.root ?? '-'} managed ${r.managed} state ${r.state} running ${r.running.length}${r.running.length ? ' ' + r.running.join(',') : ''}`);
+  for (const r of rows) out(`${r.name} ${r.config}${r.config_ok ? '' : ' (UNREADABLE)'} root ${r.root_exists ? 'ok' : 'MISSING'} ${r.root ?? '-'} managed ${r.managed} state ${r.state} running ${r.running.length}${r.running.length ? ' ' + r.running.join(',') : ''} ${codeSizeWords(r.code)}`);
   return 0;
 }
 

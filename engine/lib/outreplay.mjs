@@ -3,20 +3,20 @@
 // model call. Sources: a Claude run's final JSON in <state>/logs/<lane>-<YYYYMMDD>-<HHMMSS>-<id>.json names its session_id -> the
 // transcript <claude projects>/<slug>/<sid>.jsonl holds every Bash / PowerShell result; a Codex run's `codex exec` log in the same
 // folder holds its commands and outputs (no per-call token use, no cost: counted in the family table, never in the saving).
-// Check-in runs (checkin-*) are not worker runs and are left out. Tokens are characters / 4 (an estimate, labelled so). A cut token
+// Check-in runs (checkin-*) are not worker runs and are left out. Tokens are counted by tokens.mjs (an estimate, labelled so). A cut token
 // saves one 1 h cache write when it enters and one cache read per later API call of its session; dollars are that weighted share of
 // the run's recorded total_cost_usd (cost.mjs WEIGHTS). Upper bound: no compaction assumed. The filters here are the SPEC section 2
 // filters as a measuring stick only; the shipped ones (S2) live in norn-hook. Doc: docs/TESTING.md, "Output replay".
 import fs from 'node:fs';
 import path from 'node:path';
 import { WEIGHTS, fromUsage } from './cost.mjs';
+import { tokensOf, TOKEN_METHOD } from './tokens.mjs';
 
 // every threshold of the replay, in one place (listed in docs/TESTING.md, "Output replay")
 export const REPLAY = {
-  chars_per_token: 4,                  // estimate, no tokenizer (the theme bans model calls)
   gate_share: 0.01,                    // gate: the test/build/install ceiling on wrap-eligible calls >= 1 % of the runs' cache reads
   rerun_window: 3,                     // reported, not gated (DEC-a-582: the wrap skips cut calls): a re-run = the same command (before its first pipe) within the next 3 shell calls
-  ceiling_extra: 400,                  // the ceiling filter keeps the KEEP lines + this many characters
+  ceiling_extra: 400,                  // the ceiling filter keeps the KEEP lines + this many characters of the other lines
   since_days: 31,                      // the default window
   w_write: WEIGHTS.cache_create_1h, w_read: WEIGHTS.cache_read,
 };
@@ -110,7 +110,7 @@ export function outputReplay({ state, projectsDir, since, now = Date.now() }) {
   const logs = path.join(state, 'logs'), day = since.replace(/-/g, ''), idx = transcriptIndex(projectsDir), names = (() => { try { return fs.readdirSync(logs); } catch { return []; } })();
   const fresh = () => Object.fromEntries(FAMILIES.map(f => [f, { results: 0, cut: 0, chars: 0, sizes: [] }])), F = fresh(), C = fresh();   // Claude / Codex
   const S = Object.fromEntries(SAVINGS.map(k => [k, { tokens: 0, usd: 0 }]));
-  const runs = { claude: 0, codex: 0, na: [] }, tot = { cache_read: 0, usd: 0 }, rr = { cut: 0, rerun: 0 }, ex = {}, T = REPLAY.chars_per_token;
+  const runs = { claude: 0, codex: 0, na: [] }, tot = { cache_read: 0, usd: 0 }, rr = { cut: 0, rerun: 0 }, ex = {};
   const count = (calls, A) => { const prev = [];   // the family table per harness; re-runs on Claude runs (as the saving)
     for (const c of calls) { const f = fam(c.cmd), a = A[f], cut = piped(c.cmd); a.results++; a.cut += cut; a.chars += c.out.length; a.sizes.push(c.out.length);
       if (A === F && RERUN_FAMS.has(f)) { const base = x => x.split('|')[0].replace(/\s+2>&1\s*$/, '').trim(); rr.cut += cut;
@@ -128,15 +128,17 @@ export function outputReplay({ state, projectsDir, since, now = Date.now() }) {
     const t = idx.get(j.session_id); if (!t) { runs.na.push({ run, reason: `no transcript for session ${j.session_id} under ${projectsDir}` }); continue; }
     const { rounds, calls } = claudeCalls(fs.readFileSync(t, 'utf8')), u = fromUsage(j.usage || {}), cost = Number(j.total_cost_usd) || 0;
     runs.claude++; tot.cache_read += u.cache_read; tot.usd += cost; count(calls, F);
-    const add = (k, chars, rem) => { if (chars <= 0) return; const tok = chars / T; S[k].tokens += tok * rem; if (u.weighted > 0) S[k].usd += tok * (REPLAY.w_write + rem * REPLAY.w_read) / u.weighted * cost; };
+    const add = (k, tok, rem) => { if (tok <= 0) return; S[k].tokens += tok * rem; if (u.weighted > 0) S[k].usd += tok * (REPLAY.w_write + rem * REPLAY.w_read) / u.weighted * cost; };
     for (const c of calls) { const f = fam(c.cmd), rem = Math.max(0, rounds - c.round), lines = c.out.split('\n'), cr = lines.filter(x => CRLF.test(x)), why = skipReason(c.cmd, c);
-      add('all_shell', c.out.length, rem); if (cr.length > 1 && (!why || why === 'no filter matches')) add('crlf_all', cr.slice(1).join('\n').length, rem);
+      const all = tokensOf(c.out);   // every saving is the output's tokens less the kept text's tokens
+      add('all_shell', all, rem); if (cr.length > 1 && (!why || why === 'no filter matches')) add('crlf_all', tokensOf(cr.slice(1).join('\n')), rem);
       if (f === 'other') continue;
       if (why) ex[why] = (ex[why] || 0) + 1;
-      const strict = c.out.length - trimText(f, c.out).length, cut = c.out.length - lines.filter(x => KEEP.test(x)).join('\n').length - REPLAY.ceiling_extra;
+      // the ceiling keeps the KEEP lines and the first ceiling_extra characters of the other lines
+      const strict = all - tokensOf(trimText(f, c.out)), cut = all - tokensOf(lines.filter(x => KEEP.test(x)).join('\n')) - tokensOf(lines.filter(x => !KEEP.test(x)).join('\n').slice(0, REPLAY.ceiling_extra));
       if (why === 'no filter matches') { add('ceiling_git', cut, rem); continue; }   // git diff / show / log / status: content, the ceiling row only
       if (why) { add('excluded_strict', strict, rem); if (TEST_BUILD.has(f)) add('excluded_ceiling', cut, rem); continue; }
-      add('strict', strict, rem); add('collapse', c.out.length - trimText(f, c.out, { collapse: true }).length, rem);
+      add('strict', strict, rem); add('collapse', all - tokensOf(trimText(f, c.out, { collapse: true })), rem);
       add('ceiling_git', cut, rem); if (TEST_BUILD.has(f)) add('ceiling', cut, rem); }
   }
   const table = A => Object.fromEntries(FAMILIES.map(f => { const { sizes, ...a } = A[f]; sizes.sort((x, y) => x - y); return [f, { ...a, p50: median(sizes, 0.5), p90: median(sizes, 0.9), max: sizes.at(-1) ?? null }]; }));
@@ -145,7 +147,7 @@ export function outputReplay({ state, projectsDir, since, now = Date.now() }) {
   const share = S.ceiling.share_cache_read, rshare = rr.cut ? rr.rerun / rr.cut : null;
   const gate = share === null ? { met: null, why: 'no Claude run with recorded cache reads in the window' }
     : { met: share >= REPLAY.gate_share, ceiling_share: share };
-  return { at: new Date(now).toISOString(), since, estimate: `tokens = characters / ${T}`, measured: 'replayed on the recorded transcripts and Codex logs', thresholds: REPLAY,
+  return { at: new Date(now).toISOString(), since, estimate: TOKEN_METHOD, measured: 'replayed on the recorded transcripts and Codex logs', thresholds: REPLAY,
     runs, totals: tot, families, savings: S, skipped: ex, rerun: { ...rr, share: rshare }, gate };
 }
 
@@ -155,7 +157,7 @@ const LABEL = { strict: 'strict filters (SPEC s.2)', collapse: '+ CRLF warning c
 export function replayLines(r) {
   const rows = h => FAMILIES.map(f => { const a = r.families[h][f]; return `  ${h.padEnd(7)} ${f.padEnd(8)} ${String(a.results).padStart(7)} ${`${a.cut} (${a.results ? Math.round(100 * a.cut / a.results) : 0} %)`.padStart(14)} ${M(a.chars).padStart(9)} M  ${[a.p50, a.p90, a.max].map(x => x ?? '-').join(' / ')}`; });
   const S = r.savings, g = r.gate;
-  return [`output replay since ${r.since}: ${r.runs.claude} Claude run(s), ${r.runs.codex} Codex log(s), ${r.runs.na.length} n/a; ${M(r.totals.cache_read)} M cache reads, $${r.totals.usd.toFixed(2)} spend (${r.estimate}, an estimate)`,
+  return [`output replay since ${r.since}: ${r.runs.claude} Claude run(s), ${r.runs.codex} Codex log(s), ${r.runs.na.length} n/a; ${M(r.totals.cache_read)} M cache reads, $${r.totals.usd.toFixed(2)} spend (tokens counted by tokens.mjs, an estimate)`,
     '  harness family   results  cut by agent     chars     p50 / p90 / max chars', ...rows('claude'), ...(r.runs.codex ? rows('codex') : []),
     '  saving (Claude runs, wrap-eligible calls; Codex logs carry no per-call tokens or cost): cache-read tokens saved / share of cache reads / dollars / share of spend',
     `  calls of a filtered family the wrap skips: ${Object.entries(r.skipped).map(([k, v]) => `${v} ${k}`).join(', ') || 'none'}`,
