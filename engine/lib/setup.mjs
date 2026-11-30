@@ -32,7 +32,7 @@ import { RUST_PARTS, ensurePart, partProblem, binOf, buildOf } from './rustbin.m
 import { frontOf } from './instrchecks.mjs';
 import { repoFacts } from './gitfacts.mjs';
 import { githubRepo } from './overlap.mjs';
-import { sizeOf, tokWord } from './codeindex.mjs';
+import { tokWord } from './tokens.mjs';
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export class SetupError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
@@ -378,8 +378,8 @@ export function codeSize(state) {
   let ix = null;
   try { ix = JSON.parse(fs.readFileSync(path.join(state, 'code', 'index.json'), 'utf8')); } catch { /* not indexed */ }
   if (!ix?.tokens_v || !Array.isArray(ix.files)) return null;
-  const s = sizeOf(ix.files);
-  return { files: s.files, lines: s.lines, tokens: s.tokens };
+  const sum = k => ix.files.reduce((n, x) => n + x[k], 0);   // not codeindex.mjs sizeOf: it imports slop/, which imports this module
+  return { files: ix.files.length, lines: sum('lines'), tokens: sum('tokens') };
 }
 /** the words a project list row ends with: `code ~5.2M tokens, 130k lines` | `code not indexed` */
 export const codeSizeWords = c => (!c ? 'code not indexed' : `code ${tokWord(c.tokens)} tokens, ${c.lines >= 1000 ? `${Math.round(c.lines / 1000)}k` : c.lines} lines`);

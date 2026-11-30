@@ -18,8 +18,9 @@ import { spawn, execFileSync } from 'node:child_process';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './policy.mjs';
 import { projectHome } from './monorepo.mjs';
-import { codeIndex, sizeOf, tokWord } from './codeindex.mjs';
-import { TOKENS_V, readTokens } from './tokens.mjs';
+import { codeIndex, sizeOf } from './codeindex.mjs';
+import { TOKENS_V, readTokens, tokWord } from './tokens.mjs';
+import { num as int } from './slop/loc.mjs';
 import { ctxLimits, specPolicy } from './ctxlimit.mjs';
 import { drawGraphMap, graphMapAt } from './codemapgraph.mjs';
 import { codeSignals, writeSignals, readSignals, checkLine } from './codesignals.mjs';
@@ -62,7 +63,6 @@ export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [-
 export const CODE_FILE = 'index.json', CODE_CAP = 40, CODE_SORTS = ['importance', 'fix_first', 'lines', 'tokens', 'growth', 'churn', 'fan_in', 'file'];
 const FLAGS = { history: [], map: [], signals: ['top'], links: [], why: [], suspects: ['trace', 'since', 'top'], risk: [], card: ['report!'], symbol: [], warn: ['report!'], targets: ['top'] }, START_GAP_MS = 10 * 60e3;
 const indexOf = state => path.join(state, 'code', CODE_FILE);
-const int = n => n.toLocaleString('en-US');
 
 function parse(verb, argv) {
   const spec = [...FLAGS[verb], 'project', 'state', 'repo', 'json!'], f = ['signals', 'suspects', 'risk', 'card', 'symbol'].includes(verb) ? { _: [] } : {};

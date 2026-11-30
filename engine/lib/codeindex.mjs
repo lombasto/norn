@@ -23,8 +23,6 @@ const langOf = f => { const m = /\.([^./]+)$/.exec(f); return (m && LANG[m[1].to
 const git = (dir, args, input) => execFileSync('git', ['-C', dir, '-c', 'core.quotePath=false', ...args], { input, maxBuffer: 1 << 30, windowsHide: true, timeout: 300000, stdio: ['pipe', 'pipe', 'pipe'] });
 /** a text's line count: its newlines, plus a last line without one (numstat counts it the same way) */
 export const lineCount = buf => { let n = 0; for (let i = buf.indexOf(10); i !== -1; i = buf.indexOf(10, i + 1)) n++; return buf.length && buf[buf.length - 1] !== 10 ? n + 1 : n; };
-/** a token count as words: ~840, ~12.4k, ~5.2M (a token number always carries ~) */
-export const tokWord = n => (n >= 1e6 ? `~${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
 /** the size of some index files (or Code page rows): files, lines, tokens, test_tokens, tests_pct, per_line (tokens a line), the windows;
  *  an index without tokens_v (built: false) has no tokens: those are null, never a guess */
 export function sizeOf(files, built = true) {
