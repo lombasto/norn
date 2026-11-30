@@ -21,8 +21,10 @@ header button,header select{white-space:nowrap}
 /* UI redesign 2026-11-20: the header's worker pool (widgets.mjs poolLine), the check-ins group box (status, Pause, Run tick now) and the
    cog that opens Settings over the page (#setview, a wide drawer) */
 .pool{display:flex;gap:4px 6px;flex-wrap:wrap;white-space:nowrap}.pool>span{cursor:default}.pool .psep{color:var(--mute)}
-.ckbox{display:flex;align-items:center;gap:8px;margin:-6px 0 0;padding:0 8px 4px;border:1px solid var(--line);border-radius:6px;min-width:0}
-.ckbox legend{font-size:11px;color:var(--mute);padding:0 4px}
+.ckbox{display:flex;align-items:center;gap:8px;margin:-6px 0 0;padding:0 8px 4px;border:1px solid var(--line);border-radius:6px}
+.ckbox legend{font-size:11px;color:var(--mute);padding:0 4px}.ckbox button{white-space:normal;min-width:6.5em}#status{min-width:15em}
+/* the picker gives up width before the check-ins status does: the status stays 2-3 lines (not one word a line) with a project picked */
+header #project{min-width:14em}
 .cog{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;flex:none;border-radius:6px;color:var(--ink)}.cog svg{width:20px;height:20px}
 .cog:hover,.cog[aria-current=page]{background:var(--run-bg)}
 .drawer.wide{width:min(1180px,100vw)}#setview-body{flex:1;min-height:0;overflow:auto}

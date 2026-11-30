@@ -46,7 +46,7 @@ export function renderBar(tab, o = {}) {
 export const renderCog = (tab, o = {}) => `<a href="${href(o.project, COG)}" id="tab-${COG}" class="cog" data-tab="${COG}" title="Settings" aria-label="Settings"${tab === COG ? ' aria-current="page"' : ''}>${G.settings}</a>`;
 /** the check-ins group box's status line (ov = the /api/strip answer): the status time (local), check-ins on / the pause mode, a
  *  tick running, the stream live; o: { live, remote (a remote viewer's name) } */
-export const checkinStatus = (ov, o = {}) => `status ${esc(fmtTime(ov.now))} · ${ov.pause ? `<b>${esc(ov.pause.label)}</b>` : 'check-ins <b>on</b>'}${ov.checkin_locked ? ' · tick running' : ''} · ${o.live ? 'live' : 'reconnecting ...'}${o.remote ? ` · remote: ${esc(o.remote)}` : ''}`;
+export const checkinStatus = (ov, o = {}) => `status ${esc(fmtTime(ov.now))} · ${ov.pause ? `<b>${esc(ov.pause.label)}</b>` : 'check-ins <b>on</b>'}${o.project ? ` in ${esc(o.project)}` : ''}${ov.checkin_locked ? ' · tick running' : ''} · ${o.live ? 'live' : 'reconnecting ...'}${o.remote ? ` · remote: ${esc(o.remote)}` : ''}`;
 /** the More sheet (hidden until More opens it): every page not on the bar, under its group heading; the open page marked */
 export function renderMore(tab, o = {}) {
   const h = o.health || {};

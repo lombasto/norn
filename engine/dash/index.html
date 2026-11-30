@@ -26,7 +26,7 @@
   <span class="pool small" id="pool" role="group" aria-label="Agent sessions on this computer"></span>
   <span class="spacer"></span>
   <button class="ghost" id="orc" hidden title="SloppaChoppa: call him up" aria-label="SloppaChoppa"></button>
-  <fieldset class="ckbox" id="ckbox"><legend>Check-ins</legend><span class="mute small" id="status">loading ...</span>
+  <fieldset class="ckbox" id="ckbox"><legend id="ck-legend">Check-ins</legend><span class="mute small" id="status">loading ...</span>
     <button id="pause" aria-expanded="false" aria-controls="pause-pop">Pause &#9662;</button><button id="tick">Run tick now</button></fieldset>
   <div id="pause-pop" class="ppop" hidden aria-label="Pause"></div>
   <a id="tab-settings" class="cog" href="?tab=settings" data-tab="settings" title="Settings" aria-label="Settings"></a>
@@ -143,12 +143,12 @@ async function header(g = get) {
     S.needs = 0; S.usage = null; document.title = pageTitle(0, 'no project yet', look());
     $('#status').textContent = 'no project yet'; $('#pause').disabled = $('#tick').disabled = true; return null;
   }
+  pauseWords();
   const want = S.project, ov = await g(`/api/strip?project=${encodeURIComponent(want)}`);
   if (want !== S.project) return null;
   S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; S.at = Date.now(); pausePaint(); paintStrip(); paintNav(); paintStripCards();
   document.title = pageTitle(S.needs, S.project, look());
-  $('#status').innerHTML = checkinStatus(ov, { live: S.live, remote: REMOTE?.name }); $('#pool').outerHTML = poolLine(ov.pool ?? null, ov.running); setHomeNames(ov.home_names ?? {});
-  $('#pause').disabled = $('#tick').disabled = S.project === 'all';
+  $('#status').innerHTML = checkinStatus(ov, { live: S.live, remote: REMOTE?.name, project: S.project === 'all' ? null : S.project }); $('#pool').outerHTML = poolLine(ov.pool ?? null, ov.running); setHomeNames(ov.home_names ?? {});
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;
   $('#needs-btn').hidden = !S.needs || S.project === 'all'; $('#needs-btn').textContent = `${S.needs} need you`;   // META-CONTROLLER C2: phone header
   return ov;
@@ -790,7 +790,13 @@ document.addEventListener('click', e => {
 $('#pause').onclick = () => { S.pauseOpen = !S.pauseOpen; S.half = null; pausePaint(); };
 // RM-37: the pause menu paints from the last overview (header() repaints it, so an open menu follows the live state)
 function pausePaint() { const m = $('#pause-pop'), open = S.pauseOpen && !!S.ov; m.hidden = !open; $('#pause').setAttribute('aria-expanded', String(open));
-  if (open) m.innerHTML = pauseMenu(S.ov, { now: Date.parse(S.ov.now), half: S.half }); }
+  if (open) m.innerHTML = pauseMenu(S.ov, { now: Date.parse(S.ov.now), half: S.half, project: S.project }); }
+// NORN-PAUSE-NAMES-PROJECT: Pause and the tick act on the picked project only, so their words name it; All projects has no pause of its
+// own (DIR-101), so there they are off and the box's legend says why (their accessible description too)
+function pauseWords() { const all = S.project === 'all', p = $('#pause'), t = $('#tick');
+  $('#ck-legend').textContent = all ? 'Check-ins: pick a project to pause it or run its tick' : 'Check-ins';
+  p.innerHTML = all ? 'Pause &#9662;' : `Pause ${esc(S.project)} &#9662;`; t.textContent = all ? 'Run tick now' : `Run ${S.project}'s tick now`;
+  for (const b of [p, t]) { b.disabled = all; if (all) b.setAttribute('aria-describedby', 'ck-legend'); else b.removeAttribute('aria-describedby'); } }
 $('#tick').onclick = () => act(() => post('/api/checkin', { project: S.project }));
 // ---- META-ADOPT A3: the setup page (Add a project -> What is there -> Reading -> Review -> Set up). Every button is one POST /api/adopt/*
 // (or /api/project/new) with the page token; the step is derived from GET /api/adopt, so a reload / another device lands in the same place ----
