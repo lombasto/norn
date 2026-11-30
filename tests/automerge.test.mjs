@@ -24,8 +24,8 @@ const commit = (repo, file, text, msg) => { fs.writeFileSync(path.join(repo, fil
 // origin (bare) + co/repo on main: base.txt; feat/a (a.txt) pushed
 function buildRepo(root) {
   const origin = path.join(root, 'origin'), repo = path.join(root, 'co', 'repo');
-  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env: GENV });
-  execFileSync('git', ['clone', '-q', origin, repo], { env: GENV, stdio: 'ignore' });
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env: GENV, windowsHide: true });
+  execFileSync('git', ['clone', '-q', origin, repo], { env: GENV, stdio: 'ignore', windowsHide: true });
   g(repo, 'config', 'commit.gpgsign', 'false'); g(repo, 'config', 'core.autocrlf', 'false'); g(repo, 'checkout', '-q', '-b', 'main');
   commit(repo, 'base.txt', 'base\n', 'base'); g(repo, 'push', '-q', '-u', 'origin', 'main');
   g(repo, 'checkout', '-q', '-b', 'feat/a', 'main'); const tip = commit(repo, 'a.txt', 'a\n', 'feat(a): the a file'); g(repo, 'push', '-q', 'origin', 'feat/a');
