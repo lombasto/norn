@@ -122,15 +122,20 @@ export function altsOf(subs) {
     return { key: (k?.[1] ?? String.fromCharCode(97 + i)).toLowerCase(), text, rec: REC_RE.test(text) }; });
   return new Set(out.map(o => o.key)).size === out.length ? out : out.map((o, i) => ({ ...o, key: String.fromCharCode(97 + i) }));
 }
+// a fenced code block (``` / ~~~) quotes markdown, it is no structure: its lines blanked, the line numbers kept
+const unfenced = lines => { let fence = null; return lines.map(l => { const m = /^\s{0,3}(`{3,}|~{3,})/.exec(l);
+  if (m && (!fence || (m[1][0] === fence[0] && m[1].length >= fence.length))) { fence = fence ? null : m[1]; return ''; } return fence ? '' : l; }); };
+const QKEY = /^Q\d+[.:)]\s*/i;
 const ruling = (section, it) => ({ kind: 'ruling', section, line: it.line, text: clean(it.text), ...askParts(it.text), ...(it.subs?.length ? { options: altsOf(it.subs) } : {}) });
 /**
  * ownerAsks(text) -> [{ kind: 'ruling' | 'stopped' | 'not-queued', section, line, text, words?, default?, alts?, stage?, briefs? }]
  * Every ask a NOTES / MERGE-NOTES / plan text makes of the owner: each top-level item of an ask section (or of the list after an ask
- * lead-in line; a section with no list = one ask), the last outcome heading when it is STOPPED, and each 'not queued' line or section
+ * lead-in line; a section with no list = one ask; a section with sub-headings = one ask per sub-heading, its list its options; fenced
+ * code blocks are no structure), the last outcome heading when it is STOPPED, and each 'not queued' line or section
  * with the brief-*.md files it names.
  */
 export function ownerAsks(text) {
-  const lines = String(text ?? '').split(/\r?\n/), heads = headsOf(lines), out = [], seen = new Set();
+  const lines = unfenced(String(text ?? '').split(/\r?\n/)), heads = headsOf(lines), out = [], seen = new Set();
   const push = (a) => { const k = `${a.kind}|${a.line}`; if (!seen.has(k)) { seen.add(k); out.push(a); } };
   for (const h of heads) {
     const end = sectionEnd(lines, heads, h);
@@ -140,6 +145,15 @@ export function ownerAsks(text) {
       continue;
     }
     if (OUTCOME.test(h.text) || !ASK_HEAD.test(h.text) || RULED.test(h.text)) continue;   // a STOPPED heading's ask is the outcome's (below)
+    const subs = heads.filter(x => x.i > h.i && x.i < end), top = Math.min(...subs.map(x => x.level));
+    if (subs.length) {   // one sub-heading per ask ("### Q1. ..."): its top-level list items are its options, its prose its text
+      for (const s of subs.filter(x => x.level === top)) {
+        const send = sectionEnd(lines, heads, s), its = listItems(lines, s.i + 1, send), words = s.text.replace(QKEY, '').trim();
+        const prose = clean([words, ...lines.slice(s.i + 1, send).filter(l => l.trim() && !ITEM.test(l) && !/^\s/.test(l) && !HEAD.test(l))].join(' '));
+        push({ kind: 'ruling', section: h.text, line: s.i + 1, text: prose, ...askParts(prose), words, ...(its.length ? { options: altsOf(its.map(it => it.text)) } : {}) });
+      }
+      continue;
+    }
     const items = listItems(lines, h.i + 1, end);
     if (items.length) for (const it of items) push(ruling(h.text, it));
     else { const body = clean(lines.slice(h.i + 1, end).join(' ')); if (body) push({ kind: 'ruling', section: h.text, line: h.i + 1, text: body, ...askParts(body) }); }
