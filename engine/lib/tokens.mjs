@@ -1,7 +1,7 @@
 // The one token counter: every place Norn turns text into tokens counts here. The count is Claude's. One pass over the UTF-8
 // bytes counts six classes and weighs each. The weights are a least-squares fit to Claude's own counts of the text appended
 // between two API calls: 4,332 turns of this machine's runs (three projects), measured 2026-11-30 in lane code-tokens
-// (sdd-codex-reviews/code-tokens/SPEC-code-tokens.md sec. 2). Error per turn: 3 % at the median, 9 % at the 90th centile
+// (the lane's SPEC-code-tokens.md sec. 2). Error per turn: 3 % at the median, 9 % at the 90th centile
 // (characters / 4 was 45 % low). A non-ASCII character counts 1 (assumed: too rare in the data to fit). Text without spaces or
 // newlines (minified JavaScript) is under-counted. An OpenAI model counts about a third fewer tokens for the same text.
 import { createHash } from 'node:crypto';
