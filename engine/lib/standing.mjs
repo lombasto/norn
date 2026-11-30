@@ -199,6 +199,7 @@ const KEY = '\u0000standing:';
 // META-GUARD R1: the one transcript reader also keeps the run's TRACE - per API message [ts, cache_read, input, cache_create, output]
 // and each piece of text appended to the context ([after call #, source, tokens (tokens.mjs)]: tool:<key> = a tool result, model = the model's own
 // text / thinking / tool inputs, injected = user / hook / mail text) - for the runaway watch and the context-growth split (guard.mjs).
+// code-tokens S7: a Read result's item also names its file and whether the read was whole: [call, 'tool:Read', tokens, path, whole] (guard.mjs fileReads).
 /** a tool use -> its producer key: Bash / PowerShell running tests = 'test runner'; mcp__* = 'MCP'; else the tool name */
 export function toolKey(name, input) {
   if ((name === 'Bash' || name === 'PowerShell') && isTest(input?.command)) return 'test runner';
@@ -210,10 +211,10 @@ const ctok = c => (typeof c === 'string' ? tokensOf(c) : Array.isArray(c) ? c.re
   : b?.type === 'image' ? IMAGE_TOKENS : tokensOf(JSON.stringify(b ?? ''))), 0) : c ? tokensOf(JSON.stringify(c)) : 0);
 // WORK-SIZING S1: the MAIN chain's requests too - reqs = the context of each (usageCtx), uses = [request #, tool, path or command] of
 // each tool use - so sizing.mjs finds the first edit and the commits from this one tailed pass (no second read of the transcript)
-const traceInit = () => ({ seen: new Set(), e: [], items: [], tools: {}, max: null, reqs: [], uses: [] });
+const traceInit = () => ({ seen: new Set(), e: [], items: [], tools: {}, reads: {}, max: null, reqs: [], uses: [] });
 const useArg = (name, i = {}) => (name === 'Bash' || name === 'PowerShell' ? String(i.command ?? '').slice(0, 400) : i.file_path ?? i.notebook_path ?? i.path ?? null);
 function onTrace(c, j) {
-  const m = j.message, put = (src, n) => { if (n > 0) c.items.push([c.e.length, src, n]); };
+  const m = j.message, put = (src, n, ...rd) => { if (n > 0) c.items.push([c.e.length, src, n, ...rd]); };
   if (j.type === 'assistant' && m) {
     const u = m.usage, k = (m.id || '') + ':' + (j.requestId || '');
     if (u && !c.seen.has(k)) {   // the call first: what it wrote is read from the NEXT call on
@@ -223,7 +224,10 @@ function onTrace(c, j) {
     }
     for (const b of Array.isArray(m.content) ? m.content : []) {
       if (b?.type === 'tool_use' && !j.isSidechain) c.uses.push([c.reqs.length - 1, String(b.name ?? ''), useArg(b.name, b.input ?? {})]);   // the lines of one message are contiguous: its request is the last
-      if (b?.type === 'tool_use') { c.tools[b.id] = toolKey(b.name, b.input); put('model', tokensOf(JSON.stringify(b.input ?? {}))); }
+      if (b?.type === 'tool_use') {
+        c.tools[b.id] = toolKey(b.name, b.input); put('model', tokensOf(JSON.stringify(b.input ?? {})));
+        if (b.name === 'Read' && b.input?.file_path) c.reads[b.id] = [String(b.input.file_path), b.input.offset == null && b.input.limit == null];   // the result names its file by tool use id
+      }
       else if (b?.type === 'text') put('model', tokensOf(String(b.text ?? '')));
       else if (b?.type === 'thinking') put('model', tokensOf(String(b.thinking ?? '')));
     }
@@ -232,7 +236,7 @@ function onTrace(c, j) {
     for (const b of m.content) {
       if (b?.type !== 'tool_result') { put('injected', ctok([b])); continue; }
       const key = c.tools[b.tool_use_id] ?? 'tool', n = ctok(b.content);
-      put('tool:' + key, n);
+      put('tool:' + key, n, ...(key === 'Read' && c.reads[b.tool_use_id] ? c.reads[b.tool_use_id] : []));
       if (!c.max || n > c.max.tokens) c.max = { tool: key, tokens: n, at: c.e.length };
     }
   } else if (j.type === 'attachment' && j.attachment?.content) put('injected', ctok(j.attachment.content));
