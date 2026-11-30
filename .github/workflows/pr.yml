@@ -1,6 +1,8 @@
 # META-PR-FAST (RM-29): the fast check of a pull request, target < 3 min wall: three jobs side by side on one Linux runner each -
-# slop (`norn slop check` of the PR's diff: exit 1 = an open BLOCK finding), norn smoke, and the tests of the files the PR changes
-# (`ci-suite --changed`: lib/cisuite.mjs pickTests). The full suite runs after the merge (ci.yml: push to main + nightly), never here.
+# slop (`norn slop check` of the PR's diff: exit 1 = an open BLOCK finding), norn smoke, and the tests of the files the PR changes plus
+# every test file that imports one (`ci-suite --changed --max all`: lib/cisuite.mjs pickTests, no cap: DEC-a-713, a green PR must mean a
+# green main). The full suite runs after the merge (ci.yml: push to main + nightly), never here; it also covers the tests that depend
+# on a changed file without importing it.
 name: pr
 
 on:
@@ -95,9 +97,11 @@ jobs:
       - name: norn smoke
         shell: bash
         run: node engine/bin/norn.mjs smoke
+  # timeout: a hub diff (engine/lib/records.mjs: 172 of 294 test files) runs nearly the whole suite; ci.yml's full ubuntu suite took
+  # 7.2-8.1 min at concurrency 3 (runs 46486805611, 46482145428; job 8.0-8.9 min), so 20 min holds it with more than 2x margin.
   tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -137,4 +141,4 @@ jobs:
           done
       - name: the tests of the changed files (fails only on a red not in tests/KNOWN-REDS.txt)
         shell: bash
-        run: node engine/bin/ci-suite.mjs --changed "origin/${{ github.base_ref }}" --concurrency 4
+        run: node engine/bin/ci-suite.mjs --changed "origin/${{ github.base_ref }}" --max all --concurrency 4
