@@ -24,7 +24,7 @@ import { slopOn } from './policy.mjs';
 import { inDir, gateText } from './monorepo.mjs';
 import { loadRoadmap } from './roadmap.mjs';
 import { rowLookItems, lookHold } from './look.mjs';
-import { landPass } from './landing.mjs';
+import { landPass, laneHolds, heldWhy } from './landing.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { noteMqWhy } from './mqwhy.mjs';
 
@@ -134,13 +134,16 @@ export function ensureScratch(cfg, git = makeGit()) {
  * Merge main into one queue row's branch and push it - never a rebase, never a force-push (owner rule). Only when the branch is
  * behind, its rehearsal is clean, its worktree is clean, at the pushed tip, and has no live writer lock (the update takes that
  * lock while it works, so no run starts under it). A branch checked out nowhere is updated in the scratch worktree.
+ * A held lane (held(row) -> its hold: norn lane claim) is the holder's: no update.
  * A conflict (main moved under the rehearsal) = `git merge --abort` + the existing resolve path (norn deliverables resolve).
  * Returns { id, action: updated | skip | conflict | failed, why, sha? }.
  */
-export function autoUpdate(row, { cfg, locksDir, git = makeGit(), acquire = acquireLock, staleMs, merging = () => null } = {}) {
+export function autoUpdate(row, { cfg, locksDir, git = makeGit(), acquire = acquireLock, staleMs, merging = () => null, held = () => null } = {}) {
   const R = cfg.remote, B = row.branch, res = (action, why, x = {}) => ({ id: row.id, branch: B, action, why, ...x });
   const m = merging(row);
   if (m) return res('skip', `lane ${row.lane ?? B} has a live MERGE run ${m}: no update under its tested merge (merge-land judges the branch as tested)`);
+  const h = held(row);   // DEC-99: the holder gates and merges this branch; a merge of main pushed under it leaves its PR head off main
+  if (h) return res('skip', `${heldWhy(h)}: no update`);
   if (row.red) return res('skip', `red in the merge queue at ${row.red.slice(0, 7)}: its fix stage merges main itself`);
   if (!row.behind) return res('skip', 'current with main');
   if (row.rehearsal && !row.rehearsal.clean) return res('skip', `${rehearsalWord(row)}: the resolve path (norn deliverables resolve ${row.id})`);
@@ -227,8 +230,8 @@ export function mergingRun(stateDir, row) {
 }
 /** one update pass over the queue (score order): autoUpdate per row; the rows of a fresh view. Returns [{ id, branch, action, why }] */
 export function updatePass({ stateDir, project = {}, locksDir, git = makeGit(), now = Date.now(), acquire } = {}) {
-  const { rows, cfg } = mergeQueue({ stateDir, project, now, git });
-  return rows.map(r => autoUpdate(r, { cfg, locksDir: locksDir || path.join(path.dirname(path.resolve(stateDir)), 'locks'), git, ...(acquire ? { acquire } : {}), merging: row => mergingRun(stateDir, row) }));
+  const { rows, cfg } = mergeQueue({ stateDir, project, now, git }), hold = laneHolds(stateDir, now);
+  return rows.map(r => autoUpdate(r, { cfg, locksDir: locksDir || path.join(path.dirname(path.resolve(stateDir)), 'locks'), git, ...(acquire ? { acquire } : {}), merging: row => mergingRun(stateDir, row), held: row => hold(row.lane) }));
 }
 
 // ---------- 3. batch + bisect (Bors; Gas Town batch.go:11-33 batch max, 202-210 + 485-490 retry once then bisect; engineer.go:74-86,
@@ -271,10 +274,13 @@ export async function runGate(gate, { cwd, log, state, heavy = true, locksDir, a
 // RM-44 D1: the door - door(row, sha) -> its open BLOCK count (the stored check of that sha, or the check run now); a door that
 // throws (no main, an unreadable sha) leaves the row out. Slop off (META-BETA-PREP): the caller passes () => 0.
 // skips: filled with the reason of each batchable row left out (queueSkips: the Lanes "why not"); the row's own fields say the rest.
-export function pickBatch(rows, { cfg, mq, stateDir, locksDir, writer = laneWriter, door = (r, sha) => doorCheck({ state: stateDir, repo: r.repo || cfg.repo, branch: r.branch, head: sha }).open.length, skips = {} }) {
+// held: lane -> its live hold (DEC-99: a held lane's row is the holder's to land, never batched; its MERGE would run on lane mq, past the hold).
+export function pickBatch(rows, { cfg, mq, stateDir, locksDir, writer = laneWriter, door = (r, sha) => doorCheck({ state: stateDir, repo: r.repo || cfg.repo, branch: r.branch, head: sha }).open.length, skips = {}, held = laneHolds(stateDir) }) {
   const pick = [], s7 = s => String(s || '').slice(0, 7), skip = (r, kind, why) => { skips[r.id] = { tip: r.tip, kind, why }; };
   for (const r of rows) {
     if (r.gate !== 'batch' || r.word !== 'clean') continue;
+    const h = held(r.lane);
+    if (h) { skip(r, 'held', `${heldWhy(h)}: not batched`); continue; }
     if (pick.length >= cfg.batch_max) { skip(r, 'busy', `the batch is full (batch_max ${cfg.batch_max}): the next pass`); continue; }
     const live = writer({ state: stateDir, locksDir, lane: r.lane, worktree: null });
     const sha = live ? r.done_tip : r.tip;
@@ -402,7 +408,7 @@ function finish(stateDir, rec, k, { cfg, project, git }) {
 
 // META-SLOP-A (Fable: Norn's own mess is fixed in Norn): a batch that landed or was abandoned leaves no mq/batch-<n> behind
 // (31 were left on 11-14). The scratch worktree is detached first: git refuses to delete a branch a worktree has checked out.
-const BATCH_OVER = new Set(['merged', 'stale', 'red', 'main-red', 'empty', 'slop']);
+const BATCH_OVER = new Set(['merged', 'stale', 'red', 'main-red', 'empty', 'slop', 'held']);
 function dropBatchBranch(stateDir, rec, { cfg, git }) {
   if (!BATCH_OVER.has(rec?.status) || rec.branch_deleted) return;
   git(cfg.scratch, ['checkout', '--quiet', '--force', '--detach'], { allowFail: true });
@@ -474,7 +480,7 @@ async function mergeqPass({ stateDir, project = {}, locksDir, git = makeGit(), n
         fixers = fixesMain(rows, { files: mainRedsOf(redBase).map(t => t.file), base: redBase.base, cfg, git });
         rows = [...rows.filter(r => fixers.includes(r.id)), ...rows.filter(r => !fixers.includes(r.id))];
       }
-      const skips = {}, pick = pickBatch(rows, { cfg, mq, stateDir, locksDir, skips, ...(slopOn(project.policy) ? {} : { door: () => 0 }) });
+      const skips = {}, pick = pickBatch(rows, { cfg, mq, stateDir, locksDir, skips, held: laneHolds(stateDir, now), ...(slopOn(project.policy) ? {} : { door: () => 0 }) });
       noteMqWhy(stateDir, queueSkips(q, { updates: out.updates, picked: pick.map(p => p.id), skips }), { now });
       if (!pick.length) return { ...out, why: 'no batchable row (clean, fast-gated, slop-checked clean, not red at its sha)' };
       const key = ms => ms.map(m => `${m.id}@${m.sha}`).sort().join(' ');
@@ -520,13 +526,17 @@ async function mergeqPass({ stateDir, project = {}, locksDir, git = makeGit(), n
         rec.culprit = { id: res.culprit.id, branch: res.culprit.branch, sha: res.culprit.sha, fix: out.fix.brief };
       }
       writeJ(mqStateFile(stateDir), m2);
-      if (res.green_prefix > 0) finish(stateDir, rec, res.green_prefix, { cfg, project, git });
-      else rec.status = res.status === 'main-red' ? 'main-red' : 'red';
+      // DEC-99: a lane held while the batch gated (records read again, now) is the holder's - the prefix that lands ends before its member
+      const late = laneHolds(stateDir), cut = b.members.findIndex(m => late(m.lane)), prefix = cut < 0 ? res.green_prefix : Math.min(res.green_prefix, cut);
+      if (cut >= 0) rec.held = b.members.filter(m => late(m.lane)).map(m => ({ id: m.id, lane: m.lane, why: heldWhy(late(m.lane)) }));
+      if (prefix > 0) finish(stateDir, rec, prefix, { cfg, project, git });
+      else rec.status = res.status === 'main-red' ? 'main-red' : res.green_prefix > 0 ? 'held' : 'red';
       const slopHeld = rec.status === 'slop';
       rec.done_at = new Date().toISOString();   // the gate probe dates its facts by this
       writeJ(batchFile(stateDir, n), rec);
       dropBatchBranch(stateDir, rec, { cfg, git });   // red / main-red with no green prefix, or an integration push: over now
-      const why = slopHeld ? `batch-${n} gated green, its merged result HELD by slop: ${rec.slop.join('; ')}` : WHY[res.status](rec, m2);
+      const heldNote = rec.held ? `; dropped before it lands: ${rec.held.map(x => `${x.id} (${x.why})`).join(', ')}${b.members.length - cut > rec.held.length ? ' and the member(s) after it (the next batch)' : ''}` : '';
+      const why = (slopHeld ? `batch-${n} gated green, its merged result HELD by slop: ${rec.slop.join('; ')}` : rec.status === 'held' ? `batch-${n} gated ${res.status}, nothing lands` : WHY[res.status](rec, m2)) + heldNote;
       return { ...out, batch: rec, why: why + (m2.batching.off ? `; batching now OFF: ${m2.batching.why}` : '') };
     } finally { clearInterval(hb); }
   } finally { slock.release(); }

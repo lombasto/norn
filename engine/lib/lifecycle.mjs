@@ -7,13 +7,15 @@
 //   idle     an active lane with no live run, and no run at all or none ended for policy.idle_lanes.hours (model-tab-visualization:
 //            a brief, no run, its item on horizon next) - a check-in finding: start it, park it with a why, or archive it
 //   stopped  the latest run exited STOPPED and no run is live: archived by the tick when its work landed anyway (a `norn runs landed`
-//            ruling, or the lane's deliverables merged: solve-shack run-efficiency); else a check-in finding every pass (resume it,
+//            ruling, or the lane's deliverables merged: solve-shack run-efficiency) and that run was reviewed (Sappers RUN-87, DEC-99:
+//            before its review the row waits - the archive would take the worktree a resume needs); else a check-in finding every pass (resume it,
 //            park it with a question, or archive it) - never archived by the tick while its work did not land
 //   archive  a done lane (record done, or its latest run exited DONE) whose work is merged, with no open deliverable (no open PR) and no
 //            live run: the tick archives it policy.done_lanes.archive_days after its end (0 = never). Unlanded branch commits or dirty
 //            worktrees block every tick archive rule; the tick caches that answer for the page and digest. A clean landed worktree goes.
 //   shipped  (LANE-TRUTH) a parked lane, or an active one whose last run ended without DONE, whose work is on main (dlvmerge.mjs
-//            laneShipped) and no live run: the tick archives it at the next tick - parked / stopped + shipped is the contradiction the
+//            laneShipped) and no live run: the tick archives it at the next tick once that run (one that did not end DONE) was reviewed,
+//            waiting for the review before - parked / stopped + shipped is the contradiction the
 //            owner saw on rm29 and model-tab-residual-trail, never a resting state. A done lane that shipped ages out (archive).
 //   dropped  (RM-b-69 S3) a lane ended by a drop (dlvmerge.mjs laneDropped: every deliverable landed or dropped, no newer work): as
 //            shipped - a parked / stopped one archives at the next tick, a done one archive_days after its end; its worktree and
@@ -74,6 +76,10 @@ export function laneRules(st, { now = Date.now(), idleH = IDLE_H, archiveDays = 
     // LANE-TRUTH: a parked lane, or one whose last run ended without DONE, whose work is on main archives at the next tick (its one state
     // is shipped; a done one ages out below). Its words never repeat "stopped" / "parked": the row already says shipped.
     const sh = doneLane ? null : shipped(name, r), dr = doneLane || sh ? null : dropped(name), was = l.state === 'parked' ? 'parked' : r ? `${r.id} ended ${r.end?.outcome ?? r.state}` : 'no run';
+    // Sappers L:p1 RUN-87 (DEC-99): a run that ended without DONE is the check-in's to review before the tick archives its lane - the
+    // archive removes the worktree the review may resume in. Its review (records.mjs `review`, norn runs review) lets the tick act.
+    const unreviewed = !!b && ['exited', 'lost', 'killed'].includes(b.state) && b.end?.outcome !== 'done' && !b.review, waits = `stopped: waits for the check-in's review of ${b?.id}`;
+    if (sh && unreviewed) { row('shipped', 'wait', waits, null); continue; }
     if (sh) { row('shipped', 'tick', 'archives at the next tick', `${was}, but its work is on main (${sh})`); continue; }
     if (dr) { row('dropped', 'tick', 'archives at the next tick', `${was}, its work dropped (${dr})`); continue; }
     if (l.state === 'parked') continue;
@@ -93,7 +99,8 @@ export function laneRules(st, { now = Date.now(), idleH = IDLE_H, archiveDays = 
     }
     if (l.state !== 'active') continue;
     if (r?.state === 'exited' && r.end?.outcome === 'stopped') {
-      if (landed(name, r)) row('stopped', 'tick', 'stopped, its work landed - archives at the next tick', `stopped (${r.id}) but its work landed (${r.landed ? `ruled landed: ${r.landed.why}` : 'its deliverables merged'})`);
+      if (landed(name, r) && unreviewed) row('stopped', 'wait', waits, null);
+      else if (landed(name, r)) row('stopped', 'tick', 'stopped, its work landed - archives at the next tick', `stopped (${r.id}) but its work landed (${r.landed ? `ruled landed: ${r.landed.why}` : 'its deliverables merged'})`);
       else row('stopped', 'checkin', 'stopped: needs a check-in decision', `${r.id} stopped${r.end.why ? `: ${r.end.why}` : ''} - resume it, park it with a question, or archive it`);
       continue;
     }

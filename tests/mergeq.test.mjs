@@ -7,13 +7,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { record, loadState } from '../engine/lib/records.mjs';
+import { record, loadState, laneId } from '../engine/lib/records.mjs';
 import { renderMergeBrief, briefMarker } from '../engine/lib/mergebrief.mjs';
 import { mergeWtPath } from '../engine/lib/mergewt.mjs';
 import { startRun, lockPath, readiness } from '../engine/lib/runs.mjs';
 import { deliverablesView, askDeliverable, resolveDeliverable } from '../engine/lib/deliverables.mjs';
 import { main } from '../engine/bin/norn.mjs';
-import { mrScore, mergeQueue, formatMq, autoUpdate, mergeqRun, intoSha, mainShaOf } from '../engine/lib/mergeq.mjs';
+import { mrScore, mergeQueue, formatMq, autoUpdate, updatePass, pickBatch, mergeqRun, intoSha, mainShaOf } from '../engine/lib/mergeq.mjs';
 import { mergeConfig } from '../engine/lib/mergecfg.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { tick, gateProbes } from '../engine/lib/tick.mjs';
@@ -442,3 +442,45 @@ test('auto-update leaves native code to the door: no update of a native branch, 
   assert.match(autoUpdate(n, { cfg: mergeConfig(qProject(q.repo)), locksDir: path.join(qs, 'locks') }).why, /native-touching \(crates\/x\/lib\.rs\): its update is door work/);
 });
 
+
+// ---------- Sappers DEC-99: a held lane's branch is the holder's to gate and merge - no update, no batch pick, no batch landing ----------
+const claim = (state, lane, untilMs, now = Date.now()) => (record(state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: lane } }, { now: () => new Date(now), views: false }), record(state, { kind: 'lane', ev: 'claim', id: laneId(lane, state), by: 'controller', data: { until: new Date(untilMs).toISOString() } }, { now: () => new Date(now), views: false }));
+
+test('auto-update: a behind, clean row on a held lane is skipped (no push); an expired hold no longer stops it', () => {
+  const f = remoteFixture();
+  const state = remoteState(f, ['feat/a', 'feat/c']), locks = path.join(path.dirname(state), 'locks');
+  claim(state, 'a', Date.now() + 30 * 60e3);
+  claim(state, 'c', Date.now() - 60e3, Date.now() - 31 * 60e3);   // taken 31 min ago for 30 min: expired
+  const res = Object.fromEntries(updatePass({ stateDir: state, project: { name: 't', root: fwd(f.repo), deliverables: { receipts: [] } }, locksDir: locks }).map(u => [u.branch, u]));
+  assert.equal(res['feat/a'].action, 'skip');
+  assert.match(res['feat/a'].why, /^lane a is held by the controller until \d\d:\d\dZ .*: no update$/);
+  assert.equal(g(f.origin, 'rev-parse', 'feat/a'), f.tips['feat/a'], 'held: no push');
+  assert.equal(res['feat/c'].action, 'updated', res['feat/c'].why);
+});
+
+test('fast gate: a held lane\'s clean row is not picked into a batch (kind held); an expired hold is picked', () => {
+  const state = path.join(tmp('hpick'), 'state', 't');
+  claim(state, 'l1', Date.now() + 30 * 60e3);
+  claim(state, 'l2', Date.now() - 60e3, Date.now() - 31 * 60e3);
+  const row = n => ({ id: `DLV-${n}`, branch: `feat/${n}`, lane: `l${n}`, gate: 'batch', word: 'clean', tip: `${n}`.repeat(7), slop: 0 });
+  const skips = {}, pick = pickBatch([row(1), row(2)], { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: state, writer: () => null, door: () => 0, skips });
+  assert.deepEqual(pick.map(p => p.id), ['DLV-2']);
+  assert.equal(skips['DLV-1'].kind, 'held');
+  assert.match(skips['DLV-1'].why, /^lane l1 is held by the controller .*: not batched$/);
+});
+
+test('fast gate: a member whose lane is held after the pick (while the batch gates) is dropped before the batch lands', async () => {
+  const f = remoteFixture();
+  const state = remoteState(f, ['feat/a', 'feat/c']), locks = path.join(path.dirname(state), 'locks');
+  const project = { name: 't', root: fwd(f.repo), state: fwd(state), briefs_dir: fwd(path.join(path.dirname(state), 'briefs')), deliverables: { receipts: [] }, merge: { gate: { cmd: 'node -e 0', timeout_min: 2, fast: true }, batch_max: 4 }, policy: { slop: { enabled: false } } };
+  let gated = 0;
+  const gateRunner = async (gate, o) => { if (!gated++) claim(state, 'a', Date.now() + 30 * 60e3); fs.mkdirSync(path.dirname(o.log), { recursive: true }); fs.writeFileSync(o.log, ''); return { ok: true, code: 0, ms: 1, timedOut: false, log: fwd(o.log) }; };
+  const r = await mergeqRun({ stateDir: state, project, locksDir: locks, gateRunner, hbMs: 60000 });
+  const b = r.batch;
+  assert.deepEqual(b.members.map(m => m.lane).sort(), ['a', 'c'], 'both picked: the hold came after the pick');
+  assert.deepEqual(b.held.map(h => h.lane), ['a']);
+  assert.ok(!(b.merge_members || []).some(m => m.lane === 'a'), 'the held member is not in what lands');
+  if (b.brief) assert.ok(!fs.readFileSync(b.brief, 'utf8').includes('--branch feat/a'), 'its MERGE brief opens no PR for the held branch');
+  else assert.equal(b.status, 'held');
+  assert.match(r.why, /dropped before it lands: DLV-1 \(lane a is held by the controller/);
+});

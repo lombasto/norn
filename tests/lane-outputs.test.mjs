@@ -109,6 +109,15 @@ test('a lead-in line before a list ("Owner rulings the briefs wait on (each brie
   const qs = '# tg: owner rulings\n\nEach ruling below.\n\nQ1. **What does a MERGE run test?**\n   - (a) **changed** tests plus smoke. Recommended.\n   - (b) full suite.\n\nQ2. **Where does the suite run?**\n   - (a) nightly\n   - (b) **GitHub Actions** (recommended)\n';
   assert.deepEqual(asks(qs).map(a => [a.words, a.options]), [['What does a MERGE run test?', ['a*', 'b']], ['Where does the suite run?', ['a', 'b*']]]);
 });
+// a spec's "Open for the owner" with one sub-heading per ask (Sappers Q-23): one ask per sub-heading, its list = its options
+const SUBHEADS = '# p3 S2\n## 12. Open for the owner\nOne heading each. The recommendation is what the plan builds unless the owner rules otherwise.\n### Q1. How many slots on the bar, and how many off it?\n- **9 on the bar, 3 off it (recommended).** Fits the phone width.\n- 10 on the bar, 2 off it.\n- 12 on the bar.\n- 8 on the bar, 4 off it.\n\nThe bar is the bottom strip.\n### Q2. Does the off-bar list sort by use?\n- Yes, by use.\n- No, fixed order.\n## 13. Tests\n- none\n';
+test('an ask section with sub-headings: one ask per sub-heading, its list items its options; a fenced block is no structure', () => {
+  const xs = ownerAsks(SUBHEADS);
+  assert.deepEqual(xs.map(a => [a.words, a.options?.length]), [['How many slots on the bar, and how many off it?', 4], ['Does the off-bar list sort by use?', 2]]);
+  assert.equal(xs[0].options[0].rec, true); assert.equal(xs[0].section, '12. Open for the owner'); assert.equal(xs[0].line, 4);
+  assert.match(xs[0].text, /The bar is the bottom strip/);
+  assert.deepEqual(ownerAsks('# plan\n## Fault 6\nThe shape:\n\n```\n## 12. Open for the owner\nOne heading each.\n### Q1. How many slots?\n- 9 (recommended)\n```\n\nCause: x.\n'), [], 'a quoted section in a code block');
+});
 
 test('cutoffOf: the CLI\'s "Background tasks still running ... stopping them" line -> the task names', () => {
   assert.deepEqual(cutoffOf('start RUN-296\nBackground tasks still running 10m after the last turn (subagent "Measure test time from run logs"); stopping them. Set X=0 to wait.\nexit=0'), ['Measure test time from run logs']);
@@ -171,6 +180,11 @@ test('postRunAsks: one question per ask (the default recommended, the notes as o
   assert.equal(q1.data.brief, path.join(dir, 'brief-S1.md').replace(/\\/g, '/'));
   assert.equal(q2.data.brief, undefined);
   assert.deepEqual(postRunAsks(state, 'RUN-1'), [], 'no duplicates');
+});
+test('postRunAsks: a spec with one sub-heading per ask posts one question per sub-heading, with its options', () => {
+  const { state } = laneState({ notes: SUBHEADS });
+  assert.equal(postRunAsks(state, 'RUN-1').length, 2);
+  assert.deepEqual(qs(state).map(q => q.data.options.length), [4, 2]);
 });
 
 test('the asks reach the Inbox whatever the exit: no-result, STOPPED, a lost run swept by the tick; a hand-posted ask is not asked twice', () => {

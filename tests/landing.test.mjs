@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { record, loadState } from '../engine/lib/records.mjs';
+import { record, loadState, laneId } from '../engine/lib/records.mjs';
 import { loadDeliverables, deliverablesView } from '../engine/lib/deliverables.mjs';
 import { loadMqWhy } from '../engine/lib/mqwhy.mjs';
 import { laneNow } from '../engine/lib/laneout.mjs';
@@ -148,14 +148,14 @@ test('a conflict with main queues the MERGE naming the files', async () => {
 
 // lane-collide S3 (SPEC 4A.6 merge): the conflict path is kept when the fixed tip lands later - the outcome reads it with the run it queued
 test('landOutcome: a conflict, then the fixed tip lands clean - the deliverable still took the conflict path, with its queued MERGE', async () => {
-  const f = fixture([['feat/c', { 'README.md': 'lane\n' }]], { mainEdit: ['README.md', 'main\n'] }), x = { ...fakeCli(), ...fakeGh() };
+  const f = fixture([['feat/c', { 'engine/c.mjs': 'export const c = 1;\n' }]], { mainEdit: ['engine/c.mjs', 'export const c = 2;\n'] }), x = { ...fakeCli(), ...fakeGh() };
   assert.deepEqual(landOutcome(f.state, 'DLV-1'), { merge: 'none', queued: [] }, 'not tried yet');
   await pass(f, x);
   assert.deepEqual(landOutcome(f.state, 'DLV-1'), { merge: 'conflict', queued: ['RUN-90'] });
   const wt = path.join(f.t, 'wt-c');
   g(wt, 'fetch', '-q', 'origin');
   try { g(wt, 'merge', '-q', '--no-edit', 'origin/main'); } catch { /* the conflict: resolved below */ }
-  fs.writeFileSync(path.join(wt, 'README.md'), 'main\nlane\n'); g(wt, 'add', 'README.md'); g(wt, 'commit', '-q', '--no-edit');
+  fs.writeFileSync(path.join(wt, 'engine/c.mjs'), 'export const c = 3;\n'); g(wt, 'add', 'engine/c.mjs'); g(wt, 'commit', '-q', '--no-edit');
   const tip = g(wt, 'rev-parse', 'HEAD'); g(wt, 'push', '-q', 'origin', 'feat/c');
   record(f.state, { kind: 'deliverable', ev: 'done', id: 'DLV-1', by: 'launcher', data: { tip, done_utc: new Date().toISOString() } }, { views: false });
   const r = await pass(f, x);
@@ -196,6 +196,22 @@ test('a DONE branch the queue skips says why on its deliverable and its Lanes ro
   assert.equal(loadMqWhy(f.state)['feat/d'], undefined);
 });
 
+// Sappers DEC-99: the controller gates and merges a held lane's branch itself - the code landing leaves it alone until the hold ends
+test('a stage-gated row on a held lane is not landed: its skip is kind held (mqwhy shows it); released, it lands', async () => {
+  const f = fixture([['feat/h', { 'engine/h.mjs': 'export const h = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
+  const id = laneId('h', f.state);
+  record(f.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'h' } }, { views: false });
+  record(f.state, { kind: 'lane', ev: 'claim', id, by: 'controller', data: { until: new Date(Date.now() + 30 * 60e3).toISOString() } }, { views: false });
+  const r = await pass(f, x);
+  assert.deepEqual(r.land.landed, [], r.why);
+  assert.equal(r.land.skips['feat/h'].kind, 'held');
+  assert.match(r.land.skips['feat/h'].why, /^lane h is held by the controller until \d\d:\d\dZ/);
+  assert.equal(loadMqWhy(f.state)['feat/h'].kind, 'held');
+  assert.equal(x.calls.length, 0, 'no MERGE queued, no notice');
+  record(f.state, { kind: 'lane', ev: 'release', id, by: 'controller', data: {} }, { views: false });
+  assert.deepEqual((await pass(f, x)).land.landed, ['DLV-1']);
+});
+
 test('landGate: the quick check, never the full suite; a pytest merge gate lends its python and folder; merge.suite = skip runs none', () => {
   const base = 'f'.repeat(40), P = (o = {}) => ({ name: 'p', root: '/r', ...o });
   const plain = landGate(P(), { base, cfg: mergeConfig(P()) });
@@ -204,4 +220,46 @@ test('landGate: the quick check, never the full suite; a pytest merge gate lends
   assert.match(landGate(ss, { base, cfg: mergeConfig(ss) }).cmd, /--base f{40} --python "C:\/v\/python\.exe" --dir "solve-shack"$/);
   assert.doesNotMatch(landGate(ss, { base, cfg: mergeConfig(ss) }).cmd, /pytest tests/, 'never the whole pytest suite');
   assert.match(landGate(P({ policy: { merge: { suite: 'skip' } } }), { base, cfg: mergeConfig(P()) }).skip, /merge\.suite = skip/);
+});
+
+// Sappers fault 7 (MAIL-a-357): on a Rust repo quick-check.mjs counted 0 checks and the landing read that as green (PR #11 landed a
+// red commit). 0 checks is no check: the project's declared merge.gate.cmd runs instead, and with none the controller lands it.
+test('a quick check of 0 checks and no merge.gate.cmd: skipped as no-check, nothing landed, no MERGE queued', async () => {
+  const f = fixture([['feat/r', { 'src/lib.rs': 'pub fn r() {}\n' }]]), x = { ...fakeCli(), ...fakeGh() };
+  const r = await pass(f, x);
+  assert.deepEqual(r.land.landed, [], r.why);
+  assert.equal(r.land.skips['feat/r'].kind, 'no-check');
+  assert.match(r.land.skips['feat/r'].why, /no check exists for this repo: the controller lands it/);
+  assert.equal(loadMqWhy(f.state)['feat/r'].kind, 'no-check');
+  assert.equal(x.prs.size, 0, 'no PR'); assert.deepEqual(x.calls, [], 'no MERGE queued, no notice');
+  const again = await pass(f, x);
+  assert.deepEqual([again.land.landed, again.land.skips['feat/r'].kind], [[], 'no-check'], 'the same tip is not tried again');
+});
+
+test('a quick check of 0 checks with merge.gate.cmd set: the declared gate runs and its exit decides', async () => {
+  for (const [code, landed] of [[1, []], [0, ['DLV-1']]]) {
+    const f = fixture([['feat/r', { 'src/lib.rs': 'pub fn r() {}\n' }]]), x = { ...fakeCli(), ...fakeGh() };
+    const gate = path.join(f.t, 'gate.cjs');
+    fs.writeFileSync(gate, `console.log('the declared gate ran'); process.exit(${code});\n`);
+    f.project.merge = { gate: { cmd: `node "${fwd(gate)}"` } };
+    const r = await pass(f, x);
+    assert.match(fs.readFileSync(path.join(f.state, 'mq', 'land', 'DLV-1-gate.log'), 'utf8'), /, 0 check\(s\)/);
+    assert.match(fs.readFileSync(path.join(f.state, 'mq', 'land', 'DLV-1-declared-gate.log'), 'utf8'), /the declared gate ran/);
+    assert.deepEqual(r.land.landed, landed, r.why);
+    if (code) { assert.equal(r.land.skips['feat/r'].kind, 'gate'); assert.equal(r.land.fallback[0].kind, 'red'); assert.equal(x.prs.size, 0); }
+    else assert.match(r.why, /DLV-1 LANDED by code: PR .* \(gate green\)/);
+  }
+});
+
+test('a STOPPED run\'s commits, then a no-commit DONE run on the lane: not landed (kind not-done), no PR', async () => {
+  const f = fixture([['feat/s', { 'engine/s.mjs': 'export const s = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
+  const wt = path.join(f.t, 'wt-s'), head = f.tips['feat/s'];
+  const run = (outcome) => { const id = record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 's', worktree: fwd(wt) } }, { views: false }).id;
+    record(f.state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome, branch: 'feat/s', head } }, { views: false }); return id; };
+  const stopped = run('stopped'); run('done');
+  const r = await pass(f, x);
+  assert.deepEqual(r.land.landed, [], r.why);
+  assert.equal(r.land.skips['feat/s'].kind, 'not-done');
+  assert.match(r.land.skips['feat/s'].why, new RegExp(`${stopped}'s, which ended stopped`));
+  assert.equal(x.prs.size, 0, 'no PR'); assert.deepEqual(x.calls, []);
 });

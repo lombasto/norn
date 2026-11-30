@@ -2,13 +2,14 @@
 // stages a MERGE through checkins.mjs, and lifecycle.mjs (read by lanes.mjs) must not import checkins (a K10 cycle through standing / agents).
 // The rule and its words: lifecycle.mjs ("path to main": pathWords, lane-paths.json).
 import fs from 'node:fs';
-import { loadState, readEvents, recordsFile, fold, idNum as runNum, laneName, NID } from './records.mjs';
+import { loadState, loadShared, readEvents, recordsFile, fold, idNum as runNum, laneName, NID, holdOf, holdWho, hhmm } from './records.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { stageArgs, isMergeRun, checkinPolicy } from './checkins.mjs';
 import { laneDropped } from './dlvmerge.mjs';
 import { isWork } from './gate.mjs';
 import { LIVE, endTs, lanePathsFile } from './lifecycle.mjs';
+import { landableRun } from './deliverables.mjs';
 
 // DLV-a-237 (DEC-a-681, DEC-a-683): ci-fix lanes are reused and a check-in may not unarchive, so a DONE run can end on an archived lane: its
 // work newer than the lane's last archive takes the path to main (push, path row, PR); an archive after the run's end is the lane's closing
@@ -19,14 +20,14 @@ export const pathLane = (l, r) => ['active', 'done'].includes(l.state) || (l.sta
 /**
  * The tick's step. o: { project (file, root, briefs_dir, policy, deliverables.main, merge.gate.fast), now (ms), git, cli (args) -> { code, out }
  * (the meta CLI; none = nothing can be queued), dry }. Writes lane-paths.json (a lane of dropped work: state dropped, silent);
- * -> [{ id, act: pushed | staged | at_risk | stuck, note }]
- * (at_risk / stuck only when new: a lane that stays so with the same why says nothing again).
+ * -> [{ id, act: pushed | staged | held | at_risk | stuck, note }]
+ * (held / at_risk / stuck only when new: a lane that stays so with the same why says nothing again).
  */
 export function tickPaths(state, { project: p = {}, now = Date.now(), git = makeGit(), cli = null, dry = false } = {}) {
   const st = loadState(state), main = p.deliverables?.main || 'main', cp = checkinPolicy(p.policy);
   const before = readJsonS(lanePathsFile(state))?.paths || {};
   const dlvs = Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');
-  const byLane = {};
+  const byLane = {}, holds = (() => { try { return loadShared(state, 'lane').items; } catch { return {}; } })();
   for (const r of Object.values(st.items)) if (r.kind === 'run' && r.data?.lane && isWork(r.data)) (byLane[r.data.lane] ??= []).push(r);
   const paths = {}, out = [];
   for (const l of Object.values(st.items)) {
@@ -49,6 +50,12 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     if (drop) { set({ state: 'dropped', ...drop }); continue; }
     const live = merges.find(m => LIVE.includes(m.state));
     if (live) { set({ state: 'staged', merge: live.id }); continue; }
+    // DEC-99: a held lane's branch is the holder's to gate and merge: no push, no MERGE staged under it
+    const h = holdOf(holds[l.id], now);
+    if (h) { set({ state: 'held', why: `lane ${name} is held by ${holdWho(h)} until ${hhmm(h.until)}: no push, no merge step` }); found('held'); continue; }
+    // Sappers fault 7: only a DONE run's own commits take the path to main - a later STOPPED run's commits under a no-commit DONE are not pushed nor staged
+    const landable = landableRun(work);
+    if (landable.why) { set({ state: 'stuck', why: `not landable: ${landable.why}` }); found('stuck'); continue; }
     const dirty = wt ? String(git(wt, ['status', '--porcelain'], { allowFail: true }) ?? '').split('\n').filter(s => s.trim()).length : 0;
     const risk = dirty ? `${dirty} uncommitted file(s) in ${wt}` : null;
     // land-push: the push comes before the deliverable check - the run end records a deliverable for every DONE branch, so an open one

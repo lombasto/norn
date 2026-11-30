@@ -97,6 +97,7 @@ test('run-efficiency: a stopped lane whose work landed (norn runs landed) is arc
   const a = start(state, 'run-efficiency', T0 + H), b = start(state, 'stuck-one', T0 + H);
   end(state, a, T0 + 2 * H, 'stopped', 'merge conflict'); end(state, b, T0 + 2 * H, 'stopped', 'needs an owner pick');
   rec(state, { kind: 'run', ev: 'landed', id: a, by: 'checkin', data: { why: 'DEC-9: landed as uncle-chucks PR #6' } });
+  rec(state, { kind: 'run', ev: 'review', id: a, by: 'checkin', data: { refs: [] } });
   const rows = laneRules(loadState(state), { now: T0 + 3 * H, landed: (_, r) => !!r.landed });
   assert.deepEqual(rows.map(x => [x.id, x.rule, x.act]).sort(), [['L:run-efficiency', 'stopped', 'tick'], ['L:stuck-one', 'stopped', 'checkin']]);
   assert.equal(rows.find(x => x.id === 'L:stuck-one').text, 'stopped: needs a check-in decision');
@@ -109,6 +110,23 @@ test('run-efficiency: a stopped lane whose work landed (norn runs landed) is arc
   assert.equal(v.rule?.text, 'stopped: needs a check-in decision', 'the Lanes page says which rule acts');
   const d = digest(state, {}, { now: T0 + 3 * H, git: noGit });
   assert.deepEqual(d.sections.lanes.map(x => [x.id, x.rule]), [['L:stuck-one', 'stopped']]);
+});
+
+test('Sappers RUN-87 (DEC-99): a stopped lane whose earlier work landed waits for the review of its stopped run before the tick archives it', () => {
+  const state = mkTmp('lc-review-');
+  lane(state, 'p1', T0); const a = start(state, 'p1', T0 + H); end(state, a, T0 + 2 * H, 'done');
+  rec(state, { kind: 'run', ev: 'landed', id: a, by: 'checkin', data: { why: 'DEC-1 merged' } });
+  const s = start(state, 'p1', T0 + 3 * H); end(state, s, T0 + 4 * H, 'stopped', 'quota');
+  const landed = () => true;   // its earlier deliverables merged: says nothing about the stopped stage
+  const rows = laneRules(loadState(state), { now: T0 + 4 * H, landed });
+  assert.deepEqual(rows.map(x => [x.id, x.rule, x.act, x.text]), [['L:p1', 'stopped', 'wait', `stopped: waits for the check-in's review of ${s}`]]);
+  rec(state, { kind: 'run', ev: 'landed', id: s, by: 'checkin', data: { why: 'nothing new' } });   // a ruling alone archives nothing
+  assert.deepEqual(tickLanes(state, { now: T0 + 4 * H, git: noGit }), [], 'unreviewed: the tick archives nothing');
+  assert.equal(loadState(state).items['L:p1'].state, 'active');
+  rec(state, { kind: 'run', ev: 'review', id: s, by: 'checkin', data: { refs: [] } });
+  assert.deepEqual(laneRules(loadState(state), { now: T0 + 4 * H, landed }).map(x => x.act), ['tick']);
+  assert.deepEqual(tickLanes(state, { now: T0 + 4 * H, git: noGit }).map(x => x.id), ['L:p1'], 'reviewed: archived');
+  assert.equal(loadState(state).items['L:p1'].state, 'archived');
 });
 
 test('a done lane whose work is merged is archived archive_days after its end (by: tick, Undo-able); unmerged or archive_days 0 stays', () => {
@@ -143,6 +161,7 @@ test('lane-live-work A: only the clean landed lane archives; a dirty lane and it
   for (const [n, wt] of [['clean', clean], ['dirty', dirty]]) {
     lane(state, n, T0); const id = start(state, n, T0, { worktree: wt }); end(state, id, T0 + H, 'stopped', 'x');
     rec(state, { kind: 'run', ev: 'landed', id, by: 'checkin', data: { why: 'DEC-2' } });
+    rec(state, { kind: 'run', ev: 'review', id, by: 'checkin', data: { refs: [] } });   // DEC-99: the tick waits for the review
   }
   const out = tickLanes(state, { now: T0 + 2 * H, project: { root: repo } });
   assert.deepEqual(out.map(x => [x.id, x.worktree]), [['L:clean', 'removed']]);
@@ -320,4 +339,22 @@ test('F-09: a broken deliverables log or an unwritable lane-rules cache fails lo
   fs.rmSync(path.join(state, 'deliverables.jsonl'));
   fs.mkdirSync(path.join(state, 'lane-rules.json'));   // a directory: the cache write fails
   assert.throws(() => tickLanes(state, { now: T0 + 3 * H, git: noGit }), /EISDIR|EPERM/);
+});
+
+// Sappers fault 7 (MAIL-a-357): RUN-198 ended STOPPED with a red commit, a notes-only planner RUN-202 then ended DONE on the lane -
+// the path to main pushed the STOPPED run's commits and the code landing merged them. Only a DONE run's own commits are landable.
+test('a STOPPED run\'s commits, then a no-commit DONE run on the lane: no push, no MERGE staged - the lane is stuck for the controller', () => {
+  const t = mkTmp('lc-stopped-'), state = path.join(t, 'state', 'p'), f = originFixture(t); fs.mkdirSync(state, { recursive: true });
+  const w = f.wt('p2', 2, { push: false }), head = f.g(w, 'rev-parse', 'HEAD');
+  lane(state, 'p2', T0);
+  const stopped = start(state, 'p2', T0, { worktree: w });
+  rec(state, { kind: 'run', ev: 'end', id: stopped, by: 'launcher', data: { exit: 0, outcome: 'stopped', branch: 'lane/p2', head } }, { now: at(T0 + H) });
+  const notes = start(state, 'p2', T0 + 2 * H, { worktree: w });
+  rec(state, { kind: 'run', ev: 'end', id: notes, by: 'launcher', data: { exit: 0, outcome: 'done', branch: 'lane/p2', head } }, { now: at(T0 + 3 * H) });
+  const calls = [], project = { name: 'p', file: path.join(t, 'project.json'), root: f.repo, briefs_dir: path.join(t, 'briefs') };
+  const out = tickPaths(state, { project, now: T0 + 4 * H, cli: fakeCli(state, calls) });
+  assert.deepEqual(out.map(x => [x.id, x.act]), [['L:p2', 'stuck']]);
+  assert.match(out[0].note, new RegExp(`${stopped}'s, which ended stopped`));
+  assert.throws(() => f.g(f.origin, 'rev-parse', '--verify', 'lane/p2'), 'not pushed');
+  assert.deepEqual(calls, [], 'no MERGE staged');
 });
