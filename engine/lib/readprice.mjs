@@ -11,7 +11,7 @@ export const MAX_ENTRIES = 200;   // a launch reads only what the list names, an
 const HEAD = /^#{1,6}[ \t]+read[ \t]+(?:first|next)[ \t]*#*[ \t]*$/i, ANY_HEAD = /^#{1,6}[ \t]/, ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(.*)$/;
 const RANGED = /^(.+?)(?::(\d+)(?:-(\d+))?)?$/;
 // a path: no URL; a folder separator, or a file name with an extension (a bare name needs two letters of it: not "e.g")
-const isPath = p => !/:\/\//.test(p) && !/^\d/.test(p) && (/[\\/]/.test(p) || /^[\w.~@-]+\.[A-Za-z]\w{1,7}$/.test(p));
+const isPath = p => /[A-Za-z0-9]/.test(p) && !/:\/\//.test(p) && !/^\d/.test(p) && (/[\\/]/.test(p) || /^[\w.~@-]+\.[A-Za-z]\w{1,7}$/.test(p));
 
 /** a brief's / hand-off's text -> [{ path, from, to }] of every path in the items of its `## Read first` / `## Read next` lists (once each) */
 export function readingList(text) {

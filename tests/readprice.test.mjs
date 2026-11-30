@@ -26,7 +26,7 @@ test('readingList: both headings, any level and case, bulleted and numbered item
   assert.deepEqual(readingList(brief), [
     { path: 'lib/a.mjs', from: 3, to: 5 }, { path: 'b.md', from: null, to: null },
     { path: 'lib/a.mjs', from: 7, to: 7 }, { path: 'C:/x/y.md', from: null, to: null }]);
-  assert.deepEqual(readingList('## Read first\n- e.g. the 1.5 rule, see https://x.org/a.md and `norn size`\n'), []);
+  assert.deepEqual(readingList('## Read first\n- e.g. the 1.5 rule / see https://x.org/a.md and `norn size`\n'), []);
   assert.deepEqual(readingList('# Brief\nno list here\n'), []);
 });
 
