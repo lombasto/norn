@@ -158,7 +158,7 @@ export function lanesView(st, { all = false, now = Date.now(), hbAge = null, hbL
       outcome: r?.end?.outcome ?? null, ruled: !!ruled, started: r?.created ?? null, budget_min: r?.data.budget_min ?? null, runs: (strips[name] ?? []).slice(-STRIP),
       runs_total: strips[name]?.length ?? 0, ask: park?.q && st.items[park.q]?.state === 'open' ? park.q : asks[name] ?? null,
       waits: ['queued', 'claimed'].includes(r?.state) ? (r.data.after || []).filter(c => c.kind === 'run').map(c => c.id) : [],
-      land, pr: land === 'awaiting-pr' ? pr : null, priority: priorityOf(r), position: pos[r?.id] ?? null, shipped: done, live };
+      land, pr: land === 'awaiting-pr' ? pr : null, priority: priorityOf(r), position: pos[r?.id] ?? null, shipped: done, live, build: build[name]?.id ?? null };
   }));
 }
 
@@ -182,9 +182,9 @@ const asksOf = items => { const o = {}; for (const q of items) if (q.kind === 'q
 export function prStep(rows, lane = {}) {
   const r = [...(rows || [])].sort((a, b) => runNum(b.id) - runNum(a.id))[0]; if (!r) return null;
   const step = isLanded(r) ? (r.state === 'installed' ? 'installed' : 'merged') : r.pr ? 'pr' : 'done';
-  const pr = r.merge_pr ?? r.pr?.number ?? null, older = lane.live || LIVE.includes(lane.run_state) || (r.run && runNum(lane.run) > runNum(r.run));
+  const pr = r.merge_pr ?? r.pr?.number ?? null, older = lane.live || LIVE.includes(lane.run_state) || (r.run && runNum(lane.build !== undefined ? lane.build : lane.run) > runNum(r.run));
   return { step: older ? null : step, install: r.target === 'install', pr, url: /^https:\/\//.test(r.pr?.url ?? '') ? r.pr.url : null, branch: r.branch ?? null,
-    ...(older ? { last: `last delivery ${r.id} ${step === 'pr' ? 'PR open' : step}${pr != null ? `, PR #${pr}` : ''}` } : {}) };
+    ...(older ? { last_step: step === 'pr' ? 'PR open' : step, last: `last delivery ${r.id} ${step === 'pr' ? 'PR open' : step}${pr != null ? `, PR #${pr}` : ''}` } : {}) };
 }
 // The board groups (ids; labels and page order: pages/lanes.mjs LANE_SHOW). Needs you = an Inbox row names the lane (the server's `needs`, terms.mjs isNeed: never
 // counted here); Stopped = the last run ended without DONE in the last STOPPED_DAYS and nothing asks the owner; Old = that, longer ago

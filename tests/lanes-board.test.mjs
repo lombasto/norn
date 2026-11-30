@@ -80,3 +80,14 @@ test('prStep: done -> PR -> merged -> installed, with the PR number of the newes
   assert.equal(prStep([{ id: 'DLV-2', state: 'merged', merge_pr: 4 }, { id: 'DLV-1', state: 'done' }]).step, 'merged');
   assert.deepEqual(prStep([{ id: 'DLV-3', state: 'installed', pr: { number: 3 } }]), { step: 'installed', install: false, pr: 3, url: null, branch: null });
 });
+
+
+test('lane-live-work R2: a DONE merge run keeps its own delivery current', () => {
+  const s = mkTmp('lanes-merge-');
+  record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'merge' } });
+  const build = run(s, 'merge', { stage: 'S1' }); end(s, build, 'done');
+  const merge = run(s, 'merge', { stage: 'MERGE' }); end(s, merge, 'done');
+  const lane = lanesView(loadState(s))[0];
+  const d = prStep([{ id: 'DLV-1', run: build, state: 'merged', merge_pr: 1 }], lane);
+  assert.equal(d.step, 'merged'); assert.equal(d.last, undefined);
+});

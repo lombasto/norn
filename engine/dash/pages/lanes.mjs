@@ -104,7 +104,7 @@ export function track(d) {
   const label = d.last || `PR track: ${STEPS[k][1]}${num ? ` (PR ${num})` : ''}`;
   const title = d.last || `${STEPS.map(s => s[1]).join(' → ')}: ${STEPS[k][1]}`;
   return `<span class="ltrack" role="img" aria-label="${esc(label)}" title="${esc(title)}">${STEPS.map((s, i) => `<i class="${i <= k ? 'on' : ''}${i === k ? ' at' : ''}"></i>`).join('')}<span class="small">${
-    d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(num)}</a>` : esc(num || (k < 0 ? 'last' : STEPS[k][1]))}</span></span>`;
+    d.url && num ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(num)}</a>` : esc(num || (k < 0 ? `last: ${d.last_step}` : STEPS[k][1]))}</span></span>`;
 }
 // ---------- the row's actions: at most 3, the first the way out of its group (in the accent where it answers the owner) ----------
 const btn = (act, l, word, cls = '', extra = '') => `<button${cls ? ` class="${cls}"` : ''} data-act="${act}" data-project="${esc(l.project)}" ${act === 'archive' || act === 'lane-undo' ? `data-lane="${esc(l.name)}"` : `data-run="${esc(l.run)}"`}${extra}>${word}</button>`;
