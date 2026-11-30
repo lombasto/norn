@@ -13,7 +13,7 @@ import { tryDigest } from './digest.mjs';
 import { providersOf, executorInfo } from './executors.mjs';
 import { authRefusal, authNoticeDue, loginHolds } from './authguard.mjs';
 import { limitRefusal } from './limitgate.mjs';
-import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, idNum } from './records.mjs';
+import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, laneId, idNum, lockRecord, deadHolder } from './records.mjs';
 import { checkinGate, noteCheckin, noteSkip, notePaused, noteDebounce, readGate, rateBand, idleProbe, STALL_IDLE_MIN } from './gate.mjs';
 import { handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, metaCli, isMergeRun } from './checkins.mjs';
 import { watchProbe } from './watch.mjs';
@@ -141,11 +141,24 @@ export function projectBudget(p, B = {}) {
   return Number.isInteger(q) ? { ...B, checkin_max_quiet_min: q } : B;
 }
 
-function takeLock(file, note) {
+// sappers-faults S1: the tick lock's rule, shared by the tick and the dash. A record of a dead holder on this machine (records.mjs
+// deadHolder, the records locks' rule) is free at once - a killed tick blocked every tick for 50 min; anything else (a live pid,
+// another host, text that is no record) keeps the age rule. -> { dead: pid } | { stale: min } (take it over) | { held: min }
+export const tickLockRule = (text, mtimeMs, now = Date.now()) => {
+  const pid = deadHolder(text), min = Math.max(0, now - mtimeMs) / 60000;   // max: an mtime a hair after now read "-1 min"
+  return pid !== null ? { dead: pid } : min < LOCK_STALE_MIN ? { held: min } : { stale: min };
+};
+/** the tick lock file's rule (null = no lock) */
+function tickLockOf(file, now = Date.now()) {
+  let text, st; try { st = fs.statSync(file); text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  return tickLockRule(text, st.mtimeMs, now);
+}
+function takeLock(file, note, log) {
   try { fs.writeFileSync(file, note, { flag: 'wx' }); return null; } catch (e) { if (e.code !== 'EEXIST') throw e; }
-  const age = (Date.now() - fs.statSync(file).mtimeMs) / 60000;
-  if (age < LOCK_STALE_MIN) return `lock held (${Math.floor(age)} min) - exit`;
-  fs.writeFileSync(file, note);   // stale: take it (checkin.ps1)
+  const l = tickLockOf(file);
+  if (l && 'held' in l) { const w = `lock held (${Math.floor(l.held)} min) - exit`; log(w); return w; }
+  fs.writeFileSync(file, note);   // dead holder / stale (checkin.ps1) / gone meanwhile: take it
+  if (l) log(`tick lock ${'dead' in l ? `of pid ${l.dead} (dead)` : `(stale ${Math.floor(l.stale)} min)`} taken over`);
   return null;
 }
 
@@ -481,7 +494,7 @@ function tickPass(o, g = {}) {
   { const pz = readPause(paused); if (stopsTick(pz)) { notePaused(state); holdStep(state, tag); return { code: 0, msg: `${tag}: PAUSED (${pz.label}) - exit before status or check-in` }; } }
   fs.mkdirSync(state, { recursive: true });
   const lockF = path.join(state, 'tick.lock');
-  const held = takeLock(lockF, `pid ${process.pid} start ${new Date().toISOString()} reason ${o.reason || '-'}`);
+  const held = takeLock(lockF, lockRecord({ reason: o.reason || '-' }), m => tickLog(state, `${tag}: ${m}`));
   if (held) return { code: 0, msg: `${tag}: ${held}` };
   try {
     // META-CATCH S1: dead runs by code, no model - recorded lost at once (machine boot after the start / supervisor gone / never

@@ -45,7 +45,7 @@ import { findTranscriptA } from '../lib/harness/claude.mjs';
 import os from 'node:os';
 import { branchesFile, branchesView, prUrl, spawnRefresh, BRANCH_STATES } from '../lib/branches.mjs';
 import { ctxView } from '../lib/ctxlimit.mjs';
-import { LOCK_STALE_MIN, quietFlag } from '../lib/tick.mjs';
+import { quietFlag, tickLockRule } from '../lib/tick.mjs';
 import { homeDir, realPath } from '../lib/config.mjs';
 import { executorExtra, capsOfRun } from '../lib/executors.mjs';
 import { loginHolds, authFile } from '../lib/authguard.mjs';
@@ -288,7 +288,7 @@ export function createDashboard(o) {
     return c.st;
   }
   /** a GET's snapshot: every project's records fold + its settings / status files, read concurrently on fs.promises */
-  // + the small records files (the fold's two come from stAsync), their stats, the running runs' heartbeats, the PAUSED records (pausemode.mjs), the tick.lock flag
+  // + the small records files (the fold's two come from stAsync), their stats, the running runs' heartbeats, the PAUSED records (pausemode.mjs), the tick.lock flag (its stat + text)
   const primeFor = ps => Promise.all(ps.flatMap(p => [
     stAsync(p).then(x => { const live = runsOf(x).filter(r => r.state === 'running');
       // handoffOf's reads (hoHooks): each running run's result.json, a running hand-off resume's transcript / rollout tail
@@ -296,7 +296,7 @@ export function createDashboard(o) {
         primeAgents(live.filter(r => r.data.resume_of), { projectsDir, codexDir, cache })]); }),
     readA(p.file), readA(path.join(p.state, 'STATUS.md')),   // + the other homes' DLV copy files (shippedOf folds them; copyItemsAsync's fold would be thrown away here)
     readdirA(path.join(p.state, 'homes')).then(hs => prime({ files: hs.filter(d => d.isDirectory() && HOME_RE.test(d.name)).map(d => copyFile(p.state, d.name, 'deliverable')) })),
-    prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), ...(p.policy_targets || []), ...RECORD_FILES.filter(f => f !== 'records' && f !== 'runs').map(f => path.join(p.state, f + '.jsonl'))],
+    prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), path.join(p.state, 'tick.lock'), ...(p.policy_targets || []), ...RECORD_FILES.filter(f => f !== 'records' && f !== 'runs').map(f => path.join(p.state, f + '.jsonl'))],
       stats: [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), path.join(p.state, 'tick.lock'), p.state, (p.project_dir || p.file) && rulesFile(p), ...(p.docs || []).map(d => d.path), ...agentPaths(p).map(([abs]) => abs)] })])
     .concat(o.budgetFile ? [readA(o.budgetFile, '{}')] : [], o.quietFile ? [readA(o.quietFile)] : [], o.liveUsage ? [readA(o.liveUsage)] : []));
   const pausedFiles = p => [path.join(path.dirname(path.resolve(p.state)), 'PAUSED'), path.join(p.state, 'PAUSED')];
@@ -1261,8 +1261,9 @@ export function createDashboard(o) {
     const batch = fixBatch(policyOf(p).policy);   // one run takes at most batch findings; the sheet counts the runs
     return { executor: e.executor ?? null, model: e.model ?? null, effort: e.effort ?? null, median_cache_read: med, runs: c?.measured ?? 0, run, batch, line: `One fixer run ${run}` };
   }
-  const lockFreshA = p => fs.promises.stat(path.join(p.state, 'tick.lock')).then(s => Date.now() - s.mtimeMs < LOCK_STALE_MIN * 60000, () => false);
-  function lockFresh(p) { const x = statS(path.join(p.state, 'tick.lock')); return !!x && Date.now() - x.mtimeMs < LOCK_STALE_MIN * 60000; }
+  // a running tick: tick.mjs's lock rule (a dead holder's lock is free at once, else the age rule)
+  const lockFreshA = p => { const f = path.join(p.state, 'tick.lock'); return Promise.all([fs.promises.stat(f), fs.promises.readFile(f, 'utf8')]).then(([s, t]) => 'held' in tickLockRule(t, s.mtimeMs), () => false); };
+  function lockFresh(p) { const f = path.join(p.state, 'tick.lock'), x = statS(f), t = x && readText(f); return t != null && 'held' in tickLockRule(t, x.mtimeMs); }
 
   // ---------- live feed: SSE per run through the run's harness adapter feed() ----------
   const FEED_MAX = 4, feeds = createFeeds({ pollMs: o.feedPollMs ?? 2000, lingerMs: o.feedLingerMs ?? 10000, max: FEED_MAX });
