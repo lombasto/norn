@@ -4,7 +4,7 @@ import { STALE_MS, queueOf, DEFAULT_PRIORITY } from './runs.mjs';
 import { doerOf } from './crew.mjs';
 import { loginCommand } from './authguard.mjs';
 import { isMergeStage } from './usageguard.mjs';
-import { laneRules, IDLE_H, ARCHIVE_DAYS } from './lifecycle.mjs';
+import { laneRules, IDLE_H, ARCHIVE_DAYS, LIVE } from './lifecycle.mjs';
 import { idNum as runNum, laneNameIn } from './records.mjs';
 import { runWord } from './map.mjs';
 import { isLanded } from './deliverables.mjs';
@@ -125,8 +125,9 @@ export function lanesView(st, { all = false, now = Date.now(), hbAge = null, hbL
   const rules = new Map(laneRules(st, { now, idleH, archiveDays, landed, merged, shipped, home }).map(x => [x.lane, { rule: x.rule, act: x.act, at: x.at, text: x.text }]));
   const items = Object.values(st.items);
   const strips = stripsOf(items, now), asks = asksOf(items);
-  const latest = {}, newest = {}, build = {}, newer = (m, r) => !m[r.data.lane] || runNum(r.id) > runNum(m[r.data.lane].id);
+  const latest = {}, newest = {}, build = {}, living = {}, newer = (m, r) => !m[r.data.lane] || runNum(r.id) > runNum(m[r.data.lane].id);
   for (const r of items) if (r.kind === 'run' && r.data?.lane) {
+    if (LIVE.includes(r.state)) living[r.data.lane] = true;
     if (newer(newest, r)) newest[r.data.lane] = r;
     if (BOOKKEEPING.includes(r.state)) continue;
     if (newer(latest, r)) latest[r.data.lane] = r;
@@ -135,7 +136,7 @@ export function lanesView(st, { all = false, now = Date.now(), hbAge = null, hbL
   const pos = Object.fromEntries(queueOf(items).map(q => [q.id, q.position]));
   return sortLanes(items.filter(l => l.kind === 'lane' && (all || l.state === 'active' || l.state === 'parked')).map(l => {
     const name = laneNameIn(l.id, home), w = newest[name], r = latest[name] ?? (w?.state === 'withdrawn' ? w : null), ship = l.state !== 'archived' ? shipped(name, r, w) : null;
-    const live = ['running', 'queued', 'claimed'].includes(r?.state), done = ship && !live ? ship : null;
+    const live = !!living[name], done = ship && !live ? ship : null;
     const pr = prs[name] ?? null, land = l.state === 'parked' || done ? null : landState(r, build[name], pr);
     const tail = w && w !== r && w.state === 'withdrawn' ? ` · then ${w.id} ${runText(w, { now })}` : '';
     const park = l.state === 'parked' && !done ? [...l.history].reverse().find(h => h.ev === 'park')?.data || {} : null;
@@ -157,7 +158,7 @@ export function lanesView(st, { all = false, now = Date.now(), hbAge = null, hbL
       outcome: r?.end?.outcome ?? null, ruled: !!ruled, started: r?.created ?? null, budget_min: r?.data.budget_min ?? null, runs: (strips[name] ?? []).slice(-STRIP),
       runs_total: strips[name]?.length ?? 0, ask: park?.q && st.items[park.q]?.state === 'open' ? park.q : asks[name] ?? null,
       waits: ['queued', 'claimed'].includes(r?.state) ? (r.data.after || []).filter(c => c.kind === 'run').map(c => c.id) : [],
-      land, pr: land === 'awaiting-pr' ? pr : null, priority: priorityOf(r), position: pos[r?.id] ?? null, shipped: done };
+      land, pr: land === 'awaiting-pr' ? pr : null, priority: priorityOf(r), position: pos[r?.id] ?? null, shipped: done, live, build: build[name]?.id ?? null };
   }));
 }
 
@@ -177,11 +178,13 @@ function stripsOf(items, now) {
 }
 // a lane's open question (the strip's "!" bead): the newest open question that names the lane
 const asksOf = items => { const o = {}; for (const q of items) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && (!o[q.data.lane] || runNum(q.id) > runNum(o[q.data.lane]))) o[q.data.lane] = q.id; return o; };
-/** the PR track of a lane: its newest deliverable (deliverablesView rows) -> { step: done | pr | merged | installed, pr, url, branch } | null */
-export function prStep(rows) {
+/** The newest deliverable's track; live or newer work clears step and names the last delivery in words instead. lane = a lanesView row. */
+export function prStep(rows, lane = {}) {
   const r = [...(rows || [])].sort((a, b) => runNum(b.id) - runNum(a.id))[0]; if (!r) return null;
   const step = isLanded(r) ? (r.state === 'installed' ? 'installed' : 'merged') : r.pr ? 'pr' : 'done';
-  return { step, install: r.target === 'install', pr: r.merge_pr ?? r.pr?.number ?? null, url: /^https:\/\//.test(r.pr?.url ?? '') ? r.pr.url : null, branch: r.branch ?? null };
+  const pr = r.merge_pr ?? r.pr?.number ?? null, older = lane.live || LIVE.includes(lane.run_state) || (r.run && runNum(lane.build !== undefined ? lane.build : lane.run) > runNum(r.run));
+  return { step: older ? null : step, install: r.target === 'install', pr, url: /^https:\/\//.test(r.pr?.url ?? '') ? r.pr.url : null, branch: r.branch ?? null,
+    ...(older ? { last_step: step === 'pr' ? 'PR open' : step, last: `last delivery ${r.id} ${step === 'pr' ? 'PR open' : step}${pr != null ? `, PR #${pr}` : ''}` } : {}) };
 }
 // The board groups (ids; labels and page order: pages/lanes.mjs LANE_SHOW). Needs you = an Inbox row names the lane (the server's `needs`, terms.mjs isNeed: never
 // counted here); Stopped = the last run ended without DONE in the last STOPPED_DAYS and nothing asks the owner; Old = that, longer ago

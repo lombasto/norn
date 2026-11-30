@@ -10,8 +10,8 @@
 //            ruling, or the lane's deliverables merged: solve-shack run-efficiency); else a check-in finding every pass (resume it,
 //            park it with a question, or archive it) - never archived by the tick while its work did not land
 //   archive  a done lane (record done, or its latest run exited DONE) whose work is merged, with no open deliverable (no open PR) and no
-//            live run: the tick archives it policy.done_lanes.archive_days after its end (0 = never). Its worktree goes only when it is
-//            clean and fully on main; otherwise it stays and the archive records it as work at risk.
+//            live run: the tick archives it policy.done_lanes.archive_days after its end (0 = never). Unlanded branch commits or dirty
+//            worktrees block every tick archive rule; the tick caches that answer for the page and digest. A clean landed worktree goes.
 //   shipped  (LANE-TRUTH) a parked lane, or an active one whose last run ended without DONE, whose work is on main (dlvmerge.mjs
 //            laneShipped) and no live run: the tick archives it at the next tick - parked / stopped + shipped is the contradiction the
 //            owner saw on rm29 and model-tab-residual-trail, never a resting state. A done lane that shipped ages out (archive).
@@ -99,16 +99,16 @@ export function laneRules(st, { now = Date.now(), idleH = IDLE_H, archiveDays = 
   return out;
 }
 
-// the tick's git answers for the Lanes page (the dash never runs git per lane): { at, landed: [lane], merged: [lane] }
+// the tick's git answers for the Lanes page (the dash never runs git per lane): { at, landed: [lane], merged: [lane], unlanded: [lane] }
 export const laneRulesFile = state => path.join(state, 'lane-rules.json');
 /** lanesView's hooks from the tick's caches: landed / merged (a ruling, or the lane named there) and path (lane -> its path to main
  * with its words, or null). A snapshot read in a dash GET: it primes both files. */
 export function laneHooks(state) {
   const c = readJsonS(laneRulesFile(state)), ps = readJsonS(lanePathsFile(state))?.paths || {};
   // OVERVIEW-TRUTH (5) / LANE-TRUTH: a lane whose work is on main is shipped (dlvmerge.mjs laneShipped: the Lanes page takes it off the
-  // active list), and landed / merged for its rule too - the row never says shipped while its rule still waits
+  // active list), unless the tick found work main lacks; the page never runs git per lane.
   const shipped = laneShippedIn(state, ps), home = homeOf(state)?.id ?? null;
-  const has = k => (l, r) => !!r.landed || !!c?.[k]?.includes(l) || !!shipped(l, r);
+  const has = k => (l, r) => !shipped.unlanded(l) && (!!r?.landed || !!c?.[k]?.includes(l) || !!shipped(l, r));
   // LANE-TRUTH: the lane's branch (branches.json, the tick's `norn branches --refresh`): gone (none of its names is a branch), merged (every
   // one left is on main: ancestry or cherry - nothing left to land), open, or null (no scan yet: unknown)
   const br = readJsonS(path.join(state, 'branches.json')), refs = br ? new Map((br.refs || []).map(r => [r.name, r])) : null;
@@ -119,9 +119,9 @@ export function laneHooks(state) {
 // shipped (lane, ...runs) -> why | null by dlvmerge.mjs laneShipped over the deliverable records (superseded included) and lane paths;
 // .dlvs(lane) = the lane's records. A broken log throws: "not shipped" from a log that cannot be read would be a guess.
 const deliverables = state => Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');
-export function laneShippedIn(state, ps = readJsonS(lanePathsFile(state))?.paths || {}, dl = deliverables(state)) {
+export function laneShippedIn(state, ps = readJsonS(lanePathsFile(state))?.paths || {}, dl = deliverables(state), unlanded = readJsonS(laneRulesFile(state))?.unlanded || []) {
   const dlvs = l => dl.filter(d => d.data?.lane === l);
-  return Object.assign((l, ...runs) => laneShipped({ dlvs: dlvs(l), path: ps[l] ?? null, runs }), { dlvs });
+  return Object.assign((l, ...runs) => unlanded.includes(l) ? null : laneShipped({ dlvs: dlvs(l), path: ps[l] ?? null, runs }), { dlvs, unlanded: l => unlanded.includes(l) });
 }
 /** LANE-TRUTH: the other homes' lanes (read-only here) whose work is on main by what this machine holds: their deliverable copies
  * (records.mjs copyItems) by laneShipped, or one of their branches on main in branches.json -> [{ id, home, state, why }]. Listed for
@@ -152,25 +152,64 @@ export const lanesProbe = (policy, home = null) => ({ at, items, runs }) => {
 
 /**
  * The tick's step: archive every `tick` rule (orphan, stopped + landed, done + merged past archive_days), each a lane archive event by
- * role tick with { why, rule, worktree: removed | kept, at_risk? }. o: { now (ms), git, project (deliverables main), dry }. -> [{ id, rule, why, worktree, at_risk }]
+ * role tick with { why, rule, worktree: removed | kept, at_risk? }. Archived lanes with live runs reopen as launcher, naming the run.
+ * o: { now (ms), git, project (deliverables main), dry }. -> [{ id, rule, why, worktree?, at_risk?, act?: unarchive, run? }]
  */
 export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit(), dry = false } = {}) {
   const st = loadState(state), ev = makeEval(state, { git }), main = project.deliverables?.main || 'main';
   const dlvs = deliverables(state);
+  const out = [], home = homeOf(state)?.id ?? null, held = new Set(), checked = new Set(), verdicts = new Map();
+  const runsByLane = new Map();
+  for (const r of Object.values(st.items)) if (r.kind === 'run' && r.data?.lane) {
+    if (!runsByLane.has(r.data.lane)) runsByLane.set(r.data.lane, []);
+    runsByLane.get(r.data.lane).push(r);
+  }
+  const verdict = wt => {
+    if (!verdicts.has(wt)) verdicts.set(wt, worktreeVerdict(wt, { main, git }));
+    return verdicts.get(wt);
+  };
+  const lanes = Object.values(st.items).filter(l => l.kind === 'lane' && (!home || homeOfId(l.id) === home));
+  for (const l of lanes) {
+    const name = laneNameIn(l.id, home), runs = runsByLane.get(name) || [], live = runs.find(r => LIVE.includes(r.state));
+    if (l.state === 'archived' && live) {
+      const why = `${live.id} is ${live.state}: a lane with live work stays active`;
+      if (!dry) record(state, { kind: 'lane', ev: 'unarchive', id: l.id, by: 'launcher', data: { run: live.id, why } }, { views: project.views || {}, now: () => new Date(now), run: live.id });
+      out.push({ id: l.id, rule: 'live', act: 'unarchive', why, run: live.id });
+    }
+  }
+  const workHeld = name => {
+    if (!checked.has(name)) {
+      checked.add(name);
+      const lane = lanes.find(l => laneNameIn(l.id, home) === name);
+      if (laneWorkHeld(lane, name, runsByLane.get(name) || [], dlvs.filter(d => d.data?.lane === name), { project, home, main, git, verdict })) held.add(name);
+    }
+    return held.has(name);
+  };
   const laneDlvs = lane => dlvs.filter(d => d.data.lane === lane && d.state !== 'superseded');
   const dlvMerged = d => ev({ kind: 'dlv', id: d.id }).met;
-  // work the records say is on main is landed and merged here too, so the tick and the Lanes page give one answer
-  const shipped = laneShippedIn(state, undefined, dlvs);
-  const landed = (lane, r) => !!r.landed || !!shipped(lane, r) || (laneDlvs(lane).length > 0 && laneDlvs(lane).every(dlvMerged));
-  const merged = (lane, r) => !!shipped(lane, r) || (ev({ kind: 'run', id: r.id, state: 'merged' }).met && laneDlvs(lane).every(dlvMerged));
-  const out = [], seen = { landed: [], merged: [] };
-  const rules = laneRules(st, { now, ...lanePolicy(project.policy), home: homeOf(state)?.id ?? null, shipped,
+  // Ask the records first. Probe only when a positive answer or a due archive needs the work veto.
+  const recorded = laneShippedIn(state, undefined, dlvs, []);
+  const shipped = (l, ...runs) => { const why = recorded(l, ...runs); return why && !workHeld(l) ? why : null; };
+  const landed = (l, r) => (!!r.landed || !!recorded(l, r) || (laneDlvs(l).length > 0 && laneDlvs(l).every(dlvMerged))) && !workHeld(l);
+  const { archiveDays } = lanePolicy(project.policy);
+  const merged = (l, r) => {
+    const yes = !!recorded(l, r) || (ev({ kind: 'run', id: r.id, state: 'merged' }).met && laneDlvs(l).every(dlvMerged));
+    // Before the deadline this answer only supplies a date; the archive guard would change nothing yet.
+    return yes && (Date.parse(endTs(r)) + archiveDays * D > now || !workHeld(l));
+  };
+  const seen = { landed: [], merged: [], unlanded: [] };
+  const rules = laneRules(st, { now, ...lanePolicy(project.policy), home, shipped,
     landed: (l, r) => landed(l, r) && !!seen.landed.push(l), merged: (l, r) => merged(l, r) && !!seen.merged.push(l) });
+  const due = rules.filter(x => x.act === 'tick' && (!x.at || Date.parse(x.at) <= now));
+  for (const x of due) workHeld(x.lane); // orphan archives also obey the same guard
+  seen.unlanded = [...held];
   // a failed cache write throws (the tick logs it): a silent one leaves the Lanes page on stale landed / merged
   if (!dry) fs.writeFileSync(laneRulesFile(state), JSON.stringify({ at: new Date(now).toISOString(), ...seen }) + '\n');
-  for (const x of rules) {
-    if (x.act !== 'tick' || (x.at && Date.parse(x.at) > now)) continue;
-    const wt = x.run ? st.items[x.run]?.data?.worktree : null, w = x.rule === 'orphan' || dry ? { worktree: 'none' } : worktreeVerdict(wt, { main, git });
+  for (const x of due) {
+    if (held.has(x.lane)) continue; // every archive rule, including orphan, obeys the same work guard
+    const wt = (x.run ? st.items[x.run]?.data?.worktree : null) || st.items[x.id]?.data?.worktree;
+    const w = dry ? { worktree: 'none' } : { ...verdict(wt) };
+    if (w.at_risk) continue;
     const data = { why: `${x.why} - by the tick`, rule: x.rule, ...w };
     // a guard's refusal (records.mjs archiveGuard: a deliverable done and not merged) leaves this lane as it is, the others go on
     if (!dry) try { record(state, { kind: 'lane', ev: 'archive', id: x.id, by: 'tick', data }, { views: project.views || {} }); } catch (e) { out.push({ id: x.id, rule: x.rule, refused: e.message }); continue; }
@@ -180,8 +219,18 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
   return out;
 }
 
-// the archived lane's worktree goes only when it is clean (no change, no untracked file) and its HEAD is on main; otherwise it stays
-// and the archive names it: { worktree: removed | kept | none, at_risk?: '<path>: <why>' } (removed = to remove, after the archive is written)
+// STOPPED stages record no deliverable and may never enter lane-paths. Read their worktrees and branch, not just the last DONE.
+function laneWorkHeld(lane, name, runs, dlvs, { project, home, main, git, verdict }) {
+  const wts = [...new Set([lane.data?.worktree, ...runs.map(r => r.data?.worktree)].filter(w => w && fs.existsSync(w)))];
+  if (wts.some(w => verdict(w).at_risk)) return true;
+  const repo = [project.root, ...wts, ...dlvs.map(d => d.data?.repo)].find(r => r && fs.existsSync(r));
+  if (!repo) return false;
+  const names = [...new Set([...laneBranchNames(name, { home, lane, dlvs }), ...runs.flatMap(r => [r.end?.branch, r.data?.branch])].filter(Boolean))];
+  return names.some(b => { const tip = git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], { allowFail: true })?.trim();
+    return tip && !workOnMain(repo, tip, main, { git }); });
+}
+
+// A dirty or unlanded worktree blocks the archive. `removed` means eligible for removal after the archive is written.
 function worktreeVerdict(wt, { main, git }) {
   if (!wt || !fs.existsSync(wt)) return { worktree: 'none' };
   const dirty = git(wt, ['status', '--porcelain'], { allowFail: true });

@@ -16,6 +16,8 @@ import { deliverablesView, latchMerged, mergeBacklog, loadDeliverables } from '.
 import { dlvCopyRow } from '../engine/lib/roadmap.mjs';
 import { needsYou } from '../engine/lib/mcp.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { digest } from '../engine/lib/digest.mjs';
+import { buildStatus } from '../engine/lib/status.mjs';
 
 test.after(cleanTmp);
 const NOW = Date.parse('2026-11-20T18:00:00Z'), H = 3600e3, at = h => () => new Date(NOW + h * H);
@@ -120,6 +122,30 @@ function repoWith(branch) {
 }
 const project = repo => ({ name: 't', root: repo, deliverables: { target: 'main' } });
 
+// An earlier DONE landed, but a STOPPED stage can leave work without recording another deliverable or path.
+for (const work of ['commit', 'dirty', 'clean', 'branch-only']) test(`lane-live-work A: stopped after a landed delivery, ${work}`, () => {
+  const { repo, tip } = repoWith('norn/next'), state = mkTmp('lt-next-');
+  g(repo, 'merge', '-q', '--no-edit', 'norn/next'); g(repo, 'checkout', '-q', 'norn/next'); g(repo, 'merge', '-q', '--no-edit', 'main');
+  lane(state, 'next'); const first = run(state, 'next', -25, 'done', work === 'branch-only' ? {} : { worktree: repo });
+  const d = dlv(state, 'next', { repo, tip, run: first }); mergedEv(state, d, 51);
+  if (work === 'commit' || work === 'branch-only') { write(repo, 'later', 'unlanded stage'); commitAll(repo, 'later stage'); }
+  if (work === 'dirty') write(repo, 'wip', 'uncommitted stage');
+  run(state, 'next', -2, 'stopped', work === 'branch-only' ? {} : { worktree: repo });
+  const out = tickLanes(state, { now: NOW, project: project(repo) });
+  if (work === 'clean') {
+    assert.deepEqual(out.map(x => [x.id, x.rule]), [['L:next', 'shipped']], 'A2: no work left to land still ships');
+    assert.equal(loadState(state).items['L:next'].state, 'archived');
+  } else {
+    assert.deepEqual(out, [], 'A1: the tick never archives work main lacks');
+    const v = view(state).next;
+    assert.equal(v.shipped, null); assert.match(v.text, /STOPPED/); assert.equal(boardOf(v, NOW), 'stopped');
+    assert.equal(v.rule.rule, 'stopped'); assert.equal(v.rule.act, 'checkin');
+    const dg = digest(state, {}, { now: NOW, git: noGit });
+    assert.equal(dg.sections.lanes.find(x => x.lane === 'next').rule, 'stopped');
+    assert.match(buildStatus({ state, now: new Date(NOW), budget: {}, digest: dg }).text, /stopped[^\r\n]*next|next[^\r\n]*stopped/);
+  }
+});
+
 test('git: a cherry-equal branch is on main; the tick latches it and the lane ships', () => {
   const { repo, tip } = repoWith('norn/x'), state = mkTmp('lt-cherry-');
   g(repo, 'cherry-pick', tip);   // its patch on main under another sha: no ancestry, git cherry says '-'
@@ -148,4 +174,31 @@ test('git: a record naming norn/z is read under the renamed norn/b/z (the multi-
   const row = deliverablesView({ stateDir: state, project: project(repo), now: NOW }).rows.find(r => r.id === d);
   assert.equal(row.branch_exists, true, 'found under its new name'); assert.equal(row.state, 'merged');
   assert.equal(dlvMerged(loadDeliverables(state)[d]).merged, true, 'the archive gate / --after dlv: answer the same');
+});
+
+
+test('lane-live-work R2: idle lanes never call git; a shipped lane is probed once across hooks', () => {
+  const state = mkTmp('lt-cost-'), wt = mkTmp('lt-cost-wt-'), calls = [];
+  for (let i = 0; i < 30; i++) {
+    lane(state, `idle-${i}`); run(state, `idle-${i}`, -25, 'stopped', { worktree: wt });
+  }
+  const git = (repo, args) => { calls.push(args); return args[0] === 'status' ? '' : null; };
+  tickLanes(state, { now: NOW, git, dry: true });
+  assert.deepEqual(calls, [], 'no records answer or due archive asks for a work probe');
+  lane(state, 'shipped'); const r = run(state, 'shipped', -25, 'stopped', { worktree: wt });
+  const d = dlv(state, 'shipped', { run: r }); mergedEv(state, d, 1);
+  tickLanes(state, { now: NOW, git });
+  assert.equal(calls.filter(a => a[0] === 'status').length, 1, 'shipped then landed reuse one held answer');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(state, 'lane-rules.json'))).unlanded, ['shipped']);
+});
+
+test('lane-live-work R2: done work waiting for archive days does not run the work guard', () => {
+  const state = mkTmp('lt-wait-'), wt = mkTmp('lt-wait-wt-'), calls = [];
+  lane(state, 'waiting'); const r = run(state, 'waiting', -2, 'done', { worktree: wt });
+  const d = dlv(state, 'waiting', { run: r }); mergedEv(state, d, 1);
+  const git = (repo, args) => { calls.push(args); return null; };
+  assert.deepEqual(tickLanes(state, { now: NOW, git, dry: true }), []);
+  assert.deepEqual(calls, [], 'defer the guard until the archive deadline');
+  tickLanes(state, { now: NOW + 8 * 24 * H, git, dry: true });
+  assert.equal(calls.filter(a => a[0] === 'status').length, 1, 'a due lane is checked');
 });

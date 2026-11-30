@@ -11,6 +11,16 @@ import { mkTmp } from './helpers/tmp.mjs';
 const run = (s, lane, extra = {}) => record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, ...extra } }).id;
 const end = (s, id, outcome, extra = {}) => record(s, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome, ...extra } });
 
+test('lane-live-work C: the PR track follows current work, leaving an older delivery in words', () => {
+  const rows = [{ id: 'DLV-7', run: 'RUN-10', state: 'merged', merge_pr: 51, target: 'main', pr: { number: 51, url: 'https://example.invalid/pr/51' } }];
+  for (const run_state of ['queued', 'claimed', 'running', 'exited']) {
+    const d = prStep(rows, { run: 'RUN-11', run_state });
+    assert.equal(d.step, null, run_state); assert.equal(d.last, 'last delivery DLV-7 merged, PR #51');
+  }
+  assert.equal(prStep(rows, { run: 'RUN-10', run_state: 'exited' }).step, 'merged', 'C2: newest work is the delivery');
+  assert.equal(prStep(rows, { run: 'RUN-10', run_state: 'running' }).step, null, 'any live run clears the older track');
+});
+
 test('the run strip: oldest left, at most 6, joined on a hand-off chain, a gap on a fresh start, helpers counted, the open question', () => {
   const s = mkTmp('lanes-board-');
   record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'reef' } });
@@ -69,4 +79,15 @@ test('prStep: done -> PR -> merged -> installed, with the PR number of the newes
   assert.deepEqual(prStep([{ id: 'DLV-1', state: 'done', pr: { number: 9, url: 'https://github.com/o/r/pull/9' } }]), { step: 'pr', install: false, pr: 9, url: 'https://github.com/o/r/pull/9', branch: null });
   assert.equal(prStep([{ id: 'DLV-2', state: 'merged', merge_pr: 4 }, { id: 'DLV-1', state: 'done' }]).step, 'merged');
   assert.deepEqual(prStep([{ id: 'DLV-3', state: 'installed', pr: { number: 3 } }]), { step: 'installed', install: false, pr: 3, url: null, branch: null });
+});
+
+
+test('lane-live-work R2: a DONE merge run keeps its own delivery current', () => {
+  const s = mkTmp('lanes-merge-');
+  record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'merge' } });
+  const build = run(s, 'merge', { stage: 'S1' }); end(s, build, 'done');
+  const merge = run(s, 'merge', { stage: 'MERGE' }); end(s, merge, 'done');
+  const lane = lanesView(loadState(s))[0];
+  const d = prStep([{ id: 'DLV-1', run: build, state: 'merged', merge_pr: 1 }], lane);
+  assert.equal(d.step, 'merged'); assert.equal(d.last, undefined);
 });

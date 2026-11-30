@@ -22,6 +22,19 @@ const ROWS = [lane('ask', 'needs', { ask: 'Q-7', needs: 1 }), lane('go', 'runnin
   lane('fresh', 'today'), lane('dusty', 'old'), lane('gone', 'archived', { state: 'archived' })];
 const page = (show = ALL) => renderTab('lanes', { lanes: ROWS }, { project: 'k', now: Date.now(), laneShow: show });
 
+test('lane-live-work C1: an older delivery lights no pip and its title names the last delivery', async () => {
+  const { prStep } = await import('../engine/lib/lanes.mjs');
+  const d = prStep([{ id: 'DLV-7', run: 'RUN-10', state: 'merged', merge_pr: 51 }], { run: 'RUN-11', run_state: 'queued' });
+  const html = track(d);
+  assert.equal((html.match(/<i class="on/g) ?? []).length, 0);
+  assert.match(html, /title="last delivery DLV-7 merged, PR #51"/);
+  assert.match(html, /aria-label="last delivery DLV-7 merged, PR #51"/);
+  for (const [state, extra, word] of [['merged', {}, 'merged'], ['done', {}, 'done'], ['done', { pr: { url: 'https://example.invalid/pr/1' } }, 'PR open']]) {
+    const withoutNumber = prStep([{ id: 'DLV-7', run: 'RUN-10', state, ...extra }], { run: 'RUN-11', run_state: 'queued' });
+    assert.match(track(withoutNumber), new RegExp(`last: ${word}</span>`));
+  }
+});
+
 test('every group from rows: its heading and count in page order; Old and Archived are links with counts; Parked and Done today start off', () => {
   const h = page();
   const heads = [...h.matchAll(/<h2 class="lgh" id="lg-(\w+)">([^<]+) <b>(\d+)<\/b>/g)].map(m => `${m[1]}:${m[2]}:${m[3]}`);

@@ -62,7 +62,7 @@ export const KINDS = {
     done: { from: ['active', 'parked'], to: 'done', roles: CK },
     // lifecycle.mjs: the check-in archives an idle / stopped lane (CHECKIN.md 2j); the tick its orphan / landed / merged-and-old ones
     archive: { from: ['active', 'parked', 'done'], to: 'archived', roles: [...OWNER, ...CK, 'tick'] },
-    unarchive: { from: ['archived'], to: 'active', roles: [...OWNER, 'controller'] },
+    unarchive: { from: ['archived'], to: 'active', roles: [...OWNER, 'controller', 'launcher'] }, // launcher only with this lane's live run (check below)
     // META-CONTROLLER C4 (SPEC sec. 2): a hold (a lease) - { until ISO, holder?, why?, via? }; a later claim extends it, release ends it,
     // the clock ends it at `until`. While held, a check-in write on the lane is refused with exit 5 (HELD_EXIT). Never a check-in's.
     claim: { from: ['active', 'parked'], to: null, roles: ['controller', ...OWNER] },
@@ -861,6 +861,7 @@ function reviewerDecision(st, kind, ev, by, data, run, runOf) {
 }
 
 // Check one event against the state; returns the full envelope (without seq / ts). run / runOf: the writing run and its lookup (reviewerDecision).
+const liveRunForLane = (r, id, home) => r?.kind === 'run' && r.data?.lane && ['queued', 'claimed', 'running'].includes(r.state) && laneIdIn(r.data.lane, home) === id;
 function check(st, { kind, ev, id, by, data = {} }, { pfx = null, home = null, run = null, runOf = () => null } = {}) {
   const k = KINDS[kind];
   if (!k) fail(`unknown kind ${JSON.stringify(kind)} (question | decision | directive | lane | run | mail)`);
@@ -884,6 +885,8 @@ function check(st, { kind, ev, id, by, data = {} }, { pfx = null, home = null, r
     if (kind === 'run' && ev === 'review' && target.review) fail(`${id} is already reviewed`);
   }
   if (kind !== 'lane' || def.from !== null) validateData(kind, ev, data, target, st, by, home);
+  if (kind === 'lane' && ev === 'unarchive' && by === 'launcher' && !liveRunForLane(runOf(data.run), id, home?.id))
+    fail('role launcher may unarchive only for the lane\'s live run (data.run)');
   return { id, kind, ev, by, data };
 }
 
@@ -897,6 +900,8 @@ function archiveGuard(stateDir, lane, ev = {}) {
   // the content check, a ruling, superseded - or its path merged) archives: the gate never reads a deliverable unmerged the Lanes row calls shipped
   const dlvs = Object.values(fold(readEvents(recordsFile(stateDir, 'deliverable'))).items).filter(i => i.kind === 'deliverable' && i.data.lane === lane);
   const runs = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items);
+  const live = runs.find(r => r.kind === 'run' && r.data?.lane === lane && ['queued', 'claimed', 'running'].includes(r.state));
+  if (live) fail(`${laneId(lane, stateDir)} cannot be archived: ${live.id} is ${live.state}`);
   if (laneShipped({ dlvs, path: pth ?? null, runs: runs.filter(r => r.kind === 'run' && r.data?.lane === lane) })) return;
   // item 9 (MAIL-20): finished work not on main (lanepaths.mjs tickPaths: lane-paths.json) - only the owner's explicit override drops it
   if (pth && pth.state !== 'merged' && !(['owner', 'dashboard'].includes(ev.by) && String(ev.data?.override ?? '').trim())) {
@@ -1008,18 +1013,44 @@ function answerFrom(st, ev) {
 // META-CONTROLLER C6 (SPEC sec. 5): every remote write is stamped. The dashboard runs a remote device's request inside
 // writeOrigin.run({ via: 'remote:<device>' }) and clears it when the request ends; the envelope then carries via. Unset = no key (as before).
 export const writeOrigin = new AsyncLocalStorage();
+// Queue/start commits its run first, then reopens before returning. Never nest the runs and records locks; the tick repairs a crash between logs.
+function runLaneReopens(stateDir, out) {
+  const events = (Array.isArray(out) ? out : [out]).filter(e => e?.kind === 'run' && ['queue', 'start'].includes(e.ev) && e.data?.lane);
+  if (!events.length) return [];
+  forget(recordsFile(stateDir, 'run')); snap.getStore()?.folds.delete(stateDir);
+  const lanes = loadShared(stateDir, 'lane').items, runs = loadShared(stateDir, 'run').items, seen = new Set();
+  return events.flatMap(e => {
+    const id = laneId(e.data.lane, stateDir);
+    if (seen.has(id) || lanes[id]?.state !== 'archived' || !liveRunForLane(runs[e.id], id, homeOf(stateDir)?.id)) return [];
+    seen.add(id);
+    return [{ kind: 'lane', ev: 'unarchive', id, by: 'launcher', data: { run: e.id, why: `${e.id} ${e.ev}: live work reopens its lane` } }];
+  });
+}
+// Reopening is a repair after dispatch, never part of its success. Use the refusal feed; even a failed note must not undo dispatch.
+function noteReopenFailure(stateDir, out, error) {
+  try {
+    const file = path.join(stateDir, 'scope', 'refusals.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    for (const e of Array.isArray(out) ? out : [out]) if (e?.kind === 'run' && ['queue', 'start'].includes(e.ev) && e.data?.lane)
+      fs.appendFileSync(file, JSON.stringify({ at: new Date().toISOString(), run: e.id, lane: e.data.lane, tool: 'lane unarchive',
+        target: laneId(e.data.lane, stateDir), why: `lane reopen deferred to tick: ${error.message}` }) + '\n');
+  } catch (e) { console.error(`lane reopen refusal could not be logged: ${e.message}`); }
+}
 export function record(stateDir, evIn, opts = {}) {
   const c = recordCtx(stateDir, evIn, opts);
   fs.mkdirSync(stateDir, { recursive: true });
   c.setIds(stateDir);
   try {
-    return withLock(c.lock, () => {
+    const out = withLock(c.lock, () => {
       const r = c.plan();
       const fd = fs.openSync(c.file, 'a');
       try { fs.writeSync(fd, r.text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       if (r.views) { const v = writeViews(stateDir, r.st, opts.views || {}); if (opts.onViews) opts.onViews(v); }
       return r.out;
     });
+    try { for (const e of runLaneReopens(stateDir, out)) record(stateDir, e, { ...opts, run: e.data.run }); }
+    catch (e) { noteReopenFailure(stateDir, out, e); }
+    return out;
   } catch (e) { if (e instanceof RecordError && e.refusal) noteRefusal(stateDir, e.message, e.refusal); throw e; }
 }
 /** META-DASH-ASYNC R1 (option a): record() for the dash server's POST paths - the same lock file, checks and envelope, but the lock,
@@ -1029,7 +1060,7 @@ export async function recordAsync(stateDir, evIn, opts = {}) {
   const c = recordCtx(stateDir, evIn, opts), fp = fs.promises;
   await fp.mkdir(stateDir, { recursive: true });
   try {
-    return await withLockAsync(c.lock, () => snap.run(newSnap(), async () => {
+    const out = await withLockAsync(c.lock, () => snap.run(newSnap(), async () => {
       await prime({ files: [c.file, recordsFile(stateDir, 'lane'), path.join(stateDir, 'home.json'), path.join(stateDir, 'node.json')] });
       c.setIds(stateDir);
       const r = c.plan();
@@ -1038,6 +1069,9 @@ export async function recordAsync(stateDir, evIn, opts = {}) {
       if (r.views) { const v = await writeViewsAsync(stateDir, r.st, opts.views || {}, { role: 'dashboard' }); if (opts.onViews) opts.onViews(v); }
       return r.out;
     }));
+    try { for (const e of runLaneReopens(stateDir, out)) await recordAsync(stateDir, e, { ...opts, run: e.data.run }); }
+    catch (e) { noteReopenFailure(stateDir, out, e); }
+    return out;
   } catch (e) { if (e instanceof RecordError && e.refusal) noteRefusal(stateDir, e.message, e.refusal); throw e; }
   finally { if (snap.getStore()) { snap.getStore().folds.delete(stateDir); forget(c.file); } }   // the caller's snapshot reads the write
 }
@@ -1103,6 +1137,8 @@ function recordCtx(stateDir, evIn, opts) {
     // META-ROADMAP S1: an item batch (norn road apply) names its own earlier creates as $n (n = index in the batch)
     const ref$ = v => (typeof v === 'string' && /^\$\d+$/.test(v) ? (primaries[Number(v.slice(1))]?.id ?? fail(`${v}: no earlier event ${v.slice(1)} in this batch`)) : v);
     for (let ev of evs) {
+    // Two dispatches may both see archived before either takes this lock. Only the first needs an unarchive event.
+    if (kind === 'lane' && ev.ev === 'unarchive' && ev.by === 'launcher' && st.items[ev.id]?.state === 'active' && liveRunForLane(runOf(ev.data?.run), ev.id, home?.id)) continue;
     if (kind === 'item') {
       const d = { ...(ev.data || {}) };
       for (const k of ['parent', 'after']) if (k in d) d[k] = ref$(d[k]);
