@@ -11,6 +11,7 @@ import { sizeOfRun, stageSizes, verdict, sizingThresholds } from '../engine/lib/
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { POLICY_DEFAULTS, SETTINGS, sectionOf } from '../engine/lib/policy.mjs';
+import { readTokens } from '../engine/lib/tokens.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -87,7 +88,8 @@ test('fake run: the start record keeps the marks it launched under after the pol
   const pf = path.join(t, 'project.json'), proj = context => fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: t.replace(/\\/g, '/'), policy: { context } }));
   proj({ implementer: { no_new_step_k: 170, handoff_k: 200, hard_max_k: 220 } });
   const brief = path.join(t, 'brief.md');
-  fs.writeFileSync(brief, `mode: done\nms: 1500\nctx_dir: ${path.join(projects, 'C--wt')}\nctx_steps: 40000,95000,80000\nctx_ms: 100\n`);
+  fs.writeFileSync(brief, `mode: done\nms: 1500\nctx_dir: ${path.join(projects, 'C--wt')}\nctx_steps: 40000,95000,80000\nctx_ms: 100\n\n## Read first\n- \`a.md\` - a file\n- gone.md - missing\n`);
+  fs.writeFileSync(path.join(wt, 'a.md'), 'one\ntwo\n');
   const r = startRun({ state, locksDir: locks, executor: 'fake', lane: 'demo', stage: 'S1', worktree: wt, notes, hbMs: 100, staleMs: 3000, projectsDir: projects, ctx_from: pf,
     policy: { trigger_on_exit: false }, budget: {}, brief });
   const row = { role: 'implementer', no_new_step_k: 170, handoff_k: 200, hard_max_k: 220, src: 'role' };
@@ -104,10 +106,13 @@ test('fake run: the start record keeps the marks it launched under after the pol
   const j = JSON.parse(cli.stdout);
   assert.equal(j.lane, 'demo'); assert.equal(j.stage, 'S1');
   assert.deepEqual(j.sessions[0].marks, row); assert.deepEqual(j.sessions[0].size, end.data.ctx);
+  const rp = j.sessions[0].read_price, at = readTokens('one\ntwo\n');
+  assert.deepEqual([rp.files, rp.tokens, rp.handoff_k, rp.not_priced], [1, at, 200, [{ path: 'gone.md', why: 'missing' }]], 'the brief on disk, priced against the launch hand-off line');
   assert.deepEqual([j.verdict.code, j.verdict.words], ['fits', 'limit fits: peak 95k of 200k'], 'judged on the launch marks (95k of 40k would be a hand-off)');
   const txt = spawnSync(process.execPath, [META, 'size', r.run, '--state', state], { encoding: 'utf8', timeout: 60000 });
   assert.equal(txt.status, 0, txt.stderr);
   assert.match(txt.stdout, new RegExp(`- ${r.run} done: floor 40k, first edit -, peak 95k; marks 170/200/220k; orders none; commits 0`));
+  assert.ok(txt.stdout.includes(`\n  reading list: 1 file, ~${at} tokens to read whole = 0 % of the hand-off line (200k); heaviest a.md ~${at}; 1 not priced (gone.md: missing)\n`), txt.stdout);
   assert.match(txt.stdout, /^verdict: limit fits: peak 95k of 200k$/m);
   assert.equal(spawnSync(process.execPath, [META, 'size', '--state', state], { encoding: 'utf8', timeout: 60000 }).status, 2, 'a run or a lane is required');
 });
@@ -122,4 +127,34 @@ test('a launch with no project.json (a check-in, RUN-188) starts and records the
   assert.deepEqual(loadState(state).items[r.run].data.ctx_marks, { role: 'checkin', ...POLICY_DEFAULTS.context.checkin, src: 'role' });
   const end = await waitFor(() => { const it = loadState(state).items[r.run]; return settled(it) && it.history.find(h => h.ev === 'end'); });
   assert.equal(end.data.outcome, 'done');
+});
+
+test('norn run prints the reading list price under STARTED, the paths against the run worktree', async () => {
+  const t = mkTmp('norn-size-'), state = path.join(t, 'state', 'demo'), wt = path.join(t, 'wt'), brief = path.join(t, 'brief.md');
+  for (const d of [state, wt]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(wt, 'a.md'), 'one\ntwo\n');
+  fs.writeFileSync(brief, 'mode: done\nms: 300\n\n## Read first\n- a.md - a file\n\n## Ready\n\nScope: a.md\nTests: none\nDone: done\n');
+  const r = spawnSync(process.execPath, [META, 'run', '--executor', 'fake', '--lane', 'demo', '--brief', brief, '--worktree', wt, '--state', state, '--no-tick'], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(r.status, 0, r.stderr);
+  const n = readTokens('one\ntwo\n'), h = POLICY_DEFAULTS.context.implementer.handoff_k;
+  assert.match(r.stdout, new RegExp(`^STARTED .*\\nreading list: 1 file, ~${n} tokens to read whole = 0 % of the hand-off line \\(${h}k\\); heaviest a\\.md ~${n}$`, 'm'));
+  const id = /^STARTED (RUN-\S+)/m.exec(r.stdout)[1];
+  await waitFor(() => settled(loadState(state).items[id]));
+});
+
+test('norn size --brief prices one brief with no run: paths against the current folder, the hand-off line of --agent; read-only', () => {
+  const t = mkTmp('norn-size-'), pf = path.join(t, 'project.json'), brief = path.join(t, 'brief.md');
+  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: t.replace(/\\/g, '/'), policy: { context: { planner: { no_new_step_k: 80, handoff_k: 100, hard_max_k: 120 } } } }));
+  fs.writeFileSync(brief, '# B\n## Read first\n1. lib/x.mjs:2-3 - two lines\n');
+  fs.mkdirSync(path.join(t, 'lib')); fs.writeFileSync(path.join(t, 'lib', 'x.mjs'), 'a\nb\nc\nd\n');
+  const before = fs.readdirSync(t).sort(), run = (...a) => spawnSync(process.execPath, [META, 'size', '--brief', brief, '--project', pf, ...a], { encoding: 'utf8', timeout: 60000, cwd: t });
+  const r = run('--agent', 'planner'), n = readTokens('b\nc');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), `reading list: 1 file, ~${n} tokens to read whole = 0 % of the hand-off line (100k); heaviest lib/x.mjs ~${n}`);
+  const j = JSON.parse(run('--json').stdout);
+  assert.deepEqual([j.read_price.tokens, j.read_price.handoff_k], [n, POLICY_DEFAULTS.context.implementer.handoff_k], 'no --agent: the implementer row');
+  fs.writeFileSync(brief, '# B\nno list\n');
+  assert.equal(run().stdout.trim(), 'reading list: none in the brief');
+  assert.deepEqual(fs.readdirSync(t).sort(), before, 'nothing written');
+  assert.equal(spawnSync(process.execPath, [META, 'size', '--brief', brief, '--lane', 'x'], { encoding: 'utf8', timeout: 60000 }).status, 2);
 });

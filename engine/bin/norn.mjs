@@ -77,7 +77,9 @@ import { reconcile } from '../lib/reconcile.mjs';
 import { cv, cvPart, renderWindow, renderCv, writeCvView, CV_BY } from '../lib/cv.mjs';
 import { sendMail, checkMail, ackMails, listMail, formatMail, injectJson, mailRole, hookWatchdog, clearFlag, qualify, CHECKIN_TAKE_MIN } from '../lib/mail.mjs';
 import { mailWait } from '../lib/mailwait.mjs';
-import { ctxOrder } from '../lib/ctxlimit.mjs';
+import { ctxOrder, ctxLimits, ctxRole } from '../lib/ctxlimit.mjs';
+import { priceBrief, priceLine } from '../lib/readprice.mjs';
+import { TOKEN_METHOD } from '../lib/tokens.mjs';
 import { isMain } from '../lib/paths.mjs';
 import { shot, parseShotArgs, ShotError, SHOT_USAGE } from '../lib/shot.mjs';
 import { ClaimsError, fedOf } from '../lib/claimsref.mjs';
@@ -587,12 +589,14 @@ function runCmd(argv, env, out, err) {
     if (flags.item) { if (fit) err(`warning: ${fit.warn}`); linkItem(state, flags.item, 'run:' + r.run, 'launcher', err, { why: fit?.why, project }); }
     if (r.queued) {
       out(`QUEUED ${r.run} lane ${o.lane} ${ex} ${o.model} ${o.effort} position ${r.position} (${r.why})`);
+      const rp = readPrice(o.brief, o.worktree, handoffOf(project?.policy, o)); if (rp) out(rp.line);   // code-tokens S5: the reading list's price, never a gate
       for (const l of r.collide || []) out(l);   // lane-collide S1b: the hold's evidence and SloppaChoppa's pick (SPEC 5.2)
       for (const c of holds) out(`WAITS ${r.run} for the plan review ${c.id} (after run:${c.id}:reviewed: a clean review releases it, findings wait for the check-in's review)`);
       if (o.after?.length) for (const q of fillAll(state)) out(fillWords(q, path.basename(state)));   // S4: met now = starts now
       return 0;
     }
     out(`STARTED ${r.run} lane ${o.lane} ${ex}${o.model === ex ? '' : ' ' + o.model} ${o.effort} supervisor pid ${r.pid} log ${r.log}`);
+    const rp = readPrice(o.brief, o.worktree, handoffOf(project?.policy, o)); if (rp) out(rp.line);
     for (const w of r.warnings || []) out(`WARNING ${r.run}: ${w}`);   // NORN-WATCH S5 durable lane output
     for (const l of r.collide || []) out(l);   // lane-collide S1b: one collide: line per warn hit (SPEC 5.3)
     if (flags.wait) {   // META-OOTB F-1: block until the run ends and say how (the first-task walk-through; exit 1 unless DONE)
@@ -3073,9 +3077,23 @@ function guardCmd(argv, env, out, err) {
   }
 }
 
+// code-tokens S5: a brief file's reading list priced against a hand-off line (k tokens) -> { ...price, handoff_k, line }, the price null
+// when the brief has no list; null = no brief file / unreadable. A line, never a gate: it never throws into a launch or a report
+function readPrice(brief, root, handoffK) {
+  if (!brief || brief === '-') return null;
+  try { const p = priceBrief(fs.readFileSync(brief, 'utf8'), { root }); return { ...p, handoff_k: handoffK, line: priceLine(p, handoffK) }; } catch { return null; }
+}
+const handoffOf = (policy, d) => ctxLimits(policy, ctxRole(d)).handoff_k;
 // ---------- WORK-SIZING S1 (RM-25): norn size - the sessions of a lane stage, their size against the marks they ran under, a verdict ----------
 const SIZE_USAGE = 'usage: norn size [RUN-n | --lane L [--stage STAGE]] [--json] [--project project.json | --state D] [--machine F]    (read-only: RUN-n = the stage of that run; '
-  + 'no --stage = the lane\'s last stage)';
+  + 'no --stage = the lane\'s last stage)\n       norn size --brief F [--agent A] [--model M] [--json] [--project project.json]    (read-only: one brief priced, no run; '
+  + 'its relative paths against the current folder)\n'
+  + 'reading list: the paths under a brief\'s "## Read first" / "## Read next" heading (path or path:from-to), each priced as the Read tool hands '
+  + 'it over, the file whole or the named lines, against the hand-off line of the run\'s role (policy.context; --agent / --model pick it for --brief). '
+  + 'Shown per session (the brief as it is on disk now, its paths against the run\'s worktree) beside the measured floor, first edit and peak; '
+  + 'norn run prints it at a launch. It prices the list read whole once: it knows nothing of what else the run reads, nor how often a file is read '
+  + 'again. A folder, a missing file or a binary is not priced; at most the first 200 entries. A line, never a gate: nothing is refused or stored. '
+  + 'Counted as: ' + TOKEN_METHOD;
 function sizeCmd(argv, env, out, err) {
   try {
     const flags = {}, pos = [];
@@ -3083,10 +3101,19 @@ function sizeCmd(argv, env, out, err) {
       const a = argv[i];
       if (a === '--json') { flags.json = true; continue; }
       if (!a.startsWith('--')) { pos.push(a); continue; }
-      if (!['--lane', '--stage', '--project', '--state', '--machine'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (!['--lane', '--stage', '--project', '--state', '--machine', '--brief', '--agent', '--model'].includes(a)) throw new RunError(`unexpected ${a}`);
       if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
       flags[a.slice(2)] = argv[++i];
     }
+    if (flags.brief) {   // code-tokens S5: one brief priced before any run, for a controller still writing it
+      if (pos.length || flags.lane || flags.stage) throw new RunError('--brief prices one brief: no RUN-n, --lane or --stage with it');
+      if (!fs.existsSync(flags.brief)) throw new RunError(`no brief ${flags.brief}`);
+      const pf = pickProject(flags, env), policy = pf ? loadProject(pf).policy : null;
+      const rp = readPrice(path.resolve(flags.brief), process.cwd(), handoffOf(policy, { agent: flags.agent, model: flags.model }));
+      out(flags.json ? JSON.stringify({ brief: flags.brief, read_price: rp }, null, 1) : rp?.line ?? 'reading list: brief unreadable');
+      return 0;
+    }
+    if (flags.agent || flags.model) throw new RunError('--agent / --model go with --brief');
     if (pos.length > 1 || (pos.length && flags.lane) || (!pos.length && !flags.lane)) throw new RunError('name one run (RUN-n) or one --lane');
     if (pos.length && !RUN_ID_RE.test(pos[0])) throw new RunError(`unexpected ${pos[0]}`);
     const { project, state } = where(flags, env), m = machineOf(flags, env);
@@ -3096,13 +3123,15 @@ function sizeCmd(argv, env, out, err) {
       if (!r || r.kind !== 'run') throw new RunError(`no run ${pos[0]}`);
       at = { lane: r.data.lane, stage: r.data.stage ?? null };
     }
-    const s = stageSizes(state, at, { projectsDir: projectsDirOf(m.machine, env) }), v = verdict(s.sessions, sizingThresholds(project?.policy));
+    const s = stageSizes(state, at, { projectsDir: projectsDirOf(m.machine, env) }), v = verdict(s.sessions, sizingThresholds(project?.policy)), items = loadState(state).items;
+    for (const x of s.sessions) { const d = items[x.run]?.data || {}; x.read_price = readPrice(d.brief, d.worktree, x.marks?.handoff_k ?? handoffOf(project?.policy, d)); }
     if (flags.json) { out(JSON.stringify({ ...s, verdict: v }, null, 1)); return 0; }
     const k = n => (Number.isFinite(n) ? `${Math.round(n / 1000)}k` : '-');
     out(`${s.lane}${s.stage ? ' / ' + s.stage : ''}: ${s.sessions.length} session(s)`);
     for (const x of s.sessions) {
       const z = x.size || {}, mk = x.marks ? `${x.marks.no_new_step_k}/${x.marks.handoff_k}/${x.marks.hard_max_k}k` : 'not recorded';
       out(`- ${x.run} ${x.outcome || '-'}: floor ${k(z.floor)}, first edit ${k(z.first_edit)}, peak ${k(z.peak)}; marks ${mk}; orders ${x.orders.join(', ') || 'none'}; commits ${z.commits ?? '-'}`);
+      out(`  ${x.read_price?.line ?? 'reading list: no brief file'}`);
     }
     out(`verdict: ${v.words}`);
     return 0;
