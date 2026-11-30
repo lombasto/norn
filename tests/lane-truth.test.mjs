@@ -9,10 +9,10 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { laneShipped, landedOf, dlvMerged } from '../engine/lib/dlvmerge.mjs';
-import { laneHooks, laneRules, tickLanes, laneAsksOwner } from '../engine/lib/lifecycle.mjs';
+import { laneHooks, laneRules, tickLanes, laneAsksOwner, laneShippedIn } from '../engine/lib/lifecycle.mjs';
 import { lanesView, boardOf, prStep } from '../engine/lib/lanes.mjs';
 import { laneNext, laneNow } from '../engine/lib/laneout.mjs';
-import { deliverablesView, latchMerged, mergeBacklog, loadDeliverables } from '../engine/lib/deliverables.mjs';
+import { deliverablesView, latchMerged, mergeBacklog, loadDeliverables, onRunDone } from '../engine/lib/deliverables.mjs';
 import { dlvCopyRow } from '../engine/lib/roadmap.mjs';
 import { needsYou } from '../engine/lib/mcp.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
@@ -201,4 +201,26 @@ test('lane-live-work R2: done work waiting for archive days does not run the wor
   assert.deepEqual(calls, [], 'defer the guard until the archive deadline');
   tickLanes(state, { now: NOW + 8 * 24 * H, git, dry: true });
   assert.equal(calls.filter(a => a[0] === 'status').length, 1, 'a due lane is checked');
+});
+
+// DLV-b-109 (home b, 2026-11-27): three read-only planner runs ended DONE on fresh lane worktrees; onRunDone recorded each HEAD (the
+// commit the worktree was made from, on main) as a deliverable, the tick latched it merged and archived the parked lanes as shipped.
+// A DONE run whose HEAD holds no commit main lacks delivers nothing. Home b makes worktrees from a fetched origin/main: local main is older.
+test('dlv-latch: a DONE run with no commit off main records no deliverable and its parked lane is not shipped; one commit records one', () => {
+  const repo = mkTmp('lt-plan-repo-'), state = mkTmp('lt-plan-');
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
+  write(repo, 'a.txt', 'a'); commitAll(repo, 'init');
+  g(repo, 'checkout', '-q', '-b', 'fetched'); write(repo, 'm.txt', 'm'); g(repo, 'update-ref', 'refs/remotes/origin/main', commitAll(repo, 'origin moved on'));
+  g(repo, 'checkout', '-q', 'main'); g(repo, 'branch', '-q', '-D', 'fetched');
+  const wt = path.join(mkTmp('lt-plan-wt-'), 'plan'); g(repo, 'worktree', 'add', '-q', '-b', 'norn/b/plan', wt, 'refs/remotes/origin/main');
+  lane(state, 'plan'); const r1 = run(state, 'plan', -25, 'done', { worktree: wt, brief: 'x.md' });
+  assert.equal(onRunDone(state, r1, { now: at(-24) }), null, 'HEAD is on origin/main: nothing delivered');
+  assert.deepEqual(loadDeliverables(state), {}, 'no deliverable record');
+  park(state, 'plan', 'plan done, the build is held by its predecessor');
+  assert.equal(laneShippedIn(state)('plan'), null);
+  assert.equal(laneRules(loadState(state), { now: NOW, shipped: laneShippedIn(state) }).find(x => x.lane === 'plan'), undefined, 'a parked lane with no shipped rule');
+  write(wt, 'b.txt', 'b'); const tip = commitAll(wt, 'feat: b');
+  const r2 = run(state, 'plan', -3, 'done', { worktree: wt, brief: 'x.md' }), d = onRunDone(state, r2, { now: at(-2) });
+  assert.equal(d.ev, 'create', 'one commit off main: a deliverable, as today');
+  assert.equal(loadDeliverables(state)[d.id].data.tip, tip);
 });

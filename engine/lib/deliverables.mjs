@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fold, readEvents, recordsFile, loadState, loadShared, record } from './records.mjs';
-import { makeGit } from './dlvgit.mjs';
+import { makeGit, isAncestor } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { sameRepo, repoScanner, judge, mergeLatch, stateWord, lastEv, fwd } from './dlvmerge.mjs';
@@ -281,6 +281,11 @@ export function formatBackfill(plan) {
   return [head, ...lines, `${plan.rows.length} not on main (${plan.rows.filter(r => r.action === 'create').length} to create, ${plan.rows.filter(r => r.action.startsWith('skip')).length} without DONE evidence, ${plan.rows.filter(r => r.action.startsWith('exists')).length} already tracked); ${plan.merged} already on main; ${plan.scanned} scanned; git ${plan.git.calls} calls ${plan.git.ms} ms`].join('\n');
 }
 
+// DLV-b-109 (home b, 2026-11-27): read-only planner runs ended DONE on fresh lane worktrees; each HEAD was the commit its worktree was made
+// from, so its deliverable latched merged and the parked lanes archived as shipped. A HEAD on main (the local ref or its remote-tracking
+// ref, as dlvgit workOnMain reads main: home b makes worktrees from a fetched origin/main) holds no commit main lacks: nothing delivered.
+// main = the default name judge falls back to (onRunDone gets no project); a repo without either ref keeps today's create.
+const nothingOffMain = (wt, tip, git, main = DEFAULTS.main) => [main, `refs/remotes/${DEFAULTS.remote}/${main}`].some(b => isAncestor(wt, tip, b, git));
 /** The launcher, after a run's `end` with outcome done: create the branch's deliverable, or append `done` to the existing one. */
 export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
   const r = loadState(stateDir).items[runId];
@@ -296,7 +301,7 @@ export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
       info = { branch, tip, repo: fwd(path.basename(abs) === '.git' ? path.dirname(abs) : abs) };
     }
   }
-  if (!info || isMainBranch(info.branch)) return null;
+  if (!info || isMainBranch(info.branch) || nothingOffMain(r.data.worktree, info.tip, git)) return null;
   const opts = { views: false, ...(now ? { now } : {}) };
   const done_utc = endTs(r);
   const ex = findDlv(loadDeliverables(stateDir), info.repo, info.branch);
