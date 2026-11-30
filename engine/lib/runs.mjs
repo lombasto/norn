@@ -83,10 +83,12 @@ export function scopeOfLaunch(o) {
 /** the project.json whose CURRENT policy binds a run (policy.context, policy.dod.scope) */
 const policySource = o => o.ctx_from ?? o.refill?.project_file ?? o.env?.META_PROJECT;
 
+// a landing run's prompt has the landing DONE line (no hand-off: oh-handoff S8); the adapters build it from the same flag
+const runPrompt = o => basePrompt({ ...o, landing: isLandingStage(o.stage) });
 export function buildCommand(o) {
   const family = harnessOf(o.executor, o.provider);
   if (!family) throw unknownExecutor(o.executor);
-  return adapterFor(family).command({ ...o, remote: o.executor === 'claude' });
+  return adapterFor(family).command({ ...o, landing: isLandingStage(o.stage), remote: o.executor === 'claude' });
 }
 
 // ---------- worktree lock: state/locks/<sha1(worktree)>.json {run, pid, ts} ----------
@@ -852,7 +854,7 @@ export function collideDoor(o) {
   const line = j.P.auto.tell_worker ? workerLine(shown) : null;
   if (line) for (const h of shown.filter(x => x.kind === 'territory' && x.files?.length)) caseAction(o.state, h.col, 'told', { args: { line } });
   return { stamp: shown.map(h => drop({ kind: h.kind, grade: h.grade ?? undefined, other: h.other, verdict: h.verdict, col: h.col })), lines: shown.flatMap(h => hitLines(h, j.me)),
-    promptText: line && !o.promptText ? `${basePrompt(o)}\n\n${line}` : undefined };
+    promptText: line && !o.promptText ? `${runPrompt(o)}\n\n${line}` : undefined };
 }
 // the walk's term for queued spec q: the door's judgement with the walk's cache and ttl -> { held: [hits] | null, j }
 function collideTerm(spec, q, cache, now) {
@@ -915,7 +917,7 @@ export function startRun(o) {
   }
   if (col?.promptText) o = { ...o, promptText: col.promptText, collide_prompt: col.promptText };
   // lane-collide S2b: a lane another was folded into tells its worker to read FOLDED-<lane>.md (and merge its branch) until a run here ends DONE
-  { const fl = collideExempt(o) ? [] : foldLines(o.state, o.lane); if (fl.length && (!o.promptText || o.promptText === o.collide_prompt)) { const pt = `${o.promptText ?? basePrompt(o)}\n\n${fl.join('\n')}`; o = { ...o, promptText: pt, collide_prompt: pt }; } }
+  { const fl = collideExempt(o) ? [] : foldLines(o.state, o.lane); if (fl.length && (!o.promptText || o.promptText === o.collide_prompt)) { const pt = `${o.promptText ?? runPrompt(o)}\n\n${fl.join('\n')}`; o = { ...o, promptText: pt, collide_prompt: pt }; } }
   let claim;   // RM-46 S2b: the work claim, last before the worktree lock; a direct dispatch it holds waits queued, a fill's stays queued
   try { claim = claimDoor(o); } catch (e) {
     if (!(e instanceof ClaimHeld) || o.fromQueue) throw e;

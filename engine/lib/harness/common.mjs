@@ -3,12 +3,17 @@
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { resolveShim } from '../paths.mjs';
+import { HANDOFF_CONTENT } from '../result.mjs';
 
 // gap #3: a run ends with `norn done` (its own result: the outcome); NOTES are the worker's free-form log, never its outcome
-export const DONE_LINE = 'End with `norn done` (done) or `norn done --outcome stopped --why "<why>"` or `norn done --outcome handoff --handoff-file F` (F: state, commits, the exact next step, open questions): that records your outcome; a run that does not run it ends no-result.';
-export function prompt({ brief, worktree, resumes = 0, handoffFile }) {
-  let p = `Read the brief ${brief} and execute it exactly. Your worktree is ${worktree}. You run headless: no one answers questions. ${DONE_LINE.replace(/`/g, '')}`;
-  if (resumes > 0) p += ` AUTO-RESUME (${resumes}) after the previous agent's hand-off: ${handoffFile ? `read its hand-off ${handoffFile} first and continue from its exact next step` : 'continue the brief'}; re-check the worktree HEAD + git status before your first commit.`;
+export const DONE_LINE = `End with \`norn done\` (done) or \`norn done --outcome stopped --why "<why>"\` or \`norn done --outcome handoff --handoff-file F\` (F: ${HANDOFF_CONTENT}): that records your outcome; a run that does not run it ends no-result.`;
+// oh-handoff S8 (Q-b-44): a landing run (MERGE, resolve) never hands off - its only outcomes are done and stopped
+export const LANDING_DONE_LINE = 'End with `norn done` (done) or `norn done --outcome stopped --why "<why>"` (a landing run never hands off: what you cannot finish, abort the merge and end stopped): that records your outcome; a run that does not run it ends no-result.';
+// landing: the caller's isLandingStage(stage) (runs.mjs) - this module cannot import usageguard.mjs (its billing -> livecost chain loads
+// harness/claude.mjs, which reads HEADLESS_CORE from here at load)
+export function prompt({ brief, worktree, resumes = 0, handoffFile, landing = false }) {
+  let p = `Read the brief ${brief} and execute it exactly. Your worktree is ${worktree}. You run headless: no one answers questions. ${(landing ? LANDING_DONE_LINE : DONE_LINE).replace(/`/g, '')}`;
+  if (resumes > 0) p += ` AUTO-RESUME (${resumes}) after the previous agent's hand-off: ${handoffFile ? `read its hand-off ${handoffFile} first, then the files its Read-next list names; re-read other files only when a step needs them; continue from its exact next step` : 'continue the brief'}; re-check the worktree HEAD + git status before your first commit.`;
   return p;
 }
 

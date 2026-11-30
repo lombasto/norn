@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { startRun, queueRun, fillQueue, readiness, stopRun } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { loadMail } from '../engine/lib/mail.mjs';
-import { setPause, clearPause, pauseRun, resumeRun, pickHalf, resumeAll, lateNotice, PauseError, PAUSE_SUBJECT } from '../engine/lib/pause.mjs';
+import { setPause, clearPause, pauseRun, resumeRun, pickHalf, resumeAll, lateNotice, PauseError, PAUSE_SUBJECT, pauseOrder } from '../engine/lib/pause.mjs';
 import { PAUSE_MODES, pauseFiles, readPause } from '../engine/lib/pausemode.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -124,6 +124,15 @@ test('safe pause: the urgent order reaches the worker, it hands off, the hand-of
   assert.throws(() => resumeRun(d.state, { run: r.run, by: 'owner' }), /resumed already/);
   assert.equal(d.item(r.run).resume.next, x.next);
   stopRun({ state: d.state, locksDir: d.locks, run: x.next, by: 'owner', why: 'test end' });
+});
+
+test('the pause order: a work run hands off with a Read-next list; a landing run (MERGE, resolve) ends stopped, never hands off', () => {
+  assert.match(pauseOrder('RUN-1', 'hot'), /## Read next.*norn done --outcome handoff --handoff-file/s);
+  for (const stage of ['MERGE', 'resolve']) {
+    const o = pauseOrder('RUN-1', 'hot', stage);
+    assert.match(o, /abort the merge, and end stopped: `norn done --outcome stopped --why/);
+    assert.doesNotMatch(o, /--outcome handoff/);
+  }
 });
 
 test('safe pause refuses a helper, a check-in and an ended run; a run asked to pause past clean_min is reported once, never killed', async () => {

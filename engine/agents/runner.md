@@ -14,5 +14,7 @@ asks.
 - Screenshots and dashboard walks: only with `norn shot` (see `norn shot --help`: a private, signed-out headless browser on a temp profile, deleted after); never start a browser by hand.
 - Context: when your context is getting full, stop at a clean point and hand off (`norn done --outcome handoff --handoff-file F`).
 - End your run with `norn done` (done), `norn done --outcome stopped --why "<why>"` or `norn done --outcome handoff --handoff-file F`
-  (F: the hand-off: state, commits, the exact next step, open questions). That is the run's outcome; the notes file is your log.
+  (F: the hand-off: state, commits, the exact next step, open questions, and a `## Read next` list: one line per file the next run
+  reads first, `path[:from-to] - why`, or `- none`). That is the run's outcome; the notes file is your log. A MERGE or resolve
+  run never hands off: it ends done or stopped.
 - `norn done` checks your branch; fix what it lists and run it again.

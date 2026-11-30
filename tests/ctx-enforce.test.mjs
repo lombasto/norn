@@ -160,7 +160,7 @@ test('fake landing run: past the hard max the supervisor ends it STOPPED (a why 
   const it = await waitFor(() => { const x = loadState(state).items[r.run]; return settled(x) && x; });
   const end = it.history.find(h => h.ev === 'end');
   assert.equal(end.data.outcome, 'stopped');
-  assert.match(end.data.why, /context 70k past the hard max \(60k\)/);
+  assert.match(end.data.why, /^context 70k past the hard max \(60k, role implementer\): Norn ended this landing run/);
   assert.equal(end.data.outcome_source, 'result');
   assert.equal(end.data.handoff, undefined);
   assert.equal(it.history.find(h => h.ev === 'resume'), undefined, 'never auto-resumed');
