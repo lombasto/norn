@@ -1,13 +1,15 @@
 // RM-b-69 S1: a deliverable can be DROPPED - the owner does not want its work on main. Terminal (every later event refused), never
 // landed (not shipped, not on main, `--after dlv:..:merged` reports it gone) and out of every list of open work: not due, asked,
-// resolved, rehearsed, queued for a merge or listed; its open questions are withdrawn by the tick. Temp repos only.
+// resolved, rehearsed, queued for a merge or listed; its open questions are withdrawn by the tick.
+// RM-b-69 S2: a deliverable's pull request closed without a merge, or open past policy.pr.stuck_h, asks the owner ONE question per PR
+// (reopen / park / drop); a young open PR is the ask itself (not due, never asked); a new PR starts a new cycle. Temp repos only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, fold, readEvents, recordsFile, RecordError } from '../engine/lib/records.mjs';
-import { deliverablesView, askDeliverable, resolveDeliverable, closeLandedQuestions, latchMerged, formatDeliverable, isLanded, mergeBacklog, onRunDone } from '../engine/lib/deliverables.mjs';
+import { deliverablesView, askDeliverable, askPrQuestions, resolveDeliverable, closeLandedQuestions, latchMerged, formatDeliverable, isLanded, mergeBacklog, onRunDone, prStuckH, PR_STUCK_H } from '../engine/lib/deliverables.mjs';
 import { landedOf, laneShipped } from '../engine/lib/dlvmerge.mjs';
 import { whyNotMerged } from '../engine/lib/dlvwhy.mjs';
 import { mergeQueue } from '../engine/lib/mergeq.mjs';
@@ -28,14 +30,14 @@ const at = h => new Date(NOW + h * 3600e3);
 const fwd = p => p.replace(/\\/g, '/');
 
 // main + fix/b (a worktree of its own, pushed as origin/fix/b); a DONE run RUN-1 on it and its deliverable, DONE 30 h ago
-function setup() {
+function setup(policy = {}) {
   const repo = tmp('repo'), state = tmp('state'), wt = path.join(tmp('wt'), 'b');
   g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
   commit(repo, 'README.md', 'r\n', 'init');
   g(repo, 'worktree', 'add', '-q', '-b', 'fix/b', wt);
   const b = commit(wt, 'b.md', 'b\n', 'fix(b): docs b');
   g(repo, 'update-ref', 'refs/remotes/origin/fix/b', b);
-  const p = { name: 't', root: repo, state, lane_defaults: {}, deliverables: {}, policy: {} };
+  const p = { name: 't', root: repo, state, lane_defaults: {}, deliverables: {}, policy };
   const run = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'b', worktree: fwd(wt) } }, { now: () => at(-31), views: false }).id;
   record(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done', head: b } }, { now: () => at(-30), views: false });
   const id = record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: fwd(repo), branch: 'fix/b', delivers: 'docs b', done_utc: at(-30).toISOString(), tip: b, lane: 'b', run } }, { now: () => at(-30), views: false }).id;
@@ -143,4 +145,119 @@ test('norn deliverables drop DLV-n --why W records the drop (needs a role); the 
   assert.equal(s.row().record_state, 'dropped');
   assert.doesNotMatch(cli([]).out, new RegExp(s.id), 'the default list: open work only');
   assert.match(cli(['--all']).out, /dropped: not wanted/);
+});
+
+// ---------- RM-b-69 S2: the PR asks ----------
+const URL7 = 'https://github.com/o/r/pull/7', URL9 = 'https://github.com/o/r/pull/9';
+const prEv = (s, h, url = URL7, number = 7) => s.ev('pr', { url, number, repo: 'o/r', head: 'fix/b', base: 'main' }, h, 'launcher');
+// GitHub's answer the way the tick caches it (latchMerged -> deliverables-pr.json)
+const ghSays = (s, url, state, h, review = null) => {
+  const f = path.join(s.state, 'deliverables-pr.json'), c = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {};
+  c[url] = { at: at(h).toISOString(), state, merged_at: null, merge_commit: null, review, closed_at: state === 'CLOSED' ? at(h).toISOString() : null };
+  fs.writeFileSync(f, JSON.stringify(c));
+};
+const askPr = (s, h = 0) => askPrQuestions(s.state, { project: s.p, now: () => at(h), nowMs: NOW + h * 3600e3 });
+const mq = (s, h = 0) => mergeQueue({ stateDir: s.state, project: s.p, now: NOW + h * 3600e3 });
+
+test('S2: a PR closed without a merge is due at once - ONE reopen / park / drop question; the next ticks ask nothing; the merge queue holds the row', () => {
+  const s = setup();
+  prEv(s, -2); ghSays(s, URL7, 'CLOSED', -1);
+  const r = s.row();
+  assert.deepEqual([r.pr.number, r.pr.state, r.pr.stuck, Date.parse(r.pr.since)], [7, 'closed', false, at(-2).getTime()]);
+  assert.equal(r.due, true, 'closed: due at once');
+  assert.deepEqual([r.why_not.text, r.why_not.warn], ['PR #7 closed without a merge', true]);
+  const q0 = mq(s);
+  assert.deepEqual(q0.rows.map(x => x.id), [], 'never picked, updated or batched again');
+  assert.deepEqual(q0.held.map(h => [h.id, h.why]), [[s.id, 'PR #7 closed without a merge: the owner is asked']]);
+  const a = askPr(s);
+  assert.equal(a.length, 1); assert.equal(a[0].dlv, s.id); assert.match(a[0].q, /^Q-\d+$/);
+  const [Q] = s.qs();
+  assert.equal(Q.id, a[0].q); assert.equal(Q.state, 'open'); assert.equal(Q.history[0].by, 'checkin');
+  assert.equal(Q.data.title, `${s.id} fix/b: PR #7 closed without a merge - reopen, park or drop?`);
+  assert.deepEqual(Q.data.options.map(o => o.key), ['reopen', 'park', 'drop']);
+  assert.match(Q.data.options[0].text, /norn merge-land --branch fix\/b/);
+  assert.match(Q.data.options[1].text, new RegExp(`norn deliverables park ${s.id} --why`));
+  assert.match(Q.data.options[2].text, new RegExp(`norn deliverables drop ${s.id} --why`));
+  assert.deepEqual([Q.data.recommend.key, Q.data.class, Q.data.deliverable, Q.data.source], ['reopen', 'iii', s.id, `deliverable ${s.id}`]);
+  for (const w of [URL7, 'fix/b', s.tip.slice(0, 9), 'docs b']) assert.ok(Q.data.body.includes(w), w);
+  // one question per PR: the next ticks ask nothing, a direct ask is refused
+  assert.deepEqual(askPr(s, 0.5), []); assert.deepEqual(askPr(s, 30), []);
+  assert.equal(s.qs().length, 1);
+  assert.match(askDeliverable(s.state, s.id, { project: s.p, nowMs: NOW }).refused, /already asked Q-/);
+  const r2 = s.row();
+  assert.deepEqual([r2.due, r2.asked, r2.why_not.text], [false, Q.id, `PR #7 closed without a merge (asked ${Q.id})`]);
+  assert.equal(mq(s).held[0].why, `PR #7 closed without a merge: the owner is asked (asked ${Q.id})`);
+  assert.match(formatDeliverable(r2), new RegExp(`PR #7 closed \\| asked ${Q.id}`));
+  assert.match(renderDeliverable(r2, { now: NOW }), /PR #7 closed/);
+  // the question stays while the deliverable is unmerged and not dropped
+  assert.deepEqual(closeLandedQuestions(s.state, { project: s.p, nowMs: NOW }), []);
+});
+
+test('S2: a young open PR is the ask itself (not due, refused); past policy.pr.stuck_h (72 h) it is stuck - ONE question; 10 h and 0 (off)', () => {
+  assert.equal(PR_STUCK_H, 72); assert.equal(prStuckH({}), 72); assert.equal(prStuckH(undefined), 72);
+  assert.equal(prStuckH({ pr: { stuck_h: 0 } }), 0); assert.equal(prStuckH({ pr: { stuck_h: 10 } }), 10);
+  assert.equal(prStuckH({ pr: { stuck_h: -1 } }), 72); assert.equal(prStuckH({ pr: { stuck_h: 'x' } }), 72);
+  const s = setup();
+  prEv(s, -2);
+  const r = s.row();
+  assert.deepEqual([r.pr.state, r.pr.stuck, r.due], ['open', false, false], 'no GitHub answer yet: open; DONE 30 h ago, yet not due');
+  assert.deepEqual(askPr(s), []);
+  assert.equal(askDeliverable(s.state, s.id, { project: s.p, nowMs: NOW }).refused, `${s.id}: PR #7 is open: it waits for the owner on GitHub (asked again after 72 h)`);
+  assert.equal(s.qs().length, 0);
+  assert.equal(s.row(NOW + 69 * 3600e3).pr.stuck, false, '71 h');
+  const late = s.row(NOW + 71 * 3600e3);
+  assert.deepEqual([late.pr.stuck, late.due], [true, true], '73 h');
+  const a = askPr(s, 74);
+  assert.equal(a.length, 1);
+  const [Q] = s.qs();
+  assert.equal(Q.data.title, `${s.id} fix/b: PR #7 open 76 h - reopen, park or drop?`);
+  assert.deepEqual(Q.data.options.map(o => o.key), ['reopen', 'park', 'drop']); assert.equal(Q.data.recommend.key, 'reopen');
+  assert.deepEqual(askPr(s, 75), []); assert.equal(s.qs().length, 1, 'exactly one question');
+  const q = mq(s, 74);
+  assert.deepEqual([q.rows.map(x => x.id), q.held], [[s.id], []], 'a stuck open PR stays an open-PR row');
+  assert.match(formatDeliverable(s.row(NOW + 74 * 3600e3)), new RegExp(`PR #7 open \\(stuck\\) \\| asked ${Q.id}`));
+  assert.match(renderDeliverable(s.row(NOW + 74 * 3600e3), { now: NOW }), /PR #7 open \(stuck\)/);
+  // a project's own threshold; an approved PR waits the same way
+  const t = setup({ pr: { stuck_h: 10 } }); prEv(t, -2); ghSays(t, URL7, 'OPEN', -1, 'APPROVED');
+  assert.equal(t.row().pr.state, 'approved');
+  assert.deepEqual(askPr(t, 7), [], '9 h < 10 h'); assert.equal(askPr(t, 9).length, 1, '11 h > 10 h');
+  // 0 = off: an open PR never asks
+  const off = setup({ pr: { stuck_h: 0 } }); prEv(off, -2);
+  assert.deepEqual(askPr(off, 1000), []);
+  assert.deepEqual([off.row(NOW + 1000 * 3600e3).pr.stuck, off.row(NOW + 1000 * 3600e3).due], [false, false]);
+});
+
+test('S2: a new PR after a closed one starts a new cycle (nothing asked while young, asked again when it closes); drop withdraws both', () => {
+  const s = setup();
+  prEv(s, -6); ghSays(s, URL7, 'CLOSED', -5.5);
+  assert.equal(askPr(s, -5).length, 1);
+  prEv(s, -4, URL9, 9);
+  const r = s.row();
+  assert.deepEqual([r.pr.number, r.pr.state, r.asked, r.due], [9, 'open', null, false], 'a new PR: a new cycle, the row waits on it');
+  assert.deepEqual(askPr(s, -3), []);
+  assert.deepEqual([mq(s).held, mq(s).rows.map(x => x.id)], [[], [s.id]], 'out of the hold');
+  ghSays(s, URL9, 'CLOSED', -2);
+  const a = askPr(s, -1.5);
+  assert.equal(a.length, 1); assert.deepEqual(askPr(s, -1), []);
+  const qs = s.qs();
+  assert.equal(qs.length, 2); assert.match(qs.find(q => q.id === a[0].q).data.title, /PR #9 closed without a merge/);
+  assert.deepEqual(closeLandedQuestions(s.state, { project: s.p, nowMs: NOW }), [], 'unmerged, not dropped: both stay');
+  s.ev('drop', { why: 'not wanted' }, -0.5);
+  const w = closeLandedQuestions(s.state, { project: s.p, nowMs: NOW, now: () => at(0) });
+  assert.deepEqual(w.map(x => x.q).sort(), qs.map(q => q.id).sort(), 'both PR questions withdrawn');
+  for (const x of w) assert.equal(x.why, `${s.id} is dropped: nothing left to ask`);
+  assert.deepEqual(askPr(s, 1), []);
+});
+
+test('S2: the PR merges after its question - the tick latches the merge and withdraws the question', () => {
+  const s = setup();
+  prEv(s, -80);
+  const a = askPr(s);
+  assert.equal(a.length, 1, '80 h open: stuck');
+  assert.deepEqual(closeLandedQuestions(s.state, { project: s.p, nowMs: NOW }), []);
+  const gh = () => ({ code: 0, out: JSON.stringify({ state: 'MERGED', mergedAt: at(0.5).toISOString(), mergeCommit: { oid: 'f'.repeat(40) } }), err: '' });
+  assert.ok(latchMerged(s.state, { project: s.p, gh, nowMs: NOW + 3600e3, now: () => at(1) }).some(x => x.ev === 'merged'));
+  const w = closeLandedQuestions(s.state, { project: s.p, nowMs: NOW + 3600e3, now: () => at(1) });
+  assert.deepEqual(w.map(x => x.q), [a[0].q]); assert.match(w[0].why, /landed as PR #7/);
+  assert.deepEqual(askPr(s, 2), []);
 });
