@@ -7,13 +7,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { whyNotMerged, stoppedLine } from '../engine/lib/dlvwhy.mjs';
-import { mergeBacklog } from '../engine/lib/deliverables.mjs';
+import { mergeBacklog, closeLandedQuestions } from '../engine/lib/deliverables.mjs';
 import { dlvWhyNot, renderDeliverable } from '../engine/dash/ui.mjs';
 import { stateOf } from '../engine/dash/cells.mjs';
 import { lanesView, boardOf } from '../engine/lib/lanes.mjs';
 import { laneHooks } from '../engine/lib/lifecycle.mjs';
 import { runCounts, countsLine, withdrawClass } from '../engine/lib/runcount.mjs';
-import { record, loadState } from '../engine/lib/records.mjs';
+import { record, loadState, recordsFile } from '../engine/lib/records.mjs';
 import { stopRun } from '../engine/lib/runs.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -121,4 +121,51 @@ test('every run withdraw records its why: a bare withdraw is refused; norn stop 
   stopRun({ state, locksDir: mkTmp('ot-locks-'), run: b.id, by: 'owner' });
   const it = loadState(state).items[b.id];
   assert.equal(it.state, 'withdrawn'); assert.equal(it.withdraw.why, `no reason given: owner ran norn stop ${b.id}`);
+});
+
+// ---------- (1) a landed deliverable withdraws only the questions it makes moot ----------
+// Q-b-75 (home b, 2026-11-28): a question about the OPEN DLV-b-7 (branch norn/b/capacity-ux) named the newer DLV-b-108 (norn/b/capacity-ux-s1b)
+// as what could supersede it; when DLV-b-108 landed the tick withdrew it. A question goes only when every deliverable it names landed.
+test('closeLandedQuestions: a question naming an open and a landed deliverable stays; all landed: withdrawn once; a branch is a whole name', () => {
+  const state = mkTmp('ot-q-'), at = h => () => new Date(NOW + h * 3600e3);
+  const mk = branch => record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane: 'q', tip: 'abc1234', delivers: branch } }, { views: false, now: at(-30) }).id;
+  const land = (id, pr) => record(state, { kind: 'deliverable', ev: 'merged', id, by: 'checkin', data: { how: 'pr', pr, url: `https://github.com/o/r/pull/${pr}` } }, { views: false, now: at(-1) });
+  const ask = (title, body, extra = {}) => record(state, { kind: 'question', ev: 'create', by: 'checkin', data: { title, body, lane: 'q', options: [], ...extra } }, { views: false, now: at(-2) }).id;
+  const old = mk('norn/b/capacity-ux'), newer = mk('norn/b/capacity-ux-s1b'), x = mk('norn/b/x'), y = mk('norn/b/y');
+  land(newer, 284); land(x, 285); land(y, 286);
+  const q75 = ask(`Old capacity-ux branch (${old}, 9 unmerged commits): supersede, keep parked, rebuild or land?`, `${newer} (norn/b/capacity-ux-s1b) could supersede it.`);
+  const both = ask(`${x} and ${y}: land both?`, 'norn/b/x then norn/b/y');
+  const longer = ask('norn/b/x-s1b has 2 commits: land it?', 'only norn/b/x-s1b, a later stage');
+  const keyedOpen = ask(`${old} norn/b/capacity-ux: merge, batch or park?`, `newer: ${newer}`, { deliverable: old });
+  const keyedLanded = ask(`${x} norn/b/x: merge, batch or park?`, '', { deliverable: x });
+  const closed = closeLandedQuestions(state, { nowMs: NOW });
+  assert.deepEqual(closed.map(c => [c.q, c.dlv]), [[both, x], [keyedLanded, x]], 'once each: the first landed row named, the keyed one by its id');
+  assert.match(closed[0].why, new RegExp(`^landed as PR #285: ${x} norn/b/x is on main, nothing left to ask`));
+  const it = loadState(state).items;
+  assert.equal(it[q75].state, 'open', `Q-b-75: ${old} is still open`);
+  assert.equal(it[longer].state, 'open', 'norn/b/x is no name of norn/b/x-s1b');
+  assert.equal(it[keyedOpen].state, 'open', 'keyed by its open deliverable, whatever else it names');
+  assert.equal(it[both].state, 'withdrawn'); assert.equal(it[keyedLanded].state, 'withdrawn');
+});
+// Q-b-78 (home b, 2026-11-30): the stop of a run on lane dlv-latch, posted as its question, quoted notes that cite DLV-b-109 of lane
+// stalled-plan as an example; DLV-b-109 read landed and the tick withdrew the stop. Another lane's deliverable is a citation, not the subject.
+test('closeLandedQuestions: a lane question goes only on landed deliverables of its own lane; another lane cited is no reason', () => {
+  const state = mkTmp('ot-ql-'), at = h => () => new Date(NOW + h * 3600e3);
+  const mk = (branch, lane) => record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, ...(lane ? { lane } : {}), tip: 'abc1234', delivers: branch } }, { views: false, now: at(-30) }).id;
+  const land = (id, pr) => record(state, { kind: 'deliverable', ev: 'merged', id, by: 'checkin', data: { how: 'pr', pr, url: `https://github.com/o/r/pull/${pr}` } }, { views: false, now: at(-1) });
+  const ask = (title, body, lane) => record(state, { kind: 'question', ev: 'create', by: 'checkin', data: { title, body, lane: lane || 'none', options: [] } }, { views: false, now: at(-2) }).id;
+  const unlane = () => { const f = recordsFile(state); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').split('"lane":"none",').join('')); };   // a question of before lanes were required
+  const xLanded = mk('norn/b/x', 'x'), xOpen = mk('norn/b/x-s2', 'x'), yLanded = mk('norn/b/y'), zLanded = mk('norn/b/z', 'z');
+  land(xLanded, 301); land(yLanded, 302); land(zLanded, 303);
+  const q78 = ask('Run stopped on lane x', `notes: a DONE run with no commit off main delivers nothing (e.g. ${yLanded})`, 'x');
+  const own = ask(`${xLanded}: land it?`, '', 'x');
+  const homed = ask(`${xLanded}: land it?`, '', 'b/x');
+  const laneless = ask(`${zLanded}: land it?`, '');
+  const mixed = ask(`${xOpen} and ${yLanded}: land both?`, '', 'x');
+  unlane();
+  const closed = closeLandedQuestions(state, { nowMs: NOW });
+  assert.deepEqual(closed.map(c => [c.q, c.dlv]), [[own, xLanded], [homed, xLanded], [laneless, zLanded]]);
+  const it = loadState(state).items;
+  assert.equal(it[q78].state, 'open', `Q-b-78: ${yLanded} (lane y, read from its branch) is a citation on a lane x question`);
+  assert.equal(it[mixed].state, 'open', `${xOpen} of lane x is still open; ${yLanded} of lane y does not count`);
 });

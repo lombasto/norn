@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fold, readEvents, recordsFile, loadState, loadShared, record } from './records.mjs';
-import { makeGit } from './dlvgit.mjs';
+import { makeGit, isAncestor } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { sameRepo, repoScanner, judge, mergeLatch, stateWord, lastEv, fwd } from './dlvmerge.mjs';
@@ -281,6 +281,11 @@ export function formatBackfill(plan) {
   return [head, ...lines, `${plan.rows.length} not on main (${plan.rows.filter(r => r.action === 'create').length} to create, ${plan.rows.filter(r => r.action.startsWith('skip')).length} without DONE evidence, ${plan.rows.filter(r => r.action.startsWith('exists')).length} already tracked); ${plan.merged} already on main; ${plan.scanned} scanned; git ${plan.git.calls} calls ${plan.git.ms} ms`].join('\n');
 }
 
+// DLV-b-109 (home b, 2026-11-27): read-only planner runs ended DONE on fresh lane worktrees; each HEAD was the commit its worktree was made
+// from, so its deliverable latched merged and the parked lanes archived as shipped. A HEAD on main (the local ref or its remote-tracking
+// ref, as dlvgit workOnMain reads main: home b makes worktrees from a fetched origin/main) holds no commit main lacks: nothing delivered.
+// main = DEFAULTS.main, the name judge uses when it has no project (onRunDone gets none); a repo without either ref creates the deliverable as before.
+const nothingOffMain = (wt, tip, git, main = DEFAULTS.main) => [main, `refs/remotes/${DEFAULTS.remote}/${main}`].some(b => isAncestor(wt, tip, b, git));
 /** The launcher, after a run's `end` with outcome done: create the branch's deliverable, or append `done` to the existing one. */
 export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
   const r = loadState(stateDir).items[runId];
@@ -296,7 +301,7 @@ export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
       info = { branch, tip, repo: fwd(path.basename(abs) === '.git' ? path.dirname(abs) : abs) };
     }
   }
-  if (!info || isMainBranch(info.branch)) return null;
+  if (!info || isMainBranch(info.branch) || nothingOffMain(r.data.worktree, info.tip, git)) return null;
   const opts = { views: false, ...(now ? { now } : {}) };
   const done_utc = endTs(r);
   const ex = findDlv(loadDeliverables(stateDir), info.repo, info.branch);
@@ -374,19 +379,27 @@ export const landedWhy = r => r.superseded ? `superseded by ${r.superseded.by}` 
   : `landed on main (${r.merged_how === 'equivalent' ? 'its change found on main' : r.merged_how === 'ruling' ? 'the owner ruled it merged' : 'git'}${r.merge_commit ? ` ${String(r.merge_commit).slice(0, 9)}` : ''})`;
 // LANE-TRUTH: the row form of dlvmerge.mjs landedOf (a row's state also carries what git found before the tick latched it)
 export const isLanded = r =>!!r && (r.state === 'merged' || r.state === 'installed' || !!r.superseded);
+// a branch names a deliverable only as a whole name: the character after it is no branch-name character (Q-b-75: norn/b/capacity-ux
+// inside norn/b/capacity-ux-s1b names nothing)
+const namesBranch = (t, b) => t.split(b).slice(1).some(after => !/^[\w.\/-]/.test(after));
 const names = (q, r) => { const t = [q.data?.title, q.data?.body, q.data?.source].filter(Boolean).join('\n');
-  return new RegExp(`(^|[^\\w-])${r.id}(?![\\w-])`).test(t) || (!!r.branch && t.includes(r.branch)); };
+  return new RegExp(`(^|[^\\w-])${r.id}(?![\\w-])`).test(t) || (!!r.branch && namesBranch(t, r.branch)); };
+// Q-b-78: a lane's question citing another lane's deliverable (a stop quoting its notes) is not about it. Lane names compared bare: a
+// question of another home's lane reads b/x; a row's lane, null on old rows, reads as its branch's last segment (as the ask does)
+const ofLane = (q, r) => !q.data?.lane || String(q.data.lane).split('/').pop() === (r.lane ?? r.branch?.split('/').pop());
 export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, dry = false } = {}) {
   const open = Object.values(loadShared(stateDir, 'question').items).filter(q => q.kind === 'question' && q.state === 'open');
   if (!open.length) return [];
   // DEC-b-86 (rm7): superseded says the DLV's work landed another way, not that its branch did - one whose branch git reads off main
   // (later commits: state done, judge's ancestor / patch / content rules all failed) names work still to land, so its questions stay
-  const landed = deliverablesView({ stateDir, project, now: nowMs ?? (now ? now().getTime() : Date.now()), ...(git ? { git } : {}), questions: open }).rows
-    .filter(r => isLanded(r) && !(r.superseded && r.state === 'done'));
-  if (!landed.length) return [];
-  const byId = new Map(landed.map(r => [r.id, r])), out = [];
+  const rows = deliverablesView({ stateDir, project, now: nowMs ?? (now ? now().getTime() : Date.now()), ...(git ? { git } : {}), questions: open }).rows;
+  const landed = r => isLanded(r) && !(r.superseded && r.state === 'done');
+  if (!rows.some(landed)) return [];
+  const byId = new Map(rows.map(r => [r.id, r])), out = [];
   for (const q of open) {
-    const r = q.data?.deliverable ? byId.get(q.data.deliverable) : landed.find(x => names(q, x));
+    // Q-b-75: a question naming an open deliverable beside a landed one still asks about the open one - it goes when all it names landed
+    const named = q.data?.deliverable ? [byId.get(q.data.deliverable)].filter(Boolean) : rows.filter(x => names(q, x) && ofLane(q, x));
+    const r = named.length && named.every(landed) ? named[0] : null;
     if (!r) continue;
     const why = `${landedWhy(r)}: ${r.id} ${r.branch} is on main, nothing left to ask (withdrawn by the tick)`;
     if (!dry) record(stateDir, { kind: 'question', ev: 'withdraw', id: q.id, by: 'checkin', data: { why } }, { views: project.views || {}, ...(now ? { now } : {}) });

@@ -407,7 +407,7 @@ test('a superseded deliverable whose branch has later commits off main keeps its
   const state = tmp('state'), p = { ...project(repo, tmp('doors'), { target: 'main' }), state };
   mkDlv(state, { repo, branch: 'feat/a', tip: a, lane: 'a', delivers: 'native a', done_utc: at(-30).toISOString() }, -30);
   mkDlv(state, { repo, branch: 'fix/b', tip: b, lane: 'b', delivers: 'docs b', done_utc: at(-30).toISOString() }, -30);
-  for (const br of ['feat/a', 'fix/b']) record(state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: `${br} has commits after its PR: land, rebuild or drop?`, lane: 'a', options: [] } }, { views: false, now: () => at(-2) });
+  for (const [br, lane] of [['feat/a', 'a'], ['fix/b', 'b']]) record(state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: `${br} has commits after its PR: land, rebuild or drop?`, lane, options: [] } }, { views: false, now: () => at(-2) });
   for (const br of ['feat/a', 'fix/b']) g(repo, 'merge', '-q', '--no-ff', '-m', `merge ${br}`, br);
   for (const id of ['DLV-1', 'DLV-2']) record(state, { kind: 'deliverable', ev: 'supersede', id, by: 'controller', data: { by: id === 'DLV-1' ? 'DLV-2' : 'DLV-1', why: 'landed as PR #8' } }, { views: false, now: () => at(-1) });
   g(repo, 'checkout', '-q', 'feat/a'); const later = commit(repo, 'crates/x/src/later.rs', 'fn later() {}\n', 'feat(a): a later commit, not on main');

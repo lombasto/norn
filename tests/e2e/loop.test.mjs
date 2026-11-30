@@ -35,7 +35,9 @@ test('e2e loop: run -> queue --after -> fill -> run -> DONE -> DLV -> merge-brie
   git(repo, 'init', '-q', '-b', 'main');
   fs.writeFileSync(path.join(repo, 'README.md'), 'e2e\n');
   git(repo, 'add', 'README.md'); git(repo, 'commit', '-q', '-m', 'init');
-  const wt = n => { const w = path.join(t, 'wt-' + n); git(repo, 'worktree', 'add', '-q', '-b', 'feat/e2e-' + n, w); return w; };
+  // each branch gets one commit off main: the fake executor commits nothing, and a DONE run with no commit off main delivers nothing
+  const wt = n => { const w = path.join(t, 'wt-' + n); git(repo, 'worktree', 'add', '-q', '-b', 'feat/e2e-' + n, w);
+    fs.writeFileSync(path.join(w, `stage-${n}.txt`), `e2e stage ${n}\n`); git(w, 'add', `stage-${n}.txt`); git(w, 'commit', '-q', '-m', `stage ${n}`); return w; };
   const wtA = wt('a'), wtB = wt('b');
   const release = path.join(t, 'release-a');
   tc.after(() => fs.writeFileSync(release, 'end\n'));   // a failed assertion never leaves stage a's fake waiting
