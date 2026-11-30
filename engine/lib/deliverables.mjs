@@ -284,7 +284,7 @@ export function formatBackfill(plan) {
 // DLV-b-109 (home b, 2026-11-27): read-only planner runs ended DONE on fresh lane worktrees; each HEAD was the commit its worktree was made
 // from, so its deliverable latched merged and the parked lanes archived as shipped. A HEAD on main (the local ref or its remote-tracking
 // ref, as dlvgit workOnMain reads main: home b makes worktrees from a fetched origin/main) holds no commit main lacks: nothing delivered.
-// main = the default name judge falls back to (onRunDone gets no project); a repo without either ref keeps today's create.
+// main = DEFAULTS.main, the name judge uses when it has no project (onRunDone gets none); a repo without either ref creates the deliverable as before.
 const nothingOffMain = (wt, tip, git, main = DEFAULTS.main) => [main, `refs/remotes/${DEFAULTS.remote}/${main}`].some(b => isAncestor(wt, tip, b, git));
 /** The launcher, after a run's `end` with outcome done: create the branch's deliverable, or append `done` to the existing one. */
 export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
