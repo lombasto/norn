@@ -109,7 +109,7 @@ test('the PR track: done -> PR -> merged (-> installed for an install target, c3
   assert.equal(track(null), '<span class="ltrack none"></span>');
   // RM-b-69 S3: a dropped delivery: the word, muted, no pip filled
   const dr = track({ step: 'dropped', install: false, pr: 8, url: 'https://example.invalid/pr/8' });
-  assert.equal((dr.match(/<i class="on/g) ?? []).length, 0); assert.match(dr, /aria-label="PR track: dropped"/); assert.match(dr, /<span class="small mute">dropped</span>/);
+  assert.equal((dr.match(/<i class="on/g) ?? []).length, 0); assert.match(dr, /aria-label="PR track: dropped"/); assert.ok(dr.includes('<span class="small mute">dropped</span>'));
 });
 
 // owner list 2026-11-23 item 3 (SPEC 3 L1-L4): every lane with a run shows its priority (faded when the default), the select only
