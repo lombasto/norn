@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { record, loadState } from '../engine/lib/records.mjs';
+import { record, loadState, copyItems } from '../engine/lib/records.mjs';
 import { lanesView, boardOf, prStep } from '../engine/lib/lanes.mjs';
 import { othersShipped } from '../engine/lib/lifecycle.mjs';
 import { LANE_SHOW } from '../engine/dash/pages/lanes.mjs';
@@ -90,7 +90,8 @@ test('away-lanes S1: another home\'s active lane with no run here is At another 
   assert.equal(B({ home: undefined }), 'waiting', 'an own lane with no run still waits for its launch');
 });
 
-test('away-lanes S1: othersShipped finds another home\'s lane by its deliverable copies, in this home\'s lane name', () => {
+// away-lanes S1: home b's state dir with home a's lanes ship (a landed DLV copy) and open (an open one)
+function awayDir() {
   const S = mkTmp('away-b-'), A = mkTmp('away-a-');
   for (const [dir, id] of [[S, 'b'], [A, 'a']]) fs.writeFileSync(path.join(dir, 'home.json'), JSON.stringify({ id, bare_home: 'a' }) + '\n');
   const ship = record(A, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'ship' } }).id;
@@ -102,8 +103,19 @@ test('away-lanes S1: othersShipped finds another home\'s lane by its deliverable
   for (const [from, rel] of [['home.json', 'home.json'], ['records.jsonl', 'records.jsonl'], ['deliverables.jsonl', 'copy/deliverables.jsonl']]) {
     fs.mkdirSync(path.dirname(path.join(to, rel)), { recursive: true }); fs.copyFileSync(path.join(A, from), path.join(to, rel));
   }
+  return { S, ship, d };
+}
+test('away-lanes S1: othersShipped finds another home\'s lane by its deliverable copies, in this home\'s lane name', () => {
+  const { S, ship, d } = awayDir();
   assert.ok(loadState(S).items[ship], 'home a\'s lane is shared');
   assert.deepEqual(othersShipped(S), [{ id: ship, home: 'a', state: 'active', why: `${d} PR #51` }], 'the landed copy ships it; the open one does not');
+});
+test('away-lanes S2: othersShipped over a passed fold and copies answers as over the dir, and reads neither from the dir', () => {
+  const { S, ship, d } = awayDir(), st = loadState(S), copies = copyItems(S, 'deliverable');
+  assert.deepEqual(othersShipped(S, { st, copies }), othersShipped(S), 'the server\'s cached fold gives the same answer');
+  const parked = { ...st, items: { ...st.items, [ship]: { ...st.items[ship], state: 'parked' } } };
+  assert.deepEqual(othersShipped(S, { st: parked, copies }), [{ id: ship, home: 'a', state: 'parked', why: `${d} PR #51` }], 'the passed fold, not the dir\'s');
+  assert.deepEqual(othersShipped(S, { st, copies: [] }), [], 'the passed copies, not the dir\'s');
 });
 
 test('prStep: done -> PR -> merged -> installed, with the PR number of the newest deliverable', () => {

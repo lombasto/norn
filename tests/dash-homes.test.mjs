@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { boardOf } from '../engine/lib/lanes.mjs';
-import { fixture } from './helpers/dash-fixture.mjs';
+import { fixture, homeShipped } from './helpers/dash-fixture.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
@@ -74,6 +74,21 @@ test('rows, chips and pending: Inbox, Lanes, Runs, Records, Roadmap and Delivera
     assert.equal(it?.home, 'b', JSON.stringify(rm.themes.map(t => t.id)));
     assert.equal(it.status, 'building', `derive() reads b's copied run (live on b/slop): ${it.status} - ${it.why}`);
     has(renderTab('roadmap', rm, { now: Date.now(), project: 'kestrel' }), /class="chip onhome"[^>]*>on b</, 'the roadmap row shows "on b"');
+  } finally { await f.done(); }
+});
+test('away-lanes S2: b\'s lane whose work is on main reads shipped under Old (row and drawer); one not on main stays At another home', { timeout: 120000 }, async () => {
+  const f = await fx();
+  try {
+    const before = (await f.get('/api/lanes?project=kestrel')).data.lanes.find(x => x.name === 'gen');
+    const { dlv } = homeShipped(f);
+    const lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes, by = id => lanes.find(x => x.id === id);
+    const ship = by('L:b/ship'), wait = by('L:b/wait'), slop = by('L:b/slop');
+    assert.deepEqual([ship?.home, ship?.shipped, ship?.text, ship?.board, ship?.rule], ['b', `${dlv} PR #51`, `shipped: ${dlv} PR #51`, 'old', null], JSON.stringify(ship));
+    assert.equal(wait?.board, 'away', 'b\'s lane with nothing on main still runs at home b');
+    assert.equal(slop?.board, 'needs', 'b/slop keeps its open question Q-b-1');
+    assert.deepEqual(lanes.find(x => x.name === before.name), before, 'an own lane\'s row is as before');
+    const d = (await f.get('/api/lane?project=kestrel&lane=b/ship')).data;
+    assert.equal(d.next?.words, `shipped: ${dlv} PR #51`, JSON.stringify(d.next));
   } finally { await f.done(); }
 });
 // a directive written on b (DIR-b-1), copied as the fetch does: Records lists it
