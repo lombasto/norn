@@ -140,21 +140,21 @@ test('the pause menu, the status line and the hold row name the project they act
 });
 
 // in a real browser: the header's Pause and tick name the picked project, a picker change renames them, All projects turns them off
-// with the reason in their text
+// with the reason in the box's legend (their accessible description)
 test('the header pause and tick buttons follow the project picker', async t => {
   if (skipWhy) { t.diagnostic(`browser part skipped: ${skipWhy}`); return; }
   const f = await fixture();
   try {
     const pg = await openPage([1280, 800]);
     try {
-      const words = `[document.querySelector('#pause').textContent, document.querySelector('#tick').textContent, document.querySelector('#pause').disabled, document.querySelector('#tick').disabled].join('|')`;
+      const words = `[document.querySelector('#pause').textContent, document.querySelector('#tick').textContent, document.querySelector('#pause').disabled, document.querySelector('#tick').disabled, document.querySelector('#ck-legend').textContent, document.querySelector('#pause').getAttribute('aria-describedby')].join('|')`;
       const pick = v => pg.ev(`(() => { const s = document.querySelector('#project'); s.value = ${JSON.stringify(v)}; s.dispatchEvent(new Event('change')); })()`);
       await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
-      assert.ok(await pg.until(`${words} === "Pause kestrel \u25BE|Run kestrel's tick now|false|false"`, 60000), 'kestrel named');
+      assert.ok(await pg.until(`${words} === "Pause kestrel \u25BE|Run kestrel's tick now|false|false|Check-ins|"`, 60000), 'kestrel named');
       await pick('other');
-      assert.ok(await pg.until(`${words} === "Pause other \u25BE|Run other's tick now|false|false"`, 30000), 'the picker renames them');
+      assert.ok(await pg.until(`${words} === "Pause other \u25BE|Run other's tick now|false|false|Check-ins|"`, 30000), 'the picker renames them');
       await pick('all');
-      assert.ok(await pg.until(`${words} === 'Pick a project to pause it|Pick a project to run its tick|true|true'`, 30000), await pg.ev(words));
+      assert.ok(await pg.until(`${words} === 'Pause \u25BE|Run tick now|true|true|Check-ins: pick a project to pause it or run its tick|ck-legend'`, 30000), await pg.ev(words));
     } finally { await pg.close(); }
   } finally { await f.done(); }
 });
