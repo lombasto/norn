@@ -101,9 +101,10 @@ export function track(d) {
   if (!d) return '<span class="ltrack none"></span>';
   const STEPS = d.install ? INSTALL_STEPS : MAIN_STEPS;   // a main-target lane ends at merged: no fourth pip that can never fill
   const k = STEPS.findIndex(s => s[0] === d.step), num = d.pr != null ? `#${d.pr}` : '';
-  const label = `PR track: ${STEPS[k][1]}${num ? ` (PR ${num})` : ''}`;
-  return `<span class="ltrack" role="img" aria-label="${esc(label)}" title="${esc(`${STEPS.map(s => s[1]).join(' → ')}: ${STEPS[k][1]}`)}">${STEPS.map((s, i) => `<i class="${i <= k ? 'on' : ''}${i === k ? ' at' : ''}"></i>`).join('')}<span class="small">${
-    d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(num)}</a>` : esc(num || STEPS[k][1])}</span></span>`;
+  const label = d.last || `PR track: ${STEPS[k][1]}${num ? ` (PR ${num})` : ''}`;
+  const title = d.last || `${STEPS.map(s => s[1]).join(' → ')}: ${STEPS[k][1]}`;
+  return `<span class="ltrack" role="img" aria-label="${esc(label)}" title="${esc(title)}">${STEPS.map((s, i) => `<i class="${i <= k ? 'on' : ''}${i === k ? ' at' : ''}"></i>`).join('')}<span class="small">${
+    d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(num)}</a>` : esc(num || (k < 0 ? 'last' : STEPS[k][1]))}</span></span>`;
 }
 // ---------- the row's actions: at most 3, the first the way out of its group (in the accent where it answers the owner) ----------
 const btn = (act, l, word, cls = '', extra = '') => `<button${cls ? ` class="${cls}"` : ''} data-act="${act}" data-project="${esc(l.project)}" ${act === 'archive' || act === 'lane-undo' ? `data-lane="${esc(l.name)}"` : `data-run="${esc(l.run)}"`}${extra}>${word}</button>`;

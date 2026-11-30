@@ -12,6 +12,29 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { loadTab, renderTab } from '../engine/dash/ui.mjs';
+import { setTimeout as wait } from 'node:timers/promises';
+import { track } from '../engine/dash/pages/lanes.mjs';
+
+test('lane-live-work C1/C2: the Lanes API and track name an older merged delivery without lighting it for queued work', async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state;
+    record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'stages' } });
+    const r = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'stages' } }).id;
+    record(S, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+    const d = record(S, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: f.pa.root, lane: 'stages', branch: 'norn/stages', run: r, delivers: 'first stage' } }).id;
+    record(S, { kind: 'deliverable', ev: 'merged', id: d, by: 'controller', data: { how: 'pr', pr: 51 } });
+    let delivery;
+    for (let i = 0; i < 200; i++) { delivery = (await f.get('/api/deliverables?project=kestrel')).data; if (!delivery.pending) break; await wait(50); }
+    assert.equal(delivery.pending, false); assert.equal(delivery.error, null);
+    const row = async () => (await f.get('/api/lanes?project=kestrel')).data.lanes.find(l => l.name === 'stages');
+    assert.equal((await row()).dlv.step, 'merged', 'C2: the newest work is the merged delivery');
+    record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'stages', stage: 'S2' } });
+    const queued = await row(); assert.equal(queued.run_state, 'queued');
+    assert.equal(queued.dlv.step, null); assert.equal(queued.dlv.last, `last delivery ${d} merged, PR #51`);
+    const html = track(queued.dlv); assert.doesNotMatch(html, /<i class="on/); assert.match(html, new RegExp(`title="last delivery ${d} merged, PR #51"`));
+  } finally { await f.done(); }
+});
 
 const GENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
 const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
