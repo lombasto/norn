@@ -140,7 +140,7 @@ test('a non-leader opens the PR of its DONE pushed lane branch through a fake gh
 
 // DLV-a-237 (DEC-a-681): ci-fix lanes are reused and a check-in may not unarchive, so a DONE run can end on an archived lane; its work
 // is newer than the archive and gets its PR. A lane archived after its last DONE run stays skipped: no git, no gh.
-test('followerPrs opens the PR of a DONE run on an archived lane; a lane archived after its DONE run is skipped with no gh call', () => {
+test('followerPrs opens the PR of a DONE run whose start reopened its archived lane; a lane archived after its DONE run is skipped with no gh call', () => {
   const g = rig(), t = mkTmp('meta-leader-arch-'), rp = laneRepo(t), at = s => () => new Date(T0 + s * S);
   const lane = (name, archiveAt, startAt, endAt) => {
     const w = rp.lane(name, `${name}.txt`), id = record(g.b.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name } }, { now: at(0), views: false }).id;
@@ -156,7 +156,7 @@ test('followerPrs opens the PR of a DONE run on an archived lane; a lane archive
   const late = lane('late', 10, 20, 30);
   lane('old', 40, 1, 2);
   const st = n => Object.values(loadState(g.b.state).items).find(i => i.kind === 'lane' && i.data?.name === n)?.state;
-  assert.deepEqual([st('late'), st('old')], ['archived', 'archived']);
+  assert.deepEqual([st('late'), st('old')], ['active', 'archived']);   // records.mjs runLaneReopens: the run's start reopened late
   const rs = followerPrs(p, g.b.state, { git: ghGit(), gh, door: null });
   assert.deepEqual(rs.map(r => [r.lane, r.status, r.run]), [['late', 'opened', late]], JSON.stringify(rs));
   assert.ok(calls.every(a => !a.includes('norn/b/old')), 'no gh call for the lane archived after its DONE run');
