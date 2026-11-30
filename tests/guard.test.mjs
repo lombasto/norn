@@ -9,7 +9,7 @@ import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record, readEvents, recordsFile, fold } from '../engine/lib/records.mjs';
 import { transcriptTrace, toolKey } from '../engine/lib/standing.mjs';
-import { contextSources, guardScan, guardWatch, guardProbe, guardChips, GUARD_DEFAULTS } from '../engine/lib/guard.mjs';
+import { contextSources, fileReads, guardScan, guardWatch, guardProbe, guardChips, GUARD_DEFAULTS } from '../engine/lib/guard.mjs';
 import { notify } from '../engine/lib/notify.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
@@ -58,6 +58,27 @@ test('trace + sources: each turn\'s context growth split into tool output by too
   assert.deepEqual(s.standing, { tokens: 10000, reread: 30000, share: 30000 / 34600 });
   assert.deepEqual(s.max, { tool: 'test runner', tokens: 1860, at: 2 });
   assert.ok(Math.abs(s.tool_share - (1862 + 1860) / 34600) < 1e-9);
+});
+
+test('trace + files: a Read result carries its file and whether it was whole; fileReads sums reads, whole reads, tokens and the cache reads they caused per file', () => {
+  const dir = mkTmp('meta-guard-files-'), A = 'C:/w/src/a.rs', B = 'C:/w/src/b.rs';
+  const rd = (file_path, more = {}) => ({ name: 'Read', input: { file_path, ...more } });
+  const f = w(path.join(dir, 's.jsonl'), [
+    asst(1, ts(1), { cc: 10000, cr: 0, tool: rd(A) }), res(1, ts(1), 4000),
+    asst(2, ts(2), { cc: 1000, cr: 10000, tool: rd(A, { offset: 10, limit: 20 }) }), res(2, ts(2), 400),
+    asst(3, ts(3), { cc: 1000, cr: 11000, tool: rd(B) }), res(3, ts(3), 4000),
+    asst(4, ts(4), { cc: 1000, cr: 12000, tool: TESTS }), res(4, ts(4), 4000),
+    asst(5, ts(5), { cr: 13000 })].join('\n') + '\n');
+  const t = transcriptTrace(f), reads = t.items.filter(x => x[1] === 'tool:Read');
+  assert.deepEqual(reads.map(x => [x[0], x[3], x[4]]), [[1, A, true], [2, A, false], [3, B, true]]);
+  assert.ok(t.items.filter(x => x[1] !== 'tool:Read').every(x => x.length === 3), 'no other source changes');
+  const by = Object.fromEntries(fileReads(t).map(x => [x.file, x]));
+  assert.deepEqual(Object.keys(by), [A, B], 'ranked by the cache reads caused');
+  const s = contextSources(t), read = s.sources.find(x => x.key === 'tool:Read');
+  assert.equal(by[A].reads, 2); assert.equal(by[A].whole, 1); assert.equal(by[B].whole, 1);
+  assert.equal(by[A].tokens + by[B].tokens, read.tokens); assert.equal(by[A].reread + by[B].reread, read.reread, 'the same arithmetic as the source');
+  assert.equal(by[B].reread, by[B].tokens * 1, 'written after call 3: cached by 4, read by 5');
+  assert.ok(Math.abs(by[A].share - by[A].reread / s.cache_read) < 1e-12);
 });
 
 // one project: 4 ended peers (worker / kestrel-implementer / high, 6M cache reads, 60 turns), one other-agent run (not a peer), and four live runs

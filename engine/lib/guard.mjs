@@ -24,12 +24,16 @@ const median = xs => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b
 export const M = x => (x === null || x === undefined ? '-' : x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : Math.round(x / 1e3) + 'k');
 const label = key => key.replace(/^tool:/, '');
 
-/** a trace (transcriptTrace) -> { turns, cache_read, standing, sources [{ key, cls, tokens, reread, share }], max, tool_share } */
-export function contextSources(t) {
+// a trace's calls: their contexts, cache reads, and reads(at) = how many calls read again what was appended after call `at` (up to a compaction)
+function rereads(t) {
   const e = t?.e || [], n = e.length, ctx = e.map(x => x[1] + x[2] + x[3]);
   const cr = e.reduce((a, x) => a + x[1], 0), resets = [];
   for (let i = 1; i < n; i++) if (ctx[i] < ctx[i - 1] / 2) resets.push(i);   // a compaction: what came before is gone
-  const reads = at => Math.max(0, (resets.find(r => r > at) ?? n) - at - 1);
+  return { n, ctx, cr, reads: at => Math.max(0, (resets.find(r => r > at) ?? n) - at - 1) };
+}
+/** a trace (transcriptTrace) -> { turns, cache_read, standing, sources [{ key, cls, tokens, reread, share }], max, tool_share } */
+export function contextSources(t) {
+  const { n, ctx, cr, reads } = rereads(t);
   const by = new Map();
   for (const [at, src, tok] of t?.items || []) {
     let x = by.get(src);
@@ -42,6 +46,20 @@ export function contextSources(t) {
   const tool = sources.filter(x => x.cls === 'tool').reduce((a, x) => a + x.reread, 0);
   return { turns: n, cache_read: cr, standing: { tokens: t1, reread: sr, share: share(sr) }, sources,
     max: t?.max ? { ...t.max } : null, tool_share: share(tool), last_ctx: n ? ctx[n - 1] : null, ctx };
+}
+
+export const FILES_METHOD = 'per file read with the Read tool: reads (whole = no offset or limit), the ~tokens its results wrote into the context and the cache reads '
+  + 'they caused (tokens x the calls after, as for a source); a read of lines counts what was read, not the file; share = of the cache reads';
+/** code-tokens S7: a trace -> the files its Read results came from [{ file, reads, whole, tokens, reread, share }], ranked by reread */
+export function fileReads(t) {
+  const { cr, reads } = rereads(t), by = new Map();
+  for (const [at, src, tok, file, whole] of t?.items || []) {
+    if (src !== 'tool:Read' || !file) continue;
+    let x = by.get(file);
+    if (!x) by.set(file, x = { file, reads: 0, whole: 0, tokens: 0, reread: 0 });
+    x.reads++; if (whole) x.whole++; x.tokens += tok; x.reread += tok * reads(at);
+  }
+  return [...by.values()].map(x => ({ ...x, share: cr ? x.reread / cr : null })).sort((a, b) => b.reread - a.reread);
 }
 
 /** the hand-off line of a run's role (policy.context: ctxlimit.mjs ctxRole - check-ins their own row, the chat the controller's) */
