@@ -133,3 +133,21 @@ test('lane output: code -> a PR to the repo and its state (no PR yet / PR #n ope
   assert.equal(laneOutput('check-in', {}), null);
   assert.equal(laneOutput(null, {}), null);
 });
+
+test('lanes-speed: laneDriver, laneType and laneBriefFiles give the same with one shared lane index as without (merge, helper, withdrawn run, no run)', async () => {
+  const { laneIndex } = await import('../engine/lib/laneindex.mjs');
+  const p = project('norn'), B = 'C:\state\norn\briefs\';
+  const items = { ...p.items, 'RUN-150': run('RUN-150', 'queue', { lane: 'lane-purpose', stage: 'MERGE', brief: `${B}task-lane-purpose-MERGE-brief.md` }, 'queued'),
+    'RUN-151': run('RUN-151', 'start', { lane: 'lane-purpose', role: 'helper', brief: `${B}helper.md` }, 'exited'),
+    'RUN-152': run('RUN-152', 'withdraw', { lane: 'capacity-ux', stage: 'S2', brief: `${B}task-capacity-ux-S2-brief.md` }, 'withdrawn') };
+  const o = { ...p, items }, ix = laneIndex(items);
+  const names = [...new Set([...Object.values(items).map(i => i.data?.lane), ...Object.values(items).filter(i => i.kind === 'lane').map(i => i.id.replace(/^L:/, ''))].filter(Boolean)), 'seabed'];
+  assert.ok(names.length > 6);
+  for (const n of names) {
+    assert.deepEqual(laneDriver(n, { ...o, ix }), laneDriver(n, o), n);
+    assert.deepEqual(laneType(n, { ...o, ix }), laneType(n, o), n);
+    assert.deepEqual(laneBriefFiles(n, items, p.briefsDir, ix), laneBriefFiles(n, items, p.briefsDir), n);
+  }
+  assert.equal(laneType('lane-purpose', { ...o, ix }).now, 'MERGE');
+  assert.deepEqual(laneBriefFiles('lane-purpose', items, null, ix)[0], `${B}helper.md`, 'purpose keeps the helpers');
+});

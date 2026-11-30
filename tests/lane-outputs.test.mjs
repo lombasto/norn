@@ -229,3 +229,30 @@ test('laneDetail: Findings verbatim first, what happens next, the follow-up, eve
   assert.match(src, /<td class="ln mute">1<\/td><td class="lt"><code>echo &lt;a&gt;<\/code>/); assert.match(src, /<td class="ln mute">2<\/td>/);
   assert.match(fileViewer({ path: '/x', error: 'Outside the allowed roots' }), /not shown/);
 });
+
+test('lanes-speed: laneRuns, lastRun, laneAsks, notesDirOf and laneNow give the same with one shared lane index as without (merge, helper, withdrawn run, no run)', async () => {
+  const { laneIndex } = await import('../engine/lib/laneindex.mjs');
+  const { laneRuns, lastRun, laneAsks } = await import('../engine/lib/laneout.mjs');
+  const end = (ts, outcome = 'done', summary = null) => ({ history: [{ ev: 'start', ts: '2026-11-01T10:00:00Z' }, { ev: 'end', ts }], end: { outcome, ...(summary ? { summary } : {}) } });
+  const r = (id, lane, data, state = 'exited', x = end('2026-11-01T11:00:00Z')) => ({ id, kind: 'run', state, created: '2026-11-01T10:00:00Z', data: { kind: 'worker', lane, ...data }, ...(state === 'exited' ? x : { history: [] }) });
+  const items = {
+    'RUN-4': r('RUN-4', 'a', { stage: 'S1', notes: '/n/a/NOTES.md' }, 'exited', end('2026-11-01T11:00:00Z', 'done', 'S1 built')), 'RUN-11': r('RUN-11', 'a', { stage: 'MERGE', notes: '/n/a-m/NOTES.md' }),
+    'RUN-12': r('RUN-12', 'a', { role: 'helper', notes: '/n/help/NOTES.md' }), 'RUN-6': r('RUN-6', 'b', { stage: 'S2' }, 'exited', end('2026-11-01T11:00:00Z', 'stopped')),
+    'RUN-7': r('RUN-7', 'b', { stage: 'S3' }, 'withdrawn'), 'RUN-8': r('RUN-8', 'c', { stage: 'plan' }, 'running'),
+    'Q-3': { id: 'Q-3', kind: 'question', state: 'open', data: { lane: 'b', title: 'pick', ask: { kind: 'not-queued', briefs: ['brief-x.md'] } }, history: [] },
+    'Q-9': { id: 'Q-9', kind: 'question', state: 'answered', data: { lane: 'b', title: 'which', options: [{ key: 'k', text: 'K' }] }, history: [{ ev: 'answer', by: 'owner', ts: 't', data: { choice: 'k' } }] },
+    'Q-5': { id: 'Q-5', kind: 'question', state: 'open', data: { lane: 'a', title: 'one' }, history: [] }, 'L:none': { id: 'L:none', kind: 'lane', state: 'idle', data: {} },
+  };
+  const ix = laneIndex(items);
+  for (const n of ['a', 'b', 'c', 'none']) {
+    assert.deepEqual(laneRuns(n, items, ix), laneRuns(n, items), n);
+    assert.deepEqual(lastRun(n, items, ix), lastRun(n, items), n);
+    assert.deepEqual(laneAsks(items, n, ix), laneAsks(items, n), n);
+    assert.deepEqual(notesDirOf('/s', n, items, ix), notesDirOf('/s', n, items), n);
+    assert.deepEqual(laneNow({ lane: n, items, ix }), laneNow({ lane: n, items }), n);
+  }
+  assert.deepEqual(laneRuns('a', items, ix).map(x => x.id), ['RUN-11', 'RUN-4'], 'helpers aside, newest first');
+  assert.equal(lastRun('a', items, ix).id, 'RUN-11');
+  assert.deepEqual(laneNow({ lane: 'b', items, ix }).not_queued, ['brief-x.md']);
+  assert.deepEqual(laneAsks(items, 'b', ix).map(q => q.id), ['Q-9', 'Q-3']);
+});
