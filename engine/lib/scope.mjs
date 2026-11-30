@@ -264,7 +264,7 @@ export function scopeCheck({ state, run, payload, env = process.env }) {
   try {
     spec = readSpec(state, run);
     const pol = spec.ctx_from ? specPolicy(spec) : null;
-    why = testsHook(payload, pol, spec.worktree, { run: run === '-' ? null : run, state }) ?? (pol === null || scopeOnFor(pol, spec) ? checkTool(payload, scopeOf(spec), env) : null);
+    why = testsHook(payload, pol, spec.worktree, { run, state }) ?? (pol === null || scopeOnFor(pol, spec) ? checkTool(payload, scopeOf(spec), env) : null);
   }
   catch (e) {
     const what = !spec ? 'spec' : e.path && spec.brief && path.resolve(e.path) === path.resolve(spec.brief) ? 'brief' : 'brief or policy';
