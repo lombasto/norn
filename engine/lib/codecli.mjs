@@ -48,7 +48,7 @@ export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [-
   + 'landings to read first against a bug: trace files, their partners, then symptom words; a batch merge judged per member branch; docs/code-signals.md)\n'
   + 'usage: norn code risk <base>..<head> [--project P | --state D] [--repo DIR] [--json]   (where the diff stands against the last 100 landings before '
   + 'its merge base: a percentile, with the numbers that put it there; engine/lib/slop/rules/README.md)\n'
-  + 'usage: norn code card <file>.. | --report [--project P | --state D] [--repo DIR] [--json]   (card = per file in at most ~400 tokens: language and lines, '
+  + 'usage: norn code card <file>.. | --report [--project P | --state D] [--repo DIR] [--json]   (card = per file in at most ~800 tokens: language, lines and the tokens to read it whole, '
   + 'its dependents, the files that change with it, its fixes, its tests and the indexed commits; a part not indexed says so. --report = the policy.code.card '
   + 'A/B groups compared: tokens, files read and done rate per run, refused under 15 runs per group; docs/code-graph.md)\n'
   + 'usage: norn code warn --report [--project P | --state D] [--json]   (the policy.code.warn A/B groups (warn / control) compared like the card\'s: '

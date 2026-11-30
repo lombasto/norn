@@ -6,12 +6,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
 import { execFileSync } from 'node:child_process';
+import { tokensOf } from '../engine/lib/tokens.mjs';
 import { WARN_LIMITS, warnLine, warnTable, writeWarnTable, warnFile, warnsOf, warnMarks } from '../engine/lib/codewarn.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
 
 const row = (o = {}) => ({ landings: 9, partners: [], fixes: { n_90d: 0, n_365d: 0, last: [] }, fix_first: 10, importance: 10, churn_90d: 0, fan_in: 0, ...o });
 const sig = (files, o = {}) => ({ at: '2026-11-24T00:00:00.000Z', sha: '1a2b3c4d5e6f', basis: 'measured', limits: { fix_short_days: 90 }, fixes: { status: 'measured' }, files, ...o });
-const tok = l => Math.ceil(l.length / WARN_LIMITS.chars_per_token);
+const tok = tokensOf;
 
 test('the table holds only the files over a threshold, each line naming dependents, fixes and the top partner, stamped', () => {
   const s = sig({
@@ -36,6 +37,10 @@ test('an untyped history (fixes n/a) counts dependents only; a line over the cap
   assert.ok(tok(l) <= WARN_LIMITS.tokens, l);
   assert.doesNotMatch(l, /changes with/);
   assert.match(l, /x\.mjs: 12 files import this \(measured at 1a2b3c4d5e6f\)$/);
+  // a path alone over the cap: the counter decides the cut, which drops the fewest head characters
+  const deeper = `${'very/deep/folder/'.repeat(20)}x.mjs`, full = `${deeper}: 12 files import this (measured at 1a2b3c4d5e6f)`, c = warnLine(deeper, row({ fan_in: 12 }), sig({}));
+  assert.ok(c.startsWith('...') && full.endsWith(c.slice(3)), c);
+  assert.ok(tok(c) <= WARN_LIMITS.tokens, c); assert.ok(tok(`...${full.slice(full.length - c.length + 2)}`) > WARN_LIMITS.tokens, 'one more character kept is over the cap');
 });
 
 test('writeWarnTable stores the table beside the index; no signals removes it; warnsOf reads the hook\'s run record', () => {
