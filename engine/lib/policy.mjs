@@ -9,11 +9,12 @@ import { ADAPTERS } from './harness/index.mjs';
 import { FLOOR_MODELS, floorOf, floorText, modelBelow, effortBelow, claudeRank, CHECKIN_FLOOR_TEXT, checkinBelow } from './floor.mjs';
 import { BILLING_NAMES, isApi, usdCap } from './billing.mjs';
 import { SHARE_KEY, RESERVE, CEILING, sharesProblem } from './share.mjs';
+import { BUILT_IN, modelInfo, labelOf, routingModels, defaultModel } from './models.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 const EFFORTS=['low','medium','high','xhigh'];
-const OPUS=BUILTIN.claude.model,SOL=BUILTIN['codex-sol'].model,ASTRA=BUILTIN['codex-astra'].model,MODELS=[OPUS,'claude-sonnet-5-5'];   // the default ids: executors.mjs BUILTIN
+const OPUS=BUILTIN.claude.model,SOL=BUILTIN['codex-sol'].model,MODELS=[OPUS,'claude-sonnet-5-5'];   // the default ids: executors.mjs BUILTIN
 // CHECKIN-V2 piece 4: the check-in executors = the built-ins whose harness adapter attaches the meta MCP server (caps.mcp); a
 // non-claude one runs only under checkin_executor_trial (auto-fallback to claude). The chat on adapters is H5: claude only.
 export const HARNESS_EXECUTORS=Object.keys(BUILTIN).filter(n=>n!=='fake'&&(ADAPTERS[BUILTIN[n].harness]?.caps?.mcp??'none')!=='none');
@@ -25,8 +26,6 @@ const rolesOf=extra=>(extra?.agents?.length?extra.agents:ROLE_AGENTS);
 const executorsOf=extra=>['auto','codex-astra','codex-sol',...rolesOf(extra),'fable'];   // + the project's configured typed executors (extra.providers)
 const fallbacksOf=extra=>['codex-astra','codex-sol',...rolesOf(extra).filter(a=>/(^|-)implementer$/.test(a)),'opus-xhigh','wait'];   // the implementer role takes fallback work
 const EXECUTORS=executorsOf(),FALLBACK=fallbacksOf();
-const ANY_MODELS=['',OPUS,'claude-sonnet-5-5',ASTRA,SOL,'fable'];
-export const POLICY_MODELS=ANY_MODELS;   // META-PRACTICE-P1 check 18: the model names policy knows
 const ESCALATE=['raise effort','switch to Fable','re-scope','ask owner'];
 const fail=m=>Object.assign(new Error(m),{status:400});
 
@@ -185,7 +184,7 @@ export const SETTINGS=[
   S('agents','policy.agents.max_lane_writers','Max writers per lane',int(1,1),'One writer per worktree; meta run refuses a second.','1','Fixed at 1: two writers in one tree corrupt each other.',['worker.ps1 (worktree refusal)'],{readonly:true}),
   ...Object.entries(WORK_CLASSES).flatMap(([k,label])=>[
     S('executors',`policy.executors.${k}.executor`,`${label}: executor`,en(EXECUTORS),`Who does ${label.toLowerCase()} work (auto = by load).`,POLICY_DEFAULTS.executors[k].executor,'A stronger executor costs more usage per task.',['the dispatch skill (policy:executors)',CHECKIN]),
-    S('executors',`policy.executors.${k}.model`,`${label}: model`,en(ANY_MODELS),'Model for that executor (blank = its default).',POLICY_DEFAULTS.executors[k].model||'(default)','Opus costs several times Sonnet; gpt-6-astra several times gpt-6.1-sol.',['the dispatch skill (policy:executors)']),
+    S('executors',`policy.executors.${k}.model`,`${label}: model`,en(routingModels(BUILT_IN)),'Model for that executor (blank = its default).',POLICY_DEFAULTS.executors[k].model||'blank (the executor default)','Opus costs several times Sonnet; gpt-6-astra several times gpt-6.1-sol.',['the dispatch skill (policy:executors)']),
     S('executors',`policy.executors.${k}.effort`,`${label}: effort`,en(['',...EFFORTS]),'Reasoning effort (blank = executor default).',POLICY_DEFAULTS.executors[k].effort||'(default)','Each effort step roughly doubles thinking tokens.',['the dispatch skill (policy:executors)'])]),
   S('executors','policy.critical_lanes','Critical lanes',{type:'list'},'Lanes on the critical path: they get the critical effort.','the lanes blocking the next release','Every critical lane runs at the higher effort.',[CHECKIN,'the dispatch skill (policy:executors)']),
   S('executors','policy.critical_effort','Critical-lane effort',en(EFFORTS),'Effort for critical lanes.','high','xhigh roughly doubles a round\'s usage over high.',[CHECKIN]),
@@ -350,6 +349,16 @@ export const SECTION_RULES=[
 /** [category, sub-category(, sub-sub-category)] of a setting row, or null (an orphan: tests/settings-ia fails). */
 export function sectionOf(s){for(const [re,at] of SECTION_RULES){const m=s.key.match(re);if(m)return at.replace('$1',m[1]??'').split('/');}return null;}
 const ALL_CLASSES=Object.keys(WORK_CLASSES);
+// settings-models S2: the rows that name a model; each option gets its words (labelOf), a blank one what it means or resolves to
+const ROUTING_MODEL=/^policy.executors.([a-z_]+).model$/,MODEL_ROW=/^(policy.executors.[a-z_]+.model|policy.checkin.merge_model|(checkin|checkin_minor|chat|claude|worker_min)_model)$/;
+const BLANK_WORDS={checkin_minor_model:'none: every tick is the full check-in',chat_model:'the check-in model',worker_min_model:'no minimum'};
+// the blank of a routing row = what the launch of the class's executor takes (models.mjs defaultModel, the function launchParts calls)
+function modelWords(s,f,value,extra){const cat=extra.catalogue??BUILT_IN,m=s.key.match(ROUTING_MODEL);
+  const options=value&&typeof value==='string'&&!s.options.includes(value)?[...s.options,value]:s.options;   // a value in force the catalogue does not know stays selectable
+  const labels=Object.fromEntries(options.map(o=>[o,o?labelOf(cat,o):BLANK_WORDS[s.key]]).filter(([,w])=>w));
+  if(!m)return {options,labels};
+  const ex=f.policy.executors?.[m[1]]?.executor,d=defaultModel(ex,{project:extra.project,budget:f,cat});
+  return {options,labels,resolves:{model:d.model??'',label:d.model?modelInfo(cat,d.model).label:'its own',from:d.from}};}
 /** Work classes executor `name` may do: policy.allowed_classes.<name>, else a configured typed executor -> chores + passfail, else all. */
 export function allowedClasses(policy,name,providers=[]){
   if(name==='auto')return ALL_CLASSES;
@@ -358,8 +367,9 @@ export function allowedClasses(policy,name,providers=[]){
 const rankNames=(providers,extra)=>{const ex=executorsOf(extra);return [...ex.filter(e=>e!=='auto'),...providers.filter(p=>!ex.includes(p))];};
 // SETTINGS + the per-project dynamic part: the project's role agents and provider names in the executor dropdowns, its implementer
 // in the fallback dropdowns, one allowed-classes row per executor
-export function settingsFor(extra={}){const pv=extra.providers||[],ex=executorsOf(extra),fb=fallbacksOf(extra);
+export function settingsFor(extra={}){const pv=extra.providers||[],ex=executorsOf(extra),fb=fallbacksOf(extra),cat=extra.catalogue??BUILT_IN;
   const base=SETTINGS.map(s=>s.group==='executors'&&s.key.endsWith('.executor')?{...s,options:[...ex,...pv.filter(p=>!ex.includes(p))]}
+    :ROUTING_MODEL.test(s.key)?{...s,options:routingModels(cat)}   // settings-models S2: every catalogue alias and id
     :s.key.startsWith('policy.fallbacks.')?{...s,options:fb}:s);
   const at=base.map(s=>s.group).lastIndexOf('agents')+1;
   return [...base.slice(0,at),...capRows(pv,extra.caps),...shareRows(extra.projects),...base.slice(at),...rankRows(pv,extra)];}
@@ -430,6 +440,7 @@ export function settingsView(b,extra={}){const f=withDefaults(b),pv=extra.provid
     const fl=floorOf(f),wk=fl&&workerKind(s.key);   // the worker floor: options below it are not offered (the value in force stays shown)
     const opts=m?{options:s.options.filter(o=>o===value||allowedClasses(f.policy,o,pv).includes(m[1]))}
       :wk?{options:s.options.filter(o=>o===value||!(wk==='model'?modelBelow(o,fl.model):effortBelow(o,fl.effort)))}:{};
+    if(MODEL_ROW.test(s.key))Object.assign(opts,modelWords({...s,...opts},f,value,extra));
     const dv=dflt[s.key],modified=dv!==undefined&&value!==undefined&&JSON.stringify(dv)!==JSON.stringify(value);
     return {...s,...opts,scope,value,section:sectionOf(s),default:dv,modified,basic:BASIC_KEYS.includes(s.key)||s.key.startsWith(SHARE_KEY+'.'),   // fair-slots 8a: every project's share on the Basic screen
     home:scope==='file'?(extra.quietFile??'(rules file)'):scope==='project'?'project.json '+s.key:'machine budget.json '+s.key};});}

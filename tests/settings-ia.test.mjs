@@ -197,3 +197,21 @@ test('the browser: the bar first, its line follows the level and a search, at 39
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll after the switch');
   } finally { await pg.close(); await f.done(); }
 });
+
+// settings-models S2: a model option reads name, version and follows or pinned; the blank what the launch resolves; the value stays the saved string
+test('the routing model rows read their words: no bare id, no "(default)"', async () => {
+  const f = await fixture();
+  try {
+    const d = await loadTab('settings', 'kestrel', async r => (await f.get(r)).data), html = renderTab('settings', d, { project: 'kestrel', setLevel: 'all' });
+    const sel = k => { const i = html.indexOf(`<select id="in-${k}"`); assert.ok(i >= 0, k); return html.slice(i, html.indexOf('</select>', i)); };
+    const impl = sel('policy.executors.implementation.model'), crit = sel('policy.executors.critical_implementation.model');
+    assert.match(impl, /<option value="" selected>default: Opus 5\.5, the Claude worker model \(claude_model\)[^<]*<\/option>/);
+    assert.match(crit, /<option value="claude-opus-5-5" selected>Opus 5\.5 · pinned<\/option>/);
+    assert.match(crit, /<option value="fable">Fable 5\.2 · follows the newest Fable<\/option>/);
+    assert.match(crit, /<option value="gpt-6\.1-sol">GPT-6\.1-Sol · pinned<\/option>/);
+    for (const k of Object.keys(d.settings.reduce((o, s) => (/^policy\.executors\.[a-z_]+\.model$/.test(s.key) && (o[s.key] = 1), o), {}))) {
+      const t = sel(k); assert.ok(!t.includes('(default)') && !/>fable</.test(t), k);
+    }
+    assert.match(sel('checkin_model'), /<option value="claude-opus-5-5"[^>]*>Opus 5\.5 · pinned<\/option>/);
+  } finally { await f.done(); }
+});

@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { POLICY_MODELS } from './policy.mjs';
+import { BUILT_IN } from './models.mjs';
 import { advisory } from './advisory.mjs';
 import { realPath } from './config.mjs';
 import { subdirOf } from './monorepo.mjs';
@@ -204,7 +204,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
   let renames = null;
   const renamed = rel => { renames ??= new Map(root ? (gitOut(root, ['log', '--diff-filter=R', '-M', '--name-status', '--format=']) || '').split('\n').map(l => l.split('\t')).filter(x => x.length === 3).map(x => [x[1], x[2]]) : []); return renames.get(rel); };
   const lanes = Object.values(items).filter(i => i.kind === 'lane' && ['done', 'archived'].includes(i.state)).map(i => String(i.data?.name || '')).filter(n => n.length >= 4 && /[-_\d]/.test(n));
-  const policyModels = new Set([...POLICY_MODELS.filter(Boolean), ...Object.values(p.policy?.executors || {}).map(e => e?.model), ...Object.values(p.executors || {}).map(e => e?.model)].filter(Boolean).map(m => m.toLowerCase()));
+  const policyModels = new Set([...Object.values(BUILT_IN.aliases).flatMap(Object.keys), ...BUILT_IN.models.map(m => m.id), ...Object.values(p.policy?.executors || {}).map(e => e?.model), ...Object.values(p.executors || {}).map(e => e?.model)].filter(Boolean).map(m => m.toLowerCase()));
   const enforce = enforcementText(root, home, subdirOf(p));
   for (const r of hand.filter(x => x.kind !== 'memory-topic' && /\.(md|txt)$/i.test(x.path))) {
     const pl = proseLines(T(r)), every = always(r);

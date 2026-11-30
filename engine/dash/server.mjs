@@ -325,7 +325,7 @@ export function createDashboard(o) {
   // configured typed executors: names, cap defaults, enabled (META-EXEC-S1, META-AGNOSTIC-EXEC); fair-slots item 8: projects = every
   // registered project (they share this machine's Claude pool): Settings > Capacity has a reserve + a ceiling row for each, on one
   // screen, whichever project's Settings is open
-  const exExtra = p => ({ ...executorExtra(p), projects: projects.map(x => x.name).sort() });
+  const exExtra = p => ({ ...executorExtra(p), project: p, projects: projects.map(x => x.name).sort() });   // project: a typed executor's own model (a blank row's words)
   // fair-slots item 8c: the Claude pool per registered project, counted as runs.mjs capacityView counts it (using = a running,
   // non-interactive run on the Claude cap with a fresh heartbeat; queued = a queued one on it) but on fs.promises: capacityView's
   // existsSync / statSync would be sync reads in a GET (DEC-338, tests/dash-async-census)

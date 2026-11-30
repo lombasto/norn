@@ -14,13 +14,16 @@ export function matchText(text, q, modified) {
   const words = String(q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   return words.every(w => w === '@modified' ? !!modified : text.includes(w));
 }
+// settings-models S2: a model row's option reads its words (policy.mjs labels: name, version, follows or pinned); its blank what the
+// launch resolves (resolves) or means; the option's value stays the saved string
+const optText = (s, o) => o ? s.labels?.[o] ?? o : s.resolves ? `default: ${s.resolves.label}, ${s.resolves.from}` : s.labels?.[''] ?? '(default)';
 function input(s) {
   const id = esc(s.key), dis = s.readonly || s.scope === 'file' ? ' disabled' : '', orig = esc(JSON.stringify(s.value ?? null));
   const attrs = `id="in-${id}" data-key="${id}" data-type="${esc(s.type)}" data-orig="${orig}"${dis}`;
   if (s.type === 'bool') return `<select ${attrs}><option value="true"${s.value ? ' selected' : ''}>on</option><option value="false"${s.value ? '' : ' selected'}>off</option></select>`;
   // an unset enum (no value, no blank option) shows "(unset)": the browser must not read the first option as a change
   const unset = s.type === 'enum' && (s.value === undefined || s.value === null) && !(s.options || []).includes('');
-  if (s.type === 'enum') return `<select ${attrs}>${unset ? '<option value="" selected>(unset)</option>' : ''}${(s.options || []).map(o => `<option value="${esc(o)}"${o === s.value ? ' selected' : ''}>${esc(o || '(default)')}</option>`).join('')}</select>`;
+  if (s.type === 'enum') return `<select ${attrs}>${unset ? '<option value="" selected>(unset)</option>' : ''}${(s.options || []).map(o => `<option value="${esc(o)}"${o === s.value ? ' selected' : ''}>${esc(optText(s, o))}</option>`).join('')}</select>`;
   if (s.type === 'classes') return `<input type="text" ${attrs} value="${esc(ctlVal(s.value))}" placeholder="none" title="${esc((s.options || []).join(', '))}" class="wide">`;
   if (s.type === 'int' || s.type === 'num') return `<input type="number" ${attrs} value="${esc(s.value)}" placeholder="unset" min="${esc(s.min)}" max="${esc(s.max)}" step="${s.type === 'int' ? 1 : 0.01}" class="num">`;
   if (s.scope === 'file') return `<span class="small mono">${esc(s.value)}</span>`;

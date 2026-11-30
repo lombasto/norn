@@ -149,3 +149,17 @@ test('every run record names its launch profile: lean under the lean policy, ful
     assert.equal(recOf(d, 'checkin', 'checkin')?.launch_profile, want, `checkin: ${want}`);
   }
 });
+
+// settings-models S2: a blank model resolves in models.mjs defaultModel - the launch and the Settings rows read the same function
+test('launchParts takes its model default from defaultModel; the effort defaults stay', async () => {
+  const { defaultModel } = await import('../engine/lib/models.mjs');
+  const project = { executors: { grok: { type: 'cli', model: 'grok-4.7', exe: 'grok' } } }, budget = { claude_model: 'claude-sonnet-5-5', codex_sol_effort: 'high' };
+  for (const executor of ['claude', 'codex-sol', 'codex-astra', 'fake', 'grok']) {
+    const p = launchParts({ project, budget, executor, lane: 'x' });
+    assert.equal(p.model, defaultModel(executor, { project, budget }).model, executor);
+  }
+  assert.equal(launchParts({ project, budget, executor: 'claude', lane: 'x' }).model, 'claude-sonnet-5-5');
+  assert.equal(launchParts({ project, budget, executor: 'codex-sol', lane: 'x' }).effort, 'high');
+  assert.equal(launchParts({ project, budget, executor: 'grok', lane: 'x' }).effort, 'medium');
+  assert.equal(launchParts({ project, budget, executor: 'claude', lane: 'x', explicit: { model: 'opus' } }).model, 'opus', 'an explicit model wins');
+});
