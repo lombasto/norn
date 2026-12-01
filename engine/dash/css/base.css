@@ -255,6 +255,7 @@ details summary{cursor:pointer}
 .mini>span{display:flex;gap:4px;align-items:center}
 .mini>span{flex-wrap:wrap}.mchip{display:inline-flex;min-width:0;max-width:100%}.mchip:empty{display:none}   /* settings-models S5: a model cell's one chip slot; the cell wraps at 390 px */
 .model-lists{margin:4px 0 0;padding-left:18px}
+.ranline{flex-basis:100%;overflow-wrap:anywhere}.routing-peers{margin:4px 0 0;padding-left:18px}button.peerlink{background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}   /* settings-models S6: what the class ran on, under its row; the other projects compared */
 .mod{font-size:11px;font-weight:600;color:var(--warn)}
 .tag{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--mute);white-space:nowrap}
 input.num{width:110px}input.text{width:220px}input.wide{width:320px}

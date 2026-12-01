@@ -140,6 +140,22 @@ export function labelOf(cat, value) {
   const how = !i.alias ? 'pinned' : i.alias === 'default' ? 'follows the Claude Code default' : `follows the newest ${cap(i.family)}`;
   return [i.label, how, ...(i.tier ? ['1M context marks'] : [])].join(' · ');
 }
+// settings-models S6: what runs ran on. A launch never reads the routing row (launchpolicy: --model, else the executor's), so the
+// page shows the last runs of each class beside it. One model counts once whether a run named its alias or its id; the 1M marker
+// stays in the words but not in the differs rule (the same model either way).
+const ranKey = i => i.id + (i.tier ? '[1m]' : '');
+/** the models runs ran on (null = not recorded) -> [{ model, label, n }], the most used first (a tie: the one seen first) */
+export function ranOn(cat, models) {
+  const by = new Map();
+  for (const v of models) {
+    const i = v ? modelInfo(cat, v) : null, k = i ? ranKey(i) : null;
+    if (!by.has(k)) by.set(k, { model: k, label: i ? [i.label, ...(i.tier ? ['1M context marks'] : [])].join(' · ') : 'model not recorded', n: 0 });
+    by.get(k).n++;
+  }
+  return [...by.values()].sort((a, b) => b.n - a.n);
+}
+/** the differs rule: the most used model is not the one the row names or resolves to (`rowModel`); false when either is not known */
+export const ranDiffers = (cat, groups, rowModel) => !!(groups[0]?.model && rowModel) && modelInfo(cat, groups[0].model).id !== modelInfo(cat, rowModel).id;
 /** the values a work-class routing row offers: blank, every Claude alias and id, every listed Codex id */
 export const routingModels = cat => ['', ...Object.keys(cat.aliases?.claude || {}),
   ...cat.models.filter(m => m.harness === 'claude' || (m.harness === 'codex' && m.visibility === 'list')).map(m => m.id)];

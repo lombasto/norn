@@ -18,7 +18,8 @@ import { genWhyNot } from '../lib/setup.mjs';
 import { profileChoices, profileChanges, profileBudget, getProfile, loadProfiles, COSTS } from '../lib/profiles.mjs';
 import { billingOf, spendDay, spendBreakdown, usdCap, billingChoices } from '../lib/billing.mjs';
 import { floorOf } from '../lib/floor.mjs';
-import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, REQUIRED_CAPS } from '../lib/policy.mjs';
+import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, REQUIRED_CAPS, WORK_CLASSES } from '../lib/policy.mjs';
+import { classOfRun } from '../lib/workclass.mjs';
 import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, copyItemsAsync, copyFile, HOME_RE, crewFile, RUN_ID_RE } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { possibleAnswers } from '../lib/qreconcile.mjs';
@@ -48,7 +49,7 @@ import { ctxView } from '../lib/ctxlimit.mjs';
 import { quietFlag, tickLockRule } from '../lib/tick.mjs';
 import { homeDir, realPath } from '../lib/config.mjs';
 import { executorExtra, capsOfRun } from '../lib/executors.mjs';
-import { loadCatalogue, loadCatalogueA, coordinatorModels, isCoordinatorModel, LIVE_HARNESSES, listOf, listWords, availability, fallbackKey, listTime } from '../lib/models.mjs';
+import { loadCatalogue, loadCatalogueA, coordinatorModels, isCoordinatorModel, LIVE_HARNESSES, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../lib/models.mjs';
 import { loginHolds, authFile } from '../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
 import { limitLines } from '../lib/limitgate.mjs';
@@ -372,6 +373,33 @@ export function createDashboard(o) {
       // F-6: each profile as Settings changes for this project's executors + role agents - the form is filled, Save stays the human step
       profiles: profileChoices(profileFor(p, s)), profile_now: profileNow(p, s), billing: billingChoices(), billing_now: s.budget?.billing ?? null,
       notify: notifyInfo(p), capacity_undo: capUndoOf(p, s), checkin_below: checkinBelowFloor(s.view), model_lists: modelLists(p) };   // + capacity (capacityOf, async) at the route; RM-26: checkin_below = the Settings notice while a check-in setting is below the floor
+  }
+  // settings-models S6: what each work class really ran on - the last RAN_N ended runs of the class in this project (classOfRun: the
+  // stamped class, else inferred), grouped by the model they ran on (the end record's resolved id, else the model the launch asked
+  // for), and whether the most used one differs from what the row names or resolves to. The records on fs.promises (stAsync).
+  const RAN_N = 20, rowOf = (pol, c) => { const e = pol.executors?.[c] ?? {}; return { executor: e.executor ?? '', model: e.model ?? '', effort: e.effort ?? '' }; };
+  async function routingRuns(p, info) {
+    const pol = withDefaults(settingsState(p).view).policy, cat = exExtra(p).catalogue, at = r => r.end?.at ?? r.updated ?? '';
+    const ended = runsOf(await stAsync(p)).filter(r => r.end && r.state !== 'running' && r.state !== 'queued').sort((a, b) => String(at(b)).localeCompare(String(at(a))) || b.id.localeCompare(a.id, 'en', { numeric: true }));   // the newest first (same ms: the later id)
+    return Object.fromEntries(Object.keys(WORK_CLASSES).map(c => {
+      const rs = ended.filter(r => classOfRun(r.data, pol).class === c).slice(0, RAN_N), runs = ranOn(cat, rs.map(r => r.end.model || r.data.model || null));
+      const row = info.settings.find(s => s.key === `policy.executors.${c}.model`), rowModel = row?.value || row?.resolves?.model || '';
+      return [c, { n: rs.length, runs, differs: ranDiffers(cat, runs, rowModel) }];
+    }));
+  }
+  // S6: every other registered project's routing (its project file + the machine budget, on fs.promises), the rows that differ from
+  // this one's counted; the page compares them and fills the form from one ("Copy model and effort from"), it saves nothing
+  async function routingPeers(p) {
+    const others = projects.filter(q => q.name !== p.name).sort((a, b) => a.name.localeCompare(b.name));
+    if (!others.length) return [];
+    const budget = JSON.parse((await readA(o.budgetFile, '{}')) || '{}'), mine = withDefaults(settingsState(p).view).policy;
+    return (await Promise.all(others.map(async q => {
+      const t = await readA(q.file, null); if (t === null) return null;
+      const pol = withDefaults(merged(budget, JSON.parse(t).policy)).policy;
+      const rows = Object.fromEntries(Object.keys(WORK_CLASSES).map(c => [c, { label: WORK_CLASSES[c], ...rowOf(pol, c) }]));
+      const differs = Object.keys(WORK_CLASSES).filter(c => ['executor', 'model', 'effort'].some(f => rows[c][f] !== rowOf(mine, c)[f])).length;
+      return { name: q.name, differs, rows };
+    }))).filter(Boolean);
   }
   // fair-slots item 8d: every save that changes a project's reserve or ceiling records a "capacity" decision with the keys' values
   // before and after (null = unset); the latest one, while its values are still in force, offers an Undo: the before-values written back
@@ -2139,7 +2167,7 @@ data: ${JSON.stringify(l)}
         if (route === '/api/source') return send(200, await repoSource(one(url), url));   // the code viewer (Tests, Code)
         if (route === '/api/code') return send(200, await codeAt(one(url), url));   // dash-owner-1123 s.7: the Code page's summary or one part (codecli.mjs)
         if (route === '/api/ledger') return send(200, await ledgerPage(one(url), url));
-        if (route === '/api/settings') { const p = one(url); await catalogueOf(p); return send(200, { ...settingsInfo(p), sync: await syncInfo(p), capacity: await capacityOf() }); }
+        if (route === '/api/settings') { const p = one(url); await catalogueOf(p); const info = settingsInfo(p); return send(200, { ...info, sync: await syncInfo(p), capacity: await capacityOf(), routing_runs: await routingRuns(p, info), routing_peers: await routingPeers(p) }); }
         if (route === '/api/feed') return await openFeed(req, res, url);
         if (route === '/api/stream') return await openStream(req, res, url);
         if (route === '/api/home') return send(200, await homeOf(one(url)));

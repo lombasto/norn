@@ -743,6 +743,11 @@ document.addEventListener('click', e => {
     }
     S.setProfile = { name: sel.value, cost };   // META-PROFILE-BUG R1: Save records the pick (the caps profile decision)
     dirty(); $('#set-profile-note').textContent = `Filled ${n} settings from ${sel.value} (${cost}). Nothing is saved yet: Review changes, then Save.`; return; }
+  if (d.act === 'set-copy') {   // settings-models S6: another project's routing into the form (settings.mjs copyFrom); Review changes + Save stay the human step
+    const sel = $('[data-set-copy]'), c = JSON.parse(sel.dataset.copy)[sel.value]; let n = 0;
+    for (const [k, v] of Object.entries(c.changes)) { const el = document.querySelector(`${SETK}[data-key="${CSS.escape(k)}"]:not([disabled])`); if (!el) continue; el.value = String(v ?? ''); n++; }
+    dirty(); $('#set-copy-note').textContent = `Filled ${n} settings from ${sel.value}.${c.partial.length ? ` Not copied whole: ${c.partial.join('; ')}.` : ''} Nothing is saved yet: Review changes, then Save.`; return; }
+  if (d.act === 'set-project') { const sel = $('#project'); S.setDirty = 0; S.setVersion = null; sel.value = d.project; sel.onchange({ target: sel }); return; }   // S6: a compared project's name switches to it (Settings stays open, on that project's form)
   if (d.act === 'set-reset') { const el = document.querySelector(`${SETK}[data-key="${CSS.escape(d.for)}"]`), v = JSON.parse(d.default);
     if (el) { el.value = Array.isArray(v) ? v.join(', ') : String(v ?? ''); dirty(); el.focus(); } return; }
   // settings-models S5: Refresh now - the POST asks each harness CLI for its models; the page data is read again (act re-renders)
