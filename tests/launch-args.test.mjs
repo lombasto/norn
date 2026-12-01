@@ -13,7 +13,7 @@ import { launchParts, profileOf } from '../engine/lib/launchpolicy.mjs';
 import claude from '../engine/lib/harness/claude.mjs';
 import { queueRun } from '../engine/lib/runs.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
-import { knownExecutors, knownModels, launchArgsRefusal } from '../engine/lib/launchargs.mjs';
+import { knownExecutors, knownModels, launchArgsRefusal, modelOfferNote } from '../engine/lib/launchargs.mjs';
 import { renderCheckin } from '../engine/lib/tick.mjs';
 import { BUILT_IN } from '../engine/lib/models.mjs';
 
@@ -167,4 +167,71 @@ test('launchParts takes its model default from defaultModel; the effort defaults
   assert.equal(launchParts({ project, budget, executor: 'codex-sol', lane: 'x' }).effort, 'high');
   assert.equal(launchParts({ project, budget, executor: 'grok', lane: 'x' }).effort, 'medium');
   assert.equal(launchParts({ project, budget, executor: 'claude', lane: 'x', explicit: { model: 'opus' } }).model, 'opus', 'an explicit model wins');
+});
+
+// settings-models S5: a --model the good live list of its harness (younger than 48 h) does not offer - a check-in caller is refused with the
+// offered models and the fallback named; an owner's run starts and its record carries the note. An old or a failed list refuses nothing.
+// The catalogue is written in the test (<state home>/model-catalogue.json), no CLI asked.
+const GONE = 'claude-fable-5-2';
+function liveCat(home, { at = new Date().toISOString(), ok = true } = {}) {
+  const models = BUILT_IN.models.filter(m => m.harness === 'claude' && m.id !== GONE && m.id !== 'claude-sonnet-4-6').map(m => ({ id: m.id, label: m.label, efforts: ['medium'] }));
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(home, 'model-catalogue.json'), JSON.stringify({ refreshed: at, sources: { claude: { at, ok, cli: 'c', how: 'h', error: ok ? null : 'exit 1: boom', models, aliases: {} } } }));
+}
+test('a check-in caller\'s --model the live list does not offer is refused (offered models and the fallback named); an owner\'s is not; an old or failed list refuses nothing', () => {
+  const root = mkTmp('meta-launch-args-offer-'), state = path.join(root, 'state', 'p'), base = { lane: 'work', state, budget: {}, project: { policy: { fallbacks: { fable_unavailable: 'codex-sol' } } }, executor: 'claude' };
+  fs.mkdirSync(state, { recursive: true });
+  liveCat(path.join(root, 'state'));
+  const no = launchArgsRefusal({ ...base, caller: 'checkin', model: GONE });
+  assert.match(no, /^--model claude-fable-5-2: not offered to this account \(claude list of [^;]+; offered: default, opus, fable, sonnet, haiku, claude-fable-5-1, [^)]*\); a run that asks for it takes policy\.fallbacks\.fable_unavailable \(codex-sol\), or leave --model out for the policy's$/);
+  assert.doesNotMatch(no.split('offered: ')[1], /claude-fable-5-2/, 'the offered list leaves it out');
+  assert.match(launchArgsRefusal({ ...base, caller: 'checkin', model: 'fable[1m]' }), /not offered to this account/, 'the alias and its 1M marker read the same model');
+  assert.equal(launchArgsRefusal({ ...base, caller: 'checkin', model: 'claude-opus-5-5' }), null, 'an offered model');
+  assert.equal(launchArgsRefusal({ ...base, model: GONE }), null, 'an owner caller is not refused');
+  assert.match(modelOfferNote({ ...base, model: GONE }), /^--model claude-fable-5-2: not offered to this account \(claude list of .*\); started as asked - a run that asks for it takes policy\.fallbacks\.fable_unavailable \(codex-sol\)$/);
+  assert.equal(modelOfferNote({ ...base, model: 'claude-opus-5-5' }), null);
+  // a non-Fable model has no fallback key: the text says to pick an offered model
+  assert.match(launchArgsRefusal({ ...base, caller: 'checkin', model: 'claude-sonnet-4-6' }), /; no fallback setting covers it: pick an offered model, or leave --model out/);
+  // 48 h: an old list refuses and notes nothing; a failed refresh neither
+  liveCat(path.join(root, 'state'), { at: new Date(Date.now() - 49 * 3600e3).toISOString() });
+  assert.equal(launchArgsRefusal({ ...base, caller: 'checkin', model: GONE }), null, 'a list older than 48 h');
+  assert.equal(modelOfferNote({ ...base, model: GONE }), null);
+  liveCat(path.join(root, 'state'), { ok: false });
+  assert.equal(launchArgsRefusal({ ...base, caller: 'checkin', model: GONE }), null, 'a failed refresh');
+  fs.rmSync(path.join(root, 'state', 'model-catalogue.json'));
+  assert.equal(launchArgsRefusal({ ...base, caller: 'checkin', model: GONE }), null, 'no list');
+});
+
+test('norn run: a check-in\'s not-offered --model exits 2; the owner\'s queues as asked and its record carries the note (the model is not swapped)', () => {
+  const d = sandbox(), lane = ['--lane', 'work'];
+  liveCat(path.dirname(d.state));
+  const fw = s => s.replace(/\\/g, '/');   // a machine with a claude (never started: the run only queues)
+  fs.writeFileSync(path.join(d.t, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fw(d.t), node: fw(process.execPath), claude: { exe: fw(process.execPath), config_dir: fw(path.join(d.t, 'cfg')), projects_dir: fw(path.join(d.t, 'cfg', 'projects')) },
+    codex: null, scheduler: { kind: 'cron', name: 'x', interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' }, projects: [] }));
+  const ck = spawnSync(process.execPath, [NORN, 'run', '--executor', 'claude', '--project', d.project, '--state', d.state, '--brief', d.brief, '--worktree', d.wt, '--no-tick', '--after', `run:${d.gate}:done`, '--as', 'checkin', ...lane, '--model', GONE],
+    { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROOT: d.t, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' } });
+  assert.equal(ck.status, 2, ck.stdout + ck.stderr); assert.match(ck.stderr + ck.stdout, /not offered to this account/);
+  const r = d.cli([...lane, '--model', GONE], { executor: 'claude' });
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /QUEUED/);
+  const q = Object.values(loadState(d.state).items).find(i => i.kind === 'run' && i.data.lane === 'work').data;
+  assert.equal(q.model, GONE, 'nothing swapped');
+  assert.ok(q.warnings?.some(w => /^--model claude-fable-5-2: not offered to this account .*started as asked/.test(w)), JSON.stringify(q.warnings));
+});
+
+test('the check-in launch line lists offered models only and names a routing / worker / merge model not offered today with its fallback', async () => {
+  const { launchValues } = await import('../engine/lib/tick.mjs');
+  const { mergeCatalogue } = await import('../engine/lib/models.mjs');
+  const at = new Date().toISOString(), models = BUILT_IN.models.filter(m => m.harness === 'claude' && m.id !== GONE).map(m => ({ id: m.id, label: m.label, efforts: [] }));
+  const cat = mergeCatalogue(BUILT_IN, { sources: { claude: { at, ok: true, models, aliases: {} } } });
+  const p = { name: 'p', state: mkTmp('meta-launch-args-lv-'), executors: {}, policy: { executors: { planning: { executor: 'planner', model: GONE } }, checkin: { merge_model: 'claude-opus-5-5' } } };
+  const v = launchValues(p, { claude_model: 'claude-sonnet-4-6' }, { cat });
+  const claudeLine = v.models.split('; ')[0];
+  assert.doesNotMatch(claudeLine, /claude-fable-5-2|(^|[ ,])fable(,|$)/, 'neither the id nor the alias that names it');
+  assert.match(claudeLine, /claude-opus-5-5/);
+  assert.match(v.models, /; not offered today: claude-fable-5-2 \(fallback: policy\.fallbacks\.fable_unavailable = opus-xhigh\)$/);
+  // offered not known (the built-in list): every model listed, nothing named
+  const b = launchValues(p, {}, { cat: BUILT_IN });
+  assert.match(b.models, /claude: claude-fable-5-2,/); assert.doesNotMatch(b.models, /not offered today/);
+  // an old list: nothing filtered
+  assert.doesNotMatch(launchValues(p, {}, { cat, now: Date.now() + 49 * 3600e3 }).models, /not offered today/);
 });

@@ -36,7 +36,7 @@ import { lookItemsFor, lookBriefRefusal } from '../lib/look.mjs';
 import { scan, importLegacy, renderImport, adoptStart, adoptDecide, adoptApply, adoptClose, proposalOf, renderProposal, AdoptError, interviewOf, laneNameOf, readExecutor, readStart, readWait, consentLine, ANSWER_KEYS } from '../lib/adopt.mjs';
 import { providersOf, typedExe, executorInfo } from '../lib/executors.mjs';
 import { launchParts, refillOf, agentRefusal } from '../lib/launchpolicy.mjs';
-import { launchArgsRefusal } from '../lib/launchargs.mjs';
+import { launchArgsRefusal, modelOfferNote } from '../lib/launchargs.mjs';
 import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../lib/models.mjs';
 import { loginCommand } from '../lib/authguard.mjs';
 import { presetExe } from '../lib/presets.mjs';
@@ -529,6 +529,7 @@ function runSpec(flags, env, { project, state, locks }) {
   const bad = launchArgsRefusal({ executor: ex, model: flags.model, effort: flags.effort, stage: flags.stage, lane: flags.lane, round: flags.round, budgetMin: flags['budget-min'],
     brief: o.brief, worktree: o.worktree, notes: o.notes, project, budget, state, caller: o.caller });
   if (bad) throw new RunError(bad);
+  if (o.caller !== 'checkin') o.offerNote = modelOfferNote({ executor: ex, model: flags.model, project, state }) ?? undefined;   // settings-models S5: the owner's run starts, noted
   if (!o.worktree) throw new RunError('--worktree is required (no project lane_defaults.worktree)');
   if (!o.brief) throw new RunError('--brief is required');
   return o;
