@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { POLICY_DEFAULTS, SETTINGS, settingsView, applySettings, generatedLines, rewriteMarked, merged, split, scopeOf, sectionOf } from '../engine/lib/policy.mjs';
+import { world } from '../engine/lib/roadmap.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
 
 const budget=()=>({max_claude_workers:8,max_codex:5,max_astra:5,max_sol:5,usage_rate_cap_pct_per_h:0.43,reset:'2026-11-04T08:00 local',
   calib_time_utc:'2026-10-30T19:45:00Z',calib_pct:64,cacheR_per_pct:40900000,checkin_model:'claude-opus-5-5',checkin_effort:'medium',
@@ -93,6 +95,22 @@ test('RM-b-69 S2: policy.pr.stuck_h - default 72 h, 0 = off; one Settings row be
   assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.pr.stuck_h').value,72,'the default fills a missing policy block');
   assert.equal(applySettings(b,{'policy.pr.stuck_h':0}).policy.pr.stuck_h,0,'0 = off');
   assert.throws(()=>applySettings(b,{'policy.pr.stuck_h':-1}),e=>e.status===400);
+});
+
+test('policy.roadmap idle thresholds: defaults 7 and 3, two Settings rows, and a project value changes D4 idle',()=>{
+  assert.deepEqual(POLICY_DEFAULTS.roadmap,{idle_days:7,idle_now_days:3});
+  const rows=['policy.roadmap.idle_days','policy.roadmap.idle_now_days'].map(k=>SETTINGS.find(x=>x.key===k));
+  for(const s of rows){assert.ok(s,'the Settings row'); assert.equal(s.type,'int'); assert.deepEqual([s.min,s.max],[1,90]); assert.equal(scopeOf(s.key),'project'); assert.ok(s.help&&s.cost);
+    assert.deepEqual(sectionOf(s),sectionOf(SETTINGS.find(x=>x.key==='policy.stuck.days_without_merge')),'beside the Stuck rows');}
+  assert.deepEqual(rows.map(s=>s.recommended),['7','3']);
+  assert.equal(SETTINGS.indexOf(rows[0]),SETTINGS.findIndex(x=>x.key==='policy.stuck.days_without_merge')+1,'right after the Stuck rows');
+  const b=merged(budget(),policy());
+  assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.roadmap.idle_days').value,7,'the default fills a missing policy block');
+  assert.equal(applySettings(b,{'policy.roadmap.idle_now_days':1}).policy.roadmap.idle_now_days,1);
+  assert.throws(()=>applySettings(b,{'policy.roadmap.idle_days':0}),e=>e.status===400);
+  const s=mkTmp('meta-pol-');
+  assert.deepEqual(world({stateDir:s,project:{}}).idle,{days:7,now:3});
+  assert.deepEqual(world({stateDir:s,project:{policy:{roadmap:{idle_days:1,idle_now_days:2}}}}).idle,{days:1,now:2},'a project value changes D4 idle');
 });
 
 test('pr-ask S4 (DEC-a-706): policy.pr.auto_merge - default on; a yes / no Settings row beside policy.pr.stuck_h (workers/claude)',()=>{

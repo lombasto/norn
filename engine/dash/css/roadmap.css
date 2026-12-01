@@ -27,3 +27,14 @@
 @media (max-width: 700px) {
   .rmi > .rmgantt { grid-column: 1; grid-row: auto; margin: 4px 0 2px; }
 }
+/* road-hardening S4: "All projects" = one collapsed root per project (read-only); the summary wraps on a phone (no sideways scroll) */
+.rmproj { margin: 0 0 10px; background: var(--panel); border: 1px solid var(--line); min-width: 0; }
+.rmproj > summary, .rmproj.none { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 12px; list-style: none; font-size: 14px; cursor: pointer; min-width: 0; }
+.rmproj.none { cursor: default; }
+.rmproj > summary::-webkit-details-marker { display: none; }
+.rmproj > summary .tw::before { content: '+'; display: inline-block; width: 14px; font-family: ui-monospace, Consolas, monospace; color: var(--mute); }
+.rmproj[open] > summary .tw::before { content: '-'; }
+.rmproj[open] > summary { border-bottom: 1px solid var(--line); }
+.rmproj .rmopen { margin-left: auto; }
+.rmproj .small { overflow-wrap: anywhere; }
+.rmpbody { padding: 10px; min-width: 0; }

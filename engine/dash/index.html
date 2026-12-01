@@ -349,7 +349,7 @@ function paintMain(d) {
   if (fx) { const q = document.querySelector(fxSel); if (q) { q.focus(); q.setSelectionRange(...fx); } }   // a filter box keeps its focus and caret
   if (S.tab === 'roadmap') document.documentElement.style.setProperty('--rm-top', ($('header')?.offsetHeight || 0) + 'px');   // S2b: the board's heads stick under the header
   if (S.tab === 'slop' && S.findScroll && $('#main .grow.hit')) { S.findScroll = false; $('#main .grow.hit').scrollIntoView({ block: 'center' }); }   // &finding=: its row, once its part has painted
-  if (S.tab === 'roadmap' && S.rmJump && S.rm.item) { S.rmJump = false; document.getElementById('rm-' + S.rm.item)?.scrollIntoView({ block: 'center' }); }
+  if (S.tab === 'roadmap' && S.rmJump && S.rm.item) { S.rmJump = false; document.getElementById('rm-' + (S.rm.proj ? S.rm.proj + '.' : '') + S.rm.item)?.scrollIntoView({ block: 'center' }); }
 }
 // ---- META-CONTROLLER C2: the Home thread. The composer text / focus / caret and the thread's scroll (pinned to the newest when it
 // was at the bottom) survive every re-paint; new thread lines arrive on /api/chat?live=1 (SSE, from now on) and poke one re-render ----
@@ -443,8 +443,10 @@ document.addEventListener('click', pickClick); document.addEventListener('keydow
 // link (#rm-RM-n) live in the URL hash; the filter box keeps its focus and caret across re-paints (draftsRestore) ----
 const rmUrl = () => `?project=${encodeURIComponent(S.project)}&tab=roadmap${rmUrlHash(S.rm)}`;
 function rmSet(next) { S.rm = next; history.replaceState(null, '', rmUrl()); if (S.tab === 'roadmap' && S.last) paintMain(S.last); }
-addEventListener('hashchange', () => { const h = parseRmHash(location.hash); S.rm = { ...S.rm, scope: h.scope ?? null, item: h.item ?? null, view: h.view ?? S.rm.view }; S.rmJump = !!h.item; if (S.tab === 'roadmap' && S.last) paintMain(S.last); });
+addEventListener('hashchange', () => { const h = parseRmHash(location.hash); S.rm = { ...S.rm, scope: h.scope ?? null, item: h.item ?? null, proj: h.proj ?? null, view: h.view ?? S.rm.view }; S.rmJump = !!h.item; if (S.tab === 'roadmap' && S.last) paintMain(S.last); });
 document.addEventListener('click', e => {
+  const op = e.target.closest?.('[data-rm-project]');   // road-hardening S4: "Open <project>" on an All-projects root = the header switcher's change
+  if (op) { e.preventDefault(); $('#project').value = op.dataset.rmProject; $('#project').dispatchEvent(new Event('change')); return; }
   const sc = e.target.closest?.('[data-rm-scope]');
   if (sc) { rmSet({ ...S.rm, scope: rmScopeNext(S.rm.scope ?? null, sc.dataset.rmScope), item: null }); return; }
   const vw = e.target.closest?.('[data-rm-view]');

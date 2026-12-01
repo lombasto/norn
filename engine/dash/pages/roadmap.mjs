@@ -23,16 +23,16 @@ export const rmScopeNext = (cur, tapped) => (cur === tapped ? null : tapped);
 const rmPre = view => (view && view !== RM_VIEWS[0][0] && RM_VIEWS.some(v => v[0] === view) ? view : '');
 export const rmHash = (scope, view) => { const p = rmPre(view), s = RM_SCOPES.includes(scope) ? scope : ''; return p || s ? '#' + [p, s].filter(Boolean).join('-') : ''; };
 /** the whole Roadmap hash from its state: a deep link wins over the scope; the view rides along */
-export const rmUrlHash = (rm = {}) => (rm.item ? `#${rmPre(rm.view) ? rmPre(rm.view) + '-' : ''}rm-${rm.item}` : rmHash(rm.scope, rm.view));
-/** '#past' -> { scope }, '#rm-RM-3' -> { item } (a deep link), '#board-past' -> { view, scope }, anything else -> {} */
+export const rmUrlHash = (rm = {}) => (rm.item && rm.proj ? `#rm-${rm.proj}.${rm.item}` : rm.item ? `#${rmPre(rm.view) ? rmPre(rm.view) + '-' : ''}rm-${rm.item}` : rmHash(rm.scope, rm.view));
+/** '#past' -> { scope }, '#rm-RM-3' -> { item } (a deep link), '#rm-kestrel.RM-3' -> { proj, item } (All projects), '#board-past' -> { view, scope }, anything else -> {} */
 export function parseRmHash(h) {
   let s = String(h || '').replace(/^#/, '');
   const v = RM_VIEWS.find(([k]) => s === k || s.startsWith(k + '-'))?.[0], o = v ? { view: v } : {};
   if (v) s = s.slice(v.length + 1);
   if (!s) return o;
   if (RM_SCOPES.includes(s)) return { ...o, scope: s };
-  const m = s.match(/^rm-(RM-(?:[a-z][a-z0-9]{0,15}-)?\d+)$/);
-  return m ? { ...o, item: m[1] } : {};
+  const m = s.match(/^rm-(?:([a-z0-9][a-z0-9-]{0,40})\.)?(RM-(?:[a-z][a-z0-9]{0,15}-)?\d+)$/);
+  return m ? { ...o, ...(m[1] ? { proj: m[1] } : {}), item: m[2] } : {};
 }
 /** one item against the filters (scope, theme, status, live only, drift only, text over title / id / links / branches); pure */
 export function rmMatch(i, f = {}, theme = null) {
@@ -108,7 +108,9 @@ function rmLegend() {
   const sw = Object.entries(by).map(([k, ws]) => `<span><i class="rmsw sg-${k}"></i>${esc(ws.join(' / '))}</span>`).join('');
   return `<div class="rmlegend" aria-label="time line key">${sw}<span><i class="rmsw rmsw-now"></i>now</span><span><i class="rmsw rmsw-stub"></i>planned, no dates</span><span><i class="rmsw rmsw-knot"></i>a record, no run</span></div>`;
 }
-const rmHead = (i, ctx, par, compact) => `<div class="rmh">${rmChip(i)}${par}<b class="rmt">${esc(i.title)}</b><span class="id">${esc(i.id)}</span>${homeChip(i)}${pendingChips(i)}${i.horizon ? `<span class="tg tg-hz">${esc(i.horizon)}</span>` : ''}${rmLive(i, ctx)}${(i.flags?.drift || []).length ? '<span class="chip bad">drift</span>' : ''}${i.stuck?.flag ? `<span class="chip bad" title="${esc('stuck since ' + i.stuck.flag.ts.slice(0, 16) + 'Z: ' + i.stuck.flag.why.join(', ') + ' - further rounds wait for an approach review')}">stuck</span>` : ''}${compact ? '' : rmProg(i)}${rmEditBtn(i)}</div>`;
+// road-hardening S4: under All projects (ctx.rmPid = the project) RM ids repeat across projects, so a DOM id carries the project, and no edit button is drawn
+const rmDom = (ctx, id) => esc((ctx.rmPid ? ctx.rmPid + '.' : '') + id), rmEditOf = (n, ctx) => (ctx.rmPid ? '' : rmEditBtn(n));
+const rmHead = (i, ctx, par, compact) => `<div class="rmh">${rmChip(i)}${par}<b class="rmt">${esc(i.title)}</b><span class="id">${esc(i.id)}</span>${homeChip(i)}${pendingChips(i)}${i.horizon ? `<span class="tg tg-hz">${esc(i.horizon)}</span>` : ''}${rmLive(i, ctx)}${(i.flags?.drift || []).length ? '<span class="chip bad">drift</span>' : ''}${i.stuck?.flag ? `<span class="chip bad" title="${esc('stuck since ' + i.stuck.flag.ts.slice(0, 16) + 'Z: ' + i.stuck.flag.why.join(', ') + ' - further rounds wait for an approach review')}">stuck</span>` : ''}${compact ? '' : rmProg(i)}${rmEditOf(i, ctx)}</div>`;
 function rmRow(i, ctx, win, compact) {
   const f = ctx.rm || {}, hit = f.item === i.id ? ' hit' : '';
   const par = i.depth ? `<span class="rmpar mute small" title="nested item">${'&#8250; '.repeat(i.depth)}</span>` : '';
@@ -116,7 +118,7 @@ function rmRow(i, ctx, win, compact) {
   const why = `<span class="mute">${esc(i.why)}${compact && i.last ? ' · ' + rmAgo(i.last, ctx.now) : ''}${i.flags?.idle != null ? ` · idle ${i.flags.idle} d` : ''}${i.stuck?.runs ? ` · ${i.stuck.runs} runs, ${i.stuck.days} days, ${i.stuck.stopped_row} stopped in a row` : ''}</span>`;   // META-CATCH S1 (stuck.mjs)
   const body = compact ? `<div class="rmw small">${why} ${rmLinks(i, ctx)}</div>`
     : `<div class="rmw small">${why} ${rmLinks(i, ctx)}</div>${rmStages(i)}${(i.flags?.drift || []).length || (i.flags?.gone || []).length ? `<div class="rmdrift">${i.flags.drift.map(d => `<div>Drift: ${esc(d)}</div>`).join('')}${(i.flags.gone || []).map(g => `<div>Link gone: ${esc(g)}</div>`).join('')}</div>` : ''}`;
-  return `<div class="rmi${compact ? ' c' : ''} ph-${esc(i.phase)}${hit}" id="rm-${esc(i.id)}" data-rm-row>${head}${rmTime(i, win)}${body}</div>`;   // desktop: the time line in its own column; phone: under the title
+  return `<div class="rmi${compact ? ' c' : ''} ph-${esc(i.phase)}${hit}" id="rm-${rmDom(ctx, i.id)}" data-rm-row>${head}${rmTime(i, win)}${body}</div>`;   // desktop: the time line in its own column; phone: under the title
 }
 const rmFoldText = (items, phase) => (phase === 'past' ? [['shipped', 'shipped'], ['dropped', 'dropped']] : [['queued', 'queued'], ['planned', 'planned'], ['idea', 'idea']])
   .map(([k, w]) => [items.filter(i => i.status === k).length, w]).filter(([n]) => n).map(([n, w]) => (w === 'idea' ? plural(n, 'idea') : `${n} ${w}`)).join(' · ');
@@ -136,7 +138,7 @@ function rmTheme(t, d, ctx, nThemes) {
   const rows = (xs, compact) => xs.map(i => rmRow(i, ctx, win, compact)).join('');
   const fold = (xs, ph, isOpen) => (xs.length ? `<details class="rmfold f-${ph}"${isOpen ? ' open' : ''}><summary>${rmFoldText(xs, ph) || plural(xs.length, 'item')}${ph === 'past' ? `<span class="mute small"> · latest ${rmAgo(xs[0].last, now) || 'n/a'}</span>` : ''}</summary>${rows(xs, true)}</details>` : '');
   const winText = win ? `time line ${rmDay(new Date(win.t0).toISOString())} to now` : 'no run yet';
-  return `<details class="rmth" id="rmt-${esc(t.id)}"${open ? ' open' : ''}><summary><span class="tw"></span><b>${esc(t.title)}</b><span class="id">${esc(t.id)}</span>${t.state === 'dropped' ? '<span class="chip idle">dropped</span>' : ''}${rmEditBtn(t)}
+  return `<details class="rmth" id="rmt-${rmDom(ctx, t.id)}"${open ? ' open' : ''}><summary><span class="tw"></span><b>${esc(t.title)}</b><span class="id">${esc(t.id)}</span>${t.state === 'dropped' ? '<span class="chip idle">dropped</span>' : ''}${rmEditOf(t, ctx)}
     <span class="rmthread mini" aria-hidden="true"><i class="th-past" style="flex:${(c.past || 0) / tot}"></i><i class="th-present" style="flex:${(c.present || 0) / tot}"></i><i class="th-future" style="flex:${(c.future || 0) / tot}"></i></span>
     <span class="small mute">${c.past || 0} was · <b class="c-now">${c.present || 0} is</b> · ${c.future || 0} shall be · ${winText}</span>${live ? `<span class="chip running">${live} live</span>` : ''}</summary>
     <div class="rmbody">${fold(past, 'past', filtered || deep(f.item) === 0)}<div class="nowline"><span>NOW</span></div>${f.scope === 'past' || f.scope === 'future' ? '' : rows(pres, false) || '<div class="rmi c mute small">nothing in flight</div>'}${fold(fut, 'future', filtered || deep(f.item) === 2 || fut.length <= 3)}</div></details>`;
@@ -171,7 +173,7 @@ function rmAudit(d, ctx) {
 // line (the reason text is the card's tooltip); the past and the future show four per theme, the rest folded. A scope leaves its column.
 function rmCard(i, ctx, win) {
   const hit = (ctx.rm || {}).item === i.id ? ' hit' : '';
-  return `<div class="rmi rmcard ph-${esc(i.phase)}${hit}" id="rm-${esc(i.id)}" data-rm-row title="${esc(i.why || '')}">${rmHead(i, ctx, '', true)}${rmTime(i, win)}</div>`;
+  return `<div class="rmi rmcard ph-${esc(i.phase)}${hit}" id="rm-${rmDom(ctx, i.id)}" data-rm-row title="${esc(i.why || '')}">${rmHead(i, ctx, '', true)}${rmTime(i, win)}</div>`;
 }
 function rmBoard(d, ctx) {
   const f = ctx.rm || {}, filtered = rmFiltered(f), c = d.counts || {}, words = RM_WORDS[ctx.look === 'norn' ? 'norn' : 'classic'];
@@ -279,7 +281,23 @@ export function renderRmEditor(d, id, ctx = {}) {
       : `<h4>Drop</h4><div class="rmea"><input data-rme="why" placeholder="why" aria-label="why"><input data-rme="ref" value="${esc(ref)}" placeholder="DEC-n or DIR-n" aria-label="the ruling" size="9">${btn('drop', 'Drop', 'bad')}</div>`}
     ${foot}</div>`;
 }
+// ---------- road-hardening S4 (SPEC sec. 5): "All projects" = one collapsed, read-only root per project ----------
+// A root: the name, the three scope counts, the live / drift / unplaced chips and "Open <project>" (switches the header project: an
+// edit needs one project's records and its page token flow). An open root is that project's tree in the tree form (no view switch,
+// no filters, no audit, no edit button); its DOM ids and a deep link (#rm-<project>.RM-n, which opens its root) carry the project.
+function rmProj(t, ctx) {
+  const name = t.project, f = ctx.rm || {}, c = t.counts || {}, err = t.error ? `<span class="chip bad">error</span> <span class="small">${esc(t.error)}</span>` : '';
+  const go = `<button type="button" class="rmopen" data-rm-project="${esc(name)}">Open ${esc(name)}</button>`;
+  if (!(t.themes || []).length) return `<div class="rmproj none" id="rmp-${esc(name)}"><b>${esc(name)}</b> ${err || '<span class="mute small">no roadmap yet</span>'}${go}</div>`;
+  const deep = f.proj === name && f.item, sub = { ...ctx, project: name, rmPid: name, rm: deep ? { item: f.item } : {} };
+  const chips = `${c.live ? `<span class="chip running">${c.live} live</span>` : ''}${c.drift ? `<span class="chip bad">${c.drift} drift</span>` : ''}${c.unplaced ? `<span class="chip warn">${c.unplaced} unplaced</span>` : ''}`;
+  return `<details class="rmproj" id="rmp-${esc(name)}"${deep ? ' open' : ''}><summary><span class="tw"></span><b>${esc(name)}</b>
+    <span class="small mute">${c.past || 0} was · <b class="c-now">${c.present || 0} is</b> · ${c.future || 0} shall be</span>${chips}${err}${go}</summary>
+    <div class="rmpbody">${t.themes.map(th => rmTheme(th, t, sub, t.themes.length)).join('')}</div></details>`;
+}
+const rmAll = (d, ctx) => `<div class="rm rm-tree rm-all"><p class="small mute rmsrc">${plural((d.projects || []).length, 'project')} · read-only here: open a project to edit its roadmap</p>${(d.projects || []).map(t => rmProj(t, ctx)).join('')}</div>`;
 export function roadmap(d, ctx) {
+  if (d?.all) return rmAll(d, ctx);
   if (!d || !(d.themes || []).length) {   // META-ADOPT A3: what the repository holds + the draft, the questions, or one item by hand
     const a = d?.adopt;
     return `<div class="card" id="rm-empty"><p><b>No roadmap yet</b> for ${esc(ctx.project)}.${a ? ` The repository has ${a.items} planned line(s) in ${a.plans} file(s), ${a.branches} branch(es) in flight.` : ''}</p>

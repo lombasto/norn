@@ -10,6 +10,7 @@ import { record } from '../engine/lib/records.mjs';
 import { deliverablesView, latchMerged, loadDeliverables } from '../engine/lib/deliverables.mjs';
 import { dlvMerged, judge, repoScanner, landedOf, laneShipped } from '../engine/lib/dlvmerge.mjs';
 import { dlvCopyRow, derive, worldOf } from '../engine/lib/roadmap.mjs';
+import { othersShipped } from '../engine/lib/lifecycle.mjs';
 import { main as nornMain } from '../engine/bin/norn.mjs';
 import { contentOnMain, makeGit, scanRepo } from '../engine/lib/dlvgit.mjs';
 import { makeEval } from '../engine/lib/after.mjs';
@@ -413,4 +414,25 @@ test('the integration-merge shape: "This reverts merge commit <sha9>" of an inte
   const rows = digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => x.id === id);
   assert.equal(rows.length, 1, 'never silent'); assert.match(rows[0].why, new RegExp(`^possible revert of ${id}: ${rv.slice(0, 9)}`));
   assert.match(rows[0].why, new RegExp(`merge ${carrier.slice(0, 9)}`));
+});
+
+// road-hardening S5: another home's lane whose deliverable was reverted on main is not "work on main", though its branch is still an
+// ancestor of main (branches.json merged) - revertOf decides before the branch fallback, as laneShipped does for this home's lanes
+test('othersShipped: another home\'s lane with a reverted deliverable is not listed as work on main by its merged branch', () => {
+  const S = mkTmp('rh-s5-b-'), A = mkTmp('rh-s5-a-');
+  for (const [dir, id] of [[S, 'b'], [A, 'a']]) fs.writeFileSync(path.join(dir, 'home.json'), JSON.stringify({ id, bare_home: 'a' }) + '\n');
+  const lanes = {};
+  for (const n of ['back', 'kept']) {
+    lanes[n] = record(A, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } }).id;
+    const d = record(A, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: 'o/r', branch: `feat/${n}-x`, lane: n, delivers: n } }).id;
+    record(A, { kind: 'deliverable', ev: 'done', id: d, by: 'launcher', data: { tip: 'c'.repeat(40) } });
+    if (n === 'back') { record(A, { kind: 'deliverable', ev: 'merged', id: d, by: 'controller', data: { how: 'git' } });
+      record(A, { kind: 'deliverable', ev: 'revert', id: d, by: 'owner', data: { how: 'ruling', commit: 'a'.repeat(40), why: 'broke the build' } }); }
+  }
+  const to = path.join(S, 'homes', 'a');
+  for (const [from, rel] of [['home.json', 'home.json'], ['records.jsonl', 'records.jsonl'], ['deliverables.jsonl', 'copy/deliverables.jsonl']]) {
+    fs.mkdirSync(path.dirname(path.join(to, rel)), { recursive: true }); fs.copyFileSync(path.join(A, from), path.join(to, rel));
+  }
+  fs.writeFileSync(path.join(S, 'branches.json'), JSON.stringify({ refs: ['back', 'kept'].map(n => ({ name: `feat/${n}-x`, merged: true })) }) + '\n');
+  assert.deepEqual(othersShipped(S), [{ id: lanes.kept, home: 'a', state: 'active', why: 'feat/kept-x on main' }], 'the reverted lane is not on main; the other one ships by its branch');
 });
