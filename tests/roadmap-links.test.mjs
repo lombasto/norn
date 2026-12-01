@@ -18,7 +18,8 @@ const iso = ms => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 const item = (id, links, extra = {}) => ({ id, kind: 'item', title: id, note: '', links, stages: [], horizon: 'now', caveat: null, legacy: null, state: 'open', dropped: null,
   parent: 'RM-b-1', created: iso(NOW - 9 * DAY), ...extra });
 const R = items => ({ items: Object.fromEntries(items.map(n => [n.id, n])), kids: { '': [] } });
-const homeDir = () => { const s = mkTmp('rml-'); fs.writeFileSync(path.join(s, 'home.json'), JSON.stringify(B)); record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'x' } }, { views: false }); return s; };
+const homeDir = () => { const s = mkTmp('rml-'); fs.writeFileSync(path.join(s, 'home.json'), JSON.stringify(B)); record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'x' } }, { views: false });
+  return { s, theme: record(s, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'T', kind: 'theme', links: [] } }, { views: false }).id }; };
 
 test("hereLinks on home b: an own lane:b/x reads lane:x (as lane:x does); another home's item still reads lane:a/y; an own item's lane:a/y stays", () => {
   const H = hereLinks(R([item('RM-b-2', ['lane:b/x', 'dir:DIR-b-1']), item('RM-b-3', ['lane:x']), item('RM-a-4', ['lane:y']), item('RM-b-5', ['lane:a/y'])]), B).items;
@@ -42,17 +43,17 @@ test('derive: an own item stored as lane:b/x reads its lane x (a DONE run, a del
 });
 
 test('norn road add on home b stores --links lane:b/x as lane:x (the form norn road link stores)', () => {
-  const s = homeDir();
-  const r = spawnSync(process.execPath, [META, 'road', 'add', '--title', 'I', '--links', 'lane:b/x', '--state', s, '--as', 'controller'],
+  const { s, theme } = homeDir();
+  const r = spawnSync(process.execPath, [META, 'road', 'add', '--title', 'I', '--theme', theme, '--links', 'lane:b/x', '--state', s, '--as', 'controller'],
     { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_NO_TICK: '1' } });
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(readEvents(recordsFile(s, 'item')).filter(e => e.ev === 'create').map(e => e.data.links), [['lane:x']]);
+  assert.deepEqual(readEvents(recordsFile(s, 'item')).filter(e => e.ev === 'create' && e.data.kind === 'item').map(e => e.data.links), [['lane:x']]);
 });
 
 test('laneFit: a run of lane x on an own item stored as lane:b/x fits (the lane is linked)', () => {
-  const s = homeDir();
-  const id = record(s, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'I', kind: 'item', links: ['lane:b/x'] } }, { views: false }).id;
-  assert.equal(id, 'RM-b-1');
+  const { s, theme } = homeDir();
+  const id = record(s, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'I', kind: 'item', parent: theme, links: ['lane:b/x'] } }, { views: false }).id;
+  assert.equal(id, 'RM-b-2');
   assert.equal(laneFit(s, id, 'x'), null);
   assert.deepEqual(laneFit(s, id, 'z'), { lanes: ['x'] }, 'another lane: the linked one named as this home types it');
 });
