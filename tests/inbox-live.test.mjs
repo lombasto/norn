@@ -147,6 +147,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { record } from '../engine/lib/records.mjs';
 import { hbPath } from '../engine/lib/runs.mjs';
+// a record the test writes while the fixture's dashboard runs: that dashboard is in THIS process, so it shares this event loop
+const recordLive = (state, ev) => record(state, ev);
+test('a record written while the in-process dashboard holds a view open gets through once the dashboard closes it (CI 46700787490: EPERM on DIRECTIVES.md)', { timeout: 60000 }, async () => {
+  const f = await fixture();
+  try {
+    const ev = text => ({ kind: 'directive', ev: 'create', by: 'owner', data: { text, via: 'cli' } }), v = path.join(f.pa.state, 'views', 'DIRECTIVES.md');
+    await recordLive(f.pa.state, ev('the view exists'));
+    // the dashboard's Inbox build (handEdits) mid-read of a view: its handle closes on this loop. Windows refuses a rename onto an open
+    // file, so a writer that blocks the loop while it retries (a sync sleep) keeps the handle open until its retries run out
+    const fh = await fs.promises.open(v, 'r'); setTimeout(() => fh.close(), 200);
+    await recordLive(f.pa.state, ev('written while a view was open'));
+    assert.match(fs.readFileSync(v, 'utf8'), /written while a view was open/);
+  } finally { await f.done(); }
+});
 const T0 = Date.parse('2026-11-30T10:00:00Z'), iso = ms => new Date(ms).toISOString(), STALE = 120000;
 const run = (id, state, kind, at) => ({ id, kind: 'run', state, created: iso(at), data: { kind } });
 
