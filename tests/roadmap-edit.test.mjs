@@ -186,3 +186,48 @@ test('the page wires the edit drawer: its own aside, opened by data-rm-edit, POS
   assert.match(html, /post\('\/api\/roadmap\/' \+ b\.op/);
   assert.match(html, /S\.rmData = r\.tree/);
 });
+
+// ---------- road-hardening S4 (SPEC sec. 5): the Roadmap page under "All projects" ----------
+const { rmUrlHash, parseRmHash } = await import('../engine/dash/pages/roadmap.mjs');
+const domIds = h => [...h.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);
+test('/api/roadmap?project=all answers one tree per project and the page draws one collapsed root each', async () => {
+  const f = await fixture();
+  try {
+    for (const S of [f.pa.state, f.pb.state]) { const th = item(S, 'create', { title: 'Core', kind: 'theme' }).id; item(S, 'create', { title: 'Work', kind: 'item', parent: th }); }
+    const r = await f.get('/api/roadmap?project=all');
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.all, true);
+    assert.deepEqual(r.data.projects.map(t => t.project), [f.pa.name, f.pb.name]);
+    assert.ok(r.data.projects.every(t => t.themes[0].id === 'RM-1' && t.themes[0].children[0].id === 'RM-2'), 'both projects hold RM-1 / RM-2');
+    const ctx = { project: 'all', look: 'norn', rm: { view: 'board' }, now: Date.now() };
+    const h = renderTab('roadmap', r.data, ctx);
+    assert.equal((h.match(/<details class="rmproj"/g) || []).length, 2, 'one root per project');
+    assert.doesNotMatch(h, /<details class="rmproj"[^>]* open/, 'every root starts collapsed');
+    for (const p of [f.pa.name, f.pb.name]) { assert.match(h, new RegExp(`data-rm-project="${p}"[^>]*>Open ${p}<`)); assert.match(h, new RegExp(`id="rm-${p}\.RM-2"`), 'the row id carries the project'); }
+    const ids = domIds(h);
+    assert.equal(new Set(ids).size, ids.length, 'no repeated DOM id: ' + ids.join(' '));
+    assert.doesNotMatch(h, /data-rm-edit|rmadd|data-rm-jump|data-rm-view|rmaudit/, 'read-only: no edit, no + Add, no audit actions, no view switch');
+    assert.match(h, /rm-tree/); assert.doesNotMatch(h, /rmboard/, 'the tree form only, even with Board picked');
+    assert.equal(rmUrlHash({ proj: f.pb.name, item: 'RM-2', view: 'board' }), `#rm-${f.pb.name}.RM-2`, 'the deep link carries the project');
+    assert.deepEqual(parseRmHash(`#rm-${f.pb.name}.RM-2`), { proj: f.pb.name, item: 'RM-2' });
+    const deep = renderTab('roadmap', r.data, { ...ctx, rm: { proj: f.pb.name, item: 'RM-2' } });
+    assert.match(deep, new RegExp(`<details class="rmproj" id="rmp-${f.pb.name}" open`), 'a deep link opens its project root');
+    assert.doesNotMatch(deep, new RegExp(`<details class="rmproj" id="rmp-${f.pa.name}" open`));
+    const none = renderTab('roadmap', { all: true, projects: [r.data.projects[0], { project: 'empty', themes: [], unplaced: [], counts: {} }, { project: 'broke', themes: [], counts: {}, error: 'roadmap: boom' }] }, ctx);
+    assert.match(none, /id="rmp-empty"[^]*no roadmap yet/); assert.match(none, /id="rmp-broke"[^]*roadmap: boom/, 'a failed tree keeps its error, the others still show');
+    assert.equal((none.match(/<details class="rmproj"/g) || []).length, 1);
+  } finally { await f.done(); }
+});
+
+test("one project's Roadmap page is unchanged: the same ids and hashes", () => {
+  const d = uiTree(), ctx = { project: 'p', look: 'norn', rm: {}, now: Date.parse('2030-01-10T12:00:00Z') };
+  const h = renderTab('roadmap', d, ctx);
+  for (const id of ['rmt-RM-1', 'rmt-RM-2', 'rm-RM-3', 'rm-RM-4', 'rm-RM-5']) assert.ok(domIds(h).includes(id), id);
+  assert.doesNotMatch(h, /rmproj|data-rm-project/);
+  assert.match(h, /data-rm-view="board"/); assert.match(h, /data-rm-edit="new"/);
+  assert.match(renderTab('roadmap', d, { ...ctx, rm: { view: 'board' } }), /id="rm-RM-3"/);
+  assert.equal(rmUrlHash({ item: 'RM-3' }), '#rm-RM-3'); assert.equal(rmUrlHash({ item: 'RM-3', view: 'board' }), '#board-rm-RM-3');
+  assert.equal(rmUrlHash({ scope: 'past' }), '#past'); assert.equal(rmUrlHash({ scope: 'past', view: 'board' }), '#board-past');
+  assert.deepEqual(parseRmHash('#rm-RM-3'), { item: 'RM-3' }); assert.deepEqual(parseRmHash('#board-rm-RM-3'), { view: 'board', item: 'RM-3' });
+  assert.deepEqual(parseRmHash('#past'), { scope: 'past' }); assert.deepEqual(parseRmHash('#rm-RM-prism-14'), { item: 'RM-prism-14' });
+});

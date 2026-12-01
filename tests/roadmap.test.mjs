@@ -278,6 +278,17 @@ test('D5 link gone: a linked branch / record / sha / doc that does not exist, an
   assert.deepEqual(goneLinks(['lane:zz', 'dir:DIR-1'], w), ['lane:zz']);
 });
 
+test('road-hardening S3: buildTree reads policy.roadmap.idle_days from the project - idle_days 1 makes an item 2 days quiet idle; the default 7 does not', () => {
+  const s = mkTmp('meta-rm-');
+  const id = record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake', lane: 'quiet', stage: 'S1' } }, { views: false }).id;
+  record(s, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'handoff' } }, { views: false });
+  const t = rec(s, 'create', { title: 'T', kind: 'theme' }).id;
+  rec(s, 'create', { title: 'Quiet work', kind: 'item', parent: t, links: ['lane:quiet'], stages: ['S1 a', 'S2 b'] });
+  const now = Date.now() + 2 * DAY, itemOf = tr => tr.themes[0].children[0];
+  assert.equal(itemOf(buildTree({ stateDir: s, project: { name: 'q' }, now })).flags.idle, null, 'default 7 d: not idle');
+  assert.equal(itemOf(buildTree({ stateDir: s, project: { name: 'q', policy: { roadmap: { idle_days: 1 } } }, now })).flags.idle, 2, 'idle_days 1: idle 2 d');
+});
+
 // ---------- piece 4: the tree over a real state dir, its cache, the generated view and its hand-edit guard ----------
 const seedState = () => {
   const s = mkTmp('meta-rm-');
