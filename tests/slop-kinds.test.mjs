@@ -150,7 +150,7 @@ test('ast-grep: K2 and K19 find their lines in Python, Rust and TypeScript (shad
 // Rust integration tests and an inline #[cfg(test)] module; a bare #[ignore] hits, a reasoned one passes (DEC-a-579 Q2 A)
 test('ast-grep S2: K11A, K21 and T3 find their lines in every language (shadow but JS); each miss finds none after the engine filters', () => {
   const want = { K11A: { 'src/a.mjs': [1, 3], 'src/a.py': [1, 9, 13], 'src/a.rs': [2, 3, 4], 'src/a.ts': [1, 3] },
-    K21: { 'engine/lib/a.mjs': [2, 3], 'engine/lib/a.py': [3, 4, 5], 'engine/lib/a.rs': [1, 2, 3], 'engine/lib/a.ts': [1, 2] },
+    K21: { 'engine/lib/a.mjs': [2, 3, 4, 4, 6, 8, 10, 11, 12, 12, 12, 13, 14], 'engine/lib/a.py': [3, 4, 5], 'engine/lib/a.rs': [1, 2, 3], 'engine/lib/a.ts': [1, 2] },
     T3: { 'tests/a.test.mjs': [2, 3, 4, 5, 6], 'pkg/tests/unit/test_a.py': [6, 11, 17], 'pkg/test_b.py': [4], 'crates/core/tests/it.rs': [2], 'crates/core/src/lib.rs': [6], 'tests/a.test.ts': [2, 3, 4, 5] } };
   for (const rule of AST.filter(r => want[r.id])) {
     for (const which of ['hit', 'miss']) {

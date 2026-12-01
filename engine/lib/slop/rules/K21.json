@@ -23,10 +23,8 @@
           "has": {"field":"property","kind":"property_identifier","regex":"^[A-Z][A-Z0-9_]+$"},
           "all": [
             {
-              "has": {
-                "field": "object",
-                "any": [{"kind":"identifier","regex":"^env$"},{"kind":"member_expression","has":{"field":"property","regex":"^env$"}}]
-              }
+              "has": {"field":"object","any":[{"kind":"identifier","regex":"^env$"},{"kind":"member_expression","has":{"field":"property","regex":"^env$"}},
+                  {"all":[{"kind":"identifier","pattern":"$ENV_ALIAS","not":{"regex":"^env$"}},{"inside":{"kind":"program","stopBy":"end","has":{"kind":"variable_declarator","stopBy":"end","all":[{"has":{"field":"name","pattern":"$ENV_ALIAS"}},{"has":{"field":"value","any":[{"kind":"identifier","regex":"^env$"},{"kind":"member_expression","has":{"field":"property","regex":"^env$"}},{"kind":"object","has":{"kind":"spread_element","has":{"stopBy":"end","any":[{"kind":"identifier","regex":"^env$"},{"kind":"member_expression","has":{"field":"property","regex":"^env$"}}]}}}]}}]}}}]}]}
             }
           ]
         },
@@ -38,14 +36,29 @@
           "has": {"field":"index","kind":"string","regex":"^.[A-Z][A-Z0-9_]+.$"},
           "all": [
             {
-              "has": {
-                "field": "object",
-                "any": [{"kind":"identifier","regex":"^env$"},{"kind":"member_expression","has":{"field":"property","regex":"^env$"}}]
-              }
+              "has": {"field":"object","any":[{"kind":"identifier","regex":"^env$"},{"kind":"member_expression","has":{"field":"property","regex":"^env$"}},
+                  {"all":[{"kind":"identifier","pattern":"$ENV_ALIAS","not":{"regex":"^env$"}},{"inside":{"kind":"program","stopBy":"end","has":{"kind":"variable_declarator","stopBy":"end","all":[{"has":{"field":"name","pattern":"$ENV_ALIAS"}},{"has":{"field":"value","any":[{"kind":"identifier","regex":"^env$"},{"kind":"member_expression","has":{"field":"property","regex":"^env$"}},{"kind":"object","has":{"kind":"spread_element","has":{"stopBy":"end","any":[{"kind":"identifier","regex":"^env$"},{"kind":"member_expression","has":{"field":"property","regex":"^env$"}}]}}}]}}]}}}]}]}
             }
           ]
         },
         "message": "a new environment switch (computed): name it NORN_* and give it a row in the env table (engine/lib/slop/env.md)"
+      },
+      {
+        "rule": {
+          "any": [{"kind":"shorthand_property_identifier_pattern"},{"kind":"property_identifier","inside":{"kind":"pair_pattern","field":"key"}}],
+          "regex": "^[A-Z][A-Z0-9_]+$",
+          "inside": {
+            "kind": "object_pattern",
+            "stopBy": {"not":{"any":[{"kind":"object_pattern"},{"kind":"pair_pattern"},{"kind":"object_assignment_pattern"}]}},
+            "inside": {
+              "kind": "variable_declarator",
+              "field": "name",
+              "has": {"field":"value","any":[{"kind":"identifier","regex":"^env$"},{"kind":"member_expression","has":{"field":"property","regex":"^env$"}},
+                  {"all":[{"kind":"identifier","pattern":"$ENV_ALIAS","not":{"regex":"^env$"}},{"inside":{"kind":"program","stopBy":"end","has":{"kind":"variable_declarator","stopBy":"end","all":[{"has":{"field":"name","pattern":"$ENV_ALIAS"}},{"has":{"field":"value","any":[{"kind":"identifier","regex":"^env$"},{"kind":"member_expression","has":{"field":"property","regex":"^env$"}},{"kind":"object","has":{"kind":"spread_element","has":{"stopBy":"end","any":[{"kind":"identifier","regex":"^env$"},{"kind":"member_expression","has":{"field":"property","regex":"^env$"}}]}}}]}}]}}}]}]}
+            }
+          }
+        },
+        "message": "a new environment switch (destructured): name it NORN_* and give it a row in the env table (engine/lib/slop/env.md)"
       }
     ],
     "py": [
@@ -122,7 +135,7 @@
     "hit": {
       "base": {"engine/lib/a.mjs":"export const a = 1;\n","engine/lib/slop/env.md":"| name | what |\n| NORN_LISTED | x |\n"},
       "head": {
-        "engine/lib/a.mjs": "export const a = 1;\nexport const t = process.env.META_NEW_SWITCH;\nexport const u = env => env['NORN_UNLISTED'];\n",
+        "engine/lib/a.mjs": "export const a = 1;\nexport const t = process.env.META_NEW_SWITCH;\nexport const u = env => env['NORN_UNLISTED'];\nexport const v = (env, cfg) => [env.META_ENV_SWITCH, cfg.env.META_MEMBER_SWITCH];\nconst base = { ...process.env, PATH: '' };\nexport const c = base.META_COPY_SWITCH;\nconst kept = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'PATH')) };\nexport const k = kept.META_KEPT_SWITCH;\nconst e = process.env;\nexport const r = e.META_REF_SWITCH;\nexport const q = e['META_REF_COMPUTED'];\nconst { META_DESTR_SWITCH, META_DESTR_PAIR: pair, META_DESTR_DEFAULT = '1' } = process.env;\nexport const d = env => { const { NORN_DESTR_UNLISTED } = env; return NORN_DESTR_UNLISTED; };\nconst { META_ALIAS_DESTR } = e;\n",
         "engine/lib/slop/env.md": "| name | what |\n| NORN_LISTED | x |\n",
         "engine/lib/a.py": "import os\n\nT = os.environ[\"META_PY_SWITCH\"]\nU = os.environ.get(\"NORN_PY_UNLISTED\")\nW = os.getenv(\"META_PY_OTHER\", \"0\")\n",
         "engine/lib/a.rs": "pub fn t() -> Option<String> { std::env::var(\"META_RS_SWITCH\").ok() }\npub fn u() -> Option<std::ffi::OsString> { std::env::var_os(\"NORN_RS_UNLISTED\") }\npub const B: Option<&str> = option_env!(\"META_RS_BUILD\");\n",
@@ -132,6 +145,17 @@
         "head": [
           {"file":"engine/lib/a.mjs","ruleId":"K21.js.0.JavaScript","line":2,"column":18,"endLine":2,"text":"process.env.META_NEW_SWITCH"},
           {"file":"engine/lib/a.mjs","ruleId":"K21.js.1.JavaScript","line":3,"column":25,"endLine":3,"text":"env['NORN_UNLISTED']"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.0.JavaScript","line":4,"column":33,"endLine":4,"text":"env.META_ENV_SWITCH"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.0.JavaScript","line":4,"column":54,"endLine":4,"text":"cfg.env.META_MEMBER_SWITCH"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.0.JavaScript","line":6,"column":18,"endLine":6,"text":"base.META_COPY_SWITCH"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.0.JavaScript","line":8,"column":18,"endLine":8,"text":"kept.META_KEPT_SWITCH"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.0.JavaScript","line":10,"column":18,"endLine":10,"text":"e.META_REF_SWITCH"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.1.JavaScript","line":11,"column":18,"endLine":11,"text":"e['META_REF_COMPUTED']"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.2.JavaScript","line":12,"column":9,"endLine":12,"text":"META_DESTR_SWITCH"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.2.JavaScript","line":12,"column":28,"endLine":12,"text":"META_DESTR_PAIR"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.2.JavaScript","line":12,"column":51,"endLine":12,"text":"META_DESTR_DEFAULT"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.2.JavaScript","line":13,"column":35,"endLine":13,"text":"NORN_DESTR_UNLISTED"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.2.JavaScript","line":14,"column":9,"endLine":14,"text":"META_ALIAS_DESTR"},
           {"file":"engine/lib/a.py","ruleId":"K21.py.0.Python","line":3,"column":16,"endLine":3,"text":"\"META_PY_SWITCH\""},
           {"file":"engine/lib/a.py","ruleId":"K21.py.0.Python","line":4,"column":20,"endLine":4,"text":"\"NORN_PY_UNLISTED\""},
           {"file":"engine/lib/a.py","ruleId":"K21.py.0.Python","line":5,"column":15,"endLine":5,"text":"\"META_PY_OTHER\""},
@@ -153,7 +177,7 @@
         "games/g/tests/test_a.py": "import os\n\nT = os.environ.get(\"META_PY_TEST\")\n",
         "pkg/test_b.py": "import os\n\nT = os.environ.get(\"META_PY_TEST\")\n",
         "crates/core/build.rs": "fn main() {\n    let os = std::env::var(\"CARGO_CFG_TARGET_OS\").unwrap_or_default();\n    let v = env!(\"CARGO_PKG_VERSION\");\n    println!(\"{os} {v}\");\n}\n",
-        "engine/lib/a.mjs": "export const t = Number(process.env.META_OLD) || 0;\nexport const n = process.env.NORN_LISTED;\nexport const k = (env, key) => env[key];\n",
+        "engine/lib/a.mjs": "export const t = Number(process.env.META_OLD) || 0;\nexport const n = process.env.NORN_LISTED;\nexport const k = (env, key) => env[key];\nconst cfg = { ...defaults, MAX: 1 };\nexport const m = [cfg.META_NOT_ENV, opts.MAX, cfg['META_NOT_ENV_TOO']];\nexport class K { static NAME = 'k'; }\nexport const kn = K.NAME;\nconst { META_NOT_ENV_DESTR } = cfg;\nconst p = process.env.NORN_LISTED; export const pl = p.LENGTH;\nconst { NORN_LISTED } = process.env;\n",
         "tests/a.test.mjs": "export const p = process.env.META_TEST_ONLY;\n",
         "engine/lib/slop/env.md": "| name | what |\n| NORN_LISTED | x |\n",
         "engine/lib/a.py": "import os\n\n\ndef k(key):\n    return os.environ.get(key) or os.getenv(key, \"META_DEFAULT\")\n\n\nN = os.environ.get(\"NORN_LISTED\")\nDOC = 'os.environ[\"META_IN_TEXT\"]'\n",
@@ -164,6 +188,8 @@
         "head": [
           {"file":"engine/lib/a.mjs","ruleId":"K21.js.0.JavaScript","line":1,"column":25,"endLine":1,"text":"process.env.META_OLD"},
           {"file":"engine/lib/a.mjs","ruleId":"K21.js.0.JavaScript","line":2,"column":18,"endLine":2,"text":"process.env.NORN_LISTED"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.0.JavaScript","line":9,"column":11,"endLine":9,"text":"process.env.NORN_LISTED"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.2.JavaScript","line":10,"column":9,"endLine":10,"text":"NORN_LISTED"},
           {"file":"engine/lib/a.py","ruleId":"K21.py.0.Python","line":8,"column":20,"endLine":8,"text":"\"NORN_LISTED\""},
           {"file":"engine/lib/a.rs","ruleId":"K21.rs.0.Rust","line":2,"column":46,"endLine":2,"text":"\"NORN_LISTED\""},
           {"file":"engine/lib/a.ts","ruleId":"K21.ts.0.TypeScript","line":2,"column":38,"endLine":2,"text":"process.env.NORN_LISTED"}
