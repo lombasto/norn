@@ -126,6 +126,10 @@ export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {},
     branch: fnOf(branches, null), sha: fnOf(shas, null), doc: fnOf(docs, false), hasInstall, idle: { days: 7, now: 3, ...idle }, stuck: stuckPolicy(policy) };   // META-CATCH S1: policy.stuck
 }
 
+// DEC-a-808: when main got a deliverable, for the stuck fold's merge of a branch on main with no time of its own (no git call: the
+// row's merge, its merged PR's, else the supersede)
+const mainTsOf = d => Date.parse(d.merged_at || (d.prs || []).find(p => p.merged_at)?.merged_at || d.superseded?.at || '') || null;
+
 /** the runs, DLVs and branches an item's links reach (a lane brings its runs + DLVs) */
 export function reach(node, W) {
   const L = linksOf(node.links);
@@ -141,7 +145,7 @@ export function reach(node, W) {
     const sup = !!d.superseded || d.record_state === 'superseded', onMain = sup || d.state === 'merged' || d.state === 'installed';   // unknown = cannot tell: not on main
     const tgtInstall = W.hasInstall && d.target !== 'main';
     br.set(d.branch, { name: d.branch, dlv: d.id, state: sup ? 'superseded' : d.state, on_main: onMain, at_target: sup || (tgtInstall ? d.state === 'installed' : onMain),
-      days: d.days ?? null, ts: Date.parse(d.done_utc || '') || null, merges: d.merges.map(Date.parse), reverted: d.reverted ?? null });
+      days: d.days ?? null, ts: Date.parse(d.done_utc || '') || null, merges: d.merges.map(Date.parse), reverted: d.reverted ?? null, on_main_ts: onMain ? mainTsOf(d) : null });
   }
   for (const b of L.branch) if (!br.has(b)) {
     const g = W.branch(b);
@@ -155,7 +159,8 @@ export function reach(node, W) {
 /**
  * THE rule (SPEC sec. 2; first match wins) -> { row, status, phase, why, evidence, live, queued, stages, branches, progress, last, last_evidence }.
  * Row 10 covers every started run set that is not all DONE: the SPEC names the newest-ended-without-DONE case; a stage still planned
- * or an older stall is the same "started, not finished" (D4 idle flags the stall). Pure.
+ * or an older stall is the same "started, not finished" (D4 idle flags the stall); so is every linked branch on main with a declared
+ * stage no run carried (DEC-a-790), started or not - its why adds the branches on main. Pure.
  */
 export function derive(node, W) {
   const { L, runs, branches } = reach(node, W), now = W.now;
@@ -170,7 +175,7 @@ export function derive(node, W) {
   const ran = [...sm.values()];
   const planned = (node.stages || []).filter(n => !ran.some(s => firstWord(s.key) === firstWord(n))).map(key => ({ key, lane: null, runs: 0, state: 'planned' }));
   const stages = [...ran, ...planned];
-  const B = branches.filter(b => b.state !== 'gone');
+  const B = branches.filter(b => b.state !== 'gone'), onMain = B.length > 0 && B.every(b => b.on_main);
   const qOpen = L.q.filter(id => W.items[id]?.state === 'open');
   const parked = L.lane.filter(l => W.items[W.lane(l)]?.state === 'parked');
   const shaOk = L.sha.filter(s => W.sha(s) === true);
@@ -183,8 +188,9 @@ export function derive(node, W) {
     row = 3; status = 'waiting';
     why = [qOpen.length ? `open ${qOpen.join(', ')}` : null, ...parked.map(l => `${W.lane(l)} parked${W.items[W.lane(l)].park?.why ? ': ' + W.items[W.lane(l)].park.why : ''}`)].filter(Boolean).join('; ');
   }
-  else if (B.length && B.every(b => b.at_target)) { row = 4; status = 'shipped'; why = `${plural(B.length, 'branch')} on main${W.hasInstall ? ' and installed' : ''}`; }
-  else if (B.length && B.every(b => b.on_main)) { row = 5; status = 'merged'; why = `${plural(B.length, 'branch')} on main, not installed`; }
+  // DEC-a-790: a branch on main proves what was built, not that the declared stages are finished - a planned stage left reads building (row 10)
+  else if (!planned.length && B.length && B.every(b => b.at_target)) { row = 4; status = 'shipped'; why = `${plural(B.length, 'branch')} on main${W.hasInstall ? ' and installed' : ''}`; }
+  else if (!planned.length && onMain) { row = 5; status = 'merged'; why = `${plural(B.length, 'branch')} on main, not installed`; }
   else if (queued.length && !started.length) { row = 6; status = 'queued'; why = `queued: ${ids(queued)}`; }
   else if (queued.length) { row = 7; status = 'building'; why = `queued: ${ids(queued)}; ${plural(started.length, 'earlier run')}`; }
   else if (B.some(b => b.dlv && (b.state === 'done' || b.state === 'unknown'))) {
@@ -198,11 +204,11 @@ export function derive(node, W) {
     const fresh = last && now - last < 3 * DAY; row = 9; status = fresh ? 'building' : 'built';
     why = `${B.filter(b => b.state === 'unmerged').map(b => b.name).join(', ')} not on main; ${last ? `last run ${ago(last)} d ago` : 'no run'}`;
   }
-  else if (started.length && stages.some(s => s.state !== 'done')) {
+  else if ((started.length || onMain) && stages.some(s => s.state !== 'done')) {
     row = 10; status = 'building';
-    const newest = [...started].sort((a, b) => runTs(b) - runTs(a))[0];
-    why = runWord(newest) !== 'done' ? `${newest.id} ended ${runWord(newest)} ${ago(runTs(newest))} d ago`
-      : `${stages.filter(s => s.state === 'done').length}/${stages.length} stages DONE; next: ${stages.find(s => s.state !== 'done').key}`;
+    const newest = [...started].sort((a, b) => runTs(b) - runTs(a))[0], onWords = onMain ? `${plural(B.length, 'branch')} on main` : null;
+    why = newest && runWord(newest) !== 'done' ? `${newest.id} ended ${runWord(newest)} ${ago(runTs(newest))} d ago`
+      : `${[started.length ? `${stages.filter(s => s.state === 'done').length}/${stages.length} stages DONE` : null, onWords].filter(Boolean).join(', ')}; next: ${stages.find(s => s.state !== 'done').key}`;
   }
   else if (started.length) { row = 11; status = W.hasInstall ? 'built' : 'shipped'; why = `all ${plural(stages.length, 'stage')} DONE, no branch linked`; }
   else if (shaOk.length) { row = 12; status = 'shipped'; why = `${shaOk.join(', ')} on main`; }

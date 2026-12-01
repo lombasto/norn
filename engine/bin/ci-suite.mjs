@@ -18,7 +18,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseKnown, judge, suiteEnv, pickTests, isBrowserTest, timeRow, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
 import { procsNaming, leakText } from '../lib/testprocs.mjs';
-import { killTree } from '../lib/runs.mjs';
+import { killTree } from '../lib/killtree.mjs';
 import { listProcs } from '../lib/strays.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
 import { holdJob } from '../lib/jobguard.mjs';

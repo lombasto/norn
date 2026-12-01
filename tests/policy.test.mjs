@@ -139,3 +139,13 @@ test('model_calib.<family>.pct / .time_utc: a Settings row per catalogue family,
   for(const c of [{'model_calib.fable.pct':101},{'model_calib.fable.time_utc':'12-01 00:15'},{'model_calib.codex.pct':5}])
     assert.throws(()=>applySettings(merged(budget(),policy()),c),e=>e.status===400,JSON.stringify(c));
 });
+
+test('Q-a-112: the check-in, minor check-in and chat rows offer Fable 5.2 and say what it costs against Opus, from the price table', async () => {
+  const { PRICES } = await import('../engine/lib/livecost.mjs');
+  const f = PRICES.models['claude-fable-5-2'], o = PRICES.models['claude-opus-5-5'], x = +(f.output / o.output).toFixed(2);
+  for (const k of ['checkin_model', 'checkin_minor_model', 'chat_model']) {
+    const s = SETTINGS.find(r => r.key === k);
+    assert.ok(s.options.includes('claude-fable-5-2'), k);
+    for (const t of [s.help, s.cost]) assert.match(t, new RegExp(`Fable 5\.2 costs ${x}x Opus 5\.5 per input and output token`), k);
+  }
+});

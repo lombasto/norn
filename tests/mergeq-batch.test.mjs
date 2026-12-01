@@ -72,7 +72,8 @@ function batchFixture(branches, { flakyCounter, mainRed } = {}) {
   const state = path.join(tmp('bst'), 'state', 'norn');
   branches.forEach(([b], i) => record(state, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: fwd(repo), branch: b, tip: tips[b], lane: b.slice(5), delivers: b, done_utc: at(-(20 - i)).toISOString() } }, { now: () => at(-(20 - i)), views: false }));
   const gate = { cmd: flakyCounter ? `node flaky.mjs "${fwd(flakyCounter)}"` : 'node gate.mjs', timeout_min: 2, fast: true };
-  const project = { name: 'norn', root: fwd(repo), meta: '/m', state: fwd(state), deliverables: { receipts: [] }, merge: { gate, batch_max: 4, ui: ['engine/dash/**'] }, policy: {} };
+  const project = { name: 'norn', root: fwd(repo), meta: '/m', state: fwd(state), deliverables: { receipts: [] }, merge: { gate, batch_max: 4, ui: ['engine/dash/**'] },
+    policy: { slop: { enabled: false } } };   // the door would install its pinned scanner from the network (CI-46621013342); slop-gate.test covers it
   return { origin, repo, tips, state, project, locks: path.join(path.dirname(state), 'locks') };
 }
 function buildBatchBase(root) {
@@ -90,6 +91,21 @@ function buildBatchBase(root) {
 }
 // the MERGE worker's step 3 + 4, as the brief says: fast-forward main to the gated tip, push
 const mergeBatch = (f, rec) => { g(f.repo, 'merge', '-q', '--ff-only', rec.merge_tip); g(f.repo, 'push', '-q', 'origin', 'main'); };
+
+// CI-46621013342: the slop door installs its pinned scanner (gitleaks) into META_ROOT's tool cache on first use; a test file starts on an
+// empty META_ROOT, so the top row's door was the download and one failed fetch made it an LS BLOCK - the batch left DLV-1 out. A tool
+// cache no install can reach (a file where the gitleaks home goes) stands for that: the batch fixture never needs one (the door: slop-gate.test).
+test('batch fixture: the pick never depends on the machine tool cache (no slop tool install: a cold cache with no network picks the same)', async () => {
+  const was = process.env.META_ROOT, meta = path.join(tmp('cold'), 'meta');
+  fs.mkdirSync(path.join(meta, 'state', 'tools'), { recursive: true });
+  fs.writeFileSync(path.join(meta, 'state', 'tools', 'gitleaks'), 'no install can land here');
+  process.env.META_ROOT = meta;
+  try {
+    const f = batchFixture([['feat/a', 'docs/a.md'], ['feat/b', 'docs/b.md']]);
+    const r = await mergeqRun({ stateDir: f.state, project: f.project, locksDir: f.locks });
+    assert.deepEqual(r.batch?.members.map(m => m.id), ['DLV-1', 'DLV-2'], r.why);
+  } finally { if (was === undefined) delete process.env.META_ROOT; else process.env.META_ROOT = was; }
+});
 
 test('batch: a green gate -> ONE MERGE brief for the batch (one PR per branch); one batch at a time; merged -> the next', async () => {
   const f = batchFixture([['feat/a', 'docs/a.md'], ['feat/b', 'docs/b.md'], ['feat/u', 'engine/dash/u.css']]);
@@ -135,7 +151,7 @@ test('batch: a green gate -> ONE MERGE brief for the batch (one PR per branch); 
 
 test('batch: policy.merge.suite = skip -> the batch gate does not run; clean members go green with no gate run; the brief says so (DIR-24)', async () => {
   const f = batchFixture([['feat/a', 'docs/a.md'], ['feat/c', 'bad-c.txt']]);   // bad-c.txt turns the gate red: skip never runs it
-  f.project.policy = { merge: { suite: 'skip' } };
+  f.project.policy = { ...f.project.policy, merge: { suite: 'skip' } };
   let ran = 0;
   const r = await mergeqRun({ stateDir: f.state, project: f.project, locksDir: f.locks, gateRunner: async () => { ran++; return { ok: false, code: 1 }; } });
   assert.equal(ran, 0, 'no gate run');
@@ -146,7 +162,7 @@ test('batch: policy.merge.suite = skip -> the batch gate does not run; clean mem
   assert.match(brief, /No gate ran \(project policy merge\.suite = skip/);
   assert.match(brief, /gate skipped \(policy merge\.suite = skip\) \+ smoke green/);
   assert.doesNotMatch(brief, /ran GREEN/);
-  f.project.policy = { merge: { suite: 'never' } };
+  f.project.policy = { ...f.project.policy, merge: { suite: 'never' } };
   await assert.rejects(mergeqRun({ stateDir: f.state, project: f.project, locksDir: f.locks }), /merge\.suite must be one of changed, skip/);
 });
 

@@ -242,7 +242,7 @@ function runNode(file, { cwd, env, nodeArgs, capMs, caseOut }) {
     let text = '', timedOut = false;
     const take = d => { text = (text + String(d)).slice(-2e6); };
     child.stdout.on('data', take); child.stderr.on('data', take);
-    const cap = setTimeout(async () => { timedOut = true; const { killTree } = await import('./runs.mjs'); killTree(child.pid, { killer: `norn tests run pid ${process.pid}`, reason: `${file}: no exit within ${capMs / 1000} s` }); }, capMs);
+    const cap = setTimeout(async () => { timedOut = true; const { killTree } = await import('./killtree.mjs'); killTree(child.pid, { killer: `norn tests run pid ${process.pid}`, reason: `${file}: no exit within ${capMs / 1000} s` }); }, capMs);
     child.on('error', e => { clearTimeout(cap); resolve({ code: null, ms: Date.now() - t0, text: String(e.message), timedOut }); });
     child.on('close', code => { clearTimeout(cap); resolve({ code, ms: Date.now() - t0, text, timedOut }); });
   });

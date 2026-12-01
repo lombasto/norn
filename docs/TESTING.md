@@ -29,7 +29,7 @@ The book's "nothing to lose except computer time" (p. 142) does not hold on a sh
 |---|---|---|---|
 | **W: worker** | The light set (policy.tests): the test files that directly cover what you changed, through `norn tests run`; no browser tests | your run, local | while building |
 | **L: landing** | The quick check: syntax plus the changed test files. A MERGE run: the changed and conflicted files' tests plus smoke (ruling Q-26) | the tick (code) or the MERGE run | each deliverable |
-| **P: PR check** | slop, smoke, `node engine/bin/ci-suite.mjs --changed --max all` (.github/workflows/pr.yml): the changed files' tests and every test file that imports a changed file, no cap (DEC-a-713: a green PR must mean a green main) | GitHub runner | each PR |
+| **P: PR check** | slop, smoke, `node engine/bin/ci-suite.mjs --changed --max all` (.github/workflows/pr.yml): the changed files' tests, every test file whose `// reads:` header matches a changed file, and every test file that reaches a changed file through the whole import graph (any depth, through engine modules and tests/helpers), no cap (DEC-a-713, DEC-a-794: a green PR must mean a green main; a change to a hub such as runs.mjs runs nearly the whole suite) | GitHub runner | each PR |
 | **B: batch / main** | The full suite (.github/workflows/ci.yml) | GitHub runner, never local for norn | on main and nightly |
 | **H: heavy** | Timing and speed checks, 390 px browser walks, load tests (.github/workflows/nightly.yml) | alone on the runner | nightly |
 
@@ -81,7 +81,7 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   changes (and no pick would run it). Declare such files in the test file's leading comment, before its first code line:
   `// reads: .github/workflows/*.yml, docs/TESTING.md` (repo-relative globs split on commas: `**` any directories, `*` within
   one segment, `?` one character; several lines add up). The matched files join the key, `--changed` and the PR pick run the
-  test when one changes, and `norn tests for <file>` names it.
+  test when one changes, and `norn tests for <file>` names it. A test that starts the CLI, the dashboard server or another process does not import the code it tests: it declares that code with `// reads:` (tests/done-slop.test.mjs: `// reads: engine/lib/slop/**`), or no pick sees a change to it (PR #332, DEC-a-794).
 - This replaces TEST-GOVERNANCE S3's share budget (25 % warn / 50 % stop of the run's wall time, budgets.jsonl).
 
 ## Load reds and reruns
@@ -112,7 +112,6 @@ watcher never exits and outlives your run. If you need one, bound it (`timeout N
 | One node test file (or a few), kept off the live state, through the machine's test cache | `norn tests run tests/<file>.test.mjs` |
 | The tests that directly cover the files your branch changed (policy.tests.mode picks them; node runs, pytest / cargo are named with their command) | `norn tests run --changed` |
 | One pytest file | `python -m pytest tests/test_<module>.py -q -p no:cacheprovider` |
-| The measured battery: never-failing, duplicate and slowest tests | `norn tests lean` |
 | What trimming command logs would save on a project's recorded runs, and the output-trim gate (below, "Output replay") | `norn tests output-replay --project P` |
 
 Project-specific details (the interpreter, META_ROOT, the temp-folder helpers) live in the project's CLAUDE.md or RULES.md, which
@@ -121,7 +120,8 @@ point back here.
 ## Impacted tests: pytest and cargo (RM-a-55)
 
 `norn tests index` writes one index (`<state>/tests/cases.json`, `impact.json`) for every runner a repo has; each case and each test
-row names its `runner` (`node:test`, `pytest`, `cargo`). engine/lib/testimpact.mjs finds the pytest and cargo part:
+row names its `runner` (`node:test`, `pytest`, `cargo`). The tick starts it for a pytest suite as for a node:test one (a cargo index, once
+made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and cargo part:
 
 - **Discovery.** pytest: the files `test_*.py` / `*_test.py`, their module-level `test*` functions and the `test*` methods of `Test*`
   classes (nested too), id = the pytest node id (`file::Class::test_x`). cargo: every `#[test]` / `#[<path>::test]` function in a

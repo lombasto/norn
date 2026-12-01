@@ -152,3 +152,8 @@ test('dash: Usage has the Advice strip + the replay table; Inbox has the card; o
     assert.equal((await f.post('/api/advice', { project: 'kestrel', key: item.id, verdict: 'apply' })).status, 409);
   } finally { await f.done(); }
 });
+
+test('Q-a-112: a coordinator set to the Fable 5.2 id the rows now offer still gets the priciest-model advice', () => {
+  const a = advise({ rows: [] }, S({}, { checkin_model: 'claude-fable-5-2' }), { project: 'p', data: DATA, now: NOW });
+  assert.deepEqual(a.cards.find(x => x.check === 'coordinator-priciest' && x.id === 'checkin_major')?.change, { checkin_model: 'claude-opus-5-5' });
+});

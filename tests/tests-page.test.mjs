@@ -29,7 +29,7 @@ test('T4 Suite: the case list with lines, last and median; "not run here yet"; s
 });
 
 test('T5 the test detail: its runs newest first, its file\'s sole-guard sources, its alert; Source opens the viewer at its line', () => {
-  const c = { ...row(A), median: 11, max: 31, fails: 1, runs: [{ at: '2026-11-23T14:02:00Z', run: 'RUN-a-17', ms: 12, ok: true }, { at: '2026-11-22T09:00:00Z', run: 'RUN-a-3', ms: 31, ok: false }],
+  const c = { ...row(A), runner: 'node:test', median: 11, max: 31, fails: 1, runs: [{ at: '2026-11-23T14:02:00Z', run: 'RUN-a-17', ms: 12, ok: true }, { at: '2026-11-22T09:00:00Z', run: 'RUN-a-3', ms: 31, ok: false }],
     reaches: ['engine/lib/modes.mjs', 'engine/lib/exec.mjs'], sole: ['engine/lib/modes.mjs'], alerts: [{ id: 'Q-7', title: `${A} failed 3 times under load` }] };
   const h = tests(base({ sub: 'suite', list: LIST, case_id: A, case: c }));
   assert.match(h, /<aside id="tests-case" class="drawer tcase" aria-label="Test detail"><div class="dh"><b class="tname">alpha: checks one thing<\/b>[^]*data-act="tests-case-close"/);

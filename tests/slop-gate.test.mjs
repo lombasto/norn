@@ -23,6 +23,7 @@ import { waitFor } from './helpers/wait.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { rustReady } from './helpers/rust.mjs';
+import { noToolRules, NO_TOOL } from './helpers/slop.mjs';
 
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
 const fwd = p => p.split(path.sep).join('/');
@@ -36,13 +37,7 @@ function repoWith(base = { 'a.txt': 'a\n' }) {
   commit(dir, base, 'base');
   return dir;
 }
-// K14 has nothing to say in these repos; ESLint and ast-grep find nothing (an empty JSON list), the secrets scan nothing (an empty SARIF 2.1.0 log)
-const EMPTY_SARIF = JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name: 'gitleaks' } }, results: [] }] });
-const noTool = rule => (rule.kind === 'command' ? null : rule.tool === 'sarif' ? EMPTY_SARIF : '[]');
 const stateDir = () => mkTmp('meta-slopgate-st-');
-// CI 46569633207: a check in another process (merge-brief, a run end) runs the real tools, and LS downloads its scanner on a cold cache -
-// a test that is not about LS switches it off as a project does (<project folder>/rules/slop/overrides.json), so no download decides it
-const lsOff = pdir => { put(pdir, { 'rules/slop/overrides.json': '{ "LS": { "enabled": false } }\n' }); return pdir; };
 test.before(rustReady);   // K10 reads the code graph: norn-code built, or every full check here holds on K10 "could not run"
 
 test('D5: every check appends one line to checks.jsonl (branch, base, head, rule-set hash, the new findings of every level); holds.json stays the BLOCK view', () => {
@@ -66,25 +61,25 @@ test('D1 door: an unchecked head is checked (no stored check is no pass); a chec
   const repo = repoWith(), state = stateDir();
   git(repo, 'checkout', '-q', '-b', 'feat/x');
   const bad = commit(repo, { 'a.txt.orig': 'left by a merge\n' }, 'oops');
-  let d = doorCheck({ state, repo, branch: 'feat/x', head: bad, tool: noTool });
+  let d = doorCheck({ state, repo, branch: 'feat/x', head: bad, tool: NO_TOOL });
   assert.equal(d.ran, true, 'nothing stored: the door ran the check');
   assert.deepEqual(d.open.map(b => b.rule), ['K15']);
   assert.equal(slopChecks(state).length, 1);
   git(repo, 'rm', '-q', 'a.txt.orig'); git(repo, 'commit', '-q', '-m', 'fix');
   const good = git(repo, 'rev-parse', 'HEAD');
-  d = doorCheck({ state, repo, branch: 'feat/x', head: good, tool: noTool });
+  d = doorCheck({ state, repo, branch: 'feat/x', head: good, tool: NO_TOOL });
   assert.equal(d.ran, true); assert.deepEqual(d.open, []);
-  d = doorCheck({ state, repo, branch: 'feat/x', head: good, tool: noTool });
+  d = doorCheck({ state, repo, branch: 'feat/x', head: good, tool: NO_TOOL });
   assert.equal(d.ran, false, 'checked clean at this head with this rule set: read, not re-run');
   assert.equal(slopChecks(state).length, 2);
   const rules = loadRules().map(r => (r.id === 'K15' ? { ...r, rev: (r.rev || 1) + 1 } : r));
   assert.notEqual(rulesHash(rules), rulesHash(loadRules()), 'an edited rule changes the hash');
-  d = doorCheck({ state, repo, branch: 'feat/x', head: good, rules, tool: noTool });
+  d = doorCheck({ state, repo, branch: 'feat/x', head: good, rules, tool: NO_TOOL });
   assert.equal(d.ran, true, 'a changed rule set makes the stored check stale');
   assert.equal(slopChecks(state).at(-1).hash, rulesHash(rules));
   // the hold view alone never passes a head: a branch with no hold entry and no stored check is checked
   const state2 = stateDir();
-  assert.equal(doorCheck({ state: state2, repo, branch: 'feat/x', head: bad, tool: noTool }).open.length, 1);
+  assert.equal(doorCheck({ state: state2, repo, branch: 'feat/x', head: bad, tool: NO_TOOL }).open.length, 1);
 });
 
 /** project.json under META_ROOT = root (state <root>/state/kestrel) */
@@ -101,7 +96,7 @@ test('D1 merge-brief: refuses an unchecked head that has a BLOCK finding (it run
   commit(repo, { 'a.txt': 'a\n' }, 'a');
   git(repo, 'worktree', 'add', '-q', '-b', 'feat/x', wt);
   const bad = commit(wt, { 'a.txt.orig': 'left by a merge\n' }, 'oops');
-  const pf = projectFile(lsOff(root), repo);
+  const pf = projectFile(noToolRules(root), repo);
   const mb = sha => spawnSync(process.execPath, [NORN, 'merge-brief', '--project', pf, '--lane', 'x', '--branch', 'feat/x', '--worktree', wt, '--notes', path.join(root, 'N.md'),
     '--out', path.join(root, 'MB.md'), '--sha', sha], { encoding: 'utf8', env: { ...process.env, META_ROOT: root } });
   assert.ok(!fs.existsSync(path.join(state, 'slop', 'holds.json')), 'no hold entry: the old path read this as clean');
@@ -121,7 +116,7 @@ test('D1 merge queue: pickBatch checks an unchecked row at its sha and leaves a 
   git(repo, 'checkout', '-q', 'main');
   const row = (id, branch, tip) => ({ id, gate: 'batch', word: 'clean', tip, lane: branch.slice(5), branch, repo, into: 'main' });
   const rows = [row('DLV-1', 'feat/bad', bad), row('DLV-2', 'feat/ok', ok)];
-  const door = (r, sha) => doorCheck({ state, repo: r.repo, branch: r.branch, head: sha, tool: noTool }).open.length;
+  const door = (r, sha) => doorCheck({ state, repo: r.repo, branch: r.branch, head: sha, tool: NO_TOOL }).open.length;
   const pick = pickBatch(rows, { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: state, writer: () => null, door });
   assert.deepEqual(pick.map(p => p.id), ['DLV-2']);
   assert.deepEqual(slopChecks(state).map(c => c.branch).sort(), ['feat/bad', 'feat/ok'], 'both were checked at the door');
@@ -146,7 +141,7 @@ test('D1 merge-land: refuses a lane branch whose pushed head has an open BLOCK; 
     if (args[1] === 'merge') { merges.push(args.slice(2)); return { code: 0, out: '', err: '' }; }   // pr-ask S4: merge-land turns auto-merge on (policy.pr.auto_merge)
     if (args[1] !== 'create') return { code: 1, out: '', err: 'unexpected gh call' };
     created.push(args[args.indexOf('--head') + 1]); return { code: 0, out: `https://github.com/o/r/pull/${created.length}\n`, err: '' }; };
-  const door = (branch, tip) => doorCheck({ state, repo, branch, head: tip, tool: noTool });
+  const door = (branch, tip) => doorCheck({ state, repo, branch, head: tip, tool: NO_TOOL });
   const rs = openPrs({ repo, wt, branches: ['feat/bad', 'feat/ok'], git: ghGit, gh, door });
   assert.deepEqual(rs.map(r => [r.branch, r.status]), [['feat/bad', 'refused'], ['feat/ok', 'opened']], JSON.stringify(rs));
   assert.match(rs[0].why, /1 open slop BLOCK finding\(s\) at [0-9a-f]{7}/);
@@ -165,7 +160,7 @@ test('D1 run end: a lane run that ends STOPPED with commits is checked and its c
   const head = commit(wt, { 'a.txt.orig': 'left by a merge\n' }, 'oops');
   fs.writeFileSync(brief, 'mode: stopped\n');
   const id = startRun({ state, locksDir: path.join(root, 'locks'), executor: 'fake', lane: 'x', worktree: wt, notes, brief, hbMs: 150, staleMs: 3000,
-    policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { project_dir: lsOff(path.join(root, 'proj')) } }, budget: {} }).run;
+    policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { project_dir: noToolRules(path.join(root, 'proj')) } }, budget: {} }).run;
   await waitFor(() => settled(loadState(state).items[id]), { what: 'the stopped run ends' });
   const c = slopChecks(state).find(x => x.run === id);
   assert.ok(c, 'the stopped end was checked');
@@ -187,7 +182,7 @@ test('D1 run end: a red Done check and a BLOCK go back as ONE resume carrying bo
   fs.writeFileSync(path.join(wt, 'dirty.txt'), 'uncommitted\n');   // the Done check's red: an untracked file
   fs.writeFileSync(brief, 'mode: done\n');
   const id = startRun({ state, locksDir: path.join(root, 'locks'), executor: 'fake', lane: 'x', worktree: wt, notes, brief, hbMs: 150, staleMs: 3000,
-    dod: { ready: { scope: ['**'], tests: '`node -e 0`' } }, policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { project_dir: lsOff(path.join(root, 'proj')) } }, budget: {} }).run;
+    dod: { ready: { scope: ['**'], tests: '`node -e 0`' } }, policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { project_dir: noToolRules(path.join(root, 'proj')) } }, budget: {} }).run;
   const next = await waitFor(() => loadState(state).items[id]?.resume?.next, { what: 'the one resume' });
   await waitFor(() => settled(loadState(state).items[next]), { what: 'the resumed run ends' });
   const res = loadState(state).items[id].resume;
@@ -245,16 +240,16 @@ test('D7: the batch result is checked against main - an import cycle that exists
   const repo = repoWith({ 'engine/lib/a.mjs': 'export const a = 1;\n', 'engine/lib/b.mjs': 'export const b = 2;\n' }), state = stateDir();
   git(repo, 'checkout', '-q', '-b', 'feat/ab'); commit(repo, { 'engine/lib/a.mjs': "import { b } from './b.mjs';\nexport const a = () => b;\n" }, 'a uses b');
   git(repo, 'checkout', '-q', '-b', 'feat/ba', 'main'); commit(repo, { 'engine/lib/b.mjs': "import { a } from './a.mjs';\nexport const b = () => a;\n" }, 'b uses a');
-  for (const b of ['feat/ab', 'feat/ba']) assert.deepEqual(doorCheck({ state, repo, branch: b, head: b, tool: noTool }).open, [], `${b} alone is clean`);
+  for (const b of ['feat/ab', 'feat/ba']) assert.deepEqual(doorCheck({ state, repo, branch: b, head: b, tool: NO_TOOL }).open, [], `${b} alone is clean`);
   git(repo, 'checkout', '-q', '-b', 'mq/batch-3', 'main');
   for (const b of ['feat/ab', 'feat/ba']) git(repo, 'merge', '-q', '--no-ff', '-m', 'merge ' + b, b);
   const base = git(repo, 'rev-parse', 'main'), tip = git(repo, 'rev-parse', 'HEAD');
-  const open = batchSlop(state, { n: 3, base, merge_tip: tip }, { repo, tool: noTool });
+  const open = batchSlop(state, { n: 3, base, merge_tip: tip }, { repo, tool: NO_TOOL });
   assert.deepEqual(open.map(b => b.rule), ['K10']);
   assert.match(open[0].msg, /import cycle: engine\/lib\/a\.mjs -> engine\/lib\/b\.mjs/);
   assert.equal(slopChecks(state).at(-1).branch, 'mq/batch-3');
   record(state, { kind: 'waiver', ev: 'create', by: 'owner', data: { rule: 'K10', scope: open[0].fp, why: 'reviewed: the cycle is broken next' } });
-  assert.deepEqual(batchSlop(state, { n: 3, base, merge_tip: tip }, { repo, tool: noTool }), [], 'a waiver clears it');
+  assert.deepEqual(batchSlop(state, { n: 3, base, merge_tip: tip }, { repo, tool: NO_TOOL }), [], 'a waiver clears it');
 });
 
 // S1a (SPEC 1.3 F1-F4, F7, F8): `norn slop check --diff` reads the range it names; a check that cannot run holds every door
@@ -266,10 +261,10 @@ function brokenRoot() {
   return root;
 }
 const s7 = s => s.slice(0, 7);
-/** `norn slop check --ci ...` on a fresh META_ROOT that holds only a project with LS off (lsOff): the check installs and downloads no scanner (CI 46569633207) */
+/** `norn slop check --ci ...` on a fresh META_ROOT that holds only a project with the installed tools off (noToolRules): the check installs and downloads nothing (DEC-a-810) */
 function slopCi(repo, ...a) {
   const root = mkTmp('meta-slopgate-root-');
-  return slopCli(repo, { META_ROOT: root }, '--ci', '--project', projectFile(lsOff(root), repo), ...a);
+  return slopCli(repo, { META_ROOT: root }, '--ci', '--project', projectFile(noToolRules(root), repo), ...a);
 }
 
 test('F1: --diff prints the resolved commits (merge base..head), the files checked and the rules that ran - never the typed text or a null branch', () => {
@@ -370,7 +365,7 @@ test('K10 on Norn itself: the engine has no import cycle (the chat -> checkins -
   const files = {};
   for (const f of fs.readdirSync(engine, { recursive: true })) if (/\.(mjs|js|cjs)$/.test(f) && !f.includes('node_modules')) files['engine/' + fwd(f)] = fs.readFileSync(path.join(engine, f), 'utf8');
   commit(repo, files, 'the engine as it stands');
-  const k10 = slopCheck({ repo, base: 'HEAD~1', only: ['K10'], tool: noTool }).blocks;
+  const k10 = slopCheck({ repo, base: 'HEAD~1', only: ['K10'], tool: NO_TOOL }).blocks;
   // every cycle is new against an empty base; the older after -> fed -> records -> views one predates PR 11 and is not this break's
   const named = /engine\/lib\/(chat|checkins|digest|guard|look|roadmap|standing|stuck)\.mjs/;
   assert.deepEqual(k10.map(b => b.msg).filter(m => named.test(m)), [], 'no cycle through the chat / roadmap modules');
@@ -381,12 +376,12 @@ test('L-16: a waiver and a roadmap item written on another home count here (waiv
   const a = home('a'), b = home('b'), repo = repoWith();
   git(repo, 'checkout', '-q', '-b', 'feat/x');
   const head = commit(repo, { 'a.txt.orig': 'left by a merge\n' }, 'oops');
-  assert.deepEqual(doorCheck({ state: a, repo, branch: 'feat/x', head, tool: noTool }).open.map(x => x.rule), ['K15'], 'no waiver yet: held');
+  assert.deepEqual(doorCheck({ state: a, repo, branch: 'feat/x', head, tool: NO_TOOL }).open.map(x => x.rule), ['K15'], 'no waiver yet: held');
   record(b, { kind: 'waiver', ev: 'create', by: 'owner', data: { rule: 'K15', scope: 'a.txt.orig', why: 'kept on purpose' } }, { views: false });
   const rm = record(b, { kind: 'item', ev: 'create', by: 'owner', data: { title: 'T', kind: 'theme' } }, { views: false }).id;
   fs.mkdirSync(path.join(a, 'homes', 'b'), { recursive: true });
   for (const f of ['waivers.jsonl', 'roadmap.jsonl']) fs.copyFileSync(path.join(b, f), path.join(a, 'homes', 'b', f));   // the fetch, simulated
-  assert.deepEqual(doorCheck({ state: a, repo, branch: 'feat/x', head, tool: noTool }).open, [], 'the waiver from home b covers the block');
+  assert.deepEqual(doorCheck({ state: a, repo, branch: 'feat/x', head, tool: NO_TOOL }).open, [], 'the waiver from home b covers the block');
   assert.equal(projectSlop({ state: a }).resolve(rm), 'open', `K22 resolves ${rm} from home b`);
 });
 

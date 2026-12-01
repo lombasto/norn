@@ -17,7 +17,6 @@ import { TESTS_SUBS, fileTable } from '../testparts.mjs';
 export const TESTS_CAP = 40, TESTS_SORTS = [['slowest', 'slowest'], ['longest', 'longest'], ['file', 'file'], ['newest', 'newest']];
 const sec = ms => (fin(ms) ? (ms >= 10000 ? `${Math.round(ms / 1000)} s` : ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : ms >= 10 ? `${Math.round(ms)} ms` : `${ms.toFixed(1)} ms`) : '-');
 const notYet = (what, src) => `<p class="small mute tnotyet" style="padding:0 12px"><span class="chip idle">not measured yet</span> ${what}${src ? ` <span class="mute">(${src})</span>` : ''}</p>`;
-const nodeOnly = d => (d.suite === 'pytest' ? `<p class="small mute tscope" style="padding:0 12px">${chip('idle', 'node:test only')} reads node:test suites only: this project's suite is pytest, so nothing fills here.</p>` : '');
 // a test's file opens the code viewer
 const srcBtn = (file, line, label) => `<button class="lnk mono small" data-act="test-src" data-file="${esc(file)}" data-line="${esc(line ?? '')}" title="open ${esc(file)}${line ? ` at line ${esc(line)}` : ''} (read-only)">${esc(label ?? `${file}${line ? `:${line}` : ''}`)}</button>`;
 const ratio = g => `${(g.test_lines / (g.code_lines || 1)).toFixed(2)}:1`;
@@ -51,7 +50,7 @@ const LIST_COLS = [{ key: 'name', label: 'test', html: caseName }, { key: 'file'
   { key: 'runs', label: 'runs', num: true, html: r => (r.runs ? int(r.runs) : '0 <span class="mute small">not run here yet</span>') }];
 function testsList(d) {
   const l = d.list;
-  if (!l) return `<div class="card" id="tests-list">${d.suite === 'node:test' || !d.suite ? notYet('the test list', '`norn tests index` writes cases.json; the tick starts it') : nodeOnly(d)}</div>`;
+  if (!l) return `<div class="card" id="tests-list">${notYet('the test list', '`norn tests index` writes cases.json; the tick starts it')}</div>`;
   const sorts = filterChips('sort', TESTS_SORTS.map(([k, text]) => ({ act: 'tests-sort', data: { sort: k }, on: l.sort === k, text })));
   const more = l.matched > l.shown ? ` · <button class="lnk" data-act="tests-more" data-limit="${l.shown + TESTS_CAP}">show more</button>` : '';
   return `<div class="tablecard" id="tests-list"><h3>Every test <span class="mute small">${int(l.total)} in ${int(l.files)} files · index at ${esc(l.sha ?? '?')}, ${esc(String(l.at).slice(0, 16))} · times from this machine's runs</span></h3>
@@ -76,7 +75,7 @@ function testsCase(d) {
     <p class="small tsrcs">${[...soleSet].map(s => `${srcBtn(s, null, s)} <span class="chip warn">sole</span>`).concat(others.slice(0, 20).map(s => srcBtn(s, null, s))).join(' ')}${others.length > 20 ? ` <span class="mute">+${int(others.length - 20)} more</span>` : ''}</p>`;
   const al = (c.alerts || []).length ? (c.alerts || []).map(a => `<div>${chip('needs', a.id)} <button class="lnk" data-tab="inbox">${esc(a.title)}</button></div>`).join('') : '<span class="mute">none</span>';
   return `<aside id="tests-case" class="drawer tcase" aria-label="Test detail"><div class="dh"><b class="tname">${esc(c.name)}</b><span class="spacer"></span>${x}</div>
-    <div class="small mono">${esc(c.file)}:${esc(c.line)}-${esc(c.line + c.lines - 1)} · ${int(c.lines)} line${c.lines === 1 ? '' : 's'} · node:test</div>
+    <div class="small mono">${esc(c.file)}:${esc(c.line)}-${esc(c.line + c.lines - 1)} · ${int(c.lines)} line${c.lines === 1 ? '' : 's'} · ${esc(c.runner)}</div>
     <p class="small">checks: ${esc(c.desc)}</p>
     <h4>Runs here <span class="mute small">(last 20)</span></h4>${runsBody}
     <h4>Protects</h4>${prot}
@@ -94,7 +93,6 @@ function testsMerges(d, ctx) {
 }
 function testsAdv(d) {
   const adv = d.advisories, head = `<h3>Last merge check <span class="mute small">${adv ? `${esc(adv.head)} vs ${esc(adv.base)} · ${int(adv.files.length)} changed test file(s) · ` : ''}copy-paste, advisory, never a merge block</span></h3>`;
-  if (d.suite === 'pytest') return `<div class="tablecard" id="tests-adv">${head}${nodeOnly(d)}</div>`;
   if (!adv) return `<div class="tablecard" id="tests-adv">${head}<p class="small mute" style="padding:0 12px">no merge check yet</p></div>`;
   return `<div class="tablecard" id="tests-adv">${head}${adv.list.length ? `<ul class="tlist">${adv.list.map(a => `<li>${chip(a.severity === 'medium' ? 'warn' : 'idle', a.key)}${a.new ? ` ${chip('open', 'new')}` : ''} <b>${esc(a.path ?? a.surface)}</b> ${esc(a.why)}<div class="small mute">${esc(a.fix.action)} · ${esc(a.id)}</div></li>`).join('')}</ul>` : '<p class="mute" style="padding:0 12px">no finding</p>'}</div>`;
 }

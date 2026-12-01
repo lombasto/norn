@@ -25,7 +25,7 @@
       "label": "Fable 5.2",
       "tiers": ["1m"],
       "efforts": ["low", "medium", "high", "xhigh", "max"],
-      "coordinator": false,
+      "coordinator": true,
       "source": "built-in",
       "seen": null,
       "offered": null

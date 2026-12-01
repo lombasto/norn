@@ -13,7 +13,8 @@ import { providerEnv, limitPatterns, authPatterns, executorInfo } from './execut
 import { classifyAuth, markAuthDown, AUTH_REQUEUE_MAX, AUTH_RESUME_PROMPT } from './authguard.mjs';
 import { ADAPTERS, capsOf } from './harness/index.mjs';
 import { nudgeDue, nudgePrompt, NUDGE_AFTER_MIN, mailWaiting, raiseFlag, clearFlag } from './mail.mjs';
-import { buildCommand, hbPath, hbWriter, refreshLock, releaseLock, startRun, stopOrphans, RunRefused, classifyLimit, queueRun, fillAll, fillWords, killTree, autoResumeRefusal, sweepLost, recordEnd, endFilePath } from './runs.mjs';
+import { buildCommand, hbPath, hbWriter, refreshLock, releaseLock, startRun, stopOrphans, RunRefused, classifyLimit, queueRun, fillAll, fillWords, autoResumeRefusal, resumeSpec, sweepLost, recordEnd, endFilePath } from './runs.mjs';
+import { killTree } from './killtree.mjs';
 import { resolveShim } from './paths.mjs';
 import { onRunDone } from './deliverables.mjs';
 import { refreshRoadView } from './roadmap.mjs';
@@ -484,9 +485,7 @@ function autoResume(handoff) {
   if (!refused) {
     try {
       // a HANDOFF is a fresh agent on the same brief: never the nudged session or its mail prompt (META-GTP-MAIL)
-      const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, resumeSid: _rs, nudge: _n, ...rest } = continuation(spec);
-      if (spec.nudge) delete rest.promptText;
-      ({ run: next, spawned, why: held } = startRun({ ...rest, resumes: count + 1, resumeOf: run, handoffFile: handoff }));   // a pause, a full cap or runs ahead hold it queued (held = why)
+      ({ run: next, spawned, why: held } = startRun(resumeSpec(continuation(spec), { resumes: count + 1, resumeOf: run, handoffFile: handoff })));   // a pause, a full cap or runs ahead hold it queued (held = why)
     } catch (e) { refused = e instanceof RunRefused ? `${e.code === 3 ? 'writer' : 'worker cap'}: ${e.message}` : `error: ${e.message}`; }
   }
   try { record(state, { kind: 'run', ev: 'resume', id: run, by: 'launcher', data: next ? { next, count: count + 1, max, ...(held ? { held } : {}) } : { refused, count, max } }); }
@@ -568,12 +567,11 @@ function fixEnd(open, d) {
   if (!slop.length && !dod) return false;
   let next = null, refused = null;
   try {
-    const { run: _r, log: _l, final: _f, session_id: sid, lockFile: _k, nudge: _n, resumeSid: _rs, ...rest } = continuation(spec);
     // the full slop list goes to a file; the prompt carries a summary that names it (solve-shack RUN-140)
     const list = slop.length ? path.join(RESULT_DIR, 'slop-blocks.md') : null;
     if (list) { fs.mkdirSync(RESULT_DIR, { recursive: true }); fs.writeFileSync(list, slopList(slop)); }
     const promptText = [...(slop.length ? [slopPrompt(slop, null, { listFile: fwdPath(list) })] : []), ...(dod ? [dodPrompt(dod, null)] : []), ...(spec.brief ? [`Your brief: ${spec.brief}`] : [])].join('\n');
-    const s = startRun({ ...rest, resumeOf: run, ...(slop.length ? { slopOf: run } : {}), ...(dod ? { dodOf: run } : {}), ...(nudgeable() ? { resumeSid: sid } : {}), promptText });
+    const s = startRun(resumeSpec(continuation(spec), { resumeOf: run, ...(slop.length ? { slopOf: run } : {}), ...(dod ? { dodOf: run } : {}), ...(nudgeable() ? { resumeSid: spec.session_id } : {}), promptText }));
     next = s.run; if (s.queued) logLine(`resume ${next} queued: ${s.why}`);
     try { if (slop.length) hostWrite(state, { type: 'outcome', branch: slopBranch, lane: spec.lane, run, head: gitRun(spec.worktree, ['rev-parse', 'HEAD']).trim(), action: 'resume', findings: slop }); }
     catch (e) { logLine(`slop: the resume outcomes were not recorded: ${e.message.split('\n')[0]}`); }
@@ -652,8 +650,7 @@ function nudgeResume() {
   const id = nudging.mail.id;
   let next = null, refused = null;
   try {
-    const { run: _r, log: _l, final: _f, session_id: sid, lockFile: _k, ...rest } = continuation(spec);
-    const s = startRun({ ...rest, resumeOf: run, resumeSid: sid, nudge: id, promptText: nudgePrompt(nudging.mail, nudging.afterMin) });
+    const s = startRun(resumeSpec(continuation(spec), { resumeOf: run, resumeSid: spec.session_id, nudge: id, promptText: nudgePrompt(nudging.mail, nudging.afterMin) }));
     next = s.run; if (s.queued) logLine(`nudge ${id}: resume ${next} queued: ${s.why}`);
   } catch (e) { refused = e instanceof RunRefused ? `${e.code === 3 ? 'writer' : 'worker cap'}: ${e.message}` : `error: ${e.message}`; }
   try { record(state, { kind: 'run', ev: 'resume', id: run, by: 'launcher', data: next ? { next, nudge: id } : { refused, nudge: id } }); }

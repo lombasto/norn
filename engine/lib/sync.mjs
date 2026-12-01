@@ -42,6 +42,8 @@ const SEG = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 const ls = d => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch { return []; } };
 const writeAtomic = (f, b) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, b); fs.renameSync(tmp, f); };
 const logTo = (cfg, s) => { try { fs.appendFileSync(path.join(cfg.dir, 'sync.log'), `${new Date().toISOString()} ${s}\n`); } catch { /* no dir */ } };
+// the loop's sync.log in a long-lived process (the dashboard): appended async, in order, so a poll's log never blocks its event loop (CI-46607474419)
+const logAsync = cfg => { let q = Promise.resolve(); return s => { const l = `${new Date().toISOString()} ${s}\n`; q = q.then(() => fs.promises.appendFile(path.join(cfg.dir, 'sync.log'), l)).catch(() => { /* no dir */ }); }; };
 // <ledger>/home-manifest.json { head, pushed, files: { rel: "size:mtime" } } (a no-op pass spawns no git); home-stopped.txt = why
 // publishing stopped (remove it once the id is unique); sync-fetch.json { fetched_at, fetch_error, failed_at, gone } (the fetch's own file);
 // home-names.json { id: name } (the claims ref's home names after each fetch and rename: a page read never spawns git)
@@ -491,7 +493,7 @@ export function syncLoop({ home, lsRemote, known, pass, publish = null, doorbell
       let ok = false;
       for (let w = why; w && !stopped; w = again) {
         again = null;
-        try { ok = !!(await pass(w)); } catch (e) { ok = false; log(`sync loop: pass failed (${w}): ${e.message}`); }
+        try { ok = !!(await pass(w)); } catch (e) { ok = false; if (!stopped) log(`sync loop: pass failed (${w}): ${e.message}`); }
       }
       return ok;
     })().finally(() => { busy = null; });
@@ -507,7 +509,7 @@ export function syncLoop({ home, lsRemote, known, pass, publish = null, doorbell
       const [now, had] = await Promise.all([lsRemote(), known()]);
       const moved = movedHeads(had, now, id);
       if (moved.length && !stopped) await request(`moved: ${moved.join(' ')}`);
-    } catch (e) { log(`sync loop: poll failed (the next poll retries): ${e.message}`); }
+    } catch (e) { if (!stopped) log(`sync loop: poll failed (the next poll retries): ${e.message}`); }
     finally { if (!stopped) timer = timers.setTimeout(poll, poll_s * 1000); }
   }
   return {
@@ -557,8 +559,8 @@ const gitA = async (cfg, args) => {
 };
 
 /** the real loop of a ledger config: the dashboard passes its CLI runner (cli), `norn sync watch` the default one and ref-ed timers (they keep
- * its process alive); log defaults to sync.log */
-export function loopOf(cfg, { cli = norn, log = s => logTo(cfg, s), transport, timers } = {}) {
+ * its process alive); log defaults to sync.log, appended async */
+export function loopOf(cfg, { cli = norn, log = logAsync(cfg), transport, timers } = {}) {
   const mf = ['--machine', cfg.machine_file], d = doorbellOf(cfg);
   return syncLoop({
     home: () => { try { return homeIdOf(cfg); } catch (e) { log(`sync loop: ${e.message}`); return null; } },

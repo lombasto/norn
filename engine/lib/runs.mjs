@@ -1,10 +1,10 @@
 // Runs (META-GENERAL-DESIGN D6-D9, 3.3 run row, 5): `norn run` launch half, worktree lock, heartbeats,
-// usage parsers + executor command lines (re-exported from the harness adapters), lost sweep, stop / kill tree. The detached body is supervisor.mjs. Node built-ins only.
+// usage parsers + executor command lines (re-exported from the harness adapters), lost sweep, stop (the kill tree: killtree.mjs). The detached body is supervisor.mjs. Node built-ins only.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn, spawnSync, execFile } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runSteps, runStepsAsync } from './steps.mjs';
 import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared } from './records.mjs';
@@ -16,8 +16,9 @@ import { makeEval, evalAll, checkRefs, AfterError, readyWords } from './after.mj
 export { readyWords };
 import { writeQueueView, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
-import { spawnOutside, procList, procListAsync } from './jobguard.mjs';
-import { receiptTree } from './kills.mjs';
+import { spawnOutside } from './jobguard.mjs';
+import { killTree, killTreeAsync } from './killtree.mjs';
+import { projectStates } from './runfacts.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage } from './usageguard.mjs';
 import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
 import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitgate.mjs';
@@ -287,6 +288,35 @@ const BOOT_SLACK_MS = 60e3;   // record ts are whole seconds and uptime drifts: 
 export const pidGone = pid => { if (!Number.isInteger(pid) || pid <= 0) return false; try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
 // the causes whose death is certain (the auto-resume policy relaunches them: relaunchLost); `stale` may be a stall, never relaunched
 export const DEAD_CAUSES = ['boot', 'gone', 'no-start'];
+// supervisor-trace S1 (RUN-b-1046 / RUN-b-1101 died in their first second and said nothing: stdio was 'ignore'): a supervisor's stdout +
+// stderr go to <base>.boot.log beside its run log - what node prints before the run log is open (an import that throws, an OOM abort)
+export const bootPath = log => log.replace(/\.log$/, '') + '.boot.log';
+const runLog = (state, it) => it.data?.log ?? readJson(path.join(state, 'runs', it.id + '.spec.json'))?.log;
+const BOOT_WORDS = 300, BOOT_TAIL = 4096;   // the reason quotes the file's last words; only its tail is read
+/** what a dead run's boot file says, for its reason: '; boot: <last words, one line>' | '; boot log empty' (killed from outside, or
+ * never ran) | '' (no file: a run an older engine started, or one started through jobguard's spawn, which hands on no output) */
+export function bootWords(state, it) {
+  const log = runLog(state, it);
+  if (!log) return '';
+  let text;
+  try { const fd = fs.openSync(bootPath(log), 'r'); try { const n = fs.fstatSync(fd).size, len = Math.min(n, BOOT_TAIL), b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, n - len); text = b.toString('utf8'); } finally { fs.closeSync(fd); } }
+  catch { return ''; }
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t ? `; boot: ${t.slice(-BOOT_WORDS).trimStart()}` : '; boot log empty';
+}
+// a run's end drops its boot file when it is empty (a pile of empty files says nothing); one with text is evidence and stays
+function dropEmptyBoot(state, it) {
+  const log = runLog(state, it);
+  if (!log) return;
+  try { if (fs.statSync(bootPath(log)).size === 0) fs.unlinkSync(bootPath(log)); } catch { /* none, or still held */ }
+}
+/** start a run's supervisor (script: a test's own) detached, its stdout + stderr in the boot file (dashlive.mjs's pattern; this
+ * process's handle closes after the spawn) -> pid */
+export function startSupervisor(specFile, { cwd, boot, script = SUPERVISOR }) {
+  const fd = fs.openSync(boot, 'a');
+  try { const sup = spawn(process.execPath, [script, specFile], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true, cwd }); sup.unref(); return sup.pid; }
+  finally { fs.closeSync(fd); }
+}
 // MAIL-22 (norn RUN-80: lost at a 210 s beat while 11 workers held the CPU at 97-100 %, beating again 8 min later): a late beat under
 // a busy CPU is a stall, not a death. While the CPU is at LATE_CPU_PCT or more, a stale beat whose supervisor pid lives waits up to
 // LATE_FACTOR x the threshold before the sweep calls it lost. The sweep keeps its sample in hb/load.json: the pages name it.
@@ -317,10 +347,11 @@ function endEvidence(state, it) {
 function endFromEvidence(state, it, ev) {
   if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { ...ev.data, swept: `end not recorded by its supervisor: recorded by the sweep from ${ev.from}` } })) return false;
   try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ }
+  dropEmptyBoot(state, it);
   return true;
 }
 // the supervisor's end record: end is taken from running and lost (a stall swept lost still ends); a killed / ended run refuses it
-export const recordEnd = (state, run, data) => record(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data });
+export const recordEnd = (state, run, data) => { const ev = record(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data }); dropEmptyBoot(state, { id: run }); return ev; };
 // The second signal (owner report 2026-11-19): a stale .hb alone is never a death. The run's own output (its log, its transcript, the
 // newest mtime) -> ms, or null when there is none. Spec fields fill in what the start record lacks (projectsDir is the spec's only).
 export function runActivityMs(state, it) {
@@ -376,6 +407,7 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
     else { cause = 'no-start'; why = `no heartbeat for ${Math.round(age / 1000)} s: the run never started`; }
     const ev = DEAD_CAUSES.includes(cause) ? endEvidence(state, it) : null;   // a finished run is ended, never lost
     if (ev && endFromEvidence(state, it, ev)) continue;
+    if (DEAD_CAUSES.includes(cause)) why += bootWords(state, it);   // supervisor-trace S1: what node said on the way down
     if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started }) })) lost.push(it.id);
   }
   return lost;
@@ -403,11 +435,7 @@ export function relaunchLost(state, { now = Date.now(), start = startRun } = {})
     let next = null;
     if (!refused) {
       for (const f of spec.lockFiles ?? (spec.lockFile ? [spec.lockFile] : [])) releaseLock(f, it.id);   // the dead supervisor's locks
-      try {
-        const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, lockFiles: _ks, resumeSid: _rs, nudge: _n, ...rest } = spec;
-        if (spec.nudge) delete rest.promptText;
-        ({ run: next } = start({ ...rest, resumes: count + 1, resumeOf: it.id }));
-      } catch (e) { refused = e instanceof RunRefused ? `${e.code === 3 ? 'writer' : 'worker cap'}: ${e.message}` : `error: ${e.message}`; }
+      try { ({ run: next } = start(resumeSpec(spec, { resumes: count + 1, resumeOf: it.id }))); } catch (e) { refused = e instanceof RunRefused ? `${e.code === 3 ? 'writer' : 'worker cap'}: ${e.message}` : `error: ${e.message}`; }
     }
     const why = `${it.lost.cause}: ${it.lost.why}`;
     if (tryRecord(state, { kind: 'run', ev: 'resume', id: it.id, by: 'launcher', data: next ? { next, count: count + 1, max, why } : { refused, count, max, why } }) && next)
@@ -430,6 +458,7 @@ export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
     const why = `lost: ${it.lost?.why ?? 'no heartbeat'}; supervisor and executor gone, no end record`;
     if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause }) } })) continue;
     try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ }
+    dropEmptyBoot(state, it);
     out.push(it.id);
   }
   return out;
@@ -443,13 +472,6 @@ export function lostNotice(rows, project = '') {
   return { title: `${project ? project + ': ' : ''}${head}`, body: `${head}: ${rows.length} run${rows.length === 1 ? '' : 's'} lost, ${m} relaunched (${list})` };
 }
 
-/** the state dir and every sibling state dir with runs.jsonl: the projects that share this machine's worker caps (D11) */
-export function projectStates(state) {
-  const parent = path.dirname(path.resolve(state));
-  const states = new Set([path.resolve(state)]);
-  for (const d of fs.existsSync(parent) ? fs.readdirSync(parent) : []) if (fs.existsSync(path.join(parent, d, 'runs.jsonl'))) states.add(path.join(parent, d));
-  return [...states];
-}
 // running, non-interactive runs with a fresh (or late: hbLate) heartbeat in every sibling state dir with runs.jsonl (account-wide, D11)
 export function liveRuns(state, { staleMs = STALE_MS, now = Date.now() } = {}) {
   const live = [];
@@ -649,7 +671,8 @@ const startFields = (o, info) => ({
 const runTail = o => ({ budget_min: o.budgetMin, resumes: o.resumes || 0, resume_of: o.resumeOf, parent: o.parent, via: o.via, role: o.role, ...classStamp(o), q: o.q, tick_class: o.tickClass, trial: o.trial, fallback_of: o.fallbackOf, fallback: o.limitFallback,
   from_queue: o.fromQueue, requeue_of: o.requeueOf, after: o.after?.length ? o.after : undefined, inputs: o.inputs?.length ? o.inputs : undefined,
   priority: o.priority, nudge: o.nudge, slop_of: o.slopOf, dod_of: o.dodOf, dod_ready: o.dod ? { mode: o.dod.mode, ok: o.dod.ok, missing: o.dod.missing } : undefined,   // META-DOD 1: the Ready verdict + the Done-check resume
-  critique: o.critique, floor: o.floor, part_of: o.part_of,   // part_of: norn run --part-of (lane-collide SPEC 4.4); floor: the worker floor raised this run (floor.mjs); META-DOD 3: a plan review ({ of: the plan run, plan: its file }; critique.mjs)
+  critique: o.critique, floor: o.floor, from_row: o.fromRow, part_of: o.part_of,   // from_row: settings-models S8 - the model / effort came from the class's routing row ({ class, parts }; launchpolicy.mjs rowFor)
+      // part_of: norn run --part-of (lane-collide SPEC 4.4); floor: the worker floor raised this run (floor.mjs); META-DOD 3: a plan review ({ of: the plan run, plan: its file }; critique.mjs)
     // slop_of: the run-end slop resume
   replaces: o.replaces,
   launch_profile: o.profile?.name || 'full', memory: o.memory === 'off' ? 'off' : undefined, at_fill: o.atFill });   // memory: META-PRACTICE-P1 (auto memory off for this launch)   // launch_profile: the profile EVERY run launched with (launchpolicy.mjs profileOf; no profile = full) - overhead-audit S1: a floor is judged against it   // replaces: META-AUTONOMY R1 (norn requeue)
@@ -664,6 +687,9 @@ function withFloor(o) {
   return r.raised ? { ...o, model: r.model, effort: r.effort, floor: { ...(o.floor || {}), ...r.raised } } : o;
 }
 const floorNotice = o => (o.floor ? [`raised to the worker floor: ${Object.entries(o.floor).map(([k, [a, b]]) => `${k} ${a || '(default)'} -> ${b}`).join(', ')}`] : []);
+// settings-models S5: an owner's run on a --model its harness's live list does not offer starts as asked; its record carries the note
+// (launchargs.mjs modelOfferNote, set by norn.mjs runSpec)
+const offerNotice = o => (o.offerNote ? [o.offerNote] : []);
 // model-limits S1: a run moved off a model out of quota says so (printed after STARTED, kept on the start record's warnings)
 const limitNotice = o => (o.limitFallback ? [`${o.limitFallback.from.charAt(0).toUpperCase()}${o.limitFallback.from.slice(1)} out of quota until ${o.limitFallback.until}: started on ${o.limitFallback.to} instead (policy.fallbacks)`] : []);
 const fableNotice = o => (isFable(o) ? [`Fable (${o.model || o.executor}) is the cost class: use it for the hardest long work only (the Spend page counts the week's Fable runs)`] : []);
@@ -943,7 +969,7 @@ export function startRun(o) {
     // META-GTP-MAIL piece 3: a nudge resumes the SAME session (claude --resume <sid> keeps its id unless --fork-session)
     const session_id = o.resumeSid || (info.harness === 'claude' || info.harness === 'fake' ? crypto.randomUUID() : null);
     const resumes = o.resumes || 0;
-    const warnings = [...notesWarnings(o), ...floorNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];   // META-DOD 1: policy.dod.ready warn
+    const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];   // META-DOD 1: policy.dod.ready warn
     // WORK-SIZING S1: the context marks the run starts under, on its record (enforcement still reads the live policy: ctxlimit.mjs)
     const ctx_marks = info.harness === 'claude' || info.harness === 'fake' ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
     const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...dw, log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
@@ -974,7 +1000,7 @@ export function startRun(o) {
       throw new RunError(why);
     }
     let pid = away?.pid;
-    if (!away) { const sup = spawn(process.execPath, [SUPERVISOR, specFile], { detached: true, stdio: 'ignore', windowsHide: true, cwd: o.worktree }); sup.unref(); pid = sup.pid; }
+    if (!away) pid = startSupervisor(specFile, { cwd: o.worktree, boot: bootPath(log) });   // a breakaway start (jobguard.cs Spawn) hands on no output: no boot file
     // the hb names the supervisor from its birth: a stop before its first beat (node start-up takes seconds on a loaded box) must
     // still kill it - a nameless hb left it and its executor alive for ever (CIRED-60fa8b6 R2). Its own beat (with the executor
     // pid) wins: the launcher writes only while the hb still names no supervisor.
@@ -1027,6 +1053,14 @@ export function liveBudget(spec) {
     throw new RunError(`budget ${fwd(f)} unreadable (${e.message}): held until it parses`);
   }
 }
+// RM-b-14: the spec of a resume (hand-off, fix, nudge, a lost run's relaunch) from its old run's spec, under the budget file of NOW - the
+// owner's budget change must reach a resume, never the copy the first run started under; a file that does not parse throws (liveBudget)
+export function resumeSpec(spec, extra = {}, { env = process.env } = {}) {
+  const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, lockFiles: _ks, resumeSid: _rs, nudge: _n, budget: _b, ...rest } = spec;
+  if (spec.nudge) delete rest.promptText;   // a nudged run's mail prompt is its own, never its resume's
+  const budget_file = path.resolve(spec.budget_file ?? machineBudgetFile(env));
+  return { ...rest, budget_file, budget: liveBudget({ budget_file }), ...extra };
+}
 /**
  * Record a queued run (RUN event `queue`: the start fields + not_before, requeue_of) and keep its launch spec beside the run specs.
  * o: a startRun spec + notBefore? (ISO; the fill waits until then) + requeueOf? (the limit-exit run it repeats). Returns { run, position }.
@@ -1044,7 +1078,7 @@ export function queueRun(o) {
     try { checkRefs(o.state, o.after, o.inputs); } catch (e) { if (e instanceof AfterError) throw new RunError(e.message); throw e; }
   }
   const { queue: _q, notBefore, run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, lockFiles: _ks, fromQueue: _fq, now: _n, budget: _b, ...spec } = o;
-  const ev = record(o.state, { kind: 'run', ev: 'queue', by: 'launcher', data: drop({ ...startFields(o, info), ...runTail(spec), not_before: notBefore, warnings: [...floorNotice(o), ...fableNotice(o)].length ? [...floorNotice(o), ...fableNotice(o)] : undefined }) });
+  const ev = record(o.state, { kind: 'run', ev: 'queue', by: 'launcher', data: drop({ ...startFields(o, info), ...runTail(spec), not_before: notBefore, warnings: [...floorNotice(o), ...offerNotice(o), ...fableNotice(o)].length ? [...floorNotice(o), ...offerNotice(o), ...fableNotice(o)] : undefined }) });
   const file = queueSpecPath(o.state, ev.id);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(spec, null, 1));
@@ -1404,41 +1438,7 @@ export function classifyLimit(text, pats, now = new Date()) {
   return { reset, line, model: limitModelOf(line) };   // model-limits S1: "your Fable limit" closes Fable only (limitgate.mjs)
 }
 
-// ---------- stop / kill tree ----------
-// POSIX = taskkill /T: the group of pid is frozen first (it spawns nothing more), then every descendant's group and the descendant
-// itself die, then pid's group. A detached child leads its own group (the supervisor's executor), so a group kill alone missed it
-// when the caller did not know its pid yet - a stop that read the hb just before the first beat (CIRED-b2caf4d).
-const signal = (pid, sig) => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* gone */ } } };
-const PS = ['-A', '-o', 'pid=', '-o', 'ppid='];
-function descendants(pid, psOut = spawnSync('ps', PS, { encoding: 'utf8' }).stdout) {
-  const kids = {};
-  for (const l of (psOut || '').split('\n')) { const [c, p] = l.trim().split(/\s+/).map(Number); if (c && p) (kids[p] ||= []).push(c); }
-  const out = [], todo = [pid];
-  while (todo.length) for (const c of kids[todo.pop()] || []) if (!out.includes(c)) { out.push(c); todo.push(c); }
-  return out;
-}
-// DEC-1088: every tree kill is receipted first (kills.mjs: one line per process of the tree in rc's kills.jsonl). rc = { state | file,
-// killer, reason }; returns the receipted rows ({ pid, name, cmd, ppid }) - [] for no pid.
-export function killTree(pid, rc) {
-  if (!Number.isInteger(pid) || pid <= 0) return [];
-  const rows = receiptTree(pid, rc, procList());
-  if (process.platform === 'win32') { spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 30000 }); return rows; }
-  signal(pid, 'SIGSTOP');
-  for (const c of descendants(pid)) signal(c, 'SIGKILL');
-  signal(pid, 'SIGKILL');
-  return rows;
-}
-const execA = (cmd, args) => new Promise(ok => execFile(cmd, args, { encoding: 'utf8', windowsHide: true, timeout: 15000 }, (e, out) => ok(String(out || ''))));
-/** killTree off the event loop (the dash server's stop): listing, taskkill / ps as async children */
-export async function killTreeAsync(pid, rc) {
-  if (!Number.isInteger(pid) || pid <= 0) return [];
-  const rows = receiptTree(pid, rc, await procListAsync());
-  if (process.platform === 'win32') { await execA('taskkill', ['/PID', String(pid), '/T', '/F']); return rows; }
-  signal(pid, 'SIGSTOP');
-  for (const c of descendants(pid, await execA('ps', PS))) signal(c, 'SIGKILL');
-  signal(pid, 'SIGKILL');
-  return rows;
-}
+// ---------- stop ----------
 const SYNC_IO = { record: (s, ev) => record(s, ev), kill: killTree, unlink: f => { try { fs.unlinkSync(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLock };
 const ASYNC_IO = { record: (s, ev) => recordAsync(s, ev), kill: killTreeAsync, unlink: async f => { try { await fs.promises.unlink(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLockAsync };
 

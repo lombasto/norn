@@ -117,13 +117,15 @@ test('profiles are raised to the floor in force; the check-in prompt names it', 
 });
 
 test('the check-in floor (policy CHECKIN_FLOOR): a check-in model or effort below it is listed, never refused or raised', () => {
-  assert.deepEqual(CHECKIN_FLOOR, { model: 'claude-opus-5-5', effort: 'medium' });
+  assert.deepEqual(CHECKIN_FLOOR, { model: 'claude-sonnet-5-5', effort: 'medium' }, 'Q-a-111: Sonnet 5.5 at medium');
   assert.deepEqual(checkinBelowFloor(merged({}, {})), [], 'the defaults (Opus 5.5, medium) meet it');
+  assert.deepEqual(checkinBelowFloor(merged({ checkin_model: 'claude-sonnet-5-5', checkin_effort: 'medium' }, {})), [], 'Sonnet 5.5 at medium: no notice');
   assert.deepEqual(checkinBelowFloor(merged({ checkin_model: 'claude-fable-5-2', checkin_effort: 'high' }, {})), []);
-  const low = merged({ checkin_model: 'claude-sonnet-5-5', checkin_effort: 'low' }, {});
-  assert.deepEqual(checkinBelowFloor(low).map(r => [r.key, r.value, r.to]), [['checkin_model', 'claude-sonnet-5-5', 'claude-opus-5-5'], ['checkin_effort', 'low', 'medium']]);
+  const low = merged({ checkin_model: 'claude-haiku-5-5', checkin_effort: 'low' }, {});
+  assert.deepEqual(checkinBelowFloor(low).map(r => [r.key, r.value, r.to]), [['checkin_model', 'claude-haiku-5-5', 'claude-sonnet-5-5'], ['checkin_effort', 'low', 'medium']]);
+  assert.deepEqual(checkinBelowFloor(merged({ checkin_model: 'claude-sonnet-5-5', checkin_effort: 'low' }, {})).map(r => r.key), ['checkin_effort'], 'low effort on Sonnet is still flagged');
   assert.ok(applySettings(merged({}, {}), { checkin_model: 'claude-sonnet-5-5', checkin_effort: 'low' }), 'a save below it goes through (the review warns)');
   assert.deepEqual(floorChanges(merged({}, {}), { checkin_model: 'claude-sonnet-5-5' }).raised, [], 'the worker floor does not raise it');
   assert.deepEqual(belowFloor(merged({ ...FLOOR, checkin_model: 'claude-sonnet-5-5' }, {})).map(r => r.key).filter(k => k.startsWith('checkin_')), [], 'not a worker setting');
-  for (const k of ['checkin_model', 'checkin_effort']) assert.match(SETTINGS.find(s => s.key === k).help, /check-in floor \(claude-opus-5-5, effort medium\)/);
+  for (const k of ['checkin_model', 'checkin_effort']) assert.match(SETTINGS.find(s => s.key === k).help, /check-in floor \(claude-sonnet-5-5, effort medium\)/);
 });

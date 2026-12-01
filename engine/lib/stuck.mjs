@@ -23,7 +23,9 @@ const iso = t => new Date(t).toISOString();
  * runs: the item's reached runs (fold items); merges: [ms] (a merged / installed deliverable's round end, a MERGE run ended done).
  * -> { fires [{ ts, threshold, value }] (every crossing, all episodes - the replay), episode { runs, first, row, reasons, fired } }.
  * A round = a started work run (not a merge run, not a helper, not an approach review). done breaks the stopped row; handoff / lost / killed neither
- * count nor break. Each threshold fires once per episode (an episode ends at a merge).
+ * count nor break. Each threshold fires once per episode (an episode ends at a merge) and stays fired until that merge.
+ * DEC-a-808: time alone never makes an item stuck - days_without_merge fires at t only while the episode is alive (a round of it
+ * started less than d days before t); one old round and nothing since is idle (roadmap D4), not stuck.
  */
 export function stuckTimeline(runs, merges, pol, now = Date.now()) {
   // an approach-review run is never a round of the flag it reviews (#161: its stop counted its model as stuck and voided its verdict)
@@ -33,15 +35,16 @@ export function stuckTimeline(runs, merges, pol, now = Date.now()) {
     .filter(e => e.t).sort((a, b) => a.t - b.t || a.k - b.k);
   const fires = [];
   let ep = null, lastMerge = null;
-  const fresh = () => ({ runs: 0, first: null, row: 0, reasons: [], rounds: [], fired: {} });
+  const fresh = () => ({ runs: 0, first: null, last: null, row: 0, reasons: [], rounds: [], fired: {} });
   const fire = (t, threshold, value) => { if (ep.fired[threshold]) return; ep.fired[threshold] = t; fires.push({ ts: iso(t), threshold, value }); };
-  const days = t => { const d = Number(pol.days_without_merge); if (d > 0 && ep?.first && ep.first + d * DAY <= t) fire(ep.first + d * DAY, 'days_without_merge', d); };
+  // alive on [last, last + d): first + d reached with a later round already started, or a round started after first + d (at its start)
+  const days = t => { const d = Number(pol.days_without_merge); if (d > 0 && ep?.first && ep.last > ep.first && ep.first + d * DAY <= t) fire(Math.max(ep.first + d * DAY, ep.last), 'days_without_merge', d); };
   for (const e of evs) {
     days(e.t);
     if (e.k === 0) { ep = null; lastMerge = e.t; continue; }
     ep ||= fresh();
     if (e.k === 1) {
-      ep.runs++; ep.first ??= e.t;
+      ep.runs++; ep.first ??= e.t; ep.last = e.t;
       if (Number(pol.runs_without_merge) > 0 && ep.runs === Number(pol.runs_without_merge)) fire(e.t, 'runs_without_merge', ep.runs);
       continue;
     }
@@ -66,8 +69,9 @@ export function stuckOf(runs, merges, pol, now, { past = false } = {}) {
 }
 
 /** the merges an item's reach shows: a branch's latched merges, every round's (land-reuse, DEC-b-56: a reused deliverable keeps them
- * after a newer DONE); a merged / installed branch with none latched yet (git found it) at its round's end; a MERGE run ended done */
-export const mergesOf = (runs, branches) => [...branches.flatMap(b => b.merges.length ? b.merges : ['merged', 'installed'].includes(b.state) ? [b.ts] : []),
+ * after a newer DONE); a branch on main with none latched (git found it, or superseded) at its round's end, else when main got it
+ * (DEC-a-808: a branch on main IS a merge of the episode); a MERGE run ended done */
+export const mergesOf = (runs, branches) => [...branches.flatMap(b => b.merges.length ? b.merges : b.on_main ? [b.ts ?? b.on_main_ts] : []),
   ...runs.filter(r => isMergeRun(r.data) && r.state === 'exited' && r.end?.outcome === 'done').map(endOf)].filter(Boolean);
 
 export const stuckWords = s => `${s.runs} runs, ${s.days} days, ${s.stopped_row} stopped in a row`;
@@ -139,7 +143,7 @@ export function reviewBrief(id, node, runs) {
     `Record the answer: norn rec add decision --lane <lane> --question "${id} approach review" --choice "<keep | change: ...>" --why "<...>" --approach-review ${id}`,
     `As this review run (role worker, stage ${REVIEW_STAGE}) you may record exactly this one decision yourself; the owner may record it too.`,
     'It frees the item only from the owner or from a run of another executor or model than the stuck rounds.', '',
-    'Scope: none (a review; no code). Tests: none. Done: the decision recorded.'].join('\n');
+    'Scope: none (a review; no code)', 'Tests: none', 'Done: the decision recorded.'].join('\n');
 }
 
 /** norn stuck --replay: every crossing of the item's history, from its own local state */

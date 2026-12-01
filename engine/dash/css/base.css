@@ -254,6 +254,9 @@ details summary{cursor:pointer}
 .mini{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mute);min-width:0;max-width:100%}
 .srow .sc select{max-width:100%}   /* settings-models S2: a model option reads its words, longer than a phone */
 .mini>span{display:flex;gap:4px;align-items:center}
+.mini>span{flex-wrap:wrap}.mchip{display:inline-flex;min-width:0;max-width:100%}.mchip:empty{display:none}   /* settings-models S5: a model cell's one chip slot; the cell wraps at 390 px */
+.model-lists{margin:4px 0 0;padding-left:18px}
+.ranline{flex-basis:100%;overflow-wrap:anywhere}.routing-peers{margin:4px 0 0;padding-left:18px}button.peerlink{background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}   /* settings-models S6: what the class ran on, under its row; the other projects compared */
 .mod{font-size:11px;font-weight:600;color:var(--warn)}
 .tag{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--mute);white-space:nowrap}
 input.num{width:110px}input.text{width:220px}input.wide{width:320px}
@@ -302,7 +305,7 @@ button.reset{padding:2px 8px}
 .hljs-number,.hljs-literal,.hljs-built_in,.hljs-type{color:var(--warn)}.hljs-comment,.hljs-quote,.hljs-meta{color:var(--mute);font-style:italic}
 .hljs-title,.hljs-section,.hljs-function .hljs-title{color:var(--run)}.hljs-attr,.hljs-variable,.hljs-attribute,.hljs-name,.hljs-property{color:var(--run)}.hljs-deletion{color:var(--bad)}
 a.rid,span.rid{display:inline-block;padding:0 6px;border-radius:9px;font:600 12px ui-monospace,Consolas,monospace;text-decoration:none;background:var(--soft);color:var(--ink);border:1px solid var(--line)}
-a.rid.r-dec{background:var(--ok-bg);color:var(--ok)}a.rid.r-dir{background:var(--codex-bg);color:var(--codex)}a.rid.r-run{background:var(--run-bg);color:var(--run)}a.rid.r-q{background:var(--warn-bg);color:var(--warn)}
+a.rid.r-dec{background:var(--ok-bg);color:var(--ok)}a.rid.r-dir{background:var(--codex-bg);color:var(--ink);border-color:var(--codex)}a.rid.r-run{background:var(--run-bg);color:var(--run)}a.rid.r-q{background:var(--warn-bg);color:var(--warn)}
 a.rid.r-dlv{background:var(--warn-bg);color:var(--warn)}
 /* Ledger (LEDGER-UX R1): one row per entry in the Records look; long text wraps, no horizontal scroll at phone width */
 .ledtab .ledt{width:86px;white-space:nowrap}.ledtab .ledk{width:100px}.ledtab .ledk .id{margin-top:3px}

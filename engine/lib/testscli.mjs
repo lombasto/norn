@@ -20,7 +20,7 @@ import { outputReplay, replayLines } from './outreplay.mjs';
 import { defaultProjectsDir } from './billing.mjs';
 
 export const TESTS_USAGE = 'usage: norn tests history [--points N] | check --base REF | for FILE... | index | run [FILE...] [--changed [--base REF]] [-- node flags] | output-replay [--since YYYY-MM-DD]    '
-  + '[--project P | --state D] [--repo DIR] [--json]   (check = the merge-time copy-paste advisory of the changed test files, exit 0; for = the test files that cover each FILE, from impact.json; '
+  + '[--project P | --state D] [--repo DIR] [--json]   (check = the merge-time copy-paste advisory of the changed test files (node:test or pytest), exit 0; for = the test files that cover each FILE, from impact.json; '
   + 'index = cases.json, impact.json and times.json: every test case, what each test file reaches, the median time per file; '
   + 'run = node:test files (any FILE that imports node:test, in any repo) through the machine\'s result cache under policy.tests, --changed adds the files policy.tests.mode picks for the change; exit 1 = a red; '
   + 'output-replay = what trimming command logs would have saved on the project\'s recorded runs since a day (default 31 days back) and the S2 gate, into <state>/trim/replay.json)';
@@ -29,8 +29,8 @@ const POSITIONAL = new Set(['for', 'run']);   // for: the files to look up; run:
 const fwd = s => s.split('\\').join('/');
 const TEST_GLOB = /^tests\/[^/]+\.test\.mjs$/;
 const NODE_TEST = /['"]node:test['"]/;   // `run`: a named file is a node:test file when it imports node:test
-// check reads tests/*.test.mjs: a pytest project (Solve Shack) is told so, rather than "no test file changed" on every merge
-const NOT_NODE = (repo, kind) => `this project's suite is ${kind ? `a ${kind} suite` : 'neither a node:test suite (tests/*.test.mjs) nor a pytest suite (tests/test_*.py)'} (${repo}): the merge check reads node:test only - nothing checked`;
+// check reads a node:test or a pytest suite: any other folder is told so, rather than "no test file changed" on every merge
+const NO_SUITE = repo => `this project's folder holds neither a node:test suite (tests/*.test.mjs) nor a pytest suite (tests/test_*.py) (${repo}) - nothing checked`;
 
 function parse(verb, argv) {
   const spec = [...FLAGS[verb], 'project', 'state', 'repo', 'json!'], f = { _: [] };
@@ -46,8 +46,17 @@ function parse(verb, argv) {
 const git = (repo, args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', windowsHide: true, timeout: 120000, maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const readJson = readJsonS;   // META-DASH-ASYNC R1: snapshot-aware (lib/fsnap.mjs)
 const writeJson = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(v)); fs.renameSync(t, f); };
+// check, per suite kind: the changed test files vs base, the corpus they are judged against (minus the changed: texts) and the tokenizer's lang.
 // --relative: from a monorepo project's folder the names are relative to it (as tests/x.test.mjs), never the repo's top
-const changedTests = (repo, base) => git(repo, ['diff', '--name-only', '--relative', '--diff-filter=AMD', base, '--', 'tests']).split('\n').map(fwd).filter(f => TEST_GLOB.test(f));
+const diffNames = (repo, base, ...only) => git(repo, ['diff', '--name-only', '--relative', '--diff-filter=AMD', base, ...only]).split('\n').map(fwd);
+const PYTEST_ANY = f => PYTEST_FILE.test(f) || /(^|\/)conftest\.py$/.test(f);   // conftest.py too: fixtures copied between conftests are the usual clone
+const SUITES = {
+  'node:test': { lang: 'js', changed: (repo, base) => diffNames(repo, base, '--', 'tests').filter(f => TEST_GLOB.test(f)),
+    corpus: (repo, texts) => fs.readdirSync(path.join(repo, 'tests')).filter(x => x.endsWith('.test.mjs')).map(x => `tests/${x}`).filter(x => !texts[x]) },
+  // pytest: test_*.py / *_test.py anywhere under the project folder, not only tests/
+  pytest: { lang: 'python', changed: (repo, base) => diffNames(repo, base).filter(PYTEST_ANY),
+    corpus: (repo, texts) => git(repo, ['ls-files']).split('\n').map(fwd).filter(x => PYTEST_ANY(x) && !texts[x]) },
+};
 
 // ---------- history: tests vs code over git (the Tests tab's charts) ----------
 // one test case per match: node:test / mocha / jest test( it(, pytest def test_, Rust #[test], Go func TestX(
@@ -78,16 +87,21 @@ export function gitHistory(repo, { ref = 'HEAD', points = 24 } = {}) {
 
 // ---------- check: copy-paste (jscpd-style, built-ins only), token windows that also occur elsewhere ----------
 const TOKEN = /[A-Za-z_$][\w$]*|\d+(\.\d+)?|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`|\S/g;
-/** tokens of JS source without comments; literals stay as written (jscpd's default "strict" mode compares them) */
-const tokens = src => String(src).replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:\\])\/\/[^\n]*/g, '$1').match(TOKEN) ?? [];
+const blank = s => s.replace(/[^\n]/g, ' ');   // a comment's characters as spaces: the tokens' offsets and lines stay
+const PY_COMMENT = /('''[\s\S]*?'''|"""[\s\S]*?"""|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")|#[^\n]*/g;   // a string is matched first, so its `#` stays
+/** src with its comments blanked: 'js' `/* *\/` and `//`; 'python' `#` outside strings (its `//` is floor division) */
+const uncomment = (src, lang) => (lang === 'python' ? String(src).replace(PY_COMMENT, (m, str) => str ?? blank(m))
+  : String(src).replace(/\/\*[\s\S]*?\*\//g, blank).replace(/(^|[^:\\])\/\/[^\n]*/g, (m, p) => p + blank(m.slice(p.length))));
+/** tokens of source without comments; literals stay as written (jscpd's default "strict" mode compares them) */
+const tokens = (src, lang) => uncomment(src, lang).match(TOKEN) ?? [];
 /**
  * the share of `src`'s tokens inside a window of `min` tokens (jscpd's default min-tokens 50) that occurs twice - in src itself
  * or in one of `others` (texts). -> { pct, tokens, dup_tokens, clones: [{ line, with }] (the first line of each cloned run) }
  */
-export function copyPaste(src, others = [], { min = 50 } = {}) {
-  const t = tokens(src), seen = new Map();
+export function copyPaste(src, others = [], { min = 50, lang = 'js' } = {}) {
+  const t = tokens(src, lang), seen = new Map();
   const key = (a, i) => a.slice(i, i + min).join('\u0001');
-  others.forEach((o, k) => { const a = tokens(o.text); for (let i = 0; i + min <= a.length; i++) if (!seen.has(key(a, i))) seen.set(key(a, i), o.name ?? `other ${k}`); });
+  others.forEach((o, k) => { const a = tokens(o.text, lang); for (let i = 0; i + min <= a.length; i++) if (!seen.has(key(a, i))) seen.set(key(a, i), o.name ?? `other ${k}`); });
   const own = new Map(), dup = new Uint8Array(t.length), hits = [];
   for (let i = 0; i + min <= t.length; i++) {
     const k = key(t, i), w = seen.get(k) ?? (own.has(k) && i - own.get(k) >= min ? 'itself' : null);
@@ -96,7 +110,7 @@ export function copyPaste(src, others = [], { min = 50 } = {}) {
   }
   const n = dup.reduce((a, b) => a + b, 0);
   // token index -> line: count newlines before each hit's first token
-  const pos = [], re = new RegExp(TOKEN.source, 'g'), body = String(src).replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' ')).replace(/(^|[^:\\])\/\/[^\n]*/g, (m, p) => p + ' '.repeat(m.length - p.length));
+  const pos = [], re = new RegExp(TOKEN.source, 'g'), body = uncomment(src, lang);
   let m; while ((m = re.exec(body))) pos.push(m.index);
   const lineOf = i => body.slice(0, pos[i] ?? 0).split('\n').length;
   const clones = hits.filter((h, k) => k === 0 || h.i > hits[k - 1].i + 1).map(h => ({ line: lineOf(h.i), with: h.with }));
@@ -104,8 +118,8 @@ export function copyPaste(src, others = [], { min = 50 } = {}) {
 }
 const COPY_PCT = 25;
 /** texts: { file: source } of the changed test files, corpus: [{ name, text }] of the others -> a tests-copy-paste advisory per file over COPY_PCT */
-const mergeCheck = (texts, corpus) => Object.entries(texts).flatMap(([file, text]) => {
-  const c = copyPaste(text, corpus.filter(o => o.name !== file));
+const mergeCheck = (texts, corpus, lang) => Object.entries(texts).flatMap(([file, text]) => {
+  const c = copyPaste(text, corpus.filter(o => o.name !== file), { lang });
   return c.pct > COPY_PCT ? [advisory({ phase: 'TESTS', check: 'copy-paste', key: 'tests-copy-paste', severity: 'low', surface: 'test file', path: file,
     why: `${c.pct}% of its tokens are in a 50-token run that is repeated (limit ${COPY_PCT}%)`, source: 'owner DIR-19 + DIR-47 (lean tests); jscpd min-tokens 50',
     items: c.clones.slice(0, 10).map(x => ({ line: x.line, text: `same as ${x.with}` })), fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases', kind: 'drafts' } })] : [];
@@ -175,15 +189,16 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
     print(h, [`${h.length} day(s) of history; ${l ? `${l.day}: ${l.tests} test cases, ${l.test_lines} test lines vs ${l.code_lines} code lines (${(l.test_lines / (l.code_lines || 1)).toFixed(2)}:1)` : 'no commits'}`]);
     return 0;
   }
-  // check: the test files the branch changed vs --base, each against the rest of tests/ - advisory, a merge goes on whatever it finds
-  if (kind !== 'node:test') { print({ list: [], suite: kind ?? false }, [`tests check: ${NOT_NODE(repo, kind)}`]); return 0; }
+  // check: the test files the branch changed vs --base, each against the suite's other test files - advisory, a merge goes on whatever it finds
+  const suite = SUITES[kind];
+  if (!suite) { print({ list: [], suite: false }, [`tests check: ${NO_SUITE(repo)}`]); return 0; }
   if (!f.base) { err('error: check needs --base REF'); return 2; }
-  const changed = changedTests(repo, f.base);
+  const changed = suite.changed(repo, f.base);
   if (!changed.length) { print({ list: [] }, ['tests check: no test file changed']); return 0; }
-  const texts = Object.fromEntries(changed.filter(x => fs.existsSync(path.join(repo, x))).map(x => [x, fs.readFileSync(path.join(repo, x), 'utf8')]));
-  const corpus = fs.readdirSync(path.join(repo, 'tests')).filter(x => x.endsWith('.test.mjs')).map(x => `tests/${x}`).filter(x => !texts[x])
-    .map(x => ({ name: x, text: fs.readFileSync(path.join(repo, x), 'utf8') }));
-  const list = crossings(w.state, mergeCheck(texts, corpus));
+  const read = x => fs.readFileSync(path.join(repo, x), 'utf8');
+  const texts = Object.fromEntries(changed.filter(x => fs.existsSync(path.join(repo, x))).map(x => [x, read(x)]));
+  const corpus = suite.corpus(repo, texts).filter(x => fs.existsSync(path.join(repo, x))).map(x => ({ name: x, text: read(x) }));
+  const list = crossings(w.state, mergeCheck(texts, corpus, suite.lang));
   writeJson(path.join(dir, 'advisories.json'), { at: new Date().toISOString(), base: f.base, head: sha(), files: changed, list });
   print(list, [`tests check: ${changed.length} changed test file(s), ${list.length} advisory finding(s) - advisory, never a merge block`,
     ...list.map(a => `  ${a.new ? 'NEW ' : ''}${a.key} ${a.path ?? ''}: ${a.why}`)]);
@@ -253,7 +268,7 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
 }
 
 /** the tick's hook, each verb detached so the Tests tab fills without anyone running it: `norn tests history` (git only, cheap) once a day
- * (not while one started in the last 30 min); `norn tests index` (node:test suites) when impact.json is not at the repo's HEAD (not while one
+ * (not while one started in the last 30 min); `norn tests index` (node:test and pytest suites) when impact.json is not at the repo's HEAD (not while one
  * started in the last 10 min; the mark is the start time: the stamp tells a fresh map). -> the tick-log words | null */
 export function tickTests(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
   if (!p?.file) return null;
@@ -270,8 +285,8 @@ export function tickTests(p, state, { metaCmd, spawnFn, now = Date.now() } = {})
   if (!at || day(at) !== day(now)) said.push(start('history', 30 * 60e3));
   const home = p.root ? projectHome(p) : null, have = readJson(path.join(state, 'tests', IMPACT_FILE))?.sha;
   const head = () => { try { return git(home, ['rev-parse', '--short=12', 'HEAD']); } catch { return null; /* no git repo: no map to index */ } };
-  // a pytest / cargo index (no node:test suite), once made by hand, is kept at HEAD too
-  if (home && (suiteKind(home) === 'node:test' || have)) { const h = head(); if (h && h !== have) said.push(start('index', 10 * 60e3)); }
+  // a node:test or pytest suite is indexed from the first tick; any other (cargo), once indexed by hand, is kept at HEAD too
+  if (home && (['node:test', 'pytest'].includes(suiteKind(home)) || have)) { const h = head(); if (h && h !== have) said.push(start('index', 10 * 60e3)); }
   return said.filter(Boolean).join('; ') || null;
 }
 
