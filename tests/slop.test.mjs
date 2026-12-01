@@ -19,6 +19,7 @@ import { renderDigest } from '../engine/lib/views.mjs';
 import { settled } from './helpers/settled.mjs';
 import { waitFor } from './helpers/wait.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { NO_TOOL, noToolRules } from './helpers/slop.mjs';
 import { resolveShim } from '../engine/lib/paths.mjs';
 
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
@@ -115,15 +116,15 @@ test('every rule explains itself in plain words: what was found, why the rule ex
 
 test('norn slop check: each finding names what / why / fix once per rule and the waiver path with its fingerprint; --json blocks carry explain', () => {
   const fx = { base: { 'a.mjs': 'export const a = 1;\n' }, head: { 'a.mjs': 'export const a = 1;\n', 'a.mjs.orig': 'x\n', 'b.mjs.rej': 'y\n' } };
-  const repo = fixtureRepo(fx);
-  const c = spawnSync(process.execPath, [NORN, 'slop', 'check', '--diff', 'main..HEAD'], { cwd: repo, encoding: 'utf8', env: { ...process.env, META_ROOT: mkTmp('meta-slop-root-') } });
+  const repo = fixtureRepo(fx), root = mkTmp('meta-slop-root-'), pf = projectFile(noToolRules(root), repo);   // the installed tools off: the check installs nothing (DEC-a-810)
+  const c = spawnSync(process.execPath, [NORN, 'slop', 'check', '--diff', 'main..HEAD', '--project', pf], { cwd: repo, encoding: 'utf8', env: { ...process.env, META_ROOT: root } });
   assert.equal(c.status, 1, c.stdout + c.stderr);
   const x = explainOf('K15'), out = c.stdout;
   assert.match(out, /^BLOCK K15 `a\.mjs\.orig` /m);
   for (const s of [`what: ${x.what}`, `why:  ${x.why}`, `fix:  ${x.fix}`]) assert.equal(out.split(s).length - 1, 1, `once per rule: ${s}`);
   const fp = /^BLOCK K15 `a\.mjs\.orig` .*\[([0-9a-f]{16})\]$/m.exec(out)[1];
   assert.ok(out.includes(`norn rec add waiver --rule K15 --scope ${fp} --why`), 'the waiver path names the finding');
-  const j = spawnSync(process.execPath, [NORN, 'slop', 'check', '--diff', 'main..HEAD', '--json'], { cwd: repo, encoding: 'utf8', env: { ...process.env, META_ROOT: mkTmp('meta-slop-root-') } });
+  const j = spawnSync(process.execPath, [NORN, 'slop', 'check', '--diff', 'main..HEAD', '--json', '--project', pf], { cwd: repo, encoding: 'utf8', env: { ...process.env, META_ROOT: root } });
   const blocks = JSON.parse(j.stdout).blocks;
   assert.equal(blocks.length, 2);
   for (const b of blocks) assert.deepEqual(b.explain, x);
@@ -182,7 +183,7 @@ test('run end: a fake lane run that ends DONE with a BLOCK finding is resumed ON
   fs.writeFileSync(path.join(wt, 'a.txt.orig'), 'left by a merge\n'); git(wt, 'add', '-A'); git(wt, 'commit', '-q', '-m', 'oops');
   fs.writeFileSync(brief, 'mode: done\n');
   const id = startRun({ state, locksDir: path.join(root, 'locks'), executor: 'fake', lane: 'x', worktree: wt, notes, brief, hbMs: 150, staleMs: 3000,
-    policy: { auto_resume_max: 0, trigger_on_exit: false }, budget: {} }).run;
+    policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { project_dir: noToolRules(root) } }, budget: {} }).run;   // slop on, its installed tools off (DEC-a-810)
   const next = await waitFor(() => loadState(state).items[id]?.resume?.next, { what: 'the slop resume' });
   await waitFor(() => settled(loadState(state).items[next]), { what: 'the resumed run ends' });
   assert.equal(slopChecks(state).length, 1, 'the resumed run end reads the check stored at the same head and rule set (S2): no second check');
@@ -271,8 +272,7 @@ test('daily: the tick starts `norn slop daily` once a day; the report has absolu
   assert.equal(tickSlop(p, state, { metaCmd: NORN, spawnFn, now }), 'slop daily: started pid 42');
   assert.deepEqual(spawned[0].slice(1), ['slop', 'daily', '--project', p.file, '--state', state]);
   assert.equal(tickSlop(p, state, { metaCmd: NORN, spawnFn, now: now + 60e3 }), null, 'started 1 min ago: not again');
-  const env = { ...process.env, HOME: root, USERPROFILE: root, META_ROOT: root };
-  const { line, file } = dailyReport({ repo, state, env, now });
+  const { line, file } = dailyReport({ repo, state, now, tool: NO_TOOL });
   const md = fs.readFileSync(file, 'utf8');
   assert.match(md, /\| code \| 150 \| \+50 \(\+50\.0 %\) \|/);
   assert.match(md, /\| engine\/lib \| 150 \| \+50 \(\+50\.0 %\) \|/);

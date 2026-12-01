@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRules, effectiveRules, slopCheck, explainOf, replay, budget, budgetLines, PROVE, KIND_PARAMS } from '../engine/lib/slop/check.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { noToolRules } from './helpers/slop.mjs';
 import { fastRepo } from './helpers/git-fast.mjs';
 import { LINTERS } from '../engine/lib/slop/lang/index.mjs';
 
@@ -120,9 +121,12 @@ test('the budget (SPEC 5, PROVE): 1 hit in 50 merges passes BLOCK once rated rea
 });
 
 test('a check on a cold tool cache with no network holds the merge: LJ could not run (BLOCK), exit 1', () => {
-  const repo = repoOf({ 'a.mjs': 'export const a = 1;\n' }, { 'a.mjs': 'export const a = 2;\n' });
-  const r = spawnSync(process.execPath, [NORN, 'slop', 'check', '--ci', '--diff', 'main..HEAD'], { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 120000,
-    env: { ...process.env, META_ROOT: mkTmp('meta-slop-lint-cold-'), npm_config_offline: 'true' } });
+  const repo = repoOf({ 'a.mjs': 'export const a = 1;\n' }, { 'a.mjs': 'export const a = 2;\n' }), root = mkTmp('meta-slop-lint-cold-');
+  // LJ and the ast rules stay on (their offline npm ci is what this test is about); the secrets scan is off: no gitleaks download (DEC-a-810)
+  const pf = path.join(noToolRules(root, { keep: ['LJ', ...loadRules().filter(r => r.tool === 'ast-grep').map(r => r.id)] }), 'project.json');
+  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'kestrel', title: 'k', root: repo.split(path.sep).join('/'), ledger: '${root}/L.md', briefs_dir: '${root}', policy: {} }));
+  const r = spawnSync(process.execPath, [NORN, 'slop', 'check', '--ci', '--diff', 'main..HEAD', '--project', pf], { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 120000,
+    env: { ...process.env, META_ROOT: root, npm_config_offline: 'true' } });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.match(r.stdout, /^BLOCK LJ `\*` could not run: npm ci failed \(lock [0-9a-f]{12}\)/m);
   assert.match(r.stdout, /; could not run: .*\bLJ\b/);
