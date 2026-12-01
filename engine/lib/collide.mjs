@@ -75,7 +75,7 @@ const commonFile = (f, P) => inScope(f, P.commons);
 const commonGlob = (g, P) => literal(g).includes('/') && inScope(literal(g) + '\u0000', P.commons);
 const uncommon = (globs, P) => (globs || []).filter(g => !commonGlob(g, P));
 const files = (fs, P) => (fs || []).filter(f => !commonFile(f, P));
-const says = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+export const says = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const held = o => (o.state === 'unlanded' ? `${o.branch ? `branch ${o.branch} ` : ''}not merged${o.dlv ? ` (${o.dlv})` : ''}` : `${o.run ? `${o.run} ` : ''}${o.state}`);
 const condOf = o => (o.dlv ? `dlv:${o.dlv}:merged` : o.run ? `run:${o.run}:merged` : null);
 const exempt = { item: x => x.role !== 'work', territory: x => ['helper', 'none'].includes(x.role) || (x.scope?.length === 0 && !x.touched?.length), order: x => x.role !== 'work' && x.role !== 'landing' };

@@ -1,6 +1,6 @@
 // LANE-TRUTH (owner 2026-11-20, P0): one answer to "is this work on main" (dlvmerge.mjs landedOf / laneShipped) for every reader - the
 // Lanes row and board, the next line, the PR track, the Inbox, norn_inbox, the archive gate, the tick and another home's copies. One test
-// per evidence case of the brief (rm29, rm26, solve-shack model-tab-residual-trail, the done-not-merged count, the needs-you count)
+// per evidence case of the brief (rm29, rm26, solve-shack model-tab-residual-trail, the done-not-merged count, the controller to-act count)
 // plus the git fixtures: a cherry-equal branch, a branch deleted after its merged PR, a branch renamed norn/x -> norn/b/x.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ import { lanesView, boardOf, prStep } from '../engine/lib/lanes.mjs';
 import { laneNext, laneNow } from '../engine/lib/laneout.mjs';
 import { deliverablesView, latchMerged, mergeBacklog, loadDeliverables, onRunDone } from '../engine/lib/deliverables.mjs';
 import { dlvCopyRow } from '../engine/lib/roadmap.mjs';
-import { needsYou } from '../engine/lib/mcp.mjs';
+import { controllerTodo } from '../engine/lib/mcp.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { buildStatus } from '../engine/lib/status.mjs';
@@ -44,7 +44,7 @@ test('rm29: a parked lane whose PR merged reads shipped once - not parked, not n
   assert.equal(boardOf({ ...v, needs: 1 }, NOW), 'old', 'never Needs you / Parked, whatever asks about it');
   const h = laneHooks(state);
   assert.equal(laneAsksOwner(h, 'rm29', { parked: true }), false, 'no parked row in the Inbox');
-  assert.equal(needsYou(loadState(state).items['L:rm29'], h, state), null, 'norn_inbox says the same'); assert.equal(needsYou(loadState(state).items['L:rm29']), 'parked lane', 'without the hooks: as before');
+  assert.equal(controllerTodo(loadState(state).items['L:rm29'], h, state), null, 'norn_inbox says the same'); assert.equal(controllerTodo(loadState(state).items['L:rm29']), 'parked lane', 'without the hooks: as before');
   assert.equal(laneNow({ lane: 'rm29', items: loadState(state).items, rows: [{ id: d, lane: 'rm29', state: 'merged', prs: [{ number: 29, state: 'merged', merged_at: '2026-11-19T17:18:16Z' }] }], shipped: v.shipped }).next.words, 'shipped: PR #29 merged 2026-11-19');
   const out = tickLanes(state, { now: NOW, git: noGit });
   assert.deepEqual(out.map(x => [x.id, x.rule]), [['L:rm29', 'shipped']]); assert.equal(loadState(state).items['L:rm29'].state, 'archived');
@@ -118,7 +118,7 @@ test('needs you: a parked lane with shipped work, no branch left or nothing off 
   fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ refs: [{ name: 'norn/has-branch', merged: false }, { name: 'norn/on-main', merged: true }] }));
   assert.deepEqual(names.map(ask), [false, false, false, true]);
   const items = Object.values(loadState(state).items), h = laneHooks(state);
-  assert.equal(items.filter(i => needsYou(i, h, state)).length, 1, 'norn_inbox counts the one real item');
+  assert.equal(items.filter(i => controllerTodo(i, h, state)).length, 1, 'norn_inbox counts the one real item');
 });
 
 // ---------- the git fixtures ----------

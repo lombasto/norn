@@ -162,8 +162,63 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
     prs: github ? memo.prs ?? null : null, github, ms: Date.now() - t0, calls };
 }
 
+// ---------- run-closure S1: each ended run's own commits (data.base..end.head) against main ----------
+export const RUNS_DAYS = 30;
+const ENDED_RUN = ['exited', 'killed', 'lost'];
+/** the runs the scan answers: ended ones of the last RUNS_DAYS days, or whose lane is not archived */
+export function runsToScan(items, { now = Date.now(), days = RUNS_DAYS } = {}) {
+  const all = Object.values(items || {}), open = new Set(all.filter(i => i.kind === 'lane' && i.state !== 'archived').map(i => i.data?.name).filter(Boolean));
+  return all.filter(r => r.kind === 'run' && ENDED_RUN.includes(r.state) && (now - Date.parse(r.updated ?? '') < days * DAY || (r.data?.lane && open.has(r.data.lane))));
+}
+/**
+ * scanRuns(repo, runs (run records), { git, main_sha, prs, memo, progress }) -> { RUN-n: { own, on_main: none | yes | no | gone | unknown, how,
+ * took: { sha, at, pr } | null, reachable } }. own = the commits of base..head. none = base equals head (no git). yes = the head is an
+ * ancestor of main (how 'on main'; took = the first first-parent commit of main that contains it), or every own commit's patch is on
+ * main (`git cherry`, 'patches on main'), or a merged PR's head is this tip ('PR merged'). gone = not on main and on no branch.
+ * No data.base or no end.head: { own: null, on_main: 'unknown' }. memo.runs (mutated): per "base head", { v, main }: an on-main answer
+ * is kept for good (main only grows), any other is asked again when main moves. The git children run through the bounded pool.
+ */
+export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = null, prs = [], memo = {}, progress = () => {} } = {}) {
+  memo.runs ||= {};
+  const out = {}, keep = new Set(), ask = [];
+  const prOf = new Map((prs || []).filter(p => p.state === 'merged' && p.sha).map(p => [p.sha, p.number]));
+  for (const r of runs) {
+    const base = r.data?.base, head = r.end?.head;
+    if (!base || !head || !mainSha) { out[r.id] = { own: null, on_main: 'unknown', how: null, took: null, reachable: null }; continue; }
+    if (base === head) { out[r.id] = { own: 0, on_main: 'none', how: null, took: null, reachable: true }; continue; }
+    const k = `${base} ${head}`, e = memo.runs[k];
+    keep.add(k);
+    if (e && (e.v.on_main === 'yes' || e.main === mainSha)) out[r.id] = e.v; else ask.push({ id: r.id, base, head, k });
+  }
+  const answers = new Map();
+  await pool([...new Map(ask.map(a => [a.k, a])).values()], async ({ base, head, k }) => {
+    const n = await git(['rev-list', '--count', `${base}..${head}`], repo);
+    if (n === null) { answers.set(k, { own: null, on_main: 'gone', how: null, took: null, reachable: false }); progress(); return; }   // the commit itself is gone (gc'd)
+    const own = Number(n.trim()) || 0;
+    let v = null;
+    if ((await git(['merge-base', '--is-ancestor', head, mainSha], repo)) !== null) {
+      const L = lines(await git(['log', '--first-parent', '--ancestry-path', '--reverse', '--format=%H%x09%P%x09%ct%x09%s', `${head}..${mainSha}`], repo)), [sha, par, ct, ...subj] = (L[0] || '').split('\t');
+      // a fast-forward: the head itself sits on main's first-parent line (the first commit after it has it as its first parent)
+      const ff = !L.length || String(par).split(' ')[0] === head, at = ff ? (await git(['log', '-1', '--format=%ct', head], repo))?.trim() : ct;
+      const pr = Number(/(?:Merge pull request #|\(#)(\d+)/.exec(ff ? '' : subj.join('\t'))?.[1]) || prOf.get(head) || null;
+      v = { own, on_main: 'yes', how: 'on main', took: { sha: ff ? head : sha, at: at ? new Date(Number(at) * 1000).toISOString() : null, pr }, reachable: true };
+    } else {
+      const ch = await git(['cherry', mainSha, head, base], repo), cl = lines(ch);
+      if (ch !== null && cl.length > 0 && cl.every(l => l.startsWith('-'))) v = { own, on_main: 'yes', how: 'patches on main', took: null, reachable: null };
+      else if (prOf.has(head)) v = { own, on_main: 'yes', how: 'PR merged', took: { sha: null, at: null, pr: prOf.get(head) }, reachable: null };
+      else { const on = lines(await git(['for-each-ref', '--count=1', '--contains', head, '--format=%(refname)', 'refs/heads', 'refs/remotes'], repo)).length > 0; v = { own, on_main: on ? 'no' : 'gone', how: null, took: null, reachable: on }; }
+    }
+    memo.runs[k] = { v, main: mainSha };
+    answers.set(k, v);
+    progress();
+  });
+  for (const a of ask) out[a.id] = answers.get(a.k);
+  for (const k of Object.keys(memo.runs)) if (!keep.has(k)) delete memo.runs[k];   // a long-lived memo stays small
+  return out;
+}
+
 /** `norn branches --refresh` (and the tick's detached spawn): scan the project's repo, write <state>/branches.json. Never throws. */
-export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now() } = {}) {
+export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(), items = null } = {}) {
   const f = branchesFile(p.state), old = readBranches(p.state);
   try {
     const { repo, main, remote } = deliverableConfig(p);
@@ -171,7 +226,11 @@ export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(
     const memo = old?.memo || {};
     let n = 0;   // what a first scan learned survives a stop: the memo is written every 10 answers (the old facts stay until the scan ends)
     const progress = () => { if (++n % 10 === 0) save(f, { ...(old || { refs: [], worktrees: [] }), memo }); };
-    const out = save(f, { ...(await scanBranches(repo, { main, remote: remote || 'origin', git, gh, memo, now, progress })), memo });
+    const facts = await scanBranches(repo, { main, remote: remote || 'origin', git, gh, memo, now, progress });
+    // run-closure S1: the per-run facts (closure.mjs reads them); records unreadable = no runs section this pass, the branch facts still land
+    let runs;
+    try { runs = await scanRuns(repo, runsToScan(items || loadState(p.state).items, { now }), { git, main_sha: facts.main_sha, prs: facts.prs, memo, progress }); } catch { runs = old?.runs; }
+    const out = save(f, { ...facts, runs, memo });
     // git-perf S1: the slow landing rules of the deliverables (squash / rebase / content) run here, off the tick and the fill: every
     // reader keeps a tip's "not on main" answer across main moves (dlvmerge landedOn), this detached refresh asks them again
     try { deliverablesView({ stateDir: p.state, project: p, now, refresh: true }); } catch { /* the readers keep the last answers */ }
@@ -204,7 +263,8 @@ export function spawnRefresh(p, state, { spawnFn, mark = path.join(state, 'branc
  * branchesView({ facts, items (loadState().items), live (Set of live run ids), dlvs (loadDeliverables() values), project (name), home (the home id: lane L:b/x is x), now,
  * staleDays, exists (path -> bool) }) -> { at, error, rows, counts { state: n } }. A row: name, kind branch|worktree, where local|remote|both,
  * diverged, tip, ahead, behind, last, author, subject, merged, how, worktree { path, dirty, missing, primary } | null, lane { name, state } | null,
- * run (the lane's / worktree's newest run) | null, dlv { id, via branch|lane|name } | null, pr { number, state, url } | null, state, why, acts.
+ * run (the lane's / worktree's newest run) | null, dlv { id, via branch|lane|name } | null, pr { number, state, url } | null, live (a running / queued
+ * run on it: its id) | null, dropped { why, dec } | null (a `norn branches drop` ruling on this tip), state, why, acts.
  */
 export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], project = null, home = null, now = Date.now(), staleDays = STALE_DAYS, exists = p => fs.existsSync(p) } = {}) {
   if (!facts) return { at: null, error: null, rows: [], counts: {} };
@@ -218,7 +278,12 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
   }
   const isLive = r => !!r && (live.has(r.id) || r.state === 'queued' || r.state === 'claimed');
   // the words of the live run among rs (a running one first): "RUN-7 is running" / "RUN-9 is queued"; null when none is live
-  const liveWords = rs => { const xs = rs.filter(isLive), r = xs.find(x => live.has(x.id)) || xs[0]; return r ? `${r.id} is ${live.has(r.id) ? 'running' : 'queued'}` : null; };
+  const liveOf = rs => { const xs = rs.filter(isLive); return xs.find(x => live.has(x.id)) || xs[0] || null; };
+  const liveWords = rs => { const r = liveOf(rs); return r ? `${r.id} is ${live.has(r.id) ? 'running' : 'queued'}` : null; };
+  // run-closure S3: `norn branches drop` rulings (a decision naming the branch and its tip): one covers that tip only, a moved tip voids it
+  const drops = new Map();
+  for (const d of all.filter(i => i.kind === 'decision' && i.state === 'in-force' && i.data?.drop?.branch).sort((a, b) => idNum(a.id) - idNum(b.id))) drops.set(d.data.drop.branch, d);
+  const droppedOf = (name, tip) => { const d = drops.get(name); return d && d.data.drop.tip === tip ? { why: d.data.why, dec: d.id } : null; };
   const wtOf = new Map(facts.worktrees.filter(w => w.branch).map(w => [w.branch, w]));
   const prOf = new Map();
   for (const p of facts.prs || []) { const o = prOf.get(p.head); if (!o || (p.state === 'open' && o.state !== 'open') || (o.state !== 'open' && p.number > o.number)) prOf.set(p.head, p); }
@@ -242,7 +307,7 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
   const rows = facts.refs.map(r => {
     const tip = r.local || r.remote, wt = r.local ? wtOf.get(r.name) || null : null, l = laneOf(r.name, wt);
     const lr = l ? newest([...(runsOfLane.get(l.name) || [])]) : null, wr = wt ? newest([...(runsOfWt.get(pathKey(wt.path)) || [])]) : null;
-    const live1 = liveWords([lr, wr, ...(l ? runsOfLane.get(l.name) || [] : [])]);
+    const lrs = [lr, wr, ...(l ? runsOfLane.get(l.name) || [] : [])], live1 = liveWords(lrs);
     const lane = l ? { name: l.name, state: l.rec?.state ?? 'gone' } : null;
     const wtGone = l?.rec && l.rec.state !== 'archived' && l.rec.data?.worktree && r.local && !exists(l.rec.data.worktree);
     const lost = !l ? null : !l.rec ? `lane ${l.name} has runs but no LANE record` : lr && (lr.state === 'lost' || (lr.state === 'running' && !live.has(lr.id))) ? `lane ${l.name}'s last run ${lr.id} is lost`
@@ -253,7 +318,8 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     return { name: r.name, kind: 'branch', where: r.local && r.remote ? 'both' : r.local ? 'local' : 'remote', diverged: !!(r.local && r.remote && r.local.sha !== r.remote.sha),
       tip: tip.sha, ahead: r.ahead, behind: r.behind, last: tip.last, author: tip.author, subject: tip.subject, merged: r.merged, how: r.how,
       worktree: wt ? { path: wt.path, dirty: wt.dirty, missing: wt.missing, primary: wt.primary, head: wt.head } : null, lane, run: runBrief(lr || wr),
-      dlv: dv ? { id: dv.d.id, via: dv.via, branch: dv.d.data?.branch ?? null } : null, pr: pr ? { number: pr.number ?? null, state: pr.state ?? 'open', url: pr.url ?? null } : null, ...s };
+      dlv: dv ? { id: dv.d.id, via: dv.via, branch: dv.d.data?.branch ?? null } : null, pr: pr ? { number: pr.number ?? null, state: pr.state ?? 'open', url: pr.url ?? null } : null,
+      live: liveOf(lrs)?.id ?? null, dropped: droppedOf(r.name, tip.sha), ...s };
   });
   // detached worktrees (merge worktrees under state/<p>/mq, a hand checkout): one row each, with the run that used it
   for (const w of facts.worktrees.filter(x => !x.branch)) {
@@ -263,7 +329,7 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     const leftover = !s.state.match(/in progress|lost/) && (r || /\/mq\//.test(w.path)) ? { state: 'stale', why: r ? `left by ${r.id} (${r.end?.outcome ?? r.state})` : 'a merge worktree no run names' } : null;
     rows.push({ name: `(detached) ${path.basename(w.path)}`, kind: 'worktree', where: 'local', diverged: false, tip: w.head, ahead: null, behind: null, last: null, author: null, subject: null,
       merged: false, how: null, worktree: { path: w.path, dirty: w.dirty, missing: w.missing, primary: w.primary, head: w.head }, lane: r?.data?.lane ? { name: r.data.lane, state: laneByName.get(r.data.lane)?.state ?? 'gone' } : null,
-      run: runBrief(r), dlv: null, pr: null, ...(leftover || s) });
+      run: runBrief(r), dlv: null, pr: null, live: liveOf([r])?.id ?? null, dropped: null, ...(leftover || s) });
   }
   for (const x of rows) x.acts = actsOf(x, facts);
   sortBranches(rows);
@@ -350,6 +416,19 @@ export function adoptBranch(p, branch, { lane = null, by = 'dashboard' } = {}) {
   if (loadState(p.state).items['L:' + name]) throw new BranchActError(`lane ${name} exists already: pick another name`);
   const e = record(p.state, { kind: 'lane', ev: 'create', by, data: { name, branch, ...(x.worktree ? { worktree: x.worktree.path } : {}) } });
   return { lane: name, id: e.id };
+}
+
+/** run-closure S3: rule a branch's work given up - a decision naming the branch and its tip now (a new commit voids it). Nothing is deleted.
+ * -> { branch, tip, dec } */
+export function dropBranch(p, branch, { why, refs = [], by = 'owner' } = {}) {
+  if (!okName(branch)) throw new BranchActError('bad branch name', 400);
+  if (!why) throw new BranchActError('a drop needs --why', 400);
+  const x = rowNow(p, 'branch', branch);
+  if (x.merged) throw new BranchActError(`${branch} is merged: nothing to drop`);
+  if (x.live) throw new BranchActError(`${branch}: ${x.live} is live on it - stop it first`);
+  const e = record(p.state, { kind: 'decision', ev: 'create', by, data: { lane: x.lane?.name ?? branchSlug(branch), question: `drop the work of branch ${branch} at ${x.tip.slice(0, 9)}?`,
+    choice: 'drop', why, not_an_answer: true, ...(refs.length ? { refs } : {}), drop: { branch, tip: x.tip } } });
+  return { branch, tip: x.tip, dec: e.id };
 }
 
 // ---------- the CLI's text ----------

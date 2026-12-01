@@ -190,7 +190,7 @@ test('norn tick / norn status CLI on a project (dry), norn runs --unreviewed + r
   const state = path.join(t, 'state', 'demo');
   await waitFor(() => loadState(state).items['RUN-1']?.state === 'exited' && settled(loadState(state).items['RUN-1']));
   r = spawnSync(process.execPath, [META, 'runs', '--unreviewed', '--project', pj], { env, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /RUN-1 +exited +done +checkin/);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /RUN-1 +exited +done +unknown +checkin/);   // the 4th column: its closure state (closure.mjs)
   r = spawnSync(process.execPath, [META, 'runs', 'review', 'RUN-1', '--refs', 'Q-1', '--as', 'checkin', '--project', pj], { env, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   r = spawnSync(process.execPath, [META, 'runs', '--unreviewed', '--project', pj], { env, encoding: 'utf8' });

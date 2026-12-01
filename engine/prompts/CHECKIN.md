@@ -169,6 +169,13 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   its MERGE stage (P1) itself - do not stage it again. An `off-main` row is where that chain broke (a dirty worktree with unpushed
   commits, a refused push or merge-brief, a merge step that ended without landing it): act on it THIS pass - fix the cause and stage
   the merge, or ask the owner. A lane whose work is not on main cannot be archived without the owner's override.
+- An `unclosed-work` / `far-behind` row (`META branches --unclosed`): a branch or worktree whose work nothing carries (no run queued or
+  running, no open PR, no drop ruling), or a branch more than `deliverables.resolve_behind` behind main with unmerged work. Per row,
+  THIS pass, one of: queue its merge (its lane's MERGE stage), open its PR, adopt it into a lane (`META branches adopt <branch>`), or
+  rule it dropped with a why (`META branches drop <branch> --why W`; for an ended run's work `META runs drop RUN-n --why W --as checkin`).
+  A drop is a ruling: the work stays on its branch. Never delete a branch, a worktree or a commit for it.
+- The tick also archives a STOPPED lane whose closure is ready (its run made no commit, or its commits are on main; no uncommitted
+  files) once its run is reviewed, and a lane whose run was ruled dropped (worktree and branch kept).
 
 ## 3. Dispatch (only within caps; caps come from the BUDGET file + STATUS)
 - BEFORE a new lane or a new stage: `META collide plan` (once a pass; `--lane L --brief F` for a brief you just wrote).
@@ -198,6 +205,7 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   stop rule, time budget, the end: `norn done` / `--outcome stopped --why` / `--outcome handoff --handoff-file`; a hand-off without a `## Read next` list is refused) and its three Ready lines (DoR, policy.dod.ready):
   `Scope: <paths / globs the run may change>`, `Tests: <test files, or a command in backticks>` (the changed files' tests, never the full suite), `Done: <what done means>`; optional `Builds on: <the open work it builds on>` (`none` = it only cites it), read by the launcher's Ready check. At the run end Norn
   runs those Tests + the merge gate itself and checks the tree is clean and inside Scope: only that green record makes a DONE count.
+- A brief's work items go in a numbered list under `## Checklist` (the run's checklist; the worker states each in its NOTES `## Checklist`: `N. done - <evidence>` or `N. not done - <why>`); reading lists and start steps do not.
 - Launch: `META run --lane <l> --stage <S> --round <n> --executor <x> [--agent <a>] --model <m>
   --effort <e> --brief <f> --budget-min <n> [--item RM-n]`. Only these values exist - any other is refused (exit 2, naming the valid ones): <x> = {{executors}};
   <m> per executor = {{models}}; <e> = {{efforts}}; <a> = one of the agents installed here: {{agents}} (no other name - leave --agent out for the default);

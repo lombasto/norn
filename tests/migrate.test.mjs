@@ -7,8 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { planMigration, runMigration, readSources, MigrationError } from '../engine/lib/migrate.mjs';
-import { loadState, readEvents, recordsFile, fold } from '../engine/lib/records.mjs';
+import { planMigration, runMigration, readSources, MigrationError, planRunBase } from '../engine/lib/migrate.mjs';
+import { loadState, readEvents, recordsFile, record } from '../engine/lib/records.mjs';
 import { renderQuestions } from '../engine/lib/views.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -93,4 +93,43 @@ test('question head "lane (REF)" (live 10-31 04:01Z form) -> an open Q on that l
   assert.equal(qs.length, 1);
   assert.equal(qs[0].data.lane, 'relief'); assert.equal(qs[0].data.legacy_by, 'checkin');
   assert.match(qs[0].data.title, /^RELIEF-AUDIT s\.6 Q1: the FINAL coast D gate is 1\.147/);
+});
+
+// run-closure S1: base on the ended runs of the last 30 days, from a recorded start commit only (end.dod.base); never inferred
+test('planRunBase: a recorded Done-check base is used; no recorded start commit = no base (never the previous run head); older runs stay', () => {
+  const now = Date.parse('2026-11-30T12:00:00Z'), H = 'b'.repeat(40), D = 'd'.repeat(40);
+  const r = (id, end, o = {}) => ({ id, kind: 'run', state: 'exited', data: { lane: 'x', ...(o.data || {}) }, end, history: [{ ev: 'start', ts: '2026-11-20T00:00:00Z' }, { ev: 'end', ts: o.ts ?? '2026-11-28T00:00:00Z', data: end }] });
+  const items = {
+    'RUN-1': r('RUN-1', { outcome: 'done', head: H, dod: { base: D } }),
+    // RUN-a-2126's case: stopped, no Done check, the previous run on its branch ended on an already-merged head - still no base
+    'RUN-2': r('RUN-2', { outcome: 'stopped', head: 'e'.repeat(40) }),
+    'RUN-3': r('RUN-3', { outcome: 'done', head: H, dod: { base: D } }, { ts: '2026-10-01T00:00:00Z' }),   // older than 30 days
+    'RUN-4': r('RUN-4', { outcome: 'done', head: H, dod: { base: D } }, { data: { base: 'f'.repeat(40) } }),   // already has one
+    'RUN-5': r('RUN-5', { outcome: 'killed', dod: { base: D } }),   // no end.head
+  };
+  assert.deepEqual(planRunBase(items, { now }), [{ id: 'RUN-1', base: D }]);
+});
+
+// run-closure S3: the `base` run event stores planRunBase's answer (fold -> data.base); norn migrate --run-base --dry-run writes nothing
+test('CLI: norn migrate --run-base: --dry-run lists and writes nothing; the real run records a base event that folds into data.base', () => {
+  const s = tmp(), H = 'b'.repeat(40), D = 'd'.repeat(40);
+  const rec = (ev, data, id) => record(s, { kind: 'run', ev, id, by: 'launcher', data }, { views: false });
+  const done = rec('start', { kind: 'worker', executor: 'claude', lane: 'x' }).id;
+  rec('end', { exit: 0, outcome: 'done', head: H, dod: { base: D } }, done);
+  const bare = rec('start', { kind: 'worker', executor: 'claude', lane: 'y' }).id;
+  rec('end', { exit: 0, outcome: 'stopped', head: H }, bare);
+  const env = { ...process.env }; delete env.META_RUN_ID; delete env.META_STATE;
+  const cli = (...a) => spawnSync(process.execPath, [META, 'migrate', '--run-base', '--state', s, ...a], { env, encoding: 'utf8', windowsHide: true });
+  const before = fs.readFileSync(recordsFile(s, 'run'), 'utf8');
+  const dry = cli('--dry-run');
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.ok(dry.stdout.split('\n').includes(`${done} base ${D.slice(0, 12)} (dry run)`), dry.stdout);
+  assert.match(dry.stdout, /run-base: 1 run would get a start commit/);
+  assert.equal(fs.readFileSync(recordsFile(s, 'run'), 'utf8'), before, 'a dry run writes nothing');
+  const real = cli();
+  assert.equal(real.status, 0, real.stderr); assert.match(real.stdout, /run-base: 1 run got a start commit/);
+  const st = loadState(s);
+  assert.equal(st.items[done].data.base, D); assert.equal(st.items[bare].data.base, undefined, 'no recorded start commit: no base');
+  assert.ok(st.items[done].history.some(h => h.ev === 'base' && h.by === 'migration'));
+  assert.match(cli().stdout, /run-base: 0 runs got/, 'a second run finds nothing left');
 });
