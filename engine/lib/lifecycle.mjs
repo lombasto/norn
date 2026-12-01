@@ -9,7 +9,10 @@
 //   stopped  the latest run exited STOPPED and no run is live: archived by the tick when its work landed anyway (a `norn runs landed`
 //            ruling, or the lane's deliverables merged: solve-shack run-efficiency) and that run was reviewed (Sappers RUN-87, DEC-99:
 //            before its review the row waits - the archive would take the worktree a resume needs); else a check-in finding every pass (resume it,
-//            park it with a question, or archive it) - never archived by the tick while its work did not land
+//            park it with a question, or archive it) - never archived by the tick while its work did not land. run-closure S3: a stopped
+//            lane whose closure is ready (closure.mjs laneClosure: its run made no commit or its commits are on main, no dirt, nothing
+//            live) counts as landed - archived at the next tick once reviewed ("stopped (RUN-n), made no commit"); a lane whose newest run
+//            was ruled dropped (`norn runs drop`) archives as a dropped lane, its worktree and branch kept
 //   archive  a done lane (record done, or its latest run exited DONE) whose work is merged, with no open deliverable (no open PR) and no
 //            live run: the tick archives it policy.done_lanes.archive_days after its end (0 = never). Unlanded branch commits or dirty
 //            worktrees block every tick archive rule; the tick caches that answer for the page and digest. A clean landed worktree goes.
@@ -42,6 +45,8 @@ import { gitOut, lines } from './gitfacts.mjs';
 import { sha } from './views.mjs';
 import { runsOf } from './delegate.mjs';
 import { fwd } from './config.mjs';
+import { laneClosure, actedOn } from './closure.mjs';
+import { branchesView } from './branches.mjs';
 
 export const IDLE_H = 6, ARCHIVE_DAYS = 7;
 const H = 3600e3, D = 24 * H;
@@ -58,9 +63,10 @@ export const lanePolicy = (policy = {}) => ({ idleH: Number.isFinite(policy?.idl
  * at (ISO: when the tick acts, archive only), run (the latest run id), text (the Lanes page words), why (the archive why / the finding) }].
  * o: { now, idleH, archiveDays, landed (lane, run) -> the stopped run's work landed, merged (lane, run) -> the done lane's work is merged
  * and nothing of it is open (git: the tick's probe; default false = the tick never archives on a guess), shipped (lane, run) -> why its
- * work is on main | null (laneShipped over the records: laneHooks / tickLanes), dropped (lane) -> the why of a lane ended by a drop | null }
+ * work is on main | null (laneShipped over the records: laneHooks / tickLanes), dropped (lane) -> the why of a lane ended by a drop | null,
+ * closure (lane) -> its closure.mjs laneClosure | null (run-closure S3: from the cached git facts; default null = never archived on a guess) }
  */
-export function laneRules(st, { now = Date.now(), idleH = IDLE_H, archiveDays = ARCHIVE_DAYS, landed = () => false, merged = () => false, shipped = () => null, dropped = () => null, home = null } = {}) {
+export function laneRules(st, { now = Date.now(), idleH = IDLE_H, archiveDays = ARCHIVE_DAYS, landed = () => false, merged = () => false, shipped = () => null, dropped = () => null, closure = () => null, home = null } = {}) {
   const items = Object.values(st.items), byLane = {};
   for (const r of items) if (r.kind === 'run' && r.data?.lane) (byLane[r.data.lane] ??= []).push(r);
   const out = [];
@@ -75,7 +81,9 @@ export function laneRules(st, { now = Date.now(), idleH = IDLE_H, archiveDays = 
     const doneLane = l.state !== 'parked' && (l.state === 'done' || (b?.state === 'exited' && b.end?.outcome === 'done'));
     // LANE-TRUTH: a parked lane, or one whose last run ended without DONE, whose work is on main archives at the next tick (its one state
     // is shipped; a done one ages out below). Its words never repeat "stopped" / "parked": the row already says shipped.
-    const sh = doneLane ? null : shipped(name, r), dr = doneLane || sh ? null : dropped(name), was = l.state === 'parked' ? 'parked' : r ? `${r.id} ended ${r.end?.outcome ?? r.state}` : 'no run';
+    // run-closure S3: a run ruled dropped (norn runs drop) ends its lane as a deliverable drop does
+    const runDrop = b?.drop ? `${b.id} ruled dropped: ${b.drop.why}` : null;
+    const sh = doneLane ? null : shipped(name, r), dr = doneLane || sh ? null : dropped(name) || runDrop, was = l.state === 'parked' ? 'parked' : r ? `${r.id} ended ${r.end?.outcome ?? r.state}` : 'no run';
     // Sappers L:p1 RUN-87 (DEC-99): a run that ended without DONE is the check-in's to review before the tick archives its lane - the
     // archive removes the worktree the review may resume in. Its review (records.mjs `review`, norn runs review) lets the tick act.
     const unreviewed = !!b && ['exited', 'lost', 'killed'].includes(b.state) && b.end?.outcome !== 'done' && !b.review, waits = `stopped: waits for the check-in's review of ${b?.id}`;
@@ -99,8 +107,15 @@ export function laneRules(st, { now = Date.now(), idleH = IDLE_H, archiveDays = 
     }
     if (l.state !== 'active') continue;
     if (r?.state === 'exited' && r.end?.outcome === 'stopped') {
-      if (landed(name, r) && unreviewed) row('stopped', 'wait', waits, null);
-      else if (landed(name, r)) row('stopped', 'tick', 'stopped, its work landed - archives at the next tick', `stopped (${r.id}) but its work landed (${r.landed ? `ruled landed: ${r.landed.why}` : 'its deliverables merged'})`);
+      const ld = landed(name, r), c = ld ? null : closure(name), own = c?.run?.own, cw = own?.on_main === 'none' ? 'made no commit'
+        : `its commits are on main (${own?.took?.sha ? own.took.sha.slice(0, 8) : own?.took?.pr ? `PR #${own.took.pr}` : own?.how ?? 'on main'})`;
+      if (c?.ready || c?.only_review) {   // only_review: its runs left nothing off main and wait for a review: the tick waits for it (an empty review counts, as for landed)
+        if (unreviewed) row('stopped', 'wait', waits, null);
+        else row('stopped', 'tick', 'stopped, closed - archives at the next tick', `stopped (${r.id}), ${cw}`);
+        continue;
+      }
+      if (ld && unreviewed) row('stopped', 'wait', waits, null);
+      else if (ld) row('stopped', 'tick', 'stopped, its work landed - archives at the next tick', `stopped (${r.id}) but its work landed (${r.landed ? `ruled landed: ${r.landed.why}` : 'its deliverables merged'})`);
       else row('stopped', 'checkin', 'stopped: needs a check-in decision', `${r.id} stopped${r.end.why ? `: ${r.end.why}` : ''} - resume it, park it with a question, or archive it`);
       continue;
     }
@@ -126,7 +141,17 @@ export function laneHooks(state) {
   const br = readJsonS(path.join(state, 'branches.json')), refs = br ? new Map((br.refs || []).map(r => [r.name, r])) : null;
   const branchOf = (l, lane = null) => { if (!refs) return null; const xs = laneBranchNames(l, { home, lane, dlvs: shipped.dlvs(l) }).map(b => refs.get(b)).filter(Boolean);
     return !xs.length ? 'gone' : xs.every(r => r.merged) ? 'merged' : 'open'; };
-  return { home, landed: has('landed'), merged: has('merged'), shipped, dropped: laneDroppedIn(state, ps, shipped.dlvs), branchOf, path: (l, now = Date.now()) => ps[l] ? { ...ps[l], ...pathWords(ps[l], now) } : null };
+  return { home, landed: has('landed'), merged: has('merged'), shipped, dropped: laneDroppedIn(state, ps, shipped.dlvs), branchOf, closure: closureHook(state, null, null, home), path: (l, now = Date.now()) => ps[l] ? { ...ps[l], ...pathWords(ps[l], now) } : null };
+}
+// run-closure S3: closure (lane) -> closure.mjs laneClosure from the records and branches.json (no git; no scan yet = no ready lane). Lazy: the
+// branch view is built on the first lane asked, once per hook
+function closureHook(state, st = null, dlvs = null, home = null) {
+  let ctx = null;
+  return name => {
+    if (!ctx) { const items = (st ?? loadState(state)).items, facts = readJsonS(path.join(state, 'branches.json')), ds = dlvs ?? deliverables(state);
+      ctx = { items, facts, dlvs: ds, cited: actedOn(Object.values(items)), rows: branchesView({ facts, items, dlvs: ds, home, exists: () => true, live: new Set(Object.values(items).filter(r => r.kind === 'run' && r.state === 'running').map(r => r.id)) }).rows }; }
+    return laneClosure(name, ctx);
+  };
 }
 // RM-b-69 S3: dropped (lane) -> the why of the newest drop when the lane ended by one (dlvmerge.mjs laneDropped over its records and path), or null
 const laneDroppedIn = (state, ps, dlvs) => l => laneDropped({ dlvs: dlvs(l), path: ps[l] ?? null })?.why ?? null;
@@ -183,6 +208,12 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
   }
   // RM-b-69 S3: the last tip of every dropped deliverable -> its id: a clean worktree or a branch at one holds dropped work, kept, not at risk
   const dropTips = new Map(dlvs.filter(d => d.state === 'dropped').map(d => [lastEv(d, ['done'])?.data?.tip || d.data?.tip, d.id]).filter(([t]) => t));
+  // run-closure S3: the tip-bound drop rulings too - a run's (`norn runs drop`: its end commit) and a branch's (`norn branches drop`: its tip)
+  for (const i of Object.values(st.items)) {
+    if (i.kind === 'run' && i.drop && i.end?.head && !dropTips.has(i.end.head)) dropTips.set(i.end.head, i.id);
+    if (i.kind === 'decision' && i.state === 'in-force' && i.data?.drop?.tip && !dropTips.has(i.data.drop.tip)) dropTips.set(i.data.drop.tip, i.id);
+  }
+  const closure = closureHook(state, st, dlvs, home);
   const verdict = wt => {
     if (!verdicts.has(wt)) verdicts.set(wt, worktreeVerdict(wt, { main, git, dropTips }));
     return verdicts.get(wt);
@@ -218,7 +249,7 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
   };
   const seen = { landed: [], merged: [], unlanded: [] };
   const drop = laneDroppedIn(state, readJsonS(lanePathsFile(state))?.paths || {}, recorded.dlvs), dropped = l => { const why = drop(l); return why && !workHeld(l) ? why : null; };
-  const rules = laneRules(st, { now, ...lanePolicy(project.policy), home, shipped, dropped,
+  const rules = laneRules(st, { now, ...lanePolicy(project.policy), home, shipped, dropped, closure,
     landed: (l, r) => landed(l, r) && !!seen.landed.push(l), merged: (l, r) => merged(l, r) && !!seen.merged.push(l) });
   const due = rules.filter(x => x.act === 'tick' && (!x.at || Date.parse(x.at) <= now));
   for (const x of due) workHeld(x.lane); // orphan archives also obey the same guard
