@@ -8,7 +8,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WORK_CLASSES } from './policy.mjs';
 import { raiseToFloor } from './floor.mjs';
-import { BUILT_IN } from './models.mjs';
 
 export const PROFILES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'presets', 'profiles');
 export const COSTS = ['cheap', 'balanced', 'quality'];
@@ -63,7 +62,7 @@ export function profilePolicy(p, { found = ['claude'], cost, agents = [], floor 
   const executors = {};
   for (const cls of Object.keys(WORK_CLASSES)) {
     let [ex, m, e] = p.routing[cls];
-    if (CODEX.includes(ex) && !found.includes(ex)) [ex, m, e] = [STAND_IN[cls] ?? 'implementer', BUILT_IN.defaults.claude_cheap, 'medium'];
+    if (CODEX.includes(ex) && !found.includes(ex)) [ex, m, e] = [STAND_IN[cls] ?? 'implementer', 'claude-sonnet-5-5', 'medium'];
     const r = raiseToFloor({ model: model(m, c), effort: step(e, c.effort_step) }, floor);   // the worker floor in force (floor.mjs)
     executors[cls] = { executor: name(ex), model: r.model, effort: r.effort };
   }
