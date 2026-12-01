@@ -1,0 +1,166 @@
+// reads-headers S1 (DEC-a-803): a test that starts the CLI or the dashboard server imports nothing of what that process runs, so it
+// declares the code it drives with a `// reads:` header (engine/lib/cisuite.mjs readsOf), or no pick sees a change of it (PR #332).
+// The guard: (a) every header glob matches a tracked file, (b) no header names a hub (one hub would put every such test into every
+// worker pick), (c) every process-starting test has a header, reaches the entry it starts through its own imports, or is on UNDECIDED
+// with its reason, (d) UNDECIDED only shrinks: no entry names a file that now has a header or is gone. Pure: reads the tracked files.
+// reads: tests/*.test.mjs, tests/e2e/*.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { readsOf, importsOf } from '../engine/lib/cisuite.mjs';
+import { globToRe } from '../engine/lib/dlvgit.mjs';
+
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tracked = execFileSync('git', ['-C', REPO, 'ls-files'], { encoding: 'utf8' }).split('\n').filter(Boolean);
+const read = f => { try { return fs.readFileSync(path.join(REPO, f), 'utf8'); } catch { return null; } };
+const tests = tracked.filter(f => /^tests\/.*\.test\.mjs$/.test(f));
+// rule 4 of DEC-a-803: files most lanes change; a header naming one makes its test a close pick of nearly every run
+const HUBS = ['engine/bin/norn.mjs', 'engine/dash/server.mjs', 'engine/lib/runs.mjs', 'engine/lib/records.mjs', 'engine/lib/policy.mjs', 'engine/lib/paths.mjs',
+  'engine/lib/tick.mjs'];
+const hubGlob = g => g === 'engine/lib/**' || g.startsWith('tests/helpers/') || HUBS.some(h => globToRe(g).test(h));
+// the two whole-tree checks (every tracked file is what they read: a literal-path lint, the clone layout) are picked by every change by design
+const WHOLE_TREE = new Set(['tests/lint.test.mjs', 'tests/layout.test.mjs']);
+// a glob of a file the test asserts stays absent: it matches nothing on purpose, and picks the test the day the file is added
+const ABSENT = new Set(['tests/slop-pr.test.mjs: .github/workflows/slop.yml']);
+const ENTRIES = ['engine/bin/norn.mjs', 'engine/dash/server.mjs'];
+// a heuristic (state/norn/notes/pr-pick/cli-tests.mjs): the file names an entry and something that starts a process
+const SPAWNS = /spawn|execFile|fork\(|exec\(|startServer|helpers\/(cli|dash-fixture|norn)/;
+const mods = new Map(), imps = f => { if (!mods.has(f)) { const x = read(f); mods.set(f, x == null ? [] : importsOf(f, x)); } return mods.get(f); };
+const reach = t => { const seen = new Set(), todo = imps(t).slice(); while (todo.length) { const f = todo.pop(); if (!seen.has(f)) { seen.add(f); todo.push(...imps(f)); } } return seen; };
+
+// the process-starting tests with no header: "reached by stem / graph" = another pick rule sees what its commands run (the stem rule or
+// its own imports) once the hubs are left out; the rest say why no header was written. The list only shrinks (d).
+const UNDECIDED = new Map([
+  ['tests/launch-args.test.mjs', 'held by a/settings-models at the sweep'],
+  ['tests/adopt-dash.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/adopt-e2e.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/adopt-read.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/adopt.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/agnostic.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/ask.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/autonomy.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/billing.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/chat.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/cli.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/closure-cli.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/codeindex.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/collide-door.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/collide-fold.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/collide-outcome.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/collide-plan.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/collide-records.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/collide-remedy.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/collide-stale.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/crew.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/critique.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/ctx-enforce.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/dag.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/dash-live.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/declinks.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/delegate.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/digest.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/dod.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/done-checklist.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/dupdirs.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/e2e/loop.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/eval-checkin.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/executors.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/gen.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/guide.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/harness.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/instructions-age.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/leader.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/ledger.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/look.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/mail-homes.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/mcp.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/merge-first.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/merge-marker.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/migrate.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/monorepo.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/norn-golive.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/norn-project.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/notify-batch.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/notify-setup.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/notify.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/ootb-r2.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/ootb.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/overlap.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/owner-ask.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/pause.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/plan.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/probe.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/project-new.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/project-remove.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/proposals.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/q-reconcile.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/queue-after.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/queue-spec.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/queue.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/rec-paths.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/reconcile.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/remote.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/roadmap-edit.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/roadmap-fresh.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/roadmap-links.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/roadmap.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/run-result.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/runs.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/scope.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/setup-keeps-keys.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/setup.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/shot.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/sizing.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/slop-fix.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/slop-gate.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/slop-lint.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/slop-meter.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/slop-off.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/slop-secrets.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/slop.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/smoke.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/speed.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/status.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/stuck.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/supervisor.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/sync.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/syncloop.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/testindex.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/testtimes.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/tokencheck.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/wait-helper.test.mjs', 'pending: the reads-headers sweep'],
+]);
+
+test('every `// reads:` glob of a test file matches a tracked file (no dead glob)', () => {
+  const dead = tests.flatMap(t => readsOf(read(t)).filter(g => !tracked.some(f => globToRe(g).test(f))).map(g => `${t}: ${g}`)).filter(d => !ABSENT.has(d));
+  assert.deepEqual(dead, []);
+});
+
+test('no `// reads:` header names a hub (DEC-a-803 rule 4)', () => {
+  assert.deepEqual(tests.filter(t => !WHOLE_TREE.has(t)).flatMap(t => readsOf(read(t)).filter(hubGlob).map(g => `${t}: ${g}`)), []);
+  for (const g of ['engine/bin/norn.mjs', 'engine/lib/**', 'tests/helpers/**', 'engine/lib/*.mjs', 'engine/dash/*.mjs']) assert.ok(hubGlob(g), g);
+  for (const g of ['engine/lib/slop/**', 'engine/lib/mail.mjs', 'SETUP.md']) assert.ok(!hubGlob(g), g);
+});
+
+test('every test that starts the CLI or the dashboard server has a header, reaches the entry through its imports, or is UNDECIDED', () => {
+  const bare = [];
+  for (const t of tests) {
+    const x = read(t), ents = ENTRIES.filter(e => x.includes(path.basename(e)));
+    if (!ents.length || !SPAWNS.test(x) || readsOf(x).length || UNDECIDED.has(t)) continue;
+    const r = reach(t);
+    if (!ents.every(e => r.has(e))) bare.push(t);
+  }
+  assert.deepEqual(bare, [], 'give each a `// reads:` header naming the engine code its commands drive, or list it with its reason');
+});
+
+test('UNDECIDED only shrinks: no entry names a file that has a header or is gone, and each says why', () => {
+  for (const [t, why] of UNDECIDED) {
+    const x = read(t);
+    assert.ok(x != null && tests.includes(t), `${t} is gone: drop it from UNDECIDED`);
+    assert.deepEqual(readsOf(x), [], `${t} has a header now: drop it from UNDECIDED`);
+    assert.ok(why.trim(), `${t}: a reason`);
+  }
+});
