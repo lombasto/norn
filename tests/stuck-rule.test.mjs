@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stuckTimeline, stuckOf, mergesOf, reviewBrief, stuckWords } from '../engine/lib/stuck.mjs';
+import { worldOf, reach } from '../engine/lib/roadmap.mjs';
 
 const H = 36e5, D = 24 * H, T0 = Date.parse('2030-01-06T08:00:00Z');
 const iso = t => new Date(t).toISOString();
@@ -62,4 +63,14 @@ test('the alive window: a second round inside d days of the first keeps the cloc
   assert.deepEqual(stuckTimeline([run(0, 'handoff'), run(30, 'handoff')], [], POL, T0 + 40 * D).fires, [{ ts: iso(T0 + 72 * H), threshold: 'days_without_merge', value: 3 }]);
   assert.deepEqual(stuckTimeline([run(0, 'handoff'), run(10 * 24, 'handoff')], [], POL, T0 + 10 * D + 2 * H).fires,
     [{ ts: iso(T0 + 10 * D), threshold: 'days_without_merge', value: 3 }], 'tried again after a pause with nothing landed: alive again, 10 days without a merge');
+});
+
+test('S2 (DEC-a-812): a branch link with no deliverable, merged with its ref gone, takes the time main got it (main_ts) as its merge', () => {
+  const at = T0 - 2 * D, W = worldOf({ now: T0, branches: { 'norn/water': { exists: false, merged: true, installed: false, ref_date: null, main_ts: at } } });
+  const [b] = reach({ id: 'RM-7', links: ['branch:norn/water'] }, W).branches;
+  assert.equal(b.dlv, null); assert.equal(b.on_main, true); assert.equal(b.on_main_ts, at, 'the branch row carries main\'s time');
+  const rs = [run(-3 * 24, 'done')], s = stuckOf(rs, mergesOf(rs, [b]), POL, T0);
+  assert.equal(s.last_merge, iso(at)); assert.doesNotMatch(reviewBrief('RM-7', node(s), rs), /last merge never/);
+  const off = reach({ id: 'RM-7', links: ['branch:norn/water'] }, worldOf({ now: T0, branches: { 'norn/water': { exists: true, merged: false, installed: false, ref_date: at, main_ts: at } } })).branches[0];
+  assert.equal(off.on_main_ts, null, 'a branch off main has no merge time');
 });
