@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { parseGoto } from '../engine/dash/goto.mjs';
 import { renderBar, renderMore } from '../engine/dash/shell.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
 
 test('each kind of name opens its page', () => {
   assert.deepEqual(parseGoto('RUN-b-1212'), { tab: 'runs', run: 'RUN-b-1212' });
@@ -56,4 +57,21 @@ test('index.html sends the parse through the existing jumps: the id chip (ridGo)
   assert.match(html, /if \(rid\) \{ e\.preventDefault\(\); ridGo\(rid\.dataset\.rid\); return; \}/, 'the chip calls it');
   const sub = html.slice(html.indexOf('function gotoOpen'), html.indexOf('function gotoOpen') + 900);
   for (const x of ['feedGo(', 'openDlv(', 'ridGo(', 'S.codeFile']) assert.ok(sub.includes(x), `the box uses ${x}`);
+});
+
+// round 2: server.mjs serves page modules by a named list; /goto.mjs was off it, so index.html's import failed and the whole page stayed blank
+test('the dashboard serves /goto.mjs as JavaScript', async () => {
+  const f = await fixture();
+  try {
+    const r = await fetch(f.url + '/goto.mjs');
+    assert.equal(r.status, 200); assert.match(r.headers.get('content-type') ?? '', /javascript/); assert.match(await r.text(), /export function parseGoto/);
+  } finally { await f.done(); }
+});
+
+test('every module index.html imports by an absolute path is served (a module off the server list turns this red, not the page blank)', async () => {
+  const html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
+  const mods = [...new Set([...html.matchAll(/(?:from\s*|import\s*\(\s*)'(\/[^']+\.mjs)'/g)].map(m => m[1]))];
+  assert.ok(mods.length >= 20 && mods.includes('/goto.mjs') && mods.includes('/pages/lanes.mjs') && mods.includes('/norn/look.mjs'), mods.join(' '));
+  const f = await fixture();
+  try { for (const m of mods) assert.equal((await fetch(f.url + m)).status, 200, m); } finally { await f.done(); }
 });
