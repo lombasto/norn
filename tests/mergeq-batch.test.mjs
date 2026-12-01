@@ -72,7 +72,8 @@ function batchFixture(branches, { flakyCounter, mainRed } = {}) {
   const state = path.join(tmp('bst'), 'state', 'norn');
   branches.forEach(([b], i) => record(state, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: fwd(repo), branch: b, tip: tips[b], lane: b.slice(5), delivers: b, done_utc: at(-(20 - i)).toISOString() } }, { now: () => at(-(20 - i)), views: false }));
   const gate = { cmd: flakyCounter ? `node flaky.mjs "${fwd(flakyCounter)}"` : 'node gate.mjs', timeout_min: 2, fast: true };
-  const project = { name: 'norn', root: fwd(repo), meta: '/m', state: fwd(state), deliverables: { receipts: [] }, merge: { gate, batch_max: 4, ui: ['engine/dash/**'] }, policy: {} };
+  const project = { name: 'norn', root: fwd(repo), meta: '/m', state: fwd(state), deliverables: { receipts: [] }, merge: { gate, batch_max: 4, ui: ['engine/dash/**'] },
+    policy: { slop: { enabled: false } } };   // the door would install its pinned scanner from the network (CI-46621013342); slop-gate.test covers it
   return { origin, repo, tips, state, project, locks: path.join(path.dirname(state), 'locks') };
 }
 function buildBatchBase(root) {
@@ -150,7 +151,7 @@ test('batch: a green gate -> ONE MERGE brief for the batch (one PR per branch); 
 
 test('batch: policy.merge.suite = skip -> the batch gate does not run; clean members go green with no gate run; the brief says so (DIR-24)', async () => {
   const f = batchFixture([['feat/a', 'docs/a.md'], ['feat/c', 'bad-c.txt']]);   // bad-c.txt turns the gate red: skip never runs it
-  f.project.policy = { merge: { suite: 'skip' } };
+  f.project.policy = { ...f.project.policy, merge: { suite: 'skip' } };
   let ran = 0;
   const r = await mergeqRun({ stateDir: f.state, project: f.project, locksDir: f.locks, gateRunner: async () => { ran++; return { ok: false, code: 1 }; } });
   assert.equal(ran, 0, 'no gate run');
@@ -161,7 +162,7 @@ test('batch: policy.merge.suite = skip -> the batch gate does not run; clean mem
   assert.match(brief, /No gate ran \(project policy merge\.suite = skip/);
   assert.match(brief, /gate skipped \(policy merge\.suite = skip\) \+ smoke green/);
   assert.doesNotMatch(brief, /ran GREEN/);
-  f.project.policy = { merge: { suite: 'never' } };
+  f.project.policy = { ...f.project.policy, merge: { suite: 'never' } };
   await assert.rejects(mergeqRun({ stateDir: f.state, project: f.project, locksDir: f.locks }), /merge\.suite must be one of changed, skip/);
 });
 
