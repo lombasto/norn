@@ -53,6 +53,7 @@ import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../lib/mod
 import { loginHolds, authFile } from '../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
 import { limitLines } from '../lib/limitgate.mjs';
+import { gateFile } from '../lib/gate.mjs';
 import { newLaneAsync, LaneError } from '../lib/lanenew.mjs';
 import { proposalsOf, primeProposals } from '../lib/proposals.mjs';
 import { laneNow, lanePlan, laneAsks, lanePrs, ownerSummary, walkOutputs, groupOutputs, laneRuns, notesDirOf, lastRun, outcomeOf, NEXT_STATES } from '../lib/laneout.mjs';
@@ -69,7 +70,7 @@ import { costRollup, accountUsage, weekStart, nextReset, parseReset } from '../l
 import { Worker } from 'node:worker_threads';
 import { snap, newSnap, readText, readTextA, existsA, existsS, statS, statA, readdirS, readdirA, prime, forget, readJsonS } from '../lib/fsnap.mjs';
 import { ART_FILES } from './norn/assets.mjs';
-import { homeEvents } from './home.mjs';
+import { homeEvents, answererOf } from './home.mjs';
 import { parseLedgerLine } from './ledger.mjs';
 import { ledgerConfig } from '../lib/ledger.mjs';
 import { loopOf, renameHome } from '../lib/sync.mjs';
@@ -136,7 +137,7 @@ const line = s => String(s).replace(/[\r\n\u0000-\u001f]+/g, ' ').trim();
 const read = (p, fallback = '') => { const t = readText(p); return t === null ? fallback : t; };
 /** the async read: missing -> fallback; the text lands in the request's snapshot (a second read() of it is a lookup) */
 const readA = async (p, fallback = '') => { const t = await readTextA(p); return t === null ? fallback : t; };
-const NO_STATE = /^\/api\/(remote|adopt\/repos|timing)$/;   // GET routes that read no project state: no snapshot to prime
+const NO_STATE = /^\/api\/(remote|adopt\/repos|timing|token)$/;   // GET routes that read no project state: no snapshot to prime
 async function tail(p, count) {
   const text = await readA(p, null);
   if (text === null) return [];
@@ -192,6 +193,9 @@ export function createDashboard(o) {
   const codexDir = o.codexDir ?? path.join(home, '.codex', 'sessions');
   const ART = o.artDir ?? path.join(DASH, 'norn', 'art');   // the Norn art drop-in folder (tests point it at a temp dir)
   const platform = o.platform ?? nativePlatform(), token = randomBytes(24).toString('hex');
+  // inbox-live S4: boot marks this start - the page and the state stream's hello carry it, so a page loaded before a restart knows it is
+  // older (and renews its token from its own origin: GET /api/token); a restart makes a new token, as before
+  const boot = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
   // META-CONTROLLER C6 (SPEC sec. 5): dash.remote on = a host allow-list + the proxy's identity header + paired devices; off (null) = as before
   const remote = metaRootDir ? remoteOf(machine) : null, pairing = remote ? createPairing({ file: devicesFile(metaRootDir) }) : null;
   const postsPerMin = o.remotePostsPerMin ?? POSTS_PER_MIN, writes = new Map();
@@ -432,6 +436,27 @@ export function createDashboard(o) {
   // ---------- tab data ----------
   // The Inbox holds only what the owner must answer (a resolved Q is for information); its one count is terms.mjs needsYou, so Overview,
   // Inbox, Home and the project picker agree. A failing Inbox fails the route: "nothing needs you" would hide the very thing broken.
+  // inbox-live S2: what answererOf (home.mjs) needs to say who answers a waiting Inbox message - the run records, a running
+  // check-in's heartbeat time (the .hb file, as the Runs page) and its last tool (its transcript's open call: the progress tail, cached),
+  // when the next check-in is due (the last tick or check-in + the cadence) and the reason none runs (a pause that stops check-ins, else
+  // the skip of a tick newer than the message - the tick's own words). Every part it cannot read is null.
+  const lazy = fn => { let v; return () => (v ??= fn()); };
+  async function answerParts(p, s) {
+    const runs = runsOf(s), ck = runs.filter(r => r.data?.kind === 'checkin'), live = ck.filter(r => r.state === 'running').at(-1);
+    let beat = null, doing = null, due = null, why = null, last = null;
+    if (live) {
+      beat = await fs.promises.stat(hbPath(p.state, live.id)).then(x => new Date(x.mtimeMs).toISOString(), () => null);
+      try { const f = await transcriptOf(live), w = f ? (await tailA(f, pview(f), workInit, onWork))?.c : null, o = w ? Object.values(w.open).at(-1) : null;
+        doing = o ? `running ${o.name}` : w?.last ? 'thinking' : null; } catch { doing = null; }
+    } else {
+      const g = await readA(gateFile(p.state), '').then(x => { try { return JSON.parse(x); } catch { return null; } }), pz = pauseOfP(p);
+      const every = policyOf(p).policy?.cadence?.checkin_interval_min, t0 = [g?.last?.ts, ck.at(-1)?.created].map(x => Date.parse(x ?? '')).filter(Number.isFinite);
+      if (Number.isFinite(every) && t0.length) due = new Date(Math.max(...t0) + every * 60000).toISOString();
+      if (stopsCheckins(pz)) why = pz.mode === 'all' ? 'everything is paused' : 'check-ins are paused';
+      else if (g?.last?.verdict === 'skip') last = g.last;
+    }
+    return { runs, beat: () => beat, doing: () => doing, due, why, last };
+  }
   const RESOLVED_MAX = 20;   // the Resolved view's newest answered / applied Qs per project
   async function inbox(p) {
     const s = await stAsync(p), items = Object.values(s.items), out = [];
@@ -452,11 +477,12 @@ export function createDashboard(o) {
     for (const h of loginHolds(p.state, items, { entryOf: x => p.executors?.[x] }))
       out.push({ type: 'login', id: 'login-' + h.harness, project: p.name, harness: h.harness, cls: h.cls, command: h.command, runs: h.runs, line: h.line, created: h.since,
         title: h.title });   // META-AUTH-VENDOR: a vendor hold names the incident and says no login is needed
+    const ans = lazy(() => answerParts(p, s));   // inbox-live S2: read once per project, and only when a message waits
     const pa = new Map(possibleAnswers(items).map(x => [x.q, x]));   // META-Q-RECONCILE R1: the hint "already answered in DEC-m"
     // INBOX-REPLIES: + the source the options came from, the thread (owner messages, controller replies, revisions), the ruling to confirm
-    for (const q of items.filter(i => i.kind === 'question' && i.state === 'open')) out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, options: q.data.options ?? [], recommend: q.data.recommend ?? null, class: q.data.class ?? null, created: q.created,
-      origin: q.data.origin ?? null, thread: threadOf(q), waiting: unanswered(q).length, proposal: rulingOf(q),
-      ...(pa.has(q.id) ? { answered_by: { id: pa.get(q.id).dec, words: pa.get(q.id).words, why: pa.get(q.id).why } } : {}) });
+    for (const q of items.filter(i => i.kind === 'question' && i.state === 'open')) { const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, options: q.data.options ?? [], recommend: q.data.recommend ?? null, class: q.data.class ?? null, created: q.created,
+      origin: q.data.origin ?? null, thread: threadOf(q), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null) })) : null, proposal: rulingOf(q),
+      ...(pa.has(q.id) ? { answered_by: { id: pa.get(q.id).dec, words: pa.get(q.id).words, why: pa.get(q.id).why } } : {}) }); }
     // META-TEND P3: the repeat detector's approval cards (one per cluster, ranked): approve = a directive the check-in turns into a brief
     for (const c of await enforceCardsAsync(p.state, s.items)) out.push({ type: 'enforce', id: c.id, project: p.name, title: c.why, card: c, approve: c.approve, asked: c.asked, created: null });
     // META-TEND P5: the vendor audit's hunks - one card each (accept = a decision + a directive: the check-in applies it; decline = a decision)
@@ -1343,7 +1369,7 @@ export function createDashboard(o) {
   }
 
   // ---------- state stream: record appends + flags pushed to the page, so it never polls ----------
-  const STREAM_MAX = 16, streams = createStreams({ pollMs: o.streamPollMs ?? 1000, pulseMs: o.streamPulseMs ?? 15000, deriveMs: o.deliverablesTtlMs ?? 60000, lingerMs: o.streamLingerMs ?? 10000, max: STREAM_MAX });
+  const STREAM_MAX = 16, streams = createStreams({ pollMs: o.streamPollMs ?? 1000, pulseMs: o.streamPulseMs ?? 15000, deriveMs: o.deliverablesTtlMs ?? 60000, lingerMs: o.streamLingerMs ?? 10000, max: STREAM_MAX, boot });
   const RECORD_FILES = [...new Set(Object.values(KINDS).map(k => k.file || 'records'))];
   // META-DASH-ASYNC R1: the hub polls on its own timers, which inherit the opening request's snapshot (AsyncLocalStorage) - each call
   // runs in a fresh one (a stale snapshot would hide every flip); the kick primes its project first (its derivations then read memory)
@@ -2043,7 +2069,13 @@ data: ${JSON.stringify(l)}
         noteTiming('slow', { at: new Date().toISOString(), url: r.url, ms: Math.round(ms), prime: r.prime === null ? null : Math.round(r.prime), status: res.statusCode }); });
     return r;
   }
+  // CI-46573686249: a closing dashboard serves nothing more. A connection kept alive past close() (its request was in flight) took the
+  // open page's stream reconnect, the old server held that stream open and its close never ended: the answer in flight is finished, then
+  // its connection ends; a request that still comes in on a kept one is cut, so the page connects anew - to the dashboard that listens now
+  let closing = false;
   const serve = async (req, res, store) => {
+    if (closing) return void req.socket.destroy();
+    res.on('finish', () => { if (closing) req.socket.end(); });
     const tr = timed(req, res);
     const send = (status, data, type = 'application/json; charset=utf-8') => {
       res.setHeader('Server-Timing', `app;dur=${(performance.now() - tr.t0).toFixed(1)}${tr.prime === null ? '' : `, prime;dur=${tr.prime.toFixed(1)}`}`);
@@ -2072,8 +2104,11 @@ data: ${JSON.stringify(l)}
           tr.prime = performance.now() - t;
         }
         if (route === '/api/timing') return send(200, { slow: timing.slow, stalls: timing.stalls, slow_ms: o.slowMs ?? 1000, stall_ms: o.stallMs ?? 250, file: timingFile(), file_lost: timing.lost, file_error: timing.error });
-        if (route === '/') return send(200, (await readA(path.join(DASH, 'index.html'))).replace('data-asset="wordmark"', `data-asset="wordmark"${(await existsA(path.join(ART, 'wordmark.png'))) ? ' src="/norn/art/wordmark.png"' : ''}`).replace('__TOKEN__', JSON.stringify(token)).replace('__REMOTE__', JSON.stringify(who.device ? { device: who.device.id, name: who.device.name } : null)), 'text/html; charset=utf-8');
+        if (route === '/') return send(200, (await readA(path.join(DASH, 'index.html'))).replace('data-asset="wordmark"', `data-asset="wordmark"${(await existsA(path.join(ART, 'wordmark.png'))) ? ' src="/norn/art/wordmark.png"' : ''}`).replace('__TOKEN__', JSON.stringify(token)).replace('__BOOT__', JSON.stringify(boot)).replace('__REMOTE__', JSON.stringify(who.device ? { device: who.device.id, name: who.device.name } : null)), 'text/html; charset=utf-8');
         if (route === '/api/remote' && remote) return send(200, remoteView(who));
+        // inbox-live S4: a page loaded before a restart renews its token here. Its own origin only: the checks above refused another Host /
+        // Origin, a cross-site fetch and an unpaired device; another port or a typed address is refused here; no CORS header, so no other origin reads it
+        if (route === '/api/token') { const s = req.headers['sec-fetch-site']; if (s !== undefined && s !== 'same-origin') throw fail(403, 'The token is for this page only'); return send(200, { token, boot }); }
         if (route === '/ui.mjs' || route === '/docs.mjs' || route === '/prose.mjs' || route === '/ledger.mjs' || route === '/adopt.mjs' || route === '/home.mjs' || route === '/shell.mjs' || route === '/cells.mjs' || route === '/cards.mjs' || route === '/widgets.mjs' || route === '/insparts.mjs' || route === '/subviews.mjs' || route === '/terms.mjs' || route === '/guardparts.mjs' || route === '/docparts.mjs' || route === '/activity.mjs' || route === '/testparts.mjs' || route === '/diffview.mjs') return send(200, await readA(path.join(DASH, route.slice(1))), 'text/javascript; charset=utf-8');
         if (route === '/code-map/') { const r = graphMapPage(one(url).state, req.headers['if-none-match']); res.writeHead(r.status, r.headers); return void res.end(r.body); }   // Code > Map: the import-graph map (codemapgraph.mjs) under its sandboxed CSP
         if (route === '/lib/testcmd.mjs') return send(200, await readA(path.join(DASH, '..', 'lib', 'testcmd.mjs')), 'text/javascript; charset=utf-8');   // activity.mjs's one lib import (TEST-GOVERNANCE S1: the test-command classifier)
@@ -2093,7 +2128,7 @@ data: ${JSON.stringify(l)}
         if (route === '/api/strip') return send(200, await statusStrip(pick(url, { all: true })));
         if (route === '/api/inbox') { const ps = pick(url, { all: true }), per = await Promise.all(ps.map(inbox)), items = per.flat();
           const prose = Object.fromEntries(await Promise.all(ps.map(async (p, i) => [p.name, await proseOf(p, per[i])])));
-          return send(200, { items, needs_you: needsYou(items), prose }); }
+          return send(200, { items, needs_you: needsYou(items), prose, stale_ms: STALE_MS }); }   // stale_ms: the Runs page's stale mark, for the Inbox's stall line
         if (route === '/api/lanes') { const ps = pick(url, { all: true }); await primeBriefs(ps); const rows = lanesWithSpend(ps);
           const by = new Map((await Promise.all(ps.map(async p => withNow(p, await withCards(p, rows.filter(l => l.project === p.name)))))).flat().map(l => [`${l.project}|${l.name}`, l]));
           const need = new Map(); for (const i of (await Promise.all(ps.map(inbox))).flat().filter(isNeed)) if (i.lane) need.set(`${i.project}|${i.lane}`, (need.get(`${i.project}|${i.lane}`) ?? 0) + 1);
@@ -2152,7 +2187,7 @@ data: ${JSON.stringify(l)}
         throw fail(404, 'Not found');
       }
       if (req.method !== 'POST') throw fail(405, 'Method not allowed');
-      if (req.headers['x-dash-token'] !== token) throw fail(403, 'Missing dashboard token. Reload the page.');
+      if (req.headers['x-dash-token'] !== token) throw Object.assign(fail(403, 'Missing dashboard token. Reload the page.'), { body: { stale_token: true } });   // stale_token: the page renews it (GET /api/token) and sends once more
       if (who.device) {   // C6: a paired phone's write names its Origin (CSRF) and is rate-limited per device
         if (req.headers.origin !== who.origin) throw fail(403, 'Cross-origin request refused');
         const now = Date.now(), w = writes.get(who.device.id);
@@ -2224,10 +2259,10 @@ data: ${JSON.stringify(l)}
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => metaCli(args) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { syncL?.stop(); feeds.close(); streams.close(); clearInterval(stallTimer); await timing.writes;
+  const close = async () => { closing = true; syncL?.stop(); feeds.close(); streams.close(); clearInterval(stallTimer); await timing.writes;
     for (const r of chatStreams) r.end();
     await Promise.all([...chats.values()].map(c => c.close())); if (acct.worker) await acct.worker.terminate().catch(() => {});
     await Promise.all([...insWorkers].map(w => w.terminate()));
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
-  return { server, token, feeds, streams, close, staleMs: STALE_MS, accountRefresh: () => acct.running || accountRefresh() };
+  return { server, token, boot, feeds, streams, close, staleMs: STALE_MS, accountRefresh: () => acct.running || accountRefresh() };
 }

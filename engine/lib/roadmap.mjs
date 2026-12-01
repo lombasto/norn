@@ -71,14 +71,16 @@ export const setLink = (stateDir, id, link, on, by) => record(stateDir, { kind: 
 export const linkForm = (t, id, home) => (!home || !/^lane:/.test(t) ? t : 'lane:' + laneNameIn(laneIdIn(t.slice(5), home.id), id ? homeOfId(id, home.bare_home) : home.id));
 /**
  * RM-46 S3: the fold as this home reads it. Another home's item names its lanes as that home types them (lane:x = its own x): here they
- * read lane:b/x, so derive() finds b's copied runs and DLVs; such a node carries home (its "on b" chip). A pending event on an item =
+ * read lane:b/x, so derive() finds b's copied runs and DLVs; such a node carries home (its "on b" chip). Every item's lane links are read
+ * so, this home's own too: on an own item lane:<this home>/x and lane:x are the same lane x. A pending event on an item =
  * pending [{ ev, home, ts, primary }]. A solo dir: R as is.
  */
 export function hereLinks(R, home) {
   if (!home) return R;
   const items = Object.fromEntries(Object.entries(R.items).map(([id, n]) => {
     const h = homeOfId(id, home.bare_home), pd = (R.pending?.[id] || []).map(e => ({ ev: e.ev, home: e.home, ts: e.ts, primary: h }));
-    const own = h === home.id ? n : { ...n, home: h, links: (n.links || []).map(t => (/^lane:/.test(t) ? 'lane:' + laneNameIn(laneIdIn(t.slice(5), h), home.id) : t)) };
+    const links = (n.links || []).map(t => (/^lane:/.test(t) ? 'lane:' + laneNameIn(laneIdIn(t.slice(5), h), home.id) : t));
+    const own = { ...n, ...(h === home.id ? {} : { home: h }), links };
     return [id, pd.length ? { ...own, pending: pd } : own];
   }));
   return { ...R, items };
@@ -538,7 +540,7 @@ export function refreshRoadView(stateDir, project = {}) {
 /** issue #87: may a run of `lane` link to item `id`? null = the lane (or an earlier run of it) is linked; else { lanes } = the other
  * lanes the item has (its lane: links + the lanes of its linked runs; [] = none) - the launcher warns, or refuses those without --why */
 export function laneFit(stateDir, id, lane) {
-  const it = loadRoadmap(stateDir).items[id], runs = loadState(stateDir).items;
+  const it = hereLinks(loadRoadmap(stateDir), homeOf(stateDir)).items[id], runs = loadState(stateDir).items;   // the lane names this home uses
   const lanes = new Set((it?.links || []).map(l => l.startsWith('lane:') ? l.slice(5) : l.startsWith('run:') ? runs[l.slice(4)]?.data?.lane : null).filter(Boolean));
   return lanes.has(lane) ? null : { lanes: [...lanes].sort() };
 }

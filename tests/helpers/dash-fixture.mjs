@@ -8,6 +8,7 @@ import { createDashboard } from '../../engine/dash/server.mjs';
 import { loadProject } from '../../engine/lib/config.mjs';
 import { record } from '../../engine/lib/records.mjs';
 import { mkTmp } from './tmp.mjs';
+import { timed } from './race.mjs';
 export const HERE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const ENGINE = path.join(HERE, '..', 'engine');
 export const FIX = path.join(HERE, 'fixtures', 'agents');
@@ -103,10 +104,18 @@ export async function fixture(extra = {}) {
   const quietFile = path.join(root, 'common-rules.txt'); fs.writeFileSync(quietFile, 'QUIET: no GPU while the owner plays\n');
   const ledgerDir = path.join(root, 'ledger.git');   // RM-46 S3: a synced fixture's ledger (the test builds the repo; nothing is pushed)
   const machine = { home: root, ...(extra.synced ? { ledger: { dir: ledgerDir, state_root: path.dirname(S), remote: 'file:///nowhere-synthetic' } } : {}) };
-  const app = createDashboard({ projects: [pa, pb], machine, budgetFile, platform, projectsDir, codexDir: path.join(root, 'codex-sessions'),
-    liveUsage, quietFile, ...(extra.dash || {}) });
+  const dashOpts = { projects: [pa, pb], machine, budgetFile, platform, projectsDir, codexDir: path.join(root, 'codex-sessions'), liveUsage, quietFile, ...(extra.dash || {}) };
+  let app = createDashboard(dashOpts);
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
-  const url = `http://127.0.0.1:${app.server.address().port}`;
+  const port = app.server.address().port, url = `http://127.0.0.1:${port}`;
+  // inbox-live S4: the dashboard restarted on the same port and state, as `norn dash restart` does (f.app is the new one)
+  // CI-46573686249: a close that does not end fails here with what holds it (and cuts it, so done() still ends) - an await without an
+  // end ran the test into its timeout, past its finally: the browser and the server stayed up to the 600 s per-file cap
+  const restart = async () => { await app.feeds.close();
+    if (!await timed(app.close().then(() => true), 15000, false)) { const n = await new Promise(r => app.server.getConnections((e, c) => r(c)));
+      app.server.closeAllConnections(); throw new Error(`restart: the dashboard did not close within 15 s: ${n} connection(s) still open on it`); }
+    app = createDashboard(dashOpts);
+    await new Promise((r, j) => { app.server.once('error', j); app.server.listen(port, '127.0.0.1', r); }); };
   // CI-44593815866: one connection per request (agent: false), never a pooled one - this server shares the test's event loop, so a
   // step that stalls it past the server's keep-alive timeout (5 s) left fetch's idle socket due for the server's close: the next request was reset
   const req = (r, o = {}) => new Promise((res, rej) => { const q = http.request(url + r, { agent: false, method: o.method ?? 'GET', headers: o.headers }, x => {
@@ -114,7 +123,7 @@ export async function fixture(extra = {}) {
     q.on('error', rej); q.end(o.body); });
   const get = r => req(r);
   const post = (r, b, headers = {}) => req(r, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dash-token': app.token, ...headers }, body: JSON.stringify(b) });
-  return { app, root, pa, pb, url, ledgerDir, get, post, counts, budgetFile, target, rules, done: async () => {
+  return { get app() { return app; }, restart, root, pa, pb, url, ledgerDir, get, post, counts, budgetFile, target, rules, done: async () => {
     // CI-46277363497: the feed hub's close settles once no tick / join is mid-read under state/ (app.close does not wait for it yet)
     await app.feeds.close(); await app.close(); fs.rmSync(root, { recursive: true, force: true }); } };
 }
