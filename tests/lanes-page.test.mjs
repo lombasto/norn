@@ -157,3 +157,69 @@ test('the browser at 390 px: no sideways scroll and every row action at least 44
     }
   } finally { await pg.close(); await f.done(); }
 });
+
+// ui-pass S3: links keep the place - &lane= (the open lane row), &rec= (a jumped-to record), &q= (a jumped-to question); S.place = { tab, id }
+test('S3 the place params: read for their own page only, written by tabUrl and the id-chip jump (no hand-built jump URL)', async () => {
+  const { placeOf, placeQs, placeEl } = await import('../engine/dash/pages/lanes-acts.mjs'), q = s => new URLSearchParams(s);
+  assert.deepEqual(placeOf('lanes', q('tab=lanes&lane=go')), { tab: 'lanes', id: 'go' });
+  assert.deepEqual(placeOf('records', q('tab=records&rec=DEC-7')), { tab: 'records', id: 'DEC-7' });
+  assert.deepEqual(placeOf('inbox', q('tab=inbox&q=Q-3')), { tab: 'inbox', id: 'Q-3' });
+  for (const [t, s] of [['runs', 'lane=go'], ['lanes', 'rec=DEC-7'], ['records', 'q=Q-3'], ['lanes', 'lane=']]) assert.equal(placeOf(t, q(s)), null, `${t} ${s}`);
+  assert.equal(placeQs('lanes', { tab: 'lanes', id: 'a b' }), '&lane=a%20b');
+  assert.equal(placeQs('records', { tab: 'records', id: 'DEC-7' }), '&rec=DEC-7');
+  assert.equal(placeQs('inbox', { tab: 'inbox', id: 'Q-3' }), '&q=Q-3');
+  assert.equal(placeQs('inbox', { tab: 'records', id: 'DEC-7' }), '', 'a place of another page is not written');
+  assert.equal(placeQs('lanes', null), '');
+  assert.deepEqual([placeEl({ tab: 'lanes', id: 'go' }), placeEl({ tab: 'records', id: 'DEC-7' }), placeEl({ tab: 'inbox', id: 'Q-3' }), placeEl(null)], ['lane-go', 'rec-DEC-7', 'q-Q-3', null]);
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), rid = html.slice(html.indexOf('function ridGo('), html.indexOf('\n// ui-pass S2: the go-to box'));
+  assert.match(html, /const tabUrl = \(\) => `[^\n]*\$\{placeQs\(S\.tab, S\.place\)\}/, 'tabUrl writes the place');
+  assert.match(rid, /history\.replaceState\(null, '', tabUrl\(\)\)/, 'the jump writes its URL through tabUrl, the found id kept');
+  assert.doesNotMatch(rid, /`\?project=/, 'no hand-built jump URL that drops the id');
+  assert.match(html, /placeSet\(placeOf\(S\.tab, qs\)\)/, 'the start reads the place'); assert.match(html, /placeSet\(placeOf\(t, q\)\)/, 'Back / Forward reads the place');
+});
+
+test('S3 a lane row: opening writes &lane=, closing (chevron or Esc) drops it, with replaceState; a linked lane gets its group shown and its row open', async () => {
+  const { acts, laneEsc, laneAt, placeQs } = await import('../engine/dash/pages/lanes-acts.mjs');
+  const urls = [], was = Object.getOwnPropertyDescriptor(globalThis, 'history');
+  Object.defineProperty(globalThis, 'history', { value: { replaceState: (a, b, u) => urls.push(u) }, configurable: true, writable: true });
+  try {
+    const S = { tab: 'lanes', place: null, laneOpen: new Set(), laneShow: new Set(['running']), laneType: null };
+    const tabUrl = () => `?tab=${S.tab}${placeQs(S.tab, S.place)}`, attr = {}, exp = { hidden: true };
+    const row = { querySelector: s => (s === '.lexp' ? exp : b) }, b = { dataset: { act: 'lane-open', project: 'k', lane: 'go' }, closest: () => row, setAttribute: (k, v) => { attr[k] = String(v); }, getAttribute: k => attr[k], focus() {} };
+    acts['lane-open'](b, { S, tabUrl });
+    assert.deepEqual([urls.at(-1), S.laneOpen.has('k:go'), attr['aria-expanded'], exp.hidden], ['?tab=lanes&lane=go', true, 'true', false]);
+    acts['lane-open'](b, { S, tabUrl });
+    assert.deepEqual([urls.at(-1), S.place, S.laneOpen.size], ['?tab=lanes', null, 0], 'closing drops &lane=');
+    acts['lane-open'](b, { S, tabUrl });
+    assert.equal(laneEsc({ target: b }, { S, tabUrl }), true); assert.equal(urls.at(-1), '?tab=lanes', 'Esc drops &lane= too');
+    S.place = { tab: 'lanes', id: 'other' }; acts['lane-open'](b, { S, tabUrl }); acts['lane-open'](b, { S, tabUrl });
+    assert.equal(urls.at(-1), '?tab=lanes', 'the last opened row is the place; closing it drops it');
+    const L = { tab: 'lanes', place: { tab: 'lanes', id: 'halt' }, laneOpen: new Set(), laneShow: new Set(['running']), laneType: 'design' };
+    assert.equal(laneAt(L, ROWS), true, 'the board must repaint');
+    assert.deepEqual([[...L.laneOpen], L.laneShow.has('stopped'), L.laneType], [['k:halt'], true, null], 'its group shown, its row open, no type filter hiding it');
+    assert.equal(laneAt(L, ROWS), false, 'already in place: no repaint');
+    assert.equal(laneAt({ ...L, place: { tab: 'lanes', id: 'nope' } }, ROWS), false, 'an unknown lane changes nothing');
+    assert.match(renderTab('lanes', { lanes: ROWS }, { project: 'k', now: Date.now(), laneShow: L.laneShow, laneOpen: L.laneOpen }), /id="lane-halt"[^]*?aria-expanded="true"/);
+  } finally { if (was) Object.defineProperty(globalThis, 'history', was); else delete globalThis.history; }
+});
+
+test('S3 the browser: ?tab=lanes&lane= opens that row in view and a reload keeps it; closing drops &lane=; &rec= and &q= mark their row', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    const name = (await f.get('/api/lanes?project=kestrel')).data.lanes[0].name, open = `document.querySelector('#lane-${name} .lopen')?.getAttribute('aria-expanded') === 'true'`;
+    const inView = `(r => r.bottom > 0 && r.top < innerHeight)(document.getElementById('lane-${name}').getBoundingClientRect())`;
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes&lane=${name}`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && ${open}`, 90000), 'the linked row is open'); assert.ok(await pg.ev(inView), 'and in view');
+    await pg.ev('location.reload()');
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && ${open}`, 90000), 'a reload keeps it open');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
+    await pg.ev(`document.querySelector('#lane-${name} .lopen').click()`);
+    assert.ok(await pg.until(`!new URLSearchParams(location.search).has('lane')`), 'closing the row drops &lane=');
+    await pg.go(`${f.url}/?project=kestrel&tab=records`); await pg.until(`document.body.dataset.ready === 'records' && !!document.querySelector('tr[id^="rec-"]')`, 90000);
+    const rec = await pg.ev(`document.querySelector('tr[id^="rec-"]').id.slice(4)`);
+    await pg.go(`${f.url}/?project=kestrel&tab=records&rec=${rec}`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'records' && document.getElementById('rec-${rec}')?.classList.contains('hit')`, 90000), '&rec= marks the record');
+    await pg.go(`${f.url}/?project=kestrel&tab=inbox&q=Q-1`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'inbox' && document.getElementById('q-Q-1')?.classList.contains('hit')`, 90000), '&q= marks the question');
+  } finally { await pg.close(); await f.done(); }
+});
