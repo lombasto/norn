@@ -74,7 +74,7 @@ import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
-import { acts as inboxActs, answerPaint } from '/pages/inbox-acts.mjs';
+import { acts as inboxActs, answerPaint, liveTick } from '/pages/inbox-acts.mjs';
 import { acts as ledgerActs } from '/pages/ledger-acts.mjs';
 import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
@@ -369,7 +369,7 @@ async function paintThread() {
   try {
     const d = await get(`/api/home?project=${encodeURIComponent(S.project)}`), k = homeKeep();
     S.last = d; S.lastTab = 'controller';
-    $('#thread').innerHTML = renderThread(d.events || [], { project: d.project ?? S.project, filter: S.homeFilter, open: S.homeOpen });
+    $('#thread').innerHTML = renderThread(d.events || [], { project: d.project ?? S.project, filter: S.homeFilter, open: S.homeOpen, status: d.status });
     const st = $('#chat-state'); if (st) { st.textContent = chatState(d.status); st.className = chatStateClass(d.status); }
     const nb = $('[data-act="home-filter"][data-filter="needs"] b'); if (nb) nb.textContent = d.needs_you ?? 0;
     homeRestore(k); err('');
@@ -508,6 +508,7 @@ const act = async (fn, okMsg) => { try { await fn(); if (okMsg) err(''); await r
 // ---- state stream (META-VISUAL-B S1, the #4 push channel): the page re-renders when the project's records / flags change,
 // never on a timer; a hidden tab defers to one catch-up render when shown; a reconnect re-renders (it may have missed some) ----
 const sched = createScheduler({ render: why => render(false, why), hidden: () => document.hidden });
+liveTick();   // inbox-live S2: the one clock of the lines of a reply on its way (text only, it fetches nothing)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sched.visible(); });
 let stream = null;
 function openStream() {
@@ -515,7 +516,8 @@ function openStream() {
   S.quietBy = {}; S.live = false;
   const es = stream = new EventSource(`/api/stream?project=${encodeURIComponent(S.project)}`);
   es.addEventListener('hello', () => { S.live = true; sched.poke('all'); });
-  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} for (const x of keysOf(k, d)) sched.poke(x); });
+  for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} for (const x of keysOf(k, d)) sched.poke(x);
+    if (k === 'pulse' && S.tab === 'inbox' && $('#main .qlive')) sched.poke('runs'); });   // inbox-live S2: a run beat while a reply is on its way = the Inbox reads the answerer's heartbeat again (the stream's pulse, at most one per 15 s; no loop of its own)
   // the Map's live events: a record appended = an event at its ts; a heartbeat = the running beads breathe
   es.addEventListener('state', m => { const d = JSON.parse(m.data); S.quietBy[d.project] = !!d.quiet; S.quiet = Object.values(S.quietBy).some(Boolean); setQuiet(S.quiet); for (const x of keysOf('state')) sched.poke(x); });
   es.onerror = () => { if (stream !== es) return; S.live = false; const st = $('#status'); if (st) st.innerHTML = st.innerHTML.replace(/live$/, 'reconnecting ...'); };

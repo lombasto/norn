@@ -5,6 +5,7 @@
 // button reads "sending" and every answer button of that question is disabled until the repaint, typed words stand in the question's
 // thread marked as being sent, a second tap or Enter in flight sends nothing. A refusal keeps the words and says why beside the control.
 import { inboxView, sendingMsg, failNote } from './inbox.mjs';
+import { replyParts, chatParts, chatState } from '../home.mjs';
 
 // question id -> the send in flight { act, choice, text } / the last refused one { act, choice, msg }: kept here, so a stream repaint
 // (it rebuilds #main) shows them again (index.html paintMain calls answerPaint)
@@ -37,6 +38,23 @@ async function send(b, c, body, { text, draft = true } = {}) {
   if (draft && same) c.draftDrop(null, '#ans-' + id);
   out.delete(id); c.err(''); await c.render(); answerPaint();   // the old page keeps its mark until the repaint; a failed refetch clears it here
 }
+// inbox-live S2: the page's one clock. Each second it re-words the lines of a reply on its way (an Inbox question's phase line, the
+// Controller thread's line and its header twin) from the data the last paint left on them - it reads nothing from the server; the
+// mark's element stays, so its movement (CSS, the motion policy) never restarts. now: a test's clock.
+const CLOCK = '<b class="lclock">';
+export function livePaint(now = Date.now()) {
+  for (const el of document.querySelectorAll('.qlive')) {
+    const d = el.dataset, p = d.reply ? replyParts(JSON.parse(d.reply), now, d.stale ? Number(d.stale) : null) : d.chat ? chatParts(JSON.parse(d.chat), now) : null; if (!p) continue;
+    const t = el.querySelector('.ltext'), m = el.querySelector('.lmark');
+    const at = p.html.indexOf(CLOCK), end = at < 0 ? -1 : p.html.indexOf('<', at + CLOCK.length), frame = at < 0 ? p.html : p.html.slice(0, at) + p.html.slice(end);
+    if (el._live !== frame) { t.innerHTML = p.html; el._live = frame; }   // new words: the line is redrawn
+    else if (at >= 0) t.querySelector('.lclock').textContent = p.html.slice(at + CLOCK.length, end);   // the same words: only the clock's text moves (a link in the line keeps its element under a click)
+    if (m.textContent !== p.mark) m.textContent = p.mark;
+    m.classList.toggle('pulse', !p.stall && p.mark === '▶'); el.classList.toggle('qstall', p.stall);
+    const hd = d.chat && document.getElementById('chat-state'); if (hd) hd.textContent = chatState(JSON.parse(d.chat), now);
+  }
+}
+export function liveTick() { livePaint(); setTimeout(liveTick, 1000); }
 export const acts = {
   'inbox-show': (b, { render }) => { const s = inboxView.show, k = b.dataset.show; if (s.has(k)) s.delete(k); else s.add(k); render(); },
   answer: (b, c) => send(b, c, { choice: b.dataset.choice, text: b.dataset.text }),

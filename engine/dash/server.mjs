@@ -51,6 +51,7 @@ import { executorExtra, capsOfRun } from '../lib/executors.mjs';
 import { loginHolds, authFile } from '../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
 import { limitLines } from '../lib/limitgate.mjs';
+import { gateFile } from '../lib/gate.mjs';
 import { newLaneAsync, LaneError } from '../lib/lanenew.mjs';
 import { proposalsOf, primeProposals } from '../lib/proposals.mjs';
 import { laneNow, lanePlan, laneAsks, lanePrs, ownerSummary, walkOutputs, groupOutputs, laneRuns, notesDirOf, lastRun, outcomeOf, NEXT_STATES } from '../lib/laneout.mjs';
@@ -67,7 +68,7 @@ import { costRollup, accountUsage, weekStart, nextReset, parseReset } from '../l
 import { Worker } from 'node:worker_threads';
 import { snap, newSnap, readText, readTextA, existsA, existsS, statS, statA, readdirS, readdirA, prime, forget, readJsonS } from '../lib/fsnap.mjs';
 import { ART_FILES } from './norn/assets.mjs';
-import { homeEvents } from './home.mjs';
+import { homeEvents, answererOf } from './home.mjs';
 import { parseLedgerLine } from './ledger.mjs';
 import { ledgerConfig } from '../lib/ledger.mjs';
 import { loopOf, renameHome } from '../lib/sync.mjs';
@@ -431,6 +432,27 @@ export function createDashboard(o) {
   // ---------- tab data ----------
   // The Inbox holds only what the owner must answer (a resolved Q is for information); its one count is terms.mjs needsYou, so Overview,
   // Inbox, Home and the project picker agree. A failing Inbox fails the route: "nothing needs you" would hide the very thing broken.
+  // inbox-live S2: what answererOf (home.mjs) needs to say who answers a waiting Inbox message - the run records, a running
+  // check-in's heartbeat time (the .hb file, as the Runs page) and its last tool (its transcript's open call: the progress tail, cached),
+  // when the next check-in is due (the last tick or check-in + the cadence) and the reason none runs (a pause that stops check-ins, else
+  // the skip of a tick newer than the message - the tick's own words). Every part it cannot read is null.
+  const lazy = fn => { let v; return () => (v ??= fn()); };
+  async function answerParts(p, s) {
+    const runs = runsOf(s), ck = runs.filter(r => r.data?.kind === 'checkin'), live = ck.filter(r => r.state === 'running').at(-1);
+    let beat = null, doing = null, due = null, why = null, last = null;
+    if (live) {
+      beat = await fs.promises.stat(hbPath(p.state, live.id)).then(x => new Date(x.mtimeMs).toISOString(), () => null);
+      try { const f = await transcriptOf(live), w = f ? (await tailA(f, pview(f), workInit, onWork))?.c : null, o = w ? Object.values(w.open).at(-1) : null;
+        doing = o ? `running ${o.name}` : w?.last ? 'thinking' : null; } catch { doing = null; }
+    } else {
+      const g = await readA(gateFile(p.state), '').then(x => { try { return JSON.parse(x); } catch { return null; } }), pz = pauseOfP(p);
+      const every = policyOf(p).policy?.cadence?.checkin_interval_min, t0 = [g?.last?.ts, ck.at(-1)?.created].map(x => Date.parse(x ?? '')).filter(Number.isFinite);
+      if (Number.isFinite(every) && t0.length) due = new Date(Math.max(...t0) + every * 60000).toISOString();
+      if (stopsCheckins(pz)) why = pz.mode === 'all' ? 'everything is paused' : 'check-ins are paused';
+      else if (g?.last?.verdict === 'skip') last = g.last;
+    }
+    return { runs, beat: () => beat, doing: () => doing, due, why, last };
+  }
   const RESOLVED_MAX = 20;   // the Resolved view's newest answered / applied Qs per project
   async function inbox(p) {
     const s = await stAsync(p), items = Object.values(s.items), out = [];
@@ -451,11 +473,12 @@ export function createDashboard(o) {
     for (const h of loginHolds(p.state, items, { entryOf: x => p.executors?.[x] }))
       out.push({ type: 'login', id: 'login-' + h.harness, project: p.name, harness: h.harness, cls: h.cls, command: h.command, runs: h.runs, line: h.line, created: h.since,
         title: h.title });   // META-AUTH-VENDOR: a vendor hold names the incident and says no login is needed
+    const ans = lazy(() => answerParts(p, s));   // inbox-live S2: read once per project, and only when a message waits
     const pa = new Map(possibleAnswers(items).map(x => [x.q, x]));   // META-Q-RECONCILE R1: the hint "already answered in DEC-m"
     // INBOX-REPLIES: + the source the options came from, the thread (owner messages, controller replies, revisions), the ruling to confirm
-    for (const q of items.filter(i => i.kind === 'question' && i.state === 'open')) out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, options: q.data.options ?? [], recommend: q.data.recommend ?? null, class: q.data.class ?? null, created: q.created,
-      origin: q.data.origin ?? null, thread: threadOf(q), waiting: unanswered(q).length, proposal: rulingOf(q),
-      ...(pa.has(q.id) ? { answered_by: { id: pa.get(q.id).dec, words: pa.get(q.id).words, why: pa.get(q.id).why } } : {}) });
+    for (const q of items.filter(i => i.kind === 'question' && i.state === 'open')) { const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, options: q.data.options ?? [], recommend: q.data.recommend ?? null, class: q.data.class ?? null, created: q.created,
+      origin: q.data.origin ?? null, thread: threadOf(q), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null) })) : null, proposal: rulingOf(q),
+      ...(pa.has(q.id) ? { answered_by: { id: pa.get(q.id).dec, words: pa.get(q.id).words, why: pa.get(q.id).why } } : {}) }); }
     // META-TEND P3: the repeat detector's approval cards (one per cluster, ranked): approve = a directive the check-in turns into a brief
     for (const c of await enforceCardsAsync(p.state, s.items)) out.push({ type: 'enforce', id: c.id, project: p.name, title: c.why, card: c, approve: c.approve, asked: c.asked, created: null });
     // META-TEND P5: the vendor audit's hunks - one card each (accept = a decision + a directive: the check-in applies it; decline = a decision)
@@ -2074,7 +2097,7 @@ data: ${JSON.stringify(l)}
         if (route === '/api/strip') return send(200, await statusStrip(pick(url, { all: true })));
         if (route === '/api/inbox') { const ps = pick(url, { all: true }), per = await Promise.all(ps.map(inbox)), items = per.flat();
           const prose = Object.fromEntries(await Promise.all(ps.map(async (p, i) => [p.name, await proseOf(p, per[i])])));
-          return send(200, { items, needs_you: needsYou(items), prose }); }
+          return send(200, { items, needs_you: needsYou(items), prose, stale_ms: STALE_MS }); }   // stale_ms: the Runs page's stale mark, for the Inbox's stall line
         if (route === '/api/lanes') { const ps = pick(url, { all: true }); await primeBriefs(ps); const rows = lanesWithSpend(ps);
           const by = new Map((await Promise.all(ps.map(async p => withNow(p, await withCards(p, rows.filter(l => l.project === p.name)))))).flat().map(l => [`${l.project}|${l.name}`, l]));
           const need = new Map(); for (const i of (await Promise.all(ps.map(inbox))).flat().filter(isNeed)) if (i.lane) need.set(`${i.project}|${i.lane}`, (need.get(`${i.project}|${i.lane}`) ?? 0) + 1);

@@ -7,6 +7,7 @@ import { renderProse } from '../prose.mjs';
 import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTime, filterChips, minsSince, art } from '../cells.mjs';
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
 import { fxSection } from './slop.mjs';
+import { replyLine } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock)
 
 // the groups the chip row shows; the view lives in this module (one per page: the acts flip it, a stream repaint keeps it)
 export const INBOX_SHOW = [['questions', 'Questions'], ['cards', 'Cards'], ['resolved', 'Resolved']];
@@ -38,10 +39,10 @@ const tmsg = (x, q, now, px) => {
 // refused (or that never got there) says why beside the control that sent it (pages/inbox-acts.mjs paints both)
 export const sendingMsg = (id, text) => `<li class="qmsg own qsending" id="qsend-${esc(id)}"><span class="small mute">you · sending ...</span><div>${esc(text)}</div></li>`;
 export const failNote = msg => `<span class="small qfail" role="alert">Not sent: ${esc(msg)}</span>`;
-function qThread(q, now, px) {
+function qThread(q, now, px, stale) {
   const t = q.thread || [], P = q.proposal;
   if (!t.length) return '';
-  const wait = q.waiting ? `<li class="small mute qwait">${chip('run', 'replying')} the controller answers here</li>` : '';
+  const wait = q.waiting ? replyLine(q.reply, now, stale) : '';
   const conf = P ? `<div class="card needs qconfirm" id="qconfirm-${esc(q.id)}"><span>Rule: ${P.key ? `<b>(${esc(P.key)})</b> ` : ''}${line(P.text, px)}?</span> <button class="primary" data-act="rule" data-project="${esc(q.project)}" data-id="${esc(q.id)}" data-ruling="${esc(P.seq)}">Yes, rule it</button></div>` : '';
   return `<ol class="qthread" id="qt-${esc(q.id)}">${t.map(x => tmsg(x, q, now, px)).join('')}${wait}</ol>${conf}`;
 }
@@ -53,7 +54,7 @@ function question(q, d, ctx) {
     ${q.body ? `<div class="qbody">${renderProse(q.body, proseCx(d, ctx, q.project, `${q.project}:${q.id}`))}</div>` : ''}
     ${opts.length ? `${optsHead(q)}<div class="opts">${opts.map(o => optCard(o, rk, q, px)).join('')}</div>` : ''}
     ${rk && !opts.some(o => (o.key ?? o.k) === rk) ? `<div class="small owhy"><b>Recommendation (${esc(rk)}${recFrom(q.recommend) ? `, ${esc(recFrom(q.recommend))}` : ''}):</b> ${line(q.recommend.why, px)}</div>` : ''}
-    ${qThread(q, ctx.now, px)}
+    ${qThread(q, ctx.now ?? Date.now(), px, d.stale_ms)}
     ${q.answered_by ? `<div class="card needs qmaybe"><span class="small">Possibly answered in <b class="mono">${esc(q.answered_by.id)}</b>${q.answered_by.words ? `: <q>${line(q.answered_by.words, px)}</q>` : ` (${line(q.answered_by.why, px)})`}</span>
       ${q.answered_by.words ? `<button class="primary" data-act="answer-from" data-project="${esc(q.project)}" data-id="${esc(q.id)}" data-from="${esc(q.answered_by.id)}">Yes - already answered in ${esc(q.answered_by.id)}</button>` : ''}</div>` : ''}
     ${answered ? `<div class="small mute qpending">Answer sent: home ${esc(q.home)} applies it at its next sync.</div>` : `<div class="qanswer">${opts.map(o => { const k = o.key ?? o.k; return `<button class="${k === rk ? 'primary' : ''}" data-act="answer" data-project="${esc(q.project)}" data-id="${esc(q.id)}" data-choice="${esc(k)}" data-text="${esc(`(${k}) ${o.text ?? o.t ?? ''}`)}">Choose (${esc(k)})${k === rk ? ' - recommended' : ''}</button>`; }).join('')}

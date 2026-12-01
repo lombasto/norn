@@ -9,3 +9,11 @@
 .qsending,.ev-sending{opacity:.65}.qsending{border-left-style:dashed}
 .qfail{color:var(--bad);flex-basis:100%;overflow-wrap:anywhere;min-width:0}
 #chat-fail{position:absolute;left:14px;right:14px;bottom:100%;padding:4px 8px;background:var(--bad-bg);border:1px solid var(--bad)}
+/* inbox-live S2: the line of a reply on its way (an Inbox question's thread, the Controller thread): a play triangle that moves (.pulse:
+   norn.css animates it under the motion policy, so it is still under reduced motion and QUIET), who answers, what it does, a clock.
+   A stall or an overdue answerer: a still pause mark in the warn colour. It wraps on a phone. */
+.qlive{display:flex;gap:8px;align-items:baseline;min-width:0;padding:6px 10px;border-left:3px solid var(--run);background:var(--run-bg);color:var(--ink);font-size:13px;font-weight:600}
+.qlive .ltext{flex:1;min-width:0;overflow-wrap:anywhere}.qlive .lclock{font-variant-numeric:tabular-nums}
+.qlive .lmark{flex:none;width:1em;text-align:center;color:var(--run)}:root .qlive .lmark.pulse{height:auto;width:1em;border-radius:0;background:none}
+.qlive.qstall{border-left-color:var(--warn);background:var(--warn-bg)}.qlive.qstall .lmark{color:var(--warn)}
+.ev-live{align-self:flex-start}

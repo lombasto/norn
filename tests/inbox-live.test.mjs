@@ -205,7 +205,7 @@ test('dashboard: /api/inbox says per waiting question who answers - nobody yet, 
     assert.equal(x.c.reply.run, r.id); assert.equal(x.c.reply.doing, null, 'no transcript: not known');
     assert.ok(Math.abs(Date.parse(x.c.reply.beat) - old.getTime()) < 2000, 'the time of the heartbeat file');
     assert.equal(replyPhase(x.c.reply, Date.now(), x.ib.stale_ms).phase, 'stalled');
-    record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 1, outcome: 'lost' } });
+    record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 1, outcome: 'crash' } });
     fs.writeFileSync(path.join(f.pa.state, 'PAUSED'), 'checkins\n');
     x = await card();
     assert.equal(x.c.reply.run, null); assert.match(x.c.reply.why, /paused/i);
