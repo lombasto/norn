@@ -25,4 +25,3 @@
    - **true Q8 serendipity shading, with each of the two triangles carrying its quad's (ξ, η) (I would take this).**
    - Shade each triangle as a 6-node triangle with the diagonal's middle taken from the Q8 centre value.
    - Shade only triangle faces quadratically and leave quads linear.
-
