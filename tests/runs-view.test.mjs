@@ -154,8 +154,9 @@ test('the browser: Runs chips and the lane box survive a re-render and a reload 
     await pg.ev(`document.querySelector('[data-act=runs-window][data-window="12h"]').click()`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs' && document.querySelector('[data-window="12h"]')?.getAttribute('aria-pressed') === 'true'`, 60000), 'the 12 h window is on');
     assert.match(await pg.ev('location.search'), /window=12h/);
-    await pg.ev('location.reload()');
-    assert.ok(await pg.until(`document.body.dataset.ready === 'runs' && document.querySelector('[data-group=state][data-show=running]')?.getAttribute('aria-pressed') === 'false' && document.querySelector('[data-window="12h"]')?.getAttribute('aria-pressed') === 'true'`, 90000), 'the view is kept after a reload');
+    // the old document is marked: reload() returns before the navigation, and the old page already met the wait below (dash-lanes.test.mjs has the long form)
+    await pg.ev('window.preReload = true; location.reload()');
+    assert.ok(await pg.until(`!window.preReload && document.body.dataset.ready === 'runs' && document.querySelector('[data-group=state][data-show=running]')?.getAttribute('aria-pressed') === 'false' && document.querySelector('[data-window="12h"]')?.getAttribute('aria-pressed') === 'true'`, 90000), 'the view is kept after a reload');
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'still no sideways scroll');
     const type = t => pg.ev(`(() => { const b = document.querySelector('[data-runs-lane]'); b.focus(); b.value = ${JSON.stringify(t)}; b.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     assert.ok(await pg.until(`!!document.querySelector('#node-RUN-1')`, 30000), 'the stopped seabed run shows');
@@ -341,8 +342,9 @@ test('the browser: a row opens the run drawer at its URL (reload, Back), Esc and
     assert.ok(await pg.until(`!!document.querySelector('#node-RUN-1')`, 60000), 'the ended run in the table');
     await pg.ev(`document.querySelector('#node-RUN-1').click()`);
     assert.ok(await pg.until(`document.querySelector('#run-doc')?.dataset.run === 'RUN-1' && /run=RUN-1/.test(location.search)`, 30000), 'a click opens the run at its URL');
-    await pg.ev('location.reload()');
-    assert.ok(await pg.until(`document.body.dataset.ready === 'runs' && document.querySelector('#run-doc')?.dataset.run === 'RUN-1'`, 60000), 'a reload keeps the run');
+    // the old document is marked: reload() returns before the navigation, and the old page already met the wait below (dash-lanes.test.mjs has the long form)
+    await pg.ev('window.preReload = true; location.reload()');
+    assert.ok(await pg.until(`!window.preReload && document.body.dataset.ready === 'runs' && document.querySelector('#run-doc')?.dataset.run === 'RUN-1'`, 60000), 'a reload keeps the run');
     await pg.ev('history.back()');
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs' && !/run=/.test(location.search) && !document.querySelector('#run-doc')`, 60000), 'Back: the table without the drawer');
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
