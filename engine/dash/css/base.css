@@ -250,7 +250,8 @@ details summary{cursor:pointer}
 .srow.inline{grid-template-columns:minmax(200px,260px) 1fr}
 .srow.inline .sc{justify-content:flex-start;gap:14px}
 .srow.modrow{box-shadow:inset 3px 0 0 var(--warn)}
-.mini{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mute)}
+.mini{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mute);min-width:0;max-width:100%}
+.srow .sc select{max-width:100%}   /* settings-models S2: a model option reads its words, longer than a phone */
 .mini>span{display:flex;gap:4px;align-items:center}
 .mod{font-size:11px;font-weight:600;color:var(--warn)}
 .tag{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--mute);white-space:nowrap}
@@ -259,7 +260,11 @@ button.reset{padding:2px 8px}
 [data-key].dirty{border-color:var(--run);box-shadow:0 0 0 1px var(--run)}
 .savebar{position:sticky;bottom:0;z-index:1;display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-top:14px}
 .savebar.dirty{border-color:var(--run)}.savebar.dirty #dirty-count{color:var(--run);font-weight:600}
-.sprofile{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.sprofile .lvl{margin-left:auto;display:flex;gap:4px;align-items:center}
+.sprofile{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+/* settings-models S1: the Basic / All bar heads Settings, full width, wraps at 390 px; the nav ends with the "more sections in All" line */
+.slevel{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;margin:0 0 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}.slevel button{white-space:nowrap}
+.navmore{border:0;background:none;text-align:left;padding:8px 9px 2px;color:var(--mute);text-decoration:underline;cursor:pointer}
+#setview-ptitle{display:block;font-weight:400}
 #settings-diff{flex-basis:100%}#settings-diff:empty{display:none}
 /* NORN-UI-SYNC: Settings > Sync - the stacked form and each button's answer (wraps: no sideways scroll at 390 px) */
 .sync-form{flex-direction:column;align-items:stretch!important;max-width:100%}.sync-form label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mute)}.sync-form label:has(input[type=checkbox]){flex-direction:row;align-items:center;gap:6px}.sync-form input[type=text],.sync-form input[type=password]{width:320px;max-width:100%}
