@@ -255,7 +255,8 @@ test('S4 the open row: one block, one line each for Asked · Ran · Cost · Land
   assert.match(landed, /<span class="mono">norn\/b\/pytest-reader<\/span> <span class="ltrack"[^>]*aria-label="PR track: merged \(PR #350\)"/, 'Landed: the branch and the PR track');
   assert.match(landed, /<span class="small mute">merged [^<]+<\/span>/, 'the merge time from /api/lane');
   assert.match(landed, /href="https:\/\/example\.invalid\/pr\/349"[^>]*>#349<\/a> <span class="chip idle">closed<\/span>/, 'an earlier PR of the lane, once');
-  assert.equal((x.match(/#350/g) ?? []).length, 1, 'the PR is said once in the open row');
+  assert.equal((x.match(/class="ltrack"/g) ?? []).length, 1, 'one PR track in the open row');
+  assert.doesNotMatch(x.replace(/<span class="ltrack"[^]*?<\/span><\/span>/, ''), /#350|PR 350/, 'the PR is said once in the open row: by its track');
   assert.doesNotMatch(x, /lane-prs|Pull requests/, 'no second PR list in the details');
   const dec = lineOf(x, 'Decided');
   assert.match(dec, /<a data-rid="Q-80" href="#"[^>]*>Q-80<\/a> reader: where the parse lives <span class="mute">→ \(a\) in lib<\/span>/, 'Decided: the ruling and its answer');

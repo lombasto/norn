@@ -69,7 +69,9 @@ test('the Lanes rows: a type chip naming its signal and the output in words; the
     const ALL = LANE_SHOW.map(g => g[0]), html = renderTab('lanes', { lanes }, { project: 'kestrel', now: Date.now(), laneShow: ALL }), row = n => html.match(new RegExp(`id="lane-${n}"[^]*?</article>`))?.[0];
     // the type is a quiet word by the name (its signal the title); "no type" shows once, as a filter count (SPEC 4.2 item 4)
     assert.match(row('gen'), /<span class="ltype small mute" title="type from RUN-\d+: stage S1">build<\/span>/);
-    assert.match(row('gen'), /<div class="lane-kind small"><a class="lane-out" href="https:\/\/github.com\/example\/kestrel\/pull\/18" target="_blank" rel="noopener">code → PR to example\/kestrel · PR #18 open<\/a><\/div>/);
+    // ui-pass S4: where the output goes is the story's Landed line - the deliverable's track when it has one (the PR said once), else the words
+    assert.match(row('gen'), lanes.find(l => l.name === 'gen').dlv ? /<div class="ls-landed"><dt>Landed<\/dt><dd>[^]*?class="ltrack"/
+      : /<div class="ls-landed"><dt>Landed<\/dt><dd><a class="lane-out" href="https:\/\/github.com\/example\/kestrel\/pull\/18" target="_blank" rel="noopener">code → PR to example\/kestrel · PR #18 open<\/a>/);
     assert.match(row('sketch'), /title="type from RUN-\d+: agent planner">design<\/span>[^]*<span class="lane-out">documents → [^<]*notes\/sketch\/ \(not in git; backed up only if the ledger is on\)<\/span>/);
     assert.doesNotMatch(row('seabed'), /no type/, 'no amber "no type" chip on the row');
     assert.match(html, /data-type="no type" aria-pressed="false">no type <b>2<\/b>/, 'seabed and render, counted once in the filter');

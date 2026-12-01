@@ -40,10 +40,10 @@ export const laneSrcLink = s => s.doc ? `<button class="lnk lane-src" data-go="d
 export const laneWhy = d => !d ? '' : !d.sources.length ? `<div class="lane-why">${chip('warn', d.finding)}</div>`
   : `<details class="lane-why"><summary title="${esc(d.objective)}">${esc(d.objective)}</summary><ul class="small">${d.sources.map(s => `<li>${laneSrcLink(s)} ${esc(s.title)}</li>`).join('')}</ul></details>
     <div class="lane-srcs small">${d.sources.map(laneSrcLink).join(' ')}</div>`;
-// MAIL-29: where the output goes in words (laneOutput: a PR and its state, or the notes) and a landing run in flight - in the open row
-export const laneKind = l => { const t = l.lane_type, o = l.output; if (!t?.now && !o) return '';
-  const out = !o ? '' : o.href ? `<a class="lane-out" href="${esc(o.href)}" target="_blank" rel="noopener">${esc(o.text)}</a>` : `<span class="lane-out">${esc(o.text)}</span>`;
-  return `<div class="lane-kind small">${t?.now ? `${chip('running', t.now)} ` : ''}${out}</div>`; };
+// MAIL-29: a landing run in flight - in the open row; where the output goes in words (laneOutput: a PR and its state, or the notes) is
+// the story's Landed line when the lane has no deliverable yet (ui-pass S4: a deliverable's PR is said once, by its track)
+export const laneKind = l => (l.lane_type?.now ? `<div class="lane-kind small">${chip('running', l.lane_type.now)}</div>` : '');
+const laneOut = o => (!o ? '' : o.href ? `<a class="lane-out" href="${esc(o.href)}" target="_blank" rel="noopener">${esc(o.text)}</a>` : `<span class="lane-out">${esc(o.text)}</span>`);
 export const laneAge = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`; };
 
 // ---------- the state shapes (DESIGN.md: play / check / arrows / stop / pause / ! / ring), drawn in currentColor ----------
@@ -125,27 +125,52 @@ function actions(l) {
 }
 // run-closure S4: where the lane's work is - the mark and words closure.mjs laneClosure gives it ("ready for archive", "0 ahead, 6 uncommitted files")
 const laneWork = c => c?.words ? `<div class="lwork small">${closureCell({ state: c.cell_state, mark: c.mark, words: c.words })}</div>` : '';
-// ---------- the open row: the lane's flow (runs left to right, hand-offs, helpers, the check-in that started the run, branch + PR),
-// the brief checklist with evidence, why slow, the goal with its links, and the facts the closed row leaves out ----------
+// ---------- the open row: the lane's story (Asked · Ran · Cost · Landed · Decided · Open), the brief checklist with evidence, why slow,
+// the goal with its links, the facts the closed row leaves out, and the details (GET /api/lane) ----------
+// the flow of runs left to right: hand-offs, helpers, the check-in that started the last run (the Ran line)
 function flow(l) {
   const rs = l.runs || [], last = rs.at(-1);
   const steps = rs.map((r, i) => `${i ? `<span class="fl-j${r.cont ? ' cont' : ''}" title="${r.cont ? 'hand-off: resumes the run before' : 'a fresh start'}">${r.cont ? '⇢ hand-off' : '· fresh start'}</span>` : ''}<span class="fl-run t-${RUN_TOKEN[r.cls] ?? 'idle'}">${shape(RUN_TOKEN[r.cls] ?? 'idle')}<b>${esc(r.id)}</b>${runWho(r.dwarf, r.kind_word)} <span class="mute">${esc(r.word)} · ${r.min} min</span>${r.helpers ? ` <span class="fl-h">+${r.helpers} helper${r.helpers === 1 ? '' : 's'}</span>` : ''}</span>`).join('');
   const by = last?.by ? `<span class="small mute">${esc(last.id)} started by <b>${esc(last.by)}</b></span>` : '';
-  const ask = l.ask ? `<span class="fl-j">→</span><span class="fl-run t-needs">${shape('needs')}<b>${esc(l.ask)}</b> <span class="mute">open question</span></span>` : '';
-  const to = l.dlv ? `<span class="fl-j">→</span><span class="fl-run">${l.dlv.branch ? `<span class="mono">${esc(l.dlv.branch)}</span> ` : ''}${track(l.dlv)}</span>` : '';
-  return `<div class="lflow" aria-label="Lane flow">${steps || '<span class="mute small">no runs yet</span>'}${ask}${to}</div>${by}`;
+  return `<div class="lflow" aria-label="Lane flow">${steps || '<span class="mute small">no runs yet</span>'}</div>${by}`;
 }
-// lane-outputs: Details in the open row loads the lane's findings, outputs, rulings and PRs above the board (S.laneDetail; GET /api/lane)
-const detailBtn = (l, ctx) => `<button data-act="lane-detail" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" aria-pressed="${ctx.laneDetail === laneKey(l.project, l.name)}" title="Findings, outputs, rulings and PRs of ${esc(l.name)}">Details</button> `;
+// ui-pass S4 (PLAN 2b, A LANE'S WHOLE STORY): the open row tells the lane in one block, one line each - what was Asked (the brief and its
+// first line), what Ran, what it Cost, what Landed (the PR said once: its track, its merge, the lane's other PRs), what was Decided (the
+// rulings) and what is Open. Decided and the PRs come from GET /api/lane: the last opened row loads it (S.laneDetail / S.laneDet); a row
+// opened another way (a link, a reload) offers Details to load it.
+const detailBtn = l => `<button class="ghost" data-act="lane-detail" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" title="Load the rulings, findings, outputs and PRs of ${esc(l.name)}">Details</button>`;
+const ridLink = (id, title = '') => `<a data-rid="${esc(id)}" href="#"${title ? ` title="${esc(title)}"` : ''}>${esc(id)}</a>`;
+const prLink = p => (/^https:\/\//.test(p.url || '') ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${esc(p.number ?? '?')}</a>` : `#${esc(p.number ?? '?')}`);
+// fair-slots item 2: the figure sums every run of the lane, and says so
+const laneUsd = l => (l.usd?.runs ? `<span class="mono lane-usd" title="every run of the lane; ~ = one is still running (an estimate)">${l.usd.live ? '~' : ''}$${l.usd.total.toFixed(2)} to date, all runs</span>` : '');
+function story(l, ctx) {
+  const d = ctx.laneDetail === laneKey(l.project, l.name) ? ctx.laneDet : undefined, det = d && !d.error ? d : null, now = ctx.now;
+  const brief = (l.driver?.sources || []).find(s => s.kind === 'brief');
+  const asked = brief ? `${laneSrcLink(brief)} ${esc(brief.title)}` : '<span class="mute">no brief</span>';
+  // the owner's case (slop-waiver-b9): a lane with no run says why in words, never a bare "no runs"
+  const prs = det?.prs || [], ran = (l.runs || []).length || l.run ? flow(l) : l.board === 'away' ? `<span class="mute">no run here: it runs at home ${esc(l.home)}</span>`
+    : l.dlv || prs.length ? '<span>no run: committed by hand</span>' : '<span class="mute">nothing built yet</span>';
+  const mine = l.dlv && prs.find(p => p.number === l.dlv.pr), more = prs.filter(p => p !== mine);
+  const landed = [l.dlv ? `${l.dlv.branch ? `<span class="mono">${esc(l.dlv.branch)}</span> ` : ''}${track(l.dlv)}${mine?.merged_at ? ` <span class="small mute">merged ${esc(fmtTime(mine.merged_at, now))}</span>` : ''}` : laneOut(l.output),
+    ...more.map(p => `${prLink(p)} ${chip(PR_CLS[p.state] ?? 'idle', p.state)}${p.merged_at ? ` <span class="small mute">merged ${esc(fmtTime(p.merged_at, now))}</span>` : ''}`)].filter(Boolean).join(' · ') || '<span class="mute">nothing landed</span>';
+  const ruled = (det?.asks || []).filter(a => !a.open && a.answer), answer = a => [a.answer.choice && `(${a.answer.choice})`, a.answer.text].filter(Boolean).join(' ');
+  const decided = d === undefined ? `<span class="mute">not loaded</span> ${detailBtn(l)}` : d === null ? '<span class="mute">loading ...</span>' : d.error ? `${chip('bad', 'not loaded')} <span class="small">${esc(d.error)}</span>`
+    : ruled.map(a => `<span class="ls-item">${ridLink(a.id, `${a.answer.by}, ${fmtTime(a.answer.at, now)}`)} ${esc(a.title)} <span class="mute">→ ${esc(answer(a))}</span></span>`).join(' ') || '<span class="mute">nothing ruled</span>';
+  const asks = det ? det.asks.filter(a => a.open).length : l.asks_open ?? 0, pick = det?.plan?.open ?? 0;
+  const open = [l.ask ? `${ridLink(l.ask)} open question` : '', asks ? `<button class="lnk" data-tab="inbox" title="questions on this lane waiting for your answer, in the Inbox">${plural(asks, 'open ruling')}</button>` : '',
+    pick ? plural(pick, 'stage') + ' to pick' : ''].filter(Boolean).join(' · ') || '<span class="mute">nothing open</span>';
+  const line = (k, v) => `<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>${v}</dd></div>`;
+  return `<dl class="lstory" aria-label="${esc(`The story of ${l.name}`)}">${line('Asked', asked)}${line('Ran', ran)}${line('Cost', laneUsd(l) || '<span class="mute">no Claude spend</span>')}${line('Landed', landed)}${line('Decided', decided)}${line('Open', open)}</dl>`;
+}
 function expand(l, ctx, open) {
-  // fair-slots item 2: the figure sums every run of the lane, and says so
-  const g = l.progress, usd = l.usd?.runs ? `<span class="mono lane-usd" title="every run of the lane; ~ = one is still running (an estimate)">${l.usd.live ? '~' : ''}$${l.usd.total.toFixed(2)} to date, all runs</span>` : '';
+  const g = l.progress, k = laneKey(l.project, l.name);
   const ex = l.executor && exClass(l.executor) !== 'claude' ? '' : l.executor ? `<span>${esc(l.executor)}</span>` : '';
-  const facts = [`<span class="mono">${esc(l.id)}</span>`, l.run ? `<span class="mono">${esc(l.run)}</span>${runWho(l.dwarf, l.kind_word)}` : '', ex, usd, `<span class="mute">${esc(l.text ?? '')}</span>`].filter(Boolean).join(' · ');
+  const facts = [`<span class="mono">${esc(l.id)}</span>`, l.run ? `<span class="mono">${esc(l.run)}</span>${runWho(l.dwarf, l.kind_word)}` : '', ex, `<span class="mute">${esc(l.text ?? '')}</span>`].filter(Boolean).join(' · ');
   const path = l.path ? `<div class="small">${l.path.red ? chip('bad', l.path.text) : esc(l.path.text)}</div>` : '';
-  return `<div class="lexp" id="lx-${esc(l.name)}"${open ? '' : ' hidden'}>${flow(l)}
+  return `<div class="lexp" id="lx-${esc(l.name)}"${open ? '' : ' hidden'}>${story(l, ctx)}
     <div class="lexp-cols"><div>${g ? `${g.line ? `<div class="small"><b>${esc(g.stage ?? 'Brief')}</b>: ${esc(g.line)}</div>` : ''}${progDetail(g)}${g.slow?.line ? `<p class="small lslow"><b>Why slow:</b> ${esc(g.slow.line)}</p>` : ''}` : l.run_state === 'running' ? '<p class="small mute">No brief checklist for this run.</p>' : ''}</div>
-    <div>${laneWhy(l.driver)}${laneKind(l)}${overlapChips(l.overlap)}${path}<div class="small lfacts">${facts}</div><div class="rowacts">${detailBtn(l, ctx)}${l.board !== 'archived' ? btn('archive', l, 'Archive', 'ghost') : ''}</div></div></div></div>`;
+    <div>${laneWhy(l.driver)}${laneKind(l)}${overlapChips(l.overlap)}${path}<div class="small lfacts">${facts}</div>${l.board !== 'archived' ? `<div class="rowacts">${btn('archive', l, 'Archive', 'ghost')}</div>` : ''}</div></div>
+    ${ctx.laneDetail === k && ctx.laneDet && !ctx.laneDet.error ? laneDetail(ctx.laneDet, ctx, ctx.laneFile) : ''}</div>`;
 }
 // owner 2026-11-23: who runs the lane - its latest run's dwarf (or kind word) · the agent file · the executor and model (Claude too)
 const whoLine = l => !l.run ? '' : `<div class="lwho small">${[runWho(l.dwarf, l.kind_word), l.agent ? `<span class="mono">${esc(l.agent)}</span>` : '', l.executor || l.model ? exChip(l.executor, l.model, l.effort) : ''].filter(Boolean).join(' · ')}</div>`;
@@ -197,25 +222,21 @@ export function fileViewer(f, ctx = {}) {
 }
 const PR_CLS = { open: 'needs', approved: 'running', merged: 'ok', closed: 'idle' };
 /**
- * lane-outputs: a lane's details (GET /api/lane) - Findings (the run's 'Summary for the owner', verbatim) on top, what happens next,
- * the follow-up (the plan's decision, who picked each stage and when, where each stage is now; every ruling asked on the lane with its
- * answer), every PR the lane produced, and the Outputs: each file its runs wrote to the notes folder, grouped, with size, time and
- * the run that wrote it; a tap opens it in place (fileViewer). `file` = the open file.
+ * lane-outputs: a lane's details (GET /api/lane), inside its open row under the story (ui-pass S4: never above the board; the rulings are
+ * the story's Decided line, the PRs its Landed line, what happens next the row's own next line) - Findings (the run's 'Summary for the
+ * owner', verbatim) on top, the follow-up (the plan's decision, who picked each stage and when, where each stage is now), and the Outputs:
+ * each file its runs wrote to the notes folder, grouped, with size, time and the run that wrote it; a tap opens it in place (fileViewer).
+ * `file` = the open file.
  */
 export function laneDetail(d, ctx = {}, file = null) {
-  if (!d) return `<section class="card lane-det" id="lane-det"><p class="small mute">loading ...</p></section>`;
-  if (d.error) return `<section class="card lane-det" id="lane-det">${chip('bad', 'not loaded')} <span class="small">${esc(d.error)}</span> ${closeBtn('data-act="lane-detail-close"')}</section>`;
   const t = iso => (iso ? esc(fmtTime(iso, ctx.now)) : '?');
   const find = d.findings ? `<div class="md lane-find">${renderMarkdown(d.findings.text, { sanitize: ctx.sanitize }).html}</div>` : `<p class="small mute">No 'Summary for the owner' in the lane's NOTES.md.</p>`;
   const plan = !d.plan ? '' : `<h4>${esc(d.plan.title)} <span class="small mute">(${esc(d.plan.run)}${d.plan.open ? `, ${plural(d.plan.open, 'stage')} to pick` : ''})</span></h4><ul class="small lane-stages">${d.plan.stages.map(s => `<li><b>${esc(s.key)}</b> ${esc(s.title || '')} - ${esc(s.where)}${s.by ? ` <span class="mute">(picked by ${esc(s.by)}, ${t(s.at)})</span>` : ''}</li>`).join('')}</ul>`;
-  const asks = !d.asks?.length ? '' : `<h4>Rulings asked on this lane</h4><ul class="small lane-asks">${d.asks.map(a => `<li>${chip(a.open ? 'needs' : 'ok', a.open ? 'open' : a.state)} <a data-rid="${esc(a.id)}" href="#">${esc(a.id)}</a> ${esc(a.title)}${a.answer ? `<div class="mute">answer: ${esc([a.answer.choice && `(${a.answer.choice})`, a.answer.text].filter(Boolean).join(' '))} - ${esc(a.answer.by)}, ${t(a.answer.at)}</div>` : ''}</li>`).join('')}</ul>`;
-  const prs = !d.prs?.length ? '' : `<h4>Pull requests</h4><ul class="small lane-prs">${d.prs.map(p => `<li>${/^https:\/\//.test(p.url || '') ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">PR #${esc(p.number ?? '?')}</a>` : `PR #${esc(p.number ?? '?')}`} ${chip(PR_CLS[p.state] ?? 'idle', p.state)}${p.merged_at ? ` merged ${t(p.merged_at)}` : ''}<span class="mute"> ${esc(p.branch ?? '')} · ${esc(p.dlv ?? '')}</span></li>`).join('')}</ul>`;
   const open = file?.path;
   const outs = !d.outputs?.length ? `<p class="small mute">Nothing in ${esc(d.dir)}.</p>` : d.outputs.map(g => `<h4>${esc(g.label)} <span class="small mute">${int(g.files.length)}</span></h4><ul class="small lane-files">${g.files.map(f => `<li${f.path === open ? ' class="on"' : ''}><button class="lnk" data-act="lane-file" data-path="${esc(f.path)}">${esc(f.rel)}</button> <span class="mute">${kb(f.size)} · ${t(f.mtime)} · ${esc(f.run ?? 'no run')}</span></li>`).join('')}</ul>`).join('');
   const nr = d.written?.length ? `<div class="small">${chip('warn', 'written by the run that ended without a result')} ${esc(d.written.join(', '))}</div>` : '';
-  return `<section class="card lane-det" id="lane-det"><div class="lane-det-head"><h3>${projTag(ctx, d.project)}${esc(d.lane)}</h3>${closeBtn('data-act="lane-detail-close"')}</div>
-    ${nextLine(d)}<div class="lane-det-sec" id="lane-findings"><h4>Findings</h4>${find}</div>
-    ${plan || asks ? `<div class="lane-det-sec" id="lane-follow"><h4>Follow-up</h4>${plan}${asks}</div>` : ''}${prs ? `<div class="lane-det-sec" id="lane-prs">${prs}</div>` : ''}
+  return `<section class="lane-det" id="lane-det"><div class="lane-det-sec" id="lane-findings"><h4>Findings</h4>${find}</div>
+    ${plan ? `<div class="lane-det-sec" id="lane-follow"><h4>Follow-up</h4>${plan}</div>` : ''}
     <div class="lane-det-sec" id="lane-outputs"><h4>Outputs <span class="small mute inspath">${esc(d.dir)}</span></h4>${nr}${outs}</div>${fileViewer(file, ctx)}</section>`;
 }
 export function lanes(d, ctx) {
@@ -236,7 +257,6 @@ export function lanes(d, ctx) {
    <div class="filters lfilters">${filterChips('Show lane groups', LANE_SHOW.filter(g => !LINKS.includes(g[0])).map(([k, w]) => ({ act: 'lane-show', data: { show: k }, text: w, n: n(k), on: show.has(k) })))}
     <input type="search" data-filter="lanes" placeholder="filter lanes" aria-label="Filter lanes"><span class="fchips lane-links">${LANE_SHOW.filter(g => LINKS.includes(g[0])).map(link).join(' · ')}</span>${help}
     ${kinds.length > 1 || kind ? filterChips('Lane type', kinds.map(k => ({ act: 'lane-type', data: { type: k }, text: k, n: shown.filter(l => typeOf(l) === k).length, on: k === kind })), 'lane-types') : ''}</div>
-   ${ctx.laneDetail ? laneDetail(ctx.laneDet, ctx, ctx.laneFile) : ''}
    <div class="lboard" data-rows="lanes">${groups || `<p class="mute">${all.length ? 'No lanes under these filters.' : 'No LANE records.'}</p>`}</div>`;
 }
 
