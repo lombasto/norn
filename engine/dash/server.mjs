@@ -2051,7 +2051,13 @@ data: ${JSON.stringify(l)}
         noteTiming('slow', { at: new Date().toISOString(), url: r.url, ms: Math.round(ms), prime: r.prime === null ? null : Math.round(r.prime), status: res.statusCode }); });
     return r;
   }
+  // CI-46573686249: a closing dashboard serves nothing more. A connection kept alive past close() (its request was in flight) took the
+  // open page's stream reconnect, the old server held that stream open and its close never ended: the answer in flight is finished, then
+  // its connection ends; a request that still comes in on a kept one is cut, so the page connects anew - to the dashboard that listens now
+  let closing = false;
   const serve = async (req, res, store) => {
+    if (closing) return void req.socket.destroy();
+    res.on('finish', () => { if (closing) req.socket.end(); });
     const tr = timed(req, res);
     const send = (status, data, type = 'application/json; charset=utf-8') => {
       res.setHeader('Server-Timing', `app;dur=${(performance.now() - tr.t0).toFixed(1)}${tr.prime === null ? '' : `, prime;dur=${tr.prime.toFixed(1)}`}`);
@@ -2232,7 +2238,7 @@ data: ${JSON.stringify(l)}
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => metaCli(args) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { syncL?.stop(); feeds.close(); streams.close(); clearInterval(stallTimer); await timing.writes;
+  const close = async () => { closing = true; syncL?.stop(); feeds.close(); streams.close(); clearInterval(stallTimer); await timing.writes;
     for (const r of chatStreams) r.end();
     await Promise.all([...chats.values()].map(c => c.close())); if (acct.worker) await acct.worker.terminate().catch(() => {});
     await Promise.all([...insWorkers].map(w => w.terminate()));
