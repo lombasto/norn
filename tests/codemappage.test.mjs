@@ -110,8 +110,8 @@ test('the browser: at 390 px nothing scrolls sideways and every band\'s number i
   try {
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     const d = data(); draw(f.pa.state, d);
-    for (const h of ['', '#tests=1']) {
-      await pg.go(`${f.url}/code-map/?project=kestrel&theme=system${h}`);
+    for (const [h, theme] of [['', 'system'], ['#tests=1', 'dark']]) {   // another query each: a change of the hash alone loads nothing
+      await pg.go(`${f.url}/code-map/?project=kestrel&theme=${theme}${h}`);
       assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, `no sideways scroll ${h || 'tests hidden'}`);
       const boxes = await pg.ev(`[...document.querySelectorAll('#map .blabel')].map(t => { const r = t.getBoundingClientRect(); return [r.left, r.right]; })`);
       assert.equal(boxes.length, d.views[h ? 'shown' : 'hidden'].bands.length);
