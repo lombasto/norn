@@ -8,7 +8,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record } from '../engine/lib/records.mjs';
 import { deliverablesView, latchMerged, loadDeliverables } from '../engine/lib/deliverables.mjs';
-import { dlvMerged, judge, repoScanner } from '../engine/lib/dlvmerge.mjs';
+import { dlvMerged, judge, repoScanner, landedOf, laneShipped } from '../engine/lib/dlvmerge.mjs';
+import { dlvCopyRow, derive, worldOf } from '../engine/lib/roadmap.mjs';
+import { main as nornMain } from '../engine/bin/norn.mjs';
 import { contentOnMain, makeGit, scanRepo } from '../engine/lib/dlvgit.mjs';
 import { makeEval } from '../engine/lib/after.mjs';
 import { digest } from '../engine/lib/digest.mjs';
@@ -231,4 +233,184 @@ test('a diverged remote copy older than the DONE never reads a deliverable merge
   const j = judge(loadDeliverables(state)[id], repoScanner({ cfg, cache: {}, git, install: null }).get(repo), { cfg, git });
   assert.equal(j.merge, null, 'the old squashed round on origin/feat/o is not this work');
   assert.deepEqual([j.g.tip, j.g.ahead, j.g.exists], [B, 1, true]);
+});
+
+// road-hardening S1: a `git revert` on main of a deliverable's merge. Git ancestry still says merged (a revert removes no history),
+// so the `revert` event decides; a later DONE or merged PR is newer and decides again, by order alone.
+// trailer false: a revert by hand whose message names no commit - the tick cannot find it (S2), a person records it (the S1 command)
+function revertedRepo({ trailer = true } = {}) {
+  const { repo, tip } = repoWithBranch();
+  g(repo, 'merge', '-q', '--no-ff', '-m', 'Merge feat/x', 'feat/x'); const mc = g(repo, 'rev-parse', 'HEAD');
+  if (trailer) g(repo, 'revert', '--no-edit', '-m', '1', mc); else { g(repo, 'revert', '--no-commit', '-m', '1', mc); g(repo, 'commit', '-q', '-m', 'undo feat/x by hand'); }
+  const rv = g(repo, 'rev-parse', 'HEAD');
+  return { repo, tip, mc, rv };
+}
+const ghMerged = (mc, h) => fakeGh({ state: 'MERGED', mergedAt: at(h).toISOString(), mergeCommit: { oid: mc } });
+const rmNode = links => ({ id: 'RM-2', kind: 'item', title: 'x', note: '', links, stages: [], horizon: null, caveat: null, legacy: null, state: 'open', dropped: null, parent: 'RM-1', created: at(-20).toISOString() });
+const fwdP = p => p.split(path.sep).join('/');
+
+test('a merged deliverable with a revert event reads done (reverted), its roadmap item reads built, and the tick does not latch it merged again', () => {
+  const { repo, tip, mc, rv } = revertedRepo({ trailer: false });
+  const state = tmp('state');
+  const id = mkDlv(state, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString(), lane: 'x' });
+  record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: 'https://github.com/o/r/pull/40', number: 40 } }, { now: () => at(-9), views: false });
+  latchMerged(state, { project: project(repo, state), gh: ghMerged(mc, -2), now: () => at(-2), nowMs: NOW });
+  assert.equal(row(state, repo).state_word, 'merged (PR #40)');
+  // the CLI: refused on a deliverable that does not read merged; on a merged one it writes the event (a person's ruling, the commit checked)
+  const pf = path.join(tmp('pf'), 'project.json');
+  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 't', title: 't', root: fwdP(repo), ledger: '${root}/L.md', briefs_dir: '${root}', policy: {}, deliverables: { target: 'main' } }));
+  const cli = argv => { const out = [], err = []; let code; try { code = nornMain(['deliverables', ...argv, '--project', pf, '--state', state], { META_ROOT: fwdP(path.dirname(state)) }, x => out.push(x), x => err.push(x)); } catch (e) { code = e; } return { code, out: out.join('\n'), err: err.join('\n') }; };
+  assert.match(cli(['--bad']).err, /revert DLV-n --commit <sha> --why W/, 'the usage names revert');
+  assert.notEqual(cli(['revert', id, '--commit', rv, '--why', 'broke the build']).code, 0, 'no role');
+  assert.notEqual(cli(['revert', id, '--commit', 'f'.repeat(40), '--why', 'w', '--as', 'owner']).code, 0, 'no such commit');
+  const r0 = cli(['revert', id, '--commit', rv, '--why', 'broke the build', '--as', 'owner']);
+  assert.equal(r0.code, 0, r0.out + r0.err); assert.equal(r0.out, `${id} reverted on main (${rv.slice(0, 9)})`);
+  const again = cli(['revert', id, '--commit', rv, '--why', 'twice', '--as', 'owner']);
+  assert.equal(again.code, 3); assert.match(again.out, /REFUSED: .*does not read merged/);
+  const it = loadDeliverables(state)[id];
+  assert.deepEqual(it.history.at(-1).data, { how: 'ruling', commit: rv, why: 'broke the build' });
+  const r = row(state, repo);
+  assert.equal(r.state, 'done', 'the tip is still an ancestor of main: the revert decides before git');
+  assert.deepEqual(r.reverted, { commit: rv, at: it.history.at(-1).ts, why: 'broke the build' });
+  assert.equal(r.state_word, `merged, then reverted on main (${rv.slice(0, 9)})`);
+  assert.equal(r.at_target, false); assert.equal(r.merge_latched, false);
+  // the tick: GitHub still reports the PR MERGED, git still finds the tip on main - neither is newer than the revert
+  assert.deepEqual(latchMerged(state, { project: project(repo, state), gh: ghMerged(mc, -2), nowMs: NOW }), []);
+  assert.equal(row(state, repo).state, 'done');
+  // every reader of the record: none reads it landed
+  const it2 = loadDeliverables(state)[id];
+  assert.equal(dlvMerged(it2).merged, false); assert.equal(makeEval(state)({ kind: 'dlv', id, state: 'merged' }).met, false);
+  assert.equal(landedOf(it2), null); assert.equal(laneShipped({ dlvs: [it2], path: { state: 'merged', branch: 'feat/x', run: null } }), null, 'its branch is still on main in git');
+  assert.deepEqual([dlvCopyRow(it2).state, dlvCopyRow(it2).at_target, dlvCopyRow(it2).reverted?.commit], ['done', false, rv]);
+  const d = derive(rmNode([`dlv:${id}`]), worldOf({ now: NOW, dlv: [r] }));
+  assert.deepEqual([d.row, d.status], [8, 'built']); assert.equal(d.why, `${id} reverted on main (${rv.slice(0, 9)})`);
+});
+
+test('a DONE run or a merged PR after the revert reads merged again', () => {
+  const { repo, tip, mc, rv } = revertedRepo();
+  const mk = () => {
+    const state = tmp('state'), id = mkDlv(state, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString() });
+    record(state, { kind: 'deliverable', ev: 'merged', id, by: 'checkin', data: { how: 'git', tip, merge_commit: mc } }, { now: () => at(-3), views: false });
+    record(state, { kind: 'deliverable', ev: 'revert', id, by: 'owner', data: { how: 'ruling', commit: rv, why: 'w' } }, { now: () => at(-1), views: false });
+    assert.equal(row(state, repo).state, 'done');
+    return { state, id };
+  };
+  // a new DONE run: the latch reads it as newer; its tip is on main again (re-landed by a revert of the revert)
+  const a = mk();
+  g(repo, 'revert', '--no-edit', rv);
+  record(a.state, { kind: 'deliverable', ev: 'done', id: a.id, by: 'launcher', data: { tip, done_utc: at(-0.5).toISOString() } }, { now: () => at(-0.5), views: false });
+  const ra = row(a.state, repo);
+  assert.deepEqual([ra.state, ra.reverted ?? null, ra.state_word], ['merged', null, 'merged']);
+  // a new PR, merged after the revert: the tick latches it
+  const b = mk();
+  record(b.state, { kind: 'deliverable', ev: 'pr', id: b.id, by: 'launcher', data: { url: 'https://github.com/o/r/pull/41', number: 41 } }, { now: () => at(-0.5), views: false });
+  const out = latchMerged(b.state, { project: project(repo, b.state), gh: ghMerged(mc, -0.2), now: () => at(-0.2), nowMs: NOW });
+  assert.deepEqual(out.map(c => c.ev), ['merged']);
+  assert.equal(row(b.state, repo).state_word, 'merged (PR #41)');
+  assert.equal(landedOf(loadDeliverables(b.state)[b.id]).pr, 41);
+});
+
+// road-hardening S2: the tick finds a `git revert` on main by its trailer ("This reverts commit <sha>"). A git that logs every call, so a
+// test can say what the scan asked; main did not move = no git call of its own.
+const spyGit = calls => makeGit((repo, args, env, input) => { calls.push(args[0]); return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: { ...GENV, ...(env || {}) }, input, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); });
+const latchedMerged = (repo, mc, tip) => {
+  const state = tmp('state'), id = mkDlv(state, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString(), lane: 'x' });
+  record(state, { kind: 'deliverable', ev: 'merged', id, by: 'checkin', data: { how: 'git', tip, merge_commit: mc } }, { now: () => at(-3), views: false });
+  return { state, id };
+};
+const tick = (state, repo, git = makeGit(), h = 0) => latchMerged(state, { project: project(repo, state), git, now: () => at(h), nowMs: NOW + h * 3600e3 });
+
+test('the tick writes a revert event for a git revert of a deliverable\'s merge commit, and a merged event for the revert of that revert', () => {
+  const { repo, tip, mc, rv } = revertedRepo();
+  const { state, id } = latchedMerged(repo, mc, tip);
+  const subj = g(repo, 'log', '-1', '--format=%s', rv);
+  const out = tick(state, repo);
+  assert.deepEqual(out.map(c => [c.dlv, c.ev]), [[id, 'revert']]);
+  assert.deepEqual(loadDeliverables(state)[id].history.at(-1).data, { how: 'git', commit: rv, why: subj });
+  assert.equal(row(state, repo).state_word, `merged, then reverted on main (${rv.slice(0, 9)})`);
+  // the revert of that revert lands the work again: `merged`, its merge commit the re-revert
+  g(repo, 'revert', '--no-edit', rv); const rr = g(repo, 'rev-parse', 'HEAD');
+  assert.match(g(repo, 'log', '-1', '--format=%B'), new RegExp(`This reverts commit ${rv}`));
+  assert.deepEqual(tick(state, repo, makeGit(), 1).map(c => [c.dlv, c.ev]), [[id, 'merged']]);
+  assert.deepEqual(loadDeliverables(state)[id].history.at(-1).data, { how: 'git', merge_commit: rr });
+  assert.equal(row(state, repo).state, 'merged');
+});
+
+test('a revert of one commit inside a deliverable writes no event and one digest row', () => {
+  const { repo, tip } = repoWithBranch();
+  const one = g(repo, 'rev-parse', 'feat/x~1');
+  g(repo, 'merge', '-q', '--no-ff', '-m', 'Merge feat/x', 'feat/x'); const mc = g(repo, 'rev-parse', 'HEAD');
+  write(repo, 'y.md', ['y']); commitAll(repo, 'main moves');
+  g(repo, 'revert', '--no-edit', tip); const rv = g(repo, 'rev-parse', 'HEAD');
+  const { state, id } = latchedMerged(repo, mc, tip);
+  assert.deepEqual(tick(state, repo), [], 'no event');
+  assert.equal(row(state, repo).state, 'merged');
+  const rows = digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => x.id === id);
+  assert.equal(rows.length, 1); assert.match(rows[0].why, new RegExp(`^possible partial revert of ${id}: ${rv.slice(0, 9)}`));
+  assert.deepEqual(tick(state, repo, makeGit(), 1), [], 'the next tick: nothing new');
+  assert.equal(digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => x.id === id).length, 1, 'still one row');
+  void one;
+});
+
+// road-hardening S2b: a `how: git` latch holds the branch tip, not a merge, so a revert of it undoes the last commit only
+test('a revert of the tip of a several-commit deliverable latched at its tip (how git) writes no event and one digest row', () => {
+  for (const ff of [false, true]) {   // brought in by a merge (git counts its commits: 2), or fast-forwarded (git cannot tell where it began)
+    const { repo, tip } = repoWithBranch();
+    g(repo, 'merge', '-q', ...(ff ? ['--ff-only'] : ['--no-ff', '-m', 'Merge feat/x']), 'feat/x');
+    g(repo, 'revert', '--no-edit', tip); const rv = g(repo, 'rev-parse', 'HEAD');
+    const { state, id } = latchedMerged(repo, tip, tip);
+    assert.deepEqual(tick(state, repo), [], `no event (ff ${ff})`);
+    assert.equal(row(state, repo).state, 'merged');
+    const rows = digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => x.id === id);
+    assert.equal(rows.length, 1); assert.match(rows[0].why, new RegExp(`^possible partial revert of ${id}: ${rv.slice(0, 9)} reverts ${tip.slice(0, 9)}`));
+    assert.deepEqual(tick(state, repo, makeGit(), 1), [], 'the next tick: nothing new');
+    assert.equal(digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => x.id === id).length, 1, 'still one row');
+  }
+});
+
+test('a revert of a one-commit deliverable latched at its tip (how git) writes a revert event, and the revert of that revert a merged event', () => {
+  const repo = tmp('repo');
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
+  write(repo, 'app.js', ['a']); commitAll(repo, 'init');
+  g(repo, 'checkout', '-q', '-b', 'feat/x'); write(repo, 'x.md', ['# x']); const tip = commitAll(repo, 'feat(x): one');
+  g(repo, 'update-ref', 'refs/remotes/origin/feat/x', tip); g(repo, 'checkout', '-q', 'main');
+  g(repo, 'merge', '-q', '--no-ff', '-m', 'Merge feat/x', 'feat/x');
+  g(repo, 'revert', '--no-edit', tip); const rv = g(repo, 'rev-parse', 'HEAD');
+  const { state, id } = latchedMerged(repo, tip, tip);
+  assert.deepEqual(tick(state, repo).map(c => [c.dlv, c.ev]), [[id, 'revert']]);
+  assert.equal(loadDeliverables(state)[id].history.at(-1).data.commit, rv);
+  assert.equal(digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => /possible/.test(x.why || '')).length, 0, 'an event, no possible-revert row');
+  g(repo, 'revert', '--no-edit', rv); const rr = g(repo, 'rev-parse', 'HEAD');
+  assert.deepEqual(tick(state, repo, makeGit(), 1).map(c => [c.dlv, c.ev]), [[id, 'merged']]);
+  assert.deepEqual(loadDeliverables(state)[id].history.at(-1).data, { how: 'git', merge_commit: rr });
+});
+
+test('a second tick writes nothing and asks git nothing when main did not move', () => {
+  const { repo, tip, mc } = revertedRepo();
+  const { state } = latchedMerged(repo, mc, tip);
+  assert.equal(tick(state, repo).length, 1);
+  const calls = [];
+  assert.deepEqual(tick(state, repo, spyGit(calls), 1), []);
+  assert.equal(calls.filter(c => c === 'log' || c === 'rev-list').length, 0, `the scan asked git: ${calls.join(' ')}`);
+  // main moves with no revert: one git log, nothing written
+  write(repo, 'y.md', ['y']); commitAll(repo, 'main moves');
+  const c2 = [];
+  assert.deepEqual(tick(state, repo, spyGit(c2), 2), []);
+  assert.equal(c2.filter(c => c === 'log').length, 1);
+});
+
+test('the integration-merge shape: "This reverts merge commit <sha9>" of an integration merge that carries the latched merge commit is one digest row, no event', () => {
+  // the kestrel rollback (DEC-759, READ): "This reverts merge commit <sha9> (mainline 1)" of a merge that brought the lane branch into an
+  // integration branch (its 2nd parent the branch tip); the deliverable latched that tip as merge_commit (how git), not the merge reverted
+  const { repo, tip } = repoWithBranch();
+  g(repo, 'checkout', '-q', '-b', 'int/door2'); write(repo, 'door.md', ['door']); commitAll(repo, 'int work');
+  g(repo, 'merge', '-q', '--no-ff', '-m', 'merge: feat/x into int/door2', 'feat/x'); const carrier = g(repo, 'rev-parse', 'HEAD');
+  g(repo, 'revert', '--no-commit', '-m', '1', carrier);
+  g(repo, 'commit', '-q', '-m', `revert: drop feat/x from int/door2\n\nThis reverts merge commit ${carrier.slice(0, 9)} (mainline 1).`); const rv = g(repo, 'rev-parse', 'HEAD');
+  g(repo, 'checkout', '-q', 'main'); g(repo, 'merge', '-q', '--ff-only', 'int/door2');
+  const { state, id } = latchedMerged(repo, tip, tip);
+  assert.deepEqual(tick(state, repo), [], 'not the latched merge commit: no event');
+  const rows = digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => x.id === id);
+  assert.equal(rows.length, 1, 'never silent'); assert.match(rows[0].why, new RegExp(`^possible revert of ${id}: ${rv.slice(0, 9)}`));
+  assert.match(rows[0].why, new RegExp(`merge ${carrier.slice(0, 9)}`));
 });
