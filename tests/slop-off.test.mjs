@@ -82,7 +82,7 @@ test('off: norn merge-brief and the merge queue do not check; on again, the door
   const mb = policy => spawnSync(process.execPath, [NORN, 'merge-brief', '--project', projectJson(root, repo, policy), '--lane', 'x', '--branch', 'feat/x', '--worktree', wt,
     '--notes', path.join(root, 'NOTES.md'), '--out', path.join(root, 'MB.md'), '--sha', head], { encoding: 'utf8', env: { ...process.env, META_ROOT: root, HOME: root, USERPROFILE: root } });
   const view = { rows: [{ id: 'DLV-1', state: 'done', record_state: 'open', branch: 'feat/x', lane: 'x', done_utc: new Date().toISOString(), tip: head }] };
-  const q = policy => mergeQueue({ stateDir: state, project: { name: 'kestrel', root: fwd(repo), policy }, view }).rows[0].slop;
+  const q = policy => mergeQueue({ stateDir: state, project: { name: 'kestrel', root: fwd(repo), project_dir: fwd(root), policy }, view }).rows[0].slop;
   let r = mb({ slop: { enabled: false } });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(!fs.existsSync(path.join(state, 'slop', 'checks.jsonl')), 'off: nothing was checked');
