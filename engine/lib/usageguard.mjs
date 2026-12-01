@@ -5,8 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isApi, apiRefusal } from './billing.mjs';
-// a cycle (limitgate -> records -> checkinguards -> usageguard): safe, each side calls the other's exports only inside functions
-import { specModel } from './limitgate.mjs';
+import { loadCatalogue, modelInfo, defaultModel } from './models.mjs';
 
 export const isMergeStage = stage => String(stage ?? '').toUpperCase() === 'MERGE';
 // a LANDING stage: a MERGE, or the resolve run that brings a branch up to main (landing priority, merge slot; it never hands off)
@@ -24,19 +23,33 @@ export function usageRefusal(spec, state, { rate = true, now = Date.now() } = {}
   const wantRate = rate && typeof B.usage_rate_cap_pct_per_h === 'number' && !isMergeStage(spec.stage);
   if (!wantGuard && !wantRate) return null;
   const txt = statusText(spec, state);
-  if (wantGuard) {
-    const m = txt.match(/estimated weekly now ~([\d.]+) %/);
-    if (!m) return 'weekly unknown';
-    if (Number(m[1]) >= B.weekly_stop_pct) return `weekly ${m[1]} % >= guard ${B.weekly_stop_pct} %`;
-    const h = modelHold(spec, state, { txt });
-    if (h) return h.unknown ? `${h.label} unknown` : `${h.label} ${h.reading} % >= guard ${h.stop} %`;
-  }
-  if (wantRate) {
-    const m = txt.match(/^RATE_OK=([01])\b/m);
-    if (!m) return 'RATE_OK unknown';
-    if (m[1] === '0') return 'RATE_OK=0';
-  }
-  return null;
+  return (wantGuard && guardRefusal(spec, state, txt)) || (wantRate && rateRefusal(txt)) || null;
+}
+// the weekly guard: the week's reading, then (model-limits S2b) the reading of the spec's model, each against weekly_stop_pct
+function guardRefusal(spec, state, txt) {
+  const stop = spec.budget.weekly_stop_pct, m = txt.match(/estimated weekly now ~([\d.]+) %/);
+  if (!m) return 'weekly unknown';
+  if (Number(m[1]) >= stop) return `weekly ${m[1]} % >= guard ${stop} %`;
+  const h = modelHold(spec, state, { txt });
+  return h && (h.unknown ? `${h.label} unknown` : `${h.label} ${h.reading} % >= guard ${h.stop} %`);
+}
+function rateRefusal(txt) {
+  const m = txt.match(/^RATE_OK=([01])\b/m);
+  return !m ? 'RATE_OK unknown' : m[1] === '0' ? 'RATE_OK=0' : null;
+}
+/** the catalogue family of a model value ('fable', 'claude-opus-5-5' -> 'opus'); null = none given */
+export const familyOf = model => (model ? modelInfo(loadCatalogue(), model).family : null);
+/**
+ * The model family run spec `spec` launches on: spec.model, else (when the spec says what it is launched for: a project, a budget, a
+ * lane or a class) the launch default of its executor (models.mjs defaultModel, the one resolver). The check-in's bare { executor }
+ * resolves to none, so only a family entry refuses it (stage 1b passes its model). The one resolver of a spec's family: the limit gate's
+ * model entries (limitgate.mjs) and the model hold below. It lives here, not in limitgate.mjs: limitgate -> records -> checkinguards ->
+ * usageguard, so the guard importing limitgate would close a cycle.
+ */
+export function specModel(spec) {
+  if (spec.model) return familyOf(spec.model);
+  if (!(spec.project || spec.budget || spec.lane || spec.cls || spec.class)) return null;
+  return familyOf(defaultModel(spec.executor, { project: typeof spec.project === 'object' ? spec.project : undefined, budget: spec.budget || {} }).model);
 }
 const statusText = (spec, state) => { try { return fs.readFileSync(spec.statusFile || path.join(state, 'STATUS.md'), 'utf8'); } catch { return ''; } };   // unreadable = unknown
 /**

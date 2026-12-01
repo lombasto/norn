@@ -21,7 +21,7 @@ import { BUILTIN } from './executors.mjs';
 import { loadCatalogue, modelInfo, defaultModel } from './models.mjs';
 import { withDefaults, merged } from './policy.mjs';
 import { loadProject, loadMachine, metaRoot } from './config.mjs';
-import { modelHold } from './usageguard.mjs';
+import { modelHold, specModel, familyOf } from './usageguard.mjs';
 
 const OPENS = ['done', 'stopped', 'handoff', 'nudged'];
 export const LIMIT_GRACE_MS = 120000;
@@ -43,17 +43,6 @@ export const LIMIT_LANE = /^limit-(.+)$/;
 export function limitModelOf(line) {
   const w = /\byour\s+(.+?)\s+limit\b/i.exec(String(line ?? ''))?.[1];
   return (w && modelInfo(loadCatalogue(), w.toLowerCase()).family) || null;
-}
-const familyOf = model => (model ? modelInfo(loadCatalogue(), model).family : null);
-/**
- * The model family run spec `spec` launches on: spec.model, else (when the spec says what it is launched for: a project, a budget, a
- * lane or a class) the launch default of its executor (models.mjs defaultModel, the one resolver). The check-in's bare { executor }
- * resolves to none, so only a family entry refuses it (stage 1b passes its model). The one resolver: the usage guard's model hold too.
- */
-export function specModel(spec) {
-  if (spec.model) return familyOf(spec.model);
-  if (!(spec.project || spec.budget || spec.lane || spec.cls || spec.class)) return null;
-  return familyOf(defaultModel(spec.executor, { project: typeof spec.project === 'object' ? spec.project : undefined, budget: spec.budget || {} }).model);
 }
 // the model of an ended run (its start record): the recorded model, else its executor's launch default
 const runModel = d => familyOf(d.model ?? defaultModel(d.executor).model);
