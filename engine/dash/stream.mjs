@@ -22,11 +22,12 @@ const MAX_CATCHUP = 1 << 20;   // a resume further back than 1 MB per file is a 
 const CHUNK = 200;             // records per rec event
 
 /**
- * o: { pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16 }.
+ * o: { pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16, boot = null }. boot: the server's start mark, in every
+ *   hello (inbox-live S4: the reconnect after a restart tells an open page that it is older than the server).
  * join(key, sources, res, cursor): sources = [{ project, files: {name: path}, flags: () => object, hbDir, sig?: () => string,
  *   urgent?: () => string, kick?: () => void }] -> false at the cap.
  */
-export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16 } = {}) {
+export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16, boot = null } = {}) {
   const hubs = new Map();
   let clients = 0;
   const write = (res, event, data, id) => { try { res.write(`${id ? `id: ${id}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* gone */ } };
@@ -159,9 +160,9 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
           const r = await readLines(f, mine[k], hub[k]);
           if (r.records.length) write(res, 'rec', { project: s.project, file: name, records: r.records }, null);
         }
-        write(res, 'hello', { at: new Date().toISOString() }, encodeCursor({ ...hub }));
+        write(res, 'hello', { at: new Date().toISOString(), boot }, encodeCursor({ ...hub }));
       }
-    } else write(res, 'hello', { at: new Date().toISOString() }, encodeCursor({ ...h.cursor }));
+    } else write(res, 'hello', { at: new Date().toISOString(), boot }, encodeCursor({ ...h.cursor }));
   }
   const close = () => { for (const h of [...hubs.values()]) { for (const c of h.clients) { try { c.res.end(); } catch { /* gone */ } } stop(h); } };
   return { join, close, hubs: () => hubs.size, clients: () => clients };
