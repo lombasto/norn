@@ -55,7 +55,7 @@ export function specModel(spec) {
 const calibrated = (B, fam) => { const c = fam ? B.model_calib?.[fam] : null; return Number.isFinite(c?.pct) && Number.isFinite(Date.parse(c?.time_utc ?? '')); };
 const statusText = (spec, state) => { try { return fs.readFileSync(spec.statusFile || path.join(state, 'STATUS.md'), 'utf8'); } catch { return ''; } };   // unreadable = unknown
 /**
- * model-limits S2b (PLAN-S2 4.3): the hold of spec `spec`'s model (its family: limitgate.specModel) at the weekly stop, else null.
+ * model-limits S2b (PLAN-S2 4.3): the hold of spec `spec`'s model (its family: specModel above) at the weekly stop, else null.
  * Only a calibrated family (budget model_calib.<family> with pct + time_utc, the rule STATUS lists it by) is held: calibrating opts in.
  * { model, label, reading (the STATUS text, '96.0'), stop (weekly_stop_pct), reset (the line's reset, or null) } at or over the stop;
  * { model, label, unknown: true } when STATUS has no reading for it (fail closed, as 'weekly unknown'). API billing: none (no weekly).
