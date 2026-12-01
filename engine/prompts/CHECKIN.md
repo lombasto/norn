@@ -169,6 +169,13 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   its MERGE stage (P1) itself - do not stage it again. An `off-main` row is where that chain broke (a dirty worktree with unpushed
   commits, a refused push or merge-brief, a merge step that ended without landing it): act on it THIS pass - fix the cause and stage
   the merge, or ask the owner. A lane whose work is not on main cannot be archived without the owner's override.
+- An `unclosed-work` / `far-behind` row (`META branches --unclosed`): a branch or worktree whose work nothing carries (no run queued or
+  running, no open PR, no drop ruling), or a branch more than `deliverables.resolve_behind` behind main with unmerged work. Per row,
+  THIS pass, one of: queue its merge (its lane's MERGE stage), open its PR, adopt it into a lane (`META branches adopt <branch>`), or
+  rule it dropped with a why (`META branches drop <branch> --why W`; for an ended run's work `META runs drop RUN-n --why W --as checkin`).
+  A drop is a ruling: the work stays on its branch. Never delete a branch, a worktree or a commit for it.
+- The tick also archives a STOPPED lane whose closure is ready (its run made no commit, or its commits are on main; no uncommitted
+  files) once its run is reviewed, and a lane whose run was ruled dropped (worktree and branch kept).
 
 ## 3. Dispatch (only within caps; caps come from the BUDGET file + STATUS)
 - BEFORE a new lane or a new stage: `META collide plan` (once a pass; `--lane L --brief F` for a brief you just wrote).

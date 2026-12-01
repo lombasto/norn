@@ -12,7 +12,7 @@
 // mail (HOME-MAIL S2: each mail for this home's controller not acked yet, with its age; leaves at the ack),
 // sync (HOME-MAIL S3: a home's heartbeat past the limit, our mail unacked at another home past the limit; leaves when the rule holds).
 import { loadState, loadShared, heldLanes, holdWho, homeOf, laneName, SHARED_KINDS, KINDS, roleAddr } from './records.mjs';
-import { deliverablesView, deliverableConfig, mergeBacklog, backlogMax } from './deliverables.mjs';
+import { deliverablesView, deliverableConfig, mergeBacklog, backlogMax, loadDeliverables } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { makeGit, isAncestor } from './dlvgit.mjs';
 import { makeEval, condText } from './after.mjs';
@@ -38,6 +38,8 @@ import { applyNeed, demotedWhy } from './collide.mjs';
 import { readLinks, staleRows } from './declinks.mjs';
 import { controllerMail } from './mail.mjs';
 import { actedOn, reviewKind } from './closure.mjs';   // run-closure S1: the one copy
+import { unclosedWork, unclosedActs } from './closure.mjs';   // run-closure S3: the standing check
+import { branchesView, readBranches } from './branches.mjs';
 import { stalledPlans, stallHours } from './proposals.mjs';
 import { homesStatus, alertLimits } from './sync.mjs';
 
@@ -210,7 +212,7 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   // lane norn-lifecycle item 5: no lane sits - each idle / stopped lane is the check-in's to act on this pass (CHECKIN.md 2j); a worktree a
   // tick archive kept (dirty or not on main) stays a row while it exists. Only while any.
   const ln = [...laneRules(st, { now, ...lanePolicy(project?.policy), home: homeOf(stateDir)?.id ?? null, shipped: laneShippedIn(stateDir) }).filter(x => x.act === 'checkin').map(x => ({ id: x.id, lane: x.lane, rule: x.rule, run: x.run, why: x.why })),
-    ...atRisk(stateDir, items), ...offMain(stateDir, items, now)];
+    ...atRisk(stateDir, items), ...offMain(stateDir, items, now), ...unclosedRows(stateDir, st, project, now)];
   if (ln.length) sections.lanes = ln;
   // stalled-plan S1 (DEC-a-679): an approved plan's next stage nobody queued past policy.plans.stall_hours - the check-in rules each
   // this pass (CHECKIN.md 2i); report only, nothing is queued here. Only while any.
@@ -247,6 +249,15 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
 const offMain = (stateDir, items, now) => { const h = laneHooks(stateDir);
   return items.filter(l => l.kind === 'lane' && ['active', 'done'].includes(l.state)).flatMap(l => { const x = h.path(laneName(l.id, stateDir), now);
     return x?.red ? [{ id: l.id, lane: x.lane, rule: 'off-main', run: x.run, why: `${x.text} - stage its merge (or say why not)` }] : []; }); };
+// run-closure S3 (SPEC 2.4): the standing check - every branch / worktree whose work nothing carries and every far-behind branch with
+// unmerged work (closure.mjs unclosedWork over branches.json, no git here), one row each with its acts (CHECKIN.md 2j: never delete).
+// Rows of the lanes section (rules unclosed-work / far-behind): views.mjs renderDigest prints that section's rows as they are.
+const unclosedRows = (stateDir, st, project, now) => {
+  const facts = readBranches(stateDir); if (!facts) return [];
+  const view = branchesView({ facts, items: st.items, live: new Set(Object.values(st.items).filter(r => r.kind === 'run' && r.state === 'running').map(r => r.id)), dlvs: Object.values(loadDeliverables(stateDir)), project: project?.name ?? null, home: homeOf(stateDir)?.id ?? null, now });
+  return unclosedWork(view, { items: st.items, behind: deliverableConfig(project).resolve_behind, now }).map(r => ({ id: r.name, lane: r.lane, rule: r.rule, run: r.run,
+    why: `${r.why}${r.path ? ` (${r.path})` : ''}${r.age_ms != null ? `, last commit ${Math.floor(r.age_ms / 864e5)} d ago` : ''} - ${unclosedActs(r).join(' | ') || 'commit or rule it by hand'}; never delete` }));
+};
 // an archived lane whose archive kept its worktree (lifecycle.mjs dropWorktree: uncommitted changes / commits not on main), while it exists
 const atRisk = (stateDir, items) => items.filter(l => l.kind === 'lane' && l.state === 'archived').flatMap(l => {
   const a = l.history.findLast(h => h.ev === 'archive')?.data?.at_risk, wt = a ? a.slice(0, a.lastIndexOf(': ')) : null;
