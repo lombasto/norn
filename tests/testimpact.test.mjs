@@ -166,6 +166,8 @@ test('testGroups + pickGraph: one pytest command per root folder with node ids, 
     { runner: 'pytest', dir: 'py', tests: ['py/tests/test_sky.py', 'py/tests/test_water.py'], cmd: 'python -m pytest tests/test_sky.py tests/test_water.py' },
     { runner: 'cargo', dir: 'rs', tests: ['rs/pond/tests/it.rs'], cmd: 'cargo test -p pond --test it' },
     { runner: 'node:test', dir: '.', tests: ['tests/x.test.mjs'], cmd: 'norn tests run tests/x.test.mjs' }]);
+  assert.equal(testGroups(ix, ['py/tests/test_sky.py'], { python: 'C:/a b/python.exe' })[0].cmd, '"C:/a b/python.exe" -m pytest tests/test_sky.py', 'the project\'s python, quoted');
+  assert.equal(pickGraph(ix, ['py/pkg/sky.py'], { python: 'C:/venv/python.exe' }).groups[0].cmd, 'C:/venv/python.exe -m pytest tests/test_sky.py');
   assert.deepEqual(pickGraph(ix, ['py/pkg/sky.py', 'py/pkg/lone.py', 'README.md']).tests, ['py/tests/test_sky.py'], 'light: the nearest one');
   assert.deepEqual(pickGraph(ix, ['py/pkg/sky.py', 'py/pkg/lone.py']).none, ['py/pkg/lone.py']);
   assert.deepEqual(pickGraph(ix, ['py/pkg/sky.py', 'rs/pond/tests/it.rs'], { per: Infinity }).tests, ['py/tests/test_sky.py', 'py/tests/test_water.py', 'rs/pond/tests/it.rs'], 'a changed test file runs itself');
@@ -188,7 +190,8 @@ test('norn tests index / for / run --changed on a pytest + cargo repo: one index
   assert.equal(im.graph.commit.length, 40);
   assert.equal(norn('for', 'pond/water.py', 'src/vault.rs'), 0, errs.join('\n'));
   assert.ok(lines.includes('pytest: python -m pytest tests/test_water.py') && lines.includes('cargo: cargo test -p bank --test hold'), lines.join('\n'));
+  assert.ok(lines.includes('pytest runs on python (from PATH)'), lines.join('\n'));
   w('pond/water.py', 'def flow(x):\n    return x * 1\n'); g('checkout', '-q', '-b', 'lane'); g('commit', '-qam', 'change');
   assert.equal(norn('run', '--changed', '--base', 'main'), 0, errs.join('\n'));
-  assert.match(lines.join('\n'), /1 test file\(s\) inferred[\s\S]*pytest: python -m pytest tests\/test_water\.py/);
+  assert.match(lines.join('\n'), /1 test file\(s\) inferred[\s\S]*pytest: python -m pytest tests\/test_water\.py[\s\S]*pytest runs on python \(from PATH\)/);
 });
