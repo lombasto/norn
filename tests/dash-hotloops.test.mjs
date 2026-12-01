@@ -2,15 +2,17 @@
 // does not exist), 150 branch refs and 1,500 runs: one branchesView keys each path once (a realpath per distinct path, not per ref x
 // lane), and laneClosure + runClosure over every lane and run index the records once (normRepo / idNum per record, not per pair).
 // The answers are the ones before the change: a digest of branchesView, every laneClosure and every runClosure on the fixture.
-// Counts, never wall time (docs/TESTING.md T3). Pure records + temp dirs: no git, no dashboard.
+// Counts, never wall time (docs/TESTING.md T3). Records + temp dirs, no git; S1b's tests below ask the dash fixture's server.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { mkTmp } from './helpers/tmp.mjs';
-import { branchesView } from '../engine/lib/branches.mjs';
+import { branchesView, branchesFile } from '../engine/lib/branches.mjs';
 import { laneClosure, runClosure, closureCounts } from '../engine/lib/closure.mjs';
+import { record } from '../engine/lib/records.mjs';
+import { fixture as dashFixture } from './helpers/dash-fixture.mjs';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z'), AT = '2026-12-01T11:50:00Z', B = 'a'.repeat(40);
 const sha = n => String(n).padStart(40, 'c');
@@ -82,4 +84,67 @@ test('the answers are the ones before the change: branchesView, every laneClosur
   const out = { v, lanes: lanesOf(f).map(l => laneClosure(l, ctx)), byName: lanesOf(f).slice(0, 20).map(l => laneClosure(l.data.name, ctx)), runs: runsOf(f).map(r => runClosure(r, ctx)) };
   const text = JSON.stringify(out).split(f.root).join('<T>');
   assert.equal(crypto.createHash('sha256').update(text).digest('hex'), 'def0b01bb4a6ba8141b252c9a4a8a801f047a2fc899ad327bf5ebf0c8c5725b4');   // taken before the change (red: 10,899 realpath, 4,952,656 normRepo)
+});
+
+// dash-speed S1b: the server's closureCtx is memoised per project. /api/lanes, /api/agents and /api/home asked twice with nothing
+// changed build branchesView once; a records append, a branches.json rewrite or a run going live builds it again, and that answer is
+// a fresh dashboard's. branchesView keys every branches.json worktree path (one realpath each), so the realpaths of the scene's
+// hotwt/ paths count the builds. The reused answers equal the built ones (time and temp root scrubbed).
+const ROUTES = ['/api/lanes?project=kestrel', '/api/agents?project=kestrel', '/api/home?project=kestrel'];
+function hotScene(f) {
+  const S = f.pa.state, wt = n => path.join(f.root, 'hotwt', n).split(path.sep).join('/'), H = 'b'.repeat(40);
+  for (const n of ['gen', 'seabed', 'hot', 'loose']) fs.mkdirSync(wt(n), { recursive: true });
+  // one second apart, so no two records tie on their time (a tie orders rows by chance and the digest moves)
+  let t = Date.now(); const R = e => record(S, e, { now: () => new Date(t += 1000) });
+  R({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'hot', worktree: wt('hot') } });
+  const run = (lane, stage) => R({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, stage, base: B, worktree: wt(lane) } }).id;
+  const end = (id, data) => R({ kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, ...data } });
+  const r1 = run('gen', 'S1'); end(r1, { outcome: 'stopped', why: 'red', head: B, branch: 'norn/gen' });
+  const r2 = run('seabed', 'S2'); end(r2, { outcome: 'done', head: H, branch: 'norn/seabed' });
+  const r3 = run('hot', 'S1');   // running, no heartbeat yet: not live
+  const ref = (name, o = {}) => ({ name, local: { sha: H, last: Date.now() - 3600e3 }, remote: null, ahead: 1, behind: 2, merged: false, how: null, ...o });
+  const facts = ahead => ({ at: new Date().toISOString(), main: 'main', refs: [ref('norn/gen', { ahead }), ref('norn/seabed', { merged: true, how: 'merged' }), ref('norn/hot')],
+    worktrees: [['gen', 'norn/gen'], ['seabed', 'norn/seabed'], ['hot', 'norn/hot'], ['loose', null]].map(([l, b]) => ({ path: wt(l), branch: b, dirty: 0, missing: false, primary: false, head: H })),
+    prs: [], runs: { [r1]: { own: 0, on_main: 'none' }, [r2]: { own: 1, on_main: 'yes', how: 'on main' } } });
+  const writeFacts = ahead => fs.writeFileSync(branchesFile(S), JSON.stringify(facts(ahead)));
+  writeFacts(0);
+  return { r1, r2, r3, writeFacts };
+}
+// the routes' answers, with what moves with the clock scrubbed (timestamps, ages) and the temp root as <T>
+const scrub = (f, x) => JSON.stringify(x).split(f.root.split(path.sep).join('/')).join('<T>').split(JSON.stringify(f.root).slice(1, -1)).join('<T>')
+  .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<TS>').replace(/"(\w*age\w*|at|now|last|\w*_ms)":-?\d+(\.\d+)?/g, '"$1":0').replace(/"pending":(true|false)/g, '"pending":0');   // pending: the deliverables child's first answer
+async function askAll(f) { const out = []; for (const r of ROUTES) out.push(scrub(f, (await f.get(r)).data)); return out; }
+async function hotCount(fn) {
+  const orig = fs.realpathSync.native; let n = 0;
+  fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/hotwt/')) n++; return orig.call(this, p, ...a); };
+  try { return { out: await fn(), n }; } finally { fs.realpathSync.native = orig; }
+}
+
+test('lanes, agents and home asked twice with no change build branchesView once; the reused answers are the built ones',{ timeout: 120000 }, async () => {
+  const f = await dashFixture();
+  try {
+    hotScene(f);
+    const a = await hotCount(() => askAll(f)), b = await hotCount(() => askAll(f));
+    assert.ok(a.n > 0, `the first asks build branchesView (${a.n} hotwt realpaths)`);
+    assert.equal(b.n, 0, `the second asks reuse the closure context (${b.n} hotwt realpaths, a build makes ${a.n / ROUTES.length} or so)`);
+    assert.deepEqual(b.out, a.out, 'the reused answers are the built ones');
+  } finally { await f.done(); }
+});
+
+test('a records append, a branches.json rewrite and a run going live each build it again: the answer is a fresh dashboard\'s', { timeout: 180000 }, async () => {
+  const f = await dashFixture();
+  try {
+    const s = hotScene(f);
+    await askAll(f);
+    for (const [what, change] of [['records append', () => record(f.pa.state, { kind: 'run', ev: 'review', id: s.r1, by: 'checkin', data: { refs: ['DEC-1'], why: 'ok' } })],
+      ['branches.json rewrite', () => s.writeFacts(4)],
+      ['a run going live', () => fs.writeFileSync(path.join(f.pa.state, 'hb', `${s.r3}.hb`), '{}')],
+      ['a run ending', () => record(f.pa.state, { kind: 'run', ev: 'end', id: s.r3, by: 'launcher', data: { exit: 0, outcome: 'done', head: B, branch: 'norn/hot' } })]]) {
+      change();
+      const c = await hotCount(() => askAll(f));
+      assert.ok(c.n > 0, `${what}: branchesView built again`);
+      await f.restart();
+      assert.deepEqual(c.out, await askAll(f), `${what}: the answer is a fresh dashboard's`);
+    }
+  } finally { await f.done(); }
 });
