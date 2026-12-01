@@ -114,12 +114,14 @@ function codeOutliers(d) {
 
 // ---- Map: the import-graph map (lib/codemapgraph.mjs, no model) on its own route (own CSP), framed with scripts only: an opaque origin,
 // no dashboard cookie or API ----
+// the frame follows the dashboard's theme: index.html puts the class light or dark on <html> (neither: the system's); node renders 'system'
+const mapTheme = () => (typeof document === 'undefined' ? 'system' : ['light', 'dark'].find(t => document.documentElement.classList.contains(t)) ?? 'system');
 function codeMap(d) {
   const g = d.map;
   if (!g) return '<div class="card" id="code-map"><p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> the import-graph map <span class="mute">(`norn code history` or `norn code map` draws it from the code graph; the tick starts it when HEAD moves)</span></p></div>';
   if (!g.sha) return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map: n/a: ${esc(g.na)}</p></div>`;
-  return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map at <span class="mono">${esc(g.sha)}</span>, ${esc(String(g.at).slice(0, 16))} · ${int(g.files)} files in ${int(g.areas)} areas · drawn from the code graph, no model · click a file: what depends on it</p>
-    <iframe id="code-map-frame" class="cmap" sandbox="allow-scripts" src="/code-map/?project=${esc(encodeURIComponent(d.project))}" title="Code map (import graph)" loading="lazy" referrerpolicy="no-referrer"></iframe></div>`;
+  return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map at <span class="mono">${esc(g.sha)}</span>, ${esc(String(g.at).slice(0, 16))} · ${int(g.files)} files in ${int(g.areas)} areas · drawn from the code graph, no model · a square = a file, coloured by its real use · click one: what depends on it</p>
+    <iframe id="code-map-frame" class="cmap" sandbox="allow-scripts" src="/code-map/?project=${esc(encodeURIComponent(d.project))}&amp;theme=${mapTheme()}" title="Code map (import graph)" loading="lazy" referrerpolicy="no-referrer"></iframe></div>`;
 }
 
 const CODE_PART = { files: codeFiles, growth: codeGrowth, outliers: codeOutliers, map: codeMap };
