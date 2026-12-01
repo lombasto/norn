@@ -2,6 +2,8 @@
 // (CLI), the guided chain in a terminal, the dashboard POST routes (A3) and the MCP setup profile (A4). The guide.test pattern: temp
 // HOME / USERPROFILE / CLAUDE_CONFIG_DIR / META_ROOT, a fake claude on PATH, the real git, the fake executor (its canned final = the
 // recorded read of the tidewatch sample); nothing real starts. The CLI under test is this working copy's engine/bin/norn.mjs.
+// `norn mcp --profile setup` runs in a child process: the code it drives is declared, not imported (DEC-a-803)
+// reads: engine/lib/mcp.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

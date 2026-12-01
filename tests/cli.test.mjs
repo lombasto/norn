@@ -1,4 +1,6 @@
 // S1 `norn rec` CLI: the agents' only writer. Invalid input -> exit 2 + usage line; ids on stdout; views regenerated.
+// `norn slop check` and `norn size` run in a child process: the code they drive is declared, not imported (DEC-a-803)
+// reads: engine/lib/slop/cli.mjs, engine/lib/sizing.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
