@@ -2,10 +2,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadRules, slopCheck, gitRun, explainOf, replay, budget, budgetLines } from './check.mjs';
+import { loadRules, slopCheck, gitRun, replay, budget, budgetLines } from './check.mjs';
 import { loadState, laneId } from '../records.mjs';
 import { checkBranch, projectSlop } from './runend.mjs';
-import { hostWrite, findingLine, explainLines, meterSeries, fixOff } from './host.mjs';
+import { hostWrite, findingLine, explainLines, explained, meterSeries, fixOff } from './host.mjs';
 import { activeWaivers, covers, fileWaivers, WAIVER_FILE } from './waivers.mjs';
 import { planFixes, applyFixes, fixCounts } from './fix.mjs';
 import { makeTool } from './tools.mjs';
@@ -81,7 +81,7 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     if (!c) { out('slop check: no lane branch here (detached, on main, or no main to diff against): nothing to check'); return 0; }
     const at = `${c.result.base.slice(0, 7)}..${c.result.head.slice(0, 7)}`;
     const ws = waiversAt(repo, c.result.base, state);
-    const blocks = c.result.blocks.map(b => ({ ...b, waived: ws.find(x => covers(x, b))?.id, explain: explainOf(b.rule, project?.project_dir) }));
+    const blocks = c.result.blocks.map(b => ({ ...explained(b, project?.project_dir), waived: ws.find(x => covers(x, b))?.id }));
     if (state && !f.diff) hostWrite(state, { type: 'check', branch: c.branch, lane: f.lane, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings });
     if (!c.result.files.length) { out(`slop check: nothing to check: ${at} changes no file`); return 0; }
     const open = blocks.filter(b => !b.waived), m = measureDiff({ repo, base: c.result.base, head: c.result.head, tool: makeTool() });   // S4: the size line and the ratchets (shadow)
