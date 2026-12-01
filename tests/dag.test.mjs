@@ -34,7 +34,7 @@ function sandbox() {
     const budget = o.budget ?? { max_claude_workers: 4 }, budget_file = path.join(t, `budget-${++nb}.json`);
     fs.writeFileSync(budget_file, JSON.stringify(budget));
     return { state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt(1), notes: d.notes, hbMs: 150, staleMs: 3000,
-      policy: { auto_resume_max: 0 }, tick: null, brief: d.brief('mode: done\n'), ...o, budget, budget_file };
+      policy: { auto_resume_max: 0, slop: { enabled: false } }, tick: null, brief: d.brief('mode: done\n'), ...o, budget, budget_file };
   };
   // ended AND its supervisor gone: the run's own end-of-run fill (under queue.lock) is done (FINDING L1; FILLWAKE F2 lets a
   // supervisor pass again when the test's fill left the re-fill flag, so the race is no longer rare here)

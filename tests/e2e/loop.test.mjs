@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { loadState } from '../../engine/lib/records.mjs';
 import { loadDeliverables } from '../../engine/lib/deliverables.mjs';
 import { mkTmp } from '../helpers/tmp.mjs';
+import { noToolRules } from '../helpers/slop.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const META = path.join(REPO, 'engine', 'bin', 'norn.mjs');
@@ -48,6 +49,7 @@ test('e2e loop: run -> queue --after -> fill -> run -> DONE -> DLV -> merge-brie
   const budget = file('budget.json', JSON.stringify({ max_claude_workers: 4 }));
   const pf = file('project.json', JSON.stringify({ schema: 1, name: 'e2e', title: 'e2e', root: fwd(repo), executors: { e2e: { type: 'claude-compatible',
     runner: 'fake', base_url: 'http://127.0.0.1:9/never-called', api_key_env: 'META_E2E_KEY', model: 'e2e-model', effort: 'medium' } } }));
+  noToolRules(t);   // DEC-a-810: project_dir is the project file's folder; the run ends and merge-brief keep slop on but install no tool
   const liveBefore = fs.existsSync(path.join(REPO, 'state', 'e2e'));
   const env = { ...process.env, META_HB_MS: '150', META_NO_TICK: '1', META_E2E_KEY: 'e2e-dummy', META_ROOT: metaRoot, META_FILL_SAMPLE: '{"free_gb":64,"cpu_pct":0}' };   // the fill's resource gate is not under test (a busy box holds b queued)   // with --project the state is ${norn}/state/<name>: a temp META_ROOT keeps it here
   for (const k of ['META_RUN_ID', 'META_PROJECT', 'META_STATE']) delete env[k];
