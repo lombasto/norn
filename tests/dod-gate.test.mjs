@@ -12,7 +12,12 @@ import { parseReady } from '../engine/lib/ready.mjs';
 import { dodChips } from '../engine/dash/widgets.mjs';
 import { agentsTree } from '../engine/lib/agents.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
-import { mkTmp } from './helpers/tmp.mjs';
+import { runGate } from '../engine/lib/mergeq.mjs';
+import { mkTmp, SYSTEM_TMP } from './helpers/tmp.mjs';
+
+// hermetic: since RM-b-20 S3 a Done check's gate runs this file with PYTEST_ADDOPTS set to its own junit option (runGate `cases`);
+// inherited, it would send every gate here to that outer junit file. The tests that want a value set it themselves.
+delete process.env.PYTEST_ADDOPTS;
 
 const SUITE = path.join(import.meta.dirname, '..', 'engine', 'bin', 'ci-suite.mjs').split(path.sep).join('/');
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
@@ -106,4 +111,104 @@ test('the Runs run document carries the Done gate entry\'s mode, files and time 
   const tree = agentsTree(runs, { now });
   assert.deepEqual(tree[0].dod.tests[0].suite, { mode: 'changed', files: 6, done: 6 }); assert.equal(tree[0].dod.tests[0].ms, 41000);
   assert.match(renderTab('runs', { tree }, { now, projects: [], run: 'RUN-1' }), /gate exit 0, 9 pass 0 fail \(gate: changed, 6 files, 41 s\)/);
+});
+
+// RM-b-20 S3 (DEC-b-138): a gate run with `cases` sets PYTEST_ADDOPTS (the existing value first) to write a junit xml under the OS temp
+// folder, then reads it into the machine's cases.jsonl. tests/fixtures/pytest-junit/fake-pytest.mjs stands in for pytest.
+const FIX = path.join(import.meta.dirname, 'fixtures', 'pytest-junit'), fwd = p => p.split(path.sep).join('/');
+const JUNIT = fwd(path.join(FIX, 'junit.xml')), FAKE = fwd(path.join(FIX, 'fake-pytest.mjs'));
+const pytestCmd = (src, code = 0) => `node "${FAKE}" "${src}" ${code}`;
+const caseRowsOf = dir => { const f = path.join(dir, 'cases.jsonl'); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []; };
+const outcome = r => ({ ok: r.ok, code: r.code, timedOut: r.timedOut, error: r.error });
+const logOf = log => fs.readFileSync(log, 'utf8'), addoptsOf = log => /^addopts=(.*)$/m.exec(logOf(log))?.[1], strip = log => logOf(log).replace(/^addopts=.*$/m, '');
+
+test('runGate with cases: a pytest gate\'s junit rows reach cases.jsonl with the state; the junit is under the OS temp folder and removed', async () => {
+  const t = mkTmp('meta-dodgate-junit-'), dir = path.join(t, 'cache'), log = path.join(t, 'g.log');
+  const r = await runGate({ cmd: pytestCmd(JUNIT), timeout_min: 1 }, { cwd: t, log, heavy: false, cases: { dir, state: path.join(t, 'st', 'solve'), home: t } });
+  const rows = caseRowsOf(dir), a = addoptsOf(log), xml = /--junitxml="?([^"\s]+)/.exec(a)?.[1];
+  assert.deepEqual(outcome(r), { ok: true, code: 0, timedOut: false, error: undefined });
+  assert.deepEqual(rows.map(x => [x.id, x.ok, x.state]).sort(), [['tests/test_a.py::TestCalc::test_method', true, 'solve'], ['tests/test_a.py::test_param', false, 'solve'], ['tests/test_a.py::test_plain', true, 'solve']]);
+  assert.ok(rows.every(x => x.file === 'tests/test_a.py' && typeof x.ms === 'number' && x.at && 'run' in x), JSON.stringify(rows));
+  assert.ok(path.resolve(xml).startsWith(path.resolve(SYSTEM_TMP)), `the junit file is under the OS temp folder: ${xml}`);
+  assert.match(a, /^--junitxml=\S+ -o junit_family=xunit1$/, 'no PYTEST_ADDOPTS before: only the junit options');
+  assert.equal(fs.existsSync(path.dirname(xml)), false, 'the temp folder is removed after reading');
+  // a gate run in a folder below the project folder: the ids stay relative to the project folder
+  fs.mkdirSync(path.join(t, 'app'));
+  await runGate({ cmd: pytestCmd(JUNIT), dir: 'app', timeout_min: 1 }, { cwd: t, log, heavy: false, cases: { dir: path.join(t, 'cache2'), state: null, home: t } });
+  const sub = caseRowsOf(path.join(t, 'cache2'));
+  assert.equal(sub.length, 3); assert.ok(sub.every(x => x.id.startsWith('app/tests/test_a.py::') && x.state === null), JSON.stringify(sub));
+});
+
+test('runGate with cases: a gate that writes no junit (not pytest) adds no row; its outcome and log are what they are without cases', async () => {
+  const t = mkTmp('meta-dodgate-nojunit-'), dir = path.join(t, 'cache');
+  for (const code of [0, 3]) {
+    const plain = await runGate({ cmd: pytestCmd('', code), timeout_min: 1 }, { cwd: t, log: path.join(t, `a${code}.log`), heavy: false });
+    const withc = await runGate({ cmd: pytestCmd('', code), timeout_min: 1 }, { cwd: t, log: path.join(t, `b${code}.log`), heavy: false, cases: { dir, state: null, home: t } });
+    assert.deepEqual(outcome(withc), outcome(plain)); assert.equal(withc.ok, code === 0);
+    assert.equal(strip(path.join(t, `b${code}.log`)), strip(path.join(t, `a${code}.log`)), 'no line added to the log');
+  }
+  assert.deepEqual(caseRowsOf(dir), []);
+});
+
+test('runGate with cases: a junit file of unreadable text adds no row and leaves the outcome as it is without cases', async () => {
+  const t = mkTmp('meta-dodgate-badjunit-'), dir = path.join(t, 'cache'), bad = fwd(path.join(t, 'bad.xml'));
+  fs.writeFileSync(bad, Buffer.from([0x3c, 0x74, 0x65, 0x73, 0x74, 0x63, 0x61, 0x73, 0x65, 0x20, 0x00, 0xff, 0xfe, 0x22, 0x3c]));
+  for (const code of [0, 1]) {
+    const plain = await runGate({ cmd: pytestCmd(bad, code), timeout_min: 1 }, { cwd: t, log: path.join(t, `a${code}.log`), heavy: false });
+    const withc = await runGate({ cmd: pytestCmd(bad, code), timeout_min: 1 }, { cwd: t, log: path.join(t, `b${code}.log`), heavy: false, cases: { dir, state: null, home: t } });
+    assert.deepEqual(outcome(withc), outcome(plain)); assert.equal(withc.ok, code === 0);
+    assert.ok(strip(path.join(t, `b${code}.log`)).startsWith(strip(path.join(t, `a${code}.log`))), 'the gate\'s own output is unchanged');
+  }
+  assert.deepEqual(caseRowsOf(dir), []);
+});
+
+test('DEC-b-138 (1): an existing PYTEST_ADDOPTS stays in front, unchanged; the junit options are appended after it', async () => {
+  const t = mkTmp('meta-dodgate-addopts-'), dir = path.join(t, 'cache'), log = path.join(t, 'g.log');
+  await runGate({ cmd: pytestCmd(JUNIT), timeout_min: 1, env: { PYTEST_ADDOPTS: '-p no:cacheprovider -x' } }, { cwd: t, log, heavy: false, cases: { dir, state: null, home: t } });
+  assert.match(addoptsOf(log), /^-p no:cacheprovider -x --junitxml=\S+ -o junit_family=xunit1$/);
+  assert.equal(caseRowsOf(dir).length, 3);
+});
+
+test('DEC-b-138 (2): a gate command that passes its own --junitxml gets nothing added: PYTEST_ADDOPTS as it was, no rows, one norn: line', async () => {
+  const t = mkTmp('meta-dodgate-ownjunit-'), dir = path.join(t, 'cache'), log = path.join(t, 'g.log'), mine = fwd(path.join(t, 'mine.xml'));
+  const r = await runGate({ cmd: `${pytestCmd(JUNIT)} --junitxml=${mine}`, timeout_min: 1, env: { PYTEST_ADDOPTS: '-q' } }, { cwd: t, log, heavy: false, cases: { dir, state: null, home: t } });
+  assert.equal(r.ok, true);
+  assert.equal(addoptsOf(log), '-q', 'PYTEST_ADDOPTS untouched');
+  assert.deepEqual(caseRowsOf(dir), []);
+  const norn = logOf(log).split('\n').filter(l => l.startsWith('norn: '));
+  assert.equal(norn.length, 1, logOf(log)); assert.match(norn[0], /--junitxml/);
+});
+
+// RM-b-76: a junit option already in the PYTEST_ADDOPTS the child gets (from gate.env, or inherited) wins as a command's own does
+const ownAddopts = async (t, addopts, gateEnv) => {
+  const dir = path.join(t, 'cache'), log = path.join(t, 'g.log'), gate = { cmd: pytestCmd(JUNIT), timeout_min: 1, ...(gateEnv ? { env: { PYTEST_ADDOPTS: addopts } } : {}) };
+  const plain = await runGate(gate, { cwd: t, log: path.join(t, 'plain.log'), heavy: false });
+  const r = await runGate(gate, { cwd: t, log, heavy: false, cases: { dir, state: null, home: t } });
+  assert.deepEqual(outcome(r), outcome(plain)); assert.equal(r.ok, true);
+  assert.equal(addoptsOf(log), addopts, 'PYTEST_ADDOPTS reaches the child unchanged');
+  assert.deepEqual(caseRowsOf(dir), []);
+  const norn = logOf(log).split('\n').filter(l => l.startsWith('norn: '));
+  assert.equal(norn.length, 1, logOf(log)); assert.match(norn[0], /PYTEST_ADDOPTS/);
+  assert.equal(logOf(log).split('\n').filter(l => !l.startsWith('norn: ')).join('\n'), logOf(path.join(t, 'plain.log')), 'the gate\'s own output is unchanged');
+};
+
+test('RM-b-76: a junit option in gate.env\'s PYTEST_ADDOPTS gets nothing added: the value unchanged, no rows, one norn: line', async () => {
+  const t = mkTmp('meta-dodgate-envjunit-');
+  await ownAddopts(t, `-q --junitxml=${fwd(path.join(t, 'mine.xml'))}`, true);
+});
+
+test('RM-b-76: a junit option in an inherited PYTEST_ADDOPTS gets nothing added: the value unchanged, no rows, one norn: line', async () => {
+  const t = mkTmp('meta-dodgate-outerjunit-'), was = process.env.PYTEST_ADDOPTS;
+  fs.mkdirSync(path.join(t, 'outer'));
+  process.env.PYTEST_ADDOPTS = `--junitxml="${fwd(path.join(t, 'outer', 'junit.xml'))}" -o junit_family=xunit1`;
+  try { await ownAddopts(t, process.env.PYTEST_ADDOPTS, false); }
+  finally { if (was === undefined) delete process.env.PYTEST_ADDOPTS; else process.env.PYTEST_ADDOPTS = was; }
+});
+
+test('the Done check\'s jobs pass cases: a pytest job\'s rows land in its cache with the run and the run\'s state', async () => {
+  const t = mkTmp('meta-dodgate-dodcases-'), { wt } = suiteRepo(t, 'a'), cache = path.join(t, 'cache');
+  const d = await doneCheck({ worktree: wt, dod: { ready: READY, tests: CHANGED, gate: { cmd: pytestCmd(JUNIT), suite: 'changed' } }, logDir: path.join(t, 'logs'), run: 'RUN-7', state: path.join(t, 'st', 'solve'), cache });
+  assert.equal(gateOf(d).ok, true);
+  const rows = caseRowsOf(cache);
+  assert.equal(rows.length, 3); assert.ok(rows.every(x => x.run === 'RUN-7' && x.state === 'solve' && x.id.startsWith('tests/test_a.py::')), JSON.stringify(rows));
 });

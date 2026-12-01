@@ -133,8 +133,9 @@ made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and c
   but is a leaf: what it re-exports is not pulled in. One a test imports itself (`from pkg import B`) is walked as usual. Each source
   lists its tests nearest first. Every test row says `basis: 'inferred'` (static imports); `measured` is kept for a coverage report,
   not built. impact.json carries the graph's commit (`graph`), or `graph: { na: why }` when the graph cannot be had.
-- **Commands per group.** pytest: one `python -m pytest <node ids>` per pytest root (the folder of the nearest pytest.ini /
-  pyproject.toml / tox.ini / setup.cfg). cargo: `cargo test -p <crate>` with `--test <x>` for an integration test, `--bin <x>`,
+- **Commands per group.** pytest: one `<python> -m pytest <node ids>` per pytest root (the folder of the nearest pytest.ini /
+  pyproject.toml / tox.ini / setup.cfg). `<python>` is the project's own interpreter: the first word of its merge gate command when
+  that is a python, else its `.venv`'s, else the `python` on PATH; the output says which (`pytest runs on ... (from ...)`). cargo: `cargo test -p <crate>` with `--test <x>` for an integration test, `--bin <x>`,
   `--lib`, or the file's module path as the filter (a filter is a substring: it can run more than the file), in the workspace folder.
 - **Picks.** `norn tests run --changed` and the Done check's light set take per changed source the nearest `IMPACT_LIMITS.light_per`
   (1) covering tests, plus every changed test file; mode `changed` takes all of them. `norn tests run` runs node:test files only:
@@ -146,6 +147,19 @@ made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and c
   1579): the full set holds 746 of the edited tests (94 %), the light set 120 (15 %); full set size p50 / p90 / max 509 / 1172 / 1269
   (before the `package-init` leaf rule: 829 / 1238 / 1432, the same 746 hits). `light_per` 2 or 3 for pytest raised the light hits to
   19 % / 22 % but the light set's median from 6 to 11 / 13, so it stays 1.
+- **Per-test time (pytest).** Norn never runs pytest on its own for times: the merge queue's batch gate and the Done check's jobs
+  (runGate, engine/lib/mergeq.mjs) append `--junitxml=<OS temp>/norn-junit-*/junit.xml -o junit_family=xunit1` to the child's
+  `PYTEST_ADDOPTS` (after any value already set, which stays as it is), read the file after exit with engine/lib/junit.mjs (one row
+  per node id: the params of a parametrized test summed, a skipped case left out) into the machine's case log `cases.jsonl` with the
+  run's state, and remove the folder. Nothing is written in the repo and the command is not rewritten. Not assumed: that the command
+  is pytest (no file: no row), that pytest is installed where Norn runs (the reader parses a file; its tests use a recorded junit.xml),
+  that the junit is readable (no row, one `norn:` log line). Norn adds nothing, and says so in one `norn:` line, when a junit option
+  (`--junitxml` or `--junit-xml`) is already there, because pytest takes the last one and Norn's would override it (DEC-b-138, RM-b-76):
+  on the gate command itself, or in the `PYTEST_ADDOPTS` the child gets (from the gate's `env`, or inherited, as an outer gate sets
+  it). One limit: a `--junitxml` in the project's pytest config file (`addopts` in pytest.ini or pyproject.toml) is overridden during
+  a gate run, because pytest reads `PYTEST_ADDOPTS` after the config file; put the option on the gate command to keep it.
+  The gate's result is the same either way. A nested pytest (pytester) inherits `PYTEST_ADDOPTS` and can overwrite the file: that
+  run's rows are lost, never wrong.
 
 ## Output replay (output-trim S1)
 

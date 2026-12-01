@@ -10,7 +10,7 @@ import { readJsonS } from './fsnap.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { advisory, crossings } from './advisory.mjs';
 import { subdirOf, inDir, projectHome } from './monorepo.mjs';
-import { suiteKind, testsFor, classify, IMPACT_FILE } from './testtimes.mjs';
+import { suiteKind, testsFor, classify, pythonOf, IMPACT_FILE } from './testtimes.mjs';
 import { repoIndex, runCached, cacheDir, cacheDirOf, cacheLog, caseLog, casesFile, prune, recordedReads } from './testcache.mjs';
 import { buildIndex, writeIndex, median, CASES_FILE } from './testindex.mjs';
 import { graphIndex, testGroups, groupLine, pickGraph, IMPACT_LIMITS, PYTEST_FILE, RUNNERS } from './testimpact.mjs';
@@ -162,12 +162,12 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
     const im = readJson(path.join(dir, IMPACT_FILE));
     if (!im) { err(`error: no impact map (${fwd(path.join(dir, IMPACT_FILE))} does not exist)`); return 2; }
     // NORN-IMPACT-READS: a row's recorded read edges carry their basis (the stored pass's key and age) - why the test was picked
-    const a = testsFor(im, f._), groups = testGroups(im, a.tests), rows = a.rows.map(r => ({ ...r, recorded: im.recorded?.[r.file] ?? {} }));
+    const a = testsFor(im, f._), py = pythonOf(w.project), groups = testGroups(im, a.tests, { python: py.python }), rows = a.rows.map(r => ({ ...r, recorded: im.recorded?.[r.file] ?? {} }));
     const age = at => { const h = (Date.now() - Date.parse(at)) / 3600e3; return h < 1 ? `${Math.round(h * 60)} min` : `${Math.round(h)} h`; };
     const recLine = r => (Object.keys(r.recorded).length ? [`  recorded reads: ${Object.entries(r.recorded).map(([t, x]) => `${t} (pass ${x.key.slice(0, 12)}, ${age(x.at)} old)`).join(', ')}`] : []);
     const basis = rows.some(r => Object.keys(r.recorded).length) ? 'inferred + recorded' : 'inferred';
-    print({ ...a, rows, groups, basis, at: im.at, sha: im.sha, graph: im.graph ?? null }, [...rows.flatMap(r => [`${r.file}: ${r.tests.length ? r.tests.join(' ') : r.known ? 'no test covers it' : 'not in the impact map\'s coverage'}`, ...recLine(r)]),
-      ...groups.map(groupLine), `${a.tests.length} test file(s) to run, ${basis} (the impact map at ${im.sha ?? '?'}, ${im.at}${im.graph?.na ? `; the code graph n/a: ${im.graph.na}` : ''})`]);
+    print({ ...a, rows, groups, python: py, basis, at: im.at, sha: im.sha, graph: im.graph ?? null }, [...rows.flatMap(r => [`${r.file}: ${r.tests.length ? r.tests.join(' ') : r.known ? 'no test covers it' : 'not in the impact map\'s coverage'}`, ...recLine(r)]),
+      ...groups.map(groupLine), ...pyLine(groups, py), `${a.tests.length} test file(s) to run, ${basis} (the impact map at ${im.sha ?? '?'}, ${im.at}${im.graph?.na ? `; the code graph n/a: ${im.graph.na}` : ''})`]);
     return 0;
   }
   if (verb === 'index') {
@@ -222,6 +222,8 @@ function graphPart(repo, state) {
   if (!g.ok) return { na: g.why };
   return graphIndex(g, { tracked, read: x => { try { return fs.readFileSync(path.join(root, x), 'utf8'); } catch { return null; } } });
 }
+// RM-b-20 S4: which python a pytest group command names, and why (merge.gate.cmd, the project's .venv or the PATH)
+const pyLine = (groups, py) => (groups.some(g => g.runner === 'pytest') ? [`pytest runs on ${py.python} (from ${py.from})`] : []);
 // `run --changed` of a project with no node:test suite: the pytest / cargo tests impact.json infers for the change, per group with its
 // runner command; it runs none of them (norn tests run runs node:test files only)
 function graphChanged(f, { repo, state, project, err, print }) {
@@ -229,9 +231,9 @@ function graphChanged(f, { repo, state, project, err, print }) {
   if (!im) { err(`error: tests run --changed: no impact map (${fwd(path.join(state, 'tests', IMPACT_FILE))}): run norn tests index`); return 2; }
   let changed;
   try { changed = changedFiles(repo, base); } catch (e) { err(`error: tests run --changed: no diff against ${base} (${String(e.stderr || e.message).trim().split('\n')[0]})`); return 2; }
-  const p = pickGraph(im, changed, { per: t.mode === 'changed' ? Infinity : IMPACT_LIMITS.light_per });
-  print({ policy: t, changed, basis: 'inferred', sha: im.sha, ...p }, [`tests run: ${changed.length} file(s) changed since ${base}: ${p.tests.length} test file(s) inferred by policy.tests.mode = ${t.mode} (the impact map at ${im.sha ?? '?'})${p.none.length ? `; no test reaches ${p.none.join(' ')}` : ''} - run them with their runner:`,
-    ...p.groups.map(g => `  ${groupLine(g)}`)]);
+  const py = pythonOf(project), p = pickGraph(im, changed, { per: t.mode === 'changed' ? Infinity : IMPACT_LIMITS.light_per, python: py.python });
+  print({ policy: t, changed, basis: 'inferred', sha: im.sha, python: py, ...p }, [`tests run: ${changed.length} file(s) changed since ${base}: ${p.tests.length} test file(s) inferred by policy.tests.mode = ${t.mode} (the impact map at ${im.sha ?? '?'})${p.none.length ? `; no test reaches ${p.none.join(' ')}` : ''} - run them with their runner:`,
+    ...[...p.groups.map(groupLine), ...pyLine(p.groups, py)].map(l => `  ${l}`)]);
   return 0;
 }
 async function testsRun(f, { repo, state, project, rest, out, err, env, print }) {
@@ -245,7 +247,7 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
     picked = pickInRepo(repo, state, t.mode, changed);
     if (!f.json) out(`tests run: ${changed.length} file(s) changed since ${base}: ${picked.run.length} test file(s) by policy.tests.mode = ${t.mode}${picked.none.length ? `; no test covers ${picked.none.join(' ')} directly (left to CI)` : ''}${picked.left.length ? `; ${picked.left.length} more importers left to CI` : ''}`);
     files = [...new Set([...files, ...picked.run])];
-    const gp = pickGraph(readJson(path.join(state, 'tests', IMPACT_FILE)), changed, { per: t.mode === 'changed' ? Infinity : IMPACT_LIMITS.light_per });
+    const gp = pickGraph(readJson(path.join(state, 'tests', IMPACT_FILE)), changed, { per: t.mode === 'changed' ? Infinity : IMPACT_LIMITS.light_per, python: pythonOf(project).python });
     if (!f.json && gp.tests.length) for (const g of gp.groups) out(`tests run: not run here (its own runner), inferred: ${groupLine(g)}`);
   }
   if (!files.length) { print({ files: [], picked }, ['tests run: no test file to run']); return 0; }

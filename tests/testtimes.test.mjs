@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
-import { suiteKind, testsFor, repoFile, classify } from '../engine/lib/testtimes.mjs';
+import { suiteKind, testsFor, repoFile, classify, pythonOf } from '../engine/lib/testtimes.mjs';
 import { gitHistory, copyPaste, tickTests, testsCmd } from '../engine/lib/testscli.mjs';
 process.env.TZ = 'UTC';   // the dash prints local time (cells.mjs fmtTime): pin the zone these expectations are written in
 
@@ -152,6 +152,19 @@ test('suiteKind: which suite a folder holds (node:test, pytest one folder down, 
   assert.equal(suiteKind(d), 'pytest', 'one folder down');
   fs.writeFileSync(path.join(d, 'tests', 'x.test.mjs'), '');
   assert.equal(suiteKind(d), 'node:test');
+});
+
+test('pythonOf: merge.gate.cmd\'s python (a quoted Windows path, a relative one from the gate\'s folder), else <project folder>/.venv, else PATH', () => {
+  const d = mkTmp('meta-tt-py-'), home = path.join(d, 'mono', 'app'), fw = s => s.split('\\').join('/');
+  fs.mkdirSync(home, { recursive: true });
+  const p = cmd => pythonOf({ root: path.join(d, 'mono'), subdir: 'app', merge: cmd ? { gate: { cmd } } : {} });
+  assert.deepEqual(p('"C:\\x y\\.venv\\Scripts\\python.exe" -m pytest tests -q'), { python: 'C:\\x y\\.venv\\Scripts\\python.exe', from: 'merge.gate.cmd' });
+  assert.deepEqual(p('.venv/bin/python3 -m pytest'), { python: fw(path.join(home, '.venv/bin/python3')), from: 'merge.gate.cmd' }, 'relative: from the gate\'s folder');
+  assert.deepEqual(p('make test'), { python: 'python', from: 'PATH' });
+  fs.mkdirSync(path.join(home, '.venv', 'Scripts'), { recursive: true }); fs.writeFileSync(path.join(home, '.venv', 'Scripts', 'python.exe'), '');
+  assert.deepEqual(p('make test'), { python: fw(path.join(home, '.venv/Scripts/python.exe')), from: `${fw(home)}/.venv` });
+  assert.deepEqual(p(null), p('make test'), 'no gate: the venv too');
+  assert.deepEqual(pythonOf(null), { python: 'python', from: 'PATH' });
 });
 
 test('repoFile (the code viewer\'s guard): only a file inside the project repo - no absolute path, no .. out, no link out, nothing under .git', () => {

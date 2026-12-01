@@ -20,6 +20,7 @@
 //   cases    <dir>/cases.jsonl, one row per test case of a file that ran here { at, run, state (the run's state folder name | null), file,
 //            id (<file>::<title path>), ms, ok }: the Tests tab's per-test times (SPEC dash-owner-1123 s.1.1). The child's second
 //            reporter (casereport.mjs) writes them; its arguments live in runNode, outside the key. A reused or waited file adds none.
+//            pytest cases come from runGate (mergeq.mjs: a gate's junit xml, junit.mjs); appendCases is the one writer of both.
 // <dir> is machine-wide: <the state root>/testcache, beside the gate lock (every project and run of the machine shares it).
 import fs from 'node:fs';
 import os from 'node:os';
@@ -40,6 +41,13 @@ export const RESULT_TTL_MS = 24 * 3600e3, LOG_DAYS = 7, WAIT_POLL_MS = 1000, FIL
 export const cacheDirOf = state => path.join(path.dirname(path.resolve(state)), 'testcache');
 export const cacheDir = (env = process.env) => (env.META_RUN_STATE ? cacheDirOf(env.META_RUN_STATE) : path.join(metaRoot(env), 'state', 'testcache'));
 export const logFile = dir => path.join(dir, 'log.jsonl'), casesFile = dir => path.join(dir, 'cases.jsonl');
+/** the one writer of the case log: rows [{ file, id, ms, ok }] of one run -> cases.jsonl lines { at, run, state, file, id, ms, ok } (runCached's node
+ *  cases; runGate's pytest cases read by junit.mjs). state: the run's state folder name | null. No rows: nothing written. */
+export function appendCases(dir, rows, { at = new Date().toISOString(), run = null, state = null } = {}) {
+  if (!rows.length) return;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(casesFile(dir), rows.map(c => JSON.stringify({ at, run, state, file: c.file, id: c.id, ms: c.ms, ok: c.ok }) + '\n').join(''));
+}
 const CASE_REPORTER = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'casereport.mjs')).href;
 const READREC = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'readrec.mjs')).href;   // percent-encoded: a space holds in NODE_OPTIONS
 
@@ -277,7 +285,7 @@ export async function runCached(file, o) {
         const res = { ok, ms: r.ms, at: new Date().toISOString(), run, file: f, counts: testCounts(r.text), cases, ...(reads ? { reads } : {}), ...(r.timedOut ? { timed_out: true } : {}) };
         writeResult(dir, key, res);
         const state = env.META_RUN_STATE ? path.basename(path.resolve(env.META_RUN_STATE)) : null;
-        if (cases.length) fs.appendFileSync(casesFile(dir), cases.map(c => JSON.stringify({ at: res.at, run, state, file: f, id: c.id, ms: c.ms, ok: c.ok }) + '\n').join(''));
+        appendCases(dir, cases.map(c => ({ file: f, id: c.id, ms: c.ms, ok: c.ok })), { at: res.at, run, state });
         return done({ how: 'ran', ok: res.ok, ms: r.ms, saved_ms: 0, by: run, counts: res.counts, at: res.at, ...(r.timedOut ? { timed_out: true } : {}), ...(res.ok ? {} : { tail: r.text.slice(-8000) }) });
       } finally { l.release(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
     }

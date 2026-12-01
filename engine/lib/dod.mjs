@@ -15,7 +15,7 @@ import { classify } from './testcmd.mjs';
 import { testsPolicy, policyWords, pickInRepo, BROWSER_SKIP_ENV } from './testpolicy.mjs';
 import { repoIndex, runCached, cacheDir } from './testcache.mjs';
 import { pickGraph } from './testimpact.mjs';
-import { IMPACT_FILE } from './testtimes.mjs';
+import { IMPACT_FILE, pythonOf } from './testtimes.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { ensureParts, partsOf } from './rustbin.mjs';
 
@@ -73,7 +73,7 @@ function testCmds(tests, worktree, testCmd) {
 // is not a node test (pytest of a file, a `node -e` check) still runs as written. A node suite command (ci-suite --changed, norn tests
 // run --changed) adds nothing: the pick replaces it.
 const NODE_RUNNERS = new Set(['node', 'ci-suite', 'norn']), NODE_TEST = /\.test\.[cm]?js$/;
-function lightJobs(tests, worktree, testCmd, changed, state) {
+function lightJobs(tests, worktree, testCmd, changed, state, gate) {
   const files = new Set(), cmds = [], ticks = [...String(tests ?? '').matchAll(/`([^`]+)`/g)].map(m => m[1].trim()).filter(Boolean);
   const exists = w => fs.statSync(path.join(worktree, w), { throwIfNoEntry: false })?.isFile();
   if (ticks.length) for (const c of ticks) { const r = classify(c); if (NODE_RUNNERS.has(r.runner)) for (const p of r.paths || []) files.add(fwd(p)); else cmds.push(c); }
@@ -82,10 +82,17 @@ function lightJobs(tests, worktree, testCmd, changed, state) {
     for (const w of words.filter(w => NODE_TEST.test(w))) files.add(w);
     if (other.length && testCmd) cmds.push(testCmd.includes('{files}') ? testCmd.replace('{files}', other.join(' ')) : `${testCmd} ${other.join(' ')}`);
   }
-  const pick = pickInRepo(worktree, state, 'light', changed), gp = pickGraph(readJsonS(state ? path.join(state, 'tests', IMPACT_FILE) : null), changed);
+  const pick = pickInRepo(worktree, state, 'light', changed), gp = pickGraph(readJsonS(state ? path.join(state, 'tests', IMPACT_FILE) : null), changed, { python: projectPython(worktree, gate).python });
   for (const f of pick.run) files.add(f);
   for (const g of gp.groups) cmds.push({ cmd: g.cmd, dir: g.dir === '.' ? undefined : g.dir });   // RM-a-55: the nearest inferred pytest / cargo tests, by their runner
   return { files: [...files].filter(exists).sort(), cmds, uncovered: [...new Set([...pick.none, ...gp.none])] };
+}
+// RM-b-20 S4: the Done check knows no project.json, only its gate (merge.gate; dir = the project's subdir) and the worktree. The project's
+// .venv lives in its main checkout (a lane worktree has none): the folder of the worktree's git common dir.
+function projectPython(worktree, gate) {
+  let root = worktree;
+  try { root = path.dirname(path.resolve(worktree, gitRun(worktree, ['rev-parse', '--git-common-dir']).trim())); } catch { /* not a git checkout: the worktree itself */ }
+  try { return pythonOf({ root, subdir: gate?.dir, merge: gate ? { gate } : {} }); } catch { return pythonOf(null); }   // a gate dir that is no subdir: the PATH's
 }
 
 // NORN-DOD-GATE-FAST (test governance #73, DIR-23: never the full suite in a worker run): the Done check's gate follows the project's
@@ -145,7 +152,7 @@ export async function doneCheck({ worktree, dod, logDir, run, locksDir, state = 
   const rust = none || tp.mode === 'off' ? { ok: true, built: [] } : await ensure(worktree), noRust = !rust.ok;
   if (rust.built?.length) out.rust_built = rust.built;
   if (noRust) { out.rust = rust.why; out.problems.push(`Rust part: ${rust.why}`); }
-  const light = !noRust && !none && tp.mode === 'light' ? lightJobs(ready.tests, worktree, dod.test_cmd, out.changed, state) : null;
+  const light = !noRust && !none && tp.mode === 'light' ? lightJobs(ready.tests, worktree, dod.test_cmd, out.changed, state, dod.gate) : null;
   const t = noRust || none || tp.mode === 'off' ? {} : light ? { cmds: light.cmds } : testCmds(ready.tests, worktree, dod.test_cmd);
   if (t.problem) out.problems.push(t.problem);
   if (none && touched) out.problems.push(`the branch changed ${touched} file${touched === 1 ? '' : 's'} but the brief declares no tests`);
@@ -178,7 +185,8 @@ export async function doneCheck({ worktree, dod, logDir, run, locksDir, state = 
     ...(g?.cmd ? [{ name: 'gate', cmd: g.cmd, mode: g.mode, dir: dod.gate.dir, timeout_min: dod.gate.timeout_min ?? dod.timeout_min ?? 20, heavy: true }] : [])];
   for (const j of jobs) {
     if (spent()) { left.push(j.cmd); continue; }
-    const log = path.join(logDir, `${run}-dod-${j.name}.log`), r = await runGate({ cmd: j.cmd, timeout_min: j.timeout_min, ...(j.dir ? { dir: j.dir } : {}) }, { cwd: worktree, log, heavy: j.heavy, ...(locksDir ? { locksDir } : {}) });
+    const log = path.join(logDir, `${run}-dod-${j.name}.log`), r = await runGate({ cmd: j.cmd, timeout_min: j.timeout_min, ...(j.dir ? { dir: j.dir } : {}) }, { cwd: worktree, log, heavy: j.heavy, ...(locksDir ? { locksDir } : {}),
+      cases: { dir: cache, state, home: worktree, run } });   // RM-b-20 S3: a pytest job's case times reach the case log (the impact groups' dirs are relative to the worktree)
     let text = '';
     try { text = fs.readFileSync(log, 'utf8'); } catch { /* no log */ }
     out.tests.push({ name: j.name, cmd: j.cmd, code: r.code, ok: r.ok, ms: r.ms, counts: testCounts(text), log: fwd(log),
