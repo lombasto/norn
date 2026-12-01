@@ -49,7 +49,7 @@ function claudeRun(f, { pad = 0, state = 'running', name = 'claude-rm19.jsonl' }
   const half = text.split('\n'), mid = Math.floor(half.length / 2);   // the filler sits between the run's halves: its start falls out of the window
   fs.writeFileSync(file, filler ? [...half.slice(0, mid), filler, ...half.slice(mid)].join('\n') : text);
   const brief = path.join(f.root, 'brief-act.md'), notes = path.join(f.root, 'NOTES-act.md');
-  fs.writeFileSync(brief, '# task\n1. **Now**, one sentence\n2. **Files**: every file\n3. **Commits**: this run\n');
+  fs.writeFileSync(brief, '# task\n## Checklist\n1. **Now**, one sentence\n2. **Files**: every file\n3. **Commits**: this run\n');
   fs.writeFileSync(notes, '# notes\n- Now: done\n- Files: started\n');
   const r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen', session_id: sid, worktree: fwd(wt), brief, notes, budget_min: 60 } });
   if (state !== 'running') record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });

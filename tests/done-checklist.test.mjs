@@ -1,0 +1,86 @@
+// run-closure S5 (the gate, Q-a-118): `norn done --outcome done` holds a run whose brief declares a "## Checklist" while an item has
+// no stated line ("N. done - <evidence>" / "N. not done - <why>") in the run's NOTES section "Checklist". policy.dod.checklist:
+// refuse (the default: no result, exit 5, the missing numbers) | warn (the same words, the result written) | off. stopped and
+// handoff are never held; no brief, no notes file or no declared checklist ends as before. The real CLI on an empty META_ROOT.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { unstatedItems } from '../engine/lib/progress.mjs';
+import { POLICY_DEFAULTS, SETTINGS } from '../engine/lib/policy.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+
+const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
+const BRIEF = '# task\n## Read first\n1. a file\n2. another\n## Checklist\n1. **Parser**: reads the list\n2. **Line**: the ended line\n3. **Cells**: the two cells\n## Tests\n1. one\nScope: a/**\n';
+const NO_LIST = '# task\n## Read first\n1. a file\n2. another\n## Build\n1. the parser\n2. the line\n';
+const TWO = '# NOTES\n## Checklist\n1. done - 1111111 feat(progress): the parser\n2. done - tests/checklist.test.mjs\n';
+
+/** a state with run RUN-1 (no worktree: no branch check), its brief and NOTES; mode = the project's policy.dod.checklist (none = no project file) */
+function fixture({ brief = BRIEF, notes = TWO, mode = null } = {}) {
+  const root = mkTmp('meta-done-cl-'), state = path.join(root, 'state'), bf = path.join(root, 'brief.md'), nf = path.join(root, 'NOTES.md'), pf = path.join(root, 'project.json');
+  fs.mkdirSync(path.join(state, 'runs'), { recursive: true });
+  if (brief !== null) fs.writeFileSync(bf, brief);
+  if (notes !== null) fs.writeFileSync(nf, notes);
+  if (mode) fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: root.replace(/\\/g, '/'), policy: { dod: { checklist: mode } } }));
+  fs.writeFileSync(path.join(state, 'runs', 'RUN-1.spec.json'), JSON.stringify({ run: 'RUN-1', lane: 'x', ...(brief !== null ? { brief: bf } : {}), notes: nf, ...(mode ? { ctx_from: pf } : {}) }));
+  return { root, state, nf };
+}
+const done = ({ root, state }, ...a) => spawnSync(process.execPath, [NORN, 'done', ...a], { encoding: 'utf8', env: { ...process.env, META_ROOT: root, META_RUN_ID: 'RUN-1', META_RUN_STATE: state, META_RESULT_DIR: '' }, windowsHide: true });
+const result = state => path.join(state, 'results', 'RUN-1', 'result.json');
+const outcome = state => JSON.parse(fs.readFileSync(result(state), 'utf8')).outcome;
+
+test('refuse (the default): 3 declared items, 2 stated = exit 5, no result, item 3 named with the two line forms; the third line added = DONE', () => {
+  assert.equal(POLICY_DEFAULTS.dod.checklist, 'refuse');
+  const fx = fixture();
+  let r = done(fx);
+  assert.equal(r.status, 5, r.stdout + r.stderr);
+  assert.equal(fs.existsSync(result(fx.state)), false, 'no result written');
+  assert.match(r.stdout, /DONE refused: checklist item 3 \(Cells\) has no stated line/);
+  assert.match(r.stdout, /N\. done - <evidence>/); assert.match(r.stdout, /N\. not done - <why>/); assert.match(r.stdout, /## Checklist/);
+  assert.doesNotMatch(r.stdout, /item 1|item 2|items/);
+  fs.appendFileSync(fx.nf, '3. done - cells.mjs, 2 cells\n');
+  r = done(fx);
+  assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /RUN-1 DONE/);
+  assert.equal(outcome(fx.state), 'done');
+});
+
+test('an item stated "not done - why" counts as stated; two missing items are both named', () => {
+  const fx = fixture({ notes: TWO + '3. not done - the cells moved to S3 (owner)\n' });
+  assert.equal(done(fx).status, 0); assert.equal(outcome(fx.state), 'done');
+  const two = fixture({ notes: '## Checklist\n2. done - x\n' }), r = done(two);
+  assert.equal(r.status, 5); assert.match(r.stdout, /checklist items 1 \(Parser\), 3 \(Cells\) have no stated line/);
+  assert.deepEqual(unstatedItems(BRIEF, '## Checklist\n2. done - x\n').map(it => it.n), [1, 3]);
+  assert.deepEqual(unstatedItems(BRIEF, '1. done - a\n2. done - b\n3. done - c\n').map(it => it.n), [1, 2, 3], 'lines outside the NOTES section "Checklist" state nothing');
+});
+
+test('warn: the result is written and the output names the missing item; off: no word', () => {
+  const fx = fixture({ mode: 'warn' }), r = done(fx);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /checklist item 3 \(Cells\) has no stated line/); assert.match(r.stdout, /N\. not done - <why>/); assert.doesNotMatch(r.stdout, /refused/);
+  assert.equal(outcome(fx.state), 'done');
+  const off = fixture({ mode: 'off' }), o = done(off);
+  assert.equal(o.status, 0); assert.doesNotMatch(o.stdout, /checklist/); assert.equal(outcome(off.state), 'done');
+  const ref = fixture({ mode: 'refuse' });
+  assert.equal(done(ref).status, 5, 'refuse set by the project');
+});
+
+test('stopped and handoff are written whatever is missing', () => {
+  const st = fixture({ notes: '' }), r = done(st, '--outcome', 'stopped', '--why', 'the lock is S3');
+  assert.equal(r.status, 0, r.stdout + r.stderr); assert.doesNotMatch(r.stdout, /checklist/); assert.equal(outcome(st.state), 'stopped');
+  const ho = fixture({ notes: '' });
+  assert.equal(done(ho, '--outcome', 'handoff', '--handoff', 'half way\n\n## Read next\n- none').status, 0); assert.equal(outcome(ho.state), 'handoff');
+});
+
+test('no declared checklist, no brief: written as before; a declared checklist with no notes file holds every item', () => {
+  for (const fx of [fixture({ brief: NO_LIST, notes: '' }), fixture({ brief: null }), fixture({ brief: NO_LIST, notes: null })]) {
+    const r = done(fx);
+    assert.equal(r.status, 0, r.stdout + r.stderr); assert.doesNotMatch(r.stdout, /checklist/); assert.equal(outcome(fx.state), 'done');
+  }
+  assert.deepEqual(unstatedItems(null, null), []); assert.deepEqual(unstatedItems(NO_LIST, TWO), []);
+});
+
+test('policy.dod.checklist is a setting: off | warn | refuse, recommended refuse', () => {
+  const s = SETTINGS.find(x => x.key === 'policy.dod.checklist');
+  assert.deepEqual(s.options, ['off', 'warn', 'refuse']); assert.equal(s.recommended, 'refuse');
+});

@@ -321,3 +321,13 @@ export function migrateMachine(file, { dryRun = false, moved = ['grok'] } = {}) 
   fs.renameSync(file + '.tmp', file);
   return [...lines, `${file}: migrated (old file: ${path.basename(file)}.pre-migrate)`];
 }
+
+// ---------- run-closure S1: the start commit of the ended runs of the last 30 days ----------
+// A run launched before the launcher recorded data.base gets it only from a start commit that was recorded: its Done check's
+// end.dod.base. Never inferred (the previous run's head, a merge-base): a run with none keeps no base and reads "start commit not
+// recorded" (closure.mjs). Older runs stay without it. Returns [{ id, base }]: the runs to stamp.
+export const RUN_BASE_DAYS = 30;
+export function planRunBase(items, { now = Date.now(), days = RUN_BASE_DAYS } = {}) {
+  return Object.values(items || {}).filter(r => r.kind === 'run' && r.end?.head && !r.data?.base && r.end?.dod?.base && now - Date.parse([...(r.history || [])].reverse().find(h => h.ev === 'end')?.ts ?? '') < days * 864e5)
+    .map(r => ({ id: r.id, base: r.end.dod.base }));
+}

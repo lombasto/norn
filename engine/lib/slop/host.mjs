@@ -14,6 +14,7 @@ import path from 'node:path';
 import { readText } from '../fsnap.mjs';
 import { activeWaivers, covers } from './waivers.mjs';
 import { explainOf } from './check.mjs';
+import { originOf } from './classes.mjs';
 
 export const slopDir = state => path.join(state, 'slop');
 const readJ = (f, dflt) => { const t = readText(f); return t === null ? dflt : JSON.parse(t); };   // META-DASH-ASYNC R1: snapshot-aware (lib/fsnap.mjs)
@@ -153,11 +154,17 @@ export function hostWrite(state, payload) {
 }
 
 /** one line per finding for a worker / a resume prompt; the path in backticks (it is code: the dashboard's prose shows it as a path) */
-export const findingLine = f => `${f.rule} \`${f.file}${f.line ? ':' + f.line : ''}\` ${f.msg} [${f.fp}]`;
+// RM-27 S2: a finding on a generated file or a test fixture says so (classes.mjs originOf), so no one "fixes" the output or the bad case
+export const findingLine = f => { const o = originOf(f.file); return `${f.rule} \`${f.file}${f.line ? ':' + f.line : ''}\`${o ? ` (${o})` : ''} ${f.msg} [${f.fp}]`; };
 /** RM-27: the waiver path for one finding - the one way a finding may stay (owner / controller only) */
 export const waiverCmd = f => `norn rec add waiver --rule ${f.rule} --scope ${f.fp} --why "<why it may stay>"`;
-/** RM-27: a finding's rule explanation as lines (what / why / fix / keep it), for the CLI and the resume prompt; [] = no such rule */
+/** RM-27 S2: what a finding's origin means for fixing it, one plain line (null = a plain file) */
+const originLine = (f, o) => ({ generated: 'generated - this file is made by a generator: fix the generator or its input, not this file (a hand edit is lost at the next generation)',
+  fixture: `fixture - this file is test data on purpose: fix the test that reads it, or waive the finding: ${waiverCmd(f)}` })[o] || null;
+/** RM-27: a finding with its rule explanation and its origin (generated | fixture, absent for a plain file), as the CLI's --json tells it */
+export const explained = (f, projectDir = null) => { const o = originOf(f.file, projectDir); return { ...f, explain: explainOf(f.rule, projectDir), ...(o ? { origin: o } : {}) }; };
+/** RM-27: a finding's rule explanation as lines (what / why / fix / origin / keep it), for the CLI and the resume prompt; [] = no such rule */
 export function explainLines(f, { pad = '    ', projectDir = null } = {}) {
-  const x = explainOf(f.rule, projectDir);
-  return x ? [`${pad}what: ${x.what}`, `${pad}why:  ${x.why}`, `${pad}fix:  ${x.fix}`, `${pad}keep it: only the owner or the controller waives a finding: ${waiverCmd(f)}`] : [];
+  const x = explainOf(f.rule, projectDir), o = originLine(f, originOf(f.file, projectDir));
+  return x ? [`${pad}what: ${x.what}`, `${pad}why:  ${x.why}`, `${pad}fix:  ${x.fix}`, ...(o ? [`${pad}origin: ${o}`] : []), `${pad}keep it: only the owner or the controller waives a finding: ${waiverCmd(f)}`] : [];
 }

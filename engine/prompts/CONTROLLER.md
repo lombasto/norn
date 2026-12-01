@@ -31,6 +31,7 @@ Records rules: {{records}} (the one home; read it once per session).
   gets the remedy its line names (one command) first, or waits for the next pass. Never pass a collision by choosing a new lane name.
 - `norn_run` starts a supervised run (lane, brief file, executor or work class). Exit code 4 = a cap is full: do it later, never
   force it. Code 3 = the worktree already has a writer (one writer per tree).
+- A brief's work items go in a numbered list under `## Checklist` (the run's checklist; the worker states each in its NOTES `## Checklist`: `N. done - <evidence>` or `N. not done - <why>`); reading lists and start steps do not.
 - `norn_run_show` reads a run (state, outcome, usage, log / notes tails); `norn_stop` kills one with a reason.
 - `norn_tick` starts one detached check-in tick; `norn_pause` takes exactly one of: `mode` (checkins = Pause check-ins, queue = Hold the queue, all = Pause everything; a held start waits queued, never refused), `runs` (a safe pause of each: an urgent order to finish the step, commit and hand off; the paused hand-off waits for a resume), `half` (the pick of pause half: show its line to the owner, pause only what they confirm) or `resume` (RUN-n: its resume queued first; all: the pause released and every paused hand-off queued, merges first).
 - Before you gate or merge a lane's branch yourself, hold it: `norn lane claim <lane> --min N` (Norn's merge queue, path to main and check-in leave a held lane alone); `norn lane release <lane>` once it is merged.

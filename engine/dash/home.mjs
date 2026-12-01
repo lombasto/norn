@@ -155,6 +155,35 @@ const UNDO_SAID = { revoke: 'revoke the directive', stop: 'withdraw the queued r
 export const sendKey = (e, coarse) => e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse;
 // the owner's words in the thread from the tap on, until the server's own line replaces them
 export const sendingRow = text => `<li class="ev ev-you ev-sending" data-cat="chat"><div class="who">you · sending ...</div><div class="bubble txt">${esc(text)}</div></li>`;
+// inbox-live S4 (owner: "I got a 'missing token, reload dashboard'"): the page's one POST. The dashboard makes its token anew at every
+// start; a POST refused for its token (403 stale_token) renews it from the page's own origin (GET /api/token) and goes once more - one
+// renewal for the sends refused together, none when another send renewed it meanwhile. A renewal that fails leaves the send refused:
+// e.stale, a reason without the word token (the box keeps the words; failNote offers a reload that keeps them). fetch: the page's (a
+// test's fake); renew(): ahead of a send (the stream told of a restart); sending(): the POSTs in flight (the self-reload waits for them).
+const STALE_SAY = 'this page is older than the running dashboard and could not catch up with it';
+export function createPost({ fetch, token }) {
+  let cur = token, renewing = null, n = 0;
+  const renew = () => renewing ??= Promise.resolve().then(async () => { const r = await fetch('/api/token', { cache: 'no-store' }), d = await r.json();
+    if (!r.ok || typeof d?.token !== 'string') throw new Error(d?.error || String(r.status)); cur = d.token; return d; }).finally(() => { renewing = null; });
+  const once = async (p, body, t) => { const r = await fetch(p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dash-token': t }, body: JSON.stringify(body) }); return { r, d: await r.json() }; };
+  const stale = (r, d) => r.status === 403 && d?.stale_token === true, staleErr = d => Object.assign(new Error(STALE_SAY), { status: 403, body: d, stale: true });
+  async function post(p, body) {
+    n++;
+    try {
+      const used = cur; let { r, d } = await once(p, body, used);
+      if (stale(r, d)) { if (cur === used) await renew().catch(() => { throw staleErr(d); }); ({ r, d } = await once(p, body, cur)); if (stale(r, d)) throw staleErr(d); }
+      if (!r.ok) throw Object.assign(new Error(d.error || r.status), { status: r.status, body: d });   // body: a refusal's data (a 409's dup)
+      return d;
+    } finally { n--; }
+  }
+  return { post, renew, sending: () => n };
+}
+// a page older than the running dashboard says so in one quiet line (#newer) and reloads by itself once nothing would be lost;
+// reloadHold names the first thing it waits for (null: nothing - it reloads now). "reload now" keeps the drafts.
+const HOLD = { sending: 'your send is answered', overlay: 'the open panel is closed', unsaved: 'no box holds unsaved text', typing: 'you stop typing' };
+export const reloadHold = ({ sending = 0, overlay = false, unsaved = false, typing = false } = {}) => (sending ? HOLD.sending : overlay ? HOLD.overlay : unsaved ? HOLD.unsaved : typing ? HOLD.typing : null);
+export const newerLine = hold => `This page is older than the running dashboard · ${!hold ? 'reloading ...' : `it reloads by itself once ${esc(hold)} · <button class="lnk" data-act="reload-keep" title="Reload this page now: ${hold === HOLD.typing ? 'what you typed is kept' : 'your drafts are kept, what is no draft is not'}">reload now</button>`}`;
+export const reloadBtn = '<button class="ghost" data-act="reload-keep">Reload (your text is kept)</button>';   // beside a send refused for good
 function card(e, ctx) {
   const at = fmtTime(e.ts);
   if (e.kind === 'you') return `<div class="who">you · ${at}</div><div class="bubble txt">${inline(e.text)}</div>`;
@@ -202,7 +231,7 @@ export function renderThread(events, ctx = {}) {
   const show = FILTER_CAT[ctx.filter] ?? null;
   if (!events.length && !show) return '<ol class="thread"><li class="thread-empty mute">Nothing in the thread yet: say something to the controller below. Check-ins, runs and questions appear here as they happen.</li></ol>';
   const empty = show && !events.some(e => e.cat === show) ? `<li class="thread-empty mute">${show === 'chat' ? TALK_EMPTY(ctx.project) : EMPTY[show]}</li>` : '';
-  return `<ol class="thread">${empty}${events.map(e => `<li class="ev ev-${esc(e.kind)}${LINE.has(e.kind) ? ' ev-line' : PLAIN.has(e.kind) ? '' : ' ev-card'}" data-cat="${esc(e.cat)}"${show && e.cat !== show ? ' hidden' : ''} data-key="${esc(e.key)}">${card(e, ctx)}</li>`).join('')}</ol>`;
+  return `<ol class="thread">${empty}${events.map(e => `<li class="ev ev-${esc(e.kind)}${LINE.has(e.kind) ? ' ev-line' : PLAIN.has(e.kind) ? '' : ' ev-card'}" data-cat="${esc(e.cat)}"${show && e.cat !== show ? ' hidden' : ''} data-key="${esc(e.key)}">${card(e, ctx)}</li>`).join('')}${ctx.status && (!show || show === 'chat') ? liveRow(ctx.status, ctx.now) : ''}</ol>`;   // inbox-live S2: the chat's state where its reply will appear
 }
 
 // ---------- the Look 3 page ----------
@@ -259,6 +288,59 @@ export function chatState(st = {}, now = Date.now()) {
   const s = Number.isFinite(st.since) ? Math.max(0, Math.floor((now - st.since) / 1000)) : null;
   return `${st.doing ?? 'thinking'}${s === null ? ' ...' : ` · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`}${q}`;
 }
+// ---------- inbox-live S2 (owner DIR-a-89: "it says the controller is replying but there is no movement ... i need to not worry about
+// stall"): the phases of a reply, each said as the records have it. An Inbox message is answered by a check-in (the tick's gate wakes
+// one on it; the chat is not told of it), so `by` is 'checkin'. Pure: the server builds the answerer, the page words it with a `now`. ----------
+/** who answers a message that waits since `since`: the running check-in { run, since = its start, doing, beat } - beat(run) = its
+ * heartbeat's time, doing(run) = its last tool, each null when not read - else nobody yet { since = the message, due = when the
+ * next check-in is due, why = the reason no check-in runs (a pause, the last tick's skip) }. asked = the message's time. */
+export function answererOf({ since, runs = [], beat = () => null, doing = () => null, due = null, why = null }) {
+  const r = runs.filter(x => x.kind === 'run' && x.data?.kind === 'checkin' && x.state === 'running').at(-1);
+  return r ? { by: 'checkin', run: r.id, since: r.created, asked: since, doing: doing(r) ?? null, beat: beat(r) ?? null, due: null, why: null }
+    : { by: 'checkin', run: null, since, asked: since, doing: null, beat: null, due, why };
+}
+/** the phase of a reply at `now` -> { phase, secs }: 'answering' (secs since the run's start), 'stalled' (its heartbeat is older than
+ * staleMs, the Runs page's mark: secs since that beat), 'waiting' (nobody yet: secs since the message), 'overdue' (nobody, and the
+ * tick gave a reason or the next check-in is staleMs past due). A part that is not known (no heartbeat, no due time) is never a stall. */
+export function replyPhase(r, now, staleMs) {
+  const ms = t => Date.parse(t ?? ''), secs = t => Math.max(0, Math.floor((now - ms(t)) / 1000)), st = fin(staleMs);
+  if (r.run) return st && now - ms(r.beat) > staleMs ? { phase: 'stalled', secs: secs(r.beat) } : { phase: 'answering', secs: secs(r.since) };
+  const late = st && now - ms(r.due) > staleMs && now - ms(r.since) > staleMs;
+  return { phase: r.why || late ? 'overdue' : 'waiting', secs: secs(r.since) };
+}
+const mss = s => (fin(s) ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : null);
+const clock = s => `<b class="lclock">${mss(s)}</b>`;
+/** the words of the phase line -> { stall, mark, html }; r null = the server did not say who answers */
+export function replyParts(r, now, staleMs) {
+  if (!r) return { stall: false, mark: '○', html: 'Who answers: not known yet' };
+  const { phase, secs } = replyPhase(r, now, staleMs), run = r.run ? rid(r.run) : '';
+  const due = r.due ? `${Date.parse(r.due) > now ? 'next check-in due' : 'it was due'} ${esc(fmtTime(r.due, now))}` : 'next check-in: not known yet';
+  if (phase === 'stalled') return { stall: true, mark: '‖', html: `${run}: no sign of life for ${clock(secs)} · <a href="#" data-rid="${esc(r.run)}">open its live feed</a>` };
+  if (phase === 'overdue') return { stall: true, mark: '‖', html: `No check-in is answering: ${esc(r.why ?? 'the reason is not known yet')} · ${due} · waiting ${clock(secs)}` };
+  if (phase === 'waiting') return { stall: false, mark: '▶', html: `Waiting for a check-in to start · ${r.due ? `next check-in due ${esc(fmtTime(r.due, now))}` : due} · ${clock(secs)}` };
+  const early = Date.parse(r.since) < Date.parse(r.asked);   // it started before the message: it may have read the thread already
+  return { stall: false, mark: '▶', html: `${run} (a check-in) ${early ? 'was already running when you wrote; it or the next one answers' : 'is answering'} · ${esc(r.doing ?? 'what it is doing: not known yet')} · ${clock(secs)}` };
+}
+// the line's mark: the play triangle moves (.pulse, the motion policy: still under reduced motion or QUIET) while a reply is on its way
+const liveMark = p => `<span class="lmark${p.stall || p.mark !== '▶' ? '' : ' pulse'}" aria-hidden="true">${p.mark}</span><span class="ltext">${p.html}</span>`;
+/** the phase line under a waiting question's thread; the page's one clock (pages/inbox-acts.mjs livePaint) re-words it each second from data-reply */
+export function replyLine(r, now, staleMs) {
+  const p = replyParts(r, now, staleMs);
+  return `<li class="small qwait qlive${p.stall ? ' qstall' : ''}" role="status" data-reply="${esc(JSON.stringify(r ?? null))}" data-stale="${esc(staleMs ?? '')}">${liveMark(p)}</li>`;
+}
+/** the Controller chat's line where its reply will appear (the same mark and weight); null = the chat is not working */
+export function chatParts(st = {}, now = Date.now()) {
+  const q = st.queued ? ` · ${st.queued} message${st.queued === 1 ? '' : 's'} waiting` : '';
+  if (st.handing_off) return { stall: false, mark: '▶', html: `The controller is handing off to a new session${q}` };
+  if (st.rolling === 'settings' && !st.since) return { stall: false, mark: '▶', html: `The controller is restarting with the new settings${q}` };
+  if (!st.busy) return null;
+  const s = fin(st.since) ? Math.max(0, Math.floor((now - st.since) / 1000)) : null;
+  return { stall: false, mark: '▶', html: `The controller is answering · ${esc(st.doing ?? 'thinking')} · ${s === null ? 'how long: not known yet' : clock(s)}${q}` };
+}
+export function liveRow(st = {}, now = Date.now()) {
+  const p = chatParts(st, now);
+  return p ? `<li class="ev ev-live qlive" id="chat-live-row" data-cat="chat" role="status" data-chat="${esc(JSON.stringify(st))}">${liveMark(p)}</li>` : '';
+}
 /** the state line's class: the pulsing dot while the chat works */
 export const chatStateClass = (st = {}) => (st.busy || st.handing_off ? 'small chat-live' : 'mute small');
 /** The Controller page body. d: GET /api/home; ctx: { project, homeFilter, now } */
@@ -288,7 +370,7 @@ export function renderHome(d, ctx = {}) {
   return `<div class="home">${left(d.side || {}, ctx)}<section class="home-c">
     <div class="htop"><div class="hhead"><span class="hn">Norn</span>${picker}${ctxBar}<button type="button" class="hnote" data-act="open-setting" data-setting="chat_raw_shell" title="${esc(sl.long)}">${esc(sl.short)}</button><span class="spacer"></span><span class="${chatStateClass(st)}" id="chat-state" role="status" aria-live="polite">${esc(state)}</span></div>
     <div class="hfilters" role="toolbar" aria-label="Show">${filters}</div></div>
-    <div class="hscroll" id="thread">${renderThread(d.events || [], { project: d.project ?? ctx.project, filter, open: ctx.homeOpen })}</div>
+    <div class="hscroll" id="thread">${renderThread(d.events || [], { project: d.project ?? ctx.project, filter, open: ctx.homeOpen, status: st, now: ctx.now })}</div>
     <form class="composer" onsubmit="return false"><textarea id="chat-text" rows="1" maxlength="8000" placeholder="Message, or / for commands" aria-label="Message to the controller"></textarea><div id="slash-menu" class="slashmenu" hidden></div>
       <button type="button" class="ghost" disabled title="attachments come in a later stage">Attach</button><button type="button" class="primary send" data-act="chat-send">Send</button></form>
     ${costLine}<div class="hfoot small mute">An instruction becomes a DIRECTIVE in your words. Buttons write records directly - no model in between.</div>

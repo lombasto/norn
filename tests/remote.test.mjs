@@ -209,7 +209,7 @@ test('remote off = today\'s behaviour bit for bit (no dash.remote vs enabled: fa
       ['POST /api/remote/claim local', { method: 'POST', route: '/api/remote/claim', headers: { 'x-dash-token': f.app.token }, body: { code: 'AAAA-AAAA' } }],
       ['GET / local', {}],
     ];
-    const run = async f => { const out = []; for (const [k, o] of matrix(f)) { const r = await raw(f.url, o); out.push([k, r.status, r.body.split(f.app.token).join('TOKEN'), 'set-cookie' in r.headers]); } return out; };
+    const run = async f => { const out = []; for (const [k, o] of matrix(f)) { const r = await raw(f.url, o); out.push([k, r.status, r.body.split(f.app.token).join('TOKEN').split(f.app.boot).join('BOOT'), 'set-cookie' in r.headers]); } return out; };   // the token and the start mark (app.boot) are new at each start
     const ra = await run(a), rb = await run(b);
     assert.deepEqual(rb, ra);
     const st = Object.fromEntries(ra.map(([k, s, body, ck]) => [k, [s, body.slice(0, 80), ck]]));

@@ -15,6 +15,7 @@
 .lrow{display:grid;grid-template-columns:32px minmax(0,2fr) minmax(0,1fr) auto auto auto 32px;gap:4px 14px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
 .lgh+.lrow{border-top:0}.lrow:hover{background:var(--zebra)}.lrow:has(>.lopen[aria-expanded=true]){background:var(--soft)}
 .lmain{min-width:0}.lhead{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline;min-width:0}.lrow .lname{font-size:14.5px;font-weight:650;overflow-wrap:anywhere}
+.lwork{margin-top:2px;overflow-wrap:anywhere}   /* run-closure S4: where the lane's work is (closure mark + words) */
 .ltype{color:var(--mute)}.waits{padding:0 6px;border:1px solid var(--line);border-radius:6px;color:var(--mute);white-space:nowrap}
 .lnow{margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}.lane-refused{color:var(--bad);margin-top:3px;white-space:normal}
 /* the state tile and the beads: the shape in currentColor on its token's tint */

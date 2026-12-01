@@ -4,6 +4,8 @@
 .runs-filters{gap:6px 10px;margin:0 0 8px}.runs-filters input[type=search]{width:9em;min-width:0}
 .runtab td{vertical-align:middle}.runtab .rnum{text-align:right;font-variant-numeric:tabular-nums}.runtab .rwho{min-width:10em;overflow-wrap:anywhere}.runtab .rwho .aname{font-size:14px}
 .runtab .rlane{overflow-wrap:anywhere}.runtab .rpace{min-width:14em}.rnone td{padding:10px 12px}
+/* run-closure S4: the work column - the closure mark beside its words (cells.mjs closureCell; Lanes uses it too) */
+.closure .cmark{vertical-align:-2px;margin-right:4px}.runtab .rwork{min-width:10em;overflow-wrap:anywhere}.runtab .rahead{white-space:nowrap}
 .rrow[data-act="run-open"]{cursor:pointer}.rrow[data-act="run-open"]:hover{background:var(--soft)}.rrow:focus-visible{outline:2px solid var(--run);outline-offset:-2px}
 .rrow.sel{background:var(--soft);box-shadow:inset 3px 0 0 var(--run)}
 .pl-prio{font-size:12px;padding:0 2px;max-width:56px}
@@ -20,7 +22,7 @@
   .rfeed{min-height:32px;min-width:32px}
   .runtab thead{display:none}.runtab tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:4px 10px;padding:8px 10px;border-bottom:1px solid var(--line)}
   .runtab td{border:0;padding:0;min-width:0;overflow-wrap:anywhere;white-space:normal}.runtab td[data-label]::before{content:attr(data-label);display:block;font-size:11px;color:var(--mute)}
-  .runtab .rwho,.runtab .ragent,.runtab .rlane,.runtab .rpace{grid-column:1/-1;min-width:0}.runtab .rstate::before,.runtab .rwho::before{display:none}.runtab .rnum{text-align:left}
+  .runtab .rwho,.runtab .ragent,.runtab .rlane,.runtab .rwork,.runtab .rpace{grid-column:1/-1;min-width:0}.runtab .rstate::before,.runtab .rwho::before{display:none}.runtab .rnum{text-align:left}
   .runtab tr.rnone,.runtab tr.rfoldrow{display:block}.rd-facts{grid-template-columns:72px minmax(0,1fr)}}
 .rline{overflow-wrap:anywhere}.rline.warn{color:var(--warn)}.rline.bad{color:var(--bad)}
 .rrow.ended{color:var(--mute)}.rrow.ended .aname{color:var(--mute)}
@@ -35,7 +37,7 @@
 .aaxis{position:relative;display:block;height:14px;margin-top:2px;border-top:1px solid var(--line);font-size:10px;font-weight:400;color:var(--mute)}
 .aaxis>span{position:absolute;top:1px;transform:translateX(-50%);white-space:nowrap}.aaxis>span:first-child{transform:none}.aaxis>span:last-child{transform:translateX(-100%)}
 .rtime.short{font-size:11px}
-.ritems{display:inline-flex;gap:6px;align-items:center;white-space:nowrap}.segs{display:inline-flex;gap:2px}.segs i{width:12px;height:6px;background:var(--bar)}.segs i.on{background:var(--ok)}
+.ritems{display:inline-flex;gap:6px;align-items:center;white-space:nowrap}.segs{display:inline-flex;gap:2px}.segs i{width:12px;height:6px;background:var(--bar)}.segs i.on{background:var(--ok)}.ritems .warn{color:var(--warn)}
 .rd-title{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}.rd-title h2{margin:0;font-size:16px;font-weight:600;overflow-wrap:anywhere}.rd-title h2 .id{font-size:14px}
 .rd-sub{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;overflow-wrap:anywhere}.rd-acts{display:flex;flex-wrap:wrap;gap:6px}
 .rd-acts .danger{border-color:var(--bad);color:var(--bad)}
@@ -45,7 +47,7 @@
 .rd-alarm{padding:8px 10px;border:1px solid var(--warn);border-radius:8px;background:var(--warn-bg);margin-bottom:6px}
 .rd-tline{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center}
 .rd-beads{display:flex;gap:8px;align-items:center;margin-top:4px}.beads{display:inline-flex;gap:4px}.beads i{width:10px;height:10px;border-radius:50%;border:2px solid var(--run)}.beads i.now{background:var(--run)}
-.rd-items{margin:4px 0;padding-left:22px}.rd-items li{margin:2px 0}.rd-items .it-done{color:var(--mute)}.rd-items .it-doing{font-weight:600}
+.rd-items{margin:4px 0;padding-left:22px}.rd-items li{margin:2px 0}.rd-items .it-done{color:var(--mute)}.rd-items .it-doing{font-weight:600}.rd-items .it-skipped{color:var(--warn)}
 .rd-now{padding:6px 10px;border-radius:6px;background:var(--soft)}
 .rd-facts{grid-template-columns:90px minmax(0,1fr)}.rd-facts>span{min-width:0;overflow-wrap:anywhere}.rd-facts .bar{max-width:260px}.rd-kids{list-style:none;margin:0;padding:0}
 .rd-feed>h3 label{text-transform:none;letter-spacing:0;font-weight:400}#feed-now{padding:6px 10px;border-radius:6px;background:var(--soft)}#feed-now:empty{display:none}

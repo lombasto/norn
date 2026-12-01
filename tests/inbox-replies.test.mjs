@@ -130,7 +130,7 @@ test('dashboard: a typed clarification stays open and starts a reply; an explici
     assert.equal(it.state, 'open'); assert.equal(it.history.at(-1).ev, 'say'); assert.equal(it.history.at(-1).by, 'dashboard');
     let ib = (await f.get('/api/inbox?project=kestrel')).data, card = ib.items.find(i => i.id === 'Q-1' && i.type === 'question');
     assert.equal(card.waiting, 1); assert.equal(card.thread[0].text, 'what does this mean?');
-    assert.match(renderTab('inbox', ib, { project: 'kestrel', now: Date.now() }), /id="qt-Q-1"[\s\S]*what does this mean\?[\s\S]*replying/);
+    assert.match(renderTab('inbox', ib, { project: 'kestrel', now: Date.now() }), /id="qt-Q-1"[\s\S]*what does this mean\?[\s\S]*<li class="small qwait qlive"[\s\S]*Waiting for a check-in to start · [\s\S]*<b class="lclock">0:0\d<\/b>/);   // inbox-live S2: the phase line (nobody answers yet: the fixture's tick starts no run)
     // the controller replies with a revision and a ruling to confirm; the card shows both and the one-tap button
     const r = record(f.pa.state, { kind: 'question', ev: 'reply', id: 'Q-1', by: 'checkin', data: { text: 'a waits for the data, b starts now.', options: [{ key: 'a', text: 'wait for the data' }, { key: 'b', text: 'go now' }, { key: 'c', text: 'go on a small subset' }], propose: { key: 'c', text: 'a small subset first' } } });
     ib = (await f.get('/api/inbox?project=kestrel')).data;

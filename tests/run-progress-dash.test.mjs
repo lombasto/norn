@@ -11,7 +11,7 @@ import { renderTab } from '../engine/dash/ui.mjs';
 import { fixture, SID } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
-const BRIEF = '# task gen S1 (relief) - relief maps\n## Build\n1. **Relief shading**: shade the relief\n2. **Contour labels**: label the contours\n3. **Legend box**: a legend\nTime budget 60 min\nDone: ## DONE\n';
+const BRIEF = '# task gen S1 (relief) - relief maps\n## Checklist\n1. **Relief shading**: shade the relief\n2. **Contour labels**: label the contours\n3. **Legend box**: a legend\nTime budget 60 min\nDone: ## DONE\n';
 // lane gen: a running S1 worker with a brief (3 items), NOTES naming item 1 done, and a mail to the lane sent after it started
 function genRun(f) {
   const S = f.pa.state, briefs = path.join(S, 'briefs'), notes = path.join(S, 'notes', 'gen');
@@ -94,6 +94,12 @@ test('the browser: the chevron opens the lane in place (the checklist), Esc clos
     assert.match(await pg.ev(`document.querySelector('#lx-gen .prog-items')?.textContent ?? ''`), /Relief shading/, 'the brief checklist is in the open row');
     await pg.ev(`document.querySelector('#lx-gen .rowacts button').focus()`);
     assert.equal(await pg.ev(`!!document.activeElement.closest('#lx-gen')`), true, 'the focus is inside the open row');
+    // CI-46564601718: a stream repaint (the hello's, or a new record) replaces the open row; the focus stays on the same control in it, so Esc still reaches the row
+    await pg.ev(`window.__openRow = document.querySelector('#lane-gen'); window.__openAct = document.activeElement.dataset.act`);
+    record(f.pa.state, { kind: 'mail', ev: 'create', by: 'controller', data: { from: 'role:controller', to: 'lane:gen', subject: 'Owner: a compass rose', body: 'a compass rose' } });
+    assert.ok(await pg.until(`!document.contains(window.__openRow) && document.body.dataset.ready === 'lanes'`, 90000), 'the stream repaints Lanes with the row open');
+    assert.equal(await pg.ev(`!!document.activeElement.closest('#lx-gen')`), true, 'a repaint keeps the focus inside the open row');
+    assert.equal(await pg.ev(`document.activeElement === document.querySelector('#lx-gen .rowacts button') && document.activeElement.dataset.act === window.__openAct`), true, 'on the same control');
     await pg.ev(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     assert.equal(await pg.ev(shown), false, 'Esc closes it');
     assert.equal(await pg.ev(`document.activeElement === document.querySelector('#lane-gen .lopen')`), true, 'the focus goes back to the chevron');
