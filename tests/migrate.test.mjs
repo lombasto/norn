@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { planMigration, runMigration, readSources, MigrationError } from '../engine/lib/migrate.mjs';
+import { planMigration, runMigration, readSources, MigrationError, planRunBase } from '../engine/lib/migrate.mjs';
 import { loadState, readEvents, recordsFile, fold } from '../engine/lib/records.mjs';
 import { renderQuestions } from '../engine/lib/views.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -93,4 +93,19 @@ test('question head "lane (REF)" (live 10-31 04:01Z form) -> an open Q on that l
   assert.equal(qs.length, 1);
   assert.equal(qs[0].data.lane, 'relief'); assert.equal(qs[0].data.legacy_by, 'checkin');
   assert.match(qs[0].data.title, /^RELIEF-AUDIT s\.6 Q1: the FINAL coast D gate is 1\.147/);
+});
+
+// run-closure S1: base on the ended runs of the last 30 days, from a recorded start commit only (end.dod.base); never inferred
+test('planRunBase: a recorded Done-check base is used; no recorded start commit = no base (never the previous run head); older runs stay', () => {
+  const now = Date.parse('2026-11-30T12:00:00Z'), H = 'b'.repeat(40), D = 'd'.repeat(40);
+  const r = (id, end, o = {}) => ({ id, kind: 'run', state: 'exited', data: { lane: 'x', ...(o.data || {}) }, end, history: [{ ev: 'start', ts: '2026-11-20T00:00:00Z' }, { ev: 'end', ts: o.ts ?? '2026-11-28T00:00:00Z', data: end }] });
+  const items = {
+    'RUN-1': r('RUN-1', { outcome: 'done', head: H, dod: { base: D } }),
+    // RUN-a-2126's case: stopped, no Done check, the previous run on its branch ended on an already-merged head - still no base
+    'RUN-2': r('RUN-2', { outcome: 'stopped', head: 'e'.repeat(40) }),
+    'RUN-3': r('RUN-3', { outcome: 'done', head: H, dod: { base: D } }, { ts: '2026-10-01T00:00:00Z' }),   // older than 30 days
+    'RUN-4': r('RUN-4', { outcome: 'done', head: H, dod: { base: D } }, { data: { base: 'f'.repeat(40) } }),   // already has one
+    'RUN-5': r('RUN-5', { outcome: 'killed', dod: { base: D } }),   // no end.head
+  };
+  assert.deepEqual(planRunBase(items, { now }), [{ id: 'RUN-1', base: D }]);
 });
