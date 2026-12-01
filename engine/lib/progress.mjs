@@ -143,6 +143,8 @@ export function statedTicks(notes) {
   for (const l of sec) { const m = l.match(/^\s*(\d+)[.)]\s+(not\s+done|done)\b\s*(?:[-–—:]\s*)?(.*)$/i); if (m && !ticks.has(Number(m[1]))) ticks.set(Number(m[1]), [/^not/i.test(m[2]) ? 'skipped' : 'done', m[3].trim() || null]); }
   return { ticks, rest: sec.length ? lines.filter(l => !sec.includes(l)).join('\n') : String(notes ?? '') };
 }
+/** unstatedItems(brief, notes) -> the brief's declared checklist items [{ n, title, text }] with no stated line in the NOTES (run-closure S5: the gate of `norn done`) */
+export const unstatedItems = (brief, notes) => { const { ticks } = statedTicks(notes); return briefPlan(brief).items.filter(it => !ticks.has(it.n)); };
 /**
  * checklist({ plan, mails, work, notes, now }) -> [{ n, title, mail?, state: done | doing | todo | skipped, evidence, stated? }]. mails: the
  * lane's mail records sent after the stage's first session started (a mail added scope). notes: the run's NOTES text; its stated lines

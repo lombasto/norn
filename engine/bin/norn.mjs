@@ -78,7 +78,8 @@ import { reconcile } from '../lib/reconcile.mjs';
 import { cv, cvPart, renderWindow, renderCv, writeCvView, CV_BY } from '../lib/cv.mjs';
 import { sendMail, checkMail, ackMails, listMail, formatMail, injectJson, mailRole, hookWatchdog, clearFlag, qualify, CHECKIN_TAKE_MIN } from '../lib/mail.mjs';
 import { mailWait } from '../lib/mailwait.mjs';
-import { ctxOrder, ctxLimits, ctxRole } from '../lib/ctxlimit.mjs';
+import { ctxOrder, ctxLimits, ctxRole, specPolicy } from '../lib/ctxlimit.mjs';
+import { unstatedItems } from '../lib/progress.mjs';
 import { priceBrief, priceLine } from '../lib/readprice.mjs';
 import { TOKEN_METHOD, TOKEN_WEIGHTS, TOKENS_V } from '../lib/tokens.mjs';
 import { isMain } from '../lib/paths.mjs';
@@ -2047,6 +2048,7 @@ async function doneCmd(argv, env, out, err) {
     if (flags.handoff !== undefined && flags['handoff-file'] !== undefined) throw new RunError('--handoff and --handoff-file: give one');
     let handoff = flags.handoff;
     if (flags['handoff-file'] !== undefined) { try { handoff = fs.readFileSync(flags['handoff-file'], 'utf8'); } catch (e) { throw new RunError(`--handoff-file ${flags['handoff-file']}: ${e.code || e.message}`); } }
+    if ((flags.outcome ?? 'done') === 'done' && doneChecklist(specFile, run, out)) return 5;
     // SloppaChoppa 2 S2: a DONE is checked in the worker's own session (a fix costs it a few turns; a resume round costs a new process);
     // open BLOCK findings refuse it: the list, no result, exit 4. stopped and handoff are never refused (the run end checks them).
     if ((flags.outcome ?? 'done') === 'done' && await doneSlop(state, run, out, err)) return 4;
@@ -2059,6 +2061,25 @@ async function doneCmd(argv, env, out, err) {
     if (e instanceof RunError || e instanceof ResultError) { err('error: ' + e.message); err('usage: ' + DONE_USAGE); return 2; }
     throw e;
   }
+}
+// run-closure S5 (Q-a-118): the checklist gate of a DONE -> true = refused. A brief that declares a "## Checklist" asks for one stated
+// line per item in the run's NOTES section "Checklist" (progress.mjs statedTicks); the project's CURRENT policy.dod.checklist decides:
+// refuse = the missing numbers, no result, exit 5 (the worker adds the lines: one turn, not a resumed run) | warn = the same words, the
+// result written | off. No brief or no declared checklist = nothing to state; a NOTES file that cannot be read states nothing.
+const CHECK_MODES = ['off', 'warn', 'refuse'];
+function doneChecklist(specFile, run, out) {
+  const spec = readJsonFile(specFile), text = f => { try { return f ? fs.readFileSync(f, 'utf8') : ''; } catch { return ''; } };
+  let mode;
+  try { mode = specPolicy(spec).dod?.checklist; } catch { /* a project file that does not load: the default holds */ }
+  if (!CHECK_MODES.includes(mode)) mode = POLICY_DEFAULTS.dod.checklist;
+  if (mode === 'off') return false;
+  const miss = unstatedItems(text(spec.brief), text(spec.notes));
+  if (!miss.length) return false;
+  const one = miss.length === 1, names = miss.map(it => `${it.n} (${it.title})`).join(', '), where = spec.notes ? fwdSlash(spec.notes) : 'your notes file';
+  const words = `checklist ${one ? 'item' : 'items'} ${names} ${one ? 'has' : 'have'} no stated line in ${where}. Under \`## Checklist\` there, one line per item: \`N. done - <evidence>\` or \`N. not done - <why>\``;
+  if (mode === 'warn') { out(`${run}: ${words} (policy.dod.checklist = warn: the result is written).`); return false; }
+  out(`${run} DONE refused: ${words}. No result written (policy.dod.checklist = refuse). Add the lines and run \`norn done\` again, or end with \`norn done --outcome stopped --why "<the reason>"\`.`);
+  return true;
 }
 // the branch check of a DONE (endCheck: stored, so the run end does not run it again) -> true = refused (the list is printed).
 // The skips are the run end's (supervisor slopEnd); a check that throws does not refuse: the run end checks again and holds the branch.
