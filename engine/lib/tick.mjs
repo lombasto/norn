@@ -29,6 +29,7 @@ import { tickFix } from './fixer.mjs';
 import { closeLandedQuestions, askPrQuestions, latchMerged, deliverableConfig } from './deliverables.mjs';
 import { sweepAsks, applyRulings } from './runasks.mjs';
 import { tickSlop } from './slop/daily.mjs';
+import { refreshDue } from './models.mjs';
 import { tickTests } from './testscli.mjs';
 import { tickCode } from './codecli.mjs';
 import { tickBranches } from './branches.mjs';
@@ -65,6 +66,20 @@ export const LOCK_STALE_MIN = 50;   // checkin.ps1: a lock older than 50 min is 
 const META_CMD = path.join(ENGINE, 'bin', 'norn.mjs');
 const fwd = p => String(p).replace(/\\/g, '/');
 const tickLog = (state, msg) => { try { fs.appendFileSync(path.join(state, 'tick.log'), `${new Date().toISOString()} ${msg}\n`); } catch { /* log only */ } };
+/**
+ * settings-models S4: the live model lists of this state home at most once a day - a detached `norn models refresh` when the last
+ * refresh is older than 24 h (models.mjs refreshDue); a start mark holds a second start off for 30 min (one tick per project shares the home).
+ */
+export function tickModels(p, state, { metaCmd = META_CMD, spawnFn, now = Date.now() } = {}) {
+  const home = path.dirname(path.resolve(state)), mark = path.join(home, 'model-catalogue.started');
+  if (!refreshDue(home, now)) return null;
+  const last = Number(fs.existsSync(mark) ? fs.readFileSync(mark, 'utf8') : 0);
+  if (last && now - last < 30 * 60e3) return null;
+  fs.writeFileSync(mark, String(now));
+  const args = [metaCmd, 'models', 'refresh', '--state', state];
+  const r = spawnFn ? spawnFn(process.execPath, args) : spawnDetached(process.execPath, args, p.root);
+  return `models refresh: started pid ${r?.pid ?? '?'}`;
+}
 
 export function policyLine(B = {}) {
   const astra = B.max_astra ?? B.max_codex, sol = B.max_sol ?? B.max_codex;
@@ -528,6 +543,8 @@ function tickPass(o, g = {}) {
     if (o.fix !== false && (!o.dry || o.spawnFix)) { try { for (const m of tickFix(p, state, { metaCmd: META_CMD, items: loadState(state).items, spawnFn: o.spawnFix ?? ((exe, args) => spawnDetached(exe, args, p.root)) })) tickLog(state, `${tag}: ${m}`); } catch (e) { tickLog(state, `${tag}: fix: ${e.message}`); } }
     // META-SLOP-A: the daily slop report on the same schedule - a detached `norn slop daily` once a day (a dry tick only with o.spawnSlop)
     if (o.slop !== false && (!o.dry || o.spawnSlop)) { try { const s = tickSlop(p, state, { metaCmd: META_CMD, spawnFn: o.spawnSlop }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: slop daily: ${e.message}`); } }
+    // settings-models S4: the live model lists - a detached `norn models refresh` once a day per state home (a dry tick only with o.spawnModels)
+    if (o.models !== false && (!o.dry || o.spawnModels)) { try { const s = tickModels(p, state, { spawnFn: o.spawnModels }); if (s) tickLog(state, `${tag}: ${s}`); } catch (e) { tickLog(state, `${tag}: models refresh: ${e.message}`); } }
     // the Tests tab's charts: a detached `norn tests history` (git only) once a day (a dry tick only with o.spawnTests)
     if (o.tests !== false && (!o.dry || o.spawnTests)) { try { const t = tickTests(p, state, { metaCmd: META_CMD, spawnFn: o.spawnTests }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: tests history: ${e.message}`); } }
     if (o.code !== false && (!o.dry || o.spawnCode)) { try { const t = tickCode(p, state, { metaCmd: META_CMD, spawnFn: o.spawnCode }); if (t) tickLog(state, `${tag}: ${t}`); } catch (e) { tickLog(state, `${tag}: code history: ${e.message}`); } }

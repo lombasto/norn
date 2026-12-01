@@ -48,7 +48,7 @@ import { ctxView } from '../lib/ctxlimit.mjs';
 import { quietFlag, tickLockRule } from '../lib/tick.mjs';
 import { homeDir, realPath } from '../lib/config.mjs';
 import { executorExtra, capsOfRun } from '../lib/executors.mjs';
-import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../lib/models.mjs';
+import { loadCatalogue, loadCatalogueA, coordinatorModels, isCoordinatorModel } from '../lib/models.mjs';
 import { loginHolds, authFile } from '../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
 import { limitLines } from '../lib/limitgate.mjs';
@@ -325,7 +325,10 @@ export function createDashboard(o) {
   // configured typed executors: names, cap defaults, enabled (META-EXEC-S1, META-AGNOSTIC-EXEC); fair-slots item 8: projects = every
   // registered project (they share this machine's Claude pool): Settings > Capacity has a reserve + a ceiling row for each, on one
   // screen, whichever project's Settings is open
-  const exExtra = p => ({ ...executorExtra(p), project: p, projects: projects.map(x => x.name).sort() });   // project: a typed executor's own model (a blank row's words)
+  // settings-models S4: the catalogue of the project's state home (its live lists), read on fs.promises by the Settings GET (catalogueOf)
+  const cats = new Map(), catHome = p => path.dirname(path.resolve(p.state));
+  const catalogueOf = async p => { const h = catHome(p), c = await loadCatalogueA(h); cats.set(h, c); return c; };
+  const exExtra = p => ({ ...executorExtra(p), project: p, projects: projects.map(x => x.name).sort(), catalogue: cats.get(catHome(p)) ?? loadCatalogue() });   // project: a typed executor's own model (a blank row's words)
   // fair-slots item 8c: the Claude pool per registered project, counted as runs.mjs capacityView counts it (using = a running,
   // non-interactive run on the Claude cap with a fresh heartbeat; queued = a queued one on it) but on fs.promises: capacityView's
   // existsSync / statSync would be sync reads in a GET (DEC-338, tests/dash-async-census)
@@ -2117,7 +2120,7 @@ data: ${JSON.stringify(l)}
         if (route === '/api/source') return send(200, await repoSource(one(url), url));   // the code viewer (Tests, Code)
         if (route === '/api/code') return send(200, await codeAt(one(url), url));   // dash-owner-1123 s.7: the Code page's summary or one part (codecli.mjs)
         if (route === '/api/ledger') return send(200, await ledgerPage(one(url), url));
-        if (route === '/api/settings') { const p = one(url); return send(200, { ...settingsInfo(p), sync: await syncInfo(p), capacity: await capacityOf() }); }
+        if (route === '/api/settings') { const p = one(url); await catalogueOf(p); return send(200, { ...settingsInfo(p), sync: await syncInfo(p), capacity: await capacityOf() }); }
         if (route === '/api/feed') return await openFeed(req, res, url);
         if (route === '/api/stream') return await openStream(req, res, url);
         if (route === '/api/home') return send(200, await homeOf(one(url)));
