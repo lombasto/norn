@@ -69,7 +69,9 @@ test('the Lanes rows: a type chip naming its signal and the output in words; the
     const ALL = LANE_SHOW.map(g => g[0]), html = renderTab('lanes', { lanes }, { project: 'kestrel', now: Date.now(), laneShow: ALL }), row = n => html.match(new RegExp(`id="lane-${n}"[^]*?</article>`))?.[0];
     // the type is a quiet word by the name (its signal the title); "no type" shows once, as a filter count (SPEC 4.2 item 4)
     assert.match(row('gen'), /<span class="ltype small mute" title="type from RUN-\d+: stage S1">build<\/span>/);
-    assert.match(row('gen'), /<div class="lane-kind small"><a class="lane-out" href="https:\/\/github.com\/example\/kestrel\/pull\/18" target="_blank" rel="noopener">code → PR to example\/kestrel · PR #18 open<\/a><\/div>/);
+    // ui-pass S4: where the output goes is the story's Landed line - the deliverable's track when it has one (the PR said once), else the words
+    assert.match(row('gen'), lanes.find(l => l.name === 'gen').dlv ? /<div class="ls-landed"><dt>Landed<\/dt><dd>[^]*?class="ltrack"/
+      : /<div class="ls-landed"><dt>Landed<\/dt><dd><a class="lane-out" href="https:\/\/github.com\/example\/kestrel\/pull\/18" target="_blank" rel="noopener">code → PR to example\/kestrel · PR #18 open<\/a>/);
     assert.match(row('sketch'), /title="type from RUN-\d+: agent planner">design<\/span>[^]*<span class="lane-out">documents → [^<]*notes\/sketch\/ \(not in git; backed up only if the ledger is on\)<\/span>/);
     assert.doesNotMatch(row('seabed'), /no type/, 'no amber "no type" chip on the row');
     assert.match(html, /data-type="no type" aria-pressed="false">no type <b>2<\/b>/, 'seabed and render, counted once in the filter');
@@ -124,7 +126,7 @@ test('the browser at 390 px: Lanes (objective + links, type + output, the type f
     // MAIL-29: the type filter - a tap keeps one type and writes it to the URL; still no sideways scroll
     assert.ok(await pg.until(`!!document.querySelector('[data-act="lane-type"][data-type="build"]')`, 30000), 'the type chips show');
     await pg.ev(`document.querySelector('[data-act="lane-type"][data-type="build"]').click()`);
-    assert.ok(await pg.until(`location.search.includes('&type=build') && !document.querySelector('#lane-seabed') && !!document.querySelector('#lane-gen .lane-kind')`, 30000), 'the filter keeps build lanes, in the URL');
+    assert.ok(await pg.until(`location.search.includes('&type=build') && !document.querySelector('#lane-seabed') && document.querySelector('#lane-gen .ltype')?.textContent === 'build'`, 30000), 'the filter keeps build lanes, in the URL');   // ui-pass S4: the output words moved into the story's Landed line, so the kept row is known by its type
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll with the type line and the filter');
     await pg.go(`${f.url}/?project=kestrel&tab=runs`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs' && !!document.querySelector('#node-RUN-3 .rlane a')`, 90000), 'a Runs row shows its lane');

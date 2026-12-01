@@ -19,16 +19,20 @@ export function laneAt(S, lanes) {
 const laneMark = (S, lane, on, tabUrl) => { if (on) S.place = { tab: 'lanes', id: lane }; else if (S.place?.tab === 'lanes' && S.place.id === lane) S.place = null; history.replaceState(null, '', tabUrl()); };
 const P = f => (b, c) => f(b.dataset, b.dataset.project, c, b);
 // stage LANES: a row opens in place (S.laneOpen keeps it open through a stream repaint); the chevron and Esc close it
+// ui-pass S4: an opened row loads its story's details (GET /api/lane: rulings, PRs, findings, outputs) into S.laneDetail / S.laneDet - the
+// last opened row's, rendered inside that row (pages/lanes.mjs story); a row already loaded asks nothing again
+function laneLoad(S, p, lane, { get, lanesRepaint }) {
+  const k = laneKey(p, lane); if (S.laneDetail === k && S.laneDet && !S.laneDet.error) return;
+  S.laneDetail = k; S.laneDet = null; S.laneFile = null; lanesRepaint();
+  get(`/api/lane?project=${encodeURIComponent(p)}&lane=${encodeURIComponent(lane)}`).then(v => { if (S.laneDetail === k) { S.laneDet = v; lanesRepaint(); } }, e => { if (S.laneDetail === k) { S.laneDet = { error: e.message }; lanesRepaint(); } });
+}
 const setOpen = (b, on) => { const r = b.closest('.lrow'); b.setAttribute('aria-expanded', on); b.setAttribute('aria-label', `${on ? 'Close' : 'Open'} ${b.dataset.lane}`); r.querySelector('.lexp').hidden = !on; };
 export const acts = {
   'lane-feed': P((d, p, { feedGo }) => { feedGo(d.project || p, d.run); }),   // a Lanes row's Feed: the run URL (?tab=runs&run=), so Back returns to Lanes
-  'lane-open': P((d, p, { S, tabUrl }, b) => { const k = laneKey(p, d.lane), on = !S.laneOpen.has(k); if (on) S.laneOpen.add(k); else S.laneOpen.delete(k); setOpen(b, on); laneMark(S, d.lane, on, tabUrl); }),
-  // lane-outputs: a row's Details opens the lane's findings, outputs, rulings and PRs above the board (GET /api/lane); a file in it opens
-  // in place through the Docs reader's path route (the one path guard); a second tap on Details closes it
-  'lane-detail': P((d, p, { S, get, $, lanesRepaint }) => { const k = laneKey(p, d.lane); if (S.laneDetail === k) { S.laneDetail = null; lanesRepaint(); return; }
-    S.laneDetail = k; S.laneDet = null; S.laneFile = null; lanesRepaint(); $('#lane-det')?.scrollIntoView({ block: 'nearest' });
-    get(`/api/lane?project=${encodeURIComponent(p)}&lane=${encodeURIComponent(d.lane)}`).then(v => { if (S.laneDetail === k) { S.laneDet = v; lanesRepaint(); } }, e => { if (S.laneDetail === k) { S.laneDet = { error: e.message }; lanesRepaint(); } }); }),
-  'lane-detail-close': P((d, p, { S, lanesRepaint }) => { S.laneDetail = null; S.laneDet = null; S.laneFile = null; lanesRepaint(); }),
+  'lane-open': P((d, p, c, b) => { const { S, tabUrl } = c, k = laneKey(p, d.lane), on = !S.laneOpen.has(k); if (on) S.laneOpen.add(k); else S.laneOpen.delete(k); setOpen(b, on); laneMark(S, d.lane, on, tabUrl); if (on) laneLoad(S, p, d.lane, c); }),
+  // a row opened by a link or a reload (no click) offers Details in its Decided line: it loads that row's story the same way; a file in the
+  // details opens in place through the Docs reader's path route (the one path guard)
+  'lane-detail': P((d, p, c) => { laneLoad(c.S, p, d.lane, c); }),
   'lane-file': P((d, p, { S, get, $, lanesRepaint }) => { const k = S.laneDetail, proj = S.laneDet?.project ?? S.project; S.laneFile = { name: d.path.split('/').pop(), path: d.path, text: 'loading ...', code: 'text' }; lanesRepaint();
     get(`/api/docs?project=${encodeURIComponent(proj)}&part=file&file=${encodeURIComponent('path:' + d.path)}`).then(v => { if (S.laneDetail === k && S.laneFile?.path === d.path) { S.laneFile = v.doc; lanesRepaint(); $('#main .fileview')?.scrollIntoView({ block: 'nearest' }); } },
       e => { if (S.laneDetail === k) { S.laneFile = { path: d.path, error: e.message }; lanesRepaint(); } }); }),
