@@ -20,8 +20,7 @@ import { spawnOutside, procList, procListAsync } from './jobguard.mjs';
 import { receiptTree } from './kills.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage } from './usageguard.mjs';
 import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
-import { limitRefusal, openLimits, modelLimit, fallbackSetting, limitModelOf } from './limitgate.mjs';
-import { defaultModel } from './models.mjs';
+import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitgate.mjs';
 import { briefMarker } from './mergebrief.mjs';
 import { slotKey, ensureMergeWorktree, sweepMergeWorktrees, mergeWorktrees } from './mergewt.mjs';
 import { PRIORITIES } from './records.mjs';
@@ -31,7 +30,7 @@ import { specPolicy, ctxLimits, ctxRole } from './ctxlimit.mjs';
 import { workClass, isFable } from './workclass.mjs';
 import { resolveAtFill } from './launchpolicy.mjs';
 import { floorOf, raiseToFloor, floorBinds } from './floor.mjs';
-import { pathKey, metaRoot, loadProject, loadMachine } from './config.mjs';
+import { pathKey, metaRoot, loadProject } from './config.mjs';
 import { withCrew, pickDwarf, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
 import { shareOf, slotVerdict } from './share.mjs';
 import { resultDir, readResult, NO_RESULT } from './result.mjs';
@@ -659,24 +658,6 @@ function withFloor(o) {
   if (!floorBinds(o) || (!o.model && o.executor !== 'claude')) return o;
   const r = raiseToFloor({ model: o.model, effort: o.effort }, floorOf(o.budget));
   return r.raised ? { ...o, model: r.model, effort: r.effort, floor: { ...(o.floor || {}), ...r.raised } } : o;
-}
-// model-limits S1 (DEC-a-739): work routed to a model out of quota (its family open: limitgate.mjs modelLimit) starts on the model's
-// fallback setting (policy.fallbacks.fable_unavailable): opus-xhigh = the same executor on Opus at xhigh, a built-in executor = that
-// executor on its default model, a role = a Claude worker running that agent. The spec gets limitFallback { from, to, why, until } (the
-// start record's `fallback`). wait, no setting, a target with no executable here, or a target itself closed = unchanged: limitRefusal
-// then refuses / holds it with the model's words. An explicit --model fable is routed work too (no flag forces the closed model).
-const machineExe = harness => { try { const mf = path.join(metaRoot(), 'local', 'machine.json'); return fs.existsSync(mf) ? loadMachine(mf)?.[harness]?.exe : undefined; } catch { return undefined; } };
-export function limitFallback(o, { now = o.now, limits, exeOf = machineExe } = {}) {
-  const ml = modelLimit(o.state, o, { now, limits });
-  if (!ml) return o;
-  const to = fallbackSetting(o, ml.model);
-  if (!to || to === 'wait') return o;
-  const fb = { limitFallback: { from: ml.model, to, why: ml.line, until: ml.reset } };
-  const next = to === 'opus-xhigh' ? { ...o, ...fb, model: 'opus', effort: 'xhigh' }
-    : Object.hasOwn(BUILTIN, to) ? { ...o, ...fb, executor: to, model: BUILTIN[to].model, exe: to === 'fake' ? o.exe : exeOf(BUILTIN[to].harness), provider: undefined }
-    : { ...o, ...fb, executor: 'claude', agent: to, model: defaultModel('claude', { budget: o.budget || {} }).model, exe: o.executor === 'claude' ? o.exe : exeOf('claude'), provider: undefined };
-  if (next.executor !== 'fake' && !next.exe) return o;   // the target is not set up on this machine: it waits
-  return limitRefusal(o.state, next, { now, limits }) ? o : next;
 }
 const floorNotice = o => (o.floor ? [`raised to the worker floor: ${Object.entries(o.floor).map(([k, [a, b]]) => `${k} ${a || '(default)'} -> ${b}`).join(', ')}`] : []);
 // model-limits S1: a run moved off a model out of quota says so (printed after STARTED, kept on the start record's warnings)
