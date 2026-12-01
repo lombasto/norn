@@ -15,6 +15,8 @@
 // Green needs `own` (the run's recorded range), never the branch's ahead count: a run stopped before it did anything reads
 // "made no commit", work removed by a reset reads lost.
 // reviewKind / actedOn: the one copy (the digest imports them).
+// S3 (SPEC 2.4): unclosedWork(view) - the standing check over branchesView: every branch and worktree whose work nothing carries, and
+// every far-behind branch with unmerged work; `norn branches --unclosed` and the digest read the one function.
 
 const ENDED = ['exited', 'killed', 'lost'];
 const LIVE = ['running', 'queued', 'claimed'];
@@ -110,7 +112,7 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   if (own.on_main === 'gone' && own.n !== 0) return out('lost', `${own.n == null ? 'its end commit is' : plural(own.n, 'commit')} on no branch (reset or deleted)`);   // n null: the commit itself is gone
   if (offMain && !carried_by && !drop) return out('off-main', `${plural(own.n, 'commit')} not on main, nothing carries them`);
   if (offMain && carried_by) return out('carried', `${plural(own.n, 'commit')} not on main, ${carried_by.words}`);
-  if (!done && rk !== 'acted') return out('waits-for-review', 'waits for review');
+  if (!done && rk !== 'acted' && !drop) return out('waits-for-review', 'waits for review');   // S3: a drop ruling is the act on it
   if (drop) return out('dropped', `dropped: ${drop.why ?? 'no reason given'}${bname ? `, kept on branch ${bname}` : ''}`);
   if (own.on_main === 'none') return out('closed', 'made no commit');
   if (own.on_main === 'yes') return out('closed', `${plural(own.n ?? 0, 'commit')} on main${own.took?.pr ? `, taken by PR #${own.took.pr}` : own.took?.sha ? `, taken by ${own.took.sha.slice(0, 8)}` : own.how ? ` (${own.how})` : ''}`);
@@ -119,8 +121,10 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
 
 /**
  * laneClosure(lane (a LANE record or its name), { items, facts, rows, dlvs, now, live }) -> { lane, branch (its branchesView row) | null,
- * worktree, run (the closure of its newest ended run) | null, runs (each ended run's state), live (a live run id | null), ready, why }.
- * ready (archive) = branch merged or 0 ahead, no uncommitted files, every ended run closed or dropped, nothing live (SPEC 2.3).
+ * worktree, run (the closure of its newest ended run) | null, runs (each ended run's state), live (a live run id | null), ready, why, state,
+ * only_review }. ready (archive) = branch merged or 0 ahead, no uncommitted files, every ended run closed or dropped, nothing live (SPEC 2.3).
+ * state = closed (ready) | dropped (its newest run or its branch tip ruled dropped, no dirt, nothing live) | open. only_review = the one
+ * thing between it and ready is the review of runs that left nothing off main (the tick waits for that review, lifecycle.mjs laneRules).
  */
 export function laneClosure(lane, ctx = {}) {
   const all = Array.isArray(ctx.items) ? ctx.items : Object.values(ctx.items || {}), runs = all.filter(i => i.kind === 'run');
@@ -134,10 +138,52 @@ export function laneClosure(lane, ctx = {}) {
   const branch = (ctx.rows || []).find(x => x.kind === 'branch' && (x.lane?.name === name || (bname && x.name === bname))) || null;
   const wt = rec?.data?.worktree || mine.find(r => r.data?.worktree)?.data.worktree || null, wf = wt ? (ctx.facts?.worktrees || []).find(w => key(w.path) === key(wt)) : null;
   const worktree = wt ? { path: wt, exists: !!wf && !wf.missing, dirty: wf?.dirty ?? null } : null;
-  const why = [];
-  if (branch && !(branch.merged || branch.ahead === 0)) why.push(`branch ${branch.name} is ${branch.ahead ?? '?'} ahead of main and not merged`);
-  if (worktree?.exists && worktree.dirty !== 0) why.push(worktree.dirty == null ? `worktree ${wt} not checked` : `${plural(worktree.dirty, 'uncommitted file')} in ${wt}`);
-  for (const x of closures) if (!['closed', 'dropped'].includes(x.state)) why.push(`${x.id} is ${x.state}`);
+  const why = [], other = [];
+  const ahead = branch && !(branch.merged || branch.ahead === 0), dirt = worktree?.exists && worktree.dirty !== 0;
+  if (ahead) why.push(`branch ${branch.name} is ${branch.ahead ?? '?'} ahead of main and not merged`);
+  if (dirt) why.push(worktree.dirty == null ? `worktree ${wt} not checked` : `${plural(worktree.dirty, 'uncommitted file')} in ${wt}`);
+  for (const x of closures) if (!['closed', 'dropped'].includes(x.state)) (x.state === 'waits-for-review' && ['none', 'yes'].includes(x.own?.on_main) ? other : why).push(`${x.id} is ${x.state}`);
   if (liveRun) why.push(`${liveRun.id} is ${liveRun.state}`);
-  return { lane: name, branch, worktree, run: closures[0] ? runClosure(ended[0], c) : null, runs: closures.map(x => ({ id: x.id, state: x.state })), live: liveRun?.id ?? null, ready: !why.length, why };
+  const ready = !why.length && !other.length, dropped = !ready && !dirt && !liveRun && (closures[0]?.state === 'dropped' || !!branch?.dropped);
+  return { lane: name, branch, worktree, run: closures[0] ? runClosure(ended[0], c) : null, runs: closures.map(x => ({ id: x.id, state: x.state })), live: liveRun?.id ?? null,
+    ready, why: [...why, ...other], state: ready ? 'closed' : dropped ? 'dropped' : 'open', only_review: !why.length && other.length > 0 };
 }
+
+// ---------- S3: the standing check (SPEC 2.4) ----------
+export const RESOLVE_BEHIND = 100;   // deliverables.mjs DEFAULTS.resolve_behind: the callers pass the project's deliverableConfig().resolve_behind
+const RANK = { dirty: 0, lost: 1, 'far-behind': 2, 'off-main': 3, detached: 3 };
+/**
+ * unclosedWork(view (branchesView), { items, behind (deliverables.resolve_behind), now }) -> rows, worst first: uncommitted files with no
+ * run, then lost, then far behind, then the rest by age (oldest first). Listed: a branch whose work is not on main, or a worktree with
+ * uncommitted files or a detached HEAD, where no run is queued or running on it, no open PR carries it and no drop ruling covers its tip;
+ * plus a branch more than `behind` behind main with unmerged work (a PR or a run does not make that one go; a drop ruling does).
+ * A row: { name, kind branch|worktree, path, ahead, behind, dirty, age_ms, lane, run, kinds [dirty | lost | far-behind | off-main | detached],
+ * rule unclosed-work | far-behind, acts [merge | pr | adopt | drop], why }.
+ */
+export function unclosedWork(view, { items = {}, behind = RESOLVE_BEHIND, now = Date.now() } = {}) {
+  const runs = (Array.isArray(items) ? items : Object.values(items)).filter(i => i.kind === 'run');
+  const lastRun = x => x.run?.id ?? runs.filter(r => x.kind === 'branch' && r.end?.branch === x.name).sort((a, b) => idNum(b.id) - idNum(a.id))[0]?.id ?? null;
+  const out = [];
+  for (const x of view?.rows || []) {
+    if (x.dropped) continue;
+    const wt = x.worktree && !x.worktree.missing && !x.worktree.primary ? x.worktree : null, off = x.kind === 'branch' && !x.merged && (x.ahead ?? 1) > 0;
+    const carried = !!x.live || x.pr?.state === 'open', far = off && Number.isFinite(x.behind) && x.behind > behind;
+    const kinds = [];
+    if (!x.live && wt?.dirty > 0) kinds.push('dirty');
+    if (!carried && off && x.state === 'lost') kinds.push('lost');
+    if (far) kinds.push('far-behind');
+    if (!carried && off && x.state !== 'lost') kinds.push('off-main');
+    if (!x.live && x.kind === 'worktree' && wt) kinds.push('detached');
+    if (!kinds.length) continue;
+    const acts = x.kind !== 'branch' ? [] : [...(off && x.lane ? ['merge'] : []), ...(off && !x.pr ? ['pr'] : []), ...(!x.lane ? ['adopt'] : []), 'drop'];
+    const words = [wt?.dirty > 0 ? plural(wt.dirty, 'uncommitted file') : null, off ? `+${x.ahead ?? '?'} / -${x.behind ?? '?'} off main` : null,
+      far ? `more than ${behind} behind` : null, kinds.includes('lost') ? x.why : null, kinds.includes('detached') ? 'detached HEAD' : null].filter(Boolean).join(', ');
+    out.push({ name: x.name, kind: x.kind, path: wt?.path ?? null, ahead: x.ahead ?? null, behind: x.behind ?? null, dirty: wt?.dirty ?? null, age_ms: Number.isFinite(x.last) ? now - x.last : null,
+      lane: x.lane?.name ?? null, run: lastRun(x), kinds, rule: far && kinds.length === 1 ? 'far-behind' : 'unclosed-work', acts, why: `${words}; nothing carries it` });
+  }
+  const rank = r => Math.min(...r.kinds.map(k => RANK[k]));
+  return out.sort((a, b) => rank(a) - rank(b) || (b.age_ms ?? -1) - (a.age_ms ?? -1) || String(a.name).localeCompare(String(b.name)));
+}
+/** a row's act as the command that does it (the digest line, CHECKIN.md) */
+export const unclosedActs = r => r.acts.map(a => ({ merge: `queue its merge (lane ${r.lane})`, pr: 'open its PR', adopt: `META branches adopt ${r.name} [--lane L]`,
+  drop: `META branches drop ${r.name} --why W` }[a]));
