@@ -8,6 +8,7 @@ import { createDashboard } from '../../engine/dash/server.mjs';
 import { loadProject } from '../../engine/lib/config.mjs';
 import { record } from '../../engine/lib/records.mjs';
 import { mkTmp } from './tmp.mjs';
+import { timed } from './race.mjs';
 export const HERE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const ENGINE = path.join(HERE, '..', 'engine');
 export const FIX = path.join(HERE, 'fixtures', 'agents');
@@ -108,7 +109,12 @@ export async function fixture(extra = {}) {
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const port = app.server.address().port, url = `http://127.0.0.1:${port}`;
   // inbox-live S4: the dashboard restarted on the same port and state, as `norn dash restart` does (f.app is the new one)
-  const restart = async () => { await app.feeds.close(); await app.close(); app = createDashboard(dashOpts);
+  // CI-46573686249: a close that does not end fails here with what holds it (and cuts it, so done() still ends) - an await without an
+  // end ran the test into its timeout, past its finally: the browser and the server stayed up to the 600 s per-file cap
+  const restart = async () => { await app.feeds.close();
+    if (!await timed(app.close().then(() => true), 15000, false)) { const n = await new Promise(r => app.server.getConnections((e, c) => r(c)));
+      app.server.closeAllConnections(); throw new Error(`restart: the dashboard did not close within 15 s: ${n} connection(s) still open on it`); }
+    app = createDashboard(dashOpts);
     await new Promise((r, j) => { app.server.once('error', j); app.server.listen(port, '127.0.0.1', r); }); };
   // CI-44593815866: one connection per request (agent: false), never a pooled one - this server shares the test's event loop, so a
   // step that stalls it past the server's keep-alive timeout (5 s) left fetch's idle socket due for the server's close: the next request was reset

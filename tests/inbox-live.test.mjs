@@ -354,6 +354,26 @@ test('the browser: a click on an option card selects it and answers nothing; Cho
 // ---------- inbox-live S4 (owner: "I got a 'missing token, reload dashboard' so i refreshed the page and tried again"): a page open
 // across a dashboard restart sends without a reload, says it is older than the server, and reloads by itself only when nothing is lost
 // (tests/dash-token.test.mjs has the token's rules and the refused-then-renewed send without a browser) ----------
+import net from 'node:net';
+import { timed } from './helpers/race.mjs';
+// CI-46573686249: an open page's stream connection outlives the stream (HTTP keep-alive), and the page's reconnect comes in on it -
+// a dashboard that is closing must not open a stream there, or its close (and with it the restart) never ends
+test('a dashboard restart ends although an open page reconnects its stream on the connection it kept', { timeout: 60000 }, async () => {
+  const f = await fixture(), port = Number(new URL(f.url).port), s = net.connect(port, '127.0.0.1');
+  let got = '', restarted = null; s.setEncoding('utf8'); s.on('data', d => { got += d; }); s.on('error', () => {});
+  const ask = route => s.write(`GET ${route} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: keep-alive\r\n\r\n`);
+  const seen = async re => { for (let i = 0; i < 200 && !re.test(got) && !s.destroyed; i++) await new Promise(r => setTimeout(r, 50)); return re.test(got); };
+  try {
+    await new Promise((r, j) => { s.once('connect', r); s.once('error', j); });
+    ask('/api/inbox?project=kestrel'); for (let i = 0; i < 2; i++) await new Promise(r => setImmediate(r));   // the server has the request: its connection is not idle when the close begins
+    restarted = f.restart().then(() => 'restarted');
+    assert.ok(await seen(/^HTTP\/1\.1 200 [\s\S]*"items"/), `the answer in flight is finished: ${got.slice(0, 200)}`);
+    got = ''; if (!s.destroyed) ask('/api/stream?project=kestrel');   // the page's reconnect, on the same connection where it is still open
+    assert.equal(await restarted, 'restarted');
+    await seen(/event: hello/); assert.equal(got, '', 'the closed dashboard opened no stream on the kept connection');
+    assert.equal((await f.get('/api/inbox?project=kestrel')).status, 200, 'the new dashboard answers on the same port');
+  } finally { s.destroy(); await restarted?.catch(() => {}); await f.done(); }
+});
 test('the browser: after a dashboard restart the open page says it is older and sends an answer with ONE post; it reloads by itself only once no box holds unsaved text, the draft kept; a send still refused keeps the words and its reload button keeps them too', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(); let pg;
   const said = async () => ((await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.id === 'Q-1' && i.type === 'question').thread ?? []).map(x => x.text);
