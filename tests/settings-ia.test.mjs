@@ -69,7 +69,7 @@ function alternatives(s, cur) {
   if (s.type === 'list') return [['some-lane']];
   if (s.type === 'classes') return [cur.slice(0, -1), cur.slice(1), s.options].filter(v => v.length && JSON.stringify(v) !== JSON.stringify(cur));
   if (s.key === 'reset') return ['2026-11-11T08:00 local'];
-  if (s.key === 'calib_time_utc') return ['2026-11-08T10:00:00Z'];
+  if (s.key === 'calib_time_utc' || /^model_calib\.[a-z]+\.time_utc$/.test(s.key)) return ['2026-11-08T10:00:00Z'];
   if (s.key === 'policy.checkin.merge_agent') return ['runner'];
   if (s.key === 'policy.dod.critique_filter') return ['review-filter.txt'];
   if (s.key === 'policy.slop.voice_reader') return [cur === 'claude' ? 'default' : 'claude', 'claude claude-sonnet-5-5'];
