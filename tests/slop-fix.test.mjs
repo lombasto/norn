@@ -16,6 +16,7 @@ import { loadState } from '../engine/lib/records.mjs';
 import { waitFor } from './helpers/wait.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { NO_TOOL, noToolRules } from './helpers/slop.mjs';
 
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
@@ -31,15 +32,12 @@ function branchRepo(head) {
 }
 const read = (dir, f) => fs.readFileSync(path.join(dir, f), 'utf8');
 const open = c => c.result.blocks;
-// the secrets scan (LS, every added line) finds nothing: an empty SARIF 2.1.0 log; the other tools an empty JSON list
-const EMPTY_SARIF = JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name: 'gitleaks' } }, results: [] }] });
-const noTool = r => (r.kind === 'command' ? null : r.tool === 'sarif' ? EMPTY_SARIF : '[]');
 
 test('K1: trailing whitespace and a blank line at the end of an added file are fixed in the worktree; nothing is committed', () => {
   const dir = branchRepo({ 'b.txt': 'one  \ntwo\t\nthree\n\n\n' }), head = git(dir, 'rev-parse', 'HEAD'), rules = loadRules();
-  const c = checkBranch({ repo: dir, rules, tool: noTool });
+  const c = checkBranch({ repo: dir, rules, tool: NO_TOOL });
   assert.deepEqual(open(c).map(f => [f.rule, f.line, f.msg]).sort(), [['K1', 1, 'trailing whitespace'], ['K1', 2, 'trailing whitespace'], ['K1', 4, 'new blank line at EOF']]);
-  const plan = planFixes({ repo: dir, base: c.base, open: open(c), rules, tool: noTool });
+  const plan = planFixes({ repo: dir, base: c.base, open: open(c), rules, tool: NO_TOOL });
   assert.equal(plan.fixed.length, 3); assert.deepEqual(plan.left, []);
   assert.deepEqual(applyFixes(dir, plan), ['b.txt']);
   assert.equal(read(dir, 'b.txt'), 'one\ntwo\nthree\n');
@@ -54,7 +52,7 @@ test('LJ: an unused import specifier is removed by ESLint\'s own suggestion; an 
     suggestions: [{ messageId: 'removeVar', desc: `Remove unused variable '${name}'.`, fix: { range, text: '' } }] });
   const ia = text.indexOf('a,'), ic = text.indexOf("import { c }"), iu = text.indexOf('u)');
   const report = JSON.stringify([{ filePath: 'm.mjs', messages: [msg('a', 1, [ia, ia + 2]), msg('c', 2, [ic, ic + "import { c } from './y.mjs';".length]), msg('u', 4, [iu, iu + 1])] }]);
-  const tool = (r, side) => (r.kind === 'command' ? null : r.tool === 'eslint' && side === 'head' ? report : noTool(r));   // recorded ESLint output
+  const tool = (r, side) => (r.kind === 'command' ? null : r.tool === 'eslint' && side === 'head' ? report : NO_TOOL(r));   // recorded ESLint output
   const c = checkBranch({ repo: dir, rules, tool });
   assert.deepEqual(open(c).map(f => f.rule + ':' + f.line), ['LJ/no-unused-vars:1', 'LJ/no-unused-vars:2', 'LJ/no-unused-vars:4']);
   const plan = planFixes({ repo: dir, base: c.base, open: open(c), rules, tool });
@@ -66,15 +64,17 @@ test('LJ: an unused import specifier is removed by ESLint\'s own suggestion; an 
 
 test('a file the worktree changed since HEAD is never edited', () => {
   const dir = branchRepo({ 'b.txt': 'one  \n' }), rules = loadRules();
-  const c = checkBranch({ repo: dir, rules, tool: noTool });
+  const c = checkBranch({ repo: dir, rules, tool: NO_TOOL });
   fs.writeFileSync(path.join(dir, 'b.txt'), 'one  \nmine\n');
-  const plan = planFixes({ repo: dir, base: c.base, open: open(c), rules, tool: noTool });
+  const plan = planFixes({ repo: dir, base: c.base, open: open(c), rules, tool: NO_TOOL });
   assert.deepEqual(plan.fixed, []); assert.match(plan.left[0].why, /differs from HEAD/);
 });
 
 test('norn slop fix: prints what it fixed, commits nothing, exit 0', () => {
   const dir = branchRepo({ 'b.txt': 'one  \n' }), head = git(dir, 'rev-parse', 'HEAD');
-  const r = spawnSync(process.execPath, [NORN, 'slop', 'fix', '--repo', dir], { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROOT: mkTmp('meta-slopfix-root-') } });
+  const root = mkTmp('meta-slopfix-root-'), pf = path.join(noToolRules(root), 'project.json');   // the installed tools off: the fix installs nothing (DEC-a-810)
+  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'kestrel', title: 'k', root: dir.replace(/\\/g, '/'), ledger: '${root}/L.md', briefs_dir: '${root}', policy: {} }));
+  const r = spawnSync(process.execPath, [NORN, 'slop', 'fix', '--repo', dir, '--project', pf], { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROOT: root } });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^fixed K1 `b\.txt:1` trailing whitespace/m);
   assert.match(r.stdout, /slop fix: 1 finding fixed in 1 file \(K1 1\); nothing committed/);
@@ -93,21 +93,23 @@ test('demotion: two reverts in the last ten fixes of a class switch it off, said
   assert.deepEqual(w('c6', 'reverted'), [], 'already off: not said again');
   assert.equal((digestRow(state).line.match(/autofix OFF for K1/g) || []).length, 1);
   assert.equal(slopOutcomes(state).length, 8);
-  const dir = branchRepo({ 'b.txt': 'one  \n' }), rules = loadRules(), c = checkBranch({ repo: dir, rules, tool: noTool });
-  const plan = planFixes({ repo: dir, base: c.base, open: open(c), rules, tool: noTool, off: fixOff(state) });
+  const dir = branchRepo({ 'b.txt': 'one  \n' }), rules = loadRules(), c = checkBranch({ repo: dir, rules, tool: NO_TOOL });
+  const plan = planFixes({ repo: dir, base: c.base, open: open(c), rules, tool: NO_TOOL, off: fixOff(state) });
   assert.deepEqual(plan.left.map(x => x.why), ['autofix off for this class']);
 });
 
-// the run end: a lane worktree on feat/x whose branch adds b.txt with trailing whitespace (K1, fixable) and the Done check's script
+// the run end: a lane worktree on feat/x whose branch adds b.txt with trailing whitespace (K1, fixable) and the Done check's script, a .cjs:
+// under `norn tests run` the cache's read recorder rides NODE_OPTIONS (--import), and node's ESM loader then refuses a .txt script (exit 1);
+// a script names a built-in as node:fs, else K20 (bare import) adds a second BLOCK finding to the resume
 async function runEnd(chk) {
   const state = mkTmp('meta-slopfix-run-'), root = path.dirname(path.dirname(state));
   const repo = path.join(root, 'repo'), wt = path.join(root, 'wt'), notes = path.join(root, 'NOTES.md'), brief = path.join(root, 'brief.md');
   fs.mkdirSync(repo); init(repo); commit(repo, { 'a.txt': 'a\n' }, 'a');
   git(repo, 'worktree', 'add', '-q', '-b', 'feat/x', wt);
-  const head = commit(wt, { 'b.txt': 'keep  \n', 'chk.txt': chk }, 'b');
+  const head = commit(wt, { 'b.txt': 'keep  \n', 'chk.cjs': chk }, 'b');
   fs.writeFileSync(brief, 'mode: done\n');
   const id = startRun({ state, locksDir: path.join(root, 'locks'), executor: 'fake', lane: 'x', worktree: wt, notes, brief, hbMs: 150, staleMs: 3000,
-    dod: { ready: { scope: ['**'], tests: '`node chk.txt`' } }, policy: { auto_resume_max: 0, trigger_on_exit: false }, budget: {} }).run;
+    dod: { ready: { scope: ['**'], tests: '`node chk.cjs`' } }, policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { project_dir: noToolRules(path.join(root, 'project')) } }, budget: {} }).run;   // slop on, its installed tools off (DEC-a-810)
   return { state, wt, notes, head, id };
 }
 
@@ -130,7 +132,7 @@ test('run end: a branch whose only BLOCK findings are fixable ends with no resum
 });
 
 test('run end: a fix that turns the Done check red is undone and its findings go to the resume', async () => {
-  const { state, wt, notes, head, id } = await runEnd("process.exit(require('fs').readFileSync('b.txt', 'utf8') === 'keep  \\n' ? 0 : 1)\n");
+  const { state, wt, notes, head, id } = await runEnd("process.exit(require('node:fs').readFileSync('b.txt', 'utf8') === 'keep  \\n' ? 0 : 1)\n");
   const next = await waitFor(() => loadState(state).items[id]?.resume?.next, { what: 'the one resume' });
   await waitFor(() => settled(loadState(state).items[next]), { what: 'the resumed run ends' });
   assert.equal(loadState(state).items[id].resume.slop, 1);

@@ -122,6 +122,9 @@ export const KINDS = {
     merged: { from: ['open', 'parked'], to: null, roles: ['launcher', ...CK, ...OWNER] },
     // DLV-MERGED-TRUTH: the owner's ruling "still open" on a deliverable Norn cannot tell is merged { why?, q? }: it reads DONE again
     still_open: { from: ['open', 'parked'], to: null, roles: [...CK, ...OWNER] },
+    // road-hardening S1: its merge was reverted on main { how: git | ruling, commit (the revert; required for git), why? }: it reads DONE
+    // again (git ancestry still says merged: a revert removes no history). A later `done` or `merged` decides again, by order alone.
+    revert: { from: ['open', 'parked'], to: null, roles: ['launcher', ...CK, ...OWNER] },
   } },
   // META-GTP-MAIL piece 1 (GT-PARITY-PLAN 2.7; Gas Town: mail = a bead with an assignee, internal/mail/router.go:214-225,1113-1179):
   // a message to RUN-n | lane:L | role:checkin | role:controller. Its own file (mail.jsonl), so loadState stays as is. deliver is
@@ -692,6 +695,10 @@ function validateData(kind, ev, d, target, st, by, home = null) {
     if (ev === 'done') for (const k of ['run', 'tip', 'done_utc']) str(d[k], k, { req: false });
     if (ev === 'merged') { oneOf(d.how, 'how', ['pr', 'git', 'equivalent', 'ruling']); for (const k of ['tip', 'url', 'merge_commit', 'merged_at', 'why', 'q']) str(d[k], k, { req: false, max: 600 }); }
     if (ev === 'still_open') for (const k of ['why', 'q']) str(d[k], k, { req: false, max: 600 });
+    if (ev === 'revert') {
+      oneOf(d.how, 'how', ['git', 'ruling']); str(d.commit, 'commit', { req: d.how === 'git', max: 64 }); str(d.why, 'why', { req: false, max: 600 });
+      if (d.commit && !/^[0-9a-f]{7,40}$/.test(d.commit)) fail(`commit ${JSON.stringify(d.commit)} is not a sha`);
+    }
     if (ev === 'park' || ev === 'drop') { str(d.why, 'why', { max: 600 }); str(d.q, 'q', { req: false }); }
     if (ev === 'supersede') {
       str(d.why, 'why', { max: 600 }); str(d.by, 'by');

@@ -1314,8 +1314,8 @@ function askCmd(argv, env, out, err) {
 }
 
 // ---------- norn deliverables (DELIVERABLES-SPEC 6): done work followed to main / the install, any harness ----------
-const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | backfill [--apply [--all | --only b1,b2]] [--json] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] | recheck [--dry]    [--project F] [--state D] [--as role]';
-const DLV_FLAGS = ['project', 'state', 'as', 'why', 'by', 'only', 'executor', 'json!', 'all!', 'due!', 'apply!', 'resolve!', 'dry!'];
+const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | backfill [--apply [--all | --only b1,b2]] [--json] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] | recheck [--dry]    [--project F] [--state D] [--as role]';
+const DLV_FLAGS = ['project', 'state', 'as', 'why', 'by', 'commit', 'only', 'executor', 'json!', 'all!', 'due!', 'apply!', 'resolve!', 'dry!'];
 function deliverablesCmd(argv, env, out, err) {
   try {
     const flags = {}, pos = [];
@@ -1365,6 +1365,20 @@ function deliverablesCmd(argv, env, out, err) {
       if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
       const e = record(state, { kind: 'deliverable', ev: 'drop', id, by, data: { why: flags.why } }, { views: false });
       out(`${e.id} dropped`);
+      return 0;
+    }
+    if (sub === 'revert') {   // road-hardening S1: its merge was reverted on main (git ancestry cannot show it): a person's ruling, the commit checked
+      if (!id) throw new RunError('revert needs a DLV-n');
+      if (!flags.commit) throw new RunError('revert needs --commit <sha> (the revert commit on main)');
+      if (!flags.why) throw new RunError('revert needs --why W');
+      if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
+      const r = deliverablesView({ stateDir: state, project }).rows.find(x => x.id === id);
+      if (!r) throw new RunError(`no deliverable ${id}`);
+      if (!['merged', 'installed'].includes(r.state)) { out(`REFUSED: ${id} does not read merged (${r.state_word}): there is no merge to revert`); return 3; }
+      const full = (makeGit()(loadDeliverables(state)[id].data.repo, ['rev-parse', '--verify', '--quiet', flags.commit + '^{commit}'], { allowFail: true }) || '').trim();
+      if (!full) throw new RunError(`--commit ${flags.commit}: no such commit in ${r.repo}`);
+      const e = record(state, { kind: 'deliverable', ev: 'revert', id, by, data: { how: 'ruling', commit: full, why: flags.why } }, { views: false });
+      out(`${e.id} reverted on main (${full.slice(0, 9)})`);
       return 0;
     }
     if (sub === 'supersede') {   // META-GTP-MERGEQ piece 0: terminal; a cited sha must exist in the deliverable's repo

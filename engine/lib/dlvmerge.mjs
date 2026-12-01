@@ -20,7 +20,7 @@ export function repoScanner({ cfg, cache, git, install }) {
       const c = cache[key] ||= {};
       let s = null;
       try { s = scanRepo(repo, { main: own ? cfg.main : 'main', remote: cfg.remote, cache: c, git, native: own ? cfg.native : null, installed: own && install ? install.commits : [], history: own ? cfg.history || [] : [] }); } catch { s = null; }
-      scans.set(key, { s, c, tips: [], want: [] });
+      scans.set(key, { repo, s, c, tips: [], want: [] });
     }
     return scans.get(key);
   };
@@ -56,16 +56,20 @@ function landedOnHistory(sc, repo, tip, git) {
 }
 
 
-// DLV-MERGED-TRUTH: the latch - the newest of create / done / merged / still_open decides: a `merged` after the last DONE = merged
-// whatever git says now; a `still_open` ruling = DONE, never 'cannot tell'. -> { merged: event } | { held: event } | null
+// DLV-MERGED-TRUTH: the latch - the newest of create / done / merged / still_open / revert decides: a `merged` after the last DONE =
+// merged whatever git says now; a `still_open` ruling = DONE, never 'cannot tell'; a `revert` (road-hardening S1) = DONE although git
+// ancestry still says merged. -> { merged: event } | { held: event } | { reverted: event } | null
 export function mergeLatch(it) {
   for (const h of [...it.history].reverse()) {
     if (h.ev === 'merged') return { merged: h };
     if (h.ev === 'still_open') return { held: h };
+    if (h.ev === 'revert') return { reverted: h };
     if (h.ev === 'done' || h.ev === 'create') return null;
   }
   return null;
 }
+/** road-hardening S1: the revert that decides a record's latch -> { commit, at, why } | null (the row's `reverted`) */
+export const revertOf = it => { const h = it && mergeLatch(it)?.reverted; return h ? { commit: h.data?.commit ?? null, at: h.ts, why: h.data?.why ?? null } : null; };
 
 // ---------- LANE-TRUTH (owner 2026-11-20, P0): ONE answer to "is this work on main", for a deliverable record and for a lane ----------
 // Rows said parked + shipped + "awaiting approval" + "to land" at once, because each page asked its own question. Every reader of a
@@ -92,7 +96,8 @@ export function laneShipped({ dlvs = [], path = null, runs = [] } = {}) {
   const ls = live.map(d => [d, landedOf(d)]), newestDone = Math.max(-1, ...live.flatMap(d => [d.data?.run, ...d.history.filter(h => h.ev === 'done').map(h => h.data?.run)]).map(runN));
   const newer = path && path.state !== 'merged' && runN(path.run) > newestDone;
   if (ls.length && ls.every(([, x]) => x) && !newer) return ls.map(([d, x]) => `${d.id} ${x.words}`).join(', ');
-  if (path?.state === 'merged') return `${path.branch ?? 'its branch'} on main`;
+  // road-hardening S1: a reverted record's branch is still on main in git (the path reads merged): that is no landing
+  if (path?.state === 'merged' && !live.some(d => revertOf(d))) return `${path.branch ?? 'its branch'} on main`;
   const r = runs.find(x => x?.landed);
   return r ? `ruled landed${r.landed.why ? `: ${r.landed.why}` : ''}` : null;
 }
@@ -131,6 +136,8 @@ export function judge(it, sc, { cfg, git, refresh = false }) {
     Object.assign(g, { ahead: 0, behind: null });
     return { g, unknown: null, installed, merge: { how: m.how, tip: m.tip ?? g.tip, merge_commit: m.merge_commit ?? null, merged_at: m.merged_at ?? latch.merged.ts, pr: m.pr ?? null, latched: true } };
   }
+  // road-hardening S1: reverted on main - not merged, before git: the tip is still an ancestor of main (a revert removes no history)
+  if (latch?.reverted) { Object.assign(g, { merged: false, installed: false }); return { g, merge: null, installed: false, unknown: null }; }
   const found = (how, installed = g.installed) => ({ g, unknown: null, installed, merge: { how, tip: g.tip, merge_commit: how === 'git' ? g.tip : null, merged_at: null, pr: null, latched: false } });
   if (g.merged) return found('git');
   const gone = !!g.tip && !!s?.isGone(g.tip);   // a tip this repo lacks: every rule below would fail in git (prime asked once)
@@ -164,6 +171,7 @@ export function dlvMerged(it, { git = makeGit(), cfg = { repo: '', main: 'main',
   return { merged: !!j.merge, how: j.merge?.how ?? null, unknown: j.unknown };
 }
 
-/** DLV-MERGED-TRUTH: a row's state in words: installed | merged | merged (PR #n) | merged (equivalent) | cannot tell if merged: why | done */
-export const stateWord = r => r.state === 'unknown' ? `cannot tell if merged: ${r.unknown_why}` : r.state === 'done' ? 'done'
+/** DLV-MERGED-TRUTH: a row's state in words: installed | merged | merged (PR #n) | merged (equivalent) | cannot tell if merged: why | done |
+ * merged, then reverted on main (sha) */
+export const stateWord = r => r.state === 'unknown' ? `cannot tell if merged: ${r.unknown_why}` : r.state === 'done' ? (r.reverted ? `merged, then reverted on main (${String(r.reverted.commit ?? '?').slice(0, 9)})` : 'done')
   : r.merged_how === 'equivalent' ? `${r.state} (equivalent)` : r.merged_how === 'pr' && r.merge_pr ? `${r.state} (PR #${r.merge_pr})` : r.state;

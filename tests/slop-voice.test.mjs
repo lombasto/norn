@@ -17,6 +17,7 @@ import { hostWrite, voiceFindings, voicePrecision, voiceReadsToday, RATING } fro
 import { endCheck } from '../engine/lib/slop/runend.mjs';
 import { guardRows } from '../engine/lib/guardview.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { noToolRules } from './helpers/slop.mjs';
 
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 function repoOf(base, head) {
@@ -173,7 +174,7 @@ test('a cli entry is picked only in a mode it declares, and its call carries the
 
 test('the daily cap: the reads of the day are counted from the stored checks; over it each model rule is the WARN could-not-run, no call', () => {
   const repo = repoOf({ 'src/a.mjs': 'export const a = 1;\n' }, { 'src/a.mjs': 'export const a = 2;\n' });
-  const state = mkTmp('slop-voice-cap-'), ans = path.join(mkTmp('slop-voice-ans-'), 'answer.md');
+  const state = mkTmp('slop-voice-cap-'), ans = path.join(mkTmp('slop-voice-ans-'), 'answer.md'), pd = noToolRules(mkTmp('slop-voice-proj-'));   // the installed tools off (DEC-a-810)
   fs.writeFileSync(ans, answer([]));
   const route = { ...voiceRoute({ project: { policy: { slop: { voice_reader: 'fake' } } }, author: 'claude' }), cap: 2 };
   hostWrite(state, { type: 'check', branch: 'feat/old', base: 'b'.repeat(40), head: 'o'.repeat(40), hash: 'x', blocks: [], findings: [], voice_reads: 1, at: '2001-01-01T00:00:00.000Z' });
@@ -182,12 +183,12 @@ test('the daily cap: the reads of the day are counted from the stored checks; ov
   const was = process.env.FAKE_RESULT;
   process.env.FAKE_RESULT = ans;
   try {
-    const one = endCheck({ repo, state, voice: route });
+    const one = endCheck({ repo, state, projectDir: pd, voice: route });
     assert.ok(!one.result.findings.some(f => f.unrun && isModel(f)), 'under the cap: read');   // the model rules: K27 (no signals here) is not the voice
     assert.equal(one.check.voice_reads, 1);
     assert.equal(voiceReadsToday(state), 2);
     git(repo, 'commit', '-q', '--allow-empty', '-m', 'again');
-    const over = endCheck({ repo, state, voice: route }), unrun = over.result.findings.filter(f => f.unrun && isModel(f));
+    const over = endCheck({ repo, state, projectDir: pd, voice: route }), unrun = over.result.findings.filter(f => f.unrun && isModel(f));
     assert.deepEqual(unrun.map(f => [f.rule, f.level, f.msg]), MODEL.map(m => [m.id, 'WARN', 'could not run: daily cap 2 reached']));
     assert.equal(over.check.voice_reads, undefined, 'no call: no read counted');
     assert.deepEqual(over.result.blocks, []);
@@ -216,6 +217,7 @@ test('the gate: enough reads left -> read; fewer than the diffs expected -> only
 
 test('the run end: a low-rank diff on a short day is skipped with the gate\'s words and no call; a high-rank one is read; the run end says the rank line', () => {
   const repo = repoOf({ 'src/a.mjs': 'export const a = 1;\n' }, { 'x.txt': 'x\n' }), state = mkTmp('slop-voice-gate-'), ans = path.join(mkTmp('slop-voice-ans-'), 'answer.md');
+  const pd = noToolRules(mkTmp('slop-voice-proj-'));   // the installed tools off (DEC-a-810)
   fs.writeFileSync(ans, answer([]));
   git(repo, 'checkout', '-q', 'main');
   for (let i = 0; i < 12; i++) { fs.writeFileSync(path.join(repo, `n${i}.md`), 'one\ntwo\nthree\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', `docs: note ${i}`); }
@@ -227,7 +229,7 @@ test('the run end: a low-rank diff on a short day is skipped with the gate\'s wo
   process.env.FAKE_RESULT = ans;
   try {
     branch('feat/low', 'export const a = 2;\n');
-    const low = endCheck({ repo, state, voice: route, now: NOON }), unrun = low.result.findings.filter(f => f.unrun && isModel(f));
+    const low = endCheck({ repo, state, projectDir: pd, voice: route, now: NOON }), unrun = low.result.findings.filter(f => f.unrun && isModel(f));
     assert.equal(low.gate.read, false, low.gate.why);
     assert.deepEqual([low.gate.left, low.gate.expected, low.gate.bar], [2, 5, 60]);
     assert.deepEqual(unrun.map(f => [f.rule, f.level]), MODEL.map(m => [m.id, 'WARN']));
@@ -236,12 +238,12 @@ test('the run end: a low-rank diff on a short day is skipped with the gate\'s wo
     assert.equal(low.check.voice_reads, undefined, 'skipped: no read spent');
     assert.match(low.risk, /^riskier than \d+ % of the last 13 landings/);
     branch('feat/high', Array.from({ length: 60 }, (_, i) => `export const a${i} = ${i};\n`).join(''));
-    const high = endCheck({ repo, state, voice: route, now: NOON });
+    const high = endCheck({ repo, state, projectDir: pd, voice: route, now: NOON });
     assert.equal(high.gate.read, true, high.gate.why);
     assert.ok(!high.result.findings.some(f => f.unrun && isModel(f)), 'read');
     assert.equal(high.check.voice_reads, 1);
     assert.match(high.risk, /^riskier than \d+ % of the last 13 landings/);
-    assert.equal(endCheck({ repo, state, voice: route, now: NOON }).risk, high.risk, 'the stored check reused: the rank line still said');
+    assert.equal(endCheck({ repo, state, projectDir: pd, voice: route, now: NOON }).risk, high.risk, 'the stored check reused: the rank line still said');
   } finally { if (was === undefined) delete process.env.FAKE_RESULT; else process.env.FAKE_RESULT = was; }
 });
 
