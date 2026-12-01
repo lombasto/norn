@@ -53,7 +53,7 @@ export function ciMainLine({ repo, workflow = 'ci.yml', branch = 'main', cacheFi
 // fedCacheR stays until tests/status.test.mjs (outside the d-fed lane's Scope) drops its fed-cache case: nothing writes fed-cache.json now
 /** the cache_read of the node runs in the fed-cache.json of every project under stateRoot whose end is at or after sinceMs. One key per
  * project / node / run: each cache file is rewritten whole by its fill, so a re-import never counts a run twice. */
-function fedCacheR(stateRoot, sinceMs) {
+function fedCacheR(stateRoot, sinceMs, until = Infinity) {
   if (!stateRoot) return 0;
   let dirs = [];
   try { dirs = fs.readdirSync(stateRoot, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch { return 0; }
@@ -63,7 +63,7 @@ function fedCacheR(stateRoot, sinceMs) {
     try { c = JSON.parse(fs.readFileSync(path.join(stateRoot, p, 'fed-cache.json'), 'utf8')); } catch { continue; }
     for (const [node, runs] of Object.entries(c?.nodes || {})) for (const r of runs || []) {
       const e = (r?.history || []).find(h => h.ev === 'end'), ms = Date.parse(e?.ts ?? '');
-      if (!(ms >= sinceMs)) continue;
+      if (!(ms >= sinceMs && ms < until)) continue;
       seen.set(`${p}/${node}/${r.id}`, Number(e.data?.node_usage?.cache_read) || 0);
     }
   }
@@ -71,12 +71,15 @@ function fedCacheR(stateRoot, sinceMs) {
   for (const v of seen.values()) sum += v;
   return sum;
 }
-/** the account's cacheR since sinceMs, by source: transcripts, check-in and dashboard chat result jsons, and (META-GTP-FED-2 piece 2) the
- * node runs the home fills imported into every project's fed-cache.json under the state root (o.stateRoot, else the parent of o.state) */
-export function accountCacheR(o, sinceMs, { transcripts = true } = {}) {
+/** the account's cacheR in [sinceMs, until), by source: transcripts, check-in and dashboard chat result jsons, and (META-GTP-FED-2 piece 2) the
+ * node runs the home fills imported into every project's fed-cache.json under the state root (o.stateRoot, else the parent of o.state);
+ * byFamily (model-limits S2a) = the transcripts' and result jsons' cache reads per catalogue family (node runs carry no model) */
+export function accountCacheR(o, sinceMs, { transcripts = true, until = Infinity } = {}) {
   const root = o.stateRoot ?? (o.state ? path.dirname(path.resolve(o.state)) : null);
-  return { tr: transcripts ? cacheRSince(o.projectsDir, sinceMs, { cacheFile: o.cacheFile }).cr : 0, ck: jsonCacheRSince(o.usageJson?.checkin, sinceMs), chat: jsonCacheRSince(o.usageJson?.chat, sinceMs),
-    nodes: fedCacheR(root, sinceMs) };
+  const tr = transcripts ? cacheRSince(o.projectsDir, sinceMs, { cacheFile: o.cacheFile, until }) : { cr: 0, byFamily: {} };
+  const ck = jsonCacheRSince(o.usageJson?.checkin, sinceMs, { until }), chat = jsonCacheRSince(o.usageJson?.chat, sinceMs, { until }), byFamily = {};
+  for (const x of [tr, ck, chat]) for (const [k, v] of Object.entries(x.byFamily)) byFamily[k] = (byFamily[k] || 0) + v;
+  return { tr: tr.cr, ck: ck.cr, chat: chat.cr, nodes: fedCacheR(root, sinceMs, until), byFamily };
 }
 export const crTotal = c => c.tr + c.ck + c.chat + (c.nodes || 0);
 /** META-USAGE-WEEK: the ONE weekly estimator. The anchor is the calibration while it lies inside the current week (base calib_pct),
@@ -90,6 +93,41 @@ export function weeklyEstimate(o, now = new Date(), { transcripts = true } = {})
   const all = accountCacheR(o, anchor.getTime(), { transcripts }), per = Number(B.cacheR_per_pct), pct = crTotal(all) / per;
   return { weekly: (inWeek ? Number(B.calib_pct) : 0) + pct, pct, all, per, anchor, inWeek, weekStartMs, next: resetIso ? nextReset(resetIso, now.getTime()) : null };
 }
+const famLabel = f => f.charAt(0).toUpperCase() + f.slice(1);   // a catalogue family as STATUS names it: fable -> Fable
+/** model-limits S2a (PLAN-S2 4.2): a usage reading per catalogue family with budget model_calib.<family>.pct + time_utc. No stored rate:
+ * per = the family's cache reads over [week start of the calibration, calibration) / pct (pct >= 10, as norn calib); the anchor and the
+ * base follow weeklyEstimate (the calibration inside the current week: base pct; else the week start: base 0). Node runs carry no model.
+ * Returns { models: [{ family, label, pct, at, state ('ok' | 'too little' | 'no reset'), inWeek, anchor, per, cr, reading }], uncalibrated,
+ * next }; reading is null unless state is 'ok'. No calibrated family = no transcript read. */
+export function modelReadings(o, now = new Date()) {
+  const B = o.budget || {}, cal = B.model_calib || {}, resetIso = parseReset(B.reset), resetMs = Date.parse(resetIso ?? '');
+  const weekStartMs = Number.isFinite(resetMs) ? weekStart(resetMs, now.getTime()) : null;
+  const isCal = f => Number.isFinite(cal[f]?.pct) && Number.isFinite(Date.parse(cal[f]?.time_utc ?? ''));
+  const models = BUILT_IN.families.filter(isCal).map(family => {
+    const { pct, time_utc: at } = cal[family], atMs = Date.parse(at), label = famLabel(family);
+    const inWeek = weekStartMs === null || !(atMs < weekStartMs), anchor = new Date(inWeek ? atMs : weekStartMs);
+    const base = { family, label, pct, at, inWeek, anchor, per: null, cr: null, reading: null };
+    if (weekStartMs === null) return { ...base, state: 'no reset' };
+    const win = pct >= 10 ? accountCacheR(o, weekStart(resetMs, atMs), { until: atMs }).byFamily[family] || 0 : 0;
+    if (!win) return { ...base, state: 'too little' };
+    const per = win / pct, cr = accountCacheR(o, anchor.getTime()).byFamily[family] || 0;
+    return { ...base, state: 'ok', per, cr, reading: (inWeek ? pct : 0) + cr / per };
+  });
+  return { models, uncalibrated: BUILT_IN.families.filter(f => !isCal(f)), next: resetIso ? nextReset(resetIso, now.getTime()) : null };
+}
+// the STATUS words of modelReadings (PLAN-S2 4.2): one line per calibrated family, one for the rest
+function modelLines(m, B) {
+  const M = x => `${N(x / 1e6, 1)}M`, reset = m.next ? utcMin(new Date(m.next)) : ps(B.reset);
+  return [...m.models.map(x => `- model reading ${x.family}: ${x.state === 'ok'
+    ? `${x.label} ~${N(x.reading, 1)} % (${x.inWeek ? `calib ${x.pct} % at ${x.at}; ${x.label} cache reads ${M(x.cr)} since then`
+      : `new week: base 0 %; calib ${x.pct} % at ${x.at}; ${x.label} cache reads ${M(x.cr)} since week start ${utcMin(x.anchor)}`} at ${M(x.per)} per 1 %); reset ${reset}`
+    : x.state === 'no reset' ? `${x.label} ${x.pct} % at ${x.at} (no weekly reset set: Settings > Weekly reset)`
+    : `${x.label} ${x.pct} % at ${x.at} (a reading under 10 % cannot set the rate: calibrate again at >= 10 %)`}`),
+  ...(m.uncalibrated.length ? [`- model readings not calibrated: ${m.uncalibrated.join(', ')} (norn calib --pct N --model <family>, or Settings > Usage calibration)`] : [])];
+}
+// the weekly since line's split: the families with cache reads, biggest first ('' when no record named a known model)
+const byModel = bf => { const e = Object.entries(bf).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  return e.length ? `; by model: ${e.map(([k, v]) => `${famLabel(k)} ${N(v / 1e6, 1)}M`).join(', ')}` : ''; };
 
 // DEC-a-679 (oh-checkin-diet S7): the ## Runs lines - running / NEW / unreviewed runs in full, the rest one line each; paths relative to STATE
 function runLines(items, state, now, lastCk) {
@@ -194,8 +232,9 @@ export function buildStatus(o) {
   L.push(`- ${billingLine(B, o.state, { now: now.getTime(), stateRoot: o.stateRoot, projectsDir: o.projectsDir })}`);
   if (api) { /* no weekly limit: no calibration asked for */ } else if (!measured) L.push(`- usage not estimated: no usage calibration yet (Settings > Usage calibration, or norn calib --pct N once the week shows >= 10 %); rate cap ${cs(B.usage_rate_cap_pct_per_h)}`);
   else L.push(`- trailing 2 h since ${utcMin(winStart)}: cache reads ${N(winCr / 1e6, 1)}M over ${N(hours, 1)} h = ${N(rate, 2)} %/h vs cap ${cs(B.usage_rate_cap_pct_per_h)} -> ${over ? 'OVER CAP -> no new Claude dispatch' : 'within cap'}`);
-  if (measured && !api) L.push(`- since ${est.inWeek ? `calibration ${ps(B.calib_time_utc)}` : `week start ${utcMin(est.anchor)} (calibration ${ps(B.calib_time_utc)} predates it)`}: cache reads ${N(all.tr / 1e6, 1)}M (+ check-ins ${N(all.ck / 1e6, 1)}M) (+ nodes ${N(all.nodes / 1e6, 1)}M, as of the last fill's ledger import: one push of lag) = ${N(est.pct, 2)} %`);
+  if (measured && !api) L.push(`- since ${est.inWeek ? `calibration ${ps(B.calib_time_utc)}` : `week start ${utcMin(est.anchor)} (calibration ${ps(B.calib_time_utc)} predates it)`}: cache reads ${N(all.tr / 1e6, 1)}M (+ check-ins ${N(all.ck / 1e6, 1)}M) (+ nodes ${N(all.nodes / 1e6, 1)}M, as of the last fill's ledger import: one push of lag) = ${N(est.pct, 2)} %${byModel(all.byFamily)}`);
   if (measured && !api) L.push(`- estimated weekly now ~${N(weekly, 1)} % (${est.inWeek ? `calib ${ps(B.calib_pct)} %` : 'new week: base 0 %'}); reset ${est.next ? utcMin(new Date(est.next)) : ps(B.reset)}`);
+  if (!api) L.push(...modelLines(modelReadings(o, now), B));   // model-limits S2a: after the weekly line, so its parsers never meet them
   L.push(`- dashboard chat cache reads included: ${N(all.chat / 1e6, 2)}M`);
   L.push(`RATE_OK=${over ? 0 : 1}`);
   return { text: L.join('\r\n') + '\r\n', rate, rateOk: over ? 0 : 1, weekly, alive, codex: cx.length };
