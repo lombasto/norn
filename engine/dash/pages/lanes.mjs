@@ -111,6 +111,8 @@ export function track(d) {
     d.url && num ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(num)}</a>` : esc(num || (k < 0 ? `last: ${d.last_step}` : STEPS[k][1]))}</span></span>`;
 }
 // ---------- the row's actions: at most 3, the first the way out of its group (in the accent where it answers the owner) ----------
+/** the Undo bar after an Archive (S.laneUndo), on Lanes and on Runs (Archive lane on a run's row) alike */
+export const laneUndoBar = undo => undo ? `<div class="banner lane-undo" id="lane-undo">Archived ${esc(undo.lane)}. <button data-act="lane-undo" data-project="${esc(undo.project)}" data-lane="${esc(undo.lane)}">Undo</button></div>` : '';
 const btn = (act, l, word, cls = '', extra = '') => `<button${cls ? ` class="${cls}"` : ''} data-act="${act}" data-project="${esc(l.project)}" ${act === 'archive' || act === 'lane-undo' ? `data-lane="${esc(l.name)}"` : `data-run="${esc(l.run)}"`}${extra}>${word}</button>`;
 function actions(l) {
   const feed = l.run ? `<button data-act="lane-feed" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" data-run="${esc(l.run)}" title="Open ${esc(l.run)}'s live feed in this row">Feed</button>` : '';   // S5: opens this row, the feed inside
@@ -260,7 +262,7 @@ export function lanes(d, ctx) {
   const link = ([k, w]) => `<button class="lnk" data-act="lane-show" data-show="${k}" aria-pressed="${show.has(k)}">${esc(w)} <b>${n(k)}</b></button>`;
   const help = `<details class="lhelp"><summary aria-label="About this list">?</summary><div class="small">Lanes come from LANE records only (no folder scan). A lane's state is its latest run, whatever executor owns it. <b>Needs you</b> holds only the lanes an Inbox row names; <b>Old</b> = ended more than 7 days ago without DONE, or done before today. <b>Waiting</b> = the queued lanes in the order they start. <b>At another home</b> = another home's lanes not yet on main: they run there, never here (those on main are under Old). The beads are the lane's runs, oldest first (joined = a hand-off, a gap = a fresh start, "!" = an open question); the pips are done → PR → merged (→ installed, for a project that installs). Dropped work (the owner gave it up) reads dropped and sits under Done today / Old, never To land. Hover any of them for its words.</div></details>`;
   return `${backlogLine(d.backlog)}
-   ${undo ? `<div class="banner lane-undo" id="lane-undo">Archived ${esc(undo.lane)}. <button data-act="lane-undo" data-project="${esc(undo.project)}" data-lane="${esc(undo.lane)}">Undo</button></div>` : ''}
+   ${laneUndoBar(undo)}
    <div class="filters lfilters">${filterChips('Show lane groups', LANE_SHOW.filter(g => !LINKS.includes(g[0])).map(([k, w]) => ({ act: 'lane-show', data: { show: k }, text: w, n: n(k), on: show.has(k) })))}
     <input type="search" data-filter="lanes" placeholder="filter lanes" aria-label="Filter lanes"><span class="fchips lane-links">${LANE_SHOW.filter(g => LINKS.includes(g[0])).map(link).join(' · ')}</span>${help}
     ${kinds.length > 1 || kind ? filterChips('Lane type', kinds.map(k => ({ act: 'lane-type', data: { type: k }, text: k, n: shown.filter(l => typeOf(l) === k).length, on: k === kind })), 'lane-types') : ''}</div>

@@ -9,6 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { confirmText, confirmAct, doneLine, undoOf } from '../engine/dash/confirm.mjs';
 import { recAct } from '../engine/dash/pages/ledger.mjs';
 import { voiceThumbs } from '../engine/dash/pages/slop.mjs';
+import { laneUndoBar } from '../engine/dash/pages/lanes.mjs';
+import { runs } from '../engine/dash/pages/runs.mjs';
+import { acts as runActs } from '../engine/dash/pages/runs-acts.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
 
 const DASH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'dash');
 const src = f => fs.readFileSync(path.join(DASH, f), 'utf8');
@@ -39,7 +43,7 @@ test('index.html: no one-off confirm() is left; every confirmation goes through 
 test('the new confirmations (owner Q-b-82): Run tick now and Slop Discard ask first', () => {
   const h = src('index.html');
   assert.match(h, /\$\('#tick'\)\.onclick = \(\) => \{ if \(!confirmAct\(\{ does: [^\n]*check-in/, 'Run tick now asks first: it starts paid work');
-  assert.match(h, /d\.act === 'fixresult' && confirmAct\(\{ does: d\.choice === 'discard'/, 'Discard asks first as Apply does');
+  assert.match(h, /d\.act === 'fixresult' && \(d\.declined === '1' \|\| confirmAct\(\{ does: d\.choice === 'discard'/, 'Discard asks first as Apply does; Close on a declined card (nothing left to throw away) does not');
 });
 
 test('act() shows one result line and the clicked control names it', () => {
@@ -57,4 +61,30 @@ test('titles state the effect: Lanes Stop, Revoke, Overrule, Take over, the Slop
   const th = voiceThumbs({ rate: { fp: 'f1' } });
   assert.match(th, /data-up="1"[^>]*title="Rate this finding right: it teaches the second voice; nothing else changes"/);
   assert.match(th, /data-up="0"[^>]*title="Rate this finding wrong: it teaches the second voice; nothing else changes"/);
+});
+
+// round 2: the page imports /confirm.mjs, so the server must serve it (a module off server.mjs's list blanks the page with every unit
+// test green; tests/goto.test.mjs's "every module index.html imports ... is served" covers the whole import list the same way)
+test('the dashboard serves /confirm.mjs, and index.html imports it', async () => {
+  assert.match(src('index.html'), /import \{ confirmAct, doneLine, undoOf \} from '\/confirm\.mjs';/);
+  const f = await fixture();
+  try {
+    const r = await fetch(f.url + '/confirm.mjs');
+    assert.equal(r.status, 200); assert.match(r.headers.get('content-type') ?? '', /javascript/); assert.match(await r.text(), /export const confirmAct/);
+  } finally { await f.done(); }
+});
+
+test('Archive lane on Runs asks first, then leaves the Undo bar Lanes leaves; the Runs page shows it', async () => {
+  const asked = [], posts = [], S = { laneUndo: { project: 'p', lane: 'old' } }, b = { dataset: { act: 'run-lane-archive', project: 'p', lane: 'l1' } };
+  const c = { S, post: async (u, body) => { posts.push([u, body]); }, act: async fn => { await fn(); } }, ask0 = globalThis.confirm;
+  try {
+    globalThis.confirm = t => { asked.push(t); return false; }; await runActs['run-lane-archive'](b, c);
+    assert.deepEqual(posts, [], 'a No sends nothing'); assert.deepEqual(S.laneUndo, { project: 'p', lane: 'old' });
+    globalThis.confirm = t => { asked.push(t); return true; }; await runActs['run-lane-archive'](b, c);
+  } finally { globalThis.confirm = ask0; }
+  assert.match(asked[0], /^Archive lane l1: [^\n]+\nUndo: [^\n]+\.$/);
+  assert.deepEqual(posts, [['/api/lane/archive', { project: 'p', lane: 'l1' }]]); assert.deepEqual(S.laneUndo, { project: 'p', lane: 'l1' });
+  assert.equal(laneUndoBar(S.laneUndo), '<div class="banner lane-undo" id="lane-undo">Archived l1. <button data-act="lane-undo" data-project="p" data-lane="l1">Undo</button></div>');
+  assert.ok(runs({ tree: [], ended: [], queue: [] }, { laneUndo: S.laneUndo }).includes(laneUndoBar(S.laneUndo)), 'the Runs page shows the bar');
+  assert.ok(!runs({ tree: [], ended: [], queue: [] }, {}).includes('id="lane-undo"'));
 });
