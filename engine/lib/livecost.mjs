@@ -3,6 +3,7 @@
 // record of what it spent is its session transcript (<projects_dir>/<any>/<session_id>.jsonl + <sid>/subagents/agent-*.jsonl), whose
 // assistant lines carry each model call's usage and model. Live $ = those tokens x the list price of the model
 // (engine/presets/prices/claude.json): an ESTIMATE, always labelled so; the run's end record replaces it with the CLI's own figure.
+// A message is priced on its own: a row's long-prompt tier (over) when its prompt passes over.prompt_tokens, its fast price on usage.speed "fast".
 // Tail-read: each transcript is read from the byte offset of the last read (a shrunk file starts over), never parsed whole again.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,7 +14,7 @@ const PRICES_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'
 export const PRICES = JSON.parse(fs.readFileSync(PRICES_FILE, 'utf8').replace(/^﻿/, ''));
 const BY_LEN = Object.keys(PRICES.models).sort((a, b) => b.length - a.length);
 
-/** a model id or alias -> { model (the table row used), input, output, cache_read } in $ per million tokens */
+/** a model id or alias -> { model (the table row used), input, output, cache_read, over?, fast? } in $ per million tokens */
 export function priceOf(model, fallback = null) {
   const id = String(model ?? '').toLowerCase().replace(/\[.*\]$/, '').trim();
   const hit = BY_LEN.find(k => id.startsWith(k)) ?? (PRICES.aliases[id] ? PRICES.aliases[id] : null);
@@ -24,8 +25,12 @@ export function priceOf(model, fallback = null) {
 const n = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
 /** one API usage object (transcript message) at a model's price -> $ */
 export function usageUsd(u = {}, model, fallback = null) {
-  const p = priceOf(model, fallback), M = 1e6, cw = n(u.cache_creation_input_tokens);
+  const row = priceOf(model, fallback), M = 1e6, cw = n(u.cache_creation_input_tokens);
   const c5 = Math.min(cw, n(u.cache_creation?.ephemeral_5m_input_tokens)), c1 = cw - c5;   // no split = 1 h (the CLI's default)
+  // the prompt counts input + cache reads + cache writes; exactly over.prompt_tokens is still the lower tier
+  const t = row.over && n(u.input_tokens) + n(u.cache_read_input_tokens) + cw > row.over.prompt_tokens ? row.over : row;
+  // fast: the caching multipliers apply on top of the fast input price (no fast cache-read price is published: scale it the same)
+  const p = u.speed === 'fast' && row.fast ? { input: row.fast.input, output: row.fast.output, cache_read: t.cache_read * row.fast.input / t.input } : t;
   return (n(u.input_tokens) * p.input + n(u.output_tokens) * p.output + n(u.cache_read_input_tokens) * p.cache_read
     + c5 * p.input * PRICES.cache_write_5m_x + c1 * p.input * PRICES.cache_write_1h_x) / M;
 }
