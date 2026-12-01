@@ -1,12 +1,16 @@
 // RM-a-92 code-use S2 (PLAN-code-use 5.2): `norn code use` prints the store of code use (codeusestore.mjs useAt) for the whole project
 // or one file, so a lane or a check-in can read the numbers the map shows; `norn code use fold` folds the spool now (the tick starts it
-// detached, codecli.mjs tickUse). The text form's first line says what the numbers are: this computer, the window, the runs per source
+// detached, codecli.mjs tickUse) and redraws the map when it folded a run and the drawn page's counts are 15 minutes old or more (from the
+// stored graph: a fold never indexes; no graph keeps the drawn page). The text form's first line says what the numbers are: this computer, the window, the runs per source
 // and kind, since when, as of when, what was taken (one run in N, blocks off) and what was skipped.
 import path from 'node:path';
 import { projectHome } from './monorepo.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { USE, useDir } from './codeuse.mjs';
 import { USE_STORE, USE_STEPS, foldUse, useAt } from './codeusestore.mjs';
+import { graphAt } from './codegraph.mjs';
+import { graphMapAt } from './codemapgraph.mjs';
+import { drawMap } from './codemapdata.mjs';
 
 export const USE_USAGE = 'usage: norn code use [<file>] [--json] [--project P | --state D] [--repo DIR]   (the store of code use, <state>/code/use: per file, in how '
   + 'many of the last 7 days\' runs of its source it was called, by step; a file: its numbers and its most-called functions; exit 0, 3 no store; docs/code-use.md)\n'
@@ -24,6 +28,21 @@ function parse(argv) {
   }
   if (f._.length > 1) throw new Error('name one file, or fold');
   return f;
+}
+
+/** a fold redraws the map when it folded at least one run and the drawn page's counts (map.json use.as_of; none yet: due) are
+ *  USE_STORE.redraw_min old or more. o: { runs (the fold's), map (graphMapAt's line | null), now } -> bool */
+export function mapRedrawDue({ runs, map, now }) {
+  const at = Date.parse(map?.use?.as_of ?? '');
+  return runs > 0 && !(now - at < USE_STORE.redraw_min * 60e3);
+}
+/** the fold's redraw -> null (not due) | { drawn, sha?, why? } */
+function foldRedraw({ state, repo, runs, now }) {
+  if (!mapRedrawDue({ runs, map: graphMapAt(state), now })) return null;
+  const g = graphAt({ state, repo, noIndex: true });
+  if (!g.ok) return { drawn: false, why: g.why };
+  const d = drawMap({ state, graph: g, now });
+  return { drawn: d.drawn, ...(d.drawn ? { sha: d.sha } : { why: d.why }) };
 }
 
 const pct = (n, of) => (of ? `${((100 * n) / of).toFixed(n && n / of < 0.01 ? 2 : 0)} %` : '-');
@@ -57,9 +76,10 @@ export function useCmd(argv, { out, err, where, now = Date.now() }) {
   const repo = f.repo || (w.project?.root ? projectHome(w.project) : process.cwd());
   if (f._[0] === 'fold') {
     let r;
-    try { r = foldUse({ state: w.state, repo, now }); } catch (e) { err(`error: code use fold: ${e.message}`); return 2; }
+    try { r = foldUse({ state: w.state, repo, now }); r.map = foldRedraw({ state: w.state, repo, runs: r.runs, now }); } catch (e) { err(`error: code use fold: ${e.message}`); return 2; }
     if (f.json) out(JSON.stringify(r));
-    else out(`code use fold: ${r.slots} slots, ${r.runs} runs; skipped ${r.skipped.old_version} of another version, ${r.skipped.torn} torn, ${r.skipped.stale_content} of another content; ${r.days_dropped} days dropped; as of ${r.as_of}`);
+    else out(`code use fold: ${r.slots} slots, ${r.runs} runs; skipped ${r.skipped.old_version} of another version, ${r.skipped.torn} torn, ${r.skipped.stale_content} of another content; ${r.days_dropped} days dropped; as of ${r.as_of}`
+      + (r.map ? `; map ${r.map.drawn ? `redrawn at ${r.map.sha}` : `not redrawn: ${r.map.why}`}` : ''));
     return 0;
   }
   const u = useAt({ state: w.state, now });

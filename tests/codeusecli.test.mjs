@@ -1,7 +1,7 @@
 // RM-a-92 code-use S2: `norn code use [<file>] | fold` (engine/lib/codeusecli.mjs through codecli.mjs codeCmd) and the tick's
 // tickUse. Two real `norn code use fold` processes started together count every run once (over the same slots, and over different
 // slots of one day); the text form's first line says what the numbers are and names what was skipped; no store is exit 3.
-// reads: engine/lib/codeusecli.mjs, engine/lib/codeusestore.mjs
+// reads: engine/lib/codeusecli.mjs, engine/lib/codeusestore.mjs, engine/lib/codemapgraph.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +9,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { slotFile, useDir } from '../engine/lib/codeuse.mjs';
-import { useAt } from '../engine/lib/codeusestore.mjs';
+import { useAt, USE_STORE } from '../engine/lib/codeusestore.mjs';
+import { mapRedrawDue } from '../engine/lib/codeusecli.mjs';
 import { codeCmd, tickUse } from '../engine/lib/codecli.mjs';
 
 after(cleanTmp);
@@ -75,4 +76,23 @@ test('tickUse starts one fold when a slot is foldable, and none again inside 15 
   assert.equal(tickUse(p, s.state, { metaCmd: NORN, spawnFn, now: now + 14 * MIN }), null);
   assert.equal(started.length, 1);
   assert.ok(tickUse(p, s.state, { metaCmd: NORN, spawnFn, now: now + 16 * MIN }));
+});
+
+test('the fold redraws the map when it folded a run and the drawn page\'s use.as_of is 15 minutes old or more', () => {
+  const now = Date.UTC(2026, 11, 1, 12, 0), drawn = min => ({ sha: 'abc', use: { as_of: new Date(now - min * MIN).toISOString(), runs: 3, since: '2026-11-30' } });
+  assert.equal(USE_STORE.redraw_min, 15);
+  assert.equal(mapRedrawDue({ runs: 1, map: drawn(16), now }), true, 'one run, drawn 16 minutes ago');
+  assert.equal(mapRedrawDue({ runs: 1, map: drawn(5), now }), false, 'drawn 5 minutes ago');
+  assert.equal(mapRedrawDue({ runs: 0, map: drawn(16), now }), false, 'a fold of no run');
+  assert.equal(mapRedrawDue({ runs: 1, map: { sha: 'abc', use: null }, now }), true, 'a page drawn with no store yet');
+  // through the verb: due -> the fold tries the redraw (no code graph here: the drawn page is kept, the reason said); not due -> no try
+  for (const [min, tried] of [[16, true], [5, false]]) {
+    const s = setup(), mj = path.join(s.state, 'code', 'graphmap', 'map.json');
+    fs.mkdirSync(path.dirname(mj), { recursive: true }); fs.writeFileSync(mj, JSON.stringify({ at: 'x', ...drawn(min), na: null }));
+    spool(s.state, [line(now - 60 * MIN)]);
+    const r = run(['fold', '--json'], s, now), j = JSON.parse(r.out[0]);
+    assert.equal(r.code, 0); assert.equal(j.runs, 1);
+    if (tried) { assert.equal(j.map.drawn, false); assert.ok(j.map.why); } else assert.equal(j.map, null);
+    assert.deepEqual(JSON.parse(fs.readFileSync(mj, 'utf8')).use, drawn(min).use, 'a page that cannot be redrawn stays as drawn');
+  }
 });
