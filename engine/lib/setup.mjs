@@ -33,6 +33,7 @@ import { frontOf } from './instrchecks.mjs';
 import { repoFacts } from './gitfacts.mjs';
 import { githubRepo } from './overlap.mjs';
 import { tokWord } from './codeindex.mjs';
+import { refreshCatalogue, sourceLines } from './models.mjs';
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export class SetupError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
@@ -703,6 +704,10 @@ export function doctor({ env = process.env, out }) {
   // META-AUTH-VENDOR: an open auth episode (per state home): a login one is a problem (log in), a vendor one a note (no login needed)
   for (const s of [...new Map(states.map(x => [path.dirname(path.resolve(x)), x])).values()])
     for (const l of authDoctorLines(s)) (l.level === 'bad' ? bad : x => out(`note ${x}`))(l.text);
+  // settings-models S4: the live model lists, refreshed now per state home (no prompt, no plan usage); a failed source is a note, never a problem
+  for (const h of [...new Set(states.map(x => path.dirname(path.resolve(x))))]) {
+    try { for (const l of sourceLines(refreshCatalogue(h, { machine: m }))) out(`${/refresh failed/.test(l) ? 'note' : 'ok'} ${l}`); } catch (e) { out(`note models refresh: ${e.message}`); }
+  }
   // META-LIMIT-GATE: an executor family out of quota (a note: it opens by itself at the reset; norn run refuses it until then)
   for (const s of states) for (const l of limitLines(s)) out(`note ${path.basename(path.resolve(s))}: ${l}`);
   // META-DASH-LIVE: the live dashboard on its configured port / not running / another port + stray `norn dash` processes
