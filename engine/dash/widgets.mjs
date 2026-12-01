@@ -1,6 +1,6 @@
 // META-TEND (REPORT s.5.3): the shared chart widgets, built once - `meter` (one value against a max), `bars` (a ranked list, one horizontal bar each), `columns` (one
 // value over time, a column per point), `stack` (one bar split into its parts + a legend), `capStrip` (the Claude worker pool per
-// project), `poolLine` (the header's machine-wide worker pool), `ageBar` / `ageAxis` (a run's
+// project), `workersBox` / `workersList` / `listKey` (the header's Workers box), `ageBar` / `ageAxis` (a run's
 // time against its budget, on one shared axis), `timeChart` / `nornChart` (a zoomable time series; the <norn-chart>
 // element at the end) and `outliers` (a ranked top N + a log dot strip). Pure: data -> HTML on the palette's CSS variables (css/base.css
 // .wbars / .wcols / .wstack / .wcap / .tchart / .wout); every chart carries its numbers as text and an aria-label.
@@ -42,24 +42,114 @@ export function capStrip(v, { id = 'capstrip', mine = null } = {}) {
 }
 
 /**
- * UI redesign item 1 + owner list 2026-11-23 item 9: the header's machine line - `Claude u / cap · merge n / cap (reserved) · Codex n /
- * cap · other Claude n`. p = /api/strip's `pool` ({ claude: { using, cap } every project on this machine, codex: { n, cap } = the strip's
- * headcount.norn.codex (the run records, every project: header-agents S2 - never the process sample), sessions: agentprocs.mjs
- * agentSessions | null }), r = its `running` ({ merge: { n, cap, reserved }, share: { reserve, ceiling } } for the page's project;
- * absent = not passed, no merge part). p null = the strip has not answered: the one `…`. After that a null field reads "not
- * counted", never a bare `…` (SPEC dash-owner-1123 s.9 W3).
+ * header-agents S5 (SPEC-header-agents section 10, form D, DIR-a-94 / DEC-a-813): the Workers box - the header's project picker and agent
+ * line in one group box. h = /api/strip's `headcount` (headcount.mjs; null = the strip has not answered yet). o: { project (the picked
+ * name, 'all' = Total, null = no project yet), order (the project names in the picker's fixed order, never re-sorted), open, active (the
+ * open list's active option index), label ('Total') }. The totals line (this home, every project) and the combobox row (the picked
+ * project, or Total) share one grid of columns; home b is a chip on the box's top edge. A number not known is a mute `?` with its reason.
  */
-export function poolLine(p, r) {
-  const head = 'class="pool small" id="pool" role="group" aria-label="Agent sessions on this computer"';
-  if (!p) return `<span ${head}><span class="mute">…</span></span>`;
-  const c = p.claude || {}, s = p.sessions, nc = '<span class="mute">not counted</span>', b = v => (fin(v) ? `<b>${v}</b>` : nc), cap = v => (fin(v) ? v : 'no cap');
-  const part = (title, html) => `<span title="${esc(title)}">${html}</span>`, m = r?.merge, res = m?.reserved === true ? ' (reserved)' : fin(m?.reserved) && m.reserved > 0 ? ` (${m.reserved} reserved)` : '';
-  const sh = r?.share, parts = [part("Norn's Claude worker slots in use of the machine cap, every project on this machine", `Claude ${b(c.using)} / ${cap(c.cap)}`),
-    r ? part('the merge slots: kept for merges, a lane worker never takes one', m ? `merge ${b(m.n)} / ${cap(m.cap)}${res}` : `merge ${nc}`) : '',
-    part(`Norn's running Codex runs of the machine cap, every project on this machine${s ? `; Codex sessions on this computer: ${s.codex.norn} started by Norn, ${s.codex.other} others` : ''}`, `Codex ${b(p.codex?.n)} / ${cap(p.codex?.cap)}`),
-    part('Claude Code sessions on this computer that Norn did not start (a terminal, an IDE, the desktop app)', `other Claude ${b(s?.claude.other)}`),
-    sh ? part("this project's share of the Claude pool (Settings > Capacity)", `this project: reserve ${fin(sh.reserve) ? sh.reserve : 0}, max ${fin(sh.ceiling) ? sh.ceiling : 'any'}`) : ''];
-  return `<span ${head}>${parts.filter(Boolean).join('<span class="psep" aria-hidden="true">·</span>')}</span>`;
+const PAUSED = { checkins: 'check-ins paused', queue: 'queue held', all: 'everything paused' };
+const ran = r => r.workers + r.merge + r.codex + r.own;
+const atMax = r => fin(r.ceiling) && r.workers >= r.ceiling;
+const unk = why => `<b class="mono wq" title="${esc(why)}">?</b>`;
+// the marks: the owner's state tokens (norn.css draws --tk-running / --tk-idle / --tk-parked; the classic look a play, a ring, two bars)
+const mk = (cls, words) => `<span class="wmk ${cls}" role="img" aria-label="${esc(words)}" title="${esc(words)}"></span>`;
+const mark = r => (r.pause ? mk('parked', PAUSED[r.pause]) : ran(r) ? mk('running', 'running') : mk('idle', 'idle'));
+const cells = (n, cap = n) => (cap > 0 ? `<span class="wsl" aria-hidden="true">${Array.from({ length: cap }, (_, i) => `<i${i < n ? ' class="use"' : ''}></i>`).join('')}</span>` : '');
+const st = (word, val, cls = '') => `<span class="wst${cls ? ' ' + cls : ''}"><span class="mute">${word}</span> ${val}</span>`;
+const nb = (v, cls = '') => `<b class="mono${cls ? ' ' + cls : ''}">${esc(v)}</b>`;
+const nOf = x => (fin(x?.cap) ? `${x.n}/${x.cap}` : String(x?.n ?? 0));
+/** an age in the short form (2m, 1h36, 3d) */
+export const ageShort = ms => { const m = Math.max(0, Math.floor(ms / 60e3)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${Math.floor(m / 1440)}d`; };
+const ageLong = ms => { const m = Math.max(0, Math.floor(ms / 60e3)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
+/** the other home the box and the list draw (the first by id, +n more): its name, counts, the age of its numbers (null = not known, with
+ *  why), stale and why (SPEC section 5: the counts stay, never zeroed) */
+export function homeOf(h) {
+  const x = h?.homes?.[0]; if (!x) return null;
+  const name = x.name || `Home ${x.home}`, age = x.polled_at ? Date.parse(h.at) - Date.parse(x.polled_at) : null;
+  const why = x.fetch_error ? `the last fetch failed: ${x.fetch_error}` : x.stale && age !== null ? `${name} has not published for ${ageLong(age)}` : null;
+  return { name, running: ran(x.running), queued: x.queued, r: x.running, age: age === null ? null : ageShort(age), stale: !!x.stale, why, more: h.homes.length - 1,
+    unknown: `${name}'s heartbeat is not known (an older Norn there): these are the numbers of its last copy` };
+}
+const ageCell = (b, suffix = '') => (b.age === null ? unk(b.unknown) : `<span class="${b.stale ? 'wold' : 'mute'}"${b.why ? ` title="${esc(b.why)}"` : ''}>${esc(b.age + suffix)}</span>`);
+const runMk = n => (n ? mk('running', 'running') : mk('idle', 'idle'));
+function hbChip(b) {
+  const t = `${b.name} (the other computer): ${b.running} running, ${b.queued} queued${b.age === null ? '' : `, as of ${b.age} ago`}${b.why ? ` - stale: ${b.why}` : ''}`;
+  return `<span class="whb" title="${esc(t)}"><span class="mute">${esc(b.name)}</span>${runMk(b.running)}${nb(b.running)}${ageCell(b)}${b.more > 0 ? `<span class="mute">+${b.more}</span>` : ''}</span>`;
+}
+const rowOf = (h, name) => h?.norn?.projects?.find(r => r.project === name) ?? null;
+const NOT_YET = 'not counted yet: the dashboard waits for its first count';
+const cut = s => (s.length > 12 ? s.slice(0, 11) + '…' : s);
+/** the closed box: legend Workers, home b's chip, the totals line and the combobox row (the picked project, Total, or no project yet) */
+export function workersBox(h, o = {}) {
+  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, b = homeOf(h), why = n ? null : NOT_YET;
+  const tot = n ? `<span class="wn">${nb(nOf(n.workers))}${fin(n.workers.cap) ? cells(n.workers.n, n.workers.cap) : ''}</span>${st('merge', nb(nOf(n.merge)), 'px')}${st('Codex', nb(nOf(n.codex)), 'px')}${st('queue', nb(n.queued))}`
+    : `<span class="wn">${unk(why)}</span>${st('merge', unk(why), 'px')}${st('Codex', unk(why), 'px')}${st('queue', unk(why))}`;
+  const of = x => (fin(x.cap) ? ` of ${x.cap}` : ''), totT = n ? `${label}: every project on this computer - ${n.workers.n}${of(n.workers)} worker slots in use${fin(n.workers.cap) ? '' : ' (no machine cap)'}, merge ${n.merge.n}${of(n.merge)}, Codex ${n.codex.n}${of(n.codex)}, ${n.queued} queued${n.held ? `, ${n.held} of them held` : ''}` : `${label}: ${why}`;
+  const r = pick && pick !== 'all' ? rowOf(h, pick) : null;
+  let row, aria;
+  if (!pick) { row = '<span class="who"><span class="nm">no project yet</span></span><span class="wst wspan"></span>'; aria = 'No project yet'; }
+  else if (pick === 'all') {
+    const rs = n?.projects ?? [], work = rs.filter(x => ran(x) > 0).length, pz = rs.filter(x => x.pause).length, all = order.length || rs.length;
+    row = `<span class="who"><span class="nm">${esc(label)}</span></span><span class="wst wspan">${nb(all)} <span class="mute">projects</span>${n ? ` · ${nb(work)} <span class="mute">working</span>${pz ? ` · ${nb(pz)} <span class="mute">paused</span>` : ''}` : ''}</span>`;
+    aria = `${label}: all ${all} projects${n ? `, ${work} working${pz ? `, ${pz} paused` : ''}` : ''}`;
+  } else if (!r) {
+    const w = n ? `${pick} is not in the last count yet` : why;
+    row = `<span class="who"><span class="nm">${esc(cut(pick))}</span></span><span class="wn">${unk(w)}</span>${st('merge', unk(w), 'px')}${st('Codex', unk(w), 'px')}${st('queue', unk(w))}`; aria = `Project ${pick}: ${w}`;
+  } else {
+    const mx = atMax(r);
+    row = `<span class="who">${mark(r)}<span class="nm">${esc(cut(pick))}</span>${r.pause ? '<span class="wtag">paused</span>' : ''}</span><span class="wn">${nb(mx ? `${r.workers}/${r.ceiling}` : r.workers, mx ? 'wold' : '')}${mx ? '<span class="wtag">max</span>' : cells(r.workers)}</span>${st('merge', nb(r.merge), 'px')}${st('Codex', nb(r.codex), 'px')}${st('queue', nb(r.queued))}`;
+    aria = `Project ${pick}${r.pause ? `, ${PAUSED[r.pause]}` : ''}: ${r.workers} workers${fin(r.ceiling) ? ` of its max ${r.ceiling}` : ''}${mx ? ' (at its max)' : ''}, merge ${r.merge}, Codex ${r.codex}, ${r.queued} queued${r.held ? `, ${r.held} of them held` : ''}`;
+  }
+  const act = o.open && o.active >= 0 ? ` aria-activedescendant="wk-opt-${o.active}"` : '';
+  return `<fieldset class="wkbox" id="workers"><legend>Workers</legend>${b ? hbChip(b) : ''}<div class="wkg"><div class="wktot" title="${esc(totT)}"><span class="lab mute">${esc(label)}</span>${tot}<span></span></div>`
+    + `<button type="button" class="wkrow" id="wk-row" role="combobox" aria-haspopup="listbox" aria-controls="wk-list" aria-expanded="${!!o.open}"${act} aria-label="${esc(aria)}" title="${esc(`${aria} - click to pick a project`)}">${row}<span class="chev" aria-hidden="true"></span></button></div>`
+    + `${o.open ? workersList(h, o) : ''}</fieldset>`;
+}
+/** the open list's options in their order: Total (with 2 projects or more, as the picker had it), every project, + Add a project, Capacity settings */
+export const listOpts = (order = []) => [...(order.length > 1 ? [{ id: 'all', label: 'Total' }] : []), ...order.map(x => ({ id: x, label: x })), { id: '+add', label: '+ Add a project' }, { id: '+cap', label: 'Capacity settings' }];
+/** the open list: a head of words, Total, one row per project in the picker's order (they scroll past 8), home b and what it covers, the foot */
+export function workersList(h, o = {}) {
+  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, b = homeOf(h), opts = listOpts(order), why = n ? null : NOT_YET;
+  const opt = (id, cls, inner, title) => { const i = opts.findIndex(x => x.id === id); return `<div class="lr${cls}${i === o.active ? ' act' : ''}" role="option" id="wk-opt-${i}" data-pick="${esc(id)}" aria-selected="${id === pick}"${title ? ` title="${esc(title)}"` : ''}>${inner}</div>`; };
+  const num = v => `<span class="n mono">${esc(v)}</span>`, unk4 = w => `<span class="wn">${unk(w)}</span>${['', '', ''].map(() => `<span class="n">${unk(w)}</span>`).join('')}`;
+  const prow = name => {
+    const r = rowOf(h, name);
+    if (!r) return opt(name, '', `<span></span><span class="who"><span class="nm">${esc(name)}</span></span>${unk4(n ? `${name} is not in the last count yet` : why)}`, name);
+    const mx = atMax(r);
+    return opt(name, '', `<span>${mark(r)}</span><span class="who"><span class="nm">${esc(name)}</span>${r.pause ? '<span class="wtag">paused</span>' : ''}${mx ? '<span class="wtag">max</span>' : ''}</span><span class="wn">${nb(mx ? `${r.workers}/${r.ceiling}` : r.workers, mx ? 'wold' : '')}${cells(r.workers)}</span>${num(r.merge)}${num(r.codex)}${num(r.queued)}`,
+      `${name}${r.pause ? ` - ${PAUSED[r.pause]}` : ''}: ${r.workers} workers (reserve ${r.reserve ?? 0}, max ${fin(r.ceiling) ? r.ceiling : 'any'}), merge ${r.merge}, Codex ${r.codex}${r.own ? `, ${r.own} own-account` : ''}, ${r.queued} queued${r.held ? `, ${r.held} of them held` : ''}${r.helpers ? `; ${r.helpers} helpers` : ''}`);
+  };
+  const total = order.length > 1 ? opt('all', ' fix', `<span></span><span class="who"><span class="nm">${esc(label)}</span><span class="mute">all ${order.length} projects</span></span>${n ? `<span class="wn">${nb(nOf(n.workers))}${fin(n.workers.cap) ? cells(n.workers.n, n.workers.cap) : ''}</span>${num(nOf(n.merge))}${num(nOf(n.codex))}${num(n.queued)}` : unk4(why)}`, 'every project on this computer: the pages show all of them') : '';
+  const off = order.filter(x => (h?.unsynced ?? []).includes(x)), on = order.filter(x => !off.includes(x));
+  const covers = !off.length ? 'Its work on every project.' : !on.length ? 'No project is synced: its work is not known.' : `Its work on ${on.join(', ')} only: ${off.length > 3 ? 'the other projects are' : `${off.join(' and ')} ${off.length === 1 ? 'is' : 'are'}`} not synced.`;
+  const home = b ? `<div class="lr fix info" title="${esc(`${b.name}: its runs as of its last publish`)}"><span>${runMk(b.running)}</span><span class="who"><span class="nm">${esc(b.name)}</span>${ageCell(b, ' ago')}</span><span class="wn">${nb(b.r.workers)}${cells(b.r.workers)}</span>${num(b.r.merge)}${num(b.r.codex)}${num(b.queued)}</div>`
+    + `<div class="wnote">${b.why ? `<span class="wold">${esc(b.why[0].toUpperCase() + b.why.slice(1))}: the last known numbers.</span> ` : ''}${esc(covers)}</div>` : '';
+  return `<div class="wklist${order.length > 8 ? ' long' : ''}" id="wk-list" role="listbox" aria-label="Projects and their workers"><span class="grip" aria-hidden="true"></span>`
+    + `<div class="lr hd fix" aria-hidden="true"><span></span><span>project</span><span>workers</span><span class="n">merge</span><span class="n">Codex</span><span class="n">queue</span></div>${total}`
+    + `<div class="scr" role="group" aria-label="Projects">${order.map(prow).join('')}</div>${home}`
+    + `<div class="wfoot">${opt('+add', ' lnk', '+ Add a project')}${opt('+cap', ' lnk', 'Capacity settings')}</div></div>`;
+}
+/**
+ * the Workers combobox's keys as one pure step (SPEC section 10): s = { open, active, pick, query, at, opts: [{ id, label }] }, k = { key,
+ * alt, ctrl, meta, now } -> the next state. Closed: Enter, Space or Alt+Down opens on the picked option. Open: Up / Down move, Home / End
+ * jump, typed letters jump to the next option whose label starts with them (700 ms without a key starts a new word), Enter or Space picks
+ * (chose = its id; focus = give the row its focus back), Esc closes with the focus back, Tab closes without picking. Other keys: unchanged.
+ */
+export function listKey(s, k) {
+  const n = s.opts.length, key = k.key, now = k.now ?? 0, at = i => Math.max(0, Math.min(n - 1, i));
+  if (!s.open) return key === 'Enter' || key === ' ' || (key === 'ArrowDown' && k.alt) ? { ...s, open: true, active: Math.max(0, s.opts.findIndex(x => x.id === s.pick)), query: '', chose: null, focus: false } : s;
+  if (key === 'ArrowDown') return { ...s, active: at(s.active + 1) };
+  if (key === 'ArrowUp') return { ...s, active: at(s.active - 1) };
+  if (key === 'Home') return { ...s, active: 0 };
+  if (key === 'End') return { ...s, active: n - 1 };
+  if (key === 'Enter' || key === ' ') return { ...s, open: false, chose: s.opts[s.active]?.id ?? null, focus: true, query: '' };
+  if (key === 'Escape') return { ...s, open: false, chose: null, focus: true, query: '' };
+  if (key === 'Tab') return { ...s, open: false, chose: null, focus: false, query: '' };
+  if (key.length !== 1 || k.ctrl || k.meta) return s;
+  const q = (s.query && now - (s.at ?? 0) < 700 ? s.query : '') + key.toLowerCase(), from = q.length === 1 ? s.active + 1 : s.active;
+  for (let j = 0; j < n; j++) { const i = (from + j) % n; if (s.opts[i].label.toLowerCase().startsWith(q)) return { ...s, active: i, query: q, at: now }; }
+  return { ...s, query: q, at: now };
 }
 
 /** one value against a max -> a single bar, an optional tick at `mark` (a p90, a hand-off line); no data = a dash */
