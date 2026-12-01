@@ -28,7 +28,7 @@ const base = () => path.dirname(path.dirname(mkTmp('meta-adopt-read-', 'demo')))
 const CI = 'name: ci\non: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm ci\n      - run: npm test\n';
 const NODE = { 'package.json': JSON.stringify({ name: 'x', scripts: { test: 'node --test', lint: 'eslint .' } }, null, 1), '.github/workflows/ci.yml': CI,
   'README.md': '# x\n\nRun the slow suite with `npm run e2e`.\n', 'AGENTS.md': '# agents\nkeep it small\n', 'CONTRIBUTING.md': '# contributing\n',
-  'ROADMAP.md': '# Roadmap\n\n## Sync\n- [IN PROGRESS] Offline sync (branch feat/sync)\n- [ ] Retry queue\n\n## Now\n- [ ] Export to CSV\n' };
+  'ROADMAP.md': '# Roadmap\n\n## Sync\n- [DONE] Offline sync (branch feat/sync)\n- [ ] Retry queue\n\n## Now\n- [ ] Export to CSV\n' };
 /** a project over repo files (default: the node sample + a merged feat/sync + a live feat/live); META_ROOT = base */
 function sample(files = NODE, { branches = files === NODE } = {}) {
   const b = base(), root = repo(path.join(b, 'repo'), files);
@@ -57,7 +57,7 @@ const CANNED = {
   rules: [{ text: 'Keep it small.', source: 'AGENTS.md:2' }, { text: 'Ghost rule.', source: 'NOPE.md:4' }],
   roadmap: { themes: [
     { title: 'Work offline', items: [
-      { title: 'Offline sync', horizon: null, links: ['branch:feat/sync'], claim: 'IN PROGRESS', sources: ['ROADMAP.md:4'], stages: ['Retry queue'] },
+      { title: 'Offline sync', horizon: null, links: ['branch:feat/sync'], claim: 'DONE', sources: ['ROADMAP.md:4'], stages: ['Retry queue'] },
       { title: 'Live thing', horizon: 'now', links: ['branch:feat/live', 'branch:feat/ghost', 'doc:docs/nope.md'], sources: ['ROADMAP.md:8'], status: 'shipped' }] },
     { title: 'Data out', items: [{ title: 'Export to CSV', horizon: 'now', claim: null, sources: ['ROADMAP.md:8'] }] }] },
   first_tasks: [{ task: 'Export to CSV', item: 'Export to CSV', source: 'ROADMAP.md:8' }],
@@ -105,7 +105,7 @@ test('draftRead -> parts; unverified lines start off; approve + apply writes onl
   assert.deepEqual(d.parts.map(p => p.id), ['profile', 'commands', 'rules', 'instructions', 'roadmap', 'first']);
   const road = d.parts.find(p => p.id === 'roadmap');
   assert.deepEqual(road.lines.map(l => [l.text, l.theme, l.source]), [['Offline sync', 'Work offline', 'ROADMAP.md:4'], ['Live thing', 'Work offline', 'ROADMAP.md:8'], ['Export to CSV', 'Data out', 'ROADMAP.md:8']]);
-  assert.deepEqual(road.lines[0].legacy, { word: 'IN PROGRESS', text: 'Offline sync', line: 4, file: 'ROADMAP.md' });
+  assert.deepEqual(road.lines[0].legacy, { word: 'DONE', text: 'Offline sync', line: 4, file: 'ROADMAP.md' });
   assert.deepEqual(road.lines[0].stages, ['Retry queue']);
   assert.equal(d.parts.find(p => p.id === 'first').lines[0].item, road.lines[2].id);
   assert.equal(d.summary, 'x is a small tool.'); assert.equal(d.questions.length, 1); assert.ok(d.problems.length >= 4);
@@ -125,7 +125,7 @@ test('draftRead -> parts; unverified lines start off; approve + apply writes onl
   assert.deepEqual(items.map(i => i.title).sort(), ['Export to CSV', 'Live thing', 'Offline sync']);
   assert.deepEqual(items.find(i => i.title === 'Offline sync').stages, ['Retry queue']);
   const show = meta(['road', 'show', '--project', s.file], { META_ROOT: s.b });
-  assert.match(show.out, /drift: legacy says IN PROGRESS/);
+  assert.match(show.out, /drift: legacy says DONE; records say building/);
 });
 
 // ---------- the run: lane adopt, read-only, ingest at run end ----------
