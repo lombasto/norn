@@ -1,0 +1,93 @@
+// run-closure S4: the closure on the dashboard - /api/agents and /api/lanes carry it, the Runs row's ahead / behind and work columns
+// (look C, Q-a-117), its closure line, "need a look" past the window, the Lanes row's cell and Archive first on a ready lane, the four
+// marks by shape. The dash fixture (temp dirs) and a synthetic branches.json; no browser, no git.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { record } from '../engine/lib/records.mjs';
+import { branchesFile } from '../engine/lib/branches.mjs';
+import { renderTab } from '../engine/dash/ui.mjs';
+import { runsViewOf } from '../engine/dash/pages/runs.mjs';
+import { LANE_SHOW } from '../engine/dash/pages/lanes.mjs';
+import { closureCell, progDetail } from '../engine/dash/cells.mjs';
+import { MARKS } from '../engine/lib/closure.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
+
+const B = 'a'.repeat(40), H = 'b'.repeat(40);
+const ref = (name, o = {}) => ({ name, local: { sha: H, last: Date.now() - 3600e3 }, remote: null, ahead: 0, behind: 2, merged: true, how: 'merged', ...o });
+// the scene, on the fixture's kestrel (RUN-1 seabed ended unreviewed, RUN-2 render running):
+// RUN-3 gen S1 stopped + reviewed, no commit; RUN-4 gen S1 running (its follower); RUN-5 old S2 2 commits off main, ended 3 days ago;
+// RUN-6 seabed reviewed, its worktree 0 ahead with 6 uncommitted files; RUN-7 lane ready ended DONE, no commit, clean, merged
+function scene(f) {
+  const S = f.pa.state, wt = n => path.join(f.root, 'wt', n).split(path.sep).join('/');
+  const run = (lane, stage, o = {}) => record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, stage, base: B, worktree: wt(lane) } }).id;
+  const end = (id, data) => record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, ...data } });
+  record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'ready' } });
+  const r3 = run('gen', 'S1'); end(r3, { outcome: 'stopped', why: 'duplicate of RUN-1', head: B, branch: 'norn/gen' });
+  record(S, { kind: 'run', ev: 'review', id: r3, by: 'checkin', data: { refs: ['DEC-1'], why: 'a duplicate' } });
+  const r4 = run('gen', 'S1');
+  const r5 = run('old', 'S2'); end(r5, { outcome: 'stopped', why: 'new load reds', head: H, branch: 'norn/old' });
+  const r6 = run('seabed', 'S2'); end(r6, { outcome: 'stopped', why: 'red test', head: B, branch: 'norn/seabed' });
+  record(S, { kind: 'run', ev: 'review', id: r6, by: 'checkin', data: { refs: ['DEC-1'], why: 'ok' } });
+  const r7 = run('ready', 'S1'); end(r7, { outcome: 'done', head: B, branch: 'norn/ready' });
+  // RUN-5 ended 3 days ago: its events moved back in the log
+  const file = path.join(S, 'runs.jsonl'), old = new Date(Date.now() - 3 * 864e5).toISOString();
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('\n').map(l => (l.includes(`"id":"${r5}"`) ? l.replace(/"ts":"[^"]+"/, `"ts":"${old}"`) : l)).join('\n'));
+  fs.writeFileSync(branchesFile(S), JSON.stringify({ at: new Date().toISOString(), main: 'main', refs: [ref('norn/gen'), ref('norn/seabed'), ref('norn/ready'), ref('norn/old', { ahead: 3, behind: 286, merged: false, how: null })],
+    worktrees: [['gen', 'norn/gen', 0], ['seabed', 'norn/seabed', 6], ['ready', 'norn/ready', 0], ['old', 'norn/old', 0]].map(([l, b, dirty]) => ({ path: wt(l), branch: b, dirty, missing: false, primary: false, head: B })),
+    prs: [], runs: { [r3]: { own: 0, on_main: 'none' }, [r5]: { own: 2, on_main: 'no', reachable: true }, [r6]: { own: 0, on_main: 'none' }, [r7]: { own: 0, on_main: 'none' } } }));
+  return { r3, r4, r5, r6, r7 };
+}
+const rowOf = (html, id) => html.match(new RegExp(`<tr class="rrow[^"]*" id="node-${id}"[^]*?<!--/row-->`))?.[0] ?? '';
+const cell = (row, label) => row.match(new RegExp(`<td[^>]*data-label="${label}"[^]*?</td>`))?.[0] ?? '';
+const laneRow = (html, name) => html.match(new RegExp(`<article class="lrow[^"]*" id="lane-${name}"[^]*?</article>`))?.[0] ?? '';
+
+test('the payloads, the Runs row and the need-a-look rows past the window, the Lanes row and Archive first on a ready lane', { timeout: 120000 }, async () => {
+  const f = await fixture();
+  try {
+    const { r3, r4, r5, r6, r7 } = scene(f);
+    const a = (await f.get('/api/agents?project=kestrel&window=2h')).data, node = id => a.tree.find(n => n.id === id);
+    assert.equal(node(r3).closure.state, 'closed'); assert.equal(node(r4).closure, undefined, 'a running run has no closure');
+    assert.equal(node(r6).closure.state, 'dirty');
+    assert.ok(node(r5), 'the off-main run is in the payload although it ended 3 days ago (window 2 h)'); assert.equal(node(r5).closure.state, 'off-main');
+    assert.ok(!a.tree.some(n => n.look_more), "fewer than 50 look rows: no n more");
+    const html = renderTab('runs', a, { now: Date.now(), projects: [], runsView: runsViewOf(new URLSearchParams()) });
+    // a stopped, reviewed run with no commit: the check, "made no commit", the review ref and its follower (a button that opens it)
+    const r = rowOf(html, r3), work = cell(r, 'work');
+    assert.match(work, /data-shape="check-ring"/); assert.match(work, /made no commit/);
+    assert.match(cell(r, 'pace'), /duplicate of RUN-1[^]*reviewed DEC-1[^]*data-act="run-open" data-run="RUN-4"/);
+    assert.match(cell(r, 'ahead \/ behind'), /\+0 \/ -2/);
+    // off main, nothing after it: the triangle, counted under "need a look"
+    assert.match(cell(rowOf(html, r5), 'work'), /data-shape="triangle"[^]*2 commits not on main/);
+    assert.match(html, /data-show="look" aria-pressed="true">need a look <b>2<\/b>/, 'the off-main run and the dirty one');
+    // 0 ahead with 6 uncommitted files: the square, never the check
+    assert.match(cell(rowOf(html, r6), 'work'), /data-shape="square"[^]*6 uncommitted files/); assert.doesNotMatch(cell(rowOf(html, r6), 'work'), /check-ring/);
+    assert.equal(rowOf(html, 'RUN-2').match(/data-label="work"[^>]*><\/td>/)?.length, 1, 'a running row shows nothing in work');
+    // the lanes: one closure per row; ready = the check, "ready for archive", Archive first and primary; seabed (6 files) not
+    const l = (await f.get('/api/lanes?project=kestrel')).data, lane = n => l.lanes.find(x => x.name === n);
+    for (const x of l.lanes.filter(x => x.project === 'kestrel')) assert.ok(x.closure, `${x.name} carries its closure`);
+    assert.equal(lane('ready').closure.ready, true); assert.equal(lane('seabed').closure.ready, false);
+    const lh = renderTab('lanes', l, { now: Date.now(), projects: [], laneShow: LANE_SHOW.map(([k]) => k) });
+    const ready = laneRow(lh, 'ready'), sea = laneRow(lh, 'seabed');
+    assert.match(ready, /data-shape="check-ring"[^]*ready for archive/);
+    assert.match(ready, /<div class="rowacts"><button class="primary" data-act="archive"/, 'Archive is the first, primary act');
+    assert.match(sea, /data-shape="square"[^]*6 uncommitted files/); assert.doesNotMatch(sea, /ready for archive/);
+    assert.doesNotMatch(sea, /<div class="rowacts"><button class="primary" data-act="archive"/);
+    // the Runs row of the ready lane's run offers Archive lane (posts /api/lane/archive, runs-acts.mjs)
+    assert.match(cell(rowOf(html, r7), 'work'), /data-act="run-lane-archive" data-project="kestrel" data-lane="ready"/);
+  } finally { await f.done(); }
+});
+
+test('the marks are four different shapes (the SVG differs), so they read without colour; dropped is the muted ring', () => {
+  const svg = s => closureCell({ state: s, mark: MARKS[s], words: s }).match(/<svg[^]*?<\/svg>/)[0].replace(/class="[^"]*"|data-[a-z]+="[^"]*"/g, '');
+  const four = ['closed', 'carried', 'off-main', 'dirty'].map(svg);
+  assert.equal(new Set(four).size, 4); assert.equal(svg('lost'), svg('off-main'), 'lost and off main share the triangle');
+  assert.ok(!four.includes(svg('dropped')));
+  assert.doesNotMatch(closureCell({ state: 'waits-for-review', mark: null, words: 'waits for review' }), /<svg/, 'words only');
+});
+
+test('a skipped checklist item has its own mark in the Lanes open row (never "undefined")', () => {
+  const h = progDetail({ items: [{ title: 'a', state: 'done' }, { title: 'b', state: 'skipped', evidence: 'out of scope' }], pace: { words: 'on track' } });
+  assert.doesNotMatch(h, /undefined/);
+});
