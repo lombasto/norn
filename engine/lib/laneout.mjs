@@ -11,6 +11,7 @@ import { fwd } from './config.mjs';
 import { idNum as num } from './records.mjs';
 import { isLanded } from './deliverables.mjs';
 import { laneIndex } from './laneindex.mjs';
+import { KEYED, inlineAlts } from './qsource.mjs';
 
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
@@ -114,11 +115,10 @@ export function askParts(text) {
   const first = head.match(/^(.+?(?<!\b(?:e\.g|i\.e|vs|etc|cf))[?.!])(?:\s|$)/)?.[1] ?? head;
   return { words: first.replace(/[.]$/, ''), default: d ? d.replace(/[\s.]+$/, '') : null, alts, stage: t.match(/\b(S\d+)\b/)?.[1] ?? null };
 }
-const KEY_RE = [/^\(([A-Za-z0-9]{1,3})\)\s*/, /^option\s+([A-Za-z0-9]{1,3})\s*[:.)-]\s*/i, /^([A-Za-z0-9]{1,2})\)\s+/];
 const REC_RE = /\brecommended\b|\(default\)|\bthe default\b/i;
 /** an ask's nested alternatives -> [{ key, text, rec }] (a key the text writes - "(a)", "Option B:" - kept, else a, b, c ...) */
 export function altsOf(subs) {
-  const out = subs.map((t, i) => { const k = KEY_RE.map(r => t.match(r)).find(Boolean), text = clean(k ? t.slice(k[0].length) : t);
+  const out = subs.map((t, i) => { const k = KEYED.map(r => t.match(r)).find(Boolean), text = clean(k ? t.slice(k[0].length) : t);
     return { key: (k?.[1] ?? String.fromCharCode(97 + i)).toLowerCase(), text, rec: REC_RE.test(text) }; });
   return new Set(out.map(o => o.key)).size === out.length ? out : out.map((o, i) => ({ ...o, key: String.fromCharCode(97 + i) }));
 }
@@ -126,7 +126,11 @@ export function altsOf(subs) {
 const unfenced = lines => { let fence = null; return lines.map(l => { const m = /^\s{0,3}(`{3,}|~{3,})/.exec(l);
   if (m && (!fence || (m[1][0] === fence[0] && m[1].length >= fence.length))) { fence = fence ? null : m[1]; return ''; } return fence ? '' : l; }); };
 const QKEY = /^Q\d+[.:)]\s*/i;
-const ruling = (section, it) => ({ kind: 'ruling', section, line: it.line, text: clean(it.text), ...askParts(it.text), ...(it.subs?.length ? { options: altsOf(it.subs) } : {}) });
+// an ask with no list under it whose text letters its alternatives inline ("X: (a) ...; (b) ... I would take (b)"): those are its options,
+// the one it names recommended, the words before them its title (a sub-heading ask keeps its heading as the title)
+const inline = (a, head = true) => { const s = a.options ? null : inlineAlts(a.text);
+  return s ? { ...a, ...(head && s.head ? { words: s.head } : {}), options: s.alts.map(o => ({ ...o, rec: o.key === s.rec })) } : a; };
+const ruling = (section, it) => inline({ kind: 'ruling', section, line: it.line, text: clean(it.text), ...askParts(it.text), ...(it.subs?.length ? { options: altsOf(it.subs) } : {}) });
 /**
  * ownerAsks(text) -> [{ kind: 'ruling' | 'stopped' | 'not-queued', section, line, text, words?, default?, alts?, stage?, briefs? }]
  * Every ask a NOTES / MERGE-NOTES / plan text makes of the owner: each top-level item of an ask section (or of the list after an ask
@@ -150,13 +154,13 @@ export function ownerAsks(text) {
       for (const s of subs.filter(x => x.level === top)) {
         const send = sectionEnd(lines, heads, s), its = listItems(lines, s.i + 1, send), words = s.text.replace(QKEY, '').trim();
         const prose = clean([words, ...lines.slice(s.i + 1, send).filter(l => l.trim() && !ITEM.test(l) && !/^\s/.test(l) && !HEAD.test(l))].join(' '));
-        push({ kind: 'ruling', section: h.text, line: s.i + 1, text: prose, ...askParts(prose), words, ...(its.length ? { options: altsOf(its.map(it => it.text)) } : {}) });
+        push(inline({ kind: 'ruling', section: h.text, line: s.i + 1, text: prose, ...askParts(prose), words, ...(its.length ? { options: altsOf(its.map(it => it.text)) } : {}) }, false));
       }
       continue;
     }
     const items = listItems(lines, h.i + 1, end);
     if (items.length) for (const it of items) push(ruling(h.text, it));
-    else { const body = clean(lines.slice(h.i + 1, end).join(' ')); if (body) push({ kind: 'ruling', section: h.text, line: h.i + 1, text: body, ...askParts(body) }); }
+    else { const body = clean(lines.slice(h.i + 1, end).join(' ')); if (body) push(inline({ kind: 'ruling', section: h.text, line: h.i + 1, text: body, ...askParts(body) })); }
   }
   const outcome = heads.filter(h => OUTCOME.test(h.text)).at(-1);   // a STOPPED a later DONE / HANDOFF heading answered is no ask
   if (outcome && STOPPED.test(outcome.text)) {
