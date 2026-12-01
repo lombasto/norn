@@ -1,8 +1,8 @@
 # META-PR-FAST (RM-29): the fast check of a pull request, target < 3 min wall: three jobs side by side on one Linux runner each -
 # slop (`norn slop check` of the PR's diff: exit 1 = an open BLOCK finding), norn smoke, and the tests of the files the PR changes plus
-# every test file that imports one (`ci-suite --changed --max all`: lib/cisuite.mjs pickTests, no cap: DEC-a-713, a green PR must mean a
-# green main). The full suite runs after the merge (ci.yml: push to main + nightly), never here; it also covers the tests that depend
-# on a changed file without importing it.
+# every test file that reaches one through the whole import graph or names it in its `// reads:` header (`ci-suite --changed --max all`:
+# lib/cisuite.mjs pickTests { graph }, no cap: DEC-a-713, DEC-a-794, a green PR must mean a green main). The full suite runs after the
+# merge (ci.yml: push to main + nightly), never here; it also covers the tests that depend on a changed file without importing or declaring it.
 name: pr
 
 on:
