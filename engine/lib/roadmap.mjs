@@ -111,9 +111,12 @@ const spanOf = r => { const h = r.history || [], s = h.find(x => x.ev === 'start
 // controller's) whose work then reached main LANDED - its stage reads done. The world's facts, in order: the commit the run ended on
 // (its end record's head) is on main (W.sha; world() asks every such head in its first sha batch), else a deliverable of its lane
 // merged after it ended (a lane carries stages one after another: an EARLIER merge says nothing of a later stage). ts = the merge
-// (the head's: just after the end, its time unknown) for the stuck fold. -> { after, how, ts } | null
-const landedRun = (r, branches, W) => {
-  if (r.state !== 'exited' || r.end?.outcome === 'done') return null;
+// (the head's: just after the end, its time unknown) for the stuck fold. Round 2: only a stage that BUILT something may land (built:
+// one of its runs ended on a head other than the base it started on). A run with no commit ends where it started - on main when its
+// worktree sat there - so without that a stopped plan, a limit or a no-result would read done. Unknown base / head = not proven. -> { after, how, ts } | null
+const madeCommit = r => { const b = r.data?.base, h = r.end?.head; return !!(b && h) && !(b.startsWith(h) || h.startsWith(b)); };
+const landedRun = (r, built, branches, W) => {
+  if (!built || r.state !== 'exited' || r.end?.outcome === 'done') return null;
   const end = runTs(r), after = runWord(r);
   if (r.end?.head && W.sha(r.end.head) === true) return { after, how: `${r.end.head.slice(0, 8)} on main`, ts: end + 1 };
   for (const b of branches) {
@@ -186,10 +189,10 @@ export function derive(node, W) {
   for (const r of [...started].sort((a, b) => runTs(a) - runTs(b))) {
     const key = r.data?.stage || '(run)', k = `${r.data?.lane || ''}/${key}`;
     const s = sm.get(k) || { key, lane: r.data?.lane ?? null, runs: 0 };
-    s.runs++; s.state = runWord(r); s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s); s.last = r;
+    s.runs++; s.state = runWord(r); s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s); s.last = r; s.built ||= madeCommit(r);
   }
   const ran = [...sm.values()], landed = new Map();
-  for (const s of ran) { const l = landedRun(s.last, branches, W); if (l) { s.state = 'done'; s.landed = l; landed.set(s.run, l); } delete s.last; }
+  for (const s of ran) { const l = landedRun(s.last, s.built, branches, W); if (l) { s.state = 'done'; s.landed = l; landed.set(s.run, l); } delete s.last; delete s.built; }
   const word = r => (landed.has(r.id) ? 'done' : runWord(r));
   const planned = (node.stages || []).filter(n => !ran.some(s => firstWord(s.key) === firstWord(n))).map(key => ({ key, lane: null, runs: 0, state: 'planned' }));
   const stages = [...ran, ...planned];
