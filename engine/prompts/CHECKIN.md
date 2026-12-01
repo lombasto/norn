@@ -194,6 +194,7 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   stop rule, time budget, the end: `norn done` / `--outcome stopped --why` / `--outcome handoff --handoff-file`; a hand-off without a `## Read next` list is refused) and its three Ready lines (DoR, policy.dod.ready):
   `Scope: <paths / globs the run may change>`, `Tests: <test files, or a command in backticks>` (the changed files' tests, never the full suite), `Done: <what done means>`; optional `Builds on: <the open work it builds on>` (`none` = it only cites it), read by the launcher's Ready check. At the run end Norn
   runs those Tests + the merge gate itself and checks the tree is clean and inside Scope: only that green record makes a DONE count.
+- A brief's work items go in a numbered list under `## Checklist` (the run's checklist; the worker states each in its NOTES `## Checklist`: `N. done - <evidence>` or `N. not done - <why>`); reading lists and start steps do not.
 - Launch: `META run --lane <l> --stage <S> --round <n> --executor <x> [--agent <a>] --model <m>
   --effort <e> --brief <f> --budget-min <n> [--item RM-n]`. Only these values exist - any other is refused (exit 2, naming the valid ones): <x> = {{executors}};
   <m> per executor = {{models}}; <e> = {{efforts}}; <a> = one of the agents installed here: {{agents}} (no other name - leave --agent out for the default);

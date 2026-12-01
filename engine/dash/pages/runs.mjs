@@ -94,12 +94,20 @@ const ageTip = (n, now) => { const p = n.progress?.pace, s = runStateOf(n), h = 
     h > 0 ? `${h} hand-off${h === 1 ? '' : 's'}` : null, n.progress?.line].filter(Boolean).join(' - '); };
 /** time against the budget as one bar (widgets ageBar) on the shared axis's scale (top); '' with no budget */
 const timeBar = (n, now, top = null, cls = '') => budgetOf(n) ? ageBar({ ran: ranMin(n, now), budget: budgetOf(n), top, cuts: cutsOf(n, now), tip: ageTip(n, now), cls }) : '';
-/** the checklist as at most 5 segments + "n of m"; a worker whose brief has no checklist says so */
-function items(n) {
+/** the checklist as at most 5 segments + its count: a live run's "n of m"; an ended run's line (progress.mjs runProgress: "4 of 5 · 1 not
+ * done", "stopped at 2 of 5"), "not done" in the warn tone, "not stated" muted. '' with no declared checklist */
+function count(n) {
   const g = n.progress;
-  if (!fin(g?.total) || !g.total) return runKindOf(n) === 'worker' && runStateOf(n) !== 'queued' ? '<span class="ritems small mute">no checklist</span>' : '';
-  const k = Math.min(5, g.total), done = Math.round(k * g.done / g.total);
-  return `<span class="ritems small"><span class="segs" aria-hidden="true">${Array.from({ length: k }, (_, i) => `<i${i < done ? ' class="on"' : ''}></i>`).join('')}</span>${esc(`${g.done} of ${g.total}`)}</span>`;
+  if (!fin(g?.total) || !g.total) return '';
+  const k = Math.min(5, g.total), done = Math.round(k * g.done / g.total), live = runStateOf(n) === 'running';
+  const words = live || !g.line ? esc(`${g.done} of ${g.total}`) : g.line.split(' · ').map(w => / not done$/.test(w) ? `<span class="warn">${esc(w)}</span>` : / not stated$/.test(w) ? `<span class="mute">${esc(w)}</span>` : esc(w)).join(' · ');
+  return `<span class="ritems small"><span class="segs" aria-hidden="true">${Array.from({ length: k }, (_, i) => `<i${i < done ? ' class="on"' : ''}></i>`).join('')}</span>${words}</span>`;
+}
+/** the row's checklist: a live worker with no declared checklist says so; an ended run leads with its Done check (run-closure S2) */
+function items(n) {
+  const s = runStateOf(n);
+  if (s === 'running') return count(n) || (runKindOf(n) === 'worker' ? '<span class="ritems small mute">no checklist</span>' : '');
+  return s === 'queued' ? '' : `${n.dod_ready || n.dod ? dodChips(n.dod_ready, n.dod) : ''}${count(n)}`;
 }
 // why it ended, in words: a lost heartbeat, who stopped it and why (the launcher is the default: not named), a hand-off and what came next
 const stopWords = s => !s ? '' : s.ev === 'lost' ? `lost: ${s.why ?? 'no heartbeat'}` : [s.why, s.by && s.by !== 'launcher' ? `by ${s.by}` : null].filter(Boolean).join(' · ');
@@ -131,7 +139,7 @@ function ageCell(n, ctx) {
   const v = s === 'queued' ? (fin(t.queued_min) ? `waited ${fmtMin(t.queued_min)}` : dash) : `${ran}${s !== 'running' && fin(t.ended_min) ? `<div class="small mute">ended ${fmtMin(t.ended_min)} ago</div>` : ''}`;
   return `<td class="rage" data-label="age">${v}</td>`;
 }
-// pace: a live run's pace chip, time bar, checklist and why slow (or what it does now); an ended run's checklist and why it ended;
+// pace: a live run's pace chip, time bar, checklist and why slow (or what it does now); an ended run's Done check, its stated checklist and why it ended;
 // a queued run's estimate, start, hold-ups and the priority control (Plan's Up next, now here and on Lanes)
 function paceCell(n, d) {
   const s = runStateOf(n);
@@ -182,7 +190,8 @@ const viewOf = id => runView.run === id ? runView : { view: 'feed', kind: 'tools
 const viewBar = v => `<div class="rd-views fchips" role="group" aria-label="View">${RUN_VIEWS.map(([k, t]) => `<button class="hf" data-act="run-view" data-view="${k}" aria-pressed="${k === v}">${t}</button>`).join('')}</div>`;
 const viewSec = (k, on, html) => `<div class="rd-view" data-view="${k}"${on ? '' : ' hidden'}>${html}</div>`;
 const FOLD = 3;   // the Summary's checklist: the first 3 items, the rest behind "n more"
-const itemLi = i => `<li class="it-${esc(i.state)}"><span class="small mute">${esc(i.state === 'done' ? 'done' : i.state === 'doing' ? 'now' : '')}</span> ${esc(i.title)}</li>`;
+// a skipped item (the worker stated "N. not done - <why>") shows its why
+const itemLi = i => `<li class="it-${esc(i.state)}"><span class="small mute">${esc(i.state === 'done' ? 'done' : i.state === 'doing' ? 'now' : i.state === 'skipped' ? 'not done' : '')}</span> ${esc(i.title)}${i.state === 'skipped' && i.evidence ? ` <span class="small">- ${esc(i.evidence)}</span>` : ''}</li>`;
 function runDoc(n, d, ctx) {
   const v = viewOf(n.id), sec = v.view === 'activity' || v.view === 'feed' ? 'live' : v.view, now = ctx.now, s = runStateOf(n), live = s === 'running', g = n.progress, p = g?.pace, at = `data-project="${esc(n.project)}" data-run="${esc(n.id)}"`;
   const follow = n.handoff?.run && n.handoff.run !== n.id ? `<button data-act="run-open" data-run="${esc(n.handoff.run)}">Follow ${esc(n.handoff.run)}</button>` : '';
@@ -201,7 +210,7 @@ function runDoc(n, d, ctx) {
     <span class="mute">outcome</span><span>${stateChip(n)}${n.outcome ? ` <span class="mono">${esc(n.outcome)}</span>` : ''}</span>
     ${n.stop ? `<span class="mute">why</span><span>${esc(stopWords(n.stop))}</span>` : ''}
     <span class="mute">ran</span><span>${rtime(n, now)}${fin(runTimes(n, now).ended_min) ? ` · ended ${fmtMin(runTimes(n, now).ended_min)} ago` : ''}</span>
-    ${g?.total ? `<span class="mute">items</span><span>${items(n)}</span>` : ''}${n.dod_ready || n.dod ? `<span class="mute">tests</span><span>${dodChips(n.dod_ready, n.dod)}</span>` : ''}
+    ${g?.total ? `<span class="mute">items</span><span>${count(n)}</span>` : ''}${n.dod_ready || n.dod ? `<span class="mute">tests</span><span>${dodChips(n.dod_ready, n.dod)}</span>` : ''}
     ${n.handoff ? `<span class="mute">next</span><span>${hoChip(n.handoff, n.id)}</span>` : ''}</div></section>` : '';
   const list = (g?.items || []).length ? `<section class="rd-sec"><h3>Checklist <span class="small mute">${esc(`${g.done ?? 0} of ${g.total ?? g.items.length}`)}</span></h3>
     ${live && g.line ? `<p class="small rd-now"><b>Now</b> ${esc(g.line)}</p>` : ''}<ol class="rd-items">${g.items.slice(0, FOLD).map(itemLi).join('')}</ol>
