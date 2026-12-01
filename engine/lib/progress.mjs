@@ -49,18 +49,21 @@ const fileItem = (f, its) => { const w = stems(base(f).replace(/\.(test\.)?[a-z]
 
 // ---------- the brief ----------
 const plain = s => String(s ?? '').replace(/\*\*/g, '').replace(/`/g, '').trim();
+const CHECK_HEAD = /^#+\s*checklist\s*$/i;
+/** the lines under the first heading that matches head, up to the next heading ([] with no such heading) */
+const section = (lines, head) => { const i = lines.findIndex(l => head.test(l.trim())); if (i < 0) return []; const j = lines.findIndex((l, k) => k > i && /^#+\s/.test(l)); return lines.slice(i + 1, j < 0 ? undefined : j); };
 /**
- * briefPlan(text) -> { items [{ n, title, text }], budget_min | null, done: the Done line | null }. The items are the brief's FIRST
- * numbered list (1., 2., ... in order; a later list that starts at 1 again is not read); the title is the bold lead ("**Pace**: ...")
+ * briefPlan(text) -> { items [{ n, title, text }], budget_min | null, done: the Done line | null }. The items are the numbered list
+ * under the brief's heading "Checklist" (any level, the word alone, any case; 1., 2., ... in order, up to the next heading); no such
+ * heading = no items (run-closure S2: a reading list or start steps are not work items). The title is the bold lead ("**Pace**: ...")
  * or the words up to the first colon / dash.
  */
 export function briefPlan(text) {
   const items = [], lines = String(text ?? '').split(/\r?\n/);
-  for (const l of lines) {
+  for (const l of section(lines, CHECK_HEAD)) {
     const m = l.match(/^ {0,2}(\d+)[.)]\s+(.+)$/);
     if (!m) continue;
     const n = Number(m[1]);
-    if (n === 1 && items.length) break;
     if (n !== items.length + 1) continue;
     const t = m[2], bold = t.match(/^\*\*(.+?)\*\*/);
     const title = plain(bold ? bold[1] : t.split(/:\s|\s[-–]\s/)[0]).replace(/[:.]$/, '').slice(0, 80);
@@ -132,22 +135,32 @@ export function doneLines(notes) {
   return out;
 }
 /**
- * checklist({ plan, mails, work, notes, now }) -> [{ n, title, mail?, state: done | doing | todo, evidence }]. mails: the lane's mail
- * records sent after the stage's first session started (a mail added scope). notes: the run's NOTES text.
+ * statedTicks(notes) -> { ticks: Map n -> [state, evidence], rest: the NOTES without that section }: the worker's own word on each item,
+ * its NOTES section "Checklist": "N. done - <evidence>" (done) or "N. not done - <why>" (skipped)
+ */
+export function statedTicks(notes) {
+  const lines = String(notes ?? '').split(/\r?\n/), sec = section(lines, CHECK_HEAD), ticks = new Map();
+  for (const l of sec) { const m = l.match(/^\s*(\d+)[.)]\s+(not\s+done|done)\b\s*(?:[-–—:]\s*)?(.*)$/i); if (m && !ticks.has(Number(m[1]))) ticks.set(Number(m[1]), [/^not/i.test(m[2]) ? 'skipped' : 'done', m[3].trim() || null]); }
+  return { ticks, rest: sec.length ? lines.filter(l => !sec.includes(l)).join('\n') : String(notes ?? '') };
+}
+/**
+ * checklist({ plan, mails, work, notes, now }) -> [{ n, title, mail?, state: done | doing | todo | skipped, evidence, stated? }]. mails: the
+ * lane's mail records sent after the stage's first session started (a mail added scope). notes: the run's NOTES text; its stated lines
+ * (statedTicks) win, the commit / NOTES / test evidence ticks the items with none.
  */
 export function checklist({ plan, mails = [], work = workInit(), notes = '', now = Date.now() } = {}) {
   const its = [...(plan?.items || []).map(x => ({ n: x.n, title: x.title, words: stems(x.text), tw: stems(x.title) })),
     ...mails.map((m, i) => ({ n: (plan?.items?.length || 0) + i + 1, mail: m.id, title: `${m.id}: ${m.data?.subject ?? ''}`, words: stems(m.data?.subject), tw: stems(m.data?.subject) }))];
-  const ev = new Map(), put = (it, e) => { if (!ev.has(it.n)) ev.set(it.n, e); };
+  const { ticks, rest } = statedTicks(notes), ev = new Map([...ticks].filter(([n]) => its.some(it => it.n === n))), put = (it, e) => { if (!ev.has(it.n)) ev.set(it.n, e); };
   for (const c of work.commits) for (const it of named(c.subject, its)) put(it, ['done', `commit ${c.sha.slice(0, 7)} "${c.subject.slice(0, 70)}"`]);
-  for (const l of doneLines(notes)) for (const it of named(l, its)) put(it, ['done', `NOTES: "${l.replace(/^[-*]\s+/, '').slice(0, 70)}"`]);
+  for (const l of doneLines(rest)) for (const it of named(l, its)) put(it, ['done', `NOTES: "${l.replace(/^[-*]\s+/, '').slice(0, 70)}"`]);
   for (const x of work.calls) if (x.kind === 'test' && x.ok && x.counts && x.counts.fail === 0 && x.counts.pass > 0)
     for (const f of x.files) { const it = fileItem(f, its); if (it) put(it, ['done', `passing ${f}`]); }
   const edits = work.calls.filter(x => x.kind === 'edit' && x.ok && Date.parse(x.end) >= now - STALE_MIN * 60000).reverse();
   for (const x of edits) for (const it of x.files.map(f => fileItem(f, its)).filter(Boolean)) put(it, ['doing', `editing ${base(x.files[0])} ${fmtMin(mins(now - Date.parse(x.end)))} ago`]);
-  return its.map(it => { const [state, evidence] = ev.get(it.n) ?? ['todo', null]; return out(it, state, evidence); });
+  return its.map(it => { const [state, evidence] = ev.get(it.n) ?? ['todo', null]; return out(it, state, evidence, ticks.has(it.n)); });
 }
-const out = (it, state, evidence) => ({ n: it.n, title: it.title, ...(it.mail ? { mail: it.mail } : {}), state, evidence });
+const out = (it, state, evidence, stated) => ({ n: it.n, title: it.title, ...(it.mail ? { mail: it.mail } : {}), state, evidence, ...(stated ? { stated: true } : {}) });
 
 /** what the run is doing now: its newest call (the open one if it has one) -> 'testing' | 'editing' | 'committing' | null, + its files */
 function nowDoing(work, now) {
@@ -255,10 +268,13 @@ export function runProgress(run, { runs = {}, brief = null, notes = null, mails 
   const plan = briefPlan(brief), added = run.data?.kind === 'checkin' ? [] : mails.filter(m => Date.parse(m.created) >= Date.parse(first.created)).sort((a, b) => num(a.id) - num(b.id));
   const end = live ? now : Date.parse(endOf(run) ?? '') || now;
   const items = checklist({ plan, mails: added, work, notes, now: end }), done = items.filter(x => x.state === 'done').length;
+  const skipped = items.filter(x => x.state === 'skipped').length, unstated = items.filter(x => !x.stated).length, n = items.length;
   const doing = live ? nowDoing(work, now) : null;
   const tw = items.map(it => ({ ...it, tw: stems(it.title) })), which = doing && doing.files.map(f => fileItem(f, tw)).find(it => it && it.state !== 'done');
-  const line = (items.length ? `${done} of ${items.length} items done` : 'no numbered items in the brief')
-    + (doing ? `, ${doing.verb}${which ? ` item ${which.n}` : ''}` : !live && run.end?.outcome ? ` · ${run.end.outcome}` : '');
+  // an ended run's line (run-closure S2): DONE says what the worker stated, never a guessed part count; no declared checklist = no line
+  const line = live ? (n ? `${done} of ${n} items done` : 'no numbered items in the brief') + (doing ? `, ${doing.verb}${which ? ` item ${which.n}` : ''}` : '')
+    : !n ? '' : run.end?.outcome !== 'done' ? `${run.end?.outcome ?? 'stopped'} at ${done} of ${n}`
+    : done === n ? `${n} of ${n}` : [`${done} of ${n}${unstated ? ' confirmed' : ''}`, skipped ? `${skipped} not done` : null, unstated ? `${unstated} not stated` : null].filter(Boolean).join(' · ');
   // pace: every session of the stage counts; the budget is the brief's (else the run's own)
   const elapsed = sess.reduce((s, x) => s + ((x.id === run.id ? end : Date.parse(endOf(x) ?? '') || end) - Date.parse(x.created)), 0) / 60000;
   const budget = plan.budget_min ?? run.data?.budget_min ?? null, est = estimate(run, runs), moved = lastMove(work);
@@ -287,7 +303,7 @@ export function runProgress(run, { runs = {}, brief = null, notes = null, mails 
     line: why.length ? `${state === 'on track' ? 'time goes to' : state}: ${why.join('; ')}` : null };
   const moving = !!testing || (!!moved && Date.parse(moved) >= now - stall_min * 60000);
   const alarms = guard.map(g => ({ id: g.id, state: g.state, ...alarmWords(g, { test_share: ts, ctx, moving }) }));
-  return { run: run.id, line, items, done, total: items.length, now: doing ? { verb: doing.verb, item: which?.n ?? null } : null, pace, slow, alarms, done_when: plan.done };
+  return { run: run.id, line, items, done, total: n, skipped, unstated, now: doing ? { verb: doing.verb, item: which?.n ?? null } : null, pace, slow, alarms, done_when: plan.done };
 }
 
 // ---------- a test running now ----------
