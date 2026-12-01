@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { planMigration, runMigration, readSources, MigrationError, planRunBase } from '../engine/lib/migrate.mjs';
-import { loadState, readEvents, recordsFile, fold } from '../engine/lib/records.mjs';
+import { loadState, readEvents, recordsFile, fold, record } from '../engine/lib/records.mjs';
 import { renderQuestions } from '../engine/lib/views.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -108,4 +108,28 @@ test('planRunBase: a recorded Done-check base is used; no recorded start commit 
     'RUN-5': r('RUN-5', { outcome: 'killed', dod: { base: D } }),   // no end.head
   };
   assert.deepEqual(planRunBase(items, { now }), [{ id: 'RUN-1', base: D }]);
+});
+
+// run-closure S3: the `base` run event stores planRunBase's answer (fold -> data.base); norn migrate --run-base --dry-run writes nothing
+test('CLI: norn migrate --run-base: --dry-run lists and writes nothing; the real run records a base event that folds into data.base', () => {
+  const s = tmp(), H = 'b'.repeat(40), D = 'd'.repeat(40);
+  const rec = (ev, data, id) => record(s, { kind: 'run', ev, id, by: 'launcher', data }, { views: false });
+  const done = rec('start', { kind: 'worker', executor: 'claude', lane: 'x' }).id;
+  rec('end', { exit: 0, outcome: 'done', head: H, dod: { base: D } }, done);
+  const bare = rec('start', { kind: 'worker', executor: 'claude', lane: 'y' }).id;
+  rec('end', { exit: 0, outcome: 'stopped', head: H }, bare);
+  const env = { ...process.env }; delete env.META_RUN_ID; delete env.META_STATE;
+  const cli = (...a) => spawnSync(process.execPath, [META, 'migrate', '--run-base', '--state', s, ...a], { env, encoding: 'utf8' });
+  const before = fs.readFileSync(recordsFile(s, 'run'), 'utf8');
+  const dry = cli('--dry-run');
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.ok(dry.stdout.split('\n').includes(`${done} base ${D.slice(0, 12)} (dry run)`), dry.stdout);
+  assert.match(dry.stdout, /run-base: 1 run would get a start commit/);
+  assert.equal(fs.readFileSync(recordsFile(s, 'run'), 'utf8'), before, 'a dry run writes nothing');
+  const real = cli();
+  assert.equal(real.status, 0, real.stderr); assert.match(real.stdout, /run-base: 1 run got a start commit/);
+  const st = loadState(s);
+  assert.equal(st.items[done].data.base, D); assert.equal(st.items[bare].data.base, undefined, 'no recorded start commit: no base');
+  assert.ok(st.items[done].history.some(h => h.ev === 'base' && h.by === 'migration'));
+  assert.match(cli().stdout, /run-base: 0 runs got/, 'a second run finds nothing left');
 });
