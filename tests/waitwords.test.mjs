@@ -83,6 +83,7 @@ const LITERAL = {
   'usage: RATE_OK=0': ['usage', /^held: usage over the hourly cap$/],
   'usage: weekly 95.2 % >= guard 95 %': ['usage', /^held: weekly usage at the stop \(95\.2 % of 95 %\)$/],
   'usage: Fable 96.0 % >= guard 95 %': ['usage', /^held: Fable usage at the stop \(96\.0 % of 95 %\)$/],   // model-limits S2b: a calibrated model at the weekly stop
+  'usage: Fable 96 % >= guard 95 %': ['usage', /^held: Fable usage at the stop \(96 % of 95 %\)$/],   // round 2: an as-calibrated reading (no rate), the same term
   'usage: Fable unknown': ['usage', /^held: Fable usage not measured$/],
   'usage: api spend $212.00 in 24 h >= cap $200.00': ['usage', /^held: API spend \$212\.00 in 24 h reached the \$200\.00 daily cap$/],
   'limit: claude out of quota until 2026-11-19T14:00:00.000Z (RUN-7: You have hit your limit) - route the work to an open executor instead (codex-sol)': ['quota', /^held: claude is out of quota until 2026-11-19 14:00Z$/],
@@ -129,6 +130,10 @@ test('literal samples: every term kind has its code and words, never the raw ter
   assert.match(fab.reason, /Fable usage \(96\.0 %\) reached the weekly stop \(95 %\)/);
   assert.equal(fab.clears, 'by itself at the weekly reset (2026-12-02 14:00Z)');
   assert.equal(fab.fix, 'wait for the reset, or route Fable work elsewhere (policy.fallbacks)');
+  const cal = waitWords('usage: Fable 96 % >= guard 95 %', { status: '- model reading fable: Fable 96 % as calibrated at 2026-11-30T09:00:00Z (does not advance: no rate yet; ...); reset 2026-12-02T14:00Z\n' });
+  assert.equal(cal.reason, "the week's Fable usage (96 %) reached the weekly stop (95 %); the reading is as calibrated at 2026-11-30T09:00:00Z and does not advance (no rate yet)");
+  assert.equal(cal.fix, "calibrate Fable again with today's per cent (norn calib --pct N --model fable), or wait for the reset; or route Fable work elsewhere (policy.fallbacks)");
+  assert.doesNotMatch(waitWords('usage: Fable unknown').fix, /under 10 %/, 'a calibration under 10 % is no longer unknown');
   assert.equal(waitWords('reserved: the free Claude slot is kept for other (reserve_claude_workers, 1 owed)').setting, 'reserve_claude_workers');
 });
 
