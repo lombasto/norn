@@ -51,7 +51,7 @@ function lostRun(specO) {
   fs.mkdirSync(path.join(state, 'hb'), { recursive: true }); fs.mkdirSync(path.join(state, 'runs'), { recursive: true });
   const id = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'demo' } }).id;
   fs.writeFileSync(path.join(state, 'runs', id + '.spec.json'), JSON.stringify(old({ state, run: id, resumes: 0, policy: { auto_resume_max: 2 }, ...specO(t) })));
-  fs.writeFileSync(hbPath(state, id), JSON.stringify({ run: id, ts: new Date().toISOString(), supervisor_pid: spawnSync(process.execPath, ['-e', '']).pid }));
+  fs.writeFileSync(hbPath(state, id), JSON.stringify({ run: id, ts: new Date().toISOString(), supervisor_pid: spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid }));
   sweepLost(state, { load: () => 0 });
   return { t, state, id };
 }
