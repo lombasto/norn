@@ -88,7 +88,13 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   A row with an open pull request is not asked about before policy.pr.stuck_h (the PR is the ask: GitHub merges it when its checks pass, policy.pr.auto_merge; off or refused, the owner merges it); for a closed or stuck one the tick asks by itself.
 - Rule it like any Q: merge = through its pull request (an install session when native; nobody merges or pushes main by hand); batch =
   `META deliverables park DLV-n --why "batched: <install>"`; park = `--why "<the owner's reason>"`; drop (work that will not land: only on the owner's
-  answer or a DEC / DIR naming the DLV) = `META deliverables drop DLV-n --why W`. Then `META rec apply`.
+  answer or a DEC / DIR naming the DLV) = `META deliverables drop DLV-n --why W`; its merge reverted on main (git still reads it merged) =
+  `META deliverables revert DLV-n --commit <revert sha> --why W` (it reads DONE again until a new DONE or merge). Then `META rec apply`.
+- Reverts the tick records by itself: a commit on main whose message says "This reverts commit <sha>" of a deliverable's latched merge
+  commit, when that commit is the whole deliverable, is a `revert` event (and a revert of that revert latches it merged again). One it
+  cannot be sure of (a fast-forward / squash / rebase tip, or a commit that came in by the merge without naming it) is a digest row
+  "possible revert of DLV-n" for 72 h: rule it with the revert verb above, or leave it. A revert by hand that names no commit: nobody
+  finds it but you.
 - Resolve: each row `META deliverables --resolve` lists (DONE, merge rehearsal conflicts or > resolve_behind behind main, not native, open, no live resolve run): `META deliverables resolve DLV-n` once (one cheap run on its own worktree via `norn run --queue`; it refuses native = install-session work).
 
 ## 2d. CI red on main (META-CIWATCH; the digest's "CI red on main" row: run, sha, failing tests; STATUS `CI main:` line)
