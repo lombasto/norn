@@ -97,8 +97,9 @@ const famLabel = f => f.charAt(0).toUpperCase() + f.slice(1);   // a catalogue f
 /** model-limits S2a (PLAN-S2 4.2): a usage reading per catalogue family with budget model_calib.<family>.pct + time_utc. No stored rate:
  * per = the family's cache reads over [week start of the calibration, calibration) / pct (pct >= 10, as norn calib); the anchor and the
  * base follow weeklyEstimate (the calibration inside the current week: base pct; else the week start: base 0). Node runs carry no model.
- * Returns { models: [{ family, label, pct, at, state ('ok' | 'too little' | 'no reset'), inWeek, anchor, per, cr, reading }], uncalibrated,
- * next }; reading is null unless state is 'ok'. No calibrated family = no transcript read. */
+ * Returns { models: [{ family, label, pct, at, state ('ok' | 'too little' | 'no reset'), inWeek, anchor, per, cr, reading, asCalibrated }],
+ * uncalibrated, next }; reading (the rated one) is null unless state is 'ok'; asCalibrated is the reading of the two other states (DEC-a-821:
+ * no rate, so the calibrated per cent while its own week lasts, 0 % in a later week), null for 'ok'. No calibrated family = no transcript read. */
 export function modelReadings(o, now = new Date()) {
   const B = o.budget || {}, cal = B.model_calib || {}, resetIso = parseReset(B.reset), resetMs = Date.parse(resetIso ?? '');
   const weekStartMs = Number.isFinite(resetMs) ? weekStart(resetMs, now.getTime()) : null;
@@ -106,23 +107,25 @@ export function modelReadings(o, now = new Date()) {
   const models = BUILT_IN.families.filter(isCal).map(family => {
     const { pct, time_utc: at } = cal[family], atMs = Date.parse(at), label = famLabel(family);
     const inWeek = weekStartMs === null || !(atMs < weekStartMs), anchor = new Date(inWeek ? atMs : weekStartMs);
-    const base = { family, label, pct, at, inWeek, anchor, per: null, cr: null, reading: null };
+    const base = { family, label, pct, at, inWeek, anchor, per: null, cr: null, reading: null, asCalibrated: inWeek ? pct : 0 };
     if (weekStartMs === null) return { ...base, state: 'no reset' };
     const win = pct >= 10 ? accountCacheR(o, weekStart(resetMs, atMs), { until: atMs }).byFamily[family] || 0 : 0;
     if (!win) return { ...base, state: 'too little' };
     const per = win / pct, cr = accountCacheR(o, anchor.getTime()).byFamily[family] || 0;
-    return { ...base, state: 'ok', per, cr, reading: (inWeek ? pct : 0) + cr / per };
+    return { ...base, state: 'ok', per, cr, reading: (inWeek ? pct : 0) + cr / per, asCalibrated: null };
   });
   return { models, uncalibrated: BUILT_IN.families.filter(f => !isCal(f)), next: resetIso ? nextReset(resetIso, now.getTime()) : null };
 }
-// the STATUS words of modelReadings (PLAN-S2 4.2): one line per calibrated family, one for the rest
+// the STATUS words of modelReadings (PLAN-S2 4.2): one line per calibrated family, one for the rest. A reading with no rate (DEC-a-821)
+// prints its number without the ~ (as entered, not estimated) so usageguard.modelHold reads it with the rated one's expression
 function modelLines(m, B) {
   const M = x => `${N(x / 1e6, 1)}M`, reset = m.next ? utcMin(new Date(m.next)) : ps(B.reset);
+  const fix = x => (x.state === 'no reset' ? 'no weekly reset set: Settings > Weekly reset' : 'a reading under 10 % cannot set the rate: calibrate again at >= 10 %');
   return [...m.models.map(x => `- model reading ${x.family}: ${x.state === 'ok'
     ? `${x.label} ~${N(x.reading, 1)} % (${x.inWeek ? `calib ${x.pct} % at ${x.at}; ${x.label} cache reads ${M(x.cr)} since then`
       : `new week: base 0 %; calib ${x.pct} % at ${x.at}; ${x.label} cache reads ${M(x.cr)} since week start ${utcMin(x.anchor)}`} at ${M(x.per)} per 1 %); reset ${reset}`
-    : x.state === 'no reset' ? `${x.label} ${x.pct} % at ${x.at} (no weekly reset set: Settings > Weekly reset)`
-    : `${x.label} ${x.pct} % at ${x.at} (a reading under 10 % cannot set the rate: calibrate again at >= 10 %)`}`),
+    : x.inWeek ? `${x.label} ${x.asCalibrated} % as calibrated at ${x.at} (does not advance: no rate yet; ${fix(x)})${m.next ? `; reset ${reset}` : ''}`
+    : `${x.label} 0 % (new week; calib ${x.pct} % at ${x.at} no longer counts; no rate yet: calibrate again at >= 10 %); reset ${reset}`}`),
   ...(m.uncalibrated.length ? [`- model readings not calibrated: ${m.uncalibrated.join(', ')} (norn calib --pct N --model <family>, or Settings > Usage calibration)`] : [])];
 }
 // the weekly since line's split: the families with cache reads, biggest first ('' when no record named a known model)
