@@ -43,7 +43,12 @@ export function orphanHolds(procs = listProcs()) {
  *  supervisor is gone (a supervisor killed while its hold started: the hold names no mkTmp dir); -> the killed [{ pid, name, cmd }] */
 export function reapTmp() {
   const procs = listProcs(), left = [...procsNaming(ever, procs), ...orphanHolds(procs)];
-  for (const p of left) killTree(p.pid);
+  const kills = left.map(p => ({ pid: p.pid, tree: killTree(p.pid).map(r => r.pid) }));
+  // CI 46549603300: a leftover's red could not tell a scan that missed it from a kill that did not take - each dir keeps the evidence
+  const after = left.length ? procsNaming(ever) : [];
+  const rec = JSON.stringify({ at: new Date().toISOString(), pid: process.pid, listed: procs.length, named: left.map(({ pid, ppid, cmd }) => ({ pid, ppid, cmd })),
+    kills, left: after.map(({ pid, ppid, cmd }) => ({ pid, ppid, cmd })) });
+  for (const b of ever) if (fs.existsSync(b)) { try { fs.writeFileSync(path.join(b, 'reap.json'), rec + '\n'); } catch { /* a dir going away: the reap goes on */ } }
   return left;
 }
 process.on('exit', () => { if (ever.length) reapTmp(); });
