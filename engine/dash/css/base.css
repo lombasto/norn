@@ -14,17 +14,57 @@
   --ok:#4ade80;--ok-bg:#16301f;--run:#7aa2ff;--run-bg:#1b2747;--warn:#facc15;--warn-bg:#3a3214;--bad:#f87171;--bad-bg:#3d1c1c;--codex:#b794f6;--codex-bg:#2d2145;--bar:#3a4048;--on-accent:#121417;--shadow:rgba(0,0,0,.14);--zebra:color-mix(in srgb,var(--soft) 45%,transparent)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums}
-header{display:flex;align-items:center;gap:16px;padding:10px 20px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+header{display:flex;align-items:center;gap:12px;padding:10px 20px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
 header h1{font-size:15px;margin:0;font-weight:650}
 /* A-15: a header button never breaks onto 2 lines */
-header button,header select{white-space:nowrap}
-/* UI redesign 2026-11-20: the header's worker pool (widgets.mjs poolLine), the check-ins group box (status, Pause, Run tick now) and the
-   cog that opens Settings over the page (#setview, a wide drawer) */
-.pool{display:flex;gap:4px 6px;flex-wrap:wrap;white-space:nowrap}.pool>span{cursor:default}.pool .psep{color:var(--mute)}
-.ckbox{display:flex;align-items:center;gap:8px;margin:-6px 0 0;padding:0 8px 4px;border:1px solid var(--line);border-radius:6px}
-.ckbox legend{font-size:11px;color:var(--mute);padding:0 4px}.ckbox button{white-space:normal;min-width:6.5em}#status{min-width:15em}
-/* the picker gives up width before the check-ins status does: the status stays 2-3 lines (not one word a line) with a project picked */
-header #project{min-width:14em}
+header button{white-space:nowrap}
+/* UI redesign 2026-11-20 + header-agents S5: the header's Workers box (widgets.mjs workersBox: the project picker and the agent line),
+   the check-ins group box (status, Pause, Run tick now) and the cog that opens Settings over the page (#setview, a wide drawer).
+   No spacer element: the first item past the Workers box that is on screen takes the free room (margin-left:auto) */
+header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
+/* below 1280 px the Workers box drops merge and Codex from its closed lines (the list keeps them); from 1100 px the Check-ins status
+   gives up width (…); below it the header wraps the Check-ins box to a second row rather than scroll sideways (its buttons never wrap) */
+@media (max-width:1279px){.wkbox .px{display:none}}@media (max-width:1099px){header{flex-wrap:wrap}}
+/* the Check-ins box stays one line: its buttons never wrap; short of room its status loses its tail to … (the full text in its title) */
+.ckbox{display:flex;align-items:center;gap:8px;margin:-6px 0 0;padding:0 8px 4px;border:1px solid var(--line);border-radius:6px;flex:0 1 auto;min-width:0}
+.ckbox legend{font-size:11px;color:var(--mute);padding:0 4px}.ckbox button{white-space:nowrap;flex:none}
+#status{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:9em}
+/* the Workers box: the Check-ins box's look; ONE grid, the totals line and the combobox row share its columns (subgrid) */
+.wkbox{position:relative;display:block;margin:-6px 0 0;padding:0 6px 5px;border:1px solid var(--line);border-radius:6px;flex:none;min-width:0}
+.wkbox legend{font-size:11px;color:var(--mute);padding:0 4px}
+.wkg{display:grid;grid-template-columns:repeat(6,auto);gap:2px 7px;align-items:center;font-size:12px;white-space:nowrap}
+.wktot,.wkrow{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center}
+.wktot{padding:0 8px;cursor:default}
+.wkrow{padding:2px 7px;border:1px solid var(--field-line);background:var(--soft);color:var(--ink);font:inherit;font-size:12px;text-align:left;cursor:pointer;min-height:0;border-radius:4px}
+.wkrow:hover,.wkrow[aria-expanded=true]{background:var(--bg)}.wkrow:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.wkrow .wspan{grid-column:2/-2}
+.who{display:flex;align-items:center;gap:6px;min-width:0}.wkrow .nm{font-size:15px;font-weight:700}
+.wn{display:inline-flex;align-items:center;gap:5px}.wst b,.wn b{font-weight:650}.wq{color:var(--mute);cursor:help}.wold{color:var(--warn)}
+.chev{display:inline-block;width:7px;height:7px;border-right:2px solid var(--ink);border-bottom:2px solid var(--ink);transform:translateY(-2px) rotate(45deg);justify-self:end;margin-left:2px}
+.wkrow[aria-expanded=true] .chev{transform:translateY(2px) rotate(225deg)}
+/* the slot meter (one cell per slot: filled = in use) and the marks; norn.css swaps the marks for the owner's state tokens */
+.wsl{display:inline-flex;gap:2px}.wsl i{width:5px;height:11px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--field-line)}.wsl i.use{background:var(--accent);box-shadow:none}
+.wmk{display:inline-block;flex:none}
+.wmk.running{width:0;height:0;border-left:8px solid var(--accent);border-top:5px solid transparent;border-bottom:5px solid transparent}
+.wmk.idle{width:10px;height:10px;border:2px solid var(--mute);border-radius:50%}
+.wmk.parked{width:9px;height:10px;border-left:3px solid var(--warn);border-right:3px solid var(--warn)}
+.wtag{font:600 10.5px/1 system-ui,sans-serif;padding:2px 4px;border:1px solid var(--warn);color:var(--warn);flex:none}
+/* home b: a chip on the box's top edge, opposite the legend (it costs no width and no height) */
+.whb{position:absolute;top:-17px;right:10px;display:inline-flex;align-items:center;gap:5px;padding:0 5px;background:var(--panel);font-size:11.5px;line-height:16px;cursor:default}
+/* the open list: our own listbox. The head, Total, home b and the foot stay put; past 8 projects the project rows scroll inside */
+.wklist{position:absolute;left:-1px;top:100%;margin-top:6px;z-index:5;width:max(100%,540px);background:var(--panel);border:1px solid var(--line);box-shadow:0 6px 18px var(--shadow);font-size:12.5px;white-space:nowrap}
+.lr{display:grid;grid-template-columns:16px minmax(0,1fr) 112px 46px 46px 46px;align-items:center;gap:0 8px;padding:0 12px;min-height:30px}
+.lr.hd{min-height:24px;font-size:11px;color:var(--mute)}.lr .n{text-align:right}
+.lr .nm{font-weight:650;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.lr[role=option]{cursor:pointer}.lr[role=option]:hover,.lr.act{background:var(--soft)}
+.lr[aria-selected=true]{box-shadow:inset 3px 0 0 var(--ink)}.lr[aria-selected=true] .nm{font-weight:800}
+.scr{max-height:240px;overflow-y:auto;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+/* a long list's scrollbar takes the rows' right padding, so their numbers stay under the head's (the phone's scrollbar overlays) */
+@media (min-width:701px){.wklist.long .scr{scrollbar-width:thin}.wklist.long .scr .lr{padding-right:1px}}
+.wnote{padding:0 12px 6px 36px;font-size:11px;color:var(--mute);white-space:normal}
+.wfoot{display:flex;justify-content:space-between;gap:12px;padding:3px 0;border-top:1px solid var(--line)}
+.wfoot .lr{display:flex;min-height:30px;text-decoration:underline;text-underline-offset:2px}
+.wklist .grip{display:none}
 .cog{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;flex:none;border-radius:6px;color:var(--ink)}.cog svg{width:20px;height:20px}
 .cog:hover,.cog[aria-current=page]{background:var(--run-bg)}
 .drawer.wide{width:min(1180px,100vw)}#setview-body{flex:1;min-height:0;overflow:auto}
@@ -351,9 +391,9 @@ mark.dv-w{color:var(--on-accent);border-radius:2px}.dv-del mark.dv-w{background:
 .dvpip-body{flex:1;overflow:auto;min-height:0}
 @media (max-width:600px){.dvpip{inset:0;width:auto;height:auto;min-width:0;min-height:0;max-width:none;max-height:none;border-radius:0;resize:none}.dvpip-bar{cursor:default}.dvpip [data-dv-mode]{display:none}}
 @media (max-width:1100px){.grid2,.settings,.docwrap{grid-template-columns:1fr}.doctoc{position:static}.snav{position:static;max-height:none}}
-/* phone width (PHONE-HEADER, both looks): the header wraps and the project select shrinks; the tab bar and wide tables scroll inside
+/* phone width (PHONE-HEADER, both looks): the header wraps (the Workers box on a row of its own); the tab bar and wide tables scroll inside
    themselves, setting rows stack - the page itself never scrolls sideways */
-@media (max-width:700px){header{flex-wrap:wrap;gap:8px;padding:8px 10px}header select{min-width:0;max-width:100%}
+@media (max-width:700px){header{flex-wrap:wrap;gap:8px;padding:8px 10px}
  main{padding:10px 8px}.grid2{grid-template-columns:minmax(0,1fr)}.card,.tablecard{min-width:0;overflow-x:auto}
  .srow,.srow.inline{grid-template-columns:minmax(0,1fr)}.srow .sc{justify-content:flex-start}}
 /* the Home tab: the thread between the side columns, full bleed under the bar; the composer
@@ -428,7 +468,7 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
 #needs-btn{display:none}
 @media (max-width:700px){.home{display:grid;grid-template-columns:minmax(0,1fr);height:auto;min-height:0}
  .home-l,.home-r{display:none}
- .htop{position:sticky;top:var(--hdr-h,0px);z-index:1}header #project{flex:1 1 9ch;min-width:9ch;width:auto}
+ .htop{position:sticky;top:var(--hdr-h,0px);z-index:1}
  .hpop{left:10px;width:calc(100vw - 20px)}.ppop{right:10px}.pm-mode{flex-direction:column;gap:2px}.slashmenu{left:10px;right:10px}
  .hhead{padding:6px 10px;gap:8px}.hnote,.heff,.hlim{display:none}.hctx .hbar{width:54px}
  .hfilters{padding:6px 10px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.hf{flex:none}
@@ -438,10 +478,18 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
  body{padding-bottom:58px}
  .pagebar{position:fixed;left:0;right:0;bottom:0;z-index:4;height:58px;padding:0;gap:0;border-top:2px solid var(--line);border-bottom:0}
  .pagebar>a,.pagebar>button{flex:1;min-width:0;flex-direction:column;justify-content:center;gap:3px;padding:4px 0;font-size:12px;border-bottom:0}
+ .pagebar .bl{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center;line-height:1.1}
  .pagebar>[aria-current=page]{box-shadow:inset 0 3px 0 var(--ink)}.pagebar .count{position:absolute;top:3px;left:55%;font-size:10px;padding:0 4px}.pagebar .dot{position:absolute;top:8px;left:58%}
  .sheet{top:auto;left:0;right:0;bottom:58px;width:auto;max-height:70vh;border-radius:10px 10px 0 0}.sheet a{min-height:44px}
  .sstrip{padding:6px 10px;gap:2px 12px}
  button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]),.hf{min-height:44px}.hfilters{gap:8px}
- body:not(.more) header>#pool,body:not(.more) header>#ckbox,body:not(.more) header>#pause-pop{display:none}
+ body:not(.more) header>#ckbox,body:not(.more) header>#pause-pop{display:none}
  .ckbox{flex-wrap:wrap;max-width:100%}.cog{width:44px;height:44px}
- #needs-btn:not([hidden]){display:inline-block;margin-left:auto}}
+ #needs-btn:not([hidden]){display:inline-block;margin-left:auto}
+ /* header-agents S5: the Workers box takes a header row of its own, full width; merge and Codex leave its closed lines (the list has
+    them); the list opens as a sheet from the bottom with 44 px rows (the More sheet is the precedent) */
+ .wkbox{order:9;flex:1 1 100%;margin-top:-2px}.wkg{grid-template-columns:repeat(4,auto);gap:2px 8px}.wkbox .px{display:none}.wkrow{min-height:44px}
+ .wklist{position:fixed;left:0;right:0;top:auto;bottom:58px;z-index:6;width:auto;margin:0;max-height:calc(100vh - 140px);display:flex;flex-direction:column;border-width:2px 0 0;box-shadow:0 -8px 24px var(--shadow);font-size:13.5px}
+ .lr{grid-template-columns:16px minmax(0,1fr) 92px 34px 40px 40px;gap:0 6px;padding:0 10px;min-height:44px}.lr.hd{min-height:28px}.lr.info{min-height:34px}
+ .scr{max-height:none;flex:1 1 auto;min-height:88px}.lr.fix:not(.info) .who>.mute{display:none}.wnote{padding-left:32px}.wfoot .lr{min-height:44px}
+ .wklist .grip{display:block;width:40px;height:4px;margin:8px auto 2px;background:var(--line)}}

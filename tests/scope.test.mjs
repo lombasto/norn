@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
-import { checkTool, scopeOf, scopeSettings, scopeHookOf, refusals, refusalFeed, refusalsFile, withRefusals } from '../engine/lib/scope.mjs';
+import { checkTool, killCheck, scopeCheck, scopeOf, scopeSettings, scopeHookOf, refusals, refusalFeed, refusalsFile, withRefusals } from '../engine/lib/scope.mjs';
 import { scopeOfLaunch, mailHookOf } from '../engine/lib/runs.mjs';
 import { SETTINGS, sectionOf, withDefaults } from '../engine/lib/policy.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
@@ -287,11 +287,11 @@ test('DEC-a-651 Q4 + DEC-a-683: past the budget the hook lets ONE rerun of a fil
   assert.match(hook('norn tests run tests/a.test.mjs'), /past its budget.*one rerun of a file that failed earlier in this run is spent/, 'a second rerun');
 });
 
-test('TEST-GOVERNANCE S1 + test-diet S1: the launch installs the hook alone (shell tools) when the scope guard is off and policy.tests checks something; none with a free policy.tests; the Settings rows', () => {
+test('TEST-GOVERNANCE S1 + test-diet S1 + RM-a-90: the launch installs the hook alone (shell tools) when the scope guard is off - with a free policy.tests too (the kill refusal); the Settings rows', () => {
   const w = world(), f = policy => { const p = path.join(w.root, `p-${Object.keys(policy).join('')}.json`); fs.writeFileSync(p, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: w.root.replace(/\\/g, '/'), policy })); return p; };
   const s = scopeOfLaunch({ ...w.spec, executor: 'claude', ctx_from: f({ dod: { scope: 'off' } }) });
   assert.deepEqual(s, { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [scopeHookOf({ state: w.state })] }] } });
-  assert.equal(scopeOfLaunch({ ...w.spec, executor: 'claude', ctx_from: f({ tests: { mode: 'changed', run_budget_min: 0, browser: 'allow', full_suite: 'allow' } }) }), undefined);
+  assert.deepEqual(scopeOfLaunch({ ...w.spec, executor: 'claude', ctx_from: f({ tests: { mode: 'changed', run_budget_min: 0, browser: 'allow', full_suite: 'allow' } }) }), s, 'a free policy.tests: the hook still refuses a tree kill');
   assert.ok(scopeOfLaunch({ ...w.spec, executor: 'claude', ctx_from: f({ tests: { full_suite: 'allow' } }) }), 'the light / budget / browser defaults still need the hook');
   assert.equal(scopeOfLaunch({ ...w.spec, executor: 'claude', mode: 'read-only' }), undefined);
   assert.deepEqual(withDefaults({}).policy.tests, { mode: 'light', run_budget_min: 3, browser: 'ci', full_suite: 'deny' });
@@ -311,4 +311,31 @@ test('the run feed: the adapter poll plus the run refusals, both cursor keys car
   assert.equal(r.events[1].at.transcript, 10);
   assert.ok(r.cursor.scope > 0 && r.cursor.transcript === 10);
   assert.equal((await withRefusals({ events: [], cursor: { transcript: 10 } }, w.state, 'RUN-1', r.cursor)).events.length, 0);
+});
+
+// RM-a-90 (MAIL-a-470): Git Bash `kill <pid>` on a native process and `taskkill /T` end every process whose RECORDED parent is the pid -
+// Windows never re-checks it, so a reused pid took live supervisors. The hook refuses both in every run and names the one-process form.
+test('RM-a-90: a worker\'s Git Bash kill <pid> and any taskkill /T are refused with the safe form; one-process kills, job specs and look-alikes pass', () => {
+  const sh = (command, tool = 'Bash') => killCheck({ tool_name: tool, tool_input: { command }, cwd: '.' });
+  for (const cmd of ['kill 1234', 'kill -9 $PID', 'kill -TERM 99', '/usr/bin/kill 5', 'sleep 1; kill $!', 'bash -c "kill 77"', 'nohup kill 5',
+    'taskkill /PID 5 /T /F', 'taskkill //PID 5 //T //F', 'taskkill.exe /f /t /pid 5', 'cmd /c taskkill /pid 5 /t'])
+    refusedBy(sh(cmd), /taskkill \/PID <windows pid> \/F/);
+  refusedBy(sh('taskkill /T /F /PID 5', 'PowerShell'), /one process/);
+  refusedBy(sh('powershell -Command "taskkill /PID 5 /T /F"'), /taskkill/);
+  for (const cmd of ['taskkill /PID 5 /F', 'taskkill //PID 5 //F', 'kill %1', 'kill -l', 'kill -0 123', 'echo kill 5', 'git log --grep kill', 'grep -n "taskkill /T" a.mjs'])
+    assert.equal(sh(cmd), null, cmd);
+  assert.equal(sh('kill 123', 'PowerShell'), null, 'PowerShell kill = Stop-Process: one process');
+  assert.equal(killCheck({ tool_name: 'Edit', tool_input: { file_path: 'kill 5' } }), null);
+});
+
+test('RM-a-90: the hook refuses a tree kill even where the scope guard and policy.tests have nothing to say, and records it', () => {
+  const w = world();
+  fs.mkdirSync(path.join(w.state, 'runs'), { recursive: true });
+  const p = path.join(w.root, 'free.json');
+  fs.writeFileSync(p, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: w.root.replace(/\\/g, '/'), policy: { dod: { scope: 'off' }, tests: { mode: 'changed', run_budget_min: 0, browser: 'allow', full_suite: 'allow' } } }));
+  fs.writeFileSync(path.join(w.state, 'runs', 'RUN-1.spec.json'), JSON.stringify({ ...w.spec, ctx_from: p }));
+  const r = scopeCheck({ state: w.state, run: 'RUN-1', payload: { tool_name: 'Bash', tool_input: { command: 'kill 4242' }, cwd: w.wt } });
+  refusedBy(r.deny, /Git Bash kill/);
+  assert.equal(scopeCheck({ state: w.state, run: 'RUN-1', payload: { tool_name: 'Bash', tool_input: { command: 'taskkill //PID 4242 //F' }, cwd: w.wt } }).deny, null);
+  assert.match(refusals(w.state).at(-1).why, /taskkill/);
 });

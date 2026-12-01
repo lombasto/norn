@@ -12,6 +12,7 @@ import { landedOf, lastEv, revertOf } from './dlvmerge.mjs';
 import { gitDirs, refSha, memo } from './gitfacts.mjs';
 import { writeGuarded, writeGuardedAsync } from './views.mjs';
 import { stuckOf, stuckPolicy, mergesOf, stuckWords } from './stuck.mjs';
+import { POLICY_DEFAULTS } from './policy.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
 const lookWords = n => (n.proof ? `proof: ${n.proof}; views ${(n.views || []).join(', ') || '-'}; verdict: ${n.verdict ? `${n.verdict.verdict} by ${n.verdict.by} ${n.verdict.ts} ${n.verdict.image}` : 'none'}` : null);
@@ -114,7 +115,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'
  * parts: { now (ms), items (loadState items: questions, decisions, directives, lanes, runs), dlv (deliverablesView rows),
  *   branches: { name: { exists, merged, installed, ref_date } } | fn(name) -> that | null, shas: { sha: onMain } | fn(sha) -> bool | null (unknown),
  *   docs: [paths] | fn(path) -> bool, hasInstall (the target is an install: deliverables receipts set),
- *   idle: { days (default 7), now (default 3) } }
+ *   idle: { days (default 7), now (default 3) } (world() fills it from policy.roadmap) }
  */
 // home = the state dir's home id (RM-46 S1a): a lane link x names L:<home>/x there
 export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {}, shas = {}, docs = [], hasInstall = false, idle = {}, policy = {}, home = null } = {}) {
@@ -296,8 +297,10 @@ export const dlvCopyRow = it => { const l = landedOf(it), dr = it.state === 'dro
   state: l && l.how !== 'superseded' ? 'merged' : 'done', target: 'main', at_target: !!l || !!dr, ...(dr ? { dropped: { why: dr.data.why, by: dr.by, at: dr.ts } } : {}), ...(l && l.how !== 'superseded' ? { merged_how: l.how, merge_pr: l.pr } : {}),
   ...(it.state === 'superseded' ? { superseded: true } : {}), ...(rv ? { reverted: rv } : {}), repo: it.data.repo ?? null, branch: it.data.branch ?? null, lane: it.data.lane ?? null, run: it.data.run ?? null,
   delivers: it.data.delivers ?? '', done_utc: it.data.done_utc ?? it.created, merges: mergeTimes(it) }; };
+// road-hardening S3: a project's D4 idle thresholds (policy.roadmap, read as stuckPolicy reads policy.stuck) -> worldOf's idle part
+const idleOf = policy => { const r = { ...POLICY_DEFAULTS.roadmap, ...(policy?.roadmap || {}) }; return { days: r.idle_days, now: r.idle_now_days }; };
 /** worldOf() filled from the state dir, the deliverables view and git (the engine's scanRepo; branch / sha facts asked lazily) */
-export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(), idle, shaLinks = [] } = {}) {
+export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(), shaLinks = [] } = {}) {
   project = project || {};
   const st = loadState(stateDir), away = copyItems(stateDir, 'run');   // RM-46 S3: + the other homes' runs and DLVs (read-only copies)
   // a view that fails is that error: an empty list would read every dlv: link as gone (repoScanner already copes with an unreadable repo)
@@ -361,7 +364,7 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
   };
   const docs = p => fs.existsSync(path.isAbsolute(p) ? p : path.join(project.root || path.dirname(path.resolve(stateDir)), p));
   rows = [...rows, ...copyItems(stateDir, 'deliverable').map(dlvCopyRow)];
-  const W = worldOf({ now, items: { ...st.items, ...Object.fromEntries(away.map(r => [r.id, r])) }, dlv: rows, branches, shas, docs, hasInstall, idle, policy: project.policy, home: homeOf(stateDir)?.id });
+  const W = worldOf({ now, items: { ...st.items, ...Object.fromEntries(away.map(r => [r.id, r])) }, dlv: rows, branches, shas, docs, hasInstall, idle: idleOf(project.policy), policy: project.policy, home: homeOf(stateDir)?.id });
   W.repo = cfg.repo || null;
   return W;
 }
@@ -411,11 +414,11 @@ export function treeOf(R, W, { project = null, title = null } = {}) {
  * The tree of a state dir. memo (an object kept by the caller) caches it on the records files' mtime + size: nothing changed and
  * younger than maxAgeMs (git-derived facts refresh at that age, as the dashboard's derived event) = the same tree, 0 work.
  */
-export function buildTree({ stateDir, project = {}, now, git, memo = null, maxAgeMs = 60000, idle } = {}) {
+export function buildTree({ stateDir, project = {}, now, git, memo = null, maxAgeMs = 60000 } = {}) {
   const sig = memo ? sigOf(stateDir) : null;
   if (memo && memo.sig === sig && Date.now() - memo.at < maxAgeMs) { memo.hits = (memo.hits || 0) + 1; return memo.tree; }
   project = project || {};
-  const W = world({ stateDir, project, now: now ?? Date.now(), git, idle });
+  const W = world({ stateDir, project, now: now ?? Date.now(), git });
   const tree = treeOf(hereLinks(loadRoadmap(stateDir), homeOf(stateDir)), W, { project: project.name ?? path.basename(path.resolve(stateDir)), title: project.title || project.name || path.basename(path.resolve(stateDir)) });
   if (memo) Object.assign(memo, { sig, at: Date.now(), tree });
   return tree;

@@ -4,7 +4,7 @@
 // GET /api/strip, which never builds the run tree); the router (a page id opens itself, anything else opens Lanes - the router's
 // default rule, no alias table); and the keyed refetch contract: each page declares the state-stream keys it reads, so a pulse
 // repaints the strip only and a record append refetches the open page only when the page reads that file. The header (UI redesign
-// 2026-11-20): the worker pool (widgets.mjs poolLine), the check-ins group box (checkinStatus + Pause + Run tick now) and the cog
+// 2026-11-20, header-agents S5): the Workers box (widgets.mjs workersBox), the check-ins group box (checkinStatus + Pause + Run tick now) and the cog
 // (renderCog), which opens Settings over the page - Settings is on neither the bar nor the More sheet.
 // LANES and RUNS build on: BAR / MORE ids, renderBar / renderMore / renderStatus markup ids (#tabs, #tab-<id>, #more-sheet,
 // #status-strip), PAGE_KEYS (add or narrow a page's keys here), routeTab.
@@ -57,8 +57,9 @@ export function renderBar(tab, o = {}) {
 /** the header's cog: a link to Settings (a plain click opens the overlay, index.html), current while Settings is open */
 export const renderCog = (tab, o = {}) => `<a href="${href(o.project, COG)}" id="tab-${COG}" class="cog" data-tab="${COG}" title="Settings" aria-label="Settings"${tab === COG ? ' aria-current="page"' : ''}>${G.settings}</a>`;
 /** the check-ins group box's status line (ov = the /api/strip answer): the status time (local), check-ins on / the pause mode, a
- *  tick running, the stream live; o: { live, remote (a remote viewer's name) } */
-export const checkinStatus = (ov, o = {}) => `status ${esc(fmtTime(ov.now))} · ${ov.pause ? `<b>${esc(ov.pause.label)}</b>` : 'check-ins <b>on</b>'}${o.project ? ` in ${esc(o.project)}` : ''}${ov.checkin_locked ? ' · tick running' : ''} · ${o.live ? 'live' : 'reconnecting ...'}${o.remote ? ` · remote: ${esc(o.remote)}` : ''}`;
+ *  tick running, the stream live; o: { live, remote (a remote viewer's name) }. It does not name the project: the Workers row beside it
+ *  and both buttons do (header-agents S5: the box stays one line at 1440 px) */
+export const checkinStatus = (ov, o = {}) => `status ${esc(fmtTime(ov.now))} · ${ov.pause ? `<b>${esc(ov.pause.label)}</b>` : 'check-ins <b>on</b>'}${ov.checkin_locked ? ' · tick running' : ''} · ${o.live ? 'live' : 'reconnecting ...'}${o.remote ? ` · remote: ${esc(o.remote)}` : ''}`;
 /** the More sheet (hidden until More opens it): every page not on the bar, under its group heading; the open page marked */
 export function renderMore(tab, o = {}) {
   const h = o.health || {};
@@ -67,7 +68,7 @@ export function renderMore(tab, o = {}) {
 }
 
 // ---- the status strip: the page project's n running · cap · reserve (its share of the Claude pool, never the machine caps' sum: the
-// machine line is the header's poolLine) and the merge slot as reserved, usage vs the weekly guard and the hourly cap, the next check-in, the needs-you count, the slop meter. Each
+// machine line is the header's Workers box) and the merge slot as reserved, usage vs the weekly guard and the hourly cap, the next check-in, the needs-you count, the slop meter. Each
 // field shows "…" until /api/strip answers (index.html keeps the last answer while a newer one loads). Norn look: the three Norns -
 // Urd what was (landed today, usage spent), Verdandi what is (running, parked), Skuld what shall be (needs you, queued, next check-in).
 // OVERVIEW-TRUTH (4): the strip names its scope - the counts are the page's project(s), the usage is the account's (every project)

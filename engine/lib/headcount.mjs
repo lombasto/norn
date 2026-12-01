@@ -7,6 +7,7 @@
 import { BUILTIN, capsOfRun, capKey } from './executors.mjs';
 import { isLandingStage } from './usageguard.mjs';
 import { mergeWorkers } from './runs.mjs';
+import { MODE_NAMES, holdsStarts } from './pausemode.mjs';
 
 /** a cap as a number, or null (unset or not an integer = no cap); homecaps.mjs publishes with it */
 export const cap = v => (Number.isInteger(v) ? v : null);
@@ -41,8 +42,8 @@ function outsideOf(s) {
 }
 
 /**
- * { now, staleMs, budget, projects: [{ name, runs, beats: { id: ms | null }, share: { reserve, ceiling } | null, holds (a pause holds its
- * queued runs), synced (it has a home.json) }], homes: [{ home, name, polled_at (its receipt's), heartbeat_min (the limit), projects
+ * { now, staleMs, budget, projects: [{ name, runs, beats: { id: ms | null }, share: { reserve, ceiling } | null, pause (its effective pause
+ * mode: checkins | queue | all, or null; queue and all hold its queued runs), synced (it has a home.json) }], homes: [{ home, name, polled_at (its receipt's), heartbeat_min (the limit), projects
  * (the synced projects' names), runs (its copies, each with .project), caps }], sync: { fetched_at, fetch_error }, sessions: { sample
  * (agentprocs.mjs agentSessions), why, at } } -> { at, norn, homes, unsynced, outside } (plain JSON-safe data; inputs untouched).
  * This home (DEC-a-747): a running run counts only with a fresh beat (no beat = its created time, as capacityOf). Another home: its
@@ -62,7 +63,8 @@ export function headcount({ now = Date.now(), staleMs, budget, projects = [], ho
       if (k in total) total[k]++;
       if (k === 'own') own.set(r.data.executor, own.get(r.data.executor) + 1);
     }
-    return { project: p.name, workers: by.workers, merge: by.merge, codex: by.codex, own: by.own, queued, held: p.holds ? queued : 0,
+    const pause = MODE_NAMES.includes(p.pause) ? p.pause : null;   // S5: the header marks a paused project whatever its queue holds
+    return { project: p.name, workers: by.workers, merge: by.merge, codex: by.codex, own: by.own, queued, held: holdsStarts({ mode: pause }) ? queued : 0, pause,
       reserve: p.share?.reserve ?? null, ceiling: p.share?.ceiling ?? null, checkin: by.checkin, chat: by.chat, helpers };
   });
   const sum = k => rows.reduce((a, r) => a + r[k], 0), fetched = { fetched_at: time(sync?.fetched_at), fetch_error: typeof sync?.fetch_error === 'string' && sync.fetch_error ? sync.fetch_error : null };

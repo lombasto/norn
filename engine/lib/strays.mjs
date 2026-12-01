@@ -64,7 +64,7 @@ export function strays(procs, { live = new Set(), ended = [], now = Date.now(), 
   return out;
 }
 
-export const strayLine = s => `stray ${s.kind} pid ${s.pid} ${s.name} ${s.hours} h old, no live run${s.run ? ` (worktree of ended ${s.run})` : ''}: stop it (taskkill /PID ${s.pid} /T /F | kill ${s.pid})`;
+export const strayLine = s => `stray ${s.kind} pid ${s.pid} ${s.name} ${s.hours} h old, no live run${s.run ? ` (worktree of ended ${s.run})` : ''}: stop it (taskkill /PID ${s.pid} /F | kill ${s.pid})`;
 
 // proc-hygiene (5, census 2026-11-19): the families workers and Norn left behind, under the evidence rules of the tick's sweep
 // (fair-slots 5c): the parent is gone (a pid reused by a younger process counts as gone), no live run is above it, and it is older
@@ -94,4 +94,4 @@ export function derelicts(procs, { live = new Set(), now = Date.now(), hours = D
   }
   return out;
 }
-export const derelictLine = d => `derelict ${d.kind} pid ${d.pid} ${d.name}: ${d.evidence}: stop it (taskkill /PID ${d.pid} /T /F | kill ${d.pid})`;
+export const derelictLine = d => `derelict ${d.kind} pid ${d.pid} ${d.name}: ${d.evidence}: stop it (taskkill /PID ${d.pid} /F | kill ${d.pid})`;

@@ -4,6 +4,7 @@
 //     - min(retries*50, 300) + dlv_hours; retries = its resolve / fix rounds, dlv_hours = the DLV's age since DONE. lane-collide S1b (SPEC 4A.1, landing the holder early): + min(waiters*100, 300),
 //     waiters = the queued runs a collision holds on the DLV's lane (<state>/collide-holds.json; derived each pass, so it ends with the wait).
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fold, readEvents, recordsFile } from './records.mjs';
 import { deliverablesView, rehearsalWord } from './deliverables.mjs';
@@ -22,12 +23,14 @@ import { doorCheck, storedCheck } from './slop/door.mjs';
 import { rulesHash } from './slop/check.mjs';
 import { projectSlop } from './slop/runend.mjs';
 import { slopOn } from './policy.mjs';
-import { inDir, gateText } from './monorepo.mjs';
+import { inDir, gateText, subdirOf } from './monorepo.mjs';
 import { loadRoadmap } from './roadmap.mjs';
 import { rowLookItems, lookHold } from './look.mjs';
 import { landPass, laneHolds, heldWhy } from './landing.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { noteMqWhy } from './mqwhy.mjs';
+import { readJunit } from './junit.mjs';
+import { appendCases, cacheDirOf } from './testcache.mjs';
 
 const H = 3600e3;
 const pad = (s, n) => String(s ?? '').padEnd(n);
@@ -249,25 +252,55 @@ export const UNPIN_LIMIT = 2;   // the kill criterion: a red batch bisect cannot
 
 /** run the gate cmd in cwd (shell; in cwd/<gate.dir> when the gate has a dir), its output to log; the env drops VIRTUAL_ENV and every META_* (a suite must not see live state), then adds gate.env.
  * heavy (default): a project gate takes the machine gate lock first (gatelock.mjs, in locksDir; fair-slots 5a) - its wait lines go to
- * the log, its children run under it (META_GATE_HELD); heavy false = a brief's own test command, no lock. state: the timeout kill's record. acquire: tests. */
-export async function runGate(gate, { cwd, log, state, heavy = true, locksDir, acquire = acquireGate }) {
+ * the log, its children run under it (META_GATE_HELD); heavy false = a brief's own test command, no lock. state: the timeout kill's record. acquire: tests.
+ * cases { dir (the machine's test cache), state (the project state dir | null), home (the checkout's project folder), run }: record the
+ * pytest cases the gate runs in the case log (RM-b-20 S3, gateJunit). Without it the gate runs exactly as it always did. */
+export async function runGate(gate, { cwd, log, state, heavy = true, locksDir, acquire = acquireGate, cases = null }) {
   cwd = inDir(cwd, gate.dir);
   fs.mkdirSync(path.dirname(log), { recursive: true });
   fs.writeFileSync(log, '');
   const say = l => { try { fs.appendFileSync(log, `norn: ${l}\n`); } catch { /* log only */ } };
+  // the child's env: the process env minus VIRTUAL_ENV and META_*, then gate.env; gateJunit decides on it (RM-b-76), the spawn gets it plus lock.env
+  const base = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'VIRTUAL_ENV' && !k.startsWith('META_'))), ...(gate.env || {}) };
+  const junit = cases ? gateJunit(gate, base.PYTEST_ADDOPTS, say) : null;   // pytest's variable (not a Norn switch), the one read of it
   const lock = heavy ? await acquire({ what: `gate ${gateText(gate)} in ${fwd(cwd)}`, ...(locksDir ? { locksDir } : {}), say }) : null;
   return new Promise(resolve => {
     const t0 = Date.now();
     const fd = fs.openSync(log, 'a');
-    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'VIRTUAL_ENV' && !k.startsWith('META_'))), ...(gate.env || {}), ...lock?.env };
+    const env = { ...base, ...(junit ? { PYTEST_ADDOPTS: junit.addopts } : {}), ...lock?.env };
     let child, timedOut = false, done = false;
-    const end = (code, extra = {}) => { if (done) return; done = true; clearTimeout(timer); lock?.release(); try { fs.closeSync(fd); } catch { /* closed */ } resolve({ ok: code === 0 && !timedOut, code, ms: Date.now() - t0, timedOut, log: fwd(log), ...extra }); };
+    const end = (code, extra = {}) => { if (done) return; done = true; clearTimeout(timer); lock?.release(); try { fs.closeSync(fd); } catch { /* already closed: resolve the gate's result all the same */ } junit?.harvest({ ...cases, cwd }); resolve({ ok: code === 0 && !timedOut, code, ms: Date.now() - t0, timedOut, log: fwd(log), ...extra }); };
     const timer = setTimeout(() => { timedOut = true; killTree(child?.pid, { state, killer: `merge gate pid ${process.pid}`, reason: `gate past ${gate.timeout_min ?? 30} min: ${gate.cmd} (log ${fwd(log)})` }); }, (gate.timeout_min ?? 30) * 60e3);
     try { child = spawn(gate.cmd, { cwd, shell: true, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', fd, fd], env }); }
     catch (e) { end(-1, { error: e.message }); return; }
     child.on('error', e => end(-1, { error: e.message }));
     child.on('exit', code => end(code ?? -1));
   });
+}
+
+// RM-b-20 S3: a gate that runs pytest leaves its per-case times in the machine's case log. pytest reads PYTEST_ADDOPTS (any interpreter,
+// any wrapper), so runGate appends `--junitxml=<os temp>/norn-junit-*/junit.xml -o junit_family=xunit1` to it - never a repo file, never
+// a rewritten command - and after exit reads the file (junit.mjs) into cases.jsonl (testcache.mjs appendCases), then removes the folder.
+// A command that is not pytest writes no file: no row, no line. A junit option already there gets nothing (DEC-b-138, RM-b-76: pytest
+// takes the last one, so Norn's would override the project's own, or an outer gate's; one line says which): on the gate command, or in
+// `addopts`, the PYTEST_ADDOPTS the child gets (gate.env's, else the inherited one). Every step is caught: the gate's result is the same whatever the junit holds.
+function gateJunit(gate, addopts, say) {
+  const own = /--junit-?xml\b/;
+  if (own.test(String(gate.cmd))) { say('the gate command passes its own --junitxml: Norn adds no junit of its own, so no pytest case times from this run'); return null; }
+  if (own.test(addopts ?? '')) { say('the environment\'s PYTEST_ADDOPTS already holds a junit option, and it wins: Norn adds no junit of its own, so no pytest case times from this run'); return null; }
+  let tmp;
+  try { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-junit-')); } catch (e) { say(`no temp folder for the pytest junit (${e.message}): no pytest case times from this run`); return null; }
+  const file = fwd(path.join(tmp, 'junit.xml'));
+  return { addopts: `${addopts ? `${addopts} ` : ''}--junitxml="${file}" -o junit_family=xunit1`, harvest({ dir, state, home, run = null, cwd }) {
+    try {
+      if (fs.existsSync(file)) {
+        const rows = readJunit(fs.readFileSync(file, 'utf8'), { rebase: fwd(path.relative(path.resolve(home), path.resolve(cwd))) });
+        if (rows.length) appendCases(dir, rows, { run, state: state ? path.basename(path.resolve(state)) : null });
+        else say(`the pytest junit ${file} holds no case to record (every case skipped, or not junit xml): no pytest case times from this run`);
+      }
+    } catch (e) { say(`the pytest junit ${file} was not recorded: ${e.message}`); }
+    try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a temp folder: the OS cleans it */ }
+  } };
 }
 
 // the candidates of the next batch: batch-gated, clean rehearsal, not red at this sha, one target (the top row's), up to batch_max.
@@ -504,7 +537,7 @@ async function mergeqPass({ stateDir, project = {}, locksDir, git = makeGit(), n
       let k = 0;
       const gateAt = async (commit, label) => {
         git(cfg.scratch, ['checkout', '--quiet', '--force', '--detach', commit]);
-        return gateRunner(cfg.gate, { cwd: cfg.scratch, state: stateDir, log: path.join(mqDir(stateDir), `batch-${n}-gate-${++k}-${label}.log`), locksDir });
+        return gateRunner(cfg.gate, { cwd: cfg.scratch, state: stateDir, log: path.join(mqDir(stateDir), `batch-${n}-gate-${++k}-${label}.log`), locksDir, cases: { dir: cacheDirOf(stateDir), state: stateDir, home: path.join(cfg.scratch, subdirOf(project)), run: `mq/batch-${n}` } });   // RM-b-20 S3: the full suite's pytest case times
       };
       // skip: the members merged clean (buildBatch drops a conflicting pick), so nothing runs; the MERGE stage keeps its smoke
       const res = skip ? { status: 'green', runs: [], green_prefix: b.members.length } : await gateBatch(b, gateAt);

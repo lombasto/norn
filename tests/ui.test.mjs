@@ -98,12 +98,12 @@ test('GET / serves the UI shell with the token; /ui.mjs is the same module; no t
   } finally { await f.done(); }
 });
 
-test('phone width (<= 700 px, both looks): the header wraps, the project select shrinks, the page bar at the bottom, cards / setting rows scroll or reflow; no page-level overflow mask', () => {
+test('phone width (<= 700 px, both looks): the header wraps, the Workers box takes its own row, the page bar at the bottom, cards / setting rows scroll or reflow; no page-level overflow mask', () => {
   const css = dashCss().replace(/\/\*[\s\S]*?\*\//g, '');
   const phone = [...css.matchAll(/@media \(max-width:700px\)\{([\s\S]*?\})\}/g)].map(m => '}' + m[1]).join('\n');
   const rule = sel => [...phone.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(m => m[1].split(',').map(s => s.trim()).includes(sel)).map(m => m[2]).join(';');
   assert.match(rule('header'), /flex-wrap:wrap/, 'header row wraps');
-  assert.match(rule('header select'), /min-width:0/); assert.match(rule('header select'), /max-width:100%/);
+  assert.match(rule('.wkbox'), /order:9;flex:1 1 100%/, 'the Workers box takes a full-width header row of its own');
   assert.match(rule('.pagebar'), /position:fixed/, 'the page bar sits at the bottom'); assert.match(rule('.pagebar>a'), /flex:1;min-width:0/, 'its 5 items share the width');
   assert.match(phone, /\.card,\.tablecard\{[^}]*min-width:0[^}]*overflow-x:auto/, 'wide tables scroll inside their card');
   assert.match(rule('.srow'), /grid-template-columns:minmax\(0,1fr\)/, 'setting rows stack');

@@ -114,12 +114,12 @@ test('GET /api/instructions never scans in the handler: pending at once, the wor
 });
 
 test('a stale view is served at once while ONE rebuild runs; the rebuild ends with a new view', { timeout: 180000 }, async () => {
-  const f = await fixture({ dash: { insTtlMs: 0 } });
+  const f = await fixture({ dash: { insTtlMs: -1 } });   // -1, not 0: always stale, a view built in this very millisecond too (INS-RACE)
   try {
     fs.writeFileSync(path.join(f.pa.root, 'CLAUDE.md'), '# Rules\n');
     let s = (await f.get('/api/instructions?project=kestrel')).data;
     for (let i = 0; s.pending && i < 1200; i++) { await sleep(100); s = (await f.get('/api/instructions?project=kestrel')).data; }
-    const x = (await f.get('/api/instructions?project=kestrel')).data;   // ttl 0: stale -> served at once + a rebuild runs
+    const x = (await f.get('/api/instructions?project=kestrel')).data;   // ttl -1: stale -> served at once + a rebuild runs
     assert.equal(x.refreshing, true); assert.equal(x.pending, false); assert.ok(Date.parse(x.at));
     const at0 = x.at, y = (await f.get('/api/instructions?project=kestrel')).data;
     assert.equal(y.refreshing, true); assert.equal(y.at, at0, 'no second rebuild while one runs');
@@ -127,6 +127,22 @@ test('a stale view is served at once while ONE rebuild runs; the rebuild ends wi
     for (let i = 0; z.at === at0 && i < 1200; i++) { await sleep(100); z = (await f.get('/api/instructions?project=kestrel')).data; }
     assert.ok(Date.parse(z.at) > Date.parse(at0));
   } finally { await f.done(); }
+});
+
+// INS-RACE: the fixture's "always stale" ttl must hold for a view built in this very millisecond too (CI: a GET that landed in
+// the view's `at` millisecond started no rebuild). The clock is pinned to the kept view's `at` for that one GET.
+test('"always stale": a view built in the same millisecond as the GET is served stale and starts a rebuild', { timeout: 180000 }, async () => {
+  const f = await fixture({ dash: { insTtlMs: -1 } });   // -1, not 0: always stale, a view built in this very millisecond too (INS-RACE)
+  const at = new Date().toISOString(), now = Date.now;
+  try {
+    fs.mkdirSync(f.pa.state, { recursive: true });
+    fs.writeFileSync(path.join(f.pa.state, VIEW_FILE), JSON.stringify({ v: bigView(), paras: [], at, hash: 'h0' }));
+    Date.now = () => Date.parse(at);
+    let x;
+    try { x = (await f.get('/api/instructions?project=kestrel')).data; } finally { Date.now = now; }
+    assert.equal(x.pending, false); assert.equal(x.at, at);
+    assert.equal(x.refreshing, true, 'same millisecond as `at`: still stale, a rebuild runs');
+  } finally { Date.now = now; await f.done(); }
 });
 
 // CI-HANG-B7F6833 R2: close() ends every worker the server started - the instructions worker too, not only the account refresh.

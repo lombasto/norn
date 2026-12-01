@@ -27,7 +27,7 @@ import { records, ledger } from './pages/ledger.mjs';
 export const TABS = [['controller', 'Controller'], ['lanes', 'Lanes'], ['runs', 'Runs'], ['inbox', 'Inbox'],
   ['spend', 'Spend'], ['slop', 'Slop'], ['tests', 'Tests'], ['code', 'Code'], ['context', 'Context'], ['records', 'Records'], ['ledger', 'Ledger'], ['docs', 'Docs'],
   ['roadmap', 'Roadmap'], ['settings', 'Settings']];
-export const ONE_PROJECT = ['controller', 'roadmap', 'records', 'docs', 'context', 'slop', 'ledger', 'settings', 'tests', 'code'];
+export const ONE_PROJECT = ['controller', 'records', 'docs', 'context', 'slop', 'ledger', 'settings', 'tests', 'code'];
 
 
 const panel = (tab, html) => `<div id="panel-${tab}">${html}</div>`;
@@ -89,7 +89,7 @@ export async function loadTab(tab, project, get, ctx = {}) {
   if (tab === 'records') return get(`/api/records?${q}`);
   if (tab === 'roadmap') {
     const d = await get(`/api/roadmap?${q}`);
-    if (d && !d.error && !(d.themes || []).length) {   // META-ADOPT A3: an empty roadmap names what the repository holds and offers the draft
+    if (d && !d.all && !d.error && !(d.themes || []).length) {   // META-ADOPT A3: an empty roadmap names what the repository holds and offers the draft
       const a = await Promise.resolve().then(() => get(`/api/adopt?${q}`)).catch(() => null);
       const f = a?.facts;
       if (f) d.adopt = { plans: (f.plans || []).length, items: (f.plans || []).reduce((n, p) => n + p.items, 0), branches: (f.branches || []).filter(b => !b.merged).length };

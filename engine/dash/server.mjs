@@ -1033,7 +1033,7 @@ export function createDashboard(o) {
           h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === d.name).map(r => ({ ...r, project: p.name })));
         }
       }
-      return { name: p.name, runs: rs, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, holds: holdsStarts(pz ? parsePause(pz[1], pz[0]) : null), synced };
+      return { name: p.name, runs: rs, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, pause: pz ? parsePause(pz[1], pz[0]).mode : null, synced };
     }));
     return countHeads({ now: Date.now(), staleMs: STALE_MS, budget, projects: rows.sort((a, b) => a.name.localeCompare(b.name)), homes: [...away.values()].sort((a, b) => a.home.localeCompare(b.home)),
       sync: cfg ? await js(path.join(cfg.dir, 'sync-fetch.json')) : null, sessions: agentsState() });
@@ -2248,7 +2248,11 @@ data: ${JSON.stringify(l)}
           return send(200, { rows: [...vs.flatMap(v => v.rows), ...away], backlog: backlogOf(ps), pending: vs.some(v => v.pending), error: vs.map(v => v.error).filter(Boolean).join('; ') || null, install: vs[0]?.install ?? null, git: vs.map(v => v.git ?? null) });
         }
         if (route === '/api/records') return send(200, await records(one(url), url));
-        if (route === '/api/roadmap') return send(200, await roadmapOf(one(url)));
+        if (route === '/api/roadmap') {   // road-hardening S4: "All projects" = every project's tree, asked side by side (a failed one keeps its error)
+          const ps = pick(url, { all: true });
+          if (url.searchParams.get('project') !== 'all') return send(200, await roadmapOf(ps[0]));
+          return send(200, { all: true, projects: await Promise.all(ps.map(p => Promise.resolve().then(() => roadmapOf(p)).catch(e => ({ project: p.name, themes: [], unplaced: [], counts: {}, error: 'roadmap: ' + String(e.message).slice(0, 300) })))) });
+        }
         if (route === '/api/handedit/diff') {   // RM-35: last written by Norn vs now, for the diff viewer
           try { return send(200, await handEditDiff(one(url).state, url.searchParams.get('file') || '')); } catch (e) { if (e.code === 409) throw fail(409, e.message); throw e; }
         }

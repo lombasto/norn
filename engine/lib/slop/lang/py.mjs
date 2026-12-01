@@ -77,13 +77,15 @@ function configs(files, tree, read) {
 export const ruffArgs = (files, select = []) => ['ruff', 'check', '--output-format', 'json', '--no-cache', '--force-exclude', ...(select.length ? ['--extend-select', select.join(',')] : []), ...files];
 /** ruff on a side's texts: per config folder, the merge base's config and the texts in a temp folder, the project's ruff run there */
 function run(rule, side, { texts, env = process.env }) {
+  // a touched file under no config is not ruff's: with none on this side there is nothing to lint, so no uv is asked for (a runner without uv passes)
+  const groups = Object.entries(rule.configs).map(([d, g]) => [d, g, g.files.filter(f => texts.has(f))]).filter(([, , here]) => here.length);
+  if (!groups.length) return '[]';
   const uv = which('uv', { env }), main = P.basename(rule.git) === '.git' ? P.dirname(rule.git) : rule.git, all = [];
   if (!uv) throw new Error('uv not found on PATH: the project\'s ruff cannot run');
   const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'norn-ruff-'))), { VIRTUAL_ENV: _venv, ...clean } = env;
   try {
-    for (const [d, g] of Object.entries(rule.configs)) {
-      const cwd = path.join(tmp, d), here = g.files.filter(f => texts.has(f));
-      if (!here.length) continue;
+    for (const [d, g, here] of groups) {
+      const cwd = path.join(tmp, d);
       for (const f of g.mods) { fs.mkdirSync(path.dirname(path.join(tmp, f)), { recursive: true }); fs.writeFileSync(path.join(tmp, f), texts.get(f) ?? ''); }
       for (const f of here) { fs.mkdirSync(path.dirname(path.join(tmp, f)), { recursive: true }); fs.writeFileSync(path.join(tmp, f), texts.get(f)); }   // a new module too
       fs.writeFileSync(path.join(cwd, g.name), g.text);

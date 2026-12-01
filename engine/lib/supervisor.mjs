@@ -377,6 +377,7 @@ ${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? 
   if (spec.kind === 'checkin' && spec.fallback && (outcome !== 'done' || !(read(spec.final) || '').trim())) fallback(outcome === 'done' ? 'no final' : outcome);
   let resumed = false;
   if (outcome === 'handoff') resumed = data.paused ? pausedEnd() : autoResume(data.handoff);
+  else if (outcome === 'crash' && data.external_term && spec.kind !== 'checkin' && spec.role !== 'helper') resumed = externalResume();
   else if (outcome === 'nudged') resumed = nudgeResume();
   else if (outcome === 'done' || data.dod?.ok === false) resumed = fixEnd(slopOpen, data.dod);
   if (outcome === 'done' && !resumed) critiqueEnd();   // a slop resume reviews its own DONE later
@@ -498,7 +499,15 @@ function autoResume(handoff) {
     try { fs.appendFileSync(spec.ledger, `- auto ${utc}: lane ${spec.lane} HANDOFF -> auto-resumed (${count + 1}/${max}, same brief, ${spec.executor} ${spec.model ?? '-'} ${spec.effort ?? '-'}) ${next}${held ? ` (queued, ${held})` : ''}\n`); }
     catch (e) { logLine(`ledger append failed: ${e.message}`); }
   }
-  return !!next;
+  return next;
+}
+// RM-a-90 (MAIL-a-470): exit 143 that no norn stop explains = a kill from outside (a worker's Git Bash kill, taskkill /T on a reused parent
+// pid took the run's tree). The run did nothing wrong: it resumes as a hand-off would, within the auto-resume limit, and the launcher
+// reviews the end (routine external_resume) so it waits for no check-in. A refused resume leaves the end to the check-in as before.
+function externalResume() {
+  const next = autoResume(undefined);
+  if (next) { try { record(state, { kind: 'run', ev: 'review', id: run, by: 'launcher', data: { refs: [next], routine: 'external_resume', why: `exit 143 from outside (no norn stop) -> auto-resumed ${next}` } }); } catch (e) { if (!(e instanceof RecordError)) throw e; logLine(`review not recorded: ${e.message}`); } }
+  return next;
 }
 
 // META-SLOP-A (REVIEW-FABLE 3) + RM-44 D1: the run-end check. Every lane run end whose branch has commits past main is checked on its

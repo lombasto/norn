@@ -11,6 +11,7 @@ import { testRegions } from '../engine/lib/slop/lang/rs.mjs';
 import * as rs from '../engine/lib/slop/lang/rs.mjs';
 import * as py from '../engine/lib/slop/lang/py.mjs';
 import { ruffArgs } from '../engine/lib/slop/lang/py.mjs';
+import { makeTool } from '../engine/lib/slop/tools.mjs';
 import { CODE, COMMENT, STRING, QUOTE } from '../engine/lib/slop/scan.mjs';
 import { snapshot } from '../engine/lib/slop/loc.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -120,6 +121,16 @@ test('LP selects ERA001 beside the project\'s own ruff config (which does not se
   assert.deepEqual(r.blocks, []);
   assert.deepEqual(ruffArgs(['a.py'], ['ERA001']), ['ruff', 'check', '--output-format', 'json', '--no-cache', '--force-exclude', '--extend-select', 'ERA001', 'a.py']);
   assert.ok(!ruffArgs(['a.py']).includes('--extend-select'), 'no select: the project\'s config alone');
+});
+test('LP with no uv on PATH: a side with no touched file under a ruff config has nothing to lint (no uv asked for); one under a config could not run', () => {
+  const env = { PATH: '' }, texts = new Map([['tests/t.py', 'X = 1\n']]), at = configs => ({ git: '/r/.git', select: [], configs });
+  assert.equal(py.RUFF.run(at({}), 'head', { texts, env }), '[]', 'no config covers a touched file: nothing for ruff');
+  assert.equal(py.RUFF.run(at({ pkg: { name: 'ruff.toml', text: '', files: ['pkg/a.py'], mods: [] } }), 'head', { texts, env }), '[]', 'a config whose files this side does not hold: the same');
+  assert.throws(() => py.RUFF.run(at({ '.': { name: 'ruff.toml', text: '', files: ['tests/t.py'], mods: [] } }), 'head', { texts, env }), /uv not found on PATH: the project's ruff cannot run/);
+  // end to end through the real runner (PATH without uv): a .py file under no ruff config - LP ran, nothing could-not-run
+  const r = slopCheck({ repo: repoOf({ 'a.txt': 'a\n' }, { 'tests/t.py': 'X = 1\n' }), base: 'main', rules: [rule('LP')], tool: makeTool({ env }) });
+  assert.ok(r.ran.includes('LP'), 'LP is in ran');
+  assert.deepEqual(r.findings.filter(f => f.unrun), []);
 });
 test('K10 over Python and TypeScript: a two-module Python import cycle and a TS cycle through ./x.js specifiers are findings', () => {
   const base = { 'engine/e/pyproject.toml': '[project]\nname = "e"\n', 'engine/e/src/eng/__init__.py': '', 'engine/e/src/eng/a.py': 'X = 1\n', 'engine/e/src/eng/b.py': 'from eng import a\nY = a.X\n',

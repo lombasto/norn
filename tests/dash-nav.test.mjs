@@ -11,7 +11,6 @@ import { record } from '../engine/lib/records.mjs';
 import { isNeed } from '../engine/dash/terms.mjs';
 import { TABS } from '../engine/dash/ui.mjs';
 import { BAR, MORE, COG, routeTab, renderBar, renderMore, renderStatus, renderCog, checkinStatus, PAGE_KEYS, keysOf, refetchFor } from '../engine/dash/shell.mjs';
-import { poolLine } from '../engine/dash/widgets.mjs';
 import { fmtTime, fmtDate } from '../engine/dash/cells.mjs';
 import { agentOf, agentSessions } from '../engine/lib/agentprocs.mjs';
 import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
@@ -110,12 +109,6 @@ test('the header: the cog links Settings, the check-ins status line, the worker 
     assert.equal(st.replace(/<[^>]+>/g, ''), `status ${fmtTime('2026-11-20T22:34:00Z')} · check-ins on · tick running · live`);
     assert.match(checkinStatus({ now: '2026-11-20T22:34:00Z', pause: { label: 'Hold the queue' } }, { live: false, remote: 'phone' }), /<b>Hold the queue<\/b> · reconnecting \.\.\. · remote: phone$/);
   } finally { if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev; }
-  const txt = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  assert.match(poolLine(null), /id="pool"[^]*…/, 'not come yet');
-  const p = poolLine({ claude: { using: 1, cap: 2 }, codex: { n: 1, cap: 5 }, sessions: { claude: { norn: 1, other: 3 }, codex: { norn: 1, other: 1 } } });
-  assert.equal(txt(p), 'Claude 1 / 2 · Codex 1 / 5 · other Claude 3'); assert.match(p, /role="group" aria-label="Agent sessions on this computer"/);
-  assert.match(p, /title="Norn&#39;s running Codex runs of the machine cap, every project on this machine; Codex sessions on this computer: 1 started by Norn, 1 others"/);
-  assert.equal(txt(poolLine({ claude: { using: 0, cap: null }, codex: { n: 0, cap: null }, sessions: null })), 'Claude 0 / no cap · Codex 0 / no cap · other Claude not counted', 'no cap; a null field reads not counted, never a bare …; the Codex number needs no sample');
 });
 
 test("agentSessions: the Claude Code and Codex CLI sessions on the machine, Norn's apart from the others; one per process tree; the desktop app is not a session", () => {
@@ -212,7 +205,7 @@ test('the browser: the bar paints before /api/strip answers; both looks; the bad
       if (size[0] === 390) {   // phone: 44 px targets, the project name shows
         const small = await pg.ev(`[...document.querySelectorAll('header button:not([hidden]), header select, #tabs a, #tabs button, .hf')].filter(x => x.offsetParent && x.getBoundingClientRect().height < 44).map(x => x.id || x.className || x.tagName).join()`);
         assert.equal(small, '', 'every phone control is at least 44 px tall');
-        assert.ok(await pg.ev(`(() => { const s = document.querySelector('#project'); return s.getBoundingClientRect().width >= parseFloat(getComputedStyle(s).fontSize) * 9 * 0.5; })()`), 'the project select keeps ~9ch');
+        assert.ok(await pg.ev(`(() => { const w = document.querySelector('#workers').getBoundingClientRect(); return w.width >= innerWidth - 40 && !!document.querySelector('#wk-row .nm')?.textContent; })()`), 'the Workers box takes its own full-width row; the project name shows');
       }
     } finally { await pg.close(); }
   }
@@ -252,7 +245,7 @@ test('the browser: the header holds the pool, the check-ins box and the cog; the
         await pg.go(`${f.url}/?project=kestrel&tab=lanes`, 90000);
         assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && /^status \\d\\d:\\d\\d · /.test(document.querySelector('#ckbox #status')?.textContent ?? '')`, 30000), 'the status line in the check-ins box: a local time, no Z');
         assert.ok(await pg.ev(`!!document.querySelector('#ckbox #pause') && !!document.querySelector('#ckbox #tick') && !document.querySelector('header #look, header #theme, #more-sheet [data-tab=settings]')`), 'Pause + Run tick in the box; no Look / Theme in the header, no Settings in More');
-        assert.ok(await pg.until(`/^Claude \\d+ \\/ 2·/.test(document.querySelector('#pool')?.textContent ?? '')`, 30000), 'the pool: Claude workers in use / the machine cap');
+        assert.ok(await pg.until(`/^Total\\s*\\d+\\/2/.test(document.querySelector('#workers .wktot')?.textContent.trim() ?? '') && !!document.querySelector('#workers #wk-row[role=combobox]')`, 30000), 'the Workers box: Total, workers in use / the machine cap; the project row is the combobox');
         await pg.ev(`document.querySelector('#tab-settings').click()`);
         assert.ok(await pg.until(`document.body.dataset.ready === 'settings' && !document.querySelector('#setview').hidden && !!document.querySelector('#setview .settings')`, 60000), 'the cog opens Settings in the overlay');
         assert.ok(await pg.ev(`!!document.querySelector('#main #panel-lanes') && document.querySelector('#tab-settings').getAttribute('aria-current') === 'page'`), 'the page under it stays; the cog is current');

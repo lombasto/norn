@@ -33,7 +33,7 @@ import path from 'node:path';
 import { loadState, record, readEvents, recordsFile, fold, idNum as runNum, homeOf, laneNameIn, homeOfId, copyItems, RecordError, laneId } from './records.mjs';
 import { makeEval } from './after.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
-import { laneShipped, laneDropped, lastEv } from './dlvmerge.mjs';
+import { laneShipped, laneDropped, lastEv, revertOf } from './dlvmerge.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { queueRun, queueSpecPath, duplicateOf, RunRefused } from './runs.mjs';
 import { casesOf, rulingsOf, caseAction, pendingFolds, mainRef } from './intents.mjs';
@@ -173,7 +173,8 @@ export function othersShipped(state, { st = null, copies = null } = {}) {
   return Object.values(st.items).filter(l => l.kind === 'lane' && l.state !== 'archived' && homeOfId(l.id, me.bare_home) !== me.id).flatMap(l => {
     // copyItems has put each copy's lane in this home's form (a/x); the branch names keep the bare name (norn/a/x)
     const home = homeOfId(l.id, me.bare_home), name = laneNameIn(l.id, home), here = laneNameIn(l.id, me.id), dlvs = copies.filter(d => d.home === home && d.data?.lane === here);
-    const why = laneShipped({ dlvs }) || laneBranchNames(name, { home, lane: l, dlvs }).map(b => on.get(b)).filter(r => r?.merged).map(r => `${r.name} on main`)[0] || null;
+    // road-hardening S5: a reverted deliverable (dlvmerge.mjs revertOf) is off main though git ancestry still reads its branch merged
+    const why = laneShipped({ dlvs }) || (dlvs.some(revertOf) ? null : laneBranchNames(name, { home, lane: l, dlvs }).map(b => on.get(b)).filter(r => r?.merged).map(r => `${r.name} on main`)[0]) || null;
     return why ? [{ id: l.id, home, state: l.state, why }] : [];
   });
 }
