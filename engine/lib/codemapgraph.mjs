@@ -4,23 +4,26 @@
 // no vendored / generated file; an edge leaving the project folder is not drawn). A band between two areas is as wide as the distinct
 // file-to-file import edges between them (FAN_KINDS, no self-edge). Layout: our own layered one (no dependency; a few hundred boxes):
 // back edges of a DFS in id order dropped, each area's layer the longest path to an area that imports nothing, importers drawn above
-// what they import, the order inside a row by barycenter sweeps. A click on a file lights the files that import it (direct, then the
-// rest transitively) and lists them. `norn code history` (the tick's start when HEAD moves) redraws it from the graph it already read;
-// the page lands in <state>/code/graphmap and GET /code-map/ serves it under mapCsp (sandboxed, no network).
+// what they import, the order inside a row by barycenter sweeps. The page itself (its style, legend and the frame's
+// script that draws from the data) is codemappage.mjs's (RM-a-92 S4). The page embeds codemapdata.mjs's MapData (RM-a-92 S3): drawMap there reads the inputs, joins them
+// and passes them to drawGraphMap here (this module never imports that one: no import cycle). `norn code history` (the tick's start when
+// HEAD moves) redraws it from the graph it already read, `norn code use fold` when new counts came in; the page lands in
+// <state>/code/graphmap and GET /code-map/ serves it under mapCsp (sandboxed, no network). browserOf: the browser code, what the module
+// scripts of the project's .html files reach.
 import fs from 'node:fs';
 import path from 'node:path';
-import { FAN_KINDS, LANGS, graphAt } from './codegraph.mjs';
+import { FAN_KINDS, LANGS, reach } from './codegraph.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './policy.mjs';
 import { sha } from './views.mjs';
-import crypto from 'node:crypto';
+import { renderMap } from './codemappage.mjs';
+import { r1 } from './codemap/scale.mjs';
+export { r1 };   // codetargets.mjs reads it here; the one definition is codemap/scale.mjs's (the frame may import only codemap/)
 
 // every threshold of this module (px are the SVG's own units; the page scales the drawing to its frame's width)
 export const MAP_GRAPH = { area_depth: 2, band_min_px: 2, band_max_px: 26, cell: 10, cols_max: 16, pad: 8, head: 22, gap_x: 28, gap_y: 90, sweeps: 6, char_px: 7.5 };
 export const graphMapDir = state => path.join(state, 'code', 'graphmap');
 export const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-const XML = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }, xe = s => String(s).replace(/[&<>"']/g, c => XML[c]);   // SVG text + attributes: XML's own entity for '
-export const r1 = n => Math.round(n * 10) / 10;
 
 /** a project path -> its area: the folder cut to MAP_GRAPH.area_depth segments; '(root)' for a file in the project root */
 export function areaOf(file) {
@@ -29,7 +32,7 @@ export function areaOf(file) {
 }
 
 /** g (graphAt's Graph) -> the drawing's model: { commit, indexed_at, files, areas: [{ id, files, x, y, w, h, cols }], bands: [{ from, to, n, w, d }],
- *  dependents: [[file index]] (the direct importers of each file), W, H } */
+ *  dependents: [[file index]] (the direct importers of each file), rows: [[area id]] (the layers, top to bottom, in drawn order), W, H } */
 export function layoutMap(g) {
   const P = MAP_GRAPH, pre = g.prefix || '', kinds = new Set(FAN_KINDS);
   const files = [...g.files].filter(([f, r]) => f.startsWith(pre) && LANGS.includes(r.lang) && !r.excluded).map(([f]) => f.slice(pre.length)).sort(cmp);
@@ -94,59 +97,47 @@ export function layoutMap(g) {
     const d = `M${x1} ${y1}C${x1} ${r1(y1 + c)} ${x2} ${r1(y2 + c2)} ${x2} ${y2}`;
     return { ...b, w: r1(P.band_min_px + (P.band_max_px - P.band_min_px) * b.n / maxN), d };
   });
-  return { commit: g.stamp.commit, indexed_at: g.stamp.indexed_at, files, areas: ids.map(a => box.get(a)), bands, dependents, W: r1(W), H: r1(H) };
+  return { commit: g.stamp.commit, indexed_at: g.stamp.indexed_at, files, areas: ids.map(a => box.get(a)), bands, dependents, rows, W: r1(W), H: r1(H) };
 }
 
-const STYLE = `html,body{margin:0;overflow-x:hidden;background:#fff;color:#1d2433;font:13px/1.4 system-ui,sans-serif}
-main{max-width:100%;padding:8px;box-sizing:border-box}header{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-bottom:6px}
-.mute{color:#5b6475}.mono{font-family:ui-monospace,monospace}select{max-width:100%;min-width:0;font:inherit}
-svg{display:block;width:100%;height:auto;max-width:100%;max-height:calc(100vh - 90px)}.area rect.box{fill:#f4f6fa;stroke:#9aa4b6}.area text{font:12px ui-monospace,monospace;fill:#1d2433}
-.band{fill:none;stroke:#5a7bd6;stroke-opacity:.28}.band:hover{stroke-opacity:.6}rect.f{fill:#c9d1e0;cursor:pointer}rect.f:hover{fill:#7d8bab}
-rect.f.h0{fill:#d6452b}rect.f.h1{fill:#e8a33c}rect.f.h2{fill:#f3d79a}#deps{margin-top:8px;overflow-wrap:anywhere}#deps ol{margin:4px 0;padding-left:20px}
-@media (prefers-color-scheme:dark){html,body{background:#14171f;color:#dfe4ee}.mute{color:#9aa4b6}.area rect.box{fill:#1d2230;stroke:#465068}.area text{fill:#dfe4ee}rect.f{fill:#3a4358}}`;
-// the click: the picked file, its direct importers, then everything that reaches it, lit and listed (BFS over the shipped dependents); #file=<path> picks one on load (a link to a file's map)
-const SCRIPT = `(()=>{const D=JSON.parse(document.getElementById('mapdata').textContent),R=[...document.querySelectorAll('rect.f')],by=[];R.forEach(r=>by[+r.dataset.i]=r);
-const out=document.getElementById('deps'),sel=document.getElementById('pick');
-function pick(i){R.forEach(r=>r.classList.remove('h0','h1','h2'));out.textContent='';if(!(i>=0))return;const depth=new Map([[i,0]]),q=[i];
-for(let k=0;k<q.length;k++)for(const j of D.dep[q[k]])if(!depth.has(j)){depth.set(j,depth.get(q[k])+1);q.push(j);}
-for(const [j,d] of depth)by[j]&&by[j].classList.add(d===0?'h0':d===1?'h1':'h2');
-const rows=q.slice(1),direct=rows.filter(j=>depth.get(j)===1).length,h=document.createElement('div');
-h.textContent=D.files[i]+': '+direct+' direct importer'+(direct===1?'':'s')+', '+rows.length+' file'+(rows.length===1?'':'s')+' depend on it in all';out.append(h);
-if(rows.length){const ol=document.createElement('ol');for(const j of rows){const li=document.createElement('li');li.className='mono';li.textContent=D.files[j]+(depth.get(j)>1?'  (depth '+depth.get(j)+')':'');ol.append(li);}out.append(ol);}
-if(sel)sel.value=String(i);}
-document.getElementById('map').addEventListener('click',e=>{const r=e.target.closest&&e.target.closest('rect.f');if(r)pick(+r.dataset.i);});
-if(sel)sel.addEventListener('change',()=>pick(sel.value===''?-1:+sel.value));
-const h=/^#file=(.+)$/.exec(location.hash);if(h)pick(D.files.indexOf(decodeURIComponent(h[1])));})();`;
-const h256 = s => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`;
-
-/** the model -> { html, csp }: one self-contained page (no network; the CSP meta hashes its one style and its one script) */
-export function renderMap(m) {
-  const P = MAP_GRAPH, csp = `default-src 'none'; style-src ${h256(STYLE)}; script-src ${h256(SCRIPT)}`;
-  const bands = m.bands.map(b => `<path class="band" d="${b.d}" stroke-width="${b.w}"><title>${xe(b.from)} → ${xe(b.to)}: ${b.n} import${b.n === 1 ? '' : 's'}</title></path>`).join('');
-  const areas = m.areas.map(a => `<g class="area" data-a="${xe(a.id)}"><rect class="box" x="${a.x}" y="${a.y}" width="${a.w}" height="${a.h}" rx="4"/><text x="${r1(a.x + P.pad)}" y="${a.y + 15}">${xe(a.id)} <tspan class="mute">${a.files.length}</tspan></text>`
-    + a.files.map((i, k) => `<rect class="f" data-i="${i}" x="${r1(a.x + P.pad + (k % a.cols) * P.cell)}" y="${a.y + P.head + Math.floor(k / a.cols) * P.cell}" width="${P.cell - 2}" height="${P.cell - 2}"><title>${xe(m.files[i])}</title></rect>`).join('') + '</g>').join('');
-  const data = JSON.stringify({ files: m.files, dep: m.dependents }).replace(/</g, '\\u003c');
-  const opts = m.files.map((f, i) => `<option value="${i}">${xe(f)}</option>`).join('');
-  const edges = m.dependents.reduce((n, d) => n + d.length, 0);
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Code map (import graph)</title><style>${STYLE}</style></head><body><main>
-<header><span class="mute">imports measured by norn-code at <span class="mono">${xe(String(m.commit).slice(0, 12))}</span> · ${m.files.length} files in ${m.areas.length} areas, ${edges} imports · area = the folder, ${P.area_depth} levels deep · band width = imports between two areas · importers above</span>
-<select id="pick" aria-label="file"><option value="">pick a file (or click one)</option>${opts}</select></header>
-<svg id="map" viewBox="0 0 ${m.W} ${m.H}" role="img" aria-label="Areas of the code and the imports between them">${bands}${areas}</svg>
-<div id="deps" class="small"></div></main><script type="application/json" id="mapdata">${data}</script><script>${SCRIPT}</script></body></html>`;
-  return { html, csp };
-}
-
-/** draw and store the map. o: { state, repo, graph (graphAt's answer; read here when not given) } -> { drawn, sha?, why?, file? }.
- *  A graph that cannot be had is stored as n/a with its reason (the page served nothing until the next draw), never a guess. */
-export function drawGraphMap({ state, repo, graph } = {}) {
-  const g = graph ?? graphAt({ state, repo }), dir = graphMapDir(state), file = path.join(dir, 'index.html');
+/** store the drawn map. o: { state, graph (graphAt's answer), data (mapData's answer for it), use ({ as_of, runs, since } | null) } ->
+ *  { drawn, sha?, why?, file?, use? }. A graph that cannot be had is stored as n/a with its reason (the page served nothing until the
+ *  next draw), never a guess. */
+export function drawGraphMap({ state, graph: g, data, use = null }) {
+  const dir = graphMapDir(state), file = path.join(dir, 'index.html');
   fs.mkdirSync(dir, { recursive: true });
   if (!g.ok) { fs.rmSync(file, { force: true }); atomicWrite(path.join(dir, 'map.json'), JSON.stringify({ at: new Date().toISOString(), sha: null, na: g.why })); return { drawn: false, why: g.why }; }
-  const m = layoutMap(g), { html, csp } = renderMap(m), short = m.commit.slice(0, 12);
+  const m = layoutMap(g), { html, csp } = renderMap(data), short = m.commit.slice(0, 12);
   atomicWrite(file, html);
   atomicWrite(path.join(dir, 'map.json'), JSON.stringify({ at: new Date().toISOString(), sha: short, commit: m.commit, indexed_at: m.indexed_at, files: m.files.length, areas: m.areas.length, bands: m.bands.length,
-    edges: m.dependents.reduce((n, d) => n + d.length, 0), bytes: Buffer.byteLength(html), etag: `"${sha(html).slice(0, 16)}"`, csp, na: null }));
-  return { drawn: true, sha: short, file };
+    edges: m.dependents.reduce((n, d) => n + d.length, 0), bytes: Buffer.byteLength(html), etag: `"${sha(html).slice(0, 16)}"`, csp, use, na: null }));
+  return { drawn: true, sha: short, file, use };
+}
+
+/** the browser code: every file the module scripts of these .html files (project paths) reach, forward, as a Set of project paths. A
+ *  module script is `<script type="module" src>` or the imports of an inline one; '/x' is read from the page's own folder (the folder the
+ *  dashboard serves it from), './x' and '../x' from it too; a bare package, or a page that cannot be read, gives nothing. */
+export function browserOf(g, html) {
+  const pre = g.prefix || '', starts = new Set();
+  for (const h of html) {
+    let text;
+    try { text = fs.readFileSync(path.join(g.root, pre + h), 'utf8'); } catch { continue; }   // gone since the index: no start from it
+    const specs = [];
+    for (const [, attrs, body] of text.matchAll(/<script\b([^>]*)>([^]*?)<\/script>/gi)) {
+      if (!/\btype\s*=\s*["']?module\b/i.test(attrs)) continue;
+      const src = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(attrs);
+      if (src) specs.push(src[1]);
+      for (const [, , sp] of body.matchAll(/\b(?:from|import)\s*\(?\s*(["'])([^"']+)\1/g)) specs.push(sp);
+    }
+    for (const sp of specs) {
+      if (!/^\.{0,2}\//.test(sp)) continue;
+      const f = path.posix.normalize(path.posix.join(path.posix.dirname(h), sp.startsWith('/') ? '.' + sp : sp));
+      if (g.files.has(pre + f)) starts.add(pre + f);
+    }
+  }
+  if (!starts.size) return new Set();
+  const r = reach(g, [...starts], { reverse: false, kinds: FAN_KINDS });
+  return new Set([...starts, ...(r.rows || []).map(x => x.file)].filter(f => f.startsWith(pre)).map(f => f.slice(pre.length)));
 }
 
 // ---- the map's own CSP ----
@@ -159,10 +150,10 @@ export function mapCsp(meta) {
   return [...d].map(([k, v]) => (v ? `${k} ${v}` : k)).join('; ');
 }
 
-/** the Map view's line: { at, sha, commit, files, areas, bands, edges, na } | null (never drawn) */
+/** the Map view's line: { at, sha, commit, files, areas, bands, edges, use, na } | null (never drawn) */
 export function graphMapAt(state) {
   const m = readJsonS(path.join(graphMapDir(state), 'map.json'));
-  return m ? { at: m.at, sha: m.sha, commit: m.commit ?? null, files: m.files ?? null, areas: m.areas ?? null, bands: m.bands ?? null, edges: m.edges ?? null, na: m.na ?? null } : null;
+  return m ? { at: m.at, sha: m.sha, commit: m.commit ?? null, files: m.files ?? null, areas: m.areas ?? null, bands: m.bands ?? null, edges: m.edges ?? null, use: m.use ?? null, na: m.na ?? null } : null;
 }
 /** GET /code-map/ (Code > Map): the drawn page under mapCsp, revalidated by ETag -> { status, headers, body } */
 export function graphMapPage(state, ifNoneMatch) {
