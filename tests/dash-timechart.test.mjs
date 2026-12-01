@@ -91,17 +91,17 @@ test('outliers: Tukey upper fence on a fixture; the spread mark; ranked top-N ba
 
 test('poolLine: the machine line - Claude u / cap · merge n / cap (reserved) · Codex n / cap · other Claude n', () => {
   assert.match(poolLine(null), /id="pool"[^]*…/, 'only before the first strip answer');
-  const pool = { claude: { using: 5, cap: 8 }, sessions: { claude: { norn: 5, other: 2 }, codex: { norn: 0, other: 1 } } };
+  const pool = { claude: { using: 5, cap: 8 }, codex: { n: 0, cap: 2 }, sessions: { claude: { norn: 5, other: 2 }, codex: { norn: 0, other: 1 } } };
   const running = { claude: { n: 3, cap: 8 }, merge: { n: 1, cap: 1, reserved: true }, codex: { n: 0, cap: 2 } };
   assert.equal(txt(poolLine(pool, running)), 'Claude 5 / 8 · merge 1 / 1 (reserved) · Codex 0 / 2 · other Claude 2');
   assert.match(poolLine(pool, running), /role="group" aria-label="Agent sessions on this computer"/);
-  assert.match(poolLine(pool, running), /title="Codex sessions on this computer: 0 started by Norn, 1 others"/);
+  assert.match(poolLine(pool, running), /title="Norn&#39;s running Codex runs of the machine cap, every project on this machine; Codex sessions on this computer: 0 started by Norn, 1 others"/);
   assert.equal(txt(poolLine(pool, { ...running, share: { reserve: 2, ceiling: null } })), 'Claude 5 / 8 · merge 1 / 1 (reserved) · Codex 0 / 2 · other Claude 2 · this project: reserve 2, max any');
 });
 
 test('poolLine: a field the strip answered as null reads "not counted", never a bare …', () => {
-  const h = poolLine({ claude: { using: 0, cap: null }, sessions: null }, { merge: null, codex: { n: 0, cap: 2 } });
-  assert.equal(txt(h), 'Claude 0 / no cap · merge not counted · Codex not counted / 2 · other Claude not counted');
+  const h = poolLine({ claude: { using: 0, cap: null }, codex: { n: 0, cap: 2 }, sessions: null }, { merge: null, codex: { n: 3, cap: 9 } });
+  assert.equal(txt(h), 'Claude 0 / no cap · merge not counted · Codex 0 / 2 · other Claude not counted', "header-agents S2: the Codex number is the run records' (pool.codex), known with no process sample - never the page's `running`");
   assert.doesNotMatch(h, /…/);
-  assert.equal(txt(poolLine({ claude: { using: null, cap: 8 }, sessions: null })), 'Claude not counted / 8 · Codex not counted · other Claude not counted', 'no running yet: no merge part');
+  assert.equal(txt(poolLine({ claude: { using: null, cap: 8 }, codex: { n: 1, cap: null }, sessions: null })), 'Claude not counted / 8 · Codex 1 / no cap · other Claude not counted', 'no running yet: no merge part');
 });
