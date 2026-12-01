@@ -355,7 +355,6 @@ test('the browser: a click on an option card selects it and answers nothing; Cho
 // across a dashboard restart sends without a reload, says it is older than the server, and reloads by itself only when nothing is lost
 // (tests/dash-token.test.mjs has the token's rules and the refused-then-renewed send without a browser) ----------
 import net from 'node:net';
-import { timed } from './helpers/race.mjs';
 // CI-46573686249: an open page's stream connection outlives the stream (HTTP keep-alive), and the page's reconnect comes in on it -
 // a dashboard that is closing must not open a stream there, or its close (and with it the restart) never ends
 test('a dashboard restart ends although an open page reconnects its stream on the connection it kept', { timeout: 60000 }, async () => {
@@ -372,7 +371,7 @@ test('a dashboard restart ends although an open page reconnects its stream on th
     assert.equal(await restarted, 'restarted');
     await seen(/event: hello/); assert.equal(got, '', 'the closed dashboard opened no stream on the kept connection');
     assert.equal((await f.get('/api/inbox?project=kestrel')).status, 200, 'the new dashboard answers on the same port');
-  } finally { s.destroy(); await restarted?.catch(() => {}); await f.done(); }
+  } finally { s.destroy(); await restarted?.catch(() => { /* a failed restart already failed the test in the body (or an assert before it did): only the clean-up is left */ }); await f.done(); }
 });
 test('the browser: after a dashboard restart the open page says it is older and sends an answer with ONE post; it reloads by itself only once no box holds unsaved text, the draft kept; a send still refused keeps the words and its reload button keeps them too', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(); let pg;
