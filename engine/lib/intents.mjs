@@ -31,15 +31,15 @@ export function laneItems(events, links) {
   return Object.keys(L).filter(id => open[id] && links.some(l => L[id].has(l)));
 }
 const itemEvents = state => readEvents(recordsFile(state, 'item'));
-/** the work claim of a launch: branch + touched from its worktree (merge-base with origin/main), scope from its brief's Scope: line
- *  (none = the whole repo), items = the open roadmap items linking its lane (this home's roadmap until S1d merges the others).
+/** the work claim of a launch: branch + touched from its worktree (merge-base with origin/main), scope = the path tokens of its brief's
+ *  Scope: line (readScope paths; none of them, or no line = the whole repo; `Scope: none` = none: true, no path), items = the open roadmap items linking its lane (this home's roadmap until S1d merges the others).
  *  ttlMs: touched may be up to ttlMs old for an unchanged HEAD (the queue walk's pre-check; a start reads it fresh) */
 export function workOf(o, home, project, { ttlMs = 0 } = {}) {
   const f = worktreeFacts(o.worktree, { ttlMs, commits: false }), br = f?.branch, touched = f?.touched ?? [];
-  let scope = [];
-  try { scope = parseReady(fs.readFileSync(o.brief, 'utf8')).scope; } catch { /* no brief file: the whole repo */ }
+  let s = { paths: [], none: false };
+  try { s = readScope(parseReady(fs.readFileSync(o.brief, 'utf8')).scope); } catch { /* no brief file: the whole repo */ }
   const items = laneItems(itemEvents(o.state), [`lane:${home}/${o.lane}`, `lane:${o.lane}`]);
-  return { project, home, lane: o.lane, branch: br && br !== 'HEAD' ? br : null, items, scope, touched, run: o.resumeOf ?? null };
+  return { project, home, lane: o.lane, branch: br && br !== 'HEAD' ? br : null, items, scope: s.paths, ...(s.none ? { none: true } : {}), touched, run: o.resumeOf ?? null };
 }
 
 // ---------- the intent of a brief ----------
