@@ -29,7 +29,7 @@ The book's "nothing to lose except computer time" (p. 142) does not hold on a sh
 |---|---|---|---|
 | **W: worker** | The light set (policy.tests): the test files that directly cover what you changed, through `norn tests run`; no browser tests | your run, local | while building |
 | **L: landing** | The quick check: syntax plus the changed test files. A MERGE run: the changed and conflicted files' tests plus smoke (ruling Q-26) | the tick (code) or the MERGE run | each deliverable |
-| **P: PR check** | slop, smoke, `node engine/bin/ci-suite.mjs --changed --max all` (.github/workflows/pr.yml): the changed files' tests and every test file that imports a changed file, no cap (DEC-a-713: a green PR must mean a green main) | GitHub runner | each PR |
+| **P: PR check** | slop, smoke, `node engine/bin/ci-suite.mjs --changed --max all` (.github/workflows/pr.yml): the changed files' tests, every test file whose `// reads:` header matches a changed file, and every test file that reaches a changed file through the whole import graph (any depth, through engine modules and tests/helpers), no cap (DEC-a-713, DEC-a-794: a green PR must mean a green main; a change to a hub such as runs.mjs runs nearly the whole suite) | GitHub runner | each PR |
 | **B: batch / main** | The full suite (.github/workflows/ci.yml) | GitHub runner, never local for norn | on main and nightly |
 | **H: heavy** | Timing and speed checks, 390 px browser walks, load tests (.github/workflows/nightly.yml) | alone on the runner | nightly |
 
@@ -81,7 +81,7 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   changes (and no pick would run it). Declare such files in the test file's leading comment, before its first code line:
   `// reads: .github/workflows/*.yml, docs/TESTING.md` (repo-relative globs split on commas: `**` any directories, `*` within
   one segment, `?` one character; several lines add up). The matched files join the key, `--changed` and the PR pick run the
-  test when one changes, and `norn tests for <file>` names it.
+  test when one changes, and `norn tests for <file>` names it. A test that starts the CLI, the dashboard server or another process does not import the code it tests: it declares that code with `// reads:` (tests/done-slop.test.mjs: `// reads: engine/lib/slop/**`), or no pick sees a change to it (PR #332, DEC-a-794).
 - This replaces TEST-GOVERNANCE S3's share budget (25 % warn / 50 % stop of the run's wall time, budgets.jsonl).
 
 ## Load reds and reruns
