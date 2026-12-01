@@ -13,20 +13,20 @@ export function projectStates(state) {
   for (const d of fs.existsSync(parent) ? fs.readdirSync(parent) : []) if (fs.existsSync(path.join(parent, d, 'runs.jsonl'))) states.add(path.join(parent, d));
   return [...states];
 }
+// a heartbeat's supervisor + executor pids; a torn file (a beat mid-write) or no hb dir adds none, and the next sweep reads it again
+const hbPids = s => { const out = [], read = f => { try { return JSON.parse(fs.readFileSync(path.join(s, 'hb', f), 'utf8')); } catch { return {}; } };
+  let files = []; try { files = fs.readdirSync(path.join(s, 'hb')); } catch { return out; }
+  for (const h of files.map(read)) for (const p of [h.pid, h.supervisor_pid]) if (Number.isInteger(p)) out.push(p);
+  return out; };
+// an unreadable state dir has no ended runs: its worktrees count as nobody's, the next sweep reads it again
+const runsIn = s => { try { return Object.values(loadState(s).items).filter(i => i.kind === 'run'); } catch { return []; } };
 /** live run pids + ended runs' worktrees of the given state dirs */
 export function runFacts(stateDirs) {
   const live = new Set(), ended = [];
   for (const s of stateDirs) {
-    try {
-      for (const f of fs.readdirSync(path.join(s, 'hb'))) {
-        try { const h = JSON.parse(fs.readFileSync(path.join(s, 'hb', f), 'utf8')); for (const p of [h.pid, h.supervisor_pid]) if (Number.isInteger(p)) live.add(p); } catch { /* torn */ }
-      }
-    } catch { /* no hb dir */ }
-    try {
-      const runs = Object.values(loadState(s).items).filter(i => i.kind === 'run');
-      const busy = new Set(runs.filter(r => r.state === 'running').map(r => norm(r.data.worktree)));
-      for (const r of runs) if (r.data.worktree && !['running', 'queued'].includes(r.state) && !busy.has(norm(r.data.worktree))) ended.push({ run: r.id, worktree: norm(r.data.worktree), ts: r.updated || r.created });
-    } catch { /* unreadable state */ }
+    for (const p of hbPids(s)) live.add(p);
+    const runs = runsIn(s), busy = new Set(runs.filter(r => r.state === 'running').map(r => norm(r.data.worktree)));
+    for (const r of runs) if (r.data.worktree && !['running', 'queued'].includes(r.state) && !busy.has(norm(r.data.worktree))) ended.push({ run: r.id, worktree: norm(r.data.worktree), ts: r.updated || r.created });
   }
   return { live, ended };
 }

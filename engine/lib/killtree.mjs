@@ -8,9 +8,9 @@ import { receiptTree } from './kills.mjs';
 // POSIX = taskkill /T: the group of pid is frozen first (it spawns nothing more), then every descendant's group and the descendant
 // itself die, then pid's group. A detached child leads its own group (the supervisor's executor), so a group kill alone missed it
 // when the caller did not know its pid yet - a stop that read the hb just before the first beat (CIRED-b2caf4d).
-const signal = (pid, sig) => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* gone */ } } };
+const signal = (pid, sig) => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* already gone: nothing left to signal */ } } };
 const PS = ['-A', '-o', 'pid=', '-o', 'ppid='];
-function descendants(pid, psOut = spawnSync('ps', PS, { encoding: 'utf8' }).stdout) {
+function descendants(pid, psOut = spawnSync('ps', PS, { encoding: 'utf8', windowsHide: true }).stdout) {
   const kids = {};
   for (const l of (psOut || '').split('\n')) { const [c, p] = l.trim().split(/\s+/).map(Number); if (c && p) (kids[p] ||= []).push(c); }
   const out = [], todo = [pid];
