@@ -19,6 +19,7 @@ import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
 import { guardRows } from '../engine/lib/guard.mjs';
+import { slopCmd } from '../engine/lib/slop/cli.mjs';
 import { waitFor } from './helpers/wait.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -40,6 +41,9 @@ function repoWith(base = { 'a.txt': 'a\n' }) {
 const EMPTY_SARIF = JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name: 'gitleaks' } }, results: [] }] });
 const noTool = rule => (rule.kind === 'command' ? null : rule.tool === 'sarif' ? EMPTY_SARIF : '[]');
 const stateDir = () => mkTmp('meta-slopgate-st-');
+// CI 46569633207: a check in another process (merge-brief, a run end) runs the real tools, and LS downloads its scanner on a cold cache -
+// a test that is not about LS switches it off as a project does (<project folder>/rules/slop/overrides.json), so no download decides it
+const lsOff = pdir => { put(pdir, { 'rules/slop/overrides.json': '{ "LS": { "enabled": false } }\n' }); return pdir; };
 test.before(rustReady);   // K10 reads the code graph: norn-code built, or every full check here holds on K10 "could not run"
 
 test('D5: every check appends one line to checks.jsonl (branch, base, head, rule-set hash, the new findings of every level); holds.json stays the BLOCK view', () => {
@@ -98,7 +102,7 @@ test('D1 merge-brief: refuses an unchecked head that has a BLOCK finding (it run
   commit(repo, { 'a.txt': 'a\n' }, 'a');
   git(repo, 'worktree', 'add', '-q', '-b', 'feat/x', wt);
   const bad = commit(wt, { 'a.txt.orig': 'left by a merge\n' }, 'oops');
-  const pf = projectFile(root, repo);
+  const pf = projectFile(lsOff(root), repo);
   const mb = sha => spawnSync(process.execPath, [NORN, 'merge-brief', '--project', pf, '--lane', 'x', '--branch', 'feat/x', '--worktree', wt, '--notes', path.join(root, 'N.md'),
     '--out', path.join(root, 'MB.md'), '--sha', sha], { encoding: 'utf8', env: { ...process.env, META_ROOT: root } });
   assert.ok(!fs.existsSync(path.join(state, 'slop', 'holds.json')), 'no hold entry: the old path read this as clean');
@@ -162,7 +166,7 @@ test('D1 run end: a lane run that ends STOPPED with commits is checked and its c
   const head = commit(wt, { 'a.txt.orig': 'left by a merge\n' }, 'oops');
   fs.writeFileSync(brief, 'mode: stopped\n');
   const id = startRun({ state, locksDir: path.join(root, 'locks'), executor: 'fake', lane: 'x', worktree: wt, notes, brief, hbMs: 150, staleMs: 3000,
-    policy: { auto_resume_max: 0, trigger_on_exit: false }, budget: {} }).run;
+    policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { project_dir: lsOff(path.join(root, 'proj')) } }, budget: {} }).run;
   await waitFor(() => settled(loadState(state).items[id]), { what: 'the stopped run ends' });
   const c = slopChecks(state).find(x => x.run === id);
   assert.ok(c, 'the stopped end was checked');
@@ -184,7 +188,7 @@ test('D1 run end: a red Done check and a BLOCK go back as ONE resume carrying bo
   fs.writeFileSync(path.join(wt, 'dirty.txt'), 'uncommitted\n');   // the Done check's red: an untracked file
   fs.writeFileSync(brief, 'mode: done\n');
   const id = startRun({ state, locksDir: path.join(root, 'locks'), executor: 'fake', lane: 'x', worktree: wt, notes, brief, hbMs: 150, staleMs: 3000,
-    dod: { ready: { scope: ['**'], tests: '`node -e 0`' } }, policy: { auto_resume_max: 0, trigger_on_exit: false }, budget: {} }).run;
+    dod: { ready: { scope: ['**'], tests: '`node -e 0`' } }, policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { project_dir: lsOff(path.join(root, 'proj')) } }, budget: {} }).run;
   const next = await waitFor(() => loadState(state).items[id]?.resume?.next, { what: 'the one resume' });
   await waitFor(() => settled(loadState(state).items[next]), { what: 'the resumed run ends' });
   const res = loadState(state).items[id].resume;
@@ -263,11 +267,18 @@ function brokenRoot() {
   return root;
 }
 const s7 = s => s.slice(0, 7);
+/** `norn slop check --ci ...` on a checkout with no project and no state, as a CI runner has it, in this process with recorded tool
+ * output (noTool): the same { status, stdout, stderr } as slopCli, and no pinned tool is installed or downloaded (CI 46569633207) */
+function slopCi(repo, ...a) {
+  const o = [], e = [];
+  const status = slopCmd(['check', '--repo', repo, '--ci', ...a], { out: s => o.push(s + '\n'), err: s => e.push(s + '\n'), tool: noTool });
+  return { status, stdout: o.join(''), stderr: e.join('') };
+}
 
 test('F1: --diff prints the resolved commits (merge base..head), the files checked and the rules that ran - never the typed text or a null branch', () => {
   const repo = repoWith(); git(repo, 'checkout', '-q', '-b', 'feat/x'); const head = commit(repo, { 'ok.txt': 'fine\n' }, 'ok');
   const base = git(repo, 'merge-base', 'main', head); git(repo, 'checkout', '-q', '--detach');
-  const r = slopCli(repo, { META_ROOT: mkTmp('meta-slopgate-root-') }, '--ci', '--diff', 'main..HEAD');
+  const r = slopCi(repo, '--diff', 'main..HEAD');
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, new RegExp(`^slop check: 0 BLOCK on HEAD ${s7(base)}\\.\\.${s7(head)}, 1 file\\(s\\); ran: K1 `, 'm'));
   assert.doesNotMatch(r.stdout, /null|main\.\./);
@@ -278,7 +289,7 @@ test('F2: --diff starts at the merge base - a change main made after the fork is
   git(repo, 'checkout', '-q', '-b', 'feat/x'); commit(repo, { 'ok.txt': 'fine\n' }, 'ok');
   git(repo, 'checkout', '-q', 'main'); git(repo, 'rm', '-q', 'old.orig'); git(repo, 'commit', '-q', '-m', 'main drops the junk');
   git(repo, 'checkout', '-q', 'feat/x');
-  const r = slopCli(repo, { META_ROOT: mkTmp('meta-slopgate-root-') }, '--ci', '--diff', 'main..HEAD');
+  const r = slopCi(repo, '--diff', 'main..HEAD');
   assert.equal(r.status, 0, 'the tip of main would show old.orig as added by the branch: ' + r.stdout + r.stderr);
   assert.match(r.stdout, /, 1 file\(s\); ran: /);
 });
@@ -404,16 +415,16 @@ test('daily: the digest line and the report name the run ends the voice could no
   assert.match(voiceOnly.line, /second voice: could not run 3 of 4/); assert.doesNotMatch(voiceOnly.line, /Rust unchecked/);
 });
 
-test('slop-ci-waivers: --ci with an empty META_ROOT honours a slop-waivers.json entry at the merge base (exit 0); an uncovered manifest or an entry the branch adds itself is a BLOCK (exit 1)', () => {
+test('slop-ci-waivers: --ci with no project and no state honours a slop-waivers.json entry at the merge base (exit 0); an uncovered manifest or an entry the branch adds itself is a BLOCK (exit 1)', () => {
   const entry = { id: 'WVR-a-14', rule: 'K20', scope: 'crates/ok/Cargo.*', why: 'serde approved', by: 'controller', at: '2026-11-28T01:33:33Z' };
-  const repo = repoWith({ 'slop-waivers.json': `{ "waivers": [\n  ${JSON.stringify(entry)}\n] }\n` }), root = { META_ROOT: mkTmp('meta-slopgate-root-') };
+  const repo = repoWith({ 'slop-waivers.json': `{ "waivers": [\n  ${JSON.stringify(entry)}\n] }\n` });
   git(repo, 'checkout', '-q', '-b', 'feat/x'); commit(repo, { 'crates/ok/Cargo.toml': '[package]\nname = "ok"\n[dependencies]\nserde = "1.0"\n' }, 'covered');
-  let r = slopCli(repo, root, '--ci', '--diff', 'main..HEAD');
+  let r = slopCi(repo, '--diff', 'main..HEAD');
   assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /^waived \(WVR-a-14\) K20 `crates\/ok\/Cargo\.toml`/m);
   commit(repo, { 'crates/no/Cargo.toml': '[package]\nname = "no"\n[dependencies]\nserde = "1.0"\n' }, 'uncovered');
-  r = slopCli(repo, root, '--ci', '--diff', 'main..HEAD');
+  r = slopCi(repo, '--diff', 'main..HEAD');
   assert.equal(r.status, 1, r.stdout + r.stderr); assert.match(r.stdout, /^BLOCK K20 `crates\/no\/Cargo\.toml`/m);
   commit(repo, { 'slop-waivers.json': `{ "waivers": [\n  ${JSON.stringify(entry)},\n  ${JSON.stringify({ ...entry, id: 'WVR-a-99', scope: 'crates/no/Cargo.*' })}\n] }\n` }, 'self-waived');
-  r = slopCli(repo, root, '--ci', '--diff', 'main..HEAD');
+  r = slopCi(repo, '--diff', 'main..HEAD');
   assert.equal(r.status, 1, 'the branch\'s own entry is not honoured: only the merge base\'s copy counts'); assert.match(r.stdout, /^BLOCK K20 `crates\/no\/Cargo\.toml`/m);
 });
