@@ -17,6 +17,11 @@ it always has.
 - **Each home publishes its shared logs** (questions, decisions, directives, lanes, roadmap, mail, waivers, plus read-only copies
   of its runs and deliverables) on its own branch `home/<id>` of the ledger repo. Every home fetches the others into
   `<state>/homes/<h>/` and folds all logs in one fixed order, so every home shows the same view.
+- **Each home publishes its caps** for every synced project as `<state>/caps.json`: the numbers dispatch enforces there (Claude
+  workers, merge slots, the Codex total, each executor's own `max_*` cap, the project's reserve and ceiling) and when they were
+  written. Only numbers, never a path, a secret or an account name. The publish rewrites the file only when a value changed, so an
+  unchanged budget publishes nothing new. The other home reads its copy (`homes/<h>/caps.json`) to show "2 of 3 workers"; a home
+  that published none (an older Norn) shows "caps not published".
 - **A record has one primary home**, the home in its id (mail: the addressee's home). A change made on another home stays
   "pending" until the primary takes it.
 - **Work claims** are files on a `claims` branch, written by git compare-and-swap. Every dispatch checks other homes' claims first.

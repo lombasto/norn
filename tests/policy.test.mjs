@@ -105,3 +105,37 @@ test('pr-ask S4 (DEC-a-706): policy.pr.auto_merge - default on; a yes / no Setti
   assert.equal(settingsView(b,{quietFile:'/x/common-rules.txt'}).find(x=>x.key==='policy.pr.auto_merge').value,true,'the default fills a missing policy block');
   assert.equal(applySettings(b,{'policy.pr.auto_merge':false}).policy.pr.auto_merge,false);
 });
+
+// settings-models S2: the routing model rows take the catalogue's names; every model row carries its words; a blank one what it resolves to
+test('routing model rows offer and accept every catalogue alias and id; labels and the blank\'s resolves come from models.mjs',async()=>{
+  const pm=await import('../engine/lib/policy.mjs');
+  assert.equal(pm.POLICY_MODELS,undefined,'the hand list is gone');
+  const b=merged(budget(),{...policy(),executors:{planning:{executor:'planner',model:'fable'},review:{executor:'codex-sol',model:'gpt-old-1'},chores:{executor:'auto',model:''},images:{executor:'grok',model:''}}});
+  for(const v of ['opus','claude-fable-5-2','fable','claude-sonnet-4-6','gpt-6.1-terra','gpt-5.6-luna',''])
+    assert.equal(applySettings(b,{'policy.executors.docs.model':v}).policy.executors.docs.model,v,v);
+  assert.throws(()=>applySettings(b,{'policy.executors.docs.model':'gpt-reserve'}),e=>e.status===400,'a hidden Codex model is not offered');
+  const project={executors:{grok:{type:'cli',model:'grok-4.7'}}};
+  const rows=Object.fromEntries(settingsView(b,{providers:['grok'],project}).map(s=>[s.key,s]));
+  const pl=rows['policy.executors.planning.model'];
+  assert.equal(pl.labels.fable,'Fable 5.2 · follows the newest Fable'); assert.equal(pl.labels['claude-opus-5-5'],'Opus 5.5 · pinned');
+  assert.deepEqual(pl.resolves,{model:'claude-opus-5-5',label:'Opus 5.5',from:'the Claude worker model (claude_model)'});
+  const rv=rows['policy.executors.review.model'];
+  assert.ok(rv.options.includes('gpt-old-1'),'a value in force the catalogue does not know stays selectable');
+  assert.equal(rv.labels['gpt-old-1'],'gpt-old-1 · not in the model list');
+  assert.deepEqual(rv.resolves,{model:'gpt-6.1-sol',label:'GPT-6.1-Sol',from:'the codex-sol executor'});
+  assert.match(rows['policy.executors.chores.model'].resolves.from,/check-in picks a Claude worker/);
+  assert.deepEqual(rows['policy.executors.images.model'].resolves,{model:'grok-4.7',label:'grok-4.7',from:'the grok executor (project.json)'});
+  for(const k of ['policy.checkin.merge_model','checkin_model','checkin_minor_model','chat_model','claude_model','worker_min_model']){
+    const s=rows[k];assert.ok(s.labels,k);for(const o of s.options.filter(Boolean))assert.match(s.labels[o],/ · (pinned|follows)/,`${k} ${o}`);}
+  assert.equal(rows.chat_model.labels[''],'the check-in model');
+});
+
+// model-limits S2a (PLAN-S2 4.1): one model_calib pair per catalogue family, in Usage calibration, saved to the machine budget
+test('model_calib.<family>.pct / .time_utc: a Settings row per catalogue family, machine scope, split into the budget',()=>{
+  for(const f of ['haiku','sonnet','opus','fable'])for(const k of [`model_calib.${f}.pct`,`model_calib.${f}.time_utc`]){
+    const s=SETTINGS.find(x=>x.key===k);assert.ok(s,k);assert.deepEqual(sectionOf(s),['workers','calibration'],k);assert.equal(scopeOf(k),'machine',k);}
+  const out=applySettings(merged(budget(),policy()),{'model_calib.fable.pct':83,'model_calib.fable.time_utc':'2026-12-01T00:15Z'});
+  const s=split(out);assert.deepEqual(s.budget.model_calib,{fable:{pct:83,time_utc:'2026-12-01T00:15Z'}});assert.equal(s.policy.model_calib,undefined);
+  for(const c of [{'model_calib.fable.pct':101},{'model_calib.fable.time_utc':'12-01 00:15'},{'model_calib.codex.pct':5}])
+    assert.throws(()=>applySettings(merged(budget(),policy()),c),e=>e.status===400,JSON.stringify(c));
+});

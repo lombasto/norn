@@ -6,14 +6,18 @@
 // allowed work classes (policy.allowed_classes.<name>, the rank) and a class -> executor pairing it does not allow is refused (400).
 import { PROVIDER_CLASSES, PROVIDER_CAP_DEFAULT, capKey, BUILTIN } from './executors.mjs';
 import { ADAPTERS } from './harness/index.mjs';
-import { FLOOR_MODELS, floorOf, floorText, modelBelow, effortBelow, claudeRank, CHECKIN_FLOOR_TEXT, checkinBelow } from './floor.mjs';
+import { floorOf, floorText, modelBelow, effortBelow, claudeRank, CHECKIN_FLOOR_TEXT, checkinBelow } from './floor.mjs';
 import { BILLING_NAMES, isApi, usdCap } from './billing.mjs';
 import { SHARE_KEY, RESERVE, CEILING, sharesProblem } from './share.mjs';
+import { BUILT_IN, modelInfo, labelOf, routingModels, defaultModel, workerModels, coordinatorModels, newestPerFamily } from './models.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 const EFFORTS=['low','medium','high','xhigh'];
-const OPUS=BUILTIN.claude.model,SOL=BUILTIN['codex-sol'].model,ASTRA=BUILTIN['codex-astra'].model,MODELS=[OPUS,'claude-sonnet-5-5'];   // the default ids: executors.mjs BUILTIN
+const OPUS=BUILTIN.claude.model,SOL=BUILTIN['codex-sol'].model,CHEAP=BUILT_IN.defaults.claude_cheap;   // the default ids: the catalogue's defaults (models.mjs)
+// the model rows read the catalogue: a worker row every Claude alias and id, a coordinator row (check-in, minor check-in, chat) the
+// coordinator ids (owner Q2), the minimum worker model the newest id of each family
+const WORKER_MODELS=workerModels(BUILT_IN),COORD_MODELS=coordinatorModels(BUILT_IN),MIN_MODELS=newestPerFamily(BUILT_IN);
 // CHECKIN-V2 piece 4: the check-in executors = the built-ins whose harness adapter attaches the meta MCP server (caps.mcp); a
 // non-claude one runs only under checkin_executor_trial (auto-fallback to claude). The chat on adapters is H5: claude only.
 export const HARNESS_EXECUTORS=Object.keys(BUILTIN).filter(n=>n!=='fake'&&(ADAPTERS[BUILTIN[n].harness]?.caps?.mcp??'none')!=='none');
@@ -25,8 +29,6 @@ const rolesOf=extra=>(extra?.agents?.length?extra.agents:ROLE_AGENTS);
 const executorsOf=extra=>['auto','codex-astra','codex-sol',...rolesOf(extra),'fable'];   // + the project's configured typed executors (extra.providers)
 const fallbacksOf=extra=>['codex-astra','codex-sol',...rolesOf(extra).filter(a=>/(^|-)implementer$/.test(a)),'opus-xhigh','wait'];   // the implementer role takes fallback work
 const EXECUTORS=executorsOf(),FALLBACK=fallbacksOf();
-const ANY_MODELS=['',OPUS,'claude-sonnet-5-5',ASTRA,SOL,'fable'];
-export const POLICY_MODELS=ANY_MODELS;   // META-PRACTICE-P1 check 18: the model names policy knows
 const ESCALATE=['raise effort','switch to Fable','re-scope','ask owner'];
 const fail=m=>Object.assign(new Error(m),{status:400});
 
@@ -46,7 +48,7 @@ export const POLICY_DEFAULTS={
   tests:{mode:'light',run_budget_min:3,browser:'ci',full_suite:'deny'},   // RM-37 safe pause (pause.mjs): report a run not at a clean point after clean_min; pause half leaves a run near_end_min from its end alone
   executors:{implementation:ex('auto','',''),critical_implementation:ex('implementer',OPUS,'high'),review:ex('codex-sol',SOL,'medium'),
     diagnosis:ex('codex-sol',SOL,'medium'),planning:ex('planner',OPUS,'xhigh'),chores:ex('auto','',''),passfail:ex('auto','',''),
-    images:ex('codex-sol',SOL,'medium'),docs:ex('runner','claude-sonnet-5-5','medium')},
+    images:ex('codex-sol',SOL,'medium'),docs:ex('runner',CHEAP,'medium')},
   allowed_classes:{},
   critical_lanes:[],critical_effort:'high',
   fallbacks:{claude_over_guard:'codex-astra',codex_down:'implementer',fable_unavailable:'opus-xhigh'},
@@ -60,7 +62,7 @@ export const POLICY_DEFAULTS={
   iteration:{round_estimate_default:2,escalation_multiplier:2,escalation_action:'raise effort',escalation_effort:'xhigh',wall_time_multiplier:2},   // escalation_effort: META-TEND P2 (owner Q3) - the effort 'raise effort' goes to
   cadence:{checkin_interval_min:15,trigger_on_exit:true},
   // META-CHECKIN-DIET R1 (checkins.mjs): routine ends handled by code, the end debounce, per-lane check-in levels, the staged-merge run
-  checkin:{routine:['merge_done','worker_done_stage'],debounce_min:5,auto_stage:[],none_lanes:[],on_end_lanes:[],merge_agent:'',merge_model:'claude-sonnet-5-5',merge_effort:'medium'},
+  checkin:{routine:['merge_done','worker_done_stage'],debounce_min:5,auto_stage:[],none_lanes:[],on_end_lanes:[],merge_agent:'',merge_model:CHEAP,merge_effort:'medium'},
   speed_mode:{A:true,B:true,C:true,D:true},
   instructions:{stale_days:30},
   done_lanes:{old_days:2,archive_days:7},   // RM-19 S1: a lane done longer ago than old_days is Old on the Lanes page - faded, says stopped (lanes.mjs laneGroup); archive_days: lifecycle.mjs - the tick archives a done, merged lane that long after its end (0 = never)
@@ -118,7 +120,7 @@ export const STARTER_CAPS={max_claude_workers:1,max_codex:0,max_astra:0,max_sol:
 export function starterPolicy(found=['claude'],caps={}){
   const ok=new Set([...CLAUDE_SIDE,...allowedExecutors(found,caps)]);
   const executors=Object.fromEntries(Object.entries(POLICY_DEFAULTS.executors).map(([k,e])=>
-    [k,ok.has(e.executor)?{...e}:ex(STAND_IN_ROLE[k]||'implementer','claude-sonnet-5-5','medium')]));
+    [k,ok.has(e.executor)?{...e}:ex(STAND_IN_ROLE[k]||'implementer',CHEAP,'medium')]));
   const fallbacks=Object.fromEntries(Object.entries(POLICY_DEFAULTS.fallbacks).map(([k,v])=>[k,ok.has(v)?v:'wait']));
   return {executors,fallbacks};}
 
@@ -185,7 +187,7 @@ export const SETTINGS=[
   S('agents','policy.agents.max_lane_writers','Max writers per lane',int(1,1),'One writer per worktree; meta run refuses a second.','1','Fixed at 1: two writers in one tree corrupt each other.',['worker.ps1 (worktree refusal)'],{readonly:true}),
   ...Object.entries(WORK_CLASSES).flatMap(([k,label])=>[
     S('executors',`policy.executors.${k}.executor`,`${label}: executor`,en(EXECUTORS),`Who does ${label.toLowerCase()} work (auto = by load).`,POLICY_DEFAULTS.executors[k].executor,'A stronger executor costs more usage per task.',['the dispatch skill (policy:executors)',CHECKIN]),
-    S('executors',`policy.executors.${k}.model`,`${label}: model`,en(ANY_MODELS),'Model for that executor (blank = its default).',POLICY_DEFAULTS.executors[k].model||'(default)','Opus costs several times Sonnet; gpt-6-astra several times gpt-6.1-sol.',['the dispatch skill (policy:executors)']),
+    S('executors',`policy.executors.${k}.model`,`${label}: model`,en(routingModels(BUILT_IN)),'Model for that executor (blank = its default).',POLICY_DEFAULTS.executors[k].model||'blank (the executor default)','Opus costs several times Sonnet; gpt-6-astra several times gpt-6.1-sol.',['the dispatch skill (policy:executors)']),
     S('executors',`policy.executors.${k}.effort`,`${label}: effort`,en(['',...EFFORTS]),'Reasoning effort (blank = executor default).',POLICY_DEFAULTS.executors[k].effort||'(default)','Each effort step roughly doubles thinking tokens.',['the dispatch skill (policy:executors)'])]),
   S('executors','policy.critical_lanes','Critical lanes',{type:'list'},'Lanes on the critical path: they get the critical effort.','the lanes blocking the next release','Every critical lane runs at the higher effort.',[CHECKIN,'the dispatch skill (policy:executors)']),
   S('executors','policy.critical_effort','Critical-lane effort',en(EFFORTS),'Effort for critical lanes.','high','xhigh roughly doubles a round\'s usage over high.',[CHECKIN]),
@@ -212,6 +214,10 @@ export const SETTINGS=[
   S('budget','reset','Weekly reset',{type:'text',pattern:'^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2} local$'},'When the weekly window resets (local time).','from claude.ai usage page','—',['status.ps1','dashboard countdown']),
   S('budget','calib_pct','Calibration: weekly % at calib time',num(0,100),'Real weekly % read from the usage page at the calibration time.','re-read daily','Stale calibration makes the estimate drift.',['status.ps1 (estimate)']),
   S('budget','calib_time_utc','Calibration time (UTC)',{type:'text',pattern:'^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?Z$'},'When calib_pct was read.','—','—',['status.ps1 (estimate)']),
+  // model-limits S2a (PLAN-S2 4.1): a reading per catalogue family; STATUS derives its rate from the transcripts (no stored rate)
+  ...BUILT_IN.families.flatMap(f=>[
+    S('budget',`model_calib.${f}.pct`,`Calibration: ${f} % at calib time`,num(0,100),`The ${f} reading the usage page shows at its calibration time (the per-model limit). STATUS turns ${f}'s own cache reads into a reading; under 10 % it cannot set the rate.`,'when the usage page shows the model','Stale calibration makes the model reading drift.',['STATUS (model reading)']),
+    S('budget',`model_calib.${f}.time_utc`,`Calibration time for ${f} (UTC)`,{type:'text',pattern:'^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?Z$'},`When model_calib.${f}.pct was read.`,'—','—',['STATUS (model reading)'])]),
   S('budget','cacheR_per_pct','Calibration: cache-read tokens per 1 %',int(1000000,1000000000),'Converts logged cache-read tokens to weekly %.','~41M','Wrong value skews the estimate and RATE_OK.',['status.ps1 (estimate)']),
   S('cadence','policy.cadence.checkin_interval_min','Check-in interval (min)',int(5,120),'Repetition of the scheduled tick (norn sched); Save updates the scheduler.','15','Each check-in is one Opus turn; shorter = more usage, faster reaction.',['the scheduled tick (norn sched)']),
   S('cadence','policy.cadence.trigger_on_exit','Check-in on worker / Codex exit',bool,'A finished worker or Codex run triggers a check-in at once.','on','Off = idle lanes wait for the next scheduled check-in.',['worker-run.ps1','codex-impl.sh']),
@@ -221,12 +227,12 @@ export const SETTINGS=[
   S('cadence','policy.checkin.auto_stage','Auto-stage lanes (worker DONE = merge)',{type:'list',glob:true},'Lanes (globs: meta-*) whose worker DONE with a pushed head is reviewed by code (routine worker_done_stage) instead of a check-in; mergeq lands the work.','none (lanes whose every DONE is the last stage)','A lane with more stages here would be merged before its next stage is ruled.',['norn tick (engine/lib/checkins.mjs)']),
   S('cadence','policy.checkin.on_end_lanes','Check-in level on-end (lanes)',{type:'list',glob:true},'Lanes (globs) whose runs wake a check-in only when they end or pass their time budget: no wake on start or on a progress stall while they run.','long design / planning lanes','A run that hangs inside its budget is seen at its budget, not after 30 idle min.',['norn tick (engine/lib/gate.mjs)']),
   S('cadence','policy.checkin.none_lanes','Check-in level none (lanes)',{type:'list',glob:true},'Lanes (globs) whose runs never wake a check-in (merge-line-only lanes: the merge queue drives them). Forced quiet check-ins still read STATUS.','none','A STOPPED run there waits for the next forced check-in.',['norn tick (engine/lib/gate.mjs)']),
-  S('cadence','policy.checkin.merge_model','Staged-merge run model',en(MODELS),'Model of the MERGE run a failed mechanical landing queues (a conflict, a red quick check or a slop block).','claude-sonnet-5-5','Opus costs ~5x Sonnet per merge run.',['norn tick (engine/lib/checkins.mjs)']),
+  S('cadence','policy.checkin.merge_model','Staged-merge run model',en(WORKER_MODELS),'Model of the MERGE run a failed mechanical landing queues (a conflict, a red quick check or a slop block).',CHEAP,'Opus costs ~5x Sonnet per merge run.',['norn tick (engine/lib/checkins.mjs)']),
   S('cadence','policy.checkin.merge_effort','Staged-merge run effort',en(EFFORTS),'Effort of that MERGE run.','medium','Higher effort per merge multiplies with merges.',['norn tick (engine/lib/checkins.mjs)']),
   S('cadence','policy.checkin.merge_agent','Staged-merge run agent',{type:'text',pattern:'^[A-Za-z0-9._-]{0,60}$'},'Agent of that MERGE run (blank = none).','the project runner agent','—',['norn tick (engine/lib/checkins.mjs)']),
-  S('cadence','checkin_model','Check-in model',en(MODELS),`Model of the scheduled check-in and the dashboard Controller. Below ${CHECKIN_FLOOR_TEXT} the settings review warns.`,'claude-opus-5-5','Opus costs ~5x Sonnet per check-in.',['checkin.ps1','dashboard Controller']),
+  S('cadence','checkin_model','Check-in model',en(COORD_MODELS),`Model of the scheduled check-in and the dashboard Controller. Below ${CHECKIN_FLOOR_TEXT} the settings review warns.`,OPUS,'Opus costs ~5x Sonnet per check-in.',['checkin.ps1','dashboard Controller']),
   // CHECKIN-V2 piece 2 (GT-3 ruling): a MINOR wake (gate.mjs wakeClass) runs this model / effort on the reduced prompt CHECKIN-MINOR.md
-  S('cadence','checkin_minor_model','Minor check-in model',en(['',...MODELS]),'Model of a MINOR check-in (a forced quiet tick, a run start by another, the guard band): the reduced prompt engine/prompts/CHECKIN-MINOR.md; it escalates with MAJOR NEEDED. Empty = every tick is the full check-in.','claude-sonnet-5-5','Opus on minor ticks costs ~5x Sonnet for ticks that mostly act on nothing.',['norn tick (engine/lib/tick.mjs)']),
+  S('cadence','checkin_minor_model','Minor check-in model',en(['',...COORD_MODELS]),'Model of a MINOR check-in (a forced quiet tick, a run start by another, the guard band): the reduced prompt engine/prompts/CHECKIN-MINOR.md; it escalates with MAJOR NEEDED. Empty = every tick is the full check-in.',CHEAP,'Opus on minor ticks costs ~5x Sonnet for ticks that mostly act on nothing.',['norn tick (engine/lib/tick.mjs)']),
   S('cadence','checkin_minor_effort','Minor check-in effort',en(EFFORTS),'Effort of a MINOR check-in.','medium','Higher effort per minor tick multiplies with their count.',['norn tick (engine/lib/tick.mjs)']),
   S('cadence','checkin_effort','Check-in effort',en(EFFORTS),`Effort of the check-in. Below ${CHECKIN_FLOOR_TEXT} the settings review warns.`,'medium','Higher effort per check-in multiplies with the interval.',['checkin.ps1','dashboard Controller']),
   // META-CHECKIN-GATE: norn tick wakes the LLM check-in only on a material change (engine/lib/gate.mjs); a slow forced check-in stays
@@ -240,14 +246,14 @@ export const SETTINGS=[
   // META-CONTROLLER C5 (SPEC sec. 4 + 8 C5 row): the controller chat's rows - read live by the dashboard (the next message) and the MCP server
   // (every call); no restart. A model / effort / raw-shell change restarts an idle chat process on the next message (same session, resumed).
   S('cadence','chat_executor','Chat harness',en(CHAT_EXECUTORS),'Executor (harness) of the controller chat (the Home thread) and the Ask box.','claude','Other harnesses open with C7 (chat on adapters).',['dashboard Home chat']),
-  S('cadence','chat_model','Chat model',en(['',...MODELS]),'Model of the controller chat. Blank = the check-in model.','(the check-in model)','Opus costs ~5x Sonnet per turn; the chat is lazy, so an idle day costs nothing.',['dashboard Home chat']),
+  S('cadence','chat_model','Chat model',en(['',...COORD_MODELS]),'Model of the controller chat. Blank = the check-in model.','(the check-in model)','Opus costs ~5x Sonnet per turn; the chat is lazy, so an idle day costs nothing.',['dashboard Home chat']),
   S('cadence','chat_effort','Chat effort',en(['',...EFFORTS]),'Effort of the controller chat. Blank = the check-in effort.','(the check-in effort)','Higher effort = more thinking tokens per turn.',['dashboard Home chat']),
   S('cadence','chat_idle_min','Chat idle stop (min)',int(1,240),'The chat process is stopped after this many idle minutes; the next message resumes the session.','15','Longer keeps the prompt cache warm between messages; an idle process holds ~200-400 MB RAM.',['dashboard Home chat']),
   S('cadence','chat_hold_min','Lane hold length (min)',int(5,240),'A controller act on a lane holds it this long (check-ins skip a held lane, exit 5); each act extends it.','30','Longer = check-ins stay off a lane the chat touched for longer.',['norn mcp (chat / controller profiles)']),
   S('cadence','chat_raw_shell','Chat raw shell and file edits',en(['off','ask','on']),'Shell (Bash / PowerShell) and file-edit tools in the chat: off = refused; ask = an approval card each time; on = allowed.','off','On lets the chat change files and run commands with no tap - off by default (SPEC sec. 3 tier 3).',['dashboard Home chat','norn mcp (chat profile)']),
-  S('agents','claude_model','Claude worker model (default)',en(MODELS),'Worker default when the check-in passes no model.','claude-opus-5-5','Opus costs ~5x Sonnet.',['worker.ps1 (default)']),
+  S('agents','claude_model','Claude worker model (default)',en(WORKER_MODELS),'Worker default when the check-in passes no model.',OPUS,'Opus costs ~5x Sonnet.',['worker.ps1 (default)']),
   // the worker floor (floor.mjs): no worker run below it; a worker setting below it is refused, raising it raises the ones below
-  S('agents','worker_min_model','Minimum worker model',en(['',...FLOOR_MODELS]),'The lowest Claude model any worker run may use (merges, helpers and reviews included; check-ins and the chat keep their own model). A run asked for less is raised to it; a worker model setting below it is refused, and raising it raises the settings below it in the same save. Blank = no minimum.','(blank)','A stronger minimum costs more per run (Opus ~5x Sonnet).',['norn run / the queue fill (raises the run)','Settings save (refuses / raises)',CHECKIN]),
+  S('agents','worker_min_model','Minimum worker model',en(['',...MIN_MODELS]),'The lowest Claude model any worker run may use (merges, helpers and reviews included; check-ins and the chat keep their own model). A run asked for less is raised to it; a worker model setting below it is refused, and raising it raises the settings below it in the same save. Blank = no minimum.','(blank)','A stronger minimum costs more per run (Opus ~5x Sonnet).',['norn run / the queue fill (raises the run)','Settings save (refuses / raises)',CHECKIN]),
   S('agents','worker_min_effort','Minimum worker effort',en(['',...EFFORTS]),'The lowest effort any Claude worker run may use; same rules as the minimum model. Blank = no minimum.','(blank)','Each effort step roughly doubles thinking tokens.',['norn run / the queue fill (raises the run)','Settings save (refuses / raises)',CHECKIN]),
   S('agents','claude_effort','Claude worker effort (default)',en(EFFORTS),'Worker default when the check-in passes no effort.','medium','Each step up roughly doubles thinking.',['worker.ps1 (default)']),
   S('agents','codex_astra_effort','codex-astra effort (default)',en(EFFORTS),'Default effort of codex-astra runs.','xhigh','xhigh is slow; medium misses hard cases.',['codex-impl.sh (default)']),
@@ -306,7 +312,7 @@ export const SECTIONS=[
     {id:'sources',label:'Source files'},{id:'targets',label:'Policy targets'}]}];
 export const SECTION_RULES=[
   [/^(billing|api_usd_per_day|desired_burn_pct_per_h|usage_rate_cap_pct_per_h|weekly_stop_pct|reserve_pct_for_doors|reset)$/,'workers/usage'],
-  [/^(calib_pct|calib_time_utc)$/,'workers/calibration'],
+  [/^(calib_pct|calib_time_utc|model_calib\.[a-z0-9_-]+\.(?:pct|time_utc))$/,'workers/calibration'],
   [/^(cacheR_per_pct|policy\.agents\.max_lane_writers)$/,'advanced/danger'],
   [/^(max_claude_workers|merge_workers|policy\.dispatch_window\.max|policy\.fill\.merge_reserve|policy\.merge\.backlog_max|policy\.pr\.(?:stuck_h|auto_merge))$/,'workers/claude'],   // MERGE-FIRST: slots kept of the worker caps; the backlog that holds new lanes; merge-slot: the merge workers
   [/^project_workers\./,'workers/capacity'],
@@ -350,6 +356,16 @@ export const SECTION_RULES=[
 /** [category, sub-category(, sub-sub-category)] of a setting row, or null (an orphan: tests/settings-ia fails). */
 export function sectionOf(s){for(const [re,at] of SECTION_RULES){const m=s.key.match(re);if(m)return at.replace('$1',m[1]??'').split('/');}return null;}
 const ALL_CLASSES=Object.keys(WORK_CLASSES);
+// settings-models S2: the rows that name a model; each option gets its words (labelOf), a blank one what it means or resolves to
+const ROUTING_MODEL=/^policy.executors.([a-z_]+).model$/,MODEL_ROW=/^(policy.executors.[a-z_]+.model|policy.checkin.merge_model|(checkin|checkin_minor|chat|claude|worker_min)_model)$/;
+const BLANK_WORDS={checkin_minor_model:'none: every tick is the full check-in',chat_model:'the check-in model',worker_min_model:'no minimum'};
+// the blank of a routing row = what the launch of the class's executor takes (models.mjs defaultModel, the function launchParts calls)
+function modelWords(s,f,value,extra){const cat=extra.catalogue??BUILT_IN,m=s.key.match(ROUTING_MODEL);
+  const options=value&&typeof value==='string'&&!s.options.includes(value)?[...s.options,value]:s.options;   // a value in force the catalogue does not know stays selectable
+  const labels=Object.fromEntries(options.map(o=>[o,o?labelOf(cat,o):BLANK_WORDS[s.key]]).filter(([,w])=>w));
+  if(!m)return {options,labels};
+  const ex=f.policy.executors?.[m[1]]?.executor,d=defaultModel(ex,{project:extra.project,budget:f,cat});
+  return {options,labels,resolves:{model:d.model??'',label:d.model?modelInfo(cat,d.model).label:'its own',from:d.from}};}
 /** Work classes executor `name` may do: policy.allowed_classes.<name>, else a configured typed executor -> chores + passfail, else all. */
 export function allowedClasses(policy,name,providers=[]){
   if(name==='auto')return ALL_CLASSES;
@@ -358,8 +374,9 @@ export function allowedClasses(policy,name,providers=[]){
 const rankNames=(providers,extra)=>{const ex=executorsOf(extra);return [...ex.filter(e=>e!=='auto'),...providers.filter(p=>!ex.includes(p))];};
 // SETTINGS + the per-project dynamic part: the project's role agents and provider names in the executor dropdowns, its implementer
 // in the fallback dropdowns, one allowed-classes row per executor
-export function settingsFor(extra={}){const pv=extra.providers||[],ex=executorsOf(extra),fb=fallbacksOf(extra);
+export function settingsFor(extra={}){const pv=extra.providers||[],ex=executorsOf(extra),fb=fallbacksOf(extra),cat=extra.catalogue??BUILT_IN;
   const base=SETTINGS.map(s=>s.group==='executors'&&s.key.endsWith('.executor')?{...s,options:[...ex,...pv.filter(p=>!ex.includes(p))]}
+    :ROUTING_MODEL.test(s.key)?{...s,options:routingModels(cat)}   // settings-models S2: every catalogue alias and id
     :s.key.startsWith('policy.fallbacks.')?{...s,options:fb}:s);
   const at=base.map(s=>s.group).lastIndexOf('agents')+1;
   return [...base.slice(0,at),...capRows(pv,extra.caps),...shareRows(extra.projects),...base.slice(at),...rankRows(pv,extra)];}
@@ -377,7 +394,7 @@ const isCapRow=(k,pv)=>pv.some(n=>capKey(n)===k)&&!SETTINGS.some(s=>s.key===k);
 const rankRows=(pv,extra)=>rankNames(pv,extra).map(n=>S('ranks',`policy.allowed_classes.${n}`,`${n}: allowed work classes`,{type:'classes',options:ALL_CLASSES},
   `Work classes ${n} may be given (comma list; hover the field for the names). Class dropdowns offer only allowed executors.`,
   pv.includes(n)?'chores, passfail':'all','Wider = cheaper executors take harder work; a class -> executor pairing outside this list is refused.',['the dispatch skill (policy:executors)',CHECKIN]));
-export const MACHINE_DEFAULTS={desired_burn_pct_per_h:0.4,merge_workers:1,reserve_pct_for_doors:5,checkin_executor:'claude',checkin_executor_trial:false,chat_executor:'claude',chat_idle_min:15,chat_hold_min:30,chat_raw_shell:'off',checkin_gate:true,checkin_max_quiet_min:60,checkin_quiet_max_min:240,checkin_minor_model:'claude-sonnet-5-5',checkin_minor_effort:'medium'};
+export const MACHINE_DEFAULTS={desired_burn_pct_per_h:0.4,merge_workers:1,reserve_pct_for_doors:5,checkin_executor:'claude',checkin_executor_trial:false,chat_executor:'claude',chat_idle_min:15,chat_hold_min:30,chat_raw_shell:'off',checkin_gate:true,checkin_max_quiet_min:60,checkin_quiet_max_min:240,checkin_minor_model:CHEAP,checkin_minor_effort:'medium'};
 // META-OOTB F-3: the starter caps `norn setup` writes when local/budget.json is absent = the default profile's budget
 // (META-OOTB-POLISH F-6: engine/presets/profiles/try-it.json, engine/lib/profiles.mjs)
 // the caps the scheduler needs before it may start check-ins unattended (`norn sched install` refuses while one is unset)
@@ -430,6 +447,8 @@ export function settingsView(b,extra={}){const f=withDefaults(b),pv=extra.provid
     const fl=floorOf(f),wk=fl&&workerKind(s.key);   // the worker floor: options below it are not offered (the value in force stays shown)
     const opts=m?{options:s.options.filter(o=>o===value||allowedClasses(f.policy,o,pv).includes(m[1]))}
       :wk?{options:s.options.filter(o=>o===value||!(wk==='model'?modelBelow(o,fl.model):effortBelow(o,fl.effort)))}:{};
+    if(MODEL_ROW.test(s.key))Object.assign(opts,modelWords({...s,...opts},f,value,extra));
+    else if(/^policy\.executors\.[a-z_]+\.effort$/.test(s.key))opts.labels={'':'the executor default'};   // the routing line's blank effort says what it means
     const dv=dflt[s.key],modified=dv!==undefined&&value!==undefined&&JSON.stringify(dv)!==JSON.stringify(value);
     return {...s,...opts,scope,value,section:sectionOf(s),default:dv,modified,basic:BASIC_KEYS.includes(s.key)||s.key.startsWith(SHARE_KEY+'.'),   // fair-slots 8a: every project's share on the Basic screen
     home:scope==='file'?(extra.quietFile??'(rules file)'):scope==='project'?'project.json '+s.key:'machine budget.json '+s.key};});}

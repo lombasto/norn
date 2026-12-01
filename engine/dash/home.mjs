@@ -150,6 +150,11 @@ const OUT = { done: ['ok', 'DONE'], stopped: ['bad', 'STOPPED'], handoff: ['run'
 
 const APPROVAL_SAID = { approved: 'approved once', denied: 'denied', timeout: 'no tap in time - denied' };
 const UNDO_SAID = { revoke: 'revoke the directive', stop: 'withdraw the queued run', requeue: 'put the run back on its old conditions' };
+// inbox-live S1: the one send rule of the chat box and an Inbox answer box - Enter sends, Shift+Enter is a new line, never while a
+// composition is open (an IME's Enter picks a candidate), never on a coarse pointer (a phone's Enter key is its new line)
+export const sendKey = (e, coarse) => e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse;
+// the owner's words in the thread from the tap on, until the server's own line replaces them
+export const sendingRow = text => `<li class="ev ev-you ev-sending" data-cat="chat"><div class="who">you · sending ...</div><div class="bubble txt">${esc(text)}</div></li>`;
 function card(e, ctx) {
   const at = fmtTime(e.ts);
   if (e.kind === 'you') return `<div class="who">you · ${at}</div><div class="bubble txt">${inline(e.text)}</div>`;

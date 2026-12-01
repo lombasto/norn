@@ -54,8 +54,8 @@ test('every tab renders with fixture state: ids from records / runs / transcript
     has('settings', 'id="settings-machine"', 'id="settings-project"', 'id="set-max_claude_workers"', 'id="set-policy.critical_lanes"');
     // META-UX-R1: rows are grouped by category (owner mental model), each row still says which file it lives in
     const rowOf = k => out.settings.slice(out.settings.indexOf(`id="set-${k}"`)).split('<div class="srow')[0];
-    assert.match(rowOf('max_claude_workers'), /class="tag"[^>]*>machine</, 'machine key tagged machine');
-    assert.match(rowOf('policy.critical_lanes'), /class="tag"[^>]*>project</, 'policy key tagged project');
+    assert.match(rowOf('max_claude_workers'), /class="tag"[^>]*>machine · all projects</, 'machine key tagged machine, every project');
+    assert.match(rowOf('policy.critical_lanes'), /class="tag"[^>]*>project kestrel</, 'policy key tagged with its project');
     // one accent colour = "needs you": Inbox, and on Lanes only a row's first action (its way out of the group, SPEC 4.2 item 2)
     for (const a of out.lanes.split('<div class="rowacts">').slice(1).map(x => x.split('</div>')[0])) assert.ok(!a.includes('class="primary"') || /^<(button|a) class="(btn )?primary"/.test(a), `lanes: the accent only on a row's first action: ${a}`);
     for (const t of ['runs', 'records', 'docs', 'ledger', 'settings']) assert.ok(!out[t].includes('class="primary"'), `${t}: no accent button`);

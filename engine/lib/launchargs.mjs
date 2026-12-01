@@ -3,8 +3,9 @@
 // reads it can fix its line in the same pass. One home for the value lists: `norn run` checks with them (norn.mjs runSpec) and the
 // check-in prompt shows them on its launch line (tick.mjs renderCheckin, CHECKIN.md {{executors}} {{models}} {{efforts}}).
 //   --executor  a built-in or an enabled typed executor of the project (executors.mjs)
-//   --model     claude: the Claude ids Norn knows (floor.mjs FLOOR_MODELS, the aliases, any Claude model the budget / policy / executor
-//               entry names); codex-*: its model + the entry's. fake / a typed executor: not checked (the entry's provider decides)
+//   --model     claude: the catalogue's Claude ids and aliases (models.mjs workerModels) + any Claude model the budget / policy /
+//               executor entry names; codex-*: the catalogue's listed ids of its own model line (models.mjs codexModels: the caps
+//               max_sol / max_astra count by executor) + the entry's. fake / a typed executor: not checked (the entry's provider decides)
 //   --effort    claude / codex-*: floor.mjs EFFORT_ORDER; fake / typed: not checked
 //   --stage     a stage name (STAGE_RE): stages are the lane plan's own names (A1, S3, MERGE ...), so only the shape is checked
 //   --lane      an existing lane record, or a new name matching the lane naming rule (lanenew.mjs LANE_RE)
@@ -16,13 +17,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { BUILTIN, isTyped } from './executors.mjs';
-import { FLOOR_MODELS, EFFORT_ORDER, claudeRank } from './floor.mjs';
+import { EFFORT_ORDER, claudeRank } from './floor.mjs';
+import { loadCatalogue, workerModels, codexModels } from './models.mjs';
 import { LANE_RE } from './lanenew.mjs';
 import { loadState } from './records.mjs';
 import { expandLate } from './config.mjs';
 
 export const STAGE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$/;
-export const CLAUDE_ALIASES = ['haiku', 'sonnet', 'opus', 'fable'];
 // the budget keys that name a Claude model (Settings: policy.mjs)
 const BUDGET_MODEL_KEYS = ['claude_model', 'checkin_model', 'checkin_minor_model', 'chat_model', 'worker_min_model'];
 const uniq = a => [...new Set(a.filter(x => typeof x === 'string' && x))];
@@ -37,13 +38,14 @@ export function knownExecutors(project, { fake = true } = {}) {
 const isCodex = executor => BUILTIN[executor]?.kind === 'codex';
 /** the models of executor `executor` -> [ids], or null = not checked (fake, a typed executor) */
 export function knownModels(executor, { project, budget = {} } = {}) {
-  const xc = project?.executors?.[executor] || {};
+  const xc = project?.executors?.[executor] || {}, cat = loadCatalogue();
   if (executor === 'claude') {
     const pol = project?.policy || {};
     const named = [...BUDGET_MODEL_KEYS.map(k => budget[k]), xc.model, pol.checkin?.merge_model, ...Object.values(pol.executors || {}).map(e => e?.model)];
-    return uniq([...FLOOR_MODELS, ...named.filter(m => claudeRank(m) && !CLAUDE_ALIASES.includes(m)), ...CLAUDE_ALIASES]);
+    const aliases = Object.keys(cat.aliases?.claude || {}), ids = workerModels(cat).filter(m => !aliases.includes(m));
+    return uniq([...ids, ...named.filter(m => claudeRank(m) && !aliases.includes(m)), ...aliases]);
   }
-  if (isCodex(executor)) return uniq([BUILTIN[executor].model, xc.model]);
+  if (isCodex(executor)) return uniq([...codexModels(cat, executor), xc.model]);
   return null;
 }
 /** the efforts of executor `executor` -> [names], or null = not checked */

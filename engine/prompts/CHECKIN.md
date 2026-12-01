@@ -188,6 +188,10 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   (codex-astra = complex / diagnosis / implementation; codex-sol = mechanical from a tight brief).
 - An executor out of quota (STATUS `- limit: ... out of quota until X`; `META run` exit 4 "out of quota until X") is CLOSED until X:
   route `auto` lanes to an open executor (Claude when Codex is closed, within the Claude rules below); a lane pinned to it parks.
+  A MODEL out of quota (STATUS `- limit: <Model> out of quota until X (RUN-n) - work routed to it goes to <fallback>` or `... waits
+  for the reset`) closes only that model: its executor still runs its other models, so dispatch the lane as usual. Work routed to it
+  starts on policy.fallbacks.fable_unavailable by itself (the start record's `fallback`, the WARNING after STARTED), or waits when that
+  is `wait` or the model has none. A recorded decision on lane `limit-<family>-<model>` (e.g. `limit-claude-fable`) reopens it when the owner says its quota is back.
 - Every Claude dispatch requires STATUS `RATE_OK=1` (except a MERGE stage: completion work from `merge-brief`, a short run - RATE_OK=0
   does not hold it; the weekly guard, alive < max_claude_workers and every cap still bind), alive < max_claude_workers and a
   critical-path lane (unless the project section below opens a dispatch window). The critical path = a lane in policy.critical_lanes,

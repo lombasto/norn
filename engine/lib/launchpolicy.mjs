@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadProject } from './config.mjs';
 import { withDefaults, merged, laneMatch } from './policy.mjs';
-import { BUILTIN, isTyped, agentFiles } from './executors.mjs';
+import { isTyped, agentFiles } from './executors.mjs';
+import { defaultModel } from './models.mjs';
 import { frontOf } from './instrchecks.mjs';
 
 // ---------- lean launch profiles (policy.launch: { roles: { worker | merge | checkin | chat: name }, profiles: { name: overrides } }) ----------
@@ -103,11 +104,11 @@ const EXPLICIT = { model: 'model', effort: 'effort', agent: 'agent', class: 'cls
 export function launchParts({ project, budget = {}, executor, lane, explicit = {}, claudeDir, worktree }) {
   const xc = project?.executors?.[executor] || {};
   const pol = withDefaults(merged(budget, project?.policy)).policy;   // META-TEND P2: the class table the launcher stamps from (workclass.mjs)
-  const DEF = { claude: [budget.claude_model || BUILTIN.claude.model, budget.claude_effort || 'medium'], 'codex-sol': [BUILTIN['codex-sol'].model, budget.codex_sol_effort || 'medium'],
-    'codex-astra': [BUILTIN['codex-astra'].model, budget.codex_astra_effort || 'medium'], fake: [BUILTIN.fake.model, '-'] }[executor] || [];
   // a typed executor (claude-compatible / openai-compatible / cli): data only; its model / effort / exe come from the entry
   const prov = isTyped(xc) ? xc : undefined;
-  if (prov) DEF.push(prov.model, prov.effort || 'medium');
+  // settings-models S2: a blank model resolves in models.mjs defaultModel (the Settings rows show the same); the effort defaults stay here
+  const defEffort = { claude: budget.claude_effort || 'medium', 'codex-sol': budget.codex_sol_effort || 'medium', 'codex-astra': budget.codex_astra_effort || 'medium', fake: '-' }[executor]
+    ?? (prov ? prov.effort || 'medium' : undefined);
   const role = roleOfSpec({ lane }), agent = explicit.agent || xc.agent, memory = memoryOf(project?.policy, role);
   let profile = profileOf(project?.policy, role);
   const names = profile.mcp === 'all' ? [] : mcpServersOf(project?.policy, lane);   // proc-hygiene (4): the named servers ride strict
@@ -115,7 +116,7 @@ export function launchParts({ project, budget = {}, executor, lane, explicit = {
   return {
     profile: inlineAgent(profile, agent, { claudeDir, worktree }),   // META-STANDING-CONTEXT R1: policy.launch (full = today's launch)
     memory, env: memoryEnv(xc.env, memory),   // META-PRACTICE-P1: auto memory per role
-    agent, model: explicit.model || xc.model || DEF[0], effort: explicit.effort || xc.effort || DEF[1], cls: explicit.class,
+    agent, model: explicit.model || xc.model || defaultModel(executor, { project, budget }).model, effort: explicit.effort || xc.effort || defEffort, cls: explicit.class,
     workPolicy: { executors: pol.executors, critical_lanes: pol.critical_lanes }, provider: prov,
   };
 }

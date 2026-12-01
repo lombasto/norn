@@ -37,7 +37,7 @@ button.strong{border-color:var(--ink);font-weight:600}
 a{color:inherit}
 .spacer{flex:1}.mute{color:var(--mute)}.small{font-size:12px}.mono{font-family:ui-monospace,Consolas,monospace;font-size:12.5px}
 /* NORN-UI-NAV: the bar (shell.mjs renderBar) - Controller, Lanes, Runs, Inbox, More on every page, one row, a glyph beside each word; a
-   phone pins it to the bottom (thumb reach). The More sheet: a popover under More on a desktop, a bottom sheet on a phone. The status
+   phone pins it to the bottom (thumb reach). The More sheet: a popover under More on a desktop, a bottom sheet on a phone, a glyph before each word. The status
    strip under the header (renderStatus): running / cap, usage, the next check-in, the needs count */
 .pagebar{display:flex;gap:2px;padding:0 20px;background:var(--panel);border-bottom:1px solid var(--line)}
 .pagebar>a,.pagebar>button{display:inline-flex;align-items:center;gap:7px;position:relative;padding:10px 14px;border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--mute);font:inherit;font-size:15px;text-decoration:none;white-space:nowrap}
@@ -47,7 +47,7 @@ a{color:inherit}
 .sheet{position:fixed;z-index:6;top:var(--more-top,100px);left:min(var(--more-left,20px),calc(100vw - 300px));width:280px;max-height:calc(100vh - var(--more-top,100px) - 12px);overflow:auto;padding:6px 0;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px var(--shadow)}
 .sheet section+section{border-top:1px solid var(--line)}.sheet ul{list-style:none;margin:0;padding:2px 0}
 .sheet h3{margin:8px 14px 2px;font-size:13px;font-weight:600;font-variant:small-caps;letter-spacing:0;color:var(--mute)}
-.sheet a{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:0 14px;color:var(--ink);text-decoration:none}
+.sheet a{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:0 14px;color:var(--ink);text-decoration:none}.sheet a .bl{flex:1}
 .sheet a:hover,.sheet a:focus-visible{background:var(--soft)}.sheet a[aria-current=page]{font-weight:600;box-shadow:inset 3px 0 0 var(--ink)}
 .sstrip{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;padding:6px 20px;font-size:13px;color:var(--mute);border-bottom:1px solid var(--line)}
 .sstrip a{color:inherit;text-decoration:none}.sstrip a:hover{color:var(--ink);text-decoration:underline}.sstrip b{color:var(--ink);font-weight:600}
@@ -250,7 +250,8 @@ details summary{cursor:pointer}
 .srow.inline{grid-template-columns:minmax(200px,260px) 1fr}
 .srow.inline .sc{justify-content:flex-start;gap:14px}
 .srow.modrow{box-shadow:inset 3px 0 0 var(--warn)}
-.mini{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mute)}
+.mini{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mute);min-width:0;max-width:100%}
+.srow .sc select{max-width:100%}   /* settings-models S2: a model option reads its words, longer than a phone */
 .mini>span{display:flex;gap:4px;align-items:center}
 .mod{font-size:11px;font-weight:600;color:var(--warn)}
 .tag{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--mute);white-space:nowrap}
@@ -259,7 +260,11 @@ button.reset{padding:2px 8px}
 [data-key].dirty{border-color:var(--run);box-shadow:0 0 0 1px var(--run)}
 .savebar{position:sticky;bottom:0;z-index:1;display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-top:14px}
 .savebar.dirty{border-color:var(--run)}.savebar.dirty #dirty-count{color:var(--run);font-weight:600}
-.sprofile{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.sprofile .lvl{margin-left:auto;display:flex;gap:4px;align-items:center}
+.sprofile{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+/* settings-models S1: the Basic / All bar heads Settings, full width, wraps at 390 px; the nav ends with the "more sections in All" line */
+.slevel{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;margin:0 0 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}.slevel button{white-space:nowrap}
+.navmore{border:0;background:none;text-align:left;padding:8px 9px 2px;color:var(--mute);text-decoration:underline;cursor:pointer}
+#setview-ptitle{display:block;font-weight:400}
 #settings-diff{flex-basis:100%}#settings-diff:empty{display:none}
 /* NORN-UI-SYNC: Settings > Sync - the stacked form and each button's answer (wraps: no sideways scroll at 390 px) */
 .sync-form{flex-direction:column;align-items:stretch!important;max-width:100%}.sync-form label{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mute)}.sync-form label:has(input[type=checkbox]){flex-direction:row;align-items:center;gap:6px}.sync-form input[type=text],.sync-form input[type=password]{width:320px;max-width:100%}

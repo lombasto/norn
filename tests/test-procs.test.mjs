@@ -24,8 +24,31 @@ test('a test that holds a supervisor + fake executor and has no teardown of its 
     const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: tempEnv(dir) });
     assert.equal(r.status, 0, r.stdout + r.stderr);
     left = procsNaming([dir]);
-    assert.deepEqual(left, [], `still alive after the file ended:\n${show(left)}`);
+    assert.deepEqual(left, [], `still alive after the file ended:\n${show(left)}\nthe file's exit reap: ${reapsIn(dir)}`);
   } finally { for (const p of left) killTree(p.pid); }
+});
+
+// CI 46549603300: the supervisor outlived its file (pid 83709, parent 1) and the log held neither what the exit reaper's scan saw nor
+// what its kills did. Each temp dir mkTmp made now keeps reap.json: the listing's size, the processes it named, each kill's tree and
+// what still named a dir after the kills - a leftover's red names which of the scan or the kill missed it.
+function reapsIn(dir) {
+  const ts = fs.readdirSync(dir).filter(d => d.startsWith('meta-tpx-'));
+  return ts.map(d => { try { return fs.readFileSync(path.join(dir, d, 'reap.json'), 'utf8').trim(); } catch { return `${d}: no reap.json`; } }).join('\n') || 'no meta-tpx- dir';
+}
+test('the exit reap of a file leaves reap.json in each temp dir it made: what its scan listed and named, what each kill took, what was left', () => {
+  const dir = mkTmp('meta-tp-reap-');
+  const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: tempEnv(dir), windowsHide: true });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const t =fs.readdirSync(dir).find(d => d.startsWith('meta-tpx-'));
+  let rec = null;
+  try { rec = JSON.parse(fs.readFileSync(path.join(dir, t, 'reap.json'), 'utf8')); } catch { /* asserted next */ }
+  assert.ok(rec, reapsIn(dir));
+  assert.ok(Number.isInteger(rec.pid) && !Number.isNaN(Date.parse(rec.at)), reapsIn(dir));
+  assert.ok(rec.listed > 1, `the scan listed ${rec.listed} process(es)`);
+  const sup = rec.named.find(p => /supervisor\.mjs/.test(p.cmd));
+  assert.ok(sup && Number.isInteger(sup.ppid), reapsIn(dir));
+  assert.ok(rec.kills.some(k => k.pid === sup.pid && k.tree.includes(sup.pid)), reapsIn(dir));
+  assert.deepEqual(rec.left, [], reapsIn(dir));
 });
 
 // the hard check: ci-suite runs each file with its own temp dir; a process still naming it after the file is a red no KNOWN-REDS

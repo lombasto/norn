@@ -8,7 +8,7 @@ only, bound to 127.0.0.1. Every POST needs the per-start token embedded in the p
 The bar is **Controller · Lanes · Runs · Inbox · More** (`shell.mjs` `BAR`), the same on a desktop and a phone (at the bottom there),
 as link nav (`<nav>` + `aria-current`). Lanes is the landing page. **More** is a menu, not a page: a popover on a desktop, a
 bottom sheet on a phone (`MORE`): **Health** = Spend, Slop, Tests, Code, Context; **History** = Records, Ledger, Docs; **Plan** =
-Roadmap. Settings is no page of the bar or More: the cog at the top right of the header opens it over the page (`#setview`),
+Roadmap; each row shows its page's glyph before the word, as the bar does (`shell.mjs` `G`). Settings is no page of the bar or More: the cog at the top right of the header opens it over the page (`#setview`),
 Close (Esc) puts the page back. When one of the More pages is open, More is marked current; a
 Health page in a bad state puts a dot on More. Every page's label, tab id and URL are the same word (`?tab=runs` is Runs); an
 unknown or retired id (`overview`, `work`, `health`, `history`, `home`) opens Lanes - there is no alias or redirect table.

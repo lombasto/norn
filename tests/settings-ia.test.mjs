@@ -6,8 +6,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { SECTIONS, sectionOf, settingsFor, settingsView, applySettings, withDefaults, getPath, split } from '../engine/lib/policy.mjs';
 import { renderTab, loadTab } from '../engine/dash/ui.mjs';
-import { matchText, searchText } from '../engine/dash/pages/settings.mjs';
+import { matchText, searchText, levelCounts, setHead } from '../engine/dash/pages/settings.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
+import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const PV = ['glm', 'kimi'], PROJECTS = ['norn', 'solve-shack'];   // the registered projects: one Capacity row pair each (fair-slots item 8)
 const find = (path) => { const [c, s, x] = path; const cat = SECTIONS.find(k => k.id === c); const sub = cat?.subs.find(k => k.id === s);
@@ -68,7 +69,7 @@ function alternatives(s, cur) {
   if (s.type === 'list') return [['some-lane']];
   if (s.type === 'classes') return [cur.slice(0, -1), cur.slice(1), s.options].filter(v => v.length && JSON.stringify(v) !== JSON.stringify(cur));
   if (s.key === 'reset') return ['2026-11-11T08:00 local'];
-  if (s.key === 'calib_time_utc') return ['2026-11-08T10:00:00Z'];
+  if (s.key === 'calib_time_utc' || /^model_calib\.[a-z]+\.time_utc$/.test(s.key)) return ['2026-11-08T10:00:00Z'];
   if (s.key === 'policy.checkin.merge_agent') return ['runner'];
   if (s.key === 'policy.dod.critique_filter') return ['review-filter.txt'];
   if (s.key === 'policy.slop.voice_reader') return [cur === 'claude' ? 'default' : 'claude', 'claude claude-sonnet-5-5'];
@@ -138,5 +139,80 @@ test('a Settings save of a project policy key reaches the pages that read it, wi
     const r = await f.post('/api/settings', { project: 'kestrel', version, changes: { 'policy.merge.backlog_max': was + 7 } });
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.equal(await max(), was + 7);
+  } finally { await f.done(); }
+});
+
+// settings-models S1: the Basic / All bar is the first thing on Settings, with the counts Basic hides; the page and its rows name the project
+test('the Basic / All bar heads Settings with the counts; the profile card lost its buttons; the title and the tags name the project', async () => {
+  const f = await fixture();
+  try {
+    const d = await loadTab('settings', 'kestrel', async r => (await f.get(r)).data);
+    assert.equal(d.title, 'KESTREL', 'settingsInfo carries the project title');
+    const basic = d.settings.filter(s => s.basic).length, all = d.settings.length;
+    assert.ok(basic > 0 && basic < all, 'the fixture has Basic and non-Basic rows');
+    for (const level of ['basic', 'all']) {
+      const html = renderTab('settings', d, { project: 'kestrel', setLevel: level }), body = html.slice(html.indexOf('>', html.indexOf('id="panel-settings"')) + 1);
+      assert.match(body.trimStart(), /^<div class="slevel" id="set-levelbar"/, 'the bar is the first element of the page');
+      assert.ok(html.indexOf('id="set-levelbar"') < html.indexOf('id="set-look"') && html.indexOf('id="set-look"') < html.indexOf('id="set-profile"'), 'above Look / Theme and the profile card');
+      const bar = html.match(/<div class="slevel"[\s\S]*?<\/div>/)[0];
+      assert.match(bar, new RegExp(`data-set-level="basic" aria-pressed="${level === 'basic'}">Basic · ${basic} settings<`));
+      assert.match(bar, new RegExp(`data-set-level="all" aria-pressed="${level === 'all'}">All · ${all} settings<`));
+      // the sections Basic hides: the nav entries setFilter hides (data-basic="0"), counted from the rendered nav, not from levelCounts
+      const hid = (html.match(/class="navcat[^"]*"[^>]*data-basic="0"/g) || []).length;
+      assert.ok(hid > 0); assert.equal(levelCounts(d).sections, hid);
+      assert.ok(bar.includes(`data-hides="Basic hides ${all - basic} settings in ${hid} sections."`));
+      assert.ok(bar.includes(level === 'basic' ? `>Basic hides ${all - basic} settings in ${hid} sections.<` : '>All settings shown.<'));
+      const more = html.match(/<button class="navmore" id="set-navmore" data-set-level="all"( hidden)?>(\d+) more sections in All<\/button>/);
+      assert.ok(more, 'the nav ends with the line to All'); assert.equal(Number(more[2]), hid); assert.equal(!!more[1], level === 'all');
+      const card = html.match(/<div class="sprofile card" id="set-profile">[\s\S]*?<div class="settings">/)[0];
+      assert.ok(!card.includes('data-set-level'), 'no Basic / All in the profile card');
+      const rowOf = k => html.slice(html.indexOf(`id="set-${k}"`)).split('<div class="srow')[0];
+      assert.match(rowOf('max_claude_workers'), /class="tag"[^>]*>machine · all projects</);
+      assert.match(rowOf('policy.critical_effort'), /class="tag"[^>]*>project kestrel</);
+    }
+    assert.equal(setHead(d), 'Settings · kestrel<span class="small mute" id="setview-ptitle">KESTREL</span>');
+    assert.equal(setHead({ ...d, title: 'kestrel' }), 'Settings · kestrel', 'no second line when the title is the name');
+  } finally { await f.done(); }
+});
+
+test('the browser: the bar first, its line follows the level and a search, at 390 px no sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=settings`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'settings' && !!document.querySelector('#set-levelbar')`, 90000), 'Settings shows the bar');
+    assert.equal(await pg.ev(`document.querySelector('#panel-settings').firstElementChild.id`), 'set-levelbar', 'first on the page');
+    assert.match(await pg.ev(`document.querySelector('#setview-title').textContent`), /^Settings · kestrelKESTREL$/);
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll at 390 px');
+    await pg.ev(`document.querySelector('#set-levelbar [data-set-level=all]').click()`);
+    assert.equal(await pg.ev(`document.querySelector('#set-level-line').textContent`), 'All settings shown.');
+    assert.equal(await pg.ev(`document.querySelector('#set-levelbar [data-set-level=all]').getAttribute('aria-pressed')`), 'true');
+    assert.equal(await pg.ev(`document.querySelector('#set-navmore').hidden`), true);
+    await pg.ev(`document.querySelector('#set-levelbar [data-set-level=basic]').click()`);
+    assert.match(await pg.ev(`document.querySelector('#set-level-line').textContent`), /^Basic hides \d+ settings in \d+ sections\.$/);
+    await pg.ev(`document.querySelector('#set-navmore').click()`);
+    assert.equal(await pg.ev(`document.querySelector('#set-levelbar [data-set-level=all]').getAttribute('aria-pressed')`), 'true', 'the nav line switches to All');
+    await pg.ev(`(() => { const s = document.querySelector('#set-search'); s.value = 'codex'; s.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    assert.ok(await pg.until(`document.querySelector('#set-level-line').textContent === 'Search: all settings'`, 10000), 'a search says so');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll after the switch');
+  } finally { await pg.close(); await f.done(); }
+});
+
+// settings-models S2: a model option reads name, version and follows or pinned; the blank what the launch resolves; the value stays the saved string
+test('the routing model rows read their words: no bare id, no "(default)"', async () => {
+  const f = await fixture();
+  try {
+    const d = await loadTab('settings', 'kestrel', async r => (await f.get(r)).data), html = renderTab('settings', d, { project: 'kestrel', setLevel: 'all' });
+    const sel = k => { const i = html.indexOf(`<select id="in-${k}"`); assert.ok(i >= 0, k); return html.slice(i, html.indexOf('</select>', i)); };
+    const impl = sel('policy.executors.implementation.model'), crit = sel('policy.executors.critical_implementation.model');
+    assert.match(impl, /<option value="" selected>default: Opus 5\.5, the Claude worker model \(claude_model\)[^<]*<\/option>/);
+    assert.match(crit, /<option value="claude-opus-5-5" selected>Opus 5\.5 · pinned<\/option>/);
+    assert.match(crit, /<option value="fable">Fable 5\.2 · follows the newest Fable<\/option>/);
+    assert.match(crit, /<option value="gpt-6\.1-sol">GPT-6\.1-Sol · pinned<\/option>/);
+    for (const k of Object.keys(d.settings.reduce((o, s) => (/^policy\.executors\.[a-z_]+\.model$/.test(s.key) && (o[s.key] = 1), o), {}))) {
+      const t = sel(k); assert.ok(!t.includes('(default)') && !/>fable</.test(t), k);
+      assert.ok(!sel(k.replace(/model$/, 'effort')).includes('(default)'), 'its effort blank reads its words');
+    }
+    assert.match(sel('checkin_model'), /<option value="claude-opus-5-5"[^>]*>Opus 5\.5 · pinned<\/option>/);
   } finally { await f.done(); }
 });
