@@ -251,3 +251,36 @@ test('loopOf on two temp homes: a publish of a is one pass on b (copies written)
   assert.match(fs.readFileSync(path.join(b.st, 'homes', 'a', 'roadmap.jsonl'), 'utf8'), /RM-a2/);
   loop.stop();
 });
+
+// CI-46607474419: a server's close stops its loop while a poll is still waiting on ls-remote (a dead remote takes seconds on Windows);
+// the stopped loop must not log the late failure: it landed as a sync.log write inside the next test's census window
+test('a loop stopped during its poll logs nothing of that poll (a late ls-remote failure or a late pass failure)', async () => {
+  const logs = [], tm = timers(); let fail, failPass;
+  const loop = syncLoop({ home: () => 'a', lsRemote: () => new Promise((_, no) => { fail = no; }), known: async () => ({}),
+    pass: () => new Promise((_, no) => { failPass = no; }), timers: tm, log: s => logs.push(s) });
+  const p = loop.start();
+  await until(() => fail);
+  loop.stop(); fail(new Error('offline')); await p;
+  assert.deepEqual(logs, []);
+  assert.equal(tm.q.length, 0, 'nothing scheduled after stop');
+  const l2 = syncLoop({ home: () => 'a', lsRemote: async () => ({}), known: async () => ({}), pass: () => new Promise((_, no) => { failPass = no; }), timers: timers(), log: s => logs.push(s) });
+  const r = l2.request('ring');
+  await until(() => failPass);
+  l2.stop(); failPass(new Error('fetch died')); await r;
+  assert.deepEqual(logs, []);
+});
+
+// the dashboard runs loopOf on its own event loop: its default log (sync.log) is written async, never by a sync fs call
+test('loopOf\'s default log appends to sync.log with no sync fs write', async () => {
+  const t = mkTmp('syncloop-log-'), dir = path.join(t, 'ledger.git'), state_root = path.join(t, 'state'), machine_file = path.join(t, 'machine.json');
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(machine_file, '{}');
+  for (const id of ['a', 'b']) { fs.mkdirSync(path.join(state_root, 'p' + id), { recursive: true }); fs.writeFileSync(path.join(state_root, 'p' + id, 'home.json'), JSON.stringify({ id }) + '\n'); }
+  const loop = loopOf({ remote: 'file:///nowhere-synthetic', dir, state_root, machine_file }, { cli: async () => ({ code: 0, out: '', err: '' }), timers: timers() });
+  const orig = { a: fs.appendFileSync, w: fs.writeFileSync }, writes = [];
+  fs.appendFileSync = (...a) => { writes.push(String(a[0])); return orig.a(...a); }; fs.writeFileSync = (...a) => { writes.push(String(a[0])); return orig.w(...a); };
+  try { await loop.start(); } finally { fs.appendFileSync = orig.a; fs.writeFileSync = orig.w; loop.stop(); }
+  assert.deepEqual(writes, [], 'no sync write on the caller\'s event loop');
+  const log = path.join(dir, 'sync.log');
+  for (let i = 0; i < 200 && !(fs.existsSync(log) && /several homes/.test(fs.readFileSync(log, 'utf8'))); i++) await new Promise(r => setTimeout(r, 10));
+  assert.match(fs.readFileSync(log, 'utf8'), /sync loop: the synced projects name several homes/);
+});
