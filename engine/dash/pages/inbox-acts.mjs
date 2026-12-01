@@ -5,6 +5,10 @@
 // button reads "sending" and every answer button of that question is disabled until the repaint, typed words stand in the question's
 // thread marked as being sent, a second tap or Enter in flight sends nothing. A refusal keeps the words and says why beside the control.
 import { inboxView, sendingMsg, failNote } from './inbox.mjs';
+// inbox-live S3 (owner: "it should just be click to select the card itself (highlighting the card) and then the choose button is for
+// choosing your selected card"): an option card is a radio of its question's group. A click, Space or an arrow key selects it; the
+// question's one Choose button answers with the selected card and is disabled before. The selection is kept here, so a repaint keeps it.
+import { replyParts, chatParts, chatState, chatStateClass } from '../home.mjs';
 
 // question id -> the send in flight { act, choice, text } / the last refused one { act, choice, msg }: kept here, so a stream repaint
 // (it rebuilds #main) shows them again (index.html paintMain calls answerPaint)
@@ -12,9 +16,45 @@ const out = new Map(), fails = new Map();
 const ANS = '[data-act="answer"],[data-act="answer-text"],[data-act="answer-from"],[data-act="rule"]';
 const btns = id => [...document.querySelectorAll(ANS)].filter(b => b.dataset.id === id);
 const pressed = (id, x) => btns(id).filter(b => b.dataset.act === x.act && (b.dataset.choice ?? '') === (x.choice ?? ''));
+// question id -> the key of its selected option card (S3). The page is drawn with nothing selected; pickPaint marks the selected card
+// (aria-checked, the group's one Tab stop) and writes its key and answer text into the question's Choose button. A key the options
+// no longer have (the controller revised them) is no selection.
+const picked = new Map();
+const RADIO = '.opt[role="radio"]', CHOOSE = '.qanswer [data-act="answer"]';
+function pickPaint() {
+  for (const g of document.querySelectorAll('#main .opts[role="radiogroup"]')) {
+    const id = g.dataset.id, cards = [...g.querySelectorAll(RADIO)], on = cards.find(c => c.dataset.key === picked.get(id)), b = g.closest('.q')?.querySelector(CHOOSE);
+    if (!on) picked.delete(id);
+    cards.forEach((c, i) => { c.setAttribute('aria-checked', String(c === on)); c.tabIndex = (on ? c === on : !i) ? 0 : -1; });
+    if (!b) continue;
+    b.disabled = !on; b.textContent = on ? `Choose (${on.dataset.key})` : 'Choose';
+    if (on) { b.dataset.choice = on.dataset.key; b.dataset.text = on.dataset.text; } else { delete b.dataset.choice; delete b.dataset.text; }
+  }
+}
+function pick(card) { const id = card.dataset.id; if (out.has(id)) return; picked.set(id, card.dataset.key); pickPaint(); }   // an answer on its way: its card stays
+/** the key an arrow key or Space selects from `cur` in the group's keys (arrows wrap); null = not a key of the group */
+export function pickStep(keys, cur, key) {
+  const d = key === 'ArrowRight' || key === 'ArrowDown' ? 1 : key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : key === ' ' ? 0 : null; if (d === null) return null;
+  return keys[(keys.indexOf(cur) + d + keys.length) % keys.length];
+}
+// index.html wires both: a click anywhere on a card selects it (a link or button inside the card keeps its own click); on a focused
+// card the arrow keys move the selection with the focus and Space selects it. Neither answers.
+export function pickClick(e) { const card = e.target.closest?.(RADIO); if (card && !e.target.closest('a,button,summary,input,textarea')) pick(card); }
+export function pickKey(e) {
+  const card = e.target.matches?.(RADIO) ? e.target : null; if (!card || e.ctrlKey || e.metaKey || e.altKey) return;
+  const cards = [...card.parentElement.querySelectorAll(RADIO)], k = pickStep(cards.map(c => c.dataset.key), card.dataset.key, e.key); if (k === null) return;
+  e.preventDefault(); const to = cards.find(c => c.dataset.key === k); pick(to); to.focus();
+}
+// a repaint rebuilds the cards: the focused card (or Choose button) of a question -> its place on the new page (index.html paintMain)
+export function pickKeep() { const a = document.activeElement; return a?.matches?.(`#main ${RADIO}, #main ${CHOOSE}`) ? { id: a.dataset.id, key: a.matches(RADIO) ? a.dataset.key : null } : null; }
+export function pickFocus(k) {
+  if (!k) return; const art = document.getElementById('q-' + k.id);
+  (k.key === null ? art?.querySelector(CHOOSE) : [...(art?.querySelectorAll(RADIO) ?? [])].find(c => c.dataset.key === k.key))?.focus({ preventScroll: true });
+}
 export function answerPaint() {
   for (const el of document.querySelectorAll('#main .qsending, #main .qfail')) el.remove();
   for (const b of document.querySelectorAll('#main [data-sending]')) { b.innerHTML = b.dataset.sending; delete b.dataset.sending; b.disabled = false; }
+  pickPaint();   // before the sends: the Choose button of an answer on its way has its key again, then reads "sending"
   for (const [id, x] of out) {
     for (const b of btns(id)) { b.dataset.sending = b.innerHTML; b.disabled = true; }   // its own markup, put back as it was
     for (const b of pressed(id, x)) b.textContent = 'sending ...';
@@ -23,23 +63,50 @@ export function answerPaint() {
     if (!ol) { ol = document.createElement('ol'); ol.className = 'qthread'; ol.id = 'qt-' + id; card.querySelector('.qmaybe, .qanswer')?.before(ol); }
     ol.insertAdjacentHTML('beforeend', sendingMsg(id, x.text));
   }
-  for (const [id, x] of fails) pressed(id, x)[0]?.parentElement.insertAdjacentHTML('beforeend', failNote(x.msg));
+  for (const [id, x] of fails) pressed(id, x)[0]?.parentElement.insertAdjacentHTML('beforeend', failNote(x.msg, x.stale));
 }
 // one POST /api/answer; text = the typed words (the box keeps them until the server took them)
 async function send(b, c, body, { text, draft = true } = {}) {
   const d = b.dataset, id = d.id, x = { act: d.act, choice: d.choice }; if (out.has(id)) return;
   out.set(id, { ...x, text }); fails.delete(id); answerPaint();
   try { await c.post('/api/answer', { project: d.project || c.S.project, id, ...body }); }
-  catch (e) { out.delete(id); fails.set(id, { ...x, msg: e.message }); answerPaint(); c.err(e.message); return; }
+  catch (e) { out.delete(id); fails.set(id, { ...x, msg: e.message, stale: !!e.stale }); answerPaint(); c.err(e.message); return; }   // stale: home.mjs createPost
   // the owner may have typed on while the post was out: only the sent words leave the box
   const box = document.getElementById('ans-' + id), same = !text || !box || box.value.trim() === text;
   if (text && box && same) box.value = '';
   if (draft && same) c.draftDrop(null, '#ans-' + id);
-  out.delete(id); c.err(''); await c.render(); answerPaint();   // the old page keeps its mark until the repaint; a failed refetch clears it here
+  out.delete(id); if (x.act === 'answer') picked.delete(id); c.err(''); await c.render(); answerPaint();   // the old page keeps its mark until the repaint; a failed refetch clears it here
 }
+// inbox-live S2: the page's one clock. Each second it re-words the lines of a reply on its way (an Inbox question's phase line, the
+// Controller thread's line and its header twin) from the data the last paint left on them - it reads nothing from the server; the
+// mark's element stays, so its movement (CSS, the motion policy) never restarts. now: a test's clock.
+const CLOCK = '<b class="lclock">';
+export function livePaint(now = Date.now()) {
+  for (const el of document.querySelectorAll('.qlive')) {
+    const d = el.dataset, p = d.reply ? replyParts(JSON.parse(d.reply), now, d.stale ? Number(d.stale) : null) : d.chat ? chatParts(JSON.parse(d.chat), now) : null; if (!p) continue;
+    const t = el.querySelector('.ltext'), m = el.querySelector('.lmark');
+    const at = p.html.indexOf(CLOCK), end = at < 0 ? -1 : p.html.indexOf('<', at + CLOCK.length), frame = at < 0 ? p.html : p.html.slice(0, at) + p.html.slice(end);
+    if (el._live !== frame) { t.innerHTML = p.html; el._live = frame; }   // new words: the line is redrawn
+    else if (at >= 0) t.querySelector('.lclock').textContent = p.html.slice(at + CLOCK.length, end);   // the same words: only the clock's text moves (a link in the line keeps its element under a click)
+    if (m.textContent !== p.mark) m.textContent = p.mark;
+    m.classList.toggle('pulse', !p.stall && p.mark === '▶'); el.classList.toggle('qstall', p.stall);
+    const hd = d.chat && document.getElementById('chat-state'); if (hd) hd.textContent = chatState(JSON.parse(d.chat), now);
+  }
+}
+/** inbox-live S3: the Controller's state line once a send was taken (sent: { at }, null = none). Until the status shows the turn the
+ * line says the message waits - never the status's "idle" / "session open", which a repaint between the send and the turn put there.
+ * A turn (busy) settles the send; a hand-off or a restart says itself and the send still waits; a status with no turn and nothing
+ * waiting is said as that. -> { text, cls, sent: the send still to show } */
+export function sentState(st = {}, sent = null, now = Date.now()) {
+  const own = { text: chatState(st, now), cls: chatStateClass(st) };
+  if (st.busy) return { ...own, sent: null };
+  if (!sent || st.handing_off || (st.rolling === 'settings' && !st.since)) return { ...own, sent };
+  return st.queued ? { text: 'sent / waiting for the controller to start', cls: 'small chat-live', sent } : { text: 'sent / no turn is running', cls: 'mute small', sent };
+}
+export function liveTick() { livePaint(); setTimeout(liveTick, 1000); }
 export const acts = {
   'inbox-show': (b, { render }) => { const s = inboxView.show, k = b.dataset.show; if (s.has(k)) s.delete(k); else s.add(k); render(); },
-  answer: (b, c) => send(b, c, { choice: b.dataset.choice, text: b.dataset.text }),
+  answer: (b, c) => { if (b.dataset.choice) send(b, c, { choice: b.dataset.choice, text: b.dataset.text }); },   // the Inbox's Choose carries a choice only once a card is selected
   'answer-from': (b, c) => send(b, c, { from: b.dataset.from }),
   // INBOX-REPLIES: a bare key picks; other words = a message in the Q's thread; a sent answer drops its draft
   'answer-text': (b, c) => { const text = document.getElementById('ans-' + b.dataset.id)?.value.trim(); if (text) send(b, c, { text }, { text }); },

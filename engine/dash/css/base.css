@@ -220,6 +220,7 @@ input[type=search]{background:var(--panel);width:260px}
 .banner{background:var(--warn-bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin-bottom:14px;font-size:13px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px}
 #error{display:none;background:var(--bad-bg);color:var(--bad);padding:8px 20px;font-size:13px}
+#newer{padding:4px 20px;color:var(--mute);overflow-wrap:anywhere}   /* inbox-live S4: the quiet "this page is older" line */
 details summary{cursor:pointer}
 [hidden]{display:none!important}
 /* Settings (META-UX-R1): left nav + search, category pane, rows with one-line help, modified marker, danger zone, sticky save bar */
