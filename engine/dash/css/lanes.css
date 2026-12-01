@@ -44,16 +44,16 @@
 /* the open row: the lane's story (ui-pass S4: Asked · Ran · Cost · Landed · Decided · Open, a word column and its line), then the brief and
    the goal side by side, then the details; the row's own PR track steps back while the story's Landed line says it (the PR said once) */
 .lexp{grid-column:1/-1;padding:4px 0 6px 46px;min-width:0}.lexp[hidden]{display:none}
-.lstory{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:4px 0 8px;font-size:13px;align-items:baseline}.lstory>div{display:contents}
-.lstory dt{font-weight:600;color:var(--mute)}.lstory dd{margin:0;min-width:0;overflow-wrap:anywhere}.lstory .ls-item{display:inline-block;margin-right:10px}.lstory button.lnk{font:inherit}
+.lstory{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:4px 0 8px;font-size:13px;align-items:start}.lstory>div{display:contents}
+.lstory dt{font-weight:600;color:var(--mute);line-height:20px}.lstory dd{margin:0;min-width:0;overflow-wrap:anywhere;line-height:20px}.lstory a[data-rid]{white-space:nowrap}.lstory .ls-item{display:inline-block;margin-right:10px}.lstory button.lnk{font:inherit}
 .lrow:has(>.lopen[aria-expanded=true])>.ltrack{visibility:hidden}
 .lflow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 4px}
 .fl-run{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);font-size:12.5px;color:var(--ink)}
-.fl-run>svg{width:14px;height:14px}.fl-run.t-running>svg{color:var(--run)}.fl-run.t-done>svg{color:var(--ok)}.fl-run.t-handoff>svg{color:var(--warn)}
+.fl-run{flex-wrap:wrap;max-width:100%}.fl-run>b{white-space:nowrap;flex:none}.fl-run>svg{width:14px;height:14px;flex:none}.fl-run.t-running>svg{color:var(--run)}.fl-run.t-done>svg{color:var(--ok)}.fl-run.t-handoff>svg{color:var(--warn)}
 .fl-run.t-stopped>svg{color:var(--bad)}.fl-run.t-needs>svg{color:var(--accent)}.fl-run.t-idle>svg{color:var(--mute)}
 .fl-run.t-running,.fl-run.t-done,.fl-run.t-handoff,.fl-run.t-stopped,.fl-run.t-needs,.fl-run.t-idle{background:var(--panel)}
 .fl-j{font-size:12px;color:var(--mute)}.fl-j.cont{color:var(--warn)}.fl-h{color:var(--mute)}
-.lexp-cols{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px 24px;margin-top:8px}.lslow{margin:6px 0 0}
+.lexp-cols{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px 24px;margin-top:8px}
 .lfacts{margin-top:6px;overflow-wrap:anywhere}.lexp .rowacts{justify-content:flex-start;margin-top:8px}
 .lane-why{margin-top:3px;font-size:12.5px}.lane-why summary{cursor:pointer;list-style:none}.lane-why summary::-webkit-details-marker{display:none}
 .lane-why ul{margin:4px 0 0;padding-left:16px;font-weight:400}.lane-srcs{display:flex;flex-wrap:wrap;gap:2px 8px}.lane-src{font-size:12px}

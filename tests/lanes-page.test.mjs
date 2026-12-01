@@ -326,9 +326,9 @@ test('S4 r2 Landed while the deliverables answer is pending: loading ..., never 
     const x = expOf(h, n), landed = lineOf(x, 'Landed');
     assert.match(landed, /^<span class="mute">loading \.\.\.<\/span>$/, `${n}: Landed reads loading ... while the answer is pending`);
     assert.doesNotMatch(x, /nothing landed|no PR yet|lane-out/, `${n}: no landed fact is stated before it is known`);
-    assert.match(lineOf(x, 'Ran'), /RUN-|nothing built yet/);
   }
   assert.doesNotMatch(h, /no PR yet|nothing landed/, 'the closed row does not state it either');
+  assert.match(lineOf(expOf(h, 'bare'), 'Ran'), /no run · loading .../, 'a run-less lane: by hand or nothing built is not known yet either');
   const x = expOf(at([merged], { pending: false, n: 0, text: 'done, not merged: 0' }), 'stage-landed');
   assert.match(lineOf(x, 'Landed'), /aria-label="PR track: merged \(PR #374\)"/, 'the answer arrives: the same open row shows the merged PR');
   assert.match(lineOf(expOf(at([quiet], { pending: false, n: 0, text: 'done, not merged: 0' }), 'bare'), 'Landed'), /no PR yet/, 'once known, the output words are the fact');
