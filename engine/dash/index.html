@@ -21,10 +21,8 @@
 <body>
 <header>
   <span class="brand" aria-hidden="true"></span><h1><img class="art h1-norn" data-asset="wordmark" alt="Norn" style="width:calc(160 * var(--d1));height:calc(40 * var(--d1))"><span class="h1-classic">Meta controller</span></h1>
-  <select aria-label="Project" id="project"></select>
+  <fieldset class="wkbox" id="workers"></fieldset>
   <button class="ghost" id="needs-btn" hidden title="What needs you, in the thread"></button>
-  <span class="pool small" id="pool" role="group" aria-label="Agent sessions on this computer"></span>
-  <span class="spacer"></span>
   <button class="ghost" id="orc" hidden title="SloppaChoppa: call him up" aria-label="SloppaChoppa"></button>
   <fieldset class="ckbox" id="ckbox"><legend id="ck-legend">Check-ins</legend><span class="mute small" id="status">loading ...</span>
     <button id="pause" aria-expanded="false" aria-controls="pause-pop">Pause &#9662;</button><button id="tick">Run tick now</button></fieldset>
@@ -92,7 +90,7 @@ import { initLook, setLook, setTheme, setQuiet, look, ground, assetImg, assetUrl
 import { badgeCount, badgeLabel, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects } from '/norn/orc.mjs';
 import { createScheduler } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
-import { poolLine } from '/widgets.mjs';
+import { workersBox, listOpts, listKey } from '/widgets.mjs';
 import { renderThread, pickProject, threadOnly, slashMenu, HOME_FILTERS, sendKey, sendingRow, createPost, reloadHold, newerLine, reloadBtn } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
 const step = n => { document.body.dataset.step = n; };
@@ -105,6 +103,7 @@ const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeFilter
   quiet: false,
   case: qs.get('case') || null, codeFile: qs.get('file') || null, testsSort: null, testsQ: '', codeSort: null, codeFolder: null,
   sub: qs.get('sub'), finding: qs.get('finding'), findScroll: !!qs.get('finding'), slopKind: qs.get('kind') === 'ready' ? 'ready' : null, subLimit: null, parts: {}, partsBusy: {},
+  wk: { open: false, active: 0, query: '', at: 0 },   // header-agents S5: the Workers box's list (open, its active option, the typed letters)
   rm: parseRmHash(location.hash), rmJump: /^#(w+-)?rm-/.test(location.hash) };   // META-ROADMAP S2: the Roadmap filters; the scope / a deep link live in the hash
 // META-ROADMAP S2b: the Roadmap view (tree / board) - the hash first, else this viewer's last choice, else the tree (also on a phone)
 S.rm.view = S.rm.view || (() => { try { return localStorage.getItem('meta-rmview'); } catch { return null; } })() || null;
@@ -142,15 +141,15 @@ theme(theme0);
 
 async function header(g = get) {
   if (!S.project) {   // META-ADOPT A3: zero projects - the page is Add a project; nothing to pause or check in
-    S.needs = 0; S.usage = null; document.title = pageTitle(0, 'no project yet', look());
+    S.needs = 0; S.usage = null; document.title = pageTitle(0, 'no project yet', look()); paintWorkers();
     $('#status').textContent = 'no project yet'; $('#pause').disabled = $('#tick').disabled = true; return null;
   }
-  pauseWords();
+  pauseWords(); paintWorkers();
   const want = S.project, ov = await g(`/api/strip?project=${encodeURIComponent(want)}`);
   if (want !== S.project) return null;
   S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; S.at = Date.now(); pausePaint(); paintStrip(); paintNav(); paintStripCards();
   document.title = pageTitle(S.needs, S.project, look());
-  $('#status').innerHTML = checkinStatus(ov, { live: S.live, remote: REMOTE?.name, project: S.project === 'all' ? null : S.project }); $('#pool').outerHTML = poolLine(ov.pool ?? null, ov.running); setHomeNames(ov.home_names ?? {});
+  $('#status').innerHTML = checkinStatus(ov, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; paintWorkers(); setHomeNames(ov.home_names ?? {});
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;
   $('#needs-btn').hidden = !S.needs || S.project === 'all'; $('#needs-btn').textContent = `${S.needs} need you`;   // META-CONTROLLER C2: phone header
   return ov;
@@ -185,7 +184,7 @@ function paintNav() { const o = { project: S.project, needs: S.needs, health: he
 // the page cards that read the strip (Lanes onboarding): repainted in place when a newer strip lands, never the page
 function paintStripCards() { const c = $('#strip-cards'); if (c) c.outerHTML = stripCards(S.tab, S.ov ?? null); }
 function paintStrip() { $('#status-strip').outerHTML = S.project ? renderStatus(S.ov ?? null, { look: look(), project: S.project }) : '<div class="sstrip" id="status-strip" hidden></div>'; }
-// a phone keeps its header controls (the worker pool, the check-ins box) behind More: body.more shows them while the sheet is open
+// a phone keeps the check-ins box behind More (the Workers box stays on its own header row): body.more shows it while the sheet is open
 function moreShow(on, back = true) { S.moreOpen = on; $('#more-sheet').hidden = !on; document.body.classList.toggle('more', on);
   const r = $('#tab-more').getBoundingClientRect(), st = document.documentElement.style; st.setProperty('--more-top', r.bottom + 'px'); st.setProperty('--more-left', r.left + 'px'); $('#tab-more').setAttribute('aria-expanded', String(on));
   if (on) $('#more-sheet a')?.focus(); else if (back) $('#tab-more').focus(); }
@@ -446,8 +445,8 @@ const rmUrl = () => `?project=${encodeURIComponent(S.project)}&tab=roadmap${rmUr
 function rmSet(next) { S.rm = next; history.replaceState(null, '', rmUrl()); if (S.tab === 'roadmap' && S.last) paintMain(S.last); }
 addEventListener('hashchange', () => { const h = parseRmHash(location.hash); S.rm = { ...S.rm, scope: h.scope ?? null, item: h.item ?? null, proj: h.proj ?? null, view: h.view ?? S.rm.view }; S.rmJump = !!h.item; if (S.tab === 'roadmap' && S.last) paintMain(S.last); });
 document.addEventListener('click', e => {
-  const op = e.target.closest?.('[data-rm-project]');   // road-hardening S4: "Open <project>" on an All-projects root = the header switcher's change
-  if (op) { e.preventDefault(); $('#project').value = op.dataset.rmProject; $('#project').dispatchEvent(new Event('change')); return; }
+  const op = e.target.closest?.('[data-rm-project]');   // road-hardening S4: "Open <project>" on an All-projects root = a pick in the Workers box
+  if (op) { e.preventDefault(); choose(op.dataset.rmProject); return; }
   const sc = e.target.closest?.('[data-rm-scope]');
   if (sc) { rmSet({ ...S.rm, scope: rmScopeNext(S.rm.scope ?? null, sc.dataset.rmScope), item: null }); return; }
   const vw = e.target.closest?.('[data-rm-view]');
@@ -712,7 +711,7 @@ document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (
 document.addEventListener('focusin', e => e.target.closest?.('.lhov')?.classList.remove('shut'));
 // NORN-UI-NAV: one run URL - every Feed link (Lanes, Inbox, Controller) goes to ?tab=runs&run=RUN-n, the run's document on Runs (a run of
 // another project switches to it; the all-projects view stays)
-const feedGo = (project, run) => { if (project && S.project !== 'all' && project !== S.project) { S.project = project; $('#project').value = project; openStream(); } S.tab = 'runs'; S.run = run; S.sub = null; history.pushState(null, '', tabUrl()); render(); };
+const feedGo = (project, run) => { if (project && S.project !== 'all' && project !== S.project) { S.project = project; openStream(); } S.tab = 'runs'; S.run = run; S.sub = null; history.pushState(null, '', tabUrl()); render(); };
 document.addEventListener('keydown', e => {
   const fd = e.target.closest?.('[data-feed]'); if (fd && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); feedGo(fd.dataset.project, fd.dataset.feed); } });
 document.addEventListener('click', e => {
@@ -740,7 +739,7 @@ document.addEventListener('click', e => {
   if (d.act === 'look') { setLook(look() === 'norn' ? 'classic' : 'norn'); return; }   // Settings' Look / Theme (this browser)
   if (d.act === 'theme') { theme(modes[(modes.indexOf(S.theme) + 1) % 3]); lookWords(); return; }
   if (d.act === 'chat-send') { chatSend(); return; }
-  if (d.act === 'feed-doc') { if (F.project && F.project !== S.project) { S.project = F.project; $('#project').value = S.project; openStream(); } goTo({ tab: 'docs', path: d.path }); return; }   // RM-36: a file the run touched opens in the Docs reader
+  if (d.act === 'feed-doc') { if (F.project && F.project !== S.project) { S.project = F.project; openStream(); } goTo({ tab: 'docs', path: d.path }); return; }   // RM-36: a file the run touched opens in the Docs reader
   // C3: an approval card's tap and a done card's Undo - straight to the records as the owner, no model in between
   if (d.act === 'approve') { act(() => post('/api/chat/approve', { project: p, id: d.id, verdict: d.verdict })); return; }
   if (d.act === 'undo' && confirm('Undo this?')) { act(() => post('/api/chat/undo', { project: p, line: Number(d.line) })); return; }
@@ -796,7 +795,7 @@ document.addEventListener('click', e => {
     const sel = $('[data-set-copy]'), c = JSON.parse(sel.dataset.copy)[sel.value]; let n = 0;
     for (const [k, v] of Object.entries(c.changes)) { const el = document.querySelector(`${SETK}[data-key="${CSS.escape(k)}"]:not([disabled])`); if (!el) continue; el.value = String(v ?? ''); n++; }
     dirty(); $('#set-copy-note').textContent = `Filled ${n} settings from ${sel.value}.${c.partial.length ? ` Not copied whole: ${c.partial.join('; ')}.` : ''} Nothing is saved yet: Review changes, then Save.`; return; }
-  if (d.act === 'set-project') { const sel = $('#project'); S.setDirty = 0; S.setVersion = null; sel.value = d.project; sel.onchange({ target: sel }); return; }   // S6: a compared project's name switches to it (Settings stays open, on that project's form)
+  if (d.act === 'set-project') { S.setDirty = 0; S.setVersion = null; choose(d.project); return; }   // S6: a compared project's name switches to it (Settings stays open, on that project's form)
   if (d.act === 'set-reset') { const el = document.querySelector(`${SETK}[data-key="${CSS.escape(d.for)}"]`), v = JSON.parse(d.default);
     if (el) { el.value = Array.isArray(v) ? v.join(', ') : String(v ?? ''); dirty(); el.focus(); } return; }
   // settings-models S5: Refresh now - the POST asks each harness CLI for its models; the page data is read again (act re-renders)
@@ -874,9 +873,7 @@ async function loadProjects() {
   S.projects = projects;
   if (S.project && S.project !== 'all' && !projects.some(p => p.name === S.project)) S.project = null;
   if (S.project || !S.adoptAdd) S.project = pickProject(projects, { url: S.project, saved: (() => { try { return localStorage.getItem('meta-project'); } catch { return null; } })() });   // META-HOME-POLISH R1
-  $('#project').innerHTML = (projects.length ? '' : '<option value="">no project yet</option>') + projects.map(p => `<option value="${esc(p.name)}">${esc(p.name)} - ${esc(p.title)}</option>`).join('')
-    + (projects.length > 1 ? '<option value="all">All projects</option>' : '') + '<option value="+add">+ Add a project</option>';
-  $('#project').value = S.project ?? '';
+  paintWorkers();
   return projects;
 }
 const adoptGo = (o = {}) => { S.tab = 'adopt'; S.adoptAsk = o.ask ?? null; S.adoptAdd = !!o.add; S.adoptScan = o.scan ?? null; history.replaceState(null, '', S.project ? `?project=${encodeURIComponent(S.project)}&tab=adopt` : '?tab=adopt'); };
@@ -884,8 +881,8 @@ const answers = () => Object.fromEntries([...document.querySelectorAll('#main [d
 async function adoptAct(b, d) {
   const p = d.project || S.project;
   if (d.act === 'adopt-open') { if (d.project) S.project = d.project; adoptGo({ ask: d.ask || null }); render(); return; }
-  if (d.act === 'adopt-review') { if (d.project && d.project !== S.project) { S.project = d.project; $('#project').value = S.project; openStream(); } adoptGo(); render(); return; }
-  if (d.act === 'adopt-goto') { S.project = d.project; $('#project').value = S.project; adoptGo(); openStream(); render(); return; }
+  if (d.act === 'adopt-review') { if (d.project && d.project !== S.project) { S.project = d.project; openStream(); } adoptGo(); render(); return; }
+  if (d.act === 'adopt-goto') { S.project = d.project; adoptGo(); openStream(); render(); return; }
   if (d.act === 'adopt-again') { adoptGo({ ask: 'scan' }); render(); return; }
   if (d.act === 'adopt-later') { S.tab = 'lanes'; history.replaceState(null, '', tabUrl()); await render(); err('Saved: every decision is recorded as you make it. "Review the draft setup" waits in Needs you.'); return; }
   if (d.act === 'adopt-use') { const box = $('#main [data-adopt="root"]'); if (box) box.value = d.root; }
@@ -895,7 +892,7 @@ async function adoptAct(b, d) {
     b.disabled = true; b.textContent = 'Looking ...';
     try {
       const r = await post('/api/adopt/scan', { root });
-      if (r.registered) { S.project = r.registered; $('#project').value = S.project; adoptGo(); openStream(); }
+      if (r.registered) { S.project = r.registered; adoptGo(); openStream(); }
       else adoptGo({ scan: { project: null, root, facts: r.facts, interview: r.interview, consent: r.consent, proposal: null, read: null } });
       draftDrop('adopt'); err(''); await render();
     } catch (e) { err(e.message); b.disabled = false; b.textContent = 'Look at it'; }
@@ -946,10 +943,50 @@ async function adoptAct(b, d) {
   if (d.act === 'adopt-start') { act(async () => { await post('/api/checkin', { project: p }); err(''); }); return; }
   if (d.act === 'adopt-rehearse') { act(async () => { await post('/api/adopt/rehearse', { project: p, lane: d.lane }); }); return; }
 }
-$('#project').onchange = e => {
-  if (e.target.value === '+add') { e.target.value = S.project ?? ''; adoptGo({ add: true }); render(); return; }
+// ---- header-agents S5 (SPEC-header-agents section 10): the Workers box is the project picker. Total = every project ('all'), + Add a
+// project starts the add flow, Capacity settings opens Settings at Capacity. It paints in place: a new count keeps the row (and its
+// focus), an open list's rows, its active row and its scroll. The keys are widgets.mjs listKey (one pure step). ----
+function choose(id) {
+  if (id === '+add') { adoptGo({ add: true }); render(); return; }
+  if (id === '+cap') { S.setCat = 'workers'; S.jump = 'sub-workers-capacity'; settingsOpen(); return; }
+  if (id === S.project) return;
   S.adoptAdd = false; S.adoptScan = null; S.adoptAsk = null;
-  S.project = e.target.value; S.doc = null; S.docLine = null; if (S.project && S.project !== 'all') { try { localStorage.setItem('meta-project', S.project); } catch { /* private mode */ } } history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=${S.tab}`); openStream(); render(); };
+  S.project = id; S.doc = null; S.docLine = null; if (S.project && S.project !== 'all') { try { localStorage.setItem('meta-project', S.project); } catch { /* private mode */ } } history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=${S.tab}`); openStream(); render(); }
+const wkOrder = () => S.projects.map(p => p.name);
+function paintWorkers() {
+  const w = $('#workers'), t = document.createElement('template'); if (!w) return;
+  t.innerHTML = workersBox(S.ov?.headcount ?? null, { project: S.project, order: wkOrder(), open: S.wk.open, active: S.wk.active }); const nw = t.content.firstElementChild;
+  const row = w.querySelector('#wk-row');
+  if (!row) { w.replaceWith(nw); return; }
+  const nr = nw.querySelector('#wk-row'), sc = w.querySelector('.scr')?.scrollTop ?? 0;   // the row stays the same element: it keeps the focus
+  for (const x of [...row.attributes]) if (!nr.hasAttribute(x.name)) row.removeAttribute(x.name);
+  for (const x of nr.attributes) row.setAttribute(x.name, x.value);
+  row.innerHTML = nr.innerHTML; w.querySelector('.wktot').replaceWith(nw.querySelector('.wktot'));
+  w.querySelector('.whb')?.remove(); const hb = nw.querySelector('.whb'); if (hb) w.querySelector('legend').after(hb);
+  const ol = w.querySelector('#wk-list'), nl = nw.querySelector('#wk-list');
+  if (ol) ol.remove(); if (nl) { w.append(nl); nl.querySelector('.scr').scrollTop = sc; }
+}
+function wkSet(s) {
+  S.wk = { open: s.open, active: s.active, query: s.query ?? '', at: s.at ?? 0 }; paintWorkers();
+  if (s.open) document.getElementById('wk-opt-' + s.active)?.scrollIntoView({ block: 'nearest' });
+  if (s.focus) $('#wk-row')?.focus();
+  if (s.chose) choose(s.chose);
+}
+const wkState = () => ({ ...S.wk, pick: S.project, opts: listOpts(wkOrder()) });
+document.addEventListener('keydown', e => {
+  if (e.target.id !== 'wk-row') return;
+  const s0 = wkState(), s = listKey(s0, { key: e.key, alt: e.altKey, ctrl: e.ctrlKey, meta: e.metaKey, now: Date.now() });
+  if (s === s0) return;
+  if (e.key !== 'Tab') e.preventDefault(); if (e.key === 'Escape') e.stopPropagation();
+  wkSet(s);
+});
+// a click on the row opens or closes the list, on an option picks it; a click outside closes it without picking
+document.addEventListener('click', e => {
+  const o = e.target.closest?.('#wk-list [data-pick]');
+  if (o) { wkSet({ ...wkState(), open: false, chose: o.dataset.pick, focus: true }); return; }
+  if (e.target.closest?.('#wk-row')) { const s = wkState(); wkSet(s.open ? { ...s, open: false } : listKey({ ...s, open: false }, { key: 'Enter' })); return; }
+  if (S.wk.open && !e.target.closest?.('#wk-list')) wkSet({ ...wkState(), open: false });
+});
 (async () => {
   try {
     step('projects'); await loadProjects();

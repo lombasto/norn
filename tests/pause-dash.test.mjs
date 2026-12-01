@@ -128,31 +128,33 @@ test('the pause menu fits a phone and a mode tap sets the mode', async t => {
   } finally { await f.done(); }
 });
 
-// NORN-PAUSE-NAMES-PROJECT: every pause / resume / tick control acts on the picked project only, so its words name that project
-test('the pause menu, the status line and the hold row name the project they act on', () => {
+// NORN-PAUSE-NAMES-PROJECT: every pause / resume / tick control acts on the picked project only, so its words name that project; the
+// check-ins status line does not (header-agents S5: the Workers box beside it names the project, and the Check-ins box stays one line)
+test('the pause menu and the hold row name the project they act on; the status line leaves it to the Workers box', () => {
   const o = { pause: { mode: 'queue', label: 'Hold the queue' }, modes: Object.entries(PAUSE_MODES).map(([mode, m]) => ({ mode, ...m })), waiting: { held: 0, asked: [], handoffs: [] } };
   const h = pauseMenu(o, { project: 'kestrel' });
   for (const m of Object.values(PAUSE_MODES)) assert.ok(h.includes(`>${m.label} in kestrel</button>`), m.label);
   assert.match(h, />Pause half in kestrel<\/button>/); assert.match(h, /data-act="pause-resume-all">Resume all in kestrel<\/button>/);
-  assert.match(checkinStatus({ now: '2026-11-20T22:34:00Z', pause: { label: 'Hold the queue' } }, { project: 'kestrel' }), /<b>Hold the queue<\/b> in kestrel ·/);
-  assert.match(checkinStatus({ now: '2026-11-20T22:34:00Z', pause: null }, { project: 'other' }), /check-ins <b>on<\/b> in other ·/);
+  assert.match(checkinStatus({ now: '2026-11-20T22:34:00Z', pause: { label: 'Hold the queue' } }, { project: 'kestrel' }), /^status \S+ \S+ · <b>Hold the queue<\/b> ·/);
+  assert.match(checkinStatus({ now: '2026-11-20T22:34:00Z', pause: null }, { project: 'other' }), /check-ins <b>on<\/b> ·/);
+  assert.doesNotMatch(checkinStatus({ now: '2026-11-20T22:34:00Z', pause: null }, { project: 'other' }), /other/);
   assert.match(holdRow({ project: 'other', title: 't', minutes: 5, runs: [], fix: 'f', resume: true }, { project: 'kestrel' }), /data-act="hold-resume" data-project="other">Resume other<\/button>/);
 });
 
-// in a real browser: the header's Pause and tick name the picked project, a picker change renames them, All projects turns them off
+// in a real browser: the header's Pause and tick name the picked project, a pick in the Workers box renames them, Total turns them off
 // with the reason in the box's legend (their accessible description)
-test('the header pause and tick buttons follow the project picker', async t => {
+test('the header pause and tick buttons follow the Workers box pick', async t => {
   if (skipWhy) { t.diagnostic(`browser part skipped: ${skipWhy}`); return; }
   const f = await fixture();
   try {
     const pg = await openPage([1280, 800]);
     try {
       const words = `[document.querySelector('#pause').textContent, document.querySelector('#tick').textContent, document.querySelector('#pause').disabled, document.querySelector('#tick').disabled, document.querySelector('#ck-legend').textContent, document.querySelector('#pause').getAttribute('aria-describedby')].join('|')`;
-      const pick = v => pg.ev(`(() => { const s = document.querySelector('#project'); s.value = ${JSON.stringify(v)}; s.dispatchEvent(new Event('change')); })()`);
+      const pick = v => pg.ev(`(() => { document.querySelector('#wk-row').click(); document.querySelector('#wk-list [data-pick="${v}"]').click(); })()`);
       await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
       assert.ok(await pg.until(`${words} === "Pause kestrel \u25BE|Run kestrel's tick now|false|false|Check-ins|"`, 60000), 'kestrel named');
       await pick('other');
-      assert.ok(await pg.until(`${words} === "Pause other \u25BE|Run other's tick now|false|false|Check-ins|"`, 30000), 'the picker renames them');
+      assert.ok(await pg.until(`${words} === "Pause other \u25BE|Run other's tick now|false|false|Check-ins|"`, 30000), 'a pick in the box renames them');
       await pick('all');
       assert.ok(await pg.until(`${words} === 'Pause \u25BE|Run tick now|true|true|Check-ins: pick a project to pause it or run its tick|ck-legend'`, 30000), await pg.ev(words));
     } finally { await pg.close(); }
