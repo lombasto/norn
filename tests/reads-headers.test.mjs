@@ -118,13 +118,13 @@ const UNDECIDED = new Map([
   ['tests/speed.test.mjs', 'reached by stem / graph: speed, dash (speed.mjs stem)'],
   ['tests/status.test.mjs', 'reached by stem / graph: status, tick (status.mjs stem)'],
   ['tests/stuck.test.mjs', 'reached by stem / graph: run, done (stuck.mjs stem)'],
-  ['tests/supervisor.test.mjs', 'pending: the reads-headers sweep'],
-  ['tests/sync.test.mjs', 'pending: the reads-headers sweep'],
-  ['tests/syncloop.test.mjs', 'pending: the reads-headers sweep'],
-  ['tests/testindex.test.mjs', 'pending: the reads-headers sweep'],
-  ['tests/testtimes.test.mjs', 'pending: the reads-headers sweep'],
-  ['tests/tokencheck.test.mjs', 'pending: the reads-headers sweep'],
-  ['tests/wait-helper.test.mjs', 'pending: the reads-headers sweep'],
+  ['tests/supervisor.test.mjs', 'reached by stem / graph: hook, the supervisors run end (runs.mjs hub; jobguard.mjs, gate.mjs imported)'],
+  ['tests/sync.test.mjs', 'reached by stem / graph: sync publish/fetch/status (sync.mjs stem)'],
+  ['tests/syncloop.test.mjs', 'reached by stem / graph: sync watch/ring (sync.mjs imported)'],
+  ['tests/testindex.test.mjs', 'reached by stem / graph: tests index (testindex.mjs stem, testscli.mjs imported)'],
+  ['tests/testtimes.test.mjs', 'reached by stem / graph: tests times (testtimes.mjs stem, testscli.mjs imported)'],
+  ['tests/tokencheck.test.mjs', 'reached by stem / graph: tokens check (tokencheck.mjs stem)'],
+  ['tests/wait-helper.test.mjs', 'reached by stem / graph: run --wait (runs.mjs hub; procs.mjs imported)'],
 ]);
 
 test('every `// reads:` glob of a test file matches a tracked file (no dead glob)', () => {
