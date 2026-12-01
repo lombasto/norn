@@ -1,5 +1,7 @@
 // NORN-WATCH S3: owner asks are Q records - `owner_only` questions (a check-in never rules one), `norn rec answer --each` maps one
 // chat reply to named Q answers (one answer event per Q, `mapped_from` = the shared owner text) and echoes them. Temp dirs only.
+// `norn mcp --profile checkin` runs in a child process: the code it drives is declared, not imported (DEC-a-803)
+// reads: engine/lib/mcp.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

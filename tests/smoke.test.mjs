@@ -1,5 +1,7 @@
 // S8: `norn dash` (server on a chosen / random 127.0.0.1 port) and `norn smoke` (design section 8: clone, setup, example project,
 // records vs goldens, fake run handoff -> auto-resume -> done, second writer refused, dry scheduler files, dashboard API).
+// `norn dash` runs in a child process: the code it drives is declared, not imported (DEC-a-803)
+// reads: engine/lib/dashlive.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -1,6 +1,8 @@
 // META-ONBOARD S5 (SPEC 3.5): SETUP.md is walked verbatim - every guide:run block in order through the real CLI of a fresh clone
 // (fake claude on PATH, the real git, temp HOME / CLAUDE_CONFIG_DIR, META_ROOT = the clone), a temp git repo with a GitHub origin
 // standing in for "your repo". Also: the walker itself fails on a wrong expect, an unmarked block and a skip without a reason.
+// the guide it walks and the code its blocks drive (setup, init, adopt; the walker starts them in child processes, DEC-a-803)
+// reads: SETUP.md, engine/lib/adopt.mjs, engine/lib/setup.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

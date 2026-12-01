@@ -1,6 +1,8 @@
 // META-AGNOSTIC-EXEC (DIR-66, DEC-622): no Grok code - executors are DATA of three types (claude-compatible, openai-compatible,
 // cli); `norn delegate --mode` runs a cli executor's named modes as recorded helper runs (also with no RUN id of the caller's own).
 // Temp dirs + node as the "cli" only: no real executor, no paid provider is ever spawned.
+// `norn migrate` runs in a child process: the code it drives is declared, not imported (DEC-a-803)
+// reads: engine/lib/migrate.mjs
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

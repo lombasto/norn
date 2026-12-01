@@ -1,5 +1,7 @@
 // NORN-WATCH S1 (DIR-83, DEC-684): `norn digest` - the level-triggered resume digest. A row is in the digest while its STATE needs
 // action and leaves only when the target state is reached, never because someone looked at it. Temp state dirs + fake git only.
+// `norn status` runs in a child process: the code it drives is declared, not imported (DEC-a-803)
+// reads: engine/lib/status.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
