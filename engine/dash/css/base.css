@@ -22,6 +22,9 @@ header button{white-space:nowrap}
    the check-ins group box (status, Pause, Run tick now) and the cog that opens Settings over the page (#setview, a wide drawer).
    No spacer element: the first item past the Workers box that is on screen takes the free room (margin-left:auto) */
 header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
+/* below 1280 px the Workers box drops merge and Codex from its closed lines (the list keeps them); from 1100 px the Check-ins status
+   gives up width (…); below it the header wraps the Check-ins box to a second row rather than scroll sideways (its buttons never wrap) */
+@media (max-width:1279px){.wkbox .px{display:none}}@media (max-width:1099px){header{flex-wrap:wrap}}
 /* the Check-ins box stays one line: its buttons never wrap; short of room its status loses its tail to … (the full text in its title) */
 .ckbox{display:flex;align-items:center;gap:8px;margin:-6px 0 0;padding:0 8px 4px;border:1px solid var(--line);border-radius:6px;flex:0 1 auto;min-width:0}
 .ckbox legend{font-size:11px;color:var(--mute);padding:0 4px}.ckbox button{white-space:nowrap;flex:none}
@@ -47,7 +50,7 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .wmk.parked{width:9px;height:10px;border-left:3px solid var(--warn);border-right:3px solid var(--warn)}
 .wtag{font:600 10.5px/1 system-ui,sans-serif;padding:2px 4px;border:1px solid var(--warn);color:var(--warn);flex:none}
 /* home b: a chip on the box's top edge, opposite the legend (it costs no width and no height) */
-.whb{position:absolute;top:-9px;right:10px;display:inline-flex;align-items:center;gap:5px;padding:0 5px;background:var(--panel);font-size:11.5px;line-height:16px;cursor:default}
+.whb{position:absolute;top:-17px;right:10px;display:inline-flex;align-items:center;gap:5px;padding:0 5px;background:var(--panel);font-size:11.5px;line-height:16px;cursor:default}
 /* the open list: our own listbox. The head, Total, home b and the foot stay put; past 8 projects the project rows scroll inside */
 .wklist{position:absolute;left:-1px;top:100%;margin-top:6px;z-index:5;width:max(100%,540px);background:var(--panel);border:1px solid var(--line);box-shadow:0 6px 18px var(--shadow);font-size:12.5px;white-space:nowrap}
 .lr{display:grid;grid-template-columns:16px minmax(0,1fr) 112px 46px 46px 46px;align-items:center;gap:0 8px;padding:0 12px;min-height:30px}
@@ -56,6 +59,8 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .lr[role=option]{cursor:pointer}.lr[role=option]:hover,.lr.act{background:var(--soft)}
 .lr[aria-selected=true]{box-shadow:inset 3px 0 0 var(--ink)}.lr[aria-selected=true] .nm{font-weight:800}
 .scr{max-height:240px;overflow-y:auto;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+/* a long list's scrollbar takes the rows' right padding, so their numbers stay under the head's (the phone's scrollbar overlays) */
+@media (min-width:701px){.wklist.long .scr{scrollbar-width:thin}.wklist.long .scr .lr{padding-right:1px}}
 .wnote{padding:0 12px 6px 36px;font-size:11px;color:var(--mute);white-space:normal}
 .wfoot{display:flex;justify-content:space-between;gap:12px;padding:3px 0;border-top:1px solid var(--line)}
 .wfoot .lr{display:flex;min-height:30px;text-decoration:underline;text-underline-offset:2px}
@@ -483,7 +488,7 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
  /* header-agents S5: the Workers box takes a header row of its own, full width; merge and Codex leave its closed lines (the list has
     them); the list opens as a sheet from the bottom with 44 px rows (the More sheet is the precedent) */
  .wkbox{order:9;flex:1 1 100%;margin-top:-2px}.wkg{grid-template-columns:repeat(4,auto);gap:2px 8px}.wkbox .px{display:none}.wkrow{min-height:44px}
- .wklist{position:fixed;left:0;right:0;top:auto;bottom:0;z-index:6;width:auto;margin:0;max-height:72vh;display:flex;flex-direction:column;border-width:2px 0 0;box-shadow:0 -8px 24px var(--shadow);font-size:13.5px}
+ .wklist{position:fixed;left:0;right:0;top:auto;bottom:58px;z-index:6;width:auto;margin:0;max-height:calc(100vh - 140px);display:flex;flex-direction:column;border-width:2px 0 0;box-shadow:0 -8px 24px var(--shadow);font-size:13.5px}
  .lr{grid-template-columns:16px minmax(0,1fr) 92px 34px 40px 40px;gap:0 6px;padding:0 10px;min-height:44px}.lr.hd{min-height:28px}.lr.info{min-height:34px}
- .scr{max-height:none;flex:1 1 auto;min-height:88px}.wnote{padding-left:32px}.wfoot .lr{min-height:44px}
+ .scr{max-height:none;flex:1 1 auto;min-height:88px}.lr.fix:not(.info) .who>.mute{display:none}.wnote{padding-left:32px}.wfoot .lr{min-height:44px}
  .wklist .grip{display:block;width:40px;height:4px;margin:8px auto 2px;background:var(--line)}}

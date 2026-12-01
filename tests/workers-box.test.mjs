@@ -159,12 +159,16 @@ test('keys: type-ahead jumps to the next label starting with the typed letters; 
   assert.equal(opts[listKey({ ...s, active: 0 }, { key: 't', now: 0 }).active].id, 'all', 'Total is an option by its label');
 });
 
-test('390 px: the phone block gives the box its own full-width row, drops merge and Codex from the closed lines, opens the list as a bottom sheet of 44 px rows', () => {
+test('390 px and between: the phone block gives the box its own full-width row, drops merge and Codex from the closed lines, opens the list as a bottom sheet of 44 px rows', () => {
   const css = dashCss(), phone = css.slice(css.indexOf('header-agents S5: the Workers box takes a header row of its own'));
   assert.ok(phone.length < css.length, 'the phone rules are there');
   assert.match(phone, /\.wkbox\{order:9;flex:1 1 100%/); assert.match(phone, /\.wkbox \.px\{display:none\}/); assert.match(phone, /\.wkrow\{min-height:44px\}/);
-  assert.match(phone, /\.wklist\{position:fixed;left:0;right:0;top:auto;bottom:0;[^}]*width:auto/);
+  assert.match(phone, /\.wklist\{position:fixed;left:0;right:0;top:auto;bottom:58px;[^}]*width:auto/, 'the sheet sits above the 58 px page bar');
   assert.match(phone, /\.lr\{[^}]*min-height:44px\}/);
+  assert.match(phone, /\.lr\.fix:not\(\.info\) \.who>\.mute\{display:none\}/, 'Total keeps its name, not "all n projects"');
+  // between phone and 1440: merge and Codex leave the closed lines below 1280 px; below 1100 px the header wraps rather than scroll sideways
+  assert.match(css, /@media \(max-width:1279px\)\{\.wkbox \.px\{display:none\}\}@media \(max-width:1099px\)\{header\{flex-wrap:wrap\}\}/);
+  assert.match(css, /\.ckbox button\{white-space:nowrap;flex:none\}/); assert.match(css, /#status\{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
   assert.match(workersBox(H, { project: 'prism', order: ORDER }), /<span class="wst px"><span class="mute">merge<\/span>/, 'merge and Codex carry .px');
   assert.doesNotMatch(css, /#pool|\.pool\b|\.psep|#project\b/, 'the picker and the pool line are gone');
 });
