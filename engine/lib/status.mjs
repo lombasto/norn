@@ -3,7 +3,7 @@
 // the lanes / Codex process probes become runs.jsonl + heartbeats of every project (D7, D11); a `## Records` block is added (3.6).
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadState } from './records.mjs';
+import { loadState, heldReplies, heldReplyLine, homeOf } from './records.mjs';
 import { renderDigest } from './views.mjs';
 import { threadStatus } from './qthread.mjs';
 import { liveRuns, sweepLost, STALE_MS } from './runs.mjs';
@@ -209,6 +209,7 @@ export function buildStatus(o) {
   const day = 24 * 3600000;
   const recs = [
     ...items.filter(i => i.kind === 'question' && ['open', 'answered'].includes(i.state)).flatMap(i => [`- ${i.id} ${i.state}${i.state === 'open' && now - Date.parse(i.created) > day ? ' STALE' : ''} ${i.data.lane ?? '-'}: ${i.data.title}`, ...threadStatus(i)]),   // INBOX-REPLIES: + its thread's wait
+    ...heldReplies(st.items, now.getTime(), homeOf(o.state)?.bare_home).map(heldReplyLine),   // held-reply S1: the holder answers, no check-in
     ...dirs.map(i => `- ${i.id} active: ${String(i.data.text).split('\n')[0].slice(0, 80)}`),   // the full text: norn rec show DIR-n (DEC-a-679)
     ...items.filter(i => i.kind === 'lane' && i.state === 'parked').map(i => `- ${i.id} parked: ${i.history.at(-1).data.why ?? ''}`),
     ...items.filter(i => i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.kind !== 'interactive' && i.data.role !== 'helper')

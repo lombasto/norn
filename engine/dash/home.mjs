@@ -293,17 +293,22 @@ export function chatState(st = {}, now = Date.now()) {
 // one on it; the chat is not told of it), so `by` is 'checkin'. Pure: the server builds the answerer, the page words it with a `now`. ----------
 /** who answers a message that waits since `since`: the running check-in { run, since = its start, doing, beat } - beat(run) = its
  * heartbeat's time, doing(run) = its last tool, each null when not read - else nobody yet { since = the message, due = when the
- * next check-in is due, why = the reason no check-in runs (a pause, the last tick's skip) }. asked = the message's time. */
-export function answererOf({ since, runs = [], beat = () => null, doing = () => null, due = null, why = null }) {
+ * next check-in is due, why = the reason no check-in runs (a pause, the last tick's skip) }. asked = the message's time.
+ * held-reply S1 (DIR-b-39): hold = the live hold on the question's lane (records.mjs holdOnLane) - a check-in skips a held lane, so its
+ * holder answers, worded by the server ({ who = records.mjs holdWho, until, why }): { by: 'holder', who, until, held = its why }. */
+export function answererOf({ since, runs = [], beat = () => null, doing = () => null, due = null, why = null, hold = null }) {
   const r = runs.filter(x => x.kind === 'run' && x.data?.kind === 'checkin' && x.state === 'running').at(-1);
-  return r ? { by: 'checkin', run: r.id, since: r.created, asked: since, doing: doing(r) ?? null, beat: beat(r) ?? null, due: null, why: null }
+  const a = r ? { by: 'checkin', run: r.id, since: r.created, asked: since, doing: doing(r) ?? null, beat: beat(r) ?? null, due: null, why: null }
     : { by: 'checkin', run: null, since, asked: since, doing: null, beat: null, due, why };
+  return hold ? { ...a, by: 'holder', who: hold.who, until: hold.until, held: hold.why ?? null } : a;   // the check-in parts stay: the line once the hold ends
 }
 /** the phase of a reply at `now` -> { phase, secs }: 'answering' (secs since the run's start), 'stalled' (its heartbeat is older than
  * staleMs, the Runs page's mark: secs since that beat), 'waiting' (nobody yet: secs since the message), 'overdue' (nobody, and the
- * tick gave a reason or the next check-in is staleMs past due). A part that is not known (no heartbeat, no due time) is never a stall. */
+ * tick gave a reason or the next check-in is staleMs past due), 'held' (held-reply S1: the lane is held until r.until - its holder answers;
+ * secs since the message). A part that is not known (no heartbeat, no due time) is never a stall. */
 export function replyPhase(r, now, staleMs) {
   const ms = t => Date.parse(t ?? ''), secs = t => Math.max(0, Math.floor((now - ms(t)) / 1000)), st = fin(staleMs);
+  if (r.by === 'holder' && ms(r.until) > now) return { phase: 'held', secs: secs(r.asked) };
   if (r.run) return st && now - ms(r.beat) > staleMs ? { phase: 'stalled', secs: secs(r.beat) } : { phase: 'answering', secs: secs(r.since) };
   const late = st && now - ms(r.due) > staleMs && now - ms(r.since) > staleMs;
   return { phase: r.why || late ? 'overdue' : 'waiting', secs: secs(r.since) };
@@ -315,6 +320,7 @@ export function replyParts(r, now, staleMs) {
   if (!r) return { stall: false, mark: '○', html: 'Who answers: not known yet' };
   const { phase, secs } = replyPhase(r, now, staleMs), run = r.run ? rid(r.run) : '';
   const due = r.due ? `${Date.parse(r.due) > now ? 'next check-in due' : 'it was due'} ${esc(fmtTime(r.due, now))}` : 'next check-in: not known yet';
+  if (phase === 'held') return { stall: false, mark: '▶', html: `${esc(r.who)} holds this lane until ${esc(fmtTime(r.until, now))}${r.held && r.held.length <= 60 ? ` (${esc(r.held)})` : ''}: a check-in skips it, so ${esc(r.who)} answers · ${clock(secs)}` };
   if (phase === 'stalled') return { stall: true, mark: '‖', html: `${run}: no sign of life for ${clock(secs)} · <a href="#" data-rid="${esc(r.run)}">open its live feed</a>` };
   if (phase === 'overdue') return { stall: true, mark: '‖', html: `No check-in is answering: ${esc(r.why ?? 'the reason is not known yet')} · ${due} · waiting ${clock(secs)}` };
   if (phase === 'waiting') return { stall: false, mark: '▶', html: `Waiting for a check-in to start · ${r.due ? `next check-in due ${esc(fmtTime(r.due, now))}` : due} · ${clock(secs)}` };

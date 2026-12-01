@@ -271,6 +271,7 @@ export function renderDigest(d, { level = 2 } = {}) {
     + `${r.after.length ? '; after ' + r.after.map(a => `${a.cond}=${a.met === null ? '?' : a.met ? 'met' : a.gone ? 'gone' : 'unmet'}`).join(', ') : ''}`
     + `${r.inputs.length ? '; inputs ' + r.inputs.join(', ') : ''}${r.terms ? '; ' + readyWords(r) : ''}`);
   sec('3 Questions', s.questions, r => `- ${r.id} ${r.state}${r.owner_only ? ' OWNER-ONLY' : ''} ${r.lane ?? '-'} (${r.hours} h): ${r.title}${r.missed?.length ? ` - MISSED by ${r.missed.join(', ')}: apply it first` : ''}`
+    + (r.held_reply ? ` - HELD REPLY: held by ${r.held_reply.who} until ${String(r.held_reply.until).slice(11, 16)}Z; the owner's words wait ${r.held_reply.min} min - a check-in skips a held lane, so the holder replies: META rec reply ${r.id} --text T` : '')
     + (r.answered_by ? `
   - ${r.id} open, possibly answered by ${r.answered_by} (${r.answered_why}): close it with META rec answer ${r.id} --from ${r.answered_by}, or META rec not-an-answer ${r.answered_by} --q ${r.id}` : ''));
   sec('4 Ended without a clean successor', s.ended, r => `- ${r.id} ${r.lane ?? '-'}${r.stage ? ' ' + r.stage : ''} ${r.state} ${r.outcome} exit=${r.exit ?? '-'}`

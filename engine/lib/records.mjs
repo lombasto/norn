@@ -13,6 +13,7 @@ import { ownerPickGuard, carriesOwnerPick, ownerWordsOf, choiceKeyOf } from './q
 import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
 import { checkinBelow } from './floor.mjs';
 import { running } from './procs.mjs';
+import { unanswered } from './qthread.mjs';   // held-reply S1: the owner's words that wait on a held lane
 
 // worker (META-GTP-MAIL): a supervised run speaking for itself (META_RUN_ID) - only mail events allow it; tick (lifecycle.mjs): the
 // tick archiving a lane by its rules - only the lane archive allows it
@@ -858,6 +859,19 @@ export const holdWho = h => (h.holder === 'chat' ? 'the controller chat' : h.hol
 export const hhmm = t => new Date(Date.parse(t)).toISOString().slice(11, 16) + 'Z';
 export const holdMessage = h => `${h.id} is held by ${holdWho(h)} until ${hhmm(h.until)}${h.why ? ` (${h.why})` : ''} - a check-in skips a held lane `
   + '(exit 5) and leaves it to the holder; to reach the holder: norn mail send --to role:controller';
+/** held-reply S1 (DIR-b-39): the live hold on a record's lane (its data.lane as typed: this home's x, another's b/x) | null.
+ * bare = the home of an id without one (home.json bare_home) */
+export const holdOnLane = (items, it, now = Date.now(), bare = null) =>
+  (typeof it?.data?.lane === 'string' ? holdOf(items[laneIdIn(it.data.lane, homeOfId(it.id, bare))], now) : null);
+/** held-reply S1: every open question whose owner's typed words wait while its lane is held - a check-in skips a held lane, so only
+ * its holder answers: { id, lane, who, until, since = the oldest waiting message, min = minutes it waits }, oldest first */
+export const heldReplies = (items, now = Date.now(), bare = null) => Object.values(items).filter(i => i.kind === 'question' && i.state === 'open')
+  .map(q => { const w = unanswered(q), h = w.length ? holdOnLane(items, q, now, bare) : null;
+    return h && { id: q.id, lane: q.data.lane, who: holdWho(h), until: h.until, since: w[0].ts, min: Math.max(0, Math.floor((now - Date.parse(w[0].ts)) / 60000)) }; })
+  .filter(Boolean).sort((a, b) => a.since.localeCompare(b.since));
+/** the line of one held reply for its holder (STATUS.md, the digest): question id, lane, who holds it, minutes waiting, the command */
+export const heldReplyLine = r => `- ${r.id} HELD REPLY ${r.lane}: held by ${r.who} until ${hhmm(r.until)}; the owner's words wait ${r.min} min - a check-in skips a `
+  + `held lane, so the holder replies: META rec reply ${r.id} --text T`;
 // the lane an event writes on: the LANE itself, the record's lane field, or the target record's
 function laneOfEvent(e, st, home) {
   if (e.kind === 'lane') return e.id ? laneNameIn(e.id, home) : e.data?.name ?? null;
