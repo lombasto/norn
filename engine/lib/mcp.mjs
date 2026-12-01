@@ -92,8 +92,7 @@ export const order = (a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b
 // question answered here and waiting for its home asks nothing (qshown.mjs asksOwner); no view only where none exists (a solo dir has no waits).
 export function controllerTodo(i, h = null, stateDir = null, v = null) {
   const asks = (lane, o) => !h || laneAsksOwner(h, lane(), o);
-  if (i.kind === 'question' && i.state === 'open') return asksOwner(v, i) ? 'open question' : null;
-  if (i.kind === 'question' && i.state === 'answered') return 'answered, not applied';
+  if (i.kind === 'question') return i.state === 'answered' ? 'answered, not applied' : asksOwner(v, i) ? 'open question' : null;
   if (i.kind === 'lane' && i.state === 'parked') return asks(() => laneName(i.id, stateDir), { parked: true, rec: i }) ? 'parked lane' : null;
   if (i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.kind !== 'interactive') return asks(() => i.data.lane ?? null) ? 'unreviewed run' : null;
   if (i.kind === 'run' && i.state === 'queued' && i.hold && !i.hold.cleared) return 'needs a ruling';   // META-AUTONOMY R1: the fill held it (norn requeue / stop / runs landed)
