@@ -122,7 +122,7 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
 /**
  * laneClosure(lane (a LANE record or its name), { items, facts, rows, dlvs, now, live }) -> { lane, branch (its branchesView row) | null,
  * worktree, run (the closure of its newest ended run) | null, runs (each ended run's state), live (a live run id | null), ready, why, state,
- * only_review }. ready (archive) = branch merged or 0 ahead, no uncommitted files, every ended run closed or dropped, nothing live (SPEC 2.3).
+ * only_review, mark, words, cell_state (S4: the Lanes row's cell) }. ready (archive) = branch merged or 0 ahead, no uncommitted files, every ended run closed or dropped, nothing live (SPEC 2.3).
  * state = closed (ready) | dropped (its newest run or its branch tip ruled dropped, no dirt, nothing live) | open. only_review = the one
  * thing between it and ready is the review of runs that left nothing off main (the tick waits for that review, lifecycle.mjs laneRules).
  */
@@ -145,8 +145,16 @@ export function laneClosure(lane, ctx = {}) {
   for (const x of closures) if (!['closed', 'dropped'].includes(x.state)) (x.state === 'waits-for-review' && ['none', 'yes'].includes(x.own?.on_main) ? other : why).push(`${x.id} is ${x.state}`);
   if (liveRun) why.push(`${liveRun.id} is ${liveRun.state}`);
   const ready = !why.length && !other.length, dropped = !ready && !dirt && !liveRun && (closures[0]?.state === 'dropped' || !!branch?.dropped);
-  return { lane: name, branch, worktree, run: closures[0] ? runClosure(ended[0], c) : null, runs: closures.map(x => ({ id: x.id, state: x.state })), live: liveRun?.id ?? null,
-    ready, why: [...why, ...other], state: ready ? 'closed' : dropped ? 'dropped' : 'open', only_review: !why.length && other.length > 0 };
+  const run = closures[0] ? runClosure(ended[0], c) : null, nums = branch ? `+${branch.ahead ?? '?'} / -${branch.behind ?? '?'}` : null;
+  // S4: the Lanes row's cell (mark + words): ready = the check; uncommitted files = the square, never the check; work off main that
+  // nothing carries (no live run, no open PR, no drop ruling) = the triangle and its numbers; else its newest ended run's
+  const cell = ready ? { state: 'closed', mark: MARKS.closed, words: 'ready for archive' }
+    : dirt && worktree.dirty > 0 ? { state: 'dirty', mark: MARKS.dirty, words: `${branch ? `${branch.ahead ?? '?'} ahead, ` : ''}${plural(worktree.dirty, 'uncommitted file')}` }
+    : ahead && !liveRun && branch.pr?.state !== 'open' && !branch.dropped ? { state: 'off-main', mark: MARKS['off-main'], words: `${nums} off main, nothing carries it` }
+    : dropped ? { state: 'dropped', mark: MARKS.dropped, words: run?.state === 'dropped' ? run.words : `dropped${branch?.dropped?.why ? `: ${branch.dropped.why}` : ''}` }
+    : run ? { state: run.state, mark: run.mark, words: run.words } : null;
+  return { lane: name, branch, worktree, run, runs: closures.map(x => ({ id: x.id, state: x.state })), live: liveRun?.id ?? null,
+    ready, why: [...why, ...other], state: ready ? 'closed' : dropped ? 'dropped' : 'open', only_review: !why.length && other.length > 0, mark: cell?.mark ?? null, words: cell?.words ?? null, cell_state: cell?.state ?? null };
 }
 
 // ---------- S3: the standing check (SPEC 2.4) ----------
