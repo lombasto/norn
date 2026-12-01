@@ -166,14 +166,19 @@ export function sentence(call, root) {
 }
 
 // ---- the plan without a todo list: the brief's numbered items, done when the NOTES or a commit name them ----
-/** The brief's first top-level numbered list -> [{ n, title }] (the bold lead when there is one, else the first words). */
+/**
+ * The numbered list under the brief's heading "Checklist" -> [{ n, title }] (the bold lead when there is one, else the first words).
+ * The same lines as progress.mjs briefPlan (any heading level, the word alone, any case, up to the next heading; the browser loads this
+ * module, so the rule is written here too); no such heading = no items (run-closure S5: a reading list is no plan).
+ */
 export function briefItems(text) {
-  const out = [];
+  const out = []; let under = false;
   for (const l of String(text ?? '').split(/\r?\n/)) {
-    const m = l.match(/^(\d+)\.\s+(.+)$/);
+    if (/^#+\s/.test(l)) { if (under) break; under = /^#+\s*checklist\s*$/i.test(l.trim()); continue; }
+    const m = under && l.match(/^ {0,2}(\d+)[.)]\s+(.+)$/);
     if (!m) continue;
     const n = Number(m[1]);
-    if (n !== out.length + 1) { if (out.length) break; continue; }
+    if (n !== out.length + 1) continue;
     const b = m[2].match(/\*\*(.+?)\*\*/);
     out.push({ n, title: (b ? b[1] : cut(m[2].replace(/[*_`]/g, ''), 70)).replace(/[:,.]\s*$/, '').trim() });
   }
