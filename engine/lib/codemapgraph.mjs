@@ -18,6 +18,7 @@ import { atomicWrite } from './policy.mjs';
 import { sha } from './views.mjs';
 import { renderMap } from './codemappage.mjs';
 import { r1 } from './codemap/scale.mjs';
+export { r1 };   // codetargets.mjs reads it here; the one definition is codemap/scale.mjs's (the frame may import only codemap/)
 
 // every threshold of this module (px are the SVG's own units; the page scales the drawing to its frame's width)
 export const MAP_GRAPH = { area_depth: 2, band_min_px: 2, band_max_px: 26, cell: 10, cols_max: 16, pad: 8, head: 22, gap_x: 28, gap_y: 90, sweeps: 6, char_px: 7.5 };
