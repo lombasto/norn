@@ -3,7 +3,7 @@
 // kills nothing at all. One JSON line per target in <state>/kills.jsonl:
 //   { at, killer (run id / tick / supervisor pid), reason, action (kill | skipped), why?, pid, image, cmd (first 300 chars), ppid, job? }
 // The reap writes its own lines from the native helper (jobguard.cs: read off the very handle it kills); every other kill (killTree:
-// the tree treeOf walks or the POSIX group walk takes) is receipted here from one process listing the caller passes (jobguard.mjs
+// the tree treeOf walks, the same rows it ends) is receipted here from one process listing the caller passes (jobguard.mjs
 // procList). A kill with no project state (ci-suite, exit-watch) is receipted in the calling run's state (META_RUN_STATE), else
 // <tmp>/norn-kills.jsonl. No imports from Norn: jobguard.mjs and runs.mjs both build on this file.
 import fs from 'node:fs';
