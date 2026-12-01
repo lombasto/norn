@@ -288,6 +288,35 @@ const BOOT_SLACK_MS = 60e3;   // record ts are whole seconds and uptime drifts: 
 export const pidGone = pid => { if (!Number.isInteger(pid) || pid <= 0) return false; try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
 // the causes whose death is certain (the auto-resume policy relaunches them: relaunchLost); `stale` may be a stall, never relaunched
 export const DEAD_CAUSES = ['boot', 'gone', 'no-start'];
+// supervisor-trace S1 (RUN-b-1046 / RUN-b-1101 died in their first second and said nothing: stdio was 'ignore'): a supervisor's stdout +
+// stderr go to <base>.boot.log beside its run log - what node prints before the run log is open (an import that throws, an OOM abort)
+export const bootPath = log => log.replace(/\.log$/, '') + '.boot.log';
+const runLog = (state, it) => it.data?.log ?? readJson(path.join(state, 'runs', it.id + '.spec.json'))?.log;
+const BOOT_WORDS = 300, BOOT_TAIL = 4096;   // the reason quotes the file's last words; only its tail is read
+/** what a dead run's boot file says, for its reason: '; boot: <last words, one line>' | '; boot log empty' (killed from outside, or
+ * never ran) | '' (no file: a run an older engine started, or one started through jobguard's spawn, which hands on no output) */
+export function bootWords(state, it) {
+  const log = runLog(state, it);
+  if (!log) return '';
+  let text;
+  try { const fd = fs.openSync(bootPath(log), 'r'); try { const n = fs.fstatSync(fd).size, len = Math.min(n, BOOT_TAIL), b = Buffer.alloc(len); fs.readSync(fd, b, 0, len, n - len); text = b.toString('utf8'); } finally { fs.closeSync(fd); } }
+  catch { return ''; }
+  const t = text.replace(/\s+/g, ' ').trim();
+  return t ? `; boot: ${t.slice(-BOOT_WORDS).trimStart()}` : '; boot log empty';
+}
+// a run's end drops its boot file when it is empty (a pile of empty files says nothing); one with text is evidence and stays
+function dropEmptyBoot(state, it) {
+  const log = runLog(state, it);
+  if (!log) return;
+  try { if (fs.statSync(bootPath(log)).size === 0) fs.unlinkSync(bootPath(log)); } catch { /* none, or still held */ }
+}
+/** start a run's supervisor (script: a test's own) detached, its stdout + stderr in the boot file (dashlive.mjs's pattern; this
+ * process's handle closes after the spawn) -> pid */
+export function startSupervisor(specFile, { cwd, boot, script = SUPERVISOR }) {
+  const fd = fs.openSync(boot, 'a');
+  try { const sup = spawn(process.execPath, [script, specFile], { detached: true, stdio: ['ignore', fd, fd], windowsHide: true, cwd }); sup.unref(); return sup.pid; }
+  finally { fs.closeSync(fd); }
+}
 // MAIL-22 (norn RUN-80: lost at a 210 s beat while 11 workers held the CPU at 97-100 %, beating again 8 min later): a late beat under
 // a busy CPU is a stall, not a death. While the CPU is at LATE_CPU_PCT or more, a stale beat whose supervisor pid lives waits up to
 // LATE_FACTOR x the threshold before the sweep calls it lost. The sweep keeps its sample in hb/load.json: the pages name it.
@@ -318,10 +347,11 @@ function endEvidence(state, it) {
 function endFromEvidence(state, it, ev) {
   if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { ...ev.data, swept: `end not recorded by its supervisor: recorded by the sweep from ${ev.from}` } })) return false;
   try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ }
+  dropEmptyBoot(state, it);
   return true;
 }
 // the supervisor's end record: end is taken from running and lost (a stall swept lost still ends); a killed / ended run refuses it
-export const recordEnd = (state, run, data) => record(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data });
+export const recordEnd = (state, run, data) => { const ev = record(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data }); dropEmptyBoot(state, { id: run }); return ev; };
 // The second signal (owner report 2026-11-19): a stale .hb alone is never a death. The run's own output (its log, its transcript, the
 // newest mtime) -> ms, or null when there is none. Spec fields fill in what the start record lacks (projectsDir is the spec's only).
 export function runActivityMs(state, it) {
@@ -377,6 +407,7 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
     else { cause = 'no-start'; why = `no heartbeat for ${Math.round(age / 1000)} s: the run never started`; }
     const ev = DEAD_CAUSES.includes(cause) ? endEvidence(state, it) : null;   // a finished run is ended, never lost
     if (ev && endFromEvidence(state, it, ev)) continue;
+    if (DEAD_CAUSES.includes(cause)) why += bootWords(state, it);   // supervisor-trace S1: what node said on the way down
     if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started }) })) lost.push(it.id);
   }
   return lost;
@@ -427,6 +458,7 @@ export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
     const why = `lost: ${it.lost?.why ?? 'no heartbeat'}; supervisor and executor gone, no end record`;
     if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause }) } })) continue;
     try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ }
+    dropEmptyBoot(state, it);
     out.push(it.id);
   }
   return out;
@@ -968,7 +1000,7 @@ export function startRun(o) {
       throw new RunError(why);
     }
     let pid = away?.pid;
-    if (!away) { const sup = spawn(process.execPath, [SUPERVISOR, specFile], { detached: true, stdio: 'ignore', windowsHide: true, cwd: o.worktree }); sup.unref(); pid = sup.pid; }
+    if (!away) pid = startSupervisor(specFile, { cwd: o.worktree, boot: bootPath(log) });   // a breakaway start (jobguard.cs Spawn) hands on no output: no boot file
     // the hb names the supervisor from its birth: a stop before its first beat (node start-up takes seconds on a loaded box) must
     // still kill it - a nameless hb left it and its executor alive for ever (CIRED-60fa8b6 R2). Its own beat (with the executor
     // pid) wins: the launcher writes only while the hb still names no supervisor.
