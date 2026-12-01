@@ -21,17 +21,20 @@ refreshes the strip only, a record refetches the open page only when the page re
 
 `/api/strip` also carries `headcount`, the one count of the agents at work (`engine/lib/headcount.mjs`, pure; the server reads what
 it counts over, `headcountOf`): `norn` = this home over every registered project, whatever the page shows (workers / merge / Codex
-n of cap, own-account executors, queued, held, one row per project), `homes` = each other home from its read-only run copy with
+n of cap, own-account executors, queued, held, one row per project with its pause mode or `null`), `homes` = each other home from its read-only run copy with
 its heartbeat (`polled_at`), the last fetch, `stale` (heartbeat older than `policy.sync.heartbeat_min`, or the fetch failed) and its
 published caps, `unsynced` = the projects with no `home.json`, `outside` = the sessions Norn did not start, as
 `{ claude, codex, at }` or `{ unknown: '<why>', at }` (never a bare `null`). A number that is not known is `null` with its reason.
 
 ## What you see (from records, runs, heartbeats and transcripts - never from an LLM; re-renders on change via `/api/stream`, no timer)
-- Header: project switcher (one project or All projects); the worker pool, machine-wide (Claude workers in use of the cap, the
-  other Claude Code sessions on this computer, Norn's running Codex runs of the cap from the run records: `widgets.mjs` `poolLine`,
-  `engine/lib/agentprocs.mjs`); the
-  Check-ins box (status time in local time, check-ins on / paused, tick running, live; Pause / Resume, Run tick now); the cog
-  (Settings, with Look and Theme inside). On a phone the pool and the Check-ins box sit behind More. Every time on the dashboard
+- Header: the Workers box (`widgets.mjs` `workersBox` / `workersList` / `listKey`, drawn from `headcount`): its totals line
+  (`Total`: workers in use of the machine cap with a slot meter, merge, Codex, queue, every project), the combobox row that is the
+  project picker (the picked project's mark - running, idle or paused - its workers, `max` at its ceiling, merge, Codex, queue; or
+  `Total` = all projects) and home b as a chip on its top edge; open, one row per project in the picker's order, Total, home b
+  and what it covers, `+ Add a project`, `Capacity settings`. A number not known is a mute `?` with its reason in the tooltip. The
+  Check-ins box (status time in local time, check-ins on / paused, tick running, live, on one line; Pause / Resume, Run tick now);
+  the cog (Settings, with Look and Theme inside). On a phone the Workers box takes a header row of its own (its list a sheet from
+  the bottom) and the Check-ins box sits behind More. Every time on the dashboard
   is the browser's local time (`cells.mjs` `fmtTime` / `fmtDate`). The tab title shows `(n)` when something needs you.
 - Controller: the controller chat and the check-in thread (`?tab=controller`; `?tab=talk` is no page and opens Lanes).
 - Tests: the suite, its cases (`&case=` opens one), sort and search; Code: the code map (`&file=` opens one file). Both read a file's text from `GET /api/source`.

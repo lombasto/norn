@@ -1,4 +1,5 @@
 { "waivers": [
   {"id":"WVR-a-14","rule":"K20","scope":"071af4338ceb359d","why":"jobguard-rs crate manifest, std only, zero dependencies (DEC-a-685 prototype gate met: 16-21 ms/call)","by":"controller","at":"2026-11-28T01:33:33Z"},
-  {"id":"WVR-a-15","rule":"K20","scope":"35ab422fd24ec5d0","why":"jobguard-rs Cargo.lock, only the crate itself, zero dependencies","by":"controller","at":"2026-11-28T01:33:33Z"}
+  {"id":"WVR-a-15","rule":"K20","scope":"35ab422fd24ec5d0","why":"jobguard-rs Cargo.lock, only the crate itself, zero dependencies","by":"controller","at":"2026-11-28T01:33:33Z"},
+  {"id":"WVR-b-9","rule":"T3","scope":"c20ccbe48b3c8848","why":"Test data, not a test of Norn: tests/fixtures/pytest-junit/tests/test_a.py is the source the recorded junit.xml was made from, and it needs one skipped case because the junit reader must leave a skipped case out (tests/junit.test.mjs asserts it). Making the skip conditional would only get past the rule and the recorded junit would no longer match its source (RM-b-76, pytest-reader S3).","by":"controller","at":"2026-12-01T16:08:50Z"}
 ] }

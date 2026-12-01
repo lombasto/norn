@@ -137,7 +137,7 @@ test('doctor dashboard rows: running on the configured port / not running / runn
   let rows = dashRows({ rec: { pid: 10, port: 8737, started: '2026-11-13T10:30:00Z' }, port: 8737, procs, alive: p => live.has(p) });
   assert.match(rows[0], /^ok dashboard: running on the configured port 8737 \(pid 10/);
   assert.equal(rows.length, 2);
-  assert.match(rows[1], /^warn stray norn dash pid 11\b.*--port 8791.*taskkill \/PID 11 \/T \/F \| kill 11/);
+  assert.match(rows[1], /^warn stray norn dash pid 11\b.*--port 8791.*taskkill \/PID 11 \/F \| kill 11/);
   rows = dashRows({ rec: { pid: 10, port: 8791 }, port: 8737, procs: procs.slice(0, 1), alive: p => live.has(p) });
   assert.deepEqual(rows.length, 1); assert.match(rows[0], /^warn dashboard: running on port 8791, not the configured 8737 \(pid 10\).*norn dash restart/);
   rows = dashRows({ rec: { pid: 99, port: 8737 }, port: 8737, procs: [], alive: () => false });

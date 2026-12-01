@@ -1,0 +1,174 @@
+// header-agents S5 (SPEC-header-agents section 10, form D, DEC-a-813): the header's Workers box - the totals line, the combobox row
+// and the open list drawn from /api/strip's `headcount`, and the combobox keys as one pure step. Pure: a hand-built headcount (three
+// projects as the drawing: hemline paused with its queue, prism at work, coreengine at its max; home b stale), then twelve; no page, no server.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { workersBox, workersList, listKey, listOpts, homeOf, ageShort } from '../engine/dash/widgets.mjs';
+import { dashCss } from './helpers/dash-css.mjs';
+
+const AT = '2026-12-01T12:00:00.000Z', ago = m => new Date(Date.parse(AT) - m * 60e3).toISOString();
+const row = (project, x = {}) => ({ project, workers: 0, merge: 0, codex: 0, own: 0, queued: 0, held: 0, pause: null, reserve: 1, ceiling: null, checkin: 0, chat: 0, helpers: 0, ...x });
+const ZERO = { workers: 0, merge: 0, codex: 0, own: 0 };
+const homeB = (x = {}) => ({ home: 'b', name: 'laptop', running: { ...ZERO, workers: 2 }, queued: 1, by_project: [], polled_at: ago(42), fetched_at: null, fetch_error: null, stale: true, caps: null, ...x });
+const hc = (projects, x = {}) => {
+  const sum = k => projects.reduce((a, r) => a + r[k], 0);
+  return { at: AT, norn: { workers: { n: sum('workers'), cap: 8 }, merge: { n: sum('merge'), cap: 2 }, codex: { n: sum('codex'), cap: 1 }, own: [], queued: sum('queued'), held: sum('held'), projects },
+    homes: [homeB()], unsynced: [], outside: null, ...x };
+};
+const THREE = [row('hemline', { pause: 'queue', queued: 3, held: 3 }), row('prism', { workers: 5, merge: 1, codex: 1, queued: 2 }), row('coreengine', { workers: 2, ceiling: 2, queued: 1 })];
+const ORDER = ['hemline', 'prism', 'coreengine'];
+const H = hc(THREE);
+const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const rowOf = html => html.match(/<button[^>]*id="wk-row"[\s\S]*?<\/button>/)[0];
+
+test('busy: the picked project at work - a running mark, its workers with one cell each, merge, Codex, queue; the totals line every project', () => {
+  const html = workersBox(H, { project: 'prism', order: ORDER }), r = rowOf(html);
+  assert.match(html, /<fieldset class="wkbox" id="workers"><legend>Workers<\/legend>/);
+  assert.match(r, /class="wmk running"/);
+  assert.equal((r.match(/<i class="use"><\/i>/g) || []).length, 5, 'one filled cell per worker');
+  assert.match(text(r), /prism 5 merge 1 Codex 1 queue 2/);
+  assert.doesNotMatch(r, /wtag/, 'neither paused nor at its max');
+  const tot = html.match(/<div class="wktot"[\s\S]*?<\/div>/)[0];
+  assert.match(text(tot), /^Total 7\/8 merge 1\/2 Codex 1\/1 queue 6$/);
+  assert.match(tot, /title="Total: every project on this computer - 7 of 8 worker slots in use, merge 1 of 2, Codex 1 of 1, 6 queued, 3 of them held"/);
+  assert.match(r, /role="combobox" aria-haspopup="listbox" aria-controls="wk-list" aria-expanded="false"/);
+  assert.doesNotMatch(html, /id="wk-list"/, 'closed: no list drawn');
+  assert.doesNotMatch(html, /not counted/, '"not counted" is gone from the page');
+});
+
+test('idle: a project with nothing running reads idle, no cells, its numbers 0', () => {
+  const h = hc([row('prism'), row('kestrel', { workers: 1 })]), r = rowOf(workersBox(h, { project: 'prism', order: ['prism', 'kestrel'] }));
+  assert.match(r, /class="wmk idle"/); assert.doesNotMatch(r, /wmk (running|parked)/);
+  assert.doesNotMatch(r, /class="use"/);
+  assert.match(text(r), /prism 0 merge 0 Codex 0 queue 0/);
+});
+
+test('at its max with home b stale: workers as n/max in the warn colour, a max tag; home b\'s chip keeps its counts, its age in warn with why', () => {
+  const html = workersBox(H, { project: 'coreengine', order: ORDER }), r = rowOf(html);
+  assert.match(r, /<b class="mono wold">2\/2<\/b><span class="wtag">max<\/span>/);
+  assert.match(r, /aria-label="Project coreengine: 2 workers of its max 2 \(at its max\), merge 0, Codex 0, 1 queued"/);
+  const chip = html.match(/<span class="whb"[\s\S]*?<\/span><\/span>|<span class="whb"[\s\S]*?(?=<div class="wkg">)/)[0];
+  assert.match(chip, /laptop/); assert.match(chip, /class="wmk running"/); assert.match(chip, /<b class="mono">2<\/b>/);
+  assert.match(chip, /<span class="wold" title="laptop has not published for 42 min">42m<\/span>/);
+  assert.match(chip, /title="laptop \(the other computer\): 2 running, 1 queued, as of 42m ago - stale: laptop has not published for 42 min"/);
+  const b = homeOf(H); assert.equal(b.stale, true); assert.equal(b.age, '42m');
+  const fresh = homeOf(hc(THREE, { homes: [homeB({ stale: false, polled_at: ago(3) })] }));
+  assert.equal(fresh.why, null); assert.match(workersBox(hc(THREE, { homes: [homeB({ stale: false, polled_at: ago(3) })] }), { project: 'prism', order: ORDER }), /<span class="mute">3m<\/span>/);
+  assert.match(homeOf(hc(THREE, { homes: [homeB({ fetch_error: 'HTTP 502' })] })).why, /the last fetch failed: HTTP 502/);
+  assert.doesNotMatch(workersBox(hc(THREE, { homes: [] }), { project: 'prism', order: ORDER }), /whb/, 'no other home: no chip');
+});
+
+test('Total picked: the row counts the projects, those working and those paused', () => {
+  const r = rowOf(workersBox(H, { project: 'all', order: ORDER }));
+  assert.match(text(r), /^Total 3 projects · 2 working · 1 paused$/);
+  assert.match(r, /aria-label="Total: all 3 projects, 2 working, 1 paused"/);
+  assert.match(text(rowOf(workersBox(hc([row('a'), row('b')]), { project: 'all', order: ['a', 'b'] }))), /^Total 2 projects · 0 working$/, 'none paused: no paused count');
+  assert.match(text(rowOf(workersBox(H, { project: 'all', order: ORDER, label: 'Norn' }))), /^Norn 3 projects/, 'the label is a parameter');
+});
+
+test('a paused project: the parked mark and a paused tag, even with an empty queue; each mode its words', () => {
+  const h = hc([row('hemline', { pause: 'queue' }), row('prism', { workers: 1 })]);
+  const r = rowOf(workersBox(h, { project: 'hemline', order: ['hemline', 'prism'] }));
+  assert.match(r, /class="wmk parked" role="img" aria-label="queue held"/); assert.match(r, /<span class="wtag">paused<\/span>/);
+  assert.match(r, /aria-label="Project hemline, queue held: 0 workers/);
+  for (const [mode, words] of [['checkins', 'check-ins paused'], ['all', 'everything paused']])
+    assert.match(rowOf(workersBox(hc([row('x', { pause: mode })]), { project: 'x', order: ['x'] })), new RegExp(`aria-label="${words}"`));
+  // another project picked: the paused one reads paused in the list
+  const list = workersList(h, { project: 'prism', order: ['hemline', 'prism'], active: 1 });
+  const hemline = list.match(/<div class="lr[^"]*" role="option"[^>]*data-pick="hemline"[\s\S]*?<\/div>/)[0];
+  assert.match(hemline, /wmk parked/); assert.match(hemline, /wtag">paused/); assert.match(hemline, /title="hemline - queue held: 0 workers/);
+});
+
+test('the open list: head, Total, the projects in the given order, home b and what it covers, the foot; options with ids and the active one', () => {
+  const list = workersList(H, { project: 'prism', order: ORDER, active: 2 });
+  assert.match(list, /id="wk-list" role="listbox"/); assert.doesNotMatch(list, /wklist long/);
+  const picks = [...list.matchAll(/data-pick="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(picks, ['all', 'hemline', 'prism', 'coreengine', '+add', '+cap']);
+  assert.deepEqual(listOpts(ORDER).map(o => o.id), picks, 'the options the keys walk are the ones drawn');
+  assert.match(list, /id="wk-opt-2" data-pick="prism" aria-selected="true"/);
+  assert.match(list, /class="lr act" role="option" id="wk-opt-2"/);
+  assert.equal((list.match(/ act"/g) || []).length, 1);
+  assert.match(text(list), /Total all 3 projects 7\/8 1\/2 1\/1 6/);
+  assert.match(list, /<span class="nm">laptop<\/span><span class="wold"[^>]*>42m ago<\/span>/);
+  assert.match(text(list), /Laptop has not published for 42 min: the last known numbers\. Its work on every project\./);
+  assert.match(text(workersList(hc(THREE, { unsynced: ['hemline'] }), { order: ORDER })), /Its work on prism, coreengine only: hemline is not synced\./);
+  assert.match(text(list), /\+ Add a project Capacity settings$/);
+  const box = workersBox(H, { project: 'prism', order: ORDER, open: true, active: 2 });
+  assert.match(box, /aria-expanded="true" aria-activedescendant="wk-opt-2"/); assert.match(box, /id="wk-list"/);
+  assert.doesNotMatch(workersList(hc([row('solo')]), { order: ['solo'] }), /data-pick="all"/, 'one project: no Total, as the picker had it');
+});
+
+test('12 projects: in the given order, never sorted; the list is long (its rows scroll inside)', () => {
+  const names = ['zeta', 'alpha', 'prism', 'mike', 'beta', 'kilo', 'echo', 'yankee', 'delta', 'golf', 'hotel', 'charlie'];
+  const h = hc(names.map((n, i) => row(n, { workers: i % 3 })));
+  const list = workersList(h, { project: 'all', order: names, active: 0 });
+  assert.match(list, /class="wklist long"/);
+  const scr = list.match(/<div class="scr"[\s\S]*?(?=<div class="wfoot">|<div class="lr fix info")/)[0];
+  assert.deepEqual([...scr.matchAll(/data-pick="([^"]+)"/g)].map(m => m[1]), names);
+  assert.doesNotMatch(workersList(H, { order: ORDER }), /wklist long/, 'eight or fewer: no scroll');
+  assert.match(text(rowOf(workersBox(h, { project: 'all', order: names }))), /^Total 12 projects · 8 working$/);
+});
+
+test('unknown forms: no headcount yet, a project absent from the count, home b\'s age not known - a mute ? with its reason; a long name cut', () => {
+  const none = workersBox(null, { project: 'prism', order: ORDER });
+  assert.equal((none.match(/class="mono wq"/g) || []).length, 8, 'four on the totals line, four on the row');
+  assert.match(none, /class="mono wq" title="not counted yet: the dashboard waits for its first count">\?/);
+  assert.match(none, /class="wktot" title="Total: not counted yet/);
+  assert.match(text(rowOf(workersBox(null, { project: 'all', order: ORDER }))), /^Total 3 projects$/);
+  const absent = rowOf(workersBox(H, { project: 'kestrel', order: [...ORDER, 'kestrel'] }));
+  assert.match(absent, /class="mono wq" title="kestrel is not in the last count yet">\?/);
+  assert.match(workersList(H, { order: [...ORDER, 'kestrel'] }), /data-pick="kestrel"[\s\S]*?title="kestrel is not in the last count yet">\?/);
+  const noAge = workersBox(hc(THREE, { homes: [homeB({ polled_at: null, stale: false })] }), { project: 'prism', order: ORDER });
+  assert.match(noAge, /class="whb"[\s\S]*?class="mono wq" title="laptop&#39;s heartbeat is not known \(an older Norn there\)[^"]*">\?/);
+  assert.match(text(rowOf(workersBox(H, { project: null, order: [] }))), /^no project yet$/);
+  assert.match(rowOf(workersBox(hc([row('averyveryverylongname')]), { project: 'averyveryverylongname', order: ['averyveryverylongname'] })), /<span class="nm">averyveryve…<\/span>/);
+  assert.deepEqual([ageShort(90e3), ageShort(96 * 60e3), ageShort(3 * 86400e3)], ['1m', '1h36', '3d']);
+});
+
+test('keys: closed, Enter / Space / Alt+Down open on the picked option; other keys leave it shut', () => {
+  const s = { open: false, active: -1, pick: 'prism', query: '', at: 0, opts: listOpts(ORDER) };
+  for (const k of [{ key: 'Enter' }, { key: ' ' }, { key: 'ArrowDown', alt: true }]) {
+    const o = listKey(s, k); assert.equal(o.open, true, k.key); assert.equal(o.active, 2); assert.equal(o.chose, null);
+  }
+  assert.equal(listKey(s, { key: 'ArrowDown' }), s); assert.equal(listKey(s, { key: 'a' }), s); assert.equal(listKey(s, { key: 'Escape' }), s);
+  assert.equal(listKey({ ...s, pick: null }, { key: 'Enter' }).active, 0, 'nothing picked: the first option');
+});
+
+test('keys: open, Up / Down clamp, Home / End, Enter and Space pick with the focus back, Esc closes with the focus back, Tab closes', () => {
+  const opts = listOpts(ORDER), s = { open: true, active: 0, pick: 'prism', query: '', at: 0, opts };
+  assert.equal(listKey(s, { key: 'ArrowUp' }).active, 0);
+  assert.equal(listKey(s, { key: 'ArrowDown' }).active, 1);
+  assert.equal(listKey({ ...s, active: opts.length - 1 }, { key: 'ArrowDown' }).active, opts.length - 1);
+  assert.equal(listKey({ ...s, active: 3 }, { key: 'Home' }).active, 0);
+  assert.equal(listKey(s, { key: 'End' }).active, opts.length - 1);
+  for (const key of ['Enter', ' ']) assert.deepEqual((({ open, chose, focus }) => ({ open, chose, focus }))(listKey({ ...s, active: 3 }, { key })), { open: false, chose: 'coreengine', focus: true });
+  assert.deepEqual((({ open, chose, focus }) => ({ open, chose, focus }))(listKey({ ...s, active: 3 }, { key: 'Escape' })), { open: false, chose: null, focus: true });
+  assert.deepEqual((({ open, chose, focus }) => ({ open, chose, focus }))(listKey({ ...s, active: 3 }, { key: 'Tab' })), { open: false, chose: null, focus: false });
+  assert.equal(listKey({ ...s, active: opts.length - 2 }, { key: 'Enter' }).chose, '+add');
+  assert.equal(listKey(s, { key: 'x', ctrl: true }), s, 'a shortcut is no type-ahead');
+});
+
+test('keys: type-ahead jumps to the next label starting with the typed letters; 700 ms without a key starts a new word', () => {
+  const opts = listOpts(['alpha', 'node', 'nova', 'kestrel']), s = { open: true, active: 0, pick: null, query: '', at: 0, opts };
+  let o = listKey(s, { key: 'n', now: 1000 }); assert.equal(opts[o.active].id, 'node');
+  o = listKey(o, { key: 'o', now: 1200 }); assert.equal(opts[o.active].id, 'node', '"no" stays on node');
+  o = listKey(o, { key: 'v', now: 1400 }); assert.equal(opts[o.active].id, 'nova', '"nov" moves on');
+  o = listKey(o, { key: 'n', now: 1500 }); assert.equal(o.query, 'novn'); assert.equal(opts[o.active].id, 'nova', 'no match: stays');
+  o = listKey(o, { key: 'n', now: 2300 }); assert.equal(o.query, 'n'); assert.equal(opts[o.active].id, 'node', 'after 700 ms a new word, the next n wraps');
+  o = listKey(o, { key: 'N', now: 2400 }); assert.equal(o.query, 'nn');
+  assert.equal(opts[listKey({ ...s, active: 0 }, { key: 't', now: 0 }).active].id, 'all', 'Total is an option by its label');
+});
+
+test('390 px and between: the phone block gives the box its own full-width row, drops merge and Codex from the closed lines, opens the list as a bottom sheet of 44 px rows', () => {
+  const css = dashCss(), phone = css.slice(css.indexOf('header-agents S5: the Workers box takes a header row of its own'));
+  assert.ok(phone.length < css.length, 'the phone rules are there');
+  assert.match(phone, /\.wkbox\{order:9;flex:1 1 100%/); assert.match(phone, /\.wkbox \.px\{display:none\}/); assert.match(phone, /\.wkrow\{min-height:44px\}/);
+  assert.match(phone, /\.wklist\{position:fixed;left:0;right:0;top:auto;bottom:58px;[^}]*width:auto/, 'the sheet sits above the 58 px page bar');
+  assert.match(phone, /\.lr\{[^}]*min-height:44px\}/);
+  assert.match(phone, /\.lr\.fix:not\(\.info\) \.who>\.mute\{display:none\}/, 'Total keeps its name, not "all n projects"');
+  // between phone and 1440: merge and Codex leave the closed lines below 1280 px; below 1100 px the header wraps rather than scroll sideways
+  assert.match(css, /@media \(max-width:1279px\)\{\.wkbox \.px\{display:none\}\}@media \(max-width:1099px\)\{header\{flex-wrap:wrap\}\}/);
+  assert.match(css, /\.ckbox button\{white-space:nowrap;flex:none\}/); assert.match(css, /#status\{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
+  assert.match(workersBox(H, { project: 'prism', order: ORDER }), /<span class="wst px"><span class="mute">merge<\/span>/, 'merge and Codex carry .px');
+  assert.doesNotMatch(css, /#pool|\.pool\b|\.psep|#project\b/, 'the picker and the pool line are gone');
+});

@@ -13,7 +13,7 @@ const deepFreeze = x => { if (x && typeof x === 'object') { Object.values(x).for
 const NONE = { workers: 0, merge: 0, codex: 0, own: 0 };
 
 const kestrel = {
-  name: 'kestrel', share: { reserve: 1, ceiling: 3 }, holds: false, synced: true,
+  name: 'kestrel', share: { reserve: 1, ceiling: 3 }, pause: null, synced: true,
   runs: [
     run('r1', 'running', { lane: 'a' }),                                       // fresh claude worker
     run('r2', 'running', { lane: 'b' }),                                       // stale claude worker: not counted
@@ -31,7 +31,7 @@ const kestrel = {
   beats: { r1: NOW - 10e3, r2: NOW - STALE_MS - 1, r3: NOW - 5e3, r4: NOW - 1e3, r5: NOW - 2e3, r6: NOW, r10: NOW, r11: NOW },
 };
 const other = {
-  name: 'other', share: null, holds: true, synced: false,
+  name: 'other', share: null, pause: 'queue', synced: false,
   runs: [run('o1', 'running', { lane: 'x', stage: 'resolve' }), run('o2', 'running', { lane: 'y' }, ago(MIN)),   // o2: no beat -> its created time, fresh
     run('o3', 'queued', { lane: 'z' }), run('o4', 'queued', { lane: 'w', executor: 'grok' })],
   beats: { o1: NOW - 30e3, o2: null },
@@ -65,9 +65,17 @@ test('this home: every project counted, n of cap per kind, own-account executors
   assert.equal(x.norn.queued, 4);
   assert.equal(x.norn.held, 2, 'the queued runs of the project a pause holds');
   assert.deepEqual(x.norn.projects, [
-    { project: 'kestrel', workers: 2, merge: 1, codex: 1, own: 1, queued: 2, held: 0, reserve: 1, ceiling: 3, checkin: 1, chat: 1, helpers: 1 },
-    { project: 'other', workers: 1, merge: 1, codex: 0, own: 0, queued: 2, held: 2, reserve: null, ceiling: null, checkin: 0, chat: 0, helpers: 0 }]);
+    { project: 'kestrel', workers: 2, merge: 1, codex: 1, own: 1, queued: 2, held: 0, pause: null, reserve: 1, ceiling: 3, checkin: 1, chat: 1, helpers: 1 },
+    { project: 'other', workers: 1, merge: 1, codex: 0, own: 0, queued: 2, held: 2, pause: 'queue', reserve: null, ceiling: null, checkin: 0, chat: 0, helpers: 0 }]);
   assert.deepEqual(x.unsynced, ['other'], "the projects whose other-home work is not known");
+});
+
+test('S5: each project carries its effective pause mode (checkins / queue / all, or null); only queue and all hold its queued runs', () => {
+  const p = (name, pause) => ({ name, pause, runs: [run(name + 'q', 'queued', { lane: 'q' })], beats: {} });
+  const x = headcount(deepFreeze({ ...base, projects: [p('a', null), p('b', 'checkins'), p('c', 'queue'), p('d', 'all'), p('e', 'nonsense')] }));
+  assert.deepEqual(x.norn.projects.map(r => [r.project, r.pause, r.held]), [['a', null, 0], ['b', 'checkins', 0], ['c', 'queue', 1], ['d', 'all', 1], ['e', null, 0]]);
+  const empty = headcount({ ...base, projects: [{ name: 'idle', pause: 'all', runs: [], beats: {} }, { name: 'busy', pause: null, runs: [], beats: {} }] });
+  assert.equal(empty.norn.projects[0].pause, 'all', 'a paused project with an empty queue still says it is paused');
 });
 
 test('a missing cap is null (no cap); merge slots follow mergeWorkers (the default when unset); an own run with no cap set still has its row', () => {
