@@ -54,7 +54,8 @@ test('slop resume prompt: 5 000 BLOCK hits render in a few KB - per rule and fil
   assert.match(p, /5001 BLOCK finding/);
   assert.match(p, /K1 `tests\/fixtures\/huge\.txt`: 4900/);
   assert.match(p, /K14 `src\/a\.mjs`: 1/);
-  assert.match(p, /K1 `tests\/fixtures\/huge\.txt:1` trailing whitespace/, 'the first lines are listed');
+  assert.match(p, /K1 `tests\/fixtures\/huge\.txt:1` \(fixture\) trailing whitespace/, 'the first lines are listed, a fixture\'s with its origin (RM-27 S2)');
+  assert.match(p, /K1 `src\/f0\.mjs:4901` trailing whitespace/, 'a plain file has no origin');
   assert.ok(!p.includes('huge.txt:4 '), 'not every line');
   assert.match(p, /\/s\/results\/RUN-1\/slop-blocks\.md/, 'names the full list');
   assert.match(p, /Your brief: \/b\/brief\.md/);
