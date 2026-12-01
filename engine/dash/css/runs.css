@@ -4,6 +4,8 @@
 .runs-filters{gap:6px 10px;margin:0 0 8px}.runs-filters input[type=search]{width:9em;min-width:0}
 .runtab td{vertical-align:middle}.runtab .rnum{text-align:right;font-variant-numeric:tabular-nums}.runtab .rwho{min-width:10em;overflow-wrap:anywhere}.runtab .rwho .aname{font-size:14px}
 .runtab .rlane{overflow-wrap:anywhere}.runtab .rpace{min-width:14em}.rnone td{padding:10px 12px}
+/* run-closure S4: the work column - the closure mark beside its words (cells.mjs closureCell; Lanes uses it too) */
+.closure .cmark{vertical-align:-2px;margin-right:4px}.runtab .rwork{min-width:10em;overflow-wrap:anywhere}.runtab .rahead{white-space:nowrap}
 .rrow[data-act="run-open"]{cursor:pointer}.rrow[data-act="run-open"]:hover{background:var(--soft)}.rrow:focus-visible{outline:2px solid var(--run);outline-offset:-2px}
 .rrow.sel{background:var(--soft);box-shadow:inset 3px 0 0 var(--run)}
 .pl-prio{font-size:12px;padding:0 2px;max-width:56px}
@@ -20,7 +22,7 @@
   .rfeed{min-height:32px;min-width:32px}
   .runtab thead{display:none}.runtab tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:4px 10px;padding:8px 10px;border-bottom:1px solid var(--line)}
   .runtab td{border:0;padding:0;min-width:0;overflow-wrap:anywhere;white-space:normal}.runtab td[data-label]::before{content:attr(data-label);display:block;font-size:11px;color:var(--mute)}
-  .runtab .rwho,.runtab .ragent,.runtab .rlane,.runtab .rpace{grid-column:1/-1;min-width:0}.runtab .rstate::before,.runtab .rwho::before{display:none}.runtab .rnum{text-align:left}
+  .runtab .rwho,.runtab .ragent,.runtab .rlane,.runtab .rwork,.runtab .rpace{grid-column:1/-1;min-width:0}.runtab .rstate::before,.runtab .rwho::before{display:none}.runtab .rnum{text-align:left}
   .runtab tr.rnone,.runtab tr.rfoldrow{display:block}.rd-facts{grid-template-columns:72px minmax(0,1fr)}}
 .rline{overflow-wrap:anywhere}.rline.warn{color:var(--warn)}.rline.bad{color:var(--bad)}
 .rrow.ended{color:var(--mute)}.rrow.ended .aname{color:var(--mute)}
