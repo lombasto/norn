@@ -19,9 +19,17 @@ cap, usage vs the weekly guard and the hourly cap, the next check-in and the nee
 The bar paints from the static page list before any fetch. Each page declares the stream keys it reads (`PAGE_KEYS`): a `pulse`
 refreshes the strip only, a record refetches the open page only when the page reads that file.
 
+`/api/strip` also carries `headcount`, the one count of the agents at work (`engine/lib/headcount.mjs`, pure; the server reads what
+it counts over, `headcountOf`): `norn` = this home over every registered project, whatever the page shows (workers / merge / Codex
+n of cap, own-account executors, queued, held, one row per project), `homes` = each other home from its read-only run copy with
+its heartbeat (`polled_at`), the last fetch, `stale` (heartbeat older than `policy.sync.heartbeat_min`, or the fetch failed) and its
+published caps, `unsynced` = the projects with no `home.json`, `outside` = the sessions Norn did not start, as
+`{ claude, codex, at }` or `{ unknown: '<why>', at }` (never a bare `null`). A number that is not known is `null` with its reason.
+
 ## What you see (from records, runs, heartbeats and transcripts - never from an LLM; re-renders on change via `/api/stream`, no timer)
 - Header: project switcher (one project or All projects); the worker pool, machine-wide (Claude workers in use of the cap, the
-  other Claude Code sessions on this computer, the Codex sessions: `widgets.mjs` `poolLine`, `engine/lib/agentprocs.mjs`); the
+  other Claude Code sessions on this computer, Norn's running Codex runs of the cap from the run records: `widgets.mjs` `poolLine`,
+  `engine/lib/agentprocs.mjs`); the
   Check-ins box (status time in local time, check-ins on / paused, tick running, live; Pause / Resume, Run tick now); the cog
   (Settings, with Look and Theme inside). On a phone the pool and the Check-ins box sit behind More. Every time on the dashboard
   is the browser's local time (`cells.mjs` `fmtTime` / `fmtDate`). The tab title shows `(n)` when something needs you.

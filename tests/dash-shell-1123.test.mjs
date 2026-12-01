@@ -113,7 +113,7 @@ test('W1-W4: the strip shows the page project\'s running / cap / reserve, never 
   assert.doesNotMatch(html, /\/ 10\b|\/ 11\b/, 'W1: no claude cap + codex cap sum');
   assert.match(html, /merge <b>1<\/b> \/ 1 reserved/, 'W4: the merge slot as reserved');
   assert.match(renderStatus({ ...s, running: { ...s.running, share: { reserve: 0, ceiling: 3 } } }, { project: 'kestrel' }), /kestrel: <b>3 running<\/b> · cap 3 · reserve 0/);
-  assert.match(poolLine({ claude: { using: 5, cap: 8 }, sessions: null }, s.running), /not counted/, 'W3');
+  assert.match(poolLine({ claude: { using: 5, cap: 8 }, codex: { n: 0, cap: 2 }, sessions: null }, s.running), /Codex <b>0<\/b> \/ 2[^]*other Claude <span class="mute">not counted/, "W3: the sampled number says not counted; the Codex number is the run records'");
   const f = await fixture();
   try {
     const b = JSON.parse(fs.readFileSync(f.budgetFile, 'utf8'));

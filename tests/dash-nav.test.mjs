@@ -112,10 +112,10 @@ test('the header: the cog links Settings, the check-ins status line, the worker 
   } finally { if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev; }
   const txt = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   assert.match(poolLine(null), /id="pool"[^]*…/, 'not come yet');
-  const p = poolLine({ claude: { using: 1, cap: 2 }, sessions: { claude: { norn: 1, other: 3 }, codex: { norn: 1, other: 1 } } });
-  assert.equal(txt(p), 'Claude 1 / 2 · Codex 1 · other Claude 3'); assert.match(p, /role="group" aria-label="Agent sessions on this computer"/);
-  assert.match(p, /title="Codex sessions on this computer: 1 started by Norn, 1 others"/);
-  assert.equal(txt(poolLine({ claude: { using: 0, cap: null }, sessions: null })), 'Claude 0 / no cap · Codex not counted · other Claude not counted', 'no cap; a null field reads not counted, never a bare …');
+  const p = poolLine({ claude: { using: 1, cap: 2 }, codex: { n: 1, cap: 5 }, sessions: { claude: { norn: 1, other: 3 }, codex: { norn: 1, other: 1 } } });
+  assert.equal(txt(p), 'Claude 1 / 2 · Codex 1 / 5 · other Claude 3'); assert.match(p, /role="group" aria-label="Agent sessions on this computer"/);
+  assert.match(p, /title="Norn&#39;s running Codex runs of the machine cap, every project on this machine; Codex sessions on this computer: 1 started by Norn, 1 others"/);
+  assert.equal(txt(poolLine({ claude: { using: 0, cap: null }, codex: { n: 0, cap: null }, sessions: null })), 'Claude 0 / no cap · Codex 0 / no cap · other Claude not counted', 'no cap; a null field reads not counted, never a bare …; the Codex number needs no sample');
 });
 
 test("agentSessions: the Claude Code and Codex CLI sessions on the machine, Norn's apart from the others; one per process tree; the desktop app is not a session", () => {

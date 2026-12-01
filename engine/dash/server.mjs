@@ -74,7 +74,9 @@ import { ART_FILES } from './norn/assets.mjs';
 import { homeEvents, answererOf } from './home.mjs';
 import { parseLedgerLine } from './ledger.mjs';
 import { ledgerConfig } from '../lib/ledger.mjs';
-import { loopOf, renameHome } from '../lib/sync.mjs';
+import { loopOf, renameHome, alertLimits } from '../lib/sync.mjs';
+import { headcount as countHeads } from '../lib/headcount.mjs';
+import { CAPS_FILE } from '../lib/homecaps.mjs';
 import { codeAt } from '../lib/codecli.mjs';
 import { pageTargets, targetsFile } from '../lib/codetargets.mjs';
 import { graphMapPage } from '../lib/codemapgraph.mjs';
@@ -617,17 +619,24 @@ export function createDashboard(o) {
   // reads the last count (null until the first lands). Norn's pids: every project's live run heartbeats + this dashboard. A test
   // never lists the machine's real processes (its fixture injects o.listProcs)
   const listAgents = o.listProcs ?? (testOwner(o.env ?? process.env) ? null : listProcsAsync);
-  let agentsAt = 0, agentsNow = null, agentsBusy = false;
-  const hbPids = async p => { const dir = path.join(p.state, 'hb'), names = await fs.promises.readdir(dir).catch(() => []);
-    return (await Promise.all(names.map(n => fs.promises.readFile(path.join(dir, n), 'utf8').then(x => { const h = JSON.parse(x); return [h.pid, h.supervisor_pid]; }, () => [])))).flat().filter(Number.isInteger); };
+  // header-agents S2: a sample that is not there says why (agentsWhy: the listing off in a test, not taken yet = null, the failed
+  // sample's error) - the live dashboard's count stayed null for good with no reason: hb/ holds the supervisor's `.sweep` stamp
+  // (no JSON), its parse threw inside the read's own handler and sank every sample. So: only the *.hb files, each parsed on its own.
+  let agentsAt = 0, agentsNow = null, agentsBusy = false, agentsWhy = listAgents ? null : 'process listing is off in a test';
+  const hbPids = async p => { const dir = path.join(p.state, 'hb'), names = (await fs.promises.readdir(dir).catch(() => [])).filter(n => n.endsWith('.hb'));
+    return (await Promise.all(names.map(n => fs.promises.readFile(path.join(dir, n), 'utf8').then(x => { const h = JSON.parse(x); return [h?.pid, h?.supervisor_pid]; }).catch(() => [])))).flat().filter(Number.isInteger); };
   const agentsSample = () => {
     if (listAgents && !agentsBusy && Date.now() - agentsAt >= 60000) {
       agentsBusy = true;
-      Promise.all([listAgents(), Promise.all(projects.map(hbPids))]).then(([ps, pids]) => { agentsNow = agentSessions(ps, { norn: new Set([process.pid, ...pids.flat()]) }); if (ps.length) { procsNow = ps; procsAt = Date.now(); } })
-        .catch(() => { /* a failed listing keeps the last count (the header's pool shows it, or … before the first); the next request a minute on lists again */ }).finally(() => { agentsAt = Date.now(); agentsBusy = false; });
+      Promise.all([listAgents(), Promise.all(projects.map(hbPids))]).then(([ps, pids]) => {
+        if (!ps.length) throw new Error('the process listing came back empty');   // listProcsAsync's answer to a failed listing: no counted zero
+        agentsNow = agentSessions(ps, { norn: new Set([process.pid, ...pids.flat()]) }); agentsWhy = null; procsNow = ps; procsAt = Date.now(); })
+        .catch(e => { agentsWhy = `the sample failed: ${e?.message ?? e}`; /* the pool keeps the last count; the next request a minute on lists again */ }).finally(() => { agentsAt = Date.now(); agentsBusy = false; });
     }
     return agentsNow;
   };
+  /** the sample as headcount.mjs takes it: { sample, why, at (when it was last taken or last failed) } */
+  const agentsState = () => { const sample = agentsSample(); return { sample, why: agentsWhy, at: agentsAt ? new Date(agentsAt).toISOString() : null }; };
   const PKEY = '\u0000progress:', pview = f => ({ get: () => cache.get(PKEY + f), set: (_f, v) => cache.set(PKEY + f, v) });
   const transcriptOf = r => r.end?.transcript || r.data?.transcript || (r.data?.session_id ? findTranscriptA(projectsDir, r.data.session_id) : null);
   /** run id -> its progress, for the worker runs among ids (a run with a brief and a lane); ctxOf(id) = its context now | null */
@@ -984,10 +993,11 @@ export function createDashboard(o) {
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
     const lanesRunning = ps.flatMap(p => lanes(p, false).filter(l => l.run_state === 'running' && l.text.startsWith('running')));
+    const headcount = await headcountOf();
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs,
       running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null }, ...(ps.length === 1 ? { share: await stripShare(ps[0]) } : {}) },
       home_names: await homeNamesOf(),
-      pool: await poolOf(),
+      pool: { ...await poolOf(), codex: headcount.norn.codex }, headcount,   // the present line's Codex number: the run records', every project (S5 draws the line from headcount)
       usage: usage(ps[0], m), checkin: stripOf(ps, lanesRunning, m).checkin, strip: stripOf(ps, lanesRunning, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
@@ -999,6 +1009,34 @@ export function createDashboard(o) {
   async function poolOf() {
     const c = await capacityOf();
     return { claude: { using: c.rows.reduce((a, r) => a + r.using, 0), cap: c.cap }, sessions: agentsSample() };
+  }
+  // header-agents S2 (SPEC-header-agents section 9): /api/strip's `headcount` - headcount.mjs counts, this reads what it counts over, on
+  // fs.promises only (a GET never reads sync): every registered project's runs with their heartbeat times, share and pause (never the
+  // page's projects), each other home's run copy of every synced project with its receipt (seen.json polled_at, the newest over the
+  // projects) and its published caps (caps.json, the newest), the last fetch (the ledger dir's sync-fetch.json), the process sample.
+  async function headcountOf() {
+    const js = async f => { try { const x = JSON.parse(await readA(f, 'null')); return x && typeof x === 'object' ? x : null; } catch { return null; } };
+    const budget = (await js(o.budgetFile)) ?? {}, cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null, names = await homeNamesOf(), away = new Map();
+    const newer = (a, b) => (!a || Date.parse(b ?? '') > Date.parse(a) ? b ?? a : a);
+    const rows = await Promise.all(projects.map(async p => {
+      const rs = runsOf(await stAsync(p)), sh = shareOf(budget, p.name), synced = (await readA(path.join(p.state, 'home.json'), null)) !== null;
+      const beats = Object.fromEntries(await Promise.all(rs.filter(r => r.state === 'running').map(async r => [r.id, (await statA(hbPath(p.state, r.id)))?.mtimeMs ?? null])));
+      const pauses = await Promise.all(pausedFiles(p).map(async f => [f, await readA(f, null)])), pz = pauses.find(([, raw]) => raw !== null);
+      if (synced) {
+        const me = homeIdOf(p.state)?.id, limit = alertLimits(policyOf(p).policy).heartbeat_min, copies = await copyItemsAsync(p.state, 'run');
+        for (const d of await fs.promises.readdir(path.join(p.state, 'homes'), { withFileTypes: true }).catch(() => [])) {
+          if (!d.isDirectory() || !HOME_RE.test(d.name) || d.name === me) continue;
+          const [seen, caps] = await Promise.all(['seen.json', CAPS_FILE].map(x => js(path.join(p.state, 'homes', d.name, x))));
+          const h = away.get(d.name) ?? away.set(d.name, { home: d.name, name: names[d.name] ?? null, polled_at: null, heartbeat_min: limit, projects: [], runs: [], caps: null }).get(d.name);
+          h.polled_at = newer(h.polled_at, typeof seen?.polled_at === 'string' ? seen.polled_at : null); h.heartbeat_min = Math.min(h.heartbeat_min, limit);
+          if (caps && (!h.caps || Date.parse(caps.at ?? '') > Date.parse(h.caps.at ?? ''))) h.caps = caps;
+          h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === d.name).map(r => ({ ...r, project: p.name })));
+        }
+      }
+      return { name: p.name, runs: rs, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, holds: holdsStarts(pz ? parsePause(pz[1], pz[0]) : null), synced };
+    }));
+    return countHeads({ now: Date.now(), staleMs: STALE_MS, budget, projects: rows.sort((a, b) => a.name.localeCompare(b.name)), homes: [...away.values()].sort((a, b) => a.home.localeCompare(b.home)),
+      sync: cfg ? await js(path.join(cfg.dir, 'sync-fetch.json')) : null, sessions: agentsState() });
   }
   async function overview(ps) {
     const m = policyOf(ps[0]);

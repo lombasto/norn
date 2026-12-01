@@ -68,3 +68,77 @@ test('the status strip fits a phone in both looks and grounds, and each link is 
     } finally { await pg.close(); }
   } finally { await f.done(); }
 });
+
+// header-agents S2 (SPEC-header-agents section 9): /api/strip's `headcount` - the one count (headcount.mjs) over this home's runs of
+// every registered project and each other home's copy, with that home's heartbeat, the last fetch and its published caps; the outside
+// sessions as numbers or a reason. The page's project never narrows it.
+const PROCS = async () => [{ pid: process.pid, ppid: 0, name: 'node.exe', cmd: 'node' }, { pid: 7, ppid: 1, name: 'claude.exe', cmd: 'claude' }, { pid: 8, ppid: 1, name: 'codex.exe', cmd: 'codex' }];
+const until = async (fn, ms = 15000) => { for (const t0 = Date.now(); Date.now() - t0 < ms;) { const x = await fn(); if (x) return x; await new Promise(r => setTimeout(r, 50)); } return null; };
+const headOf = async f => (await f.get('/api/strip?project=kestrel')).data.headcount;
+test('headcount: every project whatever the page shows; the other home from its copy with heartbeat, fetch and caps; unsynced; outside counted', async () => {
+  const f = await fixture({ synced: true, dash: { listProcs: PROCS } });
+  try {
+    const S = f.pa.state, O = f.pb.state, hb = ago => new Date(Math.floor((Date.now() - ago) / 300e3) * 300e3).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    record(O, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'x', stage: 'MERGE' } });
+    record(O, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'codex', executor: 'codex-astra', lane: 'y' } });
+    record(O, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'z', not_before: '2099-01-01T00:00:00Z' } });
+    fs.writeFileSync(path.join(S, 'hb', '.sweep'), '2026-12-01T00:00:00Z');   // the supervisor's stamp is no heartbeat: it must not sink the sample
+    const t0 = hb(0);
+    fs.writeFileSync(path.join(S, 'homes', 'b', 'seen.json'), JSON.stringify({ polled_at: t0, held: {} }) + '\n');
+    fs.writeFileSync(path.join(S, 'homes', 'b', 'caps.json'), JSON.stringify({ at: t0, home: 'b', project: 'kestrel', max_claude_workers: 8, merge_workers: 1, max_codex: 2, accounts: {}, reserve: 0, ceiling: 8 }) + '\n');
+    fs.mkdirSync(f.ledgerDir, { recursive: true }); fs.writeFileSync(path.join(f.ledgerDir, 'sync-fetch.json'), JSON.stringify({ fetched_at: t0, fetch_error: null }));
+    const ov = (await f.get('/api/strip?project=kestrel')).data, h = ov.headcount;
+    assert.deepEqual(Object.keys(h), ['at', 'norn', 'homes', 'unsynced', 'outside']);
+    assert.deepEqual(ov.projects, ['kestrel'], 'the page shows one project');
+    assert.deepEqual([h.norn.workers, h.norn.merge, h.norn.codex], [{ n: 0, cap: 2 }, { n: 1, cap: 1 }, { n: 2, cap: 5 }], "other's merge and Codex run are counted on kestrel's page");
+    assert.deepEqual([ov.running.merge.n, ov.running.codex.n], [0, 1], "`running` stays the page's projects'");
+    assert.deepEqual([h.norn.queued, h.norn.held], [1, 0]);
+    assert.deepEqual(h.norn.own, [], 'max_sol / max_astra are Codex sub-caps, no executor of their own');
+    assert.deepEqual(h.norn.projects, [
+      { project: 'kestrel', workers: 0, merge: 0, codex: 1, own: 0, queued: 0, held: 0, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0 },
+      { project: 'other', workers: 0, merge: 1, codex: 1, own: 0, queued: 1, held: 0, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0 }]);
+    assert.deepEqual(h.homes, [{ home: 'b', name: null, running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0,
+      by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0 }],
+      polled_at: t0, fetched_at: t0, fetch_error: null, stale: false, caps: { claude: 8, merge: 1, codex: 2, at: t0 } }]);
+    assert.deepEqual(h.unsynced, ['other']);
+    assert.deepEqual(ov.pool.codex, h.norn.codex, "the present line's Codex number is the run records'");
+    const out = await until(async () => { const x = (await headOf(f)).outside; return 'claude' in x ? x : null; });
+    assert.ok(out, 'the sample lands though hb/ holds a file that is no JSON');
+    assert.deepEqual([out.claude, out.codex], [1, 1]); assert.ok(Number.isFinite(Date.parse(out.at)), 'with the time it was taken');
+    // a pause holds the queue: held = that project's queued runs
+    fs.writeFileSync(path.join(O, 'PAUSED'), 'queue\n');
+    const held = (await headOf(f)).norn;
+    assert.deepEqual([held.held, held.projects.map(p => p.held)], [1, [0, 1]]);
+    // the heartbeat late; no receipt at all; the fetch failed
+    fs.writeFileSync(path.join(S, 'homes', 'b', 'seen.json'), JSON.stringify({ polled_at: hb(3600e3), held: {} }) + '\n');
+    const late = (await headOf(f)).homes[0];
+    assert.deepEqual([late.stale, late.polled_at, late.running.workers], [true, hb(3600e3), 1], 'stale: the last known counts stay');
+    fs.rmSync(path.join(S, 'homes', 'b', 'seen.json'));
+    const older = (await headOf(f)).homes[0];
+    assert.deepEqual([older.stale, older.polled_at], [false, null], 'no receipt (an older Norn there): unknown, not stale');
+    fs.writeFileSync(path.join(f.ledgerDir, 'sync-fetch.json'), JSON.stringify({ fetched_at: t0, fetch_error: 'gh: timeout' }));
+    const failed = (await headOf(f)).homes[0];
+    assert.deepEqual([failed.stale, failed.fetch_error, failed.running.workers], [true, 'gh: timeout', 1]);
+  } finally { await f.done(); }
+});
+
+test('headcount.outside is never a bare null: the listing off in a test, not sampled yet, a failed sample with its error, an empty listing', async () => {
+  const f = await fixture();
+  try {
+    const h = await headOf(f);
+    assert.deepEqual(h.outside, { unknown: 'process listing is off in a test', at: null });
+    assert.deepEqual([h.homes, h.unsynced], [[], ['kestrel', 'other']], 'a solo Norn: no other home, nothing synced');
+  } finally { await f.done(); }
+  const g = await fixture({ dash: { listProcs: async () => { await new Promise(r => setTimeout(r, 300)); throw new Error('boom'); } } });
+  try {
+    assert.deepEqual((await headOf(g)).outside, { unknown: 'not sampled yet', at: null });
+    const bad = await until(async () => { const x = (await headOf(g)).outside; return x.at ? x : null; });
+    assert.equal(bad?.unknown, 'the sample failed: boom'); assert.ok(Number.isFinite(Date.parse(bad.at)));
+    assert.equal((await g.get('/api/strip?project=kestrel')).data.pool.sessions, null);
+  } finally { await g.done(); }
+  const e = await fixture({ dash: { listProcs: async () => [] } });
+  try {
+    const none = await until(async () => { const x = (await headOf(e)).outside; return x.at ? x : null; });
+    assert.equal(none?.unknown, 'the sample failed: the process listing came back empty', 'a listing that failed is no counted zero');
+  } finally { await e.done(); }
+});
