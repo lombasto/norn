@@ -532,8 +532,23 @@ function touched(repo, x, merged, main, git) {
   const s = side(land);
   return merged.filter(([, m]) => m === land[0] || (s.has(m) && isAncestor(repo, p[0], m, git))).map(([it, m]) => ({ it, kind: 'partial', x: p[0], via: m }));
 }
-/** the tick's revert scan (latchMerged, last): a revert of a deliverable's latched merge commit = `revert` { how: git }; a revert of that
- * revert = `merged` { how: git }; a commit it touches but does not name = a digest row (revertRows), never an event */
+/** road-hardening S2b: is the latched commit m all of its deliverable? A `how: git` latch holds the branch tip, not a merge, so a revert of
+ * it can undo the last commit only. A merge commit = yes (a `-m 1` revert drops its whole side). A plain commit = yes only when the merge
+ * that brought it into main brought in that one commit; on main's first-parent line (fast-forward, squash, rebase) git cannot tell where
+ * the deliverable began -> { whole, n (the commits that came in with it) | null (cannot tell) } */
+function wholeLatch(repo, m, main, git) {
+  const rl = args => (git(repo, ['rev-list', ...args], { allowFail: true }) || '').trim();
+  const p = rl(['--parents', '-n', '1', m]).split(' ');
+  if (!p[0]) return { whole: false, n: null };
+  if (p[2]) return { whole: true, n: null };
+  const land = rl(['--parents', '--first-parent', '--ancestry-path', `${p[0]}..${main}`]).split('\n').at(-1).split(' ');
+  if (!land[2] || land[1] === p[0]) return { whole: false, n: null };
+  const side = rl([`${land[1]}..${land[2]}`]).split('\n').filter(Boolean);
+  return { whole: side.length === 1 && side[0] === p[0], n: side.length };
+}
+/** the tick's revert scan (latchMerged, last): a revert of a deliverable's latched merge commit = `revert` { how: git } when that commit is
+ * all of the deliverable (wholeLatch), else a digest row; a revert of that revert = `merged` { how: git }; a commit it touches but does
+ * not name = a digest row (revertRows), never an event */
 function scanReverts(stateDir, { mains = [], git, dlv, now, dry }) {
   const cache = readCache(stateDir), before = JSON.stringify(cache);
   for (const { repo, sha } of mains) {
@@ -550,7 +565,13 @@ function scanReverts(stateDir, { mains = [], git, dlv, now, dry }) {
         // already read (a lost cache scans again): the event that names this commit
         if (mine.some(i => i.history.some(e => (e.ev === 'revert' && e.data?.commit === h) || (e.ev === 'merged' && e.data?.merge_commit === h)))) continue;
         const hit = mine.find(i => shaIs(mergeLatch(i)?.merged?.data?.merge_commit, x));
-        if (hit) { dlv('revert', hit.id, { how: 'git', commit: h, why: subj }, `${h.slice(0, 9)} reverts its merge commit ${x.slice(0, 9)}`); continue; }
+        if (hit) {
+          const m = mergeLatch(hit).merged.data.merge_commit, w = wholeLatch(repo, m, sha, git);
+          if (w.whole) dlv('revert', hit.id, { how: 'git', commit: h, why: subj }, `${h.slice(0, 9)} reverts its merge commit ${x.slice(0, 9)}`);
+          else if (!r.rows.some(q => q.dlv === hit.id && q.commit === h)) r.rows.push({ dlv: hit.id, commit: h, reverted: m, at: new Date(now).toISOString(),
+            why: `possible partial revert of ${hit.id}: ${h.slice(0, 9)} reverts ${m.slice(0, 9)}, its latched tip, ${w.n ? `one of the ${w.n} commits its merge brought in` : 'and git cannot tell if that is all of it'}` });
+          continue;
+        }
         const back = mine.find(i => shaIs(mergeLatch(i)?.reverted?.data?.commit, x));
         if (back) { dlv('merged', back.id, { how: 'git', merge_commit: h }, `${h.slice(0, 9)} reverts its revert ${x.slice(0, 9)}`); continue; }
         const merged = mine.flatMap(i => { const m = mergeLatch(i)?.merged?.data?.merge_commit; return m ? [[i, m]] : []; });
