@@ -60,7 +60,7 @@ for (const [name, kill] of [['killTree', killTree], ['killTreeAsync', killTreeAs
       assert.equal(await gone(young.pid), true, 'a child born after it: taken by the walk (taskkill /T would not see it: its real parent is this test)');
       assert.equal(alive(old.pid), true, 'a "child" older than its recorded parent lives');
       assert.deepEqual(readKills(killsFile(state)).map(k => k.pid).sort(), [root.pid, young.pid].sort(), 'one receipt per walked pid, none for the older one');
-    } finally { for (const c of [root, young, old]) try { c.kill(); } catch { /* gone */ } }
+    } finally { for (const c of [root, young, old]) try { c.kill(); } catch { /* already gone (killed by the walk): the next sleeper is ended */ } }
   });
 }
 
@@ -96,7 +96,7 @@ function sandbox() {
   const spec = (id, o = {}) => fs.writeFileSync(path.join(state, 'runs', id + '.spec.json'), JSON.stringify({ state, run: id, executor: 'fake', lane: 'demo', brief: 'b.md', resumes: 0, policy: { auto_resume_max: 2 }, ...o }));
   return { t, state, item, start, hb, spec, log };
 }
-const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
+const deadPid = () => spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
 
 test('lost: a supervisor gone with nothing said (empty or no boot log) is external; its resume is started and its end says external', () => {
   const d = sandbox(), logB = d.log.replace(/run\.log$/, 'b.log'), a = d.start(), b = d.start({ log: logB });

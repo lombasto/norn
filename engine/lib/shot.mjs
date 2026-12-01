@@ -256,7 +256,7 @@ export async function shot(o) {
   const profile = fs.mkdtempSync(path.join(o.tmp || os.tmpdir(), 'meta-shot-'));
   const platform = o.platform || process.platform;
   const child = launchBrowser({ browser: br, profile, size, hosts: origin ? [target.hostname] : [], platform });
-  const onExit = () => { try { if (platform === 'win32') killPidTree(child.pid, { killer: `shot pid ${process.pid}`, reason: 'shot process exit: its browser' }); else process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } };
+  const onExit = () => { try { if (platform === 'win32') killPidTree(child.pid, { killer: `shot pid ${process.pid}`, reason: 'shot process exit: its browser' }); else process.kill(-child.pid, 'SIGKILL'); } catch { /* the browser group is already gone: nothing left to kill, the exit goes on */ } };
   process.once('exit', onExit);
   let ws = null;
   const shots = [], blocked = [], logs = [];
