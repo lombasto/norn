@@ -125,7 +125,7 @@ function modelLines(m, B) {
     ? `${x.label} ~${N(x.reading, 1)} % (${x.inWeek ? `calib ${x.pct} % at ${x.at}; ${x.label} cache reads ${M(x.cr)} since then`
       : `new week: base 0 %; calib ${x.pct} % at ${x.at}; ${x.label} cache reads ${M(x.cr)} since week start ${utcMin(x.anchor)}`} at ${M(x.per)} per 1 %); reset ${reset}`
     : x.inWeek ? `${x.label} ${x.asCalibrated} % as calibrated at ${x.at} (does not advance: no rate yet; ${fix(x)})${m.next ? `; reset ${reset}` : ''}`
-    : `${x.label} 0 % (new week; calib ${x.pct} % at ${x.at} no longer counts; no rate yet: calibrate again at >= 10 %); reset ${reset}`}`),
+    : `${x.label} ${x.asCalibrated} % (new week; calib ${x.pct} % at ${x.at} no longer counts; no rate yet: calibrate again at >= 10 %); reset ${reset}`}`),
   ...(m.uncalibrated.length ? [`- model readings not calibrated: ${m.uncalibrated.join(', ')} (norn calib --pct N --model <family>, or Settings > Usage calibration)`] : [])];
 }
 // the weekly since line's split: the families with cache reads, biggest first ('' when no record named a known model)
