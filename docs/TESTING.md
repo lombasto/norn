@@ -146,6 +146,15 @@ made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and c
   1579): the full set holds 746 of the edited tests (94 %), the light set 120 (15 %); full set size p50 / p90 / max 509 / 1172 / 1269
   (before the `package-init` leaf rule: 829 / 1238 / 1432, the same 746 hits). `light_per` 2 or 3 for pytest raised the light hits to
   19 % / 22 % but the light set's median from 6 to 11 / 13, so it stays 1.
+- **Per-test time (pytest).** Norn never runs pytest on its own for times: the merge queue's batch gate and the Done check's jobs
+  (runGate, engine/lib/mergeq.mjs) append `--junitxml=<OS temp>/norn-junit-*/junit.xml -o junit_family=xunit1` to the child's
+  `PYTEST_ADDOPTS` (after any value already set, which stays as it is), read the file after exit with engine/lib/junit.mjs (one row
+  per node id: the params of a parametrized test summed, a skipped case left out) into the machine's case log `cases.jsonl` with the
+  run's state, and remove the folder. Nothing is written in the repo and the command is not rewritten. Not assumed: that the command
+  is pytest (no file: no row), that pytest is installed where Norn runs (the reader parses a file; its tests use a recorded junit.xml),
+  that the junit is readable (no row, one `norn:` log line). A gate command with its own `--junitxml` gets nothing added (DEC-b-138).
+  The gate's result is the same either way. A nested pytest (pytester) inherits `PYTEST_ADDOPTS` and can overwrite the file: that
+  run's rows are lost, never wrong.
 
 ## Output replay (output-trim S1)
 
