@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { useLayout, countedEnv, spoolLines, REPO } from './helpers/codeuse-fixture.mjs';
-import { handOver, slotFile, kindOf } from '../engine/lib/codeuse.mjs';
+import { handOver, slotFile, kindOf, USE } from '../engine/lib/codeuse.mjs';
 
 after(cleanTmp);
 
@@ -31,11 +31,14 @@ test('a test\'s processes leave no line: the CLI started as tests start it, agai
 });
 
 test('a counted CLI run writes one line of the PLAN shape; no argument reaches the spool', () => {
-  const L = useLayout(), r = run(NORN, ['help', 'a secret sentence'], countedEnv(L));
+  // kind cli counts one run in USE.kinds.cli.every: run until one is drawn ((3/4)^60 ~ 3e-8 for every 4)
+  const L = useLayout(), every = USE.kinds.cli.every;
+  let r;
+  for (let i = 0; i < 60 && !spoolLines(L.state).length; i++) r = run(NORN, ['help', 'a secret sentence'], countedEnv(L));
   const lines = spoolLines(L.state), raw = walk(path.join(L.state, 'code')).filter(f => f.endsWith('.jsonl')).map(f => fs.readFileSync(f, 'utf8')).join('');
   assert.equal(lines.length, 1, r.stderr);
   const [l] = lines;
-  assert.deepEqual([l.v, l.src, l.kind, l.cmd, l.entry, l.w, l.unit], [1, 'node', 'cli', 'help', 'engine/bin/norn.mjs', 1, 'offset']);
+  assert.deepEqual([l.v, l.src, l.kind, l.cmd, l.entry, l.w, l.unit], [1, 'node', 'cli', 'help', 'engine/bin/norn.mjs', every, 'offset']);
   assert.ok(Math.abs(l.at - Date.now()) < 60000 && l.files['engine/bin/norn.mjs']);
   assert.ok(!raw.includes('secret'));
   assert.equal(path.basename(slotFile(L.state, l.at)), fs.readdirSync(path.join(L.state, 'code', 'use', 'spool'))[0]);

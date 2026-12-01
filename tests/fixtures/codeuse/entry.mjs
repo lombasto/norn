@@ -4,7 +4,7 @@ import { later } from './load-call.mjs';
 import { never } from './unused.mjs';
 import { countProcess, USE } from '../../../engine/lib/codeuse.mjs';
 
-if (process.env.CU_EVERY) USE.kinds.cli.every = Number(process.env.CU_EVERY);
+USE.kinds.cli = { every: Number(process.env.CU_EVERY || 1), blocks: true };   // the fixture pins its kind: the gate's values are not under test
 const r = countProcess({ kind: 'cli', cmd: process.argv[2], entry: import.meta.url, rand: process.env.CU_RAND ? () => Number(process.env.CU_RAND) : Math.random });
 later(1);
 void never;
