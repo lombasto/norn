@@ -369,7 +369,9 @@ export const keyBefore = (a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1
 /**
  * foldHomes(streams [{ home, events, relay? (the refusals in that home's relay.jsonl for this log) }], { bare_home, own }) -> { seq (own),
  * next (own prefix only), items (committed), pending { id: [ev + home] }, conflicts, integrity, events (committed, in fold order),
- * relayed ['home:seq'], newest { home: ms } }. Merge order (Date.parse(ts), home, seq), never reordered within a stream: every home
+ * relayed ['home:seq'], newest { home: ms }, waits { id: { home, choice, ts, seq } } (an answer from `own` its primary has not committed yet),
+ * refusals { id: { home, why, ts } } (an answer from `own` its primary refused) }: waits / refusals only for `own`'s questions, outside
+ * `items`, so the owning home's view does not change until it commits (answer-pending, lib/qshown.mjs words them). Merge order (Date.parse(ts), home, seq), never reordered within a stream: every home
  * that folds the same streams gets the same view. A create counts only from the home its id names; a transition only from the
  * record's primary (else it is pending until the primary relays it, or refuses it: a conflict).
  */
@@ -398,19 +400,25 @@ export function foldHomes(streams, { bare_home = null, own = streams[0]?.home ??
     applyEv(acc, e);
     events.push(e);
   }
+  const waits = {}, refusals = {};
   for (const [id, evs] of Object.entries(pending)) {
     const p = primaryOf(acc.items[id], bare_home), refused = new Map((streams.find(x => x.home === p)?.relay || []).map(r => [`${r.home}:${r.seq}`, r]));
+    const mine = e => e.home === own && e.ev === 'answer' && acc.items[id].kind === 'question';
     const keep = evs.filter(e => {
       const k = `${e.home}:${e.seq}`, r = refused.get(k);
       if (relayed.has(k)) return false;
-      if (r) conflicts.push({ kind: 'refused', home: e.home, seq: e.seq, id, ev: e.ev, ts: r.ts, primary: p, why: `your ${e.ev} on ${id} was not applied on home ${p}: ${r.why}` });
+      if (r) {
+        const c = { kind: 'refused', home: e.home, seq: e.seq, id, ev: e.ev, ts: r.ts, primary: p, why: `your ${e.ev} on ${id} was not applied on home ${p}: ${r.why}` };
+        conflicts.push(c);
+        if (mine(e)) refusals[id] = { home: p, why: c.why, ts: r.ts };
+      } else if (mine(e)) waits[id] = { home: p, choice: e.data?.choice ?? null, ts: e.ts, seq: e.seq };
       return !r;
     });
     if (keep.length) pending[id] = keep; else delete pending[id];
   }
   const next = {};
   for (const it of Object.values(acc.items)) if (it.kind !== 'lane' && homeOfId(it.id, bare_home) === own) next[it.kind] = Math.max(next[it.kind] || 0, idNum(it.id));
-  return { seq: acc.seq, next, items: acc.items, pending, conflicts, integrity, events, relayed: [...relayed], newest };
+  return { seq: acc.seq, next, items: acc.items, pending, conflicts, integrity, events, relayed: [...relayed], newest, waits, refusals };
 }
 // relay.jsonl rows { home, seq, file, id, ev, why, ts } of one log; a line that does not parse is skipped (the file is a home's own)
 const relayRows = (f, file) => (readText(f) ?? '').split('\n').flatMap(l => { try { const r = JSON.parse(l); return r?.file === file ? [r] : []; } catch { return []; } });
@@ -460,7 +468,7 @@ export async function copyItemsAsync(stateDir, kind) {
 
 // a synced dir's view carries its pending events, conflicts and integrity rows (SPEC 3.7)
 const joinFolds = (a, b) => ({ seq: a.seq, runs_seq: b.seq, next: { ...a.next, ...b.next }, items: { ...a.items, ...b.items },
-  ...(a.pending ? { pending: a.pending, conflicts: a.conflicts, integrity: a.integrity, newest: a.newest } : {}) });
+  ...(a.pending ? { pending: a.pending, conflicts: a.conflicts, integrity: a.integrity, newest: a.newest, waits: a.waits, refusals: a.refusals } : {}) });
 // META-DASH-ASYNC R1: inside a primed dash request the snapshot's fold (lib/fsnap.mjs) - a lib that folds again (limitgate, ...) reads nothing
 export const loadState = stateDir => snap.getStore()?.folds.get(stateDir) ?? joinFolds(loadShared(stateDir, 'question'), withNames(fold(readEvents(recordsFile(stateDir, 'run'))), ownNames(stateDir)));
 /** META-DASH-ASYNC R1: loadState on fs.promises (the two records files read concurrently on the threadpool; the same fold) */
