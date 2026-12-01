@@ -23,6 +23,7 @@ Norn; renaming them is its own change (every caller, test and doc at once).
 | `NORN_HOOK_MAX_MS` | `engine/lib/mail.mjs` | the time limit in ms of the `mail check --inject` hook before its watchdog ends it (default 20000; tests) |
 | `NORN_READREC_DIR` | `engine/lib/readrec.mjs` | set by `norn tests run` (testcache.mjs runCached) in a test's env: the folder the read recorder writes its records to; unset, the recorder does nothing |
 | `NORN_READREC_ROOT` | `engine/lib/readrec.mjs` | set with `NORN_READREC_DIR`: the repo root; only reads under it are recorded |
+| `NORN_NO_TOOL_INSTALL` | `engine/lib/slop/tools.mjs` | `1`: a slop tool not in the tool cache is not installed from the network; the rule could not run (a BLOCK) and its message names the switch. Set by the test runners (suiteEnv) and tests/helpers/tmp.mjs (DEC-a-810, tests only) |
 | `META_INTERACTIVE` | setup | `1`: treat stdin as a terminal (guided setup without a TTY) |
 | `META_TAILSCALE` | `engine/lib/remote.mjs` | the path of the tailscale binary |
 | `META_FILL_SAMPLE` | `engine/lib/runs.mjs` | a pinned resource sample for the fill gate (tests) |
