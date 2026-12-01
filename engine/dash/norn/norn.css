@@ -29,6 +29,8 @@
 :root.norn .pagebar .count { border-radius: 0; color: var(--on-accent); }
 /* NORN-UI-NAV (A-11): the pixel font only for the bar's 5 words, at 16 px, no tracking */
 :root.norn .pagebar .bl { font-family: var(--pix); font-weight: 400; font-size: 16px; letter-spacing: 0; -webkit-font-smoothing: none; text-transform: uppercase; }
+/* the phone bar (ui-pass S1): a fifth of 390 px holds "CONTROLLER" at 5 units (10 px), not at 8 (16 px, cut at the cell edge) */
+@media (max-width: 700px) { :root.norn .pagebar .bl { font-size: calc(5 * var(--px)); } }
 :root.norn .brand { display: inline-block; width: calc(32 * var(--d1)); height: calc(32 * var(--d1)); background-size: 100% 100%; flex: none; }
 :root:not(.norn) .brand { display: none; }
 
