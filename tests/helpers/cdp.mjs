@@ -41,7 +41,8 @@ export async function openPage(size = [1440, 900], { browser = installed } = {})
   ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m.result ?? { error: m.error }); pend.delete(m.id); return; }
     if (m.method && watch[m.method]) watch[m.method](m.params);
     if (m.method && on.has(m.method)) { on.get(m.method)(m.params); on.delete(m.method); } };
-  const send = (method, params = {}) => new Promise(r => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  // sessionId: a target attached with flatten (an out-of-process frame, Target.attachToTarget) - the message goes to that target
+  const send = (method, params = {}, sessionId) => new Promise(r => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) })); });
   const ev = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }))?.result?.value;
   await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable'); await send('Log.enable');
   const pageState = async () => {

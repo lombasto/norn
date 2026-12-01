@@ -1,11 +1,18 @@
 // SPEC dash-owner-1123 s.7 (K3, K4, page side; RM-a-60: the fix-first sort and columns, the drawer's partners and fixes): pages/code.mjs rendered in node from synthetic parts - the summary (<= 4 numbers), Files
 // (fileTable, sorts, the folder filter, show more), the file drawer (growth chart, last commits, the viewer), Growth (timeChart + the
 // fastest), Outliers (the oversized file past the fence), Map (the drawn map in a sandboxed iframe on /code-map/; none drawn: the
-// not-built text, no iframe) - and its loader's requests. The 390 px
+// not-built text, no iframe) - and its loader's requests. RM-a-92 S6: mapMessage (the map frame's request for the viewer, checked) and,
+// with a browser, the map's three buttons opening the viewer through it while a message from another window opens nothing. The 390 px
 // check is CI's page test once the SHELL lane wires the page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { code, codeLoad, CODE_SUBS } from '../engine/dash/pages/code.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { code, codeLoad, CODE_SUBS, mapMessage } from '../engine/dash/pages/code.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
+import { openPage, skipWhy } from './helpers/cdp.mjs';
+import { mapData } from '../engine/lib/codemapdata.mjs';
+import { drawGraphMap } from '../engine/lib/codemapgraph.mjs';
 
 const WEEKS = Array.from({ length: 26 }, (_, i) => new Date(Date.parse('2026-05-29T12:00:00Z') + i * 7 * 86400e3).toISOString().slice(0, 10));
 const ramp = (a, b) => WEEKS.map((_, i) => Math.round(a + (b - a) * i / 25));
@@ -123,4 +130,60 @@ test('RM-a-70 Files: the rank check line above the table (fix first and importan
   assert.match(h, /<p class="small" id="code-check">rank check: 12 of the top 20 fix-first files got a fix in the last 90 days; baseline 9 % of files · 2 of the top 20 importance files[^<]*at or under the baseline, the ranking predicted nothing<\/p>[^]*id="code-rows"/);
   const na = code(base({ sub: 'files', list: { ...LIST, checks: [{ rank: 'fix_first', status: 'n/a', line: 'fix-first check: n/a (the history starts 2026-06-01: under 180 days)' }] } }));
   assert.match(na, /id="code-check">rank check: fix-first check: n\/a \(the history starts 2026-06-01: under 180 days\)</);
+});
+
+// ---- RM-a-92 S6 (PLAN-code-use 5.4): the map's frame asks for the viewer; the page acts only on its own frame's message of exactly this shape ----
+const MSG = (o = {}) => ({ norn: 'code-map', act: 'open', view: 'code', file: 'app/lib/core.mjs', ...o });
+
+test('mapMessage: the map frame\'s own message passes; another window, a wrong shape, an unknown view, a bad file: null', () => {
+  const frame = { name: 'map frame' }, other = { name: 'another' };
+  for (const view of ['code', 'history', 'blame']) assert.deepEqual(mapMessage({ source: frame, data: MSG({ view }) }, frame), { file: 'app/lib/core.mjs', view });
+  assert.equal(mapMessage({ source: other, data: MSG() }, frame), null, 'another window');
+  assert.equal(mapMessage({ source: frame, data: MSG() }, null), null, 'no map frame on the page');
+  assert.equal(mapMessage({ source: frame, data: MSG({ norn: 'tests' }) }, frame), null, 'a wrong norn');
+  assert.equal(mapMessage({ source: frame, data: MSG({ act: 'close' }) }, frame), null, 'a wrong act');
+  assert.equal(mapMessage({ source: frame, data: MSG({ view: 'diff' }) }, frame), null, 'an unknown view');
+  assert.equal(mapMessage({ source: frame, data: MSG({ extra: 1 }) }, frame), null, 'a key more');
+  const { file, ...noFile } = MSG(); assert.equal(mapMessage({ source: frame, data: noFile }, frame), null, 'a key less');
+  for (const bad of [42, null, ['a'], { p: 'a' }, '', 'x'.repeat(1025), 'a\0b']) assert.equal(mapMessage({ source: frame, data: MSG({ file: bad }) }, frame), null, `file ${JSON.stringify(bad)?.slice(0, 20)}`);
+  assert.deepEqual(mapMessage({ source: frame, data: MSG({ file: 'x'.repeat(1024) }) }, frame), { file: 'x'.repeat(1024), view: 'code' }, '1,024 characters pass');
+  for (const data of [null, 'open', ['code-map']]) assert.equal(mapMessage({ source: frame, data }, frame), null);
+});
+
+// with a browser: the dashboard's Code > Map with a drawn map; the frame (sandboxed, opaque origin: maybe another process) is driven by
+// the DevTools protocol in its own context
+const C6 = 'c0ffee'.padEnd(40, '0'), F6 = ['app/cli/main.mjs', 'app/lib/core.mjs'];
+const g6 = () => ({ ok: true, stamp: { commit: C6, tree: 'f'.repeat(40), indexed_at: '2026-12-01T10:00:00Z', age_s: 5, asked: 'HEAD', exact: true, worktree: false }, root: '/r', prefix: '',
+  files: new Map(F6.map(f => [f, { lang: 'javascript', excluded: null }])), edges: [{ from: F6[0], to: F6[1], line: 1, col: 1, kind: 'import', how: 'exact', spec: F6[1], trust: 'unmeasured' }], unresolved: [], indexed: null });
+async function inFrame(pg, expr) {
+  const { frameTree } = await pg.send('Page.getFrameTree'), fr = (frameTree?.childFrames || []).map(c => c.frame).find(x => x.url.includes('/code-map/'));
+  if (fr) { const w = await pg.send('Page.createIsolatedWorld', { frameId: fr.id, worldName: 'test' }); if (w.executionContextId) return (await pg.send('Runtime.evaluate', { expression: expr, contextId: w.executionContextId, returnByValue: true, awaitPromise: true }))?.result?.value; }
+  const t = (await pg.send('Target.getTargets')).targetInfos.find(x => x.type === 'iframe' && x.url.includes('/code-map/'));
+  if (!t) return undefined;
+  const { sessionId } = await pg.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+  return (await pg.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, sessionId))?.result?.value;
+}
+const frameUntil = async (pg, expr, ms = 20000) => { const t0 = Date.now(); for (;;) { const v = await inFrame(pg, expr).catch(() => undefined); if (v) return v; if (Date.now() - t0 > ms) throw new Error(`the frame: ${expr} still falsy`); await new Promise(r => setTimeout(r, 150)); } };
+
+test('the browser: Open code, History and Blame in the map\'s panel each open the viewer on the file; a message from another window opens nothing', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(), pg = await openPage([1440, 900]);
+  try {
+    const d = mapData({ graph: g6(), index: { files: F6.map(file => ({ file, lines: 40, tokens: 300, test_tokens: 0, lang: 'javascript' })) }, use: null, tests: new Set(), browser: new Set(), now: Date.now() });
+    drawGraphMap({ state: f.pa.state, graph: g6(), data: d });
+    const repo = path.join(f.root, 'repo-kestrel'); fs.mkdirSync(path.join(repo, 'app/lib'), { recursive: true }); fs.writeFileSync(path.join(repo, 'app/lib/core.mjs'), 'export const x = 1;\n');
+    await pg.go(`${f.url}/?project=kestrel&tab=code&sub=map`);
+    await pg.until(`document.body.dataset.ready === 'code' && !!document.getElementById('code-map-frame')`, 60000);
+    await pg.ev(`document.getElementById('code-map-frame').scrollIntoView()`);
+    await frameUntil(pg, `document.body.dataset.ready === '1'`);
+    // a message from the page's own window (not the map's frame) opens nothing
+    await pg.ev(`(postMessage({ norn: 'code-map', act: 'open', view: 'code', file: 'app/lib/core.mjs' }, '*'), new Promise(r => setTimeout(r, 600)))`);
+    assert.equal(await pg.ev(`document.getElementById('srcview').hidden`), true, 'a foreign message opens nothing');
+    await inFrame(pg, `location.hash = 'area=app%2Flib&file=app%2Flib%2Fcore.mjs'`);
+    await frameUntil(pg, `!document.getElementById('panel').hidden`);
+    for (const view of ['code', 'history', 'blame']) {
+      await pg.ev(`document.getElementById('srcview').hidden = true`);
+      await inFrame(pg, `document.querySelector('#panel button[data-view="${view}"]').click()`);
+      await pg.until(`!document.getElementById('srcview').hidden && document.getElementById('srcview-head').textContent.includes('app/lib/core.mjs')`, 20000);
+    }
+  } finally { await pg.close(); await f.done(); }
 });

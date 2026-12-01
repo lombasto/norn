@@ -82,6 +82,7 @@ import { codeView, codeHead } from '/testparts.mjs';
 import { closeBtn } from '/norn/assets.mjs';
 import { diffLines, parsePatch, renderDiff } from '/diffview.mjs';
 import { parseGoto } from '/goto.mjs';
+import { mapMessage } from '/pages/code.mjs';
 // RM-19 S1: the Lanes filter chips live in S.laneShow and the URL (&show=needs,running); a reload keeps them
 const laneShowQs = v => { const k = String(v ?? '').split(',').filter(x => LANE_SHOW.some(c => c[0] === x)); return new Set(v == null ? LANE_SHOW_DEFAULT : k); };
 // MAIL-29: the type filter (one type or none = every type) in S.laneType and the URL (&type=design); the chips are the types the rows
@@ -701,6 +702,8 @@ async function openSrc(file, line) {
   catch (e) { $('#srcview-body').textContent = String(e.message || e); }
 }
 $('#srcview-close').onclick = () => { $('#srcview').hidden = true; };
+// RM-a-92 S6: the code map's frame asks for the viewer (Open code, History, Blame); mapMessage checks the sender and the shape first
+addEventListener('message', e => { const m = mapMessage(e, document.getElementById('code-map-frame')?.contentWindow); if (m) openSrc(m.file, null, m.view); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#srcview').hidden) $('#srcview').hidden = true; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#dlv').hidden) $('#dlv').hidden = true;
   const dv = e.target.closest?.('g[data-dlv]'); if (dv && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDlv(dv.dataset.project, dv.dataset.dlv); } });
