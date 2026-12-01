@@ -57,10 +57,45 @@ const isLive = (r, live) => !!r && (LIVE.includes(r.state) || !!live?.has(r.id))
 // the end reason as the Runs row says it today (agents.mjs stopOf): the last end / lost / kill event
 const whyOf = r => { const h = lastEv(r, ['end', 'lost', 'kill']); return h ? { ev: h.ev, by: h.by ?? null, outcome: h.data?.outcome ?? null, why: h.data?.why ?? null } : null; };
 
-function followedOf(r, runs) {
-  const nx = r.resume?.next && runs.find(x => x.id === r.resume.next);
+// dash-speed S1a: the records indexed once per items object, so a closure per lane and per run is a few Map lookups, not a scan of every
+// record (O(lanes x items) made /api/lanes take seconds). Keyed by the object itself: the records fold makes a new one on every change.
+// Each list keeps the order its old filter + stable sort gave: the original order inside one id number.
+const INDEX = new WeakMap(), FACTS = new WeakMap(), ROWS = new WeakMap();
+const push = (m, k, r) => (m.get(k) || m.set(k, []).get(k)).push(r);
+const firstBy = (xs, f) => { const m = new Map(); xs.forEach((x, i) => { const k = f(x); if (k !== undefined && !m.has(k)) m.set(k, [i, x]); }); return m; };
+function indexOf(items) {
+  const memo = items && typeof items === 'object';
+  if (memo && INDEX.has(items)) return INDEX.get(items);
+  const all = Array.isArray(items) ? items : Object.values(items || {}), runs = all.filter(i => i.kind === 'run');
+  const num = new Map(runs.map(r => [r, idNum(r.id)])), pos = new Map(runs.map((r, i) => [r, i])), wk = new Map(runs.map(r => [r, key(r.data?.worktree)]));
+  const byId = new Map(), byLane = new Map(), byWt = new Map(), byLaneStage = new Map();
+  for (const r of runs) {
+    if (!byId.has(r.id)) byId.set(r.id, r);
+    push(byLane, r.data?.lane, r); if (wk.get(r)) push(byWt, wk.get(r), r);
+    if (r.data?.lane) push(byLaneStage.get(r.data.lane) || byLaneStage.set(r.data.lane, new Map()).get(r.data.lane), r.data?.stage, r);
+  }
+  const desc = xs => xs.sort((a, b) => num.get(b) - num.get(a)), asc = xs => xs.sort((a, b) => num.get(a) - num.get(b));
+  byLane.forEach(desc); byWt.forEach(desc); byLaneStage.forEach(m => m.forEach(asc));
+  const ix = { all, num, pos, wk, byId, byLane, byWt, byLaneStage, endedAsc: asc(runs.filter(r => ENDED.includes(r.state))),
+    lanes: firstBy(all, i => (i.kind === 'lane' ? i.data?.name : undefined)), cited: null };
+  if (memo) INDEX.set(items, ix);
+  return ix;
+}
+const numOf = (ix, r) => (ix.num.has(r) ? ix.num.get(r) : idNum(r.id));
+const wkOf = (ix, r) => (ix.wk.has(r) ? ix.wk.get(r) : key(r.data?.worktree));
+const citedOf = (ix, ctx) => ctx.cited || (ix.cited ??= actedOn(ix.all));
+/** facts.worktrees by path key: the first of each, as a find gives */
+const wtsOf = facts => { const ws = facts?.worktrees || []; if (!FACTS.has(ws)) FACTS.set(ws, firstBy(ws, w => key(w.path))); return FACTS.get(ws); };
+/** the branch rows by name and by lane name: [index, row] of the first of each */
+const rowsOf = rows => {
+  const rs = rows || []; if (!ROWS.has(rs)) ROWS.set(rs, { name: firstBy(rs, x => (x.kind === 'branch' ? x.name : undefined)), lane: firstBy(rs, x => (x.kind === 'branch' ? x.lane?.name : undefined)) });
+  return ROWS.get(rs);
+};
+
+function followedOf(r, ix) {
+  const nx = r.resume?.next && ix.byId.get(r.resume.next);
   if (nx) return { kind: 'resumed', id: nx.id, outcome: nx.end?.outcome ?? nx.state, words: `resumed by ${nx.id} (${nx.end?.outcome ?? nx.state})` };
-  const later = runs.filter(x => idNum(x.id) > idNum(r.id) && x.data?.lane && x.data.lane === r.data?.lane && x.data?.stage === r.data?.stage).sort((a, b) => idNum(a.id) - idNum(b.id))[0];
+  const n = numOf(ix, r), later = r.data?.lane ? (ix.byLaneStage.get(r.data.lane)?.get(r.data?.stage) || []).find(x => ix.num.get(x) > n) : null;
   if (later) return { kind: 'later', id: later.id, outcome: later.end?.outcome ?? later.state, words: `followed by ${later.id} (${later.end?.outcome ?? later.state})` };
   const h = lastEv(r, ['review']), ruling = (r.review?.refs || []).find(x => /^(DEC|DIR|Q)-/.test(x));
   if (ruling) return { kind: 'ruling', id: ruling, outcome: null, words: `ruled in ${ruling}${h?.run ? ` (review by ${h.run})` : ''}` };
@@ -77,16 +112,18 @@ function ownOf(r, facts) {
 
 // what carries own commits that are not on main: a live run on the lane / worktree; an open PR; a deliverable awaiting merge; a
 // later run whose start commit chains from this run's end commit (the records' base -> end.head chain: no git here)
-function carrierOf(r, { runs, branch, dlvs, live }) {
-  const lane = r.data?.lane, wt = key(r.data?.worktree);
-  const lv = runs.filter(x => x.id !== r.id && isLive(x, live) && ((lane && x.data?.lane === lane) || (wt && key(x.data?.worktree) === wt))).sort((a, b) => idNum(b.id) - idNum(a.id))[0];
+function carrierOf(r, { ix, branch, dlvs, live }) {
+  const lane = r.data?.lane, wt = wkOf(ix, r), rn = numOf(ix, r);
+  // the newest live run on its lane or worktree (both lists newest first; a tie in id number goes to the earlier record)
+  const lv = [...(lane ? ix.byLane.get(lane) || [] : []), ...(wt ? ix.byWt.get(wt) || [] : [])].filter(x => x.id !== r.id && isLive(x, live))
+    .reduce((a, x) => (!a || ix.num.get(x) > ix.num.get(a) || (ix.num.get(x) === ix.num.get(a) && ix.pos.get(x) < ix.pos.get(a)) ? x : a), null);
   if (lv) return { kind: 'run', id: lv.id, words: `carried by ${lv.id} (${lv.state})` };
   if (branch?.pr?.state === 'open') return { kind: 'pr', id: branch.pr.number, words: `carried by PR #${branch.pr.number} (open)` };
   const b = r.end?.branch, d = (dlvs || []).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state) && !x.merged && ((b && x.data?.branch === b) || (lane && x.data?.lane === lane)))
     .sort((a, b2) => idNum(b2.id) - idNum(a.id))[0];
   if (d) return { kind: 'deliverable', id: d.id, words: `carried by ${d.id} (awaiting merge)` };
   let head = r.end?.head, by = null;
-  for (const x of runs.filter(y => idNum(y.id) > idNum(r.id) && ENDED.includes(y.state)).sort((a, b2) => idNum(a.id) - idNum(b2.id))) if (head && x.data?.base === head && x.end?.head) { by = x; head = x.end.head; }
+  for (const x of ix.endedAsc) if (ix.num.get(x) > rn && head && x.data?.base === head && x.end?.head) { by = x; head = x.end.head; }
   return by ? { kind: 'later', id: by.id, words: `carried by ${by.id}, whose end commit contains this run's` } : null;
 }
 
@@ -97,20 +134,18 @@ function carrierOf(r, { runs, branch, dlvs, live }) {
  */
 export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = [], now = Date.now(), live = null, cited = null } = {}) {
   if (!run || !ENDED.includes(run.state)) return null;
-  const all = Array.isArray(items) ? items : Object.values(items), runs = all.filter(i => i.kind === 'run');
-  const rk = reviewKind(run, cited || actedOn(all)), rh = lastEv(run, ['review']);
+  const ix = indexOf(items), rk = reviewKind(run, citedOf(ix, { cited })), rh = lastEv(run, ['review']);
   const reviewed = { kind: rk, by: rh ? rh.run ?? rh.by ?? null : null, refs: run.review?.refs || [] };
-  const own = ownOf(run, facts), bname = run.end?.branch && run.end.branch !== 'HEAD' ? run.end.branch : null, row = bname ? (rows || []).find(x => x.kind === 'branch' && x.name === bname) : null;
+  const own = ownOf(run, facts), bname = run.end?.branch && run.end.branch !== 'HEAD' ? run.end.branch : null, row = bname ? rowsOf(rows).name.get(bname)?.[1] : null;
   const branch = bname ? { name: bname, exists: !!row, ahead: row?.ahead ?? null, behind: row?.behind ?? null, last_age_ms: row?.last ? now - row.last : null, pr: row?.pr ?? null } : null;
-  const wk = key(run.data?.worktree), wf = wk ? (facts?.worktrees || []).find(w => key(w.path) === wk) : null;
-  const wtRuns = wk ? runs.filter(x => key(x.data?.worktree) === wk) : [];
-  const liveIn = wtRuns.filter(x => isLive(x, live)).sort((a, b) => idNum(b.id) - idNum(a.id))[0] || null;
-  const newestEnded = wtRuns.filter(x => ENDED.includes(x.state)).sort((a, b) => idNum(b.id) - idNum(a.id))[0];
+  const wk = wkOf(ix, run), wf = wk ? wtsOf(facts).get(wk)?.[1] : null;
+  const wtRuns = wk ? ix.byWt.get(wk) || [] : [];   // newest first
+  const liveIn = wtRuns.find(x => isLive(x, live)) || null, newestEnded = wtRuns.find(x => ENDED.includes(x.state));
   const worktree = wk ? { path: run.data.worktree, exists: !!wf && !wf.missing, dirty: wf?.dirty ?? null, live: liveIn?.id ?? null } : null;
   const at = Date.parse(facts?.at ?? ''), checked_at = Number.isFinite(at) ? { at: facts.at, age_ms: now - at, stale: now - at > CHECK_STALE_MS } : null;
-  const offMain = own.n > 0 && own.on_main === 'no', carried_by = offMain ? carrierOf(run, { runs, branch: row, dlvs, live }) : null;
+  const offMain = own.n > 0 && own.on_main === 'no', carried_by = offMain ? carrierOf(run, { ix, branch: row, dlvs, live }) : null;
   const done = run.end?.outcome === 'done', drop = run.drop || null;
-  const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed: followedOf(run, runs), own, branch, worktree, carried_by, checked_at });
+  const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed: followedOf(run, ix), own, branch, worktree, carried_by, checked_at });
   if (worktree?.exists && worktree.dirty > 0 && !liveIn && newestEnded?.id === run.id) return out('dirty', `${plural(worktree.dirty, 'uncommitted file')} in ${worktree.path}, no run uses it`);
   if (own.on_main === 'gone' && own.n !== 0) return out('lost', `${own.n == null ? 'its end commit is' : plural(own.n, 'commit')} on no branch (reset or deleted)`);   // n null: the commit itself is gone
   if (offMain && !carried_by && !drop) return out('off-main', `${plural(own.n, 'commit')} not on main, nothing carries them`);
@@ -130,16 +165,16 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
  * thing between it and ready is the review of runs that left nothing off main (the tick waits for that review, lifecycle.mjs laneRules).
  */
 export function laneClosure(lane, ctx = {}) {
-  const all = Array.isArray(ctx.items) ? ctx.items : Object.values(ctx.items || {}), runs = all.filter(i => i.kind === 'run');
-  const name = typeof lane === 'string' ? lane : lane?.data?.name ?? String(lane?.id || '').replace(/^L:(?:[^/]+\/)?/, '');
-  const rec = typeof lane === 'string' ? all.find(i => i.kind === 'lane' && i.data?.name === name) || null : lane;
-  const mine = runs.filter(r => r.data?.lane === name).sort((a, b) => idNum(b.id) - idNum(a.id));
-  const cited = ctx.cited || actedOn(all), c = { ...ctx, cited };
+  const ix = indexOf(ctx.items), name = typeof lane === 'string' ? lane : lane?.data?.name ?? String(lane?.id || '').replace(/^L:(?:[^/]+\/)?/, '');
+  const rec = typeof lane === 'string' ? ix.lanes.get(name)?.[1] || null : lane;
+  const mine = ix.byLane.get(name) || [];   // newest first
+  const cited = citedOf(ix, ctx), c = { ...ctx, cited };
   const ended = mine.filter(r => ENDED.includes(r.state)), closures = ended.map(r => ({ id: r.id, ...runClosure(r, c) }));
   const liveRun = mine.find(r => isLive(r, ctx.live)) || null;
   const bname = rec?.data?.branch || ended.find(r => r.end?.branch && r.end.branch !== 'HEAD')?.end.branch || null;
-  const branch = (ctx.rows || []).find(x => x.kind === 'branch' && (x.lane?.name === name || (bname && x.name === bname))) || null;
-  const wt = rec?.data?.worktree || mine.find(r => r.data?.worktree)?.data.worktree || null, wf = wt ? (ctx.facts?.worktrees || []).find(w => key(w.path) === key(wt)) : null;
+  const rs = rowsOf(ctx.rows), byLane = rs.lane.get(name), byName = bname ? rs.name.get(bname) : null;   // the first row of either
+  const branch = (byLane && byName ? (byLane[0] < byName[0] ? byLane : byName) : byLane || byName)?.[1] || null;
+  const wt = rec?.data?.worktree || mine.find(r => r.data?.worktree)?.data.worktree || null, wf = wt ? wtsOf(ctx.facts).get(key(wt))?.[1] : null;
   const worktree = wt ? { path: wt, exists: !!wf && !wf.missing, dirty: wf?.dirty ?? null } : null;
   const why = [], other = [];
   const ahead = branch && !(branch.merged || branch.ahead === 0), dirt = worktree?.exists && worktree.dirty !== 0;
