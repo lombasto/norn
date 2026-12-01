@@ -206,7 +206,8 @@ test('S3 a lane row: opening writes &lane=, closing (chevron or Esc) drops it, w
 test('S3 the browser: ?tab=lanes&lane= opens that row in view and a reload keeps it; closing drops &lane=; &rec= and &q= mark their row', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
-    const name = (await f.get('/api/lanes?project=kestrel')).data.lanes[0].name, open = `document.querySelector('#lane-${name} .lopen')?.getAttribute('aria-expanded') === 'true'`;
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });   // a headless window is never 390 px wide by itself (CI: 492)
+    const name = (await f.get('/api/lanes?project=kestrel')).data.lanes[0].name, open =`document.querySelector('#lane-${name} .lopen')?.getAttribute('aria-expanded') === 'true'`;
     const inView = `(r => r.bottom > 0 && r.top < innerHeight)(document.getElementById('lane-${name}').getBoundingClientRect())`;
     await pg.go(`${f.url}/?project=kestrel&tab=lanes&lane=${name}`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && ${open}`, 90000), 'the linked row is open'); assert.ok(await pg.ev(inView), 'and in view');
