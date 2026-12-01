@@ -293,7 +293,7 @@ test('proc-hygiene derelicts: orphaned watchers, git, scans, kill helpers, Claud
   ];
   const d = derelicts(procs, { live: new Set([31]), now, self: -1 });
   assert.deepEqual(d.map(x => [x.pid, x.kind]), [[10, 'watcher'], [11, 'watcher'], [12, 'git'], [13, 'process-scan'], [14, 'kill-helper'], [15, 'mail-hook'], [16, 'shell'], [40, 'git']]);
-  assert.match(derelictLine(d.find(x => x.pid === 12)), /^derelict git pid 12 git\.exe: parent 998 gone, no live run above it, 5\.0 h old, suspended at birth \(1 thread, no CPU\): stop it/);
+  assert.match(derelictLine(d.find(x => x.pid === 12)), /^derelict git pid 12 git\.exe: parent 998 gone, no live run above it, 5\.0 h old, suspended at birth \(1 thread, no CPU\): stop it \(taskkill \/PID 12 \/F \| kill 12\)$/, 'the advice ends one process, never taskkill /T (RM-a-90)');
   assert.doesNotMatch(d.find(x => x.pid === 10).evidence, /suspended/);
 });
 
@@ -314,7 +314,7 @@ test('S5 doctor strays: old headless browsers / node in an ended run\'s worktree
   ];
   const s = strays(procs, { live: new Set([30]), ended: [{ run: 'RUN-7', worktree: 'c:/wt/vis', ts: 'x' }], now, self: -1 });
   assert.deepEqual(s.map(x => [x.pid, x.kind, x.run]), [[10, 'browser', null], [11, 'browser', null], [40, 'node', 'RUN-7']]);
-  assert.match(strayLine(s[2]), /pid 40 node\.exe 9 h old, no live run \(worktree of ended RUN-7\)/);
+  assert.match(strayLine(s[2]), /pid 40 node\.exe 9 h old, no live run \(worktree of ended RUN-7\): stop it \(taskkill \/PID 40 \/F \| kill 40\)$/);
 });
 
 test('S5 durable lane output: a --notes path under a gitignored folder of the worktree = a recorded start warning; elsewhere none', async () => {
