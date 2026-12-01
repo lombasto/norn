@@ -95,8 +95,8 @@ test('headcount: every project whatever the page shows; the other home from its 
     assert.deepEqual([h.norn.queued, h.norn.held], [1, 0]);
     assert.deepEqual(h.norn.own, [], 'max_sol / max_astra are Codex sub-caps, no executor of their own');
     assert.deepEqual(h.norn.projects, [
-      { project: 'kestrel', workers: 0, merge: 0, codex: 1, own: 0, queued: 0, held: 0, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0 },
-      { project: 'other', workers: 0, merge: 1, codex: 1, own: 0, queued: 1, held: 0, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0 }]);
+      { project: 'kestrel', workers: 0, merge: 0, codex: 1, own: 0, queued: 0, held: 0, pause: null, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0 },
+      { project: 'other', workers: 0, merge: 1, codex: 1, own: 0, queued: 1, held: 0, pause: null, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0 }]);
     assert.deepEqual(h.homes, [{ home: 'b', name: null, running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0,
       by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0 }],
       polled_at: t0, fetched_at: t0, fetch_error: null, stale: false, caps: { claude: 8, merge: 1, codex: 2, at: t0 } }]);
@@ -109,6 +109,13 @@ test('headcount: every project whatever the page shows; the other home from its 
     fs.writeFileSync(path.join(O, 'PAUSED'), 'queue\n');
     const held = (await headOf(f)).norn;
     assert.deepEqual([held.held, held.projects.map(p => p.held)], [1, [0, 1]]);
+    assert.deepEqual(held.projects.map(p => p.pause), [null, 'all'], "S5: each project's effective pause mode (a hand-made PAUSED file is all)");
+    // S5: a paused project with an empty queue reads paused while another is shown (the page shows other); a check-ins pause holds nothing but is said
+    fs.writeFileSync(path.join(O, 'PAUSED'), JSON.stringify({ mode: 'checkins', by: 'owner', at: t0 }));
+    fs.writeFileSync(path.join(S, 'PAUSED'), JSON.stringify({ mode: 'queue', by: 'owner', at: t0 }));
+    const modes = (await f.get('/api/strip?project=other')).data.headcount.norn;
+    assert.deepEqual(modes.projects.map(p => [p.project, p.pause, p.queued, p.held]), [['kestrel', 'queue', 0, 0], ['other', 'checkins', 1, 0]]);
+    fs.writeFileSync(path.join(O, 'PAUSED'), 'queue\n'); fs.rmSync(path.join(S, 'PAUSED'));
     // the heartbeat late; no receipt at all; the fetch failed
     fs.writeFileSync(path.join(S, 'homes', 'b', 'seen.json'), JSON.stringify({ polled_at: hb(3600e3), held: {} }) + '\n');
     const late = (await headOf(f)).homes[0];
