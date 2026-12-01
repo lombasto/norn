@@ -126,6 +126,10 @@ export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {},
     branch: fnOf(branches, null), sha: fnOf(shas, null), doc: fnOf(docs, false), hasInstall, idle: { days: 7, now: 3, ...idle }, stuck: stuckPolicy(policy) };   // META-CATCH S1: policy.stuck
 }
 
+// DEC-a-808: when main got a deliverable, for the stuck fold's merge of a branch on main with no time of its own (no git call: the
+// row's merge, its merged PR's, else the supersede)
+const mainTsOf = d => Date.parse(d.merged_at || (d.prs || []).find(p => p.merged_at)?.merged_at || d.superseded?.at || '') || null;
+
 /** the runs, DLVs and branches an item's links reach (a lane brings its runs + DLVs) */
 export function reach(node, W) {
   const L = linksOf(node.links);
@@ -141,7 +145,7 @@ export function reach(node, W) {
     const sup = !!d.superseded || d.record_state === 'superseded', onMain = sup || d.state === 'merged' || d.state === 'installed';   // unknown = cannot tell: not on main
     const tgtInstall = W.hasInstall && d.target !== 'main';
     br.set(d.branch, { name: d.branch, dlv: d.id, state: sup ? 'superseded' : d.state, on_main: onMain, at_target: sup || (tgtInstall ? d.state === 'installed' : onMain),
-      days: d.days ?? null, ts: Date.parse(d.done_utc || '') || null, merges: d.merges.map(Date.parse) });
+      days: d.days ?? null, ts: Date.parse(d.done_utc || '') || null, merges: d.merges.map(Date.parse), on_main_ts: onMain ? mainTsOf(d) : null });
   }
   for (const b of L.branch) if (!br.has(b)) {
     const g = W.branch(b);
