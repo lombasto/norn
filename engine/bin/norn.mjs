@@ -107,13 +107,13 @@ import { RUST_PARTS, ensureParts, partsOf, graphReads } from '../lib/rustbin.mjs
 import { voiceRoute } from '../lib/slop/voice.mjs';
 import { scopeCheck, denyJson } from '../lib/scope.mjs';
 import { dupOf, dupMessage } from '../lib/dupdirs.mjs';
-import { sourceQuestion, SourceError } from '../lib/qsource.mjs';
+import { sourceQuestion, SourceError, sourceOf, openFromSource } from '../lib/qsource.mjs';
 import { BILLING_MODES, BILLING_NAMES, billingChanges, billingLine, isApi, usdCap } from '../lib/billing.mjs';
 import { PauseError, setPause, pauseRun, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll, pausedHandoffs } from '../lib/pause.mjs';
 import { PAUSE_MODES, pauseFiles, readPause } from '../lib/pausemode.mjs';
 
 const USAGE = {
-  'add question': 'norn rec add question --lane L --title T [--body TEXT | --body-file F] [--from-source "<file>#<section>"] [--option "key|text|cost"]... [--recommend "key|why"] [--class i..v] [--blocks a,b] [--source S] [--owner-only]    (list every real alternative - 3-4 where they exist; never trim to two, never pad with a fake one. --from-source copies every alternative the section lists, verbatim, and records the file + section; an --option next to it is marked "added by <you>")',
+  'add question': 'norn rec add question --lane L --title T [--body TEXT | --body-file F] [--from-source "<file>#<section>"] [--option "key|text|cost"]... [--recommend "key|why"] [--class i..v] [--blocks a,b] [--source S] [--owner-only] [--new]    (list every real alternative - 3-4 where they exist; never trim to two, never pad with a fake one. --from-source copies every alternative the section lists, verbatim, and records the file + section; an --option next to it is marked "added by <you>". exit 3 = the lane has an open question from the same file + section: supersede that one, or --new to post it anyway)',
   'add decision': 'norn rec add decision --lane L --question Q --choice C --why W [--cost C] [--source S] [--answers Q-n --owner-words "<owner words, verbatim>" | --not-an-answer] [--notify] [--on-runs RUN-1,RUN-2] [--paths a/b.mjs,c] [--approach-review RM-n]    (exit 3 = an owner pick on a lane with an open Q: name it with --answers, or --not-an-answer)',
   'add directive': 'norn rec add directive --text T --via dashboard|talk|chat [--scope a,b] [--paths a/b.mjs,c] [--expires UTC] [--new]    (owner contexts only; exit 3 = it restates an active DIR: supersede that one, or --new to create anyway)',
   'add waiver': 'norn rec add waiver --rule K2 --scope <fingerprint | path glob> --why W [--until ISO] [--q Q-n]    (owner / controller: a slop finding that may stay; a check-in only with --q, the answered Q whose ruling is the waiver)',
@@ -139,7 +139,7 @@ const USAGE = {
 };
 const COMMON = ['state', 'project', 'as'];
 const FLAGS = {
-  'add question': ['lane', 'title', 'body', 'body-file', 'from-source', 'option*', 'recommend', 'class', 'blocks', 'source', 'owner-only!'],
+  'add question': ['lane', 'title', 'body', 'body-file', 'from-source', 'option*', 'recommend', 'class', 'blocks', 'source', 'owner-only!', 'new!'],
   'add decision': ['lane', 'question', 'choice', 'why', 'cost', 'source', 'answers', 'owner-words', 'not-an-answer!', 'notify!', 'on-runs', 'paths', 'approach-review'],
   'add directive': ['text', 'via', 'scope', 'paths', 'expires', 'new!'],
   'add waiver': ['rule', 'scope', 'why', 'until', 'q'],
@@ -1728,6 +1728,10 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
       const dup = dupOf(st().items, ev.data.text ?? '');
       if (dup && !flags.new) { err('error: ' + dupMessage(dup)); return 3; }
       if (dup) ev.data.distinct_from = [dup.id];
+    }
+    if (cmd === 'add question' && !flags.new) {   // DIR-b-38: a question the lane already holds open from the same file + section (origin, or a file#section source)
+      const src = sourceOf(ev.data), open = openFromSource(st().items, ev.data.lane, src);
+      if (open.length) { err(`error: ${open.map(q => `${q.id} (${q.data.title})`).join(', ')} open from ${src.file}#${src.section}: it restates an open question: supersede that one, or --new`); return 3; }
     }
     let views = { refused: [] };
     const e = record(state, ev, { views: vpaths, onViews: v => { views = v; } });
