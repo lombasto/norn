@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { stuckTimeline, stuckOf, stuckSweep, stuckProbe, stuckWake, stuckRefusal, reviewBrief, replayLines, readStuck } from '../engine/lib/stuck.mjs';
 import { worldOf, derive, renderItem, reach } from '../engine/lib/roadmap.mjs';
 import { record } from '../engine/lib/records.mjs';
+import { parseReady } from '../engine/lib/ready.mjs';
+import { readScope } from '../engine/lib/collide.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
@@ -184,5 +186,7 @@ test('review brief + replay: the brief names the first diagnosis, the stop reaso
   assert.match(b, /## The first diagnosis\nRUN-\d+ \(FIX, stopped\): the diagnosis: cause A/);
   assert.match(b, /Is the approach wrong\?/); assert.match(b, /Which diagnosed cause is still open\?/); assert.match(b, /--approach-review RM-7/);
   assert.match(b, /role worker, stage APPROACH-REVIEW\) you may record exactly this one decision yourself; the owner may record it too/, 'DEC-a-682 item 5: the run records it');
+  const r = parseReady(b);   // claim-scope S1: three Ready lines of their own, a Scope that claims no path
+  assert.equal(r.tests, 'none'); assert.equal(r.done, 'the decision recorded.'); assert.deepEqual(r.missing, []); assert.deepEqual(readScope(r.scope).scope, []);
   assert.deepEqual(replayLines([node], W, W.stuck, reach), [`RM-7: ${iso(T0 + 5 * H).slice(0, 16)}Z stopped_rounds = 3`, `RM-7: ${iso(T0 + 72 * H).slice(0, 16)}Z days_without_merge = 3`]);
 });

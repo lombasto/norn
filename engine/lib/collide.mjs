@@ -29,9 +29,10 @@ const few = (xs, n = 8, room = 200) => {
 const bound = s => (s.length > WHY_MAX ? `${s.slice(0, WHY_MAX - 3)}...` : s);
 
 // ---------- the claim overlap of two homes (moved from claims.mjs; its results are unchanged) ----------
-// no Scope: line = the whole repo (multi-home SPEC 5, DECIDED: the safe reading)
-export const scopeOf = c => [...(c.scope?.length ? c.scope : ['**']), ...(c.touched || [])];
-export const wholeRepo = c => !c.scope?.length || (c.scope.length === 1 && c.scope[0] === '**');
+// no Scope: line = the whole repo (multi-home SPEC 5, DECIDED: the safe reading); `none: true` (Scope: none) = no path, only its touched files.
+// A claim of an engine before claim-scope S1 has no `none` and reads as before; such an engine reads a none claim (scope []) as the whole repo
+export const scopeOf = c => [...(c.none ? [] : c.scope?.length ? c.scope : ['**']), ...(c.touched || [])];
+export const wholeRepo = c => !c.none && (!c.scope?.length || (c.scope.length === 1 && c.scope[0] === '**'));
 /** the overlap of two work claims: null | { kind: item | branch | scope, what: [the other's items / branch / globs that meet mine] } */
 export function overlapOf(a, b) {
   if (a.project !== b.project || a.home === b.home) return null;
@@ -54,11 +55,13 @@ export const collidePolicy = policy => pol(policy?.collide);
 /** a Scope word that names files: holds a '/', a wildcard, or ends in a file extension */
 export const pathToken = w => /[/*?]/.test(w) || /\.[A-Za-z0-9]{1,8}$/.test(w);
 /** the Scope words of parseReady -> { scope: [globs] | [] (`none` first: writes nothing) | null (no words, or prose words beside the
- *  paths: "the files SPEC.md gives NAV (engine/dash/** at most)" bounds a list kept elsewhere - it is no list itself) } */
+ *  paths: "the files SPEC.md gives NAV (engine/dash/** at most)" bounds a list kept elsewhere - it is no list itself), none, paths: the
+ *  path tokens alone (a work claim's globs: a prose word is never a glob; none or no path token = [] ) } */
 export function readScope(words = []) {
-  if (!words.length) return { scope: null, why: 'no Scope: line' };
-  if (/^none$/i.test(words[0])) return { scope: [] };
-  return words.every(pathToken) ? { scope: words } : { scope: null, why: `prose in the Scope line (${words.filter(w => !pathToken(w)).slice(0, 4).join(' ')})` };
+  if (!words.length) return { scope: null, none: false, paths: [], why: 'no Scope: line' };
+  if (/^none$/i.test(words[0])) return { scope: [], none: true, paths: [] };
+  const paths = words.filter(pathToken);
+  return paths.length === words.length ? { scope: words, none: false, paths } : { scope: null, none: false, paths, why: `prose in the Scope line (${words.filter(w => !pathToken(w)).slice(0, 4).join(' ')})` };
 }
 export const UNREADABLE = 'no machine-readable Scope: territory is judged from changed files only';
 
