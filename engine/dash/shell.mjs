@@ -48,7 +48,7 @@ export const routeTab = id => (id === 'adopt' || TABS.some(t => t[0] === id) ? i
 const href = (project, id) => esc(`?project=${encodeURIComponent(project ?? '')}&tab=${id}`);
 const badge = n => (n ? `<span class="count" aria-label="${n} need you">${n}</span>` : '');
 const dot = (st, words) => (st === 'warn' || st === 'bad' ? `<span class="dot tone-${st}" role="img" aria-label="${esc(words)}"></span>` : '');
-// ui-pass S2: the one go-to box (goto.mjs parses it, index.html gotoOpen opens it) - at the end of the bar, in the More sheet on a phone
+// ui-pass S2: the one go-to box (goto.mjs parses it, index.html gotoOpen opens it) - at the end of the bar from 900 px up, in the More sheet below
 // (base.css shows one of the two). o.goto: { text, miss } keeps the typed text across a repaint and shows a miss on the box's own line
 const goto = (id, g = {}) => `<form class="goto" role="search" data-goto><input id="${id}" type="search" name="q" aria-label="Go to" placeholder="go to" autocomplete="off" spellcheck="false" value="${esc(g.text ?? '')}">${g.miss ? `<div class="goto-miss" role="status">not found: ${esc(g.miss)}</div>` : ''}</form>`;
 /** the bar: 4 links + the More button + the go-to box. o: { project, needs, health: { spend|slop|tests|context: 'ok'|'warn'|'bad'|null }, goto } */
