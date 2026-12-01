@@ -19,7 +19,6 @@ import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
 import { guardRows } from '../engine/lib/guard.mjs';
-import { slopCmd } from '../engine/lib/slop/cli.mjs';
 import { waitFor } from './helpers/wait.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -267,12 +266,10 @@ function brokenRoot() {
   return root;
 }
 const s7 = s => s.slice(0, 7);
-/** `norn slop check --ci ...` on a checkout with no project and no state, as a CI runner has it, in this process with recorded tool
- * output (noTool): the same { status, stdout, stderr } as slopCli, and no pinned tool is installed or downloaded (CI 46569633207) */
+/** `norn slop check --ci ...` on a fresh META_ROOT that holds only a project with LS off (lsOff): the check installs and downloads no scanner (CI 46569633207) */
 function slopCi(repo, ...a) {
-  const o = [], e = [];
-  const status = slopCmd(['check', '--repo', repo, '--ci', ...a], { out: s => o.push(s + '\n'), err: s => e.push(s + '\n'), tool: noTool });
-  return { status, stdout: o.join(''), stderr: e.join('') };
+  const root = mkTmp('meta-slopgate-root-');
+  return slopCli(repo, { META_ROOT: root }, '--ci', '--project', projectFile(lsOff(root), repo), ...a);
 }
 
 test('F1: --diff prints the resolved commits (merge base..head), the files checked and the rules that ran - never the typed text or a null branch', () => {
@@ -415,7 +412,7 @@ test('daily: the digest line and the report name the run ends the voice could no
   assert.match(voiceOnly.line, /second voice: could not run 3 of 4/); assert.doesNotMatch(voiceOnly.line, /Rust unchecked/);
 });
 
-test('slop-ci-waivers: --ci with no project and no state honours a slop-waivers.json entry at the merge base (exit 0); an uncovered manifest or an entry the branch adds itself is a BLOCK (exit 1)', () => {
+test('slop-ci-waivers: --ci on a fresh META_ROOT (no waiver record) honours a slop-waivers.json entry at the merge base (exit 0); an uncovered manifest or an entry the branch adds itself is a BLOCK (exit 1)', () => {
   const entry = { id: 'WVR-a-14', rule: 'K20', scope: 'crates/ok/Cargo.*', why: 'serde approved', by: 'controller', at: '2026-11-28T01:33:33Z' };
   const repo = repoWith({ 'slop-waivers.json': `{ "waivers": [\n  ${JSON.stringify(entry)}\n] }\n` });
   git(repo, 'checkout', '-q', '-b', 'feat/x'); commit(repo, { 'crates/ok/Cargo.toml': '[package]\nname = "ok"\n[dependencies]\nserde = "1.0"\n' }, 'covered');
