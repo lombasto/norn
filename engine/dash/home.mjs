@@ -155,6 +155,35 @@ const UNDO_SAID = { revoke: 'revoke the directive', stop: 'withdraw the queued r
 export const sendKey = (e, coarse) => e.key === 'Enter' && !e.shiftKey && !e.isComposing && !coarse;
 // the owner's words in the thread from the tap on, until the server's own line replaces them
 export const sendingRow = text => `<li class="ev ev-you ev-sending" data-cat="chat"><div class="who">you · sending ...</div><div class="bubble txt">${esc(text)}</div></li>`;
+// inbox-live S4 (owner: "I got a 'missing token, reload dashboard'"): the page's one POST. The dashboard makes its token anew at every
+// start; a POST refused for its token (403 stale_token) renews it from the page's own origin (GET /api/token) and goes once more - one
+// renewal for the sends refused together, none when another send renewed it meanwhile. A renewal that fails leaves the send refused:
+// e.stale, a reason without the word token (the box keeps the words; failNote offers a reload that keeps them). fetch: the page's (a
+// test's fake); renew(): ahead of a send (the stream told of a restart); sending(): the POSTs in flight (the self-reload waits for them).
+const STALE_SAY = 'this page is older than the running dashboard and could not catch up with it';
+export function createPost({ fetch, token }) {
+  let cur = token, renewing = null, n = 0;
+  const renew = () => renewing ??= Promise.resolve().then(async () => { const r = await fetch('/api/token', { cache: 'no-store' }), d = await r.json();
+    if (!r.ok || typeof d?.token !== 'string') throw new Error(d?.error || String(r.status)); cur = d.token; return d; }).finally(() => { renewing = null; });
+  const once = async (p, body, t) => { const r = await fetch(p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dash-token': t }, body: JSON.stringify(body) }); return { r, d: await r.json() }; };
+  const stale = (r, d) => r.status === 403 && d?.stale_token === true, staleErr = d => Object.assign(new Error(STALE_SAY), { status: 403, body: d, stale: true });
+  async function post(p, body) {
+    n++;
+    try {
+      const used = cur; let { r, d } = await once(p, body, used);
+      if (stale(r, d)) { if (cur === used) await renew().catch(() => { throw staleErr(d); }); ({ r, d } = await once(p, body, cur)); if (stale(r, d)) throw staleErr(d); }
+      if (!r.ok) throw Object.assign(new Error(d.error || r.status), { status: r.status, body: d });   // body: a refusal's data (a 409's dup)
+      return d;
+    } finally { n--; }
+  }
+  return { post, renew, sending: () => n };
+}
+// a page older than the running dashboard says so in one quiet line (#newer) and reloads by itself once nothing would be lost;
+// reloadHold names the first thing it waits for (null: nothing - it reloads now). "reload now" keeps the drafts.
+const HOLD = { sending: 'your send is answered', overlay: 'the open panel is closed', unsaved: 'no box holds unsaved text', typing: 'you stop typing' };
+export const reloadHold = ({ sending = 0, overlay = false, unsaved = false, typing = false } = {}) => (sending ? HOLD.sending : overlay ? HOLD.overlay : unsaved ? HOLD.unsaved : typing ? HOLD.typing : null);
+export const newerLine = hold => `This page is older than the running dashboard · ${!hold ? 'reloading ...' : `it reloads by itself once ${esc(hold)} · <button class="lnk" data-act="reload-keep" title="Reload this page now: ${hold === HOLD.typing ? 'what you typed is kept' : 'your drafts are kept, what is no draft is not'}">reload now</button>`}`;
+export const reloadBtn = '<button class="ghost" data-act="reload-keep">Reload (your text is kept)</button>';   // beside a send refused for good
 function card(e, ctx) {
   const at = fmtTime(e.ts);
   if (e.kind === 'you') return `<div class="who">you · ${at}</div><div class="bubble txt">${inline(e.text)}</div>`;

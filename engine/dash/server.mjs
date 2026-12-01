@@ -136,7 +136,7 @@ const line = s => String(s).replace(/[\r\n\u0000-\u001f]+/g, ' ').trim();
 const read = (p, fallback = '') => { const t = readText(p); return t === null ? fallback : t; };
 /** the async read: missing -> fallback; the text lands in the request's snapshot (a second read() of it is a lookup) */
 const readA = async (p, fallback = '') => { const t = await readTextA(p); return t === null ? fallback : t; };
-const NO_STATE = /^\/api\/(remote|adopt\/repos|timing)$/;   // GET routes that read no project state: no snapshot to prime
+const NO_STATE = /^\/api\/(remote|adopt\/repos|timing|token)$/;   // GET routes that read no project state: no snapshot to prime
 async function tail(p, count) {
   const text = await readA(p, null);
   if (text === null) return [];
@@ -192,6 +192,9 @@ export function createDashboard(o) {
   const codexDir = o.codexDir ?? path.join(home, '.codex', 'sessions');
   const ART = o.artDir ?? path.join(DASH, 'norn', 'art');   // the Norn art drop-in folder (tests point it at a temp dir)
   const platform = o.platform ?? nativePlatform(), token = randomBytes(24).toString('hex');
+  // inbox-live S4: boot marks this start - the page and the state stream's hello carry it, so a page loaded before a restart knows it is
+  // older (and renews its token from its own origin: GET /api/token); a restart makes a new token, as before
+  const boot = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
   // META-CONTROLLER C6 (SPEC sec. 5): dash.remote on = a host allow-list + the proxy's identity header + paired devices; off (null) = as before
   const remote = metaRootDir ? remoteOf(machine) : null, pairing = remote ? createPairing({ file: devicesFile(metaRootDir) }) : null;
   const postsPerMin = o.remotePostsPerMin ?? POSTS_PER_MIN, writes = new Map();
@@ -1348,7 +1351,7 @@ export function createDashboard(o) {
   }
 
   // ---------- state stream: record appends + flags pushed to the page, so it never polls ----------
-  const STREAM_MAX = 16, streams = createStreams({ pollMs: o.streamPollMs ?? 1000, pulseMs: o.streamPulseMs ?? 15000, deriveMs: o.deliverablesTtlMs ?? 60000, lingerMs: o.streamLingerMs ?? 10000, max: STREAM_MAX });
+  const STREAM_MAX = 16, streams = createStreams({ pollMs: o.streamPollMs ?? 1000, pulseMs: o.streamPulseMs ?? 15000, deriveMs: o.deliverablesTtlMs ?? 60000, lingerMs: o.streamLingerMs ?? 10000, max: STREAM_MAX, boot });
   const RECORD_FILES = [...new Set(Object.values(KINDS).map(k => k.file || 'records'))];
   // META-DASH-ASYNC R1: the hub polls on its own timers, which inherit the opening request's snapshot (AsyncLocalStorage) - each call
   // runs in a fresh one (a stale snapshot would hide every flip); the kick primes its project first (its derivations then read memory)
@@ -2077,8 +2080,11 @@ data: ${JSON.stringify(l)}
           tr.prime = performance.now() - t;
         }
         if (route === '/api/timing') return send(200, { slow: timing.slow, stalls: timing.stalls, slow_ms: o.slowMs ?? 1000, stall_ms: o.stallMs ?? 250, file: timingFile(), file_lost: timing.lost, file_error: timing.error });
-        if (route === '/') return send(200, (await readA(path.join(DASH, 'index.html'))).replace('data-asset="wordmark"', `data-asset="wordmark"${(await existsA(path.join(ART, 'wordmark.png'))) ? ' src="/norn/art/wordmark.png"' : ''}`).replace('__TOKEN__', JSON.stringify(token)).replace('__REMOTE__', JSON.stringify(who.device ? { device: who.device.id, name: who.device.name } : null)), 'text/html; charset=utf-8');
+        if (route === '/') return send(200, (await readA(path.join(DASH, 'index.html'))).replace('data-asset="wordmark"', `data-asset="wordmark"${(await existsA(path.join(ART, 'wordmark.png'))) ? ' src="/norn/art/wordmark.png"' : ''}`).replace('__TOKEN__', JSON.stringify(token)).replace('__BOOT__', JSON.stringify(boot)).replace('__REMOTE__', JSON.stringify(who.device ? { device: who.device.id, name: who.device.name } : null)), 'text/html; charset=utf-8');
         if (route === '/api/remote' && remote) return send(200, remoteView(who));
+        // inbox-live S4: a page loaded before a restart renews its token here. Its own origin only: the checks above refused another Host /
+        // Origin, a cross-site fetch and an unpaired device; another port or a typed address is refused here; no CORS header, so no other origin reads it
+        if (route === '/api/token') { const s = req.headers['sec-fetch-site']; if (s !== undefined && s !== 'same-origin') throw fail(403, 'The token is for this page only'); return send(200, { token, boot }); }
         if (route === '/ui.mjs' || route === '/docs.mjs' || route === '/prose.mjs' || route === '/ledger.mjs' || route === '/adopt.mjs' || route === '/home.mjs' || route === '/shell.mjs' || route === '/cells.mjs' || route === '/cards.mjs' || route === '/widgets.mjs' || route === '/insparts.mjs' || route === '/subviews.mjs' || route === '/terms.mjs' || route === '/guardparts.mjs' || route === '/docparts.mjs' || route === '/activity.mjs' || route === '/testparts.mjs' || route === '/diffview.mjs') return send(200, await readA(path.join(DASH, route.slice(1))), 'text/javascript; charset=utf-8');
         if (route === '/code-map/') { const r = graphMapPage(one(url).state, req.headers['if-none-match']); res.writeHead(r.status, r.headers); return void res.end(r.body); }   // Code > Map: the import-graph map (codemapgraph.mjs) under its sandboxed CSP
         if (route === '/lib/testcmd.mjs') return send(200, await readA(path.join(DASH, '..', 'lib', 'testcmd.mjs')), 'text/javascript; charset=utf-8');   // activity.mjs's one lib import (TEST-GOVERNANCE S1: the test-command classifier)
@@ -2154,7 +2160,7 @@ data: ${JSON.stringify(l)}
         throw fail(404, 'Not found');
       }
       if (req.method !== 'POST') throw fail(405, 'Method not allowed');
-      if (req.headers['x-dash-token'] !== token) throw fail(403, 'Missing dashboard token. Reload the page.');
+      if (req.headers['x-dash-token'] !== token) throw Object.assign(fail(403, 'Missing dashboard token. Reload the page.'), { body: { stale_token: true } });   // stale_token: the page renews it (GET /api/token) and sends once more
       if (who.device) {   // C6: a paired phone's write names its Origin (CSRF) and is rate-limited per device
         if (req.headers.origin !== who.origin) throw fail(403, 'Cross-origin request refused');
         const now = Date.now(), w = writes.get(who.device.id);
@@ -2231,5 +2237,5 @@ data: ${JSON.stringify(l)}
     await Promise.all([...chats.values()].map(c => c.close())); if (acct.worker) await acct.worker.terminate().catch(() => {});
     await Promise.all([...insWorkers].map(w => w.terminate()));
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
-  return { server, token, feeds, streams, close, staleMs: STALE_MS, accountRefresh: () => acct.running || accountRefresh() };
+  return { server, token, boot, feeds, streams, close, staleMs: STALE_MS, accountRefresh: () => acct.running || accountRefresh() };
 }

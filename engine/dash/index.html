@@ -35,6 +35,7 @@
 <div class="sstrip" id="status-strip" aria-label="Status"></div>
 <div id="more-sheet" hidden></div>
 <div id="error" role="alert"></div>
+<div id="newer" class="small" role="status" hidden></div>
 <div id="dupask" hidden></div>
 <main id="main"></main>
 <aside id="setview" class="drawer wide" hidden role="dialog" aria-label="Settings">
@@ -61,7 +62,7 @@
       <button class="ghost" id="dvpip-copy" title="Copy the diff as text">Copy</button><i data-close="id=&quot;dvpip-close&quot;"></i></div></div>
   <div class="dvpip-body" id="dvpip-body"></div>
 </aside>
-<script>const TOKEN = __TOKEN__, REMOTE = __REMOTE__;</script>
+<script>const TOKEN = __TOKEN__, REMOTE = __REMOTE__, BOOT = __BOOT__;</script>
 <script type="module">
 import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount } from '/ui.mjs';
 import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody } from '/pages/roadmap.mjs';
@@ -92,7 +93,7 @@ import { badgeCount, badgeLabel, bestAction, orcLine, mayAppear, logAppearance, 
 import { createScheduler } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { poolLine } from '/widgets.mjs';
-import { renderThread, pickProject, threadOnly, chatState, chatStateClass, slashMenu, HOME_FILTERS, sendKey, sendingRow } from '/home.mjs';
+import { renderThread, pickProject, threadOnly, chatState, chatStateClass, slashMenu, HOME_FILTERS, sendKey, sendingRow, createPost, reloadHold, newerLine, reloadBtn } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
 const step = n => { document.body.dataset.step = n; };
 step('imports');
@@ -108,8 +109,9 @@ const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeFilter
 // META-ROADMAP S2b: the Roadmap view (tree / board) - the hash first, else this viewer's last choice, else the tree (also on a phone)
 S.rm.view = S.rm.view || (() => { try { return localStorage.getItem('meta-rmview'); } catch { return null; } })() || null;
 const get = async p => { const r = await fetch(p); const d = await r.json(); if (!r.ok) throw new Error(d.error || r.status); return d; };
-const post = async (p, body) => { const r = await fetch(p, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dash-token': TOKEN }, body: JSON.stringify(body) });
-  const d = await r.json(); if (!r.ok) throw Object.assign(new Error(d.error || r.status), { status: r.status, body: d }); return d; };   // body: a refusal's data (a 409's dup)
+// inbox-live S4: every POST goes through home.mjs createPost - a token refused after a dashboard restart is renewed from this origin and the
+// send goes once more (fetch looked up at each call: a test wraps it); a send settling may free a waiting self-reload (newerSoon)
+const P = createPost({ fetch: (u, o) => fetch(u, o), token: TOKEN }), post = (p, body) => P.post(p, body).finally(() => newerSoon(0));
 // META-UX-BUILD S6: the sheet's ticks live in S.fixall (a re-render keeps them); the count = ticked + picked findings
 const fxKeys = () => { if (S.fixall) S.fixall.keys = new Set([...document.querySelectorAll('#fixall input[data-fx-key]:checked')].map(x => x.dataset.fxKey)); };
 function fxCount() {
@@ -307,7 +309,7 @@ function draftNote(el) {
 }
 // drop the drafts of a tab (null: any tab), all of them or the one keyed k, in any project
 function draftDrop(tab, k) { for (const id of [...S.drafts.keys()]) if ((tab === null || id.startsWith(tab + '|')) && (k === undefined || id.endsWith('|' + k))) S.drafts.delete(id); }
-document.addEventListener('input', e => draftNote(e.target));
+document.addEventListener('input', e => { S.typedAt = Date.now(); draftNote(e.target); });   // typedAt: a hand still typing holds the self-reload (S4)
 function draftsKeep() { const a = document.activeElement; return draftEl(a) ? { focus: draftKey(a), sel: [a.selectionStart, a.selectionEnd] } : {}; }
 function draftsRestore(keep) {
   for (const el of document.querySelectorAll('#main input, #main textarea')) {
@@ -403,21 +405,21 @@ document.addEventListener('focusout', e => { if (e.target.id === 'chat-text') se
 document.addEventListener('toggle', e => { if (e.target.classList?.contains('hpick')) S.pickOpen = e.target.open; }, true);
 // inbox-live S1: a message on its way stands in the thread at once (marked "sending") until the thread's own line replaces it; a second
 // Enter in flight sends nothing; a send the server refused keeps its words and says why over the box (both survive a repaint: chatPaint)
-const chatOut = { text: null, fail: '' };
+const chatOut = { text: null, fail: '', stale: false };
 function chatPaint() {
   for (const el of document.querySelectorAll('#thread .ev-sending, #chat-fail')) el.remove();
   if (chatOut.text !== null) $('#thread ol.thread')?.insertAdjacentHTML('beforeend', sendingRow(chatOut.text));
-  if (chatOut.fail && $('.composer')) { const n = document.createElement('div'); n.id = 'chat-fail'; n.className = 'small qfail'; n.setAttribute('role', 'alert'); n.textContent = 'Not sent: ' + chatOut.fail; $('.composer').append(n); }
+  if (chatOut.fail && $('.composer')) { const n = document.createElement('div'); n.id = 'chat-fail'; n.className = 'small qfail'; n.setAttribute('role', 'alert'); n.textContent = 'Not sent: ' + chatOut.fail; if (chatOut.stale) n.insertAdjacentHTML('beforeend', ' ' + reloadBtn); $('.composer').append(n); }   // S4: a page too old to send
   const btn = $('[data-act="chat-send"]'); if (btn) btn.disabled = chatOut.text !== null;
 }
 async function chatSend() {
   const t = $('#chat-text'), text = t?.value.trim(); if (!text || chatOut.text !== null) return;
-  chatOut.text = text; chatOut.fail = ''; chatPaint(); const sc = homeScroller(); if (sc) sc.scrollTop = sc.scrollHeight;   // the owner's own words: in view
+  chatOut.text = text; chatOut.fail = ''; chatOut.stale = false; chatPaint(); const sc = homeScroller(); if (sc) sc.scrollTop = sc.scrollHeight;   // the owner's own words: in view
   // a live line may have re-painted the composer while the post was in flight: clear the one on the page now
   try { const r = await post('/api/chat/send', { project: S.project, text }); const cur = $('#chat-text'); if (cur && cur.value.trim() === text) cur.value = ''; draftDrop('controller', '#chat-text'); err('');
     chatOut.text = null; if (r?.command) await render(true); else if ($('#thread')) await paintThread();   // the thread's own line takes the mark's place
     const st = $('#chat-state'); if (st) { st.textContent = r?.queued ? 'sent - waiting in Norn until the chat restarts ...' : 'sent - the controller is on it ...'; st.className = 'small chat-live'; } }
-  catch (e) { chatOut.fail = e.message; err('Not sent: ' + e.message); }
+  catch (e) { chatOut.fail = e.message; chatOut.stale = !!e.stale; err('Not sent: ' + e.message); }
   finally { chatOut.text = null; chatPaint(); }
 }
 document.addEventListener('keydown', e => { if (e.target.id !== 'chat-text') return; const m = $('#slash-menu');
@@ -518,13 +520,44 @@ function openStream() {
   if (stream) stream.close();
   S.quietBy = {}; S.live = false;
   const es = stream = new EventSource(`/api/stream?project=${encodeURIComponent(S.project)}`);
-  es.addEventListener('hello', () => { S.live = true; sched.poke('all'); });
+  es.addEventListener('hello', m => { S.live = true; sched.poke('all'); let d = {}; try { d = JSON.parse(m.data); } catch {} if (d.boot && d.boot !== bootSeen) newerSeen(d.boot); });   // S4: a new start mark
   for (const k of ['rec', 'pulse', 'derived', 'reset']) es.addEventListener(k, m => { let d = {}; try { d = JSON.parse(m.data); } catch {} for (const x of keysOf(k, d)) sched.poke(x);
     if (k === 'pulse' && S.tab === 'inbox' && $('#main .qlive')) sched.poke('runs'); });   // inbox-live S2: a run beat while a reply is on its way = the Inbox reads the answerer's heartbeat again (the stream's pulse, at most one per 15 s; no loop of its own)
   // the Map's live events: a record appended = an event at its ts; a heartbeat = the running beads breathe
   es.addEventListener('state', m => { const d = JSON.parse(m.data); S.quietBy[d.project] = !!d.quiet; S.quiet = Object.values(S.quietBy).some(Boolean); setQuiet(S.quiet); for (const x of keysOf('state')) sched.poke(x); });
   es.onerror = () => { if (stream !== es) return; S.live = false; const st = $('#status'); if (st) st.innerHTML = st.innerHTML.replace(/live$/, 'reconnecting ...'); };
 }
+// ---- inbox-live S4: a page older than the running dashboard. The stream's hello carries the server's start mark; a new one (the dashboard
+// restarted, maybe with new page code) renews the token at once (the next send is one POST), says so in one quiet line (#newer) and
+// reloads the page by itself once nothing would be lost: no send in flight, no panel open, no box holding text that is no draft, no hand
+// typing (TYPED_MS). No timer loop: the check runs when a hold can end - a keystroke's rest, a click or key (a panel closes), a send
+// settling - and reads the page only, never the server. The reload keeps the drafts, the focus and the scroll (sessionStorage, taken
+// once at boot); the URL keeps the tab, the project and the open run. ----
+const KEEP = 'norn-reload-keep', TYPED_MS = 3000, OVERLAYS = 'body > aside, #more-sheet, #dupask, #pause-pop';
+let bootSeen = BOOT, older = false, newerT = null;
+const newerSoon = (ms = 0) => { if (!older) return; clearTimeout(newerT); newerT = setTimeout(newerCheck, ms); };
+document.addEventListener('input', () => newerSoon(TYPED_MS + 50));
+for (const k of ['click', 'keydown']) document.addEventListener(k, () => newerSoon(0));
+const textBox = el => el.matches('textarea, input:is(:not([type]),[type=text],[type=search],[type=number],[type=url],[type=email],[type=tel])');
+// a box a reload would empty: shown, its words not the ones the page drew, not kept as a draft (the roadmap filters live in the URL)
+const unsaved = () => [...document.querySelectorAll('textarea, input')].some(el => textBox(el) && el.value !== el.defaultValue && !el.closest('[hidden]') && !el.matches('[data-rmf]')
+  && !(draftEl(el) && !el.matches(DRAFT_SKIP) && S.drafts.get(draftId(draftKey(el))) === el.value));
+function reloadKeep() {
+  try { sessionStorage.setItem(KEEP, JSON.stringify({ drafts: [...S.drafts], keep: draftsKeep(), y: scrollY, home: homeScroller()?.scrollTop ?? null })); } catch { /* private mode: the URL only */ }
+  location.reload();
+}
+function newerCheck() {
+  const typed = Date.now() - (S.typedAt ?? 0), hold = reloadHold({ sending: P.sending(), overlay: [...document.querySelectorAll(OVERLAYS)].some(x => !x.hidden), unsaved: unsaved(), typing: typed < TYPED_MS });
+  const el = $('#newer'), h = newerLine(hold); if (el._line !== h) { el.innerHTML = h; el._line = h; } el.hidden = false;   // the same words: the button stays under a click
+  if (!hold) reloadKeep(); else if (typed < TYPED_MS) newerSoon(TYPED_MS - typed + 50);
+}
+function newerSeen(boot) {
+  bootSeen = boot;
+  P.renew().catch(() => { /* a refused send renews again, or says it could not */ }).finally(() => { older = true; newerSoon(0); });
+}
+// a self-reload's drafts before the first paint; its focus, caret and scroll after it
+function keptTake() { try { const k = JSON.parse(sessionStorage.getItem(KEEP)); sessionStorage.removeItem(KEEP); if (k) S.drafts = new Map(k.drafts); return k; } catch { return null; } }
+function keptPut(k) { draftsRestore(k.keep ?? {}); scrollTo(0, k.y ?? 0); const sc = homeScroller(); if (sc && k.home != null) sc.scrollTop = k.home; }
 document.addEventListener('input', e => { if (e.target.matches('[data-filter],[data-filter-state]')) applyFilters();
   if (e.target.matches('[data-runs-lane]')) { S.runsView.lane = e.target.value; runsRepaint(); }
   if (e.target.matches('[data-set-search]')) { S.setQ = e.target.value; setFilter(); } if (e.target.matches(SETK)) dirty(); });
@@ -550,7 +583,7 @@ const tcActs = { 'tests-case': b => tcGo('case', b.dataset.id), 'tests-case-clos
 document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) tcList('testsQ', e.target.value.trim()); else if (e.target.matches?.('#code-folder')) tcList('codeFolder', e.target.value || null); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
-const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...tcActs };
+const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...tcActs, 'reload-keep': reloadKeep };
 const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r) };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
@@ -901,7 +934,8 @@ $('#project').onchange = e => {
     step('projects'); await loadProjects();
   } catch (e) { err('Cannot load projects: ' + e.message); return; }
   step('stream'); if (S.project) openStream(); else S.tab = 'adopt';
-  await render();
+  const kept = keptTake();   // inbox-live S4: a self-reload's drafts, focus and scroll
+  await render(); if (kept) keptPut(kept);
 })();
 </script>
 </body>

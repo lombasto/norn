@@ -24,14 +24,14 @@ export function answerPaint() {
     if (!ol) { ol = document.createElement('ol'); ol.className = 'qthread'; ol.id = 'qt-' + id; card.querySelector('.qmaybe, .qanswer')?.before(ol); }
     ol.insertAdjacentHTML('beforeend', sendingMsg(id, x.text));
   }
-  for (const [id, x] of fails) pressed(id, x)[0]?.parentElement.insertAdjacentHTML('beforeend', failNote(x.msg));
+  for (const [id, x] of fails) pressed(id, x)[0]?.parentElement.insertAdjacentHTML('beforeend', failNote(x.msg, x.stale));
 }
 // one POST /api/answer; text = the typed words (the box keeps them until the server took them)
 async function send(b, c, body, { text, draft = true } = {}) {
   const d = b.dataset, id = d.id, x = { act: d.act, choice: d.choice }; if (out.has(id)) return;
   out.set(id, { ...x, text }); fails.delete(id); answerPaint();
   try { await c.post('/api/answer', { project: d.project || c.S.project, id, ...body }); }
-  catch (e) { out.delete(id); fails.set(id, { ...x, msg: e.message }); answerPaint(); c.err(e.message); return; }
+  catch (e) { out.delete(id); fails.set(id, { ...x, msg: e.message, stale: !!e.stale }); answerPaint(); c.err(e.message); return; }   // stale: home.mjs createPost
   // the owner may have typed on while the post was out: only the sent words leave the box
   const box = document.getElementById('ans-' + id), same = !text || !box || box.value.trim() === text;
   if (text && box && same) box.value = '';

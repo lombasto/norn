@@ -7,7 +7,7 @@ import { renderProse } from '../prose.mjs';
 import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTime, filterChips, minsSince, art } from '../cells.mjs';
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
 import { fxSection } from './slop.mjs';
-import { replyLine } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock)
+import { replyLine, reloadBtn } from '../home.mjs';   // inbox-live S2: the phase line of a reply on its way (who answers, what it does, the clock); S4: the reload that keeps the drafts
 
 // the groups the chip row shows; the view lives in this module (one per page: the acts flip it, a stream repaint keeps it)
 export const INBOX_SHOW = [['questions', 'Questions'], ['cards', 'Cards'], ['resolved', 'Resolved']];
@@ -36,9 +36,10 @@ const tmsg = (x, q, now, px) => {
   return `<li class="qmsg ${x.ev === 'reply' ? 'ctl' : 'own'}" id="qm-${esc(q.id)}-${esc(x.seq)}"><span class="small mute">${who} · ${esc(fmtTime(x.ts, now))}</span><div>${body}</div>${rev}${prop}</li>`;
 };
 // inbox-live S1: typed words stand in the thread from the tap on, marked, until the server's answer repaints it; a send the server
-// refused (or that never got there) says why beside the control that sent it (pages/inbox-acts.mjs paints both)
+// refused (or that never got there) says why beside the control that sent it (pages/inbox-acts.mjs paints both); S4: a page too old for
+// the running dashboard (stale: its token could not be renewed) offers a reload that keeps the words
 export const sendingMsg = (id, text) => `<li class="qmsg own qsending" id="qsend-${esc(id)}"><span class="small mute">you · sending ...</span><div>${esc(text)}</div></li>`;
-export const failNote = msg => `<span class="small qfail" role="alert">Not sent: ${esc(msg)}</span>`;
+export const failNote = (msg, stale) => `<span class="small qfail" role="alert">Not sent: ${esc(msg)}${stale ? ` ${reloadBtn}` : ''}</span>`;
 function qThread(q, now, px, stale) {
   const t = q.thread || [], P = q.proposal;
   if (!t.length) return '';
