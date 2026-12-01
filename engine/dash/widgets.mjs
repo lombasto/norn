@@ -43,9 +43,10 @@ export function capStrip(v, { id = 'capstrip', mine = null } = {}) {
 
 /**
  * UI redesign item 1 + owner list 2026-11-23 item 9: the header's machine line - `Claude u / cap · merge n / cap (reserved) · Codex n /
- * cap · other Claude n`. p = /api/strip's `pool` ({ claude: { using, cap } every project on this machine, sessions: agentprocs.mjs
- * agentSessions | null }), r = its `running` ({ merge: { n, cap, reserved }, codex: { cap }, share: { reserve, ceiling } } for the page's
- * project; absent = not passed, no merge part). p null = the strip has not answered: the one `…`. After that a null field reads "not
+ * cap · other Claude n`. p = /api/strip's `pool` ({ claude: { using, cap } every project on this machine, codex: { n, cap } = the strip's
+ * headcount.norn.codex (the run records, every project: header-agents S2 - never the process sample), sessions: agentprocs.mjs
+ * agentSessions | null }), r = its `running` ({ merge: { n, cap, reserved }, share: { reserve, ceiling } } for the page's project;
+ * absent = not passed, no merge part). p null = the strip has not answered: the one `…`. After that a null field reads "not
  * counted", never a bare `…` (SPEC dash-owner-1123 s.9 W3).
  */
 export function poolLine(p, r) {
@@ -55,7 +56,7 @@ export function poolLine(p, r) {
   const part = (title, html) => `<span title="${esc(title)}">${html}</span>`, m = r?.merge, res = m?.reserved === true ? ' (reserved)' : fin(m?.reserved) && m.reserved > 0 ? ` (${m.reserved} reserved)` : '';
   const sh = r?.share, parts = [part("Norn's Claude worker slots in use of the machine cap, every project on this machine", `Claude ${b(c.using)} / ${cap(c.cap)}`),
     r ? part('the merge slots: kept for merges, a lane worker never takes one', m ? `merge ${b(m.n)} / ${cap(m.cap)}${res}` : `merge ${nc}`) : '',
-    part(s ? `Codex sessions on this computer: ${s.codex.norn} started by Norn, ${s.codex.other} others` : 'Codex sessions on this computer: not counted', `Codex ${b(s?.codex.norn)}${r?.codex ? ` / ${cap(r.codex.cap)}` : ''}`),
+    part(`Norn's running Codex runs of the machine cap, every project on this machine${s ? `; Codex sessions on this computer: ${s.codex.norn} started by Norn, ${s.codex.other} others` : ''}`, `Codex ${b(p.codex?.n)} / ${cap(p.codex?.cap)}`),
     part('Claude Code sessions on this computer that Norn did not start (a terminal, an IDE, the desktop app)', `other Claude ${b(s?.claude.other)}`),
     sh ? part("this project's share of the Claude pool (Settings > Capacity)", `this project: reserve ${fin(sh.reserve) ? sh.reserve : 0}, max ${fin(sh.ceiling) ? sh.ceiling : 'any'}`) : ''];
   return `<span ${head}>${parts.filter(Boolean).join('<span class="psep" aria-hidden="true">·</span>')}</span>`;
