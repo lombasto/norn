@@ -211,8 +211,10 @@ test('S3 the browser: ?tab=lanes&lane= opens that row in view and a reload keeps
     const inView = `(r => r.bottom > 0 && r.top < innerHeight)(document.getElementById('lane-${name}').getBoundingClientRect())`;
     await pg.go(`${f.url}/?project=kestrel&tab=lanes&lane=${name}`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && ${open}`, 90000), 'the linked row is open'); assert.ok(await pg.ev(inView), 'and in view');
-    await pg.ev('location.reload()');
-    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && ${open}`, 90000), 'a reload keeps it open');
+    // the old document is marked: reload() returns before the navigation, and the old page already met the wait below, so the close
+    // click landed on the page being torn down and the new one opened &lane= again (CI 46746992108; dash-lanes.test.mjs has the long form)
+    await pg.ev('window.preReload = true; location.reload()');
+    assert.ok(await pg.until(`!window.preReload && document.body.dataset.ready === 'lanes' && ${open}`, 90000), 'a reload keeps it open');
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
     await pg.ev(`document.querySelector('#lane-${name} .lopen').click()`);
     assert.ok(await pg.until(`!new URLSearchParams(location.search).has('lane')`), 'closing the row drops &lane=');
