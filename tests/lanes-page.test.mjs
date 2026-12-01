@@ -313,3 +313,30 @@ test('S4 the browser at 390 px: a click on the chevron opens the lane\'s story i
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll with the story open');
   } finally { await pg.close(); await f.done(); }
 });
+
+// ui-pass S4 round 2: the live trial - a dashboard that has just started has no deliverables answer yet (GET /api/lanes backlog.pending,
+// server.mjs deliverablesOf, ~1 min): Landed must not say "nothing landed" / "no PR yet" about work that merged hours before
+const OUT = { text: 'code → PR to norn-public · no PR yet' };
+test('S4 r2 Landed while the deliverables answer is pending: loading ..., never nothing landed or no PR yet; the next answer corrects it', () => {
+  const merged = lane('stage-landed', 'today', { output: OUT, dlv: { step: 'merged', install: false, pr: 374, url: 'https://example.invalid/pr/374', branch: 'norn/b/stage-landed' } });
+  const before = lane('stage-landed', 'today', { output: OUT }), quiet = lane('bare', 'waiting', { run: null, run_state: null, runs: [], text: 'no runs', output: OUT });
+  const at = (rows, backlog) => renderTab('lanes', { lanes: rows, backlog }, { project: 'k', now: Date.parse('2026-12-01T09:00:00Z'), laneShow: ALL, laneOpen: new Set(rows.map(l => `k:${l.name}`)) });
+  const h = at([before, quiet], { pending: true });
+  for (const n of ['stage-landed', 'bare']) {
+    const x = expOf(h, n), landed = lineOf(x, 'Landed');
+    assert.match(landed, /^<span class="mute">loading \.\.\.<\/span>$/, `${n}: Landed reads loading ... while the answer is pending`);
+    assert.doesNotMatch(x, /nothing landed|no PR yet|lane-out/, `${n}: no landed fact is stated before it is known`);
+    assert.match(lineOf(x, 'Ran'), /RUN-|nothing built yet/);
+  }
+  assert.doesNotMatch(h, /no PR yet|nothing landed/, 'the closed row does not state it either');
+  const x = expOf(at([merged], { pending: false, n: 0, text: 'done, not merged: 0' }), 'stage-landed');
+  assert.match(lineOf(x, 'Landed'), /aria-label="PR track: merged \(PR #374\)"/, 'the answer arrives: the same open row shows the merged PR');
+  assert.match(lineOf(expOf(at([quiet], { pending: false, n: 0, text: 'done, not merged: 0' }), 'bare'), 'Landed'), /no PR yet/, 'once known, the output words are the fact');
+});
+
+test('S4 r2 the open row says why it is slow once', () => {
+  const g = { stage: 'S2', line: '2 of 4 items', items: [{ state: 'done', title: 'red tests' }], pace: { words: '40 min a stage, 2x the usual' }, slow: { line: 'slow: the third round of review on one test' } };
+  const x = expOf(storyOf([lane('crawl', 'running', { run_state: 'running', progress: g })], ['crawl']), 'crawl');
+  assert.equal(x.split('the third round of review on one test').length - 1, 1, 'the slow line once');
+  assert.doesNotMatch(x, /Why slow/);
+});
