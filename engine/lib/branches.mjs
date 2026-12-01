@@ -269,12 +269,15 @@ export function spawnRefresh(p, state, { spawnFn, mark = path.join(state, 'branc
 export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], project = null, home = null, now = Date.now(), staleDays = STALE_DAYS, exists = p => fs.existsSync(p) } = {}) {
   if (!facts) return { at: null, error: null, rows: [], counts: {} };
   const all = Object.values(items), laneRecs = all.filter(i => i.kind === 'lane'), runs = all.filter(i => i.kind === 'run');
+  // dash-speed S1a: each path keyed once per call (pathKey is a sync realpath, and walks up the parents of a missing path). Local to
+  // this call: a process-wide memo goes stale when a worktree is made or removed
+  const keys = new Map(), keyOf = p => { if (!keys.has(p)) keys.set(p, pathKey(p)); return keys.get(p); };
   const laneByName = new Map(laneRecs.map(l => [laneNameIn(l.id, home), l]));
   const newest = xs => xs.sort((a, b) => idNum(b.id) - idNum(a.id))[0] || null;
   const runsOfLane = new Map(), runsOfWt = new Map();
   for (const r of runs) {
     if (r.data?.lane) (runsOfLane.get(r.data.lane) || runsOfLane.set(r.data.lane, []).get(r.data.lane)).push(r);
-    if (r.data?.worktree) { const k = pathKey(r.data.worktree); (runsOfWt.get(k) || runsOfWt.set(k, []).get(k)).push(r); }
+    if (r.data?.worktree) { const k = keyOf(r.data.worktree); (runsOfWt.get(k) || runsOfWt.set(k, []).get(k)).push(r); }
   }
   const isLive = r => !!r && (live.has(r.id) || r.state === 'queued' || r.state === 'claimed');
   // the words of the live run among rs (a running one first): "RUN-7 is running" / "RUN-9 is queued"; null when none is live
@@ -294,10 +297,15 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
       || pick(openDlvs.filter(d => branchSlug(d.data?.branch) === branchSlug(name)), 'name');
   };
   // the lane of a branch: a LANE record naming it, the lane of the runs in its worktree, then norn/<lane> or norn/<project>/<lane>
+  const laneByBranch = new Map(), laneByWt = new Map();   // the first lane record of each, as a find over laneRecs gives
+  for (const l of laneRecs) {
+    if (l.data?.branch != null && !laneByBranch.has(l.data.branch)) laneByBranch.set(l.data.branch, l);
+    if (l.data?.worktree) { const k = keyOf(l.data.worktree); if (!laneByWt.has(k)) laneByWt.set(k, l); }
+  }
   const laneOf = (name, wt) => {
-    const rec = laneRecs.find(l => l.data?.branch === name) || (wt && laneRecs.find(l => l.data?.worktree && pathKey(l.data.worktree) === pathKey(wt.path)));
+    const rec = laneByBranch.get(name) || (wt && laneByWt.get(keyOf(wt.path)));
     if (rec) return { name: laneNameIn(rec.id, home), rec };
-    const r = wt ? newest([...(runsOfWt.get(pathKey(wt.path)) || [])].filter(x => x.data?.lane)) : null;
+    const r = wt ? newest([...(runsOfWt.get(keyOf(wt.path)) || [])].filter(x => x.data?.lane)) : null;
     const m = /^norn\/(?:([^/]+)\/)?([^/]+)$/.exec(name), guess = m && (!m[1] || !project || m[1] === project) ? m[2] : null;
     const n = r?.data.lane ?? guess;
     if (!n) return null;
@@ -306,7 +314,7 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
   const runBrief = r => (r ? { id: r.id, state: r.state, outcome: r.end?.outcome ?? null } : null);
   const rows = facts.refs.map(r => {
     const tip = r.local || r.remote, wt = r.local ? wtOf.get(r.name) || null : null, l = laneOf(r.name, wt);
-    const lr = l ? newest([...(runsOfLane.get(l.name) || [])]) : null, wr = wt ? newest([...(runsOfWt.get(pathKey(wt.path)) || [])]) : null;
+    const lr = l ? newest([...(runsOfLane.get(l.name) || [])]) : null, wr = wt ? newest([...(runsOfWt.get(keyOf(wt.path)) || [])]) : null;
     const lrs = [lr, wr, ...(l ? runsOfLane.get(l.name) || [] : [])], live1 = liveWords(lrs);
     const lane = l ? { name: l.name, state: l.rec?.state ?? 'gone' } : null;
     const wtGone = l?.rec && l.rec.state !== 'archived' && l.rec.data?.worktree && r.local && !exists(l.rec.data.worktree);
@@ -323,7 +331,7 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
   });
   // detached worktrees (merge worktrees under state/<p>/mq, a hand checkout): one row each, with the run that used it
   for (const w of facts.worktrees.filter(x => !x.branch)) {
-    const r = newest([...(runsOfWt.get(pathKey(w.path)) || [])]);
+    const r = newest([...(runsOfWt.get(keyOf(w.path)) || [])]);
     const lost = r && (r.state === 'lost' || (r.state === 'running' && !live.has(r.id))) ? `its run ${r.id} is lost` : null;
     const s = branchState({ merged: false, live: liveWords([r]), lane: null, lost, detached: true, last: null }, { now, staleDays });
     const leftover = !s.state.match(/in progress|lost/) && (r || /\/mq\//.test(w.path)) ? { state: 'stale', why: r ? `left by ${r.id} (${r.end?.outcome ?? r.state})` : 'a merge worktree no run names' } : null;
