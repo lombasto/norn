@@ -262,7 +262,7 @@ export async function runGate(gate, { cwd, log, state, heavy = true, locksDir, a
   const say = l => { try { fs.appendFileSync(log, `norn: ${l}\n`); } catch { /* log only */ } };
   // the child's env: the process env minus VIRTUAL_ENV and META_*, then gate.env; gateJunit decides on it (RM-b-76), the spawn gets it plus lock.env
   const base = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'VIRTUAL_ENV' && !k.startsWith('META_'))), ...(gate.env || {}) };
-  const junit = cases ? gateJunit(gate, base.PYTEST_ADDOPTS, say) : null;   // pytest's variable, the one read of it (slop K21: waived by fingerprint)
+  const junit = cases ? gateJunit(gate, base.PYTEST_ADDOPTS, say) : null;   // pytest's variable (not a Norn switch), the one read of it
   const lock = heavy ? await acquire({ what: `gate ${gateText(gate)} in ${fwd(cwd)}`, ...(locksDir ? { locksDir } : {}), say }) : null;
   return new Promise(resolve => {
     const t0 = Date.now();
