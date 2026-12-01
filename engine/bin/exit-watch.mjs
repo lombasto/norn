@@ -8,7 +8,7 @@
 // Otherwise it exits with the CLI's own code. Node built-ins only.
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
-import { killTree } from '../lib/runs.mjs';
+import { killTree } from '../lib/killtree.mjs';
 
 const argv = process.argv.slice(2);
 const sep = argv.indexOf('--');

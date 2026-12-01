@@ -6,12 +6,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync, execFile } from 'node:child_process';
 import { boundedSync } from './bounded.mjs';
-import { loadState } from './records.mjs';
 
 export const STRAY_HOURS = 6;
 const BROWSER = /^(msedge|chrome|chromium|chromium-browser|google-chrome|firefox|headless_shell)(\.exe)?$/i;
 const NODE = /^node(\.exe)?$/i;
-const norm = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+export const norm = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 
 /** a POSIX process's image name from ps's comm. Linux: comm is the main THREAD's name, and Node 24 names it 'MainThread' (CI 44672523595
  * kill-receipts) - the image is /proc/<pid>/exe where it is readable (our own processes), else comm (another user's; macOS: no /proc,
@@ -42,24 +41,6 @@ export function listProcs({ platform = process.platform } = {}) {
 export function listProcsAsync({ platform = process.platform } = {}) {
   const [cmd, args] = listCmd(platform);
   return new Promise(res => { try { execFile(cmd, args, { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 64 << 20 }, (e, out) => { try { res(e ? [] : parseProcs(platform, out)); } catch { res([]); } }); } catch { res([]); } });
-}
-
-/** live run pids + ended runs' worktrees of the given state dirs */
-export function runFacts(stateDirs) {
-  const live = new Set(), ended = [];
-  for (const s of stateDirs) {
-    try {
-      for (const f of fs.readdirSync(path.join(s, 'hb'))) {
-        try { const h = JSON.parse(fs.readFileSync(path.join(s, 'hb', f), 'utf8')); for (const p of [h.pid, h.supervisor_pid]) if (Number.isInteger(p)) live.add(p); } catch { /* torn */ }
-      }
-    } catch { /* no hb dir */ }
-    try {
-      const runs = Object.values(loadState(s).items).filter(i => i.kind === 'run');
-      const busy = new Set(runs.filter(r => r.state === 'running').map(r => norm(r.data.worktree)));
-      for (const r of runs) if (r.data.worktree && !['running', 'queued'].includes(r.state) && !busy.has(norm(r.data.worktree))) ended.push({ run: r.id, worktree: norm(r.data.worktree), ts: r.updated || r.created });
-    } catch { /* unreadable state */ }
-  }
-  return { live, ended };
 }
 
 /** the strays: [{ pid, name, hours, kind: browser|node, run (the ended run it names, or null) }] */

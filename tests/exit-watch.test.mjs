@@ -78,7 +78,7 @@ test('exit watch: no result (still working) never arms it - nor a ## DONE line i
 // Date.now jumps 1 h) right after the CLI went quiet with its result written must not end it before exit_after_s of real silence.
 test('exit watch: a wall-clock step forward does not end a finished, quiet CLI early (idle is monotonic)', async () => {
   const { spawn } = await import('node:child_process');
-  const { killTree } = await import('../engine/lib/runs.mjs');
+  const { killTree } = await import('../engine/lib/killtree.mjs');
   const d = sandbox();
   const res = path.join(d.t, 'result.json');
   const cli = `require('fs').writeFileSync(${JSON.stringify(res)}, JSON.stringify({ outcome: 'done' }));setInterval(()=>{},1000)`;

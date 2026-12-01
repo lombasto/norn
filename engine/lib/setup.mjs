@@ -15,7 +15,8 @@ import { loadMachine, loadProject, validate, portable, metaRoot, fwd, ConfigErro
 import { fileURLToPath } from 'node:url';
 import { providersOf, keySet, isCli, capKey, capDefault } from './executors.mjs';
 import { ADAPTERS } from './harness/index.mjs';
-import { listProcs, runFacts, strays, strayLine, derelicts, derelictLine } from './strays.mjs';
+import { listProcs, strays, strayLine, derelicts, derelictLine } from './strays.mjs';
+import { runFacts } from './runfacts.mjs';
 import { readDash, dashRows } from './dashlive.mjs';
 import { starterPolicy, allowedExecutors, ROLE_AGENTS, slopOn } from './policy.mjs';
 import { HEADLESS_SLOP } from './harness/common.mjs';

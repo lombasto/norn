@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { procsNaming } from '../../engine/lib/testprocs.mjs';
 import { listProcs } from '../../engine/lib/strays.mjs';
-import { killTree } from '../../engine/lib/runs.mjs';
+import { killTree } from '../../engine/lib/killtree.mjs';
 import { CALLER_ENV } from '../../engine/lib/cisuite.mjs';
 import { TEST_OWNER, testOwnerValue } from '../../engine/lib/derelict.mjs';
 

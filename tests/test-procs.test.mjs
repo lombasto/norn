@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { suiteEnv } from '../engine/lib/cisuite.mjs';
 import { procsNaming, leakText } from '../engine/lib/testprocs.mjs';
-import { killTree } from '../engine/lib/runs.mjs';
+import { killTree } from '../engine/lib/killtree.mjs';
 import { listProcs } from '../engine/lib/strays.mjs';
 import { mkTmp, orphanHolds } from './helpers/tmp.mjs';
 

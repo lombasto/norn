@@ -1,10 +1,10 @@
 // Runs (META-GENERAL-DESIGN D6-D9, 3.3 run row, 5): `norn run` launch half, worktree lock, heartbeats,
-// usage parsers + executor command lines (re-exported from the harness adapters), lost sweep, stop / kill tree. The detached body is supervisor.mjs. Node built-ins only.
+// usage parsers + executor command lines (re-exported from the harness adapters), lost sweep, stop (the kill tree: killtree.mjs). The detached body is supervisor.mjs. Node built-ins only.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn, spawnSync, execFile } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runSteps, runStepsAsync } from './steps.mjs';
 import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared } from './records.mjs';
@@ -16,8 +16,9 @@ import { makeEval, evalAll, checkRefs, AfterError, readyWords } from './after.mj
 export { readyWords };
 import { writeQueueView, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
-import { spawnOutside, procList, procListAsync } from './jobguard.mjs';
-import { receiptTree } from './kills.mjs';
+import { spawnOutside } from './jobguard.mjs';
+import { killTree, killTreeAsync } from './killtree.mjs';
+import { projectStates } from './runfacts.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage } from './usageguard.mjs';
 import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
 import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitgate.mjs';
@@ -439,13 +440,6 @@ export function lostNotice(rows, project = '') {
   return { title: `${project ? project + ': ' : ''}${head}`, body: `${head}: ${rows.length} run${rows.length === 1 ? '' : 's'} lost, ${m} relaunched (${list})` };
 }
 
-/** the state dir and every sibling state dir with runs.jsonl: the projects that share this machine's worker caps (D11) */
-export function projectStates(state) {
-  const parent = path.dirname(path.resolve(state));
-  const states = new Set([path.resolve(state)]);
-  for (const d of fs.existsSync(parent) ? fs.readdirSync(parent) : []) if (fs.existsSync(path.join(parent, d, 'runs.jsonl'))) states.add(path.join(parent, d));
-  return [...states];
-}
 // running, non-interactive runs with a fresh (or late: hbLate) heartbeat in every sibling state dir with runs.jsonl (account-wide, D11)
 export function liveRuns(state, { staleMs = STALE_MS, now = Date.now() } = {}) {
   const live = [];
@@ -1412,41 +1406,7 @@ export function classifyLimit(text, pats, now = new Date()) {
   return { reset, line, model: limitModelOf(line) };   // model-limits S1: "your Fable limit" closes Fable only (limitgate.mjs)
 }
 
-// ---------- stop / kill tree ----------
-// POSIX = taskkill /T: the group of pid is frozen first (it spawns nothing more), then every descendant's group and the descendant
-// itself die, then pid's group. A detached child leads its own group (the supervisor's executor), so a group kill alone missed it
-// when the caller did not know its pid yet - a stop that read the hb just before the first beat (CIRED-b2caf4d).
-const signal = (pid, sig) => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* gone */ } } };
-const PS = ['-A', '-o', 'pid=', '-o', 'ppid='];
-function descendants(pid, psOut = spawnSync('ps', PS, { encoding: 'utf8' }).stdout) {
-  const kids = {};
-  for (const l of (psOut || '').split('\n')) { const [c, p] = l.trim().split(/\s+/).map(Number); if (c && p) (kids[p] ||= []).push(c); }
-  const out = [], todo = [pid];
-  while (todo.length) for (const c of kids[todo.pop()] || []) if (!out.includes(c)) { out.push(c); todo.push(c); }
-  return out;
-}
-// DEC-1088: every tree kill is receipted first (kills.mjs: one line per process of the tree in rc's kills.jsonl). rc = { state | file,
-// killer, reason }; returns the receipted rows ({ pid, name, cmd, ppid }) - [] for no pid.
-export function killTree(pid, rc) {
-  if (!Number.isInteger(pid) || pid <= 0) return [];
-  const rows = receiptTree(pid, rc, procList());
-  if (process.platform === 'win32') { spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 30000 }); return rows; }
-  signal(pid, 'SIGSTOP');
-  for (const c of descendants(pid)) signal(c, 'SIGKILL');
-  signal(pid, 'SIGKILL');
-  return rows;
-}
-const execA = (cmd, args) => new Promise(ok => execFile(cmd, args, { encoding: 'utf8', windowsHide: true, timeout: 15000 }, (e, out) => ok(String(out || ''))));
-/** killTree off the event loop (the dash server's stop): listing, taskkill / ps as async children */
-export async function killTreeAsync(pid, rc) {
-  if (!Number.isInteger(pid) || pid <= 0) return [];
-  const rows = receiptTree(pid, rc, await procListAsync());
-  if (process.platform === 'win32') { await execA('taskkill', ['/PID', String(pid), '/T', '/F']); return rows; }
-  signal(pid, 'SIGSTOP');
-  for (const c of descendants(pid, await execA('ps', PS))) signal(c, 'SIGKILL');
-  signal(pid, 'SIGKILL');
-  return rows;
-}
+// ---------- stop ----------
 const SYNC_IO = { record: (s, ev) => record(s, ev), kill: killTree, unlink: f => { try { fs.unlinkSync(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLock };
 const ASYNC_IO = { record: (s, ev) => recordAsync(s, ev), kill: killTreeAsync, unlink: async f => { try { await fs.promises.unlink(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLockAsync };
 
