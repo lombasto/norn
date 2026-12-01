@@ -152,7 +152,11 @@ made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and c
   per node id: the params of a parametrized test summed, a skipped case left out) into the machine's case log `cases.jsonl` with the
   run's state, and remove the folder. Nothing is written in the repo and the command is not rewritten. Not assumed: that the command
   is pytest (no file: no row), that pytest is installed where Norn runs (the reader parses a file; its tests use a recorded junit.xml),
-  that the junit is readable (no row, one `norn:` log line). A gate command with its own `--junitxml` gets nothing added (DEC-b-138).
+  that the junit is readable (no row, one `norn:` log line). Norn adds nothing, and says so in one `norn:` line, when a junit option
+  (`--junitxml` or `--junit-xml`) is already there, because pytest takes the last one and Norn's would override it (DEC-b-138, RM-b-76):
+  on the gate command itself, or in the `PYTEST_ADDOPTS` the child gets (from the gate's `env`, or inherited, as an outer gate sets
+  it). One limit: a `--junitxml` in the project's pytest config file (`addopts` in pytest.ini or pyproject.toml) is overridden during
+  a gate run, because pytest reads `PYTEST_ADDOPTS` after the config file; put the option on the gate command to keep it.
   The gate's result is the same either way. A nested pytest (pytester) inherits `PYTEST_ADDOPTS` and can overwrite the file: that
   run's rows are lost, never wrong.
 
