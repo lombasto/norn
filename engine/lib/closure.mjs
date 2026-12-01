@@ -17,13 +17,16 @@
 // reviewKind / actedOn: the one copy (the digest imports them).
 // S3 (SPEC 2.4): unclosedWork(view) - the standing check over branchesView: every branch and worktree whose work nothing carries, and
 // every far-behind branch with unmerged work; `norn branches --unclosed` and the digest read the one function.
-import { normRepo as key } from './records.mjs';   // a worktree path compared the way a repo path is
+import { normRepo } from './records.mjs';
 import { says as plural } from './collide.mjs';
 
 const ENDED = ['exited', 'killed', 'lost'];
 const LIVE = ['running', 'queued', 'claimed'];
 const CHECK_STALE_MS = 20 * 60000;
-const idNum = id => Number(/(\d+)$/.exec(String(id || ''))?.[1] ?? 0);
+// the calls of the two per-record helpers, read by tests/dash-hotloops.test.mjs: they stay linear in the records (dash-speed S1a)
+export const closureCounts = { key: 0, idNum: 0 };
+const key = p => (closureCounts.key++, normRepo(p));   // a worktree path compared the way a repo path is
+const idNum = id => (closureCounts.idNum++, Number(/(\d+)$/.exec(String(id || ''))?.[1] ?? 0));
 export const MARKS = { dirty: { shape: 'square', tone: 'amber' }, lost: { shape: 'triangle', tone: 'red' }, 'off-main': { shape: 'triangle', tone: 'red' },
   carried: { shape: 'arrow-ring', tone: 'blue' }, 'waits-for-review': null, dropped: { shape: 'ring', tone: 'muted' }, closed: { shape: 'check-ring', tone: 'green' }, unknown: null };
 
