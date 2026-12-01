@@ -1,6 +1,8 @@
 // SloppaChoppa 2 S2 (the worker hears first): `norn done` checks the run's branch in the worker's own session and refuses a DONE
 // with open BLOCK findings (exit 4, no result); stopped / handoff are never refused; the check it ran is stored, and the run end's
 // check (endCheck) reads it instead of checking the same head and rule set again. Temp git repos; K15 (junk names) needs no tool.
+// `norn done` runs in a child process: the slop code it drives is declared, not imported (pr-pick S1, DEC-a-794)
+// reads: engine/lib/slop/**
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
