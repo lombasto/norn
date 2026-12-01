@@ -43,8 +43,11 @@ export function codeView({ file, text, line = null, use = null }) {
 const useWords = use => !use ? '' : `<span class="small mute" id="srcview-use">${!use.measured ? `not measured: ${esc(use.why)}`
   : use.stale ? 'changed since it was counted: line counts start again'
   : `use in the last 7 days · ${use.runs.toLocaleString('en-US')} run${use.runs === 1 ? '' : 's'}${use.since ? ` · counted since ${esc(use.since.slice(0, 10))}` : ''}`}</span>`;
-/** the viewer's head: the file, the line, read-only; in the Code view, what its use cells are */
-export const codeHead = ({ file, lines, line = null, view = 'code', use = null }) => `<b class="small mono" style="overflow-wrap:anywhere">${esc(file)}</b><span class="small mute">${line ? `line ${esc(line)} · ` : ''}${esc(lines)} lines · read-only</span>${view === 'code' ? useWords(use) : ''}`;
+/** RM-a-92 S8: the viewer's views [id, label] - Code (the file), History (its commits, srchistory.mjs), Blame (a commit per group of lines) */
+export const SRC_VIEWS = [['code', 'Code'], ['history', 'History'], ['blame', 'Blame']];
+/** the viewer's head: the file, the line, read-only, the three views (the open one pressed and bold); in the Code view, what its use cells are */
+export const codeHead = ({ file, lines, line = null, view = 'code', use = null }) => `<b class="small mono" style="overflow-wrap:anywhere">${esc(file)}</b><span class="small mute">${line ? `line ${esc(line)} · ` : ''}${esc(lines)} lines · read-only</span>`
+  + `<div class="subnav srcviews" role="group" aria-label="Code viewer views">${SRC_VIEWS.map(([k, label]) => `<button type="button" data-act="src-view" data-view="${k}" aria-pressed="${k === view}"${k === view ? ' class="strong"' : ''}>${label}</button>`).join('')}</div>${view === 'code' ? useWords(use) : ''}`;
 /**
  * SPEC dash-owner-1123 s.1.2: a file / case table that is a list of cards at 390 px (css/tests.css .ftable: each cell says its label).
  * rows: objects; cols: [{ key, label, num (right-aligned), html (row -> HTML; else the escaped row[key]) }]; o.sort = { key (the sorted

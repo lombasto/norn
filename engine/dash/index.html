@@ -79,6 +79,7 @@ import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
 import { createFeed } from '/pages/runs-feed.mjs';
 import { codeView, codeHead } from '/testparts.mjs';
+import { historyView, commitView, blameView } from '/srchistory.mjs';
 import { closeBtn } from '/norn/assets.mjs';
 import { diffLines, parsePatch, renderDiff } from '/diffview.mjs';
 import { parseGoto } from '/goto.mjs';
@@ -694,12 +695,19 @@ async function openDlv(project, id) {
 }
 $('#dlv-close').onclick = () => { $('#dlv').hidden = true; };
 // ---- TESTS-RUNTIME: the code viewer drawer - a test's file, read-only, highlighted, every line numbered, scrolled to the test's line.
-// The server opens only a file inside the project repo (/api/source, lib/testtimes.repoFile).
-async function openSrc(file, line) {
-  $('#dlv').hidden = true; $('#rmed').hidden = true; $('#srcview').hidden = false; $('#srcview-head').innerHTML = codeHead({ file, lines: '...', line }); $('#srcview-body').innerHTML = '<span class="small mute">loading ...</span>';
-  try { const r = await get(`/api/source?project=${encodeURIComponent(S.project)}&file=${encodeURIComponent(file)}`); $('#srcview-head').innerHTML = codeHead({ file: r.file, lines: r.lines, line, use: r.use }); $('#srcview-body').innerHTML = codeView({ file: r.file, text: r.text, line, use: r.use });
-    $('#srcview-body [data-focus]')?.scrollIntoView({ block: 'center' }); }
-  catch (e) { $('#srcview-body').textContent = String(e.message || e); }
+// The server opens only a file inside the project repo (/api/source, lib/testtimes.repoFile). RM-a-92 S8: in one of three views - Code,
+// History (the file's commits; commit = one commit's change), Blame (srchistory.mjs; /api/source/history, /api/source/blame); the head's
+// buttons switch the view in the open drawer. srcSeq: a slower answer for a view left since is dropped.
+let srcSeq = 0;
+async function openSrc(file, line = null, view = 'code', commit = null) {
+  const n = ++srcSeq, q = `project=${encodeURIComponent(S.project)}&file=${encodeURIComponent(file)}`; S.src = { file, line, view };
+  $('#dlv').hidden = true; $('#rmed').hidden = true; $('#srcview').hidden = false; $('#srcview-head').innerHTML = codeHead({ file, lines: '...', line, view }); $('#srcview-body').innerHTML = '<span class="small mute">loading ...</span>';
+  try { const [r, g] = await Promise.all([get(`/api/source?${q}`), view === 'history' ? get(`/api/source/history?${q}${commit ? `&commit=${encodeURIComponent(commit)}` : ''}`) : view === 'blame' ? get(`/api/source/blame?${q}`) : null]);
+    if (n !== srcSeq) return;
+    $('#srcview-head').innerHTML = codeHead({ file: r.file, lines: r.lines, line, view, use: r.use });
+    $('#srcview-body').innerHTML = view === 'history' ? (commit ? commitView(g) : historyView(g)) : view === 'blame' ? blameView({ file: r.file, text: r.text, groups: g.groups }) : codeView({ file: r.file, text: r.text, line, use: r.use });
+    if (view === 'code') $('#srcview-body [data-focus]')?.scrollIntoView({ block: 'center' }); else $('#srcview-body').scrollTop = 0; }
+  catch (e) { if (n === srcSeq) $('#srcview-body').textContent = String(e.message || e); }
 }
 $('#srcview-close').onclick = () => { $('#srcview').hidden = true; };
 // RM-a-92 S6: the code map's frame asks for the viewer (Open code, History, Blame); mapMessage checks the sender and the shape first
@@ -776,6 +784,8 @@ document.addEventListener('click', e => {
   if (d.act === 'slop-rate') { b.disabled = true; act(() => post('/api/slop/rate', { project: S.project, fp: d.fp, up: d.up === '1' })); return; }   // RM-43: a thumb on a second-voice finding
   if (d.act === 'slop-batch') { S.batch = d.batch || null; S.subLimit = null; render(); return; }   // META-UX-BUILD S5: open one batch (or close it)
   if (d.act === 'test-src') { openSrc(d.file, Number(d.line) || null); return; }   // TESTS-RUNTIME: a test's file in the code viewer
+  if (d.act === 'src-view' && S.src) { openSrc(S.src.file, S.src.line, d.view); return; }   // RM-a-92 S8: the viewer's Code / History / Blame
+  if (d.act === 'src-commit' && S.src) { openSrc(S.src.file, S.src.line, 'history', d.hash); return; }   // a History row or a Blame entry: its commit's change
   if (d.act === 'tests-impact') { const v = ($('#tests-impact-files')?.value || '').split(',').map(x => x.trim()).filter(Boolean).join(','); S.batch = v ? 'files:' + v : null; S.subLimit = null; render(); return; }
   if (d.act === 'tests-rt') { const f = { window: '24h', over: false, saved: false, ...S.testsRt }; if (d.rt === 'window') f.window = d.v; else f[d.rt] = !f[d.rt]; S.testsRt = f; render(); return; }   // test-diet S1: Run time's filter chips
   if (d.act === 'tests-impact-lane') { const v = $('#tests-impact-lane')?.value; S.batch = v ? 'lane:' + v : null; S.subLimit = null; render(); return; }
