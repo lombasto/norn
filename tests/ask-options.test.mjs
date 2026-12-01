@@ -60,7 +60,7 @@ test('questionsFor: the run-end question data carries the options and the recomm
 test('the run end skips an ask an open question on the lane already holds (same file, section and line), whatever its title', () => {
   const st = mkTmp('ask-opt-st-'), d = mkTmp('ask-opt-notes-');
   fs.writeFileSync(path.join(d, 'PLAN.md'), PLAN);
-  const run = record(st, { kind: 'run', ev: 'create', by: 'launcher', data: { lane: 'roadmap-replan', notes: path.join(d, 'NOTES.md'), role: 'worker' } }, { now, views: false }).id;
+  const run = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'roadmap-replan', agent: 'planner', notes: path.join(d, 'NOTES.md') } }, { now, views: false }).id;
   const [first] = questionsFor(loadState(st).items[run], {}, { dir: d, files: { 'PLAN.md': PLAN } });
   record(st, { kind: 'question', ev: 'create', by: 'checkin', data: { ...first, title: 'Ruling: how is the iteration limit used?', ask: undefined } }, { now, views: false });
   const posted = postRunAsks(st, run, { files: { 'PLAN.md': PLAN }, dir: d, views: false });
