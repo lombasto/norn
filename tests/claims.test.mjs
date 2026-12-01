@@ -96,6 +96,15 @@ test('a brief without a Scope: line claims the whole repo; others queue behind i
   assert.match(q.why, /brief has no Scope: line/);
 });
 
+test('Scope: none is carried as none: true with no glob; it holds nothing by scope, and its claim renews unchanged', () => {
+  const g = rig();
+  assert.equal(claimWork(g.ep('a'), me('a', 'x', { scope: [], none: true })).won, true);
+  const c = g.at('work/demo/a/x.json');
+  assert.deepEqual(c.scope, []); assert.equal(c.none, true);
+  assert.equal(claimWork(g.ep('b'), me('b', 'y', { scope: [], none: true })).won, true, 'two none claims do not overlap');
+  assert.equal(claimWork(g.ep('a'), me('a', 'x', { scope: [], none: true })).again, true, 'an unchanged none claim is won again');
+});
+
 test('ambiguous end: a push reported rejected that did land is read back by nonce + n and counts as won', () => {
   const g = rig(), fa = g.ep('a'), fc = g.ep('c');
   claimWork(fa, me('a', 'seed'));

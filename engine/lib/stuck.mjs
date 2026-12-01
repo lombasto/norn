@@ -139,7 +139,7 @@ export function reviewBrief(id, node, runs) {
     `Record the answer: norn rec add decision --lane <lane> --question "${id} approach review" --choice "<keep | change: ...>" --why "<...>" --approach-review ${id}`,
     `As this review run (role worker, stage ${REVIEW_STAGE}) you may record exactly this one decision yourself; the owner may record it too.`,
     'It frees the item only from the owner or from a run of another executor or model than the stuck rounds.', '',
-    'Scope: none (a review; no code). Tests: none. Done: the decision recorded.'].join('\n');
+    'Scope: none (a review; no code)', 'Tests: none', 'Done: the decision recorded.'].join('\n');
 }
 
 /** norn stuck --replay: every crossing of the item's history, from its own local state */

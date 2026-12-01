@@ -42,7 +42,7 @@ function hitsOf(me, claims) {
 const owned = c => c?.kind === 'work' || c?.kind === 'leader';
 const who = c => (c.kind === 'leader' ? `${c.home}/${c.role} leader` : `${c.home}/${c.lane}`);
 const sameSet = (a = [], b = []) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
-const unchanged = (c, me) => c?.kind === 'work' && c.home === me.home && c.branch === me.branch && sameSet(c.items, me.items) && sameSet(c.scope, me.scope) && sameSet(c.touched, me.touched);
+const unchanged = (c, me) => c?.kind === 'work' && c.home === me.home && c.branch === me.branch && sameSet(c.items, me.items) && sameSet(c.scope, me.scope) && !!c.none === !!me.none && sameSet(c.touched, me.touched);
 const netErr = e => e instanceof ClaimsError && /^git (fetch|push)\b/.test(e.message);
 const UNREACHABLE = 'claim: ledger unreachable', BUSY = 'claims branch busy (3 rejected rounds); the next fill pass tries again';
 
@@ -65,7 +65,7 @@ function rounds(f, step, o) {
   return { queued: true, busy: true, why: BUSY };
 }
 
-const meOf = me0 => ({ ...me0, items: me0.items || [], scope: me0.scope?.length ? me0.scope : ['**'], touched: capTouched(me0.touched || []) });
+const meOf = me0 => ({ ...me0, items: me0.items || [], scope: me0.none ? [] : me0.scope?.length ? me0.scope : ['**'], touched: capTouched(me0.touched || []) });
 function decideOn(claims, me, key) {
   const mine = claims[key];
   if (unchanged(mine, me)) return { won: true, again: true, key, n: mine.n, claim: mine };
@@ -102,7 +102,7 @@ export function claimWork(f, me0, o = {}) {
         const d = decide(claims);
         if (!('mine' in d)) return d;
         const at = new Date(now).toISOString(), mine = d.mine?.kind === 'work' ? d.mine : null;
-        const claim = { v: 1, kind: 'work', project: me.project, home: me.home, lane: me.lane, branch: me.branch ?? null, items: me.items, scope: me.scope,
+        const claim = { v: 1, kind: 'work', project: me.project, home: me.home, lane: me.lane, branch: me.branch ?? null, items: me.items, scope: me.scope, ...(me.none ? { none: true } : {}),
           touched: me.touched, run: me.run ?? null, nonce: mine?.nonce || crypto.randomUUID(), n: (mine?.n || 0) + 1, claimed_at: mine?.claimed_at || at,
           renewed_at: at, lease_s: o.lease_s ?? mine?.lease_s ?? syncPolicy().lease_s };
         return { edits: { [key]: claim }, msg: `claim ${me.home}/${me.lane} (${me.project}) n=${claim.n}`, ok: { won: true, key, n: claim.n, claim },
