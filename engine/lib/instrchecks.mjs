@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { BUILT_IN } from './models.mjs';
+import { BUILT_IN, modelInfo } from './models.mjs';
 import { advisory } from './advisory.mjs';
 import { realPath } from './config.mjs';
 import { subdirOf } from './monorepo.mjs';
@@ -99,7 +99,6 @@ const DATED = [[/\bthink (?:step[- ]by[- ]step|harder|deeply)\b/i, 'think step b
   [/(?:past|over|above|at|under) ~?\d+k\b(?! ?(?:rows|lines|files|chars|bytes))/i, 'a token budget shown to the model'], [/\b(?:use (?:sub-?agents|parallel agents)|delegate (?:more|aggressively|often)\b(?! decision))/i, 'a push to delegate']];
 const HISTORY = /\b20\d\d-\d\d-\d\d\b|\b(?:0?[1-9]|1[0-2])-(?:[0-2]\d|3[01])\b(?=[\s:),;Z])|\bRUN-(?:[a-z][a-z0-9]{0,15}-)?\d+\b|\bwas \d+\b|\bwas (?:renamed|removed|retired|moved|replaced)\b|\bno longer\b|\brenamed\b|\bused to\b|\bpreviously\b|\bformerly\b/i;
 const MODEL_RE = /\b(claude-(?:\d[\w.-]*[a-z0-9]|[a-z]+-\d[\w.-]*\d)|gpt-\d[\w.-]*|(?:opus|sonnet|haiku|fable)[ -]\d(?:\.\d)?)\b/gi;
-const normModel = m => { const x = m.toLowerCase(), f = x.match(/^(opus|sonnet|haiku)[ -](\d)(?:\.(\d))?$/); return f ? `claude-${f[1]}-${f[2]}${f[3] ? '-' + f[3] : ''}` : x.replace(/^fable[ -].*/, 'fable'); };
 
 /**
  * rows (discover) -> findings. o: { project, home, items (records), harness (adapter rows), versions { family: installed CLI version },
@@ -221,7 +220,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
         else if (!f && root && renamed(t)) add(13, 'high', r, n, `points to ${t}, which git shows as renamed`, `point to ${renamed(t)}`);
       }
       for (const [re, what] of DATED) if (re.test(l)) { add(15, 'low', r, n, `dated-model phrase (${what}): "${l.trim().slice(0, 80)}"`, 'test the line without it; current models need no push here'); break; }
-      for (const m of l.matchAll(MODEL_RE)) { const nm = normModel(m[1]); if (!policyModels.has(nm) && !(nm === 'fable' && policyModels.has('fable'))) add(18, 'low', r, n, `model name ${m[1]} is not in the policy's models`, 'name a policy model, or the role and let policy pick'); }
+      for (const m of l.matchAll(MODEL_RE)) { const nm = modelInfo(BUILT_IN, m[1]).id.toLowerCase(); if (!policyModels.has(nm)) add(18, 'low', r, n, `model name ${m[1]} is not in the policy's models`, 'name a policy model, or the role and let policy pick'); }
       if (every && HISTORY.test(l)) hist.push(n);
       if (every) for (const ln of lanes) if (new RegExp(`(?<![\\w-])${ln.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`).test(l)) add(17, 'medium', r, n, `names lane ${ln}, which the records show closed`, 'delete the line, or move it to the lane\'s notes');
       if (every && /\bnever\b/i.test(l) && !enforced(l, enforce)) never.push(n);

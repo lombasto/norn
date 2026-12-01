@@ -17,6 +17,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WORK_CLASSES } from './policy.mjs';
 import { CLASS_LABELS } from './workclass.mjs';
+import { BUILT_IN } from './models.mjs';
 
 const DAY = 86400000;
 export const ADVICE_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'presets', 'advice', 'models.json');
@@ -24,7 +25,7 @@ export const MECHANICAL = ['chores', 'passfail', 'docs', 'merge'];
 export const COORDINATORS = ['checkin_major', 'checkin_minor', 'chat'];
 export const SPREAD = 1.5;
 export const TRIAL_RUNS = 5;
-const CHEAP = { model: 'claude-sonnet-5-5', effort: 'medium' }, DEFAULT_MODEL = 'claude-opus-5-5';
+const CHEAP = { model: BUILT_IN.defaults.claude_cheap, effort: 'medium' }, DEFAULT_MODEL = BUILT_IN.defaults.claude;   // the catalogue's defaults
 
 export const loadAdviceData = (file = ADVICE_FILE) => JSON.parse(fs.readFileSync(file, 'utf8'));
 /** META-DASH-ASYNC R1: the advice table on fs.promises (the dash passes it to advise() as o.data) */

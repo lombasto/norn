@@ -12,9 +12,10 @@ import path from 'node:path';
 import { readJsonS, readText as readTextS } from './fsnap.mjs';
 import { createHash } from 'node:crypto';
 import { advisory } from './advisory.mjs';
+import { BUILT_IN } from './models.mjs';
 
 export const AUDIT_CMD = '/doctor prompt-audit';
-export const AUDIT_MODEL = 'claude-opus-5-5', AUDIT_EFFORT = 'high';   // REPORT 3.3: Opus at high, not xhigh
+export const AUDIT_MODEL = BUILT_IN.defaults.claude, AUDIT_EFFORT = 'high';   // REPORT 3.3: Opus at high, not xhigh
 export const AUDIT_BUDGET_TOKENS = 3000;   // a file every session (or a role) loads, past this = a trigger
 export const WATCH_RUNS = 5;
 export const STOP_RULE_MIN = 3;

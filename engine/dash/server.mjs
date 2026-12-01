@@ -48,6 +48,7 @@ import { ctxView } from '../lib/ctxlimit.mjs';
 import { quietFlag, tickLockRule } from '../lib/tick.mjs';
 import { homeDir, realPath } from '../lib/config.mjs';
 import { executorExtra, capsOfRun } from '../lib/executors.mjs';
+import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../lib/models.mjs';
 import { loginHolds, authFile } from '../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
 import { limitLines } from '../lib/limitgate.mjs';
@@ -114,7 +115,6 @@ import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/paus
 const DASH = path.dirname(fileURLToPath(import.meta.url));
 const META_CLI = path.join(DASH, '..', 'bin', 'norn.mjs');
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
-const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5'];
 const VENDOR = ['marked.esm.js', 'purify.es.mjs', 'highlight.min.js', 'silkscreen-latin-400-normal.woff2', 'silkscreen-latin-700-normal.woff2'];
 // the Norn look (META-VISUAL-B): its modules + stylesheet, served from norn/ by allowlist; art files only by the asset map
 const NORN = ['palette.mjs', 'pixel.mjs', 'assets.mjs', 'motion.mjs', 'look.mjs', 'norn.css',
@@ -1352,19 +1352,20 @@ export function createDashboard(o) {
   // the Settings rows, read LIVE by the chat (chatConfig): a Settings save needs no dashboard restart.
   function chatModel(p) {
     const b = policyOf(p);
-    if (!MODELS.includes(b.checkin_model) || !EFFORTS.includes(b.checkin_effort)) throw fail(400, 'Invalid check-in model or effort in the machine budget');
+    if (!isCoordinatorModel(loadCatalogue(), b.checkin_model) || !EFFORTS.includes(b.checkin_effort)) throw fail(400, 'Invalid check-in model or effort in the machine budget');
     if (b.chat_executor !== 'claude') throw fail(400, `chat_executor ${b.chat_executor} is not wired yet (only claude; H5) - set it back to claude`);
     return b;
   }
   const chats = new Map(), chatStreams = new Set();
   function chatConfig(p) {
-    const b = chatModel(p), model = b.chat_model || b.checkin_model, effort = b.chat_effort || b.checkin_effort;
-    if (!MODELS.includes(model) || !EFFORTS.includes(effort)) throw fail(400, 'Invalid chat model or effort in the machine budget');
+    const b = chatModel(p), model = b.chat_model || b.checkin_model, effort = b.chat_effort || b.checkin_effort, cat = loadCatalogue();
+    if (!isCoordinatorModel(cat, model) || !EFFORTS.includes(effort)) throw fail(400, 'Invalid chat model or effort in the machine budget');
     return { executor: b.chat_executor, exe: machine.claude?.exe ?? 'claude', model, effort,
       idleMs: o.chatIdleMs ?? (Number.isInteger(b.chat_idle_min) && b.chat_idle_min > 0 ? b.chat_idle_min * 60000 : undefined),
       rawShell: ['off', 'ask', 'on'].includes(b.chat_raw_shell) ? b.chat_raw_shell : 'off', context: { ...CONTEXT_DEFAULT, ...(b.policy?.context?.controller || {}) },
-      // what the picker / /model / /effort may choose (the Settings rows' own lists), the usage estimate for /cost
-      choices: { models: MODELS, efforts: EFFORTS, alias: { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5' } }, perPct: b.cacheR_per_pct || null };
+      // what the picker / /model / /effort may choose (the Settings rows' own lists: the coordinator models, and the catalogue's Claude
+      // aliases that name one, so /model fable cannot reach a model the row does not offer), the usage estimate for /cost
+      choices: { models: coordinatorModels(cat), efforts: EFFORTS, alias: Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) }, perPct: b.cacheR_per_pct || null };
   }
   function chatOf(p) {
     let c = chats.get(p.name);

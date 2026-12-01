@@ -28,7 +28,7 @@ function fx({ claudeOnly = false } = {}) {
   else {
     w(path.join(repo, 'CLAUDE.md'), '@AGENTS.md\n@docs/i1.md\n@missing.md\nClaude-only line.\n');
     w(path.join(repo, 'AGENTS.md'), ['# Agents', 'Never push to main.', 'You MUST test. NEVER skip. ALWAYS lint. CRITICAL: MUST stop.',
-      'Think step by step before you answer.', 'On 2026-01-02 the tool was renamed.', 'Work only in lane old-lane-7.', 'Use claude-3-opus for reviews.',
+      'Think step by step before you answer.', 'On 2026-01-02 the tool was renamed.', 'Work only in lane old-lane-7.', 'Use claude-3-opus for reviews, Fable 5.2 or opus 5.5 for plans.',
       'See `rules/OLD.md` for the rules.', `Rule: ${RULE}.`, ''].join('\n'));
     w(path.join(repo, 'rules', 'OLD.md'), 'Moved: rules/NEW.md\n');
     w(path.join(repo, 'rules', 'NEW.md'), '# New\n');
@@ -134,6 +134,7 @@ test('prose checks 14-19 and agents / hooks / harness checks 21-23 (keys only, n
   assert.ok(by(f, 16).some(ag));
   assert.ok(by(f, 17).some(x => ag(x) && x.line === 6));
   assert.ok(by(f, 18).some(x => ag(x) && x.line === 7 && /claude-3-opus/.test(x.why)));
+  assert.ok(!by(f, 18).some(x => /Fable 5\.2|opus 5\.5/.test(x.why)), 'a catalogue label in prose is its model (models.mjs modelInfo)');
   assert.ok(by(f, 19).some(ag));
   assert.ok(by(f, 21).some(x => /rev\.md$/.test(x.path) && /model/.test(x.why)));
   assert.ok(by(f, 22).some(x => /Stop/.test(x.why) && x.severity === 'high'));
