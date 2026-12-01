@@ -70,16 +70,18 @@ export const suiteEnv = env => {
 };
 
 
-// META-PR-FAST (RM-29): the test files a pull request touches, for the fast PR job (`ci-suite --changed BASE`); the full suite runs
-// after the merge (push to main) and nightly. A test file is picked when (1) it changed, (2) it imports a changed file directly
-// (`from '../engine/lib/x.mjs'`, or a changed tests/helpers module), (3) its name starts with the stem of a changed module
-// (engine/lib/mergeq.mjs -> mergeq.test.mjs, mergeq-batch.test.mjs) or (4) it names a changed fixture's folder (`fixtures/<dir>`).
-// One import level only, and no basename search: through tests/helpers/tmp.mjs nearly every file reaches runs.mjs, and ~90 files
-// name norn.mjs or server.mjs - a closure or a name search picks the whole suite (measured on PRs #11-#17: 79-157 files).
-// Even one level picks 60-120 files when a PR touches a hub (server.mjs, records.mjs, policy.mjs), so the importers are capped
-// (max): (1), (3), (4) and (5) - a test whose `// reads:` header matches a changed file: it asserts on that file's content - always
-// run; the importers run most-changed-imports first, and the rest is named as left to the full suite. The cap is a worker's
-// (testpolicy: 20, its test budget); the PR job passes none (ci-suite --max all, DEC-a-713).
+// META-PR-FAST (RM-29) + pr-pick S1 (DEC-a-794): the test files a change touches. A test file is picked when (1) it changed, (2) its
+// name starts with the stem of a changed module (engine/lib/mergeq.mjs -> mergeq.test.mjs, mergeq-batch.test.mjs), (3) it names a
+// changed fixture's folder (`fixtures/<dir>`), (4) its `// reads:` header matches a changed file, or (5) it imports a changed file.
+// (1)-(4) are the close picks and always run. A test that starts the CLI, the dashboard server or another process does not import the
+// code it tests: it declares that code with `// reads:` (e.g. `// reads: engine/lib/slop/**`), or no pick can see it.
+// (5) differs by caller. A worker (testpolicy pickRun, dod; no option) takes ONE import level, most-changed-imports first, capped
+// (max 20, its test budget), the rest named as left: through tests/helpers/tmp.mjs nearly every file reaches runs.mjs, so a closure
+// picks most of the suite for a hub change, past a worker's 3 min (measured on PRs #11-#17: 79-157 files). The pull request job
+// (ci-suite --max all -> { graph: true }) takes every test that reaches a changed file through the whole relative-import graph, any
+// depth: one level let PR #332 (slop/host.mjs, reached by long-prompt.test.mjs two steps away) and #310 merge green and turn main
+// red. A green PR must mean the tests that can see the change ran; a hub change running nearly the whole suite is that price.
+// No path table, no name search, no hub list.
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}\/[^'"]+)['"]/g;
 // META-CI-WORKCLASS R4 + test-diet S1: a browser (page) test file is one that imports norn shot's launcher or the CDP helper; ci-suite
 // warms a browser for it, and policy.tests.browser = ci skips its browser tests in a lane run (tests/helpers/cdp.mjs skipWhy)
@@ -95,10 +97,14 @@ const stemOf = f => /\.m?js$/.test(f) && !f.startsWith('tests/') ? base(f).repla
 const fixtureOf = f => { const p = f.split('/'); return p[0] === 'tests' && p[1] === 'fixtures' && p.length > 3 ? `fixtures/${p[2]}` : null; };
 /** changed: repo-relative paths; tests: the suite's test files (repo-relative); read(f) -> text | null; max: the importers' cap (Infinity
  *  = none); impact: a `norn tests index` impact.json, whose recorded readers of a changed file (NORN-IMPACT-READS) rank with the importers,
- *  under the cap. -> { run: the test files to run, sorted; left: the importers past the cap, sorted } */
-export function pickTests(changed, tests, read, max = Infinity, impact = null) {
+ *  under the cap; graph: an importer is any test whose relative imports reach a changed file at any depth (rank: the changed files it
+ *  reaches), else a direct importer only. -> { run: the test files to run, sorted; left: the importers past the cap, sorted } */
+export function pickTests(changed, tests, read, max = Infinity, impact = null, { graph = false } = {}) {
   const ch = new Set(changed.map(fwd)), stems = [...ch].map(stemOf).filter(Boolean), fx = [...ch].map(fixtureOf).filter(Boolean);
-  const close = [], importers = [];
+  const close = [], importers = [], mods = new Map();
+  // each module read and parsed once; a file that cannot be read has no imports
+  const imps = f => { if (!mods.has(f)) { const x = read(f); mods.set(f, x == null ? [] : importsOf(f, x)); } return mods.get(f); };
+  const reach = (t, text) => { const seen = new Set(), todo = importsOf(t, text); while (todo.length) { const f = todo.pop(); if (!seen.has(f)) { seen.add(f); todo.push(...imps(f)); } } return [...seen]; };
   for (const t of tests.map(fwd)) {
     const name = base(t);
     if (ch.has(t) || stems.some(s => name === `${s}.test.mjs` || name.startsWith(`${s}-`))) { close.push(t); continue; }
@@ -107,7 +113,7 @@ export function pickTests(changed, tests, read, max = Infinity, impact = null) {
     if (fx.some(k => text.includes(k))) { close.push(t); continue; }
     const rd = readsOf(text);
     if (rd.length && [...ch].some(f => readsMatch(rd, f))) { close.push(t); continue; }
-    const n = importsOf(t, text).filter(f => ch.has(f)).length + [...ch].filter(f => impact?.recorded?.[f]?.[t]).length;
+    const n = (graph ? reach(t, text) : importsOf(t, text)).filter(f => ch.has(f)).length + [...ch].filter(f => impact?.recorded?.[f]?.[t]).length;
     if (n) importers.push({ t, n });
   }
   importers.sort((a, b) => b.n - a.n || a.t.localeCompare(b.t));

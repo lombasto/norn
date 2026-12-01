@@ -65,8 +65,9 @@ if (changed) {
   catch (e) { console.error(`ci-suite: git diff ${changed}...HEAD failed: ${String(e.stderr || e.message).trim()}`); process.exit(2); }
   const paths = diff.split('\n').map(fwd).filter(Boolean);
   const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
-  const p = pickTests(paths, files, read, max ?? 20);
-  console.log(`ci-suite: ${paths.length} file(s) changed since ${changed}: ${p.run.length} test file(s) picked`);
+  // pr-pick S1 (DEC-a-794): --max all is the pull request pick, the whole import graph; a number (or the default 20) is the worker's one level
+  const graph = max === Infinity, p = pickTests(paths, files, read, max ?? 20, null, { graph });
+  console.log(`ci-suite: ${paths.length} file(s) changed since ${changed}: ${p.run.length} test file(s) picked${graph ? ' (whole import graph)' : ''}`);
   if (p.left.length) console.log(`ci-suite: ${p.left.length} more import a changed file, left to the full suite after the merge: ${p.left.join(' ')}`);
   if (!p.run.length) { console.log('ci-suite: no test file to run'); process.exit(0); }
   files = p.run;
