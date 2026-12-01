@@ -37,9 +37,9 @@ function reapsIn(dir) {
 }
 test('the exit reap of a file leaves reap.json in each temp dir it made: what its scan listed and named, what each kill took, what was left', () => {
   const dir = mkTmp('meta-tp-reap-');
-  const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: tempEnv(dir) });
+  const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: tempEnv(dir), windowsHide: true });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  const t = fs.readdirSync(dir).find(d => d.startsWith('meta-tpx-'));
+  const t =fs.readdirSync(dir).find(d => d.startsWith('meta-tpx-'));
   let rec = null;
   try { rec = JSON.parse(fs.readFileSync(path.join(dir, t, 'reap.json'), 'utf8')); } catch { /* asserted next */ }
   assert.ok(rec, reapsIn(dir));
