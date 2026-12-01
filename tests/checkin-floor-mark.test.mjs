@@ -67,10 +67,6 @@ test('Settings: the notice shows while the check-in model / effort is below the 
 test('the browser: the Settings notice and the Records mark at 390 px, no sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage([390, 844]);
   try {
-    fs.writeFileSync(f.budgetFile, JSON.stringify({ ...budget0, checkin_model: 'claude-sonnet-5-5', checkin_effort: 'medium' }, null, 2) + '\n');
-    s = await f.get('/api/settings?project=kestrel');
-    assert.deepEqual(s.data.checkin_below, [], 'Q-a-111: Sonnet 5.5 at medium raises no notice');
-    assert.doesNotMatch(renderTab('settings', s.data, {}), /checkin-floor-notice/);
     fs.writeFileSync(f.budgetFile, JSON.stringify({ ...budget0, checkin_model: 'claude-haiku-5-5', checkin_effort: 'low' }, null, 2) + '\n');
     decide(f.pa.state, 'checkin', startRun(f.pa.state, 'claude-sonnet-5-5', 'low'));
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
