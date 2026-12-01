@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { replayReport } from './report.mjs';
+import { BUILT_IN } from '../models.mjs';
 import { frozenContext, baselineActions, sampleTicks, evalPrompt, replayTick, scoreTick, tickContext, findBudget, summarize, guardHistory } from './checkin.mjs';
 
 export const EVAL_USAGE = 'norn eval checkin --state <COPY of a state dir> --out <dir> [--executor claude|codex-sol|codex-astra|<provider>] [--model M] [--effort E] [--exe F] [--since-h 48] [--until ISO] [--acted 30] [--idle 12] [--ticks RUN-a,RUN-b] [--max-calls N] [--concurrency 3] [--dry]    (--dry = sample + frozen-context sizes, no calls)\n'
@@ -45,7 +46,7 @@ export async function evalCmd(argv, { out = s => process.stdout.write(s + '\n'),
     const want = new Set(f.ticks.split(',').map(s => s.trim()));
     ticks = sampleTicks(runEvs, recEvs, { sinceMs: 0, untilMs: Infinity, maxActed: 1e9, idle: 1e9 }).filter(t => want.has(t.id));
   }
-  const executor = f.executor || 'claude', model = f.model || 'claude-sonnet-5-5', effort = f.effort || 'medium', arm = `${executor}:${model}:${effort}`;
+  const executor = f.executor || 'claude', model = f.model || BUILT_IN.defaults.claude_cheap, effort = f.effort || 'medium', arm = `${executor}:${model}:${effort}`;
   fs.mkdirSync(outDir, { recursive: true });
   const resFile = path.join(outDir, 'results.jsonl');
   const done = new Set(fs.existsSync(resFile) ? readJsonl(resFile).filter(r => r.arm === arm && !r.error).map(r => r.tick) : []);
