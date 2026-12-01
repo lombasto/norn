@@ -37,6 +37,7 @@ import { readCollide } from './intents.mjs';
 import { applyNeed, demotedWhy } from './collide.mjs';
 import { readLinks, staleRows } from './declinks.mjs';
 import { controllerMail } from './mail.mjs';
+import { actedOn, reviewKind } from './closure.mjs';   // run-closure S1: the one copy
 import { stalledPlans, stallHours } from './proposals.mjs';
 import { homesStatus, alertLimits } from './sync.mjs';
 
@@ -48,28 +49,6 @@ const endOf = r => r.history.find(h => ['end', 'lost', 'kill'].includes(h.ev)) |
 const BAD_END = ['crash', 'no-result'];
 const isMain = b => !b || b === 'HEAD' || b === 'main' || b === 'master';
 const age = (now, ts) => +((now - Date.parse(ts)) / H).toFixed(1);
-
-// "acknowledged, not acted": a review whose refs are only the run itself and / or the reviewing run. S5: a DEC / DIR that names the
-// run - on_runs, refs, or its text (any event; the live DECs cite runs in question / choice / why, the sec. 5 rule) = acted, whatever
-// its review says (cited = actedOn(items))
-const actedOn = items => {
-  const s = new Set();
-  for (const i of items) {
-    if (i.kind !== 'decision' && i.kind !== 'directive') continue;
-    for (const d of [i.data, ...i.history.map(h => h.data)]) {
-      for (const x of [...(d?.on_runs || []), ...(d?.refs || [])]) s.add(x);
-      for (const m of JSON.stringify(d ?? null).matchAll(/\bRUN-(?:[a-z][a-z0-9]{0,15}-)?\d+(?!\d)/g)) s.add(m[0]);   // + a node run (META-GTP-FED)
-    }
-  }
-  return s;
-};
-const reviewKind = (r, cited = new Set()) => {
-  if (cited.has(r.id)) return 'acted';
-  if (!r.review) return 'none';
-  const h = [...r.history].reverse().find(x => x.ev === 'review');
-  const own = new Set([r.id, h?.run].filter(Boolean));
-  return (r.review.refs || []).every(x => own.has(x)) ? 'empty' : 'acted';
-};
 
 function finished(runs, dlvRows, { now, git, main, cited }) {
   const rows = [];
