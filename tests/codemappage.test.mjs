@@ -42,7 +42,7 @@ test('renderMap: one module script bundled from lib/codemap/ (it parses as a mod
   assert.ok(csp.includes(`style-src ${h256(style)}`) && csp.includes(`script-src ${h256(script)}`), 'the hashes of the final style and script');
   assert.ok(html.includes(`content="${csp}"`)); assert.equal((html.match(/<script\b/g) || []).length, 2, 'the data and the one script');
   const f = path.join(mkTmp('cmp-'), 'frame.mjs'); fs.writeFileSync(f, script);
-  const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, `the script parses as a module: ${r.stderr}`);
   assert.doesNotMatch(html, /\sstyle="/); assert.doesNotMatch(html, /https?:\/\//, 'nothing loads from the network');
   assert.match(html, /overflow-x:hidden/, 'phone-safe: the frame never scrolls sideways');
