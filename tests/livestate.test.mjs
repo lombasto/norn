@@ -159,7 +159,7 @@ test('S4 memory: stats() gives bytes and a heap estimate <= 1.5 x bytes and with
   // run-like events: a create with paths and ids, then its transitions (the shape of runs.jsonl, the biggest log)
   let seq = 0, n = 0;
   for (let w = 0; fs.fstatSync(out).size < 6e6; w++) {
-    const id = `RUN-b-${w}`, ts = new Date(Date.UTC(2026, 10, 1) + w * 6e4).toISOString().replace(/\.\d+Z/, 'Z'), base = `C:\\Users\\someone\\Documents\\Github\\proj\\state\\proj`;
+    const id = `RUN-b-${w}`, ts = new Date(Date.UTC(2026, 10, 1) + w * 6e4).toISOString().replace(/\.\d+Z/, 'Z'), base = `D:\\work\\checkouts\\sample-project\\proj\\state\\proj`;   // run-like paths; not a home path (tests/lint.test.mjs forbids those in tracked files)
     const rows = [{ v: 1, seq: ++seq, ts, id, kind: 'run', ev: 'queue', to: 'queued', by: 'launcher', run: null, data: { lane: `lane-${w % 37}`, kind: 'worker', brief: `${base}\\briefs\\task-lane-${w}-brief.md`, notes: `${base}\\notes\\lane-${w}\\NOTES.md`, priority: 'P1', budget_min: 60, inputs: [`Q-b-${w}`, `DIR-b-${w % 9}`] } },
       { v: 1, seq: ++seq, ts, id, kind: 'run', ev: 'start', to: 'running', by: 'launcher', run: null, data: { pid: 10000 + w, log: `${base}\\logs\\lane-${w}-20261201-195203-${(w * 7919).toString(16)}.log`, session_id: `66a43268-39af-4da1-ae2b-${String(w).padStart(12, '0')}`, base: 'f'.repeat(40) } },
       { v: 1, seq: ++seq, ts, id, kind: 'run', ev: 'end', to: 'done', by: 'supervisor', run: id, data: { exit: 0, outcome: 'done', why: `the brief's Done holds (${w} tests green)`, cost_usd: w / 100 } }];
