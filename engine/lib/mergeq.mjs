@@ -268,7 +268,7 @@ export async function runGate(gate, { cwd, log, state, heavy = true, locksDir, a
     const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'VIRTUAL_ENV' && !k.startsWith('META_'))), ...(gate.env || {}), ...lock?.env };
     if (junit) env.PYTEST_ADDOPTS = `${env.PYTEST_ADDOPTS ? `${env.PYTEST_ADDOPTS} ` : ''}${junit.opts}`;   // DEC-b-138: appended, the existing value first
     let child, timedOut = false, done = false;
-    const end = (code, extra = {}) => { if (done) return; done = true; clearTimeout(timer); lock?.release(); try { fs.closeSync(fd); } catch { /* closed */ } junit?.harvest({ ...cases, cwd }); resolve({ ok: code === 0 && !timedOut, code, ms: Date.now() - t0, timedOut, log: fwd(log), ...extra }); };
+    const end = (code, extra = {}) => { if (done) return; done = true; clearTimeout(timer); lock?.release(); try { fs.closeSync(fd); } catch { /* already closed: resolve the gate's result all the same */ } junit?.harvest({ ...cases, cwd }); resolve({ ok: code === 0 && !timedOut, code, ms: Date.now() - t0, timedOut, log: fwd(log), ...extra }); };
     const timer = setTimeout(() => { timedOut = true; killTree(child?.pid, { state, killer: `merge gate pid ${process.pid}`, reason: `gate past ${gate.timeout_min ?? 30} min: ${gate.cmd} (log ${fwd(log)})` }); }, (gate.timeout_min ?? 30) * 60e3);
     try { child = spawn(gate.cmd, { cwd, shell: true, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', fd, fd], env }); }
     catch (e) { end(-1, { error: e.message }); return; }

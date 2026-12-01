@@ -3,7 +3,8 @@
 // (testcache.mjs appendCases), keyed like the pytest ids of cases.json (testimpact.mjs scanPytest): <file>::<class chain>::<name>.
 // One row per id: a parametrized test's rows (name `test_x[p1]`, `test_x[p2]`) are summed, ok only when every one passed - cases.json
 // knows the function, not its params. A skipped case (an xfail too: pytest writes it as <skipped>) gives no row. Text only: no pytest.
-const fwd = p => String(p).replace(/\\/g, '/');
+import { fwd } from './config.mjs';
+
 const unxml = s => String(s ?? '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&amp;/g, '&');
 const attrs = s => Object.fromEntries([...String(s).matchAll(/([\w:-]+)\s*=\s*"([^"]*)"/g)].map(m => [m[1], unxml(m[2])]));
 /** the module path of a test file ('tests/test_a.py' -> 'tests.test_a'): how pytest's junit writes the classname's start */
