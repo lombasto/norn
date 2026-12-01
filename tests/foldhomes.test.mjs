@@ -11,6 +11,8 @@ import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { loadMail, sendMail, checkMail, ackMail } from '../engine/lib/mail.mjs';
 import { relayPass } from '../engine/lib/sync.mjs';
 import { tryDigest } from '../engine/lib/digest.mjs';
+import { qShown } from '../engine/lib/qshown.mjs';
+import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const clock = iso => { let n = 0; const t0 = Date.parse(iso); return () => new Date(t0 + 1000 * n++); };
@@ -27,6 +29,8 @@ function copy(from, h, to) {
   for (const f of logs()) { const src = path.join(from, f); if (fs.existsSync(src)) { fs.mkdirSync(path.join(to, 'homes', h), { recursive: true }); fs.copyFileSync(src, path.join(to, 'homes', h, f)); } }
 }
 const view = st => ({ items: st.items, pending: st.pending, conflicts: st.conflicts });
+// norn <args> in-process on a state dir: { code, out (lines) }
+const cli = (state, ...args) => { const o = []; const code = main([...args, '--state', state], { ...process.env, META_ROLE: 'owner' }, s => o.push(s), () => {}); return { code, out: o }; };
 
 test('golden: foldHomes over one stream equals fold() of that file', () => {
   const d = path.join(mkTmp('foldhomes-solo-'), 'state', 'demo'), now = clock('2026-11-20T10:00:00Z'), R = e => record(d, e, { now, views: false });
@@ -93,6 +97,10 @@ test('double answer (C2): b answers twice = refused on b; a answered first, so a
   assert.equal(vb.conflicts.length, 1);
   assert.match(vb.conflicts[0].why, /answered/);
   assert.equal(vb.conflicts[0].home, 'b');
+  // answer-pending T4: the refusal is b's own (a's view has none); the question is answered by a, so it reads its state, not "open again"
+  assert.match(vb.refusals[q].why, /not applied on home a/);
+  assert.deepEqual([vb.refusals[q].home, va.refusals], ['a', {}]);
+  assert.equal(qShown(vb, vb.items[q]).key, 'answered');
   const dg = tryDigest(b, { name: 'demo' }, { dlv: [], evalAfter: () => ({ met: true, gone: false }), ready: [] });
   assert.ok(dg?.sections.homes?.some(x => x.kind === 'conflict' && x.id === q), JSON.stringify(dg?.sections.homes));
 });
@@ -153,4 +161,67 @@ test('mail across homes: MAIL-a-n to RUN-b-n is delivered by b and the ack commi
   copy(b, 'b', a);
   assert.equal(loadMail(a)['MAIL-a-1'].state, 'acked', 'a sees b\'s delivery and ack');
   assert.deepEqual(relayPass(a, {}), { relayed: [], refused: [] }, 'nothing to relay: b committed its own transitions');
+});
+
+// answer-pending S1 (RM-a-88, PLAN.md section 7): b answers a's question; until a commits it, b's view knows it waits (b's events only)
+function waitingPair() {
+  const a = homeDir('a'), b = homeDir('b');
+  const q = record(a, { kind: 'question', ev: 'create', by: 'controller', data: qData }, { now: clock('2026-11-20T10:00:00Z'), views: false }).id;
+  copy(a, 'a', b);
+  const ans = record(b, { kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice: 'b', text: 'b please', via: 'dashboard' } }, { now: clock('2026-11-20T10:00:00Z'), views: false });
+  copy(b, 'b', a);
+  return { a, b, q, ans };
+}
+
+test('T1: a pending answer from this home reads "answered here (b), waiting for home a" on b with its choice and time; home a's view has no wait', () => {
+  const { a, b, q, ans } = waitingPair(), vb = loadState(b), va = loadState(a);
+  assert.deepEqual(vb.waits, { [q]: { home: 'a', choice: 'b', ts: ans.ts, seq: ans.seq } });
+  assert.deepEqual([va.waits, vb.refusals, va.refusals], [{}, {}, {}]);
+  assert.deepEqual(view(va), view(vb), 'the items stay the same on both homes');
+  assert.equal(vb.items[q].state, 'open');
+  const s = qShown(vb, vb.items[q]);
+  assert.deepEqual([s.key, s.list, s.short, s.long], ['waiting', 'resolved', 'answered here (b), waiting for home a', `answered here ${ans.ts}: (b); waiting for home a`]);
+  assert.equal(qShown(va, va.items[q]).key, 'open', 'the owning home still sees an open question');
+});
+
+test('T3: the commit clears it: after relayPass and the copy, the question reads answered on both homes and waits is empty', () => {
+  const { a, b, q } = waitingPair();
+  assert.equal(relayPass(a, { now: clock('2026-11-20T10:01:00Z') }).relayed.length, 1);
+  copy(a, 'a', b);
+  const vb = loadState(b), va = loadState(a);
+  assert.deepEqual([vb.waits, va.waits], [{}, {}]);
+  assert.deepEqual([qShown(vb, vb.items[q]).key, qShown(va, va.items[q]).key], ['answered', 'answered']);
+});
+
+test('T4: a refusal of an answer to a still-open question reads open again on b with a's why; a new answer waits again', () => {
+  const { a, b, q, ans } = waitingPair();
+  fs.writeFileSync(path.join(a, 'relay.jsonl'), JSON.stringify({ home: 'b', seq: ans.seq, file: 'records', id: q, ev: 'answer', why: 'the role may not answer', ts: '2026-11-20T10:02:00Z' }) + '
+');
+  copy(a, 'a', b);
+  const vb = loadState(b), s = qShown(vb, vb.items[q]);
+  assert.deepEqual(vb.waits, {});
+  assert.deepEqual([s.key, s.list, s.home, s.short], ['refused', 'open', 'a', 'open again: home a refused the answer']);
+  assert.match(s.why, /not applied on home a: the role may not answer/);
+  assert.equal(s.long, `open again: ${s.why}`);
+  assert.deepEqual(loadState(a).refusals, {}, 'the refusal is b's, not a's');
+  record(b, { kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice: 'a', text: 'a then', via: 'dashboard' } }, { now: clock('2026-11-20T10:03:00Z'), views: false });
+  const v2 = loadState(b);
+  assert.deepEqual([qShown(v2, v2.items[q]).key, v2.waits[q].choice], ['waiting', 'a']);
+});
+
+test('T7: norn rec list and rec show print the words on the answering home; --json carries shown; the owning home prints open', () => {
+  const { a, b, q, ans } = waitingPair();
+  const row = r => r.out.find(l => l.startsWith(q + ' '));
+  assert.equal(row(cli(b, 'rec', 'list')), `${q}  answered here (b), waiting for home a  gen  Which basin?`);
+  assert.equal(row(cli(b, 'rec', 'list', '--open')), `${q}  answered here (b), waiting for home a  gen  Which basin?`, 'still unresolved: listed by --open');
+  assert.equal(row(cli(a, 'rec', 'list')), `${q}  open  gen  Which basin?`);
+  const sh = cli(b, 'rec', 'show', q);
+  assert.equal(sh.code, 0);
+  assert.deepEqual(sh.out.slice(0, 2), [`${q} question open: Which basin?`, `  answered here ${ans.ts}: (b); waiting for home a (seq ${ans.seq} here)`]);
+  assert.equal(cli(a, 'rec', 'show', q).out[1].trimStart().startsWith('#'), true, 'no extra line when the words are the state');
+  assert.equal(JSON.parse(cli(b, 'rec', 'show', q, '--json').out.join('
+')).shown.key, 'waiting');
+  const lj = JSON.parse(cli(b, 'rec', 'list', '--json').out.join('
+')).find(i => i.id === q);
+  assert.deepEqual([lj.state, lj.shown.key, lj.shown.short], ['open', 'waiting', 'answered here (b), waiting for home a']);
 });
