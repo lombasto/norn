@@ -81,7 +81,7 @@ function foldLocked(o, { state, repo, now }) {
     return days.get(k);
   };
   const disk = new Map();   // path -> its content now (null: gone or no repo), read once per fold
-  const onDisk = p => { if (!disk.has(p)) { let c = null; try { if (repo) c = contentOf(fs.readFileSync(path.join(repo, p), 'utf8')); } catch { /* gone */ } disk.set(p, c); } return disk.get(p); };
+  const onDisk = p => { if (!disk.has(p)) { let c = null; try { if (repo) c = contentOf(fs.readFileSync(path.join(repo, p), 'utf8')); } catch { /* gone or unreadable: c stays null, so its lines are file-level only */ } disk.set(p, c); } return disk.get(p); };
   let graph, runs = 0, slots = 0;
   const g = () => (graph ??= repo ? graphAt({ state, repo, noIndex: true }) : { ok: false, why: 'no repo' });
   const reached = new Map();
@@ -239,7 +239,7 @@ export function useAt({ state, now = Date.now() }) {
 export async function useFile({ state, repo, file, now = Date.now() }) {
   const fp = fs.promises, o = dirs(state), read = f => fp.readFile(f, 'utf8').catch(() => null);
   const mt = await read(o.meta);
-  let meta = null; try { meta = JSON.parse(mt); } catch { /* none */ }
+  let meta = null; try { meta = JSON.parse(mt); } catch { /* none or torn: meta stays null and the answer below is "no store" */ }
   if (!meta || meta.v !== USE_STORE.v) return { measured: false, why: `no code use store in ${o.d}` };
   const w = windowOf(await Promise.all(windowDays(now).map(k => read(path.join(o.days, k + '.json')))));
   const m = merge(w.days), mp = meta.paths[file], [src, e] = pick(m.paths.get(file), null) || [];
