@@ -129,6 +129,22 @@ test('a stale view is served at once while ONE rebuild runs; the rebuild ends wi
   } finally { await f.done(); }
 });
 
+// INS-RACE: the fixture's "always stale" ttl must hold for a view built in this very millisecond too (CI: a GET that landed in
+// the view's `at` millisecond started no rebuild). The clock is pinned to the kept view's `at` for that one GET.
+test('"always stale": a view built in the same millisecond as the GET is served stale and starts a rebuild', { timeout: 180000 }, async () => {
+  const f = await fixture({ dash: { insTtlMs: 0 } });
+  const at = new Date().toISOString(), now = Date.now;
+  try {
+    fs.mkdirSync(f.pa.state, { recursive: true });
+    fs.writeFileSync(path.join(f.pa.state, VIEW_FILE), JSON.stringify({ v: bigView(), paras: [], at, hash: 'h0' }));
+    Date.now = () => Date.parse(at);
+    let x;
+    try { x = (await f.get('/api/instructions?project=kestrel')).data; } finally { Date.now = now; }
+    assert.equal(x.pending, false); assert.equal(x.at, at);
+    assert.equal(x.refreshing, true, 'same millisecond as `at`: still stale, a rebuild runs');
+  } finally { Date.now = now; await f.done(); }
+});
+
 // CI-HANG-B7F6833 R2: close() ends every worker the server started - the instructions worker too, not only the account refresh.
 // CI-RED-ADFF31D: a thread has ended at its 'exit' (the thread is joined); an async_hooks destroy comes a loop turn or more
 // later (Node's deferred destroy queue), so it is not the oracle. Every Worker the server constructs is tracked through the
