@@ -43,6 +43,21 @@ test('the bar is Controller, Lanes, Runs, Inbox + More: links with aria-current,
   assert.match(sh, /id="more-sheet"[^>]*role="dialog"[^>]*aria-label="More pages"/);
 });
 
+test('every page in More has its own drawn glyph before its word (a page added to MORE without one turns this red); no two glyphs alike; the health dot after the word', () => {
+  const svgOf = (html, id) => (new RegExp(`data-tab="${id}"[^>]*>(<svg [^>]*aria-hidden="true"[^]*?</svg>)<span class="bl">${TABS.find(t => t[0] === id)[1]}</span>`).exec(html) || [])[1];
+  const sh = renderMore('spend', { project: 'p', health: { slop: 'warn' } }), bar = renderBar('lanes', { project: 'p' }), cog = renderCog('lanes', { project: 'p' });
+  const glyphs = {};
+  for (const id of MORE.flatMap(([, ids]) => ids)) { glyphs[id] = svgOf(sh, id); assert.ok(glyphs[id], `${id}: a glyph before its word in the More sheet`); }
+  for (const [k] of BAR) glyphs[k] = (new RegExp(`id="tab-${k}"[^>]*>(<svg[^]*?</svg>)`).exec(bar) || [])[1];
+  glyphs.more = (/id="tab-more"[^>]*>(<svg[^]*?<\/svg>)/.exec(bar) || [])[1]; glyphs.settings = (/(<svg[^]*?<\/svg>)/.exec(cog) || [])[1];
+  const all = Object.entries(glyphs);
+  for (const [k, g] of all) assert.ok(g, `${k} has a glyph`);
+  assert.equal(new Set(all.map(([, g]) => g)).size, all.length, 'no two glyphs of bar + sheet + cog + More are the same SVG');
+  assert.ok(!/[⚙☰✉⚑]/.test(sh), 'no emoji glyph in the sheet');
+  assert.match(sh, /data-tab="slop"[^>]*><svg[^]*?<\/svg><span class="bl">Slop<\/span><span class="dot tone-warn" role="img" aria-label="Slop needs a look"><\/span><\/a>/, 'the dot after the word');
+  assert.match(sh, /data-tab="spend" aria-current="page"><svg/, 'the open page still marked');
+});
+
 test('the router: a page id opens itself; unknown or retired ids open Lanes (no alias table)', () => {
   for (const id of IDS) assert.equal(routeTab(id), id);
   assert.equal(routeTab('adopt'), 'adopt', 'the setup page');
