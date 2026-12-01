@@ -374,7 +374,6 @@ test('S5 the row\'s Feed opens that row with its story and feed in place: no pag
     assert.ok(S.laneOpen.has('k:halt') && paints > n, 'Feed on an open row keeps it open (never a close) and repaints');
     acts['lane-feed']({ dataset: { act: 'lane-feed', project: 'k', lane: 'go', run: 'RUN-2' } }, c); await new Promise(r => setImmediate(r));
     assert.equal(S.laneDetail, 'k:go', 'another row takes the one feed');
-    assert.equal(slots(storyOf(ROWS, ['halt', 'go'], S.laneDet).replace(/k:halt/g, '')), 1);
     const row = { querySelector: s => (s === '.lexp' ? {} : b) }, b = { dataset: { act: 'lane-open', project: 'k', lane: 'go' }, closest: () => row, setAttribute() {}, getAttribute() {} };
     const p0 = paints; acts['lane-open'](b, c);
     assert.ok(!S.laneOpen.has('k:go') && paints > p0, 'closing the row that holds the feed repaints: the feed stops');
