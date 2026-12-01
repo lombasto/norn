@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE } from '../lib/records.mjs';
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
-import { readSources, runMigration, migrateMachine, MigrationError } from '../lib/migrate.mjs';
+import { readSources, runMigration, migrateMachine, MigrationError, planRunBase } from '../lib/migrate.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
 import { loadPlan, formatPlan } from '../lib/plan.mjs';
@@ -48,7 +48,8 @@ import { weekStart, parseReset, runsTotal } from '../lib/cost.mjs';
 import { digest, tryDigest } from '../lib/digest.mjs';
 import { running } from '../lib/procs.mjs';
 import { projectOverlap, overlapOn, overlapText } from '../lib/overlap.mjs';
-import { refreshBranches, projectBranches, branchLines, deleteBranch, restoreBranch, removeWorktree, restoreWorktree, adoptBranch, BranchActError } from '../lib/branches.mjs';
+import { refreshBranches, projectBranches, branchLines, deleteBranch, restoreBranch, removeWorktree, restoreWorktree, adoptBranch, dropBranch, BranchActError, branchesView, readBranches } from '../lib/branches.mjs';
+import { runClosure, unclosedWork, unclosedActs, actedOn } from '../lib/closure.mjs';
 import { renderDigest } from '../lib/views.mjs';
 import { tick, quietFlag } from '../lib/tick.mjs';
 import { POLICY_DEFAULTS, withDefaults, applySettings, floorChanges, merged, split, writeBudget, capsMissing, slopOn, syncPolicy } from '../lib/policy.mjs';
@@ -78,7 +79,8 @@ import { reconcile } from '../lib/reconcile.mjs';
 import { cv, cvPart, renderWindow, renderCv, writeCvView, CV_BY } from '../lib/cv.mjs';
 import { sendMail, checkMail, ackMails, listMail, formatMail, injectJson, mailRole, hookWatchdog, clearFlag, qualify, CHECKIN_TAKE_MIN } from '../lib/mail.mjs';
 import { mailWait } from '../lib/mailwait.mjs';
-import { ctxOrder, ctxLimits, ctxRole } from '../lib/ctxlimit.mjs';
+import { ctxOrder, ctxLimits, ctxRole, specPolicy } from '../lib/ctxlimit.mjs';
+import { unstatedItems } from '../lib/progress.mjs';
 import { priceBrief, priceLine } from '../lib/readprice.mjs';
 import { TOKEN_METHOD, TOKEN_WEIGHTS, TOKENS_V } from '../lib/tokens.mjs';
 import { isMain } from '../lib/paths.mjs';
@@ -277,16 +279,27 @@ function answerEach(state, f, pos, by, vpaths, out, err) {
   return 0;
 }
 
-const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]';
+const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]';
 function migrateCmd(argv, env, out, err) {
   const f = {};
   try {
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i], name = a.replace(/^--/, '');
-      if (name === 'dry-run') { f[name] = true; continue; }
+      if (name === 'dry-run' || name === 'run-base') { f[name] = true; continue; }
       if (!a.startsWith('--') || !['src', 'decisions', 'state', 'budget-out', 'project-out', 'project', 'now', 'machine'].includes(name)) throw new MigrationError(`unknown argument ${a}`);
       if (i + 1 >= argv.length) throw new MigrationError(`${a} needs a value`);
       f[name] = argv[++i];
+    }
+    if (f['run-base']) {   // run-closure S3 (S1's planRunBase): the start commit of the ended runs of the last 30 days, from a recorded Done-check base only
+      const other = Object.keys(f).filter(k => !['run-base', 'dry-run', 'state', 'now'].includes(k));
+      if (other.length) throw new MigrationError(`--${other[0]} is not a --run-base flag`);
+      const state = f.state || env.META_STATE, now = f.now ? Date.parse(f.now) : Date.now();
+      if (!state) throw new MigrationError('no state dir: pass --state <dir> or set META_STATE');
+      if (!Number.isFinite(now)) throw new MigrationError(`--now ${f.now} is not a date`);
+      const plan = planRunBase(loadState(state).items, { now });
+      for (const x of plan) { if (!f['dry-run']) record(state, { kind: 'run', ev: 'base', id: x.id, by: 'migration', data: { base: x.base } }); out(`${x.id} base ${x.base.slice(0, 12)}${f['dry-run'] ? ' (dry run)' : ''}`); }
+      out(`run-base: ${plan.length} run${plan.length === 1 ? '' : 's'}${f['dry-run'] ? ' would get' : ' got'} a start commit`);
+      return 0;
     }
     if (!f.src) {   // no --src: the machine file (default <META_ROOT>/local/machine.json)
       const other = Object.keys(f).filter(k => !['machine', 'dry-run'].includes(k));
@@ -678,13 +691,13 @@ function hookCmd(argv, env, err) {
 const S5_USAGE = {
   status: 'norn status [--project <name | project.json> | --state D] [--machine F] [--budget F] [--out F]',
   tick: 'norn tick [--project <name | project.json>] [--reason R] [--at ISO] [--dry] [--machine F] [--budget F]    (no --project = every project in machine.json; --dry = FAKE claude; --at = wait until then: the debounce tick)',
-  runs: 'norn runs [--unreviewed] [--lane L] [--json] [--homes (+ the runs of the other homes of a synced project, read-only: their fetched copies, each "on <home>")] [--project <name | F> | --state D]  |  norn runs review RUN-n --refs X,Y --as checkin|controller  |  norn runs landed RUN-n --why W [--sha S] --as checkin|controller|owner    (a ruling: the work of the run counts as merged on main where git cannot see it - run:RUN-n:merged / :done conditions on its family are met)',
+  runs: 'norn runs [--unreviewed] [--lane L] [--json] [--homes (+ the runs of the other homes of a synced project, read-only: their fetched copies, each "on <home>")] [--project <name | F> | --state D]  |  norn runs review RUN-n --refs X,Y --as checkin|controller  |  norn runs landed RUN-n --why W [--sha S] --as checkin|controller|owner    (a ruling: the work of the run counts as merged on main where git cannot see it - run:RUN-n:merged / :done conditions on its family are met)  |  norn runs drop RUN-n --why W [--refs X,Y] --as checkin|controller|owner    (a ruling: the ended run\'s work is given up - its closure reads dropped, the commits stay on its branch; refused on a live run and on one that ended DONE). The list\'s 4th column is the closure state (closure.mjs); --json carries the closure object',
   overlap: 'norn overlap [--project <name | project.json>] [--state D] [--force]    (GAP-12: fetch origin (at most every 10 min; --force now) and list each running lane overlaps with the remote branches and open PRs (gh, GitHub); policy.overlap.enabled false = off)',
-  branches: 'norn branches [--project P] [--state D] [--refresh] [--json] | delete <branch> | rmwt <path> | adopt <branch> [--lane L] | undo --undo <json>    (every worktree, local and origin branch of the repo: its lane, state, ahead / behind main, PR, deliverable; --refresh = scan git now (the tick does every 10 min); the verbs are the dashboard row actions: only a merged branch / a clean worktree, never by itself)',
+  branches: 'norn branches [--project P] [--state D] [--refresh] [--json] | delete <branch> | rmwt <path> | adopt <branch> [--lane L] | drop <branch> --why W [--refs X,Y] (a ruling on its tip now: its work is given up, nothing is deleted; a new commit voids it) | --unclosed [--json] (every branch / worktree whose work nothing carries and every branch more than deliverables.resolve_behind behind with unmerged work, worst first) | undo --undo <json>    (every worktree, local and origin branch of the repo: its lane, state, ahead / behind main, PR, deliverable; --refresh = scan git now (the tick does every 10 min); the verbs are the dashboard row actions: only a merged branch / a clean worktree, never by itself)',
   digest: 'norn digest [--project F | --state D] [--json | --hook]    (NORN-WATCH S1: the level-triggered resume digest; --hook = a SessionStart hook payload; read-only)',
   sched: 'norn sched show|install|remove [--machine F]    (the machine scheduler, D13; install / remove touch the real OS scheduler)',
 };
-const S5_FLAGS = ['project', 'state', 'machine', 'budget', 'out', 'reason', 'dry!', 'force!', 'unreviewed!', 'lane', 'json!', 'refs', 'as', 'hook!', 'homes!', 'why', 'sha', 'at', 'refresh!', 'undo'];
+const S5_FLAGS = ['project', 'state', 'machine', 'budget', 'out', 'reason', 'dry!', 'force!', 'unreviewed!', 'lane', 'json!', 'refs', 'as', 'hook!', 'homes!', 'why', 'sha', 'at', 'refresh!', 'undo', 'unclosed!'];
 function s5Flags(argv) {
   const flags = {}, pos = [];
   for (let i = 0; i < argv.length; i++) {
@@ -805,12 +818,22 @@ function s5Cmd(argv, env, out, err) {
         if (verb === 'delete') return say(deleteBranch(p, arg)), 0;
         if (verb === 'rmwt') return say(removeWorktree(p, arg)), 0;
         if (verb === 'adopt') return say(adoptBranch(p, arg, { lane: flags.lane || null, by: 'owner' })), 0;
+        if (verb === 'drop') return say(dropBranch(p, arg, { why: flags.why, refs: csv(flags.refs) || [], by: 'owner' })), 0;
         if (verb === 'undo') {
           let u; try { u = JSON.parse(flags.undo || ''); } catch { throw new RunError('--undo needs the JSON a delete / rmwt printed'); }
           return say(u.path ? restoreWorktree(p, u) : restoreBranch(p, u)), 0;
         }
       } catch (e) { if (e instanceof BranchActError) { err(`error: ${e.message}`); return e.code === 400 ? 2 : 1; } throw e; }
-      if (verb) throw new RunError(`branches: unknown verb ${verb} (delete | rmwt | adopt | undo)`);
+      if (verb) throw new RunError(`branches: unknown verb ${verb} (delete | rmwt | adopt | drop | undo)`);
+      if (flags.unclosed) {   // run-closure S3 (SPEC 2.4): the standing check, worst first
+        const st = loadState(state), v = projectBranches(p, { items: st.items });
+        if (!v.at) { out(`branches ${project.name}: not scanned yet - run norn branches --refresh`); return 0; }
+        const rows = unclosedWork(v, { items: st.items, behind: deliverableConfig(p).resolve_behind });
+        if (flags.json) { out(JSON.stringify(rows)); return 0; }
+        out(`branches ${project.name}: ${rows.length} unclosed, scanned ${v.at}`);
+        for (const r of rows) out(`${r.kinds.join('+').padEnd(20)} ${r.name}  ${r.ahead == null ? '' : `+${r.ahead}/-${r.behind} `}${r.lane ? `lane ${r.lane} ` : ''}${r.run ? `last ${r.run} ` : ''}- ${r.why}${r.path ? ` (${r.path})` : ''}${r.acts.length ? ` · do: ${unclosedActs(r).join(' | ')}` : ''}`);
+        return 0;
+      }
       const show = () => {
         const v = projectBranches(p);
         if (flags.json) { out(JSON.stringify(v)); return 0; }
@@ -848,15 +871,31 @@ function s5Cmd(argv, env, out, err) {
       out(`${pos[1]} landed (${flags.why})`);
       return 0;
     }
+    if (pos[0] === 'drop') {   // run-closure S3: a ruling 'the work of this ended run is given up' (closure.mjs: dropped); nothing is deleted
+      if (pos.length !== 2) throw new RunError('runs drop needs one RUN id');
+      const by = flags.as || env.META_ROLE;
+      if (!by) throw new RunError('no role: pass --as checkin|controller|owner');
+      if (!flags.why) throw new RunError('runs drop needs --why (why the work is given up)');
+      const r = loadState(state).items[pos[1]];
+      if (r?.kind === 'run' && !['exited', 'lost', 'killed'].includes(r.state)) { err(`error: ${pos[1]} is ${r.state}: a live run's work is not given up (stop it first)`); return 2; }
+      record(state, { kind: 'run', ev: 'drop', id: pos[1], by, data: { why: flags.why, refs: csv(flags.refs) || [] } });
+      out(`${pos[1]} dropped (${flags.why})`);
+      return 0;
+    }
     if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
-    const items = Object.values(loadState(state).items).filter(i => i.kind === 'run' && (!flags.lane || i.data.lane === flags.lane)
+    const st0 = loadState(state);
+    const items = Object.values(st0.items).filter(i => i.kind === 'run' && (!flags.lane || i.data.lane === flags.lane)
       && (!flags.unreviewed || (['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.kind !== 'interactive')));
     // RM-46 S3: --homes adds the other homes' runs from their copies (read-only: never queued here, never reviewed here); lane = this home's form (b/x)
     if (flags.homes) items.push(...copyItems(state, 'run').filter(i => !flags.lane || i.data.lane === flags.lane));
-    if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => ({ ...i, outcome: i.end?.outcome ?? null })), null, 1));
+    // run-closure S3: each ended run's closure (closure.mjs) from the records and branches.json - no git here
+    const facts = readBranches(state), dlvs = Object.values(loadDeliverables(state)), cctx = { items: st0.items, facts, dlvs, cited: actedOn(Object.values(st0.items)),
+      rows: branchesView({ facts, items: st0.items, dlvs, project: project?.name ?? null, home: homeOf(state)?.id ?? null }).rows };
+    const clo = Object.fromEntries(items.filter(i => !i.home).map(i => [i.id, runClosure(i, cctx)]));
+    if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => ({ ...i, outcome: i.end?.outcome ?? null, closure: clo[i.id] ?? null })), null, 1));
     const pos1 = Object.fromEntries(queueOf(items.filter(i => !i.home)).map(q => [q.id, q]));
     const col3 = i => pos1[i.id] ? `#${pos1[i.id].position} not_before ${pos1[i.id].not_before ?? '-'}` : i.end?.outcome ?? '-';
-    if (!flags.json) for (const i of items) out(`${i.id}  ${i.state}  ${col3(i)}  ${i.data.lane ?? '-'}  ${i.data.executor ?? i.data.kind}  ${i.data.notes ?? i.data.final ?? ''}${i.home ? `  on ${i.home}` : ''}`);
+    if (!flags.json) for (const i of items) out(`${i.id}  ${i.state}  ${col3(i)}  ${clo[i.id]?.state ?? '-'}  ${i.data.lane ?? '-'}  ${i.data.executor ?? i.data.kind}  ${i.data.notes ?? i.data.final ?? ''}${i.home ? `  on ${i.home}` : ''}`);
     return 0;
   } catch (e) {
     if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + S5_USAGE[cmd]); return 2; }
@@ -2012,6 +2051,7 @@ async function doneCmd(argv, env, out, err) {
     if (flags.handoff !== undefined && flags['handoff-file'] !== undefined) throw new RunError('--handoff and --handoff-file: give one');
     let handoff = flags.handoff;
     if (flags['handoff-file'] !== undefined) { try { handoff = fs.readFileSync(flags['handoff-file'], 'utf8'); } catch (e) { throw new RunError(`--handoff-file ${flags['handoff-file']}: ${e.code || e.message}`); } }
+    if ((flags.outcome ?? 'done') === 'done' && doneChecklist(specFile, run, out)) return 5;
     // SloppaChoppa 2 S2: a DONE is checked in the worker's own session (a fix costs it a few turns; a resume round costs a new process);
     // open BLOCK findings refuse it: the list, no result, exit 4. stopped and handoff are never refused (the run end checks them).
     if ((flags.outcome ?? 'done') === 'done' && await doneSlop(state, run, out, err)) return 4;
@@ -2024,6 +2064,25 @@ async function doneCmd(argv, env, out, err) {
     if (e instanceof RunError || e instanceof ResultError) { err('error: ' + e.message); err('usage: ' + DONE_USAGE); return 2; }
     throw e;
   }
+}
+// run-closure S5 (Q-a-118): the checklist gate of a DONE -> true = refused. A brief that declares a "## Checklist" asks for one stated
+// line per item in the run's NOTES section "Checklist" (progress.mjs statedTicks); the project's CURRENT policy.dod.checklist decides:
+// refuse = the missing numbers, no result, exit 5 (the worker adds the lines: one turn, not a resumed run) | warn = the same words, the
+// result written | off. No brief or no declared checklist = nothing to state; a NOTES file that cannot be read states nothing.
+const CHECK_MODES = ['off', 'warn', 'refuse'];
+function doneChecklist(specFile, run, out) {
+  const spec = readJsonFile(specFile), text = f => { try { return f ? fs.readFileSync(f, 'utf8') : ''; } catch { return ''; } };
+  let mode;
+  try { mode = specPolicy(spec).dod?.checklist; } catch { /* a project file that does not load: the default holds */ }
+  if (!CHECK_MODES.includes(mode)) mode = POLICY_DEFAULTS.dod.checklist;
+  if (mode === 'off') return false;
+  const miss = unstatedItems(text(spec.brief), text(spec.notes));
+  if (!miss.length) return false;
+  const one = miss.length === 1, names = miss.map(it => `${it.n} (${it.title})`).join(', '), where = spec.notes ? fwdSlash(spec.notes) : 'your notes file';
+  const words = `checklist ${one ? 'item' : 'items'} ${names} ${one ? 'has' : 'have'} no stated line in ${where}. Under \`## Checklist\` there, one line per item: \`N. done - <evidence>\` or \`N. not done - <why>\``;
+  if (mode === 'warn') { out(`${run}: ${words} (policy.dod.checklist = warn: the result is written).`); return false; }
+  out(`${run} DONE refused: ${words}. No result written (policy.dod.checklist = refuse). Add the lines and run \`norn done\` again, or end with \`norn done --outcome stopped --why "<the reason>"\`.`);
+  return true;
 }
 // the branch check of a DONE (endCheck: stored, so the run end does not run it again) -> true = refused (the list is printed).
 // The skips are the run end's (supervisor slopEnd); a check that throws does not refuse: the run end checks again and holds the branch.

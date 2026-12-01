@@ -11,21 +11,22 @@ import { briefPlan, workInit, onWork, checklist, doneLines, runProgress, alarmWo
 const FX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'progress');
 const read = f => fs.readFileSync(path.join(FX, f), 'utf8');
 const fold = (...files) => { const w = workInit(); for (const f of files) for (const l of read(f).split('\n').filter(Boolean)) onWork(w, JSON.parse(l)); return w; };
-const BRIEF = read('lane-purpose-brief.md'), NOTES = read('lane-purpose-NOTES.md');
+// the fixture's work list sits under "## Build": declared here as the brief's "## Checklist" (run-closure S2)
+const BRIEF = read('lane-purpose-brief.md').replace('\n## Build\n', '\n## Checklist\n'), NOTES = read('lane-purpose-NOTES.md');
 const MAIL29 = { id: 'MAIL-29', kind: 'mail', created: '2026-11-19T01:14:35Z', data: { to: 'lane:lane-purpose', subject: "Owner: show each lane's type and its output (design vs code)" } };
 const GRD9 = { id: 'GRD-9', cls: 'runaway', state: 'ruled', action: 'mail', why: '10.3M cache reads = 6.3x the median 1.6M of 5 peers (worker / - / high); 79 turns (median 10)' };
 const run = (id, { data, ...o } = {}) => ({ id, kind: 'run', state: 'running', created: '2026-11-18T23:28:02Z', updated: '2026-11-18T23:28:02Z', history: [],
   data: { kind: 'worker', lane: 'lane-purpose', stage: 'S1', agent: 'implementer', ...(data || {}) }, ...o });
 const R123 = run('RUN-123'), at = w => Date.parse(w.last) + 60000;
 
-test('briefPlan reads the first numbered list, the time budget and the Done line', () => {
+test('briefPlan reads the numbered list under "## Checklist", the time budget and the Done line', () => {
   const p = briefPlan(BRIEF);
   assert.deepEqual(p.items.map(x => x.n), [1, 2, 3, 4]);
   assert.deepEqual(p.items.slice(0, 3).map(x => x.title), ["A lane's driver", 'Lanes page', 'Runs page']);
   assert.equal(p.budget_min, 120);
   assert.equal(p.done, '## DONE');
-  // a later list that restarts at 1 is not the plan; a bold lead is the title
-  const q = briefPlan('# t\n1. **Alpha**: a\n2. **Beta**: b\n\n## Tests\n1. one\n2. two\n3. three\n');
+  // only the Checklist list (a list before or after it is not the plan); a bold lead is the title
+  const q = briefPlan('# t\n1. read me\n## Checklist\n1. **Alpha**: a\n2. **Beta**: b\n\n## Tests\n1. one\n2. two\n3. three\n');
   assert.deepEqual(q.items.map(x => x.title), ['Alpha', 'Beta']);
   assert.equal(briefPlan('no list').items.length, 0);
 });
@@ -83,7 +84,7 @@ let seq = 0;
 const call = (m0, m1, name, input, text = '') => { const id = `t${++seq}`; return [{ type: 'assistant', timestamp: iso(m0), message: { content: [{ type: 'tool_use', id, name, input }] } },
   { type: 'user', timestamp: iso(m1), message: { content: [{ type: 'tool_result', tool_use_id: id, content: text }] } }]; };
 const work = recs => { const w = workInit(); for (const j of recs.flat()) onWork(w, j); return w; };
-const FIVE = '# task demo S1\n## Build\n1. **Queue lock**: the queue takes a lock\n2. **Retry backoff**: failed sends retry with backoff\n3. **Digest table**: the digest lists the queue\n'
+const FIVE = '# task demo S1\n## Checklist\n1. **Queue lock**: the queue takes a lock\n2. **Retry backoff**: failed sends retry with backoff\n3. **Digest table**: the digest lists the queue\n'
   + '4. **Settings row**: a setting for the backoff\n5. **Docs**: the README says how\nTime budget 90 min\nDone: ## DONE\n';
 
 test('2 of 5 items done by commit evidence; editing a file named like item 3 = testing / doing item 3', () => {

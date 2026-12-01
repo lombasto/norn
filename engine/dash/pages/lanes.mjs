@@ -5,7 +5,7 @@
 // retired Plan page's Up next (priority control, estimate, start, hold-ups; /api/plan). Its Branches / Worktrees sub-views list
 // every branch and worktree.
 import { closeBtn } from '../norn/assets.mjs';
-import { esc, fin, dash, chip, exClass, exChip, projTag, homeChip, pendingChips, pauseAct, progDetail, backlogLine, runWho, landChip, int, plural, fmtTime, filterChips } from '../cells.mjs';
+import { esc, fin, dash, chip, exClass, exChip, projTag, homeChip, pendingChips, pauseAct, progDetail, backlogLine, runWho, landChip, int, plural, fmtTime, filterChips, closureCell } from '../cells.mjs';
 import { renderMarkdown } from '../docs.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
 
@@ -85,7 +85,7 @@ function progress(l, now) {
   const g = l.progress, pace = g?.pace?.state ? `<span class="pace p-${PACE[g.pace.state] ?? 'idle'}" title="${esc(g.slow?.line ?? g.pace.words ?? '')}">${esc(g.pace.state)}</span>` : '';
   const el = l.run_state === 'running' && l.started ? Math.max(0, (now - Date.parse(l.started)) / 60000) : null, b = Number(l.budget_min) || 0;
   const bar = el != null && b ? `<span class="ebar" role="img" aria-label="${Math.round(el)} of ${b} min"><i style="--from:${Math.min(100, el / b * 100).toFixed(1)}%;--dur:${Math.max(0, Math.round((b - el) * 60))}s"></i></span>` : '';
-  return !g && !bar ? '' : `<div class="lprog small">${pace}${g ? `<span class="pline">${esc(g.line)}</span>` : ''}${bar}</div>`;
+  return !g?.line && !pace && !bar ? '' : `<div class="lprog small">${pace}${g?.line ? `<span class="pline">${esc(g.line)}</span>` : ''}${bar}</div>`;
 }
 // ---------- the run strip: up to 6 beads oldest left, joined on a hand-off chain, "!" for an open question, helpers on the bead ----------
 const beadTip = r => `${r.id}${r.dwarf || r.kind_word ? ` ${r.dwarf?.name ?? r.kind_word}` : ''}: ${r.word}, ${r.min} min${r.cont ? ', resumes the run before' : ''}${r.helpers ? `, ${r.helpers} helper${r.helpers === 1 ? '' : 's'}` : ''}`;
@@ -119,8 +119,12 @@ function actions(l) {
   const pr = l.dlv?.url ? `<a class="btn primary" href="${esc(l.dlv.url)}" target="_blank" rel="noopener">Open PR</a>` : '';
   const a = { needs: [inbox(l.ask ? 'Answer' : 'Open Inbox'), feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop') : ''], stopped: [pa, feed, arch],
     waiting: [feed, arch], away: [feed, arch], land: [pr, feed, arch], parked: [inbox('Open Inbox'), feed], archived: [feed, btn('lane-undo', l, 'Unarchive', 'ghost')] }[l.board] ?? [feed, arch];
-  return a.filter(Boolean).slice(0, 3);
+  // run-closure S4 (SPEC 2.3): a lane ready for archive leads with Archive, the primary act
+  const ready = l.closure?.ready && l.board !== 'archived' ? [btn('archive', l, 'Archive', 'primary')] : [];
+  return [...ready, ...a.filter(x => x && !(ready.length && x === arch))].slice(0, 3);
 }
+// run-closure S4: where the lane's work is - the mark and words closure.mjs laneClosure gives it ("ready for archive", "0 ahead, 6 uncommitted files")
+const laneWork = c => c?.words ? `<div class="lwork small">${closureCell({ state: c.cell_state, mark: c.mark, words: c.words })}</div>` : '';
 // ---------- the open row: the lane's flow (runs left to right, hand-offs, helpers, the check-in that started the run, branch + PR),
 // the brief checklist with evidence, why slow, the goal with its links, and the facts the closed row leaves out ----------
 function flow(l) {
@@ -140,7 +144,7 @@ function expand(l, ctx, open) {
   const facts = [`<span class="mono">${esc(l.id)}</span>`, l.run ? `<span class="mono">${esc(l.run)}</span>${runWho(l.dwarf, l.kind_word)}` : '', ex, usd, `<span class="mute">${esc(l.text ?? '')}</span>`].filter(Boolean).join(' · ');
   const path = l.path ? `<div class="small">${l.path.red ? chip('bad', l.path.text) : esc(l.path.text)}</div>` : '';
   return `<div class="lexp" id="lx-${esc(l.name)}"${open ? '' : ' hidden'}>${flow(l)}
-    <div class="lexp-cols"><div>${g ? `<div class="small"><b>${esc(g.stage ?? 'Brief')}</b>: ${esc(g.line)}</div>${progDetail(g)}${g.slow?.line ? `<p class="small lslow"><b>Why slow:</b> ${esc(g.slow.line)}</p>` : ''}` : '<p class="small mute">No brief checklist for this run.</p>'}</div>
+    <div class="lexp-cols"><div>${g ? `${g.line ? `<div class="small"><b>${esc(g.stage ?? 'Brief')}</b>: ${esc(g.line)}</div>` : ''}${progDetail(g)}${g.slow?.line ? `<p class="small lslow"><b>Why slow:</b> ${esc(g.slow.line)}</p>` : ''}` : l.run_state === 'running' ? '<p class="small mute">No brief checklist for this run.</p>' : ''}</div>
     <div>${laneWhy(l.driver)}${laneKind(l)}${overlapChips(l.overlap)}${path}<div class="small lfacts">${facts}</div><div class="rowacts">${detailBtn(l, ctx)}${l.board !== 'archived' ? btn('archive', l, 'Archive', 'ghost') : ''}</div></div></div></div>`;
 }
 // owner 2026-11-23: who runs the lane - its latest run's dwarf (or kind word) · the agent file · the executor and model (Claude too)
@@ -162,7 +166,7 @@ function row(l, ctx, up = null) {
   return `<article class="lrow b-${esc(l.board)}" id="lane-${esc(l.name)}" data-type="${esc(l.lane_type?.type ?? '')}">
     <span class="ltile t-${tok}" role="img" aria-label="${esc(word)}" title="${esc(word)}">${shape(tok)}</span>
     <div class="lmain"><div class="lhead"><b class="lname">${projTag(ctx, l.project)}${esc(l.name)}</b>${l.lane_type?.type ? ` <span class="ltype small mute" title="${esc(`type from ${l.lane_type.signal ?? '-'}`)}">${esc(l.lane_type.type)}</span>` : ''} ${homeChip(l)}${pendingChips(l)}${conflictChips(l.conflicts)}${l.land ? ` ${landChip(l)}` : ''}${l.priority ? ` ${l.priority.live && up ? prioCtl(l, up) : prioChip(l)}` : ''}${(l.waits || []).map(w => ` <span class="waits small">waits for ${esc(w)}</span>`).join('')}</div>
-      <div class="lnow small" title="${esc(nowLine(l, ctx.now))}">${esc(nowLine(l, ctx.now))}</div>${whoLine(l)}${upLine(up, ctx.now)}${nextLine(l)}${why ? `<div class="lane-refused small">${esc(why)}</div>` : ''}</div>
+      <div class="lnow small" title="${esc(nowLine(l, ctx.now))}">${esc(nowLine(l, ctx.now))}</div>${whoLine(l)}${upLine(up, ctx.now)}${nextLine(l)}${laneWork(l.closure)}${why ? `<div class="lane-refused small">${esc(why)}</div>` : ''}</div>
     ${progress(l, ctx.now) || '<span class="lprog"></span>'}${strip(l)}${track(l.dlv)}
     <div class="rowacts">${actions(l).join(' ')}</div>
     <button class="lopen" data-act="lane-open" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" aria-expanded="${!!open}" aria-controls="lx-${esc(l.name)}" aria-label="${esc(`${open ? 'Close' : 'Open'} ${l.name}`)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>

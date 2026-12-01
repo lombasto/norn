@@ -35,7 +35,8 @@ import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../lib/purpose
 import { laneIndex } from '../lib/laneindex.mjs';
 import { lanePolicy, laneHooks, laneRulesFile, lanePathsFile, othersShipped } from '../lib/lifecycle.mjs';
 import { overlapFile, overlapOn, githubRepo } from '../lib/overlap.mjs';
-import { agentsTree, primeAgents, runTalked, tailA, RUN_WINDOWS, RUN_PARTS, windowMs } from '../lib/agents.mjs';
+import { agentsTree, primeAgents, runTalked, tailA, RUN_WINDOWS, RUN_PARTS, windowMs, stopOf, endedAt } from '../lib/agents.mjs';
+import { runClosure, laneClosure, actedOn } from '../lib/closure.mjs';
 import { runProgress, workInit, onWork, mergeWork, sessionsOf, laneSteps } from '../lib/progress.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
 import { agentSessions } from '../lib/agentprocs.mjs';
@@ -612,9 +613,9 @@ export function createDashboard(o) {
     type: l.lane_type?.type ?? null, output: l.output?.text ?? null, stage: pg ? [l.stage ?? null, pg.run].filter(Boolean).join(' · ') : null, progress: pg ?? null, ...l.steps });
   async function withCards(p, rows) {
     // LANE-TRUTH: a shipped row has one state - no pace ("on track") or checklist ("1 of 7 items done · stopped") of its last run beside it
-    const items = st(p).items, pg = await progressOf(p, rows.filter(l => !l.shipped).map(l => l.run).filter(Boolean));
+    const items = st(p).items, pg = await progressOf(p, rows.filter(l => !l.shipped).map(l => l.run).filter(Boolean)), cl = await closureCtx(p);
     return rows.map(l => { const g = pg.get(l.run), steps = laneSteps(l.name, items);
-      return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: items[l.run]?.data?.stage, steps }, g) }; });
+      return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: items[l.run]?.data?.stage, steps }, g), closure: laneClosure(l.name, cl) }; });
   }
   // what happens next on a lane whose last run ended, in words (laneout.mjs laneNow: needs your input /
   // PR awaiting approval or merging when its checks pass / shipped / dropped / stages on the roadmap / not queued / ended without a result), the run's own last summary line and
@@ -657,7 +658,7 @@ export function createDashboard(o) {
     const by = new Map(ps.flatMap(p => spendOf(p).lanes.map(g => [`${p.name}|${g.lane}`, g])));
     return rows.map(l => { const g = by.get(`${l.project}|${l.name}`); return { ...l, usd: g ? { total: g.total, live: g.live, runs: g.runs } : { total: 0, live: 0, runs: 0 } }; });
   }
-  async function agents(p, win, { homes = false, part = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
+  async function agents(p, win, { homes = false, part = null, cl = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
     const m = policyOf(p);
     const gc = guardChips(p.state);   // META-GUARD R1: the open / ruled usage alarms of a run = chips on its node
     const runs = runsOf(st(p)), byId = new Map(runs.map(r => [r.id, r]));
@@ -677,9 +678,11 @@ export function createDashboard(o) {
     // worker-speed: a worker run's tok/s and wall split (a live one: its last 10 min) - the same transcript tail, its own cache key
     const sp = new Map(await Promise.all(tree.filter(n => isWorker(byId.get(n.id))).map(async n => [n.id, await runSpeedA(byId.get(n.id), { projectsDir, cache, now })])));
     const speedOf = id => { const s = sp.get(id), w = s?.last10 ?? s; return s?.requests ? { line: speedWords(w), rolling: !!s.last10, tok_s: w.tok_s, pct: w.pct } : null; };
+    const cx = cl ?? await closureCtx(p), ready = laneReadyOf(p, cx), closureOf = n => { const r = byId.get(n.id), c = isWorker(r) ? runClosure(r, cx) : null;
+      return c ? { closure: c, ...(r.data?.lane && ready(r.data.lane) ? { lane_ready: true } : {}) } : {}; };
     return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id)), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id);
       return { ...n, project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
-        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage, steps: laneSteps(l.name, items) }, g) } : {}) }; }), ...away];
+        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage, steps: laneSteps(l.name, items) }, g) } : {}), ...closureOf(n) }; }), ...away];
   }
   // the Ledger tab (LEDGER-UX R1): `count` lines (default 100, max 2000) ending `offset` lines before the end ("show older" pages);
   // runs = the run ids the Runs page lists, so the tab links only those
@@ -787,11 +790,26 @@ export function createDashboard(o) {
   }
   // the Lanes page's Branches / Worktrees sub-views (branches.mjs): the cached git facts (<state>/branches.json, written by the tick's
   // detached `norn branches --refresh`) + the records as they are now (lanes, runs, live heartbeats, deliverables). No git in a poll.
-  async function branchesOf(p) {
+  // run-closure S4: the closure context (closure.mjs) of a project - the records, branches.json (one read), its branchesView rows, the
+  // deliverables, the live runs, the acted-on run ids. No git, no file read per row
+  async function closureCtx(p) {
     let facts = null; try { facts = JSON.parse(await readA(branchesFile(p.state), 'null')); } catch { facts = null; }
-    const items = st(p).items, runs = runsOf(st(p)).filter(r => r.state === 'running');
+    const items = st(p).items, runs = runsOf(st(p)).filter(r => r.state === 'running'), live = new Set(runs.filter(r => hbAge(p)(r.id) < STALE_MS).map(r => r.id)), dlvs = Object.values(loadDeliverables(p.state));
     await prime({ stats: Object.values(items).filter(i => i.kind === 'lane' && i.state !== 'archived' && i.data?.worktree).map(i => i.data.worktree) });
-    const v = branchesView({ facts, items, live: new Set(runs.filter(r => hbAge(p)(r.id) < STALE_MS).map(r => r.id)), dlvs: Object.values(loadDeliverables(p.state)), project: p.name, exists: existsS });
+    const view = branchesView({ facts, items, live, dlvs, project: p.name, exists: existsS });
+    return { items, facts, view, rows: view.rows, dlvs, live, cited: actedOn(Object.values(items)), now: Date.now() };
+  }
+  // a lane (open, not archived) ready for archive, once per lane name: a ready run row offers Archive lane
+  const laneReadyOf = (p, cx) => { const m = new Map(); return n => { if (!m.has(n)) { const rec = cx.items[laneId(n, p.state)]; m.set(n, !!rec && rec.state !== 'archived' && laneClosure(rec, cx).ready); } return m.get(n); }; };
+  // SPEC 2.3: the ended worker runs past the window whose work needs a look (dirty, lost, off main), from the records and branches.json only
+  // (no transcript): oldest first, at most LOOK_MAX; the last one listed carries look_more (the page's "n more": the client keeps only the tree)
+  const LOOK = ['dirty', 'lost', 'off-main'], LOOK_MAX = 50;
+  const lookRuns = (p, cx, seen) => runsOf(st(p)).filter(r => isWorker(r) && !seen.has(r.id)).map(r => [r, runClosure(r, cx)]).filter(([, c]) => c && LOOK.includes(c.state))
+    .map(([r, c]) => ({ id: r.id, ...doerOf(r), agent: r.data.agent ?? null, priority: r.data.priority ?? null, kind: r.data.kind ?? 'worker', executor: r.data.executor ?? null, model: r.end?.model ?? r.data.model ?? null,
+      effort: r.end?.effort ?? r.data.effort ?? null, lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.end?.outcome ?? null, stop: stopOf(r), started: r.created, ended: endedAt(r),
+      project: p.name, children: [], closure: c, look: true }));
+  async function branchesOf(p) {
+    const { view: v } = await closureCtx(p);
     return { ...v, project: p.name, rows: v.rows.map(r => ({ ...r, project: p.name, ...(r.acts.includes('pr') ? { pr_new: prUrl(v.github, v.main, r.name) } : {}) })) };
   }
   // DELIVERABLES-SPEC 3: `norn deliverables --json --all` in a child process (git never blocks a poll), per project, served from a
@@ -2128,7 +2146,10 @@ data: ${JSON.stringify(l)}
           // OVERVIEW-TRUTH (6): the window's runs counted by the one rule (runcount.mjs): bookkeeping apart, hand-off chains as one piece
           const inWin = ps.flatMap(p => runsOf(st(p)).filter(r => ['queued', 'claimed', 'running'].includes(r.state) || Date.now() - Date.parse(r.updated) <= win));
           const rc = runCounts(inWin), counts = { ...rc, text: countsLine(rc), scope: `${ps.length > 1 ? 'all projects' : ps[0]?.name ?? 'this project'}, runs active or updated ${w === 'today' ? 'today' : `in the last ${w.replace('h', ' h')}`}` };
-          const tree = (await Promise.all(ps.map(p => agents(p, win, { homes: true, part })))).flat();
+          const cls = await Promise.all(ps.map(closureCtx)), win0 = (await Promise.all(ps.map((p, i) => agents(p, win, { homes: true, part, cl: cls[i] })))).flat();
+          const looks = part === 'live' ? [] : ps.flatMap((p, i) => lookRuns(p, cls[i], new Set(win0.filter(n => n.project === p.name).map(n => n.id)))).sort((a, b) => String(a.ended).localeCompare(String(b.ended)));
+          const listed = looks.slice(0, LOOK_MAX); if (looks.length > LOOK_MAX) listed[LOOK_MAX - 1] = { ...listed[LOOK_MAX - 1], look_more: looks.length - LOOK_MAX };
+          const tree = [...win0, ...listed];
           return send(200, { window: w, at: iso(), ...(part ? { part } : {}), counts, tree, ...(part === 'history' ? {} : { queue: (await Promise.all(ps.map(async p => queueOf(runsOf(st(p)), await lanePinsAsync(p.state)).map(q => ({ ...q, agent: st(p).items[q.id]?.data.agent ?? null, priority: q.priority ?? null, project: p.name }))))).flat() }) });
         }
         if (route === '/api/branches') {

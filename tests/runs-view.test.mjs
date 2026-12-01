@@ -44,7 +44,7 @@ test('agentsTree: a finished run carries its start and end; ran = start to end, 
   assert.match(rowOf(html, 'RUN-1'), /ended 50 min ago/);
   assert.match(rowOf(html, 'RUN-2'), /<span class="rtime">25 min<\/span>/, 'the live row: ran 25 min so far');
   assert.doesNotMatch(rowOf(html, 'RUN-2'), /ago/, 'no end while running');
-  assert.ok(html.includes('<thead><tr><th>state</th><th>run</th><th>agent</th><th>priority</th><th>lane · stage</th><th>model</th><th>age</th><th>tools</th><th>words</th><th>commits</th><th>pace</th></tr></thead>'), 'the columns');
+  assert.ok(html.includes('<thead><tr><th>state</th><th>run</th><th>agent</th><th>priority</th><th>lane · stage</th><th>ahead / behind</th><th>work</th><th>model</th><th>age</th><th>tools</th><th>words</th><th>commits</th><th>pace</th></tr></thead>'), 'the columns');
 });
 
 test('the window: an end 5 h ago is out at 2 h and in at 12 h; today = since local midnight; an unknown window is refused', () => {
@@ -286,7 +286,7 @@ test('the age bar: one bar per run on a shared hour axis - track = 2x the budget
   assert.match(plain, /<span class="rtime">10 min<\/span>/, 'no budget: the plain run time');
   const th = html.match(/<tr class="raxis">[^]*?<\/tr>/)?.[0] ?? '';
   assert.equal((html.match(/class="aaxis"/g) || []).length, 1, 'one shared axis, in the head');
-  assert.match(html, /<\/tr><tr class="raxis"><td colspan="6"><\/td><td>[^]*class="aaxis"[^]*<\/td><td colspan="4"><\/td><\/tr><\/thead>/, 'a second head row, under the age column');
+  assert.match(html, /<\/tr><tr class="raxis"><td colspan="8"><\/td><td>[^]*class="aaxis"[^]*<\/td><td colspan="4"><\/td><\/tr><\/thead>/, 'a second head row, under the age column');
   assert.ok(html.includes('<th>age</th>'), 'the head names stay plain');
   assert.deepEqual([...th.matchAll(/<span style="left:([\d.]+)%">([^<]+)<\/span>/g)].map(m => `${m[2]}@${m[1]}`), ['0@0.0', '1h@33.3', '2h@66.7', '3h@100.0'], 'hour labels on the time axis');
   const doc = renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-2' });

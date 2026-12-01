@@ -28,7 +28,7 @@ refreshes the strip only, a record refetches the open page only when the page re
 - Controller: the controller chat and the check-in thread (`?tab=controller`; `?tab=talk` is no page and opens Lanes).
 - Tests: the suite, its cases (`&case=` opens one), sort and search; Code: the code map (`&file=` opens one file). Both read a file's text from `GET /api/source`.
 - Inbox: open questions with their options as small cards (key, text, cost; the recommended one marked, with its why) and a
-  free-text answer; answered-not-applied questions, parked lanes, unreviewed runs. Its text goes through the one prose renderer
+  free-text answer; answered-not-applied questions. Its text goes through the one prose renderer
   (`prose.mjs`, on the Docs markdown stack): ids, lanes, PRs and commits as chips, file paths shortened (full path in the title, a
   copy button, the Docs reader when it can show the file), measurements, before -> after pairs, ranges and >= <= != ~ as symbols; a long
   body is a 3-line preview + "more" on the phone. A repeat-detector card its directive already asks for reads "Asked as DIR-n".
@@ -51,6 +51,16 @@ refreshes the strip only, a record refetches the open page only when the page re
   runs; `queued for` on a queued run) and `ended` (how long ago). Chips filter by state (running / queued / finished / failed),
   kind (worker / check-in / helper / talk) and project, a box by lane, and the window of ended runs (2 h / 12 h / 24 h / all today);
   the view lives in the URL (`&state=`, `&kind=`, `&proj=`, `&lane=`, `&window=`).
+- Where the work is (run-closure S4, look C): every ended worker run carries its closure (`engine/lib/closure.mjs`, from the records
+  and the cached `branches.json`; no git in a poll). Runs shows two columns after `lane · stage`: `ahead / behind` (its branch against
+  main, or "branch gone") and `work`, the verdict as a mark and words (`cells.mjs` `closureCell`): check in a ring = closed (made no
+  commit, or its commits are on main), arrow in a ring = carried (a run, an open PR or a deliverable carries commits not on main),
+  triangle = lost or off main (needs a look), square = uncommitted files (never the check, even at 0 ahead), the muted ring =
+  dropped; "waits for review" and "unknown" are words only. The shapes differ without colour. The ended line under pace reads why it
+  ended · reviewed by which refs (or waits for review) · what followed (its run id opens that run); the drawer's Result adds own
+  commits, branch, worktree and the facts' age past 20 min. An ended run that is dirty, lost or off main counts under "need a look"
+  and stays listed whatever the window (at most 50, oldest first, then "n more"). Lanes shows the same cell; a lane ready for
+  archive reads "ready for archive" with the check, its Archive is the first, primary act, and its runs' rows offer Archive lane.
 - Records: directives and decisions with their history; Add / Revoke directive, Overrule decision.
 - Docs: the project's `docs` list rendered as markdown (docs.mjs + pinned vendor/ libs, contents sidebar, record-id chips).
   Ledger: the project ledger, one row per entry, newest first (`ledger.mjs` parses check-in / minor / auto / controller lines into a headline + labelled sub-lines, record ids link to where they live, headings / prose as markdown), search + kind filter, 100 lines then "Show older" (`/api/ledger?count=&offset=`). Settings: categories from the schema (policy.mjs `SECTIONS`) with left nav, search (`@modified`),
@@ -61,12 +71,12 @@ refreshes the strip only, a record refetches the open page only when the page re
 The dashboard says these words and only these; a count of the same thing comes from one function, so every place agrees.
 - **Controller**: the page with the controller chat and the check-in thread (it was "Talk"; `talk` stays only as a run kind).
 - **Lane** (`L:<name>`): one line of work with its own branch and worktree (a LANE record). Not "thread", not "task".
-- **Run** (`RUN-n`): one session of an agent on a lane, from start to end. The Runs page lists them; the Overview's "Running" counts
+- **Run** (`RUN-n`): one session of an agent on a lane, from start to end. The Runs page lists them; the status strip's "running" counts
   runs in flight against the caps. **Worker** appears only in the cap names (`max_claude_workers`, `merge_workers`): the most runs at once.
   The status strip shows the merge slot apart ("merge 1 / 1"): the merges in it are not counted against `max_claude_workers`.
-- **Needs you**: an Inbox row that waits for you - an open question, a fixer result to apply, an approval card, a login or setup to do,
-  a parked lane, an unreviewed run. Answered questions (waiting for the next check-in), model advice and an enforce card already
-  asked for (its directive exists) are listed in the Inbox for information but are not counted. ONE count: `terms.mjs` `needsYou` - the Overview card, the Inbox head, the Inbox badge, the page
+- **Needs you**: an Inbox row that waits for you - an open question, a fixer result to apply, an approval card, a login or setup to do.
+  Answered questions (waiting for the next check-in), model advice and an enforce card already
+  asked for (its directive exists) are listed in the Inbox for information but are not counted. ONE count: `terms.mjs` `needsYou` - the status strip, the Inbox head, the Inbox badge, the page
   title, the Controller filter and the project picker all show it (`tests/dash-counts.test.mjs`). Pending chat approvals in the Controller thread
   are counted beside it by name ("+ n to approve").
 - **Finding**: one open problem a check reports (instruction files, memory, rules, docs, tests, models, code checks). The **Slop** page
@@ -100,8 +110,8 @@ the server, `prime` = the snapshot read of a GET), shown in the browser's networ
 Norn (default; `engine/dash/norn/`: pixel kit, 9-slice panels, palette lock to `palette.hex`, integer art scale, state tokens and art behind one asset map `norn/assets.mjs`, drop-in folder `norn/art/`) or classic: Settings > Look, `?look=classic`, remembered per browser.
 Norn vocabulary (display only; tab ids, routes, record kinds, paths and the CLI are unchanged): the bar is the same plain bar as
 classic (the Norn group frames left the bar in UX review 2); the title says Norn and the header shows the wordmark; empty lists show
-the empty-state art. Both looks open the Overview with the strip of the three Norns (RM-18 S2), each part a link in its colour: Urd
-(landed today, last landed) to History, Verdandi (running, parked) to Work, Skuld (open questions, queued, next check-in) to Inbox. The picked art is vendored in `norn/art/` (source + name map in
+the empty-state art. In the Norn look the header's status strip is the strip of the three Norns (RM-18 S2), each part in its colour: Urd
+(landed today, usage), Verdandi (running, a link to Runs; parked; the slop meter, a link to Slop), Skuld (need you, a link to Inbox; queued; the next check-in). The picked art is vendored in `norn/art/` (source + name map in
 its README). The classic look keeps the plain "norn" title and no art.
 
 ## Tests

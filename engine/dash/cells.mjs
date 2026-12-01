@@ -192,7 +192,17 @@ const CMD_CHIP = { ok: ['ok', 'ok'], error: ['bad', 'failed'], background: ['idl
 const testWords = t => `${int(t.pass ?? 0)} pass, ${int(t.fail)} fail${t.failed?.length ? ` - ${t.failed[0]}${t.failed.length > 1 ? ` (+${t.failed.length - 1})` : ''}` : ''}`;
 // NAME-W2 item 5: '1 run' / '2 runs'; a share of the week that is not known says so (never '- of week')
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-const ITEM_MARK = { done: '✓', doing: '…', todo: '·' };
+const ITEM_MARK = { done: '✓', doing: '…', todo: '·', skipped: '⊘' };
+// ---------- run-closure S4: where a run's or a lane's work is (closure.mjs; the page invents no state, mark or word) ----------
+// four shapes that differ without colour (SPEC 2.5): check in a ring, arrow in a ring, triangle, square; the muted ring for dropped
+const MARK_SVG = { 'check-ring': '<circle cx="8" cy="8" r="6.5"/><path d="M5 8.3l2.1 2.1L11 6.3"/>', 'arrow-ring': '<circle cx="8" cy="8" r="6.5"/><path d="M4.8 8h6M8.6 5.6L11 8l-2.4 2.4"/>',
+  triangle: '<path d="M8 1.8l6.6 12H1.4z"/><path d="M8 6.2v3.6M8 11.6v.4"/>', square: '<rect x="2" y="2" width="12" height="12" rx="1"/><path d="M5 8h6"/>', ring: '<circle cx="8" cy="8" r="6.5"/>' };
+const TONE = { green: 'ok', amber: 'warn', red: 'bad', blue: 'run', muted: 'mute' };
+export const closureMark = m => !m ? '' : `<svg class="cmark" data-shape="${esc(m.shape)}" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" style="color:var(--${TONE[m.tone] ?? 'mute'})">${MARK_SVG[m.shape] ?? ''}</svg>`;
+/** the work cell (Runs and Lanes): the closure's mark and its words; c = runClosure, or a lane's { state, mark, words } */
+export const closureCell = c => !c ? '' : `<span class="closure c-${esc(c.state)}">${closureMark(c.mark)}<span>${esc(c.words)}</span></span>`;
+/** ahead / behind main ("+3 / -286"), "branch gone", or a dash: b = a closure's branch (or a branchesView row) */
+export const aheadCell = b => !b ? dash : b.exists === false ? '<span class="small mute">branch gone</span>' : fin(b.ahead) || fin(b.behind) ? `<span class="mono small">+${b.ahead ?? '?'} / -${b.behind ?? '?'}</span>` : dash;
 // minutes since an ISO time (null when it does not parse)
 export const minsSince = (iso, now) => { const t = Date.parse(iso ?? ''); return Number.isFinite(t) ? (now - t) / 60000 : null; };
 // a picked art image (the asset map) - Norn look only, and only where the page passes its asset function (none in node)

@@ -93,6 +93,11 @@ export const KINDS = {
     hold: { from: ['queued'], to: null, roles: ['launcher'] },
     // META-AUTONOMY R1: a ruling 'its work counts as merged on main' (git cannot see it): { why, sha? } - after.mjs honours it
     landed: { from: ['exited', 'filled', 'lost', 'killed', 'withdrawn'], to: null, roles: [...OWNER, ...CK] },
+    // run-closure S3: a ruling 'its work is given up' ({ why, refs }): closure.mjs reads it as dropped; refused on a live run and on one that
+    // ended DONE (finished work lands or is dropped as a deliverable). Nothing is deleted: the commits stay on the branch
+    drop: { from: ['exited', 'lost', 'killed'], to: null, roles: [...OWNER, ...CK] },
+    // run-closure S3 (S1's migration): the start commit of an ended run that had none recorded ({ base }); fold puts it on data.base
+    base: { from: ['exited', 'lost', 'killed'], to: null, roles: ['migration'] },
     // RM-37: the owner's safe pause of a running work run ({ mail: MAIL-n, why? }): the urgent order went out; its HANDOFF end is paused (pause.mjs)
     pause: { from: ['running'], to: null, roles: [...OWNER, 'controller'] },
     // META-CHECKIN-GUARDS R1: a guard refused a move of this (running) run ({ guard: busy | owner-only, why, lane, stage?, answers? })
@@ -219,7 +224,7 @@ export const RUN_ID_RE = new RegExp(`^${NID('RUN')}$`);
 export const MAIL_TO_RE = new RegExp(`^(${NID('RUN')}|lane:${LANE_REF}|role:(checkin|controller)(?:@[a-z][a-z0-9]{0,15})?)$`);
 export const MAIL_VIA = ['hook', 'mcp', 'cli', 'chat'];   // chat: META-CONTROLLER C4, the NEWS block of the controller chat
 export const PRIORITIES = ['P0', 'P1', 'P2', 'P3', 'P4'];   // Gas Town's 0-4 (bd create); P2 = the default
-const normRepo = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+export const normRepo = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 const CREATE_EV = { run: 'start' };
 const createEv = kind => CREATE_EV[kind] || 'create';
 
@@ -343,6 +348,7 @@ function applyEv({ items, next }, e, kinds = KINDS) {
   } else if (e.kind === 'question' && e.ev === 'reply' && e.data?.recommend) it.data = { ...it.data, recommend: e.data.recommend };
   if (e.ev === 'supersede' && e.data?.by) it.superseded_by = e.data.by;
   if (e.ev === 'rewire' && Array.isArray(e.data?.after)) it.data = { ...it.data, after: e.data.after };   // META-AUTONOMY R1
+  if (e.kind === 'run' && e.ev === 'base' && e.data?.base) it.data = { ...it.data, base: e.data.base };   // run-closure S3: the migrated start commit
   it.history.push(h);
 }
 
@@ -728,6 +734,8 @@ function validateData(kind, ev, d, target, st, by, home = null) {
     if (ev === 'rewire') { str(d.why, 'why'); if (!(Array.isArray(d.after) && d.after.every(c => c && ['kind', 'id', 'state'].every(k => typeof c[k] === 'string')))) fail('after must be a list of {kind, id, state}'); }
     if (ev === 'hold' && !d.cleared) str(d.why, 'why');
     if (ev === 'landed') { str(d.why, 'why'); str(d.sha, 'sha', { req: false }); }
+    if (ev === 'drop') { str(d.why, 'why'); list(d.refs, 'refs'); if (target?.end?.outcome === 'done') fail(`${target.id} ended DONE: finished work is not given up by a run drop (drop its deliverable instead)`); }
+    if (ev === 'base' && !/^[0-9a-f]{7,40}$/.test(String(d.base ?? ''))) fail('base must be a commit sha');
     if (ev === 'resume' && target.resume) fail(`${target.id} already has a resume verdict`);
   }
 }

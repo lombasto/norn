@@ -98,7 +98,9 @@ test('dashboard: every page that shows the run or its lane carries the hand-off 
     assert.deepEqual([a, b].map(id => tree.find(n => n.id === id)?.handoff?.text), Array(2).fill('hand-off in progress - session 2 starting'));
     const r0 = await loadTab('runs', 'kestrel', ui), runs = renderTab('runs', { ...r0, ...await loadParts('runs', 'kestrel', r0, ui), parts_loading: false }, ctx);   // the ended run is in the history part
     assert.match(runs, new RegExp(`id="node-${b}"[^]*?<div class="rline small rho"><span class="ho pending"[^]*?session 2 starting`));
-    assert.match(runs, new RegExp(`id="node-${a}"[^]*?session 2 starting <span class="id">${b}</span>`), 'the old run names the run its work went on in');
+    const old = runs.match(new RegExp(`id="node-${a}"[^]*?<!--/row-->`))?.[0] ?? '';   // run-closure S4: an ended run's closure line names what followed
+    assert.match(old, new RegExp(`resumed by <button class="lnk" data-act="run-open" data-run="${b}"[^>]*>${b}</button> \\(running\\)`), 'the old run names the run its work went on in');
+    assert.doesNotMatch(old, /class="ho /, 'said once: no chip beside "resumed by" (the chip is on the live run)');
     const lanes = await loadTab('lanes', 'kestrel', ui);
     assert.equal(lanes.lanes.find(l => l.name === 'relay')?.handoff?.step, 'starting');
     assert.match(renderTab('lanes', lanes, ctx), /id="lane-relay"[^]*?class="lnow small"[^>]*>Hand-off in progress - session 2 starting\.</, 'the Lanes row says it in its now line');
