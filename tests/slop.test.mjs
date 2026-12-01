@@ -117,14 +117,14 @@ test('every rule explains itself in plain words: what was found, why the rule ex
 test('norn slop check: each finding names what / why / fix once per rule and the waiver path with its fingerprint; --json blocks carry explain', () => {
   const fx = { base: { 'a.mjs': 'export const a = 1;\n' }, head: { 'a.mjs': 'export const a = 1;\n', 'a.mjs.orig': 'x\n', 'b.mjs.rej': 'y\n' } };
   const repo = fixtureRepo(fx), root = mkTmp('meta-slop-root-'), pf = projectFile(noToolRules(root), repo);   // the installed tools off: the check installs nothing (DEC-a-810)
-  const c = spawnSync(process.execPath, [NORN, 'slop', 'check', '--diff', 'main..HEAD', '--project', pf], { cwd: repo, encoding: 'utf8', env: { ...process.env, META_ROOT: root } });
+  const c = spawnSync(process.execPath, [NORN, 'slop', 'check', '--diff', 'main..HEAD', '--project', pf], { cwd: repo, encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROOT: root } });
   assert.equal(c.status, 1, c.stdout + c.stderr);
   const x = explainOf('K15'), out = c.stdout;
   assert.match(out, /^BLOCK K15 `a\.mjs\.orig` /m);
   for (const s of [`what: ${x.what}`, `why:  ${x.why}`, `fix:  ${x.fix}`]) assert.equal(out.split(s).length - 1, 1, `once per rule: ${s}`);
   const fp = /^BLOCK K15 `a\.mjs\.orig` .*\[([0-9a-f]{16})\]$/m.exec(out)[1];
   assert.ok(out.includes(`norn rec add waiver --rule K15 --scope ${fp} --why`), 'the waiver path names the finding');
-  const j = spawnSync(process.execPath, [NORN, 'slop', 'check', '--diff', 'main..HEAD', '--json', '--project', pf], { cwd: repo, encoding: 'utf8', env: { ...process.env, META_ROOT: root } });
+  const j = spawnSync(process.execPath, [NORN, 'slop', 'check', '--diff', 'main..HEAD', '--json', '--project', pf], { cwd: repo, encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROOT: root } });
   const blocks = JSON.parse(j.stdout).blocks;
   assert.equal(blocks.length, 2);
   for (const b of blocks) assert.deepEqual(b.explain, x);
