@@ -12,13 +12,17 @@
 //   --round / --budget-min   whole numbers
 //   --brief     an existing file ('-' = no brief file)
 //   --worktree / --notes   for a CHECK-IN caller with a project: inside the project's roots (launchRoots); the owner may point anywhere
+// settings-models S5: a --model the good live list of its harness (younger than 48 h, models.mjs notOfferedNow) does not offer: a
+// CHECK-IN caller is refused, naming the offered models and the fallback setting; an owner's run starts and its start record carries a
+// note (modelOfferNote). No list, an old or a failed one: nothing is refused or noted. The model is never swapped.
 // --after / --inputs are parsed by after.mjs (a parse error is a usage error) and their records checked by queueRun (checkRefs).
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { BUILTIN, isTyped } from './executors.mjs';
 import { EFFORT_ORDER, claudeRank } from './floor.mjs';
-import { loadCatalogue, workerModels, codexModels } from './models.mjs';
+import { loadCatalogue, workerModels, codexModels, notOfferedNow, fallbackKey, listTime } from './models.mjs';
+import { POLICY_DEFAULTS } from './policy.mjs';
 import { LANE_RE } from './lanenew.mjs';
 import { loadState } from './records.mjs';
 import { expandLate } from './config.mjs';
@@ -36,9 +40,9 @@ export function knownExecutors(project, { fake = true } = {}) {
     ...Object.entries(ex).filter(([n, x]) => isTyped(x) && !BUILTIN[n] && x.enabled !== false).map(([n]) => n)];
 }
 const isCodex = executor => BUILTIN[executor]?.kind === 'codex';
-/** the models of executor `executor` -> [ids], or null = not checked (fake, a typed executor) */
-export function knownModels(executor, { project, budget = {} } = {}) {
-  const xc = project?.executors?.[executor] || {}, cat = loadCatalogue();
+/** the models of executor `executor` in catalogue `cat` (default: the built-in list) -> [ids], or null = not checked (fake, a typed executor) */
+export function knownModels(executor, { project, budget = {}, cat = loadCatalogue() } = {}) {
+  const xc = project?.executors?.[executor] || {};
   if (executor === 'claude') {
     const pol = project?.policy || {};
     const named = [...BUDGET_MODEL_KEYS.map(k => budget[k]), xc.model, pol.checkin?.merge_model, ...Object.values(pol.executors || {}).map(e => e?.model)];
@@ -47,6 +51,29 @@ export function knownModels(executor, { project, budget = {} } = {}) {
   }
   if (isCodex(executor)) return uniq([...codexModels(cat, executor), xc.model]);
   return null;
+}
+/** the catalogue of the state home of project state dir `state` (its live lists; no state = the built-in list) */
+export const catalogueOf = state => loadCatalogue(state ? path.dirname(path.resolve(state)) : null);
+const HARNESS = ex => (ex === 'claude' ? 'claude' : isCodex(ex) ? 'codex' : null);
+/** the models of a launch line or a refusal: the built-in list's and the live list's (a not-offered id is known: S5 checks it apart) */
+export const launchModels = (executor, { project, budget, cat }) => { const a = knownModels(executor, { project, budget }), b = knownModels(executor, { project, budget, cat }); return a && uniq([...a, ...(b || [])]); };
+/** the models the good list of executor's harness offers (workerModels / codexModels) */
+const offeredOf = (cat, ex) => (ex === 'claude' ? workerModels(cat) : codexModels(cat, ex));
+/** the fallback of not-offered model `a` (notOfferedNow) -> { key, value } | null (only a Fable has one: policy.fallbacks.fable_unavailable) */
+export function fallbackOf(a, project) {
+  const key = fallbackKey(a);
+  return key ? { key, value: project?.policy?.fallbacks?.[key.split('.').pop()] ?? POLICY_DEFAULTS.fallbacks[key.split('.').pop()] } : null;
+}
+/** executor ex's --model `model` not offered by its harness's good list younger than 48 h -> the availability (+ .list, .fallback), else null */
+export function notOfferedModel({ executor: ex, model, project, state, cat = catalogueOf(state), now = Date.now() }) {
+  const h = HARNESS(ex), a = h && model ? notOfferedNow(cat, model, now) : null;
+  return a && a.harness === h ? { ...a, offered_now: offeredOf(cat, ex), fallback: fallbackOf(a, project) } : null;
+}
+const fbWords = a => (a.fallback ? `a run that asks for it takes ${a.fallback.key} (${a.fallback.value})` : 'no fallback setting covers it: pick an offered model');
+/** the note an owner's run on a not-offered --model carries on its start record (it starts as asked) -> text | null */
+export function modelOfferNote(o) {
+  const a = notOfferedModel(o);
+  return a ? `--model ${o.model}: not offered to this account (${a.harness} list of ${listTime(a.list.at)}); started as asked - ${fbWords(a)}` : null;
 }
 /** the efforts of executor `executor` -> [names], or null = not checked */
 export const knownEfforts = executor => (executor === 'claude' || isCodex(executor) ? EFFORT_ORDER : null);
@@ -87,9 +114,12 @@ export function launchArgsRefusal(o) {
   const exs = knownExecutors(project);
   const x = project?.executors?.[ex], disabled = x?.enabled === false && (BUILTIN[ex] || isTyped(x));   // a disabled one: its own message (norn.mjs)
   if (!exs.includes(ex) && !disabled) return `unknown executor ${JSON.stringify(ex)} (known here: ${words(exs)})`;
+  const cat = catalogueOf(o.state);
   if (o.model) {   // blank = the policy's
-    const ms = knownModels(ex, { project, budget });
+    const ms = launchModels(ex, { project, budget, cat });
     if (ms && !ms.includes(String(o.model).replace(/\[[^\]]*\]$/, ''))) return `--model ${o.model}: not a model of executor ${ex} (known: ${words(ms)}; or leave --model out for the policy's)`;
+    const no = o.caller === 'checkin' ? notOfferedModel({ ...o, cat }) : null;
+    if (no) return `--model ${o.model}: not offered to this account (${no.harness} list of ${listTime(no.list.at)}; offered: ${words(no.offered_now)}); ${fbWords(no)}, or leave --model out for the policy's`;
   }
   if (o.effort) {
     const es = knownEfforts(ex);

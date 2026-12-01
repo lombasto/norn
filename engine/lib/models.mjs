@@ -140,6 +140,22 @@ export function labelOf(cat, value) {
   const how = !i.alias ? 'pinned' : i.alias === 'default' ? 'follows the Claude Code default' : `follows the newest ${cap(i.family)}`;
   return [i.label, how, ...(i.tier ? ['1M context marks'] : [])].join(' · ');
 }
+// settings-models S6: what runs ran on. A launch with --class and no --model takes the routing row (launchpolicy rowFor), but a run
+// can still differ from it (--model, a row that does not fit the executor), so the page shows the last runs of each class beside it. One model counts once whether a run named its alias or its id; the 1M marker
+// stays in the words but not in the differs rule (the same model either way).
+const ranKey = i => i.id + (i.tier ? '[1m]' : '');
+/** the models runs ran on (null = not recorded) -> [{ model, label, n }], the most used first (a tie: the one seen first) */
+export function ranOn(cat, models) {
+  const by = new Map();
+  for (const v of models) {
+    const i = v ? modelInfo(cat, v) : null, k = i ? ranKey(i) : null;
+    if (!by.has(k)) by.set(k, { model: k, label: i ? [i.label, ...(i.tier ? ['1M context marks'] : [])].join(' · ') : 'model not recorded', n: 0 });
+    by.get(k).n++;
+  }
+  return [...by.values()].sort((a, b) => b.n - a.n);
+}
+/** the differs rule: the most used model is not the one the row names or resolves to (`rowModel`); false when either is not known */
+export const ranDiffers = (cat, groups, rowModel) => !!(groups[0]?.model && rowModel) && modelInfo(cat, groups[0].model).id !== modelInfo(cat, rowModel).id;
 /** the values a work-class routing row offers: blank, every Claude alias and id, every listed Codex id */
 export const routingModels = cat => ['', ...Object.keys(cat.aliases?.claude || {}),
   ...cat.models.filter(m => m.harness === 'claude' || (m.harness === 'codex' && m.visibility === 'list')).map(m => m.id)];
@@ -160,7 +176,7 @@ export function defaultModel(executor, { project, budget = {}, cat = BUILT_IN } 
 const offeredClaude = cat => cat.models.filter(m => m.harness === 'claude' && m.offered !== false);
 /** the values a worker row offers (claude_model, the staged-merge model; `norn run --model` on claude): every Claude alias, then every offered Claude id */
 export const workerModels = cat => [...Object.keys(cat.aliases?.claude || {}), ...offeredClaude(cat).map(m => m.id)];
-/** the values the check-in, minor check-in and chat rows offer: the Claude ids marked `coordinator` (owner Q2: no Fable there) */
+/** the values the check-in, minor check-in and chat rows offer: the Claude ids marked `coordinator` (Opus, Sonnet and Fable: Q-a-112) */
 export const coordinatorModels = cat => offeredClaude(cat).filter(m => m.coordinator).map(m => m.id);
 export const isCoordinatorModel = (cat, m) => coordinatorModels(cat).includes(m);
 /** the newest offered Claude id of each family, in the catalogue's family order (lowest first): the minimum worker model's choices */
@@ -169,4 +185,51 @@ export const newestPerFamily = cat => cat.families.map(f => offeredClaude(cat).f
 export function codexModels(cat, executor) {
   const line = cat.models.find(m => m.id === cat.defaults?.[executor] && m.harness === 'codex')?.family;
   return line ? cat.models.filter(m => m.harness === 'codex' && m.visibility === 'list' && m.family === line && m.offered !== false).map(m => m.id) : [];
+}
+
+// settings-models S5: availability on the page and at launch. A model is "not offered" only by a GOOD list of its harness (the last
+// refresh succeeded): a failed refresh or no list never says so (offered = null, not known). Nothing here swaps a model.
+export const STALE_MS = 48 * 3600e3;
+/**
+ * The list harness `h` stands on -> { harness, kind: 'live' | 'failed' | 'built-in', at, error, stale, good }. stale = asked on this home and
+ * no good refresh for 48 h; good = the last refresh succeeded and its list is younger than 48 h (what the launch refusal needs).
+ */
+export function listOf(cat, h, now = Date.now()) {
+  const s = cat.sources?.[h], at = s?.at ?? null, young = at !== null && now - Date.parse(at) < STALE_MS;
+  const kind = !at ? 'built-in' : s.ok ? 'live' : 'failed';
+  return { harness: h, kind, at, error: s?.error ?? null, stale: !!s && !(s.ok && young), good: !!s?.ok && young };
+}
+/** the page's line of list `l` (listOf): "Claude models: live list of …" / "list of … (refresh failed: …)" / "built-in list of <date> (never asked on this home)" */
+export function listWords(cat, l) {
+  const name = `${NAMES[l.harness] || l.harness} models`;
+  if (l.kind === 'live') return `${name}: live list of ${when(l.at)}`;
+  if (l.kind === 'failed') return `${name}: list of ${when(l.at)} (refresh failed: ${l.error})`;
+  return `${name}: built-in list of ${cat.built_in ?? 'this release'} (${l.error ? `refresh failed: ${l.error}` : 'never asked on this home'})`;
+}
+/** modelInfo + what its harness's good list says: offered true / false / null (no good list, or a name the catalogue lacks); newer = the
+ *  label of the newest OFFERED model of a pinned id's family or line (null for an alias, or when offered is not known) */
+export function availability(cat, value) {
+  const i = modelInfo(cat, value), s = i.harness ? cat.sources?.[i.harness] : null, offered = s?.ok && i.source ? i.offered ?? null : null;
+  const m = offered === null || i.alias ? null : cat.models.find(x => x.id === i.id);
+  const top = m && cat.models.filter(x => x.harness === m.harness && x.family === m.family && x.offered === true && cmpVer(x.version, m.version) > 0).sort((a, b) => cmpVer(b.version, a.version))[0];
+  return { ...i, offered, newer: top?.label ?? null, at: s?.at ?? null };
+}
+/** the one chip of a model row's saved value -> { kind: 'warn' | 'plain', text } | null: not offered, else a newer model, else nothing */
+export function modelChip(cat, value) {
+  if (!value || typeof value !== 'string') return null;
+  const a = availability(cat, value);
+  return a.offered === false ? { kind: 'warn', text: 'not offered to this account' } : a.offered && a.newer ? { kind: 'plain', text: `newer: ${a.newer}` } : null;
+}
+/** the fallback setting a run that asks for a not-offered model takes: a Fable -> policy.fallbacks.fable_unavailable; else none (null) */
+export const fallbackKey = a => (a.family === 'fable' ? 'policy.fallbacks.fable_unavailable' : null);
+/** the time words of a list ("2026-11-30 17:19Z") */
+export const listTime = when;
+/**
+ * The launch's check: `value` is not offered by its harness's good list younger than 48 h -> the availability (+ .list), else null.
+ * An old list, a failed refresh, no list or a name the catalogue lacks: null (nothing is refused or noted).
+ */
+export function notOfferedNow(cat, value, now = Date.now()) {
+  if (!value) return null;
+  const a = availability(cat, value), l = a.harness ? listOf(cat, a.harness, now) : null;
+  return a.offered === false && l?.good ? { ...a, list: l } : null;
 }

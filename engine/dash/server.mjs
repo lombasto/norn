@@ -18,7 +18,8 @@ import { genWhyNot } from '../lib/setup.mjs';
 import { profileChoices, profileChanges, profileBudget, getProfile, loadProfiles, COSTS } from '../lib/profiles.mjs';
 import { billingOf, spendDay, spendBreakdown, usdCap, billingChoices } from '../lib/billing.mjs';
 import { floorOf } from '../lib/floor.mjs';
-import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, REQUIRED_CAPS } from '../lib/policy.mjs';
+import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, REQUIRED_CAPS, WORK_CLASSES } from '../lib/policy.mjs';
+import { classOfRun } from '../lib/workclass.mjs';
 import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, copyItemsAsync, copyFile, HOME_RE, crewFile, RUN_ID_RE } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { possibleAnswers } from '../lib/qreconcile.mjs';
@@ -49,7 +50,7 @@ import { ctxView } from '../lib/ctxlimit.mjs';
 import { quietFlag, tickLockRule } from '../lib/tick.mjs';
 import { homeDir, realPath } from '../lib/config.mjs';
 import { executorExtra, capsOfRun } from '../lib/executors.mjs';
-import { loadCatalogue, loadCatalogueA, coordinatorModels, isCoordinatorModel } from '../lib/models.mjs';
+import { loadCatalogue, loadCatalogueA, coordinatorModels, isCoordinatorModel, LIVE_HARNESSES, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../lib/models.mjs';
 import { loginHolds, authFile } from '../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
 import { limitLines } from '../lib/limitgate.mjs';
@@ -355,6 +356,19 @@ export function createDashboard(o) {
     }
     return done;
   }
+  // settings-models S5: the list each harness stands on (Settings > Executors & models, one line each); Refresh now = a POST that runs
+  // `norn models refresh` for the project's state home (o.refreshModels: a test's stand-in) and reads the catalogue again
+  const modelLists = p => { const cat = exExtra(p).catalogue; return Object.keys(LIVE_HARNESSES).map(h => { const l = listOf(cat, h); return { ...l, text: listWords(cat, l) }; }); };
+  const refreshModels = o.refreshModels ?? (p => metaCli(['models', 'refresh', '--state', p.state], { timeout: 90000 }));
+  async function modelsRefresh(p) {
+    const r = await refreshModels(p);
+    if (r?.code) throw fail(500, `models refresh failed: ${(r.err || r.out || '').trim().split(/\r?\n/)[0] || `exit ${r.code}`}`);
+    await catalogueOf(p);
+    return { ok: true, lists: modelLists(p) };
+  }
+  // S5: a model the account is not offered (models.mjs availability: a good list only) in the review's words, the fallback named
+  const notOfferedText = (a, pol) => { const k = fallbackKey(a); return `${a.label} is not offered to this account (list of ${listTime(a.at)}); ${k ? `a run that asks for it takes ${k} (${getPath(withDefaults({ policy: pol }), k) ?? 'unset'})` : 'pick an offered model'}`; };
+  const MODEL_KEY = /^(policy\.executors\.[a-z_]+\.model|policy\.checkin\.merge_model|(checkin|checkin_minor|chat|claude|worker_min)_model)$/;
   function settingsInfo(p) {
     const s = settingsState(p);
     const quietRule = o.quietFile ? read(o.quietFile).split(/\r?\n/)[0] || '(rules file empty)' : '(no rules file)';
@@ -363,7 +377,34 @@ export function createDashboard(o) {
       settings: settingsView(s.view, { quietRule, quietFile: o.quietFile, ...exExtra(p) }), sections: SECTIONS, generated: generatedLines(s.view, exExtra(p)), targets,
       // F-6: each profile as Settings changes for this project's executors + role agents - the form is filled, Save stays the human step
       profiles: profileChoices(profileFor(p, s)), profile_now: profileNow(p, s), billing: billingChoices(), billing_now: s.budget?.billing ?? null,
-      notify: notifyInfo(p), capacity_undo: capUndoOf(p, s), checkin_below: checkinBelowFloor(s.view) };   // + capacity (capacityOf, async) at the route; RM-26: checkin_below = the Settings notice while a check-in setting is below the floor
+      notify: notifyInfo(p), capacity_undo: capUndoOf(p, s), checkin_below: checkinBelowFloor(s.view), model_lists: modelLists(p) };   // + capacity (capacityOf, async) at the route; RM-26: checkin_below = the Settings notice while a check-in setting is below the floor
+  }
+  // settings-models S6: what each work class really ran on - the last RAN_N ended runs of the class in this project (classOfRun: the
+  // stamped class, else inferred), grouped by the model they ran on (the end record's resolved id, else the model the launch asked
+  // for), and whether the most used one differs from what the row names or resolves to. The records on fs.promises (stAsync).
+  const RAN_N = 20, rowOf = (pol, c) => { const e = pol.executors?.[c] ?? {}; return { executor: e.executor ?? '', model: e.model ?? '', effort: e.effort ?? '' }; };
+  async function routingRuns(p, info) {
+    const pol = withDefaults(settingsState(p).view).policy, cat = exExtra(p).catalogue, at = r => r.end?.at ?? r.updated ?? '';
+    const ended = runsOf(await stAsync(p)).filter(r => r.end && r.state !== 'running' && r.state !== 'queued').sort((a, b) => String(at(b)).localeCompare(String(at(a))) || b.id.localeCompare(a.id, 'en', { numeric: true }));   // the newest first (same ms: the later id)
+    return Object.fromEntries(Object.keys(WORK_CLASSES).map(c => {
+      const rs = ended.filter(r => classOfRun(r.data, pol).class === c).slice(0, RAN_N), runs = ranOn(cat, rs.map(r => r.end.model || r.data.model || null));
+      const row = info.settings.find(s => s.key === `policy.executors.${c}.model`), rowModel = row?.value || row?.resolves?.model || '';
+      return [c, { n: rs.length, runs, differs: ranDiffers(cat, runs, rowModel) }];
+    }));
+  }
+  // S6: every other registered project's routing (its project file + the machine budget, on fs.promises), the rows that differ from
+  // this one's counted; the page compares them and fills the form from one ("Copy model and effort from"), it saves nothing
+  async function routingPeers(p) {
+    const others = projects.filter(q => q.name !== p.name).sort((a, b) => a.name.localeCompare(b.name));
+    if (!others.length) return [];
+    const budget = JSON.parse((await readA(o.budgetFile, '{}')) || '{}'), mine = withDefaults(settingsState(p).view).policy;
+    return (await Promise.all(others.map(async q => {
+      const t = await readA(q.file, null); if (t === null) return null;
+      const pol = withDefaults(merged(budget, JSON.parse(t).policy)).policy;
+      const rows = Object.fromEntries(Object.keys(WORK_CLASSES).map(c => [c, { label: WORK_CLASSES[c], ...rowOf(pol, c) }]));
+      const differs = Object.keys(WORK_CLASSES).filter(c => ['executor', 'model', 'effort'].some(f => rows[c][f] !== rowOf(mine, c)[f])).length;
+      return { name: q.name, differs, rows };
+    }))).filter(Boolean);
   }
   // fair-slots item 8d: every save that changes a project's reserve or ceiling records a "capacity" decision with the keys' values
   // before and after (null = unset); the latest one, while its values are still in force, offers an Undo: the before-values written back
@@ -405,7 +446,7 @@ export function createDashboard(o) {
     const s = settingsState(p);
     if (version !== s.version) throw fail(409, 'Settings changed elsewhere. Reload and review the diff again.');
     const fc = floorChanges(s.view, changes, exExtra(p)), asked = changes; changes = fc.changes;   // the worker floor raises the settings it leaves below it
-    const updated = applySettings(s.view, changes, exExtra(p)), rows = settingsView(s.view, exExtra(p)), retired = retiredExecutors(s.budget), lowCheckin = checkinBelowFloor(updated);
+    const updated = applySettings(s.view, changes, exExtra(p)), rows = settingsView(s.view, exExtra(p)), retired = retiredExecutors(s.budget), lowCheckin = checkinBelowFloor(updated), cat = exExtra(p).catalogue;
     const rulings = Object.values(st(p).items).filter(i => (i.kind === 'directive' && i.state === 'active') || (i.kind === 'decision' && i.state !== 'overruled' && !capsRec(i) && !capRec(i)));
     const words = v => (v === null || v === undefined ? 'unset' : Array.isArray(v) ? v.join(', ') || '(none)' : String(v));
     const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -422,10 +463,15 @@ export function createDashboard(o) {
       if (capX && to > 0) flags.push(`re-enables retired ${capX} (${k} is 0)`);
       if (!Object.hasOwn(asked, k)) flags.push('raised to the worker minimum');
       for (const r of lowCheckin) if (r.key === k) flags.push(`${r.value} is ${r.text}`);
+      const av = MODEL_KEY.test(k) && typeof to === 'string' && to ? availability(cat, to) : null;
+      if (av?.offered === false) flags.push(notOfferedText(av, updated.policy));   // S5: a warning, the save is not refused
       const label = row?.label ?? k;
       return { key: k, label, from, to, text: `${label}: ${words(from)} -> ${words(to)}`, flags };
     });
-    return { ok: true, lines };
+    // S5: the rows already in force (not changed here) on a model the account is not offered - one line, the save is not refused
+    const held = rows.filter(r => MODEL_KEY.test(r.key) && !Object.hasOwn(changes, r.key) && typeof r.value === 'string' && r.value && availability(cat, r.value).offered === false);
+    const notOffered = held.length ? `In force on a model not offered: ${held.map(r => `${r.label}: ${notOfferedText(availability(cat, r.value), updated.policy)}`).join('; ')}` : null;
+    return { ok: true, lines, not_offered: notOffered };
   }
   // META-NOTIFY-SETUP R1: the Settings Notifications row - backend (+ the ntfy server; never the topic), the fyi batch hours
   function notifyInfo(p) {
@@ -1905,6 +1951,7 @@ data: ${JSON.stringify(l)}
     }
     if (route === '/api/settings') return saveSettings(p, data.changes, data.version, data.profile);
     if (route === '/api/settings/review') return reviewSettings(p, data.changes, data.version);
+    if (route === '/api/models/refresh') return modelsRefresh(p);   // settings-models S5: Settings > Executors & models, Refresh now
     if (route === '/api/settings/capacity-undo') return capUndo(p, String(data.id ?? ''));   // fair-slots item 8d
     if (route === '/api/audit') {   // META-TEND P5: an audit hunk card's tap - accept (a decision + the directive the check-in applies) or decline (a decision)
       if (!['accept', 'decline'].includes(data.verdict)) throw fail(400, 'verdict must be accept or decline');
@@ -2176,7 +2223,7 @@ data: ${JSON.stringify(l)}
         if (route === '/api/source') return send(200, await repoSource(one(url), url));   // the code viewer (Tests, Code)
         if (route === '/api/code') return send(200, await codeAt(one(url), url));   // dash-owner-1123 s.7: the Code page's summary or one part (codecli.mjs)
         if (route === '/api/ledger') return send(200, await ledgerPage(one(url), url));
-        if (route === '/api/settings') { const p = one(url); await catalogueOf(p); return send(200, { ...settingsInfo(p), sync: await syncInfo(p), capacity: await capacityOf() }); }
+        if (route === '/api/settings') { const p = one(url); await catalogueOf(p); const info = settingsInfo(p); return send(200, { ...info, sync: await syncInfo(p), capacity: await capacityOf(), routing_runs: await routingRuns(p, info), routing_peers: await routingPeers(p) }); }
         if (route === '/api/feed') return await openFeed(req, res, url);
         if (route === '/api/stream') return await openStream(req, res, url);
         if (route === '/api/home') return send(200, await homeOf(one(url)));

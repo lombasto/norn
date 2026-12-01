@@ -19,7 +19,7 @@ import { handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, metaCli, isMer
 import { watchProbe } from './watch.mjs';
 import { MACHINE_DEFAULTS, HARNESS_EXECUTORS, capText, syncPolicy } from './policy.mjs';
 import { profileOf, memoryOf, memoryEnv, knownAgents } from './launchpolicy.mjs';
-import { knownExecutors, knownModels, knownEfforts } from './launchargs.mjs';
+import { knownExecutors, knownEfforts, launchModels, catalogueOf, notOfferedModel, fallbackOf } from './launchargs.mjs';
 import { BUILTIN } from './executors.mjs';
 import { ledgerStep } from './ledger.mjs';
 import { syncStep, tickFetch, syncAlerts, alertLimits, lastFetch } from './sync.mjs';
@@ -29,7 +29,7 @@ import { tickFix } from './fixer.mjs';
 import { closeLandedQuestions, askPrQuestions, latchMerged, deliverableConfig } from './deliverables.mjs';
 import { sweepAsks, applyRulings } from './runasks.mjs';
 import { tickSlop } from './slop/daily.mjs';
-import { refreshDue } from './models.mjs';
+import { refreshDue, notOfferedNow } from './models.mjs';
 import { tickTests } from './testscli.mjs';
 import { tickCode } from './codecli.mjs';
 import { tickBranches } from './branches.mjs';
@@ -88,12 +88,18 @@ export function policyLine(B = {}) {
     + (floorOf(B) ? ` WORKER MINIMUM: every worker run (merges and helpers too) uses ${floorText(floorOf(B))}; never pass a lower --model / --effort (the launcher raises it anyway).` : '');
 }
 
-// GAP-4: the launch line's valid values -> { executors, models, efforts } (the words CHECKIN.md shows; the test executor fake left out)
-export function launchValues(p, budget = {}) {
+// GAP-4: the launch line's valid values -> { executors, models, efforts } (the words CHECKIN.md shows; the test executor fake left out).
+// settings-models S5: the models are the offered ones only (a good live list younger than 48 h; launchargs.mjs refuses the others for a
+// check-in), and a routing row, the worker default or the merge row on a model not offered today is named with its fallback
+export function launchValues(p, budget = {}, { cat = catalogueOf(p.state), now = Date.now() } = {}) {
   const exs = knownExecutors(p, { fake: false });
-  const models = exs.map(x => { const m = knownModels(x, { project: p, budget }); return `${x}: ${m ? m.join(', ') : 'the model of its entry (leave --model out)'}`; }).join('; ');
+  const offered = x => m => !notOfferedModel({ executor: x, model: m, project: p, cat, now });
+  const models = exs.map(x => { const m = launchModels(x, { project: p, budget, cat }); return `${x}: ${m ? m.filter(offered(x)).join(', ') : 'the model of its entry (leave --model out)'}`; }).join('; ');
+  const named = [...Object.values(p.policy?.executors || {}).map(e => e?.model), budget.claude_model, p.policy?.checkin?.merge_model].filter(m => typeof m === 'string' && m);
+  const gone = [...new Set(named)].map(m => { const a = notOfferedNow(cat, m, now); return a && { m, fb: fallbackOf(a, p) }; }).filter(Boolean);
+  const today = gone.length ? `; not offered today: ${gone.map(g => `${g.m} (fallback: ${g.fb ? `${g.fb.key} = ${g.fb.value}` : 'none, pick an offered model'})`).join(', ')}` : '';
   const efforts = [...new Set(exs.flatMap(x => knownEfforts(x) || []))];
-  return { executors: exs.join(' | '), models, efforts: efforts.join(' | ') || 'none' };
+  return { executors: exs.join(' | '), models: models + today, efforts: efforts.join(' | ') || 'none' };
 }
 
 /** Fill engine/prompts/CHECKIN.md (or o.template: CHECKIN-MINOR.md) + the project's checkin_extra -> state/<NAME>.rendered.md; returns that path. */

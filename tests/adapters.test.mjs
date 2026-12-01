@@ -69,7 +69,7 @@ test('normalized usage: { session_id, model, is_error, usage { input, cache_read
   assert.deepEqual(adapterFor('cli').parse('plain text answer'), { session_id: null, model: null, is_error: null, usage: null, cost_usd: null });
 });
 
-test("end-record fields are today's (records schema unchanged): claude usage + cost_usd, codex tokens / model / effort / codex_session", () => {
+test("end-record fields: claude usage + cost_usd + the resolved model when the final names one, codex tokens / model / effort / codex_session", () => {
   const d = tmp(), final = path.join(d, 'f.json'), log = path.join(d, 'l.log');
   fs.writeFileSync(final, JSON.stringify({ session_id: 's', total_cost_usd: 0.25, is_error: false, usage: { input_tokens: 1 } }));
   fs.writeFileSync(log, 'x\n--------\nmodel: gpt-6-astra\nreasoning effort: xhigh\nsession id: q9\n--------\ntokens used\n77\n');
@@ -77,6 +77,11 @@ test("end-record fields are today's (records schema unchanged): claude usage + c
   assert.deepEqual(adapterFor('codex').endData({ final, log }), { tokens: 77, usage: { tokens: 77 }, model: 'gpt-6-astra', effort: 'xhigh', codex_session: 'q9' });
   assert.deepEqual(adapterFor('cli').endData({ final, log }), {});
   assert.deepEqual(adapterFor('claude').endData({ final: path.join(d, 'missing'), log }), { usage: null });
+  // settings-models S6: the id the run resolved to (modelUsage's first key), kept on the end record
+  fs.writeFileSync(final, JSON.stringify({ usage: { input_tokens: 1 }, modelUsage: { 'claude-fable-5-2[1m]': { inputTokens: 1 }, 'claude-haiku-5': { inputTokens: 2 } } }));
+  assert.deepEqual(adapterFor('claude').endData({ final, log }), { usage: { input_tokens: 1 }, model: 'claude-fable-5-2[1m]' });
+  fs.writeFileSync(final, JSON.stringify({ usage: null, modelUsage: {} }));
+  assert.deepEqual(adapterFor('claude').endData({ final, log }), { usage: null }, 'an empty modelUsage names no model');
 });
 
 test('detect: exe + version from the machine, null when the family has no exe', () => {

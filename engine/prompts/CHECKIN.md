@@ -209,6 +209,7 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
 - Launch: `META run --lane <l> --stage <S> --round <n> --executor <x> [--agent <a>] --model <m>
   --effort <e> --brief <f> --budget-min <n> [--item RM-n]`. Only these values exist - any other is refused (exit 2, naming the valid ones): <x> = {{executors}};
   <m> per executor = {{models}}; <e> = {{efforts}}; <a> = one of the agents installed here: {{agents}} (no other name - leave --agent out for the default);
+  <m> lists only the models offered to this account today: one it names "not offered today" is refused - its fallback setting takes that work;
   <l> = an existing lane or a new name of letters, digits, _ . -; <S> = the plan's stage name (letters, digits, _ . -); <n> = whole numbers; <f> = a brief you wrote;
   --worktree / --notes (when given) inside the project's folders - leave them out for the lane's own. (refusals: exit 3 writer / 4 cap / 5 held lane - accept, never force; exit 6 = the brief lacks its Ready lines - add them, launch again). `--item RM-n`
   links the run to the roadmap item it builds (a new lane: `META rec add lane --name L --item RM-n`).
