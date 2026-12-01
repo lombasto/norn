@@ -445,8 +445,8 @@ const rmUrl = () => `?project=${encodeURIComponent(S.project)}&tab=roadmap${rmUr
 function rmSet(next) { S.rm = next; history.replaceState(null, '', rmUrl()); if (S.tab === 'roadmap' && S.last) paintMain(S.last); }
 addEventListener('hashchange', () => { const h = parseRmHash(location.hash); S.rm = { ...S.rm, scope: h.scope ?? null, item: h.item ?? null, proj: h.proj ?? null, view: h.view ?? S.rm.view }; S.rmJump = !!h.item; if (S.tab === 'roadmap' && S.last) paintMain(S.last); });
 document.addEventListener('click', e => {
-  const op = e.target.closest?.('[data-rm-project]');   // road-hardening S4: "Open <project>" on an All-projects root = the header switcher's change
-  if (op) { e.preventDefault(); $('#project').value = op.dataset.rmProject; $('#project').dispatchEvent(new Event('change')); return; }
+  const op = e.target.closest?.('[data-rm-project]');   // road-hardening S4: "Open <project>" on an All-projects root = a pick in the Workers box
+  if (op) { e.preventDefault(); choose(op.dataset.rmProject); return; }
   const sc = e.target.closest?.('[data-rm-scope]');
   if (sc) { rmSet({ ...S.rm, scope: rmScopeNext(S.rm.scope ?? null, sc.dataset.rmScope), item: null }); return; }
   const vw = e.target.closest?.('[data-rm-view]');
