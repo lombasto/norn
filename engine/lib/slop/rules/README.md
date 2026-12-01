@@ -3,7 +3,11 @@
 A rule is a data file: an id, a level (`BLOCK`, `WARN`, `TREND`, `LIST`), a kind, that kind's parameters and a fixture with a
 `hit` and a near-miss `miss` (each a base and a head tree). Every rule, a project's own too, carries `explain`: `what` (the finding in plain
 words), `why` (why the rule exists) and `fix` (what to do). A rule without all three does not load. `norn slop check`, the run-end
-resume prompt and the Slop page show it under the finding, with the waiver command for that finding. Only new findings count: a finding is fingerprinted at head and at the
+resume prompt and the Slop page show it under the finding, with the waiver command for that finding. A finding on a generated
+file (a pack `norn gen` writes, a lock file) or a test fixture says so: its line carries `(generated)` / `(fixture)`, `--json` an
+`origin`, and one more line says what that means for fixing it (generated: fix the generator or its input, not the file; fixture:
+the file is test data on purpose - fix the test or waive). One function decides it from the path: `originOf` in
+`engine/lib/slop/classes.mjs`, the same file classes the line counts use. Only new findings count: a finding is fingerprinted at head and at the
 merge base, and only a head finding the base did not have is reported. A new `BLOCK` finding holds the branch's merge until it is
 fixed or waived (`norn rec add waiver`).
 

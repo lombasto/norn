@@ -37,6 +37,7 @@ import { scan, importLegacy, renderImport, adoptStart, adoptDecide, adoptApply, 
 import { providersOf, typedExe, executorInfo } from '../lib/executors.mjs';
 import { launchParts, refillOf, agentRefusal } from '../lib/launchpolicy.mjs';
 import { launchArgsRefusal } from '../lib/launchargs.mjs';
+import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../lib/models.mjs';
 import { loginCommand } from '../lib/authguard.mjs';
 import { presetExe } from '../lib/presets.mjs';
 import { capsMatrix, formatCapsMatrix } from '../lib/harness/index.mjs';
@@ -1523,6 +1524,7 @@ Machine:
   norn sched                       show / install / remove the OS scheduler
   norn remote                      reach the dashboard from your phone (Tailscale Serve): setup prints, --apply runs
   norn executors                   which executors are detected (--caps)
+  norn models                      the models each harness offers this login, live (refresh: ask the CLIs now)
   norn ledger                      the git-backed ledger of the state
 
 norn <command> --help shows its usage. norn help --all adds the in-run and plumbing commands. SETUP.md walks the first setup.`;
@@ -1552,7 +1554,7 @@ Plumbing:
 function usageOf(c) {
   const u = { rec: ALL_USAGE, migrate: MIGRATE_USAGE, ...SETUP_USAGE, ...RUN_USAGE, ...S5_USAGE, dash: DASH_USAGE, smoke: 'norn smoke [--keep] [--update-goldens]',
     calib: CALIB_USAGE, billing: BILLING_USAGE, notify: NOTIFY_USAGE, 'merge-brief': MERGE_USAGE, 'merge-land': LAND_USAGE, ...H1_USAGE, executors: EXECUTORS_USAGE, delegate: DELEGATE_USAGE, ask: ASK_USAGE,
-    eval: EVAL_USAGE, deliverables: DLV_USAGE, ready: READY_USAGE, plan: PLAN_USAGE, instructions: INS_USAGE, audit: AUDIT_USAGE, mergeq: MQ_USAGE, crew: CREW_USAGE, road: ROAD_USAGE, stuck: STUCK_USAGE, collide: COLLIDE_USAGE, proposal: PROPOSAL_USAGE, asks: ASKS_USAGE, pause: PAUSE_USAGE, resume: RESUME_USAGE, adopt: ADOPT_USAGE, init: INIT_USAGE, cv: CV_USAGE, guard: GUARD_USAGE, size: SIZE_USAGE, usage: USAGE_USAGE, mail: MAIL_USAGE, scope: SCOPE_USAGE,
+    eval: EVAL_USAGE, deliverables: DLV_USAGE, ready: READY_USAGE, plan: PLAN_USAGE, instructions: INS_USAGE, audit: AUDIT_USAGE, mergeq: MQ_USAGE, crew: CREW_USAGE, road: ROAD_USAGE, stuck: STUCK_USAGE, collide: COLLIDE_USAGE, proposal: PROPOSAL_USAGE, asks: ASKS_USAGE, pause: PAUSE_USAGE, resume: RESUME_USAGE, adopt: ADOPT_USAGE, init: INIT_USAGE, cv: CV_USAGE, guard: GUARD_USAGE, size: SIZE_USAGE, models: MODELS_USAGE, usage: USAGE_USAGE, mail: MAIL_USAGE, scope: SCOPE_USAGE,
     claim: CLAIM_USAGE, sync: SYNC_USAGE, done: DONE_USAGE, ledger: LEDGER_USAGE, remote: REMOTE_USAGE, lane: LANE_USAGE + '\n       ' + LANE_HOLD_USAGE, shot: SHOT_USAGE }[c];
   return u && 'usage: ' + u.replace(/^usage: /, '');
 }
@@ -1631,6 +1633,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
   if (argv[0] === 'cv') return cvCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'guard') return guardCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'size') return sizeCmd(argv.slice(1), env, out, err);
+  if (argv[0] === 'models') return modelsCmd(argv.slice(1), env, out, err);
   // slop and tests call back into where(): its ConfigError (a bad --project) is exit 2 and one error line here, never a stack trace
   const configExit = e => { if (!(e instanceof ConfigError)) throw e; err('error: ' + e.message); return 2; };
   const delegate = run => { try { const c = run(); return c instanceof Promise ? c.catch(configExit) : c; } catch (e) { return configExit(e); } };
@@ -3188,6 +3191,46 @@ function readPrice(brief, root, handoffK) {
   try { const p = priceBrief(fs.readFileSync(brief, 'utf8'), { root }); return { ...p, handoff_k: handoffK, line: priceLine(p, handoffK) }; } catch { return null; }
 }
 const handoffOf = (policy, d) => ctxLimits(policy, ctxRole(d)).handoff_k;
+// ---------- settings-models S4: norn models - the model catalogue of a state home (the live lists merged over the built-in list) ----------
+const MODELS_USAGE = 'usage: norn models [--json] [--project P | --state D] [--machine F]    (the merged catalogue: per harness its source and the date of its list; per model offered yes / no / ? (not known))\n'
+  + '       norn models refresh [--project P | --state D] [--machine F]    (ask each harness CLI of this machine for the models its login is offered - no prompt, no plan usage - and write <state home>/model-catalogue.json; the tick does it once a day)';
+function modelsCmd(argv, env, out, err) {
+  try {
+    const flags = {}, pos = [];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json') { flags.json = true; continue; }
+      if (!a.startsWith('--')) { pos.push(a); continue; }
+      if (!['--project', '--state', '--machine'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    if (pos.length > 1 || (pos.length && pos[0] !== 'refresh')) throw new RunError(`unexpected ${pos[pos.length - 1]}`);
+    const home = path.dirname(path.resolve(where(flags, env).state));
+    if (pos[0] === 'refresh') {
+      if (flags.json) throw new RunError('--json goes with the list (norn models --json)');
+      const r = refreshCatalogue(home, { machine: machineOf(flags, env).machine });
+      const lines = sourceLines(r);
+      for (const l of lines.length ? lines : ['no harness CLI on this machine (machine.json): the built-in list stands']) out(l);
+      out(`written ${fwd(catalogueFile(home))}`);
+      return Object.values(r.sources).some(s => !s.ok) ? 1 : 0;
+    }
+    const cat = loadCatalogue(home);
+    if (flags.json) { out(JSON.stringify(cat, null, 1)); return 0; }
+    const yn = v => (v === true ? 'yes' : v === false ? 'no' : '?');
+    for (const h of [...new Set(cat.models.map(m => m.harness))]) {
+      const s = cat.sources?.[h];
+      out(`${h}: ${s?.at ? `live list of ${s.at.slice(0, 16).replace('T', ' ')}Z (${s.how})` : `built-in list of ${cat.built_in}`}${s && !s.ok ? ` - last refresh failed: ${s.error}` : ''}`);
+      if (h === 'claude') out(`  aliases: ${Object.entries(cat.aliases?.claude || {}).map(([a, id]) => `${a} -> ${id}`).join(', ')}`);
+      for (const m of cat.models.filter(x => x.harness === h)) out(`  ${m.id.padEnd(28)} ${m.label.padEnd(16)} offered ${yn(m.offered)}${m.visibility === 'hide' ? ' (hidden)' : ''}${m.upgrade ? ` (upgrade: ${m.upgrade})` : ''}`);
+    }
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(MODELS_USAGE); return 2; }
+    throw e;
+  }
+}
+
 // ---------- WORK-SIZING S1 (RM-25): norn size - the sessions of a lane stage, their size against the marks they ran under, a verdict ----------
 const SIZE_USAGE = 'usage: norn size [RUN-n | --lane L [--stage STAGE]] [--json] [--project project.json | --state D] [--machine F]    (read-only: RUN-n = the stage of that run; '
   + 'no --stage = the lane\'s last stage)\n       norn size --brief F [--agent A] [--model M] [--json] [--project project.json]    (read-only: one brief priced, no run; '
