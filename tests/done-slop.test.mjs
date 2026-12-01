@@ -15,19 +15,18 @@ import { slopChecks, slopHolds } from '../engine/lib/slop/host.mjs';
 import { binOf, sourceHash, CODE_STORE_SCHEMA } from '../engine/lib/rustbin.mjs';
 import { doneSlop } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { noToolRules } from './helpers/slop.mjs';
 
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 
 /**
- * a state with run RUN-1 whose worktree is on feat/x with one junk file (K15 BLOCK) past main. CI 46579294150: the check runs the real
- * tools, and LS downloads its scanner into this empty META_ROOT (a GitHub HTTP 618 was a second BLOCK) - these tests are not about LS,
- * so the run's project (pdir) switches it off as a project does (<project folder>/rules/slop/overrides.json): no download decides them
+ * a state with run RUN-1 whose worktree is on feat/x with one junk file (K15 BLOCK) past main. The check runs the real tools; these
+ * tests are not about them, so the run's project (pdir) switches every installed one off (noToolRules, DEC-a-810): nothing is installed
  */
 function fixture({ policy = {} } = {}) {
-  const root = mkTmp('meta-done-slop-'), state = path.join(root, 'state'), wt = path.join(root, 'wt'), pdir = path.join(root, 'project');
-  fs.mkdirSync(path.join(state, 'runs'), { recursive: true }); fs.mkdirSync(wt); fs.mkdirSync(path.join(pdir, 'rules', 'slop'), { recursive: true });
-  fs.writeFileSync(path.join(pdir, 'rules', 'slop', 'overrides.json'), '{ "LS": { "enabled": false } }\n');
+  const root = mkTmp('meta-done-slop-'), state = path.join(root, 'state'), wt = path.join(root, 'wt'), pdir = noToolRules(path.join(root, 'project'));
+  fs.mkdirSync(path.join(state, 'runs'), { recursive: true }); fs.mkdirSync(wt);
   git(wt, 'init', '-q', '-b', 'main'); git(wt, 'config', 'user.email', 't@t'); git(wt, 'config', 'user.name', 't'); git(wt, 'config', 'core.autocrlf', 'false');
   fs.writeFileSync(path.join(wt, 'a.txt'), 'a\n'); git(wt, 'add', '-A'); git(wt, 'commit', '-q', '-m', 'a');
   git(wt, 'checkout', '-q', '-b', 'feat/x');
