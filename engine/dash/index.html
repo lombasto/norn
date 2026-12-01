@@ -70,7 +70,7 @@ import { renderDeliverable, dupRefusal, pauseMenu, stripCards } from '/ui.mjs';
 import { matchText, syncLines, setHead } from '/pages/settings.mjs';
 import { LANE_SHOW, LANE_SHOW_DEFAULT } from '/pages/lanes.mjs';
 import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
-import { acts as laneActs, laneEsc } from '/pages/lanes-acts.mjs';
+import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
 import { acts as inboxActs, answerPaint, liveTick, pickClick, pickKey, pickKeep, pickFocus, sentState } from '/pages/inbox-acts.mjs';
@@ -108,6 +108,7 @@ const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeFilter
   rm: parseRmHash(location.hash), rmJump: /^#(w+-)?rm-/.test(location.hash) };   // META-ROADMAP S2: the Roadmap filters; the scope / a deep link live in the hash
 // META-ROADMAP S2b: the Roadmap view (tree / board) - the hash first, else this viewer's last choice, else the tree (also on a phone)
 S.rm.view = S.rm.view || (() => { try { return localStorage.getItem('meta-rmview'); } catch { return null; } })() || null;
+placeSet(placeOf(S.tab, qs));   // ui-pass S3: a link's open lane / found record / found question
 const get = async p => { const r = await fetch(p); const d = await r.json(); if (!r.ok) throw new Error(d.error || r.status); return d; };
 // inbox-live S4: every POST goes through home.mjs createPost - a token refused after a dashboard restart is renewed from this origin and the
 // send goes once more (fetch looked up at each call: a test wraps it); a send settling may free a waiting self-reload (newerSoon)
@@ -234,12 +235,12 @@ async function partsFetch(tab, d) {
   } catch (e) { err(`${tab}: a part failed: ${e.message}`); } finally { if (S.partsBusy[tab] === key) S.partsBusy[tab] = null; }
 }
 // META-UX-BUILD S2: the chosen sub-view lives in the URL (&sub=): a tap pushes it, Back / a reload / a shared link land on it
-const tabUrl = () => `?project=${encodeURIComponent(S.project)}&tab=${S.tab}${S.tab === 'runs' && S.run ? '&run=' + encodeURIComponent(S.run) : ''}${S.sub ? '&sub=' + encodeURIComponent(S.sub) : ''}${S.tab === 'lanes' ? '&show=' + [...S.laneShow].join(',') + (S.laneType ? '&type=' + encodeURIComponent(S.laneType) : '') : ''}${S.tab === 'runs' ? runsViewQs(S.runsView) : ''}${S.tab === 'slop' && S.finding ? '&finding=' + encodeURIComponent(S.finding) : ''}${S.tab === 'slop' && S.slopKind ? '&kind=ready' : ''}${S.tab === 'docs' && S.doc ? `&doc=${encodeURIComponent(S.doc)}${S.docLine ? '&line=' + S.docLine : ''}` : ''}${S.tab === 'tests' && S.case ? '&case=' + encodeURIComponent(S.case) : ''}${S.tab === 'code' && S.codeFile ? '&file=' + encodeURIComponent(S.codeFile) : ''}`;
+const tabUrl = () => `?project=${encodeURIComponent(S.project)}&tab=${S.tab}${S.tab === 'runs' && S.run ? '&run=' + encodeURIComponent(S.run) : ''}${S.sub ? '&sub=' + encodeURIComponent(S.sub) : ''}${S.tab === 'lanes' ? '&show=' + [...S.laneShow].join(',') + (S.laneType ? '&type=' + encodeURIComponent(S.laneType) : '') : ''}${S.tab === 'runs' ? runsViewQs(S.runsView) : ''}${S.tab === 'slop' && S.finding ? '&finding=' + encodeURIComponent(S.finding) : ''}${S.tab === 'slop' && S.slopKind ? '&kind=ready' : ''}${S.tab === 'docs' && S.doc ? `&doc=${encodeURIComponent(S.doc)}${S.docLine ? '&line=' + S.docLine : ''}` : ''}${S.tab === 'tests' && S.case ? '&case=' + encodeURIComponent(S.case) : ''}${S.tab === 'code' && S.codeFile ? '&file=' + encodeURIComponent(S.codeFile) : ''}${placeQs(S.tab, S.place)}`;
 /** the page state from the URL (Back / Forward, Settings' Close) */
 function fromUrl() {
   const q = new URLSearchParams(location.search), t = routeTab(q.get('tab'));
   if (q.get('project') !== S.project) return;
-  S.tab = t; S.run = t === 'runs' ? q.get('run') : null; S.sub = q.get('sub'); S.finding = q.get('finding'); S.findScroll = !!S.finding; S.slopKind = q.get('kind') === 'ready' ? 'ready' : null; S.subLimit = null; S.batch = null; S.fixall = null; S.doc = q.get('doc') || null; S.docLine = Number(q.get('line')) || null; S.laneShow = laneShowQs(q.get('show')); S.laneType = laneTypeQs(q.get('type')); S.runsView = runsViewOf(q); S.case = q.get('case') || null; S.codeFile = q.get('file') || null; render();
+  S.tab = t; S.run = t === 'runs' ? q.get('run') : null; S.sub = q.get('sub'); S.finding = q.get('finding'); S.findScroll = !!S.finding; S.slopKind = q.get('kind') === 'ready' ? 'ready' : null; S.subLimit = null; S.batch = null; S.fixall = null; S.doc = q.get('doc') || null; S.docLine = Number(q.get('line')) || null; S.laneShow = laneShowQs(q.get('show')); S.laneType = laneTypeQs(q.get('type')); S.runsView = runsViewOf(q); S.case = q.get('case') || null; S.codeFile = q.get('file') || null; placeSet(placeOf(t, q)); render();
 }
 addEventListener('popstate', fromUrl);
 // UI redesign item 2: Settings is an overlay (#setview) over the page you were on - the header's cog, any "Settings" link or a
@@ -281,6 +282,10 @@ async function render(force = false, why = []) {
     step('render:paint ' + S.tab); S.last = d; S.lastTab = S.tab; if (S.tab === 'roadmap') S.rmData = d; paintMain(d);
     if ((S.tab === 'context' || S.tab === 'slop' || S.tab === 'docs' || S.tab === 'tests' || S.tab === 'runs') && d.parts_loading) partsFetch(S.tab, d);   // META-UX-BUILD S1-S3: the lists / the sub-view's part / the open file load by themselves after the list paints
     if (S.tab === 'docs' && S.docScroll && $('#main [data-focus]')) { S.docScroll = false; $('#main [data-focus]').scrollIntoView({ block: 'center' }); }   // META-TEND P3: a ladder card / a finding opens its line
+    // ui-pass S3: a new place (a link, a reload, a jump) - a lane's group shown and its row open (one repaint), then scrolled to; a found
+    // record / question is marked on every paint, so a live repaint keeps the mark (no page CSS for it in this stage: the inline accent bar)
+    if (S.placeGo && S.place?.tab === S.tab) { S.placeGo = false; if (S.tab === 'lanes' && laneAt(S, d.lanes || [])) { history.replaceState(null, '', tabUrl()); paintMain(d); } S.jump = placeEl(S.place); }
+    const hit = S.place?.tab === S.tab && S.tab !== 'lanes' && document.getElementById(placeEl(S.place)); if (hit) { hit.classList.add('hit'); hit.setAttribute('aria-current', 'true'); hit.style.boxShadow = 'inset 3px 0 0 var(--accent)'; }
     if (S.find) { const box = document.querySelector('[data-filter]'); if (box) { box.value = S.find; draftNote(box); } S.find = null; }
     if (S.jump) { document.getElementById(S.jump)?.scrollIntoView({ block: 'center' }); S.jump = null; }
     if (S.tab === 'settings') { S.setVersion = d.version; S.setCat = document.querySelector('.scat:not([hidden])')?.dataset.cat ?? S.setCat; $('#set-search').value = S.setQ; setFilter(); dirty(); }
@@ -712,13 +717,16 @@ document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (
 document.addEventListener('focusin', e => e.target.closest?.('.lhov')?.classList.remove('shut'));
 // NORN-UI-NAV: one run URL - every Feed link (Lanes, Inbox, Controller) goes to ?tab=runs&run=RUN-n, the run's document on Runs (a run of
 // another project switches to it; the all-projects view stays)
-/** a record id (a Docs chip, the go-to box) -> the page it lives on; L:name opens Lanes, every group shown, filtered to name */
+/** a record id (a Docs chip, the go-to box) -> the page it lives on; L:name opens Lanes, every group shown, filtered to name, its row open.
+ *  ui-pass S3: the found id is the page's place (&lane= / &rec= / &q=), so a reload or a copied link lands on it again */
 function ridGo(id) { const k = id.split(/[-:]/)[0];
   if (k === 'RM') { S.tab = 'roadmap'; S.rm = { item: id, view: S.rm.view }; S.rmJump = true; history.replaceState(null, '', rmUrl()); render(); return; }   // META-ROADMAP S2
-  S.tab = { DEC: 'records', DIR: 'records', Q: 'inbox', RUN: 'runs', L: 'lanes' }[k] ?? 'records';
-  if (S.tab === 'records') S.find = id; if (S.tab === 'lanes') { S.find = id.slice(2); S.laneShow = new Set(LANE_SHOW.map(c => c[0])); S.laneType = null; }
-  S.jump = { inbox: 'q-' + id, runs: 'node-' + id, records: 'rec-' + id }[S.tab] ?? null;
-  history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=${S.tab}${S.tab === 'lanes' ? '&show=' + [...S.laneShow].join(',') : ''}`); render(); }
+  S.tab = { DEC: 'records', DIR: 'records', Q: 'inbox', RUN: 'runs', L: 'lanes' }[k] ?? 'records'; S.sub = null;
+  if (S.tab === 'lanes') { S.find = id.slice(2); S.laneShow = new Set(LANE_SHOW.map(c => c[0])); S.laneType = null; }
+  placeSet(S.tab === 'runs' ? null : { tab: S.tab, id: S.tab === 'lanes' ? id.slice(2) : id }); if (S.tab === 'runs') S.jump = 'node-' + id;
+  history.replaceState(null, '', tabUrl()); render(); }
+/** ui-pass S3: the page's place (lanes-acts.mjs placeOf); a new one is applied once after the next paint (S.placeGo); a record is also the filter */
+function placeSet(at) { S.place = at; S.placeGo = !!at; if (at?.tab === 'records') S.find = at.id; }
 // ui-pass S2: the go-to box (shell.mjs) - Enter parses the text (goto.mjs) and sends it through the jumps above: a run to its feed, a DLV
 // to its drawer, a file to Code, every other name through the id chip's ridGo. A name no page shows stays in the box as "not found: <text>"
 function gotoOpen(text) {
