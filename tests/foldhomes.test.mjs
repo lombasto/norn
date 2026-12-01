@@ -173,7 +173,7 @@ function waitingPair() {
   return { a, b, q, ans };
 }
 
-test('T1: a pending answer from this home reads "answered here (b), waiting for home a" on b with its choice and time; home a's view has no wait', () => {
+test('T1: a pending answer from this home reads "answered here (b), waiting for home a" on b with its choice and time; home a\'s view has no wait', () => {
   const { a, b, q, ans } = waitingPair(), vb = loadState(b), va = loadState(a);
   assert.deepEqual(vb.waits, { [q]: { home: 'a', choice: 'b', ts: ans.ts, seq: ans.seq } });
   assert.deepEqual([va.waits, vb.refusals, va.refusals], [{}, {}, {}]);
@@ -193,17 +193,16 @@ test('T3: the commit clears it: after relayPass and the copy, the question reads
   assert.deepEqual([qShown(vb, vb.items[q]).key, qShown(va, va.items[q]).key], ['answered', 'answered']);
 });
 
-test('T4: a refusal of an answer to a still-open question reads open again on b with a's why; a new answer waits again', () => {
+test('T4: a refusal of an answer to a still-open question reads open again on b with a\'s why; a new answer waits again', () => {
   const { a, b, q, ans } = waitingPair();
-  fs.writeFileSync(path.join(a, 'relay.jsonl'), JSON.stringify({ home: 'b', seq: ans.seq, file: 'records', id: q, ev: 'answer', why: 'the role may not answer', ts: '2026-11-20T10:02:00Z' }) + '
-');
+  fs.writeFileSync(path.join(a, 'relay.jsonl'), JSON.stringify({ home: 'b', seq: ans.seq, file: 'records', id: q, ev: 'answer', why: 'the role may not answer', ts: '2026-11-20T10:02:00Z' }) + '\n');
   copy(a, 'a', b);
   const vb = loadState(b), s = qShown(vb, vb.items[q]);
   assert.deepEqual(vb.waits, {});
   assert.deepEqual([s.key, s.list, s.home, s.short], ['refused', 'open', 'a', 'open again: home a refused the answer']);
   assert.match(s.why, /not applied on home a: the role may not answer/);
   assert.equal(s.long, `open again: ${s.why}`);
-  assert.deepEqual(loadState(a).refusals, {}, 'the refusal is b's, not a's');
+  assert.deepEqual(loadState(a).refusals, {}, 'the refusal is b\'s, not a\'s');
   record(b, { kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice: 'a', text: 'a then', via: 'dashboard' } }, { now: clock('2026-11-20T10:03:00Z'), views: false });
   const v2 = loadState(b);
   assert.deepEqual([qShown(v2, v2.items[q]).key, v2.waits[q].choice], ['waiting', 'a']);
@@ -219,9 +218,7 @@ test('T7: norn rec list and rec show print the words on the answering home; --js
   assert.equal(sh.code, 0);
   assert.deepEqual(sh.out.slice(0, 2), [`${q} question open: Which basin?`, `  answered here ${ans.ts}: (b); waiting for home a (seq ${ans.seq} here)`]);
   assert.equal(cli(a, 'rec', 'show', q).out[1].trimStart().startsWith('#'), true, 'no extra line when the words are the state');
-  assert.equal(JSON.parse(cli(b, 'rec', 'show', q, '--json').out.join('
-')).shown.key, 'waiting');
-  const lj = JSON.parse(cli(b, 'rec', 'list', '--json').out.join('
-')).find(i => i.id === q);
+  assert.equal(JSON.parse(cli(b, 'rec', 'show', q, '--json').out.join('\n')).shown.key, 'waiting');
+  const lj = JSON.parse(cli(b, 'rec', 'list', '--json').out.join('\n')).find(i => i.id === q);
   assert.deepEqual([lj.state, lj.shown.key, lj.shown.short], ['open', 'waiting', 'answered here (b), waiting for home a']);
 });
