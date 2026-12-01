@@ -19,6 +19,7 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { settled } from './helpers/settled.mjs';
 import { waitFor } from './helpers/wait.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { noToolRules } from './helpers/slop.mjs';
 
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
 const fwd = p => p.split(path.sep).join('/');
@@ -76,12 +77,12 @@ test('off: a lane run started by `norn run` that ends DONE with a BLOCK finding 
 });
 
 test('off: norn merge-brief and the merge queue do not check; on again, the door checks the head and its stored check binds', () => {
-  const root = mkTmp('meta-slopoff-mb-'), state = path.join(root, 'state', 'kestrel');
+  const root = noToolRules(mkTmp('meta-slopoff-mb-')), state = path.join(root, 'state', 'kestrel');   // the project folder: slop on, its installed tools off (DEC-a-810)
   const { repo, wt } = laneRepo(root), head = git(wt, 'rev-parse', 'HEAD');
   const mb = policy => spawnSync(process.execPath, [NORN, 'merge-brief', '--project', projectJson(root, repo, policy), '--lane', 'x', '--branch', 'feat/x', '--worktree', wt,
     '--notes', path.join(root, 'NOTES.md'), '--out', path.join(root, 'MB.md'), '--sha', head], { encoding: 'utf8', env: { ...process.env, META_ROOT: root, HOME: root, USERPROFILE: root } });
   const view = { rows: [{ id: 'DLV-1', state: 'done', record_state: 'open', branch: 'feat/x', lane: 'x', done_utc: new Date().toISOString(), tip: head }] };
-  const q = policy => mergeQueue({ stateDir: state, project: { name: 'kestrel', root: fwd(repo), policy }, view }).rows[0].slop;
+  const q = policy => mergeQueue({ stateDir: state, project: { name: 'kestrel', root: fwd(repo), project_dir: fwd(root), policy }, view }).rows[0].slop;
   let r = mb({ slop: { enabled: false } });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(!fs.existsSync(path.join(state, 'slop', 'checks.jsonl')), 'off: nothing was checked');

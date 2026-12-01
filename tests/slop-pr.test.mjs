@@ -16,6 +16,7 @@ import { landedUnchecked } from '../engine/lib/slop/landed.mjs';
 import { openPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { NO_TOOL, noToolRules } from './helpers/slop.mjs';
 
 const ROOT = path.join(import.meta.dirname, '..'), NORN = path.join(ROOT, 'engine', 'bin', 'norn.mjs');
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
@@ -29,9 +30,6 @@ function repoWith(base = { 'a.txt': 'a\n' }) {
   commit(dir, base, 'base');
   return dir;
 }
-// the secrets scan (LS, every added line) finds nothing: an empty SARIF 2.1.0 log; the other tools an empty JSON list
-const EMPTY_SARIF = JSON.stringify({ version: '2.1.0', runs: [{ tool: { driver: { name: 'gitleaks' } }, results: [] }] });
-const noTool = rule => (rule.kind === 'command' ? null : rule.tool === 'sarif' ? EMPTY_SARIF : '[]');
 const K15 = loadRules().find(r => r.id === 'K15');
 // a synthetic WARN rule: a "HACK" marker in a .txt file
 const WARN = { id: 'W9', level: 'WARN', kind: 'pattern', title: 'a hack marker', files: ['**/*.txt'], patterns: ['\\bHACK\\b'], fixture: { hit: {}, miss: {} } };
@@ -40,7 +38,7 @@ test('the machine flag is rule data: K14 carries it, and a check with machine of
   assert.deepEqual(loadRules().filter(r => r.machine).map(r => r.id), ['K14', 'K27', 'K28'], 'K14 reads the machine (norn gen --check), K27 its code signals, K28 the waiver records: the machine rules');
   const repo = repoWith(); git(repo, 'checkout', '-q', '-b', 'feat/x'); commit(repo, { 'x.orig': 'junk\n' }, 'x');
   const machineRule = { id: 'X7', level: 'BLOCK', kind: 'command', machine: true, argv: ['gen', '--check'], line: '^PROBLEM (?<file>\\S+): (?<msg>.*) \\[source (?<source>.+)\\]$', fixture: { hit: {}, miss: {} } };
-  const called = [], tool = (rule, side) => { called.push(rule.id); return noTool(rule, side); };
+  const called = [], tool = (rule, side) => { called.push(rule.id); return NO_TOOL(rule, side); };
   const r = slopCheck({ repo, base: 'main', rules: [K15, machineRule], tool, machine: false });
   assert.deepEqual(r.ran, ['K15']);
   assert.ok(!r.findings.some(f => f.rule === 'X7'), 'a machine rule not run here is no finding');
@@ -52,7 +50,9 @@ test('the machine flag is rule data: K14 carries it, and a check with machine of
 test('norn slop check --ci --diff base..HEAD: exit 1 on a BLOCK, the machine rule not run (left out of ran:); exit 0 on a clean diff', () => {
   const repo = repoWith(), base = git(repo, 'rev-parse', 'HEAD'), root = mkTmp('meta-slop-pr-root-');
   git(repo, 'checkout', '-q', '--detach');   // a CI checkout: detached at the PR's head
-  const env = { ...process.env, META_ROOT: root }, run = (...a) => spawnSync(process.execPath, [NORN, 'slop', 'check', ...a], { cwd: repo, env, encoding: 'utf8', windowsHide: true });
+  const pf = path.join(noToolRules(root), 'project.json');   // a project with the installed tools off: the check installs and downloads nothing (DEC-a-810)
+  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'kestrel', title: 'k', root: repo.replace(/\\/g, '/'), ledger: '${root}/L.md', briefs_dir: '${root}', policy: {} }));
+  const env = { ...process.env, META_ROOT: root }, run = (...a) => spawnSync(process.execPath, [NORN, 'slop', 'check', ...a, '--project', pf], { cwd: repo, env, encoding: 'utf8', windowsHide: true });
   commit(repo, { 'ok.txt': 'fine\n' }, 'clean');
   let r = run('--ci', '--diff', `${base}..HEAD`);
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -102,7 +102,7 @@ test('merge-land: refuses a held branch; the PR of a clean one carries the WARN 
     bodies[args[args.indexOf('--head') + 1]] = fs.readFileSync(args[args.indexOf('--body-file') + 1], 'utf8');
     return { code: 0, out: `https://github.com/o/r/pull/${Object.keys(bodies).length}\n`, err: '' };
   };
-  const door = (branch, tip) => doorCheck({ state, repo, branch, head: tip, rules: [K15, WARN], tool: noTool });
+  const door = (branch, tip) => doorCheck({ state, repo, branch, head: tip, rules: [K15, WARN], tool: NO_TOOL });
   const rs = openPrs({ repo, wt, branches: ['feat/bad', 'feat/warn', 'feat/ok'], git: ghGit, gh, door });
   assert.deepEqual(rs.map(r => [r.branch, r.status]), [['feat/bad', 'refused'], ['feat/warn', 'opened'], ['feat/ok', 'opened']], JSON.stringify(rs));
   assert.match(rs[0].why, /1 open slop BLOCK finding\(s\) at [0-9a-f]{7}/);
@@ -110,7 +110,7 @@ test('merge-land: refuses a held branch; the PR of a clean one carries the WARN 
   assert.deepEqual(merges, [1, 2].map(n => [`https://github.com/o/r/pull/${n}`, '--auto', '--merge']), 'auto-merge asked for each opened PR, never for the held branch');
   assert.deepEqual(rs.map(r => r.auto ?? null), [null, 'on', 'on']);
   const tip = git(repo, 'rev-parse', 'feat/warn');
-  const warn = doorCheck({ state, repo, branch: 'feat/warn', head: tip, rules: [K15, WARN], tool: noTool }).check.findings.filter(f => f.level === 'WARN');
+  const warn = doorCheck({ state, repo, branch: 'feat/warn', head: tip, rules: [K15, WARN], tool: NO_TOOL }).check.findings.filter(f => f.level === 'WARN');
   assert.equal(warn.length, 1);
   assert.ok(bodies['feat/warn'].includes(`SloppaChoppa at ${tip.slice(0, 7)}: 1 WARN finding(s)`), bodies['feat/warn']);
   assert.ok(bodies['feat/warn'].includes(`- ${findingLine(warn[0])}`), bodies['feat/warn']);
@@ -130,14 +130,14 @@ test('landed unchecked: every first-parent landing on main since the first store
   const hand = git(repo, 'rev-parse', 'HEAD');
   // a direct push to main
   const direct = commit(repo, { 'd.txt': 'd\n' }, 'direct push', '2026-11-02T13:00:00Z');
-  const got = landedUnchecked({ repo, state, rules: [K15], tool: noTool });
+  const got = landedUnchecked({ repo, state, rules: [K15], tool: NO_TOOL });
   assert.deepEqual(got.map(l => l.sha), [hand, direct], 'newest last; the checked merge and the landing before the first stored check are not listed');
   assert.deepEqual(got[0].findings.filter(f => f.level === 'BLOCK').map(f => `${f.rule} ${f.file}`), ['K15 h.orig']);
   assert.deepEqual(got[1].findings, []);
   assert.match(got[0].subject, /Merge pull request #2/);
 
   // the daily lists them (report + its one digest line), then lists only the landings after the main it saw
-  const now = Date.parse('2026-11-03T06:00:00Z'), daily = () => dailyReport({ repo, state, now, rules: [K15], tool: noTool });
+  const now = Date.parse('2026-11-03T06:00:00Z'), daily = () => dailyReport({ repo, state, now, rules: [K15], tool: NO_TOOL });
   let r = daily();
   const md = fs.readFileSync(r.file, 'utf8');
   assert.match(md, /## Landed unchecked: 2/);
@@ -147,9 +147,9 @@ test('landed unchecked: every first-parent landing on main since the first store
   assert.match(r.line, new RegExp(`; LANDED UNCHECKED 2: ${hand.slice(0, 7)} \\(1 BLOCK\\), ${direct.slice(0, 7)} \\(clean\\)$`));
   assert.ok(digestRow(state, now).line.includes('LANDED UNCHECKED 2'), 'a digest row, never silent');
   const later = commit(repo, { 'e.orig': 'e\n' }, 'another direct push', '2026-11-03T08:00:00Z');
-  r = dailyReport({ repo, state, now: now + 86400e3, rules: [K15], tool: noTool });
+  r = dailyReport({ repo, state, now: now + 86400e3, rules: [K15], tool: NO_TOOL });
   assert.match(r.line, new RegExp(`; LANDED UNCHECKED 1: ${later.slice(0, 7)} \\(1 BLOCK\\)$`), 'the next daily lists only what landed since the main the last one saw');
-  r = dailyReport({ repo, state, now: now + 2 * 86400e3, rules: [K15], tool: noTool });
+  r = dailyReport({ repo, state, now: now + 2 * 86400e3, rules: [K15], tool: NO_TOOL });
   assert.doesNotMatch(r.line, /LANDED UNCHECKED/);
 });
 
@@ -177,7 +177,7 @@ test('the PR #6 replay: the job\'s check of a branch shaped like PR #6 fails wit
     { filePath: 'lib/server.mjs', messages: [msg(1, 31, 'readdirS')] },
     { filePath: 'tests/legacy.test.mjs', messages: [msg(1, 8, 'path')] },
     { filePath: 'tests/scope.test.mjs', messages: [msg(1, 7, 'unusedRoot')] }]) };
-  const tool = (rule, side) => (rule.tool === 'eslint' ? lintOut[side] : rule.kind === 'ast' ? astOut[side] : noTool(rule, side));   // one ESLint run (LJ), one ast-grep scan (every ast rule: K2)
+  const tool = (rule, side) => (rule.tool === 'eslint' ? lintOut[side] : rule.kind === 'ast' ? astOut[side] : NO_TOOL(rule, side));   // one ESLint run (LJ), one ast-grep scan (every ast rule: K2)
   const r = slopCheck({ repo, base, head, tool, machine: false });
   assert.ok(!r.ran.includes('K14') && !r.findings.some(f => f.rule === 'K14'), 'the CI form: the machine rule is not run');
   assert.ok(r.findings.filter(f => f.unrun).every(f => /^M\d/.test(f.rule) && f.level === 'WARN'), 'only the model rules (gate F, no route) could not run: WARN, never a hold');
