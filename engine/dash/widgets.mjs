@@ -106,11 +106,12 @@ export function workersBox(h, o = {}) {
     + `<button type="button" class="wkrow" id="wk-row" role="combobox" aria-haspopup="listbox" aria-controls="wk-list" aria-expanded="${!!o.open}"${act} aria-label="${esc(aria)}" title="${esc(`${aria} - click to pick a project`)}">${row}<span class="chev" aria-hidden="true"></span></button></div>`
     + `${o.open ? workersList(h, o) : ''}</fieldset>`;
 }
-/** the open list's options in their order: Total (with 2 projects or more, as the picker had it), every project, + Add a project, Capacity settings */
-export const listOpts = (order = []) => [...(order.length > 1 ? [{ id: 'all', label: 'Total' }] : []), ...order.map(x => ({ id: x, label: x })), { id: '+add', label: '+ Add a project' }, { id: '+cap', label: 'Capacity settings' }];
+/** the open list's options in their order: the every-project option ('all', named by the box's label) with 2 projects or more, as the
+ *  picker had it; every project; + Add a project; Capacity settings */
+export const listOpts = (order = [], label = 'Total') => [...(order.length > 1 ? [{ id: 'all', label }] : []), ...order.map(x => ({ id: x, label: x })), { id: '+add', label: '+ Add a project' }, { id: '+cap', label: 'Capacity settings' }];
 /** the open list: a head of words, Total, one row per project in the picker's order (they scroll past 8), home b and what it covers, the foot */
 export function workersList(h, o = {}) {
-  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, b = homeOf(h), opts = listOpts(order), why = n ? null : NOT_YET;
+  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, b = homeOf(h), opts = listOpts(order, label), why = n ? null : NOT_YET;
   const opt = (id, cls, inner, title) => { const i = opts.findIndex(x => x.id === id); return `<div class="lr${cls}${i === o.active ? ' act' : ''}" role="option" id="wk-opt-${i}" data-pick="${esc(id)}" aria-selected="${id === pick}"${title ? ` title="${esc(title)}"` : ''}>${inner}</div>`; };
   const num = v => `<span class="n mono">${esc(v)}</span>`, unk4 = w => `<span class="wn">${unk(w)}</span>${['', '', ''].map(() => `<span class="n">${unk(w)}</span>`).join('')}`;
   const prow = name => {

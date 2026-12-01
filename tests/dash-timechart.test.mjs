@@ -88,4 +88,3 @@ test('outliers: Tukey upper fence on a fixture; the spread mark; ranked top-N ba
   assert.match(h, /id="slow"/); assert.match(h, /aria-label="[^"]*9 measured[^"]*2 past the fence/);
   assert.equal(outliers([], {}), '', 'no points: nothing');
 });
-
