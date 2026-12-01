@@ -57,6 +57,22 @@ test('S5 end evidence: exit 143 with no kill event = external_term; a dirty git 
   assert.equal(ok.external_term, undefined, 'a clean exit is no external kill');
 });
 
+// RM-a-90 (MAIL-a-470): a tree kill from outside (a worker's Git Bash kill, taskkill /T on a reused parent pid) ended runs 143 that then
+// waited for a check-in; the run did nothing wrong, so its resume is started at once, within the auto-resume limit, and reviewed by code
+test('RM-a-90: an external exit 143 resumes the run within policy.auto_resume_max (a launcher review names it); the resume past the cap is refused', async () => {
+  const d = sandbox();
+  const a = d.run('mode: term\n', { policy: { auto_resume_max: 1, trigger_on_exit: false } });
+  const e = (await d.end(a)).data;
+  assert.equal(e.exit, 143); assert.equal(e.external_term, true);
+  const it = loadState(d.state).items[a], res = it.history.find(h => h.ev === 'resume');
+  assert.ok(res?.data.next, `resumed: ${JSON.stringify(res?.data)}`); assert.equal(res.data.count, 1);
+  assert.match(it.review?.data?.routine ?? it.history.find(h => h.ev === 'review')?.data.routine, /external_resume/);
+  const e2 = (await d.end(res.data.next)).data;
+  assert.equal(e2.external_term, true);
+  const res2 = loadState(d.state).items[res.data.next].history.find(h => h.ev === 'resume');
+  assert.match(res2?.data.refused ?? '', /cap 1\/1/, 'the limit holds');
+});
+
 test('S5 end evidence: a worktree git cannot read = no dirty / branch / head fields, the end is still recorded', async () => {
   const d = sandbox();   // d.wt is a plain folder (git fails there, or finds no repo)
   const e = (await d.end(d.run('mode: done\n'))).data;
