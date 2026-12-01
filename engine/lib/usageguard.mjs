@@ -51,6 +51,8 @@ export function specModel(spec) {
   if (!(spec.project || spec.budget || spec.lane || spec.cls || spec.class)) return null;
   return familyOf(defaultModel(spec.executor, { project: typeof spec.project === 'object' ? spec.project : undefined, budget: spec.budget || {} }).model);
 }
+// family `fam` has a calibration STATUS reads (pct + time_utc: status.modelReadings' rule)
+const calibrated = (B, fam) => { const c = fam ? B.model_calib?.[fam] : null; return Number.isFinite(c?.pct) && Number.isFinite(Date.parse(c?.time_utc ?? '')); };
 const statusText = (spec, state) => { try { return fs.readFileSync(spec.statusFile || path.join(state, 'STATUS.md'), 'utf8'); } catch { return ''; } };   // unreadable = unknown
 /**
  * model-limits S2b (PLAN-S2 4.3): the hold of spec `spec`'s model (its family: limitgate.specModel) at the weekly stop, else null.
@@ -59,8 +61,8 @@ const statusText = (spec, state) => { try { return fs.readFileSync(spec.statusFi
  * { model, label, unknown: true } when STATUS has no reading for it (fail closed, as 'weekly unknown'). API billing: none (no weekly).
  */
 export function modelHold(spec, state, { txt } = {}) {
-  const B = spec?.budget || {}, fam = typeof B.weekly_stop_pct === 'number' && !isApi(B) ? specModel(spec) : null, cal = fam && B.model_calib?.[fam];
-  if (!(Number.isFinite(cal?.pct) && Number.isFinite(Date.parse(cal?.time_utc ?? '')))) return null;
+  const B = spec?.budget || {}, fam = typeof B.weekly_stop_pct === 'number' && !isApi(B) ? specModel(spec) : null;
+  if (!calibrated(B, fam)) return null;
   const line = (txt ?? statusText(spec, state)).match(new RegExp(`^- model reading ${fam}: (.*)$`, 'm'))?.[1] ?? '';
   const m = line.match(/^(\S+) ~([\d.]+) %/), label = m?.[1] ?? fam.charAt(0).toUpperCase() + fam.slice(1);
   if (!m) return { model: fam, label, unknown: true };   // no line, or one with no number (a reading under 10 %, no reset set): not measured
