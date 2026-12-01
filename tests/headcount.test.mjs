@@ -82,3 +82,12 @@ test('the answer is JSON-safe and the inputs are not mutated', () => {
   const x = headcount(input);
   assert.deepEqual(JSON.parse(JSON.stringify(x)), x);
 });
+
+test('S4a: a home row with published caps gives homes[].caps as numbers (+ their time); without, or not an object, null', () => {
+  const caps = { at: ago(30 * MIN), home: 'a', project: 'norn', max_claude_workers: 3, merge_workers: 1, max_codex: null, accounts: { max_sol: 2 }, reserve: 0, ceiling: 3 };
+  const rows = [{ ...homes[0], caps }, { home: 'c', name: null, received: null, runs: [], caps: null }, { home: 'd', runs: [], caps: '7' },
+    { home: 'e', runs: [], caps: { max_claude_workers: 'x', merge_workers: 2.5 } }];
+  const x = headcount(deepFreeze({ now: NOW, staleMs: STALE_MS, budget, projects: [], homes: rows }));
+  assert.deepEqual(x.homes.map(h => h.caps), [{ claude: 3, merge: 1, codex: null, at: ago(30 * MIN) }, null, null, { claude: null, merge: null, codex: null, at: null }]);
+  assert.deepEqual(x.homes[0].by, { claude: 1, merge: 0, codex: 1, checkin: 0 }, 'the counts are unchanged');
+});
