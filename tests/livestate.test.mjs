@@ -130,7 +130,7 @@ test('S4 parity: the store digest equals a plain read in a Worker after 500 appe
   const dir = tmp(), f = recordsFile(dir, 'question');
   ask(dir, 'seed');
   const s = createStore({ files: filesOf(dir) });
-  const check = async what => { const [mine, theirs] = [s.digest(dir), await s.parity(dir)]; assert.match(theirs, /^[0-9a-f]{40}$/); assert.equal(mine, theirs, what); };
+  const check = async what => { const [mine, theirs] = await Promise.all([s.digest(dir), s.parity(dir)]); assert.match(theirs, /^[0-9a-f]{40}$/); assert.equal(mine, theirs, what); };
   try {
     await s.poll(); await check('start');
     const child = spawn(process.execPath, [path.join(HERE, 'helpers', 'append-worker.mjs'), dir, '9', '500'], { stdio: 'ignore' });
