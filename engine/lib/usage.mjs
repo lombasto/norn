@@ -1,10 +1,12 @@
 // Usage (META-GENERAL-DESIGN 6, 12-S5): Claude cacheR from transcripts, the port of usage/tokens.js with a byte-offset cache
 // (only appended bytes are parsed on the next call), plus the no-persistence result jsons status.ps1 adds. Node built-ins only.
 // Semantics = tokens.js: files with mtime >= since, records with timestamp >= since, dedupe on message.id + requestId.
+// model-limits S2a: each entry keeps its catalogue family (models.mjs), so the cache reads split by model (byFamily).
 import fs from 'node:fs';
 import path from 'node:path';
+import { modelInfo, loadCatalogue } from './models.mjs';
 
-const CACHE_V = 1;
+const CACHE_V = 2;   // 2: entries carry the family; an older cache is rebuilt (derived data), never read
 function loadCache(file) {
   try { const c = JSON.parse(fs.readFileSync(file, 'utf8')); if (c.v === CACHE_V) return c; } catch { /* none / torn */ }
   return { v: CACHE_V, files: {} };
@@ -17,7 +19,11 @@ function walk(dir, out = []) {
 }
 // Claude-plan traffic: a claude-* model, a synthetic message or none recorded; any other model came from a provider endpoint
 export const claudePlan = model => typeof model !== 'string' || !model || model.startsWith('claude') || model.startsWith('<');
-// parse complete lines of buf; entries = [tMs, key, cacheR]; unknown record types / fields ignored (design 13: tolerant reader)
+// a model id -> its catalogue family (null: synthetic / unknown / none); memoised, one transcript repeats few ids
+const FAM = new Map();
+export const familyOf = model => { const k = String(model ?? ''); if (!FAM.has(k)) FAM.set(k, k ? modelInfo(loadCatalogue(), k).family : null); return FAM.get(k); };
+const addTo = (o, fam, v) => { if (fam && v) o[fam] = (o[fam] || 0) + v; };
+// parse complete lines of buf; entries = [tMs, key, cacheR, family]; unknown record types / fields ignored (design 13: tolerant reader)
 function parse(buf, entries) {
   const nl = buf.lastIndexOf(10);
   if (nl < 0) return 0;
@@ -29,17 +35,18 @@ function parse(buf, entries) {
     if (!claudePlan(m.model)) continue;  // a claude-compatible provider run (GLM / Kimi ...) bills its own account (META-EXEC-S1)
     const t = Date.parse(j.timestamp);
     if (Number.isNaN(t)) continue;
-    entries.push([t, m.id + ':' + (j.requestId || ''), m.usage.cache_read_input_tokens || 0]);
+    entries.push([t, m.id + ':' + (j.requestId || ''), m.usage.cache_read_input_tokens || 0, familyOf(m.model)]);
   }
   return nl + 1;
 }
 
-/** cacheR summed over transcripts under projectsDir since sinceMs. Returns { cr, bytesRead, files }. */
-export function cacheRSince(projectsDir, sinceMs, { cacheFile } = {}) {
+/** cacheR summed over transcripts under projectsDir in [sinceMs, until). Returns { cr, byFamily { <family>: cr }, bytesRead, files }. */
+export function cacheRSince(projectsDir, sinceMs, { cacheFile, until = Infinity } = {}) {
   const cache = cacheFile ? loadCache(cacheFile) : { v: CACHE_V, files: {} };
   let bytesRead = 0, files = 0;
   const seen = new Set();
   let cr = 0;
+  const byFamily = {};
   for (const f of walk(projectsDir)) {
     let st; try { st = fs.statSync(f); } catch { continue; }
     if (st.mtimeMs < sinceMs) continue;
@@ -55,7 +62,7 @@ export function cacheRSince(projectsDir, sinceMs, { cacheFile } = {}) {
         c.offset += used; bytesRead += used;
       } finally { fs.closeSync(fd); }
     }
-    for (const [t, k, v] of c.entries) { if (t < sinceMs || seen.has(k)) continue; seen.add(k); cr += v; }
+    for (const [t, k, v, fam] of c.entries) { if (t < sinceMs || t >= until || seen.has(k)) continue; seen.add(k); cr += v; addTo(byFamily, fam, v); }
   }
   if (cacheFile) {
     fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
@@ -63,7 +70,7 @@ export function cacheRSince(projectsDir, sinceMs, { cacheFile } = {}) {
     fs.writeFileSync(tmp, JSON.stringify(cache));
     fs.renameSync(tmp, cacheFile);
   }
-  return { cr, bytesRead, files };
+  return { cr, byFamily, bytesRead, files };
 }
 
 // "dir/prefix-*.json" (one * in the file name) -> files; result jsons (claude -p --output-format json) with mtime >= since
@@ -74,13 +81,18 @@ function globFiles(pattern) {
   try { names = fs.readdirSync(dir); } catch { return []; }
   return names.filter(n => base.includes('*') ? n.startsWith(pre) && n.endsWith(post) && n.length >= pre.length + post.length : n === base).map(n => path.join(dir, n));
 }
-export function jsonCacheRSince(patterns = [], sinceMs) {
+// -> { cr, byFamily }: cr from each file's usage, byFamily from its modelUsage (keys = model ids); a file without modelUsage adds to cr only
+export function jsonCacheRSince(patterns = [], sinceMs, { until = Infinity } = {}) {
   let cr = 0;
+  const byFamily = {};
   for (const p of patterns) for (const f of globFiles(p)) {
     try {
-      if (fs.statSync(f).mtimeMs < sinceMs) continue;
-      cr += Number(JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, '')).usage?.cache_read_input_tokens) || 0;
+      const mt = fs.statSync(f).mtimeMs;
+      if (mt < sinceMs || mt >= until) continue;
+      const j = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^﻿/, ''));
+      cr += Number(j.usage?.cache_read_input_tokens) || 0;
+      for (const [model, u] of Object.entries(j.modelUsage || {})) addTo(byFamily, familyOf(model), Number(u?.cacheReadInputTokens) || 0);
     } catch { /* torn / not a result json */ }
   }
-  return cr;
+  return { cr, byFamily };
 }
