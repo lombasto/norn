@@ -23,7 +23,8 @@ import { codeIndex, sizeOf, tokWord } from './codeindex.mjs';
 import { TOKENS_V, readTokens } from './tokens.mjs';
 import { num as int } from './slop/loc.mjs';
 import { ctxLimits, specPolicy } from './ctxlimit.mjs';
-import { drawGraphMap, graphMapAt } from './codemapgraph.mjs';
+import { graphMapAt } from './codemapgraph.mjs';
+import { drawMap } from './codemapdata.mjs';
 import { codeSignals, writeSignals, readSignals, checkLine } from './codesignals.mjs';
 import { graphAt, graphStatus, dependencies, dependents, cycles, reach, symbols, defsByHash, references, callers, ALL_KINDS, LIMITS } from './codegraph.mjs';
 import { refreshLinks, whyOf, linksSummary, linksFresh } from './declinks.mjs';
@@ -102,7 +103,7 @@ export function codeCmd(argv, { out, err, where, now } = {}) {
   // the graph first: fan_in is its fan-in (norn-code indexes HEAD when the store does not hold it yet)
   try { graph = graphAt({ state: w.state, repo: dir }); ix = codeIndex(dir, { now: now ?? Date.now(), graph }); sig = codeSignals(dir, ix, { now: now ?? Date.now(), state: w.state }); } catch (e) { err(`error: code history: ${String(e.stderr || e.message).trim()} (${dir})`); return 2; }
   const file = indexOf(w.state), ms = Date.now() - t0, s = sizeOf(ix.files), lines = s.lines;
-  const gm = drawGraphMap({ state: w.state, graph });   // the import-graph map from the same graph (n/a stored as n/a)
+  const gm = drawMap({ state: w.state, graph, index: ix, now: now ?? Date.now() });   // the import-graph map from the same graph and index (n/a stored as n/a)
   writeSignals(w.state, sig); writeWarnTable(w.state, sig); atomicWrite(file, JSON.stringify(ix));   // the index last: its sha and tokens_v are what the tick checks
   if (f.json) out(JSON.stringify({ files: ix.files.length, lines, tokens: s.tokens, test_tokens: s.test_tokens, sha: ix.sha, ms }));
   else out(`code history: ${ix.files.length} files, ${int(lines)} lines, ${tokWord(s.tokens)} tokens (${s.w1m.toFixed(1)} x a 1M window; tests ${s.tests_pct ?? 0} %) at ${ix.sha} in ${(ms / 1000).toFixed(1)} s -> ${file}; signals: fixes ${sig.fixes.status}, ${sig.landings} landings; graph map: ${gm.drawn ? `drawn at ${gm.sha}` : `n/a: ${gm.why}`}`);
@@ -218,7 +219,7 @@ function fileLines(file, s, na) {
 
 /** `norn code map`: draw the import-graph map from the code graph (no model) -> exit code (3: the graph is n/a, stored as n/a) */
 function mapCmd(f, state, repo, { out }) {
-  const g = drawGraphMap({ state, repo });
+  const g = drawMap({ state, repo });
   if (f.json) out(JSON.stringify(g)); else out(g.drawn ? `code map: graph map at ${g.sha} -> ${g.file}` : `code map: graph map n/a: ${g.why}`);
   return g.drawn ? 0 : 3;
 }
