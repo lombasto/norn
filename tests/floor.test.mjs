@@ -30,6 +30,16 @@ test('claudeRank: family first, then version; aliases; non-Claude models are not
   assert.ok(effortBelow('low', 'medium') && !effortBelow('medium', 'medium') && !effortBelow('xhigh', 'medium') && !effortBelow('', 'medium'));
 });
 
+test('a catalogue alias, default (the account default) included, is resolved to its model before the floor compares', () => {
+  const f = floorOf({ worker_min_model: 'claude-fable-5-2', worker_min_effort: 'medium' });
+  assert.deepEqual(claudeRank('default'), claudeRank('claude-opus-5-5'));
+  assert.ok(modelBelow('default', 'claude-fable-5-2'), 'default = Opus 5.5, below a Fable minimum');
+  assert.deepEqual(raiseToFloor({ model: 'default', effort: 'low' }, f),
+    { model: 'claude-fable-5-2', effort: 'medium', raised: { model: ['default', 'claude-fable-5-2'], effort: ['low', 'medium'] } });
+  assert.deepEqual(raiseToFloor({ model: 'default[1m]', effort: 'low' }, floorOf({ worker_min_effort: 'medium' })).raised, { effort: ['low', 'medium'] }, 'the effort minimum binds default too');
+  assert.ok(!modelBelow('fable', 'claude-fable-5-2'));
+});
+
 test('floorOf / raiseToFloor: a run below is raised, a non-Claude one is left alone; no floor = no change', () => {
   const f = floorOf(FLOOR);
   assert.deepEqual(f, { model: 'claude-opus-5-5', effort: 'medium' });

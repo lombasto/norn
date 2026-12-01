@@ -9,6 +9,7 @@ import { threadStatus } from './qthread.mjs';
 import { liveRuns, sweepLost, STALE_MS } from './runs.mjs';
 import { cacheRSince, jsonCacheRSince } from './usage.mjs';
 import { capKey, capDefault, capsOfRun } from './executors.mjs';
+import { BUILT_IN } from './models.mjs';
 import { capText } from './policy.mjs';
 import { weekStart, nextReset, parseReset } from './cost.mjs';
 import { ciMain } from './ciwatch.mjs';
@@ -132,7 +133,7 @@ export function buildStatus(o) {
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
   L.push('## Steering (BUDGET; future dispatch only)');
   L.push(`- caps: max_claude_workers=${cs(B.max_claude_workers)}; max_codex=${cs(B.max_codex)}; max_astra=${cs(astraCap)}; max_sol=${cs(solCap)}; usage_rate_cap_pct_per_h=${cs(B.usage_rate_cap_pct_per_h)}`);
-  L.push(`- defaults: claude_model=${B.claude_model || 'claude-opus-5-5'}; claude_effort=${B.claude_effort || 'medium'}; checkin_model=${ps(B.checkin_model)}; checkin_effort=${ps(B.checkin_effort)}; codex_astra_effort=${B.codex_astra_effort || 'xhigh'}; codex_sol_effort=${B.codex_sol_effort || 'medium'}`);
+  L.push(`- defaults: claude_model=${B.claude_model || BUILT_IN.defaults.claude}; claude_effort=${B.claude_effort || 'medium'}; checkin_model=${ps(B.checkin_model)}; checkin_effort=${ps(B.checkin_effort)}; codex_astra_effort=${B.codex_astra_effort || 'xhigh'}; codex_sol_effort=${B.codex_sol_effort || 'medium'}`);
   const pz = readPause(paused);   // RM-37: the mode in force, who set it and why (pausemode.mjs)
   L.push(`- pause: ${pz ? `${pz.label}${pz.by ? ` by ${pz.by}` : ''}${pz.at ? ` since ${pz.at.slice(0, 16)}Z` : ''}${pz.why ? ` (${pz.why})` : ''} - ${PAUSE_MODES[pz.mode].says}` : 'none'}`);
   const items = Object.values(st.items);

@@ -38,7 +38,7 @@
 <div id="dupask" hidden></div>
 <main id="main"></main>
 <aside id="setview" class="drawer wide" hidden role="dialog" aria-label="Settings">
-  <div class="dh"><b class="small">Settings</b><span class="spacer"></span><i data-close="data-act=&quot;settings-close&quot;"></i></div>
+  <div class="dh"><b class="small" id="setview-title">Settings</b><span class="spacer"></span><i data-close="data-act=&quot;settings-close&quot;"></i></div>
   <div id="setview-body"></div>
 </aside>
 <aside id="srcview" class="drawer" hidden aria-label="Code viewer">
@@ -68,7 +68,7 @@ import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody } from 
 import { esc, setHomeNames } from '/cells.mjs';
 import DOMPurify from '/vendor/purify.es.mjs';
 import { renderDeliverable, dupRefusal, pauseMenu, stripCards } from '/ui.mjs';
-import { matchText, syncLines } from '/pages/settings.mjs';
+import { matchText, syncLines, setHead } from '/pages/settings.mjs';
 import { LANE_SHOW, LANE_SHOW_DEFAULT } from '/pages/lanes.mjs';
 import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc } from '/pages/lanes-acts.mjs';
@@ -330,6 +330,7 @@ function paintMain(d) {
   const form = S.tab === 'adopt' ? adoptForm() : null, focus = a?.closest?.('#main .adp') && a.matches('input[type=text]') ? (a.dataset.answer ? `[data-answer="${a.dataset.answer}"]` : '[data-adopt="root"]') : null;
   const rs = S.tab === 'runs' ? ['#run-doc'].map(k => [k, $(k)?.dataset.run ?? '', $(k)?.scrollTop ?? 0]) : [], rrow = a?.matches?.('#main .rrow') ? a.id : null;   // the run drawer keeps its scroll (the same run's document only), a focused row its focus
   (S.tab === 'settings' ? $('#setview-body') : $('#main')).innerHTML = renderTab(S.tab, d, { theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
+  if (S.tab === 'settings') $('#setview-title').innerHTML = setHead(d);   // settings-models S1: the heading names the project
   draftsRestore(keep); answerPaint();   // inbox-live S1: an answer in flight (or refused) shows on the new page too
   mountFeed(); for (const [k, run, top] of rs) { const el = $(k); if (el && (el.dataset.run ?? '') === run) el.scrollTop = top; } if (rrow) document.getElementById(rrow)?.focus({ preventScroll: true });   // the run document's live feed: its slot, else it stops
   if (home) homeRestore(home);
@@ -470,6 +471,8 @@ function setFilter() {
   }
   for (const b of document.querySelectorAll('.navcat')) { const sel = !on && b.dataset.setcat === S.setCat; b.classList.toggle('on', sel); b.setAttribute('aria-pressed', sel); }
   const nh = $('#set-nohit'); if (nh) nh.hidden = !on || hits > 0;
+  const ll = $('#set-level-line'); if (ll) ll.textContent = on ? 'Search: all settings' : basic ? ll.dataset.hides : 'All settings shown.';   // settings-models S1: the bar says what is shown
+  const nm = $('#set-navmore'); if (nm) nm.hidden = !basic;
 }
 // a Settings input: [data-key] inside the Settings sheet only - the page under it (the Controller's thread rows, Inbox options) uses data-key too
 const SETK = '#setview-body [data-key]';
@@ -723,7 +726,7 @@ document.addEventListener('click', e => {
   if (d.act === 'claim-take' && confirm(`Take over ${d.lane}? Its home stops the run at its next renew.`)) { act(() => post('/api/claim/take', { project: p, lane: d.lane })); return; }
   if (d.act === 'ledger-more') { S.ledgerN += 100; render(); return; }
   if (b.dataset.setLevel) { S.setLevel = b.dataset.setLevel; try { localStorage.setItem('meta-setlevel', S.setLevel); } catch { /* private mode */ }
-    for (const x of document.querySelectorAll('[data-set-level]')) { const on = x === b; x.className = on ? 'strong' : 'ghost'; x.setAttribute('aria-pressed', on); }
+    for (const x of document.querySelectorAll('#set-levelbar [data-set-level]')) { const on = x.dataset.setLevel === S.setLevel; x.className = on ? 'strong' : 'ghost'; x.setAttribute('aria-pressed', on); }   // the bar's two; the nav's "more sections" line switches too
     setFilter(); return; }
   if (d.act === 'set-billing') {   // billing modes: fill the billing key + the caps that fit it; Review changes + Save stay the human step
     const sel = $('[data-set-billing]'), ch = JSON.parse(sel.dataset.billing)[sel.value]; let n = 0;
