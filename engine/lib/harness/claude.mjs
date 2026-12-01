@@ -72,12 +72,13 @@ function probe(o) {
 /**
  * settings-models S4: the models this login is offered, asked without a turn - the `initialize` control request of stream-json mode
  * (Agent SDK SDKControlInitializeResponse.models). No user message is written, so no model turn runs and no plan usage is spent; stdin
- * closes after the request and the CLI exits once it has answered. The lean flags load no user settings (hooks), MCP or slash commands.
+ * closes after the request and the CLI exits once it has answered. No hooks, MCP servers or slash commands load; the user settings do
+ * (measured 2026-12-01 on 2.1.333: without them the list names `claude-fable-5-2` where a launch, which loads them, has the alias `fable`).
  */
 export const MODELS_REQUEST = JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }) + '\n';
 function models(o) {
   return { exe: o.exe, timeout_ms: 20000, stdin: MODELS_REQUEST, args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
-    ...profileArgs({ mcp: 'none', user_setup: false, skills: false })] };
+    ...profileArgs({ mcp: 'none', skills: false }), '--settings', JSON.stringify({ disableAllHooks: true })] };
 }
 /**
  * The `initialize` answer -> { models: [{ id, label, alias_of?, efforts, hidden }], aliases { alias: id } }, or null (not that shape:

@@ -133,7 +133,7 @@ test('models / parseModels: claude initialize (lean flags, no user message) and 
   const F = path.join(HERE, 'fixtures', 'models'), cl = ADAPTERS.claude, cx = ADAPTERS.codex;
   const c = cl.models({ exe: 'C:/bin/claude.exe' });
   assert.deepEqual(c.args, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
-    '--strict-mcp-config', '--setting-sources', 'project,local', '--disable-slash-commands']);
+    '--strict-mcp-config', '--disable-slash-commands', '--settings', '{"disableAllHooks":true}']);
   assert.deepEqual(JSON.parse(c.stdin), { type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }, 'one control request: no user message');
   assert.equal(c.timeout_ms, 20000);
   assert.deepEqual(cx.models({ exe: 'C:/bin/codex.cmd' }), { exe: 'C:/bin/codex.cmd', args: ['debug', 'models'], timeout_ms: 20000 });
