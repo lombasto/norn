@@ -72,8 +72,8 @@ test('norn tests check: no test file changed says so; a changed test file that r
 });
 
 // a pytest project (Solve Shack): check answers that it read nothing (it said "no test file changed" on every merge); history still
-// works; the tick starts `norn tests history` once a day so the charts fill
-test('a pytest project: check says it reads node:test only (exit 0), history still works; tickTests once a day', () => {
+// works; the tick starts `norn tests history` once a day so the charts fill, and `norn tests index` (pytest-reader S1)
+test('a pytest project: check says it reads node:test only (exit 0), history still works; tickTests history once a day, index too', () => {
   const root = mkTmp('meta-tt-py-'), repo = path.join(root, 'repo'), st = path.join(root, 'state');
   const norn = (...a) => spawnSync(process.execPath, [NORN, 'tests', ...a, '--state', st, '--repo', repo], { encoding: 'utf8', cwd: repo });
   fs.mkdirSync(path.join(repo, 'tests'), { recursive: true });
@@ -84,10 +84,10 @@ test('a pytest project: check says it reads node:test only (exit 0), history sti
   r = norn('history'); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /1 day\(s\) of history; .*: 1 test cases, 2 test lines/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(st, 'tests', 'git-history.json'), 'utf8')).points.length, 1);
   const calls = [], spawnFn = (exe, args) => (calls.push(args), { pid: 1 }), st2 = mkTmp('meta-tt-tick-');
-  assert.match(tickTests({ file: 'p.json', root: repo }, st2, { metaCmd: 'norn.mjs', spawnFn }), /tests history: started pid 1/);
+  assert.equal(tickTests({ file: 'p.json', root: repo }, st2, { metaCmd: 'norn.mjs', spawnFn }), 'tests history: started pid 1; tests index: started pid 1');
   assert.equal(tickTests({ file: 'p.json', root: repo }, st2, { metaCmd: 'norn.mjs', spawnFn }), null, 'not twice within 30 min');
   assert.deepEqual(calls[0].slice(1, 3), ['tests', 'history']);
-  assert.equal(tickTests({ file: 'p.json', root: repo }, st, { metaCmd: 'norn.mjs', spawnFn }), null, 'history written today: nothing to start');
+  assert.equal(tickTests({ file: 'p.json', root: repo }, st, { metaCmd: 'norn.mjs', spawnFn }), 'tests index: started pid 1', 'history written today: only the index (no impact.json yet)');
 });
 
 // Sappers RUN-154: the scope hook sends `node --test FILE` to `norn tests run FILE` in any repo, so a named node:test file runs whatever the
@@ -201,8 +201,8 @@ test('Tests tab: the summary (numbers, alerts as Inbox questions) and each sub-v
   assert.match(renderMore('tests', {}), /<h3>Health<\/h3><ul>[^]*data-tab="spend"[^]*data-tab="tests" aria-current="page"/, 'beside Spend under Health in More (stage NAV)');
 });
 
-// an empty page says why and what fills it; a pytest project's merge check says node:test only itself; the banner is only for a suite Norn
-// cannot read (its git charts still fill)
+// an empty page says why and what fills it; a pytest project's merge check says node:test only itself, its Suite list is "not yet" like a node
+// suite's (the tick indexes pytest) and a case names its runner; the banner is only for a suite Norn cannot read (its git charts still fill)
 test('Tests tab: nothing yet, a pytest project, a suite Norn cannot read', async () => {
   const { renderTab } = await import('../engine/dash/ui.mjs');
   const base = { project: 'ss', git: null, alerts: [], advisories: null, commands: { history: 'norn tests history', for: 'norn tests for' } };
@@ -212,6 +212,11 @@ test('Tests tab: nothing yet, a pytest project, a suite Norn cannot read', async
   const costs = renderTab('tests', { ...base, suite: 'pytest', git: GIT, sub: 'costs', merges: [] }, {});
   assert.doesNotMatch(costs, /id="tests-scope"/, 'no banner for a pytest suite');
   assert.match(costs, /id="tests-adv"[^]*node:test only[^]*this project's suite is pytest/);
+  const pyList = renderTab('tests', { ...base, suite: 'pytest', git: GIT, sub: 'suite', list: null }, {});
+  assert.match(pyList, /id="tests-list"><p[^>]*>[^]*not measured yet<\/span> the test list[^]*norn tests index/, 'a pytest suite with no cases.json: not there yet');
+  assert.doesNotMatch(pyList.match(/id="tests-list"[^]*?<\/div>/)[0], /node:test only/);
+  const pyCase = { id: 'tests/test_x.py::test_x', file: 'tests/test_x.py', name: 'test_x', desc: 'test_x', line: 1, lines: 2, runner: 'pytest', runs: [], reaches: [], sole: [], alerts: [] };
+  assert.match(renderTab('tests', { ...base, suite: 'pytest', git: GIT, sub: 'suite', list: null, case_id: pyCase.id, case: pyCase }, {}), /tests\/test_x\.py:1-2 · 2 lines · pytest</);
   const neither = renderTab('tests', { ...base, suite: false, git: GIT, sub: 'suite' }, {});
   assert.match(neither, /id="tests-scope"[^]*node:test suites \(tests\/\*\.test\.mjs\) and pytest suites[^]*this project's tests\/ holds neither/);
   assert.match(neither, /id="tests-time"/, 'the git charts still fill');
