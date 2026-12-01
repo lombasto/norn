@@ -99,7 +99,8 @@ test('demotion: two reverts in the last ten fixes of a class switch it off, said
 });
 
 // the run end: a lane worktree on feat/x whose branch adds b.txt with trailing whitespace (K1, fixable) and the Done check's script, a .cjs:
-// under `norn tests run` the cache's read recorder rides NODE_OPTIONS (--import), and node's ESM loader then refuses a .txt script (exit 1)
+// under `norn tests run` the cache's read recorder rides NODE_OPTIONS (--import), and node's ESM loader then refuses a .txt script (exit 1);
+// a script names a built-in as node:fs, else K20 (bare import) adds a second BLOCK finding to the resume
 async function runEnd(chk) {
   const state = mkTmp('meta-slopfix-run-'), root = path.dirname(path.dirname(state));
   const repo = path.join(root, 'repo'), wt = path.join(root, 'wt'), notes = path.join(root, 'NOTES.md'), brief = path.join(root, 'brief.md');
@@ -131,7 +132,7 @@ test('run end: a branch whose only BLOCK findings are fixable ends with no resum
 });
 
 test('run end: a fix that turns the Done check red is undone and its findings go to the resume', async () => {
-  const { state, wt, notes, head, id } = await runEnd("process.exit(require('fs').readFileSync('b.txt', 'utf8') === 'keep  \\n' ? 0 : 1)\n");
+  const { state, wt, notes, head, id } = await runEnd("process.exit(require('node:fs').readFileSync('b.txt', 'utf8') === 'keep  \\n' ? 0 : 1)\n");
   const next = await waitFor(() => loadState(state).items[id]?.resume?.next, { what: 'the one resume' });
   await waitFor(() => settled(loadState(state).items[next]), { what: 'the resumed run ends' });
   assert.equal(loadState(state).items[id].resume.slop, 1);
