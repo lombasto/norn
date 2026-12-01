@@ -12,7 +12,7 @@ import { record, loadState } from '../engine/lib/records.mjs';
 import { parseAfter, makeEval, evalAll } from '../engine/lib/after.mjs';
 import { buildPlan } from '../engine/lib/plan.mjs';
 import { digest } from '../engine/lib/digest.mjs';
-import { needsYou } from '../engine/lib/mcp.mjs';
+import { controllerTodo } from '../engine/lib/mcp.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -156,7 +156,7 @@ test('DEC-107: run:X:done where X was filled into a STOPPED successor is held as
   const row = readiness(d.state).find(r => r.id === a5);
   assert.ok(row.hold && row.terms.some(t => t.startsWith('needs a ruling: ')), row.terms.join('; '));
   // the surfaces: the check-in's inbox, the digest row, the Plan "!"
-  assert.equal(needsYou(d.item(a5)), 'needs a ruling');
+  assert.equal(controllerTodo(d.item(a5)), 'needs a ruling');
   const dg = digest(d.state, {}, { dlv: [], ready: readiness(d.state) });
   assert.ok(dg.sections.queued.find(q => q.id === a5).terms.some(t => t.startsWith('needs a ruling')));
   const p = buildPlan({ runs: d.runs(), ready: readiness(d.state) });
@@ -167,7 +167,7 @@ test('DEC-107: run:X:done where X was filled into a STOPPED successor is held as
   assert.deepEqual(makeEval(d.state)({ kind: 'run', id: r350, state: 'done' }), { met: true, gone: null });
   fillQueue(d.state);   // not_before holds the start; the hold clears
   assert.equal(d.item(a5).hold.cleared, true);
-  assert.equal(needsYou(d.item(a5)), null);
+  assert.equal(controllerTodo(d.item(a5)), null);
 });
 
 // ---------- case 5 (DEC-107, ledger 23:25Z): RUN-379 A3 lacks after run:RUN-338:merged - withdraw + re-queue with both ----------

@@ -84,10 +84,11 @@ const KIND_ORDER = ['question', 'decision', 'directive', 'lane', 'run'];
 // the one record order (norn rec list too): by kind, then lanes by name and the rest by number
 export const order = (a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || (a.kind === 'lane' ? a.id.localeCompare(b.id) : idNum(a.id) - idNum(b.id));
 
-// The needs-you set (HARNESS-DESIGN sec. 4 norn_inbox): open Q, answered-not-applied Q, parked lanes, unreviewed ended runs. LANE-TRUTH:
+// controllerTodo = what the CONTROLLER must act on per record (HARNESS-DESIGN sec. 4 norn_inbox; the boot digest counts it as `to_act`), not the
+// owner's Inbox count (engine/dash/terms.mjs needsYou: an unreviewed run is controller work, no owner ask): open Q, answered-not-applied Q, parked lanes, unreviewed ended runs. LANE-TRUTH:
 // with a project's lane hooks (h = laneHooks(state), stateDir = its state dir) a parked lane whose work shipped or that has no branch left,
 // an unreviewed run of a shipped lane, and a lane ended by a drop, ask nothing (lifecycle.mjs laneAsksOwner).
-export function needsYou(i, h = null, stateDir = null) {
+export function controllerTodo(i, h = null, stateDir = null) {
   const asks = (lane, o) => !h || laneAsksOwner(h, lane(), o);
   if (i.kind === 'question' && i.state === 'open') return 'open question';
   if (i.kind === 'question' && i.state === 'answered') return 'answered, not applied';
@@ -111,7 +112,7 @@ export const TOOLS = [
     schema: obj({ project: S.str('project name (optional; this server serves one project)'),
       view: S.str('status (default) | plan: up next, chains, landing next, usage forecast | instructions: the files that steer agents, ~tokens, cost today, hints (read-only) | collide: the open lanes and their collisions, each with the pick of SloppaChoppa | ledger: its last lines (checkin / controller)', { enum: ['status', 'plan', 'instructions', 'collide', 'ledger'] }),
       tail: S.int(1, 40) }), run: status },
-  { name: 'norn_inbox', profiles: CK, description: 'Needs-you items (open / answered-unapplied questions, parked lanes, unreviewed runs) plus a cursor.',
+  { name: 'norn_inbox', profiles: CK, description: 'Items for the controller to act on (open / answered-unapplied questions, parked lanes, unreviewed runs) plus a cursor.',
     schema: obj({ project: S.str(), since_seq: S.int(0), since_runs_seq: S.int(0) }), run: inbox },
   { name: 'norn_records', profiles: CK, description: 'Record rows: questions, decisions, directives, lanes, runs (filter by kind / state / id / lane).',
     schema: obj({ kind: S.str('', { enum: ['question', 'decision', 'directive', 'lane', 'run', 'Q', 'DEC', 'DIR', 'L', 'RUN'] }), state: S.str(), id: S.str(), lane: S.str(), limit: S.int(1, 50) }), run: records },
@@ -218,7 +219,7 @@ function boot({ role }, ctx) {
   const runs = items.filter(i => i.kind === 'run');
   const lastCk = runs.filter(i => i.data.kind === 'checkin').at(-1);
   const resume = tryDigest(ctx.state, ctx.project || {});   // the level-triggered resume digest, or the error that stopped it
-  const lh = laneHooks(ctx.state), digest = { project: ctx.project?.name ?? null, needs_you: items.filter(i => needsYou(i, lh, ctx.state)).length, digest: resume.error ? { error: resume.error } : digestIds(resume),
+  const lh = laneHooks(ctx.state), digest = { project: ctx.project?.name ?? null, to_act: items.filter(i => controllerTodo(i, lh, ctx.state)).length, digest: resume.error ? { error: resume.error } : digestIds(resume),
     running: runs.filter(i => i.state === 'running').map(i => ({ run: i.id, lane: i.data.lane ?? null, executor: i.data.executor ?? i.data.kind })),
     last_checkin: lastCk ? { run: lastCk.id, state: lastCk.state, ts: lastCk.history[0].ts } : null,
     other_controllers: otherControllers(ctx).map(h => ({ pid: h.pid, via: h.via, ts: h.ts })), pause: readPause(pauseFiles(ctx.state)) };   // RM-37: the mode in force (null = none)
@@ -253,7 +254,7 @@ function status(a, ctx) {
 function inbox(a, ctx) {
   if (a.project && a.project !== ctx.project?.name) bad(`this server serves ${ctx.project?.name ?? 'no named project'}, not ${a.project}`);
   const s = st(ctx);
-  const lh = laneHooks(ctx.state), why = i => needsYou(i, lh, ctx.state);
+  const lh = laneHooks(ctx.state), why = i => controllerTodo(i, lh, ctx.state);
   const items = Object.values(s.items).filter(i => why(i) && lastSeq(i) > (i.kind === 'run' ? a.since_runs_seq ?? -1 : a.since_seq ?? -1)).sort(order)
     .map(i => ({ id: i.id, kind: i.kind, state: i.state, why: why(i), lane: i.data.lane ?? null, title: title(i) }));
   const cursor = { seq: s.seq, runs_seq: s.runs_seq };
