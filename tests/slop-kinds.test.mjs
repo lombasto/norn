@@ -150,7 +150,7 @@ test('ast-grep: K2 and K19 find their lines in Python, Rust and TypeScript (shad
 // Rust integration tests and an inline #[cfg(test)] module; a bare #[ignore] hits, a reasoned one passes (DEC-a-579 Q2 A)
 test('ast-grep S2: K11A, K21 and T3 find their lines in every language (shadow but JS); each miss finds none after the engine filters', () => {
   const want = { K11A: { 'src/a.mjs': [1, 3], 'src/a.py': [1, 9, 13], 'src/a.rs': [2, 3, 4], 'src/a.ts': [1, 3] },
-    K21: { 'engine/lib/a.mjs': [2, 3], 'engine/lib/a.py': [3, 4, 5], 'engine/lib/a.rs': [1, 2, 3], 'engine/lib/a.ts': [1, 2] },
+    K21: { 'engine/lib/a.mjs': [2, 3, 4, 4, 6, 8, 10, 11, 12, 12, 12, 13, 14], 'engine/lib/a.py': [3, 4, 5], 'engine/lib/a.rs': [1, 2, 3], 'engine/lib/a.ts': [1, 2] },
     T3: { 'tests/a.test.mjs': [2, 3, 4, 5, 6], 'pkg/tests/unit/test_a.py': [6, 11, 17], 'pkg/test_b.py': [4], 'crates/core/tests/it.rs': [2], 'crates/core/src/lib.rs': [6], 'tests/a.test.ts': [2, 3, 4, 5] } };
   for (const rule of AST.filter(r => want[r.id])) {
     for (const which of ['hit', 'miss']) {
@@ -184,6 +184,34 @@ test('graph rules S6: K10, K4 and K9 find their lines in all four languages (sha
   }
   const d = mkTmp('slop-s6-rules-'); fs.writeFileSync(path.join(d, 'K4.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(RULES_DIR, 'K4.json'), 'utf8')), shadow_langs: ['cobol'] }));
   assert.throws(() => effectiveRules({ dir: d }), /shadow_langs names packs/);
+});
+// slop-env-ci S1 (DEC-a-843): K21 sees a read through another name for the environment in the same file - a copy (`{ ...process.env }`,
+// also a filtered one, mergeq's runGate), a reference (`const e = process.env`) and a destructuring - and nothing new on an object that
+// is not the environment. The recorded lines are ast-grep's own (`norn slop fixtures` compares them with the real tool nightly).
+test('K21 JS: a copy, a reference and a destructuring of the environment are read like process.env; cfg / opts / a class constant are not', () => {
+  const k21 = AST.find(r => r.id === 'K21'), js = (which, f = 'engine/lib/a.mjs') => k21.fixture[which].head[f].split('\n');
+  const tokens = which => {
+    const fx = k21.fixture[which], tool = (run, side) => JSON.stringify(fx.recorded[side]);
+    return slopCheck({ repo: fxRepo(fx), base: 'main', rules: [k21], tool }).findings.filter(f => f.new && f.file === 'engine/lib/a.mjs').map(f => `${js(which)[f.line - 1].trim()} -> ${f.token}`);
+  };
+  assert.deepEqual(tokens('hit'), [
+    'export const t = process.env.META_NEW_SWITCH; -> META_NEW_SWITCH',
+    "export const u = env => env['NORN_UNLISTED']; -> NORN_UNLISTED",
+    'export const v = (env, cfg) => [env.META_ENV_SWITCH, cfg.env.META_MEMBER_SWITCH]; -> META_ENV_SWITCH',
+    'export const v = (env, cfg) => [env.META_ENV_SWITCH, cfg.env.META_MEMBER_SWITCH]; -> META_MEMBER_SWITCH',
+    'export const c = base.META_COPY_SWITCH; -> META_COPY_SWITCH',
+    'export const k = kept.META_KEPT_SWITCH; -> META_KEPT_SWITCH',
+    'export const r = e.META_REF_SWITCH; -> META_REF_SWITCH',
+    "export const q = e['META_REF_COMPUTED']; -> META_REF_COMPUTED",
+    'const { META_DESTR_SWITCH, META_DESTR_PAIR: pair, META_DESTR_DEFAULT = \'1\' } = process.env; -> META_DESTR_SWITCH',
+    'const { META_DESTR_SWITCH, META_DESTR_PAIR: pair, META_DESTR_DEFAULT = \'1\' } = process.env; -> META_DESTR_PAIR',
+    'const { META_DESTR_SWITCH, META_DESTR_PAIR: pair, META_DESTR_DEFAULT = \'1\' } = process.env; -> META_DESTR_DEFAULT',
+    'export const d = env => { const { NORN_DESTR_UNLISTED } = env; return NORN_DESTR_UNLISTED; }; -> NORN_DESTR_UNLISTED',
+    'const { META_ALIAS_DESTR } = e; -> META_ALIAS_DESTR',
+  ], 'today\'s four shapes and the three new ones; each token is held (no NORN_* row)');
+  const miss = js('miss');
+  for (const l of ['cfg.META_NOT_ENV', 'opts.MAX', "cfg['META_NOT_ENV_TOO']", 'K.NAME', '{ META_NOT_ENV_DESTR } = cfg', 'p.LENGTH', '{ NORN_LISTED } = process.env']) assert.ok(miss.some(x => x.includes(l)), `the miss reads ${l}`);
+  assert.deepEqual(tokens('miss'), [], 'an object that is not the environment finds nothing; a listed NORN_* name destructured passes');
 });
 test('K21: allow is a param - a project\'s overrides.json names its own token and env table, and the listed names follow it', () => {
   const d = mkTmp('slop-k21-'); fs.mkdirSync(path.join(d, 'rules', 'slop'), { recursive: true });

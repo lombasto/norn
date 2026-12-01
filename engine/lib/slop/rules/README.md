@@ -45,6 +45,10 @@ those of the rule file.
 | `waivers` | none: an entry added to `slop-waivers.json` with no matching active waiver record (K28, below "Waivers on CI") | no |
 | `diff-check`, `command`, `dup`, `exports`, `refs` | engine-only: level, switch and listed parameters through `overrides.json` | no |
 
+An `ast` rule ties two places of one file with an ast-grep metavariable, still data: K21's JavaScript reads `NAME.FOO`, `NAME['FOO']`
+and `const { FOO } = NAME` where NAME is the environment (`env`, `x.env`) or a name the file declares as it (`const e = process.env`)
+or as an object spreading it (`{ ...process.env }`, also a filtered copy); a name passed through a function call is not followed.
+
 `dup` (K9) and `exports` (K4) read JavaScript with their own scan and TypeScript, Python and Rust through the code graph's reader
 (`symbols()` / `references()`, [docs/code-graph.md](../../../../docs/code-graph.md) "Symbols"), never a second parser; no graph is "could not run".
 - `exports`: a top-level definition the graph marks `exported` (function, class, struct, enum, trait, const) whose name no identifier
