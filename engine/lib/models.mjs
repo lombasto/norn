@@ -2,11 +2,119 @@
 // A leaf (Node built-ins and its JSON only) so executors.mjs and floor.mjs can import it. The shipped list is
 // engine/presets/models/built-in.json; a Norn release updates it. A saved value is either an alias (follows the newest model of its
 // family: Claude Code resolves it, Norn swaps nothing) or an id (pinned); a `[1m]` suffix chooses the 1M context marks (ctxlimit.mjs).
+// S4: the live lists - each harness CLI asked for the models this login is offered (harness models / parseModels, no turn, no plan
+// usage), cached per state home in model-catalogue.json and merged over the built-in list. The two harness adapters are its only
+// imports outside Node (their own imports never reach this module).
 import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { resolveShim } from './paths.mjs';
+import claude from './harness/claude.mjs';
+import codex from './harness/codex.mjs';
 
 export const BUILT_IN = JSON.parse(fs.readFileSync(new URL('../presets/models/built-in.json', import.meta.url), 'utf8'));
-/** the catalogue of state home `stateHome` (this stage: the built-in list on every home; no home = the built-in list too) */
-export const loadCatalogue = () => BUILT_IN;
+export const LIVE_HARNESSES = { claude, codex };
+const HOW = { claude: 'claude -p stream-json initialize', codex: 'codex debug models' };
+export const REFRESH_MS = 24 * 3600e3;
+/** <state home>/model-catalogue.json, beside vendor-status.json: { refreshed, sources: { <harness>: { at, ok, cli, how, error, models, aliases } } } */
+export const catalogueFile = stateHome => path.join(stateHome, 'model-catalogue.json');
+const readLive = text => { try { const j = JSON.parse(text); return j && typeof j === 'object' && j.sources && typeof j.sources === 'object' ? j : null; } catch { return null; } };
+/** the catalogue of state home `stateHome`: its cached live lists merged over the built-in list (no home, no file, a bad file = the built-in list). Sync: the CLI's form */
+export function loadCatalogue(stateHome) {
+  if (!stateHome) return BUILT_IN;
+  let t; try { t = fs.readFileSync(catalogueFile(stateHome), 'utf8'); } catch { return BUILT_IN; }
+  const live = readLive(t);
+  return live ? mergeCatalogue(BUILT_IN, live) : BUILT_IN;
+}
+/** loadCatalogue on fs.promises: the dashboard's form (META-DASH-ASYNC: no sync read on a GET) */
+export async function loadCatalogueA(stateHome) {
+  if (!stateHome) return BUILT_IN;
+  let t; try { t = await fs.promises.readFile(catalogueFile(stateHome), 'utf8'); } catch { return BUILT_IN; }
+  const live = readLive(t);
+  return live ? mergeCatalogue(BUILT_IN, live) : BUILT_IN;
+}
+// a live id the built-in list lacks: family and version read from the id (claude-<family>-<major>-<minor>[-date], gpt-<major>.<minor>-<line>)
+function idParts(harness, id) {
+  const c = harness === 'claude' && id.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/), x = harness === 'codex' && id.match(/^gpt-(\d+)(?:\.(\d+))?-([a-z]+)$/);
+  return c ? { family: c[1], version: [Number(c[2]), Number(c[3] ?? 0)] } : x ? { family: x[3], version: [Number(x[1]), Number(x[2] ?? 0)] } : { family: null, version: [0, 0] };
+}
+/**
+ * The built-in list with the live lists over it (pure). A harness with a list (read now, or the last good one of a failed refresh)
+ * gets its live ids, `source: live`, `seen` = the list's time, `offered` = not hidden; tiers and coordinator come from the built-in
+ * entry of the same id; a built-in id the live list lacks stays with `offered: false`. A harness without a list keeps its built-in
+ * entries (`offered: null`, not known). `sources` = per harness { at, ok, cli, how, error }.
+ */
+export function mergeCatalogue(builtIn, live) {
+  const src = live?.sources || {}, sources = {}, aliases = { ...builtIn.aliases };
+  let models = builtIn.models;
+  for (const [h, s] of Object.entries(src)) {
+    if (!s || typeof s !== 'object') continue;
+    sources[h] = { at: s.at ?? null, ok: !!s.ok, cli: s.cli ?? null, how: s.how ?? null, error: s.error ?? null };
+    if (!Array.isArray(s.models) || !s.models.length) continue;
+    const got = new Map();
+    for (const m of s.models) {
+      const id = m.alias_of || m.id, label = m.alias_of && m.id === 'default' ? null : m.label;
+      const was = got.get(id);
+      got.set(id, { id, label: was?.label ?? label, efforts: m.efforts?.length ? m.efforts : was?.efforts ?? [], hidden: !!m.hidden && (was ? was.hidden : true), upgrade: m.upgrade ?? was?.upgrade });
+    }
+    const base = id => builtIn.models.find(x => x.id === id && x.harness === h);
+    const fresh = [...got.values()].map(g => { const b = base(g.id), p = b ? { family: b.family, version: b.version } : idParts(h, g.id);
+      return { id: g.id, harness: h, ...p, label: b?.label ?? g.label ?? g.id, tiers: b?.tiers ?? [], efforts: g.efforts, coordinator: b?.coordinator ?? false,
+        ...(h === 'codex' ? { visibility: g.hidden ? 'hide' : 'list' } : {}), ...(g.upgrade ? { upgrade: g.upgrade } : {}), source: 'live', seen: s.at ?? null, offered: !g.hidden }; });
+    const gone = builtIn.models.filter(x => x.harness === h && !got.has(x.id)).map(x => ({ ...x, offered: false }));
+    models = [...models.filter(x => x.harness !== h), ...fresh, ...gone];
+    if (h === 'claude' && s.aliases && Object.keys(s.aliases).length) aliases.claude = { ...s.aliases };
+  }
+  return { ...builtIn, sources, aliases, models };
+}
+/** the default `run` of a refresh: the command spec spawned (an npm shim resolved), stdin written, 20 s at most -> { status, stdout, stderr, error } */
+export function runModels(spec) {
+  const sp = resolveShim(spec.exe, spec.args);
+  const r = spawnSync(sp.exe, sp.args, { input: spec.stdin ?? '', encoding: 'utf8', timeout: spec.timeout_ms ?? 20000, windowsHide: true, maxBuffer: 64 << 20, cwd: os.tmpdir() });
+  return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '', error: r.error ? r.error.code || r.error.message : null };
+}
+const firstLine = s => String(s ?? '').trim().split(/\r?\n/)[0].slice(0, 200);
+/**
+ * Ask each harness CLI the machine has (machine.<harness>.exe present) and write <state home>/model-catalogue.json atomically. A
+ * source that fails (no answer, a shape parseModels does not know) keeps its last good list and its `at`, with the error. -> the file's object.
+ */
+export function refreshCatalogue(stateHome, { machine, run = runModels, now = Date.now() } = {}) {
+  const file = catalogueFile(stateHome), at = new Date(now).toISOString();
+  let old = null; try { old = readLive(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
+  const sources = { ...(old?.sources || {}) };
+  for (const [h, a] of Object.entries(LIVE_HARNESSES)) {
+    const exe = machine?.[h]?.exe;
+    if (!exe || !fs.existsSync(exe)) continue;
+    let got = null, error = null;
+    try {
+      const r = run(a.models({ exe }));
+      got = a.parseModels(r.stdout);
+      if (!got) error = r.error ? `no answer (${r.error})` : r.status ? `exit ${r.status}: ${firstLine(r.stderr) || 'no list'}` : 'an answer of an unknown shape';
+    } catch (e) { error = e.message; }
+    const was = sources[h] || {};
+    sources[h] = got ? { at, ok: true, cli: exe, how: HOW[h], error: null, models: got.models, aliases: got.aliases }
+      : { at: was.at ?? null, ok: false, cli: exe, how: HOW[h], error, models: was.models ?? [], aliases: was.aliases ?? {} };
+  }
+  const out = { refreshed: at, sources };
+  fs.mkdirSync(stateHome, { recursive: true });
+  const tmp = `${file}.${process.pid}-${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(out, null, 1) + '\n');
+  fs.renameSync(tmp, file);
+  return out;
+}
+/** whether the tick should refresh: no refresh yet on this home, or the last one is older than 24 h */
+export function refreshDue(stateHome, now = Date.now()) {
+  let j = null; try { j = readLive(fs.readFileSync(catalogueFile(stateHome), 'utf8')); } catch { /* none yet */ }
+  const t = Date.parse(j?.refreshed);
+  return !(now - t < REFRESH_MS);
+}
+const NAMES = { claude: 'Claude', codex: 'Codex' }, when = s => (s ? s.slice(0, 16).replace('T', ' ') + 'Z' : 'never');
+/** one line per asked harness: "Claude models: 14 offered (list of 2026-11-30 17:19Z)" or its error, the kept list named */
+export function sourceLines(live) {
+  return Object.entries(live?.sources || {}).map(([h, s]) => { const n = (s.models || []).filter(m => !m.hidden).length, name = `${NAMES[h] || h} models`;
+    return s.ok ? `${name}: ${n} offered (list of ${when(s.at)})` : `${name}: refresh failed: ${s.error}${s.at ? ` (list of ${when(s.at)} kept, ${n} offered)` : ' (the built-in list stands)'}`; });
+}
 
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const cmpVer = (a, b) => a[0] - b[0] || a[1] - b[1];
