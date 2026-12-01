@@ -178,7 +178,8 @@ export async function doneCheck({ worktree, dod, logDir, run, locksDir, state = 
     ...(g?.cmd ? [{ name: 'gate', cmd: g.cmd, mode: g.mode, dir: dod.gate.dir, timeout_min: dod.gate.timeout_min ?? dod.timeout_min ?? 20, heavy: true }] : [])];
   for (const j of jobs) {
     if (spent()) { left.push(j.cmd); continue; }
-    const log = path.join(logDir, `${run}-dod-${j.name}.log`), r = await runGate({ cmd: j.cmd, timeout_min: j.timeout_min, ...(j.dir ? { dir: j.dir } : {}) }, { cwd: worktree, log, heavy: j.heavy, ...(locksDir ? { locksDir } : {}) });
+    const log = path.join(logDir, `${run}-dod-${j.name}.log`), r = await runGate({ cmd: j.cmd, timeout_min: j.timeout_min, ...(j.dir ? { dir: j.dir } : {}) }, { cwd: worktree, log, heavy: j.heavy, ...(locksDir ? { locksDir } : {}),
+      cases: { dir: cache, state, home: worktree, run } });   // RM-b-20 S3: a pytest job's case times reach the case log (the impact groups' dirs are relative to the worktree)
     let text = '';
     try { text = fs.readFileSync(log, 'utf8'); } catch { /* no log */ }
     out.tests.push({ name: j.name, cmd: j.cmd, code: r.code, ok: r.ok, ms: r.ms, counts: testCounts(text), log: fwd(log),
