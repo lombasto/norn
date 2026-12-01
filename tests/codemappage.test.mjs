@@ -123,3 +123,74 @@ test('the browser: at 390 px nothing scrolls sideways and every band\'s number i
     assert.equal(await pg.ev(`document.querySelectorAll('#map rect.sq.s0').length`), 0, 'no square reads never ran');
   } finally { await pg.close(); await f.done(); }
 });
+
+// ---- S5: an opened area (SPEC 6.4) ----
+const areaOf = (d, id) => d.areas.findIndex(a => a.id === id);
+const hashArea = `new URLSearchParams(location.hash.slice(1)).get('area')`;
+const near = `[...document.querySelectorAll('#map .mini')].map(g => ({ a: g.dataset.a, side: g.dataset.side, y: g.getBoundingClientRect().top }))`;
+const labels = `[...document.querySelectorAll('#map .blabel')].map(t => t.textContent)`;
+const bandsOf = (d, view, k) => d.views[view].bands.filter(b => b.to === k || b.from === k).map(b => `${b.n} import${b.n === 1 ? '' : 's'}`).sort();
+
+test('the browser: a click on a box opens its area (tiles, hash), its importers above and imports below with their bands\' numbers; a square opens its area with the file; Esc, All areas and a click outside go back; the switch works inside', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(), pg = await openPage([1440, 900]), d = data(), lib = areaOf(d, 'app/lib'), cli = areaOf(d, 'app/cli');
+  try {
+    draw(f.pa.state, d);
+    await pg.go(`${f.url}/code-map/?project=kestrel&theme=light`);
+    await pg.ev(`document.querySelector('#map g.area[data-a="app/lib"] rect.box').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+    await pg.until(`${hashArea} === 'app/lib' && document.querySelectorAll('#map rect.tile').length > 0`);
+    const tiles = await pg.ev(`[...document.querySelectorAll('#map rect.tile')].map(r => ({ i: +r.dataset.i, cls: r.getAttribute('class'), fill: getComputedStyle(r).fill }))`);
+    assert.deepEqual(tiles.map(t => t.i).sort((a, b) => a - b), d.areas[lib].files.filter(i => d.step[i] !== -2), 'a tile per file of the area');
+    for (const t of tiles) { const s = d.step[t.i]; assert.ok(t.cls.split(' ').includes(`s${s}`)); if (STEP[s].look === 'solid') assert.equal(t.fill, rgb(STEP[s].light.fill)); }
+    assert.ok(await pg.ev(`[...document.querySelectorAll('#map .tn')].some(t => t.textContent.startsWith('core.mjs'))`), 'the names on the tiles');
+    assert.ok(await pg.ev(`!document.getElementById('crumbs').hidden && document.getElementById('back').textContent.includes('All areas') && document.getElementById('crumbs').textContent.includes('app/lib')`), 'the way back on screen');
+    assert.ok(await pg.ev(`!document.getElementById('lg-size').hidden && document.querySelectorAll('#sizekey rect').length === 2`), 'the size key: 10 and 50 lines');
+    const n1 = await pg.ev(near), top = await pg.ev(`document.querySelector('#map .open').getBoundingClientRect().top`);
+    assert.deepEqual(n1.map(x => `${x.side} ${x.a}`), ['above app/cli'], 'its importer above');
+    assert.ok(n1[0].y < top, 'the importer stands above the area');
+    assert.deepEqual((await pg.ev(labels)).sort(), bandsOf(d, 'hidden', lib), 'each band its number');
+    assert.match(await pg.ev(`document.querySelector('#map .none').textContent`), /^none: app\/lib imports no other area/);
+    assert.match(await pg.ev(`document.getElementById('cap').textContent`), /tests hidden: 1 more area imports app\/lib/);
+    await pg.ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await pg.until(`${hashArea} === null && document.querySelectorAll('#map rect.sq').length > 0 && !document.querySelector('#map rect.tile') && document.getElementById('crumbs').hidden`);
+    // a square opens its area with that file picked
+    const core = d.files.indexOf('app/lib/core.mjs');
+    await pg.ev(`document.querySelector('#map rect.sq[data-i="${core}"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+    await pg.until(`${hashArea} === 'app/lib' && new URLSearchParams(location.hash.slice(1)).get('file') === 'app/lib/core.mjs'`);
+    await pg.until(`document.querySelector('#map rect.tile.h0')?.dataset.i === '${core}'`);
+    assert.match(await pg.ev(`document.getElementById('deps').textContent`), /^app\/lib\/core\.mjs:/, 'a click on a tile still lists its importers (until S6)');
+    await pg.ev(`document.getElementById('back').click()`);
+    await pg.until(`${hashArea} === null && !document.querySelector('#map rect.tile')`);
+    // the other way: an area that imports and is imported by none; a click outside the area goes back
+    await pg.go(`${f.url}/code-map/?project=kestrel&theme=system#area=app%2Fcli`);   // another query: a change of the hash alone loads nothing
+    assert.deepEqual((await pg.ev(near)).map(x => `${x.side} ${x.a}`), ['below app/lib'], 'the area it imports below');
+    assert.match(await pg.ev(`document.querySelector('#map .none').textContent`), /^none: no other area imports app\/cli/);
+    assert.deepEqual((await pg.ev(labels)).sort(), bandsOf(d, 'hidden', cli));
+    await pg.ev(`document.getElementById('map').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+    await pg.until(`${hashArea} === null && document.querySelectorAll('#map rect.sq').length > 0`);
+    // the tests switch inside an opened area: the test area stands above too, with its band
+    await pg.go(`${f.url}/code-map/?project=kestrel&theme=dark#area=app%2Flib`);
+    await pg.ev(`document.getElementById('tests').click()`);
+    await pg.until(`location.hash.includes('tests=1') && document.querySelectorAll('#map .mini').length === 2`);
+    assert.equal(await pg.ev(hashArea), 'app/lib', 'still open');
+    assert.deepEqual((await pg.ev(near)).map(x => `${x.side} ${x.a}`).sort(), ['above app/cli', 'above tests']);
+    assert.deepEqual((await pg.ev(labels)).sort(), bandsOf(d, 'shown', lib));
+    assert.doesNotMatch(await pg.ev(`document.getElementById('cap').textContent`), /tests hidden/);
+  } finally { await pg.close(); await f.done(); }
+});
+
+test('the browser: an opened area at 390 px stacks with its neighbours in one column, no sideways scroll, every band\'s number inside', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]), d = data();
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    draw(f.pa.state, d);
+    for (const [h, theme] of [['#area=app%2Flib', 'dark'], ['#area=app%2Flib&tests=1', 'light'], ['#area=app%2Fcli', 'system']]) {
+      await pg.go(`${f.url}/code-map/?project=kestrel&theme=${theme}${h}`);
+      assert.ok(await pg.ev(`document.querySelectorAll('#map rect.tile').length > 0`), h);
+      assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, `no sideways scroll ${h}`);
+      const xs = await pg.ev(`[...document.querySelectorAll('#map .blabel, #map .mini, #map .open')].map(t => { const r = t.getBoundingClientRect(); return [r.left, r.right]; })`);
+      assert.ok(xs.every(([l, r]) => l >= 0 && r <= 390), `inside 390 px: ${JSON.stringify(xs)}`);
+      const k = areaOf(d, decodeURIComponent(/area=([^&]+)/.exec(h)[1]));
+      assert.deepEqual((await pg.ev(labels)).sort(), bandsOf(d, h.includes('tests') ? 'shown' : 'hidden', k), `the bands keep their numbers ${h}`);
+    }
+  } finally { await pg.close(); await f.done(); }
+});
