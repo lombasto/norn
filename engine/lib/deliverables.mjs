@@ -9,7 +9,7 @@ import { fold, readEvents, recordsFile, loadState, loadShared, record, idNum } f
 import { makeGit, isAncestor } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
-import { sameRepo, repoScanner, judge, mergeLatch, stateWord, lastEv, fwd } from './dlvmerge.mjs';
+import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd } from './dlvmerge.mjs';
 import { whyNotMerged } from './dlvwhy.mjs';
 import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
 import { queueOf } from './runs.mjs';
@@ -139,6 +139,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const j = judge(it, sc, { cfg, git, refresh }), g = j.g, m = j.merge;   // DLV-MERGED-TRUTH: the one rule
     if (g.tip) sc.tips.push(g.tip);
     const state = m ? (j.installed && target === 'install' ? 'installed' : 'merged') : j.unknown ? 'unknown' : 'done';
+    const reverted = revertOf(it);   // road-hardening S1: merged, then reverted on main - state done (judge)
     const at_target = target === 'main' ? state === 'merged' || state === 'installed' : state === 'installed';
     const parkEv = it.state === 'parked' ? lastEv(it, ['park']) : null;
     // META-GTP-MERGEQ piece 0: superseded = terminal (the work landed another way): at its target, never due / resolved / rehearsed
@@ -173,7 +174,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
       delivers: d.delivers ?? g.subject ?? '', subject: g.subject ?? null, tip: g.tip, done_tip: tipAtDone, branch_exists: g.exists ?? null, done_utc: doneUtc, days, behind: g.behind, ahead: g.ahead,
       native: g.native, native_files: g.native_files, pr, prs: prsOf(it, state === 'merged' || state === 'installed' || !!superseded, prCache, tries), merges: mergeTimes(it), park, asked, due, rehearsal, resolve, ...(superseded ? { superseded } : {}), ...(dropped ? { dropped } : {}),
       merged_how: m?.how ?? null, merge_commit: m?.merge_commit ?? null, merged_at: m?.merged_at ?? null, merge_pr: m?.pr ?? null, merge_latched: !!m?.latched,
-      unknown_why: j.unknown, ruling: rulingOf(it.id) };
+      unknown_why: j.unknown, ruling: rulingOf(it.id), ...(reverted ? { reverted } : {}) };
     };
   });
   for (const sc of scanner.scans()) if (sc.s && sc.want.length) sc.s.rehearseMany(sc.want);
@@ -523,6 +524,8 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
   const dlv = (ev, id, data, why) => { if (!dry) record(stateDir, { kind: 'deliverable', ev, id, by: 'checkin', data }, { views: false, ...at }); out.push({ dlv: id, ev, why }); };
   const q = (e, why) => { if (!dry) record(stateDir, { kind: 'question', by: 'checkin', ...e }, { views: project.views || {}, ...at }); out.push({ dlv: e.data.deliverable ?? e.dlv, ev: `question ${e.ev}`, why }); };
   const lastDoneAt = it => { const e = lastEv(it, ['done', 'create']); return Date.parse(e?.data?.done_utc || e?.ts); };
+  // road-hardening S1: a PR GitHub still reports MERGED is no evidence once it is older than the newest revert (it is the merge that was reverted)
+  const lastRevertAt = it => { const e = lastEv(it, ['revert']); return e ? Date.parse(e.ts) : -Infinity; };
   const open = () => Object.values(loadDeliverables(stateDir)).filter(i => ['open', 'parked'].includes(i.state) && !mergeLatch(i)?.merged);
   if (gh) {
     const cache = readPrs(stateDir), before = JSON.stringify(cache);
@@ -541,7 +544,7 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
       for (const h of it.history) if (h.ev === 'pr' && h.data?.url && h.data.url !== p.url) ask(h.data.url);   // the earlier rounds' PRs
       const c = ask(p.url, true);
       if (!c) continue;
-      if (c.state === 'MERGED' && c.merged_at && Date.parse(c.merged_at) >= lastDoneAt(it))
+      if (c.state === 'MERGED' && c.merged_at && Date.parse(c.merged_at) >= lastDoneAt(it) && Date.parse(c.merged_at) > lastRevertAt(it))
         dlv('merged', it.id, { how: 'pr', pr: p.number ?? null, url: p.url, merged_at: c.merged_at, ...(c.merge_commit ? { merge_commit: c.merge_commit } : {}) }, `PR #${p.number ?? '?'} merged ${c.merged_at}`);
     }
     if (!dry && JSON.stringify(cache) !== before) { const tmp = prFile(stateDir) + '.' + process.pid + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(cache)); fs.renameSync(tmp, prFile(stateDir)); }

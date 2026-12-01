@@ -115,8 +115,8 @@ const runRec = (id, lane, { state = 'exited', outcome = 'done', start = 2, end =
     ...(['exited', 'lost', 'killed'].includes(state) ? [{ ev: state === 'exited' ? 'end' : state === 'lost' ? 'lost' : 'kill', ts: iso(NOW - end * DAY), data: { outcome } }] : [])] });
 const recd = (id, kind, state, data = {}) => ({ id, kind, state, created: iso(NOW - 5 * DAY), data, history: [] });
 const byId = xs => Object.fromEntries(xs.map(x => [x.id, x]));
-const dlvRow = (id, branch, state, { lane = null, days = 2, superseded = false, dropped = false } = {}) => ({ id, branch, lane, state, target: 'install', record_state: superseded ? 'superseded' : dropped ? 'dropped' : 'open',
-  days, done_utc: iso(NOW - days * DAY), merges: [], ...(superseded ? { superseded: { by: 'abc1234' } } : {}), ...(dropped ? { dropped: { why: 'not wanted', by: 'owner', at: iso(NOW) } } : {}) });
+const dlvRow = (id, branch, state, { lane = null, days = 2, superseded = false, dropped = false, reverted = null } = {}) => ({ id, branch, lane, state, target: 'install', record_state: superseded ? 'superseded' : dropped ? 'dropped' : 'open',
+  days, done_utc: iso(NOW - days * DAY), merges: [], ...(superseded ? { superseded: { by: 'abc1234' } } : {}), ...(dropped ? { dropped: { why: 'not wanted', by: 'owner', at: iso(NOW) } } : {}), ...(reverted ? { reverted } : {}) });
 const W = (o = {}) => worldOf({ now: NOW, items: byId(o.items || []), dlv: o.dlv || [], branches: o.branches || {}, shas: o.shas || {}, docs: o.docs || [],
   hasInstall: !!o.install });
 const node = (links = [], extra = {}) => ({ id: 'RM-2', kind: 'item', title: 'x', note: '', links, stages: [], horizon: null, caveat: null, legacy: null,
@@ -148,6 +148,9 @@ test('derive rows 4-5: every branch / DLV at the target = shipped; on main but t
   // RM-b-69: dropped = ended, not landed - the item reads as if that deliverable were not there (not shipped, not 'waits for its merge')
   assert.deepEqual(st(node(['dlv:DLV-1']), W({ dlv: [dlvRow('DLV-1', 'feat/c', 'done', { dropped: true })], install: true })), st(node([]), W({ install: true })), 'dropped = not there');
   assert.deepEqual(st(node(['dlv:DLV-1', 'dlv:DLV-2']), W({ dlv: [dlvRow('DLV-1', 'feat/c', 'done', { dropped: true }), dlvRow('DLV-2', 'feat/d', 'installed')], install: true })), [4, 'shipped', 'past'], 'the rest shipped');
+  // road-hardening S1: a reverted deliverable (state done) is off main: neither row 4 nor row 5, whatever its branch says in git
+  const rv = { commit: 'abcdef0123456789', at: iso(NOW - DAY), why: 'broke main' };
+  assert.deepEqual(st(node(['dlv:DLV-1', 'dlv:DLV-2']), W({ dlv: [dlvRow('DLV-1', 'feat/c', 'done', { reverted: rv }), dlvRow('DLV-2', 'feat/d', 'installed')], install: true })), [8, 'built', 'present'], 'one reverted: not shipped');
   const q = runRec('RUN-5', 'a', { state: 'queued', start: 0.1 });
   assert.deepEqual(st(node(['branch:feat/a', 'lane:a']), W({ items: [q], branches: br })), [4, 'shipped', 'past'], 'row 4 beats a queued run');
   const d5 = derive(node(['branch:feat/a', 'branch:feat/b']), W({ branches: br, install: true }));
@@ -162,6 +165,12 @@ test('derive rows 6-9: queued (none started) / queued after earlier runs / a DLV
   const d8 = derive(node(['lane:a']), W({ items: [old], dlv: [dlvRow('DLV-3', 'feat/a', 'done', { lane: 'a', days: 4 })] }));
   assert.deepEqual([d8.row, d8.status, d8.phase], [8, 'built', 'present'], 'a linked lane brings its DLVs');
   assert.match(d8.why, /DLV-3 DONE, not on main \(4 d\)/);
+  // road-hardening S1: a reverted DLV falls to row 8 and its why names the revert; a DONE one beside it keeps its words
+  const rv = { commit: 'abcdef0123456789', at: iso(NOW - DAY), why: 'broke main' };
+  const dr = derive(node(['lane:a']), W({ items: [old], dlv: [dlvRow('DLV-4', 'feat/r', 'done', { lane: 'a', reverted: rv })] }));
+  assert.deepEqual([dr.row, dr.status, dr.why], [8, 'built', 'DLV-4 reverted on main (abcdef012)']);
+  const both = derive(node(['lane:a']), W({ items: [old], dlv: [dlvRow('DLV-4', 'feat/r', 'done', { lane: 'a', reverted: rv }), dlvRow('DLV-3', 'feat/a', 'done', { lane: 'a', days: 4 })] }));
+  assert.equal(both.why, 'DLV-4 reverted on main (abcdef012); DLV-3 DONE, not on main (4 d)');
   const un = { 'feat/u': { exists: true, merged: false, installed: false } };
   assert.deepEqual(st(node(['branch:feat/u', 'lane:a']), W({ items: [runRec('RUN-6', 'a', { start: 2, end: 1 })], branches: un })), [9, 'building', 'present']);
   assert.deepEqual(st(node(['branch:feat/u', 'lane:a']), W({ items: [runRec('RUN-6', 'a', { start: 6, end: 5 })], branches: un })), [9, 'built', 'present']);

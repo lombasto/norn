@@ -8,7 +8,7 @@ import path from 'node:path';
 import { record, readEvents, recordsFile, loadState, loadShared, homeOf, laneIdIn, laneNameIn, homeOfId, copyItems } from './records.mjs';
 import { deliverablesView, deliverableConfig, lastInstall, mergeTimes } from './deliverables.mjs';
 import { scanRepo, makeGit } from './dlvgit.mjs';
-import { landedOf, lastEv } from './dlvmerge.mjs';
+import { landedOf, lastEv, revertOf } from './dlvmerge.mjs';
 import { gitDirs, refSha, memo } from './gitfacts.mjs';
 import { writeGuarded, writeGuardedAsync } from './views.mjs';
 import { stuckOf, stuckPolicy, mergesOf, stuckWords } from './stuck.mjs';
@@ -141,7 +141,7 @@ export function reach(node, W) {
     const sup = !!d.superseded || d.record_state === 'superseded', onMain = sup || d.state === 'merged' || d.state === 'installed';   // unknown = cannot tell: not on main
     const tgtInstall = W.hasInstall && d.target !== 'main';
     br.set(d.branch, { name: d.branch, dlv: d.id, state: sup ? 'superseded' : d.state, on_main: onMain, at_target: sup || (tgtInstall ? d.state === 'installed' : onMain),
-      days: d.days ?? null, ts: Date.parse(d.done_utc || '') || null, merges: d.merges.map(Date.parse) });
+      days: d.days ?? null, ts: Date.parse(d.done_utc || '') || null, merges: d.merges.map(Date.parse), reverted: d.reverted ?? null });
   }
   for (const b of L.branch) if (!br.has(b)) {
     const g = W.branch(b);
@@ -189,7 +189,10 @@ export function derive(node, W) {
   else if (queued.length) { row = 7; status = 'building'; why = `queued: ${ids(queued)}; ${plural(started.length, 'earlier run')}`; }
   else if (B.some(b => b.dlv && (b.state === 'done' || b.state === 'unknown'))) {
     const d = B.filter(b => b.dlv && (b.state === 'done' || b.state === 'unknown')); row = 8; status = 'built';
-    why = `${d.map(b => b.dlv).join(', ')} DONE, not on main (${Math.max(...d.map(b => b.days || 0)).toFixed(0)} d)`;
+    // road-hardening S1: a reverted DLV (merged, then reverted on main) is named as such; the rest keep their DONE words
+    const rv = d.filter(b => b.reverted), rest = d.filter(b => !b.reverted);
+    why = [...rv.map(b => `${b.dlv} reverted on main (${String(b.reverted.commit ?? '?').slice(0, 9)})`),
+      ...(rest.length ? [`${rest.map(b => b.dlv).join(', ')} DONE, not on main (${Math.max(...rest.map(b => b.days || 0)).toFixed(0)} d)`] : [])].join('; ');
   }
   else if (B.some(b => b.state === 'unmerged')) {
     const fresh = last && now - last < 3 * DAY; row = 9; status = fresh ? 'building' : 'built';
@@ -282,10 +285,10 @@ export const hasInstallTarget = project => deliverableConfig(project || {}).targ
 /** RM-46 S3 (SPEC 3.3): another home's deliverable (records.mjs copyItems) as a read-only deliverables row. Its git facts are that
  * home's: no git from here, only what its record says - LANE-TRUTH: landed by the one rule (dlvmerge.mjs landedOf: a merge that home
  * latched, or superseded) = merged and at its target; else done (the Inbox listed 133 of home a's merged DLVs as DONE, not merged).
- * RM-b-69: a dropped one = done, at its end (ended, not landed), with its why. */
-export const dlvCopyRow = it => { const l = landedOf(it), dr = it.state === 'dropped' ? lastEv(it, ['drop']) : null; return { id: it.id, home: it.home, readonly: true, record_state: it.state,
+ * RM-b-69: a dropped one = done, at its end (ended, not landed), with its why. road-hardening S1: a reverted one = done, with its revert. */
+export const dlvCopyRow = it => { const l = landedOf(it), dr = it.state === 'dropped' ? lastEv(it, ['drop']) : null, rv = revertOf(it); return { id: it.id, home: it.home, readonly: true, record_state: it.state,
   state: l && l.how !== 'superseded' ? 'merged' : 'done', target: 'main', at_target: !!l || !!dr, ...(dr ? { dropped: { why: dr.data.why, by: dr.by, at: dr.ts } } : {}), ...(l && l.how !== 'superseded' ? { merged_how: l.how, merge_pr: l.pr } : {}),
-  ...(it.state === 'superseded' ? { superseded: true } : {}), repo: it.data.repo ?? null, branch: it.data.branch ?? null, lane: it.data.lane ?? null, run: it.data.run ?? null,
+  ...(it.state === 'superseded' ? { superseded: true } : {}), ...(rv ? { reverted: rv } : {}), repo: it.data.repo ?? null, branch: it.data.branch ?? null, lane: it.data.lane ?? null, run: it.data.run ?? null,
   delivers: it.data.delivers ?? '', done_utc: it.data.done_utc ?? it.created, merges: mergeTimes(it) }; };
 /** worldOf() filled from the state dir, the deliverables view and git (the engine's scanRepo; branch / sha facts asked lazily) */
 export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(), idle, shaLinks = [] } = {}) {
