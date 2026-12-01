@@ -48,6 +48,9 @@ the slots it holds), `meta.json` (since, as of, each path's last call and first 
   `fns_total`, `fns_never` and `data_only` are `null`, never a guess.
 - **Keeping**: day files older than 30 days are removed at each fold; each path's `last` and `seen` stay. When `days/` is over 50 MB,
   the blocks of the oldest days are dropped first, and `norn code use` names those days.
+- **The map**: a fold that folded at least one run redraws Code > Map (`codemapdata.mjs` `drawMap`) when the drawn page's counts
+  (`map.json` `use.as_of`) are `USE_STORE.redraw_min` (15) minutes old or more, from the stored graph (`noIndex`); no graph keeps the
+  drawn page. The fold's answer carries `map`: `null` (not due) or `{ drawn, sha | why }`.
 
 ## The readers (never fold, never write)
 
