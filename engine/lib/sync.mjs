@@ -8,6 +8,7 @@
 // S6b: syncJoin - a machine joins as a home by calling the stages above in order (access, private check, register, machine.json, cut, publish +
 // fetch). NORN-UI-SYNC: the join pauses each project it cuts and resumes it at the end; dry = the plan only (the dashboard's check step);
 // bare = the first home (the cut --bare of the given projects). Node built-ins + the git binary (+ gh for the private check).
+// header-agents S4a: the publish first writes each synced project's caps.json (homecaps.mjs), one more file of HOME_FILES.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -26,13 +27,15 @@ import { setPause, clearPause } from './pause.mjs';
 import { boundedAsync } from './bounded.mjs';
 import { arrivalNotices, listMail } from './mail.mjs';
 import { withDefaults } from './policy.mjs';
+import { machineBudgetFile, liveBudget } from './runs.mjs';
+import { CAPS_FILE, effectiveCaps, writeCaps } from './homecaps.mjs';
 
 // SPEC 3.3 as data: the shared kinds publish their log, the local kinds with a read-only copy publish it under copy/, the rest stay local
 const COPIED = ['run', 'deliverable'];
 const logsOf = ks => [...new Set(ks.map(k => KINDS[k].file + '.jsonl'))];
 /** what a home branch carries per project: { from: file in the state dir, to: path under <project>/ on home/<id> (and under homes/<h>/) } */
 export const HOME_FILES = [{ from: 'home.json', to: 'home.json' }, ...logsOf(SHARED_KINDS).map(f => ({ from: f, to: f })), { from: 'relay.jsonl', to: 'relay.jsonl' },
-  ...logsOf(COPIED).map(f => ({ from: f, to: `copy/${f}` })), { from: 'seen.json', to: 'seen.json' }];
+  ...logsOf(COPIED).map(f => ({ from: f, to: `copy/${f}` })), { from: 'seen.json', to: 'seen.json' }, { from: CAPS_FILE, to: CAPS_FILE }];
 const HOME_SPEC = '+refs/heads/home/*:refs/sync/home/*';
 const SEG = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
@@ -99,6 +102,12 @@ function writeSeen(cfg, p, homes, nowMs) {
   let cur = null; try { cur = fs.readFileSync(f, 'utf8'); } catch { /* no receipt yet */ }
   if (cur !== b) writeAtomic(f, b);
 }
+// header-agents S4a: each synced project's caps.json from the machine budget dispatch reads (runs.mjs machineBudgetFile), rewritten only
+// when a value changed; a budget that does not parse keeps the last file (dispatch holds its runs then too)
+function publishCaps(cfg, now) {
+  let budget; try { budget = liveBudget({ budget_file: machineBudgetFile() }); } catch (e) { logTo(cfg, `caps not refreshed: ${e.message}`); return; }
+  for (const p of projects(cfg, cfg.home_id)) writeCaps(path.join(cfg.state_root, p), effectiveCaps({ budget, project: p, home: cfg.home_id, now }));
+}
 const tipOf = (f, ref) => rgit(f, ['rev-parse', '-q', '--verify', `${ref}^{commit}`], { ok: [0, 1] }).out.trim() || null;
 
 // commit the walk's bytes on home/<id>: -> { sha } | { head } (tree unchanged) | { refused }
@@ -142,6 +151,7 @@ export function publishHome(cfg0, o = {}) {
     return withLock(path.join(cfg.dir, 'home.lock'), () => {
       const stopped = fs.existsSync(at(cfg, 'stopped')) ? fs.readFileSync(at(cfg, 'stopped'), 'utf8').trim() : null;
       if (stopped) return { stopped };
+      publishCaps(cfg, o.now ?? Date.now());
       const m = readJsonS(at(cfg, 'manifest')), { files, stat } = homeWalk(cfg), unchanged = m && same(m.files || {}, stat);
       if (idle(m, files, stat)) return { noop: true };
       const held = Object.fromEntries([...files].filter(([rel]) => rel.endsWith('/seen.json')).map(([rel, abs]) => [rel, heldOf(abs)]));
