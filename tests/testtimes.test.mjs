@@ -50,6 +50,13 @@ test('copyPaste: the share of tokens in a repeated 50-token run, in the file its
   assert.equal(o.pct, 100); assert.equal(o.clones[0].with, 'tests/o.test.mjs');
 });
 
+// pytest-reader S2: a Python text keeps `//` (floor division) and drops a `#` comment, never a `#` inside a string
+test('copyPaste with lang python: a // b is tokens, a # comment is not, a # in a string stays', () => {
+  const src = "s = '# not a comment' + a // b  # half of it, a // b\n";
+  assert.equal(copyPaste(src, [], { lang: 'python' }).tokens, 8, "s = '# not a comment' + a / / b");
+  assert.equal(copyPaste(src).tokens, 5, 'js: // starts a comment');
+});
+
 // the merge-time check end to end in a temp node:test repo: advisory only (exit 0), a copy-paste file over 25 % is named
 test('norn tests check: no test file changed says so; a changed test file that repeats itself -> a NEW tests-copy-paste advisory in advisories.json', () => {
   const root = mkTmp('meta-tt-check-'), repo = path.join(root, 'repo'), st = path.join(root, 'state');
@@ -71,23 +78,39 @@ test('norn tests check: no test file changed says so; a changed test file that r
   for (const gone of ['measure', 'lean', 'gate', 'mutation']) assert.match(norn(gone).stderr, new RegExp(`unknown verb ${gone}`));
 });
 
-// a pytest project (Solve Shack): check answers that it read nothing (it said "no test file changed" on every merge); history still
-// works; the tick starts `norn tests history` once a day so the charts fill, and `norn tests index` (pytest-reader S1)
-test('a pytest project: check says it reads node:test only (exit 0), history still works; tickTests history once a day, index too', () => {
+// a pytest project (Solve Shack): check reads its pytest files (pytest-reader S2: test_*.py / *_test.py at any depth, Python tokens);
+// history works; the tick starts `norn tests history` once a day so the charts fill, and `norn tests index` (pytest-reader S1)
+test('a pytest project: check judges a changed pytest file anywhere in the folder (exit 0), history works; tickTests history once a day, index too', () => {
   const root = mkTmp('meta-tt-py-'), repo = path.join(root, 'repo'), st = path.join(root, 'state');
   const norn = (...a) => spawnSync(process.execPath, [NORN, 'tests', ...a, '--state', st, '--repo', repo], { encoding: 'utf8', cwd: repo });
   fs.mkdirSync(path.join(repo, 'tests'), { recursive: true });
-  fs.writeFileSync(path.join(repo, 'tests', 'test_x.py'), 'def test_x():\n    assert 1\n');
-  initRepo(repo);
+  const body = "():\n    r = run(['a', 'b', 'c'], cwd=d, env={'A': 1, 'B': 2})  # the run\n    assert r.code == 0\n    assert r.out == 'ok'\n    assert r.items == [1, 2, 3]\n    assert r.total // 2 == 3\n";
+  fs.writeFileSync(path.join(repo, 'tests', 'test_x.py'), 'def test_x' + body);
+  const g = initRepo(repo);
   let r = norn('check', '--base', 'HEAD');
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /a pytest suite .*the merge check reads node:test only - nothing checked/);
-  r = norn('history'); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /1 day\(s\) of history; .*: 1 test cases, 2 test lines/);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /tests check: no test file changed/);
+  r = norn('history'); assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /1 day\(s\) of history; .*: 1 test cases, 6 test lines/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(st, 'tests', 'git-history.json'), 'utf8')).points.length, 1);
   const calls = [], spawnFn = (exe, args) => (calls.push(args), { pid: 1 }), st2 = mkTmp('meta-tt-tick-');
   assert.equal(tickTests({ file: 'p.json', root: repo }, st2, { metaCmd: 'norn.mjs', spawnFn }), 'tests history: started pid 1; tests index: started pid 1');
   assert.equal(tickTests({ file: 'p.json', root: repo }, st2, { metaCmd: 'norn.mjs', spawnFn }), null, 'not twice within 30 min');
   assert.deepEqual(calls[0].slice(1, 3), ['tests', 'history']);
   assert.equal(tickTests({ file: 'p.json', root: repo }, st, { metaCmd: 'norn.mjs', spawnFn }), 'tests index: started pid 1', 'history written today: only the index (no impact.json yet)');
+  fs.mkdirSync(path.join(repo, 'tests', 'sub')); fs.writeFileSync(path.join(repo, 'tests', 'sub', 'test_y.py'), 'def test_y' + body);
+  g('add', '-A'); g('commit', '-q', '-m', 'y');
+  r = norn('check', '--base', 'HEAD~1');
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /1 changed test file\(s\), 1 advisory finding\(s\)/);
+  assert.match(r.stdout, /NEW tests-copy-paste tests\/sub\/test_y\.py: \d+(\.\d)?% of its tokens/);
+  const adv = JSON.parse(fs.readFileSync(path.join(st, 'tests', 'advisories.json'), 'utf8'));
+  assert.deepEqual([adv.files, adv.list.map(a => [a.key, a.path, a.items[0].text])], [['tests/sub/test_y.py'], [['tests-copy-paste', 'tests/sub/test_y.py', 'same as tests/test_x.py']]]);
+});
+
+// a folder that is neither suite: check still says nothing was checked (exit 0)
+test('norn tests check on a folder with neither a node:test nor a pytest suite: nothing checked', () => {
+  const root = mkTmp('meta-tt-none-'), repo = path.join(root, 'repo'), st = path.join(root, 'state');
+  fs.mkdirSync(repo); fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); initRepo(repo);
+  const r = spawnSync(process.execPath, [NORN, 'tests', 'check', '--base', 'HEAD', '--state', st, '--repo', repo], { encoding: 'utf8', cwd: repo });
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /tests check: .*neither a node:test suite .* nor a pytest suite .* - nothing checked/);
 });
 
 // Sappers RUN-154: the scope hook sends `node --test FILE` to `norn tests run FILE` in any repo, so a named node:test file runs whatever the
@@ -201,7 +224,7 @@ test('Tests tab: the summary (numbers, alerts as Inbox questions) and each sub-v
   assert.match(renderMore('tests', {}), /<h3>Health<\/h3><ul>[^]*data-tab="spend"[^]*data-tab="tests" aria-current="page"/, 'beside Spend under Health in More (stage NAV)');
 });
 
-// an empty page says why and what fills it; a pytest project's merge check says node:test only itself, its Suite list is "not yet" like a node
+// an empty page says why and what fills it; a pytest project's merge check lists its findings, its Suite list is "not yet" like a node
 // suite's (the tick indexes pytest) and a case names its runner; the banner is only for a suite Norn cannot read (its git charts still fill)
 test('Tests tab: nothing yet, a pytest project, a suite Norn cannot read', async () => {
   const { renderTab } = await import('../engine/dash/ui.mjs');
@@ -209,9 +232,11 @@ test('Tests tab: nothing yet, a pytest project, a suite Norn cannot read', async
   const empty = renderTab('tests', { ...base, sub: 'suite' }, {});
   assert.match(empty, /id="tests-scope"[^>]*>Nothing yet\. The tick fills the charts under <b>Suite<\/b> from git once a day/);
   assert.match(empty, /no history yet/);
-  const costs = renderTab('tests', { ...base, suite: 'pytest', git: GIT, sub: 'costs', merges: [] }, {});
+  const advisories = { at: GIT.at, base: 'origin/main', head: 'def456', files: ['tests/sub/test_y.py'], list: [{ id: 'A-2', key: 'tests-copy-paste', severity: 'low', path: 'tests/sub/test_y.py', why: '90% of its tokens are in a 50-token run that is repeated (limit 25%)', fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases' } }] };
+  const costs = renderTab('tests', { ...base, suite: 'pytest', git: GIT, sub: 'costs', merges: [], advisories }, {});
   assert.doesNotMatch(costs, /id="tests-scope"/, 'no banner for a pytest suite');
-  assert.match(costs, /id="tests-adv"[^]*node:test only[^]*this project's suite is pytest/);
+  assert.match(costs, /id="tests-adv"[^]*tests-copy-paste[^]*<b>tests\/sub\/test_y\.py<\/b> 90% of its tokens/);
+  assert.doesNotMatch(costs, /node:test only/);
   const pyList = renderTab('tests', { ...base, suite: 'pytest', git: GIT, sub: 'suite', list: null }, {});
   assert.match(pyList, /id="tests-list"><p[^>]*>[^]*not measured yet<\/span> the test list[^]*norn tests index/, 'a pytest suite with no cases.json: not there yet');
   assert.doesNotMatch(pyList.match(/id="tests-list"[^]*?<\/div>/)[0], /node:test only/);
