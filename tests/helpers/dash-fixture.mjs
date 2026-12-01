@@ -103,10 +103,13 @@ export async function fixture(extra = {}) {
   const quietFile = path.join(root, 'common-rules.txt'); fs.writeFileSync(quietFile, 'QUIET: no GPU while the owner plays\n');
   const ledgerDir = path.join(root, 'ledger.git');   // RM-46 S3: a synced fixture's ledger (the test builds the repo; nothing is pushed)
   const machine = { home: root, ...(extra.synced ? { ledger: { dir: ledgerDir, state_root: path.dirname(S), remote: 'file:///nowhere-synthetic' } } : {}) };
-  const app = createDashboard({ projects: [pa, pb], machine, budgetFile, platform, projectsDir, codexDir: path.join(root, 'codex-sessions'),
-    liveUsage, quietFile, ...(extra.dash || {}) });
+  const dashOpts = { projects: [pa, pb], machine, budgetFile, platform, projectsDir, codexDir: path.join(root, 'codex-sessions'), liveUsage, quietFile, ...(extra.dash || {}) };
+  let app = createDashboard(dashOpts);
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
-  const url = `http://127.0.0.1:${app.server.address().port}`;
+  const port = app.server.address().port, url = `http://127.0.0.1:${port}`;
+  // inbox-live S4: the dashboard restarted on the same port and state, as `norn dash restart` does (f.app is the new one)
+  const restart = async () => { await app.feeds.close(); await app.close(); app = createDashboard(dashOpts);
+    await new Promise((r, j) => { app.server.once('error', j); app.server.listen(port, '127.0.0.1', r); }); };
   // CI-44593815866: one connection per request (agent: false), never a pooled one - this server shares the test's event loop, so a
   // step that stalls it past the server's keep-alive timeout (5 s) left fetch's idle socket due for the server's close: the next request was reset
   const req = (r, o = {}) => new Promise((res, rej) => { const q = http.request(url + r, { agent: false, method: o.method ?? 'GET', headers: o.headers }, x => {
@@ -114,7 +117,7 @@ export async function fixture(extra = {}) {
     q.on('error', rej); q.end(o.body); });
   const get = r => req(r);
   const post = (r, b, headers = {}) => req(r, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dash-token': app.token, ...headers }, body: JSON.stringify(b) });
-  return { app, root, pa, pb, url, ledgerDir, get, post, counts, budgetFile, target, rules, done: async () => {
+  return { get app() { return app; }, restart, root, pa, pb, url, ledgerDir, get, post, counts, budgetFile, target, rules, done: async () => {
     // CI-46277363497: the feed hub's close settles once no tick / join is mid-read under state/ (app.close does not wait for it yet)
     await app.feeds.close(); await app.close(); fs.rmSync(root, { recursive: true, force: true }); } };
 }

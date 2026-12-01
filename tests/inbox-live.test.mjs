@@ -233,3 +233,45 @@ test('the browser: a waiting question shows the phase line with a clock that adv
     assert.equal(await pg.ev(`${q(L + ` a[data-rid="${r.id}"]`)}?.textContent`), r.id); assert.equal(await pg.ev(`${q(L + ' .lmark')}.classList.contains('pulse')`), false, 'a stall: the mark is still');
   } finally { await pg?.close(); await f.done(); }
 });
+
+// ---------- inbox-live S4 (owner: "I got a 'missing token, reload dashboard' so i refreshed the page and tried again"): a page open
+// across a dashboard restart sends without a reload, says it is older than the server, and reloads by itself only when nothing is lost
+// (tests/dash-token.test.mjs has the token's rules and the refused-then-renewed send without a browser) ----------
+test('the browser: after a dashboard restart the open page says it is older and sends an answer with ONE post; it reloads by itself only once no box holds unsaved text, the draft kept; a send still refused keeps the words and its reload button keeps them too', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture(); let pg;
+  const said = async () => ((await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.id === 'Q-1' && i.type === 'question').thread ?? []).map(x => x.text);
+  try {
+    pg = await openPage();
+    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+    await pg.until(`!!${q(BOX)}`); await pg.ev(HOOK); await pg.ev(`window.__mode['/api/answer'] = 'count'; window.__old = true`);
+    assert.equal(await pg.ev(`${q('#newer')}.hidden`), true, 'a page as new as its server says nothing');
+    // a box nothing keeps (no draft: it is outside #main) holds text - the reload has to wait for it; the answer box holds a draft
+    await pg.ev(`document.body.insertAdjacentHTML('beforeend', '<textarea id="loose"></textarea>'); true`);
+    await pg.ev(typeInto('#loose', 'kept nowhere')); await pg.ev(typeInto(BOX, 'take the cheap model'));
+    await f.restart();
+    assert.match(await pg.until(`(n => n && !n.hidden && n.textContent)(${q('#newer')})`, 30000), /older than the running dashboard[\s\S]*unsaved text[\s\S]*reload now/, 'the stream came back with a new start: one quiet line');
+    await pg.ev(`${q(SEND)}.click(); true`);
+    assert.ok(await pg.until(`${q(BOX)}?.value === '' && /take the cheap model/.test(${q('#qt-Q-1')}?.textContent ?? '')`, 30000), 'the old page sent it: the thread shows it');
+    assert.equal((await posts(pg, '/api/answer')).length, 1, 'ONE /api/answer left the page'); assert.deepEqual(await said(), ['take the cheap model'], 'and one reached the new server');
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'the line does not scroll a phone sideways'); await pg.send('Emulation.clearDeviceMetricsOverride');
+    // a new draft; the loose box still holds text past the typing rest: no reload
+    await pg.ev(typeInto(BOX, 'second thought')); await new Promise(r => setTimeout(r, 6000));
+    assert.equal(await pg.ev('window.__old'), true, 'no reload while a box holds unsaved text');
+    await pg.ev(typeInto('#loose', ''));
+    assert.ok(await pg.until(`!window.__old && document.body.dataset.ready === 'inbox' && ${q(BOX)}?.value === 'second thought'`, 30000), 'the box is empty: the page reloaded by itself, the draft is back');
+    assert.equal(await pg.ev(`${q('#newer')}.hidden`), true, 'the new page is as new as its server');
+    assert.match(await pg.ev('location.search'), /project=kestrel&tab=inbox/, 'the same project and page');
+    // the renewal fails (the token route is down) and the server refuses the old token: the words stay, the reason and a reload button stand beside the box
+    await pg.ev(`(() => { const f0 = window.fetch; window.__old = true; window.fetch = (u, o) => { const p = String(u).split('?')[0];
+      if (p === '/api/token') return Promise.reject(new TypeError('Failed to fetch'));
+      if (o?.method === 'POST' && p === '/api/answer') return Promise.resolve(new Response(JSON.stringify({ error: 'Missing dashboard token. Reload the page.', stale_token: true }), { status: 403, headers: { 'content-type': 'application/json' } }));
+      return f0(u, o); }; return true; })()`);
+    await pg.ev(`${q(SEND)}.click(); true`);
+    assert.match(await pg.until(`${q('#q-Q-1 .qanswer .qfail')}?.textContent`), /Not sent: this page is older than the running dashboard[\s\S]*Reload \(your text is kept\)/);
+    assert.equal(await pg.ev(`${q(BOX)}.value`), 'second thought', 'a refused send keeps the text');
+    await pg.ev(`${q('#q-Q-1 .qfail [data-act=reload-keep]')}.click(); true`);
+    assert.ok(await pg.until(`!window.__old && document.body.dataset.ready === 'inbox' && ${q(BOX)}?.value === 'second thought'`, 30000), 'its reload keeps the draft');
+    assert.deepEqual(await said(), ['take the cheap model'], 'the refused words were not sent');
+  } finally { await pg?.close(); await f.done(); }
+});
