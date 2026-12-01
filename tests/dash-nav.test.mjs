@@ -261,3 +261,25 @@ test('the browser: the header holds the pool, the check-ins box and the cog; the
     }
   } finally { await f.done(); }
 });
+
+test('the browser: the go-to box stays inside the page - at 1440, 1100 and 760 px it shows at the end of the bar, wholly inside; at 390 px only the More sheet has it; no sideways scroll; both looks', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture();
+  try {
+    for (const w of [1440, 1100, 760, 390]) {
+      const pg = await openPage([Math.max(w, 500), 900]);
+      try {
+        await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 700 });
+        for (const look of ['norn', 'classic']) {
+          await pg.go(`${f.url}/?project=kestrel&tab=lanes&look=${look}`, 90000);
+          assert.equal(await pg.ev('innerWidth'), w, `${look} ${w}: the width is set`);
+          assert.ok(await pg.ev(`document.documentElement.scrollWidth <= innerWidth`), `${look} ${w}: no sideways scroll`);
+          const box = JSON.parse(await pg.ev(`(() => { const i = document.querySelector('#goto'), r = i.getBoundingClientRect(), t = document.querySelector('#tabs').getBoundingClientRect(); return JSON.stringify({ shown: !!i.offsetParent && r.width > 0, left: r.left, right: r.right, end: t.right - parseFloat(getComputedStyle(document.querySelector('#tabs')).paddingRight) }); })()`));
+          if (w === 390) { assert.equal(box.shown, false, `${look} 390: no box in the bar`); continue; }
+          assert.ok(box.shown, `${look} ${w}: the box shows`);
+          assert.ok(box.right <= w && box.left >= 0, `${look} ${w}: #goto lies wholly inside the page (right ${box.right})`);
+          assert.ok(box.right <= box.end + 0.5, `${look} ${w}: #goto ends inside the bar's padding (right ${box.right}, bar content edge ${box.end})`);
+        }
+      } finally { await pg.close(); }
+    }
+  } finally { await f.done(); }
+});

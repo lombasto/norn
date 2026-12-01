@@ -47,7 +47,18 @@ test('the bar box hides on a phone, the sheet box on a desktop; at 390 px the sh
   assert.match(css, /\.sheet \.goto\{display:none\}/);
   const phone = css.slice(css.indexOf('@media (max-width:700px){header{'));
   assert.match(phone, /\.pagebar \.goto\{display:none\}/); assert.match(phone, /\.sheet \.goto\{display:block[^}]*\}/);
-  assert.match(css, /\.goto input\{[^}]*min-width:0/, 'the input shrinks: no sideways scroll at 390 px');
+  assert.match(css, /\.goto input\[type=search\]\{[^}]*min-width:0/, 'the input shrinks: no sideways scroll at 390 px');
+});
+
+test('the bar box stays inside its form: its input rule outweighs the page-wide input[type=search] width; the box gives way before the tab labels', () => {
+  const css = fs.readFileSync(new URL('../engine/dash/css/base.css', import.meta.url), 'utf8');
+  // the cause of round 2's sideways scroll: input[type=search]{width:260px} (0,1,1) came after a bare `.goto input` (0,1,1) and won
+  const wide = css.indexOf('input[type=search]{background:var(--panel);width:260px}'), own = css.search(/\.goto input\[type=search\]\{width:100%;min-width:0;box-sizing:border-box\}/);
+  assert.ok(wide > 0 && own > 0, 'both rules are there');
+  assert.ok(!/\.goto input\{/.test(css), 'no bare `.goto input{` rule: the later page-wide width would beat it');
+  assert.match(css, /\.goto\{[^}]*flex:0 99 208px;min-width:96px/, 'short of room the box shrinks first, to 96 px');
+  assert.match(css, /@media \(min-width:701px\)\{\.pagebar>a,\.pagebar>button\{min-width:0\}\.pagebar \.bl\{min-width:0;overflow:hidden;text-overflow:ellipsis\}\}/, 'then the tab labels shorten, on a desktop only');
+  assert.ok(!/\.pagebar\{[^}]*overflow:hidden/.test(css), 'not hidden by clipping the bar');
 });
 
 test('index.html sends the parse through the existing jumps: the id chip (ridGo), the run feed, the DLV drawer, the Code file', () => {
