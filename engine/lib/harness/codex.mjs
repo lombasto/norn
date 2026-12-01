@@ -139,6 +139,21 @@ export function chatEvents(line) {
   return [];
 }
 
+/**
+ * settings-models S4: the models the Codex CLI Norn launches is offered: `codex debug models` (the catalogue request every Codex start
+ * makes; no prompt). Never --bundled (the list in the binary, not the account's) and never ~/.codex/models_cache.json (another Codex
+ * client on the machine writes its own version's list there).
+ */
+const models = o => ({ exe: o.exe, args: ['debug', 'models'], timeout_ms: 20000 });
+/** `codex debug models` -> { models: [{ id, label, efforts, hidden, upgrade? }], aliases {} }, or null (not that shape: the source reads down) */
+export function parseModels(text) {
+  const ms = jsonObject(String(text ?? '').trim())?.models;
+  if (!Array.isArray(ms) || !ms.length || !ms.every(m => typeof m?.slug === 'string' && m.slug)) return null;
+  return { aliases: {}, models: ms.map(m => ({ id: m.slug, label: String(m.display_name ?? m.slug),
+    efforts: Array.isArray(m.supported_reasoning_levels) ? m.supported_reasoning_levels.map(x => String(x?.effort ?? x)) : [], hidden: m.visibility === 'hide',
+    ...(typeof m.upgrade?.model === 'string' ? { upgrade: m.upgrade.model } : {}) })) };
+}
+
 // META-INSTRUCTIONS R1: the files Codex CLI loads by itself (developers.openai.com/codex/guides/agents-md): AGENTS.override.md /
 // AGENTS.md from the repo root down to the working dir every session (deeper ones only under them), the user's ~/.codex/AGENTS.md
 // every session (a `norn gen` target: harness-global.md). No imports.
@@ -146,8 +161,8 @@ export const instructions = { family: 'codex', label: 'Codex CLI', repo: ['AGENT
   imports: false, skills: '.codex/skills' };
 
 export default {
-  family: 'codex', caps, instructions, command, profileArgs: () => [], profileGap: "no lean launch flags are mapped for Codex yet: its MCP servers, skills and instructions come from ~/.codex/config.toml and AGENTS.md, with no verified per-run switch - a profile is ignored (today's launch)", parse, endData, feed, chatEvents,
-  // never probed: a probe would spend the Codex plan (a real run proves it)
+  family: 'codex', caps, instructions, command, profileArgs: () => [], profileGap: "no lean launch flags are mapped for Codex yet: its MCP servers, skills and instructions come from ~/.codex/config.toml and AGENTS.md, with no verified per-run switch - a profile is ignored (today's launch)", models, parseModels, parse, endData, feed, chatEvents,
+  // never probed: a probe would spend the Codex plan (a real run proves it). `models` is no probe: `codex debug models` sends no prompt
   probe: () => { throw new Error('Codex is not probed (it would spend the Codex plan; a real run proves it)'); },
   detect: machine => detectExe(machine?.codex?.exe),
   headless: HEADLESS_CORE + ' The brief arrives on stdin; your sandbox is the worktree plus its writable roots: never write outside them.' + HEADLESS_MAIL,

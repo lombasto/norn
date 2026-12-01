@@ -127,3 +127,27 @@ test('the run prompt (oh-handoff S8): a hand-off names its Read-next list; a lan
   }
   assert.match(p({ resumes: 1, handoffFile: '/s/H.md' }), /read its hand-off \/s\/H\.md first, then the files its Read-next list names; re-read other files only when a step needs them/);
 });
+
+// settings-models S4: models(o) = the command that lists a login's models without a turn; parseModels = its answer (fixtures cut from 2026-11-30)
+test('models / parseModels: claude initialize (lean flags, no user message) and codex debug models (never --bundled); an unknown shape is null', () => {
+  const F = path.join(HERE, 'fixtures', 'models'), cl = ADAPTERS.claude, cx = ADAPTERS.codex;
+  const c = cl.models({ exe: 'C:/bin/claude.exe' });
+  assert.deepEqual(c.args, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
+    '--strict-mcp-config', '--setting-sources', 'project,local', '--disable-slash-commands']);
+  assert.deepEqual(JSON.parse(c.stdin), { type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }, 'one control request: no user message');
+  assert.equal(c.timeout_ms, 20000);
+  assert.deepEqual(cx.models({ exe: 'C:/bin/codex.cmd' }), { exe: 'C:/bin/codex.cmd', args: ['debug', 'models'], timeout_ms: 20000 });
+  assert.throws(() => cx.probe({}), /not probed/, 'the Codex probe stays refused');
+  const text = fs.readFileSync(path.join(F, 'claude-initialize.jsonl'), 'utf8'), p = cl.parseModels('{"type":"system","subtype":"hook_started"}\nnot json\n' + text);
+  assert.deepEqual(p.aliases, { default: 'claude-opus-5-5', fable: 'claude-fable-5-2' });
+  assert.deepEqual(p.models.find(m => m.id === 'fable'), { id: 'fable', label: 'Fable 5.2', alias_of: 'claude-fable-5-2', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], hidden: false });
+  assert.deepEqual(p.models.find(m => m.id === 'claude-haiku-4-5-20251001'), { id: 'claude-haiku-4-5-20251001', label: 'Haiku 4.5', efforts: [], hidden: false }, 'a pinned id without effort levels');
+  const withAccount = text.replace('"commands":[]', '"commands":[],"account":{"email":"x@y.z"}');
+  assert.ok(!JSON.stringify(cl.parseModels(withAccount)).includes('x@y.z'), 'only models is read');
+  const q = cx.parseModels(fs.readFileSync(path.join(F, 'codex-debug-models.json'), 'utf8'));
+  assert.deepEqual(q.models.map(m => [m.id, m.hidden, m.upgrade ?? null]), [['gpt-6.1-sol', false, null], ['gpt-6-astra', false, null], ['gpt-reserve', true, null], ['gpt-5.6-terra', false, 'gpt-6.1-terra']]);
+  assert.deepEqual(q.models[0].efforts, ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+  for (const bad of ['', 'garbage', '{"type":"control_response","response":{"response":{"models":{}}}}', '{"type":"control_response","response":{"response":{"models":[{"displayName":"x"}]}}}'])
+    assert.equal(cl.parseModels(bad), null, bad);
+  for (const bad of ['', '{}', '{"models":[]}', '{"models":[{"display_name":"x"}]}', '[1]']) assert.equal(cx.parseModels(bad), null, bad);
+});

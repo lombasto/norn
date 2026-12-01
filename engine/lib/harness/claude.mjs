@@ -69,6 +69,33 @@ function probe(o) {
   return c;
 }
 
+/**
+ * settings-models S4: the models this login is offered, asked without a turn - the `initialize` control request of stream-json mode
+ * (Agent SDK SDKControlInitializeResponse.models). No user message is written, so no model turn runs and no plan usage is spent; stdin
+ * closes after the request and the CLI exits once it has answered. The lean flags load no user settings (hooks), MCP or slash commands.
+ */
+export const MODELS_REQUEST = JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }) + '\n';
+function models(o) {
+  return { exe: o.exe, timeout_ms: 20000, stdin: MODELS_REQUEST, args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
+    ...profileArgs({ mcp: 'none', user_setup: false, skills: false })] };
+}
+/**
+ * The `initialize` answer -> { models: [{ id, label, alias_of?, efforts, hidden }], aliases { alias: id } }, or null (not that shape:
+ * the source reads down). Only `models` is read: the answer's account block is never kept. An entry whose value is not its
+ * resolvedModel is an alias (`default`, `opus`, ...).
+ */
+export function parseModels(text) {
+  for (const l of String(text ?? '').split(/\r?\n/)) {
+    const j = jsonObject(l.trim()), ms = j?.type === 'control_response' ? j.response?.response?.models : undefined;
+    if (ms === undefined) continue;
+    if (!Array.isArray(ms) || !ms.length || !ms.every(m => typeof m?.value === 'string' && m.value && (m.resolvedModel === undefined || typeof m.resolvedModel === 'string'))) return null;
+    const list = ms.map(m => { const to = m.resolvedModel || m.value;
+      return { id: m.value, label: String(m.displayName ?? m.value), ...(to !== m.value ? { alias_of: to } : {}), efforts: Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels.map(String) : [], hidden: false }; });
+    return { models: list, aliases: Object.fromEntries(list.filter(m => m.alias_of).map(m => [m.id, m.alias_of])) };
+  }
+  return null;
+}
+
 const num = v => (Number.isFinite(v) ? v : null);
 /** normalized: { session_id, model, is_error, usage { input, cache_read, cache_write, output }, cost_usd } */
 function parse(text) {
@@ -208,7 +235,7 @@ export const instructions = { family: 'claude', label: 'Claude Code', repo: ['CL
   verified: { version: '2.1.314', date: '2026-11-14', source: 'code.claude.com/docs memory (META-PRACTICE-P1 check 23: re-check on a CLI update)' } };
 
 export default {
-  family: 'claude', caps, instructions, mailHook: true, command, profileArgs, probe, parse, endData, feed, chatCommand, chatEvents,
+  family: 'claude', caps, instructions, mailHook: true, command, profileArgs, probe, models, parseModels, parse, endData, feed, chatCommand, chatEvents,
   detect: machine => detectExe(machine?.claude?.exe),
   headless: HEADLESS_CORE + HEADLESS_HOOK_MAIL + ' Tools: Claude Code tools; Bash is Git Bash (POSIX). Never end a turn waiting for a background job (it dies with you).',
 };
