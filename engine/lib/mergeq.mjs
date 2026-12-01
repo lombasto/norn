@@ -533,8 +533,7 @@ async function mergeqPass({ stateDir, project = {}, locksDir, git = makeGit(), n
       let k = 0;
       const gateAt = async (commit, label) => {
         git(cfg.scratch, ['checkout', '--quiet', '--force', '--detach', commit]);
-        return gateRunner(cfg.gate, { cwd: cfg.scratch, state: stateDir, log: path.join(mqDir(stateDir), `batch-${n}-gate-${++k}-${label}.log`), locksDir,
-          cases: { dir: cacheDirOf(stateDir), state: stateDir, home: path.join(cfg.scratch, subdirOf(project)), run: `mq/batch-${n}` } });   // RM-b-20 S3: the full suite's pytest case times
+        return gateRunner(cfg.gate, { cwd: cfg.scratch, state: stateDir, log: path.join(mqDir(stateDir), `batch-${n}-gate-${++k}-${label}.log`), locksDir, cases: { dir: cacheDirOf(stateDir), state: stateDir, home: path.join(cfg.scratch, subdirOf(project)), run: `mq/batch-${n}` } });   // RM-b-20 S3: the full suite's pytest case times
       };
       // skip: the members merged clean (buildBatch drops a conflicting pick), so nothing runs; the MERGE stage keeps its smoke
       const res = skip ? { status: 'green', runs: [], green_prefix: b.members.length } : await gateBatch(b, gateAt);
