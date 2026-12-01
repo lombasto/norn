@@ -407,8 +407,11 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
     else { cause = 'no-start'; why = `no heartbeat for ${Math.round(age / 1000)} s: the run never started`; }
     const ev = DEAD_CAUSES.includes(cause) ? endEvidence(state, it) : null;   // a finished run is ended, never lost
     if (ev && endFromEvidence(state, it, ev)) continue;
-    if (DEAD_CAUSES.includes(cause)) why += bootWords(state, it);   // supervisor-trace S1: what node said on the way down
-    if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started }) })) lost.push(it.id);
+    const said = DEAD_CAUSES.includes(cause) ? bootWords(state, it) : '';
+    why += said;   // supervisor-trace S1: what node said on the way down
+    // RM-a-90: a supervisor gone with no word from node was killed from outside (a tree kill of a reused parent pid): external, as an exit 143
+    const external = cause === 'gone' && !said.startsWith('; boot:');
+    if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), ...(external ? { external_term: true } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started }) })) lost.push(it.id);
   }
   return lost;
 }
@@ -456,7 +459,7 @@ export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
     const ev = endEvidence(state, it);   // the end its supervisor could not record, else a crash
     if (ev) { if (endFromEvidence(state, it, ev)) out.push(it.id); continue; }
     const why = `lost: ${it.lost?.why ?? 'no heartbeat'}; supervisor and executor gone, no end record`;
-    if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause }) } })) continue;
+    if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause, external_term: it.lost?.external_term }) } })) continue;
     try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ }
     dropEmptyBoot(state, it);
     out.push(it.id);
