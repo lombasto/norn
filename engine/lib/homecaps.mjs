@@ -8,9 +8,9 @@ import path from 'node:path';
 import { mergeWorkers } from './runs.mjs';
 import { shareOf } from './share.mjs';
 import { HOME_RE } from './records.mjs';
+import { cap } from './headcount.mjs';
 
 export const CAPS_FILE = 'caps.json';
-const int = v => (Number.isInteger(v) ? v : null);
 // the machine-wide caps, the rest of the budget's max_* keys are each executor's own cap (max_astra, max_sol, max_<typed executor>)
 const POOL = ['max_claude_workers', 'max_codex'];
 const ownCaps = b => Object.fromEntries(Object.keys(b ?? {}).filter(k => k.startsWith('max_') && !POOL.includes(k) && Number.isInteger(b[k])).sort().map(k => [k, b[k]]));
@@ -18,8 +18,8 @@ const ownCaps = b => Object.fromEntries(Object.keys(b ?? {}).filter(k => k.start
 /** the caps in force for `project` on home `home` (budget = the machine budget dispatch reads): a missing cap = null = no cap */
 export function effectiveCaps({ budget, project, home, now = Date.now() }) {
   const { reserve, ceiling } = shareOf(budget, project);
-  return { at: new Date(now).toISOString(), home, project, max_claude_workers: int(budget?.max_claude_workers), merge_workers: mergeWorkers(budget),
-    max_codex: int(budget?.max_codex), accounts: ownCaps(budget), reserve, ceiling };
+  return { at: new Date(now).toISOString(), home, project, max_claude_workers: cap(budget?.max_claude_workers), merge_workers: mergeWorkers(budget),
+    max_codex: cap(budget?.max_codex), accounts: ownCaps(budget), reserve, ceiling };
 }
 
 const bare = c => JSON.stringify({ ...c, at: undefined });

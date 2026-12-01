@@ -151,7 +151,7 @@ export function publishHome(cfg0, o = {}) {
     return withLock(path.join(cfg.dir, 'home.lock'), () => {
       const stopped = fs.existsSync(at(cfg, 'stopped')) ? fs.readFileSync(at(cfg, 'stopped'), 'utf8').trim() : null;
       if (stopped) return { stopped };
-      publishCaps(cfg, o.now ?? Date.now());
+      publishCaps(cfg, now);
       const m = readJsonS(at(cfg, 'manifest')), { files, stat } = homeWalk(cfg), unchanged = m && same(m.files || {}, stat);
       if (idle(m, files, stat)) return { noop: true };
       const held = Object.fromEntries([...files].filter(([rel]) => rel.endsWith('/seen.json')).map(([rel, abs]) => [rel, heldOf(abs)]));

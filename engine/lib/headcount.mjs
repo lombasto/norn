@@ -10,7 +10,8 @@ import { mergeWorkers } from './runs.mjs';
 
 export const KINDS = ['claude', 'merge', 'codex', 'checkin'];
 const zero = () => Object.fromEntries(KINDS.map(k => [k, 0]));
-const cap = v => (Number.isInteger(v) ? v : null);
+/** a cap as a number, or null (unset or not an integer = no cap); homecaps.mjs publishes with it */
+export const cap = v => (Number.isInteger(v) ? v : null);
 const minutes = (now, at) => { const t = Date.parse(at ?? ''); return Number.isFinite(t) ? Math.max(0, Math.round((now - t) / 60e3)) : null; };
 const isCodex = d => String(d?.executor ?? '').startsWith('codex') || capsOfRun(d).includes('max_codex');
 const onClaude = d => capsOfRun(d).includes('max_claude_workers');
