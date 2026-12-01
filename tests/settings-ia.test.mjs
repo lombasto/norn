@@ -211,6 +211,7 @@ test('the routing model rows read their words: no bare id, no "(default)"', asyn
     assert.match(crit, /<option value="gpt-6\.1-sol">GPT-6\.1-Sol · pinned<\/option>/);
     for (const k of Object.keys(d.settings.reduce((o, s) => (/^policy\.executors\.[a-z_]+\.model$/.test(s.key) && (o[s.key] = 1), o), {}))) {
       const t = sel(k); assert.ok(!t.includes('(default)') && !/>fable</.test(t), k);
+      assert.ok(!sel(k.replace(/model$/, 'effort')).includes('(default)'), 'its effort blank reads its words');
     }
     assert.match(sel('checkin_model'), /<option value="claude-opus-5-5"[^>]*>Opus 5\.5 · pinned<\/option>/);
   } finally { await f.done(); }

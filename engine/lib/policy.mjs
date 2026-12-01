@@ -441,6 +441,7 @@ export function settingsView(b,extra={}){const f=withDefaults(b),pv=extra.provid
     const opts=m?{options:s.options.filter(o=>o===value||allowedClasses(f.policy,o,pv).includes(m[1]))}
       :wk?{options:s.options.filter(o=>o===value||!(wk==='model'?modelBelow(o,fl.model):effortBelow(o,fl.effort)))}:{};
     if(MODEL_ROW.test(s.key))Object.assign(opts,modelWords({...s,...opts},f,value,extra));
+    else if(/^policy\.executors\.[a-z_]+\.effort$/.test(s.key))opts.labels={'':'the executor default'};   // the routing line's blank effort says what it means
     const dv=dflt[s.key],modified=dv!==undefined&&value!==undefined&&JSON.stringify(dv)!==JSON.stringify(value);
     return {...s,...opts,scope,value,section:sectionOf(s),default:dv,modified,basic:BASIC_KEYS.includes(s.key)||s.key.startsWith(SHARE_KEY+'.'),   // fair-slots 8a: every project's share on the Basic screen
     home:scope==='file'?(extra.quietFile??'(rules file)'):scope==='project'?'project.json '+s.key:'machine budget.json '+s.key};});}
