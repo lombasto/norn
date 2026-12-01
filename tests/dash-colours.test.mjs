@@ -54,6 +54,31 @@ test('stage NAV item 5: the codex chip is ink text + a purple marker (AA in ever
   assert.match(html, /select,button,input\{[^}]*border:1px solid var\(--field-line\)/, 'fields draw their border with --field-line');
 });
 
+test('RM-b-12 S3: a directive id link is ink text on --codex-bg with the purple as its border marker (AA text, >= 3:1 marker) in every look', () => {
+  assert.match(html, /a\.rid\.r-dir\{background:var\(--codex-bg\);color:var\(--ink\);border-color:var\(--codex\)\}/, 'the codex chip form (A-04)');
+  assert.ok(!/r-dir[^{]*\{[^}]*color:\s*var\(--codex\)/.test(`${html.replace(/border-color:var\(--codex\)/g, '')}\n${norn}`), 'no rule puts the purple back on the text');
+  for (const [name, t] of Object.entries(THEMES)) {
+    const c = contrast(t['--ink'], t['--codex-bg']), m = contrast(t['--codex'], t['--codex-bg']);
+    assert.ok(c >= 4.5, `${name}: directive link ink on --codex-bg is ${c.toFixed(2)}:1 (< 4.5)`);
+    assert.ok(m >= 3, `${name}: the directive link's border --codex on --codex-bg is ${m.toFixed(2)}:1 (< 3, WCAG 1.4.11)`);
+  }
+});
+
+test('RM-b-12 S2: pair.html (self-contained) carries the dashboard\'s own --accent / --on-accent in all four looks, never its --bad', () => {
+  const pair = fs.readFileSync(path.join(D, 'pair.html'), 'utf8');
+  const PAIR = {
+    'classic light': grab(pair, /\n\s*:root\[data-ground=light\] \{([^}]*)\}/),
+    'classic dark': grab(pair, /\n\s*:root\[data-ground=dark\] \{([^}]*)\}/),
+    'norn dark': grab(pair, /:root\.norn\[data-ground=dark\] \{([^}]*)\}/),
+    'norn light': grab(pair, /:root\.norn\[data-ground=light\] \{([^}]*)\}/),
+  };
+  for (const [name, p] of Object.entries(PAIR)) {
+    for (const k of ['--accent', '--on-accent']) assert.equal(p[k], THEMES[name][k], `${name}: pair.html ${k} is the dashboard's`);
+    assert.notEqual(p['--accent'], p['--bad'], `${name}: pair.html's accent is not its bad red`);
+  }
+  for (const name of ['classic light', 'classic dark']) for (const k of ['--gold', '--bevel']) assert.equal(PAIR[name][k], PAIR[name]['--accent'], `${name}: ${k} (focus ring / bevel) is the classic accent`);
+});
+
 test('stage NAV item 5: a pressed filter chip is outlined in the run hue with ink text in both looks, never amber', () => {
   const rules = [...`${html}\n${norn}`.matchAll(/\.hf\[aria-pressed=true\]\s*\{([^}]*)\}/g)].map(m => m[1]);
   assert.ok(rules.length >= 1, 'a pressed .hf rule');
