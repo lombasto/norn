@@ -1,12 +1,28 @@
 // The Lanes page's handlers (stage NAV moved them from index.html): data-act -> fn(el, c); index.html dispatches every click on a
 // [data-act] through one registry (pages/*-acts.mjs `acts`), c = { S, render, get, post, $, go, act, err, tabUrl, lanesRepaint, runsRepaint, feedGo }.
 import { laneKey } from './lanes.mjs';
+// ui-pass S3: a link keeps the place - the open lane row (&lane=), a jumped-to record (&rec=) or question (&q=). S.place = { tab, id } is
+// the one place of the page it was found on: tabUrl writes it, the start and Back / Forward read it back (index.html placeSet)
+const PLACE = { lanes: 'lane', records: 'rec', inbox: 'q' }, PLACE_EL = { lanes: 'lane-', records: 'rec-', inbox: 'q-' };
+export const placeOf = (tab, q) => { const id = PLACE[tab] && q.get(PLACE[tab]); return id ? { tab, id } : null; };
+export const placeQs = (tab, at) => (at?.tab === tab && PLACE[tab] ? `&${PLACE[tab]}=${encodeURIComponent(at.id)}` : '');
+/** the element a place points at: a lane's row, a record's row, a question's card */
+export const placeEl = at => (at ? PLACE_EL[at.tab] + at.id : null);
+/** a linked lane in the rows: its group shown, no type filter hiding it, its row open; true when the board must repaint */
+export function laneAt(S, lanes) {
+  const l = S.place?.tab === 'lanes' && lanes.find(x => x.name === S.place.id); if (!l) return false;
+  const k = laneKey(l.project, l.name), hidden = !S.laneShow.has(l.board) || (S.laneType && S.laneType !== (l.lane_type?.type ?? 'no type'));
+  if (!hidden && S.laneOpen.has(k)) return false;
+  S.laneShow.add(l.board); if (hidden) S.laneType = null; S.laneOpen.add(k); return true;
+}
+/** a row opened or closed: the last opened row is the place (&lane=); closing it drops the place */
+const laneMark = (S, lane, on, tabUrl) => { if (on) S.place = { tab: 'lanes', id: lane }; else if (S.place?.tab === 'lanes' && S.place.id === lane) S.place = null; history.replaceState(null, '', tabUrl()); };
 const P = f => (b, c) => f(b.dataset, b.dataset.project, c, b);
 // stage LANES: a row opens in place (S.laneOpen keeps it open through a stream repaint); the chevron and Esc close it
 const setOpen = (b, on) => { const r = b.closest('.lrow'); b.setAttribute('aria-expanded', on); b.setAttribute('aria-label', `${on ? 'Close' : 'Open'} ${b.dataset.lane}`); r.querySelector('.lexp').hidden = !on; };
 export const acts = {
   'lane-feed': P((d, p, { feedGo }) => { feedGo(d.project || p, d.run); }),   // a Lanes row's Feed: the run URL (?tab=runs&run=), so Back returns to Lanes
-  'lane-open': P((d, p, { S }, b) => { const k = laneKey(p, d.lane), on = !S.laneOpen.has(k); if (on) S.laneOpen.add(k); else S.laneOpen.delete(k); setOpen(b, on); }),
+  'lane-open': P((d, p, { S, tabUrl }, b) => { const k = laneKey(p, d.lane), on = !S.laneOpen.has(k); if (on) S.laneOpen.add(k); else S.laneOpen.delete(k); setOpen(b, on); laneMark(S, d.lane, on, tabUrl); }),
   // lane-outputs: a row's Details opens the lane's findings, outputs, rulings and PRs above the board (GET /api/lane); a file in it opens
   // in place through the Docs reader's path route (the one path guard); a second tap on Details closes it
   'lane-detail': P((d, p, { S, get, $, lanesRepaint }) => { const k = laneKey(p, d.lane); if (S.laneDetail === k) { S.laneDetail = null; lanesRepaint(); return; }
@@ -40,8 +56,8 @@ function brAct(verb, d, p, { S, post, act }) {
     S.brUndo = { project: p, verb, undo: r.undo, text: verb === 'delete' ? `Deleted ${what}.` : verb === 'rmwt' ? `Removed the worktree ${what}.` : `Adopted ${what} into lane ${r.lane}.` }; });
 }
 /** Esc inside an open lane row closes it and gives the focus back to its chevron; true when it did */
-export function laneEsc(e, { S }) {
+export function laneEsc(e, { S, tabUrl }) {
   const r = e.target.closest?.('.lrow'), b = r?.querySelector('.lopen');
   if (!b || b.getAttribute('aria-expanded') !== 'true') return false;
-  S.laneOpen.delete(laneKey(b.dataset.project, b.dataset.lane)); setOpen(b, false); b.focus(); return true;
+  S.laneOpen.delete(laneKey(b.dataset.project, b.dataset.lane)); setOpen(b, false); laneMark(S, b.dataset.lane, false, tabUrl); b.focus(); return true;
 }
