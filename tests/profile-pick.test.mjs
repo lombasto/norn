@@ -113,11 +113,15 @@ test('Review changes lists each change in plain words and flags a recorded rulin
     assert.ok(by.max_astra.flags.some(x => /retired/.test(x) && /codex-astra/.test(x)), JSON.stringify(by.max_astra.flags));
     assert.ok(by['policy.fallbacks.claude_over_guard'].flags.some(x => /retired/.test(x)));
     assert.deepEqual(by.max_claude_workers.flags, []);
-    // the check-in floor: a check-in model / effort below it is flagged (a warning, not a refusal); one at or above it is not
+    // the check-in floor (Sonnet 5.5 at medium since Q-a-111): a check-in setting below it is flagged (a warning, not a refusal), one at
+    // or above it is not. Sonnet 5.5 is the floor itself and the lowest model Settings offers, so only the low effort is flagged here
     const ck = await f.post('/api/settings/review', { project: 'kestrel', version: g.version, changes: { checkin_model: 'claude-sonnet-5-5', checkin_effort: 'low' } });
     assert.equal(ck.status, 200, JSON.stringify(ck.data));
-    for (const l of ck.data.lines) assert.ok(l.flags.some(x => /below the check-in floor \(claude-opus-5-5, effort medium\)/.test(x)), JSON.stringify(l));
-    const ok = await f.post('/api/settings/review', { project: 'kestrel', version: g.version, changes: { checkin_model: 'claude-opus-5-5', checkin_effort: 'high' } });
+    const cb = Object.fromEntries(ck.data.lines.map(l => [l.key, l]));
+    assert.ok(cb.checkin_effort.flags.some(x => /below the check-in floor \(claude-sonnet-5-5, effort medium\)/.test(x)), JSON.stringify(cb.checkin_effort));
+    assert.deepEqual(cb.checkin_model.flags, [], JSON.stringify(cb.checkin_model));
+    const ok = await f.post('/api/settings/review', { project: 'kestrel', version: g.version, changes: { checkin_model: 'claude-sonnet-5-5', checkin_effort: 'high' } });
+    assert.deepEqual(ok.data.lines.map(l => l.key).sort(), ['checkin_effort', 'checkin_model']);
     for (const l of ok.data.lines) assert.deepEqual(l.flags, [], JSON.stringify(l));
     assert.equal(fs.readFileSync(f.budgetFile, 'utf8'), JSON.stringify(RETIRED, null, 2) + '\n', 'review writes nothing');
   } finally { await f.done(); }

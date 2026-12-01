@@ -29,6 +29,18 @@ function input(s) {
   if (s.scope === 'file') return `<span class="small mono">${esc(s.value)}</span>`;
   return `<input type="text" ${attrs} value="${esc(ctlVal(s.value))}" placeholder="unset" class="text">`;
 }
+// settings-models S5: a model row's one chip slot (policy.mjs s.chip: "not offered to this account" warn, "newer: <label>" plain); a
+// cell without a chip keeps its slot empty, and the cell wraps at 390 px (css .mchip)
+const modelSlot = s => (s.chip !== undefined ? `<span class="mchip">${s.chip ? chip(s.chip.kind === 'warn' ? 'warn' : 'idle', s.chip.text) : ''}</span>` : '');
+// S5: one line per harness under the Executors & models head - the list the chips stand on, its date, a warning after 48 h without a
+// good refresh - and Refresh now (a POST: index.html models-refresh; a GET spawns nothing)
+function listsLine(d) {
+  const ls = d.model_lists || [];
+  if (!ls.length) return '';
+  const li = l => `<li data-harness="${esc(l.harness)}">${esc(l.text)}${l.stale ? ` ${chip('warn', 'no good refresh in 48 h')}` : ''}</li>`;
+  return `<div class="srow" id="set-model-lists" data-basic="1" data-search="model list offered refresh available ${esc(ls.map(l => l.text).join(' ').toLowerCase())}" data-mod="0"><div class="sl"><b>Model lists</b><span class="help">What each harness offers this account; the chips on the model rows stand on these lists.</span><ul class="small model-lists">${ls.map(li).join('')}</ul></div>
+    <div class="sc"><button class="ghost" data-act="models-refresh">Refresh now</button><span class="small mute" id="models-refresh-out" role="status"></span></div></div>`;
+}
 const modChip = s => s.modified ? ` <span class="mod" title="default ${esc(showVal(s.default))}">modified</span>` : '';
 const resetBtn = s => s.default !== undefined && !s.readonly && s.scope !== 'file'
   ? `<button class="ghost reset" data-act="set-reset" data-for="${esc(s.key)}" data-default="${esc(JSON.stringify(s.default))}" title="Reset to the default ${esc(showVal(s.default))}"${s.modified ? '' : ' hidden'}>&#8634;</button>` : '';
@@ -36,12 +48,51 @@ const tip = s => esc(`${s.key} (${s.scope === 'machine' ? 'machine, all projects
 // settings-models S1: the tag names the project a project row belongs to; a machine row says it is every project's
 const scopeTag = (s, p) => `<span class="tag" title="${esc(s.home ?? '')}">${s.scope === 'machine' ? 'machine · all projects' : s.scope === 'project' ? `project ${esc(p)}` : 'rules file'}</span>`;
 function row(s, p) {
-  return `<div class="srow${s.modified ? ' modrow' : ''}" id="set-${esc(s.key)}"${s.basic ? ' data-basic="1"' : ''} data-search="${esc(searchText(s))}" data-mod="${s.modified ? 1 : 0}"><div class="sl"><label for="in-${esc(s.key)}" title="${tip(s)}"><b>${esc(s.label)}</b></label>${modChip(s)} ${scopeTag(s, p)}<span class="key">${esc(s.key)}</span><span class="help">${esc(s.help)}${s.recommended ? ` <span class="rec">Recommended: ${esc(s.recommended)}.</span>` : ''}</span></div><div class="sc">${input(s)}${resetBtn(s)}</div></div>`;
+  return `<div class="srow${s.modified ? ' modrow' : ''}" id="set-${esc(s.key)}"${s.basic ? ' data-basic="1"' : ''} data-search="${esc(searchText(s))}" data-mod="${s.modified ? 1 : 0}"><div class="sl"><label for="in-${esc(s.key)}" title="${tip(s)}"><b>${esc(s.label)}</b></label>${modChip(s)} ${scopeTag(s, p)}<span class="key">${esc(s.key)}</span><span class="help">${esc(s.help)}${s.recommended ? ` <span class="rec">Recommended: ${esc(s.recommended)}.</span>` : ''}</span></div><div class="sc">${input(s)}${resetBtn(s)}${modelSlot(s)}</div></div>`;
 }
-function inlineGroup(cat, sub, x, items, extra, p) {
+function inlineGroup(cat, sub, x, items, extra, p, under = '') {
   const short = s => String(s.label).replace(/^[^:]+:\s*/, ''), mod = items.some(s => s.modified);
-  const cells = items.map(s => `<span class="mini" id="set-${esc(s.key)}" title="${tip(s)}"><span><label for="in-${esc(s.key)}">${esc(short(s))}</label>${modChip(s)}</span><span>${input(s)}${resetBtn(s)}</span></span>`).join('');
-  return `<div class="srow inline${mod ? ' modrow' : ''}" id="grp-${esc([cat.id, sub.id, x.id].join('-'))}" data-search="${esc([x.label, ...items.map(searchText)].join(' ').toLowerCase())}" data-mod="${mod ? 1 : 0}"><div class="sl"><b>${esc(x.label)}</b>${extra} ${scopeTag(items[0], p)}<span class="help">${esc(items[0].help)}</span></div><div class="sc">${cells}</div></div>`;
+  const cells = items.map(s => `<span class="mini" id="set-${esc(s.key)}" title="${tip(s)}"><span><label for="in-${esc(s.key)}">${esc(short(s))}</label>${modChip(s)}</span><span>${input(s)}${resetBtn(s)}${modelSlot(s)}</span></span>`).join('');
+  return `<div class="srow inline${mod ? ' modrow' : ''}" id="grp-${esc([cat.id, sub.id, x.id].join('-'))}" data-search="${esc([x.label, ...items.map(searchText)].join(' ').toLowerCase())}" data-mod="${mod ? 1 : 0}"><div class="sl"><b>${esc(x.label)}</b>${extra} ${scopeTag(items[0], p)}<span class="help">${esc(items[0].help)}</span>${under}</div><div class="sc">${cells}</div></div>`;
+}
+// settings-models S6 + S8: a launch with the class takes the routing row, an explicit --model wins (and a run without --class never
+// reads it), so each class row says what its last runs ran on (server.mjs routingRuns)
+// and a warn chip when the most used model is not the row's; the line wraps under the row's name at 390 px (css .ranline)
+function ranLine(d, cls) {
+  const r = d.routing_runs?.[cls];
+  if (!r) return '';
+  const words = r.n ? `last ${r.n} run${r.n === 1 ? '' : 's'}: ${r.runs.map(g => `${g.n} on ${esc(g.label)}`).join(', ')}` : 'no runs yet';
+  return `<span class="ranline small mute" data-ran="${esc(cls)}">${words}${r.differs ? ` ${chip('warn', 'differs from this row')}` : ''}</span>`;
+}
+// S6: the routing head names its project (routing is saved per project) and the others that have their own
+const others = ns => (ns.length === 1 ? `${esc(ns[0])} has its own` : `${ns.slice(0, -1).map(esc).join(', ')} and ${esc(ns.at(-1))} have their own`);
+const routingHead = (x, d) => { const ns = (d.routing_peers || []).map(q => q.name);
+  return `<h3 id="routing-head">${esc(x.label)} of ${esc(d.project)}.${ns.length ? ` ${others(ns)}.` : ''}${x.help ? ` <span class="help">${esc(x.help)}</span>` : ''}</h3>`; };
+/**
+ * S6 "Copy model and effort from": the form changes that take another project's routing (`peer` of server.mjs routingPeers) into
+ * this one's nine rows -> { changes, partial }. Model and effort are copied when this project's cell offers the value, the executor
+ * only when this project offers that executor; partial names each row not copied whole. Nothing is saved (Review + Save stay the human step).
+ */
+export function copyFrom(d, peer) {
+  const opts = k => d.settings.find(s => s.key === k)?.options ?? [], changes = {}, partial = [];
+  for (const [c, r] of Object.entries(peer.rows)) {
+    const miss = [];
+    for (const f of ['executor', 'model', 'effort']) {
+      const k = `policy.executors.${c}.${f}`;
+      if (opts(k).includes(r[f])) changes[k] = r[f]; else miss.push(`${f} ${r[f] || '(blank)'}`);
+    }
+    if (miss.length) partial.push(`${r.label}: ${miss.join(', ')} not offered here`);
+  }
+  return { changes, partial };
+}
+// S6: one line per other registered project (same as here / N rows differ; its name switches the project) and the copy control
+function peersPane(d) {
+  const ps = d.routing_peers || [];
+  if (!ps.length) return '';
+  const li = q => `<li data-peer="${esc(q.name)}"><button class="peerlink" data-act="set-project" data-project="${esc(q.name)}">${esc(q.name)}</button>: ${q.differs ? `${q.differs} row${q.differs === 1 ? '' : 's'} differ${q.differs === 1 ? 's' : ''}` : 'same as here'}</li>`;
+  const fill = JSON.stringify(Object.fromEntries(ps.map(q => [q.name, copyFrom(d, q)])));
+  return `<div class="srow" id="set-routing-peers" data-basic="1" data-search="routing other projects compare copy model effort ${esc(ps.map(q => q.name).join(' '))}" data-mod="0"><div class="sl"><b>Other projects</b><span class="help">Each project keeps its own routing.</span><ul class="small routing-peers">${ps.map(li).join('')}</ul></div>
+    <div class="sc"><label>Copy model and effort from <select data-set-copy data-copy="${esc(fill)}">${ps.map(q => `<option value="${esc(q.name)}">${esc(q.name)}</option>`).join('')}</select></label><button class="ghost" data-act="set-copy">Fill in</button><span class="small mute" id="set-copy-note" role="status"></span></div></div>`;
 }
 function filesPane(d) {
   const tg = d.targets.map(t => `<div class="item">${t.exists ? chip('ok', `${t.markers.length} markers`) : chip('bad', 'missing')}<span class="mono small">${esc(t.file)}</span>${t.markers.length ? `<span class="small mute">${esc(t.markers.join(', '))}</span>` : ''}</div>`).join('');
@@ -217,10 +268,11 @@ export function settings(d, ctx) {
     const subs = c.info ? (c.id === 'notify' ? notifyPane(d) + remotePane(d.remote) : filesPane(d)) : c.subs.map(x => {
       if (x.pane) return syncPane(x, d, ctx);
       const items = d.settings.filter(s => at(s) === `${c.id}/${x.id}` || at(s).startsWith(`${c.id}/${x.id}/`));
-      const body = x.subs ? x.subs.map(y => { const g = items.filter(s => s.section[2] === y.id); return g.length ? (x.inline ? inlineGroup(c, x, y, g, x.id === 'routing' ? guardChip(guardOn(d.guard, r => r.type === 'models' && r.cls === y.id), { tab: 'spend', sub: 'advice' }) : '', d.project) : g.map(s => row(s, d.project)).join('')) : ''; }).join('') : items.map(s => row(s, d.project)).join('');
-      return `<div class="ssub${x.danger ? ' danger' : ''}" id="sub-${esc(c.id)}-${esc(x.id)}"><h3>${esc(x.label)}${x.help ? ` <span class="help">${esc(x.help)}</span>` : ''}</h3>${x.id === 'capacity' ? capPane(d) : ''}${body}</div>`;
+      const body = x.subs ? x.subs.map(y => { const g = items.filter(s => s.section[2] === y.id); return g.length ? (x.inline ? inlineGroup(c, x, y, g, x.id === 'routing' ? guardChip(guardOn(d.guard, r => r.type === 'models' && r.cls === y.id), { tab: 'spend', sub: 'advice' }) : '', d.project, x.id === 'routing' ? ranLine(d, y.id) : '') : g.map(s => row(s, d.project)).join('')) : ''; }).join('') : items.map(s => row(s, d.project)).join('');
+      const head = x.id === 'routing' ? routingHead(x, d) : `<h3>${esc(x.label)}${x.help ? ` <span class="help">${esc(x.help)}</span>` : ''}</h3>`;
+      return `<div class="ssub${x.danger ? ' danger' : ''}" id="sub-${esc(c.id)}-${esc(x.id)}">${head}${x.id === 'capacity' ? capPane(d) : ''}${body}${x.id === 'routing' ? peersPane(d) : ''}</div>`;
     }).join('');
-    return `<section class="scat" id="cat-${esc(c.id)}" data-cat="${esc(c.id)}"${c.id === sel ? '' : ' hidden'}><h2>${esc(c.label)}</h2><p class="small mute">${esc(c.help)}</p>${subs}</section>`;
+    return `<section class="scat" id="cat-${esc(c.id)}" data-cat="${esc(c.id)}"${c.id === sel ? '' : ' hidden'}><h2>${esc(c.label)}</h2><p class="small mute">${esc(c.help)}</p>${c.id === 'executors' ? listsLine(d) : ''}${subs}</section>`;
   }).join('');
   const level = ctx.setLevel ?? 'basic', more = levelCounts(d).sections;
   const navMore = more ? `<button class="navmore" id="set-navmore" data-set-level="all"${level === 'basic' ? '' : ' hidden'}>${more} more sections in All</button>` : '';

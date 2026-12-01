@@ -2,7 +2,8 @@
 // `class_basis`); a run recorded before that is inferred at read time by the same rules and marked inferred, never stored back.
 // The class table = the policy's work classes (policy.mjs WORK_CLASSES) + the coordinator roles (check-ins, merges, audit, chat).
 // basis = how the class was decided:
-//   given   the launch named it (--class, norn_run class, delegate / ask, a flow step)
+//   given   the launch named it (--class, norn_run class, delegate / ask, a flow step); such a launch with no --model / --effort
+//           takes the class's routing row (settings-models S8: launchpolicy.mjs rowFor; the record's from_row)
 //   role    a coordinator role (check-in major / minor by its tick class; the adopt read = audit)
 //   stage   the stage says it (MERGE; PLAN / SPEC; DIAG; REVIEW; DOCS / PUBLISH)
 //   agent   the role agent: *-planner = planning, *-runner = docs, *-implementer = implementation (critical on a policy critical lane)

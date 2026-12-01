@@ -9,15 +9,21 @@ import { ADAPTERS } from './harness/index.mjs';
 import { floorOf, floorText, modelBelow, effortBelow, claudeRank, CHECKIN_FLOOR_TEXT, checkinBelow } from './floor.mjs';
 import { BILLING_NAMES, isApi, usdCap } from './billing.mjs';
 import { SHARE_KEY, RESERVE, CEILING, sharesProblem } from './share.mjs';
-import { BUILT_IN, modelInfo, labelOf, routingModels, defaultModel, workerModels, coordinatorModels, newestPerFamily } from './models.mjs';
+import { priceOf } from './livecost.mjs';
+import { BUILT_IN, modelInfo, labelOf, routingModels, defaultModel, workerModels, coordinatorModels, newestPerFamily, modelChip } from './models.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 const EFFORTS=['low','medium','high','xhigh'];
 const OPUS=BUILTIN.claude.model,SOL=BUILTIN['codex-sol'].model,CHEAP=BUILT_IN.defaults.claude_cheap;   // the default ids: the catalogue's defaults (models.mjs)
 // the model rows read the catalogue: a worker row every Claude alias and id, a coordinator row (check-in, minor check-in, chat) the
-// coordinator ids (owner Q2), the minimum worker model the newest id of each family
+// coordinator ids (Opus, Sonnet, Fable: Q-a-112), the minimum worker model the newest id of each family
 const WORKER_MODELS=workerModels(BUILT_IN),COORD_MODELS=coordinatorModels(BUILT_IN),MIN_MODELS=newestPerFamily(BUILT_IN);
+// Q-a-112: a coordinator row offering Fable says what Fable costs against Opus, from the price table (livecost PRICES), never a typed ratio
+export const FABLE_COST=(()=>{const f=priceOf('fable'),o=priceOf('opus'),lab=a=>modelInfo(BUILT_IN,a).label,by=new Map();
+  for(const [k,w] of [['input','input'],['output','output'],['cache_read','cache read']]){const r=+(f[k]/o[k]).toFixed(2);by.set(r,[...(by.get(r)||[]),w]);}
+  const parts=[...by].map(([r,ws],i)=>`${r===1?`the same${i?'':` as ${lab('opus')}`}`:`${r}x${i?'':` ${lab('opus')}`}`} per ${ws.join(' and ')} token`);
+  return `${lab('fable')} costs ${parts.join(' and ')} (list prices).`;})();
 // CHECKIN-V2 piece 4: the check-in executors = the built-ins whose harness adapter attaches the meta MCP server (caps.mcp); a
 // non-claude one runs only under checkin_executor_trial (auto-fallback to claude). The chat on adapters is H5: claude only.
 export const HARNESS_EXECUTORS=Object.keys(BUILTIN).filter(n=>n!=='fake'&&(ADAPTERS[BUILTIN[n].harness]?.caps?.mcp??'none')!=='none');
@@ -188,8 +194,8 @@ export const SETTINGS=[
   S('agents','policy.agents.max_lane_writers','Max writers per lane',int(1,1),'One writer per worktree; meta run refuses a second.','1','Fixed at 1: two writers in one tree corrupt each other.',['worker.ps1 (worktree refusal)'],{readonly:true}),
   ...Object.entries(WORK_CLASSES).flatMap(([k,label])=>[
     S('executors',`policy.executors.${k}.executor`,`${label}: executor`,en(EXECUTORS),`Who does ${label.toLowerCase()} work (auto = by load).`,POLICY_DEFAULTS.executors[k].executor,'A stronger executor costs more usage per task.',['the dispatch skill (policy:executors)',CHECKIN]),
-    S('executors',`policy.executors.${k}.model`,`${label}: model`,en(routingModels(BUILT_IN)),'Model for that executor (blank = its default).',POLICY_DEFAULTS.executors[k].model||'blank (the executor default)','Opus costs several times Sonnet; gpt-6-astra several times gpt-6.1-sol.',['the dispatch skill (policy:executors)']),
-    S('executors',`policy.executors.${k}.effort`,`${label}: effort`,en(['',...EFFORTS]),'Reasoning effort (blank = executor default).',POLICY_DEFAULTS.executors[k].effort||'(default)','Each effort step roughly doubles thinking tokens.',['the dispatch skill (policy:executors)'])]),
+    S('executors',`policy.executors.${k}.model`,`${label}: model`,en(routingModels(BUILT_IN)),'Model a run of this class starts on when it names no --model (blank = the executor default).',POLICY_DEFAULTS.executors[k].model||'blank (the executor default)','Opus costs several times Sonnet; gpt-6-astra several times gpt-6.1-sol.',['the dispatch skill (policy:executors)']),
+    S('executors',`policy.executors.${k}.effort`,`${label}: effort`,en(['',...EFFORTS]),'Reasoning effort a run of this class starts with when it names no --effort (blank = executor default).',POLICY_DEFAULTS.executors[k].effort||'(default)','Each effort step roughly doubles thinking tokens.',['the dispatch skill (policy:executors)'])]),
   S('executors','policy.critical_lanes','Critical lanes',{type:'list'},'Lanes on the critical path: they get the critical effort.','the lanes blocking the next release','Every critical lane runs at the higher effort.',[CHECKIN,'the dispatch skill (policy:executors)']),
   S('executors','policy.critical_effort','Critical-lane effort',en(EFFORTS),'Effort for critical lanes.','high','xhigh roughly doubles a round\'s usage over high.',[CHECKIN]),
   S('executors','policy.fallbacks.claude_over_guard','Fallback: Claude over the weekly guard',en(FALLBACK),'Who takes Claude work once the weekly guard trips.','codex-astra','"wait" stalls lanes until reset.',[CHECKIN]),
@@ -231,9 +237,9 @@ export const SETTINGS=[
   S('cadence','policy.checkin.merge_model','Staged-merge run model',en(WORKER_MODELS),'Model of the MERGE run a failed mechanical landing queues (a conflict, a red quick check or a slop block).',CHEAP,'Opus costs ~5x Sonnet per merge run.',['norn tick (engine/lib/checkins.mjs)']),
   S('cadence','policy.checkin.merge_effort','Staged-merge run effort',en(EFFORTS),'Effort of that MERGE run.','medium','Higher effort per merge multiplies with merges.',['norn tick (engine/lib/checkins.mjs)']),
   S('cadence','policy.checkin.merge_agent','Staged-merge run agent',{type:'text',pattern:'^[A-Za-z0-9._-]{0,60}$'},'Agent of that MERGE run (blank = none).','the project runner agent','—',['norn tick (engine/lib/checkins.mjs)']),
-  S('cadence','checkin_model','Check-in model',en(COORD_MODELS),`Model of the scheduled check-in and the dashboard Controller. Below ${CHECKIN_FLOOR_TEXT} the settings review warns.`,OPUS,'Opus costs ~5x Sonnet per check-in.',['checkin.ps1','dashboard Controller']),
+  S('cadence','checkin_model','Check-in model',en(COORD_MODELS),`Model of the scheduled check-in and the dashboard Controller. Below ${CHECKIN_FLOOR_TEXT} the settings review warns. ${FABLE_COST}`,OPUS,`Opus costs ~5x Sonnet per check-in. ${FABLE_COST}`,['checkin.ps1','dashboard Controller']),
   // CHECKIN-V2 piece 2 (GT-3 ruling): a MINOR wake (gate.mjs wakeClass) runs this model / effort on the reduced prompt CHECKIN-MINOR.md
-  S('cadence','checkin_minor_model','Minor check-in model',en(['',...COORD_MODELS]),'Model of a MINOR check-in (a forced quiet tick, a run start by another, the guard band): the reduced prompt engine/prompts/CHECKIN-MINOR.md; it escalates with MAJOR NEEDED. Empty = every tick is the full check-in.',CHEAP,'Opus on minor ticks costs ~5x Sonnet for ticks that mostly act on nothing.',['norn tick (engine/lib/tick.mjs)']),
+  S('cadence','checkin_minor_model','Minor check-in model',en(['',...COORD_MODELS]),`Model of a MINOR check-in (a forced quiet tick, a run start by another, the guard band): the reduced prompt engine/prompts/CHECKIN-MINOR.md; it escalates with MAJOR NEEDED. Empty = every tick is the full check-in. ${FABLE_COST}`,CHEAP,`Opus on minor ticks costs ~5x Sonnet for ticks that mostly act on nothing. ${FABLE_COST}`,['norn tick (engine/lib/tick.mjs)']),
   S('cadence','checkin_minor_effort','Minor check-in effort',en(EFFORTS),'Effort of a MINOR check-in.','medium','Higher effort per minor tick multiplies with their count.',['norn tick (engine/lib/tick.mjs)']),
   S('cadence','checkin_effort','Check-in effort',en(EFFORTS),`Effort of the check-in. Below ${CHECKIN_FLOOR_TEXT} the settings review warns.`,'medium','Higher effort per check-in multiplies with the interval.',['checkin.ps1','dashboard Controller']),
   // META-CHECKIN-GATE: norn tick wakes the LLM check-in only on a material change (engine/lib/gate.mjs); a slow forced check-in stays
@@ -247,7 +253,7 @@ export const SETTINGS=[
   // META-CONTROLLER C5 (SPEC sec. 4 + 8 C5 row): the controller chat's rows - read live by the dashboard (the next message) and the MCP server
   // (every call); no restart. A model / effort / raw-shell change restarts an idle chat process on the next message (same session, resumed).
   S('cadence','chat_executor','Chat harness',en(CHAT_EXECUTORS),'Executor (harness) of the controller chat (the Home thread) and the Ask box.','claude','Other harnesses open with C7 (chat on adapters).',['dashboard Home chat']),
-  S('cadence','chat_model','Chat model',en(['',...COORD_MODELS]),'Model of the controller chat. Blank = the check-in model.','(the check-in model)','Opus costs ~5x Sonnet per turn; the chat is lazy, so an idle day costs nothing.',['dashboard Home chat']),
+  S('cadence','chat_model','Chat model',en(['',...COORD_MODELS]),`Model of the controller chat. Blank = the check-in model. ${FABLE_COST}`,'(the check-in model)',`Opus costs ~5x Sonnet per turn; the chat is lazy, so an idle day costs nothing. ${FABLE_COST}`,['dashboard Home chat']),
   S('cadence','chat_effort','Chat effort',en(['',...EFFORTS]),'Effort of the controller chat. Blank = the check-in effort.','(the check-in effort)','Higher effort = more thinking tokens per turn.',['dashboard Home chat']),
   S('cadence','chat_idle_min','Chat idle stop (min)',int(1,240),'The chat process is stopped after this many idle minutes; the next message resumes the session.','15','Longer keeps the prompt cache warm between messages; an idle process holds ~200-400 MB RAM.',['dashboard Home chat']),
   S('cadence','chat_hold_min','Lane hold length (min)',int(5,240),'A controller act on a lane holds it this long (check-ins skip a held lane, exit 5); each act extends it.','30','Longer = check-ins stay off a lane the chat touched for longer.',['norn mcp (chat / controller profiles)']),
@@ -274,7 +280,7 @@ export const SECTIONS=[
     {id:'codex',label:'Codex runs',help:'Concurrent Codex runs; codex-astra + codex-sol fit inside the total.'},
     {id:'helpers',label:'Own-account executors & helpers',help:'Own-account executors (configured in project.json) and norn delegate helpers.'}]},
   {id:'executors',label:'Executors & models',help:'Who does which kind of work, with which model and effort.',subs:[
-    {id:'routing',label:'Work-class routing',help:'One line per work class: executor, model, effort (blank = the executor default).',inline:true,
+    {id:'routing',label:'Work-class routing',help:'One line per work class: executor, model, effort (blank = the executor default). A run started with the class takes the model and effort of its line; --model / --effort on the launch win.',inline:true,
       subs:Object.entries(WORK_CLASSES).map(([id,label])=>({id,label}))},
     {id:'defaults',label:'Default model & effort',help:'Launcher defaults when the check-in passes none.'},
     {id:'minimum',label:'Minimum for workers',help:'No worker run below this model and effort: lower settings are refused, lower runs are raised.'},
@@ -363,10 +369,10 @@ const BLANK_WORDS={checkin_minor_model:'none: every tick is the full check-in',c
 // the blank of a routing row = what the launch of the class's executor takes (models.mjs defaultModel, the function launchParts calls)
 function modelWords(s,f,value,extra){const cat=extra.catalogue??BUILT_IN,m=s.key.match(ROUTING_MODEL);
   const options=value&&typeof value==='string'&&!s.options.includes(value)?[...s.options,value]:s.options;   // a value in force the catalogue does not know stays selectable
-  const labels=Object.fromEntries(options.map(o=>[o,o?labelOf(cat,o):BLANK_WORDS[s.key]]).filter(([,w])=>w));
-  if(!m)return {options,labels};
+  const labels=Object.fromEntries(options.map(o=>[o,o?labelOf(cat,o):BLANK_WORDS[s.key]]).filter(([,w])=>w)),chip=modelChip(cat,value);   // S5: the saved value's one chip (not offered / newer)
+  if(!m)return {options,labels,chip};
   const ex=f.policy.executors?.[m[1]]?.executor,d=defaultModel(ex,{project:extra.project,budget:f,cat});
-  return {options,labels,resolves:{model:d.model??'',label:d.model?modelInfo(cat,d.model).label:'its own',from:d.from}};}
+  return {options,labels,chip,resolves:{model:d.model??'',label:d.model?modelInfo(cat,d.model).label:'its own',from:d.from}};}
 /** Work classes executor `name` may do: policy.allowed_classes.<name>, else a configured typed executor -> chores + passfail, else all. */
 export function allowedClasses(policy,name,providers=[]){
   if(name==='auto')return ALL_CLASSES;

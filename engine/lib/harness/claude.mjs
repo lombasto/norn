@@ -109,10 +109,13 @@ function parse(text) {
     cost_usd: j.total_cost_usd ?? null };
 }
 
-/** the run `end` record fields: the raw claude usage (not parse's normalised one: the records keep what claude wrote) + cost_usd when known */
+/**
+ * the run `end` record fields: the raw claude usage (not parse's normalised one: the records keep what claude wrote) + cost_usd when
+ * known + settings-models S6: model = the id the run resolved to (modelUsage's first key, as parse reads it) when the final names one
+ */
 function endData({ final }) {
-  const j = jsonObject(readText(final));
-  return { usage: j?.usage ?? null, ...(j?.total_cost_usd != null ? { cost_usd: j.total_cost_usd } : {}) };
+  const j = jsonObject(readText(final)), model = Object.keys(j?.modelUsage || {})[0];
+  return { usage: j?.usage ?? null, ...(j?.total_cost_usd != null ? { cost_usd: j.total_cost_usd } : {}), ...(model ? { model } : {}) };
 }
 
 /** projects_dir/<any>/<sid>.jsonl (D8) or null. */

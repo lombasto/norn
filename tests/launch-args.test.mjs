@@ -9,11 +9,11 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { launchParts, profileOf } from '../engine/lib/launchpolicy.mjs';
+import { launchParts, profileOf, resolveAtFill } from '../engine/lib/launchpolicy.mjs';
 import claude from '../engine/lib/harness/claude.mjs';
-import { queueRun } from '../engine/lib/runs.mjs';
+import { queueRun, queueSpecPath } from '../engine/lib/runs.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
-import { knownExecutors, knownModels, launchArgsRefusal } from '../engine/lib/launchargs.mjs';
+import { knownExecutors, knownModels, launchArgsRefusal, modelOfferNote } from '../engine/lib/launchargs.mjs';
 import { renderCheckin } from '../engine/lib/tick.mjs';
 import { BUILT_IN } from '../engine/lib/models.mjs';
 
@@ -167,4 +167,140 @@ test('launchParts takes its model default from defaultModel; the effort defaults
   assert.equal(launchParts({ project, budget, executor: 'codex-sol', lane: 'x' }).effort, 'high');
   assert.equal(launchParts({ project, budget, executor: 'grok', lane: 'x' }).effort, 'medium');
   assert.equal(launchParts({ project, budget, executor: 'claude', lane: 'x', explicit: { model: 'opus' } }).model, 'opus', 'an explicit model wins');
+});
+
+// settings-models S5: a --model the good live list of its harness (younger than 48 h) does not offer - a check-in caller is refused with the
+// offered models and the fallback named; an owner's run starts and its record carries the note. An old or a failed list refuses nothing.
+// The catalogue is written in the test (<state home>/model-catalogue.json), no CLI asked.
+const GONE = 'claude-fable-5-2';
+function liveCat(home, { at = new Date().toISOString(), ok = true } = {}) {
+  const models = BUILT_IN.models.filter(m => m.harness === 'claude' && m.id !== GONE && m.id !== 'claude-sonnet-4-6').map(m => ({ id: m.id, label: m.label, efforts: ['medium'] }));
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(home, 'model-catalogue.json'), JSON.stringify({ refreshed: at, sources: { claude: { at, ok, cli: 'c', how: 'h', error: ok ? null : 'exit 1: boom', models, aliases: {} } } }));
+}
+test('a check-in caller\'s --model the live list does not offer is refused (offered models and the fallback named); an owner\'s is not; an old or failed list refuses nothing', () => {
+  const root = mkTmp('meta-launch-args-offer-'), state = path.join(root, 'state', 'p'), base = { lane: 'work', state, budget: {}, project: { policy: { fallbacks: { fable_unavailable: 'codex-sol' } } }, executor: 'claude' };
+  fs.mkdirSync(state, { recursive: true });
+  liveCat(path.join(root, 'state'));
+  const no = launchArgsRefusal({ ...base, caller: 'checkin', model: GONE });
+  assert.match(no, /^--model claude-fable-5-2: not offered to this account \(claude list of [^;]+; offered: default, opus, fable, sonnet, haiku, claude-fable-5-1, [^)]*\); a run that asks for it takes policy\.fallbacks\.fable_unavailable \(codex-sol\), or leave --model out for the policy's$/);
+  assert.doesNotMatch(no.split('offered: ')[1], /claude-fable-5-2/, 'the offered list leaves it out');
+  assert.match(launchArgsRefusal({ ...base, caller: 'checkin', model: 'fable[1m]' }), /not offered to this account/, 'the alias and its 1M marker read the same model');
+  assert.equal(launchArgsRefusal({ ...base, caller: 'checkin', model: 'claude-opus-5-5' }), null, 'an offered model');
+  assert.equal(launchArgsRefusal({ ...base, model: GONE }), null, 'an owner caller is not refused');
+  assert.match(modelOfferNote({ ...base, model: GONE }), /^--model claude-fable-5-2: not offered to this account \(claude list of .*\); started as asked - a run that asks for it takes policy\.fallbacks\.fable_unavailable \(codex-sol\)$/);
+  assert.equal(modelOfferNote({ ...base, model: 'claude-opus-5-5' }), null);
+  // a non-Fable model has no fallback key: the text says to pick an offered model
+  assert.match(launchArgsRefusal({ ...base, caller: 'checkin', model: 'claude-sonnet-4-6' }), /; no fallback setting covers it: pick an offered model, or leave --model out/);
+  // 48 h: an old list refuses and notes nothing; a failed refresh neither
+  liveCat(path.join(root, 'state'), { at: new Date(Date.now() - 49 * 3600e3).toISOString() });
+  assert.equal(launchArgsRefusal({ ...base, caller: 'checkin', model: GONE }), null, 'a list older than 48 h');
+  assert.equal(modelOfferNote({ ...base, model: GONE }), null);
+  liveCat(path.join(root, 'state'), { ok: false });
+  assert.equal(launchArgsRefusal({ ...base, caller: 'checkin', model: GONE }), null, 'a failed refresh');
+  fs.rmSync(path.join(root, 'state', 'model-catalogue.json'));
+  assert.equal(launchArgsRefusal({ ...base, caller: 'checkin', model: GONE }), null, 'no list');
+});
+
+test('norn run: a check-in\'s not-offered --model exits 2; the owner\'s queues as asked and its record carries the note (the model is not swapped)', () => {
+  const d = sandbox(), lane = ['--lane', 'work'];
+  liveCat(path.dirname(d.state));
+  const fw = s => s.replace(/\\/g, '/');   // a machine with a claude (never started: the run only queues)
+  fs.writeFileSync(path.join(d.t, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fw(d.t), node: fw(process.execPath), claude: { exe: fw(process.execPath), config_dir: fw(path.join(d.t, 'cfg')), projects_dir: fw(path.join(d.t, 'cfg', 'projects')) },
+    codex: null, scheduler: { kind: 'cron', name: 'x', interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' }, projects: [] }));
+  const ck = spawnSync(process.execPath, [NORN, 'run', '--executor', 'claude', '--project', d.project, '--state', d.state, '--brief', d.brief, '--worktree', d.wt, '--no-tick', '--after', `run:${d.gate}:done`, '--as', 'checkin', ...lane, '--model', GONE],
+    { encoding: 'utf8', windowsHide: true, env: { ...process.env, META_ROOT: d.t, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' } });
+  assert.equal(ck.status, 2, ck.stdout + ck.stderr); assert.match(ck.stderr + ck.stdout, /not offered to this account/);
+  const r = d.cli([...lane, '--model', GONE], { executor: 'claude' });
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /QUEUED/);
+  const q = Object.values(loadState(d.state).items).find(i => i.kind === 'run' && i.data.lane === 'work').data;
+  assert.equal(q.model, GONE, 'nothing swapped');
+  assert.ok(q.warnings?.some(w => /^--model claude-fable-5-2: not offered to this account .*started as asked/.test(w)), JSON.stringify(q.warnings));
+});
+
+test('the check-in launch line lists offered models only and names a routing / worker / merge model not offered today with its fallback', async () => {
+  const { launchValues } = await import('../engine/lib/tick.mjs');
+  const { mergeCatalogue } = await import('../engine/lib/models.mjs');
+  const at = new Date().toISOString(), models = BUILT_IN.models.filter(m => m.harness === 'claude' && m.id !== GONE).map(m => ({ id: m.id, label: m.label, efforts: [] }));
+  const cat = mergeCatalogue(BUILT_IN, { sources: { claude: { at, ok: true, models, aliases: {} } } });
+  const p = { name: 'p', state: mkTmp('meta-launch-args-lv-'), executors: {}, policy: { executors: { planning: { executor: 'planner', model: GONE } }, checkin: { merge_model: 'claude-opus-5-5' } } };
+  const v = launchValues(p, { claude_model: 'claude-sonnet-4-6' }, { cat });
+  const claudeLine = v.models.split('; ')[0];
+  assert.doesNotMatch(claudeLine, /claude-fable-5-2|(^|[ ,])fable(,|$)/, 'neither the id nor the alias that names it');
+  assert.match(claudeLine, /claude-opus-5-5/);
+  assert.match(v.models, /; not offered today: claude-fable-5-2 \(fallback: policy\.fallbacks\.fable_unavailable = opus-xhigh\)$/);
+  // offered not known (the built-in list): every model listed, nothing named
+  const b = launchValues(p, {}, { cat: BUILT_IN });
+  assert.match(b.models, /claude: claude-fable-5-2,/); assert.doesNotMatch(b.models, /not offered today/);
+  // an old list: nothing filtered
+  assert.doesNotMatch(launchValues(p, {}, { cat, now: Date.now() + 49 * 3600e3 }).models, /not offered today/);
+});
+
+// settings-models S8 (Q-a-113): a launch with a work class (--class) and no --model / --effort takes the class's routing row; an
+// explicit flag wins; a blank cell resolves as before; a row written for the other model family is not taken; a queued run reads
+// the row in force when it fills; the worker floor still raises what comes out. The start record names the row (from_row).
+const rowPol = executors => ({ policy: { executors }, executors: {} });
+test('a launch with a class and no --model / --effort takes the routing row; explicit flags win; a blank cell resolves as before', () => {
+  const project = rowPol({ docs: { executor: 'runner', model: 'claude-haiku-5-5', effort: 'low' }, chores: { executor: 'auto', model: '', effort: '' }, review: { executor: 'claude', model: '', effort: 'xhigh' } });
+  const budget = { claude_model: 'claude-sonnet-5-5', claude_effort: 'high' }, on = (explicit, executor = 'claude') => launchParts({ project, budget, executor, lane: 'x', explicit });
+  const row = on({ class: 'docs' });
+  assert.equal(row.model, 'claude-haiku-5-5'); assert.equal(row.effort, 'low'); assert.deepEqual(row.fromRow, { class: 'docs', parts: ['model', 'effort'] });
+  const m = on({ class: 'docs', model: 'opus' });
+  assert.equal(m.model, 'opus', 'an explicit --model wins'); assert.equal(m.effort, 'low'); assert.deepEqual(m.fromRow, { class: 'docs', parts: ['effort'] });
+  const e = on({ class: 'docs', effort: 'max' });
+  assert.equal(e.model, 'claude-haiku-5-5'); assert.equal(e.effort, 'max', 'an explicit --effort wins'); assert.deepEqual(e.fromRow, { class: 'docs', parts: ['model'] });
+  const both = on({ class: 'docs', model: 'opus', effort: 'max' });
+  assert.equal(both.model, 'opus'); assert.equal(both.effort, 'max'); assert.equal(both.fromRow, undefined, 'nothing came from the row');
+  const blank = on({ class: 'chores' });
+  assert.equal(blank.model, 'claude-sonnet-5-5', 'a blank model cell: what resolves today'); assert.equal(blank.effort, 'high'); assert.equal(blank.fromRow, undefined);
+  const half = on({ class: 'review' });
+  assert.equal(half.model, 'claude-sonnet-5-5', 'a blank model cell beside a set effort'); assert.equal(half.effort, 'xhigh'); assert.deepEqual(half.fromRow, { class: 'review', parts: ['effort'] });
+  const none = on({});
+  assert.equal(none.model, 'claude-sonnet-5-5', 'no --class: as before'); assert.equal(none.effort, 'high'); assert.equal(none.fromRow, undefined);
+  assert.equal(on({ class: 'checkin_major' }).fromRow, undefined, 'a coordinator class has no row');
+});
+
+test('a routing row of the other model family is not taken: a Claude row never reaches a Codex executor, and the reverse', () => {
+  const project = rowPol({ docs: { executor: 'runner', model: 'claude-haiku-5-5', effort: 'low' }, review: { executor: 'codex-sol', model: 'gpt-6.1-sol', effort: 'xhigh' },
+    diagnosis: { executor: 'codex-sol', model: '', effort: 'xhigh' }, images: { executor: 'codex-astra', model: 'gpt-6-astra', effort: 'low' } });
+  const budget = { claude_model: 'claude-sonnet-5-5', claude_effort: 'high', codex_sol_effort: 'medium' }, on = (cls, executor) => launchParts({ project, budget, executor, lane: 'x', explicit: { class: cls } });
+  const a = on('docs', 'codex-sol');
+  assert.equal(a.model, 'gpt-6.1-sol', 'a Claude row on a Codex executor: the executor default'); assert.equal(a.effort, 'medium'); assert.equal(a.fromRow, undefined);
+  const b = on('review', 'claude');
+  assert.equal(b.model, 'claude-sonnet-5-5', 'a Codex row on the Claude executor: the worker model'); assert.equal(b.effort, 'high'); assert.equal(b.fromRow, undefined);
+  const c = on('diagnosis', 'claude');
+  assert.equal(c.effort, 'high', 'a blank model on a Codex executor\'s row: still the other family'); assert.equal(c.fromRow, undefined);
+  const d = on('review', 'codex-sol');
+  assert.equal(d.model, 'gpt-6.1-sol'); assert.equal(d.effort, 'xhigh'); assert.deepEqual(d.fromRow, { class: 'review', parts: ['model', 'effort'] });
+  assert.equal(on('images', 'codex-sol').fromRow, undefined, 'an astra row is not a codex-sol model');
+  const f = on('docs', 'fake');
+  assert.equal(f.model, 'fake', 'the fake executor brings its own model'); assert.equal(f.fromRow, undefined);
+});
+
+test('a queued run with a class takes the row in force when it fills; the worker floor still raises it; the record names the row', () => {
+  const d = sandbox({ executors: { docs: { executor: 'runner', model: 'claude-haiku-5-5', effort: 'low' } } }), fw = s => s.replace(/\\/g, '/');
+  fs.writeFileSync(path.join(d.t, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fw(d.t), node: fw(process.execPath), claude: { exe: fw(process.execPath), config_dir: fw(path.join(d.t, 'cfg')), projects_dir: fw(path.join(d.t, 'cfg', 'projects')) },
+    codex: null, scheduler: { kind: 'cron', name: 'x', interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' }, projects: [] }));
+  const recs = () => Object.values(loadState(d.state).items).filter(i => i.kind === 'run' && i.data.lane === 'work');
+  const r = d.cli(['--lane', 'work', '--class', 'docs'], { executor: 'claude' });
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /QUEUED/);
+  const q = recs()[0], spec = JSON.parse(fs.readFileSync(queueSpecPath(d.state, q.id), 'utf8'));
+  assert.equal(q.data.model, 'claude-haiku-5-5'); assert.equal(q.data.effort, 'low'); assert.equal(q.data.class, 'docs');
+  assert.deepEqual(q.data.from_row, { class: 'docs', parts: ['model', 'effort'] }, 'the record names the row as the source');
+  // the row changes while the run waits: the fill reads the row in force then
+  const pj = JSON.parse(fs.readFileSync(d.project, 'utf8'));
+  fs.writeFileSync(d.project, JSON.stringify({ ...pj, policy: { executors: { docs: { executor: 'runner', model: 'claude-sonnet-5-5', effort: '' } } } }));
+  const f = resolveAtFill(spec);
+  assert.equal(f.spec.model, 'claude-sonnet-5-5'); assert.deepEqual(f.spec.fromRow, { class: 'docs', parts: ['model'] }); assert.deepEqual(f.at_fill.explicit, ['class']);
+  fs.writeFileSync(d.project, JSON.stringify({ ...pj, policy: { executors: { docs: { executor: 'runner', model: '', effort: '' } } } }));
+  assert.equal(resolveAtFill(spec).spec.fromRow, undefined, 'a row blanked while the run waited: no stale source');
+  // the worker floor raises the row's model and effort; the record keeps both facts
+  fs.writeFileSync(d.project, JSON.stringify(pj));
+  fs.writeFileSync(path.join(d.t, 'local', 'budget.json'), JSON.stringify({ worker_min_model: 'claude-sonnet-5-5', worker_min_effort: 'medium' }));
+  const r2 = d.cli(['--lane', 'work', '--class', 'docs'], { executor: 'claude' });
+  assert.equal(r2.code, 0, r2.out);
+  const q2 = recs().find(i => i.id !== q.id).data;
+  assert.equal(q2.model, 'claude-sonnet-5-5'); assert.equal(q2.effort, 'medium');
+  assert.deepEqual(q2.floor, { model: ['claude-haiku-5-5', 'claude-sonnet-5-5'], effort: ['low', 'medium'] });
+  assert.deepEqual(q2.from_row, { class: 'docs', parts: ['model', 'effort'] });
 });
