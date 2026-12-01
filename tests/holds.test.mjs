@@ -24,6 +24,9 @@ test('wholeHold: every queued (Claude) run on the same machine-level term, else 
   assert.equal(wholeHold([row('RUN-1', [W]), row('RUN-2', [])]), null, 'a free Claude run: not everything is held');
   assert.equal(wholeHold([row('RUN-1', ['usage: RATE_OK=0']), row('RUN-2', [], { stage: 'MERGE' })]), null, 'a MERGE free at RATE_OK=0 clears it');
   assert.equal(wholeHold([row('RUN-1', [W]), row('RUN-2', ['usage: RATE_OK=0'])]), null, 'two different terms: no single reason');
+  const FB = 'usage: Fable 96.0 % >= guard 95 %';   // model-limits S2b: a model hold holds that model's rows only
+  assert.equal(wholeHold([row('RUN-1', [FB]), row('RUN-2', [])]), null, 'an Opus row free: a model hold is no machine-level hold');
+  assert.equal(wholeHold([row('RUN-1', [FB]), row('RUN-2', [FB])])?.term, FB, 'every queued Claude row on the held model: one hold');
   assert.equal(wholeHold([row('RUN-1', ['cap: max_claude_workers 1/1'])]), null, 'a cap is not machine-level');
   assert.deepEqual(wholeHold([row('RUN-1', [W]), row('RUN-2', [], { account: false })]).scope, 'claude', 'a Codex run free to go: every Claude run is still held');
   assert.equal(wholeHold([row('RUN-1', ['PAUSED all (C:/s/PAUSED)']), row('RUN-2', [], { account: false })]), null, 'PAUSED must hold every row');

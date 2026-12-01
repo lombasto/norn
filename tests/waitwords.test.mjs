@@ -82,6 +82,8 @@ const LITERAL = {
   'usage: RATE_OK unknown': ['usage', /^held: hourly usage not measured yet$/],
   'usage: RATE_OK=0': ['usage', /^held: usage over the hourly cap$/],
   'usage: weekly 95.2 % >= guard 95 %': ['usage', /^held: weekly usage at the stop \(95\.2 % of 95 %\)$/],
+  'usage: Fable 96.0 % >= guard 95 %': ['usage', /^held: Fable usage at the stop \(96\.0 % of 95 %\)$/],   // model-limits S2b: a calibrated model at the weekly stop
+  'usage: Fable unknown': ['usage', /^held: Fable usage not measured$/],
   'usage: api spend $212.00 in 24 h >= cap $200.00': ['usage', /^held: API spend \$212\.00 in 24 h reached the \$200\.00 daily cap$/],
   'limit: claude out of quota until 2026-11-19T14:00:00.000Z (RUN-7: You have hit your limit) - route the work to an open executor instead (codex-sol)': ['quota', /^held: claude is out of quota until 2026-11-19 14:00Z$/],
   'auth: claude login down since 2026-11-19T09:00:00.000Z (Please run /login); next probe 2026-11-19T10:05:00.000Z': ['login', /^held: the claude login is down since .*; run claude .*login \(next probe 2026-11-19 10:05Z\)$/],
@@ -122,6 +124,11 @@ test('literal samples: every term kind has its code and words, never the raw ter
   const lim = waitWords(Object.keys(LITERAL).find(t => t.startsWith('limit:')));
   assert.match(lim.fix, /route the work/); assert.equal(lim.clears, 'by itself at the reset');
   assert.equal(waitWords('usage: RATE_OK=0').setting, 'usage_rate_cap_pct_per_h');
+  const fab = waitWords('usage: Fable 96.0 % >= guard 95 %', { status: '- model reading fable: Fable ~96.0 % (...); reset 2026-12-02T14:00Z\n' });
+  assert.equal(fab.setting, 'weekly_stop_pct');
+  assert.match(fab.reason, /Fable usage \(96\.0 %\) reached the weekly stop \(95 %\)/);
+  assert.equal(fab.clears, 'by itself at the weekly reset (2026-12-02 14:00Z)');
+  assert.equal(fab.fix, 'wait for the reset, or route Fable work elsewhere (policy.fallbacks)');
   assert.equal(waitWords('reserved: the free Claude slot is kept for other (reserve_claude_workers, 1 owed)').setting, 'reserve_claude_workers');
 });
 
