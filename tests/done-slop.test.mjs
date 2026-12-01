@@ -17,16 +17,21 @@ import { mkTmp } from './helpers/tmp.mjs';
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 
-/** a state with run RUN-1 whose worktree is on feat/x with one junk file (K15 BLOCK) past main */
+/**
+ * a state with run RUN-1 whose worktree is on feat/x with one junk file (K15 BLOCK) past main. CI 46579294150: the check runs the real
+ * tools, and LS downloads its scanner into this empty META_ROOT (a GitHub HTTP 618 was a second BLOCK) - these tests are not about LS,
+ * so the run's project (pdir) switches it off as a project does (<project folder>/rules/slop/overrides.json): no download decides them
+ */
 function fixture({ policy = {} } = {}) {
-  const root = mkTmp('meta-done-slop-'), state = path.join(root, 'state'), wt = path.join(root, 'wt');
-  fs.mkdirSync(path.join(state, 'runs'), { recursive: true }); fs.mkdirSync(wt);
+  const root = mkTmp('meta-done-slop-'), state = path.join(root, 'state'), wt = path.join(root, 'wt'), pdir = path.join(root, 'project');
+  fs.mkdirSync(path.join(state, 'runs'), { recursive: true }); fs.mkdirSync(wt); fs.mkdirSync(path.join(pdir, 'rules', 'slop'), { recursive: true });
+  fs.writeFileSync(path.join(pdir, 'rules', 'slop', 'overrides.json'), '{ "LS": { "enabled": false } }\n');
   git(wt, 'init', '-q', '-b', 'main'); git(wt, 'config', 'user.email', 't@t'); git(wt, 'config', 'user.name', 't'); git(wt, 'config', 'core.autocrlf', 'false');
   fs.writeFileSync(path.join(wt, 'a.txt'), 'a\n'); git(wt, 'add', '-A'); git(wt, 'commit', '-q', '-m', 'a');
   git(wt, 'checkout', '-q', '-b', 'feat/x');
   fs.writeFileSync(path.join(wt, 'a.txt.orig'), 'left by a merge\n'); git(wt, 'add', '-A'); git(wt, 'commit', '-q', '-m', 'oops');
-  fs.writeFileSync(path.join(state, 'runs', 'RUN-1.spec.json'), JSON.stringify({ run: 'RUN-1', lane: 'x', worktree: wt, policy }));
-  return { root, state, wt };
+  fs.writeFileSync(path.join(state, 'runs', 'RUN-1.spec.json'), JSON.stringify({ run: 'RUN-1', lane: 'x', worktree: wt, policy: { ...policy, slop: { ...policy.slop, project_dir: pdir } } }));
+  return { root, state, wt, pdir };
 }
 const done = ({ root, state }, ...a) => spawnSync(process.execPath, [NORN, 'done', ...a], { encoding: 'utf8', env: { ...process.env, META_ROOT: root, META_RUN_ID: 'RUN-1', META_RUN_STATE: state, META_RESULT_DIR: '' }, windowsHide: true });
 const result = state => path.join(state, 'results', 'RUN-1', 'result.json');
@@ -61,11 +66,11 @@ test('norn done: stopped and handoff are never refused; slop off for the project
 test('endCheck: the run end reads the check norn done stored at this head and rule set, and checks a new head', () => {
   const fx = fixture();
   assert.equal(done(fx).status, 4);
-  const c = endCheck({ repo: fx.wt, state: fx.state, lane: 'x', run: 'RUN-1' });
+  const c = endCheck({ repo: fx.wt, state: fx.state, projectDir: fx.pdir, lane: 'x', run: 'RUN-1' });
   assert.equal(c.result, null, 'not checked again'); assert.equal(slopChecks(fx.state).length, 1, 'not stored again');
   assert.deepEqual(c.open.map(f => f.rule), ['K15']);
   fs.writeFileSync(path.join(fx.wt, 'b.txt'), 'b\n'); git(fx.wt, 'add', '-A'); git(fx.wt, 'commit', '-q', '-m', 'more');
-  const c2 = endCheck({ repo: fx.wt, state: fx.state, lane: 'x', run: 'RUN-1' });
+  const c2 = endCheck({ repo: fx.wt, state: fx.state, projectDir: fx.pdir, lane: 'x', run: 'RUN-1' });
   assert.ok(c2.result, 'a new head is checked'); assert.equal(slopChecks(fx.state).length, 2);
 });
 
