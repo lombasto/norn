@@ -157,8 +157,10 @@ export function graphIndex(g, { read, tracked = [], kinds = ALL_KINDS }) {
 }
 
 // ---------- the answers: runner commands, the light pick ----------
-/** the runner command per group of test files (impact.tests rows; a file with no row is a node:test file) -> [{ runner, dir, cmd, tests }] */
-export function testGroups(impact, files) {
+/** the runner command per group of test files (impact.tests rows; a file with no row is a node:test file) -> [{ runner, dir, cmd, tests }];
+ *  python: the project's interpreter (testtimes.mjs pythonOf), quoted when it holds a space */
+export function testGroups(impact, files, { python = 'python' } = {}) {
+  const py = /\s/.test(python) ? `"${python}"` : python;
   const by = new Map();
   for (const t of [...new Set(files)].sort()) {
     const r = impact?.tests?.[t] ?? { runner: 'node:test', dir: '.' }, k = r.runner === 'cargo' ? `cargo ${r.dir} ${r.cmd}` : `${r.runner} ${r.dir}`;
@@ -166,13 +168,13 @@ export function testGroups(impact, files) {
     g.tests.push(t); g.ids.push(r.id ?? t);
   }
   return [...by.values()].map(g => ({ runner: g.runner, dir: g.dir, tests: g.tests,
-    cmd: g.runner === 'pytest' ? `python -m pytest ${g.ids.join(' ')}` : g.runner === 'cargo' ? g.cmd : `norn tests run ${g.ids.join(' ')}` }));
+    cmd: g.runner === 'pytest' ? `${py} -m pytest ${g.ids.join(' ')}` : g.runner === 'cargo' ? g.cmd : `norn tests run ${g.ids.join(' ')}` }));
 }
 export const groupLine = g => `${g.runner}${g.dir && g.dir !== '.' ? ` (in ${g.dir})` : ''}: ${g.cmd}`;
 const GRAPH_LANG = /\.(py|rs)$/;
 /** the pytest / cargo tests a change picks from impact.json: every changed test file, then per changed source the nearest `per` covering
- *  tests (Infinity: all). -> { tests, none: [changed .py / .rs sources no such test reaches], groups } */
-export function pickGraph(impact, changed, { per = IMPACT_LIMITS.light_per } = {}) {
+ *  tests (Infinity: all); python: testGroups'. -> { tests, none: [changed .py / .rs sources no such test reaches], groups } */
+export function pickGraph(impact, changed, { per = IMPACT_LIMITS.light_per, python } = {}) {
   const rows = impact?.tests ?? {}, graphTest = t => rows[t] && rows[t].runner !== 'node:test', run = new Set(), none = [];
   for (const f of new Set(changed)) {
     if (graphTest(f)) { run.add(f); continue; }
@@ -181,5 +183,5 @@ export function pickGraph(impact, changed, { per = IMPACT_LIMITS.light_per } = {
     for (const t of ts) run.add(t);
   }
   const tests = [...run].sort();
-  return { tests, none, groups: testGroups(impact, tests) };
+  return { tests, none, groups: testGroups(impact, tests, { python }) };
 }

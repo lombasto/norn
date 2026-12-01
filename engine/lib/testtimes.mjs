@@ -1,7 +1,9 @@
 // The Tests tab's file helpers: which suite a folder holds, the answer of `norn tests for` over impact.json (source file -> the test
-// files that cover it) and the code viewer's path guard, and classify (source vs test). testpolicy.mjs reads times.json and impact.json for its picks. Node built-ins only.
+// files that cover it) and the code viewer's path guard, and classify (source vs test), and the project's python for a pytest command.
+// testpolicy.mjs reads times.json and impact.json for its picks. Node built-ins and the monorepo leaf only.
 import fs from 'node:fs';
 import path from 'node:path';
+import { projectHome, inDir } from './monorepo.mjs';
 
 const fwd = s => String(s).split('\\').join('/');
 export const TIMES_FILE = 'times.json', IMPACT_FILE = 'impact.json';
@@ -15,6 +17,22 @@ export function suiteKind(dir) {
   const py = n => /^test_.*\.py$|_test\.py$/.test(n);
   if (top.some(e => e.isFile() && py(e.name)) || top.some(e => e.isDirectory() && ls(path.join(dir, 'tests', e.name)).some(x => x.isFile() && py(x.name)))) return 'pytest';
   return null;
+}
+
+// ---------- the project's python (RM-b-20 S4: the pytest group commands; no project.json field, DEC-b-138) ----------
+const PY = /^(python(\d+(\.\d+)?)?|py)(\.exe)?$/i;
+/** the first word of a command line (quoted or not) */
+const firstWord = cmd => { const m = String(cmd ?? '').trim().match(/^"([^"]+)"|^'([^']+)'|^(\S+)/); return m ? m[1] ?? m[2] ?? m[3] : null; };
+/** the project's interpreter -> { python, from }: merge.gate.cmd's first word when it is a python (a relative path from the gate's
+ *  folder; runGate drops VIRTUAL_ENV, so only a named one counts), else <project folder>/.venv's, else the PATH's `python` */
+export function pythonOf(project) {
+  const gate = project?.merge?.gate, w = firstWord(gate?.cmd), home = project?.root ? projectHome(project) : null;
+  if (w && PY.test(w.split(/[\\/]/).pop())) {
+    const rel = /[\\/]/.test(w) && !path.isAbsolute(w) && !/^[a-z]:/i.test(w) && home;
+    return { python: rel ? fwd(path.join(gate.dir !== undefined ? inDir(path.resolve(project.root), gate.dir) : home, w)) : w, from: 'merge.gate.cmd' };
+  }
+  if (home) for (const v of ['.venv/Scripts/python.exe', '.venv/bin/python']) if (fs.existsSync(path.join(home, v))) return { python: fwd(path.join(home, v)), from: `${home}/.venv` };
+  return { python: 'python', from: 'PATH' };
 }
 
 // ---------- test impact: which test files cover a source file ----------
