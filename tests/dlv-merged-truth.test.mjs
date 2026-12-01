@@ -237,10 +237,12 @@ test('a diverged remote copy older than the DONE never reads a deliverable merge
 
 // road-hardening S1: a `git revert` on main of a deliverable's merge. Git ancestry still says merged (a revert removes no history),
 // so the `revert` event decides; a later DONE or merged PR is newer and decides again, by order alone.
-function revertedRepo() {
+// trailer false: a revert by hand whose message names no commit - the tick cannot find it (S2), a person records it (the S1 command)
+function revertedRepo({ trailer = true } = {}) {
   const { repo, tip } = repoWithBranch();
   g(repo, 'merge', '-q', '--no-ff', '-m', 'Merge feat/x', 'feat/x'); const mc = g(repo, 'rev-parse', 'HEAD');
-  g(repo, 'revert', '--no-edit', '-m', '1', mc); const rv = g(repo, 'rev-parse', 'HEAD');
+  if (trailer) g(repo, 'revert', '--no-edit', '-m', '1', mc); else { g(repo, 'revert', '--no-commit', '-m', '1', mc); g(repo, 'commit', '-q', '-m', 'undo feat/x by hand'); }
+  const rv = g(repo, 'rev-parse', 'HEAD');
   return { repo, tip, mc, rv };
 }
 const ghMerged = (mc, h) => fakeGh({ state: 'MERGED', mergedAt: at(h).toISOString(), mergeCommit: { oid: mc } });
@@ -248,7 +250,7 @@ const rmNode = links => ({ id: 'RM-2', kind: 'item', title: 'x', note: '', links
 const fwdP = p => p.split(path.sep).join('/');
 
 test('a merged deliverable with a revert event reads done (reverted), its roadmap item reads built, and the tick does not latch it merged again', () => {
-  const { repo, tip, mc, rv } = revertedRepo();
+  const { repo, tip, mc, rv } = revertedRepo({ trailer: false });
   const state = tmp('state');
   const id = mkDlv(state, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString(), lane: 'x' });
   record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: 'https://github.com/o/r/pull/40', number: 40 } }, { now: () => at(-9), views: false });

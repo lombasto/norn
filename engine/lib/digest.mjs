@@ -1,7 +1,7 @@
 // NORN-WATCH S1 (DIR-83, DEC-684; NORN-WATCH-SPEC.md sec. 3): the resume digest. LEVEL-triggered:
 // every row comes from STATE on every call (DONE and not merged, a crash with no successor, an open Q, a directive nothing cites)
 // and leaves only when the target state is reached - never because someone reviewed or read it. Read-only: writes no record.
-// Sections: finished (not on main), queued (+ after / inputs, evaluated by S4), questions, ended (no clean successor), directives,
+// Sections: finished (not on main; and a possible partial revert of a merged deliverable the tick found, road-hardening S2), queued (+ after / inputs, evaluated by S4), questions, ended (no clean successor), directives,
 // ci (META-CIWATCH: the project's main CI is red - the run, its sha, its failing tests; leaves when a LATER main run is green),
 // overlap (GAP-12: a running lane's changed files overlap a remote branch or open PR; leaves when the lane stops or the overlap goes),
 // lanes (lifecycle.mjs: an idle or stopped lane the check-in must start / resume, park or archive; a worktree an archive left at risk),
@@ -12,7 +12,7 @@
 // mail (HOME-MAIL S2: each mail for this home's controller not acked yet, with its age; leaves at the ack),
 // sync (HOME-MAIL S3: a home's heartbeat past the limit, our mail unacked at another home past the limit; leaves when the rule holds).
 import { loadState, loadShared, heldLanes, holdWho, homeOf, laneName, SHARED_KINDS, KINDS, roleAddr } from './records.mjs';
-import { deliverablesView, deliverableConfig, mergeBacklog, backlogMax, loadDeliverables } from './deliverables.mjs';
+import { deliverablesView, deliverableConfig, mergeBacklog, backlogMax, loadDeliverables, revertRows } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { makeGit, isAncestor } from './dlvgit.mjs';
 import { makeEval, condText } from './after.mjs';
@@ -175,6 +175,11 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   const held = heldLanes(st.items, now);
   if (held.length) sections.held = held.map(h => ({ id: h.id, lane: h.lane, holder: h.holder, who: holdWho(h), until: h.until,
     min: Math.max(0, Math.ceil((Date.parse(h.until) - now) / 60000)), why: h.why }));
+  // road-hardening S2: a commit on main that reverts part of a merged deliverable (or the merge that brought it in) - the tick found it, wrote
+  // no event: one row here until the check-in rules it (`norn deliverables revert`) or deliverables.REVERT_ROW_H passes
+  for (const w of revertRows(stateDir, now)) { const d = dlvRows.find(r => r.id === w.dlv) || {};
+    sections.finished.push({ id: w.dlv, kind: 'deliverable', lane: d.lane ?? null, branch: d.branch ?? null, run: d.run ?? null, days: null, what: d.delivers || '',
+      why: `${w.why} - rule it (norn deliverables revert ${w.dlv} --commit ${w.commit.slice(0, 9)} --why W) or leave it` }); }
   // GAP-1 (holds.mjs): ALL queued work waits on one machine-level hold (usage guard / PAUSED) past policy.holds.notice_min - ONE row, first;
   // the walk says it holds NOW, hold.json (the tick's) says since when; it leaves when the walk no longer holds
   const hw = wholeHold(ready), hr = hw ? readHold(stateDir) : null;

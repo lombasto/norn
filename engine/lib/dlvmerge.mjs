@@ -20,7 +20,7 @@ export function repoScanner({ cfg, cache, git, install }) {
       const c = cache[key] ||= {};
       let s = null;
       try { s = scanRepo(repo, { main: own ? cfg.main : 'main', remote: cfg.remote, cache: c, git, native: own ? cfg.native : null, installed: own && install ? install.commits : [], history: own ? cfg.history || [] : [] }); } catch { s = null; }
-      scans.set(key, { s, c, tips: [], want: [] });
+      scans.set(key, { repo, s, c, tips: [], want: [] });
     }
     return scans.get(key);
   };

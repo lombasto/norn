@@ -185,7 +185,9 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
   scanner.finish();
   writeCache(stateDir, cache, before);
   rows.sort((a, b) => b.days - a.days);
-  return { rows, install, git: { calls: git.calls, ms: Date.now() - t0 } };
+  // road-hardening S2: each scanned repo's main sha (the for-each-ref above read it), for the tick's revert scan (latchMerged)
+  const mains = [...scanner.scans()].filter(x => x.s?.mainSha).map(x => ({ repo: x.repo, sha: x.s.mainSha }));
+  return { rows, install, mains, git: { calls: git.calls, ms: Date.now() - t0 } };
 }
 
 // ---------- backfill (DELIVERABLES-SPEC 2) + the launcher's record at a DONE exit ----------
@@ -508,6 +510,68 @@ export function noteAutoTry(stateDir, url, t) {
 const PR_TTL = 10 * 60e3;
 export const RULING = { merged: 'merged', open: 'open' };   // the option keys of a ruling question
 
+// ---------- road-hardening S2: a `git revert` on main, found by the tick ----------
+// git writes "This reverts commit <sha>." into a revert's message - a `-m 1` revert of a merge and GitHub's revert PR, squashed or not, too
+// (checked in a scratch repo); a hand-written "This reverts merge commit <sha9>" counts as well. Only the trailer: no tree is compared.
+// Per repo, only the commits main gained since the last scanned sha (kept in its scan cache, deliverables-cache.json `reverts`): main did
+// not move = no git call; moved = one `git log --grep`; a trailer that names no latched commit asks 2-4 more (rare).
+const REVERT_RE = /This reverts (?:merge )?commit ([0-9a-f]{7,40})/g, REVERT_GREP = 'This reverts (merge )?commit [0-9a-f]{7,40}';
+export const REVERT_ROW_H = 72;   // a possible revert stays a digest row this long after the tick found it (the check-in rules it or leaves it)
+const shaIs = (a, b) => !!a && !!b && (a.length >= b.length ? a.startsWith(b) : b.startsWith(a));
+const rowFresh = (w, now) => now - Date.parse(w.at) < REVERT_ROW_H * 3600e3;
+/** the merged deliverables ([[it, merge_commit]]) a reverted commit x touches but does not name: a merge x whose side (x^1..x^2) holds the
+ * merge commit = 'revert' (a `-m 1` revert of x drops it all); a commit x that came in by a deliverable's merge = 'partial' -> [{ it, kind, x, via }] */
+function touched(repo, x, merged, main, git) {
+  const p = (git(repo, ['rev-list', '--parents', '-n', '1', x], { allowFail: true }) || '').trim().split(' ');
+  if (!p[0]) return [];
+  const side = m => new Set((git(repo, ['rev-list', `${m[1]}..${m[2]}`], { allowFail: true }) || '').split('\n').filter(Boolean));
+  if (p[2]) { const s = side(p); return merged.filter(([, m]) => s.has(m)).map(([it, m]) => ({ it, kind: 'revert', x: p[0], via: m })); }
+  // the merge on main's first-parent line that brought x in (the oldest first-parent descendant of x); x on that line itself = no merge did
+  const land = (git(repo, ['rev-list', '--parents', '--first-parent', '--ancestry-path', `${p[0]}..${main}`], { allowFail: true }) || '').trim().split('\n').at(-1).split(' ');
+  if (!land[2] || land[1] === p[0]) return [];
+  const s = side(land);
+  return merged.filter(([, m]) => m === land[0] || (s.has(m) && isAncestor(repo, p[0], m, git))).map(([it, m]) => ({ it, kind: 'partial', x: p[0], via: m }));
+}
+/** the tick's revert scan (latchMerged, last): a revert of a deliverable's latched merge commit = `revert` { how: git }; a revert of that
+ * revert = `merged` { how: git }; a commit it touches but does not name = a digest row (revertRows), never an event */
+function scanReverts(stateDir, { mains = [], git, dlv, now, dry }) {
+  const cache = readCache(stateDir), before = JSON.stringify(cache);
+  for (const { repo, sha } of mains) {
+    const r = ((cache[fwd(repo).toLowerCase()] ||= {}).reverts ||= { sha: null, rows: [] });
+    if (r.sha === sha) continue;
+    const log = range => git(repo, ['log', '--reverse', '-E', `--grep=${REVERT_GREP}`, '--format=%H%x1f%s%x1f%B%x1e', range], { allowFail: true });
+    const out = (r.sha && log(`${r.sha}..${sha}`)) ?? log(sha);   // first scan, or the last scanned sha is gone (main rewritten): all of main
+    if (out === null) continue;   // asked again next tick
+    for (const c of out.split('\x1e')) {
+      const [h, subj, body] = c.trimStart().split('\x1f');
+      if (!h || !body) continue;
+      for (const [, x] of body.matchAll(REVERT_RE)) {
+        const mine = Object.values(loadDeliverables(stateDir)).filter(i => ['open', 'parked'].includes(i.state) && sameRepo(i.data.repo, repo));
+        // already read (a lost cache scans again): the event that names this commit
+        if (mine.some(i => i.history.some(e => (e.ev === 'revert' && e.data?.commit === h) || (e.ev === 'merged' && e.data?.merge_commit === h)))) continue;
+        const hit = mine.find(i => shaIs(mergeLatch(i)?.merged?.data?.merge_commit, x));
+        if (hit) { dlv('revert', hit.id, { how: 'git', commit: h, why: subj }, `${h.slice(0, 9)} reverts its merge commit ${x.slice(0, 9)}`); continue; }
+        const back = mine.find(i => shaIs(mergeLatch(i)?.reverted?.data?.commit, x));
+        if (back) { dlv('merged', back.id, { how: 'git', merge_commit: h }, `${h.slice(0, 9)} reverts its revert ${x.slice(0, 9)}`); continue; }
+        const merged = mine.flatMap(i => { const m = mergeLatch(i)?.merged?.data?.merge_commit; return m ? [[i, m]] : []; });
+        for (const t of merged.length ? touched(repo, x, merged, sha, git) : []) if (!r.rows.some(w => w.dlv === t.it.id && w.commit === h))
+          r.rows.push({ dlv: t.it.id, commit: h, reverted: t.x, at: new Date(now).toISOString(), why: t.kind === 'revert'
+            ? `possible revert of ${t.it.id}: ${h.slice(0, 9)} reverts merge ${t.x.slice(0, 9)}, which brought in its merge commit ${t.via.slice(0, 9)}`
+            : `possible partial revert of ${t.it.id}: ${h.slice(0, 9)} reverts ${t.x.slice(0, 9)}, a commit inside it (its merge ${t.via.slice(0, 9)})` });
+      }
+    }
+    r.sha = sha;
+  }
+  for (const c of Object.values(cache)) if (c?.reverts) c.reverts.rows = c.reverts.rows.filter(w => rowFresh(w, now));
+  if (!dry) writeCache(stateDir, cache, before);
+}
+/** road-hardening S2: the possible reverts the tick found (scanReverts) in the last REVERT_ROW_H hours whose deliverable still reads merged ->
+ * [{ dlv, commit, reverted, why, at }] (the digest's rows; a `revert` ruling ends the merged latch and the row) */
+export function revertRows(stateDir, now = Date.now()) {
+  const items = loadDeliverables(stateDir);
+  return Object.values(readCache(stateDir)).flatMap(c => c?.reverts?.rows || []).filter(w => rowFresh(w, now) && items[w.dlv] && mergeLatch(items[w.dlv])?.merged);
+}
+
 /**
  * latchMerged(stateDir, { project, git, gh ((args) -> { code, out, err }) | null = no PR step, now (() => Date), nowMs, dry }) ->
  * [{ dlv, ev, why }] (written unless dry). The page polls never call this; they read what it wrote (deliverablesView).
@@ -518,6 +582,7 @@ export const RULING = { merged: 'merged', open: 'open' };   // the option keys o
  *  3. a row git or the content check finds merged, nothing latched yet = a `merged` event { how: git | equivalent, tip };
  *  4. a row that cannot tell, open, never asked since its last DONE: ONE ruling question (mark merged / still open); an open ruling
  *     whose row can tell again is withdrawn.
+ *  5. road-hardening S2: main's new commits whose message says "This reverts commit <sha>" (scanReverts): `revert` / `merged` { how: git }.
  */
 export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null, now, nowMs, dry = false } = {}) {
   const out = [], t = nowMs ?? (now ? now().getTime() : Date.now()), at = now ? { now } : {};
@@ -560,7 +625,7 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
     }
     q({ ev: 'apply', id: x.id, data: { refs: [x.data.deliverable] }, dlv: x.data.deliverable }, `${x.id} applied`);
   }
-  const rows = deliverablesView({ stateDir, project, now: t, git }).rows, items = loadDeliverables(stateDir), asked = qs();
+  const view = deliverablesView({ stateDir, project, now: t, git }), rows = view.rows, items = loadDeliverables(stateDir), asked = qs();
   for (const r of rows) {
     const it = items[r.id];
     if (!it || !['open', 'parked'].includes(it.state)) continue;
@@ -577,6 +642,7 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
       options: [{ key: RULING.merged, text: 'Mark it merged: its work is on main (it leaves the Inbox and the merge backlog)', cost: 'none' },
         { key: RULING.open, text: 'Still open: its work is not on main yet (it reads DONE again and waits for a merge)', cost: 'stays in the backlog' }] } }, `asked: ${r.unknown_why}`);
   }
+  scanReverts(stateDir, { mains: view.mains, git, dlv, now: t, dry });   // 5. road-hardening S2: a git revert on main
   return out;
 }
 
