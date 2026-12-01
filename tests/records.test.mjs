@@ -356,3 +356,14 @@ for (const async of [false, true]) for (const ev of ['queue', 'start']) for (con
     assert.deepEqual(tickLanes(dir, { git: () => null }).map(x => [x.id, x.act]), [[id, 'unarchive']]);
     assert.equal(loadState(dir).items[id].state, 'active');
   });
+
+// dash-speed S4: with no store (the CLI) readEvents is the old read: the file's events, a new array each call, nothing shared
+test('S4: readEvents without a store reads the file as today: the same events, a new array and new objects each call', () => {
+  const dir = tmp();
+  rec(dir, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'a', lane: 'gen', body: 'b', options: [], class: 'i', blocks: [] } });
+  const f = recordsFile(dir, 'question'), a = readEvents(f), b = readEvents(f);
+  assert.deepEqual(a, b); assert.notEqual(a, b); assert.notEqual(a[0], b[0]);
+  assert.ok(!Object.isFrozen(a) && !Object.isFrozen(a[0]), 'a caller may still change its own copy');
+  a.push({}); a[0].data.title = 'changed';
+  assert.equal(readEvents(f).length, 1); assert.equal(readEvents(f)[0].data.title, 'a');
+});
