@@ -109,7 +109,7 @@ test('a pytest project: check judges a changed pytest file anywhere in the folde
 test('norn tests check on a folder with neither a node:test nor a pytest suite: nothing checked', () => {
   const root = mkTmp('meta-tt-none-'), repo = path.join(root, 'repo'), st = path.join(root, 'state');
   fs.mkdirSync(repo); fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n'); initRepo(repo);
-  const r = spawnSync(process.execPath, [NORN, 'tests', 'check', '--base', 'HEAD', '--state', st, '--repo', repo], { encoding: 'utf8', cwd: repo });
+  const r = spawnSync(process.execPath, [NORN, 'tests', 'check', '--base', 'HEAD', '--state', st, '--repo', repo], { encoding: 'utf8', cwd: repo, windowsHide: true });
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /tests check: .*neither a node:test suite .* nor a pytest suite .* - nothing checked/);
 });
 
