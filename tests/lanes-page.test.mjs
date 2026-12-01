@@ -342,3 +342,56 @@ test('S4 r2 the open row says why it is slow once', () => {
   assert.equal(x.split('the third round of review on one test').length - 1, 1, 'the slow line once');
   assert.doesNotMatch(x, /Why slow/);
 });
+
+// ui-pass S5 (the owner's Lanes vs Runs split, RM-b-38): an open Lanes row holds its latest run's live feed - the one detached feed of
+// pages/runs-feed.mjs, mounted into that row's #run-feed-slot. Only the row whose story is loaded (S.laneDetail: the last opened) has the
+// slot, so the page never holds two; the row's Feed opens that row in place instead of changing page
+const slots = h => (h.match(/id="run-feed-slot"/g) ?? []).length;
+test('S5 the open row holds its latest run\'s feed slot; one slot on the page at most, in the last opened row', () => {
+  const det = { project: 'k', asks: [], prs: [] }, two = storyOf(ROWS, ['halt', 'go'], det);
+  assert.equal(slots(two), 1, 'two open rows: one feed slot');
+  assert.match(expOf(two, 'halt'), /<section id="run-feed-slot" data-project="k" data-run="RUN-4" data-kind="tools" data-seed="lane"><\/section>/, 'in the row whose story is loaded, its latest run');
+  assert.equal(slots(expOf(two, 'go')), 0, 'the other open row has none');
+  assert.equal(slots(storyOf(ROWS, ['halt'], null)), 0, 'a row opened by a link (no story loaded) has none until it is loaded');
+  assert.equal(slots(renderTab('lanes', { lanes: ROWS }, { project: 'k', now: Date.now(), laneShow: ALL, laneOpen: new Set(), laneDetail: 'k:halt', laneDet: det })), 0, 'a closed row: no feed');
+  assert.equal(slots(storyOf([lane('far', 'away', { home: 'a', run: null })], ['far'], det)), 0, 'no run: no feed');
+  assert.match(page(), /<button data-act="lane-feed" data-project="k" data-lane="halt" data-run="RUN-4" title="Open RUN-4's live feed in this row">Feed<\/button>/, 'Feed names the row it opens');
+  const css = fs.readFileSync(path.join(DASH, 'css', 'lanes.css'), 'utf8');
+  assert.match(css, /\.lexp \.rd-feed\{[^}]*min-width:0/, 'the feed in a row never widens it (390 px)');
+});
+
+test('S5 the row\'s Feed opens that row with its story and feed in place: no page change, the last opened row takes the feed', async () => {
+  const { acts } = await import('../engine/dash/pages/lanes-acts.mjs');
+  const urls = [], was = Object.getOwnPropertyDescriptor(globalThis, 'history');
+  Object.defineProperty(globalThis, 'history', { value: { replaceState: (a, b, u) => urls.push(u) }, configurable: true, writable: true });
+  try {
+    const S = { tab: 'lanes', place: null, laneOpen: new Set(), laneDetail: null, laneDet: null, laneFile: null }, asked = [], went = [];
+    let paints = 0; const c = { S, tabUrl: () => `?tab=lanes&lane=${S.place?.id ?? ''}`, lanesRepaint: () => { paints++; }, get: u => { asked.push(u); return Promise.resolve({ project: 'k', asks: [], prs: [] }); }, feedGo: (p, r) => went.push(r) };
+    acts['lane-feed']({ dataset: { act: 'lane-feed', project: 'k', lane: 'halt', run: 'RUN-4' } }, c); await new Promise(r => setImmediate(r));
+    assert.deepEqual([went, S.laneOpen.has('k:halt'), S.laneDetail, urls.at(-1)], [[], true, 'k:halt', '?tab=lanes&lane=halt'], 'the row opens in place, its story loads, the link keeps it');
+    assert.ok(paints >= 1, 'a repaint mounts the feed');
+    const n = paints; acts['lane-feed']({ dataset: { act: 'lane-feed', project: 'k', lane: 'halt', run: 'RUN-4' } }, c);
+    assert.ok(S.laneOpen.has('k:halt') && paints > n, 'Feed on an open row keeps it open (never a close) and repaints');
+    acts['lane-feed']({ dataset: { act: 'lane-feed', project: 'k', lane: 'go', run: 'RUN-2' } }, c); await new Promise(r => setImmediate(r));
+    assert.equal(S.laneDetail, 'k:go', 'another row takes the one feed');
+    assert.equal(slots(storyOf(ROWS, ['halt', 'go'], S.laneDet).replace(/k:halt/g, '')), 1);
+    const row = { querySelector: s => (s === '.lexp' ? {} : b) }, b = { dataset: { act: 'lane-open', project: 'k', lane: 'go' }, closest: () => row, setAttribute() {}, getAttribute() {} };
+    const p0 = paints; acts['lane-open'](b, c);
+    assert.ok(!S.laneOpen.has('k:go') && paints > p0, 'closing the row that holds the feed repaints: the feed stops');
+  } finally { if (was) Object.defineProperty(globalThis, 'history', was); else delete globalThis.history; }
+});
+
+test('S5 the browser at 390 px: a row\'s Feed opens the live feed inside that row on the Lanes page; one feed on the page; no sideways scroll', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });   // a headless window is never 390 px wide by itself (CI: 492)
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.querySelector('#main [data-act="lane-feed"]')`, 90000), 'a lane row with a Feed button');
+    const [name, run] = await pg.ev(`(b => [b.dataset.lane, b.dataset.run])(document.querySelector('#main [data-act="lane-feed"]'))`);
+    await pg.ev(`document.querySelector('#main [data-act="lane-feed"]').click()`);
+    assert.ok(await pg.until(`!!document.querySelector('#lane-${name} .lexp:not([hidden]) #run-feed #feed-head')?.textContent.includes('${run}')`, 30000), 'the feed inside the row');
+    assert.equal(await pg.ev('document.body.dataset.tab'), 'lanes', 'no page change');
+    assert.equal(await pg.ev(`document.querySelectorAll('#run-feed, #run-feed-slot').length`), 1, 'one feed on the page');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll with the feed open');
+  } finally { await pg.close(); await f.done(); }
+});
