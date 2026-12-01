@@ -42,22 +42,33 @@ test('the box sits at the end of the bar and in the More sheet; a miss shows on 
   assert.match(renderBar('lanes', { goto: { text: '"><b>', miss: '<b>' } }), /value="&quot;&gt;&lt;b&gt;"[^]*not found: &lt;b&gt;/, 'escaped');
 });
 
-test('the bar box hides on a phone, the sheet box on a desktop; at 390 px the sheet box fits its width', () => {
+// round 4: the box alone has its own breakpoint - in the bar from 900 px up, in the More sheet below (the desktop dropdown from 701 to
+// 899 px, the phone's bottom sheet at 700 and under), so it never squeezes a tab label
+test('the bar box shows from 900 px up, the sheet box below 900 px (dropdown and phone sheet alike); the sheet box fits its width', () => {
   const css = fs.readFileSync(new URL('../engine/dash/css/base.css', import.meta.url), 'utf8');
   assert.match(css, /\.sheet \.goto\{display:none\}/);
-  const phone = css.slice(css.indexOf('@media (max-width:700px){header{'));
-  assert.match(phone, /\.pagebar \.goto\{display:none\}/); assert.match(phone, /\.sheet \.goto\{display:block[^}]*\}/);
+  const narrow = css.match(/@media \(max-width:899px\)\{([^\n]*)\}\n/)?.[1] ?? '';
+  assert.match(narrow, /^\.pagebar \.goto\{display:none\}/, 'below 900 px the bar has no box');
+  assert.match(narrow, /\.sheet \.goto\{display:block;margin:0;padding:6px 14px 8px\}/, 'the sheet has it, padded like the sheet links (14 px), dropdown and phone sheet alike');
+  assert.match(narrow, /\.sheet \.goto-miss\{position:static;[^}]*white-space:normal;overflow-wrap:anywhere\}/, 'the miss line stays inside the sheet');
+  assert.ok(css.indexOf('@media (max-width:899px){') > css.indexOf('.sheet .goto{display:none}'), 'the narrow rule comes after the wide one');
+  assert.equal(css.split('.pagebar .goto{display:none}').length, 2, 'one rule hides the bar box (no second copy in the phone block)');
+  assert.equal(css.split('.sheet .goto{display:block').length, 2, 'one rule shows the sheet box');
   assert.match(css, /\.goto input\[type=search\]\{[^}]*min-width:0/, 'the input shrinks: no sideways scroll at 390 px');
 });
 
-test('the bar box stays inside its form: its input rule outweighs the page-wide input[type=search] width; the box gives way before the tab labels', () => {
+test('the bar box stays inside its form: its input rule outweighs the page-wide input[type=search] width; no tab label is cut', () => {
   const css = fs.readFileSync(new URL('../engine/dash/css/base.css', import.meta.url), 'utf8');
   // the cause of round 2's sideways scroll: input[type=search]{width:260px} (0,1,1) came after a bare `.goto input` (0,1,1) and won
   const wide = css.indexOf('input[type=search]{background:var(--panel);width:260px}'), own = css.search(/\.goto input\[type=search\]\{width:100%;min-width:0;box-sizing:border-box\}/);
   assert.ok(wide > 0 && own > 0, 'both rules are there');
   assert.ok(!/\.goto input\{/.test(css), 'no bare `.goto input{` rule: the later page-wide width would beat it');
-  assert.match(css, /\.goto\{[^}]*flex:0 99 208px;min-width:96px/, 'short of room the box shrinks first, to 96 px');
-  assert.match(css, /@media \(min-width:701px\)\{\.pagebar>a,\.pagebar>button\{min-width:0\}\.pagebar \.bl\{min-width:0;overflow:hidden;text-overflow:ellipsis\}\}/, 'then the tab labels shorten, on a desktop only');
+  assert.match(css, /\.goto\{[^}]*flex:0 0 208px/, 'the bar box is 208 px: from 900 px up there is room, below it the sheet has the box');
+  assert.ok(!/flex:0 99 208px|min-width:96px/.test(css), 'no squeezed box');
+  for (const n of ['../engine/dash/css/base.css', '../engine/dash/norn/norn.css']) {
+    const c = fs.readFileSync(new URL(n, import.meta.url), 'utf8');
+    for (const r of c.match(/[^{}]*\.pagebar[^{}]*\.bl[^{}]*\{[^}]*\}/g) ?? []) assert.ok(!/text-overflow:\s*ellipsis|overflow:\s*hidden/.test(r), `${n}: no ellipsis on the bar's labels, at any width: ${r.trim()}`);
+  }
   assert.ok(!/\.pagebar\{[^}]*overflow:hidden/.test(css), 'not hidden by clipping the bar');
 });
 
