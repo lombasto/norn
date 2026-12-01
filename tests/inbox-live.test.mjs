@@ -118,3 +118,119 @@ test('the answer box says the rule; a message on its way and a refusal are escap
   assert.equal(failNote('the <home> is away'), '<span class="small qfail" role="alert">Not sent: the &lt;home&gt; is away</span>');
   assert.match(sendingRow('hi <i>'), /^<li class="ev ev-you ev-sending"[^>]*><div class="who">you · sending \.\.\.<\/div><div class="bubble txt">hi &lt;i&gt;<\/div><\/li>$/);
 });
+
+// ---------- inbox-live S2 (owner: "it says the controller is replying but there is no movement ... i need to not worry about stall"):
+// a reply on its way says who answers, what it is doing and for how long; a stall and an overdue answerer are said with the reason ----------
+import fs from 'node:fs';
+import path from 'node:path';
+import { record } from '../engine/lib/records.mjs';
+import { hbPath } from '../engine/lib/runs.mjs';
+import { answererOf, replyPhase, replyLine, liveRow, renderThread } from '../engine/dash/home.mjs';
+const T0 = Date.parse('2026-11-30T10:00:00Z'), iso = ms => new Date(ms).toISOString(), STALE = 120000;
+const run = (id, state, kind, at) => ({ id, kind: 'run', state, created: iso(at), data: { kind } });
+
+test('who answers a waiting message: the running check-in with its start, its last tool and its heartbeat; nobody yet = the message time, the next tick and its reason; unknown parts are null', () => {
+  const runs = [run('RUN-5', 'running', 'worker', T0 - 9000), run('RUN-6', 'exited', 'checkin', T0 - 5000), run('RUN-7', 'running', 'checkin', T0 + 5000)];
+  assert.deepEqual(answererOf({ since: iso(T0), runs, beat: r => (r.id === 'RUN-7' ? iso(T0 + 9000) : null), doing: r => (r.id === 'RUN-7' ? 'running Bash' : null), due: iso(T0 + 60000), why: 'x' }),
+    { by: 'checkin', run: 'RUN-7', since: iso(T0 + 5000), asked: iso(T0), doing: 'running Bash', beat: iso(T0 + 9000), due: null, why: null }, 'the running check-in answers: a worker or an ended check-in does not');
+  assert.deepEqual(answererOf({ since: iso(T0), runs }), { by: 'checkin', run: 'RUN-7', since: iso(T0 + 5000), asked: iso(T0), doing: null, beat: null, due: null, why: null }, 'no transcript and no heartbeat read: null, never a guess');
+  assert.deepEqual(answererOf({ since: iso(T0), runs: runs.slice(0, 2), due: iso(T0 + 60000), why: 'paused (check-ins)' }),
+    { by: 'checkin', run: null, since: iso(T0), asked: iso(T0), doing: null, beat: null, due: iso(T0 + 60000), why: 'paused (check-ins)' });
+  assert.deepEqual(answererOf({ since: iso(T0), runs: [] }), { by: 'checkin', run: null, since: iso(T0), asked: iso(T0), doing: null, beat: null, due: null, why: null });
+});
+
+test('the phases of a reply and the stall rule: waiting, answering, no sign of life past the stale mark, nobody answering past the due time or on the reason the tick gave', () => {
+  const none = answererOf({ since: iso(T0), runs: [], due: iso(T0 + 60000) }), ck = { ...none, run: 'RUN-7', since: iso(T0 + 5000), beat: iso(T0 + 10000), due: null };
+  assert.deepEqual(replyPhase(none, T0 + 42000, STALE), { phase: 'waiting', secs: 42 });
+  assert.deepEqual(replyPhase(none, T0 + 60000 + STALE, STALE), { phase: 'waiting', secs: 180 }, 'at the mark is not past it');
+  assert.deepEqual(replyPhase(none, T0 + 60000 + STALE + 1000, STALE), { phase: 'overdue', secs: 181 }, 'nobody started: the stale mark after the tick was due');
+  assert.deepEqual(replyPhase({ ...none, due: iso(T0 - 3600000) }, T0 + 30000, STALE), { phase: 'waiting', secs: 30 }, 'a due time from before the message: the message has its own stale mark first');
+  assert.equal(replyPhase({ ...none, due: iso(T0 - 3600000) }, T0 + STALE + 1000, STALE).phase, 'overdue');
+  assert.deepEqual(replyPhase({ ...none, why: 'paused (check-ins)' }, T0 + 3000, STALE), { phase: 'overdue', secs: 3 }, 'a reason of the tick = nobody answers, said at once');
+  assert.equal(replyPhase({ ...none, due: null }, T0 + 9e6, STALE).phase, 'waiting', 'no due time known: no overdue guess');
+  assert.deepEqual(replyPhase(ck, T0 + 70000, STALE), { phase: 'answering', secs: 65 }, 'the clock of an answering run counts from its start');
+  assert.deepEqual(replyPhase(ck, T0 + 10000 + STALE, STALE), { phase: 'answering', secs: 125 });
+  assert.deepEqual(replyPhase(ck, T0 + 10000 + STALE + 5000, STALE), { phase: 'stalled', secs: 125 }, 'the clock of a stall counts from the last heartbeat');
+  assert.equal(replyPhase({ ...ck, beat: null }, T0 + 9e6, STALE).phase, 'answering', 'no heartbeat read: no stall guess');
+});
+
+test('the phase line: who, what, a clock that takes a now; unknown parts read "not known yet"; a stall links the run; the mark moves only while something is on its way', () => {
+  const none = answererOf({ since: iso(T0), runs: [] }), ck = { ...none, run: 'RUN-7', since: iso(T0 + 5000), beat: iso(T0 + 10000), doing: 'running Bash' };
+  const a = replyLine(none, T0 + 42000, STALE);
+  assert.match(a, /^<li class="small qwait qlive" role="status" data-reply="[^"]+" data-stale="120000"><span class="lmark pulse" aria-hidden="true">▶<\/span><span class="ltext">/);
+  assert.match(a, /Waiting for a check-in to start · next check-in: not known yet · <b class="lclock">0:42<\/b>/);
+  assert.match(replyLine(none, T0 + 43000, STALE), /<b class="lclock">0:43<\/b>/, 'the clock advances with now');
+  assert.match(replyLine({ ...none, due: iso(T0 + 60000) }, T0, STALE), /next check-in due \d\d:\d\d · <b class="lclock">0:00/);
+  assert.match(replyLine(ck, T0 + 70000, STALE), /<a href="#" class="id" data-rid="RUN-7">RUN-7<\/a> \(a check-in\) is answering · running Bash · <b class="lclock">1:05<\/b>/);
+  assert.match(replyLine({ ...ck, doing: null }, T0 + 70000, STALE), /is answering · what it is doing: not known yet · /);
+  assert.match(replyLine({ ...ck, asked: iso(T0 + 6000) }, T0 + 70000, STALE), /RUN-7<\/a> \(a check-in\) was already running when you wrote; it or the next one answers · running Bash · /);
+  const s = replyLine(ck, T0 + 10000 + STALE + 5000, STALE);
+  assert.match(s, /^<li class="small qwait qlive qstall" [^>]*><span class="lmark" aria-hidden="true">‖<\/span>/, 'a stall: a still mark');
+  assert.match(s, /RUN-7<\/a>: no sign of life for <b class="lclock">2:05<\/b> · <a href="#" data-rid="RUN-7">open its live feed<\/a>/);
+  const o = replyLine({ ...none, why: 'paused <b> (check-ins)', due: iso(T0 + 60000) }, T0 + 3000, STALE);
+  assert.match(o, /qstall[\s\S]*No check-in is answering: paused &lt;b&gt; \(check-ins\) · next check-in due \d\d:\d\d · waiting <b class="lclock">0:03/);
+  assert.match(replyLine({ ...none, due: iso(T0) }, T0 + STALE + 1000, STALE), /No check-in is answering: the reason is not known yet · it was due \d\d:\d\d · waiting <b class="lclock">2:01/);
+  // the Inbox page draws it under the waiting question's thread; a question nobody waits on has none
+  const qq = { type: 'question', id: 'Q-1', project: 'p', title: 't', options: [], created: iso(T0), thread: [{ seq: 2, ts: iso(T0), who: 'owner', ev: 'say', text: 'hi' }], waiting: 1, reply: ck };
+  const html = inbox({ items: [qq], stale_ms: STALE }, { now: T0 + 70000, sanitize: x => x, projects: [] });
+  assert.match(html, /id="qt-Q-1"[\s\S]*hi[\s\S]*<li class="small qwait qlive"[\s\S]*is answering · running Bash · <b class="lclock">1:05/);
+  assert.ok(!/qlive/.test(inbox({ items: [{ ...qq, waiting: 0, reply: null }] }, { now: T0, sanitize: x => x, projects: [] })));
+  assert.match(inbox({ items: [{ ...qq, reply: undefined }] }, { now: T0, sanitize: x => x, projects: [] }), /qlive[\s\S]*Who answers: not known yet/, 'a payload without the part says so');
+});
+
+test('the Controller thread: while the chat works, its state stands where the reply will appear - the same mark, what it does, a clock that takes a now', () => {
+  const st = { running: true, busy: true, since: T0, doing: 'running norn_status', queued: 1 };
+  assert.equal(liveRow(st, T0 + 75000), '<li class="ev ev-live qlive" id="chat-live-row" data-cat="chat" role="status" data-chat="' + JSON.stringify(st).replace(/"/g, '&quot;') + '"><span class="lmark pulse" aria-hidden="true">▶</span><span class="ltext">The controller is answering · running norn_status · <b class="lclock">1:15</b> · 1 message waiting</span></li>');
+  assert.match(liveRow({ busy: true, since: null, doing: null }, T0), /is answering · thinking · how long: not known yet/);
+  assert.match(liveRow({ handing_off: true }, T0), /The controller is handing off to a new session/);
+  assert.equal(liveRow({ running: true, busy: false }, T0), '', 'an idle chat has no line');
+  const ev = [{ kind: 'you', cat: 'chat', key: 'k1', ts: iso(T0), text: 'hi' }];
+  assert.match(renderThread(ev, { status: st, now: T0 + 75000 }), /data-key="k1"[\s\S]*<li class="ev ev-live qlive" id="chat-live-row"[\s\S]*1:15[\s\S]*<\/ol>$/, 'after the last message');
+  assert.ok(!/chat-live-row/.test(renderThread(ev, { status: { busy: false } })));
+  assert.ok(!/chat-live-row/.test(renderThread(ev, { status: st, filter: 'run' })), 'a filter that hides the chat hides its line');
+});
+
+test('dashboard: /api/inbox says per waiting question who answers - nobody yet, then the running check-in with its heartbeat; a paused project gives the reason', async () => {
+  const f = await fixture();
+  try {
+    const card = async () => { const ib = (await f.get('/api/inbox?project=kestrel')).data; return { ib, c: ib.items.find(i => i.id === 'Q-1' && i.type === 'question') }; };
+    let x = await card();
+    assert.equal(x.ib.stale_ms, STALE); assert.equal(x.c.reply, null, 'nothing waits: no answerer');
+    assert.equal((await f.post('/api/answer', { id: 'Q-1', text: 'what does this mean?' })).status, 200);
+    x = await card(); const ts = x.c.thread[0].ts;
+    assert.deepEqual({ ...x.c.reply, due: null }, { by: 'checkin', run: null, since: ts, asked: ts, doing: null, beat: null, due: null, why: null });
+    const r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude' } });
+    fs.writeFileSync(hbPath(f.pa.state, r.id), '{}'); const old = new Date(Date.now() - 300e3); fs.utimesSync(hbPath(f.pa.state, r.id), old, old);
+    x = await card();
+    assert.equal(x.c.reply.run, r.id); assert.equal(x.c.reply.doing, null, 'no transcript: not known');
+    assert.ok(Math.abs(Date.parse(x.c.reply.beat) - old.getTime()) < 2000, 'the time of the heartbeat file');
+    assert.equal(replyPhase(x.c.reply, Date.now(), x.ib.stale_ms).phase, 'stalled');
+    record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 1, outcome: 'lost' } });
+    fs.writeFileSync(path.join(f.pa.state, 'PAUSED'), 'checkins\n');
+    x = await card();
+    assert.equal(x.c.reply.run, null); assert.match(x.c.reply.why, /paused/i);
+  } finally { await f.done(); }
+});
+
+test('the browser: a waiting question shows the phase line with a clock that advances; a check-in with a stale heartbeat turns it into the stall line with a link to the run', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture(); let pg;
+  try {
+    assert.equal((await f.post('/api/answer', { id: 'Q-1', text: 'what does this mean?' })).status, 200);
+    pg = await openPage();
+    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+    const L = '#qt-Q-1 .qlive';
+    assert.match(await pg.until(`${q(L + ' .ltext')}?.textContent`), /Waiting for a check-in to start/);
+    assert.equal(await pg.ev(`${q(L + ' .lmark')}.textContent + '|' + ${q(L + ' .lmark')}.classList.contains('pulse')`), '▶|true');
+    const c0 = await pg.ev(`${q(L + ' .lclock')}.textContent`);
+    assert.ok(await pg.until(`${q(L + ' .lclock')}?.textContent !== ${JSON.stringify(c0)}`, 5000), 'the clock advances by itself');
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: false });
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll at 390 px'); await pg.send('Emulation.clearDeviceMetricsOverride');
+    const r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude' } });
+    fs.writeFileSync(hbPath(f.pa.state, r.id), '{}');
+    assert.ok(await pg.until(`/${r.id} \\(a check-in\\) is answering/.test(${q(L + ' .ltext')}?.textContent ?? '')`, 30000), 'the run that answers is named');
+    const old = new Date(Date.now() - 300e3); fs.utimesSync(hbPath(f.pa.state, r.id), old, old);
+    record(f.pa.state, { kind: 'question', ev: 'say', id: 'Q-1', by: 'dashboard', data: { text: 'still there?', via: 'dashboard' } });   // a record: the page repaints
+    assert.ok(await pg.until(`/no sign of life for \\d+:\\d\\d/.test(${q(L + '.qstall .ltext')}?.textContent ?? '')`, 30000), 'a stale heartbeat: the stall line');
+    assert.equal(await pg.ev(`${q(L + ` a[data-rid="${r.id}"]`)}?.textContent`), r.id); assert.equal(await pg.ev(`${q(L + ' .lmark')}.classList.contains('pulse')`), false, 'a stall: the mark is still');
+  } finally { await pg?.close(); await f.done(); }
+});
