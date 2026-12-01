@@ -111,10 +111,11 @@ export function placeLabels(bands, W) {
 // ---- S6: a picked file (SPEC 6.5). pk = { i, name (its base name), ...pickModel } or null ----
 /** a band's words: "N imports", or, carrying the picked file's own links, "2 to records.mjs · of 96 imports" (own: that 2) */
 export function bandWords(b, pk) { const own = pk ? pk.own.get(`${b.from} ${b.to}`) || 0 : 0; return { own, text: own ? `${fmN(own)} to ${pk.name} · of ${fmS(b.n, 'import')}` : fmS(b.n, 'import') }; }
+const NONE = 'no file here depends on it';   // drawn muted: no link, so not the accent
 /** a neighbour's box with a pick: "2 files import it · 1 more through others", "none imports it · 2 through others", or no dependent */
 export function neighbourWords(pk, k) {
   const c = pk.perArea.get(k) || { direct: 0, through: 0 };
-  if (!c.direct && !c.through) return 'no file here depends on it';
+  if (!c.direct && !c.through) return NONE;
   return `${c.direct ? `${fmS(c.direct, 'file')} import${c.direct === 1 ? 's' : ''} it` : 'none imports it'}${c.through ? ` · ${fmN(c.through)} ${c.direct ? 'more ' : ''}through others` : ''}`;
 }
 /** a file's marks as classes: m0 picked, m1 imports it, m2 through others, mi it imports; fade: no link to it */
@@ -233,7 +234,7 @@ export function areaSvg(D, L, pk = null) {
   const A = AREA_PX, names = D.areas, b = L.box;
   let s = bandPaths(D, L.bands, pk, L.maxN), marks = '';
   for (const q of L.minis) {
-    s += `<g class="mini" data-a="${fmX(names[q.k].id)}" data-side="${q.side}"><rect class="box" x="${q.x}" y="${q.y}" width="${q.w}" height="${r1(q.h)}" rx="4"/><text class="an" x="${r1(q.x + A.pad)}" y="${q.y + 16}">${fmX(names[q.k].id)}</text><text class="at" x="${r1(q.x + A.pad)}" y="${q.y + 31}">${fmX(q.facts)}</text>${q.extra ? `<text class="ext" x="${r1(q.x + A.pad)}" y="${q.y + 47}">${fmX(q.extra)}</text>` : ''}`;
+    s += `<g class="mini" data-a="${fmX(names[q.k].id)}" data-side="${q.side}"><rect class="box" x="${q.x}" y="${q.y}" width="${q.w}" height="${r1(q.h)}" rx="4"/><text class="an" x="${r1(q.x + A.pad)}" y="${q.y + 16}">${fmX(names[q.k].id)}</text><text class="at" x="${r1(q.x + A.pad)}" y="${q.y + 31}">${fmX(q.facts)}</text>${q.extra ? `<text class="ext${q.extra === NONE ? ' none' : ''}" x="${r1(q.x + A.pad)}" y="${q.y + 47}">${fmX(q.extra)}</text>` : ''}`;
     q.files.forEach((i, j) => { const x = q.x + A.pad + (j % q.cols) * A.cell, y = q.y + q.headH + Math.floor(j / q.cols) * A.cell; marks += markSvg(pk, i, x, y, A.sq, A.sq);
       s += `<rect class="sq s${D.step[i]}${markCls(pk, i)}" data-i="${i}" x="${r1(x)}" y="${r1(y)}" width="${A.sq}" height="${A.sq}" rx="1"><title>${fmX(D.files[i])} · ${fmS(D.lines[i], 'line')}</title></rect>`; });
     s += '</g>';

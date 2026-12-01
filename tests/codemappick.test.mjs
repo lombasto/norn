@@ -61,3 +61,10 @@ test('pickUse: the share in words and numbers; never ran with the counted-since 
   assert.deepEqual(pickUse(none, id(none, 'a/p.mjs'), NOW), { line: 'not measured', notes: ['no counts yet'] });
   assert.equal(pickWhen(NOW - DAY, NOW), `yesterday 12:00`); assert.equal(pickWhen(NOW - 3 * DAY, NOW), '3 days ago');
 });
+
+test('areaSvg with a pick: a neighbour with no dependent of the picked file says so in the muted words, not the accent', async () => {
+  const { areaLayout, areaSvg } = await import('../engine/lib/codemap/frame.mjs');
+  const D = data(), p = id(D, 'b/r.mjs'), pk = { i: p, name: 'r.mjs', ...pickModel(D, p, D.views.shown) }, svg = areaSvg(D, areaLayout(D, area(D, 'b'), false, 1440, pk), pk);
+  assert.match(svg, /<text class="ext none"[^>]*>no file here depends on it<\/text>/, 'area a imports none of it: muted');
+  assert.match(svg, /<text class="ext"[^>]*>1 file imports it<\/text>/, 'area c imports it: the accent');
+});
