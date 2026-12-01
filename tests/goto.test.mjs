@@ -1,0 +1,59 @@
+// ui-pass S2 (RM-b-38 S2, FIND IT): the one go-to box - goto.mjs turns a typed name into the page that holds it, and the bar (shell.mjs)
+// carries the box at its end, inside the More sheet on a phone. A name no page shows (WVR, MAIL) is "not found: <text>".
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { parseGoto } from '../engine/dash/goto.mjs';
+import { renderBar, renderMore } from '../engine/dash/shell.mjs';
+
+test('each kind of name opens its page', () => {
+  assert.deepEqual(parseGoto('RUN-b-1212'), { tab: 'runs', run: 'RUN-b-1212' });
+  assert.deepEqual(parseGoto(' run-b-1212 '), { tab: 'runs', run: 'RUN-b-1212' }, 'trimmed, the prefix upper-cased');
+  assert.deepEqual(parseGoto('L:ui-pass'), { tab: 'lanes', find: 'ui-pass' });
+  assert.deepEqual(parseGoto('ui-pass'), { tab: 'lanes', find: 'ui-pass' }, 'a bare lane name');
+  assert.deepEqual(parseGoto('Q-b-80'), { tab: 'inbox', find: 'Q-b-80' });
+  assert.deepEqual(parseGoto('DEC-a-824'), { tab: 'records', find: 'DEC-a-824' });
+  assert.deepEqual(parseGoto('DIR-12'), { tab: 'records', find: 'DIR-12' });
+  assert.deepEqual(parseGoto('RM-b-38'), { tab: 'roadmap', rm: 'RM-b-38' });
+  assert.deepEqual(parseGoto('DLV-b-139'), { dlv: 'DLV-b-139' });
+  for (const t of ['#350', 'PR 350', 'pr #350', 'PR350']) assert.deepEqual(parseGoto(t), { tab: 'lanes', find: '#350' }, t);
+  assert.deepEqual(parseGoto('engine/dash/shell.mjs'), { tab: 'code', file: 'engine/dash/shell.mjs' });
+  assert.deepEqual(parseGoto('engine\\dash\\shell.mjs'), { tab: 'code', file: 'engine/dash/shell.mjs' }, 'a Windows path');
+  assert.deepEqual(parseGoto('./CLAUDE.md'), { tab: 'code', file: 'CLAUDE.md' }, 'a known extension, no slash');
+  assert.deepEqual(parseGoto('ruff config'), { tab: 'lanes', find: 'ruff config' }, 'anything else: the Lanes filter');
+});
+
+test('a name no page shows, or nothing typed, opens nothing', () => {
+  assert.equal(parseGoto('WVR-a-3'), null); assert.equal(parseGoto('MAIL-b-9'), null);
+  assert.equal(parseGoto(''), null); assert.equal(parseGoto('   '), null); assert.equal(parseGoto(undefined), null);
+});
+
+test('the box sits at the end of the bar and in the More sheet; a miss shows on its own line', () => {
+  const bar = renderBar('lanes', { project: 'p' });
+  assert.match(bar, /data-act="more"[^]*<\/button><form class="goto" role="search" data-goto>[^]*<\/form><\/nav>$/, 'the box after More, at the end of the bar');
+  assert.match(bar, /<input id="goto" type="search" name="q" aria-label="Go to" placeholder="go to"/);
+  const sh = renderMore('lanes', { project: 'p' });
+  assert.match(sh, /<form class="goto" role="search" data-goto><input id="goto-m" /, 'the phone box, in the sheet');
+  assert.ok(!/goto-miss/.test(bar), 'no miss line until a miss');
+  const m = renderBar('lanes', { project: 'p', goto: { text: 'WVR-a-3', miss: 'WVR-a-3' } });
+  assert.match(m, /value="WVR-a-3"/, 'a repaint keeps the typed text');
+  assert.match(m, /<div class="goto-miss" role="status">not found: WVR-a-3<\/div>/);
+  assert.match(renderBar('lanes', { goto: { text: '"><b>', miss: '<b>' } }), /value="&quot;&gt;&lt;b&gt;"[^]*not found: &lt;b&gt;/, 'escaped');
+});
+
+test('the bar box hides on a phone, the sheet box on a desktop; at 390 px the sheet box fits its width', () => {
+  const css = fs.readFileSync(new URL('../engine/dash/css/base.css', import.meta.url), 'utf8');
+  assert.match(css, /\.sheet \.goto\{display:none\}/);
+  const phone = css.slice(css.indexOf('@media (max-width:700px){header{'));
+  assert.match(phone, /\.pagebar \.goto\{display:none\}/); assert.match(phone, /\.sheet \.goto\{display:block[^}]*\}/);
+  assert.match(css, /\.goto input\{[^}]*min-width:0/, 'the input shrinks: no sideways scroll at 390 px');
+});
+
+test('index.html sends the parse through the existing jumps: the id chip (ridGo), the run feed, the DLV drawer, the Code file', () => {
+  const html = fs.readFileSync(new URL('../engine/dash/index.html', import.meta.url), 'utf8');
+  assert.match(html, /import \{ parseGoto \} from '\/goto\.mjs'/);
+  assert.equal((html.match(/S\.laneShow = new Set\(LANE_SHOW\.map/g) || []).length, 1, 'one id-chip jump, called by the chip and the box, not copied');
+  assert.match(html, /if \(rid\) \{ e\.preventDefault\(\); ridGo\(rid\.dataset\.rid\); return; \}/, 'the chip calls it');
+  const sub = html.slice(html.indexOf('function gotoOpen'), html.indexOf('function gotoOpen') + 900);
+  for (const x of ['feedGo(', 'openDlv(', 'ridGo(', 'S.codeFile']) assert.ok(sub.includes(x), `the box uses ${x}`);
+});
