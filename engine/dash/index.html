@@ -81,6 +81,7 @@ import { createFeed } from '/pages/runs-feed.mjs';
 import { codeView, codeHead } from '/testparts.mjs';
 import { closeBtn } from '/norn/assets.mjs';
 import { diffLines, parsePatch, renderDiff } from '/diffview.mjs';
+import { parseGoto } from '/goto.mjs';
 // RM-19 S1: the Lanes filter chips live in S.laneShow and the URL (&show=needs,running); a reload keeps them
 const laneShowQs = v => { const k = String(v ?? '').split(',').filter(x => LANE_SHOW.some(c => c[0] === x)); return new Set(v == null ? LANE_SHOW_DEFAULT : k); };
 // MAIL-29: the type filter (one type or none = every type) in S.laneType and the URL (&type=design); the chips are the types the rows
@@ -177,10 +178,10 @@ function paintOrc() {
 const health = () => healthStates({ usage: S.usage, rows: S.guard?.rows ?? null });
 // a repaint swaps the nodes (outerHTML): a focused tab, More or sheet link would drop the focus to <body> (CI-45772325077: a stream
 // poke right after Escape took it from More), so the element with the same id, or the sheet link with the same href, takes it back
-function paintNav() { const o = { project: S.project, needs: S.needs, health: health(), open: !!S.moreOpen }, a = document.activeElement;
+function paintNav() { const o = { project: S.project, needs: S.needs, health: health(), open: !!S.moreOpen, goto: { text: (a => a?.value || '')(document.activeElement?.closest?.('[data-goto]') ? document.activeElement : $('#goto')), miss: S.gotoMiss } }, a = document.activeElement;
   const had = a?.closest?.('#tabs, #more-sheet, #tab-settings') ? (a.id ? '#' + CSS.escape(a.id) : a.getAttribute('href') ? `#more-sheet a[href="${CSS.escape(a.getAttribute('href'))}"]` : null) : null;
   $('#tabs').outerHTML = renderBar(S.tab, o); $('#more-sheet').outerHTML = renderMore(S.tab, o); $('#tab-settings').outerHTML = renderCog(S.tab, o);
-  if (had && !a.isConnected) document.querySelector(had)?.focus(); }
+  if (had && !a.isConnected) { const n = document.querySelector(had); n?.focus(); if (n?.matches('input') && a.selectionStart != null) n.setSelectionRange(a.selectionStart, a.selectionEnd); } }   // the go-to box keeps its caret
 // the page cards that read the strip (Lanes onboarding): repainted in place when a newer strip lands, never the page
 function paintStripCards() { const c = $('#strip-cards'); if (c) c.outerHTML = stripCards(S.tab, S.ov ?? null); }
 function paintStrip() { $('#status-strip').outerHTML = S.project ? renderStatus(S.ov ?? null, { look: look(), project: S.project }) : '<div class="sstrip" id="status-strip" hidden></div>'; }
@@ -711,6 +712,25 @@ document.addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (
 document.addEventListener('focusin', e => e.target.closest?.('.lhov')?.classList.remove('shut'));
 // NORN-UI-NAV: one run URL - every Feed link (Lanes, Inbox, Controller) goes to ?tab=runs&run=RUN-n, the run's document on Runs (a run of
 // another project switches to it; the all-projects view stays)
+/** a record id (a Docs chip, the go-to box) -> the page it lives on; L:name opens Lanes, every group shown, filtered to name */
+function ridGo(id) { const k = id.split(/[-:]/)[0];
+  if (k === 'RM') { S.tab = 'roadmap'; S.rm = { item: id, view: S.rm.view }; S.rmJump = true; history.replaceState(null, '', rmUrl()); render(); return; }   // META-ROADMAP S2
+  S.tab = { DEC: 'records', DIR: 'records', Q: 'inbox', RUN: 'runs', L: 'lanes' }[k] ?? 'records';
+  if (S.tab === 'records') S.find = id; if (S.tab === 'lanes') { S.find = id.slice(2); S.laneShow = new Set(LANE_SHOW.map(c => c[0])); S.laneType = null; }
+  S.jump = { inbox: 'q-' + id, runs: 'node-' + id, records: 'rec-' + id }[S.tab] ?? null;
+  history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=${S.tab}${S.tab === 'lanes' ? '&show=' + [...S.laneShow].join(',') : ''}`); render(); }
+// ui-pass S2: the go-to box (shell.mjs) - Enter parses the text (goto.mjs) and sends it through the jumps above: a run to its feed, a DLV
+// to its drawer, a file to Code, every other name through the id chip's ridGo. A name no page shows stays in the box as "not found: <text>"
+function gotoOpen(text) {
+  const g = parseGoto(text); S.gotoMiss = g || !String(text).trim() ? null : String(text).trim(); if (!g) { paintNav(); return; }
+  if (S.moreOpen) moreShow(false, false); for (const i of document.querySelectorAll('[data-goto] input')) i.value = '';
+  if (g.run) { feedGo(S.project, g.run); return; }
+  if (g.dlv) { paintNav(); openDlv(null, g.dlv); return; }
+  if (g.file) { S.tab = 'code'; S.codeFile = g.file; S.sub = null; history.pushState(null, '', tabUrl()); render(); return; }
+  ridGo(g.rm ?? (g.tab === 'lanes' ? 'L:' + g.find : g.find));
+}
+document.addEventListener('submit', e => { const f = e.target.closest('[data-goto]'); if (f) { e.preventDefault(); gotoOpen(f.querySelector('input').value); } });
+document.addEventListener('input', e => { if (e.target.closest?.('[data-goto]') && S.gotoMiss) { S.gotoMiss = null; document.querySelectorAll('.goto-miss').forEach(x => x.remove()); } });
 const feedGo = (project, run) => { if (project && S.project !== 'all' && project !== S.project) { S.project = project; openStream(); } S.tab = 'runs'; S.run = run; S.sub = null; history.pushState(null, '', tabUrl()); render(); };
 document.addEventListener('keydown', e => {
   const fd = e.target.closest?.('[data-feed]'); if (fd && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); feedGo(fd.dataset.project, fd.dataset.feed); } });
@@ -719,12 +739,7 @@ document.addEventListener('click', e => {
   const fd = e.target.closest('[data-feed]');
   if (fd && !e.target.closest('button,a,input,.lcard')) { feedGo(fd.dataset.project, fd.dataset.feed); return; }
   const rid = e.target.closest('a[data-rid]');   // record-id chips in Docs: open the item where it lives
-  if (rid) { e.preventDefault(); const id = rid.dataset.rid, k = id.split(/[-:]/)[0];
-    if (k === 'RM') { S.tab = 'roadmap'; S.rm = { item: id, view: S.rm.view }; S.rmJump = true; history.replaceState(null, '', rmUrl()); render(); return; }   // META-ROADMAP S2
-    S.tab = { DEC: 'records', DIR: 'records', Q: 'inbox', RUN: 'runs', L: 'lanes' }[k] ?? 'records';
-    if (S.tab === 'records') S.find = id; if (S.tab === 'lanes') { S.find = id.slice(2); S.laneShow = new Set(LANE_SHOW.map(c => c[0])); S.laneType = null; }
-    S.jump = { inbox: 'q-' + id, runs: 'node-' + id, records: 'rec-' + id }[S.tab] ?? null;
-    history.replaceState(null, '', `?project=${encodeURIComponent(S.project)}&tab=${S.tab}${S.tab === 'lanes' ? '&show=' + [...S.laneShow].join(',') : ''}`); render(); return; }
+  if (rid) { e.preventDefault(); ridGo(rid.dataset.rid); return; }
   const b = e.target.closest('button,[data-t],a[data-tab]'); if (!b) return;
   if (b.tagName === 'A') { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; e.preventDefault(); }   // RM-18 S2: a strip link - a plain click stays in the page, a modified one opens its URL
   const p = b.dataset.project, d = b.dataset;
