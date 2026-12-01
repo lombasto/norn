@@ -15,7 +15,7 @@ import { jobguardCached, jobguardExe, jobguardExeAsync, winQuote } from './bound
 import { receiptsOf, writeReceipts, jsonLines } from './kills.mjs';
 import { listProcs, imageOf } from './strays.mjs';
 
-/** every process now, [{ pid, ppid, name, cmd }] (a kill's receipts, kills.mjs): the compiled helper's `procs` (~0.2 s), else
+/** every process now, [{ pid, ppid, name, cmd, created }] (a kill's receipts, kills.mjs): the compiled helper's `procs` (~0.2 s), else
  * strays.listProcs (PowerShell CIM / ps) */
 export function procList() {
   const exe = jobguardCached();

@@ -64,6 +64,9 @@
 :root.norn .chip.open::before, :root.norn .chip.needs::before { background-image: var(--tk-needs); }
 :root.norn .chip.superseded::before, :root.norn .chip.dropped::before, :root.norn .chip.archived::before, :root.norn .chip.revoked::before, :root.norn .chip.withdrawn::before,
 :root.norn .chip.idle::before { background-image: var(--tk-idle); }
+/* header-agents S5: the Workers box's marks are the same state tokens at chip size (running, idle, paused = parked) */
+:root.norn .wmk { width: calc(16 * var(--d1)); height: calc(16 * var(--d1)); border: 0; border-radius: 0; background-size: 100% 100%; }
+:root.norn .wmk.running { background-image: var(--tk-running); } :root.norn .wmk.idle { background-image: var(--tk-idle); } :root.norn .wmk.parked { background-image: var(--tk-parked); }
 
 /* bars on the pixel grid: square, whole art px, solid palette fills */
 :root.norn .bar { border-radius: 0; height: calc(4 * var(--px)); border: var(--d1) solid var(--line); background: var(--bg); }

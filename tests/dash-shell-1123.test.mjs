@@ -13,7 +13,6 @@ import { TABS, ONE_PROJECT, loadTab, renderTab } from '../engine/dash/ui.mjs';
 import { BAR, MORE, PAGE_KEYS, routeTab, renderStatus, renderBar } from '../engine/dash/shell.mjs';
 import { TABS as SERVER_TABS } from '../engine/dash/server.mjs';
 import { threadOnly } from '../engine/dash/home.mjs';
-import { poolLine } from '../engine/dash/widgets.mjs';
 import { ledgerConfig } from '../engine/lib/ledger.mjs';
 import { fedOf } from '../engine/lib/claimsref.mjs';
 import { registerHome } from '../engine/lib/claims.mjs';
@@ -113,7 +112,6 @@ test('W1-W4: the strip shows the page project\'s running / cap / reserve, never 
   assert.doesNotMatch(html, /\/ 10\b|\/ 11\b/, 'W1: no claude cap + codex cap sum');
   assert.match(html, /merge <b>1<\/b> \/ 1 reserved/, 'W4: the merge slot as reserved');
   assert.match(renderStatus({ ...s, running: { ...s.running, share: { reserve: 0, ceiling: 3 } } }, { project: 'kestrel' }), /kestrel: <b>3 running<\/b> · cap 3 · reserve 0/);
-  assert.match(poolLine({ claude: { using: 5, cap: 8 }, codex: { n: 0, cap: 2 }, sessions: null }, s.running), /Codex <b>0<\/b> \/ 2[^]*other Claude <span class="mute">not counted/, "W3: the sampled number says not counted; the Codex number is the run records'");
   const f = await fixture();
   try {
     const b = JSON.parse(fs.readFileSync(f.budgetFile, 'utf8'));
@@ -122,7 +120,8 @@ test('W1-W4: the strip shows the page project\'s running / cap / reserve, never 
     assert.deepEqual(r.share, { reserve: 2, ceiling: null }, 'no project ceiling = null (any)');
     assert.equal(r.merge.reserved, true);
   } finally { await f.done(); }
-  assert.match(fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), /poolLine\(ov\.pool \?\? null, ov\.running\)/);
+  const idx = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');   // header-agents S5: the Workers box replaced the picker and the pool line
+  assert.match(idx, /paintWorkers\(\); setHomeNames/); assert.doesNotMatch(idx, /id="project"|id="pool"|#project|#pool|poolLine/);
 });
 
 test('queue entries carry agent and priority', async () => {

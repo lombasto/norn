@@ -18,7 +18,8 @@
 //                            <receipts> (kills.mjs; JSON: at, killer, reason, action kill | skipped, pid, image, cmd, ppid, job) BEFORE
 //                            its kill: a receipt not written = "err", no kill. Prints "killed <pid> <image>" / "skipped <pid> <image>"
 //                            lines, then "reaped <n>". The optional pid list joins the job's list (the test seam of a non-member pid).
-//   procs                    every process, one JSON line { pid, ppid, name, cmd } (kills.mjs receipts: no PowerShell start per kill).
+//   procs                    every process, one JSON line { pid, ppid, name, cmd, created } (kills.mjs receipts: no PowerShell start per kill;
+//                            created: epoch ms, absent when the process cannot be opened).
 //   spawn <job|-> <cwd> <cmdline>  start <cmdline> outside the caller's job (CREATE_BREAKAWAY_FROM_JOB, detached, no window); prints
 //                            "pid <n> breakaway", or "pid <n> inside" when an outer job forbids breakaway. <job> (the run's named job)
 //                            allows breakaway only around this one CreateProcess and forbids it again at once.
@@ -168,9 +169,14 @@ static class JobGuard {
     if (snap == new IntPtr(-1)) throw new Win32Exception();
     var o = new StringBuilder(); var e = new PE32(); e.size = (uint)Marshal.SizeOf(typeof(PE32));
     for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e)) {
-      string cmd = ""; IntPtr h = OpenProcess(QUERY_LIMITED, false, (int)e.pid);
-      if (h != IntPtr.Zero) { cmd = Cmd(h); CloseHandle(h); }
-      o.Append("{\"pid\":" + e.pid + ",\"ppid\":" + e.ppid + ",\"name\":" + Js(e.exe) + ",\"cmd\":" + Js(cmd) + "}\n");
+      string cmd = "", born = ""; IntPtr h = OpenProcess(QUERY_LIMITED, false, (int)e.pid);
+      if (h != IntPtr.Zero) {
+        cmd = Cmd(h); long c, x, k, u;
+        // RM-a-90: the tree walk takes a child only when it was born after its recorded parent (a parent pid Windows never re-checks)
+        if (GetProcessTimes(h, out c, out x, out k, out u) && c > 0) born = ",\"created\":" + ((c - 116444736000000000L) / 10000.0).ToString("F4", System.Globalization.CultureInfo.InvariantCulture);
+        CloseHandle(h);
+      }
+      o.Append("{\"pid\":" + e.pid + ",\"ppid\":" + e.ppid + ",\"name\":" + Js(e.exe) + ",\"cmd\":" + Js(cmd) + born + "}\n");
     }
     CloseHandle(snap);
     Console.Out.Write(o.ToString());

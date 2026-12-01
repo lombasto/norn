@@ -57,6 +57,22 @@ test('S5 end evidence: exit 143 with no kill event = external_term; a dirty git 
   assert.equal(ok.external_term, undefined, 'a clean exit is no external kill');
 });
 
+// RM-a-90 (MAIL-a-470): a tree kill from outside (a worker's Git Bash kill, taskkill /T on a reused parent pid) ended runs 143 that then
+// waited for a check-in; the run did nothing wrong, so its resume is started at once, within the auto-resume limit, and reviewed by code
+test('RM-a-90: an external exit 143 resumes the run within policy.auto_resume_max (a launcher review names it); the resume past the cap is refused', async () => {
+  const d = sandbox();
+  const a = d.run('mode: term\n', { policy: { auto_resume_max: 1, trigger_on_exit: false } });
+  const e = (await d.end(a)).data;
+  assert.equal(e.exit, 143); assert.equal(e.external_term, true);
+  const it = loadState(d.state).items[a], res = it.history.find(h => h.ev === 'resume');
+  assert.ok(res?.data.next, `resumed: ${JSON.stringify(res?.data)}`); assert.equal(res.data.count, 1);
+  assert.match(it.review?.data?.routine ?? it.history.find(h => h.ev === 'review')?.data.routine, /external_resume/);
+  const e2 = (await d.end(res.data.next)).data;
+  assert.equal(e2.external_term, true);
+  const res2 = loadState(d.state).items[res.data.next].history.find(h => h.ev === 'resume');
+  assert.match(res2?.data.refused ?? '', /cap 1\/1/, 'the limit holds');
+});
+
 test('S5 end evidence: a worktree git cannot read = no dirty / branch / head fields, the end is still recorded', async () => {
   const d = sandbox();   // d.wt is a plain folder (git fails there, or finds no repo)
   const e = (await d.end(d.run('mode: done\n'))).data;
@@ -277,7 +293,7 @@ test('proc-hygiene derelicts: orphaned watchers, git, scans, kill helpers, Claud
   ];
   const d = derelicts(procs, { live: new Set([31]), now, self: -1 });
   assert.deepEqual(d.map(x => [x.pid, x.kind]), [[10, 'watcher'], [11, 'watcher'], [12, 'git'], [13, 'process-scan'], [14, 'kill-helper'], [15, 'mail-hook'], [16, 'shell'], [40, 'git']]);
-  assert.match(derelictLine(d.find(x => x.pid === 12)), /^derelict git pid 12 git\.exe: parent 998 gone, no live run above it, 5\.0 h old, suspended at birth \(1 thread, no CPU\): stop it/);
+  assert.match(derelictLine(d.find(x => x.pid === 12)), /^derelict git pid 12 git\.exe: parent 998 gone, no live run above it, 5\.0 h old, suspended at birth \(1 thread, no CPU\): stop it \(taskkill \/PID 12 \/F \| kill 12\)$/, 'the advice ends one process, never taskkill /T (RM-a-90)');
   assert.doesNotMatch(d.find(x => x.pid === 10).evidence, /suspended/);
 });
 
@@ -298,7 +314,7 @@ test('S5 doctor strays: old headless browsers / node in an ended run\'s worktree
   ];
   const s = strays(procs, { live: new Set([30]), ended: [{ run: 'RUN-7', worktree: 'c:/wt/vis', ts: 'x' }], now, self: -1 });
   assert.deepEqual(s.map(x => [x.pid, x.kind, x.run]), [[10, 'browser', null], [11, 'browser', null], [40, 'node', 'RUN-7']]);
-  assert.match(strayLine(s[2]), /pid 40 node\.exe 9 h old, no live run \(worktree of ended RUN-7\)/);
+  assert.match(strayLine(s[2]), /pid 40 node\.exe 9 h old, no live run \(worktree of ended RUN-7\): stop it \(taskkill \/PID 40 \/F \| kill 40\)$/);
 });
 
 test('S5 durable lane output: a --notes path under a gitignored folder of the worktree = a recorded start warning; elsewhere none', async () => {

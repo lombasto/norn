@@ -131,7 +131,7 @@ test('GET / serves the UI shell and injects the token (tab / panel ids: tests/ui
   const f = await fixture();
   try {
     const r = await fetch(f.url + '/'), html = await r.text(); assert.equal(r.status, 200);
-    for (const id of ['tabs', 'main', 'project', 'ckbox', 'pool', 'tab-settings', 'setview']) assert.ok(html.includes(`id="${id}"`), id);
+    for (const id of ['tabs', 'main', 'workers', 'ckbox', 'tab-settings', 'setview']) assert.ok(html.includes(`id="${id}"`), id);
     assert.ok(html.includes(f.app.token)); assert.ok(!/api\/phone|qrSvg/.test(html));
   } finally { await f.done(); }
 });
