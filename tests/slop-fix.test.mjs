@@ -98,16 +98,17 @@ test('demotion: two reverts in the last ten fixes of a class switch it off, said
   assert.deepEqual(plan.left.map(x => x.why), ['autofix off for this class']);
 });
 
-// the run end: a lane worktree on feat/x whose branch adds b.txt with trailing whitespace (K1, fixable) and the Done check's script
+// the run end: a lane worktree on feat/x whose branch adds b.txt with trailing whitespace (K1, fixable) and the Done check's script, a .cjs:
+// under `norn tests run` the cache's read recorder rides NODE_OPTIONS (--import), and node's ESM loader then refuses a .txt script (exit 1)
 async function runEnd(chk) {
   const state = mkTmp('meta-slopfix-run-'), root = path.dirname(path.dirname(state));
   const repo = path.join(root, 'repo'), wt = path.join(root, 'wt'), notes = path.join(root, 'NOTES.md'), brief = path.join(root, 'brief.md');
   fs.mkdirSync(repo); init(repo); commit(repo, { 'a.txt': 'a\n' }, 'a');
   git(repo, 'worktree', 'add', '-q', '-b', 'feat/x', wt);
-  const head = commit(wt, { 'b.txt': 'keep  \n', 'chk.txt': chk }, 'b');
+  const head = commit(wt, { 'b.txt': 'keep  \n', 'chk.cjs': chk }, 'b');
   fs.writeFileSync(brief, 'mode: done\n');
   const id = startRun({ state, locksDir: path.join(root, 'locks'), executor: 'fake', lane: 'x', worktree: wt, notes, brief, hbMs: 150, staleMs: 3000,
-    dod: { ready: { scope: ['**'], tests: '`node chk.txt`' } }, policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { project_dir: noToolRules(path.join(root, 'project')) } }, budget: {} }).run;   // slop on, its installed tools off (DEC-a-810)
+    dod: { ready: { scope: ['**'], tests: '`node chk.cjs`' } }, policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { project_dir: noToolRules(path.join(root, 'project')) } }, budget: {} }).run;   // slop on, its installed tools off (DEC-a-810)
   return { state, wt, notes, head, id };
 }
 
