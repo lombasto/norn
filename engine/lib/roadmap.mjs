@@ -113,7 +113,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'
 /**
  * The world derive() reads, from plain parts (pure; world() fills it from the state dir, deliverables and git).
  * parts: { now (ms), items (loadState items: questions, decisions, directives, lanes, runs), dlv (deliverablesView rows),
- *   branches: { name: { exists, merged, installed, ref_date } } | fn(name) -> that | null, shas: { sha: onMain } | fn(sha) -> bool | null (unknown),
+ *   branches: { name: { exists, merged, installed, ref_date, main_ts } } | fn(name) -> that | null, shas: { sha: onMain } | fn(sha) -> bool | null (unknown),
  *   docs: [paths] | fn(path) -> bool, hasInstall (the target is an install: deliverables receipts set),
  *   idle: { days (default 7), now (default 3) } (world() fills it from policy.roadmap) }
  */
@@ -152,7 +152,8 @@ export function reach(node, W) {
     const g = W.branch(b);
     const state = !g ? 'gone' : g.merged ? (g.installed ? 'installed' : 'merged') : g.exists ? 'unmerged' : 'gone';
     const onMain = state === 'merged' || state === 'installed';
-    br.set(b, { name: b, dlv: null, state, on_main: onMain, at_target: W.hasInstall ? state === 'installed' : onMain, days: null, ts: g?.ref_date ?? null, merges: [] });
+    br.set(b, { name: b, dlv: null, state, on_main: onMain, at_target: W.hasInstall ? state === 'installed' : onMain, days: null, ts: g?.ref_date ?? null, merges: [],
+      on_main_ts: onMain ? g.main_ts ?? null : null });   // DEC-a-812: a merged branch whose ref is gone has no ref_date: main's time is its merge
   }
   return { L, runs, branches: [...br.values()] };
 }
@@ -329,7 +330,18 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
     }
     return scan;
   };
-  const branches = b => { const s = sc(); if (!s) return null; const i = s.info(b); return { exists: i.exists, merged: i.merged, installed: i.installed, ref_date: i.ref_date }; };
+  // DEC-a-812: a branch on main with no ref date (its ref gone) gets the time main got its tip: the oldest commit of main's first-parent
+  // line that reaches it (its merge commit), one git per tip, asked only then (none such today: no cost on a live tick), kept per world
+  const mainTsMemo = {};
+  const mainTs = (s, tip) => {
+    if (!(tip in mainTsMemo)) { const out = git(cfg.repo, ['log', '--first-parent', '--ancestry-path', '--format=%ct', `${tip}..${s.mainSha}`], { allowFail: true });
+      if (out === null) return null;   // git failed: no answer, asked again
+      const last = out.trim().split('\n').pop();   // none: the tip IS main's, main's ref date is its time
+      mainTsMemo[tip] = last ? Number(last) * 1000 : [...s.refs.values()].find(r => r.sha === s.mainSha)?.date ?? null; }
+    return mainTsMemo[tip];
+  };
+  const branches = b => { const s = sc(); if (!s) return null; const i = s.info(b);
+    return { exists: i.exists, merged: i.merged, installed: i.installed, ref_date: i.ref_date, main_ts: i.ref_date == null && i.tip && s.onBase(i.tip, s.mainSha) ? mainTs(s, i.tip) : null }; };
   // a sha link: its commit (peel), then "on main" for every peeled link at once = ONE `rev-list <fulls> ^main` (a full it prints is no
   // ancestor of main, as `merge-base --is-ancestor`), kept in the repo's sha memo (gitfacts `anc <full> <main>`: a fact about commit
   // ids). A full id the memo has on main needs no git (main reaches it: a commit). main is read from the ref files, else the scan's.
