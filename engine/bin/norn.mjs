@@ -8,6 +8,7 @@ import path from 'node:path';
 import { inScope } from '../lib/ready.mjs';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
+import { qShown } from '../lib/qshown.mjs';
 import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE } from '../lib/records.mjs';
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { readSources, runMigration, migrateMachine, MigrationError, planRunBase } from '../lib/migrate.mjs';
@@ -1678,18 +1679,21 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
       if (pos.length) throw new Usage(`unexpected ${pos[0]}`, cmd);
       const kind = flags.kind && kindNamed(flags.kind);
       if (kind && !KINDS[kind]) throw new Usage(`--kind must be Q|DEC|DIR|L|RUN`, cmd);
-      const items = Object.values(st().items).filter(i => (!kind || i.kind === kind) && (!flags.lane || i.data.lane === flags.lane || i.id === laneId(flags.lane, state)) && (!flags.open || isOpen(i))).sort(order);
-      if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => i), null, 1));
-      else for (const i of items) out(`${i.id}\t${i.state}${i.review ? ' reviewed' : ''}\t${i.data.lane ?? ''}\t${title(i)}`.replace(/\t/g, '  '));
+      const v = st(), shown = i => (i.kind === 'question' ? { shown: qShown(v, i) } : {});   // answer-pending: a question's words on this home
+      const items = Object.values(v.items).filter(i => (!kind || i.kind === kind) && (!flags.lane || i.data.lane === flags.lane || i.id === laneId(flags.lane, state)) && (!flags.open || isOpen(i))).sort(order);
+      if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => ({ ...i, ...shown(i) })), null, 1));
+      else for (const i of items) out(`${i.id}\t${shown(i).shown?.short ?? i.state}${i.review ? ' reviewed' : ''}\t${i.data.lane ?? ''}\t${title(i)}`.replace(/\t/g, '  '));
       return 0;
     }
     if (cmd === 'show') {
       if (pos.length !== 1) throw new Usage('show needs one ID', cmd);
-      const it = st().items[pos[0]];
+      const v = st(), it = v.items[pos[0]];
       if (!it) throw new Usage(`${pos[0]} does not exist`, cmd);
-      if (flags.json) out(JSON.stringify(it, null, 1));
+      const sh = it.kind === 'question' ? qShown(v, it) : null;   // answer-pending: answered here and waiting for its home, or refused there
+      if (flags.json) out(JSON.stringify(sh ? { ...it, shown: sh } : it, null, 1));
       else {
         out(`${it.id} ${it.kind} ${it.state}: ${flags.full ? title(it) : shortData(String(title(it)))}`);
+        if (sh && sh.key !== it.state) out(`  ${sh.long}${sh.seq ? ` (seq ${sh.seq} here)` : ''}`);
         for (const h of it.history) out(`  #${h.seq} ${h.ts} ${h.ev} by ${h.by}${h.run ? ' (' + h.run + ')' : ''} ${JSON.stringify(flags.full ? h.data : shortData(h.data))}`);
       }
       return 0;
