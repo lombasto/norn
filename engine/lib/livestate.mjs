@@ -92,8 +92,9 @@ export function createStore({ files = [] } = {}) {
   };
   let last = Promise.resolve();
   const store = {
-    // one poll at a time, chained: two reads of the same [offset, size) at once would append its lines twice
-    poll: () => (last = last.catch(() => {}).then(pollAll)),
+    // one poll at a time, chained: two reads of the same [offset, size) at once would append its lines twice. A poll that threw
+    // (its caller got the error) still lets the next one run: it starts over from the offsets the failed one left
+    poll: () => (last = last.then(pollAll, pollAll)),
     entry: f => mine.find(e => e.key === key(f)) ?? null,
     stats: () => ({ files: mine.length, bytes: mine.reduce((n, e) => n + e.offset, 0), heap_est: Math.round(FIT * mine.reduce((n, e) => n + e.heap, 0)) }),
     offsets: () => mine.map(e => [e.file, e.offset]),
