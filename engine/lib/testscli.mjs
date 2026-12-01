@@ -253,7 +253,7 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
 }
 
 /** the tick's hook, each verb detached so the Tests tab fills without anyone running it: `norn tests history` (git only, cheap) once a day
- * (not while one started in the last 30 min); `norn tests index` (node:test suites) when impact.json is not at the repo's HEAD (not while one
+ * (not while one started in the last 30 min); `norn tests index` (node:test and pytest suites) when impact.json is not at the repo's HEAD (not while one
  * started in the last 10 min; the mark is the start time: the stamp tells a fresh map). -> the tick-log words | null */
 export function tickTests(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
   if (!p?.file) return null;
@@ -270,8 +270,8 @@ export function tickTests(p, state, { metaCmd, spawnFn, now = Date.now() } = {})
   if (!at || day(at) !== day(now)) said.push(start('history', 30 * 60e3));
   const home = p.root ? projectHome(p) : null, have = readJson(path.join(state, 'tests', IMPACT_FILE))?.sha;
   const head = () => { try { return git(home, ['rev-parse', '--short=12', 'HEAD']); } catch { return null; /* no git repo: no map to index */ } };
-  // a pytest / cargo index (no node:test suite), once made by hand, is kept at HEAD too
-  if (home && (suiteKind(home) === 'node:test' || have)) { const h = head(); if (h && h !== have) said.push(start('index', 10 * 60e3)); }
+  // a node:test or pytest suite is indexed from the first tick; any other (cargo), once indexed by hand, is kept at HEAD too
+  if (home && (['node:test', 'pytest'].includes(suiteKind(home)) || have)) { const h = head(); if (h && h !== have) said.push(start('index', 10 * 60e3)); }
   return said.filter(Boolean).join('; ') || null;
 }
 

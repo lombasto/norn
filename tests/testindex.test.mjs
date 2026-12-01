@@ -113,6 +113,20 @@ test('tickTests also starts tests index, detached, when impact.json is not at HE
   assert.deepEqual(calls, ['tests index', 'tests index']);
 });
 
+// pytest-reader S1: a pytest suite (Solve Shack) gets its first index from the tick too; before, only a node:test suite or an existing impact.json did
+test('tickTests starts tests index for a pytest suite with no impact.json yet; not again within 10 min', () => {
+  const d = mkTmp('meta-tix-py-'), repo = path.join(d, 'repo'), state = path.join(d, 'state'), now = Date.parse('2026-11-22T12:00:00Z'), calls = [];
+  const spawnFn = (exe, args) => (calls.push(args.slice(1, 3).join(' ')), { pid: 1 }), p = { file: 'p.json', root: repo };
+  fs.mkdirSync(path.join(repo, 'tests'), { recursive: true }); fs.writeFileSync(path.join(repo, 'tests', 'test_x.py'), 'def test_x():\n    assert 1\n');
+  const g = (...a) => execFileSync('git', ['-C', repo, ...a], { stdio: 'ignore', windowsHide: true });
+  g('init', '-q', '-b', 'main'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't'); g('add', '-A'); g('commit', '-q', '-m', 'base');
+  fs.mkdirSync(path.join(state, 'tests'), { recursive: true });
+  fs.writeFileSync(path.join(state, 'tests', 'git-history.json'), JSON.stringify({ at: new Date(now).toISOString(), points: [] }));
+  assert.equal(tickTests(p, state, { metaCmd: 'norn.mjs', spawnFn, now }), 'tests index: started pid 1');
+  assert.equal(tickTests(p, state, { metaCmd: 'norn.mjs', spawnFn, now: now + 60e3 }), null, 'not again within 10 min');
+  assert.deepEqual(calls, ['tests index']);
+});
+
 const caseRow = (id, ms, at, o = {}) => ({ at, run: o.run ?? 'RUN-a-1', state: o.state ?? 'kestrel', file: id.split('::')[0], id, ms, ok: o.ok ?? true });
 function indexed() {
   const w = world();
