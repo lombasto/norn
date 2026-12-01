@@ -403,11 +403,7 @@ export function relaunchLost(state, { now = Date.now(), start = startRun } = {})
     let next = null;
     if (!refused) {
       for (const f of spec.lockFiles ?? (spec.lockFile ? [spec.lockFile] : [])) releaseLock(f, it.id);   // the dead supervisor's locks
-      try {
-        const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, lockFiles: _ks, resumeSid: _rs, nudge: _n, ...rest } = spec;
-        if (spec.nudge) delete rest.promptText;
-        ({ run: next } = start({ ...rest, resumes: count + 1, resumeOf: it.id }));
-      } catch (e) { refused = e instanceof RunRefused ? `${e.code === 3 ? 'writer' : 'worker cap'}: ${e.message}` : `error: ${e.message}`; }
+      try { ({ run: next } = start(resumeSpec(spec, { resumes: count + 1, resumeOf: it.id }))); } catch (e) { refused = e instanceof RunRefused ? `${e.code === 3 ? 'writer' : 'worker cap'}: ${e.message}` : `error: ${e.message}`; }
     }
     const why = `${it.lost.cause}: ${it.lost.why}`;
     if (tryRecord(state, { kind: 'run', ev: 'resume', id: it.id, by: 'launcher', data: next ? { next, count: count + 1, max, why } : { refused, count, max, why } }) && next)
@@ -1030,6 +1026,14 @@ export function liveBudget(spec) {
     if (e.code === 'ENOENT') return {};
     throw new RunError(`budget ${fwd(f)} unreadable (${e.message}): held until it parses`);
   }
+}
+// RM-b-14: the spec of a resume (hand-off, fix, nudge, a lost run's relaunch) from its old run's spec, under the budget file of NOW - the
+// owner's budget change must reach a resume, never the copy the first run started under; a file that does not parse throws (liveBudget)
+export function resumeSpec(spec, extra = {}, { env = process.env } = {}) {
+  const { run: _r, log: _l, final: _f, session_id: _s, lockFile: _k, lockFiles: _ks, resumeSid: _rs, nudge: _n, budget: _b, ...rest } = spec;
+  if (spec.nudge) delete rest.promptText;   // a nudged run's mail prompt is its own, never its resume's
+  const budget_file = path.resolve(spec.budget_file ?? machineBudgetFile(env));
+  return { ...rest, budget_file, budget: liveBudget({ budget_file }), ...extra };
 }
 /**
  * Record a queued run (RUN event `queue`: the start fields + not_before, requeue_of) and keep its launch spec beside the run specs.
