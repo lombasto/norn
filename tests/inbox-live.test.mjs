@@ -99,7 +99,7 @@ test('the browser: the Controller box shows the sent words in the thread at once
     // S3: the state line after a taken send, frame by frame. The test hands /api/home its status and a record makes the page fetch
     // one; every text the line took is kept, so an "idle" between the send and the turn would show
     const ST = '#chat-state', frame = async (st, want) => { await pg.ev(`window.__status = ${JSON.stringify(st)}; true`);
-      record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a frame ' + JSON.stringify(st), via: 'cli' } });
+      await recordAsync(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a frame ' + JSON.stringify(st), via: 'cli' } });
       assert.ok(await pg.until(`${want}.test(${q(ST)}?.textContent ?? '')`, 30000), `the line reads ${want} on ${JSON.stringify(st)}; it reads: ${await pg.ev(`${q(ST)}?.textContent`)}`); };
     await pg.ev(`(() => { const f2 = window.fetch; window.__status = { running: true, busy: false, queued: 1 }; window.__seen = [];
       window.fetch = async (u, o) => { const r = await f2(u, o); if (!String(u).startsWith('/api/home') || o?.method === 'POST') return r;
@@ -145,19 +145,19 @@ test('the answer box says the rule; a message on its way and a refusal are escap
 // a reply on its way says who answers, what it is doing and for how long; a stall and an overdue answerer are said with the reason ----------
 import fs from 'node:fs';
 import path from 'node:path';
-import { record } from '../engine/lib/records.mjs';
+// every record this file writes runs while the fixture's dashboard runs in THIS process, on this event loop: recordAsync, never the CLI's
+// sync record, whose rename retry sleeps the loop that the dashboard's open view read needs to close (CI 46700787490: EPERM on Windows)
+import { recordAsync } from '../engine/lib/records.mjs';
 import { hbPath } from '../engine/lib/runs.mjs';
-// a record the test writes while the fixture's dashboard runs: that dashboard is in THIS process, so it shares this event loop
-const recordLive = (state, ev) => record(state, ev);
 test('a record written while the in-process dashboard holds a view open gets through once the dashboard closes it (CI 46700787490: EPERM on DIRECTIVES.md)', { timeout: 60000 }, async () => {
   const f = await fixture();
   try {
     const ev = text => ({ kind: 'directive', ev: 'create', by: 'owner', data: { text, via: 'cli' } }), v = path.join(f.pa.state, 'views', 'DIRECTIVES.md');
-    await recordLive(f.pa.state, ev('the view exists'));
+    await recordAsync(f.pa.state, ev('the view exists'));
     // the dashboard's Inbox build (handEdits) mid-read of a view: its handle closes on this loop. Windows refuses a rename onto an open
     // file, so a writer that blocks the loop while it retries (a sync sleep) keeps the handle open until its retries run out
     const fh = await fs.promises.open(v, 'r'); setTimeout(() => fh.close(), 200);
-    await recordLive(f.pa.state, ev('written while a view was open'));
+    await recordAsync(f.pa.state, ev('written while a view was open'));
     assert.match(fs.readFileSync(v, 'utf8'), /written while a view was open/);
   } finally { await f.done(); }
 });
@@ -234,13 +234,13 @@ test('dashboard: /api/inbox says per waiting question who answers - nobody yet, 
     assert.equal((await f.post('/api/answer', { id: 'Q-1', text: 'what does this mean?' })).status, 200);
     x = await card(); const ts = x.c.thread[0].ts;
     assert.deepEqual({ ...x.c.reply, due: null }, { by: 'checkin', run: null, since: ts, asked: ts, doing: null, beat: null, due: null, why: null });
-    const r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude' } });
+    const r = await recordAsync(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude' } });
     fs.writeFileSync(hbPath(f.pa.state, r.id), '{}'); const old = new Date(Date.now() - 300e3); fs.utimesSync(hbPath(f.pa.state, r.id), old, old);
     x = await card();
     assert.equal(x.c.reply.run, r.id); assert.equal(x.c.reply.doing, null, 'no transcript: not known');
     assert.ok(Math.abs(Date.parse(x.c.reply.beat) - old.getTime()) < 2000, 'the time of the heartbeat file');
     assert.equal(replyPhase(x.c.reply, Date.now(), x.ib.stale_ms).phase, 'stalled');
-    record(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 1, outcome: 'crash' } });
+    await recordAsync(f.pa.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 1, outcome: 'crash' } });
     fs.writeFileSync(path.join(f.pa.state, 'PAUSED'), 'checkins\n');
     x = await card();
     assert.equal(x.c.reply.run, null); assert.match(x.c.reply.why, /paused/i);
@@ -260,11 +260,11 @@ test('the browser: a waiting question shows the phase line with a clock that adv
     assert.ok(await pg.until(`${q(L + ' .lclock')}?.textContent !== ${JSON.stringify(c0)}`, 5000), 'the clock advances by itself');
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll at 390 px'); await pg.send('Emulation.clearDeviceMetricsOverride');
-    const r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude' } });
+    const r = await recordAsync(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude' } });
     fs.writeFileSync(hbPath(f.pa.state, r.id), '{}');
     assert.ok(await pg.until(`/${r.id} \\(a check-in\\) is answering/.test(${q(L + ' .ltext')}?.textContent ?? '')`, 30000), 'the run that answers is named');
     const old = new Date(Date.now() - 300e3); fs.utimesSync(hbPath(f.pa.state, r.id), old, old);
-    record(f.pa.state, { kind: 'question', ev: 'say', id: 'Q-1', by: 'dashboard', data: { text: 'still there?', via: 'dashboard' } });   // a record: the page repaints
+    await recordAsync(f.pa.state, { kind: 'question', ev: 'say', id: 'Q-1', by: 'dashboard', data: { text: 'still there?', via: 'dashboard' } });   // a record: the page repaints
     assert.ok(await pg.until(`/no sign of life for \\d+:\\d\\d/.test(${q(L + '.qstall .ltext')}?.textContent ?? '')`, 30000), 'a stale heartbeat: the stall line');
     assert.equal(await pg.ev(`${q(L + ` a[data-rid="${r.id}"]`)}?.textContent`), r.id); assert.equal(await pg.ev(`${q(L + ' .lmark')}.classList.contains('pulse')`), false, 'a stall: the mark is still');
   } finally { await pg?.close(); await f.done(); }
@@ -341,7 +341,7 @@ test('the browser: a click on an option card selects it and answers nothing; Cho
     assert.deepEqual((await look()).on, ['b']);
     // the selection (and the focus in the group) survives a live repaint
     await pg.ev(`window.__old = ${q(card('b'))}; true`);
-    record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a live change', via: 'cli' } });
+    await recordAsync(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a live change', via: 'cli' } });
     assert.ok(await pg.until(`(n => !!n && n !== window.__old)(${q(card('b'))})`, 30000), 'the page re-rendered live');
     assert.deepEqual(await look(), { on: ['b'], tab: ['b'], btn: 'Choose (b)', off: false, focus: 'b' }, 'the selection survives the repaint');
     // Space on a card that is not the selected one selects it
