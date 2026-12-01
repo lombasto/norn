@@ -214,6 +214,10 @@ export const SETTINGS=[
   S('budget','reset','Weekly reset',{type:'text',pattern:'^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2} local$'},'When the weekly window resets (local time).','from claude.ai usage page','—',['status.ps1','dashboard countdown']),
   S('budget','calib_pct','Calibration: weekly % at calib time',num(0,100),'Real weekly % read from the usage page at the calibration time.','re-read daily','Stale calibration makes the estimate drift.',['status.ps1 (estimate)']),
   S('budget','calib_time_utc','Calibration time (UTC)',{type:'text',pattern:'^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?Z$'},'When calib_pct was read.','—','—',['status.ps1 (estimate)']),
+  // model-limits S2a (PLAN-S2 4.1): a reading per catalogue family; STATUS derives its rate from the transcripts (no stored rate)
+  ...BUILT_IN.families.flatMap(f=>[
+    S('budget',`model_calib.${f}.pct`,`Calibration: ${f} % at calib time`,num(0,100),`The ${f} reading the usage page shows at its calibration time (the per-model limit). STATUS turns ${f}'s own cache reads into a reading; under 10 % it cannot set the rate.`,'when the usage page shows the model','Stale calibration makes the model reading drift.',['STATUS (model reading)']),
+    S('budget',`model_calib.${f}.time_utc`,`Calibration time for ${f} (UTC)`,{type:'text',pattern:'^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?Z$'},`When model_calib.${f}.pct was read.`,'—','—',['STATUS (model reading)'])]),
   S('budget','cacheR_per_pct','Calibration: cache-read tokens per 1 %',int(1000000,1000000000),'Converts logged cache-read tokens to weekly %.','~41M','Wrong value skews the estimate and RATE_OK.',['status.ps1 (estimate)']),
   S('cadence','policy.cadence.checkin_interval_min','Check-in interval (min)',int(5,120),'Repetition of the scheduled tick (norn sched); Save updates the scheduler.','15','Each check-in is one Opus turn; shorter = more usage, faster reaction.',['the scheduled tick (norn sched)']),
   S('cadence','policy.cadence.trigger_on_exit','Check-in on worker / Codex exit',bool,'A finished worker or Codex run triggers a check-in at once.','on','Off = idle lanes wait for the next scheduled check-in.',['worker-run.ps1','codex-impl.sh']),
@@ -308,7 +312,7 @@ export const SECTIONS=[
     {id:'sources',label:'Source files'},{id:'targets',label:'Policy targets'}]}];
 export const SECTION_RULES=[
   [/^(billing|api_usd_per_day|desired_burn_pct_per_h|usage_rate_cap_pct_per_h|weekly_stop_pct|reserve_pct_for_doors|reset)$/,'workers/usage'],
-  [/^(calib_pct|calib_time_utc)$/,'workers/calibration'],
+  [/^(calib_pct|calib_time_utc|model_calib\.[a-z0-9_-]+\.(?:pct|time_utc))$/,'workers/calibration'],
   [/^(cacheR_per_pct|policy\.agents\.max_lane_writers)$/,'advanced/danger'],
   [/^(max_claude_workers|merge_workers|policy\.dispatch_window\.max|policy\.fill\.merge_reserve|policy\.merge\.backlog_max|policy\.pr\.(?:stuck_h|auto_merge))$/,'workers/claude'],   // MERGE-FIRST: slots kept of the worker caps; the backlog that holds new lanes; merge-slot: the merge workers
   [/^project_workers\./,'workers/capacity'],

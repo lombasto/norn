@@ -74,7 +74,7 @@ import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
-import { acts as inboxActs } from '/pages/inbox-acts.mjs';
+import { acts as inboxActs, answerPaint } from '/pages/inbox-acts.mjs';
 import { acts as ledgerActs } from '/pages/ledger-acts.mjs';
 import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
@@ -92,7 +92,7 @@ import { badgeCount, badgeLabel, bestAction, orcLine, mayAppear, logAppearance, 
 import { createScheduler } from '/norn/motion.mjs';
 import { routeTab, renderBar, renderMore, renderStatus, renderCog, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { poolLine } from '/widgets.mjs';
-import { renderThread, pickProject, threadOnly, chatState, chatStateClass, slashMenu, HOME_FILTERS } from '/home.mjs';
+import { renderThread, pickProject, threadOnly, chatState, chatStateClass, slashMenu, HOME_FILTERS, sendKey, sendingRow } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
 const step = n => { document.body.dataset.step = n; };
 step('imports');
@@ -331,7 +331,7 @@ function paintMain(d) {
   const rs = S.tab === 'runs' ? ['#run-doc'].map(k => [k, $(k)?.dataset.run ?? '', $(k)?.scrollTop ?? 0]) : [], rrow = a?.matches?.('#main .rrow') ? a.id : null;   // the run drawer keeps its scroll (the same run's document only), a focused row its focus
   (S.tab === 'settings' ? $('#setview-body') : $('#main')).innerHTML = renderTab(S.tab, d, { theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
   if (S.tab === 'settings') $('#setview-title').innerHTML = setHead(d);   // settings-models S1: the heading names the project
-  draftsRestore(keep);
+  draftsRestore(keep); answerPaint();   // inbox-live S1: an answer in flight (or refused) shows on the new page too
   mountFeed(); for (const [k, run, top] of rs) { const el = $(k); if (el && (el.dataset.run ?? '') === run) el.scrollTop = top; } if (rrow) document.getElementById(rrow)?.focus({ preventScroll: true });   // the run document's live feed: its slot, else it stops
   if (home) homeRestore(home);
   if (lcard) document.getElementById(lcard)?.querySelector('.lhov > :first-child')?.focus();
@@ -361,7 +361,7 @@ function homeKeep() {
 function homeRestore(k) {
   document.documentElement.style.setProperty('--hdr-h', ($('header')?.offsetHeight || 0) + 'px');
   document.documentElement.style.setProperty('--home-top', (($('header')?.offsetHeight || 0) + ($('#tabs')?.offsetHeight || 0) + ($('#error')?.offsetHeight || 0)) + 'px');
-  if ($('#chat-text')) slashShow();   // its text, focus and caret: draftsRestore
+  if ($('#chat-text')) { slashShow(); chatPaint(); }   // its text, focus and caret: draftsRestore
   if (k.pick && $('#pick-model')) { [$('#pick-model').value, $('#pick-effort').value] = k.pick; pickDirty(); }
   const sc = homeScroller(); if (sc) sc.scrollTop = k.bottom ? sc.scrollHeight : k.top;
 }
@@ -401,17 +401,31 @@ document.addEventListener('change', e => { if (e.target.id === 'pick-model' || e
 document.addEventListener('focusin', e => { if (e.target.id === 'chat-text') slashShow(); });
 document.addEventListener('focusout', e => { if (e.target.id === 'chat-text') setTimeout(() => { if (!document.activeElement?.closest?.('#slash-menu')) { const m = $('#slash-menu'); if (m) m.hidden = true; } }, 150); });
 document.addEventListener('toggle', e => { if (e.target.classList?.contains('hpick')) S.pickOpen = e.target.open; }, true);
+// inbox-live S1: a message on its way stands in the thread at once (marked "sending") until the thread's own line replaces it; a second
+// Enter in flight sends nothing; a send the server refused keeps its words and says why over the box (both survive a repaint: chatPaint)
+const chatOut = { text: null, fail: '' };
+function chatPaint() {
+  for (const el of document.querySelectorAll('#thread .ev-sending, #chat-fail')) el.remove();
+  if (chatOut.text !== null) $('#thread ol.thread')?.insertAdjacentHTML('beforeend', sendingRow(chatOut.text));
+  if (chatOut.fail && $('.composer')) { const n = document.createElement('div'); n.id = 'chat-fail'; n.className = 'small qfail'; n.setAttribute('role', 'alert'); n.textContent = 'Not sent: ' + chatOut.fail; $('.composer').append(n); }
+  const btn = $('[data-act="chat-send"]'); if (btn) btn.disabled = chatOut.text !== null;
+}
 async function chatSend() {
-  const t = $('#chat-text'), text = t?.value.trim(); if (!text) return;
-  const btn = $('[data-act="chat-send"]'); if (btn) btn.disabled = true;
+  const t = $('#chat-text'), text = t?.value.trim(); if (!text || chatOut.text !== null) return;
+  chatOut.text = text; chatOut.fail = ''; chatPaint(); const sc = homeScroller(); if (sc) sc.scrollTop = sc.scrollHeight;   // the owner's own words: in view
   // a live line may have re-painted the composer while the post was in flight: clear the one on the page now
-  try { const r = await post('/api/chat/send', { project: S.project, text }); if (r?.command) render(true); const cur = $('#chat-text'); if (cur && cur.value.trim() === text) cur.value = ''; draftDrop('controller', '#chat-text'); err(''); const st = $('#chat-state'); if (st) { st.textContent = r?.queued ? 'sent - waiting in Norn until the chat restarts ...' : 'sent - the controller is on it ...'; st.className = 'small chat-live'; } }
-  catch (e) { err('Not sent: ' + e.message); }
-  finally { if (btn) btn.disabled = false; }
+  try { const r = await post('/api/chat/send', { project: S.project, text }); const cur = $('#chat-text'); if (cur && cur.value.trim() === text) cur.value = ''; draftDrop('controller', '#chat-text'); err('');
+    chatOut.text = null; if (r?.command) await render(true); else if ($('#thread')) await paintThread();   // the thread's own line takes the mark's place
+    const st = $('#chat-state'); if (st) { st.textContent = r?.queued ? 'sent - waiting in Norn until the chat restarts ...' : 'sent - the controller is on it ...'; st.className = 'small chat-live'; } }
+  catch (e) { chatOut.fail = e.message; err('Not sent: ' + e.message); }
+  finally { chatOut.text = null; chatPaint(); }
 }
 document.addEventListener('keydown', e => { if (e.target.id !== 'chat-text') return; const m = $('#slash-menu');
   if (m && !m.hidden && (e.key === 'Tab' || e.key === 'Escape')) { e.preventDefault(); const first = m.querySelector('[data-slash]'); if (e.key === 'Tab' && first) { e.target.value = first.dataset.slash + ' '; draftNote(e.target); } m.hidden = true; } });
-document.addEventListener('keydown', e => { if (e.target.id === 'chat-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer:coarse)').matches) { e.preventDefault(); chatSend(); } });
+// the one send rule (home.mjs sendKey) for the chat box and an Inbox answer box (inbox-live S1: Enter in #ans-<Q> = its Send button)
+document.addEventListener('keydown', e => { const t = e.target, ans = t.id?.startsWith('ans-') ? t.parentElement?.querySelector('[data-act="answer-text"]') : null;
+  if ((t.id !== 'chat-text' && !ans) || !sendKey(e, matchMedia('(pointer:coarse)').matches)) return;
+  e.preventDefault(); if (ans) ACTS['answer-text'](ans, C); else chatSend(); });
 // ---- the Roadmap tab (META-ROADMAP S2): the scope switch + filters re-paint from the last data (no refetch); the scope and a deep
 // link (#rm-RM-n) live in the URL hash; the filter box keeps its focus and caret across re-paints (draftsRestore) ----
 const rmUrl = () => `?project=${encodeURIComponent(S.project)}&tab=roadmap${rmUrlHash(S.rm)}`;
@@ -535,7 +549,7 @@ document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) t
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
 const ACTS = { ...laneActs, ...runActs, ...contextActs, ...spendActs, ...slopActs, ...inboxActs, ...ledgerActs, ...tcActs };
-const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r) };
+const C = { S, render: () => render(), get, post, $, go: g => goTo(g), act, err, draftDrop, tabUrl, lanesRepaint, runsRepaint, feedGo: (p, r) => feedGo(p, r) };
 // ---- roadmap edit drawer (META-ROADMAP S3): a row's / theme's "..." or + Add opens it; each action = one POST /api/roadmap/<op>
 // (the page token, one record by dashboard). The reply's tree repaints the tab and the drawer at once; every other tab gets the
 // append through the state stream. A 409 (the item or the order moved on) says so and offers Reload: nothing was written. ----
@@ -742,7 +756,6 @@ document.addEventListener('click', e => {
   if (d.act === 'remote-revoke' && confirm(`Revoke ${d.name}? It must be paired again to open Norn.`)) { post('/api/remote/revoke', { id: d.id }).then(() => render(true), e => err(e.message)); return; }
   if (d.act === 'settings-discard') { S.setDirty = 0; S.setProfile = null; $('#settings-diff').innerHTML = ''; render(true); return; }
   if (d.act?.startsWith('adopt-')) { adoptAct(b, d); return; }
-  if (d.act === 'answer') act(async () => { await post('/api/answer', { project: p, id: d.id, choice: d.choice, text: d.text }); draftDrop(null, '#ans-' + d.id); });
   if (d.act === 'handedit') act(() => post('/api/handedit', { project: d.project || p, file: d.file, choice: d.choice }));   // GAP-8
   if (d.act === 'hold-resume') act(() => post('/api/pause', { project: d.project || p, resume: 'all' }));   // GAP-1: the hold row of a PAUSED file
   // RM-37: the pause menu (a mode, Pause half: its pick line then Confirm, Resume all) and a row's Pause / Resume - each one POST /api/pause
@@ -762,9 +775,6 @@ document.addEventListener('click', e => {
   if (d.act === 'fixall-rest') act(() => post('/api/fixall', { project: d.project || p, rest: d.dir }));
   if (d.act === 'audit-decline') act(() => post('/api/audit', { project: d.project || p, id: d.id, verdict: 'decline' }));
   if (d.act === 'advice-keep') act(() => post('/api/advice', { project: p, key: d.key, verdict: 'keep' }));
-  if (d.act === 'answer-from') act(async () => { await post('/api/answer', { project: p, id: d.id, from: d.from }); draftDrop(null, '#ans-' + d.id); });
-  if (d.act === 'answer-text') { const t = $(`#ans-${CSS.escape(d.id)}`).value.trim(); if (t) act(async () => { await post('/api/answer', { project: d.project || p, id: d.id, text: t }); draftDrop(null, '#ans-' + d.id); }); }   // INBOX-REPLIES: a bare key picks; other words = a message in the Q's thread; a sent answer drops its draft
-  if (d.act === 'rule') act(() => post('/api/answer', { project: d.project || p, id: d.id, ruling: Number(d.ruling) }));   // INBOX-REPLIES: one tap confirms the ruling the controller proposed
   if (d.act === 'stop' && confirm(`Stop ${d.run}?`)) act(() => post('/api/stop', { project: p, run: d.run, confirm: true }));
   if (d.act === 'revoke' && confirm(`Revoke ${d.id}?`)) act(() => post('/api/directive/revoke', { project: p, id: d.id }));
   if (d.act === 'overrule') { const t = prompt(`Overrule ${d.id}: what instead?`); if (t) act(() => post('/api/decision/overrule', { project: p, id: d.id, text: t })); }

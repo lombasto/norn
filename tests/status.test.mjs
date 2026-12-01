@@ -67,7 +67,7 @@ test('usage: offset-cached transcript reader = tokens.js semantics, re-reads onl
   assert.equal(cacheRSince(path.join(t, 'p'), Date.now() - 60000, { cacheFile }).cr, 1000, 'window filter by record timestamp');
   fs.writeFileSync(f, extra);                                  // rewritten (smaller) file -> read from 0
   assert.equal(cacheRSince(path.join(t, 'p'), since, { cacheFile }).cr, 1000);
-  assert.equal(jsonCacheRSince([path.join(t, 'none', '*.json')], 0), 0);
+  assert.deepEqual(jsonCacheRSince([path.join(t, 'none', '*.json')], 0), { cr: 0, byFamily: {} });
 });
 
 

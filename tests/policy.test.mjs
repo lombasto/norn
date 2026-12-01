@@ -129,3 +129,13 @@ test('routing model rows offer and accept every catalogue alias and id; labels a
     const s=rows[k];assert.ok(s.labels,k);for(const o of s.options.filter(Boolean))assert.match(s.labels[o],/ · (pinned|follows)/,`${k} ${o}`);}
   assert.equal(rows.chat_model.labels[''],'the check-in model');
 });
+
+// model-limits S2a (PLAN-S2 4.1): one model_calib pair per catalogue family, in Usage calibration, saved to the machine budget
+test('model_calib.<family>.pct / .time_utc: a Settings row per catalogue family, machine scope, split into the budget',()=>{
+  for(const f of ['haiku','sonnet','opus','fable'])for(const k of [`model_calib.${f}.pct`,`model_calib.${f}.time_utc`]){
+    const s=SETTINGS.find(x=>x.key===k);assert.ok(s,k);assert.deepEqual(sectionOf(s),['workers','calibration'],k);assert.equal(scopeOf(k),'machine',k);}
+  const out=applySettings(merged(budget(),policy()),{'model_calib.fable.pct':83,'model_calib.fable.time_utc':'2026-12-01T00:15Z'});
+  const s=split(out);assert.deepEqual(s.budget.model_calib,{fable:{pct:83,time_utc:'2026-12-01T00:15Z'}});assert.equal(s.policy.model_calib,undefined);
+  for(const c of [{'model_calib.fable.pct':101},{'model_calib.fable.time_utc':'12-01 00:15'},{'model_calib.codex.pct':5}])
+    assert.throws(()=>applySettings(merged(budget(),policy()),c),e=>e.status===400,JSON.stringify(c));
+});

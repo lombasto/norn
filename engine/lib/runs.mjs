@@ -20,7 +20,7 @@ import { spawnOutside, procList, procListAsync } from './jobguard.mjs';
 import { receiptTree } from './kills.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage } from './usageguard.mjs';
 import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
-import { limitRefusal, openLimits } from './limitgate.mjs';
+import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitgate.mjs';
 import { briefMarker } from './mergebrief.mjs';
 import { slotKey, ensureMergeWorktree, sweepMergeWorktrees, mergeWorktrees } from './mergewt.mjs';
 import { PRIORITIES } from './records.mjs';
@@ -642,7 +642,7 @@ export function notesWarnings(o) {
 const startFields = (o, info) => ({
   kind: o.kind || info.kind, executor: o.executor, project: o.project, lane: o.lane, stage: o.stage, round: o.round,
   agent: o.agent, model: o.model, effort: o.effort, worktree: o.worktree, brief: o.brief, notes: o.notes });
-const runTail = o => ({ budget_min: o.budgetMin, resumes: o.resumes || 0, resume_of: o.resumeOf, parent: o.parent, via: o.via, role: o.role, ...classStamp(o), q: o.q, tick_class: o.tickClass, trial: o.trial, fallback_of: o.fallbackOf,
+const runTail = o => ({ budget_min: o.budgetMin, resumes: o.resumes || 0, resume_of: o.resumeOf, parent: o.parent, via: o.via, role: o.role, ...classStamp(o), q: o.q, tick_class: o.tickClass, trial: o.trial, fallback_of: o.fallbackOf, fallback: o.limitFallback,
   from_queue: o.fromQueue, requeue_of: o.requeueOf, after: o.after?.length ? o.after : undefined, inputs: o.inputs?.length ? o.inputs : undefined,
   priority: o.priority, nudge: o.nudge, slop_of: o.slopOf, dod_of: o.dodOf, dod_ready: o.dod ? { mode: o.dod.mode, ok: o.dod.ok, missing: o.dod.missing } : undefined,   // META-DOD 1: the Ready verdict + the Done-check resume
   critique: o.critique, floor: o.floor, part_of: o.part_of,   // part_of: norn run --part-of (lane-collide SPEC 4.4); floor: the worker floor raised this run (floor.mjs); META-DOD 3: a plan review ({ of: the plan run, plan: its file }; critique.mjs)
@@ -663,6 +663,8 @@ const floorNotice = o => (o.floor ? [`raised to the worker floor: ${Object.entri
 // settings-models S5: an owner's run on a --model its harness's live list does not offer starts as asked; its record carries the note
 // (launchargs.mjs modelOfferNote, set by norn.mjs runSpec)
 const offerNotice = o => (o.offerNote ? [o.offerNote] : []);
+// model-limits S1: a run moved off a model out of quota says so (printed after STARTED, kept on the start record's warnings)
+const limitNotice = o => (o.limitFallback ? [`${o.limitFallback.from.charAt(0).toUpperCase()}${o.limitFallback.from.slice(1)} out of quota until ${o.limitFallback.until}: started on ${o.limitFallback.to} instead (policy.fallbacks)`] : []);
 const fableNotice = o => (isFable(o) ? [`Fable (${o.model || o.executor}) is the cost class: use it for the hardest long work only (the Spend page counts the week's Fable runs)`] : []);
 // a typo in --priority is refused before any record (no priority = the fill's default)
 function checkPriority(o) {
@@ -869,7 +871,7 @@ function collideTerm(spec, q, cache, now) {
 export function startRun(o) {
   if (!o.fromQueue) heldRefusal(o.state, o.lane, o.caller);
   const caller = o.caller;
-  o = mergeSpec(withFloor(landingPriority(checkPriority(noCaller(o)))));
+  o = limitFallback(mergeSpec(withFloor(landingPriority(checkPriority(noCaller(o))))), { now: o.now });
   // lane-collide S1b: a resume of a run whose prompt the door built drops it, so the resume's own prompt is built again
   if (o.resumeOf && o.collide_prompt) { const { collide_prompt: cp, promptText: pt, ...r } = o; o = pt === cp ? r : { ...r, promptText: pt }; }
   duplicateCheck(o);
@@ -940,7 +942,7 @@ export function startRun(o) {
     // META-GTP-MAIL piece 3: a nudge resumes the SAME session (claude --resume <sid> keeps its id unless --fork-session)
     const session_id = o.resumeSid || (info.harness === 'claude' || info.harness === 'fake' ? crypto.randomUUID() : null);
     const resumes = o.resumes || 0;
-    const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];   // META-DOD 1: policy.dod.ready warn
+    const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];   // META-DOD 1: policy.dod.ready warn
     // WORK-SIZING S1: the context marks the run starts under, on its record (enforcement still reads the live policy: ctxlimit.mjs)
     const ctx_marks = info.harness === 'claude' || info.harness === 'fake' ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
     const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), ...dw, log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
@@ -977,7 +979,7 @@ export function startRun(o) {
     // pid) wins: the launcher writes only while the hb still names no supervisor.
     if (pid && !readJson(hbPath(o.state, run))?.supervisor_pid) writeAtomic(hbPath(o.state, run), { run, pid: null, supervisor_pid: pid, ts: new Date().toISOString() });
     lock.refresh({ pid });
-    return { run, pid, log, final, session_id, ...(warnings.length ? { warnings } : {}), ...(col?.lines?.length ? { collide: col.lines } : {}), spawned: away ? 'breakaway' : 'plain' };
+    return { run, pid, log, final, session_id, ...(warnings.length ? { warnings } : {}), ...(o.limitFallback ? { fallback: o.limitFallback } : {}), ...(col?.lines?.length ? { collide: col.lines } : {}), spawned: away ? 'breakaway' : 'plain' };
   } catch (e) { lock.release(); throw e; }
 }
 
@@ -1150,7 +1152,7 @@ export function fillAll(state, o = {}) {
   return out;
 }
 /** one line per fillAll row (the CLI, the tick, the supervisor log) */
-export const fillWords = (f, own) => (f.error ? `queue ${f.project}: fill failed: ${f.error}` : `queue: ${f.project && f.project !== own ? f.project + ' ' : ''}${f.queued} -> STARTED ${f.next}`);
+export const fillWords = (f, own) => (f.error ? `queue ${f.project}: fill failed: ${f.error}` : `queue: ${f.project && f.project !== own ? f.project + ' ' : ''}${f.queued} -> STARTED ${f.next}${f.fallback ? ` on ${f.fallback.to} (${f.fallback.from} out of quota until ${f.fallback.until})` : ''}`);
 // META-QUEUE-SPEC R1: a queued run launches with the policy of NOW (launchpolicy.mjs); the start record names what was resolved (at_fill).
 // A project.json that no longer loads keeps the run queued (refused, exit 3), never a launch on the old spec.
 function atFill(spec) {
@@ -1172,11 +1174,11 @@ function fillPass(state, now, resources, authProbe) {
     withdraw,
     hold,
     start: (q, spec) => {
-      try { return startRun({ ...atFill(spec), fromQueue: q.id }).run; } catch (e) { if (e instanceof ClaimHeld) noteClaimHold(state, q.id, e); throw e; }   // RM-46 S2b: stays queued, the digest names the holder
+      try { return startRun({ ...atFill(spec), fromQueue: q.id }); } catch (e) { if (e instanceof ClaimHeld) noteClaimHold(state, q.id, e); throw e; }   // RM-46 S2b: stays queued, the digest names the holder
     },
     started(q, next) {
-      record(state, { kind: 'run', ev: 'fill', id: q.id, by: 'launcher', data: { next } });
-      started.push({ queued: q.id, next });
+      record(state, { kind: 'run', ev: 'fill', id: q.id, by: 'launcher', data: { next: next.run } });
+      started.push({ queued: q.id, next: next.run, ...(next.fallback ? { fallback: next.fallback } : {}) });
     },
     // the walk's claim term: the digest's "held by <home>" row, as a start's ClaimHeld writes it (rewritten only on a new why)
     claimHeld(id, ct) { if (readSync(state, 'holds')[id]?.why !== ct.why) noteClaimHold(state, id, { message: ct.why, home: ct.home }); },
@@ -1328,6 +1330,7 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
     let spec = readJson(queueSpecPath(state, q.id));
     if (!spec) { gone('queue spec missing'); continue; }
     try { spec = { ...spec, budget: liveBudget(spec) }; } catch (e) { row.terms.push(e.message); continue; }   // GAP-2: caps, usage guard, floor of NOW
+    spec = limitFallback(spec, { now, limits: (L ??= openLimits(state, { now })) });   // model-limits S1: the caps and gates of the executor it would start on
     { const lw = leaderRefusal({ ...spec, now }); if (lw) { if (leaderGone(lw)) { gone(lw); continue; } row.terms.push(lw); } }   // merge-slot: never shown as held by a cap / the CPU
     const paused = readPause(spec.paused);   // RM-37: Hold the queue / Pause everything hold every queued run; Pause check-ins none
     if (holdsStarts(paused)) row.terms.push(pauseTerm(paused));
@@ -1396,7 +1399,8 @@ export function classifyLimit(text, pats, now = new Date()) {
       reset = t.toISOString(); break;
     }
   }
-  return { reset, line: matchExcerpt(text, hit) };   // META-AUTH-VENDOR: the matched text, not the line start
+  const line = matchExcerpt(text, hit);   // META-AUTH-VENDOR: the matched text, not the line start
+  return { reset, line, model: limitModelOf(line) };   // model-limits S1: "your Fable limit" closes Fable only (limitgate.mjs)
 }
 
 // ---------- stop / kill tree ----------
