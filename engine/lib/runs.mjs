@@ -31,6 +31,7 @@ import { workClass, isFable } from './workclass.mjs';
 import { resolveAtFill } from './launchpolicy.mjs';
 import { floorOf, raiseToFloor, floorBinds } from './floor.mjs';
 import { pathKey, metaRoot, loadProject } from './config.mjs';
+import { headOf } from './gitfacts.mjs';
 import { withCrew, pickDwarf, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
 import { shareOf, slotVerdict } from './share.mjs';
 import { resultDir, readResult, NO_RESULT } from './result.mjs';
@@ -638,6 +639,9 @@ export function notesWarnings(o) {
   return r.status === 0 ? [`notes ${rel.replace(/\\/g, '/')} sit under a gitignored path of the worktree: git worktree remove deletes them - write lane output to a durable folder`] : [];
 }
 
+// run-closure S1: the commit a run starts from (its worktree's HEAD, read from the files: no git process); its own commits are
+// base..end.head. Only the start record has it (a queue record's HEAD is not the start's). No worktree or no git: absent.
+const startBase = o => (o.worktree && headOf(o.worktree)?.sha) || undefined;
 // the RUN start fields of spec o (a queue record keeps the same fields)
 const startFields = (o, info) => ({
   kind: o.kind || info.kind, executor: o.executor, project: o.project, lane: o.lane, stage: o.stage, round: o.round,
@@ -940,7 +944,7 @@ export function startRun(o) {
     const warnings = [...notesWarnings(o), ...floorNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];   // META-DOD 1: policy.dod.ready warn
     // WORK-SIZING S1: the context marks the run starts under, on its record (enforcement still reads the live policy: ctxlimit.mjs)
     const ctx_marks = info.harness === 'claude' || info.harness === 'fake' ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
-    const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), ...dw, log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
+    const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...dw, log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
     const run = ev.id;
     lock.refresh({ run });
     fs.mkdirSync(path.join(o.state, 'hb'), { recursive: true });

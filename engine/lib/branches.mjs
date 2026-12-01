@@ -162,8 +162,63 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
     prs: github ? memo.prs ?? null : null, github, ms: Date.now() - t0, calls };
 }
 
+// ---------- run-closure S1: each ended run's own commits (data.base..end.head) against main ----------
+export const RUNS_DAYS = 30;
+const ENDED_RUN = ['exited', 'killed', 'lost'];
+/** the runs the scan answers: ended ones of the last RUNS_DAYS days, or whose lane is not archived */
+export function runsToScan(items, { now = Date.now(), days = RUNS_DAYS } = {}) {
+  const all = Object.values(items || {}), open = new Set(all.filter(i => i.kind === 'lane' && i.state !== 'archived').map(i => i.data?.name).filter(Boolean));
+  return all.filter(r => r.kind === 'run' && ENDED_RUN.includes(r.state) && (now - Date.parse(r.updated ?? '') < days * DAY || (r.data?.lane && open.has(r.data.lane))));
+}
+/**
+ * scanRuns(repo, runs (run records), { git, main_sha, prs, memo, progress }) -> { RUN-n: { own, on_main: none | yes | no | gone | unknown, how,
+ * took: { sha, at, pr } | null, reachable } }. own = the commits of base..head. none = base equals head (no git). yes = the head is an
+ * ancestor of main (how 'on main'; took = the first first-parent commit of main that contains it), or every own commit's patch is on
+ * main (`git cherry`, 'patches on main'), or a merged PR's head is this tip ('PR merged'). gone = not on main and on no branch.
+ * No data.base or no end.head: { own: null, on_main: 'unknown' }. memo.runs (mutated): per "base head", { v, main }: an on-main answer
+ * is kept for good (main only grows), any other is asked again when main moves. The git children run through the bounded pool.
+ */
+export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = null, prs = [], memo = {}, progress = () => {} } = {}) {
+  memo.runs ||= {};
+  const out = {}, keep = new Set(), ask = [];
+  const prOf = new Map((prs || []).filter(p => p.state === 'merged' && p.sha).map(p => [p.sha, p.number]));
+  for (const r of runs) {
+    const base = r.data?.base, head = r.end?.head;
+    if (!base || !head || !mainSha) { out[r.id] = { own: null, on_main: 'unknown', how: null, took: null, reachable: null }; continue; }
+    if (base === head) { out[r.id] = { own: 0, on_main: 'none', how: null, took: null, reachable: true }; continue; }
+    const k = `${base} ${head}`, e = memo.runs[k];
+    keep.add(k);
+    if (e && (e.v.on_main === 'yes' || e.main === mainSha)) out[r.id] = e.v; else ask.push({ id: r.id, base, head, k });
+  }
+  const answers = new Map();
+  await pool([...new Map(ask.map(a => [a.k, a])).values()], async ({ base, head, k }) => {
+    const n = await git(['rev-list', '--count', `${base}..${head}`], repo);
+    if (n === null) { answers.set(k, { own: null, on_main: 'gone', how: null, took: null, reachable: false }); progress(); return; }   // the commit itself is gone (gc'd)
+    const own = Number(n.trim()) || 0;
+    let v = null;
+    if ((await git(['merge-base', '--is-ancestor', head, mainSha], repo)) !== null) {
+      const L = lines(await git(['log', '--first-parent', '--ancestry-path', '--reverse', '--format=%H%x09%P%x09%ct%x09%s', `${head}..${mainSha}`], repo)), [sha, par, ct, ...subj] = (L[0] || '').split('\t');
+      // a fast-forward: the head itself sits on main's first-parent line (the first commit after it has it as its first parent)
+      const ff = !L.length || String(par).split(' ')[0] === head, at = ff ? (await git(['log', '-1', '--format=%ct', head], repo))?.trim() : ct;
+      const pr = Number(/(?:Merge pull request #|\(#)(\d+)/.exec(ff ? '' : subj.join('\t'))?.[1]) || prOf.get(head) || null;
+      v = { own, on_main: 'yes', how: 'on main', took: { sha: ff ? head : sha, at: at ? new Date(Number(at) * 1000).toISOString() : null, pr }, reachable: true };
+    } else {
+      const ch = await git(['cherry', mainSha, head, base], repo), cl = lines(ch);
+      if (ch !== null && cl.length > 0 && cl.every(l => l.startsWith('-'))) v = { own, on_main: 'yes', how: 'patches on main', took: null, reachable: null };
+      else if (prOf.has(head)) v = { own, on_main: 'yes', how: 'PR merged', took: { sha: null, at: null, pr: prOf.get(head) }, reachable: null };
+      else { const on = lines(await git(['for-each-ref', '--count=1', '--contains', head, '--format=%(refname)', 'refs/heads', 'refs/remotes'], repo)).length > 0; v = { own, on_main: on ? 'no' : 'gone', how: null, took: null, reachable: on }; }
+    }
+    memo.runs[k] = { v, main: mainSha };
+    answers.set(k, v);
+    progress();
+  });
+  for (const a of ask) out[a.id] = answers.get(a.k);
+  for (const k of Object.keys(memo.runs)) if (!keep.has(k)) delete memo.runs[k];   // a long-lived memo stays small
+  return out;
+}
+
 /** `norn branches --refresh` (and the tick's detached spawn): scan the project's repo, write <state>/branches.json. Never throws. */
-export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now() } = {}) {
+export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(), items = null } = {}) {
   const f = branchesFile(p.state), old = readBranches(p.state);
   try {
     const { repo, main, remote } = deliverableConfig(p);
@@ -171,7 +226,11 @@ export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(
     const memo = old?.memo || {};
     let n = 0;   // what a first scan learned survives a stop: the memo is written every 10 answers (the old facts stay until the scan ends)
     const progress = () => { if (++n % 10 === 0) save(f, { ...(old || { refs: [], worktrees: [] }), memo }); };
-    const out = save(f, { ...(await scanBranches(repo, { main, remote: remote || 'origin', git, gh, memo, now, progress })), memo });
+    const facts = await scanBranches(repo, { main, remote: remote || 'origin', git, gh, memo, now, progress });
+    // run-closure S1: the per-run facts (closure.mjs reads them); records unreadable = no runs section this pass, the branch facts still land
+    let runs;
+    try { runs = await scanRuns(repo, runsToScan(items || loadState(p.state).items, { now }), { git, main_sha: facts.main_sha, prs: facts.prs, memo, progress }); } catch { runs = old?.runs; }
+    const out = save(f, { ...facts, runs, memo });
     // git-perf S1: the slow landing rules of the deliverables (squash / rebase / content) run here, off the tick and the fill: every
     // reader keeps a tip's "not on main" answer across main moves (dlvmerge landedOn), this detached refresh asks them again
     try { deliverablesView({ stateDir: p.state, project: p, now, refresh: true }); } catch { /* the readers keep the last answers */ }
