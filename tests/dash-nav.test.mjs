@@ -261,3 +261,40 @@ test('the browser: the header holds the pool, the check-ins box and the cog; the
     }
   } finally { await f.done(); }
 });
+
+// ui-pass S2 round 4: the box has its own breakpoint - the bar from 900 px up (208 px), the More sheet below (the desktop dropdown from
+// 701 to 899 px, the phone sheet at 390), so it never cuts a tab label; checked in both looks
+test('the browser: the go-to box - from 900 px up at the end of the bar (208 px), below 900 px in the More sheet; no tab label cut, no sideways scroll; both looks', { skip: skipWhy, timeout: 400000 }, async () => {
+  const f = await fixture();
+  try {
+    for (const w of [1440, 1100, 900, 899, 820, 701, 390]) {
+      const pg = await openPage([Math.max(w, 500), 900]);
+      try {
+        await pg.send('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 700 });
+        for (const look of ['norn', 'classic']) {
+          await pg.go(`${f.url}/?project=kestrel&tab=lanes&look=${look}`, 90000);
+          assert.equal(await pg.ev('innerWidth'), w, `${look} ${w}: the width is set`);
+          assert.ok(await pg.ev(`document.documentElement.scrollWidth <= innerWidth`), `${look} ${w}: no sideways scroll`);
+          const cut = JSON.parse(await pg.ev(`JSON.stringify([...document.querySelectorAll('.pagebar .bl')].filter(b => b.offsetParent && b.scrollWidth > b.clientWidth).map(b => b.textContent + ' ' + b.scrollWidth + '/' + b.clientWidth))`));
+          assert.deepEqual(cut, [], `${look} ${w}: no tab label is cut`);
+          const box = JSON.parse(await pg.ev(`(() => { const i = document.querySelector('#goto'), r = i.getBoundingClientRect(), t = document.querySelector('#tabs').getBoundingClientRect(); return JSON.stringify({ shown: !!i.offsetParent && r.width > 0, left: r.left, right: r.right, form: i.form.getBoundingClientRect().width, end: t.right - parseFloat(getComputedStyle(document.querySelector('#tabs')).paddingRight) }); })()`));
+          if (w >= 900) {
+            assert.ok(box.shown, `${look} ${w}: the box shows in the bar`);
+            assert.equal(Math.round(box.form), 208, `${look} ${w}: its form is 208 px`);
+            assert.ok(box.right <= w && box.left >= 0, `${look} ${w}: #goto lies wholly inside the page (right ${box.right})`);
+            assert.ok(box.right <= box.end + 0.5, `${look} ${w}: #goto ends inside the bar's padding (right ${box.right}, bar content edge ${box.end})`);
+            assert.equal(await pg.ev(`!!document.querySelector('#goto-m').offsetParent`), false, `${look} ${w}: the sheet has no box`);
+            continue;
+          }
+          assert.equal(box.shown, false, `${look} ${w}: no box in the bar`);
+          await pg.ev(`document.querySelector('#tab-more').click()`);
+          assert.ok(await pg.until(`!document.querySelector('#more-sheet').hidden`, 10000), `${look} ${w}: More opens the sheet`);
+          const m = JSON.parse(await pg.ev(`(() => { const i = document.querySelector('#goto-m'), r = i.getBoundingClientRect(), s = document.querySelector('#more-sheet').getBoundingClientRect(); return JSON.stringify({ shown: !!i.offsetParent && r.width > 0, left: r.left, right: r.right, sl: s.left, sr: s.right }); })()`));
+          assert.ok(m.shown, `${look} ${w}: the sheet has the box`);
+          assert.ok(m.left >= m.sl && m.right <= m.sr + 0.5 && m.right <= w, `${look} ${w}: the sheet box lies inside the sheet (${m.left}-${m.right} in ${m.sl}-${m.sr})`);
+          assert.ok(await pg.ev(`document.documentElement.scrollWidth <= innerWidth`), `${look} ${w}: no sideways scroll with More open`);
+        }
+      } finally { await pg.close(); }
+    }
+  } finally { await f.done(); }
+});

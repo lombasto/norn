@@ -48,11 +48,14 @@ export const routeTab = id => (id === 'adopt' || TABS.some(t => t[0] === id) ? i
 const href = (project, id) => esc(`?project=${encodeURIComponent(project ?? '')}&tab=${id}`);
 const badge = n => (n ? `<span class="count" aria-label="${n} need you">${n}</span>` : '');
 const dot = (st, words) => (st === 'warn' || st === 'bad' ? `<span class="dot tone-${st}" role="img" aria-label="${esc(words)}"></span>` : '');
-/** the bar: 4 links + the More button. o: { project, needs, health: { spend|slop|tests|context: 'ok'|'warn'|'bad'|null } } */
+// ui-pass S2: the one go-to box (goto.mjs parses it, index.html gotoOpen opens it) - at the end of the bar from 900 px up, in the More sheet below
+// (base.css shows one of the two). o.goto: { text, miss } keeps the typed text across a repaint and shows a miss on the box's own line
+const goto = (id, g = {}) => `<form class="goto" role="search" data-goto><input id="${id}" type="search" name="q" aria-label="Go to" placeholder="go to" autocomplete="off" spellcheck="false" value="${esc(g.text ?? '')}">${g.miss ? `<div class="goto-miss" role="status">not found: ${esc(g.miss)}</div>` : ''}</form>`;
+/** the bar: 4 links + the More button + the go-to box. o: { project, needs, health: { spend|slop|tests|context: 'ok'|'warn'|'bad'|null }, goto } */
 export function renderBar(tab, o = {}) {
   const inMore = MORE.some(([, ids]) => ids.includes(tab)), sick = worstState(o.health);
   const links = BAR.map(([k, l]) => `<a href="${href(o.project, k)}" id="tab-${k}" data-tab="${k}"${k === tab ? ' aria-current="page"' : ''}>${G[k]}<span class="bl">${l}</span>${k === 'inbox' ? badge(o.needs) : ''}</a>`).join('');
-  return `<nav class="pagebar" id="tabs" aria-label="Pages">${links}<button type="button" id="tab-more" data-act="more" aria-haspopup="dialog" aria-expanded="${!!o.open}" aria-controls="more-sheet"${inMore ? ' aria-current="page"' : ''}>${G.more}<span class="bl">More</span>${dot(sick, 'a Health page needs a look')}</button></nav>`;
+  return `<nav class="pagebar" id="tabs" aria-label="Pages">${links}<button type="button" id="tab-more" data-act="more" aria-haspopup="dialog" aria-expanded="${!!o.open}" aria-controls="more-sheet"${inMore ? ' aria-current="page"' : ''}>${G.more}<span class="bl">More</span>${dot(sick, 'a Health page needs a look')}</button>${goto('goto', o.goto)}</nav>`;
 }
 /** the header's cog: a link to Settings (a plain click opens the overlay, index.html), current while Settings is open */
 export const renderCog = (tab, o = {}) => `<a href="${href(o.project, COG)}" id="tab-${COG}" class="cog" data-tab="${COG}" title="Settings" aria-label="Settings"${tab === COG ? ' aria-current="page"' : ''}>${G.settings}</a>`;
@@ -60,11 +63,11 @@ export const renderCog = (tab, o = {}) => `<a href="${href(o.project, COG)}" id=
  *  tick running, the stream live; o: { live, remote (a remote viewer's name) }. It does not name the project: the Workers row beside it
  *  and both buttons do (header-agents S5: the box stays one line at 1440 px) */
 export const checkinStatus = (ov, o = {}) => `status ${esc(fmtTime(ov.now))} · ${ov.pause ? `<b>${esc(ov.pause.label)}</b>` : 'check-ins <b>on</b>'}${ov.checkin_locked ? ' · tick running' : ''} · ${o.live ? 'live' : 'reconnecting ...'}${o.remote ? ` · remote: ${esc(o.remote)}` : ''}`;
-/** the More sheet (hidden until More opens it): every page not on the bar, under its group heading; the open page marked */
+/** the More sheet (hidden until More opens it): the phone's go-to box, then every page not on the bar under its group heading; the open page marked */
 export function renderMore(tab, o = {}) {
   const h = o.health || {};
   const group = ([name, ids]) => `<section>${name ? `<h3>${esc(name)}</h3>` : ''}<ul>${ids.map(k => `<li><a href="${href(o.project, k)}" data-tab="${k}"${k === tab ? ' aria-current="page"' : ''}>${G[k]}<span class="bl">${esc(LABEL[k])}</span>${HEALTH.includes(k) ? dot(h[k], `${LABEL[k]} needs a look`) : ''}</a></li>`).join('')}</ul></section>`;
-  return `<div id="more-sheet" class="sheet" role="dialog" aria-label="More pages"${o.open ? '' : ' hidden'}>${MORE.map(group).join('')}</div>`;
+  return `<div id="more-sheet" class="sheet" role="dialog" aria-label="More pages"${o.open ? '' : ' hidden'}>${goto('goto-m', o.goto)}${MORE.map(group).join('')}</div>`;
 }
 
 // ---- the status strip: the page project's n running · cap · reserve (its share of the Claude pool, never the machine caps' sum: the
