@@ -13,6 +13,7 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { mapData } from '../engine/lib/codemapdata.mjs';
 import { drawGraphMap } from '../engine/lib/codemapgraph.mjs';
+import { foldedUse } from './helpers/usestore-fixture.mjs';
 
 const WEEKS = Array.from({ length: 26 }, (_, i) => new Date(Date.parse('2026-05-29T12:00:00Z') + i * 7 * 86400e3).toISOString().slice(0, 10));
 const ramp = (a, b) => WEEKS.map((_, i) => Math.round(a + (b - a) * i / 25));
@@ -185,5 +186,27 @@ test('the browser: Open code, History and Blame in the map\'s panel each open th
       await inFrame(pg, `document.querySelector('#panel button[data-view="${view}"]').click()`);
       await pg.until(`!document.getElementById('srcview').hidden && document.getElementById('srcview-head').textContent.includes('app/lib/core.mjs')`, 20000);
     }
+  } finally { await pg.close(); await f.done(); }
+});
+
+test('the browser (S7): the Code view shows a bar per counted line, a tap on a bar shows its number; nothing scrolls sideways at 390 px', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    const B = 'export function hot(x) {\n  return x + 1;\n}\nexport function cold() {\n  return 3;\n}\n';
+    foldedUse({ state: f.pa.state, repo: f.pa.root, files: { 'lib/b.mjs': B }, hits: { 'lib/b.mjs': { f: [['hot', B.indexOf('function hot'), 40]], b: [[B.indexOf('{\n  return x'), B.indexOf('}\nexport function cold') + 1, 40], [B.indexOf('{\n  return 3'), B.length - 1, 0]] } } });
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=code`);
+    await pg.until(`document.body.dataset.ready === 'code'`, 60000);
+    await pg.ev(`(() => { const b = document.createElement('button'); b.dataset.act = 'test-src'; b.dataset.file = 'lib/b.mjs'; document.body.append(b); b.click(); b.remove(); })()`);
+    await pg.until(`!!document.querySelector('#srcview-body .cub')`, 20000);
+    assert.match(await pg.ev(`document.getElementById('srcview-head').textContent`), /use in the last 7 days · 1 run ·/);
+    assert.ok(await pg.ev(`document.querySelectorAll('#srcview-body .cu0').length`) > 0, 'the never-ran mark');
+    const tip = `getComputedStyle(document.querySelector('#srcview-body .cub').parentElement.querySelector('.cun')).display`;
+    assert.equal(await pg.ev(tip), 'none', 'the number is hidden until a tap');
+    await pg.ev(`document.querySelector('#srcview-body .cub').parentElement.focus()`);
+    assert.notEqual(await pg.ev(tip), 'none', 'a tap (the focus) shows the number');
+    assert.equal(await pg.ev(`document.querySelector('#srcview-body .cub').parentElement.querySelector('.cun').textContent`), '40');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll at 390 px');
+    assert.ok(await pg.ev(`(e => e.scrollWidth <= e.clientWidth)(document.getElementById('srcview-body'))`), 'the viewer does not scroll sideways');
   } finally { await pg.close(); await f.done(); }
 });

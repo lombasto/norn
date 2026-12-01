@@ -5,12 +5,11 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { codeView, codeHead } from '../engine/dash/testparts.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { cleanTmp } from './helpers/tmp.mjs';
-import { slotFile } from '../engine/lib/codeuse.mjs';
-import { foldUse, useFile } from '../engine/lib/codeusestore.mjs';
+import { useFile } from '../engine/lib/codeusestore.mjs';
+import { foldedUse } from './helpers/usestore-fixture.mjs';
 
 after(cleanTmp);
 
@@ -62,14 +61,11 @@ const B = '// b\nexport function hot(x) {\n  if (x) {\n    return 1;\n  }\n  ret
 test('GET /api/source: use is useFile\'s answer on a folded store; no store: not measured; the guard answers as before', async () => {
   const f = await fixture();
   try {
-    const repo = f.pa.root, state = f.pa.state, now = Date.now(), at = now - 60 * 60000;
-    fs.mkdirSync(path.join(repo, 'lib'), { recursive: true }); fs.writeFileSync(path.join(repo, 'lib/b.mjs'), B);
+    const repo = f.pa.root, state = f.pa.state, now = Date.now();
+    fs.mkdirSync(path.join(repo, 'lib'), { recursive: true }); fs.writeFileSync(path.join(repo, 'lib/b.mjs'), B);   // no store yet
     let r = await f.get('/api/source?project=kestrel&file=lib/b.mjs');
     assert.equal(r.status, 200); assert.equal(r.data.use.measured, false); assert.match(r.data.use.why, /no code use store/);
-    const hit = { len: B.length, sha: crypto.createHash('sha1').update(B, 'utf8').digest('hex'), f: [['hot', B.indexOf('function hot'), 3]], b: [[B.indexOf('{\n    return 1'), B.indexOf('  }\n  return 2') + 3, 0]] };
-    const sf = slotFile(state, at); fs.mkdirSync(path.dirname(sf), { recursive: true });
-    fs.writeFileSync(sf, JSON.stringify({ v: 1, src: 'node', kind: 'cli', cmd: 'help', entry: null, at, w: 1, unit: 'offset', files: { 'lib/b.mjs': hit } }) + '\n');
-    foldUse({ state, repo, now });
+    foldedUse({ state, repo, files: { 'lib/b.mjs': B }, hits: { 'lib/b.mjs': { f: [['hot', B.indexOf('function hot'), 3]], b: [[B.indexOf('{\n    return 1'), B.indexOf('  }\n  return 2') + 3, 0]] } }, now });
     r = await f.get('/api/source?project=kestrel&file=lib/b.mjs');
     assert.equal(r.data.use.measured, true);
     assert.deepEqual(r.data.use.lines, (await useFile({ state, repo, file: 'lib/b.mjs' })).lines);
