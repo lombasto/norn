@@ -126,6 +126,6 @@ test('laneClosure: ready when merged or 0 ahead, clean, every ended run closed o
 
 test('reviewKind / actedOn live in closure.mjs (the digest imports this copy)', async () => {
   const src = (await import('node:fs')).readFileSync(new URL('../engine/lib/digest.mjs', import.meta.url), 'utf8');
-  assert.match(src, /import \{ actedOn, reviewKind \} from '\.\/closure\.mjs'/); assert.doesNotMatch(src, /const reviewKind =|const actedOn =/);
+  assert.match(src, /import \{ actedOn, reviewKind[ ,\w]*\} from '\.\/closure\.mjs'/); assert.doesNotMatch(src, /const reviewKind =|const actedOn =/);
   assert.equal(reviewKind({ id: 'RUN-1', history: [] }, actedOn([])), 'none');
 });

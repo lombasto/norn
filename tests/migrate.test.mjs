@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { planMigration, runMigration, readSources, MigrationError, planRunBase } from '../engine/lib/migrate.mjs';
-import { loadState, readEvents, recordsFile, fold, record } from '../engine/lib/records.mjs';
+import { loadState, readEvents, recordsFile, record } from '../engine/lib/records.mjs';
 import { renderQuestions } from '../engine/lib/views.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
