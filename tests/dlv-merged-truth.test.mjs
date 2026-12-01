@@ -312,7 +312,7 @@ test('a DONE run or a merged PR after the revert reads merged again', () => {
 
 // road-hardening S2: the tick finds a `git revert` on main by its trailer ("This reverts commit <sha>"). A git that logs every call, so a
 // test can say what the scan asked; main did not move = no git call of its own.
-const spyGit = calls => makeGit((repo, args, env, input) => { calls.push(args[0]); return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: { ...GENV, ...(env || {}) }, input, stdio: ['pipe', 'pipe', 'pipe'] }); });
+const spyGit = calls => makeGit((repo, args, env, input) => { calls.push(args[0]); return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: { ...GENV, ...(env || {}) }, input, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }); });
 const latchedMerged = (repo, mc, tip) => {
   const state = tmp('state'), id = mkDlv(state, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString(), lane: 'x' });
   record(state, { kind: 'deliverable', ev: 'merged', id, by: 'checkin', data: { how: 'git', tip, merge_commit: mc } }, { now: () => at(-3), views: false });
