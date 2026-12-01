@@ -15,6 +15,10 @@ import { renderTab } from '../engine/dash/ui.mjs';
 import { runGate } from '../engine/lib/mergeq.mjs';
 import { mkTmp, SYSTEM_TMP } from './helpers/tmp.mjs';
 
+// hermetic: since RM-b-20 S3 a Done check's gate runs this file with PYTEST_ADDOPTS set to its own junit option (runGate `cases`);
+// inherited, it would send every gate here to that outer junit file. The tests that want a value set it themselves.
+delete process.env.PYTEST_ADDOPTS;
+
 const SUITE = path.join(import.meta.dirname, '..', 'engine', 'bin', 'ci-suite.mjs').split(path.sep).join('/');
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 const READY = parseReady('Scope: src/**, tests/**\nTests: `node -e ""`\nDone: ## DONE\n');
@@ -173,6 +177,32 @@ test('DEC-b-138 (2): a gate command that passes its own --junitxml gets nothing 
   assert.deepEqual(caseRowsOf(dir), []);
   const norn = logOf(log).split('\n').filter(l => l.startsWith('norn: '));
   assert.equal(norn.length, 1, logOf(log)); assert.match(norn[0], /--junitxml/);
+});
+
+// RM-b-76: a junit option already in the PYTEST_ADDOPTS the child gets (from gate.env, or inherited) wins as a command's own does
+const ownAddopts = async (t, addopts, gateEnv) => {
+  const dir = path.join(t, 'cache'), log = path.join(t, 'g.log'), gate = { cmd: pytestCmd(JUNIT), timeout_min: 1, ...(gateEnv ? { env: { PYTEST_ADDOPTS: addopts } } : {}) };
+  const plain = await runGate(gate, { cwd: t, log: path.join(t, 'plain.log'), heavy: false });
+  const r = await runGate(gate, { cwd: t, log, heavy: false, cases: { dir, state: null, home: t } });
+  assert.deepEqual(outcome(r), outcome(plain)); assert.equal(r.ok, true);
+  assert.equal(addoptsOf(log), addopts, 'PYTEST_ADDOPTS reaches the child unchanged');
+  assert.deepEqual(caseRowsOf(dir), []);
+  const norn = logOf(log).split('\n').filter(l => l.startsWith('norn: '));
+  assert.equal(norn.length, 1, logOf(log)); assert.match(norn[0], /PYTEST_ADDOPTS/);
+  assert.equal(logOf(log).split('\n').filter(l => !l.startsWith('norn: ')).join('\n'), logOf(path.join(t, 'plain.log')), 'the gate\'s own output is unchanged');
+};
+
+test('RM-b-76: a junit option in gate.env\'s PYTEST_ADDOPTS gets nothing added: the value unchanged, no rows, one norn: line', async () => {
+  const t = mkTmp('meta-dodgate-envjunit-');
+  await ownAddopts(t, `-q --junitxml=${fwd(path.join(t, 'mine.xml'))}`, true);
+});
+
+test('RM-b-76: a junit option in an inherited PYTEST_ADDOPTS gets nothing added: the value unchanged, no rows, one norn: line', async () => {
+  const t = mkTmp('meta-dodgate-outerjunit-'), was = process.env.PYTEST_ADDOPTS;
+  fs.mkdirSync(path.join(t, 'outer'));
+  process.env.PYTEST_ADDOPTS = `--junitxml="${fwd(path.join(t, 'outer', 'junit.xml'))}" -o junit_family=xunit1`;
+  try { await ownAddopts(t, process.env.PYTEST_ADDOPTS, false); }
+  finally { if (was === undefined) delete process.env.PYTEST_ADDOPTS; else process.env.PYTEST_ADDOPTS = was; }
 });
 
 test('the Done check\'s jobs pass cases: a pytest job\'s rows land in its cache with the run and the run\'s state', async () => {
