@@ -4,6 +4,7 @@
 // ran, 1..4 the four shares of the runs, codeusestore.mjs USE_STEPS) its word, its look (solid, the hatch, a hollow square) and its
 // fill / ink / line in each theme. The light ramp is the mock's (map-E); the dark one keeps its order of lightness, never ran stays
 // clearly apart from the dark ground. bandW: a band's width on a log scale, 2 px for 1 up to 26 px for the widest (at least 1,000).
+// S5: tileScale, an opened area's px² per line of code (the area fills the frame, up to TILE_MAX).
 
 export const STEPS = [-2, -1, 0, 1, 2, 3, 4];
 export const GROUND = { light: '#fbfcfd', dark: '#14171f' };
@@ -27,3 +28,9 @@ export function bandW(n, maxN) {
   const top = Math.max(maxN, BAND_PX.ref), k = Math.min(Math.max(n, 1), top);
   return r1(BAND_PX.min + (BAND_PX.max - BAND_PX.min) * Math.log(k) / Math.log(top));
 }
+
+/** an opened area's scale's upper bound in px² per line of code: a file of 30 lines is then a tile of about 82 x 82 px, room for a name
+ *  like codemapdata.mjs broken at its dot with its count; an area of 3 such files (90 lines, 20,250 px²) stays small in the frame */
+export const TILE_MAX = 225;
+/** an opened area of `lines` lines, its frame frameW x frameH px -> px² per line: the area fills the frame, up to TILE_MAX */
+export function tileScale(lines, frameW, frameH) { return lines > 0 ? Math.min(TILE_MAX, (frameW * frameH) / lines) : TILE_MAX; }
