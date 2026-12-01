@@ -116,7 +116,7 @@ function ended(runs, { now }) {
   return rows;
 }
 
-function questions(items, { now, bare }) {
+function questions(items, { now, byId, bare }) {
   const qs = items.filter(i => i.kind === 'question' && ['open', 'answered'].includes(i.state));
   const rank = q => (q.state === 'open' ? (q.data.owner_only ? 0 : 1) : 2);
   // META-Q-RECONCILE R1: an open Q a later DEC on its lane may already answer (owner words / OWNER PICK / its evidence paths)
@@ -124,7 +124,7 @@ function questions(items, { now, bare }) {
   // item 8 (MAIL-9 c): the check-ins that started after the owner's answer and ended without applying it (RUN-61, RUN-68 on Q-1) - a miss
   const checkins = items.filter(i => i.kind === 'run' && i.data?.kind === 'checkin' && !['queued', 'claimed', 'running'].includes(i.state));
   // held-reply S1 (DIR-b-39): the owner's words on a Q whose lane is held - a check-in skips it, the holder replies
-  const hr = new Map(heldReplies(Object.fromEntries(items.map(i => [i.id, i])), now, bare).map(x => [x.id, x]));
+  const hr = new Map(heldReplies(byId, now, bare).map(x => [x.id, x]));
   const missed = q => { const at = q.history.findLast(h => h.ev === 'answer')?.ts; return at ? checkins.filter(r => r.created >= at).map(r => r.id) : []; };
   return qs.sort((a, b) => rank(a) - rank(b) || Date.parse(a.created) - Date.parse(b.created))
     .map(q => ({ id: q.id, state: q.state, owner_only: !!q.data.owner_only, lane: q.data.lane ?? null, title: q.data.title ?? '', hours: age(now, q.created),
@@ -169,7 +169,7 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   const sections = {
     finished: [...finished(runs, dlvRows, { now, git, main, cited: actedOn(items) }), ...nodeFinished(stateDir, st.items, { now, git, main, cited: actedOn(items) })],
     queued: queued(items.filter(i => i.kind === 'run'), { evalAfter: evalAfter || makeEval(stateDir, { git }), ready: (ready ||= readiness(stateDir, { now })) }),
-    questions: questions(items, { now, bare: homeOf(stateDir)?.bare_home }),
+    questions: questions(items, { now, byId: st.items, bare: homeOf(stateDir)?.bare_home }),
     ended: ended(runs, { now }),
     directives: directives(items, { now }),
     ci: ciRed({ ...project, state: stateDir }, { now, st }),
