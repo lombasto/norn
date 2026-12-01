@@ -1,0 +1,95 @@
+# Code use: the contract
+
+How often Norn's own code really runs on this computer: per file, in how many of the last 7 days' runs it was called. A counted Norn
+process hands over one line when it ends (`engine/lib/codeuse.mjs`, lane code-use S1); the fold turns the lines into one file per day
+and the readers give the numbers (`engine/lib/codeusestore.mjs`, S2). The map, the viewer, `norn code use` and a lane read them
+through the functions below, nothing else. The day files' and `meta.json`'s shape is private to the store.
+
+## The hand-over line (v 1)
+
+One JSON object on one line, UTF-8, ended by `\n`, appended in one write to
+`<home state>/code/use/spool/<YYYYMMDD>-<HHMM>[-<tag>].jsonl` (UTC; `HHMM` the start of the 15-minute slot holding `at`):
+
+```
+{ "v": 1, "src": "node", "kind": "cli" | "hook" | "tick" | "supervisor" | "dash", "cmd": "<word>", "entry": "engine/bin/norn.mjs",
+  "at": <ms, when the line was written>, "w": <N of one run in N, 1 = every run>, "unit": "offset",
+  "files": { "<path>": { "len": <the script's length>, "sha": "<sha1>", "f": [["<function name>", <start>, <calls>], ...], "b": [[<start>, <end>, <count>], ...] } } }
+```
+
+- `<path>`: relative to the repo root of the home project, `/` separators, as the code graph names files.
+- `len` and `sha`: the length (UTF-16 units) and the sha1 of the executed source as UTF-8 text, a leading BOM dropped. The fold reads
+  the file under the repo and takes positions below file level only when both match (a file's time is no test).
+- `f`: every function with a name and at least one call. `b`: the block ranges inside called functions (end exclusive), absent when
+  blocks are off for that kind; a count of 0 is a block that did not run. A file listed with an empty `f` was loaded and not called.
+- `unit: "offset"`: positions are character offsets. `unit: "line"`: positions are 1-based lines, `len` and `sha` are absent (a
+  hit-count file: `src` is the source's name, `kind` `"file"`, `cmd` `"add"`, `entry` null); `b` is `[line, line, count]` per measured line.
+- `cmd`: the command's first word when it matches `^[a-z][a-z-]*$`, else `?`. Never an argument: the line holds paths, function names,
+  offsets and counts only.
+- `w`: one run in N is counted (`USE.kinds` in codeuse.mjs, per kind); the line stands for N runs and its counts are multiplied by N.
+
+## The store
+
+`<state>/code/use/`: `spool/` (the lines), `claim/` (slots a fold is folding), `days/<YYYY-MM-DD>.json` (one per UTC day, each listing
+the slots it holds), `meta.json` (since, as of, each path's last call and first sight, each file content's definitions), `fold.lock`.
+
+- **The fold** (`foldUse`, `norn code use fold`, started by the tick at most every 15 minutes when a slot can be folded): takes every
+  spool file whose slot ended more than `USE.grace_ms` (60 s) ago, so no writer still appends to it. One lock per state covers the
+  whole fold. A slot is claimed by renaming it into `claim/`; a claim a dead fold left for 10 minutes is claimed again. A slot a day
+  file already lists is deleted, not folded. Day files and `meta.json` are written atomically; the claim is removed last.
+- **A line**: `v` not 1 -> skipped (`old_version`); not JSON -> skipped (`torn`); a day file of another version is neither read nor
+  written (its lines are `old_version`); nothing is migrated. `w` runs are added to the line's source and kind on the UTC day of `at`.
+  A file was called in a run only with a positive function count, or, for a line-only report, a positive line count. Every listed
+  file, and everything the line's `entry` reaches by static imports in the code graph, was loaded.
+- **Below file level**: counts belong to one content (its sha). `unit: "offset"` lines whose `len` or `sha` is not the file's keep the
+  file-level numbers and drop the functions and blocks (`stale_content`). A content's counts start at the first fold that saw it.
+- **From the code graph**, read with `noIndex: true` (never indexed by the fold): the loads (`reach`, forward, `LOAD_KINDS`) and a
+  content's functions (definitions of kind `function` or `method`, `symbols`, one run for every new content, taken only when the
+  graph's commit holds that very content). A definition ran when a counted function starts inside its lines. No graph: `loaded_in`,
+  `fns_total`, `fns_never` and `data_only` are `null`, never a guess.
+- **Keeping**: day files older than 30 days are removed at each fold; each path's `last` and `seen` stay. When `days/` is over 50 MB,
+  the blocks of the oldest days are dropped first, and `norn code use` names those days.
+
+## The readers (never fold, never write)
+
+```js
+import { USE_STORE, USE_STEPS, stepOf, foldUse, useAt, useFile } from '<norn>/engine/lib/codeusestore.mjs';
+USE_STORE  // { v: 1, keep_days: 30, window_days: 7, max_bytes: 50 * 1024 * 1024, redraw_min: 15, bounds: [0.01, 0.10, 0.50] }
+USE_STEPS  // ['never ran', 'under 1 %', '1 to 10 %', '10 to 50 %', 'over 50 %']
+stepOf(ranIn, runs)                       // 0 when ranIn is 0; else by ranIn / runs: < 0.01 -> 1, < 0.10 -> 2, <= 0.50 -> 3, else 4
+foldUse({ state, repo, now })             // -> { ok, slots, runs, skipped: { old_version, torn, stale_content }, days_dropped, as_of }
+useAt({ state, now })                     // sync -> Use | { ok: false, why }
+await useFile({ state, repo, file, now }) // fs.promises only (a request path) -> FileLines
+```
+
+```
+Use       { ok: true, v: 1, window: { days: 7, from, to } (UTC days, 'YYYY-MM-DD'), since ('YYYY-MM-DD', the store's first day), as_of (ISO, the last fold),
+            sources: { [name]: { runs, kinds: { [kind]: runs }, every: { [kind]: N } } },
+            files: Map<path, FileUse>, skipped: { old_version, torn, stale_content } }
+FileUse   { source, runs (its source's runs in the window), called_in, loaded_in (number | null: no graph at the fold), calls,
+            step (0..4, by called_in; by loaded_in when data_only), last (ms | null: its last call, kept beyond the window),
+            seen (ms: the first fold that saw this path), cmds: [[cmd, runs]] (most first), fns: [[name, line, calls]] (most first, at most 20),
+            fns_total (number | null), fns_never (number | null), data_only (bool | null: no function at all), gone (bool: the path is no longer in the repo) }
+FileLines { measured: false, why } | { measured: true, source, runs, called_in, calls, since (ISO: this content's counts start), stale (bool: the file on
+            disk is not the counted content: no line is given), max, lines: [[from, to, count]], fns: [[name, line, end_line, calls]] }
+            lines: 1-based, inclusive, sorted, not overlapping; count 0 = code in a function or a block that never ran; a line in no entry = it runs
+            at load only, or it is not code
+```
+
+- The window is today and the 6 UTC days before it. `runs` and every share are per source, never across sources.
+- A path absent from `files` was counted by no source in the store. A path seen before the window and not in it has `called_in` 0 and
+  its `last`.
+- A file's source is the one it was called in most runs of (then loaded).
+
+## The command
+
+`norn code use [<file>] [--json] [--project P | --state D] [--repo DIR]`: exit 0; 3 with the reason when there is no store. The text
+form's first line says what the numbers are: this computer, the last 7 days, the runs per source and kind, counted since, as of, what
+was taken (one run in N, blocks off, per kind) and what was skipped; then the five steps with their file counts. For a file: its
+`FileUse` in words and its most-called functions. `norn code use fold [--json]` folds now.
+
+## Three limits
+
+- A process killed before its end hands over nothing: its counts are lost (a supervisor or hook killed by its parent).
+- A module imported lazily (a dynamic `import()` after the entry's static imports) counts the calls its own load makes, since the
+  counter is already on when it loads.
+- A renamed file starts again under its new name: its old path keeps its numbers until they age out, marked `gone`.

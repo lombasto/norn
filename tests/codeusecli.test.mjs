@@ -1,6 +1,7 @@
 // RM-a-92 code-use S2: `norn code use [<file>] | fold` (engine/lib/codeusecli.mjs through codecli.mjs codeCmd) and the tick's
 // tickUse. Two real `norn code use fold` processes started together count every run once (over the same slots, and over different
 // slots of one day); the text form's first line says what the numbers are and names what was skipped; no store is exit 3.
+// reads: engine/lib/codeusecli.mjs, engine/lib/codeusestore.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
