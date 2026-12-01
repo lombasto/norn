@@ -7,9 +7,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { listProcs } from './strays.mjs';
 import { writeReceipts } from './kills.mjs';
+import { killTree as killPidTree } from './killtree.mjs';
 
 export class ShotError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
 
@@ -162,13 +163,13 @@ async function until(fn, ms, what) {
 
 /** gone = no such process (ESRCH): a killed process stays visible until its parent (or, orphaned, init) reaps it */
 const exists = (pid, probe = p => process.kill(p, 0)) => { try { probe(pid); return true; } catch (e) { return e.code !== 'ESRCH'; } };
-/** kill the browser's whole process tree (Windows: taskkill /T; else its process group) and wait for its exit - outside Windows
+/** kill the browser's whole process tree (Windows: killtree.mjs's walk, RM-a-90; else its process group) and wait for its exit - outside Windows
  * for the whole group's: the leader's exit says nothing of its children, which an init reaps on its own time */
 export async function killTree(child, platform = process.platform, { probe } = {}) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   const gone = new Promise(r => child.once('exit', r)), end = Date.now() + 10000;
   try {
-    if (platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 15000 });
+    if (platform === 'win32') killPidTree(child.pid, { killer: `shot pid ${process.pid}`, reason: 'shot done: its browser' });
     else process.kill(-child.pid, 'SIGKILL');
   } catch { try { child.kill('SIGKILL'); } catch { /* gone */ } }
   await Promise.race([gone, new Promise(r => setTimeout(r, 10000).unref())]);
@@ -255,7 +256,7 @@ export async function shot(o) {
   const profile = fs.mkdtempSync(path.join(o.tmp || os.tmpdir(), 'meta-shot-'));
   const platform = o.platform || process.platform;
   const child = launchBrowser({ browser: br, profile, size, hosts: origin ? [target.hostname] : [], platform });
-  const onExit = () => { try { if (platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); else process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } };
+  const onExit = () => { try { if (platform === 'win32') killPidTree(child.pid, { killer: `shot pid ${process.pid}`, reason: 'shot process exit: its browser' }); else process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } };
   process.once('exit', onExit);
   let ws = null;
   const shots = [], blocked = [], logs = [];

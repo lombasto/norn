@@ -107,7 +107,7 @@ export function dashRows({ rec, port, procs = [], alive = pidAlive }) {
       : `warn dashboard: running on port ${live.port}, not the configured ${port} (pid ${live.pid}) - move it: norn dash restart`];
   for (const p of procs) {
     if (!isDashCmd(p.cmd) || p.pid === live?.pid || p.pid === process.pid) continue;
-    rows.push(`warn stray norn dash pid ${p.pid}: ${String(p.cmd).trim()} - not this install's live dashboard (another root, worktree or scratch copy); stop it: taskkill /PID ${p.pid} /T /F | kill ${p.pid}`);
+    rows.push(`warn stray norn dash pid ${p.pid}: ${String(p.cmd).trim()} - not this install's live dashboard (another root, worktree or scratch copy); stop it: taskkill /PID ${p.pid} /F (one process; never /T or Git Bash kill: RM-a-90)`);
   }
   return rows;
 }

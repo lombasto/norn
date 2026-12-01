@@ -5,7 +5,11 @@ import { spawnSync, execFile } from 'node:child_process';
 import { procList, procListAsync } from './jobguard.mjs';
 import { receiptTree } from './kills.mjs';
 
-// POSIX = taskkill /T: the group of pid is frozen first (it spawns nothing more), then every descendant's group and the descendant
+// Windows (RM-a-90): never taskkill /T - it walks recorded parent pids, which Windows never re-checks, so a reused pid took live
+// supervisors with it. The tree is the walk of one process listing (kills.mjs treeOf: a child only when born after its recorded parent),
+// the same rows the receipts name, each pid ended alone, parent before child (a parent gone spawns nothing more).
+const endEach = rows => { for (const r of rows) { try { process.kill(r.pid, 'SIGKILL'); } catch { /* already gone */ } } };
+// POSIX: the group of pid is frozen first (it spawns nothing more), then every descendant's group and the descendant
 // itself die, then pid's group. A detached child leads its own group (the supervisor's executor), so a group kill alone missed it
 // when the caller did not know its pid yet - a stop that read the hb just before the first beat (CIRED-b2caf4d).
 const signal = (pid, sig) => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* already gone: nothing left to signal */ } } };
@@ -18,22 +22,22 @@ function descendants(pid, psOut = spawnSync('ps', PS, { encoding: 'utf8', window
   return out;
 }
 // DEC-1088: every tree kill is receipted first (kills.mjs: one line per process of the tree in rc's kills.jsonl). rc = { state | file,
-// killer, reason }; returns the receipted rows ({ pid, name, cmd, ppid }) - [] for no pid.
-export function killTree(pid, rc) {
+// killer, reason }; returns the receipted rows ({ pid, name, cmd, ppid }) - [] for no pid. list: the process listing (a test's made-up one).
+export function killTree(pid, rc, { list = procList } = {}) {
   if (!Number.isInteger(pid) || pid <= 0) return [];
-  const rows = receiptTree(pid, rc, procList());
-  if (process.platform === 'win32') { spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 30000 }); return rows; }
+  const rows = receiptTree(pid, rc, list());
+  if (process.platform === 'win32') { endEach(rows); return rows; }
   signal(pid, 'SIGSTOP');
   for (const c of descendants(pid)) signal(c, 'SIGKILL');
   signal(pid, 'SIGKILL');
   return rows;
 }
 const execA = (cmd, args) => new Promise(ok => execFile(cmd, args, { encoding: 'utf8', windowsHide: true, timeout: 15000 }, (e, out) => ok(String(out || ''))));
-/** killTree off the event loop (the dash server's stop): listing, taskkill / ps as async children */
-export async function killTreeAsync(pid, rc) {
+/** killTree off the event loop (the dash server's stop): the listing and ps as async children */
+export async function killTreeAsync(pid, rc, { list = procListAsync } = {}) {
   if (!Number.isInteger(pid) || pid <= 0) return [];
-  const rows = receiptTree(pid, rc, await procListAsync());
-  if (process.platform === 'win32') { await execA('taskkill', ['/PID', String(pid), '/T', '/F']); return rows; }
+  const rows = receiptTree(pid, rc, await list());
+  if (process.platform === 'win32') { endEach(rows); return rows; }
   signal(pid, 'SIGSTOP');
   for (const c of descendants(pid, await execA('ps', PS))) signal(c, 'SIGKILL');
   signal(pid, 'SIGKILL');
