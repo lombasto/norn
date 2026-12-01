@@ -2,7 +2,8 @@
 // paint of #main drops the document, and mountFeed() puts the same section back into the new document's #run-feed-slot, so the
 // stream, the activity view and the event list outlive every re-render (a drawer view switch too: Activity and Feed show parts of
 // this one section, runs.css). The slot's data-kind / data-seed: a new seed presses that kind alone, on the open stream. createFeed(c): c = { onFollow(project, run) } (a live run
-// that hands off: open the next run); returns { F, mountFeed, stopFeed }.
+// that hands off: open the next run); returns { F, mountFeed, stopFeed }. ui-pass S5: an open Lanes row has the slot too (pages/lanes.mjs
+// feedSlot): one #main, so one slot and one stream; opening another row, or the Runs drawer, moves the section there.
 import { esc, renderFeedHead, renderFeedEvent, renderActivity } from '../cells.mjs';
 import { activityInit, activityAdd, activityView, fmtDur } from '../activity.mjs';
 import { hoChip } from '../widgets.mjs';
@@ -74,7 +75,8 @@ function feedHead(h) {
 function feedEnded(project, run, tries = 0) {
   if (F.run !== run) return;
   const ho = F.head?.handoff;
-  if (ho && ho.run !== run && ho.phase) { if (F.live0) { onFollow(project, ho.run); return; } $('#feed-status').innerHTML = `run ended · handed off to <span class="id">${esc(ho.run)}</span> <button data-act="run-open" data-run="${esc(ho.run)}">Follow ${esc(ho.run)}</button>`; return; }
+  // a Lanes row follows on its own: its slot names the lane's latest run, so the next stream repaint opens the next run in place
+  if (ho && ho.run !== run && ho.phase) { if (F.live0 && !box.closest('.lexp')) { onFollow(project, ho.run); return; } $('#feed-status').innerHTML = `run ended · handed off to <span class="id">${esc(ho.run)}</span> <button data-act="run-open" data-run="${esc(ho.run)}">Follow ${esc(ho.run)}</button>`; return; }
   if (!ho || ho.phase !== 'pending' || tries >= 20) { $('#feed-status').textContent = 'run ended · feed closed'; return; }
   $('#feed-status').textContent = 'run ended in a hand-off · waiting for the next session ...';
   setTimeout(() => { if (F.run !== run) return;

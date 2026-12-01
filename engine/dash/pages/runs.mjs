@@ -1,6 +1,7 @@
 // The Runs page (stage RUNS; owner 2026-11-20 "all the runs in tabular format"): one table of every run - state, run, agent, priority,
 // lane · stage, model, age, tools / words / commits, pace - under one filter-chip row (state with "need a look", kind, window, project,
-// lane box). A row opens the run's document in the drawer (&run=RUN-n) on Summary; a count opens it on Feed with that kind alone.
+// lane box). A row opens the run's document in the drawer (&run=RUN-n) on Summary; a count opens it on Feed with that kind alone, and so
+// does the row's Feed cue (ui-pass S5, owner on RM-b-38: "Runs row opens the feed, visible cue").
 // The drawer has 4 views (owner list 2026-11-23 item 4): Summary (pace or result, the folded checklist), Activity and Feed (the one
 // live section pages/runs-feed.mjs mounts into the slot: the view only hides parts, the stream never reconnects) and Facts. The
 // table's view lives in the URL (index.html: S.runsView, runsViewOf / runsViewQs); the drawer's view is module state (runView).
@@ -160,12 +161,14 @@ function paceCell(n, d) {
   const line = n.closure ? closureLine(n) : whyEnded(n);
   return `<td class="rpace" data-label="pace"><div class="rtimes small">${items(n)}</div>${line ? `<div class="rline small">${line}</div>` : ''}</td>`;
 }
+// ui-pass S5: the visible cue that a row opens its run's feed - the drawer straight on Feed (a queued run has none yet)
+const feedCue = n => (feedable(n) ? ` <button class="lnk rcue" data-act="run-feed" data-run="${esc(n.id)}" data-project="${esc(n.project)}" data-kind="tools" title="Open ${esc(n.id)}'s live feed">Feed ›</button>` : '');
 function row(n, d, ctx, sel) {
   const s = runStateOf(n), band = s === 'running' ? 'live' : s === 'queued' ? 'queued' : 'ended';
   const at = feedable(n) ? ` data-act="run-open" data-run="${esc(n.id)}" data-project="${esc(n.project)}" tabindex="0" title="Open ${esc(n.id)}"` : '';
   return `<tr class="rrow ${band}${sel ? ' sel' : ''}" id="node-${esc(n.id)}"${at}${sel ? ' aria-current="true"' : ''}>
     <td class="rstate" data-label="state">${stateChip(n)}</td>
-    <td class="rwho" data-label="run">${projTag(ctx, n.project)}<span class="id">${esc(n.id)}</span> ${homeChip(n)}${guardChips(n, d, false)}${kids(n) ? `<div>${kids(n)}</div>` : ''}</td>
+    <td class="rwho" data-label="run">${projTag(ctx, n.project)}<span class="id">${esc(n.id)}</span>${feedCue(n)} ${homeChip(n)}${guardChips(n, d, false)}${kids(n) ? `<div>${kids(n)}</div>` : ''}</td>
     ${agentCell(n)}${prioCell(n, d)}<td class="rlane" data-label="lane">${laneCard(n.lane_card, runLane(n))}</td>${aheadTd(n)}${workTd(n)}
     <td class="rmodel small" data-label="model">${exChip(n.executor, n.model, n.effort)}</td>
     ${ageCell(n, ctx)}${actCell(n, 'tools')}${actCell(n, 'words')}${actCell(n, 'commits')}${paceCell(n, d)}</tr><!--/row-->`;
