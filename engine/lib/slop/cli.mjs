@@ -35,8 +35,8 @@ const toplevel = dir => gitRun(dir, ['rev-parse', '--show-toplevel']).trim();
 // the waivers a check honours: the records (a machine's state) and the committed copy at the merge base (waivers.mjs; --ci has only that)
 const waiversAt = (repo, base, state) => [...(state ? activeWaivers(state) : []), ...fileWaivers(gitRun(repo, ['show', `${base}:${WAIVER_FILE}`], { ok: [0, 128] }) || null)];
 
-/** o: { env, out, err, where(flags) -> { project, state } | null (no project / state named) } */
-export function slopCmd(argv, { env = process.env, out = console.log, err = console.error, where = () => null } = {}) {
+/** o: { env, out, err, where(flags) -> { project, state } | null (no project / state named), tool: what `check` runs the rules' tools with (the pinned ones; tests hand in recorded output) } */
+export function slopCmd(argv, { env = process.env, out = console.log, err = console.error, where = () => null, tool = makeTool() } = {}) {
   const verb = argv[0];
   let f;
   try {
@@ -77,14 +77,14 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     // SPEC 1.3 F2: the diff starts at the merge base, as at every door - never the typed tip (main's later changes would read as the branch's)
     const base = typed && gitRun(repo, ['merge-base', typed, head], { ok: [0, 1, 128] }).trim();
     if (f.diff && !base) { err(`error: --diff ${f.diff}: no merge base (a revision that does not resolve, or no common history)`); return 2; }
-    const c = checkBranch({ repo, state, base, head, projectDir: project?.project_dir, machine: !f.ci });
+    const c = checkBranch({ repo, state, base, head, tool, projectDir: project?.project_dir, machine: !f.ci });
     if (!c) { out('slop check: no lane branch here (detached, on main, or no main to diff against): nothing to check'); return 0; }
     const at = `${c.result.base.slice(0, 7)}..${c.result.head.slice(0, 7)}`;
     const ws = waiversAt(repo, c.result.base, state);
     const blocks = c.result.blocks.map(b => ({ ...b, waived: ws.find(x => covers(x, b))?.id, explain: explainOf(b.rule, project?.project_dir) }));
     if (state && !f.diff) hostWrite(state, { type: 'check', branch: c.branch, lane: f.lane, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings });
     if (!c.result.files.length) { out(`slop check: nothing to check: ${at} changes no file`); return 0; }
-    const open = blocks.filter(b => !b.waived), m = measureDiff({ repo, base: c.result.base, head: c.result.head, tool: makeTool() });   // S4: the size line and the ratchets (shadow)
+    const open = blocks.filter(b => !b.waived), m = measureDiff({ repo, base: c.result.base, head: c.result.head, tool });   // S4: the size line and the ratchets (shadow)
     if (f.json) out(JSON.stringify({ branch: c.branch, ...c.result, blocks, measure: m }, null, 1));
     else {
       // RM-27: each open finding says what / why / what to do - once per rule (the first of its findings), so ten K2s are not ten copies
