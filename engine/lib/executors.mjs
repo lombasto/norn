@@ -10,13 +10,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CAP_KEYS, HOOKS, RESUME_STYLES, CHATS } from './harness/common.mjs';
+import { BUILT_IN } from './models.mjs';
 
-// model = the executor's default model id, the one table of them (launch, probe, check-in trial and policy defaults read it)
+// model = the executor's default model id, from the catalogue's defaults (models.mjs; launch, probe, check-in trial and policy defaults read it)
+const D = BUILT_IN.defaults;
 export const BUILTIN = {
-  claude: { kind: 'worker', harness: 'claude', caps: ['max_claude_workers'], model: 'claude-opus-5-5' },
+  claude: { kind: 'worker', harness: 'claude', caps: ['max_claude_workers'], model: D.claude },
   fake: { kind: 'fake', harness: 'fake', caps: ['max_claude_workers'], model: 'fake' },
-  'codex-sol': { kind: 'codex', harness: 'codex', caps: ['max_codex', 'max_sol'], model: 'gpt-6.1-sol' },
-  'codex-astra': { kind: 'codex', harness: 'codex', caps: ['max_codex', 'max_astra'], model: 'gpt-6-astra' },
+  'codex-sol': { kind: 'codex', harness: 'codex', caps: ['max_codex', 'max_sol'], model: D['codex-sol'] },
+  'codex-astra': { kind: 'codex', harness: 'codex', caps: ['max_codex', 'max_astra'], model: D['codex-astra'] },
 };
 export const PROVIDER_TYPE = 'claude-compatible';
 export const OPENAI_TYPE = 'openai-compatible';

@@ -2,7 +2,8 @@
 // the words a row shows, the routing options and the ONE resolver of a blank model. No live call, no cache file.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BUILT_IN, loadCatalogue, modelInfo, labelOf, routingModels, defaultModel } from '../engine/lib/models.mjs';
+import fs from 'node:fs';
+import { BUILT_IN, loadCatalogue, modelInfo, labelOf, routingModels, defaultModel, workerModels, coordinatorModels, isCoordinatorModel, newestPerFamily, codexModels } from '../engine/lib/models.mjs';
 import { BUILTIN } from '../engine/lib/executors.mjs';
 
 const cat = BUILT_IN;
@@ -62,4 +63,41 @@ test('defaultModel: what a blank resolves to, with the words the page shows', ()
   assert.deepEqual(defaultModel('grok', { project }), { model: 'grok-4.7', from: 'the grok executor (project.json)' });
   const a = defaultModel('auto', { budget: { claude_model: 'claude-opus-5-5' } });
   assert.equal(a.model, 'claude-opus-5-5'); assert.match(a.from, /Claude worker model .*check-in picks a Claude worker/);
+});
+
+test('the row lists: workerModels (every Claude alias and id), coordinatorModels (coordinator: true), newestPerFamily (family order)', () => {
+  const w = workerModels(cat);
+  assert.deepEqual(w.slice(0, 5), ['default', 'opus', 'fable', 'sonnet', 'haiku']);
+  assert.equal(w.length, 5 + 13); assert.ok(w.includes('claude-fable-5-2') && w.includes('claude-haiku-4-5-20251001') && !w.includes('gpt-6.1-sol'));
+  assert.deepEqual(coordinatorModels(cat), ['claude-opus-5-5', 'claude-sonnet-5-5']);
+  assert.ok(isCoordinatorModel(cat, 'claude-sonnet-5-5') && !isCoordinatorModel(cat, 'claude-fable-5-2') && !isCoordinatorModel(cat, 'opus'));
+  assert.deepEqual(newestPerFamily(cat), ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2']);
+  const off = { ...cat, models: cat.models.map(m => (m.id === 'claude-opus-4-6' ? { ...m, offered: false } : m)) };
+  assert.ok(!workerModels(off).includes('claude-opus-4-6'), 'a model the live list no longer offers is not offered');
+});
+
+test('codexModels: a codex executor takes the listed ids of its own model line only (caps count by executor)', () => {
+  assert.deepEqual(codexModels(cat, 'codex-sol'), ['gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-sol']);
+  assert.deepEqual(codexModels(cat, 'codex-astra'), ['gpt-6-astra']);
+  assert.deepEqual(codexModels(cat, 'claude'), []);
+});
+
+test('modelInfo reads a label in prose too ("Fable 5.2", "opus 5.5")', () => {
+  assert.equal(modelInfo(cat, 'Fable 5.2').id, 'claude-fable-5-2');
+  assert.equal(modelInfo(cat, 'opus 5.5').id, 'claude-opus-5-5');
+  assert.equal(modelInfo(cat, 'opus-5.5').id, 'claude-opus-5-5');
+  assert.equal(modelInfo(cat, 'Fable 4').source, null);
+});
+
+test('every model a preset names is in the built-in catalogue (profiles, advice, the price table\'s default and aliases)', () => {
+  const P = new URL('../engine/presets/', import.meta.url), read = f => JSON.parse(fs.readFileSync(new URL(f, P), 'utf8')), names = [];
+  const walk = (o, k = '') => { if (typeof o === 'string') { if (/(^|_)model$/.test(k) && o) names.push([k, o]); } else if (o && typeof o === 'object') for (const [kk, v] of Object.entries(o)) walk(v, Array.isArray(o) ? k : kk); };
+  for (const f of fs.readdirSync(new URL('profiles/', P))) walk(read(`profiles/${f}`));
+  walk(read('advice/models.json'));
+  assert.ok(names.length >= 8, names.length);
+  for (const [k, v] of names) assert.ok(modelInfo(cat, v).source, `${k}: ${v}`);
+  const pr = read('prices/claude.json');
+  for (const v of [pr.default, ...Object.entries(pr.aliases).filter(([a]) => a !== 'opusplan').map(([, v]) => v)]) assert.ok(cat.models.some(m => m.id === v), v);
+  for (const a of Object.keys(cat.aliases.claude).filter(a => a !== 'default')) assert.equal(pr.aliases[a], cat.aliases.claude[a], `price alias ${a}`);
+  for (const m of cat.models.filter(m => m.harness === 'claude')) assert.ok(Object.keys(pr.models).some(p => m.id.startsWith(p)), `a price for ${m.id}`);
 });

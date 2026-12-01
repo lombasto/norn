@@ -8,29 +8,26 @@
 //   - the check-in prompt (tick.mjs policyLine) and the generated policy lines name it
 // Check-ins and the controller chat are not workers: their own model settings stand. Only Claude models are compared; a run on another
 // family (codex, a typed executor's own model, fake) is left as it is.
-export const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh'];
-const FAMILY = ['haiku', 'sonnet', 'opus', 'fable'];
-// the Claude models a floor may name (lowest first); the model id the floor raises to is the floor's own value
-export const FLOOR_MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2'];
+import { loadCatalogue, modelInfo } from './models.mjs';
 
+export const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh'];
 /**
- * A Claude model name -> { family (0 haiku .. 3 fable), version [major, minor] | null (an alias: the latest of its family) }, or null
- * (not a Claude model: a codex / typed-executor model, 'fake', blank).
+ * A Claude model name -> { family (its index in the catalogue's family order, lowest first), version [major, minor] }, or null (not a
+ * Claude model: a codex / typed-executor model, 'fake', blank). A catalogue alias, `default` (the account default) included, is its
+ * model first, so an alias cannot pass a floor unchecked; a `[1m]` or other suffix keeps the model.
  */
 export function claudeRank(model) {
   const s = String(model ?? '').trim().toLowerCase();
   if (!s) return null;
-  const alias = FAMILY.indexOf(s);
-  if (alias >= 0) return { family: alias, version: null };
-  const m = s.match(/^claude-(haiku|sonnet|opus|fable)-(\d+)(?:-(\d+))?(?:[-@\[].*)?$/) || s.match(/^claude-(\d+)(?:-(\d+))?-(haiku|sonnet|opus)(?:[-@\[].*)?$/);
+  const cat = loadCatalogue(), id = modelInfo(cat, s).id.toLowerCase();
+  const m = id.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?(?:[-@\[].*)?$/) || id.match(/^claude-(\d+)(?:-(\d+))?-([a-z]+)(?:[-@\[].*)?$/);
   if (!m) return null;
-  return m[1] && FAMILY.includes(m[1]) ? { family: FAMILY.indexOf(m[1]), version: [Number(m[2]), Number(m[3] ?? 0)] }
-    : { family: FAMILY.indexOf(m[3]), version: [Number(m[1]), Number(m[2] ?? 0)] };
+  const [fam, maj, min] = /^\d/.test(m[1]) ? [m[3], m[1], m[2]] : [m[1], m[2], m[3]], family = cat.families.indexOf(fam);
+  return family < 0 ? null : { family, version: [Number(maj), Number(min ?? 0)] };
 }
-/** a < b: -1, equal: 0, a > b: 1 (both Claude ranks; an alias counts as the latest of its family) */
+/** a < b: -1, equal: 0, a > b: 1 (both Claude ranks) */
 function cmpRank(a, b) {
   if (a.family !== b.family) return a.family < b.family ? -1 : 1;
-  if (!a.version || !b.version) return !a.version && !b.version ? 0 : !a.version ? 1 : -1;
   for (const i of [0, 1]) if (a.version[i] !== b.version[i]) return a.version[i] < b.version[i] ? -1 : 1;
   return 0;
 }

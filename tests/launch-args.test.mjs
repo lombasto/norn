@@ -15,7 +15,7 @@ import { queueRun } from '../engine/lib/runs.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
 import { knownExecutors, knownModels, launchArgsRefusal } from '../engine/lib/launchargs.mjs';
 import { renderCheckin } from '../engine/lib/tick.mjs';
-import { FLOOR_MODELS } from '../engine/lib/floor.mjs';
+import { BUILT_IN } from '../engine/lib/models.mjs';
 
 after(cleanTmp);
 const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
@@ -42,8 +42,13 @@ test('norn run refuses an invented executor / model / effort / stage / lane / nu
   const d = sandbox(), lane = ['--lane', 'work'];
   const refused = (r, re) => { assert.equal(r.code, 2, r.out); assert.match(r.out, re); assert.doesNotMatch(r.out, /QUEUED|STARTED/); };
   refused(d.cli(lane, { executor: 'worker' }), /unknown executor "worker" \(known here: claude, fake, codex-sol, codex-astra\)/);
-  refused(d.cli([...lane, '--model', 'gpt-6'], { executor: 'claude' }), new RegExp(`--model gpt-6: not a model of executor claude \\(known: ${FLOOR_MODELS.join(', ')}, haiku, sonnet, opus, fable; or leave --model out`));
-  refused(d.cli([...lane, '--model', 'claude-opus-5-5'], { executor: 'codex-sol' }), /--model claude-opus-5-5: not a model of executor codex-sol \(known: gpt-6\.1-sol;/);
+  const claudeIds = BUILT_IN.models.filter(m => m.harness === 'claude').map(m => m.id);
+  refused(d.cli([...lane, '--model', 'gpt-6'], { executor: 'claude' }), new RegExp(`--model gpt-6: not a model of executor claude \\(known: ${claudeIds.join(', ')}, default, opus, fable, sonnet, haiku; or leave --model out`));
+  refused(d.cli([...lane, '--model', 'claude-opus-5-5'], { executor: 'codex-sol' }), /--model claude-opus-5-5: not a model of executor codex-sol \(known: gpt-6\.1-sol, gpt-6-sol, gpt-5\.6-sol;/);
+  // caps count by executor (max_sol / max_astra): a codex executor refuses another line's model
+  refused(d.cli([...lane, '--model', 'gpt-6-astra'], { executor: 'codex-sol' }), /--model gpt-6-astra: not a model of executor codex-sol/);
+  refused(d.cli([...lane, '--model', 'gpt-6.1-sol'], { executor: 'codex-astra' }), /--model gpt-6\.1-sol: not a model of executor codex-astra \(known: gpt-6-astra;/);
+  assert.ok(knownModels('codex-sol').includes('gpt-6-sol'), 'an older Sol id of its own line is taken');
   refused(d.cli([...lane, '--model', 'claude-opus-5-5[1m]', '--effort', 'extreme'], { executor: 'claude' }), /--effort extreme: not an effort of executor claude \(known: low, medium, high, xhigh;/);
   refused(d.cli([...lane, '--stage', 'stage two']), /--stage "stage two": a stage name is letters, digits/);
   refused(d.cli(['--lane', 'my lane']), /--lane "my lane": not a lane name \(lanes here: work; a new lane name is/);
@@ -104,7 +109,7 @@ test('the check-in prompt names the valid executors, models and efforts on its l
     const txt = fs.readFileSync(renderCheckin({ name: 'p', root: state, state, executors: { glm: { type: 'claude-compatible', base_url: 'https://x', api_key_env: 'K', model: 'glm-5' } } }, { budget: {} }), 'utf8');
     assert.match(txt, /--executor <x> \[--agent <a>\] --model <m>/);
     assert.match(txt, /<x> = claude \| codex-sol \| codex-astra \| glm;/);
-    assert.match(txt, /<m> per executor = claude: claude-haiku-5-5, [^;]*; codex-sol: gpt-6\.1-sol; codex-astra: gpt-6-astra; glm: the model of its entry \(leave --model out\);/);
+    assert.match(txt, /<m> per executor = claude: claude-fable-5-2, [^;]*; codex-sol: gpt-6\.1-sol, gpt-6-sol, gpt-5\.6-sol; codex-astra: gpt-6-astra; glm: the model of its entry \(leave --model out\);/);
     assert.match(txt, /<e> = low \| medium \| high \| xhigh;/);
     assert.doesNotMatch(txt, /\{\{\w+\}\}/);
   } finally { if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev; }
