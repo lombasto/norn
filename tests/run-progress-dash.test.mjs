@@ -11,7 +11,7 @@ import { renderTab } from '../engine/dash/ui.mjs';
 import { fixture, SID } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
-const BRIEF = '# task gen S1 (relief) - relief maps\n## Build\n1. **Relief shading**: shade the relief\n2. **Contour labels**: label the contours\n3. **Legend box**: a legend\nTime budget 60 min\nDone: ## DONE\n';
+const BRIEF = '# task gen S1 (relief) - relief maps\n## Checklist\n1. **Relief shading**: shade the relief\n2. **Contour labels**: label the contours\n3. **Legend box**: a legend\nTime budget 60 min\nDone: ## DONE\n';
 // lane gen: a running S1 worker with a brief (3 items), NOTES naming item 1 done, and a mail to the lane sent after it started
 function genRun(f) {
   const S = f.pa.state, briefs = path.join(S, 'briefs'), notes = path.join(S, 'notes', 'gen');
