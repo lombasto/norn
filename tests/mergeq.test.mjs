@@ -419,7 +419,7 @@ test('the tick starts `norn mergeq --run` right after the fill (detached, one pa
   tick({ project: p, budget: {}, dry: true, spawnMergeq, reason: 'test' });
   assert.equal(calls.length, 1);
   assert.match(fs.readFileSync(path.join(state, 'tick.log'), 'utf8'), new RegExp(`mergeq: pass pid ${process.pid} running`));
-  const r = await mergeqRun({ stateDir: state, project: p });
+  const r = await mergeqRun({ stateDir: state, project: { ...p, policy: { slop: { enabled: false } } } });   // DEC-a-810: not about slop, so the lock is not all that keeps it out of the door
   assert.match(r.why, /a mergeq pass is running/);
   fs.unlinkSync(path.join(state, 'mq', 'run.lock'));
   const { deliverables: _d, ...bare } = p;
