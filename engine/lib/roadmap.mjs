@@ -107,6 +107,24 @@ const runWord = r => r.state === 'running' ? 'live' : QUEUED.includes(r.state) ?
 // one time-line stretch per started run (S2 view): its start event (else created) -> its end / lost / kill event (live: open), the run word
 const spanOf = r => { const h = r.history || [], s = h.find(x => x.ev === 'start'), e = [...h].reverse().find(x => ['end', 'lost', 'kill'].includes(x.ev));
   return { run: r.id, from: s?.ts ?? r.created, to: r.state === 'running' ? null : e?.ts ?? null, state: runWord(r) }; };
+// stage-landed S1 (DIR-b-36): a run that ended without DONE (stopped / handoff: often only because a waiver or the push was the
+// controller's) whose work then reached main LANDED - its stage reads done. The world's facts, in order: the commit the run ended on
+// (its end record's head) is on main (W.sha; world() asks every such head in its first sha batch), else a deliverable of its lane
+// merged after it ended (a lane carries stages one after another: an EARLIER merge says nothing of a later stage). ts = the merge
+// (the head's: just after the end, its time unknown) for the stuck fold. Round 2: only a stage that BUILT something may land (built:
+// one of its runs ended on a head other than the base it started on). A run with no commit ends where it started - on main when its
+// worktree sat there - so without that a stopped plan, a limit or a no-result would read done. Unknown base / head = not proven. -> { after, how, ts } | null
+const madeCommit = r => { const b = r.data?.base, h = r.end?.head; return !!(b && h) && !(b.startsWith(h) || h.startsWith(b)); };
+const landedRun = (r, built, branches, W) => {
+  if (!built || r.state !== 'exited' || r.end?.outcome === 'done') return null;
+  const end = runTs(r), after = runWord(r);
+  if (r.end?.head && W.sha(r.end.head) === true) return { after, how: `${r.end.head.slice(0, 8)} on main`, ts: end + 1 };
+  for (const b of branches) {
+    const t = b.on_main && b.dlv && W.dlvById[b.dlv]?.lane === r.data?.lane ? [...b.merges, b.on_main_ts].filter(x => x > end).sort((x, y) => x - y)[0] : null;
+    if (t) return { after, how: `${b.dlv} merged ${new Date(t).toISOString().slice(0, 16)}Z`, ts: t };
+  }
+  return null;
+};
 const firstWord = s => String(s).trim().split(/\s+/)[0].toUpperCase();
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'}`;
 
@@ -171,9 +189,11 @@ export function derive(node, W) {
   for (const r of [...started].sort((a, b) => runTs(a) - runTs(b))) {
     const key = r.data?.stage || '(run)', k = `${r.data?.lane || ''}/${key}`;
     const s = sm.get(k) || { key, lane: r.data?.lane ?? null, runs: 0 };
-    s.runs++; s.state = runWord(r); s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s);
+    s.runs++; s.state = runWord(r); s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s); s.last = r; s.built ||= madeCommit(r);
   }
-  const ran = [...sm.values()];
+  const ran = [...sm.values()], landed = new Map();
+  for (const s of ran) { const l = landedRun(s.last, s.built, branches, W); if (l) { s.state = 'done'; s.landed = l; landed.set(s.run, l); } delete s.last; delete s.built; }
+  const word = r => (landed.has(r.id) ? 'done' : runWord(r));
   const planned = (node.stages || []).filter(n => !ran.some(s => firstWord(s.key) === firstWord(n))).map(key => ({ key, lane: null, runs: 0, state: 'planned' }));
   const stages = [...ran, ...planned];
   const B = branches.filter(b => b.state !== 'gone'), onMain = B.length > 0 && B.every(b => b.on_main);
@@ -208,7 +228,7 @@ export function derive(node, W) {
   else if ((started.length || onMain) && stages.some(s => s.state !== 'done')) {
     row = 10; status = 'building';
     const newest = [...started].sort((a, b) => runTs(b) - runTs(a))[0], onWords = onMain ? `${plural(B.length, 'branch')} on main` : null;
-    why = newest && runWord(newest) !== 'done' ? `${newest.id} ended ${runWord(newest)} ${ago(runTs(newest))} d ago`
+    why = newest && word(newest) !== 'done' ? `${newest.id} ended ${runWord(newest)} ${ago(runTs(newest))} d ago`
       : `${[started.length ? `${stages.filter(s => s.state === 'done').length}/${stages.length} stages DONE` : null, onWords].filter(Boolean).join(', ')}; next: ${stages.find(s => s.state !== 'done').key}`;
   }
   else if (started.length) { row = 11; status = W.hasInstall ? 'built' : 'shipped'; why = `all ${plural(stages.length, 'stage')} DONE, no branch linked`; }
@@ -221,7 +241,8 @@ export function derive(node, W) {
   const lastEvidence = Math.max(last || 0, ...B.map(b => b.ts || 0)) || null;
   const spans = started.map(spanOf).sort((a, b) => Date.parse(a.from) - Date.parse(b.from));
   // META-CATCH S1: the stuck fold (runs / days / stopped in a row since the last merge; stuck.mjs); a past item never flags
-  const stuck = stuckOf(runs, mergesOf(runs, branches), W.stuck || stuckPolicy(), now, { past: PHASE[status] === 'past' });
+  // a landed stage is a merge of the episode (as a branch on main, DEC-a-808): its stopped run no longer counts in a row
+  const stuck = stuckOf(runs, [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts)], W.stuck || stuckPolicy(), now, { past: PHASE[status] === 'past' });
   return { row, status, phase: PHASE[status], why, evidence, live: live.map(r => r.id), queued: queued.map(r => r.id), stages, branches, spans, first: spans[0]?.from ?? null,
     progress: { done: stages.filter(s => s.state === 'done').length + B.filter(b => b.at_target).length, total: stages.length + B.length },
     last: last ? new Date(last).toISOString() : null, last_evidence: lastEvidence ? new Date(lastEvidence).toISOString() : null, stuck };
@@ -357,9 +378,11 @@ export function world({ stateDir, project = {}, now = Date.now(), git = makeGit(
     }
     for (const x of ask) shaMemo[x] = fullOf[x] ? on[fullOf[x]] : null;
   };
+  // stage-landed S1: + the head every run ended on without DONE (derive's landedRun asks it): one batch, never a git per stage
+  const heads = () => [...Object.values(st.items), ...away].filter(r => r.kind === 'run' && r.state === 'exited' && r.end?.outcome !== 'done' && r.end?.head).map(r => r.end.head);
   const shas = x => {
     if (x in shaMemo) return shaMemo[x];
-    if (firstAsk) { firstAsk = false; resolve([...linked(), ...shaLinks, x]); } else resolve([x]);
+    if (firstAsk) { firstAsk = false; resolve([...linked(), ...shaLinks, ...heads(), x]); } else resolve([x]);
     return shaMemo[x];
   };
   const docs = p => fs.existsSync(path.isAbsolute(p) ? p : path.join(project.root || path.dirname(path.resolve(stateDir)), p));
@@ -438,7 +461,7 @@ export function renderItem(n, depth = 0) {
   out.push(`${pad}      ${n.why}`);
   if (n.proof) out.push(`${pad}      ${lookWords(n)}`);   // META-CATCH S2
   if (n.stuck?.runs) out.push(`${pad}      ${stuckWords(n.stuck)}${n.stuck.flag ? ` - STUCK since ${n.stuck.flag.ts.slice(0, 16)}Z: ${n.stuck.flag.why.join(', ')}` : ''}`);
-  for (const s of n.stages) out.push(`${pad}      - ${s.key}${s.lane ? ` (${s.lane})` : ''}: ${s.state}${s.run ? ` ${s.run}` : ''}`);
+  for (const s of n.stages) out.push(`${pad}      - ${s.key}${s.lane ? ` (${s.lane})` : ''}: ${s.state}${s.landed ? ` (landed after a ${s.landed.after} run: ${s.landed.how})` : ''}${s.run ? ` ${s.run}` : ''}`);
   for (const f of flagWords(n)) out.push(`${pad}      ! ${f}`);
   for (const c of n.children) out.push(...renderItem(c, depth + 1));
   return out;
