@@ -88,8 +88,12 @@ a{color:inherit}
 .sheet section+section{border-top:1px solid var(--line)}.sheet ul{list-style:none;margin:0;padding:2px 0}
 .sheet h3{margin:8px 14px 2px;font-size:13px;font-weight:600;font-variant:small-caps;letter-spacing:0;color:var(--mute)}
 .sheet a{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:0 14px;color:var(--ink);text-decoration:none}.sheet a .bl{flex:1}
-/* ui-pass S2: the go-to box - at the end of the bar (desktop), in the More sheet (phone); a miss on its own line under the input */
-.goto{position:relative;margin-left:auto;align-self:center;flex:0 1 208px;min-width:96px;padding:0 0 0 8px}.goto input{width:100%;min-width:0;box-sizing:border-box}
+/* ui-pass S2: the go-to box - at the end of the bar (desktop), in the More sheet (phone); a miss on its own line under the input.
+   The input selector carries [type=search]: the page-wide input[type=search]{width:260px} below has the same weight as a bare
+   `.goto input` and comes later, so it won and the input stuck out 52 px past its form (the bar scrolled sideways). flex-shrink 99:
+   short of room the box gives way first, down to its 96 px; only then do the tab labels shorten (ellipsis, desktop only) */
+.goto{position:relative;margin-left:auto;align-self:center;flex:0 99 208px;min-width:96px;padding:0 0 0 8px}.goto input[type=search]{width:100%;min-width:0;box-sizing:border-box}
+@media (min-width:701px){.pagebar>a,.pagebar>button{min-width:0}.pagebar .bl{min-width:0;overflow:hidden;text-overflow:ellipsis}}
 .goto-miss{position:absolute;right:0;top:100%;z-index:5;padding:2px 8px;font-size:13px;color:var(--bad);background:var(--panel);white-space:nowrap}.sheet .goto{display:none}
 .sheet a:hover,.sheet a:focus-visible{background:var(--soft)}.sheet a[aria-current=page]{font-weight:600;box-shadow:inset 3px 0 0 var(--ink)}
 .sstrip{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 18px;padding:6px 20px;font-size:13px;color:var(--mute);border-bottom:1px solid var(--line)}
@@ -484,7 +488,7 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
  .pagebar .bl{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:center;line-height:1.1}
  .pagebar>[aria-current=page]{box-shadow:inset 0 3px 0 var(--ink)}.pagebar .count{position:absolute;top:3px;left:55%;font-size:10px;padding:0 4px}.pagebar .dot{position:absolute;top:8px;left:58%}
  .sheet{top:auto;left:0;right:0;bottom:58px;width:auto;max-height:70vh;border-radius:10px 10px 0 0}.sheet a{min-height:44px}
- .pagebar .goto{display:none}.sheet .goto{display:block;margin:0;padding:6px 14px 8px}.sheet .goto input{width:100%}.sheet .goto-miss{position:static;padding:4px 0 0;white-space:normal;overflow-wrap:anywhere}
+ .pagebar .goto{display:none}.sheet .goto{display:block;margin:0;padding:6px 14px 8px}.sheet .goto-miss{position:static;padding:4px 0 0;white-space:normal;overflow-wrap:anywhere}
  .sstrip{padding:6px 10px;gap:2px 12px}
  button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]),.hf{min-height:44px}.hfilters{gap:8px}
  body:not(.more) header>#ckbox,body:not(.more) header>#pause-pop{display:none}
