@@ -108,10 +108,10 @@ test('the scanner reads no ignore file, config or inline allow of the branch: a 
 });
 
 test('`norn slop check --ci` runs LS: BLOCK with file and line, exit 1, and prints no key', () => {
-  const repo = repoOf({ 'src/conf.py': 'X = 1\n' }, { 'src/conf.py': `X = 1\nTOKEN = "${KEY}"\n` });
+  const repo = repoOf({ 'conf.env': 'X=1\n' }, { 'conf.env': `X=1\nTOKEN="${KEY}"\n` });   // a non-code file: no ast rule runs, so this installs gitleaks only (DEC-a-810)
   const r = spawnSync(process.execPath, [NORN, 'slop', 'check', '--ci', '--diff', 'main..HEAD'], { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 300000, env });
   assert.equal(r.status, 1, 'exit 1: a BLOCK holds');
-  assert.match(r.stdout, /^BLOCK LS\/github-pat `src\/conf\.py:2`/m, r.stdout.split('\n').filter(l => /LS/.test(l) && !leaks(l)).join('\n'));
+  assert.match(r.stdout, /^BLOCK LS\/github-pat `conf\.env:2`/m, r.stdout.split('\n').filter(l => /LS/.test(l) && !leaks(l)).join('\n'));
   assert.ok(!leaks(r.stdout + r.stderr), 'no key printed');
 });
 
