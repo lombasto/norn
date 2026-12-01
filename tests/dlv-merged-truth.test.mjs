@@ -352,6 +352,39 @@ test('a revert of one commit inside a deliverable writes no event and one digest
   void one;
 });
 
+// road-hardening S2b: a `how: git` latch holds the branch tip, not a merge, so a revert of it undoes the last commit only
+test('a revert of the tip of a several-commit deliverable latched at its tip (how git) writes no event and one digest row', () => {
+  for (const ff of [false, true]) {   // brought in by a merge (git counts its commits: 2), or fast-forwarded (git cannot tell where it began)
+    const { repo, tip } = repoWithBranch();
+    g(repo, 'merge', '-q', ...(ff ? ['--ff-only'] : ['--no-ff', '-m', 'Merge feat/x']), 'feat/x');
+    g(repo, 'revert', '--no-edit', tip); const rv = g(repo, 'rev-parse', 'HEAD');
+    const { state, id } = latchedMerged(repo, tip, tip);
+    assert.deepEqual(tick(state, repo), [], `no event (ff ${ff})`);
+    assert.equal(row(state, repo).state, 'merged');
+    const rows = digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => x.id === id);
+    assert.equal(rows.length, 1); assert.match(rows[0].why, new RegExp(`^possible partial revert of ${id}: ${rv.slice(0, 9)} reverts ${tip.slice(0, 9)}`));
+    assert.deepEqual(tick(state, repo, makeGit(), 1), [], 'the next tick: nothing new');
+    assert.equal(digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => x.id === id).length, 1, 'still one row');
+  }
+});
+
+test('a revert of a one-commit deliverable latched at its tip (how git) writes a revert event, and the revert of that revert a merged event', () => {
+  const repo = tmp('repo');
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
+  write(repo, 'app.js', ['a']); commitAll(repo, 'init');
+  g(repo, 'checkout', '-q', '-b', 'feat/x'); write(repo, 'x.md', ['# x']); const tip = commitAll(repo, 'feat(x): one');
+  g(repo, 'update-ref', 'refs/remotes/origin/feat/x', tip); g(repo, 'checkout', '-q', 'main');
+  g(repo, 'merge', '-q', '--no-ff', '-m', 'Merge feat/x', 'feat/x');
+  g(repo, 'revert', '--no-edit', tip); const rv = g(repo, 'rev-parse', 'HEAD');
+  const { state, id } = latchedMerged(repo, tip, tip);
+  assert.deepEqual(tick(state, repo).map(c => [c.dlv, c.ev]), [[id, 'revert']]);
+  assert.equal(loadDeliverables(state)[id].history.at(-1).data.commit, rv);
+  assert.equal(digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => /possible/.test(x.why || '')).length, 0, 'an event, no possible-revert row');
+  g(repo, 'revert', '--no-edit', rv); const rr = g(repo, 'rev-parse', 'HEAD');
+  assert.deepEqual(tick(state, repo, makeGit(), 1).map(c => [c.dlv, c.ev]), [[id, 'merged']]);
+  assert.deepEqual(loadDeliverables(state)[id].history.at(-1).data, { how: 'git', merge_commit: rr });
+});
+
 test('a second tick writes nothing and asks git nothing when main did not move', () => {
   const { repo, tip, mc } = revertedRepo();
   const { state } = latchedMerged(repo, mc, tip);
