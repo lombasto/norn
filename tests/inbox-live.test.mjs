@@ -29,7 +29,7 @@ async function enter(pg, shift = false) {
 const posts = (pg, path) => pg.ev(`JSON.stringify(window.__posts.filter(x => x.path === ${JSON.stringify(path)}))`).then(JSON.parse);
 const BOX = '#ans-Q-1', SEND = `[data-act=answer-text][data-id='Q-1']`, q = s => `document.querySelector(${JSON.stringify(s)})`;
 
-test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a send shows at once it was taken; a refusal keeps the words and says why beside the box; an option button reads "sending"', { skip: skipWhy, timeout: 240000 }, async () => {
+test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a send shows at once it was taken; a refusal keeps the words and says why beside the box; Choose on a selected card reads "sending"', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(); let pg;
   try {
     pg = await openPage();
@@ -64,9 +64,9 @@ test('the browser: Enter sends an Inbox answer once (Shift+Enter = a line); a se
     assert.equal(await pg.ev(`${q(BOX)}.value`), 'second words', 'a refused send keeps the text');
     assert.equal(await pg.ev(`!${q('.qsending')} && !${q(SEND)}.disabled && ${q(SEND)}.textContent`), 'Send', 'no mark left, Send works again');
     assert.equal((await posts(pg, '/api/answer')).length, 2);
-    // an option button: "sending" and disabled until the repaint
-    const OPT = `[data-act=answer][data-id='Q-1'][data-choice=b]`;
-    await pg.ev(`window.__mode['/api/answer'] = 'hold'; ${q(OPT)}.click(); true`);
+    // Choose on the selected card (S3): "sending" and disabled until the repaint
+    const OPT = `#q-Q-1 .qanswer [data-act=answer]`;
+    await pg.ev(`window.__mode['/api/answer'] = 'hold'; ${q('#q-Q-1 .opt[data-key=b]')}.click(); ${q(OPT)}.click(); true`);
     assert.deepEqual(JSON.parse(await pg.ev(`(b => JSON.stringify([b.disabled, b.textContent]))(${q(OPT)})`)), [true, 'sending ...']);
     assert.equal((await posts(pg, '/api/answer')).at(-1).choice, 'b');
     assert.equal(await pg.ev(`!!${q('#q-Q-1 .qfail')}`), false, 'a new send clears the old reason');
@@ -96,13 +96,35 @@ test('the browser: the Controller box shows the sent words in the thread at once
     await pg.ev('window.__release()');
     assert.ok(await pg.until(`${q('#chat-text')}.value === '' && !${q('#thread .ev-sending')} && !${q('[data-act=chat-send]')}.disabled`, 30000), 'taken: the box empties, the mark goes');
     assert.equal((await posts(pg, '/api/chat/send')).length, 2, 'one refused, one taken: the Enter in flight sent nothing');
-    // the state line ("sent - ...") is not asserted here: a status repaint can turn it to "idle" before the turn shows (index.html, the thread repaint); S2 of this lane makes it hold and asserts it
+    // S3: the state line after a taken send, frame by frame. The test hands /api/home its status and a record makes the page fetch
+    // one; every text the line took is kept, so an "idle" between the send and the turn would show
+    const ST = '#chat-state', frame = async (st, want) => { await pg.ev(`window.__status = ${JSON.stringify(st)}; true`);
+      record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a frame ' + JSON.stringify(st), via: 'cli' } });
+      assert.ok(await pg.until(`${want}.test(${q(ST)}?.textContent ?? '')`, 30000), `the line reads ${want} on ${JSON.stringify(st)}; it reads: ${await pg.ev(`${q(ST)}?.textContent`)}`); };
+    await pg.ev(`(() => { const f2 = window.fetch; window.__status = { running: true, busy: false, queued: 1 }; window.__seen = [];
+      window.fetch = async (u, o) => { const r = await f2(u, o); if (!String(u).startsWith('/api/home') || o?.method === 'POST') return r;
+        const d = await r.json(); return new Response(JSON.stringify({ ...d, status: { ...d.status, since: null, doing: null, rolling: null, handing_off: false, ...window.__status } }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+      new MutationObserver(() => { const t = document.querySelector('#chat-state')?.textContent; if (t != null && t !== window.__seen.at(-1)) window.__seen.push(t); }).observe(document.body, { childList: true, subtree: true, characterData: true });
+      return true; })()`);
+    const say = async text => { await pg.ev(typeInto('#chat-text', text)); await enter(pg); await pg.until('window.__held.length === 1'); await pg.ev('window.__release()'); };   // the post is still the held fake 200
+    await say('and now?');
+    assert.equal(await pg.until(`${q(ST)}?.textContent === 'sent / waiting for the controller to start' && ${q(ST)}.textContent`, 30000), 'sent / waiting for the controller to start');
+    await frame({ running: true, busy: false, queued: 1 }, '/^sent . waiting for the controller to start$/');   // a repaint before the turn: the line holds
+    await frame({ running: true, busy: true, since: Date.now(), doing: 'thinking', queued: 0 }, '/^thinking/');   // the status shows the turn
+    await frame({ running: true, busy: false, queued: 0 }, '/^session open$/');   // the turn is over: the status's own words again
+    const seen = JSON.parse(await pg.ev('JSON.stringify(window.__seen)'));
+    assert.deepEqual(seen.filter(t => /^(idle|session open)$/.test(t)), ['session open'], `never idle between the send and the turn: ${seen.join(' | ')}`);
+    // a taken send the status knows nothing of (no turn, nothing waiting): said as that, not as "idle"
+    await pg.ev(`window.__status = { running: false, busy: false, queued: 0 }; true`);
+    await say('anyone?');
+    assert.equal(await pg.until(`/^sent/.test(${q(ST)}?.textContent ?? '') && ${q(ST)}.textContent`, 30000), 'sent / no turn is running');
   } finally { await pg?.close(); await f.done(); }
 });
 
 // ---------- the pure parts (no browser): the one send rule, the box's placeholder, the rows a send paints ----------
 import { sendKey, sendingRow, answererOf, replyPhase, replyLine, liveRow, renderThread } from '../engine/dash/home.mjs';
 import { inbox, sendingMsg, failNote } from '../engine/dash/pages/inbox.mjs';
+import { sentState, pickStep } from '../engine/dash/pages/inbox-acts.mjs';
 test('the send rule of both boxes: Enter sends; Shift+Enter, an open composition and a coarse pointer do not', () => {
   const k = (o = {}) => ({ key: 'Enter', shiftKey: false, isComposing: false, ...o });
   assert.equal(sendKey(k(), false), true);
@@ -222,7 +244,7 @@ test('the browser: a waiting question shows the phase line with a clock that adv
     assert.equal(await pg.ev(`${q(L + ' .lmark')}.textContent + '|' + ${q(L + ' .lmark')}.classList.contains('pulse')`), '▶|true');
     const c0 = await pg.ev(`${q(L + ' .lclock')}.textContent`);
     assert.ok(await pg.until(`${q(L + ' .lclock')}?.textContent !== ${JSON.stringify(c0)}`, 5000), 'the clock advances by itself');
-    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: false });
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll at 390 px'); await pg.send('Emulation.clearDeviceMetricsOverride');
     const r = record(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude' } });
     fs.writeFileSync(hbPath(f.pa.state, r.id), '{}');
@@ -231,6 +253,101 @@ test('the browser: a waiting question shows the phase line with a clock that adv
     record(f.pa.state, { kind: 'question', ev: 'say', id: 'Q-1', by: 'dashboard', data: { text: 'still there?', via: 'dashboard' } });   // a record: the page repaints
     assert.ok(await pg.until(`/no sign of life for \\d+:\\d\\d/.test(${q(L + '.qstall .ltext')}?.textContent ?? '')`, 30000), 'a stale heartbeat: the stall line');
     assert.equal(await pg.ev(`${q(L + ` a[data-rid="${r.id}"]`)}?.textContent`), r.id); assert.equal(await pg.ev(`${q(L + ' .lmark')}.classList.contains('pulse')`), false, 'a stall: the mark is still');
+  } finally { await pg?.close(); await f.done(); }
+});
+
+// ---------- inbox-live S3 (owner DIR-a-89: "it should just be click to select the card itself (highlighting the card) and then the
+// choose button is for choosing your selected card"): an option card is a radio of one group; ONE Choose button confirms the selected
+// card and is disabled before; the selection lives in the page (pages/inbox-acts.mjs), so a repaint keeps it ----------
+const Q3 = { type: 'question', id: 'Q-1', project: 'p', title: 't', created: '2026-11-30T10:00:00Z', options: [{ key: 'a', text: 'wait' }, { key: 'b', text: 'go <now>' }, { key: 'c', text: 'stop' }], recommend: { key: 'b', why: 'cheap', from: 'source' } };
+const page3 = x => inbox({ items: [x] }, { now: Date.parse('2026-11-30T11:00:00Z'), sanitize: y => y, projects: [] });
+test('an open question draws its options as one radio group, nothing selected, and ONE disabled Choose button; no per-option answer button', () => {
+  const html = page3(Q3);
+  assert.match(html, /<div class="opts" role="radiogroup" aria-label="Options of Q-1" data-id="Q-1">/);
+  const cards = html.match(/<div class="opt[ "][^>]*>/g);
+  assert.equal(cards.length, 3);
+  for (const c of cards) { assert.match(c, /role="radio"/); assert.match(c, /aria-checked="false"/, 'nothing is selected when the question opens, the recommended card included'); assert.match(c, /data-id="Q-1"/); }
+  assert.deepEqual(cards.map(c => /tabindex="(-?\d)"/.exec(c)[1]), ['0', '-1', '-1'], 'Tab reaches the group once');
+  assert.match(cards[1], /class="opt rec"[^>]*data-key="b"[^>]*data-text="\(b\) go &lt;now&gt;"/, 'the card carries the answer its Choose sends');
+  assert.match(html, /data-key="b"[^>]*>[\s\S]*?recommended/, 'the recommended card keeps its chip');
+  const btns = html.match(/<button[^>]*data-act="answer"[^>]*>[^<]*<\/button>/g);
+  assert.equal(btns.length, 1, 'one Choose button');
+  assert.equal(btns[0], '<button class="primary" data-act="answer" data-project="p" data-id="Q-1" disabled>Choose</button>', 'disabled, no choice in it');
+  assert.doesNotMatch(html, /data-choice=/);
+  // an answer already sent from here: plain cards, no group to pick in
+  const sent = page3({ ...Q3, home: 'b', pending: [{ ev: 'answer' }] });
+  assert.doesNotMatch(sent, /role="radio/); assert.doesNotMatch(sent, /data-act="answer"/);
+});
+test('the arrow keys move the selection through the group and wrap; Space selects the card it is on; other keys move nothing', () => {
+  const K = ['a', 'b', 'c'];
+  assert.equal(pickStep(K, 'a', 'ArrowRight'), 'b'); assert.equal(pickStep(K, 'a', 'ArrowDown'), 'b');
+  assert.equal(pickStep(K, 'c', 'ArrowRight'), 'a', 'wraps');
+  assert.equal(pickStep(K, 'b', 'ArrowLeft'), 'a'); assert.equal(pickStep(K, 'a', 'ArrowUp'), 'c', 'wraps back');
+  assert.equal(pickStep(K, 'b', ' '), 'b');
+  assert.equal(pickStep(K, 'b', 'Enter'), null); assert.equal(pickStep(K, 'b', 'x'), null);
+});
+test('the Controller state line after a taken send: "sent / waiting for the controller to start" until the status shows the turn; a status with no turn and nothing waiting is said as that; never "idle" in between', () => {
+  const sent = { at: 1 }, now = 60000;
+  assert.deepEqual(sentState({ running: false, busy: false, queued: 0 }, null, now), { text: 'idle', cls: 'mute small', sent: null }, 'nothing sent: the status\'s own words');
+  assert.deepEqual(sentState({ running: false, busy: false, queued: 1 }, sent, now), { text: 'sent / waiting for the controller to start', cls: 'small chat-live', sent });
+  assert.deepEqual(sentState({ running: true, busy: false, queued: 2 }, sent, now), { text: 'sent / waiting for the controller to start', cls: 'small chat-live', sent }, 'held frame after frame');
+  assert.deepEqual(sentState({ running: true, busy: true, since: 0, doing: 'running Bash', queued: 0 }, sent, now), { text: 'running Bash · 1:00', cls: 'small chat-live', sent: null }, 'the turn shows: the status speaks and the send is settled');
+  assert.deepEqual(sentState({ running: true, busy: false, queued: 0 }, null, now), { text: 'session open', cls: 'mute small', sent: null });
+  assert.deepEqual(sentState({ running: false, busy: false, queued: 0 }, sent, now), { text: 'sent / no turn is running', cls: 'mute small', sent }, 'the status says nothing started');
+  assert.deepEqual(sentState({ handing_off: true, queued: 1 }, sent, now), { text: 'handing off ... · 1 message waiting', cls: 'small chat-live', sent }, 'a hand-off says itself; the send still waits');
+});
+const press = async (pg, key, code, vk, text) => { const k = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
+  await pg.send('Input.dispatchKeyEvent', { type: 'keyDown', ...k, ...(text ? { text, unmodifiedText: text } : {}) }); await pg.send('Input.dispatchKeyEvent', { type: 'keyUp', ...k }); };
+test('the browser: a click on an option card selects it and answers nothing; Choose is disabled before, then answers with that card\'s key; arrows and Space select; the selection survives a repaint', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture(); let pg;
+  try {
+    pg = await openPage();
+    assert.equal(await pg.go(`${f.url}/?project=kestrel&tab=inbox`), 'inbox');
+    await pg.until(`!!${q(BOX)}`); await pg.ev(HOOK); await pg.ev(`window.__mode['/api/answer'] = 'hold'; true`);
+    const CH = '#q-Q-1 .qanswer [data-act=answer]', card = k => `#q-Q-1 .opt[data-key=${k}]`;
+    const look = () => pg.ev(`JSON.stringify({ on: [...document.querySelectorAll('#q-Q-1 .opt[aria-checked=true]')].map(c => c.dataset.key), tab: [...document.querySelectorAll('#q-Q-1 .opt[tabindex="0"]')].map(c => c.dataset.key), btn: ${q(CH)}.textContent, off: ${q(CH)}.disabled, focus: document.activeElement?.dataset?.key ?? null })`).then(JSON.parse);
+    assert.equal(await pg.ev(`document.querySelectorAll('#q-Q-1 [data-act=answer]').length`), 1, 'no per-option answer button is left');
+    assert.equal(await pg.ev(`${q('#q-Q-1 .opts')}.getAttribute('role') + '|' + ${q(card('a'))}.getAttribute('role')`), 'radiogroup|radio');
+    assert.deepEqual(await look(), { on: [], tab: ['a'], btn: 'Choose', off: true, focus: null }, 'nothing selected at first, the recommended card included; Choose is disabled');
+    await pg.ev(`${q(CH)}.click(); true`);
+    assert.equal((await posts(pg, '/api/answer')).length, 0, 'a stray click on Choose answers nothing');
+    // a click selects; it answers nothing
+    await pg.ev(`${q(card('b'))}.click(); true`);
+    assert.deepEqual(await look(), { on: ['b'], tab: ['b'], btn: 'Choose (b)', off: false, focus: null });
+    assert.equal((await posts(pg, '/api/answer')).length, 0, 'selecting a card answers nothing');
+    await pg.ev(`${q(card('a'))}.click(); true`);
+    assert.deepEqual(await look(), { on: ['a'], tab: ['a'], btn: 'Choose (a)', off: false, focus: null }, 'a click on another card moves the selection');
+    // the keyboard: arrows move the selection and the focus (and wrap)
+    await pg.ev(`${q(card('a'))}.focus(); true`);
+    await press(pg, 'ArrowRight', 'ArrowRight', 39);
+    assert.deepEqual(await look(), { on: ['b'], tab: ['b'], btn: 'Choose (b)', off: false, focus: 'b' }, 'an arrow key moves the selection and the focus');
+    await press(pg, 'ArrowRight', 'ArrowRight', 39);
+    assert.deepEqual((await look()).on, ['a'], 'the group wraps');
+    await press(pg, 'ArrowUp', 'ArrowUp', 38);
+    assert.deepEqual((await look()).on, ['b']);
+    // the selection (and the focus in the group) survives a live repaint
+    await pg.ev(`window.__old = ${q(card('b'))}; true`);
+    record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'a live change', via: 'cli' } });
+    assert.ok(await pg.until(`(n => !!n && n !== window.__old)(${q(card('b'))})`, 30000), 'the page re-rendered live');
+    assert.deepEqual(await look(), { on: ['b'], tab: ['b'], btn: 'Choose (b)', off: false, focus: 'b' }, 'the selection survives the repaint');
+    // Space on a card that is not the selected one selects it
+    await pg.ev(`${q(card('a'))}.focus(); true`); await press(pg, ' ', 'Space', 32, ' ');
+    assert.deepEqual(await look(), { on: ['a'], tab: ['a'], btn: 'Choose (a)', off: false, focus: 'a' }, 'Space selects');
+    assert.equal((await posts(pg, '/api/answer')).length, 0);
+    // a phone-wide page with a card selected does not scroll sideways, and the typed box keeps a usable width
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll at 390 px');
+    assert.ok(await pg.ev(`${q(BOX)}.getBoundingClientRect().width`) >= 180, 'the answer box is not a sliver on a phone');
+    await pg.send('Emulation.clearDeviceMetricsOverride');
+    // Enter on Choose answers with the selected card's key, once
+    await pg.ev(`${q(CH)}.focus(); true`); await enter(pg);
+    await pg.until(`window.__posts.length === 1`);
+    assert.deepEqual(await posts(pg, '/api/answer'), [{ path: '/api/answer', project: 'kestrel', id: 'Q-1', choice: 'a', text: '(a) wait' }], 'what an answer stores is unchanged');
+    assert.deepEqual(JSON.parse(await pg.ev(`(b => JSON.stringify([b.disabled, b.textContent]))(${q(CH)})`)), [true, 'sending ...']);
+    await pg.ev(`${q(card('b'))}.click(); true`);
+    assert.deepEqual((await look()).on, ['a'], 'a click while the answer is on its way moves nothing');
+    await pg.ev('window.__release()');
+    assert.ok(await pg.until(`!${q('#q-Q-1')}`, 30000), 'the repaint: the question is answered');
   } finally { await pg?.close(); await f.done(); }
 });
 
