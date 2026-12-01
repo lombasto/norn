@@ -1,7 +1,7 @@
 // RM-a-92 code-use S1: a counted process hands over one line at its end (codeuse.mjs). Real child processes against a layout whose
 // machine file registers this repo (tests/helpers/codeuse-fixture.mjs): called-not-loaded, len + sha of the executed source, no
 // argument in the spool, a killed child, one run in N, the server's intervals, an unwritable spool; and a test's processes never count.
-// reads: engine/bin/norn.mjs, tests/fixtures/codeuse/**
+// reads: tests/fixtures/codeuse/**
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
