@@ -7,7 +7,7 @@ import { originOf } from '../engine/lib/slop/classes.mjs';
 import { explainLines, explained, findingLine, waiverCmd } from '../engine/lib/slop/host.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
-const pack = 'C:/Users/x/state/norn/packs/implementer.claude.md';   // the K14 file: gen's own pack target, absolute
+const pack = 'D:/norn-state/norn/packs/implementer.claude.md';   // the K14 file: gen's own pack target, absolute
 
 test('originOf: a K14 pack is generated, a test fixture is a fixture, plain code has none', () => {
   assert.equal(originOf(pack), 'generated');
