@@ -99,3 +99,16 @@ test('R7 closeBtn: the button with its label, the Norn art and the classic X; th
   assert.match(css, /:root\.norn \.xclose \.xc-svg\{display:none\}/); assert.match(css, /:root:not\(\.norn\) \.xclose \.xc-art\{display:none\}/);
   assert.match(fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), /href="\/norn\/norn\.css"/, 'norn.css loads in both looks');
 });
+
+test('run-closure S2: an ended row leads with its Done check, never "no checklist"; a stated "not done" is warn, its why in the drawer', () => {
+  const d = data(), sk = [...items(4).map(x => ({ ...x, state: 'done', stated: true })), { n: 5, title: 'item 5', state: 'skipped', evidence: 'moved to S3', stated: true }];
+  d.tree[1] = { ...d.tree[1], dod: { ok: true, tests: [] } };
+  d.tree.push({ id: 'RUN-3', kind: 'worker', executor: 'claude', lane: 'gen', state: 'exited', outcome: 'done', started: ago(90), ended: ago(60), project: 'kestrel', children: [], dod: { ok: true, tests: [] },
+    progress: { line: '4 of 5 · 1 not done', items: sk, done: 4, total: 5, skipped: 1, unstated: 0, pace: { state: 'on track', elapsed_min: 30, budget_min: 60, sessions: 1, handoffs: 0 }, alarms: [] } });
+  const h = renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()) }), one = cell(rowOf(h, 'RUN-1'), 'pace'), three = cell(rowOf(h, 'RUN-3'), 'pace');
+  assert.match(one, /class="chip ok"[^>]*>Done ✓/); assert.doesNotMatch(one, /no checklist|ritems/, 'no declared checklist: the Done check alone');
+  assert.match(three, /Done ✓[^]*4 of 5 · <span class="warn">1 not done<\/span>/);
+  assert.match(cell(rowOf(h, 'RUN-2'), 'pace'), /2 of 7/, 'a live row keeps its count');
+  const doc = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-3' }));
+  assert.match(doc, /<li class="it-skipped"><span class="small mute">not done<\/span> item 5 <span class="small">- moved to S3<\/span><\/li>/);
+});
