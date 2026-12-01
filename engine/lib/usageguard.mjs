@@ -57,15 +57,16 @@ const statusText = (spec, state) => { try { return fs.readFileSync(spec.statusFi
 /**
  * model-limits S2b (PLAN-S2 4.3): the hold of spec `spec`'s model (its family: specModel above) at the weekly stop, else null.
  * Only a calibrated family (budget model_calib.<family> with pct + time_utc, the rule STATUS lists it by) is held: calibrating opts in.
- * { model, label, reading (the STATUS text, '96.0'), stop (weekly_stop_pct), reset (the line's reset, or null) } at or over the stop;
- * { model, label, unknown: true } when STATUS has no reading for it (fail closed, as 'weekly unknown'). API billing: none (no weekly).
+ * { model, label, reading (the STATUS text, '96.0'), stop (weekly_stop_pct), reset (the line's reset, or null) } at or over the stop, plus
+ * calibratedAt (the calibration time) when the reading is as calibrated (no rate yet, DEC-a-821: STATUS prints it without the ~);
+ * { model, label, unknown: true } only when STATUS has no line for it (fail closed, as 'weekly unknown'). API billing: none (no weekly).
  */
 export function modelHold(spec, state, { txt } = {}) {
   const B = spec?.budget || {}, fam = typeof B.weekly_stop_pct === 'number' && !isApi(B) ? specModel(spec) : null;
   if (!calibrated(B, fam)) return null;
   const line = (txt ?? statusText(spec, state)).match(new RegExp(`^- model reading ${fam}: (.*)$`, 'm'))?.[1] ?? '';
-  const m = line.match(/^(\S+) ~([\d.]+) %/), label = m?.[1] ?? fam.charAt(0).toUpperCase() + fam.slice(1);
-  if (!m) return { model: fam, label, unknown: true };   // no line, or one with no number (a reading under 10 %, no reset set): not measured
+  const m = line.match(/^(\S+) ~?([\d.]+) %( as calibrated at (\S+))?/), label = m?.[1] ?? fam.charAt(0).toUpperCase() + fam.slice(1);
+  if (!m) return { model: fam, label, unknown: true };   // no line (STATUS unreadable, or written by an older engine): not measured
   if (Number(m[2]) < B.weekly_stop_pct) return null;
-  return { model: fam, label, reading: m[2], stop: B.weekly_stop_pct, reset: line.match(/reset (\d{4}-\d\d-\d\dT\d\d:\d\dZ)/)?.[1] ?? null };
+  return { model: fam, label, reading: m[2], stop: B.weekly_stop_pct, reset: line.match(/reset (\d{4}-\d\d-\d\dT\d\d:\d\dZ)/)?.[1] ?? null, ...(m[4] ? { calibratedAt: m[4] } : {}) };
 }
