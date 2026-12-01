@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { areaOf, layoutMap, graphMapAt, graphMapPage, mapCsp, browserOf, MAP_GRAPH } from '../engine/lib/codemapgraph.mjs';
-import { mapData, drawMap } from '../engine/lib/codemapdata.mjs';
+import { drawMap } from '../engine/lib/codemapdata.mjs';
 import { codeCmd, codeAt } from '../engine/lib/codecli.mjs';
 
 test.after(cleanTmp);

@@ -18,10 +18,12 @@ export const STEP = {
   4: { word: 'over 50 %', look: 'solid', light: { fill: '#0e3d7e', ink: WHITE }, dark: { fill: '#1d55a8', ink: WHITE } },
 };
 
+/** a number rounded to one decimal (the drawings' px) */
+export const r1 = n => Math.round(n * 10) / 10;
 export const BAND_PX = { min: 2, max: 26, ref: 1000 };
 /** a band of n imports, the widest of its view maxN -> its width in px: 2 + 24 * log(n) / log(max(maxN, 1000)), so a band of 1 is
  *  2 px, the widest at most 26, a larger number never narrower, and a project of small numbers is not drawn as if they were large */
 export function bandW(n, maxN) {
   const top = Math.max(maxN, BAND_PX.ref), k = Math.min(Math.max(n, 1), top);
-  return Math.round((BAND_PX.min + (BAND_PX.max - BAND_PX.min) * Math.log(k) / Math.log(top)) * 10) / 10;
+  return r1(BAND_PX.min + (BAND_PX.max - BAND_PX.min) * Math.log(k) / Math.log(top));
 }

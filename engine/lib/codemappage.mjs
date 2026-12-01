@@ -10,10 +10,10 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { STEP, STEPS, GROUND } from './codemap/scale.mjs';
+import { fmX } from './codemap/frame.mjs';
 
 export const FRAME_FILES = ['scale.mjs', 'frame.mjs'];
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'codemap');
-const xe = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const n0 = n => Number(n).toLocaleString('en-US'), many = (n, w) => `${n0(n)} ${w}${n === 1 ? '' : 's'}`;
 const h256 = s => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`;
 
@@ -47,14 +47,14 @@ h1{font-size:15px;margin:0 0 2px;font-weight:600}.sub{font-size:12px;overflow-wr
 @media (max-width:640px){.legend{gap:4px 12px;padding:6px 8px}.lg .mute{display:none}.ctl{margin-left:0;width:100%}#find{flex:1 1 140px}}`;
 
 const sw = s => `<svg class="sw s${s}" width="22" height="14" aria-hidden="true"><rect x="0.5" y="0.5" width="21" height="13" rx="2"/></svg>`;
-const item = (s, note = '') => `<span class="hw">${sw(s)}${xe(STEP[s].word)}</span>${note ? `<span class="mute">${note}</span>` : ''}`;
+const item = (s, note = '') => `<span class="hw">${sw(s)}${fmX(STEP[s].word)}</span>${note ? `<span class="mute">${note}</span>` : ''}`;
 
 /** what the picture counts: real use on this computer, the window, the runs, since, as of, each source when there is more than node */
 function countedLine(D) {
   if (!D.window.as_of) return 'no counts yet';
   const runs = D.sources.reduce((n, s) => n + s.runs, 0), at = D.window.as_of;
-  const src = D.sources.length > 1 || D.sources[0]?.name !== 'node' ? ` · ${D.sources.map(s => `${xe(s.name)} ${many(s.runs, 'run')}`).join(', ')}` : '';
-  return `real use on this computer · the last ${D.window.days} days · ${many(runs, 'run')}${D.window.since ? ` · counted since ${xe(D.window.since)}` : ''} · as of ${xe(at.slice(0, 10))} ${xe(at.slice(11, 16))} UTC${src}`;
+  const src = D.sources.length > 1 || D.sources[0]?.name !== 'node' ? ` · ${D.sources.map(s => `${fmX(s.name)} ${many(s.runs, 'run')}`).join(', ')}` : '';
+  return `real use on this computer · the last ${D.window.days} days · ${many(runs, 'run')}${D.window.since ? ` · counted since ${fmX(D.window.since)}` : ''} · as of ${fmX(at.slice(0, 10))} ${fmX(at.slice(11, 16))} UTC${src}`;
 }
 
 /** what the tests switch hides: the areas only the shown view has, the test files, their lines, the bands only the shown view has */
@@ -73,13 +73,13 @@ export function renderMap(D) {
 <div id="counted" class="mute">${countedLine(D)}</div></div><!--legend-->`;
   const json = JSON.stringify(D).replace(/</g, '\\u003c');
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Code map</title><style>${STYLE}</style></head><body><main>
-<div id="top"><div class="head"><div><h1>Code map</h1><div class="sub mute">imports measured by norn-code at <span class="mono">${xe(String(D.commit).slice(0, 12))}</span> · <span id="facts"></span> · square = a file · fill = its use · band = imports between two areas</div></div>
+<div id="top"><div class="head"><div><h1>Code map</h1><div class="sub mute">imports measured by norn-code at <span class="mono">${fmX(String(D.commit).slice(0, 12))}</span> · <span id="facts"></span> · square = a file · fill = its use · band = imports between two areas</div></div>
 <div class="ctl"><label class="swt"><input type="checkbox" id="tests"> <b>Show tests</b> <span class="mute" id="hides">${hides(D)}</span></label><input id="find" type="search" list="files" placeholder="find a file" aria-label="find a file by name" autocomplete="off" enterkeyhint="go"></div></div>
 </div><div id="pin">${legend}
 <div id="info" class="mute" aria-live="polite">hover or tap a square: its file</div></div>
 <svg class="defs" width="0" height="0" aria-hidden="true"><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hg" width="6" height="6"/><line class="hl" x1="0" y1="0" x2="0" y2="6"/></pattern></defs></svg>
 <div id="mapwrap"><svg id="map" role="img" aria-label="Areas of the code, each file a square coloured by its use, and the imports between areas"></svg></div>
-<div id="deps"></div><datalist id="files">${D.files.map(f => `<option value="${xe(f)}">`).join('')}</datalist></main>
+<div id="deps"></div><datalist id="files">${D.files.map(f => `<option value="${fmX(f)}">`).join('')}</datalist></main>
 <script type="application/json" id="mapdata">${json}</script><script type="module">${script}</script></body></html>`;
   return { html, csp };
 }
