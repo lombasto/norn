@@ -1,0 +1,85 @@
+// RM-a-92 code-use S4 (PLAN-code-use 2 and 5.4, SPEC 6.3): the Code > Map page, one self-contained HTML file - its style (the step
+// colours of codemap/scale.mjs as CSS classes, light and dark: the frame's URL says which, `theme=light|dark|system`), the legend that
+// is always on screen (pinned to the frame's top; below 640 px without its side notes) (the steps in words with their looks, the band key, what is counted: real use on this computer, the window, the
+// runs, since when, as of when, or "no counts yet"), the tests switch with what it hides, the find field, the embedded MapData
+// (codemapdata.mjs) and one inline module script. That script is bundled from the files of lib/codemap/ in FRAME_FILES order by dropping
+// their import lines and the word export (so those files use only named top-level exports with unique names and import only each
+// other), then frameMain() is called. The CSP meta hashes the final style and script; codemapgraph.mjs serves the page under mapCsp.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { STEP, STEPS, GROUND } from './codemap/scale.mjs';
+
+export const FRAME_FILES = ['scale.mjs', 'frame.mjs'];
+const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'codemap');
+const xe = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const n0 = n => Number(n).toLocaleString('en-US'), many = (n, w) => `${n0(n)} ${w}${n === 1 ? '' : 's'}`;
+const h256 = s => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`;
+
+/** the frame's one script: the files of lib/codemap/ in FRAME_FILES order, import lines and the word export dropped, then frameMain() */
+export function frameScript() {
+  return FRAME_FILES.map(f => fs.readFileSync(path.join(DIR, f), 'utf8').replace(/\r\n/g, '\n').replace(/^import\s[^\n]*\n/gm, '').replace(/^export\s+/gm, '')).join('\n') + '\nframeMain();\n';
+}
+
+// the page's colours per theme (the steps come from scale.mjs; the box, band and accent are the mock's in light)
+const UI = { light: { ink: '#1d2433', mute: '#5b6475', line: '#d6dbe4', panel: '#ffffff', box: '#f4f6fa', boxline: '#a9b2c3', band: '#5d6b86', accent: '#d9480f', h2: '#e8a33c' },
+  dark: { ink: '#dfe4ee', mute: '#9aa4b6', line: '#2c3344', panel: '#1a1e29', box: '#1d2230', boxline: '#465068', band: '#8f9bb5', accent: '#ff7a3d', h2: '#e8b04c' } };
+const vars = t => `--bg:${GROUND[t]};${Object.entries(UI[t]).map(([k, v]) => `--${k}:${v}`).join(';')};${STEPS.map(s => `--s${s}:${STEP[s][t].fill}`).join(';')};--l-2:${STEP[-2][t].line};--l-1:${STEP[-1][t].line};--hatch:${STEP[-1][t].hatch};color-scheme:${t}`;
+const STYLE = `:root{${vars('light')}}:root.dark{${vars('dark')}}@media (prefers-color-scheme:dark){:root:not(.light){${vars('dark')}}}
+*{box-sizing:border-box}html,body{margin:0;overflow-x:hidden;background:var(--bg);color:var(--ink);font:12px/1.4 system-ui,"Segoe UI",sans-serif}
+main{padding:0 8px 10px;max-width:100%}.mute{color:var(--mute)}.mono{font-family:ui-monospace,Consolas,monospace}
+#top{padding-top:8px}#pin{position:sticky;top:0;z-index:2;background:var(--bg);padding-top:2px}.head{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:flex-start}
+h1{font-size:15px;margin:0 0 2px;font-weight:600}.sub{font-size:12px;overflow-wrap:anywhere}.ctl{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;min-width:0}
+.swt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}.swt .mute{font-size:11px}
+#find{font:inherit;min-width:0;width:220px;max-width:100%;padding:4px 8px;border:1px solid var(--boxline);border-radius:6px;background:var(--panel);color:var(--ink)}
+.legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 22px;margin:8px 0 4px;padding:8px 12px;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.lg{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}.lg[hidden]{display:none}.hw{display:inline-flex;align-items:center;gap:5px;font-size:11px}.lg .mute{font-size:11px}
+#counted{flex-basis:100%;font-size:11px}#info{min-height:17px;font-size:11px;overflow-wrap:anywhere;padding:0 2px 4px}
+.defs{position:absolute;width:0;height:0}#mapwrap{width:100%;overflow:hidden}#map{display:block;max-width:100%}
+.box{fill:var(--box);stroke:var(--boxline)}.an{font:600 12px system-ui,"Segoe UI",sans-serif;fill:var(--ink)}.at{font:11px system-ui,"Segoe UI",sans-serif;fill:var(--mute)}
+.band{fill:none;stroke:var(--band);stroke-opacity:.5}.band:hover{stroke-opacity:.8}.bk{fill:var(--band);fill-opacity:.5}.bt{font:11px system-ui,sans-serif;fill:var(--ink)}
+.blabel{font:12px system-ui,"Segoe UI",sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--bg);stroke-width:3px;stroke-linejoin:round}.bn{font-weight:600;fill:var(--ink)}
+.s0{fill:var(--s0)}.s1{fill:var(--s1)}.s2{fill:var(--s2)}.s3{fill:var(--s3)}.s4{fill:var(--s4)}.s-2{fill:var(--s-2);stroke:var(--l-2);stroke-width:1px}
+.s-1{fill:url(#hatch);stroke:var(--l-1);stroke-width:.8px}.hg{fill:var(--s-1)}.hl{stroke:var(--hatch);stroke-width:2px}
+.sq{cursor:pointer}.sq.h0{stroke:var(--accent);stroke-width:3px}.sq.h1{stroke:var(--accent);stroke-width:2px}.sq.h2{stroke:var(--h2);stroke-width:2px}
+#deps{margin-top:8px;overflow-wrap:anywhere}#deps ol{margin:4px 0;padding-left:20px}
+@media (max-width:640px){.legend{gap:4px 12px;padding:6px 8px}.lg .mute{display:none}.ctl{margin-left:0;width:100%}#find{flex:1 1 140px}}`;
+
+const sw = s => `<svg class="sw s${s}" width="22" height="14" aria-hidden="true"><rect x="0.5" y="0.5" width="21" height="13" rx="2"/></svg>`;
+const item = (s, note = '') => `<span class="hw">${sw(s)}${xe(STEP[s].word)}</span>${note ? `<span class="mute">${note}</span>` : ''}`;
+
+/** what the picture counts: real use on this computer, the window, the runs, since, as of, each source when there is more than node */
+function countedLine(D) {
+  if (!D.window.as_of) return 'no counts yet';
+  const runs = D.sources.reduce((n, s) => n + s.runs, 0), at = D.window.as_of;
+  const src = D.sources.length > 1 || D.sources[0]?.name !== 'node' ? ` · ${D.sources.map(s => `${xe(s.name)} ${many(s.runs, 'run')}`).join(', ')}` : '';
+  return `real use on this computer · the last ${D.window.days} days · ${many(runs, 'run')}${D.window.since ? ` · counted since ${xe(D.window.since)}` : ''} · as of ${xe(at.slice(0, 10))} ${xe(at.slice(11, 16))} UTC${src}`;
+}
+
+/** what the tests switch hides: the areas only the shown view has, the test files, their lines, the bands only the shown view has */
+function hides(D) {
+  const inHidden = new Set(D.views.hidden.rows.flat()), files = D.step.map((s, i) => (s === -2 ? i : -1)).filter(i => i >= 0);
+  if (!files.length) return 'no test files';
+  return `hides ${many(D.areas.filter((a, k) => !inHidden.has(k)).length, 'area')}, ${many(files.length, 'file')}, ${n0(files.reduce((n, i) => n + D.lines[i], 0))} lines, ${many(D.views.shown.bands.length - D.views.hidden.bands.length, 'band')}`;
+}
+
+/** MapData (codemapdata.mjs) -> { html, csp }: one self-contained page (no network; the CSP meta hashes its one style and its one script) */
+export function renderMap(D) {
+  const script = frameScript(), csp = `default-src 'none'; style-src ${h256(STYLE)}; script-src ${h256(script)}`;
+  const legend = `<div id="legend" class="legend"><div class="lg"><b>Use</b><span class="mute">the share of the runs that called a file:</span>${[1, 2, 3, 4].map(s => item(s)).join('')}</div>
+<div class="lg">${item(0, `(no run in the last ${D.window.days} days called it)`)}</div><div class="lg">${item(-1, '(no counter for it: Rust, Python, browser code)')}</div>
+<div class="lg" id="lg-tests" hidden>${item(-2, '(left out of the counts)')}</div><div class="lg"><b>Bands</b><span id="bandkey"></span><span class="mute">imports between two areas · the importer is above</span></div>
+<div id="counted" class="mute">${countedLine(D)}</div></div><!--legend-->`;
+  const json = JSON.stringify(D).replace(/</g, '\\u003c');
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Code map</title><style>${STYLE}</style></head><body><main>
+<div id="top"><div class="head"><div><h1>Code map</h1><div class="sub mute">imports measured by norn-code at <span class="mono">${xe(String(D.commit).slice(0, 12))}</span> · <span id="facts"></span> · square = a file · fill = its use · band = imports between two areas</div></div>
+<div class="ctl"><label class="swt"><input type="checkbox" id="tests"> <b>Show tests</b> <span class="mute" id="hides">${hides(D)}</span></label><input id="find" type="search" list="files" placeholder="find a file" aria-label="find a file by name" autocomplete="off" enterkeyhint="go"></div></div>
+</div><div id="pin">${legend}
+<div id="info" class="mute" aria-live="polite">hover or tap a square: its file</div></div>
+<svg class="defs" width="0" height="0" aria-hidden="true"><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hg" width="6" height="6"/><line class="hl" x1="0" y1="0" x2="0" y2="6"/></pattern></defs></svg>
+<div id="mapwrap"><svg id="map" role="img" aria-label="Areas of the code, each file a square coloured by its use, and the imports between areas"></svg></div>
+<div id="deps"></div><datalist id="files">${D.files.map(f => `<option value="${xe(f)}">`).join('')}</datalist></main>
+<script type="application/json" id="mapdata">${json}</script><script type="module">${script}</script></body></html>`;
+  return { html, csp };
+}

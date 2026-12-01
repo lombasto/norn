@@ -92,9 +92,13 @@ test('K3 Map: the import-graph map in an iframe sandboxed to scripts only on /co
   assert.doesNotMatch(h, /<iframe/);
   const map = { at: '2026-11-24T10:00:00Z', sha: 'abc123def456', commit: 'abc123def456'.padEnd(40, '0'), files: 783, areas: 21, bands: 60, edges: 2400, na: null };
   const m = code(base({ sub: 'map', map }));
-  assert.match(m, /<iframe id="code-map-frame" class="cmap" sandbox="allow-scripts" src="\/code-map\/\?project=kestrel" title="Code map \(import graph\)" loading="lazy" referrerpolicy="no-referrer"><\/iframe>/);
+  assert.match(m, /<iframe id="code-map-frame" class="cmap" sandbox="allow-scripts" src="\/code-map\/\?project=kestrel&amp;theme=system" title="Code map \(import graph\)" loading="lazy" referrerpolicy="no-referrer"><\/iframe>/);
   assert.match(m, /id="code-map"[^]*abc123def456[^]*783 files[^]*21 areas[^]*no model/);
   assert.doesNotMatch(m, /allow-same-origin|&amp;map=/);
+  for (const t of ['light', 'dark']) {   // the frame follows the dashboard's theme: index.html sets the class light / dark on <html> (none: the system's)
+    globalThis.document = { documentElement: { classList: { contains: c => c === t } } };
+    try { assert.match(code(base({ sub: 'map', map })), new RegExp(`src="/code-map/\\?project=kestrel&amp;theme=${t}"`)); } finally { delete globalThis.document; }
+  }
   assert.equal(m.match(/<iframe/g).length, 1, 'one map');
   const n = code(base({ sub: 'map', map: { ...map, sha: null, na: 'norn-code not built' } }));
   assert.match(n, /id="code-map"[^]*n\/a: norn-code not built/); assert.doesNotMatch(n, /<iframe/);

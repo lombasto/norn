@@ -1,0 +1,125 @@
+// RM-a-92 code-use S4 (PLAN-code-use 2 and 5.4, SPEC 6.3): lib/codemappage.mjs renderMap over a BUILT MapData (a synthetic Graph, index
+// and Use through mapData) - the frame's one module script bundled from lib/codemap/ parses as a module, the CSP hashes its style and
+// script, the legend holds the seven words, the counted line (7 days, runs, since, as of, the sources) or "no counts yet", the tests
+// switch says what it hides. With a browser (the dashboard fixture, the page stored by drawGraphMap and served on /code-map/): every
+// file of a shown area one square in its step's look, every band its number, the switch and its hash, the find field, 390 px, dark.
+// reads: engine/lib/codemappage.mjs, engine/lib/codemap/scale.mjs, engine/lib/codemap/frame.mjs, engine/lib/codemapdata.mjs, engine/lib/codemapgraph.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
+import { openPage, skipWhy } from './helpers/cdp.mjs';
+import { renderMap, frameScript } from '../engine/lib/codemappage.mjs';
+import { mapData } from '../engine/lib/codemapdata.mjs';
+import { drawGraphMap } from '../engine/lib/codemapgraph.mjs';
+import * as graphMod from '../engine/lib/codemapgraph.mjs';
+import { STEP, STEPS } from '../engine/lib/codemap/scale.mjs';
+
+test.after(cleanTmp);
+const C = 'c0ffee'.padEnd(40, '0'), NOW = Date.UTC(2026, 11, 1, 12, 0);
+const FILES = ['README.js', 'app/cli/main.mjs', 'app/cli/args.mjs', 'app/lib/core.mjs', 'app/lib/util.mjs', 'app/lib/deep/x.mjs', 'crate/src/r.rs', 'tests/core.test.mjs', 'tests/util.test.mjs'];
+const TESTS = new Set(['tests/core.test.mjs', 'tests/util.test.mjs']);
+const e = (from, to, kind = 'import') => ({ from, to, line: 1, col: 1, kind, how: 'exact', spec: to, trust: 'unmeasured' });
+const graph = () => ({ ok: true, stamp: { commit: C, tree: 'f'.repeat(40), indexed_at: '2026-12-01T10:00:00Z', age_s: 5, asked: 'HEAD', exact: true, worktree: false }, root: '/r', prefix: '',
+  files: new Map(FILES.map(f => [f, { lang: f.endsWith('.rs') ? 'rust' : 'javascript', excluded: null }])),
+  edges: [e('app/cli/main.mjs', 'app/cli/args.mjs'), e('app/cli/main.mjs', 'app/lib/core.mjs'), e('app/cli/args.mjs', 'app/lib/util.mjs'), e('app/lib/core.mjs', 'app/lib/util.mjs'),
+    e('app/lib/deep/x.mjs', 'app/lib/util.mjs'), e('tests/core.test.mjs', 'app/lib/core.mjs'), e('tests/util.test.mjs', 'app/lib/util.mjs'), e('tests/util.test.mjs', 'app/lib/core.mjs')], unresolved: [], indexed: null });
+const index = () => ({ files: FILES.map((f, i) => ({ file: f, lines: 100 * (i + 1), tokens: 900, test_tokens: TESTS.has(f) ? 900 : 0, lang: f.endsWith('.rs') ? 'rust' : 'javascript' })) });
+const fu = (called_in, step) => ({ source: 'node', runs: 1000, called_in, loaded_in: 1000, calls: called_in * 3, step, last: NOW - 3600e3, seen: NOW - 5 * 86400e3, cmds: [['help', 9]], fns: [['f1', 1, 30]], fns_total: 2, fns_never: 1, data_only: false, gone: false });
+const use = () => ({ ok: true, v: 1, since: '2026-11-20', as_of: '2026-12-01T11:50:00.000Z', sources: { node: { runs: 1000 }, cargo: { runs: 5 } },
+  files: new Map([['app/lib/core.mjs', fu(900, 4)], ['app/lib/util.mjs', fu(300, 3)], ['app/lib/deep/x.mjs', fu(50, 2)], ['app/cli/args.mjs', fu(3, 1)]]) });
+const data = (o = {}) => mapData({ graph: graph(), index: index(), use: use(), tests: TESTS, browser: new Set(), now: NOW, ...o });
+const h256 = s => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`;
+
+test('renderMap: one module script bundled from lib/codemap/ (it parses as a module), the CSP hashes the style and the script; codemapgraph keeps no page text', () => {
+  const { html, csp } = renderMap(data());
+  const style = /<style>([^]*?)<\/style>/.exec(html)[1], script = /<script type="module">([^]*?)<\/script>/.exec(html)[1];
+  assert.equal(script, frameScript()); assert.doesNotMatch(script, /^\s*(import|export)\b/m, 'no import line, no export word left');
+  assert.ok(csp.includes(`style-src ${h256(style)}`) && csp.includes(`script-src ${h256(script)}`), 'the hashes of the final style and script');
+  assert.ok(html.includes(`content="${csp}"`)); assert.equal((html.match(/<script\b/g) || []).length, 2, 'the data and the one script');
+  const f = path.join(mkTmp('cmp-'), 'frame.mjs'); fs.writeFileSync(f, script);
+  const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8' });
+  assert.equal(r.status, 0, `the script parses as a module: ${r.stderr}`);
+  assert.doesNotMatch(html, /\sstyle="/); assert.doesNotMatch(html, /https?:\/\//, 'nothing loads from the network');
+  assert.match(html, /overflow-x:hidden/, 'phone-safe: the frame never scrolls sideways');
+  assert.match(html, new RegExp(`${C.slice(0, 12)}`), 'the stamp: the indexed commit'); assert.match(html, /measured[^<]*norn-code/i, 'says the imports are measured by the extractor');
+  for (const k of ['renderMap', 'STYLE', 'SCRIPT']) assert.equal(graphMod[k], undefined, `codemapgraph.mjs no longer has ${k}`);
+  assert.equal(renderMap(data()).html, html, 'deterministic');
+});
+
+test('the legend: the seven words with their looks, the band key, the counted line (7 days, runs, since, as of, each source); the tests switch says what it hides', () => {
+  const { html } = renderMap(data()), legend = /<div id="legend"[^]*?<\/div><!--legend-->/.exec(html)[0], text = legend.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  for (const s of STEPS) { assert.ok(text.includes(STEP[s].word), `the legend says ${STEP[s].word}`); assert.match(legend, new RegExp(`class="sw s${s}"`)); }
+  assert.match(legend, /id="bandkey"/);
+  assert.match(text, /real use on this computer · the last 7 days · 1,005 runs · counted since 2026-11-20 · as of 2026-12-01 11:50 UTC · cargo 5 runs, node 1,000 runs/);
+  assert.match(html, /<input type="checkbox" id="tests"[^>]*>[^]*Show tests[^]*hides 1 area, 2 files, 1,700 lines, 1 band/);
+  assert.match(html, /<input id="find"[^>]*list="files"/); assert.match(html, /<datalist id="files"><option value="README\.js">/);
+  assert.match(html, /<div id="info"[^>]*aria-live="polite"/, 'the line a hover or a tap names a square in');
+  const one = mapData({ graph: graph(), index: index(), use: { ...use(), sources: { node: { runs: 1 } } }, tests: TESTS, browser: new Set(), now: NOW });
+  assert.match(renderMap(one).html, /· 1 run · counted since 2026-11-20 · as of 2026-12-01 11:50 UTC</, 'node alone: no source list');
+});
+
+test('no store: the legend says "no counts yet" in place of the counted line and no file has the never-ran step', () => {
+  const d = data({ use: null }), { html } = renderMap(d);
+  assert.match(html, /id="counted"[^>]*>no counts yet</); assert.doesNotMatch(html, /as of \d|counted since/);
+  assert.ok(!d.step.includes(0));
+});
+
+// ---- with a browser: the page as Code > Map serves it ----
+const draw = (state, d) => drawGraphMap({ state, graph: graph(), data: d });
+const look = `[...document.querySelectorAll('#map rect.sq')].map(r => ({ i: +r.dataset.i, cls: r.getAttribute('class'), fill: getComputedStyle(r).fill }))`;
+const rgb = h => `rgb(${[1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(', ')})`;
+
+test('the browser: every file of a shown area one square in its step\'s look, every band its number, the legend line; the switch, its hash; find by name + Enter', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(), pg = await openPage([1440, 900]), d = data();
+  try {
+    draw(f.pa.state, d);
+    await pg.go(`${f.url}/code-map/?project=kestrel&theme=light`);
+    const drawn = id => d.areas.filter((a, k) => d.views[id].rows.flat().includes(k)).flatMap(a => a.files).filter(i => id === 'shown' || d.step[i] !== -2);
+    const check = async id => {
+      const sq = await pg.ev(look), want = drawn(id);
+      assert.deepEqual(sq.map(x => x.i).sort((a, b) => a - b), [...want].sort((a, b) => a - b), `${id}: one square per file`);
+      for (const x of sq) { const s = d.step[x.i]; assert.ok(x.cls.split(' ').includes(`s${s}`), `${d.files[x.i]}: step ${s}`); if (STEP[s].look === 'solid' || STEP[s].look === 'hollow') assert.equal(x.fill, rgb(STEP[s].light.fill), `${d.files[x.i]}: the fill of step ${s}`); }
+      const labels = await pg.ev(`[...document.querySelectorAll('#map .blabel')].map(t => t.textContent)`);
+      assert.deepEqual(labels.sort(), d.views[id].bands.map(b => `${b.n} import${b.n === 1 ? '' : 's'}`).sort(), `${id}: every band its number`);
+    };
+    await check('hidden');
+    assert.ok(!(await pg.ev(look)).some(x => d.step[x.i] === -2), 'tests hidden by default');
+    const line = await pg.ev(`document.getElementById('counted').textContent`);
+    assert.match(line, /the last 7 days · 1,005 runs · counted since 2026-11-20 · as of /);
+    await pg.ev(`document.getElementById('tests').click()`);
+    await pg.until(`location.hash.includes('tests=1') && document.querySelectorAll('#map rect.sq.s-2').length === 2`);
+    await check('shown');
+    await pg.ev(`(i => { i.focus(); i.value = 'util.mjs'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })(document.getElementById('find'))`);
+    const deps = await pg.until(`document.getElementById('deps').textContent`);
+    assert.match(deps, /^app\/lib\/util\.mjs: 4 direct importers/, 'the picked file and its importers (a test among them: tests are shown) listed under the map');
+    assert.ok(await pg.ev(`document.querySelector('#map rect.sq.h0').dataset.i === '${d.files.indexOf('app/lib/util.mjs')}'`));
+    await pg.go(`${f.url}/code-map/?project=kestrel&theme=dark#file=app%2Flib%2Fcore.mjs`);
+    assert.match(await pg.ev(`document.getElementById('deps').textContent`), /^app\/lib\/core\.mjs:/, '#file= picks on load');
+    const dk = await pg.ev(look), core = d.files.indexOf('app/lib/core.mjs');
+    assert.equal(dk.find(x => x.i === core).fill, rgb(STEP[4].dark.fill), 'theme=dark: the dark fills');
+  } finally { await pg.close(); await f.done(); }
+});
+
+test('the browser: at 390 px nothing scrolls sideways and every band\'s number is inside the frame, tests hidden and shown; no store: no never-ran square', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    const d = data(); draw(f.pa.state, d);
+    for (const h of ['', '#tests=1']) {
+      await pg.go(`${f.url}/code-map/?project=kestrel&theme=system${h}`);
+      assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, `no sideways scroll ${h || 'tests hidden'}`);
+      const boxes = await pg.ev(`[...document.querySelectorAll('#map .blabel')].map(t => { const r = t.getBoundingClientRect(); return [r.left, r.right]; })`);
+      assert.equal(boxes.length, d.views[h ? 'shown' : 'hidden'].bands.length);
+      assert.ok(boxes.every(([l, r]) => l >= 0 && r <= 390), `every band's number inside 390 px: ${JSON.stringify(boxes)}`);
+    }
+    draw(f.pa.state, data({ use: null }));
+    await pg.go(`${f.url}/code-map/?project=kestrel&theme=light`);
+    assert.equal(await pg.ev(`document.getElementById('counted').textContent`), 'no counts yet');
+    assert.equal(await pg.ev(`document.querySelectorAll('#map rect.sq.s0').length`), 0, 'no square reads never ran');
+  } finally { await pg.close(); await f.done(); }
+});

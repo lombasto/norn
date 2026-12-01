@@ -3,14 +3,13 @@
 // areas, the click's dependents (direct + transitive) shipped as data, the drawn file under <state>/code/graphmap with its CSP hashes, an
 // n/a graph stored as n/a (never a guess), and GET /code-map/ (Code > Map) served under mapCsp with an ETag;
 // `norn code map` and codeAt's map part; RM-a-92 S3: the page embeds codemapdata.mjs's MapData (v 2), browser code is what the tracked .html files'
-// module scripts reach. Sandbox only (mkTmp).
+// module scripts reach; S4: the page itself (style, legend, the frame's script, its CSP) is codemappage.mjs's (tests/codemappage.test.mjs). Sandbox only (mkTmp).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { areaOf, layoutMap, renderMap, graphMapAt, graphMapPage, mapCsp, browserOf, MAP_GRAPH } from '../engine/lib/codemapgraph.mjs';
+import { areaOf, layoutMap, graphMapAt, graphMapPage, mapCsp, browserOf, MAP_GRAPH } from '../engine/lib/codemapgraph.mjs';
 import { mapData, drawMap } from '../engine/lib/codemapdata.mjs';
 import { codeCmd, codeAt } from '../engine/lib/codecli.mjs';
 
@@ -53,24 +52,6 @@ test('layoutMap: a monorepo project draws only its own folder (Graph.prefix), pa
   const m = layoutMap(graph({ prefix: 'app/' }));
   assert.deepEqual([...m.files].sort(), ['cli/args.mjs', 'cli/main.mjs', 'lib/core.mjs', 'lib/deep/x.mjs', 'lib/util.mjs']);
   assert.deepEqual(m.bands.map(b => [b.from, b.to, b.n]), [['cli', 'lib', 3], ['lib/deep', 'lib', 1]], 'the area depth counts from the project folder');
-});
-
-test('renderMap: one self-contained page - SVG areas + bands, the dependents as data, the click script; CSP meta hashes its one style and script', () => {
-  const page = () => renderMap(layoutMap(graph()), mapData({ graph: graph(), index: null, use: null, tests: new Set(['tests/core.test.mjs']), browser: new Set(), now: 0 }));
-  const { html, csp } = page();
-  const h = s => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`;
-  const style = /<style>([^]*?)<\/style>/.exec(html)[1], script = /<script>([^]*?)<\/script>/.exec(html)[1];
-  assert.match(csp, new RegExp(`style-src ${h(style).replace(/[+/]/g, '\\$&')}`)); assert.match(csp, new RegExp(`script-src ${h(script).replace(/[+/]/g, '\\$&')}`));
-  assert.ok(html.includes(`content="${csp}"`), 'the CSP is in the page\'s meta (mapCsp keeps it, adds the sandbox)');
-  assert.doesNotMatch(html, /\sstyle="/, 'no inline style attribute: the hashed style-src would refuse it');
-  assert.doesNotMatch(html, /https?:\/\//, 'nothing loads from the network');
-  assert.match(html, /<g class="area" data-a="app\/lib"/); assert.match(html, /<path class="band"[^>]*stroke-width="[\d.]+"[^>]*><title>app\/cli → app\/lib: 3 imports<\/title>/);
-  assert.match(html, /<rect class="f" data-i="\d+"[^>]*><title>app\/lib\/util\.mjs<\/title>/);
-  assert.match(html, /<script type="application\/json" id="mapdata">/); assert.match(html, /id="deps"/);
-  assert.match(html, new RegExp(`${C.slice(0, 12)}`), 'the stamp: the indexed commit');
-  assert.match(html, /measured[^<]*norn-code/i, 'says the imports are measured by the extractor');
-  assert.match(html, /overflow-x:hidden/, 'phone-safe: the frame never scrolls sideways');
-  assert.equal(page().html, html, 'deterministic');
 });
 
 test('drawMap -> drawGraphMap: stores index.html + map.json under <state>/code/graphmap; an n/a graph is stored as n/a; GET /code-map/ under mapCsp with an ETag', () => {
