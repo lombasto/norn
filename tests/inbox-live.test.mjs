@@ -101,7 +101,7 @@ test('the browser: the Controller box shows the sent words in the thread at once
 });
 
 // ---------- the pure parts (no browser): the one send rule, the box's placeholder, the rows a send paints ----------
-import { sendKey, sendingRow } from '../engine/dash/home.mjs';
+import { sendKey, sendingRow, answererOf, replyPhase, replyLine, liveRow, renderThread } from '../engine/dash/home.mjs';
 import { inbox, sendingMsg, failNote } from '../engine/dash/pages/inbox.mjs';
 test('the send rule of both boxes: Enter sends; Shift+Enter, an open composition and a coarse pointer do not', () => {
   const k = (o = {}) => ({ key: 'Enter', shiftKey: false, isComposing: false, ...o });
@@ -125,7 +125,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { record } from '../engine/lib/records.mjs';
 import { hbPath } from '../engine/lib/runs.mjs';
-import { answererOf, replyPhase, replyLine, liveRow, renderThread } from '../engine/dash/home.mjs';
 const T0 = Date.parse('2026-11-30T10:00:00Z'), iso = ms => new Date(ms).toISOString(), STALE = 120000;
 const run = (id, state, kind, at) => ({ id, kind: 'run', state, created: iso(at), data: { kind } });
 
