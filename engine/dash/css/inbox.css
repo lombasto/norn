@@ -2,7 +2,17 @@
    "possibly answered" hint. The question card itself (.q, .opts, .qthread) is base.css's. */
 #inbox-needs .lhelp{margin-left:auto}
 .qhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.qtitle{font-size:15px;min-width:0;overflow-wrap:anywhere}
-.qanswer{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.qanswer textarea{flex:1;min-width:0}
+/* the answer row: Choose, the typed box, Send. The box takes a line of its own where the row is too narrow for it (a phone: beside
+   the buttons it shrank to a 15 px sliver) */
+.qanswer{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start;margin-top:8px}.qanswer textarea{flex:1 1 14em;min-width:min(100%,14em)}
+/* inbox-live S3: an option card is a radio of its question's group - a ring in its head, filled with a tick once it is selected; the
+   selected card also has a thick ink frame and says "selected" (a frame, a mark and a word: not by colour alone) */
+.opt[role=radio]{cursor:pointer}.opt[role=radio]:hover{border-color:var(--ink)}
+.opt[role=radio]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.opt[role=radio] .ohead::before{content:"";flex:none;box-sizing:border-box;width:16px;height:16px;border:2px solid var(--mute);border-radius:50%;font:700 11px/12px system-ui,sans-serif;text-align:center}
+.opt[role=radio][aria-checked=true]{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink)}
+.opt[role=radio][aria-checked=true] .ohead::before{content:"✓";border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.opt[role=radio][aria-checked=true] .ohead::after{content:"selected";margin-left:auto;padding:0 7px;border-radius:5px;background:var(--ink);color:var(--bg);font-size:12px;font-weight:700}
 .qmaybe{margin:8px 0;padding:8px 10px}.qmaybe .primary{margin-left:8px}.qans{margin:6px 0}
 #inbox-machine,#inbox-audit,#inbox-fixer,#inbox-enforce{margin-bottom:12px}#inbox-clear{margin-bottom:12px}
 /* inbox-live S1: a message on its way (an Inbox thread, the Controller thread) and the reason of a send that was not taken, beside its control */
