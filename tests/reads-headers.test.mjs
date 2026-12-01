@@ -14,7 +14,7 @@ import { readsOf, importsOf } from '../engine/lib/cisuite.mjs';
 import { globToRe } from '../engine/lib/dlvgit.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const tracked = execFileSync('git', ['-C', REPO, 'ls-files'], { encoding: 'utf8' }).split('\n').filter(Boolean);
+const tracked = execFileSync('git', ['-C', REPO, 'ls-files'], { encoding: 'utf8', windowsHide: true }).split('\n').filter(Boolean);
 const read = f => { try { return fs.readFileSync(path.join(REPO, f), 'utf8'); } catch { return null; } };
 const tests = tracked.filter(f => /^tests\/.*\.test\.mjs$/.test(f));
 // rule 4 of DEC-a-803: files most lanes change; a header naming one makes its test a close pick of nearly every run
