@@ -149,7 +149,7 @@ test('model limits: an executor or role fallback names that executor; wait or a 
   assert.equal(limitFallback(o, { now: BEFORE, exeOf: () => 'codex.exe' }), o, 'the target closed: it waits');
   const role = sandbox({ fallback: 'implementer' });
   role.end('claude', 'fable', 'limit', { limitModel: 'fable' });
-  const ro = limitFallback(role.opts({ executor: 'claude', model: 'fable', now: BEFORE }), { now: BEFORE });
+  const ro = limitFallback(role.opts({ executor: 'claude', exe: 'claude.exe', model: 'fable', now: BEFORE }), { now: BEFORE });
   assert.equal(ro.executor, 'claude');
   assert.equal(ro.agent, 'implementer');
   assert.equal(ro.model, 'claude-opus-5-5');

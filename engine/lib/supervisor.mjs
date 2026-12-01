@@ -264,7 +264,7 @@ ${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? 
   const fromResult = !!byResult && (!byExit || !!ctxForced);
   const outcomeSource = fromResult ? 'result' : byExit ? 'exit' : 'none';
   const data = { exit: Number.isInteger(code) ? code : null, outcome, outcome_source: outcomeSource, ...(fromResult ? { result: fwdPath(RESULT_DIR), ...(byResult.summary ? { summary: byResult.summary } : {}), ...(byResult.handoff ? { handoff: fwdPath(byResult.handoff) } : {}), ...(byResult.look ? { look: byResult.look } : {}) } : {}), pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted, ...(capped ? { capped: true } : {}) };
-  if (limit) { data.reset = limit.reset; data.limit_line = limit.line; }
+  if (limit) { data.reset = limit.reset; data.limit_line = limit.line; if (limit.model) data.limit_model = limit.model; }   // model-limits S1: none = account-wide
   if (auth) { data.auth_line = auth.line; data.auth_class = auth.cls; }   // META-AUTH-VENDOR: login | vendor
   if (outcome === 'stopped') data.why = byResult?.why ?? ctxForced?.why;   // a landing run stopped at the hard max: the why even when Norn's result was not written
   if (rustBlock) Object.assign(data, { why: `the run did not start: ${rustBlock}`, rust: rustBlock });
