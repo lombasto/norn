@@ -140,8 +140,8 @@ export function labelOf(cat, value) {
   const how = !i.alias ? 'pinned' : i.alias === 'default' ? 'follows the Claude Code default' : `follows the newest ${cap(i.family)}`;
   return [i.label, how, ...(i.tier ? ['1M context marks'] : [])].join(' · ');
 }
-// settings-models S6: what runs ran on. A launch never reads the routing row (launchpolicy: --model, else the executor's), so the
-// page shows the last runs of each class beside it. One model counts once whether a run named its alias or its id; the 1M marker
+// settings-models S6: what runs ran on. A launch with --class and no --model takes the routing row (launchpolicy rowFor), but a run
+// can still differ from it (--model, a row that does not fit the executor), so the page shows the last runs of each class beside it. One model counts once whether a run named its alias or its id; the 1M marker
 // stays in the words but not in the differs rule (the same model either way).
 const ranKey = i => i.id + (i.tier ? '[1m]' : '');
 /** the models runs ran on (null = not recorded) -> [{ model, label, n }], the most used first (a tie: the one seen first) */
