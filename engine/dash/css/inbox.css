@@ -5,3 +5,7 @@
 .qanswer{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.qanswer textarea{flex:1;min-width:0}
 .qmaybe{margin:8px 0;padding:8px 10px}.qmaybe .primary{margin-left:8px}.qans{margin:6px 0}
 #inbox-machine,#inbox-audit,#inbox-fixer,#inbox-enforce{margin-bottom:12px}#inbox-clear{margin-bottom:12px}
+/* inbox-live S1: a message on its way (an Inbox thread, the Controller thread) and the reason of a send that was not taken, beside its control */
+.qsending,.ev-sending{opacity:.65}.qsending{border-left-style:dashed}
+.qfail{color:var(--bad);flex-basis:100%;overflow-wrap:anywhere;min-width:0}
+#chat-fail{position:absolute;left:14px;right:14px;bottom:100%;padding:4px 8px;background:var(--bad-bg);border:1px solid var(--bad)}
