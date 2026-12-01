@@ -307,3 +307,75 @@ test('a DONE run or a merged PR after the revert reads merged again', () => {
   assert.equal(row(b.state, repo).state_word, 'merged (PR #41)');
   assert.equal(landedOf(loadDeliverables(b.state)[b.id]).pr, 41);
 });
+
+// road-hardening S2: the tick finds a `git revert` on main by its trailer ("This reverts commit <sha>"). A git that logs every call, so a
+// test can say what the scan asked; main did not move = no git call of its own.
+const spyGit = calls => makeGit((repo, args, env, input) => { calls.push(args[0]); return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', env: { ...GENV, ...(env || {}) }, input, stdio: ['pipe', 'pipe', 'pipe'] }); });
+const latchedMerged = (repo, mc, tip) => {
+  const state = tmp('state'), id = mkDlv(state, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString(), lane: 'x' });
+  record(state, { kind: 'deliverable', ev: 'merged', id, by: 'checkin', data: { how: 'git', tip, merge_commit: mc } }, { now: () => at(-3), views: false });
+  return { state, id };
+};
+const tick = (state, repo, git = makeGit(), h = 0) => latchMerged(state, { project: project(repo, state), git, now: () => at(h), nowMs: NOW + h * 3600e3 });
+
+test('the tick writes a revert event for a git revert of a deliverable\'s merge commit, and a merged event for the revert of that revert', () => {
+  const { repo, tip, mc, rv } = revertedRepo();
+  const { state, id } = latchedMerged(repo, mc, tip);
+  const subj = g(repo, 'log', '-1', '--format=%s', rv);
+  const out = tick(state, repo);
+  assert.deepEqual(out.map(c => [c.dlv, c.ev]), [[id, 'revert']]);
+  assert.deepEqual(loadDeliverables(state)[id].history.at(-1).data, { how: 'git', commit: rv, why: subj });
+  assert.equal(row(state, repo).state_word, `merged, then reverted on main (${rv.slice(0, 9)})`);
+  // the revert of that revert lands the work again: `merged`, its merge commit the re-revert
+  g(repo, 'revert', '--no-edit', rv); const rr = g(repo, 'rev-parse', 'HEAD');
+  assert.match(g(repo, 'log', '-1', '--format=%B'), new RegExp(`This reverts commit ${rv}`));
+  assert.deepEqual(tick(state, repo, makeGit(), 1).map(c => [c.dlv, c.ev]), [[id, 'merged']]);
+  assert.deepEqual(loadDeliverables(state)[id].history.at(-1).data, { how: 'git', merge_commit: rr });
+  assert.equal(row(state, repo).state, 'merged');
+});
+
+test('a revert of one commit inside a deliverable writes no event and one digest row', () => {
+  const { repo, tip } = repoWithBranch();
+  const one = g(repo, 'rev-parse', 'feat/x~1');
+  g(repo, 'merge', '-q', '--no-ff', '-m', 'Merge feat/x', 'feat/x'); const mc = g(repo, 'rev-parse', 'HEAD');
+  write(repo, 'y.md', ['y']); commitAll(repo, 'main moves');
+  g(repo, 'revert', '--no-edit', tip); const rv = g(repo, 'rev-parse', 'HEAD');
+  const { state, id } = latchedMerged(repo, mc, tip);
+  assert.deepEqual(tick(state, repo), [], 'no event');
+  assert.equal(row(state, repo).state, 'merged');
+  const rows = digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => x.id === id);
+  assert.equal(rows.length, 1); assert.match(rows[0].why, new RegExp(`^possible partial revert of ${id}: ${rv.slice(0, 9)}`));
+  assert.deepEqual(tick(state, repo, makeGit(), 1), [], 'the next tick: nothing new');
+  assert.equal(digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => x.id === id).length, 1, 'still one row');
+  void one;
+});
+
+test('a second tick writes nothing and asks git nothing when main did not move', () => {
+  const { repo, tip, mc } = revertedRepo();
+  const { state } = latchedMerged(repo, mc, tip);
+  assert.equal(tick(state, repo).length, 1);
+  const calls = [];
+  assert.deepEqual(tick(state, repo, spyGit(calls), 1), []);
+  assert.equal(calls.filter(c => c === 'log' || c === 'rev-list').length, 0, `the scan asked git: ${calls.join(' ')}`);
+  // main moves with no revert: one git log, nothing written
+  write(repo, 'y.md', ['y']); commitAll(repo, 'main moves');
+  const c2 = [];
+  assert.deepEqual(tick(state, repo, spyGit(c2), 2), []);
+  assert.equal(c2.filter(c => c === 'log').length, 1);
+});
+
+test('the integration-merge shape: "This reverts merge commit <sha9>" of an integration merge that carries the latched merge commit is one digest row, no event', () => {
+  // the kestrel rollback (DEC-759, READ): "This reverts merge commit <sha9> (mainline 1)" of a merge that brought the lane branch into an
+  // integration branch (its 2nd parent the branch tip); the deliverable latched that tip as merge_commit (how git), not the merge reverted
+  const { repo, tip } = repoWithBranch();
+  g(repo, 'checkout', '-q', '-b', 'int/door2'); write(repo, 'door.md', ['door']); commitAll(repo, 'int work');
+  g(repo, 'merge', '-q', '--no-ff', '-m', 'merge: feat/x into int/door2', 'feat/x'); const carrier = g(repo, 'rev-parse', 'HEAD');
+  g(repo, 'revert', '--no-commit', '-m', '1', carrier);
+  g(repo, 'commit', '-q', '-m', `revert: drop feat/x from int/door2\n\nThis reverts merge commit ${carrier.slice(0, 9)} (mainline 1).`); const rv = g(repo, 'rev-parse', 'HEAD');
+  g(repo, 'checkout', '-q', 'main'); g(repo, 'merge', '-q', '--ff-only', 'int/door2');
+  const { state, id } = latchedMerged(repo, tip, tip);
+  assert.deepEqual(tick(state, repo), [], 'not the latched merge commit: no event');
+  const rows = digest(state, project(repo, state), { now: NOW }).sections.finished.filter(x => x.id === id);
+  assert.equal(rows.length, 1, 'never silent'); assert.match(rows[0].why, new RegExp(`^possible revert of ${id}: ${rv.slice(0, 9)}`));
+  assert.match(rows[0].why, new RegExp(`merge ${carrier.slice(0, 9)}`));
+});
