@@ -7,6 +7,7 @@
 .qanswer{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start;margin-top:8px}.qanswer textarea{flex:1 1 14em;min-width:min(100%,14em)}
 /* inbox-live S3: an option card is a radio of its question's group - a ring in its head, filled with a tick once it is selected; the
    selected card also has a thick ink frame and says "selected" (a frame, a mark and a word: not by colour alone) */
+.qanswer [data-act=answer]:disabled{background:var(--soft);border-color:var(--line);color:var(--mute);opacity:1}   /* Choose before a card is selected: plainly off, not the accent */
 .opt[role=radio]{cursor:pointer}.opt[role=radio]:hover{border-color:var(--ink)}
 .opt[role=radio]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .opt[role=radio] .ohead::before{content:"";flex:none;box-sizing:border-box;width:16px;height:16px;border:2px solid var(--mute);border-radius:50%;font:700 11px/12px system-ui,sans-serif;text-align:center}
