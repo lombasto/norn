@@ -12,8 +12,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { listProcs, runFacts } from './strays.mjs';
-import { killTree, projectStates } from './runs.mjs';
+import { listProcs } from './strays.mjs';
+import { runFacts, projectStates } from './runfacts.mjs';
+import { killTree } from './killtree.mjs';
 
 export const TEST_OWNER = 'META_TEST_OWNER';
 export const DERELICT_HOURS = 2;
@@ -71,7 +72,7 @@ export function derelictVerdict(p, f) {
   return { kill: true, why: [f.parentDead ? `parent ${p.ppid} gone` : null, f.dirGone ? `${f.dir} deleted` : null, 'no live run owns it', `${h.toFixed(1)} h old`].filter(Boolean).join('; ') };
 }
 
-/** the facts of every process row: [{ p, f }]. live: the pids of live runs (supervisor + executor, strays.runFacts); self: this process
+/** the facts of every process row: [{ p, f }]. live: the pids of live runs (supervisor + executor, runfacts.mjs); self: this process
  * (it and its ancestors are never derelict) */
 export function derelictFacts(procs, { live = new Set(), now = Date.now(), tmpRoots = [os.tmpdir()], exists = fs.existsSync, self = process.pid, win } = {}) {
   const byPid = new Map(procs.map(p => [p.pid, p]));
