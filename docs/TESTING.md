@@ -112,7 +112,6 @@ watcher never exits and outlives your run. If you need one, bound it (`timeout N
 | One node test file (or a few), kept off the live state, through the machine's test cache | `norn tests run tests/<file>.test.mjs` |
 | The tests that directly cover the files your branch changed (policy.tests.mode picks them; node runs, pytest / cargo are named with their command) | `norn tests run --changed` |
 | One pytest file | `python -m pytest tests/test_<module>.py -q -p no:cacheprovider` |
-| The measured battery: never-failing, duplicate and slowest tests | `norn tests lean` |
 | What trimming command logs would save on a project's recorded runs, and the output-trim gate (below, "Output replay") | `norn tests output-replay --project P` |
 
 Project-specific details (the interpreter, META_ROOT, the temp-folder helpers) live in the project's CLAUDE.md or RULES.md, which
@@ -121,7 +120,8 @@ point back here.
 ## Impacted tests: pytest and cargo (RM-a-55)
 
 `norn tests index` writes one index (`<state>/tests/cases.json`, `impact.json`) for every runner a repo has; each case and each test
-row names its `runner` (`node:test`, `pytest`, `cargo`). engine/lib/testimpact.mjs finds the pytest and cargo part:
+row names its `runner` (`node:test`, `pytest`, `cargo`). The tick starts it for a pytest suite as for a node:test one (a cargo index, once
+made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and cargo part:
 
 - **Discovery.** pytest: the files `test_*.py` / `*_test.py`, their module-level `test*` functions and the `test*` methods of `Test*`
   classes (nested too), id = the pytest node id (`file::Class::test_x`). cargo: every `#[test]` / `#[<path>::test]` function in a
