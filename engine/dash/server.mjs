@@ -80,6 +80,7 @@ import { CAPS_FILE } from '../lib/homecaps.mjs';
 import { codeAt } from '../lib/codecli.mjs';
 import { pageTargets, targetsFile } from '../lib/codetargets.mjs';
 import { graphMapPage } from '../lib/codemapgraph.mjs';
+import { useFile } from '../lib/codeusestore.mjs';
 import { isStale, leaderKey } from '../lib/claims.mjs';
 import { insViewFile } from '../lib/guard-scan.mjs';
 import { insSummary, insPart } from './insparts.mjs';
@@ -1381,7 +1382,8 @@ export function createDashboard(o) {
     if (st8.size > 2 * 1024 * 1024) throw fail(413, 'File larger than 2 MB');
     const text = await fs.promises.readFile(real, 'utf8');
     if (text.includes('\0')) throw fail(415, 'Not a text file');
-    return { file: rel.split('\\').join('/'), text, lines: text.split(/\r?\n/).length };
+    const file = rel.split('\\').join('/');   // RM-a-92 S7: its lines' use from the project's store (useFile: fs.promises only)
+    return { file, text, lines: text.split(/\r?\n/).length, use: await useFile({ state: p.state, repo: projectHome(p), file }) };
   }
   // the usage a Send approves: one docs-class run as Settings routes it today, at the class's measured median cache reads (7 days)
   function fixUsage(p) {

@@ -697,7 +697,7 @@ $('#dlv-close').onclick = () => { $('#dlv').hidden = true; };
 // The server opens only a file inside the project repo (/api/source, lib/testtimes.repoFile).
 async function openSrc(file, line) {
   $('#dlv').hidden = true; $('#rmed').hidden = true; $('#srcview').hidden = false; $('#srcview-head').innerHTML = codeHead({ file, lines: '...', line }); $('#srcview-body').innerHTML = '<span class="small mute">loading ...</span>';
-  try { const r = await get(`/api/source?project=${encodeURIComponent(S.project)}&file=${encodeURIComponent(file)}`); $('#srcview-head').innerHTML = codeHead({ file: r.file, lines: r.lines, line }); $('#srcview-body').innerHTML = codeView({ file: r.file, text: r.text, line });
+  try { const r = await get(`/api/source?project=${encodeURIComponent(S.project)}&file=${encodeURIComponent(file)}`); $('#srcview-head').innerHTML = codeHead({ file: r.file, lines: r.lines, line, use: r.use }); $('#srcview-body').innerHTML = codeView({ file: r.file, text: r.text, line, use: r.use });
     $('#srcview-body [data-focus]')?.scrollIntoView({ block: 'center' }); }
   catch (e) { $('#srcview-body').textContent = String(e.message || e); }
 }
