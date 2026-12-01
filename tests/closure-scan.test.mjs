@@ -14,10 +14,10 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 test.after(cleanTmp);
 const GENV = { ...process.env, GIT_AUTHOR_NAME: 'ann', GIT_AUTHOR_EMAIL: 'a@t', GIT_COMMITTER_NAME: 'ann', GIT_COMMITTER_EMAIL: 'a@t', GIT_CONFIG_NOSYSTEM: '1' };
-const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const commit = (repo, file, text, msg, date) => {
   fs.writeFileSync(path.join(repo, file), text); g(repo, 'add', file);
-  execFileSync('git', ['-C', repo, 'commit', '-q', '-m', msg], { env: { ...GENV, ...(date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {}) }, stdio: 'ignore' });
+  execFileSync('git', ['-C', repo, 'commit', '-q', '-m', msg], { env: { ...GENV, ...(date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {}) }, stdio: 'ignore', windowsHide: true });
   return g(repo, 'rev-parse', 'HEAD');
 };
 const run = (id, base, head, o = {}) => ({ id, kind: 'run', state: 'exited', updated: new Date().toISOString(), data: { lane: o.lane ?? id.toLowerCase(), ...(base ? { base } : {}) }, end: { outcome: 'stopped', head, branch: o.branch }, history: [] });
@@ -31,7 +31,7 @@ function setup() {
   const c0 = commit(repo, 'r.txt', 'root\n', 'root');
   g(repo, 'checkout', '-q', '-b', 'norn/a'); commit(repo, 'a1.txt', 'a1\n', 'feat: a1'); const a2 = commit(repo, 'a2.txt', 'a2\n', 'feat: a2');
   g(repo, 'checkout', '-q', 'main');
-  execFileSync('git', ['-C', repo, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #5 from x/norn/a', 'norn/a'], { env: { ...GENV, GIT_AUTHOR_DATE: '2026-11-25T10:00:00Z', GIT_COMMITTER_DATE: '2026-11-25T10:00:00Z' }, stdio: 'ignore' });
+  execFileSync('git', ['-C', repo, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #5 from x/norn/a', 'norn/a'], { env: { ...GENV, GIT_AUTHOR_DATE: '2026-11-25T10:00:00Z', GIT_COMMITTER_DATE: '2026-11-25T10:00:00Z' }, stdio: 'ignore', windowsHide: true });
   const took = g(repo, 'rev-parse', 'HEAD');
   const sBase = took;
   g(repo, 'checkout', '-q', '-b', 'norn/s'); const s1 = commit(repo, 's.txt', 's\n', 'feat: s'); g(repo, 'checkout', '-q', 'main');

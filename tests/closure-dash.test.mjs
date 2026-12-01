@@ -21,7 +21,7 @@ const ref = (name, o = {}) => ({ name, local: { sha: H, last: Date.now() - 3600e
 // RUN-6 seabed reviewed, its worktree 0 ahead with 6 uncommitted files; RUN-7 lane ready ended DONE, no commit, clean, merged
 function scene(f) {
   const S = f.pa.state, wt = n => path.join(f.root, 'wt', n).split(path.sep).join('/');
-  const run = (lane, stage, o = {}) => record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, stage, base: B, worktree: wt(lane) } }).id;
+  const run = (lane, stage) => record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, stage, base: B, worktree: wt(lane) } }).id;
   const end = (id, data) => record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, ...data } });
   record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'ready' } });
   const r3 = run('gen', 'S1'); end(r3, { outcome: 'stopped', why: 'duplicate of RUN-1', head: B, branch: 'norn/gen' });

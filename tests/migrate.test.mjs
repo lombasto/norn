@@ -119,7 +119,7 @@ test('CLI: norn migrate --run-base: --dry-run lists and writes nothing; the real
   const bare = rec('start', { kind: 'worker', executor: 'claude', lane: 'y' }).id;
   rec('end', { exit: 0, outcome: 'stopped', head: H }, bare);
   const env = { ...process.env }; delete env.META_RUN_ID; delete env.META_STATE;
-  const cli = (...a) => spawnSync(process.execPath, [META, 'migrate', '--run-base', '--state', s, ...a], { env, encoding: 'utf8' });
+  const cli = (...a) => spawnSync(process.execPath, [META, 'migrate', '--run-base', '--state', s, ...a], { env, encoding: 'utf8', windowsHide: true });
   const before = fs.readFileSync(recordsFile(s, 'run'), 'utf8');
   const dry = cli('--dry-run');
   assert.equal(dry.status, 0, dry.stderr);
