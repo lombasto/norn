@@ -5,12 +5,11 @@
 // Without a store (the CLI) nothing here is consulted. The store only reads: it never writes or deletes a log.
 // parity() re-reads the logs plainly in a Worker, up to the store's offsets, and digests the fold: the check that following is right.
 import fs from 'node:fs';
-import path from 'node:path';
 import crypto from 'node:crypto';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
+import { key } from './fsnap.mjs';
 
 const HEAD = 4096;   // the bytes hashed to tell an append from a rewrite of the same or a bigger size
-const key = p => path.resolve(String(p));
 const sha1 = b => crypto.createHash('sha1').update(b).digest('hex');
 // every log some open store holds (resolved path -> entry): one process-wide lookup, like fsnap's snapshot (a store per process is the use)
 const held = new Map();
@@ -86,17 +85,15 @@ export const digestOf = st => sha1(Object.values(st.items).map(i => `${i.id} ${i
 export function createStore({ files = [] } = {}) {
   const mine = files.map(blank);
   for (const e of mine) held.set(e.key, e);
-  let busy = null;
+  const pollAll = async () => {
+    const out = { changed: [], reset: [], broken: [] };
+    for (const e of mine) { if (held.get(e.key) !== e) continue; const r = await follow(e); if (r) out[r].push(e.file); }
+    return out;
+  };
+  let last = Promise.resolve();
   const store = {
-    // one poll at a time: a second caller waits for the running one (two reads of the same [offset, size) would append twice)
-    async poll() {
-      while (busy) await busy;
-      let done; busy = new Promise(r => { done = r; });
-      const out = { changed: [], reset: [], broken: [] };
-      try { for (const e of mine) { if (held.get(e.key) !== e) continue; const r = await follow(e); if (r) out[r].push(e.file); } }
-      finally { busy = null; done(); }
-      return out;
-    },
+    // one poll at a time, chained: two reads of the same [offset, size) at once would append its lines twice
+    poll: () => (last = last.catch(() => {}).then(pollAll)),
     entry: f => mine.find(e => e.key === key(f)) ?? null,
     stats: () => ({ files: mine.length, bytes: mine.reduce((n, e) => n + e.offset, 0), heap_est: Math.round(FIT * mine.reduce((n, e) => n + e.heap, 0)) }),
     offsets: () => mine.map(e => [e.file, e.offset]),
