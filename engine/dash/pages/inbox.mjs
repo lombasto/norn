@@ -34,6 +34,10 @@ const tmsg = (x, q, now, px) => {
   const prop = x.propose ? `<div class="small qprop">Rule: ${x.propose.key ? `<b>(${esc(x.propose.key)})</b> ` : ''}${line(x.propose.text, px)}?</div>` : '';
   return `<li class="qmsg ${x.ev === 'reply' ? 'ctl' : 'own'}" id="qm-${esc(q.id)}-${esc(x.seq)}"><span class="small mute">${who} · ${esc(fmtTime(x.ts, now))}</span><div>${body}</div>${rev}${prop}</li>`;
 };
+// inbox-live S1: typed words stand in the thread from the tap on, marked, until the server's answer repaints it; a send the server
+// refused (or that never got there) says why beside the control that sent it (pages/inbox-acts.mjs paints both)
+export const sendingMsg = (id, text) => `<li class="qmsg own qsending" id="qsend-${esc(id)}"><span class="small mute">you · sending ...</span><div>${esc(text)}</div></li>`;
+export const failNote = msg => `<span class="small qfail" role="alert">Not sent: ${esc(msg)}</span>`;
 function qThread(q, now, px) {
   const t = q.thread || [], P = q.proposal;
   if (!t.length) return '';
@@ -53,7 +57,7 @@ function question(q, d, ctx) {
     ${q.answered_by ? `<div class="card needs qmaybe"><span class="small">Possibly answered in <b class="mono">${esc(q.answered_by.id)}</b>${q.answered_by.words ? `: <q>${line(q.answered_by.words, px)}</q>` : ` (${line(q.answered_by.why, px)})`}</span>
       ${q.answered_by.words ? `<button class="primary" data-act="answer-from" data-project="${esc(q.project)}" data-id="${esc(q.id)}" data-from="${esc(q.answered_by.id)}">Yes - already answered in ${esc(q.answered_by.id)}</button>` : ''}</div>` : ''}
     ${answered ? `<div class="small mute qpending">Answer sent: home ${esc(q.home)} applies it at its next sync.</div>` : `<div class="qanswer">${opts.map(o => { const k = o.key ?? o.k; return `<button class="${k === rk ? 'primary' : ''}" data-act="answer" data-project="${esc(q.project)}" data-id="${esc(q.id)}" data-choice="${esc(k)}" data-text="${esc(`(${k}) ${o.text ?? o.t ?? ''}`)}">Choose (${esc(k)})${k === rk ? ' - recommended' : ''}</button>`; }).join('')}
-    <textarea id="ans-${esc(q.id)}" rows="2" placeholder="or write to the controller ..." aria-label="Answer ${esc(q.id)} in your words"></textarea><button data-act="answer-text" data-project="${esc(q.project)}" data-id="${esc(q.id)}">Send</button></div>`}</article>`;
+    <textarea id="ans-${esc(q.id)}" rows="2" placeholder="or write to the controller ... Enter sends, Shift+Enter for a new line" aria-label="Answer ${esc(q.id)} in your words"></textarea><button data-act="answer-text" data-project="${esc(q.project)}" data-id="${esc(q.id)}">Send</button></div>`}</article>`;
 }
 // a resolved (answered / applied) question, newest first, its thread kept
 function resolved(r, d, ctx) {
