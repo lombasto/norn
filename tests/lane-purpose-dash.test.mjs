@@ -126,7 +126,7 @@ test('the browser at 390 px: Lanes (objective + links, type + output, the type f
     // MAIL-29: the type filter - a tap keeps one type and writes it to the URL; still no sideways scroll
     assert.ok(await pg.until(`!!document.querySelector('[data-act="lane-type"][data-type="build"]')`, 30000), 'the type chips show');
     await pg.ev(`document.querySelector('[data-act="lane-type"][data-type="build"]').click()`);
-    assert.ok(await pg.until(`location.search.includes('&type=build') && !document.querySelector('#lane-seabed') && !!document.querySelector('#lane-gen .lane-kind')`, 30000), 'the filter keeps build lanes, in the URL');
+    assert.ok(await pg.until(`location.search.includes('&type=build') && !document.querySelector('#lane-seabed') && document.querySelector('#lane-gen .ltype')?.textContent === 'build'`, 30000), 'the filter keeps build lanes, in the URL');   // ui-pass S4: the output words moved into the story's Landed line, so the kept row is known by its type
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll with the type line and the filter');
     await pg.go(`${f.url}/?project=kestrel&tab=runs`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs' && !!document.querySelector('#node-RUN-3 .rlane a')`, 90000), 'a Runs row shows its lane');
