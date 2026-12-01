@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { ledgerConfig, ledgerFiles } from '../engine/lib/ledger.mjs';
 import { publishHome, fetchHomes, syncStatus, syncStep, publishDue, HOME_FILES } from '../engine/lib/sync.mjs';
 import { sendMail, listMail } from '../engine/lib/mail.mjs';
+import { homeCaps } from '../engine/lib/homecaps.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const META = path.resolve('engine/bin/norn.mjs');
@@ -42,10 +43,10 @@ const tree = (dir, ref) => g(dir, 'ls-tree', '-r', '--name-only', ref).out.split
 
 test('sync publish: home/<id> carries exactly the shared files + copy/runs + copy/deliverables of each synced project, verbatim; pushed; a second pass is a no-op', () => {
   const remote = remoteRepo(), a = home('a', remote);
-  assert.deepEqual(HOME_FILES.map(x => x.to), ['home.json', 'records.jsonl', 'roadmap.jsonl', 'mail.jsonl', 'waivers.jsonl', 'relay.jsonl', 'copy/runs.jsonl', 'copy/deliverables.jsonl', 'seen.json']);
+  assert.deepEqual(HOME_FILES.map(x => x.to), ['home.json', 'records.jsonl', 'roadmap.jsonl', 'mail.jsonl', 'waivers.jsonl', 'relay.jsonl', 'copy/runs.jsonl', 'copy/deliverables.jsonl', 'seen.json', 'caps.json']);
   const r = publishHome(a.cfg, { now: T0 });
   assert.ok(r.sha && r.pushed, JSON.stringify(r));
-  const want = ['demo/copy/deliverables.jsonl', 'demo/copy/runs.jsonl', 'demo/home.json', 'demo/mail.jsonl', 'demo/records.jsonl', 'demo/relay.jsonl', 'demo/roadmap.jsonl', 'demo/waivers.jsonl'];
+  const want = ['demo/caps.json', 'demo/copy/deliverables.jsonl', 'demo/copy/runs.jsonl', 'demo/home.json', 'demo/mail.jsonl', 'demo/records.jsonl', 'demo/relay.jsonl', 'demo/roadmap.jsonl', 'demo/waivers.jsonl'];
   assert.deepEqual(tree(a.cfg.dir, ref('a')), want);
   assert.deepEqual(tree(remote, ref('a')), want);
   assert.equal(g(remote, 'cat-file', 'blob', 'home/a:demo/records.jsonl').out, '{"id":"Q-a-1"}');
@@ -85,6 +86,28 @@ test('sync fetch: b writes byte-identical copies of home a under <state>/homes/a
   assert.deepEqual(fs.readFileSync(path.join(b.st, 'homes', 'a', 'records.jsonl')), fs.readFileSync(path.join(a.st, 'records.jsonl')));
   assert.ok(![...ledgerFiles(b.cfg).files.keys()].some(f => f.includes('/homes/')), 'copies are not in the backup walk');
   assert.ok(g(b.cfg.dir, 'rev-parse', '-q', '--verify', ref('a', 'sync')).status === 0);
+});
+
+// header-agents S4a: the publish writes <state>/caps.json from the machine budget dispatch reads (META_ROOT/local/budget.json), only on change
+test('sync caps: a publishes its effective caps per synced project, b receives them as homes/a/caps.json; an unchanged budget publishes nothing', () => {
+  const remote = remoteRepo(), a = home('a', remote), b = home('b', remote), was = process.env.META_ROOT;
+  const meta = path.join(mkTmp('sync-caps-'), 'meta'), bf = path.join(meta, 'local', 'budget.json');
+  w(bf, JSON.stringify({ max_claude_workers: 3, max_codex: 2, max_sol: 1, project_workers: { demo: { reserve_claude_workers: 1 } } }));
+  process.env.META_ROOT = meta;
+  try {
+    assert.ok(publishHome(a.cfg, { now: T0 }).pushed);
+    assert.ok(!fs.existsSync(path.join(a.meta, 'state', 'solo', 'caps.json')), 'a solo project publishes no caps');
+    assert.deepEqual(publishHome(a.cfg, { now: T0 + 60000 }), { noop: true }, 'the same caps: nothing to publish');
+    assert.equal(homeCaps(b.st, 'a'), null, 'not fetched yet');
+    fetchHomes(b.cfg, { now: T0 });
+    assert.deepEqual(fs.readFileSync(path.join(b.st, 'homes', 'a', 'caps.json')), fs.readFileSync(path.join(a.st, 'caps.json')));
+    const c = homeCaps(b.st, 'a');
+    assert.deepEqual({ ...c, at: null }, { at: null, home: 'a', project: 'demo', max_claude_workers: 3, merge_workers: 1, max_codex: 2, accounts: { max_sol: 1 }, reserve: 1, ceiling: 3 });
+    w(bf, JSON.stringify({ max_claude_workers: 4 }));
+    assert.ok(publishHome(a.cfg, { now: T0 + 120000 }).sha, 'a changed cap is published');
+    fetchHomes(b.cfg, { now: T0 + 120000 });
+    assert.equal(homeCaps(b.st, 'a').max_claude_workers, 4);
+  } finally { if (was === undefined) delete process.env.META_ROOT; else process.env.META_ROOT = was; }
 });
 
 test('sync publish offline: the commit stays local and the next pass pushes it (fast-forward only)', () => {
@@ -165,7 +188,7 @@ test('norn sync publish | fetch | status: the CLI over machine.json ledger.remot
   let r = run(a, 'publish');
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /published home\/a [0-9a-f]{10}, pushed/);
   r = run(b, 'fetch');
-  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /fetched 1 home \(a\), 8 copies written/);
+  assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /fetched 1 home \(a\), 9 copies written/);
   r = run(b, 'status');
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /home b/); assert.match(r.stdout, /fetched 20\d\d-/); assert.ok(!r.stdout.includes(FAKE_TOPIC));
   r = run(b, 'bogus');
