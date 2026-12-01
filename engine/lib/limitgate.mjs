@@ -21,6 +21,7 @@ import { BUILTIN } from './executors.mjs';
 import { loadCatalogue, modelInfo, defaultModel } from './models.mjs';
 import { withDefaults, merged } from './policy.mjs';
 import { loadProject, loadMachine, metaRoot } from './config.mjs';
+import { modelHold } from './usageguard.mjs';
 
 const OPENS = ['done', 'stopped', 'handoff', 'nudged'];
 export const LIMIT_GRACE_MS = 120000;
@@ -47,9 +48,9 @@ const familyOf = model => (model ? modelInfo(loadCatalogue(), model).family : nu
 /**
  * The model family run spec `spec` launches on: spec.model, else (when the spec says what it is launched for: a project, a budget, a
  * lane or a class) the launch default of its executor (models.mjs defaultModel, the one resolver). The check-in's bare { executor }
- * resolves to none, so only a family entry refuses it (stage 1b passes its model).
+ * resolves to none, so only a family entry refuses it (stage 1b passes its model). The one resolver: the usage guard's model hold too.
  */
-function specModel(spec) {
+export function specModel(spec) {
   if (spec.model) return familyOf(spec.model);
   if (!(spec.project || spec.budget || spec.lane || spec.cls || spec.class)) return null;
   return familyOf(defaultModel(spec.executor, { project: typeof spec.project === 'object' ? spec.project : undefined, budget: spec.budget || {} }).model);
@@ -126,8 +127,11 @@ function familyRefusal(spec, l, all) {
 // start record's `fallback`). wait, no setting, a target with no executable here, or a target itself closed = unchanged: limitRefusal
 // then refuses / holds it with the model's words. An explicit --model fable is routed work too (no flag forces the closed model).
 const machineExe = harness => { try { const mf = path.join(metaRoot(), 'local', 'machine.json'); return fs.existsSync(mf) ? loadMachine(mf)?.[harness]?.exe : undefined; } catch { return undefined; } };
+// model-limits S2b (PLAN-S2 4.3): a model the usage guard holds (usageguard.modelHold: its reading at weekly_stop_pct) is routed the
+// same way, why `usage guard: Fable 96.0 % >= 95 %`, until the weekly reset on its STATUS line. A model with no reading (unknown) waits.
+const guardHold = o => { const h = modelHold(o, o.state); return h && !h.unknown ? { model: h.model, line: `usage guard: ${h.label} ${h.reading} % >= ${h.stop} %`, reset: h.reset } : null; };
 export function limitFallback(o, { now = o.now, limits, exeOf = machineExe } = {}) {
-  const ml = modelLimit(o.state, o, { now, limits });
+  const ml = modelLimit(o.state, o, { now, limits }) || guardHold(o);
   if (!ml) return o;
   const to = fallbackSetting(o, ml.model);
   if (!to || to === 'wait') return o;
@@ -136,7 +140,7 @@ export function limitFallback(o, { now = o.now, limits, exeOf = machineExe } = {
     : Object.hasOwn(BUILTIN, to) ? { ...o, ...fb, executor: to, model: BUILTIN[to].model, exe: to === 'fake' ? o.exe : exeOf(BUILTIN[to].harness), provider: undefined }
     : { ...o, ...fb, executor: 'claude', agent: to, model: defaultModel('claude', { budget: o.budget || {} }).model, exe: o.executor === 'claude' ? o.exe : exeOf('claude'), provider: undefined };
   if (next.executor !== 'fake' && !next.exe) return o;   // the target is not set up on this machine: it waits
-  return limitRefusal(o.state, next, { now, limits }) ? o : next;
+  return limitRefusal(o.state, next, { now, limits }) || modelHold(next, next.state) ? o : next;   // the target closed or held too: it waits
 }
 // the launch spec of run `run` (its fallback setting is the one its project had): none = the defaults
 const specOf = (state, run) => { try { return JSON.parse(fs.readFileSync(path.join(state, 'runs', run + '.spec.json'), 'utf8')); } catch { return {}; } };

@@ -72,6 +72,14 @@ function usageWords(t, { billing, status }) {
     return W('usage', `held: weekly usage at the stop (${m[1]} % of ${m[2]} %)`, { reason: `the week's usage (${m[1]} %) reached the weekly stop (${m[2]} %)`, setting: 'weekly_stop_pct',
       clears: reset ? `by itself at the weekly reset (${hhmm(reset)})` : 'by itself at the weekly reset', fix: 'wait for the reset, or raise the weekly stop (Settings)' });
   }
+  // model-limits S2b (usageguard.modelHold): a calibrated model's reading at the weekly stop holds that model's work only
+  if ((m = t.match(/^usage: (\S+) ([\d.]+) % >= guard ([\d.]+) %$/))) {
+    const reset = status.match(/reset (\d{4}-\d\d-\d\dT\d\d:\d\dZ)/)?.[1] ?? null;
+    return W('usage', `held: ${m[1]} usage at the stop (${m[2]} % of ${m[3]} %)`, { reason: `the week's ${m[1]} usage (${m[2]} %) reached the weekly stop (${m[3]} %)`, setting: 'weekly_stop_pct',
+      clears: reset ? `by itself at the weekly reset (${hhmm(reset)})` : 'by itself at the weekly reset', fix: `wait for the reset, or route ${m[1]} work elsewhere (policy.fallbacks)` });
+  }
+  if ((m = t.match(/^usage: (\S+) unknown$/))) return W('usage', `held: ${m[1]} usage not measured`, { reason: `${m[1]} is calibrated, but STATUS.md has no ${m[1]} reading, and the usage guard holds work it cannot measure`,
+    setting: `model_calib.${m[1].toLowerCase()}.pct`, fix: `run norn status (the tick writes the reading every pass); a calibration under 10 % gives no reading: calibrate ${m[1]} again at >= 10 %`, extra: { command: 'norn status' } });
   if ((m = t.match(/^usage: api spend \$([\d.]+) in 24 h >= cap \$([\d.]+)$/))) return W('usage', `held: API spend $${m[1]} in 24 h reached the $${m[2]} daily cap`,
     { reason: `API spend ($${m[1]} in the last 24 h) reached the $${m[2]} daily cap`, setting: 'api_usd_per_day', clears: 'by itself as the last 24 h of spend falls under the cap', fix: 'wait, or raise or clear the API daily cap (Settings)' });
   return null;
