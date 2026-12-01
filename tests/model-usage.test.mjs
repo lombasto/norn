@@ -64,15 +64,19 @@ test('(b) Fable calibrated at 40 % with 400M Fable cache reads in [week start, T
   assert.match(line(s.text, /^- since calibration/), /= 7\.00 %; by model: Fable 50\.0M, Opus 20\.0M$/, 'the weekly since line: the families with cache reads, biggest first');
 });
 
-test('(c) a reading under 10 % gives "too little" and no number', () => {
+test('(c) a reading under 10 % is "too little": no rate, it reads its calibrated per cent while its week lasts (DEC-a-821), 0 % in a later week', () => {
   const ws = R + 7 * D, T = ws + 3 * D, now = T + 2 * H;
   const fx = fixture([[T - 2 * H, 400e6, FABLE], [T + H, 50e6, FABLE]]);
   const b = budget({ ...weekly(T), ...fableCalib(8, T) });
   const fable = modelReadings({ budget: b, projectsDir: fx.projectsDir, usageJson: {} }, new Date(now)).models[0];
-  assert.equal(fable.state, 'too little'); assert.equal(fable.reading, null);
+  assert.equal(fable.state, 'too little'); assert.equal(fable.reading, null); assert.equal(fable.asCalibrated, 8);
   const l = line(status(fx, b, now).text, /^- model reading fable:/);
-  assert.equal(l, `- model reading fable: Fable 8 % at ${iso(T)} (a reading under 10 % cannot set the rate: calibrate again at >= 10 %)`);
+  assert.equal(l, `- model reading fable: Fable 8 % as calibrated at ${iso(T)} (does not advance: no rate yet; a reading under 10 % cannot set the rate: calibrate again at >= 10 %); reset ${utcMin(ws + 7 * D)}`);
   assert.doesNotMatch(l, /~/);
+  const later = ws + 7 * D + 2 * H, next = modelReadings({ budget: b, projectsDir: fx.projectsDir, usageJson: {} }, new Date(later)).models[0];
+  assert.equal(next.state, 'too little'); assert.equal(next.asCalibrated, 0);
+  assert.equal(line(status(fx, b, later).text, /^- model reading fable:/),
+    `- model reading fable: Fable 0 % (new week; calib 8 % at ${iso(T)} no longer counts; no rate yet: calibrate again at >= 10 %); reset ${utcMin(ws + 14 * D)}`);
 });
 
 test('(d) no model_calib: every model "not calibrated", the weekly lines as without the feature; API billing prints neither', () => {

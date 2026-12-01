@@ -1,10 +1,11 @@
 // CHECKIN-V2 piece 0 (GT-PARITY-PLAN sec. 0 FINDING): ONE home for "may this run start now on the account's usage" - the weekly
-// guard (budget.weekly_stop_pct vs STATUS "estimated weekly now") and the usage-rate cap (STATUS RATE_OK, when the budget has a
+// guard (budget.weekly_stop_pct vs STATUS "estimated weekly now", and model-limits S2b: vs each calibrated model's reading) and the usage-rate cap (STATUS RATE_OK, when the budget has a
 // cap). The queue fill applies both to every run on the Claude account (a MERGE stage is exempt from RATE_OK only: NORN-WATCH S4,
 // DEC-688); the HANDOFF auto-resume applies the guard (supervisor.mjs, its rule since S1). An unknown value refuses (fail closed).
 import fs from 'node:fs';
 import path from 'node:path';
 import { isApi, apiRefusal } from './billing.mjs';
+import { loadCatalogue, modelInfo, defaultModel } from './models.mjs';
 
 export const isMergeStage = stage => String(stage ?? '').toUpperCase() === 'MERGE';
 // a LANDING stage: a MERGE, or the resolve run that brings a branch up to main (landing priority, merge slot; it never hands off)
@@ -21,17 +22,51 @@ export function usageRefusal(spec, state, { rate = true, now = Date.now() } = {}
   const wantGuard = typeof B.weekly_stop_pct === 'number';
   const wantRate = rate && typeof B.usage_rate_cap_pct_per_h === 'number' && !isMergeStage(spec.stage);
   if (!wantGuard && !wantRate) return null;
-  let txt = '';
-  try { txt = fs.readFileSync(spec.statusFile || path.join(state, 'STATUS.md'), 'utf8'); } catch { /* unknown below */ }
-  if (wantGuard) {
-    const m = txt.match(/estimated weekly now ~([\d.]+) %/);
-    if (!m) return 'weekly unknown';
-    if (Number(m[1]) >= B.weekly_stop_pct) return `weekly ${m[1]} % >= guard ${B.weekly_stop_pct} %`;
-  }
-  if (wantRate) {
-    const m = txt.match(/^RATE_OK=([01])\b/m);
-    if (!m) return 'RATE_OK unknown';
-    if (m[1] === '0') return 'RATE_OK=0';
-  }
-  return null;
+  const txt = statusText(spec, state);
+  return (wantGuard && guardRefusal(spec, state, txt)) || (wantRate && rateRefusal(txt)) || null;
+}
+// the weekly guard: the week's reading, then (model-limits S2b) the reading of the spec's model, each against weekly_stop_pct
+function guardRefusal(spec, state, txt) {
+  const stop = spec.budget.weekly_stop_pct, m = txt.match(/estimated weekly now ~([\d.]+) %/);
+  if (!m) return 'weekly unknown';
+  if (Number(m[1]) >= stop) return `weekly ${m[1]} % >= guard ${stop} %`;
+  const h = modelHold(spec, state, { txt });
+  return h && (h.unknown ? `${h.label} unknown` : `${h.label} ${h.reading} % >= guard ${h.stop} %`);
+}
+function rateRefusal(txt) {
+  const m = txt.match(/^RATE_OK=([01])\b/m);
+  return !m ? 'RATE_OK unknown' : m[1] === '0' ? 'RATE_OK=0' : null;
+}
+/** the catalogue family of a model value ('fable', 'claude-opus-5-5' -> 'opus'); null = none given */
+export const familyOf = model => (model ? modelInfo(loadCatalogue(), model).family : null);
+/**
+ * The model family run spec `spec` launches on: spec.model, else (when the spec says what it is launched for: a project, a budget, a
+ * lane or a class) the launch default of its executor (models.mjs defaultModel, the one resolver). The check-in's bare { executor }
+ * resolves to none, so only a family entry refuses it (stage 1b passes its model). The one resolver of a spec's family: the limit gate's
+ * model entries (limitgate.mjs) and the model hold below. It lives here, not in limitgate.mjs: limitgate -> records -> checkinguards ->
+ * usageguard, so the guard importing limitgate would close a cycle.
+ */
+export function specModel(spec) {
+  if (spec.model) return familyOf(spec.model);
+  if (!(spec.project || spec.budget || spec.lane || spec.cls || spec.class)) return null;
+  return familyOf(defaultModel(spec.executor, { project: typeof spec.project === 'object' ? spec.project : undefined, budget: spec.budget || {} }).model);
+}
+// family `fam` has a calibration STATUS reads (pct + time_utc: status.modelReadings' rule)
+const calibrated = (B, fam) => { const c = fam ? B.model_calib?.[fam] : null; return Number.isFinite(c?.pct) && Number.isFinite(Date.parse(c?.time_utc ?? '')); };
+const statusText = (spec, state) => { try { return fs.readFileSync(spec.statusFile || path.join(state, 'STATUS.md'), 'utf8'); } catch { return ''; } };   // unreadable = unknown
+/**
+ * model-limits S2b (PLAN-S2 4.3): the hold of spec `spec`'s model (its family: specModel above) at the weekly stop, else null.
+ * Only a calibrated family (budget model_calib.<family> with pct + time_utc, the rule STATUS lists it by) is held: calibrating opts in.
+ * { model, label, reading (the STATUS text, '96.0'), stop (weekly_stop_pct), reset (the line's reset, or null) } at or over the stop, plus
+ * calibratedAt (the calibration time) when the reading is as calibrated (no rate yet, DEC-a-821: STATUS prints it without the ~);
+ * { model, label, unknown: true } only when STATUS has no line for it (fail closed, as 'weekly unknown'). API billing: none (no weekly).
+ */
+export function modelHold(spec, state, { txt } = {}) {
+  const B = spec?.budget || {}, fam = typeof B.weekly_stop_pct === 'number' && !isApi(B) ? specModel(spec) : null;
+  if (!calibrated(B, fam)) return null;
+  const line = (txt ?? statusText(spec, state)).match(new RegExp(`^- model reading ${fam}: (.*)$`, 'm'))?.[1] ?? '';
+  const m = line.match(/^(\S+) ~?([\d.]+) %( as calibrated at (\S+))?/), label = m?.[1] ?? fam.charAt(0).toUpperCase() + fam.slice(1);
+  if (!m) return { model: fam, label, unknown: true };   // no line (STATUS unreadable, or written by an older engine): not measured
+  if (Number(m[2]) < B.weekly_stop_pct) return null;
+  return { model: fam, label, reading: m[2], stop: B.weekly_stop_pct, reset: line.match(/reset (\d{4}-\d\d-\d\dT\d\d:\d\dZ)/)?.[1] ?? null, ...(m[4] ? { calibratedAt: m[4] } : {}) };
 }

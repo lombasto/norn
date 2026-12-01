@@ -10,6 +10,8 @@ import { startRun, queueRun, readiness, classifyLimit, RunRefused } from '../eng
 import { limitPatterns } from '../engine/lib/executors.mjs';
 import { limitRefusal, openLimits, limitLines, limitModelOf, limitFallback } from '../engine/lib/limitgate.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
+import { usageRefusal, modelHold } from '../engine/lib/usageguard.mjs';
+import { waitWords } from '../engine/lib/waitwords.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -165,4 +167,90 @@ test('model limits: an executor or role fallback names that executor; wait or a 
   o2.end('fake', 'opus', 'limit', { limitModel: 'opus' });
   const held = o2.opts({ model: 'fable', now: BEFORE });
   assert.equal(limitFallback(held, { now: BEFORE }), held, 'Opus closed too: it waits');
+});
+
+// ---------- 5. the usage guard per model (S2b, PLAN-S2 4.3) ----------
+// STATUS as S2a writes it: the weekly at 80 %, Fable at 96 %; the stop is the weekly's (weekly_stop_pct 95), applied to a calibrated model
+const CALIB = { fable: { pct: 50, time_utc: '2026-11-30T09:00:00Z' } };
+const STATUS_96 = '## Usage\n- estimated weekly now ~80.0 % (calib 70 %); reset 2026-12-02T14:00Z\n'
+  + '- model reading fable: Fable ~96.0 % (calib 50 % at 2026-11-30T09:00:00Z; Fable cache reads 460.0M since then at 10.0M per 1 %); reset 2026-12-02T14:00Z\n'
+  + '- model readings not calibrated: haiku, sonnet, opus (norn calib --pct N --model <family>, or Settings > Usage calibration)\n';
+function guarded(d, { calib = CALIB, status = STATUS_96 } = {}) {
+  const statusFile = path.join(d.t, 'STATUS.md');
+  fs.writeFileSync(statusFile, status);
+  const budget = { max_claude_workers: 2, weekly_stop_pct: 95, ...(calib ? { model_calib: calib } : {}) }, budget_file = path.join(d.t, 'budget.json');
+  fs.writeFileSync(budget_file, JSON.stringify(budget));   // the fill reads the budget of NOW (runs.liveBudget)
+  return o => d.opts({ statusFile, budget, budget_file, ...o });
+}
+
+test('model guard: a Fable spec over the stop is held with the Fable words; an Opus spec runs', () => {
+  const d = sandbox(), g = guarded(d);
+  assert.equal(usageRefusal(g({ model: 'fable' }), d.state), 'Fable 96.0 % >= guard 95 %');
+  assert.equal(usageRefusal(g({ model: 'opus' }), d.state), null);
+  assert.deepEqual(modelHold(g({ model: 'fable' }), d.state), { model: 'fable', label: 'Fable', reading: '96.0', stop: 95, reset: '2026-12-02T14:00Z' });
+  assert.equal(modelHold(g({ model: 'opus' }), d.state), null);
+  const under = guarded(sandbox(), { status: STATUS_96.replace('~96.0', '~94.0') });
+  assert.equal(usageRefusal(under({ model: 'fable' }), d.state), null, 'under the stop: it runs');
+});
+
+test('model guard: Fable work over the stop starts on opus-xhigh with the why; with wait it is held by the guard', async () => {
+  const d = sandbox(), g = guarded(d), o = g({ model: 'fable', now: BEFORE });
+  const to = limitFallback(o, { now: BEFORE });
+  assert.equal(to.model, 'opus');
+  assert.equal(to.effort, 'xhigh');
+  assert.deepEqual(to.limitFallback, { from: 'fable', to: 'opus-xhigh', why: 'usage guard: Fable 96.0 % >= 95 %', until: '2026-12-02T14:00Z' });
+  assert.equal(usageRefusal(to, d.state), null, 'the rerouted spec meets the guard on Opus');
+  const r = startRun(o);
+  assert.deepEqual(d.item(r.run).data.fallback, { from: 'fable', to: 'opus-xhigh', why: 'usage guard: Fable 96.0 % >= 95 %', until: '2026-12-02T14:00Z' });
+  assert.equal((await d.ended(r.run)).end.outcome, 'done');
+  const w = sandbox({ fallback: 'wait' }), gw = guarded(w), ow = gw({ model: 'fable', now: BEFORE });
+  assert.equal(limitFallback(ow, { now: BEFORE }), ow, 'wait: unchanged');
+  assert.equal(usageRefusal(ow, w.state), 'Fable 96.0 % >= guard 95 %');
+  const { run } = queueRun(gw({ model: 'fable' }));
+  const row = readiness(w.state, { now: BEFORE }).find(x => x.id === run);
+  assert.ok(row.terms.includes('usage: Fable 96.0 % >= guard 95 %'), row.terms.join('; '));
+});
+
+// round 2 (DEC-a-821): a calibrated model with no rate reads its calibrated per cent while its week lasts, 0 % in a later week (STATUS knows the week)
+const asCalib = (pct, line) => ({ calib: { fable: { pct, time_utc: '2026-11-30T09:00:00Z' } }, status: STATUS_96.replace(/^- model reading fable:.*$/m, '- model reading fable: ' + line) });
+const NO_RATE = ' (does not advance: no rate yet; a reading under 10 % cannot set the rate: calibrate again at >= 10 %); reset 2026-12-02T14:00Z';
+test('model guard: calibrated 5 % with no rate inside this week reads 5 %: a Fable spec starts', () => {
+  const d = sandbox(), g = guarded(d, asCalib(5, 'Fable 5 % as calibrated at 2026-11-30T09:00:00Z' + NO_RATE)), o = g({ model: 'fable', now: BEFORE });
+  assert.equal(usageRefusal(o, d.state), null);
+  assert.equal(modelHold(o, d.state), null);
+  assert.equal(limitFallback(o, { now: BEFORE }), o, 'unchanged: it runs on Fable');
+});
+test('model guard: calibrated 96 % with no rate inside this week is held at the stop, routed to the fallback; the words say as calibrated', () => {
+  const st = asCalib(96, 'Fable 96 % as calibrated at 2026-11-30T09:00:00Z' + NO_RATE), d = sandbox(), g = guarded(d, st), o = g({ model: 'fable', now: BEFORE });
+  assert.equal(usageRefusal(o, d.state), 'Fable 96 % >= guard 95 %');
+  assert.deepEqual(modelHold(o, d.state), { model: 'fable', label: 'Fable', reading: '96', stop: 95, reset: '2026-12-02T14:00Z', calibratedAt: '2026-11-30T09:00:00Z' });
+  const to = limitFallback(o, { now: BEFORE });
+  assert.equal(to.model, 'opus');
+  assert.deepEqual(to.limitFallback, { from: 'fable', to: 'opus-xhigh', why: 'usage guard: Fable 96 % >= 95 %', until: '2026-12-02T14:00Z' });
+  const w = sandbox({ fallback: 'wait' }), gw = guarded(w, st), ow = gw({ model: 'fable', now: BEFORE });
+  assert.equal(limitFallback(ow, { now: BEFORE }), ow, 'wait: unchanged');
+  const { run } = queueRun(gw({ model: 'fable' }));
+  const row = readiness(w.state, { now: BEFORE }).find(x => x.id === run);
+  assert.ok(row.terms.includes('usage: Fable 96 % >= guard 95 %'), row.terms.join('; '));
+  const words = waitWords('usage: Fable 96 % >= guard 95 %', { status: st.status });
+  assert.match(words.reason, /as calibrated at 2026-11-30T09:00:00Z and does not advance \(no rate yet\)/);
+  assert.match(words.fix, /calibrate Fable again with today's per cent/);
+});
+test('model guard: calibrated 96 % with no rate in an EARLIER week reads 0 %: a Fable spec starts', () => {
+  const d = sandbox(), g = guarded(d, asCalib(96, 'Fable 0 % (new week; calib 96 % at 2026-11-20T09:00:00Z no longer counts; no rate yet: calibrate again at >= 10 %); reset 2026-12-02T14:00Z'));
+  const o = g({ model: 'fable', now: BEFORE });
+  assert.equal(usageRefusal(o, d.state), null);
+  assert.equal(limitFallback(o, { now: BEFORE }), o);
+});
+
+test('model guard: a model nobody calibrated is never held by a reading; calibrated with no line = Fable unknown (fail closed)', () => {
+  const d = sandbox(), none = guarded(d, { calib: null, status: STATUS_96.replace('~96.0', '~199.0') });
+  assert.equal(usageRefusal(none({ model: 'fable' }), d.state), null);
+  assert.equal(modelHold(none({ model: 'fable' }), d.state), null);
+  const o = none({ model: 'fable', now: BEFORE });
+  assert.equal(limitFallback(o, { now: BEFORE }), o);
+  const gone = guarded(sandbox(), { status: STATUS_96.replace(/^- model reading fable:.*\n/m, '') });
+  assert.equal(usageRefusal(gone({ model: 'fable' }), d.state), 'Fable unknown');
+  assert.deepEqual(modelHold(gone({ model: 'fable' }), d.state), { model: 'fable', label: 'Fable', unknown: true });
+  assert.equal(usageRefusal(gone({ model: 'opus' }), d.state), null, 'another model runs on');
 });
