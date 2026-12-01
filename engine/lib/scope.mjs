@@ -9,8 +9,9 @@
 // TEST-GOVERNANCE S1 (DIR-23, owner Q-26 / Q-28) + test-diet S1: the same hook applies policy.tests (testpolicy.mjs testsCheck) in every
 // claude run - a worker, a MERGE, a check-in, a resumed run whose hand-off says "then one full suite": no full suite, no test past the
 // run's test budget, no browser test, node tests through `norn tests run`. A run whose project has the scope guard off still gets the
-// hook for those checks (guardSettings) unless policy.tests leaves nothing to check (testsFree). The full suite runs in CI (GitHub) and
+// hook for those checks (guardSettings). The full suite runs in CI (GitHub) and
 // `norn tests measure`, neither of which is a claude run, so no run kind needs an exemption.
+// RM-a-90: the hook also refuses a tree kill (killCheck) in every claude run, so a run always gets it for its shell tools.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -57,11 +58,10 @@ export function scopeSettings(spec, hook) {
   return { permissions: { deny: ['Bash', 'PowerShell'].flatMap(t => rules.map(r => `${t}(${r})`)), blockWritesOutsideWorkingDirectories: true },
     hooks: { PreToolUse: [{ matcher: SCOPE_TOOLS, hooks: [hook] }] } };
 }
-/** the guard part of a run's --settings from its project's CURRENT policy: the whole scope guard (scopeOnFor), else the hook alone for
- *  policy.tests (shell tools only) unless it leaves nothing to check, else undefined */
+/** the guard part of a run's --settings from its project's CURRENT policy: the whole scope guard (scopeOnFor), else the hook alone for the
+ *  shell tools (policy.tests and the tree-kill refusal, killCheck) */
 export function guardSettings(policy, spec, hook) {
-  if (scopeOnFor(policy, spec)) return scopeSettings(spec, hook);
-  return testsFree(testsPolicy(policy)) ? undefined : { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [hook] }] } };
+  return scopeOnFor(policy, spec) ? scopeSettings(spec, hook) : { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [hook] }] } };
 }
 /** a shell call against policy.tests (testpolicy.mjs testsCheck) -> the refusal reason, else null. Only for a test command under a budget:
  *  the run's test time comes from its transcript (the payload's transcript_path), its failed test files and its rerun past the budget from
@@ -246,6 +246,36 @@ function checkRm(ws, cwd, c, env) {
   return null;
 }
 
+// ---------- RM-a-90 (MAIL-a-470): no tree kill from a run ----------
+// Windows records a parent pid and never checks it again; Git Bash `kill <pid>` on a native process and `taskkill /T` end every process
+// whose recorded parent is that pid. A supervisor's starter (a tick) is gone, its pid free: a worker's kill of its own test server took a
+// live supervisor and its run (sappers RUN-438 / RUN-440). Norn's own tree kills walk with the age check (killtree.mjs); a worker ends one process.
+const SAFE_KILL = 'end that one process with `taskkill /PID <windows pid> /F` (in Git Bash: `taskkill //PID <pid> //F`; the Windows pid, e.g. from `tasklist`) - one process, no tree';
+/** a shell call that kills by recorded parent pids (Bash: Git Bash kill <pid>; any shell: taskkill /T) -> the refusal reason, else null */
+export function killCheck(p) {
+  const t = p?.tool_name, cmd = p?.tool_input?.command;
+  return (t === 'Bash' || t === 'PowerShell') && typeof cmd === 'string' ? killIn(cmd, t === 'Bash') : null;
+}
+function killIn(cmd, bash, depth = 0) {
+  for (let ws of segments(String(cmd))) {
+    while (ws.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[0]) || WRAP.has(base(ws[0])))) ws = ws.slice(1);
+    if (!ws.length) continue;
+    const name = base(ws[0]);
+    if (SHELLS.test(name) && depth < 4) {
+      const i = ws.findIndex((x, k) => k > 0 && /^-(c|command)$/i.test(x));
+      if (i > 0 && ws[i + 1] !== undefined) { const r = killIn(ws.slice(i + 1).join(' '), !/^(powershell|pwsh)$/.test(name), depth + 1); if (r) return r; }
+      continue;
+    }
+    const tk = ws.findIndex(x => base(x) === 'taskkill');   // cmd /c taskkill ... too
+    if ((tk === 0 || (tk > 0 && name === 'cmd')) && ws.slice(tk + 1).some(x => /^(\/\/?|-)t$/i.test(x)))
+      return `taskkill /T ends every process whose recorded parent pid is that pid - Windows never re-checks it, so a reused pid takes Norn's live supervisors and their runs: ${SAFE_KILL}`;
+    // Git Bash kill (PowerShell's kill is Stop-Process: one process); a job spec (%1), a list (-l) and a probe (-0) kill nothing by pid
+    if (bash && name === 'kill' && !ws.includes('-0') && ws.slice(1).some(x => !x.startsWith('-') && !x.startsWith('%')))
+      return `Git Bash kill <pid> ends that process and every process whose recorded parent pid is it - a reused pid takes Norn's live supervisors and their runs: ${SAFE_KILL}`;
+  }
+  return null;
+}
+
 /** one PreToolUse payload { tool_name, tool_input, cwd } against scopeOf(spec) -> the refusal reason, or null */
 export function checkTool(p, c, env = process.env) {
   const t = p?.tool_name, i = p?.tool_input || {};
@@ -264,7 +294,7 @@ export function scopeCheck({ state, run, payload, env = process.env }) {
   try {
     spec = readSpec(state, run);
     const pol = spec.ctx_from ? specPolicy(spec) : null;
-    why = testsHook(payload, pol, spec.worktree, { run, state }) ?? (pol === null || scopeOnFor(pol, spec) ? checkTool(payload, scopeOf(spec), env) : null);
+    why = killCheck(payload) ?? testsHook(payload, pol, spec.worktree, { run, state }) ?? (pol === null || scopeOnFor(pol, spec) ? checkTool(payload, scopeOf(spec), env) : null);
   }
   catch (e) {
     const what = !spec ? 'spec' : e.path && spec.brief && path.resolve(e.path) === path.resolve(spec.brief) ? 'brief' : 'brief or policy';

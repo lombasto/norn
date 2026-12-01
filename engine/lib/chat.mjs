@@ -27,6 +27,7 @@ import { tryDigest } from './digest.mjs';
 import { renderDigest } from './views.mjs';
 import { checkMail } from './mail.mjs';
 import { profileOf } from './launchpolicy.mjs';
+import { killTree as killPidTree } from './killtree.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CHAT_PROMPT = path.join(HERE, '..', 'prompts', 'CHAT.md');
@@ -190,7 +191,7 @@ function dropLease(p) {
 
 const NOTE_KINDS = new Set(['approval', 'verdict', 'done', 'show']);
 const killTree = child => {
-  if (process.platform === 'win32') spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
+  if (process.platform === 'win32') killPidTree(child.pid, { killer: `chat pid ${process.pid}`, reason: 'controller turn stopped: no exit within the grace' });   // RM-a-90: the one walk, never taskkill /T
   else child.kill('SIGKILL');
 };
 
