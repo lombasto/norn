@@ -176,7 +176,7 @@ export function defaultModel(executor, { project, budget = {}, cat = BUILT_IN } 
 const offeredClaude = cat => cat.models.filter(m => m.harness === 'claude' && m.offered !== false);
 /** the values a worker row offers (claude_model, the staged-merge model; `norn run --model` on claude): every Claude alias, then every offered Claude id */
 export const workerModels = cat => [...Object.keys(cat.aliases?.claude || {}), ...offeredClaude(cat).map(m => m.id)];
-/** the values the check-in, minor check-in and chat rows offer: the Claude ids marked `coordinator` (owner Q2: no Fable there) */
+/** the values the check-in, minor check-in and chat rows offer: the Claude ids marked `coordinator` (Opus, Sonnet and Fable: Q-a-112) */
 export const coordinatorModels = cat => offeredClaude(cat).filter(m => m.coordinator).map(m => m.id);
 export const isCoordinatorModel = (cat, m) => coordinatorModels(cat).includes(m);
 /** the newest offered Claude id of each family, in the catalogue's family order (lowest first): the minimum worker model's choices */

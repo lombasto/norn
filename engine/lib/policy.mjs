@@ -9,6 +9,7 @@ import { ADAPTERS } from './harness/index.mjs';
 import { floorOf, floorText, modelBelow, effortBelow, claudeRank, CHECKIN_FLOOR_TEXT, checkinBelow } from './floor.mjs';
 import { BILLING_NAMES, isApi, usdCap } from './billing.mjs';
 import { SHARE_KEY, RESERVE, CEILING, sharesProblem } from './share.mjs';
+import { priceOf } from './livecost.mjs';
 import { BUILT_IN, modelInfo, labelOf, routingModels, defaultModel, workerModels, coordinatorModels, newestPerFamily, modelChip } from './models.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,8 +17,13 @@ import { randomUUID } from 'node:crypto';
 const EFFORTS=['low','medium','high','xhigh'];
 const OPUS=BUILTIN.claude.model,SOL=BUILTIN['codex-sol'].model,CHEAP=BUILT_IN.defaults.claude_cheap;   // the default ids: the catalogue's defaults (models.mjs)
 // the model rows read the catalogue: a worker row every Claude alias and id, a coordinator row (check-in, minor check-in, chat) the
-// coordinator ids (owner Q2), the minimum worker model the newest id of each family
+// coordinator ids (Opus, Sonnet, Fable: Q-a-112), the minimum worker model the newest id of each family
 const WORKER_MODELS=workerModels(BUILT_IN),COORD_MODELS=coordinatorModels(BUILT_IN),MIN_MODELS=newestPerFamily(BUILT_IN);
+// Q-a-112: a coordinator row offering Fable says what Fable costs against Opus, from the price table (livecost PRICES), never a typed ratio
+export const FABLE_COST=(()=>{const f=priceOf('fable'),o=priceOf('opus'),lab=a=>modelInfo(BUILT_IN,a).label,by=new Map();
+  for(const [k,w] of [['input','input'],['output','output'],['cache_read','cache read']]){const r=+(f[k]/o[k]).toFixed(2);by.set(r,[...(by.get(r)||[]),w]);}
+  const parts=[...by].map(([r,ws],i)=>`${r===1?`the same${i?'':` as ${lab('opus')}`}`:`${r}x${i?'':` ${lab('opus')}`}`} per ${ws.join(' and ')} token`);
+  return `${lab('fable')} costs ${parts.join(' and ')} (list prices).`;})();
 // CHECKIN-V2 piece 4: the check-in executors = the built-ins whose harness adapter attaches the meta MCP server (caps.mcp); a
 // non-claude one runs only under checkin_executor_trial (auto-fallback to claude). The chat on adapters is H5: claude only.
 export const HARNESS_EXECUTORS=Object.keys(BUILTIN).filter(n=>n!=='fake'&&(ADAPTERS[BUILTIN[n].harness]?.caps?.mcp??'none')!=='none');
@@ -230,9 +236,9 @@ export const SETTINGS=[
   S('cadence','policy.checkin.merge_model','Staged-merge run model',en(WORKER_MODELS),'Model of the MERGE run a failed mechanical landing queues (a conflict, a red quick check or a slop block).',CHEAP,'Opus costs ~5x Sonnet per merge run.',['norn tick (engine/lib/checkins.mjs)']),
   S('cadence','policy.checkin.merge_effort','Staged-merge run effort',en(EFFORTS),'Effort of that MERGE run.','medium','Higher effort per merge multiplies with merges.',['norn tick (engine/lib/checkins.mjs)']),
   S('cadence','policy.checkin.merge_agent','Staged-merge run agent',{type:'text',pattern:'^[A-Za-z0-9._-]{0,60}$'},'Agent of that MERGE run (blank = none).','the project runner agent','—',['norn tick (engine/lib/checkins.mjs)']),
-  S('cadence','checkin_model','Check-in model',en(COORD_MODELS),`Model of the scheduled check-in and the dashboard Controller. Below ${CHECKIN_FLOOR_TEXT} the settings review warns.`,OPUS,'Opus costs ~5x Sonnet per check-in.',['checkin.ps1','dashboard Controller']),
+  S('cadence','checkin_model','Check-in model',en(COORD_MODELS),`Model of the scheduled check-in and the dashboard Controller. Below ${CHECKIN_FLOOR_TEXT} the settings review warns. ${FABLE_COST}`,OPUS,`Opus costs ~5x Sonnet per check-in. ${FABLE_COST}`,['checkin.ps1','dashboard Controller']),
   // CHECKIN-V2 piece 2 (GT-3 ruling): a MINOR wake (gate.mjs wakeClass) runs this model / effort on the reduced prompt CHECKIN-MINOR.md
-  S('cadence','checkin_minor_model','Minor check-in model',en(['',...COORD_MODELS]),'Model of a MINOR check-in (a forced quiet tick, a run start by another, the guard band): the reduced prompt engine/prompts/CHECKIN-MINOR.md; it escalates with MAJOR NEEDED. Empty = every tick is the full check-in.',CHEAP,'Opus on minor ticks costs ~5x Sonnet for ticks that mostly act on nothing.',['norn tick (engine/lib/tick.mjs)']),
+  S('cadence','checkin_minor_model','Minor check-in model',en(['',...COORD_MODELS]),`Model of a MINOR check-in (a forced quiet tick, a run start by another, the guard band): the reduced prompt engine/prompts/CHECKIN-MINOR.md; it escalates with MAJOR NEEDED. Empty = every tick is the full check-in. ${FABLE_COST}`,CHEAP,`Opus on minor ticks costs ~5x Sonnet for ticks that mostly act on nothing. ${FABLE_COST}`,['norn tick (engine/lib/tick.mjs)']),
   S('cadence','checkin_minor_effort','Minor check-in effort',en(EFFORTS),'Effort of a MINOR check-in.','medium','Higher effort per minor tick multiplies with their count.',['norn tick (engine/lib/tick.mjs)']),
   S('cadence','checkin_effort','Check-in effort',en(EFFORTS),`Effort of the check-in. Below ${CHECKIN_FLOOR_TEXT} the settings review warns.`,'medium','Higher effort per check-in multiplies with the interval.',['checkin.ps1','dashboard Controller']),
   // META-CHECKIN-GATE: norn tick wakes the LLM check-in only on a material change (engine/lib/gate.mjs); a slow forced check-in stays
@@ -246,7 +252,7 @@ export const SETTINGS=[
   // META-CONTROLLER C5 (SPEC sec. 4 + 8 C5 row): the controller chat's rows - read live by the dashboard (the next message) and the MCP server
   // (every call); no restart. A model / effort / raw-shell change restarts an idle chat process on the next message (same session, resumed).
   S('cadence','chat_executor','Chat harness',en(CHAT_EXECUTORS),'Executor (harness) of the controller chat (the Home thread) and the Ask box.','claude','Other harnesses open with C7 (chat on adapters).',['dashboard Home chat']),
-  S('cadence','chat_model','Chat model',en(['',...COORD_MODELS]),'Model of the controller chat. Blank = the check-in model.','(the check-in model)','Opus costs ~5x Sonnet per turn; the chat is lazy, so an idle day costs nothing.',['dashboard Home chat']),
+  S('cadence','chat_model','Chat model',en(['',...COORD_MODELS]),`Model of the controller chat. Blank = the check-in model. ${FABLE_COST}`,'(the check-in model)',`Opus costs ~5x Sonnet per turn; the chat is lazy, so an idle day costs nothing. ${FABLE_COST}`,['dashboard Home chat']),
   S('cadence','chat_effort','Chat effort',en(['',...EFFORTS]),'Effort of the controller chat. Blank = the check-in effort.','(the check-in effort)','Higher effort = more thinking tokens per turn.',['dashboard Home chat']),
   S('cadence','chat_idle_min','Chat idle stop (min)',int(1,240),'The chat process is stopped after this many idle minutes; the next message resumes the session.','15','Longer keeps the prompt cache warm between messages; an idle process holds ~200-400 MB RAM.',['dashboard Home chat']),
   S('cadence','chat_hold_min','Lane hold length (min)',int(5,240),'A controller act on a lane holds it this long (check-ins skip a held lane, exit 5); each act extends it.','30','Longer = check-ins stay off a lane the chat touched for longer.',['norn mcp (chat / controller profiles)']),

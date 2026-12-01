@@ -16,7 +16,7 @@ test('the built-in list: the 14 Claude names of 2026-11-30, the 8 listed Codex m
   for (const id of Object.values(cat.aliases.claude)) assert.ok(cl.some(m => m.id === id), id);
   assert.deepEqual(cx.map(m => m.id), ['gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']);
   assert.ok(cx.every(m => m.visibility === 'list'));
-  assert.deepEqual(cl.filter(m => m.coordinator).map(m => m.id).sort(), ['claude-opus-5-5', 'claude-sonnet-5-5']);
+  assert.deepEqual(cl.filter(m => m.coordinator).map(m => m.id).sort(), ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5']);
   assert.deepEqual(cl.filter(m => !m.tiers.includes('1m')).map(m => m.id), ['claude-haiku-4-5-20251001']);
   assert.equal(cat.defaults.claude, BUILTIN.claude.model); assert.equal(cat.defaults['codex-sol'], BUILTIN['codex-sol'].model);
   assert.equal(cat.defaults['codex-astra'], BUILTIN['codex-astra'].model);
@@ -69,8 +69,8 @@ test('the row lists: workerModels (every Claude alias and id), coordinatorModels
   const w = workerModels(cat);
   assert.deepEqual(w.slice(0, 5), ['default', 'opus', 'fable', 'sonnet', 'haiku']);
   assert.equal(w.length, 5 + 13); assert.ok(w.includes('claude-fable-5-2') && w.includes('claude-haiku-4-5-20251001') && !w.includes('gpt-6.1-sol'));
-  assert.deepEqual(coordinatorModels(cat), ['claude-opus-5-5', 'claude-sonnet-5-5']);
-  assert.ok(isCoordinatorModel(cat, 'claude-sonnet-5-5') && !isCoordinatorModel(cat, 'claude-fable-5-2') && !isCoordinatorModel(cat, 'opus'));
+  assert.deepEqual(coordinatorModels(cat), ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5'], 'Q-a-112: Fable offered too');
+  assert.ok(isCoordinatorModel(cat, 'claude-sonnet-5-5') && isCoordinatorModel(cat, 'claude-fable-5-2') && !isCoordinatorModel(cat, 'claude-fable-5-1') && !isCoordinatorModel(cat, 'opus'));
   assert.deepEqual(newestPerFamily(cat), ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2']);
   const off = { ...cat, models: cat.models.map(m => (m.id === 'claude-opus-4-6' ? { ...m, offered: false } : m)) };
   assert.ok(!workerModels(off).includes('claude-opus-4-6'), 'a model the live list no longer offers is not offered');
@@ -100,4 +100,11 @@ test('every model a preset names is in the built-in catalogue (profiles, advice,
   for (const v of [pr.default, ...Object.entries(pr.aliases).filter(([a]) => a !== 'opusplan').map(([, v]) => v)]) assert.ok(cat.models.some(m => m.id === v), v);
   for (const a of Object.keys(cat.aliases.claude).filter(a => a !== 'default')) assert.equal(pr.aliases[a], cat.aliases.claude[a], `price alias ${a}`);
   for (const m of cat.models.filter(m => m.harness === 'claude')) assert.ok(Object.keys(pr.models).some(p => m.id.startsWith(p)), `a price for ${m.id}`);
+});
+
+test('Q-a-112: a live refresh keeps Fable 5.2 a coordinator model (the flag comes from the built-in entry)', async () => {
+  const { mergeCatalogue } = await import('../engine/lib/models.mjs');
+  const models = BUILT_IN.models.filter(m => m.harness === 'claude').map(m => ({ id: m.id, label: m.label, efforts: [] }));
+  const live = mergeCatalogue(BUILT_IN, { sources: { claude: { at: '2026-12-01T00:00:00Z', ok: true, models, aliases: {} } } });
+  assert.deepEqual(coordinatorModels(live), ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5']);
 });
