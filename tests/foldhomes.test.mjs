@@ -247,7 +247,7 @@ test('T9: QUESTIONS.md lists a waiting question under Open without counting it, 
   assert.ok(block.includes(`answered here ${ans.ts}: (b); waiting for home a`), 'with the long line');
   assert.match(renderQuestions(va), /## Open \(1\)/, 'the owning home counts it');
   assert.doesNotMatch(renderQuestions(va), /waiting for home/);
-  const now = new Date('2026-12-01T12:00:00Z'), line = d => buildStatus({ state: d, now, budget: {} }).text.split('\n').find(l => l.startsWith(`- ${q} `));
+  const now = new Date('2026-12-01T12:00:00Z'), line = d => buildStatus({ state: d, now, budget: {} }).text.split(/\r?\n/).find(l => l.startsWith(`- ${q} `));
   assert.equal(line(b), `- ${q} answered here (b), waiting for home a gen: Which basin?`);
   assert.equal(line(a), `- ${q} open STALE gen: Which basin?`, 'the owning home: open, stale after a day');
 });
