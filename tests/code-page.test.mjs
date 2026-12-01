@@ -8,6 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { code, codeLoad, CODE_SUBS, mapMessage } from '../engine/dash/pages/code.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -172,6 +173,7 @@ test('the browser: Open code, History and Blame in the map\'s panel each open th
     const d = mapData({ graph: g6(), index: { files: F6.map(file => ({ file, lines: 40, tokens: 300, test_tokens: 0, lang: 'javascript' })) }, use: null, tests: new Set(), browser: new Set(), now: Date.now() });
     drawGraphMap({ state: f.pa.state, graph: g6(), data: d });
     const repo = path.join(f.root, 'repo-kestrel'); fs.mkdirSync(path.join(repo, 'app/lib'), { recursive: true }); fs.writeFileSync(path.join(repo, 'app/lib/core.mjs'), 'export const x = 1;\n');
+    for (const a of [['init', '-q'], ['add', '-A'], ['commit', '-qm', 'core']]) execFileSync('git', ['-C', repo, '-c', 'user.email=a@b.c', '-c', 'user.name=Ann', ...a], { windowsHide: true });   // S8: History and Blame have a commit
     await pg.go(`${f.url}/?project=kestrel&tab=code&sub=map`);
     await pg.until(`document.body.dataset.ready === 'code' && !!document.getElementById('code-map-frame')`, 60000);
     await pg.ev(`document.getElementById('code-map-frame').scrollIntoView()`);
@@ -185,6 +187,8 @@ test('the browser: Open code, History and Blame in the map\'s panel each open th
       await pg.ev(`document.getElementById('srcview').hidden = true`);
       await inFrame(pg, `document.querySelector('#panel button[data-view="${view}"]').click()`);
       await pg.until(`!document.getElementById('srcview').hidden && document.getElementById('srcview-head').textContent.includes('app/lib/core.mjs')`, 20000);
+      assert.equal(await pg.ev(`document.querySelector('#srcview-head [data-act=src-view][aria-pressed=true]')?.dataset.view`), view, `${view}: the viewer opens in its view`);
+      await pg.until(`!!document.querySelector('#srcview-body #srcview-${view}')`, 20000);
     }
   } finally { await pg.close(); await f.done(); }
 });
