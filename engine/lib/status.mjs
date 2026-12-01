@@ -142,8 +142,7 @@ export function buildStatus(o) {
   const lanes = Object.entries(B.lanes || {});
   if (lanes.length) for (const [k, v] of lanes) L.push(`- lane override ${k}: executor=${ps(v.executor)}; effort=${v.effort || '(executor default)'}`);
   else L.push('- lane overrides: none (auto)');
-  // META-LIMIT-GATE: a closed executor family (norn run refuses it, exit 4; the fill holds it) - dispatch an open one instead
-  // a model line (model-limits S1) already says where its work goes: the executor stays open for its other models
+  // META-LIMIT-GATE: a closed executor family (norn run refuses it, exit 4) - dispatch an open one; a model line (model-limits S1) says where its work goes
   for (const l of limitLines(o.state, { now: now.getTime() })) L.push(`- limit: ${l}${/ - work routed to it /.test(l) ? '' : ' - closed: dispatch an open executor'}`);
   L.push('');
 
