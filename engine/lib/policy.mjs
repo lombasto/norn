@@ -9,7 +9,7 @@ import { ADAPTERS } from './harness/index.mjs';
 import { floorOf, floorText, modelBelow, effortBelow, claudeRank, CHECKIN_FLOOR_TEXT, checkinBelow } from './floor.mjs';
 import { BILLING_NAMES, isApi, usdCap } from './billing.mjs';
 import { SHARE_KEY, RESERVE, CEILING, sharesProblem } from './share.mjs';
-import { BUILT_IN, modelInfo, labelOf, routingModels, defaultModel, workerModels, coordinatorModels, newestPerFamily } from './models.mjs';
+import { BUILT_IN, modelInfo, labelOf, routingModels, defaultModel, workerModels, coordinatorModels, newestPerFamily, modelChip } from './models.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -358,10 +358,10 @@ const BLANK_WORDS={checkin_minor_model:'none: every tick is the full check-in',c
 // the blank of a routing row = what the launch of the class's executor takes (models.mjs defaultModel, the function launchParts calls)
 function modelWords(s,f,value,extra){const cat=extra.catalogue??BUILT_IN,m=s.key.match(ROUTING_MODEL);
   const options=value&&typeof value==='string'&&!s.options.includes(value)?[...s.options,value]:s.options;   // a value in force the catalogue does not know stays selectable
-  const labels=Object.fromEntries(options.map(o=>[o,o?labelOf(cat,o):BLANK_WORDS[s.key]]).filter(([,w])=>w));
-  if(!m)return {options,labels};
+  const labels=Object.fromEntries(options.map(o=>[o,o?labelOf(cat,o):BLANK_WORDS[s.key]]).filter(([,w])=>w)),chip=modelChip(cat,value);   // S5: the saved value's one chip (not offered / newer)
+  if(!m)return {options,labels,chip};
   const ex=f.policy.executors?.[m[1]]?.executor,d=defaultModel(ex,{project:extra.project,budget:f,cat});
-  return {options,labels,resolves:{model:d.model??'',label:d.model?modelInfo(cat,d.model).label:'its own',from:d.from}};}
+  return {options,labels,chip,resolves:{model:d.model??'',label:d.model?modelInfo(cat,d.model).label:'its own',from:d.from}};}
 /** Work classes executor `name` may do: policy.allowed_classes.<name>, else a configured typed executor -> chores + passfail, else all. */
 export function allowedClasses(policy,name,providers=[]){
   if(name==='auto')return ALL_CLASSES;

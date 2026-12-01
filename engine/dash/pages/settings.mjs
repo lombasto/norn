@@ -29,6 +29,18 @@ function input(s) {
   if (s.scope === 'file') return `<span class="small mono">${esc(s.value)}</span>`;
   return `<input type="text" ${attrs} value="${esc(ctlVal(s.value))}" placeholder="unset" class="text">`;
 }
+// settings-models S5: a model row's one chip slot (policy.mjs s.chip: "not offered to this account" warn, "newer: <label>" plain); a
+// cell without a chip keeps its slot empty, and the cell wraps at 390 px (css .mchip)
+const modelSlot = s => (s.chip !== undefined ? `<span class="mchip">${s.chip ? chip(s.chip.kind === 'warn' ? 'warn' : 'idle', s.chip.text) : ''}</span>` : '');
+// S5: one line per harness under the Executors & models head - the list the chips stand on, its date, a warning after 48 h without a
+// good refresh - and Refresh now (a POST: index.html models-refresh; a GET spawns nothing)
+function listsLine(d) {
+  const ls = d.model_lists || [];
+  if (!ls.length) return '';
+  const li = l => `<li data-harness="${esc(l.harness)}">${esc(l.text)}${l.stale ? ` ${chip('warn', 'no good refresh in 48 h')}` : ''}</li>`;
+  return `<div class="srow" id="set-model-lists" data-basic="1" data-search="model list offered refresh available ${esc(ls.map(l => l.text).join(' ').toLowerCase())}" data-mod="0"><div class="sl"><b>Model lists</b><span class="help">What each harness offers this account; the chips on the model rows stand on these lists.</span><ul class="small model-lists">${ls.map(li).join('')}</ul></div>
+    <div class="sc"><button class="ghost" data-act="models-refresh">Refresh now</button><span class="small mute" id="models-refresh-out" role="status"></span></div></div>`;
+}
 const modChip = s => s.modified ? ` <span class="mod" title="default ${esc(showVal(s.default))}">modified</span>` : '';
 const resetBtn = s => s.default !== undefined && !s.readonly && s.scope !== 'file'
   ? `<button class="ghost reset" data-act="set-reset" data-for="${esc(s.key)}" data-default="${esc(JSON.stringify(s.default))}" title="Reset to the default ${esc(showVal(s.default))}"${s.modified ? '' : ' hidden'}>&#8634;</button>` : '';
@@ -36,11 +48,11 @@ const tip = s => esc(`${s.key} (${s.scope === 'machine' ? 'machine, all projects
 // settings-models S1: the tag names the project a project row belongs to; a machine row says it is every project's
 const scopeTag = (s, p) => `<span class="tag" title="${esc(s.home ?? '')}">${s.scope === 'machine' ? 'machine · all projects' : s.scope === 'project' ? `project ${esc(p)}` : 'rules file'}</span>`;
 function row(s, p) {
-  return `<div class="srow${s.modified ? ' modrow' : ''}" id="set-${esc(s.key)}"${s.basic ? ' data-basic="1"' : ''} data-search="${esc(searchText(s))}" data-mod="${s.modified ? 1 : 0}"><div class="sl"><label for="in-${esc(s.key)}" title="${tip(s)}"><b>${esc(s.label)}</b></label>${modChip(s)} ${scopeTag(s, p)}<span class="key">${esc(s.key)}</span><span class="help">${esc(s.help)}${s.recommended ? ` <span class="rec">Recommended: ${esc(s.recommended)}.</span>` : ''}</span></div><div class="sc">${input(s)}${resetBtn(s)}</div></div>`;
+  return `<div class="srow${s.modified ? ' modrow' : ''}" id="set-${esc(s.key)}"${s.basic ? ' data-basic="1"' : ''} data-search="${esc(searchText(s))}" data-mod="${s.modified ? 1 : 0}"><div class="sl"><label for="in-${esc(s.key)}" title="${tip(s)}"><b>${esc(s.label)}</b></label>${modChip(s)} ${scopeTag(s, p)}<span class="key">${esc(s.key)}</span><span class="help">${esc(s.help)}${s.recommended ? ` <span class="rec">Recommended: ${esc(s.recommended)}.</span>` : ''}</span></div><div class="sc">${input(s)}${resetBtn(s)}${modelSlot(s)}</div></div>`;
 }
 function inlineGroup(cat, sub, x, items, extra, p) {
   const short = s => String(s.label).replace(/^[^:]+:\s*/, ''), mod = items.some(s => s.modified);
-  const cells = items.map(s => `<span class="mini" id="set-${esc(s.key)}" title="${tip(s)}"><span><label for="in-${esc(s.key)}">${esc(short(s))}</label>${modChip(s)}</span><span>${input(s)}${resetBtn(s)}</span></span>`).join('');
+  const cells = items.map(s => `<span class="mini" id="set-${esc(s.key)}" title="${tip(s)}"><span><label for="in-${esc(s.key)}">${esc(short(s))}</label>${modChip(s)}</span><span>${input(s)}${resetBtn(s)}${modelSlot(s)}</span></span>`).join('');
   return `<div class="srow inline${mod ? ' modrow' : ''}" id="grp-${esc([cat.id, sub.id, x.id].join('-'))}" data-search="${esc([x.label, ...items.map(searchText)].join(' ').toLowerCase())}" data-mod="${mod ? 1 : 0}"><div class="sl"><b>${esc(x.label)}</b>${extra} ${scopeTag(items[0], p)}<span class="help">${esc(items[0].help)}</span></div><div class="sc">${cells}</div></div>`;
 }
 function filesPane(d) {
@@ -220,7 +232,7 @@ export function settings(d, ctx) {
       const body = x.subs ? x.subs.map(y => { const g = items.filter(s => s.section[2] === y.id); return g.length ? (x.inline ? inlineGroup(c, x, y, g, x.id === 'routing' ? guardChip(guardOn(d.guard, r => r.type === 'models' && r.cls === y.id), { tab: 'spend', sub: 'advice' }) : '', d.project) : g.map(s => row(s, d.project)).join('')) : ''; }).join('') : items.map(s => row(s, d.project)).join('');
       return `<div class="ssub${x.danger ? ' danger' : ''}" id="sub-${esc(c.id)}-${esc(x.id)}"><h3>${esc(x.label)}${x.help ? ` <span class="help">${esc(x.help)}</span>` : ''}</h3>${x.id === 'capacity' ? capPane(d) : ''}${body}</div>`;
     }).join('');
-    return `<section class="scat" id="cat-${esc(c.id)}" data-cat="${esc(c.id)}"${c.id === sel ? '' : ' hidden'}><h2>${esc(c.label)}</h2><p class="small mute">${esc(c.help)}</p>${subs}</section>`;
+    return `<section class="scat" id="cat-${esc(c.id)}" data-cat="${esc(c.id)}"${c.id === sel ? '' : ' hidden'}><h2>${esc(c.label)}</h2><p class="small mute">${esc(c.help)}</p>${c.id === 'executors' ? listsLine(d) : ''}${subs}</section>`;
   }).join('');
   const level = ctx.setLevel ?? 'basic', more = levelCounts(d).sections;
   const navMore = more ? `<button class="navmore" id="set-navmore" data-set-level="all"${level === 'basic' ? '' : ' hidden'}>${more} more sections in All</button>` : '';
