@@ -1,13 +1,14 @@
 // META-QUEUE-SPEC R1 (RUN-819 / RUN-814: a queued run kept the launch spec of its queue time - a policy change made while it waited never
 // reached its launch): the policy-derived parts of a launch spec, resolved in ONE place - by `norn run` at dispatch and again by the
 // queue fill at start (runs.mjs fillPass) from the CURRENT project.json + budget.json. What the dispatcher gave explicitly (--model,
-// --effort, --agent, --class) stays as given.
+// --effort, --agent, --class) stays as given. settings-models S8 (Q-a-113): a launch with a work class and no --model / --effort takes
+// the class's routing row (policy.executors.<class>: rowFor), at dispatch and again at fill.
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadProject } from './config.mjs';
-import { withDefaults, merged, laneMatch } from './policy.mjs';
+import { withDefaults, merged, laneMatch, WORK_CLASSES } from './policy.mjs';
 import { isTyped, agentFiles } from './executors.mjs';
-import { defaultModel } from './models.mjs';
+import { defaultModel, modelInfo, codexModels, BUILT_IN } from './models.mjs';
 import { frontOf } from './instrchecks.mjs';
 
 // ---------- lean launch profiles (policy.launch: { roles: { worker | merge | checkin | chat: name }, profiles: { name: overrides } }) ----------
@@ -92,6 +93,20 @@ export function agentRefusal(agent, o = {}) {
   return names.includes(agent) ? null : `--agent ${agent}: no such agent (known: ${names.join(', ') || 'none'}; or leave --agent out)`;
 }
 
+// settings-models S8: the routing row of a launch. The row is taken only by an executor of its model family: a Claude row never
+// reaches a Codex executor, a Codex row never the Claude one (a codex executor takes its own model line only: models.mjs codexModels).
+// A row with a blank model belongs to the family of the executor it names (auto = any; a role agent runs as a Claude worker). The fake
+// and the typed executors bring their own model and effort: no row. A model the built-in list does not know fits no executor.
+const HARNESS = { claude: 'claude', 'codex-sol': 'codex', 'codex-astra': 'codex' };
+/** the row a launch of `executor` with work class `cls` takes a blank --model / --effort from: { model, effort } ('' = a blank cell), or null */
+export function rowFor(pol, cls, executor, project) {
+  const h = HARNESS[executor], e = cls && Object.hasOwn(WORK_CLASSES, cls) ? pol?.executors?.[cls] : null;
+  if (!h || !e) return null;
+  const named = !e.executor || e.executor === 'auto' ? h : HARNESS[e.executor] ?? (isTyped(project?.executors?.[e.executor] || {}) ? null : 'claude');
+  const fits = e.model ? (h === 'claude' ? modelInfo(BUILT_IN, e.model).harness === 'claude' : codexModels(BUILT_IN, executor).includes(e.model)) : named === h;
+  return fits ? { model: e.model || '', effort: e.effort || '' } : null;
+}
+
 /** the parts the fill resolves again, in record order */
 export const FILL_PARTS = ['memory', 'profile', 'model', 'effort', 'agent', 'class'];
 /** the flags that win over the policy (flag name -> spec key) */
@@ -99,7 +114,9 @@ const EXPLICIT = { model: 'model', effort: 'effort', agent: 'agent', class: 'cls
 
 /**
  * The policy-derived launch parts of executor `executor` on `lane` under project `project` (loadProject) + `budget` (budget.json),
- * explicit = { model?, effort?, agent?, class? } (the command line). -> { profile, memory, env, model, effort, agent, cls, workPolicy, provider }
+ * explicit = { model?, effort?, agent?, class? } (the command line). -> { profile, memory, env, model, effort, agent, cls, fromRow, workPolicy, provider }
+ * model / effort: the flag, else the class's routing row (rowFor), else the executor's own, else the default. fromRow = { class, parts }
+ * names what the row gave (undefined = nothing: the start record's from_row).
  */
 export function launchParts({ project, budget = {}, executor, lane, explicit = {}, claudeDir, worktree }) {
   const xc = project?.executors?.[executor] || {};
@@ -113,10 +130,12 @@ export function launchParts({ project, budget = {}, executor, lane, explicit = {
   let profile = profileOf(project?.policy, role);
   const names = profile.mcp === 'all' ? [] : mcpServersOf(project?.policy, lane);   // proc-hygiene (4): the named servers ride strict
   if (names.length) { const { found, missing } = mcpDefs(names, { claudeDir, worktree }); profile = { ...profile, mcp_servers: found, ...(missing.length ? { mcp_missing: missing } : {}) }; }
+  const row = rowFor(pol, explicit.class, executor, project) || {}, rowParts = ['model', 'effort'].filter(k => !explicit[k] && row[k]);
   return {
     profile: inlineAgent(profile, agent, { claudeDir, worktree }),   // META-STANDING-CONTEXT R1: policy.launch (full = today's launch)
     memory, env: memoryEnv(xc.env, memory),   // META-PRACTICE-P1: auto memory per role
-    agent, model: explicit.model || xc.model || defaultModel(executor, { project, budget }).model, effort: explicit.effort || xc.effort || defEffort, cls: explicit.class,
+    agent, model: explicit.model || row.model || xc.model || defaultModel(executor, { project, budget }).model, effort: explicit.effort || row.effort || xc.effort || defEffort, cls: explicit.class,
+    fromRow: rowParts.length ? { class: explicit.class, parts: rowParts } : undefined,   // always a key: a fill overwrites the queue-time source
     workPolicy: { executors: pol.executors, critical_lanes: pol.critical_lanes }, provider: prov,
   };
 }

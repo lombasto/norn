@@ -9,9 +9,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { launchParts, profileOf } from '../engine/lib/launchpolicy.mjs';
+import { launchParts, profileOf, resolveAtFill } from '../engine/lib/launchpolicy.mjs';
 import claude from '../engine/lib/harness/claude.mjs';
-import { queueRun } from '../engine/lib/runs.mjs';
+import { queueRun, queueSpecPath } from '../engine/lib/runs.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
 import { knownExecutors, knownModels, launchArgsRefusal, modelOfferNote } from '../engine/lib/launchargs.mjs';
 import { renderCheckin } from '../engine/lib/tick.mjs';
@@ -234,4 +234,73 @@ test('the check-in launch line lists offered models only and names a routing / w
   assert.match(b.models, /claude: claude-fable-5-2,/); assert.doesNotMatch(b.models, /not offered today/);
   // an old list: nothing filtered
   assert.doesNotMatch(launchValues(p, {}, { cat, now: Date.now() + 49 * 3600e3 }).models, /not offered today/);
+});
+
+// settings-models S8 (Q-a-113): a launch with a work class (--class) and no --model / --effort takes the class's routing row; an
+// explicit flag wins; a blank cell resolves as before; a row written for the other model family is not taken; a queued run reads
+// the row in force when it fills; the worker floor still raises what comes out. The start record names the row (from_row).
+const rowPol = executors => ({ policy: { executors }, executors: {} });
+test('a launch with a class and no --model / --effort takes the routing row; explicit flags win; a blank cell resolves as before', () => {
+  const project = rowPol({ docs: { executor: 'runner', model: 'claude-haiku-5-5', effort: 'low' }, chores: { executor: 'auto', model: '', effort: '' }, review: { executor: 'claude', model: '', effort: 'xhigh' } });
+  const budget = { claude_model: 'claude-sonnet-5-5', claude_effort: 'high' }, on = (explicit, executor = 'claude') => launchParts({ project, budget, executor, lane: 'x', explicit });
+  const row = on({ class: 'docs' });
+  assert.equal(row.model, 'claude-haiku-5-5'); assert.equal(row.effort, 'low'); assert.deepEqual(row.fromRow, { class: 'docs', parts: ['model', 'effort'] });
+  const m = on({ class: 'docs', model: 'opus' });
+  assert.equal(m.model, 'opus', 'an explicit --model wins'); assert.equal(m.effort, 'low'); assert.deepEqual(m.fromRow, { class: 'docs', parts: ['effort'] });
+  const e = on({ class: 'docs', effort: 'max' });
+  assert.equal(e.model, 'claude-haiku-5-5'); assert.equal(e.effort, 'max', 'an explicit --effort wins'); assert.deepEqual(e.fromRow, { class: 'docs', parts: ['model'] });
+  const both = on({ class: 'docs', model: 'opus', effort: 'max' });
+  assert.equal(both.model, 'opus'); assert.equal(both.effort, 'max'); assert.equal(both.fromRow, undefined, 'nothing came from the row');
+  const blank = on({ class: 'chores' });
+  assert.equal(blank.model, 'claude-sonnet-5-5', 'a blank model cell: what resolves today'); assert.equal(blank.effort, 'high'); assert.equal(blank.fromRow, undefined);
+  const half = on({ class: 'review' });
+  assert.equal(half.model, 'claude-sonnet-5-5', 'a blank model cell beside a set effort'); assert.equal(half.effort, 'xhigh'); assert.deepEqual(half.fromRow, { class: 'review', parts: ['effort'] });
+  const none = on({});
+  assert.equal(none.model, 'claude-sonnet-5-5', 'no --class: as before'); assert.equal(none.effort, 'high'); assert.equal(none.fromRow, undefined);
+  assert.equal(on({ class: 'checkin_major' }).fromRow, undefined, 'a coordinator class has no row');
+});
+
+test('a routing row of the other model family is not taken: a Claude row never reaches a Codex executor, and the reverse', () => {
+  const project = rowPol({ docs: { executor: 'runner', model: 'claude-haiku-5-5', effort: 'low' }, review: { executor: 'codex-sol', model: 'gpt-6.1-sol', effort: 'xhigh' },
+    diagnosis: { executor: 'codex-sol', model: '', effort: 'xhigh' }, images: { executor: 'codex-astra', model: 'gpt-6-astra', effort: 'low' } });
+  const budget = { claude_model: 'claude-sonnet-5-5', claude_effort: 'high', codex_sol_effort: 'medium' }, on = (cls, executor) => launchParts({ project, budget, executor, lane: 'x', explicit: { class: cls } });
+  const a = on('docs', 'codex-sol');
+  assert.equal(a.model, 'gpt-6.1-sol', 'a Claude row on a Codex executor: the executor default'); assert.equal(a.effort, 'medium'); assert.equal(a.fromRow, undefined);
+  const b = on('review', 'claude');
+  assert.equal(b.model, 'claude-sonnet-5-5', 'a Codex row on the Claude executor: the worker model'); assert.equal(b.effort, 'high'); assert.equal(b.fromRow, undefined);
+  const c = on('diagnosis', 'claude');
+  assert.equal(c.effort, 'high', 'a blank model on a Codex executor\'s row: still the other family'); assert.equal(c.fromRow, undefined);
+  const d = on('review', 'codex-sol');
+  assert.equal(d.model, 'gpt-6.1-sol'); assert.equal(d.effort, 'xhigh'); assert.deepEqual(d.fromRow, { class: 'review', parts: ['model', 'effort'] });
+  assert.equal(on('images', 'codex-sol').fromRow, undefined, 'an astra row is not a codex-sol model');
+  const f = on('docs', 'fake');
+  assert.equal(f.model, 'fake', 'the fake executor brings its own model'); assert.equal(f.fromRow, undefined);
+});
+
+test('a queued run with a class takes the row in force when it fills; the worker floor still raises it; the record names the row', () => {
+  const d = sandbox({ executors: { docs: { executor: 'runner', model: 'claude-haiku-5-5', effort: 'low' } } }), fw = s => s.replace(/\\/g, '/');
+  fs.writeFileSync(path.join(d.t, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: fw(d.t), node: fw(process.execPath), claude: { exe: fw(process.execPath), config_dir: fw(path.join(d.t, 'cfg')), projects_dir: fw(path.join(d.t, 'cfg', 'projects')) },
+    codex: null, scheduler: { kind: 'cron', name: 'x', interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' }, projects: [] }));
+  const recs = () => Object.values(loadState(d.state).items).filter(i => i.kind === 'run' && i.data.lane === 'work');
+  const r = d.cli(['--lane', 'work', '--class', 'docs'], { executor: 'claude' });
+  assert.equal(r.code, 0, r.out); assert.match(r.out, /QUEUED/);
+  const q = recs()[0], spec = JSON.parse(fs.readFileSync(queueSpecPath(d.state, q.id), 'utf8'));
+  assert.equal(q.data.model, 'claude-haiku-5-5'); assert.equal(q.data.effort, 'low'); assert.equal(q.data.class, 'docs');
+  assert.deepEqual(q.data.from_row, { class: 'docs', parts: ['model', 'effort'] }, 'the record names the row as the source');
+  // the row changes while the run waits: the fill reads the row in force then
+  const pj = JSON.parse(fs.readFileSync(d.project, 'utf8'));
+  fs.writeFileSync(d.project, JSON.stringify({ ...pj, policy: { executors: { docs: { executor: 'runner', model: 'claude-sonnet-5-5', effort: '' } } } }));
+  const f = resolveAtFill(spec);
+  assert.equal(f.spec.model, 'claude-sonnet-5-5'); assert.deepEqual(f.spec.fromRow, { class: 'docs', parts: ['model'] }); assert.deepEqual(f.at_fill.explicit, ['class']);
+  fs.writeFileSync(d.project, JSON.stringify({ ...pj, policy: { executors: { docs: { executor: 'runner', model: '', effort: '' } } } }));
+  assert.equal(resolveAtFill(spec).spec.fromRow, undefined, 'a row blanked while the run waited: no stale source');
+  // the worker floor raises the row's model and effort; the record keeps both facts
+  fs.writeFileSync(d.project, JSON.stringify(pj));
+  fs.writeFileSync(path.join(d.t, 'local', 'budget.json'), JSON.stringify({ worker_min_model: 'claude-sonnet-5-5', worker_min_effort: 'medium' }));
+  const r2 = d.cli(['--lane', 'work', '--class', 'docs'], { executor: 'claude' });
+  assert.equal(r2.code, 0, r2.out);
+  const q2 = recs().find(i => i.id !== q.id).data;
+  assert.equal(q2.model, 'claude-sonnet-5-5'); assert.equal(q2.effort, 'medium');
+  assert.deepEqual(q2.floor, { model: ['claude-haiku-5-5', 'claude-sonnet-5-5'], effort: ['low', 'medium'] });
+  assert.deepEqual(q2.from_row, { class: 'docs', parts: ['model', 'effort'] });
 });

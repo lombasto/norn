@@ -194,8 +194,8 @@ export const SETTINGS=[
   S('agents','policy.agents.max_lane_writers','Max writers per lane',int(1,1),'One writer per worktree; meta run refuses a second.','1','Fixed at 1: two writers in one tree corrupt each other.',['worker.ps1 (worktree refusal)'],{readonly:true}),
   ...Object.entries(WORK_CLASSES).flatMap(([k,label])=>[
     S('executors',`policy.executors.${k}.executor`,`${label}: executor`,en(EXECUTORS),`Who does ${label.toLowerCase()} work (auto = by load).`,POLICY_DEFAULTS.executors[k].executor,'A stronger executor costs more usage per task.',['the dispatch skill (policy:executors)',CHECKIN]),
-    S('executors',`policy.executors.${k}.model`,`${label}: model`,en(routingModels(BUILT_IN)),'Model for that executor (blank = its default).',POLICY_DEFAULTS.executors[k].model||'blank (the executor default)','Opus costs several times Sonnet; gpt-6-astra several times gpt-6.1-sol.',['the dispatch skill (policy:executors)']),
-    S('executors',`policy.executors.${k}.effort`,`${label}: effort`,en(['',...EFFORTS]),'Reasoning effort (blank = executor default).',POLICY_DEFAULTS.executors[k].effort||'(default)','Each effort step roughly doubles thinking tokens.',['the dispatch skill (policy:executors)'])]),
+    S('executors',`policy.executors.${k}.model`,`${label}: model`,en(routingModels(BUILT_IN)),'Model a run of this class starts on when it names no --model (blank = the executor default).',POLICY_DEFAULTS.executors[k].model||'blank (the executor default)','Opus costs several times Sonnet; gpt-6-astra several times gpt-6.1-sol.',['the dispatch skill (policy:executors)']),
+    S('executors',`policy.executors.${k}.effort`,`${label}: effort`,en(['',...EFFORTS]),'Reasoning effort a run of this class starts with when it names no --effort (blank = executor default).',POLICY_DEFAULTS.executors[k].effort||'(default)','Each effort step roughly doubles thinking tokens.',['the dispatch skill (policy:executors)'])]),
   S('executors','policy.critical_lanes','Critical lanes',{type:'list'},'Lanes on the critical path: they get the critical effort.','the lanes blocking the next release','Every critical lane runs at the higher effort.',[CHECKIN,'the dispatch skill (policy:executors)']),
   S('executors','policy.critical_effort','Critical-lane effort',en(EFFORTS),'Effort for critical lanes.','high','xhigh roughly doubles a round\'s usage over high.',[CHECKIN]),
   S('executors','policy.fallbacks.claude_over_guard','Fallback: Claude over the weekly guard',en(FALLBACK),'Who takes Claude work once the weekly guard trips.','codex-astra','"wait" stalls lanes until reset.',[CHECKIN]),
@@ -280,7 +280,7 @@ export const SECTIONS=[
     {id:'codex',label:'Codex runs',help:'Concurrent Codex runs; codex-astra + codex-sol fit inside the total.'},
     {id:'helpers',label:'Own-account executors & helpers',help:'Own-account executors (configured in project.json) and norn delegate helpers.'}]},
   {id:'executors',label:'Executors & models',help:'Who does which kind of work, with which model and effort.',subs:[
-    {id:'routing',label:'Work-class routing',help:'One line per work class: executor, model, effort (blank = the executor default).',inline:true,
+    {id:'routing',label:'Work-class routing',help:'One line per work class: executor, model, effort (blank = the executor default). A run started with the class takes the model and effort of its line; --model / --effort on the launch win.',inline:true,
       subs:Object.entries(WORK_CLASSES).map(([id,label])=>({id,label}))},
     {id:'defaults',label:'Default model & effort',help:'Launcher defaults when the check-in passes none.'},
     {id:'minimum',label:'Minimum for workers',help:'No worker run below this model and effort: lower settings are refused, lower runs are raised.'},

@@ -55,7 +55,8 @@ function inlineGroup(cat, sub, x, items, extra, p, under = '') {
   const cells = items.map(s => `<span class="mini" id="set-${esc(s.key)}" title="${tip(s)}"><span><label for="in-${esc(s.key)}">${esc(short(s))}</label>${modChip(s)}</span><span>${input(s)}${resetBtn(s)}${modelSlot(s)}</span></span>`).join('');
   return `<div class="srow inline${mod ? ' modrow' : ''}" id="grp-${esc([cat.id, sub.id, x.id].join('-'))}" data-search="${esc([x.label, ...items.map(searchText)].join(' ').toLowerCase())}" data-mod="${mod ? 1 : 0}"><div class="sl"><b>${esc(x.label)}</b>${extra} ${scopeTag(items[0], p)}<span class="help">${esc(items[0].help)}</span>${under}</div><div class="sc">${cells}</div></div>`;
 }
-// settings-models S6: a launch never reads the routing row, so each class row says what its last runs ran on (server.mjs routingRuns)
+// settings-models S6 + S8: a launch with the class takes the routing row, an explicit --model wins (and a run without --class never
+// reads it), so each class row says what its last runs ran on (server.mjs routingRuns)
 // and a warn chip when the most used model is not the row's; the line wraps under the row's name at 390 px (css .ranline)
 function ranLine(d, cls) {
   const r = d.routing_runs?.[cls];
