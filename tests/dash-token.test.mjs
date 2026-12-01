@@ -13,7 +13,7 @@ import { failNote } from '../engine/dash/pages/inbox.mjs';
 const raw = (url, { route = '/', method = 'GET', headers = {}, body } = {}) => new Promise((res, rej) => {
   const q = http.request(url + route, { agent: false, method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...headers } }, x => {
     let t = ''; x.setEncoding('utf8'); x.on('data', c => { t += c; });
-    x.on('end', () => { let json = null; try { json = JSON.parse(t); } catch { /* html */ } res({ status: x.statusCode, headers: x.headers, body: t, json }); }); x.on('error', rej); });
+    x.on('end', () => { const json = /json/.test(x.headers['content-type'] ?? '') ? JSON.parse(t) : null; res({ status: x.statusCode, headers: x.headers, body: t, json }); }); x.on('error', rej); });
   q.on('error', rej); q.end(body ? JSON.stringify(body) : undefined); });
 // the page's fetch, as createPost uses it (status, ok, json()), with every call noted
 const pageFetch = (url, calls) => async (p, o = {}) => { calls.push(`${o.method ?? 'GET'} ${p}`);
