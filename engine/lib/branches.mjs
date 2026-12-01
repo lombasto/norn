@@ -263,7 +263,8 @@ export function spawnRefresh(p, state, { spawnFn, mark = path.join(state, 'branc
  * branchesView({ facts, items (loadState().items), live (Set of live run ids), dlvs (loadDeliverables() values), project (name), home (the home id: lane L:b/x is x), now,
  * staleDays, exists (path -> bool) }) -> { at, error, rows, counts { state: n } }. A row: name, kind branch|worktree, where local|remote|both,
  * diverged, tip, ahead, behind, last, author, subject, merged, how, worktree { path, dirty, missing, primary } | null, lane { name, state } | null,
- * run (the lane's / worktree's newest run) | null, dlv { id, via branch|lane|name } | null, pr { number, state, url } | null, state, why, acts.
+ * run (the lane's / worktree's newest run) | null, dlv { id, via branch|lane|name } | null, pr { number, state, url } | null, live (a running / queued
+ * run on it: its id) | null, dropped { why, dec } | null (a `norn branches drop` ruling on this tip), state, why, acts.
  */
 export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], project = null, home = null, now = Date.now(), staleDays = STALE_DAYS, exists = p => fs.existsSync(p) } = {}) {
   if (!facts) return { at: null, error: null, rows: [], counts: {} };
@@ -277,7 +278,12 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
   }
   const isLive = r => !!r && (live.has(r.id) || r.state === 'queued' || r.state === 'claimed');
   // the words of the live run among rs (a running one first): "RUN-7 is running" / "RUN-9 is queued"; null when none is live
-  const liveWords = rs => { const xs = rs.filter(isLive), r = xs.find(x => live.has(x.id)) || xs[0]; return r ? `${r.id} is ${live.has(r.id) ? 'running' : 'queued'}` : null; };
+  const liveOf = rs => { const xs = rs.filter(isLive); return xs.find(x => live.has(x.id)) || xs[0] || null; };
+  const liveWords = rs => { const r = liveOf(rs); return r ? `${r.id} is ${live.has(r.id) ? 'running' : 'queued'}` : null; };
+  // run-closure S3: `norn branches drop` rulings (a decision naming the branch and its tip): one covers that tip only, a moved tip voids it
+  const drops = new Map();
+  for (const d of all.filter(i => i.kind === 'decision' && i.state === 'in-force' && i.data?.drop?.branch).sort((a, b) => idNum(a.id) - idNum(b.id))) drops.set(d.data.drop.branch, d);
+  const droppedOf = (name, tip) => { const d = drops.get(name); return d && d.data.drop.tip === tip ? { why: d.data.why, dec: d.id } : null; };
   const wtOf = new Map(facts.worktrees.filter(w => w.branch).map(w => [w.branch, w]));
   const prOf = new Map();
   for (const p of facts.prs || []) { const o = prOf.get(p.head); if (!o || (p.state === 'open' && o.state !== 'open') || (o.state !== 'open' && p.number > o.number)) prOf.set(p.head, p); }
@@ -301,7 +307,7 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
   const rows = facts.refs.map(r => {
     const tip = r.local || r.remote, wt = r.local ? wtOf.get(r.name) || null : null, l = laneOf(r.name, wt);
     const lr = l ? newest([...(runsOfLane.get(l.name) || [])]) : null, wr = wt ? newest([...(runsOfWt.get(pathKey(wt.path)) || [])]) : null;
-    const live1 = liveWords([lr, wr, ...(l ? runsOfLane.get(l.name) || [] : [])]);
+    const lrs = [lr, wr, ...(l ? runsOfLane.get(l.name) || [] : [])], live1 = liveWords(lrs);
     const lane = l ? { name: l.name, state: l.rec?.state ?? 'gone' } : null;
     const wtGone = l?.rec && l.rec.state !== 'archived' && l.rec.data?.worktree && r.local && !exists(l.rec.data.worktree);
     const lost = !l ? null : !l.rec ? `lane ${l.name} has runs but no LANE record` : lr && (lr.state === 'lost' || (lr.state === 'running' && !live.has(lr.id))) ? `lane ${l.name}'s last run ${lr.id} is lost`
@@ -312,7 +318,8 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     return { name: r.name, kind: 'branch', where: r.local && r.remote ? 'both' : r.local ? 'local' : 'remote', diverged: !!(r.local && r.remote && r.local.sha !== r.remote.sha),
       tip: tip.sha, ahead: r.ahead, behind: r.behind, last: tip.last, author: tip.author, subject: tip.subject, merged: r.merged, how: r.how,
       worktree: wt ? { path: wt.path, dirty: wt.dirty, missing: wt.missing, primary: wt.primary, head: wt.head } : null, lane, run: runBrief(lr || wr),
-      dlv: dv ? { id: dv.d.id, via: dv.via, branch: dv.d.data?.branch ?? null } : null, pr: pr ? { number: pr.number ?? null, state: pr.state ?? 'open', url: pr.url ?? null } : null, ...s };
+      dlv: dv ? { id: dv.d.id, via: dv.via, branch: dv.d.data?.branch ?? null } : null, pr: pr ? { number: pr.number ?? null, state: pr.state ?? 'open', url: pr.url ?? null } : null,
+      live: liveOf(lrs)?.id ?? null, dropped: droppedOf(r.name, tip.sha), ...s };
   });
   // detached worktrees (merge worktrees under state/<p>/mq, a hand checkout): one row each, with the run that used it
   for (const w of facts.worktrees.filter(x => !x.branch)) {
@@ -322,7 +329,7 @@ export function branchesView({ facts, items = {}, live = new Set(), dlvs = [], p
     const leftover = !s.state.match(/in progress|lost/) && (r || /\/mq\//.test(w.path)) ? { state: 'stale', why: r ? `left by ${r.id} (${r.end?.outcome ?? r.state})` : 'a merge worktree no run names' } : null;
     rows.push({ name: `(detached) ${path.basename(w.path)}`, kind: 'worktree', where: 'local', diverged: false, tip: w.head, ahead: null, behind: null, last: null, author: null, subject: null,
       merged: false, how: null, worktree: { path: w.path, dirty: w.dirty, missing: w.missing, primary: w.primary, head: w.head }, lane: r?.data?.lane ? { name: r.data.lane, state: laneByName.get(r.data.lane)?.state ?? 'gone' } : null,
-      run: runBrief(r), dlv: null, pr: null, ...(leftover || s) });
+      run: runBrief(r), dlv: null, pr: null, live: liveOf([r])?.id ?? null, dropped: null, ...(leftover || s) });
   }
   for (const x of rows) x.acts = actsOf(x, facts);
   sortBranches(rows);
@@ -409,6 +416,19 @@ export function adoptBranch(p, branch, { lane = null, by = 'dashboard' } = {}) {
   if (loadState(p.state).items['L:' + name]) throw new BranchActError(`lane ${name} exists already: pick another name`);
   const e = record(p.state, { kind: 'lane', ev: 'create', by, data: { name, branch, ...(x.worktree ? { worktree: x.worktree.path } : {}) } });
   return { lane: name, id: e.id };
+}
+
+/** run-closure S3: rule a branch's work given up - a decision naming the branch and its tip now (a new commit voids it). Nothing is deleted.
+ * -> { branch, tip, dec } */
+export function dropBranch(p, branch, { why, refs = [], by = 'owner' } = {}) {
+  if (!okName(branch)) throw new BranchActError('bad branch name', 400);
+  if (!why) throw new BranchActError('a drop needs --why', 400);
+  const x = rowNow(p, 'branch', branch);
+  if (x.merged) throw new BranchActError(`${branch} is merged: nothing to drop`);
+  if (x.live) throw new BranchActError(`${branch}: ${x.live} is live on it - stop it first`);
+  const e = record(p.state, { kind: 'decision', ev: 'create', by, data: { lane: x.lane?.name ?? branchSlug(branch), question: `drop the work of branch ${branch} at ${x.tip.slice(0, 9)}?`,
+    choice: 'drop', why, not_an_answer: true, ...(refs.length ? { refs } : {}), drop: { branch, tip: x.tip } } });
+  return { branch, tip: x.tip, dec: e.id };
 }
 
 // ---------- the CLI's text ----------
