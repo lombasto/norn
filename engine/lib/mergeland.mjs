@@ -129,17 +129,22 @@ export function openProjectPrs(p, { wt, branches, run, git, gh, door: d } = {}) 
 /**
  * pr-ask S4 (DEC-a-706): the tick's auto-merge step, after the PR questions - each open deliverable's last PR whose cached GitHub answer
  * (latchMerged, deliverables-pr.json) is OPEN with the draft / auto-merge fields, no draft (a draft is the author's "not yet": one marked ready
- * later is taken then), no auto-merge yet, and not asked for its head yet (AUTO_FILE: a refusal is asked again only on a new head or by
- * merge-land): autoMerge. Policy off or a dry tick: nothing. -> [{ dlv, url, auto: on | refused, why }]
+ * later is taken then), no auto-merge yet, and not asked for its head yet: autoMerge. b86-gaps S1: a refusal (AUTO_FILE) is asked again on
+ * a new head, by merge-land, on the same head once GitHub can merge it now (MERGEABLE_NOW, a state the try was not made at: with the repository's
+ * auto-merge setting off, the same `--auto` ask merges a clean PR), or AUTO_RETRY_MS after it. Policy off or a dry tick: nothing.
+ * -> [{ dlv, url, auto: on | refused, why }]
  */
+const MERGEABLE_NOW = ['CLEAN', 'HAS_HOOKS', 'UNSTABLE'];   // GitHub's mergeStateStatus values of a PR it would merge now
+const AUTO_RETRY_MS = 60 * 60e3;   // the repository's auto-merge setting may have changed: one `gh pr merge` per refused PR per hour at most
+const askAgain = (t, c, now) => !t || t.head !== c.head || (!t.on && ((MERGEABLE_NOW.includes(c.merge_state) && c.merge_state !== t.merge_state) || now - Date.parse(t.at) > AUTO_RETRY_MS));
 export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), dry = false } = {}) {
   if (dry || !autoMergeOn(project.policy)) return [];
   const cache = readPrs(stateDir), tries = readAutoTries(stateDir), out = [];
   for (const it of Object.values(loadDeliverables(stateDir))) {
     const url = it.state === 'open' ? it.history.findLast(h => h.ev === 'pr' && h.data?.url)?.data.url : null, c = url ? cache[url] : null;
-    if (!c || c.state !== 'OPEN' || typeof c.draft !== 'boolean' || c.draft || c.auto || tries[url]?.head === c.head) continue;
+    if (!c || c.state !== 'OPEN' || typeof c.draft !== 'boolean' || c.draft || c.auto || !askAgain(tries[url], c, Date.now())) continue;
     const a = autoMerge(gh, url);
-    noteAutoTry(stateDir, url, { head: c.head, on: a.on, why: a.why, at: new Date().toISOString() });
+    noteAutoTry(stateDir, url, { head: c.head, on: a.on, why: a.why, merge_state: c.merge_state ?? null, at: new Date().toISOString() });
     out.push({ dlv: it.id, url, auto: a.on ? 'on' : 'refused', why: a.why });
   }
   return out;

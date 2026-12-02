@@ -514,7 +514,8 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
 const prFile = stateDir => path.join(stateDir, 'deliverables-pr.json');
 export const readPrs = stateDir => { try { return JSON.parse(fs.readFileSync(prFile(stateDir), 'utf8')); } catch { return {}; } };
 // pr-ask S4 (DEC-a-706): Norn's last ask for GitHub auto-merge of each PR, by URL: { head (the PR head it was for), on, why (GitHub's
-// refusal) | null, at }. Written by merge-land and the tick (mergeland.mjs), read by the rows; the tick asks again only on a new head
+// refusal) | null, merge_state (the cached mergeStateStatus it was asked at, the tick's tries), at }. Written by merge-land and the tick
+// (mergeland.mjs), read by the rows; the tick asks a refusal again on a new head, once the PR can merge now, or an hour later (autoMergeOpen)
 export const AUTO_FILE = 'deliverables-automerge.json';
 export const readAutoTries = stateDir => { try { return JSON.parse(fs.readFileSync(path.join(stateDir, AUTO_FILE), 'utf8')); } catch { return {}; } };
 export function noteAutoTry(stateDir, url, t) {
@@ -632,14 +633,14 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
   const open = () => Object.values(loadDeliverables(stateDir)).filter(i => ['open', 'parked'].includes(i.state) && !mergeLatch(i)?.merged);
   if (gh) {
     const cache = readPrs(stateDir), before = JSON.stringify(cache);
-    const ask = (url, last = false) => {   // lane-outputs item 6: review and closedAt too, so the lane lists every PR as open / approved / merged / closed; pr-ask S4: draft, auto-merge, head
+    const ask = (url, last = false) => {   // lane-outputs item 6: review and closedAt too, so the lane lists every PR as open / approved / merged / closed; pr-ask S4: draft, auto-merge, head; b86-gaps S1: merge state
       const c = cache[url];
       if (c && !((c.state === 'OPEN' || (last && c.state === 'CLOSED')) && t - Date.parse(c.at) > PR_TTL)) return c;
-      const r = gh(['pr', 'view', url, '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt,isDraft,autoMergeRequest,headRefOid']);
+      const r = gh(['pr', 'view', url, '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt,isDraft,autoMergeRequest,headRefOid,mergeStateStatus']);
       let j = null; try { j = r.code === 0 ? JSON.parse(r.out) : null; } catch { j = null; }
       if (!j?.state) return null;   // gh absent / offline / not logged in: asked again next tick
       return (cache[url] = { at: new Date(t).toISOString(), state: j.state, merged_at: j.mergedAt || null, merge_commit: j.mergeCommit?.oid || null, review: j.reviewDecision || null, closed_at: j.closedAt || null,
-        draft: !!j.isDraft, auto: !!j.autoMergeRequest, head: j.headRefOid || null });
+        draft: !!j.isDraft, auto: !!j.autoMergeRequest, head: j.headRefOid || null, merge_state: j.mergeStateStatus || null });
     };
     for (const it of open()) {
       const p = lastEv(it, ['pr'])?.data;
