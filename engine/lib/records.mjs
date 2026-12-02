@@ -40,8 +40,10 @@ export const KINDS = {
     // ruling - the Q stays open. reply = the controller's / check-in's answer in the thread ({ text, options?, recommend?, propose? }):
     // options revises the list (shown in the thread), propose { key?, text } = a ruling from the owner's words the owner confirms with
     // one tap (an answer naming the reply's seq in `ruling`). Only an answer closes the Q (qthread.mjs reads the thread).
+    // inbox-thread S2 ("close with a comment"): a reply also stands on an answered / applied Q - the closing note, text only (a
+    // revision of a closed Q is the owner's reopen); a decision that closes the Q carries it in the same act (data.reply).
     say: { from: ['open'], to: null, roles: OWNER },
-    reply: { from: ['open'], to: null, roles: CK },
+    reply: { from: ['open', 'answered', 'applied'], to: null, roles: CK },
   } },
   decision: { prefix: 'DEC-', file: 'records', events: {
     create: { from: null, to: 'in-force', roles: [...CK, ...OWNER] },
@@ -618,6 +620,8 @@ function validateData(kind, ev, d, target, st, by, home = null) {
     if (ev === 'say') { str(d.text, 'text', { max: 4000 }); via(d.via, ['dashboard', 'chat']); }
     if (ev === 'reply') {
       str(d.text, 'text', { max: 4000 });
+      const rev = ['options', 'recommend', 'propose'].filter(k => d[k] !== undefined);
+      if (target.state !== 'open' && rev.length) fail(`${target.id} is ${target.state}: a reply on it is a closing note, text only - ${rev.join(' / ')} need an open question (the owner reopens it)`);
       if (d.options !== undefined) { opts(d.options, 'options'); if (!d.options.length) fail('options: a revision keeps at least one option'); }
       const keys = (d.options ?? target.data.options ?? []).map(o => o.key);
       rec(d.recommend, keys);
@@ -1192,8 +1196,11 @@ function recordCtx(stateDir, evIn, opts) {
     if (kind === 'mail') mailGuard(stateDir, ev, run, st);
     // META-Q-RECONCILE R1: an owner pick in a decision closes the Q it answers in the same step, or the write is refused
     const caller = ev.by;
+    let reply;   // inbox-thread S2: a decision's closing note for the Q it answers - its own reply event in that thread, not DEC data
     if (kind === 'decision' && ev.ev === 'create' && caller !== 'migration') {
-      const d = ev.data || {}, g = ownerPickGuard(st.items, d);
+      const { reply: r, ...d } = ev.data || {}, g = ownerPickGuard(st.items, d);
+      reply = r;
+      if (reply !== undefined && !d.answers) fail('--reply needs --answers Q-n: the reply is written in that question\'s thread');
       // NORN-WATCH S3 + META-CHECKIN-GUARDS R1 guard B (checkinguards.ownerOnlyRefusal, the grader's too): an open owner_only Q is
       // ruled by the owner only (DIR-47 covers every other Q) - exit 7, noted on the writer's run (the Runs page shows it)
       const oo = d.answers ? ownerOnlyRefusal(st.items[d.answers], caller) : null;
@@ -1221,6 +1228,8 @@ function recordCtx(stateDir, evIn, opts) {
           push({ kind: 'lane', ev: 'unpark', id: l.id, by, data: { q: qid } });
       }
     };
+    // the reply before the answer (one act): the thread reads the owner's words, the reply, then the close it announces
+    if (reply !== undefined) push({ kind: 'question', ev: 'reply', id: primary.data.answers, by: caller, data: { text: reply } });
     if (kind === 'decision' && ev.ev === 'create' && caller !== 'migration' && primary.data.answers && primary.data.owner_words && st.items[primary.data.answers]?.state === 'open')
       closeQ(primary.data.answers, primary.id);
     if (kind === 'question' && ev.ev === 'answer' && primary.data.from && KINDS.question.events.apply.roles.includes(caller)) {
