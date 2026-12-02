@@ -216,8 +216,9 @@ test('git cost: intoSha / mainShaOf are one git call (remote, local or missing);
   assert.deepEqual(one(git => intoSha(cfg, 'feat/a', git)), [f.tips['feat/a'], 1]);
   assert.deepEqual(one(git => intoSha(cfg, 'int', git)), [null, 1], 'refs/heads/int/x is not the branch int');
   assert.deepEqual(one(git => intoSha(cfg, 'nope', git)), [null, 1]);
-  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'main', git })), [g(f.repo, 'rev-parse', 'refs/heads/main'), 1], 'local main first');
-  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'int/r', git })), [f.tips['feat/a'], 1], 'else the remote main');
+  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'main', git })), [g(f.repo, 'rev-parse', 'refs/remotes/origin/main'), 1], 'the remote main first');
+  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'int/x', git })), [f.tips['feat/b'], 1], 'both: the remote main wins');
+  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'int/r', git })), [f.tips['feat/a'], 1], 'remote only');
   assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'nope', git })), [null, 1]);
 });
 
