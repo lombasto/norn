@@ -2,14 +2,15 @@
 // the area rule (folders first), the layered layout (importers above what they import), bands as wide as the import edges between two
 // areas, the click's dependents (direct + transitive) shipped as data, the drawn file under <state>/code/graphmap with its CSP hashes, an
 // n/a graph stored as n/a (never a guess), and GET /code-map/ (Code > Map) served under mapCsp with an ETag;
-// `norn code map` and codeAt's map part. Sandbox only (mkTmp).
+// `norn code map` and codeAt's map part; RM-a-92 S3: the page embeds codemapdata.mjs's MapData (v 2), browser code is what the tracked .html files'
+// module scripts reach; S4: the page itself (style, legend, the frame's script, its CSP) is codemappage.mjs's (tests/codemappage.test.mjs). Sandbox only (mkTmp).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { areaOf, layoutMap, renderMap, drawGraphMap, graphMapAt, graphMapPage, mapCsp, MAP_GRAPH } from '../engine/lib/codemapgraph.mjs';
+import { areaOf, layoutMap, graphMapAt, graphMapPage, mapCsp, browserOf, MAP_GRAPH } from '../engine/lib/codemapgraph.mjs';
+import { drawMap } from '../engine/lib/codemapdata.mjs';
 import { codeCmd, codeAt } from '../engine/lib/codecli.mjs';
 
 test.after(cleanTmp);
@@ -43,6 +44,7 @@ test('layoutMap: graph-language, non-excluded files of the project in areas; ban
   const dep = f => m.dependents[m.files.indexOf(f)].map(i => m.files[i]).sort();
   assert.deepEqual(dep('app/lib/util.mjs'), ['app/cli/args.mjs', 'app/cli/main.mjs', 'app/lib/core.mjs', 'app/lib/deep/x.mjs'], 'direct importers; no package-init edge, no self-edge');
   assert.deepEqual(dep('README.js'), []);
+  assert.deepEqual(m.rows.map(r => [...r].sort()), [['app/cli', 'tests'], ['(root)', 'app/lib']], 'rows: the layers, top to bottom (importers above)');
   assert.deepEqual(layoutMap(graph()), m, 'deterministic');
 });
 
@@ -52,27 +54,10 @@ test('layoutMap: a monorepo project draws only its own folder (Graph.prefix), pa
   assert.deepEqual(m.bands.map(b => [b.from, b.to, b.n]), [['cli', 'lib', 3], ['lib/deep', 'lib', 1]], 'the area depth counts from the project folder');
 });
 
-test('renderMap: one self-contained page - SVG areas + bands, the dependents as data, the click script; CSP meta hashes its one style and script', () => {
-  const { html, csp } = renderMap(layoutMap(graph()));
-  const h = s => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`;
-  const style = /<style>([^]*?)<\/style>/.exec(html)[1], script = /<script>([^]*?)<\/script>/.exec(html)[1];
-  assert.match(csp, new RegExp(`style-src ${h(style).replace(/[+/]/g, '\\$&')}`)); assert.match(csp, new RegExp(`script-src ${h(script).replace(/[+/]/g, '\\$&')}`));
-  assert.ok(html.includes(`content="${csp}"`), 'the CSP is in the page\'s meta (mapCsp keeps it, adds the sandbox)');
-  assert.doesNotMatch(html, /\sstyle="/, 'no inline style attribute: the hashed style-src would refuse it');
-  assert.doesNotMatch(html, /https?:\/\//, 'nothing loads from the network');
-  assert.match(html, /<g class="area" data-a="app\/lib"/); assert.match(html, /<path class="band"[^>]*stroke-width="[\d.]+"[^>]*><title>app\/cli → app\/lib: 3 imports<\/title>/);
-  assert.match(html, /<rect class="f" data-i="\d+"[^>]*><title>app\/lib\/util\.mjs<\/title>/);
-  assert.match(html, /<script type="application\/json" id="mapdata">/); assert.match(html, /id="deps"/);
-  assert.match(html, new RegExp(`${C.slice(0, 12)}`), 'the stamp: the indexed commit');
-  assert.match(html, /measured[^<]*norn-code/i, 'says the imports are measured by the extractor');
-  assert.match(html, /overflow-x:hidden/, 'phone-safe: the frame never scrolls sideways');
-  assert.equal(renderMap(layoutMap(graph())).html, html, 'deterministic');
-});
-
-test('drawGraphMap: stores index.html + map.json under <state>/code/graphmap; an n/a graph is stored as n/a; GET /code-map/ under mapCsp with an ETag', () => {
+test('drawMap -> drawGraphMap: stores index.html + map.json under <state>/code/graphmap; an n/a graph is stored as n/a; GET /code-map/ under mapCsp with an ETag', () => {
   const state = path.join(mkTmp('cmg-'), 'state');
   assert.equal(graphMapAt(state), null); assert.equal(graphMapPage(state).status, 404);
-  const r = drawGraphMap({ state, graph: graph() });
+  const r = drawMap({ state, graph: graph() });
   assert.equal(r.drawn, true); assert.equal(r.sha, C.slice(0, 12));
   assert.ok(fs.existsSync(path.join(state, 'code', 'graphmap', 'index.html')));
   const at = graphMapAt(state);
@@ -83,9 +68,37 @@ test('drawGraphMap: stores index.html + map.json under <state>/code/graphmap; an
   assert.match(csp, /form-action 'none'/); assert.match(csp, /base-uri 'none'/); assert.equal(p.headers['Cache-Control'], 'no-cache');
   assert.doesNotMatch(csp, /unsafe/);
   assert.match(p.headers.ETag, /^"[0-9a-f]{16}"$/); assert.equal(graphMapPage(state, p.headers.ETag).status, 304);
-  const n = drawGraphMap({ state, graph: { ok: false, why: 'norn-code not built' } });
+  const n = drawMap({ state, graph: { ok: false, why: 'norn-code not built' } });
   assert.equal(n.drawn, false); assert.equal(graphMapAt(state).na, 'norn-code not built');
   assert.equal(graphMapPage(state).status, 404, 'n/a: no stale page served as current');
+});
+
+test('drawMap: the page embeds MapData v 2 (the index\'s test files -2, no store: no 0, as_of null); map.json and its line carry use: null', () => {
+  const state = path.join(mkTmp('cmg-'), 'state');
+  fs.mkdirSync(path.join(state, 'code'), { recursive: true });
+  fs.writeFileSync(path.join(state, 'code', 'index.json'), JSON.stringify({ files: FILES.map(f => ({ file: f, lines: 4, tokens: 9, test_tokens: f.startsWith('tests/') ? 9 : 0, lang: 'javascript' })) }));
+  const r = drawMap({ state, graph: graph(), now: Date.UTC(2026, 11, 1) });
+  assert.equal(r.use, null);
+  const html = fs.readFileSync(path.join(state, 'code', 'graphmap', 'index.html'), 'utf8'), d = JSON.parse(/id="mapdata">([^]*?)<\/script>/.exec(html)[1]);
+  assert.equal(d.v, 2); assert.equal(d.drawn_at, '2026-12-01T00:00:00.000Z'); assert.equal(d.step[d.files.indexOf('tests/core.test.mjs')], -2);
+  assert.ok(d.step.every((x, i) => x === (d.files[i] === 'tests/core.test.mjs' ? -2 : -1))); assert.equal(d.window.as_of, null);
+  assert.deepEqual(d.lines, d.files.map(() => 4)); assert.ok(d.views.hidden && d.views.shown);
+  assert.equal(graphMapAt(state).use, null);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'code', 'graphmap', 'map.json'), 'utf8')).use, null);
+});
+
+test('browserOf: the files the module scripts of the tracked .html files reach (forward), from the html\'s own folder', () => {
+  const root = mkTmp('cmg-'), w = (f, t) => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), t); };
+  w('web/index.html', `<script>var x = 1</script><script type="module" src="./boot.mjs"></script><script type="module">
+import { a } from '/ui.mjs'
+import DOMPurify from 'dompurify'
+</script>`);
+  w('web/plain.html', '<script src="./old.mjs"></script>');
+  const files = ['web/boot.mjs', 'web/ui.mjs', 'web/lib/deep.mjs', 'web/old.mjs', 'srv/main.mjs'];
+  const g = { ok: true, stamp: { commit: C }, root: root.replace(/\\/g, '/'), prefix: '', files: new Map(files.map(f => [f, { lang: 'javascript', excluded: null }])),
+    edges: [e('web/ui.mjs', 'web/lib/deep.mjs'), e('srv/main.mjs', 'web/ui.mjs')], unresolved: [], indexed: null };
+  assert.deepEqual([...browserOf(g, ['web/index.html', 'web/plain.html', 'web/gone.html'])].sort(), ['web/boot.mjs', 'web/lib/deep.mjs', 'web/ui.mjs'], 'a classic script, a bare package and an unreadable page give nothing');
+  assert.deepEqual([...browserOf(g, [])], []);
 });
 
 test('mapCsp: the meta policy kept, network / forms / base shut, framed only by the dashboard, sandboxed with scripts only', () => {
@@ -99,7 +112,7 @@ test('norn code map: no flags; it draws the import-graph map; codeAt map part = 
   assert.equal(await codeCmd(['map', '--refresh'], { out: () => {}, err: s => errs.push(s), where: () => ({ state }) }), 2, 'map takes no --refresh');
   assert.match(errs.join('\n'), /norn code map \[--project P/);
   assert.deepEqual(await codeAt({ name: 'kestrel', state }, new URL('http://x/api/code?part=map')), { map: null });
-  drawGraphMap({ state, graph: graph() });
+  drawMap({ state, graph: graph() });
   const { map } = await codeAt({ name: 'kestrel', state }, new URL('http://x/api/code?part=map'));
-  assert.deepEqual([map.sha, map.files, map.areas, map.na], [C.slice(0, 12), 7, 4, null]);
+  assert.deepEqual([map.sha, map.files, map.areas, map.na, map.use], [C.slice(0, 12), 7, 4, null, null]);
 });

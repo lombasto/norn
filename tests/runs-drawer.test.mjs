@@ -131,3 +131,13 @@ test('run-closure S4: the Result block says reviewed, followed, own commits, bra
   const fresh = docOf(renderTab('runs', { ...d, tree: [d.tree[0], { ...d.tree[1], closure: { ...c, checked_at: { ...c.checked_at, stale: false } } }] }, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' }));
   assert.doesNotMatch(fresh, /checked \d/, 'fresh facts: no age line');
 });
+
+test('ui-pass S5 a Runs row shows that a click opens its feed: a Feed cue in the run cell opens the drawer on Feed; one feed slot on the page', () => {
+  runView.run = null;
+  const h = page(), r = rowOf(h, 'RUN-2');
+  assert.match(cell(r, 'run'), /<button class="lnk rcue" data-act="run-feed" data-run="RUN-2" data-project="kestrel" data-kind="tools" title="Open RUN-2's live feed">Feed ›<\/button>/, 'the cue, visible in the row');
+  assert.doesNotMatch(cell(rowOf(h, 'RUN-9'), 'run'), /rcue/, 'a queued run has no feed yet: no cue');
+  assert.equal((page('RUN-2').match(/id="run-feed-slot"/g) ?? []).length, 1, 'the drawer holds the one slot');
+  assert.equal((h.match(/id="run-feed-slot"/g) ?? []).length, 0, 'no drawer: no feed');
+  runView.run = null;
+});

@@ -84,9 +84,9 @@ test('Lanes and Runs show the dwarf who ran it, the unreviewed stopped run in it
 });
 
 // owner 2026-11-18: the Lanes row's Log opened /log (the supervisor's plain-text tail, a line with a file path) in a new browser
-// tab. Stage NAV (SPEC: one run URL): every Feed link goes to ?tab=runs&run=RUN-n; stage RUNS: the run's document and its live feed
-// open there, and Back returns to Lanes.
-test('the browser: a lane row\'s Feed opens its run\'s document and live feed at the run URL (no new tab, no /log link)', { skip: skipWhy, timeout: 180000 }, async () => {
+// tab. ui-pass S5 (owner on RM-b-38): a Lanes row's Feed opens the lane's story with its latest run's live feed inside that row, on the
+// Lanes page; the row's link (&lane=) keeps it open on a reload.
+test('the browser: a lane row\'s Feed opens its run\'s live feed inside the row (no page change, no new tab, no /log link)', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage();
   try {
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
@@ -94,9 +94,9 @@ test('the browser: a lane row\'s Feed opens its run\'s document and live feed at
     assert.equal(await pg.ev(`document.querySelectorAll('#main a[href^="/log"]').length`), 0, 'no /log link left on the page');
     const run = await pg.ev(`document.querySelector('[data-act=lane-feed]').dataset.run`);
     await pg.ev(`document.querySelector('[data-act=lane-feed]').click()`);
-    assert.ok(await pg.until(`document.querySelector('#run-doc')?.dataset.run === '${run}' && !!document.querySelector('#run-feed #feed-head')?.textContent.includes('${run}')`, 30000), `the run document shows ${run}`);
-    assert.equal(await pg.ev(`document.body.dataset.tab`), 'runs', 'the run URL is a Runs page');
-    assert.equal(await pg.ev(`new URL(location.href).searchParams.get('run')`), run, 'the URL names the run, so a reload keeps it open');
+    assert.ok(await pg.until(`!!document.querySelector('.lrow .lexp:not([hidden]) #run-feed #feed-head')?.textContent.includes('${run}')`, 30000), `the row shows the feed of ${run}`);
+    assert.equal(await pg.ev(`document.body.dataset.tab`), 'lanes', 'no page change');
+    assert.ok(await pg.ev(`!!new URL(location.href).searchParams.get('lane')`), 'the URL names the open lane, so a reload keeps it open');
   } finally { await pg.close(); await f.done(); }
 });
 

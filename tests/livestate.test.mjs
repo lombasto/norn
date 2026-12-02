@@ -1,0 +1,179 @@
+// dash-speed S4 (RM-b-82): the state store (engine/lib/livestate.mjs) - each log followed by its appended bytes, folds memoised by
+// the versions of their logs, a parity digest from a plain read in a Worker, a bounded and reported heap.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import v8 from 'node:v8';
+import vm from 'node:vm';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createStore } from '../engine/lib/livestate.mjs';
+import { record, readEvents, parseEvents, loadState, recordsFile, RecordError } from '../engine/lib/records.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const tmp = () => mkTmp('meta-live-');
+let tick = 0;
+const now = () => new Date(Date.UTC(2026, 11, 1, 2, 0, tick++));
+const ask = (dir, title) => record(dir, { kind: 'question', ev: 'create', by: 'checkin', data: { title, lane: 'gen', body: 'b', options: [], class: 'i', blocks: [] } }, { now, views: false });
+const line = (seq, title) => JSON.stringify({ v: 1, seq, ts: '2026-12-01T02:00:00Z', id: `Q-${seq}`, kind: 'question', ev: 'create', to: 'open', by: 'checkin', run: null, data: { title, lane: 'gen', body: 'b', options: [], class: 'i', blocks: [] } }) + '\n';
+const plain = f => parseEvents(f, fs.readFileSync(f, 'utf8'));
+// the files a store over one solo state dir follows
+const filesOf = dir => [recordsFile(dir, 'question'), recordsFile(dir, 'run')];
+
+test('S4: the store follows a log by its appended bytes and bumps its version; readEvents returns its events', async () => {
+  const dir = tmp(), f = recordsFile(dir, 'question');
+  ask(dir, 'one');
+  const s = createStore({ files: filesOf(dir) });
+  try {
+    let r = await s.poll();
+    assert.deepEqual(r.changed, [f]); assert.deepEqual(r.reset, []);
+    const e = s.entry(f), v = e.version;
+    assert.equal(e.offset, fs.statSync(f).size); assert.equal(e.size, e.offset); assert.equal(e.events.length, 1);
+    assert.match(e.head, /^[0-9a-f]{40}$/); assert.ok(e.ino !== undefined);
+    assert.deepEqual((await s.poll()).changed, [], 'no append: nothing changed');
+    assert.equal(s.entry(f).version, v);
+    ask(dir, 'two'); ask(dir, 'three');
+    r = await s.poll();
+    assert.deepEqual(r.changed, [f]);
+    assert.equal(s.entry(f).version, v + 1); assert.equal(s.entry(f).offset, fs.statSync(f).size);
+    assert.deepEqual(s.entry(f).events, plain(f));
+    const got = readEvents(f);
+    assert.equal(got, s.entry(f).events, 'readEvents is a lookup of the store');
+    assert.deepEqual(got.map(x => x.data.title), ['one', 'two', 'three']);
+    assert.ok(Object.isFrozen(got) && Object.isFrozen(got[0]) && Object.isFrozen(got[0].data), 'a caller cannot change what every reader shares');
+  } finally { s.close(); }
+});
+
+test('S4: a torn last line waits for the next poll and then folds once, complete', async () => {
+  const dir = tmp(), f = recordsFile(dir, 'question');
+  fs.writeFileSync(f, line(1, 'a'));
+  const s = createStore({ files: [f] });
+  try {
+    await s.poll();
+    const t = line(2, 'torn'), v = s.entry(f).version;
+    fs.appendFileSync(f, t.slice(0, 40));
+    assert.deepEqual((await s.poll()).changed, []);
+    assert.equal(s.entry(f).events.length, 1); assert.equal(s.entry(f).version, v); assert.equal(s.entry(f).offset, Buffer.byteLength(line(1, 'a')));
+    assert.equal(readEvents(f).length, 1, 'the store answers the complete lines; the torn one is no error');
+    fs.appendFileSync(f, t.slice(40));
+    assert.deepEqual((await s.poll()).changed, [f]);
+    assert.deepEqual(s.entry(f).events.map(e => e.data.title), ['a', 'torn']);
+    assert.equal(s.entry(f).version, v + 1);
+  } finally { s.close(); }
+});
+
+test('S4: a rewritten log (shrunk, a changed head, a new file in its place) is re-read whole and reported as reset', async () => {
+  const dir = tmp(), f = recordsFile(dir, 'question');
+  fs.writeFileSync(f, line(1, 'a') + line(2, 'b'));
+  const s = createStore({ files: [f] });
+  try {
+    await s.poll();
+    let v = s.entry(f).version;
+    fs.writeFileSync(f, line(1, 'a'));   // shrank
+    let r = await s.poll();
+    assert.deepEqual(r.reset, [f]); assert.deepEqual(s.entry(f).events.map(e => e.data.title), ['a']); assert.ok(s.entry(f).version > v);
+    v = s.entry(f).version;
+    fs.writeFileSync(f, line(1, 'X') + line(2, 'b') + line(3, 'c'));   // grew, but its start changed: not an append
+    r = await s.poll();
+    assert.deepEqual(r.reset, [f]); assert.deepEqual(s.entry(f).events.map(e => e.data.title), ['X', 'b', 'c']); assert.ok(s.entry(f).version > v);
+    v = s.entry(f).version;
+    const t = f + '.tmp'; fs.writeFileSync(t, line(1, 'X') + line(2, 'b') + line(3, 'c') + line(4, 'd'));
+    fs.rmSync(f); fs.renameSync(t, f);   // a sync fetch writes the copy aside and moves it in
+    r = await s.poll();
+    assert.deepEqual(r.reset, [f], 'a new file (ino) is re-read whole'); assert.equal(s.entry(f).events.length, 4); assert.ok(s.entry(f).version > v);
+    assert.equal(s.entry(f).ino, fs.statSync(f).ino);
+  } finally { s.close(); }
+});
+
+test('S4: a line that does not parse marks the log broken with the same RecordError text as parseEvents', async () => {
+  const dir = tmp(), f = recordsFile(dir, 'question');
+  fs.writeFileSync(f, line(1, 'a'));
+  const s = createStore({ files: [f] });
+  try {
+    await s.poll();
+    fs.appendFileSync(f, line(2, 'b') + '{"half\n' + line(4, 'd'));
+    let want; try { plain(f); } catch (e) { want = e; }
+    assert.ok(want instanceof RecordError);
+    const r = await s.poll();
+    assert.deepEqual(r.broken, [f]);
+    assert.equal(s.entry(f).broken, want.message);
+    assert.throws(() => readEvents(f), e => e instanceof RecordError && e.message === want.message && e.code === want.code);
+    fs.writeFileSync(f, line(1, 'a') + line(2, 'b'));   // repaired: re-read whole
+    assert.deepEqual((await s.poll()).reset, [f]);
+    assert.equal(s.entry(f).broken, null); assert.equal(readEvents(f).length, 2);
+  } finally { s.close(); }
+});
+
+test('S4: folds are memoised by the versions of their logs (a change folds a NEW object); without a store every loadState folds anew', async () => {
+  const dir = tmp();
+  ask(dir, 'one');
+  const before = loadState(dir);
+  assert.notEqual(loadState(dir), before, 'no store: a fresh fold each call');
+  const s = createStore({ files: filesOf(dir) });
+  try {
+    await s.poll();
+    const a = loadState(dir);
+    assert.equal(loadState(dir), a, 'no append: the same object');
+    await s.poll();
+    assert.equal(loadState(dir), a, 'a poll that found nothing keeps it');
+    ask(dir, 'two'); await s.poll();
+    const b = loadState(dir);
+    assert.notEqual(b, a); assert.equal(Object.keys(b.items).length, 2);
+    assert.deepEqual(b, (s.close(), loadState(dir)), 'the memoised fold is the fold of the file');
+  } finally { s.close(); }
+  assert.notEqual(loadState(dir), loadState(dir), 'closed: back to the plain read');
+});
+
+test('S4 parity: the store digest equals a plain read in a Worker after 500 appends from another process, a torn write, a shrink and a copy rewrite', async () => {
+  const dir = tmp(), f = recordsFile(dir, 'question');
+  ask(dir, 'seed');
+  const s = createStore({ files: filesOf(dir) });
+  const check = async what => { const [mine, theirs] = await Promise.all([s.digest(dir), s.parity(dir)]); assert.match(theirs, /^[0-9a-f]{40}$/); assert.equal(mine, theirs, what); };
+  try {
+    await s.poll(); await check('start');
+    const child = spawn(process.execPath, [path.join(HERE, 'helpers', 'append-worker.mjs'), dir, '9', '500'], { stdio: 'ignore', windowsHide: true });
+    const exit = new Promise(r => child.on('exit', r));
+    let polls = 0, done = false; exit.then(() => { done = true; });
+    while (!done) { await s.poll(); polls++; await new Promise(r => setTimeout(r, 5)); }
+    assert.equal(await exit, 0);
+    await s.poll();
+    assert.equal(s.entry(f).events.length, 501); assert.ok(polls > 1, 'polled while the other process appended');
+    await check('500 appends');
+    fs.appendFileSync(f, line(9999, 'torn').slice(0, 30)); await s.poll();
+    await check('a torn write: both stop at the last newline');
+    const keep = fs.readFileSync(f, 'utf8').split('\n').slice(0, 200).join('\n') + '\n';
+    fs.writeFileSync(f, keep); assert.deepEqual((await s.poll()).reset, [f]);
+    await check('a shrink');
+    const t = f + '.tmp'; fs.writeFileSync(t, keep.replace('"w9-0"', '"w9-Z"')); fs.rmSync(f); fs.renameSync(t, f);
+    assert.deepEqual((await s.poll()).reset, [f]);
+    await check('a copy rewrite');
+    assert.deepEqual(loadState(dir), (s.close(), loadState(dir)), "the store's fold deepEquals loadState from disk");
+  } finally { s.close(); }
+});
+
+test('S4 memory: stats() gives bytes and a heap estimate <= 1.5 x bytes and within 20 % of the measured heap growth (6 MB log)', async () => {
+  v8.setFlagsFromString('--expose-gc'); const gc = vm.runInNewContext('gc');
+  const dir = tmp(), f = recordsFile(dir, 'run'), out = fs.openSync(f, 'w');
+  // run-like events: a create with paths and ids, then its transitions (the shape of runs.jsonl, the biggest log)
+  let seq = 0, n = 0;
+  for (let w = 0; fs.fstatSync(out).size < 6e6; w++) {
+    const id = `RUN-b-${w}`, ts = new Date(Date.UTC(2026, 10, 1) + w * 6e4).toISOString().replace(/\.\d+Z/, 'Z'), base = `D:\\work\\checkouts\\sample-project\\proj\\state\\proj`;   // run-like paths; not a home path (tests/lint.test.mjs forbids those in tracked files)
+    const rows = [{ v: 1, seq: ++seq, ts, id, kind: 'run', ev: 'queue', to: 'queued', by: 'launcher', run: null, data: { lane: `lane-${w % 37}`, kind: 'worker', brief: `${base}\\briefs\\task-lane-${w}-brief.md`, notes: `${base}\\notes\\lane-${w}\\NOTES.md`, priority: 'P1', budget_min: 60, inputs: [`Q-b-${w}`, `DIR-b-${w % 9}`] } },
+      { v: 1, seq: ++seq, ts, id, kind: 'run', ev: 'start', to: 'running', by: 'launcher', run: null, data: { pid: 10000 + w, log: `${base}\\logs\\lane-${w}-20261201-195203-${(w * 7919).toString(16)}.log`, session_id: `66a43268-39af-4da1-ae2b-${String(w).padStart(12, '0')}`, base: 'f'.repeat(40) } },
+      { v: 1, seq: ++seq, ts, id, kind: 'run', ev: 'end', to: 'done', by: 'supervisor', run: id, data: { exit: 0, outcome: 'done', why: `the brief's Done holds (${w} tests green)`, cost_usd: w / 100 } }];
+    fs.writeSync(out, rows.map(r => JSON.stringify(r) + '\n').join('')); n += 3;
+  }
+  fs.closeSync(out);
+  gc(); gc(); const h0 = v8.getHeapStatistics().used_heap_size;
+  const s = createStore({ files: [f] });
+  try {
+    await s.poll();
+    gc(); gc(); const grew = v8.getHeapStatistics().used_heap_size - h0, st = s.stats();
+    assert.equal(s.entry(f).events.length, n);
+    assert.equal(st.bytes, fs.statSync(f).size);
+    assert.ok(st.heap_est <= 1.5 * st.bytes, `heap_est ${st.heap_est} > 1.5 x ${st.bytes}`);
+    assert.ok(Math.abs(st.heap_est - grew) <= 0.2 * grew, `heap_est ${st.heap_est} vs measured growth ${grew} (${(st.heap_est / grew).toFixed(3)})`);
+  } finally { s.close(); }
+});

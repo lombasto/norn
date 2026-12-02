@@ -33,7 +33,8 @@ const OLD = ['g', 'hp', '_', 'Wc4Hs8Pd', '2KfMy6Qt', '0RbXn3Lv', '7JeGz5Ua', '9D
 const leaks = (s, k = KEY) => { for (let i = 4; i + 8 <= k.length; i++) if (s.includes(k.slice(i, i + 8))) return true; return false; };
 const LS = loadRules().find(r => r.id === 'LS');
 const META = mkTmp('meta-slop-secrets-cache-');   // one tool cache for the real-scanner tests: the scanner downloads once
-const env = { ...process.env, META_ROOT: META };
+// the owner of the one real install of the scanner (DEC-a-810: one test owns an install): every other test process refuses one (NORN_NO_TOOL_INSTALL, set by tests/helpers/tmp.mjs)
+const env = { ...process.env, META_ROOT: META, NORN_NO_TOOL_INSTALL: '' };
 const lock = JSON.parse(fs.readFileSync(path.join(TOOLS, 'lock.json'), 'utf8'));
 
 test('LS: a built-in BLOCK lint rule of tool sarif, run by the pinned scanner; its explain says to rotate the key first', () => {
@@ -74,6 +75,17 @@ test('a scanner that cannot install is could not run (BLOCK): no network, and a 
     const set = path.join(cold.META_ROOT, 'state', 'tools', 'gitleaks');
     assert.deepEqual(fs.existsSync(set) ? fs.readdirSync(set).filter(d => fs.readdirSync(path.join(set, d)).length) : [], [], 'nothing installed, no half install left');
   }
+});
+
+test('NORN_NO_TOOL_INSTALL=1 (every test process, DEC-a-810): a cold cache refuses the download at once, naming the rule; LS could not run (BLOCK), no file in the cache', () => {
+  const repo = repoOf({ 'conf.env': 'X=1\n' }, { 'conf.env': `X=1\nTOKEN="${KEY}"\n` });
+  const cold = { ...process.env, META_ROOT: mkTmp('meta-slop-secrets-refuse-'), NORN_NO_TOOL_INSTALL: '1' };
+  const r = slopCheck({ repo, base: 'main', rules: [LS], tool: makeTool({ env: cold }) });
+  assert.deepEqual(r.blocks.map(b => [b.rule, b.file, b.level]), [['LS', '*', 'BLOCK']]);
+  assert.match(r.blocks[0].msg, /^could not run: gitleaks is not in the tool cache \(.+\) and this process installs nothing from the network \(NORN_NO_TOOL_INSTALL: a test installs no tool, DEC-a-810\)$/);
+  assert.ok(!leaks(JSON.stringify(r)), 'no key in the result');
+  const tools = path.join(cold.META_ROOT, 'state', 'tools');
+  assert.deepEqual(fs.existsSync(tools) ? fs.readdirSync(tools, { recursive: true }).filter(f => fs.statSync(path.join(tools, f)).isFile()) : [], [], 'nothing downloaded');
 });
 
 test('the real scanner: a key on an added line is LS/<scanner rule> BLOCK at its file and line; an old key on an untouched line is not; the key is never printed', () => {
