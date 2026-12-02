@@ -1,6 +1,6 @@
 // The Lanes page (stage LANES, SPEC 4.2: "the attention board"): one list grouped by what the owner must do. Each row: a state
 // tile, name, the now line, progress and pace, the run strip (the retired Map's lane band as beads), the PR track and at most 3
-// actions; the chevron opens the lane's flow and brief in place (S.laneOpen keeps it open through a stream repaint). No timer:
+// actions; the chevron (or Feed) opens the lane's story, brief and latest run's live feed in place (S.laneOpen keeps it open through a stream repaint). No timer:
 // the elapsed bar is a CSS animation, rows redraw on stream events only. Waiting holds the queued lanes in fill order with the
 // retired Plan page's Up next (priority control, estimate, start, hold-ups; /api/plan). Its Branches / Worktrees sub-views list
 // every branch and worktree.
@@ -111,13 +111,15 @@ export function track(d) {
     d.url && num ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(num)}</a>` : esc(num || (k < 0 ? `last: ${d.last_step}` : STEPS[k][1]))}</span></span>`;
 }
 // ---------- the row's actions: at most 3, the first the way out of its group (in the accent where it answers the owner) ----------
+/** the Undo bar after an Archive (S.laneUndo), on Lanes and on Runs (Archive lane on a run's row) alike */
+export const laneUndoBar = undo => undo ? `<div class="banner lane-undo" id="lane-undo">Archived ${esc(undo.lane)}. <button data-act="lane-undo" data-project="${esc(undo.project)}" data-lane="${esc(undo.lane)}">Undo</button></div>` : '';
 const btn = (act, l, word, cls = '', extra = '') => `<button${cls ? ` class="${cls}"` : ''} data-act="${act}" data-project="${esc(l.project)}" ${act === 'archive' || act === 'lane-undo' ? `data-lane="${esc(l.name)}"` : `data-run="${esc(l.run)}"`}${extra}>${word}</button>`;
 function actions(l) {
-  const feed = l.run ? `<button data-act="lane-feed" data-project="${esc(l.project)}" data-run="${esc(l.run)}" title="Open ${esc(l.run)} in the live feed">Feed</button>` : '';
+  const feed = l.run ? `<button data-act="lane-feed" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" data-run="${esc(l.run)}" title="Open ${esc(l.run)}'s live feed in this row">Feed</button>` : '';   // S5: opens this row, the feed inside
   const pa = pauseAct(l.pause, l.project, l.run).replace('data-act="run-resume"', 'class="primary" data-act="run-resume"');   // RM-37: Pause / pausing / Resume
   const arch = btn('archive', l, 'Archive', 'ghost'), inbox = word => `<button class="primary" data-tab="inbox">${word}</button>`;
   const pr = l.dlv?.url ? `<a class="btn primary" href="${esc(l.dlv.url)}" target="_blank" rel="noopener">Open PR</a>` : '';
-  const a = { needs: [inbox(l.ask ? 'Answer' : 'Open Inbox'), feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop') : ''], stopped: [pa, feed, arch],
+  const a = { needs: [inbox(l.ask ? 'Answer' : 'Open Inbox'), feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop', '', ` title="${esc(`Stop ${l.run} now: it ends where it is (asks first; can't be undone)`)}"`) : ''], stopped: [pa, feed, arch],
     waiting: [feed, arch], away: [feed, arch], land: [pr, feed, arch], parked: [inbox('Open Inbox'), feed], archived: [feed, btn('lane-undo', l, 'Unarchive', 'ghost')] }[l.board] ?? [feed, arch];
   // run-closure S4 (SPEC 2.3): a lane ready for archive leads with Archive, the primary act
   const ready = l.closure?.ready && l.board !== 'archived' ? [btn('archive', l, 'Archive', 'primary')] : [];
@@ -164,12 +166,17 @@ function story(l, ctx, pending) {
   const line = (k, v) => `<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>${v}</dd></div>`;
   return `<dl class="lstory" aria-label="${esc(`The story of ${l.name}`)}">${line('Asked', asked)}${line('Ran', ran)}${line('Cost', laneUsd(l) || '<span class="mute">no Claude spend</span>')}${line('Landed', landed)}${line('Decided', decided)}${line('Open', open)}</dl>`;
 }
+// ui-pass S5 (owner, RM-b-38): the open row whose story is loaded (S.laneDetail: the last opened) holds its latest run's live feed - the
+// slot pages/runs-feed.mjs mountFeed moves its one detached section into (the Runs drawer's slot too: one #main, so one slot, one stream).
+// A fixed seed: a stream repaint keeps the kinds the owner pressed. A lane at another home runs there: no run files here, no feed
+const feedSlot = (l, ctx, open) => open && l.run && l.board !== 'away' && ctx.laneDetail === laneKey(l.project, l.name)
+  ? `<section id="run-feed-slot" data-project="${esc(l.project)}" data-run="${esc(l.run)}" data-kind="tools" data-seed="lane"></section>` : '';
 function expand(l, ctx, open, pending) {
   const g = l.progress, k = laneKey(l.project, l.name);
   const ex = l.executor && exClass(l.executor) !== 'claude' ? '' : l.executor ? `<span>${esc(l.executor)}</span>` : '';
   const facts = [`<span class="mono">${esc(l.id)}</span>`, l.run ? `<span class="mono">${esc(l.run)}</span>${runWho(l.dwarf, l.kind_word)}` : '', ex, `<span class="mute">${esc(l.text ?? '')}</span>`].filter(Boolean).join(' · ');
   const path = l.path ? `<div class="small">${l.path.red ? chip('bad', l.path.text) : esc(l.path.text)}</div>` : '';
-  return `<div class="lexp" id="lx-${esc(l.name)}"${open ? '' : ' hidden'}>${story(l, ctx, pending)}
+  return `<div class="lexp" id="lx-${esc(l.name)}"${open ? '' : ' hidden'}>${story(l, ctx, pending)}${feedSlot(l, ctx, open)}
     <div class="lexp-cols"><div>${g ? `${g.line ? `<div class="small"><b>${esc(g.stage ?? 'Brief')}</b>: ${esc(g.line)}</div>` : ''}${progDetail(g)}` : l.run_state === 'running' ? '<p class="small mute">No brief checklist for this run.</p>' : ''}</div>
     <div>${laneWhy(l.driver)}${laneKind(l)}${overlapChips(l.overlap)}${path}<div class="small lfacts">${facts}</div>${l.board !== 'archived' ? `<div class="rowacts">${btn('archive', l, 'Archive', 'ghost')}</div>` : ''}</div></div>
     ${ctx.laneDetail === k && ctx.laneDet && !ctx.laneDet.error ? laneDetail(ctx.laneDet, ctx, ctx.laneFile) : ''}</div>`;
@@ -255,7 +262,7 @@ export function lanes(d, ctx) {
   const link = ([k, w]) => `<button class="lnk" data-act="lane-show" data-show="${k}" aria-pressed="${show.has(k)}">${esc(w)} <b>${n(k)}</b></button>`;
   const help = `<details class="lhelp"><summary aria-label="About this list">?</summary><div class="small">Lanes come from LANE records only (no folder scan). A lane's state is its latest run, whatever executor owns it. <b>Needs you</b> holds only the lanes an Inbox row names; <b>Old</b> = ended more than 7 days ago without DONE, or done before today. <b>Waiting</b> = the queued lanes in the order they start. <b>At another home</b> = another home's lanes not yet on main: they run there, never here (those on main are under Old). The beads are the lane's runs, oldest first (joined = a hand-off, a gap = a fresh start, "!" = an open question); the pips are done → PR → merged (→ installed, for a project that installs). Dropped work (the owner gave it up) reads dropped and sits under Done today / Old, never To land. Hover any of them for its words.</div></details>`;
   return `${backlogLine(d.backlog)}
-   ${undo ? `<div class="banner lane-undo" id="lane-undo">Archived ${esc(undo.lane)}. <button data-act="lane-undo" data-project="${esc(undo.project)}" data-lane="${esc(undo.lane)}">Undo</button></div>` : ''}
+   ${laneUndoBar(undo)}
    <div class="filters lfilters">${filterChips('Show lane groups', LANE_SHOW.filter(g => !LINKS.includes(g[0])).map(([k, w]) => ({ act: 'lane-show', data: { show: k }, text: w, n: n(k), on: show.has(k) })))}
     <input type="search" data-filter="lanes" placeholder="filter lanes" aria-label="Filter lanes"><span class="fchips lane-links">${LANE_SHOW.filter(g => LINKS.includes(g[0])).map(link).join(' · ')}</span>${help}
     ${kinds.length > 1 || kind ? filterChips('Lane type', kinds.map(k => ({ act: 'lane-type', data: { type: k }, text: k, n: shown.filter(l => typeOf(l) === k).length, on: k === kind })), 'lane-types') : ''}</div>

@@ -3,6 +3,8 @@
 // the latched `merged` event, git, the content check) and from the newest install receipt (project.json `deliverables.receipts`).
 // DLV-MERGED-TRUTH: the tick (latchMerged) asks GitHub about each recorded PR and latches every MERGED answer as a `merged` event, so
 // a rebased landing or a deleted branch never turns merged work back into DONE; what cannot be decided asks the owner for one ruling.
+// A deliverable comes from a run's end (onRunDone: the run ended DONE with commits off main) or, for a lane committed by hand that no
+// run delivered, from the merge step (handDeliverable, called by norn merge-land): work landed another way gets its record at the merge.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fold, readEvents, recordsFile, loadState, loadShared, record, idNum } from './records.mjs';
@@ -343,8 +345,23 @@ export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
   const ex = findDlv(loadDeliverables(stateDir), info.repo, info.branch, { live: true });
   if (ex) return record(stateDir, { kind: 'deliverable', ev: 'done', id: ex.id, by: 'launcher', data: { run: r.id, tip: info.tip, done_utc } }, opts);
   const delivers = heading(r.data.brief) || heading(r.data.notes) || info.branch;
-  const data = Object.fromEntries(Object.entries({ repo: info.repo, branch: info.branch, tip: info.tip, lane: r.data.lane, run: r.id, delivers, done_utc, source: 'run' }).filter(([, v]) => v));
-  return record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data }, opts);
+  return record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data: dlvData({ ...info, lane: r.data.lane, run: r.id, delivers, done_utc, source: 'run' }) }, opts);
+}
+/** The data of a new deliverable (ev create), the one builder of onRunDone and handDeliverable: empty fields are left out. */
+const dlvData = ({ repo, branch, tip, lane, run, delivers, done_utc, source }) => Object.fromEntries(Object.entries({ repo, branch, tip, lane, run, delivers, done_utc, source }).filter(([, v]) => v));
+/**
+ * hand-landed S1 (DIR-b-35): norn merge-land, for a lane branch with no live deliverable - a lane committed by hand, which no run's end
+ * delivered. When a lane record of this home names the branch, create its deliverable (source hand, no run) so the lane's row says what
+ * landed; a branch no lane names gets none. delivers = the heading of the lane's brief (its newest run's, else <briefsDir>/<lane>.md) or
+ * notes, else title (the PR's), else the branch. -> the folded deliverable | null
+ */
+export function handDeliverable(stateDir, { repo, branch, tip, title = null, briefsDir = path.join(stateDir, 'briefs'), now } = {}) {
+  const items = Object.values(loadState(stateDir).items), lane = items.filter(i => i.kind === 'lane' && i.data?.branch === branch && i.data?.name).at(-1);
+  if (!lane) return null;
+  const name = lane.data.name, run = items.filter(i => i.kind === 'run' && i.data?.lane === name).sort((a, b) => runNum(a.id) - runNum(b.id)).at(-1);
+  const delivers = heading(run?.data.brief) || heading(path.join(briefsDir, `${name}.md`)) || heading(run?.data.notes) || heading(lane.data.notes) || title || branch;
+  const e = record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data: dlvData({ repo: fwd(repo), branch, tip, lane: name, delivers, done_utc: (now ? now() : new Date()).toISOString(), source: 'hand' }) }, { views: false, ...(now ? { now } : {}) });
+  return loadDeliverables(stateDir)[e.id] || null;
 }
 
 // the merge rehearsal in a few words (META-DLV-R2): clean | conflict: a, b, c +n | '' (none: merged, or git failed)

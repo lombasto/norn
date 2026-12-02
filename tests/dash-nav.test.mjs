@@ -223,9 +223,9 @@ test('the browser: ?tab=runs&run=RUN-n opens that run\'s document and feed, a re
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`, 90000);
     assert.ok(await pg.until(`!!document.querySelector('#main [data-act="lane-feed"]')`, 30000), 'a lane row with a Feed button');
     await pg.ev(`document.querySelector('#main [data-act="lane-feed"]').click()`);
-    assert.ok(await pg.until(`location.search.includes('tab=runs') && /run=RUN-/.test(location.search) && !!document.querySelector('#run-feed')`, 30000), 'a Feed link navigates to the run URL');
-    await pg.ev('history.back()');
-    assert.ok(await pg.until(`document.body.dataset.tab === 'lanes' && !document.querySelector('#run-feed')`, 30000), 'Back leaves the run (its feed stops)');
+    assert.ok(await pg.until(`document.body.dataset.tab === 'lanes' && !!document.querySelector('#main .lrow #run-feed')`, 30000), 'ui-pass S5: a lane row\'s Feed opens the feed inside the row, no page change');
+    await pg.ev(`document.querySelector('#main .lrow .lopen[aria-expanded="true"]').click()`);
+    assert.ok(await pg.until(`!document.querySelector('#run-feed')`, 30000), 'closing the row stops its feed');
     await pg.ev(`document.querySelector('#tab-more').focus(); document.querySelector('#tab-more').click()`);
     assert.ok(await pg.until(`!document.querySelector('#more-sheet').hidden`), 'More opens');
     await pg.ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);

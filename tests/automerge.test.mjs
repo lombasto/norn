@@ -73,7 +73,7 @@ test('merge-land turns auto-merge on after it opened the PR and after it found i
   assert.equal(again.status, 'open'); assert.equal(again.auto, 'on');
   assert.equal(fg.merges().length, 2, 'a found PR is asked again: merge-land ran again');
   assert.ok(fg.calls.every(c => !c.includes('--admin') && !(c[1] === 'merge' && !c.includes('--auto'))), 'never --admin, never a direct merge');
-  assert.deepEqual(fg.calls.find(c => c[1] === 'list').at(-1), 'url,number,isDraft,autoMergeRequest', 'the list answer holds draft and auto-merge');
+  assert.deepEqual(fg.calls.find(c => c[1] === 'list').at(-1), 'url,number,isDraft,autoMergeRequest,title', 'the list answer holds draft, auto-merge and the title (the delivers line of a hand deliverable)');
 });
 
 test('merge-land: a draft is left alone; the policy off asks nothing; a PR GitHub already auto-merges is not asked again', () => {

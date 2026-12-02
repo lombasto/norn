@@ -47,6 +47,9 @@
 .lstory{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:4px 0 8px;font-size:13px;align-items:start}.lstory>div{display:contents}
 .lstory dt{font-weight:600;color:var(--mute);line-height:20px}.lstory dd{margin:0;min-width:0;overflow-wrap:anywhere;line-height:20px}.lstory a[data-rid]{white-space:nowrap}.lstory .ls-item{display:inline-block;margin-right:10px}.lstory button.lnk{font:inherit}
 .lrow:has(>.lopen[aria-expanded=true])>.ltrack{visibility:hidden}
+/* ui-pass S5: the latest run's live feed inside the open row (runs-feed.mjs's one section; runs.css draws it): it never widens the row at
+   390 px and its event list stays shorter than in the drawer */
+.lexp .rd-feed{min-width:0;margin:4px 0 8px;padding:8px 0 0;border-top:1px solid var(--line);border-bottom:0}.lexp .flist{max-height:40vh}
 .lflow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 4px}
 .fl-run{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);font-size:12.5px;color:var(--ink)}
 .fl-run{flex-wrap:wrap;max-width:100%}.fl-run>b{white-space:nowrap;flex:none}.fl-run>svg{width:14px;height:14px;flex:none}.fl-run.t-running>svg{color:var(--run)}.fl-run.t-done>svg{color:var(--ok)}.fl-run.t-handoff>svg{color:var(--warn)}

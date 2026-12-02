@@ -11,7 +11,10 @@ import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { loadMail, sendMail, checkMail, ackMail } from '../engine/lib/mail.mjs';
 import { relayPass } from '../engine/lib/sync.mjs';
 import { tryDigest } from '../engine/lib/digest.mjs';
-import { qShown } from '../engine/lib/qshown.mjs';
+import { qShown, asksOwner } from '../engine/lib/qshown.mjs';
+import { controllerTodo } from '../engine/lib/mcp.mjs';
+import { renderQuestions } from '../engine/lib/views.mjs';
+import { buildStatus } from '../engine/lib/status.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -221,4 +224,30 @@ test('T7: norn rec list and rec show print the words on the answering home; --js
   assert.equal(JSON.parse(cli(b, 'rec', 'show', q, '--json').out.join('\n')).shown.key, 'waiting');
   const lj = JSON.parse(cli(b, 'rec', 'list', '--json').out.join('\n')).find(i => i.id === q);
   assert.deepEqual([lj.state, lj.shown.key, lj.shown.short], ['open', 'waiting', 'answered here (b), waiting for home a']);
+});
+
+// answer-pending S2 (RM-a-88): the controller's to-do, QUESTIONS.md and norn status read the same words
+test('T2: the count: a waiting question leaves to_act on the answering home and stays in the owning home\'s until it commits', () => {
+  const { a, b, q } = waitingPair(), vb = loadState(b), va = loadState(a);
+  assert.equal(controllerTodo(vb.items[q], null, b, vb), null, 'b: the owner answered, nothing to act on');
+  assert.equal(asksOwner(vb, vb.items[q]), false);
+  assert.equal(controllerTodo(va.items[q], null, a, va), 'open question', 'a: still open until it commits');
+  assert.equal(relayPass(a, { now: clock('2026-11-20T10:01:00Z') }).relayed.length, 1);
+  copy(a, 'a', b);
+  const va2 = loadState(a), vb2 = loadState(b);
+  assert.deepEqual([controllerTodo(va2.items[q], null, a, va2), controllerTodo(vb2.items[q], null, b, vb2)], ['answered, not applied', 'answered, not applied']);
+});
+
+test('T9: QUESTIONS.md lists a waiting question under Open without counting it, with its line; norn status prints the short words, never STALE', () => {
+  const { a, b, q, ans } = waitingPair(), vb = loadState(b), va = loadState(a);
+  const md = renderQuestions(vb);
+  assert.match(md, /## Open \(0\)/);
+  const block = md.slice(md.indexOf('## Open'), md.indexOf('## Answered, not applied'));
+  assert.ok(block.includes(`### ${q} · Which basin?`), 'still listed under Open');
+  assert.ok(block.includes(`answered here ${ans.ts}: (b); waiting for home a`), 'with the long line');
+  assert.match(renderQuestions(va), /## Open \(1\)/, 'the owning home counts it');
+  assert.doesNotMatch(renderQuestions(va), /waiting for home/);
+  const now = new Date('2026-12-01T12:00:00Z'), line = d => buildStatus({ state: d, now, budget: {} }).text.split(/\r?\n/).find(l => l.startsWith(`- ${q} `));
+  assert.equal(line(b), `- ${q} answered here (b), waiting for home a gen: Which basin?`);
+  assert.equal(line(a), `- ${q} open STALE gen: Which basin?`, 'the owning home: open, stale after a day');
 });
