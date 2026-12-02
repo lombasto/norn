@@ -7,7 +7,7 @@
 // table's view lives in the URL (index.html: S.runsView, runsViewOf / runsViewQs); the drawer's view is module state (runView).
 import { esc, fin, dash, int, mTok, fmtMin, fmtTime, runWho, chip, exChip, projTag, homeChip, ctxMeter, pauseAct, speedLine, laneCard, guardOn, guardChip, filterChips, closureCell, aheadCell, plural } from '../cells.mjs';
 import { dodChips, critiqueChip, hoChip, ageBar, ageAxis, fmtShort } from '../widgets.mjs';
-import { LANE_SHOW, prioSelect, prioChip } from './lanes.mjs';
+import { LANE_SHOW, prioSelect, prioChip, laneUndoBar } from './lanes.mjs';
 import { closeBtn } from '../norn/assets.mjs';
 
 // RM-34: a run's lane (a link to its row on Lanes, every filter on so it shows; data-act="rid" has no handler: inside a run-open row
@@ -124,7 +124,7 @@ const closureLine = n => { const c = n.closure;
     + (n.handoff && c.followed.kind !== 'resumed' ? ` ${hoChip(n.handoff, n.id)}` : ''); };
 // look C (Q-a-117): the branch's ahead / behind main, and the verdict - the mark and its words; a ready lane's run offers Archive lane
 const aheadTd = n => `<td class="rahead" data-label="ahead / behind">${n.closure ? aheadCell(n.closure.branch) : ''}</td>`;
-const workTd = n => `<td class="rwork small" data-label="work">${n.closure ? closureCell(n.closure) : ''}${n.closure && n.lane_ready ? ` <button class="lnk" data-act="run-lane-archive" data-project="${esc(n.project)}" data-lane="${esc(n.lane)}" title="Archive lane ${esc(n.lane)}: ready for archive">Archive lane</button>` : ''}</td>`;
+const workTd = n => `<td class="rwork small" data-label="work">${n.closure ? closureCell(n.closure) : ''}${n.closure && n.lane_ready ? ` <button class="lnk" data-act="run-lane-archive" data-project="${esc(n.project)}" data-lane="${esc(n.lane)}" title="Archive lane ${esc(n.lane)}: it moves to Archived on the Lanes page (asks first; Undo on the bar that follows)">Archive lane</button>` : ''}</td>`;
 // a live run's one line: why slow or stalled, else what it does now
 const nowLine = n => { const g = n.progress, s = paceOf(n), why = (s === 'slow' || s === 'stalled') && (g?.slow?.line ?? g?.pace?.words);
   return why ? `<div class="rline small ${PACE[s]}">${esc(why)}</div>` : g?.line ? `<div class="rline small">${esc(g.line)}</div>` : ''; };
@@ -286,5 +286,5 @@ export function runs(d, ctx) {
   const ai = COLS.indexOf('age'), axis = ageTop ? `<tr class="raxis"><td colspan="${ai}"></td><td><div class="rage-bar"><span class="atrack">${ageAxis(ageTop)}</span></div></td><td colspan="${COLS.length - ai - 1}"></td></tr>` : '';
   const table = `<div class="tablecard runs-table"><table class="runtab" data-rows="runs"><thead><tr>${COLS.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${axis}</thead><tbody>${rows}${lookMore}${empty}${wait}</tbody></table></div>`;
   const doc = picked ? runDoc(picked, d, ctx) : pick ? missingDoc(pick, d, ctx, win) : '';
-  return `<div class="phead pagehead" id="runs-head"><h2 class="ptitle">Runs</h2></div>${bar}${table}${doc}`;
+  return `<div class="phead pagehead" id="runs-head"><h2 class="ptitle">Runs</h2></div>${laneUndoBar(ctx.laneUndo)}${bar}${table}${doc}`;
 }

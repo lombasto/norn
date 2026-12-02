@@ -3,6 +3,7 @@
 // Follow) opens a run on its Summary, a count on its Feed with that kind alone; the view buttons switch the drawer's view (a repaint:
 // the feed section is remounted, never reopened); Copy link copies the run URL.
 import { runView, openRunView } from './runs.mjs';
+import { confirmAct } from '../confirm.mjs';
 const P = f => (b, c) => f(b.dataset, c);
 // a tap on a control inside a run-open row (a link, a button, the lane card) is that control's, not the row's
 const inner = b => { const x = b.tagName === 'TR' && globalThis.event?.target?.closest?.('a,button,input,select,.lcard,details'); return !!x && x !== b && b.contains(x); };
@@ -20,8 +21,10 @@ export const acts = {
   'run-open': (b, c) => { if (inner(b)) return; openRunView(b.dataset.run, 'summary'); c.feedGo(b.dataset.project, b.dataset.run); },
   'run-feed': P((d, c) => { openRunView(d.run, 'feed', d.kind); c.feedGo(d.project, d.run); }),
   'run-view': P((d, { S, runsRepaint }) => { if (runView.run !== S.run) Object.assign(runView, { run: S.run, kind: 'tools' }); runView.view = d.view; runsRepaint(); }),
-  // run-closure S4: a run row whose lane is ready for archive archives the lane (the one route Lanes' Archive posts)
-  'run-lane-archive': P((d, { post, act }) => act(() => post('/api/lane/archive', { project: d.project, lane: d.lane }))),
+  // run-closure S4: a run row whose lane is ready for archive archives the lane (the one route Lanes' Archive posts); ui-pass S6: it asks
+  // first (owner Q-b-82) and leaves the Undo bar Lanes' Archive leaves (S.laneUndo, shown on both pages)
+  'run-lane-archive': P((d, { S, post, act }) => { if (!confirmAct({ does: `Archive lane ${d.lane}: it moves to Archived on the Lanes page.`, undo: 'Undo on the bar at the top of this page, or Unarchive on the Lanes page' })) return;
+    S.laneUndo = null; return act(async () => { await post('/api/lane/archive', { project: d.project, lane: d.lane }); S.laneUndo = { project: d.project, lane: d.lane }; }); }),
   'run-link':(b, { S, tabUrl }) => { const run = S.run; S.run = b.dataset.run; const u = new URL(tabUrl(), location.href).href; S.run = run;
     Promise.resolve(navigator.clipboard?.writeText(u)).then(() => { b.textContent = 'Copied'; }, () => { b.textContent = 'Copy failed'; }); },
 };
