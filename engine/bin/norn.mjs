@@ -62,6 +62,7 @@ import { installPlan, applyPlan, FAMILIES } from '../lib/harness.mjs';
 import { writeDash, clearDash, dashRestart, DashError } from '../lib/dashlive.mjs';
 import { remoteSetup, remoteOff } from '../lib/remote.mjs';
 import { fwd } from '../lib/config.mjs';
+import { liveFile } from '../lib/liveusage.mjs';
 import { newLane, lanePaths, LaneError } from '../lib/lanenew.mjs';
 import { renderMergeBrief, shotsMode, briefMarker } from '../lib/mergebrief.mjs';
 import { openProjectPrs, prLine, LAND_EXIT, makeGh } from '../lib/mergeland.mjs';
@@ -932,7 +933,7 @@ function dashCmd(argv, env, out, err) {
   // QUIET / GPU rules line shown read-only in Settings: <project rules>/common-rules.txt (design 10.12; no engine-root copy since META-ONBOARD S6)
   const quietFile = projects.length ? [path.join(path.dirname(projects[0].file), 'rules', 'common-rules.txt')].find(f => fs.existsSync(f)) : undefined;
   import('../dash/server.mjs').then(({ createDashboard }) => {
-    const d = createDashboard({ projects, machine, budgetFile: path.join(root, 'local', 'budget.json'), quietFile, metaRoot: root, env, registered: !o.projects.length });
+    const d = createDashboard({ projects, machine, budgetFile: path.join(root, 'local', 'budget.json'), quietFile, liveUsage: liveFile(root), metaRoot: root, env, registered: !o.projects.length });
     const use = countServer({ env }); d.server.on('request', use.hit);   // RM-a-92: one code-use line per 15 minutes that served a request
     const bind = machine.dash?.bind || '127.0.0.1';
     d.server.on('error', e => { err('error: ' + e.message); process.exit(1); });
