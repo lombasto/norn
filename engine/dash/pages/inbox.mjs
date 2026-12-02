@@ -31,7 +31,7 @@ function optCard(o, rk, q, px, pick, i) {
 // INBOX-REPLIES: a question's thread - the owner's messages, the controller's replies (each options revision shown), the ruling it
 // proposed from the owner's words (one tap confirms it). (6b) where the options came from and whose recommendation it is.
 const recFrom = r => (!r?.from ? '' : r.from === 'source' ? 'plan default' : r.from === 'checkin' || r.from === 'controller' ? "the controller's own" : `${r.from}'s own`);
-const optsHead = q => `<div class="small mute qsrc" id="qsrc-${esc(q.id)}">${plural((q.options || []).length, 'option')}${q.origin ? ` · from <button class="lnk" data-ins="${esc(`path:${q.origin.file}`)}"${q.origin.line ? ` data-line="${esc(q.origin.line)}"` : ''} title="${esc(q.origin.file)}">${esc(`${String(q.origin.file).split(/[\\/]/).pop()}#${q.origin.section}`)}</button>` : ''}</div>`;
+const optsHead = (q, lead = plural((q.options || []).length, 'option')) => `<div class="small mute qsrc" id="qsrc-${esc(q.id)}">${lead}${q.origin ? ` · from <button class="lnk" data-ins="${esc(`path:${q.origin.file}`)}"${q.origin.line ? ` data-line="${esc(q.origin.line)}"` : ''} title="${esc(q.origin.file)}">${esc(`${String(q.origin.file).split(/[\\/]/).pop()}#${q.origin.section}`)}</button>` : ''}</div>`;
 const tmsg = (x, q, now, px) => {
   const who = x.ev === 'reply' ? esc(x.who === 'checkin' ? 'controller (check-in)' : x.who) : 'you';
   const body = x.ev === 'answer' ? `answered${x.choice ? ` <b>(${esc(x.choice)})</b>` : ''}${x.ruling ? ' - confirmed the ruling' : ''}: ${line(x.text, px)}` : x.ev === 'reopen' ? 'reopened' : renderProse(x.text, px);
@@ -52,13 +52,14 @@ function qThread(q, now, px, stale) {
   return `<ol class="qthread" id="qt-${esc(q.id)}">${t.map(x => tmsg(x, q, now, px)).join('')}${wait}</ol>${conf}`;
 }
 // one open question: its head, body, options, thread and the answer row (ONE Choose button for the selected card - disabled until
-// a card is selected, pickPaint writes its key into it - or words to the controller)
+// a card is selected, pickPaint writes its key into it - or words to the controller); ask-options S2: a question with no options says
+// so in their place (with its source), so "no choices were given" is not read as "the choices failed to load"
 function question(q, d, ctx) {
   const rk = q.recommend ? q.recommend.key ?? q.recommend.k : null, opts = q.options || [], px = proseCx(d, ctx, q.project);
   const answered = (q.pending || []).some(e => e.ev === 'answer');   // RM-46 S3: answered here, its home relays it - no second answer (SPEC 3.8)
   return `<article class="q openq" id="q-${esc(q.id)}"><div class="qhead">${chip('open', q.id + ' open')}${homeChip(q)}${pendingChips(q)}<b class="qtitle">${line(q.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, q.project)}${esc(q.lane ?? '-')} · ${fmtMin(minsSince(q.created, ctx.now))} ago${q.class ? ` · class ${esc(q.class)}` : ''}</span></div>
     ${q.body ? `<div class="qbody">${renderProse(q.body, proseCx(d, ctx, q.project, `${q.project}:${q.id}`))}</div>` : ''}
-    ${opts.length ? `${optsHead(q)}<div class="opts"${answered ? '' : ` role="radiogroup" aria-label="Options of ${esc(q.id)}" data-id="${esc(q.id)}"`}>${opts.map((o, i) => optCard(o, rk, q, px, !answered, i)).join('')}</div>` : ''}
+    ${opts.length ? `${optsHead(q)}<div class="opts"${answered ? '' : ` role="radiogroup" aria-label="Options of ${esc(q.id)}" data-id="${esc(q.id)}"`}>${opts.map((o, i) => optCard(o, rk, q, px, !answered, i)).join('')}</div>` : optsHead(q, 'No options were given: write your answer below.')}
     ${rk && !opts.some(o => (o.key ?? o.k) === rk) ? `<div class="small owhy"><b>Recommendation (${esc(rk)}${recFrom(q.recommend) ? `, ${esc(recFrom(q.recommend))}` : ''}):</b> ${line(q.recommend.why, px)}</div>` : ''}
     ${qThread(q, ctx.now ?? Date.now(), px, d.stale_ms)}
     ${q.answered_by ? `<div class="card needs qmaybe"><span class="small">Possibly answered in <b class="mono">${esc(q.answered_by.id)}</b>${q.answered_by.words ? `: <q>${line(q.answered_by.words, px)}</q>` : ` (${line(q.answered_by.why, px)})`}</span>
