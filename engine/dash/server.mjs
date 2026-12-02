@@ -1007,6 +1007,7 @@ export function createDashboard(o) {
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs,
       running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null }, ...(ps.length === 1 ? { share: await stripShare(ps[0]) } : {}) },
       home_names: await homeNamesOf(),
+      model_aliases: (await catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
       pool: { ...await poolOf(), codex: headcount.norn.codex }, headcount,   // the present line's Codex number: the run records', every project (S5 draws the line from headcount)
       usage: usage(ps[0], m), checkin: stripOf(ps, lanesRunning, m).checkin, strip: stripOf(ps, lanesRunning, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,

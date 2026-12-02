@@ -65,7 +65,7 @@
 <script type="module">
 import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount } from '/ui.mjs';
 import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody } from '/pages/roadmap.mjs';
-import { esc, setHomeNames } from '/cells.mjs';
+import { esc, setHomeNames, setModelAliases } from '/cells.mjs';
 import DOMPurify from '/vendor/purify.es.mjs';
 import { renderDeliverable, dupRefusal, pauseMenu, stripCards } from '/ui.mjs';
 import { matchText, syncLines, setHead } from '/pages/settings.mjs';
@@ -155,7 +155,7 @@ async function header(g = get) {
   if (want !== S.project) return null;
   S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; S.at = Date.now(); pausePaint(); paintStrip(); paintNav(); paintStripCards();
   document.title = pageTitle(S.needs, S.project, look());
-  $('#status').innerHTML = checkinStatus(ov, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; paintWorkers(); setHomeNames(ov.home_names ?? {});
+  $('#status').innerHTML = checkinStatus(ov, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {});
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;
   $('#needs-btn').hidden = !S.needs || S.project === 'all'; $('#needs-btn').textContent = `${S.needs} need you`;   // META-CONTROLLER C2: phone header
   return ov;
