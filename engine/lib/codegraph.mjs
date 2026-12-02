@@ -54,16 +54,35 @@ function code(args, lines = null) {
   return no(`norn-code ${args[0]} failed (${r.error?.code || `exit ${r.status}`}): ${String(r.stderr || '').trim().split('\n').slice(-2).join(' ') || 'printed no JSON'}`);
 }
 const index = args => code(['index', ...args]);
+// a git or norn-code start costs ~250-330 ms on Windows and a slop check asks several queries of one repo (HP1: symbols per side, then
+// callers walks), so the answers that cannot change are kept per process: a folder's root, prefix and common dir; a full commit id's
+// tree (a ref like HEAD is asked each time: it moves); norn-code's version check once it passed (a failing one is asked again)
+const WHERE = new Map(), TREES = new Map(), SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+let codeFine = false;
+const whereOf = repo => {
+  if (WHERE.has(repo)) return WHERE.get(repo);
+  const out = git(repo, ['rev-parse', '--show-toplevel', '--show-prefix', '--path-format=absolute', '--git-common-dir']), [root, prefix, common] = out === null ? [] : out.split('\n');
+  const w = root ? { root, prefix: prefix ?? '', common } : null;
+  if (w) WHERE.set(repo, w);
+  return w;
+};
+const commitOf = (root, at) => {
+  const k = `${root}\0${at}`; if (TREES.has(k)) return TREES.get(k);
+  const out = git(root, ['rev-parse', `${at}^{commit}`, `${at}^{tree}`]), [commit, tree] = out === null ? [] : out.split('\n'), c = commit ? { commit, tree } : null;
+  if (c && SHA.test(at)) TREES.set(k, c);
+  return c;
+};
+const codeProblem = () => { if (codeFine) return null; const bad = partProblem('code'); codeFine = !bad; return bad; };
 /** the repo root, its prefix, the store and the asked commit -> { root, prefix, st, store, commit, tree, stamp(c, t, ms, extra) } | { ok: false, why } */
 function locate({ state, repo, at, worktree, noIndex }) {
   if (!repo) return no('no repo folder given');
-  const root = git(repo, ['rev-parse', '--show-toplevel']);
-  if (root === null) return no(`not a git work tree: ${repo}`);
-  const prefix = git(repo, ['rev-parse', '--show-prefix']) ?? '', st = stateOf({ state, repo: root }), store = path.join(st, 'code', 'graph');
+  const w = whereOf(repo);
+  if (!w) return no(`not a git work tree: ${repo}`);
+  const { root, prefix } = w, st = state || path.join(w.common, 'norn'), store = path.join(st, 'code', 'graph');
   if (worktree && at !== 'HEAD') return no('--worktree resolves uncommitted work over HEAD: no other rev');
-  const commit = git(root, ['rev-parse', '--verify', '--quiet', `${at}^{commit}`]), tree = commit && git(root, ['rev-parse', `${commit}^{tree}`]);
+  const { commit, tree } = commitOf(root, at) || {};
   if (!commit) return no(`unknown rev ${at} in ${root}`);
-  const bad = noIndex && !worktree ? null : partProblem('code');
+  const bad = noIndex && !worktree ? null : codeProblem();
   if (bad) return no(`${bad}: run norn setup (${buildOf('code')})`);
   const stamp = (c, t, ms, extra = {}) => ({ commit: c, tree: t, indexed_at: new Date(ms).toISOString(), age_s: Math.max(0, Math.round((Date.now() - ms) / 1000)), asked: at, exact: c === commit, worktree, ...extra });
   return { ok: true, root, prefix, st, store, commit, tree, stamp };
