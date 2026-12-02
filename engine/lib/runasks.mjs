@@ -68,10 +68,11 @@ export function questionsFor(r, items, { dir = null, files = null } = {}) {
 // the words of a title, for "already asked": a hand-posted "Ruling 1 (UI S1): where does the Landed list live?" holds most of the
 // ask's words ("S1: where the landed list lives") in other order
 const words = s => new Set(String(s).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !/^\d$/.test(w)).map(w => w.replace(/(?<=..)s$/, '')));
-/** has the lane asked this already? the same title, or a title holding 60 % of the ask's words */
+/** has the lane asked this already? the same title, or a title holding 60 % of the ask's words (the "<lane>: " prefix is no words:
+ *  "view3d-wgpu-plan: Which route?" holds "wgpu" for "The wgpu layer?" only through the lane name) */
 export function askedAlready(titles, title, lane) {
-  const w = words(String(title).slice(lane.length + 1));
-  return titles.some(t => { if (t === title) return true; const h = words(t); return w.size >= 3 && [...w].filter(x => h.has(x)).length / w.size >= 0.6; });
+  const own = t => (String(t).startsWith(`${lane}: `) ? String(t).slice(lane.length + 2) : String(t)), w = words(own(title));
+  return titles.some(t => { if (t === title) return true; const h = words(own(t)); return w.size >= 3 && [...w].filter(x => h.has(x)).length / w.size >= 0.6; });
 }
 /** post the asks of run `id` (one question each; an ask the lane already asked, or holds open from the same file + section + line, is skipped) -> [{ id, title }] */
 export function postRunAsks(state, id, { by = 'launcher', views = {}, dry = false, files = null, dir = null } = {}) {

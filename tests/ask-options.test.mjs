@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ownerAsks } from '../engine/lib/laneout.mjs';
-import { inlineAlts } from '../engine/lib/qsource.mjs';
+import { inlineAlts, keyAlts } from '../engine/lib/qsource.mjs';
 import { questionsFor, postRunAsks } from '../engine/lib/runasks.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { main } from '../engine/bin/norn.mjs';
@@ -66,6 +66,46 @@ test('the run end skips an ask an open question on the lane already holds (same 
   const posted = postRunAsks(st, run, { files: { 'PLAN.md': PLAN }, dir: d, views: false });
   assert.equal(posted.length, 9, 'question 1 is open already');
   assert.ok(!posted.some(p => /NEQIT/.test(p.title)));
+});
+
+// ask-keys (DIR-b-40, RM-b-84 S1): a nested alternative that starts with its own key ("**B (I would take this):** ...", "A: ...",
+// "A now, then B: ...") keeps it, cut from its text; "(I would take this)" marks the recommendation and is cut too; no key: a, b, c.
+// The fixture is section 6 of a solve-shack planner run's view3d PLAN.md (1 December 2026); its five asks were posted as four.
+const KPLAN = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'ask-options', 'PLAN-keys.md'), 'utf8');
+test('ownerAsks: nested alternatives keep the plan\'s own keys, and "(I would take this)" is the recommendation', () => {
+  const asks = ownerAsks(KPLAN);
+  assert.equal(asks.length, 5);
+  const [q1, q2, q3, q4, q5] = asks;
+  assert.deepEqual(q1.options.map(o => o.key), ['B', 'A', 'A now, then B', 'C']);
+  assert.deepEqual(q1.options.map(o => o.text), ['a wgpu view beside VTK, quadratic residual after about 4 lanes, VTK gone after about 20.', 'the GLSL shader in the VTK view, about 3 lanes; wgpu later or never.',
+    'the peaks this week, the move later, about 1 lane thrown away.', 'refine faces now, the renderer decided later.']);
+  assert.deepEqual(q1.options.filter(o => o.rec).map(o => o.key), ['B']);
+  for (const q of [q2, q3, q4, q5]) {
+    assert.deepEqual(q.options.map(o => o.key), ['a', 'b', 'c'], q.words);
+    assert.deepEqual(q.options.filter(o => o.rec).map(o => o.key), ['a'], q.words);
+    for (const o of q.options) assert.doesNotMatch(o.text, /I would take|\*\*/, `${q.words} ${o.key}`);
+  }
+  assert.equal(q2.options[0].text, 'wgpu-py with our own WGSL.');
+  assert.equal(q2.options[1].text, 'pygfx: more given, an unstable API, custom shaders through templates.', 'a word of five letters is no key');
+});
+
+test('keyAlts: own keys kept, a duplicate key suffixed, unkeyed ones a, b, c skipping used keys; several marks, no recommendation', () => {
+  assert.deepEqual(keyAlts(['**B**: one', 'B: two', 'three (recommended)']).map(({ key, text, rec }) => [key, text, rec]), [['B', 'one', false], ["B'", 'two', false], ['a', 'three', true]]);
+  assert.deepEqual(keyAlts(['A: x', 'y', 'z']).map(o => o.key), ['A', 'b', 'c'], 'a letter a key holds is no unkeyed key');
+  assert.deepEqual(keyAlts(['x (my pick)', 'y (the default)']).map(o => o.rec), [false, false]);
+  assert.equal(keyAlts(['Use the old: x', 'y'])[0].key, 'a', 'words of three letters are no key phrase');
+});
+
+test('postRunAsks: all five view3d asks are posted with their keys and recommendation (a lane-named title is no repeat)', () => {
+  const st = mkTmp('ask-keys-st-'), d = mkTmp('ask-keys-notes-');
+  fs.writeFileSync(path.join(d, 'PLAN.md'), KPLAN);
+  const run = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'view3d-wgpu-plan', agent: 'planner', notes: path.join(d, 'NOTES.md') } }, { now, views: false }).id;
+  const posted = postRunAsks(st, run, { files: { 'PLAN.md': KPLAN }, dir: d, views: false });
+  assert.equal(posted.length, 5, posted.map(p => p.title).join(' | '));
+  const qs = posted.map(p => loadState(st).items[p.id].data);
+  assert.deepEqual(qs[0].options.map(o => o.key), ['B', 'A', 'A now, then B', 'C']);
+  assert.deepEqual(qs.map(q => q.recommend?.key), ['B', 'a', 'a', 'a', 'a']);
+  assert.ok(qs.every(q => q.recommend.from === 'source'));
 });
 
 test('rec add question: a question from the file and section of an open one on the lane exits 3 and names it; --new posts it', () => {
