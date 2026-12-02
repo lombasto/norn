@@ -90,6 +90,39 @@ form's first line says what the numbers are: this computer, the last 7 days, the
 was taken (one run in N, blocks off, per kind) and what was skipped; then the five steps with their file counts. For a file: its
 `FileUse` in words and its most-called functions. `norn code use fold [--json]` folds now.
 
+## Feeding a source (another language)
+
+Norn counts only its own JavaScript. A project in another language hands over a standard LCOV hit-count file from one of its own
+sessions (a play session, a test run), and its files then show their use like Norn's:
+
+`norn code use add <file> --source <name> [--project P | --state D] [--repo DIR] [--json]`
+
+- One file is one run of `<name>` (`^[a-z0-9][a-z0-9 _-]{0,39}$`, not `node`). LCOV cannot say in how many runs a file ran, so there
+  is no flag that makes one file stand for several: feed one file per session. Shares are per source, so a source's runs never mix
+  with Norn's own.
+- Read: `SF` (absolute, or relative to the repo; either separator), `FN`, `FNDA`, `DA`. Kept: paths, function names and counts; `TN`,
+  checksums, branches and totals are dropped. A path outside the repo is left out and named. A file listed with no hit reads never
+  ran; a file the file does not list stays "not measured".
+- Written as one hand-over line (`unit: "line"`, `kind` `"file"`, `cmd` `"add"`) in its own spool file `<slot>-add-<pid>-<at>.jsonl`,
+  whole (atomic, never appended); the numbers show after the next fold (`norn code use fold`, or the tick within 15 minutes).
+- Refused with exit 2 and nothing written: a bad name, no `SF` record, a file over 64 MB, every path outside the repo.
+
+The project makes the file itself, from its repo root:
+
+```
+# Rust: run the game under instrumentation, then write the session's counts
+cargo llvm-cov run --lcov --output-path session.lcov
+norn code use add session.lcov --source "play session" --project hero
+
+# Python: coverage run, then the LCOV report (relative paths)
+coverage run -m game && coverage lcov -o session.lcov
+norn code use add session.lcov --source "play session" --project hero
+
+# JavaScript: c8 around the session (absolute paths)
+npx c8 --reporter=lcov --report-dir cov node game.js
+norn code use add cov/lcov.info --source "play session" --project hero
+```
+
 ## Three limits
 
 - A process killed before its end hands over nothing: its counts are lost (a supervisor or hook killed by its parent).
