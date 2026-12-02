@@ -3,8 +3,11 @@
 // (after an "Alternatives" / "Options" lead-in when the section has one). A key the source writes - "(a)", "Option B:", "**c**",
 // "B (I would take this):", "A now, then B:" - is kept as written (keyAlts, also for the run-end asks' nested alternatives);
 // otherwise a, b, c ... in order. The one item the source marks default / recommended / "I would take this" is the recommendation.
-// inlineAlts reads the other form a plan writes, the alternatives inline in one item or paragraph ("(a) ...; (b) ... I would take (b)"),
-// and, with no letters, a plain yes / no question or "X: Y (default) or Z?" (plainAlts), for the run-end asks (laneout.mjs); sourceOf / openFromSource find the open question that already asks from a file + section.
+// inlineAlts reads the other form a plan writes, the alternatives inline in one item or paragraph ("(a) ...; (b) ... I would take (b)").
+// keyedPara reads a questions section's third form (RM-b-84 S5): a list whose items ALL carry an alternative key ("(a)", "a)", "Option B:", as
+// keyAlts reads them) and that directly follows a paragraph is that paragraph's option list - ONE question, "(a) Recommended: ..." its
+// recommendation; a list whose items carry no such keys stays what it was: one question per item (laneout.mjs listItems).
+// inlineAlts also reads, with no letters, a plain yes / no question or "X: Y (default) or Z?" (plainAlts), for the run-end asks (laneout.mjs); sourceOf / openFromSource find the open question that already asks from a file + section.
 // Pure but for the file read (injectable). Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +25,18 @@ const KEYC = new RegExp(`^(?:\\*\\*)?([A-Z0-9]{1,3}(?:,?\\s+(?:${CONN}|[A-Z0-9]{
 // the words that mark the alternative the writer would take; cut from its text
 const MARK = /\s*\((?:I\s+would\s+take\s+this|recommended|the\s+default|my\s+pick)\)/gi;
 const DEFAULT = /\((?:plan\s+)?default\)|\bthe default\b|\(recommended\)|\brecommended\b/i;
+// "(a) Recommended: X" - the mark leads the alternative after its key; cut from its text like MARK
+const LEADREC = /^(?:\*\*)?(?:recommended|I\s+would\s+take\s+this)(?:\*\*)?\s*:\s*(?:\*\*)?\s*/i;
+/** one alternative's text -> { key (as the text writes it, else null), text (key and mark cut), rec } */
+function ownKey(raw) {
+  let t = String(raw).trim(), key = null, m;
+  for (const re of KEYED) if ((m = re.exec(t))) { key = m[1]; t = t.slice(m[0].length); break; }
+  if (!key && (m = KEYC.exec(t))) { key = m[1]; t = t.slice(m[0].length); if (m[2] && !`(${m[2]})`.match(MARK)) t = `${t} (${m[2]})`; }
+  const lead = key && LEADREC.exec(t); if (lead) t = t.slice(lead[0].length);
+  const marked = lead || (m?.[2] && `(${m[2]})`.match(MARK)) || MARK.test(t); MARK.lastIndex = 0;
+  t = t.replace(MARK, '').trim();
+  return { key, text: t, rec: !!marked || DEFAULT.test(t) };
+}
 /**
  * keyAlts(texts) -> [{ key, text, rec }]: each alternative's own key as the source writes it, cut from its text ("(a)", "Option B:",
  * "**c**", "B (I would take this):", "A now, then B:"); a key used already gets a "'"; one with no key the next of a, b, c ... no key holds.
@@ -29,18 +44,37 @@ const DEFAULT = /\((?:plan\s+)?default\)|\bthe default\b|\(recommended\)|\brecom
  * "(plan default)" left in it; only when exactly one alternative has it.
  */
 export function keyAlts(texts) {
-  const own = texts.map(raw => {
-    let t = String(raw).trim(), key = null, m;
-    for (const re of KEYED) if ((m = re.exec(t))) { key = m[1]; t = t.slice(m[0].length); break; }
-    if (!key && (m = KEYC.exec(t))) { key = m[1]; t = t.slice(m[0].length); if (m[2] && !`(${m[2]})`.match(MARK)) t = `${t} (${m[2]})`; }
-    const marked = (m?.[2] && `(${m[2]})`.match(MARK)) || MARK.test(t); MARK.lastIndex = 0;
-    t = t.replace(MARK, '').trim();
-    return { key, text: t, rec: !!marked || DEFAULT.test(t) };
-  });
+  const own = texts.map(ownKey);
   const used = new Set(own.filter(o => o.key).map(o => o.key.toLowerCase())), seen = new Set(), free = (() => { let n = 0; return () => { let k; do k = String.fromCharCode(97 + n++); while (used.has(k)); return k; }; })();
   const out = own.map(o => { let key = o.key ?? free(); while (o.key && seen.has(key.toLowerCase())) key += "'"; seen.add(key.toLowerCase()); return { ...o, key }; });
   const recs = out.filter(o => o.rec).length;
   return recs === 1 ? out : out.map(o => ({ ...o, rec: false }));
+}
+// a question's own label before its text: "Q1.", "**Q2:**", "Q1 (gap 5)."
+const QLABEL = /^\*{0,2}Q\d+(?:\s*\([^()]{1,40}\))?[.:)]\*{0,2}\s+/i;
+/**
+ * keyedPara(lines, i, end) -> { text, line, subs [text], end } | null: the paragraph at lines[i] (top-level prose, its "Q1 (gap 5)." label
+ * cut) when the list right after it - blank lines between allowed - has two or more top-level items that ALL carry their own key (ownKey,
+ * as keyAlts reads them): that list is the paragraph's options (subs, nested and continuation lines joined into their item), end the
+ * index after it. A list with an item without a key is no option list (null): its items stay questions of their own.
+ */
+export function keyedPara(lines, i, end) {
+  const top = l => l.trim() && !ITEM.test(l) && !HEAD.test(l) && !/^\s/.test(l);
+  if (!top(lines[i] ?? '')) return null;
+  let j = i; const para = [];
+  while (j < end && top(lines[j])) para.push(lines[j++].trim());
+  while (j < end && !lines[j].trim()) j++;
+  const subs = []; let indent = null;
+  for (; j < end; j++) {
+    const l = lines[j], m = ITEM.exec(l);
+    if (m && (indent === null || m[1].length <= indent)) { indent = m[1].length; subs.push(m[2].trim()); continue; }
+    if (!l.trim()) continue;
+    if (subs.length && (m || /^\s/.test(l))) { subs[subs.length - 1] += ' ' + l.trim(); continue; }
+    break;
+  }
+  if (subs.length < 2 || !subs.every(s => ownKey(s).key)) return null;
+  while (j > i && !lines[j - 1]?.trim()) j--;
+  return { text: para.join(' ').replace(QLABEL, '').trim(), line: i + 1, subs, end: j };
 }
 const plain = s => s.replace(/[*_`]/g, '').trim();
 const slug = s => plain(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
