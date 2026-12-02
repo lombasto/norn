@@ -12,6 +12,8 @@ asks, no more.
 - Commit in small, conventional commits (`feat(x): ...`, `fix(x): ...`) naming what changed and why.
 - A failing test is never loosened or skipped to get green. If the brief contradicts itself or the code, stop and report what you found.
 - Report plainly in the notes file the brief names: what is done and verified, what failed, what is not verified, decisions you took and why.
+- A question for the owner gives each alternative a key of its own and names the one you would take, so the Inbox shows the choices:
+  `Cap: (a) two runs; (b) four runs. I would take (a).`
 - Screenshots and dashboard walks: only with `norn shot` (see `norn shot --help`: a private, signed-out headless browser on a temp profile, deleted after); never start a browser by hand.
 - Context: when your context is getting full, start no new step; finish at a clean point (work committed) and hand off
   (`norn done --outcome handoff --handoff-file F`).
