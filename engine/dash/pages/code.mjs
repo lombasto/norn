@@ -124,6 +124,18 @@ function codeMap(d) {
     <iframe id="code-map-frame" class="cmap" sandbox="allow-scripts" src="/code-map/?project=${esc(encodeURIComponent(d.project))}&amp;theme=${mapTheme()}" title="Code map (import graph)" loading="lazy" referrerpolicy="no-referrer"></iframe></div>`;
 }
 
+// RM-a-92 S6 (PLAN-code-use 5.4): the map's frame is sandboxed; it only asks the page to open the viewer. The page acts on a message
+// only when it comes from the map's own frame window and has exactly the shape { norn: 'code-map', act: 'open', view, file }.
+const MAP_VIEWS = new Set(['code', 'history', 'blame']), MAP_KEYS = ['act', 'file', 'norn', 'view'];
+/** a message event, the map frame's window -> { file, view } | null (the server still guards the path) */
+export function mapMessage(e, frameWindow) {
+  const d = e?.data;
+  if (!frameWindow || e.source !== frameWindow || !d || typeof d !== 'object' || Array.isArray(d)) return null;
+  if (Object.keys(d).sort().join() !== MAP_KEYS.join() || d.norn !== 'code-map' || d.act !== 'open' || !MAP_VIEWS.has(d.view)) return null;
+  if (typeof d.file !== 'string' || !d.file || d.file.length > 1024 || d.file.includes('\0')) return null;
+  return { file: d.file, view: d.view };
+}
+
 const CODE_PART = { files: codeFiles, growth: codeGrowth, outliers: codeOutliers, map: codeMap };
 /** the Code page: d = codeLoad's answer (the summary + the open view's part + the open file) */
 export function code(d) {
