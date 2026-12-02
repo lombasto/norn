@@ -19,6 +19,7 @@ function staleClone() {
   const root = mkTmp('meta-mq-remote-'), origin = path.join(root, 'origin.git'), co = path.join(root, 'co'), other = path.join(root, 'other');
   g(root, 'init', '-q', '--bare', '-b', 'main', origin);
   g(root, 'clone', '-q', origin, co);
+  g(co, 'config', 'user.name', 't'); g(co, 'config', 'user.email', 't@t'); g(co, 'config', 'commit.gpgsign', 'false');   // the update's own merge commit runs without GENV: a CI runner has no identity (as tests/mergeq.test.mjs)
   commit(co, 'a.txt', '1', 'one'); g(co, 'push', '-q', 'origin', 'main');
   g(co, 'checkout', '-q', '-b', 'lane'); const tip = commit(co, 'b.txt', '1', 'lane'); g(co, 'push', '-q', 'origin', 'lane'); g(co, 'checkout', '-q', 'main');
   g(root, 'clone', '-q', origin, other);
