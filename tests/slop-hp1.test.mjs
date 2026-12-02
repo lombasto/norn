@@ -9,18 +9,19 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRules, slopCheck } from '../engine/lib/slop/check.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
-import { rustReady } from './helpers/rust.mjs';
+import { rustPart } from './helpers/rust.mjs';
 
-test.before(() => rustReady());   // the rule reads norn-code: a cold build runs here, never in a step
+test.before(() => rustPart('code'));   // the rule reads norn-code (not norn-hook): a cold build runs here, never in a step
 const HP1 = loadRules().find(r => r.id === 'HP1'), SERVER = 'engine/dash/server.mjs';
-const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
+// a process start costs ~250 ms on Windows and each norn-code query ~7 of them, so the file spends its time in spawns: config rides
+// on each git call (no `git config` runs) and the two shape cases share one repo
+const git = (cwd, ...a) => { const r = spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'core.autocrlf=false', ...a], { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 const writeTree = (dir, files) => { for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), t); } };
-/** a repo: main = the fixture's base, feat/x = its head */
-function repoOf({ base, head }) {
+/** a repo: main = the fixture's base, feat/x = its head, each of `more` (branch -> files) another head off main */
+function repoOf({ base, head }, more = {}) {
   const dir = mkTmp('meta-hp1-');
-  git(dir, 'init', '-q', '-b', 'main'); git(dir, 'config', 'user.email', 't@t'); git(dir, 'config', 'user.name', 't'); git(dir, 'config', 'core.autocrlf', 'false');
-  writeTree(dir, base); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'base');
-  git(dir, 'checkout', '-q', '-b', 'feat/x'); writeTree(dir, head); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '--allow-empty', '-m', 'head');
+  git(dir, 'init', '-q', '-b', 'main'); writeTree(dir, base); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'base');
+  for (const [br, files] of Object.entries({ 'feat/x': head, ...more })) { git(dir, 'checkout', '-q', '-b', br, 'main'); writeTree(dir, files); git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'head'); }
   return dir;
 }
 
@@ -69,11 +70,14 @@ const DASH = route => [
   '      if (route === \'/api/plan\') return send(200, { head });', route, '      return send(404, {});', '    } catch (e) { return send(500, { error: String(e) }); }', '  };',
   '  return http.createServer((req, res) => serve(req, res, o.store));', '}', ''].join('\n');
 const HOME = '      if (route === \'/api/home\') return send(200, homeOf());';
-for (const [name, line, chain] of [
+const SHAPES = [
   ['the start written in the route line', '      if (route === \'/api/home\') { spawnSync(\'git\', [\'rev-parse\', \'HEAD\'], { windowsHide: true }); return send(200, homeOf()); }', /^serve -> spawnSync/],
   ['the route line newly calling a helper closure that starts it', '      if (route === \'/api/home\') return send(200, { ...homeOf(), head: gitHead() });', /^serve -> gitHead -> spawnSync/],
-]) test(`HP1 on server.mjs's shape: ${name} is exactly one new WARN at the route line`, () => {
-  const head = DASH(line), r = slopCheck({ repo: repoOf({ base: { [SERVER]: DASH(HOME) }, head: { [SERVER]: head } }), base: 'main', rules: [HP1] }), news = r.findings.filter(f => f.new);
+];
+let shapes = null;   // one repo: main the real shape, feat/x and feat/y the two cases
+const shapeRepo = () => (shapes ??= repoOf({ base: { [SERVER]: DASH(HOME) }, head: { [SERVER]: DASH(SHAPES[0][1]) } }, { 'feat/y': { [SERVER]: DASH(SHAPES[1][1]) } }));
+for (const [k, [name, line, chain]] of SHAPES.entries()) test(`HP1 on server.mjs's shape: ${name} is exactly one new WARN at the route line`, () => {
+  const head = DASH(line), r = slopCheck({ repo: shapeRepo(), base: 'main', head: k ? 'feat/y' : 'feat/x', rules: [HP1] }), news = r.findings.filter(f => f.new);
   assert.deepEqual(r.ran, ['HP1'], JSON.stringify(r.findings));
   assert.equal(news.length, 1, JSON.stringify(r.findings, null, 1));
   assert.equal(news[0].level, 'WARN'); assert.equal(news[0].line, head.split('\n').indexOf(line) + 1); assert.match(news[0].msg, chain);
