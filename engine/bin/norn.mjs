@@ -9,7 +9,8 @@ import { inScope } from '../lib/ready.mjs';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { qShown } from '../lib/qshown.mjs';
-import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE } from '../lib/records.mjs';
+import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE, SEEN_MIN, isoSec } from '../lib/records.mjs';
+import { unanswered } from '../lib/qthread.mjs';
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
 import { readSources, runMigration, migrateMachine, MigrationError, planRunBase } from '../lib/migrate.mjs';
@@ -124,6 +125,7 @@ const USAGE = {
   answer: 'norn rec answer Q-n --text "<owner words>" --via dashboard|chat [--choice key]  |  norn rec answer Q-n --from DEC-m (the owner words the DEC recorded; + apply)  |  norn rec answer --each "Q-50=a,Q-51=b" --text "<owner words>" --via chat',
   say: 'norn rec say Q-n --text "<owner words>" --via dashboard|chat    (the owner message on an open Q: the Q stays open, the controller replies in its thread)',
   reply: 'norn rec reply Q-n --text T [--option "key|text|cost"]... [--recommend "key|why"] [--propose "key|ruling"]    (the controller in the thread of a Q: --option revises the whole option list, --propose = a ruling from the owner words the owner confirms with one tap; key may be empty. On an answered / applied Q: --text only, the closing note)',
+  seen: 'norn rec seen Q-n [--seq N]    (the controller / a check-in, FIRST when it takes an owner message in a thread: marks the newest waiting message (or #N) seen - the Inbox says who saw it; while the mark is fresh, policy.inbox.seen_min (10 min), a reply by another writer is refused with exit 5; your reply ends it)',
   apply: 'norn rec apply Q-n --refs DEC-n,RUN-n',
   'not-an-answer': 'norn rec not-an-answer DEC-m --q Q-n [--why W]    (the DEC is not the answer to Q-n: the digest / Inbox stop pointing at it)',
   supersede: 'norn rec supersede ID --by ID --why W',
@@ -147,11 +149,11 @@ const FLAGS = {
   'add directive': ['text', 'via', 'scope', 'paths', 'expires', 'new!'],
   'add waiver': ['rule', 'scope', 'why', 'until', 'q'],
   'add lane': ['name', 'worktree', 'notes', 'branch', 'brief-dir', 'stage', 'round-estimate', 'executor-hint', 'item'],
-  answer: ['text', 'via', 'choice', 'each', 'from'], say: ['text', 'via'], reply: ['text', 'option*', 'recommend', 'propose'], apply: ['refs'], 'not-an-answer': ['q', 'why'], supersede: ['by', 'why'], withdraw: ['why'], reopen: [],
+  answer: ['text', 'via', 'choice', 'each', 'from'], say: ['text', 'via'], reply: ['text', 'option*', 'recommend', 'propose'], seen: ['seq'], apply: ['refs'], 'not-an-answer': ['q', 'why'], supersede: ['by', 'why'], withdraw: ['why'], reopen: [],
   overrule: ['text', 'rework-lane'], done: ['refs'], revoke: [], park: ['why', 'q'], unpark: [], archive: [], unarchive: [],
   list: ['open!', 'kind', 'lane', 'json!'], show: ['json!', 'full!'], views: [],
 };
-const ALL_USAGE = 'usage: norn rec <add question|add decision|add directive|add lane|add waiver|answer|say|reply|apply|not-an-answer|supersede|withdraw|reopen|overrule|done|revoke|park|unpark|archive|unarchive|list|show|views> ...';
+const ALL_USAGE = 'usage: norn rec <add question|add decision|add directive|add lane|add waiver|answer|say|reply|seen|apply|not-an-answer|supersede|withdraw|reopen|overrule|done|revoke|park|unpark|archive|unarchive|list|show|views> ...';
 
 class Usage extends Error { constructor(msg, cmd) { super(msg); this.cmd = cmd; } }
 
@@ -238,6 +240,7 @@ function eventData(ev, f, by) {
       if (f.propose !== undefined) { const i = f.propose.indexOf('|'); if (i < 0) throw new Usage('--propose must be "key|ruling" (key may be empty)', 'reply'); propose = drop({ key: f.propose.slice(0, i).trim() || undefined, text: f.propose.slice(i + 1).trim() }); }
       return drop({ text: f.text, options: f.option ? optionsOf(f, 'reply') : undefined, recommend: recommendOf(f, 'reply', by), propose });
     }
+    case 'seen': return drop({ seq: f.seq === undefined ? undefined : Number(f.seq) });
     case 'not-an-answer': return drop({ q: f.q, why: f.why });
     case 'apply': case 'done': return drop({ refs: csv(f.refs) });
     case 'supersede': return drop({ by: f.by, why: f.why });
@@ -1726,6 +1729,11 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
       const kind = kindOfId(pos[0]);
       if (!kind) throw new Usage(`${pos[0]} is not a record id (Q-n, DEC-n, DIR-n, L:name)`, cmd);
       ev = { kind, ev: cmd === 'not-an-answer' ? 'notanswer' : cmd, id: pos[0], by, data: eventData(cmd, flags, by) };
+    }
+    if (cmd === 'seen') {   // inbox-thread S3: the newest waiting message unless --seq; the lease from this project's policy.inbox.seen_min
+      const q = st().items[ev.id], w = q?.kind === 'question' ? unanswered(q) : [];
+      if (q && !w.length && ev.data.seq === undefined) throw new Usage(`${ev.id} is ${q.state}: no owner message waits for a reply in its thread`, cmd);
+      ev.data = { seq: ev.data.seq ?? w.at(-1)?.seq, until: isoSec(new Date(Date.now() + Number(project?.policy?.inbox?.seen_min ?? SEEN_MIN) * 60000)) };
     }
     if (flags.item) {   // META-ROADMAP S3: --item RM-n (add lane only) - checked before the lane exists
       try { openItem(state, flags.item); } catch (x) { throw new Usage(x.message, cmd); }

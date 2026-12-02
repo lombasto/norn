@@ -13,6 +13,7 @@ import { ownerPickGuard, carriesOwnerPick, ownerWordsOf, choiceKeyOf } from './q
 import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
 import { checkinBelow } from './floor.mjs';
 import { running } from './procs.mjs';
+import { unanswered, seenFresh } from './qthread.mjs';
 
 // worker (META-GTP-MAIL): a supervised run speaking for itself (META_RUN_ID) - only mail events allow it; tick (lifecycle.mjs): the
 // tick archiving a lane by its rules - only the lane archive allows it
@@ -44,6 +45,10 @@ export const KINDS = {
     // revision of a closed Q is the owner's reopen); a decision that closes the Q carries it in the same act (data.reply).
     say: { from: ['open'], to: null, roles: OWNER },
     reply: { from: ['open', 'answered', 'applied'], to: null, roles: CK },
+    // inbox-thread S3 (one answerer): seen = "I took this message and answer it" ({ seq: the owner's waiting say, until ISO: the lease,
+    // now + policy.inbox.seen_min, SEEN_MIN when the writer gives none}). While it is fresh another writer's reply or seen on the thread
+    // is refused with exit 5 (HELD_EXIT), as a held lane's; the holder's reply ends it (qthread.mjs seenOf), the clock at `until`.
+    seen: { from: ['open'], to: null, roles: CK },
   } },
   decision: { prefix: 'DEC-', file: 'records', events: {
     create: { from: null, to: 'in-force', roles: [...CK, ...OWNER] },
@@ -630,6 +635,13 @@ function validateData(kind, ev, d, target, st, by, home = null) {
         if (d.propose.key !== undefined && !keys.includes(d.propose.key)) fail(`propose.key must be one of ${keys.join(' | ') || '(no options)'}`);
       }
     }
+    if (ev === 'seen') {
+      if (!target.history.some(h => h.seq === d.seq && h.ev === 'say')) fail(`seq ${JSON.stringify(d.seq)} is not an owner message in ${target.id}'s thread`);
+      const r = unanswered(target).some(x => x.seq === d.seq) ? null : target.history.find(h => h.seq > d.seq && h.ev === 'reply');
+      if (r) fail(`${target.id} #${d.seq} already has a reply (#${r.seq} by ${r.by}${r.run ? ' ' + r.run : ''} at ${r.ts}) - read it: norn rec show ${target.id} --full`);
+      str(d.until, 'until');
+      if (!Number.isFinite(Date.parse(d.until))) fail(`until must be an ISO time (got ${JSON.stringify(d.until)})`);
+    }
     if (ev === 'answer') {
       str(d.text, 'text'); via(d.via, ['dashboard', 'chat']); str(d.mapped_from, 'mapped_from', { req: false });
       if (d.ruling !== undefined) {   // INBOX-REPLIES: the owner's one tap on a proposed ruling (the reply's seq)
@@ -870,6 +882,11 @@ export const holdWho = h => (h.holder === 'chat' ? 'the controller chat' : h.hol
 export const hhmm = t => new Date(Date.parse(t)).toISOString().slice(11, 16) + 'Z';
 export const holdMessage = h => `${h.id} is held by ${holdWho(h)} until ${hhmm(h.until)}${h.why ? ` (${h.why})` : ''} - a check-in skips a held lane `
   + '(exit 5) and leaves it to the holder; to reach the holder: norn mail send --to role:controller';
+// inbox-thread S3: the seen lease (policy.inbox.seen_min's default) and the refusal of a second answerer, worded like a held lane's
+export const SEEN_MIN = 10;
+const seenWho = s => (s.who === 'controller' ? 'the controller' : `a check-in${s.run ? ` (${s.run})` : ''}`);
+export const seenMessage = (id, s) => `${id}: the owner's message #${s.of} was seen by ${seenWho(s)} at ${hhmm(s.ts)}; it is theirs to answer until `
+  + `${hhmm(s.until)} - one answerer per message (exit 5): leave it, or reach them: norn mail send --to role:${s.who}`;
 // the lane an event writes on: the LANE itself, the record's lane field, or the target record's
 function laneOfEvent(e, st, home) {
   if (e.kind === 'lane') return e.id ? laneNameIn(e.id, home) : e.data?.name ?? null;
@@ -1165,7 +1182,11 @@ function recordCtx(stateDir, evIn, opts) {
       // SPEC 3.8: each home's check-ins (and controller) act only on its own lanes
       const ln = home && CK.includes(e.by) ? laneOfEvent(e, st, home.id) : null, lh = ln ? homePart(ln) : null;
       if (lh && lh !== home.id) fail(`L:${ln} belongs to home ${lh}: a ${e.by} acts only on the lanes of its own home (${home.id})`);
+      if (e.kind === 'question' && e.ev === 'seen' && e.data && e.data.until === undefined) e = { ...e, data: { ...e.data, until: isoSec(new Date(now().getTime() + SEEN_MIN * 60000)) } };
       const c = check(st, e, { ...ids, run, runOf }), def = KINDS[c.kind].events[c.ev], to = typeof def.to === 'function' ? def.to(c.data) : def.to;
+      // inbox-thread S3: first writer wins on the thread - another writer's fresh seen mark on the waiting messages holds it
+      const held = c.kind === 'question' && (c.ev === 'reply' || c.ev === 'seen') ? seenFresh(st.items[c.id], now().getTime()) : null;
+      if (held && held.who !== c.by) throw new RecordError(seenMessage(c.id, held), HELD_EXIT);
       const p = hs && c.ev !== createEv(c.kind) ? primaryOf(st.items[c.id], home.bare_home) : home?.id;
       if (hs && p !== home.id) {
         const twin = (st.pending[c.id] || []).find(x => x.ev === c.ev);
