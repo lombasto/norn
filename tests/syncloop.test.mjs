@@ -270,6 +270,19 @@ test('a loop stopped during its poll logs nothing of that poll (a late ls-remote
   assert.deepEqual(logs, []);
 });
 
+// CI-46914123503: a server's close stops its loop while the poll's publish (a `norn sync publish` child, seconds on the runner) is pending;
+// the stopped loop went on to ls-remote / known after it: 30 sync fs calls inside the next test's census window
+test('a loop stopped while its publish is pending calls no ls-remote / known after it', async () => {
+  const calls = [], tm = timers(); let done;
+  const loop = syncLoop({ home: () => 'a', publish: () => new Promise(ok => { done = ok; }), lsRemote: async () => { calls.push('lsRemote'); return {}; },
+    known: async () => { calls.push('known'); return {}; }, pass: async () => true, timers: tm });
+  const p = loop.start();
+  await until(() => done);
+  loop.stop(); done(); await p;
+  assert.deepEqual(calls, []);
+  assert.equal(tm.q.length, 0, 'nothing scheduled after stop');
+});
+
 // the dashboard runs loopOf on its own event loop: its default log (sync.log) is written async, never by a sync fs call
 test('loopOf\'s default log appends to sync.log with no sync fs write', async () => {
   const t = mkTmp('syncloop-log-'), dir = path.join(t, 'ledger.git'), state_root = path.join(t, 'state'), machine_file = path.join(t, 'machine.json');
