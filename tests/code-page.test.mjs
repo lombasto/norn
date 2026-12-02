@@ -199,6 +199,9 @@ test('the browser (S7): the Code view shows a bar per counted line, a tap on a b
     const B = 'export function hot(x) {\n  return x + 1;\n}\nexport function cold() {\n  return 3;\n}\n';
     foldedUse({ state: f.pa.state, repo: f.pa.root, files: { 'lib/b.mjs': B }, hits: { 'lib/b.mjs': { f: [['hot', B.indexOf('function hot'), 40]], b: [[B.indexOf('{\n  return x'), B.indexOf('}\nexport function cold') + 1, 40], [B.indexOf('{\n  return 3'), B.length - 1, 0]] } } });
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    // CI388: a headless page never has the window's focus (document.hasFocus() false), so :focus matches nothing after a focus() call;
+    // a tap gives the page the focus - emulated here, else the tap's number cannot show
+    await pg.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await pg.go(`${f.url}/?project=kestrel&tab=code`);
     await pg.until(`document.body.dataset.ready === 'code'`, 60000);
     await pg.ev(`(() => { const b = document.createElement('button'); b.dataset.act = 'test-src'; b.dataset.file = 'lib/b.mjs'; document.body.append(b); b.click(); b.remove(); })()`);
