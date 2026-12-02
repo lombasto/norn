@@ -16,6 +16,9 @@ import { TEST_OWNER, testOwnerValue } from '../../engine/lib/derelict.mjs';
 // file imports this helper, so importing it drops the calling run identity (CALLER_ENV, the list ci-suite's suiteEnv drops) from
 // process.env before any test body runs; test knobs (META_WALL_STEP_MS, ...) pass through.
 for (const k of Object.keys(process.env)) if (CALLER_ENV.includes(k.toUpperCase())) delete process.env[k];
+// DEC-a-810: no test installs a slop tool from the network (the switch suiteEnv sets, here for a direct `node --test` too);
+// tests/slop-secrets.test.mjs clears it in the env of the one real install.
+process.env.NORN_NO_TOOL_INSTALL = '1';
 // fair-slots 6a: this process is the test owner of everything it starts (META_TEST_OWNER=<pid>:<start>, engine/lib/derelict.mjs): a
 // supervisor started under it exits once it is gone - a test file killed at ci-suite's cap runs no teardown, and its detached
 // supervisors used to poll for days. Set on every import: a nested test process owns its own children.

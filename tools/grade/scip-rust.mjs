@@ -28,7 +28,7 @@ async function install() {
   const tmp = `${home}.${process.pid}-${Date.now()}`, arc = path.join(tmp, a.file);
   fs.mkdirSync(tmp, { recursive: true });
   try {
-    fetchFile(lock.url.split('{version}').join(lock.version).split('{file}').join(a.file), arc);
+    fetchFile(lock.url.split('{version}').join(lock.version).split('{file}').join(a.file), arc, process.env, { set: 'grade', home });
     const got = crypto.createHash('sha256').update(fs.readFileSync(arc)).digest('hex');
     if (got !== a.sha256) throw new Error(`${a.file}: sha256 ${got.slice(0, 12)}, the lock pins ${a.sha256.slice(0, 12)}: not installed`);
     if (a.file.endsWith('.gz')) fs.writeFileSync(path.join(tmp, a.bin), zlib.gunzipSync(fs.readFileSync(arc)));

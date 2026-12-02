@@ -120,18 +120,19 @@ test('the budget (SPEC 5, PROVE): 1 hit in 50 merges passes BLOCK once rated rea
   assert.match(budgetLines(budget(one, { rules: [KX], ratings: real(one) })).join('\n'), /^KX py: merges 1 of 50 \(2 %\), real 1 of 1 \(100 %\): BLOCK pass, WARN pass$/m);
 });
 
-test('a check on a cold tool cache with no network holds the merge: LJ could not run (BLOCK), exit 1', () => {
+test('a check on a cold tool cache in a test process holds the merge: the install is refused (NORN_NO_TOOL_INSTALL, DEC-a-810), LJ and the ast rules could not run (BLOCK), exit 1', () => {
   const repo = repoOf({ 'a.mjs': 'export const a = 1;\n' }, { 'a.mjs': 'export const a = 2;\n' }), root = mkTmp('meta-slop-lint-cold-');
-  // LJ and the ast rules stay on (their offline npm ci is what this test is about); the secrets scan is off: no gitleaks download (DEC-a-810)
+  // LJ and the ast rules stay on (their refused install is what this test is about); the secrets scan is off; tests/helpers/tmp.mjs set the refusal in process.env
   const pf = path.join(noToolRules(root, { keep: ['LJ', ...loadRules().filter(r => r.tool === 'ast-grep').map(r => r.id)] }), 'project.json');
   fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'kestrel', title: 'k', root: repo.split(path.sep).join('/'), ledger: '${root}/L.md', briefs_dir: '${root}', policy: {} }));
   const r = spawnSync(process.execPath, [NORN, 'slop', 'check', '--ci', '--diff', 'main..HEAD', '--project', pf], { cwd: repo, encoding: 'utf8', windowsHide: true, timeout: 120000,
-    env: { ...process.env, META_ROOT: root, npm_config_offline: 'true' } });
+    env: { ...process.env, META_ROOT: root } });
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stdout, /^BLOCK LJ `\*` could not run: npm ci failed \(lock [0-9a-f]{12}\)/m);
+  const refused = (id, set) => new RegExp(`^BLOCK ${id} \`\\*\` could not run: ${set} is not in the tool cache \\(.+\\) and this process installs nothing from the network \\(NORN_NO_TOOL_INSTALL: a test installs no tool, DEC-a-810\\)`, 'm');
+  assert.match(r.stdout, refused('LJ', 'lint'));
   assert.match(r.stdout, /; could not run: .*\bLJ\b/);
   for (const id of ['K11A', 'K19', 'K2', 'K21', 'T3']) {
-    assert.match(r.stdout, new RegExp(`^BLOCK ${id} \`\\*\` could not run: npm ci failed \\(lock [0-9a-f]{12}\\)`, 'm'), `the ast rule ${id}: one BLOCK, ast-grep's tools/ast set is cold too`);
+    assert.match(r.stdout, refused(id, 'ast'), `the ast rule ${id}: one BLOCK, ast-grep's tools/ast set is refused too`);
     assert.match(r.stdout, new RegExp(`; could not run: .*\\b${id}\\b`));
   }
 });
