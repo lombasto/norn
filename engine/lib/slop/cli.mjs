@@ -35,6 +35,17 @@ const toplevel = dir => gitRun(dir, ['rev-parse', '--show-toplevel']).trim();
 // the waivers a check honours: the records (a machine's state) and the committed copy at the merge base (waivers.mjs; --ci has only that)
 const waiversAt = (repo, base, state) => [...(state ? activeWaivers(state) : []), ...fileWaivers(gitRun(repo, ['show', `${base}:${WAIVER_FILE}`], { ok: [0, 128] }) || null)];
 
+// slop-warn-text: a new warning is read in the text too (a WARN rule's trial once read as a miss): a row like a BLOCK row, its rule
+// explained once (told: the rules already explained), at most 20; old ones are only a count (main has hundreds); a rule that could not
+// run is on the summary's could-not-run list, not a row. -> { lines, sum: the summary line's tail }
+function warnRows(findings, told, projectDir) {
+  const soft = findings.filter(x => !x.unrun && !(x.new && x.level === 'BLOCK' && !x.shadow)), warns = soft.filter(x => x.new), shown = warns.slice(0, 20), old = soft.length - warns.length, lines = [];
+  for (const x of shown) { lines.push(`${x.shadow ? 'shadow ' : ''}${x.level} ${findingLine(x)}`); if (!told.has(x.rule)) { told.add(x.rule); lines.push(...explainLines(x, { projectDir })); } }
+  if (warns.length > shown.length) lines.push(`+${warns.length - shown.length} more new warnings (--json lists all)`);
+  const listed = warns.length ? ` (${shown.length < warns.length ? `${shown.length} ` : ''}listed above)` : '';
+  return { lines, sum: warns.length || old ? `; warnings: ${warns.length} new${listed}, ${old} old${old ? ' (--json lists them)' : ''}` : '' };
+}
+
 /** o: { env, out, err, where(flags) -> { project, state } | null (no project / state named) } */
 export function slopCmd(argv, { env = process.env, out = console.log, err = console.error, where = () => null } = {}) {
   const verb = argv[0];
@@ -90,14 +101,9 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
       // RM-27: each open finding says what / why / what to do - once per rule (the first of its findings), so ten K2s are not ten copies
       const told = new Set();
       for (const b of blocks) { out((b.waived ? `waived (${b.waived}) ` : 'BLOCK ') + findingLine(b)); if (!b.waived && !b.unrun && !told.has(b.rule)) { told.add(b.rule); for (const l of explainLines(b, { projectDir: project?.project_dir })) out(l); } }
-      // slop-warn-text: a new warning is read here too (a WARN rule's trial once read as a miss); old ones are a count (main has hundreds);
-      // a rule that could not run is on the summary's could-not-run list, not a row
-      const soft = c.result.findings.filter(x => !x.unrun && !(x.new && x.level === 'BLOCK' && !x.shadow)), warns = soft.filter(x => x.new), shown = warns.slice(0, 20);
-      for (const x of shown) { out(`${x.shadow ? 'shadow ' : ''}${x.level} ${findingLine(x)}`); if (!told.has(x.rule)) { told.add(x.rule); for (const l of explainLines(x, { projectDir: project?.project_dir })) out(l); } }
-      if (warns.length > shown.length) out(`+${warns.length - shown.length} more new warnings (--json lists all)`);
-      const unrun = c.result.findings.filter(x => x.unrun).map(x => x.rule), old = soft.length - warns.length;
-      const warnSum = warns.length || old ? `; warnings: ${warns.length} new${warns.length ? ` (${shown.length < warns.length ? `${shown.length} ` : ''}listed above)` : ''}, ${old} old${old ? ' (--json lists them)' : ''}` : '';
-      out(`slop check: ${open.length} BLOCK${blocks.length > open.length ? ` (+${blocks.length - open.length} waived)` : ''} on ${c.branch ?? head} ${at}, ${c.result.files.length} file(s); ran: ${c.result.ran.join(' ')}${unrun.length ? `; could not run: ${unrun.join(' ')}` : ''}${warnSum}`);
+      const unrun = c.result.findings.filter(x => x.unrun).map(x => x.rule), w = warnRows(c.result.findings, told, project?.project_dir);
+      for (const l of w.lines) out(l);
+      out(`slop check: ${open.length} BLOCK${blocks.length > open.length ? ` (+${blocks.length - open.length} waived)` : ''} on ${c.branch ?? head} ${at}, ${c.result.files.length} file(s); ran: ${c.result.ran.join(' ')}${unrun.length ? `; could not run: ${unrun.join(' ')}` : ''}${w.sum}`);
       out(m.line);
       for (const r of m.ratchets) out(`shadow ${r.ratchet} ratchet: ${r.msg}`);
       if (m.error) out(`ratchets could not run (shadow: nothing holds): ${m.error}`);
