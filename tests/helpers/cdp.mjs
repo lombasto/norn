@@ -38,10 +38,14 @@ export async function openPage(size = [1440, 900], { browser = installed } = {})
     'Network.loadingFinished': p => story.net.delete(p.requestId),
     'Network.loadingFailed': p => { const r = story.net.get(p.requestId); if (r) note(`request failed: ${r.url} ${p.errorText}`); story.net.delete(p.requestId); },
   };
-  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { pend.get(m.id)(m.result ?? { error: m.error }); pend.delete(m.id); return; }
+  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { pend.get(m.id).r(m.result ?? { error: m.error }); pend.delete(m.id); return; }
+    // CI388: a frame's target that goes away (a repaint replaced its iframe) never answers the commands still out on its session -
+    // they are answered here with an error, so a caller's await ends (it hung the test to its timeout and the file past the cap)
+    if (m.method === 'Target.detachedFromTarget') for (const [i, p] of pend) if (p.sessionId === m.params.sessionId) { pend.delete(i); p.r({ error: { message: `the target of session ${p.sessionId} detached` } }); }
     if (m.method && watch[m.method]) watch[m.method](m.params);
     if (m.method && on.has(m.method)) { on.get(m.method)(m.params); on.delete(m.method); } };
-  const send = (method, params = {}) => new Promise(r => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  // sessionId: a target attached with flatten (an out-of-process frame, Target.attachToTarget) - the message goes to that target
+  const send = (method, params = {}, sessionId) => new Promise(r => { const i = ++id; pend.set(i, { r, sessionId }); ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) })); });
   const ev = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }))?.result?.value;
   await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable'); await send('Log.enable');
   const pageState = async () => {

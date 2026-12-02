@@ -42,6 +42,7 @@ import { runProgress, workInit, onWork, mergeWork, sessionsOf, laneSteps } from 
 import { listProcsAsync } from '../lib/strays.mjs';
 import { agentSessions } from '../lib/agentprocs.mjs';
 import { testOwner } from '../lib/derelict.mjs';
+import { fileHistory, fileCommit, fileBlame, sourceFile } from '../lib/gitfile.mjs';
 import { loadMail } from '../lib/mail.mjs';
 import { findTranscriptA } from '../lib/harness/claude.mjs';
 import os from 'node:os';
@@ -80,6 +81,7 @@ import { CAPS_FILE } from '../lib/homecaps.mjs';
 import { codeAt } from '../lib/codecli.mjs';
 import { pageTargets, targetsFile } from '../lib/codetargets.mjs';
 import { graphMapPage } from '../lib/codemapgraph.mjs';
+import { useFile } from '../lib/codeusestore.mjs';
 import { isStale, leaderKey } from '../lib/claims.mjs';
 import { insViewFile } from '../lib/guard-scan.mjs';
 import { insSummary, insPart } from './insparts.mjs';
@@ -1389,7 +1391,16 @@ export function createDashboard(o) {
     if (st8.size > 2 * 1024 * 1024) throw fail(413, 'File larger than 2 MB');
     const text = await fs.promises.readFile(real, 'utf8');
     if (text.includes('\0')) throw fail(415, 'Not a text file');
-    return { file: rel.split('\\').join('/'), text, lines: text.split(/\r?\n/).length };
+    const file = rel.split('\\').join('/');   // RM-a-92 S7: its lines' use from the project's store (useFile: fs.promises only)
+    return { file, text, lines: text.split(/\r?\n/).length, use: await useFile({ state: p.state, repo: projectHome(p), file }) };
+  }
+  // RM-a-92 S8: a repo file's history, one commit's change to it, its blame (GET /api/source/history, /api/source/blame) - /api/source's
+  // guard by gitfile.sourceFile (fs.promises), git by gitfile.mjs (execFile with a time limit: a failure or an overrun is 504 with why)
+  async function sourceGit(p, url, view) {
+    if (!p.root) throw fail(404, 'This project has no repository folder');
+    const repo = projectHome(p), { file } = await sourceFile(repo, url.searchParams.get('file')), commit = url.searchParams.get('commit');
+    if (view === 'blame') return { file, ...await fileBlame(repo, file) };
+    return { file, ...await (commit === null ? fileHistory(repo, file) : fileCommit(repo, file, commit)) };
   }
   // the usage a Send approves: one docs-class run as Settings routes it today, at the class's measured median cache reads (7 days)
   function fixUsage(p) {
@@ -2205,7 +2216,7 @@ data: ${JSON.stringify(l)}
         // inbox-live S4: a page loaded before a restart renews its token here. Its own origin only: the checks above refused another Host /
         // Origin, a cross-site fetch and an unpaired device; another port or a typed address is refused here; no CORS header, so no other origin reads it
         if (route === '/api/token') { const s = req.headers['sec-fetch-site']; if (s !== undefined && s !== 'same-origin') throw fail(403, 'The token is for this page only'); return send(200, { token, boot }); }
-        if (route === '/ui.mjs' || route === '/docs.mjs' || route === '/prose.mjs' || route === '/ledger.mjs' || route === '/adopt.mjs' || route === '/home.mjs' || route === '/shell.mjs' || route === '/cells.mjs' || route === '/cards.mjs' || route === '/widgets.mjs' || route === '/insparts.mjs' || route === '/subviews.mjs' || route === '/terms.mjs' || route === '/guardparts.mjs' || route === '/docparts.mjs' || route === '/activity.mjs' || route === '/testparts.mjs' || route === '/diffview.mjs' || route === '/goto.mjs' || route === '/confirm.mjs') return send(200, await readA(path.join(DASH, route.slice(1))), 'text/javascript; charset=utf-8');
+        if (route === '/ui.mjs' || route === '/docs.mjs' || route === '/prose.mjs' || route === '/ledger.mjs' || route === '/adopt.mjs' || route === '/home.mjs' || route === '/shell.mjs' || route === '/cells.mjs' || route === '/cards.mjs' || route === '/widgets.mjs' || route === '/insparts.mjs' || route === '/subviews.mjs' || route === '/terms.mjs' || route === '/guardparts.mjs' || route === '/docparts.mjs' || route === '/activity.mjs' || route === '/testparts.mjs' || route === '/srchistory.mjs' || route === '/diffview.mjs' || route === '/goto.mjs' || route === '/confirm.mjs') return send(200, await readA(path.join(DASH, route.slice(1))), 'text/javascript; charset=utf-8');
         if (route === '/code-map/') { const r = graphMapPage(one(url).state, req.headers['if-none-match']); res.writeHead(r.status, r.headers); return void res.end(r.body); }   // Code > Map: the import-graph map (codemapgraph.mjs) under its sandboxed CSP
         if (route === '/lib/testcmd.mjs') return send(200, await readA(path.join(DASH, '..', 'lib', 'testcmd.mjs')), 'text/javascript; charset=utf-8');   // activity.mjs's one lib import (TEST-GOVERNANCE S1: the test-command classifier)
         const vm = route.match(/^\/vendor\/([a-z0-9.-]+)$/);   // pinned browser libraries + font (vendor/VENDOR.md), allowlist only
@@ -2271,6 +2282,8 @@ data: ${JSON.stringify(l)}
         if (route === '/api/guard') return send(200, await guardAt(one(url), url));   // META-TEND P6
         if (route === '/api/tests') return send(200, await testsAt(one(url), url));   // META-TEND TESTS; TESTS-RUNTIME: the summary or one sub-view's part
         if (route === '/api/source') return send(200, await repoSource(one(url), url));   // the code viewer (Tests, Code)
+        if (route === '/api/source/history') return send(200, await sourceGit(one(url), url, 'history'));   // RM-a-92 S8: its History view
+        if (route === '/api/source/blame') return send(200, await sourceGit(one(url), url, 'blame'));   // RM-a-92 S8: its Blame view
         if (route === '/api/code') return send(200, await codeAt(one(url), url));   // dash-owner-1123 s.7: the Code page's summary or one part (codecli.mjs)
         if (route === '/api/ledger') return send(200, await ledgerPage(one(url), url));
         if (route === '/api/settings') { const p = one(url); await catalogueOf(p); const info = settingsInfo(p); return send(200, { ...info, sync: await syncInfo(p), capacity: await capacityOf(), routing_runs: await routingRuns(p, info), routing_peers: await routingPeers(p) }); }
