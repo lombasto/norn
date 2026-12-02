@@ -112,7 +112,8 @@ function hotScene(f) {
 }
 // the routes' answers, with what moves with the clock scrubbed (timestamps, ages) and the temp root as <T>
 const scrub = (f, x) => JSON.stringify(x).split(f.root.split(path.sep).join('/')).join('<T>').split(JSON.stringify(f.root).slice(1, -1)).join('<T>')
-  .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<TS>').replace(/"(\w*age\w*|at|now|last|\w*_ms)":-?\d+(\.\d+)?/g, '"$1":0').replace(/"pending":(true|false)/g, '"pending":0');   // pending: the deliverables child's first answer
+  .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<TS>').replace(/"(\w*age\w*|at|now|last|\w*_ms)":-?\d+(\.\d+)?/g, '"$1":0').replace(/"pending":(true|false)/g, '"pending":0')   // pending: the deliverables child's first answer
+  .replace(/\d+ (?:d|h|min|s)(?: \d+ (?:h|min|s))? ago/g, '<AGO>');   // "59 s ago" becomes "1 min ago" between two asks
 async function askAll(f) { const out = []; for (const r of ROUTES) out.push(scrub(f, (await f.get(r)).data)); return out; }
 async function hotCount(fn) {
   const orig = fs.realpathSync.native; let n = 0;
@@ -130,7 +131,9 @@ test('lanes, agents and home asked twice with no change build branchesView once;
     assert.ok(a.n > 0, `the first asks build branchesView (${a.n} hotwt realpaths)`);
     assert.equal(b.n, 0, `the second asks reuse the closure context (${b.n} hotwt realpaths, the first asks made ${a.n})`);
     assert.deepEqual(b.out, a.out, 'the reused answers are the built ones');
-    assert.equal(crypto.createHash('sha256').update(a.out.join('\n')).digest('hex'), '7f715980702fc23f38a869d414715f492e97940bea96034f59026c11d5131365', 'the three routes answer as before the memo');
+    // no digest of the answers here: #389 pinned one to prove the memo changed no byte. It held every field of three whole answers,
+    // the words of an age ("2 s ago") among them: it went red on main once (CI 46942646398) on code where it passes elsewhere, and
+    // would break with any later change of a route. The byte compare was that pull request's job, not a standing test's
   } finally { await f.done(); }
 });
 
