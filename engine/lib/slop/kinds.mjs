@@ -340,7 +340,8 @@ export function companion(rule, ctx) {
 // A process start (`calls`: external, no definition to ask the graph for) is found as a call site in the code of the files the branch
 // changes, in its innermost definition S; the code graph's callers() walks up from S to a `handlers` definition (nested closures are
 // definitions too: createDashboard.serve). A walk is one norn-code run of ~2.4 s on this repo (it resolves the tree's call sites), so
-// the kind walks as little as it can: S that IS a handler needs no walk, and the base walks only the starts of fresh head chains. A
+// the kind walks as little as it can: S that IS a handler needs no walk, the head walks only an S on a new start line unless the
+// branch newly calls some other name (newNames: then a hop may be the new call), and the base walks only the starts of fresh head chains. A
 // chain is fresh when one of its call sites (the start, or a hop) is a new call: on a line the diff adds, in a definition whose added
 // lines call that name more often than its removed lines did - so a rewritten route line or a call moved inside serve is not, a call
 // moved from a timer into serve is. A chain of old call sites existed before. A start in an unchanged file is reached only through a
@@ -391,6 +392,17 @@ function newCall(rule, ctx, memo, hunks, file, line, qual, name) {
   const n = (lines, defs) => [...lines].reduce((k, [l, t]) => k + (short(inner(defs, l) || { qual: '' }) === qual ? (t.match(re) || []).length : 0), 0);
   return n(h.add, sideDefs(rule, ctx, 'head', memo).defs.get(file)) > (h.del.size ? n(h.del, sideDefs(rule, ctx, 'base', memo).defs.get(h.old)) : 0);
 }
+/** the names other than a start that the head newly calls (newCall at an added line inside a definition): a chain fresh by a hop is
+ *  fresh by a call of one of them. None: only a start with a new start line can head a fresh chain, so no other start is walked */
+const NOT_CALLS = new Set(['if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'typeof', 'await', 'new', 'super', 'import']);
+function newNames(rule, ctx, memo, hunks) {
+  const out = new Set(), re = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(|\.([A-Za-z_$][\w$]*)\s*\(/g, defs = sideDefs(rule, ctx, 'head', memo).defs;
+  for (const [file, h] of hunks) for (const [l, t] of h.add) for (const m of t.matchAll(re)) {
+    const name = m[1] || m[2], d = inner(defs.get(file), l);
+    if (d && !out.has(name) && !NOT_CALLS.has(name) && !rule.calls.includes(name) && newCall(rule, ctx, memo, hunks, file, l, short(d), name)) out.add(name);
+  }
+  return out;
+}
 /** one start's callers() rows -> { top (its whole depth), reach: [{ path: [S, ..., the definition the handler calls], sites: [{ x: a hop's call site, to: its callee }], x: the handler's }] } */
 function walkUp(rule, r, depth, isH) {
   const top = r.truncated ? Math.max(0, ...r.rows.map(x => x.depth)) - 1 : depth, up = new Map();
@@ -418,7 +430,9 @@ function chainOf(s, { path, sites, x, line }, isNew) {
 function hotSide(rule, ctx, side, memo, hunks, asked = null) {
   const o = { state: ctx.state || null, repo: ctx.repo, at: atOf(ctx, side) }, isH = d => rule.handlers.includes(`${d.file}:${d.name}`), whole = new Map(), chains = [], once = new Set();
   const isNew = (file, line, caller, name) => side === 'head' && newCall(rule, ctx, memo, hunks, file, line, short(caller), name);
+  const hops = side === 'head' && newNames(rule, ctx, memo, hunks).size > 0;   // a walk is a norn-code run (~2-3 s): none that cannot find a fresh chain
   for (const s of hotStarts(rule, ctx, side, memo, asked)) {
+    if (side === 'head' && !hops && !isH(s.def) && !s.lines.some(l => isNew(s.file, l, s.def, s.sink))) continue;
     // S is the handler: the start is in it, one chain per start line and no walk
     const { top, reach } = isH(s.def) ? { top: rule.depth, reach: s.lines.map(l => ({ path: [s.def], sites: [], x: null, line: l })) } : walkUp(rule, sure(callers({ ...o, symbol: s.def.id, depth: rule.depth - 1 })), rule.depth - 1, isH);
     whole.set(s.key, top);
