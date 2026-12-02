@@ -181,6 +181,28 @@ function draft(text, root) {
   return { mech: 'a repo test', patch: [`test('rule: ${clean(text).slice(0, 80).replace(/'/g, "\\'")}', () => {`, `  // assert the corrected behaviour on the real code path (the brief names the file + the red case)`, '});'].join('\n') };
 }
 
+/** one repeat cluster -> its card; marks the rule line it names (repeats, state, cluster). A believed match with a rule line = written,
+ * and still broken; a cluster of near copies of one directive is that directive written again: its card asks to fold them, not for a rule */
+function repeatCard(c, rules, rc, p, items) {
+  let best = null;
+  rules.forEach((r, i) => { if (r.home.kind === 'directive') return; const s = jac(c.terms, rc[i]); if (s.n >= 3 && (!best || s.j > best.j)) best = { r, ...s }; });
+  const fold = sameDirective(c.members), r = !fold && best?.j >= RULE_MATCH_J ? best.r : null, n = c.members.length, ids = c.members.map(m => m.id);
+  if (r) { r.repeats = Math.max(r.repeats, n); if (r.state === 'prose') r.state = 'repeated'; }
+  const text = [r?.text, ...c.members.map(m => m.text)].filter(Boolean).join(' '), d = draft(text, p.root), said = `said ${n} times (${ids.slice(0, 6).join(', ')}${n > 6 ? ', ...' : ''})`;
+  const olds = fold && c.members.filter(m => m !== fold);
+  const a = advisory({ phase: 'P3', check: '3.6', key: 'rule-repeated', severity: r ? 'medium' : 'low', surface: 'repeated correction', path: r?.home.path ?? null, line: r?.home.line ?? null, subject: [...ids].sort()[0],
+    why: fold ? `the same directive ${said}: each older one restates ${fold.id}. Fold them into ${fold.id} (supersede the older by it)?`
+      : `${said}; ${r ? `it is line ${r.home.line ?? '-'} of ${path.posix.basename(r.home.path)}, and still broken` : 'no rule line says it yet'}. Make it ${d.mech}?`,
+    source: 'REPORT meta-practice s.3.6', items: c.members.map(m => ({ text: `${m.id}: ${clean(m.text).slice(0, 160)}` })),
+    fix: fold ? { tier: 'card', action: `approve = a directive asks the check-in to supersede the older by ${fold.id}; one directive stays`, patch: olds.map(m => `norn rec supersede ${m.id} --by ${fold.id} --why "restated"`).join('\n'), kind: 'call', ways: [`Fold into ${fold.id}`, 'Keep them apart'] }
+      : { tier: 'card', action: `approve = a directive asks the check-in for a task brief that adds ${d.mech}; Norn installs nothing`, patch: d.patch, kind: 'call', ways: ['Make it enforced', 'Leave it as prose'] } });
+  if (fold) a.fold = fold.id;
+  if (best) a.match = { rule: best.r.id, n: best.n, j: +best.j.toFixed(3) };   // the best rule line, named in the card only at >= RULE_MATCH_J
+  if (r) { r.cluster = a.id; a.rule = r.id; }
+  a.approve = approvalText(a); a.asked = askedBy(a, items);
+  return a;
+}
+
 /** was this absolute path ever tracked in its git repo (any branch)? -> bool; asked from its nearest existing folder, cached. --full-history:
  * the default history simplification drops a merged-in side (a subtree import) where the file lived (git-log "History Simplification") */
 const trackedSeen = new Map();
@@ -242,29 +264,9 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
     if (!used) adv.push(advisory({ phase: 'P3', check: '5.0-2', key: 'enforcement-unexplained', severity: 'low', surface: x.kind, path: x.path, subject: x.name,
       why: `${x.kind === 'hook' ? x.name : x.name} has no rule line that says why`, source: SOURCE + ', hole 2', fix: { tier: 'card', action: 'add the rule it enforces (one line, its home file), or remove it', kind: 'call', ways: ['Write the rule line', 'Remove it'] } }));
   }
-  // hole 6: repeated corrections -> one card per cluster, ranked; a believed match with a rule line = written, and still broken. A
-  // cluster of near copies of one directive is that directive written again: its card asks to fold them, not for a rule.
-  const cards = [];
+  // hole 6: repeated corrections -> one card per cluster, ranked
   const rc = rules.map(r => content(r.text));
-  for (const c of repeats(corrections(items, rows, now))) {
-    let best = null;
-    rules.forEach((r, i) => { if (r.home.kind === 'directive') return; const s = jac(c.terms, rc[i]); if (s.n >= 3 && (!best || s.j > best.j)) best = { r, ...s }; });
-    const fold = sameDirective(c.members), r = !fold && best?.j >= RULE_MATCH_J ? best.r : null, n = c.members.length, ids = c.members.map(m => m.id);
-    if (r) { r.repeats = Math.max(r.repeats, n); if (r.state === 'prose') r.state = 'repeated'; }
-    const text = [r?.text, ...c.members.map(m => m.text)].filter(Boolean).join(' '), d = draft(text, p.root), said = `said ${n} times (${ids.slice(0, 6).join(', ')}${n > 6 ? ', ...' : ''})`;
-    const olds = fold && c.members.filter(m => m !== fold);
-    const a = advisory({ phase: 'P3', check: '3.6', key: 'rule-repeated', severity: r ? 'medium' : 'low', surface: 'repeated correction', path: r?.home.path ?? null, line: r?.home.line ?? null, subject: [...ids].sort()[0],
-      why: fold ? `the same directive ${said}: each older one restates ${fold.id}. Fold them into ${fold.id} (supersede the older by it)?`
-        : `${said}; ${r ? `it is line ${r.home.line ?? '-'} of ${path.posix.basename(r.home.path)}, and still broken` : 'no rule line says it yet'}. Make it ${d.mech}?`,
-      source: 'REPORT meta-practice s.3.6', items: c.members.map(m => ({ text: `${m.id}: ${clean(m.text).slice(0, 160)}` })),
-      fix: fold ? { tier: 'card', action: `approve = a directive asks the check-in to supersede the older by ${fold.id}; one directive stays`, patch: olds.map(m => `norn rec supersede ${m.id} --by ${fold.id} --why "restated"`).join('\n'), kind: 'call', ways: [`Fold into ${fold.id}`, 'Keep them apart'] }
-        : { tier: 'card', action: `approve = a directive asks the check-in for a task brief that adds ${d.mech}; Norn installs nothing`, patch: d.patch, kind: 'call', ways: ['Make it enforced', 'Leave it as prose'] } });
-    if (fold) a.fold = fold.id;
-    if (best) a.match = { rule: best.r.id, n: best.n, j: +best.j.toFixed(3) };   // the best rule line, named in the card only at >= RULE_MATCH_J
-    if (r) { r.cluster = a.id; a.rule = r.id; }
-    a.approve = approvalText(a); a.asked = askedBy(a, items);
-    cards.push(a);
-  }
+  const cards = repeats(corrections(items, rows, now)).map(c => repeatCard(c, rules, rc, p, items));
   // retired: in the last remembered scan, gone now (<state>/instructions/rules.json, a cache)
   const file = p.state ? path.join(p.state, 'instructions', 'rules.json') : null, last = file ? readJson(file) : null;
   const ids = new Set(rules.map(r => r.id)), retired = { ...(last?.retired || {}) };
