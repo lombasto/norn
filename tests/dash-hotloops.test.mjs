@@ -87,7 +87,7 @@ test('the answers are the ones before the change: branchesView, every laneClosur
 });
 
 // dash-speed S1b: the server's closureCtx is memoised per project. /api/lanes, /api/agents and /api/home asked twice with nothing
-// changed build branchesView once; a records append, a branches.json rewrite or a run going live builds it again, and that answer is
+// changed build closureCtx's branchesView once; a records append, a branches.json rewrite or a run going live builds it again, and that answer is
 // a fresh dashboard's. branchesView keys every branches.json worktree path (one realpath each), so the realpaths of the scene's
 // hotwt/ paths count the builds. The reused answers equal the built ones (time and temp root scrubbed).
 const ROUTES = ['/api/lanes?project=kestrel', '/api/agents?project=kestrel', '/api/home?project=kestrel'];
@@ -116,7 +116,9 @@ const scrub = (f, x) => JSON.stringify(x).split(f.root.split(path.sep).join('/')
 async function askAll(f) { const out = []; for (const r of ROUTES) out.push(scrub(f, (await f.get(r)).data)); return out; }
 async function hotCount(fn) {
   const orig = fs.realpathSync.native; let n = 0;
-  fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/hotwt/')) n++; return orig.call(this, p, ...a); };
+  // only the keying of a branchesView that closureCtx builds: lanesView's closure hook (lifecycle.mjs closureHook) builds its own per
+  // ask, outside this memo, and the routes realpath the same worktrees elsewhere too
+  fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/hotwt/') && /at branchesView[^]*at closureCtx /.test(new Error().stack)) n++; return orig.call(this, p, ...a); };
   try { return { out: await fn(), n }; } finally { fs.realpathSync.native = orig; }
 }
 
@@ -126,8 +128,9 @@ test('lanes, agents and home asked twice with no change build branchesView once;
     hotScene(f);
     const a = await hotCount(() => askAll(f)), b = await hotCount(() => askAll(f));
     assert.ok(a.n > 0, `the first asks build branchesView (${a.n} hotwt realpaths)`);
-    assert.equal(b.n, 0, `the second asks reuse the closure context (${b.n} hotwt realpaths, a build makes ${a.n / ROUTES.length} or so)`);
+    assert.equal(b.n, 0, `the second asks reuse the closure context (${b.n} hotwt realpaths, the first asks made ${a.n})`);
     assert.deepEqual(b.out, a.out, 'the reused answers are the built ones');
+    assert.equal(crypto.createHash('sha256').update(a.out.join('\n')).digest('hex'), '7f715980702fc23f38a869d414715f492e97940bea96034f59026c11d5131365', 'the three routes answer as before the memo');
   } finally { await f.done(); }
 });
 
