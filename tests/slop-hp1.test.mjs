@@ -1,6 +1,7 @@
 // RM-b-83 (dash-speed S12): HP1, a process start or a whole event-log read that a dashboard request handler newly reaches, read
 // through the code graph's callers. The rule's data (level, sinks, handler, explain), its fixture's hit and near-miss on temp git
 // repos, and the chain its finding names.
+// reads: engine/lib/slop/rules/HP1.json, engine/lib/codegraph.mjs, engine/code-rs/**
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
