@@ -61,7 +61,7 @@ process.stdin.once('data', () => process.stdout.write(rows.join('\\n') + '\\n'))
 const chatOn = (root, extra = {}) => {
   const state = mkTmp('liveusage-chat-', 'p'), p = { name: 'p', state, root: path.dirname(state) };
   const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, META_ROOT: root, ...extra };
-  const spawnFn = (exe, args, opts) => spawn(process.execPath, ['-e', SCRIPT, new URL(FX).pathname.replace(/^\/([A-Za-z]:)/, '$1')], opts);
+  const spawnFn = (...a) => spawn(process.execPath, ['-e', SCRIPT, fileURLToPath(FX)], a[2]);   // a = exe, args, opts: only the spawn options carry over
   return createChat({ project: p, executor: 'claude', exe: '/x/claude', model: 'claude-opus-5-5', effort: 'high', idleMs: 60000, spawnFn, env });
 };
 const turn = chat => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('no turn')), 15000); const off = chat.subscribe(l => { if (l.kind === 'turn') { clearTimeout(t); off(); res(l); } }); });
