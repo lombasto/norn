@@ -14,7 +14,7 @@ test('cargo llvm-cov --lcov (absolute Windows paths): functions with their lines
   const r = parseLcov(read('rust.info'), { root: 'c:/games/hero/' });
   assert.deepEqual(Object.keys(r.files), ['src/main.rs']);
   assert.deepEqual(r.files['src/main.rs'], { f: [['_RNvCs1_4hero4main', 3, 1], ['_RNvCs1_4hero6unused', 9, 0]], b: [[3, 3, 1], [4, 4, 1], [5, 5, 2], [9, 9, 0], [10, 10, 0]] });
-  assert.deepEqual(r.outside, ['C:/Users/me/.cargo/registry/src/serde-1.0/src/lib.rs']);
+  assert.deepEqual(r.outside, ['D:/cargo-home/registry/src/serde-1.0/src/lib.rs']);
   assert.equal(r.records, 2);
 });
 
