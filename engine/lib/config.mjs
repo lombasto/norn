@@ -13,7 +13,7 @@ import { normSubdir } from './monorepo.mjs';
 
 export class ConfigError extends Error {}
 
-const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');   // the running engine folder (codeuse.mjs: the project that holds it counts)
 const readSchema = n => JSON.parse(fs.readFileSync(path.join(ENGINE, 'schema', n), 'utf8'));
 export const PROJECT_SCHEMA = readSchema('project.schema.json');
 export const MACHINE_SCHEMA = readSchema('machine.schema.json');

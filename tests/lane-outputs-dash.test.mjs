@@ -65,7 +65,7 @@ test('the browser at 390 px: Details opens the lane\'s findings and outputs; a M
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.querySelector('#lane-audit .lane-next')`, 90000), 'the row says what happens next');
     assert.match(await pg.ev(`document.querySelector('#lane-audit .lane-next').textContent`), /ended without a result: 5 files written; review/);
-    await pg.ev(`document.querySelector('#lane-audit [data-act="lane-detail"]').click()`);
+    await pg.ev(`document.querySelector('#lane-audit .lopen').click()`);   // ui-pass S4: opening the row loads its details inside it
     assert.ok(await pg.until(`!!document.querySelector('#lane-det #lane-outputs [data-act="lane-file"]')`, 30000), 'the details load');
     assert.match(await pg.ev(`document.querySelector('#lane-findings').textContent`), /long finding about Lanes/);
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll with the details open');

@@ -35,14 +35,15 @@ function weightCell(w) {
     w.violations.length ? chip('bad', `${plural(w.violations.length, 'violation')} recorded`) : ''].filter(Boolean);
   return `<span class="rweight small">${bits.join(' · ')}</span>`;
 }
-const act = (r, project) => (r.state === 'active' && r.kind === 'directive' ? `<button class="ghost" data-act="revoke" data-project="${esc(project)}" data-id="${esc(r.id)}">Revoke</button>`
-  : r.state === 'in-force' && r.kind === 'decision' ? `<button class="ghost" data-act="overrule" data-project="${esc(project)}" data-id="${esc(r.id)}">Overrule</button>` : '');
+// ui-pass S6: each button states its effect before the click
+export const recAct = (r, project) => (r.state === 'active' && r.kind === 'directive' ? `<button class="ghost" data-act="revoke" data-project="${esc(project)}" data-id="${esc(r.id)}" title="${esc(`Revoke ${r.id}: the check-in no longer reads it (asks first; can't be undone)`)}">Revoke</button>`
+  : r.state === 'in-force' && r.kind === 'decision' ? `<button class="ghost" data-act="overrule" data-project="${esc(project)}" data-id="${esc(r.id)}" title="${esc(`Overrule ${r.id}: a new decision you type replaces it; this one ends`)}">Overrule</button>` : '');
 const states = r => `${chip(r.state)}${r.data.fyi ? ' ' + chip('needs', 'FYI') : ''}${r.kind === 'decision' ? decMark(r) : ''} ${homeChip(r)}${pendingChips(r)}`;
 function row(r, d, ctx) {
   const by = r.kind === 'directive' ? r.data.via ?? r.by : r.by;
   return `<tr id="rec-${esc(r.id)}" data-state="${esc(r.state)}"><td class="id rnw"><button class="lnk" data-act="rec-open" data-id="${esc(r.id)}" title="Open ${esc(r.id)}: who cites it, its history">${esc(r.id)}</button></td>
     <td>${states(r)}</td><td class="rt">${renderProse(recMarkdown(r), proseCx(d, ctx, `rec:${r.id}`))}${laneOf(r) ? `<div class="small mute">lane ${esc(laneOf(r))}</div>` : ''}</td>
-    <td>${weightCell(r.weight)}</td><td class="small mute rnw">${fmtTime(r.created, ctx.now)} · ${esc(by ?? '-')}</td><td>${act(r, d.project)}</td></tr>`;
+    <td>${weightCell(r.weight)}</td><td class="small mute rnw">${fmtTime(r.created, ctx.now)} · ${esc(by ?? '-')}</td><td>${recAct(r, d.project)}</td></tr>`;
 }
 function table(kind, rs, d, ctx) {
   const label = REC_KINDS.find(k => k[0] === kind)[1];
@@ -91,7 +92,7 @@ export function renderRecord(r, d, ctx = {}) {
     ${kv('notes', w.by.notes.length ? `<ul class="rlist mono small">${w.by.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<span class="mute">none</span>')}` : '';
   return `<div class="recd">${renderProse(recMarkdown(r), proseCx(d, ctx))}
     <dl class="reckv">${kv('state', states(r))}${laneOf(r) ? kv('lane', rid(`L:${laneOf(r)}`, p)) : ''}${kv('when', `${fmtTime(r.created, ctx.now)} · by ${esc(r.kind === 'directive' ? r.data.via ?? r.by : r.by)}${r.data.source ? ` · source ${esc(r.data.source)}` : ''}`)}${fids}${nums}</dl>
-    <h4>History</h4>${history(r, ctx)}<div class="recacts">${act(r, p)}</div></div>`;
+    <h4>History</h4>${history(r, ctx)}<div class="recacts">${recAct(r, p)}</div></div>`;
 }
 
 // ---------- Ledger: one row per entry, newest first - time, kind chip, headline + labelled sub-lines, all through the prose renderer ----------
@@ -114,7 +115,7 @@ function syncBlocks(d, ctx) {
   const homes = `<div class="tablecard" id="ledger-homes"><h3>Homes <span class="mute small">this home: ${esc(h.home)} · last fetch ${h.fetched_at ? fmtTime(h.fetched_at, ctx.now) : 'never'}${h.fetch_error ? ` · ${esc(h.fetch_error)}` : ''}</span></h3>
    <table><thead><tr><th>home</th><th>head</th><th>lag</th><th>clock ahead</th></tr></thead><tbody>${h.rows.map(r => `<tr><td>${homeChip(r)}</td><td class="id">${esc(String(r.head).slice(0, 10))}</td><td>${secs(r.lag_s)}</td><td>${secs(r.ahead_s)}</td></tr>`).join('') || '<tr><td colspan="4" class="mute">no other home fetched yet</td></tr>'}</tbody></table></div>`;
   const work = c.work.map(w => `<tr><td>${homeChip(w)}<b>${esc(w.lane)}</b></td><td class="id">${esc(w.run ?? '-')} n=${esc(w.n)}</td><td class="small">${w.renewed_at ? fmtTime(w.renewed_at, ctx.now) : '-'}</td>
-    <td>${w.stale ? `${chip('bad', 'stale')} <button class="ghost" data-act="claim-take" data-project="${esc(ctx.project ?? '')}" data-lane="${esc(`${w.home}/${w.lane}`)}">Take over</button>` : chip('ok', 'active')}</td></tr>`).join('');
+    <td>${w.stale ? `${chip('bad', 'stale')} <button class="ghost" data-act="claim-take" data-project="${esc(ctx.project ?? '')}" data-lane="${esc(`${w.home}/${w.lane}`)}" title="${esc(`Take over ${w.home}/${w.lane}: its home stops the run at its next renew and this home claims the lane (asks first)`)}">Take over</button>` : chip('ok', 'active')}</td></tr>`).join('');
   const claims = `<div class="tablecard" id="ledger-claims"><h3>Claims <span class="mute small">merge leader: ${c.leader ? `${esc(c.leader.home)} · renewed ${fmtTime(c.leader.renewed_at, ctx.now)}` : 'none'}</span></h3>
    <table><thead><tr><th>lane</th><th>run</th><th>renewed</th><th>state</th></tr></thead><tbody>${work || '<tr><td colspan="4" class="mute">no work claims</td></tr>'}</tbody></table></div>`;
   return homes + claims;

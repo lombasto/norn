@@ -1,12 +1,13 @@
 // The Runs page (stage RUNS; owner 2026-11-20 "all the runs in tabular format"): one table of every run - state, run, agent, priority,
 // lane · stage, model, age, tools / words / commits, pace - under one filter-chip row (state with "need a look", kind, window, project,
-// lane box). A row opens the run's document in the drawer (&run=RUN-n) on Summary; a count opens it on Feed with that kind alone.
+// lane box). A row opens the run's document in the drawer (&run=RUN-n) on Summary; a count opens it on Feed with that kind alone, and so
+// does the row's Feed cue (ui-pass S5, owner on RM-b-38: "Runs row opens the feed, visible cue").
 // The drawer has 4 views (owner list 2026-11-23 item 4): Summary (pace or result, the folded checklist), Activity and Feed (the one
 // live section pages/runs-feed.mjs mounts into the slot: the view only hides parts, the stream never reconnects) and Facts. The
 // table's view lives in the URL (index.html: S.runsView, runsViewOf / runsViewQs); the drawer's view is module state (runView).
 import { esc, fin, dash, int, mTok, fmtMin, fmtTime, runWho, chip, exChip, projTag, homeChip, ctxMeter, pauseAct, speedLine, laneCard, guardOn, guardChip, filterChips, closureCell, aheadCell, plural } from '../cells.mjs';
 import { dodChips, critiqueChip, hoChip, ageBar, ageAxis, fmtShort } from '../widgets.mjs';
-import { LANE_SHOW, prioSelect, prioChip } from './lanes.mjs';
+import { LANE_SHOW, prioSelect, prioChip, laneUndoBar } from './lanes.mjs';
 import { closeBtn } from '../norn/assets.mjs';
 
 // RM-34: a run's lane (a link to its row on Lanes, every filter on so it shows; data-act="rid" has no handler: inside a run-open row
@@ -123,7 +124,7 @@ const closureLine = n => { const c = n.closure;
     + (n.handoff && c.followed.kind !== 'resumed' ? ` ${hoChip(n.handoff, n.id)}` : ''); };
 // look C (Q-a-117): the branch's ahead / behind main, and the verdict - the mark and its words; a ready lane's run offers Archive lane
 const aheadTd = n => `<td class="rahead" data-label="ahead / behind">${n.closure ? aheadCell(n.closure.branch) : ''}</td>`;
-const workTd = n => `<td class="rwork small" data-label="work">${n.closure ? closureCell(n.closure) : ''}${n.closure && n.lane_ready ? ` <button class="lnk" data-act="run-lane-archive" data-project="${esc(n.project)}" data-lane="${esc(n.lane)}" title="Archive lane ${esc(n.lane)}: ready for archive">Archive lane</button>` : ''}</td>`;
+const workTd = n => `<td class="rwork small" data-label="work">${n.closure ? closureCell(n.closure) : ''}${n.closure && n.lane_ready ? ` <button class="lnk" data-act="run-lane-archive" data-project="${esc(n.project)}" data-lane="${esc(n.lane)}" title="Archive lane ${esc(n.lane)}: it moves to Archived on the Lanes page (asks first; Undo on the bar that follows)">Archive lane</button>` : ''}</td>`;
 // a live run's one line: why slow or stalled, else what it does now
 const nowLine = n => { const g = n.progress, s = paceOf(n), why = (s === 'slow' || s === 'stalled') && (g?.slow?.line ?? g?.pace?.words);
   return why ? `<div class="rline small ${PACE[s]}">${esc(why)}</div>` : g?.line ? `<div class="rline small">${esc(g.line)}</div>` : ''; };
@@ -160,12 +161,14 @@ function paceCell(n, d) {
   const line = n.closure ? closureLine(n) : whyEnded(n);
   return `<td class="rpace" data-label="pace"><div class="rtimes small">${items(n)}</div>${line ? `<div class="rline small">${line}</div>` : ''}</td>`;
 }
+// ui-pass S5: the visible cue that a row opens its run's feed - the drawer straight on Feed (a queued run has none yet)
+const feedCue = n => (feedable(n) ? ` <button class="lnk rcue" data-act="run-feed" data-run="${esc(n.id)}" data-project="${esc(n.project)}" data-kind="tools" title="Open ${esc(n.id)}'s live feed">Feed ›</button>` : '');
 function row(n, d, ctx, sel) {
   const s = runStateOf(n), band = s === 'running' ? 'live' : s === 'queued' ? 'queued' : 'ended';
   const at = feedable(n) ? ` data-act="run-open" data-run="${esc(n.id)}" data-project="${esc(n.project)}" tabindex="0" title="Open ${esc(n.id)}"` : '';
   return `<tr class="rrow ${band}${sel ? ' sel' : ''}" id="node-${esc(n.id)}"${at}${sel ? ' aria-current="true"' : ''}>
     <td class="rstate" data-label="state">${stateChip(n)}</td>
-    <td class="rwho" data-label="run">${projTag(ctx, n.project)}<span class="id">${esc(n.id)}</span> ${homeChip(n)}${guardChips(n, d, false)}${kids(n) ? `<div>${kids(n)}</div>` : ''}</td>
+    <td class="rwho" data-label="run">${projTag(ctx, n.project)}<span class="id">${esc(n.id)}</span>${feedCue(n)} ${homeChip(n)}${guardChips(n, d, false)}${kids(n) ? `<div>${kids(n)}</div>` : ''}</td>
     ${agentCell(n)}${prioCell(n, d)}<td class="rlane" data-label="lane">${laneCard(n.lane_card, runLane(n))}</td>${aheadTd(n)}${workTd(n)}
     <td class="rmodel small" data-label="model">${exChip(n.executor, n.model, n.effort)}</td>
     ${ageCell(n, ctx)}${actCell(n, 'tools')}${actCell(n, 'words')}${actCell(n, 'commits')}${paceCell(n, d)}</tr><!--/row-->`;
@@ -283,5 +286,5 @@ export function runs(d, ctx) {
   const ai = COLS.indexOf('age'), axis = ageTop ? `<tr class="raxis"><td colspan="${ai}"></td><td><div class="rage-bar"><span class="atrack">${ageAxis(ageTop)}</span></div></td><td colspan="${COLS.length - ai - 1}"></td></tr>` : '';
   const table = `<div class="tablecard runs-table"><table class="runtab" data-rows="runs"><thead><tr>${COLS.map(c => `<th>${esc(c)}</th>`).join('')}</tr>${axis}</thead><tbody>${rows}${lookMore}${empty}${wait}</tbody></table></div>`;
   const doc = picked ? runDoc(picked, d, ctx) : pick ? missingDoc(pick, d, ctx, win) : '';
-  return `<div class="phead pagehead" id="runs-head"><h2 class="ptitle">Runs</h2></div>${bar}${table}${doc}`;
+  return `<div class="phead pagehead" id="runs-head"><h2 class="ptitle">Runs</h2></div>${laneUndoBar(ctx.laneUndo)}${bar}${table}${doc}`;
 }

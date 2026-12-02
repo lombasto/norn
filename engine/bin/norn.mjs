@@ -8,8 +8,10 @@ import path from 'node:path';
 import { inScope } from '../lib/ready.mjs';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
+import { qShown } from '../lib/qshown.mjs';
 import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE } from '../lib/records.mjs';
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
+import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
 import { readSources, runMigration, migrateMachine, MigrationError, planRunBase } from '../lib/migrate.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
@@ -107,13 +109,13 @@ import { RUST_PARTS, ensureParts, partsOf, graphReads } from '../lib/rustbin.mjs
 import { voiceRoute } from '../lib/slop/voice.mjs';
 import { scopeCheck, denyJson } from '../lib/scope.mjs';
 import { dupOf, dupMessage } from '../lib/dupdirs.mjs';
-import { sourceQuestion, SourceError } from '../lib/qsource.mjs';
+import { sourceQuestion, SourceError, sourceOf, openFromSource } from '../lib/qsource.mjs';
 import { BILLING_MODES, BILLING_NAMES, billingChanges, billingLine, isApi, usdCap } from '../lib/billing.mjs';
 import { PauseError, setPause, pauseRun, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll, pausedHandoffs } from '../lib/pause.mjs';
 import { PAUSE_MODES, pauseFiles, readPause } from '../lib/pausemode.mjs';
 
 const USAGE = {
-  'add question': 'norn rec add question --lane L --title T [--body TEXT | --body-file F] [--from-source "<file>#<section>"] [--option "key|text|cost"]... [--recommend "key|why"] [--class i..v] [--blocks a,b] [--source S] [--owner-only]    (list every real alternative - 3-4 where they exist; never trim to two, never pad with a fake one. --from-source copies every alternative the section lists, verbatim, and records the file + section; an --option next to it is marked "added by <you>")',
+  'add question': 'norn rec add question --lane L --title T [--body TEXT | --body-file F] [--from-source "<file>#<section>"] [--option "key|text|cost"]... [--recommend "key|why"] [--class i..v] [--blocks a,b] [--source S] [--owner-only] [--new]    (list every real alternative - 3-4 where they exist; never trim to two, never pad with a fake one. --from-source copies every alternative the section lists, verbatim, and records the file + section; an --option next to it is marked "added by <you>". exit 3 = the lane has an open question from the same file + section: supersede that one, or --new to post it anyway)',
   'add decision': 'norn rec add decision --lane L --question Q --choice C --why W [--cost C] [--source S] [--answers Q-n --owner-words "<owner words, verbatim>" | --not-an-answer] [--notify] [--on-runs RUN-1,RUN-2] [--paths a/b.mjs,c] [--approach-review RM-n]    (exit 3 = an owner pick on a lane with an open Q: name it with --answers, or --not-an-answer)',
   'add directive': 'norn rec add directive --text T --via dashboard|talk|chat [--scope a,b] [--paths a/b.mjs,c] [--expires UTC] [--new]    (owner contexts only; exit 3 = it restates an active DIR: supersede that one, or --new to create anyway)',
   'add waiver': 'norn rec add waiver --rule K2 --scope <fingerprint | path glob> --why W [--until ISO] [--q Q-n]    (owner / controller: a slop finding that may stay; a check-in only with --q, the answered Q whose ruling is the waiver)',
@@ -139,7 +141,7 @@ const USAGE = {
 };
 const COMMON = ['state', 'project', 'as'];
 const FLAGS = {
-  'add question': ['lane', 'title', 'body', 'body-file', 'from-source', 'option*', 'recommend', 'class', 'blocks', 'source', 'owner-only!'],
+  'add question': ['lane', 'title', 'body', 'body-file', 'from-source', 'option*', 'recommend', 'class', 'blocks', 'source', 'owner-only!', 'new!'],
   'add decision': ['lane', 'question', 'choice', 'why', 'cost', 'source', 'answers', 'owner-words', 'not-an-answer!', 'notify!', 'on-runs', 'paths', 'approach-review'],
   'add directive': ['text', 'via', 'scope', 'paths', 'expires', 'new!'],
   'add waiver': ['rule', 'scope', 'why', 'until', 'q'],
@@ -931,6 +933,7 @@ function dashCmd(argv, env, out, err) {
   const quietFile = projects.length ? [path.join(path.dirname(projects[0].file), 'rules', 'common-rules.txt')].find(f => fs.existsSync(f)) : undefined;
   import('../dash/server.mjs').then(({ createDashboard }) => {
     const d = createDashboard({ projects, machine, budgetFile: path.join(root, 'local', 'budget.json'), quietFile, metaRoot: root, env, registered: !o.projects.length });
+    const use = countServer({ env }); d.server.on('request', use.hit);   // RM-a-92: one code-use line per 15 minutes that served a request
     const bind = machine.dash?.bind || '127.0.0.1';
     d.server.on('error', e => { err('error: ' + e.message); process.exit(1); });
     const cfgPort = machine.dash?.port ?? 8737;
@@ -1678,18 +1681,21 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
       if (pos.length) throw new Usage(`unexpected ${pos[0]}`, cmd);
       const kind = flags.kind && kindNamed(flags.kind);
       if (kind && !KINDS[kind]) throw new Usage(`--kind must be Q|DEC|DIR|L|RUN`, cmd);
-      const items = Object.values(st().items).filter(i => (!kind || i.kind === kind) && (!flags.lane || i.data.lane === flags.lane || i.id === laneId(flags.lane, state)) && (!flags.open || isOpen(i))).sort(order);
-      if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => i), null, 1));
-      else for (const i of items) out(`${i.id}\t${i.state}${i.review ? ' reviewed' : ''}\t${i.data.lane ?? ''}\t${title(i)}`.replace(/\t/g, '  '));
+      const v = st(), shown = i => (i.kind === 'question' ? { shown: qShown(v, i) } : {});   // answer-pending: a question's words on this home
+      const items = Object.values(v.items).filter(i => (!kind || i.kind === kind) && (!flags.lane || i.data.lane === flags.lane || i.id === laneId(flags.lane, state)) && (!flags.open || isOpen(i))).sort(order);
+      if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => ({ ...i, ...shown(i) })), null, 1));
+      else for (const i of items) out(`${i.id}\t${shown(i).shown?.short ?? i.state}${i.review ? ' reviewed' : ''}\t${i.data.lane ?? ''}\t${title(i)}`.replace(/\t/g, '  '));
       return 0;
     }
     if (cmd === 'show') {
       if (pos.length !== 1) throw new Usage('show needs one ID', cmd);
-      const it = st().items[pos[0]];
+      const v = st(), it = v.items[pos[0]];
       if (!it) throw new Usage(`${pos[0]} does not exist`, cmd);
-      if (flags.json) out(JSON.stringify(it, null, 1));
+      const sh = it.kind === 'question' ? qShown(v, it) : null;   // answer-pending: answered here and waiting for its home, or refused there
+      if (flags.json) out(JSON.stringify(sh ? { ...it, shown: sh } : it, null, 1));
       else {
         out(`${it.id} ${it.kind} ${it.state}: ${flags.full ? title(it) : shortData(String(title(it)))}`);
+        if (sh && sh.key !== it.state) out(`  ${sh.long}${sh.seq ? ` (seq ${sh.seq} here)` : ''}`);
         for (const h of it.history) out(`  #${h.seq} ${h.ts} ${h.ev} by ${h.by}${h.run ? ' (' + h.run + ')' : ''} ${JSON.stringify(flags.full ? h.data : shortData(h.data))}`);
       }
       return 0;
@@ -1728,6 +1734,10 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
       const dup = dupOf(st().items, ev.data.text ?? '');
       if (dup && !flags.new) { err('error: ' + dupMessage(dup)); return 3; }
       if (dup) ev.data.distinct_from = [dup.id];
+    }
+    if (cmd === 'add question' && !flags.new) {   // DIR-b-38: a question the lane already holds open from the same file + section (origin, or a file#section source)
+      const src = sourceOf(ev.data), open = openFromSource(st().items, ev.data.lane, src);
+      if (open.length) { err(`error: ${open.map(q => `${q.id} (${q.data.title})`).join(', ')} open from ${src.file}#${src.section}: it restates an open question: supersede that one, or --new`); return 3; }
     }
     let views = { refused: [] };
     const e = record(state, ev, { views: vpaths, onViews: v => { views = v; } });
@@ -3659,6 +3669,8 @@ async function shotCmd(argv, out, err) {
 }
 
 if (isMain(import.meta.url)) {
+  // RM-a-92: count this process's calls (code use) when the rule passes; the server counts per interval in dashCmd
+  if (process.argv[2] !== 'dash') countProcess({ kind: kindOf(process.argv.slice(2)), cmd: process.argv[2], entry: import.meta.url });
   const code = main(process.argv.slice(2));
   if (code instanceof Promise) code.then(c => { process.exitCode = c; }); else process.exitCode = code;
 }

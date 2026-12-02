@@ -9,7 +9,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 export const snap = new AsyncLocalStorage();
 export const newSnap = () => ({ folds: new Map(), files: new Map(), stats: new Map(), dirs: new Map(), marks: new Map() });
-const key = p => path.resolve(String(p));
+export const key = p => path.resolve(String(p));   // the one form of a path every lookup keys by (livestate.mjs too)
 const bom = t => t.replace(/^\uFEFF/, '');
 const store = (kind, p) => { const m = snap.getStore()?.[kind], k = key(p); return m?.has(k) ? { hit: true, v: m.get(k) } : { hit: false }; };
 
