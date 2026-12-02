@@ -14,8 +14,8 @@ Health page in a bad state puts a dot on More. Every page's label, tab id and UR
 unknown or retired id (`overview`, `work`, `health`, `history`, `home`) opens Lanes - there is no alias or redirect table.
 The Inbox link carries the one needs-you count. A page with views (Slop, Context, Tests) shows its view switch on its own title
 line, never as a row under the bar. One run URL: `?tab=runs&run=RUN-n` opens that run's feed; every Feed link goes there.
-The status strip under the header (`renderStatus`, from `GET /api/strip`: the run records, never the run tree) shows running /
-cap, usage vs the weekly guard and the hourly cap, the next check-in and the needs-you count; in the norn look as the three Norns.
+The status strip under the header (`renderStatus`, from `GET /api/strip`: the run records, never the run tree) shows the page's
+running count (its cap, reserve and merge slot are the Workers box's, never repeated), usage vs the weekly guard and the hourly cap, the next check-in and the needs-you count; in the norn look as the three Norns.
 The bar paints from the static page list before any fetch. Each page declares the stream keys it reads (`PAGE_KEYS`): a `pulse`
 refreshes the strip only, a record refetches the open page only when the page reads that file.
 
@@ -25,13 +25,18 @@ n of cap, own-account executors, queued, held, one row per project with its paus
 its heartbeat (`polled_at`), the last fetch, `stale` (heartbeat older than `policy.sync.heartbeat_min`, or the fetch failed) and its
 published caps, `unsynced` = the projects with no `home.json`, `outside` = the sessions Norn did not start, as
 `{ claude, codex, at }` or `{ unknown: '<why>', at }` (never a bare `null`). A number that is not known is `null` with its reason.
+It is the header's one source: the old `pool` and `running.share` fields are gone (header-agents S6).
 
 ## What you see (from records, runs, heartbeats and transcripts - never from an LLM; re-renders on change via `/api/stream`, no timer)
 - Header: the Workers box (`widgets.mjs` `workersBox` / `workersList` / `listKey`, drawn from `headcount`): its totals line
   (`Total`: workers in use of the machine cap with a slot meter, merge, Codex, queue, every project), the combobox row that is the
   project picker (the picked project's mark - running, idle or paused - its workers, `max` at its ceiling, merge, Codex, queue; or
-  `Total` = all projects) and home b as a chip on its top edge; open, one row per project in the picker's order, Total, home b
-  and what it covers, `+ Add a project`, `Capacity settings`. A number not known is a mute `?` with its reason in the tooltip. The
+  `Total` = all projects) and home b as a chip on its top edge (the first other home by id); open, one row per project in the
+  picker's order, Total, one row per other home and what they cover, a foot line (`3 queued are held: hemline is paused · outside
+  Norn: Claude 2, Codex 0 at 18:07`, or why the outside sessions are not known), `+ Add a project`, `Capacity settings`. Each
+  project row's tooltip gives its split by kind and why its queue waits (held by a pause, at its max, the pool full, a reserve kept
+  for another project; `widgets.mjs` `waitWhy`), Total's the whole computer with the own-account executors by name and cap; on a
+  phone (no hover) those words show under each row with queued work. A number not known is a mute `?` with its reason in the tooltip. The
   Check-ins box (status time in local time, check-ins on / paused, tick running, live, on one line; Pause / Resume, Run tick now);
   the cog (Settings, with Look and Theme inside). On a phone the Workers box takes a header row of its own (its list a sheet from
   the bottom) and the Check-ins box sits behind More. Every time on the dashboard
@@ -84,7 +89,7 @@ The dashboard says these words and only these; a count of the same thing comes f
 - **Lane** (`L:<name>`): one line of work with its own branch and worktree (a LANE record). Not "thread", not "task".
 - **Run** (`RUN-n`): one session of an agent on a lane, from start to end. The Runs page lists them; the status strip's "running" counts
   runs in flight against the caps. **Worker** appears only in the cap names (`max_claude_workers`, `merge_workers`): the most runs at once.
-  The status strip shows the merge slot apart ("merge 1 / 1"): the merges in it are not counted against `max_claude_workers`.
+  The Workers box shows the merge slot apart ("merge 1/1"): the merges in it are not counted against `max_claude_workers`.
 - **Needs you**: an Inbox row that waits for you - an open question, a fixer result to apply, an approval card, a login or setup to do.
   Answered questions (waiting for the next check-in), model advice and an enforce card already
   asked for (its directive exists) are listed in the Inbox for information but are not counted. ONE count: `terms.mjs` `needsYou` - the status strip, the Inbox head, the Inbox badge, the page

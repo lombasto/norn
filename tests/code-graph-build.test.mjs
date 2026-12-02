@@ -3,12 +3,13 @@
 // fresh repo; `norn-code index` must write a tree snapshot whose edges, unresolved imports and files equal its expected.json, `how`
 // and `kind` included. A second commit that changes one file parses exactly that one blob. rustbin's checks run on a fake crate dir.
 // S2: `query symbols` per file equals expected.json defs (bounds, qual, exported); the body hash matches a renamed copy. S3: `query calls`
-// per call fixture equals expected.json calls (how, candidates, targets), and the fixtures cover every how class.
+// per call fixture equals expected.json calls (how, candidates, targets), and the fixtures cover every how class. graph-lock S3: a
+// stale tree lock (a killed indexer's) is taken over, a fresh one waited on.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
 import { ensurePart, partProblem, binOf, srcOf, sourceHash, ccProblem, CODE_STORE_SCHEMA } from '../engine/lib/rustbin.mjs';
 
@@ -71,6 +72,43 @@ test('--worktree resolves uncommitted work over HEAD in memory: stamped, the cha
   assert.equal(w.tree, base.tree);
   assert.ok(w.snapshot.edges.some(e => e.from === 'src/fresh.mjs' && e.to === 'src/a.mjs' && e.how === 'exact'));
   assert.deepEqual(fs.readdirSync(path.join(r.state, 'code', 'graph', 'trees', `v${CODE_STORE_SCHEMA}`)).filter(f => f.endsWith('.json')), [`${base.tree}.json`]);
+});
+
+// graph-lock S3: a killed indexer never runs Lock's Drop, so its 0-byte <tree>.lock stayed and every later index waited, then found no snapshot
+const lockOf = (state, tree) => path.join(state, 'code', 'graph', 'trees', `v${CODE_STORE_SCHEMA}`, `${tree}.lock`);
+const plantLock = (state, tree, agoS) => {
+  const p = lockOf(state, tree), t = Date.now() / 1000 - agoS;
+  fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ''); fs.utimesSync(p, t, t);
+  return p;
+};
+
+test('a tree lock older than LOCK_STALE_S (a killed indexer\'s) is taken over: the index succeeds, leaves a snapshot and says so on stderr', () => {
+  const r = repoOf('js'), tree = git(r.repo, 'rev-parse', 'HEAD^{tree}').trim(), p = plantLock(r.state, tree, 3600);
+  const t0 = Date.now(), run = spawnSync(binOf('code'), ['index', '--repo', r.repo, '--state', r.state], { encoding: 'utf8', windowsHide: true });
+  const out = JSON.parse(run.stdout);
+  assert.equal(out.ok, true, out.why);
+  assert.equal(out.cached, false);
+  assert.ok(Date.now() - t0 < 20000, 'not the 30 s lock wait');
+  assert.equal(snapshot(r.state, tree).commit, out.commit);
+  assert.equal(fs.existsSync(p), false);
+  assert.match(run.stderr, new RegExp(`tree ${tree}: took over a stale lock \\(empty, \\d+ s old\\)`));
+});
+
+test('a fresh tree lock is still waited on: no snapshot while it stands, the index goes on once its owner removes it', async () => {
+  const r = repoOf('js'), tree = git(r.repo, 'rev-parse', 'HEAD^{tree}').trim(), p = plantLock(r.state, tree, 5);
+  const child = spawn(binOf('code'), ['index', '--repo', r.repo, '--state', r.state], { windowsHide: true });
+  let stdout = '', stderr = '', exited = false;
+  child.stdout.on('data', d => { stdout += d; }); child.stderr.on('data', d => { stderr += d; });
+  const done = new Promise(res => child.on('close', () => { exited = true; res(); }));
+  await new Promise(res => setTimeout(res, 2000));
+  assert.equal(exited, false, `waited on the fresh lock: ${stdout}${stderr}`);
+  assert.equal(fs.existsSync(path.join(path.dirname(p), `${tree}.json`)), false);
+  fs.rmSync(p);
+  await done;
+  const out = JSON.parse(stdout);
+  assert.equal(out.ok, true, out.why);
+  assert.equal(snapshot(r.state, tree).commit, out.commit);
+  assert.equal(stderr, '');
 });
 
 test('rustbin names a missing, a stale, another source\'s and a wrong-schema norn-code, and a build without a C compiler names the install', () => {

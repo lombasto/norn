@@ -101,7 +101,7 @@ test('headcount: every project whatever the page shows; the other home from its 
       by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0 }],
       polled_at: t0, fetched_at: t0, fetch_error: null, stale: false, caps: { claude: 8, merge: 1, codex: 2, at: t0 } }]);
     assert.deepEqual(h.unsynced, ['other']);
-    assert.deepEqual(ov.pool.codex, h.norn.codex, "the present line's Codex number is the run records'");
+    assert.ok(!('pool' in ov) && !('share' in ov.running), 'header-agents S6: the old pool / share payload is gone (the Workers box reads headcount)');
     const out = await until(async () => { const x = (await headOf(f)).outside; return 'claude' in x ? x : null; });
     assert.ok(out, 'the sample lands though hb/ holds a file that is no JSON');
     assert.deepEqual([out.claude, out.codex], [1, 1]); assert.ok(Number.isFinite(Date.parse(out.at)), 'with the time it was taken');
@@ -141,7 +141,6 @@ test('headcount.outside is never a bare null: the listing off in a test, not sam
     assert.deepEqual((await headOf(g)).outside, { unknown: 'not sampled yet', at: null });
     const bad = await until(async () => { const x = (await headOf(g)).outside; return x.at ? x : null; });
     assert.equal(bad?.unknown, 'the sample failed: boom'); assert.ok(Number.isFinite(Date.parse(bad.at)));
-    assert.equal((await g.get('/api/strip?project=kestrel')).data.pool.sessions, null);
   } finally { await g.done(); }
   const e = await fixture({ dash: { listProcs: async () => [] } });
   try {
