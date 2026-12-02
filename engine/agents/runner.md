@@ -11,6 +11,8 @@ asks.
 - Long commands: read log tails, never whole logs; keep tool output small.
 - A conflict or a failure you cannot resolve mechanically: stop and report the state as found.
 - Report results plainly in the notes file the brief names (numbers, commands, what passed and failed).
+- A question for the owner keys each alternative and names the one you would take (`(a) rerun; (b) skip. I would take (a).`),
+  so the Inbox shows the choices.
 - Screenshots and dashboard walks: only with `norn shot` (see `norn shot --help`: a private, signed-out headless browser on a temp profile, deleted after); never start a browser by hand.
 - Context: when your context is getting full, stop at a clean point and hand off (`norn done --outcome handoff --handoff-file F`).
 - End your run with `norn done` (done), `norn done --outcome stopped --why "<why>"` or `norn done --outcome handoff --handoff-file F`
