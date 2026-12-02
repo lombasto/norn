@@ -865,7 +865,7 @@ export function createDashboard(o) {
     ctxMemo.set(p.state, { s, key, cx }); return cx;
   }
   // a lane (open, not archived) ready for archive, once per lane name: a ready run row offers Archive lane
-  const laneReadyOf = (p, cx) => { const m = new Map(); return n => { if (!m.has(n)) { const rec = cx.items[laneId(n, p.state)]; m.set(n, !!rec && rec.state !== 'archived' && laneClosure(rec, cx).ready); } return m.get(n); }; };
+  const laneReadyOf = (p, cx) => { const m = new Map(); return n => { if (!m.has(n)) { const rec = cx.items[laneId(n, p.state)]; m.set(n, !!rec && rec.state !== 'archived' && laneClosure(rec, cx).nothing_lost); } return m.get(n); }; };
   // SPEC 2.3: the ended worker runs past the window whose work needs a look (dirty, lost, off main), from the records and branches.json only
   // (no transcript): oldest first, at most LOOK_MAX; the last one listed carries look_more (the page's "n more": the client keeps only the tree)
   const LOOK = ['dirty', 'lost', 'off-main'], LOOK_MAX = 50;

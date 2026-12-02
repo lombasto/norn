@@ -109,7 +109,7 @@ export function laneRules(st, { now = Date.now(), idleH = IDLE_H, archiveDays = 
     if (r?.state === 'exited' && r.end?.outcome === 'stopped') {
       const ld = landed(name, r), c = ld ? null : closure(name), own = c?.run?.own, cw = own?.on_main === 'none' ? 'made no commit'
         : `its commits are on main (${own?.took?.sha ? own.took.sha.slice(0, 8) : own?.took?.pr ? `PR #${own.took.pr}` : own?.how ?? 'on main'})`;
-      if (c?.ready || c?.only_review) {   // only_review: its runs left nothing off main and wait for a review: the tick waits for it (an empty review counts, as for landed)
+      if (c?.nothing_lost || c?.only_review) {   // only_review: its runs left nothing off main and wait for a review: the tick waits for it (an empty review counts, as for landed)
         if (unreviewed) row('stopped', 'wait', waits, null);
         else row('stopped', 'tick', 'stopped, closed - archives at the next tick', `stopped (${r.id}), ${cw}`);
         continue;

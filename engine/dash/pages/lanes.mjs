@@ -122,7 +122,7 @@ function actions(l) {
   const a = { needs: [inbox(l.ask ? 'Answer' : 'Open Inbox'), feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop', '', ` title="${esc(`Stop ${l.run} now: it ends where it is (asks first; can't be undone)`)}"`) : ''], stopped: [pa, feed, arch],
     waiting: [feed, arch], away: [feed, arch], land: [pr, feed, arch], parked: [inbox('Open Inbox'), feed], archived: [feed, btn('lane-undo', l, 'Unarchive', 'ghost')] }[l.board] ?? [feed, arch];
   // run-closure S4 (SPEC 2.3): a lane ready for archive leads with Archive, the primary act
-  const ready = l.closure?.ready && l.board !== 'archived' ? [btn('archive', l, 'Archive', 'primary')] : [];
+  const ready = l.closure?.nothing_lost && l.board !== 'archived' ? [btn('archive', l, 'Archive', 'primary')] : [];
   return [...ready, ...a.filter(x => x && !(ready.length && x === arch))].slice(0, 3);
 }
 // run-closure S4: where the lane's work is - the mark and words closure.mjs laneClosure gives it ("ready for archive", "0 ahead, 6 uncommitted files")
