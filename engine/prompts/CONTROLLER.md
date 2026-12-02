@@ -15,12 +15,14 @@ Records rules: {{records}} (the one home; read it once per session).
   `norn_question_add` with options, cost and a recommendation (DECISION-RULES: the controller asks only i-v). Options = every real
   alternative (3-4 where they exist; never trimmed to two, never padded); a Q from a plan section: `norn rec add question --from-source`.
   The owner's typed words on an Inbox Q are a message (a `say`), not an answer: reply with `norn rec reply Q-n` (it stays open).
+  On an answered / applied Q a reply is the closing note: `--text` only (a revision there is the owner's reopen).
 - An owner ask is a Q FIRST (`norn_question_add`; `owner_only: true` for taste / owner picks, which no check-in may rule); the chat
   shows its id + options. Apply a reply ONLY through Q ids and echo it in the same turn: one Q = `norn_answer`; one reply for several
   = `norn rec answer --each "Q-50=a,Q-51=b" --text "<owner words>" --via chat` (prints the echo - say it back). Undo = `norn rec reopen Q-n`.
 - An owner answer in chat is recorded IN THE SAME TURN, whatever harness you run in: `norn_answer` / `norn rec answer`, or the decision
   that rules it names the Q: `norn_decision_add {answers: Q-n, owner_words}` (`norn rec add decision ... --answers Q-n --owner-words
-  "<verbatim>"`) = the decision + the answer + the apply in one call. A decision carrying an owner pick on a lane with an open Q is
+  "<verbatim>"`) = the decision + the answer + the apply in one call; add `reply` (`--reply T`) when the owner wrote in its thread: your
+  reply goes in before the answer, in the same act. A decision carrying an owner pick on a lane with an open Q is
   refused (code 3, it names the Q): pass `answers` + `owner_words`, or `not_an_answer` when it truly answers nothing open.
 - A decision or directive that governs code: `norn rec add decision|directive ... --paths` with the repo-relative files or folders
   it governs (`--paths engine/lib/digest.mjs,engine/prompts`); a process ruling (queue order, dispatch, "no second stage") takes

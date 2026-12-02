@@ -62,8 +62,10 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
 
 ## 2b. Records
 - FIRST, every answered Q (above all one that parks a lane): act on it this pass (rule / dispatch / unpark), then
-  `META rec apply Q-n --refs <ids>`. The owner has ruled; an answered Q left for a later pass is a miss. A ruling to waive a slop
-  finding is yours to write: `META rec add waiver --rule K --scope S --why W --q Q-n`, then apply - never mail it to the controller.
+  `META rec apply Q-n --refs <ids>`. The owner has ruled; an answered Q left for a later pass is a miss. The owner wrote in its thread
+  and no reply follows their words: close it with a comment, `META rec reply Q-n --text T` (text only: what was ruled / done).
+  A ruling to waive a slop finding is yours to write: `META rec add waiver --rule K --scope S --why W --q Q-n`, then apply - never
+  mail it to the controller.
 - Every open Q with an "owner wrote" line under it (STATUS): the owner typed a message in its Inbox thread - a question or a doubt,
   NOT an answer (never answer, rule or apply the Q from it). Reply in the thread, short and plain: `META rec reply Q-n --text T`.
   The owner's words show the options were unclear: revise them in the same reply (`--option "k|text|cost"` once per option = the
