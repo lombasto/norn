@@ -228,7 +228,7 @@ test('applyRulings: an answered ask that names a stage brief is written into the
 });
 
 // ---------- the dashboard's parts ----------
-test('laneDetail: Findings verbatim first, what happens next, the follow-up, every PR, the grouped Outputs; fileViewer per kind', () => {
+test('laneDetail: Findings verbatim first, the follow-up, the grouped Outputs; fileViewer per kind', () => {
   const d = { project: 'p', lane: 'audit', dir: '/s/notes/audit', findings: ownerSummary(NOTES), next: { key: 'input', words: 'needs your input: 2 rulings', cls: 'needs' }, asks_open: 2, status_line: 'last line', cutoff: ['Measure'],
     plan: { run: 'RUN-1', title: 'Decide: audit plan', open: 1, stages: [{ key: 'S1', title: 'outputs', where: 'on the roadmap as RM-40, horizon next', by: 'dashboard', at: '2026-11-19T10:00:00Z' }] },
     asks: [{ id: 'Q-3', title: 'audit: S1', open: false, state: 'answered', answer: { choice: 'default', text: 'details', by: 'owner', at: '2026-11-19T11:00:00Z' } }],
@@ -237,12 +237,11 @@ test('laneDetail: Findings verbatim first, what happens next, the follow-up, eve
   const h = laneDetail(d, { project: 'p', now: Date.parse('2026-11-19T13:00:00Z') });
   assert.ok(h.indexOf('id="lane-findings"') < h.indexOf('id="lane-outputs"'));
   assert.match(h, /<strong>Lanes<\/strong>/);
-  assert.match(h, /needs your input: 2 rulings/); assert.match(h, /Questions: 2/); assert.match(h, /background work cut off: Measure/); assert.match(h, /last line/);
+  // ui-pass S4: the details sit in the open row under its story: what happens next is the row's own line, the rulings its Decided line,
+  // the PRs its Landed line (tests/lanes-page.test.mjs S4) - none said a second time here
+  assert.doesNotMatch(h, /needs your input|Questions: 2|Q-3|PR #12/);
   assert.match(h, /S1<\/b> outputs - on the roadmap as RM-40, horizon next/); assert.match(h, /picked by dashboard/);
-  assert.match(h, /answer: \(default\) details - owner/);
-  assert.match(h, /href="https:\/\/github.com\/o\/r\/pull\/12"[^>]*>PR #12<\/a> <span class="chip ok">merged<\/span> merged/);
   assert.match(h, /data-act="lane-file" data-path="\/s\/notes\/audit\/AUDIT.md">AUDIT.md<\/button> <span class="mute">2.0 KB · [^·]+ · RUN-1/);
-  assert.match(laneDetail(null), /loading/);
   assert.match(fileViewer({ name: 'a.png', path: 'C:/s/a.png', image: true }, { project: 'p' }), /<img class="fileview-img" alt="a.png" src="\/api\/file\?project=p&amp;path=C%3A%2Fs%2Fa.png">/);
   assert.match(fileViewer({ name: 'A.md', path: '/s/A.md', text: '# T\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nx\n```\n' }), /<h1[^>]*>T<\/h1>[\s\S]*<table>[\s\S]*<code/);
   const src = fileViewer({ name: 'run.sh', path: '/s/run.sh', text: 'echo <a>\nexit', code: 'sh' });

@@ -1,7 +1,7 @@
 // RM-a-92 code-use: a machine layout for the counting rule (codeuse.mjs useHome) under a mkTmp folder. A root with local/machine.json
 // registering one project `norn` whose repo root is `repo` (this repo by default, so the running engine is inside it), its state the
 // default ${norn}/state/norn, and a folder `faketmp` beside the root that a child process is given as its temp folder (TEMP / TMP /
-// TMPDIR): the layout is then not under that child's own temp folder, so the rule passes there. countedEnv drops what marks a test.
+// TMPDIR): the layout is then not under the temp folder that child's node reports, so the rule passes there. countedEnv drops what marks a test.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

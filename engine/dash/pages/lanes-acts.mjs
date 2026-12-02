@@ -1,18 +1,43 @@
 // The Lanes page's handlers (stage NAV moved them from index.html): data-act -> fn(el, c); index.html dispatches every click on a
 // [data-act] through one registry (pages/*-acts.mjs `acts`), c = { S, render, get, post, $, go, act, err, tabUrl, lanesRepaint, runsRepaint, feedGo }.
 import { laneKey } from './lanes.mjs';
+// ui-pass S3: a link keeps the place - the open lane row (&lane=), a jumped-to record (&rec=) or question (&q=). S.place = { tab, id } is
+// the one place of the page it was found on: tabUrl writes it, the start and Back / Forward read it back (index.html placeSet)
+const PLACE = { lanes: 'lane', records: 'rec', inbox: 'q' }, PLACE_EL = { lanes: 'lane-', records: 'rec-', inbox: 'q-' };
+export const placeOf = (tab, q) => { const id = PLACE[tab] && q.get(PLACE[tab]); return id ? { tab, id } : null; };
+export const placeQs = (tab, at) => (at?.tab === tab && PLACE[tab] ? `&${PLACE[tab]}=${encodeURIComponent(at.id)}` : '');
+/** the element a place points at: a lane's row, a record's row, a question's card */
+export const placeEl = at => (at ? PLACE_EL[at.tab] + at.id : null);
+/** a linked lane in the rows: its group shown, no type filter hiding it, its row open; true when the board must repaint */
+export function laneAt(S, lanes) {
+  const l = S.place?.tab === 'lanes' && lanes.find(x => x.name === S.place.id); if (!l) return false;
+  const k = laneKey(l.project, l.name), hidden = !S.laneShow.has(l.board) || (S.laneType && S.laneType !== (l.lane_type?.type ?? 'no type'));
+  if (!hidden && S.laneOpen.has(k)) return false;
+  S.laneShow.add(l.board); if (hidden) S.laneType = null; S.laneOpen.add(k); return true;
+}
+/** a row opened or closed: the last opened row is the place (&lane=); closing it drops the place */
+const laneMark = (S, lane, on, tabUrl) => { if (on) S.place = { tab: 'lanes', id: lane }; else if (S.place?.tab === 'lanes' && S.place.id === lane) S.place = null; history.replaceState(null, '', tabUrl()); };
 const P = f => (b, c) => f(b.dataset, b.dataset.project, c, b);
 // stage LANES: a row opens in place (S.laneOpen keeps it open through a stream repaint); the chevron and Esc close it
+// ui-pass S4: an opened row loads its story's details (GET /api/lane: rulings, PRs, findings, outputs) into S.laneDetail / S.laneDet - the
+// last opened row's, rendered inside that row (pages/lanes.mjs story); a row already loaded asks nothing again. S5: that row also holds its
+// latest run's feed slot, so the load always repaints (the paint mounts the one feed there, index.html paintMain -> mountFeed)
+function laneLoad(S, p, lane, { get, lanesRepaint }) {
+  const k = laneKey(p, lane); if (S.laneDetail === k && S.laneDet && !S.laneDet.error) { lanesRepaint(); return; }
+  S.laneDetail = k; S.laneDet = null; S.laneFile = null; lanesRepaint();
+  get(`/api/lane?project=${encodeURIComponent(p)}&lane=${encodeURIComponent(lane)}`).then(v => { if (S.laneDetail === k) { S.laneDet = v; lanesRepaint(); } }, e => { if (S.laneDetail === k) { S.laneDet = { error: e.message }; lanesRepaint(); } });
+}
 const setOpen = (b, on) => { const r = b.closest('.lrow'); b.setAttribute('aria-expanded', on); b.setAttribute('aria-label', `${on ? 'Close' : 'Open'} ${b.dataset.lane}`); r.querySelector('.lexp').hidden = !on; };
 export const acts = {
-  'lane-feed': P((d, p, { feedGo }) => { feedGo(d.project || p, d.run); }),   // a Lanes row's Feed: the run URL (?tab=runs&run=), so Back returns to Lanes
-  'lane-open': P((d, p, { S }, b) => { const k = laneKey(p, d.lane), on = !S.laneOpen.has(k); if (on) S.laneOpen.add(k); else S.laneOpen.delete(k); setOpen(b, on); }),
-  // lane-outputs: a row's Details opens the lane's findings, outputs, rulings and PRs above the board (GET /api/lane); a file in it opens
-  // in place through the Docs reader's path route (the one path guard); a second tap on Details closes it
-  'lane-detail': P((d, p, { S, get, $, lanesRepaint }) => { const k = laneKey(p, d.lane); if (S.laneDetail === k) { S.laneDetail = null; lanesRepaint(); return; }
-    S.laneDetail = k; S.laneDet = null; S.laneFile = null; lanesRepaint(); $('#lane-det')?.scrollIntoView({ block: 'nearest' });
-    get(`/api/lane?project=${encodeURIComponent(p)}&lane=${encodeURIComponent(d.lane)}`).then(v => { if (S.laneDetail === k) { S.laneDet = v; lanesRepaint(); } }, e => { if (S.laneDetail === k) { S.laneDet = { error: e.message }; lanesRepaint(); } }); }),
-  'lane-detail-close': P((d, p, { S, lanesRepaint }) => { S.laneDetail = null; S.laneDet = null; S.laneFile = null; lanesRepaint(); }),
+  // ui-pass S5 (owner, RM-b-38: "Lanes row opens the lane's story with the feed inside"): a row's Feed opens that row in place - its story
+  // and its latest run's feed - never a page change; an open row stays open. Closing the row that holds the feed repaints, so the feed stops
+  'lane-feed': P((d, p, c) => { const { S, tabUrl } = c; S.laneOpen.add(laneKey(p, d.lane)); laneMark(S, d.lane, true, tabUrl); laneLoad(S, p, d.lane, c);
+    globalThis.document?.getElementById('run-feed')?.scrollIntoView({ block: 'nearest' }); }),
+  'lane-open': P((d, p, c, b) => { const { S, tabUrl } = c, k = laneKey(p, d.lane), on = !S.laneOpen.has(k); if (on) S.laneOpen.add(k); else S.laneOpen.delete(k); setOpen(b, on); laneMark(S, d.lane, on, tabUrl);
+    if (on) laneLoad(S, p, d.lane, c); else if (S.laneDetail === k) c.lanesRepaint(); }),
+  // a row opened by a link or a reload (no click) offers Details in its Decided line: it loads that row's story the same way; a file in the
+  // details opens in place through the Docs reader's path route (the one path guard)
+  'lane-detail': P((d, p, c) => { laneLoad(c.S, p, d.lane, c); }),
   'lane-file': P((d, p, { S, get, $, lanesRepaint }) => { const k = S.laneDetail, proj = S.laneDet?.project ?? S.project; S.laneFile = { name: d.path.split('/').pop(), path: d.path, text: 'loading ...', code: 'text' }; lanesRepaint();
     get(`/api/docs?project=${encodeURIComponent(proj)}&part=file&file=${encodeURIComponent('path:' + d.path)}`).then(v => { if (S.laneDetail === k && S.laneFile?.path === d.path) { S.laneFile = v.doc; lanesRepaint(); $('#main .fileview')?.scrollIntoView({ block: 'nearest' }); } },
       e => { if (S.laneDetail === k) { S.laneFile = { path: d.path, error: e.message }; lanesRepaint(); } }); }),
@@ -40,8 +65,10 @@ function brAct(verb, d, p, { S, post, act }) {
     S.brUndo = { project: p, verb, undo: r.undo, text: verb === 'delete' ? `Deleted ${what}.` : verb === 'rmwt' ? `Removed the worktree ${what}.` : `Adopted ${what} into lane ${r.lane}.` }; });
 }
 /** Esc inside an open lane row closes it and gives the focus back to its chevron; true when it did */
-export function laneEsc(e, { S }) {
+export function laneEsc(e, { S, tabUrl, lanesRepaint }) {
   const r = e.target.closest?.('.lrow'), b = r?.querySelector('.lopen');
   if (!b || b.getAttribute('aria-expanded') !== 'true') return false;
-  S.laneOpen.delete(laneKey(b.dataset.project, b.dataset.lane)); setOpen(b, false); b.focus(); return true;
+  const k = laneKey(b.dataset.project, b.dataset.lane); S.laneOpen.delete(k); setOpen(b, false); laneMark(S, b.dataset.lane, false, tabUrl); b.focus();
+  if (S.laneDetail === k) lanesRepaint();   // S5: the row held the feed - the repaint stops it (paintMain keeps the chevron's focus)
+  return true;
 }

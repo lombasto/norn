@@ -132,7 +132,7 @@ test('L1-L4 the priority chip on every lane with a run, the select only while li
 test('the lane drawers close with closeBtn (no text Close)', () => {
   const src = fs.readFileSync(path.join(DASH, 'pages', 'lanes.mjs'), 'utf8');
   assert.doesNotMatch(src, />Close<\/button>/);
-  for (const a of ['lane-file-close', 'lane-detail-close']) assert.match(src, new RegExp(`closeBtn\\('data-act="${a}"'\\)`), a);
+  for (const a of ['lane-file-close']) assert.match(src, new RegExp(`closeBtn\\('data-act="${a}"'\\)`), a);
 });
 
 test('no timer in the Lanes page module (the elapsed bar is a CSS animation); nothing under engine/dash imports three.js', () => {
@@ -155,5 +155,242 @@ test('the browser at 390 px: no sideways scroll and every row action at least 44
       const small = await pg.ev(`[...document.querySelectorAll('.lrow > .rowacts > *, .lrow > .lopen')].filter(b => b.getBoundingClientRect().height < 44).map(b => b.textContent.trim() || b.className)`);
       assert.deepEqual(small, [], `${look} ${theme}: 44 px actions`);
     }
+  } finally { await pg.close(); await f.done(); }
+});
+
+// ui-pass S3: links keep the place - &lane= (the open lane row), &rec= (a jumped-to record), &q= (a jumped-to question); S.place = { tab, id }
+test('S3 the place params: read for their own page only, written by tabUrl and the id-chip jump (no hand-built jump URL)', async () => {
+  const { placeOf, placeQs, placeEl } = await import('../engine/dash/pages/lanes-acts.mjs'), q = s => new URLSearchParams(s);
+  assert.deepEqual(placeOf('lanes', q('tab=lanes&lane=go')), { tab: 'lanes', id: 'go' });
+  assert.deepEqual(placeOf('records', q('tab=records&rec=DEC-7')), { tab: 'records', id: 'DEC-7' });
+  assert.deepEqual(placeOf('inbox', q('tab=inbox&q=Q-3')), { tab: 'inbox', id: 'Q-3' });
+  for (const [t, s] of [['runs', 'lane=go'], ['lanes', 'rec=DEC-7'], ['records', 'q=Q-3'], ['lanes', 'lane=']]) assert.equal(placeOf(t, q(s)), null, `${t} ${s}`);
+  assert.equal(placeQs('lanes', { tab: 'lanes', id: 'a b' }), '&lane=a%20b');
+  assert.equal(placeQs('records', { tab: 'records', id: 'DEC-7' }), '&rec=DEC-7');
+  assert.equal(placeQs('inbox', { tab: 'inbox', id: 'Q-3' }), '&q=Q-3');
+  assert.equal(placeQs('inbox', { tab: 'records', id: 'DEC-7' }), '', 'a place of another page is not written');
+  assert.equal(placeQs('lanes', null), '');
+  assert.deepEqual([placeEl({ tab: 'lanes', id: 'go' }), placeEl({ tab: 'records', id: 'DEC-7' }), placeEl({ tab: 'inbox', id: 'Q-3' }), placeEl(null)], ['lane-go', 'rec-DEC-7', 'q-Q-3', null]);
+  const html = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), rid = html.slice(html.indexOf('function ridGo('), html.indexOf('\n// ui-pass S2: the go-to box'));
+  assert.match(html, /const tabUrl = \(\) => `[^\n]*\$\{placeQs\(S\.tab, S\.place\)\}/, 'tabUrl writes the place');
+  assert.match(rid, /history\.replaceState\(null, '', tabUrl\(\)\)/, 'the jump writes its URL through tabUrl, the found id kept');
+  assert.doesNotMatch(rid, /`\?project=/, 'no hand-built jump URL that drops the id');
+  assert.match(html, /placeSet\(placeOf\(S\.tab, qs\)\)/, 'the start reads the place'); assert.match(html, /placeSet\(placeOf\(t, q\)\)/, 'Back / Forward reads the place');
+});
+
+test('S3 a lane row: opening writes &lane=, closing (chevron or Esc) drops it, with replaceState; a linked lane gets its group shown and its row open', async () => {
+  const { acts, laneEsc, laneAt, placeQs } = await import('../engine/dash/pages/lanes-acts.mjs');
+  const urls = [], was = Object.getOwnPropertyDescriptor(globalThis, 'history');
+  Object.defineProperty(globalThis, 'history', { value: { replaceState: (a, b, u) => urls.push(u) }, configurable: true, writable: true });
+  try {
+    const S = { tab: 'lanes', place: null, laneOpen: new Set(), laneShow: new Set(['running']), laneType: null };
+    const tabUrl = () => `?tab=${S.tab}${placeQs(S.tab, S.place)}`, attr = {}, exp = { hidden: true }, get = () => new Promise(() => {}), lanesRepaint = () => {};
+    const row = { querySelector: s => (s === '.lexp' ? exp : b) }, b = { dataset: { act: 'lane-open', project: 'k', lane: 'go' }, closest: () => row, setAttribute: (k, v) => { attr[k] = String(v); }, getAttribute: k => attr[k], focus() {} };
+    acts['lane-open'](b, { S, tabUrl, get, lanesRepaint });
+    assert.deepEqual([urls.at(-1), S.laneOpen.has('k:go'), attr['aria-expanded'], exp.hidden], ['?tab=lanes&lane=go', true, 'true', false]);
+    acts['lane-open'](b, { S, tabUrl, get, lanesRepaint });
+    assert.deepEqual([urls.at(-1), S.place, S.laneOpen.size], ['?tab=lanes', null, 0], 'closing drops &lane=');
+    acts['lane-open'](b, { S, tabUrl, get, lanesRepaint });
+    assert.equal(laneEsc({ target: b }, { S, tabUrl, get, lanesRepaint }), true); assert.equal(urls.at(-1), '?tab=lanes', 'Esc drops &lane= too');
+    S.place = { tab: 'lanes', id: 'other' }; acts['lane-open'](b, { S, tabUrl, get, lanesRepaint }); acts['lane-open'](b, { S, tabUrl, get, lanesRepaint });
+    assert.equal(urls.at(-1), '?tab=lanes', 'the last opened row is the place; closing it drops it');
+    const L = { tab: 'lanes', place: { tab: 'lanes', id: 'halt' }, laneOpen: new Set(), laneShow: new Set(['running']), laneType: 'design' };
+    assert.equal(laneAt(L, ROWS), true, 'the board must repaint');
+    assert.deepEqual([[...L.laneOpen], L.laneShow.has('stopped'), L.laneType], [['k:halt'], true, null], 'its group shown, its row open, no type filter hiding it');
+    assert.equal(laneAt(L, ROWS), false, 'already in place: no repaint');
+    assert.equal(laneAt({ ...L, place: { tab: 'lanes', id: 'nope' } }, ROWS), false, 'an unknown lane changes nothing');
+    assert.match(renderTab('lanes', { lanes: ROWS }, { project: 'k', now: Date.now(), laneShow: L.laneShow, laneOpen: L.laneOpen }), /id="lane-halt"[^]*?aria-expanded="true"/);
+  } finally { if (was) Object.defineProperty(globalThis, 'history', was); else delete globalThis.history; }
+});
+
+test('S3 the browser: ?tab=lanes&lane= opens that row in view and a reload keeps it; closing drops &lane=; &rec= and &q= mark their row', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });   // a headless window is never 390 px wide by itself (CI: 492)
+    const name = (await f.get('/api/lanes?project=kestrel')).data.lanes[0].name, open =`document.querySelector('#lane-${name} .lopen')?.getAttribute('aria-expanded') === 'true'`;
+    const inView = `(r => r.bottom > 0 && r.top < innerHeight)(document.getElementById('lane-${name}').getBoundingClientRect())`;
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes&lane=${name}`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && ${open}`, 90000), 'the linked row is open'); assert.ok(await pg.ev(inView), 'and in view');
+    // the old document is marked: reload() returns before the navigation, and the old page already met the wait below, so the close
+    // click landed on the page being torn down and the new one opened &lane= again (CI 46746992108; dash-lanes.test.mjs has the long form)
+    await pg.ev('window.preReload = true; location.reload()');
+    assert.ok(await pg.until(`!window.preReload && document.body.dataset.ready === 'lanes' && ${open}`, 90000), 'a reload keeps it open');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll');
+    await pg.ev(`document.querySelector('#lane-${name} .lopen').click()`);
+    assert.ok(await pg.until(`!new URLSearchParams(location.search).has('lane')`), 'closing the row drops &lane=');
+    await pg.go(`${f.url}/?project=kestrel&tab=records`); await pg.until(`document.body.dataset.ready === 'records' && !!document.querySelector('tr[id^="rec-"]')`, 90000);
+    const rec = await pg.ev(`document.querySelector('tr[id^="rec-"]').id.slice(4)`);
+    await pg.go(`${f.url}/?project=kestrel&tab=records&rec=${rec}`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'records' && document.getElementById('rec-${rec}')?.classList.contains('hit')`, 90000), '&rec= marks the record');
+    await pg.go(`${f.url}/?project=kestrel&tab=inbox&q=Q-1`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'inbox' && document.getElementById('q-Q-1')?.classList.contains('hit')`, 90000), '&q= marks the question');
+  } finally { await pg.close(); await f.done(); }
+});
+
+// ui-pass S4 (PLAN 2b, A LANE'S WHOLE STORY): the open row reads the whole story in one block - Asked · Ran · Cost · Landed · Decided ·
+// Open - with the PR said once (Landed) and the details (GET /api/lane: findings, the plan, outputs) inside that row, never above the board
+const STORY = ['Asked', 'Ran', 'Cost', 'Landed', 'Decided', 'Open'];
+const READER = lane('pytest-reader', 'today', { run: 'RUN-140', ask: 'Q-81', asks_open: 1, usd: { total: 4.38, live: 0, runs: 4 },
+  driver: { objective: 'Read pytest output', sources: [{ kind: 'brief', id: 'task-reader-brief', title: 'Read pytest output into the run record', doc: 'brief:task-reader-brief', href: '?tab=docs' }] },
+  runs: [{ id: 'RUN-137', cls: 'handoff', word: 'HANDOFF', min: 40 }, { id: 'RUN-138', cls: 'done', word: 'DONE', min: 30, cont: true }, { id: 'RUN-139', cls: 'done', word: 'DONE', min: 5 }, { id: 'RUN-140', cls: 'done', word: 'DONE', min: 4 }],
+  dlv: { step: 'merged', install: false, pr: 350, url: 'https://example.invalid/pr/350', branch: 'norn/b/pytest-reader' } });
+const READER_DET = { project: 'k', lane: 'pytest-reader', dir: '/s/notes/pytest-reader', findings: { text: 'The reader parses **every** pytest line.' }, outputs: [], written: [],
+  plan: { run: 'RUN-136', title: 'Decide: pytest-reader plan', open: 1, stages: [{ key: 'S2', title: 'xdist', where: 'waiting for your pick' }] },
+  asks: [{ id: 'Q-81', title: 'reader: keep xfail?', open: true, state: 'open' }, { id: 'Q-80', title: 'reader: where the parse lives', open: false, state: 'answered', answer: { choice: 'a', text: 'in lib', by: 'owner', at: '2026-11-30T10:00:00Z' } }],
+  prs: [{ number: 350, url: 'https://example.invalid/pr/350', state: 'merged', merged_at: '2026-11-30T12:00:00Z', dlv: 'DLV-b-139', branch: 'norn/b/pytest-reader' }, { number: 349, url: 'https://example.invalid/pr/349', state: 'closed', dlv: 'DLV-b-138', branch: 'norn/b/pytest-reader' }] };
+const HAND = lane('slop-waiver-b9', 'today', { run: null, run_state: null, runs: [], text: 'no runs', dlv: { step: 'merged', install: false, pr: 364, url: 'https://example.invalid/pr/364', branch: 'norn/b/slop-waiver-b9' } });
+const BARE = lane('bare', 'waiting', { run: null, run_state: null, runs: [], text: 'no runs' });
+const storyOf = (rows, open, det) => renderTab('lanes', { lanes: rows }, { project: 'k', now: Date.parse('2026-12-01T09:00:00Z'), laneShow: ALL, laneOpen: new Set(open.map(n => `k:${n}`)), laneDetail: det ? `k:${open[0]}` : null, laneDet: det ?? null });
+const expOf = (h, n) => h.match(new RegExp(`<div class="lexp" id="lx-${n}"[^]*?</article>`))[0];
+const lineOf = (x, k) => (x.match(new RegExp(`<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>([^]*?)</dd></div>`)) ?? [])[1] ?? '';
+
+test('S4 the open row: one block, one line each for Asked · Ran · Cost · Landed · Decided · Open; the PR said once; Details inside the row', () => {
+  const h = storyOf([READER], ['pytest-reader'], READER_DET), x = expOf(h, 'pytest-reader');
+  assert.deepEqual([...x.matchAll(/<dt>(\w+)<\/dt>/g)].map(m => m[1]), STORY, 'the six lines, in order, in one block');
+  assert.match(x, /<dl class="lstory" aria-label="The story of pytest-reader">/);
+  assert.match(lineOf(x, 'Asked'), /data-go="docs" data-goins="brief:task-reader-brief"[^>]*>brief<\/button> Read pytest output into the run record/, 'Asked: the brief link and its first line');
+  const ran = lineOf(x, 'Ran');
+  assert.deepEqual([...ran.matchAll(/<b>(RUN-\d+)<\/b>/g)].map(m => m[1]), ['RUN-137', 'RUN-138', 'RUN-139', 'RUN-140'], 'Ran: the flow of runs');
+  assert.doesNotMatch(ran, /ltrack|Q-81/, 'the flow no longer carries the PR track or the open question');
+  assert.match(lineOf(x, 'Cost'), /<span class="mono lane-usd"[^>]*>\$4\.38 to date, all runs<\/span>/, 'Cost: the $ to date');
+  const landed = lineOf(x, 'Landed');
+  assert.match(landed, /<span class="mono">norn\/b\/pytest-reader<\/span> <span class="ltrack"[^>]*aria-label="PR track: merged \(PR #350\)"/, 'Landed: the branch and the PR track');
+  assert.match(landed, /<span class="small mute">merged [^<]+<\/span>/, 'the merge time from /api/lane');
+  assert.match(landed, /href="https:\/\/example\.invalid\/pr\/349"[^>]*>#349<\/a> <span class="chip idle">closed<\/span>/, 'an earlier PR of the lane, once');
+  assert.equal((x.match(/class="ltrack"/g) ?? []).length, 1, 'one PR track in the open row');
+  assert.doesNotMatch(x.replace(/<span class="ltrack"[^]*?<\/span><\/span>/, ''), /#350|PR 350/, 'the PR is said once in the open row: by its track');
+  assert.doesNotMatch(x, /lane-prs|Pull requests/, 'no second PR list in the details');
+  const dec = lineOf(x, 'Decided');
+  assert.match(dec, /<a data-rid="Q-80" href="#"[^>]*>Q-80<\/a> reader: where the parse lives <span class="mute">→ \(a\) in lib<\/span>/, 'Decided: the ruling and its answer');
+  assert.doesNotMatch(dec, /Q-81/, 'an open question is not decided');
+  const open = lineOf(x, 'Open');
+  assert.match(open, /<a data-rid="Q-81" href="#"[^>]*>Q-81<\/a> open question/, 'Open: the open question');
+  assert.match(open, /1 open ruling\b/); assert.match(open, /1 stage to pick/);
+  assert.ok(h.indexOf('class="lboard"') < h.indexOf('id="lane-det"'), 'Details no longer renders above the board');
+  assert.match(x, /<section class="lane-det" id="lane-det">[^]*id="lane-findings"[^]*every<\/strong> pytest line[^]*id="lane-follow"[^]*S2<\/b> xdist[^]*id="lane-outputs"/, 'findings, the plan and outputs inside the open row');
+  assert.doesNotMatch(x, /Rulings asked on this lane/, 'the rulings are the Decided line, not a second list');
+  const css = fs.readFileSync(path.join(DASH, 'css', 'lanes.css'), 'utf8');
+  assert.match(css, /\.lrow:has\(>\.lopen\[aria-expanded=true\]\)>\.ltrack\{visibility:hidden\}/, 'the row\'s own track steps back while the story says it');
+  assert.match(css, /\.lstory\{display:grid;grid-template-columns:max-content minmax\(0,1fr\)/);
+});
+
+test('S4 a lane with no run says so in words: committed by hand (Landed still shows the PR and its merge), or nothing built yet', () => {
+  const h = storyOf([HAND, BARE], ['slop-waiver-b9', 'bare']);
+  const hand = expOf(h, 'slop-waiver-b9'), bare = expOf(h, 'bare');
+  assert.deepEqual([...hand.matchAll(/<dt>(\w+)<\/dt>/g)].map(m => m[1]), STORY);
+  assert.match(lineOf(hand, 'Ran'), /no run: committed by hand/);
+  assert.match(lineOf(hand, 'Landed'), /aria-label="PR track: merged \(PR #364\)"[^]*>#364<\/a>/, 'the PR and its merge');
+  assert.match(lineOf(hand, 'Cost'), /no Claude spend/); assert.match(lineOf(hand, 'Asked'), /no brief/);
+  assert.match(lineOf(bare, 'Ran'), /nothing built yet/); assert.match(lineOf(bare, 'Landed'), /nothing landed/);
+  assert.match(lineOf(bare, 'Decided'), /data-act="lane-detail"/, 'a row whose details are not loaded offers to load them');
+  assert.match(lineOf(bare, 'Open'), /nothing open/);
+});
+
+test('S4 opening a row loads its story (GET /api/lane) into that row; no close button of its own: the chevron closes the row', async () => {
+  const { acts } = await import('../engine/dash/pages/lanes-acts.mjs');
+  const was = Object.getOwnPropertyDescriptor(globalThis, 'history');
+  Object.defineProperty(globalThis, 'history', { value: { replaceState() {} }, configurable: true, writable: true });
+  try {
+    const S = { tab: 'lanes', place: null, laneOpen: new Set(), laneDetail: null, laneDet: null, laneFile: null }, asked = [];
+    let paints = 0; const row = { querySelector: s => (s === '.lexp' ? {} : b) }, b = { dataset: { act: 'lane-open', project: 'k', lane: 'pytest-reader' }, closest: () => row, setAttribute() {}, getAttribute() {} };
+    const c = { S, tabUrl: () => '', lanesRepaint: () => { paints++; }, get: u => { asked.push(u); return Promise.resolve(READER_DET); } };
+    acts['lane-open'](b, c); await new Promise(r => setImmediate(r));
+    assert.deepEqual(asked, ['/api/lane?project=k&lane=pytest-reader']); assert.equal(S.laneDetail, 'k:pytest-reader'); assert.equal(S.laneDet, READER_DET); assert.ok(paints >= 1);
+    acts['lane-open'](b, c); acts['lane-open'](b, c); await new Promise(r => setImmediate(r));
+    assert.equal(asked.length, 1, 'a re-open of the loaded row asks nothing again');
+    assert.equal(acts['lane-detail-close'], undefined, 'no separate Details panel to close');
+  } finally { if (was) Object.defineProperty(globalThis, 'history', was); else delete globalThis.history; }
+});
+
+test('S4 the browser at 390 px: a click on the chevron opens the lane\'s story in place, the six lines and the details inside the row; no sideways scroll', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });   // a headless window is never 390 px wide by itself (CI: 492)
+    const name = (await f.get('/api/lanes?project=kestrel')).data.lanes[0].name;
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.querySelector('#lane-${name} .lopen')`, 90000), 'rows');
+    await pg.ev(`document.querySelector('#lane-${name} .lopen').click()`);
+    assert.ok(await pg.until(`!!document.querySelector('#lane-${name} .lexp:not([hidden]) #lane-det')`, 30000), 'the details load inside the row');
+    assert.deepEqual(await pg.ev(`[...document.querySelectorAll('#lane-${name} .lstory dt')].map(x => x.textContent)`), STORY);
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll with the story open');
+  } finally { await pg.close(); await f.done(); }
+});
+
+// ui-pass S4 round 2: the live trial - a dashboard that has just started has no deliverables answer yet (GET /api/lanes backlog.pending,
+// server.mjs deliverablesOf, ~1 min): Landed must not say "nothing landed" / "no PR yet" about work that merged hours before
+const OUT = { text: 'code → PR to norn-public · no PR yet' };
+test('S4 r2 Landed while the deliverables answer is pending: loading ..., never nothing landed or no PR yet; the next answer corrects it', () => {
+  const merged = lane('stage-landed', 'today', { output: OUT, dlv: { step: 'merged', install: false, pr: 374, url: 'https://example.invalid/pr/374', branch: 'norn/b/stage-landed' } });
+  const before = lane('stage-landed', 'today', { output: OUT }), quiet = lane('bare', 'waiting', { run: null, run_state: null, runs: [], text: 'no runs', output: OUT });
+  const at = (rows, backlog) => renderTab('lanes', { lanes: rows, backlog }, { project: 'k', now: Date.parse('2026-12-01T09:00:00Z'), laneShow: ALL, laneOpen: new Set(rows.map(l => `k:${l.name}`)) });
+  const h = at([before, quiet], { pending: true });
+  for (const n of ['stage-landed', 'bare']) {
+    const x = expOf(h, n), landed = lineOf(x, 'Landed');
+    assert.match(landed, /^<span class="mute">loading \.\.\.<\/span>$/, `${n}: Landed reads loading ... while the answer is pending`);
+    assert.doesNotMatch(x, /nothing landed|no PR yet|lane-out/, `${n}: no landed fact is stated before it is known`);
+  }
+  assert.doesNotMatch(h, /no PR yet|nothing landed/, 'the closed row does not state it either');
+  assert.match(lineOf(expOf(h, 'bare'), 'Ran'), /no run · loading .../, 'a run-less lane: by hand or nothing built is not known yet either');
+  const x = expOf(at([merged], { pending: false, n: 0, text: 'done, not merged: 0' }), 'stage-landed');
+  assert.match(lineOf(x, 'Landed'), /aria-label="PR track: merged \(PR #374\)"/, 'the answer arrives: the same open row shows the merged PR');
+  assert.match(lineOf(expOf(at([quiet], { pending: false, n: 0, text: 'done, not merged: 0' }), 'bare'), 'Landed'), /no PR yet/, 'once known, the output words are the fact');
+});
+
+test('S4 r2 the open row says why it is slow once', () => {
+  const g = { stage: 'S2', line: '2 of 4 items', items: [{ state: 'done', title: 'red tests' }], pace: { words: '40 min a stage, 2x the usual' }, slow: { line: 'slow: the third round of review on one test' } };
+  const x = expOf(storyOf([lane('crawl', 'running', { run_state: 'running', progress: g })], ['crawl']), 'crawl');
+  assert.equal(x.split('the third round of review on one test').length - 1, 1, 'the slow line once');
+  assert.doesNotMatch(x, /Why slow/);
+});
+
+// ui-pass S5 (the owner's Lanes vs Runs split, RM-b-38): an open Lanes row holds its latest run's live feed - the one detached feed of
+// pages/runs-feed.mjs, mounted into that row's #run-feed-slot. Only the row whose story is loaded (S.laneDetail: the last opened) has the
+// slot, so the page never holds two; the row's Feed opens that row in place instead of changing page
+const slots = h => (h.match(/id="run-feed-slot"/g) ?? []).length;
+test('S5 the open row holds its latest run\'s feed slot; one slot on the page at most, in the last opened row', () => {
+  const det = { project: 'k', asks: [], prs: [] }, two = storyOf(ROWS, ['halt', 'go'], det);
+  assert.equal(slots(two), 1, 'two open rows: one feed slot');
+  assert.match(expOf(two, 'halt'), /<section id="run-feed-slot" data-project="k" data-run="RUN-4" data-kind="tools" data-seed="lane"><\/section>/, 'in the row whose story is loaded, its latest run');
+  assert.equal(slots(expOf(two, 'go')), 0, 'the other open row has none');
+  assert.equal(slots(storyOf(ROWS, ['halt'], null)), 0, 'a row opened by a link (no story loaded) has none until it is loaded');
+  assert.equal(slots(renderTab('lanes', { lanes: ROWS }, { project: 'k', now: Date.now(), laneShow: ALL, laneOpen: new Set(), laneDetail: 'k:halt', laneDet: det })), 0, 'a closed row: no feed');
+  assert.equal(slots(storyOf([lane('far', 'away', { home: 'a', run: null })], ['far'], det)), 0, 'no run: no feed');
+  assert.match(page(), /<button data-act="lane-feed" data-project="k" data-lane="halt" data-run="RUN-4" title="Open RUN-4's live feed in this row">Feed<\/button>/, 'Feed names the row it opens');
+  const css = fs.readFileSync(path.join(DASH, 'css', 'lanes.css'), 'utf8');
+  assert.match(css, /\.lexp \.rd-feed\{[^}]*min-width:0/, 'the feed in a row never widens it (390 px)');
+});
+
+test('S5 the row\'s Feed opens that row with its story and feed in place: no page change, the last opened row takes the feed', async () => {
+  const { acts } = await import('../engine/dash/pages/lanes-acts.mjs');
+  const urls = [], was = Object.getOwnPropertyDescriptor(globalThis, 'history');
+  Object.defineProperty(globalThis, 'history', { value: { replaceState: (a, b, u) => urls.push(u) }, configurable: true, writable: true });
+  try {
+    const S = { tab: 'lanes', place: null, laneOpen: new Set(), laneDetail: null, laneDet: null, laneFile: null }, asked = [], went = [];
+    let paints = 0; const c = { S, tabUrl: () => `?tab=lanes&lane=${S.place?.id ?? ''}`, lanesRepaint: () => { paints++; }, get: u => { asked.push(u); return Promise.resolve({ project: 'k', asks: [], prs: [] }); }, feedGo: (p, r) => went.push(r) };
+    acts['lane-feed']({ dataset: { act: 'lane-feed', project: 'k', lane: 'halt', run: 'RUN-4' } }, c); await new Promise(r => setImmediate(r));
+    assert.deepEqual([went, S.laneOpen.has('k:halt'), S.laneDetail, urls.at(-1)], [[], true, 'k:halt', '?tab=lanes&lane=halt'], 'the row opens in place, its story loads, the link keeps it');
+    assert.ok(paints >= 1, 'a repaint mounts the feed');
+    const n = paints; acts['lane-feed']({ dataset: { act: 'lane-feed', project: 'k', lane: 'halt', run: 'RUN-4' } }, c);
+    assert.ok(S.laneOpen.has('k:halt') && paints > n, 'Feed on an open row keeps it open (never a close) and repaints');
+    acts['lane-feed']({ dataset: { act: 'lane-feed', project: 'k', lane: 'go', run: 'RUN-2' } }, c); await new Promise(r => setImmediate(r));
+    assert.equal(S.laneDetail, 'k:go', 'another row takes the one feed');
+    const row = { querySelector: s => (s === '.lexp' ? {} : b) }, b = { dataset: { act: 'lane-open', project: 'k', lane: 'go' }, closest: () => row, setAttribute() {}, getAttribute() {} };
+    const p0 = paints; acts['lane-open'](b, c);
+    assert.ok(!S.laneOpen.has('k:go') && paints > p0, 'closing the row that holds the feed repaints: the feed stops');
+  } finally { if (was) Object.defineProperty(globalThis, 'history', was); else delete globalThis.history; }
+});
+
+test('S5 the browser at 390 px: a row\'s Feed opens the live feed inside that row on the Lanes page; one feed on the page; no sideways scroll', { skip: skipWhy, timeout: 240000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });   // a headless window is never 390 px wide by itself (CI: 492)
+    await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.querySelector('#main [data-act="lane-feed"]')`, 90000), 'a lane row with a Feed button');
+    const [name, run] = await pg.ev(`(b => [b.dataset.lane, b.dataset.run])(document.querySelector('#main [data-act="lane-feed"]'))`);
+    await pg.ev(`document.querySelector('#main [data-act="lane-feed"]').click()`);
+    assert.ok(await pg.until(`!!document.querySelector('#lane-${name} .lexp:not([hidden]) #run-feed #feed-head')?.textContent.includes('${run}')`, 30000), 'the feed inside the row');
+    assert.equal(await pg.ev('document.body.dataset.tab'), 'lanes', 'no page change');
+    assert.equal(await pg.ev(`document.querySelectorAll('#run-feed, #run-feed-slot').length`), 1, 'one feed on the page');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll with the feed open');
   } finally { await pg.close(); await f.done(); }
 });

@@ -1,0 +1,85 @@
+// dash-speed S1a (RM-b-82, DIR-b-37): the hot loops of /api/lanes stay linear. On a fixture of 200 lanes (half with a worktree that
+// does not exist), 150 branch refs and 1,500 runs: one branchesView keys each path once (a realpath per distinct path, not per ref x
+// lane), and laneClosure + runClosure over every lane and run index the records once (normRepo / idNum per record, not per pair).
+// The answers are the ones before the change: a digest of branchesView, every laneClosure and every runClosure on the fixture.
+// Counts, never wall time (docs/TESTING.md T3). Pure records + temp dirs: no git, no dashboard.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { mkTmp } from './helpers/tmp.mjs';
+import { branchesView } from '../engine/lib/branches.mjs';
+import { laneClosure, runClosure, closureCounts } from '../engine/lib/closure.mjs';
+
+const NOW = Date.parse('2026-12-01T12:00:00Z'), AT = '2026-12-01T11:50:00Z', B = 'a'.repeat(40);
+const sha = n => String(n).padStart(40, 'c');
+const LANES = 200, REFS = 150, RUNS = 1500;
+
+// the fixture: lane i has worktree <root>/wt/l<i> (made) when i is even, <root>/gone-l<i> (never made) when odd; lanes below 100 name
+// their branch, lanes 100-149 are found by their worktree; runs spread over the lanes, each base the head of the lane's run 200 earlier
+function fixture() {
+  const root = path.dirname(path.dirname(mkTmp('hotloops-'))).split(path.sep).join('/');
+  const wtOf = i => (i % 2 ? `${root}/gone-l${i}` : `${root}/wt/l${i}`);
+  for (let i = 0; i < LANES; i += 2) fs.mkdirSync(wtOf(i), { recursive: true });
+  const items = {}, ev = (e, data = {}) => ({ ev: e, by: 'controller', ts: AT, data });
+  for (let i = 0; i < LANES; i++) items[`L:l${i}`] = { id: `L:l${i}`, kind: 'lane', state: i % 10 === 0 ? 'archived' : i % 7 === 0 ? 'parked' : 'active',
+    data: { name: `l${i}`, ...(i < 100 ? { branch: `norn/l${i}` } : {}), worktree: wtOf(i) }, history: [ev('create')] };
+  const runs = {};
+  for (let n = 1; n <= RUNS; n++) {
+    const id = `RUN-${n}`, li = (n * 7) % LANES, state = n > 1495 ? (n === RUNS ? 'queued' : 'running') : n % 37 === 0 ? 'lost' : n % 11 === 0 ? 'killed' : 'exited';
+    const r = { id, kind: 'run', state, data: { kind: 'worker', lane: `l${li}`, stage: `S${n % 4}`, ...(n % 50 ? { worktree: wtOf(li) } : {}), ...(n % 13 ? { base: n > 200 ? sha(n - 200) : B } : {}) },
+      history: [{ ev: 'start', by: 'launcher', ts: AT, data: {} }] };
+    if (!['running', 'queued'].includes(state)) { r.end = { outcome: n % 3 ? 'stopped' : 'done', head: sha(n), branch: n % 17 ? `norn/l${li}` : 'HEAD' }; r.history.push({ ev: 'end', by: 'launcher', ts: AT, data: r.end }); }
+    if (n % 4 < 2) { r.review = { refs: n % 4 ? [id] : ['DEC-1'] }; r.history.push({ ev: 'review', by: 'checkin', run: 'RUN-9999', ts: AT, data: r.review }); }
+    if (n % 19 === 0) r.resume = { next: `RUN-${n + 200}` };
+    if (n % 23 === 0) { r.drop = { why: 'not needed' }; r.history.push({ ev: 'drop', by: 'controller', ts: AT, data: r.drop }); }
+    if (r.end && r.data.base) runs[id] = [{ own: 0, on_main: 'none' }, { own: 2, on_main: 'yes', how: 'on main', took: { sha: sha(n + 9000), pr: n } }, { own: 3, on_main: 'no', reachable: true },
+      { own: 1, on_main: 'gone' }, { own: null, on_main: 'unknown' }][n % 5];
+    items[id] = r;
+  }
+  items['DEC-1'] = { id: 'DEC-1', kind: 'decision', state: 'in-force', data: { why: 'see RUN-40 and RUN-41', refs: ['RUN-42'] }, history: [ev('create', { on_runs: ['RUN-43'] })] };
+  items['DEC-2'] = { id: 'DEC-2', kind: 'decision', state: 'in-force', data: { why: 'parked work', drop: { branch: 'norn/l5', tip: sha(5005) } }, history: [ev('create')] };
+  const refs = [];
+  for (let i = 0; i < REFS; i++) {
+    const tip = { sha: sha(5000 + i), last: NOW - i * 5 * 3600e3, author: 'a', subject: `s${i}` };
+    refs.push({ name: `norn/l${i}`, local: i % 9 ? tip : null, remote: i % 3 ? null : { ...tip, sha: i % 6 ? tip.sha : sha(7000 + i) }, ahead: i % 4, behind: i * 3, merged: i % 4 === 0, how: i % 4 ? null : 'merged' });
+  }
+  const worktrees = [];
+  for (let i = 0; i < REFS; i++) if (i % 2 === 0 || i % 5 === 0) worktrees.push({ path: wtOf(i), branch: `norn/l${i}`, dirty: i % 5 === 0 ? 2 : 0, missing: i % 2 === 1, primary: false, head: sha(5000 + i) });
+  for (let k = 0; k < 3; k++) worktrees.push({ path: `${root}/mq/x${k}`, branch: null, dirty: 0, missing: false, primary: false, head: sha(8000 + k) });
+  const prs = refs.filter((_, i) => i % 6 === 0).map((x, k) => ({ head: x.name, number: 100 + k, state: k % 2 ? 'merged' : 'open', url: `https://example.test/pr/${100 + k}` }));
+  const facts = { at: AT, main: 'main', refs, worktrees, prs, runs };
+  const dlvs = [{ id: 'DLV-1', kind: 'deliverable', state: 'open', data: { branch: 'norn/l2', lane: 'l2' }, history: [] },
+    { id: 'DLV-2', kind: 'deliverable', state: 'parked', data: { branch: 'norn/l100', lane: 'l100' }, history: [{ ev: 'pr', data: { url: 'https://example.test/pr/9', number: 9 } }] }];
+  const live = new Set(Object.values(items).filter(r => r.state === 'running').map(r => r.id));
+  return { root, items, facts, dlvs, live };
+}
+const view = f => branchesView({ facts: f.facts, items: f.items, live: f.live, dlvs: f.dlvs, project: 'p', now: NOW });
+const ctxOf = (f, v) => ({ items: f.items, facts: f.facts, rows: v.rows, dlvs: f.dlvs, now: NOW, live: f.live });
+const lanesOf = f => Object.values(f.items).filter(i => i.kind === 'lane'), runsOf = f => Object.values(f.items).filter(i => i.kind === 'run');
+
+test('one branchesView keys each path once: realpath calls <= refs + lanes + worktrees + 10, not refs x lanes', () => {
+  const f = fixture(), orig = fs.realpathSync.native;
+  let n = 0;
+  fs.realpathSync.native = function (...a) { n++; return orig.apply(this, a); };
+  try { view(f); } finally { fs.realpathSync.native = orig; }
+  const max = REFS + LANES + f.facts.worktrees.length + 10;
+  assert.ok(n <= max, `${n} realpath calls for one branchesView (at most ${max})`);
+});
+
+test('laneClosure + runClosure over every lane and run index the records once: normRepo <= 4 x (runs + lanes), idNum <= 20 x runs', () => {
+  const f = fixture(), ctx = ctxOf(f, view(f));
+  closureCounts.key = 0; closureCounts.idNum = 0;
+  for (const l of lanesOf(f)) laneClosure(l, ctx);
+  for (const r of runsOf(f)) runClosure(r, ctx);
+  assert.ok(closureCounts.key <= 4 * (RUNS + LANES), `${closureCounts.key} normRepo calls (at most ${4 * (RUNS + LANES)})`);
+  assert.ok(closureCounts.idNum <= 20 * RUNS, `${closureCounts.idNum} idNum calls (at most ${20 * RUNS})`);
+});
+
+test('the answers are the ones before the change: branchesView, every laneClosure, every runClosure (a digest)', () => {
+  const f = fixture(), v = view(f), ctx = ctxOf(f, v);
+  const out = { v, lanes: lanesOf(f).map(l => laneClosure(l, ctx)), byName: lanesOf(f).slice(0, 20).map(l => laneClosure(l.data.name, ctx)), runs: runsOf(f).map(r => runClosure(r, ctx)) };
+  const text = JSON.stringify(out).split(f.root).join('<T>');
+  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), 'def0b01bb4a6ba8141b252c9a4a8a801f047a2fc899ad327bf5ebf0c8c5725b4');   // taken before the change (red: 10,899 realpath, 4,952,656 normRepo)
+});

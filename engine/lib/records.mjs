@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import os from 'node:os';
 import path from 'node:path';
 import { readText, readTextA, readdirS, readdirA, readJsonS, snap, newSnap, prime, forget } from './fsnap.mjs';
+import { heldEntry, memo } from './livestate.mjs';
 import { writeViews, writeViewsAsync } from './views.mjs';
 import { dlvMerged, laneShipped, laneDropped } from './dlvmerge.mjs';
 import { isAncestor } from './dlvgit.mjs';
@@ -291,7 +292,11 @@ function nextNum(st, kind, home) {
 }
 
 // ---------- read ----------
+// dash-speed S4: a log a state store follows (lib/livestate.mjs) is its parsed events (frozen: every reader shares them), and a log it
+// found broken throws parseEvents' own error; no store holds it (the CLI): the read below, a new array each call
+const fromStore = file => { const e = heldEntry(file); if (e?.broken) throw new RecordError(e.broken, 1); return e?.events; };
 export function readEvents(file) {   // META-DASH-ASYNC R1: snapshot-aware (lib/fsnap.mjs): a lookup inside a primed dash request
+  const held = fromStore(file); if (held) return held;
   const raw = readText(file);
   if (raw === null) return [];
   if (!inFlight(file, raw)) return parseEvents(file, raw);
@@ -312,6 +317,7 @@ export function parseEvents(file, raw) {
 }
 /** META-DASH-ASYNC R1: readEvents on fs.promises (the dash server's request paths never block the event loop on a records read) */
 export async function readEventsAsync(file) {
+  const held = fromStore(file); if (held) return held;
   const raw = await readTextA(file);   // lands in the request snapshot: a readEvents of the same file is a lookup
   if (raw === null) return [];
   if (!inFlight(file, raw)) return parseEvents(file, raw);
@@ -369,7 +375,9 @@ export const keyBefore = (a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1
 /**
  * foldHomes(streams [{ home, events, relay? (the refusals in that home's relay.jsonl for this log) }], { bare_home, own }) -> { seq (own),
  * next (own prefix only), items (committed), pending { id: [ev + home] }, conflicts, integrity, events (committed, in fold order),
- * relayed ['home:seq'], newest { home: ms } }. Merge order (Date.parse(ts), home, seq), never reordered within a stream: every home
+ * relayed ['home:seq'], newest { home: ms }, waits { id: { home, choice, ts, seq } } (an answer from `own` its primary has not committed yet),
+ * refusals { id: { home, why, ts } } (an answer from `own` its primary refused) }: waits / refusals only for `own`'s questions, outside
+ * `items`, so the owning home's view does not change until it commits (answer-pending, lib/qshown.mjs words them). Merge order (Date.parse(ts), home, seq), never reordered within a stream: every home
  * that folds the same streams gets the same view. A create counts only from the home its id names; a transition only from the
  * record's primary (else it is pending until the primary relays it, or refuses it: a conflict).
  */
@@ -398,19 +406,25 @@ export function foldHomes(streams, { bare_home = null, own = streams[0]?.home ??
     applyEv(acc, e);
     events.push(e);
   }
+  const waits = {}, refusals = {};
   for (const [id, evs] of Object.entries(pending)) {
     const p = primaryOf(acc.items[id], bare_home), refused = new Map((streams.find(x => x.home === p)?.relay || []).map(r => [`${r.home}:${r.seq}`, r]));
+    const mine = e => e.home === own && e.ev === 'answer' && acc.items[id].kind === 'question';
     const keep = evs.filter(e => {
       const k = `${e.home}:${e.seq}`, r = refused.get(k);
       if (relayed.has(k)) return false;
-      if (r) conflicts.push({ kind: 'refused', home: e.home, seq: e.seq, id, ev: e.ev, ts: r.ts, primary: p, why: `your ${e.ev} on ${id} was not applied on home ${p}: ${r.why}` });
+      if (r) {
+        const c = { kind: 'refused', home: e.home, seq: e.seq, id, ev: e.ev, ts: r.ts, primary: p, why: `your ${e.ev} on ${id} was not applied on home ${p}: ${r.why}` };
+        conflicts.push(c);
+        if (mine(e)) refusals[id] = { home: p, why: c.why, ts: r.ts };
+      } else if (mine(e)) waits[id] = { home: p, choice: e.data?.choice ?? null, ts: e.ts, seq: e.seq };
       return !r;
     });
     if (keep.length) pending[id] = keep; else delete pending[id];
   }
   const next = {};
   for (const it of Object.values(acc.items)) if (it.kind !== 'lane' && homeOfId(it.id, bare_home) === own) next[it.kind] = Math.max(next[it.kind] || 0, idNum(it.id));
-  return { seq: acc.seq, next, items: acc.items, pending, conflicts, integrity, events, relayed: [...relayed], newest };
+  return { seq: acc.seq, next, items: acc.items, pending, conflicts, integrity, events, relayed: [...relayed], newest, waits, refusals };
 }
 // relay.jsonl rows { home, seq, file, id, ev, why, ts } of one log; a line that does not parse is skipped (the file is a home's own)
 const relayRows = (f, file) => (readText(f) ?? '').split('\n').flatMap(l => { try { const r = JSON.parse(l); return r?.file === file ? [r] : []; } catch { return []; } });
@@ -428,7 +442,8 @@ export function homeStreams(stateDir, home, file) {
   return { streams, integrity };
 }
 /** a shared kind's log folded: in a synced dir (home.json) the fold of the own log + the copies, else fold() of the file */
-export function loadShared(stateDir, kind) {
+export const loadShared = (stateDir, kind) => memo(`shared ${kind} ${path.resolve(stateDir)}`, () => foldShared(stateDir, kind));
+function foldShared(stateDir, kind) {
   const home = homeOf(stateDir);
   if (!home) return fold(readEvents(recordsFile(stateDir, kind)));
   const { streams, integrity } = homeStreams(stateDir, home, KINDS[kind].file), v = foldHomes(streams, { bare_home: home.bare_home, own: home.id });
@@ -460,9 +475,10 @@ export async function copyItemsAsync(stateDir, kind) {
 
 // a synced dir's view carries its pending events, conflicts and integrity rows (SPEC 3.7)
 const joinFolds = (a, b) => ({ seq: a.seq, runs_seq: b.seq, next: { ...a.next, ...b.next }, items: { ...a.items, ...b.items },
-  ...(a.pending ? { pending: a.pending, conflicts: a.conflicts, integrity: a.integrity, newest: a.newest } : {}) });
+  ...(a.pending ? { pending: a.pending, conflicts: a.conflicts, integrity: a.integrity, newest: a.newest, waits: a.waits, refusals: a.refusals } : {}) });
 // META-DASH-ASYNC R1: inside a primed dash request the snapshot's fold (lib/fsnap.mjs) - a lib that folds again (limitgate, ...) reads nothing
-export const loadState = stateDir => snap.getStore()?.folds.get(stateDir) ?? joinFolds(loadShared(stateDir, 'question'), withNames(fold(readEvents(recordsFile(stateDir, 'run'))), ownNames(stateDir)));
+// dash-speed S4: under a state store the fold is memoised by the versions of the logs it read (an append folds a NEW object)
+export const loadState = stateDir => snap.getStore()?.folds.get(stateDir) ?? memo(`state ${path.resolve(stateDir)}`, () => joinFolds(loadShared(stateDir, 'question'), withNames(fold(readEvents(recordsFile(stateDir, 'run'))), ownNames(stateDir))));
 /** META-DASH-ASYNC R1: loadState on fs.promises (the two records files read concurrently on the threadpool; the same fold) */
 export async function loadStateAsync(stateDir) {
   if (await readTextA(path.join(stateDir, 'home.json')) !== null && homeOf(stateDir)) {   // a synced dir: the copies primed, then the merged fold

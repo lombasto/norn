@@ -41,15 +41,22 @@
 .lrow .rowacts{flex-wrap:nowrap}.lrow .rowacts a.btn{display:inline-block;padding:4px 10px;border:1px solid var(--accent);border-radius:6px;background:var(--accent);color:var(--on-accent);text-decoration:none}
 .lopen{width:32px;height:32px;padding:0;display:inline-grid;place-items:center;background:transparent}.lopen svg{width:16px;height:16px}
 .lopen[aria-expanded=true] svg{transform:rotate(180deg)}
-/* the open row: the lane's flow, then the brief and the goal side by side */
+/* the open row: the lane's story (ui-pass S4: Asked · Ran · Cost · Landed · Decided · Open, a word column and its line), then the brief and
+   the goal side by side, then the details; the row's own PR track steps back while the story's Landed line says it (the PR said once) */
 .lexp{grid-column:1/-1;padding:4px 0 6px 46px;min-width:0}.lexp[hidden]{display:none}
-.lflow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:4px 0 6px}
+.lstory{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 12px;margin:4px 0 8px;font-size:13px;align-items:start}.lstory>div{display:contents}
+.lstory dt{font-weight:600;color:var(--mute);line-height:20px}.lstory dd{margin:0;min-width:0;overflow-wrap:anywhere;line-height:20px}.lstory a[data-rid]{white-space:nowrap}.lstory .ls-item{display:inline-block;margin-right:10px}.lstory button.lnk{font:inherit}
+.lrow:has(>.lopen[aria-expanded=true])>.ltrack{visibility:hidden}
+/* ui-pass S5: the latest run's live feed inside the open row (runs-feed.mjs's one section; runs.css draws it): it never widens the row at
+   390 px and its event list stays shorter than in the drawer */
+.lexp .rd-feed{min-width:0;margin:4px 0 8px;padding:8px 0 0;border-top:1px solid var(--line);border-bottom:0}.lexp .flist{max-height:40vh}
+.lflow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 4px}
 .fl-run{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel);font-size:12.5px;color:var(--ink)}
-.fl-run>svg{width:14px;height:14px}.fl-run.t-running>svg{color:var(--run)}.fl-run.t-done>svg{color:var(--ok)}.fl-run.t-handoff>svg{color:var(--warn)}
+.fl-run{flex-wrap:wrap;max-width:100%}.fl-run>b{white-space:nowrap;flex:none}.fl-run>svg{width:14px;height:14px;flex:none}.fl-run.t-running>svg{color:var(--run)}.fl-run.t-done>svg{color:var(--ok)}.fl-run.t-handoff>svg{color:var(--warn)}
 .fl-run.t-stopped>svg{color:var(--bad)}.fl-run.t-needs>svg{color:var(--accent)}.fl-run.t-idle>svg{color:var(--mute)}
 .fl-run.t-running,.fl-run.t-done,.fl-run.t-handoff,.fl-run.t-stopped,.fl-run.t-needs,.fl-run.t-idle{background:var(--panel)}
 .fl-j{font-size:12px;color:var(--mute)}.fl-j.cont{color:var(--warn)}.fl-h{color:var(--mute)}
-.lexp-cols{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px 24px;margin-top:8px}.lslow{margin:6px 0 0}
+.lexp-cols{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px 24px;margin-top:8px}
 .lfacts{margin-top:6px;overflow-wrap:anywhere}.lexp .rowacts{justify-content:flex-start;margin-top:8px}
 .lane-why{margin-top:3px;font-size:12.5px}.lane-why summary{cursor:pointer;list-style:none}.lane-why summary::-webkit-details-marker{display:none}
 .lane-why ul{margin:4px 0 0;padding-left:16px;font-weight:400}.lane-srcs{display:flex;flex-wrap:wrap;gap:2px 8px}.lane-src{font-size:12px}
@@ -67,20 +74,21 @@ details.lane-overlap>summary::after{content:' \25B8'}details.lane-overlap[open]>
   .lnow{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
   .lrow .rowacts button,.lrow .rowacts a.btn,.lfilters button.hf{min-height:44px}.lrow .rowacts a.btn{display:inline-flex;align-items:center}
   .lexp-cols{grid-template-columns:minmax(0,1fr)}.lhelp>summary{width:44px;height:44px}
+  .lrow:has(>.lopen[aria-expanded=true])>.ltrack{display:none}.lstory{gap:2px 10px}
 }
 /* Norn look: square corners, the woven panel frame stays on the group (theme in the frame + style only) */
 :root.norn .lgroup,:root.norn .ltile,:root.norn .bd,:root.norn .pace,:root.norn .waits,:root.norn .ebar,:root.norn .fl-run,:root.norn .lhelp>summary,:root.norn .lhelp>div,:root.norn .lrow .rowacts a.btn{border-radius:0}
 :root.norn .ltrack i{border-radius:0}:root.norn .lgh{font-family:var(--pix);font-weight:400}
 /* fair-slots item 3: a lane run's priority + fill position (pages/lanes.mjs prioChip) in the row head; the default P2 is faded */
 .chip.prio{font-family:ui-monospace,Consolas,monospace;box-shadow:inset 0 0 0 1px var(--line)}.chip.prio.dflt{opacity:.6;font-style:italic}
-/* lane-outputs: what happens next under the now line; the lane's details above the board and a notes file opened in place */
+/* lane-outputs: what happens next under the now line; the lane's details inside its open row and a notes file opened in place */
 .lane-up{margin-top:2px;overflow-wrap:anywhere}.lhead .pl-prio{font-size:12px;padding:0 2px;max-width:56px}
 .lane-next{margin-top:3px;display:flex;flex-wrap:wrap;gap:4px}.lane-next .chip{white-space:normal}.lane-status{margin-top:2px;max-width:46ch;overflow-wrap:anywhere}button.chip.lnk{cursor:pointer;border:0;font:inherit}
-.lane-det{min-width:0;overflow-wrap:anywhere;margin-bottom:12px}.lane-det-head{display:flex;justify-content:space-between;align-items:center;gap:8px}.lane-det-head h3{margin:0}.lane-det h4{margin:12px 0 4px;font-size:13px}.lane-det ul{margin:0;padding-left:18px}.lane-det li{margin:2px 0}.lane-files li.on{font-weight:600}.lane-find{border-left:3px solid var(--accent);padding-left:10px}.lane-find table,.fileview .md table{display:block;overflow-x:auto;max-width:100%}
+.lane-det{min-width:0;overflow-wrap:anywhere;margin-top:10px;padding-top:4px;border-top:1px solid var(--line)}.lane-det h4{margin:12px 0 4px;font-size:13px}.lane-det ul{margin:0;padding-left:18px}.lane-det li{margin:2px 0}.lane-files li.on{font-weight:600}.lane-find{border-left:3px solid var(--accent);padding-left:10px}.lane-find table,.fileview .md table{display:block;overflow-x:auto;max-width:100%}
 .fileview{margin-top:12px;min-width:0}.fileview-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px}.fileview-head .inspath{flex:1;min-width:0;overflow-wrap:anywhere}.fileview-img{max-width:100%;height:auto;display:block}.fileview .md pre{overflow-x:auto;max-width:100%}.fileview-src{max-height:70vh;overflow:auto}
 /* the Branches / Worktrees sub-views (pages/lanes.mjs branchesPart): one table, a card per row under 700 px */
 .brtab .brname{overflow-wrap:anywhere;min-width:180px}.brtab .brwhy{white-space:normal;max-width:260px}.brtab .brpath{overflow-wrap:anywhere}.brfilters{flex-wrap:wrap}.brfilters select{max-width:100%}
 @media (max-width:700px){.brtab thead{display:none}.brtab tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px 10px;padding:8px 10px;border-bottom:1px solid var(--line)}.brtab td{border:0;padding:0;min-width:0;overflow-wrap:anywhere;white-space:normal}.brtab .brname{grid-column:1/-1;min-width:0}.brtab td[data-label]::before{content:attr(data-label);display:block;font-size:11px;color:var(--mute)}.brtab .brname::before{display:none}.brtab .brwhy{max-width:none}.brtab td:last-child{grid-column:1/-1}}
 /* owner 2026-11-23: who runs the lane (pages/lanes.mjs whoLine) under the now line; the executor + model chip wraps to its own line on a phone */
 .lwho{margin-top:2px;display:flex;flex-wrap:wrap;align-items:center;gap:0 4px;min-width:0;overflow-wrap:anywhere}.lwho .chip{white-space:normal}
-.lane-det-head .xclose,.fileview-head .xclose{margin-left:auto}
+.fileview-head .xclose{margin-left:auto}

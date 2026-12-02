@@ -69,7 +69,9 @@ test('the Lanes rows: a type chip naming its signal and the output in words; the
     const ALL = LANE_SHOW.map(g => g[0]), html = renderTab('lanes', { lanes }, { project: 'kestrel', now: Date.now(), laneShow: ALL }), row = n => html.match(new RegExp(`id="lane-${n}"[^]*?</article>`))?.[0];
     // the type is a quiet word by the name (its signal the title); "no type" shows once, as a filter count (SPEC 4.2 item 4)
     assert.match(row('gen'), /<span class="ltype small mute" title="type from RUN-\d+: stage S1">build<\/span>/);
-    assert.match(row('gen'), /<div class="lane-kind small"><a class="lane-out" href="https:\/\/github.com\/example\/kestrel\/pull\/18" target="_blank" rel="noopener">code → PR to example\/kestrel · PR #18 open<\/a><\/div>/);
+    // ui-pass S4: where the output goes is the story's Landed line - the deliverable's track when it has one (the PR said once), else the words
+    assert.match(row('gen'), lanes.find(l => l.name === 'gen').dlv ? /<div class="ls-landed"><dt>Landed<\/dt><dd>[^]*?class="ltrack"/
+      : /<div class="ls-landed"><dt>Landed<\/dt><dd><a class="lane-out" href="https:\/\/github.com\/example\/kestrel\/pull\/18" target="_blank" rel="noopener">code → PR to example\/kestrel · PR #18 open<\/a>/);
     assert.match(row('sketch'), /title="type from RUN-\d+: agent planner">design<\/span>[^]*<span class="lane-out">documents → [^<]*notes\/sketch\/ \(not in git; backed up only if the ledger is on\)<\/span>/);
     assert.doesNotMatch(row('seabed'), /no type/, 'no amber "no type" chip on the row');
     assert.match(html, /data-type="no type" aria-pressed="false">no type <b>2<\/b>/, 'seabed and render, counted once in the filter');
@@ -92,9 +94,9 @@ test('the Runs page: a row\'s lane - a worker (lane · stage, linked to its row)
   const html = renderTab('runs', { tree }, { project: 'kestrel', now: Date.now() }), node = id => html.split('id="node-').find(x => x.startsWith(`${id}"`));
   // a8b060ac: Runs is one table again (a row's cells are <td>), and the run document is the drawer of the picked row (ctx.run)
   assert.match(node('RUN-7'), /<td class="rlane" data-label="lane"><a class="lanelink" data-act="rid" data-rid="L:gen" href="\?project=kestrel&tab=lanes&show=needs,running,stopped,waiting,land,away,parked,today,old,archived">gen<\/a> · S1<\/td>/);
-  // ff1f96e9 (R1): the run cell holds the id, the agent cell the dwarf
-  assert.match(node('RUN-7'), /<td class="rwho" data-label="run"><span class="id">RUN-7<\/span> <\/td>\s*<td class="ragent" data-label="agent"> <b class="aname" data-dwarf="oin">Óin<\/b><\/td>/);
-  assert.match(node('RUN-8'), /<td class="rwho" data-label="run"><span class="id">RUN-8<\/span> <\/td>\s*<td class="ragent" data-label="agent"> <span class="mute">merge<\/span><\/td>/, 'no dwarf: the kind word');
+  // ff1f96e9 (R1): the run cell holds the id (ui-pass S5: and its Feed cue), the agent cell the dwarf
+  assert.match(node('RUN-7'), /<td class="rwho" data-label="run"><span class="id">RUN-7<\/span> <button class="lnk rcue" data-act="run-feed"[^>]*>Feed ›<\/button> <\/td>\s*<td class="ragent" data-label="agent"> <b class="aname" data-dwarf="oin">Óin<\/b><\/td>/);
+  assert.match(node('RUN-8'), /<td class="rwho" data-label="run"><span class="id">RUN-8<\/span> <button class="lnk rcue" data-act="run-feed"[^>]*>Feed ›<\/button> <\/td>\s*<td class="ragent" data-label="agent"> <span class="mute">merge<\/span><\/td>/, 'no dwarf: the kind word');
   assert.match(renderTab('runs', { tree }, { project: 'kestrel', now: Date.now(), run: 'RUN-7' }), /id="run-doc" data-run="RUN-7"[^]*?<span class="mute">helpers<\/span><span>1, 1,200 tok<\/span>/, 'the helpers in the run document');
   assert.match(node('RUN-8'), /<span class="chip done">done<\/span>[^]*?<td class="rlane" data-label="lane"><a [^>]*>gen<\/a> · MERGE<\/td>/);
   assert.match(node('RUN-9'), /<td class="rlane" data-label="lane">check-in<\/td>/);
@@ -124,7 +126,7 @@ test('the browser at 390 px: Lanes (objective + links, type + output, the type f
     // MAIL-29: the type filter - a tap keeps one type and writes it to the URL; still no sideways scroll
     assert.ok(await pg.until(`!!document.querySelector('[data-act="lane-type"][data-type="build"]')`, 30000), 'the type chips show');
     await pg.ev(`document.querySelector('[data-act="lane-type"][data-type="build"]').click()`);
-    assert.ok(await pg.until(`location.search.includes('&type=build') && !document.querySelector('#lane-seabed') && !!document.querySelector('#lane-gen .lane-kind')`, 30000), 'the filter keeps build lanes, in the URL');
+    assert.ok(await pg.until(`location.search.includes('&type=build') && !document.querySelector('#lane-seabed') && document.querySelector('#lane-gen .ltype')?.textContent === 'build'`, 30000), 'the filter keeps build lanes, in the URL');   // ui-pass S4: the output words moved into the story's Landed line, so the kept row is known by its type
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll with the type line and the filter');
     await pg.go(`${f.url}/?project=kestrel&tab=runs`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'runs' && !!document.querySelector('#node-RUN-3 .rlane a')`, 90000), 'a Runs row shows its lane');
