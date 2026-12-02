@@ -37,8 +37,9 @@ export function eslintConfig({ rules = {}, repo = false }) {
 // RM-26 S6: a command rule's argv runs in this process, not as a node CLI child per check; `norn gen --check` (K14) is the one slop command
 const COMMANDS = { gen: (args, o) => gen({ check: args.includes('--check'), ...o }) };
 export const toolCache = (env = process.env) => path.join(metaRoot(env), 'state', 'tools');
-// DEC-a-810: a test process installs no tool from the network (the test runners and tests/helpers/tmp.mjs set it; tests/slop-secrets
-// owns the one real install). The install step throws at once, naming the rule: a fixture that reaches one is a red on every machine.
+// DEC-a-810: a test process installs no tool from the network (the test runners and tests/helpers/tmp.mjs set it; two tests own a real
+// install: tests/slop-secrets the scanner, tests/code-graph-grade the grade set). The install step throws at once, naming the rule:
+// a fixture that reaches one is a red on every machine.
 const noInstall = env => env.NORN_NO_TOOL_INSTALL === '1';
 const refused = (set, home) => new Error(`${set} is not in the tool cache (${home}) and this process installs nothing from the network (NORN_NO_TOOL_INSTALL: a test installs no tool, DEC-a-810)`);
 
