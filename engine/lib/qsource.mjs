@@ -73,10 +73,12 @@ export function inlineAlts(text) {
 // recommendation; "X: Y (default) or Z?" is its two alternatives, the marked one recommended. Narrow on purpose: an open question is not
 // always yes / no, so any other line (no "?", two questions, three alternatives, no mark, no colon) stays without options.
 const YESNO = /^([^?]+\?)\s*(Recommended|Not recommended|I would do this)?\.?\s*$/i, TWO = /^(.+):\s+([^?]+)\?\s*$/, PMARK = /\s*\((?:default|recommended)\)/i;
+// a question that asks for a thing, not for a yes ("Which cap?", "The cap: what should it be?") gets no yes / no
+const WH = /^\W*(?:what|which|who|whom|whose|where|when|why|how)\b|[:,]\s*(?:what|which|who|where|when|why|how)\b[^:,]*\?$/i;
 function plainAlts(text) {
   const t = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim();
   const y = YESNO.exec(t);
-  if (y && !/\sor\s/i.test(y[1])) return { head: y[1].trim(), alts: [{ key: 'yes', text: 'yes' }, { key: 'no', text: 'no' }], rec: y[2] ? (/^not/i.test(y[2]) ? 'no' : 'yes') : null };
+  if (y && !/\sor\s/i.test(y[1]) && !WH.test(y[1])) return { head: y[1].trim(), alts: [{ key: 'yes', text: 'yes' }, { key: 'no', text: 'no' }], rec: y[2] ? (/^not/i.test(y[2]) ? 'no' : 'yes') : null };
   const m = TWO.exec(t), parts = m && !/[,;]/.test(m[2].replace(/\([^()]*\)/g, '')) ? m[2].split(/\s+or\s+/i) : [];
   if (parts.length !== 2 || parts.filter(p => PMARK.test(p)).length !== 1) return null;
   const alts = parts.map((p, i) => ({ key: 'ab'[i], text: p.replace(PMARK, '').trim() }));

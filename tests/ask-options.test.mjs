@@ -150,3 +150,8 @@ test('ownerAsks: the two "Open for the owner" lines of RUN-a-2589 reach the Inbo
   assert.equal(asks.length, 2);
   assert.deepEqual(asks.map(a => a.options.map(o => [o.key, o.text, o.rec])), [[['yes', 'yes', true], ['no', 'no', false]], [['a', '3', true], ['b', '0 (Fable never by escalation)', false]]]);
 });
+
+test('S3: a question that asks for a thing gets no yes / no', () => {
+  for (const l of ['Which cap do you want for the lane?', '3. What should the ceiling be?', 'How many runs may a lane hold?', 'The cap: which of the two rows applies?']) assert.equal(inlineAlts(l), null, l);
+  assert.deepEqual(inlineAlts('Drop the unused overview route?').alts.map(a => a.key), ['yes', 'no']);
+});
