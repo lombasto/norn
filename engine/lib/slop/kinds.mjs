@@ -376,8 +376,9 @@ function sideDefs(rule, ctx, side, memo) {
 }
 /** the starts of a side: each changed file's definition holding a process start (top level: none), keyed file:qual; asked: only these keys */
 function hotStarts(rule, ctx, side, memo, asked) {
-  const want = k => !asked || asked.has(k), at = new Map(), { texts, defs } = sideDefs(rule, ctx, side, memo);
   const re = new RegExp(String.raw`(?<![\w$])(?<!function\s+)(${rule.calls.map(c => c.replace(/\W/g, '')).join('|')})\s*\(`, 'g');
+  if (!memo[side] && !sideFiles(rule, ctx, side, e => isJs(e.path)).some(x => x.text.match(re))) return [];   // no start in the text: no norn-code run (~3 s of spawns)
+  const want = k => !asked || asked.has(k), at = new Map(), { texts, defs } = sideDefs(rule, ctx, side, memo);
   for (const [file, ds] of defs) for (const m of masked(texts.get(file), ['code'], file).matchAll(re)) {
     const line = lineAt(texts.get(file), m.index), d = inner(ds, line), k = d && `${file}:${short(d)}`;
     if (d && want(k)) (at.get(k) || at.set(k, { key: k, def: d, sink: m[1], file, lines: [] }).get(k)).lines.push(line);
