@@ -10,7 +10,7 @@ import { parseLcov } from '../engine/lib/codeuselcov.mjs';
 
 const FIX = path.join(import.meta.dirname, 'fixtures', 'codeuse', 'lcov'), read = n => fs.readFileSync(path.join(FIX, n), 'utf8');
 
-test('cargo llvm-cov --lcov (CRLF, absolute Windows paths): functions with their lines and counts, the measured lines, a crate outside the repo left out', () => {
+test('cargo llvm-cov --lcov (absolute Windows paths): functions with their lines and counts, the measured lines, a crate outside the repo left out', () => {
   const r = parseLcov(read('rust.info'), { root: 'c:/games/hero/' });
   assert.deepEqual(Object.keys(r.files), ['src/main.rs']);
   assert.deepEqual(r.files['src/main.rs'], { f: [['_RNvCs1_4hero4main', 3, 1], ['_RNvCs1_4hero6unused', 9, 0]], b: [[3, 3, 1], [4, 4, 1], [5, 5, 2], [9, 9, 0], [10, 10, 0]] });
@@ -36,8 +36,8 @@ test('c8 --reporter=lcov (absolute / paths): one file named twice is summed, a p
   assert.equal(r.records, 3);
 });
 
-test('posix roots, a relative path climbing out, no SF at all', () => {
-  const r = parseLcov('SF:/srv/game/a.py\nDA:1,2\nend_of_record\nSF:../b.py\nDA:1,1\nend_of_record\nSF:c/d.py\nFN:2,f\nDA:2,0\nend_of_record\n', { root: '/srv/game' });
+test('posix roots, CRLF line ends, a relative path climbing out, no SF at all', () => {
+  const r = parseLcov('SF:/srv/game/a.py\r\nDA:1,2\r\nend_of_record\r\nSF:../b.py\nDA:1,1\nend_of_record\nSF:c/d.py\nFN:2,f\nDA:2,0\nend_of_record\n', { root: '/srv/game' });
   assert.deepEqual(r.files, { 'a.py': { f: [], b: [[1, 1, 2]] }, 'c/d.py': { f: [['f', 2, 0]], b: [[2, 2, 0]] } });
   assert.deepEqual(r.outside, ['../b.py']);
   assert.deepEqual(parseLcov('TN:x\nDA:1,1\n', { root: '/srv/game' }), { files: {}, outside: [], records: 0 });
