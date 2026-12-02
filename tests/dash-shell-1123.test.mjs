@@ -1,6 +1,6 @@
 // NORN-DASH-1123-SHELL (SPEC dash-owner-1123 s.5, 6, 7, 9, 10): the wiring lane - Talk becomes Controller (one name: label, id, URL), the
 // Tests and Code pages wired and served, /api/source (was /api/tests/source), the close icon on every drawer, home names saved and shown,
-// the header's per-project running / cap / reserve (never the machine sum), and the queue entries' agent + priority.
+// the header's per-project running (never the machine sum; its cap / reserve are the Workers box's since header-agents S6), and the queue entries' agent + priority.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -105,20 +105,24 @@ test('H5: POST /api/sync/name names a home on the claims ref; /api/strip then ca
   } finally { await f?.done(); }
 });
 
-test('W1-W4: the strip shows the page project\'s running / cap / reserve, never the machine sum; the merge slot reserved; the pool says "not counted"', async () => {
-  const s = { running: { claude: { n: 3, cap: 8 }, merge: { n: 1, cap: 1, reserved: true }, codex: { n: 0, cap: 2 }, share: { reserve: 2, ceiling: null } }, usage: {}, checkin: {}, needs_you: 0 };
-  const html = renderStatus(s, { project: 'kestrel', now: 0 });
-  assert.match(html, /kestrel: <b>3 running<\/b> · cap any · reserve 2/, 'W2: reserve 2, no ceiling = any');
-  assert.doesNotMatch(html, /\/ 10\b|\/ 11\b/, 'W1: no claude cap + codex cap sum');
-  assert.match(html, /merge <b>1<\/b> \/ 1 reserved/, 'W4: the merge slot as reserved');
-  assert.match(renderStatus({ ...s, running: { ...s.running, share: { reserve: 0, ceiling: 3 } } }, { project: 'kestrel' }), /kestrel: <b>3 running<\/b> · cap 3 · reserve 0/);
+test('W1-W4: the strip shows the page project\'s n running, never the machine sum; its cap, reserve and merge slot are the Workers box\'s (header-agents S6)', async () => {
+  const s = { projects: ['kestrel'], running: { claude: { n: 3, cap: 8 }, merge: { n: 1, cap: 1, reserved: true }, codex: { n: 0, cap: 2 } }, usage: {}, checkin: {}, needs_you: 0, strip: { parked: 2, queued: 0 } };
+  for (const look of ['classic', 'norn']) {
+    const html = renderStatus(s, { project: 'kestrel', now: 0, look });
+    assert.match(html, /kestrel: <b>3 running<\/b><\/a>/, `${look}: n running, nothing after it`);
+    assert.doesNotMatch(html, /\/ 10\b|\/ 11\b/, 'W1: no claude cap + codex cap sum');
+    assert.doesNotMatch(html, /cap any|cap \d|reserve|merge/, `${look}: SPEC F7 - the strip no longer repeats cap · reserve · merge`);
+  }
+  assert.match(renderStatus(s, { project: 'kestrel', look: 'norn' }), /<b>Verdandi<\/b><span><a [^>]*>kestrel: <b>3 running<\/b><\/a> · 2 parked<\/span>/, 'Verdandi keeps n running and parked');
+  assert.match(renderStatus({ ...s, projects: ['kestrel', 'other'] }, { project: 'all' }), /">3 running<\/b>|"><b>3 running<\/b>/, 'every project: no name before it');
   const f = await fixture();
   try {
     const b = JSON.parse(fs.readFileSync(f.budgetFile, 'utf8'));
     fs.writeFileSync(f.budgetFile, JSON.stringify({ ...b, project_workers: { kestrel: { reserve_claude_workers: 2 } } }));
-    const r = (await f.get('/api/strip?project=kestrel')).data.running;
-    assert.deepEqual(r.share, { reserve: 2, ceiling: null }, 'no project ceiling = null (any)');
-    assert.equal(r.merge.reserved, true);
+    const d = (await f.get('/api/strip?project=kestrel')).data;
+    assert.ok(!('share' in d.running) && !('pool' in d), 'the old share / pool payload is gone');
+    assert.equal(d.headcount.norn.projects.find(p => p.project === 'kestrel').reserve, 2, 'the reserve is in headcount, where the Workers box reads it');
+    assert.equal(d.running.merge.reserved, true);
   } finally { await f.done(); }
   const idx = fs.readFileSync(path.join(DASH, 'index.html'), 'utf8');   // header-agents S5: the Workers box replaced the picker and the pool line
   assert.match(idx, /paintWorkers\(\); setHomeNames/); assert.doesNotMatch(idx, /id="project"|id="pool"|#project|#pool|poolLine/);

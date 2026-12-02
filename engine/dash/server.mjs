@@ -993,8 +993,7 @@ export function createDashboard(o) {
   // merge-slot: the Claude pool as the fill splits it - the merges in the merge slots (budget.merge_workers) apart from the lane workers
   const claudePool = (stages, m) => { const merge = Math.min(stages.filter(isLandingStage).length, mergeWorkers(m));
     return { claude: { n: stages.length - merge, cap: m.max_claude_workers ?? null }, merge: { n: merge, cap: mergeWorkers(m), reserved: mergeWorkers(m) > 0 } }; };
-  // dash-owner-1123 s.9: the page project's share of the Claude pool (Settings > Capacity; ceiling null = none set: any); s.6: the homes' names (sync.mjs's cache)
-  const stripShare = async p => { const b = JSON.parse((await readA(o.budgetFile, '{}')) || '{}'), sh = shareOf(b, p.name); return { reserve: sh.reserve, ceiling: Number.isInteger(b[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }; };
+  // dash-owner-1123 s.6: the homes' names (sync.mjs's cache)
   const homeNamesOf = async () => { const cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null; if (!cfg) return {}; try { return JSON.parse(await readA(path.join(cfg.dir, 'home-names.json'), '{}')) || {}; } catch { return {}; } };
   async function statusStrip(ps) {
     const m = policyOf(ps[0]), live = ps.flatMap(p => runsOf(st(p)).filter(r => r.state === 'running').map(r => ({ ...r, project: p.name })));
@@ -1003,23 +1002,16 @@ export function createDashboard(o) {
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
     const lanesRunning = ps.flatMap(p => lanes(p, false).filter(l => l.run_state === 'running' && l.text.startsWith('running')));
-    const headcount = await headcountOf();
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs,
-      running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null }, ...(ps.length === 1 ? { share: await stripShare(ps[0]) } : {}) },
+      running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null } },
       home_names: await homeNamesOf(),
-      pool: { ...await poolOf(), codex: headcount.norn.codex }, headcount,   // the present line's Codex number: the run records', every project (S5 draws the line from headcount)
+      headcount: await headcountOf(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
       usage: usage(ps[0], m), checkin: stripOf(ps, lanesRunning, m).checkin, strip: stripOf(ps, lanesRunning, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
       setup: ps.length === 1 ? setupOf(ps[0]) : null, slop: meterP ? meterView(meterP, { full: false }) : null };
   }
   // end statusStrip
-  // the header's worker pool, machine-wide (never the page's projects): the Claude worker slots in use of the cap (capacityOf, every
-  // project) + the agent CLI sessions on this computer (agentsSample: null = not counted yet)
-  async function poolOf() {
-    const c = await capacityOf();
-    return { claude: { using: c.rows.reduce((a, r) => a + r.using, 0), cap: c.cap }, sessions: agentsSample() };
-  }
   // header-agents S2 (SPEC-header-agents section 9): /api/strip's `headcount` - headcount.mjs counts, this reads what it counts over, on
   // fs.promises only (a GET never reads sync): every registered project's runs with their heartbeat times, share and pause (never the
   // page's projects), each other home's run copy of every synced project with its receipt (seen.json polled_at, the newest over the
