@@ -37,7 +37,7 @@ import { laneIndex } from '../lib/laneindex.mjs';
 import { lanePolicy, laneHooks, laneRulesFile, lanePathsFile, othersShipped } from '../lib/lifecycle.mjs';
 import { overlapFile, overlapOn, githubRepo } from '../lib/overlap.mjs';
 import { agentsTree, primeAgents, runTalked, tailA, RUN_WINDOWS, RUN_PARTS, windowMs, stopOf, endedAt } from '../lib/agents.mjs';
-import { runClosure, laneClosure, actedOn } from '../lib/closure.mjs';
+import { runClosure, laneClosure, laneSays, actedOn } from '../lib/closure.mjs';
 import { runProgress, workInit, onWork, mergeWork, sessionsOf, laneSteps } from '../lib/progress.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
 import { agentSessions } from '../lib/agentprocs.mjs';
@@ -59,7 +59,7 @@ import { gateFile } from '../lib/gate.mjs';
 import { newLaneAsync, LaneError } from '../lib/lanenew.mjs';
 import { proposalsOf, primeProposals } from '../lib/proposals.mjs';
 import { laneNow, lanePlan, laneAsks, lanePrs, ownerSummary, walkOutputs, groupOutputs, laneRuns, notesDirOf, lastRun, outcomeOf, NEXT_STATES } from '../lib/laneout.mjs';
-import { loadRoadmap, checkLinks, linkForm, refTerm, writeRoadmapViewAsync, roadmapViewPath, RoadmapError, dlvCopyRow } from '../lib/roadmap.mjs';
+import { loadRoadmap, itemsOf, checkLinks, linkForm, refTerm, writeRoadmapViewAsync, roadmapViewPath, RoadmapError, dlvCopyRow } from '../lib/roadmap.mjs';
 import { proposalOf, addRuleAsync, adoptDecideAsync, adoptApplyAsync, adoptCloseAsync, AdoptError, interviewOf, readExecutor, consentLine, ANSWER_KEYS, RULES_FILE, AGENT_FILES, laneNameOf } from '../lib/adopt.mjs';
 import { lanePaths } from '../lib/lanenew.mjs';
 import { loadMachine, loadProject, ConfigError } from '../lib/config.mjs';
@@ -670,9 +670,18 @@ export function createDashboard(o) {
     type: l.lane_type?.type ?? null, output: l.output?.text ?? null, stage: pg ? [l.stage ?? null, pg.run].filter(Boolean).join(' · ') : null, progress: pg ?? null, ...l.steps });
   async function withCards(p, rows) {
     // LANE-TRUTH: a shipped row has one state - no pace ("on track") or checklist ("1 of 7 items done · stopped") of its last run beside it
-    const items = st(p).items, pg = await progressOf(p, rows.filter(l => !l.shipped).map(l => l.run).filter(Boolean)), cl = await closureCtx(p);
+    const items = st(p).items, pg = await progressOf(p, rows.filter(l => !l.shipped).map(l => l.run).filter(Boolean)), cl = await closureCtx(p), sx = saysCtx(p, rows);
     return rows.map(l => { const g = pg.get(l.run), steps = laneSteps(l.name, items);
-      return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: items[l.run]?.data?.stage, steps }, g), closure: laneClosure(l.name, cl) }; });
+      return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: items[l.run]?.data?.stage, steps }, g), closure: laneClosure(l.name, cl), says: laneSays(l.name, { ...cl, ...sx }) }; });
+  }
+  // lane-words S1: what laneSays reads besides the closure - never awaited (a poll does not wait on a child): the fill walk's rows from the
+  // plan child (only while a lane has a queued run; null until its first answer), the PAUSED file, the derived roadmap items (the cached
+  // tree; its first build starts here, null until it is in: laneSays never says finished on a roadmap it has not read)
+  function saysCtx(p, rows) {
+    const pl = rows.some(l => ['queued', 'claimed'].includes(l.run_state)) ? planOf(p) : null;
+    const t = roadmapOf(p); if (t?.then) t.catch(() => { /* the next ask builds again */ });
+    const tree = t?.then ? rm.get(p.name)?.val ?? null : t;
+    return { queue: pl?.upnext ? pl.upnext.filter(u => u.terms).map(u => ({ id: u.id, ready: u.ready, terms: u.terms })) : null, pause: pauseOfP(p), roadmap: tree && !tree.error ? itemsOf(tree) : null };
   }
   // what happens next on a lane whose last run ended, in words (laneout.mjs laneNow: needs your input /
   // PR awaiting approval or merging when its checks pass / shipped / dropped / stages on the roadmap / not queued / ended without a result), the run's own last summary line and
@@ -864,8 +873,8 @@ export function createDashboard(o) {
     const cx = { items, facts, view, rows: view.rows, dlvs, live, cited: actedOn(Object.values(items)), now: Date.now() };
     ctxMemo.set(p.state, { s, key, cx }); return cx;
   }
-  // a lane (open, not archived) ready for archive, once per lane name: a ready run row offers Archive lane
-  const laneReadyOf = (p, cx) => { const m = new Map(); return n => { if (!m.has(n)) { const rec = cx.items[laneId(n, p.state)]; m.set(n, !!rec && rec.state !== 'archived' && laneClosure(rec, cx).nothing_lost); } return m.get(n); }; };
+  // a lane (open, not archived) that laneSays calls finished, once per lane name: its finished run row offers Archive lane (an act, never advice)
+  const laneReadyOf = (p, cx) => { const m = new Map(), sx = saysCtx(p, []); return n => { if (!m.has(n)) { const rec = cx.items[laneId(n, p.state)]; m.set(n, !!rec && rec.state !== 'archived' && laneSays(rec, { ...cx, ...sx }).archive); } return m.get(n); }; };
   // SPEC 2.3: the ended worker runs past the window whose work needs a look (dirty, lost, off main), from the records and branches.json only
   // (no transcript): oldest first, at most LOOK_MAX; the last one listed carries look_more (the page's "n more": the client keeps only the tree)
   const LOOK = ['dirty', 'lost', 'off-main'], LOOK_MAX = 50;

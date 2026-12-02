@@ -134,7 +134,8 @@ test('reviewKind / actedOn live in closure.mjs (the digest imports this copy)', 
 // ---------- lane-words S1 (owner 2026-12-02): the lane's one line - is it running; if not, why, and who moves it next ----------
 const laneRec = (o = {}) => ({ id: 'L:x', kind: 'lane', state: 'active', data: { name: 'x', worktree: 'C:/wt/x', branch: 'norn/x' }, history: [], ...o });
 const onMain = (sha = 'c'.repeat(40)) => ({ own: 3, on_main: 'yes', how: 'on main', took: { sha, at: AT, pr: null }, reachable: true });
-const item = (state, lane = 'x') => ({ id: 'RM-4', kind: 'item', state, data: { links: [`lane:${lane}`] } });
+// a derived roadmap item (roadmap.mjs itemsOf(buildTree)): its status is derive()'s, its links as stored
+const item = (status, lane = 'x') => ({ id: 'RM-4', kind: 'item', status, links: [`lane:${lane}`] });
 const says = (rs, o = {}) => laneSays('x', { items: items(...rs, laneRec()), rows: [branchRow()], now: NOW, ...o });
 const ruled = id => ({ run: 'RUN-90', data: { refs: [id], why: 'ok' } });
 const notQueued = (id, brief) => ({ id, kind: 'question', state: 'open', data: { lane: 'x', title: `${brief} not queued`, ask: { kind: 'not-queued', briefs: [brief] } }, history: [] });
@@ -155,6 +156,9 @@ test('lane words: a queued run Norn holds reads parked, names the hold, and Norn
   assert.match(after.words, /^parked: RUN-3 queued, waits for RUN-1\b/); assert.equal(after.who, 'norn');
   const lane = says([q], { queue: [{ id: 'RUN-3', ready: false, terms: ['collide: territory (src/a.rs) land-first: waits up to 30 min for S4 of lane y'] }] });
   assert.match(lane.words, /^parked: RUN-3 queued, waits .*lane y to land/);
+  // the fill walk not read yet (the dashboard's plan child still running): it says so; a PAUSED file that holds starts still names its setter
+  assert.equal(says([q]).words, 'parked: RUN-3 queued, its hold not read yet');
+  assert.deepEqual([says([q], { pause: { mode: 'queue', by: 'owner' } }).state, says([q], { pause: { mode: 'checkins', by: 'owner' } }).state], ['paused', 'parked']);
 });
 
 test('lane words: a queued run a person paused reads "paused by <who>" and that person moves it', () => {
@@ -183,30 +187,34 @@ test('lane words: a run lost, killed or red on its Done check reads failed and t
 
 test('lane words: the newest stage on main with a next one known (roadmap item open, or a brief not queued) reads idle', () => {
   const r = run('RUN-10', { review: ruled('DEC-9') }), f = facts({ 'RUN-10': onMain() });
-  const s = says([r], { facts: f, roadmap: [item('open')] });
+  const s = says([r], { facts: f, roadmap: [item('building')] });
   assert.deepEqual([s.state, s.words, s.who, s.archive], ['idle', 'idle: S1 landed as cccccccc, DEC-9; next stage not queued', 'controller', false]);
   assert.equal(says([r, notQueued('Q-11', 'task-x-S2-brief.md')], { facts: f, roadmap: [] }).state, 'idle');
 });
 
 test('lane words: finished only when the roadmap item is done or the lane dropped, nothing off main - the one state that offers Archive', () => {
   const r = run('RUN-12', { outcome: 'done' }), f = facts({ 'RUN-12': onMain() });
-  const s = says([r], { facts: f, roadmap: [item('done')] });
+  const s = says([r], { facts: f, roadmap: [item('shipped')] });
   assert.deepEqual([s.state, s.words, s.who, s.archive], ['finished', 'finished', 'owner', true]);
-  const off = says([r], { facts: f, roadmap: [item('done')], rows: [branchRow({ ahead: 2, merged: false })] });
+  const off = says([r], { facts: f, roadmap: [item('shipped')], rows: [branchRow({ ahead: 2, merged: false })] });
   assert.notEqual(off.state, 'finished'); assert.equal(off.archive, false);
   const d = run('RUN-13', { review: acted, drop: { why: 'not needed' } });
-  assert.equal(says([d], { facts: facts({ 'RUN-13': { own: 2, on_main: 'no' } }), roadmap: [item('open')] }).state, 'finished');
+  assert.equal(says([d], { facts: facts({ 'RUN-13': { own: 2, on_main: 'no' } }), roadmap: [item('building')] }).state, 'finished');
+  // the roadmap not read: never finished (no Archive) - the controller sees idle with the reason
+  const unread = says([r], { facts: f, roadmap: null });
+  assert.deepEqual([unread.state, unread.archive, unread.words], ['idle', false, 'idle: S1 landed as cccccccc; next stage unknown (the roadmap is not read yet)']);
+  assert.equal(says([r], { facts: f, roadmap: [item('building', 'other')] }).state, 'finished', "another lane's open item is not this lane's");
 });
 
 test('map-diag as it stood: a stopped stage ruled landed + the next stage queued and held by the rate cap is parked, never finished or archivable', () => {
   const a1 = run('RUN-600', { stage: 'A1', review: ruled('DEC-314') }), a2 = run('RUN-612', { state: 'queued', stage: 'A2' });
   const f = facts({ 'RUN-600': onMain('ce92d080' + '0'.repeat(32)) });
-  const s = says([a1, a2], { facts: f, roadmap: [item('open')], queue: [{ id: 'RUN-612', ready: false, terms: ['usage: RATE_OK=0'] }] });
+  const s = says([a1, a2], { facts: f, roadmap: [item('building')], queue: [{ id: 'RUN-612', ready: false, terms: ['usage: RATE_OK=0'] }] });
   assert.deepEqual([s.state, s.who, s.archive], ['parked', 'norn', false]);
   assert.equal(s.words, 'parked: RUN-612 queued, held by the usage rate cap; A1 landed as ce92d080, DEC-314');
   assert.doesNotMatch(saysLine(s), /finished|archive/i);
   // the minutes A2's brief existed and was not queued: idle, the controller moves it - never "ready for archive"
-  const gap = says([a1, notQueued('Q-80', 'task-map-diag-A2-brief.md')], { facts: f, roadmap: [item('open')] });
+  const gap = says([a1, notQueued('Q-80', 'task-map-diag-A2-brief.md')], { facts: f, roadmap: [item('building')] });
   assert.deepEqual([gap.state, gap.who, gap.archive, gap.words], ['idle', 'controller', false, 'idle: A1 landed as ce92d080, DEC-314; next stage not queued']);
 });
 
@@ -214,7 +222,7 @@ test('stance as it stood: the stopped ST2 run landed by a ruling says what lande
   const st2 = run('RUN-593', { stage: 'ST2', review: { run: 'RUN-602', data: { refs: ['RUN-530'] } }, extra: { landed: { why: 'DEC-302 14ddd04', sha: '14ddd04' } } });
   st2.history.push({ ev: 'landed', by: 'checkin', run: 'RUN-602', data: st2.landed });
   const st3 = run('RUN-530', { state: 'queued', stage: 'ST3' });
-  const s = says([st2, st3], { facts: facts({ 'RUN-593': onMain('14ddd04f' + '0'.repeat(32)) }), roadmap: [item('open')],
+  const s = says([st2, st3], { facts: facts({ 'RUN-593': onMain('14ddd04f' + '0'.repeat(32)) }), roadmap: [item('building')],
     queue: [{ id: 'RUN-530', ready: false, terms: ['cap max_claude_workers: kept for RUN-612 (fill order per cap)'] }] });
   assert.deepEqual([s.state, s.who], ['parked', 'norn']);
   assert.equal(s.words, 'parked: RUN-530 queued, held by the slots; ST2 landed as 14ddd04, DEC-302');

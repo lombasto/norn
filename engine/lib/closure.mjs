@@ -20,6 +20,7 @@
 import { normRepo } from './records.mjs';
 import { says as plural } from './collide.mjs';
 import { firstReason } from './waitwords.mjs';
+import { holdsStarts } from './pausemode.mjs';
 
 const ENDED = ['exited', 'killed', 'lost'];
 const LIVE = ['running', 'queued', 'claimed'];
@@ -214,9 +215,11 @@ const RULING = /\b(?:DEC|DIR)-(?:[a-z][a-z0-9]{0,15}-)?\d+\b/;
 const firstLine = s => String(s ?? '').split(/\r?\n/)[0].replace(/\s+/g, ' ').trim();
 const short = (s, n = 100) => { const t = firstLine(s); return t.length > n ? `${t.slice(0, n - 3)}...` : t; };
 // the fill walk's first reason for a queued run (waitwords.mjs firstReason: what only you can clear first) -> { words, who } | { paused }
+// no row (the walk not read yet, or not for this run): a PAUSED file that holds starts still names its setter; else the hold is unread
 function holdOf(row, pause) {
-  const f = row && !row.ready ? firstReason(row) : null;
-  if (!f) return { words: row?.ready ? 'starts at the next fill' : null, who: 'norn' };
+  if (!row) return holdsStarts(pause) ? { paused: true, by: pause.by ?? null } : { words: 'its hold not read yet', who: 'norn' };
+  const f = row.ready ? null : firstReason(row);
+  if (!f) return { words: row.ready ? 'starts at the next fill' : null, who: 'norn' };
   if (f.code === 'paused') return { paused: true, by: pause?.by ?? null };
   if (f.code === 'usage') return { words: /RATE_OK=0/.test(f.term) ? 'held by the usage rate cap' : `held by the usage guard (${f.text.replace(/^held: /, '')})`, who: 'norn' };
   if (SLOT_CODES.includes(f.code)) return { words: 'held by the slots', who: 'norn' };
@@ -230,11 +233,13 @@ function landedOf(r, cl) {
   return { run: r.id, stage: r.data?.stage ?? null, sha: r.landed?.sha ?? (git === 'main' ? null : git), ruling };
 }
 const landedWords = l => `${l.stage ?? l.run} landed ${l.sha ? `as ${l.sha}` : 'on main'}${l.ruling ? `, ${l.ruling}` : ''}`;
-const linksLane = (i, name) => (i.data?.links || []).some(x => x === `lane:${name}` || String(x).endsWith(`/${name}`) && String(x).startsWith('lane:'));
+const linksLane = (i, name) => (i.links || []).some(x => x === `lane:${name}` || String(x).endsWith(`/${name}`) && String(x).startsWith('lane:'));
+const ROAD_DONE = ['shipped', 'dropped'];   // roadmap.mjs derive: the item's work is out (or given up); any other status = still open
 /**
  * laneSays(lane, { ...laneClosure's ctx, queue (the fill walk's rows: runs.mjs readiness [{ id, ready, terms }]) | null, pause (pausemode.mjs
- * readPause) | null, roadmap (the roadmap's item records [{ id, state, data.links }]) | null }) -> { lane, state, words, who, run, landed, archive }.
- * who: nobody | norn | controller | owner | the person who paused; archive: true only when finished.
+ * readPause) | null, roadmap (the derived items, roadmap.mjs itemsOf(buildTree): [{ id, links, status }]; [] = the project has none; null = not
+ * read: never finished then) }) -> { lane, state, words, who, run, landed, archive }. who: nobody | norn | controller | owner | the person who
+ * paused | unrecorded; archive: true only when finished.
  */
 export function laneSays(lane, ctx = {}) {
   const ix = indexOf(ctx.items), c = laneClosure(lane, ctx), name = c.lane, mine = (ix.byLane.get(name) || []).filter(r => r.data?.role !== 'helper' && r.data?.kind !== 'checkin');
@@ -251,21 +256,23 @@ export function laneSays(lane, ctx = {}) {
   }
   const qn = ix.all.filter(i => i.kind === 'question' && i.state === 'open' && i.data?.lane === name);
   const ownerQ = qn.find(i => i.data?.owner_only), notQueued = qn.some(i => i.data?.ask?.kind === 'not-queued');
-  const rm = (Array.isArray(ctx.roadmap) ? ctx.roadmap : Object.values(ctx.roadmap || {})).filter(i => i.kind === 'item' && linksLane(i, name));
-  const nextKnown = notQueued || rm.some(i => i.state === 'open'), atRisk = ['dirty', 'off-main', 'lost'].includes(c.cell_state);
+  const road = Array.isArray(ctx.roadmap) ? ctx.roadmap.filter(i => linksLane(i, name)) : null;
+  const nextKnown = notQueued || !!road?.some(i => !ROAD_DONE.includes(i.status)), atRisk = ['dirty', 'off-main', 'lost'].includes(c.cell_state);
   if (!last) return out('idle', `idle: no run yet${nextKnown ? '; next stage not queued' : ''}`, 'controller');
   const kill = lastEv(last, ['kill']), oc = last.end?.outcome;
   const failed = last.state === 'lost' ? 'lost (no heartbeat)' : last.state === 'killed' ? `killed${kill?.by ? ` by ${kill.by}` : ''}`
     : last.end?.dod?.ok === false ? short(last.end.why ?? 'Done check failed') : !['done', 'stopped', 'handoff'].includes(oc) ? `ended without a result (${oc ?? 'no outcome'})` : null;
   if (failed) return out('failed', `${last.id} failed: ${failed}`, 'controller', last.id);
   const dropped = !!last.drop || c.state === 'dropped', word = oc === 'handoff' ? 'handed off' : oc;
-  const ruled = !!last.landed || !!landed?.ruling || cl?.reviewed?.kind === 'acted', onMain = !!landed || cl?.own?.on_main === 'none';
+  const ruled = !!last.landed || (cl?.reviewed?.refs || []).some(x => RULING.test(x)) || cl?.reviewed?.kind === 'acted', onMain = !!landed || cl?.own?.on_main === 'none';
   if (oc !== 'done' && !dropped && !(ruled && onMain)) {
     const wait = ownerQ ? { w: `waits for YOU: ${ownerQ.id}`, who: 'owner' } : { w: "waits for the controller's ruling", who: 'controller' };
     return out('stopped', `${last.id} ${word}: ${short(last.end?.why ?? 'no reason given')}; ${wait.w}${tail}`, wait.who, last.id);
   }
   if (atRisk || (oc === 'done' && !onMain && !dropped)) return out('stopped', `${last.id} ${word}: ${c.words ?? cl?.words ?? 'not checked against git yet'}`, cl?.state === 'carried' ? 'norn' : 'controller', last.id);
-  if (!dropped && nextKnown) return out('idle', `idle: ${landed ? landedWords(landed) : `${last.data?.stage ?? last.id} made no commit`}; next stage not queued`, 'controller', last.id);
+  const done = landed ? landedWords(landed) : `${last.data?.stage ?? last.id} made no commit`;
+  if (!dropped && nextKnown) return out('idle', `idle: ${done}; next stage not queued`, 'controller', last.id);
+  if (!dropped && !road) return out('idle', `idle: ${done}; next stage unknown (the roadmap is not read yet)`, 'controller', last.id);
   return out('finished', 'finished', 'owner', last.id);
 }
 
