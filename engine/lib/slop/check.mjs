@@ -12,7 +12,7 @@ import { globToRe } from '../dlvgit.mjs';
 import { runTool, PARSE, SCANNERS } from './tools.mjs';
 import { norm, lineAt, lineText, isReason, prefix } from './scan.mjs';
 import { packOf, PACKS, LINTERS, masked } from './lang/index.mjs';
-import { lint, ast, dup, exportsKind, refs, depLock, companion } from './kinds.mjs';
+import { lint, ast, dup, exportsKind, refs, depLock, companion, hotpath } from './kinds.mjs';
 import { model, SECRETS_RULE } from './voice.mjs';
 import { registerKind, loadRegister, registerFile } from './register.mjs';
 import { graphAt, cycles, ALL_KINDS, LOAD_KINDS } from '../codegraph.mjs';
@@ -23,13 +23,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const RULES_DIR = path.join(HERE, 'rules');
 export const LEVELS = ['BLOCK', 'WARN', 'TREND', 'LIST'];
 // RM-45 (audit REPORT sec. 6): the parameters a project may patch per kind (overrides.json), and the kinds a project rule
-// (P-*.json) may use; a rule's text (patterns, ast match data, its lint rules, the cited ids) is never a param. The engine-only kinds (diff-check, command, dup, exports, refs, register, companion, waivers) are code over the whole tree, and
+// (P-*.json) may use; a rule's text (patterns, ast match data, its lint rules, the cited ids) is never a param. The engine-only kinds (diff-check, command, dup, exports, refs, register, companion, hotpath, waivers) are code over the whole tree, and
 // `command` runs a program: a project file can switch and relevel them, never write one.
 export const KIND_PARAMS = {
   'diff-check': [], pattern: ['files', 'exclude', 'in', 'unless', 'shadow_langs'], lint: ['files', 'exclude', 'levels', 'shadow_rules'], shim: ['files', 'exclude'],
   ast: ['files', 'exclude', 'reason', 'shadow_langs', 'allow'], imports: ['roots', 'files', 'exclude', 'forbid', 'bare', 'manifests', 'vendor', 'shadow_langs'], command: [], junk: ['patterns', 'max_bytes', 'allow'],
   dup: ['roots', 'files', 'exclude', 'groups', 'min_chars', 'min_tokens', 'max_lines', 'shadow_langs'], exports: ['roots', 'files', 'exclude', 'search', 'tests', 'tests_level', 'entry', 'shadow_langs'], refs: ['files', 'exclude'],
-  model: ['files', 'exclude'], suppress: ['files', 'exclude', 'reason'], register: ['files'], companion: ['files', 'exclude', 'min_shared', 'min_share', 'partners_exclude'], waivers: [],
+  model: ['files', 'exclude'], suppress: ['files', 'exclude', 'reason'], register: ['files'], companion: ['files', 'exclude', 'min_shared', 'min_share', 'partners_exclude'], hotpath: ['files', 'exclude', 'depth'], waivers: [],
 };
 const PROJECT_KINDS = ['pattern', 'junk', 'imports', 'ast', 'lint'];
 
@@ -49,6 +49,7 @@ function checkRule(r, f) {
   if (['imports', 'dup', 'exports'].includes(r.kind) && !(r.shadow_langs || []).every(p => PACKS[p])) throw new Error(`${f}: shadow_langs names packs (${Object.keys(PACKS).join(' | ')})`);
   if (r.kind === 'ast' && !astData(r)) throw new Error(`${f}: an ast rule is ast-grep match data (tool ast-grep): see rules/README.md`);
   if (r.kind === 'model' && (typeof r.question !== 'string' || !r.question.trim() || (r.on || []).some(o => !['code', 'tests'].includes(o)))) throw new Error(`${f}: a model rule asks a question in plain words; on lists code and / or tests`);
+  if (r.kind === 'hotpath' && !(strings(r.calls) && strings(r.handlers) && r.handlers.every(h => h.includes(':')) && Array.isArray(r.defs) && r.defs.every(d => typeof d === 'string' && d.includes(':')) && Number.isInteger(r.depth) && r.depth >= 2)) throw new Error(`${f}: a hotpath rule names its calls (names), defs and handlers (file:name) and a depth of 2 or more`);
   if (!EXPLAIN.every(k => typeof r.explain?.[k] === 'string' && r.explain[k].trim())) throw new Error(`${f}: a rule explains itself (RM-27): explain.${EXPLAIN.join(' / explain.')} in plain words`);
   if (r.key && r.key !== 'match') throw new Error(`${f}: key is "match" or absent (the line)`);
   return r;
@@ -281,6 +282,7 @@ const DETECT = {
   model,
   register: registerKind,
   companion,
+  hotpath,
   // K10 (roots + forbid: layers and cycles) and K20 (bare / manifests / vendor: the dependency lock), each part when its params are set
   imports: (rule, ctx) => {
     const touched = rule.roots && ctx.entries.some(e => rule.roots.some(r => (e.path || '').startsWith(r) || (e.old || '').startsWith(r)));

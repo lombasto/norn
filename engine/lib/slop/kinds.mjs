@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { PARSE } from './tools.mjs';
 import { LINTERS, packOf, masked, commentsIn } from './lang/index.mjs';
 import { readSignals } from '../codesignals.mjs';
-import { graphAt, symbols, defsByHash, references } from '../codegraph.mjs';
+import { graphAt, symbols, defsByHash, references, callers } from '../codegraph.mjs';
 import { CODE, classify, exportsOf, helpers, isJs, isReason, lineAt, lineText, norm, usesOf } from './scan.mjs';
 
 const SIDE_KEY = { head: 'path', base: 'old' };
@@ -334,4 +334,59 @@ export function companion(rule, ctx) {
         msg: `${e.path} usually changes with ${p.file} (${p.shared} of ${x.landings} landings); ${p.file} is not in this branch (${s.basis} from git at ${s.sha})` }));
   });
   return { head, base: [] };
+}
+
+// ---------- hotpath (HP1, RM-b-83): a chain of calls from a dashboard request handler to a process start or a whole event-log read ----------
+// The code graph's callers() walks up from each sink: a definition of `defs` (file:name: the log reads, always walked), and each
+// definition holding a call to one of `calls` (the process starts: external, no definition to ask for) in a file the branch changes -
+// a walk costs ~2 s and the tree holds ~100 such definitions, so an unchanged one is reached only through a changed caller's own walk
+// (docs/code-graph.md "Call edges"). A walk reaching a `handlers` definition is a chain, keyed by the sink, the definition holding it
+// and the one the handler calls - never a line, so a moved call is no new finding. Only sites the graph resolved to one definition
+// (FOLLOW, trust not below bar) are followed. A walk cut at the reader's row cap counts to its last whole depth, and a head chain
+// longer than the base's whole depth for its start is not judged: a cap never makes a finding new.
+const FOLLOW = new Set(['local', 'import', 'qualified', 'self']), CALLABLE = new Set(['function', 'method']);
+const short = d => d.qual.split('#').pop();
+function hotSide(rule, ctx, side, asked = null) {
+  const o = { state: ctx.state || null, repo: ctx.repo, at: atOf(ctx, side) }, tree = new Set(ctx.tree(side));
+  const starts = (rule.defs || []).filter(d => tree.has(d.split(':')[0]) && (!asked || asked.has(d))).map(d => ({ key: d, symbol: d, sink: d.split(':').pop(), depth: rule.depth }));
+  // the process starts: the sites in the side's copy of each changed file, each in its innermost function (top level: no walk)
+  const key = SIDE_KEY[side], re = new RegExp(String.raw`(?<![\w$])(?<!function\s+)(${rule.calls.map(c => c.replace(/\W/g, '')).join('|')})\s*\(`, 'g');
+  const mine = sideFiles(rule, ctx, side, e => isJs(e.path)), files = graphFiles(ctx, side, mine.map(x => x.file)), defs = defsOf(ctx, side, files), at = new Map();
+  for (const { file, text } of mine.filter(x => defs.has(x.file))) for (const m of masked(text, ['code'], file).matchAll(re)) {
+    const line = lineAt(text, m.index), d = defs.get(file).filter(x => CALLABLE.has(x.kind) && x.line <= line && line <= x.end_line).sort((a, b) => (a.end_line - a.line) - (b.end_line - b.line))[0];
+    const k = d && `${file}:${short(d)}`;
+    if (d && (!asked || asked.has(k)) && !at.has(k)) at.set(k, { key: k, symbol: d.id, sink: m[1], depth: rule.depth - 1, line, file });
+  }
+  starts.push(...at.values());
+  const isH = d => rule.handlers.includes(`${d.file}:${d.name}`), changed = new Set(ctx.entries.filter(e => e.status !== 'D' && e[key]).map(e => e.path)), whole = new Map(), chains = [];
+  for (const s of starts) {
+    const r = sure(callers({ ...o, symbol: s.symbol, depth: s.depth })), top = r.truncated ? Math.max(0, ...r.rows.map(x => x.depth)) - 1 : s.depth, up = new Map();
+    whole.set(s.key, top);
+    for (const x of r.rows) if (x.depth <= top && x.caller && FOLLOW.has(x.how) && x.candidates === 1 && x.trust !== 'below bar') (up.get(x.targets[0]) || up.set(x.targets[0], []).get(x.targets[0])).push(x);
+    const add = (path, x) => {   // path: [S, ..., the definition the handler calls]; x: the handler's call site (null: S is the handler)
+      const h = x ? x.caller : path[0], names = [...(x ? [h] : []), ...[...path].reverse()].map(d => d.name), where = [...path.map(d => d.file), h.file];
+      chains.push({ start: s.key, edges: path.length - (x ? 0 : 1), touched: where.some(f => changed.has(f)), file: x ? x.file : s.file, line: x ? x.line : s.line,
+        snippet: `${s.sink} in ${short(path[0])} from ${short(h)} via ${x ? short(path.at(-1)) : '(direct)'}`,
+        msg: `${[...names, ...(names.at(-1) === s.sink ? [] : [s.sink])].join(' -> ')}: a dashboard request waits on it; move it to a refresher and read its cached result` });
+    };
+    if (isH(r.symbol)) { add([r.symbol], null); continue; }
+    const seen = new Set([r.symbol.id]);
+    for (let front = [[r.symbol]]; front.length;) {
+      const next = [];
+      for (const p of front) for (const x of up.get(p.at(-1).id) || []) {
+        if (isH(x.caller)) { add(p, x); continue; }
+        if (!seen.has(x.caller.id)) { seen.add(x.caller.id); next.push([...p, x.caller]); }
+      }
+      front = next;
+    }
+  }
+  const once = new Set();   // a chain once per key and call site
+  return { whole, chains: chains.filter(c => !once.has(`${c.snippet}\0${c.file}:${c.line}`) && once.add(`${c.snippet}\0${c.file}:${c.line}`)) };
+}
+export function hotpath(rule, ctx) {
+  if (!ctx.entries.some(e => e.status !== 'D' && ctx.inFiles(rule, e.path))) return { head: [], base: [] };
+  const head = hotSide(rule, ctx, 'head'), cand = head.chains.filter(c => c.touched);   // a chain through no changed file cannot be new
+  if (!cand.length) return { head: [], base: [] };
+  const base = hotSide(rule, ctx, 'base', new Set(cand.map(c => c.start))), out = c => ({ file: c.file, line: c.line, snippet: c.snippet, msg: c.msg });
+  return { head: cand.filter(c => c.edges <= (base.whole.get(c.start) ?? Infinity)).map(out), base: base.chains.map(out) };
 }
