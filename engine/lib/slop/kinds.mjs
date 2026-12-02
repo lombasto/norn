@@ -336,56 +336,72 @@ export function companion(rule, ctx) {
   return { head, base: [] };
 }
 
-// ---------- hotpath (HP1, RM-b-83): a chain of calls from a dashboard request handler to a process start or a whole event-log read ----------
-// The code graph's callers() walks up from each sink: a definition of `defs` (file:name: the log reads, always walked), and each
-// definition holding a call to one of `calls` (the process starts: external, no definition to ask for) in a file the branch changes -
-// a walk costs ~2 s and the tree holds ~100 such definitions, so an unchanged one is reached only through a changed caller's own walk
-// (docs/code-graph.md "Call edges"). A walk reaching a `handlers` definition is a chain, keyed by the sink, the definition holding it
-// and the one the handler calls - never a line, so a moved call is no new finding. Only sites the graph resolved to one definition
-// (FOLLOW, trust not below bar) are followed. A walk cut at the reader's row cap counts to its last whole depth, and a head chain
-// longer than the base's whole depth for its start is not judged: a cap never makes a finding new.
+// ---------- hotpath (HP1, RM-b-83): a chain of calls from a dashboard request handler to a process start ----------
+// A process start (`calls`: external, no definition to ask the graph for) is found as a call site in the code of the files the branch
+// changes, in its innermost definition S; the code graph's callers() walks up from S to a `handlers` definition (nested closures are
+// definitions too: createDashboard.serve). A walk is one norn-code run of ~2-3 s on this repo, so the kind walks as little as it can:
+// S that IS a handler needs no walk (the start is in the handler), and a chain is a candidate only when one of its call sites - the
+// start or a hop - is on a line the diff adds, since a chain made only of old call sites existed before; the base walks only the
+// candidates' starts, to pair a moved call. A start in an unchanged file is reached only through a changed file's own start (open in
+// the notes: a batched callers() would let it walk them all). The chain's key is the start, S, the handler and the definition the
+// handler calls - never a line, so a moved call is no new finding. Only sites the graph resolved to one definition (FOLLOW, trust not
+// below bar) are followed. A walk cut at the reader's row cap counts to its last whole depth, and a head chain longer than the base's
+// whole depth for its start is not judged: a cap never makes a finding new.
 const FOLLOW = new Set(['local', 'import', 'qualified', 'self']), CALLABLE = new Set(['function', 'method']);
 const short = d => d.qual.split('#').pop();
-/** the walks a side starts: each `defs` sink present, and each changed file's function holding a process start (top level: no walk);
- *  asked: only these keys (the base asks the head's) */
+/** file -> Set of the head lines the diff adds (one git diff over the rule's files) */
+function addedLines(rule, ctx) {
+  const out = new Map();
+  let set = null, n = 0;
+  for (const l of ctx.diff(rule.files, rule.exclude).split('\n')) {
+    if (l.startsWith('+++ ')) { set = l === '+++ /dev/null' ? null : (out.get(l.slice(6)) || out.set(l.slice(6), new Set()).get(l.slice(6))); continue; }
+    const h = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(l);
+    if (h) { n = Number(h[1]); continue; }
+    if (!set || l.startsWith('--- ') || l.startsWith('\')) continue;
+    if (l.startsWith('+')) set.add(n++); else if (!l.startsWith('-')) n++;
+  }
+  return out;
+}
+/** the starts of a side: each changed file's definition holding a process start (top level: none), keyed file:qual; asked: only these keys */
 function hotStarts(rule, ctx, side, asked) {
-  const tree = new Set(ctx.tree(side)), want = k => !asked || asked.has(k);
-  const starts = (rule.defs || []).filter(d => tree.has(d.split(':')[0]) && want(d)).map(d => ({ key: d, symbol: d, sink: d.split(':').pop(), depth: rule.depth }));
-  const re = new RegExp(String.raw`(?<![\w$])(?<!function\s+)(${rule.calls.map(c => c.replace(/\W/g, '')).join('|')})\s*\(`, 'g'), at = new Map();
+  const want = k => !asked || asked.has(k), at = new Map();
+  const re = new RegExp(String.raw`(?<![\w$])(?<!function\s+)(${rule.calls.map(c => c.replace(/\W/g, '')).join('|')})\s*\(`, 'g');
   const mine = sideFiles(rule, ctx, side, e => isJs(e.path)), defs = defsOf(ctx, side, graphFiles(ctx, side, mine.map(x => x.file)));
   for (const { file, text } of mine.filter(x => defs.has(x.file))) for (const m of masked(text, ['code'], file).matchAll(re)) {
     const line = lineAt(text, m.index), d = defs.get(file).filter(x => CALLABLE.has(x.kind) && x.line <= line && line <= x.end_line).sort((a, b) => (a.end_line - a.line) - (b.end_line - b.line))[0];
     const k = d && `${file}:${short(d)}`;
-    if (d && want(k) && !at.has(k)) at.set(k, { key: k, symbol: d.id, sink: m[1], depth: rule.depth - 1, line, file });
+    if (d && want(k)) (at.get(k) || at.set(k, { key: k, def: d, sink: m[1], file, lines: [] }).get(k)).lines.push(line);
   }
-  return [...starts, ...at.values()];
+  return [...at.values()];
 }
-/** one start's callers() rows -> { top (its whole depth), reach: [{ path: [S, ..., the definition the handler calls], x: the handler's call site }] } */
-function walkUp(rule, r, depth) {
-  const top = r.truncated ? Math.max(0, ...r.rows.map(x => x.depth)) - 1 : depth, up = new Map(), isH = d => rule.handlers.includes(`${d.file}:${d.name}`);
+/** one start's callers() rows -> { top (its whole depth), reach: [{ path: [S, ..., the definition the handler calls], sites: the hops' call sites, x: the handler's }] } */
+function walkUp(rule, r, depth, isH) {
+  const top = r.truncated ? Math.max(0, ...r.rows.map(x => x.depth)) - 1 : depth, up = new Map();
   for (const x of r.rows) if (x.depth <= top && x.caller && FOLLOW.has(x.how) && x.candidates === 1 && x.trust !== 'below bar') (up.get(x.targets[0]) || up.set(x.targets[0], []).get(x.targets[0])).push(x);
-  if (isH(r.symbol)) return { top, reach: [{ path: [r.symbol], x: null }] };
   const seen = new Set([r.symbol.id]), reach = [];
-  for (let front = [[r.symbol]]; front.length;) {
+  for (let front = [{ path: [r.symbol], sites: [] }]; front.length;) {
     const next = [];
-    for (const p of front) for (const x of up.get(p.at(-1).id) || []) {
-      if (isH(x.caller)) reach.push({ path: p, x });
-      else if (!seen.has(x.caller.id)) { seen.add(x.caller.id); next.push([...p, x.caller]); }
+    for (const { path: p, sites } of front) for (const x of up.get(p.at(-1).id) || []) {
+      if (isH(x.caller)) reach.push({ path: p, sites, x });
+      else if (!seen.has(x.caller.id)) { seen.add(x.caller.id); next.push({ path: [...p, x.caller], sites: [...sites, x] }); }
     }
     front = next;
   }
   return { top, reach };
 }
-function hotSide(rule, ctx, side, asked = null) {
-  const o = { state: ctx.state || null, repo: ctx.repo, at: atOf(ctx, side) }, changed = new Set(ctx.entries.filter(e => e.status !== 'D').map(e => e.path)), whole = new Map(), chains = [], once = new Set();
+/** a side's chains [{ start, edges, fresh: a call site on an added line, file, line, snippet, msg }] and each start's whole depth */
+function hotSide(rule, ctx, side, added, asked = null) {
+  const o = { state: ctx.state || null, repo: ctx.repo, at: atOf(ctx, side) }, isH = d => rule.handlers.includes(`${d.file}:${d.name}`), whole = new Map(), chains = [], once = new Set();
+  const isAdded = (f, l) => !!added.get(f)?.has(l);
   for (const s of hotStarts(rule, ctx, side, asked)) {
-    const { top, reach } = walkUp(rule, sure(callers({ ...o, symbol: s.symbol, depth: s.depth })), s.depth);
+    // S is the handler: the start is in it, one chain per start line and no walk (the ~2-3 s a callers() costs)
+    const { top, reach } = isH(s.def) ? { top: rule.depth, reach: s.lines.map(l => ({ path: [s.def], sites: [], x: null, line: l })) } : walkUp(rule, sure(callers({ ...o, symbol: s.def.id, depth: rule.depth - 1 })), rule.depth - 1, isH);
     whole.set(s.key, top);
-    for (const { path, x } of reach) {   // x null: S is the handler, the finding at its sink's line
+    for (const { path, sites, x, line } of reach) {
       const h = x ? x.caller : path[0], names = [...(x ? [h] : []), ...[...path].reverse()].map(d => d.name), c = { start: s.key, edges: path.length - (x ? 0 : 1),
-        touched: [...path, h].some(d => changed.has(d.file)), file: x ? x.file : s.file, line: x ? x.line : s.line,
+        fresh: (x ? s.lines : [line]).some(l => isAdded(s.file, l)) || [...sites, ...(x ? [x] : [])].some(y => isAdded(y.file, y.line)), file: x ? x.file : s.file, line: x ? x.line : line,
         snippet: `${s.sink} in ${short(path[0])} from ${short(h)} via ${x ? short(path.at(-1)) : '(direct)'}`,
-        msg: `${[...names, ...(names.at(-1) === s.sink ? [] : [s.sink])].join(' -> ')}: a dashboard request waits on it; move it to a refresher and read its cached result` };
+        msg: `${[...names, s.sink].join(' -> ')}: a dashboard request waits on it; move it to a refresher and read its cached result` };
       if (!once.has(`${c.snippet}\0${c.file}:${c.line}`)) { once.add(`${c.snippet}\0${c.file}:${c.line}`); chains.push(c); }   // a chain once per key and call site
     }
   }
@@ -393,8 +409,8 @@ function hotSide(rule, ctx, side, asked = null) {
 }
 export function hotpath(rule, ctx) {
   if (!ctx.entries.some(e => e.status !== 'D' && ctx.inFiles(rule, e.path))) return { head: [], base: [] };
-  const head = hotSide(rule, ctx, 'head'), cand = head.chains.filter(c => c.touched);   // a chain through no changed file cannot be new
+  const added = addedLines(rule, ctx), head = hotSide(rule, ctx, 'head', added), cand = head.chains.filter(c => c.fresh);   // only old call sites: the chain existed before
   if (!cand.length) return { head: [], base: [] };
-  const base = hotSide(rule, ctx, 'base', new Set(cand.map(c => c.start))), out = c => ({ file: c.file, line: c.line, snippet: c.snippet, msg: c.msg });
+  const base = hotSide(rule, ctx, 'base', new Map(), new Set(cand.map(c => c.start))), out = c => ({ file: c.file, line: c.line, snippet: c.snippet, msg: c.msg });
   return { head: cand.filter(c => c.edges <= (base.whole.get(c.start) ?? Infinity)).map(out), base: base.chains.map(out) };
 }

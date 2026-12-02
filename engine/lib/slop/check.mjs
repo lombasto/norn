@@ -49,7 +49,7 @@ function checkRule(r, f) {
   if (['imports', 'dup', 'exports'].includes(r.kind) && !(r.shadow_langs || []).every(p => PACKS[p])) throw new Error(`${f}: shadow_langs names packs (${Object.keys(PACKS).join(' | ')})`);
   if (r.kind === 'ast' && !astData(r)) throw new Error(`${f}: an ast rule is ast-grep match data (tool ast-grep): see rules/README.md`);
   if (r.kind === 'model' && (typeof r.question !== 'string' || !r.question.trim() || (r.on || []).some(o => !['code', 'tests'].includes(o)))) throw new Error(`${f}: a model rule asks a question in plain words; on lists code and / or tests`);
-  if (r.kind === 'hotpath' && !(strings(r.calls) && strings(r.handlers) && r.handlers.every(h => h.includes(':')) && Array.isArray(r.defs) && r.defs.every(d => typeof d === 'string' && d.includes(':')) && Number.isInteger(r.depth) && r.depth >= 2)) throw new Error(`${f}: a hotpath rule names its calls (names), defs and handlers (file:name) and a depth of 2 or more`);
+  if (r.kind === 'hotpath' && !(strings(r.calls) && strings(r.handlers) && r.handlers.every(h => h.includes(':')) && Number.isInteger(r.depth) && r.depth >= 2)) throw new Error(`${f}: a hotpath rule names its calls (names) and handlers (file:name) and a depth of 2 or more`);
   if (!EXPLAIN.every(k => typeof r.explain?.[k] === 'string' && r.explain[k].trim())) throw new Error(`${f}: a rule explains itself (RM-27): explain.${EXPLAIN.join(' / explain.')} in plain words`);
   if (r.key && r.key !== 'match') throw new Error(`${f}: key is "match" or absent (the line)`);
   return r;
