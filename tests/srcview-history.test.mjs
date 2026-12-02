@@ -3,7 +3,7 @@
 // (403, 413, 415, 404), a git over its time limit (504 while the server answers another request), no sync call on the two routes;
 // with a browser, the drawer's three views, a History row opening its change, a Blame entry opening its commit, 390 px
 // (openSrc(file, null, view) from the map's buttons: tests/code-page.test.mjs).
-// reads: engine/dash/server.mjs, engine/dash/index.html, engine/lib/gitfile.mjs, engine/dash/srchistory.mjs, engine/dash/css/**
+// reads: engine/dash/index.html, engine/dash/css/**
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
