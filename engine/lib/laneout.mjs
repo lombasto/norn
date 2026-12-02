@@ -11,7 +11,7 @@ import { fwd } from './config.mjs';
 import { idNum as num } from './records.mjs';
 import { isLanded } from './deliverables.mjs';
 import { laneIndex } from './laneindex.mjs';
-import { keyAlts, inlineAlts } from './qsource.mjs';
+import { keyAlts, inlineAlts, keyedPara } from './qsource.mjs';
 
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
@@ -90,12 +90,15 @@ const STOPPED = /^STOPPED\b/i, OUTCOME = /^(?:DONE|STOPPED|HANDOFF)\b/i, NOT_QUE
 const BRIEF_NAME = /\bbrief-[\w.-]+\.md\b/g;
 const QBLOCK = /^\*{0,2}Q\d+[.:)]\*{0,2}\s+(.*)$/;
 /** the top-level items of lines[from, end): a list item, or a "Q1. ..." paragraph (QUESTIONS.md) - [{ text, line, subs [text] }]: its
- *  continuation lines joined into text, its nested list items kept apart (they are the ask's alternatives) */
-function listItems(lines, from, end) {
+ *  continuation lines joined into text, its nested list items kept apart (they are the ask's alternatives); with paras, a paragraph and
+ *  the keyed list after it one item (qsource.mjs keyedPara) - not under a sub-heading, whose list is its options */
+function listItems(lines, from, end, paras = true) {
   const items = []; let indent = null, cur = null;
   for (let i = from; i < end; i++) {
     const l = lines[i], m = ITEM.exec(l), q = QBLOCK.exec(l);
     if (q) { indent = -1; cur = { text: q[1].trim(), line: i + 1, subs: [] }; items.push(cur); continue; }
+    const p = paras && indent !== -1 && keyedPara(lines, i, end);   // a paragraph and its keyed list (qsource.mjs): one ask, the list its options
+    if (p) { items.push({ text: p.text, line: p.line, subs: p.subs }); indent = null; cur = null; i = p.end - 1; continue; }
     if (m && (indent === null || m[1].length <= indent)) { indent = m[1].length; cur = { text: m[2].trim(), line: i + 1, subs: [] }; items.push(cur); continue; }
     if (!l.trim()) continue;
     if (cur && m) { cur.subs.push(m[2].trim()); continue; }
@@ -147,7 +150,7 @@ export function ownerAsks(text) {
     const subs = heads.filter(x => x.i > h.i && x.i < end), top = Math.min(...subs.map(x => x.level));
     if (subs.length) {   // one sub-heading per ask ("### Q1. ..."): its top-level list items are its options, its prose its text
       for (const s of subs.filter(x => x.level === top)) {
-        const send = sectionEnd(lines, heads, s), its = listItems(lines, s.i + 1, send), words = s.text.replace(QKEY, '').trim();
+        const send = sectionEnd(lines, heads, s), its = listItems(lines, s.i + 1, send, false), words = s.text.replace(QKEY, '').trim();
         const prose = clean([words, ...lines.slice(s.i + 1, send).filter(l => l.trim() && !ITEM.test(l) && !/^\s/.test(l) && !HEAD.test(l))].join(' '));
         push(inline({ kind: 'ruling', section: h.text, line: s.i + 1, text: prose, ...askParts(prose), words, ...(its.length ? { options: altsOf(its.map(it => it.text)) } : {}) }, false));
       }
