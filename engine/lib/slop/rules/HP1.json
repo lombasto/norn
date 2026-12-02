@@ -4,9 +4,9 @@
   "kind": "hotpath",
   "title": "a dashboard request handler newly reaches a process start",
   "explain": {
-    "what": "A dashboard request handler reaches a process start: a chain of calls the code graph sees, from `serve` in engine/dash/server.mjs (or the start written in it) down to spawn / spawnSync / execFile / execFileSync / execSync / fork, that the merge base did not have, with one of its call sites on a line the branch adds.",
-    "why": "Each start costs about 200 ms on Windows and blocks or delays every other request. The graph cannot see everything: a call through a function value (`ps.map(closureCtx)`), an `ambiguous` or `method-unique` call site, a dynamic `import()`, a start in a file the branch does not change that only an unchanged caller reaches, and how many times a call runs (a `realpath` inside a `find`) are not followed or counted. Whole event-log reads (readEvents, loadState) are not covered: their callers outrun the graph reader's row cap on this repo. The runtime counters against the budgets in engine/dash/budgets.json are the proof; this rule is the early warning.",
-    "fix": "Move it to a refresher on a timer and read its cached result. If the request really must wait for it, waive the finding with the reason."
+    "what": "A dashboard request handler reaches a process start (spawn, spawnSync, execFile, execFileSync, execSync, fork) through a chain of calls from `serve` in engine/dash/server.mjs that the merge base did not have, with a call site on a line the branch adds.",
+    "why": "Each start costs about 200 ms on Windows and blocks or delays every other request. Whole event-log reads (readEvents, loadState) are not covered: their callers outrun the graph reader's row cap. The runtime counters against engine/dash/budgets.json are the proof; this rule warns early.",
+    "fix": "Move it to a refresher on a timer and read its cached result, or waive the finding with the reason. Check by hand what the graph cannot see: a call through a value (`ps.map(closureCtx)`), an `ambiguous` or `method-unique` site, a dynamic import(), a `realpath` run in a loop."
   },
   "files": [
     "engine/**/*.mjs"

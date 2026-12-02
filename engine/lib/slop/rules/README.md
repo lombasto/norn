@@ -42,7 +42,7 @@ those of the rule file.
 | `model` | `question` (plain words), `files`, `on` (`code` / `tests`: which branch it reads), `hits` (rule ids whose findings it is sent), `context` (quality files) | no |
 | `register` | `files` (the rule files beside the register's repo sources): K26, a new sentence no register row covers | no |
 | `companion` | `min_shared`, `min_share` (the rule's threshold, at or over the signals' own), `partners_exclude` (lock and generated files), `files`, `exclude`: a changed file whose usual partner in the code signals is not in the branch (K27) | no |
-| `hotpath` | `calls` (external process starts, matched by name in the changed files' code), `handlers` (`file:name`), `depth`, `files`, `exclude`: a chain of calls, the code graph's `callers()`, from a handler to a start that the merge base did not have, through a line the branch adds (HP1, WARN; its explain says what the graph cannot see) | no |
+| `hotpath` | `calls` (external process starts, matched by name in the changed files' code), `handlers` (`file:name`), `depth`, `files`, `exclude`: a chain of calls, the code graph's `callers()`, from a handler to a start that the merge base did not have, through a line the branch adds (HP1, WARN; its explain names what the graph cannot see, and one more it does not walk: a start in a file the branch leaves unchanged that only an unchanged caller reaches) | no |
 | `waivers` | none: an entry added to `slop-waivers.json` with no matching active waiver record (K28, below "Waivers on CI") | no |
 | `diff-check`, `command`, `dup`, `exports`, `refs` | engine-only: level, switch and listed parameters through `overrides.json` | no |
 
