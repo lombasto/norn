@@ -1,7 +1,8 @@
 // RM-a-92 code-use S2: `norn code use [<file>] | fold` (engine/lib/codeusecli.mjs through codecli.mjs codeCmd) and the tick's
 // tickUse. Two real `norn code use fold` processes started together count every run once (over the same slots, and over different
 // slots of one day); the text form's first line says what the numbers are and names what was skipped; no store is exit 3.
-// reads: engine/lib/codeusecli.mjs, engine/lib/codeusestore.mjs, engine/lib/codemapgraph.mjs
+// S9: `norn code use add` turns an LCOV file into one run of its source (its own spool file); bad input is refused with nothing written.
+// reads: engine/lib/codeusecli.mjs, engine/lib/codeusestore.mjs, engine/lib/codemapgraph.mjs, engine/lib/codeuselcov.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +10,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { slotFile, useDir } from '../engine/lib/codeuse.mjs';
-import { useAt, USE_STORE } from '../engine/lib/codeusestore.mjs';
+import { useAt, useFile, USE_STORE } from '../engine/lib/codeusestore.mjs';
 import { mapRedrawDue } from '../engine/lib/codeusecli.mjs';
 import { codeCmd, tickUse } from '../engine/lib/codecli.mjs';
 
@@ -95,4 +96,86 @@ test('the fold redraws the map when it folded a run and the drawn page\'s use.as
     if (tried) { assert.equal(j.map.drawn, false); assert.ok(j.map.why); } else assert.equal(j.map, null);
     assert.deepEqual(JSON.parse(fs.readFileSync(mj, 'utf8')).use, drawn(min).use, 'a page that cannot be redrawn stays as drawn');
   }
+});
+
+// RM-a-92 code-use S9: `norn code use add <file> --source <name>`: one LCOV file is one run of its source, written as its own spool file
+const PY = { 'game/play.py': 'import menu\n\ndef move(p):\n    p.x += 1\n    return p\n', 'game/menu.py': 'def open_menu():\n    pass\n', 'game/idle.py': 'x = 1\n' };
+const LCOV = path.join(import.meta.dirname, 'fixtures', 'codeuse', 'lcov');
+function setupGame() {
+  const s = setup(), d = path.dirname(s.repo);
+  for (const [p, t] of Object.entries(PY)) { fs.mkdirSync(path.join(s.repo, path.dirname(p)), { recursive: true }); fs.writeFileSync(path.join(s.repo, p), t); }
+  return { ...s, lcov: (name, text) => { const f = path.join(d, name); fs.writeFileSync(f, text); return f; } };
+}
+const spoolNow = state => { const d = path.join(useDir(state), 'spool'); return fs.existsSync(d) ? fs.readdirSync(d).sort().map(n => [n, fs.readFileSync(path.join(d, n), 'utf8')]) : []; };
+const hit = n => `SF:game/play.py\nFN:3,move\nFNDA:${n},move\nDA:3,${n}\nDA:4,${n}\nDA:5,${n}\nend_of_record\nSF:game/menu.py\nFN:1,open_menu\nFNDA:0,open_menu\nDA:1,0\nDA:2,0\nend_of_record\n`;
+
+test('norn code use add: one file is one run of its source; a file hit in one of two runs is called in 1 of 2; node\'s runs unchanged; no hit reads never ran', async () => {
+  const s = setupGame(), now = Date.UTC(2026, 11, 1, 12, 0);
+  spool(s.state, [line(now - 60 * MIN, { w: 3 })]);
+  const a = run(['add', s.lcov('a.info', hit(2)), '--source', 'play session'], s, now - 50 * MIN);
+  assert.equal(a.code, 0, a.err.join('\n'));
+  assert.match(a.out.join('\n'), /play session/); assert.match(a.out.join('\n'), /2 files/); assert.match(a.out.join('\n'), /norn code use fold/);
+  const b = run(['add', s.lcov('b.info', hit(0)), '--source', 'play session', '--json'], s, now - 40 * MIN);
+  assert.equal(b.code, 0, b.err.join('\n'));
+  const j = JSON.parse(b.out[0]);
+  assert.deepEqual([j.src, j.files, j.fns, j.outside], ['play session', 2, 2, []]);
+  const sp = spoolNow(s.state).filter(([n]) => /-add-/.test(n));
+  assert.equal(sp.length, 2, 'each add its own spool file');
+  for (const [, t] of sp) { const L = JSON.parse(t); assert.deepEqual(Object.keys(L), ['v', 'src', 'kind', 'cmd', 'entry', 'at', 'w', 'unit', 'files']); assert.deepEqual([L.v, L.kind, L.cmd, L.entry, L.w, L.unit], [1, 'file', 'add', null, 1, 'line']); }
+  assert.equal(run(['fold'], s, now).code, 0);
+  const u = useAt({ state: s.state, now });
+  assert.equal(u.sources['play session'].runs, 2); assert.deepEqual(u.sources['play session'].kinds, { file: 2 });
+  assert.equal(u.sources.node.runs, 3); assert.equal(u.files.get('lib/b.mjs').runs, 3); assert.equal(u.files.get('lib/b.mjs').called_in, 3);
+  const p = u.files.get('game/play.py'), m = u.files.get('game/menu.py');
+  assert.deepEqual([p.source, p.runs, p.called_in, p.loaded_in], ['play session', 2, 1, 2]);
+  assert.deepEqual([m.source, m.called_in, m.step], ['play session', 0, 0], 'measured and never ran: step 0');
+  assert.equal(u.files.has('game/idle.py'), false, 'a file no source named stays absent');
+  const fl = await useFile({ state: s.state, repo: s.repo, file: 'game/play.py', now });
+  assert.equal(fl.measured, true); assert.equal(fl.stale, false);
+  assert.deepEqual(fl.lines, [[3, 5, 2]]);
+  const fm = await useFile({ state: s.state, repo: s.repo, file: 'game/menu.py', now });
+  assert.deepEqual([fm.measured, fm.lines], [true, [[1, 2, 0]]], 'a measured line that did not run: count 0');
+  assert.equal((await useFile({ state: s.state, repo: s.repo, file: 'game/idle.py', now })).measured, false);
+});
+
+test('norn code use add refuses with exit 2 and writes nothing: a bad name, node, no SF, every path outside, a number of runs, no source', () => {
+  const s = setupGame(), now = Date.UTC(2026, 11, 1, 12, 0), good = s.lcov('g.info', hit(1));
+  const before = spoolNow(s.state);
+  const cases = [
+    ['add', good, '--source', 'Play'], ['add', good, '--source', '-x'], ['add', good, '--source', 'a'.repeat(41)], ['add', good, '--source', 'a/b'],
+    ['add', good, '--source', 'node'], ['add', good],
+    ['add', s.lcov('none.info', 'TN:x\nDA:1,1\nend_of_record\n'), '--source', 'play'],
+    ['add', s.lcov('out.info', 'SF:/elsewhere/x.py\nDA:1,1\nend_of_record\nSF:../y.py\nDA:1,1\nend_of_record\n'), '--source', 'play'],
+    ['add', good, '--source', 'play', '--runs', '3'], ['add', good, '--source', 'play', '--w', '3'],
+    ['add', path.join(path.dirname(s.repo), 'missing.info'), '--source', 'play'], ['add', '--source', 'play'], ['--source', 'play'],
+  ];
+  for (const c of cases) { const r = run(c, s, now); assert.equal(r.code, 2, `${c.join(' ')}: ${r.out.join('\n')}`); assert.ok(r.err.length, c.join(' ')); }
+  assert.deepEqual(spoolNow(s.state), before, 'the spool unchanged');
+  assert.equal(run(['add', good, '--source', 'play 2_x-y'], s, now).code, 0, 'the name\'s own characters');
+});
+
+test('norn code use add keeps paths, names and counts only: no test name, no checksum', () => {
+  const s = setupGame(), now = Date.UTC(2026, 11, 1, 12, 0);
+  const r = run(['add', path.join(LCOV, 'python.info'), '--source', 'py tests'], s, now);
+  assert.equal(r.code, 0, r.err.join('\n'));
+  const [[, t]] = spoolNow(s.state);
+  assert.doesNotMatch(t, /play_session_secret|gG9DiAv0rX0OnURWaHTeaw|ZmFrZWNo|bWVudWNo|jump to line|TN|BRDA|"LF|"LH/);
+  assert.deepEqual(JSON.parse(t).files['game/menu.py'], { f: [['open_menu', 1, 0]], b: [[1, 1, 0], [2, 2, 0]] });
+});
+
+test('a hand-over of 5 MB is written as one whole file and folds', () => {
+  const s = setupGame(), now = Date.UTC(2026, 11, 1, 12, 0), n = 350000;
+  const parts = ['SF:game/play.py\nFN:3,move\nFNDA:1,move\n'];
+  for (let i = 1; i <= n; i++) parts.push(`DA:${i},${i % 3}\n`);
+  parts.push('end_of_record\n');
+  const r = run(['add', s.lcov('big.info', parts.join('')), '--source', 'big'], s, now - 30 * MIN);
+  assert.equal(r.code, 0, r.err.join('\n'));
+  const d = path.join(useDir(s.state), 'spool'), names = fs.readdirSync(d);
+  assert.equal(names.length, 1, 'one file, no temp left');
+  const t = fs.readFileSync(path.join(d, names[0]), 'utf8');
+  assert.ok(t.length > 5 * 1024 * 1024, `${t.length} bytes`); assert.equal(t.indexOf('\n'), t.length - 1, 'one whole line');
+  assert.equal(JSON.parse(t).files['game/play.py'].b.length, n);
+  const f = JSON.parse(run(['fold', '--json'], s, now).out[0]);
+  assert.deepEqual([f.slots, f.runs], [1, 1]);
+  assert.equal(useAt({ state: s.state, now }).files.get('game/play.py').called_in, 1);
 });
