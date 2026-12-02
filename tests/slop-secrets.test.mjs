@@ -33,7 +33,7 @@ const OLD = ['g', 'hp', '_', 'Wc4Hs8Pd', '2KfMy6Qt', '0RbXn3Lv', '7JeGz5Ua', '9D
 const leaks = (s, k = KEY) => { for (let i = 4; i + 8 <= k.length; i++) if (s.includes(k.slice(i, i + 8))) return true; return false; };
 const LS = loadRules().find(r => r.id === 'LS');
 const META = mkTmp('meta-slop-secrets-cache-');   // one tool cache for the real-scanner tests: the scanner downloads once
-// the owner of the one real install (DEC-a-810): every other test process refuses one (NORN_NO_TOOL_INSTALL, set by tests/helpers/tmp.mjs)
+// the owner of the one real install of the scanner (DEC-a-810: one test owns an install): every other test process refuses one (NORN_NO_TOOL_INSTALL, set by tests/helpers/tmp.mjs)
 const env = { ...process.env, META_ROOT: META, NORN_NO_TOOL_INSTALL: '' };
 const lock = JSON.parse(fs.readFileSync(path.join(TOOLS, 'lock.json'), 'utf8'));
 

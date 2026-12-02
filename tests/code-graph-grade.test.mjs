@@ -24,8 +24,10 @@ function repoOf(src, files = null) {
   return { repo, state: path.join(d, 'state') };
 }
 const grade = ({ repo, state }, ...extra) => gradeAt('files', { repo, state }, ...extra);
+// the owner of the one real install of the `grade` set (DEC-a-810: one test owns an install): every other test process refuses one (NORN_NO_TOOL_INSTALL, set by tests/helpers/tmp.mjs)
+const env = { ...process.env, NORN_NO_TOOL_INSTALL: '' };
 const gradeAt = (level, { repo, state }, ...extra) => {
-  const r = spawnSync(binOf('code'), ['grade', level, '--graders', GRADERS, '--repo', repo, '--state', state, ...extra], { encoding: 'utf8', windowsHide: true, timeout: 300000 });
+  const r = spawnSync(binOf('code'), ['grade', level, '--graders', GRADERS, '--repo', repo, '--state', state, ...extra], { env, encoding: 'utf8', windowsHide: true, timeout: 300000 });
   const j = JSON.parse(r.stdout); assert.ok(j.ok, j.why); return j;
 };
 const uv = spawnSync('uv', ['--version'], { windowsHide: true }).status === 0;

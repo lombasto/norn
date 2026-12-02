@@ -23,7 +23,7 @@ The rules come from Kaner, Falk and Nguyen, *Testing Computer Software* (2nd ed.
 
 The book's "nothing to lose except computer time" (p. 142) does not hold on a shared machine; that is why T1 overrides it.
 
-No test installs a tool from the network: the runner sets NORN_NO_TOOL_INSTALL; a fixture keeps slop's tools off with tests/helpers/slop.mjs; tests/slop-secrets.test.mjs owns the one real install.
+No test installs a tool from the network: the runner sets NORN_NO_TOOL_INSTALL; a fixture keeps slop's tools off with tests/helpers/slop.mjs; one test owns each real install: tests/slop-secrets.test.mjs the scanner's (gitleaks), tests/code-graph-grade.test.mjs the grader's (the `grade` set).
 
 ## Tiers
 
