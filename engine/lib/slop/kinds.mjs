@@ -406,7 +406,15 @@ function walkUp(rule, r, depth, isH) {
   }
   return { top, reach };
 }
-/** a side's chains [{ start, edges, fresh (head only: a new call on it), file, line, snippet, msg }] and each start's whole depth */
+/** one reach of start s -> its chain { start, edges, fresh (isNew: a new call on it), file, line, snippet, msg } */
+function chainOf(s, { path, sites, x, line }, isNew) {
+  const h = x ? x.caller : path[0], names = [...(x ? [h] : []), ...[...path].reverse()].map(d => d.name), hops = [...sites, ...(x ? [{ x, to: path.at(-1) }] : [])];
+  return { start: s.key, edges: path.length - (x ? 0 : 1),
+    fresh: (x ? s.lines : [line]).some(l => isNew(s.file, l, s.def, s.sink)) || hops.some(y => isNew(y.x.file, y.x.line, y.x.caller, y.to.name)),
+    file: x ? x.file : s.file, line: x ? x.line : line, snippet: `${s.sink} in ${short(path[0])} from ${short(h)} via ${x ? short(path.at(-1)) : '(direct)'}`,
+    msg: `${[...names, s.sink].join(' -> ')}: a dashboard request waits on it; move it to a refresher and read its cached result` };
+}
+/** a side's chains (chainOf; fresh judged on the head only) and each start's whole depth */
 function hotSide(rule, ctx, side, memo, hunks, asked = null) {
   const o = { state: ctx.state || null, repo: ctx.repo, at: atOf(ctx, side) }, isH = d => rule.handlers.includes(`${d.file}:${d.name}`), whole = new Map(), chains = [], once = new Set();
   const isNew = (file, line, caller, name) => side === 'head' && newCall(rule, ctx, memo, hunks, file, line, short(caller), name);
@@ -414,13 +422,7 @@ function hotSide(rule, ctx, side, memo, hunks, asked = null) {
     // S is the handler: the start is in it, one chain per start line and no walk
     const { top, reach } = isH(s.def) ? { top: rule.depth, reach: s.lines.map(l => ({ path: [s.def], sites: [], x: null, line: l })) } : walkUp(rule, sure(callers({ ...o, symbol: s.def.id, depth: rule.depth - 1 })), rule.depth - 1, isH);
     whole.set(s.key, top);
-    for (const { path, sites, x, line } of reach) {
-      const h = x ? x.caller : path[0], names = [...(x ? [h] : []), ...[...path].reverse()].map(d => d.name), c = { start: s.key, edges: path.length - (x ? 0 : 1),
-        fresh: (x ? s.lines : [line]).some(l => isNew(s.file, l, s.def, s.sink)) || [...sites, ...(x ? [{ x, to: path.at(-1) }] : [])].some(y => isNew(y.x.file, y.x.line, y.x.caller, y.to.name)),
-        file: x ? x.file : s.file, line: x ? x.line : line, snippet: `${s.sink} in ${short(path[0])} from ${short(h)} via ${x ? short(path.at(-1)) : '(direct)'}`,
-        msg: `${[...names, s.sink].join(' -> ')}: a dashboard request waits on it; move it to a refresher and read its cached result` };
-      if (!once.has(`${c.snippet}\0${c.file}:${c.line}`)) { once.add(`${c.snippet}\0${c.file}:${c.line}`); chains.push(c); }   // a chain once per key and call site
-    }
+    for (const c of reach.map(r => chainOf(s, r, isNew))) if (!once.has(`${c.snippet}\0${c.file}:${c.line}`)) { once.add(`${c.snippet}\0${c.file}:${c.line}`); chains.push(c); }   // a chain once per key and call site
   }
   return { whole, chains };
 }
