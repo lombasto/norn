@@ -65,7 +65,7 @@
 <script type="module">
 import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount } from '/ui.mjs';
 import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody } from '/pages/roadmap.mjs';
-import { esc, setHomeNames } from '/cells.mjs';
+import { esc, setHomeNames, setModelAliases } from '/cells.mjs';
 import DOMPurify from '/vendor/purify.es.mjs';
 import { renderDeliverable, dupRefusal, pauseMenu, stripCards } from '/ui.mjs';
 import { matchText, syncLines, setHead } from '/pages/settings.mjs';
@@ -80,9 +80,11 @@ import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
 import { createFeed } from '/pages/runs-feed.mjs';
 import { codeView, codeHead } from '/testparts.mjs';
+import { historyView, commitView, blameView } from '/srchistory.mjs';
 import { closeBtn } from '/norn/assets.mjs';
 import { diffLines, parsePatch, renderDiff } from '/diffview.mjs';
 import { parseGoto } from '/goto.mjs';
+import { mapMessage } from '/pages/code.mjs';
 import { confirmAct, doneLine, undoOf } from '/confirm.mjs';
 // RM-19 S1: the Lanes filter chips live in S.laneShow and the URL (&show=needs,running); a reload keeps them
 const laneShowQs = v => { const k = String(v ?? '').split(',').filter(x => LANE_SHOW.some(c => c[0] === x)); return new Set(v == null ? LANE_SHOW_DEFAULT : k); };
@@ -153,7 +155,7 @@ async function header(g = get) {
   if (want !== S.project) return null;
   S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; S.at = Date.now(); pausePaint(); paintStrip(); paintNav(); paintStripCards();
   document.title = pageTitle(S.needs, S.project, look());
-  $('#status').innerHTML = checkinStatus(ov, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; paintWorkers(); setHomeNames(ov.home_names ?? {});
+  $('#status').innerHTML = checkinStatus(ov, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {});
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;
   $('#needs-btn').hidden = !S.needs || S.project === 'all'; $('#needs-btn').textContent = `${S.needs} need you`;   // META-CONTROLLER C2: phone header
   return ov;
@@ -339,7 +341,11 @@ function paintMain(d) {
   const whys = S.tab === 'lanes' ? [...document.querySelectorAll('#main details.lane-why[open]')].map(x => x.closest('[id^="lane-"]')?.id).filter(Boolean) : [];   // ... and a tapped-open objective
   const form = S.tab === 'adopt' ? adoptForm() : null, focus = a?.closest?.('#main .adp') && a.matches('input[type=text]') ? (a.dataset.answer ? `[data-answer="${a.dataset.answer}"]` : '[data-adopt="root"]') : null;
   const rs = S.tab === 'runs' ? ['#run-doc'].map(k => [k, $(k)?.dataset.run ?? '', $(k)?.scrollTop ?? 0]) : [], rrow = a?.matches?.('#main .rrow') ? a.id : null;   // the run drawer keeps its scroll (the same run's document only), a focused row its focus
-  (S.tab === 'settings' ? $('#setview-body') : $('#main')).innerHTML = renderTab(S.tab, d, { theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
+  // CI388: a repaint that draws the same page keeps the code map's frame - a rebuilt #main reloads it (the owner's open panel lost, a
+  // request from it dropped), and a stream's derived event repaints Code with nothing new for the map
+  const host = S.tab === 'settings' ? $('#setview-body') : $('#main'), html = renderTab(S.tab, d, { theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
+  if (!(html === S.painted && host.querySelector('#code-map-frame'))) host.innerHTML = html;
+  S.painted = html;
   if (S.tab === 'settings') $('#setview-title').innerHTML = setHead(d);   // settings-models S1: the heading names the project
   draftsRestore(keep); answerPaint(); pickFocus(pk);   // inbox-live S1: an answer in flight (or refused) shows on the new page too; S3: so does the selected option card, with the focus it had
   mountFeed(); for (const [k, run, top] of rs) { const el = $(k); if (el && (el.dataset.run ?? '') === run) el.scrollTop = top; } if (rrow) document.getElementById(rrow)?.focus({ preventScroll: true });   // the run document's live feed: its slot, else it stops
@@ -705,14 +711,23 @@ async function openDlv(project, id) {
 }
 $('#dlv-close').onclick = () => { $('#dlv').hidden = true; };
 // ---- TESTS-RUNTIME: the code viewer drawer - a test's file, read-only, highlighted, every line numbered, scrolled to the test's line.
-// The server opens only a file inside the project repo (/api/source, lib/testtimes.repoFile).
-async function openSrc(file, line) {
-  $('#dlv').hidden = true; $('#rmed').hidden = true; $('#srcview').hidden = false; $('#srcview-head').innerHTML = codeHead({ file, lines: '...', line }); $('#srcview-body').innerHTML = '<span class="small mute">loading ...</span>';
-  try { const r = await get(`/api/source?project=${encodeURIComponent(S.project)}&file=${encodeURIComponent(file)}`); $('#srcview-head').innerHTML = codeHead({ file: r.file, lines: r.lines, line }); $('#srcview-body').innerHTML = codeView({ file: r.file, text: r.text, line });
-    $('#srcview-body [data-focus]')?.scrollIntoView({ block: 'center' }); }
-  catch (e) { $('#srcview-body').textContent = String(e.message || e); }
+// The server opens only a file inside the project repo (/api/source, lib/testtimes.repoFile). RM-a-92 S8: in one of three views - Code,
+// History (the file's commits; commit = one commit's change), Blame (srchistory.mjs; /api/source/history, /api/source/blame); the head's
+// buttons switch the view in the open drawer. srcSeq: a slower answer for a view left since is dropped.
+let srcSeq = 0;
+async function openSrc(file, line = null, view = 'code', commit = null) {
+  const n = ++srcSeq, q = `project=${encodeURIComponent(S.project)}&file=${encodeURIComponent(file)}`; S.src = { file, line, view };
+  $('#dlv').hidden = true; $('#rmed').hidden = true; $('#srcview').hidden = false; $('#srcview-head').innerHTML = codeHead({ file, lines: '...', line, view }); $('#srcview-body').innerHTML = '<span class="small mute">loading ...</span>';
+  try { const [r, g] = await Promise.all([get(`/api/source?${q}`), view === 'history' ? get(`/api/source/history?${q}${commit ? `&commit=${encodeURIComponent(commit)}` : ''}`) : view === 'blame' ? get(`/api/source/blame?${q}`) : null]);
+    if (n !== srcSeq) return;
+    $('#srcview-head').innerHTML = codeHead({ file: r.file, lines: r.lines, line, view, use: r.use });
+    $('#srcview-body').innerHTML = view === 'history' ? (commit ? commitView(g) : historyView(g)) : view === 'blame' ? blameView({ file: r.file, text: r.text, groups: g.groups }) : codeView({ file: r.file, text: r.text, line, use: r.use });
+    if (view === 'code') $('#srcview-body [data-focus]')?.scrollIntoView({ block: 'center' }); else $('#srcview-body').scrollTop = 0; }
+  catch (e) { if (n === srcSeq) $('#srcview-body').textContent = String(e.message || e); }
 }
 $('#srcview-close').onclick = () => { $('#srcview').hidden = true; };
+// RM-a-92 S6: the code map's frame asks for the viewer (Open code, History, Blame); mapMessage checks the sender and the shape first
+addEventListener('message', e => { const m = mapMessage(e, document.getElementById('code-map-frame')?.contentWindow); if (m) openSrc(m.file, null, m.view); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#srcview').hidden) $('#srcview').hidden = true; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#dlv').hidden) $('#dlv').hidden = true;
   const dv = e.target.closest?.('g[data-dlv]'); if (dv && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDlv(dv.dataset.project, dv.dataset.dlv); } });
@@ -788,6 +803,8 @@ document.addEventListener('click', e => {
   if (d.act === 'slop-rate') { b.disabled = true; act(() => post('/api/slop/rate', { project: S.project, fp: d.fp, up: d.up === '1' })); return; }   // RM-43: a thumb on a second-voice finding
   if (d.act === 'slop-batch') { S.batch = d.batch || null; S.subLimit = null; render(); return; }   // META-UX-BUILD S5: open one batch (or close it)
   if (d.act === 'test-src') { openSrc(d.file, Number(d.line) || null); return; }   // TESTS-RUNTIME: a test's file in the code viewer
+  if (d.act === 'src-view' && S.src) { openSrc(S.src.file, S.src.line, d.view); return; }   // RM-a-92 S8: the viewer's Code / History / Blame
+  if (d.act === 'src-commit' && S.src) { openSrc(S.src.file, S.src.line, 'history', d.hash); return; }   // a History row or a Blame entry: its commit's change
   if (d.act === 'tests-impact') { const v = ($('#tests-impact-files')?.value || '').split(',').map(x => x.trim()).filter(Boolean).join(','); S.batch = v ? 'files:' + v : null; S.subLimit = null; render(); return; }
   if (d.act === 'tests-rt') { const f = { window: '24h', over: false, saved: false, ...S.testsRt }; if (d.rt === 'window') f.window = d.v; else f[d.rt] = !f[d.rt]; S.testsRt = f; render(); return; }   // test-diet S1: Run time's filter chips
   if (d.act === 'tests-impact-lane') { const v = $('#tests-impact-lane')?.value; S.batch = v ? 'lane:' + v : null; S.subLimit = null; render(); return; }

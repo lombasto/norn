@@ -1,10 +1,12 @@
 // RM-a-92 code-use S4 (PLAN-code-use 5.4, SPEC 6.3): lib/codemap/scale.mjs - each step of use (-2 tests, -1 not measured, 0 never ran,
 // 1..4 the four shares) has a fill, an ink and a word in both themes, no two of the seven looks share a fill, and bandW keeps a band of
 // 1 visible beside a band of 1,093 (2 px for 1, at most 26 px, never narrower for a larger number).
-// reads: engine/lib/codemap/scale.mjs
+// S5: tileScale fills the frame with an opened area, up to TILE_MAX px² a line (a file of 30 lines still carries its name there).
+// reads: engine/lib/codemap/scale.mjs, engine/lib/codemap/treemap.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STEP, STEPS, GROUND, bandW } from '../engine/lib/codemap/scale.mjs';
+import { STEP, STEPS, GROUND, bandW, tileScale, TILE_MAX } from '../engine/lib/codemap/scale.mjs';
+import { fitName } from '../engine/lib/codemap/treemap.mjs';
 
 test('STEP: each of the seven steps has a fill, an ink and a word in light and dark; no two looks share a fill; the mock\'s light values', () => {
   assert.deepEqual(STEPS, [-2, -1, 0, 1, 2, 3, 4]);
@@ -39,4 +41,16 @@ test('bandW: 2 px for 1, at most 26 px, never narrower for a larger number; besi
   let last = 0;
   for (let n = 1; n <= max; n++) { const w = bandW(n, max); assert.ok(w >= last && w <= 26, `n ${n}`); last = w; }
   assert.equal(bandW(1, 1), 2, 'one band of 1'); assert.ok(bandW(114, 114) <= 26);
+});
+
+test('tileScale: a large area fills the frame; 3 files of 30 lines stop at the bound; never above it; a file of 30 lines carries its name there', () => {
+  const W = 1398, H = 849;
+  assert.equal(tileScale(40187, W, H), W * H / 40187, 'a large area fills the frame');
+  assert.equal(tileScale(90, W, H), TILE_MAX, 'an area of 3 files of 30 lines stops at the bound');
+  assert.ok(TILE_MAX * 90 < W * H / 4, 'and does not fill the frame');
+  assert.equal(tileScale(90, 374, 748), TILE_MAX, 'the phone too');
+  for (const n of [1, 10, 90, 500, 5000, 50000]) for (const [w, h] of [[W, H], [374, 748], [200, 100]]) assert.ok(tileScale(n, w, h) <= TILE_MAX, `${n} lines in ${w}x${h}`);
+  assert.equal(tileScale(0, W, H), TILE_MAX, 'no lines: the bound');
+  const side = Math.sqrt(30 * TILE_MAX);
+  for (const name of ['records.mjs', 'frame.mjs', 'codemapdata.mjs']) { const f = fitName(name, side - 1, side - 1, '30'); assert.ok(f && !f.cut, `${name} on a 30-line tile at the bound (${side.toFixed(1)} px)`); }
 });
