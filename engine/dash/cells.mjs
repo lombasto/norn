@@ -38,7 +38,13 @@ export const runWho = (d, kw) => (d ? dwarfName(d) : kw ? ` <span class="mute">$
 export const chip = (cls, txt) => `<span class="chip ${esc(cls)}">${esc(txt ?? cls)}</span>`;
 // built-ins by name; every configured (typed) executor - API or cli - is an own-account executor ('prov')
 export const exClass = ex => String(ex ?? '').startsWith('codex') ? 'codex' : !ex || ['claude', 'fake'].includes(ex) ? 'claude' : 'prov';
-export function exChip(ex, model, effort) {
+// The catalogue's Claude aliases (the strip's model_aliases, set by index.html): a run launched on an alias (`fable[1m]`) names its
+// version like a pinned run (`claude-fable-5-2[1m]`); a `[1m]` suffix is kept, an unknown value shows as given.
+let MODEL_ALIASES = Object.create(null);
+export const setModelAliases = m => { MODEL_ALIASES = Object.assign(Object.create(null), m); };
+const fullModel = v => { const m = String(v).match(/^(.*?)(\[1m\])?$/i); return MODEL_ALIASES[m[1]] ? MODEL_ALIASES[m[1]] + (m[2] ?? '') : v; };
+export function exChip(ex, rawModel, effort) {
+  const model = rawModel && fullModel(rawModel);
   const t = [ex, model && ex && String(model).startsWith(ex + '-') ? String(model).slice(ex.length + 1) : model].filter(Boolean).join(' ') + (effort && effort !== '-' ? ` · ${effort}` : '');
   return t ? chip(exClass(ex), t) : dash;
 }
