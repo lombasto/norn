@@ -29,7 +29,7 @@ test('HP1 data: WARN, kind hotpath, the six process starts, depth 6, serve the h
   assert.equal(HP1.defs, undefined, 'the log-read walks were blind (the row cap) and cost ~9 s a check: removed, and said so');
   assert.deepEqual(HP1.handlers, [`${SERVER}:serve`]);
   const e = HP1.explain, all = JSON.stringify(e);
-  assert.match(e.what, /a dashboard request handler reaches a process start/i); assert.match(e.why, /event-log reads (readEvents, loadState) are not covered/);
+  assert.match(e.what, /a dashboard request handler reaches a process start/i); assert.match(e.why, /event-log reads \(readEvents, loadState\) are not covered/);
   assert.match(e.why, /about 200 ms on Windows/); assert.match(e.why, /blocks or delays every other request/);
   assert.match(e.fix, /refresher on a timer and read its cached result/);
   for (const re of [/ps\.map\(closureCtx\)/, /`ambiguous`/, /`method-unique`/, /import\(\)/, /realpath/, /engine\/dash\/budgets\.json/]) assert.match(all, re);
@@ -50,9 +50,8 @@ test('HP1 miss: the helper run from a setInterval refresher, and a call in serve
   const fx = HP1.fixture.miss, r = slopCheck({ repo: repoOf(fx), base: 'main', rules: [HP1] });
   assert.deepEqual(r.ran, ['HP1'], JSON.stringify(r.findings));
   assert.deepEqual(r.findings.filter(f => f.new), [], JSON.stringify(r.findings, null, 1));
-  // the moved call is seen at both sides and paired, not missed: one old finding at its new line
-  const old = r.findings.filter(f => !f.new), line = fx.head[SERVER].split('\n').findIndex(l => l.includes('res.end(gitHead())')) + 1;
-  assert.deepEqual(old.map(f => [f.file, f.line]), [[SERVER, line]]);
+  // the moved call is one gitHead() removed and one added in serve: no new call, so its chain is not fresh and the base is never walked
+  assert.deepEqual(r.findings, []);
   assert.ok(!r.findings.some(f => /branchOf/.test(f.msg)), 'a refresher on a timer is not a request');
 });
 
