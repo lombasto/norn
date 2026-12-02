@@ -121,3 +121,32 @@ test('rec add question: a question from the file and section of an open one on t
   assert.equal(cli('--lane', 'other', '--title', 'Which store?', '--from-source', `${plan}#Store`).c, 0, 'another lane is another question');
   assert.equal(cli('--lane', 'gen', '--title', 'Store: which one?', '--from-source', `${plan}#Store`, '--new').c, 0, '--new posts it anyway');
 });
+
+// ask-options S3 (DIR-b-38, RM-b-84): a question written without letters still carries its choices - a plain yes / no question, or
+// "X: Y (default) or Z?". The two fixtures are what a plan run wrote under "Open for the owner" (home a, RUN-a-2589, Q-a-137 / Q-a-138),
+// posted with no options; the four lines that must gain none are from this repo's plans (notes/*/PLAN.md).
+test('inlineAlts: a plain question reads as yes / no, "X: Y (default) or Z?" as its two alternatives; nothing else gains options', () => {
+  assert.deepEqual(inlineAlts('1. Raise the live implementer row from 170/200/220 to the default 270/300/350? Recommended.'),
+    { head: 'Raise the live implementer row from 170/200/220 to the default 270/300/350?', alts: [{ key: 'yes', text: 'yes' }, { key: 'no', text: 'no' }], rec: 'yes' });
+  assert.deepEqual(inlineAlts('2. fable_after: 3 (default) or 0 (Fable never by escalation)?'),
+    { head: 'fable_after', alts: [{ key: 'a', text: '3' }, { key: 'b', text: '0 (Fable never by escalation)' }], rec: 'a' });
+  assert.equal(inlineAlts('Drop the old cap? Not recommended.').rec, 'no');
+  assert.equal(inlineAlts('Drop the old cap? I would do this.').rec, 'yes');
+  assert.deepEqual(inlineAlts('Drop the old cap?'), { head: 'Drop the old cap?', alts: [{ key: 'yes', text: 'yes' }, { key: 'no', text: 'no' }], rec: null }, 'no mark, no recommendation');
+  assert.equal(inlineAlts('Cap: two (recommended) or four?').rec, 'a');
+  assert.equal(inlineAlts('Drop the old cap.'), null, 'no question mark, no options');
+  assert.equal(inlineAlts('Drop it? Or keep it?'), null, 'two questions are not one yes / no');
+  assert.equal(inlineAlts('Cap: two (default), three or four?'), null, 'three alternatives');
+  assert.equal(inlineAlts('Cap two (default) or four?'), null, 'no colon');
+  // real lines that must not gain options
+  assert.equal(inlineAlts('3. Inbox: keep the waiting card in the open list (no buttons) or move it to the resolved list? Default: keep it in the open list, not counted.'), null, 'answer-pending/PLAN.md:188');
+  assert.equal(inlineAlts('4. Owner offline: skip or fail? Default: fail, with one retry inside the owner\'s own `download` wrapper (no engine change).'), null, 'no-net-install/PLAN.md:194');
+  assert.equal(inlineAlts('Q5 (owner): smoke.yml: three OS legs or macOS only?'), null, 'slop-pass/PLAN.md:1174: an " or " with no mark');
+  assert.equal(inlineAlts('Q5. One item or two?'), null, 'ui-replan/PLAN.md:235');
+});
+
+test('ownerAsks: the two "Open for the owner" lines of RUN-a-2589 reach the Inbox with their choices and recommendation', () => {
+  const asks = ownerAsks('# Plan\n\n## Open for the owner\n\n1. Raise the live implementer row from 170/200/220 to the default 270/300/350? Recommended.\n2. fable_after: 3 (default) or 0 (Fable never by escalation)?\n');
+  assert.equal(asks.length, 2);
+  assert.deepEqual(asks.map(a => a.options.map(o => [o.key, o.text, o.rec])), [[['yes', 'yes', true], ['no', 'no', false]], [['a', '3', true], ['b', '0 (Fable never by escalation)', false]]]);
+});

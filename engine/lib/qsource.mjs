@@ -4,7 +4,7 @@
 // "B (I would take this):", "A now, then B:" - is kept as written (keyAlts, also for the run-end asks' nested alternatives);
 // otherwise a, b, c ... in order. The one item the source marks default / recommended / "I would take this" is the recommendation.
 // inlineAlts reads the other form a plan writes, the alternatives inline in one item or paragraph ("(a) ...; (b) ... I would take (b)"),
-// for the run-end asks (laneout.mjs); sourceOf / openFromSource find the open question that already asks from a file + section.
+// and, with no letters, a plain yes / no question or "X: Y (default) or Z?" (plainAlts), for the run-end asks (laneout.mjs); sourceOf / openFromSource find the open question that already asks from a file + section.
 // Pure but for the file read (injectable). Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -53,7 +53,8 @@ const succ = k => (/^\d+$/.test(k) ? String(+k + 1) : k.length === 1 ? String.fr
 const tidy = s => s.replace(/[\s;,.]+$/, '').replace(/\s+(?:or|and)$/i, '').replace(/[\s;,.]+$/, '').trim();
 /**
  * inlineAlts(text) -> { head, alts: [{ key, text }], rec: key | null } | null: the lettered or numbered set inside one line of text,
- * split at its keys (a set = two or more keys in sequence from a or 1; a bracket that is no next key - "(S1 reads it)" - is text).
+ * split at its keys (a set = two or more keys in sequence from a or 1; a bracket that is no next key - "(S1 reads it)" - is text);
+ * a line with no key at all is read by plainAlts (below).
  */
 export function inlineAlts(text) {
   const t = String(text ?? ''), keys = [];
@@ -61,11 +62,25 @@ export function inlineAlts(text) {
     const k = (m[1] ?? m[2]).toLowerCase();
     if (keys.length ? k === succ(keys.at(-1).k) : k === 'a' || k === '1') keys.push({ k, at: m.index, end: m.index + m[0].length });
   }
-  if (keys.length < 2) return null;
+  if (keys.length < 2) return keys.length ? null : plainAlts(t);
   const last = keys.at(-1), tail = t.slice(last.end), have = new Set(keys.map(x => x.k));
   const r = [...tail.matchAll(IREC)].find(m => have.has(m[1].toLowerCase()));
   const alts = keys.map((x, i) => ({ key: x.k, text: tidy(t.slice(x.end, i + 1 < keys.length ? keys[i + 1].at : r ? last.end + r.index : t.length)) }));
   return { head: t.slice(0, keys[0].at).replace(/[\s:;,-]+$/, '').trim(), alts, rec: r ? r[1].toLowerCase() : null };
+}
+
+// a question a worker writes without letters (DIR-b-38 S3): ONE question with no " or " is yes / no, its mark after the "?" the
+// recommendation; "X: Y (default) or Z?" is its two alternatives, the marked one recommended. Narrow on purpose: an open question is not
+// always yes / no, so any other line (no "?", two questions, three alternatives, no mark, no colon) stays without options.
+const YESNO = /^([^?]+\?)\s*(Recommended|Not recommended|I would do this)?\.?\s*$/i, TWO = /^(.+):\s+([^?]+)\?\s*$/, PMARK = /\s*\((?:default|recommended)\)/i;
+function plainAlts(text) {
+  const t = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim();
+  const y = YESNO.exec(t);
+  if (y && !/\sor\s/i.test(y[1])) return { head: y[1].trim(), alts: [{ key: 'yes', text: 'yes' }, { key: 'no', text: 'no' }], rec: y[2] ? (/^not/i.test(y[2]) ? 'no' : 'yes') : null };
+  const m = TWO.exec(t), parts = m && !/[,;]/.test(m[2].replace(/\([^()]*\)/g, '')) ? m[2].split(/\s+or\s+/i) : [];
+  if (parts.length !== 2 || parts.filter(p => PMARK.test(p)).length !== 1) return null;
+  const alts = parts.map((p, i) => ({ key: 'ab'[i], text: p.replace(PMARK, '').trim() }));
+  return { head: m[1].trim(), alts, rec: alts[PMARK.test(parts[0]) ? 0 : 1].key };
 }
 
 // a relative path ("notes/x/PLAN.md") names the file an absolute one ends with
