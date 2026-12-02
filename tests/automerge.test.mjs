@@ -1,7 +1,7 @@
 // pr-ask S4 (DEC-a-706): Norn asks GitHub to merge the pull requests it opens (`gh pr merge <url> --auto --merge`) once their checks pass.
 // merge-land turns auto-merge on after it opened or found the PR (policy.pr.auto_merge on, not a draft); the tick does the same for an
 // open, ready PR of an open deliverable that has none yet; a refusal is kept with GitHub's words and the head it was for, shown on the
-// row, and tried again only on a new head or a new merge-land. Norn never merges and never pushes main. Fake gh: no network.
+// row, and tried again on a new head, a new merge-land, once GitHub can merge the PR now or an hour later. Norn never merges and never pushes main. Fake gh: no network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
