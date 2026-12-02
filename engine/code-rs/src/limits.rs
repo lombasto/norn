@@ -8,6 +8,9 @@ pub const SPEC_MAX: usize = 120;
 pub const GENERATED_LINES: usize = 5;
 /// a second writer of the same tree waits this long for the first one's lock, then reads its snapshot
 pub const LOCK_WAIT_MS: u64 = 30_000;
+/// a tree lock whose file is older than this has no live owner (a killed indexer never ran Drop): the next indexer takes it over.
+/// A cold index of the Norn tree (776 sources) took 3.8 s on 2 December 2026, so ten minutes is far above any live index.
+pub const LOCK_STALE_S: u64 = 600;
 /// commits.json keeps the newest this many indexed commits
 pub const COMMITS_KEPT: usize = 200;
 /// `grade files` (grade.rs, SPEC section 5): the sampled rows per language, stratified by `how`
