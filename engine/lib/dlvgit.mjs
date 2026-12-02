@@ -54,12 +54,13 @@ const branchRe = globs => globs.map(globToRe);
  */
 export function scanRepo(repo, { main = 'main', remote = 'origin', cache = {}, git = makeGit(), native = null, installed = [], history = [] } = {}) {
   // ENGINE-GIT (DEC-88): the one listing also carries every ref's ahead / behind against main (`%(ahead-behind:<main>)`, git 2.41;
-  // one commit walk for all refs): merged-on-main is ahead == 0 and the behind counts need no rev-list per branch. main is the local
-  // branch, else the remote's (scanRepo's order); a repo with neither lists without the counts (they are then asked per tip below).
+  // one commit walk for all refs): merged-on-main is ahead == 0 and the behind counts need no rev-list per branch. main is the remote's
+  // main, else the local branch: a checkout that was not pulled is behind the PRs GitHub merged, and counting against it hides how
+  // far a branch is behind (mergewt.mjs mainTip has the same rule). A repo with neither lists without the counts (asked per tip below).
   const list = mainRef => git(repo, ['for-each-ref', `--format=%(objectname)%09%(refname)%09%(committerdate:unix)%09${mainRef ? `%(ahead-behind:${mainRef})` : '-'}%09%(subject)`,
     'refs/heads', `refs/remotes/${remote}`], { allowFail: !!mainRef });
-  let mainRef = 'refs/heads/' + main, raw = list(mainRef);
-  if (raw === null) { mainRef = `refs/remotes/${remote}/${main}`; raw = list(mainRef); }
+  let mainRef = `refs/remotes/${remote}/${main}`, raw = list(mainRef);
+  if (raw === null) { mainRef = 'refs/heads/' + main; raw = list(mainRef); }
   if (raw === null) { mainRef = null; raw = list(null) || ''; }
   const refs = new Map(), ab = new Map();
   for (const l of raw.split('\n')) {
@@ -68,7 +69,7 @@ export function scanRepo(repo, { main = 'main', remote = 'origin', cache = {}, g
     refs.set(ref, { sha, date: Number(date) * 1000, subject: subj.join('\t') });
     if (mainRef) { const [ahead, behind] = abs.split(' ').map(Number); ab.set(sha, [behind, ahead]); }
   }
-  const mainSha = refs.get('refs/heads/' + main)?.sha || refs.get(`refs/remotes/${remote}/${main}`)?.sha || null;
+  const mainSha = refs.get(`refs/remotes/${remote}/${main}`)?.sha || refs.get('refs/heads/' + main)?.sha || null;
   const c = cache;
   c.merged ||= {}; c.counts ||= {}; c.native ||= {}; c.anc ||= {}; c.full ||= {}; c.rehearse ||= {};
   const allShas = [...new Set([...refs.values()].map(r => r.sha))];
