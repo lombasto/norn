@@ -11,7 +11,7 @@ import { fwd } from './config.mjs';
 import { idNum as num } from './records.mjs';
 import { isLanded } from './deliverables.mjs';
 import { laneIndex } from './laneindex.mjs';
-import { KEYED, inlineAlts } from './qsource.mjs';
+import { keyAlts, inlineAlts } from './qsource.mjs';
 
 const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
@@ -115,13 +115,8 @@ export function askParts(text) {
   const first = head.match(/^(.+?(?<!\b(?:e\.g|i\.e|vs|etc|cf))[?.!])(?:\s|$)/)?.[1] ?? head;
   return { words: first.replace(/[.]$/, ''), default: d ? d.replace(/[\s.]+$/, '') : null, alts, stage: t.match(/\b(S\d+)\b/)?.[1] ?? null };
 }
-const REC_RE = /\brecommended\b|\(default\)|\bthe default\b/i;
-/** an ask's nested alternatives -> [{ key, text, rec }] (a key the text writes - "(a)", "Option B:" - kept, else a, b, c ...) */
-export function altsOf(subs) {
-  const out = subs.map((t, i) => { const k = KEYED.map(r => t.match(r)).find(Boolean), text = clean(k ? t.slice(k[0].length) : t);
-    return { key: (k?.[1] ?? String.fromCharCode(97 + i)).toLowerCase(), text, rec: REC_RE.test(text) }; });
-  return new Set(out.map(o => o.key)).size === out.length ? out : out.map((o, i) => ({ ...o, key: String.fromCharCode(97 + i) }));
-}
+/** an ask's nested alternatives -> [{ key, text, rec }] (qsource.mjs keyAlts: the key the text writes kept, else a, b, c ...) */
+export const altsOf = subs => keyAlts(subs).map(o => ({ ...o, text: clean(o.text) }));
 // a fenced code block (``` / ~~~) quotes markdown, it is no structure: its lines blanked, the line numbers kept
 const unfenced = lines => { let fence = null; return lines.map(l => { const m = /^\s{0,3}(`{3,}|~{3,})/.exec(l);
   if (m && (!fence || (m[1][0] === fence[0] && m[1].length >= fence.length))) { fence = fence ? null : m[1]; return ''; } return fence ? '' : l; }); };
