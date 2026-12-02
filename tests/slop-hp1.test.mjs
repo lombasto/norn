@@ -23,15 +23,15 @@ function repoOf({ base, head }) {
   return dir;
 }
 
-test('HP1 data: WARN, kind hotpath, the six process starts and four log reads, depth 6, serve the handler; explain names what the graph cannot see', () => {
+test('HP1 data: WARN, kind hotpath, the six process starts, depth 6, serve the handler, no log-read walks; explain names what the graph cannot see', () => {
   assert.equal(HP1.level, 'WARN'); assert.equal(HP1.kind, 'hotpath'); assert.equal(HP1.depth, 6);
   assert.deepEqual(HP1.calls, ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'execSync', 'fork']);
-  assert.deepEqual(HP1.defs.map(d => d.split(':')[1]), ['readEvents', 'loadState', 'loadShared', 'copyItems']);
+  assert.equal(HP1.defs, undefined, 'the log-read walks were blind (the row cap) and cost ~9 s a check: removed, and said so');
   assert.deepEqual(HP1.handlers, [`${SERVER}:serve`]);
   const e = HP1.explain, all = JSON.stringify(e);
-  assert.match(e.what, /a dashboard request handler reaches a process start or a whole event-log read/i);
-  assert.match(e.why, /about 200 ms on Windows/); assert.match(e.why, /re-parses megabytes/); assert.match(e.why, /block or delay every other request/);
-  assert.match(e.fix, /refresher on a timer and read its cached result/); assert.match(e.fix, /read logs from the state store/);
+  assert.match(e.what, /a dashboard request handler reaches a process start/i); assert.match(e.why, /event-log reads (readEvents, loadState) are not covered/);
+  assert.match(e.why, /about 200 ms on Windows/); assert.match(e.why, /blocks or delays every other request/);
+  assert.match(e.fix, /refresher on a timer and read its cached result/);
   for (const re of [/ps\.map\(closureCtx\)/, /`ambiguous`/, /`method-unique`/, /import\(\)/, /realpath/, /engine\/dash\/budgets\.json/]) assert.match(all, re);
   assert.doesNotMatch(all, /\d+ ms budget/, 'S2 is not built: the budgets file is cited by name only');
 });
@@ -54,4 +54,27 @@ test('HP1 miss: the helper run from a setInterval refresher, and a call in serve
   const old = r.findings.filter(f => !f.new), line = fx.head[SERVER].split('\n').findIndex(l => l.includes('res.end(gitHead())')) + 1;
   assert.deepEqual(old.map(f => [f.file, f.line]), [[SERVER, line]]);
   assert.ok(!r.findings.some(f => /branchOf/.test(f.msg)), 'a refresher on a timer is not a request');
+});
+
+// round 2: the shape of the real engine/dash/server.mjs - serve a `const` arrow nested in an exported createDashboard(o), its routes
+// one line each; the start written in a route line, and in a helper closure of createDashboard (already there, run by a timer) that
+// a route line newly calls
+const DASH = route => [
+  '// a dashboard server (fixture, the real one\'s shape)', 'import http from \'node:http\';', 'import { spawnSync } from \'node:child_process\';',
+  'export function createDashboard(o) {', '  const homeOf = () => ({ at: Date.now() });',
+  '  const gitHead = () => spawnSync(\'git\', [\'rev-parse\', \'HEAD\'], { encoding: \'utf8\', windowsHide: true }).stdout.trim();',
+  '  let head = \'\';', '  setInterval(() => { head = gitHead(); }, 60000);',
+  '  const serve = async (req, res, store) => {', '    const send = (code, body) => { res.statusCode = code; res.end(JSON.stringify(body)); };',
+  '    const url = new URL(req.url, \'http://x\'), route = url.pathname;', '    try {',
+  '      if (route === \'/api/plan\') return send(200, { head });', route, '      return send(404, {});', '    } catch (e) { return send(500, { error: String(e) }); }', '  };',
+  '  return http.createServer((req, res) => serve(req, res, o.store));', '}', ''].join('\n');
+const HOME = '      if (route === \'/api/home\') return send(200, homeOf());';
+for (const [name, line, chain] of [
+  ['the start written in the route line', '      if (route === \'/api/home\') { spawnSync(\'git\', [\'rev-parse\', \'HEAD\'], { windowsHide: true }); return send(200, homeOf()); }', /^serve -> spawnSync/],
+  ['the route line newly calling a helper closure that starts it', '      if (route === \'/api/home\') return send(200, { ...homeOf(), head: gitHead() });', /^serve -> gitHead -> spawnSync/],
+]) test(`HP1 on server.mjs's shape: ${name} is exactly one new WARN at the route line`, () => {
+  const head = DASH(line), r = slopCheck({ repo: repoOf({ base: { [SERVER]: DASH(HOME) }, head: { [SERVER]: head } }), base: 'main', rules: [HP1] }), news = r.findings.filter(f => f.new);
+  assert.deepEqual(r.ran, ['HP1'], JSON.stringify(r.findings));
+  assert.equal(news.length, 1, JSON.stringify(r.findings, null, 1));
+  assert.equal(news[0].level, 'WARN'); assert.equal(news[0].line, head.split('\n').indexOf(line) + 1); assert.match(news[0].msg, chain);
 });
