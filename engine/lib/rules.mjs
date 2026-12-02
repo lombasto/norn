@@ -3,7 +3,8 @@
 // copies = a "several homes" finding), its enforcement (hook, deny rule, test, lint, gate, or prose only - by choice when the line
 // says `<!-- prose-only -->`) linked to the real file, and when that enforcement last fired where a record of it exists (CI runs, the
 // slop / tests check reports; null = unknown, said plainly). The repeat detector clusters the same correction said 2-3+ times
-// (directives, overruled decisions, feedback memories) into ONE ranked approval card with a drafted enforcement; Norn never installs
+// (directives the owner still means, once per supersede chain, none Norn wrote; overruled decisions; feedback memories) into ONE ranked
+// approval card with a drafted enforcement, or, when they are near copies of one directive, a card to fold them; Norn never installs
 // a hook, test or gate itself. Drift: a rule that names a hook none of which exists, a policy-generated line the policy now
 // contradicts, a rule pointing at a path that is gone. State per rule: prose -> repeated (n) -> enforced -> retired (gone from the
 // files since a remembered scan: <state>/instructions/rules.json, a cache, not a record). Every finding is an advisory record.
