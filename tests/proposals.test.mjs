@@ -148,6 +148,16 @@ test('tickProposals: an active idle lane gets its first open stage queued (no ca
   const r = tickProposals(fixture().state, {}, { items: {} }, { cli }); assert.deepEqual(r, [], 'no planner run: nothing');
 });
 
+test('tickProposals: a held lane (norn lane claim) queues nothing, not even a dry row; once released its first open stage is queued (b86 gap 4)', () => {
+  const { state } = fixture(), calls = [], cli = args => { calls.push(args); return { code: 0, out: 'QUEUED RUN-2 lane sizing' }; };
+  record(state, { kind: 'lane', ev: 'create', by: 'owner', data: { name: 'sizing' } });
+  record(state, { kind: 'lane', ev: 'claim', id: 'L:sizing', by: 'controller', data: { until: new Date(Date.now() + 3600e3).toISOString(), why: 'x' } });
+  const tick = o => tickProposals(state, loadState(state).items, loadRoadmap(state), { cli, ...o });
+  assert.deepEqual(tick(), [], 'held: nothing queued, nothing returned'); assert.deepEqual(tick({ dry: true }), [], 'held: no dry row either'); assert.equal(calls.length, 0);
+  record(state, { kind: 'lane', ev: 'release', id: 'L:sizing', by: 'controller', data: {} });
+  const [x] = tick(); assert.deepEqual([x.stage, x.act], ['S1', 'queued']); assert.equal(calls.length, 1);
+});
+
 // stalled-plan S1 (DEC-a-679): an open stage of an active lane's plan that nothing queued for policy.plans.stall_hours is a digest row
 const H = 3600e3, lane = state => { if (!loadState(state).items['L:sizing']) record(state, { kind: 'lane', ev: 'create', by: 'owner', data: { name: 'sizing' } }); };
 const stalls = (state, h, o = {}) => stalledPlans(state, loadState(state).items, loadRoadmap(state), { now: Date.parse(loadState(state).items['RUN-1'].updated) + h * H, stallH: 24, ...o });
