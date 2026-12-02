@@ -56,7 +56,7 @@ test('norn slop check --ci --diff base..HEAD: exit 1 on a BLOCK, the machine rul
   commit(repo, { 'ok.txt': 'fine\n' }, 'clean');
   let r = run('--ci', '--diff', `${base}..HEAD`);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /; ran: K1 /); assert.doesNotMatch(r.stdout, /\bK14\b/, 'the machine rule is not run under --ci');
+  assert.match(r.stdout, /; ran: HP1 K1 /); assert.doesNotMatch(r.stdout, /\bK14\b/, 'the machine rule is not run under --ci');
   commit(repo, { 'x.orig': 'junk\n' }, 'junk');
   r = run('--ci', '--diff', `${base}..HEAD`);
   assert.equal(r.status, 1, r.stdout + r.stderr);

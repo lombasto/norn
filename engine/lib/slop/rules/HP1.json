@@ -1,0 +1,47 @@
+{
+  "id": "HP1",
+  "level": "WARN",
+  "kind": "hotpath",
+  "title": "a dashboard request handler newly reaches a process start",
+  "explain": {
+    "what": "A dashboard request handler reaches a process start (spawn, spawnSync, execFile, execFileSync, execSync, fork) through a chain of calls from `serve` in engine/dash/server.mjs that the merge base did not have, with a call site on a line the branch adds.",
+    "why": "Each start costs about 200 ms on Windows and blocks or delays every other request. Whole event-log reads (readEvents, loadState) are not covered: their callers outrun the graph reader's row cap. The runtime counters against engine/dash/budgets.json are the proof; this rule warns early.",
+    "fix": "Move it to a refresher on a timer and read its cached result, or waive the finding with the reason. Check by hand what the graph cannot see: a call through a value (`ps.map(closureCtx)`), an `ambiguous` or `method-unique` site, a dynamic import(), a `realpath` run in a loop."
+  },
+  "files": [
+    "engine/**/*.mjs"
+  ],
+  "exclude": [
+    "**/vendor/**"
+  ],
+  "calls": [
+    "spawn",
+    "spawnSync",
+    "execFile",
+    "execFileSync",
+    "execSync",
+    "fork"
+  ],
+  "handlers": [
+    "engine/dash/server.mjs:serve"
+  ],
+  "depth": 6,
+  "fixture": {
+    "hit": {
+      "base": {
+        "engine/dash/server.mjs": "// a dashboard server (fixture)\nimport http from 'node:http';\nimport { spawnSync } from 'node:child_process';\nexport function createDashboard() {\n  const serve = async (req, res) => {\n    if (req.method === 'GET') { res.end('ok'); return; }\n    res.end('no');\n  };\n  return http.createServer(serve);\n}\n"
+      },
+      "head": {
+        "engine/dash/server.mjs": "// a dashboard server (fixture)\nimport http from 'node:http';\nimport { spawnSync } from 'node:child_process';\nexport function createDashboard() {\n  const gitHead = () => spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();\n  const serve = async (req, res) => {\n    if (req.method === 'GET') { res.end(gitHead()); return; }\n    res.end('no');\n  };\n  return http.createServer(serve);\n}\n"
+      }
+    },
+    "miss": {
+      "base": {
+        "engine/dash/server.mjs": "// a dashboard server (fixture)\nimport http from 'node:http';\nimport { spawnSync } from 'node:child_process';\nexport function createDashboard() {\n  const gitHead = () => spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();\n  const serve = async (req, res) => {\n    if (req.method === 'GET') { res.end(gitHead()); return; }\n    res.end('no');\n  };\n  return http.createServer(serve);\n}\n"
+      },
+      "head": {
+        "engine/dash/server.mjs": "// a dashboard server (fixture)\nimport http from 'node:http';\nimport { spawnSync } from 'node:child_process';\nexport function createDashboard() {\n  const gitHead = () => spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();\n  const branchOf = () => spawnSync('git', ['branch', '--show-current'], { encoding: 'utf8' }).stdout.trim();\n  let branch = '';\n  setInterval(() => { branch = branchOf(); }, 60000);\n  const serve = async (req, res) => {\n    if (req.method === 'GET') {\n      res.setHeader('x-branch', branch);\n      res.end(gitHead());\n      return;\n    }\n    res.end('no');\n  };\n  return http.createServer(serve);\n}\n"
+      }
+    }
+  }
+}
