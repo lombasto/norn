@@ -5,7 +5,7 @@
 // The state, first match wins:
 //   dirty             its worktree has uncommitted files, no live run uses it, it is the worktree's newest ended run   square, amber
 //   lost              own commits exist and are on no branch (a reset, a deleted branch)                                 triangle, red
-//   off-main          own commits not on main, nothing carries them, no drop ruling                                     triangle, red
+//   off-main          own commits not on main, no PR / run / deliverable has them, no drop ruling                               triangle, red
 //   carried           own commits not on main, something carries them (a live run on the lane / worktree, an open PR,   arrow in a ring, blue
 //                     a deliverable awaiting merge, a later run whose start chains from this run's end commit)
 //   waits-for-review  ended without DONE, no acted review                                                               words only
@@ -119,14 +119,14 @@ function carrierOf(r, { ix, branch, dlvs, live }) {
   // the newest live run on its lane or worktree (both lists newest first; a tie in id number goes to the earlier record)
   const lv = [...(lane ? ix.byLane.get(lane) || [] : []), ...(wt ? ix.byWt.get(wt) || [] : [])].filter(x => x.id !== r.id && isLive(x, live))
     .reduce((a, x) => (!a || ix.num.get(x) > ix.num.get(a) || (ix.num.get(x) === ix.num.get(a) && ix.pos.get(x) < ix.pos.get(a)) ? x : a), null);
-  if (lv) return { kind: 'run', id: lv.id, words: `carried by ${lv.id} (${lv.state})` };
-  if (branch?.pr?.state === 'open') return { kind: 'pr', id: branch.pr.number, words: `carried by PR #${branch.pr.number} (open)` };
+  if (lv) return { kind: 'run', id: lv.id, words: `${lv.id} (${lv.state}) works on them` };
+  if (branch?.pr?.state === 'open') return { kind: 'pr', id: branch.pr.number, words: `pull request #${branch.pr.number} is open for them` };
   const b = r.end?.branch, d = (dlvs || []).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state) && !x.merged && ((b && x.data?.branch === b) || (lane && x.data?.lane === lane)))
     .sort((a, b2) => idNum(b2.id) - idNum(a.id))[0];
-  if (d) return { kind: 'deliverable', id: d.id, words: `carried by ${d.id} (awaiting merge)` };
+  if (d) return { kind: 'deliverable', id: d.id, words: `${d.id} waits for its merge` };
   let head = r.end?.head, by = null;
   for (const x of ix.endedAsc) if (ix.num.get(x) > rn && head && x.data?.base === head && x.end?.head) { by = x; head = x.end.head; }
-  return by ? { kind: 'later', id: by.id, words: `carried by ${by.id}, whose end commit contains this run's` } : null;
+  return by ? { kind: 'later', id: by.id, words: `${by.id} built on them (its end commit contains them)` } : null;
 }
 
 /**
@@ -134,6 +134,7 @@ function carrierOf(r, { ix, branch, dlvs, live }) {
  * now, live (Set of live run ids, optional: a running / queued record counts as live anyway), cited (actedOn(items), optional) }) ->
  * { state, mark, words, why, reviewed, followed, own, branch, worktree, carried_by, checked_at } | null (the run has not ended).
  */
+const NO_CARRIER = 'no pull request, no run - open a pull request, or drop them';
 export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = [], now = Date.now(), live = null, cited = null } = {}) {
   if (!run || !ENDED.includes(run.state)) return null;
   const ix = indexOf(items), rk = reviewKind(run, citedOf(ix, { cited })), rh = lastEv(run, ['review']);
@@ -150,8 +151,9 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed: followedOf(run, ix), own, branch, worktree, carried_by, checked_at });
   if (worktree?.exists && worktree.dirty > 0 && !liveIn && newestEnded?.id === run.id) return out('dirty', `${plural(worktree.dirty, 'uncommitted file')} in ${worktree.path}, no run uses it`);
   if (own.on_main === 'gone' && own.n !== 0) return out('lost', `${own.n == null ? 'its end commit is' : plural(own.n, 'commit')} on no branch (reset or deleted)`);   // n null: the commit itself is gone
-  if (offMain && !carried_by && !drop) return out('off-main', `${plural(own.n, 'commit')} not on main, nothing carries them`);
-  if (offMain && carried_by) return out('carried', `${plural(own.n, 'commit')} not on main, ${carried_by.words}`);
+  // owner 2026-12-02 (MAIL-a-558): plain words - what is missing and the act, never "nothing carries them"
+  if (offMain && !carried_by && !drop) return out('off-main', `${plural(own.n, 'commit')} not on main: ${NO_CARRIER}`);
+  if (offMain && carried_by) return out('carried', `${plural(own.n, 'commit')} not on main: ${carried_by.words}`);
   if (!done && rk !== 'acted' && !drop) return out('waits-for-review', 'waits for review');   // S3: a drop ruling is the act on it
   if (drop) return out('dropped', `dropped: ${drop.why ?? 'no reason given'}${bname ? `, kept on branch ${bname}` : ''}`);
   if (own.on_main === 'none') return out('closed', 'made no commit');
@@ -185,11 +187,11 @@ export function laneClosure(lane, ctx = {}) {
   for (const x of closures) if (!['closed', 'dropped'].includes(x.state)) (x.state === 'waits-for-review' && ['none', 'yes'].includes(x.own?.on_main) ? other : why).push(`${x.id} is ${x.state}`);
   if (liveRun) why.push(`${liveRun.id} is ${liveRun.state}`);
   const ready = !why.length && !other.length, dropped = !ready && !dirt && !liveRun && (closures[0]?.state === 'dropped' || !!branch?.dropped);
-  const run = closures[0] ? runClosure(ended[0], c) : null, nums = branch ? `+${branch.ahead ?? '?'} / -${branch.behind ?? '?'}` : null;
+  const run = closures[0] ? runClosure(ended[0], c) : null;
   // S4: the Lanes row's cell (mark + words): ready = the check; uncommitted files = the square, never the check; work off main that
-  // nothing carries (no live run, no open PR, no drop ruling) = the triangle and its numbers; else its newest ended run's
+  // no live run, no open PR, no drop ruling has (the plain words: what is missing, the act) = the triangle; else its newest ended run's
   const cell = dirt && worktree.dirty > 0 ? { state: 'dirty', mark: MARKS.dirty, words: `${branch ? `${branch.ahead ?? '?'} ahead, ` : ''}${plural(worktree.dirty, 'uncommitted file')}` }
-    : ahead && !liveRun && branch.pr?.state !== 'open' && !branch.dropped ? { state: 'off-main', mark: MARKS['off-main'], words: `${nums} off main, nothing carries it` }
+    : ahead && !liveRun && branch.pr?.state !== 'open' && !branch.dropped ? { state: 'off-main', mark: MARKS['off-main'], words: `${branch.ahead == null ? 'commits' : plural(branch.ahead, 'commit')} not on main: ${NO_CARRIER}` }
     : dropped ? { state: 'dropped', mark: MARKS.dropped, words: run?.state === 'dropped' ? run.words : `dropped${branch?.dropped?.why ? `: ${branch.dropped.why}` : ''}` }
     : run ? { state: run.state, mark: run.mark, words: run.words } : null;
   return { lane: name, branch, worktree, run, runs: closures.map(x => ({ id: x.id, state: x.state })), live: liveRun?.id ?? null,
