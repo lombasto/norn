@@ -22,6 +22,7 @@ import { briefPlan, statedTicks } from './progress.mjs';
 import { loadDeliverables } from './deliverables.mjs';
 import { readBranches } from './branches.mjs';
 import { readJsonS } from './fsnap.mjs';
+import { fwd } from './config.mjs';
 import { loadRoadmap } from './roadmap.mjs';
 import { idNum, laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf } from './records.mjs';
 
@@ -29,8 +30,7 @@ const LIVE = ['queued', 'claimed', 'running'], QUEUED = ['queued', 'claimed'], B
 const D = 864e5, H = 3600e3, MIN = 60000;
 const hm = t => String(t ?? '').slice(11, 16);
 const ts = t => Date.parse(t ?? '') || 0;
-const iso = ms => new Date(ms).toISOString();
-const fwd = p => String(p ?? '').replace(/\\/g, '/').toLowerCase();
+const key = p => fwd(p ?? '').toLowerCase();   // one path, however a record or the scan spelled it
 const lastEv = (it, evs) => it?.history?.findLast(h => evs.includes(h.ev)) ?? null;
 const endOf = r => lastEv(r, ['end', 'lost', 'kill'])?.ts ?? r.updated;
 /** what the calls since the last reset cost: laneState calls, records the index visited, whereOf answers (tests/lane-state-speed.test.mjs) */
@@ -84,7 +84,7 @@ function indexOf(world) {
   }
   for (const d of Object.values(world.dlvs || {})) { laneStateCounts.scans++; if (d.data?.lane) put(ix.dlvs, d.data.lane, d); }
   for (const m of [ix.runs, ix.dlvs]) for (const a of m.values()) a.sort((x, y) => idNum(x.id) - idNum(y.id));
-  for (const w of world.git?.worktrees || []) ix.wts.set(fwd(w.path), w);
+  for (const w of world.git?.worktrees || []) ix.wts.set(key(w.path), w);
   return ix;
 }
 
@@ -94,7 +94,7 @@ function indexOf(world) {
 export function laneSnap(world, lane, ix = indexOf(world)) {
   const here = ix.here, record = ix.lanes.get(lane) ?? null, runs = ix.runs.get(lane) ?? [], dlvs = ix.dlvs.get(lane) ?? [];
   const pick = (o, ids) => Object.fromEntries(ids.filter(k => o && k in o).map(k => [k, o[k]])), ids = runs.map(r => r.id);
-  const wts = [...new Set(runs.map(r => fwd(r.data?.worktree)).filter(Boolean))].map(k => ix.wts.get(k)).filter(Boolean);
+  const wts = [...new Set(runs.map(r => key(r.data?.worktree)).filter(Boolean))].map(k => ix.wts.get(k)).filter(Boolean);
   return { now: world.now, lane, here, home: record ? homeOfId(record.id, here) : here, record, runs, dlvs,
     maker: record?.run ? world.items[record.run] ?? null : null, questions: ix.qs.get(lane) ?? [],
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, ids), worktrees: wts } : null,
@@ -159,7 +159,7 @@ const endWord = r => (r.end?.outcome === 'done' ? 'done,' : `${r.end?.outcome ??
 // 2.3 rule 3: the notes speak for run x only when written at or after x started and, once it ended, by the time it ended (a later
 // stage's lines in the lane's one notes file are not x's); the count is the brief's items the notes state done. Never for a queued run
 function progressOf(c, x) {
-  const find = (map, rel) => { const k = fwd(rel); return Object.entries(map).find(([p]) => fwd(p) === k || fwd(p).endsWith(`/${k}`))?.[1] ?? null; };
+  const find = (map, rel) => { const k = key(rel); return Object.entries(map).find(([p]) => key(p) === k || key(p).endsWith(`/${k}`))?.[1] ?? null; };
   const n = find(c.s.notes, x.data?.notes ?? `notes/${c.s.lane}/NOTES.md`), b = x.data?.brief ? find(c.s.briefs, x.data.brief) : null, at = ts(n?.mtime);
   if (!n || b == null || at < ts(lastEv(x, ['start'])?.ts ?? x.created) || (!LIVE.includes(x.state) && at > ts(endOf(x)) + 5 * MIN)) return;
   const items = briefPlan(b).items, { ticks } = statedTicks(n.text);
@@ -198,7 +198,7 @@ export function laneState(s) {
     if (state === 'finished' && ts(as_of) >= ts(endOf(r))) c.acts.push('archive');
     if (s.questions.some(q => q.state === 'open')) c.acts.push('answer');
     return { lane: s.lane, home: s.home, state, reason, who, run: r?.id ?? null, stage: r?.data?.stage ?? null, group: s.needs.length && state !== 'archived' ? 'needs' : group,
-      since, as_of, facts: c.facts, acts: c.acts, valid_until: due.length ? iso(Math.min(...due)) : null };
+      since, as_of, facts: c.facts, acts: c.acts, valid_until: due.length ? new Date(Math.min(...due)).toISOString() : null };
   };
   if (l?.state === 'archived') { const a = lastEv(l, ['archive']); return c.out('archived', `Archived ${a.ts.slice(0, 10)} by ${a.by}: ${a.data?.why ?? 'no reason given'}`, 'nobody', a.ts); }
   return !r ? noRun(c) : r.state === 'running' ? running(c) : QUEUED.includes(r.state) ? queued(c) : ended(c);
@@ -296,7 +296,7 @@ function ended(c) {
 // other ended run of `work` closed or dropped by the same rules - and the first piece missing is named, the lane staying idle
 function settled(c, w, at) {
   const { s, r, now, work } = c, full = fullOf(r, w), wt = r.data?.worktree, end = endOf(r), scanned = !!s.git && ts(s.git.at) >= ts(end);
-  const dirty = scanned ? s.git.worktrees.find(x => fwd(x.path) === fwd(wt) && x.dirty > 0) : null, idle = (what, who = 'the controller') => c.out('idle', what, who, at);
+  const dirty = scanned ? s.git.worktrees.find(x => key(x.path) === key(wt) && x.dirty > 0) : null, idle = (what, who = 'the controller') => c.out('idle', what, who, at);
   if (dirty && !s.runs.some(x => LIVE.includes(x.state) && x.data?.worktree === wt)) {
     const words = `${plural(dirty.dirty, 'uncommitted file')} in ${wt}, no run uses it`;
     c.F('work', r, s.git.at, 'git', words, 'amber');
@@ -350,19 +350,21 @@ export function roadmapLeft(items, here = null) {
  *  reads it (the .hb mtime; none yet = since its start); notes / briefs = the files a running run names, relative to the state dir */
 export function laneWorld(state, extra = {}) {
   const now = extra.now ?? Date.now(), items = loadState(state).items, all = Object.values(items), at = p => path.resolve(state, p);
-  const read = p => { try { return fs.readFileSync(at(p), 'utf8'); } catch { return null; } }, mtime = p => { try { return fs.statSync(at(p)).mtimeMs; } catch { return null; } };
+  // a file that is missing or does not parse is "not read": null here, and the state says "not checked" for it (2.5 rule 8)
+  const quiet = f => { try { return f(); } catch { return null; } };
+  const read = p => quiet(() => fs.readFileSync(at(p), 'utf8')), mtime = p => quiet(() => fs.statSync(at(p)).mtimeMs);
   const br = readBranches(state), running = all.filter(r => r.kind === 'run' && r.state === 'running'), needs = {}, notes = {}, briefs = {};
-  const road = (() => { try { return Object.keys(loadRoadmap(state).items).length ? null : {}; } catch { return null; } })();
+  const road = quiet(() => (Object.keys(loadRoadmap(state).items).length ? null : {}));
   for (const q of all) if (q.kind === 'question' && q.state === 'open' && q.data?.lane) (needs[q.data.lane] ??= []).push(q.id);
   for (const { data: d } of running) {
     const n = d?.notes ? read(d.notes) : null, b = d?.brief ? read(d.brief) : null;
-    if (n !== null) notes[at(d.notes)] = { text: n, mtime: iso(mtime(d.notes)) };
+    if (n !== null) notes[at(d.notes)] = { text: n, mtime: new Date(mtime(d.notes)).toISOString() };
     if (b !== null) briefs[at(d.brief)] = b;
   }
   return { now, home: homeOf(state), items, dlvs: loadDeliverables(state), dlv_rows: null,
     git: br?.at ? { at: br.at, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null,
     paths: readJsonS(lanePathsFile(state)), probe: readJsonS(laneRulesFile(state)), queue: null,
-    pause: (() => { try { return readPause(pauseFiles(state)); } catch { return null; } })(), roadmap: road, needs, holds: {}, conflicts: {},
+    pause: quiet(() => readPause(pauseFiles(state))), roadmap: road, needs, holds: {}, conflicts: {},
     live: Object.fromEntries(running.map(r => [r.id, { hb_age_ms: now - (mtime(hbPath(state, r.id)) ?? Date.parse(r.created)), late: null, talked: true }])),
     notes, briefs, away: {}, ...extra };
 }
