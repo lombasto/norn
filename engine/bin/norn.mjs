@@ -2476,10 +2476,11 @@ function collideCase(pos, flags, env, out) {
   refuse(applyRefusal(flags.as, verb, d.kind, d.grade, pol));
   const cfg = deliverableConfig(project || {}), g = gatherIntents({ state, repo: project?.root, main: cfg.main, remote: cfg.remote, now: Date.now(), home: homeOf(state)?.id ?? null });
   // work-order W1: a lane may hold several intents (one per run): a case side is its run's (a re-queue: its family's), a DONE side its
-  // deliverable's, a new start the lane's newest queued or running run; --of names a lane
-  const newest = lane => g.intents.filter(x => x.lane === lane && ['queued', 'running'].includes(x.state)).at(-1);
+  // deliverable's, a side that names only its lane (a new start, a ruling opened by the CLI, an other side the door did not know) the lane's
+  // newest queued or running run, else its newest unlanded work; --of names a lane
+  const newest = lane => { const of = g.intents.filter(x => x.lane === lane); return of.filter(x => ['queued', 'running'].includes(x.state)).at(-1) ?? of.filter(x => x.state === 'unlanded').at(-1); };
   const sideOf = s => (s.dlv && g.intents.find(x => x.dlv === s.dlv)) || (s.run ? g.intents.find(x => x.family?.includes(s.run)) : s.dlv ? undefined : newest(s.lane));
-  const a = verb === 'part' && flags.of ? g.intents.find(x => x.lane === flags.of) : sideOf(d.a), b = sideOf(d.b);
+  const a = verb === 'part' && flags.of ? newest(flags.of) : sideOf(d.a), b = sideOf(d.b);
   let act, said;
   if (verb === 'wait') {
     if (!a) refuse(`lane ${A} has no open work (merged or ended): there is nothing to wait for`);
