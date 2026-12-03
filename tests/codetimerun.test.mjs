@@ -20,7 +20,7 @@ function spinHot(ms, mark) { const end = performance.now() + ms; let x = 0; whil
 if (process.env.CR === 'spin') { sessionProcess(); spinHot(300, process.argv[3]); process.exit(0); }
 
 const read = f => fs.readFileSync(f, 'utf8');
-const sessionFiles = state => { try { return fs.readdirSync(sessionsDir(state)).sort(); } catch { return []; } };
+const sessionFiles = state => { try { return fs.readdirSync(sessionsDir(state)).sort(); } catch { return []; /* the run wrote no sessions folder: the asserts then name what is missing */ } };
 
 test('(1) norn code time run -- help writes one .cpuprofile that parses and one .top.json, and prints the tops and the path', () => {
   const state = mkTmp('ctr-help');

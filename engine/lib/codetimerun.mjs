@@ -1,5 +1,5 @@
-// code-heat S5 (PLAN-code-heat 2.3): a profiler session a person starts. `norn code time run [--seconds N] [--out FILE] -- <norn
-// arguments>` runs that one Norn command as a child with NORN_TIME_SESSION=<file> in its environment. At the child's entry
+// code-heat S5 (PLAN-code-heat 2.3): a profiler session a person starts. `norn code time run [--seconds N] [--out FILE] --
+// <command> [<args>]` runs that one Norn command as a child with NORN_TIME_SESSION=<file> in its environment. At the child's entry
 // (norn.mjs, before anything else is measured) sessionProcess sees the variable and holds one profile for the whole run: the profiler
 // alone, at the finest interval asked (100 us), and NOT counted (countProcess, countServer and timeServer are skipped): the code runs
 // optimised at its real speed and the profile names the right function (PLAN 0, "start order": a profiler that starts with the
@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { timeDir, parseProfile, compactProfile } from './codetime.mjs';
 
 export const SESSION = { v: 1, interval_us: 100, keep: 10, max_bytes: 100 * 1024 * 1024, top: 20, print: 15 };
-export const RUN_USAGE = 'usage: norn code time run [--seconds N] [--out FILE] [--project P | --state D] -- <norn arguments>   (runs that one Norn command '
+export const RUN_USAGE = 'usage: norn code time run [--seconds N] [--out FILE] [--project P | --state D] -- <command> [<args>]   (runs that one Norn command '
   + 'with V8\'s profiler alone from its first line, uncounted, one sample every 0.1 ms asked; writes the raw profile to <state>/code/time/sessions/'
   + '<YYYYMMDD>-<HHMMSS>-<cmd>.cpuprofile (or FILE; Chrome DevTools and VS Code open it) and <same name>.top.json; prints the top 15 functions and lines. '
   + '--seconds N ends the command after N seconds; `dash` needs it and runs as a second dashboard on a free port; docs/code-time.md "A session")';
@@ -59,8 +59,8 @@ export function sessionTop(profile, { cmd, at, root = ROOT, top = SESSION.top })
 /** the newest SESSION.keep sessions in dir, at most max_bytes together (the newest always stays); the rest removed -> the names removed */
 export function pruneSessions(dir, { keep = SESSION.keep, max_bytes = SESSION.max_bytes } = {}) {
   let names, bytes = 0;
-  try { names = fs.readdirSync(dir).filter(n => n.endsWith('.cpuprofile')).sort().reverse(); } catch { return []; }
-  const size = f => { try { return fs.statSync(f).size; } catch { return 0; } }, gone = [];
+  try { names = fs.readdirSync(dir).filter(n => n.endsWith('.cpuprofile')).sort().reverse(); } catch { return []; /* no sessions folder yet: nothing to remove */ }
+  const size = f => { try { return fs.statSync(f).size; } catch { return 0; /* a session without its .top.json: its profile alone counts */ } }, gone = [];
   names.forEach((n, i) => {
     const f = path.join(dir, n);
     bytes += size(f) + size(topOf(f));

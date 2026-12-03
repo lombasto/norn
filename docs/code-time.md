@@ -130,7 +130,7 @@ total ms, share of busy, `file:line name`. For a file: its self time, its time o
 ## A session
 
 When the always-on profiles are not enough, a person profiles one command: `norn code time run [--seconds N] [--out FILE]
-[--project P | --state D] -- <norn arguments>` (engine/lib/codetimerun.mjs, lane code-heat S5). It runs that one Norn command as a
+[--project P | --state D] -- <command> [<args>]` (engine/lib/codetimerun.mjs, lane code-heat S5). It runs that one Norn command as a
 child with `NORN_TIME_SESSION=<file>`. From the entry's first line the child holds one profile: the profiler alone, one sample every
 0.1 ms asked (Windows gives one about every 1.6 ms; the file records the real interval), and **not counted**: no use line, no time
 line. So the code runs optimised at its real speed, and the profile names the right function (a profiler attached late gives an
