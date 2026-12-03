@@ -28,6 +28,7 @@ code-heat S1); the fold turns the lines into one file per day and the readers gi
 Which processes are timed: the rule of code use (`useHome`, engine/lib/codeuse.mjs): never a test, a fixture, a temporary state or a
 lane worktree's engine; `policy.code.use: false` turns timing off too. Today: `norn dash`, every run, one sample every 10 ms asked,
 one profile every 15 minutes and one at the exit (a profile with no busy time writes no line).
+The hook's counting and timing share one gate budget (DEC-a-927): a hook run is counted one in 8 or timed one in 4, never both.
 
 ## The hand-over line (v 1)
 

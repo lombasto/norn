@@ -50,6 +50,11 @@
 //   tick (`norn tick`, new state): off 3,334.9 ms (sd 797.2), on 3,518.4 (sd 688.5): d +183.5 ms (+5.5 %, se 166.5, upper 509.9), limit 166.7 -> 4 (mean 2)
 //   supervisor (exit-watch.mjs over a 2 s CLI, both cells counted): off 2,584.1 ms (sd 183.0), on 2,624.5 (sd 164.9): d +40.4 ms
 //     (+1.6 %, se 39.0, upper 116.7), limit 129.2 -> 1. A real run lasts minutes: its limit is seconds.
+// hook, both measures together (S4-SHARE, DEC-a-927: counting and timing share the one budget; NOTES-S4-SHARE): the same 40 runs, the
+// on runs counted every run and timed every run in turn (HEAT_SPLIT=1); cost at count U, time N = dc / U + dt / N (a run is one or
+// the other): off 483.2 ms (sd 49.9), counted dc +28.2 (se 12.9), timed dt +51.8 (se 13.6), limit 24.2. count 4 time 4: 20.0, upper
+// 29.2 (over); count 8 time 4: 16.5, upper 23.9 -> counted one in 8 (USE), timed one in 4. A cell of the real mix at 4 and 4
+// (HEAT_BOTH=1, off 858.8): d +26.2 ms (limit 42.9), upper 87.9: that cell's se is never divided by N, so its upper cannot get inside.
 // The short kinds sample at 1 ms: the tick at 10 ms was no cheaper (+260.3 ms, se 360.8, 20 runs). A first tick gate without reaping
 // the tick's detached children (`norn slop daily` on a new state) read +5.8 s (+73 %): they piled up under the next runs.
 // A supervisor's one profile grows with its run: about 96 samples a second at 10 ms (S1: 81,453 samples and a 1.35 MB text in 15
