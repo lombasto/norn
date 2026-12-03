@@ -2,6 +2,7 @@
 // V8 profile and its .top.json; the session is uncounted and untimed; the file holds no argument; the newest 10 are kept.
 // This file is also the measured process of test (2): started with CR=spin it runs the child half below (a session, then a 300 ms
 // spin in a named function) and exits before a test is declared.
+// reads: engine/lib/codetimerun.mjs, engine/lib/codetime.mjs, engine/lib/codetimestore.mjs, engine/lib/codecli.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -4,6 +4,7 @@
 // below and exits before a test is declared. spin and tick are the measured code: they sit under the repo root that the layout
 // registers (tests/helpers/codeuse-fixture.mjs), and the child calls them only after the session started (a profiler started after a
 // function ran hot credits an inlined function's time to its caller: PLAN-code-heat 0, "start order").
+// reads: engine/lib/codetime.mjs, engine/lib/codetimestore.mjs, engine/lib/codeuse.mjs, engine/lib/codecli.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

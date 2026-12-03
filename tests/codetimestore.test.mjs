@@ -2,6 +2,7 @@
 // (codetime.mjs handOverTime) on mkTmp states over small repos made here: a slot folded twice counts once, a crash between the day file
 // and the claim's removal, a line of another version, a file edited since its profile, the 30 days, the 20 MB cap (lines of the oldest
 // days first), timeAt over two days, timeFile, `norn code time fold` and the tick's start.
+// reads: engine/lib/codetimestore.mjs, engine/lib/codetime.mjs, engine/lib/codecli.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

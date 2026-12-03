@@ -2,6 +2,7 @@
 // inputs (an index, signals, a use store's answer, a graph): "not measured" is never "zero" (a Rust file, a script no counted entry
 // reaches), delete waits for the store's floors, split names its hot functions, a test and its subject are not tangled, signals of
 // another commit give no change reading, and the same input gives the same JSON text. Then `norn code rank --write` and the tick's start.
+// reads: engine/lib/coderank.mjs, engine/lib/codecli.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
