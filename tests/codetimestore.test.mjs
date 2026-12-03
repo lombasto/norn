@@ -9,7 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { timeDir, handOverTime } from '../engine/lib/codetime.mjs';
-import { TIME_STORE, timeFoldable, foldTime, timeAt, timeFile } from '../engine/lib/codetimestore.mjs';
+import { TIME_STORE, timeFoldable, foldTime, timeAt, timeTop, timeFile } from '../engine/lib/codetimestore.mjs';
 import { codeCmd, tickTime } from '../engine/lib/codecli.mjs';
 
 after(cleanTmp);
@@ -142,6 +142,18 @@ test('timeAt over two days adds per function and re-ranks; share by the kind\'s 
   assert.deepEqual(t.kinds.dash.busy_us, 800000);
   assert.deepEqual(t.fns.filter(e => e.file === 'lib/x.mjs'), [{ kind: 'dash', file: 'lib/x.mjs', name: 'b', line: 5, self_us: 500000, total_us: 550000, share: 0.625 }, { kind: 'dash', file: 'lib/x.mjs', name: 'a', line: 2, self_us: 300000, total_us: 300000, share: 0.375 }]);
   assert.deepEqual(t.files.get('lib/x.mjs'), { self_us: 800000, total_us: 750000 });
+});
+
+test('timeTop (code-heat S3, the Code page\'s async read) answers as timeAt, its functions cut to the top 20; no store: not ok', async () => {
+  const { repo, state } = setup();
+  assert.match((await timeTop({ state, now: NOW })).why, /nothing folded/);
+  const many = Array.from({ length: 25 }, (_, i) => [`f${i}`, 10 + i, 1000 * (i + 1), 1000 * (i + 1)]);
+  handOverTime(state, line(NOW - 60 * MIN, {}, { f: many }));
+  foldTime({ state, repo, now: NOW });
+  const a = timeAt({ state, now: NOW }), t = await timeTop({ state, now: NOW });
+  assert.deepEqual([t.ok, t.window, t.as_of, t.kinds], [true, a.window, a.as_of, a.kinds]);
+  assert.deepEqual(t.fns, a.fns.slice(0, TIME_STORE.top));
+  assert.equal(t.fns.length, 20); assert.equal(t.fns[0].name, 'f24');
 });
 
 test('norn code time fold [--json] folds now; the tick starts it detached when a slot can be folded, once in 15 minutes', () => {
