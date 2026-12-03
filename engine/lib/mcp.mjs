@@ -19,7 +19,7 @@ import { renderDigest } from './views.mjs';
 import { formatInstructions } from './instructions.mjs';
 import { formatPlan } from './plan.mjs';
 import { checkMail, sendMail, ackMail, formatMail, mailRole } from './mail.mjs';
-import { tierOf, promptTier, cliPlan, ownerSaid, emit, requestApproval, showRoots, insideRoots, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN } from './chatact.mjs';
+import { tierOf, promptTier, reachRefusal, chatDir, cliPlan, ownerSaid, emit, requestApproval, showRoots, insideRoots, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN } from './chatact.mjs';
 import { readThread } from './chat.mjs';
 import { splitRepo, projectHome } from './monorepo.mjs';
 import { dupOf, dupMessage } from './dupdirs.mjs';
@@ -631,9 +631,9 @@ const tap = (ctx, o) => requestApproval(ctx.state, { ...o, ms: ctx.approvalMs ??
 const deniedWhy = v => (v.why === 'timeout' ? 'no tap from the owner in time: denied (the owner was pinged)' : 'denied by the owner');
 async function approveTool(a, ctx) {
   // the CLI takes ONE text block holding the decision JSON (live 2.1.314: structuredContent beside it = "an invalid result")
-  const t = promptTier(a.tool_name, chatSettings(ctx).rawShell), input = a.input ?? {}, answer = d => ({ text: JSON.stringify(d) });
+  const input = a.input ?? {}, t = promptTier(a.tool_name, chatSettings(ctx).rawShell, input, chatDir(ctx.state)), answer = d => ({ text: JSON.stringify(d) });   // the chat CLI runs in <state>/chat
   if (t.decide === 'allow') return answer({ behavior: 'allow', updatedInput: input });
-  if (t.decide === 'deny') return answer({ behavior: 'deny', message: `${a.tool_name} is off in Norn's chat (tier 3: raw shell and file edits) - act through the Norn tools` });
+  if (t.decide === 'deny') return answer({ behavior: 'deny', message: t.why ?? `${a.tool_name} is off in Norn's chat (tier 3: raw shell and file edits) - act through the Norn tools` });
   const v = await tap(ctx, { title: `${a.tool_name} needs your OK`, text: clip(JSON.stringify(input), 600), tool: a.tool_name });
   return answer(v.verdict === 'approve' ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: deniedWhy(v) });
 }
@@ -661,7 +661,7 @@ function doneCard(t, a, r, ctx) {
 /** profile chat: tier 0 / 1 run (an act leaves its done card), tier 2 waits for the owner's tap, tier 3 is refused */
 function gated(t, a, ctx) {
   const tier = tierOf(t.name, a, actOf(ctx));
-  if (tier >= 3) bad(`${t.name} is off in the chat (tier 3)`);
+  if (tier >= 3) bad(reachRefusal(t.name, a) ?? `${t.name} is off in the chat (tier 3)`);
   if (tier < 2) {
     const r = t.run(a, ctx);
     if (typeof r?.then === 'function') return r;
