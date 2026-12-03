@@ -23,7 +23,7 @@ import { classOfRun } from '../lib/workclass.mjs';
 import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, copyItemsAsync, copyFile, HOME_RE, crewFile, RUN_ID_RE } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { possibleAnswers } from '../lib/qreconcile.mjs';
-import { messagesOf, seenOf, rulingOf, unanswered, pickOf } from '../lib/qthread.mjs';
+import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../lib/qthread.mjs';
 import { ADAPTERS, harnessOf } from '../lib/harness/index.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
 import { hbPath, hbLate, stopRunAsync, requeueRun, queueOf, sweptCpu, loadPath, STALE_MS, noteCpu, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
@@ -537,6 +537,13 @@ export function createDashboard(o) {
     for (const q of items.filter(i => i.kind === 'question' && i.state === 'open')) { const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, options: q.data.options ?? [], recommend: q.data.recommend ?? null, class: q.data.class ?? null, created: q.created,
       origin: q.data.origin ?? null, thread: messagesOf(q), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, seen: seenOf(q), why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null) })) : null, proposal: rulingOf(q),
       ...(pa.has(q.id) ? { answered_by: { id: pa.get(q.id).dec, words: pa.get(q.id).words, why: pa.get(q.id).why } } : {}) }); }
+    // inbox-thread S7 (the kept closed thread): a Q closed after the owner wrote in it, whose closing reply he has not seen (qthread.mjs
+    // closingOf), stays a question here - resolved, with its answer and that reply - until his "Got it" (/api/answer seen); it needs him
+    // like any question (terms.mjs isNeed: one count), and it is not also under Resolved
+    const held = items.filter(i => i.kind === 'question' && closingOf(i));
+    for (const q of held) out.push({ type: 'question', resolved: true, id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null,
+      state: q.state, options: q.data.options ?? [], recommend: q.data.recommend ?? null, origin: q.data.origin ?? null, created: q.created, updated: q.updated, answer: q.answer,
+      thread: messagesOf(q), closing: closingOf(q), waiting: 0, reply: null, proposal: null });
     // META-TEND P3: the repeat detector's approval cards (one per cluster, ranked): approve = a directive the check-in turns into a brief
     for (const c of await enforceCardsAsync(p.state, s.items)) out.push({ type: 'enforce', id: c.id, project: p.name, title: c.why, card: c, approve: c.approve, asked: c.asked, created: null });
     // META-TEND P5: the vendor audit's hunks - one card each (accept = a decision + a directive: the check-in applies it; decline = a decision)
@@ -544,7 +551,7 @@ export function createDashboard(o) {
     // the fixer's result: one card per run (every file, every hunk; Apply all / Skip this file / Discard)
     for (const c of fixCards(s.items, { batch: fixBatch(policyOf(p).policy), root: p.root })) out.push({ type: 'fixresult', id: c.run, project: p.name, title: `Fixer result ${c.run}: ${c.n} hunk(s) in ${c.files.length} file(s)`, card: c, created: c.created });
     // INBOX-REPLIES: the Resolved view - answered / applied Qs, newest first, each with its thread kept (for information: never a need)
-    for (const q of items.filter(i => i.kind === 'question' && ['answered', 'applied'].includes(i.state)).sort((a, b) => String(b.updated).localeCompare(String(a.updated))).slice(0, RESOLVED_MAX))
+    for (const q of items.filter(i => i.kind === 'question' && ['answered', 'applied'].includes(i.state) && !held.includes(i)).sort((a, b) => String(b.updated).localeCompare(String(a.updated))).slice(0, RESOLVED_MAX))
       out.push({ type: 'resolved', id: q.id, project: p.name, lane: q.data.lane, title: q.data.title, state: q.state, options: q.data.options ?? [], origin: q.data.origin ?? null, answer: q.answer, thread: messagesOf(q), updated: q.updated });
     return out;
   }
@@ -1911,6 +1918,11 @@ data: ${JSON.stringify(l)}
         return rec(p, { kind: 'question', ev: 'answer', id: String(data.id), by: 'dashboard', data: { from: data.from } });
       }
       const id = String(data.id), q = st(p).items[id];
+      if (data.seen !== undefined) {   // inbox-thread S7: "Got it" - the owner read the reply that closed his thread (his seen on it: records.mjs)
+        const C = closingOf(q);
+        if (!C || C.seq !== data.seen) throw fail(409, `${id} has no such unread closing reply any more (you saw it, or a newer reply came). Reload.`);
+        return rec(p, { kind: 'question', ev: 'seen', id, by: 'dashboard', data: { seq: C.seq } });
+      }
       if (data.ruling !== undefined) {   // INBOX-REPLIES: the owner's one tap on the ruling the controller proposed from their words
         const P = rulingOf(q);
         if (!P || P.seq !== data.ruling) throw fail(409, `${id} has no such proposed ruling any more (a newer message or reply). Reload.`);

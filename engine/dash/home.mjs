@@ -202,6 +202,10 @@ function card(e, ctx) {
     <div class="txt small mute">${[e.executor, SHORT(e.model), e.effort].filter(Boolean).map(esc).join(' · ') || '-'}</div>`;
   if (e.kind === 'run-end') { const [c, w] = OUT[e.outcome] ?? ['idle', String(e.outcome ?? 'ended').toUpperCase()];
     return `<div class="head">${tag(c, w)}${who}<span class="spacer"></span><span class="mute small">${at}</span></div>${e.why ? `<div class="txt">${inline(e.why)}</div>` : ''}${e.dod_ready || e.dod ? `<div class="txt">${dodChips(e.dod_ready, e.dod, { evidence: true })}</div>` : ''}${shots(e.images, ctx.project)}`; }
+  // inbox-thread S7: a question closed with a reply the owner has not read (the Inbox keeps it, resolved): the reply and Got it, no answer buttons
+  if (e.kind === 'question' && e.resolved) return `<div class="head">${tag('ok', 'RESOLVED')}${rid(e.id)} <b class="ttl">${esc(e.title)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
+    <div class="txt"><span class="mute">${esc(e.closing.who === 'checkin' ? 'controller (check-in)' : e.closing.who)}:</span> ${inline(e.closing.text)}</div>
+    <div class="acts"><button class="primary" data-act="got-it" data-project="${esc(e.project ?? ctx.project)}" data-id="${esc(e.id)}" data-seen="${esc(e.closing.seq)}">Got it</button><button class="ghost" data-tab="inbox">open</button></div>`;
   if (e.kind === 'question') { const rk = e.recommend?.key ?? e.recommend?.k ?? null;
     return `<div class="head">${tag('needs', 'NEEDS YOU')}${rid(e.id)} <b class="ttl">${esc(e.title)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
     ${e.body ? `<div class="txt">${inline(e.body)}</div>` : ''}<div class="acts">${(e.options || []).map(o => { const k = o.key ?? o.k, t = o.text ?? o.t ?? '';

@@ -13,7 +13,7 @@ import { ownerPickGuard, carriesOwnerPick, ownerWordsOf, choiceKeyOf } from './q
 import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
 import { checkinBelow } from './floor.mjs';
 import { running } from './procs.mjs';
-import { unanswered, seenFresh } from './qthread.mjs';
+import { unanswered, seenFresh, closingOf } from './qthread.mjs';
 
 // worker (META-GTP-MAIL): a supervised run speaking for itself (META_RUN_ID) - only mail events allow it; tick (lifecycle.mjs): the
 // tick archiving a lane by its rules - only the lane archive allows it
@@ -51,7 +51,9 @@ export const KINDS = {
     // inbox-thread S3 (one answerer): seen = "I took this message and answer it" ({ seq: the owner's waiting say, until ISO: the lease,
     // now + policy.inbox.seen_min, SEEN_MIN when the writer gives none}). While it is fresh another writer's reply or seen on the thread
     // is refused with exit 5 (HELD_EXIT), as a held lane's; the holder's reply ends it (qthread.mjs seenOf), the clock at `until`.
-    seen: { from: ['open'], to: null, roles: CK },
+    // S7 (the kept closed thread): the owner's seen = his read receipt ("Got it") on the reply that closed his thread on an answered /
+    // applied Q ({ seq: that reply, qthread.mjs closingOf }, no lease); it lets the Inbox move the Q to Resolved. The check is by role.
+    seen: { from: ['open', 'answered', 'applied'], to: null, roles: [...CK, ...OWNER] },
   } },
   decision: { prefix: 'DEC-', file: 'records', events: {
     create: { from: null, to: 'in-force', roles: [...CK, ...OWNER] },
@@ -639,7 +641,13 @@ function validateData(kind, ev, d, target, st, by, home = null) {
         if (d.propose.key !== undefined && !keys.includes(d.propose.key)) fail(`propose.key must be one of ${keys.join(' | ') || '(no options)'} (got ${JSON.stringify(d.propose.key)}), or empty for a ruling that picks no one option: --propose "|ruling"`);
       }
     }
-    if (ev === 'seen') {
+    if (ev === 'seen' && OWNER.includes(by)) {   // S7: his read receipt names the closing reply still unread - a stale tap (read already, a newer reply) is refused
+      if (target.state === 'open') fail(`role ${by} may not question seen on an open question (allowed: ${CK.join(', ')}: the claim on his waiting message); the owner's seen marks the reply that closed his thread`);
+      const c = closingOf(target);
+      if (!c || c.seq !== d.seq) fail(`${target.id} #${JSON.stringify(d.seq)} is not a closing reply waiting for the owner (${c ? `that is #${c.seq}` : 'none waits'}) - nothing to mark seen`);
+      if (d.until !== undefined) bad('an owner seen is a read receipt: it takes no until');
+    } else if (ev === 'seen') {
+      if (target.state !== 'open') fail(`${target.id} is ${target.state}; a ${by}'s seen needs open (on a closed question only the owner marks the closing reply seen)`);
       if (!target.history.some(h => h.seq === d.seq && h.ev === 'say')) fail(`seq ${JSON.stringify(d.seq)} is not an owner message in ${target.id}'s thread`);
       const r = unanswered(target).some(x => x.seq === d.seq) ? null : target.history.find(h => h.seq > d.seq && h.ev === 'reply');
       if (r) fail(`${target.id} #${d.seq} already has a reply (#${r.seq} by ${r.by}${r.run ? ' ' + r.run : ''} at ${r.ts}) - read it: norn rec show ${target.id} --full`);
@@ -1186,7 +1194,7 @@ function recordCtx(stateDir, evIn, opts) {
       // SPEC 3.8: each home's check-ins (and controller) act only on its own lanes
       const ln = home && CK.includes(e.by) ? laneOfEvent(e, st, home.id) : null, lh = ln ? homePart(ln) : null;
       if (lh && lh !== home.id) fail(`L:${ln} belongs to home ${lh}: a ${e.by} acts only on the lanes of its own home (${home.id})`);
-      if (e.kind === 'question' && e.ev === 'seen' && e.data && e.data.until === undefined) e = { ...e, data: { ...e.data, until: isoSec(new Date(now().getTime() + SEEN_MIN * 60000)) } };
+      if (e.kind === 'question' && e.ev === 'seen' && CK.includes(e.by) && e.data && e.data.until === undefined) e = { ...e, data: { ...e.data, until: isoSec(new Date(now().getTime() + SEEN_MIN * 60000)) } };
       const c = check(st, e, { ...ids, run, runOf }), def = KINDS[c.kind].events[c.ev], to = typeof def.to === 'function' ? def.to(c.data) : def.to;
       // inbox-thread S3: first writer wins on the thread - another writer's fresh seen mark on the waiting messages holds it
       const held = c.kind === 'question' && (c.ev === 'reply' || c.ev === 'seen') ? seenFresh(st.items[c.id], now().getTime()) : null;
