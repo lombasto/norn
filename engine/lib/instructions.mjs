@@ -17,6 +17,7 @@ import { genStates, frontmatter } from './setup.mjs';
 import { loadState } from './records.mjs';
 import { threadFile } from './chatact.mjs';
 import { standingRuns, standingSummary, toolsUsed, droppedButUsed, keptMcp, userOnlyAgents } from './standing.mjs';
+import { openStore, inventoryOf } from './ctxitems.mjs';
 import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { checkinDays } from './checkins.mjs';
 import { staticChecks, CHECKS, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened } from './instrchecks.mjs';
@@ -417,12 +418,15 @@ export function loadsPerDay(rows, p, now = Date.now(), days = 7) {
 }
 const tailCache = new Map();
 export const TREND_DAYS = 30;
-/** the measured standing context of project p (standing.mjs) over the last `days` days, + window_days, + used (what each role called: toolsUsed) */
-export function measuredStanding(p, { machine = null, home, now = Date.now(), days = 7 } = {}) {
+/** the measured standing context of project p (standing.mjs) over the last `days` days, + window_days, + used (what each role called: toolsUsed).
+ *  context-breakdown S2: through the project's item store (ctxitems openStore) - an ended run on record is not read again, so a rebuild
+ *  reads only the runs that are new or still running; the items' sources from this home's inventory (o.inventory: a test's own) */
+export function measuredStanding(p, { machine = null, home, now = Date.now(), days = 7, inventory } = {}) {
   if (!p.state) return null;
   const h = home || machine?.home || '';
   const runs = standingRuns(p.state, p, { projectsDir: machine?.claude?.projects_dir || path.join(h, '.claude', 'projects'),
-    codexDir: machine?.codex?.sessions_dir || path.join(h, '.codex', 'sessions'), now, days: Math.max(days, TREND_DAYS), cache: tailCache });
+    codexDir: machine?.codex?.sessions_dir || path.join(h, '.codex', 'sessions'), now, days: Math.max(days, TREND_DAYS), cache: tailCache,
+    store: openStore(p.state), inventory: inventory ?? (h ? inventoryOf(h) : undefined) });
   const since = now - days * 86400000, win = runs.filter(r => Date.parse(r.created) >= since);
   // META-TEND P5 (REPORT 5.3 view 1): "is it growing forever?" - the median standing context per session, per role and day, 30 days
   return { ...standingSummary(win), window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days }, used: toolsUsed(win, { cache: tailCache }) };
