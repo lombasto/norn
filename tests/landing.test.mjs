@@ -212,6 +212,25 @@ test('a stage-gated row on a held lane is not landed: its skip is kind held (mqw
   assert.deepEqual((await pass(f, x)).land.landed, ['DLV-1']);
 });
 
+// hand-landing H1b (DIAG G1 option A): the 12-01 case - the controller refused DLV-8's tip, released the lane, and the queue landed it
+test('a tip the controller refused is not landed when its lane\'s hold is released: its skip is kind refused; the next DONE tip lands', async () => {
+  const f = fixture([['feat/h', { 'engine/h.mjs': 'export const h = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
+  const id = laneId('h', f.state), tip = f.tips['feat/h'];
+  record(f.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'h' } }, { views: false });
+  record(f.state, { kind: 'lane', ev: 'claim', id, by: 'controller', data: { until: new Date(Date.now() + 30 * 60e3).toISOString() } }, { views: false });
+  record(f.state, { kind: 'deliverable', ev: 'refuse', id: 'DLV-1', by: 'controller', data: { tip, why: 'the water picture is wrong' } }, { views: false });
+  record(f.state, { kind: 'lane', ev: 'release', id, by: 'controller', data: {} }, { views: false });
+  const r = await pass(f, x);
+  assert.deepEqual(r.land.landed, [], r.why);
+  assert.equal(loadMqWhy(f.state)['feat/h'].kind, 'refused');
+  assert.match(loadMqWhy(f.state)['feat/h'].why, new RegExp(`^refused by the controller at ${tip.slice(0, 7)}: the water picture is wrong`));
+  assert.equal(x.prs.size, 0, 'no PR'); assert.deepEqual(x.calls, [], 'no MERGE queued, no notice');
+  const mend = commit(path.join(f.t, 'wt-h'), 'engine/h.mjs', 'export const h = 2;\n', 'mend');   // the mend's DONE: a new tip, a new row
+  g(path.join(f.t, 'wt-h'), 'push', '-q', 'origin', 'feat/h');
+  record(f.state, { kind: 'deliverable', ev: 'done', id: 'DLV-1', by: 'launcher', data: { tip: mend, done_utc: new Date().toISOString() } }, { views: false });
+  assert.deepEqual((await pass(f, x)).land.landed, ['DLV-1']);
+});
+
 test('landGate: the quick check, never the full suite; a pytest merge gate lends its python and folder; merge.suite = skip runs none', () => {
   const base = 'f'.repeat(40), P = (o = {}) => ({ name: 'p', root: '/r', ...o });
   const plain = landGate(P(), { base, cfg: mergeConfig(P()) });
