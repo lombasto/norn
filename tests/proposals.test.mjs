@@ -77,6 +77,7 @@ test('norn proposal rule: queue = a queued run of the brief (--item) + a decisio
   assert.match(r.stdout, /(QUEUED|STARTED) RUN-2 lane sizing/, 'queued; the fill starts it at once when a slot is free'); assert.match(r.stdout, /DEC-1 RUN-1 S1: queue -> RUN-2/);
   const s = loadState(state), q = s.items['RUN-2'], d = s.items['DEC-1'];
   assert.ok(['queued', 'running', 'exited'].includes(q.state), q.state); assert.equal(q.data.stage, 'S1'); assert.equal(q.data.lane, 'sizing');
+  assert.equal(q.data.plan_stage, 'RUN-1:S1', 'queueArgv passes --plan-stage; the run keeps it when the fill starts it');
   assert.equal(path.resolve(q.data.brief), path.resolve(notesDir, 'brief-S1.md'));
   assert.equal(path.resolve(q.data.notes), path.resolve(notesDir, 'NOTES-S1.md'));
   assert.ok(loadRoadmap(state).items['RM-2'].links.includes('run:RUN-2'), '--item links the run to the roadmap item');
@@ -156,6 +157,29 @@ test('tickProposals: a held lane (norn lane claim) queues nothing, not even a dr
   assert.deepEqual(tick(), [], 'held: nothing queued, nothing returned'); assert.deepEqual(tick({ dry: true }), [], 'held: no dry row either'); assert.equal(calls.length, 0);
   record(state, { kind: 'lane', ev: 'release', id: 'L:sizing', by: 'controller', data: {} });
   const [x] = tick(); assert.deepEqual([x.stage, x.act], ['S1', 'queued']); assert.equal(calls.length, 1);
+});
+
+test('a run of a copied stage brief in another lane with plan_stage RUN-1:S1 launches S1: the tick queues S2; queueArgv passes --plan-stage (b86 gap 4A)', () => {
+  const { state, wt, root } = fixture(), copy = path.join(root, 'copy-S1.md'), calls = [];
+  fs.writeFileSync(copy, '# a copy\n' + READY);
+  record(state, { kind: 'lane', ev: 'create', by: 'owner', data: { name: 'sizing' } });
+  record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'other', stage: 'S1', worktree: wt, brief: copy, plan_stage: 'RUN-1:S1' } });
+  record(state, { kind: 'run', ev: 'end', id: 'RUN-2', by: 'launcher', data: { exit: 0, outcome: 'done' } });
+  const [p] = props(state);
+  assert.deepEqual(p.stages.map(s => [s.state, s.ref ?? null]), [['launched', 'RUN-2'], ['open', null], ['open', null]]);
+  const tick = tickProposals(state, loadState(state).items, loadRoadmap(state), { cli: args => { calls.push(args); return { code: 0, out: 'QUEUED RUN-3 lane sizing' }; } });
+  assert.deepEqual(tick.map(x => x.stage), ['S2']);
+  const a = queueArgv(p, p.stages[1]); assert.equal(a[a.indexOf('--plan-stage') + 1], 'RUN-1:S2'); assert.deepEqual(calls[0].slice(calls[0].indexOf('--plan-stage'), calls[0].indexOf('--plan-stage') + 2), ['--plan-stage', 'RUN-1:S2']);
+  const w = fixture(); record(w.state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'other', stage: 'S1', worktree: w.wt, brief: copy, plan_stage: 'RUN-1:S1' } });
+  record(w.state, { kind: 'run', ev: 'withdraw', id: 'RUN-2', by: 'owner', data: { why: 'no' } });
+  assert.equal(props(w.state)[0].stages[0].state, 'open', 'a withdrawn run does not launch the stage');
+});
+
+test('norn run --plan-stage: a bad form is a usage error (exit 2), nothing recorded', () => {
+  const { root, state, notesDir } = fixture();
+  const r = norn(['run', '--executor', 'fake', '--lane', 'other', '--brief', path.join(notesDir, 'brief-S1.md'), '--queue', '--plan-stage', 'nonsense', '--state', state], root);
+  assert.equal(r.status, 2, r.stderr + r.stdout); assert.match(r.stderr, /--plan-stage/);
+  assert.equal(loadState(state).items['RUN-2'], undefined);
 });
 
 // stalled-plan S1 (DEC-a-679): an open stage of an active lane's plan that nothing queued for policy.plans.stall_hours is a digest row
