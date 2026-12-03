@@ -10,7 +10,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
 import { settled } from './helpers/settled.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { startRun, fillQueue, readiness, readCollideHolds } from '../engine/lib/runs.mjs';
+import { startRun, fillQueue, readiness, readCollideHolds, requeueRun } from '../engine/lib/runs.mjs';
 import { casesOf, actionsOf } from '../engine/lib/intents.mjs';
 import { mergeQueue } from '../engine/lib/mergeq.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
@@ -125,6 +125,31 @@ test('first come: of two queued runs whose Exclusive: lines meet, only the later
   assert.deepEqual(terms(a.run), [], 'the first queued run is held by nothing later');
   assert.deepEqual(terms(b.run), ['collide: territory (exclusive) (COL-1) - waits for lane web-a']);
   assert.deepEqual(Object.keys(readCollideHolds(f.state)), [b.run]);
+});
+
+test('re-queue (work-order W1): a re-queued run keeps its place and its holds - the first stays free, the held one stays held under its new id', () => {
+  const f = fixture();
+  const q = record(f.state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'later', lane: 'x', options: [{ key: 'a', text: 'A' }], blocks: [] } }).id;
+  const after = parseAfter(`q:${q}`);
+  const a = startRun(f.opts({ lane: 'web-a', stage: 'A', worktree: f.lane('web-a'), after, brief: f.brief('a', '# web-a A\nScope: web/**\nExclusive: web/nav.mjs\nTests: t\nDone: d\n') }));
+  const b = startRun(f.opts({ lane: 'web-b', stage: 'B', worktree: f.lane('web-b'), after, brief: f.brief('b', '# web-b B\nScope: web/**\nExclusive: web/app.mjs\nTests: t\nDone: d\n') }));
+  assert.deepEqual(fillQueue(f.state), []);
+  const terms = id => f.row(id).terms.filter(x => x.startsWith('collide:'));
+  const since = readCollideHolds(f.state)[b.run].since;
+  // the first is re-queued: a new id, later in time, still ahead of the held one (its family's first queue time)
+  const a2 = requeueRun({ state: f.state, run: a.run, by: 'controller', why: 'DEC-1' }).next;
+  assert.deepEqual(fillQueue(f.state), []);
+  assert.deepEqual(terms(a2), [], 'the re-queued first run is still held by nothing');
+  assert.deepEqual(terms(b.run), ['collide: territory (exclusive) (COL-1) - waits for lane web-a']);
+  assert.deepEqual(Object.keys(readCollideHolds(f.state)), [b.run]);
+  // the held one is re-queued: its hold moves to the new id, its since kept
+  const b2 = requeueRun({ state: f.state, run: b.run, by: 'controller', why: 'DEC-1' }).next;
+  assert.deepEqual(Object.keys(readCollideHolds(f.state)), [b2]);
+  assert.equal(readCollideHolds(f.state)[b2].since, since);
+  assert.deepEqual(fillQueue(f.state), []);
+  assert.deepEqual(terms(b2), ['collide: territory (exclusive) (COL-1) - waits for lane web-a']);
+  assert.deepEqual(Object.keys(readCollideHolds(f.state)), [b2]);
+  assert.equal(readCollideHolds(f.state)[b2].since, since, 'the fill keeps the moved hold, not a new one');
 });
 
 test('allow: `norn collide allow` releases the hold, the next fill starts the run and the case records allow + released', async () => {
