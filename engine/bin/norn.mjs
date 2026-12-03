@@ -1526,6 +1526,7 @@ Plan and land work:
   norn adopt                       look at a repo and draft its setup: roadmap, rules, commands, caps, a first task
   norn plan                        what happens next, and when (up next, chains, landing, forecast)
   norn instructions                every file that steers the agents: load, ~tokens, cost today, hints, the measured standing context
+                                   (turn 1 and start-up: turn 1 + the role's mandatory reads; called but dropped: what a profile drops that runs called)
                                    (suggest: ranked tightening candidates; confirm <file>#<anchor>: "still true"; apply <S-id>: the owner's tap)
   norn usage                        where the week's tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)
   norn tokens check                 the token counter's error per model against the runs' own counts; whether its weights hold
@@ -1875,7 +1876,8 @@ function planCmd(argv, env, out, err) {
 
 // ---------- META-INSTRUCTIONS R1: norn instructions - every file that steers the agents, its load, ~tokens, cost today, hints ----------
 const INS_USAGE = 'norn instructions [--json] | suggest [--json] | confirm <file>#<anchor | L<line>> [--why "..."] [--as role] | apply <S-id> [--dry-run] [--as role]'
-  + '    [--project F | --state D] [--machine F]    (the list and suggest are read-only; confirm writes a record, never the file; apply = the owner\'s tap)';
+  + '    [--project F | --state D] [--machine F]    (the list and suggest are read-only; confirm writes a record, never the file; apply = the owner\'s tap)'
+  + '    (the list shows turn 1 beside start-up = turn 1 + the mandatory reads; suggest lists dropped-but-used rows first: a profile drops what runs called)';
 function instructionsCmd(argv, env, out, err) {
   try {
     const flags = {}, pos = [];
