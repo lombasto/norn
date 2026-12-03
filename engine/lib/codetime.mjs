@@ -3,7 +3,7 @@
 // the same rule (useHome: never a test, a fixture, a temporary state or a lane worktree's engine; policy.code.use false turns both
 // off). Every 15 minutes and once at the exit: the next profile starts, the current one stops and is compacted to one line, one
 // append to <home state>/code/time/spool/<YYYYMMDD>-<HHMM>.jsonl (the use spool's naming). An interval with no busy time writes no
-// line. codetimestore.mjs reads the spool (`norn code time`).
+// line. codetimestore.mjs folds the spool into day files and reads those (`norn code time`; the contract: docs/code-time.md).
 // Why not a node:inspector session with Profiler.stop + Profiler.start per take (the plan's first design): when a profiler's last
 // profile stops, V8 drops its code map, and the next start walks the whole heap. Measured (NOTES-S1): Profiler.start 16 ms at a 5 MB
 // heap, 135 ms at 142 MB, 315 ms at 390 MB, 145 to 190 ms on the fixture dashboard - a stall of the server every 15 minutes, over
@@ -30,8 +30,8 @@ import { useHome, slotFile } from './codeuse.mjs';
 // second at 10000). max_fns / max_lines: the bounds of one line.
 export const TIME = { v: 1, dash_interval_ms: 900000, max_fns: 400, max_lines: 2000, kinds: { dash: { every: 1, interval_us: 10000 } } };
 export const timeDir = state => path.join(state, 'code', 'time');
-// one line is one append: under 64 KB with its head. The spool is kept 8 days here until the fold owns it (S2).
-const LINE_BYTES = 64 * 1024, HEAD_BYTES = 512, SPOOL_DAYS = 8;
+// one line is one append: under 64 KB with its head. The fold (codetimestore.mjs foldTime) owns the spool: it removes each slot it folded.
+const LINE_BYTES = 64 * 1024, HEAD_BYTES = 512;
 const V8_OWN = { '(idle)': 'idle_us', '(garbage collector)': 'gc_us', '(program)': 'program_us' };
 const fold = u => (process.platform === 'win32' ? u.toLowerCase() : u), ME = fold(import.meta.url);
 const require = createRequire(import.meta.url);   // node:inspector is loaded only to ask V8 for a changed file's executed source
@@ -87,13 +87,12 @@ export function compactProfile(profile, rootUrl, src = () => ({})) {
   return { ...m, ...out };
 }
 
-/** one append of the line to <state>/code/time/spool/<slot>.jsonl, then the spool files of slots more than 8 days before it are
- *  removed; makes the folder; never throws (a timing error never fails the server) -> the file | null */
+/** one append of the line to <state>/code/time/spool/<slot>.jsonl; makes the folder; never throws (a timing error never fails the
+ *  server) -> the file | null */
 export function handOverTime(state, line) {
   try {
-    const dir = path.join(timeDir(state), 'spool'), name = at => path.basename(slotFile(state, at)), f = path.join(dir, name(line.at)), old = name(line.at - SPOOL_DAYS * 86400e3);
+    const dir = path.join(timeDir(state), 'spool'), f = path.join(dir, path.basename(slotFile(state, line.at)));
     fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(f, JSON.stringify(line) + '\n');
-    for (const n of fs.readdirSync(dir)) if (/^\d{8}-\d{4}.*\.jsonl$/.test(n) && n < old) fs.rmSync(path.join(dir, n), { force: true });
     return f;
   } catch { return null; }
 }

@@ -1,60 +1,213 @@
-// code-heat S1 (PLAN-code-heat 1.5, 1.6): the reader of code time. timeAt adds up the hand-over lines of codetime.mjs
-// (<state>/code/time/spool/<YYYYMMDD>-<HHMM>.jsonl, one line per profile) over the window, today and the 6 UTC days before it, as code
-// use does: per kind what the samples were (wall, idle, busy = wall - idle, gc, program, other, own), per function its self and total
-// time. A function is a kind, a file, a name and the line it started on in the content that ran. A line's times count w times (one
-// run in N stands for N). A function's share is its self time over the busy time of its kind, never across kinds. timeCmd is
-// `norn code time`: its first line says what the numbers are. Nothing here writes; a line of another version or a torn one is skipped
-// and counted. S2 puts day files between the spool and this reader.
+// code-heat S2 (PLAN-code-heat 1.5, 1.6; the contract is docs/code-time.md): the store of code time. foldTime turns the hand-over
+// lines of codetime.mjs (<state>/code/time/spool/<YYYYMMDD>-<HHMM>.jsonl, one line per profile) into one file per UTC day
+// (days/<YYYY-MM-DD>.json, each listing the slots it holds) and meta.json (since, as_of, the days whose line times were dropped). The
+// steps are the use store's (codeusestore.mjs), on files of its own: slots ended for the 60 s grace, claimed by a rename, one lock per
+// state for the whole fold (two folds of different slots would still read and overwrite the same day), atomic writes, the claims
+// removed last (a crash before that leaves claims the day files already list: they are removed, not folded again). A line of another
+// version or a torn one is skipped and counted; nothing is migrated. Below file level a time belongs to one content: a line whose
+// file is no longer that content on disk keeps the file's totals only. Kept 30 days, under 20 MB (the line maps of the oldest days go
+// first). The readers never fold and never write: timeAt (sync, commands) and timeFile (fs.promises only, a request path) read the
+// 7-day window. A function is a kind, a file, a name and the line it starts on; its share is its self time over the busy time of its
+// kind (busy = wall - idle), never across kinds. timeCmd is `norn code time`: its first line says what the numbers are.
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { TIME, timeDir } from './codetime.mjs';
+import { USE } from './codeuse.mjs';
+import { atomicWrite } from './policy.mjs';
+import { readJsonS } from './fsnap.mjs';
+import { withLock } from './records.mjs';
+import { projectHome } from './monorepo.mjs';
 
-export const TIME_STORE = { window_days: 7, top: 20 };
-export const TIME_USAGE = 'usage: norn code time [<file>] [--top N] [--json] [--project P | --state D]   (where the time goes, from <state>/code/time: the functions of '
+export const TIME_STORE = { v: 1, keep_days: 30, window_days: 7, max_bytes: 20 * 1024 * 1024, top: 20 };
+export const TIME_USAGE = 'usage: norn code time [<file>] [--top N] [--json] [--project P | --state D] [--repo DIR]   (where the time goes, from <state>/code/time: the functions of '
   + 'Norn\'s own code with the most self time in the last 7 days\' sampling profiles of `norn dash`, N of them (default 20); self = the function itself was running, '
-  + 'total = it was on the stack; a file: its time and its functions; exit 0, 3 no line yet)';
-const FLAGS = ['project', 'state', 'top', 'json!'], DAY_MS = 86400e3;
+  + 'total = it was on the stack; a file: its time and its functions; exit 0, 3 nothing folded yet; docs/code-time.md)\n'
+  + 'usage: norn code time fold [--json] [--project P | --state D] [--repo DIR]   (fold the spool\'s ended slots into the day files now; the tick does it at most every 15 minutes)';
+const FLAGS = ['project', 'state', 'repo', 'top', 'json!'], DAY_MS = 86400e3, CLAIM_STALE_MS = 10 * 60e3;
+const SUMS = ['wall_us', 'idle_us', 'gc_us', 'program_us', 'other_us', 'own_us', 'rest_us'];
 const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
+const dirs = state => { const d = timeDir(state); return { d, spool: path.join(d, 'spool'), claim: path.join(d, 'claim'), days: path.join(d, 'days'), meta: path.join(d, 'meta.json'), lock: path.join(d, 'fold.lock') }; };
+/** a spool file's name -> { id, day, end } | null (UTC; end = the slot's end, USE.slot_min after its start: the use spool's naming) */
+function slotOf(name) {
+  const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(?:-[^.]+)?\.jsonl$/.exec(name);
+  if (!m) return null;
+  return { id: name.slice(0, -'.jsonl'.length), day: `${m[1]}-${m[2]}-${m[3]}`, end: Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) + USE.slot_min * 60000 };
+}
+const claimOf = name => { const m = /^(.+\.jsonl)\.(\d+)\.claim$/.exec(name); return m && { spool: m[1], at: +m[2] }; };
+const ls = d => { try { return fs.readdirSync(d); } catch { return []; } };
+const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.json$/;
+/** the window's UTC days, oldest first: today and the 6 before it */
+const windowDays = now => Array.from({ length: TIME_STORE.window_days }, (_, i) => dayOf(now - (TIME_STORE.window_days - 1 - i) * DAY_MS));
+/** a file's text as the profiler hashes the executed source (codetime.mjs: utf-8, BOM dropped, len in UTF-16 units) */
+const contentOf = text => { text = text.replace(/^﻿/, ''); return { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') }; };
+const newKind = () => ({ profiles: 0, wall_us: 0, idle_us: 0, gc_us: 0, program_us: 0, other_us: 0, own_us: 0, rest_us: 0, counted: true, interval_us: null });
+const newSkipped = () => ({ old_version: 0, torn: 0, stale_content: 0 });
+/** add a function's times at its line: two names on one line (a dense line) share the entry as "a, b" */
+function addFn(F, at, names, self, total) {
+  const e = (F[at] ??= [names, 0, 0]), have = e[0].split(', ');
+  for (const n of names.split(', ')) if (!have.includes(n)) { have.push(n); e[0] = have.join(', '); }
+  e[1] += self; e[2] += total;
+}
 
-/** the spool's lines of the window (sync, commands) -> { ok: true, v, window: { days, from, to }, kinds: { <kind>: { profiles, wall_us,
- *  idle_us, busy_us, gc_us, program_us, other_us, own_us, rest_us, counted, interval_us } }, fns: [{ kind, file, name, line, self_us,
- *  total_us, share }] (most self first), files: Map<path, { self_us, total_us }>, skipped: { old_version, torn } } | { ok: false, why }.
- *  A file's total is the largest total of its functions per profile, added up: the line keeps no stack, so it is a lower bound of the
- *  time the file was on the stack. counted: every profile of the kind ran with the call counters on. */
-export function timeAt({ state, now = Date.now() }) {
-  const dir = path.join(timeDir(state), 'spool'), n = TIME_STORE.window_days, days = Array.from({ length: n }, (_, i) => dayOf(now - (n - 1 - i) * DAY_MS));
-  const kinds = {}, fns = new Map(), files = new Map(), skipped = { old_version: 0, torn: 0 };
-  let names = [];
-  try { names = fs.readdirSync(dir).sort(); } catch { /* no spool: no line */ }
-  for (const name of names) {
-    const d = /^(\d{4})(\d{2})(\d{2})-\d{4}(?:-[^.]+)?\.jsonl$/.exec(name);
-    if (!d || !days.includes(`${d[1]}-${d[2]}-${d[3]}`)) continue;
+/** the slots a fold would take now: in the spool and ended more than the grace ago, or claimed by a fold dead for 10 minutes -> count */
+export function timeFoldable(state, now = Date.now()) {
+  const o = dirs(state);
+  return ls(o.spool).filter(n => { const s = slotOf(n); return s && s.end + USE.grace_ms < now; }).length
+    + ls(o.claim).filter(n => { const c = claimOf(n); return c && now - c.at > CLAIM_STALE_MS; }).length;
+}
+
+/** fold every foldable slot into the day files and meta.json, under the state's fold lock; repo: the home project's root, where each
+ *  file's content is read (none: every line keeps file totals only) -> { ok, slots, profiles, skipped: { old_version, torn,
+ *  stale_content }, days_dropped, lines_dropped: [days], as_of } */
+export function foldTime({ state, repo, now = Date.now() }) {
+  const o = dirs(state);
+  fs.mkdirSync(o.d, { recursive: true });
+  return withLock(o.lock, () => foldLocked(o, { repo, now }), { staleMs: CLAIM_STALE_MS, timeoutMs: CLAIM_STALE_MS });
+}
+
+function foldLocked(o, { repo, now }) {
+  fs.mkdirSync(o.claim, { recursive: true }); fs.mkdirSync(o.days, { recursive: true });
+  const held = [];   // [{ file (the claim), slot }]
+  const claim = (from, name) => { const s = slotOf(name), to = path.join(o.claim, `${name}.${now}.claim`); try { fs.renameSync(from, to); held.push({ file: to, slot: s }); } catch { /* another took it */ } };
+  for (const n of ls(o.claim)) { const c = claimOf(n); if (c && now - c.at > CLAIM_STALE_MS && slotOf(c.spool)) claim(path.join(o.claim, n), c.spool); }
+  for (const n of ls(o.spool)) { const s = slotOf(n); if (s && s.end + USE.grace_ms < now) claim(path.join(o.spool, n), n); }
+  const meta = readJsonS(o.meta) || { v: TIME_STORE.v, since: null, as_of: null, lines_dropped: [] };
+  const skipped = newSkipped(), days = new Map(), asIso = new Date(now).toISOString();
+  const day = k => { if (!days.has(k)) days.set(k, readJsonS(path.join(o.days, k + '.json')) ?? { v: TIME_STORE.v, day: k, slots: [], kinds: {}, files: {}, skipped: newSkipped() }); return days.get(k); };
+  const disk = new Map();   // path -> its content now (null: gone or no repo), read once per fold
+  const onDisk = p => { if (!disk.has(p)) { let c = null; try { if (repo) c = contentOf(fs.readFileSync(path.join(repo, p), 'utf8')); } catch { /* gone or unreadable: its lines keep file totals only */ } disk.set(p, c); } return disk.get(p); };
+  let slots = 0, profiles = 0;
+
+  function addLine(line, D) {
+    const w = Number(line.w) > 0 ? Number(line.w) : 1, kind = String(line.kind || '?'), K = (D.kinds[kind] ??= newKind()), F = (D.files[kind] ??= {});
+    K.profiles++; profiles++; K.counted &&= line.counted === true; K.interval_us = line.interval_us ?? K.interval_us;
+    for (const k of SUMS) K[k] += w * (Number(line[k]) || 0);
+    for (const [p, x] of Object.entries(line.files || {})) {
+      const E = (F[p] ??= { self_us: 0, total_us: 0, c: {} }), f = x.f || [];
+      E.self_us += w * f.reduce((s, r) => s + (Number(r[2]) || 0), 0);
+      E.total_us += w * f.reduce((s, r) => Math.max(s, Number(r[3]) || 0), 0);   // the line keeps no stack: its largest function's total, a lower bound
+      if (!(f.length || x.l?.length)) continue;
+      const c = onDisk(p);
+      if (!c || x.len !== c.len || x.sha !== c.sha) { skipped.stale_content++; D.skipped.stale_content++; continue; }   // another content: file totals only
+      const C = (E.c[c.sha] ??= { f: {}, l: {} });
+      for (const [name, at, self, total] of f) addFn(C.f, at, String(name), w * (Number(self) || 0), w * (Number(total) || 0));
+      if (!D.lines_dropped) for (const [at, us] of x.l || []) C.l[at] = (C.l[at] || 0) + w * (Number(us) || 0);
+    }
+  }
+
+  for (const h of held) {
+    const D = day(h.slot.day);
+    if (D.v === TIME_STORE.v && D.slots.includes(h.slot.id)) continue;   // a crash after the day was written: its claim is only removed
     let text = '';
-    try { text = fs.readFileSync(path.join(dir, name), 'utf8'); } catch { continue; }
+    try { text = fs.readFileSync(h.file, 'utf8'); } catch { continue; }
+    slots++;
     for (const raw of text.split('\n')) {
       if (!raw.trim()) continue;
-      let l;
-      try { l = JSON.parse(raw); } catch { skipped.torn++; continue; }
-      if (l?.v !== TIME.v) { skipped.old_version++; continue; }
-      const w = Number(l.w) > 0 ? Number(l.w) : 1, kind = String(l.kind || '?');
-      const K = (kinds[kind] ??= { profiles: 0, wall_us: 0, idle_us: 0, busy_us: 0, gc_us: 0, program_us: 0, other_us: 0, own_us: 0, rest_us: 0, counted: true, interval_us: null });
-      K.profiles++; K.counted &&= l.counted === true; K.interval_us = l.interval_us ?? K.interval_us;
-      for (const k of ['wall_us', 'idle_us', 'gc_us', 'program_us', 'other_us', 'own_us', 'rest_us']) K[k] += w * (Number(l[k]) || 0);
-      for (const [file, x] of Object.entries(l.files || {})) {
-        const F = files.get(file) || files.set(file, { self_us: 0, total_us: 0 }).get(file);
-        let top = 0;
-        for (const [fn, line, self, total] of x.f || []) {
-          const k = `${kind}\n${file}\n${fn}\n${line}`, e = fns.get(k) || fns.set(k, { kind, file, name: fn, line, self_us: 0, total_us: 0, share: null }).get(k);
-          e.self_us += w * self; e.total_us += w * total; F.self_us += w * self; top = Math.max(top, total);
-        }
-        F.total_us += w * top;
+      let line;
+      try { line = JSON.parse(raw); } catch { skipped.torn++; if (D.v === TIME_STORE.v) D.skipped.torn++; continue; }
+      // a line of another version, or any line of a day file of another version (neither read nor written): skipped and counted
+      if (line?.v !== TIME.v || D.v !== TIME_STORE.v) { skipped.old_version++; if (D.v === TIME_STORE.v) D.skipped.old_version++; continue; }
+      addLine(line, D);
+    }
+    if (D.v === TIME_STORE.v) D.slots.push(h.slot.id);
+  }
+
+  // keeping: 30 days by name, then the size cap (the line maps of the oldest days first)
+  const keepFrom = dayOf(now - (TIME_STORE.keep_days - 1) * DAY_MS);
+  for (const [k, D] of days) if (D.v === TIME_STORE.v && k >= keepFrom) atomicWrite(path.join(o.days, k + '.json'), JSON.stringify(D));
+  let days_dropped = 0;
+  for (const n of ls(o.days)) if (DAY_FILE.test(n) && n.slice(0, 10) < keepFrom) { fs.rmSync(path.join(o.days, n), { force: true }); days_dropped++; }
+  const sized = () => ls(o.days).filter(n => DAY_FILE.test(n)).sort().map(n => ({ n, size: fs.statSync(path.join(o.days, n)).size }));
+  let all = sized(), total = all.reduce((s, x) => s + x.size, 0);
+  meta.lines_dropped = (meta.lines_dropped || []).filter(k => k >= keepFrom);
+  for (const x of all) {
+    if (total <= TIME_STORE.max_bytes) break;
+    const f = path.join(o.days, x.n), D = readJsonS(f);
+    if (!D || D.v !== TIME_STORE.v || D.lines_dropped) continue;
+    for (const F of Object.values(D.files)) for (const E of Object.values(F)) for (const C of Object.values(E.c)) C.l = {};
+    D.lines_dropped = true; atomicWrite(f, JSON.stringify(D));
+    total += fs.statSync(f).size - x.size;
+    meta.lines_dropped = [...new Set([...meta.lines_dropped, D.day])].sort();
+  }
+  all = sized();
+  meta.since = all.length ? all[0].n.slice(0, 10) : meta.since;
+  meta.as_of = asIso;
+  atomicWrite(o.meta, JSON.stringify(meta));
+  for (const h of held) fs.rmSync(h.file, { force: true });   // last: a crash before this leaves claims the day files already list
+  return { ok: true, slots, profiles, skipped, days_dropped, lines_dropped: meta.lines_dropped, as_of: asIso };
+}
+
+// ---- the readers: never fold, never write ----
+
+/** the window's day files (texts) -> { days: [day objects of this version], old: count of another version } */
+function windowOf(texts) {
+  const out = { days: [], old: 0 };
+  for (const t of texts) { if (t == null) continue; let D; try { D = JSON.parse(t); } catch { continue; } if (D?.v === TIME_STORE.v) out.days.push(D); else out.old++; }
+  return out;
+}
+const noStore = o => `no code time store: nothing folded yet in ${o.d} (norn code time fold)`;
+
+/** the store as `norn code time` reads it (sync) -> { ok: true, v, window: { days, from, to }, since, as_of, lines_dropped: [days],
+ *  kinds: { <kind>: { profiles, wall_us, idle_us, busy_us, gc_us, program_us, other_us, own_us, rest_us, counted, interval_us } },
+ *  fns: [{ kind, file, name, line, self_us, total_us, share }] (most self first), files: Map<path, { self_us, total_us }>,
+ *  skipped: { old_version, torn, stale_content } } | { ok: false, why }. A function's times add up over the contents that ran. */
+export function timeAt({ state, now = Date.now() }) {
+  const o = dirs(state), meta = readJsonS(o.meta);
+  if (!meta) return { ok: false, why: noStore(o) };
+  if (meta.v !== TIME_STORE.v) return { ok: false, why: `the code time store is version ${meta.v}, this Norn reads ${TIME_STORE.v}` };
+  const wd = windowDays(now), w = windowOf(wd.map(k => { try { return fs.readFileSync(path.join(o.days, k + '.json'), 'utf8'); } catch { return null; } }));
+  const kinds = {}, fns = new Map(), files = new Map(), skipped = newSkipped();
+  skipped.old_version += w.old;
+  for (const D of w.days) {
+    for (const k of Object.keys(skipped)) skipped[k] += D.skipped?.[k] || 0;
+    for (const [kind, X] of Object.entries(D.kinds)) {
+      const K = (kinds[kind] ??= { ...newKind(), busy_us: 0 });
+      K.profiles += X.profiles; K.counted &&= X.counted; K.interval_us = X.interval_us ?? K.interval_us;
+      for (const k of SUMS) K[k] += X[k];
+    }
+    for (const [kind, F] of Object.entries(D.files)) for (const [file, E] of Object.entries(F)) {
+      const T = files.get(file) || files.set(file, { self_us: 0, total_us: 0 }).get(file);
+      T.self_us += E.self_us; T.total_us += E.total_us;
+      for (const C of Object.values(E.c)) for (const [line, [names, self, total]] of Object.entries(C.f)) {
+        const k = `${kind}\n${file}\n${names}\n${line}`, e = fns.get(k) || fns.set(k, { kind, file, name: names, line: Number(line), self_us: 0, total_us: 0, share: null }).get(k);
+        e.self_us += self; e.total_us += total;
       }
     }
   }
-  if (!Object.keys(kinds).length) return { ok: false, why: `no time line of the last ${n} days in ${dir}` + (skipped.old_version + skipped.torn ? ` (skipped: ${skipped.old_version} of another version, ${skipped.torn} torn)` : '') };
+  if (!Object.keys(kinds).length) return { ok: false, why: `no profile in the last ${TIME_STORE.window_days} days (${wd[0]} to ${wd.at(-1)}) in ${o.days}` };
   for (const K of Object.values(kinds)) K.busy_us = K.wall_us - K.idle_us;
   for (const e of fns.values()) e.share = kinds[e.kind].busy_us > 0 ? e.self_us / kinds[e.kind].busy_us : null;
-  return { ok: true, v: TIME.v, window: { days: n, from: days[0], to: days.at(-1) }, kinds, fns: [...fns.values()].sort((a, b) => b.self_us - a.self_us || b.total_us - a.total_us), files, skipped };
+  return { ok: true, v: TIME_STORE.v, window: { days: TIME_STORE.window_days, from: wd[0], to: wd.at(-1) }, since: meta.since, as_of: meta.as_of, lines_dropped: meta.lines_dropped || [], kinds,
+    fns: [...fns.values()].sort((a, b) => b.self_us - a.self_us || b.total_us - a.total_us), files, skipped };
+}
+
+/** one file's time as the drawer reads it (a request path: fs.promises only) -> { measured: false, why } | { measured: true, kinds (the
+ *  kinds whose profiles hold the file), self_us, total_us, stale (the file on disk is no content measured: totals only), fns: [[name,
+ *  line, end_line (null: no graph is read here), self_us, total_us]] (most self first), lines: [[line, self_us]] (most first) } */
+export async function timeFile({ state, repo, file, now = Date.now() }) {
+  const o = dirs(state), read = f => fs.promises.readFile(f, 'utf8').catch(() => null);
+  let meta = null; try { meta = JSON.parse(await read(o.meta)); } catch { /* none or torn: no store */ }
+  if (!meta || meta.v !== TIME_STORE.v) return { measured: false, why: noStore(o) };
+  const w = windowOf(await Promise.all(windowDays(now).map(k => read(path.join(o.days, k + '.json'))))), kinds = [], mine = { self_us: 0, total_us: 0 }, fns = {}, lines = {};
+  const text = repo ? await read(path.join(repo, file)) : null, sha = text == null ? null : contentOf(text).sha;
+  let seen = false;
+  for (const D of w.days) for (const [kind, F] of Object.entries(D.files)) {
+    const E = F[file];
+    if (!E) continue;
+    if (!kinds.includes(kind)) kinds.push(kind);
+    mine.self_us += E.self_us; mine.total_us += E.total_us;
+    const C = sha && E.c[sha];
+    if (!C) continue;
+    seen = true;
+    for (const [at, [names, self, total]] of Object.entries(C.f)) addFn(fns, at, names, self, total);
+    for (const [at, us] of Object.entries(C.l)) lines[at] = (lines[at] || 0) + us;
+  }
+  if (!kinds.length) return { measured: false, why: `no profile of the last ${TIME_STORE.window_days} days holds ${file}` };
+  if (!seen) return { measured: true, kinds, ...mine, stale: true, fns: [], lines: [] };
+  return { measured: true, kinds, ...mine, stale: false,
+    fns: Object.entries(fns).map(([at, [name, self, total]]) => [name, Number(at), null, self, total]).sort((a, b) => b[3] - a[3] || a[1] - b[1]),
+    lines: Object.entries(lines).map(([at, us]) => [Number(at), us]).sort((a, b) => b[1] - a[1] || a[0] - b[0]) };
 }
 
 function parse(argv) {
@@ -76,15 +229,25 @@ function headLine(t) {
   const kinds = Object.entries(t.kinds).map(([k, K]) => `${k}: ${K.profiles} profile${K.profiles === 1 ? '' : 's'}, busy ${sec(K.busy_us)} against idle ${sec(K.idle_us)} `
     + `(Norn's own code ${sec(K.own_us)}, Node's ${sec(K.other_us)}, gc ${sec(K.gc_us)}, program ${sec(K.program_us)}), measured ${K.counted ? 'while the call counters are on' : 'with the call counters off'}, `
     + `one sample every ${K.interval_us / 1000} ms asked${K.rest_us ? `, ${ms(K.rest_us)} on no line (past a profile's bounds)` : ''}`);
-  const sk = t.skipped.old_version + t.skipped.torn ? `; skipped: ${t.skipped.old_version} of another version, ${t.skipped.torn} torn` : '';
-  return `code time on this computer, the last ${t.window.days} days (${t.window.from} to ${t.window.to}), CPU time by V8's sampling profiler: ${kinds.join('; ')}${sk}`;
+  const s = t.skipped, sk = s.old_version + s.torn + s.stale_content ? `; skipped: ${s.old_version} of another version, ${s.torn} torn, ${s.stale_content} of another content (file totals only)` : '';
+  const dropped = t.lines_dropped.length ? `; line times dropped for size: ${t.lines_dropped.join(', ')}` : '';
+  return `code time on this computer, the last ${t.window.days} days (${t.window.from} to ${t.window.to}), CPU time by V8's sampling profiler: ${kinds.join('; ')}${sk}${dropped}; since ${t.since}, as of ${t.as_of}`;
 }
 const row = e => `  ${`${ms(e.self_us)} self`.padStart(18)}  ${`${ms(e.total_us)} total`.padStart(19)}  ${(e.share === null ? '- of busy' : `${(100 * e.share).toFixed(1)} % of busy`).padStart(15)}  ${e.file}:${e.line} ${e.name}`;
 
-/** `norn code time [<file>] [--top N] [--json]`: o: { out, err, where(flags) -> { project, state }, now } -> exit code */
+/** `norn code time [<file>] | fold`: o: { out, err, where(flags) -> { project, state }, now } -> exit code */
 export function timeCmd(argv, { out, err, where, now = Date.now() }) {
   let f, w;
   try { f = parse(argv); w = where(f); } catch (e) { err('error: ' + e.message); err(TIME_USAGE); return 2; }
+  if (f._[0] === 'fold') {
+    const repo = f.repo || (w.project?.root ? projectHome(w.project) : process.cwd());
+    let r;
+    try { r = foldTime({ state: w.state, repo, now }); } catch (e) { err(`error: code time fold: ${e.message}`); return 2; }
+    if (f.json) out(JSON.stringify(r));
+    else out(`code time fold: ${r.slots} slots, ${r.profiles} profiles; skipped ${r.skipped.old_version} of another version, ${r.skipped.torn} torn, ${r.skipped.stale_content} of another content; `
+      + `${r.days_dropped} days dropped${r.lines_dropped.length ? `; line times dropped for size: ${r.lines_dropped.join(', ')}` : ''}; as of ${r.as_of}`);
+    return 0;
+  }
   const t = timeAt({ state: w.state, now });
   if (!t.ok) { err(`code time: n/a: ${t.why}`); return 3; }
   const file = f._[0]?.replace(/\\/g, '/'), top = (file ? t.fns.filter(e => e.file === file) : t.fns).slice(0, Number(f.top ?? TIME_STORE.top));

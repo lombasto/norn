@@ -39,7 +39,7 @@ import { readSymbols, symbolLines, symbolExit } from './codesymbol.mjs';
 import { refactorTargets, targetLines, writeTargets, TARGET_LIMITS } from './codetargets.mjs';
 import { useCmd, USE_USAGE } from './codeusecli.mjs';
 import { foldable } from './codeusestore.mjs';
-import { timeCmd, TIME_USAGE } from './codetimestore.mjs';
+import { timeCmd, timeFoldable, TIME_USAGE } from './codetimestore.mjs';
 
 export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [--repo DIR] [--json]   (history = <state>/code/index.json: per tracked text file '
   + 'its lines, growth over 26 weeks, churn over 90 days, fan-in and importance, from git)\n'
@@ -309,7 +309,7 @@ export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
   if (!p?.file || !p.root) return null;
   let head;
   try { head = execFileSync('git', ['-C', projectHome(p), 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; /* no git repo: nothing to index */ }
-  const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now })].filter(Boolean);
+  const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now }), tickTime(p, state, { metaCmd, spawnFn, now })].filter(Boolean);
   return said.length ? said.join('; ') : null;
 }
 function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
@@ -324,17 +324,20 @@ function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
   return `code history: started pid ${r?.pid ?? '?'}`;
 }
 
-/** RM-a-92: `norn code use fold` detached when a slot of the spool can be folded (codeusestore.mjs foldable), not while one started in the
- *  last 15 minutes (the mark is the start time) -> the tick-log words | null */
-export function tickUse(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
-  if (!foldable(state, now)) return null;
-  const mark = path.join(state, 'code', 'use.started');
+/** RM-a-92: `norn code use fold` detached when a slot of the use spool can be folded (codeusestore.mjs foldable); code-heat S2: `norn code
+ *  time fold` when one of the time spool can (codetimestore.mjs timeFoldable). Neither while one started in the last 15 minutes (the
+ *  mark <state>/code/<use|time>.started is the start time) -> the tick-log words | null */
+export const tickUse = (p, state, o = {}) => tickFold('use', foldable, p, state, o);
+export const tickTime = (p, state, o = {}) => tickFold('time', timeFoldable, p, state, o);
+function tickFold(store, can, p, state, { metaCmd, spawnFn, now = Date.now() }) {
+  if (!can(state, now)) return null;
+  const mark = path.join(state, 'code', `${store}.started`);
   try { if (now - Number(fs.readFileSync(mark, 'utf8')) < USE_FOLD_GAP_MS) return null; } catch { /* never started: start it now */ }
   fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, String(now));
-  const args = [metaCmd, 'code', 'use', 'fold', '--project', p.file, '--state', state];
+  const args = [metaCmd, 'code', store, 'fold', '--project', p.file, '--state', state];
   let r = spawnFn ? spawnFn(process.execPath, args) : null;
   if (!r) { const c = spawn(process.execPath, args, { cwd: p.root, detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); r = { pid: c.pid }; }
-  return `code use fold: started pid ${r?.pid ?? '?'}`;
+  return `code ${store} fold: started pid ${r?.pid ?? '?'}`;
 }
 
 // RM-a-58: `norn code links` detached when main or the records moved past the stored index (not while one started in the last 10 min;

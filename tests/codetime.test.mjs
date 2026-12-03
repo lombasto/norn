@@ -1,5 +1,5 @@
 // code-heat S1: where the dashboard's time goes. The sampling profile of a process the rule admits (codetime.mjs timeServer), its line
-// in <home state>/code/time/spool, and the reader behind `norn code time` (codetimestore.mjs, through codecli.mjs codeCmd).
+// in <home state>/code/time/spool, and, folded, the reader behind `norn code time` (codetimestore.mjs, through codecli.mjs codeCmd).
 // The stage's Scope holds no fixture file, so this file is also the measured process: started with CT=<part> it runs the child half
 // below and exits before a test is declared. spin and tick are the measured code: they sit under the repo root that the layout
 // registers (tests/helpers/codeuse-fixture.mjs), and the child calls them only after the session started (a profiler started after a
@@ -16,7 +16,7 @@ import { mkTmp, cleanTmp, SYSTEM_TMP } from './helpers/tmp.mjs';
 import { useLayout, countedEnv, spoolLines, REPO } from './helpers/codeuse-fixture.mjs';
 import { countServer } from '../engine/lib/codeuse.mjs';
 import { TIME, timeDir, compactProfile, handOverTime, timeServer } from '../engine/lib/codetime.mjs';
-import { timeAt } from '../engine/lib/codetimestore.mjs';
+import { timeAt, foldTime } from '../engine/lib/codetimestore.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
 
 const SELF = fileURLToPath(import.meta.url), HERE = 'tests/codetime.test.mjs', MARK = 'zq7marker9xk', T_MS = 400;
@@ -87,7 +87,9 @@ const idle = frame('(idle)'), src = () => ({ len: 12345, sha: 'a'.repeat(40) });
 test('time, not counts: one 300 ms spin ranks first with self >= 200 ms, above the function called 10,000 times; the counters rank them the other way', TIMED, () => {
   const L = useLayout({ prefix: 'meta-ct-' }), r = part('spin', countedEnv(L));
   assert.deepEqual([r.out?.timing, r.out?.counting, r.out?.inspector], [true, true, true], r.said);
-  const t = timeAt({ state: L.state });
+  const later = Date.now() + 20 * 60e3;   // the slot ended and its grace passed: the fold takes it
+  assert.equal(foldTime({ state: L.state, repo: REPO, now: later }).slots, 1);
+  const t = timeAt({ state: L.state, now: later });
   assert.equal(t.ok, true, JSON.stringify(t));
   // the names are right because the session started before spin's first call (the child's order)
   assert.deepEqual([t.fns[0].file, t.fns[0].name, t.fns[0].kind], [HERE, 'spin', 'dash'], JSON.stringify(t.fns.slice(0, 5)));
@@ -188,38 +190,40 @@ test('a profile over max_fns functions writes rest_us and a line under 64 KB; li
   assert.ok(Math.abs(sum(long, 'l', 1) + long.rest_us - long.own_us) <= TIME.max_lines, JSON.stringify([sum(long, 'l', 1), long.rest_us, long.own_us]));
 });
 
-test('timeAt adds the lines of the last 7 UTC days per function, w times, share by the kind\'s busy time; the hand-over drops spool files older than 8 days', () => {
-  const S = mkTmp('meta-ct-s-'), now = Date.UTC(2026, 11, 2, 12, 7), DAY = 86400e3;
-  assert.deepEqual([timeAt({ state: S, now }).ok, /no time line/.test(timeAt({ state: S, now }).why)], [false, true]);
+// a repo whose engine/x.mjs and engine/y.mjs are the contents the lines below say ran (the fold keeps functions only for those)
+const XS = 'export const x = 1;\n', YS = 'export const y = 2;\n', hashOf = t => ({ len: t.length, sha: crypto.createHash('sha1').update(t, 'utf8').digest('hex') });
+function repoOf() { const r = path.join(mkTmp('meta-ct-r-'), 'repo'); fs.mkdirSync(path.join(r, 'engine'), { recursive: true }); fs.writeFileSync(path.join(r, 'engine/x.mjs'), XS); fs.writeFileSync(path.join(r, 'engine/y.mjs'), YS); return r; }
+
+test('the hand-over appends to its slot\'s file and removes none (the fold owns the spool); folded, timeAt adds the window\'s lines per function, w times', () => {
+  const S = mkTmp('meta-ct-s-'), repo = repoOf(), now = Date.UTC(2026, 11, 2, 12, 7), DAY = 86400e3, later = now + 20 * 60e3;
   const line = (at, o = {}) => ({ ...HEAD, at, wall_us: 1000000, idle_us: 600000, gc_us: 10000, program_us: 0, other_us: 90000, own_us: 300000, rest_us: 0,
-    files: { 'engine/x.mjs': { len: 1, sha: 'x', f: [['a', 10, 200000, 290000], ['(anonymous)', 30, 0, 250000]], l: [[11, 200000]] }, 'engine/y.mjs': { len: 1, sha: 'y', f: [['b', 5, 100000, 100000]], l: [[5, 100000]] } }, ...o });
-  const files = () => fs.readdirSync(spoolDir(S)).sort();
+    files: { 'engine/x.mjs': { ...hashOf(XS), f: [['a', 10, 200000, 290000], ['(anonymous)', 30, 0, 250000]], l: [[11, 200000]] }, 'engine/y.mjs': { ...hashOf(YS), f: [['b', 5, 100000, 100000]], l: [[5, 100000]] } }, ...o });
   assert.equal(path.basename(handOverTime(S, line(now - 9 * DAY))), '20261123-1200.jsonl');
-  handOverTime(S, line(now - 7 * DAY)); handOverTime(S, line(now - DAY));
-  assert.deepEqual(files(), ['20261123-1200.jsonl', '20261125-1200.jsonl', '20261201-1200.jsonl']);
-  handOverTime(S, line(now, { w: 2 })); fs.appendFileSync(path.join(spoolDir(S), '20261202-1200.jsonl'), JSON.stringify(line(now, { v: 2 })) + '\n{"v":1,"src":"no\n');
-  assert.deepEqual(files(), ['20261125-1200.jsonl', '20261201-1200.jsonl', '20261202-1200.jsonl']);
-  const t = timeAt({ state: S, now });
-  assert.deepEqual([t.ok, t.window, t.skipped], [true, { days: 7, from: '2026-11-26', to: '2026-12-02' }, { old_version: 1, torn: 1 }]);
-  assert.deepEqual(t.kinds, { dash: { profiles: 2, wall_us: 3000000, idle_us: 1800000, busy_us: 1200000, gc_us: 30000, program_us: 0, other_us: 270000, own_us: 900000, rest_us: 0, counted: true, interval_us: 10000 } });
-  assert.deepEqual(t.fns, [{ kind: 'dash', file: 'engine/x.mjs', name: 'a', line: 10, self_us: 600000, total_us: 870000, share: 0.5 }, { kind: 'dash', file: 'engine/y.mjs', name: 'b', line: 5, self_us: 300000, total_us: 300000, share: 0.25 },
-    { kind: 'dash', file: 'engine/x.mjs', name: '(anonymous)', line: 30, self_us: 0, total_us: 750000, share: 0 }]);
-  assert.deepEqual([...t.files], [['engine/x.mjs', { self_us: 600000, total_us: 870000 }], ['engine/y.mjs', { self_us: 300000, total_us: 300000 }]]);
+  handOverTime(S, line(now - DAY)); handOverTime(S, line(now, { w: 2 })); handOverTime(S, line(now + 60e3));
+  assert.deepEqual(fs.readdirSync(spoolDir(S)).sort(), ['20261123-1200.jsonl', '20261201-1200.jsonl', '20261202-1200.jsonl']);
+  assert.equal(timeLines(S).length, 4);
+  assert.equal(foldTime({ state: S, repo, now: later }).slots, 3);
+  const t = timeAt({ state: S, now: later });
+  assert.deepEqual(t.kinds, { dash: { profiles: 3, wall_us: 4000000, idle_us: 2400000, busy_us: 1600000, gc_us: 40000, program_us: 0, other_us: 360000, own_us: 1200000, rest_us: 0, counted: true, interval_us: 10000 } });
+  assert.deepEqual(t.fns, [{ kind: 'dash', file: 'engine/x.mjs', name: 'a', line: 10, self_us: 800000, total_us: 1160000, share: 0.5 }, { kind: 'dash', file: 'engine/y.mjs', name: 'b', line: 5, self_us: 400000, total_us: 400000, share: 0.25 },
+    { kind: 'dash', file: 'engine/x.mjs', name: '(anonymous)', line: 30, self_us: 0, total_us: 1000000, share: 0 }]);
+  assert.deepEqual([...t.files], [['engine/x.mjs', { self_us: 800000, total_us: 1160000 }], ['engine/y.mjs', { self_us: 400000, total_us: 400000 }]]);
   const f = path.join(S, 'code');
   fs.rmSync(f, { recursive: true }); fs.writeFileSync(f, 'a file where the folder goes');
   assert.doesNotThrow(() => assert.equal(handOverTime(S, line(now)), null));
 });
 
-test('norn code time: the first line says what the numbers are; the top functions; a file; --json; no line is exit 3', () => {
-  const S = mkTmp('meta-ct-c-'), now = Date.UTC(2026, 11, 2, 12, 7);
-  const run = (...argv) => { const o = [], e = []; const code = codeCmd(['time', ...argv, '--state', S], { out: s => o.push(s), err: s => e.push(s), where: f => ({ project: null, state: f.state }), now }); return { code, out: o, err: e.join('\n') }; };
+test('norn code time: the first line says what the numbers are; the top functions; a file; --json; nothing folded is exit 3', () => {
+  const S = mkTmp('meta-ct-c-'), repo = repoOf(), now = Date.UTC(2026, 11, 2, 12, 7);
+  const run = (...argv) => { const o = [], e = []; const code = codeCmd(['time', ...argv, '--state', S, '--repo', repo], { out: s => o.push(s), err: s => e.push(s), where: f => ({ project: null, state: f.state }), now }); return { code, out: o, err: e.join('\n') }; };
   const none = run();
-  assert.equal(none.code, 3); assert.match(none.err, /no time line/);
-  handOverTime(S, { ...HEAD, at: now, wall_us: 2000000, idle_us: 1500000, gc_us: 20000, program_us: 5000, other_us: 175000, own_us: 300000, rest_us: 0,
-    files: { 'engine/x.mjs': { len: 1, sha: 'x', f: [['a', 10, 200000, 290000]], l: [[11, 200000]] }, 'engine/y.mjs': { len: 1, sha: 'y', f: [['b', 5, 100000, 100000]], l: [[5, 100000]] } } });
+  assert.equal(none.code, 3); assert.match(none.err, /nothing folded yet/);
+  handOverTime(S, { ...HEAD, at: now - 60 * 60e3, wall_us: 2000000, idle_us: 1500000, gc_us: 20000, program_us: 5000, other_us: 175000, own_us: 300000, rest_us: 0,
+    files: { 'engine/x.mjs': { ...hashOf(XS), f: [['a', 10, 200000, 290000]], l: [[11, 200000]] }, 'engine/y.mjs': { ...hashOf(YS), f: [['b', 5, 100000, 100000]], l: [[5, 100000]] } } });
+  assert.equal(run('fold').code, 0);
   const r = run(), head = r.out[0];
   assert.equal(r.code, 0, r.err);
-  for (const re of [/this computer/, /the last 7 days \(2026-11-26 to 2026-12-02\)/, /dash: 1 profile\b/, /busy 0\.5 s against idle 1\.5 s/, /measured while the call counters are on/, /one sample every 10 ms asked/]) assert.match(head, re);
+  for (const re of [/this computer/, /the last 7 days \(2026-11-26 to 2026-12-02\)/, /dash: 1 profile\b/, /busy 0\.5 s against idle 1\.5 s/, /measured while the call counters are on/, /one sample every 10 ms asked/, /since 2026-12-02, as of 2026-12-02T12:07/]) assert.match(head, re);
   assert.deepEqual(r.out.slice(1).map(l => l.trim().split(/\s{2,}/)), [['200.0 ms self', '290.0 ms total', '40.0 % of busy', 'engine/x.mjs:10 a'], ['100.0 ms self', '100.0 ms total', '20.0 % of busy', 'engine/y.mjs:5 b']]);
   assert.equal(run('--top', '1').out.length, 2);
   const one = run('engine\\y.mjs');
