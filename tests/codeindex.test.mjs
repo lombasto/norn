@@ -69,7 +69,7 @@ test('kill check: every week\'s rebuilt size equals the line count of `git show 
   });
 });
 
-test('codecli: history writes <state>/code/index.json; codeAt serves the summary and the files / growth / outliers / file / map parts', async () => {
+test('codecli: history writes <state>/code/index.json; codeAt serves the summary and the files / growth / heat / file / map parts', async () => {
   const { repo, state, sha } = world(), out = [], err = [];
   const where = f => ({ project: null, state: f.state });
   assert.equal(codeCmd(['history', '--repo', repo, '--state', state, '--json'], { out: s => out.push(s), err: s => err.push(s), where, now: NOW }), 0, err.join('\n'));
@@ -99,9 +99,9 @@ test('codecli: history writes <state>/code/index.json; codeAt serves the summary
   const gr = await at('&part=growth');
   assert.deepEqual(gr.areas.map(a => [a.key, a.points.at(-1).y]), [['engine', 12], ['.', 2]]);
   assert.deepEqual(gr.fastest.map(r => r.file), ['engine/a.mjs', 'engine/b.mjs', 'README.md', 'engine/d.mjs', 'engine/c.mjs']);
-  const ou = await at('&part=outliers');
-  assert.deepEqual(ou.size.find(x => x.id === 'engine/a.mjs'), { id: 'engine/a.mjs', label: 'engine/a.mjs', value: 5 });
-  assert.equal(ou.churn.find(x => x.id === 'engine/b.mjs').value, 6);
+  const ht = await at('&part=heat');
+  assert.deepEqual(ht.size.find(x => x.id === 'engine/a.mjs'), { id: 'engine/a.mjs', label: 'engine/a.mjs', value: 5 });
+  assert.equal(ht.churn.find(x => x.id === 'engine/b.mjs').value, 6);
   const one = await at('&part=file&file=engine/a.mjs');
   assert.equal(one.file.lines, 5); assert.equal(one.file.days.length, 26); assert.equal(one.file.last[0].subject, 'three: grow a');
   assert.equal((await at('&part=file&file=nope.mjs')).file, null);

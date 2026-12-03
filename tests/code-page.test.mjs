@@ -1,10 +1,10 @@
 // SPEC dash-owner-1123 s.7 (K3, K4, page side; RM-a-60: the fix-first sort and columns, the drawer's partners and fixes): pages/code.mjs rendered in node from synthetic parts - the summary (<= 4 numbers), Files
 // (fileTable, sorts, the folder filter, show more), the file drawer (growth chart, last commits, the viewer), Growth (timeChart + the
-// fastest), Outliers (the oversized file past the fence), Map (the drawn map in a sandboxed iframe on /code-map/; none drawn: the
+// fastest), Heat (the oversized file past the fence), Map (the drawn map in a sandboxed iframe on /code-map/; none drawn: the
 // not-built text, no iframe) - and its loader's requests. RM-a-92 S6: mapMessage (the map frame's request for the viewer, checked) and,
 // with a browser, the map's three buttons opening the viewer through it while a message from another window opens nothing. The 390 px
 // check is CI's page test once the SHELL lane wires the page.
-// code-heat S3: Outliers opens on "Where the time goes" (no store: not measured yet, never a number), the drawer's Time block, codeAt's time.
+// code-heat S3: Heat opens on "Where the time goes" (no store: not measured yet, never a number), the drawer's Time block, codeAt's time.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -33,7 +33,7 @@ const LIST = { sort: 'importance', folder: '', folders: [['engine', 300], ['engi
 
 test('K3 the summary and Files: at most 4 numbers; the table with growth sparkline + delta, churn, fan-in, importance; sorts, folder filter, show more', () => {
   const h = code(base({ sub: 'files', list: LIST }));
-  assert.deepEqual(CODE_SUBS.map(([k]) => k), ['files', 'growth', 'outliers', 'map']);
+  assert.deepEqual(CODE_SUBS.map(([k]) => k), ['files', 'growth', 'heat', 'map']);
   assert.equal((h.match(/class="subnum/g) || []).length, 4);
   assert.match(h, /id="code-sum"[^]*98,400[^]*lines[^]*~5\.4M[^]*tokens · 5\.4 x a 1M window · 27 x 200k[^]*\+6,100[^]*lines added in 30 days[^]*server\.mjs[^]*top hotspot/);
   assert.match(h, /<tr data-act="code-file" data-id="engine\/dash\/server\.mjs" tabindex="0"><td data-label="file"><span class="mono small">engine\/dash\/server\.mjs<\/span><\/td><td data-label="lines" class="num">2,180<\/td><td data-label="tokens" class="num">~1\.2k<\/td><td data-label="26 w" class="num"><span class="mono cspark" aria-hidden="true">[▁-█]{26}<\/span> \+41 %<\/td><td data-label="churn 90 d" class="num">3,900<\/td><td data-label="fan-in" class="num">2<\/td><td data-label="importance" class="num">98<\/td><td data-label="fixes 365 d" class="num">3<\/td><td data-label="fix first" class="num">60<\/td><\/tr>/);
@@ -94,32 +94,63 @@ test('K3 Growth: lines per top-level area over 26 weeks and the 10 fastest-growi
   assert.match(h, /id="code-fastest"[^]*engine\/f0\.mjs[^]*\+100/);
 });
 
-test('K4 Outliers: size, growth and churn charts; the oversized fixture file is past the fence', () => {
+test('K4 Heat: the three outlier lists, size, growth and churn charts; the oversized fixture file is past the fence', () => {
   const pts = v => Array.from({ length: 9 }, (_, i) => ({ id: `engine/m${i}.mjs`, label: `engine/m${i}.mjs`, value: v + i }));
   const size = [...pts(100), { id: 'engine/huge.mjs', label: 'engine/huge.mjs', value: 5000 }];
-  const h = code(base({ sub: 'outliers', size, growth: pts(10), churn: pts(40) }));
-  for (const k of ['size', 'growth', 'churn']) assert.match(h, new RegExp(`id="code-out-${k}"`));
-  assert.match(h, /id="code-out-size"[^]*class="wobar out" data-act="code-file" data-id="engine\/huge\.mjs"/);
+  const h = code(base({ sub: 'heat', size, growth: pts(10), churn: pts(40) }));
+  for (const k of ['size', 'growth', 'churn']) assert.match(h, new RegExp(`id="code-heat-${k}"`));
+  assert.match(h, /id="code-heat-size"[^]*class="wobar out" data-act="code-file" data-id="engine\/huge\.mjs"/);
   assert.doesNotMatch(h, /class="wobar out" data-act="code-file" data-id="engine\/m\d\.mjs"/);
 });
 
-// code-heat S3: where the time goes (codetimestore.mjs), as /api/code?part=outliers returns it
+// code-heat S3: where the time goes (codetimestore.mjs), as /api/code?part=heat returns it
 const TIME = { window: { days: 7, from: '2026-11-26', to: '2026-12-02' }, as_of: '2026-12-02T11:30:00.000Z',
   kinds: { dash: { profiles: 12, wall_us: 34200000, idle_us: 30000000, busy_us: 4200000, counted: true, interval_us: 10000 } },
   fns: [{ kind: 'dash', file: 'engine/dash/server.mjs', name: 'route', line: 2280, self_us: 900000, total_us: 2100000, share: 900000 / 4200000 },
     { kind: 'dash', file: 'engine/lib/records.mjs', name: 'loadState', line: 40, self_us: 300000, total_us: 1500000, share: 300000 / 4200000 }] };
-test('code-heat S3 Outliers: "Where the time goes" heads the view, the top functions in the given order; no store: not measured yet, no number', () => {
-  const none = code(base({ sub: 'outliers', size: [], growth: [], churn: [], time: null }));
-  const card = none.match(/<div class="card" id="code-time">[^]*?<\/div>/)?.[0];
-  assert.ok(card, 'the card is there with no store'); assert.ok(none.indexOf('id="code-time"') < none.indexOf('id="code-out-size"'), 'it heads the view');
+test('code-heat S3 Heat: "Where the time goes" heads the view, the top functions in the given order; no store: not measured yet, no number', () => {
+  const none = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: null }));
+  const card = none.match(/<div class="card" id="code-heat-time">[^]*?<\/div>/)?.[0];
+  assert.ok(card, 'the card is there with no store'); assert.ok(none.indexOf('id="code-heat-time"') < none.indexOf('id="code-heat-size"'), 'it heads the view');
   assert.match(card, /not measured yet \(`norn code time`\)/); assert.doesNotMatch(card.replace(/<[^>]*>/g, ''), /\d/, 'never a zero');
-  const h = code(base({ sub: 'outliers', size: [], growth: [], churn: [], time: TIME }));
-  assert.ok(h.indexOf('id="code-time"') < h.indexOf('id="code-out-size"'));
-  assert.match(h, /<div class="tablecard" id="code-time"><h3>Where the time goes <span class="mute small">dash: 12 profiles, busy 4\.2 s against idle 30\.0 s, measured while the call counters are on · the last 7 days \(2026-11-26 to 2026-12-02\), as of 2026-12-02 11:30 · share = self time over the kind&#39;s busy time<\/span><\/h3>/);
+  const h = code(base({ sub: 'heat', size: [], growth: [], churn: [], time: TIME }));
+  assert.ok(h.indexOf('id="code-heat-time"') < h.indexOf('id="code-heat-size"'));
+  assert.match(h, /<div class="tablecard" id="code-heat-time"><h3>Where the time goes <span class="mute small">dash: 12 profiles, busy 4\.2 s against idle 30\.0 s, measured while the call counters are on · the last 7 days \(2026-11-26 to 2026-12-02\), as of 2026-12-02 11:30 · share = self time over the kind&#39;s busy time<\/span><\/h3>/);
   assert.match(h, /<tr data-act="code-file" data-id="engine\/dash\/server\.mjs" tabindex="0"><td data-label="function"><span class="mono small">route<\/span><\/td><td data-label="file"><span class="mono small">engine\/dash\/server\.mjs:2280<\/span><\/td><td data-label="self" class="num">900\.0 ms<\/td><td data-label="total" class="num">2,100 ms<\/td><td data-label="share of busy" class="num">21\.4 %<\/td><\/tr><tr data-act="code-file" data-id="engine\/lib\/records\.mjs"/);
-  assert.match(code(base({ sub: 'outliers', time: { ...TIME, kinds: { dash: { ...TIME.kinds.dash, counted: false } } } })), /measured with the call counters off/);
-  assert.match(code(base({ sub: 'outliers', index: null, total: null, time: TIME })), /id="code-time"[^]*route[^]*id="code-outliers"[^]*not built yet/, 'no index: the time still shows');
-  assert.deepEqual(CODE_SUBS.map(([k]) => k), ['files', 'growth', 'outliers', 'map'], 'still four views');
+  assert.match(code(base({ sub: 'heat', time: { ...TIME, kinds: { dash: { ...TIME.kinds.dash, counted: false } } } })), /measured with the call counters off/);
+  assert.match(code(base({ sub: 'heat', index: null, total: null, time: TIME })), /id="code-heat-time"[^]*route[^]*id="code-heat-index"[^]*not built yet/, 'no index: the time still shows');
+  assert.deepEqual(CODE_SUBS.map(([k]) => k), ['files', 'growth', 'heat', 'map'], 'still four views');
+});
+
+// code-heat S7: the ranked list (coderank.mjs, rank.json's rows with a reading) and the sessions (codetimestore.mjs sessionsAt), as part=heat returns them
+const use = o => ({ listed: true, source: 'node', runs: 2140, called_in: 3, loaded_in: 3, calls: 9, step: 1, last: '2026-11-30', fns_total: 12, fns_never: 9, data_only: false, browser: false, ...o });
+const RANKED = { v: 1, commit: 'abc123def456', as_of: '2026-12-02T10:00:00.000Z',
+  measured: { files: 235, not_measured: 809, why: { 'a test': 380, 'no counted process imports it': 74 }, use: { since: '2026-11-01', as_of: '2026-12-02', days: 31, runs: { node: 2140 } }, time: null, signals: 'abc123def456', graph: 'abc123def456', why_none: [] },
+  rows: [{ file: 'engine/lib/policy.mjs', lines: 900, tokens: 9000, readings: ['split'], use: use(), time: null, change: { landings: 9, fixes: { n_90d: 2, n_365d: 5 }, partners: 1 },
+    hot_fns: [['loadPolicy', 40, 7, null], ['specPolicy', 210, 2, null]], unexplained: [], why: null },
+  { file: 'engine/lib/old.mjs', lines: 300, tokens: 3000, readings: ['delete'], use: use({ called_in: 0, loaded_in: 0, calls: 0, step: 0, last: null }), time: null, change: { landings: 1, fixes: { n_90d: 0, n_365d: 0 }, partners: 0 }, hot_fns: [], unexplained: [], why: null },
+  { file: 'engine/lib/knot.mjs', lines: 200, tokens: 2000, readings: ['tangled'], use: null, time: null, change: { landings: 6, fixes: null, partners: 3 }, hot_fns: [],
+    unexplained: ['docs/knot.md', 'engine/dash/x.css', 'tests/y.test.mjs'], why: 'no counted process imports it' }] };
+const SESS = [{ file: 'C:/s/state/code/time/sessions/2026-12-02T09-00-00-dash.cpuprofile', at: '2026-12-02T09:00:00.000Z', cmd: 'dash', seconds: 30, busy_us: 4000000, top: ['engine/dash/server.mjs', 'route', 2280, 900000, 2100000] }];
+test('code-heat S7 Heat: the time, the ranked readings (chips, use in words, proof), the sessions, then the outlier lists; no rank: not built yet', () => {
+  const pts = v => Array.from({ length: 9 }, (_, i) => ({ id: `engine/m${i}.mjs`, label: `engine/m${i}.mjs`, value: v + i }));
+  const h = code(base({ sub: 'heat', size: pts(100), growth: pts(10), churn: pts(40), time: TIME, rank: RANKED, sessions: SESS }));
+  const at = id => h.indexOf(`id="${id}"`);
+  assert.ok(at('code-heat-time') >= 0 && at('code-heat-time') < at('code-heat-rank') && at('code-heat-rank') < at('code-heat-sessions') && at('code-heat-sessions') < at('code-heat-size'), 'time, ranked, sessions, then the outlier lists');
+  assert.match(h, /id="code-heat-rank"><h3>Ranked <span class="mute small">235 files measured at abc123def456, as of 2026-12-02 10:00 · use since 2026-11-01 \(31 days, 2,140 runs\) · time: not measured · 809 files not measured \(380 a test, 74 no counted process imports it\)/);
+  const tr = f => h.match(new RegExp(`<tr data-act="code-file" data-id="${f.replace(/[./]/g, '\\$&')}"[^]*?</tr>`))?.[0] ?? '';
+  assert.match(tr('engine/lib/policy.mjs'), /chip[^"]*">split<[^]*900[^]*called in 3 of 2,140 runs[^]*loadPolicy[^]*specPolicy/, 'split: its hot functions');
+  assert.match(tr('engine/lib/old.mjs'), /chip[^"]*">delete<[^]*300[^]*called in 0 of 2,140 runs/);
+  assert.match(tr('engine/lib/knot.mjs'), /tangled[^]*<span class="chip idle">not measured: no counted process imports it<\/span>[^]*docs\/knot\.md[^]*tests\/y\.test\.mjs/, 'not measured is words in a mute chip, never 0');
+  assert.match(tr('engine/lib/knot.mjs'), /data-label="fixes 90 d" class="num"><span class="chip idle">not measured<\/span>/);
+  assert.match(h, /data-act="code-reading" data-reading="" aria-pressed="true">all <b>3<\/b>[^]*data-reading="split" aria-pressed="false">split <b>1<\/b>[^]*data-reading="delete"[^]*data-reading="tangled"/, 'a filter chip per reading');
+  const only = code(base({ sub: 'heat', size: [], growth: [], churn: [], rank: RANKED, reading: 'delete' }));
+  assert.match(only, /data-id="engine\/lib\/old\.mjs"/); assert.doesNotMatch(only, /data-id="engine\/lib\/policy\.mjs"/);
+  assert.match(h, /id="code-heat-sessions"[^]*dash[^]*30 s[^]*route[^]*engine\/dash\/server\.mjs:2280[^]*2026-12-02T09-00-00-dash\.cpuprofile/);
+  assert.doesNotMatch(code(base({ sub: 'heat', size: [], growth: [], churn: [], rank: RANKED })), /id="code-heat-sessions"/, 'no sessions part (S5 absent): not drawn');
+  const none = code(base({ sub: 'heat', size: pts(100), growth: [], churn: [], rank: null }));
+  assert.match(none, /id="code-heat-rank"[^]*not built yet[^]*norn code rank --write/);
+  assert.match(none, /id="code-heat-size"[^]*Biggest/, 'the outlier lists still render under it');
 });
 
 test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and hottest lines with their text; stale: totals only; not measured: the reason', () => {
@@ -140,17 +171,20 @@ test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and h
   assert.match(no, /<h4>Time<\/h4><p class="small mute" id="code-file-time">not measured: no profile of the last 7 days holds engine\/a\.mjs<\/p>/);
 });
 
-test('code-heat S3 codeAt: part=outliers carries the top functions (null with no store), part=file the file\'s time', async () => {
+test('code-heat S3 codeAt: part=heat carries the top functions (null with no store), part=file the file\'s time', async () => {
   const d = mkTmp('meta-code-time-'), repo = path.join(d, 'repo'), state = path.join(d, 'state'), X = '// x\nexport function a() {\n  return 1;\n}\n';
   fs.mkdirSync(path.join(repo, 'lib'), { recursive: true }); fs.writeFileSync(path.join(repo, 'lib/x.mjs'), X);
   const p = { name: 'kestrel', state, root: repo }, at = q => codeAt(p, new URL(`http://x/api/code?project=kestrel${q}`));
-  assert.equal((await at('&part=outliers')).time, null, 'no store: null, never a zero');
+  const h0 = await at('&part=heat');
+  assert.deepEqual([h0.time, h0.rank, h0.sessions], [null, null, []], 'no store, no rank.json, no session: null and none, never a zero');
+  fs.mkdirSync(path.join(state, 'code'), { recursive: true }); fs.writeFileSync(path.join(state, 'code', 'rank.json'), JSON.stringify(RANKED));
+  assert.deepEqual((await at('&part=heat')).rank.rows.map(r => r.file), ['engine/lib/policy.mjs', 'engine/lib/old.mjs', 'engine/lib/knot.mjs'], 'the stored rank, its rows with a reading');
   assert.equal((await at('&part=file&file=lib%2Fx.mjs')).time.measured, false);
   const now = Date.now(), sha = crypto.createHash('sha1').update(X, 'utf8').digest('hex');
   handOverTime(state, { v: 1, src: 'node', kind: 'dash', cmd: 'dash', at: now - 60 * 60000, w: 1, interval_us: 10000, counted: true, wall_us: 1000000, idle_us: 600000, gc_us: 0, program_us: 0, other_us: 0, own_us: 300000, rest_us: 0,
     files: { 'lib/x.mjs': { len: X.length, sha, f: [['a', 2, 200000, 250000]], l: [[3, 200000]] } } });
   foldTime({ state, repo, now });
-  const o = (await at('&part=outliers')).time;
+  const o = (await at('&part=heat')).time;
   assert.deepEqual(Object.keys(o).sort(), ['as_of', 'fns', 'kinds', 'window']);
   assert.deepEqual([o.fns.length, o.fns[0].file, o.fns[0].name, o.fns[0].line, o.fns[0].self_us, o.fns[0].share, o.kinds.dash.busy_us], [1, 'lib/x.mjs', 'a', 2, 200000, 0.5, 400000]);
   const ft = (await at('&part=file&file=lib%2Fx.mjs')).time;
@@ -278,14 +312,16 @@ test('the browser (S7): the Code view shows a bar per counted line, a tap on a b
     assert.equal(await pg.ev(`document.querySelector('#srcview-body .cub').parentElement.querySelector('.cun').textContent`), '40');
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll at 390 px');
     assert.ok(await pg.ev(`(e => e.scrollWidth <= e.clientWidth)(document.getElementById('srcview-body'))`), 'the viewer does not scroll sideways');
-    // code-heat S3: Outliers' "Where the time goes" at 390 px - a long name and file:line wrap, nothing scrolls sideways
+    // code-heat S3: Heat's "Where the time goes" at 390 px - a long name and file:line wrap, nothing scrolls sideways
     const now = Date.now(), sha = crypto.createHash('sha1').update(B, 'utf8').digest('hex'), long = `hot${'Long'.repeat(20)}`;
     handOverTime(f.pa.state, { v: 1, src: 'node', kind: 'dash', cmd: 'dash', at: now - 60 * 60000, w: 1, interval_us: 10000, counted: true, wall_us: 1000000, idle_us: 600000, gc_us: 0, program_us: 0, other_us: 0, own_us: 300000, rest_us: 0,
       files: { 'lib/b.mjs': { len: B.length, sha, f: [[long, 1, 200000, 250000]], l: [[2, 200000]] } } });
     foldTime({ state: f.pa.state, repo: f.pa.root, now });
-    await pg.go(`${f.url}/?project=kestrel&tab=code&sub=outliers`);
-    await pg.until(`!!document.getElementById('code-time-rows')`, 60000);
-    assert.match(await pg.ev(`document.getElementById('code-time-rows').textContent`), new RegExp(`${long}lib/b\\.mjs:1`));
+    fs.mkdirSync(path.join(f.pa.state, 'code'), { recursive: true });   // S7: the ranked list at 390 px too
+    fs.writeFileSync(path.join(f.pa.state, 'code', 'rank.json'), JSON.stringify(RANKED));
+    await pg.go(`${f.url}/?project=kestrel&tab=code&sub=heat`);
+    await pg.until(`!!document.getElementById('code-heat-time-rows') && !!document.getElementById('code-heat-rank-rows')`, 60000);
+    assert.match(await pg.ev(`document.getElementById('code-heat-time-rows').textContent`), new RegExp(`${long}lib/b\\.mjs:1`));
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'the time table does not scroll sideways at 390 px');
   } finally { await pg.close(); await f.done(); }
 });
