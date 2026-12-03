@@ -106,3 +106,52 @@ test('a run start records its worktree HEAD as data.base; no git worktree = no b
   assert.equal('base' in loadState(st).items[b].data, false);
   for (const id of [a, b]) for (let i = 0; i < 400 && !settled(loadState(st).items[id]); i++) await new Promise(r => setTimeout(r, 50));
 });
+
+// RM-b-87 S7: a merge-queue MERGE run works in a scratch folder on no branch; its end commit merges main into the lane (no branch holds
+// it, by design). A: the lane is merged, so every non-merge commit of base..head is an ancestor of main (git cherry prints nothing).
+// B: the lane is not merged, its commits sit on the lane's branch under other ids. C: the same, but no branch holds them (a real loss).
+function mergeRuns() {
+  const root = mkTmp('clmq-'), repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
+  const c0 = commit(repo, 'r.txt', 'root\n', 'root');
+  // A: lane a (2 commits) merged by a PR; then main moves; the merge run starts on the lane tip and merges main in
+  g(repo, 'checkout', '-q', '-b', 'norn/b/a'); commit(repo, 'a1.txt', 'a1\n', 'feat: a1'); const a2 = commit(repo, 'a2.txt', 'a2\n', 'feat: a2');
+  g(repo, 'checkout', '-q', 'main'); g(repo, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #7 from x/norn/b/a', 'norn/b/a'); commit(repo, 'm1.txt', 'm1\n', 'main moves');
+  g(repo, 'checkout', '-q', '--detach', a2); g(repo, 'merge', '-q', '--no-ff', '-m', 'merge main into a', 'main'); const aHead = g(repo, 'rev-parse', 'HEAD');
+  // B and C: a run's two commits on a detached head off main, main merged in after main moved; B's lane branch holds them cherry-picked
+  const lane = (name, keep) => {
+    g(repo, 'checkout', '-q', '--detach', 'main'); const base = g(repo, 'rev-parse', 'HEAD');
+    const r1 = commit(repo, `${name}1.txt`, `${name}1\n`, `feat: ${name}1`), r2 = commit(repo, `${name}2.txt`, `${name}2\n`, `feat: ${name}2`);
+    g(repo, 'checkout', '-q', 'main'); commit(repo, `m${name}.txt`, 'm\n', `main moves past ${name}`);
+    g(repo, 'checkout', '-q', '--detach', r2); g(repo, 'merge', '-q', '--no-ff', '-m', `merge main into ${name}`, 'main'); const head = g(repo, 'rev-parse', 'HEAD');
+    g(repo, 'checkout', '-q', '-b', `norn/b/${name}`, base);
+    if (keep) { commit(repo, 'other.txt', 'o\n', 'chore: an earlier commit of the lane'); g(repo, 'cherry-pick', r1, r2); }
+    g(repo, 'checkout', '-q', 'main');
+    return { base, head };
+  };
+  const B = lane('q', true), C = lane('z', false);
+  const main = g(repo, 'rev-parse', 'HEAD');
+  const refs = ['norn/b/a', 'norn/b/q', 'norn/b/z'].map(n => ({ name: n, local: { sha: g(repo, 'rev-parse', n) }, remote: null }));
+  const runs = [run('RUN-547', c0, aHead, { lane: 'a' }), run('RUN-466', a2, aHead, { lane: 'a' }), run('RUN-555', B.base, B.head, { lane: 'q' }), run('RUN-9', C.base, C.head, { lane: 'z' })];
+  return { repo, main, refs, runs, lanes: { a: 'norn/b/a', q: 'norn/b/q', z: 'norn/b/z' } };
+}
+
+test('scanRuns: a merge run whose own commits are all on main reads on main, one whose patches its lane branch holds reads not on main, a real loss stays gone', async () => {
+  const f = mergeRuns(), memo = {}, calls = [], spy = (args, cwd) => { calls.push(args.join(' ')); return gitA(args, cwd); };
+  const R = await scanRuns(f.repo, f.runs, { main_sha: f.main, memo, lanes: f.lanes, refs: f.refs, git: spy });
+  for (const id of ['RUN-547', 'RUN-466']) assert.deepEqual([R[id].on_main, R[id].how], ['yes', 'patches on main'], id);
+  assert.deepEqual([R['RUN-555'].on_main, R['RUN-555'].held, R['RUN-555'].own], ['no', 'norn/b/q', 4]);
+  assert.deepEqual([R['RUN-9'].on_main, R['RUN-9'].reachable], ['gone', false]);
+  // the lane branch first, then the branches whose name holds the lane's name: one extra cherry per candidate, never a walk over every ref
+  assert.deepEqual(calls.filter(c => c.startsWith('cherry ') && !c.startsWith(`cherry ${f.main}`)).map(c => c.split(' ')[1]), [f.refs[1].local.sha, f.refs[2].local.sha]);
+  // the closure reads them: closed, carried or off-main, lost
+  const items = Object.fromEntries(f.runs.map(r => [r.id, { ...r, review: { refs: ['DEC-1'] } }]));
+  const c = id => runClosure(items[id], { items, facts: { at: new Date().toISOString(), worktrees: [], runs: R } });
+  assert.equal(c('RUN-547').state, 'closed'); assert.equal(c('RUN-555').state, 'off-main'); assert.equal(c('RUN-9').state, 'lost');
+  // a `gone` an older rule left in the memo is asked again on the same main; this rule's own answers are kept
+  const old = { ...memo.runs[`${f.runs[2].data.base} ${f.runs[2].end.head}`] }; memo.runs[`${f.runs[2].data.base} ${f.runs[2].end.head}`] = { v: { ...old.v, on_main: 'gone' }, main: f.main };
+  calls.length = 0;
+  const R2 = await scanRuns(f.repo, f.runs, { main_sha: f.main, memo, lanes: f.lanes, refs: f.refs, git: spy });
+  assert.equal(R2['RUN-555'].on_main, 'no'); assert.equal(calls.filter(c => c.startsWith('rev-list')).length, 1, calls.join(' | '));
+});
