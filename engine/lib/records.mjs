@@ -483,7 +483,7 @@ export function copyItems(stateDir, kind) {
 export async function copyItemsAsync(stateDir, kind) {
   if (await readTextA(path.join(stateDir, 'home.json')) === null) return [];
   const hs = (await readdirA(path.join(stateDir, 'homes'))).filter(d => d.isDirectory() && HOME_RE.test(d.name)).map(d => d.name);
-  await prime({ files: hs.map(h => copyFile(stateDir, h, kind)) });
+  await prime({ files: hs.map(h => copyFile(stateDir, h, kind)).filter(f => !heldEntry(f)) });   // dash-speed S5: a store's copies are memory
   return copyItems(stateDir, kind);
 }
 

@@ -25,7 +25,8 @@ const CHUNK = 200;             // records per rec event
  * o: { pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16, boot = null }. boot: the server's start mark, in every
  *   hello (inbox-live S4: the reconnect after a restart tells an open page that it is older than the server).
  * join(key, sources, res, cursor): sources = [{ project, files: {name: path}, flags: () => object, hbDir, sig?: () => string,
- *   urgent?: () => string, kick?: () => void }] -> false at the cap.
+ *   urgent?: () => string, kick?: () => void, poll?: () => Promise<(path) => size> }] -> false at the cap. poll: the 1 s poll drives the
+ *   caller's state store first and takes each file's size from it (no second stat).
  */
 export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16, boot = null } = {}) {
   const hubs = new Map();
@@ -55,15 +56,19 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
 
   // send the appended lines of every file past the cursor `cur` to one client (or all: c = null); advance `cur` in place
   async function sendRecs(h, cur, targets) {
-    for (const s of h.sources) for (const [name, f] of Object.entries(s.files)) {
-      const k = fileKey(s, name), at = cur[k] ?? 0, n = await size(f);
-      if (n < at) { cur[k] = n; for (const c of targets) write(c.res, 'reset', { project: s.project, file: name }); continue; }
-      if (n === at) continue;
-      let r; try { r = await readLines(f, at, n); } catch { continue; }
-      cur[k] = r.end;
-      for (let i = 0; i < r.records.length; i += CHUNK) {
-        const last = i + CHUNK >= r.records.length, id = last ? encodeCursor(cur) : null;
-        for (const c of targets) write(c.res, 'rec', { project: s.project, file: name, records: r.records.slice(i, i + CHUNK) }, id);
+    for (const s of h.sources) {
+      // dash-speed S5: poll() drives the server's state store (its one stat per log this second) and gives the sizes it found
+      let sizeOf = size; if (s.poll) { try { const z = await s.poll(); sizeOf = async f => z(f); } catch { /* the store retries: stat here */ } }
+      for (const [name, f] of Object.entries(s.files)) {
+        const k = fileKey(s, name), at = cur[k] ?? 0, n = await sizeOf(f);
+        if (n < at) { cur[k] = n; for (const c of targets) write(c.res, 'reset', { project: s.project, file: name }); continue; }
+        if (n === at) continue;
+        let r; try { r = await readLines(f, at, n); } catch { continue; }
+        cur[k] = r.end;
+        for (let i = 0; i < r.records.length; i += CHUNK) {
+          const last = i + CHUNK >= r.records.length, id = last ? encodeCursor(cur) : null;
+          for (const c of targets) write(c.res, 'rec', { project: s.project, file: name, records: r.records.slice(i, i + CHUNK) }, id);
+        }
       }
     }
   }

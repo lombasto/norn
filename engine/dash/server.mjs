@@ -12,6 +12,7 @@ import { spawn, execFile } from 'node:child_process';
 import { createFeeds, decodeCursor } from './feed.mjs';
 import { briefItems, namedDone } from './activity.mjs';
 import { createStreams } from './stream.mjs';
+import { createStore } from '../lib/livestate.mjs';
 import { createChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../lib/chat.mjs';
 import { ActError, showRoots, insideRoots, outboxDir, threadFile } from '../lib/chatact.mjs';
 import { genWhyNot } from '../lib/setup.mjs';
@@ -20,7 +21,7 @@ import { billingOf, spendDay, spendBreakdown, usdCap, billingChoices } from '../
 import { floorOf } from '../lib/floor.mjs';
 import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, REQUIRED_CAPS, WORK_CLASSES } from '../lib/policy.mjs';
 import { classOfRun } from '../lib/workclass.mjs';
-import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, copyItemsAsync, copyFile, HOME_RE, crewFile, RUN_ID_RE, holdOnLane, holdWho } from '../lib/records.mjs';
+import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, copyItemsAsync, HOME_RE, crewFile, RUN_ID_RE, holdOnLane, holdWho } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { possibleAnswers } from '../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../lib/qthread.mjs';
@@ -274,40 +275,45 @@ export function createDashboard(o) {
   }
   // a lane name another home wrote (its own x) as this home types it (b/x)
   const laneFrom = (p, id, lane) => { const h = homeIdOf(p.state); return !h || typeof lane !== 'string' ? lane : laneNameIn(laneIdIn(lane, homeOfId(id, h.bare_home)), h.id); };
-  // the records fold, re-read only when a records file changed (the feed head asks every poll)
-  const folds = new Map();
-  function stCached(p) {
-    const primed = snap.getStore()?.folds.get(p.state); if (primed) return primed;
-    const key = [...['question', 'run'].map(k => recordsFile(p.state, k)), crewFile(p.state)].map(f => { try { const s = fs.statSync(f); return s.mtimeMs + ':' + s.size; } catch { return '-'; } }).join('|');   // + the crew store: a rename names the runs anew
-    const c = folds.get(p.state);
-    if (c && c.key === key) return c.st;
-    const s = loadState(p.state); folds.set(p.state, { key, st: s }); return s;
+  // dash-speed S5 (PLAN.md 2.1): one state store per project (livestate.mjs) over every event log a GET reads: the records files, the
+  // crew store, relay and each other home's records / relay / copies. A poll reads only the appended bytes; the folds over them are
+  // memoised by their versions (loadState), so a GET reads no log. Polled by every GET (a write is read back at once), by the
+  // stream hub's 1 s poll, and with no hub by its own 1 s timer; rebuilt when the homes listing changes (a new home's files to follow)
+  const RECORD_FILES = [...new Set(Object.values(KINDS).map(k => k.file || 'records'))];
+  const stores = new Map();   // p.state -> { store, homes (the listing it follows), polled (ms) }
+  const logsOf = (p, hs) => [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), crewFile(p.state), path.join(p.state, 'relay.jsonl'),
+    ...hs.flatMap(h => [...['records', 'relay'].map(f => path.join(p.state, 'homes', h, f + '.jsonl')), ...RECORD_FILES.map(f => path.join(p.state, 'homes', h, 'copy', f + '.jsonl'))])];
+  async function storeOf(p) {
+    const hs = (await fs.promises.readdir(path.join(p.state, 'homes'), { withFileTypes: true }).catch(() => [])).filter(d => d.isDirectory() && HOME_RE.test(d.name)).map(d => d.name).sort().join(',');
+    let c = stores.get(p.state);
+    if (c?.homes !== hs) { c?.store.close(); c = { store: createStore({ files: logsOf(p, hs ? hs.split(',') : []) }), homes: hs, polled: 0 }; stores.set(p.state, c); }
+    return c;
   }
-  // lanes-speed: the fold's lane index (laneindex.mjs), built once per fold and kept on its cache entry - safe because a records change
-  // folds a NEW object into a new entry (the fold is replaced, never edited); a fold not from the cache (no snapshot) gets its own
-  const ixOf = p => { const s = st(p), c = folds.get(p.state); return c?.st === s ? (c.ix ??= laneIndex(s.items)) : laneIndex(s.items); };
-  /** the fold on fs.promises: two async stats, the cached fold when they match, else loadStateAsync; lands in the request snapshot */
+  const pollStore = async p => { const c = await storeOf(p); c.polled = Date.now(); await c.store.poll(); return c.store; };
+  const storeTimer = setInterval(() => { for (const p of projects) if (Date.now() - (stores.get(p.state)?.polled ?? 0) >= 1000) pollStore(p).catch(() => { /* the next poll retries */ }); }, 1000);
+  storeTimer.unref?.();
+  for (const p of projects) pollStore(p).catch(() => { /* the timer retries */ });   // the stores at start
+  // the records fold outside a request (the feed head asks every poll): the store's memoised fold
+  const stCached = p => snap.getStore()?.folds.get(p.state) ?? loadState(p.state);
+  // lanes-speed: the fold's lane index (laneindex.mjs), built once per fold - safe because an append folds a NEW object (never edited)
+  const ixs = new WeakMap(), ixOf = p => { const s = st(p); let x = ixs.get(s); if (!x) ixs.set(s, x = laneIndex(s.items)); return x; };
   const statSig = f => fs.promises.stat(f).then(x => x.mtimeMs + ':' + x.size, () => '-');
+  /** the fold: the store's memo (loadStateAsync primes only the small files no store holds); lands in the request snapshot */
   async function stAsync(p) {
     const sn = snap.getStore(), hit = sn?.folds.get(p.state); if (hit) return hit;
-    // RM-46 S3: a synced dir folds the other homes' copies too (the fetch rewrites them): their records + relay files are in the key
-    const hs = (await fs.promises.readdir(path.join(p.state, 'homes'), { withFileTypes: true }).catch(() => [])).filter(d => d.isDirectory()).flatMap(d => ['records.jsonl', 'relay.jsonl'].map(x => path.join(p.state, 'homes', d.name, x)));
-    const key = (await Promise.all([...['question', 'run'].map(k => recordsFile(p.state, k)), crewFile(p.state), path.join(p.state, 'relay.jsonl'), ...hs].map(statSig))).join('|');
-    let c = folds.get(p.state);
-    if (!c || c.key !== key) { c = { key, st: await loadStateAsync(p.state) }; folds.set(p.state, c); }
-    sn?.folds.set(p.state, c.st);
-    return c.st;
+    const s = await loadStateAsync(p.state);
+    sn?.folds.set(p.state, s);
+    return s;
   }
   /** a GET's snapshot: every project's records fold + its settings / status files, read concurrently on fs.promises */
-  // + the small records files (the fold's two come from stAsync), their stats, the running runs' heartbeats, the PAUSED records (pausemode.mjs), the tick.lock flag (its stat + text)
+  // + the records files' stats (the logs themselves are the store's: polled first), the running runs' heartbeats, the PAUSED records (pausemode.mjs), the tick.lock flag (its stat + text)
   const primeFor = ps => Promise.all(ps.flatMap(p => [
-    stAsync(p).then(x => { const live = runsOf(x).filter(r => r.state === 'running');
+    pollStore(p).then(() => stAsync(p)).then(x => { const live = runsOf(x).filter(r => r.state === 'running');
       // handoffOf's reads (hoHooks): each running run's result.json, a running hand-off resume's transcript / rollout tail
       return Promise.all([prime({ files: [...auditFiles(p, x.items), ...live.map(r => resultPath(p.state, r.id))], stats: live.map(r => hbPath(p.state, r.id)) }),
         primeAgents(live.filter(r => r.data.resume_of), { projectsDir, codexDir, cache })]); }),
-    readA(p.file), readA(path.join(p.state, 'STATUS.md')),   // + the other homes' DLV copy files (shippedOf folds them; copyItemsAsync's fold would be thrown away here)
-    readdirA(path.join(p.state, 'homes')).then(hs => prime({ files: hs.filter(d => d.isDirectory() && HOME_RE.test(d.name)).map(d => copyFile(p.state, d.name, 'deliverable')) })),
-    prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), path.join(p.state, 'tick.lock'), ...(p.policy_targets || []), ...RECORD_FILES.filter(f => f !== 'records' && f !== 'runs').map(f => path.join(p.state, f + '.jsonl'))],
+    readA(p.file), readA(path.join(p.state, 'STATUS.md')), readdirA(path.join(p.state, 'homes')),
+    prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), path.join(p.state, 'tick.lock'), ...(p.policy_targets || [])],
       stats: [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), path.join(p.state, 'tick.lock'), p.state, (p.project_dir || p.file) && rulesFile(p), ...(p.docs || []).map(d => d.path), ...agentPaths(p).map(([abs]) => abs)] })])
     .concat(o.budgetFile ? [readA(o.budgetFile, '{}')] : [], o.quietFile ? [readA(o.quietFile)] : [], o.liveUsage ? [readA(o.liveUsage)] : []));
   const pausedFiles = p => [path.join(path.dirname(path.resolve(p.state)), 'PAUSED'), path.join(p.state, 'PAUSED')];
@@ -1488,11 +1494,11 @@ export function createDashboard(o) {
 
   // ---------- state stream: record appends + flags pushed to the page, so it never polls ----------
   const STREAM_MAX = 16, streams = createStreams({ pollMs: o.streamPollMs ?? 1000, pulseMs: o.streamPulseMs ?? 15000, deriveMs: o.deliverablesTtlMs ?? 60000, lingerMs: o.streamLingerMs ?? 10000, max: STREAM_MAX, boot });
-  const RECORD_FILES = [...new Set(Object.values(KINDS).map(k => k.file || 'records'))];
   // META-DASH-ASYNC R1: the hub polls on its own timers, which inherit the opening request's snapshot (AsyncLocalStorage) - each call
   // runs in a fresh one (a stale snapshot would hide every flip); the kick primes its project first (its derivations then read memory)
   const fresh = fn => snap.run(newSnap(), fn);
-  const streamSource = p => ({ project: p.name, hbDir: path.join(p.state, 'hb'),
+  // dash-speed S5: poll = the hub's 1 s poll drives the project's store (the store's own timer then skips it); size = the store's stat
+  const streamSource = p => ({ project: p.name, hbDir: path.join(p.state, 'hb'), poll: async () => { const s = await pollStore(p); return f => s.entry(f)?.size ?? 0; },
     files: Object.fromEntries(RECORD_FILES.map(f => [f, path.join(p.state, f + '.jsonl')])),
     flags: () => fresh(async () => { const [a, b, quiet, tick_locked] = await Promise.all([...pausedFiles(p).map(existsA), existsA(quietFlag(p)), lockFreshA(p)]); return { paused: a || b, quiet, tick_locked }; }),
     // what the tabs show besides records: the ledger, STATUS.md (burn), live usage, the docs, the branch scan (a landed Scan now /
@@ -2390,7 +2396,7 @@ data: ${JSON.stringify(l)}
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => metaCli(args) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { closing = true; syncL?.stop(); feeds.close(); streams.close(); await speed.stop(); await timing.writes;
+  const close = async () => { closing = true; syncL?.stop(); clearInterval(storeTimer); for (const c of stores.values()) c.store.close(); feeds.close(); streams.close(); await speed.stop(); await timing.writes;
     for (const r of chatStreams) r.end();
     await Promise.all([...chats.values()].map(c => c.close())); if (acct.worker) await acct.worker.terminate().catch(() => {});
     await Promise.all([...insWorkers].map(w => w.terminate()));
