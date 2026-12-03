@@ -10,12 +10,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import v8 from 'node:v8';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkTmp, cleanTmp, SYSTEM_TMP } from './helpers/tmp.mjs';
 import { useLayout, countedEnv, spoolLines, REPO } from './helpers/codeuse-fixture.mjs';
-import { countServer } from '../engine/lib/codeuse.mjs';
-import { TIME, timeDir, compactProfile, parseProfile, sourceOf, handOverTime, timeServer } from '../engine/lib/codetime.mjs';
+import { USE, countServer, countProcess } from '../engine/lib/codeuse.mjs';
+import { TIME, timeDir, compactProfile, parseProfile, sourceOf, handOverTime, timeServer, timeProcess, drawOf } from '../engine/lib/codetime.mjs';
 import { timeAt, foldTime } from '../engine/lib/codetimestore.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
 
@@ -30,6 +30,7 @@ async function child(part) {
   // tests/helpers/tmp.mjs marks every process that imports it as a test owner; the measured process is none (the parent's env decides the rest)
   const env = { ...process.env }, wait = ms => new Promise(r => setTimeout(r, ms));
   delete env.META_TEST_OWNER;
+  if (part === 'proc') return proc(env);
   TIME.dash_interval_ms = T_MS;
   // norn.mjs dashCmd's two lines: the counters, then the profiler (the rule part asks the profiler alone)
   const use = part === 'rule' ? null : countServer({ env }), SI = globalThis.setInterval, reads = { turn: 0, later: 0, most: 0, promised: 0 }, appends = { turn: 0, later: 0 };
@@ -74,6 +75,16 @@ async function child(part) {
   }
   console.log(JSON.stringify(out));
   process.exit(0);
+}
+// a short-lived process as an entry starts it (norn.mjs, supervisor.mjs): the counters, then the profiler with their answer. CT_KIND the
+// kind, CT_DRAW the values its draws get in turn (then 0.99: not drawn), CT_SPIN the ms of work (forever: until killed), CT_EXIT its code
+function proc(env) {
+  const kind = process.env.CT_KIND, draws = (process.env.CT_DRAW || '').split(',').filter(Boolean).map(Number), rand = () => draws.shift() ?? 0.99;
+  const use = countProcess({ kind, cmd: 'help', entry: pathToFileURL(SELF).href, env, argv: [], rand }), time = timeProcess({ kind, cmd: 'help', counted: use.counting, env, argv: [], rand });
+  console.log(JSON.stringify({ counting: use.counting, timing: time.timing, why: time.why }));
+  if (process.env.CT_SPIN === 'forever') for (;;) spin(50);
+  spin(Number(process.env.CT_SPIN || 100)); ticks(1000);
+  process.exit(Number(process.env.CT_EXIT || 0));
 }
 if (process.env.CT) await child(process.env.CT);
 
@@ -311,4 +322,84 @@ test('norn code time: the first line says what the numbers are; the top function
   const j = JSON.parse(run('--json').out[0]);
   assert.deepEqual([j.ok, j.kinds.dash.busy_us, j.fns.length, j.files['engine/x.mjs']], [true, 500000, 2, { self_us: 200000, total_us: 290000 }]);
   for (const bad of [['--top', 'x'], ['--top'], ['a', 'b'], ['--nope']]) { const b = run(...bad); assert.equal(b.code, 2, bad.join(' ')); assert.match(b.err, /usage: norn code time/); }
+});
+
+// ---- code-heat S4: the short-lived processes and the supervisor (timeProcess) ----
+const procRun = (L, kind, draw, extra = {}) => { const t = performance.now(), r = part('proc', countedEnv(L, { CT_KIND: kind, CT_DRAW: draw, ...extra })); return { ...r, ms: performance.now() - t }; };
+const useLines = state => spoolLines(state);
+// every file function the rule reads, counted while fn runs in this process
+function fileReads(fn) {
+  const n = { calls: 0 }, keys = ['existsSync', 'readFileSync', 'statSync', 'readdirSync', 'openSync'], real = Object.fromEntries(keys.map(k => [k, fs[k]]));
+  for (const k of keys) fs[k] = (...a) => { n.calls++; return real[k](...a); };
+  try { return { out: fn(), calls: n.calls }; } finally { Object.assign(fs, real); }
+}
+
+test('a cli run is counted or timed, never both: a counted run writes no time line, a timed one no use line; the line holds load_ms and counted false', TIMED, () => {
+  const A = useLayout({ prefix: 'meta-ct-' }), B = useLayout({ prefix: 'meta-ct-' });
+  const counted = procRun(A, 'cli', '0'), timed = procRun(B, 'cli', '0.99,0', { CT_EXIT: '7' });
+  assert.deepEqual([counted.out?.counting, counted.out?.timing], [true, false], counted.said);
+  assert.match(counted.out.why, /counted or timed, never both/);
+  assert.deepEqual([useLines(A.state).length, timeLines(A.state).length], [1, 0]);
+  assert.deepEqual([timed.out?.counting, timed.out?.timing], [false, true], timed.said);
+  const lines = timeLines(B.state);
+  assert.deepEqual([useLines(B.state).length, lines.length], [0, 1], timed.said);
+  const l = lines[0];
+  assert.deepEqual(Object.keys(l), [...KEYS.slice(0, 8), 'load_ms', ...KEYS.slice(8)]);
+  assert.deepEqual([l.kind, l.cmd, l.w, l.interval_us, l.counted], ['cli', 'help', TIME.kinds.cli.every, TIME.kinds.cli.interval_us, false]);
+  assert.ok(l.files[HERE]?.f.some(([n, , self]) => n === 'spin' && self > 0), JSON.stringify(l.files[HERE]));
+  // load_ms: the module load before the session, a positive number; it and the profile fit in the process's whole run
+  assert.ok(l.load_ms > 0 && l.load_ms + l.wall_us / 1000 < timed.ms, JSON.stringify([l.load_ms, l.wall_us, timed.ms]));
+});
+
+test('the exit line never changes the exit code, and a spool that cannot be written fails nothing', TIMED, () => {
+  const L = useLayout({ prefix: 'meta-ct-' });
+  fs.mkdirSync(L.state, { recursive: true }); fs.writeFileSync(path.join(L.state, 'code'), 'a file where the folder goes');
+  const env = countedEnv(L, { CT: 'proc', CT_KIND: 'cli', CT_DRAW: '0.99,0', CT_EXIT: '7' }), r = spawnSync(process.execPath, [SELF], { env, encoding: 'utf8', windowsHide: true, timeout: 120000 });
+  assert.equal(r.status, 7, r.stderr);
+  assert.match(r.stdout, /"timing":true/);
+  assert.equal(r.stderr.trim(), '');
+});
+
+test('a supervisor run is counted and timed: both lines, the time line with counted true', TIMED, () => {
+  const L = useLayout({ prefix: 'meta-ct-' }), r = procRun(L, 'supervisor', '');
+  assert.deepEqual([r.out?.counting, r.out?.timing], [true, true], r.said);
+  const lines = timeLines(L.state);
+  assert.deepEqual([useLines(L.state).length, lines.length], [1, 1], r.said);
+  assert.deepEqual([lines[0].kind, lines[0].counted, lines[0].w], ['supervisor', true, TIME.kinds.supervisor.every]);
+  assert.ok(lines[0].load_ms > 0, String(lines[0].load_ms));
+});
+
+test('one run in N: of N cli runs with the draws spread evenly, one is timed, and its line says w: N; an untimed run reads no file', TIMED, () => {
+  const N = TIME.kinds.cli.every, U = USE.kinds.cli.every;
+  // an uncounted run draws with p = 1 / (N (1 - 1/U)): with one run in U counted, one in N of all runs is timed
+  assert.deepEqual(drawOf('cli'), { p: 1 / (N * (1 - 1 / U)), w: N });
+  // here, a test process: a run whose draw falls is turned away by the rule after it; one whose draw does not, before it, reading nothing
+  const runs = Array.from({ length: N }, (_, i) => fileReads(() => timeProcess({ kind: 'cli', cmd: 'help', counted: false, rand: () => (i + 0.5) / N })));
+  const drawn = runs.map((r, i) => [i, r]).filter(([, r]) => !/^not drawn/.test(r.out.why));
+  assert.deepEqual(drawn.map(([i]) => i), [0], JSON.stringify(runs.map(r => r.out.why)));
+  assert.ok(runs.filter(r => /^not drawn/.test(r.out.why)).every(r => r.calls === 0));
+  const counted = fileReads(() => timeProcess({ kind: 'cli', cmd: 'help', counted: true, rand: () => 0 }));
+  assert.deepEqual([counted.out.timing, counted.calls], [false, 0]);
+  // the drawn one, in a process the rule passes: one line, w: N
+  const L = useLayout({ prefix: 'meta-ct-' }), r = procRun(L, 'cli', `0.99,${0.5 / N}`);
+  assert.equal(r.out?.timing, true, r.said);
+  assert.deepEqual(timeLines(L.state).map(l => l.w), [N]);
+  // a kind with no row is not measured
+  const saved = TIME.kinds.hook;
+  try { delete TIME.kinds.hook; assert.match(timeProcess({ kind: 'hook', cmd: 'scope', rand: () => 0 }).why, /^not measured: the profiler costs more than the gate allows/); } finally { TIME.kinds.hook = saved; }
+});
+
+test('a timed process killed before its exit leaves a spool in which every line parses', TIMED, async () => {
+  const L = useLayout({ prefix: 'meta-ct-' });
+  for (let i = 0; i < 2; i++) assert.equal(procRun(L, 'cli', '0.99,0').out?.timing, true);
+  const c = spawn(process.execPath, [SELF], { env: countedEnv(L, { CT: 'proc', CT_KIND: 'cli', CT_DRAW: '0.99,0', CT_SPIN: 'forever' }), windowsHide: true });
+  let said = '';
+  await new Promise((ok, no) => { c.stdout.on('data', d => { said += d; if (said.includes('\n')) ok(); }); c.on('exit', () => no(new Error('ended before it spun: ' + said))); });
+  assert.match(said, /"timing":true/);
+  const gone = new Promise(r => c.on('exit', r));
+  c.kill('SIGKILL'); await gone;
+  const text = rawSpool(L.state), rows = text.split('\n');
+  assert.equal(rows.pop(), '', 'the spool ends with a whole line');
+  assert.equal(rows.length, 2);
+  for (const row of rows) assert.doesNotThrow(() => JSON.parse(row));
 });
