@@ -1,0 +1,161 @@
+// code-heat S2: the store of code time (engine/lib/codetimestore.mjs, docs/code-time.md). Time lines handed over by hand
+// (codetime.mjs handOverTime) on mkTmp states over small repos made here: a slot folded twice counts once, a crash between the day file
+// and the claim's removal, a line of another version, a file edited since its profile, the 30 days, the 20 MB cap (lines of the oldest
+// days first), timeAt over two days, timeFile, `norn code time fold` and the tick's start.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { timeDir, handOverTime } from '../engine/lib/codetime.mjs';
+import { TIME_STORE, timeFoldable, foldTime, timeAt, timeFile } from '../engine/lib/codetimestore.mjs';
+import { codeCmd, tickTime } from '../engine/lib/codecli.mjs';
+
+after(cleanTmp);
+
+const NOW = Date.UTC(2026, 11, 2, 12, 7), MIN = 60000, DAY = 86400e3, LATER = 20 * MIN;
+const X = '// x\nexport function a() {\n  return 1;\n}\nexport function b() {\n  return 2;\n}\n', Y = '// y\nexport const c = () => 3;\n';
+const hashOf = t => ({ len: t.length, sha: crypto.createHash('sha1').update(t, 'utf8').digest('hex') });
+/** a repo with x.mjs and y.mjs, and its state -> { repo, state } */
+function setup() {
+  const d = mkTmp('meta-cts-'), repo = path.join(d, 'repo'), state = path.join(d, 'state');
+  fs.mkdirSync(path.join(repo, 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'lib/x.mjs'), X); fs.writeFileSync(path.join(repo, 'lib/y.mjs'), Y);
+  return { repo, state };
+}
+/** one profile's line: x.mjs's a and b, y.mjs's c (times in us; o overrides) */
+const line = (at, o = {}, fx = {}) => ({ v: 1, src: 'node', kind: 'dash', cmd: 'dash', at, w: 1, interval_us: 10000, counted: true,
+  wall_us: 1000000, idle_us: 600000, gc_us: 10000, program_us: 0, other_us: 90000, own_us: 300000, rest_us: 0,
+  files: { 'lib/x.mjs': { ...hashOf(X), f: [['a', 2, 200000, 250000], ['b', 5, 50000, 50000]], l: [[3, 200000], [6, 50000]], ...fx }, 'lib/y.mjs': { ...hashOf(Y), f: [['c', 2, 50000, 50000]], l: [[2, 50000]] } }, ...o });
+const days = state => fs.readdirSync(path.join(timeDir(state), 'days')).sort();
+const dayFile = (state, k) => JSON.parse(fs.readFileSync(path.join(timeDir(state), 'days', k + '.json'), 'utf8'));
+const run = (state, repo, ...argv) => { const o = [], e = []; const code = codeCmd(['time', ...argv, '--state', state, '--repo', repo], { out: s => o.push(s), err: s => e.push(s), where: f => ({ project: null, state: f.state }), now: NOW }); return { code, out: o, err: e.join('\n') }; };
+
+test('a slot is folded after its 60 s grace into one day file that lists it; two folds of the same slot add its times once', () => {
+  const { repo, state } = setup(), at = NOW - 60 * MIN, f = handOverTime(state, line(at)), text = fs.readFileSync(f, 'utf8');
+  assert.equal(timeFoldable(state, at + 8 * MIN), 0, 'the slot has not ended');
+  assert.equal(foldTime({ state, repo, now: at }).slots, 0);
+  assert.equal(timeFoldable(state, NOW), 1);
+  const r = foldTime({ state, repo, now: NOW });
+  assert.deepEqual([r.ok, r.slots, r.profiles, r.skipped, r.days_dropped], [true, 1, 1, { old_version: 0, torn: 0, stale_content: 0 }, 0]);
+  assert.deepEqual(days(state), ['2026-12-02.json']);
+  const D = dayFile(state, '2026-12-02');
+  assert.deepEqual([D.v, D.day, D.slots], [1, '2026-12-02', ['20261202-1100']]);
+  assert.deepEqual(D.kinds, { dash: { profiles: 1, wall_us: 1000000, idle_us: 600000, gc_us: 10000, program_us: 0, other_us: 90000, own_us: 300000, rest_us: 0, counted: true, interval_us: 10000 } });
+  assert.deepEqual(D.files.dash['lib/x.mjs'], { self_us: 250000, total_us: 250000, c: { [hashOf(X).sha]: { f: { 2: ['a', 200000, 250000], 5: ['b', 50000, 50000] }, l: { 3: 200000, 6: 50000 } } } });
+  // the same slot again (a writer that came back, a copy): the day lists it, so it is removed, not added
+  fs.writeFileSync(f, text);
+  assert.equal(foldTime({ state, repo, now: NOW + MIN }).slots, 0);
+  assert.equal(fs.existsSync(f), false);
+  assert.deepEqual(dayFile(state, '2026-12-02').kinds.dash.wall_us, 1000000);
+  // a w: 4 line of another slot that day counts four times
+  handOverTime(state, line(at + 30 * MIN, { w: 4 }));
+  foldTime({ state, repo, now: NOW });
+  const D2 = dayFile(state, '2026-12-02');
+  assert.deepEqual([D2.slots, D2.kinds.dash.profiles, D2.kinds.dash.wall_us, D2.files.dash['lib/x.mjs'].c[hashOf(X).sha].f[2]], [['20261202-1100', '20261202-1130'], 2, 5000000, ['a', 1000000, 1250000]]);
+});
+
+test('a crash after the day file was written leaves a claim the next fold only removes', () => {
+  const { repo, state } = setup(), at = NOW - 60 * MIN, f = handOverTime(state, line(at)), text = fs.readFileSync(f, 'utf8');
+  foldTime({ state, repo, now: NOW });
+  // the fold died after the day file and meta.json, before the claim's removal; 11 minutes later the claim is stale
+  const claim = path.join(timeDir(state), 'claim', `${path.basename(f)}.${NOW}.claim`);
+  fs.writeFileSync(claim, text);
+  assert.equal(timeFoldable(state, NOW + 5 * MIN), 0, 'a fresh claim is another fold\'s');
+  assert.equal(timeFoldable(state, NOW + 11 * MIN), 1);
+  const r = foldTime({ state, repo, now: NOW + 11 * MIN });
+  assert.deepEqual([r.slots, fs.existsSync(claim), fs.readdirSync(path.join(timeDir(state), 'claim'))], [0, false, []]);
+  assert.deepEqual([dayFile(state, '2026-12-02').kinds.dash.profiles, dayFile(state, '2026-12-02').slots], [1, ['20261202-1100']]);
+});
+
+test('a line of v 2 is skipped and counted (old_version), a torn one too (torn); nothing is migrated', () => {
+  const { repo, state } = setup(), at = NOW - 60 * MIN, f = handOverTime(state, line(at, { v: 2 }));
+  fs.appendFileSync(f, '{"v":1,"src":"no\n'); handOverTime(state, line(at));
+  const r = foldTime({ state, repo, now: NOW });
+  assert.deepEqual([r.slots, r.profiles, r.skipped], [1, 1, { old_version: 1, torn: 1, stale_content: 0 }]);
+  assert.deepEqual(dayFile(state, '2026-12-02').skipped, { old_version: 1, torn: 1, stale_content: 0 });
+  const t = timeAt({ state, now: NOW });
+  assert.deepEqual([t.kinds.dash.profiles, t.skipped], [1, { old_version: 1, torn: 1, stale_content: 0 }]);
+  // a day file of another version is neither read nor written: its slot's lines are old_version
+  fs.writeFileSync(path.join(timeDir(state), 'days', '2026-12-01.json'), JSON.stringify({ v: 2, day: '2026-12-01' }));
+  handOverTime(state, line(NOW - DAY));
+  const r2 = foldTime({ state, repo, now: NOW });
+  assert.deepEqual([r2.slots, r2.skipped.old_version, JSON.parse(fs.readFileSync(path.join(timeDir(state), 'days', '2026-12-01.json'), 'utf8')).v], [1, 1, 2]);
+});
+
+test('a file edited since its profile keeps its totals and loses its functions and lines (stale_content; timeFile: stale)', async () => {
+  const { repo, state } = setup(), at = NOW - 60 * MIN;
+  handOverTime(state, line(at, {}, { sha: 'f'.repeat(40) }));   // x.mjs ran as another content
+  const r = foldTime({ state, repo, now: NOW });
+  assert.equal(r.skipped.stale_content, 1);
+  assert.deepEqual(dayFile(state, '2026-12-02').files.dash['lib/x.mjs'], { self_us: 250000, total_us: 250000, c: {} });
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/x.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 250000, total_us: 250000, stale: true, fns: [], lines: [] });
+  assert.deepEqual(await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW }), { measured: true, kinds: ['dash'], self_us: 50000, total_us: 50000, stale: false, fns: [['c', 2, null, 50000, 50000]], lines: [[2, 50000]] });
+  fs.writeFileSync(path.join(repo, 'lib/y.mjs'), Y + '// edited after the fold\n');   // the disk moved on after the fold
+  const y = await timeFile({ state, repo, file: 'lib/y.mjs', now: NOW });
+  assert.deepEqual([y.stale, y.self_us, y.fns, y.lines], [true, 50000, [], []]);
+  const n = await timeFile({ state, repo, file: 'lib/none.mjs', now: NOW });
+  assert.equal(n.measured, false); assert.match(n.why, /lib\/none\.mjs/);
+  const e = await timeFile({ state: mkTmp('meta-cts-'), repo, file: 'lib/x.mjs', now: NOW });
+  assert.equal(e.measured, false); assert.match(e.why, /nothing folded/);
+});
+
+test('keeping: the day 30 days before today is removed at the next fold, the one 29 days before stays', () => {
+  const { repo, state } = setup(), d30 = NOW - 30 * DAY, d29 = NOW - 29 * DAY;
+  handOverTime(state, line(d30)); handOverTime(state, line(d29));
+  foldTime({ state, repo, now: d29 + LATER });
+  assert.deepEqual(days(state), ['2026-11-02.json', '2026-11-03.json']);
+  const r = foldTime({ state, repo, now: NOW });
+  assert.deepEqual([r.days_dropped, days(state)], [1, ['2026-11-03.json']]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(timeDir(state), 'meta.json'), 'utf8')).since, '2026-11-03');
+});
+
+test('over the size cap the line maps of the oldest days go first; norn code time names those days', () => {
+  const { repo, state } = setup(), keep = TIME_STORE.max_bytes;
+  const many = Object.fromEntries(Array.from({ length: 400 }, (_, i) => [i + 1, 100 + i]));
+  const big = at => line(at, {}, { l: Object.entries(many).map(([l, us]) => [Number(l), us]) });
+  for (const k of [3, 2, 1]) handOverTime(state, big(NOW - k * DAY));
+  foldTime({ state, repo, now: NOW });
+  const size = () => days(state).reduce((s, n) => s + fs.statSync(path.join(timeDir(state), 'days', n)).size, 0), one = fs.statSync(path.join(timeDir(state), 'days', days(state)[0])).size;
+  try {
+    TIME_STORE.max_bytes = size() - one / 2;   // dropping the oldest day's lines is enough
+    const r = foldTime({ state, repo, now: NOW });
+    assert.deepEqual(r.lines_dropped, ['2026-11-29']);
+    const [d1, d2, d3] = days(state).map(n => dayFile(state, n.slice(0, 10))), sha = hashOf(X).sha;
+    assert.deepEqual([d1.lines_dropped, d1.files.dash['lib/x.mjs'].c[sha].l, Object.keys(d1.files.dash['lib/x.mjs'].c[sha].f)], [true, {}, ['2', '5']]);
+    assert.deepEqual([d2.lines_dropped, Object.keys(d2.files.dash['lib/x.mjs'].c[sha].l).length, Object.keys(d3.files.dash['lib/x.mjs'].c[sha].l).length], [undefined, 400, 400]);
+    assert.ok(size() <= TIME_STORE.max_bytes);
+    assert.match(run(state, repo).out[0], /line times dropped for size: 2026-11-29/);
+  } finally { TIME_STORE.max_bytes = keep; }
+});
+
+test('timeAt over two days adds per function and re-ranks; share by the kind\'s busy time; a day outside the window is not read', () => {
+  const { repo, state } = setup();
+  assert.match(timeAt({ state, now: NOW }).why, /nothing folded/);
+  handOverTime(state, line(NOW - 8 * DAY, {}, { f: [['b', 5, 900000, 900000]] }));   // outside the window
+  handOverTime(state, line(NOW - DAY, {}, { f: [['a', 2, 300000, 300000], ['b', 5, 100000, 100000]] }));
+  handOverTime(state, line(NOW - 60 * MIN, {}, { f: [['b', 5, 400000, 450000]] }));
+  foldTime({ state, repo, now: NOW });
+  const t = timeAt({ state, now: NOW });
+  assert.deepEqual([t.ok, t.window, t.since, t.lines_dropped], [true, { days: 7, from: '2026-11-26', to: '2026-12-02' }, '2026-11-24', []]);
+  assert.deepEqual(t.kinds.dash.busy_us, 800000);
+  assert.deepEqual(t.fns.filter(e => e.file === 'lib/x.mjs'), [{ kind: 'dash', file: 'lib/x.mjs', name: 'b', line: 5, self_us: 500000, total_us: 550000, share: 0.625 }, { kind: 'dash', file: 'lib/x.mjs', name: 'a', line: 2, self_us: 300000, total_us: 300000, share: 0.375 }]);
+  assert.deepEqual(t.files.get('lib/x.mjs'), { self_us: 800000, total_us: 750000 });
+});
+
+test('norn code time fold [--json] folds now; the tick starts it detached when a slot can be folded, once in 15 minutes', () => {
+  const { repo, state } = setup();
+  handOverTime(state, line(NOW - 60 * MIN));
+  const p = { file: path.join(repo, 'project.json'), root: repo }, spawned = [], spawnFn = (cmd, args) => { spawned.push(args); return { pid: 7 }; };
+  assert.equal(tickTime(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW - 55 * MIN }), null, 'nothing foldable yet');
+  assert.equal(tickTime(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW }), 'code time fold: started pid 7');
+  assert.deepEqual(spawned, [['norn.mjs', 'code', 'time', 'fold', '--project', p.file, '--state', state]]);
+  assert.equal(fs.readFileSync(path.join(state, 'code', 'time.started'), 'utf8'), String(NOW));
+  assert.equal(tickTime(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 14 * MIN }), null, 'one started in the last 15 minutes');
+  const j = run(state, repo, 'fold', '--json');
+  assert.equal(j.code, 0, j.err);
+  assert.deepEqual([JSON.parse(j.out[0]).slots, JSON.parse(j.out[0]).profiles], [1, 1]);
+  assert.match(run(state, repo, 'fold').out[0], /^code time fold: 0 slots, 0 profiles; skipped 0 of another version, 0 torn, 0 of another content; 0 days dropped; as of /);
+  assert.equal(tickTime(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 16 * MIN }), null, 'nothing left to fold');
+});
