@@ -250,7 +250,7 @@ export function laneDetail(d, ctx = {}, file = null) {
 }
 export function lanes(d, ctx) {
   const show = new Set(ctx.laneShow ?? LANE_SHOW_DEFAULT), hide = ctx.archiving ?? new Set(), undo = ctx.laneUndo;
-  // dash-speed S13: the archived rows load only when shown (ui.mjs loadTab); until then the answer's archived_n keeps their count true
+  // dash-speed S13: the archived rows load only when shown (ui.mjs loadTab); not loaded, the answer's archived_n keeps their count true
   const left = d.archived_loaded ? 0 : d.archived_n ?? 0;
   const all = (d.lanes || []).filter(l => !hide.has(laneKey(l.project, l.name))), n = k => all.filter(l => l.board === k).length + (k === 'archived' ? left : 0);
   // MAIL-29: the type filter - one type at a time (none = all); its chips count the types of the rows the groups show ("no type" once, here)
