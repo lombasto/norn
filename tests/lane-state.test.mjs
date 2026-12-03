@@ -152,9 +152,9 @@ export const SCENARIOS = [
     [['delivery', 'RUN-2', 'dropped - DEC-a-840: S2 dropped, PR #363 closed (kept on branch norn/b/x)'], ['before', 'RUN-1', 'done, landed as PR #352']], ['archive'])],
   // F5 (capacity-ux): RUN-1 is named by DLV-1, superseded; the later DLV-2's merge is RUN-2's alone
   ['34 two deliverables: RUN-1\'s superseded by the one RUN-2 landed', b => { b.lane('x', { h: -80 }); const r1 = b.run('x', 'done', { stage: 'refresh', h: -70 }); const d1 = b.dlv('x', r1, { h: -69 });
-    const r2 = b.run('x', 'done', { stage: 'S1b', h: -50 }); const d2 = b.dlv('x', r2, { h: -49, branch: 'norn/b/x-s1b' }); b.pr(d2, 284, -48); b.merged(d2, 284, -47); b.supersede(d1, d2, 'ruled: landed as PR #284', -46); b.stages('x', []); b.git(-1, {}); },
+    const r2 = b.run('x', 'done', { stage: 'S1b', h: -50 }); const d2 = b.dlv('x', r2, { h: -49, branch: 'norn/b/x-s1b' }); b.pr(d2, 284, -48); b.merged(d2, 284, -47); b.supersede(d1, d2, 'ruled: PR #284 carries it', -46); b.stages('x', []); b.git(-1, {}); },
   row('finished', 'Finished: S1b landed as PR #284 (RUN-2)', 'Norn', 'RUN-2', 'S1b', 'old',
-    [['delivery', 'RUN-2', 'landed as PR #284'], ['rule', null, 'the lane archives in 5 days (8 Dec)'], ['before', 'RUN-1', 'done, superseded by DLV-2: ruled: landed as PR #284']], ['archive'])],
+    [['delivery', 'RUN-2', 'landed as PR #284'], ['rule', null, 'the lane archives in 5 days (8 Dec)'], ['before', 'RUN-1', 'done, superseded by DLV-2: ruled: PR #284 carries it']], ['archive'])],
   // F7: eight live lanes read "archives at the next tick" while the tick's own rule said "in 7 days"
   ['36 a done lane, landed, nothing left: the rule is the tick\'s date', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 418); b.merged(d, 418); b.stages('x', []); b.git(-5, {}); },
     row('finished', 'Finished: S1 landed as PR #418 (RUN-1)', 'Norn', 'RUN-1', 'S1', 'today', [['delivery', 'RUN-1', 'landed as PR #418'], IN7], ['archive'])],
