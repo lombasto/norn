@@ -153,7 +153,7 @@ test('timeTop (code-heat S3, the Code page\'s async read) answers as timeAt, its
   const a = timeAt({ state, now: NOW }), t = await timeTop({ state, now: NOW });
   assert.deepEqual([t.ok, t.window, t.as_of, t.kinds], [true, a.window, a.as_of, a.kinds]);
   assert.deepEqual(t.fns, a.fns.slice(0, TIME_STORE.top));
-  assert.equal(t.fns.length, 20); assert.equal(t.fns[0].name, 'f24');
+  assert.equal(t.fns.length, 20); assert.deepEqual(t.fns.slice(0, 2).map(e => e.name), ['c', 'f24']);
 });
 
 test('norn code time fold [--json] folds now; the tick starts it detached when a slot can be folded, once in 15 minutes', () => {

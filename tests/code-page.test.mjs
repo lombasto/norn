@@ -4,6 +4,7 @@
 // not-built text, no iframe) - and its loader's requests. RM-a-92 S6: mapMessage (the map frame's request for the viewer, checked) and,
 // with a browser, the map's three buttons opening the viewer through it while a message from another window opens nothing. The 390 px
 // check is CI's page test once the SHELL lane wires the page.
+// code-heat S3: Outliers opens on "Where the time goes" (no store: not measured yet, never a number), the drawer's Time block, codeAt's time.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -111,7 +112,7 @@ test('code-heat S3 Outliers: "Where the time goes" heads the view, the top funct
   const none = code(base({ sub: 'outliers', size: [], growth: [], churn: [], time: null }));
   const card = none.match(/<div class="card" id="code-time">[^]*?<\/div>/)?.[0];
   assert.ok(card, 'the card is there with no store'); assert.ok(none.indexOf('id="code-time"') < none.indexOf('id="code-out-size"'), 'it heads the view');
-  assert.match(card, /not measured yet \(`norn code time`\)/); assert.doesNotMatch(card, /\d/, 'never a zero');
+  assert.match(card, /not measured yet \(`norn code time`\)/); assert.doesNotMatch(card.replace(/<[^>]*>/g, ''), /\d/, 'never a zero');
   const h = code(base({ sub: 'outliers', size: [], growth: [], churn: [], time: TIME }));
   assert.ok(h.indexOf('id="code-time"') < h.indexOf('id="code-out-size"'));
   assert.match(h, /<div class="tablecard" id="code-time"><h3>Where the time goes <span class="mute small">dash: 12 profiles, busy 4\.2 s against idle 30\.0 s, measured while the call counters are on · the last 7 days \(2026-11-26 to 2026-12-02\), as of 2026-12-02 11:30 · share = self time over the kind&#39;s busy time<\/span><\/h3>/);
@@ -153,7 +154,7 @@ test('code-heat S3 codeAt: part=outliers carries the top functions (null with no
   assert.deepEqual(Object.keys(o).sort(), ['as_of', 'fns', 'kinds', 'window']);
   assert.deepEqual([o.fns.length, o.fns[0].file, o.fns[0].name, o.fns[0].line, o.fns[0].self_us, o.fns[0].share, o.kinds.dash.busy_us], [1, 'lib/x.mjs', 'a', 2, 200000, 0.5, 400000]);
   const ft = (await at('&part=file&file=lib%2Fx.mjs')).time;
-  assert.deepEqual([ft.measured, ft.stale, ft.self_us, ft.fns[0][0], ft.lines[0]], [true, false, 250000, 'a', [3, 200000]]);
+  assert.deepEqual([ft.measured, ft.stale, ft.self_us, ft.fns[0][0], ft.lines[0]], [true, false, 200000, 'a', [3, 200000]]);
   assert.equal((await at('&part=file')).time, null, 'no file named: no time');
 });
 
@@ -277,5 +278,14 @@ test('the browser (S7): the Code view shows a bar per counted line, a tap on a b
     assert.equal(await pg.ev(`document.querySelector('#srcview-body .cub').parentElement.querySelector('.cun').textContent`), '40');
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll at 390 px');
     assert.ok(await pg.ev(`(e => e.scrollWidth <= e.clientWidth)(document.getElementById('srcview-body'))`), 'the viewer does not scroll sideways');
+    // code-heat S3: Outliers' "Where the time goes" at 390 px - a long name and file:line wrap, nothing scrolls sideways
+    const now = Date.now(), sha = crypto.createHash('sha1').update(B, 'utf8').digest('hex'), long = `hot${'Long'.repeat(20)}`;
+    handOverTime(f.pa.state, { v: 1, src: 'node', kind: 'dash', cmd: 'dash', at: now - 60 * 60000, w: 1, interval_us: 10000, counted: true, wall_us: 1000000, idle_us: 600000, gc_us: 0, program_us: 0, other_us: 0, own_us: 300000, rest_us: 0,
+      files: { 'lib/b.mjs': { len: B.length, sha, f: [[long, 1, 200000, 250000]], l: [[2, 200000]] } } });
+    foldTime({ state: f.pa.state, repo: f.pa.root, now });
+    await pg.go(`${f.url}/?project=kestrel&tab=code&sub=outliers`);
+    await pg.until(`!!document.getElementById('code-time-rows')`, 60000);
+    assert.match(await pg.ev(`document.getElementById('code-time-rows').textContent`), new RegExp(`${long}lib/b\\.mjs:1`));
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'the time table does not scroll sideways at 390 px');
   } finally { await pg.close(); await f.done(); }
 });

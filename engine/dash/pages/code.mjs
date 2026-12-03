@@ -2,12 +2,13 @@
 // the project from `norn code history` (lib/codeindex.mjs), a summary of at most 4 numbers and four sub-views, each its own part of /api/code:
 //   Files    - the rank check line (do the rankings of 90 days ago predict the fixes since), then testparts fileTable: lines, the 26-week growth sparkline + delta, churn 90 d, fan-in, importance, fixes 365 d, fix first (the code
 //              signals, lib/codesignals.mjs); sorts and a folder filter. A row opens the file drawer (#code-file, &file=): its growth chart, the
-//              files that change with it, its last fixes, its last commits and the code viewer (/api/source).
+//              files that change with it, its time (code-heat S3), its last fixes, its last commits and the code viewer (/api/source).
 //   Growth   - lines per top-level area over 26 weeks (widgets timeChart), the areas' size now (files, lines, ~tokens, tests %, windows)
 //              and the 10 fastest-growing files
 // Tokens (lane code-tokens S2): the summary's ~tokens in 1M / 200k windows, a tokens column and sort, the folder filter's total line, the
 // drawer's "to read whole" against a worker's hand-off line; all the server's numbers (no count of raw text here), always with "~".
-//   Outliers - widgets outliers() over size, growth and churn (Tukey fences)
+//   Outliers - where the time goes (code-heat S3: the top functions of the code time store), then widgets outliers() over size, growth
+//              and churn (Tukey fences)
 //   Map      - the import-graph map (lib/codemapgraph.mjs, no model) in an iframe sandboxed to scripts only on GET /code-map/ (its own
 //              CSP); none drawn: the not-built text, no iframe; an n/a graph: the reason.
 // No index yet: the parts say what writes it, never a number. Click handlers are data-act names (SHELL wires them).
@@ -33,6 +34,8 @@ const NA = '<span class="mute">n/a</span>';
 const tk = n => (!fin(n) ? '-' : n >= 1e6 ? `~${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
 const xw = w => (w < 10 ? w.toFixed(1) : int(w));
 const TOK_NOT_YET = 'not built yet';
+// code time (microseconds): a tenth of a ms under a second, whole ms above it; seconds for a kind's busy and idle
+const ms = us => `${us < 1e6 ? (us / 1000).toFixed(1) : int(Math.round(us / 1000))} ms`, sec = us => `${(us / 1e6).toFixed(1)} s`;
 
 function codeNumbers(d) {
   const t = d.total;
@@ -69,6 +72,17 @@ function codeFiles(d) {
 // ---- the file drawer ----
 // its tokens, and to read it whole (the Read tool's line numbers too) against a worker's hand-off line (policy.context): the server's numbers
 const tokFacts = f => (!fin(f.tokens) ? `tokens ${TOK_NOT_YET}` : `${tk(f.tokens)} tokens · ${int(f.per_line)} a line${fin(f.read_tokens) ? ` · ${tk(f.read_tokens)} to read whole (${int(f.read_pct)} % of a worker's hand-off line, ${int(f.handoff / 1000)}k)` : ''}`);
+// code-heat S3: the file's time (codetimestore.mjs timeFile, d.file_time): its totals, its functions (most self first) and its hottest lines
+// with their text from the source the drawer loads; a file changed since its profiles keeps its totals only; not measured: the reason
+const TIME_TOP = 8, cut = t => (t.length > 80 ? `${t.slice(0, 80)}…` : t);
+function timeBlock(t, text) {
+  if (!t?.measured) return `<p class="small mute" id="code-file-time">not measured${t?.why ? `: ${esc(t.why)}` : ''}</p>`;
+  const sum = `<p class="small" id="code-file-time">self ${ms(t.self_us)} · total ${ms(t.total_us)} in the last 7 days (${esc(t.kinds.join(', '))})${t.stale ? ' · the file changed since it was measured: totals only' : ''}</p>`;
+  if (t.stale) return sum;
+  const src = String(text ?? '').split('\n'), fns = t.fns.slice(0, TIME_TOP), lines = t.lines.slice(0, TIME_TOP);
+  return sum + (fns.length ? `<ul class="tlist" id="code-file-time-fns">${fns.map(([name, line, , self, total]) => `<li><span class="mono small">${esc(name)}</span> <span class="small mute">line ${int(line)} · ${ms(self)} self · ${ms(total)} total</span></li>`).join('')}</ul>` : '')
+    + (lines.length ? `<ul class="tlist" id="code-file-time-lines">${lines.map(([line, us]) => `<li><span class="mono small">${int(line)}</span> <span class="small mute">${ms(us)}</span>${src[line - 1] ? ` <code>${esc(cut(src[line - 1].trim()))}</code>` : ''}</li>`).join('')}</ul>` : '');
+}
 function codeFile(d) {
   if (!d.file_id) return '';
   const f = d.file, s = d.source, x = '<button class="ghost cclose" data-act="code-file-close" aria-label="Close" title="Close (Esc)">&times;</button>';
@@ -84,8 +98,9 @@ function codeFile(d) {
     : '<p class="small mute" id="code-file-fixes">no fix landing in 365 days</p>';
   const commits = (f.last || []).length ? `<ul class="tlist" id="code-file-commits">${f.last.map(c => `<li><span class="mono small">${esc(c.sha.slice(0, 8))}</span> <span class="small mute">${esc(c.day)}</span> ${esc(c.subject)} <span class="mono small">+${int(c.added)} -${int(c.deleted)}</span></li>`).join('')}</ul>`
     : '<p class="small mute" id="code-file-commits">no commit in the first-parent history</p>';
+  const time = timeBlock(d.file_time, s?.text);
   const src = !s ? '<p class="small mute">loading ...</p>' : s.error ? `<p class="small">${chip('bad', 'cannot show')} ${esc(s.error)}</p>` : codeView({ file: f.file, text: s.text });
-  return shell(codeHead({ file: f.file, lines: int(f.lines) }), `${facts}${chart}<h4>Changes together with</h4>${together}<h4>Last fixes</h4>${fixes}<h4>Last commits</h4>${commits}<h4>Source</h4>${src}`);
+  return shell(codeHead({ file: f.file, lines: int(f.lines) }), `${facts}${chart}<h4>Changes together with</h4>${together}<h4>Time</h4>${time}<h4>Last fixes</h4>${fixes}<h4>Last commits</h4>${commits}<h4>Source</h4>${src}`);
 }
 
 // ---- Growth ----
@@ -105,10 +120,22 @@ function codeGrowth(d) {
 }
 
 // ---- Outliers ----
+// code-heat S3 (PLAN-code-heat 1.6): "Where the time goes" heads the view: the top functions by self time of the last 7 days' profiles
+// (codetimestore.mjs timeTop, through codeAt); no store is words, never a zero. A share is over its own kind's busy time.
+const TIME_COLS = [{ key: 'name', label: 'function', html: r => fileBtn(r.name) }, { key: 'file', label: 'file', html: r => fileBtn(`${r.file}:${r.line}`) },
+  { key: 'self', label: 'self', num: true, html: r => ms(r.self_us) }, { key: 'total', label: 'total', num: true, html: r => ms(r.total_us) },
+  { key: 'share', label: 'share of busy', num: true, html: r => (fin(r.share) ? `${(100 * r.share).toFixed(1)} %` : NA) }];
+const kindWords = ([k, K]) => `${k}: ${int(K.profiles)} profile${K.profiles === 1 ? '' : 's'}, busy ${sec(K.busy_us)} against idle ${sec(K.idle_us)}, measured ${K.counted ? 'while the call counters are on' : 'with the call counters off'}`;
+function codeTime(t) {
+  if (!t) return '<div class="card" id="code-time"><p class="small mute" style="padding:0 12px">Where the time goes: not measured yet (`norn code time`)</p></div>';
+  const head = `${Object.entries(t.kinds).map(kindWords).join('; ')} · the last ${int(t.window.days)} days (${t.window.from} to ${t.window.to}), as of ${String(t.as_of).slice(0, 16).replace('T', ' ')} · share = self time over the kind's busy time`;
+  return `<div class="tablecard" id="code-time"><h3>Where the time goes <span class="mute small">${esc(head)}</span></h3>${t.fns.length ? fileTable(t.fns, TIME_COLS, { act: 'code-file', id: 'code-time-rows' }) : '<p class="small mute" style="padding:0 12px">no function of the project measured</p>'}</div>`;
+}
 const OUT = [['size', 'Biggest', 'lines now'], ['growth', 'Fastest growing', 'lines added over 26 weeks'], ['churn', 'Most churned', 'lines added + deleted in 90 days']];
 function codeOutliers(d) {
-  if (!d.index) return `<div class="card" id="code-outliers">${notYet('the outliers')}</div>`;
-  return OUT.map(([k, title, what]) => `<div class="tablecard" id="code-out-${k}"><h3>${esc(title)} <span class="mute small">${esc(what)} · past the fence = an outlier (Q3 + 1.5 IQR)</span></h3>
+  const time = codeTime(d.time);
+  if (!d.index) return `${time}<div class="card" id="code-outliers">${notYet('the outliers')}</div>`;
+  return time + OUT.map(([k, title, what]) => `<div class="tablecard" id="code-out-${k}"><h3>${esc(title)} <span class="mute small">${esc(what)} · past the fence = an outlier (Q3 + 1.5 IQR)</span></h3>
     ${outliers(d[k] || [], { fmt: int, unit: 'lines', top: 10, id: `code-outliers-${k}`, act: 'code-file' }) || '<p class="small mute" style="padding:0 12px">no file</p>'}</div>`).join('');
 }
 
@@ -143,11 +170,11 @@ export function code(d) {
   return subviewPage('code', { title: 'Code', lead, numbers: codeNumbers(d), views: CODE_SUBS, active: d.sub, loading: d.parts_loading, body: d.parts_loading ? '' : CODE_PART[d.sub](d) + codeFile(d) });
 }
 /** the page's data: the summary, the open view's part (Files: its cap, sort and folder) and the open file (ctx.file, the URL's &file=):
- *  its part and its text (/api/source; a refusal becomes source.error) */
+ *  its part (its time as file_time) and its text (/api/source; a refusal becomes source.error) */
 export async function codeLoad(project, get, ctx = {}) {
   const q = `project=${encodeURIComponent(project)}`, sub = pickSub(CODE_SUBS, ctx.sub), limit = ctx.limit || CODE_CAP, f = ctx.file ? encodeURIComponent(ctx.file) : null;
   const list = sub === 'files' ? `&limit=${limit}&sort=${encodeURIComponent(ctx.sort || 'importance')}${ctx.folder ? `&folder=${encodeURIComponent(ctx.folder)}` : ''}` : '';
   const [d, part, one, source] = await Promise.all([get(`/api/code?${q}`), get(`/api/code?${q}&part=${sub}${list}`), f ? get(`/api/code?${q}&part=file&file=${f}`) : null,
     f ? Promise.resolve(get(`/api/source?${q}&file=${f}`)).catch(e => ({ error: String(e?.message ?? e) })) : null]);
-  return { ...d, ...part, sub, limit, ...(f ? { file_id: ctx.file, file: one?.file ?? null, source } : {}) };
+  return { ...d, ...part, sub, limit, ...(f ? { file_id: ctx.file, file: one?.file ?? null, file_time: one?.time ?? null, source } : {}) };
 }
