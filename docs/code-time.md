@@ -1,0 +1,124 @@
+# Code time: the contract
+
+Where the CPU time of Norn's own JavaScript goes on this computer: per function and per line, over the last 7 days. A timed Norn
+process samples its own call stacks with V8's sampling profiler and hands over one line per profile (`engine/lib/codetime.mjs`, lane
+code-heat S1); the fold turns the lines into one file per day and the readers give the numbers (`engine/lib/codetimestore.mjs`, S2).
+`norn code time`, the Code page and a lane read them through the functions below, nothing else. Its sister is code use
+(docs/code-use.md): how often code runs. This is how long it runs.
+
+## The definitions
+
+- **Sample**: the call stack at one moment. V8 takes one about every interval (`interval_us` asked; Windows gives about 96 a second
+  at 10 ms). Each sample is worth its own time delta (the microseconds since the sample before it, V8's `timeDeltas`), so the samples
+  of a profile add up to its wall time.
+- **Function**: a file, a name and the line it starts on. No name: `(anonymous)` and its line. A module's body: `(module)`.
+- **Self time** of a function: the worth of the samples whose top frame is the function.
+- **Total time** of a function: the worth of the samples that have the function anywhere on the stack, once per sample (a recursive
+  function is not counted twice).
+- **Line time**: a function's self time split by V8's `positionTicks` (the line the top frame stood on at each sample). A sample
+  without them counts on the function's first line.
+- **idle**, **gc**, **program**: samples in V8's `(idle)`, `(garbage collector)`, `(program)`. **other**: top frames outside the home
+  project's root (Node's own code). **own**: top frames under it. wall = idle + gc + program + other + own; **busy** = wall - idle.
+- **Share**: a function's self time over the busy time of its kind in the window. Never across kinds.
+- **Window**: today and the 6 UTC days before it, as code use.
+- **counted**: the call counters (code use) were on in the profiled process. Then the numbers are "time while the counters are on":
+  block counters slow a tight loop several times, so a hot loop reads larger than it would run uncounted. `norn code time` says so
+  in its first line.
+
+Which processes are timed: the rule of code use (`useHome`, engine/lib/codeuse.mjs): never a test, a fixture, a temporary state or a
+lane worktree's engine; `policy.code.use: false` turns timing off too. Today: `norn dash`, every run, one sample every 10 ms asked,
+one profile every 15 minutes and one at the exit (a profile with no busy time writes no line).
+
+## The hand-over line (v 1)
+
+One JSON object on one line, UTF-8, ended by `\n`, appended in one write to
+`<home state>/code/time/spool/<YYYYMMDD>-<HHMM>[-<tag>].jsonl` (UTC; `HHMM` the start of the 15-minute slot holding `at`: the use
+spool's naming):
+
+```
+{ "v": 1, "src": "node", "kind": "dash" | "supervisor" | "cli" | "hook" | "tick", "cmd": "<word>", "at": <ms>, "w": <N of one run in N>,
+  "interval_us": <asked>, "counted": true | false, "load_ms": <ms before the session, short kinds only>,
+  "wall_us": n, "idle_us": n, "gc_us": n, "program_us": n, "other_us": n, "own_us": n, "rest_us": n,
+  "files": { "<path>": { "len": n, "sha": "<sha1>", "f": [["<name>", <line>, <self_us>, <total_us>]], "l": [[<line>, <self_us>]] } } }
+```
+
+- `<path>`: relative to the home project's root, `/` separators. `len` and `sha`: the length (UTF-16 units) and the sha1 of the
+  executed source as UTF-8 text, a leading BOM dropped (the use line's rule).
+- `f`: the functions with time, line 1-based. `l`: the lines with self time. `rest_us`: the own time the line places on no source
+  line (the functions and lines cut by the bounds).
+- Bounded: at most 400 functions and 2,000 lines, and under 64 KB (lines halve first, then functions).
+- `w`: one run in N is timed; the line stands for N runs and its times are multiplied by N.
+- Never stored: a stack, the node tree, an argument, a value, a request URL, a path outside the root. Nothing is sent anywhere.
+
+## The store
+
+`<state>/code/time/`: `spool/` (the lines), `claim/` (slots a fold is folding), `days/<YYYY-MM-DD>.json` (one per UTC day, each
+listing the slots it holds), `meta.json` (`since`, `as_of`, `lines_dropped`), `fold.lock`. The steps are the use store's, on files of
+its own.
+
+- **The fold** (`foldTime`, `norn code time fold`, started detached by the tick at most every 15 minutes when a slot can be folded;
+  its mark is `<state>/code/time.started`): takes every spool file whose slot ended more than 60 s ago (`USE.grace_ms`), so no writer
+  still appends to it. One lock per state covers the whole fold. A slot is claimed by renaming it into `claim/`; a claim a dead fold
+  left for 10 minutes is claimed again. A slot a day file already lists is removed, not folded. Day files and `meta.json` are written
+  atomically; the claim is removed last. The fold owns the spool: nothing else removes a spool file.
+- **A line**: `v` not 1 -> skipped (`old_version`); not JSON -> skipped (`torn`); a day file of another version is neither read nor
+  written (its slot's lines are `old_version`); nothing is migrated. The line goes to its slot's UTC day, its times `w` times.
+- **Below file level** a time belongs to one content (its sha). A line whose `len` or `sha` is not the file's on disk at the fold
+  keeps the file's totals and drops its functions and lines (`stale_content`).
+- **A day file**:
+
+```
+{ v: 1, day: 'YYYY-MM-DD', slots: ['<YYYYMMDD-HHMM>', ...],
+  kinds: { <kind>: { profiles, wall_us, idle_us, gc_us, program_us, other_us, own_us, rest_us, counted, interval_us } },
+  files: { <kind>: { <path>: { self_us, total_us, c: { <sha>: { f: { "<line>": [name, self_us, total_us] }, l: { "<line>": self_us } } } } } },
+  skipped: { old_version, torn, stale_content }, lines_dropped?: true }
+```
+
+  `profiles` counts lines (not `w`); `counted` is true when every profile of the kind was counted. A file's `total_us` is the largest
+  total of its functions per profile, added up: the line keeps no stack, so it is a lower bound of the time the file was on the stack.
+  Two functions that start on one line share its entry, their names joined by `, `.
+- **Keeping**: day files older than 30 days are removed at each fold. When `days/` is over 20 MB, the line maps (`l`) of the oldest
+  days are dropped first (`lines_dropped`); `norn code time` names those days.
+
+## The readers (never fold, never write)
+
+```js
+import { TIME_STORE, timeFoldable, foldTime, timeAt, timeFile } from '<norn>/engine/lib/codetimestore.mjs';
+TIME_STORE                                 // { v: 1, keep_days: 30, window_days: 7, max_bytes: 20 * 1024 * 1024, top: 20 }
+timeFoldable(state, now)                   // -> the number of slots a fold would take now
+foldTime({ state, repo, now })             // -> { ok, slots, profiles, skipped: { old_version, torn, stale_content }, days_dropped, lines_dropped: [days], as_of }
+timeAt({ state, now })                     // sync -> Time | { ok: false, why }
+await timeFile({ state, repo, file, now }) // fs.promises only (a request path) -> FileTime
+```
+
+```
+Time      { ok: true, v: 1, window: { days: 7, from, to } (UTC days), since ('YYYY-MM-DD', the store's first day), as_of (ISO, the last fold),
+            lines_dropped: [days], kinds: { [kind]: { profiles, wall_us, idle_us, busy_us, gc_us, program_us, other_us, own_us, rest_us,
+            counted, interval_us } }, fns: [{ kind, file, name, line, self_us, total_us, share }] (most self first; a function's times add
+            up over its contents), files: Map<path, { self_us, total_us }>, skipped: { old_version, torn, stale_content } }
+FileTime  { measured: false, why } | { measured: true, kinds: [the kinds whose profiles hold the file], self_us, total_us,
+            stale (bool: the file on disk is no content measured in the window: totals only, fns and lines empty),
+            fns: [[name, line, end_line (null), self_us, total_us]] (most self first), lines: [[line, self_us]] (most first) }
+```
+
+## The command
+
+`norn code time [<file>] [--top N] [--json] [--project P | --state D] [--repo DIR]`: exit 0; 3 with the reason when nothing is folded
+or no profile is in the window. The first line says what the numbers are: this computer, the last 7 days, per kind the profiles, busy
+against idle, where the busy time went (Norn's own code, Node's, gc, program), measured with the counters on or off, the interval
+asked, what was skipped, the days whose line times were dropped, since and as of. Then the top N functions (default 20): self ms,
+total ms, share of busy, `file:line name`. For a file: its self time, its time on the stack (a lower bound) and its functions.
+`norn code time fold [--json]` folds now.
+
+## The limits (what the profile cannot show)
+
+- **Which property**, which expression: a line with two reads is one line. The line itself is right within one or two lines (a hot
+  loop's time lands partly on its `for` line).
+- **How many times** something ran: time only. The counts are code use's (blocks on in the dashboard and the supervisor; off in cli,
+  hook and tick).
+- **Short work**: a function that costs under about one sample in a profile (10 ms in the dashboard) may not appear in one profile.
+  Over a day it does.
+- **Time while the counters are on**: in a counted process a hot loop reads larger than it would run uncounted. A getter shows as its
+  own function only while counted (uncounted, V8 inlines it and its time shows in the caller).
+- **A killed process** hands over nothing for its last profile.
+- **A file's time on the stack** is a lower bound (the line keeps no stack).
