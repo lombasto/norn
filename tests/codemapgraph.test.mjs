@@ -111,7 +111,7 @@ test('norn code map: no flags; it draws the import-graph map; codeAt map part = 
   const state = path.join(mkTmp('cmg-'), 'state'), errs = [];
   assert.equal(await codeCmd(['map', '--refresh'], { out: () => {}, err: s => errs.push(s), where: () => ({ state }) }), 2, 'map takes no --refresh');
   assert.match(errs.join('\n'), /norn code map \[--project P/);
-  assert.deepEqual(await codeAt({ name: 'kestrel', state }, new URL('http://x/api/code?part=map')), { map: null });
+  assert.deepEqual(await codeAt({ name: 'kestrel', state }, new URL('http://x/api/code?part=map')), { map: null, areas: null, summary_switch: 'off' });
   drawMap({ state, graph: graph() });
   const { map } = await codeAt({ name: 'kestrel', state }, new URL('http://x/api/code?part=map'));
   assert.deepEqual([map.sha, map.files, map.areas, map.na, map.use], [C.slice(0, 12), 7, 4, null, null]);

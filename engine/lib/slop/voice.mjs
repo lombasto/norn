@@ -13,7 +13,7 @@ import { resolveShim } from '../paths.mjs';
 import { harnessOf, adapterFor } from '../harness/index.mjs';
 import { providersOf, typedExe, providerEnv, isOpenAI, cliMode } from '../executors.mjs';
 import { presetExe } from '../presets.mjs';
-import { withDefaults, allowedClasses } from '../policy.mjs';
+import { withDefaults, allowedClasses, WORK_CLASSES } from '../policy.mjs';
 
 // the sec. 5 budget: about 3.3 bytes a token for this dense code (an estimate); the diff, the rest of the input (questions, rule hits,
 // brief lines, project quality lines), the answer; at most 10 findings kept. timeout_ms: one read waits this long, then it is skipped.
@@ -166,7 +166,7 @@ export function model(rule, ctx) {
  * -> { executor, family, mode, cap, model, effort, exe, entry } | null (no route can read)
  */
 export function voiceRoute({ project, machine = null, author = 'claude', authorModel = null, env = process.env }) {
-  const provs = providersOf(project), fam = ex => harnessOf(ex, provs[ex]), pol = withDefaults({ policy: project?.policy }).policy, classes = Object.keys(pol.executors);
+  const provs = providersOf(project), fam = ex => harnessOf(ex, provs[ex]), pol = withDefaults({ policy: project?.policy }).policy, classes = Object.keys(pol.executors).filter(c => Object.hasOwn(WORK_CLASSES, c));   // the work rows only: the summary row (codesummary.mjs) is no reader
   const routes = ['review', ...classes.filter(c => c !== 'review')].map(c => classExecutor(project, c)).filter(r => r.executor === 'fake' || r.model || provs[r.executor]?.model);
   // a family that has the mode; a cli entry must declare it too (its own modes)
   const can = (x, m) => { try { const e = provs[x.executor]; return adapterFor(fam(x.executor)).caps.modes.includes(m) && (e?.type !== 'cli' || cliMode(e, m)[1].access === m); } catch { return false; } };

@@ -1,4 +1,4 @@
-// reads: engine/lib/codesummary.mjs, engine/lib/codecli.mjs, engine/lib/policy.mjs
+// reads: engine/lib/codesummary.mjs, engine/lib/codecli.mjs
 // code-heat S10 (PLAN-code-heat 4.2-4.7): a written summary per map area. The input holds per file its header comment with its lines,
 // its exported names and the areas that import it, never a body; its hash moves with a header, an export or a file, not with a body edit.
 // The model is a stub launcher here: a sentence must cite lines inside a header of the area or it is dropped, a reply with fewer than two
