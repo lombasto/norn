@@ -32,10 +32,11 @@ async function child(part) {
   delete env.META_TEST_OWNER;
   TIME.dash_interval_ms = T_MS;
   // norn.mjs dashCmd's two lines: the counters, then the profiler (the rule part asks the profiler alone)
-  const use = part === 'rule' ? null : countServer({ env }), SI = globalThis.setInterval, sync = { turn: 0, later: 0 };
+  const use = part === 'rule' ? null : countServer({ env }), SI = globalThis.setInterval, reads = { turn: 0, later: 0 }, appends = { turn: 0, later: 0 };
   let inTurn = false, turned = null;
-  // the two parts that look at an interval's take wrap the profiler's timer alone: its turn is marked, and turned() runs at its end
-  if (part === 'turns' || part === 'held') globalThis.setInterval = (fn, ms) => SI(() => { inTurn = true; try { fn(); } finally { inTurn = false; turned?.(); } }, ms);
+  // the two parts that look at an interval's take wrap the profiler's timer alone. Its turn is marked: the callback and the microtasks
+  // behind it, until the event loop moves on (the immediate). turned() runs at the callback's end
+  if (part === 'turns' || part === 'held') globalThis.setInterval = (fn, ms) => SI(() => { inTurn = true; setImmediate(() => { inTurn = false; }); try { fn(); } finally { turned?.(); } }, ms);
   const time = timeServer({ env, argv: process.argv.slice(2), counted: use?.counting });
   globalThis.setInterval = SI;
   const out = { timing: time.timing, why: time.why, counting: use?.counting, inspector: process.moduleLoadList.includes('NativeModule inspector') };
@@ -43,12 +44,11 @@ async function child(part) {
   // a regular expression that runs hot: V8 names its code by its source, here with a quote and backslashes (no match: each test scans it all)
   if (part === 'regexp') { use.hit(); const re = new RegExp('"q"\\d\\s\\d'), s = 'k'.repeat(400000), end = performance.now() + 400; while (performance.now() < end) re.test(s); spin(100); }
   if (part === 'turns') {
-    // every synchronous stat and read of a file from now on, by where it falls: in the timer's turn, or later (the take's second turn)
-    for (const k of ['statSync', 'readFileSync']) { const real = fs[k]; fs[k] = (...a) => { sync[inTurn ? 'turn' : 'later']++; return real(...a); }; }
-    const dir = path.join(timeDir(process.env.CT_STATE), 'spool');
-    use.hit(); spin(150);
-    for (let i = 0; i < 1000 && !(fs.existsSync(dir) && fs.readdirSync(dir).length); i++) await wait(20);   // the interval's line: its second turn wrote it
-    out.sync = { ...sync };
+    // from now on, by where it falls (the timer's turn, or later): every synchronous stat and read of a file, and every appended line
+    for (const k of ['statSync', 'readFileSync', 'appendFileSync']) { const real = fs[k], n = k === 'appendFileSync' ? appends : reads; fs[k] = (...a) => { n[inTurn ? 'turn' : 'later']++; return real(...a); }; }
+    // two busy intervals, each waited for until its line is appended: the first take names new sources, the second finds them named
+    for (const line of [1, 2]) { use.hit(); spin(150); for (let i = 0; i < 1000 && appends.turn + appends.later < line; i++) await wait(20); }
+    Object.assign(out, { reads: { ...reads }, appends: { ...appends } });
   }
   if (part === 'held') {
     const keep = setTimeout(() => {}, 60e3);   // the profiler's timer is unref'd: alone it does not keep the process
@@ -134,13 +134,15 @@ test('a profile that sampled a regular expression is not lost: Node writes its n
   assert.ok(!rawSpool(L.state).includes('RegExp'));
 });
 
-test('an interval\'s take reads no source file in the timer\'s turn and none synchronously after it; its line still names the executed source', TIMED, () => {
-  const L = useLayout({ prefix: 'meta-ct-' }), r = part('turns', countedEnv(L, { CT_STATE: L.state })), lines = timeLines(L.state);
-  assert.deepEqual([r.out?.timing, r.out?.sync], [true, { turn: 0, later: 0 }], r.said);
-  // the first line is the interval's (the child waited for it); the exit's take may add one (the use line's own take at the exit is busy time)
-  assert.ok(lines.length >= 1, r.said);
-  assert.ok(lines[0].files[HERE]?.f.some(([n, , self]) => n === 'spin' && self >= 100e3), JSON.stringify(lines[0].files[HERE]));
-  assert.deepEqual([lines[0].files[HERE].len, lines[0].files[HERE].sha], Object.values(hashOf(fs.readFileSync(SELF, 'utf8'))));
+test('an interval\'s take has two turns: the timer\'s reads no source file and appends no line, no source is read synchronously after it, and its line still names the executed source', TIMED, () => {
+  const L = useLayout({ prefix: 'meta-ct-' }), r = part('turns', countedEnv(L)), lines = timeLines(L.state);
+  assert.deepEqual([r.out?.timing, r.out?.reads, r.out?.appends], [true, { turn: 0, later: 0 }, { turn: 0, later: 2 }], r.said);
+  // the first two lines are the intervals' (the child waited for each); the exit's take may add one (the use line's own take at the exit is busy time)
+  assert.ok(lines.length >= 2, r.said);
+  for (const l of lines.slice(0, 2)) {
+    assert.ok(l.files[HERE]?.f.some(([n, , self]) => n === 'spin' && self >= 100e3), JSON.stringify(l.files[HERE]));
+    assert.deepEqual([l.files[HERE].len, l.files[HERE].sha], Object.values(hashOf(fs.readFileSync(SELF, 'utf8'))));
+  }
 });
 
 test('a process that ends between the two turns of a take writes the held profile once, with its source named', TIMED, () => {
