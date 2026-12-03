@@ -2,6 +2,7 @@
 // dashboard" in `rec show --full` and was told "the owner wrote" for a plain option tap. The records tell the two apart (say = a
 // message to the controller, answer = a pick), but the controller's own feed did not: controllerTodo (norn_inbox, the boot digest's
 // to_act) words an open question the same whether or not the owner's message waits for a reply. It says so - the one feed to read.
+// reads: engine/lib/qthread.mjs, engine/lib/qshown.mjs, engine/lib/mcp.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
