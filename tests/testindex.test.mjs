@@ -125,6 +125,11 @@ test('tickTests starts tests index for a pytest suite with no impact.json yet; n
   assert.equal(tickTests(p, state, { metaCmd: 'norn.mjs', spawnFn, now }), 'tests index: started pid 1');
   assert.equal(tickTests(p, state, { metaCmd: 'norn.mjs', spawnFn, now: now + 60e3 }), null, 'not again within 10 min');
   assert.deepEqual(calls, ['tests index']);
+  // ci-junit-tests: a project with `ci` also gets `norn tests ci-sync` (its CI runs' junit), at most once per 10 min
+  const ci = { ...p, ci: { repo: 'o/mono' } };
+  assert.equal(tickTests(ci, state, { metaCmd: 'norn.mjs', spawnFn, now: now + 2 * 60e3 }), 'tests ci-sync: started pid 1');
+  assert.equal(tickTests(ci, state, { metaCmd: 'norn.mjs', spawnFn, now: now + 5 * 60e3 }), null);
+  assert.equal(tickTests(ci, state, { metaCmd: 'norn.mjs', spawnFn, now: now + 13 * 60e3 }), 'tests index: started pid 1; tests ci-sync: started pid 1');
 });
 
 const caseRow = (id, ms, at, o = {}) => ({ at, run: o.run ?? 'RUN-a-1', state: o.state ?? 'kestrel', file: id.split('::')[0], id, ms, ok: o.ok ?? true });
@@ -176,6 +181,48 @@ test('T7 runtime part: per case its median and max over the last 7 days, for out
   assert.deepEqual(rt.medians.map(c => [c.id, c.value, c.max, c.runs]), [[w.T, 500, 500, 1], [w.A, 12, 30, 3], [w.P, 2, 2, 1]]);
   assert.equal(rt.medians[1].label, 'alpha: reads a ) in a string');
   assert.deepEqual(testsPart(w.state, 'runtime', { now: w.now + 8 * 86400e3 }).medians, [], 'older than 7 days: gone');
+});
+
+// ci-junit-tests: a row with `ci` ran on a CI runner (ciwatch.mjs ciJunit): its times sit beside this machine's, never in one median
+const ciRow = (id, ms, at, run, o = {}) => ({ ...caseRow(id, ms, at, { run: null, ok: o.ok }), ci: { run, sha: `${run}abcdef`, branch: o.branch ?? 'main', event: o.event ?? 'push' } });
+function withCi() {
+  const w = indexed(), { A, P, T } = w;
+  fs.appendFileSync(path.join(cacheDirOf(w.state), 'cases.jsonl'), [ciRow(A, 4000, '2026-11-22T13:00:00Z', 11), ciRow(T, 9000, '2026-11-22T13:00:00Z', 11), ciRow(P, 50, '2026-11-22T13:00:00Z', 11),
+    ciRow(A, 5000, '2026-11-22T14:00:00Z', 12, { ok: false }), ciRow(T, 8000, '2026-11-22T14:00:00Z', 12),
+    ciRow(T, 99000, '2026-11-22T15:00:00Z', 13, { event: 'pull_request', branch: 'fix-x' })].map(r => JSON.stringify(r) + '\n').join(''));
+  return w;
+}
+test('CI rows: the suite part keeps this machine\'s last / median / runs and puts the runner\'s apart (ci); sort ci = slowest in CI', () => {
+  const w = withCi(), s = testsPart(w.state, 'suite', { now: w.now }).list;
+  const row = id => s.rows.find(r => r.id === id);
+  assert.deepEqual([row(w.A).last, row(w.A).median, row(w.A).runs], [12, 12, 3], 'local numbers: unchanged by the CI rows');
+  assert.deepEqual(row(w.A).ci, { runs: 2, last: 5000, ok: false, at: '2026-11-22T14:00:00Z', run: 12, median: 4500 });
+  assert.deepEqual([row(w.T).last, row(w.T).median, row(w.T).ci.median, row(w.T).ci.last], [500, 500, 9000, 99000], 'T: 500 here; 8000 / 9000 / 99000 on the runner, never one median');
+  assert.equal(s.none, null);
+  assert.deepEqual(testsPart(w.state, 'suite', { sort: 'ci', now: w.now }).list.rows.slice(0, 3).map(r => r.id), [w.T, w.A, w.P]);
+  const c = testsPart(w.state, 'case', { case: w.A, now: w.now }).case;
+  assert.deepEqual([c.median, c.max, c.fails, c.runs.length], [12, 30, 1, 3], 'the drawer\'s runs here: local rows only');
+  assert.deepEqual([c.ci.count, c.ci.median, c.ci.max, c.ci.fails], [2, 4500, 5000, 1]);
+  assert.deepEqual(c.ci.runs.map(r => [r.run, r.ms, r.ok, r.branch, r.event]), [[12, 5000, false, 'main', 'push'], [11, 4000, true, 'main', 'push']], 'newest first');
+  const rt = testsPart(w.state, 'runtime', { now: w.now });
+  assert.deepEqual(rt.medians.map(x => [x.id, x.value, x.runs]), [[w.T, 500, 1], [w.A, 12, 3], [w.P, 2, 1]], 'Slowest tests: this machine\'s medians only');
+  assert.deepEqual({ ...rt.ci_main, slow: rt.ci_main.slow.map(x => [x.id, x.ms, x.ok]) }, { run: 12, sha: '12abcdef', branch: 'main', at: '2026-11-22T14:00:00Z', cases: 2, ms: 13000, fails: 1,
+    slow: [[w.T, 8000, true], [w.A, 5000, false]], files: [{ file: 'tests/two.test.mjs', ms: 8000, cases: 1 }, { file: 'tests/one.test.mjs', ms: 5000, cases: 1 }] }, 'the last run of main (a pull request\'s run is not main), slowest first');
+  assert.equal(rt.ci_main.slow[1].label, 'alpha: reads a ) in a string');
+});
+
+test('no time at all: the suite part says why in one line (no CI read / CI read without the artifact / a gh error)', () => {
+  const w = world();
+  assert.equal(w.norn('index').status, 0);
+  const none = () => testsPart(w.state, 'suite', {}).list.none;
+  assert.match(none(), /^no run recorded: no test of this project ran on this machine .* no CI run was read/);
+  const memo = path.join(w.state, 'tests', 'ci-junit.json');
+  fs.writeFileSync(memo, JSON.stringify({ error: 'gh exited 4: not logged in', runs: {} }));
+  assert.match(none(), /reading its CI failed: gh exited 4: not logged in/);
+  fs.writeFileSync(memo, JSON.stringify({ error: null, runs: { 1: { how: 'none' }, 2: { how: 'none' } } }));
+  assert.equal(none(), 'no run recorded: this project\'s suite runs in GitHub CI and its workflow uploads no junit artifact (2 run(s) read, none with a norn-junit artifact: docs/TESTING.md, Test times from CI)');
+  w.rows('cases.jsonl', [caseRow('tests/one.test.mjs::plain title', 2, '2026-11-22T10:00:00Z')]);
+  assert.equal(none(), null, 'one timed case: the rows show');
 });
 
 test('scanCases: describe and it make a title path; a title with ${} has no static id', () => {

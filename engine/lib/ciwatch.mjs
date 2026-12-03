@@ -1,19 +1,29 @@
-// META-CIWATCH: the project's CI on main, read through gh (project.json `ci: {repo, workflow?, branch?}`, the WASTE-CI-SIGNAL key).
+// META-CIWATCH: the project's CI, read through gh (project.json `ci: {repo, workflow?, branch?}`, the WASTE-CI-SIGNAL key).
 // One cache file per state dir (<state>/ci-main.json) serves the STATUS line (status.mjs ciMainLine), the gate fact (ciProbe) and
 // the digest row (digest.mjs sec. 6): each call makes AT MOST ONE gh call - the run list once per CI_TTL_MS, or (inside the TTL)
-// the failed log of the current red run, once per red run. gh absent / logged out / timed out never throws: the last runs stay, with `error`.
+// the failed log of the current red run, once per red run - plus, once per cache file, the repo's workflow list when `ci.workflow`
+// is not set (workflowOf: a monorepo's workflow is named after its project, not ci.yml). gh absent / logged out / timed out never
+// throws: the last runs stay, with `error` (gh's own first stderr line in it).
 // RED = the newest run that concluded failure (or timed_out / startup_failure) with no success created after it: level-triggered,
 // it stays red while later runs are in progress or cancelled and leaves only when a LATER run on main is green.
+// ciJunit: each completed run of main or a pull request whose `norn-junit` artifact holds a pytest junit xml becomes case-log rows
+// marked `ci` (testcache.mjs appendCases), a bounded number per call; `norn tests ci-sync` runs it, the tick starts that.
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { boundedSync } from './bounded.mjs';
+import { readJunit } from './junit.mjs';
+import { fwd } from './config.mjs';
+import { appendCases } from './testcache.mjs';
 
 export const CI_TTL_MS = 10 * 60000;
 const FIELDS = 'databaseId,conclusion,status,headSha,createdAt';
 const LIST_N = 10;
 const RED = ['failure', 'timed_out', 'startup_failure'];
 // proc-hygiene: gh starts git; its timeout kills the tree (an orphaned 'git config --get-regexp ...gh-resolved' was gh's)
-const ghCli = args => { const r = boundedSync('gh', args, { timeout: 20000, maxBuffer: 64 * 2 ** 20 }); if (r.error || r.status !== 0) throw r.error || new Error(`gh exited ${r.status}`); return r.stdout; };
+const ghCli = (args, { timeout = 20000 } = {}) => { const r = boundedSync('gh', args, { timeout, maxBuffer: 64 * 2 ** 20 }); if (r.error) throw r.error;
+  const why = String(r.stderr ?? '').split(/\r?\n/).map(l => l.trim()).find(Boolean);
+  if (r.status !== 0) throw new Error(`gh exited ${r.status}${why ? `: ${why}` : ''}`); return r.stdout; };
 export const ciCacheFile = state => path.join(state, 'ci-main.json');
 
 /** the red run of a run list (any order), or null */
@@ -42,11 +52,33 @@ export function failedTests(log = '') {
   return uniq(out);
 }
 
+/** the workflow of a project whose `ci.workflow` is unset, from the repo's workflow list [{ name, path, state }] and the project's
+ *  names (hints: its folder in a monorepo, its name): an active one whose file is <hint>.yml / .yaml or whose name is a hint, else
+ *  ci.yml, else the only active one -> its file name | null (none fits: the caller says which there are) */
+export function pickWorkflow(list = [], hints = []) {
+  const on = list.filter(w => w && w.path && w.state !== 'disabled_manually' && w.state !== 'disabled_inactivity'), base = w => w.path.split('/').pop();
+  for (const h of hints.filter(Boolean)) { const w = on.find(x => base(x) === `${h}.yml` || base(x) === `${h}.yaml` || x.name === h); if (w) return base(w); }
+  return on.find(w => base(w) === 'ci.yml') ? 'ci.yml' : on.length === 1 ? base(on[0]) : null;
+}
+/** the hints of pickWorkflow: the last part of the project's folder in its repo, its name */
+const hintsOf = ({ subdir, name } = {}) => [subdir ? String(subdir).split(/[\\/]/).filter(Boolean).pop() : null, name];
+/** cache c's workflow for repo: ci.workflow, else the one resolved before for the same repo (c.wf), else one `gh workflow list` (kept
+ *  in c.wf, saved by the caller). Throws when gh fails or no workflow fits */
+function workflowOf(c, { repo, workflow, subdir, name, gh }) {
+  if (workflow) return workflow;
+  if (c.wf?.repo === repo && c.wf.file) return c.wf.file;
+  const list = JSON.parse(gh(['workflow', 'list', '--repo', repo, '--all', '--json', 'name,path,state']));
+  const file = pickWorkflow(list, hintsOf({ subdir, name }));
+  if (!file) throw new Error(`no workflow of ${repo} is named ci.yml or after the project (${list.map(w => String(w.path).split('/').pop()).join(', ') || 'none'}): set ci.workflow in project.json`);
+  c.wf = { repo, file };
+  return file;
+}
+
 /**
- * { repo, workflow, branch, cacheFile, now (Date), gh (args -> stdout; default the gh CLI) } ->
- * { runs (newest first as gh lists them), latest, red: null | { ...run, seen (ISO: when this cache first read it red), failing: [names] | null } }
+ * { repo, workflow (unset: workflowOf), branch, subdir, name (the project's, for workflowOf), cacheFile, now (Date), gh (args -> stdout; default the gh CLI) } ->
+ * { runs (newest first as gh lists them), latest, workflow, red: null | { ...run, seen (ISO: when this cache first read it red), failing: [names] | null } }
  */
-export function ciMain({ repo, workflow = 'ci.yml', branch = 'main', cacheFile, now = new Date(), gh } = {}) {
+export function ciMain({ repo, workflow, branch = 'main', subdir, name, cacheFile, now = new Date(), gh } = {}) {
   gh = gh || ghCli;
   const t = now.getTime();
   let c = null;
@@ -56,11 +88,12 @@ export function ciMain({ repo, workflow = 'ci.yml', branch = 'main', cacheFile, 
   if (!(t - c.ts >= 0 && t - c.ts < CI_TTL_MS)) {
     c.ts = t;
     try {   // gh down: the last runs and their facts stay (a red main stays red, its first-seen time stays) and the answer carries the error
-      const runs = JSON.parse(gh(['run', 'list', '--repo', repo, '--workflow', workflow, '--branch', branch, '-L', String(LIST_N), '--json', FIELDS]));
+      const wf = workflowOf(c, { repo, workflow, subdir, name, gh });
+      const runs = JSON.parse(gh(['run', 'list', '--repo', repo, '--workflow', wf, '--branch', branch, '-L', String(LIST_N), '--json', FIELDS]));
       const r = redRun(runs);
       // keep only the current red run's facts (a new red run starts its own; a green drops them)
-      c = { ts: t, runs, seen: r ? { [r.databaseId]: c.seen?.[r.databaseId] || now.toISOString() } : {}, failed: r && c.failed?.[r.databaseId] ? { [r.databaseId]: c.failed[r.databaseId] } : {} };
-    } catch (e) { c.error = e.message; }
+      c = { ts: t, ...(c.wf ? { wf: c.wf } : {}), runs, seen: r ? { [r.databaseId]: c.seen?.[r.databaseId] || now.toISOString() } : {}, failed: r && c.failed?.[r.databaseId] ? { [r.databaseId]: c.failed[r.databaseId] } : {} };
+    } catch (e) { c.error = e.message; if (/workflow .* not found/i.test(e.message)) delete c.wf; }   // a renamed workflow: resolved again next time
     save();
   } else {
     const r = redRun(c.runs), f = r && c.failed?.[r.databaseId];
@@ -72,12 +105,12 @@ export function ciMain({ repo, workflow = 'ci.yml', branch = 'main', cacheFile, 
     }
   }
   const r = redRun(c.runs);
-  return { runs: c.runs, latest: c.runs[0] || null, ...(c.error ? { error: c.error } : {}),
+  return { runs: c.runs, latest: c.runs[0] || null, workflow: workflow || c.wf?.file || null, ...(c.error ? { error: c.error } : {}),
     red: r ? { ...r, seen: c.seen?.[r.databaseId] || null, failing: c.failed?.[r.databaseId]?.names ?? null } : null };
 }
 
 /** project p (with `ci` and `state`) -> its ciMain answer; p.ci.gh injects gh (tests) */
-export const projectCi = (p, now = new Date()) => (p?.ci?.repo && p.state ? ciMain({ ...p.ci, cacheFile: ciCacheFile(p.state), now }) : null);
+export const projectCi = (p, now = new Date()) => (p?.ci?.repo && p.state ? ciMain({ subdir: p.subdir, name: p.name, ...p.ci, cacheFile: ciCacheFile(p.state), now }) : null);
 
 /** the gate probe: `ci:red:<run id>` once the red run was first read at or before `at` (what a check-in started then could see) */
 export function ciProbe(p, { now } = {}) {
@@ -87,4 +120,59 @@ export function ciProbe(p, { now } = {}) {
     const r = c?.red;
     return r && r.seen && Date.parse(r.seen) <= at ? [`ci:red:${r.databaseId}`] : [];
   };
+}
+
+// ---------- the CI runs' junit -> the machine case log ----------
+// One convention (docs/TESTING.md "Test times from CI"): the workflow uploads an artifact named `norn-junit` holding a pytest junit
+// xml written with `-o junit_family=xunit1` (each case carries `file`). Each completed run of main or of a pull request is read once,
+// newest first, at most JUNIT_PER_CALL per call (a first sync of a long history spreads over ticks); a run without the artifact (never
+// uploaded, or deleted by GitHub after its retention time) is remembered and skipped. The rows carry `ci` (testcache.mjs appendCases):
+// the runner is another machine, so its times are never one median with this machine's (testscli.mjs testsPart keeps them apart).
+export const JUNIT_ARTIFACT = 'norn-junit', JUNIT_PER_CALL = 3, JUNIT_LIST_N = 30;
+const RUN_FIELDS = 'databaseId,headSha,headBranch,event,status,conclusion,createdAt,updatedAt';
+const NO_ARTIFACT = /no valid artifacts|no artifact/i;
+/** the sync's memory: <state>/tests/ci-junit.json { at, error (the last sync's gh error) | null, wf, runs: { <run id>: { at, how: read | empty | none, rows, sha, branch, event, ran } } } */
+export const junitMemoFile = state => path.join(state, 'tests', 'ci-junit.json');
+const xmlsIn = dir => { let out = []; for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); out = e.isDirectory() ? [...out, ...xmlsIn(f)] : e.name.endsWith('.xml') ? [...out, f] : out; } return out.sort(); };
+/** junit rows of a run -> the same rows keyed from the project folder: pytest run at the monorepo's top writes `<subdir>/tests/...` */
+export const fromProject = (rows, subdir) => { const pre = subdir ? `${fwd(subdir).replace(/^\/+|\/+$/g, '')}/` : null;
+  return !pre || pre === '/' ? rows : rows.map(r => (r.file.startsWith(pre) ? { ...r, file: r.file.slice(pre.length), id: r.id.slice(pre.length) } : r)); };
+
+/**
+ * one sync of the CI junit: { repo, workflow, branch, subdir, name (workflowOf), state (the project state dir: the memory file, the rows'
+ * state), cacheDir (the machine case log's folder), gh (args, { timeout } -> stdout), max, now (Date) } ->
+ * { workflow, read: [{ run, rows }], none: [run ids], waiting (completed runs still unread past this call's max), error? }. Never throws.
+ */
+export function ciJunit({ repo, workflow, branch = 'main', subdir, name, state, cacheDir, gh, max = JUNIT_PER_CALL, now = new Date() } = {}) {
+  gh = gh || ghCli;
+  const memoF = junitMemoFile(state), out = { workflow: null, read: [], none: [], waiting: 0 };
+  let m = null;
+  try { m = JSON.parse(fs.readFileSync(memoF, 'utf8')); } catch { m = null; }
+  if (!m || typeof m.runs !== 'object' || !m.runs) m = { runs: {} };
+  const save = () => { try { fs.mkdirSync(path.dirname(memoF), { recursive: true }); const t = `${memoF}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify({ ...m, at: now.toISOString(), error: out.error ?? null })); fs.renameSync(t, memoF); } catch { /* the next sync reads the runs again */ } };
+  let list;
+  try {
+    out.workflow = workflowOf(m, { repo, workflow, subdir, name, gh });
+    list = JSON.parse(gh(['run', 'list', '--repo', repo, '--workflow', out.workflow, '-L', String(JUNIT_LIST_N), '--json', RUN_FIELDS]));
+  } catch (e) { out.error = e.message; save(); return out; }
+  const listed = new Set(list.map(r => String(r.databaseId)));
+  for (const id of Object.keys(m.runs)) if (!listed.has(id)) delete m.runs[id];   // out of the list window: it cannot come back
+  const todo = list.filter(r => r.status === 'completed' && (r.headBranch === branch || r.event === 'pull_request') && !m.runs[r.databaseId]);
+  for (const r of todo.slice(0, max)) {
+    const id = String(r.databaseId), mark = { sha: r.headSha ?? null, branch: r.headBranch ?? null, event: r.event ?? null, ran: r.updatedAt || r.createdAt || null };
+    let tmp = null;
+    try {
+      tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-ci-junit-'));
+      try { gh(['run', 'download', id, '--repo', repo, '--name', JUNIT_ARTIFACT, '--dir', tmp], { timeout: 120000 }); }
+      catch (e) { if (!NO_ARTIFACT.test(e.message)) throw e; m.runs[id] = { at: now.toISOString(), how: 'none', ...mark }; out.none.push(Number(id)); continue; }
+      const rows = fromProject(xmlsIn(tmp).flatMap(f => readJunit(fs.readFileSync(f, 'utf8'))), subdir);
+      appendCases(cacheDir, rows, { at: mark.ran ?? now.toISOString(), run: null, state: path.basename(path.resolve(state)), ci: { run: Number(id), sha: mark.sha, branch: mark.branch, event: mark.event } });
+      m.runs[id] = { at: now.toISOString(), how: rows.length ? 'read' : 'empty', rows: rows.length, ...mark };
+      out.read.push({ run: Number(id), rows: rows.length });
+    } catch (e) { out.error = `run ${id}: ${e.message}`; break; }   // gh down or the disk: this run again next time
+    finally { if (tmp) try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }); } catch { /* a temp folder: the OS cleans it */ } }
+  }
+  out.waiting = todo.filter(r => !m.runs[r.databaseId]).length;
+  save();
+  return out;
 }

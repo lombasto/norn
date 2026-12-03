@@ -14,7 +14,8 @@
 //                NORN-IMPACT-READS: a non-code file a fresh stored pass recorded reading (testcache recordedReads, DEC-a-658) lists that test
 //                too, as a read edge like a header's; recorded = { file: { test: { basis: 'recorded', key, at } } } says which edges these are.
 //                Every test row's basis is 'inferred' (static: imports, not a coverage run).
-//   times.json   { files: [{ file, ms }] } - the median of each file's last 5 `ran` rows in the machine's cache log (testpolicy: fastest-first).
+//   times.json   { files: [{ file, ms }] } - the median of each file's last 5 `ran` rows in the machine's cache log (testpolicy: fastest-first):
+//                this machine's runs only; a CI runner's times (ciwatch.mjs ciJunit) are case-log rows marked ci, never read here.
 import fs from 'node:fs';
 import path from 'node:path';
 import { depsOf, readsFiles } from './testcache.mjs';
