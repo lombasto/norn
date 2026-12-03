@@ -11,11 +11,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import v8 from 'node:v8';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkTmp, cleanTmp, SYSTEM_TMP } from './helpers/tmp.mjs';
 import { useLayout, countedEnv, spoolLines, REPO } from './helpers/codeuse-fixture.mjs';
 import { countServer } from '../engine/lib/codeuse.mjs';
-import { TIME, timeDir, compactProfile, handOverTime, timeServer } from '../engine/lib/codetime.mjs';
+import { TIME, timeDir, compactProfile, parseProfile, sourceOf, handOverTime, timeServer } from '../engine/lib/codetime.mjs';
 import { timeAt, foldTime } from '../engine/lib/codetimestore.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
 
@@ -175,8 +175,8 @@ test('compactProfile: self by the top frame, total once per sample, lines by pos
   assert.deepEqual(m, { wall_us: 7000, idle_us: 5000, gc_us: 70, program_us: 30, other_us: 400, own_us: 1500, rest_us: 0,
     files: { 'engine/x.mjs': { len: 1, sha: 'x', f: [['a', 10, 1000, 1800]], l: [[11, 750], [12, 250]] }, 'engine/y.mjs': { len: 1, sha: 'x', f: [['b', 5, 500, 1500]], l: [[5, 500]] } } });
   assert.equal(compactProfile(profileOf([[[idle], 5000]]), ROOT, src), null);
-  // the take's own stack (V8 samples the caller of Profiler.start) is no busy sample; beside a busy one its time is kept, under other
-  const take = [frame('flush', new URL('../engine/lib/codetime.mjs', import.meta.url).href, 90), frame('post', 'node:inspector', 100)];
+  // the take's own stack (V8 samples the caller of each start) is no busy sample; beside a busy one its time is kept, under other
+  const take = [frame('flush', new URL('../engine/lib/codetime.mjs', import.meta.url).href, 90), frame('startCpuProfile', 'node:v8', 100)];
   assert.equal(compactProfile(profileOf([[[idle], 5000], [take, 30000]]), ROOT, src), null);
   assert.deepEqual([compactProfile(profileOf([[[idle], 5000], [take, 30000], [[a], 10]]), ROOT, src)].map(x => [x.other_us, x.own_us]), [[30000, 10]]);
 });
@@ -204,6 +204,25 @@ test('a profile over max_fns functions writes rest_us and a line under 64 KB; li
 
 // a repo whose engine/x.mjs and engine/y.mjs are the contents the lines below say ran (the fold keeps functions only for those)
 const XS = 'export const x = 1;\n', YS = 'export const y = 2;\n', hashOf = t => ({ len: t.length, sha: crypto.createHash('sha1').update(t, 'utf8').digest('hex') });
+
+test('parseProfile: the text as Node writes it, a frame\'s name and url unescaped, parses to the names as they are', () => {
+  const B = '\\', name = `RegExp: "q"${B}w${B}d+(?!${B}d)${B}b`, url = `C:${B}Users${B}x${B}n.cjs`;
+  const node = (id, functionName, at, rest = '') => `{"id":${id},"hitCount":1,"callFrame":{"functionName":"${functionName}","lineNumber":-1,"columnNumber":-1,"scriptId":0,"url":"${at}"}${rest}}`;
+  const text = `{"nodes":[${node(1, '(root)', '', ',"children":[2,3]')},${node(2, name, '')},${node(3, 'a', url, ',"positionTicks":[{"line":4,"ticks":2}]')}],"startTime":5,"endTime":25,"samples":[2,3],"timeDeltas":[10,10]}`;
+  assert.throws(() => JSON.parse(text), SyntaxError);
+  const p = parseProfile(text);
+  assert.deepEqual(p.nodes.map(n => [n.id, n.callFrame.functionName, n.callFrame.url, n.callFrame.lineNumber, n.callFrame.scriptId]), [[1, '(root)', '', -1, 0], [2, name, '', -1, 0], [3, 'a', url, -1, 0]]);
+  assert.deepEqual([p.nodes[0].children, p.nodes[2].positionTicks, p.startTime, p.endTime, p.samples, p.timeDeltas], [[2, 3], [{ line: 4, ticks: 2 }], 5, 25, [2, 3], [10, 10]]);
+});
+
+test('sourceOf: the length and sha of a file older than the process; a file changed since, a missing file and no file URL have neither', () => {
+  const f = path.join(mkTmp('meta-ct-src-'), 'a.mjs'), text = 'export const a = 1;\n', url = pathToFileURL(f).href, MIN = 60e3;
+  fs.writeFileSync(f, '\uFEFF' + text);
+  assert.deepEqual(sourceOf(url, Date.now() + MIN), hashOf(text));   // a process that started after the file was written: the BOM dropped
+  assert.deepEqual(sourceOf(url, Date.now() - MIN), {});   // the file changed after the process started: the text on disk is not the text that ran
+  assert.deepEqual(sourceOf(url), {});   // this process is older than the file
+  assert.deepEqual([sourceOf(pathToFileURL(f + '.none').href, Date.now() + MIN), sourceOf('node:fs', Date.now() + MIN)], [{}, {}]);
+});
 function repoOf() { const r = path.join(mkTmp('meta-ct-r-'), 'repo'); fs.mkdirSync(path.join(r, 'engine'), { recursive: true }); fs.writeFileSync(path.join(r, 'engine/x.mjs'), XS); fs.writeFileSync(path.join(r, 'engine/y.mjs'), YS); return r; }
 
 test('the hand-over appends to its slot\'s file and removes none (the fold owns the spool); folded, timeAt adds the window\'s lines per function, w times', () => {

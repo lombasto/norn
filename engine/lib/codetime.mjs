@@ -22,7 +22,9 @@
 // split by V8's positionTicks. idle, gc and program are V8's (idle), (garbage collector) and (program); other = top frames outside the
 // home project's root (Node's own code); own = top frames under it; wall = idle + gc + program + other + own.
 // The line holds paths under the root, function names, line numbers and microseconds. Never a stack, the node tree, an argument, a
-// value, a request URL or a path outside the root: V8's call frames hold a name, a URL, a line and a column, nothing else.
+// value, a request URL or a path outside the root: V8's call frames hold a name, a URL, a line and a column, nothing else. (A
+// regular expression's frame is named by its source; it has no URL, so its time is in other_us and its name is dropped.)
+// This module opens no node:inspector session: the profile comes from node:v8, the sources from the files (sourceOf).
 // The numbers are "time while the call counters are on" (counted: true): a dashboard that is timed is counted with blocks, and block
 // counters slow a tight loop (PLAN 0). The profiler starts before the dashboard serves: one started after a function ran hot credits
 // an inlined function's time to its caller (PLAN 0, "start order").
@@ -30,7 +32,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import v8 from 'node:v8';
-import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { useHome, slotFile } from './codeuse.mjs';
 
@@ -42,7 +43,27 @@ export const timeDir = state => path.join(state, 'code', 'time');
 const LINE_BYTES = 64 * 1024, HEAD_BYTES = 512;
 const V8_OWN = { '(idle)': 'idle_us', '(garbage collector)': 'gc_us', '(program)': 'program_us' };
 const fold = u => (process.platform === 'win32' ? u.toLowerCase() : u), ME = fold(import.meta.url);
-const require = createRequire(import.meta.url);   // node:inspector is loaded only to ask V8 for a changed file's executed source
+
+// Node writes a call frame's name and url into the profile's text as they are, unescaped, and V8 names a regular expression's code
+// "RegExp: <source>": one sampled expression with a backslash or a quote makes the whole text no JSON. Node's own HTTP token check is
+// such an expression, so the 2-, 5- and 15-minute profiles of the fixture dashboard were all lost at the parse (NOTES-S1). The text
+// holds no other string, so each call frame is written again with its two strings as JSON before the parse (4 ms on 1.4 MB).
+const FRAME = /"callFrame":\{"functionName":"(.*?)","lineNumber":(-?\d+),"columnNumber":(-?\d+),"scriptId":(\d+),"url":"(.*?)"\}/gs;
+/** the text of v8.startCpuProfile's stop() -> the profile (the shape of Profiler.stop's `profile`) */
+export const parseProfile = text => JSON.parse(text.replace(FRAME, (_, name, line, col, id, url) => `"callFrame":{"functionName":${JSON.stringify(name)},"lineNumber":${line},"columnNumber":${col},"scriptId":${id},"url":${JSON.stringify(url)}}`));
+
+/** a script's executed source -> { len, sha } (UTF-16 units, sha1 of the UTF-8 text, a leading BOM dropped): the file's text when the
+ *  file is older than the process, so unchanged since it was loaded. Else {}: the text on disk is not the text that ran, and the
+ *  fold then keeps the file's totals only. V8 is not asked for the old text as codeuse.mjs asks it: Debugger.enable stalled the
+ *  fixture dashboard for 397 to 533 ms the first time and 37 to 70 ms after (NOTES-S1), and the fold drops another content's
+ *  functions anyway. */
+export function sourceOf(url, born = performance.timeOrigin) {
+  try {
+    const file = fileURLToPath(url);
+    if (fs.statSync(file).mtimeMs < born) { const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); return { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') }; }
+  } catch { /* no file URL, or the file is gone: no content to name */ }
+  return {};
+}
 
 /** one V8 CPU profile (Profiler.stop's `profile`) -> the line's measured part { wall_us, idle_us, gc_us, program_us, other_us, own_us,
  *  rest_us, files: { <path under rootUrl>: { len, sha, f: [[name, line, self_us, total_us]], l: [[line, self_us]] } } }, or null when it
@@ -107,28 +128,16 @@ export function handOverTime(state, line) {
 
 // the profiler, running from now on: take(last) -> the line's measured part of the profile since the last take | null
 function sampler({ root, interval_us }) {
-  const born = performance.timeOrigin, known = new Map(), rootUrl = pathToFileURL(root).href + '/', begin = () => v8.startCpuProfile({ sampleInterval: interval_us / 1000 });
-  let cur = begin(), dbg = null;
-  const post = (m, p) => { let r = null; dbg.post(m, p, (e, x) => { if (!e) r = x; }); return r; };   // an in-process session answers synchronously
-  const hash = text => ({ len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') });
-  // the executed source, once per script: the file when unchanged since the process started, else V8's own copy (as codeuse.mjs),
-  // asked through a node:inspector session opened for that take only (Debugger: ~15 ms)
-  const src = (id, url) => {
-    if (known.has(id)) return known.get(id);
-    let v = null;
-    try { const file = fileURLToPath(url); if (fs.statSync(file).mtimeMs < born) v = hash(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { /* gone: ask V8 */ }
-    if (!v) { if (!dbg) { dbg = new (require('node:inspector').Session)(); dbg.connect(); post('Debugger.enable'); } const t = post('Debugger.getScriptSource', { scriptId: String(id) })?.scriptSource; v = t == null ? {} : hash(t); }
-    known.set(id, v);
-    return v;
-  };
+  const known = new Map(), rootUrl = pathToFileURL(root).href + '/', begin = () => v8.startCpuProfile({ sampleInterval: interval_us / 1000 });
+  let cur = begin();
+  // the executed source, read once per script: a script named while its file was unchanged keeps that name when the file changes later
+  const src = (id, url) => known.get(id) || known.set(id, sourceOf(url)).get(id);
   return {
     // the next profile starts BEFORE this one stops, so V8's profiler never stops between takes (the few microseconds both hold count twice)
     take(last) {
       const next = last ? null : begin(), text = cur?.stop();
       cur = next;
-      const m = text ? compactProfile(JSON.parse(text), rootUrl, src) : null;
-      if (dbg) { post('Debugger.disable'); dbg.disconnect(); dbg = null; }
-      return m;
+      return text ? compactProfile(parseProfile(text), rootUrl, src) : null;
     },
     end() { cur?.stop(); cur = null; },
   };
