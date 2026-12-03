@@ -62,6 +62,29 @@ test('a restarted dashboard reads its open breach back from dash-speed.jsonl', a
   } finally { await f.done(); }
 });
 
+// S5 round 3: a breach that is no budget row (the store's parity): event() opens it and appends it, a second event keeps it open,
+// evaluate() clears it after clear_h with no new event; a restart reads it back open
+test('event() opens a non-budget breach in dash-speed.jsonl; it clears after clear_h with no new event', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z');
+  const dir = mkTmp('speed-event'), file = path.join(dir, 'dash-speed.jsonl'), rows = () => fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  const sw = speedwatch({ file, evalMs: 0, clock: () => t });
+  try {
+    await sw.ready;
+    sw.event('parity', { value: 1, limit: 0, unit: 'n', project: 'kestrel' }); await sw.flushed();
+    assert.deepEqual(rows().map(r => [r.ev, r.budget, r.project]), [['open', 'parity', 'kestrel']]);
+    assert.deepEqual(sw.view().open.map(b => [b.budget, b.value, b.limit, b.since]), [['parity', 1, 0, new Date(t).toISOString()]]);
+    const sw2 = speedwatch({ file, evalMs: 0, clock: () => t }); await sw2.ready;
+    assert.deepEqual(sw2.breaches().map(b => b.budget), ['parity'], 'a restart reads it back open'); await sw2.stop();
+    t += 20 * 60 * MIN; sw.event('parity', { value: 1, limit: 0, unit: 'n', project: 'kestrel' }); sw.evaluate();
+    t += 20 * 60 * MIN; sw.evaluate(); await sw.flushed();
+    assert.deepEqual(sw.breaches().map(b => b.budget), ['parity'], 'a new event keeps it open past 24 h from its open');
+    assert.equal(rows().filter(r => r.ev === 'clear').length, 0);
+    t += 5 * 60 * MIN; sw.evaluate(); await sw.flushed();
+    assert.deepEqual(sw.breaches(), [], 'cleared 24 h after its last event');
+    assert.deepEqual(rows().map(r => r.ev).filter(e => e !== 'still'), ['open', 'clear']);
+  } finally { await sw.stop(); cleanTmp(); }
+});
+
 // S13: the census names what the counts count. A request (its snapshot) that starts a process, reads one log on fs.promises and one
 // sync, and reads another file sync: /api/speed's census lists the command, both log paths (the sync one marked) and the sync file,
 // each with its number of times over the judged answers (a path's first answer is the warm-up: not listed, as it is not counted)

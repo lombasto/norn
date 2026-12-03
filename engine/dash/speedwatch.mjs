@@ -6,6 +6,7 @@
 // hour, clear after 24 h under budget, waive with until), appended async like dash-timing; the strip, the Inbox and GET /api/speed read it.
 // S13: the census names what it counts. Per route over the window: the command of each start and the path of each log read, a sync
 // read included (fs.readFileSync patched while a watcher runs, the way dash-async-census counts it); GET /api/speed lists the top 10.
+// S5: event() opens a breach no budget row measures (the store's parity mismatch); it clears clear_h after its last event.
 import fs from 'node:fs';
 import path from 'node:path';
 import dc from 'node:diagnostics_channel';
@@ -141,8 +142,20 @@ export function speedwatch(o = {}) {
         else { Object.assign(b, { value: v.value, last_over: t }); if (t - b.last_still >= B.alert.still_h * H) { b.last_still = t; append({ ev: 'still', at, ...row, since: b.since }); } }
       } else if (b && t - b.last_over >= B.alert.clear_h * H) { open.delete(v.budget); append({ ev: 'clear', at, ...row, since: b.since }); }
     }
+    // an event breach (event(): no budget row in values) clears the same way, clear_h after its last event
+    const rows = new Set(vs.map(v => v.budget));
+    for (const [k, b] of open) if (!rows.has(k) && t - b.last_over >= B.alert.clear_h * H) { open.delete(k); const { last_still: _s, last_over: _o, ev: _e, at: _a, ...r } = b; append({ ...r, ev: 'clear', at }); }
     evaluated = at;
     return vs;
+  }
+  /** a breach that no budget row measures (the store's parity check: a mismatch is an event, not a value over a window): opens it, or
+   *  keeps it open (a still each still_h); evaluate() clears it clear_h after its last event. row: { value, limit, unit, ...more } */
+  function event(budget, row) {
+    const t = now(), at = new Date(t).toISOString(), b = open.get(budget), r = { budget, route: null, ...row };
+    if (waived.get(budget) > t) return;
+    if (!b) { open.set(budget, { ...r, since: at, last_still: t, last_over: t }); append({ ev: 'open', at, ...r, since: at }); return; }
+    Object.assign(b, { ...r, last_over: t });
+    if (t - b.last_still >= B.alert.still_h * H) { b.last_still = t; append({ ev: 'still', at, ...r, since: b.since }); }
   }
   /** what the counts are made of, per judged route over the window (warm-ups left out, as in the counts): the top 10 start commands,
    *  log reads and other sync file reads, each with the number of times */
@@ -161,7 +174,7 @@ export function speedwatch(o = {}) {
     const worst = bs.sort((a, b) => ratio(b) - ratio(a))[0];
     return { state: bs.length ? 'slow' : 'ok', worst: worst ? { budget: worst.budget, route: worst.route, value: worst.value, limit: worst.limit, unit: worst.unit, since: worst.since } : null };
   }
-  return { ready, check, answer, evaluate, strip, breaches, flushed: () => writes,
+  return { ready, check, answer, evaluate, event, strip, breaches, flushed: () => writes,
     view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, file_error: readError, window_min: B.alert.window_min, budgets: values(now()), census: census(now()), open: breaches() }),
     stop: async () => { if (timer) clearInterval(timer); h.disable(); dc.unsubscribe('child_process', onSpawn); unpatchSync(); await writes; } };
 }

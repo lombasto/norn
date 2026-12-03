@@ -295,7 +295,8 @@ export function createDashboard(o) {
   for (const p of projects) pollStore(p).catch(() => { /* the timer retries */ });   // the stores at start
   // the parity check (PLAN.md 2.1), every o.parityMs (10 min): each store's fold against a plain read of its logs up to the store's
   // offsets, in a Worker (store.parity). parity() takes the offsets at the call, and the fold here is read in the same tick: no poll
-  // between them. A mismatch: the store goes (storeOf builds a new one at the next poll) and every tab of the project refetches.
+  // between them. A mismatch: the store goes (storeOf builds a new one at the next poll), every tab of the project refetches and a
+  // `parity` breach opens in dash-speed.jsonl (it clears clear_h after the last mismatch).
   async function parity() {
     const out = [];
     for (const p of projects) {
@@ -304,6 +305,7 @@ export function createDashboard(o) {
       if (mine === await theirs) continue;
       if (stores.get(p.state) === c) { c.store.close(); stores.delete(p.state); }
       streams.reset(p.name); out.push({ project: p.name, store: mine, disk: await theirs });
+      speed.event('parity', { value: 1, limit: 0, unit: 'n', project: p.name });   // S2's breach: the strip, the Inbox and /api/speed say the store drifted
     }
     return out;
   }

@@ -252,6 +252,8 @@ test('stream (dash-speed S5): a parity mismatch rebuilds the project store and r
     assert.deepEqual(bad.map(b => b.project), ['kestrel']);
     assert.notEqual(bad[0].store, bad[0].disk);
     await c.wait(x => x.events.some(ev => ev.event === 'reset' && ev.json.project === 'kestrel' && ev.json.file === '*'));
+    const open = (await f.get('/api/speed')).data.open.filter(b => b.budget === 'parity');
+    assert.deepEqual(open.map(b => [b.project, b.value, b.limit, b.unit]), [['kestrel', 1, 0, 'n']], 'the mismatch is an open parity breach');
     assert.equal((await f.get('/api/strip?project=kestrel')).status, 200);   // the GET's poll builds the new store
     assert.notEqual(heldEntry(file), e);
     assert.deepEqual(await f.app.parity(), [], 'the rebuilt store agrees');
