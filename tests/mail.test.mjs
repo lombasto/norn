@@ -562,7 +562,8 @@ test('norn mail wait: queued mail printed as check prints it, exit 0; --timeout-
   assert.equal(run.status, 2); assert.equal(run.stderr.trim().split('\n').length, 1, run.stderr); assert.match(run.stderr, /a run gets its mail from the hook/);
   const ci = meta(['mail', 'wait', '--state', s, '--timeout-min', '0', '--as', 'checkin']);
   assert.equal(ci.status, 2); assert.equal(ci.stderr.trim().split('\n').length, 1, ci.stderr); assert.match(ci.stderr, /a check-in must not block/);
-  assert.equal(meta(['mail', 'wait', '--state', s, '--timeout-min', 'soon']).status, 2);
+  const soon = meta(['mail', 'wait', '--state', s, '--timeout-min', 'soon']), lines = soon.stderr.trim().split('\n');   // inbox-thread S7: a malformed flag value is a shape error - the usage first, the error last
+  assert.equal(soon.status, 2); assert.match(lines[0], /^usage: norn mail send/, soon.stderr); assert.match(lines.at(-1), /^error: --timeout-min wants minutes/);
   assert.equal(meta(['mail', 'wait', '--state', s, '--to', 'role:checkin', '--timeout-min', '0']).status, 2, 'the controller session reads role:controller only');
 });
 
