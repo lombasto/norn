@@ -197,6 +197,22 @@ test('checkin writes as checkin; inbox lists the items the controller acts on wi
   assert.equal(loadState(s).items['Q-1'].history[0].by, 'checkin');
 });
 
+test('inbox-thread S4: norn_inbox words an owner message waiting in a thread "owner wrote: reply in the thread"; a reply makes it an open question again', async () => {
+  const s = tmp();
+  const m = server(['--state', s, '--profile', 'checkin']); await m.init();
+  await m.tool('norn_question_add', { lane: 'gen', title: 'Q one', options: [{ key: 'a', text: 'A' }] });
+  const cur = (await m.tool('norn_inbox', {})).structuredContent.cursor;
+  record(s, { kind: 'question', ev: 'say', id: 'Q-1', by: 'dashboard', data: { text: 'more than 3-4 types', via: 'dashboard' } });
+  const i = await m.tool('norn_inbox', { since_seq: cur.seq });
+  assert.deepEqual(i.structuredContent.items.map(x => [x.id, x.why]), [['Q-1', 'owner wrote: reply in the thread']], 'the message is new past the cursor');
+  assert.match(text(i), /^Q-1 {2}owner wrote: reply in the thread {2}gen {2}Q one$/m);
+  record(s, { kind: 'question', ev: 'reply', id: 'Q-1', by: 'controller', data: { text: 'taken in' } });
+  assert.deepEqual((await m.tool('norn_inbox', {})).structuredContent.items.map(x => [x.id, x.why]), [['Q-1', 'open question']]);
+  const tools = (await m.call('tools/list', {})).result.tools;
+  assert.match(tools.find(t => t.name === 'norn_inbox').description, /owner wrote: reply in the thread/, 'the tool names the item it lists');
+  await m.close();
+});
+
 test('norn_records sorts by the number of an id, not all its digits (Q-b2-1 is 1, not 21); norn_run_show reads the last end (L-02, B-16)', async () => {
   const s = tmp(), at = { v: 1, ts: '2026-10-01T00:00:00Z', run: null };
   const raw = (kind, evs) => fs.writeFileSync(recordsFile(s, kind), evs.map((e, i) => JSON.stringify({ ...at, seq: i + 1, ...e }) + '\n').join(''));
