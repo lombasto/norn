@@ -23,7 +23,7 @@ const block = (from, rows) => { const t = rows.map(r => r.replace(/\s+$/, '')).j
  *  `//!` too) or one block comment; Python: the module docstring, else the leading `#` lines. Only blank lines and a shebang may come
  *  before it: a file that starts with code has none. Pure. */
 export function headerOf(text, lang) {
-  const L = String(text ?? '').replace(/^﻿/, '').split(/\r?\n/);
+  const L = String(text ?? '').replace(/^\uFEFF/, '').split(/\r?\n/);
   let i = L[0]?.startsWith('#!') ? 1 : 0;
   while (i < L.length && !L[i].trim()) i++;
   if (i >= L.length) return null;
