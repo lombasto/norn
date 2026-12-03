@@ -656,11 +656,14 @@ export function createDashboard(o) {
   // listing costs seconds on Windows, so it is never awaited: a stalled run starts a refresh (at most every 30 s) and the next read
   // of the dash uses it (null at first, like the CPU sample)
   let procsAt = 0, procsNow = null, procsBusy = false;
-  const procsSample = () => { if (!procsBusy && Date.now() - procsAt >= 30000) { procsBusy = true; listProcsAsync().then(ps => { procsNow = ps; procsAt = Date.now(); procsBusy = false; }); } return procsNow; };
+  // S13: a request only says it wants the listing (procsWant) and reads the last one; the refresher's tick takes it (sampleAgents)
+  let procsWant = 0;
+  const procsSample = () => { procsWant = Date.now(); return procsNow; };
   // the header's worker pool (UI redesign item 1): the Claude Code / Codex CLI sessions on this machine, Norn's and the others
   // (agentprocs.mjs), from a listing taken in the background at most once a minute (it also refreshes procsSample's); a request
   // reads the last count (null until the first lands). Norn's pids: every project's live run heartbeats + this dashboard. A test
-  // never lists the machine's real processes (its fixture injects o.listProcs)
+  // never lists the machine's real processes (its fixture injects o.listProcs). S13: the listing is a process start (PowerShell on
+  // Windows), so the refresher takes it, never a request: /api/strip made 1-2 starts a minute through agentsSample
   const listAgents = o.listProcs ?? (testOwner(o.env ?? process.env) ? null : listProcsAsync);
   // header-agents S2: a sample that is not there says why (agentsWhy: the listing off in a test, not taken yet = null, the failed
   // sample's error) - the live dashboard's count stayed null for good with no reason: hb/ holds the supervisor's `.sweep` stamp
@@ -668,16 +671,17 @@ export function createDashboard(o) {
   let agentsAt = 0, agentsNow = null, agentsBusy = false, agentsWhy = listAgents ? null : 'process listing is off in a test';
   const hbPids = async p => { const dir = path.join(p.state, 'hb'), names = (await fs.promises.readdir(dir).catch(() => [])).filter(n => n.endsWith('.hb'));
     return (await Promise.all(names.map(n => fs.promises.readFile(path.join(dir, n), 'utf8').then(x => { const h = JSON.parse(x); return [h?.pid, h?.supervisor_pid]; }).catch(() => [])))).flat().filter(Number.isInteger); };
-  const agentsSample = () => {
+  const agentsSample = () => agentsNow;
+  /** the refresher's step: the agents listing once a minute; between two, the plain listing a stalled run asked for, at most every 30 s */
+  function sampleAgents() {
     if (listAgents && !agentsBusy && Date.now() - agentsAt >= 60000) {
       agentsBusy = true;
       Promise.all([listAgents(), Promise.all(projects.map(hbPids))]).then(([ps, pids]) => {
         if (!ps.length) throw new Error('the process listing came back empty');   // listProcsAsync's answer to a failed listing: no counted zero
         agentsNow = agentSessions(ps, { norn: new Set([process.pid, ...pids.flat()]) }); agentsWhy = null; procsNow = ps; procsAt = Date.now(); })
-        .catch(e => { agentsWhy = `the sample failed: ${e?.message ?? e}`; /* the pool keeps the last count; the next request a minute on lists again */ }).finally(() => { agentsAt = Date.now(); agentsBusy = false; });
-    }
-    return agentsNow;
-  };
+        .catch(e => { agentsWhy = `the sample failed: ${e?.message ?? e}`; /* the pool keeps the last count; the next tick a minute on lists again */ }).finally(() => { agentsAt = Date.now(); agentsBusy = false; });
+    } else if (!procsBusy && procsWant > procsAt && Date.now() - procsAt >= 30000) { procsBusy = true; listProcsAsync().then(ps => { procsNow = ps; procsAt = Date.now(); procsBusy = false; }); }
+  }
   /** the sample as headcount.mjs takes it: { sample, why, at (when it was last taken or last failed) } */
   const agentsState = () => { const sample = agentsSample(); return { sample, why: agentsWhy, at: agentsAt ? new Date(agentsAt).toISOString() : null }; };
   const PKEY = '\u0000progress:', pview = f => ({ get: () => cache.get(PKEY + f), set: (_f, v) => cache.set(PKEY + f, v) });
@@ -1240,16 +1244,17 @@ export function createDashboard(o) {
   // the plan on a records change or a git move - branches.json, the repo's ref files: their mtime - at most every planTtlMs), and the
   // instruction scan's worker once asked. It runs in its own snapshot, flagged, so a test can tell its starts from a request's.
   const gitSig = p => [branchesFile(p.state), ...(p.root ? ['refs/heads', 'refs/remotes/origin', 'packed-refs'].map(f => path.join(p.root, '.git', f)) : [])].map(f => statS(f)?.mtimeMs ?? '-').join('|');
-  function refresh() {
-    if (closing) return;
-    for (const p of projects) {
-      refreshDlv(p); repoRead(p);
-      const r = rm.get(p.name); if (r && rmDue(p, r)) rmBuild(p);
-      const c = plans.get(p.name); if (c && !c.busy && (!c.at || (c.basis !== rmSig(p) + '#' + gitSig(p) && Date.now() - c.at > (o.planTtlMs ?? 30000)))) refreshPlan(p, c);
-      if (ins.has(p.name)) insCache(p);
-    }
+  // S13: one step per loop turn. A start blocks the loop for its spawn (40-100 ms each on Windows) and the boot run made two per
+  // project in one turn: 160-300 ms of stall right after a start (dash-speedwatch's 90 ms case read it as a loop breach)
+  const turn = () => new Promise(r => setImmediate(r));
+  async function refresh() {
+    sampleAgents();
+    for (const p of [...projects]) for (const step of [() => refreshDlv(p), () => repoRead(p),
+      () => { const r = rm.get(p.name); if (r && rmDue(p, r)) rmBuild(p); },
+      () => { const c = plans.get(p.name); if (c && !c.busy && (!c.at || (c.basis !== rmSig(p) + '#' + gitSig(p) && Date.now() - c.at > (o.planTtlMs ?? 30000)))) refreshPlan(p, c); },
+      () => { if (ins.has(p.name)) insCache(p); }]) { if (closing) return; step(); await turn(); }
   }
-  const asRefresher = fn => { const s = newSnap(); s.refresher = true; return snap.run(s, fn); }, refreshIn = () => asRefresher(refresh);
+  const asRefresher = fn => { const s = newSnap(); s.refresher = true; return snap.run(s, fn); }, refreshIn = () => asRefresher(refresh).catch(() => { /* a step threw: the next tick runs them again */ });
   // the stream hub's poll (and the store's own) starts an item append's rebuild before it sends the `rec`: the refetch awaits that build
   const rmAppended = p => asRefresher(() => { const r = rm.get(p.name); if (r && rmOwn(rmSig(p)) !== rmOwn(r.busy ? r.want : r.sig)) rmBuild(p); });
   const refresher = setInterval(refreshIn, o.refreshMs ?? 1000); refresher.unref?.();
