@@ -221,26 +221,32 @@ export function drawOf(kind) {
   return p < 1 ? { p, w: N } : { p: 1, w: U / (U - 1) };
 }
 
+// why this run is not timed, cheapest first (the draw before any file read) -> { why } | { home, w }
+function admitted(kind, counted, env, argv, rand) {
+  if (!TIME.kinds[kind]) return { why: 'not measured: the profiler costs more than the gate allows' };
+  if (counted && USE.kinds[kind]?.blocks === false) return { why: 'counted: a run of a kind counted at function level is counted or timed, never both' };
+  const { p, w } = drawOf(kind);
+  if (p < 1 && !(rand() < p)) return { why: `not drawn (one run in ${TIME.kinds[kind].every})` };
+  if (!(v8.startCpuProfile?.length > 0)) return { why: 'this Node cannot start a CPU profile at a set interval (v8.startCpuProfile with options: Node 26)' };
+  const home = useHome(env, argv);
+  return home ? { home, w } : { why: 'the rule of code use gives no home project (codeuse.mjs useHome)' };
+}
+
 /** at an entry, right after countProcess (counted: its answer's counting): one profile for the whole process when the kind has a row,
  *  the run is not counted where counting is at function level, the draw falls and the rule passes; one line at the exit (prepended
  *  to the exit listeners, so the use line's own take is not in it; never throws, never changes the exit code) -> { timing, why }.
  *  load_ms = the milliseconds from the process start to the session's start (the module load: no profile holds it). */
 export function timeProcess({ kind, cmd, counted = false, env = process.env, argv = process.argv.slice(2), rand = Math.random }) {
-  const off = why => ({ timing: false, why }), row = TIME.kinds[kind];
+  const off = why => ({ timing: false, why });
   try {
-    if (!row) return off('not measured: the profiler costs more than the gate allows');
-    if (counted && USE.kinds[kind]?.blocks === false) return off('counted: a run of a kind counted at function level is counted or timed, never both');
-    const { p, w } = drawOf(kind);
-    if (p < 1 && !(rand() < p)) return off(`not drawn (one run in ${row.every})`);   // the draw first: an untimed run reads no file
-    if (!(v8.startCpuProfile?.length > 0)) return off('this Node cannot start a CPU profile at a set interval (v8.startCpuProfile with options: Node 26)');
-    const home = useHome(env, argv);
-    if (!home) return off('the rule of code use gives no home project (codeuse.mjs useHome)');
-    const load_ms = +performance.now().toFixed(1), s = sampler({ root: home.root, interval_us: row.interval_us });
+    const { why, home, w } = admitted(kind, counted, env, argv, rand);
+    if (!home) return off(why);
+    const { interval_us } = TIME.kinds[kind], load_ms = +performance.now().toFixed(1), s = sampler({ root: home.root, interval_us });
     const word = /^[a-z][a-z-]*$/.test(cmd ?? '') ? cmd : '?';   // the command's first word only, as the use line (codeuse.mjs cmdOf)
     process.prependListener('exit', () => {
       try {
         const at = Date.now(), profile = s.take(true), m = profile && s.compact(profile);
-        if (m) handOverTime(home.state, { v: TIME.v, src: 'node', kind, cmd: word, at, w, interval_us: row.interval_us, counted: !!counted, load_ms, ...m });
+        if (m) handOverTime(home.state, { v: TIME.v, src: 'node', kind, cmd: word, at, w, interval_us, counted: !!counted, load_ms, ...m });
       } catch { /* never fails the command */ }
     });
     return { timing: true, why: 'timing for ' + home.name };
