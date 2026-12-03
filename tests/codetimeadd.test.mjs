@@ -15,11 +15,13 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { timeDir, compactProfile, handOverTime } from '../engine/lib/codetime.mjs';
 import { foldTime, timeAt } from '../engine/lib/codetimestore.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
+import { collapsedLine } from '../engine/lib/codetimeadd.mjs';
 
 after(cleanTmp);
 
 const NOW = Date.UTC(2026, 11, 3, 12, 7), MIN = 60000;
-const MAIN_PY = 'def inner(n):\n    return sum(i * i for i in range(n))\ndef outer():\n    for _ in range(400): inner(20000)\nouter()\n';
+// the generator on its own line: two functions sampled on one line share the store's entry (codetimestore.mjs addFn)
+const MAIN_PY = 'def inner(n):\n    return sum(i * i\n               for i in range(n))\ndef outer():\n    for _ in range(400): inner(20000)\nouter()\n';
 const hashOf = t => ({ len: t.length, sha: crypto.createHash('sha1').update(t, 'utf8').digest('hex') });
 /** a repo with the given files, and its state; git: committed and its code graph indexed -> { d, repo, state, put(name, text) -> path } */
 function setup(files, { git = false } = {}) {
@@ -31,12 +33,13 @@ function setup(files, { git = false } = {}) {
   }
   return { d, repo, state, put: (n, t) => { const f = path.join(d, n); fs.writeFileSync(f, t); return f; } };
 }
-const run = (s, ...argv) => { const o = [], e = []; const code = codeCmd(['time', ...argv, '--state', s.state, '--repo', s.repo], { out: x => o.push(x), err: x => e.push(x), where: f => ({ project: null, state: f.state }), now: NOW - 30 * MIN }); return { code, out: o, err: e.join('\n') }; };
+let clock = NOW - 50 * MIN;   // each add a minute later: two adds of one process in one ms would name one spool file
+const run = (s, ...argv) => { const o = [], e = []; const code = codeCmd(['time', ...argv, '--state', s.state, '--repo', s.repo], { out: x => o.push(x), err: x => e.push(x), where: f => ({ project: null, state: f.state }), now: (clock += MIN) }); return { code, out: o, err: e.join('\n') }; };
 const spool = state => { const d = path.join(timeDir(state), 'spool'); return fs.existsSync(d) ? fs.readdirSync(d).map(n => [n, fs.readFileSync(path.join(d, n), 'utf8')]) : []; };
 /** py-spy record --format raw --full-filenames: frames as py-spy 0.4.4 wrote them on Windows (the full path, `\`), the line a frame stood on */
 const pyspy = root => {
-  const p = l => `(${path.join(root, 'game', '__main__.py')}:${l})`, base = `_run_module_as_main (<frozen runpy>:198);_run_code (<frozen runpy>:88);<module> ${p(5)};outer ${p(4)}`;
-  return `${base};inner ${p(2)} 10\n${base};inner ${p(2)};inner.<locals>.<genexpr> ${p(2)} 20\n${base} 5\n 1\n`;
+  const p = l => `(${path.join(root, 'game', '__main__.py')}:${l})`, base = `_run_module_as_main (<frozen runpy>:198);_run_code (<frozen runpy>:88);<module> ${p(6)};outer ${p(5)}`;
+  return `${base};inner ${p(2)} 10\n${base};inner ${p(2)};inner.<locals>.<genexpr> ${p(3)} 20\n${base} 5\n 1\n`;
 };
 const fnOf = (t, kind, name) => t.fns.find(e => e.kind === kind && e.name === name);
 
@@ -65,7 +68,7 @@ test('(1) py-spy raw: self and total per function in the store - with --hz 100 i
   assert.deepEqual([sm.wall_us, sm.own_us, sm.other_us], [36, 35, 1]);
   const inner = fnOf(t, 'file:play', 'inner'), outer = fnOf(t, 'file:play', 'outer');
   assert.deepEqual([inner.file, inner.line, inner.self_us, inner.total_us], ['game/__main__.py', 2, 100000, 300000]);
-  assert.deepEqual([outer.file, outer.line, outer.self_us, outer.total_us], ['game/__main__.py', 4, 50000, 350000]);
+  assert.deepEqual([outer.file, outer.line, outer.self_us, outer.total_us], ['game/__main__.py', 5, 50000, 350000]);
   const innerS = fnOf(t, 'file:play:samples', 'inner');
   assert.deepEqual([innerS.self_us, innerS.total_us], [10, 30]);
   assert.equal(innerS.share, inner.share); assert.equal(inner.share, 10 / 36);
@@ -75,14 +78,17 @@ test('(1) py-spy raw: self and total per function in the store - with --hz 100 i
   assert.match(rows, /10 samples self .* game\/__main__\.py:2 inner/, 'a samples kind reads in samples');
   assert.match(rows, /100\.0 ms self .* game\/__main__\.py:2 inner/);
   assert.match(txt.out[0], /file:play:samples: 1 profile, busy 36 samples \(no sampling rate given: shares only\)/);
+  // py-spy's own run here put inner and its generator on one line: the line's time is one entry, the two functions' self added
+  const one = collapsedLine([{ frames: ['inner (a.py:2)'], n: 3 }, { frames: ['inner (a.py:2)', 'g (a.py:2)'], n: 4 }], { us: 1, under: p => p, place: () => null, content: () => ({}) });
+  assert.deepEqual(one.files['a.py'].l, [[2, 7]]);
 });
 
 test('(2) a node --cpu-prof profile gives the numbers compactProfile gives on it', () => {
   const SPIN = 'function spin(n) { let x = 0; for (let i = 0; i < n; i++) x += Math.sqrt(i); return x; }\nconst t = Date.now(); while (Date.now() - t < 150) spin(1e5);\n';
   const s = setup({ 'game.js': SPIN }), prof = path.join(s.d, 'prof');
-  const r = spawnSync(process.execPath, ['--cpu-prof', '--cpu-prof-dir', prof, 'game.js'], { cwd: s.repo, encoding: 'utf8', windowsHide: true });
+  const r = spawnSync(process.execPath, ['--cpu-prof', '--cpu-prof-dir', prof, 'game.js'], { cwd: fs.realpathSync.native(s.repo), encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
-  const file = path.join(prof, fs.readdirSync(prof)[0]), want = compactProfile(JSON.parse(fs.readFileSync(file, 'utf8')), pathToFileURL(s.repo).href, () => hashOf(SPIN));
+  const file = path.join(prof, fs.readdirSync(prof)[0]), want = compactProfile(JSON.parse(fs.readFileSync(file, 'utf8')), pathToFileURL(fs.realpathSync.native(s.repo)).href, () => hashOf(SPIN))   // node names the file by its real path;
   const a = run(s, 'add', file, '--source', 'js session', '--json');
   assert.equal(a.code, 0, a.err);
   const L = JSON.parse(spool(s.state)[0][1]);

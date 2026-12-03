@@ -10,6 +10,9 @@
 // 7-day window. A function is a kind, a file, a name and the line it starts on; its share is its self time over the busy time of its
 // kind (busy = wall - idle), never across kinds. timeCmd is `norn code time`: its first line says what the numbers are;
 // its verb run is a profiler session (codetimerun.mjs), and sessionsAt lists the sessions.
+// S8: its verb add hands a profile of another source over (codetimeadd.mjs). A line of a source other than node folds into the kind
+// `<kind>:<source>` (`:samples` after it when the line has no rate: its _us fields hold samples), so its shares are over its own busy
+// time and never mix with node's; its frames that the graph could not place in a file fold into the day's `unplaced`.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -20,15 +23,18 @@ import { readJsonS, readdirS } from './fsnap.mjs';
 import { withLock } from './records.mjs';
 import { projectHome } from './monorepo.mjs';
 import { runCmd, sessionsDir, RUN_USAGE } from './codetimerun.mjs';
+import { addCmd, ADD_USAGE } from './codetimeadd.mjs';
 
 export const TIME_STORE = { v: 1, keep_days: 30, window_days: 7, max_bytes: 20 * 1024 * 1024, top: 20 };
 export const TIME_USAGE = 'usage: norn code time [<file>] [--top N] [--json] [--project P | --state D] [--repo DIR]   (where the time goes, from <state>/code/time: the functions of '
-  + 'Norn\'s own code with the most self time in the last 7 days\' sampling profiles of `norn dash`, N of them (default 20); self = the function itself was running, '
+  + 'the project\'s code with the most self time in the last 7 days\' sampling profiles (Norn\'s timed processes, and the profiles fed by add), N of them (default 20); self = the function itself was running, '
   + 'total = it was on the stack; a file: its time and its functions; exit 0, 3 nothing folded yet; docs/code-time.md)\n'
   + 'usage: norn code time fold [--json] [--project P | --state D] [--repo DIR]   (fold the spool\'s ended slots into the day files now; the tick does it at most every 15 minutes)\n'
-  + RUN_USAGE;
+  + ADD_USAGE + '\n' + RUN_USAGE;
 const FLAGS = ['project', 'state', 'repo', 'top', 'json!'], DAY_MS = 86400e3, CLAIM_STALE_MS = 10 * 60e3;
-const SUMS = ['wall_us', 'idle_us', 'gc_us', 'program_us', 'other_us', 'own_us', 'rest_us'];
+const SUMS = ['wall_us', 'idle_us', 'gc_us', 'program_us', 'other_us', 'own_us', 'rest_us', 'unplaced_us'];
+/** the kind a line folds into: node's kinds as they are; another source's `<kind>:<source>`, `:samples` when its line holds samples */
+const kindOf = line => { const k = String(line.kind || '?'); return !line.src || line.src === 'node' ? k : `${k}:${line.src}${line.unit === 'samples' ? ':samples' : ''}`; };
 /** the UTC day n days before now, 'YYYY-MM-DD' */
 const daysBack = (now, n) => new Date(now - n * DAY_MS).toISOString().slice(0, 10);
 const dirs = state => { const d = timeDir(state); return { d, spool: path.join(d, 'spool'), claim: path.join(d, 'claim'), days: path.join(d, 'days'), meta: path.join(d, 'meta.json'), lock: path.join(d, 'fold.lock') }; };
@@ -46,7 +52,7 @@ const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.json$/;
 const windowDays = now => Array.from({ length: TIME_STORE.window_days }, (_, i) => daysBack(now, TIME_STORE.window_days - 1 - i));
 /** a file's text as the profiler hashes the executed source (codetime.mjs: utf-8, BOM dropped, len in UTF-16 units) */
 const contentOf = text => { text = text.replace(/^\uFEFF/, ''); return { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') }; };
-const newKind = () => ({ profiles: 0, wall_us: 0, idle_us: 0, gc_us: 0, program_us: 0, other_us: 0, own_us: 0, rest_us: 0, counted: true, interval_us: null });
+const newKind = () => ({ profiles: 0, wall_us: 0, idle_us: 0, gc_us: 0, program_us: 0, other_us: 0, own_us: 0, rest_us: 0, unplaced_us: 0, counted: true, interval_us: null, unit: 'us' });
 const newSkipped = () => ({ old_version: 0, torn: 0, stale_content: 0 });
 /** add a function's times at its line: two names on one line (a dense line) share the entry as "a, b" */
 function addFn(F, at, names, self, total) {
@@ -85,9 +91,10 @@ function foldLocked(o, { repo, now }) {
   let slots = 0, profiles = 0;
 
   function addLine(line, D) {
-    const w = Number(line.w) > 0 ? Number(line.w) : 1, kind = String(line.kind || '?'), K = (D.kinds[kind] ??= newKind()), F = (D.files[kind] ??= {});
-    K.profiles++; profiles++; K.counted &&= line.counted === true; K.interval_us = line.interval_us ?? K.interval_us;
-    for (const k of SUMS) K[k] += w * (Number(line[k]) || 0);
+    const w = Number(line.w) > 0 ? Number(line.w) : 1, kind = kindOf(line), K = (D.kinds[kind] ??= newKind()), F = (D.files[kind] ??= {});
+    K.profiles++; profiles++; K.counted &&= line.counted === true; K.interval_us = line.interval_us ?? K.interval_us; K.unit = line.unit === 'samples' ? 'samples' : 'us';
+    for (const k of SUMS) K[k] = (K[k] || 0) + w * (Number(line[k]) || 0);
+    if (line.unplaced?.length) { const U = ((D.unplaced ??= {})[kind] ??= {}); for (const [name, self, total] of line.unplaced) { const e = (U[name] ??= [0, 0]); e[0] += w * (Number(self) || 0); e[1] += w * (Number(total) || 0); } }
     for (const [p, x] of Object.entries(line.files || {})) {
       const E = (F[p] ??= { self_us: 0, total_us: 0, c: {} }), f = x.f || [];
       E.self_us += w * f.reduce((s, r) => s + (Number(r[2]) || 0), 0);
@@ -172,18 +179,21 @@ export async function timeTop({ state, now = Date.now() }) {
 const notOk = (o, meta) => ({ ok: false, why: !meta ? noStore(o) : `the code time store is version ${meta.v}, this Norn reads ${TIME_STORE.v}` });
 /** the window's day texts (null: no day file) summed -> timeAt's answer */
 function sumOf(o, meta, wd, texts) {
-  const w = windowOf(texts), kinds = {}, fns = new Map(), files = new Map(), skipped = newSkipped();
+  const w = windowOf(texts), kinds = {}, fns = new Map(), files = new Map(), unplaced = new Map(), skipped = newSkipped();
   skipped.old_version += w.old;
   for (const D of w.days) {
     for (const k of Object.keys(skipped)) skipped[k] += D.skipped?.[k] || 0;
     for (const [kind, X] of Object.entries(D.kinds)) {
       const K = (kinds[kind] ??= { ...newKind(), busy_us: 0 });
-      K.profiles += X.profiles; K.counted &&= X.counted; K.interval_us = X.interval_us ?? K.interval_us;
-      for (const k of SUMS) K[k] += X[k];
+      K.profiles += X.profiles; K.counted &&= X.counted; K.interval_us = X.interval_us ?? K.interval_us; K.unit = X.unit ?? K.unit;
+      for (const k of SUMS) K[k] += X[k] || 0;   // unplaced_us is S8's: a day folded before it has none
+    }
+    for (const [kind, U] of Object.entries(D.unplaced || {})) for (const [name, [self, total]] of Object.entries(U)) {
+      const k = `${kind}\n${name}`, e = unplaced.get(k) || unplaced.set(k, { kind, name, self_us: 0, total_us: 0, share: null }).get(k);
+      e.self_us += self; e.total_us += total;
     }
     for (const [kind, F] of Object.entries(D.files)) for (const [file, E] of Object.entries(F)) {
-      const T = files.get(file) || files.set(file, { self_us: 0, total_us: 0 }).get(file);
-      T.self_us += E.self_us; T.total_us += E.total_us;
+      if (D.kinds[kind]?.unit !== 'samples') { const T = files.get(file) || files.set(file, { self_us: 0, total_us: 0 }).get(file); T.self_us += E.self_us; T.total_us += E.total_us; }   // samples are no time
       for (const C of Object.values(E.c)) for (const [line, [names, self, total]] of Object.entries(C.f)) {
         const k = `${kind}\n${file}\n${names}\n${line}`, e = fns.get(k) || fns.set(k, { kind, file, name: names, line: Number(line), self_us: 0, total_us: 0, share: null }).get(k);
         e.self_us += self; e.total_us += total;
@@ -192,9 +202,10 @@ function sumOf(o, meta, wd, texts) {
   }
   if (!Object.keys(kinds).length) return { ok: false, why: `no profile in the last ${TIME_STORE.window_days} days (${wd[0]} to ${wd.at(-1)}) in ${o.days}` };
   for (const K of Object.values(kinds)) K.busy_us = K.wall_us - K.idle_us;
-  for (const e of fns.values()) e.share = kinds[e.kind].busy_us > 0 ? e.self_us / kinds[e.kind].busy_us : null;
+  for (const e of [...fns.values(), ...unplaced.values()]) e.share = kinds[e.kind]?.busy_us > 0 ? e.self_us / kinds[e.kind].busy_us : null;
+  const most = (a, b) => b.self_us - a.self_us || b.total_us - a.total_us;
   return { ok: true, v: TIME_STORE.v, window: { days: TIME_STORE.window_days, from: wd[0], to: wd.at(-1) }, since: meta.since, as_of: meta.as_of, lines_dropped: meta.lines_dropped || [], kinds,
-    fns: [...fns.values()].sort((a, b) => b.self_us - a.self_us || b.total_us - a.total_us), files, skipped };
+    fns: [...fns.values()].sort(most), files, unplaced: [...unplaced.values()].sort(most), skipped };
 }
 
 /** one file's time as the drawer reads it (a request path: fs.promises only) -> { measured: false, why } | { measured: true, kinds (the
@@ -241,14 +252,21 @@ function parse(argv) {
 const sec = us => `${(us / 1e6).toFixed(1)} s`, ms = us => `${(us / 1000).toFixed(1)} ms`;
 /** the first line: what the numbers are */
 function headLine(t) {
-  const kinds = Object.entries(t.kinds).map(([k, K]) => `${k}: ${K.profiles} profile${K.profiles === 1 ? '' : 's'}, busy ${sec(K.busy_us)} against idle ${sec(K.idle_us)} `
-    + `(Norn's own code ${sec(K.own_us)}, Node's ${sec(K.other_us)}, gc ${sec(K.gc_us)}, program ${sec(K.program_us)}), measured ${K.counted ? 'while the call counters are on' : 'with the call counters off'}, `
-    + `one sample every ${K.interval_us / 1000} ms asked${K.rest_us ? `, ${ms(K.rest_us)} on no line (past a profile's bounds)` : ''}`);
+  const kinds = Object.entries(t.kinds).map(([k, K]) => {
+    const head = `${k}: ${K.profiles} profile${K.profiles === 1 ? '' : 's'}`, rest = K.rest_us ? `, ${K.unit === 'samples' ? `${K.rest_us} samples` : ms(K.rest_us)} on no line (past a profile's bounds)` : '';
+    const placed = K.unplaced_us ? `, not placed in a file ${K.unit === 'samples' ? `${K.unplaced_us} samples` : sec(K.unplaced_us)}` : '';
+    if (K.unit === 'samples') return `${head}, busy ${K.busy_us} samples (no sampling rate given: shares only): the repo's code ${K.own_us}, other ${K.other_us}${placed}${rest}`;
+    if (k.includes(':')) return `${head}, busy ${sec(K.busy_us)} (the repo's code ${sec(K.own_us)}, other ${sec(K.other_us)}${placed}), fed by norn code time add, one sample every ${K.interval_us / 1000} ms${rest}`;
+    return `${head}, busy ${sec(K.busy_us)} against idle ${sec(K.idle_us)} (Norn's own code ${sec(K.own_us)}, Node's ${sec(K.other_us)}, gc ${sec(K.gc_us)}, program ${sec(K.program_us)}), `
+      + `measured ${K.counted ? 'while the call counters are on' : 'with the call counters off'}, one sample every ${K.interval_us / 1000} ms asked${rest}`;
+  });
   const s = t.skipped, sk = s.old_version + s.torn + s.stale_content ? `; skipped: ${s.old_version} of another version, ${s.torn} torn, ${s.stale_content} of another content (file totals only)` : '';
   const dropped = t.lines_dropped.length ? `; line times dropped for size: ${t.lines_dropped.join(', ')}` : '';
-  return `code time on this computer, the last ${t.window.days} days (${t.window.from} to ${t.window.to}), CPU time by V8's sampling profiler: ${kinds.join('; ')}${sk}${dropped}; since ${t.since}, as of ${t.as_of}`;
+  return `code time on this computer, the last ${t.window.days} days (${t.window.from} to ${t.window.to}), CPU time by sampling profilers: ${kinds.join('; ')}${sk}${dropped}; since ${t.since}, as of ${t.as_of}`;
 }
-const row = e => `  ${`${ms(e.self_us)} self`.padStart(18)}  ${`${ms(e.total_us)} total`.padStart(19)}  ${(e.share === null ? '- of busy' : `${(100 * e.share).toFixed(1)} % of busy`).padStart(15)}  ${e.file}:${e.line} ${e.name}`;
+/** a function's row; a kind in samples (no rate) reads samples, never ms. at: `file:line name`, or an unplaced name with its kind */
+const row = (e, unit, at = `${e.file}:${e.line} ${e.name}`) => { const v = n => (unit === 'samples' ? `${Math.round(n)} samples` : ms(n));
+  return `  ${`${v(e.self_us)} self`.padStart(18)}  ${`${v(e.total_us)} total`.padStart(19)}  ${(e.share === null ? '- of busy' : `${(100 * e.share).toFixed(1)} % of busy`).padStart(15)}  ${at}`; };
 
 /** `norn code time fold [--json]`: the fold now, over the project's repo (--repo, else the project's home, else the working folder) */
 function foldCmd(f, w, { out, err, now }) {
@@ -268,18 +286,23 @@ export function sessionsAt(state) {
     .map(({ n, t }) => ({ file: path.join(dir, n.slice(0, -'.top.json'.length) + '.cpuprofile'), at: t.at, cmd: t.cmd, seconds: t.seconds, busy_us: t.busy_us, top: t.fns[0] ?? null }));
 }
 
-/** `norn code time [<file>] | fold | run`: o: { out, err, where(flags) -> { project, state }, now } -> exit code */
+/** `norn code time [<file>] | fold | add | run`: o: { out, err, where(flags) -> { project, state }, now } -> exit code */
 export function timeCmd(argv, { out, err, where, now = Date.now() }) {
   if (argv[0] === 'run') return runCmd(argv.slice(1), { out, err, where, now });
+  if (argv[0] === 'add') return addCmd(argv.slice(1), { out, err, where, now });
   let f, w;
   try { f = parse(argv); w = where(f); } catch (e) { err('error: ' + e.message); err(TIME_USAGE); return 2; }
   if (f._[0] === 'fold') return foldCmd(f, w, { out, err, now });
   const t = timeAt({ state: w.state, now });
   if (!t.ok) { err(`code time: n/a: ${t.why}`); return 3; }
   const file = f._[0]?.replace(/\\/g, '/'), top = (file ? t.fns.filter(e => e.file === file) : t.fns).slice(0, Number(f.top ?? TIME_STORE.top));
-  if (f.json) { out(JSON.stringify(file ? { file, time: t.files.get(file) ?? null, fns: top } : { ...t, fns: top, files: Object.fromEntries(t.files) })); return 0; }
+  const n = Number(f.top ?? TIME_STORE.top), unplaced = t.unplaced.slice(0, n);
+  if (f.json) { out(JSON.stringify(file ? { file, time: t.files.get(file) ?? null, fns: top } : { ...t, fns: top, unplaced, files: Object.fromEntries(t.files) })); return 0; }
   out(headLine(t));
   if (file) { const x = t.files.get(file); out(x ? `${file}: self ${ms(x.self_us)}, on the stack ${ms(x.total_us)} or more, in ${t.fns.filter(e => e.file === file).length} functions` : `${file}: no time measured in the last ${t.window.days} days`); }
-  for (const e of top) out(row(e));
+  for (const e of top) out(row(e, t.kinds[e.kind]?.unit));
+  if (file || !unplaced.length) return 0;
+  out(`not placed in a file (the code graph has no single definition of the name): ${t.unplaced.length} functions`);
+  for (const e of unplaced) out(row(e, t.kinds[e.kind]?.unit, `${e.name} (${e.kind})`));
   return 0;
 }
