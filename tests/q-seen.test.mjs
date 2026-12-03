@@ -6,8 +6,10 @@
 // the thread shows it; while that mark is fresh another writer's reply is refused (exit 5, as a held lane's), naming who holds it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { record, loadState, RecordError, HELD_EXIT } from '../engine/lib/records.mjs';
+import { record, loadState, RecordError, HELD_EXIT, readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { threadOf, unanswered } from '../engine/lib/qthread.mjs';
+import { facts } from '../engine/lib/gate.mjs';
+import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 function said() {
@@ -36,9 +38,6 @@ test('one answerer: while the controller\'s seen mark is fresh a check-in\'s rep
 });
 
 // inbox-thread S3: the rest of "one answerer" - the gate, the CLI, a late mark, first writer wins on the mark itself
-import { readEvents, recordsFile } from '../engine/lib/records.mjs';
-import { facts } from '../engine/lib/gate.mjs';
-import { main } from '../engine/bin/norn.mjs';
 
 test('the gate: a message the controller saw is no wake while its mark is fresh; past the lease (or seen only by a check-in) it wakes', () => {
   const { st, seq } = said(), t0 = Date.now(), wake = at => [...facts(readEvents(recordsFile(st, 'question')), [], { at })].filter(x => x.startsWith('thread:'));
