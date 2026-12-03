@@ -216,8 +216,9 @@ test('git cost: intoSha / mainShaOf are one git call (remote, local or missing);
   assert.deepEqual(one(git => intoSha(cfg, 'feat/a', git)), [f.tips['feat/a'], 1]);
   assert.deepEqual(one(git => intoSha(cfg, 'int', git)), [null, 1], 'refs/heads/int/x is not the branch int');
   assert.deepEqual(one(git => intoSha(cfg, 'nope', git)), [null, 1]);
-  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'main', git })), [g(f.repo, 'rev-parse', 'refs/heads/main'), 1], 'local main first');
-  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'int/r', git })), [f.tips['feat/a'], 1], 'else the remote main');
+  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'main', git })), [g(f.repo, 'rev-parse', 'refs/remotes/origin/main'), 1], 'the remote main first');
+  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'int/x', git })), [f.tips['feat/b'], 1], 'both: the remote main wins');
+  assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'int/r', git })), [f.tips['feat/a'], 1], 'remote only');
   assert.deepEqual(one(git => mainShaOf(f.repo, { main: 'nope', git })), [null, 1]);
 });
 
@@ -239,7 +240,7 @@ test('MR score = Gas Town score.go at the default P2: 1200 - min(retries*50, 300
   // parked / superseded / merged rows are not queued
   record(state, { kind: 'deliverable', ev: 'park', id: 'DLV-1', by: 'controller', data: { why: 'owner: later' } }, { views: false });
   record(state, { kind: 'deliverable', ev: 'supersede', id: 'DLV-4', by: 'controller', data: { by: 'DLV-2', why: 'same work' } }, { views: false });
-  g(f.repo, 'merge', '-q', '--no-ff', '-m', 'merge c', 'feat/c');
+  g(f.repo, 'merge', '-q', '--no-ff', '-m', 'merge c', 'feat/c'); g(f.repo, 'update-ref', 'refs/remotes/origin/main', 'main');   // merged = on the remote's main (b86-gaps S3): a merge only in the local checkout is not
   assert.deepEqual(mergeQueue({ stateDir: state, project: qProject(f.repo), now: NOW }).rows.map(r => r.id), ['DLV-2']);
 });
 
