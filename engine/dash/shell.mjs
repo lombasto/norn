@@ -86,18 +86,24 @@ function fields(s, ctx) {
   // slop-meter S1: the meter from the last daily report (one project, SloppaChoppa on): score, band, the 7-day change (up = sloppier)
   const m = s.slop, turn = fin(m?.delta) && Math.round(m.delta) ? ` ${m.delta > 0 ? '↑' : '↓'}${int(Math.abs(Math.round(m.delta)))}` : '';
   return { running: `${who}<b>${int(n)} running</b>`, usage, checkin, needs: `<b>${int(s.needs_you ?? 0)}</b> need you`,
-    slop: m ? `slop <b>${int(Math.round(m.score))}</b> ${esc(m.band)}${turn}` : '' };
+    slop: m ? `slop <b>${int(Math.round(m.score))}</b> ${esc(m.band)}${turn}` : '', slow: slowWord(s.speed) };
 }
+// dash-speed S2: the open speed breach furthest over its budget (speedwatch.mjs), "slow: lanes 2.3 s (budget 0.2 s)"; both in seconds from
+// a value of 1 s up, else both in ms (a 331 ms loop in seconds read "0.3 s (budget 0.3 s)")
+const amount = (v, unit, s) => (unit === 'ms' ? (s ? `${(v / 1000).toFixed(1)} s` : `${int(Math.round(v))} ms`) : unit === 'n' ? int(v) : `${v} ${esc(unit)}`);
+const slowWord = sp => { const w = sp?.state === 'slow' ? sp.worst : null; if (!w) return '';
+  return `slow: <b>${esc(w.route ? w.route.replace(/^\/api\//, '') : w.budget.replace(/_/g, ' '))}</b> ${amount(w.value, w.unit, w.value >= 1000)} (budget ${amount(w.limit, w.unit, w.value >= 1000)})`; };
 /** s: the /api/strip answer (null = not come yet); ctx: { look, project, now } */
 export function renderStatus(s, ctx = {}) {
-  const f = fields(s, { now: ctx.now ?? Date.now(), project: ctx.project }), st = s?.strip, slop = f.slop ? `<a href="${href(ctx.project, 'slop')}" data-tab="slop" id="strip-slop" title="the slop meter: 0-100, higher is sloppier; the arrow is the change in 7 days">${f.slop}</a>` : '', scope = ` title="counts for ${esc(scopeWords(ctx))}; usage: your Claude account (every project)"`, link = (id, html) => `<a href="${href(ctx.project, id)}" data-tab="${id}">${html}</a>`;
+  const f = fields(s, { now: ctx.now ?? Date.now(), project: ctx.project }), st = s?.strip, slop = f.slop ? `<a href="${href(ctx.project, 'slop')}" data-tab="slop" id="strip-slop" title="the slop meter: 0-100, higher is sloppier; the arrow is the change in 7 days">${f.slop}</a>` : '', scope = ` title="counts for ${esc(scopeWords(ctx))}; usage: your Claude account (every project)"`, link = (id, html) => `<a href="${href(ctx.project, id)}" data-tab="${id}">${html}</a>`,
+    slow = f.slow ? `<a href="${href(ctx.project, 'inbox')}" data-tab="inbox" id="strip-slow" title="a dashboard speed budget is over: the Inbox row says since when">${f.slow}</a>` : '';
   if (ctx.look === 'norn') {
     const part = (tone, name, html) => `<span class="np tone-${tone}"><b>${name}</b><span>${html}</span></span>`;
     return `<div class="sstrip norns" id="status-strip" aria-label="Status"${scope}>${part('urd', 'Urd', `${st ? `${int(st.landed_today)} landed today · ` : ''}${f.usage}`)}`
-      + `${part('verd', 'Verdandi', `${link('runs', f.running)}${st ? ` · ${int(st.parked)} parked` : ''}${slop ? ` · ${slop}` : ''}`)}`
+      + `${part('verd', 'Verdandi', `${link('runs', f.running)}${st ? ` · ${int(st.parked)} parked` : ''}${slop ? ` · ${slop}` : ''}${slow ? ` · ${slow}` : ''}`)}`
       + `${part('skuld', 'Skuld', `${link('inbox', f.needs)}${st ? ` · ${int(st.queued)} queued` : ''} · ${f.checkin}`)}</div>`;
   }
-  return `<div class="sstrip" id="status-strip" aria-label="Status"${scope}>${link('runs', f.running)}<span>${f.usage}</span><span>${f.checkin}</span>${link('inbox', f.needs)}${slop}</div>`;
+  return `<div class="sstrip" id="status-strip" aria-label="Status"${scope}>${link('runs', f.running)}<span>${f.usage}</span><span>${f.checkin}</span>${link('inbox', f.needs)}${slop}${slow}</div>`;
 }
 
 // ---- keyed refetch (SPEC 4.1 item 2, concepts/AUDIT.md A-02): the state stream's events as keys - 'strip' (the status strip), a

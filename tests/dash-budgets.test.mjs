@@ -1,0 +1,46 @@
+// dash-speed S2 (PLAN.md section 3): the COUNTS of engine/dash/budgets.json on the shared small fixture. After one warm-up GET each
+// (module loads, first folds), every budget route makes 0 process starts, at most its `now ?? log_reads` event-log reads, 0 sleeping
+// locks, and its bytes stay within its KB (records: within row_b per row; lanes: no row limit yet, S9 sets it). The counts are the
+// watcher's own (speedwatch.mjs, read back through GET /api/speed), so the test and the live alert measure the same thing.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fixture } from './helpers/dash-fixture.mjs';
+import { BUDGETS } from '../engine/dash/speedwatch.mjs';
+import { lockSleeps } from '../engine/lib/records.mjs';
+
+// one GET per budget row; `other` stands for every other /api/ GET (plan, projects); the guard badge (part=badge) is not built yet
+const ROUTES = [['/api/strip', '/api/strip?project=kestrel'], ['/api/lanes', '/api/lanes?project=kestrel'], ['/api/agents', '/api/agents?project=kestrel'],
+  ['/api/home', '/api/home?project=kestrel'], ['/api/records', '/api/records?project=kestrel'], ['/api/guard', '/api/guard?project=kestrel'],
+  ['/api/inbox', '/api/inbox?project=kestrel'], ['other', '/api/plan'], ['other', '/api/projects']];
+const lim = (key, k) => BUDGETS.routes[key].now?.[k] ?? BUDGETS.routes[key][k];
+
+test('budgets.json: every route row has its five numbers, the process, alert and decay rows are whole', () => {
+  for (const [key, b] of Object.entries(BUDGETS.routes)) {
+    if (key === '/api/stream') { assert.deepEqual([b.cpu_ms_per_poll, b.starts], [5, 0]); continue; }
+    for (const k of ['p95_ms', 'max_ms', 'kb', 'starts', 'log_reads']) assert.ok(Number.isFinite(b[k]), `${key} ${k}`);
+    for (const [k, v] of Object.entries(b.now ?? {})) assert.ok(v > b[k], `${key} now.${k} ${v} is a ratchet over its target ${b[k]}: delete it once at target`);
+  }
+  assert.deepEqual(Object.keys(BUDGETS).sort(), ['alert', 'decay', 'process', 'routes']);
+  assert.deepEqual([BUDGETS.alert.window_min, BUDGETS.alert.clear_h, BUDGETS.decay.pct, BUDGETS.decay.days], [15, 24, 25, 7]);
+});
+
+test('every budget route after its warm-up: 0 starts, log reads within now ?? log_reads, 0 sleeps, bytes within budget', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } });
+  const out = [];
+  try {
+    for (const [key, r] of ROUTES) {
+      await f.get(r);   // warm
+      const s0 = lockSleeps.n, x = await f.get(r);
+      assert.equal(x.status, 200, `${r}: ${JSON.stringify(x.data).slice(0, 300)}`);
+      const v = Object.fromEntries((await f.get('/api/speed')).data.budgets.filter(b => b.route === key).map(b => [b.budget.slice(key.length + 1), b]));
+      const bytes = Buffer.byteLength(JSON.stringify(x.data));
+      if (v.starts.value !== 0) out.push(`${r}: ${v.starts.value} process starts (budget 0)`);
+      if (v.log_reads.value > lim(key, 'log_reads')) out.push(`${r}: ${v.log_reads.value} event-log reads (budget ${lim(key, 'log_reads')})`);
+      if (lockSleeps.n !== s0) out.push(`${r}: ${lockSleeps.n - s0} lock sleeps (budget 0)`);
+      if (bytes > lim(key, 'kb') * 1024) out.push(`${r}: ${Math.round(bytes / 1024)} KB (budget ${lim(key, 'kb')})`);
+      if (key === '/api/records') { const n = x.data.decisions.length + x.data.directives.length;
+        if (bytes / n > lim(key, 'row_b')) out.push(`${r}: ${Math.round(bytes / n)} B per row over ${n} rows (budget ${lim(key, 'row_b')})`); }
+    }
+  } finally { await f.done(); }
+  assert.equal(out.length, 0, out.join('\n'));
+});

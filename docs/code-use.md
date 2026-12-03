@@ -5,6 +5,8 @@ process hands over one line when it ends (`engine/lib/codeuse.mjs`, lane code-us
 and the readers give the numbers (`engine/lib/codeusestore.mjs`, S2). The map, the viewer, `norn code use` and a lane read them
 through the functions below, nothing else. The day files' and `meta.json`'s shape is private to the store.
 
+How long the code runs (CPU time per function and line, from V8's sampling profiler) is code time: docs/code-time.md.
+
 ## The hand-over line (v 1)
 
 One JSON object on one line, UTF-8, ended by `\n`, appended in one write to

@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { replayReport } from './report.mjs';
+import { fail } from '../clierr.mjs';
 import { BUILT_IN } from '../models.mjs';
 import { frozenContext, baselineActions, sampleTicks, evalPrompt, replayTick, scoreTick, tickContext, findBudget, summarize, guardHistory } from './checkin.mjs';
 
@@ -34,10 +35,11 @@ export async function evalCmd(argv, { out = s => process.stdout.write(s + '\n'),
     f = parse(argv.slice(1));
     if (!f.state || !f.out) throw new Error('--state and --out are required');
     const st = path.resolve(f.state), o = path.resolve(f.out);
-    if (liveStates.some(s => path.resolve(s).toLowerCase() === st.toLowerCase())) throw new Error(`--state ${st} is a LIVE state dir: copy it first`);
     if ((o + path.sep).toLowerCase().startsWith(st.toLowerCase() + path.sep)) throw new Error('--out must not be inside --state');
-  } catch (e) { err('error: ' + e.message); err('usage: ' + EVAL_USAGE); return 2; }
+  } catch (e) { return fail(err, e.message, EVAL_USAGE); }
   const st = path.resolve(f.state), outDir = path.resolve(f.out);
+  // a live state dir is refused by what it is, not by the command line: the error alone (clierr.mjs)
+  if (liveStates.some(s => path.resolve(s).toLowerCase() === st.toLowerCase())) return fail(err, `--state ${st} is a LIVE state dir: copy it first`, null);
   const runEvs = readJsonl(path.join(st, 'runs.jsonl')), recEvs = readJsonl(path.join(st, 'records.jsonl'));
   if (fs.existsSync(path.join(st, 'roadmap.jsonl'))) recEvs.push(...readJsonl(path.join(st, 'roadmap.jsonl')));   // META-ROADMAP S3: the same-tick duty
   const untilMs = f.until ? Date.parse(f.until) : now, sinceMs = untilMs - Number(f['since-h'] ?? 48) * 3600e3;
@@ -77,11 +79,12 @@ function reportCmd(argv, { out, err }) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') { f.json = true; continue; }
-    if (!['--out', '--write', '--project', '--state'].includes(a) || i + 1 >= argv.length) { err(`error: unexpected ${a}`); err('usage: ' + EVAL_USAGE); return 2; }
+    if (!['--out', '--write', '--project', '--state'].includes(a) || i + 1 >= argv.length) return fail(err, `unexpected ${a}`, EVAL_USAGE);
     f[a.slice(2)] = argv[++i];
   }
   const file = f.out && path.join(path.resolve(f.out), 'results.jsonl');
-  if (!file || !fs.existsSync(file)) { err(`error: ${file ? 'no ' + file : '--out is required'}`); err('usage: ' + EVAL_USAGE); return 2; }
+  if (!file) return fail(err, '--out is required', EVAL_USAGE);
+  if (!fs.existsSync(file)) return fail(err, `no ${file}`, null);   // a report not written yet: a refusal by existence, no usage
   const rows = readJsonl(file), latest = new Map();
   for (const r of rows) latest.set(r.arm + '|' + r.tick, r);   // a re-run tick: its last row counts
   const at = new Date().toISOString(), stored = [...latest.values()];

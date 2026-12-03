@@ -20,10 +20,10 @@ import { billingOf, spendDay, spendBreakdown, usdCap, billingChoices } from '../
 import { floorOf } from '../lib/floor.mjs';
 import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, REQUIRED_CAPS, WORK_CLASSES } from '../lib/policy.mjs';
 import { classOfRun } from '../lib/workclass.mjs';
-import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, copyItemsAsync, copyFile, HOME_RE, crewFile, RUN_ID_RE } from '../lib/records.mjs';
+import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, copyItemsAsync, copyFile, HOME_RE, crewFile, RUN_ID_RE, holdOnLane, holdWho } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { possibleAnswers } from '../lib/qreconcile.mjs';
-import { threadOf, rulingOf, unanswered, pickOf } from '../lib/qthread.mjs';
+import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../lib/qthread.mjs';
 import { ADAPTERS, harnessOf } from '../lib/harness/index.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
 import { hbPath, hbLate, stopRunAsync, requeueRun, queueOf, sweptCpu, loadPath, STALE_MS, noteCpu, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
@@ -70,6 +70,7 @@ import { handEdits, takeBack, keepEdit, handEditDiff } from '../lib/handedits.mj
 import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notifyTransport } from '../lib/notify.mjs';
 import { costRollup, accountUsage, weekStart, nextReset, parseReset } from '../lib/cost.mjs';
 import { Worker } from 'node:worker_threads';
+import { speedwatch, routeKey, countsOf } from './speedwatch.mjs';
 import { snap, newSnap, readText, readTextA, existsA, existsS, statS, statA, readdirS, readdirA, prime, forget, readJsonS } from '../lib/fsnap.mjs';
 import { ART_FILES } from './norn/assets.mjs';
 import { homeEvents, answererOf } from './home.mjs';
@@ -142,7 +143,7 @@ const line = s => String(s).replace(/[\r\n\u0000-\u001f]+/g, ' ').trim();
 const read = (p, fallback = '') => { const t = readText(p); return t === null ? fallback : t; };
 /** the async read: missing -> fallback; the text lands in the request's snapshot (a second read() of it is a lookup) */
 const readA = async (p, fallback = '') => { const t = await readTextA(p); return t === null ? fallback : t; };
-const NO_STATE = /^\/api\/(remote|adopt\/repos|timing|token)$/;   // GET routes that read no project state: no snapshot to prime
+const NO_STATE = /^\/api\/(remote|adopt\/repos|timing|speed|test\/block|token)$/;   // GET routes that read no project state: no snapshot to prime
 async function tail(p, count) {
   const text = await readA(p, null);
   if (text === null) return [];
@@ -511,6 +512,18 @@ export function createDashboard(o) {
     return { runs, beat: () => beat, doing: () => doing, due, why, last };
   }
   const RESOLVED_MAX = 20;   // the Resolved view's newest answered / applied Qs per project
+  // dash-speed S2: ONE Inbox row while any speed budget is over (speedwatch.mjs): the worst breach, the others listed in it - one row per
+  // budget filled the Inbox badge with 19 rows the owner could not act on; machine-wide, so on the first project's Inbox only
+  const breachWords = b => `${b.route ?? 'The dashboard'} ${b.budget.replace(`${b.route} `, '')} ${b.value}${b.unit === 'n' ? '' : ' ' + b.unit} (budget ${b.limit}${b.unit === 'n' ? '' : ' ' + b.unit})`;
+  async function speedRows(p) {
+    if (p !== firstP()) return [];
+    await speed.ready;
+    const w = speed.strip().worst, bs = speed.breaches();
+    if (!w) return [];
+    return [{ type: 'speed', id: 'speed', project: p.name, budget: w.budget, route: w.route, value: w.value, limit: w.limit, unit: w.unit, since: w.since, created: w.since,
+      title: `${breachWords(w)} since ${String(w.since).slice(11, 16)}${bs.length > 1 ? ` and ${bs.length - 1} more budget${bs.length > 2 ? 's' : ''} over` : ''}`,
+      others: bs.filter(b => b.budget !== w.budget).map(breachWords) }];
+  }
   async function inbox(p) {
     const s = await stAsync(p), items = Object.values(s.items), out = [];
     // META-ADOPT A3: ONE needs-you row while a drafted setup has parts to review (not one per missing thing)
@@ -522,6 +535,7 @@ export function createDashboard(o) {
     // one row while all queued work has waited on one machine-level hold past policy.holds.notice_min (gone with the tick's hold.json)
     { const h = holdItem(await readHoldAsync(p.state), { min: noticeMin(policyOf(p).policy), status: await readA(path.join(p.state, 'STATUS.md')), project: p.name });
       if (h) out.push(h); }
+    out.push(...await speedRows(p));
     // GAP-8 (handedits.mjs): a generated file edited by hand is no longer regenerated - one row each (take it back / keep mine)
     for (const e of await handEdits(p.state)) if (!e.kept) out.push({ type: 'handedit', id: 'edit-' + path.basename(e.file), project: p.name, file: e.file.replace(/\\/g, '/'), created: e.edited, generated: e.generated,
       verdict: e.verdict, recommend: e.recommend, why: e.why, lines: e.lines, diff: e.diff,   // RM-35: what changed and who probably did it
@@ -532,10 +546,20 @@ export function createDashboard(o) {
         title: h.title });   // META-AUTH-VENDOR: a vendor hold names the incident and says no login is needed
     const ans = lazy(() => answerParts(p, s));   // inbox-live S2: read once per project, and only when a message waits
     const pa = new Map(possibleAnswers(items).map(x => [x.q, x]));   // META-Q-RECONCILE R1: the hint "already answered in DEC-m"
-    // INBOX-REPLIES: + the source the options came from, the thread (owner messages, controller replies, revisions), the ruling to confirm
+    // held-reply S1 (DIR-b-39): a check-in skips a held lane - the line under its question's waiting words names the holder instead
+    const holdOnQ = q => { const h = holdOnLane(s.items, q, Date.now(), homeIdOf(p.state)?.bare_home); return h && { who: holdWho(h), until: h.until, why: h.why }; };
+    // INBOX-REPLIES: + the source the options came from, the thread (owner messages, controller replies, revisions), the ruling to confirm;
+    // inbox-thread S3: a seen mark is no message - it reaches the page in the line under the thread (reply.seen: who saw it, when)
     for (const q of items.filter(i => i.kind === 'question' && i.state === 'open')) { const w = unanswered(q); out.push({ type: 'question', id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null, options: q.data.options ?? [], recommend: q.data.recommend ?? null, class: q.data.class ?? null, created: q.created,
-      origin: q.data.origin ?? null, thread: threadOf(q), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null) })) : null, proposal: rulingOf(q),
+      origin: q.data.origin ?? null, thread: messagesOf(q), waiting: w.length, reply: w.length ? await ans().then(a => answererOf({ ...a, since: w[0].ts, seen: seenOf(q), why: a.why ?? (a.last && a.last.ts >= w[0].ts ? a.last.why ?? null : null), hold: holdOnQ(q) })) : null, proposal: rulingOf(q),
       ...(pa.has(q.id) ? { answered_by: { id: pa.get(q.id).dec, words: pa.get(q.id).words, why: pa.get(q.id).why } } : {}) }); }
+    // inbox-thread S7 (the kept closed thread): a Q closed after the owner wrote in it, whose closing reply he has not seen (qthread.mjs
+    // closingOf), stays a question here - resolved, with its answer and that reply - until his "Got it" (/api/answer seen); it needs him
+    // like any question (terms.mjs isNeed: one count), and it is not also under Resolved
+    const held = items.filter(i => i.kind === 'question' && closingOf(i));
+    for (const q of held) out.push({ type: 'question', resolved: true, id: q.id, project: p.name, lane: laneFrom(p, q.id, q.data.lane), ...foreign(p, s, q.id), title: q.data.title, body: q.data.body ?? null,
+      state: q.state, options: q.data.options ?? [], recommend: q.data.recommend ?? null, origin: q.data.origin ?? null, created: q.created, updated: q.updated, answer: q.answer,
+      thread: messagesOf(q), closing: closingOf(q), waiting: 0, reply: null, proposal: null });
     // META-TEND P3: the repeat detector's approval cards (one per cluster, ranked): approve = a directive the check-in turns into a brief
     for (const c of await enforceCardsAsync(p.state, s.items)) out.push({ type: 'enforce', id: c.id, project: p.name, title: c.why, card: c, approve: c.approve, asked: c.asked, created: null });
     // META-TEND P5: the vendor audit's hunks - one card each (accept = a decision + a directive: the check-in applies it; decline = a decision)
@@ -543,8 +567,8 @@ export function createDashboard(o) {
     // the fixer's result: one card per run (every file, every hunk; Apply all / Skip this file / Discard)
     for (const c of fixCards(s.items, { batch: fixBatch(policyOf(p).policy), root: p.root })) out.push({ type: 'fixresult', id: c.run, project: p.name, title: `Fixer result ${c.run}: ${c.n} hunk(s) in ${c.files.length} file(s)`, card: c, created: c.created });
     // INBOX-REPLIES: the Resolved view - answered / applied Qs, newest first, each with its thread kept (for information: never a need)
-    for (const q of items.filter(i => i.kind === 'question' && ['answered', 'applied'].includes(i.state)).sort((a, b) => String(b.updated).localeCompare(String(a.updated))).slice(0, RESOLVED_MAX))
-      out.push({ type: 'resolved', id: q.id, project: p.name, lane: q.data.lane, title: q.data.title, state: q.state, options: q.data.options ?? [], origin: q.data.origin ?? null, answer: q.answer, thread: threadOf(q), updated: q.updated });
+    for (const q of items.filter(i => i.kind === 'question' && ['answered', 'applied'].includes(i.state) && !held.includes(i)).sort((a, b) => String(b.updated).localeCompare(String(a.updated))).slice(0, RESOLVED_MAX))
+      out.push({ type: 'resolved', id: q.id, project: p.name, lane: q.data.lane, title: q.data.title, state: q.state, options: q.data.options ?? [], origin: q.data.origin ?? null, answer: q.answer, thread: messagesOf(q), updated: q.updated });
     return out;
   }
   // fair-slots item 2: the PRs merge-land opened (a deliverable's `pr` event) whose branch is not on main yet, per lane - from the cached
@@ -870,7 +894,7 @@ export function createDashboard(o) {
     if (m && m.s === s && m.key === key && Date.now() - m.cx.now < 60e3) return { ...m.cx, now: Date.now() };
     let facts = null; try { facts = JSON.parse(text); } catch { facts = null; }
     const view = branchesView({ facts, items, live, dlvs, project: p.name, exists: existsS });
-    const cx = { items, facts, view, rows: view.rows, dlvs, live, cited: actedOn(Object.values(items)), now: Date.now() };
+    const cx = { items, facts, view, rows: view.rows, dlvs, live, cited: actedOn(Object.values(items)), home: homeIdOf(p.state), now: Date.now() };   // home: another home's lane is never ready here
     ctxMemo.set(p.state, { s, key, cx }); return cx;
   }
   // a lane (open, not archived) that laneSays calls finished, once per lane name: its finished run row offers Archive lane (an act, never advice)
@@ -1019,7 +1043,7 @@ export function createDashboard(o) {
       usage: usage(ps[0], m), checkin: stripOf(ps, lanesRunning, m).checkin, strip: stripOf(ps, lanesRunning, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
-      setup: ps.length === 1 ? setupOf(ps[0]) : null, slop: meterP ? meterView(meterP, { full: false }) : null };
+      setup: ps.length === 1 ? setupOf(ps[0]) : null, slop: meterP ? meterView(meterP, { full: false }) : null, speed: (await speed.ready, speed.strip()) };
   }
   // end statusStrip
   // header-agents S2 (SPEC-header-agents section 9): /api/strip's `headcount` - headcount.mjs counts, this reads what it counts over, on
@@ -1919,6 +1943,11 @@ data: ${JSON.stringify(l)}
         return rec(p, { kind: 'question', ev: 'answer', id: String(data.id), by: 'dashboard', data: { from: data.from } });
       }
       const id = String(data.id), q = st(p).items[id];
+      if (data.seen !== undefined) {   // inbox-thread S7: "Got it" - the owner read the reply that closed his thread (his seen on it: records.mjs)
+        const C = closingOf(q);
+        if (!C || C.seq !== data.seen) throw fail(409, `${id} has no such unread closing reply any more (you saw it, or a newer reply came). Reload.`);
+        return rec(p, { kind: 'question', ev: 'seen', id, by: 'dashboard', data: { seq: C.seq } });
+      }
       if (data.ruling !== undefined) {   // INBOX-REPLIES: the owner's one tap on the ruling the controller proposed from their words
         const P = rulingOf(q);
         if (!P || P.seq !== data.ruling) throw fail(409, `${id} has no such proposed ruling any more (a newer message or reply). Reload.`);
@@ -2155,27 +2184,25 @@ data: ${JSON.stringify(l)}
   // the snapshot read of a GET); a request over o.slowMs (1 s; the SSE streams excepted) and an event-loop stall over o.stallMs
   // (250 ms: every request waited that long) go to a ring of the last 100 (GET /api/timing) and <norn>/local/dash-timing-<port>.jsonl. A
   // stall names the requests that ran in its window: one of them blocked the loop (a sync build), or the box starved this process.
-  const timing = { slow: [], stalls: [], recent: [], writes: Promise.resolve(), lost: 0, error: null }, STALL_TICK = 100;
+  const timing = { slow: [], stalls: [], recent: [], writes: Promise.resolve(), lost: 0, error: null };
   // A-21: one file per listening port, so a second dashboard (a lane's own, a test's) never mixes into the live one's; before listen: the ring only
   const timingFile = () => { const port = server.address()?.port; return metaRootDir && port ? path.join(metaRootDir, 'local', `dash-timing-${port}.jsonl`) : null; };
   const noteTiming = (k, e) => { const a = timing[k]; a.push(e); if (a.length > 100) a.shift();
     const tf = timingFile();
     if (tf) timing.writes = timing.writes.then(() => fs.promises.appendFile(tf, JSON.stringify({ kind: k, ...e }) + '\n'))
       .catch(x => { timing.lost++; timing.error = String(x.message).slice(0, 200); }); };   // the ring keeps the entry; /api/timing says the file missed it
-  let tickAt = performance.now();
-  const stallTimer = setInterval(() => {
-    const now = performance.now(), gap = now - tickAt - STALL_TICK; tickAt = now;
-    if (gap <= (o.stallMs ?? 250)) return;
-    const from = now - gap - STALL_TICK, during = timing.recent.filter(r => r.t0 <= now && (r.t1 ?? now) >= from).map(r => r.url);
-    noteTiming('stalls', { at: new Date().toISOString(), ms: Math.round(gap), requests: [...new Set(during)].slice(0, 10) });
-  }, STALL_TICK);
-  stallTimer.unref();
+  // dash-speed S2: the loop delay, the budgets and the breaches (speedwatch.mjs); its loop histogram replaces the 100 ms stall timer,
+  // and a stall row still names the requests in flight (timing.recent). o.speedEvalMs 0 / o.speedClock: a test drives the evaluation
+  const speed = speedwatch({ file: metaRootDir ? path.join(metaRootDir, 'local', 'dash-speed.jsonl') : null, clock: o.speedClock, evalMs: o.speedEvalMs,
+    stallMs: o.stallMs, onStall: e => noteTiming('stalls', e), inFlight: () => timing.recent, rssMb: () => firstP() && policyOf(firstP()).dash_memory_mb });
   function timed(req, res) {
-    const r = { url: `${req.method} ${String(req.url).slice(0, 160)}`, t0: performance.now(), t1: null, prime: null };
-    timing.recent.push(r); if (timing.recent.length > 50) timing.recent.shift();
-    res.on('finish', () => { r.t1 = performance.now(); const ms = r.t1 - r.t0;
-      if (ms > (o.slowMs ?? 1000) && !String(res.getHeader('content-type') ?? '').startsWith('text/event-stream'))
-        noteTiming('slow', { at: new Date().toISOString(), url: r.url, ms: Math.round(ms), prime: r.prime === null ? null : Math.round(r.prime), status: res.statusCode }); });
+    const r = { url: `${req.method} ${String(req.url).slice(0, 160)}`, t0: performance.now(), t1: null, prime: null, bytes: null, snap: snap.getStore() };
+    timing.recent.push(r); if (timing.recent.length > 50) timing.recent.shift(); speed.check();
+    res.on('finish', () => { r.t1 = performance.now(); const ms = r.t1 - r.t0, sse = String(res.getHeader('content-type') ?? '').startsWith('text/event-stream'); speed.check();
+      if (ms > (o.slowMs ?? 1000) && !sse)
+        noteTiming('slow', { at: new Date().toISOString(), url: r.url, ms: Math.round(ms), prime: r.prime === null ? null : Math.round(r.prime), status: res.statusCode });
+      if (!sse && req.method === 'GET' && res.statusCode < 300) { const u = new URL(req.url, 'http://x');
+        speed.answer(routeKey(u.pathname, u.searchParams), { ms, bytes: r.bytes, ...countsOf(r.snap) }, u.pathname); } });
     return r;
   }
   // CI-46573686249: a closing dashboard serves nothing more. A connection kept alive past close() (its request was in flight) took the
@@ -2188,7 +2215,8 @@ data: ${JSON.stringify(l)}
     const tr = timed(req, res);
     const send = (status, data, type = 'application/json; charset=utf-8') => {
       res.setHeader('Server-Timing', `app;dur=${(performance.now() - tr.t0).toFixed(1)}${tr.prime === null ? '' : `, prime;dur=${tr.prime.toFixed(1)}`}`);
-      res.writeHead(status, { 'content-type': type }); res.end(type.startsWith('application/json') ? JSON.stringify(data) : data); };
+      const b = type.startsWith('application/json') ? JSON.stringify(data) : data; tr.bytes = Buffer.byteLength(b);
+      res.writeHead(status, { 'content-type': type }); res.end(b); };
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     try {
@@ -2212,6 +2240,8 @@ data: ${JSON.stringify(l)}
           await primeFor(route === '/api/projects' || want === 'all' ? projects : projects.filter(x => x.name === want));
           tr.prime = performance.now() - t;
         }
+        if (route === '/api/speed') { await speed.ready; return send(200, speed.view()); }   // every budget with its value, the open breaches
+        if (route === '/api/test/block' && o.testBlockMs) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(Number(url.searchParams.get('ms')) || 0, o.testBlockMs)); return send(200, { ok: true }); }   // test only: a loop block
         if (route === '/api/timing') return send(200, { slow: timing.slow, stalls: timing.stalls, slow_ms: o.slowMs ?? 1000, stall_ms: o.stallMs ?? 250, file: timingFile(), file_lost: timing.lost, file_error: timing.error });
         if (route === '/') return send(200, (await readA(path.join(DASH, 'index.html'))).replace('data-asset="wordmark"', `data-asset="wordmark"${(await existsA(path.join(ART, 'wordmark.png'))) ? ' src="/norn/art/wordmark.png"' : ''}`).replace('__TOKEN__', JSON.stringify(token)).replace('__BOOT__', JSON.stringify(boot)).replace('__REMOTE__', JSON.stringify(who.device ? { device: who.device.id, name: who.device.name } : null)), 'text/html; charset=utf-8');
         if (route === '/api/remote' && remote) return send(200, remoteView(who));
@@ -2374,10 +2404,10 @@ data: ${JSON.stringify(l)}
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => metaCli(args) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { closing = true; syncL?.stop(); feeds.close(); streams.close(); clearInterval(stallTimer); await timing.writes;
+  const close = async () => { closing = true; syncL?.stop(); feeds.close(); streams.close(); await speed.stop(); await timing.writes;
     for (const r of chatStreams) r.end();
     await Promise.all([...chats.values()].map(c => c.close())); if (acct.worker) await acct.worker.terminate().catch(() => {});
     await Promise.all([...insWorkers].map(w => w.terminate()));
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
-  return { server, token, boot, feeds, streams, close, staleMs: STALE_MS, accountRefresh: () => acct.running || accountRefresh() };
+  return { server, token, boot, feeds, streams, close, speed, staleMs: STALE_MS, accountRefresh: () => acct.running || accountRefresh() };
 }

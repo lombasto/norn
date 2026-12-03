@@ -223,3 +223,50 @@ test('chat: norn collide by tier - the cell of the case decides; the tap is the 
   assert.equal(tierOf('norn_cli', { args: ['collide', 'narrow', cov, '--why', 'w'] }, o), 1);
   assert.throws(() => cliPlan(['collide', 'fold', cov], o), /not on the chat's list/);
 });
+
+// controller-window S0 (PLAN sec. 4 "Never reachable from a chat"): the read tools are judged by real path; fake secrets only
+const secretTree = () => {
+  const s = mkTmp('meta-s0-', 'p'), root = path.join(path.dirname(path.dirname(s)), 'repo'), put = (f, t = 'x') => { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), t); };
+  put('src/a.txt'); put('local/budget.json', '{"fake":1}'); put('app/.env', 'FAKE=1'); put('home/.ssh/config'); put('keys/id_ed25519'); put('home/.claude/.credentials.json'); put('home/.codex/auth.json'); put('clean/b.txt');
+  return { s, root, f: x => path.join(root, x) };
+};
+const ask = async (ctx, tool_name, input) => JSON.parse(txt(await call(ctx, 'norn_approve', { tool_name, input })));
+
+test('S0 a Read of a file in a local folder from the chat is denied and says why', async () => {
+  const { s, f } = secretTree(), d = await ask(ctxOf(s), 'Read', { file_path: f('local/budget.json') });
+  assert.equal(d.behavior, 'deny'); assert.match(d.message, /local/); assert.match(d.message, /never reachable from a chat/);
+  for (const x of ['app/.env', 'home/.ssh/config', 'keys/id_ed25519', 'home/.claude/.credentials.json', 'home/.codex/auth.json']) assert.equal((await ask(ctxOf(s), 'Read', { file_path: f(x) })).behavior, 'deny', x);
+  // links resolved: a junction named innocently into the local folder is the local folder
+  fs.symlinkSync(f('local'), f('src/inner'), 'junction');
+  assert.equal((await ask(ctxOf(s), 'Read', { file_path: f('src/inner/budget.json') })).behavior, 'deny', 'a link into local/');
+});
+
+test('S0 a Grep whose path is a local folder is denied; a Grep or Glob over a parent that reaches a secret is denied too', async () => {
+  const { s, f, root } = secretTree(), ctx = ctxOf(s);
+  const g = await ask(ctx, 'Grep', { pattern: 'fake', path: f('local') });
+  assert.equal(g.behavior, 'deny'); assert.match(g.message, /local/);
+  assert.equal((await ask(ctx, 'Grep', { pattern: 'x', path: root })).behavior, 'deny', 'the repo root holds local/ and .env');
+  assert.equal((await ask(ctx, 'Glob', { pattern: '**/*', path: f('home') })).behavior, 'deny', 'home holds .ssh and credentials');
+  assert.equal((await ask(ctx, 'Glob', { pattern: 'local/*.json', path: root })).behavior, 'deny');
+  assert.equal((await ask(ctx, 'Glob', { pattern: '../local/*', path: f('clean') })).behavior, 'deny', 'a pattern that climbs out');
+  fs.symlinkSync(f('local'), f('clean/inner'), 'junction');
+  assert.equal((await ask(ctx, 'Grep', { pattern: 'x', path: f('clean') })).behavior, 'deny', 'a link inside the tree into local/');
+});
+
+test('S0 a Read inside the project is allowed (the input passes through)', async () => {
+  const { s, f } = secretTree(), ctx = ctxOf(s);
+  assert.deepEqual(await ask(ctx, 'Read', { file_path: f('src/a.txt'), limit: 5 }), { behavior: 'allow', updatedInput: { file_path: f('src/a.txt'), limit: 5 } });
+  assert.equal((await ask(ctx, 'Grep', { pattern: 'x', path: f('src') })).behavior, 'allow');
+  assert.equal((await ask(ctx, 'Glob', { pattern: '**/*.txt', path: f('src') })).behavior, 'allow');
+});
+
+test('S0 a Settings change of chat_raw_shell from the chat is refused outright, not behind a card', async () => {
+  const s = mkTmp('meta-s0-', 'p');
+  for (const value of ['on', 'ask']) {
+    const r = await call(ctxOf(s), 'norn_settings', { set: { key: 'chat_raw_shell', value } });
+    assert.ok(r.isError); assert.match(txt(r), /chat_raw_shell/); assert.match(txt(r), /not the chat's to change/);
+  }
+  assert.ok(!fs.existsSync(approvalsDir(s)), 'no card');
+  assert.equal(tierOf('norn_settings', { set: { key: 'policy.pr.auto_merge', value: true } }), 3);
+  assert.equal(tierOf('norn_settings', { get: ['chat_raw_shell'] }), 0, 'reading it stays allowed');
+});

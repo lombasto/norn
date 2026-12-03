@@ -13,7 +13,8 @@ import { loadProject } from '../engine/lib/config.mjs';
 import { record, recordsFile } from '../engine/lib/records.mjs';
 import { standingRuns } from '../engine/lib/standing.mjs';
 import { tokensOf, TOKEN_METHOD } from '../engine/lib/tokens.mjs';
-import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands } from '../engine/lib/instructions.mjs';
+import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX } from '../engine/lib/instructions.mjs';
+import { profileOf } from '../engine/lib/launchpolicy.mjs';
 import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { guardRows, guardView } from '../engine/lib/guardview.mjs';
@@ -326,4 +327,37 @@ ${slow ?? await loopReport(step)}`); assert.equal(o.sw, o.w, `open file at 390 (
     try { ws?.close(); } catch { /* closed */ }
     await killTree(child); await killProfileProcs(profile); await removeProfile(profile); await app.close();
   }
+});
+
+// ---------- standing-context S1: the safety net (called but dropped) and the honest start-up number ----------
+const USED = (o = {}) => ({ role: 'worker', sessions: 191, tools: { Bash: { calls: 9991, sessions: 191 }, Skill: { calls: 1, sessions: 1 }, ScheduleWakeup: { calls: 5, sessions: 2 }, Agent: { calls: 15, sessions: 4 } },
+  skills: { 'superpowers:systematic-debugging': { calls: 1, sessions: 1 } }, subagents: { 'web-fetch': { calls: 6, sessions: 6 }, 'general-purpose': { calls: 8, sessions: 8 } }, mcp: {}, ...o });
+const S1 = used => ({ roles: [{ key: 'worker', role: 'worker', family: 'claude', runs: 191 }, { key: 'checkin', role: 'checkin', family: 'claude', runs: 230 }], parts: {}, window_days: 7, used });
+const lean = profileOf({ launch: { roles: { x: 'lean' } } }, 'x');
+
+test('suggest dropped-but-used: a full role lists what a lean what-if drops of its calls; a role whose profile drops skills and called Skill X gets one row; nothing called, nothing listed', () => {
+  const none = { rows: [], paras: new Map(), perDay: new Map(), profiles: { worker: { name: 'full' }, checkin: { name: 'full' }, lean } };
+  const s = suggest({ ...none, standing: S1({ worker: USED(), checkin: USED({ role: 'checkin', sessions: 230, tools: { Bash: { calls: 2548, sessions: 227 } }, skills: {}, subagents: {} }) }) });
+  const d = s.filter(x => x.class === 'dropped-but-used');
+  assert.deepEqual(d.map(x => `${x.role} ${x.what} ${x.name}`).sort(), ['worker skill superpowers:systematic-debugging', 'worker tool ScheduleWakeup'], JSON.stringify(d));
+  assert.ok(d.every(x => x.what_if === 'lean' && x.saved_per_day === 0 && /lean/.test(x.why) && x.path === null), 'a what-if row: no saving, the profile it was checked against');
+  assert.equal(s[0].class, 'dropped-but-used', 'the safety rows come before every tightening row');
+  assert.ok(TIGHTEN_FIX['dropped-but-used']?.title, 'the Slop page has its batch title');
+  // a role already on a profile that drops skills: checked against that profile, not a what-if
+  const tight = suggest({ ...none, profiles: { ...none.profiles, worker: { name: 'tight', skills: false } },
+    standing: S1({ worker: USED({ tools: { Bash: { calls: 40, sessions: 3 }, Skill: { calls: 2, sessions: 2 } }, skills: { 'kestrel-tests': { calls: 2, sessions: 2 } }, subagents: {} }) }) });
+  const t = tight.filter(x => x.class === 'dropped-but-used');
+  assert.equal(t.length, 1, JSON.stringify(t)); assert.deepEqual([t[0].what, t[0].name, t[0].what_if], ['skill', 'kestrel-tests', null]);
+  assert.match(formatSuggest({ project: 'kestrel', suggest: tight }), /dropped-but-used.*\n.*kestrel-tests/);
+  assert.deepEqual(suggest({ ...none, standing: S1({ worker: USED({ tools: {}, skills: {}, subagents: {} }) }) }).filter(x => x.class === 'dropped-but-used'), [], 'nothing called, nothing listed');
+  assert.deepEqual(suggest({ ...none, standing: S1(undefined) }).filter(x => x.class === 'dropped-but-used'), []);
+});
+
+test('the measured header shows start-up beside turn 1; the text lists the called-but-dropped rows', () => {
+  const m = { method: 'm', window_days: 7, roles: [{ key: 'checkin', role: 'checkin', family: 'claude', runs: 230, measured: 230, median_turn1: 38500, median_startup: 58300, median_create1: 1000, median_turns: 14, cache_read: 1e8 }], parts: {} };
+  const txt = formatMeasured(m).join('\n');
+  assert.match(txt, /turn 1 +~38\.5k +start-up +~58\.3k/);
+  const v = { ...VIEW, measured: m, suggest: [{ id: 'S-d1', class: 'dropped-but-used', role: 'worker', key: 'worker', calls: 1, sessions: 1, of: 191, what: 'skill', name: 'superpowers:systematic-debugging', what_if: 'lean', path: null, file: 'launch profile (worker)', head: 'worker: skill superpowers:systematic-debugging', tokens: 0, loads_per_day: 0, saved_per_day: 0, why: 'lean drops it', action: 'keep it', owner_file: false }],
+    findings: [] };
+  assert.match(formatInstructions(v), /Called but dropped[^\n]*\n +worker +skill +superpowers:systematic-debugging +\(what-if lean\)/);
 });
