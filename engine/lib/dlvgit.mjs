@@ -2,6 +2,7 @@
 // native-touching paths. Read-only git, batched: a warm scan is ONE `for-each-ref`; everything else is cached by commit ids
 // (merged sets by main sha, behind counts by tip + main, native paths by tip). Node built-ins only; no records import.
 import { boundedSync } from './bounded.mjs';
+import { ownRevs } from './gitfacts.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -249,9 +250,9 @@ export function refTip(repo, branch, { remote = 'origin', git = makeGit() } = {}
  * landed). Not used: "a merge commit naming the branch" (a branch name is reused across rounds - R1 / R2 of meta-plan - so it would
  * count an older round's merge).
  */
-// rule 5: main..head holds merge commits only, each with exactly the tree git's merge of its two parents gives (no conflict, no edit)
+// rule 5: head has no own commit past main (gitfacts ownRevs), only merge commits, each with exactly the tree git's merge of its two parents gives (no conflict, no edit)
 function onlyCleanMerges(repo, head, base, git) {
-  const own = git(repo, ['rev-list', '--no-merges', '--count', `${base}..${head}`], { allowFail: true });
+  const own = git(repo, ['rev-list', '--count', ...ownRevs(head, base)], { allowFail: true });
   if (own === null || Number(own.trim()) !== 0) return false;
   const merges = String(git(repo, ['rev-list', '--merges', '--parents', `${base}..${head}`], { allowFail: true }) ?? '').split('\n').filter(Boolean);
   if (!merges.length) return false;
