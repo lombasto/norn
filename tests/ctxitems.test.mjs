@@ -169,8 +169,99 @@ test('cells: per role and launch profile - N, the median, the range, per model; 
   assert.equal(its.runs, 5, 'M = the runs with an item set');
   assert.deepEqual(Object.fromEntries(its.items.map(x => [x.name, x.loaded_in])), { Bash: 5, Read: 5, Agent: 1, Skill: 1 });
   assert.equal(s.parts.worker.run, 6, 'the split is the newest run with items'); assert.equal(s.parts.worker.profile, 'lean');
-  assert.deepEqual(roleItems([]), { runs: 0, n: 0, items: [] });
+  assert.deepEqual([roleItems([]).runs, roleItems([]).n, roleItems([]).items], [0, 0, []]);
   // a Codex run: turn 1, no split
   const cx = standingSummary([{ id: 9, role: 'worker', family: 'codex', profile: null, turn1: 9000, created: 'x', day: '2026-11-13', items: null }]);
   assert.equal(cx.roles[0].key, 'worker (codex)'); assert.equal(cx.roles[0].median_turn1, 9000); assert.equal(cx.roles[0].split, 'none'); assert.equal(cx.parts['worker (codex)'], undefined);
+});
+
+// ---------- S3: use and cost (PLAN 3.1, 3.3, 3.4) ----------
+// A hand-built window of one role, 14 days: a lean cell of 4 ended runs (+ 1 live: loaded, its calls unknown) and a full cell of 2. Each
+// set's weights add up to its turn 1, so an item's tokens = its weight. The table below is worked out by hand from these numbers.
+const item = (kind, name, w, source = 'built-in', part = 'base') => ({ kind, name, source, part, chars: w * 4, w });
+const LEAN = [item('tool', 'tool Bash', 4000), item('tool', 'tool PowerShell', 3000), item('tool', 'Skill', 1000, 'built-in', 'skills'), item('skill', 'heron-notes', 500, 'user', 'skills'),
+  item('agent type', 'Explore', 500, 'built-in', 'agents'), item('deferred tool', 'Monitor', 100), item('MCP server', 'claude.ai Lantern', 900, 'connector (claude.ai)', 'mcp'),
+  item('instruction file', 'C:/made/up/CLAUDE.md', 2000, 'this worktree', 'claude_md'), item('prompt part', 'system prompt', 8000, 'harness')];   // 20,000
+const FULL = [...LEAN, item('tool', 'Agent', 5000, 'built-in', 'agents'), item('skill', 'otter:brainstorm', 3000, 'otter@made-up-market', 'plugins'), item('MCP server state', 'heron-db', 1000, 'user', 'mcp'),
+  item('hook', 'SessionStart:startup', 1000, 'otter@made-up-market', 'hooks'), item('MCP tool', 'mcp__quill__ink', 10000, 'user', 'mcp')];   // 40,000
+const useRun = (id, profile, used, unit_usd, o = {}) => ({ id, role: 'worker', family: 'claude', profile, turn1: profile === 'full' ? 40000 : 20000, model: 'claude-opus-5-5', created: `2026-11-1${id}T08:00:00Z`, day: `2026-11-1${id}`,
+  items: { method: 'request', items: profile === 'full' ? FULL : LEAN }, used, unit_usd, cache_read: 1, ...o });
+const USE_RUNS = [
+  useRun(1, 'lean', { 'tool:Bash': 10, 'tool:PowerShell': 2, 'tool:ToolSearch': 1, 'tool:Monitor': 2 }, 0.001),
+  useRun(2, 'lean', { 'tool:Bash': 5 }, 0.002),
+  useRun(3, 'full', { 'tool:Bash': 3, 'tool:Agent': 1, 'agent:Explore': 1 }, 0.0005),
+  useRun(4, 'lean', { 'tool:Bash': 7 }, 0.003),
+  useRun(5, 'full', { 'tool:Bash': 4, 'tool:Skill': 2, 'skill:otter:brainstorm': 2 }, 0.0015),
+  useRun(6, 'lean', { 'tool:Bash': 1, 'mcp:claude_ai_Lantern': 3 }, 0.004),
+  useRun(7, 'lean', null, null, { live: true })];
+// lean (4 ended runs, 20,000 each): never called = Skill 1,000 + Explore 500 + heron-notes 500 = 2,000 per run = 10 % of turn 1;
+//   rarely (called in 1 of 4) = PowerShell (2 calls), claude.ai Lantern (3), Monitor (2); Bash 4 of 4; the file and the prompt part are no call kind.
+//   $ per week (14 days -> x 0.5): 2,000 x (0.001 + 0.002 + 0.003 + 0.004) x 0.5 = 10.00; per 1k standing tokens 0.01 x 1000 x 0.5 = 5.000; standing 20,000 x 0.01 x 0.5 = 100.00
+// full (2 runs, 40,000 each): never = mcp__quill__ink 10,000 + PowerShell 3,000 + heron-db 1,000 + Lantern 900 + heron-notes 500 + Monitor 100 = 15,500 = 38.75 %;
+//   Agent, Explore, Skill, otter:brainstorm called in 1 of 2 (50 %: not rare); the hook is no call kind.
+//   $ per week 15,500 x 0.002 x 0.5 = 15.50; per 1k 0.002 x 1000 x 0.5 = 1.000; standing 40,000 x 0.002 x 0.5 = 40.00
+// the role: 6 runs, (4 x 2,000 + 2 x 15,500) / 6 = 6,500 per run, 39,000 / 160,000 = 24.375 % of turn 1 (0.2438), 10.00 + 15.50 = 25.50 a week
+test('use: a hand-built window - per cell and item loaded_in / called_in / calls; per cell and role the never-called tokens, share and $ per week; rarely called apart', () => {
+  const r = roleItems(USE_RUNS, { days: 14 }), by = n => r.items.find(x => x.name === n);
+  assert.equal(r.runs, 7, 'M = every run with an item set (the live one too)');
+  assert.deepEqual([by('tool Bash').loaded_in, by('tool Bash').called_in, by('tool Bash').calls], [7, 6, 30]);
+  assert.deepEqual(by('tool Bash').cells, { lean: [4, 4, 23], full: [2, 2, 7] }, 'per cell: [loaded_in, called_in, calls] over its ended runs');
+  assert.deepEqual(by('claude.ai Lantern').cells, { lean: [4, 1, 3], full: [2, 0, 0] }, 'an MCP server is called by mcp__<server>__ (claude.ai Lantern = claude_ai_Lantern)');
+  assert.deepEqual(by('Monitor').cells, { lean: [4, 1, 2], full: [2, 0, 0] }, 'a deferred tool by its name');
+  assert.deepEqual(by('otter:brainstorm').cells, { full: [2, 1, 2] }); assert.deepEqual(by('Explore').cells, { lean: [4, 0, 0], full: [2, 1, 1] });
+  assert.deepEqual(by('heron-db').cells, { full: [2, 0, 0] }, 'an MCP server state note by its server');
+  assert.deepEqual([by('system prompt').called_in, by('system prompt').calls, by('SessionStart:startup').called_in], [null, null, null], 'no call kind: no calls');
+  const u = r.use, cell = p => u.cells.find(c => c.profile === p), names = xs => xs.map(x => x.name);
+  const lean = cell('lean'), full = cell('full');
+  assert.deepEqual([lean.runs, lean.never_tokens, lean.share, lean.usd_week, lean.rate_1k_week, lean.standing_usd_week], [4, 2000, 0.1, 10, 5, 100]);
+  assert.deepEqual(names(lean.never), ['Skill', 'Explore', 'heron-notes']);
+  assert.deepEqual(lean.never[0], { kind: 'tool', name: 'Skill', source: 'built-in', tokens: 1000, loaded_in: 4 });
+  assert.deepEqual(lean.rarely.map(x => [x.name, x.tokens, x.called_in, x.calls]), [['tool PowerShell', 3000, 1, 2], ['claude.ai Lantern', 900, 1, 3], ['Monitor', 100, 1, 2]], 'rarely called: listed apart, not counted');
+  assert.deepEqual([full.runs, full.never_tokens, full.share, full.usd_week, full.rate_1k_week, full.standing_usd_week], [2, 15500, 0.3875, 15.5, 1, 40]);
+  assert.deepEqual(names(full.never), ['mcp__quill__ink', 'tool PowerShell', 'heron-db', 'claude.ai Lantern', 'heron-notes', 'Monitor']);
+  assert.deepEqual(full.rarely, []);
+  assert.deepEqual([u.runs, u.never_tokens, u.share, u.usd_week], [6, 6500, 0.2438, 25.5], 'the role: every ended run by its own cell\'s never-called set');
+  // the summary carries the role's figures (no list), the items part the lists
+  const s = standingSummary(USE_RUNS, { days: 14 }), w = s.roles.find(x => x.key === 'worker');
+  assert.deepEqual(w.never, { runs: 6, never_tokens: 6500, share: 0.2438, usd_week: 25.5 });
+  assert.deepEqual(s.items.worker.use, u);
+  assert.deepEqual(roleItems([]).use, { runs: 0, never_tokens: 0, share: 0, usd_week: 0, cells: [] });
+});
+
+test('use: a run\'s calls by item (main chain, its side chain and its subagents; select: counts for the deferred tool) and the cost of one standing token ride in its record', () => {
+  const h = homeWith(), st = mkTmp('ctxi-use-'), pdir = path.join(path.dirname(st), 'projects-' + path.basename(st)), inv = inventoryOf(h.home);
+  const r1 = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', lane: 'water', session_id: 'u1', kind: 'worker', launch_profile: 'lean' } }, { now: () => new Date('2026-11-13T09:00:00Z'), run: null });
+  const f = transcript(pdir, 'u1', h), tu = (id, name, input) => ({ type: 'tool_use', id, name, input });
+  fs.appendFileSync(f, [
+    L({ type: 'assistant', timestamp: '2026-11-13T10:05:00.000Z', requestId: 'q3', message: { id: 'm3', model: 'claude-opus-5-5', content: [tu('t3', 'ToolSearch', { query: 'select:Monitor,TaskStop' }), tu('t4', 'Skill', { skill: 'otter:brainstorm' }),
+      tu('t5', 'Agent', { subagent_type: 'Explore', prompt: 'x' }), tu('t6', 'mcp__claude_ai_Lantern__lamp_on', {}), tu('t7', 'ToolSearch', { query: 'lamp' })],
+      usage: { input_tokens: 0, cache_creation_input_tokens: 100, cache_read_input_tokens: 22002, output_tokens: 10, cache_creation: { ephemeral_5m_input_tokens: 100, ephemeral_1h_input_tokens: 0 } } } }),
+    L({ type: 'assistant', timestamp: '2026-11-13T10:06:00.000Z', isSidechain: true, requestId: 'q4', message: { id: 'm4', model: 'claude-opus-5-5', content: [tu('t8', 'Grep', { pattern: 'p' })], usage: { input_tokens: 5, cache_read_input_tokens: 900000, output_tokens: 1 } } }),
+    L({ type: 'assistant', timestamp: '2026-11-13T10:07:00.000Z', requestId: 'q5', message: { id: 'm5', model: '<synthetic>', content: [{ type: 'text', text: 'x' }], usage: { input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 } } })].join('\n') + '\n');
+  w(path.join(pdir, 'proj-x', 'u1', 'subagents', 'agent-a1.jsonl'), [
+    L({ type: 'assistant', timestamp: '2026-11-13T10:05:30.000Z', isSidechain: true, requestId: 's1', message: { id: 'n1', model: 'claude-haiku-5-5', content: [tu('s1', 'WebFetch', { url: 'u' }), tu('s2', 'WebFetch', { url: 'v' })], usage: { input_tokens: 9, output_tokens: 1 } } }),
+    L({ type: 'assistant', timestamp: '2026-11-13T10:05:40.000Z', isSidechain: true, requestId: 's2', message: { id: 'n2', model: 'claude-haiku-5-5', content: [tu('s3', 'Bash', { command: 'ls' })], usage: { input_tokens: 9, output_tokens: 1 } } })].join('\n') + '\n');
+  const id = r1.id ?? r1.run ?? r1;
+  record(st, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done', transcript: f, usage: { cache_read_input_tokens: 54002 } } }, { now: () => new Date('2026-11-13T11:00:00Z'), run: id });
+  const rebuild = () => standingRuns(st, { executors: {} }, { projectsDir: pdir, now: Date.parse('2026-11-13T12:00:00Z'), days: 7, store: openStore(st), inventory: inv });
+  const [a] = rebuild();
+  assert.deepEqual(a.used, { 'tool:Bash': 2, 'tool:ToolSearch': 2, 'tool:Monitor': 1, 'tool:TaskStop': 1, 'tool:Skill': 1, 'skill:otter:brainstorm': 1, 'tool:Agent': 1, 'agent:Explore': 1,
+    'tool:mcp__claude_ai_Lantern__lamp_on': 1, 'mcp:claude_ai_Lantern': 1, 'tool:Grep': 1, 'tool:WebFetch': 2 }, 'main chain + side chain + subagent file');
+  assert.deepEqual(a.calls.tools, { Bash: 1, ToolSearch: 2, Skill: 1, Agent: 1 }, 'the main-chain calls (toolsUsed) are unchanged');
+  // one standing token (P = 22,002) through the main chain's 3 priced calls at Opus 5.5 ($/M: read 0.2, input 4; write 1 h x2, 5 m x1.25):
+  // m1 10,000 read + 12,002 written (1 h) = 2,000 + 96,016; m2 22,000 read + 2 written (1 h) = 4,400 + 16; m3 22,002 read = 4,400.4 -> 106,832.4 / 1e6 / 22,002
+  // (the side chain's and the subagent's calls carry their own context; the synthetic message is no API call)
+  assert.ok(Math.abs(a.unit_usd * 22002 - 0.1068324) < 1e-9, `unit ${a.unit_usd * 22002}`);
+  const recs = fs.readFileSync(path.join(ctxStoreDir(st), 'runs.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.deepEqual(recs.at(-1).used, a.used); assert.equal(recs.at(-1).unit_usd, a.unit_usd);
+  const b = readsUnder(pdir, rebuild);
+  assert.equal(b.reads, 0, 'a rebuild reads no transcript: calls and cost come from the record');
+  assert.deepEqual([b.out[0].used, b.out[0].unit_usd], [a.used, a.unit_usd]);
+  const its = standingSummary(b.out).items.worker.items, x = (k, n) => its.find(i => i.kind === k && i.name === n);
+  assert.deepEqual([x('skill', 'otter:brainstorm').called_in, x('agent type', 'Explore').calls, x('MCP server', 'claude.ai Lantern').calls, x('deferred tool', 'mcp__claude_ai_Lantern__lamp_on').calls], [1, 1, 1, 1]);
+  assert.deepEqual([x('tool', 'tool Read').called_in, x('tool', 'tool Bash').calls], [0, 2]);
+  // a record of the store's older format (no calls by item) is measured again, once
+  const old = path.join(ctxStoreDir(st), 'runs.jsonl'), lines = fs.readFileSync(old, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  fs.writeFileSync(old, lines.map(({ v: _v, used: _u, unit_usd: _c, ...rest }) => JSON.stringify(rest)).join('\n') + '\n');
+  assert.ok(readsUnder(pdir, rebuild).reads > 0, 'an older record is not trusted'); assert.equal(readsUnder(pdir, rebuild).reads, 0, 'its new record is');
 });
