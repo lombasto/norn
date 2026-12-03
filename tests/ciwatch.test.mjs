@@ -1,5 +1,7 @@
 // META-CIWATCH: a red CI run on the project's main is a gate fact (wakes the check-in once per red run) and a level-triggered
-// digest row (run, sha, failing tests) that leaves only when a LATER run on main is green. Injected gh, temp state only.
+// digest row (run, sha, failing tests) that leaves only when a LATER run on main is green. A project without ci.workflow (a monorepo's
+// workflow is named after its project) gets it from the repo's workflow list. ciJunit: a CI run's norn-junit artifact becomes case-log
+// rows marked ci, a bounded number per call. Injected gh, temp state only; the junit is tests/fixtures/pytest-junit's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +12,10 @@ import { checkinGate, noteCheckin } from '../engine/lib/gate.mjs';
 import { gateProbes } from '../engine/lib/tick.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
-import { ciMain, ciProbe, redRun, failedTests, CI_TTL_MS } from '../engine/lib/ciwatch.mjs';
+import { ciMain, ciProbe, projectCi, redRun, failedTests, pickWorkflow, ciJunit, fromProject, junitMemoFile, CI_TTL_MS } from '../engine/lib/ciwatch.mjs';
+import { ciMainLine } from '../engine/lib/status.mjs';
+import { caseLog } from '../engine/lib/testcache.mjs';
+import { readJunit } from '../engine/lib/junit.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const tmp = p => mkTmp(p);
@@ -31,6 +36,7 @@ function fakeGh(runs, { log = LOG } = {}) {
     g.calls.push(args.slice(0, 2).join(' '));
     if (args[0] === 'run' && args[1] === 'list') return JSON.stringify(g.runs);
     if (args[0] === 'run' && args[1] === 'view') { assert.ok(args.includes('--log-failed')); return log; }
+    if (args[0] === 'workflow' && args[1] === 'list') return JSON.stringify([{ name: 'CI', path: '.github/workflows/ci.yml', state: 'active' }]);
     throw new Error('unexpected gh ' + args.join(' '));
   };
   g.runs = runs; g.calls = [];
@@ -56,7 +62,7 @@ test('failedTests: the ci-suite NEW RED lines (file :: name), else the node runn
 test('ciMain: one gh call per call at most - the list once per 10 min, the failed log once per red run; gh absent = no red, never a throw', () => {
   const t = tmp('meta-ciw-'), cacheFile = path.join(t, 'ci-main.json');
   const gh = fakeGh([run(42667438887, 'failure', '2026-11-09T17:43:00Z'), run(42663820965, 'success', '2026-11-09T17:00:00Z')]);
-  const o = { repo: 'example/norn', cacheFile, gh };
+  const o = { repo: 'example/norn', workflow: 'ci.yml', cacheFile, gh };
   let c = ciMain({ ...o, now: min(0) });
   assert.deepEqual(gh.calls, ['run list']);
   assert.equal(c.red.databaseId, 42667438887); assert.equal(c.red.seen, min(0).toISOString(), 'first seen = when Norn first read it red');
@@ -161,4 +167,118 @@ test('CHECKIN 2d: a synced check-in looks at the other homes before it queues a 
   const end = ck.findIndex((l, i) => i > at && l.startsWith('## '));
   const d = ck.slice(at, end < 0 ? undefined : end).join('\n');
   for (const s of ['runs --homes', 'claim list', 'role:controller@', 'META stop', 'DEC-a-673']) assert.ok(d.includes(s), `2d names ${s}`);
+});
+
+// ci-junit-tests: a monorepo project's workflow is named after the project, not ci.yml. Before the fix the call asked for ci.yml and gh
+// answered 404 (STATUS: "CI main: unknown", ci-main.json error "gh exited 1"); now the workflow comes from the repo's workflow list
+function monoGh(runs) {
+  const g = args => {
+    g.calls.push(args.slice(0, 2).join(' '));
+    if (args[0] === 'workflow' && args[1] === 'list') return JSON.stringify([{ name: 'web', path: '.github/workflows/web.yml', state: 'active' }, { name: 'kiln', path: '.github/workflows/kiln.yml', state: 'active' }]);
+    if (args[0] === 'run' && args[1] === 'list') {
+      const wf = args[args.indexOf('--workflow') + 1];
+      if (wf !== 'kiln.yml') throw new Error(`gh exited 1: HTTP 404: workflow ${wf} not found on the default branch`);
+      return JSON.stringify(runs);
+    }
+    throw new Error('unexpected gh ' + args.join(' '));
+  };
+  g.calls = [];
+  return g;
+}
+test('a monorepo project without ci.workflow: the workflow named after its folder is read (the 404 on ci.yml is gone); resolved once', () => {
+  const state = path.join(tmp('meta-ciwm-'), 'state', 'kiln-p'), gh = monoGh([run(5, 'success', '2026-11-09T17:50:00Z')]);
+  const p = { name: 'kiln-p', subdir: 'kiln', state, ci: { repo: 'o/mono', branch: 'main', gh } };
+  const c = projectCi(p, min(0));
+  assert.equal(c.error, undefined); assert.equal(c.workflow, 'kiln.yml'); assert.equal(c.latest.databaseId, 5);
+  assert.deepEqual(gh.calls, ['workflow list', 'run list']);
+  projectCi(p, new Date(T0 + CI_TTL_MS));
+  assert.deepEqual(gh.calls.slice(2), ['run list'], 'the workflow is kept in ci-main.json: no second workflow list');
+  // the STATUS line (it knows the project's name, not its folder) reads the same cache
+  assert.match(ciMainLine({ ...p.ci, name: p.name, cacheFile: path.join(state, 'ci-main.json'), now: new Date(T0 + CI_TTL_MS + 60000) }), /^CI main: success 5abcdef0/);
+  // the old call, reproduced: ci.yml asked of a repo that has none -> the error names gh's own reason
+  const old = ciMain({ repo: 'o/mono', workflow: 'ci.yml', cacheFile: path.join(state, 'old.json'), gh: monoGh([]), now: min(0) });
+  assert.match(old.error, /gh exited 1: HTTP 404: workflow ci\.yml not found/);
+  // nothing fits: the error says to set ci.workflow, and lists what there is
+  const none = ciMain({ repo: 'o/mono', name: 'other', cacheFile: path.join(state, 'none.json'), gh: monoGh([]), now: min(0) });
+  assert.match(none.error, /no workflow of o\/mono is named ci\.yml or after the project \(web\.yml, kiln\.yml\): set ci\.workflow/);
+});
+
+test('pickWorkflow: a hint (file or name) first, else ci.yml, else the only active one, else null; disabled ones do not count', () => {
+  const wf = (file, name = file.replace(/\.ya?ml$/, ''), state = 'active') => ({ name, path: `.github/workflows/${file}`, state });
+  assert.equal(pickWorkflow([wf('ci.yml'), wf('kiln.yml')], ['kiln', 'kiln-p']), 'kiln.yml');
+  assert.equal(pickWorkflow([wf('ci.yml'), wf('build.yaml', 'kiln-p')], ['kiln', 'kiln-p']), 'build.yaml', 'by its name');
+  assert.equal(pickWorkflow([wf('ci.yml'), wf('pr.yml')], ['norn']), 'ci.yml');
+  assert.equal(pickWorkflow([wf('only.yml')], ['x']), 'only.yml');
+  assert.equal(pickWorkflow([wf('a.yml'), wf('b.yml')], ['x']), null);
+  assert.equal(pickWorkflow([wf('x.yml', 'x', 'disabled_manually'), wf('b.yml')], ['x']), 'b.yml');
+});
+
+// ---------- ciJunit: the CI runs' junit -> the case log ----------
+const JUNIT = fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'pytest-junit', 'junit.xml'), 'utf8');
+const ciRun = (id, o = {}) => ({ databaseId: id, headSha: `${id}cafe`, headBranch: o.branch ?? 'main', event: o.event ?? 'push', status: o.status ?? 'completed', conclusion: o.status ? '' : 'success',
+  createdAt: `2026-11-09T1${id % 10}:00:00Z`, updatedAt: `2026-11-09T1${id % 10}:20:00Z` });
+// a fake gh for the sync: run list answers `runs` (newest first); run download writes the fixture junit for the ids in `arts`, else
+// gh's own "no valid artifacts" error; down = gh failing on a download
+function junitGh(runs, arts, { xml = JUNIT } = {}) {
+  const g = args => {
+    g.calls.push(args.slice(0, 3).join(' '));
+    if (args[0] === 'workflow') return JSON.stringify([{ name: 'kiln', path: '.github/workflows/kiln.yml', state: 'active' }]);
+    if (args[0] === 'run' && args[1] === 'list') { assert.ok(!args.includes('--branch'), 'main and pull requests: no branch filter'); return JSON.stringify(g.runs); }
+    if (args[0] === 'run' && args[1] === 'download') {
+      if (g.down) throw new Error('gh exited 1: HTTP 502');
+      assert.equal(args[args.indexOf('--name') + 1], 'norn-junit');
+      const dir = args[args.indexOf('--dir') + 1]; g.dirs.push(dir);
+      assert.ok(path.resolve(dir).startsWith(path.resolve(os.tmpdir())), 'downloaded under the OS temp folder, never a repo');
+      if (!arts.includes(Number(args[2]))) throw new Error('gh exited 1: no valid artifacts found to download');
+      fs.writeFileSync(path.join(dir, 'junit.xml'), xml); return '';
+    }
+    throw new Error('unexpected gh ' + args.join(' '));
+  };
+  Object.assign(g, { runs, calls: [], dirs: [], down: false });
+  return g;
+}
+test('ciJunit: a CI run\'s norn-junit artifact -> case-log rows marked ci (run, sha, branch, event), at the run\'s end; the temp folder goes', () => {
+  const d = tmp('meta-cij-'), state = path.join(d, 'state', 'kiln-p'), cacheDir = path.join(d, 'state', 'testcache');
+  const gh = junitGh([ciRun(42, { event: 'pull_request', branch: 'fix-x' })], [42]);
+  const r = ciJunit({ repo: 'o/mono', name: 'kiln-p', state, cacheDir, gh, now: min(0) });
+  assert.deepEqual([r.workflow, r.read, r.none, r.waiting, r.error], ['kiln.yml', [{ run: 42, rows: 3 }], [], 0, undefined]);
+  const rows = caseLog(cacheDir);
+  assert.deepEqual(rows.map(x => [x.id, x.ok]), [['tests/test_a.py::test_plain', true], ['tests/test_a.py::TestCalc::test_method', true], ['tests/test_a.py::test_param', false]]);
+  assert.deepEqual(rows[0], { at: '2026-11-09T12:20:00Z', run: null, state: 'kiln-p', file: 'tests/test_a.py', id: 'tests/test_a.py::test_plain', ms: 1, ok: true,
+    ci: { run: 42, sha: '42cafe', branch: 'fix-x', event: 'pull_request' } });
+  assert.ok(gh.dirs.length === 1 && !fs.existsSync(gh.dirs[0]), 'the download folder is removed');
+  assert.equal(JSON.parse(fs.readFileSync(junitMemoFile(state), 'utf8')).runs[42].how, 'read');
+});
+
+test('ciJunit: newest first, at most 3 per call; only completed runs of main or a pull request; a run without the artifact is remembered, gh down is retried', () => {
+  const d = tmp('meta-cijb-'), state = path.join(d, 'state', 'kiln-p'), cacheDir = path.join(d, 'state', 'testcache');
+  const gh = junitGh([ciRun(9, { status: 'in_progress' }), ciRun(8), ciRun(7, { branch: 'feature' }), ciRun(6, { event: 'pull_request', branch: 'fix-y' }), ciRun(5), ciRun(4), ciRun(3)], [8, 6, 4, 3]);
+  const o = { repo: 'o/mono', name: 'kiln-p', state, cacheDir, gh };
+  let r = ciJunit({ ...o, now: min(0) });
+  assert.deepEqual([r.read.map(x => x.run), r.none, r.waiting], [[8, 6], [5], 2], 'newest first: 8, 6 read, 5 has no artifact; 9 is running, 7 is another branch');
+  assert.equal(gh.calls.filter(c => c.startsWith('run download')).length, 3, 'three downloads in one call');
+  gh.down = true;
+  r = ciJunit({ ...o, now: min(10) });
+  assert.match(r.error, /^run 4: gh exited 1: HTTP 502/); assert.equal(r.waiting, 2, 'not remembered: read again next time');
+  assert.equal(JSON.parse(fs.readFileSync(junitMemoFile(state), 'utf8')).error, r.error, 'the memory says why (the Tests tab\'s empty line reads it)');
+  gh.down = false;
+  r = ciJunit({ ...o, now: min(20) });
+  assert.deepEqual([r.read.map(x => x.run), r.none, r.waiting, r.error], [[4, 3], [], 0, undefined]);
+  const before = gh.calls.length;
+  r = ciJunit({ ...o, now: min(30) });
+  assert.deepEqual([r.read, r.none, r.waiting], [[], [], 0]);
+  assert.deepEqual(gh.calls.slice(before), ['run list --repo'], 'every run read or remembered: no download');
+  assert.deepEqual([...new Set(caseLog(cacheDir).map(x => x.ci.run))], [8, 6, 4, 3], 'each read run once');
+  // a run that falls out of the listed window is dropped from the memory (it cannot come back)
+  gh.runs = gh.runs.slice(0, 4);
+  ciJunit({ ...o, now: min(40) });
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(junitMemoFile(state), 'utf8')).runs).sort(), ['6', '8']);
+});
+
+test('fromProject: a junit written from the monorepo top (<folder>/tests/...) is keyed from the project folder, as cases.json is', () => {
+  const rows = readJunit(JUNIT.split('file="tests/').join('file="kiln/tests/').split('classname="tests.').join('classname="kiln.tests.'));
+  assert.equal(rows[0].id, 'kiln/tests/test_a.py::test_plain');
+  assert.deepEqual(fromProject(rows, 'kiln').map(r => [r.file, r.id]).slice(0, 2), [['tests/test_a.py', 'tests/test_a.py::test_plain'], ['tests/test_a.py', 'tests/test_a.py::TestCalc::test_method']]);
+  assert.deepEqual(fromProject(rows, null), rows, 'no folder: as written');
+  assert.equal(fromProject(readJunit(JUNIT), 'kiln')[0].id, 'tests/test_a.py::test_plain', 'pytest run in the project folder: unchanged');
 });
