@@ -1,6 +1,6 @@
 // `norn code history` (SPEC dash-owner-1123 s.7): writes <state>/code/index.json, codeindex.mjs's per-file index of the project folder
 // (git only, no model). tickCode is the tick's hook: it starts the verb detached when HEAD moved past the index. codeAt answers the dash's
-// /api/code: the summary (<= 4 numbers) or one part of the Code tab (files | growth | outliers | file | map), read from that one file.
+// /api/code: the summary (<= 4 numbers) or one part of the Code tab (files | growth | heat | file | map), read from that one file.
 // Tokens (lane code-tokens S2): the index's per-file tokens summed per folder filter and per top-level area (codeindex.mjs sizeOf), and the
 // file drawer's "to read whole" against the implementer's hand-off line (ctxlimit.mjs); an index without tokens_v has none (null: not built yet).
 // RM-a-66: history also redraws the import-graph map (Code > Map) from the graph it read (codemapgraph.mjs, no model); `norn code map` draws only that.
@@ -13,6 +13,7 @@
 // `norn code symbol <file>::<name>..` prints one symbol's source and exact lines, checked against the worktree file (codesymbol.mjs, RM-a-64).
 // `norn code targets [--top N]` prints the refactoring targets as briefs and stores them for the Slop page (codetargets.mjs, RM-a-65).
 // `norn code use [<file>] | fold` prints / folds the store of code use (codeusecli.mjs, RM-a-92); the tick starts the fold (tickUse).
+// `norn code time [<file>]` prints where the dashboard's time goes, from its sampling profiles (codetimestore.mjs, code-heat S1).
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
@@ -39,6 +40,10 @@ import { refactorTargets, targetLines, writeTargets, TARGET_LIMITS } from './cod
 import { useCmd, USE_USAGE } from './codeusecli.mjs';
 import { fail } from './clierr.mjs';
 import { foldable } from './codeusestore.mjs';
+import { timeCmd, timeFoldable, timeTop, timeFile, sessionsAt, TIME_USAGE } from './codetimestore.mjs';
+import { rankCmd, readRank, RANK_USAGE, RANK_FILE } from './coderank.mjs';
+import { useDir } from './codeuse.mjs';
+import { timeDir } from './codetime.mjs';
 
 export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [--repo DIR] [--json]   (history = <state>/code/index.json: per tracked text file '
   + 'its lines, growth over 26 weeks, churn over 90 days, fan-in and importance, from git)\n'
@@ -64,7 +69,7 @@ export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [-
   + 'usage: norn code targets [--top N] [--project P | --state D] [--repo DIR] [--json]   (the refactoring targets as briefs, ranked by the fix-first rank of their files: '
   + 'split a file over the file ratchet, break an import cycle, extract from a function over the function ratchet; proposed, never edited; stored for the Slop page)\n'
   + 'usage: norn code graph index|deps|dependents|cycles|reach|symbols|hash|refs|callers|status ...   (the code graph: the file imports and definitions of JS / TS, Python and Rust; '
-  + '`norn code graph` alone prints its usage; docs/code-graph.md)\n' + USE_USAGE;
+  + '`norn code graph` alone prints its usage; docs/code-graph.md)\n' + USE_USAGE + '\n' + TIME_USAGE + '\n' + RANK_USAGE;
 export const CODE_FILE = 'index.json', CODE_CAP = 40, CODE_SORTS = ['importance', 'fix_first', 'lines', 'tokens', 'growth', 'churn', 'fan_in', 'file'];
 const FLAGS = { history: [], map: [], signals: ['top'], links: [], why: [], suspects: ['trace', 'since', 'top'], risk: [], card: ['report!'], symbol: [], warn: ['report!'], targets: ['top'] }, START_GAP_MS = 10 * 60e3, USE_FOLD_GAP_MS = 15 * 60e3;
 const indexOf = state => path.join(state, 'code', CODE_FILE);
@@ -87,6 +92,8 @@ export function codeCmd(argv, { out, err, where, now } = {}) {
   const verb = argv[0];
   if (verb === 'graph') return graphCmd(argv.slice(1), { out, err, where });
   if (verb === 'use') return useCmd(argv.slice(1), { out, err, where, now });
+  if (verb === 'time') return timeCmd(argv.slice(1), { out, err, where, now });
+  if (verb === 'rank') return rankCmd(argv.slice(1), { out, err, where, now });
   let f, w;
   try { if (!FLAGS[verb]) throw new Error(verb ? `unknown verb ${verb}` : 'missing verb'); f = parse(verb, argv.slice(1)); w = verb === 'symbol' && !f.project && !f.state ? whereOr(where, f) : where(f); }
   catch (e) { return fail(err, e.message, CODE_USAGE); }
@@ -307,7 +314,7 @@ export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
   if (!p?.file || !p.root) return null;
   let head;
   try { head = execFileSync('git', ['-C', projectHome(p), 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; /* no git repo: nothing to index */ }
-  const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now })].filter(Boolean);
+  const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now }), tickTime(p, state, { metaCmd, spawnFn, now }), tickRank(p, state, { metaCmd, spawnFn, now })].filter(Boolean);
   return said.length ? said.join('; ') : null;
 }
 function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
@@ -322,17 +329,29 @@ function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
   return `code history: started pid ${r?.pid ?? '?'}`;
 }
 
-/** RM-a-92: `norn code use fold` detached when a slot of the spool can be folded (codeusestore.mjs foldable), not while one started in the
- *  last 15 minutes (the mark is the start time) -> the tick-log words | null */
-export function tickUse(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
-  if (!foldable(state, now)) return null;
-  const mark = path.join(state, 'code', 'use.started');
+/** RM-a-92: `norn code use fold` detached when a slot of the use spool can be folded (codeusestore.mjs foldable); code-heat S2: `norn code
+ *  time fold` when one of the time spool can (codetimestore.mjs timeFoldable). Neither while one started in the last 15 minutes (the
+ *  mark <state>/code/<use|time>.started is the start time) -> the tick-log words | null */
+export const tickUse = (p, state, o = {}) => tickFold('use', foldable, p, state, o);
+export const tickTime = (p, state, o = {}) => tickFold('time', timeFoldable, p, state, o);
+function tickFold(store, can, p, state, o) { return can(state, o.now ?? Date.now()) ? startGapped(store, ['fold'], p, state, o) : null; }
+/** code-heat S6: `norn code rank --write` detached when rank.json is older than index.json, the use store's meta.json or the time store's
+ *  (a missing store counts as never written; no index: nothing to rank), not while one started in the last 15 minutes -> the tick-log words | null */
+export function tickRank(p, state, o = {}) {
+  const mt = f => { try { return fs.statSync(f).mtimeMs; } catch { return null; /* no such file: never written (no index: nothing to rank; no rank: due) */ } }, ix = mt(indexOf(state)), have = mt(path.join(state, 'code', RANK_FILE));
+  if (ix === null) return null;
+  const newest = Math.max(ix, mt(path.join(useDir(state), 'meta.json')) ?? 0, mt(path.join(timeDir(state), 'meta.json')) ?? 0);
+  return have === null || have < newest ? startGapped('rank', ['--write'], p, state, o) : null;
+}
+/** `norn code <verb> <args>` detached unless one started in the last 15 minutes (the mark <state>/code/<verb>.started is the start time) */
+function startGapped(verb, rest, p, state, { metaCmd, spawnFn, now = Date.now() }) {
+  const mark = path.join(state, 'code', `${verb}.started`);
   try { if (now - Number(fs.readFileSync(mark, 'utf8')) < USE_FOLD_GAP_MS) return null; } catch { /* never started: start it now */ }
   fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, String(now));
-  const args = [metaCmd, 'code', 'use', 'fold', '--project', p.file, '--state', state];
+  const args = [metaCmd, 'code', verb, ...rest, '--project', p.file, '--state', state];
   let r = spawnFn ? spawnFn(process.execPath, args) : null;
   if (!r) { const c = spawn(process.execPath, args, { cwd: p.root, detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); r = { pid: c.pid }; }
-  return `code use fold: started pid ${r?.pid ?? '?'}`;
+  return `code ${verb}${rest[0] === 'fold' ? ' fold' : ''}: started pid ${r?.pid ?? '?'}`;
 }
 
 // RM-a-58: `norn code links` detached when main or the records moved past the stored index (not while one started in the last 10 min;
@@ -397,16 +416,18 @@ export async function codeAt(p, url) {
     const sizes = areas.map(a => ({ area: a.key, ...sizeOf(ix.files.filter(x => areaOf(x.file) === a.key), Boolean(ix.tokens_v)) }));   // the chart's areas, in its order
     return { days: ix.weeks, areas, sizes, fastest: sorted(rows.filter(r => r.delta > 0), 'growth').slice(0, 10) };
   }
-  if (part === 'outliers') {
-    if (!rows) return { size: [], growth: [], churn: [] };
+  if (part === 'heat') {   // code-heat S3/S7: where the time goes (timeTop; null = no store yet), the stored rank (its rows with a reading; null = none written), the sessions
+    const [t, R] = await Promise.all([timeTop({ state: p.state }), readRank(p.state)]), time = t.ok ? { window: t.window, kinds: t.kinds, fns: t.fns, as_of: t.as_of } : null;
+    const heat = { time, rank: R && { commit: R.commit, as_of: R.as_of, measured: R.measured, rows: R.rows.filter(x => x.readings.length) }, sessions: sessionsAt(p.state) };
+    if (!rows) return { size: [], growth: [], churn: [], ...heat };
     const pts = k => rows.map(r => ({ id: r.file, label: r.file, value: r[k] }));
-    return { size: pts('lines'), growth: pts('delta'), churn: pts('churn_90d') };
+    return { size: pts('lines'), growth: pts('delta'), churn: pts('churn_90d'), ...heat };
   }
   if (part === 'file') {
-    const x = ix?.files.find(f => f.file === q('file'));
+    const x = ix?.files.find(f => f.file === q('file')), time = q('file') ? await timeFile({ state: p.state, repo: p.root ? projectHome(p) : null, file: q('file') }) : null;   // the drawer's Time block
     const sg = x && sig?.files[x.file], read = x && ix.tokens_v ? readTokensAt(p, ix.sha, x.file) : null, handoff = 1000 * ctxLimits(specPolicy({ ctx_from: p.file }), 'implementer').handoff_k;
     return { file: x ? { ...rowOf(x, sg), read_tokens: read, handoff, read_pct: read === null ? null : Math.round(100 * read / handoff), born: x.born, bytes: x.bytes, last: x.last, days: ix.weeks, signals: sig ? sig.sha : null, partners: sg ? sg.partners : null, fixes: sg?.fixes ?? null,
-      fixes_na: sig && sig.fixes.status !== 'measured' ? sig.fixes.reason : null } : null };
+      fixes_na: sig && sig.fixes.status !== 'measured' ? sig.fixes.reason : null } : null, time };
   }
   throw new Error(`unknown code part ${part}`);
 }
