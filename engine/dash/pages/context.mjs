@@ -36,7 +36,7 @@ export function context(d, ctx) {
   const none = w => `<p class="small mute">${esc(w)}</p>`;
   const body = d.sub === 'file' ? ctxFile(d, now) : d.sub === 'growth' ? insTrend(d.measured) || none('no measured session in the last 30 days')
     : d.sub === 'checkins' ? insCheckins(d.checkins) || none('no check-in recorded yet') : `${insLoads(d)}${ctxRoles(d)}`;
-  return subviewPage('context', { title: 'Context', lead: insRefreshing(d, now), numbers: contextNumbers(d), views: CONTEXT_SUBS.map(([k, label]) => [k, label, k === 'file' ? d.counts?.files : undefined]), active: d.sub, body: d.parts_loading ? '' : body, loading: d.parts_loading });
+  return subviewPage('context', { title: 'Context', lead: insRefreshing(d, now), numbers: contextNumbers(d), views: CONTEXT_SUBS.map(([k, label]) => [k, label, k === 'file' ? d.counts?.files : undefined]), active: d.sub, body: d.parts_loading && d.sub !== 'role' ? '' : body, loading: d.parts_loading && d.sub !== 'role' });   // Per role paints at once; only its items wait
 }
 // Per file (UI redesign 2026-11-20: Files and the file map are ONE view): the files to look at first, then one card - the map's groups
 // as filter chips, the chosen group's blocks (each named, sized by tokens x loads per day; a tap opens the file in Docs) and the same
@@ -107,7 +107,8 @@ function ctxRoles(d) {
   };
   const rows = standingRows(m, d.standing).map(r => {
     const x = r.measured;
-    return `<tr class="ctxrole"><td><b>${lab(r.key)}</b>${r.profiles.length === 1 ? `<div class="small mute">${esc(r.profiles[0].label)}</div>` : ''}</td>${x ? `<td class="num">${int(x.runs)}</td><td class="num"><b>${tk(x.median_turn1)}</b></td><td class="num insopt">${tk(x.median_create1)}</td><td class="num insopt">${x.median_turns ?? dash}</td><td class="num">${reads(x.cache_read)}</td>` : `<td class="num">${dash}</td><td class="num mute small">not measured</td><td class="insopt"></td><td class="insopt"></td><td class="num">${dash}</td>`}${est(r.profiles)}</tr>`;
+    const nosplit = x && x.split === 'none' && x.family !== 'claude' ? `<div class="small mute ctxnosplit">turn 1 only: no split (${esc(x.family)} records no first request)</div>` : '';
+    return `<tr class="ctxrole"><td><b>${lab(r.key)}</b>${r.profiles.length === 1 ? `<div class="small mute">${esc(r.profiles[0].label)}</div>` : ''}${nosplit}</td>${x ? `<td class="num">${int(x.runs)}</td><td class="num"><b>${tk(x.median_turn1)}</b></td><td class="num insopt">${tk(x.median_create1)}</td><td class="num insopt">${x.median_turns ?? dash}</td><td class="num">${reads(x.cache_read)}</td>` : `<td class="num">${dash}</td><td class="num mute small">not measured</td><td class="insopt"></td><td class="insopt"></td><td class="num">${dash}</td>`}${est(r.profiles)}</tr>`;
   }).join('');
   return `<div class="tablecard" id="ctx-standing"><h3>Standing context per role <span class="mute small">measured: what one session loads before any work, re-read every turn, median per session, last ${int(m?.window_days ?? 7)} days · from files: the steering files' estimate per launch profile, today (tap a range for each profile)</span></h3>
    <div class="inswrap"><table class="instab" id="ctx-roles"><thead><tr><th>role</th><th>runs</th><th>turn 1</th><th class="insopt">cache create</th><th class="insopt">turns</th><th>cache reads</th><th>sessions today</th><th>~tokens from files</th></tr></thead><tbody>${rows || `<tr><td colspan="8">${dash}</td></tr>`}</tbody></table></div>
@@ -226,27 +227,34 @@ function insCheckins(days) {
 const LOAD_ROLES = [['chat', 'controller / chat'], ['checkin', 'check-ins'], ['worker', 'workers'], ['merge', 'merge runs']];
 const PART_ORDER = ['base', 'plugins', 'memory', 'skills', 'claude_md', 'hooks', 'agent', 'mcp', 'norn', 'agents', 'prompt'];
 const partLabel = x => (x.ours === false ? `${x.label} (fixed)` : x.label);
-// context-breakdown S1: a role's row opens into its categories, each into its items (name, tokens, share of turn 1) - the items the
-// summary answer already carries (measured.parts[role].parts[].items), so no part to load. A fixed category names the items a launch
-// switch can still drop (insparts switchDrops). A list, not a table, and long names wrap: no sideways scroll at 390 px.
-function loadItems(role, s) {
-  const cats = [...(s.parts || [])].filter(p => p.tokens > 0 || p.items?.length).sort((a, b) => PART_ORDER.indexOf(a.key) - PART_ORDER.indexOf(b.key));
-  const n = cats.reduce((k, p) => k + (p.items?.length || 0), 0), share = v => esc(pctOf(v, s.total));
+// context-breakdown S1: a role's row opens into its categories, each into its items (name, tokens, share of turn 1). A fixed category names
+// the items a launch switch can still drop (insparts switchDrops). A list, not a table, and long names wrap: no sideways scroll at 390 px.
+// S2: the categories ride in the summary (with their item count); the items are the role's own part (?part=items&role=<role>, d.items_<role>),
+// each with its source and "loaded in N of M" (the window's runs of the role that loaded it)
+function loadItems(role, s, part) {
+  const cats = [...(s.parts || [])].filter(p => p.tokens > 0 || p.n).sort((a, b) => PART_ORDER.indexOf(a.key) - PART_ORDER.indexOf(b.key));
+  const all = part?.items || [], m = part?.runs ?? 0, share = v => esc(pctOf(v, s.total));
   const li = cats.map(p => {
-    const xs = p.items || [], fixed = p.ours === false, drop = fixed ? xs.filter(switchDrops) : [];
+    const xs = all.filter(x => x.part === p.key), fixed = p.ours === false, drop = fixed ? xs.filter(switchDrops) : [];
     const note = fixed ? `<div class="small mute">${drop.length ? `fixed: a switch can still drop ${int(drop.length)} of its ${int(xs.length)} items: ${esc(drop.map(x => x.name).join(', '))}` : 'fixed: no switch drops any of its items'}</div>` : '';
-    const items = xs.map(x => `<li data-item="${esc(x.name)}"><span class="ctxname">${esc(x.name)}</span> <span class="mute">${tk(x.tokens)} · ${share(x.tokens)}</span>${fixed ? ` ${switchDrops(x) ? chip('ok', 'switch can drop') : chip('idle', 'no switch')}` : ''}</li>`).join('');
+    const items = xs.map(x => `<li data-item="${esc(x.name)}"><span class="ctxname">${esc(x.name)}</span> <span class="mute">${esc(x.source)} · ${tk(x.tokens)} · ${share(x.tokens)} · loaded in ${int(x.loaded_in)} of ${int(m)}</span>${fixed ? ` ${switchDrops(x) ? chip('ok', 'switch can drop') : chip('idle', 'no switch')}` : ''}</li>`).join('');
     return `<li><details data-part="${esc(p.key)}"><summary>${esc(partLabel(p))} <span class="small mute">${tk(p.tokens)} · ${share(p.tokens)} · ${plural(xs.length, 'item')}</span></summary>${note}<ul class="small" style="margin:2px 0 6px;padding-left:18px">${items || '<li class="mute">no item named</li>'}</ul></details></li>`;
   }).join('');
-  return `<details class="ctxitems" id="ctx-items-${esc(role)}"><summary class="small">${int(n)} items in ${int(cats.length)} categories <span class="mute">(name, tokens, share of turn 1)</span></summary><ul class="small" style="margin:2px 0;padding-left:14px;list-style:none;overflow-wrap:anywhere">${li}</ul></details>`;
+  if (!part) return `<details class="ctxitems" id="ctx-items-${esc(role)}"><summary class="small">${int(cats.length)} categories <span class="mute">· items loading ...</span></summary></details>`;
+  const more = part.n > all.length ? ` <span class="mute">(showing ${int(all.length)} of ${int(part.n)})</span>` : '';
+  return `<details class="ctxitems" id="ctx-items-${esc(role)}"><summary class="small">${int(part?.n ?? 0)} items in ${int(cats.length)} categories <span class="mute">(name, source, tokens, share of turn 1, loaded in N of ${int(m)} runs)</span>${more}</summary><ul class="small" style="margin:2px 0;padding-left:14px;list-style:none;overflow-wrap:anywhere">${li}</ul></details>`;
 }
+// context-breakdown S2 (PLAN 2.1): one chip per launch profile the role ran under in the window - N fresh runs and the median turn 1 (resumed
+// runs apart: a resume keeps its first launch's switches); the profile of the role's newest run is the current one
+const profChips = r => (r?.cells || []).map(c => `<span class="ctxprof" data-profile="${esc(c.profile)}">${chip(c.newest ? 'run' : 'idle', `${c.profile === 'none' ? 'no profile recorded' : c.profile}${c.newest ? ' (current)' : ''}`)} <span class="small mute">N ${int(c.fresh)}${c.resumed ? ` + ${int(c.resumed)} resumed` : ''} · median ${tk(c.median_turn1)}</span></span>`).join(' ');
 function insLoads(d) {
   const ps = d.measured?.parts || {}, mem = d.managed?.memory || {};
   const li = LOAD_ROLES.map(([role, name]) => {
     const s = ps[role], sw = mem[role] ? chip(mem[role] === 'on' ? 'warn' : 'ok', `memory ${mem[role]}`) : '';
     const segs = s ? [...(s.parts || [])].sort((a, b) => PART_ORDER.indexOf(a.key) - PART_ORDER.indexOf(b.key)).map(x => ({ key: x.key, label: partLabel(x), value: x.tokens })) : [];
-    return `<li class="insload"><div><b>${esc(name)}</b> ${sw} ${s ? `<span class="mute small">${tk(s.total)} tokens · ${esc(s.run)}</span>` : ''}</div>
-      ${s ? `${stack(segs, { fmt: tk })}${loadItems(role, s)}` : `<div class="small mute">no session measured in the last ${int(d.measured?.window_days ?? 7)} days</div>`}</li>`;
+    const chips = profChips((d.measured?.roles || []).find(x => x.key === role));
+    return `<li class="insload"><div><b>${esc(name)}</b> ${sw} ${s ? `<span class="mute small">${tk(s.total)} tokens · ${esc(s.run)}</span>` : ''}</div>${chips ? `<div class="small ctxprofs" style="overflow-wrap:anywhere">${chips}</div>` : ''}
+      ${s ? `${stack(segs, { fmt: tk })}${loadItems(role, s, d[`items_${role}`])}` : `<div class="small mute">no session measured in the last ${int(d.measured?.window_days ?? 7)} days</div>`}</li>`;
   }).join('');
   return `<div class="tablecard" id="ins-loads"><h3>What one session loads <span class="mute small">before any work, per role · the newest measured first request (tap a role's items for each category) · memory on / off = the launch switch (policy.launch.memory)</span></h3><ul class="insloads">${li}</ul></div>`;
 }
