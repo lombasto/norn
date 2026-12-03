@@ -35,6 +35,27 @@ export function planShards(files, times, n) {
   return { shards, mean: Math.round(mean) };
 }
 
+// joinShards' two checks, each pushing its findings onto errors. shardsPresent: one report per shard 1..n -> those reports, by shard
+const shardsPresent = (reports, n, errors) => {
+  const byK = new Map();
+  for (const r of reports) {
+    if (r?.shard?.n !== n) errors.push(`a report of shard ${r?.shard?.k ?? '?'}/${r?.shard?.n ?? '?'}, not of ${n} shards`);
+    else if (byK.has(r.shard.k)) errors.push(`shard ${r.shard.k}/${n} reported twice`);
+    else byK.set(r.shard.k, r);
+  }
+  for (let k = 1; k <= n; k++) if (!byK.has(k)) errors.push(`shard ${k}/${n} missing (no report: it did not run, or stopped before its end)`);
+  return [...byK.values()].sort((a, b) => a.shard.k - b.shard.k);
+};
+// coverage: every shard picked the same files, and each of them ran in exactly one shard (none unpicked)
+const coverage = (rs, n, errors) => {
+  const picked = rs[0]?.picked ?? [], key = JSON.stringify(picked), ran = new Map();
+  for (const r of rs) if (JSON.stringify(r.picked) !== key) errors.push(`shard ${r.shard.k}/${n} picked another file list (${r.picked?.length} files, shard ${rs[0].shard.k}: ${picked.length})`);
+  for (const r of rs) for (const { file } of r.files ?? []) ran.set(file, [...ran.get(file) ?? [], r.shard.k]);
+  for (const f of picked) { const ks = ran.get(f) ?? []; if (ks.length !== 1) errors.push(ks.length ? `${f} ran in shards ${ks.join(', ')}` : `${f} ran in no shard`); }
+  const pickedSet = new Set(picked);
+  for (const f of ran.keys()) if (!pickedSet.has(f)) errors.push(`${f} ran in shard ${ran.get(f).join(', ')} but was not picked`);
+};
+
 /**
  * The join of one run's shard reports (ci-suite --shard K/N --json: { shard: { k, n }, picked, files: [{ file }], fails, leaks, hangs,
  * quiet, exit, wall_ms }) against n shards and the KNOWN-REDS list -> { ok, errors, listed, fresh, fixed, leaks, hangs, slowest }.
@@ -42,19 +63,8 @@ export function planShards(files, times, n) {
  * shard or in two, a file run that was not picked, a shard that exited non-zero. The reds are judged over the union (one KNOWN-REDS read).
  */
 export function joinShards(reports, n, known) {
-  const errors = [], byK = new Map();
-  for (const r of reports) {
-    if (r?.shard?.n !== n) { errors.push(`a report of shard ${r?.shard?.k ?? '?'}/${r?.shard?.n ?? '?'}, not of ${n} shards`); continue; }
-    if (byK.has(r.shard.k)) errors.push(`shard ${r.shard.k}/${n} reported twice`); else byK.set(r.shard.k, r);
-  }
-  for (let k = 1; k <= n; k++) if (!byK.has(k)) errors.push(`shard ${k}/${n} missing (no report: it did not run, or stopped before its end)`);
-  const rs = [...byK.values()].sort((a, b) => a.shard.k - b.shard.k), picked = rs[0]?.picked ?? [], key = JSON.stringify(picked);
-  for (const r of rs) if (JSON.stringify(r.picked) !== key) errors.push(`shard ${r.shard.k}/${n} picked another file list (${r.picked?.length} files, shard ${rs[0].shard.k}: ${picked.length})`);
-  const ran = new Map();
-  for (const r of rs) for (const { file } of r.files ?? []) ran.set(file, [...ran.get(file) ?? [], r.shard.k]);
-  for (const f of picked) { const ks = ran.get(f) ?? []; if (ks.length !== 1) errors.push(ks.length ? `${f} ran in shards ${ks.join(', ')}` : `${f} ran in no shard`); }
-  const pickedSet = new Set(picked);
-  for (const f of ran.keys()) if (!pickedSet.has(f)) errors.push(`${f} ran in shard ${ran.get(f).join(', ')} but was not picked`);
+  const errors = [], rs = shardsPresent(reports, n, errors);
+  coverage(rs, n, errors);
   for (const r of rs) if (r.exit !== 0) errors.push(`shard ${r.shard.k}/${n} exited ${r.exit}`);
   for (const r of rs) for (const f of r.quiet ?? []) errors.push(`${f} (shard ${r.shard.k}/${n}) exited non-zero with no red reported`);
   const at = (r, x) => ({ ...x, shard: r.shard.k }), j = judge(rs.flatMap(r => (r.fails ?? []).map(x => at(r, x))), known);
