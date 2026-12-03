@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { startRun, liveRuns, stopOrphans, fillAll, fillWords, readiness, sweepLost, relaunchLost, endLost, lostNotice, STALE_MS, hbPath, touchedOf, readCollideHolds } from './runs.mjs';
+import { startRun, liveRuns, stopOrphans, fillAll, fillWords, readiness, sweepLost, relaunchLost, endLost, lostNotice, STALE_MS, hbPath, touchedOf, readCollideHolds, fillOrder } from './runs.mjs';
 import { killTree } from './killtree.mjs';
 import { trackHold, holdNoticeDue, noticeMin } from './holds.mjs';
 import { writeStatus } from './status.mjs';
@@ -41,7 +41,7 @@ import { gatherIntents, casesOf, actionsOf, rulingsOf, openCase, caseAction, ite
 import { landOutcome } from './landing.mjs';
 import { runsTotal } from './cost.mjs';
 import { refusals } from './scope.mjs';
-import { collisions, collidePolicy, staleCaveats, caveatSuffix, laneAlive, ahead, wholeRepo, closeCause, realOf, demotedClasses } from './collide.mjs';
+import { collisions, collidePolicy, staleCaveats, caveatSuffix, laneAlive, ahead, wholeRepo, closeCause, realOf, demotedClasses, otherOf } from './collide.mjs';
 import { sendMail } from './mail.mjs';
 import { gitOut } from './gitfacts.mjs';
 import { guardWatch, guardProbe, guardPolicy } from './guard.mjs';
@@ -379,7 +379,7 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
   const save = () => { const f = collideFile(state), t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify({ at: out.at, rows: out.rows, handled: out.handled, wide: out.wide, demoted: out.demoted })); fs.renameSync(t, f); return out; };
   if (P.enabled === false) return save();
   const cfg = deliverableConfig(p), repo = cfg.repo || p.root, home = homeOf(state)?.id ?? null;
-  const g = gatherIntents({ state, repo, main: cfg.main, remote: cfg.remote, now, recent_days: P.recent_days, home });
+  const g = gatherIntents({ state, repo, main: cfg.main, remote: cfg.remote, now, recent_days: P.recent_days, home, order: fillOrder(state) });
   const cases = casesOf(state), X = g.intents, pairs = [];
   for (let i = 0; i < X.length; i++) for (let j = i + 1; j < X.length; j++) if (X[i].tip && X[j].tip && X[i].tip !== X[j].tip && X[i].touched.some(f => X[j].touched.includes(f))) pairs.push([X[i].tip, X[j].tip]);
   const conflicts = pairs.length && repo ? laneConflicts(state, repo, pairs, { now, ...(mergeTree ? { mergeTree } : {}) }) : {};
@@ -393,7 +393,7 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
   const done = y => y.state === 'unlanded';
   const later = (x, o) => done(x) !== done(o) ? done(o) : ahead(o, x) || (!ahead(x, o) && (x.since > o.since || (x.since === o.since && x.lane > o.lane)));
   for (const x of X) for (const h of collisions(x, X, ctx)) {
-    const o = X.find(y => y.lane === h.other);
+    const o = otherOf(X, h);
     if (!later(x, o) || h.verdict === 'shadow') continue;
     h.col = openCase(state, h, x, o, { door: 'tick', by: 'tick', cases });
     out.rows.push({ col: h.col, kind: h.kind, grade: h.grade ?? null, verdict: h.verdict, lane: x.lane, run: x.run, state: x.state, other: o.lane, other_run: o.run ?? null,
