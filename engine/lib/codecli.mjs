@@ -337,7 +337,7 @@ function tickFold(store, can, p, state, o) { return can(state, o.now ?? Date.now
 /** code-heat S6: `norn code rank --write` detached when rank.json is older than index.json, the use store's meta.json or the time store's
  *  (a missing store counts as never written; no index: nothing to rank), not while one started in the last 15 minutes -> the tick-log words | null */
 export function tickRank(p, state, o = {}) {
-  const mt = f => { try { return fs.statSync(f).mtimeMs; } catch { return null; } }, ix = mt(indexOf(state)), have = mt(path.join(state, 'code', RANK_FILE));
+  const mt = f => { try { return fs.statSync(f).mtimeMs; } catch { return null; /* no such file: never written (no index: nothing to rank; no rank: due) */ } }, ix = mt(indexOf(state)), have = mt(path.join(state, 'code', RANK_FILE));
   if (ix === null) return null;
   const newest = Math.max(ix, mt(path.join(useDir(state), 'meta.json')) ?? 0, mt(path.join(timeDir(state), 'meta.json')) ?? 0);
   return have === null || have < newest ? startGapped('rank', ['--write'], p, state, o) : null;
