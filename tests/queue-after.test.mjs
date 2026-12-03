@@ -110,11 +110,15 @@ test('CLI: norn run --after/--inputs queues (met now -> started at once); park o
   assert.match(p.err, new RegExp(`${dlv} cannot be parked: queued run ${id}`));
   const dg = digest(d.state, {}, { dlv: [] });
   assert.deepEqual(dg.sections.queued.map(x => [x.id, x.after.map(a => [a.cond, a.met])]), [[id, [[`q:${q}:answered`, false]]]]);
-  // met at queue time: started by the same command
+  // met at queue time: started at once by the detached fill the command asks for (outside-kills S1: never in its own process)
   record(d.state, { kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice: 'a', text: 'a', via: 'chat' } }, { views: false });
   const s = cli('run', ...common, '--lane', 'b', '--worktree', d.wt(2), '--brief', d.brief('mode: done\n', 'b2.md'), '--after', `q:${q}`);
   assert.equal(s.code, 0, s.err);
-  assert.match(s.out, /queue: RUN-\d+ -> STARTED RUN-\d+/);
+  assert.match(s.out, /fill requested: norn fill pid \d+/);
+  assert.doesNotMatch(s.out, /STARTED/);
+  const sid = s.out.match(/QUEUED (RUN-\d+) lane b/)[1], filler = Number(s.out.match(/norn fill pid (\d+)/)[1]);
+  await waitFor(() => { try { process.kill(filler, 0); return false; } catch { return true; } });   // the filler is done: every start it made is recorded
+  assert.ok(d.item(sid).fill, `${sid} started by the fill`);
   for (const it of Object.values(loadState(d.state).items)) if (it.kind === 'run' && it.state === 'running') await d.ended(it.id);
 });
 

@@ -23,7 +23,8 @@ count. Everything else (ends, questions, directives, stalls, rulings, dispatch) 
 
 ## 3. Never
 - dispatch (`META run`), write a brief, rule, record a decision / question, review runs, supersede / withdraw records;
-- edit code, run builds / tests / captures, merge, edit a generated view; wait / poll / sleep.
+- edit code, run builds / tests / captures, merge, edit a generated view; wait / poll / sleep;
+- wrap a META command in `timeout`, or stop one with TaskStop (a tree kill can take a run it just started with it).
 
 ## 4. Close (always)
 - Append exactly ONE line to {{ledger}}:
