@@ -69,8 +69,9 @@ export const UNREADABLE = 'no machine-readable Scope: territory is judged from c
 // ---------- first come (SPEC 3.3) ----------
 const RANK = { running: 0, unlanded: 0, remote: 0, upstream: 0, queued: 1, new: 2 };
 /** a is ahead of b: running and unlanded work is ahead of every queued or starting run; between two queued runs the fill order (work-order
- *  W1: their places, gatherIntents' order); intents gathered without one by their families' first queue time, then the older run id */
-const runNo = x => Number(String(x.run ?? '').match(/(\d+)$/)?.[1] ?? Infinity);
+ *  W1: their places, gatherIntents' order); intents gathered without one by their families' first queue time, then the older family's first run id
+ *  (two runs queued in the same ms: a re-queue's new id must not cost its family its place) */
+const runNo = x => Number(String(x.family?.[0] ?? x.run ?? '').match(/(\d+)$/)?.[1] ?? Infinity);
 const placed = (a, b) => Number.isFinite(a.place) && Number.isFinite(b.place);
 export const ahead = (a, b) => RANK[a.state] < RANK[b.state] || (a.state === 'queued' && b.state === 'queued'
   && (placed(a, b) ? a.place < b.place : a.since < b.since || (a.since === b.since && runNo(a) < runNo(b))));
