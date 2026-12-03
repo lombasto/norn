@@ -113,7 +113,7 @@ hash changed and the stored text is `every_days` old or more).
 
 ## What a rewrite costs
 
-Measured on this repo before S10 (PLAN-code-heat section 4.4, the measuring script `state/norn/notes/code-heat/tools/summary-cost.mjs`):
+Measured on this repo before S10 (PLAN-code-heat section 4.4, measured by the lane's own script, kept with its notes):
 engine/lib 65,066 tokens in, engine/dash 14,108, engine/bin 1,688; about 600 out each, so about 81,000 in and 1,800 out for one pass over
 the three. Each call also carries the launcher's own context, about 20,500 tokens at the lean launch. At most weekly per area that is
 about 348,000 tokens in a month, about $0.77 at Sonnet 5.5's API price; Norn spends it from the subscription's weekly allowance.

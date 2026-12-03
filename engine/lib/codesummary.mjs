@@ -134,7 +134,8 @@ const textOf = sentences => Object.entries(PARTS).map(([k, label]) => { const s 
 
 const empty = () => ({ v: SUMMARY.v, areas: {} });
 async function readStore(state) {
-  let j; try { j = JSON.parse(await fs.promises.readFile(summaryFile(state), 'utf8')); } catch { return empty(); }
+  let t; try { t = await fs.promises.readFile(summaryFile(state), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return empty(); throw e; }   // none yet: empty; unreadable: said, never overwritten
+  const j = JSON.parse(t);   // a broken file throws: a write must not replace what it cannot read
   return j?.v === SUMMARY.v && j.areas && typeof j.areas === 'object' ? j : empty();   // another version: written again, not read
 }
 async function saveStore(state, st) { await fs.promises.mkdir(path.dirname(summaryFile(state)), { recursive: true }); await atomicWriteAsync(summaryFile(state), JSON.stringify(st, null, 1)); }
@@ -183,7 +184,7 @@ export async function writeSummary({ project, state, repo, area, force = false, 
 }
 
 const day = 864e5;
-const machineOf = () => { const meta = metaRoot(), mf = path.join(meta, 'local', 'machine.json'); try { return fs.existsSync(mf) ? loadMachine(mf, { meta }) : null; } catch { return null; } };
+const machineOf = () => { const meta = metaRoot(), mf = path.join(meta, 'local', 'machine.json'); try { return fs.existsSync(mf) ? loadMachine(mf, { meta }) : null; } catch { return null; /* a broken machine.json: no exe path, the adapter's own default exe is tried */ } };
 /** `norn code summary ...`; o: { out, err, where(flags) -> { project, state }, facts, ask, now, by } (tests hand in facts, ask and by) -> exit code */
 export async function summaryCmd(argv, { out, err, where, facts = null, ask = null, now = Date.now(), by = null }) {
   const f = { _: [] }; let w;
