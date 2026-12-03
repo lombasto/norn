@@ -56,25 +56,16 @@ const FRAME = /"callFrame":\{"functionName":"(.*?)","lineNumber":(-?\d+),"column
 /** the text of v8.startCpuProfile's stop() -> the profile (the shape of Profiler.stop's `profile`) */
 export const parseProfile = text => JSON.parse(text.replace(FRAME, (_, name, line, col, id, url) => `"callFrame":{"functionName":${JSON.stringify(name)},"lineNumber":${line},"columnNumber":${col},"scriptId":${id},"url":${JSON.stringify(url)}}`));
 
-// a file's text as read -> its name { len, sha }: UTF-16 units and the sha1 of the UTF-8 text, a leading BOM dropped
-const named = raw => { const text = raw.replace(/^\uFEFF/, ''); return { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') }; };
-/** a script's executed source -> { len, sha }: the file's text when the file is older than the process, so unchanged since it was
- *  loaded. Else {}: the text on disk is not the text that ran, and the fold then keeps the file's totals only. V8 is not asked for
- *  the old text as codeuse.mjs asks it: Debugger.enable stalled the fixture dashboard for 397 to 533 ms the first time and 37 to
- *  70 ms after (NOTES-S1), and the fold drops another content's functions anyway. */
+/** a script's executed source -> { len, sha } (UTF-16 units, sha1 of the UTF-8 text, a leading BOM dropped): the file's text when the
+ *  file is older than the process, so unchanged since it was loaded. Else {}: the text on disk is not the text that ran, and the
+ *  fold then keeps the file's totals only. V8 is not asked for the old text as codeuse.mjs asks it: Debugger.enable stalled the
+ *  fixture dashboard for 397 to 533 ms the first time and 37 to 70 ms after (NOTES-S1), and the fold drops another content's
+ *  functions anyway. */
 export function sourceOf(url, born = performance.timeOrigin) {
   try {
     const file = fileURLToPath(url);
-    if (fs.statSync(file).mtimeMs < born) return named(fs.readFileSync(file, 'utf8'));
+    if (fs.statSync(file).mtimeMs < born) { const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); return { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') }; }
   } catch { /* no file URL, or the file is gone: no content to name */ }
-  return {};
-}
-/** sourceOf without holding the thread for the disk: an interval's take reads its sources with it, between its two turns */
-export async function sourceLater(url, born = performance.timeOrigin) {
-  try {
-    const file = fileURLToPath(url);
-    if ((await fs.promises.stat(file)).mtimeMs < born) return named(await fs.promises.readFile(file, 'utf8'));
-  } catch { /* as sourceOf: no content to name */ }
   return {};
 }
 
@@ -139,8 +130,10 @@ export function handOverTime(state, line) {
   } catch { return null; /* no folder or no write: this profile is lost, the server goes on */ }
 }
 
-// the profiler, running from now on: take(last) -> the profile since the last take | null; read(profile): its sources, off the
-// thread; compact(profile) -> the line's measured part | null
+const round = () => new Promise(r => setImmediate(r));   // the event loop's next round
+
+// the profiler, running from now on: take(last) -> the profile since the last take | null; read(profile): its sources, one per
+// round; compact(profile) -> the line's measured part | null
 function sampler({ root, interval_us }) {
   const known = new Map(), rootUrl = pathToFileURL(root).href + '/', under = fold(rootUrl), begin = () => v8.startCpuProfile({ sampleInterval: interval_us / 1000 });
   let cur = begin();
@@ -153,8 +146,10 @@ function sampler({ root, interval_us }) {
       cur = next;
       return text ? parseProfile(text) : null;
     },
-    // every script of the profile under the root that no take has named yet: one after the other, the server serves in between
-    async read(profile) { for (const { callFrame: c } of profile.nodes) if (!known.has(c.scriptId) && fold(c.url || '').startsWith(under)) known.set(c.scriptId, await sourceLater(c.url)); },
+    // every script of the profile under the root that no take has named yet, one per round of the event loop: the server serves in
+    // between. On the thread, not through fs.promises: Node's code for a promised read runs with no frame of this module on the
+    // stack, so a sample that falls there is busy time of the next interval (an idle one then wrote a line in 4 runs of 11: NOTES-S1)
+    async read(profile) { for (const { callFrame: c } of profile.nodes) if (!known.has(c.scriptId) && fold(c.url || '').startsWith(under)) { await round(); src(c.scriptId, c.url); } },
     compact: profile => compactProfile(profile, rootUrl, src),   // a script read() did not name is read here (the exit, where no later turn comes)
     end() { cur?.stop(); cur = null; },
   };
@@ -164,8 +159,9 @@ function sampler({ root, interval_us }) {
  *  and once at the exit (or stop) the profile since the last take is written as one line when it holds busy time. counted = the call
  *  counters are on in this process (countServer's answer) -> { timing, why, stop() }
  *  The timer's take has two turns, so the server stalls for neither longer than its part: (1) the next profile starts, this one
- *  stops and is parsed; then its sources are read off the thread (the first take read 61 files in its turn: 157 ms, NOTES-S1);
- *  (2) it is compacted and appended. The exit and stop() have no later turn: they write what is held, then the last take, at once. */
+ *  stops and is parsed; then its new sources are read, one per round of the event loop (the first take read 61 files in its one
+ *  turn: 157 ms, NOTES-S1); (2) a round later it is compacted and appended. The exit and stop() have no later turn: they write
+ *  what is held, then the last take, at once. */
 export function timeServer({ env = process.env, argv = [], rand = Math.random, counted = true } = {}) {
   const off = why => ({ timing: false, why, stop() {} }), { every, interval_us } = TIME.kinds.dash;
   let home, s;
@@ -182,8 +178,7 @@ export function timeServer({ env = process.env, argv = [], rand = Math.random, c
   const taken = last => { try { const at = Date.now(), profile = s.take(last); return profile && { at, profile }; } catch { return null; /* this profile is lost, the server goes on */ } };
   // the second turn: a profile the exit already wrote is no longer held, and is not written twice
   const later = h => { const i = held.indexOf(h); if (i >= 0) { held.splice(i, 1); write(h); } };
-  // the first turn. A take that names no new source waits for nothing, so the event loop is given one round before the second turn
-  const round = () => new Promise(r => setImmediate(r));
+  // the first turn; the second comes a round after the last source (a take that names no new source would else wait for nothing)
   const tick = () => { const h = taken(false); if (h) { held.push(h); reads = reads.then(() => s.read(h.profile)).catch(() => { /* what was not read is read at the write */ }).then(round).then(() => later(h)); } };
   const flush = () => { for (const h of held.splice(0)) write(h); const h = taken(true); if (h) write(h); };
   const timer = setInterval(tick, TIME.dash_interval_ms);
