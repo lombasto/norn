@@ -72,7 +72,7 @@ import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notif
 import { costRollup, accountUsage, weekStart, nextReset, parseReset } from '../lib/cost.mjs';
 import { Worker } from 'node:worker_threads';
 import { speedwatch, routeKey, countsOf } from './speedwatch.mjs';
-import { snap, newSnap, readText, readTextA, existsA, existsS, statS, statA, readdirS, readdirA, prime, forget, readJsonS } from '../lib/fsnap.mjs';
+import { snap, key as snapKey, newSnap, readText, readTextA, existsA, existsS, statS, statA, readdirS, readdirA, prime, forget, readJsonS } from '../lib/fsnap.mjs';
 import { ART_FILES } from './norn/assets.mjs';
 import { homeEvents, answererOf } from './home.mjs';
 import { parseLedgerLine } from './ledger.mjs';
@@ -255,13 +255,13 @@ export function createDashboard(o) {
   // (result.mjs readResult's rule); talked = its session's first model event (agents.mjs runTalked, the tree's tail cache)
   const wroteHandoff = p => id => { const j = readJsonS(resultPath(p.state, id)), r = st(p).items[id];
     return !!r && j?.run === id && j.outcome === 'handoff' && Date.parse(j.at) >= Date.parse(r.created) - 2000; };
-  const hoHooks = p => ({ wrote: wroteHandoff(p), talked: id => runTalked(st(p).items[id], { projectsDir, codexDir, cache }) });
+  const hoHooks = p => ({ wrote: wroteHandoff(p), talked: id => runTalked(txRun(st(p).items[id]), { projectsDir, codexDir, cache }) });
   const hoOf = (p, r) => handoffOf(r, st(p).items, hoHooks(p));
   // the same outside a request (the feed head polls on a timer): the fold, then the chain's result files and session tails on fs.promises
   async function hoOfA(p, r) {
     const s = await stAsync(p), chain = [r];
     for (let x = r; x?.resume?.next && s.items[x.resume.next] && !chain.includes(s.items[x.resume.next]);) chain.push(x = s.items[x.resume.next]);
-    await Promise.all([prime({ files: chain.map(x => resultPath(p.state, x.id)) }), primeAgents(chain, { projectsDir, codexDir, cache })]);
+    await Promise.all([prime({ files: chain.map(x => resultPath(p.state, x.id)) }), txFind(chain).then(() => primeAgents(chain.map(txRun), { projectsDir, codexDir, cache }))]);
     return hoOf(p, r);
   }
   const runsOf = s => Object.values(s.items).filter(i => i.kind === 'run');
@@ -326,10 +326,10 @@ export function createDashboard(o) {
     pollStore(p).then(() => stAsync(p)).then(x => { const live = runsOf(x).filter(r => r.state === 'running');
       // handoffOf's reads (hoHooks): each running run's result.json, a running hand-off resume's transcript / rollout tail
       return Promise.all([prime({ files: [...auditFiles(p, x.items), ...live.map(r => resultPath(p.state, r.id))], stats: live.map(r => hbPath(p.state, r.id)) }),
-        primeAgents(live.filter(r => r.data.resume_of), { projectsDir, codexDir, cache })]); }),
+        txFind(live.filter(r => r.data.resume_of)).then(() => primeAgents(live.filter(r => r.data.resume_of).map(txRun), { projectsDir, codexDir, cache }))]); }),
     readA(p.file), readA(path.join(p.state, 'STATUS.md')), readdirA(path.join(p.state, 'homes')),
     prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), path.join(p.state, 'tick.lock'), ...(p.policy_targets || [])],
-      stats: [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), path.join(p.state, 'tick.lock'), p.state, (p.project_dir || p.file) && rulesFile(p), ...(p.docs || []).map(d => d.path), ...agentPaths(p).map(([abs]) => abs)] })])
+      stats: [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), path.join(p.state, 'tick.lock'), p.state, briefsDirOf(p), (p.project_dir || p.file) && rulesFile(p), ...(p.docs || []).map(d => d.path), ...agentPaths(p).map(([abs]) => abs)] })])
     .concat(o.budgetFile ? [readA(o.budgetFile, '{}')] : [], o.quietFile ? [readA(o.quietFile)] : [], o.liveUsage ? [readA(o.liveUsage)] : []));
   const pausedFiles = p => [path.join(path.dirname(path.resolve(p.state)), 'PAUSED'), path.join(p.state, 'PAUSED')];
   // RM-37: the pause in force (pausemode.mjs, read through the snapshot) + what waits because of it: the queued runs it holds, the runs asked to
@@ -615,19 +615,37 @@ export function createDashboard(o) {
     return (l, ...r) => own(l, ...r) ?? away.get(l) ?? null;
   }
   // the overlap cache (the tick / a lane start refresh it; never a fetch here) and the predicted cross-home conflicts ride along for the chips
-  function lanes(p, all) {
+  function lanes(p, all, pick = null) {
     const pol = policyOf(p).policy, ov = overlapOn(pol) ? readJsonS(overlapFile(p.state))?.lanes || {} : {};   // pol: lifecycle.mjs's row rule (idle / stopped / archives in n days)
     const s = st(p), pz = l => pauseState(s.items[l.run]), lh = laneHooks(p.state);   // RM-37: the lane's latest run: Pause / pausing / Resume; lh read once
-    return lanesView(s, { all, hbAge: hbAge(p), hbLate: hbLateOf(p), cpu: sweptCpu(p.state, { read: readJsonS }), ...hoHooks(p), prs: openPrs(p), oldDays: pol.done_lanes.old_days, ...lanePolicy(pol), ...lh, shipped: shippedOf(p, s, lh.shipped) }).map(l => ({ ...l, project: p.name, ...foreign(p, s, l.id), ...(l.run_state === 'running' && ov[l.name]?.overlaps?.length ? { overlap: ov[l.name].overlaps } : {}), ...(ov[l.name]?.conflicts?.length ? { conflicts: ov[l.name].conflicts } : {}), ...(pz(l) ? { pause: pz(l) } : {}) }));
+    return lanesView(s, { all, pick, hbAge: hbAge(p), hbLate: hbLateOf(p), cpu: sweptCpu(p.state, { read: readJsonS }), ...hoHooks(p), prs: openPrs(p), oldDays: pol.done_lanes.old_days, ...lanePolicy(pol), ...lh, shipped: shippedOf(p, s, lh.shipped) }).map(l => ({ ...l, project: p.name, ...foreign(p, s, l.id), ...(l.run_state === 'running' && ov[l.name]?.overlaps?.length ? { overlap: ov[l.name].overlaps } : {}), ...(ov[l.name]?.conflicts?.length ? { conflicts: ov[l.name].conflicts } : {}), ...(pz(l) ? { pause: pz(l) } : {}) }));
   }
   // gap #9: API billing only - one project's $ per lane: today / 7 days / to date (ended runs = the CLI's figure, running = a live estimate)
   const apiOn = ps => billingOf(policyOf(ps[0]))?.type === 'api';
-  const spendOf = p => spendBreakdown(path.dirname(p.state), { projectsDir, projects: [path.basename(p.state)] })[0] ?? { project: p.name, chats: { today: 0, week: 0 }, lanes: [] };
+  // dash-speed S13: the API-billing spend ($ of the last 24 h on the strip, $ per lane on the Lanes rows) is kept: a request reads the
+  // last figures unless the records changed since (a new fold object: a run that just ended shows at once); the refresher recomputes
+  // them at most every o.spendMs (15 s) while a page read them in the last minute. spendDay walked every running run's transcript
+  // search, sync, in each /api/strip: 210 ms of its 390. txSeed makes that search a few lookups: livecost.mjs's sync findTranscript
+  // walks the projects dir's listing in order and stops at its first hit, so the folders of the running runs' known transcripts go
+  // first in this snapshot's listing (the order of a directory listing means nothing).
+  const spends = new Map();   // key -> { val, at, folds, want, fn }
+  const foldsNow = () => projects.map(p => stCached(p));
+  async function txSeed() { if (!projectsDir) return; const live = projects.flatMap(p => runsOf(stCached(p)).filter(r => r.state === 'running')); await txFind(live);
+    const first = new Set(live.map(r => txs.get(r.data?.session_id)?.file).filter(Boolean).map(f => path.basename(path.dirname(f)))), ds = await readdirA(projectsDir);
+    snap.getStore()?.dirs.set(snapKey(projectsDir), [...ds.filter(d => first.has(d.name)), ...ds.filter(d => !first.has(d.name))]); }
+  async function spendCached(key, fn) { const folds = foldsNow(), c = spends.get(key);
+    if (c && c.folds.length === folds.length && c.folds.every((f, i) => f === folds[i])) { c.want = Date.now(); return c.val; }
+    await txSeed(); const val = fn(); spends.set(key, { val, at: Date.now(), folds: foldsNow(), want: Date.now(), fn }); return val; }
+  /** the refresher's step */
+  async function refreshSpend() { for (const [k, c] of spends) { const now = Date.now(); if (now - c.want > 60000) { spends.delete(k); continue; } if (now - c.at < (o.spendMs ?? 15000)) continue;
+    try { await txSeed(); c.val = c.fn(); c.folds = foldsNow(); } catch { /* the last figures stand (a log torn mid-append): asked again a round on, and the refresher's other steps still run */ }
+    c.at = Date.now(); } }
+  const spendOf = p => spendCached('lanes|' + p.state, () => spendBreakdown(path.dirname(p.state), { projectsDir, projects: [path.basename(p.state)] })[0] ?? { project: p.name, chats: { today: 0, week: 0 }, lanes: [] });
   // RM-34: each Lanes row's driver (purpose.mjs: the objective + where it is written); the briefs it reads are primed by primeBriefs
   const briefsDirOf = p => path.resolve(p.briefs_dir || path.join(p.state, 'briefs'));
   const briefHead = f => (readText(f) ?? '').split(/\r?\n/).find(l => /^#/.test(l)) ?? null;
-  const primeBriefs = ps => Promise.all(ps.map(p => { const ix = ixOf(p), home = homeIdOf(p.state)?.id;
-    return prime({ files: ix.all.filter(l => l.kind === 'lane').flatMap(l => laneBriefFiles(laneNameIn(l.id, home), null, briefsDirOf(p), ix)) }); }));
+  // dash-speed S13: only the named lanes' briefs, and only those whose driver is not kept yet (drvOf): a kept row reads no brief
+  const primeBriefs = (p, names) => { const m = drvOf(p), ix = ixOf(p); return prime({ files: names.filter(n => !m.by.has(n)).flatMap(n => laneBriefFiles(n, null, briefsDirOf(p), ix)) }); };
   // MAIL-29: its type (purpose.mjs laneType) and where its output goes (laneOutput): PR state from the deliverables cache (the child
   // process keeps it; never git here), the branch tips' subjects as the commit-type signal, documents to the run's notes folder
   const notesOf = (p, lane, ix) => {
@@ -635,10 +653,18 @@ export function createDashboard(o) {
     const dir = n ? (/\.md$/i.test(n) ? path.dirname(n) : n) : path.join(p.state, 'notes', lane), rel = path.relative(path.resolve(p.root || path.dirname(p.state)), path.resolve(dir));
     return (rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : dir).replace(/\\/g, '/') + '/';
   };
+  // dash-speed S13: a row's driver, type and output are computed once per change, not per answer (laneDriver + laneType over norn's 298
+  // lanes were 380 ms of every /api/lanes): kept per fold (a records change folds a NEW object), deliverables answer (its sig) and briefs
+  // folder (its mtime: a brief written or removed). A brief edited in place shows at the next records change.
+  const drv = new WeakMap();
+  const drvOf = p => { const s = st(p), key = `${dlv.get(p.name)?.sig ?? ''}|${statS(briefsDirOf(p))?.mtimeMs ?? ''}`; let m = drv.get(s); if (m?.key !== key) drv.set(s, m = { key, by: new Map() }); return m; };
   function withDriver(p, rows) {
-    const o = { items: st(p).items, ix: ixOf(p), roadmap: loadRoadmap(p.state), briefTitle: briefHead, briefsDir: briefsDirOf(p), project: p.name }, dl = deliverablesOf(p).rows || [];
-    return rows.map(l => { const dv = dl.filter(r => r.lane === l.name), lane_type = laneType(l.name, { ...o, commits: dv.map(r => r.subject).filter(Boolean) });
-      return { ...l, driver: laneDriver(l.name, o), lane_type, dlv: prStep(dv, l), output: laneOutput(lane_type.type, { deliverables: dv, notes: notesOf(p, l.name, o.ix), repo: p.root ? path.basename(p.root) : null }) }; });
+    const m = drvOf(p), dl = deliverablesOf(p).rows || []; let o = null;   // o: built on the first miss only
+    return rows.map(l => { const dv = dl.filter(r => r.lane === l.name); let c = m.by.get(l.name);
+      if (!c) { o ??= { items: st(p).items, ix: ixOf(p), roadmap: loadRoadmap(p.state), briefTitle: briefHead, briefsDir: briefsDirOf(p), project: p.name };
+        const lane_type = laneType(l.name, { ...o, commits: dv.map(r => r.subject).filter(Boolean) });
+        m.by.set(l.name, c = { driver: laneDriver(l.name, o), lane_type, output: laneOutput(lane_type.type, { deliverables: dv, notes: notesOf(p, l.name, o.ix), repo: p.root ? path.basename(p.root) : null }) }); }
+      return { ...l, driver: c.driver, lane_type: c.lane_type, dlv: prStep(dv, l), output: c.output }; });
   }
   // RM-39: each run's progress against its brief, pace, why slow and alarms in words (progress.mjs). The files are read on
   // fs.promises first (the brief, NOTES, every session's transcript - tailed into the shared cache under its own key), then the
@@ -685,7 +711,17 @@ export function createDashboard(o) {
   /** the sample as headcount.mjs takes it: { sample, why, at (when it was last taken or last failed) } */
   const agentsState = () => { const sample = agentsSample(); return { sample, why: agentsWhy, at: agentsAt ? new Date(agentsAt).toISOString() : null }; };
   const PKEY = '\u0000progress:', pview = f => ({ get: () => cache.get(PKEY + f), set: (_f, v) => cache.set(PKEY + f, v) });
-  const transcriptOf = r => r.end?.transcript || r.data?.transcript || (r.data?.session_id ? findTranscriptA(projectsDir, r.data.session_id) : null);
+  // dash-speed S13: a session's transcript is found once. findTranscript stats <sid>.jsonl under every folder of the Claude projects dir
+  // (511 on home b), and the run tree, the speed line, the progress line and the spend each asked per run, per answer: most of
+  // /api/agents' time, a fifth of /api/lanes'. A found path is kept (a transcript never moves); a running run's miss is asked again at
+  // most every 5 s, an ended run's never. txRun hands a run to those readers with the path as data.transcript, the field they read first.
+  const txs = new Map();   // session id -> { file } | { at (the miss), final }
+  const txNeeds = r => r?.kind === 'run' && !!r.data?.session_id && !r.end?.transcript && !r.data.transcript && r.data.kind !== 'cli' && !String(r.data.executor ?? '').startsWith('codex');
+  const txFind = runs => Promise.all(runs.filter(txNeeds).map(async r => { const sid = r.data.session_id, c = txs.get(sid);
+    if (c && (c.file || c.final || Date.now() - c.at < 5000)) return;
+    const f = await findTranscriptA(projectsDir, sid); txs.set(sid, f ? { file: f } : { at: Date.now(), final: r.state !== 'running' }); }));
+  const txRun = r => { const f = txNeeds(r) ? txs.get(r.data.session_id)?.file : null; return f ? { ...r, data: { ...r.data, transcript: f } } : r; };
+  const transcriptOf = async r => r.end?.transcript || r.data?.transcript || (txNeeds(r) ? (await txFind([r]), txs.get(r.data.session_id)?.file ?? null) : null);
   /** run id -> its progress, for the worker runs among ids (a run with a brief and a lane); ctxOf(id) = its context now | null */
   async function progressOf(p, ids, ctxOf = () => null) {
     const items = st(p).items, rs = [...new Set(ids)].map(id => items[id]).filter(r => r?.kind === 'run' && r.data?.brief && r.data.lane && r.data.role !== 'helper');
@@ -713,11 +749,18 @@ export function createDashboard(o) {
   // output (RM-34), the current stage and its run's progress, pace, why slow and alarms, the last finished stage and what comes next
   const cardOf = (l, pg) => ({ lane: l.name, objective: l.driver?.objective ?? null, source: l.driver?.sources?.[0] ?? null, finding: l.driver?.finding ?? null,
     type: l.lane_type?.type ?? null, output: l.output?.text ?? null, stage: pg ? [l.stage ?? null, pg.run].filter(Boolean).join(' · ') : null, progress: pg ?? null, ...l.steps });
+  // dash-speed S13: a lane's steps read only the fold (laneSteps is pure in it): kept per fold object, a records change folds a new one
+  const stepsMemo = new WeakMap();
+  const stepsOf = (p, name) => { const s = st(p); let m = stepsMemo.get(s); if (!m) stepsMemo.set(s, m = new Map()); if (!m.has(name)) m.set(name, laneSteps(name, s.items)); return m.get(name); };
+  // dash-speed S13: a lane's closure reads only the closure context, and closureCtx keeps one view object while every input of it holds
+  // (the fold, branches.json, the live runs, the deliverables, the worktrees; at most 60 s): kept per view. Its day ages may be a minute old
+  const closMemo = new WeakMap();
+  const closOf = (name, cl) => { let m = closMemo.get(cl.view); if (!m) closMemo.set(cl.view, m = new Map()); if (!m.has(name)) m.set(name, laneClosure(name, cl)); return m.get(name); };
   async function withCards(p, rows) {
     // LANE-TRUTH: a shipped row has one state - no pace ("on track") or checklist ("1 of 7 items done · stopped") of its last run beside it
     const items = st(p).items, pg = await progressOf(p, rows.filter(l => !l.shipped).map(l => l.run).filter(Boolean)), cl = await closureCtx(p);
-    return rows.map(l => { const g = pg.get(l.run), steps = laneSteps(l.name, items);
-      return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: items[l.run]?.data?.stage, steps }, g), closure: laneClosure(l.name, cl) }; });
+    return rows.map(l => { const g = pg.get(l.run), steps = stepsOf(p, l.name);
+      return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: items[l.run]?.data?.stage, steps }, g), closure: closOf(l.name, cl) }; });
   }
   // what happens next on a lane whose last run ended, in words (laneout.mjs laneNow: needs your input /
   // PR awaiting approval or merging when its checks pass / shipped / dropped / stages on the roadmap / not queued / ended without a result), the run's own last summary line and
@@ -754,23 +797,24 @@ export function createDashboard(o) {
       asks: laneAsks(items, lane), prs: lanePrs(dl, lane), ...now, written: written.map(f => f.rel),
       runs: runs.sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true })).map(x => ({ id: x.id, stage: x.data.stage ?? null, state: x.state, outcome: outcomeOf(x), cutoff: x.end?.cutoff ?? null })) };
   }
-  function lanesWithSpend(ps) {
-    const rows = sortLanes(ps.flatMap(p => withDriver(p, lanes(p, true))));   // RM-19 S1: every row, one order across projects; the page filters
+  // keep(laneRecord, name): which lanes get rows (dash-speed S13: the archived ones, or every other); their briefs primed first
+  async function lanesWithSpend(ps, keep) {
+    const rows = sortLanes((await Promise.all(ps.map(async p => { const ls = lanes(p, true, keep); await primeBriefs(p, ls.map(l => l.name)); return withDriver(p, ls); }))).flat());   // RM-19 S1: one order across projects; the page filters
     if (!apiOn(ps)) return rows;
-    const by = new Map(ps.flatMap(p => spendOf(p).lanes.map(g => [`${p.name}|${g.lane}`, g])));
+    const by = new Map((await Promise.all(ps.map(async p => (await spendOf(p)).lanes.map(g => [`${p.name}|${g.lane}`, g])))).flat());
     return rows.map(l => { const g = by.get(`${l.project}|${l.name}`); return { ...l, usd: g ? { total: g.total, live: g.live, runs: g.runs } : { total: 0, live: 0, runs: 0 } }; });
   }
   async function agents(p, win, { homes = false, part = null, cl = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
     const m = policyOf(p);
     const gc = guardChips(p.state);   // META-GUARD R1: the open / ruled usage alarms of a run = chips on its node
-    const runs = runsOf(st(p)), byId = new Map(runs.map(r => [r.id, r]));
+    const all = runsOf(st(p)); await txFind(all.filter(r => r.state === 'running' || (part !== 'live' && Date.now() - Date.parse(r.updated) <= (win || 7200000)))); const runs = all.map(txRun), byId = new Map(runs.map(r => [r.id, r]));
     // META-CHECKIN-GUARDS R1: the moves a guard refused this run (its run `refuse` events) - a plain row each on the tab
     const refused = id => (byId.get(id)?.history || []).filter(h => h.ev === 'refuse').map(h => ({ ts: h.ts, guard: h.data.guard, words: GUARD_WORDS[h.data.guard] ?? h.data.guard, why: h.data.why, lane: h.data.lane ?? null, stage: h.data.stage ?? null, answers: h.data.answers ?? null }));
     await primeAgents(runs, { projectsDir, codexDir, cache, window: win, part });   // META-DASH-ASYNC R1: the tree's files on fs.promises first
     const tree = agentsTree(runs, { projectsDir, codexDir, cache, window: win, part, policy: m.policy, wrote: wroteHandoff(p) });
     // RM-39: a worker run's progress line + the lane overview card on its Lane cell (the lane's row data, this run's progress)
     const pg = await progressOf(p, tree.map(n => n.id), id => tree.find(n => n.id === id)?.ctx ?? null), names = new Set(tree.map(n => n.lane).filter(Boolean));
-    if (names.size) await primeBriefs([p]);   // the lane card's driver reads the lanes' briefs: on fs.promises first
+    await primeBriefs(p, [...names]);   // the lane card's driver reads the lanes' briefs: on fs.promises first
     const items = st(p).items, rows = new Map(names.size ? withDriver(p, lanes(p, true).filter(l => names.has(l.name))).map(l => [l.name, l]) : []);
     // RM-46 S3: the other homes' runs from their read-only copies - running, queued, or ended inside the window; no feed, no actions
     const now = Date.now(), away = (homes ? await copyItemsAsync(p.state, 'run') : []).filter(r => (r.state === 'running' || r.state === 'queued' ? part !== 'history' : part !== 'live' && (!win || now - Date.parse(r.updated) <= win)))
@@ -784,7 +828,7 @@ export function createDashboard(o) {
       return c ? { closure: c, ...(r.data?.lane && ready(r.data.lane) ? { lane_ready: true } : {}) } : {}; };
     return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id)), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id);
       return { ...n, project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
-        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage, steps: laneSteps(l.name, items) }, g) } : {}), ...closureOf(n) }; }), ...away];
+        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage, steps: stepsOf(p, l.name) }, g) } : {}), ...closureOf(n) }; }), ...away];
   }
   // the Ledger tab (LEDGER-UX R1): `count` lines (default 100, max 2000) ending `offset` lines before the end ("show older" pages);
   // runs = the run ids the Runs page lists, so the tab links only those
@@ -985,7 +1029,9 @@ export function createDashboard(o) {
         .then(v => { c.val = { ...v, project: p.name }; c.sig = s; c.git = g; c.at = Date.now(); c.hash = hash(JSON.stringify({ ...v, generated: null })); if (c.want === s) c.busy = null; c.land(c.val); return c.val; });
     return c.busy;
   }
-  function usage(p, m) {
+  // dash-speed S13: spend = the API-billing figures of the last 24 h (spendDayOf; null for any other billing)
+  const spendDayOf = async (p, m) => billingOf(m)?.type === 'api' ? await spendCached('day|' + path.dirname(p.state), () => spendDay(path.dirname(p.state), Date.now(), { projectsDir })) : null;
+  function usage(p, m, spend) {
     const parsed = parseStatus(read(path.join(p.state, 'STATUS.md')));
     let live = null; try { live = o.liveUsage ? JSON.parse(read(o.liveUsage, 'null')) : null; } catch { live = null; }
     const at = Date.parse(live?.at_utc ?? ''), ageMinutes = Number.isFinite(at) ? Math.max(0, (Date.now() - at) / 60000) : null;
@@ -995,7 +1041,7 @@ export function createDashboard(o) {
     const bm = billingOf(m), b = bm ? { name: bm.name, label: bm.label, type: bm.type } : null;
     if (bm?.type === 'api') {
       // gap #9: ended runs + running runs (live estimate) + the dashboard chats; live = the running runs' $ by run id (Running table)
-      const s = spendDay(path.dirname(p.state), Date.now(), { projectsDir }), cap = usdCap(m);
+      const s = spend, cap = usdCap(m);   // dash-speed S13: the kept figures (spendDayOf), never computed per answer
       return { ...parsed, source: 'api', billing: { ...b, usd: s.usd, runs: s.runs, ended_usd: s.ended_usd, live_usd: s.live_usd, live_runs: s.live_runs, chat_usd: s.chat_usd, chat_turns: s.chat_turns, live: s.live, cap }, weeklyStopPct: null, weeklyUsed: null, resetAt: null, guard: cap !== null && s.usd >= cap ? 'STOP' : 'ok' };
     }
     return { ...parsed, source: fresh ? 'live' : 'estimate', billing: b, estimate: { weekly: parsed.weekly, rate: parsed.rate, cap: parsed.cap },
@@ -1049,13 +1095,15 @@ export function createDashboard(o) {
     let needs = 0; for (const p of ps) needs += needsYou(await inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
-    const lanesRunning = ps.flatMap(p => lanes(p, false).filter(l => l.run_state === 'running' && l.text.startsWith('running')));
+    // dash-speed S13: only the lanes with a running run are built (a row's run_state is 'running' only when its latest run runs; every
+    // row of the project was 130 ms of each /api/strip)
+    const lanesRunning = ps.flatMap(p => { const on = new Set(runsOf(st(p)).filter(r => r.state === 'running' && r.data?.lane).map(r => r.data.lane)); return on.size ? lanes(p, false, (_l, name) => on.has(name)).filter(l => l.run_state === 'running' && l.text.startsWith('running')) : []; });
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs,
       running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null } },
       home_names: await homeNamesOf(),
       model_aliases: (await catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
       headcount: await headcountOf(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
-      usage: usage(ps[0], m), checkin: stripOf(ps, lanesRunning, m).checkin, strip: stripOf(ps, lanesRunning, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
+      usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: stripOf(ps, lanesRunning, m).checkin, strip: stripOf(ps, lanesRunning, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
       setup: ps.length === 1 ? setupOf(ps[0]) : null, slop: meterP ? meterView(meterP, { full: false }) : null, speed: (await speed.ready, speed.strip()) };
@@ -1107,7 +1155,7 @@ export function createDashboard(o) {
       .sort((a, b) => b.burn30 - a.burn30).slice(0, 5);
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needsYou(needs), needs,
       running: { ...claudePool(live.filter(isClaude).map(n => n.stage), m), codex: { n: codex, cap: m.max_codex ?? null }, lanes: running },
-      burn: { usage: usage(ps[0], m), top: burners, executors: providerUsage(ps) },
+      burn: { usage: usage(ps[0], m, await spendDayOf(ps[0], m)), top: burners, executors: providerUsage(ps) },
       strip: stripOf(ps, running, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       // META-OOTB F-1: a project with no records yet gets the first-task box (+ the caps in force; null = unset = no limit)
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
@@ -1187,7 +1235,7 @@ export function createDashboard(o) {
     return adviceFor(p, classesFor(p, now, Number.isFinite(resetMs) ? weekStart(resetMs, now) : null), now);
   }
   let adviceData = null;   // the shipped advice table (presets/advice/models.json): read once, on fs.promises
-  function usageView(ps, url) {
+  async function usageView(ps, url) {
     const days = Math.min(30, Math.max(1, Math.round(Number(url.searchParams.get('days')) || 7)));
     const key = ps.map(p => p.name).join(',') + '|' + days, hit = costViews.get(key);
     if (hit && Date.now() - hit.at < USAGE_TICK_MS) return { ...hit.v, cached: true };
@@ -1209,7 +1257,7 @@ export function createDashboard(o) {
       try { parts[i].advice = parts[i].classes.error ? { error: parts[i].classes.error } : adviceFor(p, parts[i].classes, now); } catch (e) { parts[i].advice = { error: String(e.message).slice(0, 200) }; }
       try { parts[i].replay = JSON.parse(fs.readFileSync(replayReportFile(p.state), 'utf8')); } catch { parts[i].replay = null; }
     });
-    if (apiOn(ps)) ps.forEach((p, i) => { try { parts[i].spend = spendOf(p); } catch (e) { parts[i].spend = { error: String(e.message).slice(0, 200) }; } });   // gap #9
+    if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = await spendOf(p); } catch (e) { parts[i].spend = { error: String(e.message).slice(0, 200) }; } }));   // gap #9
     const v = { parts, ms: Number(process.hrtime.bigint() - t0) / 1e6, account_refresh: { running: !!acct.running, started: acct.started, last: acct.last, cache: accountCacheFile } };
     costViews.set(key, { at: Date.now(), v });
     return { ...v, cached: false };
@@ -1249,6 +1297,7 @@ export function createDashboard(o) {
   const turn = () => new Promise(r => setImmediate(r));
   async function refresh() {
     sampleAgents();
+    await refreshSpend(); if (closing) return;
     for (const p of [...projects]) for (const step of [() => refreshDlv(p), () => repoRead(p),
       () => { const r = rm.get(p.name); if (r && rmDue(p, r)) rmBuild(p); },
       () => { const c = plans.get(p.name); if (c && !c.busy && (!c.at || (c.basis !== rmSig(p) + '#' + gitSig(p) && Date.now() - c.at > (o.planTtlMs ?? 30000)))) refreshPlan(p, c); },
@@ -1438,7 +1487,8 @@ export function createDashboard(o) {
   async function testsRuntime(p) {
     const now = Date.now(), since = now - RUNTIME_DAYS * 86400e3, ended = r => (r.state === 'running' ? null : r.end?.at ?? r.updated);
     const ws = runsOf(await stAsync(p)).filter(r => isWorker(r) && (r.state === 'running' || Date.parse(ended(r)) >= since));
-    const runs = await Promise.all(ws.map(async r => { const s = await runSpeedA(r, { projectsDir, cache, now }).catch(() => null);
+    await txFind(ws);
+    const runs = await Promise.all(ws.map(async r => { const s = await runSpeedA(txRun(r), { projectsDir, cache, now }).catch(() => null);
       return { id: r.id, lane: r.data.lane ?? null, state: r.state, started: r.created, ended: ended(r), speed: s ? { wall_ms: s.wall_ms, test_ms: s.test_ms } : null }; }));
     return runtimePart({ runs, cache: cacheLog(cacheDirOf(p.state), { since }), policy: policyOf(p).policy, now });
   }
@@ -1643,7 +1693,7 @@ export function createDashboard(o) {
     const now = runs.filter(r => (['running', 'queued', 'claimed'].includes(r.state) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')
       .map(r => { const n = nodes.get(r.id) ?? {}; return { run: r.id, lane: r.data.lane ?? null, ...doerOf(r), state: r.state, ran_min: n.ran_min ?? null, ctx: n.ctx ?? null, handoff: n.handoff ?? hoOf(p, r) }; })
       .sort((a, b) => (a.state === 'running' ? 0 : 1) - (b.state === 'running' ? 0 : 1));
-    const u = usage(p, m), items = Object.values(s.items);
+    const u = usage(p, m, await spendDayOf(p, m)), items = Object.values(s.items);
     const side = { now, usage: { used: u.weeklyUsed ?? null, stop: u.weeklyStopPct ?? null }, interval_min: m.policy?.cadence?.checkin_interval_min ?? null,
       checkins_paused: stopsCheckins(pauseOfP(p)), limits: limitLines(p.state),   // RM-37: Pause check-ins / Pause everything   // META-LIMIT-GATE: executors out of quota
       waiting: needs.map(n => ({ id: n.id, type: n.type, title: n.title ?? n.id, created: n.created ?? null })),
@@ -2303,11 +2353,14 @@ data: ${JSON.stringify(l)}
         if (route === '/api/inbox') { const ps = pick(url, { all: true }), per = await Promise.all(ps.map(inbox)), items = per.flat();
           const prose = Object.fromEntries(await Promise.all(ps.map(async (p, i) => [p.name, await proseOf(p, per[i])])));
           return send(200, { items, needs_you: needsYou(items), prose, stale_ms: STALE_MS }); }   // stale_ms: the Runs page's stale mark, for the Inbox's stall line
-        if (route === '/api/lanes') { const ps = pick(url, { all: true }); await primeBriefs(ps); const rows = lanesWithSpend(ps);
+        // dash-speed S13: the archived lanes were 236 of norn's 298 rows and 1 MB of the 1.24 MB answer; they load (?archived=1, those
+        // alone) when the page's Archived group is shown. The default answer counts them (archived_n) from the records, no row built
+        if (route === '/api/lanes') { const ps = pick(url, { all: true }), arch = url.searchParams.get('archived') === '1', keep = l => (l.state === 'archived') === arch, rows = await lanesWithSpend(ps, keep);
           const by = new Map((await Promise.all(ps.map(async p => withNow(p, await withCards(p, rows.filter(l => l.project === p.name)))))).flat().map(l => [`${l.project}|${l.name}`, l]));
           const need = new Map(); for (const i of (await Promise.all(ps.map(inbox))).flat().filter(isNeed)) if (i.lane) need.set(`${i.project}|${i.lane}`, (need.get(`${i.project}|${i.lane}`) ?? 0) + 1);
           const now = Date.now();   // stage LANES: the board group needs the Inbox's needs count (boardOf)
-          return send(200, { lanes: rows.map(l => { const r = { ...by.get(`${l.project}|${l.name}`), needs: need.get(`${l.project}|${l.name}`) ?? 0 }; return { ...r, board: boardOf(r, now) }; }), backlog: backlogOf(ps) }); }
+          const lanesOut = rows.map(l => { const r = { ...by.get(`${l.project}|${l.name}`), needs: need.get(`${l.project}|${l.name}`) ?? 0 }; return { ...r, board: boardOf(r, now) }; });
+          return send(200, arch ? { lanes: lanesOut } : { lanes: lanesOut, backlog: backlogOf(ps), archived_n: ps.reduce((n, p) => n + Object.values(st(p).items).filter(i => i.kind === 'lane' && i.state === 'archived').length, 0) }); }
         if (route === '/api/lane') return send(200, await laneDetail(one(url), String(url.searchParams.get('lane') ?? '')));
         if (route === '/api/agents') {   // ?window= 2h (default) | 12h | 24h | today: how long ended runs stay in the tree
           // NORN-UI-RUNS: ?part=live (running runs + the queue: the Runs page's first paint) | history (the ended runs in the window) | none: all
@@ -2342,7 +2395,7 @@ data: ${JSON.stringify(l)}
         if (route === '/api/handedit/diff') {   // RM-35: last written by Norn vs now, for the diff viewer
           try { return send(200, await handEditDiff(one(url).state, url.searchParams.get('file') || '')); } catch (e) { if (e.code === 409) throw fail(409, e.message); throw e; }
         }
-        if (route === '/api/usage') return send(200, usageView(pick(url, { all: true }), url));
+        if (route === '/api/usage') return send(200, await usageView(pick(url, { all: true }), url));
         if (route === '/api/plan') return send(200, { parts: pick(url, { all: true }).map(planOf) });
         if (route === '/api/docs') { const p = one(url), kp = docKeyPath(p, url.searchParams.get('file') ?? ''); if (kp) await prime({ files: [kp] }); return send(200, docsAt(p, url)); }   // META-UX-BUILD S3
         if (route === '/api/instructions') return send(200, insOf(one(url), url));

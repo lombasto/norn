@@ -171,9 +171,13 @@ test('headcount.outside is never a bare null: the listing off in a test, not sam
     assert.deepEqual(h.outside, { unknown: 'process listing is off in a test', at: null });
     assert.deepEqual([h.homes, h.unsynced], [[], ['kestrel', 'other']], 'a solo Norn: no other home, nothing synced');
   } finally { await f.done(); }
-  const g = await fixture({ dash: { listProcs: async () => { await new Promise(r => setTimeout(r, 300)); throw new Error('boom'); } } });
+  // dash-speed S13: the refresher takes the listing from the dashboard's start (no request starts it), so the listing is held open
+  // until "not sampled yet" was read: a 300 ms timer raced the fixture's own start on a busy machine
+  let fail; const held = new Promise(r => { fail = r; });
+  const g = await fixture({ dash: { listProcs: async () => { await held; throw new Error('boom'); } } });
   try {
     assert.deepEqual((await headOf(g)).outside, { unknown: 'not sampled yet', at: null });
+    fail();
     const bad = await until(async () => { const x = (await headOf(g)).outside; return x.at ? x : null; });
     assert.equal(bad?.unknown, 'the sample failed: boom'); assert.ok(Number.isFinite(Date.parse(bad.at)));
   } finally { await g.done(); }
