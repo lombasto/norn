@@ -12,7 +12,7 @@ import { spawn, execFile } from 'node:child_process';
 import { createFeeds, decodeCursor } from './feed.mjs';
 import { briefItems, namedDone } from './activity.mjs';
 import { createStreams } from './stream.mjs';
-import { createStore } from '../lib/livestate.mjs';
+import { createStore, digestOf } from '../lib/livestate.mjs';
 import { createChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../lib/chat.mjs';
 import { ActError, showRoots, insideRoots, outboxDir, threadFile } from '../lib/chatact.mjs';
 import { genWhyNot } from '../lib/setup.mjs';
@@ -293,6 +293,21 @@ export function createDashboard(o) {
   const storeTimer = setInterval(() => { for (const p of projects) if (Date.now() - (stores.get(p.state)?.polled ?? 0) >= 1000) pollStore(p).then(() => rmAppended(p)).catch(() => { /* the next poll retries */ }); }, 1000);
   storeTimer.unref?.();
   for (const p of projects) pollStore(p).catch(() => { /* the timer retries */ });   // the stores at start
+  // the parity check (PLAN.md 2.1), every o.parityMs (10 min): each store's fold against a plain read of its logs up to the store's
+  // offsets, in a Worker (store.parity). parity() takes the offsets at the call, and the fold here is read in the same tick: no poll
+  // between them. A mismatch: the store goes (storeOf builds a new one at the next poll) and every tab of the project refetches.
+  async function parity() {
+    const out = [];
+    for (const p of projects) {
+      const c = stores.get(p.state); if (!c) continue;
+      const theirs = c.store.parity(p.state), mine = digestOf(loadState(p.state));
+      if (mine === await theirs) continue;
+      if (stores.get(p.state) === c) { c.store.close(); stores.delete(p.state); }
+      streams.reset(p.name); out.push({ project: p.name, store: mine, disk: await theirs });
+    }
+    return out;
+  }
+  const parityTimer = setInterval(() => parity().catch(() => { /* a failed check (a worker error) retries at the next */ }), o.parityMs ?? 600000); parityTimer.unref?.();
   // the records fold outside a request (the feed head asks every poll): the store's memoised fold
   const stCached = p => snap.getStore()?.folds.get(p.state) ?? loadState(p.state);
   // lanes-speed: the fold's lane index (laneindex.mjs), built once per fold - safe because an append folds a NEW object (never edited)
@@ -2419,10 +2434,10 @@ data: ${JSON.stringify(l)}
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => metaCli(args) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { closing = true; syncL?.stop(); clearInterval(storeTimer); clearInterval(refresher); for (const c of stores.values()) c.store.close(); feeds.close(); streams.close(); await speed.stop(); await timing.writes;
+  const close = async () => { closing = true; syncL?.stop(); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); for (const c of stores.values()) c.store.close(); feeds.close(); streams.close(); await speed.stop(); await timing.writes;
     for (const r of chatStreams) r.end();
     await Promise.all([...chats.values()].map(c => c.close())); if (acct.worker) await acct.worker.terminate().catch(() => {});
     await Promise.all([...insWorkers].map(w => w.terminate()));
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
-  return { server, token, boot, feeds, streams, close, speed, staleMs: STALE_MS, accountRefresh: () => acct.running || accountRefresh() };
+  return { server, token, boot, feeds, streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => acct.running || accountRefresh() };
 }

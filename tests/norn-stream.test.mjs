@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { record } from '../engine/lib/records.mjs';
+import { heldEntry } from '../engine/lib/livestate.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -236,4 +237,23 @@ test('stream: a flags read that fails sends no state; the paused flag holds unti
     broken = true; await settle(100);
     assert.deepEqual(out, [{ project: 'p', paused: true }], 'no state without paused while the read fails');
   } finally { s.close(); }
+});
+
+test('stream (dash-speed S5): a parity mismatch rebuilds the project store and resets its tabs; the rebuilt store agrees', async () => {
+  const f = await fixture({ dash: DASH });
+  const c = sse(`${f.url}/api/stream?project=kestrel`);
+  try {
+    await c.wait(x => x.events.some(e => e.event === 'hello'));
+    assert.deepEqual(await f.app.parity(), [], 'a store that follows its logs agrees with the plain read');
+    const file = ['roadmap', 'runs', 'records'].map(n => path.join(f.pa.state, n + '.jsonl')).find(x => heldEntry(x)?.events?.length), e = heldEntry(file);
+    assert.ok(e, 'the fixture has a held log with events');
+    e.events = e.events.slice(0, -1); e.version++;   // the fold in memory goes wrong: one event lost
+    const bad = await f.app.parity();
+    assert.deepEqual(bad.map(b => b.project), ['kestrel']);
+    assert.notEqual(bad[0].store, bad[0].disk);
+    await c.wait(x => x.events.some(ev => ev.event === 'reset' && ev.json.project === 'kestrel' && ev.json.file === '*'));
+    assert.equal((await f.get('/api/strip?project=kestrel')).status, 200);   // the GET's poll builds the new store
+    assert.notEqual(heldEntry(file), e);
+    assert.deepEqual(await f.app.parity(), [], 'the rebuilt store agrees');
+  } finally { c.close(); await f.done(); }
 });

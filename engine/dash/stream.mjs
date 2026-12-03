@@ -169,6 +169,8 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
       }
     } else write(res, 'hello', { at: new Date().toISOString(), boot }, encodeCursor({ ...h.cursor }));
   }
+  /** every tab watching project refetches everything (the server rebuilt its store: what the tabs folded may be wrong) */
+  const reset = project => { for (const h of hubs.values()) if (h.sources.some(s => s.project === project)) for (const c of h.clients) write(c.res, 'reset', { project, file: '*' }); };
   const close = () => { for (const h of [...hubs.values()]) { for (const c of h.clients) { try { c.res.end(); } catch { /* gone */ } } stop(h); } };
-  return { join, close, hubs: () => hubs.size, clients: () => clients };
+  return { join, reset, close, hubs: () => hubs.size, clients: () => clients };
 }
