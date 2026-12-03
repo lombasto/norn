@@ -332,7 +332,7 @@ export const SECTION_RULES=[
   [/^(billing|api_usd_per_day|desired_burn_pct_per_h|usage_rate_cap_pct_per_h|weekly_stop_pct|reserve_pct_for_doors|reset)$/,'workers/usage'],
   [/^(calib_pct|calib_time_utc|model_calib\.[a-z0-9_-]+\.(?:pct|time_utc))$/,'workers/calibration'],
   [/^(cacheR_per_pct|policy\.agents\.max_lane_writers)$/,'advanced/danger'],
-  [/^(max_claude_workers|merge_workers|policy\.dispatch_window\.max|policy\.fill\.merge_reserve|policy\.merge\.backlog_max|policy\.pr\.(?:stuck_h|auto_merge))$/,'workers/claude'],   // MERGE-FIRST: slots kept of the worker caps; the backlog that holds new lanes; merge-slot: the merge workers
+  [/^(max_claude_workers|merge_workers|policy\.dispatch_window\.max|policy\.fill\.merge_reserve|policy\.merge\.(?:backlog_max|review)|policy\.pr\.(?:stuck_h|auto_merge))$/,'workers/claude'],   // MERGE-FIRST: slots kept of the worker caps; the backlog that holds new lanes; merge-slot: the merge workers; hand-landing: the controller's review before landing sits beside auto-merge
   [/^project_workers\./,'workers/capacity'],
   [/^max_(codex|astra|sol)$/,'workers/codex'],
   [/^(max_[a-z0-9_-]+|policy\.delegate\.max_per_parent|policy\.ask\.max_per_day)$/,'workers/helpers'],
