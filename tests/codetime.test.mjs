@@ -32,11 +32,31 @@ async function child(part) {
   delete env.META_TEST_OWNER;
   TIME.dash_interval_ms = T_MS;
   // norn.mjs dashCmd's two lines: the counters, then the profiler (the rule part asks the profiler alone)
-  const use = part === 'rule' ? null : countServer({ env }), time = timeServer({ env, argv: process.argv.slice(2), counted: use?.counting });
+  const use = part === 'rule' ? null : countServer({ env }), SI = globalThis.setInterval, sync = { turn: 0, later: 0 };
+  let inTurn = false, turned = null;
+  // the two parts that look at an interval's take wrap the profiler's timer alone: its turn is marked, and turned() runs at its end
+  if (part === 'turns' || part === 'held') globalThis.setInterval = (fn, ms) => SI(() => { inTurn = true; try { fn(); } finally { inTurn = false; turned?.(); } }, ms);
+  const time = timeServer({ env, argv: process.argv.slice(2), counted: use?.counting });
+  globalThis.setInterval = SI;
   const out = { timing: time.timing, why: time.why, counting: use?.counting, inspector: process.moduleLoadList.includes('NativeModule inspector') };
   if (part === 'spin') { use.hit(); spin(300); ticks(10000); }   // no stop(): the lines are written at the exit
   // a regular expression that runs hot: V8 names its code by its source, here with a quote and backslashes (no match: each test scans it all)
   if (part === 'regexp') { use.hit(); const re = new RegExp('"q"\\d\\s\\d'), s = 'k'.repeat(400000), end = performance.now() + 400; while (performance.now() < end) re.test(s); spin(100); }
+  if (part === 'turns') {
+    // every synchronous stat and read of a file from now on, by where it falls: in the timer's turn, or later (the take's second turn)
+    for (const k of ['statSync', 'readFileSync']) { const real = fs[k]; fs[k] = (...a) => { sync[inTurn ? 'turn' : 'later']++; return real(...a); }; }
+    const dir = path.join(timeDir(process.env.CT_STATE), 'spool');
+    use.hit(); spin(150);
+    for (let i = 0; i < 1000 && !(fs.existsSync(dir) && fs.readdirSync(dir).length); i++) await wait(20);   // the interval's line: its second turn wrote it
+    out.sync = { ...sync };
+  }
+  if (part === 'held') {
+    const keep = setTimeout(() => {}, 60e3);   // the profiler's timer is unref'd: alone it does not keep the process
+    use.hit(); spin(150);
+    await new Promise(r => { turned = r; });   // the timer's turn is over and the take's second turn has not come: the profile is held
+    clearTimeout(keep); turned = null; time.stop();
+    await wait(T_MS);   // the second turn comes too late: it must write nothing
+  }
   if (part === 'dash') {
     const { fixture } = await import('./helpers/dash-fixture.mjs'), f = await fixture();
     for (let i = 0; i < 3; i++) for (const r of ROUTES) await f.get(`${r}${r.includes('?') ? '&' : '?'}mark=${MARK}`).catch(() => null);
@@ -112,6 +132,22 @@ test('a profile that sampled a regular expression is not lost: Node writes its n
   // the expression's own time is Node's, not the project's: it is in other_us, and its source is in no spool byte
   assert.ok(lines[0].other_us >= 200e3, String(lines[0].other_us));
   assert.ok(!rawSpool(L.state).includes('RegExp'));
+});
+
+test('an interval\'s take reads no source file in the timer\'s turn and none synchronously after it; its line still names the executed source', TIMED, () => {
+  const L = useLayout({ prefix: 'meta-ct-' }), r = part('turns', countedEnv(L, { CT_STATE: L.state })), lines = timeLines(L.state);
+  assert.deepEqual([r.out?.timing, r.out?.sync], [true, { turn: 0, later: 0 }], r.said);
+  assert.equal(lines.length, 1, r.said);
+  assert.ok(lines[0].files[HERE]?.f.some(([n, , self]) => n === 'spin' && self >= 100e3), JSON.stringify(lines[0].files[HERE]));
+  assert.deepEqual([lines[0].files[HERE].len, lines[0].files[HERE].sha], Object.values(hashOf(fs.readFileSync(SELF, 'utf8'))));
+});
+
+test('a process that ends between the two turns of a take writes the held profile once, with its source named', TIMED, () => {
+  const L = useLayout({ prefix: 'meta-ct-' }), r = part('held', countedEnv(L)), lines = timeLines(L.state);
+  assert.equal(r.out?.timing, true, r.said);
+  assert.equal(lines.length, 1, r.said);
+  assert.ok(lines[0].files[HERE]?.f.some(([n, , self]) => n === 'spin' && self >= 100e3), JSON.stringify(lines[0].files[HERE]));
+  assert.deepEqual([lines[0].files[HERE].len, lines[0].files[HERE].sha], Object.values(hashOf(fs.readFileSync(SELF, 'utf8'))));
 });
 
 let dash = null;   // one fixture dashboard run, read by the next two tests
