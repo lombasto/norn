@@ -441,7 +441,7 @@ export function foldHomes(streams, { bare_home = null, own = streams[0]?.home ??
 // relay.jsonl rows { home, seq, file, id, ev, why, ts } of one log; a line that does not parse is skipped (the file is a home's own).
 // dash-speed S5: a store's relay is its parsed lines (heldEntry, not fromStore: a bad line is skipped, never an integrity error; the
 // lines before it stand), and the read through heldEntry makes relay a dependency of the memoised fold: a relay-only append folds anew
-const relayRows = (f, file) => (heldEntry(f)?.events ?? (readText(f) ?? '').split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } })).filter(r => r?.file === file);
+const relayRows = (f, file) => (heldEntry(f)?.events ?? (readText(f) ?? '').split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; /* a torn or bad line: no row, the lines after it read on */ } })).filter(r => r?.file === file);
 /** one shared log's streams in a synced dir: the own file first, then each <state>/homes/<h>/ copy (ASCII order); a copy that does
  * not parse is skipped with an integrity row, and so is what the fetch noted (<state>/sync/copy-integrity.json: a copy that was not an append) */
 export function homeStreams(stateDir, home, file) {
