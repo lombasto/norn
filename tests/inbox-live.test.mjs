@@ -247,7 +247,10 @@ test('dashboard: /api/inbox says per waiting question who answers - nobody yet, 
     x = await card(); const ts = x.c.thread[0].ts;
     assert.deepEqual({ ...x.c.reply, due: null }, { run: null, since: ts, asked: ts, doing: null, beat: null, due: null, why: null, seen: null });
     const r = await recordAsync(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude' } });
-    fs.writeFileSync(hbPath(f.pa.state, r.id), '{}'); const old = new Date(Date.now() - 300e3); fs.utimesSync(hbPath(f.pa.state, r.id), old, old);
+    fs.writeFileSync(hbPath(f.pa.state, r.id), '{}'); x = await card();
+    // inbox-thread S3: a running check-in with no seen mark may answer, it is not said to be answering (the words the browser test waits for)
+    assert.match(replyLine(x.c.reply, Date.now(), x.ib.stale_ms), new RegExp(`${r.id}</a> \\(a check-in\\) is running; it or the next one answers`));
+    const old = new Date(Date.now() - 300e3); fs.utimesSync(hbPath(f.pa.state, r.id), old, old);
     x = await card();
     assert.equal(x.c.reply.run, r.id); assert.equal(x.c.reply.doing, null, 'no transcript: not known');
     assert.ok(Math.abs(Date.parse(x.c.reply.beat) - old.getTime()) < 2000, 'the time of the heartbeat file');
@@ -279,7 +282,8 @@ test('the browser: a waiting question shows the phase line with a clock that adv
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll at 390 px'); await pg.send('Emulation.clearDeviceMetricsOverride');
     const r = await recordAsync(f.pa.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'checkin', executor: 'claude' } });
     fs.writeFileSync(hbPath(f.pa.state, r.id), '{}');
-    assert.ok(await pg.until(`/${r.id} \\(a check-in\\) is answering/.test(${q(L + ' .ltext')}?.textContent ?? '')`, 30000), 'the run that answers is named');
+    // inbox-thread S3: with no seen mark the running check-in is named as the one that may answer, never "is answering" (a guess)
+    assert.ok(await pg.until(`/${r.id} \\(a check-in\\) is running; it or the next one answers/.test(${q(L + ' .ltext')}?.textContent ?? '')`, 30000), 'the running check-in is named');
     const old = new Date(Date.now() - 300e3); fs.utimesSync(hbPath(f.pa.state, r.id), old, old);
     await recordAsync(f.pa.state, { kind: 'question', ev: 'say', id: 'Q-1', by: 'dashboard', data: { text: 'still there?', via: 'dashboard' } });   // a record: the page repaints
     assert.ok(await pg.until(`/no sign of life for \\d+:\\d\\d/.test(${q(L + '.qstall .ltext')}?.textContent ?? '')`, 30000), 'a stale heartbeat: the stall line');
