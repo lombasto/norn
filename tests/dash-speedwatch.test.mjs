@@ -1,12 +1,15 @@
 // dash-speed S2 (PLAN.md section 4): the proof the watcher sees a slow loop. A fixture dashboard with the test-only o.testBlockMs route
 // blocks its own event loop with Atomics.wait; the test drives the evaluation clock (o.speedEvalMs 0, o.speedClock). A 300 ms block is a
 // loop breach at the next evaluation: in <meta>/local/dash-speed.jsonl (open), /api/strip's speed, the Inbox row and GET /api/speed. A
-// 90 ms block is not. Then 24 h under budget clears it, and a restarted dashboard reads an open breach back from the file.
+// 90 ms block is not. Then 24 h under budget clears it, and a restarted dashboard reads an open breach back from the file. Open breaches
+// are one Inbox row the page draws (the badge once counted 19 rows the page never showed).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
+import { inbox } from '../engine/dash/pages/inbox.mjs';
+import { needsYou } from '../engine/dash/terms.mjs';
 
 const MIN = 60000;
 const loopBreach = vs => vs.filter(v => v.over && v.budget.startsWith('loop_'));
@@ -55,5 +58,23 @@ test('a restarted dashboard reads its open breach back from dash-speed.jsonl', a
     const sp = (await f.get('/api/strip?project=kestrel')).data.speed;
     assert.deepEqual([sp.state, sp.worst.route, sp.worst.value, sp.worst.limit], ['slow', '/api/lanes', 2300, 200]);
     assert.ok((await f.get('/api/inbox?project=kestrel')).data.items.some(i => i.type === 'speed' && i.title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms)')));
+  } finally { await f.done(); }
+});
+
+test('two open breaches are ONE Inbox row (the worst, the other folded in it), not counted in the badge, and the Inbox page draws it', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } });
+  try {
+    const at = new Date().toISOString(), row = (budget, route, value, limit) => JSON.stringify({ ev: 'open', at, budget, route, value, limit, unit: 'ms', since: at });
+    fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), row('/api/lanes p95_ms', '/api/lanes', 2300, 200) + '\n' + row('/api/strip max_ms', '/api/strip', 1500, 1000) + '\n');
+    await f.restart();
+    const items = (await f.get('/api/inbox?project=kestrel')).data.items.filter(i => i.type === 'speed');
+    assert.equal(items.length, 1, JSON.stringify(items));
+    assert.ok(items[0].title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms)') && items[0].title.endsWith('and 1 more budget over'), items[0].title);
+    assert.deepEqual(items[0].others, ['/api/strip max_ms 1500 ms (budget 1000 ms)']);
+    const ib = (await f.get('/api/inbox?project=kestrel')).data;
+    assert.equal(ib.needs_you, needsYou(ib.items.filter(i => i.type !== 'speed')), 'the speed row asks nothing: not in the badge');
+    assert.equal(needsYou(items), 0);
+    const html = inbox({ items }, { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) });
+    assert.match(html, /id="inbox-speed"/); assert.match(html, /\/api\/strip max_ms 1500 ms/); assert.doesNotMatch(html, /id="inbox-clear"/);
   } finally { await f.done(); }
 });
