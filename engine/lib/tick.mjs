@@ -50,12 +50,13 @@ import { isApi, usdCap } from './billing.mjs';
 import { loadRoadmap, buildTree, itemsOf, setCaveat } from './roadmap.mjs';
 import { stuckSweep, stuckProbe, stuckWake } from './stuck.mjs';
 import { tickDerelicts } from './derelict.mjs';
-import { tickLanes, lanesProbe, laneShippedIn, foldPass } from './lifecycle.mjs';
+import { tickLanes, lanesProbe, laneShippedIn, foldPass, lanePathsFile } from './lifecycle.mjs';
 import { tickPaths } from './lanepaths.mjs';
 import { tickProposals, plansProbe } from './proposals.mjs';
 import { lateNotice, cleanMin } from './pause.mjs';
 import { pauseFiles, readPause, stopsTick, stopsCheckins } from './pausemode.mjs';
 import { fedOf } from './claimsref.mjs';
+import { readJsonS } from './fsnap.mjs';
 import { listClaims, localClaims, renewWork, releaseWork, observeClaims, isStale, readSync, writeSync, updateSync, claimLeader, leaderKey } from './claims.mjs';
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -282,22 +283,26 @@ export function claimsPass(state, { ledger, policy, now = Date.now(), kill = kil
   // issue #123: a lane whose work merged stays open, so done / archived alone renewed its claim forever and blocked the other home. With no
   // live and no queued run, a landed lane (lifecycle.mjs laneShippedIn: merged on main, or a `runs landed` ruling) or one with no run past
   // the lease releases too (a digest row names why); a new run on the lane claims again at its dispatch
-  const shipped = laneShippedIn(state), runsOf = lane => Object.values(items).filter(i => i.kind === 'run' && i.data?.lane === lane && i.data.kind !== 'checkin' && i.data.role !== 'helper');
+  const shipped = laneShippedIn(state), paths = readJsonS(lanePathsFile(state))?.paths || {}, runsOf = lane => Object.values(items).filter(i => i.kind === 'run' && i.data?.lane === lane && i.data.kind !== 'checkin' && i.data.role !== 'helper');
   const freeWhy = c => {
     if (['done', 'archived'].includes(items[laneId(c.lane, state)]?.state)) return runOf(c.lane) ? null : '';
     const rs = runsOf(c.lane);
     if (!rs.length || rs.some(r => ['running', 'queued'].includes(r.state))) return null;   // a claim before its first run record: not judged
-    const s = shipped(c.lane, ...rs);
+    // claim-orphan: a reused lane between two runs (2 Dec: released on an old PR while its next stage had run) - its newest run, unless
+    // ruled landed itself, came after every run the landed proof cites (its deliverables, its path's tip): new work, not judged landed
+    const top = rs.reduce((a, r) => idNum(r.id) > idNum(a.id) ? r : a), cited = [paths[c.lane]?.run, ...shipped.dlvs(c.lane).flatMap(d => [d.data?.run, ...d.history.filter(h => h.ev === 'done').map(h => h.data?.run)])].map(idNum).filter(n => n >= 0);
+    const s = !top.landed && idNum(top.id) > Math.max(-1, ...cited) ? null : shipped(c.lane, ...rs);
     if (s) return `landed (${s})`;
     const last = Math.max(...rs.map(r => Date.parse(r.history.at(-1)?.ts ?? '') || 0));
     return last && now - last > pol.lease_s * 1000 ? `idle past lease (no run for ${Math.floor((now - last) / 60000)} min)` : null;
   };
+  const left = {};   // key -> the nonce this pass released or found taken over
   for (const [k, c] of Object.entries(own)) {
     const why = freeWhy(c);
     if (why === null) continue;
     let r = null;
     try { r = releaseWork(f, c); } catch { /* offline: the next pass */ }
-    if (r?.ok || r?.gone) { delete own[k]; out.released.push(k); if (why) event('released', k, `${c.home}/${c.lane}: released - ${why}`); }
+    if (r?.ok || r?.gone) { left[k] = c.nonce; delete own[k]; out.released.push(k); if (why) event('released', k, `${c.home}/${c.lane}: released - ${why}`); }
   }
   if ([...Object.values(own), ...(led ? [led] : [])].some(c => !(now - c.confirmed_ms < pol.renew_s * 1000))) {
     const rn = renewWork(f, { ...Object.fromEntries(Object.entries(own).map(([k, c]) => { const r = runOf(c.lane); return [k, { nonce: c.nonce, run: r?.id, touched: r ? touchedOf(r.data.worktree) : undefined }]; })), ...(led ? { [lk]: { nonce: led.nonce } } : {}) }, { now });
@@ -315,7 +320,7 @@ export function claimsPass(state, { ledger, policy, now = Date.now(), kill = kil
         const c = own[k], r = runOf(c.lane), why = `claim taken over on ${new Date(now).toISOString()}`;
         if (r) stopForClaim(state, r, why, kill);
         event('taken', k, `${c.home}/${c.lane}: ${why}${r ? ` - ${r.id} stopped` : ''}; it claims again only through a normal dispatch`);
-        delete own[k]; out.taken.push(k);
+        left[k] = c.nonce; delete own[k]; out.taken.push(k);
       }
       claims = localClaims(f);
     }
@@ -349,9 +354,9 @@ export function claimsPass(state, { ledger, policy, now = Date.now(), kill = kil
     return { kind: 'stale', id: k, why: `${c.home}/${c.lane} stale: n=${c.n} unchanged ${Math.floor((now - seen[k].first_seen_ms) / 60000)} min on this home's clock - the owner may take it over: norn claim take ${c.home}/${c.lane} --project ${c.project}` };
   });
   out.stale = stale.map(s => s.id);
-  // merged into the file as it is now: a dispatch may have claimed meanwhile (its entry stays; a later confirmation wins)
-  const left = [...out.released, ...out.taken];
-  updateSync(state, 'own', cur => Object.fromEntries(Object.entries({ ...cur, ...own }).filter(([k]) => !left.includes(k))
+  // merged into the file as it is now: a dispatch may have claimed meanwhile (its entry stays; a later confirmation wins). claim-orphan: only
+  // the entry under the nonce this pass let go leaves - a dispatch's new claim on the same key, written mid-pass, stays (2 Dec: forgotten, never renewed)
+  updateSync(state, 'own', cur => Object.fromEntries(Object.entries({ ...cur, ...own }).filter(([k]) => !(k in left && cur[k]?.nonce === left[k]))
     .map(([k]) => [k, cur[k] && own[k] && cur[k].nonce === own[k].nonce && cur[k].confirmed_ms > own[k].confirmed_ms ? cur[k] : (own[k] ?? cur[k])])));
   writeSync(state, 'seen', seen); writeSync(state, 'rows', { events, stale });
   return out;
@@ -573,7 +578,7 @@ function tickPass(o, g = {}) {
     // RM-b-69 S2: a deliverable's PR closed without a merge, or open past policy.pr.stuck_h, asks the owner ONCE: reopen, park or drop (never fails the tick)
     if (!o.dry) try { for (const x of askPrQuestions(state, { project: p })) tickLog(state, `${tag}: ${x.dlv} ${x.q ? `asked ${x.q}` : 'not asked'} - ${x.why}`); } catch (e) { tickLog(state, `${tag}: PR questions: ${e.message}`); }
     // pr-ask S4 (DEC-a-706): an open, ready PR of an open deliverable with no GitHub auto-merge yet gets it (a draft marked ready, PRs opened
-    // before this stage); a refusal is kept and asked again only on a new head (mergeland.mjs autoMergeOpen; never fails the tick)
+    // before this stage); a refusal is kept and asked again on a new head, once the PR can merge now, or an hour later (mergeland.mjs autoMergeOpen; never fails the tick)
     if (!o.dry) try { for (const x of autoMergeOpen(state, { project: p, gh: o.gh || makeGh() })) tickLog(state, `${tag}: ${x.dlv} ${x.url}: auto-merge ${x.auto === 'on' ? 'on' : `refused - ${x.why}`}`); } catch (e) { tickLog(state, `${tag}: auto-merge: ${e.message}`); }
     // lane-outputs items 7, 9, 10a: the asks of a run no supervisor ended (lost, killed) reach the Inbox; an answered ruling is written
     // into the stage brief that needs it (runasks.mjs; never fails the tick)

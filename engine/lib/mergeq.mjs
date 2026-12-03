@@ -120,9 +120,9 @@ const refsOf = (repo, names, git) => new Map((git(repo, ['for-each-ref', '--form
   .split(/\r?\n/).filter(Boolean).map(l => l.split('\t')));
 const first = (got, names) => { for (const n of names) if (got.get(n)) return got.get(n); return null; };
 function firstRef(repo, names, git) { return first(refsOf(repo, names, git), names); }
-// the main sha the view's rehearsal used (scanRepo: local main, else the remote's)
+// the main the update merges: the remote's (what GitHub has; a checkout's local main may be stale), else the local one (mergewt mainTip's rule)
 export function mainShaOf(repo, { main = 'main', remote = 'origin', git = makeGit() } = {}) {
-  return firstRef(repo, [`refs/heads/${main}`, `refs/remotes/${remote}/${main}`], git);
+  return firstRef(repo, [`refs/remotes/${remote}/${main}`, `refs/heads/${main}`], git);
 }
 // a target branch's tip: the remote's (fresh after the scratch fetch; shared by every worktree of the repo), else the local one
 export function intoSha(cfg, into, git = makeGit()) {
@@ -168,9 +168,9 @@ export function autoUpdate(row, { cfg, locksDir, git = makeGit(), acquire = acqu
   try {
     const gw = (args, o) => git(wt, args, o);
     gw(['fetch', '--quiet', R]);
-    // ENGINE-GIT (DEC-88): the pushed tip and main (mainShaOf's names) in one for-each-ref. wt shares row.repo's refs when it is the
-    // branch's worktree or the scratch of the same repo; a scratch of another repo asks row.repo for main as before.
-    const mainNames = [`refs/heads/${cfg.main}`, `refs/remotes/${R}/${cfg.main}`];
+    // ENGINE-GIT (DEC-88): the pushed tip and main (mainShaOf's names: the remote main just fetched, else the local one) in one
+    // for-each-ref. wt shares row.repo's refs when it is the branch's worktree or the scratch of the same repo; a scratch of another repo asks row.repo for main as before.
+    const mainNames = [`refs/remotes/${R}/${cfg.main}`, `refs/heads/${cfg.main}`];
     const shared = !!where || pathKey(cfg.repo) === pathKey(row.repo);
     const at = refsOf(wt, [`refs/remotes/${R}/${B}`, ...(shared ? mainNames : [])], git);
     const remoteTip = at.get(`refs/remotes/${R}/${B}`) || '';
