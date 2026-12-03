@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fold, readEvents, recordsFile } from './records.mjs';
-import { deliverablesView, rehearsalWord } from './deliverables.mjs';
+import { deliverablesView, rehearsalWord, verdictHold, verdictRow, loadDeliverables } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { spawn } from 'node:child_process';
 import { makeGit, globToRe } from './dlvgit.mjs';
@@ -59,9 +59,11 @@ function waitersOf(stateDir, runs) {
 /**
  * The queue: every DONE-not-merged deliverable that is open (not parked, superseded or dropped) and whose branch exists, in score order.
  * A row whose PR is open stays a row (landPass skips it: the owner merges it on GitHub); RM-b-69 S2: one whose PR was closed without a
- * merge is the owner's call (reopen, park or drop: the tick asks) - in held, never picked, updated or batched again.
+ * merge is the owner's call (reopen, park or drop: the tick asks) - in held, never picked, updated or batched again. hand-landing H1b: so is
+ * a row the controller refused at its done tip, and (policy.merge.review = controller) one it has not accepted there (deliverables.mjs verdictHold).
  * Returns { rows: [{ ...view row, score, dlv_hours, retries, gate, word (rehearsal) }], cfg,
- *   held: [{ id, branch, why }] (META-CATCH S2: a look item's row without its picture proof or a newer pass verdict stays out) }
+ *   held: [{ id, branch, why, kind?, tip? }] (META-CATCH S2: a look item's row without its picture proof or a newer pass verdict stays out;
+ *   kind refused | review: the verdict's, mqwhy.mjs) }
  */
 export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = makeGit(), view = null } = {}) {
   const cfg = mergeConfig(project), slop = slopOn(project.policy), hash = slop ? rulesHash(projectSlop({ projectDir: project.project_dir }).rules) : null;
@@ -75,6 +77,10 @@ export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = mak
   for (const r of v.rows) {
     if (r.state !== 'done' || r.record_state !== 'open' || r.superseded || r.dropped || r.branch_exists === false) continue;
     if (r.pr?.state === 'closed') { held.push({ id: r.id, branch: r.branch, why: `PR #${r.pr.number ?? '?'} closed without a merge: the owner is asked${r.asked ? ` (asked ${r.asked})` : ''}` }); continue; }
+    // hand-landing H1b: the controller's verdict at the done tip - a refused tip stays out with or without a lane hold (after a release, after
+    // the hold ran out); with policy.merge.review = controller a tip with no accept waits. Its next DONE (a new tip) is judged again
+    const vh = verdictHold(r, cfg.review);
+    if (vh) { held.push({ id: r.id, branch: r.branch, tip: r.tip, kind: vh.kind, why: vh.why }); continue; }
     // META-CATCH S2: the entry check of a look item's row - a proven DONE (an image newer than its start) and a pass verdict newer than the head
     const lk = looks.length ? rowLookItems(looks, r) : [];
     if (lk.length) {
@@ -211,7 +217,7 @@ export function autoUpdate(row, { cfg, locksDir, git = makeGit(), acquire = acqu
  */
 export function queueSkips(q, { updates = [], land = null, picked = null, skips = {} } = {}) {
   const out = {}, s7 = s => String(s || '').slice(0, 7);
-  for (const h of q.held || []) out[h.branch] = { tip: null, kind: 'held', why: h.why };
+  for (const h of q.held || []) out[h.branch] = { tip: h.tip ?? null, kind: h.kind ?? 'held', why: h.why };
   for (const r of q.rows) {
     const u = updates.find(x => x.id === r.id);
     const uw = ['conflict', 'failed'].includes(u?.action) ? { tip: r.tip, kind: u.action, why: `update: ${u.why}` }
@@ -313,8 +319,8 @@ export function pickBatch(rows, { cfg, mq, stateDir, locksDir, writer = laneWrit
   const pick = [], s7 = s => String(s || '').slice(0, 7), skip = (r, kind, why) => { skips[r.id] = { tip: r.tip, kind, why }; };
   for (const r of rows) {
     if (r.gate !== 'batch' || r.word !== 'clean') continue;
-    const h = held(r.lane);
-    if (h) { skip(r, 'held', `${heldWhy(h)}: not batched`); continue; }
+    const h = held(r.lane);   // hand-landing H1b: the holder's accept at the done tip is its word to land it
+    if (h && r.verdict?.ev !== 'accept') { skip(r, 'held', `${heldWhy(h)}: not batched`); continue; }
     if (pick.length >= cfg.batch_max) { skip(r, 'busy', `the batch is full (batch_max ${cfg.batch_max}): the next pass`); continue; }
     const live = writer({ state: stateDir, locksDir, lane: r.lane, worktree: null });
     const sha = live ? r.done_tip : r.tip;
@@ -561,8 +567,11 @@ async function mergeqPass({ stateDir, project = {}, locksDir, git = makeGit(), n
       }
       writeJ(mqStateFile(stateDir), m2);
       // DEC-99: a lane held while the batch gated (records read again, now) is the holder's - the prefix that lands ends before its member
-      const late = laneHolds(stateDir), cut = b.members.findIndex(m => late(m.lane)), prefix = cut < 0 ? res.green_prefix : Math.min(res.green_prefix, cut);
-      if (cut >= 0) rec.held = b.members.filter(m => late(m.lane)).map(m => ({ id: m.id, lane: m.lane, why: heldWhy(late(m.lane)) }));
+      // hand-landing H1b: so is a member the controller refused meanwhile (an accept at its done tip is the holder's word to land it)
+      const hold = laneHolds(stateDir), dl = loadDeliverables(stateDir), vr = m => (dl[m.id] ? verdictRow(dl[m.id]) : null);
+      const late = m => { const v = vr(m), vh = verdictHold(v, cfg.review), h = hold(m.lane); return vh ? vh.why : h && v?.verdict?.ev !== 'accept' ? heldWhy(h) : null; };
+      const cut = b.members.findIndex(m => late(m)), prefix = cut < 0 ? res.green_prefix : Math.min(res.green_prefix, cut);
+      if (cut >= 0) rec.held = b.members.filter(m => late(m)).map(m => ({ id: m.id, lane: m.lane, why: late(m) }));
       if (prefix > 0) finish(stateDir, rec, prefix, { cfg, project, git });
       else rec.status = res.status === 'main-red' ? 'main-red' : res.green_prefix > 0 ? 'held' : 'red';
       const slopHeld = rec.status === 'slop';
