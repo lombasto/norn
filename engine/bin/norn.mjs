@@ -730,11 +730,16 @@ const projectsDirOf = (machine, env) => machine?.claude?.projects_dir || path.jo
 // detached `norn fill` outside the caller's tree and job (jobguard spawn; elsewhere its own session) and the command returns at once; a
 // fill that cannot leave the caller's job is the tick's next beat.
 function fillOutside(state, verb, out) {
+  // no state folder = nothing queued (nothing to say), and the folder is the filler's cwd: spawning there is ENOENT (PR #421 CI red, a fresh project's status)
+  if (!fs.existsSync(path.resolve(state))) return;
   const args = [fileURLToPath(import.meta.url), 'fill', '--state', path.resolve(state), '--for', `${verb}:${process.pid}`];
   const away = spawnOutside(process.execPath, args, { cwd: path.resolve(state), strict: !!process.env.META_JOB });
   if (away?.refused) return out(`fill: left to the tick (${away.refused})`);
   let pid = away?.pid;
-  if (!pid) { const c = spawn(process.execPath, args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: path.resolve(state) }); c.unref(); pid = c.pid; }
+  if (!pid) { const c = spawn(process.execPath, args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: path.resolve(state) });
+    c.once('error', e => out(`fill: norn fill did not start (${e.code || e.message}); the tick's next beat fills`)); c.unref(); pid = c.pid;
+    if (!pid) return;   // the 'error' event reports it
+  }
   out(`fill requested: norn fill pid ${pid} (its starts: ${fillLogFile(path.resolve(state)).replace(/\\/g, '/')})`);
 }
 function s5Cmd(argv, env, out, err) {
