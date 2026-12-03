@@ -8,7 +8,8 @@
 // file is no longer that content on disk keeps the file's totals only. Kept 30 days, under 20 MB (the line maps of the oldest days go
 // first). The readers never fold and never write: timeAt (sync, commands) and timeFile (fs.promises only, a request path) read the
 // 7-day window. A function is a kind, a file, a name and the line it starts on; its share is its self time over the busy time of its
-// kind (busy = wall - idle), never across kinds. timeCmd is `norn code time`: its first line says what the numbers are.
+// kind (busy = wall - idle), never across kinds. timeCmd is `norn code time`: its first line says what the numbers are;
+// its verb run is a profiler session (codetimerun.mjs), and sessionsAt lists the sessions.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -18,12 +19,14 @@ import { atomicWrite } from './policy.mjs';
 import { readJsonS, readdirS } from './fsnap.mjs';
 import { withLock } from './records.mjs';
 import { projectHome } from './monorepo.mjs';
+import { runCmd, sessionsDir, RUN_USAGE } from './codetimerun.mjs';
 
 export const TIME_STORE = { v: 1, keep_days: 30, window_days: 7, max_bytes: 20 * 1024 * 1024, top: 20 };
 export const TIME_USAGE = 'usage: norn code time [<file>] [--top N] [--json] [--project P | --state D] [--repo DIR]   (where the time goes, from <state>/code/time: the functions of '
   + 'Norn\'s own code with the most self time in the last 7 days\' sampling profiles of `norn dash`, N of them (default 20); self = the function itself was running, '
   + 'total = it was on the stack; a file: its time and its functions; exit 0, 3 nothing folded yet; docs/code-time.md)\n'
-  + 'usage: norn code time fold [--json] [--project P | --state D] [--repo DIR]   (fold the spool\'s ended slots into the day files now; the tick does it at most every 15 minutes)';
+  + 'usage: norn code time fold [--json] [--project P | --state D] [--repo DIR]   (fold the spool\'s ended slots into the day files now; the tick does it at most every 15 minutes)\n'
+  + RUN_USAGE;
 const FLAGS = ['project', 'state', 'repo', 'top', 'json!'], DAY_MS = 86400e3, CLAIM_STALE_MS = 10 * 60e3;
 const SUMS = ['wall_us', 'idle_us', 'gc_us', 'program_us', 'other_us', 'own_us', 'rest_us'];
 /** the UTC day n days before now, 'YYYY-MM-DD' */
@@ -258,8 +261,16 @@ function foldCmd(f, w, { out, err, now }) {
   return 0;
 }
 
-/** `norn code time [<file>] | fold`: o: { out, err, where(flags) -> { project, state }, now } -> exit code */
+/** the profiler sessions a person started (codetimerun.mjs), newest first -> [{ file, at, cmd, seconds, busy_us, top: the top function }] */
+export function sessionsAt(state) {
+  const dir = sessionsDir(state);
+  return ls(dir).filter(n => n.endsWith('.top.json')).sort().reverse().map(n => ({ n, t: readJsonS(path.join(dir, n)) })).filter(x => x.t)
+    .map(({ n, t }) => ({ file: path.join(dir, n.slice(0, -'.top.json'.length) + '.cpuprofile'), at: t.at, cmd: t.cmd, seconds: t.seconds, busy_us: t.busy_us, top: t.fns[0] ?? null }));
+}
+
+/** `norn code time [<file>] | fold | run`: o: { out, err, where(flags) -> { project, state }, now } -> exit code */
 export function timeCmd(argv, { out, err, where, now = Date.now() }) {
+  if (argv[0] === 'run') return runCmd(argv.slice(1), { out, err, where, now });
   let f, w;
   try { f = parse(argv); w = where(f); } catch (e) { err('error: ' + e.message); err(TIME_USAGE); return 2; }
   if (f._[0] === 'fold') return foldCmd(f, w, { out, err, now });

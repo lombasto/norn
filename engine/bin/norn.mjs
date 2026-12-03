@@ -13,6 +13,7 @@ import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError,
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
 import { timeServer, timeProcess } from '../lib/codetime.mjs';
+import { sessionProcess, inSession } from '../lib/codetimerun.mjs';
 import { readSources, runMigration, migrateMachine, MigrationError, planRunBase } from '../lib/migrate.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
@@ -937,8 +938,9 @@ function dashCmd(argv, env, out, err) {
   const quietFile = projects.length ? [path.join(path.dirname(projects[0].file), 'rules', 'common-rules.txt')].find(f => fs.existsSync(f)) : undefined;
   import('../dash/server.mjs').then(({ createDashboard }) => {
     const d = createDashboard({ projects, machine, budgetFile: path.join(root, 'local', 'budget.json'), quietFile, liveUsage: liveFile(root), metaRoot: root, env, registered: !o.projects.length });
-    const use = countServer({ env }); d.server.on('request', use.hit);   // RM-a-92: one code-use line per 15 minutes that served a request
-    timeServer({ env, counted: use.counting });   // code-heat S1: one code-time line per 15 minutes with busy time, under the counters' rule
+    // RM-a-92: one code-use line per 15 minutes that served a request; code-heat S1: one code-time line per 15 minutes with busy time,
+    // under the counters' rule. Neither in a profiler session (code-heat S5: the profiler alone, uncounted)
+    if (!inSession()) { const use = countServer({ env }); d.server.on('request', use.hit); timeServer({ env, counted: use.counting }); }
     const bind = machine.dash?.bind || '127.0.0.1';
     d.server.on('error', e => { err('error: ' + e.message); process.exit(1); });
     const cfgPort = machine.dash?.port ?? 8737;
@@ -3679,8 +3681,9 @@ async function shotCmd(argv, out, err) {
 
 if (isMain(import.meta.url)) {
   // RM-a-92: count this process's calls (code use) when the rule passes; the server counts per interval in dashCmd. code-heat S4: then
-  // time it, when it is not counted (cli, hook and tick count at function level: a run is counted or timed, never both)
-  if (process.argv[2] !== 'dash') { const kind = kindOf(process.argv.slice(2)), use = countProcess({ kind, cmd: process.argv[2], entry: import.meta.url }); timeProcess({ kind, cmd: process.argv[2], counted: use.counting }); }
+  // time it, when it is not counted (cli, hook and tick count at function level: a run is counted or timed, never both). code-heat S5:
+  // a session (`norn code time run`) is profiled alone from here, neither counted nor timed
+  if (!sessionProcess() && process.argv[2] !== 'dash') { const kind = kindOf(process.argv.slice(2)), use = countProcess({ kind, cmd: process.argv[2], entry: import.meta.url }); timeProcess({ kind, cmd: process.argv[2], counted: use.counting }); }
   const code = main(process.argv.slice(2));
   if (code instanceof Promise) code.then(c => { process.exitCode = c; }); else process.exitCode = code;
 }

@@ -126,3 +126,35 @@ total ms, share of busy, `file:line name`. For a file: its self time, its time o
   own function only while counted (uncounted, V8 inlines it and its time shows in the caller).
 - **A killed process** hands over nothing for its last profile.
 - **A file's time on the stack** is a lower bound (the line keeps no stack).
+
+## A session
+
+When the always-on profiles are not enough, a person profiles one command: `norn code time run [--seconds N] [--out FILE]
+[--project P | --state D] -- <norn arguments>` (engine/lib/codetimerun.mjs, lane code-heat S5). It runs that one Norn command as a
+child with `NORN_TIME_SESSION=<file>`. From the entry's first line the child holds one profile: the profiler alone, one sample every
+0.1 ms asked (Windows gives one about every 1.6 ms; the file records the real interval), and **not counted**: no use line, no time
+line. So the code runs optimised at its real speed, and the profile names the right function (a profiler attached late gives an
+inlined function's time to its caller: PLAN-code-heat 0, "start order"). The child removes the variable from its own environment:
+a Norn process it starts is measured as always.
+
+- The file: `<state>/code/time/sessions/<YYYYMMDD>-<HHMMSS>-<cmd>.cpuprofile` (UTC; or `--out FILE`), the raw V8 profile. Chrome
+  DevTools (Performance, load profile) and VS Code open it as a flame chart. Beside it `<same name>.top.json`:
+  `{ v, at, cmd, seconds, samples, interval_us (real: wall over samples), busy_us, fns: the top 20 [[file, name, line, self_us,
+  total_us]], lines: the top 20 [[file, line, self_us]] }`, paths under the repo root relative, others whole; Node's own code in
+  neither list. The command prints the top 15 functions and lines, then the file's path; it exits with the child's code (2 usage,
+  3 no profile written).
+- `--seconds N` ends a command that does not end by itself: the child calls `process.exit(0)` after N seconds, so its exit writes
+  the file (no signal). `dash` needs it and runs as a **second** dashboard on `--port 0 --no-open`: it never attaches to the live
+  dashboard and never restarts it (`restart`, `--background` and `--port` are refused).
+- What it holds: function names, file paths, line numbers and times. V8's call frames carry no argument and no value.
+- Kept: the newest 10 sessions, at most 100 MB together (the newest always stays); older ones are removed when a new one is
+  written. A session never enters the 7-day store: its speed is not the counted processes' speed. `sessionsAt(state)`
+  (codetimestore.mjs) lists them for the page, newest first: `[{ file, at, cmd, seconds, busy_us, top: fns[0] }]`.
+- The start of the profiler is in the profile: about 45 ms of total time under `sessionProcess` (V8 walks the heap once).
+
+What a property read in a tight loop shows: the function that does the reads comes first by self time, its whole time (measured:
+4e8 reads, 1,087.6 ms; the profile 1,088.0 ms), and among the top lines the read's line and the loop's `for` line share it (880.8 ms
+and 205.6 ms). Uncounted, a getter is inlined: its time shows in the caller, not under `get value`.
+
+What it cannot show (PLAN-code-heat 2.2): **which property** (a line with two reads is one line), **how many reads** (time only: the
+counts are code use's, and a session counts nothing), and work under about one sample (1.6 ms here) in one run.
