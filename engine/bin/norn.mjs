@@ -808,7 +808,6 @@ function s5Cmd(argv, env, out, err) {
     const { project, state } = where(flags, env);
     if (cmd === 'fill') {   // outside-kills S1: the detached filler (fillOutside); nobody reads its output, so its rows also go to <state>/fill.log
       if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
-      if (flags.for) process.env.META_FILL_FOR = flags.for;   // its start records' launcher.for: the command that asked for the fill
       const log = l => { out(l); try { fs.appendFileSync(fillLogFile(state), `${new Date().toISOString()} fill pid ${process.pid}${flags.for ? ' for ' + flags.for : ''}: ${l}\n`); } catch { /* the log never fails the fill */ } };
       for (const q of fillAll(state)) log(fillWords(q, path.basename(state)));
       return 0;

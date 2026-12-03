@@ -673,11 +673,11 @@ export function notesWarnings(o) {
 const startBase = o => (o.worktree && headOf(o.worktree)?.sha) || undefined;
 // the RUN start fields of spec o (a queue record keeps the same fields)
 // outside-kills S1 (DEC-a-928): the start record names the process that started the supervisor - its pid, its verb (norn's subcommand,
-// else its script: supervisor / tick) and parent run; a detached `norn fill` adds the command that asked for it (META_FILL_FOR verb:pid).
+// else its script: supervisor / tick) and parent run; a detached `norn fill` adds the command that asked for it (its own --for verb:pid).
 // The sweep's lost / end record then says whether that launcher was gone too (a tree kill of the launching command took the run with it)
 const launcherOf = () => {
-  const [script, verb] = process.argv.slice(1), own = path.basename(script || '', '.mjs');
-  return drop({ pid: process.pid, verb: own === 'norn' ? verb : own, parent_run: process.env.META_RUN_ID, for: process.env.META_FILL_FOR });
+  const [script, verb, ...rest] = process.argv.slice(1), own = path.basename(script || '', '.mjs'), f = rest.indexOf('--for');
+  return drop({ pid: process.pid, verb: own === 'norn' ? verb : own, parent_run: process.env.META_RUN_ID, for: own === 'norn' && verb === 'fill' && f >= 0 ? rest[f + 1] : undefined });
 };
 const startFields = (o, info) => ({
   kind: o.kind || info.kind, executor: o.executor, project: o.project, lane: o.lane, stage: o.stage, round: o.round,
