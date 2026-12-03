@@ -16,7 +16,6 @@ import path from 'node:path';
 import { tail, subFiles } from './agents.mjs';
 import { findTranscript, usageCtx } from './harness/claude.mjs';
 import { findRollout, parseCodexLog } from './harness/codex.mjs';
-import { HEADLESS_CORE } from './harness/common.mjs';
 import { harnessOf } from './harness/index.mjs';
 import { agentFiles } from './executors.mjs';
 import { loadState } from './records.mjs';
@@ -24,6 +23,7 @@ import { threadFile } from './chatact.mjs';
 import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { isTest } from './testcmd.mjs';
 import { tokensOf } from './tokens.mjs';
+import { itemsOf, tokensFor, setHash, roleItems } from './ctxitems.mjs';
 // the launch profiles / memory switch live in launchpolicy.mjs (no import cycle with runs.mjs: META-QUEUE-SPEC R1)
 
 export const STANDING_METHOD = 'standing context = the first API call of a session (input + cache create + cache read, from its transcript); '
@@ -71,11 +71,12 @@ function streamLines(file, onLine, maxBytes = 64 * 1024 * 1024) {
 }
 
 // ---------- the head of a transcript: everything up to the first API answer at / after `since` ----------
-/** file -> { version, agent, ts, usage { input, cache_create, cache_read, context }, shape, messages, attachments } | null */
+/** file -> { version, agent, model, cwd, ts, usage { input, cache_create, cache_read, context }, shape, messages, attachments } | null */
 export function transcriptHead(file, { since = null, maxBytes = 64 * 1024 * 1024 } = {}) {
   const t0 = since ? Date.parse(since) : NaN, blobs = new Map();
-  let out = { version: null, agent: null, shape: null, req: null, attachments: [] }, done = null;
+  let out = { version: null, agent: null, cwd: null, shape: null, req: null, attachments: [] }, done = null;
   const onLine = j => {
+    if (!out.cwd && typeof j.cwd === 'string') out.cwd = j.cwd;
     if (j.type === 'agent-setting') out.agent = j.agentSetting ?? out.agent;
     else if (j.type === 'api-request-shape') { out.shape = j.shape; out.version = j.version ?? out.version; }
     else if (j.type === 'api-request-blob') blobs.set(j.hash, j.message);
@@ -84,14 +85,14 @@ export function transcriptHead(file, { since = null, maxBytes = 64 * 1024 * 1024
     else if (j.type === 'assistant' && j.message?.usage) {
       if (Number.isFinite(t0) && Date.parse(j.timestamp) < t0) { out = { ...out, shape: null, req: null, attachments: [] }; return; }   // an earlier process (resume)
       const u = j.message.usage;
-      done = { ts: j.timestamp ?? null, usage: { input: num(u.input_tokens), cache_create: num(u.cache_creation_input_tokens), cache_read: num(u.cache_read_input_tokens) } };
+      done = { ts: j.timestamp ?? null, model: j.message.model ?? null, usage: { input: num(u.input_tokens), cache_create: num(u.cache_creation_input_tokens), cache_read: num(u.cache_read_input_tokens) } };
     }
     return !!done;
   };
   if (!streamLines(file, onLine, maxBytes) || !done) return null;
   const u = done.usage;
   const messages = (out.req?.tail || []).map(h => blobs.get(h)).filter(Boolean);
-  return { file, version: out.version, agent: out.agent, ts: done.ts, usage: { ...u, context: u.input + u.cache_create + u.cache_read },
+  return { file, version: out.version, agent: out.agent, model: done.model, cwd: out.cwd, ts: done.ts, usage: { ...u, context: u.input + u.cache_create + u.cache_read },
     shape: out.shape, messages, attachments: out.attachments };
 }
 
@@ -130,110 +131,22 @@ export function startupOf(file, files, { since = null } = {}) {
   return reqs[last + 1] ?? null;
 }
 
-// ---------- explain: the parts of the first request ----------
-const HEADLESS_MARK = HEADLESS_CORE.slice(0, 40);
-const BOUND = /^(?:<system-reminder>|[A-Za-z]+ hook additional context:|# Environment\b|# MCP Server Instructions|The following (?:skills|MCP servers|deferred tools|agents)\b)/gm;
-/** a text block -> [{ part, name, text }] */
-function segments(text, role) {
-  const cuts = new Set([0]);
-  for (const m of text.matchAll(BOUND)) cuts.add(m.index);
-  for (const m of text.matchAll(/<\/system-reminder>\n?/g)) cuts.add(m.index + m[0].length);
-  const at = [...cuts].sort((a, b) => a - b), out = [];
-  for (let i = 0; i < at.length; i++) {
-    const s = text.slice(at[i], at[i + 1] ?? text.length);
-    if (s.trim()) out.push(...classify(s, role));
-    else if (s && out.length) out[out.length - 1].text += s;
-  }
-  return out;
-}
-const first = s => s.trim().split('\n')[0].slice(0, 80);
-function skillItems(s, part) {
-  const out = [];
-  for (const l of s.split('\n')) {
-    const m = l.match(/^- ([^\s]+?):\s/);
-    if (m) out.push({ part: m[1].includes(':') ? 'plugins' : 'skills', name: m[1], text: l + '\n' });
-    else if (out.length) out[out.length - 1].text += l + '\n';
-    else out.push({ part, name: 'header', text: l + '\n' });
-  }
-  return out;
-}
-function classify(s, role) {
-  const t = s.trimStart();
-  if (t.startsWith('<system-reminder>')) {
-    if (/Codebase and user instructions are shown below/.test(t)) {
-      const parts = t.split(/(?=^Contents of .+ \()/m);
-      return parts.map((p, i) => {
-        const m = p.match(/^Contents of (.+?) \(/);
-        return !m ? { part: 'claude_md', name: i ? 'other' : 'header', text: p } : { part: /[\\/]memory[\\/]|MEMORY\.md/i.test(m[1]) ? 'memory' : 'claude_md', name: m[1], text: p };
-      });
-    }
-    if (/The following skills are available/.test(t)) return skillItems(s, 'skills');
-    if (/agent types/i.test(t)) return [{ part: 'agents', name: first(t.replace('<system-reminder>', '')), text: s }];
-    return [{ part: 'base', name: 'reminder: ' + first(t.replace('<system-reminder>', '')), text: s }];
-  }
-  if (/^[A-Za-z]+ hook additional context:/.test(t)) return [{ part: 'hooks', name: t.split(':')[0], text: s }];
-  if (/^# Environment/.test(t)) return [{ part: 'base', name: 'environment', text: s }];
-  if (/^(# MCP Server Instructions|The following MCP servers)/.test(t)) return [{ part: 'mcp', name: first(t), text: s }];
-  if (/^The following skills/.test(t)) return skillItems(s, 'skills');
-  if (/^The following agents/.test(t)) return [{ part: 'agents', name: 'agents list', text: s }];
-  if (/^The following deferred tools/.test(t)) { const n = (t.match(/mcp__/g) || []).length; return [{ part: n > t.split('\n').length / 2 ? 'mcp' : 'base', name: 'deferred tools', text: s }]; }
-  return [{ part: role === 'user' ? 'prompt' : 'base', name: role === 'user' ? 'prompt' : first(t), text: s }];
-}
-
-/** largest-remainder shares of total by weights (the parts add up to the measured total exactly) */
-function shareOut(total, weights) {
-  const sum = weights.reduce((a, b) => a + b, 0);
-  if (!sum) return weights.map(() => 0);
-  const raw = weights.map(w => (total * w) / sum), out = raw.map(Math.floor);
-  let left = total - out.reduce((a, b) => a + b, 0);
-  const order = raw.map((r, i) => [r - Math.floor(r), i]).sort((a, b) => b[0] - a[0]);
-  for (let k = 0; left > 0 && k < order.length; k++, left--) out[order[k][1]]++;
-  return out;
-}
-
-/** head -> { method: request | attachments, total, parts [{ key, label, ours, chars, tokens, items [{ name, chars, tokens }] }] } */
-export function splitParts(head) {
-  if (!head) return null;
-  const total = head.usage.context, segs = [];
-  let method = 'request';
-  if (head.shape && head.messages.length) {
-    (head.shape.system || []).forEach((b, i) => {
-      const text = String(b.text ?? '');
-      if (i === 0) { segs.push({ part: 'base', name: 'system: identity', text }); return; }
-      const k = text.indexOf(HEADLESS_MARK);
-      const own = head.agent ? 'agent' : 'base', name = head.agent ? `agent ${head.agent}` : 'system prompt';
-      if (k < 0) segs.push({ part: own, name, text });
-      else { if (k > 0) segs.push({ part: own, name, text: text.slice(0, k) }); segs.push({ part: 'norn', name: 'headless line (--append-system-prompt)', text: text.slice(k) }); }
-    });
-    for (const t of head.shape.tools || []) {
-      const n = String(t.name ?? t.type ?? 'tool');
-      segs.push({ part: n.startsWith('mcp__') ? 'mcp' : n === 'Agent' || n === 'Task' ? 'agents' : n === 'Skill' ? 'skills' : 'base', name: n.startsWith('mcp__') || n === 'Agent' || n === 'Task' || n === 'Skill' ? n : `tool ${n}`, text: JSON.stringify(t) });
-    }
-    for (const m of head.messages) for (const c of Array.isArray(m.content) ? m.content : [{ text: String(m.content ?? '') }]) {
-      if (c?.type && c.type !== 'text') { segs.push({ part: 'base', name: c.type, text: JSON.stringify(c) }); continue; }
-      segs.push(...segments(String(c.text ?? ''), m.role));
-    }
-    const tok = shareOut(total, segs.map(s => tokensOf(s.text)));
-    segs.forEach((s, i) => { s.tokens = tok[i]; });
-  } else {
-    method = 'attachments';
-    for (const a of head.attachments) {
-      if (a.type === 'skill_listing') segs.push(...skillItems(String(a.content ?? ''), 'skills'));
-      else if (a.type === 'hook_additional_context') segs.push({ part: 'hooks', name: 'hook additional context', text: [].concat(a.content ?? []).join('\n') });
-      else if (a.type === 'mcp_instructions_delta') segs.push({ part: 'mcp', name: 'MCP instructions', text: [].concat(a.addedBlocks ?? []).join('\n') });
-      else if (a.type === 'instructions') for (const f of a.files || []) segs.push({ part: /[\\/]memory[\\/]|MEMORY\.md/i.test(f.path) ? 'memory' : 'claude_md', name: f.path, text: String(f.content ?? '') });
-    }
-    for (const s of segs) s.tokens = tokensOf(s.text);
-    const known = segs.reduce((n, s) => n + s.tokens, 0);
-    segs.push({ part: 'base', name: 'the rest (harness base, tools, environment)', text: '', tokens: Math.max(0, total - known) });
-  }
+// ---------- explain: the parts of the first request (context-breakdown S2: built on the items, ctxitems.mjs) ----------
+/** an item set (ctxitems itemsOf) + a measured turn 1 -> { method: request | attachments, total, version, parts [{ key, label, ours, chars,
+ *  tokens, items [{ kind, name, source, chars, tokens }] }] } (the mcp part also: servers { name: tokens }) */
+export function splitOf(set, total) {
+  if (!set) return null;
+  const xs = tokensFor(set, total);
   const parts = PARTS.map(p => {
-    const mine = segs.filter(s => s.part === p.key), items = new Map();
-    for (const s of mine) { const it = items.get(s.name) || { name: s.name, chars: 0, tokens: 0 }; it.chars += s.text.length; it.tokens += s.tokens; items.set(s.name, it); }
-    return { ...p, chars: mine.reduce((n, s) => n + s.text.length, 0), tokens: mine.reduce((n, s) => n + s.tokens, 0), items: [...items.values()].sort((a, b) => b.tokens - a.tokens) };
+    const mine = xs.filter(x => x.part === p.key).sort((a, b) => b.tokens - a.tokens).map(({ part: _p, ...x }) => x);
+    const out = { ...p, chars: mine.reduce((n, x) => n + x.chars, 0), tokens: mine.reduce((n, x) => n + x.tokens, 0), items: mine };
+    if (p.key === 'mcp') { out.servers = {}; for (const x of mine) { const k = /^mcp__/.test(x.name) ? x.name.split('__')[1] : x.kind === 'prompt part' ? '' : x.name; out.servers[k] = (out.servers[k] || 0) + x.tokens; } }
+    return out;
   });
-  return { method, total, version: head.version ?? null, parts };
+  return { method: set.method, total, version: set.version ?? null, parts };
 }
+/** head -> its split (splitOf of its items and its turn 1); o.inventory: the sources (ctxitems inventoryOf) */
+export const splitParts = (head, o = {}) => (head ? splitOf(itemsOf(head, o), head.usage.context) : null);
 
 // ---------- measure: one run ----------
 /** worker | merge | checkin (a chat segment is measured apart) */
@@ -331,16 +244,27 @@ export function familyOf(d, p) {
   return null;
 }
 
+// context-breakdown S2: the fields an ended run's record keeps (ctxitems openStore) - names, sizes and counts, never text
+const REC_KEYS = ['role', 'family', 'executor', 'agent', 'profile', 'resumed', 'model', 'version', 'day', 'created', 'turn1', 'startup', 'create1', 'cache_read', 'turns', 'src', 'transcript', 'calls'];
 /**
- * One run (a records fold item) -> { id, role, family, executor, agent, day, created, live, turn1, startup, create1, cache_read, turns, src, split, transcript }
- * o: { projectsDir, codexDir, cache (tail Map), memo (ended runs), project }
+ * One run (a records fold item) -> { id, role, family, executor, agent, profile, resumed, model, version, day, created, live, turn1, startup,
+ * create1, cache_read, turns, src, items (its item set: ctxitems itemsOf; null = no split, e.g. Codex), calls, transcript }
+ * o: { projectsDir, codexDir, cache (tail Map), memo (ended runs), project, store (ctxitems openStore: an ended run on record is never read
+ * again; one measured here is recorded), inventory (ctxitems inventoryOf: the items' sources) }
  */
 export function measureRun(r, o = {}) {
   const live = r.state === 'running', mk = r.id + '@' + r.updated;
   if (!live && o.memo?.has(mk)) return o.memo.get(mk);
   const d = r.data || {}, end = r.end || {}, cache = o.cache || new Map(), family = familyOf(d, o.project) ?? 'claude';
-  const base = { id: r.id, role: roleOfRun(r), family, executor: d.executor || 'claude', agent: d.agent ?? null, day: String(r.created).slice(0, 10), created: r.created, live,
-    turn1: null, startup: null, create1: null, cache_read: null, turns: null, src: null, split: null, transcript: null };
+  const base = { id: r.id, role: roleOfRun(r), family, executor: d.executor || 'claude', agent: d.agent ?? null, profile: d.launch_profile ?? null, resumed: !!d.resume_of,
+    model: d.model ?? null, version: null, day: String(r.created).slice(0, 10), created: r.created, live,
+    turn1: null, startup: null, create1: null, cache_read: null, turns: null, src: null, items: null, calls: null, transcript: null };
+  const rec = !live && o.store?.runs.get(r.id);
+  if (rec) {
+    const v = { ...base, ...Object.fromEntries(REC_KEYS.filter(k => k in rec).map(k => [k, rec[k]])), items: o.store.set(rec.set) };
+    if (o.memo) o.memo.set(mk, v);
+    return v;
+  }
   let v = base;
   if (family === 'codex') {
     let sid = end.codex_session ?? d.session_id;
@@ -354,9 +278,11 @@ export function measureRun(r, o = {}) {
     const s = fin ? null : file ? scan(file, t0, cache) : null;
     const turns = fin ? (readJson(d.final)?.num_turns ?? null) : s?.turns ?? null;
     const mandatory = [d.brief, ...(base.role === 'checkin' ? o.project?.rules_read_whole || [] : [])];   // the prompt file; a check-in's rules read whole
-    v = { ...base, turn1: head?.usage.context ?? null, startup: head ? startupOf(file, mandatory, { since }) : null, create1: head?.usage.cache_create ?? null,
-      cache_read: fin ? num(end.usage.cache_read_input_tokens) : s?.cache_read ?? null, turns, src: fin ? 'end' : s ? 'transcript' : null, split: splitParts(head), transcript: file };
+    v = { ...base, model: head?.model ?? base.model, version: head?.version ?? null, turn1: head?.usage.context ?? null, startup: head ? startupOf(file, mandatory, { since }) : null, create1: head?.usage.cache_create ?? null,
+      cache_read: fin ? num(end.usage.cache_read_input_tokens) : s?.cache_read ?? null, turns, src: fin ? 'end' : s ? 'transcript' : null,
+      items: itemsOf(head, { inventory: o.inventory }), calls: !live && file ? callsOf(file, t0, cache) : null, transcript: file };
   }
+  if (!live && o.store) o.store.put({ run: r.id, set: v.items ? setHash(v.items) : null, ...Object.fromEntries(REC_KEYS.map(k => [k, v[k]])) }, v.items);
   if (!live && o.memo) o.memo.set(mk, v);
   return v;
 }
@@ -385,9 +311,25 @@ export function standingRuns(state, p, o = {}) {
 const median = xs => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b); if (!v.length) return null; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
 const keyOf = r => r.role + (r.family !== 'claude' ? ` (${r.family})` : '');
 const ROLE_ORDER = ['worker', 'merge', 'checkin', 'chat'];
-/** measured runs -> { method, roles [{ key, role, family, runs, measured, median_turn1, median_startup, median_create1, median_turns, max_turn1, cache_read }], days [{ day, key, role, runs, median_turn1, cache_read }], parts { key: split + run } } */
+// context-breakdown S2 (PLAN 2.1): a cell = role x launch profile; a run with no profile recorded (before the record had one) = "none".
+// Resumed runs are counted apart and kept out of the medians: a resume keeps its first launch's switches.
+const PROFILE_NONE = 'none';
+/** the runs of one role key -> [{ profile, runs, fresh, resumed, measured, median_turn1, min_turn1, max_turn1, models [{ model, n, median_turn1 }], newest }], most runs first */
+function cellsOf(rs) {
+  const by = new Map();
+  for (const r of rs) { const k = r.profile || PROFILE_NONE; if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
+  const newest = rs.at(-1)?.profile || PROFILE_NONE;
+  return [...by].map(([profile, xs]) => {
+    const fresh = xs.filter(r => !r.resumed), t = fresh.map(r => r.turn1).filter(Number.isFinite), models = new Map();
+    for (const r of fresh) if (Number.isFinite(r.turn1)) { const m = r.model || 'unknown'; if (!models.has(m)) models.set(m, []); models.get(m).push(r.turn1); }
+    return { profile, runs: xs.length, fresh: fresh.length, resumed: xs.length - fresh.length, measured: t.length, median_turn1: median(t), min_turn1: t.length ? Math.min(...t) : null, max_turn1: t.length ? Math.max(...t) : null,
+      models: [...models].map(([model, v]) => ({ model, n: v.length, median_turn1: median(v) })).sort((a, b) => b.n - a.n), newest: profile === newest };
+  }).sort((a, b) => b.runs - a.runs || a.profile.localeCompare(b.profile));
+}
+/** measured runs -> { method, roles [{ key, role, family, runs, measured, median_turn1, median_startup, median_create1, median_turns, max_turn1, cache_read, cells, split: request | attachments | none }],
+ *  days [{ day, key, role, runs, median_turn1, cache_read }], parts { key: split + run } (the newest run with items), items { key: ctxitems roleItems } } */
 export function standingSummary(runs) {
-  const groups = new Map(), days = new Map(), parts = {};
+  const groups = new Map(), days = new Map(), parts = {}, pick = {};
   for (const r of runs) {
     const k = keyOf(r);
     if (!groups.has(k)) groups.set(k, []);
@@ -395,16 +337,18 @@ export function standingSummary(runs) {
     const dk = `${r.day}\u0000${k}`;
     if (!days.has(dk)) days.set(dk, { day: r.day, key: k, role: r.role, family: r.family, rs: [] });
     days.get(dk).rs.push(r);
-    if (r.split && (!parts[k] || (r.split.method === 'request') >= (parts[k].method === 'request'))) parts[k] = { run: r.id, created: r.created, ...r.split };
+    if (r.items && Number.isFinite(r.turn1) && (!pick[k] || (r.items.method === 'request') >= (pick[k].items.method === 'request'))) pick[k] = r;
   }
+  for (const [k, r] of Object.entries(pick)) parts[k] = { run: r.id, created: r.created, profile: r.profile || PROFILE_NONE, ...splitOf(r.items, r.turn1) };
   const sum = rs => rs.reduce((n, r) => n + (r.cache_read || 0), 0);
   const rank = k => { const i = ROLE_ORDER.indexOf(k.split(' ')[0]); return (i < 0 ? 9 : i) * 10 + (k.includes('(') ? 1 : 0); };
   const roles = [...groups].map(([key, rs]) => ({ key, role: rs[0].role, family: rs[0].family, runs: rs.length, measured: rs.filter(r => r.turn1 !== null).length,
     median_turn1: median(rs.map(r => r.turn1 ?? NaN)), median_startup: median(rs.map(r => r.startup ?? NaN)), median_create1: median(rs.map(r => r.create1 ?? NaN)), median_turns: median(rs.map(r => r.turns ?? NaN)),
-    max_turn1: Math.max(0, ...rs.map(r => r.turn1 || 0)), cache_read: sum(rs) })).sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
+    max_turn1: Math.max(0, ...rs.map(r => r.turn1 || 0)), cache_read: sum(rs), cells: cellsOf(rs), split: parts[key]?.method ?? 'none' })).sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
   const dayRows = [...days.values()].map(({ rs, ...d }) => ({ ...d, runs: rs.length, median_turn1: median(rs.map(r => r.turn1 ?? NaN)), cache_read: sum(rs) }))
     .sort((a, b) => b.day.localeCompare(a.day) || rank(a.key) - rank(b.key));
-  return { method: STANDING_METHOD, roles, days: dayRows, parts };
+  const items = Object.fromEntries([...groups].filter(([k]) => parts[k]).map(([k, rs]) => [k, roleItems(rs)]));
+  return { method: STANDING_METHOD, roles, days: dayRows, parts, items };
 }
 
 // ---------- called: what each role really calls, and what a profile drops of it ----------
@@ -442,8 +386,8 @@ function callsOf(file, t0, cache) {
 export function toolsUsed(runs, { cache = null } = {}) {
   const by = {};
   for (const r of runs) {
-    if (!r.transcript || r.family === 'codex') continue;
-    const c = callsOf(r.transcript, Date.parse(r.created) - 5000, cache);
+    if (r.family === 'codex' || (!r.calls && !r.transcript)) continue;
+    const c = r.calls ?? callsOf(r.transcript, Date.parse(r.created) - 5000, cache);   // context-breakdown S2: an ended run's calls ride in its record
     if (!c) continue;
     const g = by[keyOf(r)] ??= { role: r.role, sessions: 0, tools: {}, skills: {}, subagents: {}, mcp: {} };
     g.sessions++;
