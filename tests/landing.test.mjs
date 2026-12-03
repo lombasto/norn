@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { record, loadState, laneId } from '../engine/lib/records.mjs';
+import { record, loadState, laneId, holdOf } from '../engine/lib/records.mjs';
 import { loadDeliverables, deliverablesView } from '../engine/lib/deliverables.mjs';
 import { loadMqWhy } from '../engine/lib/mqwhy.mjs';
 import { laneNow } from '../engine/lib/laneout.mjs';
@@ -228,6 +228,35 @@ test('a tip the controller refused is not landed when its lane\'s hold is releas
   const mend = commit(path.join(f.t, 'wt-h'), 'engine/h.mjs', 'export const h = 2;\n', 'mend');   // the mend's DONE: a new tip, a new row
   g(path.join(f.t, 'wt-h'), 'push', '-q', 'origin', 'feat/h');
   record(f.state, { kind: 'deliverable', ev: 'done', id: 'DLV-1', by: 'launcher', data: { tip: mend, done_utc: new Date().toISOString() } }, { views: false });
+  assert.deepEqual((await pass(f, x)).land.landed, ['DLV-1']);
+});
+
+test('an accepted row on a held lane lands; the hold stays', async () => {
+  const f = fixture([['feat/h', { 'engine/h.mjs': 'export const h = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
+  const id = laneId('h', f.state);
+  record(f.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'h' } }, { views: false });
+  record(f.state, { kind: 'lane', ev: 'claim', id, by: 'controller', data: { until: new Date(Date.now() + 30 * 60e3).toISOString() } }, { views: false });
+  record(f.state, { kind: 'deliverable', ev: 'accept', id: 'DLV-1', by: 'controller', data: { tip: f.tips['feat/h'] } }, { views: false });
+  const r = await pass(f, x);
+  assert.deepEqual(r.land.landed, ['DLV-1'], r.why);
+  assert.ok(holdOf(loadState(f.state).items[id], Date.now()), 'the hold still keeps the check-ins off the lane');
+});
+
+test('merge.review = controller: a DONE row with no verdict is held and not landed; accepted, it lands; a newer DONE needs a new acceptance', async () => {
+  const f = fixture([['feat/v', { 'engine/v.mjs': 'export const v = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
+  f.project.policy = { ...f.project.policy, merge: { review: 'controller' } };
+  const wt = path.join(f.t, 'wt-v'), tip = f.tips['feat/v'];
+  const r = await pass(f, x);
+  assert.deepEqual(r.land.landed, [], r.why);
+  assert.equal(loadMqWhy(f.state)['feat/v'].kind, 'review');
+  assert.match(loadMqWhy(f.state)['feat/v'].why, new RegExp(`^waits for the controller's verdict at ${tip.slice(0, 7)}`));
+  const mend = commit(wt, 'engine/v.mjs', 'export const v = 2;\n', 'more');   // accepted at the old tip; a newer DONE moved it meanwhile
+  g(wt, 'push', '-q', 'origin', 'feat/v');
+  record(f.state, { kind: 'deliverable', ev: 'accept', id: 'DLV-1', by: 'controller', data: { tip } }, { views: false });
+  record(f.state, { kind: 'deliverable', ev: 'done', id: 'DLV-1', by: 'launcher', data: { tip: mend, done_utc: new Date().toISOString() } }, { views: false });
+  const r2 = await pass(f, x);
+  assert.deepEqual([r2.land.landed, loadMqWhy(f.state)['feat/v'].kind], [[], 'review'], r2.why);
+  record(f.state, { kind: 'deliverable', ev: 'accept', id: 'DLV-1', by: 'controller', data: { tip: mend } }, { views: false });
   assert.deepEqual((await pass(f, x)).land.landed, ['DLV-1']);
 });
 
