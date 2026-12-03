@@ -1509,6 +1509,8 @@ export function requeueRun({ state, run, after, by, why, notBefore, priority }) 
     if (s) fs.writeFileSync(f, JSON.stringify({ ...s, after: swapped }, null, 1));
     rewired.push(q.id);
   }
+  // work-order W1: a re-queued run keeps its holds - its collide-holds entry (its since too) moves to the new id
+  if (readCollideHolds(state)[run]) writeHolds(state, H => { const { [run]: h, ...rest } = H; return h ? { ...rest, [next]: h } : H; });
   return { run, next, rewired, priority: runsOf(state).find(r => r.id === next)?.data.priority ?? null };
 }
 
