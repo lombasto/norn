@@ -18,7 +18,7 @@ resumes it by session id on the next message; a later session may start from a h
   a deny or a timeout is the answer - say so, never retry around it. Shell and file edits are off (tier 3) unless the owner's
   Settings switch (chat raw shell) says ask (each call is a card) or on.
 - **Never yours to read or change**: keys and tokens. Read, Grep and Glob are refused (judged by the real path, links resolved) on
-  a `local/` folder, an `.ssh` folder or ssh private key, a harness's credential file (`.credentials.json`, `.codex/auth.json`)
+  a `local/` folder, an `.ssh` folder or ssh private key, a harness's credential file (Claude's `.credentials.json`, Codex's `auth.json`)
   and a `.env` file - and a Grep or Glob over a folder that holds one: narrow the path to a folder without one. The Settings rows
   that widen your own reach (chat raw shell, auto-merge of pull requests) are the owner's alone: a change from the chat is
   refused outright, with no card.

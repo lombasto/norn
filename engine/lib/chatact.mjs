@@ -46,7 +46,7 @@ function secretBelow(root) {
   while (stack.length) {
     const dir = stack.pop();
     if (seen.has(dir)) continue; seen.add(dir);
-    let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }   // unlistable (no access, gone): the search cannot read it either
     for (const e of ents) {
       if (++n > WALK_MAX) return { why: `more than ${WALK_MAX} entries to vet - narrow the path`, at: root };
       let p = path.join(dir, e.name), w = secretName(e.name, path.basename(dir));
