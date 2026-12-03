@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { refactorTargets, groupsOf, newFile, readTargets, writeTargets, pageTargets, TARGET_LIMITS } from '../engine/lib/codetargets.mjs';
+import { refactorTargets, targetLines, groupsOf, newFile, readTargets, writeTargets, pageTargets, TARGET_LIMITS } from '../engine/lib/codetargets.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
 import { parseReady } from '../engine/lib/ready.mjs';
 import { MEASURE_RUN, FILE_CAP } from '../engine/lib/slop/measure.mjs';
@@ -181,4 +181,62 @@ test('stored for the Slop page and printed by `norn code targets`', async () => 
   const code = await codeCmd(['targets', '--top', 'x'], { out: s => out.push(s), err: s => err.push(s), where: () => ({ state }) });
   assert.equal(code, 2); assert.match(err.join('\n'), /--top/);
   assert.ok(TARGET_LIMITS.top >= 1 && TARGET_LIMITS.page >= 1);
+});
+
+// code-heat S12: the targets read the ranked list (docs/code-rank.md) through readRank and nothing else of it. A rank fixture in the
+// stored object's shape: lib/dead.mjs reads delete and only its test imports it; lib/long.mjs is hot (use step 4).
+const DEAD = 'lib/dead.mjs', DEAD_TEST = 'tests/dead.test.mjs';
+const useRow = o => ({ listed: false, source: 'node', runs: 900, called_in: 0, loaded_in: 0, calls: 0, step: 0, last: null, fns_total: null, fns_never: null, data_only: null, browser: false, ...o });
+const rankRow = (file, readings, o = {}) => ({ file, lines: 300, tokens: null, readings, use: useRow(), time: null, change: null, hot_fns: [], unexplained: [], why: null, ...o });
+const rankOf = (rows, commit = SHA.slice(0, 12)) => ({ v: 1, commit, as_of: '2026-11-20T10:00:00Z',
+  measured: { files: rows.length, not_measured: 0, why: {}, use: { since: '2026-10-01', as_of: '2026-11-20', days: 50, runs: { node: 900 } }, time: null, signals: null, graph: commit, why_none: [] }, rows });
+function deadWorld(importer = null) {
+  const w = world(), text = w.text;
+  w.graph.files.set(DEAD, { lang: 'javascript', excluded: null }); w.graph.files.set(DEAD_TEST, { lang: 'javascript', excluded: null });
+  w.graph.edges.push(edge(DEAD_TEST, DEAD), ...(importer ? [edge(importer, DEAD)] : []));
+  w.text = f => (f === DEAD ? code(300) : f === DEAD_TEST ? code(5) : text(f));
+  w.impact.sources[DEAD] = [DEAD_TEST];
+  return w;
+}
+const deadRank = (o = {}) => rankOf([rankRow('lib/long.mjs', [], { lines: 120, use: useRow({ called_in: 300, step: 4, calls: 5000 }) }), rankRow(DEAD, ['delete'], o)]);
+const TODAY = [['extract', 90], ['split', 70], ['cycle', 60], ['extract', 10]];   // the first test's expectation: today's targets
+
+test('a delete file only tests import is one remove target: its lines, never called since, the tests, the checks first; after the hot file', async () => {
+  const d = mkTmp('meta-targets-'), state = path.join(d, 'state'); fs.mkdirSync(path.join(state, 'code'), { recursive: true });
+  fs.writeFileSync(path.join(state, 'code', 'rank.json'), JSON.stringify(deadRank()));
+  const w = deadWorld(), r = await run(w, { top: 10, state });   // through readRank: the stored rank.json
+  const rm = r.targets.filter(t => t.kind === 'remove');
+  assert.equal(rm.length, 1); const [t] = rm;
+  assert.equal(t.file, DEAD); assert.equal(t.lines, 300); assert.deepEqual(t.tests_importing, [DEAD_TEST]);
+  assert.match(t.text, /^## Remove lib\/dead\.mjs/); assert.match(t.text, /300 lines/); assert.match(t.text, /never called since 2026-10-01/);
+  assert.match(t.text, /tests\/dead\.test\.mjs/); assert.match(t.text, /`norn code graph dependents lib\/dead\.mjs`/); assert.match(t.text, /`git log -1 -- lib\/dead\.mjs`/);
+  assert.deepEqual(parseReady(t.text).missing, []); assert.deepEqual(parseReady(t.text).scope, [DEAD, DEAD_TEST]);
+  assert.deepEqual(r.targets.map(x => [x.kind, x.rank]), [['extract', 90], ['remove', null], ...TODAY.slice(1)], 'after the hot file (long.mjs), before the cold ones');
+  assert.equal(r.stamp.use, SHA.slice(0, 12)); assert.match(targetLines(r)[0], /use from the rank at a{12}/);
+});
+
+test('a delete file something still imports is no target; nor one whose use was not measured', async () => {
+  const imp = await run(deadWorld('lib/user.mjs'), { top: 10, rank: deadRank() });
+  assert.ok(!imp.targets.some(t => t.kind === 'remove')); assert.match(imp.na.find(x => x.kind === 'remove').why, /imported by lib\/user\.mjs/);
+  const nul = await run(deadWorld(), { top: 10, rank: deadRank({ use: null, why: 'no counted process imports it' }) });
+  assert.ok(!nul.targets.some(t => t.kind === 'remove'));
+});
+
+test('a split target whose file reads split carries the rank\'s hot functions and says to keep them together; use null gives none', async () => {
+  const hot = [['a1', 1, 600, null], ['b2', 1201, 320, null]];
+  const R = use => rankOf([rankRow('lib/big.mjs', ['split'], { lines: 1600, use, hot_fns: hot })]);
+  const sp = (await run(world(), { top: 10, rank: R(useRow({ called_in: 50, step: 2, calls: 1000, fns_total: 12, fns_never: 9 })) })).targets.find(t => t.kind === 'split');
+  assert.deepEqual(sp.hot_fns, [{ name: 'a1', line: 1, calls: 600, self_us: null }, { name: 'b2', line: 1201, calls: 320, self_us: null }]);
+  assert.match(sp.text, /these 2 functions hold 92 % of the file's calls: keep them in one module, move the rest/); assert.match(sp.text, /a1:1, b2:1201/);
+  assert.deepEqual(sp.groups[0].symbols, ['b1', 'b2', 'b3', 'K'], 'the grouping is unchanged');
+  const no = (await run(world(), { top: 10, rank: R(null) })).targets.find(t => t.kind === 'split');
+  assert.equal(no.hot_fns, undefined); assert.doesNotMatch(no.text, /functions hold/);
+});
+
+test('no rank.json, or one of another commit than the graph: exactly today\'s targets, and the stamp line says use: not read', async () => {
+  const base = await run(world(), { top: 10 });
+  assert.deepEqual(base.targets.map(t => [t.kind, t.rank]), TODAY); assert.match(targetLines(base)[0], /use: not read \(no rank\.json/);
+  const other = await run(deadWorld(), { top: 10, rank: { ...deadRank(), commit: 'f'.repeat(12) } });
+  assert.deepEqual(other.targets.map(t => [t.kind, t.rank]), TODAY); assert.deepEqual(other.targets.map(t => t.text), base.targets.map(t => t.text));
+  assert.match(targetLines(other)[0], /use: not read \(the rank is of f{12}, the graph of a{12}\)/);
 });
