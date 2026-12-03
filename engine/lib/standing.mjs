@@ -393,7 +393,7 @@ function useOf(file, t0, P, cache) {
     if (agent) inc(calls.subagents, agent);
   };
   const read = (f, main) => {
-    let text; try { text = fs.readFileSync(f, 'utf8'); } catch { return false; }
+    let text; try { text = fs.readFileSync(f, 'utf8'); } catch { return false; }   // gone or locked: the main file -> no use measured (null); a subagent file -> its calls are not counted
     for (const l of text.split('\n')) {
       if (!l.includes('"assistant"')) continue;
       let j; try { j = JSON.parse(l); } catch { continue; }

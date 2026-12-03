@@ -283,6 +283,23 @@ const keyOf = x => x.kind + '\u0000' + x.name;
 const byTokens = (a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name);
 
 // ---------- per role: the union of the window's item sets, "loaded in N of M" ----------
+/** one cell's ended runs -> its never / rarely lists and figures (cell) + the raw sums the role adds up (t); toks: run -> its items with tokens */
+function cellUse(profile, rs, items, toks, wk) {
+  const n = rs.length, never = [], rarely = [];
+  for (const x of items) {
+    const c = x.cells[profile];
+    if (!c || c[1] === null || c[0] * 2 < n) continue;
+    if (c[1] === 0) never.push({ kind: x.kind, name: x.name, source: x.source, tokens: x.tokens, loaded_in: c[0] });
+    else if (c[1] <= RARE * n) rarely.push({ kind: x.kind, name: x.name, source: x.source, tokens: x.tokens, loaded_in: c[0], called_in: c[1], calls: c[2] });
+  }
+  const keys = new Set(never.map(keyOf)), t = { never: 0, turn1: 0, usd: 0, unit: 0, standing: 0 };
+  for (const r of rs) {
+    const nr = toks.get(r).reduce((k, x) => k + (keys.has(keyOf(x)) ? x.tokens : 0), 0), unit = r.unit_usd || 0;
+    t.never += nr; t.turn1 += r.turn1; t.usd += nr * unit; t.unit += unit; t.standing += r.turn1 * unit;
+  }
+  return { t, cell: { profile, runs: n, never_tokens: Math.round(t.never / n), share: t.turn1 ? rnd(t.never / t.turn1, 4) : 0, usd_week: rnd(t.usd * wk, 2),
+    rate_1k_week: rnd(t.unit * 1000 * wk, 3), standing_usd_week: rnd(t.standing * wk, 2), never: never.sort(byTokens), rarely: rarely.sort(byTokens) } };
+}
 /**
  * runs (measureRun rows with set + turn1, oldest first) of one role -> { runs: M, n, items, use }. items [{ kind, name, source, part, chars,
  * tokens, loaded_in, called_in, calls, cells { profile: [loaded_in, called_in, calls] } }]: every item any run of the window loaded, its tokens
@@ -313,21 +330,9 @@ export function roleItems(runs, { days = 7 } = {}) {
   }
   const all = { runs: 0, never: 0, turn1: 0, usd: 0 }, cells = [];
   for (const [profile, rs] of cellRuns) {
-    const n = rs.length, never = [], rarely = [];
-    for (const x of items) {
-      const c = x.cells[profile];
-      if (!c || c[1] === null || c[0] * 2 < n) continue;
-      if (c[1] === 0) never.push({ kind: x.kind, name: x.name, source: x.source, tokens: x.tokens, loaded_in: c[0] });
-      else if (c[1] <= RARE * n) rarely.push({ kind: x.kind, name: x.name, source: x.source, tokens: x.tokens, loaded_in: c[0], called_in: c[1], calls: c[2] });
-    }
-    const keys = new Set(never.map(keyOf)), t = { never: 0, turn1: 0, usd: 0, unit: 0, standing: 0 };
-    for (const r of rs) {
-      const nr = toks.get(r).reduce((k, x) => k + (keys.has(keyOf(x)) ? x.tokens : 0), 0), unit = r.unit_usd || 0;
-      t.never += nr; t.turn1 += r.turn1; t.usd += nr * unit; t.unit += unit; t.standing += r.turn1 * unit;
-    }
-    all.runs += n; all.never += t.never; all.turn1 += t.turn1; all.usd += t.usd;
-    cells.push({ profile, runs: n, never_tokens: Math.round(t.never / n), share: t.turn1 ? rnd(t.never / t.turn1, 4) : 0, usd_week: rnd(t.usd * wk, 2),
-      rate_1k_week: rnd(t.unit * 1000 * wk, 3), standing_usd_week: rnd(t.standing * wk, 2), never: never.sort(byTokens), rarely: rarely.sort(byTokens) });
+    const { t, cell } = cellUse(profile, rs, items, toks, wk);
+    all.runs += rs.length; all.never += t.never; all.turn1 += t.turn1; all.usd += t.usd;
+    cells.push(cell);
   }
   cells.sort((a, b) => b.runs - a.runs || a.profile.localeCompare(b.profile));
   const use = { runs: all.runs, never_tokens: all.runs ? Math.round(all.never / all.runs) : 0, share: all.turn1 ? rnd(all.never / all.turn1, 4) : 0, usd_week: rnd(all.usd * wk, 2), cells };
