@@ -56,12 +56,9 @@ async function blobAt(repo, sha, file) {
   if (!repo) return null;
   try { return (await git('git', ['-C', repo, 'show', `${sha}:./${file}`], { encoding: 'utf8', maxBuffer: 1 << 28, windowsHide: true })).stdout; } catch { return null; /* gone from git: no header */ }
 }
-// the defs no other def encloses, exported, that are names (a method or an impl block is its type's)
-const ownsOf = defs => {
-  const top = defs.filter(d => d.exported && d.kind !== 'method' && d.kind !== 'impl' && !defs.some(o => o !== d && o.line <= d.line && d.end_line <= o.end_line && (o.line < d.line || o.end_line > d.end_line)));
-  const names = [...new Set(top.map(d => d.name))];
-  return names.length > MEANING.owns ? [...names.slice(0, MEANING.owns), `+${names.length - MEANING.owns} more`] : names;
-};
+/** the names of the defs no other def encloses, exported (a method or an impl block is its type's), deduped, in source order; codesummary.mjs reads them too */
+export const topNames = defs => [...new Set(defs.filter(d => d.exported && d.kind !== 'method' && d.kind !== 'impl' && !defs.some(o => o !== d && o.line <= d.line && d.end_line <= o.end_line && (o.line < d.line || o.end_line > d.end_line))).map(d => d.name))];
+const ownsOf = defs => { const names = topNames(defs); return names.length > MEANING.owns ? [...names.slice(0, MEANING.owns), `+${names.length - MEANING.owns} more`] : names; };
 
 /** what `file` (project-relative) is for at `sha` -> { file, header: { from, to, text } | null, source: '<file>:<from>-<to>' | null,
  *  owns: [name] | null, called_by: [{ area, files }] | null (most files first), graph_why: null | why owns / called_by are null }.

@@ -6,7 +6,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import path from 'node:path';
 import { areaInput, writeSummary, readSummaries, summaryCmd, summaryFile, SUMMARY } from '../engine/lib/codesummary.mjs';
 import { POLICY_DEFAULTS } from '../engine/lib/policy.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';

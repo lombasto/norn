@@ -54,7 +54,8 @@ export const POLICY_DEFAULTS={
   tests:{mode:'light',run_budget_min:3,browser:'ci',full_suite:'deny'},   // RM-37 safe pause (pause.mjs): report a run not at a clean point after clean_min; pause half leaves a run near_end_min from its end alone
   executors:{implementation:ex('auto','',''),critical_implementation:ex('implementer',OPUS,'high'),review:ex('codex-sol',SOL,'medium'),
     diagnosis:ex('codex-sol',SOL,'medium'),planning:ex('planner',OPUS,'xhigh'),chores:ex('auto','',''),passfail:ex('auto','',''),
-    images:ex('codex-sol',SOL,'medium'),docs:ex('runner',CHEAP,'medium')},
+    images:ex('codex-sol',SOL,'medium'),docs:ex('runner',CHEAP,'medium'),
+    summary:ex('claude',CHEAP,'medium')},   // code-heat S10 (owner DEC-b-199: Sonnet 5.5 medium): the area summaries' one call without tools (codesummary.mjs summaryRoute)
   allowed_classes:{},
   critical_lanes:[],critical_effort:'high',
   fallbacks:{claude_over_guard:'codex-astra',codex_down:'implementer',fable_unavailable:'opus-xhigh'},
