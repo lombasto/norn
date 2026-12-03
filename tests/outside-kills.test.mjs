@@ -1,6 +1,7 @@
 // outside-kills S1 (RM-a-120, DEC-a-928): a run's start does not depend on the CLI process that asked for it. A check-in killed its own
 // `norn status` (timeout 40) / `norn run --queue --after` (TaskStop) mid-fill, and the supervisor that fill had just started died with
 // the killed tree. Temp dirs only; the fake executor stands in for claude.
+// reads: engine/lib/jobguard.mjs, engine/lib/jobguard.cs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -96,4 +97,11 @@ test('the sweep names the launcher of a run lost with no end, and says it was go
   endLost(d.state, { gone });
   assert.equal(d.item(a).end.died_with_launcher, true);
   assert.deepEqual(d.item(a).end.launcher, la.launcher);
+});
+
+test('norn status on a project whose state folder does not exist yet: no fill is started from a missing folder, the command does not crash', () => {
+  const t = mkTmp('meta-okill-'), state = path.join(t, 'state', 'fresh');   // CI red (PR #421): the detached fill's cwd was the not-yet-made state folder = spawn ENOENT, an unhandled 'error'
+  const r = spawnSync(process.execPath, [META, 'status', '--state', state], { encoding: 'utf8', timeout: 60000, env: { ...process.env, META_JOB: '' } });
+  assert.equal(r.status, 0, r.stderr); assert.doesNotMatch(r.stderr + r.stdout, /ENOENT|Unhandled/);
+  assert.match(r.stdout, /^status -> /); assert.ok(fs.existsSync(path.join(state, 'STATUS.md')));
 });
