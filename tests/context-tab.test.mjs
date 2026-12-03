@@ -5,7 +5,7 @@
 // Sandbox only: pure renders, the shared dash fixture (temp dirs, no real ~/.claude) and a private headless browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CONTEXT_SUBS, contextNumbers, standingRows, INS_PARTS, measuredRows, fileAdvice, insSummary, pctOf, switchDrops } from '../engine/dash/insparts.mjs';
+import { CONTEXT_SUBS, contextNumbers, standingRows, INS_PARTS, measuredRows, fileAdvice, insSummary, insPart, pctOf, switchDrops } from '../engine/dash/insparts.mjs';
 import { ctxView, filesOf, tk } from '../engine/dash/pages/context.mjs';
 import { TABS, ONE_PROJECT, renderTab, loadTab, loadParts, partsKey } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
@@ -102,7 +102,7 @@ test('each sub-view is its own part: Per file (count card, file map, most tokens
 });
 
 test('Per file: the map groups are its filter chips; every block and every name opens Docs; skills + MCP servers are measured rows; "in Slop" opens the finding', () => {
-  const s = summary(), mcp = { run: 'chat', total: 3000, parts: [{ key: 'mcp', tokens: 900, items: [{ name: 'mcp__norn__ask', tokens: 600 }, { name: 'mcp__gh__pr', tokens: 200 }, { name: 'MCP Server Instructions', tokens: 100 }] }, { key: 'skills', label: 'skills list', tokens: 1200, items: [] }] };
+  const s = summary(), mcp = { run: 'chat', total: 3000, parts: [{ key: 'mcp', tokens: 900, servers: { norn: 600, gh: 200, '': 100 } }, { key: 'skills', label: 'skills list', tokens: 1200 }] };
   const measured = { ...s.measured, parts: { ...s.measured.parts, chat: mcp, worker: { ...s.measured.parts.worker, parts: [...s.measured.parts.worker.parts, { key: 'skills', tokens: 1500, items: [] }] } } };
   assert.deepEqual(measuredRows(measured).map(m => [m.name, m.tokens, m.roles.join(',')]), [['skills list (descriptions)', 1500, 'worker,chat'], ['MCP server norn', 600, 'chat'], ['MCP server gh', 200, 'chat'], ['MCP server instructions', 100, 'chat']]);
   const rows = [row('cm', 'CLAUDE.md', 'session', 3000, { findings: 2, hints: 1, slop: { finding: 'A-1f', hint: 'H-2h' } }), row('od', 'notes.md', 'on-demand', 400, { loads_day: 0, reads: 3 }), row('wk', 'impl.md', 'role', 800, { role: 'worker' }), row('src', 'gen.md', 'source', 50)];
@@ -128,18 +128,23 @@ test('Per file: the map groups are its filter chips; every block and every name 
   } finally { ctxView.show = 'all'; }
 });
 
-test('the loader: the summary alone for Per role / growth / check-ins; the files part for Per file; every list for the checks; keyed by sub', async () => {
+test('the loader: the summary alone for growth / check-ins; each role\'s items part for Per role; the files part for Per file; every list for the checks; keyed by sub', async () => {
   const s = summary(), got = [];
   const get = async u => { got.push(u); return u.includes('part=') ? { rows: ROWS } : s; };
   const d = await loadTab('context', 'kestrel', get, {});
-  assert.deepEqual(got, ['/api/instructions?project=kestrel']); assert.equal(d.sub, 'role'); assert.equal(d.parts_loading, false);
+  assert.deepEqual(got, ['/api/instructions?project=kestrel']); assert.equal(d.sub, 'role'); assert.equal(d.parts_loading, true, 'S2: Per role waits for its items (and paints meanwhile)');
+  got.length = 0; await loadParts('context', 'kestrel', d, get);
+  assert.deepEqual(got, ['chat', 'checkin', 'worker', 'merge'].map(r => `/api/instructions?project=kestrel&part=items&role=${r}`), 'one items part per role');
+  assert.match(renderTab('context', d), /id="ins-loads"[\s\S]*items loading/, 'Per role paints at once; only the items wait');
+  for (const sub of ['growth', 'checkins']) { got.length = 0; assert.equal((await loadTab('context', 'kestrel', get, { sub })).parts_loading, false); assert.equal(got.length, 1); }
+  got.length = 0;
   const f = await loadTab('context', 'kestrel', get, { sub: 'file' });
   assert.equal(f.parts_loading, true); assert.equal(f.sub, 'file');
   got.length = 0; await loadParts('context', 'kestrel', f, get);
   assert.deepEqual(got, ['/api/instructions?project=kestrel&part=files']);
   const k = await loadTab('context', 'kestrel', get, { sub: 'checks' });
   got.length = 0; await loadParts('context', 'kestrel', k, get);
-  assert.deepEqual(got, INS_PARTS.filter(p => p !== 'hints' && p !== 'suggest').map(p => `/api/instructions?project=kestrel&part=${p}`), 'hints + suggest are Slop rows now (S5)');
+  assert.deepEqual(got, INS_PARTS.filter(p => !['hints', 'suggest', 'items'].includes(p)).map(p => `/api/instructions?project=kestrel&part=${p}`), 'hints + suggest are Slop rows now (S5)');
   assert.notEqual(partsKey('context', 'kestrel', f), partsKey('context', 'kestrel', k));
   const f2 = await loadTab('context', 'kestrel', get, { sub: 'file', parts: { context: { key: partsKey('context', 'kestrel', f), data: { rows: ROWS } } } });
   assert.equal(f2.parts_loading, false); assert.equal(f2.rows.length, 45);
@@ -150,7 +155,7 @@ test('the browser: tab=context opens Context; a sub-view tap is in the URL (Back
   const f = await fixture(); let pg;
   // the kept view (served at once, no rescan for 60 s): the hand-built summary with the S1 items split as the worker's
   const s = summary();
-  fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ at: new Date().toISOString(), hash: 'h1', paras: [], v: { ...s, rows: ROWS, hints: [], suggest: [], findings: [], rules: { rules: [], counts: { prose: 0, repeated: 0, enforced: 0, retired: 0 }, cards: [], advisories: [] }, measured: { ...s.measured, parts: { ...s.measured.parts, worker: itemsSplit() } } } }));
+  fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ at: new Date().toISOString(), hash: 'h1', paras: [], v: { ...s, rows: ROWS, hints: [], suggest: [], findings: [], rules: { rules: [], counts: { prose: 0, repeated: 0, enforced: 0, retired: 0 }, cards: [], advisories: [] }, measured: { ...s.measured, parts: { ...s.measured.parts, worker: itemsSplit() }, items: { worker: itemsPart() } } } }));
   try {
     pg = await openPage([390, 844]);
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -184,53 +189,74 @@ test('the browser: tab=context opens Context; a sub-view tap is in the URL (Back
   } finally { await pg?.close(); await f.done(); }
 });
 
-// context-breakdown S1: Per role opens into the items the answer already has (measured.parts[role].parts[].items) - categories, then
-// each item (name, tokens, share of turn 1); a fixed category says which of its items a switch can still drop. No new route, no new data.
-const it = (name, tokens) => ({ name, chars: tokens * 4, tokens });
+// context-breakdown S1 + S2: Per role opens into its categories (in the summary, with their item count), each into its items - the role's
+// own part (?part=items&role=<role>): name, source, tokens, share of turn 1, "loaded in N of M"; a fixed category says which of its items
+// a switch can still drop. S2: one chip per launch profile (N, median); a Codex role shows turn 1 and "no split".
+const it = (part, kind, name, tokens, source = 'built-in', loaded_in = 3) => ({ kind, name, source, part, chars: tokens * 4, tokens, loaded_in });
+const ITEMS = [it('base', 'prompt part', 'system prompt', 2500, 'harness'), it('base', 'tool', 'Gizmo', 2000), it('base', 'tool', 'Wobble', 1000, 'built-in', 1), it('base', 'prompt part', 'system: identity', 500, 'harness'),
+  it('skills', 'tool', 'Skill', 900), it('skills', 'skill', 'fake-skill-one', 400, 'user'), it('skills', 'skill', 'fake-skill-two', 200, 'bundled', 2),
+  it('mcp', 'MCP tool', 'mcp__madeup_server_with_a_very_long_name__fetchSomethingQuiteLong', 2400, 'user'),
+  it('prompt', 'prompt part', 'the launch prompt', 60, 'norn'), it('prompt', 'prompt part', 'tiny', 40, 'norn')];
+const cat = (key, label, ours, tokens) => ({ key, label, ours, tokens, n: ITEMS.filter(x => x.part === key).length });
 function itemsSplit() {
-  return { run: 'RUN-x-7', total: 10000, parts: [
-    { key: 'base', label: 'harness base prompt + tool schemas', ours: false, tokens: 6000, items: [it('system prompt', 2500), it('tool Gizmo', 2000), it('tool Wobble', 1000), it('system: identity', 500)] },
-    { key: 'skills', label: 'skills list', ours: true, tokens: 1500, items: [it('Skill', 900), it('fake-skill-one', 400), it('fake-skill-two', 200)] },
-    { key: 'mcp', label: 'MCP servers: instructions + tools', ours: true, tokens: 2400, items: [it('mcp__madeup_server_with_a_very_long_name__fetchSomethingQuiteLong', 2400)] },
-    { key: 'prompt', label: 'the prompt (brief path / tick)', ours: true, tokens: 100, items: [it('the brief path', 60), it('tiny', 40)] },
-    { key: 'memory', label: 'memory index', ours: true, tokens: 0, items: [] }] };
+  return { run: 'RUN-x-7', total: 10000, items_n: ITEMS.length, parts: [cat('base', 'harness base prompt + tool schemas', false, 6000), cat('skills', 'skills list', true, 1500),
+    cat('mcp', 'MCP servers: instructions + tools', true, 2400), cat('prompt', 'the prompt (brief path / tick)', true, 100), cat('memory', 'memory index', true, 0)] };
 }
-test('S1: each role opens into its categories, each into its items (name, tokens, share of turn 1); a fixed category names what a switch can drop', () => {
+const itemsPart = () => ({ role: 'worker', runs: 3, n: ITEMS.length, items: ITEMS });
+test('S1 + S2: each role opens into its categories, each into its items (name, source, tokens, share, loaded in N of M); a fixed category names what a switch can drop', () => {
   const s = summary(), sp = itemsSplit(), measured = { ...s.measured, parts: { ...s.measured.parts, worker: sp } };
-  const html = renderTab('context', { ...s, measured, sub: 'role', parts_loading: false });
+  const html = renderTab('context', { ...s, measured, items_worker: itemsPart(), sub: 'role', parts_loading: false });
   const role = html.match(/<details class="ctxitems" id="ctx-items-worker">[\s\S]*?<\/ul><\/details><\/li><\/ul><\/details>/)?.[0];
   assert.ok(role, 'the worker row opens into its items');
-  assert.match(role, /<summary[^>]*>10 items in 4 categories/);
-  for (const p of sp.parts) for (const x of p.items) {
-    const at = role.indexOf(`<details data-part="${p.key}">`), cat = at < 0 ? '' : role.slice(at, role.indexOf('</details>', at));
-    assert.ok(cat, `category ${p.key}`);
-    assert.ok(cat.includes(`<li data-item="${x.name}"><span class="ctxname">${x.name}</span> <span class="mute">${tk(x.tokens)} · ${pctOf(x.tokens, sp.total).replace('<', '&lt;')}</span>`), `${x.name} under ${p.key}`);
+  assert.match(role, /<summary[^>]*>10 items in 4 categories <span class="mute">\(name, source, tokens, share of turn 1, loaded in N of 3 runs\)/);
+  for (const x of ITEMS) {
+    const at = role.indexOf(`<details data-part="${x.part}">`), c = at < 0 ? '' : role.slice(at, role.indexOf('</details>', at));
+    assert.ok(c, `category ${x.part}`);
+    assert.ok(c.includes(`<li data-item="${x.name}"><span class="ctxname">${x.name}</span> <span class="mute">${x.source} · ${tk(x.tokens)} · ${pctOf(x.tokens, sp.total).replace('<', '&lt;')} · loaded in ${x.loaded_in} of 3</span>`), `${x.name} under ${x.part}`);
   }
   assert.doesNotMatch(role, /data-part="memory"/, 'a category with no tokens and no item is not drawn');
   assert.match(role, /data-part="base"><summary>harness base prompt \+ tool schemas \(fixed\)/);
-  assert.match(role, /fixed: a switch can still drop 2 of its 4 items: tool Gizmo, tool Wobble/);
-  assert.match(role, /data-item="tool Gizmo">[\s\S]*?class="chip ok">switch can drop</);
+  assert.match(role, /fixed: a switch can still drop 2 of its 4 items: Gizmo, Wobble/);
+  assert.match(role, /data-item="Gizmo">[\s\S]*?class="chip ok">switch can drop</);
   assert.match(role, /data-item="system prompt">[\s\S]*?class="chip idle">no switch</);
   assert.doesNotMatch(role.match(/data-part="skills">[\s\S]*?<\/details>/)[0], /switch can drop|no switch/, 'only a fixed category carries the switch marks');
   assert.match(role, /overflow-wrap:anywhere/, 'a long item name wraps at 390 px');
   assert.equal(pctOf(2400, 10000), '24 %'); assert.equal(pctOf(40, 10000), '<1 %'); assert.equal(pctOf(5, 0), '');
-  assert.deepEqual(['tool Gizmo', 'system prompt', 'the rest (harness base, tools, environment)', 'image'].map(n => switchDrops({ name: n })), [true, false, false, false]);
+  assert.deepEqual(['tool', 'deferred tool', 'prompt part', 'skill'].map(kind => switchDrops({ kind })), [true, true, false, false]);
+  const capped = renderTab('context', { ...s, measured, items_worker: { ...itemsPart(), n: 412 }, sub: 'role', parts_loading: false });
+  assert.match(capped, /showing 10 of 412/, 'a capped part says so');
   const plain = renderTab('context', { ...s, sub: 'role', parts_loading: false });
   assert.equal((plain.match(/class="ctxitems"/g) || []).length, 3, 'one per measured role; a role with no session measured has none');
   assert.equal((renderTab('context', { ...s, measured, sub: 'role', parts_loading: false }).match(/data-act="sub" data-sub="/g) || []).length, 4, 'still four views');
 });
 
-test('S1: the items ride in the summary answer (no new part) and it stays under 100 KB with four full roles', () => {
-  const many = (pre, n, t) => Array.from({ length: n }, (_, i) => it(`${pre}-${String(i).padStart(3, '0')}-made-up-name`, t));
-  const big = { run: 'RUN-x-9', total: 60000, parts: [
-    { key: 'base', label: 'harness base prompt + tool schemas', ours: false, tokens: 30000, items: [it('system prompt', 6000), ...many('tool Fake', 40, 600)] },
-    { key: 'skills', label: 'skills list', ours: true, tokens: 8000, items: many('fake-skill', 60, 130) },
-    { key: 'mcp', label: 'MCP servers: instructions + tools', ours: true, tokens: 20000, items: many('mcp__madeup__tool', 80, 250) },
-    { key: 'agents', label: 'agents list', ours: true, tokens: 2000, items: many('fake-agent', 15, 130) }] };
-  const s = summary(), v = { ...s, rows: ROWS, hints: [], suggest: [], findings: [], rules: { rules: [] }, measured: { ...s.measured, parts: { chat: big, checkin: big, worker: big, merge: big } } };
+test('S2: a chip per launch profile (N fresh, resumed apart, median; the current one marked); a Codex role shows its turn 1 and "no split"', () => {
+  const s = summary(), cells = [{ profile: 'lean', runs: 12, fresh: 11, resumed: 1, measured: 11, median_turn1: 21400, newest: true }, { profile: 'none', runs: 4, fresh: 4, resumed: 0, measured: 4, median_turn1: 38500, newest: false }];
+  const roles = s.measured.roles.map(r => (r.key === 'worker' ? { ...r, cells, split: 'request' } : r.key === 'worker (codex)' ? { ...r, split: 'none' } : r));
+  const html = renderTab('context', { ...s, measured: { ...s.measured, roles }, sub: 'role', parts_loading: false });
+  const w = html.match(/<li class="insload"><div><b>workers<\/b>[\s\S]*?<\/li>/)[0];
+  assert.match(w, /data-profile="lean"><span class="chip run">lean \(current\)<\/span> <span class="small mute">N 11 \+ 1 resumed · median ~21\.4k/);
+  assert.match(w, /data-profile="none"><span class="chip idle">no profile recorded<\/span> <span class="small mute">N 4 · median ~38\.5k/);
+  const cx = [...html.matchAll(/<tr class="ctxrole">[\s\S]*?<\/tr>/g)].map(m => m[0]).find(r => /codex/.test(r));
+  assert.match(cx, /no split/); assert.match(cx, /~25\.6k/, 'its turn 1 is shown');
+});
+
+test('S2: the first answer carries no item (categories + counts) and stays under 100 KB; the items part of one role is capped at 300 and under 100 KB', () => {
+  const many = (part, kind, pre, n, t) => Array.from({ length: n }, (_, i) => it(part, kind, `${pre}-${String(i).padStart(3, '0')}-made-up-name-that-is-rather-long`, t, 'plugin made-up-plugin@made-up-market', 117));
+  const items = [...many('base', 'tool', 'Fake', 40, 600), ...many('skills', 'skill', 'fake-skill', 160, 130), ...many('mcp', 'deferred tool', 'mcp__madeup__tool', 180, 250), ...many('agents', 'agent type', 'fake-agent', 20, 130)];
+  const split = { run: 'RUN-x-9', total: 60000, parts: ['base', 'skills', 'mcp', 'agents'].map(k => ({ key: k, label: k, ours: k !== 'base', tokens: 15000, items: items.filter(x => x.part === k) })) };
+  const roleItems = { runs: 400, n: items.length, items };
+  const s = summary(), v = { ...s, rows: ROWS, hints: [], suggest: [], findings: [], rules: { rules: [] },
+    measured: { ...s.measured, parts: { chat: split, checkin: split, worker: split, merge: split }, items: { chat: roleItems, checkin: roleItems, worker: roleItems, merge: roleItems } } };
   const sum = insSummary(v);
-  assert.equal(sum.measured.parts.worker.parts[2].items.length, 80, 'the items are in the summary: no ?part= needed');
+  assert.equal(sum.measured.items, undefined, 'no item list in the first answer');
+  assert.deepEqual(sum.measured.parts.worker.parts.map(p => [p.key, p.n, p.items]), [['base', 40, undefined], ['skills', 160, undefined], ['mcp', 180, undefined], ['agents', 20, undefined]]);
   const kb = Buffer.byteLength(JSON.stringify(sum)) / 1024;
   assert.ok(kb < 100, `the summary answer is ${kb.toFixed(1)} KB (budget 100 KB)`);
-  assert.deepEqual(INS_PARTS, ['files', 'rules', 'findings', 'hints', 'suggest'], 'no new part');
+  const part = insPart(v, 'items', { role: 'worker' });
+  assert.equal(part.items_worker.items.length, 300); assert.equal(part.items_worker.n, 400); assert.equal(part.items_worker.runs, 400);
+  const pk = Buffer.byteLength(JSON.stringify(part)) / 1024;
+  assert.ok(pk < 100, `the items part is ${pk.toFixed(1)} KB at 300 items (budget 100 KB)`);
+  assert.deepEqual(insPart(v, 'items', { role: 'nobody' }), { items_nobody: { role: 'nobody', runs: 0, n: 0, items: [] } });
+  assert.ok(INS_PARTS.includes('items'));
 });
