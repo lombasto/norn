@@ -438,8 +438,10 @@ export function foldHomes(streams, { bare_home = null, own = streams[0]?.home ??
   for (const it of Object.values(acc.items)) if (it.kind !== 'lane' && homeOfId(it.id, bare_home) === own) next[it.kind] = Math.max(next[it.kind] || 0, idNum(it.id));
   return { seq: acc.seq, next, items: acc.items, pending, conflicts, integrity, events, relayed: [...relayed], newest, waits, refusals };
 }
-// relay.jsonl rows { home, seq, file, id, ev, why, ts } of one log; a line that does not parse is skipped (the file is a home's own)
-const relayRows = (f, file) => (readText(f) ?? '').split('\n').flatMap(l => { try { const r = JSON.parse(l); return r?.file === file ? [r] : []; } catch { return []; } });
+// relay.jsonl rows { home, seq, file, id, ev, why, ts } of one log; a line that does not parse is skipped (the file is a home's own).
+// dash-speed S5: a store's relay is its parsed lines (heldEntry, not fromStore: a bad line is skipped, never an integrity error; the
+// lines before it stand), and the read through heldEntry makes relay a dependency of the memoised fold: a relay-only append folds anew
+const relayRows = (f, file) => (heldEntry(f)?.events ?? (readText(f) ?? '').split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } })).filter(r => r?.file === file);
 /** one shared log's streams in a synced dir: the own file first, then each <state>/homes/<h>/ copy (ASCII order); a copy that does
  * not parse is skipped with an integrity row, and so is what the fetch noted (<state>/sync/copy-integrity.json: a copy that was not an append) */
 export function homeStreams(stateDir, home, file) {
@@ -492,13 +494,15 @@ const joinFolds = (a, b) => ({ seq: a.seq, runs_seq: b.seq, next: { ...a.next, .
 // dash-speed S4: under a state store the fold is memoised by the versions of the logs it read (an append folds a NEW object)
 export const loadState = stateDir => snap.getStore()?.folds.get(stateDir) ?? memo(`state ${path.resolve(stateDir)}`, () => joinFolds(loadShared(stateDir, 'question'), withNames(fold(readEvents(recordsFile(stateDir, 'run'))), ownNames(stateDir))));
 /** META-DASH-ASYNC R1: loadState on fs.promises (the two records files read concurrently on the threadpool; the same fold) */
+// dash-speed S5: under a state store (the dashboard) its logs are memory: only what no store holds is primed, the fold is loadState's memo
 export async function loadStateAsync(stateDir) {
   if (await readTextA(path.join(stateDir, 'home.json')) !== null && homeOf(stateDir)) {   // a synced dir: the copies primed, then the merged fold
     const hs = (await readdirA(path.join(stateDir, 'homes'))).filter(d => d.isDirectory()).map(d => path.join(stateDir, 'homes', d.name));
     await prime({ files: [recordsFile(stateDir, 'question'), recordsFile(stateDir, 'run'), crewFile(stateDir), path.join(stateDir, 'relay.jsonl'), path.join(stateDir, 'sync', 'copy-integrity.json'),
-      ...hs.flatMap(d => [path.join(d, 'records.jsonl'), path.join(d, 'relay.jsonl')])] });
+      ...hs.flatMap(d => [path.join(d, 'records.jsonl'), path.join(d, 'relay.jsonl')])].filter(f => !heldEntry(f)) });
     return loadState(stateDir);
   }
+  if (heldEntry(recordsFile(stateDir, 'run'))) return loadState(stateDir);
   const [qa, ru, cw] = await Promise.all([readEventsAsync(recordsFile(stateDir, 'question')), readEventsAsync(recordsFile(stateDir, 'run')), readEventsAsync(crewFile(stateDir)).catch(() => [])]);
   return joinFolds(fold(qa), withNames(fold(ru), crewNames(cw)));
 }

@@ -126,6 +126,27 @@ test('S4: folds are memoised by the versions of their logs (a change folds a NEW
   assert.notEqual(loadState(dir), loadState(dir), 'closed: back to the plain read');
 });
 
+test('S5: a relay-only append (home a refuses b\'s answer) changes b\'s pending and conflicts through the store, no parity rebuild', async () => {
+  const homeDir = id => { const d = path.join(tmp(), 'state', 'demo'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'home.json'), JSON.stringify({ id, bare_home: 'a', cut_at: '2026-11-20T09:00:00Z' }) + '\n'); return d; };
+  const a = homeDir('a'), b = homeDir('b'), copyA = path.join(b, 'homes', 'a');
+  const q = ask(a, 'which').id;
+  fs.mkdirSync(copyA, { recursive: true }); fs.copyFileSync(recordsFile(a, 'question'), path.join(copyA, 'records.jsonl'));   // the fetch of a's log
+  const ans = record(b, { kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice: 'a', text: 'a', via: 'dashboard' } }, { now, views: false });
+  const relay = path.join(copyA, 'relay.jsonl');
+  const s = createStore({ files: [...filesOf(b), path.join(b, 'relay.jsonl'), path.join(copyA, 'records.jsonl'), relay] });
+  try {
+    await s.poll();
+    const v1 = loadState(b);
+    assert.equal(v1.pending[q].length, 1); assert.deepEqual(v1.conflicts, []);
+    fs.writeFileSync(relay, JSON.stringify({ home: 'b', seq: ans.seq, file: 'records', id: q, ev: 'answer', why: 'the role may not answer', ts: '2026-11-20T10:02:00Z' }) + '\nnot json\n');   // a's refusal, fetched; a bad line is skipped
+    assert.deepEqual((await s.poll()).changed, [], 'the broken line: the entry is broken, the lines before it stand');
+    const v2 = loadState(b);
+    assert.notEqual(v2, v1, 'the relay is a dependency of the memoised fold');
+    assert.deepEqual([v2.pending[q], v2.conflicts.map(c => [c.kind, c.home, c.id])], [undefined, [['refused', 'b', q]]]);
+    assert.deepEqual(v2, (s.close(), loadState(b)), 'the same view as the plain read');
+  } finally { s.close(); }
+});
+
 test('S4 parity: the store digest equals a plain read in a Worker after 500 appends from another process, a torn write, a shrink and a copy rewrite', async () => {
   const dir = tmp(), f = recordsFile(dir, 'question');
   ask(dir, 'seed');
