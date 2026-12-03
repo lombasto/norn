@@ -92,7 +92,7 @@ TIME_STORE                                 // { v: 1, keep_days: 30, window_days
 timeFoldable(state, now)                   // -> the number of slots a fold would take now
 foldTime({ state, repo, now })             // -> { ok, slots, profiles, skipped: { old_version, torn, stale_content }, days_dropped, lines_dropped: [days], as_of }
 timeAt({ state, now })                     // sync -> Time | { ok: false, why }
-await timeTop({ state, now })              // fs.promises only (the Code page's Outliers) -> Time with fns cut to TIME_STORE.top | { ok: false, why }
+await timeTop({ state, now })              // fs.promises only (the Code page's Heat) -> Time with fns cut to TIME_STORE.top | { ok: false, why }
 await timeFile({ state, repo, file, now }) // fs.promises only (a request path) -> FileTime
 ```
 

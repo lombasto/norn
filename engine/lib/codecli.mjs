@@ -1,6 +1,6 @@
 // `norn code history` (SPEC dash-owner-1123 s.7): writes <state>/code/index.json, codeindex.mjs's per-file index of the project folder
 // (git only, no model). tickCode is the tick's hook: it starts the verb detached when HEAD moved past the index. codeAt answers the dash's
-// /api/code: the summary (<= 4 numbers) or one part of the Code tab (files | growth | outliers | file | map), read from that one file.
+// /api/code: the summary (<= 4 numbers) or one part of the Code tab (files | growth | heat | file | map), read from that one file.
 // Tokens (lane code-tokens S2): the index's per-file tokens summed per folder filter and per top-level area (codeindex.mjs sizeOf), and the
 // file drawer's "to read whole" against the implementer's hand-off line (ctxlimit.mjs); an index without tokens_v has none (null: not built yet).
 // RM-a-66: history also redraws the import-graph map (Code > Map) from the graph it read (codemapgraph.mjs, no model); `norn code map` draws only that.
@@ -39,8 +39,8 @@ import { readSymbols, symbolLines, symbolExit } from './codesymbol.mjs';
 import { refactorTargets, targetLines, writeTargets, TARGET_LIMITS } from './codetargets.mjs';
 import { useCmd, USE_USAGE } from './codeusecli.mjs';
 import { foldable } from './codeusestore.mjs';
-import { timeCmd, timeFoldable, timeTop, timeFile, TIME_USAGE } from './codetimestore.mjs';
-import { rankCmd, RANK_USAGE, RANK_FILE } from './coderank.mjs';
+import { timeCmd, timeFoldable, timeTop, timeFile, sessionsAt, TIME_USAGE } from './codetimestore.mjs';
+import { rankCmd, readRank, RANK_USAGE, RANK_FILE } from './coderank.mjs';
 import { useDir } from './codeuse.mjs';
 import { timeDir } from './codetime.mjs';
 
@@ -415,11 +415,12 @@ export async function codeAt(p, url) {
     const sizes = areas.map(a => ({ area: a.key, ...sizeOf(ix.files.filter(x => areaOf(x.file) === a.key), Boolean(ix.tokens_v)) }));   // the chart's areas, in its order
     return { days: ix.weeks, areas, sizes, fastest: sorted(rows.filter(r => r.delta > 0), 'growth').slice(0, 10) };
   }
-  if (part === 'outliers') {   // code-heat S3: where the time goes (codetimestore.mjs timeTop) heads the view; null = no store yet
-    const t = await timeTop({ state: p.state }), time = t.ok ? { window: t.window, kinds: t.kinds, fns: t.fns, as_of: t.as_of } : null;
-    if (!rows) return { size: [], growth: [], churn: [], time };
+  if (part === 'heat') {   // code-heat S3/S7: where the time goes (timeTop; null = no store yet), the stored rank (its rows with a reading; null = none written), the sessions
+    const [t, R] = await Promise.all([timeTop({ state: p.state }), readRank(p.state)]), time = t.ok ? { window: t.window, kinds: t.kinds, fns: t.fns, as_of: t.as_of } : null;
+    const heat = { time, rank: R && { commit: R.commit, as_of: R.as_of, measured: R.measured, rows: R.rows.filter(x => x.readings.length) }, sessions: sessionsAt(p.state) };
+    if (!rows) return { size: [], growth: [], churn: [], ...heat };
     const pts = k => rows.map(r => ({ id: r.file, label: r.file, value: r[k] }));
-    return { size: pts('lines'), growth: pts('delta'), churn: pts('churn_90d'), time };
+    return { size: pts('lines'), growth: pts('delta'), churn: pts('churn_90d'), ...heat };
   }
   if (part === 'file') {
     const x = ix?.files.find(f => f.file === q('file')), time = q('file') ? await timeFile({ state: p.state, repo: p.root ? projectHome(p) : null, file: q('file') }) : null;   // the drawer's Time block

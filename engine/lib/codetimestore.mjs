@@ -161,7 +161,7 @@ export function timeAt({ state, now = Date.now() }) {
   const o = dirs(state), meta = readJsonS(o.meta), wd = windowDays(now);
   return meta?.v === TIME_STORE.v ? sumOf(o, meta, wd, wd.map(k => { try { return fs.readFileSync(path.join(o.days, k + '.json'), 'utf8'); } catch { return null; /* no day file: no profile that day */ } })) : notOk(o, meta);
 }
-/** timeAt for a request path (the Code page's Outliers): fs.promises only, the top TIME_STORE.top functions -> as timeAt, its fns cut to those */
+/** timeAt for a request path (the Code page's Heat): fs.promises only, the top TIME_STORE.top functions -> as timeAt, its fns cut to those */
 export async function timeTop({ state, now = Date.now() }) {
   const o = dirs(state), read = f => fs.promises.readFile(f, 'utf8').catch(() => null), wd = windowDays(now);
   let meta = null; try { meta = JSON.parse(await read(o.meta)); } catch { /* none or torn: no store */ }

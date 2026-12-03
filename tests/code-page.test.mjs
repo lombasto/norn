@@ -141,8 +141,8 @@ test('code-heat S7 Heat: the time, the ranked readings (chips, use in words, pro
   const tr = f => h.match(new RegExp(`<tr data-act="code-file" data-id="${f.replace(/[./]/g, '\\$&')}"[^]*?</tr>`))?.[0] ?? '';
   assert.match(tr('engine/lib/policy.mjs'), /chip[^"]*">split<[^]*900[^]*called in 3 of 2,140 runs[^]*loadPolicy[^]*specPolicy/, 'split: its hot functions');
   assert.match(tr('engine/lib/old.mjs'), /chip[^"]*">delete<[^]*300[^]*called in 0 of 2,140 runs/);
-  assert.match(tr('engine/lib/knot.mjs'), /tangled[^]*<span class="chip idle">not measured: no counted process imports it<\/span>[^]*docs\/knot\.md[^]*tests\/y\.test\.mjs/, 'not measured is words in a mute chip, never 0');
-  assert.match(tr('engine/lib/knot.mjs'), /data-label="fixes 90 d" class="num"><span class="chip idle">not measured<\/span>/);
+  assert.match(tr('engine/lib/knot.mjs'), /tangled[^]*<span class="chip idle"[^>]*>not measured: no counted process imports it<\/span>[^]*docs\/knot\.md[^]*tests\/y\.test\.mjs/, 'not measured is words in a mute chip, never 0');
+  assert.match(tr('engine/lib/knot.mjs'), /data-label="fixes 90 d" class="num"><span class="chip idle"[^>]*>not measured<\/span>/);
   assert.match(h, /data-act="code-reading" data-reading="" aria-pressed="true">all <b>3<\/b>[^]*data-reading="split" aria-pressed="false">split <b>1<\/b>[^]*data-reading="delete"[^]*data-reading="tangled"/, 'a filter chip per reading');
   const only = code(base({ sub: 'heat', size: [], growth: [], churn: [], rank: RANKED, reading: 'delete' }));
   assert.match(only, /data-id="engine\/lib\/old\.mjs"/); assert.doesNotMatch(only, /data-id="engine\/lib\/policy\.mjs"/);
