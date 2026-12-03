@@ -43,7 +43,7 @@ test('a slot is folded after its 60 s grace into one day file that lists it; two
   assert.deepEqual(days(state), ['2026-12-02.json']);
   const D = dayFile(state, '2026-12-02');
   assert.deepEqual([D.v, D.day, D.slots], [1, '2026-12-02', ['20261202-1100']]);
-  assert.deepEqual(D.kinds, { dash: { profiles: 1, wall_us: 1000000, idle_us: 600000, gc_us: 10000, program_us: 0, other_us: 90000, own_us: 300000, rest_us: 0, counted: true, interval_us: 10000 } });
+  assert.deepEqual(D.kinds, { dash: { profiles: 1, wall_us: 1000000, idle_us: 600000, gc_us: 10000, program_us: 0, other_us: 90000, own_us: 300000, rest_us: 0, unplaced_us: 0, counted: true, interval_us: 10000, unit: 'us' } });
   assert.deepEqual(D.files.dash['lib/x.mjs'], { self_us: 250000, total_us: 250000, c: { [hashOf(X).sha]: { f: { 2: ['a', 200000, 250000], 5: ['b', 50000, 50000] }, l: { 3: 200000, 6: 50000 } } } });
   // the same slot again (a writer that came back, a copy): the day lists it, so it is removed, not added
   fs.writeFileSync(f, text);

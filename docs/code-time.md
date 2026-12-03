@@ -73,14 +73,16 @@ its own.
 
 ```
 { v: 1, day: 'YYYY-MM-DD', slots: ['<YYYYMMDD-HHMM>', ...],
-  kinds: { <kind>: { profiles, wall_us, idle_us, gc_us, program_us, other_us, own_us, rest_us, counted, interval_us } },
+  kinds: { <kind>: { profiles, wall_us, idle_us, gc_us, program_us, other_us, own_us, rest_us, unplaced_us, counted, interval_us, unit } },
   files: { <kind>: { <path>: { self_us, total_us, c: { <sha>: { f: { "<line>": [name, self_us, total_us] }, l: { "<line>": self_us } } } } } },
-  skipped: { old_version, torn, stale_content }, lines_dropped?: true }
+  unplaced?: { <kind>: { <name>: [self_us, total_us] } }, skipped: { old_version, torn, stale_content }, lines_dropped?: true }
 ```
 
   `profiles` counts lines (not `w`); `counted` is true when every profile of the kind was counted. A file's `total_us` is the largest
   total of its functions per profile, added up: the line keeps no stack, so it is a lower bound of the time the file was on the stack.
-  Two functions that start on one line share its entry, their names joined by `, `.
+  Two functions that start on one line share its entry, their names joined by `, `. A line of another source than `node` (see
+  "Feeding a source") is summed under the kind `<kind>:<source>`, `<kind>:<source>:samples` when its `unit` is `samples`. `unit` is `us`
+  or `samples`; `unplaced_us` and `unplaced` are a fed source's frames with no file (a day folded before S8 has neither: read as 0).
 - **Keeping**: day files older than 30 days are removed at each fold. When `days/` is over 20 MB, the line maps (`l`) of the oldest
   days are dropped first (`lines_dropped`); `norn code time` names those days.
 
@@ -99,8 +101,10 @@ await timeFile({ state, repo, file, now }) // fs.promises only (a request path) 
 ```
 Time      { ok: true, v: 1, window: { days: 7, from, to } (UTC days), since ('YYYY-MM-DD', the store's first day), as_of (ISO, the last fold),
             lines_dropped: [days], kinds: { [kind]: { profiles, wall_us, idle_us, busy_us, gc_us, program_us, other_us, own_us, rest_us,
-            counted, interval_us } }, fns: [{ kind, file, name, line, self_us, total_us, share }] (most self first; a function's times add
-            up over its contents), files: Map<path, { self_us, total_us }>, skipped: { old_version, torn, stale_content } }
+            unplaced_us, counted, interval_us (null: no rate given), unit ('us' | 'samples': its _us fields hold samples) } },
+            fns: [{ kind, file, name, line, self_us, total_us, share }] (most self first; a function's times add up over its contents),
+            files: Map<path, { self_us, total_us }> (kinds in us only: samples are no time), unplaced: [{ kind, name, self_us, total_us,
+            share }] (most self first), skipped: { old_version, torn, stale_content } }
 FileTime  { measured: false, why } | { measured: true, kinds: [the kinds whose profiles hold the file], self_us, total_us,
             stale (bool: the file on disk is no content measured in the window: totals only, fns and lines empty),
             fns: [[name, line, end_line (null), self_us, total_us]] (most self first), lines: [[line, self_us]] (most first) }
@@ -112,8 +116,66 @@ FileTime  { measured: false, why } | { measured: true, kinds: [the kinds whose p
 or no profile is in the window. The first line says what the numbers are: this computer, the last 7 days, per kind the profiles, busy
 against idle, where the busy time went (Norn's own code, Node's, gc, program), measured with the counters on or off, the interval
 asked, what was skipped, the days whose line times were dropped, since and as of. Then the top N functions (default 20): self ms,
-total ms, share of busy, `file:line name`. For a file: its self time, its time on the stack (a lower bound) and its functions.
-`norn code time fold [--json]` folds now.
+total ms, share of busy, `file:line name` (a kind in samples: samples, not ms). Then, when a fed source has frames with no file,
+"not placed in a file" and the top N of them by name. For a file: its self time, its time on the stack (a lower bound) and its
+functions. `norn code time fold [--json]` folds now. `norn code time add` feeds a profile (below).
+
+## Feeding a source (another language)
+
+Norn profiles only its own JavaScript. A project in another language hands over a profile from one of its own sessions, as it hands
+over an LCOV file for code use (docs/code-use.md, "Feeding a source"), and its functions then show their time like Norn's
+(engine/lib/codetimeadd.mjs, lane code-heat S8):
+
+`norn code time add <file> --source <name> [--hz N] [--project P | --state D] [--repo DIR] [--json]`
+
+- One file is one profile of `<name>` (`^[a-z0-9][a-z0-9 _-]{0,39}$`, not `node`). It is written as one time line (`src: <name>`,
+  `kind: "file"`, `cmd: "add"`, `counted: false`, `w: 1`) in its own spool file `<slot>-add-<pid>-<at>.jsonl`, whole (atomic, never
+  appended); the numbers show after the next fold. The line also carries `unit` (`us` or `samples`), `unplaced_us` and `unplaced`
+  (`[[name, self, total]]`, most self first, at most 400).
+- Its kind in the store is `file:<name>` (`file:<name>:samples` without a rate): its shares are over its own busy time and never mix
+  with `node`'s kinds or another source's.
+- Two formats, told apart by the content, never by the file's name:
+  - **A V8 profile** (JSON with `nodes`, `samples`, `timeDeltas`: `node --cpu-prof`, Chrome's `Profiler.stop`, a session's
+    `.cpuprofile`): compacted by the dashboard's own `compactProfile` with the repo's root, so its numbers follow the definitions
+    above. Its file URLs are taken in their long form (a temp folder may come as an 8.3 short name). `--hz` is refused: the profile
+    carries its own times. A browser profile names its scripts by `http://` URLs, which lie under no folder: not supported yet.
+  - **Collapsed stacks**: one stack a line, frames joined by `;`, the sample count at the end. py-spy's `--format raw` writes a frame
+    as `name (<path>:<line>)`, the line the frame stood on, and a sample with no Python frame as ` 1` (other). inferno's folded
+    output (`inferno-collapse-perf`, `cargo flamegraph`) has symbol names only. `--hz N` is the sampler's rate (py-spy's default is
+    100): each sample is worth 1/N s. Without it the line holds samples (`unit: "samples"`) and the reader shows shares and sample
+    counts, never milliseconds; such a kind adds nothing to a file's time (`Time.files`).
+- A Python function is its file and name; its line is the lowest line a sample stood on (py-spy names the current line, not the
+  `def`). Two functions sampled on one line share one entry in the store (as two JavaScript functions that start on one line).
+- **A frame without a file** (a Rust symbol) is placed in a file only when the code graph (docs/code-graph.md, `symbols`) has exactly
+  one definition of its name: the symbol's last `::` segment, generic arguments and a legacy `::h<hash>` dropped (`game::physics::step`
+  -> `step`). It is then that definition's function at its line. Otherwise (no definition, two or more, no graph) its time is kept
+  under `unplaced` with the symbol as written, and `norn code time` lists it under "not placed in a file". No guess. The process
+  name inferno puts first on every stack is such a frame too.
+- Kept: paths under the repo (relative, `/`), function names, lines, times or samples. A frame whose path is no file under the repo
+  (`<frozen runpy>`, the standard library, site-packages) adds to `other`.
+- Refused with exit 2 and nothing written: a bad name, `node`, a file over 64 MB, neither format (an empty file too), no frame under
+  the repo, `--hz` that is not a whole number from 1.
+
+The project makes the file itself, each from its repo root:
+
+```
+# Python (run here: py-spy 0.4.4, Python 3.13, Windows 11)
+py-spy record --format raw --full-filenames -o session.txt -- python -m game
+norn code time add session.txt --source "play session" --hz 100 --project hero
+
+# Rust (Linux; not run on this machine: no perf on Windows): perf's stacks folded by inferno, or the folded output of the sampler
+# the project already uses
+perf record -g -- ./target/release/game && perf script | inferno-collapse-perf > session.folded
+norn code time add session.folded --source "play session" --project hero
+
+# JavaScript (run here: Node 26.14, Windows 11)
+node --cpu-prof --cpu-prof-dir prof game.js
+norn code time add prof/<the .cpuprofile written> --source "play session" --project hero
+```
+
+- py-spy on Windows: started with a bare `python` (from Git Bash and from cmd on this machine) it stopped with "A device attached
+  to the system is not functioning. (os error 31)"; with the interpreter's whole path it ran. If it says so, name the path.
+- The interpreter's start (`<frozen runpy>`, `<frozen importlib...>`) is other: 0.19 s of a 0.86 s run here.
 
 ## The limits (what the profile cannot show)
 

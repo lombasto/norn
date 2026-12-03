@@ -5,6 +5,9 @@
 // with a browser, the map's three buttons opening the viewer through it while a message from another window opens nothing. The 390 px
 // check is CI's page test once the SHELL lane wires the page.
 // code-heat S3: Heat opens on "Where the time goes" (no store: not measured yet, never a number), the drawer's Time block, codeAt's time.
+// code-heat S9: the drawer opens on "What it is for" (the header, its source line, Owns, Called by; none and no graph said as words).
+// code-heat S11: Map lists a card per area under the map's frame (fresh with its source links, stale with its mark and the old text,
+// missing with the command, pinned), codeAt's part=map carries them and the switch, and at 390 px the cards do not scroll sideways.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -171,6 +174,24 @@ test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and h
   assert.match(no, /<h4>Time<\/h4><p class="small mute" id="code-file-time">not measured: no profile of the last 7 days holds engine\/a\.mjs<\/p>/);
 });
 
+test('code-heat S9 the drawer starts with "What it is for": the header (12 lines, then show all), its source line, Owns, Called by; no header says so; no graph says so', () => {
+  const file = { ...row('engine/a.mjs', { lines: 40 }), born: '2026-07-01', bytes: 80, days: WEEKS, last: [], signals: null };
+  const text = Array.from({ length: 14 }, (_, i) => `line ${i + 1} <of> the header`).join('\n');
+  const m = { file: 'engine/a.mjs', header: { from: 1, to: 14, text }, source: 'engine/a.mjs:1-14', owns: ['a', 'b', '+3 more'], called_by: [{ area: 'engine/dash', files: 3 }, { area: 'tests', files: 1 }], graph_why: null };
+  const h = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: m }));
+  assert.match(h, /<div class="cfhead">[^]*?<\/div><span class="spacer"><\/span><button[^]*?<\/button><\/div><h4>What it is for<\/h4><p class="small" id="code-file-meaning"[^>]*>line 1 &lt;of&gt; the header<br>[^]*line 12 &lt;of&gt; the header<\/p><details><summary class="small">show all \(14 lines\)<\/summary><p class="small"[^>]*>line 13 &lt;of&gt; the header<br>line 14 &lt;of&gt; the header<\/p><\/details>/, 'first in the drawer, the text escaped, 12 lines then show all');
+  assert.doesNotMatch(h.match(/id="code-file-meaning"[^>]*>[^]*?<\/p>/)[0], /line 13/);
+  assert.match(h, /<p class="small mute mono" id="code-file-meaning-src"[^>]*>engine\/a\.mjs:1-14<\/p><p class="small" id="code-file-owns"[^>]*>Owns: <span class="mono">a<\/span>, <span class="mono">b<\/span>, <span class="mono">\+3 more<\/span><\/p><p class="small" id="code-file-called"[^>]*>Called by: <span class="mono">engine\/dash<\/span> \(3 files\), <span class="mono">tests<\/span> \(1 file\)<\/p>/);
+  assert.match(h, /id="code-file-called"[^]*<h4>Time<\/h4>/, 'before the rest of the drawer');
+  const short = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, header: { from: 2, to: 3, text: 'one\ntwo' }, source: 'engine/a.mjs:2-3' } }));
+  assert.doesNotMatch(short, /show all/); assert.match(short, /id="code-file-meaning"[^>]*>one<br>two<\/p><p class="small mute mono" id="code-file-meaning-src"[^>]*>engine\/a\.mjs:2-3<\/p>/);
+  const none = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, header: null, source: null, owns: null, called_by: null, graph_why: 'norn-code is not built' } }));
+  assert.match(none, /<h4>What it is for<\/h4><p class="small mute" id="code-file-meaning">this file has no header comment<\/p><p class="small" id="code-file-owns"[^>]*>Owns: no code graph \(norn-code is not built\)<\/p><p class="small" id="code-file-called"[^>]*>Called by: no code graph \(norn-code is not built\)<\/p>/);
+  assert.doesNotMatch(none, /code-file-meaning-src/);
+  const empty = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, owns: [], called_by: [] } }));
+  assert.match(empty, /Owns: no exported name<\/p>[^]*Called by: no file imports it<\/p>/);
+});
+
 test('code-heat S3 codeAt: part=heat carries the top functions (null with no store), part=file the file\'s time', async () => {
   const d = mkTmp('meta-code-time-'), repo = path.join(d, 'repo'), state = path.join(d, 'state'), X = '// x\nexport function a() {\n  return 1;\n}\n';
   fs.mkdirSync(path.join(repo, 'lib'), { recursive: true }); fs.writeFileSync(path.join(repo, 'lib/x.mjs'), X);
@@ -210,12 +231,57 @@ test('K3 Map: the import-graph map in an iframe sandboxed to scripts only on /co
   assert.match(n, /id="code-map"[^]*n\/a: norn-code not built/); assert.doesNotMatch(n, /<iframe/);
 });
 
+// code-heat S11: the cards of the area summaries (codesummary.mjs readAreas' rows)
+const SA = 'abc123def456'.padEnd(40, '0'), SUMS = [
+  { id: 'engine/bin', files: 5, lines: 800, state: 'missing', at: null, commit: null, model: null, text: null, sentences: [], pinned: null, changed: null },
+  { id: 'engine/lib', files: 120, lines: 40000, state: 'fresh', at: '2026-12-01T10:00:00.000Z', commit: SA, model: 'claude-sonnet-5-5', text: 'What it is for: ...', changed: 0, pinned: null,
+    sentences: [{ part: 'for', text: 'The area runs the queue.', sources: [['engine/lib/q.mjs', 1, 2]] }, { part: 'owns', text: 'It owns the ledger.', sources: [['engine/lib/r.mjs', 1, 2], ['engine/lib/q.mjs', 1, 1]] }] },
+  { id: 'engine/dash', files: 40, lines: 9000, state: 'stale', at: '2026-11-20T10:00:00.000Z', commit: SA, model: 'claude-sonnet-5-5', text: '...', changed: 3, pinned: null,
+    sentences: [{ part: 'for', text: 'The old page text.', sources: [['engine/dash/p.mjs', 1, 1]] }] },
+  { id: 'app', files: 3, lines: 300, state: 'pinned', at: null, commit: null, model: null, text: null, sentences: [], changed: null, pinned: { text: 'Mine, as I see it.', by: 'owner', at: '2026-11-30T09:00:00.000Z', hash: 'h' } },
+  { id: 'bin', files: 2, lines: 200, state: 'pinned-stale', at: null, commit: null, model: null, text: null, sentences: [], changed: null, pinned: { text: 'Old words.', by: 'owner', at: '2026-11-29T09:00:00.000Z', hash: 'h' } }];
+test('code-heat S11 Map: a card per area under the frame, largest first: fresh with its source links, stale marked with the old text, missing with the command, pinned', () => {
+  const map = { at: '2026-11-24T10:00:00Z', sha: 'abc123def456', commit: SA, files: 783, areas: 21, bands: 60, edges: 2400, na: null };
+  const h = code(base({ sub: 'map', map, areas: SUMS, summary_switch: 'on' }));
+  assert.equal(CODE_SUBS.length, 4, 'still four views');
+  assert.ok(h.indexOf('code-map-frame') < h.indexOf('id="code-summaries"'), 'under the map\'s frame');
+  const cards = Object.fromEntries(h.split('data-area="').slice(1).map(c => [c.slice(0, c.indexOf('"')), c]));
+  assert.deepEqual(Object.keys(cards), ['engine/lib', 'engine/dash', 'engine/bin', 'app', 'bin'], 'largest first');
+  const lib = cards['engine/lib'];
+  assert.match(lib, /engine\/lib[^]*120 files[^]*40,000 lines/);
+  assert.match(lib, /The area runs the queue\.[^]*<button[^>]*data-act="code-file" data-id="engine\/lib\/q\.mjs"[^>]*>engine\/lib\/q\.mjs:1-2<\/button>/);
+  assert.match(lib, /data-id="engine\/lib\/r\.mjs"[^>]*>engine\/lib\/r\.mjs:1-2</);
+  assert.match(lib, /written 2026-12-01 at <span class="mono">abc123def456<\/span> by claude-sonnet-5-5/);
+  assert.match(lib, /wrong\? fix the header it cites, or <span class="mono">norn code summary pin engine\/lib --file &lt;f&gt;<\/span>/);
+  assert.match(cards['engine/dash'], /The old page text\./, 'the old text stays readable');
+  assert.match(cards['engine/dash'], /written before the last changes: 3 files' headers or exports changed since 2026-11-20/);
+  assert.match(cards['engine/bin'], /not written yet[^]*norn code summary write engine\/bin/); assert.doesNotMatch(cards['engine/bin'], /summaries are off/);
+  assert.match(cards.app, /Mine, as I see it\.[^]*written by a person on 2026-11-30/); assert.doesNotMatch(cards.app, /check it/);
+  assert.match(cards.bin, /Old words\.[^]*written by a person on 2026-11-29[^]*the area changed since: check it/);
+  const off = code(base({ sub: 'map', map, areas: SUMS, summary_switch: 'off' }));
+  assert.match(off, /data-area="engine\/bin"[^]*not written yet[^]*summaries are off \(policy\.code\.summary\)/);
+  assert.match(code(base({ sub: 'map', map, areas: null, summary_switch: 'off' })), /id="code-summaries"[^]*not read yet[^]*norn code summary/, 'no inputs read: says what reads them');
+});
+
+test('code-heat S11 codeAt: part=map carries the areas of the stored inputs (readAreas) and the switch', async () => {
+  const d = mkTmp('meta-code-sum-'), state = path.join(d, 'state'), dir = path.join(state, 'code'); fs.mkdirSync(dir, { recursive: true });
+  const at = pol => codeAt({ name: 'kestrel', state, root: d, policy: pol }, new URL('http://x/api/code?project=kestrel&part=map'));
+  assert.deepEqual(await at(undefined), { map: null, areas: null, summary_switch: 'off' });
+  fs.writeFileSync(path.join(dir, 'summary-inputs.json'), JSON.stringify({ v: 1, commit: SA, at: '2026-12-01T10:00:00.000Z', areas: { 'engine/lib': { hash: 'h1', files: 2, lines: 50, heads: { 'engine/lib/q.mjs': 'a' } }, 'engine/bin': { hash: 'h2', files: 1, lines: 900, heads: {} } } }));
+  fs.writeFileSync(path.join(dir, 'summaries.json'), JSON.stringify({ v: 1, areas: { 'engine/lib': { hash: 'h1', at: '2026-12-01T10:00:00.000Z', commit: SA, model: 'm', effort: 'medium', cut: 600, text: 't', sentences: [{ part: 'for', text: 'x.', sources: [['engine/lib/q.mjs', 1, 1]] }], dropped: 0, tokens: { in: 1, out: 1 }, pinned: null, heads: { 'engine/lib/q.mjs': 'a' } } } }));
+  const r = await at({ code: { summary: 'on' } });
+  assert.equal(r.summary_switch, 'on');
+  assert.deepEqual(r.areas.map(a => [a.id, a.files, a.lines, a.state]), [['engine/bin', 1, 900, 'missing'], ['engine/lib', 2, 50, 'fresh']]);
+  assert.deepEqual(r.areas[1].sentences[0].sources, [['engine/lib/q.mjs', 1, 1]]);
+});
+
 test('codeLoad: the summary, the open view\'s part (Files: cap, sort, folder) and, with a file open, its part and its source', async () => {
-  const asked = [], get = async u => { asked.push(u); return u.includes('part=file&') ? { file: { file: 'engine/a.mjs' }, time: { measured: false, why: 'none' } } : u.startsWith('/api/source') ? { text: 'x' } : {}; };
+  const asked = [], get = async u => { asked.push(u); return u.includes('part=file&') ? { file: { file: 'engine/a.mjs' }, time: { measured: false, why: 'none' }, meaning: { header: null } } : u.startsWith('/api/source') ? { text: 'x' } : {}; };
   const d = await codeLoad('kestrel', get, { sub: 'files', sort: 'lines', folder: 'engine/dash', file: 'engine/a.mjs' });
   assert.deepEqual(asked, ['/api/code?project=kestrel', '/api/code?project=kestrel&part=files&limit=40&sort=lines&folder=engine%2Fdash',
     '/api/code?project=kestrel&part=file&file=engine%2Fa.mjs', '/api/source?project=kestrel&file=engine%2Fa.mjs']);
   assert.deepEqual([d.sub, d.file_id, d.file.file, d.source.text, d.file_time.why], ['files', 'engine/a.mjs', 'engine/a.mjs', 'x', 'none'], 'the file part\'s time as file_time');
+  assert.deepEqual(d.file_meaning, { header: null }, 'what it is for as file_meaning');
   asked.length = 0; const e = await codeLoad('kestrel', async u => { asked.push(u); if (u.startsWith('/api/source')) throw new Error('Not a text file'); return {}; }, { sub: 'bogus', file: 'x.bin' });
   assert.equal(e.sub, 'files'); assert.equal(e.source.error, 'Not a text file');
   asked.length = 0; await codeLoad('kestrel', async u => { asked.push(u); return {}; }, { sub: 'map' });
@@ -323,5 +389,14 @@ test('the browser (S7): the Code view shows a bar per counted line, a tap on a b
     await pg.until(`!!document.getElementById('code-heat-time-rows') && !!document.getElementById('code-heat-rank-rows')`, 60000);
     assert.match(await pg.ev(`document.getElementById('code-heat-time-rows').textContent`), new RegExp(`${long}lib/b\\.mjs:1`));
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'the time table does not scroll sideways at 390 px');
+    // code-heat S11: the Map's area cards at 390 px - a long area name and long source paths wrap
+    const deep = `lib/${'deep'.repeat(12)}`, src = `${deep}/${'module'.repeat(10)}.mjs`, SA11 = 'abc123def456'.padEnd(40, '0');
+    fs.writeFileSync(path.join(f.pa.state, 'code', 'summary-inputs.json'), JSON.stringify({ v: 1, commit: SA11, at: new Date(now).toISOString(), areas: { [deep]: { hash: 'h', files: 1, lines: 10, heads: {} }, app: { hash: 'h2', files: 1, lines: 5, heads: {} } } }));
+    fs.writeFileSync(path.join(f.pa.state, 'code', 'summaries.json'), JSON.stringify({ v: 1, areas: { [deep]: { hash: 'old', at: new Date(now).toISOString(), commit: SA11, model: 'claude-sonnet-5-5', effort: 'medium', cut: 600, text: 't', dropped: 0, tokens: { in: 1, out: 1 }, pinned: null, heads: {},
+      sentences: [{ part: 'for', text: `The area ${'holds a great many things '.repeat(6)}.`, sources: [[src, 1, 12], [src, 14, 20]] }] } } }));
+    await pg.go(`${f.url}/?project=kestrel&tab=code&sub=map`);
+    await pg.until(`!!document.getElementById('code-summaries')`, 60000);
+    assert.equal(await pg.ev(`document.querySelectorAll('#code-summaries [data-area]').length`), 2, 'a card per area');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'the area cards do not scroll sideways at 390 px');
   } finally { await pg.close(); await f.done(); }
 });

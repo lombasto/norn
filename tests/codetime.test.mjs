@@ -295,7 +295,7 @@ test('the hand-over appends to its slot\'s file and removes none (the fold owns 
   assert.equal(timeLines(S).length, 4);
   assert.equal(foldTime({ state: S, repo, now: later }).slots, 3);
   const t = timeAt({ state: S, now: later });
-  assert.deepEqual(t.kinds, { dash: { profiles: 3, wall_us: 4000000, idle_us: 2400000, busy_us: 1600000, gc_us: 40000, program_us: 0, other_us: 360000, own_us: 1200000, rest_us: 0, counted: true, interval_us: 10000 } });
+  assert.deepEqual(t.kinds, { dash: { profiles: 3, wall_us: 4000000, idle_us: 2400000, busy_us: 1600000, gc_us: 40000, program_us: 0, other_us: 360000, own_us: 1200000, rest_us: 0, unplaced_us: 0, counted: true, interval_us: 10000, unit: 'us' } });
   assert.deepEqual(t.fns, [{ kind: 'dash', file: 'engine/x.mjs', name: 'a', line: 10, self_us: 800000, total_us: 1160000, share: 0.5 }, { kind: 'dash', file: 'engine/y.mjs', name: 'b', line: 5, self_us: 400000, total_us: 400000, share: 0.25 },
     { kind: 'dash', file: 'engine/x.mjs', name: '(anonymous)', line: 30, self_us: 0, total_us: 1000000, share: 0 }]);
   assert.deepEqual([...t.files], [['engine/x.mjs', { self_us: 800000, total_us: 1160000 }], ['engine/y.mjs', { self_us: 400000, total_us: 400000 }]]);

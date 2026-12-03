@@ -1,8 +1,8 @@
 // The Code page (SPEC dash-owner-1123 s.7; unwired: the SHELL lane adds the tab, /api/code and /api/source): every tracked text file of
 // the project from `norn code history` (lib/codeindex.mjs), a summary of at most 4 numbers and four sub-views, each its own part of /api/code:
 //   Files    - the rank check line (do the rankings of 90 days ago predict the fixes since), then testparts fileTable: lines, the 26-week growth sparkline + delta, churn 90 d, fan-in, importance, fixes 365 d, fix first (the code
-//              signals, lib/codesignals.mjs); sorts and a folder filter. A row opens the file drawer (#code-file, &file=): its growth chart, the
-//              files that change with it, its time (code-heat S3), its last fixes, its last commits and the code viewer (/api/source).
+//              signals, lib/codesignals.mjs); sorts and a folder filter. A row opens the file drawer (#code-file, &file=): what it is for (its header
+//              comment, what it owns, who imports it: code-heat S9), its growth chart, the files that change with it, its time (code-heat S3), its last fixes, its last commits and the code viewer (/api/source).
 //   Growth   - lines per top-level area over 26 weeks (widgets timeChart), the areas' size now (files, lines, ~tokens, tests %, windows)
 //              and the 10 fastest-growing files
 // Tokens (lane code-tokens S2): the summary's ~tokens in 1M / 200k windows, a tokens column and sort, the folder filter's total line, the
@@ -11,7 +11,8 @@
 //              (code-heat S7: rank.json, coderank.mjs: risk / split / delete / tangled with their proof, a filter chip per reading), the
 //              profiler sessions (codetimestore.mjs sessionsAt), then widgets outliers() over size, growth and churn (Tukey fences)
 //   Map      - the import-graph map (lib/codemapgraph.mjs, no model) in an iframe sandboxed to scripts only on GET /code-map/ (its own
-//              CSP); none drawn: the not-built text, no iframe; an n/a graph: the reason.
+//              CSP); none drawn: the not-built text, no iframe; an n/a graph: the reason. Under it a card per area: what it is for, as a
+//              model wrote it from the headers (code-heat S11, lib/codesummary.mjs), each sentence's sources opening the file drawer.
 // No index yet: the parts say what writes it, never a number. Click handlers are data-act names (SHELL wires them).
 import { esc, fin, int, chip, filterChips } from '../cells.mjs';
 import { timeChart, outliers } from '../widgets.mjs';
@@ -84,6 +85,19 @@ function timeBlock(t, text) {
   return sum + (fns.length ? `<ul class="tlist" id="code-file-time-fns">${fns.map(([name, line, , self, total]) => `<li><span class="mono small">${esc(name)}</span> <span class="small mute">line ${int(line)} · ${ms(self)} self · ${ms(total)} total</span></li>`).join('')}</ul>` : '')
     + (lines.length ? `<ul class="tlist" id="code-file-time-lines">${lines.map(([line, us]) => `<li><span class="mono small">${int(line)}</span> <span class="small mute">${ms(us)}</span>${src[line - 1] ? ` <code>${esc(cut(src[line - 1].trim()))}</code>` : ''}</li>`).join('')}</ul>` : '');
 }
+// code-heat S9 (PLAN-code-heat 4.1): what the file is for (codemeaning.mjs meaningOf, d.file_meaning): its own header comment (12 lines,
+// then "show all"), the source line to check it by, what it owns and the areas that import it; no header is said, never filled in
+const MEANING_SHOWN = 12, wrapAny = 'style="overflow-wrap:anywhere"';
+function meaningBlock(m) {
+  if (!m) return '<p class="small mute" id="code-file-meaning">not read (no repo folder)</p>';
+  const L = m.header ? m.header.text.split('\n') : [], br = ls => ls.map(esc).join('<br>'), graph = `no code graph${m.graph_why ? ` (${esc(m.graph_why)})` : ''}`;
+  const head = !m.header ? '<p class="small mute" id="code-file-meaning">this file has no header comment</p>'
+    : `<p class="small" id="code-file-meaning" ${wrapAny}>${br(L.slice(0, MEANING_SHOWN))}</p>${L.length > MEANING_SHOWN ? `<details><summary class="small">show all (${int(L.length)} lines)</summary><p class="small" ${wrapAny}>${br(L.slice(MEANING_SHOWN))}</p></details>` : ''}`
+      + `<p class="small mute mono" id="code-file-meaning-src" ${wrapAny}>${esc(m.source)}</p>`;
+  const owns = m.owns === null ? graph : m.owns.length ? m.owns.map(n => `<span class="mono">${esc(n)}</span>`).join(', ') : 'no exported name';
+  const called = m.called_by === null ? graph : m.called_by.length ? m.called_by.map(x => `<span class="mono">${esc(x.area)}</span> (${int(x.files)} file${x.files === 1 ? '' : 's'})`).join(', ') : 'no file imports it';
+  return `${head}<p class="small" id="code-file-owns" ${wrapAny}>Owns: ${owns}</p><p class="small" id="code-file-called" ${wrapAny}>Called by: ${called}</p>`;
+}
 function codeFile(d) {
   if (!d.file_id) return '';
   const f = d.file, s = d.source, x = '<button class="ghost cclose" data-act="code-file-close" aria-label="Close" title="Close (Esc)">&times;</button>';
@@ -101,7 +115,7 @@ function codeFile(d) {
     : '<p class="small mute" id="code-file-commits">no commit in the first-parent history</p>';
   const time = timeBlock(d.file_time, s?.text);
   const src = !s ? '<p class="small mute">loading ...</p>' : s.error ? `<p class="small">${chip('bad', 'cannot show')} ${esc(s.error)}</p>` : codeView({ file: f.file, text: s.text });
-  return shell(codeHead({ file: f.file, lines: int(f.lines) }), `${facts}${chart}<h4>Changes together with</h4>${together}<h4>Time</h4>${time}<h4>Last fixes</h4>${fixes}<h4>Last commits</h4>${commits}<h4>Source</h4>${src}`);
+  return shell(codeHead({ file: f.file, lines: int(f.lines) }), `<h4>What it is for</h4>${meaningBlock(d.file_meaning)}${facts}${chart}<h4>Changes together with</h4>${together}<h4>Time</h4>${time}<h4>Last fixes</h4>${fixes}<h4>Last commits</h4>${commits}<h4>Source</h4>${src}`);
 }
 
 // ---- Growth ----
@@ -178,10 +192,33 @@ function codeHeat(d) {
 const mapTheme = () => (typeof document === 'undefined' ? 'system' : ['light', 'dark'].find(t => document.documentElement.classList.contains(t)) ?? 'system');
 function codeMap(d) {
   const g = d.map;
-  if (!g) return '<div class="card" id="code-map"><p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> the import-graph map <span class="mute">(`norn code history` or `norn code map` draws it from the code graph; the tick starts it when HEAD moves)</span></p></div>';
-  if (!g.sha) return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map: n/a: ${esc(g.na)}</p></div>`;
+  if (!g) return '<div class="card" id="code-map"><p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> the import-graph map <span class="mute">(`norn code history` or `norn code map` draws it from the code graph; the tick starts it when HEAD moves)</span></p></div>' + areaCards(d);
+  if (!g.sha) return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map: n/a: ${esc(g.na)}</p></div>${areaCards(d)}`;
   return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map at <span class="mono">${esc(g.sha)}</span>, ${esc(String(g.at).slice(0, 16))} · ${int(g.files)} files in ${int(g.areas)} areas · drawn from the code graph, no model · a square = a file, coloured by its real use · click one: what depends on it</p>
-    <iframe id="code-map-frame" class="cmap" sandbox="allow-scripts" src="/code-map/?project=${esc(encodeURIComponent(d.project))}&amp;theme=${mapTheme()}" title="Code map (import graph)" loading="lazy" referrerpolicy="no-referrer"></iframe></div>`;
+    <iframe id="code-map-frame" class="cmap" sandbox="allow-scripts" src="/code-map/?project=${esc(encodeURIComponent(d.project))}&amp;theme=${mapTheme()}" title="Code map (import graph)" loading="lazy" referrerpolicy="no-referrer"></iframe></div>${areaCards(d)}`;
+}
+// code-heat S11 (PLAN-code-heat 4.5-4.7): under the map's frame a card per area (codesummary.mjs readAreas, largest first): the model's text
+// with each sentence's sources as links into the file drawer, then one line that says how old the text is and what it rests on. A stale text
+// stays readable, marked; a pinned one is a person's. d.areas null: no inputs read yet; d.summary_switch: policy.code.summary.
+const PART_WORD = { for: 'For', owns: 'Owns', callers: 'Called by' };
+const srcLink = ([f, a, b]) => `<button type="button" class="lnk mono small csrc" data-act="code-file" data-id="${esc(f)}">${esc(`${f}:${a}-${b}`)}</button>`;
+const dayOf = t => esc(String(t ?? '?').slice(0, 10));
+function areaCard(a, on) {
+  const pin = a.pinned, said = pin ? `<p class="small cstext">${esc(pin.text)}</p>`
+    : (a.sentences || []).map(s => `<p class="small cstext"><b>${esc(PART_WORD[s.part] ?? s.part)}</b> ${esc(s.text)} ${s.sources.map(srcLink).join(' ')}</p>`).join('');
+  const line = a.state === 'fresh' ? `written ${dayOf(a.at)} at <span class="mono">${esc(String(a.commit ?? '?').slice(0, 12))}</span> by ${esc(a.model ?? '?')}`
+    : a.state === 'stale' ? `${chip('warn', 'stale')} written before the last changes: ${fin(a.changed) ? int(a.changed) : 'some'} files' headers or exports changed since ${dayOf(a.at)}`
+      : a.state === 'missing' ? `not written yet · <span class="mono">norn code summary write ${esc(a.id)}</span>${on ? '' : ' · summaries are off (policy.code.summary)'}`
+        : `written by a person on ${dayOf(pin?.at)}${a.state === 'pinned-stale' ? ` · ${chip('warn', 'changed')} the area changed since: check it` : ''}`;
+  const fix = !pin && a.sentences?.length ? `<p class="small mute">wrong? fix the header it cites, or <span class="mono">norn code summary pin ${esc(a.id)} --file &lt;f&gt;</span></p>` : '';
+  return `<div class="card csum" data-area="${esc(a.id)}"><h3><span class="mono">${esc(a.id)}</span> <span class="mute small">${int(a.files)} files · ${int(a.lines)} lines</span></h3>${said}<p class="small mute">${line}</p>${fix}</div>`;
+}
+function areaCards(d) {
+  const head = '<h3>What each area is for <span class="mute small">a model\'s summary per area, from the headers, exports and importers of its files, never their code; every sentence checked against the lines it cites</span></h3>';
+  if (d.areas_error) return `<div class="card" id="code-summaries">${head}<p class="small">${chip('bad', 'cannot read')} ${esc(d.areas_error)}</p></div>`;
+  if (!d.areas) return `<div class="card" id="code-summaries">${head}<p class="small mute"><span class="chip idle">not read yet</span> the areas' inputs <span class="mute">(\`norn code summary\` reads them${d.summary_switch === 'on' ? '; the tick starts it when HEAD moves' : ''})</span></p></div>`;
+  const rows = [...d.areas].sort((x, y) => (y.lines ?? 0) - (x.lines ?? 0) || (x.id < y.id ? -1 : 1));
+  return `<div id="code-summaries">${head}${rows.length ? rows.map(a => areaCard(a, d.summary_switch === 'on')).join('') : '<p class="small mute">no area with code</p>'}</div>`;
 }
 
 // RM-a-92 S6 (PLAN-code-use 5.4): the map's frame is sandboxed; it only asks the page to open the viewer. The page acts on a message
@@ -203,11 +240,11 @@ export function code(d) {
   return subviewPage('code', { title: 'Code', lead, numbers: codeNumbers(d), views: CODE_SUBS, active: d.sub, loading: d.parts_loading, body: d.parts_loading ? '' : CODE_PART[d.sub](d) + codeFile(d) });
 }
 /** the page's data: the summary, the open view's part (Files: its cap, sort and folder) and the open file (ctx.file, the URL's &file=):
- *  its part (its time as file_time) and its text (/api/source; a refusal becomes source.error) */
+ *  its part (its time as file_time, what it is for as file_meaning) and its text (/api/source; a refusal becomes source.error) */
 export async function codeLoad(project, get, ctx = {}) {
   const q = `project=${encodeURIComponent(project)}`, sub = pickSub(CODE_SUBS, ctx.sub), limit = ctx.limit || CODE_CAP, f = ctx.file ? encodeURIComponent(ctx.file) : null;
   const list = sub === 'files' ? `&limit=${limit}&sort=${encodeURIComponent(ctx.sort || 'importance')}${ctx.folder ? `&folder=${encodeURIComponent(ctx.folder)}` : ''}` : '';
   const [d, part, one, source] = await Promise.all([get(`/api/code?${q}`), get(`/api/code?${q}&part=${sub}${list}`), f ? get(`/api/code?${q}&part=file&file=${f}`) : null,
     f ? Promise.resolve(get(`/api/source?${q}&file=${f}`)).catch(e => ({ error: String(e?.message ?? e) })) : null]);
-  return { ...d, ...part, sub, limit, reading: ctx.reading || null, ...(f ? { file_id: ctx.file, file: one?.file ?? null, file_time: one?.time ?? null, source } : {}) };
+  return { ...d, ...part, sub, limit, reading: ctx.reading || null, ...(f ? { file_id: ctx.file, file: one?.file ?? null, file_time: one?.time ?? null, file_meaning: one?.meaning ?? null, source } : {}) };
 }

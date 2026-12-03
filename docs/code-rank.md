@@ -137,3 +137,21 @@ time store's meta.json (or there is none), and none started in the last 15 minut
 
 The readings judge the whole repo on this computer's use; a slop check judges a diff and must give the same answer on every machine
 (PLAN-code-heat 3.5). `norn code targets` is where the rank turns into work.
+
+## The refactoring targets read it
+
+`norn code targets` (engine/lib/codetargets.mjs) reads `rank.json` through `readRank` and nothing else of the rank, and only a rank of the
+code graph's commit. No rank.json, an unreadable one or one of another commit: the targets are exactly those without a rank, and the
+stamp line says `use: not read (<why>)`; else `use from the rank at <commit>`. A row with `use: null` (not measured) is never read.
+
+- **split**: a split target whose file reads `split` carries `hot_fns` (`[{ name, line, calls, self_us }]`, the rank's) and its brief says
+  "these N functions hold X % of the file's calls: keep them in one module, move the rest" (of its self time when a count is past the
+  store's 20 most called). The grouping (greedy modularity over call edges) is unchanged.
+- **remove** (a fourth kind): a file that reads `delete` and that no file but tests imports in the graph (any edge kind). Its brief names
+  the file, its lines, since when it was never called (the use store's start, its days and runs), the tests that import it, and the checks
+  to run first: `norn code graph dependents <file>`, `git log -1 -- <file>`. A `delete` file that something else still imports is no target
+  (listed n/a with the importers): the brief would be wrong.
+- **Order**: the targets of a hot file (use step >= `hot_step`, or a time share >= `hot_time_share`; a cycle when any of its files is) come
+  first, then every remove, then the rest; inside each, today's order (the fix-first rank, the kind, the lines).
+
+The Slop page lists the targets from targets.json as before. No new slop rule: see above.
