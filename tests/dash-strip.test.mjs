@@ -33,7 +33,21 @@ test('the strip counts landed, running, parked, questions, queued and times the 
     const h = renderStatus(ov, { look: 'norn', project: 'kestrel', now: Date.parse(ov.now) });
     for (const [tone, tab] of [['verd', 'runs'], ['skuld', 'inbox']])
       assert.match(h, new RegExp(`<span class="np tone-${tone}"><b>[A-Za-z]+</b><span><a href="\\?project=kestrel&amp;tab=${tab}" data-tab="${tab}"`), `${tone} links to ${tab}`);
+    assert.deepEqual(ov.speed, { state: 'ok', worst: null }, 'no speed breach on a fresh dashboard');
+    assert.ok(!h.includes('strip-slow'));
   } finally { await f.done(); }
+});
+
+// dash-speed S2: an open speed breach puts "slow: <route> <value> (budget <limit>)" in the strip, a link to the Inbox row (both looks)
+const SLOW = { state: 'slow', worst: { budget: '/api/lanes p95_ms', route: '/api/lanes', value: 2300, limit: 200, unit: 'ms', since: '2026-12-01T14:05:00Z' } };
+test('the strip says slow: the worst open speed breach, its value and its budget', () => {
+  for (const look of ['norn', 'classic']) {
+    const h = renderStatus({ running: {}, speed: SLOW }, { look, project: 'kestrel' });
+    assert.match(h, /<a href="\?project=kestrel&amp;tab=inbox" data-tab="inbox" id="strip-slow"[^>]*>slow: <b>lanes<\/b> 2\.3 s \(budget 0\.2 s\)<\/a>/, look);
+  }
+  const loop = renderStatus({ running: {}, speed: { state: 'slow', worst: { budget: 'loop_max_ms', route: null, value: 331.4, limit: 250, unit: 'ms' } } }, { project: 'kestrel' });
+  assert.ok(!renderStatus({ running: {}, speed: { state: 'ok', worst: null } }, { project: 'kestrel' }).includes('strip-slow'), 'ok: no slow word');
+  assert.match(loop, /slow: <b>loop max ms<\/b> 331 ms \(budget 250 ms\)/, 'under 1 s: ms, never "0.3 s (budget 0.3 s)"');
 });
 
 // the strip in a real browser: both looks x both grounds at phone width (390 px, no sideways scroll, every part on screen and
@@ -66,6 +80,27 @@ test('the status strip fits a phone in both looks and grounds, and each link is 
       assert.ok(await pg.until(`document.querySelector('#status-strip a')`, 60000));
       await shot(pg, 'strip-norn-dark-1440.png');
     } finally { await pg.close(); }
+  } finally { await f.done(); }
+});
+
+// dash-speed S2 at phone width: an open breach (read back from dash-speed.jsonl after a restart) puts the slow word in the strip;
+// it wraps inside the strip, no sideways scroll, in both looks
+test('the strip\'s slow word wraps on a phone with no sideways scroll', async t => {
+  if (skipWhy) { t.diagnostic(`browser part skipped: ${skipWhy}`); return; }
+  const f = await fixture();
+  try {
+    fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), JSON.stringify({ ev: 'open', at: new Date().toISOString(), ...SLOW.worst, since: new Date().toISOString() }) + '\n');
+    await f.restart();
+    for (const look of ['norn', 'classic']) {
+      const pg = await openPage([390, 844]);
+      try {
+        await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+        await pg.go(`${f.url}/?project=kestrel&tab=lanes&look=${look}`);
+        assert.ok(await pg.until(`document.querySelector('#strip-slow')`, 60000), `${look}: the slow word shows`);
+        assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, `${look}: no sideways scroll on a phone`);
+        assert.ok(await pg.ev(`(r => r.left >= 0 && r.right <= 390 && r.width > 0)(document.querySelector('#strip-slow').getBoundingClientRect())`), `${look}: the slow word is on screen`);
+      } finally { await pg.close(); }
+    }
   } finally { await f.done(); }
 });
 
