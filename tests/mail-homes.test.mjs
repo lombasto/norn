@@ -81,7 +81,7 @@ test('a body_file that fits 2 KB goes in as the body, so the other home reads th
 test('a body_file over 2 KB: kept as a path for this home, refused for another home', () => {
   const { a } = homes(), f = path.join(a, 'long.txt');
   fs.writeFileSync(f, 'x'.repeat(3000));
-  assert.equal(sendMail(a, { by: 'controller', to: 'role:controller', subject: 'S', body_file: f }).data.body_file, f);
+  assert.equal(sendMail(a, { by: 'controller', to: 'role:checkin', subject: 'S', body_file: f }).data.body_file, f);
   assert.throws(() => sendMail(a, { by: 'controller', to: 'role:controller@b', subject: 'S', body_file: f }), /another home carries its body inline/);
 });
 
@@ -89,7 +89,7 @@ test('a body_file over 2 KB: kept as a path for this home, refused for another h
 test('mail list rows carry body, where and age_min; where: sent / at b from the receipt of b, the state once b took it, the state for local mail', () => {
   const { a, b, sync } = homes();
   const m = sendMail(a, { by: 'controller', to: 'role:controller@b', subject: 'S', body: 'the body' });
-  const local = sendMail(a, { by: 'controller', to: 'role:controller', subject: 'L', body: 'mine' });
+  const local = sendMail(a, { by: 'controller', to: 'role:checkin', subject: 'L', body: 'mine' });
   const now = Date.parse(m.ts) + 7 * 60000 + 5000;
   let rows = listMail(a, { now });
   assert.deepEqual(rows.map(r => [r.id, r.body, r.where, r.age_min]), [[m.id, 'the body', 'sent, b unknown', 7], [local.id, 'mine', 'queued', 7]]);
