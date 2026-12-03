@@ -184,9 +184,10 @@ test('scanRuns: a merge run whose commits are all on main made none of its own, 
   for (const id of ['RUN-547', 'RUN-466']) assert.deepEqual([R[id].on_main, R[id].own], ['none', 0], id);
   assert.deepEqual([R['RUN-555'].on_main, R['RUN-555'].held, R['RUN-555'].own], ['no', 'norn/b/q', 2]);
   assert.deepEqual([R['RUN-9'].on_main, R['RUN-9'].reachable], ['gone', false]);
-  // the lane branch first, then the branches whose name holds the lane's name: one extra cherry per candidate, never a walk over every ref
-  // (RUN-555 and RUN-9 ask through the pool at once, so their calls come in either order)
-  assert.deepEqual(calls.filter(c => c.startsWith('cherry ') && !c.startsWith(`cherry ${f.main}`)).map(c => c.split(' ')[1]).sort(), [f.refs[1].local.sha, f.refs[2].local.sha].sort());
+  // per run, the lane branch first, then the branches whose name holds the lane's name: one extra cherry per candidate, never a walk over
+  // every ref. Grouped by the run's head: RUN-555 and RUN-9 ask through the pool at once, so which run's cherry comes first is a race
+  const held = {}; for (const [, tip, head] of calls.filter(c => c.startsWith('cherry ') && !c.startsWith(`cherry ${f.main}`)).map(c => c.split(' '))) (held[head] ||= []).push(tip);
+  assert.deepEqual(held, { [f.runs[2].end.head]: [f.refs[1].local.sha], [f.runs[3].end.head]: [f.refs[2].local.sha] });
   // the closure reads them: closed, carried or off-main, lost
   const items = Object.fromEntries(f.runs.map(r => [r.id, { ...r, review: { refs: ['DEC-1'] } }]));
   const c = id => runClosure(items[id], { items, facts: { at: new Date().toISOString(), worktrees: [], runs: R } });
