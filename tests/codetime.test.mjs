@@ -32,7 +32,7 @@ async function child(part) {
   delete env.META_TEST_OWNER;
   TIME.dash_interval_ms = T_MS;
   // norn.mjs dashCmd's two lines: the counters, then the profiler (the rule part asks the profiler alone)
-  const use = part === 'rule' ? null : countServer({ env }), SI = globalThis.setInterval, reads = { turn: 0, later: 0 }, appends = { turn: 0, later: 0 };
+  const use = part === 'rule' ? null : countServer({ env }), SI = globalThis.setInterval, reads = { turn: 0, later: 0, most: 0, promised: 0 }, appends = { turn: 0, later: 0 };
   let inTurn = false, turned = null;
   // the two parts that look at an interval's take wrap the profiler's timer alone. Its turn is marked: the callback and the microtasks
   // behind it, until the event loop moves on (the immediate). turned() runs at the callback's end
@@ -44,8 +44,14 @@ async function child(part) {
   // a regular expression that runs hot: V8 names its code by its source, here with a quote and backslashes (no match: each test scans it all)
   if (part === 'regexp') { use.hit(); const re = new RegExp('"q"\\d\\s\\d'), s = 'k'.repeat(400000), end = performance.now() + 400; while (performance.now() < end) re.test(s); spin(100); }
   if (part === 'turns') {
-    // from now on, by where it falls (the timer's turn, or later): every synchronous stat and read of a file, and every appended line
-    for (const k of ['statSync', 'readFileSync', 'appendFileSync']) { const real = fs[k], n = k === 'appendFileSync' ? appends : reads; fs[k] = (...a) => { n[inTurn ? 'turn' : 'later']++; return real(...a); }; }
+    // from now on, by where it falls (the timer's turn, or later): every synchronous stat and read of a file, and every appended line.
+    // most: the most files stat'ed in one round of the event loop (an immediate starts a round); promised: the reads that leave the thread
+    const RI = globalThis.setImmediate;
+    let inRound = 0;
+    globalThis.setImmediate = (fn, ...a) => RI((...b) => { inRound = 0; return fn(...b); }, ...a);
+    for (const k of ['statSync', 'readFileSync', 'appendFileSync']) { const real = fs[k], n = k === 'appendFileSync' ? appends : reads;
+      fs[k] = (...a) => { n[inTurn ? 'turn' : 'later']++; if (k === 'statSync') reads.most = Math.max(reads.most, ++inRound); return real(...a); }; }
+    for (const k of ['stat', 'readFile']) { const real = fs.promises[k]; fs.promises[k] = (...a) => { reads.promised++; return real.apply(fs.promises, a); }; }
     // two busy intervals, each waited for until its line is appended: the first take names new sources, the second finds them named
     for (const line of [1, 2]) { use.hit(); spin(150); for (let i = 0; i < 1000 && appends.turn + appends.later < line; i++) await wait(20); }
     Object.assign(out, { reads: { ...reads }, appends: { ...appends } });
@@ -134,9 +140,12 @@ test('a profile that sampled a regular expression is not lost: Node writes its n
   assert.ok(!rawSpool(L.state).includes('RegExp'));
 });
 
-test('an interval\'s take has two turns: the timer\'s reads no source file and appends no line, no source is read synchronously after it, and its line still names the executed source', TIMED, () => {
-  const L = useLayout({ prefix: 'meta-ct-' }), r = part('turns', countedEnv(L)), lines = timeLines(L.state);
-  assert.deepEqual([r.out?.timing, r.out?.reads, r.out?.appends], [true, { turn: 0, later: 0 }, { turn: 0, later: 2 }], r.said);
+test('an interval\'s take has two turns: the timer\'s reads no source file and appends no line; the sources are read after it on the thread, one per round of the event loop; its line still names the executed source', TIMED, () => {
+  const L = useLayout({ prefix: 'meta-ct-' }), r = part('turns', countedEnv(L)), lines = timeLines(L.state), { later, ...reads } = r.out?.reads ?? {};
+  // on the thread, not through fs.promises: Node's own code for a promised read runs with no frame of codetime.mjs on the stack, so a
+  // sample that falls there is busy time of the next interval (an idle one then wrote a line in 4 runs of 11: NOTES-S1)
+  assert.deepEqual([r.out?.timing, reads, r.out?.appends], [true, { turn: 0, most: 1, promised: 0 }, { turn: 0, later: 2 }], r.said);
+  assert.ok(later >= 4, `the first take names two sources or more (this file, codetime.mjs), a stat and a read each: ${later}`);
   // the first two lines are the intervals' (the child waited for each); the exit's take may add one (the use line's own take at the exit is busy time)
   assert.ok(lines.length >= 2, r.said);
   for (const l of lines.slice(0, 2)) {
