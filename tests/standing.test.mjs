@@ -8,7 +8,7 @@ import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { transcriptHead, splitParts, measureRun, roleOfRun, standingRuns, standingSummary, PARTS, STANDING_METHOD,
-  profileDrops } from '../engine/lib/standing.mjs';
+  profileDrops, toolsUsed, droppedButUsed } from '../engine/lib/standing.mjs';
 import { profileOf, PROFILE_DEFAULTS } from '../engine/lib/launchpolicy.mjs';
 import { ADAPTERS } from '../engine/lib/harness/index.mjs';
 import { buildCommand } from '../engine/lib/runs.mjs';
@@ -222,4 +222,90 @@ test('lean without the user setup: a user-level agent goes inline (--agents), a 
   const spec = { executor: 'claude', exe: 'claude', lane: 'l', model: 'm', effort: 'e', session_id: 's', worktree: wt, brief: 'C:/b.md', notes: 'C:/n.md', agent: 'kestrel-runner' };
   const a = buildCommand({ ...spec, profile: p }).args;
   assert.ok(a.includes('--agent') && a.includes('--agents'));
+});
+
+// ---------- standing-context S1: what each role really calls (the safety net under every cut) and the start-up context ----------
+// one API message that calls tools: its usage (the request's context) + its tool_use blocks; sidechain = a subagent's own call
+const call = (id, ts, { cr = 0, cc = 0, input = 2 } = {}, uses = [], extra = {}) => L({ type: 'assistant', timestamp: ts, requestId: 'q' + id, ...extra,
+  message: { id: 'm' + id, model: 'claude-opus-5-5', content: uses.map(([name, inp], i) => ({ type: 'tool_use', id: `tu-${id}-${i}`, name, input: inp })),
+    usage: { input_tokens: input, cache_creation_input_tokens: cc, cache_read_input_tokens: cr, output_tokens: 10 } } });
+const result = (id, text) => L({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text }] } });
+function callsFile(dir, sid, msgs, { day = '2026-11-13' } = {}) {
+  const ts = i => `${day}T10:${String(i).padStart(2, '0')}:00.000Z`;
+  return w(path.join(dir, 'proj-x', sid + '.jsonl'), [...firstRequest({ agent: null, ts: ts(0) }), ...msgs.map((m, i) => m(ts(i + 1)))].join('\n') + '\n');
+}
+
+test('toolsUsed: the tools, skills, subagents and MCP servers each role called (calls / sessions), its own chain only; nothing called, nothing listed', () => {
+  const st = mkTmp('meta-sc-'), pdir = path.join(path.dirname(st), 'projects');
+  callsFile(pdir, 'w1', [ts => call(1, ts, { cr: 9000 }, [['Bash', { command: 'git status' }], ['Skill', { skill: 'superpowers:systematic-debugging' }]]),
+    ts => call(2, ts, { cr: 9500 }, [['Agent', { subagent_type: 'web-fetch', prompt: 'x' }], ['ScheduleWakeup', { delaySeconds: 60 }], ['mcp__claude_ai_Docs__search', { q: 'x' }]]),
+    ts => call(3, ts, { cr: 9600 }, [['Glob', { pattern: '*' }]], { isSidechain: true })]);
+  callsFile(pdir, 'w2', [ts => call(1, ts, { cr: 9000 }, [['Bash', { command: 'ls' }]]), ts => call(2, ts, { cr: 9100 }, [['Bash', { command: 'ls -la' }]])]);
+  callsFile(pdir, 'c1', [ts => call(1, ts, { cr: 9000 }, [['Read', { file_path: 'C:/s/CHECKIN.rendered.md' }]])]);
+  const start = (sid, at, data) => record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', lane: 'water', session_id: sid, ...data } }, { now: () => new Date(at), run: null });
+  start('w1', '2026-11-13T09:00:00Z', { kind: 'worker' }); start('w2', '2026-11-13T09:30:00Z', { kind: 'worker' }); start('c1', '2026-11-13T09:40:00Z', { kind: 'checkin', lane: 'checkin' });
+  const runs = standingRuns(st, { executors: {} }, { projectsDir: pdir, now: Date.parse('2026-11-13T12:00:00Z'), days: 7 });
+  const u = toolsUsed(runs);
+  assert.deepEqual(Object.keys(u).sort(), ['checkin', 'worker']);
+  assert.equal(u.worker.sessions, 2); assert.equal(u.worker.role, 'worker');
+  assert.deepEqual(u.worker.tools, { Bash: { calls: 3, sessions: 2 }, Skill: { calls: 1, sessions: 1 }, Agent: { calls: 1, sessions: 1 }, ScheduleWakeup: { calls: 1, sessions: 1 } },
+    'a subagent\'s own tool use (sidechain) is not the role\'s; an MCP tool counts under its server');
+  assert.deepEqual(u.worker.skills, { 'superpowers:systematic-debugging': { calls: 1, sessions: 1 } });
+  assert.deepEqual(u.worker.subagents, { 'web-fetch': { calls: 1, sessions: 1 } });
+  assert.deepEqual(u.worker.mcp, { claude_ai_Docs: { calls: 1, sessions: 1 } });
+  assert.deepEqual(u.checkin.tools, { Read: { calls: 1, sessions: 1 } }); assert.deepEqual([u.checkin.skills, u.checkin.subagents, u.checkin.mcp], [{}, {}, {}]);
+  assert.deepEqual(toolsUsed([]), {}, 'nothing called, nothing listed');
+  // what a lean what-if drops of it: the denied tool, the plugin skill (no user setup), the claude.ai server (strict MCP); web-fetch is built in
+  const lean = profileOf({ launch: { roles: { worker: 'lean' } } }, 'worker');
+  const d = droppedButUsed(lean, u.worker);
+  assert.deepEqual(d.map(x => `${x.what} ${x.name}`).sort(), ['mcp claude_ai_Docs', 'skill superpowers:systematic-debugging', 'tool ScheduleWakeup']);
+  assert.match(d.find(x => x.name === 'ScheduleWakeup').why, /lean.*ScheduleWakeup.*1 of 2 sessions/);
+  assert.deepEqual(droppedButUsed(lean, u.worker, { keepMcp: ['claude_ai_Docs'] }).map(x => x.name).sort(), ['ScheduleWakeup', 'superpowers:systematic-debugging'], 'a server the policy names stays');
+  assert.ok(droppedButUsed(lean, u.worker, { userAgents: ['web-fetch'] }).some(x => x.what === 'subagent' && x.name === 'web-fetch'), 'a user-level agent goes with the user setup');
+  assert.deepEqual(droppedButUsed(profileOf({}, 'worker'), u.worker), [], 'full drops nothing');
+  assert.deepEqual(droppedButUsed({ name: 'tight', tools: ['Bash', 'Read'] }, u.worker).filter(x => x.what === 'tool').map(x => x.name).sort(), ['Agent', 'ScheduleWakeup', 'Skill'], 'an allow list drops every tool not on it');
+});
+
+test('dropped-but-used: a role whose transcripts called Skill X and whose profile drops skills gets one row; nothing called, nothing listed', () => {
+  const used = { role: 'worker', sessions: 3, tools: { Bash: { calls: 40, sessions: 3 }, Skill: { calls: 2, sessions: 2 } }, skills: { 'kestrel-tests': { calls: 2, sessions: 2 } }, subagents: {}, mcp: {} };
+  const d = droppedButUsed({ name: 'tight', skills: false }, used);
+  assert.equal(d.length, 1, JSON.stringify(d));
+  assert.deepEqual([d[0].what, d[0].name, d[0].calls, d[0].sessions], ['skill', 'kestrel-tests', 2, 2]);
+  assert.match(d[0].why, /tight.*kestrel-tests.*skills: false/);
+  assert.deepEqual(droppedButUsed({ name: 'tight', skills: false }, { role: 'worker', sessions: 3, tools: { Bash: { calls: 40, sessions: 3 } }, skills: {}, subagents: {}, mcp: {} }), []);
+  assert.deepEqual(droppedButUsed({ name: 'tight', skills: false }, undefined), [], 'a role with no measured session: nothing listed');
+});
+
+test('start-up = turn 1 + the role\'s mandatory reads: the context of the first call after the prompt file (a check-in: + the rules read whole) is read', () => {
+  const st = mkTmp('meta-sc-'), base = path.dirname(st), pdir = path.join(base, 'projects');
+  const ck = path.join(st, 'CHECKIN.rendered.md'), rules = path.join(base, 'rules', 'RULES.md');
+  // turn 1 = 2 + 12000 + 10000; turn 2 reads the rendered prompt; turn 3 = turn 2's context + that read
+  callsFile(pdir, 'ck1', [ts => call(1, ts, { cr: 10000, cc: 12000 }, [['Read', { file_path: ck.replace(/\\/g, '/') }]]), () => result('tu-1-0', 'x'.repeat(4000)),
+    ts => call(2, ts, { cr: 22000, cc: 19800 }, [['Bash', { command: 'node norn.mjs status' }]]), ts => call(3, ts, { cr: 41800, cc: 500 }, [])]);
+  const t0 = '2026-11-13T09:59:00Z', ckRun = (sid, extra = {}) => ({ id: 'RUN-' + sid, state: 'exited', created: t0, updated: 'u', data: { kind: 'checkin', lane: 'checkin', executor: 'claude', session_id: sid, brief: ck, ...extra } });
+  const m = measureRun(ckRun('ck1'), { projectsDir: pdir });
+  assert.equal(m.turn1, 22002); assert.equal(m.startup, 2 + 22000 + 19800, 'the first call after CHECKIN.rendered.md is read');
+  // the rules a check-in reads whole are mandatory too (read by Bash here): start-up is after the last of them
+  callsFile(pdir, 'ck2', [ts => call(1, ts, { cr: 10000, cc: 12000 }, [['Read', { file_path: ck }]]), ts => call(2, ts, { cr: 22000, cc: 19800 }, [['Bash', { command: `cat "${rules.replace(/\\/g, '/')}"` }]]),
+    ts => call(3, ts, { cr: 41800, cc: 6000 }, [['Write', { file_path: 'C:/s/x.md' }]]), ts => call(4, ts, { cr: 47800, cc: 100 }, [['Read', { file_path: rules }]]), ts => call(5, ts, { cr: 60000 }, [])]);
+  const m2 = measureRun(ckRun('ck2'), { projectsDir: pdir, project: { rules_read_whole: [rules] } });
+  assert.equal(m2.startup, 2 + 41800 + 6000, 'after the last mandatory read; a re-read later is work, not start-up');
+  assert.equal(measureRun(ckRun('ck2'), { projectsDir: pdir }).startup, 2 + 22000 + 19800, 'no rules read whole: the prompt file alone');
+  // a worker that never reads its brief: start-up = turn 1
+  callsFile(pdir, 'w9', [ts => call(1, ts, { cr: 10000, cc: 12000 }, [['Bash', { command: 'git log' }]]), ts => call(2, ts, { cr: 30000 }, [])]);
+  assert.equal(measureRun({ ...ckRun('w9', { kind: 'worker', lane: 'water', brief: path.join(base, 'brief.md') }) }, { projectsDir: pdir }).startup, 22002);
+  const s = standingSummary([m, m2]);
+  assert.equal(s.roles.find(r => r.key === 'checkin').median_startup, ((2 + 22000 + 19800) + (2 + 41800 + 6000)) / 2);
+});
+
+test('norn doctor: a role whose profile drops a tool / skill its own runs called gets a "called but dropped" row; a full role is not read', async () => {
+  const { profileDoctorLines } = await import('../engine/lib/standing.mjs');
+  const st = mkTmp('meta-sc-'), base = path.dirname(st), home = path.join(base, 'home'), pdir = path.join(base, 'projects'), day = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  callsFile(pdir, 'w1', [ts => call(1, ts, { cr: 9000 }, [['ScheduleWakeup', { delaySeconds: 60 }], ['Skill', { skill: 'superpowers:brainstorming' }]])], { day });
+  record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'water', session_id: 'w1' } }, { now: () => new Date(`${day}T09:00:00Z`), run: null });
+  const p = { name: 'kestrel', state: st, policy: {} };
+  assert.deepEqual(profileDoctorLines(p, { home, projectsDir: pdir }), [], 'full: nothing dropped, nothing read');
+  const lines = profileDoctorLines({ ...p, policy: { launch: { roles: { worker: 'lean' } } } }, { home, projectsDir: pdir });
+  assert.ok(lines.some(l => /^kestrel: called but dropped: .*ScheduleWakeup.*role worker/.test(l)), lines.join('\n'));
+  assert.ok(lines.some(l => /called but dropped: .*superpowers:brainstorming/.test(l)), lines.join('\n'));
 });
