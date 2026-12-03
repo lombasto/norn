@@ -16,6 +16,10 @@
 // so that other processes' load does not stretch a block: -5.1 ms on 732.1 ms (-0.7 %, range -2.7 % to +1.3 %) and -7.2 ms on
 // 638.8 ms (-1.1 %, range -5.2 % to +2.9 %). Inside, all three. Two earlier runs at normal priority fell on a saturated machine
 // (blocks of 2.2 s and 3.4 s): their standard error was 11 % and 13 % of a block, so they settle nothing either way.
+// One take after 15 minutes on the fixture dashboard (75,742 samples, a text of 1.37 MB, a line of 22.6 KB), by the clock: 212.8 ms
+// the first time, OVER the 100 ms a take may stall. Its parts: the next profile's start 0.2 ms, the stop 44.8 ms, the parse 10.6 ms,
+// then 157 ms for the compaction (10 to 14 ms alone), the first read of 61 source files and the append. A later take reads no source
+// it already knows: 45.8 ms measured. Open: read the sources outside the timer's turn (NOTES-S1, the hand-off of RUN-b-1366).
 // The definitions (PLAN 1.2). A sample is the call stack at one moment, worth its own time delta (the microseconds since the sample
 // before it), so the samples add up to the wall time. self of a function = the samples whose top frame it is; total = the samples that
 // have it anywhere on the stack, once per sample (a recursive function is not counted twice); a line's time = its function's self

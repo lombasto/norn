@@ -36,7 +36,7 @@ async function child(part) {
   const out = { timing: time.timing, why: time.why, counting: use?.counting, inspector: process.moduleLoadList.includes('NativeModule inspector') };
   if (part === 'spin') { use.hit(); spin(300); ticks(10000); }   // no stop(): the lines are written at the exit
   // a regular expression that runs hot: V8 names its code by its source, here with a quote and backslashes (no match: each test scans it all)
-  if (part === 'regexp') { use.hit(); const re = new RegExp('"q"\\d\\s\\d'), s = 'k'.repeat(400000), end = performance.now() + 400; let n = 0; while (performance.now() < end) n += re.test(s) ? 1 : 0; spin(100); }
+  if (part === 'regexp') { use.hit(); const re = new RegExp('"q"\\d\\s\\d'), s = 'k'.repeat(400000), end = performance.now() + 400; while (performance.now() < end) re.test(s); spin(100); }
   if (part === 'dash') {
     const { fixture } = await import('./helpers/dash-fixture.mjs'), f = await fixture();
     for (let i = 0; i < 3; i++) for (const r of ROUTES) await f.get(`${r}${r.includes('?') ? '&' : '?'}mark=${MARK}`).catch(() => null);
