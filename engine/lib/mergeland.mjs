@@ -71,23 +71,30 @@ export function checksVerdict(required, rollup) {
  * not merged. Never --admin, never a direct merge, never a push. prev = the last try of this PR (AUTO_FILE).
  * -> { on, why (the refusal, one line) | null, head?, wait? (the words of a wait), absent_since? }
  */
-export function autoMerge(gh, url, { prev = null, waitMin = checkWaitMin(), now = Date.now() } = {}) {
-  const v = gh(['pr', 'view', url, '--json', 'headRefOid,baseRefName,statusCheckRollup']);
-  let pr = null; try { pr = v.code === 0 ? JSON.parse(v.out) : null; } catch { /* no answer: below */ }
-  if (!pr?.headRefOid || !pr.baseRefName) return { on: false, why: `the PR's checks could not be read: ${v.code === 0 ? 'no head in gh pr view' : firstLine(v)}` };
-  const head = pr.headRefOid, slug = (String(url).match(/github\.com\/([^/]+\/[^/]+)\/pull\//) || [])[1];
-  const r = gh(['api', `repos/${slug}/rules/branches/${pr.baseRefName}`]);
-  let rules = null; try { rules = r.code === 0 ? JSON.parse(r.out || '[]') : null; } catch { /* below */ }
-  if (!Array.isArray(rules)) return { on: false, head, why: `the rules of ${pr.baseRefName} could not be read: ${r.code === 0 ? 'no list' : firstLine(r)}` };
+// gh's JSON answer, or null when gh failed or printed no JSON: the caller says it could not read it (a refusal, retried by the tick)
+const ghJson = r => { if (r.code !== 0) return null; try { return JSON.parse(r.out || 'null'); } catch { return null; /* not JSON: as unread */ } };
+// the PR's head, base and rollup and its base branch's required contexts (the rules, type required_status_checks) -> { head, base, rollup, required } | { head?, why }
+function gateReads(gh, url) {
+  const v = gh(['pr', 'view', url, '--json', 'headRefOid,baseRefName,statusCheckRollup']), pr = ghJson(v);
+  if (!pr?.headRefOid || !pr.baseRefName) return { why: `the PR's checks could not be read: ${v.code === 0 ? 'no head in gh pr view' : firstLine(v)}` };
+  const slug = (String(url).match(/github\.com\/([^/]+\/[^/]+)\/pull\//) || [])[1], r = gh(['api', `repos/${slug}/rules/branches/${pr.baseRefName}`]), rules = ghJson(r);
+  if (!Array.isArray(rules)) return { head: pr.headRefOid, why: `the rules of ${pr.baseRefName} could not be read: ${r.code === 0 ? 'no list' : firstLine(r)}` };
   const required = [...new Set(rules.filter(x => x.type === 'required_status_checks').flatMap(x => (x.parameters?.required_status_checks || []).map(c => c.context)))];
-  const j = checksVerdict(required, pr.statusCheckRollup);
+  return { head: pr.headRefOid, base: pr.baseRefName, rollup: pr.statusCheckRollup, required };
+}
+// a required check absent after every other one concluded: a wait from Norn's first sight of it on this head (absent_since), then never reported
+function absentWait(names, head, { prev, waitMin, now }) {
+  const since = prev?.head === head && prev.absent_since ? prev.absent_since : new Date(now).toISOString();
+  return now - Date.parse(since) < waitMin * 60e3 ? { on: false, why: null, head, wait: `waits for required check ${names} (not reported yet)`, absent_since: since }
+    : { on: false, head, why: `required check ${names} never reported (${waitMin} min after the other checks concluded): not merged, left open for a person`, absent_since: since };
+}
+export function autoMerge(gh, url, { prev = null, waitMin = checkWaitMin(), now = Date.now() } = {}) {
+  const g = gateReads(gh, url), head = g.head;
+  if (g.why) return { on: false, why: g.why, ...(head ? { head } : {}) };
+  const j = checksVerdict(g.required, g.rollup);
   if (j.fail) return { on: false, head, why: `required check ${j.fail}: not merged` };
   if (j.wait) return { on: false, why: null, head, wait: `waits for required check ${j.wait}` };
-  if (j.absent) {
-    const since = prev?.head === head && prev.absent_since ? prev.absent_since : new Date(now).toISOString(), names = j.absent.join(', ');
-    return now - Date.parse(since) < waitMin * 60e3 ? { on: false, why: null, head, wait: `waits for required check ${names} (not reported yet)`, absent_since: since }
-      : { on: false, head, why: `required check ${names} never reported (${waitMin} min after the other checks concluded): not merged, left open for a person`, absent_since: since };
-  }
+  if (j.absent) return absentWait(j.absent.join(', '), head, { prev, waitMin, now });
   const m = gh(['pr', 'merge', url, '--auto', '--merge', '--match-head-commit', head]);
   return m.code === 0 ? { on: true, why: null, head } : { on: false, why: firstLine(m), head };
 }
