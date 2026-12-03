@@ -117,11 +117,11 @@ test('ci-suite --shard K/N and --join GLOB --shards N: two shards run the two fi
 });
 
 test('ci-suite --changed BASE --plan: prints files=, shards=, matrix= for GITHUB_OUTPUT and runs nothing', () => {
-  const t = mkTmp('meta-ci-plan-'), g = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8' });
+  const t = mkTmp('meta-ci-plan-'), g = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8', windowsHide: true });
   fs.mkdirSync(path.join(t, 'tests')); fs.writeFileSync(path.join(t, 'known.txt'), '');
   fs.writeFileSync(path.join(t, 'tests', 'a.test.mjs'), "import test from 'node:test';\ntest('a', () => {});\n");
   g('init', '-q', '-b', 'main'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base');
-  const run = () => spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--max', 'all', '--plan'], { cwd: t, encoding: 'utf8' });
+  const run = () => spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--max', 'all', '--plan'], { cwd: t, encoding: 'utf8', windowsHide: true });
   assert.match(run().stdout, /^files=0\nshards=1\nmatrix=\[1\]$/m);
   g('switch', '-q', '-c', 'pr'); fs.appendFileSync(path.join(t, 'tests', 'a.test.mjs'), '// x\n'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'pr');
   const r = run();
