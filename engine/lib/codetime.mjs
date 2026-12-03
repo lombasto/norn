@@ -8,6 +8,14 @@
 // profile stops, V8 drops its code map, and the next start walks the whole heap. Measured (NOTES-S1): Profiler.start 16 ms at a 5 MB
 // heap, 135 ms at 142 MB, 315 ms at 390 MB, 145 to 190 ms on the fixture dashboard - a stall of the server every 15 minutes, over
 // the 100 ms allowed. A profile started while another runs costs 0.1 ms at a 286 MB heap, so the takes overlap and nothing restarts.
+// The gate (the rule of codeuse.mjs USE: on against off within max(5 %, 10 ms)), measured with this module's own timeServer at
+// interval_us 10000 (NOTES-S1; Node 26.14, Windows 11, 2 December 2026). ONE fixture dashboard that counts with blocks serves 30 pairs
+// of 90-request blocks, timeServer on against off in the order ABBA, its start and stop outside the timed part. Inside = the upper
+// end of the 95 % range of the paired difference is at or under the limit. As the live dashboard runs (normal priority): -18.9 ms on
+// 1,407.4 ms (-1.3 %, range -5.5 % to +2.8 %; upper end 39.1 ms, limit 70.4 ms). With the measuring process above normal priority,
+// so that other processes' load does not stretch a block: -5.1 ms on 732.1 ms (-0.7 %, range -2.7 % to +1.3 %) and -7.2 ms on
+// 638.8 ms (-1.1 %, range -5.2 % to +2.9 %). Inside, all three. Two earlier runs at normal priority fell on a saturated machine
+// (blocks of 2.2 s and 3.4 s): their standard error was 11 % and 13 % of a block, so they settle nothing either way.
 // The definitions (PLAN 1.2). A sample is the call stack at one moment, worth its own time delta (the microseconds since the sample
 // before it), so the samples add up to the wall time. self of a function = the samples whose top frame it is; total = the samples that
 // have it anywhere on the stack, once per sample (a recursive function is not counted twice); a line's time = its function's self
@@ -108,7 +116,7 @@ function sampler({ root, interval_us }) {
   const src = (id, url) => {
     if (known.has(id)) return known.get(id);
     let v = null;
-    try { const file = fileURLToPath(url); if (fs.statSync(file).mtimeMs < born) v = hash(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch { /* gone: ask V8 */ }
+    try { const file = fileURLToPath(url); if (fs.statSync(file).mtimeMs < born) v = hash(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { /* gone: ask V8 */ }
     if (!v) { if (!dbg) { dbg = new (require('node:inspector').Session)(); dbg.connect(); post('Debugger.enable'); } const t = post('Debugger.getScriptSource', { scriptId: String(id) })?.scriptSource; v = t == null ? {} : hash(t); }
     known.set(id, v);
     return v;
