@@ -11,7 +11,7 @@ import { renderTab } from '../engine/dash/ui.mjs';
 import { runsViewOf } from '../engine/dash/pages/runs.mjs';
 import { LANE_SHOW } from '../engine/dash/pages/lanes.mjs';
 import { closureCell, progDetail } from '../engine/dash/cells.mjs';
-import { MARKS } from '../engine/lib/closure.mjs';
+import { MARKS, saysLine } from '../engine/lib/closure.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
 const B = 'a'.repeat(40), H = 'b'.repeat(40);
@@ -72,6 +72,10 @@ test('the payloads, the Runs row and the need-a-look rows past the window, the L
     assert.equal(lane('ready').closure.nothing_lost, true); assert.equal(lane('seabed').closure.nothing_lost, false);
     assert.deepEqual([lane('ready').says.state, lane('ready').says.archive, lane('seabed').says.archive], ['finished', true, false]);
     assert.deepEqual([lane('gen').says.state, lane('gen').says.who], ['running', 'nobody']);
+    assert.equal(lane('ready').says.line, saysLine(lane('ready').says), 'the server joins the line: the page imports no engine/lib module');
+    // CI PR #407: lanes.mjs imported ../../lib/closure.mjs, a 404 to the browser - no page painted. Every import the served page makes is served
+    const src = await (await fetch(`${f.url}/pages/lanes.mjs`)).text(), deps = [...src.matchAll(/^import [^;]*? from '([^']+)'/gm)].map(m => new URL(m[1], `${f.url}/pages/lanes.mjs`).pathname);
+    for (const d of deps) assert.equal((await fetch(`${f.url}${d}`)).status, 200, `the page's import ${d} is served`);
     const lh = renderTab('lanes', l, { now: Date.now(), projects: [], laneShow: LANE_SHOW.map(([k]) => k) });
     const ready = laneRow(lh, 'ready'), sea = laneRow(lh, 'seabed');
     assert.match(ready, /data-shape="check-ring"[^]*finished - you move it next/);

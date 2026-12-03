@@ -37,7 +37,7 @@ import { laneIndex } from '../lib/laneindex.mjs';
 import { lanePolicy, laneHooks, laneRulesFile, lanePathsFile, othersShipped } from '../lib/lifecycle.mjs';
 import { overlapFile, overlapOn, githubRepo } from '../lib/overlap.mjs';
 import { agentsTree, primeAgents, runTalked, tailA, RUN_WINDOWS, RUN_PARTS, windowMs, stopOf, endedAt } from '../lib/agents.mjs';
-import { runClosure, laneClosure, laneSays, actedOn } from '../lib/closure.mjs';
+import { runClosure, laneClosure, laneSays, saysLine, actedOn } from '../lib/closure.mjs';
 import { runProgress, workInit, onWork, mergeWork, sessionsOf, laneSteps } from '../lib/progress.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
 import { agentSessions } from '../lib/agentprocs.mjs';
@@ -692,11 +692,13 @@ export function createDashboard(o) {
   // output (RM-34), the current stage and its run's progress, pace, why slow and alarms, the last finished stage and what comes next
   const cardOf = (l, pg) => ({ lane: l.name, objective: l.driver?.objective ?? null, source: l.driver?.sources?.[0] ?? null, finding: l.driver?.finding ?? null,
     type: l.lane_type?.type ?? null, output: l.output?.text ?? null, stage: pg ? [l.stage ?? null, pg.run].filter(Boolean).join(' · ') : null, progress: pg ?? null, ...l.steps });
+  // lane-words S1: the line joined here (closure.mjs saysLine), so the page imports no engine/lib module (the browser is served engine/dash only)
+  const saysOf = s => ({ ...s, line: saysLine(s) });
   async function withCards(p, rows) {
     // LANE-TRUTH: a shipped row has one state - no pace ("on track") or checklist ("1 of 7 items done · stopped") of its last run beside it
     const items = st(p).items, pg = await progressOf(p, rows.filter(l => !l.shipped).map(l => l.run).filter(Boolean)), cl = await closureCtx(p), sx = saysCtx(p, rows);
     return rows.map(l => { const g = pg.get(l.run), steps = laneSteps(l.name, items);
-      return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: items[l.run]?.data?.stage, steps }, g), closure: laneClosure(l.name, cl), says: laneSays(l.name, { ...cl, ...sx }) }; });
+      return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: items[l.run]?.data?.stage, steps }, g), closure: laneClosure(l.name, cl), says: saysOf(laneSays(l.name, { ...cl, ...sx })) }; });
   }
   // lane-words S1: what laneSays reads besides the closure - never awaited (a poll does not wait on a child): the fill walk's rows from the
   // plan child (only while a lane has a queued run; null until its first answer), the PAUSED file, the derived roadmap items (the cached

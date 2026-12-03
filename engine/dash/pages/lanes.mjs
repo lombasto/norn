@@ -7,7 +7,6 @@
 import { closeBtn } from '../norn/assets.mjs';
 import { esc, fin, dash, chip, exClass, exChip, projTag, homeChip, pendingChips, pauseAct, progDetail, backlogLine, runWho, landChip, int, plural, fmtTime, filterChips, closureCell } from '../cells.mjs';
 import { renderMarkdown } from '../docs.mjs';
-import { saysLine } from '../../lib/closure.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
 
 // GAP-12: a running lane whose changed files overlap upstream work (a remote branch or an open PR; overlap.mjs) - one small chip each,
@@ -126,11 +125,11 @@ function actions(l) {
   const ready = l.says?.archive && l.board !== 'archived' ? [btn('archive', l, 'Archive', 'primary')] : [];
   return [...ready, ...a.filter(x => x && !(ready.length && x === arch))].slice(0, 3);
 }
-// lane-words S1: the lane's one line (closure.mjs laneSays: running / parked / paused / stopped / failed / idle / finished, and who moves it
+// lane-words S1: the lane's one line (closure.mjs laneSays, joined by the server as says.line: running / parked / paused / stopped / failed / idle / finished, and who moves it
 // next) beside the closure's mark; work at risk (uncommitted files, off main, lost) keeps the closure's own words first ("0 ahead, 6 uncommitted files")
 const AT_RISK = ['dirty', 'off-main', 'lost'];
 const laneWork = (c, s) => {
-  const words = [AT_RISK.includes(c?.cell_state) && !s?.words.includes(c.words) ? c.words : null, saysLine(s)].filter(Boolean).join(' · ');
+  const words = [AT_RISK.includes(c?.cell_state) && !s?.words.includes(c.words) ? c.words : null, s?.line].filter(Boolean).join(' · ');
   return words ? `<div class="lwork small">${closureCell({ state: c?.cell_state ?? s.state, mark: c?.mark ?? null, words })}</div>` : '';
 };
 // ---------- the open row: the lane's story (Asked · Ran · Cost · Landed · Decided · Open), the brief checklist with evidence, why slow,
