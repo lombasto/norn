@@ -243,12 +243,11 @@ export function timeProcess({ kind, cmd, counted = false, env = process.env, arg
     if (!home) return off(why);
     const { interval_us } = TIME.kinds[kind], load_ms = +performance.now().toFixed(1), s = sampler({ root: home.root, interval_us });
     const word = /^[a-z][a-z-]*$/.test(cmd ?? '') ? cmd : '?';   // the command's first word only, as the use line (codeuse.mjs cmdOf)
-    process.prependListener('exit', () => {
-      try {
-        const at = Date.now(), profile = s.take(true), m = profile && s.compact(profile);
-        if (m) handOverTime(home.state, { v: TIME.v, src: 'node', kind, cmd: word, at, w, interval_us, counted: !!counted, load_ms, ...m });
-      } catch { /* never fails the command */ }
-    });
+    process.prependListener('exit', atExit(s, home.state, { v: TIME.v, src: 'node', kind, cmd: word, w, interval_us, counted: !!counted, load_ms }));
     return { timing: true, why: 'timing for ' + home.name };
   } catch (e) { return off('not timed: ' + e.message); }
 }
+// the exit's one line: the whole profile, its head with `at` in the line's order (never throws: a timing error never fails a command)
+const atExit = (s, state, { v, src, kind, cmd, ...rest }) => () => {
+  try { const at = Date.now(), profile = s.take(true), m = profile && s.compact(profile); if (m) handOverTime(state, { v, src, kind, cmd, at, ...rest, ...m }); } catch { /* the line is lost, the exit goes on */ }
+};
