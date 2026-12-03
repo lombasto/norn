@@ -89,9 +89,9 @@ import { insSummary, insPart } from './insparts.mjs';
 import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne } from './guardparts.mjs';
 import { SUB_CAP } from './subviews.mjs';
 import { isNeed, needsYou } from './terms.mjs';
-import { docsList as docsListOf, docKey } from './docparts.mjs';
+import { docsList as docsListOf, docKey, fileLines } from './docparts.mjs';
 import { pathsIn } from './prose.mjs';
-import { paragraphs } from '../lib/instructions.mjs';
+import { paragraphs, sectionsOf } from '../lib/instructions.mjs';
 import { enforceCardsAsync } from '../lib/rules.mjs';
 import { auditsView, acceptText, auditFiles } from '../lib/audit.mjs';
 import { dupOf, dupMessage } from '../lib/dupdirs.mjs';
@@ -1199,13 +1199,13 @@ export function createDashboard(o) {
   function insCache(p) {
     let c = ins.get(p.name);
     if (!c) {
-      c = { at: 0, iso: null, v: null, paras: new Map(), hash: '-', busy: false, error: null, shown: false, ends: 0 }; ins.set(p.name, c);
-      try { const b = JSON.parse(fs.readFileSync(insViewFile(p.state), 'utf8')); Object.assign(c, { v: b.v, paras: new Map(b.paras), iso: b.at, at: Date.parse(b.at), hash: b.hash }); } catch { /* no view kept yet: the first scan is cold */ }
+      c = { at: 0, iso: null, v: null, paras: new Map(), ages: new Map(), hash: '-', busy: false, error: null, shown: false, ends: 0 }; ins.set(p.name, c);
+      try { const b = JSON.parse(fs.readFileSync(insViewFile(p.state), 'utf8')); Object.assign(c, { v: b.v, paras: new Map(b.paras), ages: new Map(b.ages), iso: b.at, at: Date.parse(b.at), hash: b.hash }); } catch { /* no view kept yet: the first scan is cold */ }
     }
     if (!c.busy && Date.now() - c.at > (o.insTtlMs ?? 60000)) {
       c.busy = true;
       const fin = r => { if (!c.busy) return; c.busy = false; if (c.shown) { c.shown = false; c.ends++; }
-        if (r.ok) Object.assign(c, { v: r.v, paras: new Map(r.paras), iso: r.at, at: Date.parse(r.at), hash: r.hash, error: null });
+        if (r.ok) Object.assign(c, { v: r.v, paras: new Map(r.paras), ages: new Map(r.ages), iso: r.at, at: Date.parse(r.at), hash: r.hash, error: null });
         else Object.assign(c, { at: Date.now(), error: 'instructions: ' + String(r.error).slice(0, 300) }); };
       let w;
       try { w = new Worker(new URL('../lib/guard-scan.mjs', import.meta.url), { workerData: { project: JSON.parse(JSON.stringify(p)), machine: machine.claude ? JSON.parse(JSON.stringify(machine)) : null, home } }); }
@@ -1229,7 +1229,8 @@ export function createDashboard(o) {
     const v = c.v, r = v.rows.find(x => x.id === id && x.exists);
     if (!r) throw fail(404, 'No such instruction file');
     const ev = v.evidence?.files?.[r.id] ?? null;   // META-TEND P5: read / cite marks per paragraph; the file's own findings (the list part is capped)
-    return { ...r, text: read(r.path, null), paras: c.paras.get(r.id)?.map(x => ({ ...x, ...paraMarks(x, ev) })) || null, evidence: ev, read_days: v.evidence?.window_days ?? null,
+    const text = read(r.path, null);   // doc-findings-view S1: + each line's own age (the scan's runs) and the sections (a pure cut of the text)
+    return { ...r, text, sections: text === null ? null : sectionsOf(text), ages: c.ages.get(r.id) ?? null, paras: c.paras.get(r.id)?.map(x => ({ ...x, ...paraMarks(x, ev) })) || null, evidence: ev, read_days: v.evidence?.window_days ?? null,
       findings: (v.findings || []).filter(x => x.path === r.path || x.other === r.path) };
   }
   // META-UX-BUILD S3: Docs = the one reader. The list = the project's docs + every file of the ONE instruction scan (insCache: served at
@@ -1263,13 +1264,13 @@ export function createDashboard(o) {
     const text = read(real, null);
     if (text === null) throw fail(404, 'File not found');
     const md = /\.(?:md|markdown|txt)$/i.test(real);
-    return { key, name: path.basename(real), path: real.split('\\').join('/'), text, lines: text.split(/\r?\n/).length, paras: null, findings: [], ...(md ? {} : { code: path.extname(real).slice(1).toLowerCase() || 'text' }) };
+    return { key, name: path.basename(real), path: real.split('\\').join('/'), text, lines: fileLines(text).length, sections: md ? sectionsOf(text) : null, paras: null, findings: [], ...(md ? {} : { code: path.extname(real).slice(1).toLowerCase() || 'text' }) };
   }
   function docFile(p, c, key) {
     if (key.startsWith('path:')) return pathDoc(p, key);
     const kp = docKeyPath(p, key);   // RM-34: a lane's brief / its item's doc (the Lanes page's source links)
     if (kp) { const text = readText(kp), at = fwdLow(kp); if (text === null) throw fail(404, 'No such file');
-      return { key, name: path.basename(kp), path: kp, text, lines: text.split(/\r?\n/).length, paras: paragraphs(text, null), findings: (c.v?.findings || []).filter(x => fwdLow(x.path) === at) }; }
+      return { key, name: path.basename(kp), path: kp, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: (c.v?.findings || []).filter(x => fwdLow(x.path) === at) }; }
     const m = key.match(/^doc-(\d+)$/), d = m ? docsList(p)[Number(m[1])] : null;
     if (m && !d?.exists) throw fail(404, 'No such doc');
     const row = (c.v?.rows || []).find(r => r.exists && (d ? fwdLow(r.path) === fwdLow(d.path) : r.id === key));
@@ -1280,7 +1281,7 @@ export function createDashboard(o) {
     }
     if (!d) { if (!c.v) throw fail(503, 'The first instruction scan of this project is still running'); throw fail(404, 'No such file'); }
     const text = read(d.path, null) ?? '', at = fwdLow(d.path);
-    return { key, name: d.tab, path: d.path, text, lines: text.split(/\r?\n/).length, paras: paragraphs(text, null),
+    return { key, name: d.tab, path: d.path, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null),
       findings: (c.v?.findings || []).filter(x => fwdLow(x.path) === at || fwdLow(x.other) === at) };
   }
   // META-TEND P6: the Guard overview = a query over the advisory records of every phase + SloppaChoppa's open BLOCK findings (it owns
