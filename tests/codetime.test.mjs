@@ -35,6 +35,8 @@ async function child(part) {
   const use = part === 'rule' ? null : countServer({ env }), time = timeServer({ env, argv: process.argv.slice(2), counted: use?.counting });
   const out = { timing: time.timing, why: time.why, counting: use?.counting, inspector: process.moduleLoadList.includes('NativeModule inspector') };
   if (part === 'spin') { use.hit(); spin(300); ticks(10000); }   // no stop(): the lines are written at the exit
+  // a regular expression that runs hot: V8 names its code by its source, here with a quote and backslashes (no match: each test scans it all)
+  if (part === 'regexp') { use.hit(); const re = new RegExp('"q"\\d\\s\\d'), s = 'k'.repeat(400000), end = performance.now() + 400; let n = 0; while (performance.now() < end) n += re.test(s) ? 1 : 0; spin(100); }
   if (part === 'dash') {
     const { fixture } = await import('./helpers/dash-fixture.mjs'), f = await fixture();
     for (let i = 0; i < 3; i++) for (const r of ROUTES) await f.get(`${r}${r.includes('?') ? '&' : '?'}mark=${MARK}`).catch(() => null);
@@ -102,6 +104,16 @@ test('time, not counts: one 300 ms spin ranks first with self >= 200 ms, above t
   assert.deepEqual([calls.spin, calls.tick], [1, 10000]);
 });
 
+test('a profile that sampled a regular expression is not lost: Node writes its name (the source, quotes and backslashes) unescaped into the profile\'s text', TIMED, () => {
+  const L = useLayout({ prefix: 'meta-ct-' }), r = part('regexp', countedEnv(L)), lines = timeLines(L.state);
+  assert.deepEqual([r.out?.timing, r.out?.counting], [true, true], r.said);
+  assert.equal(lines.length, 1, r.said);
+  assert.ok(lines[0].files[HERE]?.f.some(([n, , self]) => n === 'spin' && self > 0), JSON.stringify(lines[0].files[HERE]));
+  // the expression's own time is Node's, not the project's: it is in other_us, and its source is in no spool byte
+  assert.ok(lines[0].other_us >= 200e3, String(lines[0].other_us));
+  assert.ok(!rawSpool(L.state).includes('RegExp'));
+});
+
 let dash = null;   // one fixture dashboard run, read by the next two tests
 const dashRun = () => (dash ??= (() => { const L = useLayout({ prefix: 'meta-ct-' }); return { L, ...part('dash', countedEnv(L), ['--note', MARK]) }; })());
 
@@ -116,7 +128,7 @@ test('a fixture dashboard with the session on: a served interval writes one line
     assert.ok(l.wall_us > l.idle_us && l.rest_us === 0, JSON.stringify([l.wall_us, l.idle_us, l.rest_us]));
   }
   // served: the dashboard's own code is in a line, with the executed source's length and sha
-  const served = lines.filter(l => l.files['engine/dash/server.mjs']), text = fs.readFileSync(path.join(REPO, 'engine/dash/server.mjs'), 'utf8').replace(/^﻿/, '');
+  const served = lines.filter(l => l.files['engine/dash/server.mjs']), text = fs.readFileSync(path.join(REPO, 'engine/dash/server.mjs'), 'utf8').replace(/^\uFEFF/, '');
   assert.ok(served.length >= 1, JSON.stringify(lines.map(l => Object.keys(l.files))));
   assert.deepEqual([served[0].files['engine/dash/server.mjs'].len, served[0].files['engine/dash/server.mjs'].sha], [text.length, crypto.createHash('sha1').update(text, 'utf8').digest('hex')]);
   assert.ok(served.some(l => l.files['engine/dash/server.mjs'].f.some(([, , , total]) => total > 0)));
