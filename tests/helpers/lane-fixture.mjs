@@ -1,14 +1,16 @@
-// lane-state S1a (RM-a-87, PLAN section 4): one lane built across every store a lane row reads - the records through the real writers
+// lane-state (RM-a-87, PLAN section 4): one lane built across every store a lane row reads - the records through the real writers
 // (run queue / start / end / withdraw / review / landed / drop / resume, lane create / park, question create / answer, deliverable
 // create / done / pr / merged / revert), a branches.json in the scan's shape, a NOTES.md with a set mtime, a brief with a checklist, the
 // fill walk's row, a PAUSED file, roadmap stages, the Inbox needs - on an mkTmp state dir. Hand-built input per reader is what let five
 // fixes each pass their own test while the row stayed wrong; here every reader (the new one and today's) reads the same lane.
-// laneFixture(build) -> { state, ids, world }: build(b) calls the b.* writers below; world is the laneWorld shape of PLAN 2.1 (S1b's
-// laneWorld(state) will read the same files; until then the fixture assembles it from what it wrote).
+// laneFixture(build) -> { state, ids, world }: build(b) calls the b.* writers below; world is the laneWorld shape of PLAN 2.1, with what
+// no file holds (the PR rows, the fill walk, the Inbox needs, live evidence) as the test set it; lanestate.mjs laneWorld(state) reads
+// the same files back (the records, the deliverables, branches.json, PAUSED).
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, loadState } from '../../engine/lib/records.mjs';
 import { loadDeliverables } from '../../engine/lib/deliverables.mjs';
+import { parsePause } from '../../engine/lib/pausemode.mjs';
 import { mkTmp } from './tmp.mjs';
 
 export const NOW = Date.parse('2026-12-03T18:00:00Z'), H = 3600e3;
@@ -35,7 +37,7 @@ export function laneFixture(build, { home = 'b' } = {}) {
     /** a run started, ended with outcome unless o.live (it stays running) -> its id */
     run: (lane, outcome, o = {}) => {
       const id = run('start', null, runData(lane, o), o.h ?? -10).id;
-      if (outcome) run('end', id, { exit: 0, outcome, ...(o.why ? { why: o.why } : {}), ...(o.branch ? { branch: o.branch } : {}) }, o.end ?? (o.h ?? -10) + 0.5);
+      if (outcome) run('end', id, { exit: 0, outcome, ...(o.why ? { why: o.why } : {}), ...(o.branch ? { branch: o.branch } : {}), ...(o.head ? { head: o.head } : {}) }, o.end ?? (o.h ?? -10) + 0.5);
       return id;
     },
     checkin: (h = -9) => { const id = run('start', null, { kind: 'checkin', executor: 'claude' }, h).id; run('end', id, { exit: 0, outcome: 'done' }, h + 0.2); return id; },
@@ -56,7 +58,7 @@ export function laneFixture(build, { home = 'b' } = {}) {
     /** branches.json in the scan's shape (branches.mjs scanRuns: own, on_main none | yes | no | gone | unknown, how, took, reachable) */
     git: (h, runs, { worktrees = [], branches = [] } = {}) => {
       w.git = { at: iso(h), runs, branches, worktrees };
-      fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: w.git.at, runs, branches, worktrees }));
+      fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: w.git.at, runs, refs: branches, worktrees }));
     },
     notes: (lane, text, h) => { const f = path.join(state, 'notes', lane, 'NOTES.md'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text);
       fs.utimesSync(f, new Date(NOW + h * H), new Date(NOW + h * H)); w.notes[f] = { text, mtime: iso(h) }; return f; },
@@ -64,7 +66,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
       fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); w.briefs[f] = text; return f; },
     /** the fill walk's row for a queued run: ready, or the terms that hold it (waitwords.mjs grammar) */
     walk: (r, ready, terms = []) => { w.queue.rows[r] = { ready, terms }; },
-    pause: by => { w.pause = { by, at: iso(-1) }; fs.writeFileSync(path.join(state, 'PAUSED'), JSON.stringify(w.pause)); },
+    /** a PAUSED file that holds every start (pausemode.mjs: mode queue), read back as the tick reads it */
+    pause: (by, why = null) => { const f = path.join(state, 'PAUSED'); fs.writeFileSync(f, JSON.stringify({ mode: 'queue', by, why, at: iso(-1) })); w.pause = parsePause(fs.readFileSync(f, 'utf8'), f); },
     /** the roadmap's stages left for a lane ([] = none left); null for the whole map = not read */
     stages: (lane, left) => { if (w.roadmap) w.roadmap[lane] = left; },
     noRoadmap: () => { w.roadmap = null; },
