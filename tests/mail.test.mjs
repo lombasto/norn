@@ -220,10 +220,12 @@ test('the launcher adds the mail hook to executors that run hooks (claude: --set
   assert.equal(mailHookOf({ executor: 'codex-sol', state: s }), undefined);
   assert.equal(mailHookOf({ executor: 'fake', state: s }), undefined);
   const base = { executor: 'claude', exe: '/x/claude', brief: 'B', worktree: 'W', notes: 'N', model: 'm', effort: 'e', session_id: 'sid', lane: 'l' };
-  assert.ok(!buildCommand(base).args.includes('--settings'), 'no hook = the command line as before');
+  const plain = buildCommand(base).args, plainSet = JSON.parse(plain[plain.indexOf('--settings') + 1]);
+  assert.deepEqual([plainSet.hooks, plainSet.attribution], [{}, { commit: '', pr: '' }], 'no hook: no hooks, and still no attribution lines (lean runs load no user settings)');
   const args = buildCommand({ ...base, mail_hook: hook }).args;
   const set = JSON.parse(args[args.indexOf('--settings') + 1]);
   assert.deepEqual(set.hooks.PostToolUse.map(x => x.hooks[0]), [hook]);
+  assert.deepEqual(set.attribution, { commit: '', pr: '' }, 'every claude run: no Co-Authored-By or Generated-with line');
   // hook-fast S1: not after Read / Grep / Glob (a RegExp matcher Claude Code tests against the tool name)
   const m = new RegExp(set.hooks.PostToolUse[0].matcher);
   assert.deepEqual(['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'ReadMcpResource', 'mcp__norn__norn_mail'].filter(t => m.test(t)), ['Bash', 'Edit', 'ReadMcpResource', 'mcp__norn__norn_mail']);

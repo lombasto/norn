@@ -21,7 +21,9 @@
     "--output-format",
     "json",
     "--add-dir",
-    "/w/tree"
+    "/w/tree",
+    "--settings",
+    "{\"hooks\":{},\"attribution\":{\"commit\":\"\",\"pr\":\"\"}}"
    ]
   },
   "claude-agent-headless-dirs": {
@@ -53,7 +55,9 @@
     "--add-dir",
     "/a/1",
     "--add-dir",
-    "/a/2"
+    "/a/2",
+    "--settings",
+    "{\"hooks\":{},\"attribution\":{\"commit\":\"\",\"pr\":\"\"}}"
    ]
   },
   "claude-readonly-helper": {
@@ -80,7 +84,9 @@
     "--output-format",
     "json",
     "--add-dir",
-    "/w/tree"
+    "/w/tree",
+    "--settings",
+    "{\"hooks\":{},\"attribution\":{\"commit\":\"\",\"pr\":\"\"}}"
    ]
   },
   "claude-checkin": {
@@ -106,7 +112,9 @@
     "--add-dir",
     "/w/tree",
     "--add-dir",
-    "/a/1"
+    "/a/1",
+    "--settings",
+    "{\"hooks\":{},\"attribution\":{\"commit\":\"\",\"pr\":\"\"}}"
    ]
   },
   "claude-no-project": {
@@ -130,7 +138,9 @@
     "--output-format",
     "json",
     "--add-dir",
-    "/w/tree"
+    "/w/tree",
+    "--settings",
+    "{\"hooks\":{},\"attribution\":{\"commit\":\"\",\"pr\":\"\"}}"
    ]
   },
   "provider-claude": {
@@ -154,7 +164,9 @@
     "--output-format",
     "json",
     "--add-dir",
-    "/w/tree"
+    "/w/tree",
+    "--settings",
+    "{\"hooks\":{},\"attribution\":{\"commit\":\"\",\"pr\":\"\"}}"
    ]
   },
   "provider-readonly": {
@@ -179,7 +191,9 @@
     "--output-format",
     "json",
     "--add-dir",
-    "/w/tree"
+    "/w/tree",
+    "--settings",
+    "{\"hooks\":{},\"attribution\":{\"commit\":\"\",\"pr\":\"\"}}"
    ]
   },
   "provider-fake": {
@@ -525,6 +539,8 @@
     "json",
     "--add-dir",
     "<DIR>",
+    "--settings",
+    "{\"hooks\":{},\"attribution\":{\"commit\":\"\",\"pr\":\"\"}}",
     "--disallowedTools",
     "Bash,PowerShell,Edit,Write,NotebookEdit,Agent",
     "--strict-mcp-config",
@@ -556,6 +572,8 @@
     "json",
     "--add-dir",
     "<DIR>",
+    "--settings",
+    "{\"hooks\":{},\"attribution\":{\"commit\":\"\",\"pr\":\"\"}}",
     "--disallowedTools",
     "Bash,PowerShell,Edit,Write,NotebookEdit,Agent",
     "--strict-mcp-config",
@@ -588,6 +606,8 @@
     "json",
     "--add-dir",
     "<DIR>",
+    "--settings",
+    "{\"hooks\":{},\"attribution\":{\"commit\":\"\",\"pr\":\"\"}}",
     "--disallowedTools",
     "Bash,PowerShell,Edit,Write,NotebookEdit,Agent",
     "--strict-mcp-config",
