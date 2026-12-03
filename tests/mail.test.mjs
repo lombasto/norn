@@ -578,7 +578,8 @@ test('norn mail ack with several ids: each in order, one line each; a bad id in 
   assert.match(mid.stderr.trim(), /^error: MAIL-99 does not exist$/);
   assert.deepEqual(Object.values(mails(s)).map(m => m.state), Array(5).fill('acked'));
   const again = meta(['mail', 'ack', 'MAIL-1', '--state', s]);
-  assert.equal(again.status, 2, 'one id behaves as before: refusal + usage'); assert.match(again.stderr, /usage: /);
+  assert.equal(again.status, 2, 'one id behaves as before: a refusal, exit 2');   // inbox-thread S1b: a refusal by state prints no usage
+  assert.match(again.stderr.trim(), /^error: MAIL-1 is acked/); assert.doesNotMatch(again.stderr, /usage: /);
 });
 
 // ---------- NORN-MAIL-WAIT S2: the wait's real fetch (mailwait.mjs waitFetch / mailWait), with fakes: no git, no network, no sleep ----------

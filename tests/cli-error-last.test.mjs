@@ -28,3 +28,35 @@ test('mail send: a subject over its limit ends stderr with the error, not the us
   assert.equal(r.c, 2);
   assert.match(r.err.at(-1), /^error: .*subject/, `the last line is the error: ${JSON.stringify(r.err.at(-1)).slice(0, 160)}`);
 });
+
+// inbox-thread S1b (DIAG point 6, NOTES-S1 PROPOSED a): a refusal by state, role, existence or the current options is no fault of the
+// command line, so it prints the error alone; a shape error (a missing or malformed flag value) keeps the usage, which lists the flags
+test('rec: a refusal by role, existence or state prints the error alone; a shape error keeps the usage, the error last', async () => {
+  const refusals = [
+    ['rec', 'add', 'directive', '--text', 'x', '--via', 'chat', '--as', 'checkin'],                // role
+    ['rec', 'answer', 'Q-9', '--text', 'x', '--via', 'chat', '--as', 'owner'],                      // existence
+    ['rec', 'show', 'Q-9', '--as', 'checkin'],                                                       // existence (rec show)
+    ['rec', 'reply', 'Q-1', '--text', 'x', '--propose', 'ab|x', '--as', 'controller'],              // the current options
+  ];
+  for (const a of refusals) {
+    const r = await cli([...a, '--state', state()]);
+    assert.equal(r.c, 2, a.join(' '));
+    assert.deepEqual(r.err.filter(l => /^usage: /.test(l)), [], `${a.join(' ')}: no usage on a refusal: ${r.err.join(' | ').slice(0, 300)}`);
+    assert.match(r.err.at(-1), /^error: /, a.join(' '));
+  }
+  const shape = await cli(['rec', 'add', 'question', '--lane', 'gen', '--state', state(), '--as', 'checkin']);   // missing --title
+  assert.equal(shape.c, 2);
+  assert.match(shape.err[0], /^usage: norn rec add question/, 'a shape error keeps the usage, first');
+  assert.match(shape.err.at(-1), /^error: title is required/);
+});
+
+test('code, code use, code graph, eval, slop and tests: a refused command line ends stderr with the error, after the usage', async () => {
+  const cases = [['code', 'frob'], ['code', 'use', '--bogus'], ['code', 'graph', 'frob'], ['code', 'signals'], ['eval', 'nope'], ['eval', 'report', '--bogus'],
+    ['slop', 'frob'], ['tests', 'frob']];
+  for (const a of cases) {
+    const r = await cli(a);
+    assert.equal(r.c, 2, a.join(' '));
+    assert.ok(r.err.some(l => /^usage: /.test(l)), `${a.join(' ')}: the usage is printed: ${r.err.join(' | ').slice(0, 200)}`);
+    assert.match(r.err.at(-1), /^error: /, `${a.join(' ')}: the last line is the error: ${JSON.stringify(r.err.at(-1)).slice(0, 160)}`);
+  }
+});
