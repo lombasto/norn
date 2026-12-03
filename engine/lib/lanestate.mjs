@@ -9,13 +9,14 @@
 import { isMergeStage } from './usageguard.mjs';
 import { firstReason } from './waitwords.mjs';
 import { STALE_MS } from './runs.mjs';
+import { says as plural } from './collide.mjs';
+import { handoffOf } from './lanes.mjs';
 import { IDLE_H } from './lifecycle.mjs';
 import { idNum, laneNameIn, homeOfId, holdOf, holdWho, hhmm } from './records.mjs';
 
-const LIVE = ['queued', 'claimed', 'running'], QUEUED = ['queued', 'claimed'], ENDED = ['exited', 'lost', 'killed'], BOOKKEEPING = ['withdrawn', 'filled'];
+const LIVE = ['queued', 'claimed', 'running'], QUEUED = ['queued', 'claimed'], BOOKKEEPING = ['withdrawn', 'filled'];
 const D = 864e5, H = 3600e3;
 const hm = t => String(t ?? '').slice(11, 16);
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const ts = t => Date.parse(t ?? '') || 0;
 const lastEv = (it, evs) => it?.history?.findLast(h => evs.includes(h.ev)) ?? null;
 
@@ -70,8 +71,6 @@ function subjectOf(work, byId) {
   for (const seen = new Set(); tip?.end?.outcome === 'handoff' && byId[tip.resume?.next] && !seen.has(tip.id); seen.add(tip.id)) tip = byId[tip.resume.next];
   return tip;
 }
-const handoffResume = (r, byId) => { const p = byId[r?.data?.resume_of]; return !!p && p.end?.outcome === 'handoff' && (p.resume?.next ?? r.id) === r.id; };
-const sessionOf = r => (Number(r?.data?.resumes) || 0) + 1;
 
 // 2.3 rule 3 + 2.5 rules 3-5: where the subject's work is, from the one source allowed to speak for it -> { where, words, since, ... }
 //   where: dropped | landed | pr | dlv | reverted | off | gone | none | review | unchecked
@@ -123,7 +122,8 @@ export function laneState(s) {
     // the sweep's evidence (runs.hbLate: CPU, or output moving) is what tells a late beat from a dead run
     if (age > STALE_MS && !lv.late) return out('failed', `${r.id} lost: no heartbeat for ${Math.round(age / 60000)} min`, 'the controller', since);
     const late = lv.late ? ` - heartbeat late (${Math.round(age / 1000)} s, ${lv.late.cpu != null ? `CPU ${lv.late.cpu} %` : `output ${Math.round(lv.late.output_age / 1000)} s ago`})` : '';
-    if (handoffResume(r, byId) && !lv.talked) return out('running', `Hand-off in progress - session ${sessionOf(r)} starting${late}`, 'nobody', r.created);
+    const ho = handoffOf(r, byId, { talked: () => lv.talked ?? true, now });
+    if (ho?.step === 'starting') return out('running', `Hand-off in progress - session ${ho.session} starting${late}`, 'nobody', r.created);
     return out('running', `${r.id} running stage ${stageOf(r)} (${whoRan(r)})${late}`, 'nobody', r.created);
   }
   if (QUEUED.includes(r.state)) {
@@ -132,7 +132,8 @@ export function laneState(s) {
     if (isMergeStage(r.data?.stage) && build?.end?.outcome === 'done') return out('landing', `${build.id} done (${stageOf(build)}); its merge ${r.id} is queued`, 'Norn', r.created);
     const row = s.queue?.rows?.[r.id];
     if (!row) return out('held', LANE_WORDS.held(r, s.queue ? 'not in the fill walk yet' : 'the fill walk is not read yet'), 'Norn', r.created);
-    if (row.ready) return out('starting', handoffResume(r, byId) ? `Hand-off in progress - session ${sessionOf(r)} queued` : `${r.id} queued (stage ${stageOf(r)}): starts at the next fill`, 'Norn', r.created);
+    const ho = handoffOf(r, byId, { now });
+    if (row.ready) return out('starting', ho?.step === 'queued' ? `Hand-off in progress - session ${ho.session} queued` : `${r.id} queued (stage ${stageOf(r)}): starts at the next fill`, 'Norn', r.created);
     const h = queueHold(row);
     return out('held', LANE_WORDS.held(r, h.why), h.who, r.created);
   }
