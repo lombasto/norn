@@ -65,11 +65,11 @@ import { fwd } from '../lib/config.mjs';
 import { liveFile } from '../lib/liveusage.mjs';
 import { newLane, lanePaths, LaneError } from '../lib/lanenew.mjs';
 import { renderMergeBrief, shotsMode, briefMarker } from '../lib/mergebrief.mjs';
-import { openProjectPrs, prLine, LAND_EXIT, makeGh } from '../lib/mergeland.mjs';
+import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdAutoMerge, lastPrUrl } from '../lib/mergeland.mjs';
 import { isMergeStage, isLandingStage } from '../lib/usageguard.mjs';
 import { delegateStart, delegateWait, ASK_MAX_S } from '../lib/delegate.mjs';
 import { askStart, askWait } from '../lib/ask.mjs';
-import { deliverableConfig, loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions } from '../lib/deliverables.mjs';
+import { deliverableConfig, loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, doneTipOf, verdictOf, verdictHold, readPrs } from '../lib/deliverables.mjs';
 import { tickLanes, othersShipped, foldFacts, applyFold, undoFold } from '../lib/lifecycle.mjs';
 import { makeGit } from '../lib/dlvgit.mjs';
 import { mergeQueue, formatMq, updatePass, mergeqRun, mqSummary, setBatching } from '../lib/mergeq.mjs';
@@ -1318,8 +1318,8 @@ function askCmd(argv, env, out, err) {
 }
 
 // ---------- norn deliverables (DELIVERABLES-SPEC 6): done work followed to main / the install, any harness ----------
-const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | backfill [--apply [--all | --only b1,b2]] [--json] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] | recheck [--dry]    [--project F] [--state D] [--as role]';
-const DLV_FLAGS = ['project', 'state', 'as', 'why', 'by', 'commit', 'only', 'executor', 'json!', 'all!', 'due!', 'apply!', 'resolve!', 'dry!'];
+const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | backfill [--apply [--all | --only b1,b2]] [--json] | accept DLV-n --tip <sha> [--why W] | refuse DLV-n --why W [--tip <sha>] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] | recheck [--dry]    [--project F] [--state D] [--as role]';
+const DLV_FLAGS = ['project', 'state', 'as', 'why', 'by', 'commit', 'tip', 'only', 'executor', 'json!', 'all!', 'due!', 'apply!', 'resolve!', 'dry!'];
 function deliverablesCmd(argv, env, out, err) {
   try {
     const flags = {}, pos = [];
@@ -1362,6 +1362,29 @@ function deliverablesCmd(argv, env, out, err) {
       if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
       const e = record(state, { kind: 'deliverable', ev: sub, id, by, data: sub === 'park' ? { why: flags.why } : {} }, { views: false });
       out(`${e.id} ${sub === 'park' ? 'parked' : 'open'}`);
+      return 0;
+    }
+    // hand-landing H1b (DIAG G1 option A; Bors r+ / r-): the controller's verdict at the tip its last DONE left - refuse keeps that tip off
+    // main (the queue holds it; an armed GitHub auto-merge is taken back), accept lands it on a held lane and is what policy.merge.review =
+    // controller waits for. Critique P2: accept names the tip it reviewed (--tip); a newer DONE meanwhile refuses it (exit 3: review again)
+    if (sub === 'accept' || sub === 'refuse') {
+      if (!id) throw new RunError(`${sub} needs a DLV-n`);
+      if (sub === 'accept' && !flags.tip) throw new RunError('accept needs --tip <sha>: the tip you reviewed');
+      if (sub === 'refuse' && !flags.why) throw new RunError('refuse needs --why W');
+      if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
+      if (!KINDS.deliverable.events[sub].roles.includes(by)) throw new RecordError(`role ${by} may not deliverable ${sub} (allowed: ${KINDS.deliverable.events[sub].roles.join(', ')})`, 2);
+      const it = loadDeliverables(state)[id];
+      if (!it) throw new RunError(`no deliverable ${id}`);
+      const tip = doneTipOf(it);
+      if (!tip) { out(`REFUSED: ${id} has no tip recorded at its DONE: nothing to ${sub}`); return 3; }
+      if (flags.tip && !(/^[0-9a-f]{7,40}$/.test(flags.tip) && tip.startsWith(flags.tip))) { out(`REFUSED: ${id}'s DONE tip is ${tip.slice(0, 9)}, not ${flags.tip}: a newer DONE needs a new review`); return 3; }
+      const e = record(state, { kind: 'deliverable', ev: sub, id, by, data: { tip, ...(flags.why ? { why: flags.why } : {}) } }, { views: false });
+      out(`${e.id} ${sub === 'accept' ? 'accepted' : 'refused'} at ${tip.slice(0, 9)}`);
+      const url = sub === 'refuse' ? lastPrUrl(it) : null, pst = url ? readPrs(state)[url]?.state : null;
+      if (url && pst !== 'MERGED' && pst !== 'CLOSED') {   // critique P1: GitHub could merge it before the next tick: its auto-merge is taken back now
+        const h = holdAutoMerge(state, { dlv: id, url, gh: makeGh(), why: verdictHold({ id, done_tip: tip, verdict: verdictOf(loadDeliverables(state)[id]) }).why });
+        out(`${url}: auto-merge off - ${h.why}`);
+      }
       return 0;
     }
     if (sub === 'drop') {   // RM-b-69: the owner does not want the work on main - terminal, ended NOT landed, never asked or merged again

@@ -639,6 +639,10 @@ function cardOf(t, a, ctx) {
   if (t.name === 'norn_pause') return a.mode ? { title: `${PAUSE_MODES[a.mode].label}: ${who}`, text: PAUSE_MODES[a.mode].says } : a.runs ? { title: `Pause ${a.runs.join(', ')} safely`, text: 'Each gets an urgent order: finish the step, commit, hand off and end. Its hand-off waits for your resume.' }
     : a.resume === 'all' ? { title: `Resume all: ${who}`, text: 'The pause is released and every paused hand-off is queued, merges first.' } : { title: `Resume ${a.resume}`, text: 'Its hand-off is queued at the front.' };
   if (t.name === 'norn_settings') return { title: `Change setting ${a.set.key}`, text: settings({ ...a, dry_run: true }, ctx).text };
+  // hand-landing H1b (critique P2): the card names the tip reviewed; the command carries it, so a newer DONE meanwhile is refused, not accepted
+  if (t.name === 'norn_cli' && a.args[0] === 'deliverables' && a.args[1] === 'accept') { const tip = a.args[a.args.indexOf('--tip') + 1];
+    return { title: `Accept ${a.args[2] ?? '?'} at ${String(tip).slice(0, 9)}`, command: 'norn ' + a.args.join(' '),
+      text: `Lands the tip you reviewed, ${tip}, on main: the merge queue merges main in, runs the gate and opens the pull request; GitHub merges it. If a newer DONE moved the tip since, this is refused: review that tip.` }; }
   if (t.name === 'norn_cli') return { title: `norn ${cliPlan(a.args, actOf(ctx)).sub}`, command: 'norn ' + a.args.join(' '),
     text: a.args[0] === 'collide' ? 'A collision remedy above the check-in cell (SPEC 4A.3): applied as the owner.' : a.args.includes('--batching') ? 'The merge-queue kill switch.' : 'Builds and gates a merge batch; its MERGE run moves main.' };
   return { title: t.name, text: clip(JSON.stringify(a), 600) };

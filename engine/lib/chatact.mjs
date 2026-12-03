@@ -54,7 +54,7 @@ const flagOf = (args, f) => { const i = args.indexOf(f); return i >= 0 ? args[i 
 const has = (args, f) => args.includes(f);
 const REC_READ = ['list', 'show', 'views'];
 const REC_ACT = ['add question', 'add decision', 'add lane', 'apply', 'supersede', 'withdraw', 'overrule', 'done', 'revoke', 'park', 'unpark', 'archive', 'unarchive'];
-const DLV_ACT = ['park', 'unpark', 'supersede', 'ask', 'resolve'];
+const DLV_ACT = ['park', 'unpark', 'supersede', 'ask', 'resolve', 'refuse'];   // tier 1; accept is tier 2 (cliPlan)
 // META-CONTROLLER C4 (SPEC sec. 2): a controller's act on a lane holds it this long (a Settings row in C5)
 export const HOLD_MIN = 30;   // the default; Settings chat_hold_min (C5) is read by the MCP server on every act
 export const CLI_ALLOWED = ['instructions suggest', 'instructions confirm', 'instructions apply', 'lane new', 'lane claim', 'lane release', 'mergeq', 'deliverables', 'mail send', 'notify', 'run --queue', 'requeue', 'collide', ...[...REC_READ, ...REC_ACT].map(s => `rec ${s}`)];
@@ -82,7 +82,9 @@ export function cliPlan(args, o = {}) {
   if (c === 'mergeq') return { sub: 'mergeq', tier: has(args, '--run') || has(args, '--batching') ? 2 : has(args, '--update') ? 1 : 0, argv: args };
   if (c === 'deliverables') {
     const sub = s && !s.startsWith('-') ? s : null;
-    if (sub && sub !== 'backfill' && !DLV_ACT.includes(sub)) throw refuse(`deliverables ${sub}`);
+    if (sub && sub !== 'backfill' && sub !== 'accept' && !DLV_ACT.includes(sub)) throw refuse(`deliverables ${sub}`);
+    // hand-landing H1b: accept puts code on main - the owner's tap, and the card names the tip reviewed (critique P2: a newer DONE refuses it)
+    if (sub === 'accept') { if (!/^[0-9a-f]{7,40}$/.test(flagOf(args, '--tip') ?? '')) throw new ActError('norn_cli: norn deliverables accept needs --tip <sha>: the tip you reviewed'); return { sub: 'deliverables accept', tier: 2, argv: args }; }
     return { sub: 'deliverables', tier: !sub || (sub === 'backfill' && !has(args, '--apply')) ? 0 : 1, argv: args };
   }
   if (c === 'mail') { if (s !== 'send') throw refuse(`mail ${s ?? ''}`.trim()); return { sub: 'mail send', tier: 1, argv: args }; }

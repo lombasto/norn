@@ -113,7 +113,7 @@ const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'M
  * One row per deliverable. opts: { stateDir, project, now (ms), git (makeGit()), questions (records items, default loaded) }
  * Row: id, record_state open|parked, state done|merged|installed|unknown (cannot tell), state_word, subject (the tip's), merged_how pr|git|equivalent|ruling,
  * merge_commit, merged_at, merge_pr, merge_latched, unknown_why, ruling (the open Q-n asking the owner), target, at_target, repo, branch, lane, run, delivers, tip,
- * done_utc, days, behind, ahead, native, native_files, park {why, days, expired} | null, superseded {by, why, at} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
+ * done_utc, days, behind, ahead, native, native_files, done_tip, verdict (verdictOf: the controller's accept / refuse at done_tip) | null, park {why, days, expired} | null, superseded {by, why, at} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
  * due (no held PR: DONE past ask_after_h; a held PR: closed without a merge, or stuck),
  * why_not (OVERVIEW-TRUTH 2, dlvwhy.mjs whyNotMerged: a DONE row's reason it is not merged, { kind, text, warn, run?, url? }) | null,
  * pr (the last PR not ended before the last DONE: url, number, state open | approved | closed, since, stuck) | null, prs (every PR, newest first: url, number, run, opened, state, merged_at, closed_at; prsOf),
@@ -122,6 +122,24 @@ const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'M
  */
 /** land-reuse (DEC-b-56): the times of a deliverable's latched `merged` events, every round's (a newer DONE ends the latch, not the merge) */
 export const mergeTimes = it => it.history.filter(h => h.ev === 'merged').map(h => h.data?.merged_at || h.ts);
+/** the tip a deliverable's last DONE left: what the controller reviews (the queue's own update merge moves the branch, never this) */
+export const doneTipOf = it => lastEv(it, ['done'])?.data?.tip || it.data.tip || null;
+/** hand-landing H1b (DIAG G1 option A; Bors r+ / r-): the controller's verdict at the deliverable's done tip { ev: accept | refuse, tip, why,
+ *  by, at } | null - the last accept / refuse recorded at that tip; one at an older tip ended with the DONE that moved it */
+export function verdictOf(it) {
+  const tip = doneTipOf(it), v = tip ? it.history.findLast(h => (h.ev === 'accept' || h.ev === 'refuse') && h.data?.tip === tip) : null;
+  return v ? { ev: v.ev, tip, why: v.data.why ?? null, by: v.by, at: v.ts } : null;
+}
+/** what a verdict keeps off main -> { kind: refused | review, tip, why } | null. row: { id, done_tip, verdict } (a view row, or verdictRow of a
+ *  record); review: policy.merge.review (mergeConfig's cfg.review) - controller = no landing without an accept at the done tip */
+export function verdictHold(row, review = 'none') {
+  if (!row) return null;
+  const v = row.verdict, s7 = s => String(s || '-').slice(0, 7);
+  if (v?.ev === 'refuse') return { kind: 'refused', tip: v.tip, why: `refused by the ${v.by === 'controller' ? 'controller' : 'owner'} at ${s7(v.tip)}: ${v.why}` };
+  if (review === 'controller' && v?.ev !== 'accept') return { kind: 'review', tip: row.done_tip ?? null, why: `waits for the controller's verdict at ${s7(row.done_tip)} (merge.review = controller): norn deliverables accept ${row.id} --tip <sha> or refuse ${row.id} --why W` };
+  return null;
+}
+export const verdictRow = it => ({ id: it.id, done_tip: doneTipOf(it), verdict: verdictOf(it) });
 export function deliverablesView({ stateDir, project = {}, now = Date.now(), git = makeGit(), questions = null, refresh = false } = {}) {
   const t0 = Date.now();
   const cfg = deliverableConfig(project), stuckH = prStuckH(project.policy);
@@ -135,7 +153,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
   const later = items.map(it => {
     const d = it.data, lastDone = lastEv(it, ['done']);
     const doneUtc = lastDone?.data?.done_utc || lastDone?.ts || d.done_utc || it.created;
-    const tipAtDone = lastDone?.data?.tip || d.tip || null;
+    const tipAtDone = doneTipOf(it), verdict = verdictOf(it);
     const target = d.target || (sameRepo(d.repo, cfg.repo) ? cfg.target : 'main');
     const sc = scanner.get(d.repo);
     const j = judge(it, sc, { cfg, git, refresh }), g = j.g, m = j.merge;   // DLV-MERGED-TRUTH: the one rule
@@ -173,7 +191,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const resolve = state !== 'done' || ended ? null : rehearsal && !rehearsal.clean ? { why: `conflict: ${rehearsal.files.join(', ')}` }
       : Number.isFinite(g.behind) && g.behind > cfg.resolve_behind ? { why: `${g.behind} behind main (> ${cfg.resolve_behind})` } : null;
     return { id: it.id, record_state: it.state, state, target, at_target: at_target || ended, repo: fwd(d.repo), branch: d.branch, lane: d.lane ?? null, run: lastDone?.data?.run || d.run || null,
-      delivers: d.delivers ?? g.subject ?? '', subject: g.subject ?? null, tip: g.tip, done_tip: tipAtDone, branch_exists: g.exists ?? null, done_utc: doneUtc, days, behind: g.behind, ahead: g.ahead,
+      delivers: d.delivers ?? g.subject ?? '', subject: g.subject ?? null, tip: g.tip, done_tip: tipAtDone, verdict, branch_exists: g.exists ?? null, done_utc: doneUtc, days, behind: g.behind, ahead: g.ahead,
       native: g.native, native_files: g.native_files, pr, prs: prsOf(it, state === 'merged' || state === 'installed' || !!superseded, prCache, tries), merges: mergeTimes(it), park, asked, due, rehearsal, resolve, ...(superseded ? { superseded } : {}), ...(dropped ? { dropped } : {}),
       merged_how: m?.how ?? null, merge_commit: m?.merge_commit ?? null, merged_at: m?.merged_at ?? null, merge_pr: m?.pr ?? null, merge_latched: !!m?.latched,
       unknown_why: j.unknown, ruling: rulingOf(it.id), ...(reverted ? { reverted } : {}) };
