@@ -2,9 +2,10 @@
 // An audit or design lane's output is files (a report .md, stage briefs, NOTES.md, shots/*.png, data/), not a PR: this module lists them
 // grouped (report / stage briefs / images / data) with the run that wrote each (by its time against the runs' windows), takes the
 // run's 'Summary for the owner' section verbatim (the Findings card), finds every ruling the notes ask of the owner (an 'Open for the
-// owner' / 'Decisions for you' / 'your rulings' / 'owner to decide' section, a STOPPED heading, a 'not queued' brief list - runasks.mjs
-// posts one Inbox question each), reads the CLI's "Background tasks still running ... stopping them" line, and says in words what
-// happens next on a lane whose last run ended (laneNext: one state vocabulary, NEXT_STATES). Pure but for listOutputs (fs.promises).
+// owner' / 'Decisions for you' / 'your rulings' / 'owner to decide' section, an 'Owner-only questions' section (each ask owner_only), a
+// STOPPED heading, a 'not queued' brief list - runasks.mjs posts one Inbox question each), reads the CLI's "Background tasks still
+// running ... stopping them" line, and says in words what happens next on a lane whose last run ended (laneNext: one state vocabulary,
+// NEXT_STATES). Pure but for listOutputs (fs.promises).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fwd } from './config.mjs';
@@ -80,10 +81,15 @@ export function ownerSummary(text) {
 export const summaryLine = text => ownerSummary(text)?.text.split(/\r?\n/).map(l => l.trim()).filter(Boolean).at(-1)?.replace(/^(?:[-*+]|\d+[.)])\s+/, '') ?? null;
 
 // an owner ask, as a heading or as a lead-in line before a list
-export const ASK_RE = /open\s+for\s+the\s+owner|decisions?\s+for\s+(?:you|the\s+owner)|\byour\s+rulings?\b|owner\s+rulings?|rulings?\s+for\s+the\s+owner|owner\s+to\s+decide|questions?\s+for\s+the\s+owner/i;
+export const ASK_RE = /open\s+for\s+the\s+owner|decisions?\s+for\s+(?:you|the\s+owner)|\byour\s+rulings?\b|owner\s+rulings?|rulings?\s+for\s+the\s+owner|owner\s+to\s+decide|questions?\s+for\s+the\s+owner|owner[\s-]+only\s+questions?/i;
 // a heading IS an ask when the phrase leads it ("Open for the owner", "test-governance: owner rulings"), not when it is an aside
 // ("Classify (code, then owner rulings)")
 const ASK_HEAD = new RegExp(`^(?:[\\w.-]+\\s*[:/]\\s*)?(?:\\d+[.)]\\s*)?(?:${ASK_RE.source})`, 'i');
+// inbox-thread S5 (NOTES-D1 DECIDED-7): a run may not file a question (records: controller, checkin, launcher), so its picks for the
+// owner alone are an "Owner-only questions" section and each of its asks carries owner_only (no check-in rules it, DIR-47)
+const ownerOnly = s => (/^owner[\s-]+only/i.test(ASK_RE.exec(s)?.[0] ?? '') ? { owner_only: true } : {});
+// "None new (checklist 5)." / "No open questions." under an ask heading says there is no ask
+const NONE = /^(?:none|nothing|n\/a)\b(?!\s+of\b)|^no\s+(?:new\s+|open\s+|further\s+|other\s+)?(?:owner[\s-]+only\s+)?(?:questions?|asks?|rulings?|decisions?)\b/i;
 // rulings already given are no ask: "Owner rulings (binding)" in a brief, "Owner ruling (Q-12)" (runasks.mjs applyRulings writes it)
 const RULED = /\bbinding\b|\banswered\b|\bapplied\b|\(Q-[\w-]+\)/i;
 const STOPPED = /^STOPPED\b/i, OUTCOME = /^(?:DONE|STOPPED|HANDOFF)\b/i, NOT_QUEUED = /\bnot\s+queued\b/i;
@@ -130,15 +136,15 @@ const inline = (a, head = true) => { const s = a.options ? null : inlineAlts(a.t
   return s ? { ...a, ...(head && s.head ? { words: s.head } : {}), options: s.alts.map(o => ({ ...o, rec: o.key === s.rec })) } : a; };
 const ruling = (section, it) => inline({ kind: 'ruling', section, line: it.line, text: clean(it.text), ...askParts(it.text), ...(it.subs?.length ? { options: altsOf(it.subs) } : {}) });
 /**
- * ownerAsks(text) -> [{ kind: 'ruling' | 'stopped' | 'not-queued', section, line, text, words?, default?, alts?, stage?, briefs? }]
+ * ownerAsks(text) -> [{ kind: 'ruling' | 'stopped' | 'not-queued', section, line, text, words?, default?, alts?, stage?, briefs?, owner_only? }]
  * Every ask a NOTES / MERGE-NOTES / plan text makes of the owner: each top-level item of an ask section (or of the list after an ask
  * lead-in line; a section with no list = one ask; a section with sub-headings = one ask per sub-heading, its list its options; fenced
- * code blocks are no structure), the last outcome heading when it is STOPPED, and each 'not queued' line or section
- * with the brief-*.md files it names.
+ * code blocks are no structure; an ask of an 'Owner-only questions' section or lead-in carries owner_only; a 'None.' body is no ask), the
+ * last outcome heading when it is STOPPED, and each 'not queued' line or section with the brief-*.md files it names.
  */
 export function ownerAsks(text) {
   const lines = unfenced(String(text ?? '').split(/\r?\n/)), heads = headsOf(lines), out = [], seen = new Set();
-  const push = (a) => { const k = `${a.kind}|${a.line}`; if (!seen.has(k)) { seen.add(k); out.push(a); } };
+  const push = (a) => { const k = `${a.kind}|${a.line}`; if (!seen.has(k) && !(a.kind === 'ruling' && NONE.test(a.text))) { seen.add(k); out.push(a); } };
   for (const h of heads) {
     const end = sectionEnd(lines, heads, h);
     if (NOT_QUEUED.test(h.text)) {
@@ -147,18 +153,18 @@ export function ownerAsks(text) {
       continue;
     }
     if (OUTCOME.test(h.text) || !ASK_HEAD.test(h.text) || RULED.test(h.text)) continue;   // a STOPPED heading's ask is the outcome's (below)
-    const subs = heads.filter(x => x.i > h.i && x.i < end), top = Math.min(...subs.map(x => x.level));
+    const subs = heads.filter(x => x.i > h.i && x.i < end), top = Math.min(...subs.map(x => x.level)), only = ownerOnly(h.text);
     if (subs.length) {   // one sub-heading per ask ("### Q1. ..."): its top-level list items are its options, its prose its text
       for (const s of subs.filter(x => x.level === top)) {
         const send = sectionEnd(lines, heads, s), its = listItems(lines, s.i + 1, send, false), words = s.text.replace(QKEY, '').trim();
         const prose = clean([words, ...lines.slice(s.i + 1, send).filter(l => l.trim() && !ITEM.test(l) && !/^\s/.test(l) && !HEAD.test(l))].join(' '));
-        push(inline({ kind: 'ruling', section: h.text, line: s.i + 1, text: prose, ...askParts(prose), words, ...(its.length ? { options: altsOf(its.map(it => it.text)) } : {}) }, false));
+        push(inline({ kind: 'ruling', section: h.text, line: s.i + 1, text: prose, ...askParts(prose), words, ...(its.length ? { options: altsOf(its.map(it => it.text)) } : {}), ...only }, false));
       }
       continue;
     }
     const items = listItems(lines, h.i + 1, end);
-    if (items.length) for (const it of items) push(ruling(h.text, it));
-    else { const body = clean(lines.slice(h.i + 1, end).join(' ')); if (body) push(inline({ kind: 'ruling', section: h.text, line: h.i + 1, text: body, ...askParts(body) })); }
+    if (items.length) for (const it of items) push({ ...ruling(h.text, it), ...only });
+    else { const body = clean(lines.slice(h.i + 1, end).join(' ')); if (body) push(inline({ kind: 'ruling', section: h.text, line: h.i + 1, text: body, ...askParts(body), ...only })); }
   }
   const outcome = heads.filter(h => OUTCOME.test(h.text)).at(-1);   // a STOPPED a later DONE / HANDOFF heading answered is no ask
   if (outcome && STOPPED.test(outcome.text)) {
@@ -171,7 +177,7 @@ export function ownerAsks(text) {
     if (NOT_QUEUED.test(own)) { const briefs = [...new Set(own.match(BRIEF_NAME) || [])]; if (briefs.length) push({ kind: 'not-queued', section: clean(own).slice(0, 80), line: i + 1, text: clean(own), briefs }); return; }
     if (ITEM.test(l) || !ASK_RE.test(l) || !/:\s*$/.test(l)) return;
     const h = heads.filter(x => x.i < i).at(-1), end = h ? sectionEnd(lines, heads, h) : lines.length;
-    for (const it of listItems(lines, i + 1, end)) push(ruling(clean(l).replace(/:\s*$/, '').slice(0, 120), it));
+    for (const it of listItems(lines, i + 1, end)) push({ ...ruling(clean(l).replace(/:\s*$/, '').slice(0, 120), it), ...ownerOnly(l) });
   });
   return out.sort((a, b) => a.line - b.line);
 }

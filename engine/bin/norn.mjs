@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // norn CLI (META-GENERAL-DESIGN 3.5). S1: `norn rec` - the only writer of records.jsonl.
 // State dir: --state <dir> or env META_STATE. Role: --as <role> or env META_ROLE. Run id: env META_RUN_ID.
-// Exit: 0 ok, 1 integrity / lock / refused view (`rec views`), 2 invalid input (with a usage line).
+// Exit: 0 ok, 1 integrity / lock / refused view (`rec views`), 2 invalid input (the usage, then the error as the last line) or a
+// refusal by state, role or existence (the error alone; clierr.mjs).
 import '../lib/gitprof.mjs';   // first: NORN_GIT_PROFILE=<file> counts every git call of this process (git-perf S1); unset, a no-op
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +10,8 @@ import { inScope } from '../lib/ready.mjs';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { qShown } from '../lib/qshown.mjs';
-import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE } from '../lib/records.mjs';
+import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE, SEEN_MIN, isoSec } from '../lib/records.mjs';
+import { unanswered } from '../lib/qthread.mjs';
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
 import { timeServer, timeProcess } from '../lib/codetime.mjs';
@@ -59,7 +61,7 @@ import { tick, quietFlag } from '../lib/tick.mjs';
 import { POLICY_DEFAULTS, withDefaults, applySettings, floorChanges, merged, split, writeBudget, capsMissing, slopOn, syncPolicy } from '../lib/policy.mjs';
 import { CLASS_LABELS } from '../lib/workclass.mjs';
 import { adapterFor, schedState, liveName, schedApply } from '../lib/sched/index.mjs';
-import { serve, refusal, order } from '../lib/mcp.mjs';
+import { serve, refusal, order, OWNER_WROTE } from '../lib/mcp.mjs';
 import { installPlan, applyPlan, FAMILIES } from '../lib/harness.mjs';
 import { writeDash, clearDash, dashRestart, DashError } from '../lib/dashlive.mjs';
 import { remoteSetup, remoteOff } from '../lib/remote.mjs';
@@ -103,6 +105,7 @@ import { speedReport, formatSpeed } from '../lib/speed.mjs';
 import { slopCmd } from '../lib/slop/cli.mjs';
 import { testsCmd } from '../lib/testscli.mjs';
 import { codeCmd } from '../lib/codecli.mjs';
+import { fail } from '../lib/clierr.mjs';
 import { normPath, pathsWarning } from '../lib/declinks.mjs';
 import { findingLine, slopHolds, slopChecks } from '../lib/slop/host.mjs';
 import { writeWaiverFile, WAIVER_FILE } from '../lib/slop/waivers.mjs';
@@ -119,13 +122,14 @@ import { PAUSE_MODES, pauseFiles, readPause } from '../lib/pausemode.mjs';
 
 const USAGE = {
   'add question': 'norn rec add question --lane L --title T [--body TEXT | --body-file F] [--from-source "<file>#<section>"] [--option "key|text|cost"]... [--recommend "key|why"] [--class i..v] [--blocks a,b] [--source S] [--owner-only] [--new]    (list every real alternative - 3-4 where they exist; never trim to two, never pad with a fake one. --from-source copies every alternative the section lists, verbatim, and records the file + section; an --option next to it is marked "added by <you>". exit 3 = the lane has an open question from the same file + section: supersede that one, or --new to post it anyway)',
-  'add decision': 'norn rec add decision --lane L --question Q --choice C --why W [--cost C] [--source S] [--answers Q-n --owner-words "<owner words, verbatim>" | --not-an-answer] [--notify] [--on-runs RUN-1,RUN-2] [--paths a/b.mjs,c] [--approach-review RM-n]    (exit 3 = an owner pick on a lane with an open Q: name it with --answers, or --not-an-answer)',
+  'add decision': 'norn rec add decision --lane L --question Q --choice C --why W [--cost C] [--source S] [--answers Q-n --owner-words "<owner words, verbatim>" [--reply T] | --not-an-answer] [--notify] [--on-runs RUN-1,RUN-2] [--paths a/b.mjs,c] [--approach-review RM-n]    (exit 3 = an owner pick on a lane with an open Q: name it with --answers, or --not-an-answer; --reply T = your reply in the thread of that Q, written before the answer in the same act)',
   'add directive': 'norn rec add directive --text T --via dashboard|talk|chat [--scope a,b] [--paths a/b.mjs,c] [--expires UTC] [--new]    (owner contexts only; exit 3 = it restates an active DIR: supersede that one, or --new to create anyway)',
   'add waiver': 'norn rec add waiver --rule K2 --scope <fingerprint | path glob> --why W [--until ISO] [--q Q-n]    (owner / controller: a slop finding that may stay; a check-in only with --q, the answered Q whose ruling is the waiver)',
   'add lane': 'norn rec add lane --name N [--worktree W] [--notes F] [--branch B] [--brief-dir D] [--stage STAGE] [--round-estimate R] [--executor-hint E] [--item RM-n (links lane:N to the roadmap item)]',
   answer: 'norn rec answer Q-n --text "<owner words>" --via dashboard|chat [--choice key]  |  norn rec answer Q-n --from DEC-m (the owner words the DEC recorded; + apply)  |  norn rec answer --each "Q-50=a,Q-51=b" --text "<owner words>" --via chat',
   say: 'norn rec say Q-n --text "<owner words>" --via dashboard|chat    (the owner message on an open Q: the Q stays open, the controller replies in its thread)',
-  reply: 'norn rec reply Q-n --text T [--option "key|text|cost"]... [--recommend "key|why"] [--propose "key|ruling"]    (the controller in the thread of a Q: --option revises the whole option list, --propose = a ruling from the owner words the owner confirms with one tap; key may be empty)',
+  reply: 'norn rec reply Q-n --text T [--option "key|text|cost"]... [--recommend "key|why"] [--propose "key|ruling"]    (the controller in the thread of a Q: --option revises the whole option list, --propose = a ruling from the owner words the owner confirms with one tap; key may be empty. On an answered / applied Q: --text only, the closing note)',
+  seen: 'norn rec seen Q-n [--seq N]    (the controller / a check-in, FIRST when it takes an owner message in a thread: marks the newest waiting message (or #N) seen - the Inbox says who saw it; while the mark is fresh, policy.inbox.seen_min (10 min), a reply by another writer is refused with exit 5; your reply ends it)',
   apply: 'norn rec apply Q-n --refs DEC-n,RUN-n',
   'not-an-answer': 'norn rec not-an-answer DEC-m --q Q-n [--why W]    (the DEC is not the answer to Q-n: the digest / Inbox stop pointing at it)',
   supersede: 'norn rec supersede ID --by ID --why W',
@@ -145,17 +149,21 @@ const USAGE = {
 const COMMON = ['state', 'project', 'as'];
 const FLAGS = {
   'add question': ['lane', 'title', 'body', 'body-file', 'from-source', 'option*', 'recommend', 'class', 'blocks', 'source', 'owner-only!', 'new!'],
-  'add decision': ['lane', 'question', 'choice', 'why', 'cost', 'source', 'answers', 'owner-words', 'not-an-answer!', 'notify!', 'on-runs', 'paths', 'approach-review'],
+  'add decision': ['lane', 'question', 'choice', 'why', 'cost', 'source', 'answers', 'owner-words', 'reply', 'not-an-answer!', 'notify!', 'on-runs', 'paths', 'approach-review'],
   'add directive': ['text', 'via', 'scope', 'paths', 'expires', 'new!'],
   'add waiver': ['rule', 'scope', 'why', 'until', 'q'],
   'add lane': ['name', 'worktree', 'notes', 'branch', 'brief-dir', 'stage', 'round-estimate', 'executor-hint', 'item'],
-  answer: ['text', 'via', 'choice', 'each', 'from'], say: ['text', 'via'], reply: ['text', 'option*', 'recommend', 'propose'], apply: ['refs'], 'not-an-answer': ['q', 'why'], supersede: ['by', 'why'], withdraw: ['why'], reopen: [],
+  answer: ['text', 'via', 'choice', 'each', 'from'], say: ['text', 'via'], reply: ['text', 'option*', 'recommend', 'propose'], seen: ['seq'], apply: ['refs'], 'not-an-answer': ['q', 'why'], supersede: ['by', 'why'], withdraw: ['why'], reopen: [],
   overrule: ['text', 'rework-lane'], done: ['refs'], revoke: [], park: ['why', 'q'], unpark: [], archive: [], unarchive: [],
   list: ['open!', 'kind', 'lane', 'json!'], show: ['json!', 'full!'], views: [],
 };
-const ALL_USAGE = 'usage: norn rec <add question|add decision|add directive|add lane|add waiver|answer|say|reply|apply|not-an-answer|supersede|withdraw|reopen|overrule|done|revoke|park|unpark|archive|unarchive|list|show|views> ...';
+const ALL_USAGE = 'usage: norn rec <add question|add decision|add directive|add lane|add waiver|answer|say|reply|seen|apply|not-an-answer|supersede|withdraw|reopen|overrule|done|revoke|park|unpark|archive|unarchive|list|show|views> ...';
 
 class Usage extends Error { constructor(msg, cmd) { super(msg); this.cmd = cmd; } }
+// inbox-thread S1b: a RecordError is a refusal by state, role, existence or the current options - no fault of the command line, so the
+// error stands alone - unless records.mjs marked it a shape error (a missing or malformed value: the usage lists the flags); a RunRefused
+// (a full cap, a held lock) is a refusal too
+const shapeUsage = (e, usage) => ((e instanceof RecordError && !e.shape) || e instanceof RunRefused ? null : usage);
 
 // META-UX-BUILD S7: `rec show` without --full - a long id list (a Fix all directive holds hundreds) = its first ids + a count, a long
 // text = its head + a count; a check-in reads what the record is, never the whole list
@@ -224,7 +232,7 @@ function addData(what, f, cmd, by) {
     const body = f['body-file'] !== undefined ? fs.readFileSync(f['body-file'], 'utf8') : f.body;
     return drop({ title: f.title, lane: f.lane, body, options, recommend, class: f.class, blocks: csv(f.blocks) || [], source, origin, owner_only: f['owner-only'] ? true : undefined });
   }
-  if (what === 'decision') return drop({ lane: f.lane, question: f.question, choice: f.choice, why: f.why, cost: f.cost, source: f.source, answers: f.answers, owner_words: f['owner-words'], not_an_answer: f['not-an-answer'] ? true : undefined, notify: f.notify ? true : undefined, on_runs: csv(f['on-runs']), paths: repoCsv(f.paths), approach_review: f['approach-review'] });
+  if (what === 'decision') return drop({ lane: f.lane, question: f.question, choice: f.choice, why: f.why, cost: f.cost, source: f.source, answers: f.answers, owner_words: f['owner-words'], reply: f.reply, not_an_answer: f['not-an-answer'] ? true : undefined, notify: f.notify ? true : undefined, on_runs: csv(f['on-runs']), paths: repoCsv(f.paths), approach_review: f['approach-review'] });
   if (what === 'directive') return drop({ text: f.text, via: f.via, scope: csv(f.scope), paths: repoCsv(f.paths), expires_utc: f.expires });
   if (what === 'waiver') return drop({ rule: f.rule, scope: f.scope, why: f.why, until: f.until, q: f.q });
   if (what === 'lane') return drop({ name: f.name, worktree: f.worktree, notes: f.notes, branch: f.branch, brief_dir: f['brief-dir'], stage: f.stage, round_estimate: f['round-estimate'], executor_hint: f['executor-hint'] });
@@ -240,6 +248,7 @@ function eventData(ev, f, by) {
       if (f.propose !== undefined) { const i = f.propose.indexOf('|'); if (i < 0) throw new Usage('--propose must be "key|ruling" (key may be empty)', 'reply'); propose = drop({ key: f.propose.slice(0, i).trim() || undefined, text: f.propose.slice(i + 1).trim() }); }
       return drop({ text: f.text, options: f.option ? optionsOf(f, 'reply') : undefined, recommend: recommendOf(f, 'reply', by), propose });
     }
+    case 'seen': return drop({ seq: f.seq === undefined ? undefined : Number(f.seq) });
     case 'not-an-answer': return drop({ q: f.q, why: f.why });
     case 'apply': case 'done': return drop({ refs: csv(f.refs) });
     case 'supersede': return drop({ by: f.by, why: f.why });
@@ -322,7 +331,7 @@ function migrateCmd(argv, env, out, err) {
     out(res.table.trimEnd());
     return 0;
   } catch (e) {
-    if (e instanceof MigrationError || (e instanceof RecordError && e.code === 2) || e.code === 'ENOENT') { err('error: ' + e.message); err(MIGRATE_USAGE); return 2; }
+    if (e instanceof MigrationError || (e instanceof RecordError && e.code === 2) || e.code === 'ENOENT') return fail(err, e.message, shapeUsage(e, MIGRATE_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -405,9 +414,7 @@ function setupCmd(argv, env, out, err) {
     return projectAdd(rest[1], { env, out, err });
   } catch (e) {
     if (!(e instanceof SetupError || e instanceof ConfigError)) throw e;
-    err('error: ' + e.message);
-    if ((e.code ?? 2) === 2) err('usage: ' + SETUP_USAGE[cmd]);
-    return e.code ?? 2;
+    return fail(err, e.message, (e.code ?? 2) === 2 && SETUP_USAGE[cmd], e.code ?? 2);
   }
 }
 
@@ -642,7 +649,7 @@ function runCmd(argv, env, out, err) {
     return 0;
   } catch (e) {
     if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + (cmd === 'run' ? RUN_SHORT : RUN_USAGE[cmd] || RUN_USAGE.run)); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, cmd === 'run' ? RUN_SHORT : RUN_USAGE[cmd] || RUN_USAGE.run));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -906,7 +913,7 @@ function s5Cmd(argv, env, out, err) {
     if (!flags.json) for (const i of items) out(`${i.id}  ${i.state}  ${col3(i)}  ${clo[i.id]?.state ?? '-'}  ${i.data.lane ?? '-'}  ${i.data.executor ?? i.data.kind}  ${i.data.notes ?? i.data.final ?? ''}${i.home ? `  on ${i.home}` : ''}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + S5_USAGE[cmd]); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, S5_USAGE[cmd]));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -924,7 +931,7 @@ function dashCmd(argv, env, out, err) {
     else if (a === '--open') o.open = o.open ?? true;
     else if (a === '--port' && /^\d+$/.test(argv[i + 1] || '')) o.port = Number(argv[++i]);
     else if (a === '--project' && i + 1 < argv.length) o.projects.push(argv[++i]);
-    else { err('error: unexpected ' + a); err(DASH_USAGE); return 2; }
+    else return fail(err, 'unexpected ' + a, DASH_USAGE);
   }
   const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json');
   if (!fs.existsSync(mf)) { err('error: no machine.json: run norn setup'); return 1; }
@@ -971,14 +978,14 @@ function dashCmd(argv, env, out, err) {
 const REMOTE_USAGE = 'usage: norn remote setup [--apply] [--host <pc>.<tailnet>.ts.net] [--login <you>]    (checks for tailscale and prints each command + what it does; only --apply runs "tailscale serve --bg http://127.0.0.1:<dash.port>" and writes machine.json dash.remote)\n       norn remote off [--apply]    (prints, and with --apply runs, "tailscale serve --https=443 off" and sets dash.remote.enabled false)';
 function remoteCmd(argv, env, out, err) {
   const [sub, ...rest] = argv;
-  if (!['setup', 'off'].includes(sub)) { err(REMOTE_USAGE); return 2; }
+  if (!['setup', 'off'].includes(sub)) return fail(err, sub ? `unknown remote subcommand ${sub}` : 'missing subcommand', REMOTE_USAGE);
   if (rest.some(a => /funnel/i.test(a))) { err('error: Tailscale Funnel puts the dashboard on the public internet - refused (a page that starts agents on this PC stays inside your own tailnet)'); return 2; }
   const o = { apply: false, host: null, login: null };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--apply') o.apply = true;
     else if (sub === 'setup' && (a === '--host' || a === '--login') && rest[i + 1]) o[a.slice(2)] = rest[++i];
-    else { err('error: unexpected ' + a); err(REMOTE_USAGE); return 2; }
+    else return fail(err, 'unexpected ' + a, REMOTE_USAGE);
   }
   const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json');
   if (!fs.existsSync(mf)) { err('error: no machine.json: run norn setup'); return 1; }
@@ -988,7 +995,7 @@ function remoteCmd(argv, env, out, err) {
 }
 // keep = `norn dash --background`: the recorded dashboard answering stays; else it starts as restart starts it (detached, hidden)
 function dashRestartCmd(argv, env, out, err, { keep = false } = {}) {
-  if (argv.length) { err('error: unexpected ' + argv[0]); err(DASH_USAGE); return 2; }
+  if (argv.length) return fail(err, 'unexpected ' + argv[0], DASH_USAGE);
   const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json');
   if (!fs.existsSync(mf)) { err('error: no machine.json: run norn setup'); return 1; }
   let machine;
@@ -1003,7 +1010,7 @@ function dashRestartCmd(argv, env, out, err, { keep = false } = {}) {
 }
 function smokeCmd(argv, env, out, err) {
   const bad = argv.find(a => !['--keep', '--update-goldens'].includes(a));
-  if (bad) { err('error: unexpected ' + bad); err('usage: norn smoke [--keep] [--update-goldens]'); return 2; }
+  if (bad) return fail(err, 'unexpected ' + bad, 'norn smoke [--keep] [--update-goldens]');
   import('../lib/smoke.mjs').then(({ smoke }) => smoke({ out, err, keep: argv.includes('--keep'), update: argv.includes('--update-goldens') }))
     .then(c => { process.exitCode = c; }, e => { err(e.stack); process.exitCode = 1; });
   return undefined;
@@ -1035,7 +1042,7 @@ function billingCmd(argv, env, out, err) {
     if (isApi(B) && usdCap(B) === null) out('note: no daily $ cap - only the worker cap limits spend (norn billing api --usd-per-day N)');
     return 0;
   } catch (e) {
-    if (e instanceof Usage || e instanceof ConfigError) { err('error: ' + e.message); err(BILLING_USAGE); return 2; }
+    if (e instanceof Usage || e instanceof ConfigError) return fail(err, e.message, BILLING_USAGE);
     throw e;
   }
 }
@@ -1078,7 +1085,7 @@ function calibCmd(argv, env, out, err) {
     out(`estimated weekly now ~${est.weekly.toFixed(1)} % (${est.inWeek ? `calib ${pct} %` : 'new week: base 0 %'})`);
     return 0;
   } catch (e) {
-    if (e instanceof Usage || e instanceof ConfigError) { err('error: ' + e.message); err(CALIB_USAGE); return 2; }
+    if (e instanceof Usage || e instanceof ConfigError) return fail(err, e.message, CALIB_USAGE);
     throw e;
   }
 }
@@ -1101,10 +1108,10 @@ function notifyCmd(argv, env, out, err) {
         else if (r.batched && !r.flushed) out('notify: batched (fyi) - leaves in the next FYI digest notice');
         else out((r.sent ? `notify: sent via ${r.backend}` : 'notify: backend none (machine.json has no notify opt-in) - recorded, nothing sent') + (r.flushed ? ` (digest of ${r.flushed} FYI)` : ''));
         process.exitCode = 0; },
-        e => { err('error: ' + e.message); if ((e.code ?? 1) === 2) err(NOTIFY_USAGE); process.exitCode = e.code ?? 1; });
+        e => { process.exitCode = fail(err, e.message, (e.code ?? 1) === 2 && NOTIFY_USAGE, e.code ?? 1); });
     return undefined;
   } catch (e) {
-    if (e instanceof Usage || e instanceof ConfigError) { err('error: ' + e.message); err(NOTIFY_USAGE); return 2; }
+    if (e instanceof Usage || e instanceof ConfigError) return fail(err, e.message, NOTIFY_USAGE);
     throw e;
   }
 }
@@ -1135,8 +1142,8 @@ function mergeBriefCmd(argv, env, out, err) {
     out(`merge-brief -> ${fwd(path.resolve(f.out))} (${f.sha ? `staged ${f.sha.slice(0, 7)}, lane worktree untouched; ` : ''}shots ${f.ui ? shotsMode(p) : 'none: no UI change'})`);
     return 0;
   } catch (e) {
-    err('error: ' + e.message); err(MERGE_USAGE);
-    return e instanceof Usage || e instanceof ConfigError ? 2 : 1;
+    const c = e instanceof Usage || e instanceof ConfigError ? 2 : 1;
+    return fail(err, e.message, c === 2 && MERGE_USAGE, c);   // a failed merge (exit 1) is no fault of the command line
   }
 }
 
@@ -1157,8 +1164,8 @@ function mergeLandCmd(argv, env, out, err) {
     for (const r of rs) out(prLine(r));
     return rs.every(r => r.status !== 'refused') ? LAND_EXIT.opened : LAND_EXIT.refused;
   } catch (e) {
-    err('error: ' + e.message); err(LAND_USAGE);
-    return e instanceof Usage || e instanceof ConfigError ? 2 : 1;
+    const c = e instanceof Usage || e instanceof ConfigError ? 2 : 1;
+    return fail(err, e.message, c === 2 && LAND_USAGE, c);
   }
 }
 
@@ -1193,7 +1200,7 @@ function mcpCmd(argv, env, out, err) {
     serve({ state, project, profile: f.profile, client, env, cli: main }).then(c => { process.exitCode = c; });
     return undefined;
   } catch (e) {
-    if (e instanceof Usage || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + H1_USAGE.mcp); return 2; }
+    if (e instanceof Usage || e instanceof ConfigError) return fail(err, e.message, H1_USAGE.mcp);
     throw e;
   }
 }
@@ -1208,7 +1215,7 @@ function harnessCmd(argv, env, out, err) {
     out(`${f['dry-run'] ? 'would register' : 'registered'} MCP server "${plan.name}" (${f.profile || 'controller'}) for ${plan.family}`);
     return 0;
   } catch (e) {
-    if (e instanceof Usage || !(e.status || e.code)) { err('error: ' + e.message); err('usage: ' + H1_USAGE.harness); return 2; }
+    if (e instanceof Usage || !(e.status || e.code)) return fail(err, e.message, H1_USAGE.harness);
     err('error: ' + e.message); return 1;
   }
 }
@@ -1232,7 +1239,7 @@ function executorsCmd(argv, env, out, err) {
     }
     return 0;
   } catch (e) {
-    if (e instanceof Usage || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + EXECUTORS_USAGE); return 2; }
+    if (e instanceof Usage || e instanceof ConfigError) return fail(err, e.message, EXECUTORS_USAGE);
     throw e;
   }
 }
@@ -1279,7 +1286,7 @@ function delegateCmd(argv, env, out, err) {
     return w.code;
   } catch (e) {
     if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + DELEGATE_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, DELEGATE_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -1321,7 +1328,7 @@ function askCmd(argv, env, out, err) {
     return w.code;
   } catch (e) {
     if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + ASK_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, ASK_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -1442,7 +1449,7 @@ function deliverablesCmd(argv, env, out, err) {
     }
     throw new RunError(`unknown subcommand ${sub}`);
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + DLV_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, DLV_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -1457,13 +1464,13 @@ function laneCmd(argv, env, out, err) {
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (!a.startsWith('--')) { pos.push(a); continue; }
-    if (!allowed.includes(a.slice(2)) || i + 1 >= rest.length) { err(`error: ${i + 1 >= rest.length && allowed.includes(a.slice(2)) ? `${a} needs a value` : `unknown flag ${a}`}`); err('usage: ' + usage); return 2; }
+    if (!allowed.includes(a.slice(2)) || i + 1 >= rest.length) return fail(err, i + 1 >= rest.length && allowed.includes(a.slice(2)) ? `${a} needs a value` : `unknown flag ${a}`, usage);
     f[a.slice(2)] = rest[++i];
   }
   if (sub === 'claim' || sub === 'release') return laneHold(sub, pos, f, env, out, err);
-  if (sub !== 'new' || pos.length !== 1) { err(sub !== 'new' ? `error: ${sub ? `unknown lane subcommand ${sub}` : 'missing subcommand'}` : 'error: lane new needs one lane name'); err('usage: ' + LANE_USAGE); return 2; }
+  if (sub !== 'new' || pos.length !== 1) return fail(err, sub !== 'new' ? (sub ? `unknown lane subcommand ${sub}` : 'missing subcommand') : 'lane new needs one lane name', LANE_USAGE);
   const pf = f.project || env.META_PROJECT;
-  if (!pf) { err('error: no project: pass --project <project.json>'); err('usage: ' + LANE_USAGE); return 2; }
+  if (!pf) return fail(err, 'no project: pass --project <project.json>', LANE_USAGE);
   try {
     const p = loadProject(pf), name = pos[0];
     const r = newLane(p, { name, task: f.task, by: f.as || 'owner' });
@@ -1481,9 +1488,9 @@ function laneCmd(argv, env, out, err) {
 
 // META-CONTROLLER C4 (SPEC sec. 2): norn lane claim / release - the hold as a record (the controller or the owner; never a check-in)
 function laneHold(sub, pos, f, env, out, err) {
-  if (pos.length !== 1) { err(`error: lane ${sub} needs one lane name`); err('usage: ' + LANE_HOLD_USAGE); return 2; }
+  if (pos.length !== 1) return fail(err, `lane ${sub} needs one lane name`, LANE_HOLD_USAGE);
   const min = f.min === undefined ? 30 : Number(f.min);
-  if (!(Number.isFinite(min) && min > 0 && min <= 24 * 60)) { err('error: --min must be minutes, 1..1440'); err('usage: ' + LANE_HOLD_USAGE); return 2; }
+  if (!(Number.isFinite(min) && min > 0 && min <= 24 * 60)) return fail(err, '--min must be minutes, 1..1440', LANE_HOLD_USAGE);
   try {
     const { state } = where(f, env), by = f.as || env.META_ROLE || 'owner', id = laneId(pos[0], state);
     const data = { ...(f.why ? { why: f.why } : {}), ...(f.via ? { via: f.via } : {}) };
@@ -1493,7 +1500,7 @@ function laneHold(sub, pos, f, env, out, err) {
     out(sub === 'claim' ? `${id} held by ${holdWho(h)} until ${hhmm(h.until)} (${min} min): check-ins skip it` : `${id} released: the check-ins may act on it again`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + LANE_HOLD_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, LANE_HOLD_USAGE);
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -1692,16 +1699,18 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
       if (pos.length) throw new Usage(`unexpected ${pos[0]}`, cmd);
       const kind = flags.kind && kindNamed(flags.kind);
       if (kind && !KINDS[kind]) throw new Usage(`--kind must be Q|DEC|DIR|L|RUN`, cmd);
-      const v = st(), shown = i => (i.kind === 'question' ? { shown: qShown(v, i) } : {});   // answer-pending: a question's words on this home
+      // answer-pending: a question's words on this home; inbox-thread S4: owner_wrote = its owner messages no reply has followed, marked
+      // with the controller's to-do words (mcp.mjs OWNER_WROTE) - never "waiting", which names an answer waiting for its home
+      const v = st(), shown = i => (i.kind === 'question' ? { shown: qShown(v, i), owner_wrote: unanswered(i).length } : {});
       const items = Object.values(v.items).filter(i => (!kind || i.kind === kind) && (!flags.lane || i.data.lane === flags.lane || i.id === laneId(flags.lane, state)) && (!flags.open || isOpen(i))).sort(order);
-      if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => ({ ...i, ...shown(i) })), null, 1));
-      else for (const i of items) out(`${i.id}\t${shown(i).shown?.short ?? i.state}${i.review ? ' reviewed' : ''}\t${i.data.lane ?? ''}\t${title(i)}`.replace(/\t/g, '  '));
+      if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => ({ ...i, ...shown({ ...i, history }) })), null, 1));
+      else for (const i of items) { const s = shown(i); out(`${i.id}\t${s.shown?.short ?? i.state}${s.owner_wrote ? ` - ${OWNER_WROTE}` : ''}${i.review ? ' reviewed' : ''}\t${i.data.lane ?? ''}\t${title(i)}`.replace(/\t/g, '  ')); }
       return 0;
     }
     if (cmd === 'show') {
       if (pos.length !== 1) throw new Usage('show needs one ID', cmd);
       const v = st(), it = v.items[pos[0]];
-      if (!it) throw new Usage(`${pos[0]} does not exist`, cmd);
+      if (!it) throw new RecordError(`${pos[0]} does not exist`, 2);   // a refusal by existence: no usage (S1b)
       const sh = it.kind === 'question' ? qShown(v, it) : null;   // answer-pending: answered here and waiting for its home, or refused there
       if (flags.json) out(JSON.stringify(sh ? { ...it, shown: sh } : it, null, 1));
       else {
@@ -1737,9 +1746,14 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
       if (!kind) throw new Usage(`${pos[0]} is not a record id (Q-n, DEC-n, DIR-n, L:name)`, cmd);
       ev = { kind, ev: cmd === 'not-an-answer' ? 'notanswer' : cmd, id: pos[0], by, data: eventData(cmd, flags, by) };
     }
+    if (cmd === 'seen') {   // inbox-thread S3: the newest waiting message unless --seq; the lease from this project's policy.inbox.seen_min
+      const q = st().items[ev.id], w = q?.kind === 'question' ? unanswered(q) : [];
+      if (q && !w.length && ev.data.seq === undefined) throw new RecordError(`${ev.id} is ${q.state}: no owner message waits for a reply in its thread`, 2);
+      ev.data = { seq: ev.data.seq ?? w.at(-1)?.seq, until: isoSec(new Date(Date.now() + Number(project?.policy?.inbox?.seen_min ?? SEEN_MIN) * 60000)) };
+    }
     if (flags.item) {   // META-ROADMAP S3: --item RM-n (add lane only) - checked before the lane exists
-      try { openItem(state, flags.item); } catch (x) { throw new Usage(x.message, cmd); }
-      if (!KINDS.item.events.link.roles.includes(by)) throw new Usage(`role ${by} may not link roadmap items`, cmd);
+      try { openItem(state, flags.item); } catch (x) { throw new RecordError(x.message, 2); }   // existence / state, role: refusals (S1b)
+      if (!KINDS.item.events.link.roles.includes(by)) throw new RecordError(`role ${by} may not link roadmap items`, 2);
     }
     if (cmd === 'add directive') {   // gap #5: a restatement of an active directive is refused (exit 3) unless --new; --new keeps the pair out of the digest
       const dup = dupOf(st().items, ev.data.text ?? '');
@@ -1760,13 +1774,9 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
     if (cmd === 'add decision' || cmd === 'add directive') { const w = pathsWarning(e.id, ev.data, project?.root ? projectHome(project) : process.cwd()); if (w) err(w); }   // RM-a-58: names files, states none
     return 0;
   } catch (e) {
-    if (e instanceof Usage || (e instanceof RecordError && e.code === 2)) {
-      err('error: ' + e.message);
-      err(cmd && USAGE[cmd] ? 'usage: ' + USAGE[cmd] : ALL_USAGE);
-      return 2;
-    }
+    if (e instanceof Usage || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, cmd && USAGE[cmd] || ALL_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
-    if (e.code === 'ENOENT') { err('error: ' + e.message); err(cmd && USAGE[cmd] ? 'usage: ' + USAGE[cmd] : ALL_USAGE); return 2; }
+    if (e.code === 'ENOENT') return fail(err, e.message, cmd && USAGE[cmd] || ALL_USAGE);
     throw e;
   }
 }
@@ -1832,7 +1842,7 @@ function mergeqCmd(argv, env, out, err) {
     for (const h of q.held) out(`HELD ${h.id} ${h.branch}: ${h.why}`);   // META-CATCH S2: a look item's row waits for its picture proof
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + MQ_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, MQ_USAGE);
     throw e;
   }
 }
@@ -1854,7 +1864,7 @@ function readyCmd(argv, env, out, err) {
     if (!rows.length) out('no queued run');
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + READY_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, READY_USAGE);
     throw e;
   }
 }
@@ -1878,7 +1888,7 @@ function planCmd(argv, env, out, err) {
     out(flags.json ? JSON.stringify(p, null, 1) : formatPlan(p));
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + PLAN_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, PLAN_USAGE);
     throw e;
   }
 }
@@ -1928,7 +1938,7 @@ function instructionsCmd(argv, env, out, err) {
     out(flags.json ? JSON.stringify(v, null, 1) : formatInstructions(v));
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError) { err('error: ' + e.message); err('usage: ' + INS_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError) return fail(err, e.message, shapeUsage(e, INS_USAGE));
     throw e;
   }
 }
@@ -1958,7 +1968,7 @@ function critiqueCmd(argv, env, out, err) {
     out(`${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} review of ${it.id} (${plan}): ${o.executor}${o.agent ? ' ' + o.agent : ''} ${o.model ?? '-'} ${o.effort ?? '-'}, read-only; findings -> ${files.findings}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) { err('error: ' + e.message); err('usage: ' + CRITIQUE_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) return fail(err, e.message, shapeUsage(e, CRITIQUE_USAGE));
     throw e;
   }
 }
@@ -2005,7 +2015,7 @@ function auditCmd(argv, env, out, err) {
     out(`${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} audit of ${project.name}: ${scope.length} steering files, read-only, ${AUDIT_MODEL} ${AUDIT_EFFORT}; report -> ${notes.replace(/\\/g, '/')}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) { err('error: ' + e.message); err('usage: ' + AUDIT_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) return fail(err, e.message, shapeUsage(e, AUDIT_USAGE));
     throw e;
   }
 }
@@ -2052,7 +2062,7 @@ function fixCmd(argv, env, out, err) {
     out(flags.json ? JSON.stringify(msg) : `${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} fixer of ${id}: ${rows.length} finding(s), read-only, docs class (${[o.executor, o.agent, o.model, o.effort].filter(Boolean).join(' ')}); ${msg.left} left after it; answer -> ${notes.replace(/\\/g, '/')}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) { err('error: ' + e.message); err('usage: ' + FIX_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) return fail(err, e.message, shapeUsage(e, FIX_USAGE));
     throw e;
   }
 }
@@ -2097,7 +2107,7 @@ async function doneCmd(argv, env, out, err) {
     out(`${run} ${r.outcome.toUpperCase()}${r.why ? `: ${r.why}` : ''} -> ${fwdSlash(path.join(dir, 'result.json'))}${r.handoff ? ` + ${r.handoff}` : ''}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ResultError) { err('error: ' + e.message); err('usage: ' + DONE_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ResultError) return fail(err, e.message, DONE_USAGE);
     throw e;
   }
 }
@@ -2212,8 +2222,8 @@ function crewCmd(argv, env, out, err) {
     out(`${r.dec}: ${r.what}`);
     return 0;
   } catch (e) {
-    if (e instanceof CrewError) { err('error: ' + e.message); if (e.code === 2) err('usage: ' + CREW_USAGE); return e.code; }
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + CREW_USAGE); return 2; }
+    if (e instanceof CrewError) return fail(err, e.message, e.code === 2 && CREW_USAGE, e.code);
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, CREW_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -2320,7 +2330,7 @@ function stuckCmd(argv, env, out, err) {
     out(flags.json ? JSON.stringify(f, null, 1) : Object.entries(f).map(([id, x]) => `${id} stuck since ${x.ts.slice(0, 16)}Z: ${x.why.join(', ')} (${x.words})`).join('\n') || 'no stuck item');
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + STUCK_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, STUCK_USAGE);
     throw e;
   }
 }
@@ -2374,7 +2384,7 @@ function collideCmd(argv, env, out, err) {
     for (const n of free) out(`Free: ${n.id} ${n.title}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + COLLIDE_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, COLLIDE_USAGE);
     if (e instanceof RunRefused || e instanceof RecordError) { err('norn collide: refused - ' + e.message); return e.code ?? 3; }
     throw e;
   }
@@ -2628,7 +2638,7 @@ function asksCmd(argv, env, out, err) {
     if (!xs.length) out('nothing new to ask');
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + ASKS_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, ASKS_USAGE);
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -2681,7 +2691,7 @@ function proposalCmd(argv, env, out, err) {
     out(`${d.id} ${run} ${s.key}: ${pick}${ref ? ` -> ${ref}` : ''}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + PROPOSAL_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, PROPOSAL_USAGE);
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -2816,7 +2826,7 @@ function roadCmd(argv, env, out, err) {
     view();
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof RoadmapError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + ROAD_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof RoadmapError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, ROAD_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -2915,7 +2925,7 @@ async function adoptCmd(argv, env, out, err) {
   } catch (e) {
     if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }   // META-ADOPT A2: the read's start met a full cap / a held lock
     if (e instanceof RunError || e instanceof AdoptError || e instanceof RoadmapError || e instanceof ConfigError || e instanceof LaneError || (e instanceof RecordError && e.code === 2)) {
-      err('error: ' + e.message); err('usage: ' + ADOPT_USAGE); return 2;
+      return fail(err, e.message, shapeUsage(e, ADOPT_USAGE));
     }
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
@@ -3051,7 +3061,7 @@ async function initCmd(argv, env, out, err) {
   } catch (e) {
     if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
     if (e instanceof RunError || e instanceof AdoptError || e instanceof ConfigError || e instanceof LaneError || e instanceof SetupError || (e instanceof RecordError && e.code === 2)) {
-      err('error: ' + e.message); err('usage: ' + INIT_USAGE); return 2;
+      return fail(err, e.message, shapeUsage(e, INIT_USAGE));
     }
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
@@ -3085,7 +3095,7 @@ function usageCmd(argv, env, out, err) {
     out(flags.json ? JSON.stringify(u, null, 1) : formatUsageWeek(u));
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(USAGE_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, USAGE_USAGE);
     throw e;
   }
 }
@@ -3125,7 +3135,7 @@ function tokensCmd(argv, env, out, err) {
     }
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(TOKENS_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, TOKENS_USAGE);
     throw e;
   }
 }
@@ -3156,7 +3166,7 @@ function speedCmd(argv, env, out, err) {
     out(flags.json ? JSON.stringify(rep, null, 1) : formatSpeed(rep));
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(SPEED_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, SPEED_USAGE);
     throw e;
   }
 }
@@ -3215,7 +3225,7 @@ function guardCmd(argv, env, out, err) {
     if (flags.json) out(JSON.stringify({ ...sc, open }, null, 1)); else out(formatGuard(sc, open));
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err(GUARD_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, GUARD_USAGE));
     throw e;
   }
 }
@@ -3262,7 +3272,7 @@ function modelsCmd(argv, env, out, err) {
     }
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(MODELS_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, MODELS_USAGE);
     throw e;
   }
 }
@@ -3319,7 +3329,7 @@ function sizeCmd(argv, env, out, err) {
     out(`verdict: ${v.words}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err(SIZE_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, SIZE_USAGE));
     throw e;
   }
 }
@@ -3356,7 +3366,7 @@ function cvCmd(argv, env, out, err) {
     else out(c.windows.map(w => renderWindow(w)).join('\n').trimEnd());
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(CV_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, CV_USAGE);
     throw e;
   }
 }
@@ -3365,8 +3375,8 @@ function cvCmd(argv, env, out, err) {
 const SCOPE_USAGE = 'norn scope check --run RUN-n --state D    (the PreToolUse hook of a guarded run: the payload on stdin; a refusal prints the deny JSON with its reason; exit 0)';
 function scopeCmd(argv, env, out, err) {
   const f = {};
-  for (let i = 1; i < argv.length; i += 2) { const k = { '--run': 'run', '--state': 'state' }[argv[i]]; if (!k || argv[i + 1] === undefined) { err('error: unexpected ' + argv[i]); err('usage: ' + SCOPE_USAGE); return 2; } f[k] = argv[i + 1]; }
-  if (argv[0] !== 'check' || !f.state) { err('error: ' + (argv[0] !== 'check' ? 'scope needs: check' : 'check needs --state')); err('usage: ' + SCOPE_USAGE); return 2; }
+  for (let i = 1; i < argv.length; i += 2) { const k = { '--run': 'run', '--state': 'state' }[argv[i]]; if (!k || argv[i + 1] === undefined) return fail(err, 'unexpected ' + argv[i], SCOPE_USAGE); f[k] = argv[i + 1]; }
+  if (argv[0] !== 'check' || !f.state) return fail(err, argv[0] !== 'check' ? 'scope needs: check' : 'check needs --state', SCOPE_USAGE);
   // the hook's --run $META_RUN_ID: a shell that did not expand it leaves the literal - the env names the run then
   const run = f.run && RUN_ID_RE.test(f.run) ? f.run : env.META_RUN_ID;
   let payload = null;
@@ -3441,7 +3451,7 @@ function mailCmd(argv, env, out, err) {
   } catch (e) {
     // the hook never fails the tool call it follows: its errors go to stderr, exit 0
     if (inject) { err(`norn mail check --inject: ${e.message}`); return 0; }
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + MAIL_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, MAIL_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -3451,7 +3461,7 @@ function mailCmd(argv, env, out, err) {
 const CLAIM_USAGE = "norn claim list [--project P] | allow <home>/<lane> <home>/<lane> --project P [--why W] | release <lane> --project P | take <home>/<lane> --project P  [--machine F]    (work claims on the ledger remote's claims branch: list every entry, let two homes' claims overlap (owner), CAS-delete this home's own claim with its allow files, take over another home's STALE claim (owner; stale = its n unchanged for lease_s + policy.sync.stale_grace_s on this home's clock); the home id is the project's home.json)";
 function claimCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {}, pos = [];
-  const usage = msg => { err('error: ' + msg); err('usage: ' + CLAIM_USAGE); return 2; };
+  const usage = msg => fail(err, msg, CLAIM_USAGE);
   if (!['list', 'allow', 'release', 'take'].includes(sub)) return usage(sub ? `unknown claim subcommand ${sub}` : 'missing subcommand');
   for (let i = 0; i < rest.length; i++) {
     const k = { '--project': 'project', '--why': 'why', '--machine': 'machine' }[rest[i]];
@@ -3504,7 +3514,7 @@ function claimCmd(argv, env, out, err) {
 const SYNC_CUT_USAGE = 'norn sync cut --project P --home <id> [--bare] [--apply] [--machine F]    (the one cut that makes this project a home of a synced project: a dry run by default that prints every rename; --apply registers the home on the claims branch, renames the lane branches (local + origin; an open PR keeps its), rewrites the logs, renames the files keyed by id and writes home.json + ID-MAP.md. --bare: the first home, which keeps its bare ids. Pre-conditions: the project paused, no run running or queued, the lane worktrees clean)';
 function syncCutCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {};
-  const usage = msg => { err('error: ' + msg); err('usage: ' + SYNC_CUT_USAGE); return 2; };
+  const usage = msg => fail(err, msg, SYNC_CUT_USAGE);
   if (sub !== 'cut') return usage(sub ? `unknown sync subcommand ${sub}` : 'missing subcommand');
   for (let i = 0; i < rest.length; i++) {
     if (['--bare', '--apply'].includes(rest[i])) { f[rest[i].slice(2)] = true; continue; }
@@ -3530,7 +3540,7 @@ function syncCutCmd(argv, env, out, err) {
 const SYNC_JOIN_USAGE = 'norn sync join --home <id> --ledger <remote> [--doorbell-topic t] [--i-checked-private] [--machine F]    (this machine joins the synced projects of the ledger remote as home <id>, in order: check access, check the ledger repo is private (a public one is refused; when gh cannot say, --i-checked-private), register the home, write machine.json ledger { remote, home_id, doorbell.topic }, cut each local project the ledger names (the dry run shown, then applied; a project not paused is paused for the cut and resumed at the end), the first publish + fetch, then print the collaborator step for the ledger owner. A taken id is refused; a re-join is a no-op)';
 function syncJoinCmd(argv, env, out, err) {
   const f = {}, rest = argv.slice(1);
-  const usage = msg => { err('error: ' + msg); err('usage: ' + SYNC_JOIN_USAGE); return 2; };
+  const usage = msg => fail(err, msg, SYNC_JOIN_USAGE);
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--i-checked-private') { f.checked = true; continue; }
     const k = { '--home': 'home', '--ledger': 'ledger', '--doorbell-topic': 'topic', '--machine': 'machine' }[rest[i]];
@@ -3562,10 +3572,10 @@ function syncCmd(argv, env, out, err) {
     if (sub === 'reconcile' && rest[i] === '--dry-run') { f.dry = true; continue; }
     if (sub === 'reconcile' && rest[i] === '--as' && rest[i + 1] !== undefined) { f.as = rest[++i]; continue; }
     if (sub === 'status' && rest[i] === '--json') { f.json = true; continue; }
-    if (rest[i] !== '--machine' || rest[i + 1] === undefined) { err(`error: unexpected ${rest[i]}`); err('usage: ' + SYNC_USAGE); return 2; }
+    if (rest[i] !== '--machine' || rest[i + 1] === undefined) return fail(err, `unexpected ${rest[i]}`, SYNC_USAGE);
     f.machine = rest[++i];
   }
-  if (!['status', 'publish', 'fetch', 'watch', 'ring', 'reconcile'].includes(sub)) { err(sub ? `error: unknown sync subcommand ${sub}` : 'error: missing subcommand'); err('usage: ' + SYNC_USAGE); return 2; }
+  if (!['status', 'publish', 'fetch', 'watch', 'ring', 'reconcile'].includes(sub)) return fail(err, sub ? `unknown sync subcommand ${sub}` : 'missing subcommand', SYNC_USAGE);
   try {
     const root = metaRoot(env), mf = f.machine || path.join(root, 'local', 'machine.json');
     const machine = fs.existsSync(mf) ? loadMachine(mf, { meta: root }) : null, cfg = ledgerConfig(machine, { metaRoot: root, machineFile: mf });
@@ -3640,10 +3650,10 @@ function ledgerCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {};
   for (let i = 0; i < rest.length; i++) {
     const k = { '-n': 'n', '--at': 'at', '--to': 'to', '--machine': 'machine' }[rest[i]];
-    if (!k || rest[i + 1] === undefined) { err(`error: unexpected ${rest[i]}`); err('usage: ' + LEDGER_USAGE); return 2; }
+    if (!k || rest[i + 1] === undefined) return fail(err, `unexpected ${rest[i]}`, LEDGER_USAGE);
     f[k] = rest[++i];
   }
-  if (!['status', 'log', 'restore'].includes(sub)) { err(sub ? `error: unknown ledger subcommand ${sub}` : 'error: missing subcommand'); err('usage: ' + LEDGER_USAGE); return 2; }
+  if (!['status', 'log', 'restore'].includes(sub)) return fail(err, sub ? `unknown ledger subcommand ${sub}` : 'missing subcommand', LEDGER_USAGE);
   try {
     const root = metaRoot(env), mf = f.machine || path.join(root, 'local', 'machine.json');
     const cfg = ledgerConfig(fs.existsSync(mf) ? loadMachine(mf, { meta: root }) : null, { metaRoot: root, machineFile: mf });
@@ -3673,9 +3683,7 @@ async function shotCmd(argv, out, err) {
     return 0;
   } catch (e) {
     if (!(e instanceof ShotError)) throw e;
-    err('error: ' + e.message);
-    if (e.code === 2) err(SHOT_USAGE);
-    return e.code;
+    return fail(err, e.message, e.code === 2 && SHOT_USAGE, e.code);
   }
 }
 

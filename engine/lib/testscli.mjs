@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJsonS } from './fsnap.mjs';
+import { fail } from './clierr.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { advisory, crossings } from './advisory.mjs';
 import { subdirOf, inDir, projectHome } from './monorepo.mjs';
@@ -133,7 +134,7 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
   const verb = argv[0], dd = verb === 'run' ? argv.indexOf('--') : -1, rest = dd >= 0 ? argv.slice(dd + 1) : [];   // run: `--` passes node flags on
   let f;
   try { if (!FLAGS[verb]) throw new Error(verb ? `unknown verb ${verb}` : 'missing verb'); f = parse(verb, (dd >= 0 ? argv.slice(0, dd) : argv).slice(1)); }
-  catch (e) { err('error: ' + e.message); err(TESTS_USAGE); return 2; }
+  catch (e) { return fail(err, e.message, TESTS_USAGE); }
   let w;
   try { w = where(f); } catch (e) { err('error: ' + e.message); return 2; }
   if (verb === 'output-replay') {   // reads the run logs + transcripts only: no repo, no test suite
