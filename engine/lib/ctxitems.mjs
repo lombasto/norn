@@ -13,25 +13,24 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { HEADLESS_CORE } from './harness/common.mjs';
 import { tokensOf } from './tokens.mjs';
+import { fwd } from './config.mjs';
+import { readJsonS, readdirS } from './fsnap.mjs';
 
 /** the item kinds of PLAN 2.2, in the order the page lists them */
 export const ITEM_KINDS = ['tool', 'MCP tool', 'deferred tool', 'MCP server', 'MCP server state', 'skill', 'agent type', 'hook', 'instruction file', 'prompt part'];
-const fwd = s => String(s ?? '').replace(/\\/g, '/');
-const low = s => fwd(s).toLowerCase();
+const low = s => fwd(s ?? '').toLowerCase();
 const isMemory = p => /[\\/]memory[\\/]|MEMORY\.md/i.test(p);
 
-// ---------- the inventory: where a name comes from on this PC ----------
-const dirNames = d => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch { return []; } };
-const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+// ---------- the inventory: where a name comes from on this PC (a missing folder or file lists nothing) ----------
 /** home -> { plugins { name: id }, user { skills, agents }, project (cwd -> { skills, agents }) }: names only, read once per scan */
 export function inventoryOf(home) {
   const c = path.join(home || '', '.claude'), plugins = {};
-  for (const id of Object.keys(readJson(path.join(c, 'plugins', 'installed_plugins.json'))?.plugins || {})) plugins[id.split('@')[0]] = id;
-  for (const b of dirNames(path.join(c, 'plugins', 'synced'))) if (b.isDirectory()) for (const x of dirNames(path.join(c, 'plugins', 'synced', b.name))) {
+  for (const id of Object.keys(readJsonS(path.join(c, 'plugins', 'installed_plugins.json'))?.plugins || {})) plugins[id.split('@')[0]] = id;
+  for (const b of readdirS(path.join(c, 'plugins', 'synced'))) if (b.isDirectory()) for (const x of readdirS(path.join(c, 'plugins', 'synced', b.name))) {
     const n = x.name.replace(/~.*$/, '');   // cfs-security~g2: the active copy of cfs-security
     if (x.isDirectory() && !plugins[n]) plugins[n] = `${n}@synced`;
   }
-  const names = d => new Set(dirNames(d).map(x => x.name.replace(/\.md$/i, '')));
+  const names = d => new Set(readdirS(d).map(x => x.name.replace(/\.md$/i, '')));
   const proj = new Map();
   return { home: low(home), plugins, user: { skills: names(path.join(c, 'skills')), agents: names(path.join(c, 'agents')) },
     project: cwd => { const k = low(cwd); if (!proj.has(k)) proj.set(k, cwd ? { skills: names(path.join(cwd, '.claude', 'skills')), agents: names(path.join(cwd, '.claude', 'agents')) } : { skills: new Set(), agents: new Set() }); return proj.get(k); } };
@@ -39,7 +38,7 @@ export function inventoryOf(home) {
 const NO_INV = { home: '', plugins: {}, user: { skills: new Set(), agents: new Set() }, project: () => ({ skills: new Set(), agents: new Set() }) };
 const pluginSrc = (inv, p) => inv.plugins[p] ?? (p === 'anthropic-skills' ? 'account-synced' : `plugin ${p}`);
 /** an MCP server name (as its instructions name it, or as mcp__<server>__ spells it) -> connector (claude.ai) | norn | a plugin id | user */
-export function mcpSource(server, inv = NO_INV) {
+function mcpSource(server, inv = NO_INV) {
   const s = String(server ?? '');
   if (/^claude[._ ]ai[ _]/i.test(s)) return 'connector (claude.ai)';
   if (s === 'norn') return 'norn';
@@ -66,7 +65,7 @@ export function sourceOf(kind, name, inv = NO_INV, cwd = '') {
   return 'harness';
 }
 /** a hook's command -> the plugin whose folder holds it | norn | user settings (the command itself is never kept) */
-export function hookSource(command, inv = NO_INV) {
+function hookSource(command, inv = NO_INV) {
   const c = fwd(command), m = c.match(/plugins\/(?:cache\/[^/]+|synced\/[^/]+|marketplaces\/[^/]+)\/([^/~]+)/);
   return m ? pluginSrc(inv, m[1]) : /norn/i.test(c) ? 'norn' : 'user settings';
 }
@@ -243,7 +242,7 @@ export function openStore(state) {
   const setFile = h => path.join(dir, 'sets', `${h}.json`);
   return {
     runs,
-    set(h) { if (!h) return null; if (!sets.has(h)) sets.set(h, readJson(setFile(h))); return sets.get(h); },
+    set(h) { if (!h) return null; if (!sets.has(h)) sets.set(h, readJsonS(setFile(h))); return sets.get(h); },
     put(rec, set) {
       runs.set(rec.run, rec);
       try {
