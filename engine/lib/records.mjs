@@ -632,7 +632,8 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       rec(d.recommend, keys);
       if (d.propose !== undefined) {
         str(d.propose?.text, 'propose.text', { max: 600 });
-        if (d.propose.key !== undefined && !keys.includes(d.propose.key)) fail(`propose.key must be one of ${keys.join(' | ') || '(no options)'}`);
+        // inbox-thread S1: the refusal names the form that works for a ruling outside the options - an empty key (no new key: a key names an option)
+        if (d.propose.key !== undefined && !keys.includes(d.propose.key)) fail(`propose.key must be one of ${keys.join(' | ') || '(no options)'} (got ${JSON.stringify(d.propose.key)}), or empty for a ruling that picks no one option: --propose "|ruling"`);
       }
     }
     if (ev === 'seen') {
