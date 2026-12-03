@@ -97,6 +97,15 @@ test('items: every kind of PLAN 2.2 is an item with a name and a source; the ite
   for (const t of ['q'.repeat(50), 'c'.repeat(50), 'h'.repeat(50), 'start.sh', 'Fast search']) assert.ok(!json.includes(t), `no text: ${t.slice(0, 12)}`);
 });
 
+test('items: the agent types are items when their list shares one reminder with the deferred tools (as Claude Code 2.1.3xx sends it)', () => {
+  const h = homeWith(), hd = head(h), sys = hd.messages[1].content[0];
+  sys.text = sys.text.replace(DEFERRED + AGENTS, DEFERRED.replace('</system-reminder>\n', '') + AGENTS.replace('<system-reminder>\n', ''));
+  const set = itemsOf(hd, { inventory: inventoryOf(h.home) }), one = n => set.items.find(x => x.kind === 'agent type' && x.name === n);
+  assert.deepEqual(['Explore', 'otter:reviewer', 'planner-x'].map(n => one(n)?.chars), ['- Explore: Fast search ' + 'x'.repeat(60), '- otter:reviewer: Reviews ' + 'r'.repeat(40), '- planner-x: Plans ' + 'p'.repeat(30)].map(t => t.length));
+  assert.equal(one('otter:reviewer').part, 'agents');
+  assert.equal(tokensFor(set, 22002).reduce((n, x) => n + x.tokens, 0), 22002);
+});
+
 test('items: no request shape (an older CLI) - the attachments are weighed, the rest is one row, the sum is still the turn 1', () => {
   const h = homeWith(), hd = { ...head(h, 9000), shape: null, messages: [] };
   const set = itemsOf(hd, { inventory: inventoryOf(h.home) });

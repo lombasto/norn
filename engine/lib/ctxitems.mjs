@@ -189,7 +189,7 @@ export function itemsOf(head, { inventory = NO_INV } = {}) {
       if (l.hdr === 'hook') {   // the hook's text is its own segment: name it, or carve its text out of the message it sits in
         const h = segs.find(s => s.hdr === 'hook' && !s.named && s.text.includes(l.text.trim().slice(0, 200)));
         if (h) Object.assign(h, item, { name: l.name || h.name, named: true }); else carve(segs, l.text, s => !s.hdr || s.hdr === 'hook', { ...item, name: l.name || 'hook' });   // unnamed: the text's own event
-      } else carve(segs, l.text, s => s.hdr === l.hdr, item);
+      } else carve(segs, l.text, s => s.hdr === l.hdr || (l.hdr === 'agents' && s.hdr === 'deferred'), item);   // S3: the agent list can share the deferred tools' reminder
     }
     for (const s of segs) s.w = tokensOf(s.text);
   } else {
