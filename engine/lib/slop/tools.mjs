@@ -37,6 +37,11 @@ export function eslintConfig({ rules = {}, repo = false }) {
 // RM-26 S6: a command rule's argv runs in this process, not as a node CLI child per check; `norn gen --check` (K14) is the one slop command
 const COMMANDS = { gen: (args, o) => gen({ check: args.includes('--check'), ...o }) };
 export const toolCache = (env = process.env) => path.join(metaRoot(env), 'state', 'tools');
+// DEC-a-810: a test process installs no tool from the network (the test runners and tests/helpers/tmp.mjs set it; two tests own a real
+// install: tests/slop-secrets the scanner, tests/code-graph-grade the grade set). The install step throws at once, naming the rule:
+// a fixture that reaches one is a red on every machine.
+const noInstall = env => env.NORN_NO_TOOL_INSTALL === '1';
+const refused = (set, home) => new Error(`${set} is not in the tool cache (${home}) and this process installs nothing from the network (NORN_NO_TOOL_INSTALL: a test installs no tool, DEC-a-810)`);
 
 /**
  * The home of a tool set, installed on first use: <cache>/<set>/<first 12 of the lock's sha256>. npm ci runs in a fresh folder
@@ -47,6 +52,7 @@ export function toolHome(set, env = process.env) {
   const src = path.join(TOOL_SETS, set), lock = fs.readFileSync(path.join(src, 'package-lock.json'));
   const hash = crypto.createHash('sha256').update(lock).digest('hex').slice(0, 12), home = path.join(toolCache(env), set, hash);
   if (fs.existsSync(path.join(home, 'node_modules'))) return home;
+  if (noInstall(env)) throw refused(set, home);
   const npm = which('npm', { env }), tmp = `${home}.${process.pid}-${Date.now()}`;
   if (!npm) throw new Error(`npm not found on PATH (Node.js ships it): the ${set} tool set cannot be installed`);
   fs.mkdirSync(tmp, { recursive: true });
@@ -66,7 +72,9 @@ export function toolHome(set, env = process.env) {
 export const SCANNERS = { gitleaks: { set: 'gitleaks' } };
 // one file over HTTPS in a child node (fetch follows the release's redirect; the check is synchronous)
 const FETCH = "const [u, f] = process.argv.slice(1); const r = await fetch(u); if (!r.ok) { console.error(`HTTP ${r.status} for ${u}`); process.exit(1); } (await import('node:fs')).writeFileSync(f, Buffer.from(await r.arrayBuffer()));";
-export function fetchFile(url, dest, env = process.env) {
+// set, home: the scanner's set and home a refusal names (binHome's install)
+export function fetchFile(url, dest, env, { set, home }) {
+  if (noInstall(env)) throw refused(set, home);
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', FETCH, url, dest], { env, encoding: 'utf8', windowsHide: true, timeout: 600000 });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`download failed: ${String(r.stderr).trim().split('\n').slice(-1)[0] || `exit ${r.status}`}`);
@@ -75,9 +83,9 @@ export function fetchFile(url, dest, env = process.env) {
  * The binary of a pinned scanner, installed on first use: <cache>/<set>/<first 12 of lock.json's sha256>/<platform>-<arch>/<bin>.
  * The archive is downloaded, its sha256 checked against the lock BEFORE it is opened, the binary extracted (Windows' own bsdtar
  * reads the zip; Git's GNU tar on PATH cannot), all in a fresh folder renamed into place. No pin for this OS, no network or a wrong
- * checksum throws: the rule could not run (a BLOCK), never a pass. download(url, dest): the fetch (tests hand in a failing one).
+ * checksum throws: the rule could not run (a BLOCK), never a pass. download(url, dest): the fetch, fetchFile when none is given (tests hand in a failing one).
  */
-export function binHome(set, env = process.env, download = (u, d) => fetchFile(u, d, env)) {
+export function binHome(set, env = process.env, download) {
   const src = path.join(TOOL_SETS, set), raw = fs.readFileSync(path.join(src, 'lock.json')), lock = JSON.parse(raw), man = JSON.parse(fs.readFileSync(path.join(src, 'manifest.json'), 'utf8'));
   if (man.version !== lock.version) throw new Error(`tools/${set}: the manifest pins ${man.version}, the lock ${lock.version}`);
   const key = `${process.platform}-${process.arch}`, a = lock.assets[key];
@@ -87,7 +95,7 @@ export function binHome(set, env = process.env, download = (u, d) => fetchFile(u
   const tmp = `${home}.${process.pid}-${Date.now()}`, arc = path.join(tmp, a.file);
   fs.mkdirSync(tmp, { recursive: true });
   try {
-    download(lock.url.split('{version}').join(lock.version).split('{file}').join(a.file), arc);
+    (download ?? ((u, d) => fetchFile(u, d, env, { set, home })))(lock.url.split('{version}').join(lock.version).split('{file}').join(a.file), arc);
     const got = crypto.createHash('sha256').update(fs.readFileSync(arc)).digest('hex');
     if (got !== a.sha256) throw new Error(`${a.file}: sha256 ${got.slice(0, 12)}, the lock pins ${a.sha256.slice(0, 12)}: not installed`);
     const tar = process.platform === 'win32' ? path.join(env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';

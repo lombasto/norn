@@ -413,7 +413,7 @@ with no wrong definition and no wrong chosen call edge (tests/code-graph-grade.t
   again. Lane worktrees share the repo's objects, so a branch at main + 3 commits parses only the blobs those commits changed.
 - `v5` is the store schema (`norn-code version` prints it, beside the hash of its sources; rustbin.mjs `CODE_STORE_SCHEMA`); a
   snapshot of another schema is never read.
-- Writes are atomic (tmp then rename); a tree has a lock, and a second writer waits for it, then reads the snapshot.
+- Writes are atomic (tmp then rename); a tree has a lock, and a second writer waits for it, then reads the snapshot. A lock older than `LOCK_STALE_S` belongs to an indexer that was killed: the next writer takes it over.
 - `--worktree` answers are resolved in memory and never stored as a tree.
 - Freshness: an answer is always for the commit asked (indexed on demand) unless `noIndex` is given, and then `stamp.exact` says
   so. `norn code history` (run by the tick when HEAD moves) indexes HEAD first, because its `fan_in` is `fans()`.
@@ -523,6 +523,7 @@ norn-code's, in engine/code-rs/src/limits.rs:
 | `SPEC_MAX` | 120 | an edge's `spec` keeps at most this many characters |
 | `GENERATED_LINES` | 5 | the header lines exclusion rule (c) reads |
 | `LOCK_WAIT_MS` | 30000 | a second writer of a tree waits this long for the first one's lock |
+| `LOCK_STALE_S` | 600 | a tree lock older than this is taken over (a cold index of the Norn tree takes about 4 s) |
 | `COMMITS_KEPT` | 200 | rows commits.json keeps |
 | `CANDIDATES_MAX` (calls.rs) | 20 | a call site lists at most this many candidates; the rest is counted in `more` |
 | `FOLLOW_MAX` (calls.rs) | 8 | a follow of re-exports / use paths stops after this many hops (unresolved) |

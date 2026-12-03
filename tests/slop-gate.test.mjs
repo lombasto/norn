@@ -272,7 +272,7 @@ test('F1: --diff prints the resolved commits (merge base..head), the files check
   const base = git(repo, 'merge-base', 'main', head); git(repo, 'checkout', '-q', '--detach');
   const r = slopCi(repo, '--diff', 'main..HEAD');
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, new RegExp(`^slop check: 0 BLOCK on HEAD ${s7(base)}\\.\\.${s7(head)}, 1 file\\(s\\); ran: K1 `, 'm'));
+  assert.match(r.stdout, new RegExp(`^slop check: 0 BLOCK on HEAD ${s7(base)}\\.\\.${s7(head)}, 1 file\\(s\\); ran: HP1 K1 `, 'm'));
   assert.doesNotMatch(r.stdout, /null|main\.\./);
 });
 

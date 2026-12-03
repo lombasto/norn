@@ -202,6 +202,10 @@ function card(e, ctx) {
     <div class="txt small mute">${[e.executor, SHORT(e.model), e.effort].filter(Boolean).map(esc).join(' · ') || '-'}</div>`;
   if (e.kind === 'run-end') { const [c, w] = OUT[e.outcome] ?? ['idle', String(e.outcome ?? 'ended').toUpperCase()];
     return `<div class="head">${tag(c, w)}${who}<span class="spacer"></span><span class="mute small">${at}</span></div>${e.why ? `<div class="txt">${inline(e.why)}</div>` : ''}${e.dod_ready || e.dod ? `<div class="txt">${dodChips(e.dod_ready, e.dod, { evidence: true })}</div>` : ''}${shots(e.images, ctx.project)}`; }
+  // inbox-thread S7: a question closed with a reply the owner has not read (the Inbox keeps it, resolved): the reply and Got it, no answer buttons
+  if (e.kind === 'question' && e.resolved) return `<div class="head">${tag('ok', 'RESOLVED')}${rid(e.id)} <b class="ttl">${esc(e.title)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
+    <div class="txt"><span class="mute">${esc(e.closing.who === 'checkin' ? 'controller (check-in)' : e.closing.who)}:</span> ${inline(e.closing.text)}</div>
+    <div class="acts"><button class="primary" data-act="got-it" data-project="${esc(e.project ?? ctx.project)}" data-id="${esc(e.id)}" data-seen="${esc(e.closing.seq)}">Got it</button><button class="ghost" data-tab="inbox">open</button></div>`;
   if (e.kind === 'question') { const rk = e.recommend?.key ?? e.recommend?.k ?? null;
     return `<div class="head">${tag('needs', 'NEEDS YOU')}${rid(e.id)} <b class="ttl">${esc(e.title)}</b><span class="spacer"></span><span class="mute small">${esc(e.lane ?? '')} · ${at}</span></div>
     ${e.body ? `<div class="txt">${inline(e.body)}</div>` : ''}<div class="acts">${(e.options || []).map(o => { const k = o.key ?? o.k, t = o.text ?? o.t ?? '';
@@ -289,25 +293,28 @@ export function chatState(st = {}, now = Date.now()) {
   return `${st.doing ?? 'thinking'}${s === null ? ' ...' : ` · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`}${q}`;
 }
 // ---------- inbox-live S2 (owner DIR-a-89: "it says the controller is replying but there is no movement ... i need to not worry about
-// stall"): the phases of a reply, each said as the records have it. An Inbox message is answered by a check-in (the tick's gate wakes
-// one on it; the chat is not told of it), so `by` is 'checkin'. Pure: the server builds the answerer, the page words it with a `now`. ----------
-/** who answers a message that waits since `since`: the running check-in { run, since = its start, doing, beat } - beat(run) = its
- * heartbeat's time, doing(run) = its last tool, each null when not read - else nobody yet { since = the message, due = when the
- * next check-in is due, why = the reason no check-in runs (a pause, the last tick's skip) }. asked = the message's time.
+// stall"): the phases of a reply, each said as the records have it. inbox-thread S3: who took the message is its seen mark (qthread.mjs
+// seenOf: the controller or a check-in marks it first), never a guess; with no mark the line says so (the controller is not connected)
+// and which check-in may take it. Pure: the server builds the answerer, the page words it with a `now`. ----------
+/** who answers a message that waits since `since`: the running check-in { run, since = its start, doing, beat } - the one whose seen
+ * mark stands, else the newest; beat(run) = its heartbeat's time, doing(run) = its last tool, each null when not read - else nobody
+ * yet { since = the message, due = when the next check-in is due, why = the reason no check-in runs (a pause, the last tick's skip) }.
+ * asked = the message's time; seen = the mark { who, run, ts, of, until } or null (the page compares until with its now).
  * held-reply S1 (DIR-b-39): hold = the live hold on the question's lane (records.mjs holdOnLane) - a check-in skips a held lane, so its
- * holder answers, worded by the server ({ who = records.mjs holdWho, until, why }): { by: 'holder', who, until, held = its why }. */
-export function answererOf({ since, runs = [], beat = () => null, doing = () => null, due = null, why = null, hold = null }) {
-  const r = runs.filter(x => x.kind === 'run' && x.data?.kind === 'checkin' && x.state === 'running').at(-1);
-  const a = r ? { by: 'checkin', run: r.id, since: r.created, asked: since, doing: doing(r) ?? null, beat: beat(r) ?? null, due: null, why: null }
-    : { by: 'checkin', run: null, since, asked: since, doing: null, beat: null, due, why };
+ * holder answers, worded by the server ({ who = records.mjs holdWho, until, why }): + { by: 'holder', who, until, held = its why }. */
+export function answererOf({ since, seen = null, runs = [], beat = () => null, doing = () => null, due = null, why = null, hold = null }) {
+  const ck = runs.filter(x => x.kind === 'run' && x.data?.kind === 'checkin' && x.state === 'running'), r = ck.find(x => x.id === seen?.run) ?? ck.at(-1);
+  const a = r ? { run: r.id, since: r.created, asked: since, doing: doing(r) ?? null, beat: beat(r) ?? null, due: null, why: null, seen }
+    : { run: null, since, asked: since, doing: null, beat: null, due, why, seen };
   return hold ? { ...a, by: 'holder', who: hold.who, until: hold.until, held: hold.why ?? null } : a;   // the check-in parts stay: the line once the hold ends
 }
-/** the phase of a reply at `now` -> { phase, secs }: 'answering' (secs since the run's start), 'stalled' (its heartbeat is older than
+/** the phase of a reply at `now` -> { phase, secs }: 'seen' (the controller's mark is fresh: secs since the mark), 'answering' (secs since the run's start), 'stalled' (its heartbeat is older than
  * staleMs, the Runs page's mark: secs since that beat), 'waiting' (nobody yet: secs since the message), 'overdue' (nobody, and the
  * tick gave a reason or the next check-in is staleMs past due), 'held' (held-reply S1: the lane is held until r.until - its holder answers;
  * secs since the message). A part that is not known (no heartbeat, no due time) is never a stall. */
 export function replyPhase(r, now, staleMs) {
   const ms = t => Date.parse(t ?? ''), secs = t => Math.max(0, Math.floor((now - ms(t)) / 1000)), st = fin(staleMs);
+  if (r.seen?.who === 'controller' && ms(r.seen.until) > now) return { phase: 'seen', secs: secs(r.seen.ts) };   // a taken message first: it is being answered
   if (r.by === 'holder' && ms(r.until) > now) return { phase: 'held', secs: secs(r.asked) };
   if (r.run) return st && now - ms(r.beat) > staleMs ? { phase: 'stalled', secs: secs(r.beat) } : { phase: 'answering', secs: secs(r.since) };
   const late = st && now - ms(r.due) > staleMs && now - ms(r.since) > staleMs;
@@ -321,11 +328,17 @@ export function replyParts(r, now, staleMs) {
   const { phase, secs } = replyPhase(r, now, staleMs), run = r.run ? rid(r.run) : '';
   const due = r.due ? `${Date.parse(r.due) > now ? 'next check-in due' : 'it was due'} ${esc(fmtTime(r.due, now))}` : 'next check-in: not known yet';
   if (phase === 'held') return { stall: false, mark: '▶', html: `${esc(r.who)} holds this lane until ${esc(fmtTime(r.until, now))}${r.held && r.held.length <= 60 ? ` (${esc(r.held)})` : ''}: a check-in skips it, so ${esc(r.who)} answers · ${clock(secs)}` };
-  if (phase === 'stalled') return { stall: true, mark: '‖', html: `${run}: no sign of life for ${clock(secs)} · <a href="#" data-rid="${esc(r.run)}">open its live feed</a>` };
-  if (phase === 'overdue') return { stall: true, mark: '‖', html: `No check-in is answering: ${esc(r.why ?? 'the reason is not known yet')} · ${due} · waiting ${clock(secs)}` };
-  if (phase === 'waiting') return { stall: false, mark: '▶', html: `Waiting for a check-in to start · ${r.due ? `next check-in due ${esc(fmtTime(r.due, now))}` : due} · ${clock(secs)}` };
+  // inbox-thread S3: the head is the seen mark - who saw it and when (and that its lease ran out with no reply), or none yet
+  const s = r.seen, fresh = s && Date.parse(s.until) > now, who = s?.who === 'controller' ? 'the controller' : s?.run ? `${rid(s.run)} (a check-in)` : 'a check-in';
+  const head = s ? `Seen by ${who} ${esc(fmtTime(s.ts, now))}${fresh ? '' : `, no reply by ${esc(fmtTime(s.until, now))}`}` : 'Not seen yet: the controller is not connected';
+  if (phase === 'seen') return { stall: false, mark: '▶', html: `${head} · it is answering · ${clock(secs)}` };
+  if (phase === 'stalled') return { stall: true, mark: '‖', html: `${head}. ${run}: no sign of life for ${clock(secs)} · <a href="#" data-rid="${esc(r.run)}">open its live feed</a>` };
+  if (phase === 'overdue') return { stall: true, mark: '‖', html: `${head}. No check-in is answering: ${esc(r.why ?? 'the reason is not known yet')} · ${due} · waiting ${clock(secs)}` };
+  if (phase === 'waiting') return { stall: false, mark: '▶', html: `${head}. Waiting for a check-in to start · ${r.due ? `next check-in due ${esc(fmtTime(r.due, now))}` : due} · ${clock(secs)}` };
+  const doing = `${esc(r.doing ?? 'what it is doing: not known yet')} · ${clock(secs)}`;
+  if (fresh && s.who === 'checkin' && s.run === r.run) return { stall: false, mark: '▶', html: `${head} · it is answering · ${doing}` };   // the check-in that took it
   const early = Date.parse(r.since) < Date.parse(r.asked);   // it started before the message: it may have read the thread already
-  return { stall: false, mark: '▶', html: `${run} (a check-in) ${early ? 'was already running when you wrote; it or the next one answers' : 'is answering'} · ${esc(r.doing ?? 'what it is doing: not known yet')} · ${clock(secs)}` };
+  return { stall: false, mark: '▶', html: `${head}. ${run} (a check-in) ${early ? 'was already running when you wrote' : 'is running'}; it or the next one answers · ${doing}` };
 }
 // the line's mark: the play triangle moves (.pulse, the motion policy: still under reduced motion or QUIET) while a reply is on its way
 const liveMark = p => `<span class="lmark${p.stall || p.mark !== '▶' ? '' : ' pulse'}" aria-hidden="true">${p.mark}</span><span class="ltext">${p.html}</span>`;

@@ -129,9 +129,16 @@ export function mergeBase(wt, common, a, b) {
 export function diffNames(wt, common, a, b) {
   return memo(common, `diff ${a} ${b}`, () => { const o = gitOut(wt, ['diff', '--name-only', a, b]); return o === null ? undefined : lines(o); }) ?? null;
 }
-/** the commits of `tip` not in `base` (two commit ids, memoized) -> n */
-export function countOf(wt, common, base, tip) {
-  return memo(common, `count ${base} ${tip}`, () => { const o = gitOut(wt, ['rev-list', '--count', `${base}..${tip}`]); return o === null ? undefined : Number(o) || 0; }) ?? 0;
+/**
+ * run-own-commits: THE one definition of a run's or a lane's own commits, as `git rev-list` arguments: the commits reachable from tip and
+ * from none of `not` (its start commit, main as it was when the work ended), merge commits left out. A merge of main brings main's
+ * commits (never the work's own); one that resolved a conflict is left out too: its edits are the fitting of main in, not new work, and
+ * counting it would give a run that only merged main a commit of its own. Every count of a run's or a lane's commits reads this.
+ */
+export const ownRevs = (tip, ...not) => ['--no-merges', tip, '--not', ...not.filter(Boolean)];
+/** the own commits of `tip` past `main` (two commit ids, memoized; ownRevs) -> n */
+export function countOf(wt, common, main, tip) {
+  return memo(common, `own ${main} ${tip}`, () => { const o = gitOut(wt, ['rev-list', '--count', ...ownRevs(tip, main)]); return o === null ? undefined : Number(o) || 0; }) ?? 0;
 }
 /** is commit a an ancestor of commit b (memoized) */
 export function isAncestorOf(wt, common, a, b) {

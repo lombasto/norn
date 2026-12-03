@@ -70,22 +70,22 @@ export function renderMore(tab, o = {}) {
   return `<div id="more-sheet" class="sheet" role="dialog" aria-label="More pages"${o.open ? '' : ' hidden'}>${goto('goto-m', o.goto)}${MORE.map(group).join('')}</div>`;
 }
 
-// ---- the status strip: the page project's n running · cap · reserve (its share of the Claude pool, never the machine caps' sum: the
-// machine line is the header's Workers box) and the merge slot as reserved, usage vs the weekly guard and the hourly cap, the next check-in, the needs-you count, the slop meter. Each
+// ---- the status strip: the page project's n running (its cap, reserve and merge slot are the header's Workers box's: header-agents S6,
+// SPEC F7 - the strip never repeats them), usage vs the weekly guard and the hourly cap, the next check-in, the needs-you count, the slop meter. Each
 // field shows "…" until /api/strip answers (index.html keeps the last answer while a newer one loads). Norn look: the three Norns -
 // Urd what was (landed today, usage spent), Verdandi what is (running, parked), Skuld what shall be (needs you, queued, next check-in).
 // OVERVIEW-TRUTH (4): the strip names its scope - the counts are the page's project(s), the usage is the account's (every project)
 const WAIT = '<span class="mute">…</span>';
 function fields(s, ctx) {
   if (!s) return { running: WAIT, usage: WAIT, checkin: WAIT, needs: WAIT };
-  const r = s.running || {}, n = (r.claude?.n ?? 0) + (r.codex?.n ?? 0), mg = r.merge?.cap ? ` · merge <b>${int(r.merge.n)}</b> / ${int(r.merge.cap)}${r.merge.reserved ? ' reserved' : ''}` : '', sh = r.share, u = s.usage || {}, ck = s.checkin || {};
-  const who = sh && ctx.project && ctx.project !== 'all' ? `${esc(ctx.project)}: ` : '', share = sh ? ` · cap ${fin(sh.ceiling) ? int(sh.ceiling) : 'any'} · reserve ${int(sh.reserve ?? 0)}` : '';
+  const r = s.running || {}, n = (r.claude?.n ?? 0) + (r.codex?.n ?? 0), u = s.usage || {}, ck = s.checkin || {};
+  const who = s.projects?.length === 1 && ctx.project && ctx.project !== 'all' ? `${esc(ctx.project)}: ` : '';
   const usage = u.billing?.type === 'api' ? esc(u.billing.label ?? 'API billing')
     : `usage <b>${pct(u.weeklyUsed)}</b> of ${pct(u.weeklyStopPct, 0)}${fin(u.rate) ? ` · ${u.rate.toFixed(2)} %/h of ${fin(u.cap) ? u.cap.toFixed(2) : '-'}` : ''}`;
   const checkin = s.pause?.checkins ? 'check-ins paused' : ck.next ? `next check-in <b>${esc(fmtTime(ck.next, ctx.now))}</b>` : fin(ck.every_min) ? `check-in every ${int(ck.every_min)} min` : 'next check-in -';
   // slop-meter S1: the meter from the last daily report (one project, SloppaChoppa on): score, band, the 7-day change (up = sloppier)
   const m = s.slop, turn = fin(m?.delta) && Math.round(m.delta) ? ` ${m.delta > 0 ? '↑' : '↓'}${int(Math.abs(Math.round(m.delta)))}` : '';
-  return { running: `${who}<b>${int(n)} running</b>${share}${mg}`, usage, checkin, needs: `<b>${int(s.needs_you ?? 0)}</b> need you`,
+  return { running: `${who}<b>${int(n)} running</b>`, usage, checkin, needs: `<b>${int(s.needs_you ?? 0)}</b> need you`,
     slop: m ? `slop <b>${int(Math.round(m.score))}</b> ${esc(m.band)}${turn}` : '' };
 }
 /** s: the /api/strip answer (null = not come yet); ctx: { look, project, now } */

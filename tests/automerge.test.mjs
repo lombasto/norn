@@ -1,7 +1,7 @@
 // pr-ask S4 (DEC-a-706): Norn asks GitHub to merge the pull requests it opens (`gh pr merge <url> --auto --merge`) once their checks pass.
 // merge-land turns auto-merge on after it opened or found the PR (policy.pr.auto_merge on, not a draft); the tick does the same for an
 // open, ready PR of an open deliverable that has none yet; a refusal is kept with GitHub's words and the head it was for, shown on the
-// row, and tried again only on a new head or a new merge-land. Norn never merges and never pushes main. Fake gh: no network.
+// row, and tried again on a new head, a new merge-land, once GitHub can merge the PR now or an hour later. Norn never merges and never pushes main. Fake gh: no network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -73,7 +73,7 @@ test('merge-land turns auto-merge on after it opened the PR and after it found i
   assert.equal(again.status, 'open'); assert.equal(again.auto, 'on');
   assert.equal(fg.merges().length, 2, 'a found PR is asked again: merge-land ran again');
   assert.ok(fg.calls.every(c => !c.includes('--admin') && !(c[1] === 'merge' && !c.includes('--auto'))), 'never --admin, never a direct merge');
-  assert.deepEqual(fg.calls.find(c => c[1] === 'list').at(-1), 'url,number,isDraft,autoMergeRequest', 'the list answer holds draft and auto-merge');
+  assert.deepEqual(fg.calls.find(c => c[1] === 'list').at(-1), 'url,number,isDraft,autoMergeRequest,title', 'the list answer holds draft, auto-merge and the title (the delivers line of a hand deliverable)');
 });
 
 test('merge-land: a draft is left alone; the policy off asks nothing; a PR GitHub already auto-merges is not asked again', () => {
@@ -114,6 +114,27 @@ test('a refusal never fails merge-land; it is kept with its words, shown on the 
   assert.deepEqual(autoMergeOpen(b.state, { project: b.P, gh: fg.gh }), []);
   // merge-land again asks again whatever the head
   land(b, fg.gh); assert.equal(fg.merges().length, 3);
+});
+
+test('b86-gaps S1: the tick asks a refused PR again on the same head once GitHub can merge it now (CLEAN, HAS_HOOKS, UNSTABLE), once per such state, and an hour after the refusal', () => {
+  const b = box(), fg = fakeGh({ refuse: REFUSED });
+  land(b, fg.gh); assert.equal(fg.merges().length, 1);
+  const cache = ms => fs.writeFileSync(path.join(b.state, 'deliverables-pr.json'), JSON.stringify({ [URL41]: { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: false, head: b.f.tip, merge_state: ms } }));
+  const tried = (ms, ago = 0) => fs.writeFileSync(path.join(b.state, AUTO_FILE), JSON.stringify({ [URL41]: { head: b.f.tip, on: false, why: REFUSED, merge_state: ms, at: new Date(Date.now() - ago).toISOString() } }));
+  tried('BLOCKED'); cache('BLOCKED');
+  assert.deepEqual(autoMergeOpen(b.state, { project: b.P, gh: fg.gh }), [], 'the same head at the same state: nothing asked'); assert.equal(fg.merges().length, 1);
+  cache('BEHIND');
+  assert.deepEqual(autoMergeOpen(b.state, { project: b.P, gh: fg.gh }), [], 'a state GitHub cannot merge now: nothing asked'); assert.equal(fg.merges().length, 1);
+  cache('CLEAN');
+  assert.deepEqual(autoMergeOpen(b.state, { project: b.P, gh: fg.gh }).map(x => [x.url, x.auto]), [[URL41, 'refused']], 'clean now: asked again'); assert.equal(fg.merges().length, 2);
+  assert.equal(tries(b.state)[URL41].merge_state, 'CLEAN', 'the try keeps the state it was made at');
+  assert.deepEqual(autoMergeOpen(b.state, { project: b.P, gh: fg.gh }), [], 'the same CLEAN again: not asked'); assert.equal(fg.merges().length, 2);
+  for (const ms of ['HAS_HOOKS', 'UNSTABLE']) { tried('BLOCKED'); cache(ms); autoMergeOpen(b.state, { project: b.P, gh: fg.gh }); }
+  assert.equal(fg.merges().length, 4, 'HAS_HOOKS and UNSTABLE are asked too');
+  tried('BLOCKED', 61 * 60e3); cache('BLOCKED');
+  assert.equal(autoMergeOpen(b.state, { project: b.P, gh: fg.gh }).length, 1, 'a refusal 61 min old: asked again'); assert.equal(fg.merges().length, 5);
+  assert.deepEqual(autoMergeOpen(b.state, { project: b.P, gh: fg.gh }), [], 'and then not again within the hour'); assert.equal(fg.merges().length, 5);
+  assert.ok(fg.calls.every(c => !c.includes('--admin') && !(c[1] === 'merge' && !c.includes('--auto'))), 'never --admin, never a direct merge');
 });
 
 test('the tick turns auto-merge on for a ready PR without it (a draft marked ready later); not a draft, not twice, not in a dry tick, not with the policy off', () => {

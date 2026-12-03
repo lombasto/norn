@@ -28,6 +28,8 @@ import { renderDigest } from './views.mjs';
 import { checkMail } from './mail.mjs';
 import { profileOf } from './launchpolicy.mjs';
 import { killTree as killPidTree } from './killtree.mjs';
+import { readingOf, writeLive, liveFile } from './liveusage.mjs';
+import { metaRoot } from './config.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CHAT_PROMPT = path.join(HERE, '..', 'prompts', 'CHAT.md');
@@ -77,6 +79,12 @@ export function threadState(lines) {
     else if (l.kind === 'session' && seg) begun = true;
   }
   return { seg, begun };
+}
+/** b86-gaps S6: a turn is in flight - an owner line with no turn, stop or Norn answer (a slash command's) after it. */
+export function turnRunning(lines) {
+  let open = false;
+  for (const l of lines) if (l.kind === 'owner') open = true; else if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'norn') open = false;
+  return open;
 }
 
 /** R1: the chat's picked model / effort (the last pick line; a null field = the Settings row) - null when nothing is picked. */
@@ -332,6 +340,7 @@ export function createChat(o) {
         continue;
       }
       const { kind, ...data } = ev;
+      if (kind === 'rate') { saveLive(data.event); continue; }   // no thread line: the reading is the dashboard's, not the owner's
       if (kind === 'usage' && Number.isFinite(data.ctx)) segCtx = data.ctx;
       if (kind === 'text' && me.handoff) { me.handoff.text.push(data.text); continue; }   // the hand-off goes to its file, not the thread
       if (kind === 'result' && data.text.length > RESULT_MAX) data.text = data.text.slice(0, RESULT_MAX) + ` ... [${data.text.length - RESULT_MAX} more characters]`;
@@ -348,6 +357,11 @@ export function createChat(o) {
         else turnEnded(me);
       }
     }
+  }
+  // model-limits S3a: Claude Code's own weekly percentage -> the live file the dashboard's usage() trusts over the estimate
+  function saveLive(event) {
+    const r = readingOf(event);
+    if (r) try { writeLive(liveFile(metaRoot(o.env ?? process.env)), r); } catch (e) { process.emitWarning(`live usage write failed: ${e.message}`); }
   }
   function turnEnded(me) {   // no turn running, none owed: a pick / Settings change waiting applies now, else the context check, else the idle clock
     me.doing = null;

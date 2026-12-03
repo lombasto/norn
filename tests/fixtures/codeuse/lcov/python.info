@@ -1,0 +1,27 @@
+TN:play_session_secret
+SF:game\play.py
+DA:1,1,gG9DiAv0rX0OnURWaHTeaw
+DA:2,1,ZmFrZWNoZWNrc3VtMDAwMQ
+DA:4,3,ZmFrZWNoZWNrc3VtMDAwMg
+DA:5,0,ZmFrZWNoZWNrc3VtMDAwMw
+LF:4
+LH:3
+FN:4,5,Player.move
+FNDA:3,Player.move
+FNF:1
+FNH:1
+BRDA:4,0,jump to line 5,1
+BRF:1
+BRH:1
+end_of_record
+TN:play_session_secret
+SF:game\menu.py
+DA:1,0,bWVudWNoZWNrc3VtMDAwMQ
+DA:2,0,bWVudWNoZWNrc3VtMDAwMg
+LF:2
+LH:0
+FN:1,2,open_menu
+FNDA:0,open_menu
+FNF:1
+FNH:0
+end_of_record

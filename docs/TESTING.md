@@ -23,6 +23,8 @@ The rules come from Kaner, Falk and Nguyen, *Testing Computer Software* (2nd ed.
 
 The book's "nothing to lose except computer time" (p. 142) does not hold on a shared machine; that is why T1 overrides it.
 
+No test installs a tool from the network: the runner sets NORN_NO_TOOL_INSTALL; a fixture keeps slop's tools off with tests/helpers/slop.mjs; one test owns each real install: tests/slop-secrets.test.mjs the scanner's (gitleaks), tests/code-graph-grade.test.mjs the grader's (the `grade` set).
+
 ## Tiers
 
 | Tier | What runs | Where | When |
@@ -113,6 +115,7 @@ watcher never exits and outlives your run. If you need one, bound it (`timeout N
 | The tests that directly cover the files your branch changed (policy.tests.mode picks them; node runs, pytest / cargo are named with their command) | `norn tests run --changed` |
 | One pytest file | `python -m pytest tests/test_<module>.py -q -p no:cacheprovider` |
 | What trimming command logs would save on a project's recorded runs, and the output-trim gate (below, "Output replay") | `norn tests output-replay --project P` |
+| The per-test times of a project's CI runs into the case log now, not at the next tick (below, "Test times from CI") | `norn tests ci-sync --project P` |
 
 Project-specific details (the interpreter, META_ROOT, the temp-folder helpers) live in the project's CLAUDE.md or RULES.md, which
 point back here.
@@ -160,6 +163,39 @@ made by hand, is kept at HEAD). engine/lib/testimpact.mjs finds the pytest and c
   a gate run, because pytest reads `PYTEST_ADDOPTS` after the config file; put the option on the gate command to keep it.
   The gate's result is the same either way. A nested pytest (pytester) inherits `PYTEST_ADDOPTS` and can overwrite the file: that
   run's rows are lost, never wrong.
+
+## Test times from CI
+
+A project whose suite runs in GitHub Actions (not on this machine) gets its per-test times from its CI runs. One convention: the
+workflow uploads an artifact named **`norn-junit`** holding one pytest junit xml written with `-o junit_family=xunit1` (each case
+carries `file`; xunit2 has no `file` and gives no row). In the workflow, two additions:
+
+```yaml
+      - name: Tests
+        run: python -m pytest tests ... --junitxml=junit.xml -o junit_family=xunit1
+      - name: Junit for Norn
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4   # pin it by commit like the workflow's other actions
+        with: { name: norn-junit, path: <the project folder>/junit.xml, retention-days: 14 }
+```
+
+`path` is from the top of the repository, not the step's `working-directory`. Norn needs nothing else: project.json's `ci: {repo}`
+(the same key as the `CI main:` line; `ci.workflow` when the workflow's file is neither `ci.yml` nor named after the project).
+
+- `norn tests ci-sync --project P` (the tick starts it every 10 minutes for a project with `ci`; engine/lib/ciwatch.mjs `ciJunit`)
+  lists the workflow's last 30 runs, reads each completed run of main or of a pull request once, newest first, at most 3 per call
+  (a first sync of a long history spreads over ticks), with `gh run download <run> --name norn-junit` into an OS temp folder it then
+  removes (never a repo). A run without the artifact (never uploaded, or deleted by GitHub after its retention time) is remembered and
+  skipped. Its memory: `<state>/tests/ci-junit.json`.
+- The rows go into the machine's case log `cases.jsonl` (engine/lib/testcache.mjs `appendCases`) with the project's state and
+  `ci: { run, sha, branch, event }`; a local row has `ci: null`. A file path the junit writes from the repository's top
+  (`<project folder>/tests/...`) is read from the project folder, as cases.json keys it.
+- The runner is another machine: its times are never in one median with this machine's. The Tests tab shows them apart (Suite: CI
+  last and CI runs per test; the test's drawer: its CI runs; Run time: the last CI run of main, its slowest files and tests first).
+  pytest writes one time per case, setup and teardown included: no split is shown.
+- `times.json` (the fastest-first order of `norn tests run`) reads this machine's `ran` rows of the cache log only, never a CI row.
+- A project with no time at all says why in one line on Suite (no run here and no CI run read; or its workflow uploads no
+  `norn-junit` artifact) instead of a row of zeros per test.
 
 ## Output replay (output-trim S1)
 

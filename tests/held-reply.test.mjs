@@ -45,11 +45,11 @@ test('held-reply: the Inbox line of a reply on a held lane names the holder and 
 
 test('held-reply: a lane that is not held, or a hold that ended, reads as today', () => {
   const { s, q } = setup({ held: false });
-  assert.match(line(s, q, T0 + 6 * MIN), /^Waiting for a check-in to start · next check-in due /);
+  assert.match(line(s, q, T0 + 6 * MIN), /^Not seen yet: the controller is not connected\. Waiting for a check-in to start · next check-in due /);
   const h = setup();
   assert.equal(line(h.s, h.q, T0 + 61 * MIN), line(h.s, h.q, T0 + 61 * MIN, false), 'the hold ended at T0 + 60 min: the check-in line (here overdue)');
   rec(h.s, { kind: 'lane', ev: 'release', id: 'L:water', by: 'controller', data: { why: 'done' } }, T0 + 10 * MIN);
-  assert.match(line(h.s, h.q, T0 + 11 * MIN), /^Waiting for a check-in to start/, 'released');
+  assert.match(line(h.s, h.q, T0 + 11 * MIN), /^Not seen yet: the controller is not connected\. Waiting for a check-in to start/, 'released');
   // the page re-words the line each second from data-reply: a hold that ends while it is open reads as the check-in line
   const a = { since: iso(T0 + MIN), runs: [], due: DUE }, r0 = answererOf(a), rh = answererOf({ ...a, hold: { who: 'the owner', until: iso(T0 + 60 * MIN), why: null } });
   assert.match(replyParts(rh, T0 + 59 * MIN, STALE).html, /^the owner holds this lane/);

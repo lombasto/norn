@@ -1,7 +1,13 @@
 // INBOX-REPLIES (6a): a question built from a plan, notes or brief section carries that source (file + section + line) and EVERY
 // alternative the section names, verbatim - never the default plus one. The alternatives = the first top-level list of the section
-// (after an "Alternatives" / "Options" lead-in when the section has one). A key the source writes - "(a)", "Option B:", "**c**" - is
-// kept; otherwise a, b, c ... in order. The one item the source marks default / recommended is the recommendation, from 'source'.
+// (after an "Alternatives" / "Options" lead-in when the section has one). A key the source writes - "(a)", "Option B:", "**c**",
+// "B (I would take this):", "A now, then B:" - is kept as written (keyAlts, also for the run-end asks' nested alternatives);
+// otherwise a, b, c ... in order. The one item the source marks default / recommended / "I would take this" is the recommendation.
+// inlineAlts reads the other form a plan writes, the alternatives inline in one item or paragraph ("(a) ...; (b) ... I would take (b)").
+// keyedPara reads a questions section's third form (RM-b-84 S5): a list whose items ALL carry an alternative key ("(a)", "a)", "Option B:", as
+// keyAlts reads them) and that directly follows a paragraph is that paragraph's option list - ONE question, "(a) Recommended: ..." its
+// recommendation; a list whose items carry no such keys stays what it was: one question per item (laneout.mjs listItems).
+// inlineAlts also reads, with no letters, a plain yes / no question or "X: Y (default) or Z?" (plainAlts), for the run-end asks (laneout.mjs); sourceOf / openFromSource find the open question that already asks from a file + section.
 // Pure but for the file read (injectable). Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,9 +18,124 @@ const HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
 const LEAD = /\b(alternatives?|options?)\b/i;
 const KEYED = [/^\(([A-Za-z0-9]{1,3})\)\s*/, /^option\s+([A-Za-z0-9]{1,3})\s*[:.)-]\s*/i, /^\*\*([A-Za-z0-9]{1,3})\*\*\s*[:.)-]?\s*/, /^([A-Za-z0-9]{1,2})\)\s+/];
+// a key before ":" - a word of one to three letters or digits, or a capital key phrase ("A now, then B") - bold or not, with an optional
+// "(...)" after it: "**B (I would take this):** ...", "A: ...", "A now, then B: ..."
+const CONN = '(?:now|then|later|first|after|before|and|or|plus)';
+const KEYC = new RegExp(`^(?:\\*\\*)?([A-Z0-9]{1,3}(?:,?\\s+(?:${CONN}|[A-Z0-9]{1,3}))+|[A-Za-z0-9]{1,3})\\s*(?:\\(([^()]{1,60})\\))?\\s*(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*`);
+// the words that mark the alternative the writer would take; cut from its text
+const MARK = /\s*\((?:I\s+would\s+take\s+this|recommended|the\s+default|my\s+pick)\)/gi;
 const DEFAULT = /\((?:plan\s+)?default\)|\bthe default\b|\(recommended\)|\brecommended\b/i;
+// "(a) Recommended: X" - the mark leads the alternative after its key; cut from its text like MARK
+const LEADREC = /^(?:\*\*)?(?:recommended|I\s+would\s+take\s+this)(?:\*\*)?\s*:\s*(?:\*\*)?\s*/i;
+/** one alternative's text -> { key (as the text writes it, else null), text (key and mark cut), rec } */
+function ownKey(raw) {
+  let t = String(raw).trim(), key = null, m;
+  for (const re of KEYED) if ((m = re.exec(t))) { key = m[1]; t = t.slice(m[0].length); break; }
+  if (!key && (m = KEYC.exec(t))) { key = m[1]; t = t.slice(m[0].length); if (m[2] && !`(${m[2]})`.match(MARK)) t = `${t} (${m[2]})`; }
+  const lead = key && LEADREC.exec(t); if (lead) t = t.slice(lead[0].length);
+  const marked = lead || (m?.[2] && `(${m[2]})`.match(MARK)) || MARK.test(t); MARK.lastIndex = 0;
+  t = t.replace(MARK, '').trim();
+  return { key, text: t, rec: !!marked || DEFAULT.test(t) };
+}
+/**
+ * keyAlts(texts) -> [{ key, text, rec }]: each alternative's own key as the source writes it, cut from its text ("(a)", "Option B:",
+ * "**c**", "B (I would take this):", "A now, then B:"); a key used already gets a "'"; one with no key the next of a, b, c ... no key holds.
+ * rec = a mark ("(I would take this)", "(recommended)", "(the default)", "(my pick)", cut from the text) or the words "recommended" /
+ * "(plan default)" left in it; only when exactly one alternative has it.
+ */
+export function keyAlts(texts) {
+  const own = texts.map(ownKey);
+  const used = new Set(own.filter(o => o.key).map(o => o.key.toLowerCase())), seen = new Set(), free = (() => { let n = 0; return () => { let k; do k = String.fromCharCode(97 + n++); while (used.has(k)); return k; }; })();
+  const out = own.map(o => { let key = o.key ?? free(); while (o.key && seen.has(key.toLowerCase())) key += "'"; seen.add(key.toLowerCase()); return { ...o, key }; });
+  const recs = out.filter(o => o.rec).length;
+  return recs === 1 ? out : out.map(o => ({ ...o, rec: false }));
+}
+// a question's own label before its text: "Q1.", "**Q2:**", "Q1 (gap 5)."
+const QLABEL = /^\*{0,2}Q\d+(?:\s*\([^()]{1,40}\))?[.:)]\*{0,2}\s+/i;
+/**
+ * keyedPara(lines, i, end) -> { text, line, subs [text], end } | null: the paragraph at lines[i] (top-level prose, its "Q1 (gap 5)." label
+ * cut) when the list right after it - blank lines between allowed - has two or more top-level items that ALL carry their own key (ownKey,
+ * as keyAlts reads them): that list is the paragraph's options (subs, nested and continuation lines joined into their item), end the
+ * index after it. A list with an item without a key is no option list (null): its items stay questions of their own.
+ */
+export function keyedPara(lines, i, end) {
+  const top = l => l.trim() && !ITEM.test(l) && !HEAD.test(l) && !/^\s/.test(l);
+  if (!top(lines[i] ?? '')) return null;
+  let j = i; const para = [];
+  while (j < end && top(lines[j])) para.push(lines[j++].trim());
+  while (j < end && !lines[j].trim()) j++;
+  const subs = []; let indent = null;
+  for (; j < end; j++) {
+    const l = lines[j], m = ITEM.exec(l);
+    if (m && (indent === null || m[1].length <= indent)) { indent = m[1].length; subs.push(m[2].trim()); continue; }
+    if (!l.trim()) continue;
+    if (subs.length && (m || /^\s/.test(l))) { subs[subs.length - 1] += ' ' + l.trim(); continue; }
+    break;
+  }
+  if (subs.length < 2 || !subs.every(s => ownKey(s).key)) return null;
+  while (j > i && !lines[j - 1]?.trim()) j--;
+  return { text: para.join(' ').replace(QLABEL, '').trim(), line: i + 1, subs, end: j };
+}
 const plain = s => s.replace(/[*_`]/g, '').trim();
 const slug = s => plain(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+// an inline key: "(a)" / "(12)" (one to three letters or digits in brackets), or "a)" after a space; a set runs a, b, c ... or 1, 2, 3 ...
+const IKEY = /\(([A-Za-z0-9]{1,3})\)|(?<![\w(])([A-Za-z0-9]{1,2})\)(?=\s)/g;
+// the sentence after the last alternative that names the one the writer would take: "I would take (c)", "Default: (b)", "recommended: a"
+const IREC = /(?:[.;,:]\s*|\s+|^)(?:I\s+would\s+(?:take|pick|choose)|I'd\s+(?:take|pick|choose)|I\s+recommend|(?:plan\s+)?default\s*[:=-]|recommended\s*[:=-]|recommendation\s*[:=-])\s*\(?([A-Za-z0-9]{1,3})\)?(?!\w)/gi;
+const succ = k => (/^\d+$/.test(k) ? String(+k + 1) : k.length === 1 ? String.fromCharCode(k.charCodeAt(0) + 1) : null);
+const tidy = s => s.replace(/[\s;,.]+$/, '').replace(/\s+(?:or|and)$/i, '').replace(/[\s;,.]+$/, '').trim();
+/**
+ * inlineAlts(text) -> { head, alts: [{ key, text }], rec: key | null } | null: the lettered or numbered set inside one line of text,
+ * split at its keys (a set = two or more keys in sequence from a or 1; a bracket that is no next key - "(S1 reads it)" - is text);
+ * a line with no key at all is read by plainAlts (below).
+ */
+export function inlineAlts(text) {
+  const t = String(text ?? ''), keys = [];
+  for (const m of t.matchAll(IKEY)) {
+    const k = (m[1] ?? m[2]).toLowerCase();
+    if (keys.length ? k === succ(keys.at(-1).k) : k === 'a' || k === '1') keys.push({ k, at: m.index, end: m.index + m[0].length });
+  }
+  if (keys.length < 2) return keys.length ? null : plainAlts(t);
+  const last = keys.at(-1), tail = t.slice(last.end), have = new Set(keys.map(x => x.k));
+  const r = [...tail.matchAll(IREC)].find(m => have.has(m[1].toLowerCase()));
+  const alts = keys.map((x, i) => ({ key: x.k, text: tidy(t.slice(x.end, i + 1 < keys.length ? keys[i + 1].at : r ? last.end + r.index : t.length)) }));
+  return { head: t.slice(0, keys[0].at).replace(/[\s:;,-]+$/, '').trim(), alts, rec: r ? r[1].toLowerCase() : null };
+}
+
+// a question a worker writes without letters (DIR-b-38 S3): ONE question with no " or " is yes / no, its mark after the "?" the
+// recommendation; "X: Y (default) or Z?" is its two alternatives, the marked one recommended. Narrow on purpose: an open question is not
+// always yes / no, so any other line (no "?", two questions, three alternatives, no mark, no colon) stays without options.
+const YESNO = /^([^?]+\?)\s*(Recommended|Not recommended|I would do this)?\.?\s*$/i, TWO = /^(.+):\s+([^?]+)\?\s*$/, PMARK = /\s*\((?:default|recommended)\)/i;
+// a question that asks for a thing, not for a yes ("Which cap?", "The cap: what should it be?") gets no yes / no
+const WH = /^\W*(?:what|which|who|whom|whose|where|when|why|how)\b|[:,]\s*(?:what|which|who|where|when|why|how)\b[^:,]*\?$/i;
+function plainAlts(text) {
+  const t = text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim();
+  const y = YESNO.exec(t);
+  if (y && !/\sor\s/i.test(y[1]) && !WH.test(y[1])) return { head: y[1].trim(), alts: [{ key: 'yes', text: 'yes' }, { key: 'no', text: 'no' }], rec: y[2] ? (/^not/i.test(y[2]) ? 'no' : 'yes') : null };
+  const m = TWO.exec(t), parts = m && !/[,;]/.test(m[2].replace(/\([^()]*\)/g, '')) ? m[2].split(/\s+or\s+/i) : [];
+  if (parts.length !== 2 || parts.filter(p => PMARK.test(p)).length !== 1) return null;
+  const alts = parts.map((p, i) => ({ key: 'ab'[i], text: p.replace(PMARK, '').trim() }));
+  return { head: m[1].trim(), alts, rec: alts[PMARK.test(parts[0]) ? 0 : 1].key };
+}
+
+// a relative path ("notes/x/PLAN.md") names the file an absolute one ends with
+const normFile = f => { const s = String(f).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, ''); return process.platform === 'win32' ? s.toLowerCase() : s; };
+const sameFile = (a, b) => { const x = normFile(a), y = normFile(b); return x === y || x.endsWith('/' + y) || y.endsWith('/' + x); };
+/** a question's data -> the file + section (+ line) it asks from: its origin, else a "file#section" source; null when it names none */
+export function sourceOf(d) {
+  if (d?.origin?.file && d.origin.section) return { file: d.origin.file, section: d.origin.section, line: d.origin.line ?? null };
+  const s = String(d?.source ?? ''), i = s.lastIndexOf('#');
+  return i > 0 && i < s.length - 1 ? { file: s.slice(0, i).trim(), section: s.slice(i + 1).trim(), line: null } : null;
+}
+/** the OPEN questions on lane `lane` that ask from the same file + section as `src` (and the same line, with { line: true }) */
+export function openFromSource(items, lane, src, { line = false } = {}) {
+  if (!src) return [];
+  return Object.values(items).filter(q => q.kind === 'question' && q.state === 'open' && q.data?.lane === lane).filter(q => {
+    const o = sourceOf(q.data);
+    return o && sameFile(o.file, src.file) && plain(o.section).toLowerCase() === plain(src.section).toLowerCase() && (!line || o.line === src.line);
+  });
+}
 
 /** "file#section" -> { file, section }; a Windows drive letter's colon is no separator */
 export function parseRef(ref) {
@@ -61,15 +182,7 @@ export function sourceQuestion(ref, { read = f => fs.readFileSync(f, 'utf8'), cw
   if (!s) throw new SourceError(`--from-source: no heading "${section}" in ${abs}`);
   const items = listOf(lines, s.start, s.end);
   if (!items.length) throw new SourceError(`--from-source: section "${s.title}" of ${abs} names no alternatives (no list)`);
-  const used = new Set();
-  const options = items.map((it, n) => {
-    let key = null, rest = it.text;
-    for (const re of KEYED) { const m = re.exec(rest); if (m) { key = m[1].toLowerCase(); rest = rest.slice(m[0].length); break; } }
-    if (!key || used.has(key)) { key = String.fromCharCode(97 + n); while (used.has(key)) key += "'"; }
-    used.add(key);
-    return { key, text: rest.trim(), cost: '' };
-  });
-  const defs = options.filter(o => DEFAULT.test(o.text));
+  const alts = keyAlts(items.map(it => it.text)), options = alts.map(o => ({ key: o.key, text: o.text, cost: '' })), rec = alts.find(o => o.rec);
   const origin = { file: abs.replace(/\\/g, '/'), section: s.title, line: s.line };
-  return { origin, options, ...(defs.length === 1 ? { recommend: { key: defs[0].key, why: `the plan default (${path.basename(abs)}#${s.title})`, from: 'source' } } : {}) };
+  return { origin, options, ...(rec ? { recommend: { key: rec.key, why: `the plan default (${path.basename(abs)}#${s.title})`, from: 'source' } } : {}) };
 }

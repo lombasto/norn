@@ -33,6 +33,7 @@
 <div class="sstrip" id="status-strip" aria-label="Status"></div>
 <div id="more-sheet" hidden></div>
 <div id="error" role="alert"></div>
+<div id="done" class="small" role="status" hidden></div>
 <div id="newer" class="small" role="status" hidden></div>
 <div id="dupask" hidden></div>
 <main id="main"></main>
@@ -64,7 +65,7 @@
 <script type="module">
 import { loadTab, loadParts, partsKey, renderTab, healthStates, pageTitle, needsCount } from '/ui.mjs';
 import { rmScopeNext, rmUrlHash, parseRmHash, renderRmEditor, rmEditBody } from '/pages/roadmap.mjs';
-import { esc, setHomeNames } from '/cells.mjs';
+import { esc, setHomeNames, setModelAliases } from '/cells.mjs';
 import DOMPurify from '/vendor/purify.es.mjs';
 import { renderDeliverable, dupRefusal, pauseMenu, stripCards } from '/ui.mjs';
 import { matchText, syncLines, setHead } from '/pages/settings.mjs';
@@ -79,9 +80,12 @@ import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
 import { createFeed } from '/pages/runs-feed.mjs';
 import { codeView, codeHead } from '/testparts.mjs';
+import { historyView, commitView, blameView } from '/srchistory.mjs';
 import { closeBtn } from '/norn/assets.mjs';
 import { diffLines, parsePatch, renderDiff } from '/diffview.mjs';
 import { parseGoto } from '/goto.mjs';
+import { mapMessage } from '/pages/code.mjs';
+import { confirmAct, doneLine, undoOf } from '/confirm.mjs';
 // RM-19 S1: the Lanes filter chips live in S.laneShow and the URL (&show=needs,running); a reload keeps them
 const laneShowQs = v => { const k = String(v ?? '').split(',').filter(x => LANE_SHOW.some(c => c[0] === x)); return new Set(v == null ? LANE_SHOW_DEFAULT : k); };
 // MAIL-29: the type filter (one type or none = every type) in S.laneType and the URL (&type=design); the chips are the types the rows
@@ -102,7 +106,7 @@ const sanitize = h => DOMPurify.sanitize(h, { ADD_ATTR: ['target'] }); // docs m
 const $ = s => document.querySelector(s), qs = new URLSearchParams(location.search);
 const S = { tab: routeTab(qs.get('tab')), run: qs.get('run') || null, homeFilter: HOME_FILTERS.some(x => x[0] === qs.get('filter')) ? qs.get('filter') : 'all', homeOpen: new Set(), projects: [], adoptAdd: false, adoptScan: null, adoptAsk: null, adoptEdits: {}, drafts: new Map(), adoptForm: null, project: qs.get('project') || null, laneType: laneTypeQs(qs.get('type')), laneShow: laneShowQs(qs.get('show')), laneOpen: new Set(), runsView: runsViewOf(qs), archiving: new Set(), laneRefused: {}, laneUndo: null, laneDetail: null, laneDet: null, laneFile: null, br: { states: new Set(), where: 'all', lane: '' }, brUndo: null, ledgerN: 100, proseOpen: new Set(), dupAsk: null, doc: qs.get('doc') || null, docLine: Number(qs.get('line')) || null, docSrc: false, docScroll: !!qs.get('line'), pause: null, ov: null, pauseOpen: false, half: null, at: null, needs: 0, setCat: qs.get('setcat'), setQ: qs.get('setq') || '', setLevel: (() => { try { return localStorage.getItem('meta-setlevel') || 'basic'; } catch { return 'basic'; } })(), setVersion: null, setDirty: 0, syncOut: {},
   quiet: false,
-  case: qs.get('case') || null, codeFile: qs.get('file') || null, testsSort: null, testsQ: '', codeSort: null, codeFolder: null,
+  case: qs.get('case') || null, codeFile: qs.get('file') || null, testsSort: null, testsQ: '', codeSort: null, codeFolder: null, codeReading: null,
   sub: qs.get('sub'), finding: qs.get('finding'), findScroll: !!qs.get('finding'), slopKind: qs.get('kind') === 'ready' ? 'ready' : null, subLimit: null, parts: {}, partsBusy: {},
   wk: { open: false, active: 0, query: '', at: 0 },   // header-agents S5: the Workers box's list (open, its active option, the typed letters)
   rm: parseRmHash(location.hash), rmJump: /^#(w+-)?rm-/.test(location.hash) };   // META-ROADMAP S2: the Roadmap filters; the scope / a deep link live in the hash
@@ -151,7 +155,7 @@ async function header(g = get) {
   if (want !== S.project) return null;
   S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; S.at = Date.now(); pausePaint(); paintStrip(); paintNav(); paintStripCards();
   document.title = pageTitle(S.needs, S.project, look());
-  $('#status').innerHTML = checkinStatus(ov, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; paintWorkers(); setHomeNames(ov.home_names ?? {});
+  $('#status').innerHTML = checkinStatus(ov, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {});
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;
   $('#needs-btn').hidden = !S.needs || S.project === 'all'; $('#needs-btn').textContent = `${S.needs} need you`;   // META-CONTROLLER C2: phone header
   return ov;
@@ -251,7 +255,7 @@ function settingsOpen(q) {
   history.pushState(null, '', `?project=${encodeURIComponent(S.project)}&tab=settings${q ? '&setq=' + encodeURIComponent(q) : ''}`); render();
 }
 function settingsClose() {
-  if (S.setDirty && !confirm('Close Settings and drop the unsaved changes?')) return;
+  if (S.setDirty && !confirmAct({ does: 'Close Settings and drop the changes you have not saved.' })) return;
   S.setDirty = 0; S.setProfile = null; S.setVersion = null; $('#setview').hidden = true;
   history.pushState(null, '', S.setFrom || `?project=${encodeURIComponent(S.project)}&tab=lanes`); S.setFrom = null; fromUrl();
 }
@@ -266,7 +270,7 @@ async function render(force = false, why = []) {
     // overtook (a click while a slow fetch was out) never paints
     const seq = S.renderSeq = (S.renderSeq || 0) + 1, memo = new Map(), g = u => { if (!memo.has(u)) memo.set(u, get(u)); return memo.get(u); };
     const tab = S.project ? S.tab : 'adopt';
-    const want = loadTab(tab, S.project, g, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, finding: tab === 'slop' ? S.finding : null, kind: S.slopKind, limit: S.subLimit, batch: S.batch, fixall: tab === 'slop' ? S.fixall : null, case: S.case, file: S.codeFile, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder });
+    const want = loadTab(tab, S.project, g, { doc: S.doc, docLine: S.docLine, docSrc: S.docSrc, wide: !matchMedia('(max-width:700px)').matches, runsWindow: S.runsView.window, ledgerN: S.ledgerN, adoptAdd: S.adoptAdd, adoptScan: S.adoptScan, projects: S.projects, parts: S.parts, sub: S.sub, finding: tab === 'slop' ? S.finding : null, kind: S.slopKind, limit: S.subLimit, batch: S.batch, fixall: tab === 'slop' ? S.fixall : null, case: S.case, file: S.codeFile, sort: tab === 'tests' ? S.testsSort : tab === 'code' ? S.codeSort : null, q: S.testsQ, folder: S.codeFolder, reading: S.codeReading });
     // NORN-UI-NAV: the bar paints first, the strip (GET /api/strip) beside the page's own fetch, never in front of it
     document.body.dataset.tab = S.tab; $('#setview').hidden = S.tab !== 'settings'; paintNav(); if (!S.ov) paintStrip();   // Settings opens over the page (#setview)
     step('render:header'); header(g).catch(e => err('Status failed: ' + e.message)); guardHeader();
@@ -337,7 +341,11 @@ function paintMain(d) {
   const whys = S.tab === 'lanes' ? [...document.querySelectorAll('#main details.lane-why[open]')].map(x => x.closest('[id^="lane-"]')?.id).filter(Boolean) : [];   // ... and a tapped-open objective
   const form = S.tab === 'adopt' ? adoptForm() : null, focus = a?.closest?.('#main .adp') && a.matches('input[type=text]') ? (a.dataset.answer ? `[data-answer="${a.dataset.answer}"]` : '[data-adopt="root"]') : null;
   const rs = S.tab === 'runs' ? ['#run-doc'].map(k => [k, $(k)?.dataset.run ?? '', $(k)?.scrollTop ?? 0]) : [], rrow = a?.matches?.('#main .rrow') ? a.id : null;   // the run drawer keeps its scroll (the same run's document only), a focused row its focus
-  (S.tab === 'settings' ? $('#setview-body') : $('#main')).innerHTML = renderTab(S.tab, d, { theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
+  // CI388: a repaint that draws the same page keeps the code map's frame - a rebuilt #main reloads it (the owner's open panel lost, a
+  // request from it dropped), and a stream's derived event repaints Code with nothing new for the map
+  const host = S.tab === 'settings' ? $('#setview-body') : $('#main'), html = renderTab(S.tab, d, { theme: S.theme, run: S.run, strip: S.ov ?? null, project: S.project, setCat: S.setCat, setLevel: S.setLevel, syncOut: S.syncOut, sanitize, look: look(), art: assetImg, rm: S.rm, adoptAsk: S.adoptAsk, edits: S.adoptEdits, homeFilter: S.homeFilter, homeOpen: S.homeOpen, pickOpen: S.pickOpen, laneShow: S.laneShow, laneOpen: S.laneOpen, laneType: S.laneType, runsView: S.runsView, testsRt: S.testsRt, archiving: S.archiving, laneRefused: S.laneRefused, laneUndo: S.laneUndo, laneDetail: S.laneDetail, laneDet: S.laneDet, laneFile: S.laneFile, br: S.br, brUndo: S.brUndo });
+  if (!(html === S.painted && host.querySelector('#code-map-frame'))) host.innerHTML = html;
+  S.painted = html;
   if (S.tab === 'settings') $('#setview-title').innerHTML = setHead(d);   // settings-models S1: the heading names the project
   draftsRestore(keep); answerPaint(); pickFocus(pk);   // inbox-live S1: an answer in flight (or refused) shows on the new page too; S3: so does the selected option card, with the focus it had
   mountFeed(); for (const [k, run, top] of rs) { const el = $(k); if (el && (el.dataset.run ?? '') === run) el.scrollTop = top; } if (rrow) document.getElementById(rrow)?.focus({ preventScroll: true });   // the run document's live feed: its slot, else it stops
@@ -521,14 +529,19 @@ function syncAct(d) {
   if (d.act === 'sync-ledger') { const body = { project: S.project, version: d.version, remote: v('#sync-remote') || undefined }, t = v('#sync-topic'); if (t) body.topic = t;
     if ($('#sync-remote')?.disabled) delete body.remote;
     o.textContent = 'Saving ...'; post('/api/sync/ledger', body).then(r => show(r, r.changed), e => { o.textContent = e.message; }); return; }
-  if (d.act === 'sync-reconcile') { const dry = d.dry === '1'; if (!dry && !confirm('Write one owner card per likely duplicate pair into the Inbox?')) return;
+  if (d.act === 'sync-reconcile') { const dry = d.dry === '1'; if (!dry && !confirmAct({ does: 'Write one card into the Inbox for each pair of records that look like duplicates. Nothing else changes until you answer a card.' })) return;
     o.textContent = dry ? 'Looking ...' : 'Writing ...'; post('/api/sync/reconcile', { project: S.project, dry }).then(r => show(r), e => { o.textContent = e.message; }); return; }
   const apply = d.act === 'sync-apply', body = { project: S.project, home: v('#sync-home'), remote: v('#sync-setup-remote'), topic: v('#sync-setup-topic'), bare: box('#sync-bare'), checked: box('#sync-checked') };
-  if (apply && !confirm(`Make this machine home ${body.home}? Norn pauses the project, cuts, publishes and resumes it.`)) return;
+  if (apply && !confirmAct({ does: `Make this machine home ${body.home}: Norn pauses the project, hands it over to this machine, publishes it and resumes it.`, undo: 'make the old machine home again, the same way, from that machine' })) return;
   o.textContent = apply ? 'Applying: pause, cut, publish, fetch, resume ...' : 'Checking ...';
   post(apply ? '/api/sync/apply' : '/api/sync/plan', body).then(r => show(r, apply && r.ok), e => { o.textContent = e.message; });
 }
-const act = async (fn, okMsg) => { try { await fn(); if (okMsg) err(''); await render(); } catch (e) { err(e.message); } };
+// ui-pass S6: an act ends in one result line, "done: <what>", named by the control clicked (a capture listener, so it runs before every
+// handler, #tick's onclick too; cleared after the click's own turn, so a later act no click started shows no line), with its Undo where one exists
+document.addEventListener('click', e => { const c = e.target.closest?.('button'); S.by = c ? { what: (c.textContent.trim() || c.getAttribute('aria-label') || '').replace(/\s+/g, ' '), undo: undoOf(c.dataset) } : null; setTimeout(() => { S.by = null; }); }, true);
+let doneT = 0;
+const doneShow = by => { const el = $('#done'); clearTimeout(doneT); el.hidden = !by?.what; if (by?.what) { el.innerHTML = doneLine(by.what, by.undo); doneT = setTimeout(() => { el.hidden = true; }, 15000); } };
+const act = async (fn, okMsg) => { const by = S.by; S.by = null; $('#done').hidden = true; try { await fn(); if (okMsg) err(''); await render(); doneShow(by); } catch (e) { err(e.message); } };
 // ---- state stream (META-VISUAL-B S1, the #4 push channel): the page re-renders when the project's records / flags change,
 // never on a timer; a hidden tab defers to one catch-up render when shown; a reconnect re-renders (it may have missed some) ----
 const sched = createScheduler({ render: why => render(false, why), hidden: () => document.hidden });
@@ -598,7 +611,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.tab === 
 const tcGo = (k, v) => { S[k] = v; history.pushState(null, '', tabUrl()); render(); }, tcList = (k, v) => { if (k) S[k] = v; else S.subLimit = v; if (k) S.subLimit = null; render(); };
 const tcActs = { 'tests-case': b => tcGo('case', b.dataset.id), 'tests-case-close': () => tcGo('case', null), 'tests-sort': b => tcList('testsSort', b.dataset.sort), 'tests-more': b => tcList(null, Number(b.dataset.limit) || null),
   'code-file': b => tcGo('codeFile', b.dataset.id), 'code-file-close': () => tcGo('codeFile', null), 'code-sort': b => tcList('codeSort', b.dataset.sort), 'code-more': b => tcList(null, Number(b.dataset.limit) || null),
-  'tests-filter': () => {}, 'code-folder': () => {} };
+  'code-reading': b => tcList('codeReading', b.dataset.reading || null), 'tests-filter': () => {}, 'code-folder': () => {} };
 document.addEventListener('change', e => { if (e.target.matches?.('#tests-q')) tcList('testsQ', e.target.value.trim()); else if (e.target.matches?.('#code-folder')) tcList('codeFolder', e.target.value || null); });
 document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('#main tr[data-act=tests-case], #main tr[data-act=code-file]')) { e.preventDefault(); ACTS[e.target.dataset.act](e.target, C); }
   if (e.key === 'Escape' && !e.defaultPrevented) { if (S.tab === 'tests' && S.case) tcGo('case', null); else if (S.tab === 'code' && S.codeFile) tcGo('codeFile', null); } });
@@ -624,7 +637,7 @@ document.addEventListener('click', async e => {
   if (a.dataset.link) vals.link = a.dataset.link;
   const b = rmEditBody(act, S.rmData, RE.id, vals);
   if (b.error) { rmMsg(b.error, true); return; }
-  if (b.op === 'drop' && !confirm(`Drop ${RE.id}? (${b.body.why}; ${b.body.ref})`)) return;
+  if (b.op === 'drop' && !confirmAct({ does: `Drop ${RE.id} from the roadmap (${b.body.why}; ${b.body.ref}).` })) return;
   a.disabled = true; rmMsg('saving ...');
   try {
     const r = await post('/api/roadmap/' + b.op, { project: S.project, ...b.body });
@@ -698,14 +711,23 @@ async function openDlv(project, id) {
 }
 $('#dlv-close').onclick = () => { $('#dlv').hidden = true; };
 // ---- TESTS-RUNTIME: the code viewer drawer - a test's file, read-only, highlighted, every line numbered, scrolled to the test's line.
-// The server opens only a file inside the project repo (/api/source, lib/testtimes.repoFile).
-async function openSrc(file, line) {
-  $('#dlv').hidden = true; $('#rmed').hidden = true; $('#srcview').hidden = false; $('#srcview-head').innerHTML = codeHead({ file, lines: '...', line }); $('#srcview-body').innerHTML = '<span class="small mute">loading ...</span>';
-  try { const r = await get(`/api/source?project=${encodeURIComponent(S.project)}&file=${encodeURIComponent(file)}`); $('#srcview-head').innerHTML = codeHead({ file: r.file, lines: r.lines, line }); $('#srcview-body').innerHTML = codeView({ file: r.file, text: r.text, line });
-    $('#srcview-body [data-focus]')?.scrollIntoView({ block: 'center' }); }
-  catch (e) { $('#srcview-body').textContent = String(e.message || e); }
+// The server opens only a file inside the project repo (/api/source, lib/testtimes.repoFile). RM-a-92 S8: in one of three views - Code,
+// History (the file's commits; commit = one commit's change), Blame (srchistory.mjs; /api/source/history, /api/source/blame); the head's
+// buttons switch the view in the open drawer. srcSeq: a slower answer for a view left since is dropped.
+let srcSeq = 0;
+async function openSrc(file, line = null, view = 'code', commit = null) {
+  const n = ++srcSeq, q = `project=${encodeURIComponent(S.project)}&file=${encodeURIComponent(file)}`; S.src = { file, line, view };
+  $('#dlv').hidden = true; $('#rmed').hidden = true; $('#srcview').hidden = false; $('#srcview-head').innerHTML = codeHead({ file, lines: '...', line, view }); $('#srcview-body').innerHTML = '<span class="small mute">loading ...</span>';
+  try { const [r, g] = await Promise.all([get(`/api/source?${q}`), view === 'history' ? get(`/api/source/history?${q}${commit ? `&commit=${encodeURIComponent(commit)}` : ''}`) : view === 'blame' ? get(`/api/source/blame?${q}`) : null]);
+    if (n !== srcSeq) return;
+    $('#srcview-head').innerHTML = codeHead({ file: r.file, lines: r.lines, line, view, use: r.use });
+    $('#srcview-body').innerHTML = view === 'history' ? (commit ? commitView(g) : historyView(g)) : view === 'blame' ? blameView({ file: r.file, text: r.text, groups: g.groups }) : codeView({ file: r.file, text: r.text, line, use: r.use });
+    if (view === 'code') $('#srcview-body [data-focus]')?.scrollIntoView({ block: 'center' }); else $('#srcview-body').scrollTop = 0; }
+  catch (e) { if (n === srcSeq) $('#srcview-body').textContent = String(e.message || e); }
 }
 $('#srcview-close').onclick = () => { $('#srcview').hidden = true; };
+// RM-a-92 S6: the code map's frame asks for the viewer (Open code, History, Blame); mapMessage checks the sender and the shape first
+addEventListener('message', e => { const m = mapMessage(e, document.getElementById('code-map-frame')?.contentWindow); if (m) openSrc(m.file, null, m.view); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#srcview').hidden) $('#srcview').hidden = true; });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#dlv').hidden) $('#dlv').hidden = true;
   const dv = e.target.closest?.('g[data-dlv]'); if (dv && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDlv(dv.dataset.project, dv.dataset.dlv); } });
@@ -765,7 +787,7 @@ document.addEventListener('click', e => {
   if (d.act === 'feed-doc') { if (F.project && F.project !== S.project) { S.project = F.project; openStream(); } goTo({ tab: 'docs', path: d.path }); return; }   // RM-36: a file the run touched opens in the Docs reader
   // C3: an approval card's tap and a done card's Undo - straight to the records as the owner, no model in between
   if (d.act === 'approve') { act(() => post('/api/chat/approve', { project: p, id: d.id, verdict: d.verdict })); return; }
-  if (d.act === 'undo' && confirm('Undo this?')) { act(() => post('/api/chat/undo', { project: p, line: Number(d.line) })); return; }
+  if (d.act === 'undo' && confirmAct({ does: 'Undo this: Norn takes back what this card did.' })) { act(() => post('/api/chat/undo', { project: p, line: Number(d.line) })); return; }
   if (d.act === 'more') { moreShow(!S.moreOpen); return; }
   if (b.id === 'orc' || d.act === 'orc-call') { callUp(); return; }
   if (d.go) { goTo({ tab: d.go, sub: d.gosub, ins: d.goins, line: d.goline, doc: d.godoc, jump: d.gojump, finding: d.gofinding }); return; }
@@ -781,6 +803,8 @@ document.addEventListener('click', e => {
   if (d.act === 'slop-rate') { b.disabled = true; act(() => post('/api/slop/rate', { project: S.project, fp: d.fp, up: d.up === '1' })); return; }   // RM-43: a thumb on a second-voice finding
   if (d.act === 'slop-batch') { S.batch = d.batch || null; S.subLimit = null; render(); return; }   // META-UX-BUILD S5: open one batch (or close it)
   if (d.act === 'test-src') { openSrc(d.file, Number(d.line) || null); return; }   // TESTS-RUNTIME: a test's file in the code viewer
+  if (d.act === 'src-view' && S.src) { openSrc(S.src.file, S.src.line, d.view); return; }   // RM-a-92 S8: the viewer's Code / History / Blame
+  if (d.act === 'src-commit' && S.src) { openSrc(S.src.file, S.src.line, 'history', d.hash); return; }   // a History row or a Blame entry: its commit's change
   if (d.act === 'tests-impact') { const v = ($('#tests-impact-files')?.value || '').split(',').map(x => x.trim()).filter(Boolean).join(','); S.batch = v ? 'files:' + v : null; S.subLimit = null; render(); return; }
   if (d.act === 'tests-rt') { const f = { window: '24h', over: false, saved: false, ...S.testsRt }; if (d.rt === 'window') f.window = d.v; else f[d.rt] = !f[d.rt]; S.testsRt = f; render(); return; }   // test-diet S1: Run time's filter chips
   if (d.act === 'tests-impact-lane') { const v = $('#tests-impact-lane')?.value; S.batch = v ? 'lane:' + v : null; S.subLimit = null; render(); return; }
@@ -794,7 +818,7 @@ document.addEventListener('click', e => {
   if (d.ins) { goTo({ tab: 'docs', ins: d.ins, line: d.line }); return; }   // a Context file link lands on the Docs reader
   if (d.setcat) { S.setCat = d.setcat; S.setQ = ''; $('#set-search').value = ''; setFilter();
     const to = d.setsub && document.getElementById(d.setsub); if (to) to.scrollIntoView({ block: 'start' }); else window.scrollTo(0, 0); return; }
-  if (d.act === 'claim-take' && confirm(`Take over ${d.lane}? Its home stops the run at its next renew.`)) { act(() => post('/api/claim/take', { project: p, lane: d.lane })); return; }
+  if (d.act === 'claim-take' && confirmAct({ does: `Take over ${d.lane}: its home stops the run at its next renew, and this home claims the lane.` })) { act(() => post('/api/claim/take', { project: p, lane: d.lane })); return; }
   if (d.act === 'ledger-more') { S.ledgerN += 100; render(); return; }
   if (b.dataset.setLevel) { S.setLevel = b.dataset.setLevel; try { localStorage.setItem('meta-setlevel', S.setLevel); } catch { /* private mode */ }
     for (const x of document.querySelectorAll('#set-levelbar [data-set-level]')) { const on = x.dataset.setLevel === S.setLevel; x.className = on ? 'strong' : 'ghost'; x.setAttribute('aria-pressed', on); }   // the bar's two; the nav's "more sections" line switches too
@@ -829,7 +853,7 @@ document.addEventListener('click', e => {
   if (d.act?.startsWith('sync-')) { syncAct(d); return; }
   if (d.act === 'remote-pair') { const o = $('#remote-code'); o.textContent = 'Making a code ...';   // C6: a single-use code for one phone
     post('/api/remote/pair', {}).then(r => { o.innerHTML = `<div class="rc mono">${esc(r.code)}</div><div class="small mute">On your phone open the address above and type this code. It works once, until ${esc(new Date(r.expires).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}.</div>`; }, e => { o.textContent = e.message; }); return; }
-  if (d.act === 'remote-revoke' && confirm(`Revoke ${d.name}? It must be paired again to open Norn.`)) { post('/api/remote/revoke', { id: d.id }).then(() => render(true), e => err(e.message)); return; }
+  if (d.act === 'remote-revoke' && confirmAct({ does: `Revoke ${d.name}: that device can no longer open Norn.`, undo: 'pair the device again with a new code' })) { post('/api/remote/revoke', { id: d.id }).then(() => render(true), e => err(e.message)); return; }
   if (d.act === 'settings-discard') { S.setDirty = 0; S.setProfile = null; $('#settings-diff').innerHTML = ''; render(true); return; }
   if (d.act?.startsWith('adopt-')) { adoptAct(b, d); return; }
   if (d.act === 'handedit') act(() => post('/api/handedit', { project: d.project || p, file: d.file, choice: d.choice }));   // GAP-8
@@ -839,20 +863,20 @@ document.addEventListener('click', e => {
   if (d.act === 'pause-half') { post('/api/pause/half', { project: S.project }).then(h => { S.half = h; pausePaint(); }, e => err(e.message)); return; }
   if (d.act === 'pause-half-go') act(async () => { await post('/api/pause', { project: S.project, runs: d.runs.split(','), why: 'pause half' }); S.half = null; });
   if (d.act === 'pause-resume-all') act(() => post('/api/pause', { project: S.project, resume: 'all' }));
-  if (d.act === 'run-pause' && confirm(`Pause ${d.run}? It finishes the step in progress, commits, hands off and waits for your Resume.`)) act(() => post('/api/pause', { project: p, runs: [d.run] }));
+  if (d.act === 'run-pause' && confirmAct({ does: `Pause ${d.run}: it finishes the step in progress, saves its work, hands off and waits.`, undo: 'Resume on its row' })) act(() => post('/api/pause', { project: p, runs: [d.run] }));
   if (d.act === 'run-resume') act(() => post('/api/pause', { project: p, resume: d.run }));
   if (d.act === 'advice-apply') act(() => post('/api/advice', { project: p, key: d.key, verdict: 'apply' }));   // META-TEND P4: the one tap (writes Settings + a decision)
-  if (d.act === 'audit-accept' && confirm('Accept: a decision + a directive ask the check-in to apply this hunk. Norn edits nothing itself.')) act(() => post('/api/audit', { project: d.project || p, id: d.id, verdict: 'accept' }));   // META-TEND P5
+  if (d.act === 'audit-accept' && confirmAct({ does: 'Accept this change: Norn records a decision and a directive that ask the next check-in to make it. Norn edits no file itself.', undo: 'Revoke the directive on the Records page' })) act(() => post('/api/audit', { project: d.project || p, id: d.id, verdict: 'accept' }));   // META-TEND P5
   if (d.act === 'fx-skip') { const k = (S.fxSkip ??= {})[d.run] ??= new Set(); if (k.has(d.file)) k.delete(d.file); else k.add(d.file); fxPaint(); return; }   // META-UX-BUILD S7
-  if (d.act === 'fixresult' && (d.choice === 'discard' || confirm('Apply: a decision + a directive ask the check-in to apply these hunks. Norn edits nothing itself.'))) act(() => post('/api/fixresult', { project: d.project || p, run: d.run, choice: d.choice, skip: [...(S.fxSkip?.[d.run] || [])] }));
+  if (d.act === 'fixresult' && (d.declined === '1' || confirmAct({ does: d.choice === 'discard' ? `Discard the fix from ${d.run}: its changes are thrown away and nothing is applied.` : 'Apply these changes: Norn records a decision and a directive that ask the next check-in to make them. Norn edits no file itself.', undo: d.choice === 'discard' ? null : 'Revoke the directive on the Records page' }))) act(() => post('/api/fixresult', { project: d.project || p, run: d.run, choice: d.choice, skip: [...(S.fxSkip?.[d.run] || [])] }));
   if (d.act === 'fixdecline') { const scope = d.verdict === 'rescope' ? ($(`#gscope-${CSS.escape(d.id)}`)?.value ?? '').trim() : null;
     if (d.verdict === 'rescope' && !scope) { err('Type the new fix first (for example: trim it in place).'); return; }
     act(() => post('/api/fixdecline', { project: d.project || p, id: d.id, verdict: d.verdict, ...(scope ? { scope } : {}) })); }
   if (d.act === 'fixall-rest') act(() => post('/api/fixall', { project: d.project || p, rest: d.dir }));
   if (d.act === 'audit-decline') act(() => post('/api/audit', { project: d.project || p, id: d.id, verdict: 'decline' }));
   if (d.act === 'advice-keep') act(() => post('/api/advice', { project: p, key: d.key, verdict: 'keep' }));
-  if (d.act === 'stop' && confirm(`Stop ${d.run}?`)) act(() => post('/api/stop', { project: p, run: d.run, confirm: true }));
-  if (d.act === 'revoke' && confirm(`Revoke ${d.id}?`)) act(() => post('/api/directive/revoke', { project: p, id: d.id }));
+  if (d.act === 'stop' && confirmAct({ does: `Stop ${d.run} now: it ends where it is.` })) act(() => post('/api/stop', { project: p, run: d.run, confirm: true }));
+  if (d.act === 'revoke' && confirmAct({ does: `Revoke ${d.id}: the check-in no longer reads it.` })) act(() => post('/api/directive/revoke', { project: p, id: d.id }));
   if (d.act === 'overrule') { const t = prompt(`Overrule ${d.id}: what instead?`); if (t) act(() => post('/api/decision/overrule', { project: p, id: d.id, text: t })); }
   if (d.act === 'first-task') { const t = $('#first-task-text').value.trim(); if (t) act(async () => { await post('/api/first-task', { project: d.project || p, text: t }); draftDrop(null, '#first-task-text'); }); }
   if (d.act === 'adv-approve') { dirSend({ project: d.project || p, text: d.text, card: d.id }); return; }   // META-TEND P3; RM-30 S1: one tap, the directive is the record
@@ -888,7 +912,7 @@ function pauseWords() { const all = S.project === 'all', p = $('#pause'), t = $(
   $('#ck-legend').textContent = all ? 'Check-ins: pick a project to pause it or run its tick' : 'Check-ins';
   p.innerHTML = all ? 'Pause &#9662;' : `Pause ${esc(S.project)} &#9662;`; t.textContent = all ? 'Run tick now' : `Run ${S.project}'s tick now`;
   for (const b of [p, t]) { b.disabled = all; if (all) b.setAttribute('aria-describedby', 'ck-legend'); else b.removeAttribute('aria-describedby'); } }
-$('#tick').onclick = () => act(() => post('/api/checkin', { project: S.project }));
+$('#tick').onclick = () => { if (!confirmAct({ does: `Run ${S.project}'s check-in now: it may start lanes, and lanes cost money.` })) return; act(() => post('/api/checkin', { project: S.project })); };   // owner Q-b-82: it starts paid work
 // ---- META-ADOPT A3: the setup page (Add a project -> What is there -> Reading -> Review -> Set up). Every button is one POST /api/adopt/*
 // (or /api/project/new) with the page token; the step is derived from GET /api/adopt, so a reload / another device lands in the same place ----
 async function loadProjects() {
@@ -956,12 +980,12 @@ async function adoptAct(b, d) {
   }
   if (d.act === 'adopt-apply') {
     const n = (S.last?.proposal?.parts || []).filter(x => x.status === 'approved' && !x.applied).length;
-    if (!confirm(`Apply ${n} approved part(s)? Records and files beside project.json are written; your repository is not touched.`)) return;
+    if (!confirmAct({ does: `Apply ${n} approved part(s): Norn writes the records and the files beside project.json. Your repository is not touched.` })) return;
     b.disabled = true; act(async () => { await post('/api/adopt/apply', { project: p }); S.adoptAsk = null; }); return;
   }
   if (d.act === 'adopt-notnow') { const why = prompt('Not now: why? (recorded; the draft is offered again only when you ask)', 'not now'); if (why === null) return; act(() => post('/api/adopt/close', { project: p, why: why.trim() || 'not now' })); return; }
   if (d.act === 'adopt-rule') { const t = prompt('One rule every worker reads (written to rules/RULES.md beside project.json):'); if (t && t.trim()) act(() => post('/api/adopt/rule', { project: p, text: t.trim() })); return; }
-  if (d.act === 'adopt-caps-keep') { if (confirm('Keep the starter caps? This records your choice; the scheduler stays off.')) act(() => post('/api/adopt/caps', { project: p })); return; }
+  if (d.act === 'adopt-caps-keep') { if (confirmAct({ does: 'Keep the starter caps: Norn records your choice, and the scheduler stays off.', undo: 'change the caps in Settings' })) act(() => post('/api/adopt/caps', { project: p })); return; }
   if (d.act === 'setup-gate') { act(() => post('/api/adopt/gate', { project: p, cmd: d.cmd, version: d.version })); return; }
   if (d.act === 'adopt-start') { act(async () => { await post('/api/checkin', { project: p }); err(''); }); return; }
   if (d.act === 'adopt-rehearse') { act(async () => { await post('/api/adopt/rehearse', { project: p, lane: d.lane }); }); return; }

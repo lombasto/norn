@@ -149,7 +149,7 @@ function closureHook(state, st = null, dlvs = null, home = null) {
   let ctx = null;
   return name => {
     if (!ctx) { const items = (st ?? loadState(state)).items, facts = readJsonS(path.join(state, 'branches.json')), ds = dlvs ?? deliverables(state);
-      ctx = { items, facts, dlvs: ds, cited: actedOn(Object.values(items)), rows: branchesView({ facts, items, dlvs: ds, home, exists: () => true, live: new Set(Object.values(items).filter(r => r.kind === 'run' && r.state === 'running').map(r => r.id)) }).rows }; }
+      ctx = { items, facts, dlvs: ds, cited: actedOn(Object.values(items)), home: homeOf(state), rows: branchesView({ facts, items, dlvs: ds, home, exists: () => true, live: new Set(Object.values(items).filter(r => r.kind === 'run' && r.state === 'running').map(r => r.id)) }).rows }; }
     return laneClosure(name, ctx);
   };
 }

@@ -2,12 +2,15 @@
 // (DONE, STOPPED, HANDOFF, no-result, crash, lost). The supervisor calls postRunAsks at its run's end; the tick's sweepAsks covers the
 // runs no supervisor ended (lost, killed) and any end the supervisor's post missed. Each ask (laneout.mjs ownerAsks) becomes ONE
 // question on the lane - the default the notes name as the recommended option, the notes file + section + line as its origin - and
-// an ask already posted (same lane + same title, any state) is skipped. applyRulings writes an answered ruling into the stage brief
+// an ask already posted (same lane + same title, any state) is skipped, and so is one an OPEN question on the lane already asks from the
+// same file, section and line, whatever its title (qsource.mjs openFromSource). This is a run's one path to the owner (a run may not
+// file a question): an ask of an "Owner-only questions" section is posted owner_only, so no check-in rules it. applyRulings writes an answered ruling into the stage brief
 // that needs it (brief-S<n>.md beside the notes), once (its Q id marks it). `norn asks scan` posts a lane's asks by hand.
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, record, RecordError } from './records.mjs';
 import { ownerAsks, laneRuns } from './laneout.mjs';
+import { openFromSource } from './qsource.mjs';
 import { fwd } from './config.mjs';
 import { readText as read } from './harness/common.mjs';
 
@@ -57,7 +60,7 @@ export function questionsFor(r, items, { dir = null, files = null } = {}) {
       const rec = opts.find(o => o.rec);
       out.push({ title: cut(`${lane}: ${a.words}`, 120), lane, body, origin, source: `${r.id} ${name}:${a.line}`, blocks: [], ask: { run: r.id, kind: a.kind },
         options: opts.map(o => ({ key: o.key, text: cut(o.text, 600) })), ...(rec ? { recommend: { key: rec.key, why: 'the default the notes name', from: 'source' } } : {}),
-        ...(stageBrief ? { brief: stageBrief } : {}) });
+        ...(stageBrief ? { brief: stageBrief } : {}), ...(a.owner_only ? { owner_only: true } : {}) });
     }
   }
   return out;
@@ -66,19 +69,20 @@ export function questionsFor(r, items, { dir = null, files = null } = {}) {
 // the words of a title, for "already asked": a hand-posted "Ruling 1 (UI S1): where does the Landed list live?" holds most of the
 // ask's words ("S1: where the landed list lives") in other order
 const words = s => new Set(String(s).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !/^\d$/.test(w)).map(w => w.replace(/(?<=..)s$/, '')));
-/** has the lane asked this already? the same title, or a title holding 60 % of the ask's words */
+/** has the lane asked this already? the same title, or a title holding 60 % of the ask's words (the "<lane>: " prefix is no words:
+ *  "view3d-wgpu-plan: Which route?" holds "wgpu" for "The wgpu layer?" only through the lane name) */
 export function askedAlready(titles, title, lane) {
-  const w = words(String(title).slice(lane.length + 1));
-  return titles.some(t => { if (t === title) return true; const h = words(t); return w.size >= 3 && [...w].filter(x => h.has(x)).length / w.size >= 0.6; });
+  const own = t => (String(t).startsWith(`${lane}: `) ? String(t).slice(lane.length + 2) : String(t)), w = words(own(title));
+  return titles.some(t => { if (t === title) return true; const h = words(own(t)); return w.size >= 3 && [...w].filter(x => h.has(x)).length / w.size >= 0.6; });
 }
-/** post the asks of run `id` (one question each; an ask the lane already asked is skipped) -> [{ id, title }] */
+/** post the asks of run `id` (one question each; an ask the lane already asked, or holds open from the same file + section + line, is skipped) -> [{ id, title }] */
 export function postRunAsks(state, id, { by = 'launcher', views = {}, dry = false, files = null, dir = null } = {}) {
   const items = loadState(state).items, r = items[id];
   if (!asksOf(r)) return [];
   const asked = Object.values(items).filter(q => q.kind === 'question' && q.data?.lane === r.data.lane).map(q => q.data.title);
   const out = [];
   for (const data of questionsFor(r, items, { files, dir })) {
-    if (askedAlready(asked, data.title, r.data.lane)) continue;
+    if (askedAlready(asked, data.title, r.data.lane) || openFromSource(items, r.data.lane, data.origin, { line: true }).length) continue;
     asked.push(data.title);
     if (dry) { out.push({ id: null, title: data.title }); continue; }
     try { const e = record(state, { kind: 'question', ev: 'create', by, data }, { views }); out.push({ id: e.id, title: data.title }); }

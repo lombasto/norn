@@ -140,6 +140,11 @@ test('suiteEnv: the temp repos of the suite skip git auto maintenance (a gc / ma
   assert.equal(k.GIT_CONFIG_COUNT, '3'); assert.equal(k.GIT_CONFIG_KEY_0, 'core.x'); assert.equal(k.GIT_CONFIG_KEY_2, 'gc.auto');
 });
 
+test('suiteEnv: a test file installs no slop tool from the network (NORN_NO_TOOL_INSTALL=1, DEC-a-810), whatever the caller set', () => {
+  assert.equal(suiteEnv({ PATH: 'p' }).NORN_NO_TOOL_INSTALL, '1');
+  assert.equal(suiteEnv({ NORN_NO_TOOL_INSTALL: '' }).NORN_NO_TOOL_INSTALL, '1');
+});
+
 // CI-HANG-B7F6833 R2: a file that never exits is killed at the per-file wall cap, its output so far is printed, and the suite fails naming it
 test('ci-suite: each file prints "start <file>"; a file past --file-cap is killed (tree), its output printed, the suite red naming it', { timeout: 120000 }, async () => {
   const t0 = Date.now();

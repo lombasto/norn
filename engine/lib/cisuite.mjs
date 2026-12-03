@@ -66,6 +66,7 @@ export const suiteEnv = env => {
   let n = Number(e.GIT_CONFIG_COUNT) || 0;
   for (const [k, v] of SUITE_GIT) { e['GIT_CONFIG_KEY_' + n] = k; e['GIT_CONFIG_VALUE_' + n] = v; n++; }
   e.GIT_CONFIG_COUNT = String(n);
+  e.NORN_NO_TOOL_INSTALL = '1';   // DEC-a-810: a test file installs no slop tool from the network; slop-secrets owns the one real install
   return e;
 };
 

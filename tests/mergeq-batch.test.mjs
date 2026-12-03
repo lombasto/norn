@@ -92,21 +92,6 @@ function buildBatchBase(root) {
 // the MERGE worker's step 3 + 4, as the brief says: fast-forward main to the gated tip, push
 const mergeBatch = (f, rec) => { g(f.repo, 'merge', '-q', '--ff-only', rec.merge_tip); g(f.repo, 'push', '-q', 'origin', 'main'); };
 
-// CI-46621013342: the slop door installs its pinned scanner (gitleaks) into META_ROOT's tool cache on first use; a test file starts on an
-// empty META_ROOT, so the top row's door was the download and one failed fetch made it an LS BLOCK - the batch left DLV-1 out. A tool
-// cache no install can reach (a file where the gitleaks home goes) stands for that: the batch fixture never needs one (the door: slop-gate.test).
-test('batch fixture: the pick never depends on the machine tool cache (no slop tool install: a cold cache with no network picks the same)', async () => {
-  const was = process.env.META_ROOT, meta = path.join(tmp('cold'), 'meta');
-  fs.mkdirSync(path.join(meta, 'state', 'tools'), { recursive: true });
-  fs.writeFileSync(path.join(meta, 'state', 'tools', 'gitleaks'), 'no install can land here');
-  process.env.META_ROOT = meta;
-  try {
-    const f = batchFixture([['feat/a', 'docs/a.md'], ['feat/b', 'docs/b.md']]);
-    const r = await mergeqRun({ stateDir: f.state, project: f.project, locksDir: f.locks });
-    assert.deepEqual(r.batch?.members.map(m => m.id), ['DLV-1', 'DLV-2'], r.why);
-  } finally { if (was === undefined) delete process.env.META_ROOT; else process.env.META_ROOT = was; }
-});
-
 test('batch: a green gate -> ONE MERGE brief for the batch (one PR per branch); one batch at a time; merged -> the next', async () => {
   const f = batchFixture([['feat/a', 'docs/a.md'], ['feat/b', 'docs/b.md'], ['feat/u', 'engine/dash/u.css']]);
   f.project.merge.batch_max = 2;

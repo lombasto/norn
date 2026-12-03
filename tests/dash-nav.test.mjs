@@ -12,6 +12,7 @@ import { isNeed } from '../engine/dash/terms.mjs';
 import { TABS } from '../engine/dash/ui.mjs';
 import { BAR, MORE, COG, routeTab, renderBar, renderMore, renderStatus, renderCog, checkinStatus, PAGE_KEYS, keysOf, refetchFor } from '../engine/dash/shell.mjs';
 import { fmtTime, fmtDate } from '../engine/dash/cells.mjs';
+import { workersBox } from '../engine/dash/widgets.mjs';
 import { agentOf, agentSessions } from '../engine/lib/agentprocs.mjs';
 import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -88,9 +89,16 @@ test('the status strip: running (never the machine sum of the caps), usage vs gu
   assert.ok(!/Urd|Verdandi|Skuld/.test(c), 'classic: plain labels');
   const n = txt(renderStatus(s, { look: 'norn', project: 'p', now: Date.parse('2030-01-10T12:00:00.000Z') }));
   assert.match(n, /Urd[^]*Verdandi[^]*Skuld/); assert.match(n, /2 running/); assert.doesNotMatch(n, /running \/ 7/); assert.match(n, /2 need you/);
-  // merge-slot: the merge slot is its own pool beside the lane workers
+  // merge-slot: the merge slot is its own pool beside the lane workers - since header-agents S6 (SPEC F7) the header's Workers box
+  // shows it and the strip keeps n running only
   const m = txt(renderStatus({ ...s, running: { ...s.running, merge: { n: 1, cap: 1 } } }, { look: 'classic', project: 'p', now: Date.parse('2030-01-10T12:00:00.000Z') }));
-  assert.match(m, /2 running · merge 1 \/ 1/);
+  assert.match(m, /2 running/); assert.doesNotMatch(m, /merge/, 'SPEC F7: the strip no longer repeats the merge slot');
+  const p = { project: 'p', workers: 2, merge: 1, codex: 0, own: 0, queued: 0, held: 0, pause: null, reserve: 0, ceiling: null };
+  const w = workersBox({ at: '2030-01-10T12:00:00.000Z', norn: { workers: { n: 2, cap: 8 }, merge: { n: 1, cap: 1 }, codex: { n: 0, cap: 1 }, own: [], queued: 0, held: 0, projects: [p] },
+    homes: [], unsynced: [], outside: null }, { project: 'p', order: ['p'] });
+  const ws = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  assert.match(ws(w.match(/<div class="wktot"[^]*?<\/div>/)[0]), /^Total 2\/8 merge 1\/1 /, 'the Workers box counts the merge slot apart: 2 workers, merge 1 / 1');
+  assert.match(ws(w.match(/<button[^>]*id="wk-row"[^]*?<\/button>/)[0]), /^p 2 merge 1 /, "and the project's row: its 2 workers, its merge 1");
 });
 
 test('the header: the cog links Settings, the check-ins status line, the worker pool counted apart; times print local, no Z', () => {
@@ -223,9 +231,9 @@ test('the browser: ?tab=runs&run=RUN-n opens that run\'s document and feed, a re
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`, 90000);
     assert.ok(await pg.until(`!!document.querySelector('#main [data-act="lane-feed"]')`, 30000), 'a lane row with a Feed button');
     await pg.ev(`document.querySelector('#main [data-act="lane-feed"]').click()`);
-    assert.ok(await pg.until(`location.search.includes('tab=runs') && /run=RUN-/.test(location.search) && !!document.querySelector('#run-feed')`, 30000), 'a Feed link navigates to the run URL');
-    await pg.ev('history.back()');
-    assert.ok(await pg.until(`document.body.dataset.tab === 'lanes' && !document.querySelector('#run-feed')`, 30000), 'Back leaves the run (its feed stops)');
+    assert.ok(await pg.until(`document.body.dataset.tab === 'lanes' && !!document.querySelector('#main .lrow #run-feed')`, 30000), 'ui-pass S5: a lane row\'s Feed opens the feed inside the row, no page change');
+    await pg.ev(`document.querySelector('#main .lrow .lopen[aria-expanded="true"]').click()`);
+    assert.ok(await pg.until(`!document.querySelector('#run-feed')`, 30000), 'closing the row stops its feed');
     await pg.ev(`document.querySelector('#tab-more').focus(); document.querySelector('#tab-more').click()`);
     assert.ok(await pg.until(`!document.querySelector('#more-sheet').hidden`), 'More opens');
     await pg.ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);

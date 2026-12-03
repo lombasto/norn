@@ -163,7 +163,7 @@ export function transcriptEvents(text) {
  * META-CONTROLLER C0 (SPEC sec. 1): one stream-json line of a chat session -> Norn's normalised chat events:
  * session { session_id, model, permission_mode, mcp [{ name, status }] } | text { text } | tool { name, id, input } |
  * result { id, is_error, text, permission? { decision, source } } | usage { ctx } | turn { ok, subtype, session_id, cost_usd, denials, error? }.
- * Hooks, thinking, rate-limit and progress lines are no events.
+ * rate { event } (the raw rate_limit_event: model-limits S3a, liveusage.mjs reads the weekly window). Hooks, thinking and progress lines are no events.
  */
 export function chatEvents(line) {
   const j = jsonObject(line), m = j?.message;
@@ -185,6 +185,7 @@ export function chatEvents(line) {
       return { kind: 'result', id: b.tool_use_id ?? null, is_error: !!b.is_error, text: resultText(b), ...(p ? { permission: { decision: p.decision, source: p.source } } : {}) };
     });
   }
+  if (j.type === 'rate_limit_event') return [{ kind: 'rate', event: j }];
   if (j.type === 'result') {
     const ok = !j.is_error && j.subtype === 'success';
     // C5: the turn's own token use (result.usage sums the turn's model calls; the assistant lines repeat a call's usage per content

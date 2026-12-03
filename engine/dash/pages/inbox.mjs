@@ -1,5 +1,6 @@
 // The Inbox page (UI redesign 2026-11-20, owner: "an actual inbox from agents/controller to answer questions"): only what the owner
-// must answer - the open questions agents and the controller ask (options, thread, answer box) and the owner cards that wait on a tap
+// must answer - the open questions agents and the controller ask (options, thread, answer box), a question closed with a reply he has
+// not read yet (resolved, its thread, Got it: inbox-thread S7) and the owner cards that wait on a tap
 // (a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a fixer result, a correction to enforce). Lanes shows finished,
 // parked and unreviewed work; a lane's plan goes ahead inside its lane (no Decisions queue). One filter-chip row picks the groups
 // (Questions, Cards, Resolved); every text goes through the one prose renderer (prose.mjs). ui.mjs keeps the dispatch line.
@@ -31,13 +32,14 @@ function optCard(o, rk, q, px, pick, i) {
 // INBOX-REPLIES: a question's thread - the owner's messages, the controller's replies (each options revision shown), the ruling it
 // proposed from the owner's words (one tap confirms it). (6b) where the options came from and whose recommendation it is.
 const recFrom = r => (!r?.from ? '' : r.from === 'source' ? 'plan default' : r.from === 'checkin' || r.from === 'controller' ? "the controller's own" : `${r.from}'s own`);
-const optsHead = q => `<div class="small mute qsrc" id="qsrc-${esc(q.id)}">${plural((q.options || []).length, 'option')}${q.origin ? ` · from <button class="lnk" data-ins="${esc(`path:${q.origin.file}`)}"${q.origin.line ? ` data-line="${esc(q.origin.line)}"` : ''} title="${esc(q.origin.file)}">${esc(`${String(q.origin.file).split(/[\\/]/).pop()}#${q.origin.section}`)}</button>` : ''}</div>`;
+const optsHead = (q, lead = plural((q.options || []).length, 'option')) => `<div class="small mute qsrc" id="qsrc-${esc(q.id)}">${lead}${q.origin ? ` · from <button class="lnk" data-ins="${esc(`path:${q.origin.file}`)}"${q.origin.line ? ` data-line="${esc(q.origin.line)}"` : ''} title="${esc(q.origin.file)}">${esc(`${String(q.origin.file).split(/[\\/]/).pop()}#${q.origin.section}`)}</button>` : ''}</div>`;
+// inbox-thread S7: the reply that closed a held thread (q.closing) is marked, by its class and in words
 const tmsg = (x, q, now, px) => {
-  const who = x.ev === 'reply' ? esc(x.who === 'checkin' ? 'controller (check-in)' : x.who) : 'you';
+  const shut = q.closing?.seq === x.seq, who = x.ev === 'reply' ? `${esc(x.who === 'checkin' ? 'controller (check-in)' : x.who)}${shut ? ' · closing reply' : ''}` : 'you';
   const body = x.ev === 'answer' ? `answered${x.choice ? ` <b>(${esc(x.choice)})</b>` : ''}${x.ruling ? ' - confirmed the ruling' : ''}: ${line(x.text, px)}` : x.ev === 'reopen' ? 'reopened' : renderProse(x.text, px);
   const rev = x.options ? `<div class="small qrev">revised the options: ${x.options.map(o => `<b>(${esc(o.key)})</b> ${line(o.text, px)}`).join(' · ')}</div>` : '';
   const prop = x.propose ? `<div class="small qprop">Rule: ${x.propose.key ? `<b>(${esc(x.propose.key)})</b> ` : ''}${line(x.propose.text, px)}?</div>` : '';
-  return `<li class="qmsg ${x.ev === 'reply' ? 'ctl' : 'own'}" id="qm-${esc(q.id)}-${esc(x.seq)}"><span class="small mute">${who} · ${esc(fmtTime(x.ts, now))}</span><div>${body}</div>${rev}${prop}</li>`;
+  return `<li class="qmsg ${x.ev === 'reply' ? 'ctl' : 'own'}${shut ? ' qclosing' : ''}" id="qm-${esc(q.id)}-${esc(x.seq)}"><span class="small mute">${who} · ${esc(fmtTime(x.ts, now))}</span><div>${body}</div>${rev}${prop}</li>`;
 };
 // inbox-live S1: typed words stand in the thread from the tap on, marked, until the server's answer repaints it; a send the server
 // refused (or that never got there) says why beside the control that sent it (pages/inbox-acts.mjs paints both); S4: a page too old for
@@ -52,13 +54,15 @@ function qThread(q, now, px, stale) {
   return `<ol class="qthread" id="qt-${esc(q.id)}">${t.map(x => tmsg(x, q, now, px)).join('')}${wait}</ol>${conf}`;
 }
 // one open question: its head, body, options, thread and the answer row (ONE Choose button for the selected card - disabled until
-// a card is selected, pickPaint writes its key into it - or words to the controller)
+// a card is selected, pickPaint writes its key into it - or words to the controller); ask-options S2: a question with no options says
+// so in their place (with its source), so "no choices were given" is not read as "the choices failed to load"
 function question(q, d, ctx) {
-  const rk = q.recommend ? q.recommend.key ?? q.recommend.k : null, opts = q.options || [], px = proseCx(d, ctx, q.project);
+  if (q.resolved) return closedQ(q, d, ctx);
+  const rk =q.recommend ? q.recommend.key ?? q.recommend.k : null, opts = q.options || [], px = proseCx(d, ctx, q.project);
   const answered = (q.pending || []).some(e => e.ev === 'answer');   // RM-46 S3: answered here, its home relays it - no second answer (SPEC 3.8)
   return `<article class="q openq" id="q-${esc(q.id)}"><div class="qhead">${chip('open', q.id + ' open')}${homeChip(q)}${pendingChips(q)}<b class="qtitle">${line(q.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, q.project)}${esc(q.lane ?? '-')} · ${fmtMin(minsSince(q.created, ctx.now))} ago${q.class ? ` · class ${esc(q.class)}` : ''}</span></div>
     ${q.body ? `<div class="qbody">${renderProse(q.body, proseCx(d, ctx, q.project, `${q.project}:${q.id}`))}</div>` : ''}
-    ${opts.length ? `${optsHead(q)}<div class="opts"${answered ? '' : ` role="radiogroup" aria-label="Options of ${esc(q.id)}" data-id="${esc(q.id)}"`}>${opts.map((o, i) => optCard(o, rk, q, px, !answered, i)).join('')}</div>` : ''}
+    ${opts.length ? `${optsHead(q)}<div class="opts"${answered ? '' : ` role="radiogroup" aria-label="Options of ${esc(q.id)}" data-id="${esc(q.id)}"`}>${opts.map((o, i) => optCard(o, rk, q, px, !answered, i)).join('')}</div>` : optsHead(q, 'No options were given: write your answer below.')}
     ${rk && !opts.some(o => (o.key ?? o.k) === rk) ? `<div class="small owhy"><b>Recommendation (${esc(rk)}${recFrom(q.recommend) ? `, ${esc(recFrom(q.recommend))}` : ''}):</b> ${line(q.recommend.why, px)}</div>` : ''}
     ${qThread(q, ctx.now ?? Date.now(), px, d.stale_ms)}
     ${q.answered_by ? `<div class="card needs qmaybe"><span class="small">Possibly answered in <b class="mono">${esc(q.answered_by.id)}</b>${q.answered_by.words ? `: <q>${line(q.answered_by.words, px)}</q>` : ` (${line(q.answered_by.why, px)})`}</span>
@@ -66,11 +70,22 @@ function question(q, d, ctx) {
     ${answered ? `<div class="small mute qpending">Answer sent: home ${esc(q.home)} applies it at its next sync.</div>` : `<div class="qanswer">${opts.length ? `<button class="primary" data-act="answer" data-project="${esc(q.project)}" data-id="${esc(q.id)}" disabled>Choose</button>` : ''}
     <textarea id="ans-${esc(q.id)}" rows="2" placeholder="or write to the controller ... Enter sends, Shift+Enter for a new line" aria-label="Answer ${esc(q.id)} in your words"></textarea><button data-act="answer-text" data-project="${esc(q.project)}" data-id="${esc(q.id)}">Send</button></div>`}</article>`;
 }
+// the answer that closed a question (its option, its words)
+const ansLine = (r, px) => (r.answer ? `<p class="small qans">${r.answer.choice ? `<b>(${esc(r.answer.choice)})</b> ` : ''}${line(r.answer.text, px)}</p>` : '');
+// inbox-thread S7 (the kept closed thread): a question closed after the owner wrote in it, whose closing reply he has not seen, stays
+// among the questions - resolved, its answer, its thread with that reply marked, and ONE act: "Got it" (his seen on the reply; then it
+// goes to Resolved). No options to pick and no answer box: the question is closed.
+function closedQ(q, d, ctx) {
+  const px = proseCx(d, ctx, q.project);
+  return `<article class="q openq qheld" id="q-${esc(q.id)}"><div class="qhead">${chip(q.state, `${q.id} resolved`)}${homeChip(q)}${pendingChips(q)}<b class="qtitle">${line(q.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, q.project)}${esc(q.lane ?? '-')} · ${fmtTime(q.updated, ctx.now)}</span></div>
+    ${q.origin || q.options.length ? optsHead(q) : ''}${ansLine(q, px)}${qThread({ ...q, waiting: 0, proposal: null }, ctx.now ?? Date.now(), px)}
+    <div class="qanswer"><span class="small mute">Closed with a reply to you.</span> <button class="primary" data-act="got-it" data-project="${esc(q.project)}" data-id="${esc(q.id)}" data-seen="${esc(q.closing.seq)}">Got it</button></div></article>`;
+}
 // a resolved (answered / applied) question, newest first, its thread kept
 function resolved(r, d, ctx) {
   const px = proseCx(d, ctx, r.project);
   return `<article class="q" id="qr-${esc(r.id)}"><div class="qhead">${chip(r.state, `${r.id} ${r.state}`)}<b class="qtitle">${line(r.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, r.project)}${esc(r.lane ?? '-')} · ${fmtTime(r.updated, ctx.now)}</span></div>
-    ${r.origin || r.options.length ? optsHead(r) : ''}${r.answer ? `<p class="small qans">${r.answer.choice ? `<b>(${esc(r.answer.choice)})</b> ` : ''}${line(r.answer.text, px)}</p>` : ''}${(r.thread || []).some(x => x.ev !== 'answer') ? qThread({ ...r, waiting: 0, proposal: null }, ctx.now, px) : ''}</article>`;
+    ${r.origin || r.options.length ? optsHead(r) : ''}${ansLine(r, px)}${(r.thread || []).some(x => x.ev !== 'answer') ? qThread({ ...r, waiting: 0, proposal: null }, ctx.now, px) : ''}</article>`;
 }
 // the owner cards: the machine rows (hold, login, hand edit, setup) in one card, then the audit hunks, fixer results and enforce cards
 function cards(items, d, ctx) {
@@ -84,6 +99,7 @@ function cards(items, d, ctx) {
 }
 const HELP = `<details class="lhelp"><summary aria-label="How answering works">?</summary><div class="small">Click an option's card to select it (or Tab to the options and use the arrow keys); <b>Choose</b> then answers with the selected card. The next tick applies it and unparks its lane.
   Words you send go to the controller, who replies in the thread: the question stays open until you pick an option or confirm a ruling (a bare key such as <span class="mono">b</span> picks it).
+  A question the controller closes with a reply to you stays here, marked resolved, until you press <b>Got it</b>; then it moves to <b>Resolved</b>.
   <b>Cards</b> are the other things only you can settle: a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a fixer result, a correction to enforce.</div></details>`;
 
 export function inbox(d, ctx) {
