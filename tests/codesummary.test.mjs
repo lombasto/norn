@@ -3,10 +3,12 @@
 // its exported names and the areas that import it, never a body; its hash moves with a header, an export or a file, not with a body edit.
 // The model is a stub launcher here: a sentence must cite lines inside a header of the area or it is dropped, a reply with fewer than two
 // checked sentences is refused, a fresh area spends nothing, a pinned text is never overwritten, an input over the token cap is cut in steps.
+// S11: the tick (off by default; on: one missing or week-old stale area at a time, never a pinned one) and readAreas, the Map's cards.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { areaInput, writeSummary, readSummaries, summaryCmd, summaryFile, SUMMARY } from '../engine/lib/codesummary.mjs';
+import { areaInput, writeSummary, readSummaries, readAreas, summaryCmd, summaryFile, inputsFile, triedFile, SUMMARY } from '../engine/lib/codesummary.mjs';
+import { tickSummary } from '../engine/lib/codecli.mjs';
 import { POLICY_DEFAULTS } from '../engine/lib/policy.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -77,7 +79,7 @@ test('writeSummary (3): a fresh area does not call the launcher; a stale one doe
   assert.match(s.prompts[0], /at most 120 words/); assert.match(s.prompts[0], new RegExp(HEAD_MARK)); assert.doesNotMatch(s.prompts[0], new RegExp(MARK + '(?!_)'));
   const st = JSON.parse(fs.readFileSync(summaryFile(state), 'utf8')), a = st.areas['engine/lib'];
   assert.equal(st.v, SUMMARY.v);
-  assert.deepEqual(Object.keys(a).sort(), ['at', 'commit', 'cut', 'dropped', 'effort', 'hash', 'model', 'pinned', 'sentences', 'text', 'tokens'].sort());
+  assert.deepEqual(Object.keys(a).sort(), ['at', 'commit', 'cut', 'dropped', 'effort', 'hash', 'heads', 'model', 'pinned', 'sentences', 'text', 'tokens'].sort());
   assert.deepEqual([a.hash, a.commit, a.model, a.effort, a.cut, a.dropped, a.pinned], [input().hash, 'c'.repeat(40), 'claude-sonnet-5-5', 'medium', 600, 0, null]);
   assert.equal(a.sentences.length, 3);
   assert.deepEqual(a.sentences[1].sources, [['engine/lib/q.mjs', 1, 2], ['engine/lib/r.mjs', 1, 2]]);
@@ -145,4 +147,70 @@ test('areaInput (6): over the token cap the headers are cut 600, 300, 150 and cu
   assert.equal(JSON.parse(fs.readFileSync(summaryFile(state), 'utf8')).areas['engine/lib'].cut, 150);
   const o = await writeSummary({ project: PROJECT, state: mkTmp('meta-summary-'), repo: null, area: 'engine/lib', facts: { ...facts(f), cap: 10 }, ask: s.ask, route: { executor: 'claude', model: 'm', effort: 'medium' } });
   assert.equal(o.status, 'refused'); assert.match(o.why, /over the cap/); assert.equal(s.calls, 1, 'over even at 150: no call');
+});
+
+// code-heat S11: the tick (policy.code.summary), the inputs store it reads, the stale count per file
+const NOW11 = Date.parse('2026-12-03T10:00:00Z'), HEAD11 = 'c'.repeat(12);
+const listAll = state => summaryCmd(['--json'], { out: () => {}, err: () => {}, where: () => ({ state, project: PROJECT }), facts: facts(), now: NOW11 });
+const ticker = state => { const t = [], spawnFn = (exe, args) => { t.push(args.slice(1)); return { pid: 7 }; };
+  return { t, tick: (on, now = NOW11, head = HEAD11) => tickSummary({ file: 'p.json', root: state, policy: on ? { code: { summary: 'on' } } : {} }, state, { metaCmd: 'norn.mjs', spawnFn, now, head }) }; };
+const store = (state, areas) => fs.writeFileSync(summaryFile(state), JSON.stringify({ v: SUMMARY.v, areas }));
+const entry = (o = {}) => ({ hash: 'old', at: new Date(NOW11).toISOString(), commit: 'c'.repeat(40), model: 'm', effort: 'medium', cut: 600, text: 'x', sentences: [], dropped: 0, tokens: { in: 1, out: 1 }, pinned: null, heads: {}, ...o });
+
+test('tickSummary (7): the switch off (the default) starts nothing; on: the largest missing area, not a second within 15 minutes; a pinned area never', async () => {
+  assert.equal(POLICY_DEFAULTS.code.summary, 'off');
+  const state = mkTmp('meta-summary-'), { t, tick } = ticker(state);
+  assert.equal(await listAll(state), 0);
+  const ins = JSON.parse(fs.readFileSync(inputsFile(state), 'utf8'));
+  assert.deepEqual([ins.commit, Object.keys(ins.areas).sort()], ['c'.repeat(40), ['engine/bin', 'engine/dash', 'engine/lib']], 'norn code summary stores every area\'s input hash');
+  assert.equal(ins.areas['engine/lib'].hash, input().hash); assert.equal(ins.areas['engine/lib'].files, 2);
+  assert.deepEqual(Object.keys(ins.areas['engine/lib'].heads).sort(), ['engine/lib/q.mjs', 'engine/lib/r.mjs']);
+  assert.equal(tick(false), null); assert.equal(t.length, 0, 'off: nothing');
+  assert.equal(tick(true), 'code summary write engine/lib: started pid 7');
+  assert.deepEqual(t[0], ['code', 'summary', 'write', 'engine/lib', '--project', 'p.json', '--state', state]);
+  assert.equal(tick(true, NOW11 + 14 * 60e3), null, 'one started 14 minutes ago'); assert.equal(t.length, 1);
+  store(state, { 'engine/lib': entry({ text: null, pinned: { text: 'mine', by: 'owner', at: new Date(NOW11).toISOString(), hash: 'old' } }) });
+  assert.equal(tick(true, NOW11 + 16 * 60e3), 'code summary write engine/bin: started pid 7', 'pinned (and changed since): never started; the next missing one');
+});
+
+test('tickSummary (8): a stale area only when its text is every_days old, the oldest first; a refused write waits every_days; another HEAD reads the inputs again', async () => {
+  const state = mkTmp('meta-summary-'), { t, tick } = ticker(state), H = a => JSON.parse(fs.readFileSync(inputsFile(state), 'utf8')).areas[a].hash, ago = d => new Date(NOW11 - d * 864e5).toISOString();
+  await listAll(state);
+  store(state, { 'engine/lib': entry({ at: ago(3) }), 'engine/dash': entry({ at: ago(9) }), 'engine/bin': entry({ at: ago(12), hash: H('engine/bin') }) });
+  assert.equal(tick(true), 'code summary write engine/dash: started pid 7', 'engine/bin is fresh, engine/lib stale but 3 days old');
+  store(state, { 'engine/lib': entry({ at: ago(3) }), 'engine/dash': entry({ at: ago(6) }), 'engine/bin': entry({ at: ago(12), hash: H('engine/bin') }) });
+  assert.equal(tick(true, NOW11 + 20 * 60e3), null, 'nothing stale for 7 days, nothing missing');
+  const s = stub('for: nothing checks.\n');
+  const r = await writeSummary({ project: PROJECT, state: mkTmp('meta-summary-'), repo: null, area: 'engine/lib', facts: facts(), ask: s.ask, route: { executor: 'claude', model: 'm', effort: 'medium' }, now: NOW11 });
+  assert.equal(r.status, 'refused');
+  store(state, { 'engine/dash': entry({ at: ago(6) }), 'engine/bin': entry({ at: ago(12), hash: H('engine/bin') }) });
+  fs.writeFileSync(triedFile(state), JSON.stringify({ 'engine/lib': { at: ago(1), why: r.why } }));
+  assert.equal(tick(true, NOW11 + 40 * 60e3), null, 'a refused write a day ago: not tried again yet');
+  assert.equal(tick(true, NOW11 + 60 * 60e3, 'd'.repeat(12)), 'code summary inputs: started pid 7', 'HEAD moved: the inputs are read again (no model)');
+  assert.deepEqual(t.at(-1), ['code', 'summary', '--json', '--project', 'p.json', '--state', state]);
+});
+
+test('writeSummary (9): a refused reply that cost tokens is kept as tried, so the tick waits; the area still reads missing', async () => {
+  const state = mkTmp('meta-summary-');
+  const r = await write(state, { ask: stub('for: nothing checks.\n').ask });
+  assert.equal(r.status, 'refused');
+  const e = JSON.parse(fs.readFileSync(summaryFile(state), 'utf8')).areas['engine/lib'];
+  assert.deepEqual([e.text, e.tried.at, typeof e.tried.why], [null, '2026-12-03T10:00:00.000Z', 'string']);
+  assert.equal((await readSummaries(state, new Map([['engine/lib', input().hash]])))['engine/lib'].state, 'missing');
+});
+
+test('readAreas (10): per area of the stored inputs its files, lines, state and text, largest first; stale counts the files whose header or exports changed', async () => {
+  const state = mkTmp('meta-summary-');
+  assert.equal(await readAreas(state), null, 'no inputs read yet: null');
+  await listAll(state);
+  assert.equal((await write(state, { ask: stub(GOOD).ask })).status, 'written');
+  const ins = JSON.parse(fs.readFileSync(inputsFile(state), 'utf8'));
+  let a = await readAreas(state);
+  assert.deepEqual(a.map(x => x.id), ['engine/lib', 'engine/bin', 'engine/dash'], 'largest first, then the name');
+  assert.deepEqual(Object.keys(a[0]).sort(), ['at', 'changed', 'commit', 'files', 'id', 'lines', 'model', 'pinned', 'sentences', 'state', 'text'].sort());
+  assert.deepEqual([a[0].state, a[0].files, a[0].changed, a[0].sentences.length, a[1].state], ['fresh', 2, 0, 3, 'missing']);
+  ins.areas['engine/lib'].hash = 'moved'; ins.areas['engine/lib'].heads['engine/lib/r.mjs'] = 'moved'; ins.areas['engine/lib'].heads['engine/lib/s.mjs'] = 'new';
+  fs.writeFileSync(inputsFile(state), JSON.stringify(ins));
+  a = await readAreas(state);
+  assert.deepEqual([a[0].state, a[0].changed, a[0].sentences.length], ['stale', 2, 3], 'r.mjs changed, s.mjs is new: 2 files; the old text stays');
 });
