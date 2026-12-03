@@ -83,9 +83,11 @@ export const POLICY_DEFAULTS={
     commons:['tests/**','docs/**'],narrow_files:25,recent_days:3,
     auto:{hold_exclusive:true,land_early:true,order_after:true,stale_fix:true,tell_worker:true,land_wait_min:45,remedies:[]},
     demote:{undone:2,of:10}},
-  code:{card:'off',symbol:'off',warn:'off',use:true},   // RM-a-57 (codecard.mjs cardGroup): the triage card's MCP tool for workers - off, or ab = every second worker run (the measurement); RM-a-64: symbol = norn_code_symbol for workers, off | on;
+  code:{card:'off',symbol:'off',warn:'off',use:true,summary:'off'},   // RM-a-57 (codecard.mjs cardGroup): the triage card's MCP tool for workers - off, or ab = every second worker run (the measurement); RM-a-64: symbol = norn_code_symbol for workers, off | on;
     // RM-a-67 (codewarn.mjs, read by norn-hook): warn = one line on a run's first edit of a risky file - off, on, or ab (every second run)
     // RM-a-92 (codeuse.mjs useHome): use = count code use, the calls of Norn's own code in real processes (never a test)
+    // code-heat S11 (codecli.mjs tickSummary): summary = the tick writes the area summaries (one area at a time, at most weekly each), off | on;
+    // off by default: on at one home only until RM-a-93 joins the homes' code stores (PLAN-code-heat 4.5); `norn code summary write` works either way
   overlap:{enabled:true},   // GAP-12: the overlap check of running lanes against the remote's branches and open PRs (overlap.mjs overlapOn)
   voice:{popups:'off',daily_cap:3},   // META-TEND P6 (DEC-264, DIR-36): SloppaChoppa's pop-ups ship OFF until the owner's 11-21 review; the badge works from day one
   launch:{roles:{worker:'full',merge:'full',checkin:'full',chat:'full'},profiles:{}},

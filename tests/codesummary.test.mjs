@@ -190,13 +190,15 @@ test('tickSummary (8): a stale area only when its text is every_days old, the ol
   assert.deepEqual(t.at(-1), ['code', 'summary', '--json', '--project', 'p.json', '--state', state]);
 });
 
-test('writeSummary (9): a refused reply that cost tokens is kept as tried, so the tick waits; the area still reads missing', async () => {
+test('writeSummary (9): a refused write is kept as tried (its own file: nothing stored), so the tick waits; a written one clears it', async () => {
   const state = mkTmp('meta-summary-');
   const r = await write(state, { ask: stub('for: nothing checks.\n').ask });
   assert.equal(r.status, 'refused');
-  const e = JSON.parse(fs.readFileSync(summaryFile(state), 'utf8')).areas['engine/lib'];
-  assert.deepEqual([e.text, e.tried.at, typeof e.tried.why], [null, '2026-12-03T10:00:00.000Z', 'string']);
-  assert.equal((await readSummaries(state, new Map([['engine/lib', input().hash]])))['engine/lib'].state, 'missing');
+  assert.equal(fs.existsSync(summaryFile(state)), false, 'nothing stored');
+  const e = JSON.parse(fs.readFileSync(triedFile(state), 'utf8'))['engine/lib'];
+  assert.deepEqual([e.at, typeof e.why], ['2026-12-03T10:00:00.000Z', 'string']);
+  assert.equal((await write(state, { ask: stub(GOOD).ask })).status, 'written');
+  assert.equal(JSON.parse(fs.readFileSync(triedFile(state), 'utf8'))['engine/lib'], undefined, 'written: the mark goes');
 });
 
 test('readAreas (10): per area of the stored inputs its files, lines, state and text, largest first; stale counts the files whose header or exports changed', async () => {

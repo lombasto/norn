@@ -5,7 +5,9 @@
 // without tools through the second voice's route and launcher (slop/voice.mjs voiceRoute, askVoice) at the policy table's `summary` class,
 // then checks every sentence's [path:from-to] against the headers it was shown: a sentence with no source or a bad one is dropped, fewer
 // than two checked sentences store nothing. The one store <state>/code/summaries.json, the one reader readSummaries. A person's pinned text
-// is never overwritten. Nothing here runs by itself: `norn code summary` is by hand (the tick comes in S11).
+// is never overwritten. S11: every `norn code summary` run that reads the facts stores each area's input hash, files, lines and per-file
+// header hashes (<state>/code/summary-inputs.json), so the page (readAreas) and the tick (nextArea, codecli.mjs tickSummary, behind
+// policy.code.summary) know what is missing or stale without the graph; a refused write is kept in summary-tried.json so the tick waits.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,6 +33,8 @@ export const SUMMARY_USAGE = 'usage: norn code summary [<area>] | input <area> |
   + 'summary class, from the headers, exports and importers of its files, every sentence checked against its header lines; input = what would be sent '
   + 'and its tokens, no model; write = one call when missing or stale (--force: also when fresh); pin = a person\'s text, never overwritten; docs/code-summary.md)';
 export const summaryFile = state => path.join(state, 'code', 'summaries.json');
+export const inputsFile = state => path.join(state, 'code', 'summary-inputs.json');   // per area { hash, files, lines, heads } at a commit: what the page and the tick read
+export const triedFile = state => path.join(state, 'code', 'summary-tried.json');   // per area { at, why } of its last refused write: the tick waits every_days
 
 const NOT_CODE = new Set(['tests', 'fixtures', 'vendored', 'generated']), isCode = f => !NOT_CODE.has(classOf(f));   // a test, its fixtures and others' code are not the area's
 // the graph's first-party source files, project-relative
@@ -55,8 +59,10 @@ export function areaInput({ graph, index, area, read, cap = SUMMARY.max_input_to
     if (A === area && B !== area && isCode(b)) imports.add(B);
     if (B === area && A !== area && callers.has(b)) callers.get(b).add(A);
   }
-  const rows = mine.map(f => { const t = read.text(f), n = lines.get(f) ?? (t === null ? 0 : t.split('\n').length); return { f, band: Math.floor(Math.log2(Math.max(1, n))), head: t === null ? null : headerOf(t, langOf(f)), names: topNames(read.defs(f) || []) }; })
+  const rows = mine.map(f => { const t = read.text(f), n = lines.get(f) ?? (t === null ? 0 : t.split('\n').length); return { f, n, band: Math.floor(Math.log2(Math.max(1, n))), head: t === null ? null : headerOf(t, langOf(f)), names: topNames(read.defs(f) || []) }; })
     .sort((x, y) => y.band - x.band || (x.f < y.f ? -1 : 1));
+  // per file the hash of its header and its exported names (any cut): a stale card counts the files whose hash moved
+  const heads = Object.fromEntries(rows.map(r => [r.f, crypto.createHash('sha1').update(`${r.head?.text ?? ''}\n${r.names.join(',')}`).digest('hex').slice(0, 16)])), size = rows.reduce((a, r) => a + r.n, 0);
   const build = c => {
     const sources = new Map(), body = rows.map(({ f, head, names }) => {
       let h = '(no header comment)';
@@ -68,7 +74,7 @@ export function areaInput({ graph, index, area, read, cap = SUMMARY.max_input_to
       return `== ${f}\n${h}\nexports: ${ex}\nimported by areas: ${[...callers.get(f)].sort().join(', ') || 'none outside this area'}`;
     });
     const text = `Area ${area}: ${mine.length} files (tests left out)\nThe area imports from the areas: ${[...imports].sort().join(', ') || 'none'}\n\n${body.join('\n\n')}\n`;
-    return { area, files: mine.length, text, hash: crypto.createHash('sha1').update(text).digest('hex'), sources, cut: c, tokens: tokensOf(text) };
+    return { area, files: mine.length, lines: size, heads, text, hash: crypto.createHash('sha1').update(text).digest('hex'), sources, cut: c, tokens: tokensOf(text) };
   };
   let x;
   for (const c of CUTS) { x = build(c); if (x.tokens <= cap) return { ...x, over: false }; }
@@ -140,6 +146,8 @@ async function readStore(state) {
 }
 async function saveStore(state, st) { await fs.promises.mkdir(path.dirname(summaryFile(state)), { recursive: true }); await atomicWriteAsync(summaryFile(state), JSON.stringify(st, null, 1)); }
 
+/** a stored entry against its input's hash now -> 'missing' | 'fresh' | 'stale' | 'pinned' | 'pinned-stale' (readSummaries' states) */
+export const stateOf = (e, h) => !e || (!e.text && !e.pinned) ? 'missing' : e.pinned ? (e.pinned.hash === h ? 'pinned' : 'pinned-stale') : e.hash === h ? 'fresh' : 'stale';
 /**
  * The one reader: hashes (Map<area, the hash of its input now>) -> { [area]: { state, ...stored } } for those areas. state: 'missing'
  * (nothing written), 'fresh' / 'stale' (the stored hash is / is not the input's), 'pinned' / 'pinned-stale' (a person's text, written at
@@ -149,9 +157,48 @@ export async function readSummaries(state, hashes) {
   const st = await readStore(state), out = {};
   for (const [area, h] of hashes) {
     const e = st.areas[area];
-    out[area] = !e || (!e.text && !e.pinned) ? { state: 'missing' } : { ...e, state: e.pinned ? (e.pinned.hash === h ? 'pinned' : 'pinned-stale') : e.hash === h ? 'fresh' : 'stale' };
+    const s = stateOf(e, h); out[area] = s === 'missing' ? { state: s } : { ...e, state: s };
   }
   return out;
+}
+
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0), byLines = (a, b) => (b.lines ?? 0) - (a.lines ?? 0) || cmp(a.id, b.id);
+async function readInputs(state) { const j = await fs.promises.readFile(inputsFile(state), 'utf8').then(JSON.parse, () => null); return j?.v === SUMMARY.v && j.areas ? j : null; }   // none, broken or another version: not read yet
+/** every area's input of these facts (loadFacts') -> <state>/code/summary-inputs.json { v, commit, at, areas: { [area]: { hash, files, lines, heads } } } */
+export async function saveInputs(state, F, now = Date.now()) {
+  const areas = Object.fromEntries(summaryAreas(F.graph).map(a => { const x = areaInput({ graph: F.graph, index: F.index, area: a, read: F.read, cap: F.cap ?? SUMMARY.max_input_tokens }); return [a, { hash: x.hash, files: x.files, lines: x.lines, heads: x.heads }]; }));
+  await fs.promises.mkdir(path.dirname(inputsFile(state)), { recursive: true });
+  await atomicWriteAsync(inputsFile(state), JSON.stringify({ v: SUMMARY.v, commit: F.commit ?? F.graph.stamp?.commit ?? null, at: new Date(now).toISOString(), areas }, null, 1));
+}
+/**
+ * The Map's cards (code-heat S11): per area of the stored inputs { id, files, lines, state, at, commit, model, text, sentences, pinned,
+ * changed (the files whose header or exports moved since the text was written, added and removed ones too: 0 when fresh; null when
+ * missing or written before S11 kept them) }, largest first | null (no inputs read yet: `norn code summary` reads them). A broken
+ * summaries.json throws (readSummaries).
+ */
+export async function readAreas(state) {
+  const ins = await readInputs(state);
+  if (!ins) return null;
+  const read = await readSummaries(state, new Map(Object.entries(ins.areas).map(([a, x]) => [a, x.hash])));
+  const moved = (was, now) => (was ? [...new Set([...Object.keys(was), ...Object.keys(now || {})])].filter(f => was[f] !== now?.[f]).length : null);
+  return Object.entries(ins.areas).map(([id, x]) => { const e = read[id]; return { id, files: x.files, lines: x.lines ?? null, state: e.state, at: e.at ?? null, commit: e.commit ?? null, model: e.model ?? null, text: e.text ?? null, sentences: e.sentences ?? [], pinned: e.pinned ?? null, changed: e.state === 'missing' ? null : moved(e.heads, x.heads) }; }).sort(byLines);
+}
+/**
+ * The tick's pick (pure): inputs (summary-inputs.json), store (summaries.json), tried (summary-tried.json), now -> the area to write | null:
+ * the largest missing area, else the stale one whose text is the oldest and at least every_days old; never a pinned one, never one whose
+ * write was refused in the last every_days.
+ */
+export function nextArea({ inputs, store, tried, now }) {
+  const st = store?.v === SUMMARY.v ? store.areas || {} : {}, wait = SUMMARY.every_days * day, ms = t => Date.parse(t ?? '') || 0;
+  const rows = Object.entries(inputs?.v === SUMMARY.v ? inputs.areas || {} : {}).filter(([a]) => !(tried?.[a] && now - ms(tried[a].at) < wait)).map(([id, x]) => ({ id, lines: x.lines, e: st[id], s: stateOf(st[id], x.hash) }));
+  const miss = rows.filter(r => r.s === 'missing').sort(byLines)[0];
+  if (miss) return miss.id;
+  return rows.filter(r => r.s === 'stale' && now - ms(r.e.at) >= wait).sort((a, b) => ms(a.e.at) - ms(b.e.at) || cmp(a.id, b.id))[0]?.id ?? null;
+}
+async function markTried(state, area, why, now) {   // null why: written, the mark goes
+  let t; try { t = JSON.parse(await fs.promises.readFile(triedFile(state), 'utf8')); } catch { t = {}; /* none or broken: a fresh list of marks (they only delay the tick) */ }
+  if (why) t[area] = { at: new Date(now).toISOString(), why }; else if (t[area]) delete t[area]; else return;
+  await fs.promises.mkdir(path.dirname(triedFile(state)), { recursive: true }); await atomicWriteAsync(triedFile(state), JSON.stringify(t, null, 1));
 }
 
 /** the route of a summary: the second voice's (voiceRoute), at the policy table's `summary` class in place of its first (review) row */
@@ -172,14 +219,15 @@ export async function writeSummary({ project, state, repo, area, force = false, 
   const x = areaInput({ graph: F.graph, index: F.index, area, read: F.read, cap: F.cap ?? SUMMARY.max_input_tokens }), st = await readStore(state), had = st.areas[area];
   if (had?.pinned) return { status: 'pinned', why: `pinned by ${had.pinned.by} on ${had.pinned.at.slice(0, 10)}: never overwritten (norn code summary unpin ${area} gives it back)` };
   if (!force && had?.text && had.hash === x.hash) return { status: 'fresh', why: `written ${had.at.slice(0, 10)} from this same input: nothing spent (--force rewrites)` };
-  if (x.over) return { status: 'refused', why: `the input is ${num(x.tokens)} tokens, over the cap of ${num(F.cap ?? SUMMARY.max_input_tokens)} even with headers cut at ${x.cut} characters: nothing sent` };
+  const refuse = async o => { await markTried(state, area, o.why, now); return { status: 'refused', ...o }; };
+  if (x.over) return refuse({ why: `the input is ${num(x.tokens)} tokens, over the cap of ${num(F.cap ?? SUMMARY.max_input_tokens)} even with headers cut at ${x.cut} characters: nothing sent` });
   const r = route ?? summaryRoute({ project, machine });
-  if (!r) return { status: 'refused', why: 'no route can make the call (policy.executors.summary: a model of a family with a no-tools mode)' };
+  if (!r) return refuse({ why: 'no route can make the call (policy.executors.summary: a model of a family with a no-tools mode)' });
   const prompt = summaryPrompt(x), reply = await (ask ?? (async (rt, p) => askVoice(rt, p)))(r, prompt), c = checkReply(reply, x.sources), tokens = { in: tokensOf(prompt), out: tokensOf(reply ?? '') };
-  if (c.sentences.length < 2) return { status: 'refused', why: `${c.sentences.length} checked sentence${c.sentences.length === 1 ? '' : 's'}, ${c.dropped} dropped: fewer than 2, nothing stored`, dropped: c.dropped, tokens };
+  if (c.sentences.length < 2) return refuse({ why: `${c.sentences.length} checked sentence${c.sentences.length === 1 ? '' : 's'}, ${c.dropped} dropped: fewer than 2, nothing stored`, dropped: c.dropped, tokens });
   st.areas[area] = { hash: x.hash, at: new Date(now).toISOString(), commit: F.commit ?? F.graph.stamp?.commit ?? null, model: r.model, effort: r.effort ?? null, cut: x.cut,
-    text: textOf(c.sentences), sentences: c.sentences.map(({ text, sources, part }) => ({ part, text, sources })), dropped: c.dropped, tokens, pinned: null };
-  await saveStore(state, st);
+    text: textOf(c.sentences), sentences: c.sentences.map(({ text, sources, part }) => ({ part, text, sources })), dropped: c.dropped, tokens, pinned: null, heads: x.heads };
+  await saveStore(state, st); await markTried(state, area, null, now);
   return { status: 'written', why: `${c.sentences.length} sentences kept, ${c.dropped} dropped`, dropped: c.dropped, tokens, cut: x.cut };
 }
 
@@ -203,12 +251,13 @@ export async function summaryCmd(argv, { out, err, where, facts = null, ask = nu
     w = where(f);
   } catch (e) { err('error: ' + e.message); err(SUMMARY_USAGE); return 2; }
   const repo = f.repo || (w.project?.root ? projectHome(w.project) : process.cwd()), area = f._[0]?.replace(/\\/g, '/').replace(/\/$/, '');
+  const F = facts ?? loadFacts({ state: w.state, repo });
+  if (F.ok !== false) await saveInputs(w.state, F, now);   // S11: what the page and the tick read, from the same facts
   if (f.verb === 'write') {
-    const r = await writeSummary({ project: w.project, state: w.state, repo, area, force: f.force, facts, ask, machine: facts ? null : machineOf(), now });
+    const r = await writeSummary({ project: w.project, state: w.state, repo, area, force: f.force, facts: F, ask, machine: facts ? null : machineOf(), now });
     out(f.json ? JSON.stringify({ area, ...r }) : `code summary write ${area}: ${r.status} (${r.why})${r.tokens ? `; tokens ${num(r.tokens.in)} in, ${num(r.tokens.out)} out` : ''}`);
     return r.status === 'refused' ? 1 : 0;
   }
-  const F = facts ?? loadFacts({ state: w.state, repo });
   if (F.ok === false) { err(`error: code summary: ${F.why}`); return 1; }
   const areas = summaryAreas(F.graph);
   if (area && !areas.includes(area)) { err(`error: code summary: ${area} is not an area of the map (areas: ${areas.join(', ')})`); return 1; }

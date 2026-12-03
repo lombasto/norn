@@ -11,7 +11,8 @@
 //              (code-heat S7: rank.json, coderank.mjs: risk / split / delete / tangled with their proof, a filter chip per reading), the
 //              profiler sessions (codetimestore.mjs sessionsAt), then widgets outliers() over size, growth and churn (Tukey fences)
 //   Map      - the import-graph map (lib/codemapgraph.mjs, no model) in an iframe sandboxed to scripts only on GET /code-map/ (its own
-//              CSP); none drawn: the not-built text, no iframe; an n/a graph: the reason.
+//              CSP); none drawn: the not-built text, no iframe; an n/a graph: the reason. Under it a card per area: what it is for, as a
+//              model wrote it from the headers (code-heat S11, lib/codesummary.mjs), each sentence's sources opening the file drawer.
 // No index yet: the parts say what writes it, never a number. Click handlers are data-act names (SHELL wires them).
 import { esc, fin, int, chip, filterChips } from '../cells.mjs';
 import { timeChart, outliers } from '../widgets.mjs';
@@ -191,10 +192,33 @@ function codeHeat(d) {
 const mapTheme = () => (typeof document === 'undefined' ? 'system' : ['light', 'dark'].find(t => document.documentElement.classList.contains(t)) ?? 'system');
 function codeMap(d) {
   const g = d.map;
-  if (!g) return '<div class="card" id="code-map"><p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> the import-graph map <span class="mute">(`norn code history` or `norn code map` draws it from the code graph; the tick starts it when HEAD moves)</span></p></div>';
-  if (!g.sha) return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map: n/a: ${esc(g.na)}</p></div>`;
+  if (!g) return '<div class="card" id="code-map"><p class="small mute" style="padding:0 12px"><span class="chip idle">not built yet</span> the import-graph map <span class="mute">(`norn code history` or `norn code map` draws it from the code graph; the tick starts it when HEAD moves)</span></p></div>' + areaCards(d);
+  if (!g.sha) return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map: n/a: ${esc(g.na)}</p></div>${areaCards(d)}`;
   return `<div class="card" id="code-map"><p class="small mute" style="padding:0 12px">import-graph map at <span class="mono">${esc(g.sha)}</span>, ${esc(String(g.at).slice(0, 16))} · ${int(g.files)} files in ${int(g.areas)} areas · drawn from the code graph, no model · a square = a file, coloured by its real use · click one: what depends on it</p>
-    <iframe id="code-map-frame" class="cmap" sandbox="allow-scripts" src="/code-map/?project=${esc(encodeURIComponent(d.project))}&amp;theme=${mapTheme()}" title="Code map (import graph)" loading="lazy" referrerpolicy="no-referrer"></iframe></div>`;
+    <iframe id="code-map-frame" class="cmap" sandbox="allow-scripts" src="/code-map/?project=${esc(encodeURIComponent(d.project))}&amp;theme=${mapTheme()}" title="Code map (import graph)" loading="lazy" referrerpolicy="no-referrer"></iframe></div>${areaCards(d)}`;
+}
+// code-heat S11 (PLAN-code-heat 4.5-4.7): under the map's frame a card per area (codesummary.mjs readAreas, largest first): the model's text
+// with each sentence's sources as links into the file drawer, then one line that says how old the text is and what it rests on. A stale text
+// stays readable, marked; a pinned one is a person's. d.areas null: no inputs read yet; d.summary_switch: policy.code.summary.
+const PART_WORD = { for: 'For', owns: 'Owns', callers: 'Called by' };
+const srcLink = ([f, a, b]) => `<button type="button" class="lnk mono small csrc" data-act="code-file" data-id="${esc(f)}">${esc(`${f}:${a}-${b}`)}</button>`;
+const dayOf = t => esc(String(t ?? '?').slice(0, 10));
+function areaCard(a, on) {
+  const pin = a.pinned, said = pin ? `<p class="small cstext">${esc(pin.text)}</p>`
+    : (a.sentences || []).map(s => `<p class="small cstext"><b>${esc(PART_WORD[s.part] ?? s.part)}</b> ${esc(s.text)} ${s.sources.map(srcLink).join(' ')}</p>`).join('');
+  const line = a.state === 'fresh' ? `written ${dayOf(a.at)} at <span class="mono">${esc(String(a.commit ?? '?').slice(0, 12))}</span> by ${esc(a.model ?? '?')}`
+    : a.state === 'stale' ? `${chip('warn', 'stale')} written before the last changes: ${fin(a.changed) ? int(a.changed) : 'some'} files' headers or exports changed since ${dayOf(a.at)}`
+      : a.state === 'missing' ? `not written yet · <span class="mono">norn code summary write ${esc(a.id)}</span>${on ? '' : ' · summaries are off (policy.code.summary)'}`
+        : `written by a person on ${dayOf(pin?.at)}${a.state === 'pinned-stale' ? ` · ${chip('warn', 'changed')} the area changed since: check it` : ''}`;
+  const fix = !pin && a.sentences?.length ? `<p class="small mute">wrong? fix the header it cites, or <span class="mono">norn code summary pin ${esc(a.id)} --file &lt;f&gt;</span></p>` : '';
+  return `<div class="card csum" data-area="${esc(a.id)}"><h3><span class="mono">${esc(a.id)}</span> <span class="mute small">${int(a.files)} files · ${int(a.lines)} lines</span></h3>${said}<p class="small mute">${line}</p>${fix}</div>`;
+}
+function areaCards(d) {
+  const head = '<h3>What each area is for <span class="mute small">a model\'s summary per area, from the headers, exports and importers of its files, never their code; every sentence checked against the lines it cites</span></h3>';
+  if (d.areas_error) return `<div class="card" id="code-summaries">${head}<p class="small">${chip('bad', 'cannot read')} ${esc(d.areas_error)}</p></div>`;
+  if (!d.areas) return `<div class="card" id="code-summaries">${head}<p class="small mute"><span class="chip idle">not read yet</span> the areas' inputs <span class="mute">(\`norn code summary\` reads them${d.summary_switch === 'on' ? '; the tick starts it when HEAD moves' : ''})</span></p></div>`;
+  const rows = [...d.areas].sort((x, y) => (y.lines ?? 0) - (x.lines ?? 0) || (x.id < y.id ? -1 : 1));
+  return `<div id="code-summaries">${head}${rows.length ? rows.map(a => areaCard(a, d.summary_switch === 'on')).join('') : '<p class="small mute">no area with code</p>'}</div>`;
 }
 
 // RM-a-92 S6 (PLAN-code-use 5.4): the map's frame is sandboxed; it only asks the page to open the viewer. The page acts on a message

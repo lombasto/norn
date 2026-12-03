@@ -16,12 +16,13 @@
 // `norn code time [<file>]` prints where the dashboard's time goes, from its sampling profiles (codetimestore.mjs, code-heat S1).
 // `norn code meaning <file>` prints what a file is for: its header comment, what it owns, who imports it (codemeaning.mjs, code-heat S9);
 // part `file` carries the same as the drawer's first block, read from the blob at the index's sha.
-// `norn code summary [<area>] | input | write | pin | unpin` keeps a model's checked summary per map area, by hand (codesummary.mjs, code-heat S10).
+// `norn code summary [<area>] | input | write | pin | unpin` keeps a model's checked summary per map area (codesummary.mjs, code-heat S10); S11:
+// with policy.code.summary on, the tick writes one missing or week-old stale area at a time (tickSummary); part `map` carries the areas' cards.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { readJsonS } from './fsnap.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite, withDefaults } from './policy.mjs';
 import { projectHome } from './monorepo.mjs';
 import { codeIndex, sizeOf, tokWord } from './codeindex.mjs';
 import { TOKENS_V, readTokens } from './tokens.mjs';
@@ -47,7 +48,7 @@ import { rankCmd, readRank, RANK_USAGE, RANK_FILE } from './coderank.mjs';
 import { useDir } from './codeuse.mjs';
 import { timeDir } from './codetime.mjs';
 import { meaningCmd, meaningOf, MEANING_USAGE } from './codemeaning.mjs';
-import { summaryCmd, SUMMARY_USAGE } from './codesummary.mjs';
+import { summaryCmd, SUMMARY_USAGE, readAreas, nextArea, inputsFile, summaryFile, triedFile } from './codesummary.mjs';
 
 export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [--repo DIR] [--json]   (history = <state>/code/index.json: per tracked text file '
   + 'its lines, growth over 26 weeks, churn over 90 days, fan-in and importance, from git)\n'
@@ -320,7 +321,7 @@ export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
   if (!p?.file || !p.root) return null;
   let head;
   try { head = execFileSync('git', ['-C', projectHome(p), 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; /* no git repo: nothing to index */ }
-  const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now }), tickTime(p, state, { metaCmd, spawnFn, now }), tickRank(p, state, { metaCmd, spawnFn, now })].filter(Boolean);
+  const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now }), tickTime(p, state, { metaCmd, spawnFn, now }), tickRank(p, state, { metaCmd, spawnFn, now }), tickSummary(p, state, { metaCmd, spawnFn, now, head })].filter(Boolean);
   return said.length ? said.join('; ') : null;
 }
 function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
@@ -349,15 +350,27 @@ export function tickRank(p, state, o = {}) {
   const newest = Math.max(ix, mt(path.join(useDir(state), 'meta.json')) ?? 0, mt(path.join(timeDir(state), 'meta.json')) ?? 0);
   return have === null || have < newest ? startGapped('rank', ['--write'], p, state, o) : null;
 }
-/** `norn code <verb> <args>` detached unless one started in the last 15 minutes (the mark <state>/code/<verb>.started is the start time) */
-function startGapped(verb, rest, p, state, { metaCmd, spawnFn, now = Date.now() }) {
-  const mark = path.join(state, 'code', `${verb}.started`);
+/** code-heat S11 (PLAN-code-heat 4.4): with policy.code.summary 'on' (default off), `norn code summary write <area>` detached for ONE area
+ *  (codesummary.mjs nextArea: the largest missing one, else the oldest stale text at least every_days old; never a pinned one), not while one
+ *  started in the last 15 minutes; and `norn code summary` (no model: it stores every area's input hash) when the stored inputs are of
+ *  another commit than HEAD, under its own mark -> the tick-log words | null. head: HEAD's short sha (tickCode's) */
+export function tickSummary(p, state, o = {}) {
+  if (withDefaults({ policy: p?.policy || {} }).policy.code.summary !== 'on') return null;
+  const ins = readJsonS(inputsFile(state)), said = [];
+  if (!ins || (o.head && !String(ins.commit ?? '').startsWith(o.head))) said.push(startGapped('summary', ['--json'], p, state, { ...o, mark: 'summary-inputs', words: 'code summary inputs' }));
+  const a = ins && nextArea({ inputs: ins, store: readJsonS(summaryFile(state)), tried: readJsonS(triedFile(state)), now: o.now ?? Date.now() });
+  if (a) said.push(startGapped('summary', ['write', a], p, state, { ...o, words: `code summary write ${a}` }));
+  return said.filter(Boolean).join('; ') || null;
+}
+/** `norn code <verb> <args>` detached unless one started in the last 15 minutes (the mark <state>/code/<mark: the verb>.started is the start time) */
+function startGapped(verb, rest, p, state, { metaCmd, spawnFn, now = Date.now(), mark: name = verb, words = `code ${verb}${rest[0] === 'fold' ? ' fold' : ''}` }) {
+  const mark = path.join(state, 'code', `${name}.started`);
   try { if (now - Number(fs.readFileSync(mark, 'utf8')) < USE_FOLD_GAP_MS) return null; } catch { /* never started: start it now */ }
   fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, String(now));
   const args = [metaCmd, 'code', verb, ...rest, '--project', p.file, '--state', state];
   let r = spawnFn ? spawnFn(process.execPath, args) : null;
   if (!r) { const c = spawn(process.execPath, args, { cwd: p.root, detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); r = { pid: c.pid }; }
-  return `code ${verb}${rest[0] === 'fold' ? ' fold' : ''}: started pid ${r?.pid ?? '?'}`;
+  return `${words}: started pid ${r?.pid ?? '?'}`;
 }
 
 // RM-a-58: `norn code links` detached when main or the records moved past the stored index (not while one started in the last 10 min;
@@ -403,7 +416,10 @@ export async function codeAt(p, url) {
     return { project: p.name, index: { at: ix.at, sha: ix.sha }, total: { files: s.files, lines: s.lines, tokens: s.tokens, test_tokens: s.test_tokens, w1m: s.w1m, w200k: s.w200k, added_30d: ix.added_30d, hotspot: top?.file ?? null },
       commands: { history: 'norn code history' } };
   }
-  if (part === 'map') return { map: graphMapAt(p.state) };   // RM-a-66: the import-graph map's line (codemapgraph.mjs)
+  if (part === 'map') {   // RM-a-66: the import-graph map's line (codemapgraph.mjs); code-heat S11: the areas' summary cards (codesummary.mjs readAreas) and the switch
+    const sw = withDefaults({ policy: p.policy || {} }).policy.code.summary;
+    try { return { map: graphMapAt(p.state), areas: await readAreas(p.state), summary_switch: sw }; } catch (e) { return { map: graphMapAt(p.state), areas: null, areas_error: e.message, summary_switch: sw }; }   // a broken summaries.json: said on the page, the map still shows
+  }
   let sig = part === 'files' || part === 'file' ? readSignals(p.state) : null;
   if (sig?.sha !== ix?.sha) sig = null;   // signals of another commit say nothing about this index
   const rows = ix ? ix.files.map(x => rowOf(x, sig?.files[x.file])) : null;

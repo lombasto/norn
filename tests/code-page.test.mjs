@@ -251,7 +251,7 @@ test('code-heat S11 Map: a card per area under the frame, largest first: fresh w
   assert.match(lib, /engine\/lib[^]*120 files[^]*40,000 lines/);
   assert.match(lib, /The area runs the queue\.[^]*<button[^>]*data-act="code-file" data-id="engine\/lib\/q\.mjs"[^>]*>engine\/lib\/q\.mjs:1-2<\/button>/);
   assert.match(lib, /data-id="engine\/lib\/r\.mjs"[^>]*>engine\/lib\/r\.mjs:1-2</);
-  assert.match(lib, /written 2026-12-01 at abc123def456 by claude-sonnet-5-5/);
+  assert.match(lib, /written 2026-12-01 at <span class="mono">abc123def456<\/span> by claude-sonnet-5-5/);
   assert.match(lib, /wrong\? fix the header it cites, or <span class="mono">norn code summary pin engine\/lib --file &lt;f&gt;<\/span>/);
   assert.match(cards['engine/dash'], /The old page text\./, 'the old text stays readable');
   assert.match(cards['engine/dash'], /written before the last changes: 3 files' headers or exports changed since 2026-11-20/);

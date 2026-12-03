@@ -3,7 +3,7 @@
 Per area of the code map, a short text that says what the area is for, what it owns and what calls into it. A model writes it from a
 small input (the file headers the authors wrote, the exported names, the graph's importers), never from code bodies; code checks every
 sentence against the lines it cites before anything is stored. Lane code-heat S10 writes it by hand (`norn code summary write`); S11
-adds the tick and the Map's cards, which read this doc and the one reader below, nothing else.
+adds the tick (behind `policy.code.summary`) and the Map's cards, which read the stored inputs below and the one reader, nothing else.
 
 ## The one reader
 
@@ -75,8 +75,11 @@ the reason is printed.
 
 ```
 { v: 1, areas: { <area>: { hash, at, commit, model, effort, cut, text, sentences: [{ part, text, sources: [[file, from, to]] }], dropped,
-  tokens: { in, out }, pinned: null | { text, by, at, hash } } } }
+  tokens: { in, out }, pinned: null | { text, by, at, hash }, heads: { <file>: <hash of its header and exported names> } } } }
 ```
+
+`heads` (S11) lets a stale card say how many files' headers or exports changed since the text was written: the files whose hash differs
+now, added and removed ones too. A text written before S11 has none; its card says "some files".
 
 `text` is the kept sentences in their three parts, each followed by its sources. `tokens` are the prompt's and the reply's counted with
 `tokensOf` (Norn's estimate, not the harness's bill). A store of another `v` is read as empty.
@@ -101,8 +104,43 @@ the reason is printed.
   shown in place of the model's and never overwritten.
 - `norn code summary unpin <area>`: gives the area back to the model.
 
-Nothing runs by itself in S10: no tick, no switch. S11 adds `policy.code.summary` and the tick (at most one area per tick, only when the
-hash changed and the stored text is `every_days` old or more).
+Every command above that reads the facts (all but `unpin`) also stores every area's input in `<state>/code/summary-inputs.json`:
+
+```
+{ v: 1, commit, at, areas: { <area>: { hash, files, lines, heads } } }
+```
+
+The page and the tick read that file, never the graph: reading the graph and the exported names takes seconds. `commit` says which
+commit the hashes are of; a page or a tick after later commits reads the states as of that commit until the next run.
+
+## The tick and the switch (S11)
+
+`policy.code.summary`: `off` (the default) or `on`, in the project's policy. Off: the tick writes nothing; `norn code summary write`
+by hand works either way. The owner picked Sonnet 5.5 at medium, at most weekly per area and on ask (DEC-b-199); the switch ships off
+because the store is per computer: turn it on at one home only until both homes share the code store (PLAN-code-heat 4.5).
+
+On, each tick (engine/lib/codecli.mjs `tickSummary`):
+
+1. When `summary-inputs.json` is missing or of another commit than HEAD: `norn code summary --json` detached (no model), at most once
+   in 15 minutes (mark `<state>/code/summary-inputs.started`).
+2. `nextArea` picks at most ONE area: the largest `missing` one, else the `stale` one whose text is the oldest and at least
+   `every_days` old. Never a pinned area. Never an area whose write was refused in the last `every_days` (`summary-tried.json`:
+   per area `{ at, why }` of the last refusal; a written area loses its mark). It starts `norn code summary write <area>` detached,
+   none while one started in the last 15 minutes (mark `<state>/code/summary.started`).
+
+## On the page (S11)
+
+Code > Map, under the map's frame: one card per area of the stored inputs, largest first (`readAreas`, through `/api/code?part=map`'s
+`areas` and `summary_switch`). The card names the area, its files and lines, then its text, each sentence's sources as links that open
+the file drawer at that file, then one line:
+
+- fresh: "written <date> at <commit> by <model>"
+- stale: the text stays readable, marked "written before the last changes: <n> files' headers or exports changed since <date>"
+- missing: "not written yet" and the command; with the switch off also "summaries are off (policy.code.summary)"
+- pinned: "written by a person on <date>"; pinned-stale adds "the area changed since: check it"
+
+Under a model's text: "wrong? fix the header it cites, or `norn code summary pin <area> --file <f>`". No inputs stored yet: the card
+says what reads them.
 
 ## How a person corrects a summary
 
