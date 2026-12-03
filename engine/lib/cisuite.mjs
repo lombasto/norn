@@ -129,6 +129,14 @@ export function timeRow(file, wallMs, lines) {
   const tops = lines.filter(x => x.top != null), cases = Math.round(tops.reduce((s, x) => s + (Number(x.ms) || 0), 0)), wall = Math.round(wallMs);
   return { file, wall_ms: wall, cases_ms: cases, outside_ms: wall - cases, cases: tops.length };
 }
+// CI 47077236880: the Windows job lost its runner 53 min into the suite and GitHub kept no log. ci-suite prints this line every --pulse S,
+// so the live log of a lost runner still names the files running (longest first), the memory left and the process pile under the suite.
+/** { t0, now, running: [[file, startMs]], done, total, freeMem, totalMem (bytes), procs (count | null: the listing failed) } -> one line */
+export function pulseLine({ t0, now, running, done, total, freeMem, totalMem, procs }) {
+  const min = ms => (ms / 60000).toFixed(1), gb = b => (b / 2 ** 30).toFixed(1), rs = [...running].sort((a, b) => a[1] - b[1]);
+  return `ci-suite: pulse ${min(now - t0)} min: ${rs.length} running${rs.length ? ` (${rs.map(([f, s]) => `${f} ${min(now - s)} min`).join(', ')})` : ''}, `
+    + `${done} of ${total} done, memory free ${gb(freeMem)} of ${gb(totalMem)} GB, ${procs == null ? 'processes not listed' : `${procs} process(es) under the suite`}`;
+}
 // `ci-suite --census`: a `--require` preload (census-preload.cjs, written into the suite's temp dir) appends one line per node process
 // (main thread) to the file NORN_CENSUS_NODE names; git writes one trace2 event file per process into the GIT_TRACE2_EVENT directory
 // (git-config(1) trace2.eventTarget: a directory target). A CommonJS --require, not an --import: any --import makes node load the

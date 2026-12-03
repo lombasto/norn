@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Run the node suite and fail only on a red NOT listed in tests/KNOWN-REDS.txt.
-// usage: node engine/bin/ci-suite.mjs [--known F] [--concurrency N] [--file-cap S] [--gate-wait MIN]
-//   [--changed BASE [--max N|all]] [--json F [--census]] [glob ...]   (default: tests/KNOWN-REDS.txt, 3, FILE_CAP_S, GATE_WAIT_MIN, "tests/*.test.mjs", --max 20).
+// usage: node engine/bin/ci-suite.mjs [--known F] [--concurrency N] [--file-cap S] [--pulse S] [--gate-wait MIN]
+//   [--changed BASE [--max N|all]] [--json F [--census]] [glob ...]   (default: tests/KNOWN-REDS.txt, 3, FILE_CAP_S, PULSE_S, GATE_WAIT_MIN, "tests/*.test.mjs", --max 20).
+//   --pulse S prints a pulse line every S seconds while files run (lib/cisuite.mjs pulseLine: the running files, memory, the processes).
 //   --changed BASE runs only the matched files the change BASE...HEAD touches (lib/cisuite.mjs pickTests: the
 //   fast PR job; the full suite runs after the merge and nightly); --max N caps the files picked only for importing a changed file, the
 //   rest named as left to the full suite; --max all = no cap (pr.yml, DEC-a-713: a green PR must mean a green main).
@@ -16,10 +17,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseKnown, judge, suiteEnv, pickTests, isBrowserTest, timeRow, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
+import { parseKnown, judge, suiteEnv, pickTests, isBrowserTest, timeRow, pulseLine, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
 import { procsNaming, leakText } from '../lib/testprocs.mjs';
 import { killTree } from '../lib/killtree.mjs';
-import { listProcs } from '../lib/strays.mjs';
+import { listProcs, listProcsAsync } from '../lib/strays.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
 import { holdJob } from '../lib/jobguard.mjs';
 
@@ -30,7 +31,9 @@ const argv = process.argv.slice(2), globs = [];
 // CI-HANG-B7F6833: the per-file wall cap - a file that has not exited by then is a hang: its process tree is killed, its output so
 // far printed and the suite fails naming it (a watchdog that turns a hang into a named red, well under the CI job's 60 min)
 const FILE_CAP_S = 600;
-let known = 'tests/KNOWN-REDS.txt', conc = '3', capS = FILE_CAP_S, gateWait = GATE_WAIT_MIN, changed = null, max = null, json = null, census = false;
+// CI 47077236880: a runner lost mid-suite keeps no log but what streamed live: a pulse a minute names what ran when it went
+const PULSE_S = 60;
+let known = 'tests/KNOWN-REDS.txt', conc = '3', capS = FILE_CAP_S, pulseS = PULSE_S, gateWait = GATE_WAIT_MIN, changed = null, max = null, json = null, census = false;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--known') known = argv[++i];
   else if (argv[i] === '--gate-wait') gateWait = Number(argv[++i]);
@@ -40,11 +43,13 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--json') json = argv[++i];
   else if (argv[i] === '--census') census = true;
   else if (argv[i] === '--file-cap') capS = Number(argv[++i]);
+  else if (argv[i] === '--pulse') pulseS = Number(argv[++i]);
   else if (argv[i].startsWith('--')) { console.error(`ci-suite: unknown flag ${argv[i]}`); process.exit(2); }
   else globs.push(argv[i]);
 }
 if (!globs.length) globs.push('tests/*.test.mjs');
 if (!(capS > 0)) { console.error('ci-suite: --file-cap needs a number of seconds > 0'); process.exit(2); }
+if (!(pulseS > 0)) { console.error('ci-suite: --pulse needs a number of seconds > 0'); process.exit(2); }
 if (!(gateWait >= 0)) { console.error('ci-suite: --gate-wait needs a number of minutes >= 0'); process.exit(2); }
 if (max != null && !changed) { console.error('ci-suite: --max needs --changed BASE'); process.exit(2); }
 if (max != null && !(max >= 0)) { console.error('ci-suite: --max needs a number of files >= 0 or all'); process.exit(2); }
@@ -97,6 +102,8 @@ if (process.platform === 'win32') { const j = await holdJob(process.pid, { name:
 // `node --test` with its own temp dir (TEMP / TMP / TMPDIR), so every temp state it makes - and every process it starts there -
 // names that dir. When the file is done, a process whose command line still names it is that file's leak: the file fails, naming
 // the pids (never a listed red: KNOWN-REDS cannot hold it), and the suite kills them. 11-13: 22 supervisor + fake-executor pairs.
+const running = new Map();
+let doneN = 0;
 const runFile = (name, f, i) => new Promise(resolve => {
   const ft = path.join(tmp, `${name}-${i}`), out = path.join(tmp, `${name}-${i}.jsonl`);
   fs.mkdirSync(ft);
@@ -104,6 +111,7 @@ const runFile = (name, f, i) => new Promise(resolve => {
   const cd = path.join(tmp, `${name}-${i}.census`);
   if (census) fs.mkdirSync(path.join(cd, 'trace2'), { recursive: true });
   const t0 = Date.now();
+  running.set(f, t0);
   console.log(`ci-suite: start ${f}`);
   const child = spawn(process.execPath, ['--test', '--test-reporter=spec', '--test-reporter-destination=stdout',
     `--test-reporter=${REPORTER}`, `--test-reporter-destination=${out}`, f], { env: { ...childEnv, TEMP: ft, TMP: ft, TMPDIR: ft, ...(census ? censusEnv(childEnv.NODE_OPTIONS, fwd(preload), cd) : {}) }, windowsHide: true });
@@ -115,7 +123,7 @@ const runFile = (name, f, i) => new Promise(resolve => {
   // a killed file ends at its exit even if a stray grandchild still holds its pipes
   child.on('exit', () => { if (hung) setTimeout(() => end(null, 'killed'), 5000).unref(); });
   const end = (status, signal) => {
-    if (ended) return; ended = true; clearTimeout(cap);
+    if (ended) return; ended = true; clearTimeout(cap); running.delete(f); doneN++;
     const wall = Date.now() - t0;
     process.stdout.write(Buffer.concat(buf));
     console.log(`ci-suite: done ${f}`);
@@ -152,10 +160,19 @@ if (files.some(f => isBrowserTest(fs.readFileSync(f, 'utf8')))) {
     console.log(`ci-suite: browser warm-up ${w.ms} ms (${browser.exe})${w.error ? `, failed: ${w.error}` : ''}`);
     if (w.ms > 5000 && !w.error && w.stderr) console.log(`ci-suite: the slow warm-up's browser stderr ends:\n${w.stderr}`); }
 }
+// the pulse prints on time with the last finished process listing (a Windows listing can take longer than a pulse on a starved runner)
+// and starts the next one; an empty listing while files run is a failed one (each running file's command line names the suite's temp dir)
+const t0 = Date.now();
+let procsN = null, listing = false;
+const pulse = setInterval(() => {
+  console.log(pulseLine({ t0, now: Date.now(), running: [...running], done: doneN, total: files.length, freeMem: os.freemem(), totalMem: os.totalmem(), procs: procsN }));
+  if (!listing) { listing = true; listProcsAsync().then(ps => { procsN = ps.length ? procsNaming([tmp], ps).length : null; listing = false; }); }
+}, pulseS * 1000);
 const runs = [];
 if (parFiles.length) runs.push(await phase('parallel', conc, parFiles));
 if (serFiles.length) runs.push(await phase('serial', '1', serFiles));
 filesDone = true;   // every file ended and its leftovers were swept (runFile)
+clearInterval(pulse);
 if (json) {
   const rows = runs.flatMap(r => r.rows).sort((a, b) => a.file.localeCompare(b.file));
   fs.mkdirSync(path.dirname(path.resolve(json)), { recursive: true });
