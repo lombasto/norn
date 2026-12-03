@@ -39,18 +39,19 @@ export function speedwatch(o = {}) {
   const B = BUDGETS, now = o.clock ?? Date.now, win = B.alert.window_min * MIN;
   const ring = new Map(), seen = new Set(), loop = [], mem = [], open = new Map(), waived = new Map();
   const h = monitorEventLoopDelay({ resolution: RES }); h.enable();
-  let sleeps0 = lockSleeps.n, evaluated = null, writes = Promise.resolve(), lost = 0, rssLimit = B.process.rss_mb;
+  let sleeps0 = lockSleeps.n, evaluated = null, writes = Promise.resolve(), lost = 0, readError = null, rssLimit = B.process.rss_mb;
   lockSleeps.dash = true;   // records.mjs counts a withLock sleep in this process from now on
   const onSpawn = () => { const s = snap.getStore(); if (s) s.starts = (s.starts ?? 0) + 1; };
   dc.subscribe('child_process', onSpawn);
   const append = row => { if (!o.file) return; writes = writes.then(() => fs.promises.mkdir(path.dirname(o.file), { recursive: true }))
     .then(() => fs.promises.appendFile(o.file, JSON.stringify(row) + '\n')).catch(() => { lost++; }); };
   // on restart the open breaches and the waivers come back from the file (nothing in it is deleted)
-  const ready = o.file ? fs.promises.readFile(o.file, 'utf8').then(t => { for (const l of t.split('\n')) { let r; try { r = JSON.parse(l); } catch { continue; }
+  const ready = o.file ? fs.promises.readFile(o.file, 'utf8').then(t => { for (const l of t.split('\n')) { let r; try { r = JSON.parse(l); } catch { continue; }   // a torn last line (a crash mid-append): the rows before it stand
     if (r.ev === 'open') open.set(r.budget, { ...r, last_still: Date.parse(r.at), last_over: Date.parse(r.at) });
     else if (r.ev === 'still' && open.has(r.budget)) Object.assign(open.get(r.budget), { value: r.value, last_still: Date.parse(r.at), last_over: Date.parse(r.at) });
     else if (r.ev === 'clear') open.delete(r.budget);
-    else if (r.ev === 'waive') waived.set(r.budget, Date.parse(r.until)); } }).catch(() => {}) : Promise.resolve();
+    else if (r.ev === 'waive') waived.set(r.budget, Date.parse(r.until)); } })
+    .catch(e => { if (e.code !== 'ENOENT') readError = String(e.message).slice(0, 200); }) : Promise.resolve();   // no file: no breach yet; else /api/speed says the read failed
 
   // a stall: the loop max since the last minute grew past stallMs; it names the requests in flight then (one of them blocked the loop,
   // or the box starved this process). Read on every request's start and end and each minute, so no timer of its own
@@ -99,7 +100,7 @@ export function speedwatch(o = {}) {
   /** each minute (or the test's call): read and reset the loop histogram, sample memory, open / still / clear the breaches */
   function evaluate() {
     check();
-    const t = now(), mu = process.memoryUsage(); rssLimit = (() => { try { return o.rssMb?.(); } catch { return null; } })() ?? B.process.rss_mb;   // a bad setting never stops the watch
+    const t = now(), mu = process.memoryUsage(); rssLimit = (() => { try { return o.rssMb?.(); } catch { return null; } })() ?? B.process.rss_mb;   // the setting could not be read (a bad budget file): the budgets.json default holds until it can
     loop.push({ at: t, count: h.count, p99: h.count ? h.percentile(99) / 1e6 : 0, max: h.max / 1e6, over: overOf(h, B.process.loop_over_ms), sleeps: lockSleeps.n - sleeps0 });
     sleeps0 = lockSleeps.n; h.reset(); stallSeen = 0;
     mem.push({ at: t, rss: mu.rss / 1048576, heap: mu.heapUsed / 1048576 });
@@ -125,6 +126,6 @@ export function speedwatch(o = {}) {
     return { state: bs.length ? 'slow' : 'ok', worst: worst ? { budget: worst.budget, route: worst.route, value: worst.value, limit: worst.limit, unit: worst.unit, since: worst.since } : null };
   }
   return { ready, check, answer, evaluate, strip, breaches, flushed: () => writes,
-    view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, window_min: B.alert.window_min, budgets: values(now()), open: breaches() }),
+    view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, file_error: readError, window_min: B.alert.window_min, budgets: values(now()), open: breaches() }),
     stop: async () => { if (timer) clearInterval(timer); h.disable(); dc.unsubscribe('child_process', onSpawn); await writes; } };
 }

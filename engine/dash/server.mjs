@@ -512,6 +512,13 @@ export function createDashboard(o) {
     return { runs, beat: () => beat, doing: () => doing, due, why, last };
   }
   const RESOLVED_MAX = 20;   // the Resolved view's newest answered / applied Qs per project
+  // dash-speed S2: one Inbox row per open speed breach (speedwatch.mjs); machine-wide, so on the first project's Inbox only
+  async function speedRows(p) {
+    if (p !== firstP()) return [];
+    await speed.ready;
+    return speed.breaches().map(b => ({ type: 'speed', id: 'speed-' + b.budget, project: p.name, budget: b.budget, route: b.route, value: b.value, limit: b.limit, unit: b.unit, since: b.since, created: b.since,
+      title: `${b.route ?? 'The dashboard'} ${b.budget.replace(`${b.route} `, '')} ${b.value}${b.unit === 'n' ? '' : ' ' + b.unit} (budget ${b.limit}${b.unit === 'n' ? '' : ' ' + b.unit}) since ${String(b.since).slice(11, 16)}` }));
+  }
   async function inbox(p) {
     const s = await stAsync(p), items = Object.values(s.items), out = [];
     // META-ADOPT A3: ONE needs-you row while a drafted setup has parts to review (not one per missing thing)
@@ -523,9 +530,7 @@ export function createDashboard(o) {
     // one row while all queued work has waited on one machine-level hold past policy.holds.notice_min (gone with the tick's hold.json)
     { const h = holdItem(await readHoldAsync(p.state), { min: noticeMin(policyOf(p).policy), status: await readA(path.join(p.state, 'STATUS.md')), project: p.name });
       if (h) out.push(h); }
-    // dash-speed S2: one row per open speed breach (speedwatch.mjs), machine-wide, so on the first project's Inbox only
-    if (p === firstP()) { await speed.ready; for (const b of speed.breaches()) out.push({ type: 'speed', id: 'speed-' + b.budget, project: p.name, budget: b.budget, route: b.route, value: b.value, limit: b.limit, unit: b.unit, since: b.since, created: b.since,
-      title: `${b.route ?? 'The dashboard'} ${b.budget.replace(`${b.route} `, '')} ${b.value}${b.unit === 'n' ? '' : ' ' + b.unit} (budget ${b.limit}${b.unit === 'n' ? '' : ' ' + b.unit}) since ${String(b.since).slice(11, 16)}` }); }
+    out.push(...await speedRows(p));
     // GAP-8 (handedits.mjs): a generated file edited by hand is no longer regenerated - one row each (take it back / keep mine)
     for (const e of await handEdits(p.state)) if (!e.kept) out.push({ type: 'handedit', id: 'edit-' + path.basename(e.file), project: p.name, file: e.file.replace(/\\/g, '/'), created: e.edited, generated: e.generated,
       verdict: e.verdict, recommend: e.recommend, why: e.why, lines: e.lines, diff: e.diff,   // RM-35: what changed and who probably did it
