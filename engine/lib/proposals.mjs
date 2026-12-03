@@ -1,7 +1,9 @@
 // RM-28 S1: a finished design proposal. A planner run that ended DONE leaves its notes, its plan file and one brief-S<n>.md per
 // proposed stage in its notes folder; this module turns that folder into ONE proposal (its 10-line summary, the plan path, the stages).
 // UI redesign 2026-11-20: the plan goes ahead inside its lane - the tick queues each open stage in turn (tickProposals), no owner card;
-// the Lanes drawer shows where each stage is. A stage is open until a run was launched from its brief or a pick was recorded on it:
+// the Lanes drawer shows where each stage is. A stage is open until a run was launched for it or a pick was recorded on it. A run
+// launches a stage two ways: its brief is the stage's brief-S<k>.md, or it carries data.plan_stage `<planner run>:S<k>` (norn run
+// --plan-stage: the controller runs a copy of the brief from another path, often in its own lane; queueArgv passes it too).
 // `norn proposal rule` stays for the controller or the owner to steer one stage - queue (launch the brief now, --item = the planner's
 // roadmap item), later (a child roadmap item, horizon next, linking the brief) or drop - each a decision record (data.proposal = the
 // planner run, data.stage = the stage key). Pure over folded items + the snapshot-aware file readers (fsnap.mjs: the dash primes them
@@ -67,7 +69,8 @@ export function proposalsOf(items, R, { read = readText, list = listOr, all = fa
     const plans = files.filter(f => /\.md$/i.test(f) && !BRIEF_RE.test(f) && !/^NOTES/i.test(f)).sort((a, b) => Number(!notes.includes(b)) - Number(!notes.includes(a)) || a.localeCompare(b)).map(f => fwd(path.join(dir, f)));
     const stages = briefs.map(f => {
       const key = f.match(BRIEF_RE)[1].toUpperCase(), brief = path.join(dir, f), d = picks.get(key);
-      const launched = !d && xs.find(i => i.kind === 'run' && !rs.includes(i) && i.data?.brief && same(i.data.brief, brief) && !['withdrawn'].includes(i.state));
+      const tags = rs.map(x => `${x.id}:${key}`);   // b86 gap 4A: norn run --plan-stage, any lane, any brief path
+      const launched = !d && xs.find(i => i.kind === 'run' && !rs.includes(i) && i.state !== 'withdrawn' && ((i.data?.brief && same(i.data.brief, brief)) || tags.includes(i.data?.plan_stage)));
       return { key, brief: fwd(brief), title: briefTitle(read(brief)), state: d ? d.data.pick : launched ? 'launched' : 'open', ...(d ? { dec: d.id, ref: d.data.run ?? d.data.item ?? null } : launched ? { ref: launched.id } : {}) };
     });
     const open = stages.filter(s => s.state === 'open').length;
@@ -98,7 +101,7 @@ export function openStage(props, run, key) {
 
 /** the `norn run` argv that queues stage s of proposal p (its lane, worktree and executor; notes NOTES-<S>.md beside the planner's) */
 export const queueArgv = (p, s) => ['run', '--queue', '--executor', p.executor || 'claude', '--lane', p.lane, '--stage', s.key, '--brief', s.brief,
-  '--notes', fwd(path.join(p.dir, `NOTES-${s.key}.md`)), ...(p.worktree ? ['--worktree', p.worktree] : []), ...(p.item ? ['--item', p.item] : [])];
+  '--notes', fwd(path.join(p.dir, `NOTES-${s.key}.md`)), '--plan-stage', `${p.run}:${s.key}`, ...(p.worktree ? ['--worktree', p.worktree] : []), ...(p.item ? ['--item', p.item] : [])];
 
 /**
  * The tick's step (UI redesign 2026-11-20, owner: "the agent plans, then executes"): a lane's plan goes ahead inside its lane, no owner

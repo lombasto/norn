@@ -38,15 +38,16 @@ function lastMarker(notes) {
 
 // One line on the project's CI (WASTE-CI-SIGNAL; project.json `ci: {repo, workflow?, branch?}`): the newest main run from ciwatch.mjs
 // ciMain (META-CIWATCH: one cache file shared with the gate fact and the digest row, so a tick costs at most one gh list per
-// 10 min); any gh failure (absent, not logged in, timeout, no run) reads 'CI <branch>: unknown'. gh is injectable for tests.
+// 10 min; ci.workflow unset: ciwatch workflowOf picks it by the project's name); any gh failure (absent, not logged in, timeout, no
+// run, no workflow) reads 'CI <branch>: unknown'. gh is injectable for tests.
 const age = ms => {
   const m = Math.max(0, Math.floor(ms / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24);
   return d ? `${d}d${h % 24}h` : h ? `${h}h${m % 60}m` : `${m}m`;
 };
-export function ciMainLine({ repo, workflow = 'ci.yml', branch = 'main', cacheFile, now = new Date(), gh } = {}) {
+export function ciMainLine({ repo, workflow, branch = 'main', subdir, name, cacheFile, now = new Date(), gh } = {}) {
   const label = `CI ${branch}:`;
   let r = null;
-  try { r = ciMain({ repo, workflow, branch, cacheFile, now, gh }).latest; } catch { r = null; }
+  try { r = ciMain({ repo, workflow, branch, subdir, name, cacheFile, now, gh }).latest; } catch { r = null; }
   if (!r || !r.headSha || !Date.parse(r.createdAt)) return `${label} unknown`;
   return `${label} ${r.conclusion || r.status || 'unknown'} ${r.headSha.slice(0, 9)} ${age(now - Date.parse(r.createdAt))}`;
 }
@@ -170,7 +171,7 @@ export function buildStatus(o) {
   sweepLost(o.state, { staleMs, by: 'status' });
   const st = loadState(o.state);
   const L = [`# META STATUS ${utcMin(now)} (local ${DAYS[now.getDay()]} ${pad(now.getHours())}:${pad(now.getMinutes())})`, ''];
-  if (o.ci) L.push(ciMainLine({ now, cacheFile: path.join(o.state, 'ci-main.json'), ...o.ci }), '');
+  if (o.ci) L.push(ciMainLine({ now, cacheFile: path.join(o.state, 'ci-main.json'), name: o.project, ...o.ci }), '');
 
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
   L.push('## Steering (BUDGET; future dispatch only)');

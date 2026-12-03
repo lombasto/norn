@@ -52,3 +52,18 @@ test('board: a stopped lane with work off main is in Stopped on day 8; a closed 
   assert.equal(closed.closure.state, 'closed'); assert.equal(boardOf({ ...closed, needs: 0 }, day8), 'old');
   assert.equal(boardOf({ ...open, needs: 0 }, Date.parse(ENDED) + 2 * 864e5), 'stopped', 'inside STOPPED_DAYS as before');
 });
+
+// RM-b-87 S7: home b holds none of another home's evidence (its runs, worktree, branch), so no evidence must not read as ready there
+test('a lane of another home is never ready here: with a queued run, with no run, with an ended run; an empty lane of this home still is', () => {
+  const away = { ...lane, id: 'L:a/y', data: { name: 'y' } }, own = { ...lane, id: 'L:b/e', data: { name: 'e' } };
+  const q = { ...run(), id: 'RUN-b-2', state: 'queued', data: { kind: 'worker', lane: 'a/y' }, end: null }, e = { ...run(), id: 'RUN-b-3', data: { ...run().data, lane: 'a/y' } };
+  const cl = (items, n) => laneClosure(n, { items, facts: { at: ENDED, worktrees: [], runs: { 'RUN-b-3': NONE } }, rows: [], now: Date.parse(ENDED), home: { id: 'b', bare_home: 'a' } });
+  for (const [items, words] of [[{ 'L:a/y': away, 'RUN-b-2': q }, 'at home a: 1 run queued'], [{ 'L:a/y': away }, 'at home a'], [{ 'L:a/y': away, 'RUN-b-3': e }, 'at home a: 1 run ended']]) {
+    for (const n of [away, 'a/y']) {
+      const c = cl(items, n);
+      assert.equal(c.ready, false, words); assert.notEqual(c.words, 'ready for archive'); assert.equal(c.words, words); assert.equal(c.state, 'open');
+    }
+  }
+  const mine = cl({ 'L:b/e': own }, own);
+  assert.equal(mine.ready, true); assert.equal(mine.words, 'ready for archive');
+});
