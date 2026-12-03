@@ -250,7 +250,9 @@ export function laneDetail(d, ctx = {}, file = null) {
 }
 export function lanes(d, ctx) {
   const show = new Set(ctx.laneShow ?? LANE_SHOW_DEFAULT), hide = ctx.archiving ?? new Set(), undo = ctx.laneUndo;
-  const all = (d.lanes || []).filter(l => !hide.has(laneKey(l.project, l.name))), n = k => all.filter(l => l.board === k).length;
+  // dash-speed S13: the archived rows load only when shown (ui.mjs loadTab); until then the answer's archived_n keeps their count true
+  const left = d.archived_loaded ? 0 : d.archived_n ?? 0;
+  const all = (d.lanes || []).filter(l => !hide.has(laneKey(l.project, l.name))), n = k => all.filter(l => l.board === k).length + (k === 'archived' ? left : 0);
   // MAIL-29: the type filter - one type at a time (none = all); its chips count the types of the rows the groups show ("no type" once, here)
   const kind = ctx.laneType ?? null, typeOf = l => l.lane_type?.type ?? 'no type', shown = all.filter(l => show.has(l.board));
   const kinds = [...new Set([...shown.map(typeOf), ...(kind ? [kind] : [])])].sort();
@@ -266,7 +268,7 @@ export function lanes(d, ctx) {
    <div class="filters lfilters">${filterChips('Show lane groups', LANE_SHOW.filter(g => !LINKS.includes(g[0])).map(([k, w]) => ({ act: 'lane-show', data: { show: k }, text: w, n: n(k), on: show.has(k) })))}
     <input type="search" data-filter="lanes" placeholder="filter lanes" aria-label="Filter lanes"><span class="fchips lane-links">${LANE_SHOW.filter(g => LINKS.includes(g[0])).map(link).join(' · ')}</span>${help}
     ${kinds.length > 1 || kind ? filterChips('Lane type', kinds.map(k => ({ act: 'lane-type', data: { type: k }, text: k, n: shown.filter(l => typeOf(l) === k).length, on: k === kind })), 'lane-types') : ''}</div>
-   <div class="lboard" data-rows="lanes">${groups || `<p class="mute">${all.length ? 'No lanes under these filters.' : 'No LANE records.'}</p>`}</div>`;
+   <div class="lboard" data-rows="lanes">${groups || `<p class="mute">${all.length + left ? 'No lanes under these filters.' : 'No LANE records.'}</p>`}</div>`;
 }
 
 // owner ask 2026-11-19 ("see what lane they belong to, if it's stale or in progress, merged, lost, unknown, not part of a lane"): the
@@ -278,7 +280,7 @@ export const BRANCH_CHIP = { 'in progress': 'running', 'awaiting merge': 'needs'
 export const BR_WHERE = [['all', 'All'], ['local', 'Local only'], ['remote', 'Origin only'], ['both', 'Both']];
 const brOf = (d, sub) => (d.rows || []).filter(r => (sub === 'worktrees' ? !!r.worktree : r.kind === 'branch'));
 export function lanesPage(d, ctx) {
-  const sub = d.sub ?? 'lanes', n = k => (sub === 'lanes' ? (k === 'lanes' ? (d.lanes || []).length : undefined) : k === 'lanes' ? undefined : brOf(d, k).length);
+  const sub = d.sub ?? 'lanes', left = d.archived_loaded ? 0 : d.archived_n ?? 0, n = k => (sub === 'lanes' ? (k === 'lanes' ? (d.lanes || []).length + left : undefined) : k === 'lanes' ? undefined : brOf(d, k).length);
   return subviewPage('lanes', { title: 'Lanes', views: LANES_SUBS.map(([k, l]) => [k, l, n(k)]), active: sub, body: sub === 'lanes' ? lanes(d, ctx) : branchesPart(d, ctx, sub) });
 }
 const brAge = (ms, now) => (fin(ms) ? laneAge(now - ms) : '-');
