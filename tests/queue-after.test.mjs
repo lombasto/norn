@@ -120,7 +120,7 @@ test('CLI: norn run --after/--inputs queues (met now -> started at once); park o
   // every filler gone, the unmet run's (r) too: one still mid-pass holds queue.lock, so s's filler only flags queue.refill and exits,
   // and the holder starts sid on its re-check (fillQueue F2) - waiting on s's filler alone read sid before that (CI 47220488580, Windows)
   const fillers = [r.out, s.out].map(o => Number(o.match(/norn fill pid (\d+)/)[1]));
-  await waitFor(() => fillers.every(pid => { try { process.kill(pid, 0); return false; } catch { return true; } }));
+  await waitFor(() => fillers.every(pid => { try { process.kill(pid, 0); return false; } catch { return true; /* ESRCH: that filler is gone */ } }));
   assert.ok(d.item(sid).fill, `${sid} started by the fill`);
   for (const it of Object.values(loadState(d.state).items)) if (it.kind === 'run' && it.state === 'running') await d.ended(it.id);
 });
