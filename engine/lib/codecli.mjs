@@ -37,6 +37,7 @@ import { loadState } from './records.mjs';
 import { readSymbols, symbolLines, symbolExit } from './codesymbol.mjs';
 import { refactorTargets, targetLines, writeTargets, TARGET_LIMITS } from './codetargets.mjs';
 import { useCmd, USE_USAGE } from './codeusecli.mjs';
+import { fail } from './clierr.mjs';
 import { foldable } from './codeusestore.mjs';
 
 export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [--repo DIR] [--json]   (history = <state>/code/index.json: per tracked text file '
@@ -88,7 +89,7 @@ export function codeCmd(argv, { out, err, where, now } = {}) {
   if (verb === 'use') return useCmd(argv.slice(1), { out, err, where, now });
   let f, w;
   try { if (!FLAGS[verb]) throw new Error(verb ? `unknown verb ${verb}` : 'missing verb'); f = parse(verb, argv.slice(1)); w = verb === 'symbol' && !f.project && !f.state ? whereOr(where, f) : where(f); }
-  catch (e) { err('error: ' + e.message); err(CODE_USAGE); return 2; }
+  catch (e) { return fail(err, e.message, CODE_USAGE); }
   const dir = f.repo || (w.project?.root ? projectHome(w.project) : process.cwd()), t0 = Date.now();
   if (verb === 'map') return mapCmd(f, w.state, dir, { out, err });
   if (verb === 'signals') return signalsCmd(f, w.state, { out, err });
@@ -131,7 +132,7 @@ function linksCmd(verb, f, w, repo, { out, err, now = Date.now() }) {
 /** `norn code signals <file>.. | --top N`: the stored signals (readSignals) printed -> exit code (1 = a named file is not in the index) */
 function signalsCmd(f, state, { out, err }) {
   const top = f.top === undefined ? null : Number(f.top);
-  if (top === null ? !f._.length : f._.length || !(Number.isInteger(top) && top > 0)) { err('error: code signals: name files, or --top N (N > 0)'); err(CODE_USAGE); return 2; }
+  if (top === null ? !f._.length : f._.length || !(Number.isInteger(top) && top > 0)) return fail(err, 'code signals: name files, or --top N (N > 0)', CODE_USAGE);
   let s;
   try { s = readSignals(state); } catch (e) { err(`error: code signals: ${e.message}`); return 2; }
   if (!s) { err('error: code signals: none stored yet (`norn code history` writes them; the tick starts it when the sha moves)'); return 2; }
@@ -153,7 +154,7 @@ function signalsCmd(f, state, { out, err }) {
 /** `norn code suspects "<words>" | --trace F`: codesuspects.mjs's ranking -> exit code (1 = no suspect found) */
 function suspectsCmd(f, state, dir, { out, err, now }) {
   const top = f.top === undefined ? undefined : Number(f.top);
-  if ((!f._.length && !f.trace) || (top !== undefined && !(Number.isInteger(top) && top > 0))) { err('error: code suspects: symptom words or --trace <file>, and --top N with N > 0'); err(CODE_USAGE); return 2; }
+  if ((!f._.length && !f.trace) || (top !== undefined && !(Number.isInteger(top) && top > 0))) return fail(err, 'code suspects: symptom words or --trace <file>, and --top N with N > 0', CODE_USAGE);
   let r;
   try { r = suspects({ dir, state, words: f._.join(' '), trace: f.trace ?? null, since: f.since, top, now: now ?? Date.now() }); } catch (e) { err(`error: code suspects: ${String(e.stderr || e.message).trim()}`); return 2; }
   if (f.json) out(JSON.stringify(r)); else suspectsLines(r).forEach(l => out(l));
@@ -162,7 +163,7 @@ function suspectsCmd(f, state, dir, { out, err, now }) {
 /** `norn code risk <base>..<head>`: coderisk.mjs's rank -> exit code (0 also when n/a: the line says why; 2 = no such range) */
 function riskCmd(f, state, dir, { out, err }) {
   const m = f._.length === 1 && /^(.+?)\.\.(.+)$/.exec(f._[0]);
-  if (!m) { err('error: code risk: one range <base>..<head>'); err(CODE_USAGE); return 2; }
+  if (!m) return fail(err, 'code risk: one range <base>..<head>', CODE_USAGE);
   let r;
   try { r = codeRisk({ dir, state, base: m[1], head: m[2] }); } catch (e) { err(`error: code risk: ${String(e.stderr || e.message).trim().split('\n')[0]}`); return 2; }
   if (f.json) { out(JSON.stringify(r)); return 0; }
@@ -175,7 +176,7 @@ function riskCmd(f, state, dir, { out, err }) {
 /** `norn code targets [--top N]`: codetargets.mjs's ranked briefs, stored for the Slop page (at least its page's count) -> exit code (3 = no graph) */
 async function targetsCmd(f, state, dir, { out, err }) {
   const top = f.top === undefined ? TARGET_LIMITS.top : Number(f.top);
-  if (!Number.isInteger(top) || top < 1) { err('error: code targets: --top needs a whole number from 1'); err(CODE_USAGE); return 2; }
+  if (!Number.isInteger(top) || top < 1) return fail(err, 'code targets: --top needs a whole number from 1', CODE_USAGE);
   const r = await refactorTargets({ state, repo: dir, top: Math.max(top, TARGET_LIMITS.page) });
   if (r.ok === false) { if (f.json) out(JSON.stringify(r)); else err(`n/a: ${r.why}`); return 3; }
   writeTargets(state, r);
@@ -188,13 +189,13 @@ const whereOr = (where, f) => { try { return where(f); } catch { return { projec
 /** `norn code symbol <file>::<name>..`: codesymbol.mjs's reads -> exit code (0 all shown, 1 one moved / unknown, 2 usage, 3 n/a) */
 function symbolCmd(f, state, dir, { out, err }) {
   let r;
-  try { if (!f._.length) throw new Error('name one or more symbols as <file>::<name>'); r = readSymbols({ state, repo: dir, specs: f._ }); } catch (e) { err(`error: code symbol: ${e.message}`); err(CODE_USAGE); return 2; }
+  try { if (!f._.length) throw new Error('name one or more symbols as <file>::<name>'); r = readSymbols({ state, repo: dir, specs: f._ }); } catch (e) { return fail(err, `code symbol: ${e.message}`, CODE_USAGE); }
   if (f.json) out(JSON.stringify(r)); else symbolLines(r).forEach(l => out(l));
   return symbolExit(r);
 }
 /** `norn code card <file>.. | --report`: codecard.mjs's cards, or its A/B report -> exit code (1 = the report has too few runs) */
 function cardCmd(f, state, dir, { out, err, now }) {
-  if (Boolean(f.report) === Boolean(f._.length)) { err('error: code card: name files, or --report'); err(CODE_USAGE); return 2; }
+  if (Boolean(f.report) === Boolean(f._.length)) return fail(err, 'code card: name files, or --report', CODE_USAGE);
   if (f.report) { const r = cardReport({ state, items: loadState(state).items }); if (f.json) out(JSON.stringify(r)); else reportLines(r).forEach(l => out(l)); return r.ok ? 0 : 1; }
   const r = cards({ state, repo: dir, files: f._, now: now ?? Date.now() });
   if (f.json) out(JSON.stringify(r)); else out(r.cards.map(c => c.text).join('\n'));
@@ -202,7 +203,7 @@ function cardCmd(f, state, dir, { out, err, now }) {
 }
 /** `norn code warn --report`: the warn-on-edit A/B report (codewarn.mjs marks, codecard.mjs cardReport) -> exit code (1 = too few runs) */
 function warnCmd(f, state, { out, err }) {
-  if (!f.report) { err('error: code warn: --report'); err(CODE_USAGE); return 2; }
+  if (!f.report) return fail(err, 'code warn: --report', CODE_USAGE);
   const r = cardReport({ state, items: loadState(state).items, marks: warnMarks(state), names: ['warn', 'control'] });
   if (f.json) out(JSON.stringify(r)); else reportLines(r, 'the warn line').forEach(l => out(l));
   return r.ok ? 0 : 1;
@@ -261,7 +262,7 @@ function graphCmd(argv, { out, err, where }) {
     f = graphArgs(verb, argv.slice(1));
     // no --project / --state and none found: the repo's own store (<git common dir>/norn), not an error
     if (f.project || f.state) w = where(f); else try { w = where(f); } catch { /* the repo's own store */ }
-  } catch (e) { err('error: ' + e.message); err(GRAPH_USAGE); return 2; }
+  } catch (e) { return fail(err, e.message, GRAPH_USAGE); }
   const repo = f.repo || (w.project?.root ? projectHome(w.project) : process.cwd()), na = why => { if (f.json) out(JSON.stringify({ ok: false, why })); else err(`n/a: ${why}`); return 3; };
   if (verb === 'status') { const s = graphStatus({ state: w.state, repo }); if (s.ok === false) return na(s.why); out(f.json ? JSON.stringify(s) : statusLines(s)); return 0; }
   if (['symbols', 'hash', 'refs', 'callers'].includes(verb)) {   // through norn-code query: no file-level Graph needed

@@ -11,6 +11,7 @@ import { readJsonS } from './fsnap.mjs';
 import { atomicWrite } from './policy.mjs';
 import { USE, useDir, slotFile } from './codeuse.mjs';
 import { parseLcov } from './codeuselcov.mjs';
+import { fail } from './clierr.mjs';
 import { USE_STORE, USE_STEPS, foldUse, useAt } from './codeusestore.mjs';
 import { graphAt } from './codegraph.mjs';
 import { graphMapAt } from './codemapgraph.mjs';
@@ -84,7 +85,7 @@ function fileLines(file, x, now) {
  *  hand-over line (unit "line") as its own spool file, written whole (it can be megabytes, so never appended); refused with nothing
  *  written: no file, over 64 MB, no SF record, every path outside the repo */
 function addCmd(f, { out, err, state, repo, now }) {
-  const no = m => { err(`error: code use add: ${m}`); err(USE_USAGE); return 2; }, file = f._[1];
+  const no = m => fail(err, `code use add: ${m}`, null), file = f._[1];
   let size;
   try { size = fs.statSync(file).size; } catch { return no(`no file ${file}`); }
   if (size > ADD_MAX_BYTES) return no(`${file} is over ${ADD_MAX_BYTES / 1048576} MB`);
@@ -104,7 +105,7 @@ function addCmd(f, { out, err, state, repo, now }) {
 /** `norn code use [<file>] | fold | add`: o: { out, err, where(flags) -> { project, state }, now } -> exit code */
 export function useCmd(argv, { out, err, where, now = Date.now() }) {
   let f, w;
-  try { f = parse(argv); w = where(f); } catch (e) { err('error: ' + e.message); err(USE_USAGE); return 2; }
+  try { f = parse(argv); w = where(f); } catch (e) { return fail(err, e.message, USE_USAGE); }
   const repo = f.repo || (w.project?.root ? projectHome(w.project) : process.cwd());
   if (f._[0] === 'add') return addCmd(f, { out, err, state: w.state, repo, now });
   if (f._[0] === 'fold') {
