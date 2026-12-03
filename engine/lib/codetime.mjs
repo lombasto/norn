@@ -94,7 +94,7 @@ export function handOverTime(state, line) {
     const dir = path.join(timeDir(state), 'spool'), f = path.join(dir, path.basename(slotFile(state, line.at)));
     fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(f, JSON.stringify(line) + '\n');
     return f;
-  } catch { return null; }
+  } catch { return null; /* no folder or no write: this profile is lost, the server goes on */ }
 }
 
 // the profiler, running from now on: take(last) -> the line's measured part of the profile since the last take | null

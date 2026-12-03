@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import { TIME, timeDir } from './codetime.mjs';
 import { USE } from './codeuse.mjs';
 import { atomicWrite } from './policy.mjs';
-import { readJsonS } from './fsnap.mjs';
+import { readJsonS, readdirS } from './fsnap.mjs';
 import { withLock } from './records.mjs';
 import { projectHome } from './monorepo.mjs';
 
@@ -26,7 +26,8 @@ export const TIME_USAGE = 'usage: norn code time [<file>] [--top N] [--json] [--
   + 'usage: norn code time fold [--json] [--project P | --state D] [--repo DIR]   (fold the spool\'s ended slots into the day files now; the tick does it at most every 15 minutes)';
 const FLAGS = ['project', 'state', 'repo', 'top', 'json!'], DAY_MS = 86400e3, CLAIM_STALE_MS = 10 * 60e3;
 const SUMS = ['wall_us', 'idle_us', 'gc_us', 'program_us', 'other_us', 'own_us', 'rest_us'];
-const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
+/** the UTC day n days before now, 'YYYY-MM-DD' */
+const daysBack = (now, n) => new Date(now - n * DAY_MS).toISOString().slice(0, 10);
 const dirs = state => { const d = timeDir(state); return { d, spool: path.join(d, 'spool'), claim: path.join(d, 'claim'), days: path.join(d, 'days'), meta: path.join(d, 'meta.json'), lock: path.join(d, 'fold.lock') }; };
 /** a spool file's name -> { id, day, end } | null (UTC; end = the slot's end, USE.slot_min after its start: the use spool's naming) */
 function slotOf(name) {
@@ -34,11 +35,12 @@ function slotOf(name) {
   if (!m) return null;
   return { id: name.slice(0, -'.jsonl'.length), day: `${m[1]}-${m[2]}-${m[3]}`, end: Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) + USE.slot_min * 60000 };
 }
-const claimOf = name => { const m = /^(.+\.jsonl)\.(\d+)\.claim$/.exec(name); return m && { spool: m[1], at: +m[2] }; };
-const ls = d => { try { return fs.readdirSync(d); } catch { return []; } };
+/** a claim (<spool name>.<ms>.claim) left by a fold dead for 10 minutes -> its slot's spool name | null (a live fold's claim, or no claim) */
+const staleClaim = (name, now) => { const m = /^(.+\.jsonl)\.(\d+)\.claim$/.exec(name); return m && now - Number(m[2]) > CLAIM_STALE_MS && slotOf(m[1]) ? m[1] : null; };
+const ls = d => readdirS(d).map(e => e.name);   // [] when the folder is not there yet
 const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.json$/;
 /** the window's UTC days, oldest first: today and the 6 before it */
-const windowDays = now => Array.from({ length: TIME_STORE.window_days }, (_, i) => dayOf(now - (TIME_STORE.window_days - 1 - i) * DAY_MS));
+const windowDays = now => Array.from({ length: TIME_STORE.window_days }, (_, i) => daysBack(now, TIME_STORE.window_days - 1 - i));
 /** a file's text as the profiler hashes the executed source (codetime.mjs: utf-8, BOM dropped, len in UTF-16 units) */
 const contentOf = text => { text = text.replace(/^﻿/, ''); return { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') }; };
 const newKind = () => ({ profiles: 0, wall_us: 0, idle_us: 0, gc_us: 0, program_us: 0, other_us: 0, own_us: 0, rest_us: 0, counted: true, interval_us: null });
@@ -54,7 +56,7 @@ function addFn(F, at, names, self, total) {
 export function timeFoldable(state, now = Date.now()) {
   const o = dirs(state);
   return ls(o.spool).filter(n => { const s = slotOf(n); return s && s.end + USE.grace_ms < now; }).length
-    + ls(o.claim).filter(n => { const c = claimOf(n); return c && now - c.at > CLAIM_STALE_MS; }).length;
+    + ls(o.claim).filter(n => staleClaim(n, now)).length;
 }
 
 /** fold every foldable slot into the day files and meta.json, under the state's fold lock; repo: the home project's root, where each
@@ -70,7 +72,7 @@ function foldLocked(o, { repo, now }) {
   fs.mkdirSync(o.claim, { recursive: true }); fs.mkdirSync(o.days, { recursive: true });
   const held = [];   // [{ file (the claim), slot }]
   const claim = (from, name) => { const s = slotOf(name), to = path.join(o.claim, `${name}.${now}.claim`); try { fs.renameSync(from, to); held.push({ file: to, slot: s }); } catch { /* another took it */ } };
-  for (const n of ls(o.claim)) { const c = claimOf(n); if (c && now - c.at > CLAIM_STALE_MS && slotOf(c.spool)) claim(path.join(o.claim, n), c.spool); }
+  for (const n of ls(o.claim)) { const sp = staleClaim(n, now); if (sp) claim(path.join(o.claim, n), sp); }
   for (const n of ls(o.spool)) { const s = slotOf(n); if (s && s.end + USE.grace_ms < now) claim(path.join(o.spool, n), n); }
   const meta = readJsonS(o.meta) || { v: TIME_STORE.v, since: null, as_of: null, lines_dropped: [] };
   const skipped = newSkipped(), days = new Map(), asIso = new Date(now).toISOString();
@@ -100,7 +102,7 @@ function foldLocked(o, { repo, now }) {
     const D = day(h.slot.day);
     if (D.v === TIME_STORE.v && D.slots.includes(h.slot.id)) continue;   // a crash after the day was written: its claim is only removed
     let text = '';
-    try { text = fs.readFileSync(h.file, 'utf8'); } catch { continue; }
+    try { text = fs.readFileSync(h.file, 'utf8'); } catch { continue; /* the claim is gone (removed by hand): nothing to fold */ }
     slots++;
     for (const raw of text.split('\n')) {
       if (!raw.trim()) continue;
@@ -114,7 +116,7 @@ function foldLocked(o, { repo, now }) {
   }
 
   // keeping: 30 days by name, then the size cap (the line maps of the oldest days first)
-  const keepFrom = dayOf(now - (TIME_STORE.keep_days - 1) * DAY_MS);
+  const keepFrom = daysBack(now, TIME_STORE.keep_days - 1);
   for (const [k, D] of days) if (D.v === TIME_STORE.v && k >= keepFrom) atomicWrite(path.join(o.days, k + '.json'), JSON.stringify(D));
   let days_dropped = 0;
   for (const n of ls(o.days)) if (DAY_FILE.test(n) && n.slice(0, 10) < keepFrom) { fs.rmSync(path.join(o.days, n), { force: true }); days_dropped++; }
@@ -143,7 +145,7 @@ function foldLocked(o, { repo, now }) {
 /** the window's day files (texts) -> { days: [day objects of this version], old: count of another version } */
 function windowOf(texts) {
   const out = { days: [], old: 0 };
-  for (const t of texts) { if (t == null) continue; let D; try { D = JSON.parse(t); } catch { continue; } if (D?.v === TIME_STORE.v) out.days.push(D); else out.old++; }
+  for (const t of texts) { if (t == null) continue; let D; try { D = JSON.parse(t); } catch { continue; /* a torn day file is read as no day */ } if (D?.v === TIME_STORE.v) out.days.push(D); else out.old++; }
   return out;
 }
 const noStore = o => `no code time store: nothing folded yet in ${o.d} (norn code time fold)`;
@@ -156,7 +158,7 @@ export function timeAt({ state, now = Date.now() }) {
   const o = dirs(state), meta = readJsonS(o.meta);
   if (!meta) return { ok: false, why: noStore(o) };
   if (meta.v !== TIME_STORE.v) return { ok: false, why: `the code time store is version ${meta.v}, this Norn reads ${TIME_STORE.v}` };
-  const wd = windowDays(now), w = windowOf(wd.map(k => { try { return fs.readFileSync(path.join(o.days, k + '.json'), 'utf8'); } catch { return null; } }));
+  const wd = windowDays(now), w = windowOf(wd.map(k => { try { return fs.readFileSync(path.join(o.days, k + '.json'), 'utf8'); } catch { return null; /* no day file: no profile that day */ } }));
   const kinds = {}, fns = new Map(), files = new Map(), skipped = newSkipped();
   skipped.old_version += w.old;
   for (const D of w.days) {
@@ -235,19 +237,22 @@ function headLine(t) {
 }
 const row = e => `  ${`${ms(e.self_us)} self`.padStart(18)}  ${`${ms(e.total_us)} total`.padStart(19)}  ${(e.share === null ? '- of busy' : `${(100 * e.share).toFixed(1)} % of busy`).padStart(15)}  ${e.file}:${e.line} ${e.name}`;
 
+/** `norn code time fold [--json]`: the fold now, over the project's repo (--repo, else the project's home, else the working folder) */
+function foldCmd(f, w, { out, err, now }) {
+  const repo = f.repo || (w.project?.root ? projectHome(w.project) : process.cwd());
+  let r;
+  try { r = foldTime({ state: w.state, repo, now }); } catch (e) { err(`error: code time fold: ${e.message}`); return 2; }
+  if (f.json) { out(JSON.stringify(r)); return 0; }
+  out(`code time fold: ${r.slots} slots, ${r.profiles} profiles; skipped ${r.skipped.old_version} of another version, ${r.skipped.torn} torn, ${r.skipped.stale_content} of another content; `
+    + `${r.days_dropped} days dropped${r.lines_dropped.length ? `; line times dropped for size: ${r.lines_dropped.join(', ')}` : ''}; as of ${r.as_of}`);
+  return 0;
+}
+
 /** `norn code time [<file>] | fold`: o: { out, err, where(flags) -> { project, state }, now } -> exit code */
 export function timeCmd(argv, { out, err, where, now = Date.now() }) {
   let f, w;
   try { f = parse(argv); w = where(f); } catch (e) { err('error: ' + e.message); err(TIME_USAGE); return 2; }
-  if (f._[0] === 'fold') {
-    const repo = f.repo || (w.project?.root ? projectHome(w.project) : process.cwd());
-    let r;
-    try { r = foldTime({ state: w.state, repo, now }); } catch (e) { err(`error: code time fold: ${e.message}`); return 2; }
-    if (f.json) out(JSON.stringify(r));
-    else out(`code time fold: ${r.slots} slots, ${r.profiles} profiles; skipped ${r.skipped.old_version} of another version, ${r.skipped.torn} torn, ${r.skipped.stale_content} of another content; `
-      + `${r.days_dropped} days dropped${r.lines_dropped.length ? `; line times dropped for size: ${r.lines_dropped.join(', ')}` : ''}; as of ${r.as_of}`);
-    return 0;
-  }
+  if (f._[0] === 'fold') return foldCmd(f, w, { out, err, now });
   const t = timeAt({ state: w.state, now });
   if (!t.ok) { err(`code time: n/a: ${t.why}`); return 3; }
   const file = f._[0]?.replace(/\\/g, '/'), top = (file ? t.fns.filter(e => e.file === file) : t.fns).slice(0, Number(f.top ?? TIME_STORE.top));
