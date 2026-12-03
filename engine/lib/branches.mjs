@@ -257,7 +257,7 @@ export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(
       const its = items || loadState(p.state).items, h = homeOf(p.state)?.id;   // a lane's branch by the name its runs type (this home's lanes bare)
       const lanes = Object.fromEntries(Object.values(its).filter(l => l.kind === 'lane' && l.data?.branch).map(l => [laneNameIn(l.id, h), l.data.branch]));
       runs = await scanRuns(repo, runsToScan(its, { now }), { git, main_sha: facts.main_sha, prs: facts.prs, memo, lanes, refs: facts.refs, progress });
-    } catch { runs = old?.runs; }
+    } catch { runs = old?.runs; }   // records unreadable or a git child threw: the last runs section stays, the next refresh asks again
     const out = save(f, { ...facts, runs, memo });
     // git-perf S1: the slow landing rules of the deliverables (squash / rebase / content) run here, off the tick and the fill: every
     // reader keeps a tip's "not on main" answer across main moves (dlvmerge landedOn), this detached refresh asks them again
