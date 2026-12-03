@@ -35,6 +35,8 @@ function sse(url, headers = {}) {
   return c;
 }
 const settle = ms => new Promise(r => setTimeout(r, ms));
+// the refresher's boot run of the deliverables child lands as a derived event of its own: a test counting derived events waits it out
+const booted = async f => { while ((await f.get('/api/deliverables?project=kestrel')).data.pending) await settle(50); };
 const recs = c => c.events.filter(e => e.event === 'rec').flatMap(e => e.json.records.map(r => r.id ?? r.ev));
 
 test('stream: hello with the flags, then each record append once (records + runs files), silent when idle', async () => {
@@ -126,6 +128,7 @@ test('stream: "all" watches every project; unknown project 404; the page no long
 
 test('stream: a change the tabs show that is not a record (ledger, STATUS.md) arrives as one coalesced derived event', async () => {
   const f = await fixture({ dash: DASH });
+  await booted(f);
   const c = sse(`${f.url}/api/stream?project=kestrel`);
   try {
     await c.wait(x => x.events.some(e => e.event === 'hello'));

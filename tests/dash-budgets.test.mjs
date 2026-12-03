@@ -4,9 +4,12 @@
 // watcher's own (speedwatch.mjs, read back through GET /api/speed), so the test and the live alert measure the same thing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import dc from 'node:diagnostics_channel';
+import http from 'node:http';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { lockSleeps } from '../engine/lib/records.mjs';
+import { snap } from '../engine/lib/fsnap.mjs';
 
 // one GET per budget row; `other` stands for every other /api/ GET (plan, projects); the guard badge (part=badge) is not built yet
 const ROUTES = [['/api/strip', '/api/strip?project=kestrel'], ['/api/lanes', '/api/lanes?project=kestrel'], ['/api/agents', '/api/agents?project=kestrel'],
@@ -43,4 +46,20 @@ test('every budget route after its warm-up: 0 starts, log reads within now ?? lo
     }
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
+});
+
+// S5: every child (deliverables, roadmap, plan, the origin's repo) starts from the server's one refresher, in its own flagged snapshot;
+// a GET, cold included, and a stream held through its kicks start none
+test('no GET (cold or warm) and no stream held through 2 kicks starts a process: the refresher starts them all', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0, deliverablesTtlMs: 100, streamPollMs: 30 } });
+  const starts = [], on = () => { if (!snap.getStore()?.refresher) starts.push(new Error('start').stack.split('\n').slice(2, 9).join(' | ')); };
+  dc.subscribe('child_process', on);
+  try {
+    for (const [, r] of [...ROUTES, ['', '/api/roadmap?project=kestrel'], ['', '/api/deliverables?project=kestrel']]) assert.equal((await f.get(r)).status, 200, r);
+    const req = http.get(`${f.url}/api/stream?project=kestrel`), t0 = Date.now();
+    await new Promise(r => setTimeout(r, 450));   // deriveMs = deliverablesTtlMs (100): 3 kicks or more
+    req.destroy();
+    assert.ok(Date.now() - t0 >= 400);
+  } finally { dc.unsubscribe('child_process', on); await f.done(); }
+  assert.deepEqual(starts, []);
 });
