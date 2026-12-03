@@ -182,7 +182,9 @@ export function timeServer({ env = process.env, argv = [], rand = Math.random, c
   const taken = last => { try { const at = Date.now(), profile = s.take(last); return profile && { at, profile }; } catch { return null; /* this profile is lost, the server goes on */ } };
   // the second turn: a profile the exit already wrote is no longer held, and is not written twice
   const later = h => { const i = held.indexOf(h); if (i >= 0) { held.splice(i, 1); write(h); } };
-  const tick = () => { const h = taken(false); if (h) { held.push(h); reads = reads.then(() => s.read(h.profile)).catch(() => { /* what was not read is read at the write */ }).then(() => later(h)); } };
+  // the first turn. A take that names no new source waits for nothing, so the event loop is given one round before the second turn
+  const round = () => new Promise(r => setImmediate(r));
+  const tick = () => { const h = taken(false); if (h) { held.push(h); reads = reads.then(() => s.read(h.profile)).catch(() => { /* what was not read is read at the write */ }).then(round).then(() => later(h)); } };
   const flush = () => { for (const h of held.splice(0)) write(h); const h = taken(true); if (h) write(h); };
   const timer = setInterval(tick, TIME.dash_interval_ms);
   timer.unref(); process.on('exit', flush);
