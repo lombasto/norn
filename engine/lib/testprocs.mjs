@@ -1,4 +1,5 @@
 // META-TEST-PROCS (DEC-219, SPEC 9.6 PR-14): the processes whose command line names a (test's temp) dir.
+import fs from 'node:fs';
 import { listProcs } from './strays.mjs';
 
 const norm = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -15,6 +16,21 @@ export function procsNaming(dirs, procs = listProcs()) {
   const ds = dirs.map(norm).filter(Boolean);
   if (!ds.length) return [];
   return procs.filter(p => p.pid !== process.pid && ds.some(d => names(norm(p.cmd), d))).map(({ pid, ppid, name, created, cmd }) => ({ pid, ppid, name, created, cmd }));
+}
+
+// CI 47194064991: kill(SIGKILL) returns before the target has exited, and a loaded Linux runner can list it once more with its command
+// line (a zombie shows none). The reap's "left" counts only what the kernel has not doomed. Linux: gone (no /proc entry), a zombie (Z/X),
+// exiting (PF_EXITING, 0x4, in stat's flags) or SIGKILL pending on its main thread or its group (bit 8 of SigPnd/ShdPnd). No /proc
+// (macOS; Windows, where TerminateProcess has ended it): nothing to judge by, so it counts as alive.
+const PF_EXITING = 0x4, SIGKILL_BIT = 1n << 8n;
+/** pid is dying or gone on Linux; false where there is no /proc */
+export function doomed(pid, { platform = process.platform, read = f => fs.readFileSync(f, 'utf8') } = {}) {
+  if (platform !== 'linux') return false;
+  let stat, status;
+  try { stat = read(`/proc/${pid}/stat`); status = read(`/proc/${pid}/status`); } catch { return true; }   // no /proc entry: gone
+  const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');   // after "pid (comm) ": state ppid pgrp session tty tpgid flags ...
+  if (/^[ZX]/.test(f[0]) || (Number(f[6]) & PF_EXITING)) return true;
+  return [...status.matchAll(/^(?:SigPnd|ShdPnd):\s*([0-9a-f]+)/gim)].some(m => (BigInt(`0x${m[1]}`) & SIGKILL_BIT) !== 0n);
 }
 
 // CI-RED-7D65D2D (DEC-383): a LEAK RED names the cause, not a bare pid - each leftover's parent pid, whether that parent is alive in
