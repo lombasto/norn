@@ -126,6 +126,22 @@ test('S4: folds are memoised by the versions of their logs (a change folds a NEW
   assert.notEqual(loadState(dir), loadState(dir), 'closed: back to the plain read');
 });
 
+test('S5: a write in this process plans on the file and is read back at once (dirty until the next poll); no seq reused', async () => {
+  const dir = tmp(), f = recordsFile(dir, 'question');
+  ask(dir, 'one');
+  const s = createStore({ files: filesOf(dir) });
+  try {
+    await s.poll();
+    const a = ask(dir, 'two'), b = ask(dir, 'three');   // no poll between: the store still holds one event
+    assert.deepEqual([a.seq, b.seq], [2, 3], 'each write checked against the file, not the store');
+    assert.equal(Object.keys(loadState(dir).items).length, 3, 'this process reads its own writes before a poll');
+    assert.equal(s.entry(f).events.length, 1);
+    await s.poll();
+    assert.equal(s.entry(f).events.length, 3);
+    const v = loadState(dir); assert.equal(loadState(dir), v, 'polled past the writes: memoised again');
+  } finally { s.close(); }
+});
+
 test('S5: a relay-only append (home a refuses b\'s answer) changes b\'s pending and conflicts through the store, no parity rebuild', async () => {
   const homeDir = id => { const d = path.join(tmp(), 'state', 'demo'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'home.json'), JSON.stringify({ id, bare_home: 'a', cut_at: '2026-11-20T09:00:00Z' }) + '\n'); return d; };
   const a = homeDir('a'), b = homeDir('b'), copyA = path.join(b, 'homes', 'a');

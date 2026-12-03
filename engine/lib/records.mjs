@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import os from 'node:os';
 import path from 'node:path';
 import { readText, readTextA, readdirS, readdirA, readJsonS, snap, newSnap, prime, forget } from './fsnap.mjs';
-import { heldEntry, memo } from './livestate.mjs';
+import { heldEntry, memo, wrote, plainRead } from './livestate.mjs';
 import { writeViews, writeViewsAsync } from './views.mjs';
 import { dlvMerged, laneShipped, laneDropped } from './dlvmerge.mjs';
 import { isAncestor } from './dlvgit.mjs';
@@ -1140,7 +1140,7 @@ export function record(stateDir, evIn, opts = {}) {
     const out = withLock(c.lock, () => {
       const r = c.plan();
       const fd = fs.openSync(c.file, 'a');
-      try { fs.writeSync(fd, r.text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      try { fs.writeSync(fd, r.text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); wrote(c.file); }
       if (r.views) { const v = writeViews(stateDir, r.st, opts.views || {}); if (opts.onViews) opts.onViews(v); }
       return r.out;
     });
@@ -1161,7 +1161,7 @@ export async function recordAsync(stateDir, evIn, opts = {}) {
       c.setIds(stateDir);
       const r = c.plan();
       const fh = await fp.open(c.file, 'a');
-      try { await fh.write(r.text); await fh.sync(); } finally { await fh.close(); }
+      try { await fh.write(r.text); await fh.sync(); } finally { await fh.close(); wrote(c.file); }
       if (r.views) { const v = await writeViewsAsync(stateDir, r.st, opts.views || {}, { role: 'dashboard' }); if (opts.onViews) opts.onViews(v); }
       return r.out;
     }));
@@ -1184,7 +1184,8 @@ function recordCtx(stateDir, evIn, opts) {
   const run = opts.run !== undefined ? opts.run : (process.env.META_RUN_ID && launchedHere(stateDir, process.env) ? process.env.META_RUN_ID : null);
   let ids = {};
   const via = writeOrigin.getStore()?.via ?? null;   // C6: a remote device's write (the dashboard sets it per request)
-  return { file, lock, setIds: s => { ids = { pfx: idPrefix(s), home: homeOf(s) }; }, plan };
+  // dash-speed S5: the checks plan on a plain read under the lock, never on a state store that has not polled the last append yet
+  return { file, lock, setIds: s => { ids = { pfx: idPrefix(s), home: homeOf(s) }; }, plan: () => plainRead(plan) };
   /** the checked batch (no write): its jsonl text, the folded state after it, whether the views follow, the caller's result */
   function plan() {
     // RM-46 S1d (SPEC 3.8): a shared kind in a synced dir is checked against the merged view (own log + the copies); only the own
