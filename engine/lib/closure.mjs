@@ -17,7 +17,7 @@
 // reviewKind / actedOn: the one copy (the digest imports them).
 // S3 (SPEC 2.4): unclosedWork(view) - the standing check over branchesView: every branch and worktree whose work nothing carries, and
 // every far-behind branch with unmerged work; `norn branches --unclosed` and the digest read the one function.
-import { normRepo } from './records.mjs';
+import { normRepo, homeOfId, laneIdIn, laneNameIn } from './records.mjs';
 import { says as plural } from './collide.mjs';
 
 const ENDED = ['exited', 'killed', 'lost'];
@@ -163,9 +163,15 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
  * only_review, mark, words, cell_state (S4: the Lanes row's cell) }. ready (archive) = branch merged or 0 ahead, no uncommitted files, every ended run closed or dropped, nothing live (SPEC 2.3).
  * state = closed (ready) | dropped (its newest run or its branch tip ruled dropped, no dirt, nothing live) | open. only_review = the one
  * thing between it and ready is the review of runs that left nothing off main (the tick waits for that review, lifecycle.mjs laneRules).
+ * ctx.home ({ id, bare_home }: records.mjs homeOf of this state dir; none = a solo dir): a lane of another home is never ready here.
  */
 export function laneClosure(lane, ctx = {}) {
-  const ix = indexOf(ctx.items), name = typeof lane === 'string' ? lane : lane?.data?.name ?? String(lane?.id || '').replace(/^L:(?:[^/]+\/)?/, '');
+  const ix = indexOf(ctx.items), me = ctx.home?.id ? ctx.home : null;
+  // RM-b-87 S7: a lane of another home (its id names that home, as the Lanes page's "on a" chip tells it) runs there: its runs, worktree and
+  // branch are that home's, so finding no reason against it here proves nothing - and archiving it is that home's act
+  const at = me ? homeOfId(typeof lane === 'string' ? laneIdIn(lane, me.id) : lane?.id, me.bare_home) : null, away = !!at && at !== me.id;
+  const name = typeof lane === 'string' ? lane : away ? laneNameIn(lane.id, me.id) : lane?.data?.name ?? String(lane?.id || '').replace(/^L:(?:[^/]+\/)?/, '');
+  if (away) return awayClosure(name, at, ix.byLane.get(name) || [], ctx.live);
   const rec = typeof lane === 'string' ? ix.lanes.get(name)?.[1] || null : lane;
   const mine = ix.byLane.get(name) || [];   // newest first
   const cited = citedOf(ix, ctx), c = { ...ctx, cited };
@@ -193,6 +199,14 @@ export function laneClosure(lane, ctx = {}) {
     : run ? { state: run.state, mark: run.mark, words: run.words } : null;
   return { lane: name, branch, worktree, run, runs: closures.map(x => ({ id: x.id, state: x.state })), live: liveRun?.id ?? null,
     ready, why: [...why, ...other], state: ready ? 'closed' : dropped ? 'dropped' : 'open', only_review: !why.length && other.length > 0, mark: cell?.mark ?? null, words: cell?.words ?? null, cell_state: cell?.state ?? null };
+}
+
+// another home's lane (laneClosure): never ready; its words say where it is and the runs this home knows of it (typed a/x here)
+function awayClosure(name, home, runs, live) {
+  const n = {}; for (const r of runs) { const k = isLive(r, live) ? (r.state === 'running' ? 'running' : 'queued') : ENDED.includes(r.state) ? 'ended' : null; if (k) n[k] = (n[k] || 0) + 1; }
+  const known = ['running', 'queued', 'ended'].filter(k => n[k]).map(k => `${plural(n[k], 'run')} ${k}`).join(', ');
+  return { lane: name, branch: null, worktree: null, run: null, runs: [], live: runs.find(r => isLive(r, live))?.id ?? null, ready: false,
+    why: [`a lane of home ${home}: it runs there, and archiving it is that home's act`], state: 'open', only_review: false, mark: null, words: `at home ${home}${known ? `: ${known}` : ''}`, cell_state: 'away' };
 }
 
 // ---------- S3: the standing check (SPEC 2.4) ----------

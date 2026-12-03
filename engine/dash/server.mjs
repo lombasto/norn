@@ -861,7 +861,7 @@ export function createDashboard(o) {
     if (m && m.s === s && m.key === key && Date.now() - m.cx.now < 60e3) return { ...m.cx, now: Date.now() };
     let facts = null; try { facts = JSON.parse(text); } catch { facts = null; }
     const view = branchesView({ facts, items, live, dlvs, project: p.name, exists: existsS });
-    const cx = { items, facts, view, rows: view.rows, dlvs, live, cited: actedOn(Object.values(items)), now: Date.now() };
+    const cx = { items, facts, view, rows: view.rows, dlvs, live, cited: actedOn(Object.values(items)), home: homeIdOf(p.state), now: Date.now() };   // home: another home's lane is never ready here
     ctxMemo.set(p.state, { s, key, cx }); return cx;
   }
   // a lane (open, not archived) ready for archive, once per lane name: a ready run row offers Archive lane
