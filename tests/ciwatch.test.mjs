@@ -5,7 +5,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { record } from '../engine/lib/records.mjs';
 import { checkinGate, noteCheckin } from '../engine/lib/gate.mjs';
@@ -16,7 +15,7 @@ import { ciMain, ciProbe, projectCi, redRun, failedTests, pickWorkflow, ciJunit,
 import { ciMainLine } from '../engine/lib/status.mjs';
 import { caseLog } from '../engine/lib/testcache.mjs';
 import { readJunit } from '../engine/lib/junit.mjs';
-import { mkTmp } from './helpers/tmp.mjs';
+import { mkTmp, SYSTEM_TMP } from './helpers/tmp.mjs';
 
 const tmp = p => mkTmp(p);
 const T0 = Date.parse('2026-11-09T18:00:00Z');
@@ -228,7 +227,7 @@ function junitGh(runs, arts, { xml = JUNIT } = {}) {
       if (g.down) throw new Error('gh exited 1: HTTP 502');
       assert.equal(args[args.indexOf('--name') + 1], 'norn-junit');
       const dir = args[args.indexOf('--dir') + 1]; g.dirs.push(dir);
-      assert.ok(path.resolve(dir).startsWith(path.resolve(os.tmpdir())), 'downloaded under the OS temp folder, never a repo');
+      assert.ok(path.resolve(dir).startsWith(path.resolve(SYSTEM_TMP)), 'downloaded under the OS temp folder, never a repo');
       if (!arts.includes(Number(args[2]))) throw new Error('gh exited 1: no valid artifacts found to download');
       fs.writeFileSync(path.join(dir, 'junit.xml'), xml); return '';
     }
