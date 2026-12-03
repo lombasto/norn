@@ -1,12 +1,14 @@
 // The Tests page (SPEC dash-owner-1123 s.1; its renderers copied from ui.mjs, which the SHELL lane then drops and wires this module in):
 // a summary of numbers, the open alerts the test machinery raised (linked to their Inbox question), four sub-views (testparts.mjs
 // TESTS_SUBS), each its own part of /api/tests, and the test detail drawer (#tests-case, URL &case=<id>):
-//   Suite            - every test case (`norn tests index` cases.json) with its lines, last and median time here (the machine's case log),
-//                      sorted and filtered, capped with show more; the over-time charts from git folded at its head
+//   Suite            - every test case (`norn tests index` cases.json) with its lines, last and median time here (the machine's case log)
+//                      and, apart, its last time and result on the CI runner (rows marked ci), sorted and filtered, capped with show more;
+//                      one line in place of the rows when no case has a time; the over-time charts from git folded at its head
 //   Costs and health - gate time per merge and the last merge check (copy-paste in the changed test files)
 //   Impact           - which test files cover a source file or a lane's changed files (`norn tests for`), each test file by what it reaches
 //                      and is the sole guard of (per test FILE: imports are file-level), and the sources no test reaches
-//   Run time         - per worker run its wall time vs test time and the cache's savings, then the slowest test cases and the outliers
+//   Run time         - the last CI run of main's slowest test files and cases first, then per worker run its wall time vs test time and
+//                      the cache's savings, then the slowest test cases and the outliers
 //                      (past Tukey's fence; slow sometimes = max over 3x the median)
 // A part whose source does not exist yet says so and what writes it - never a number. Click handlers are data-act names (SHELL wires them).
 import { esc, fin, int, fmtMin, pct, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
@@ -14,7 +16,7 @@ import { timeChart, outliers } from '../widgets.mjs';
 import { pickSub, subviewPage } from '../subviews.mjs';
 import { TESTS_SUBS, fileTable } from '../testparts.mjs';
 
-export const TESTS_CAP = 40, TESTS_SORTS = [['slowest', 'slowest'], ['longest', 'longest'], ['file', 'file'], ['newest', 'newest']];
+export const TESTS_CAP = 40, TESTS_SORTS = [['slowest', 'slowest'], ['ci', 'slowest in CI'], ['longest', 'longest'], ['file', 'file'], ['newest', 'newest']];
 const sec = ms => (fin(ms) ? (ms >= 10000 ? `${Math.round(ms / 1000)} s` : ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : ms >= 10 ? `${Math.round(ms)} ms` : `${ms.toFixed(1)} ms`) : '-');
 const notYet = (what, src) => `<p class="small mute tnotyet" style="padding:0 12px"><span class="chip idle">not measured yet</span> ${what}${src ? ` <span class="mute">(${src})</span>` : ''}</p>`;
 // a test's file opens the code viewer
@@ -44,19 +46,26 @@ function testsTime(d) {
     : '<p class="small mute">no history yet</p>';
   return `<details class="tablecard tfold" id="tests-time"><summary><b>Over time</b> <span class="mute small">test cases and lines per day (git, first parent)${gl ? ` · ${int(gl.tests)} cases, ${ratio(gl)} now` : ''}</span></summary>${body}</details>`;
 }
+// pytest's junit has one time per case, setup and teardown included (junit_duration_report = total): no split is shown, none is made up
+const CI_TIME = 'time on the CI runner in its newest run: pytest\'s junit gives one time per case, setup and teardown included; another machine, so never in one median with this machine\'s';
 const caseName = r => `<b class="tname">${esc(r.name)}</b>${r.desc && !r.name.endsWith(r.desc) ? `<div class="small mute">${esc(r.desc)}</div>` : ''}`;
 const LIST_COLS = [{ key: 'name', label: 'test', html: caseName }, { key: 'file', label: 'file', html: r => `<span class="mono small">${esc(r.file)}:${esc(r.line)}</span>` },
   { key: 'lines', label: 'lines', num: true }, { key: 'last', label: 'last', num: true, html: r => esc(sec(r.last)) }, { key: 'median', label: 'median', num: true, html: r => esc(sec(r.median)) },
-  { key: 'runs', label: 'runs', num: true, html: r => (r.runs ? int(r.runs) : '0 <span class="mute small">not run here yet</span>') }];
+  { key: 'runs', label: 'runs', num: true, html: r => (r.runs ? int(r.runs) : '0 <span class="mute small">not run here yet</span>') },
+  { key: 'ci', label: 'CI last', num: true, title: CI_TIME, html: r => (r.ci ? `${esc(sec(r.ci.last))} ${chip(r.ci.ok ? 'ok' : 'bad', r.ci.ok ? 'pass' : 'fail')}` : '<span class="mute small">-</span>') },
+  { key: 'ci_runs', label: 'CI runs', num: true, title: 'CI runs read for this test (each run of main or of a pull request whose workflow uploaded the norn-junit artifact)', html: r => int(r.ci?.runs ?? 0) }];
 function testsList(d) {
   const l = d.list;
   if (!l) return `<div class="card" id="tests-list">${notYet('the test list', '`norn tests index` writes cases.json; the tick starts it')}</div>`;
   const sorts = filterChips('sort', TESTS_SORTS.map(([k, text]) => ({ act: 'tests-sort', data: { sort: k }, on: l.sort === k, text })));
   const more = l.matched > l.shown ? ` · <button class="lnk" data-act="tests-more" data-limit="${l.shown + TESTS_CAP}">show more</button>` : '';
-  return `<div class="tablecard" id="tests-list"><h3>Every test <span class="mute small">${int(l.total)} in ${int(l.files)} files · index at ${esc(l.sha ?? '?')}, ${esc(String(l.at).slice(0, 16))} · times from this machine's runs</span></h3>
+  // no case has a time, here or in CI: one line says why, in place of a page of zeros (a filter still lists the names)
+  const body = l.none && !l.q ? `<p class="small" id="tests-none" style="padding:0 12px">${chip('idle', 'no times')} ${esc(l.none)}</p>`
+    : l.rows.length ? fileTable(l.rows, LIST_COLS, { act: 'tests-case', id: 'tests-rows' }) : '<p class="small mute" style="padding:0 12px">no test matches</p>';
+  return `<div class="tablecard" id="tests-list"><h3>Every test <span class="mute small">${int(l.total)} in ${int(l.files)} files · index at ${esc(l.sha ?? '?')}, ${esc(String(l.at).slice(0, 16))} · last, median and runs: this machine's runs; CI: the runner's, apart</span></h3>
     <div class="tbar"><input type="search" id="tests-q" aria-label="filter by name or file" placeholder="filter: name / file" value="${esc(l.q)}" data-act="tests-filter">${sorts}</div>
-    ${l.rows.length ? fileTable(l.rows, LIST_COLS, { act: 'tests-case', id: 'tests-rows' }) : '<p class="small mute" style="padding:0 12px">no test matches</p>'}
-    <p class="small mute" style="padding:0 12px" id="tests-shown">showing ${int(l.shown)} of ${int(l.matched)}${more}</p></div>`;
+    ${body}
+    ${l.none && !l.q ? '' : `<p class="small mute" style="padding:0 12px" id="tests-shown">showing ${int(l.shown)} of ${int(l.matched)}${more}</p>`}</div>`;
 }
 const testsSuite = d => testsTime(d) + testsList(d);
 
@@ -71,6 +80,9 @@ function testsCase(d) {
   const runsBody = runs.length ? `<div class="small"><span class="mono tspark" aria-hidden="true">${spark([...runs].reverse().map(r => r.ms))}</span> median <b>${esc(sec(c.median))}</b> · max ${esc(sec(c.max))} · ${int(c.fails)} fail${c.fails === 1 ? '' : 's'}</div>
     <ul class="tlist" id="tests-case-runs">${runs.map(r => `<li><span class="small mute">${esc(String(r.at).slice(0, 16).replace('T', ' '))}</span> ${r.run ? runLink(r.run) : '<span class="mute">a hand run</span>'} <b class="mono">${esc(sec(r.ms))}</b> ${chip(r.ok ? 'ok' : 'bad', r.ok ? 'pass' : 'fail')}</li>`).join('')}</ul>`
     : '<p class="small mute">not run here yet</p>';
+  const ci = c.ci, ciBody = ci ? `<div class="small" title="${esc(CI_TIME)}"><span class="mono tspark" aria-hidden="true">${spark([...ci.runs].reverse().map(r => r.ms))}</span> median <b>${esc(sec(ci.median))}</b> · max ${esc(sec(ci.max))} · ${int(ci.fails)} fail${ci.fails === 1 ? '' : 's'} in ${int(ci.count)} run${ci.count === 1 ? '' : 's'} <span class="mute">(setup and teardown included)</span></div>
+    <ul class="tlist" id="tests-case-ci">${ci.runs.map(r => `<li><span class="small mute">${esc(String(r.at).slice(0, 16).replace('T', ' '))}</span> <span class="mono">run ${esc(r.run)}</span> <span class="small mute">${esc(r.event === 'pull_request' ? `pull request ${r.branch ?? ''}` : r.branch ?? '')} ${esc(String(r.sha ?? '').slice(0, 9))}</span> <b class="mono">${esc(sec(r.ms))}</b> ${chip(r.ok ? 'ok' : 'bad', r.ok ? 'pass' : 'fail')}</li>`).join('')}</ul>`
+    : '<p class="small mute">no CI run read for it</p>';
   const prot = `<div class="small">reaches <b>${int((c.reaches || []).length)}</b> source files · sole test of <b>${int(soleSet.size)}</b> <span class="mute">(its file's impact)</span></div>
     <p class="small tsrcs">${[...soleSet].map(s => `${srcBtn(s, null, s)} <span class="chip warn">sole</span>`).concat(others.slice(0, 20).map(s => srcBtn(s, null, s))).join(' ')}${others.length > 20 ? ` <span class="mute">+${int(others.length - 20)} more</span>` : ''}</p>`;
   const al = (c.alerts || []).length ? (c.alerts || []).map(a => `<div>${chip('needs', a.id)} <button class="lnk" data-tab="inbox">${esc(a.title)}</button></div>`).join('') : '<span class="mute">none</span>';
@@ -78,6 +90,7 @@ function testsCase(d) {
     <div class="small mono">${esc(c.file)}:${esc(c.line)}-${esc(c.line + c.lines - 1)} · ${int(c.lines)} line${c.lines === 1 ? '' : 's'} · ${esc(c.runner)}</div>
     <p class="small">checks: ${esc(c.desc)}</p>
     <h4>Runs here <span class="mute small">(last 20)</span></h4>${runsBody}
+    <h4>Runs in CI <span class="mute small">(last 20; the runner, apart)</span></h4>${ciBody}
     <h4>Protects</h4>${prot}
     <h4>Alerts on it</h4><div class="small" id="tests-case-alerts">${al}</div>
     <p><button data-act="test-src" data-file="${esc(c.file)}" data-line="${esc(c.line)}" title="open ${esc(c.file)} at line ${esc(c.line)} (read-only)">Source</button></p></aside>`;
@@ -147,7 +160,18 @@ function testsSlowest(d) {
   return `<div class="tablecard" id="tests-slowest">${head}${ms.length ? outliers(ms.map(c => ({ id: c.id, label: c.label ?? c.id, value: c.value, max: c.max })), { fmt: sec, unit: 'ms', top: 15, id: 'tests-outliers', act: 'tests-case' })
     : '<p class="small mute" style="padding:0 12px">no test case timed here yet: `norn tests run` records each case it runs</p>'}</div>`;
 }
-const testsRuntime = (d, ctx) => testsRuns(d, ctx) + testsSlowest(d);
+// the last CI run of main (ciwatch.mjs ciJunit rows): its slowest test files and cases first - where a 20-minute CI run goes
+const CI_FILE_COLS = [{ key: 'file', label: 'test file', html: r => srcBtn(r.file, null, r.file) }, { key: 'ms', label: 'time', num: true, title: CI_TIME, html: r => esc(sec(r.ms)) }, { key: 'cases', label: 'cases', num: true }];
+const CI_CASE_COLS = [{ key: 'label', label: 'test', html: r => `<b class="tname">${esc(r.label)}</b>` }, { key: 'file', label: 'file', html: r => `<span class="mono small">${esc(r.file)}</span>` },
+  { key: 'ms', label: 'time', num: true, title: CI_TIME, html: r => `${esc(sec(r.ms))}${r.ok ? '' : ` ${chip('bad', 'fail')}`}` }];
+function testsCiMain(d) {
+  const m = d.ci_main;
+  if (!m) return '';
+  return `<div class="tablecard" id="tests-ci-main"><h3>Last CI run of ${esc(m.branch ?? 'main')} <span class="mute small">run ${esc(m.run)} · ${esc(String(m.sha ?? '').slice(0, 9))} · ${esc(String(m.at).slice(0, 16).replace('T', ' '))} · ${int(m.cases)} cases, ${esc(sec(m.ms))} of case time${m.fails ? ` · ${int(m.fails)} failed` : ''} · the runner's times (setup and teardown included), slowest first</span></h3>
+    <h4 style="padding:0 12px">Slowest test files</h4>${fileTable(m.files, CI_FILE_COLS, { id: 'tests-ci-files' })}
+    <h4 style="padding:0 12px">Slowest tests</h4>${fileTable(m.slow, CI_CASE_COLS, { act: 'tests-case', id: 'tests-ci-cases' })}</div>`;
+}
+const testsRuntime = (d, ctx) => testsCiMain(d) + testsRuns(d, ctx) + testsSlowest(d);
 
 const TESTS_PART = { suite: testsSuite, costs: testsCosts, impact: testsImpact, runtime: testsRuntime };
 /** the Tests page: d = testsLoad's answer (the summary + the open view's part + the open case), ctx: { now, testsRt } */
