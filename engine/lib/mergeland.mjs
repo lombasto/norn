@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { boundedSync } from './bounded.mjs';
 import { makeGit } from './dlvgit.mjs';
+import { ownRevs } from './gitfacts.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { loadDeliverables, readPrs, readAutoTries, noteAutoTry, handDeliverable } from './deliverables.mjs';
 import { sameRepo } from './dlvmerge.mjs';
@@ -76,8 +77,8 @@ export function openPrs(o) {
     // judged by the lane's own commits (non-merge, past main), never by a merge base: once the merge queue merged main into the branch
     // (mergeq autoUpdate) during the MERGE run, the tested merge and the tip have two merge bases and git may name the one on main
     // (solve-shack RUN-128). A merge commit brings main (or another branch's commits, which count on their own): never lane work itself
-    const revs = (...a) => (git(wt, ['rev-list', '--no-merges', ...a, '--not', `refs/remotes/${remote}/${main}`], { allowFail: true }) || '').split(/\r?\n/).filter(Boolean);
-    const own = revs(tip), untested = revs(tip, `^${head}`);
+    const revs = (...not) => (git(wt, ['rev-list', ...ownRevs(tip, `refs/remotes/${remote}/${main}`, ...not)], { allowFail: true }) || '').split(/\r?\n/).filter(Boolean);
+    const own = revs(), untested = revs(head);   // gitfacts ownRevs: the one definition of a lane's own commits
     if (!own.length) return res('refused', `${branch} has no commits past ${main}: nothing to land`);
     if (untested.length === own.length) return res('refused', `the tested merge ${s7(head)} holds none of ${branch}'s commits past ${main}`);
     if (untested.length) return res('refused', `${branch} has ${untested.length} commit(s) the tested merge ${s7(head)} does not hold (${untested.slice(0, 3).map(s7).join(', ')}${untested.length > 3 ? ', ...' : ''}): test them in a new MERGE run`);

@@ -1,7 +1,8 @@
 // run-closure S1 (SPEC-run-closure 2.2): the closure of an ended run and of a lane, from the records and the cached git facts only.
 // Pure: no fs, no git. The git half is branches.json's `runs` section (branches.mjs scanRuns, run by the detached refresh), keyed by
-// run id: { own, on_main: none | yes | no | gone | unknown, how, took, reachable }. The run's own commits are data.base..end.head;
-// a run with no recorded base (data.base) reads unknown, never green, and nothing infers one.
+// run id: { own, on_main: none | yes | no | gone | unknown, how, took, reachable }. The run's own commits are the ones it made (gitfacts
+// ownRevs, counted by scanRuns): past data.base and past main as it was when the run ended, merges left out - main fast-forwarded or
+// merged in during the run is not its work. A run with no recorded base (data.base) reads unknown, never green, and nothing infers one.
 // The state, first match wins:
 //   dirty             its worktree has uncommitted files, no live run uses it, it is the worktree's newest ended run   square, amber
 //   lost              own commits exist and are on no branch (a reset, a deleted branch)                                 triangle, red
@@ -10,7 +11,7 @@
 //                     a deliverable awaiting merge, a later run whose start chains from this run's end commit)
 //   waits-for-review  ended without DONE, no acted review                                                               words only
 //   dropped           a drop ruling (the run event `drop`)                                                               ring, muted
-//   closed            made no commit, or all own commits on main; reviewed or DONE; no dirt                              check in a ring, green
+//   closed            made no commit (of its own), or all own commits on main; reviewed or DONE; no dirt                 check in a ring, green
 //   unknown           no start commit recorded (or no git facts for it yet): what closed would be, never green          words only
 // Green needs `own` (the run's recorded range), never the branch's ahead count: a run stopped before it did anything reads
 // "made no commit", work removed by a reset reads lost.
@@ -152,7 +153,7 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   if (offMain && carried_by) return out('carried', `${plural(own.n, 'commit')} not on main, ${carried_by.words}`);
   if (!done && rk !== 'acted' && !drop) return out('waits-for-review', 'waits for review');   // S3: a drop ruling is the act on it
   if (drop) return out('dropped', `dropped: ${drop.why ?? 'no reason given'}${bname ? `, kept on branch ${bname}` : ''}`);
-  if (own.on_main === 'none') return out('closed', 'made no commit');
+  if (own.on_main === 'none') return out('closed', run.data.base === run.end?.head ? 'made no commit' : 'made no commit of its own');   // its only commits merged main in
   if (own.on_main === 'yes') return out('closed', `${plural(own.n ?? 0, 'commit')} on main${own.took?.pr ? `, taken by PR #${own.took.pr}` : own.took?.sha ? `, taken by ${own.took.sha.slice(0, 8)}` : own.how ? ` (${own.how})` : ''}`);
   return out('unknown', own.on_main === 'unknown' && !run.data?.base ? 'start commit not recorded' : 'not checked against git yet');
 }
