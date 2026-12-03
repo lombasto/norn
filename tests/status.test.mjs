@@ -262,18 +262,18 @@ test('status: CI main line from gh run list, cached 10 min, a gh failure reads u
   let calls = 0;
   const run = [{ conclusion: 'failure', status: 'completed', headSha: 'cf2b2ce63aaaaaaaa', createdAt: '2026-11-07T06:47:35Z' }];
   const gh = args => { calls++; assert.deepEqual(args, ['run', 'list', '--repo', 'o/r', '--workflow', 'ci.yml', '--branch', 'main', '-L', '10', '--json', 'databaseId,conclusion,status,headSha,createdAt']); return JSON.stringify(run); };
-  assert.equal(ciMainLine({ repo: 'o/r', gh, cacheFile, now }), 'CI main: failure cf2b2ce63 1d5h');
-  assert.equal(ciMainLine({ repo: 'o/r', gh, cacheFile, now: new Date(now.getTime() + 9 * 60000) }), 'CI main: failure cf2b2ce63 1d5h', 'cached');
+  assert.equal(ciMainLine({ repo: 'o/r', workflow: 'ci.yml', gh, cacheFile, now }), 'CI main: failure cf2b2ce63 1d5h');
+  assert.equal(ciMainLine({ repo: 'o/r', workflow: 'ci.yml', gh, cacheFile, now: new Date(now.getTime() + 9 * 60000) }), 'CI main: failure cf2b2ce63 1d5h', 'cached');
   assert.equal(calls, 1);
   run[0] = { conclusion: '', status: 'in_progress', headSha: '66f342153bbbb', createdAt: '2026-11-08T11:15:00Z' };
-  assert.equal(ciMainLine({ repo: 'o/r', gh, cacheFile, now: new Date(now.getTime() + 11 * 60000) }), 'CI main: in_progress 66f342153 56m', 'refetched after 10 min');
+  assert.equal(ciMainLine({ repo: 'o/r', workflow: 'ci.yml', gh, cacheFile, now: new Date(now.getTime() + 11 * 60000) }), 'CI main: in_progress 66f342153 56m', 'refetched after 10 min');
   assert.equal(calls, 2);
   const broken = () => { throw new Error('gh: not logged in'); };
   assert.equal(ciMainLine({ repo: 'o/r', gh: broken, cacheFile: path.join(t, 'other.json'), now }), 'CI main: unknown');
   assert.equal(ciMainLine({ repo: 'o/r', gh: () => '[]', cacheFile: path.join(t, 'empty.json'), now }), 'CI main: unknown');
   const p = project(t);
   const s = buildStatus({ state: p.state, project: 'demo', budget: readBudget(), projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json'),
-    ci: { repo: 'o/r', gh, cacheFile, now: new Date(now.getTime() + 11 * 60000) } });
+    ci: { repo: 'o/r', workflow: 'ci.yml', gh, cacheFile, now: new Date(now.getTime() + 11 * 60000) } });
   assert.match(s.text, /^CI main: in_progress 66f342153 56m\r$/m);
 });
 

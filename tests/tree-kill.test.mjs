@@ -67,7 +67,9 @@ for (const [name, kill] of [['killTree', killTree], ['killTreeAsync', killTreeAs
 test('a real tree: the target and the grandchild it started die through the walk', async () => {
   const t = mkTmp('meta-tk-'), state = path.join(t, 'state', 'demo'), out = path.join(t, 'kid.pid');
   fs.mkdirSync(state, { recursive: true });
-  const src = `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)', 'tk-grand'], { stdio: 'ignore' }); require('fs').writeFileSync(${JSON.stringify(out)}, String(c.pid)); setTimeout(()=>{},60000);`;
+  // the pid is written aside and renamed in: writeFileSync creates the file before its bytes land, and a test that read it empty took
+  // Number('') = 0 as the grandchild - process.kill(0, 0) always succeeds on Windows, so it "never died" (CI 47162164054)
+  const src = `const fs = require('fs'), c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)', 'tk-grand'], { stdio: 'ignore' }); fs.writeFileSync(${JSON.stringify(out + '.tmp')}, String(c.pid)); fs.renameSync(${JSON.stringify(out + '.tmp')}, ${JSON.stringify(out)}); setTimeout(()=>{},60000);`;
   const p = spawn(process.execPath, ['-e', src, 'tk-parent'], { stdio: 'ignore', windowsHide: true });
   const t0 = performance.now(); while (!fs.existsSync(out) && performance.now() - t0 < 15000) await sleep(50);
   const kid = Number(fs.readFileSync(out, 'utf8'));

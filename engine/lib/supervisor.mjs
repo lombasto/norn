@@ -48,11 +48,13 @@ import { postRunAsks } from './runasks.mjs';
 import { ensureParts, partsOf, graphReads } from './rustbin.mjs';
 import { warnsOf } from './codewarn.mjs';
 import { countProcess } from './codeuse.mjs';
+import { timeProcess } from './codetime.mjs';
 
 const NORN_BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'norn.mjs');
 const spec = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const { run, state } = spec;
-countProcess({ kind: 'supervisor', cmd: 'supervisor', entry: import.meta.url, argv: ['--state', state] });   // RM-a-92: code use, after the spec names the state
+// RM-a-92: code use, after the spec names the state; code-heat S4: code time beside it (blocks on: counted and timed together)
+timeProcess({ kind: 'supervisor', cmd: 'supervisor', counted: countProcess({ kind: 'supervisor', cmd: 'supervisor', entry: import.meta.url, argv: ['--state', state] }).counting, argv: ['--state', state] });
 // the branch the run end's slop check read; its autofix (S1c) { from, to, fixed, subject, branch, check (the unfixed head's stored
 // check), open (its open findings) } | null
 let slopBranch = null, slopFix = null;

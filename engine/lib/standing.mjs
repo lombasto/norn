@@ -6,6 +6,10 @@
 // EXPLAIN: the first request as the harness records it (Claude Code 2.1.3xx: api-request-shape + api-request-blob) split into its
 // parts, each with ~tokens = the measured turn 1 shared out by characters; older transcripts: the attachments, the rest = base.
 // PROFILES: lean launch profiles are DATA (policy.launch); the harness adapters own the flags (profileArgs). Never --bare.
+// standing-context S1: START-UP = turn 1 + the role's mandatory reads - the context of the first call after the prompt / brief file
+// (a check-in: and the rules it reads whole) is read, what a session really carries before any work. CALLED: every tool, skill,
+// subagent and MCP server each role called (toolsUsed), against what its launch profile drops (droppedButUsed) - the safety net
+// under every cut of the standing context: a called-but-dropped item is a doctor row and a suggest row.
 // Reads only. Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,6 +18,7 @@ import { findTranscript, usageCtx } from './harness/claude.mjs';
 import { findRollout, parseCodexLog } from './harness/codex.mjs';
 import { HEADLESS_CORE } from './harness/common.mjs';
 import { harnessOf } from './harness/index.mjs';
+import { agentFiles } from './executors.mjs';
 import { loadState } from './records.mjs';
 import { threadFile } from './chatact.mjs';
 import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
@@ -45,14 +50,32 @@ const DAY = 86400000;
 const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
+/** each JSON line of a file in order, until onLine returns true or maxBytes are read; false = no such file */
+function streamLines(file, onLine, maxBytes = 64 * 1024 * 1024) {
+  let fd; try { fd = fs.openSync(file, 'r'); } catch { return false; }
+  let rest = '', pos = 0, stop = false;
+  const one = l => { if (!l.trim()) return false; let j; try { j = JSON.parse(l); } catch { return false; } return !!onLine(j); };
+  try {
+    const buf = Buffer.alloc(1024 * 1024);
+    while (!stop && pos < maxBytes) {
+      const n = fs.readSync(fd, buf, 0, buf.length, pos);
+      if (!n) break;
+      pos += n;
+      const lines = (rest + buf.subarray(0, n).toString('utf8')).split('\n');
+      rest = lines.pop();
+      for (const l of lines) if (one(l)) { stop = true; break; }
+    }
+    if (!stop && rest.trim()) one(rest);
+  } finally { fs.closeSync(fd); }
+  return true;
+}
+
 // ---------- the head of a transcript: everything up to the first API answer at / after `since` ----------
 /** file -> { version, agent, ts, usage { input, cache_create, cache_read, context }, shape, messages, attachments } | null */
 export function transcriptHead(file, { since = null, maxBytes = 64 * 1024 * 1024 } = {}) {
-  let fd; try { fd = fs.openSync(file, 'r'); } catch { return null; }
   const t0 = since ? Date.parse(since) : NaN, blobs = new Map();
-  let out = { version: null, agent: null, shape: null, req: null, attachments: [] }, rest = '', pos = 0, done = null;
-  const onLine = line => {
-    let j; try { j = JSON.parse(line); } catch { return; }
+  let out = { version: null, agent: null, shape: null, req: null, attachments: [] }, done = null;
+  const onLine = j => {
     if (j.type === 'agent-setting') out.agent = j.agentSetting ?? out.agent;
     else if (j.type === 'api-request-shape') { out.shape = j.shape; out.version = j.version ?? out.version; }
     else if (j.type === 'api-request-blob') blobs.set(j.hash, j.message);
@@ -63,24 +86,48 @@ export function transcriptHead(file, { since = null, maxBytes = 64 * 1024 * 1024
       const u = j.message.usage;
       done = { ts: j.timestamp ?? null, usage: { input: num(u.input_tokens), cache_create: num(u.cache_creation_input_tokens), cache_read: num(u.cache_read_input_tokens) } };
     }
+    return !!done;
   };
-  try {
-    const buf = Buffer.alloc(1024 * 1024);
-    while (!done && pos < maxBytes) {
-      const n = fs.readSync(fd, buf, 0, buf.length, pos);
-      if (!n) break;
-      pos += n;
-      const lines = (rest + buf.subarray(0, n).toString('utf8')).split('\n');
-      rest = lines.pop();
-      for (const l of lines) { if (l.trim()) onLine(l); if (done) break; }
-    }
-    if (!done && rest.trim()) onLine(rest);
-  } finally { fs.closeSync(fd); }
-  if (!done) return null;
+  if (!streamLines(file, onLine, maxBytes) || !done) return null;
   const u = done.usage;
   const messages = (out.req?.tail || []).map(h => blobs.get(h)).filter(Boolean);
   return { file, version: out.version, agent: out.agent, ts: done.ts, usage: { ...u, context: u.input + u.cache_create + u.cache_read },
     shape: out.shape, messages, attachments: out.attachments };
+}
+
+// ---------- start-up: turn 1 + the role's mandatory reads ----------
+const lowSlash = s => String(s ?? '').replace(/\\/g, '/').toLowerCase();
+const WORK_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'MultiEdit']);
+/** a tool use that reads file w ({ path, base }): Read by its path, a shell command by the file's name (cat, Get-Content, sed -n ...) */
+const readsFile = (b, w) => (b.name === 'Read' ? lowSlash(b.input?.file_path) === w.path : (b.name === 'Bash' || b.name === 'PowerShell') && lowSlash(b.input?.command).includes(w.base));
+/**
+ * The start-up context of a session: the context (usageCtx) of the first main-chain call after the first read of every mandatory file;
+ * the wait ends early when work starts (an edit / write) - a mandatory file first read after that is work, not start-up. No mandatory
+ * file read = turn 1; no call after the last read (the session died) = null. file, files [paths], { since } -> tokens | null
+ */
+export function startupOf(file, files, { since = null } = {}) {
+  const want = [...new Set(files.filter(Boolean).map(lowSlash))].map(p => ({ path: p, base: p.split('/').pop() }));
+  const t0 = since ? Date.parse(since) : NaN, seen = new Set(), reqs = [], at = new Map();
+  let end = null, out;
+  streamLines(file, j => {
+    const m = j.message;
+    if (j.type !== 'assistant' || !m || j.isSidechain || (Number.isFinite(t0) && Date.parse(j.timestamp) < t0)) return false;
+    const k = (m.id || '') + ':' + (j.requestId || '');
+    if (m.usage && !seen.has(k)) { seen.add(k); reqs.push(usageCtx(m.usage)); if (end !== null && reqs.length - 1 > end) { out = reqs[end + 1]; return true; } }
+    if (end !== null) return false;
+    let work = false;
+    for (const b of Array.isArray(m.content) ? m.content : []) {
+      if (b?.type !== 'tool_use') continue;
+      for (const w of want) if (!at.has(w.path) && readsFile(b, w)) at.set(w.path, reqs.length - 1);
+      if (WORK_TOOLS.has(b.name)) work = true;
+    }
+    if (at.size === want.length || work) end = Math.max(-1, ...at.values());
+    if (end === -1 && reqs.length) { out = reqs[0]; return true; }
+    return false;
+  });
+  if (out !== undefined) return out;
+  const last = end ?? Math.max(-1, ...at.values());
+  return reqs[last + 1] ?? null;
 }
 
 // ---------- explain: the parts of the first request ----------
@@ -285,7 +332,7 @@ export function familyOf(d, p) {
 }
 
 /**
- * One run (a records fold item) -> { id, role, family, executor, agent, day, created, live, turn1, create1, cache_read, turns, src, split }
+ * One run (a records fold item) -> { id, role, family, executor, agent, day, created, live, turn1, startup, create1, cache_read, turns, src, split, transcript }
  * o: { projectsDir, codexDir, cache (tail Map), memo (ended runs), project }
  */
 export function measureRun(r, o = {}) {
@@ -293,7 +340,7 @@ export function measureRun(r, o = {}) {
   if (!live && o.memo?.has(mk)) return o.memo.get(mk);
   const d = r.data || {}, end = r.end || {}, cache = o.cache || new Map(), family = familyOf(d, o.project) ?? 'claude';
   const base = { id: r.id, role: roleOfRun(r), family, executor: d.executor || 'claude', agent: d.agent ?? null, day: String(r.created).slice(0, 10), created: r.created, live,
-    turn1: null, create1: null, cache_read: null, turns: null, src: null, split: null };
+    turn1: null, startup: null, create1: null, cache_read: null, turns: null, src: null, split: null, transcript: null };
   let v = base;
   if (family === 'codex') {
     let sid = end.codex_session ?? d.session_id;
@@ -302,12 +349,13 @@ export function measureRun(r, o = {}) {
     if (c) v = { ...base, turn1: c.turn1, cache_read: c.cache_read, turns: c.turns, src: 'rollout' };
   } else {
     const file = runTranscript(r, o);
-    const t0 = Date.parse(r.created) - 5000, head = file ? transcriptHead(file, { since: Number.isFinite(t0) ? new Date(t0).toISOString() : null }) : null;
+    const t0 = Date.parse(r.created) - 5000, since = Number.isFinite(t0) ? new Date(t0).toISOString() : null, head = file ? transcriptHead(file, { since }) : null;
     const fin = !live && end.usage && 'cache_read_input_tokens' in end.usage;
     const s = fin ? null : file ? scan(file, t0, cache) : null;
     const turns = fin ? (readJson(d.final)?.num_turns ?? null) : s?.turns ?? null;
-    v = { ...base, turn1: head?.usage.context ?? null, create1: head?.usage.cache_create ?? null, cache_read: fin ? num(end.usage.cache_read_input_tokens) : s?.cache_read ?? null,
-      turns, src: fin ? 'end' : s ? 'transcript' : null, split: splitParts(head) };
+    const mandatory = [d.brief, ...(base.role === 'checkin' ? o.project?.rules_read_whole || [] : [])];   // the prompt file; a check-in's rules read whole
+    v = { ...base, turn1: head?.usage.context ?? null, startup: head ? startupOf(file, mandatory, { since }) : null, create1: head?.usage.cache_create ?? null,
+      cache_read: fin ? num(end.usage.cache_read_input_tokens) : s?.cache_read ?? null, turns, src: fin ? 'end' : s ? 'transcript' : null, split: splitParts(head), transcript: file };
   }
   if (!live && o.memo) o.memo.set(mk, v);
   return v;
@@ -337,7 +385,7 @@ export function standingRuns(state, p, o = {}) {
 const median = xs => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b); if (!v.length) return null; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
 const keyOf = r => r.role + (r.family !== 'claude' ? ` (${r.family})` : '');
 const ROLE_ORDER = ['worker', 'merge', 'checkin', 'chat'];
-/** measured runs -> { method, roles [{ key, role, family, runs, measured, median_turn1, median_create1, median_turns, max_turn1, cache_read }], days [{ day, key, role, runs, median_turn1, cache_read }], parts { key: split + run } } */
+/** measured runs -> { method, roles [{ key, role, family, runs, measured, median_turn1, median_startup, median_create1, median_turns, max_turn1, cache_read }], days [{ day, key, role, runs, median_turn1, cache_read }], parts { key: split + run } } */
 export function standingSummary(runs) {
   const groups = new Map(), days = new Map(), parts = {};
   for (const r of runs) {
@@ -352,11 +400,82 @@ export function standingSummary(runs) {
   const sum = rs => rs.reduce((n, r) => n + (r.cache_read || 0), 0);
   const rank = k => { const i = ROLE_ORDER.indexOf(k.split(' ')[0]); return (i < 0 ? 9 : i) * 10 + (k.includes('(') ? 1 : 0); };
   const roles = [...groups].map(([key, rs]) => ({ key, role: rs[0].role, family: rs[0].family, runs: rs.length, measured: rs.filter(r => r.turn1 !== null).length,
-    median_turn1: median(rs.map(r => r.turn1 ?? NaN)), median_create1: median(rs.map(r => r.create1 ?? NaN)), median_turns: median(rs.map(r => r.turns ?? NaN)),
+    median_turn1: median(rs.map(r => r.turn1 ?? NaN)), median_startup: median(rs.map(r => r.startup ?? NaN)), median_create1: median(rs.map(r => r.create1 ?? NaN)), median_turns: median(rs.map(r => r.turns ?? NaN)),
     max_turn1: Math.max(0, ...rs.map(r => r.turn1 || 0)), cache_read: sum(rs) })).sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
   const dayRows = [...days.values()].map(({ rs, ...d }) => ({ ...d, runs: rs.length, median_turn1: median(rs.map(r => r.turn1 ?? NaN)), cache_read: sum(rs) }))
     .sort((a, b) => b.day.localeCompare(a.day) || rank(a.key) - rank(b.key));
   return { method: STANDING_METHOD, roles, days: dayRows, parts };
+}
+
+// ---------- called: what each role really calls, and what a profile drops of it ----------
+const CALLED = '\u0000called:';
+const KINDS = ['tools', 'skills', 'subagents', 'mcp'];
+/** a transcript's own (main chain) calls since t0 (ms) -> { tools, skills, subagents, mcp: { name: calls } } | null; only lines holding
+ *  a tool_use are parsed; cache: an ended file is read once (keyed by its size + mtime) */
+function callsOf(file, t0, cache) {
+  let st; try { st = fs.statSync(file); } catch { return null; }
+  const ck = CALLED + file + '@' + t0, hit = cache?.get(ck);
+  if (hit && hit.size === st.size && hit.mtime === st.mtimeMs) return hit.out;
+  let text; try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
+  const out = { tools: {}, skills: {}, subagents: {}, mcp: {} }, ids = new Set(), inc = (m, k) => { m[k] = (m[k] || 0) + 1; };
+  for (const l of text.split('\n')) {
+    if (!l.includes('"tool_use"')) continue;
+    let j; try { j = JSON.parse(l); } catch { continue; }
+    if (j.type !== 'assistant' || j.isSidechain || (Number.isFinite(t0) && Date.parse(j.timestamp) < t0)) continue;   // a subagent's calls are its own tools
+    for (const b of Array.isArray(j.message?.content) ? j.message.content : []) {
+      if (b?.type !== 'tool_use' || ids.has(b.id)) continue;
+      ids.add(b.id);
+      const n = String(b.name ?? ''), srv = n.match(/^mcp__(.+?)__/)?.[1];
+      if (srv) { inc(out.mcp, srv); continue; }
+      inc(out.tools, n);
+      if (n === 'Skill' && b.input?.skill) inc(out.skills, String(b.input.skill));
+      if (n === 'Agent' || n === 'Task') inc(out.subagents, String(b.input?.subagent_type || '(none)'));
+    }
+  }
+  cache?.set(ck, { size: st.size, mtime: st.mtimeMs, out });
+  return out;
+}
+/**
+ * The measured runs' calls per role (Claude-harness transcripts; a codex rollout is not read) -> { [role key]: { role, sessions,
+ * tools, skills, subagents, mcp: { name: { calls, sessions } } } }. o: { cache (a Map kept across views) }
+ */
+export function toolsUsed(runs, { cache = null } = {}) {
+  const by = {};
+  for (const r of runs) {
+    if (!r.transcript || r.family === 'codex') continue;
+    const c = callsOf(r.transcript, Date.parse(r.created) - 5000, cache);
+    if (!c) continue;
+    const g = by[keyOf(r)] ??= { role: r.role, sessions: 0, tools: {}, skills: {}, subagents: {}, mcp: {} };
+    g.sessions++;
+    for (const k of KINDS) for (const [n, v] of Object.entries(c[k])) { const x = g[k][n] ??= { calls: 0, sessions: 0 }; x.calls += v; x.sessions++; }
+  }
+  return by;
+}
+/** the agents a launch without the user setup loses: the user-level ones (<claude config>/agents) the project's repo does not also hold */
+export const userOnlyAgents = (claudeDir, root) => { const own = new Set(root ? agentFiles(path.join(root, '.claude', 'agents')) : []); return agentFiles(path.join(claudeDir, 'agents')).filter(n => !own.has(n)); };
+/** the MCP servers a project's launches load by name, whatever the profile (policy.launch.mcp_servers + every lane_mcp_servers list) */
+export const keptMcp = policy => [...new Set([...(policy?.launch?.mcp_servers || []), ...Object.values(policy?.launch?.lane_mcp_servers || {}).flat()].map(String))];
+/**
+ * What a launch profile drops of a role's calls (toolsUsed row) -> [{ what: tool | skill | subagent | mcp, name, calls, sessions, why }]:
+ * a tool denied or not on the allow list; every skill (skills: false) or a plugin's (name:skill) without the user setup; a user-level or
+ * plugin subagent without the user setup (o.userAgents: userOnlyAgents; built-ins stay); an MCP server the
+ * profile's MCP switch leaves out (Norn's own stays under "norn"; o.keepMcp: the servers the policy names) or a plugin's.
+ */
+export function droppedButUsed(profile, used, { userAgents = [], keepMcp = [] } = {}) {
+  if (!profile || !used) return [];
+  const out = [], deny = new Set(profile.disallowed_tools || []), allow = Array.isArray(profile.tools) ? new Set(profile.tools) : null, noUser = profile.user_setup === false;
+  const add = (what, name, x, why) => out.push({ what, name, calls: x.calls, sessions: x.sessions,
+    why: `${profile.name} ${why} - role ${used.role} called it ${x.calls}x in ${x.sessions} of ${used.sessions} sessions` });
+  for (const [n, x] of Object.entries(used.tools || {})) if (deny.has(n) || (allow && !allow.has(n))) add('tool', n, x, `drops the ${n} tool (${deny.has(n) ? 'disallowed_tools' : 'not on its tools list'})`);
+  for (const [n, x] of Object.entries(used.skills || {})) if (profile.skills === false || (noUser && n.includes(':')))
+    add('skill', n, x, `drops the skill ${n} (${profile.skills === false ? 'skills: false' : 'a plugin skill; user_setup: false'})`);
+  for (const [n, x] of Object.entries(used.subagents || {})) if (noUser && (n.includes(':') || userAgents.includes(n)))
+    add('subagent', n, x, `drops the subagent ${n} (${n.includes(':') ? 'a plugin agent' : 'a user-level agent'}; user_setup: false)`);
+  for (const [n, x] of Object.entries(used.mcp || {})) {
+    const strict = (profile.mcp === 'none' || (profile.mcp === 'norn' && n !== 'norn')) && !keepMcp.includes(n);
+    if (strict || (noUser && n.startsWith('plugin_'))) add('mcp', n, x, `drops the MCP server ${n} (${strict ? `mcp: ${profile.mcp}` : 'a plugin server; user_setup: false'})`);
+  }
+  return out;
 }
 
 
@@ -381,10 +500,17 @@ const mdIn = d => { try { return fs.readdirSync(d).filter(n => /\.md$/i.test(n))
 const skillsIn = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory() && fs.existsSync(path.join(d, e.name, 'SKILL.md'))).map(e => e.name); } catch { return []; } };
 /**
  * norn doctor: one line per thing a non-full launch profile of project p drops that a role's files name (its agent files, the rules
- * read whole, the newest briefs). o: { home, claudeDir } -> [text]
+ * read whole, the newest briefs), and one per tool / skill / subagent / MCP server it drops that the role's own runs called in the
+ * last 7 days (a full role is not read). o: { home, claudeDir, projectsDir, now } -> [text]
  */
-export function profileDoctorLines(p, { home = '', claudeDir = null } = {}) {
+export function profileDoctorLines(p, { home = '', claudeDir = null, projectsDir = null, now = Date.now() } = {}) {
   const out = [], cfg = claudeDir || path.join(home, '.claude');
+  const cut = PROFILE_ROLES.map(role => [role, profileOf(p.policy, role)]).filter(([, pr]) => pr.name !== 'full');
+  if (cut.length && p.state) {
+    const used = toolsUsed(standingRuns(p.state, p, { projectsDir: projectsDir || path.join(cfg, 'projects'), now, days: 7 })), userAgents = userOnlyAgents(cfg, p.root);
+    for (const [role, pr] of cut) for (const u of Object.values(used).filter(x => x.role === role))
+      for (const d of droppedButUsed(pr, u, { userAgents, keepMcp: keptMcp(p.policy) })) out.push(`${p.name}: called but dropped: ${d.why}`);
+  }
   const userSkills = skillsIn(path.join(cfg, 'skills'));
   const skills = [...new Set([...skillsIn(p.install?.skills || ''), ...(p.root ? skillsIn(path.join(p.root, '.claude', 'skills')) : []), ...userSkills])];
   const briefs = p.briefs_dir ? mdIn(p.briefs_dir).map(f => [f, fs.statSync(f).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(0, 30).map(x => x[0]) : [];

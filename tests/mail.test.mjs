@@ -220,10 +220,12 @@ test('the launcher adds the mail hook to executors that run hooks (claude: --set
   assert.equal(mailHookOf({ executor: 'codex-sol', state: s }), undefined);
   assert.equal(mailHookOf({ executor: 'fake', state: s }), undefined);
   const base = { executor: 'claude', exe: '/x/claude', brief: 'B', worktree: 'W', notes: 'N', model: 'm', effort: 'e', session_id: 'sid', lane: 'l' };
-  assert.ok(!buildCommand(base).args.includes('--settings'), 'no hook = the command line as before');
+  const plain = buildCommand(base).args, plainSet = JSON.parse(plain[plain.indexOf('--settings') + 1]);
+  assert.deepEqual([plainSet.hooks, plainSet.attribution], [{}, { commit: '', pr: '' }], 'no hook: no hooks, and still no attribution lines (lean runs load no user settings)');
   const args = buildCommand({ ...base, mail_hook: hook }).args;
   const set = JSON.parse(args[args.indexOf('--settings') + 1]);
   assert.deepEqual(set.hooks.PostToolUse.map(x => x.hooks[0]), [hook]);
+  assert.deepEqual(set.attribution, { commit: '', pr: '' }, 'every claude run: no Co-Authored-By or Generated-with line');
   // hook-fast S1: not after Read / Grep / Glob (a RegExp matcher Claude Code tests against the tool name)
   const m = new RegExp(set.hooks.PostToolUse[0].matcher);
   assert.deepEqual(['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'ReadMcpResource', 'mcp__norn__norn_mail'].filter(t => m.test(t)), ['Bash', 'Edit', 'ReadMcpResource', 'mcp__norn__norn_mail']);
@@ -562,7 +564,8 @@ test('norn mail wait: queued mail printed as check prints it, exit 0; --timeout-
   assert.equal(run.status, 2); assert.equal(run.stderr.trim().split('\n').length, 1, run.stderr); assert.match(run.stderr, /a run gets its mail from the hook/);
   const ci = meta(['mail', 'wait', '--state', s, '--timeout-min', '0', '--as', 'checkin']);
   assert.equal(ci.status, 2); assert.equal(ci.stderr.trim().split('\n').length, 1, ci.stderr); assert.match(ci.stderr, /a check-in must not block/);
-  assert.equal(meta(['mail', 'wait', '--state', s, '--timeout-min', 'soon']).status, 2);
+  const soon = meta(['mail', 'wait', '--state', s, '--timeout-min', 'soon']), lines = soon.stderr.trim().split('\n');   // inbox-thread S7: a malformed flag value is a shape error - the usage first, the error last
+  assert.equal(soon.status, 2); assert.match(lines[0], /^usage: norn mail send/, soon.stderr); assert.match(lines.at(-1), /^error: --timeout-min wants minutes/);
   assert.equal(meta(['mail', 'wait', '--state', s, '--to', 'role:checkin', '--timeout-min', '0']).status, 2, 'the controller session reads role:controller only');
 });
 
@@ -578,7 +581,8 @@ test('norn mail ack with several ids: each in order, one line each; a bad id in 
   assert.match(mid.stderr.trim(), /^error: MAIL-99 does not exist$/);
   assert.deepEqual(Object.values(mails(s)).map(m => m.state), Array(5).fill('acked'));
   const again = meta(['mail', 'ack', 'MAIL-1', '--state', s]);
-  assert.equal(again.status, 2, 'one id behaves as before: refusal + usage'); assert.match(again.stderr, /usage: /);
+  assert.equal(again.status, 2, 'one id behaves as before: a refusal, exit 2');   // inbox-thread S1b: a refusal by state prints no usage
+  assert.match(again.stderr.trim(), /^error: MAIL-1 is acked/); assert.doesNotMatch(again.stderr, /usage: /);
 });
 
 // ---------- NORN-MAIL-WAIT S2: the wait's real fetch (mailwait.mjs waitFetch / mailWait), with fakes: no git, no network, no sleep ----------

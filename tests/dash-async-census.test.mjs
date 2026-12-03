@@ -13,22 +13,28 @@ import { record } from '../engine/lib/records.mjs';
 const SYNC = ['readFileSync', 'statSync', 'lstatSync', 'existsSync', 'readdirSync', 'openSync', 'readSync', 'fstatSync', 'closeSync',
   'writeFileSync', 'appendFileSync', 'mkdirSync', 'unlinkSync', 'renameSync', 'fsyncSync', 'accessSync', 'rmSync'];
 const CP_SYNC = ['spawnSync', 'execFileSync', 'execSync'];   // a sync child process blocks the loop for its whole run
+// dash-speed S2: realpathSync and its .native form (a property of the function: patched as one, restored as one). It was not
+// counted, and a Lanes GET made 35,818 of them (PLAN.md finding 1)
+const REAL = ['realpathSync', 'realpathSync.native'];
+// the realpath calls a warmed GET still makes, per route: a ratchet down to 0 (PLAN.md section 3 `now`), deleted when its stage lands
+const NOW = { '/api/file': { 'realpathSync.native': 2 } };   // chatact.mjs showRoots: realOf of the two show roots
 /** count every sync fs / child_process call until undo() (only: those whose first argument passes it); each as "<fn> <first engine frame>" */
 function census(only = null) {
-  const seen = new Map(), orig = {};
-  for (const [mod, k] of [...SYNC.map(k => [fs, k]), ...CP_SYNC.map(k => [cp, k])]) {
-    orig[k] = mod[k];
-    mod[k] = function (...a) {
-      if (only && !only(String(a[0] ?? ''))) return orig[k].apply(this, a);
-      const fr = new Error().stack.split('\n').slice(2).filter(l => /engine[\\/]/.test(l) && !/fsnap\.mjs/.test(l)).slice(0, 3)   // the call < its callers
-        .map(l => l.trim().replace(/^at /, '').replace(/\(?(file:\/+)?[A-Z]:.*?[\\/](engine[\\/])/i, '$2').replace(/\)$/, '')).join(' < ') || '?';
-      const key = k + ' ' + fr; seen.set(key, (seen.get(key) || 0) + 1);
-      return orig[k].apply(this, a);
-    };
-  }
+  const seen = new Map(), orig = {}, rp = fs.realpathSync;
+  const spy = (k, fn) => function (...a) {
+    if (only && !only(String(a[0] ?? ''))) return fn.apply(this, a);
+    const fr = new Error().stack.split('\n').slice(2).filter(l => /engine[\\/]/.test(l) && !/fsnap\.mjs/.test(l)).slice(0, 3)   // the call < its callers
+      .map(l => l.trim().replace(/^at /, '').replace(/\(?(file:\/+)?[A-Z]:.*?[\\/](engine[\\/])/i, '$2').replace(/\)$/, '')).join(' < ') || '?';
+    const key = k + ' ' + fr; seen.set(key, (seen.get(key) || 0) + 1);
+    return fn.apply(this, a);
+  };
+  for (const [mod, k] of [...SYNC.map(k => [fs, k]), ...CP_SYNC.map(k => [cp, k])]) { orig[k] = mod[k]; mod[k] = spy(k, orig[k]); }
+  fs.realpathSync = Object.assign(spy(REAL[0], rp), { native: spy(REAL[1], rp.native) });
   syncBuiltinESMExports();   // the engine's named imports see the patched forms
-  return { seen, undo: () => { for (const k of SYNC) fs[k] = orig[k]; for (const k of CP_SYNC) cp[k] = orig[k]; syncBuiltinESMExports(); } };
+  return { seen, undo: () => { for (const k of SYNC) fs[k] = orig[k]; for (const k of CP_SYNC) cp[k] = orig[k]; fs.realpathSync = rp; syncBuiltinESMExports(); } };
 }
+/** the calls of one census over the route's `now` allowance */
+const over = (r, seen) => { const left = { ...NOW[r.split('?')[0]] }; return [...seen].filter(([k, v]) => { const fn = k.split(' ')[0]; if (!(fn in left)) return true; left[fn] -= v; return left[fn] < 0; }); };
 
 const ROUTES = ['/', '/ui.mjs', '/norn/assets.json', '/api/projects', '/api/inbox', '/api/lanes', '/api/agents',
   '/api/map?project=kestrel', '/api/branches?project=kestrel', '/api/deliverables?project=kestrel', '/api/records?project=kestrel', '/api/roadmap?project=kestrel',
@@ -45,7 +51,7 @@ test('no warmed GET route makes a sync fs call', async () => {
       const c = census();
       let st; try { st = (await fetch(f.url + r)).status; } finally { c.undo(); }
       const n = [...c.seen.values()].reduce((a, b) => a + b, 0);
-      if (n) out.push(`${r} (${st}): ${n} sync calls\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
+      if (over(r, c.seen).length) out.push(`${r} (${st}): ${n} sync calls (allowed: ${JSON.stringify(NOW[r.split('?')[0]] ?? {})})\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
     }
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
@@ -91,7 +97,7 @@ test('no stream / chat / file route makes a sync fs call', async () => {
       const c = census();
       let st; try { st = sse ? await hold(r) : (await fetch(f.url + r).then(async x => (await x.text(), x.status))); } finally { c.undo(); }
       const n = [...c.seen.values()].reduce((a, b) => a + b, 0);
-      if (n) out.push(`${r} (${st}): ${n} sync calls\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
+      if (over(r, c.seen).length) out.push(`${r} (${st}): ${n} sync calls (allowed: ${JSON.stringify(NOW[r.split('?')[0]] ?? {})})\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
     }
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));

@@ -1,7 +1,7 @@
 // The Inbox page's handlers: data-act -> fn(el, c), dispatched by index.html's one registry (see pages/lanes-acts.mjs for c).
 // A chip shows or hides its group (Questions, Cards, Resolved); the view stays in pages/inbox.mjs through stream repaints.
 // inbox-live S1 (owner DIR-a-89: "i hit send, then nothing"): the buttons that answer a question (an option, Send, "already answered in",
-// "Yes, rule it" - on the Inbox, the Controller's side column and the Tests page) show at once that the tap was taken: the pressed
+// "Yes, rule it", "Got it" - on the Inbox, the Controller's side column and the Tests page) show at once that the tap was taken: the pressed
 // button reads "sending" and every answer button of that question is disabled until the repaint, typed words stand in the question's
 // thread marked as being sent, a second tap or Enter in flight sends nothing. A refusal keeps the words and says why beside the control.
 import { inboxView, sendingMsg, failNote } from './inbox.mjs';
@@ -13,7 +13,7 @@ import { replyParts, chatParts, chatState, chatStateClass } from '../home.mjs';
 // question id -> the send in flight { act, choice, text } / the last refused one { act, choice, msg }: kept here, so a stream repaint
 // (it rebuilds #main) shows them again (index.html paintMain calls answerPaint)
 const out = new Map(), fails = new Map();
-const ANS = '[data-act="answer"],[data-act="answer-text"],[data-act="answer-from"],[data-act="rule"]';
+const ANS = '[data-act="answer"],[data-act="answer-text"],[data-act="answer-from"],[data-act="rule"],[data-act="got-it"]';
 const btns = id => [...document.querySelectorAll(ANS)].filter(b => b.dataset.id === id);
 const pressed = (id, x) => btns(id).filter(b => b.dataset.act === x.act && (b.dataset.choice ?? '') === (x.choice ?? ''));
 // question id -> the key of its selected option card (S3). The page is drawn with nothing selected; pickPaint marks the selected card
@@ -111,4 +111,6 @@ export const acts = {
   // INBOX-REPLIES: a bare key picks; other words = a message in the Q's thread; a sent answer drops its draft
   'answer-text': (b, c) => { const text = document.getElementById('ans-' + b.dataset.id)?.value.trim(); if (text) send(b, c, { text }, { text }); },
   rule: (b, c) => send(b, c, { ruling: Number(b.dataset.ruling) }, { draft: false }),   // INBOX-REPLIES: one tap confirms the ruling the controller proposed
+  // inbox-thread S7: "Got it" on a closed thread (the Inbox, Home) = the owner read its closing reply (his seen on it); a stale tap is a 409
+  'got-it': (b, c) => send(b, c, { seen: Number(b.dataset.seen) }, { draft: false }),
 };

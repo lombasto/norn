@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loadRules, slopCheck, gitRun, replay, budget, budgetLines } from './check.mjs';
+import { fail } from '../clierr.mjs';
 import { loadState, laneId } from '../records.mjs';
 import { checkBranch, projectSlop } from './runend.mjs';
 import { hostWrite, findingLine, explainLines, explained, meterSeries, fixOff } from './host.mjs';
@@ -57,7 +58,7 @@ export function slopCmd(argv, { env = process.env, out = console.log, err = cons
     if (verb === 'replay' && f.ratings && !f.budget) throw new Error('--ratings goes with --budget');
     if (verb === 'replay' && !(f.rule && f.as)) throw new Error('replay wants <rule> --as <ids,...> (the new form: rule or sub-rule ids, LJ/no-console)');
   }
-  catch (e) { err('error: ' + e.message); err(SLOP_USAGE); return 2; }
+  catch (e) { return fail(err, e.message, SLOP_USAGE); }
   const w = where(f), state = w?.state || null, project = w?.project || null;
   const repoOf = () => toplevel(f.repo || project?.deliverables?.repo || project?.root || process.cwd());
   // gap #7: a monorepo project (project.subdir; not with an explicit --repo) counts and sweeps only its own folder / branches

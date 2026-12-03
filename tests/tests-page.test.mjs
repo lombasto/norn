@@ -17,7 +17,7 @@ test('T4 Suite: the case list with lines, last and median; "not run here yet"; s
   const h = tests(base({ sub: 'suite', list: LIST }));
   assert.match(h, /<details class="tablecard tfold" id="tests-time"><summary><b>Over time<\/b>[^]*class="tchart" data-chart="tests-count"/, 'the over-time charts, folded, first');
   assert.ok(h.indexOf('id="tests-time"') < h.indexOf('id="tests-list"'));
-  assert.match(h, /<tr data-act="tests-case" data-id="tests\/a\.test\.mjs::alpha: checks one thing" tabindex="0"><td data-label="test"><b class="tname">alpha: checks one thing<\/b><\/td><td data-label="file"><span class="mono small">tests\/a\.test\.mjs:3<\/span><\/td><td data-label="lines" class="num">5<\/td><td data-label="last" class="num">12 ms<\/td><td data-label="median" class="num">11 ms<\/td><td data-label="runs" class="num">9<\/td><\/tr>/);
+  assert.match(h, /<tr data-act="tests-case" data-id="tests\/a\.test\.mjs::alpha: checks one thing" tabindex="0"><td data-label="test"><b class="tname">alpha: checks one thing<\/b><\/td><td data-label="file"><span class="mono small">tests\/a\.test\.mjs:3<\/span><\/td><td data-label="lines" class="num">5<\/td><td data-label="last" class="num">12 ms<\/td><td data-label="median" class="num">11 ms<\/td><td data-label="runs" class="num">9<\/td><td data-label="CI last" class="num"><span class="mute small">-<\/span><\/td><td data-label="CI runs" class="num">0<\/td><\/tr>/);
   assert.match(h, /data-id="tests\/b\.test\.mjs::beta: never ran"[^]*?<td data-label="last" class="num">-<\/td>[^]*?0 <span class="mute small">not run here yet<\/span>/);
   assert.match(h, /data-act="tests-sort" data-sort="slowest" aria-pressed="true">slowest[^]*data-sort="newest" aria-pressed="false"/);
   assert.match(h, /showing 2 of 50 · <button class="lnk" data-act="tests-more" data-limit="42">show more<\/button>/);
@@ -80,4 +80,36 @@ test('fileTable: a header per column (sortable when asked), each cell labelled f
   const h = fileTable([{ file: 'tests/a.test.mjs', n: 3 }], [{ key: 'file', label: 'test file' }, { key: 'n', label: 'reaches', num: true }], { sort: { key: 'n', act: 'x-sort' }, act: 'x-open', id: 'ft' });
   assert.equal(h, '<table class="ftable" id="ft"><thead><tr><th><button class="lnk" data-act="x-sort" data-sort="file">test file</button></th><th class="num" aria-sort="descending"><button class="lnk" data-act="x-sort" data-sort="n">reaches</button></th></tr></thead>'
     + '<tbody><tr data-act="x-open" data-id="tests/a.test.mjs" tabindex="0"><td data-label="test file">tests/a.test.mjs</td><td data-label="reaches" class="num">3</td></tr></tbody></table>');
+});
+
+// ci-junit-tests: the CI runner's times beside this machine's (never one median), the slowest of the last CI run of main first on Run
+// time, and one line in place of the rows when no case has a time
+test('CI times: CI last (time + result, its tooltip says setup and teardown are in it) and CI runs per test; the sort chip; the drawer\'s CI runs', () => {
+  const ci = { runs: 4, last: 8200, ok: false, at: '2026-11-22T14:00:00Z', run: 12, median: 8000 };
+  const h = tests(base({ sub: 'suite', list: { ...LIST, rows: [row(A, { last: 12, median: 11, runs: 9, ci }), row(B)] } }));
+  assert.match(h, /<th class="num" title="time on the CI runner in its newest run: pytest&#39;s junit gives one time per case, setup and teardown included;[^"]*">CI last<\/th>/);
+  assert.match(h, /data-label="runs" class="num">9<\/td><td data-label="CI last" class="num">8\.2 s <span class="chip bad">fail<\/span><\/td><td data-label="CI runs" class="num">4<\/td>/);
+  assert.match(h, /data-act="tests-sort" data-sort="ci" aria-pressed="false">slowest in CI/);
+  const c = { ...row(A), runner: 'pytest', median: 11, max: 31, fails: 0, runs: [], reaches: [], sole: [], alerts: [],
+    ci: { count: 2, median: 7000, max: 8200, fails: 1, runs: [{ at: '2026-11-22T14:00:00Z', ms: 8200, ok: false, run: 12, sha: '12abcdef99', branch: 'main', event: 'push' }, { at: '2026-11-22T13:00:00Z', ms: 5800, ok: true, run: 11, sha: '11abcdef99', branch: 'fix-x', event: 'pull_request' }] } };
+  const d = tests(base({ sub: 'suite', list: LIST, case_id: A, case: c }));
+  assert.match(d, /<h4>Runs here[^]*not run here yet[^]*<h4>Runs in CI/, 'this machine\'s runs and the runner\'s apart');
+  assert.match(d, /median <b>7\.0 s<\/b> · max 8\.2 s · 1 fail in 2 runs[^]*id="tests-case-ci"><li>[^]*run 12<\/span> <span class="small mute">main 12abcdef9<\/span> <b class="mono">8\.2 s<\/b>[^]*pull request fix-x/);
+  assert.match(tests(base({ sub: 'suite', list: LIST, case_id: A, case: { ...c, ci: null } })), /no CI run read for it/);
+});
+
+test('no time at all: one line says why in place of the rows (a filter still lists them); Run time leads with the last CI run of main', () => {
+  const why = 'no run recorded: this project\'s suite runs in GitHub CI and its workflow uploads no junit artifact (3 run(s) read, none with a norn-junit artifact: docs/TESTING.md, Test times from CI)';
+  const h = tests(base({ sub: 'suite', list: { ...LIST, none: why, rows: [row(A), row(B)] } }));
+  assert.match(h, /<p class="small" id="tests-none" style="padding:0 12px"><span class="chip idle">no times<\/span> no run recorded: this project&#39;s suite runs in GitHub CI and its workflow uploads no junit artifact/);
+  assert.doesNotMatch(h, /id="tests-rows"|id="tests-shown"/, 'no table of zeros');
+  assert.match(tests(base({ sub: 'suite', list: { ...LIST, none: why, q: 'alpha' } })), /id="tests-rows"/, 'a filter lists the names');
+  const ci_main = { run: 12, sha: '12abcdef99', branch: 'main', at: '2026-11-22T14:00:00Z', cases: 1087, ms: 1200000, fails: 0,
+    slow: [{ id: A, label: 'alpha: checks one thing', file: 'tests/a.test.mjs', ms: 61000, ok: true }], files: [{ file: 'tests/test_slow.py', ms: 300000, cases: 40 }] };
+  const r = tests(base({ sub: 'runtime', rows: [], words: 'policy.tests: mode light', settings: [], medians: [], case_days: 7, ci_main }), { now: Date.parse('2026-11-23T00:00:00Z') });
+  assert.ok(r.indexOf('id="tests-ci-main"') < r.indexOf('id="tests-runtime"'), 'first in the view');
+  assert.match(r, /Last CI run of main <span class="mute small">run 12 · 12abcdef9 · 2026-11-22 14:00 · 1,087 cases, 1200 s of case time · the runner's times \(setup and teardown included\), slowest first/);
+  assert.match(r, /id="tests-ci-files"[^]*tests\/test_slow.py[^]*300 s[^]*40/);
+  assert.match(r, /id="tests-ci-cases"[^]*data-id="tests\/a\.test\.mjs::alpha: checks one thing"[^]*61 s/);
+  assert.doesNotMatch(tests(base({ sub: 'runtime', rows: [], words: '', settings: [], medians: [], case_days: 7, ci_main: null }), { now: 0 }), /tests-ci-main/);
 });
