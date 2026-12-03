@@ -10,6 +10,9 @@
 // (a check-in: and the rules it reads whole) is read, what a session really carries before any work. CALLED: every tool, skill,
 // subagent and MCP server each role called (toolsUsed), against what its launch profile drops (droppedButUsed) - the safety net
 // under every cut of the standing context: a called-but-dropped item is a doctor row and a suggest row.
+// context-breakdown S3 (PLAN 3.1, 3.4): USE - an ended run's calls by item (main chain, side chain and subagents; a ToolSearch select:<name>
+// counts for that tool) and COST - the $ of carrying one standing token through its main chain's API calls (each read from cache at the
+// cache-read price, the part not read at that call's write price; livecost priceOf), both from the one read that finds its calls.
 // Reads only. Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +27,7 @@ import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { isTest } from './testcmd.mjs';
 import { tokensOf } from './tokens.mjs';
 import { itemsOf, tokensFor, setHash, roleItems } from './ctxitems.mjs';
+import { priceOf, PRICES } from './livecost.mjs';
 // the launch profiles / memory switch live in launchpolicy.mjs (no import cycle with runs.mjs: META-QUEUE-SPEC R1)
 
 export const STANDING_METHOD = 'standing context = the first API call of a session (input + cache create + cache read, from its transcript); '
@@ -245,10 +249,11 @@ export function familyOf(d, p) {
 }
 
 // context-breakdown S2: the fields an ended run's record keeps (ctxitems openStore) - names, sizes and counts, never text
-const REC_KEYS = ['role', 'family', 'executor', 'agent', 'profile', 'resumed', 'model', 'version', 'day', 'created', 'turn1', 'startup', 'create1', 'cache_read', 'turns', 'src', 'transcript', 'calls'];
+const REC_KEYS = ['role', 'family', 'executor', 'agent', 'profile', 'resumed', 'model', 'version', 'day', 'created', 'turn1', 'startup', 'create1', 'cache_read', 'turns', 'src', 'transcript', 'calls', 'used', 'unit_usd'];
 /**
  * One run (a records fold item) -> { id, role, family, executor, agent, profile, resumed, model, version, day, created, live, turn1, startup,
- * create1, cache_read, turns, src, items (its item set: ctxitems itemsOf; null = no split, e.g. Codex), calls, transcript }
+ * create1, cache_read, turns, src, items (its item set: ctxitems itemsOf; null = no split, e.g. Codex), calls (main chain, toolsUsed), used (calls
+ * by key, subagents included: useOf), unit_usd (the $ of one standing token through the run), transcript }
  * o: { projectsDir, codexDir, cache (tail Map), memo (ended runs), project, store (ctxitems openStore: an ended run on record is never read
  * again; one measured here is recorded), inventory (ctxitems inventoryOf: the items' sources) }
  */
@@ -258,7 +263,7 @@ export function measureRun(r, o = {}) {
   const d = r.data || {}, end = r.end || {}, cache = o.cache || new Map(), family = familyOf(d, o.project) ?? 'claude';
   const base = { id: r.id, role: roleOfRun(r), family, executor: d.executor || 'claude', agent: d.agent ?? null, profile: d.launch_profile ?? null, resumed: !!d.resume_of,
     model: d.model ?? null, version: null, day: String(r.created).slice(0, 10), created: r.created, live,
-    turn1: null, startup: null, create1: null, cache_read: null, turns: null, src: null, items: null, calls: null, transcript: null };
+    turn1: null, startup: null, create1: null, cache_read: null, turns: null, src: null, items: null, calls: null, used: null, unit_usd: null, transcript: null };
   const rec = !live && o.store?.runs.get(r.id);
   if (rec) {
     const v = { ...base, ...Object.fromEntries(REC_KEYS.filter(k => k in rec).map(k => [k, rec[k]])), items: o.store.set(rec.set) };
@@ -278,9 +283,10 @@ export function measureRun(r, o = {}) {
     const s = fin ? null : file ? scan(file, t0, cache) : null;
     const turns = fin ? (readJson(d.final)?.num_turns ?? null) : s?.turns ?? null;
     const mandatory = [d.brief, ...(base.role === 'checkin' ? o.project?.rules_read_whole || [] : [])];   // the prompt file; a check-in's rules read whole
+    const use = !live && file ? useOf(file, t0, head?.usage.context ?? 0, cache) : null;
     v = { ...base, model: head?.model ?? base.model, version: head?.version ?? null, turn1: head?.usage.context ?? null, startup: head ? startupOf(file, mandatory, { since }) : null, create1: head?.usage.cache_create ?? null,
       cache_read: fin ? num(end.usage.cache_read_input_tokens) : s?.cache_read ?? null, turns, src: fin ? 'end' : s ? 'transcript' : null,
-      items: itemsOf(head, { inventory: o.inventory }), calls: !live && file ? callsOf(file, t0, cache) : null, transcript: file };
+      items: itemsOf(head, { inventory: o.inventory }), calls: use?.calls ?? null, used: use?.used ?? null, unit_usd: use?.unit_usd ?? null, transcript: file };
   }
   if (!live && o.store) o.store.put({ run: r.id, set: v.items ? setHash(v.items) : null, ...Object.fromEntries(REC_KEYS.map(k => [k, v[k]])) }, v.items);
   if (!live && o.memo) o.memo.set(mk, v);
@@ -327,8 +333,9 @@ function cellsOf(rs) {
   }).sort((a, b) => b.runs - a.runs || a.profile.localeCompare(b.profile));
 }
 /** measured runs -> { method, roles [{ key, role, family, runs, measured, median_turn1, median_startup, median_create1, median_turns, max_turn1, cache_read, cells, split: request | attachments | none }],
- *  days [{ day, key, role, runs, median_turn1, cache_read }], parts { key: split + run } (the newest run with items), items { key: ctxitems roleItems } } */
-export function standingSummary(runs) {
+ *  days [{ day, key, role, runs, median_turn1, cache_read }], parts { key: split + run } (the newest run with items), items { key: ctxitems roleItems } }.
+ *  S3: each role's never { runs, never_tokens, share, usd_week } (its items' use without the lists; null = no split); days = the window's length */
+export function standingSummary(runs, { days: windowDays = 7 } = {}) {
   const groups = new Map(), days = new Map(), parts = {}, pick = {};
   for (const r of runs) {
     const k = keyOf(r);
@@ -341,41 +348,68 @@ export function standingSummary(runs) {
   }
   for (const [k, r] of Object.entries(pick)) parts[k] = { run: r.id, created: r.created, profile: r.profile || PROFILE_NONE, ...splitOf(r.items, r.turn1) };
   const sum = rs => rs.reduce((n, r) => n + (r.cache_read || 0), 0);
+  const items = Object.fromEntries([...groups].filter(([k]) => parts[k]).map(([k, rs]) => [k, roleItems(rs, { days: windowDays })]));
+  const never = k => { const u = items[k]?.use; return u ? { runs: u.runs, never_tokens: u.never_tokens, share: u.share, usd_week: u.usd_week } : null; };
   const rank = k => { const i = ROLE_ORDER.indexOf(k.split(' ')[0]); return (i < 0 ? 9 : i) * 10 + (k.includes('(') ? 1 : 0); };
   const roles = [...groups].map(([key, rs]) => ({ key, role: rs[0].role, family: rs[0].family, runs: rs.length, measured: rs.filter(r => r.turn1 !== null).length,
     median_turn1: median(rs.map(r => r.turn1 ?? NaN)), median_startup: median(rs.map(r => r.startup ?? NaN)), median_create1: median(rs.map(r => r.create1 ?? NaN)), median_turns: median(rs.map(r => r.turns ?? NaN)),
-    max_turn1: Math.max(0, ...rs.map(r => r.turn1 || 0)), cache_read: sum(rs), cells: cellsOf(rs), split: parts[key]?.method ?? 'none' })).sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
+    max_turn1: Math.max(0, ...rs.map(r => r.turn1 || 0)), cache_read: sum(rs), cells: cellsOf(rs), split: parts[key]?.method ?? 'none', never: never(key) })).sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
   const dayRows = [...days.values()].map(({ rs, ...d }) => ({ ...d, runs: rs.length, median_turn1: median(rs.map(r => r.turn1 ?? NaN)), cache_read: sum(rs) }))
     .sort((a, b) => b.day.localeCompare(a.day) || rank(a.key) - rank(b.key));
-  const items = Object.fromEntries([...groups].filter(([k]) => parts[k]).map(([k, rs]) => [k, roleItems(rs)]));
   return { method: STANDING_METHOD, roles, days: dayRows, parts, items };
 }
 
 // ---------- called: what each role really calls, and what a profile drops of it ----------
-const CALLED = '\u0000called:';
+const USED = '\u0000used:';
 const KINDS = ['tools', 'skills', 'subagents', 'mcp'];
-/** a transcript's own (main chain) calls since t0 (ms) -> { tools, skills, subagents, mcp: { name: calls } } | null; only lines holding
- *  a tool_use are parsed; cache: an ended file is read once (keyed by its size + mtime) */
-function callsOf(file, t0, cache) {
+const W5 = PRICES.cache_write_5m_x, W1 = PRICES.cache_write_1h_x, M = 1e6;
+/** a call's cache-write $ per token: its 5 m / 1 h split as its usage gives it (no split = 1 h, the CLI's default) */
+const writeUsd = (row, u) => { const e5 = num(u.cache_creation?.ephemeral_5m_input_tokens), e1 = num(u.cache_creation?.ephemeral_1h_input_tokens); return row.input * (e5 + e1 > 0 ? (W5 * e5 + W1 * e1) / (e5 + e1) : W1) / M; };
+/**
+ * A transcript since t0 (ms) + its turn 1 (P) -> { calls: the main chain's { tools, skills, subagents, mcp: { name: calls } } (toolsUsed: a
+ * subagent's calls are its own tools), used: every call by key - tool:<name> (a ToolSearch select:<a>,<b> also counts tool:<a>, tool:<b>),
+ * skill:<skill>, agent:<subagent_type>, mcp:<server> - of the main chain, its side chain and its subagent files (PLAN 3.1: a denied tool is
+ * denied for them too), unit_usd: the $ of one standing token through the main chain's API calls (PLAN 3.4) } | null. Only assistant lines are
+ * parsed; cache: an ended file is read once (keyed by its size + mtime)
+ */
+function useOf(file, t0, P, cache) {
   let st; try { st = fs.statSync(file); } catch { return null; }
-  const ck = CALLED + file + '@' + t0, hit = cache?.get(ck);
+  const ck = USED + file + '@' + t0 + '@' + P, hit = cache?.get(ck);
   if (hit && hit.size === st.size && hit.mtime === st.mtimeMs) return hit.out;
-  let text; try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
-  const out = { tools: {}, skills: {}, subagents: {}, mcp: {} }, ids = new Set(), inc = (m, k) => { m[k] = (m[k] || 0) + 1; };
-  for (const l of text.split('\n')) {
-    if (!l.includes('"tool_use"')) continue;
-    let j; try { j = JSON.parse(l); } catch { continue; }
-    if (j.type !== 'assistant' || j.isSidechain || (Number.isFinite(t0) && Date.parse(j.timestamp) < t0)) continue;   // a subagent's calls are its own tools
-    for (const b of Array.isArray(j.message?.content) ? j.message.content : []) {
-      if (b?.type !== 'tool_use' || ids.has(b.id)) continue;
-      ids.add(b.id);
-      const n = String(b.name ?? ''), srv = n.match(/^mcp__(.+?)__/)?.[1];
-      if (srv) { inc(out.mcp, srv); continue; }
-      inc(out.tools, n);
-      if (n === 'Skill' && b.input?.skill) inc(out.skills, String(b.input.skill));
-      if (n === 'Agent' || n === 'Task') inc(out.subagents, String(b.input?.subagent_type || '(none)'));
+  const calls = { tools: {}, skills: {}, subagents: {}, mcp: {} }, used = {}, ids = new Set(), seen = new Set(), inc = (m, k) => { m[k] = (m[k] || 0) + 1; };
+  let usd = 0;
+  const onUse = (b, main) => {
+    const n = String(b.name ?? ''), srv = n.match(/^mcp__(.+?)__/)?.[1], skill = n === 'Skill' && b.input?.skill ? String(b.input.skill) : null;
+    const agent = n === 'Agent' || n === 'Task' ? String(b.input?.subagent_type || '(none)') : null;
+    inc(used, 'tool:' + n);
+    if (srv) inc(used, 'mcp:' + srv);
+    if (skill) inc(used, 'skill:' + skill);
+    if (agent) inc(used, 'agent:' + agent);
+    if (n === 'ToolSearch') for (const t of String(b.input?.query ?? '').match(/^\s*select:(.+)$/)?.[1].split(',') || []) if (t.trim()) inc(used, 'tool:' + t.trim());
+    if (!main) return;
+    if (srv) { inc(calls.mcp, srv); return; }
+    inc(calls.tools, n);
+    if (skill) inc(calls.skills, skill);
+    if (agent) inc(calls.subagents, agent);
+  };
+  const read = (f, main) => {
+    let text; try { text = fs.readFileSync(f, 'utf8'); } catch { return false; }
+    for (const l of text.split('\n')) {
+      if (!l.includes('"assistant"')) continue;
+      let j; try { j = JSON.parse(l); } catch { continue; }
+      if (j.type !== 'assistant' || (Number.isFinite(t0) && Date.parse(j.timestamp) < t0)) continue;
+      const m = j.message, own = main && !j.isSidechain, k = (m?.id || '') + ':' + (j.requestId || '');
+      for (const b of Array.isArray(m?.content) ? m.content : []) if (b?.type === 'tool_use' && !ids.has(b.id)) { ids.add(b.id); onUse(b, own); }
+      if (!own || !m?.usage || m.model === '<synthetic>' || !(P > 0) || seen.has(k)) continue;
+      seen.add(k);   // one API call: the standing P read from cache at the read price, the rest at this call's write (or input) price
+      const row = priceOf(m.model), u = m.usage, rd = Math.min(P, num(u.cache_read_input_tokens));
+      usd += rd * row.cache_read / M + (P - rd) * (num(u.cache_creation_input_tokens) > 0 ? writeUsd(row, u) : row.input / M);
     }
-  }
+    return true;
+  };
+  if (!read(file, true)) return null;
+  for (const f of subFiles(file)) read(f, false);
+  const out = { calls, used, unit_usd: P > 0 && seen.size ? usd / P : null };
   cache?.set(ck, { size: st.size, mtime: st.mtimeMs, out });
   return out;
 }
@@ -387,7 +421,7 @@ export function toolsUsed(runs, { cache = null } = {}) {
   const by = {};
   for (const r of runs) {
     if (r.family === 'codex' || (!r.calls && !r.transcript)) continue;
-    const c = r.calls ?? callsOf(r.transcript, Date.parse(r.created) - 5000, cache);   // context-breakdown S2: an ended run's calls ride in its record
+    const c = r.calls ?? useOf(r.transcript, Date.parse(r.created) - 5000, r.turn1 ?? 0, cache)?.calls;   // context-breakdown S2: an ended run's calls ride in its record
     if (!c) continue;
     const g = by[keyOf(r)] ??= { role: r.role, sessions: 0, tools: {}, skills: {}, subagents: {}, mcp: {} };
     g.sessions++;

@@ -35,7 +35,7 @@ export function context(d, ctx) {
   if (d.sub === 'checks') return `${insRefreshing(d, now)}${ctxChecks(d)}`;
   const none = w => `<p class="small mute">${esc(w)}</p>`;
   const body = d.sub === 'file' ? ctxFile(d, now) : d.sub === 'growth' ? insTrend(d.measured) || none('no measured session in the last 30 days')
-    : d.sub === 'checkins' ? insCheckins(d.checkins) || none('no check-in recorded yet') : `${insLoads(d)}${ctxRoles(d)}`;
+    : d.sub === 'checkins' ? insCheckins(d.checkins) || none('no check-in recorded yet') : `${insLoads(d)}${ctxRoles(d)}${ctxUnused(d)}`;
   return subviewPage('context', { title: 'Context', lead: insRefreshing(d, now), numbers: contextNumbers(d), views: CONTEXT_SUBS.map(([k, label]) => [k, label, k === 'file' ? d.counts?.files : undefined]), active: d.sub, body: d.parts_loading && d.sub !== 'role' ? '' : body, loading: d.parts_loading && d.sub !== 'role' });   // Per role paints at once; only its items wait
 }
 // Per file (UI redesign 2026-11-20: Files and the file map are ONE view): the files to look at first, then one card - the map's groups
@@ -93,7 +93,10 @@ function ctxWorst(worst) {
   return `<div class="tablecard" id="ins-worst"><h3>Look at these first</h3><ol class="insworstlist">${li}</ol></div>`;
 }
 // Per role: ONE standing table (META-UX-BUILD S4: "Standing context (measured)" + "Standing context per role" were two views of it) -
-// each measured role (median per session, last 7 days) with the steering files' estimate per launch profile of that role beneath it
+// each measured role (median per session, last 7 days) with the steering files' estimate per launch profile of that role beneath it.
+// context-breakdown S3: + the never-called tokens per run (share of turn 1) and their $ per week (the role's never, ctxitems roleItems)
+const usd = v => `$${(v ?? 0).toFixed(2)}`;
+const neverCells = n => (n?.runs ? `<td class="num">${tk(n.never_tokens)} <span class="small mute">${esc(pctOf(n.share, 1))}</span></td><td class="num">${usd(n.usd_week)}</td>` : `<td class="num">${dash}</td><td class="num">${dash}</td>`);
 function ctxRoles(d) {
   const m = d.measured, lab = k => esc(String(k).replace(/^(\w+)/, w => ROLE_LABEL[w] ?? w));
   const reads = n => (n >= 1e6 ? `~${(n / 1e6).toFixed(1)}M` : tk(n));
@@ -108,10 +111,10 @@ function ctxRoles(d) {
   const rows = standingRows(m, d.standing).map(r => {
     const x = r.measured;
     const nosplit = x && x.split === 'none' && x.family !== 'claude' ? `<div class="small mute ctxnosplit">turn 1 only: no split (${esc(x.family)} records no first request)</div>` : '';
-    return `<tr class="ctxrole"><td><b>${lab(r.key)}</b>${r.profiles.length === 1 ? `<div class="small mute">${esc(r.profiles[0].label)}</div>` : ''}${nosplit}</td>${x ? `<td class="num">${int(x.runs)}</td><td class="num"><b>${tk(x.median_turn1)}</b></td><td class="num insopt">${tk(x.median_create1)}</td><td class="num insopt">${x.median_turns ?? dash}</td><td class="num">${reads(x.cache_read)}</td>` : `<td class="num">${dash}</td><td class="num mute small">not measured</td><td class="insopt"></td><td class="insopt"></td><td class="num">${dash}</td>`}${est(r.profiles)}</tr>`;
+    return `<tr class="ctxrole"><td><b>${lab(r.key)}</b>${r.profiles.length === 1 ? `<div class="small mute">${esc(r.profiles[0].label)}</div>` : ''}${nosplit}</td>${x ? `<td class="num">${int(x.runs)}</td><td class="num"><b>${tk(x.median_turn1)}</b></td><td class="num insopt">${tk(x.median_create1)}</td><td class="num insopt">${x.median_turns ?? dash}</td><td class="num">${reads(x.cache_read)}</td>` : `<td class="num">${dash}</td><td class="num mute small">not measured</td><td class="insopt"></td><td class="insopt"></td><td class="num">${dash}</td>`}${neverCells(x?.never)}${est(r.profiles)}</tr>`;
   }).join('');
-  return `<div class="tablecard" id="ctx-standing"><h3>Standing context per role <span class="mute small">measured: what one session loads before any work, re-read every turn, median per session, last ${int(m?.window_days ?? 7)} days · from files: the steering files' estimate per launch profile, today (tap a range for each profile)</span></h3>
-   <div class="inswrap"><table class="instab" id="ctx-roles"><thead><tr><th>role</th><th>runs</th><th>turn 1</th><th class="insopt">cache create</th><th class="insopt">turns</th><th>cache reads</th><th>sessions today</th><th>~tokens from files</th></tr></thead><tbody>${rows || `<tr><td colspan="8">${dash}</td></tr>`}</tbody></table></div>
+  return `<div class="tablecard" id="ctx-standing"><h3>Standing context per role <span class="mute small">measured: what one session loads before any work, re-read every turn, median per session, last ${int(m?.window_days ?? 7)} days · never called: the tokens per run of the items no run called and their $ per week at API list prices (the card below) · from files: the steering files' estimate per launch profile, today (tap a range for each profile)</span></h3>
+   <div class="inswrap"><table class="instab" id="ctx-roles"><thead><tr><th>role</th><th>runs</th><th>turn 1</th><th class="insopt">cache create</th><th class="insopt">turns</th><th>cache reads</th><th>never called / run</th><th>$ / week</th><th>sessions today</th><th>~tokens from files</th></tr></thead><tbody>${rows || `<tr><td colspan="10">${dash}</td></tr>`}</tbody></table></div>
    ${m?.method ? `<div class="small mute" style="padding:6px 12px;overflow-wrap:anywhere">${esc(m.method)}</div>` : ''}</div>`;
 }
 // the checks page (one link from Context, not a sub-view): every check the Instructions tab showed, until the Slop slice moves them
@@ -237,7 +240,7 @@ function loadItems(role, s, part) {
   const li = cats.map(p => {
     const xs = all.filter(x => x.part === p.key), fixed = p.ours === false, drop = fixed ? xs.filter(switchDrops) : [];
     const note = fixed ? `<div class="small mute">${drop.length ? `fixed: a switch can still drop ${int(drop.length)} of its ${int(xs.length)} items: ${esc(drop.map(x => x.name).join(', '))}` : 'fixed: no switch drops any of its items'}</div>` : '';
-    const items = xs.map(x => `<li data-item="${esc(x.name)}"><span class="ctxname">${esc(x.name)}</span> <span class="mute">${esc(x.source)} · ${tk(x.tokens)} · ${share(x.tokens)} · loaded in ${int(x.loaded_in)} of ${int(m)}</span>${fixed ? ` ${switchDrops(x) ? chip('ok', 'switch can drop') : chip('idle', 'no switch')}` : ''}</li>`).join('');
+    const items = xs.map(x => `<li data-item="${esc(x.name)}"><span class="ctxname">${esc(x.name)}</span> <span class="mute">${esc(x.source)} · ${tk(x.tokens)} · ${share(x.tokens)} · loaded in ${int(x.loaded_in)} of ${int(m)}${x.called_in == null ? '' : ` · called in ${int(x.called_in)}${x.calls ? ` · ${plural(x.calls, 'call')}` : ''}`}</span>${fixed ? ` ${switchDrops(x) ? chip('ok', 'switch can drop') : chip('idle', 'no switch')}` : ''}</li>`).join('');
     return `<li><details data-part="${esc(p.key)}"><summary>${esc(partLabel(p))} <span class="small mute">${tk(p.tokens)} · ${share(p.tokens)} · ${plural(xs.length, 'item')}</span></summary>${note}<ul class="small" style="margin:2px 0 6px;padding-left:18px">${items || '<li class="mute">no item named</li>'}</ul></details></li>`;
   }).join('');
   if (!part) return `<details class="ctxitems" id="ctx-items-${esc(role)}"><summary class="small">${int(cats.length)} categories <span class="mute">· items loading ...</span></summary></details>`;
@@ -259,6 +262,26 @@ function insLoads(d) {
   return `<div class="tablecard" id="ins-loads"><h3>What one session loads <span class="mute small">before any work, per role · the newest measured first request (tap a role's items for each category) · memory on / off = the launch switch (policy.launch.memory)</span></h3><ul class="insloads">${li}</ul></div>`;
 }
 // META-TEND P1-VISUAL (REPORT 5.3 view 5): memory - the 200-line / 25 KB gauge, MEMORY.md -> topic files, entries in no index, broken links
+// context-breakdown S3 (PLAN 3.3, 3.4): "Loaded, never called" - per role and launch profile (a cell, its ended runs) the items at least half its
+// runs loaded and none called (subagents included), biggest first, with the figures they cost; the rarely called (in at most a quarter of the
+// runs) listed apart and not counted. From the role's items part (?part=items&role=<role>). A list, not a table: names wrap at 390 px. No button yet.
+const unusedCell = (role, name, c) => {
+  const n = c.runs, prof = c.profile === 'none' ? 'no profile recorded' : c.profile;
+  const nv = (c.never || []).map(x => `<li data-never="${esc(x.name)}">${esc(x.name)} <span class="mute">${esc(x.source)} · ${tk(x.tokens)} · loaded in ${int(x.loaded_in)} of ${int(n)}</span></li>`).join('');
+  const rr = (c.rarely || []).map(x => `<li data-rare="${esc(x.name)}">${esc(x.name)} <span class="mute">${esc(x.source)} · ${tk(x.tokens)} · called in ${int(x.called_in)} of ${int(n)} · ${plural(x.calls, 'call')}</span></li>`).join('');
+  const more = (shown, all) => (all > shown ? `<div class="mute">and ${int(all - shown)} more (counted in the figures)</div>` : '');
+  return `<li data-cell="${esc(role)}:${esc(c.profile)}"><b>${esc(name)} · ${esc(prof)}</b> <span class="small mute">${plural(n, 'run')} · never called ${tk(c.never_tokens)} per run · ${esc(pctOf(c.share, 1))} of turn 1 · ${usd(c.usd_week)} / week · $${(c.rate_1k_week ?? 0).toFixed(3)} per 1k standing tokens / week</span>
+    ${nv ? `<ul>${nv}</ul>${more((c.never || []).length, c.never_n)}` : '<div class="mute">nothing loaded and never called</div>'}${rr ? `<div class="mute">Rarely called (listed apart, not counted)</div><ul>${rr}</ul>${more((c.rarely || []).length, c.rarely_n)}` : ''}</li>`;
+};
+function ctxUnused(d) {
+  const li = LOAD_ROLES.filter(([role]) => d.measured?.parts?.[role]).map(([role, name]) => {
+    const part = d[`items_${role}`], cells = part?.use?.cells || [];
+    if (!part) return `<li data-cell="${esc(role)}"><b>${esc(name)}</b> <span class="small mute">loading ...</span></li>`;
+    return cells.length ? cells.map(c => unusedCell(role, name, c)).join('') : `<li data-cell="${esc(role)}"><b>${esc(name)}</b> <span class="small mute">no ended run measured yet</span></li>`;
+  }).join('');
+  return `<div class="tablecard" id="ctx-unused"><h3>Loaded, never called <span class="mute small">per role and launch profile, last ${int(d.measured?.window_days ?? 7)} days: the items at least half the runs loaded and no run called (subagents included), their tokens per run, share of turn 1 and $ per week at API list prices · rarely called (in at most a quarter of the runs) listed apart, not counted · a prompt part, an instruction file or a hook is no call and is not listed</span></h3>
+   <ul class="small ctxunused" style="margin:2px 0 6px;padding-left:14px;list-style:none;overflow-wrap:anywhere">${li || '<li class="mute">no role measured</li>'}</ul></div><!--ctx-unused-->`;
+}
 // the MEMORY.md gauge (% of its load limit; over = full + red): Instructions' memory card and the head of the Docs Memory group
 function memBars(m) {
   const g = (label, v, max, unit) => ({ label, value: 100 * v / max, cls: v > max ? 'over' : 'st-fresh', note: esc(`${v} of ${max} ${unit}`) });

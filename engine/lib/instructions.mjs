@@ -429,7 +429,7 @@ export function measuredStanding(p, { machine = null, home, now = Date.now(), da
     store: openStore(p.state), inventory: inventory ?? (h ? inventoryOf(h) : undefined) });
   const since = now - days * 86400000, win = runs.filter(r => Date.parse(r.created) >= since);
   // META-TEND P5 (REPORT 5.3 view 1): "is it growing forever?" - the median standing context per session, per role and day, 30 days
-  return { ...standingSummary(win), window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days }, used: toolsUsed(win, { cache: tailCache }) };
+  return { ...standingSummary(win, { days }), window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days }, used: toolsUsed(win, { cache: tailCache }) };
 }
 
 /** { project, day, method, sessions, total, rows (+ loads_today, cost_today, hints, stale, oldest_days), standing, hints, measured, suggest, stale_days }
