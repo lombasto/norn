@@ -40,6 +40,9 @@ import { refactorTargets, targetLines, writeTargets, TARGET_LIMITS } from './cod
 import { useCmd, USE_USAGE } from './codeusecli.mjs';
 import { foldable } from './codeusestore.mjs';
 import { timeCmd, timeFoldable, timeTop, timeFile, TIME_USAGE } from './codetimestore.mjs';
+import { rankCmd, RANK_USAGE, RANK_FILE } from './coderank.mjs';
+import { useDir } from './codeuse.mjs';
+import { timeDir } from './codetime.mjs';
 
 export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [--repo DIR] [--json]   (history = <state>/code/index.json: per tracked text file '
   + 'its lines, growth over 26 weeks, churn over 90 days, fan-in and importance, from git)\n'
@@ -65,7 +68,7 @@ export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [-
   + 'usage: norn code targets [--top N] [--project P | --state D] [--repo DIR] [--json]   (the refactoring targets as briefs, ranked by the fix-first rank of their files: '
   + 'split a file over the file ratchet, break an import cycle, extract from a function over the function ratchet; proposed, never edited; stored for the Slop page)\n'
   + 'usage: norn code graph index|deps|dependents|cycles|reach|symbols|hash|refs|callers|status ...   (the code graph: the file imports and definitions of JS / TS, Python and Rust; '
-  + '`norn code graph` alone prints its usage; docs/code-graph.md)\n' + USE_USAGE + '\n' + TIME_USAGE;
+  + '`norn code graph` alone prints its usage; docs/code-graph.md)\n' + USE_USAGE + '\n' + TIME_USAGE + '\n' + RANK_USAGE;
 export const CODE_FILE = 'index.json', CODE_CAP = 40, CODE_SORTS = ['importance', 'fix_first', 'lines', 'tokens', 'growth', 'churn', 'fan_in', 'file'];
 const FLAGS = { history: [], map: [], signals: ['top'], links: [], why: [], suspects: ['trace', 'since', 'top'], risk: [], card: ['report!'], symbol: [], warn: ['report!'], targets: ['top'] }, START_GAP_MS = 10 * 60e3, USE_FOLD_GAP_MS = 15 * 60e3;
 const indexOf = state => path.join(state, 'code', CODE_FILE);
@@ -89,6 +92,7 @@ export function codeCmd(argv, { out, err, where, now } = {}) {
   if (verb === 'graph') return graphCmd(argv.slice(1), { out, err, where });
   if (verb === 'use') return useCmd(argv.slice(1), { out, err, where, now });
   if (verb === 'time') return timeCmd(argv.slice(1), { out, err, where, now });
+  if (verb === 'rank') return rankCmd(argv.slice(1), { out, err, where, now });
   let f, w;
   try { if (!FLAGS[verb]) throw new Error(verb ? `unknown verb ${verb}` : 'missing verb'); f = parse(verb, argv.slice(1)); w = verb === 'symbol' && !f.project && !f.state ? whereOr(where, f) : where(f); }
   catch (e) { err('error: ' + e.message); err(CODE_USAGE); return 2; }
@@ -309,7 +313,7 @@ export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
   if (!p?.file || !p.root) return null;
   let head;
   try { head = execFileSync('git', ['-C', projectHome(p), 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; /* no git repo: nothing to index */ }
-  const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now }), tickTime(p, state, { metaCmd, spawnFn, now })].filter(Boolean);
+  const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now }), tickTime(p, state, { metaCmd, spawnFn, now }), tickRank(p, state, { metaCmd, spawnFn, now })].filter(Boolean);
   return said.length ? said.join('; ') : null;
 }
 function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
@@ -329,15 +333,24 @@ function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
  *  mark <state>/code/<use|time>.started is the start time) -> the tick-log words | null */
 export const tickUse = (p, state, o = {}) => tickFold('use', foldable, p, state, o);
 export const tickTime = (p, state, o = {}) => tickFold('time', timeFoldable, p, state, o);
-function tickFold(store, can, p, state, { metaCmd, spawnFn, now = Date.now() }) {
-  if (!can(state, now)) return null;
-  const mark = path.join(state, 'code', `${store}.started`);
+function tickFold(store, can, p, state, o) { return can(state, o.now ?? Date.now()) ? startGapped(store, ['fold'], p, state, o) : null; }
+/** code-heat S6: `norn code rank --write` detached when rank.json is older than index.json, the use store's meta.json or the time store's
+ *  (a missing store counts as never written; no index: nothing to rank), not while one started in the last 15 minutes -> the tick-log words | null */
+export function tickRank(p, state, o = {}) {
+  const mt = f => { try { return fs.statSync(f).mtimeMs; } catch { return null; } }, ix = mt(indexOf(state)), have = mt(path.join(state, 'code', RANK_FILE));
+  if (ix === null) return null;
+  const newest = Math.max(ix, mt(path.join(useDir(state), 'meta.json')) ?? 0, mt(path.join(timeDir(state), 'meta.json')) ?? 0);
+  return have === null || have < newest ? startGapped('rank', ['--write'], p, state, o) : null;
+}
+/** `norn code <verb> <args>` detached unless one started in the last 15 minutes (the mark <state>/code/<verb>.started is the start time) */
+function startGapped(verb, rest, p, state, { metaCmd, spawnFn, now = Date.now() }) {
+  const mark = path.join(state, 'code', `${verb}.started`);
   try { if (now - Number(fs.readFileSync(mark, 'utf8')) < USE_FOLD_GAP_MS) return null; } catch { /* never started: start it now */ }
   fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, String(now));
-  const args = [metaCmd, 'code', store, 'fold', '--project', p.file, '--state', state];
+  const args = [metaCmd, 'code', verb, ...rest, '--project', p.file, '--state', state];
   let r = spawnFn ? spawnFn(process.execPath, args) : null;
   if (!r) { const c = spawn(process.execPath, args, { cwd: p.root, detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); r = { pid: c.pid }; }
-  return `code ${store} fold: started pid ${r?.pid ?? '?'}`;
+  return `code ${verb}${rest[0] === 'fold' ? ' fold' : ''}: started pid ${r?.pid ?? '?'}`;
 }
 
 // RM-a-58: `norn code links` detached when main or the records moved past the stored index (not while one started in the last 10 min;

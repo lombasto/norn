@@ -46,7 +46,7 @@ test('(2) a JavaScript file no counted entry reaches (a CI script) is not measur
   const ci = 'engine/bin/ci-suite.mjs', lib = 'engine/lib/a.mjs';
   const r = rank(input({ index: { sha: SHA, files: [row(ENTRY, 100), row(ci, 300), row(lib, 300)] }, graph: graphOf([ENTRY, ci, lib], [[ENTRY, lib], [ci, lib]]) }));
   assert.equal(of(r, ci).use, null);
-  assert.equal(of(r, ci).why, 'no counted process imports it');
+  assert.match(of(r, ci).why, /^no counted process imports it;/);
   assert.deepEqual(of(r, ci).readings, []);
   assert.equal(of(r, lib).use.called_in, 0, 'reached from the entry, never listed: measured and zero');
   assert.deepEqual(of(r, lib).readings, ['delete']);
@@ -55,14 +55,14 @@ test('(2) a JavaScript file no counted entry reaches (a CI script) is not measur
   assert.equal(of(t, lib).use, null);
   // no graph: (b) cannot hold
   const n = rank(input({ index: { sha: SHA, files: [row(ENTRY, 100), row(lib, 300)] }, graph: { ok: false, why: 'norn-code not built' } }));
-  assert.equal(of(n, lib).use, null); assert.equal(of(n, lib).why, 'no code graph');
+  assert.equal(of(n, lib).use, null); assert.match(of(n, lib).why, /^no code graph;/);
 });
 
 test('(3) a reached, 300-line, never-called file is delete only once the store is 14 days old and 200 runs deep', () => {
   const f = 'engine/lib/dead.mjs', base = { index: { sha: SHA, files: [row(ENTRY, 100), row(f, 300)] }, graph: graphOf([ENTRY, f], [[ENTRY, f]]) };
   const files = { [f]: fu() };
   const young = of(rank(input({ ...base, use: useOf(files, { days: 13 }) })), f);
-  assert.deepEqual(young.readings, []); assert.match(young.why, /^counted for 13 days: too early to say/);
+  assert.deepEqual(young.readings, []); assert.match(young.why, /; counted for 13 days: too early to say$/);
   const thin = of(rank(input({ ...base, use: useOf({ [f]: fu({ runs: 199 }) }, { days: 30, runs: 199 }) })), f);
   assert.deepEqual(thin.readings, []); assert.match(thin.why, /too early to say/);
   const ok = of(rank(input({ ...base, use: useOf(files, { days: 14 }) })), f);
