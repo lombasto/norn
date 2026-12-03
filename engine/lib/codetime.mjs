@@ -1,0 +1,150 @@
+// code-heat S1 (PLAN-code-heat 1): where the time goes. `norn dash` samples its own call stacks with V8's sampling profiler
+// (Node's v8.startCpuProfile at a set interval: Node 26), started right after the call counters' (codeuse.mjs countServer) and under
+// the same rule (useHome: never a test, a fixture, a temporary state or a lane worktree's engine; policy.code.use false turns both
+// off). Every 15 minutes and once at the exit: the next profile starts, the current one stops and is compacted to one line, one
+// append to <home state>/code/time/spool/<YYYYMMDD>-<HHMM>.jsonl (the use spool's naming). An interval with no busy time writes no
+// line. codetimestore.mjs reads the spool (`norn code time`).
+// Why not a node:inspector session with Profiler.stop + Profiler.start per take (the plan's first design): when a profiler's last
+// profile stops, V8 drops its code map, and the next start walks the whole heap. Measured (NOTES-S1): Profiler.start 16 ms at a 5 MB
+// heap, 135 ms at 142 MB, 315 ms at 390 MB, 145 to 190 ms on the fixture dashboard - a stall of the server every 15 minutes, over
+// the 100 ms allowed. A profile started while another runs costs 0.1 ms at a 286 MB heap, so the takes overlap and nothing restarts.
+// The definitions (PLAN 1.2). A sample is the call stack at one moment, worth its own time delta (the microseconds since the sample
+// before it), so the samples add up to the wall time. self of a function = the samples whose top frame it is; total = the samples that
+// have it anywhere on the stack, once per sample (a recursive function is not counted twice); a line's time = its function's self
+// split by V8's positionTicks. idle, gc and program are V8's (idle), (garbage collector) and (program); other = top frames outside the
+// home project's root (Node's own code); own = top frames under it; wall = idle + gc + program + other + own.
+// The line holds paths under the root, function names, line numbers and microseconds. Never a stack, the node tree, an argument, a
+// value, a request URL or a path outside the root: V8's call frames hold a name, a URL, a line and a column, nothing else.
+// The numbers are "time while the call counters are on" (counted: true): a dashboard that is timed is counted with blocks, and block
+// counters slow a tight loop (PLAN 0). The profiler starts before the dashboard serves: one started after a function ran hot credits
+// an inlined function's time to its caller (PLAN 0, "start order").
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import v8 from 'node:v8';
+import { createRequire } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { useHome, slotFile } from './codeuse.mjs';
+
+// every: one run in N is timed (its line has w: N); interval_us: the sampling interval asked of V8 (Windows gives about 96 samples a
+// second at 10000). max_fns / max_lines: the bounds of one line.
+export const TIME = { v: 1, dash_interval_ms: 900000, max_fns: 400, max_lines: 2000, kinds: { dash: { every: 1, interval_us: 10000 } } };
+export const timeDir = state => path.join(state, 'code', 'time');
+// one line is one append: under 64 KB with its head. The spool is kept 8 days here until the fold owns it (S2).
+const LINE_BYTES = 64 * 1024, HEAD_BYTES = 512, SPOOL_DAYS = 8;
+const V8_OWN = { '(idle)': 'idle_us', '(garbage collector)': 'gc_us', '(program)': 'program_us' };
+const fold = u => (process.platform === 'win32' ? u.toLowerCase() : u), ME = fold(import.meta.url);
+const require = createRequire(import.meta.url);   // node:inspector is loaded only to ask V8 for a changed file's executed source
+
+/** one V8 CPU profile (Profiler.stop's `profile`) -> the line's measured part { wall_us, idle_us, gc_us, program_us, other_us, own_us,
+ *  rest_us, files: { <path under rootUrl>: { len, sha, f: [[name, line, self_us, total_us]], l: [[line, self_us]] } } }, or null when it
+ *  holds no busy time: every sample is (idle) or the take's own stack (V8 samples the caller of each start). Beside a busy sample the take's own time is kept: it is real time of the process.
+ *  Bounded: the max_fns functions with the most self (then total) and the max_lines lines with the most time, then under 64 KB (lines
+ *  halve first, then functions). rest_us = the own time the line places on no source line: the self of the functions cut and the time
+ *  of the lines cut. A sample without positionTicks counts on its function's first line. src(scriptId, url) -> { len, sha } of the
+ *  executed source. */
+export function compactProfile(profile, rootUrl, src = () => ({})) {
+  const root = fold(rootUrl.endsWith('/') ? rootUrl : rootUrl + '/'), byId = new Map(), parent = new Map(), fns = new Map(), seenNode = new Map();
+  for (const n of profile.nodes) { byId.set(n.id, n); for (const c of n.children || []) parent.set(c, n.id); }
+  // a node -> { fn: its function when under the root | null, mine: a frame of this module (the take itself) }
+  const of = id => {
+    if (seenNode.has(id)) return seenNode.get(id);
+    const c = byId.get(id).callFrame, u = fold(c.url || ''), x = { fn: null, mine: u === ME };
+    if (u.startsWith(root)) {
+      const file = decodeURIComponent(c.url.slice(root.length)), name = c.functionName || (c.lineNumber === 0 && c.columnNumber === 0 ? '(module)' : '(anonymous)'), k = `${file}\n${name}\n${c.lineNumber}`;
+      x.fn = fns.get(k) || fns.set(k, { file, name, line: c.lineNumber + 1, id: c.scriptId, url: c.url, self: 0, total: 0, lines: new Map() }).get(k);
+    }
+    seenNode.set(id, x);
+    return x;
+  };
+  const worth = new Map(), d = profile.timeDeltas || [], m = { wall_us: 0, idle_us: 0, gc_us: 0, program_us: 0, other_us: 0, own_us: 0 };
+  for (let i = 0; i < profile.samples.length; i++) { const id = profile.samples[i]; worth.set(id, (worth.get(id) || 0) + Math.max(0, d[i] || 0)); }
+  let busy = 0;   // the time outside (idle) and outside the take's own stacks
+  for (const [id, us] of worth) {
+    const n = byId.get(id), top = of(id), v8 = n.callFrame.url ? null : V8_OWN[n.callFrame.functionName], on = new Set();
+    let mine = false;
+    m.wall_us += us; m[v8 || (top.fn ? 'own_us' : 'other_us')] += us;
+    for (let x = id; x !== undefined; x = parent.get(x)) { const o = of(x); mine ||= o.mine; if (o.fn && !on.has(o.fn)) { on.add(o.fn); o.fn.total += us; } }
+    if (v8 !== 'idle_us' && !mine) busy += us;
+    if (!top.fn) continue;
+    const ticks = n.positionTicks || [], hits = ticks.reduce((s, t) => s + t.ticks, 0), L = top.fn.lines;
+    top.fn.self += us;
+    if (!hits) L.set(top.fn.line, (L.get(top.fn.line) || 0) + us);
+    for (const t of ticks) L.set(t.line, (L.get(t.line) || 0) + us * t.ticks / hits);
+  }
+  if (!busy) return null;
+  const all = [...fns.values()].filter(f => f.total > 0).sort((a, b) => b.self - a.self || b.total - a.total);
+  const cut = (nf, nl) => {
+    const kept = all.slice(0, nf), lines = kept.flatMap(f => [...f.lines].map(([line, us]) => ({ file: f.file, line, us }))).sort((a, b) => b.us - a.us), files = {};
+    const rest = all.slice(nf).reduce((s, f) => s + f.self, 0) + lines.slice(nl).reduce((s, l) => s + l.us, 0);
+    for (const f of kept) (files[f.file] ??= { ...src(f.id, f.url), f: [], l: new Map() }).f.push([f.name, f.line, Math.round(f.self), Math.round(f.total)]);
+    for (const l of lines.slice(0, nl)) { const F = files[l.file].l; F.set(l.line, (F.get(l.line) || 0) + l.us); }   // two functions on one dense line add up
+    for (const F of Object.values(files)) F.l = [...F.l].map(([line, us]) => [line, Math.round(us)]).filter(r => r[1] > 0).sort((a, b) => a[0] - b[0]);
+    return { rest_us: Math.round(rest), files };
+  };
+  let nf = TIME.max_fns, nl = TIME.max_lines, out = cut(nf, nl);
+  while (nf && JSON.stringify(out.files).length > LINE_BYTES - HEAD_BYTES) { if (nl) nl >>= 1; else nf >>= 1; out = cut(nf, nl); }
+  return { ...m, ...out };
+}
+
+/** one append of the line to <state>/code/time/spool/<slot>.jsonl, then the spool files of slots more than 8 days before it are
+ *  removed; makes the folder; never throws (a timing error never fails the server) -> the file | null */
+export function handOverTime(state, line) {
+  try {
+    const dir = path.join(timeDir(state), 'spool'), name = at => path.basename(slotFile(state, at)), f = path.join(dir, name(line.at)), old = name(line.at - SPOOL_DAYS * 86400e3);
+    fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(f, JSON.stringify(line) + '\n');
+    for (const n of fs.readdirSync(dir)) if (/^\d{8}-\d{4}.*\.jsonl$/.test(n) && n < old) fs.rmSync(path.join(dir, n), { force: true });
+    return f;
+  } catch { return null; }
+}
+
+// the profiler, running from now on: take(last) -> the line's measured part of the profile since the last take | null
+function sampler({ root, interval_us }) {
+  const born = performance.timeOrigin, known = new Map(), rootUrl = pathToFileURL(root).href + '/', begin = () => v8.startCpuProfile({ sampleInterval: interval_us / 1000 });
+  let cur = begin(), dbg = null;
+  const post = (m, p) => { let r = null; dbg.post(m, p, (e, x) => { if (!e) r = x; }); return r; };   // an in-process session answers synchronously
+  const hash = text => ({ len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') });
+  // the executed source, once per script: the file when unchanged since the process started, else V8's own copy (as codeuse.mjs),
+  // asked through a node:inspector session opened for that take only (Debugger: ~15 ms)
+  const src = (id, url) => {
+    if (known.has(id)) return known.get(id);
+    let v = null;
+    try { const file = fileURLToPath(url); if (fs.statSync(file).mtimeMs < born) v = hash(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch { /* gone: ask V8 */ }
+    if (!v) { if (!dbg) { dbg = new (require('node:inspector').Session)(); dbg.connect(); post('Debugger.enable'); } const t = post('Debugger.getScriptSource', { scriptId: String(id) })?.scriptSource; v = t == null ? {} : hash(t); }
+    known.set(id, v);
+    return v;
+  };
+  return {
+    // the next profile starts BEFORE this one stops, so V8's profiler never stops between takes (the few microseconds both hold count twice)
+    take(last) {
+      const next = last ? null : begin(), text = cur?.stop();
+      cur = next;
+      const m = text ? compactProfile(JSON.parse(text), rootUrl, src) : null;
+      if (dbg) { post('Debugger.disable'); dbg.disconnect(); dbg = null; }
+      return m;
+    },
+    end() { cur?.stop(); cur = null; },
+  };
+}
+
+/** norn dash, right after countServer: when the rule gives a home, the profiler runs from now on; every dash_interval_ms (unref'd)
+ *  and once at the exit (or stop) the profile since the last take is written as one line when it holds busy time. counted = the call
+ *  counters are on in this process (countServer's answer) -> { timing, why, stop() } */
+export function timeServer({ env = process.env, argv = [], rand = Math.random, counted = true } = {}) {
+  const off = why => ({ timing: false, why, stop() {} }), { every, interval_us } = TIME.kinds.dash;
+  let home, s;
+  try {
+    if (every > 1 && !(rand() < 1 / every)) return off(`not drawn (one run in ${every})`);   // the draw first: an untimed run reads no file
+    if (!(v8.startCpuProfile?.length > 0)) return off('this Node cannot start a CPU profile at a set interval (v8.startCpuProfile with options: Node 26)');
+    home = useHome(env, argv);
+    if (!home) return off('the rule of code use gives no home project (codeuse.mjs useHome)');
+    s = sampler({ root: home.root, interval_us });
+  } catch (e) { return off('not timed: ' + e.message); }
+  // start the next, stop this one, compact, append
+  const flush = last => {
+    try { const at = Date.now(), m = s.take(last === true); if (m) handOverTime(home.state, { v: TIME.v, src: 'node', kind: 'dash', cmd: 'dash', at, w: every, interval_us, counted, ...m }); } catch { /* never fails the server */ }
+  };
+  const timer = setInterval(flush, TIME.dash_interval_ms), atExit = () => flush(true);
+  timer.unref(); process.on('exit', atExit);
+  return { timing: true, why: 'timing for ' + home.name, stop() { clearInterval(timer); process.off('exit', atExit); flush(true); s.end(); } };
+}

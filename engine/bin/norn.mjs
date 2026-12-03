@@ -12,6 +12,7 @@ import { qShown } from '../lib/qshown.mjs';
 import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE } from '../lib/records.mjs';
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
+import { timeServer } from '../lib/codetime.mjs';
 import { readSources, runMigration, migrateMachine, MigrationError, planRunBase } from '../lib/migrate.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
@@ -935,6 +936,7 @@ function dashCmd(argv, env, out, err) {
   import('../dash/server.mjs').then(({ createDashboard }) => {
     const d = createDashboard({ projects, machine, budgetFile: path.join(root, 'local', 'budget.json'), quietFile, liveUsage: liveFile(root), metaRoot: root, env, registered: !o.projects.length });
     const use = countServer({ env }); d.server.on('request', use.hit);   // RM-a-92: one code-use line per 15 minutes that served a request
+    timeServer({ env, counted: use.counting });   // code-heat S1: one code-time line per 15 minutes with busy time, under the counters' rule
     const bind = machine.dash?.bind || '127.0.0.1';
     d.server.on('error', e => { err('error: ' + e.message); process.exit(1); });
     const cfgPort = machine.dash?.port ?? 8737;

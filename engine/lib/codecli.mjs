@@ -13,6 +13,7 @@
 // `norn code symbol <file>::<name>..` prints one symbol's source and exact lines, checked against the worktree file (codesymbol.mjs, RM-a-64).
 // `norn code targets [--top N]` prints the refactoring targets as briefs and stores them for the Slop page (codetargets.mjs, RM-a-65).
 // `norn code use [<file>] | fold` prints / folds the store of code use (codeusecli.mjs, RM-a-92); the tick starts the fold (tickUse).
+// `norn code time [<file>]` prints where the dashboard's time goes, from its sampling profiles (codetimestore.mjs, code-heat S1).
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
@@ -38,6 +39,7 @@ import { readSymbols, symbolLines, symbolExit } from './codesymbol.mjs';
 import { refactorTargets, targetLines, writeTargets, TARGET_LIMITS } from './codetargets.mjs';
 import { useCmd, USE_USAGE } from './codeusecli.mjs';
 import { foldable } from './codeusestore.mjs';
+import { timeCmd, TIME_USAGE } from './codetimestore.mjs';
 
 export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [--repo DIR] [--json]   (history = <state>/code/index.json: per tracked text file '
   + 'its lines, growth over 26 weeks, churn over 90 days, fan-in and importance, from git)\n'
@@ -63,7 +65,7 @@ export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [-
   + 'usage: norn code targets [--top N] [--project P | --state D] [--repo DIR] [--json]   (the refactoring targets as briefs, ranked by the fix-first rank of their files: '
   + 'split a file over the file ratchet, break an import cycle, extract from a function over the function ratchet; proposed, never edited; stored for the Slop page)\n'
   + 'usage: norn code graph index|deps|dependents|cycles|reach|symbols|hash|refs|callers|status ...   (the code graph: the file imports and definitions of JS / TS, Python and Rust; '
-  + '`norn code graph` alone prints its usage; docs/code-graph.md)\n' + USE_USAGE;
+  + '`norn code graph` alone prints its usage; docs/code-graph.md)\n' + USE_USAGE + '\n' + TIME_USAGE;
 export const CODE_FILE = 'index.json', CODE_CAP = 40, CODE_SORTS = ['importance', 'fix_first', 'lines', 'tokens', 'growth', 'churn', 'fan_in', 'file'];
 const FLAGS = { history: [], map: [], signals: ['top'], links: [], why: [], suspects: ['trace', 'since', 'top'], risk: [], card: ['report!'], symbol: [], warn: ['report!'], targets: ['top'] }, START_GAP_MS = 10 * 60e3, USE_FOLD_GAP_MS = 15 * 60e3;
 const indexOf = state => path.join(state, 'code', CODE_FILE);
@@ -86,6 +88,7 @@ export function codeCmd(argv, { out, err, where, now } = {}) {
   const verb = argv[0];
   if (verb === 'graph') return graphCmd(argv.slice(1), { out, err, where });
   if (verb === 'use') return useCmd(argv.slice(1), { out, err, where, now });
+  if (verb === 'time') return timeCmd(argv.slice(1), { out, err, where, now });
   let f, w;
   try { if (!FLAGS[verb]) throw new Error(verb ? `unknown verb ${verb}` : 'missing verb'); f = parse(verb, argv.slice(1)); w = verb === 'symbol' && !f.project && !f.state ? whereOr(where, f) : where(f); }
   catch (e) { err('error: ' + e.message); err(CODE_USAGE); return 2; }
