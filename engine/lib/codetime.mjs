@@ -16,10 +16,14 @@
 // so that other processes' load does not stretch a block: -5.1 ms on 732.1 ms (-0.7 %, range -2.7 % to +1.3 %) and -7.2 ms on
 // 638.8 ms (-1.1 %, range -5.2 % to +2.9 %). Inside, all three. Two earlier runs at normal priority fell on a saturated machine
 // (blocks of 2.2 s and 3.4 s): their standard error was 11 % and 13 % of a block, so they settle nothing either way.
-// One take after 15 minutes on the fixture dashboard (75,742 samples, a text of 1.37 MB, a line of 22.6 KB), by the clock: 212.8 ms
-// the first time, OVER the 100 ms a take may stall. Its parts: the next profile's start 0.2 ms, the stop 44.8 ms, the parse 10.6 ms,
-// then 157 ms for the compaction (10 to 14 ms alone), the first read of 61 source files and the append. A later take reads no source
-// it already knows: 45.8 ms measured. Open: read the sources outside the timer's turn (NOTES-S1, the hand-off of RUN-b-1366).
+// One take after 15 minutes on the fixture dashboard, by the clock (NOTES-S1). In one turn the first take stalled the server for
+// 212.8 ms (the stop 44.8 ms, the parse 10.6 ms, then 157 ms for the compaction, the first read of 61 source files and the append):
+// OVER the 100 ms a take may stall. So the timer's take has two turns (timeServer). Measured at normal priority with the machine
+// at 23 % CPU (81,453 samples, a text of 1.35 MB, a line of 20.3 KB): the timer's turn 52.8 ms (the next profile's start 0.1 ms,
+// the stop 31.2 ms, the parse 12.8 ms), then the 58 new sources one per round of the event loop (the longest round 3.1 ms), then
+// the second turn 50.5 ms (the compaction and the first append). With the measuring process above normal priority: 12.9 ms,
+// 0.6 ms, 7.6 ms. Both turns under 100 ms. NOT on a saturated machine: there the timer's turn (the same code) took 491.8 ms and
+// the second 293.7 ms, in a run where the use line's own take took 3.8 s against its 0.4 s of the run above.
 // The definitions (PLAN 1.2). A sample is the call stack at one moment, worth its own time delta (the microseconds since the sample
 // before it), so the samples add up to the wall time. self of a function = the samples whose top frame it is; total = the samples that
 // have it anywhere on the stack, once per sample (a recursive function is not counted twice); a line's time = its function's self
