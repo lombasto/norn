@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { asksOwner } from './qshown.mjs';
+import { unanswered } from './qthread.mjs';
 import { record, loadState, kindOfId, kindNamed, RecordError, KINDS, holdOf, laneId, laneName, idNum, NID } from './records.mjs';
 import { ConfigError, metaRoot, fwd, loadMachine, loadProject, expandVars } from './config.mjs';
 import { genAfterPolicy, projectNew, SetupError } from './setup.mjs';
@@ -90,9 +91,12 @@ export const order = (a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b
 // with a project's lane hooks (h = laneHooks(state), stateDir = its state dir) a parked lane whose work shipped or that has no branch left,
 // an unreviewed run of a shipped lane, and a lane ended by a drop, ask nothing (lifecycle.mjs laneAsksOwner). v = the view the item is from: a
 // question answered here and waiting for its home asks nothing (qshown.mjs asksOwner); no view only where none exists (a solo dir has no waits).
+// inbox-thread S4: an owner message in a question's thread that no reply has followed (qthread.mjs unanswered - the rule the gate's wake and
+// the Inbox's `waiting` count read) is OWNER_WROTE, before the home wait: it is the owner's words to the controller, not a pick on this home.
+export const OWNER_WROTE = 'owner wrote: reply in the thread';
 export function controllerTodo(i, h = null, stateDir = null, v = null) {
   const asks = (lane, o) => !h || laneAsksOwner(h, lane(), o);
-  if (i.kind === 'question') return i.state === 'answered' ? 'answered, not applied' : asksOwner(v, i) ? 'open question' : null;
+  if (i.kind === 'question') return unanswered(i).length ? OWNER_WROTE : i.state === 'answered' ? 'answered, not applied' : asksOwner(v, i) ? 'open question' : null;
   if (i.kind === 'lane' && i.state === 'parked') return asks(() => laneName(i.id, stateDir), { parked: true, rec: i }) ? 'parked lane' : null;
   if (i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.kind !== 'interactive') return asks(() => i.data.lane ?? null) ? 'unreviewed run' : null;
   if (i.kind === 'run' && i.state === 'queued' && i.hold && !i.hold.cleared) return 'needs a ruling';   // META-AUTONOMY R1: the fill held it (norn requeue / stop / runs landed)
@@ -113,7 +117,7 @@ export const TOOLS = [
     schema: obj({ project: S.str('project name (optional; this server serves one project)'),
       view: S.str('status (default) | plan: up next, chains, landing next, usage forecast | instructions: the files that steer agents, ~tokens, cost today, hints (read-only) | collide: the open lanes and their collisions, each with the pick of SloppaChoppa | ledger: its last lines (checkin / controller)', { enum: ['status', 'plan', 'instructions', 'collide', 'ledger'] }),
       tail: S.int(1, 40) }), run: status },
-  { name: 'norn_inbox', profiles: CK, description: 'Items for the controller to act on (open / answered-unapplied questions, parked lanes, unreviewed runs) plus a cursor.',
+  { name: 'norn_inbox', profiles: CK, description: `Items for the controller to act on (${OWNER_WROTE}; open / answered-unapplied questions, parked lanes, unreviewed runs) plus a cursor.`,
     schema: obj({ project: S.str(), since_seq: S.int(0), since_runs_seq: S.int(0) }), run: inbox },
   { name: 'norn_records', profiles: CK, description: 'Record rows: questions, decisions, directives, lanes, runs (filter by kind / state / id / lane).',
     schema: obj({ kind: S.str('', { enum: ['question', 'decision', 'directive', 'lane', 'run', 'Q', 'DEC', 'DIR', 'L', 'RUN'] }), state: S.str(), id: S.str(), lane: S.str(), limit: S.int(1, 50) }), run: records },
