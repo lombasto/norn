@@ -512,12 +512,17 @@ export function createDashboard(o) {
     return { runs, beat: () => beat, doing: () => doing, due, why, last };
   }
   const RESOLVED_MAX = 20;   // the Resolved view's newest answered / applied Qs per project
-  // dash-speed S2: one Inbox row per open speed breach (speedwatch.mjs); machine-wide, so on the first project's Inbox only
+  // dash-speed S2: ONE Inbox row while any speed budget is over (speedwatch.mjs): the worst breach, the others listed in it - one row per
+  // budget filled the Inbox badge with 19 rows the owner could not act on; machine-wide, so on the first project's Inbox only
+  const speedWords = b => `${b.route ?? 'The dashboard'} ${b.budget.replace(`${b.route} `, '')} ${b.value}${b.unit === 'n' ? '' : ' ' + b.unit} (budget ${b.limit}${b.unit === 'n' ? '' : ' ' + b.unit})`;
   async function speedRows(p) {
     if (p !== firstP()) return [];
     await speed.ready;
-    return speed.breaches().map(b => ({ type: 'speed', id: 'speed-' + b.budget, project: p.name, budget: b.budget, route: b.route, value: b.value, limit: b.limit, unit: b.unit, since: b.since, created: b.since,
-      title: `${b.route ?? 'The dashboard'} ${b.budget.replace(`${b.route} `, '')} ${b.value}${b.unit === 'n' ? '' : ' ' + b.unit} (budget ${b.limit}${b.unit === 'n' ? '' : ' ' + b.unit}) since ${String(b.since).slice(11, 16)}` }));
+    const w = speed.strip().worst, bs = speed.breaches();
+    if (!w) return [];
+    return [{ type: 'speed', id: 'speed', project: p.name, budget: w.budget, route: w.route, value: w.value, limit: w.limit, unit: w.unit, since: w.since, created: w.since,
+      title: `${speedWords(w)} since ${String(w.since).slice(11, 16)}${bs.length > 1 ? ` and ${bs.length - 1} more budget${bs.length > 2 ? 's' : ''} over` : ''}`,
+      others: bs.filter(b => b.budget !== w.budget).map(speedWords) }];
   }
   async function inbox(p) {
     const s = await stAsync(p), items = Object.values(s.items), out = [];
