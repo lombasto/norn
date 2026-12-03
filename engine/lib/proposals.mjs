@@ -102,7 +102,8 @@ export const queueArgv = (p, s) => ['run', '--queue', '--executor', p.executor |
 
 /**
  * The tick's step (UI redesign 2026-11-20, owner: "the agent plans, then executes"): a lane's plan goes ahead inside its lane, no owner
- * card. Per proposal of an ACTIVE lane (the owner approved the lane; a parked or archived one waits) with nothing live on it, its first
+ * card. Per proposal of an ACTIVE lane (the owner approved the lane; a parked or archived one waits, and so does one held by `norn lane
+ * claim` until the hold ends or is released: the holder works the lane by hand) with nothing live on it, its first
  * open stage is queued (queueArgv: `norn run --queue`); the run's brief marks the stage launched, so the next stage goes when the lane
  * is idle again - one stage at a time, in number order. A stage whose run was withdrawn holds the plan: someone stopped it on purpose,
  * so the rest waits for a ruling (norn proposal rule). o: { cli (args) -> { code, out } (none = nothing is queued), loc (the CLI's
@@ -111,9 +112,10 @@ export const queueArgv = (p, s) => ['run', '--queue', '--executor', p.executor |
  */
 export function tickProposals(state, items, R, { cli = null, loc = ['--state', state], dry = false, ...o } = {}) {
   const xs = Object.values(items), out = [], busy = lane => xs.some(i => i.kind === 'run' && i.data?.lane === lane && ['queued', 'claimed', 'running'].includes(i.state));
+  const held = new Set(heldLanes(items).map(h => h.id));
   for (const p of proposalsOf(items, R, o)) {
     const s = p.stages.find(x => x.state === 'open');
-    if (!s || !p.lane || items[laneId(p.lane, state)]?.state !== 'active' || busy(p.lane) || xs.some(i => i.kind === 'run' && i.state === 'withdrawn' && i.data?.brief && same(i.data.brief, s.brief))) continue;
+    if (!s || !p.lane || items[laneId(p.lane, state)]?.state !== 'active' || held.has(laneId(p.lane, state)) || busy(p.lane) || xs.some(i => i.kind === 'run' && i.state === 'withdrawn' && i.data?.brief && same(i.data.brief, s.brief))) continue;
     if (dry || !cli) { out.push({ lane: p.lane, run: p.run, stage: s.key, act: 'queued', note: `would queue ${s.key} (dry)` }); continue; }
     const r = cli([...queueArgv(p, s), ...loc]), m = r.out.match(new RegExp(`\\b(?:QUEUED|STARTED) (${NID('RUN')})`));
     out.push(r.code === 0 && m ? { lane: p.lane, run: p.run, stage: s.key, act: 'queued', note: `${m[1]} launches ${path.basename(s.brief)} (plan of ${p.run})` }
