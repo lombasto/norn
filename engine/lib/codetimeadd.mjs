@@ -141,7 +141,7 @@ export function addCmd(argv, { out, err, where, now = Date.now() }) {
   let f, w;
   try { f = parse(argv); w = where(f); } catch (e) { return no(e.message); }
   const file = f._[0], asked = path.resolve(f.repo || (w.project?.root ? projectHome(w.project) : process.cwd()));
-  // the long form of the root: a profile names files by their real path, a temp folder may come as an 8.3 short name (CBOELL~1)
+  // the long form of the root: a profile names files by their real path, a temp folder may come as an 8.3 short name (USERNA~1)
   let repo = asked; try { repo = fs.realpathSync.native(asked); } catch { /* no such folder: no frame will lie under it */ }
   let size;
   try { size = fs.statSync(file).size; } catch { return no(`no file ${file}`); /* missing or unreadable: refused, nothing written */ }
