@@ -348,20 +348,16 @@ test('suggest dropped-but-used: a full role lists what a lean what-if drops of i
     standing: S1({ worker: USED({ tools: { Bash: { calls: 40, sessions: 3 }, Skill: { calls: 2, sessions: 2 } }, skills: { 'kestrel-tests': { calls: 2, sessions: 2 } }, subagents: {} }) }) });
   const t = tight.filter(x => x.class === 'dropped-but-used');
   assert.equal(t.length, 1, JSON.stringify(t)); assert.deepEqual([t[0].what, t[0].name, t[0].what_if], ['skill', 'kestrel-tests', null]);
-  assert.match(formatSuggest({ project: 'kestrel', suggest: tight }), /dropped-but-used.*
-.*kestrel-tests/);
+  assert.match(formatSuggest({ project: 'kestrel', suggest: tight }), /dropped-but-used.*\n.*kestrel-tests/);
   assert.deepEqual(suggest({ ...none, standing: S1({ worker: USED({ tools: {}, skills: {}, subagents: {} }) }) }).filter(x => x.class === 'dropped-but-used'), [], 'nothing called, nothing listed');
   assert.deepEqual(suggest({ ...none, standing: S1(undefined) }).filter(x => x.class === 'dropped-but-used'), []);
 });
 
 test('the measured header shows start-up beside turn 1; the text lists the called-but-dropped rows', () => {
   const m = { method: 'm', window_days: 7, roles: [{ key: 'checkin', role: 'checkin', family: 'claude', runs: 230, measured: 230, median_turn1: 38500, median_startup: 58300, median_create1: 1000, median_turns: 14, cache_read: 1e8 }], parts: {} };
-  const txt = formatMeasured(m).join('
-');
-  assert.match(txt, /turn 1 +~38.5k +start-up +~58.3k/);
-  const v = { ...VIEW, measured: m, suggest: [{ id: 'S-d1', class: 'dropped-but-used', role: 'worker', what: 'skill', name: 'superpowers:systematic-debugging', what_if: 'lean', path: null, file: 'launch profile (worker)', head: 'worker: skill superpowers:systematic-debugging', tokens: 0, loads_per_day: 0, saved_per_day: 0, why: 'lean drops it', action: 'keep it', owner_file: false }],
+  const txt = formatMeasured(m).join('\n');
+  assert.match(txt, /turn 1 +~38\.5k +start-up +~58\.3k/);
+  const v = { ...VIEW, measured: m, suggest: [{ id: 'S-d1', class: 'dropped-but-used', role: 'worker', key: 'worker', calls: 1, sessions: 1, of: 191, what: 'skill', name: 'superpowers:systematic-debugging', what_if: 'lean', path: null, file: 'launch profile (worker)', head: 'worker: skill superpowers:systematic-debugging', tokens: 0, loads_per_day: 0, saved_per_day: 0, why: 'lean drops it', action: 'keep it', owner_file: false }],
     findings: [] };
-  assert.match(formatInstructions(v), /Called but dropped[^
-]*
- +worker +skill +superpowers:systematic-debugging +(what-if lean)/);
+  assert.match(formatInstructions(v), /Called but dropped[^\n]*\n +worker +skill +superpowers:systematic-debugging +\(what-if lean\)/);
 });
