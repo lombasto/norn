@@ -42,7 +42,7 @@ const DAY_FILE = /^\d{4}-\d{2}-\d{2}\.json$/;
 /** the window's UTC days, oldest first: today and the 6 before it */
 const windowDays = now => Array.from({ length: TIME_STORE.window_days }, (_, i) => daysBack(now, TIME_STORE.window_days - 1 - i));
 /** a file's text as the profiler hashes the executed source (codetime.mjs: utf-8, BOM dropped, len in UTF-16 units) */
-const contentOf = text => { text = text.replace(/^﻿/, ''); return { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') }; };
+const contentOf = text => { text = text.replace(/^\uFEFF/, ''); return { len: text.length, sha: crypto.createHash('sha1').update(text, 'utf8').digest('hex') }; };
 const newKind = () => ({ profiles: 0, wall_us: 0, idle_us: 0, gc_us: 0, program_us: 0, other_us: 0, own_us: 0, rest_us: 0, counted: true, interval_us: null });
 const newSkipped = () => ({ old_version: 0, torn: 0, stale_content: 0 });
 /** add a function's times at its line: two names on one line (a dense line) share the entry as "a, b" */
@@ -101,7 +101,7 @@ function foldLocked(o, { repo, now }) {
   for (const h of held) {
     const D = day(h.slot.day);
     if (D.v === TIME_STORE.v && D.slots.includes(h.slot.id)) continue;   // a crash after the day was written: its claim is only removed
-    let text = '';
+    let text;
     try { text = fs.readFileSync(h.file, 'utf8'); } catch { continue; /* the claim is gone (removed by hand): nothing to fold */ }
     slots++;
     for (const raw of text.split('\n')) {
