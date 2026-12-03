@@ -231,6 +231,15 @@ function hotWords(t) {
   const share = byCalls ? h.reduce((n, x) => n + x.calls, 0) / t.hot_total.calls : h.reduce((n, x) => n + (x.self_us ?? 0), 0) / Math.max(1, t.hot_total.self_us ?? 0);
   return `- hot (\`norn code rank\`): these ${h.length} functions hold ${Math.round(share * 100)} % of the file's ${byCalls ? 'calls' : 'self time'}: keep them in one module, move the rest: ${h.map(x => `${x.name}:${x.line}`).join(', ')}`;
 }
+// a remove target's title, Scope, body and Done: since when it was never called, who imports it, the checks to run before deleting
+function removeBrief(t) {
+  const n = t.tests_importing.length, tw = n ? `only tests import it: ${join(t.tests_importing)}` : 'nothing imports it';
+  Object.assign(t, { title: `Remove ${t.file}: never called`, scope: [t.file, ...t.tests_importing],
+    body: [`${t.file} has ${t.lines} lines and was never called since ${t.since}, when the use store began (${t.days} days, ${t.runs} runs of ${t.source}; this computer; \`norn code rank\` reads it delete), and ${tw}.`,
+      `- check first: \`norn code graph dependents ${t.file}\` lists ${n ? 'only those tests' : 'nothing'}; \`git log -1 -- ${t.file}\` (a file added this week may not be wired in yet); a caller the graph cannot see (a path built at run time, another repo) keeps it`,
+      `- delete ${t.file}${n ? ', and the tests of it in the files named (a test file that tests nothing else goes too)' : ''}`],
+    done: `${t.file} is gone; \`norn code graph dependents ${t.file}\` has nothing to list; no test imports it; the Tests pass` });
+}
 function dress(t, ctx) {
   const cap = Object.entries(CAPS).map(([m, v]) => `${m} ${v}`).join(', ');
   if (t.kind === 'split') {
@@ -239,14 +248,8 @@ function dress(t, ctx) {
         ...t.groups.map(g => `- move to ${g.to} (a new file; the name is a proposal): ${join(g.symbols)} (${g.lines} lines; ${g.cut} call edges to the rest)${g.importers.length ? `; imported today by ${join(g.importers)}` : ''}`),
         `- stays in ${t.file}: ${join(t.stays.symbols)} (${t.stays.lines} lines)`, ...(t.hot_fns ? [hotWords(t)] : [])],
       done: `${t.groups.map(g => `${join(g.symbols)} live in ${g.to}`).join('; ')}; ${t.file} keeps the rest; every file named imports them from their new file; the Tests pass` });
-  } else if (t.kind === 'remove') {
-    const tw = t.tests_importing.length ? `only tests import it: ${join(t.tests_importing)}` : 'nothing imports it';
-    Object.assign(t, { title: `Remove ${t.file}: never called`, scope: [t.file, ...t.tests_importing],
-      body: [`${t.file} has ${t.lines} lines and was never called since ${t.since}, when the use store began (${t.days} days, ${t.runs} runs of ${t.source}; this computer; \`norn code rank\` reads it delete), and ${tw}.`,
-        `- check first: \`norn code graph dependents ${t.file}\` lists ${t.tests_importing.length ? 'only those tests' : 'nothing'}; \`git log -1 -- ${t.file}\` (a file added this week may not be wired in yet); a caller the graph cannot see (a path built at run time, another repo) keeps it`,
-        `- delete ${t.file}${t.tests_importing.length ? ', and the tests of it in the files named (a test file that tests nothing else goes too)' : ''}`],
-      done: `${t.file} is gone; \`norn code graph dependents ${t.file}\` has nothing to list; no test imports it; the Tests pass` });
-  } else if (t.kind === 'cycle') {
+  } else if (t.kind === 'remove') removeBrief(t);
+  else if (t.kind === 'cycle') {
     Object.assign(t, { title: `Break the import cycle ${t.cycle.join(' -> ')}`, scope: [...new Set([t.edge.from, t.edge.to, t.move.to, ...t.users])],
       body: [`${t.cycle.length} files import each other (${t.edges} import edges inside the cycle). The cheapest edge to cut: ${t.edge.from}:${t.edge.line} imports ${t.edge.to}, for ${t.symbols.length ? join(t.symbols) : 'no symbol the graph sees (a side-effect import, or a dead one: check it, then drop it)'}.`,
         `- move ${join(t.move.symbols) || '(nothing)'} from ${t.edge.to} to ${t.move.to}${t.move.new_file ? ' (a new file both import; the name is a proposal)' : ` (only ${t.edge.from} uses ${t.move.symbols.length === 1 ? 'it' : 'them'})`}${t.users.length ? `; also imported by ${join(t.users)}` : ''}`],
@@ -264,7 +267,23 @@ function dress(t, ctx) {
   return t;
 }
 
-// ---------- the ranked list ----------
+// ---------- the ranked list (docs/code-rank.md): only one of the graph's commit; "not measured" (use null) is never read ----------
+/** the stored rank (injected: tests) -> { R: Rank | null, use_na: why it is not read | null } */
+async function rankAt(rank, state, g) {
+  let R = rank;
+  if (R === undefined) try { R = state ? await readRank(state) : null; } catch (e) { return { R: null, use_na: `unreadable rank.json: ${e.message}` }; }
+  const use_na = !R ? 'no rank.json (`norn code rank --write` writes it)' : !g.stamp.commit.startsWith(R.commit) ? `the rank is of ${R.commit}, the graph of ${g.stamp.commit.slice(0, 12)}` : null;
+  return { R: use_na ? null : R, use_na };
+}
+/** the rank's measured rows by graph path */
+const rankRows = (R, g) => new Map((R?.rows || []).filter(x => x.use).map(x => [g.prefix + x.file, x]));
+/** a candidate's tier: 0 the targets of a hot file (a cycle: any of its files), 1 every remove, 2 the rest; no rank: all 2, today's order */
+function tierOf(rows) {
+  const hot = f => { const x = rows.get(f); return !!x && (x.use.step >= RANK.hot_step || (x.time?.share ?? 0) >= RANK.hot_time_share); };
+  return c => (c.kind === 'remove' ? 1 : (c.cycle ?? [c.file]).some(hot) ? 0 : 2);
+}
+/** a split file's rank row -> { hot_fns, hot_total } when it reads split, else {} */
+const hotOf = x => (x?.readings.includes('split') && x.hot_fns.length ? { hot_fns: x.hot_fns.map(([name, line, calls, self_us]) => ({ name, line, calls, self_us })), hot_total: { calls: x.use.calls, self_us: x.time?.self_us ?? null } } : {});
 /**
  * refactorTargets({ state, repo, top, graph?, read?, signals?, impact?, tool?, text? }) -> Promise<{ at, basis: 'inferred', stamp, limits,
  * rank_na?, targets: [Target], na: [{ kind, file, why }], judged }>. graph / read ({ symbols, callers, references }) / signals / impact /
@@ -273,10 +292,7 @@ function dress(t, ctx) {
 export async function refactorTargets({ state, repo, top = TARGET_LIMITS.top, graph, read, signals, impact, tool, text, rank } = {}) {
   const g = graph ?? graphAt({ state, repo });
   if (!g.ok) return { ok: false, why: g.why };
-  let R = rank, use_na = null;
-  if (R === undefined) try { R = state ? await readRank(state) : null; } catch (e) { R = null; use_na = `unreadable rank.json: ${e.message}`; }
-  if (!use_na) use_na = !R ? 'no rank.json (`norn code rank --write` writes it)' : !g.stamp.commit.startsWith(R.commit) ? `the rank is of ${R.commit}, the graph of ${g.stamp.commit.slice(0, 12)}` : null;
-  if (use_na) R = null;
+  const { R, use_na } = await rankAt(rank, state, g);
   let s = signals, sWhy = null;
   if (s === undefined) try { s = readSignals(state); } catch (e) { s = null; sWhy = `unreadable signals: ${e.message}`; }
   const im = impact !== undefined ? impact : state ? readJsonS(path.join(state, 'tests', IMPACT_FILE)) : null;
@@ -288,10 +304,7 @@ export async function refactorTargets({ state, repo, top = TARGET_LIMITS.top, gr
   const rankOf = f => (rank_na ? null : s.files?.[rel(f)]?.fix_first ?? null);
   const why = f => rank_na ?? (s.files?.[rel(f)] ? 'n/a in the signals' : 'not in the signals index');
   const byFile = new Map(files.map(x => [x.file, x]));
-  // the rank's rows (project paths): "not measured" (use null) is never a remove nor a hot function; a hot file's targets come before every remove
-  const rows = new Map((R?.rows || []).filter(x => x.use).map(x => [g.prefix + x.file, x]));
-  const hot = f => { const x = rows.get(f); return !!x && (x.use.step >= RANK.hot_step || (x.time?.share ?? 0) >= RANK.hot_time_share); };
-  const tier = c => (c.kind === 'remove' ? 1 : (c.cycle ?? [c.file]).some(hot) ? 0 : 2);
+  const rows = rankRows(R, g), tier = tierOf(rows);
   const cands = [
     ...files.filter(x => x.lines > FILE_CAP.lines).map(x => ({ kind: 'split', file: x.file, lines: x.lines, rank: rankOf(x.file), na: why(x.file) })),
     ...cycles(g).cycles.filter(cy => cy.every(f => byFile.has(f))).map(cy => { const rs = cy.map(rankOf).filter(r => r !== null); return { kind: 'cycle', file: cy[0], cycle: cy, lines: cy.reduce((n, f) => n + byFile.get(f).lines, 0), rank: rs.length ? Math.max(...rs) : null, na: why(cy[0]) }; }),
@@ -310,8 +323,7 @@ export async function refactorTargets({ state, repo, top = TARGET_LIMITS.top, gr
     if (r.na) { na.push({ kind: c.kind, file: rel(c.file), why: r.na }); continue; }
     const ts = Array.isArray(r) ? r.sort((a, b) => b.excess - a.excess || a.line - b.line) : [r], more = ts.length - TARGET_LIMITS.per_file;
     if (more > 0) ts[TARGET_LIMITS.per_file - 1].more = more;
-    const h = c.kind === 'split' ? rows.get(c.file) : null;
-    const hotFns = h?.readings.includes('split') && h.hot_fns.length ? { hot_fns: h.hot_fns.map(([name, line, calls, self_us]) => ({ name, line, calls, self_us })), hot_total: { calls: h.use.calls, self_us: h.time?.self_us ?? null } } : {};
+    const hotFns = c.kind === 'split' ? hotOf(rows.get(c.file)) : {};
     for (const t of ts.slice(0, TARGET_LIMITS.per_file)) out.push(dress({ ...t, ...hotFns, rank: c.rank, ...(c.rank === null ? { rank_na: c.na } : {}) }, ctx));
   }
   return { at: new Date().toISOString(), basis: 'inferred', stamp, limits: TARGET_LIMITS, ...(rank_na ? { rank_na } : {}), targets: out.slice(0, top), na, judged, candidates: cands.length };
