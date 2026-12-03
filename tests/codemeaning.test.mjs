@@ -51,8 +51,8 @@ test('meaningOf: called_by groups the importers by the map\'s areas (most files 
   const d = mkTmp('meta-meaning-'), repo = path.join(d, 'repo'); fs.mkdirSync(path.join(repo, 'engine', 'lib'), { recursive: true });
   const T = '// The queue.\nexport function a() {}\n';
   fs.writeFileSync(path.join(repo, 'engine', 'lib', 'q.mjs'), T);
-  for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x']]) execFileSync('git', ['-C', repo, ...a]);
-  const sha = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), Q = 'engine/lib/q.mjs';
+  for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x']]) execFileSync('git', ['-C', repo, ...a], { windowsHide: true });
+  const sha = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim(), Q = 'engine/lib/q.mjs';
   const importers = ['engine/lib/b.mjs', 'engine/lib/c.mjs', 'engine/dash/p.mjs', 'engine/dash/q.mjs', 'engine/dash/r.mjs', 'tests/a.test.mjs', 'x.mjs', 'docs/t/a.mjs', 'one/a.mjs', 'two/a.mjs', 'three/a.mjs'];
   const g = G([...importers.map(f => [f, Q]), [Q, 'engine/lib/z.mjs']]);
   const defs = [def('a', 2, 9), def('inner', 3, 4), def('Shape', 10, 20, { kind: 'class' }), def('area', 11, 12, { kind: 'method' }), def('_hidden', 21, 22, { exported: false }),
@@ -85,7 +85,7 @@ test('norn code meaning <file> [--json] prints the header, its source line, what
   const d = mkTmp('meta-meaning-cli-'), repo = path.join(d, 'repo'), state = path.join(d, 'state'); fs.mkdirSync(path.join(repo, 'lib'), { recursive: true });
   fs.writeFileSync(path.join(repo, 'lib', 'a.mjs'), '// The thing a is for.\n// It does one job.\nexport function a() {}\n');
   fs.writeFileSync(path.join(repo, 'lib', 'b.mjs'), 'export function b() {}\n');
-  for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x']]) execFileSync('git', ['-C', repo, ...a]);
+  for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'x']]) execFileSync('git', ['-C', repo, ...a], { windowsHide: true });
   const run = async argv => { const out = [], err = []; const code = await codeCmd(['meaning', ...argv, '--repo', repo, '--state', state], { out: s => out.push(s), err: s => err.push(s), where: f => ({ state: f.state, repo: f.repo }) }); return { code, out: out.join('\n'), err: err.join('\n') }; };
   const t = await run(['lib/a.mjs']);
   assert.equal(t.code, 0, t.err);
