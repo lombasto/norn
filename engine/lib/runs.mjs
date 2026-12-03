@@ -411,7 +411,10 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
     why += said;   // supervisor-trace S1: what node said on the way down
     // RM-a-90: a supervisor gone with no word from node was killed from outside (a tree kill of a reused parent pid): external, as an exit 143
     const external = cause === 'gone' && !said.startsWith('; boot:');
-    if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), ...(external ? { external_term: true } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started }) })) lost.push(it.id);
+    const ln = it.data.launcher, lg = Number.isInteger(ln?.pid) ? gone(ln.pid) : undefined;   // outside-kills S1: gone by this sweep (a live pid may be a reuse)
+    if (lg) why += `; its launcher pid ${ln.pid} (${ln.verb ?? '?'}) gone too`;
+    if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), ...(external ? { external_term: true } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started,
+      launcher: ln ? { ...ln, gone: lg } : undefined, died_with_launcher: external && lg ? true : undefined }) })) lost.push(it.id);
   }
   return lost;
 }
@@ -459,7 +462,8 @@ export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
     const ev = endEvidence(state, it);   // the end its supervisor could not record, else a crash
     if (ev) { if (endFromEvidence(state, it, ev)) out.push(it.id); continue; }
     const why = `lost: ${it.lost?.why ?? 'no heartbeat'}; supervisor and executor gone, no end record`;
-    if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause, external_term: it.lost?.external_term }) } })) continue;
+    if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause, external_term: it.lost?.external_term,
+      launcher: it.lost?.launcher, died_with_launcher: it.lost?.died_with_launcher }) } })) continue;
     try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ }
     dropEmptyBoot(state, it);
     out.push(it.id);
@@ -668,6 +672,13 @@ export function notesWarnings(o) {
 // base..end.head. Only the start record has it (a queue record's HEAD is not the start's). No worktree or no git: absent.
 const startBase = o => (o.worktree && headOf(o.worktree)?.sha) || undefined;
 // the RUN start fields of spec o (a queue record keeps the same fields)
+// outside-kills S1 (DEC-a-928): the start record names the process that started the supervisor - its pid, its verb (norn's subcommand,
+// else its script: supervisor / tick) and parent run; a detached `norn fill` adds the command that asked for it (META_FILL_FOR verb:pid).
+// The sweep's lost / end record then says whether that launcher was gone too (a tree kill of the launching command took the run with it)
+const launcherOf = () => {
+  const [script, verb] = process.argv.slice(1), own = path.basename(script || '', '.mjs');
+  return drop({ pid: process.pid, verb: own === 'norn' ? verb : own, parent_run: process.env.META_RUN_ID, for: process.env.META_FILL_FOR });
+};
 const startFields = (o, info) => ({
   kind: o.kind || info.kind, executor: o.executor, project: o.project, lane: o.lane, stage: o.stage, round: o.round,
   agent: o.agent, model: o.model, effort: o.effort, worktree: o.worktree, brief: o.brief, notes: o.notes });
@@ -975,7 +986,7 @@ export function startRun(o) {
     const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];   // META-DOD 1: policy.dod.ready warn
     // WORK-SIZING S1: the context marks the run starts under, on its record (enforcement still reads the live policy: ctxlimit.mjs)
     const ctx_marks = info.harness === 'claude' || info.harness === 'fake' ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
-    const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...dw, log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
+    const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
     const run = ev.id;
     lock.refresh({ run });
     fs.mkdirSync(path.join(o.state, 'hb'), { recursive: true });
