@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { discover, lineDates, paragraphs, statedDates, confirmations, suggest, instructionsView, applySuggestion, lineAges, sectionsOf } from '../engine/lib/instructions.mjs';
+import { discover, lineDates, paragraphs, statedDates, confirmations, instructionsView, applySuggestion, lineAges, sectionsOf } from '../engine/lib/instructions.mjs';
 import { cliPlan } from '../engine/lib/chatact.mjs';
 
 after(cleanTmp);
