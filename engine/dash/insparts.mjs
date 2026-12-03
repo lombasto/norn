@@ -85,6 +85,11 @@ export function contextNumbers(v) {
     { n: tk(v.total), label: `tokens loaded today by ${v.sessions ?? 0} sessions${each ? ` (${tk(Math.round(each))} each)` : ''}`, ...loadMark(each) },
     pct === null ? { n: '-', label: 'check-in load: no trend yet' } : { n: `${pct > 0 ? '+' : ''}${pct} %`, label: `check-in load since ${pts[0].day}`, mark: pct < 0 ? 'shrinking' : pct > 0 ? 'growing' : 'flat', cls: pct < 0 ? 'ok' : pct > 0 ? 'warn' : 'idle' }];
 }
+/** a part of turn 1 in words: whole per cent, under 1 % "<1 %", no total "" */
+export const pctOf = (n, total) => { if (!(total > 0)) return ''; const p = 100 * (n || 0) / total; return p > 0 && p < 1 ? '<1 %' : `${Math.round(p)} %`; };
+// context-breakdown S1: in a fixed category (standing.mjs PARTS ours: false, the harness base) a launch switch still drops a tool schema
+// (--tools / --disallowedTools; splitParts names it "tool <name>"); the system prompt, the identity, a message block, the rest: none
+export const switchDrops = item => /^tool /.test(String(item?.name ?? ''));
 /**
  * the skills list and each MCP server as one Per file row, from the measured first request of each role (standing.mjs parts: no file
  * to open, so Norn knows their load only where a session was measured) -> [{ key, name, kind: skills | mcp, tokens (the most one role

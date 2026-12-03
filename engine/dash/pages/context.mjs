@@ -6,7 +6,7 @@
 import { esc, fin, dash, int, plural, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
 import { bars, stack, board, nornChart } from '../widgets.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
-import { INS_CAPS, LADDER_ORDER, LADDER_STATES, CONTEXT_SUBS, contextNumbers, standingRows, perDay, worstFiles, measuredRows } from '../insparts.mjs';
+import { INS_CAPS, LADDER_ORDER, LADDER_STATES, CONTEXT_SUBS, contextNumbers, standingRows, perDay, worstFiles, measuredRows, pctOf, switchDrops } from '../insparts.mjs';
 import { diffBlock } from '../diffview.mjs';
 import { SEV_CHIP, baseName, auditCard, enforceCard } from '../cards.mjs';
 
@@ -225,15 +225,30 @@ function insCheckins(days) {
 // memory switch per role (policy.launch.memory). Parts in the REPORT's order; Norn's prompt, the agents list and the prompt follow.
 const LOAD_ROLES = [['chat', 'controller / chat'], ['checkin', 'check-ins'], ['worker', 'workers'], ['merge', 'merge runs']];
 const PART_ORDER = ['base', 'plugins', 'memory', 'skills', 'claude_md', 'hooks', 'agent', 'mcp', 'norn', 'agents', 'prompt'];
+const partLabel = x => (x.ours === false ? `${x.label} (fixed)` : x.label);
+// context-breakdown S1: a role's row opens into its categories, each into its items (name, tokens, share of turn 1) - the items the
+// summary answer already carries (measured.parts[role].parts[].items), so no part to load. A fixed category names the items a launch
+// switch can still drop (insparts switchDrops). A list, not a table, and long names wrap: no sideways scroll at 390 px.
+function loadItems(role, s) {
+  const cats = [...(s.parts || [])].filter(p => p.tokens > 0 || p.items?.length).sort((a, b) => PART_ORDER.indexOf(a.key) - PART_ORDER.indexOf(b.key));
+  const n = cats.reduce((k, p) => k + (p.items?.length || 0), 0), share = v => esc(pctOf(v, s.total));
+  const li = cats.map(p => {
+    const xs = p.items || [], fixed = p.ours === false, drop = fixed ? xs.filter(switchDrops) : [];
+    const note = fixed ? `<div class="small mute">${drop.length ? `fixed: a switch can still drop ${int(drop.length)} of its ${int(xs.length)} items: ${esc(drop.map(x => x.name).join(', '))}` : 'fixed: no switch drops any of its items'}</div>` : '';
+    const items = xs.map(x => `<li data-item="${esc(x.name)}"><span class="ctxname">${esc(x.name)}</span> <span class="mute">${tk(x.tokens)} · ${share(x.tokens)}</span>${fixed ? ` ${switchDrops(x) ? chip('ok', 'switch can drop') : chip('idle', 'no switch')}` : ''}</li>`).join('');
+    return `<li><details data-part="${esc(p.key)}"><summary>${esc(partLabel(p))} <span class="small mute">${tk(p.tokens)} · ${share(p.tokens)} · ${plural(xs.length, 'item')}</span></summary>${note}<ul class="small" style="margin:2px 0 6px;padding-left:18px">${items || '<li class="mute">no item named</li>'}</ul></details></li>`;
+  }).join('');
+  return `<details class="ctxitems" id="ctx-items-${esc(role)}"><summary class="small">${int(n)} items in ${int(cats.length)} categories <span class="mute">(name, tokens, share of turn 1)</span></summary><ul class="small" style="margin:2px 0;padding-left:14px;list-style:none;overflow-wrap:anywhere">${li}</ul></details>`;
+}
 function insLoads(d) {
   const ps = d.measured?.parts || {}, mem = d.managed?.memory || {};
   const li = LOAD_ROLES.map(([role, name]) => {
     const s = ps[role], sw = mem[role] ? chip(mem[role] === 'on' ? 'warn' : 'ok', `memory ${mem[role]}`) : '';
-    const segs = s ? [...(s.parts || [])].sort((a, b) => PART_ORDER.indexOf(a.key) - PART_ORDER.indexOf(b.key)).map(x => ({ key: x.key, label: x.ours === false ? `${x.label} (fixed)` : x.label, value: x.tokens })) : [];
+    const segs = s ? [...(s.parts || [])].sort((a, b) => PART_ORDER.indexOf(a.key) - PART_ORDER.indexOf(b.key)).map(x => ({ key: x.key, label: partLabel(x), value: x.tokens })) : [];
     return `<li class="insload"><div><b>${esc(name)}</b> ${sw} ${s ? `<span class="mute small">${tk(s.total)} tokens · ${esc(s.run)}</span>` : ''}</div>
-      ${s ? stack(segs, { fmt: tk }) : `<div class="small mute">no session measured in the last ${int(d.measured?.window_days ?? 7)} days</div>`}</li>`;
+      ${s ? `${stack(segs, { fmt: tk })}${loadItems(role, s)}` : `<div class="small mute">no session measured in the last ${int(d.measured?.window_days ?? 7)} days</div>`}</li>`;
   }).join('');
-  return `<div class="tablecard" id="ins-loads"><h3>What one session loads <span class="mute small">before any work, per role · the newest measured first request · memory on / off = the launch switch (policy.launch.memory)</span></h3><ul class="insloads">${li}</ul></div>`;
+  return `<div class="tablecard" id="ins-loads"><h3>What one session loads <span class="mute small">before any work, per role · the newest measured first request (tap a role's items for each category) · memory on / off = the launch switch (policy.launch.memory)</span></h3><ul class="insloads">${li}</ul></div>`;
 }
 // META-TEND P1-VISUAL (REPORT 5.3 view 5): memory - the 200-line / 25 KB gauge, MEMORY.md -> topic files, entries in no index, broken links
 // the MEMORY.md gauge (% of its load limit; over = full + red): Instructions' memory card and the head of the Docs Memory group
