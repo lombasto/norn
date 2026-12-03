@@ -6,7 +6,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import cp from 'node:child_process';
 import { fixture } from './helpers/dash-fixture.mjs';
+import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { speedwatch, countsOf, cmdOf } from '../engine/dash/speedwatch.mjs';
+import { snap, newSnap, readTextA, key } from '../engine/lib/fsnap.mjs';
 
 const MIN = 60000;
 const loopBreach = vs => vs.filter(v => v.over && v.budget.startsWith('loop_'));
@@ -55,5 +59,40 @@ test('a restarted dashboard reads its open breach back from dash-speed.jsonl', a
     const sp = (await f.get('/api/strip?project=kestrel')).data.speed;
     assert.deepEqual([sp.state, sp.worst.route, sp.worst.value, sp.worst.limit], ['slow', '/api/lanes', 2300, 200]);
     assert.ok((await f.get('/api/inbox?project=kestrel')).data.items.some(i => i.type === 'speed' && i.title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms)')));
+  } finally { await f.done(); }
+});
+
+// S13: the census names what the counts count. A request (its snapshot) that starts a process, reads one log on fs.promises and one
+// sync, and reads another file sync: /api/speed's census lists the command, both log paths (the sync one marked) and the sync file,
+// each with its number of times over the judged answers (a path's first answer is the warm-up: not listed, as it is not counted)
+test('the census names each start (its command) and each log read (its path, a sync read marked), top 10 per route', async () => {
+  const dir = mkTmp('speed-census-'), log = path.join(dir, 'records.jsonl'), log2 = path.join(dir, 'mail.jsonl'), cfg = path.join(dir, 'home.json');
+  for (const f of [log, log2, cfg]) fs.writeFileSync(f, '{}\n');
+  const sw = speedwatch({ file: null, evalMs: 0 });
+  try {
+    const ask = () => snap.run(newSnap(), async () => {
+      await new Promise(ok => cp.spawn(process.execPath, ['-e', '0'], { windowsHide: true }).on('exit', ok));
+      await readTextA(log); fs.readFileSync(log2, 'utf8'); fs.readFileSync(cfg, 'utf8');
+      const c = countsOf(snap.getStore());
+      sw.answer('/api/strip', { ms: 1, bytes: 10, ...c });
+      return c;
+    });
+    await ask();   // the warm-up
+    const c = await ask(); await ask();
+    assert.deepEqual([c.starts, c.log_reads], [1, 2], 'a sync read of a log is a log read');
+    const v = sw.view(), k = v.census['/api/strip'], exe = path.basename(process.execPath).replace(/\.exe$/i, '');
+    assert.deepEqual(k, { answers: 2, starts: [{ cmd: `${exe} -e`, n: 2 }], log_reads: [{ path: key(log), n: 2 }, { path: 'sync ' + log2, n: 2 }], sync_reads: [{ path: cfg, n: 2 }] });
+    assert.deepEqual(v.budgets.filter(b => b.route === '/api/strip' && /starts|log_reads/.test(b.budget)).map(b => b.value), [1, 2]);
+    fs.readFileSync(cfg, 'utf8');   // outside a request: not kept
+    assert.equal(cmdOf({ spawnfile: 'C:\\Program Files\\Git\\cmd\\git.exe', spawnargs: ['git', '-C', 'C:\\repo', 'rev-parse', 'HEAD'] }), 'git rev-parse');
+    assert.equal(cmdOf({ spawnfile: '/usr/bin/node', spawnargs: ['node', '/r/engine/bin/norn.mjs', 'deliverables', '--json'] }), 'node norn.mjs deliverables');
+  } finally { await sw.stop(); cleanTmp(); }
+});
+
+test('GET /api/speed carries the census: a budget route with no start and no log read has no entry', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } });
+  try {
+    for (let i = 0; i < 2; i++) assert.equal((await f.get('/api/strip?project=kestrel')).status, 200);
+    assert.deepEqual((await f.get('/api/speed')).data.census, {});
   } finally { await f.done(); }
 });
