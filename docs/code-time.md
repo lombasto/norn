@@ -86,11 +86,12 @@ its own.
 ## The readers (never fold, never write)
 
 ```js
-import { TIME_STORE, timeFoldable, foldTime, timeAt, timeFile } from '<norn>/engine/lib/codetimestore.mjs';
+import { TIME_STORE, timeFoldable, foldTime, timeAt, timeTop, timeFile } from '<norn>/engine/lib/codetimestore.mjs';
 TIME_STORE                                 // { v: 1, keep_days: 30, window_days: 7, max_bytes: 20 * 1024 * 1024, top: 20 }
 timeFoldable(state, now)                   // -> the number of slots a fold would take now
 foldTime({ state, repo, now })             // -> { ok, slots, profiles, skipped: { old_version, torn, stale_content }, days_dropped, lines_dropped: [days], as_of }
 timeAt({ state, now })                     // sync -> Time | { ok: false, why }
+await timeTop({ state, now })              // fs.promises only (the Code page's Outliers) -> Time with fns cut to TIME_STORE.top | { ok: false, why }
 await timeFile({ state, repo, file, now }) // fs.promises only (a request path) -> FileTime
 ```
 
