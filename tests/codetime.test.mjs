@@ -137,7 +137,8 @@ test('a profile that sampled a regular expression is not lost: Node writes its n
 test('an interval\'s take reads no source file in the timer\'s turn and none synchronously after it; its line still names the executed source', TIMED, () => {
   const L = useLayout({ prefix: 'meta-ct-' }), r = part('turns', countedEnv(L, { CT_STATE: L.state })), lines = timeLines(L.state);
   assert.deepEqual([r.out?.timing, r.out?.sync], [true, { turn: 0, later: 0 }], r.said);
-  assert.equal(lines.length, 1, r.said);
+  // the first line is the interval's (the child waited for it); the exit's take may add one (the use line's own take at the exit is busy time)
+  assert.ok(lines.length >= 1, r.said);
   assert.ok(lines[0].files[HERE]?.f.some(([n, , self]) => n === 'spin' && self >= 100e3), JSON.stringify(lines[0].files[HERE]));
   assert.deepEqual([lines[0].files[HERE].len, lines[0].files[HERE].sha], Object.values(hashOf(fs.readFileSync(SELF, 'utf8'))));
 });
