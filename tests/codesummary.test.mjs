@@ -31,7 +31,7 @@ const input = (files = base(), edges = EDGES, o = {}) => areaInput({ graph: G(fi
 test('SUMMARY is frozen with the stated limits; the policy table has a summary class', () => {
   assert.deepEqual({ ...SUMMARY }, { v: 1, head_chars: 600, max_words: 120, max_exports: 12, every_days: 7, max_input_tokens: 90000 });
   assert.ok(Object.isFrozen(SUMMARY));
-  assert.deepEqual(POLICY_DEFAULTS.executors.summary, { executor: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' });
+  assert.deepEqual(POLICY_DEFAULTS.executors.summary, { executor: 'runner', model: 'claude-sonnet-5-5', effort: 'medium' });
 });
 
 test('areaInput (1): a marker in a function body is not in the input; a marker in the header is; tests are not files of the area', () => {

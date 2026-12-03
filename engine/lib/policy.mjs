@@ -55,7 +55,7 @@ export const POLICY_DEFAULTS={
   executors:{implementation:ex('auto','',''),critical_implementation:ex('implementer',OPUS,'high'),review:ex('codex-sol',SOL,'medium'),
     diagnosis:ex('codex-sol',SOL,'medium'),planning:ex('planner',OPUS,'xhigh'),chores:ex('auto','',''),passfail:ex('auto','',''),
     images:ex('codex-sol',SOL,'medium'),docs:ex('runner',CHEAP,'medium'),
-    summary:ex('claude',CHEAP,'medium')},   // code-heat S10 (owner DEC-b-199: Sonnet 5.5 medium): the area summaries' one call without tools (codesummary.mjs summaryRoute)
+    summary:ex('runner',CHEAP,'medium')},   // code-heat S10 (owner DEC-b-199: Sonnet 5.5 medium): the area summaries' one call without tools (codesummary.mjs summaryRoute); not a work class: no Settings row, no worker floor, no allowed-classes check
   allowed_classes:{},
   critical_lanes:[],critical_effort:'high',
   fallbacks:{claude_over_guard:'codex-astra',codex_down:'implementer',fable_unavailable:'opus-xhigh'},
@@ -496,8 +496,8 @@ function applySettingsRaw(b,changes,extra={}){const all=settingsFor(extra),pv=ex
   for(const [k,v] of Object.entries(changes)){const s=all.find(x=>x.key===k);if(!s)throw fail('Unknown setting '+k);check(s,v);setPath(out,k,v);}
   if(out.max_astra>out.max_codex||out.max_sol>out.max_codex)throw fail('Astra and Sol caps must fit inside the Codex total');
   {const sp=sharesProblem(out);if(sp)throw fail(`Capacity: ${sp}`);}
-  for(const [k,e] of Object.entries(out.policy.executors)){const ok=allowedClasses(out.policy,e.executor,pv);
-    if(!ok.includes(k))throw fail(`${e.executor} is not allowed to do ${(WORK_CLASSES[k]??k).toLowerCase()} work (its allowed classes: ${ok.join(', ')||'none'}) - pick another executor or widen ${e.executor}'s allowed classes first`);}
+  for(const [k,e] of Object.entries(out.policy.executors)){const ok=allowedClasses(out.policy,e.executor,pv);   // allowed_classes govern the work classes; the summary row is one call without tools (codesummary.mjs)
+    if(Object.hasOwn(WORK_CLASSES,k)&&!ok.includes(k))throw fail(`${e.executor} is not allowed to do ${(WORK_CLASSES[k]??k).toLowerCase()} work (its allowed classes: ${ok.join(', ')||'none'}) - pick another executor or widen ${e.executor}'s allowed classes first`);}
   {const rd=String(out.policy.slop?.voice_reader??'default').split(' ')[0];   // the second voice's named reader: a known executor allowed to do review (voice.mjs voiceRoute never routes another)
     if(rd!=='default'){if(![...rankNames(pv,extra),...Object.keys(BUILTIN)].includes(rd))throw fail(`policy.slop.voice_reader: ${rd} is not an executor of this project`);
       const ok=allowedClasses(out.policy,rd,pv);if(!ok.includes('review'))throw fail(`policy.slop.voice_reader: ${rd} is not allowed to do review work (its allowed classes: ${ok.join(', ')||'none'}) - pick another reader or widen ${rd}'s allowed classes first`);}}
@@ -517,7 +517,7 @@ export function belowFloor(m){const f=floorOf(m);if(!f)return [];const v=withDef
     if(claude&&f.effort&&effortBelow(val,f.effort))out.push({key,kind:'effort',value:val,to:f.effort});};
   model('claude_model',v.claude_model);effort('claude_effort',v.claude_effort,v.claude_model);
   model('policy.checkin.merge_model',p.checkin.merge_model);effort('policy.checkin.merge_effort',p.checkin.merge_effort,p.checkin.merge_model);
-  for(const [k,e] of Object.entries(p.executors)){model(`policy.executors.${k}.model`,e.model);effort(`policy.executors.${k}.effort`,e.effort,e.model,e.executor);}
+  for(const [k,e] of Object.entries(p.executors).filter(([c])=>Object.hasOwn(WORK_CLASSES,c))){model(`policy.executors.${k}.model`,e.model);effort(`policy.executors.${k}.effort`,e.effort,e.model,e.executor);}
   effort('policy.critical_effort',p.critical_effort);effort('policy.iteration.escalation_effort',p.iteration.escalation_effort);
   return out;}
 /** the check-in settings of merged view `m` below CHECKIN_FLOOR (floor.mjs checkinBelow): [{ key, kind, value, to, text }] */

@@ -53,7 +53,9 @@ cut silently.
 ## The call
 
 One model call, no tools, through the second voice's route and launcher (engine/lib/slop/voice.mjs `voiceRoute`, `askVoice`), at the
-policy table's work class `summary` (`policy.executors.summary`; default Sonnet 5.5 at medium effort, the owner's pick, DEC-b-199). The
+policy table's row `summary` (`policy.executors.summary` in the project's policy; default the runner role on claude at Sonnet 5.5,
+medium effort: the owner's pick, DEC-b-199). It is not a work class: no Settings row, no worker floor, no allowed-classes check (one call
+without tools, like the voice). The route takes that row in place of the voice's first (review) row. The
 prompt asks for at most `max_words` words in three parts, one sentence a line, each line starting with `for:`, `owns:` or `callers:`,
 every sentence ending with its sources as `[path:from-to]`, no number outside the sources, no praise, plain words.
 
