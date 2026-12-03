@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { inbox } from '../engine/dash/pages/inbox.mjs';
+import { needsYou } from '../engine/dash/terms.mjs';
 
 const MIN = 60000;
 const loopBreach = vs => vs.filter(v => v.over && v.budget.startsWith('loop_'));
@@ -60,7 +61,7 @@ test('a restarted dashboard reads its open breach back from dash-speed.jsonl', a
   } finally { await f.done(); }
 });
 
-test('two open breaches are ONE Inbox row (the worst, the other folded in it), and the Inbox page draws it', async () => {
+test('two open breaches are ONE Inbox row (the worst, the other folded in it), not counted in the badge, and the Inbox page draws it', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0 } });
   try {
     const at = new Date().toISOString(), row = (budget, route, value, limit) => JSON.stringify({ ev: 'open', at, budget, route, value, limit, unit: 'ms', since: at });
@@ -70,6 +71,9 @@ test('two open breaches are ONE Inbox row (the worst, the other folded in it), a
     assert.equal(items.length, 1, JSON.stringify(items));
     assert.ok(items[0].title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms)') && items[0].title.endsWith('and 1 more budget over'), items[0].title);
     assert.deepEqual(items[0].others, ['/api/strip max_ms 1500 ms (budget 1000 ms)']);
+    const ib = (await f.get('/api/inbox?project=kestrel')).data;
+    assert.equal(ib.needs_you, needsYou(ib.items.filter(i => i.type !== 'speed')), 'the speed row asks nothing: not in the badge');
+    assert.equal(needsYou(items), 0);
     const html = inbox({ items }, { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) });
     assert.match(html, /id="inbox-speed"/); assert.match(html, /\/api\/strip max_ms 1500 ms/); assert.doesNotMatch(html, /id="inbox-clear"/);
   } finally { await f.done(); }
