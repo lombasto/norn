@@ -3,6 +3,7 @@
 // derive them). W1: `norn collide plan` judges one intent per run, so it names the 3 pairs the one-intent-per-lane judge missed
 // (usage-context S2 / standing-context S1, runs-look S1 / usage-context S2, chat-reads S0 / inbox-thread S4); a family's place is its
 // first queue time, so re-queueing every run once changes no pair and no place. The records are written as the launcher writes them.
+// reads: engine/lib/intents.mjs, engine/lib/collide.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
