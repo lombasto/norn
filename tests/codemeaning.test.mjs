@@ -36,8 +36,10 @@ test('headerOf: a marker inside a function body is never in the header text', ()
   assert.doesNotMatch(headerOf(js, 'javascript').text, new RegExp(MARK));
   const py = `"""What it is for."""\n\ndef a():\n    # ${MARK}\n    """${MARK}"""\n`;
   assert.doesNotMatch(headerOf(py, 'python').text, new RegExp(MARK));
-  const unclosed = `/* What it is for.\nfunction f() { /* ${MARK} */ }\n`;
-  assert.doesNotMatch(headerOf(unclosed, 'javascript')?.text ?? '', new RegExp(MARK), 'a block ends at its first */');
+  const two = `/* What it is for. */\nfunction f() {\n  /* ${MARK} */\n}\n`;
+  assert.deepEqual(headerOf(two, 'javascript'), { from: 1, to: 1, text: 'What it is for.' }, 'a block ends at its first */');
+  const rs = `//! What it is for.\n\nfn f() {\n    //! ${MARK}\n}\n`;
+  assert.doesNotMatch(headerOf(rs, 'rust').text, new RegExp(MARK), 'a blank line ends the // block');
 });
 
 // a synthetic Graph (codegraph.mjs's shape: files, edges, prefix) and a symbols reader

@@ -5,6 +5,7 @@
 // with a browser, the map's three buttons opening the viewer through it while a message from another window opens nothing. The 390 px
 // check is CI's page test once the SHELL lane wires the page.
 // code-heat S3: Heat opens on "Where the time goes" (no store: not measured yet, never a number), the drawer's Time block, codeAt's time.
+// code-heat S9: the drawer opens on "What it is for" (the header, its source line, Owns, Called by; none and no graph said as words).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -171,6 +172,24 @@ test('code-heat S3 the drawer\'s Time block: totals, functions (8 at most) and h
   assert.match(no, /<h4>Time<\/h4><p class="small mute" id="code-file-time">not measured: no profile of the last 7 days holds engine\/a\.mjs<\/p>/);
 });
 
+test('code-heat S9 the drawer starts with "What it is for": the header (12 lines, then show all), its source line, Owns, Called by; no header says so; no graph says so', () => {
+  const file = { ...row('engine/a.mjs', { lines: 40 }), born: '2026-07-01', bytes: 80, days: WEEKS, last: [], signals: null };
+  const text = Array.from({ length: 14 }, (_, i) => `line ${i + 1} <of> the header`).join('\n');
+  const m = { file: 'engine/a.mjs', header: { from: 1, to: 14, text }, source: 'engine/a.mjs:1-14', owns: ['a', 'b', '+3 more'], called_by: [{ area: 'engine/dash', files: 3 }, { area: 'tests', files: 1 }], graph_why: null };
+  const h = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: m }));
+  assert.match(h, /<div class="cfhead">[^]*?<\/div><span class="spacer"><\/span><button[^]*?<\/button><\/div><h4>What it is for<\/h4><p class="small" id="code-file-meaning"[^>]*>line 1 &lt;of&gt; the header<br>[^]*line 12 &lt;of&gt; the header<\/p><details><summary class="small">show all \(14 lines\)<\/summary><p class="small"[^>]*>line 13 &lt;of&gt; the header<br>line 14 &lt;of&gt; the header<\/p><\/details>/, 'first in the drawer, the text escaped, 12 lines then show all');
+  assert.doesNotMatch(h.match(/id="code-file-meaning"[^>]*>[^]*?<\/p>/)[0], /line 13/);
+  assert.match(h, /<p class="small mute mono" id="code-file-meaning-src"[^>]*>engine\/a\.mjs:1-14<\/p><p class="small" id="code-file-owns"[^>]*>Owns: <span class="mono">a<\/span>, <span class="mono">b<\/span>, <span class="mono">\+3 more<\/span><\/p><p class="small" id="code-file-called"[^>]*>Called by: <span class="mono">engine\/dash<\/span> \(3 files\), <span class="mono">tests<\/span> \(1 file\)<\/p>/);
+  assert.match(h, /id="code-file-called"[^]*<h4>Time<\/h4>/, 'before the rest of the drawer');
+  const short = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, header: { from: 2, to: 3, text: 'one\ntwo' }, source: 'engine/a.mjs:2-3' } }));
+  assert.doesNotMatch(short, /show all/); assert.match(short, /id="code-file-meaning"[^>]*>one<br>two<\/p><p class="small mute mono" id="code-file-meaning-src"[^>]*>engine\/a\.mjs:2-3<\/p>/);
+  const none = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, header: null, source: null, owns: null, called_by: null, graph_why: 'norn-code is not built' } }));
+  assert.match(none, /<h4>What it is for<\/h4><p class="small mute" id="code-file-meaning">this file has no header comment<\/p><p class="small" id="code-file-owns"[^>]*>Owns: no code graph \(norn-code is not built\)<\/p><p class="small" id="code-file-called"[^>]*>Called by: no code graph \(norn-code is not built\)<\/p>/);
+  assert.doesNotMatch(none, /code-file-meaning-src/);
+  const empty = code(base({ sub: 'files', list: LIST, file_id: 'engine/a.mjs', file, file_meaning: { ...m, owns: [], called_by: [] } }));
+  assert.match(empty, /Owns: no exported name<\/p>[^]*Called by: no file imports it<\/p>/);
+});
+
 test('code-heat S3 codeAt: part=heat carries the top functions (null with no store), part=file the file\'s time', async () => {
   const d = mkTmp('meta-code-time-'), repo = path.join(d, 'repo'), state = path.join(d, 'state'), X = '// x\nexport function a() {\n  return 1;\n}\n';
   fs.mkdirSync(path.join(repo, 'lib'), { recursive: true }); fs.writeFileSync(path.join(repo, 'lib/x.mjs'), X);
@@ -211,11 +230,12 @@ test('K3 Map: the import-graph map in an iframe sandboxed to scripts only on /co
 });
 
 test('codeLoad: the summary, the open view\'s part (Files: cap, sort, folder) and, with a file open, its part and its source', async () => {
-  const asked = [], get = async u => { asked.push(u); return u.includes('part=file&') ? { file: { file: 'engine/a.mjs' }, time: { measured: false, why: 'none' } } : u.startsWith('/api/source') ? { text: 'x' } : {}; };
+  const asked = [], get = async u => { asked.push(u); return u.includes('part=file&') ? { file: { file: 'engine/a.mjs' }, time: { measured: false, why: 'none' }, meaning: { header: null } } : u.startsWith('/api/source') ? { text: 'x' } : {}; };
   const d = await codeLoad('kestrel', get, { sub: 'files', sort: 'lines', folder: 'engine/dash', file: 'engine/a.mjs' });
   assert.deepEqual(asked, ['/api/code?project=kestrel', '/api/code?project=kestrel&part=files&limit=40&sort=lines&folder=engine%2Fdash',
     '/api/code?project=kestrel&part=file&file=engine%2Fa.mjs', '/api/source?project=kestrel&file=engine%2Fa.mjs']);
   assert.deepEqual([d.sub, d.file_id, d.file.file, d.source.text, d.file_time.why], ['files', 'engine/a.mjs', 'engine/a.mjs', 'x', 'none'], 'the file part\'s time as file_time');
+  assert.deepEqual(d.file_meaning, { header: null }, 'what it is for as file_meaning');
   asked.length = 0; const e = await codeLoad('kestrel', async u => { asked.push(u); if (u.startsWith('/api/source')) throw new Error('Not a text file'); return {}; }, { sub: 'bogus', file: 'x.bin' });
   assert.equal(e.sub, 'files'); assert.equal(e.source.error, 'Not a text file');
   asked.length = 0; await codeLoad('kestrel', async u => { asked.push(u); return {}; }, { sub: 'map' });

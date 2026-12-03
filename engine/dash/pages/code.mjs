@@ -1,8 +1,8 @@
 // The Code page (SPEC dash-owner-1123 s.7; unwired: the SHELL lane adds the tab, /api/code and /api/source): every tracked text file of
 // the project from `norn code history` (lib/codeindex.mjs), a summary of at most 4 numbers and four sub-views, each its own part of /api/code:
 //   Files    - the rank check line (do the rankings of 90 days ago predict the fixes since), then testparts fileTable: lines, the 26-week growth sparkline + delta, churn 90 d, fan-in, importance, fixes 365 d, fix first (the code
-//              signals, lib/codesignals.mjs); sorts and a folder filter. A row opens the file drawer (#code-file, &file=): its growth chart, the
-//              files that change with it, its time (code-heat S3), its last fixes, its last commits and the code viewer (/api/source).
+//              signals, lib/codesignals.mjs); sorts and a folder filter. A row opens the file drawer (#code-file, &file=): what it is for (its header
+//              comment, what it owns, who imports it: code-heat S9), its growth chart, the files that change with it, its time (code-heat S3), its last fixes, its last commits and the code viewer (/api/source).
 //   Growth   - lines per top-level area over 26 weeks (widgets timeChart), the areas' size now (files, lines, ~tokens, tests %, windows)
 //              and the 10 fastest-growing files
 // Tokens (lane code-tokens S2): the summary's ~tokens in 1M / 200k windows, a tokens column and sort, the folder filter's total line, the
@@ -84,6 +84,19 @@ function timeBlock(t, text) {
   return sum + (fns.length ? `<ul class="tlist" id="code-file-time-fns">${fns.map(([name, line, , self, total]) => `<li><span class="mono small">${esc(name)}</span> <span class="small mute">line ${int(line)} · ${ms(self)} self · ${ms(total)} total</span></li>`).join('')}</ul>` : '')
     + (lines.length ? `<ul class="tlist" id="code-file-time-lines">${lines.map(([line, us]) => `<li><span class="mono small">${int(line)}</span> <span class="small mute">${ms(us)}</span>${src[line - 1] ? ` <code>${esc(cut(src[line - 1].trim()))}</code>` : ''}</li>`).join('')}</ul>` : '');
 }
+// code-heat S9 (PLAN-code-heat 4.1): what the file is for (codemeaning.mjs meaningOf, d.file_meaning): its own header comment (12 lines,
+// then "show all"), the source line to check it by, what it owns and the areas that import it; no header is said, never filled in
+const MEANING_SHOWN = 12, wrapAny = 'style="overflow-wrap:anywhere"';
+function meaningBlock(m) {
+  if (!m) return '<p class="small mute" id="code-file-meaning">not read (no repo folder)</p>';
+  const L = m.header ? m.header.text.split('\n') : [], br = ls => ls.map(esc).join('<br>'), graph = `no code graph${m.graph_why ? ` (${esc(m.graph_why)})` : ''}`;
+  const head = !m.header ? '<p class="small mute" id="code-file-meaning">this file has no header comment</p>'
+    : `<p class="small" id="code-file-meaning" ${wrapAny}>${br(L.slice(0, MEANING_SHOWN))}</p>${L.length > MEANING_SHOWN ? `<details><summary class="small">show all (${int(L.length)} lines)</summary><p class="small" ${wrapAny}>${br(L.slice(MEANING_SHOWN))}</p></details>` : ''}`
+      + `<p class="small mute mono" id="code-file-meaning-src" ${wrapAny}>${esc(m.source)}</p>`;
+  const owns = m.owns === null ? graph : m.owns.length ? m.owns.map(n => `<span class="mono">${esc(n)}</span>`).join(', ') : 'no exported name';
+  const called = m.called_by === null ? graph : m.called_by.length ? m.called_by.map(x => `<span class="mono">${esc(x.area)}</span> (${int(x.files)} file${x.files === 1 ? '' : 's'})`).join(', ') : 'no file imports it';
+  return `${head}<p class="small" id="code-file-owns" ${wrapAny}>Owns: ${owns}</p><p class="small" id="code-file-called" ${wrapAny}>Called by: ${called}</p>`;
+}
 function codeFile(d) {
   if (!d.file_id) return '';
   const f = d.file, s = d.source, x = '<button class="ghost cclose" data-act="code-file-close" aria-label="Close" title="Close (Esc)">&times;</button>';
@@ -101,7 +114,7 @@ function codeFile(d) {
     : '<p class="small mute" id="code-file-commits">no commit in the first-parent history</p>';
   const time = timeBlock(d.file_time, s?.text);
   const src = !s ? '<p class="small mute">loading ...</p>' : s.error ? `<p class="small">${chip('bad', 'cannot show')} ${esc(s.error)}</p>` : codeView({ file: f.file, text: s.text });
-  return shell(codeHead({ file: f.file, lines: int(f.lines) }), `${facts}${chart}<h4>Changes together with</h4>${together}<h4>Time</h4>${time}<h4>Last fixes</h4>${fixes}<h4>Last commits</h4>${commits}<h4>Source</h4>${src}`);
+  return shell(codeHead({ file: f.file, lines: int(f.lines) }), `<h4>What it is for</h4>${meaningBlock(d.file_meaning)}${facts}${chart}<h4>Changes together with</h4>${together}<h4>Time</h4>${time}<h4>Last fixes</h4>${fixes}<h4>Last commits</h4>${commits}<h4>Source</h4>${src}`);
 }
 
 // ---- Growth ----
@@ -203,11 +216,11 @@ export function code(d) {
   return subviewPage('code', { title: 'Code', lead, numbers: codeNumbers(d), views: CODE_SUBS, active: d.sub, loading: d.parts_loading, body: d.parts_loading ? '' : CODE_PART[d.sub](d) + codeFile(d) });
 }
 /** the page's data: the summary, the open view's part (Files: its cap, sort and folder) and the open file (ctx.file, the URL's &file=):
- *  its part (its time as file_time) and its text (/api/source; a refusal becomes source.error) */
+ *  its part (its time as file_time, what it is for as file_meaning) and its text (/api/source; a refusal becomes source.error) */
 export async function codeLoad(project, get, ctx = {}) {
   const q = `project=${encodeURIComponent(project)}`, sub = pickSub(CODE_SUBS, ctx.sub), limit = ctx.limit || CODE_CAP, f = ctx.file ? encodeURIComponent(ctx.file) : null;
   const list = sub === 'files' ? `&limit=${limit}&sort=${encodeURIComponent(ctx.sort || 'importance')}${ctx.folder ? `&folder=${encodeURIComponent(ctx.folder)}` : ''}` : '';
   const [d, part, one, source] = await Promise.all([get(`/api/code?${q}`), get(`/api/code?${q}&part=${sub}${list}`), f ? get(`/api/code?${q}&part=file&file=${f}`) : null,
     f ? Promise.resolve(get(`/api/source?${q}&file=${f}`)).catch(e => ({ error: String(e?.message ?? e) })) : null]);
-  return { ...d, ...part, sub, limit, reading: ctx.reading || null, ...(f ? { file_id: ctx.file, file: one?.file ?? null, file_time: one?.time ?? null, source } : {}) };
+  return { ...d, ...part, sub, limit, reading: ctx.reading || null, ...(f ? { file_id: ctx.file, file: one?.file ?? null, file_time: one?.time ?? null, file_meaning: one?.meaning ?? null, source } : {}) };
 }

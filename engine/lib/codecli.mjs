@@ -14,6 +14,8 @@
 // `norn code targets [--top N]` prints the refactoring targets as briefs and stores them for the Slop page (codetargets.mjs, RM-a-65).
 // `norn code use [<file>] | fold` prints / folds the store of code use (codeusecli.mjs, RM-a-92); the tick starts the fold (tickUse).
 // `norn code time [<file>]` prints where the dashboard's time goes, from its sampling profiles (codetimestore.mjs, code-heat S1).
+// `norn code meaning <file>` prints what a file is for: its header comment, what it owns, who imports it (codemeaning.mjs, code-heat S9);
+// part `file` carries the same as the drawer's first block, read from the blob at the index's sha.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
@@ -43,6 +45,7 @@ import { timeCmd, timeFoldable, timeTop, timeFile, sessionsAt, TIME_USAGE } from
 import { rankCmd, readRank, RANK_USAGE, RANK_FILE } from './coderank.mjs';
 import { useDir } from './codeuse.mjs';
 import { timeDir } from './codetime.mjs';
+import { meaningCmd, meaningOf, MEANING_USAGE } from './codemeaning.mjs';
 
 export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [--repo DIR] [--json]   (history = <state>/code/index.json: per tracked text file '
   + 'its lines, growth over 26 weeks, churn over 90 days, fan-in and importance, from git)\n'
@@ -68,7 +71,7 @@ export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [-
   + 'usage: norn code targets [--top N] [--project P | --state D] [--repo DIR] [--json]   (the refactoring targets as briefs, ranked by the fix-first rank of their files: '
   + 'split a file over the file ratchet, break an import cycle, extract from a function over the function ratchet; proposed, never edited; stored for the Slop page)\n'
   + 'usage: norn code graph index|deps|dependents|cycles|reach|symbols|hash|refs|callers|status ...   (the code graph: the file imports and definitions of JS / TS, Python and Rust; '
-  + '`norn code graph` alone prints its usage; docs/code-graph.md)\n' + USE_USAGE + '\n' + TIME_USAGE + '\n' + RANK_USAGE;
+  + '`norn code graph` alone prints its usage; docs/code-graph.md)\n' + USE_USAGE + '\n' + TIME_USAGE + '\n' + RANK_USAGE + '\n' + MEANING_USAGE;
 export const CODE_FILE = 'index.json', CODE_CAP = 40, CODE_SORTS = ['importance', 'fix_first', 'lines', 'tokens', 'growth', 'churn', 'fan_in', 'file'];
 const FLAGS = { history: [], map: [], signals: ['top'], links: [], why: [], suspects: ['trace', 'since', 'top'], risk: [], card: ['report!'], symbol: [], warn: ['report!'], targets: ['top'] }, START_GAP_MS = 10 * 60e3, USE_FOLD_GAP_MS = 15 * 60e3;
 const indexOf = state => path.join(state, 'code', CODE_FILE);
@@ -93,6 +96,7 @@ export function codeCmd(argv, { out, err, where, now } = {}) {
   if (verb === 'use') return useCmd(argv.slice(1), { out, err, where, now });
   if (verb === 'time') return timeCmd(argv.slice(1), { out, err, where, now });
   if (verb === 'rank') return rankCmd(argv.slice(1), { out, err, where, now });
+  if (verb === 'meaning') return meaningCmd(argv.slice(1), { out, err, where, shaOf: state => readJsonS(indexOf(state))?.sha ?? 'HEAD' });
   let f, w;
   try { if (!FLAGS[verb]) throw new Error(verb ? `unknown verb ${verb}` : 'missing verb'); f = parse(verb, argv.slice(1)); w = verb === 'symbol' && !f.project && !f.state ? whereOr(where, f) : where(f); }
   catch (e) { err('error: ' + e.message); err(CODE_USAGE); return 2; }
@@ -425,8 +429,9 @@ export async function codeAt(p, url) {
   if (part === 'file') {
     const x = ix?.files.find(f => f.file === q('file')), time = q('file') ? await timeFile({ state: p.state, repo: p.root ? projectHome(p) : null, file: q('file') }) : null;   // the drawer's Time block
     const sg = x && sig?.files[x.file], read = x && ix.tokens_v ? readTokensAt(p, ix.sha, x.file) : null, handoff = 1000 * ctxLimits(specPolicy({ ctx_from: p.file }), 'implementer').handoff_k;
+    const meaning = x && p.root ? await meaningOf({ state: p.state, repo: projectHome(p), file: x.file, sha: ix.sha }) : null;   // the drawer's "What it is for"
     return { file: x ? { ...rowOf(x, sg), read_tokens: read, handoff, read_pct: read === null ? null : Math.round(100 * read / handoff), born: x.born, bytes: x.bytes, last: x.last, days: ix.weeks, signals: sig ? sig.sha : null, partners: sg ? sg.partners : null, fixes: sg?.fixes ?? null,
-      fixes_na: sig && sig.fixes.status !== 'measured' ? sig.fixes.reason : null } : null, time };
+      fixes_na: sig && sig.fixes.status !== 'measured' ? sig.fixes.reason : null } : null, time, meaning };
   }
   throw new Error(`unknown code part ${part}`);
 }
