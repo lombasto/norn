@@ -949,6 +949,10 @@ function dashCmd(argv, env, out, err) {
           process.on('exit', () => clearDash(root, process.pid));
           for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => process.exit(130));
         } catch (e) { err('warn: dashboard record not written: ' + e.message); }
+        // b86-gaps S6 (owner Q-b-92 a): a pull that changed engine code restarts this dashboard, never while a chat turn runs
+        // (busy re-reads machine.json: a project added on the page since the start counts; a read that throws = no restart that minute)
+        Promise.all([import('../lib/dashstale.mjs'), import('../lib/chat.mjs')]).then(([{ watchStale }, { readThread, turnRunning }]) =>
+          watchStale({ env, busy: () => loadMachine(mf, { meta: root }).projects.some(m => turnRunning(readThread(loadProject(m.config, { home: machine.home, meta: root }).state).items)) }), e => err('warn: no stale-code watch: ' + e.message));
       }
       out(`DASH ${url} - ${projects.length ? 'projects ' + projects.map(p => p.name).join(', ') : 'no project yet: add one on the page (or norn project new --root <repo>)'} (Ctrl+C stops)`);
       // a browser tab only for a human at a terminal, or when asked; a script / agent gets the URL alone. --no-open always wins
