@@ -106,3 +106,44 @@ test('a run start records its worktree HEAD as data.base; no git worktree = no b
   assert.equal('base' in loadState(st).items[b].data, false);
   for (const id of [a, b]) for (let i = 0; i < 400 && !settled(loadState(st).items[id]); i++) await new Promise(r => setTimeout(r, 50));
 });
+
+// run-own-commits: a run's own commits are the ones it made - not main's, fast-forwarded or merged in while it ran (a brief that says
+// "bring the branch up to main first"), and not its merge commits. Main moves 110 commits past the runs' start commit c0 (one fast-import)
+function mainMoves(repo, n, from) {
+  const at = Date.parse('2026-11-20T00:00:00Z') / 1000;
+  const cmds = Array.from({ length: n }, (_, i) => `commit refs/heads/main\nmark :${i + 1}\ncommitter ann <a@t> ${at + i} +0000\ndata 8\nmain ${String(i).padStart(3, '0')}\n${i ? '' : `from ${from}\n`}M 100644 inline m${i}.txt\ndata ${String(i).length + 1}\n${i}\n\n`).join('');
+  execFileSync('git', ['-C', repo, 'fast-import', '--quiet'], { input: cmds, env: GENV, stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true });
+}
+const merge = (repo, ref, msg) => execFileSync('git', ['-C', repo, 'merge', '-q', '--no-ff', '-m', msg, ref], { env: GENV, stdio: 'ignore', windowsHide: true });
+test('a run counts the commits it made: main fast-forwarded or merged in is not its own, a merge commit is no commit of its own', async () => {
+  const root = mkTmp('clown-'), repo = path.join(root, 'repo');
+  fs.mkdirSync(repo);
+  g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false');
+  const c0 = commit(repo, 'r.txt', 'root\n', 'root');
+  g(repo, 'branch', 'norn/c'); g(repo, 'checkout', '-q', 'norn/c'); const cPre = commit(repo, 'cpre.txt', 'c\n', 'feat: an earlier run'); g(repo, 'checkout', '-q', 'main');
+  mainMoves(repo, 110, c0); g(repo, 'checkout', '-q', '-f', 'main');
+  assert.equal(g(repo, 'rev-list', '--count', 'main'), '111');
+  const lane = (name, from, steps) => { g(repo, 'checkout', '-q', '-b', name, from); for (const s of steps) s(); const h = g(repo, 'rev-parse', 'HEAD'); g(repo, 'checkout', '-q', 'main'); return h; };
+  const ff = () => g(repo, 'merge', '-q', '--ff-only', 'main'), mm = () => merge(repo, 'main', 'Merge branch main'), cm = (k, i) => () => commit(repo, `${k}${i}.txt`, `${k}${i}\n`, `feat: ${k}${i}`);
+  const A = lane('norn/a', c0, [ff, cm('a', 1), cm('a', 2), cm('a', 3), cm('a', 4)]);   // fast-forwards main, then commits 4
+  const B = lane('norn/b', c0, [cm('b', 1), mm, cm('b', 2)]);                          // commits, merges main, commits again
+  g(repo, 'checkout', '-q', 'norn/c'); mm(); const C = g(repo, 'rev-parse', 'HEAD'); g(repo, 'checkout', '-q', 'main');   // only merges main
+  const D = lane('norn/d', c0, [ff, cm('d', 1), cm('d', 2)]);   // lands later by a PR merge commit
+  const E = lane('norn/e', c0, [ff, cm('e', 1), cm('e', 2)]);   // lands later by a squash
+  const F = lane('norn/f', c0, [ff, cm('f', 1), cm('f', 2), cm('f', 3)]); g(repo, 'branch', '-q', '-D', 'norn/f');   // a reset: on no branch
+  merge(repo, 'norn/d', 'Merge pull request #7 from x/norn/d');
+  g(repo, 'merge', '-q', '--squash', 'norn/e'); execFileSync('git', ['-C', repo, 'commit', '-q', '-m', 'feat: e (#8)'], { env: GENV, stdio: 'ignore', windowsHide: true });
+  const main = g(repo, 'rev-parse', 'HEAD');
+  const runs = [run('RUN-1', c0, A, { branch: 'norn/a' }), run('RUN-2', c0, B, { branch: 'norn/b' }), run('RUN-3', cPre, C, { branch: 'norn/c' }),
+    run('RUN-4', c0, D, { branch: 'norn/d' }), run('RUN-5', c0, E, { branch: 'norn/e' }), run('RUN-6', c0, F, { branch: 'norn/f' })];
+  const R = await scanRuns(repo, runs, { main_sha: main, memo: {}, prs: [{ number: 8, state: 'merged', sha: E }] });
+  assert.deepEqual(runs.map(r => R[r.id].own), [4, 2, 0, 2, 2, 3]);
+  const items = Object.fromEntries(runs.map(r => [r.id, { ...r, review: { refs: ['DEC-1'] } }]));
+  const words = id => runClosure(items[id], { items, facts: { at: new Date().toISOString(), worktrees: [], runs: R } }).words;
+  assert.equal(words('RUN-1'), '4 commits not on main, nothing carries them');
+  assert.equal(words('RUN-2'), '2 commits not on main, nothing carries them');
+  assert.equal(words('RUN-3'), 'made no commit of its own');
+  assert.equal(words('RUN-4'), '2 commits on main, taken by PR #7');
+  assert.equal(words('RUN-5'), '2 commits on main, taken by PR #8');
+  assert.equal(words('RUN-6'), '3 commits on no branch (reset or deleted)');
+});
