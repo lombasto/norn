@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Run the node suite and fail only on a red NOT listed in tests/KNOWN-REDS.txt.
 // usage: node engine/bin/ci-suite.mjs [--known F] [--concurrency N] [--file-cap S] [--pulse S] [--gate-wait MIN]
-//   [--changed BASE [--max N|all]] [--json F [--census]] [glob ...]   (default: tests/KNOWN-REDS.txt, 3, FILE_CAP_S, PULSE_S, GATE_WAIT_MIN, "tests/*.test.mjs", --max 20).
+//   [--changed BASE [--max N|all] [--plan]] [--shard K/N [--times F]] [--json F [--census]] [glob ...]
+//   (default: tests/KNOWN-REDS.txt, 3, FILE_CAP_S, PULSE_S, GATE_WAIT_MIN, "tests/*.test.mjs", --max 20, tests/ci-times/<platform>.json).
+//        node engine/bin/ci-suite.mjs --join GLOB --shards N [--known F] [--json F]
 //   --pulse S prints a pulse line every S seconds while files run (lib/cisuite.mjs pulseLine: the running files, memory, the processes).
 //   --changed BASE runs only the matched files the change BASE...HEAD touches (lib/cisuite.mjs pickTests: the
 //   fast PR job; the full suite runs after the merge and nightly); --max N caps the files picked only for importing a changed file, the
@@ -9,6 +11,11 @@
 //   --json F writes one time row per file (lib/cisuite.mjs timeRow: wall_ms, cases_ms, outside_ms, cases) to F; --census adds per file
 //   the git and node processes it started (git_procs, node_procs: censusEnv), the children per spawn site (sites: { "<engine module>" |
 //   "tests": n }) and those run under jobguard (jobguard: censusCount). The census costs time: ci.yml runs it on a dispatch only.
+//   --shard K/N runs only shard K's time-balanced share of the files picked (lib/ciShards.mjs planShards over --times, a main run's
+//   ci-times artifact); its --json report adds the shard, the files picked and its reds. --join GLOB reads every shard report GLOB matches and fails
+//   when a shard is missing or a picked file ran in no shard or in two, then judges all their reds at once (ciShards joinShards); its
+//   --json writes the shards' time rows as one file (the ci-times-<os> artifact). --plan prints the pick's files=, shards=, matrix= lines
+//   (GITHUB_OUTPUT: pr.yml shards a large pick, ciShards prShards) and runs nothing.
 // The suite is one `node --test` per matched file, N at a time, plus a reporter that writes the reds; smoke.test.mjs
 // then runs alone (DEC-78). CI and the merge lanes call this script: it is the one home of the suite command.
 // exit 0 = no new red, 1 = a new red, a file that left a process alive or one past the wall cap (named on stdout), 2 = usage / the suite produced no result.
@@ -23,6 +30,7 @@ import { killTree } from '../lib/killtree.mjs';
 import { listProcs, listProcsAsync } from '../lib/strays.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
 import { holdJob } from '../lib/jobguard.mjs';
+import { parseShard, planShards, timesOf, joinShards, prShards } from '../lib/ciShards.mjs';
 
 const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib');
 const REPORTER = pathToFileURL(path.join(LIB, 'ci-reporter.mjs')).href;
@@ -34,6 +42,7 @@ const FILE_CAP_S = 600;
 // CI 47077236880: a runner lost mid-suite keeps no log but what streamed live: a pulse a minute names what ran when it went
 const PULSE_S = 60;
 let known = 'tests/KNOWN-REDS.txt', conc = '3', capS = FILE_CAP_S, pulseS = PULSE_S, gateWait = GATE_WAIT_MIN, changed = null, max = null, json = null, census = false;
+let shardArg = null, times = `tests/ci-times/${process.platform}.json`, plan = false, joinGlob = null, shardsN = null;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--known') known = argv[++i];
   else if (argv[i] === '--gate-wait') gateWait = Number(argv[++i]);
@@ -42,6 +51,11 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--concurrency') conc = argv[++i];
   else if (argv[i] === '--json') json = argv[++i];
   else if (argv[i] === '--census') census = true;
+  else if (argv[i] === '--shard') shardArg = argv[++i] ?? '';
+  else if (argv[i] === '--times') times = argv[++i];
+  else if (argv[i] === '--plan') plan = true;
+  else if (argv[i] === '--join') joinGlob = argv[++i];
+  else if (argv[i] === '--shards') shardsN = Number(argv[++i]);
   else if (argv[i] === '--file-cap') capS = Number(argv[++i]);
   else if (argv[i] === '--pulse') pulseS = Number(argv[++i]);
   else if (argv[i].startsWith('--')) { console.error(`ci-suite: unknown flag ${argv[i]}`); process.exit(2); }
@@ -56,14 +70,52 @@ if (max != null && !(max >= 0)) { console.error('ci-suite: --max needs a number 
 if (json === undefined || json?.startsWith('--')) { console.error('ci-suite: --json needs a file'); process.exit(2); }
 if (census && !json) { console.error('ci-suite: --census needs --json F'); process.exit(2); }
 if (changed === undefined || changed?.startsWith('--')) { console.error('ci-suite: --changed needs a base ref'); process.exit(2); }
+const shard = shardArg == null ? null : parseShard(shardArg);
+if (shardArg != null && !shard) { console.error(`ci-suite: --shard needs K/N with 1 <= K <= N, got "${shardArg}"`); process.exit(2); }
+if (plan && !changed) { console.error('ci-suite: --plan needs --changed BASE'); process.exit(2); }
+if (plan && shard) { console.error('ci-suite: --plan plans the shards, --shard runs one: not both'); process.exit(2); }
+if (!times || times.startsWith('--')) { console.error('ci-suite: --times needs a file'); process.exit(2); }
+if ((joinGlob == null) !== (shardsN == null)) { console.error('ci-suite: --join GLOB and --shards N go together'); process.exit(2); }
+if (joinGlob != null && (!joinGlob || joinGlob.startsWith('--') || !(Number.isInteger(shardsN) && shardsN >= 1))) { console.error('ci-suite: --join needs a glob of the shard reports and --shards a number >= 1'); process.exit(2); }
 
 let list;
 try { list = parseKnown(fs.readFileSync(known, 'utf8')); } catch (e) { console.error(`ci-suite: ${e.message}`); process.exit(2); }
+// ci-shards S1: the join of one run's shard reports, one place for every shard's reds; it runs no test file
+if (joinGlob != null) {
+  const found = fs.globSync(fwd(joinGlob)).sort(), reports = [];
+  for (const f of found) { try { reports.push(JSON.parse(fs.readFileSync(f, 'utf8'))); } catch (e) { console.error(`ci-suite: ${f}: ${e.message}`); process.exit(2); } }
+  const j = joinShards(reports, shardsN, list), rs = reports.filter(r => r?.shard?.n === shardsN).sort((a, b) => a.shard.k - b.shard.k);
+  console.log(`ci-suite join: ${reports.length} report(s) for ${shardsN} shard(s), ${rs[0]?.picked?.length ?? 0} file(s) picked`);
+  for (const r of rs) console.log(`shard ${r.shard.k}/${shardsN}: ${r.files.length} file(s) in ${(r.wall_ms / 1000).toFixed(0)} s, exit ${r.exit}`);
+  if (j.slowest) console.log(`slowest shard: ${j.slowest.k}/${shardsN}, ${(j.slowest.wall_ms / 1000).toFixed(0)} s (${j.slowest.files} file(s))`);
+  for (const f of j.listed) console.log(`listed red: ${f.file} :: ${f.name} (shard ${f.shard})`);
+  for (const k of j.fixed) console.log(`listed red now passes (remove it): ${k.file} :: ${k.name}`);
+  for (const f of j.fresh) console.log(`NEW RED: ${f.file} :: ${f.name} (shard ${f.shard})`);
+  for (const f of j.leaks) console.log(`LEAK RED: ${f.file} :: ${f.name} (shard ${f.shard})`);
+  for (const f of j.hangs) console.log(`HANG RED: ${f.file} :: ${f.name} (shard ${f.shard})`);
+  for (const e of j.errors) console.log(`JOIN RED: ${e}`);
+  console.log(`ci-suite join: ${j.listed.length} listed red(s), ${j.fresh.length} new, ${j.leaks.length} leak(s), ${j.hangs.length} hang(s), ${j.errors.length} join error(s)`);
+  if (json && rs.length) {
+    const rows = rs.flatMap(r => r.files).sort((a, b) => a.file.localeCompare(b.file)), { platform, node, concurrency, census: c } = rs[0];
+    fs.mkdirSync(path.dirname(path.resolve(json)), { recursive: true });
+    fs.writeFileSync(json, JSON.stringify({ platform, node, concurrency, census: c, files: rows }, null, 1) + '\n');
+    console.log(`ci-suite join: ${rows.length} time row(s) written to ${json}`);
+  }
+  process.exit(j.ok ? 0 : 1);
+}
 // DEC-78: smoke.test.mjs has a < 60 s wall-clock budget that picked up contention from the parallel set, so it is left out of
 // the parallel run and runs alone (concurrency 1) after it. Both phases feed ONE red report and ONE exit code.
 const SERIAL = new Set(['smoke.test.mjs']);
 let files = [...new Set(globs.flatMap(g => fs.globSync(fwd(g))).map(fwd))].sort();
 if (!files.length) { console.error(`ci-suite: no test file matches ${globs.join(' ')}`); process.exit(2); }
+// the --json report: the time rows, and for the join (ciShards joinShards) the shard, every file picked before the split, the reds, the exit
+const report = ({ picked, rows = [], fails = [], leaks = [], hangs = [], quiet = [], exit = 0, wallMs = 0 }) => {
+  if (!json) return;
+  fs.mkdirSync(path.dirname(path.resolve(json)), { recursive: true });
+  fs.writeFileSync(json, JSON.stringify({ platform: process.platform, node: process.version, concurrency: Number(conc), census, ...(shard ? { shard } : {}),
+    wall_ms: Math.round(wallMs), exit, picked, fails, leaks, hangs, quiet, files: [...rows].sort((a, b) => a.file.localeCompare(b.file)) }, null, 1) + '\n');
+  console.log(`ci-suite: ${rows.length} time row(s) written to ${json}`);
+};
 if (changed) {
   let diff;
   try { diff = execFileSync('git', ['diff', '--name-only', '--relative', `${changed}...HEAD`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
@@ -74,8 +126,20 @@ if (changed) {
   const graph = max === Infinity, p = pickTests(paths, files, read, max ?? 20, null, { graph });
   console.log(`ci-suite: ${paths.length} file(s) changed since ${changed}: ${p.run.length} test file(s) picked${graph ? ' (whole import graph)' : ''}`);
   if (p.left.length) console.log(`ci-suite: ${p.left.length} more import a changed file, left to the full suite after the merge: ${p.left.join(' ')}`);
-  if (!p.run.length) { console.log('ci-suite: no test file to run'); process.exit(0); }
+  if (!p.run.length) { console.log('ci-suite: no test file to run'); if (plan) console.log('files=0\nshards=1\nmatrix=[1]'); report({ picked: [] }); process.exit(0); }
   files = p.run;
+}
+const picked = files;
+// ci-shards S1: pr.yml's plan job reads these lines into its outputs; the shards it starts pick the same files from the same base sha
+if (plan) { const n = prShards(files.length); console.log(`files=${files.length}\nshards=${n}\nmatrix=[${Array.from({ length: n }, (_, i) => i + 1)}]`); process.exit(0); }
+if (shard) {
+  // the times of a main run on this OS: a file not in the table (or no table) weighs the mean, so a stale table skews the balance, never the set
+  let t = {};
+  try { t = timesOf(JSON.parse(fs.readFileSync(times, 'utf8'))); } catch (e) { console.log(`ci-suite: no times table ${times} (${e.code ?? e.message}): every file weighs the same`); }
+  const p = planShards(files, t, shard.n), mine = p.shards[shard.k - 1];
+  console.log(`ci-suite: shard ${shard.k} of ${shard.n}: ${mine.files.length} of ${files.length} files, ~${Math.round(mine.ms / 1000 / Math.max(1, Number(conc) || 1))} s expected`);
+  if (!mine.files.length) { report({ picked }); process.exit(0); }
+  files = mine.files;
 }
 // NORN-DOD-GATE-FAST: the files to run and one `done` line per finished file (lib/dod.mjs gateProgress: a timed-out Done check names
 // how far it got, e.g. 209/227)
@@ -173,20 +237,15 @@ if (parFiles.length) runs.push(await phase('parallel', conc, parFiles));
 if (serFiles.length) runs.push(await phase('serial', '1', serFiles));
 filesDone = true;   // every file ended and its leftovers were swept (runFile)
 clearInterval(pulse);
-if (json) {
-  const rows = runs.flatMap(r => r.rows).sort((a, b) => a.file.localeCompare(b.file));
-  fs.mkdirSync(path.dirname(path.resolve(json)), { recursive: true });
-  fs.writeFileSync(json, JSON.stringify({ platform: process.platform, node: process.version, concurrency: Number(conc), census, files: rows }, null, 1) + '\n');
-  console.log(`ci-suite: ${rows.length} time row(s) written to ${json}`);
-}
-const j = judge(runs.flatMap(r => r.fails), list);
+const fails = runs.flatMap(r => r.fails), j = judge(fails, list), leaks = runs.flatMap(r => r.leaks), hangs = runs.flatMap(r => r.hangs);
+const quiet = runs.flatMap(r => r.quiet.map(f => `${f} (${r.name} phase)`)), exit = j.ok && !leaks.length && !hangs.length && !quiet.length ? 0 : 1;
+report({ picked, rows: runs.flatMap(r => r.rows), fails, leaks, hangs, quiet, exit, wallMs: process.uptime() * 1000 });
 for (const f of j.listed) console.log(`listed red: ${f.file} :: ${f.name}`);
-for (const k of j.fixed) console.log(`listed red now passes (remove it): ${k.file} :: ${k.name}`);
+// a shard ran only its share: a listed red in another shard's file did not "pass" here; the join judges them over the union
+if (!shard) for (const k of j.fixed) console.log(`listed red now passes (remove it): ${k.file} :: ${k.name}`);
 for (const f of j.fresh) console.log(`NEW RED: ${f.file} :: ${f.name}`);
-const leaks = runs.flatMap(r => r.leaks);
 for (const f of leaks) console.log(`LEAK RED: ${f.file} :: ${f.name}`);
-const hangs = runs.flatMap(r => r.hangs);
 for (const f of hangs) console.log(`HANG RED: ${f.file} :: ${f.name}`);
 console.log(`ci-suite: ${j.listed.length} listed red(s), ${j.fresh.length} new, ${leaks.length} leak(s), ${hangs.length} hang(s)`);
-for (const r of runs) for (const f of r.quiet) { console.error(`ci-suite: ${f} (${r.name} phase) exited non-zero with no red reported`); process.exit(1); }
-process.exit(j.ok && !leaks.length && !hangs.length ? 0 : 1);
+for (const f of quiet) console.error(`ci-suite: ${f} exited non-zero with no red reported`);
+process.exit(exit);

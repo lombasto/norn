@@ -1,0 +1,140 @@
+// ci-shards S1: the CI suite in time-balanced shards (lib/ciShards.mjs planShards) and the join that fails when a shard or a picked file
+// is missing or a file ran twice (joinShards); ci-suite --shard K/N, --join GLOB --shards N and --plan end to end on the ci-suite fixtures.
+// reads: tests/ci-times/*.json, .github/workflows/ci.yml, .github/workflows/pr.yml
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { parseShard, planShards, timesOf, joinShards, prShards, PR_SHARD_FILES } from '../engine/lib/ciShards.mjs';
+import { parseKnown } from '../engine/lib/cisuite.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CI = path.join(REPO, 'engine', 'bin', 'ci-suite.mjs');
+const FX = 'tests/fixtures/ci-suite/fx.test.mjs', OK = 'tests/fixtures/ci-suite-hang/ok.test.mjs';
+const ci = (...a) => spawnSync(process.execPath, [CI, '--known', 'tests/fixtures/ci-suite/known.txt', ...a], { cwd: REPO, encoding: 'utf8', windowsHide: true });
+
+test('parseShard: K/N with 1 <= K <= N; anything else null', () => {
+  assert.deepEqual(parseShard('2/4'), { k: 2, n: 4 });
+  for (const s of ['0/4', '5/4', '1/0', '1', 'a/b', '', null, '1/2/3']) assert.equal(parseShard(s), null, String(s));
+});
+
+test('planShards: longest first onto the least-loaded shard; every file in exactly one shard', () => {
+  const t = { a: 10, b: 9, c: 8, d: 7, e: 6, f: 5, g: 4 }, p = planShards(Object.keys(t), t, 3);
+  assert.deepEqual(p.shards.map(s => [s.files, s.ms]), [[['a', 'f', 'g'], 19], [['b', 'e'], 15], [['c', 'd'], 15]]);
+  assert.deepEqual(p.shards.flatMap(s => s.files).sort(), Object.keys(t));
+  // the real tables balance within a few percent at the counts ci.yml runs
+  for (const [os, n] of [['win32', 4], ['linux', 2]]) {
+    const tt = timesOf(JSON.parse(fs.readFileSync(path.join(REPO, 'tests', 'ci-times', `${os}.json`), 'utf8'))), ms = planShards(Object.keys(tt), tt, n).shards.map(s => s.ms);
+    assert.ok(Math.max(...ms) / Math.min(...ms) < 1.05, `${os}: ${ms}`);
+  }
+});
+
+test('planShards: deterministic - the same plan whatever the file order; equal weights split by name', () => {
+  const files = Array.from({ length: 40 }, (_, i) => `tests/f${String(i).padStart(2, '0')}.test.mjs`), t = Object.fromEntries(files.map((f, i) => [f, (i * 37) % 11]));
+  const a = planShards(files, t, 4), b = planShards([...files].reverse(), t, 4);
+  assert.deepEqual(a, b);
+  assert.deepEqual(planShards(['b', 'a', 'd', 'c'], {}, 2).shards.map(s => s.files), [['a', 'c'], ['b', 'd']]);
+});
+
+test('planShards: a file with no time weighs the mean of the timed ones; no times at all splits by count', () => {
+  const p = planShards(['a', 'b', 'new'], { a: 100, b: 300 }, 2);
+  assert.equal(p.mean, 200);
+  assert.deepEqual(p.shards.map(s => [s.files, s.ms]), [[['b'], 300], [['a', 'new'], 300]]);
+  assert.deepEqual(planShards(['x', 'y', 'z'], {}, 3).shards.map(s => s.files.length), [1, 1, 1]);
+});
+
+test('planShards: N larger than the files - the extra shards are empty, none gets a file twice', () => {
+  const p = planShards(['a', 'b'], { a: 1, b: 2 }, 5);
+  assert.deepEqual(p.shards.map(s => s.files), [['b'], ['a'], [], [], []]);
+});
+
+test('prShards: a pull request pick over PR_SHARD_FILES runs in 3 shards; a small one in one job', () => {
+  assert.equal(prShards(0), 1); assert.equal(prShards(PR_SHARD_FILES), 1); assert.equal(prShards(PR_SHARD_FILES + 1), 3); assert.equal(prShards(380), 3);
+});
+
+const rep = (k, n, files, picked, x = {}) => ({ shard: { k, n }, picked, files: files.map(file => ({ file, wall_ms: 1 })), exit: 0, wall_ms: k * 1000, fails: [], leaks: [], hangs: [], quiet: [], ...x });
+const P = ['tests/a.test.mjs', 'tests/b.test.mjs', 'tests/c.test.mjs'];
+test('joinShards: every shard present and every picked file run once -> ok, the slowest shard named', () => {
+  const j = joinShards([rep(2, 2, [P[2]], P), rep(1, 2, [P[0], P[1]], P)], 2, []);
+  assert.equal(j.ok, true, j.errors.join('\n')); assert.deepEqual(j.errors, []);
+  assert.deepEqual(j.slowest, { k: 2, wall_ms: 2000, files: 1 });
+});
+
+test('joinShards: a picked file in no shard, one in two shards, a missing shard, a second report of one shard, another N -> fail, each named', () => {
+  const gap = joinShards([rep(1, 2, [P[0]], P), rep(2, 2, [P[2]], P)], 2, []);
+  assert.equal(gap.ok, false); assert.deepEqual(gap.errors, ['tests/b.test.mjs ran in no shard']);
+  const dup = joinShards([rep(1, 2, [P[0], P[1]], P), rep(2, 2, [P[1], P[2]], P)], 2, []);
+  assert.deepEqual(dup.errors, ['tests/b.test.mjs ran in shards 1, 2']);
+  const miss = joinShards([rep(1, 3, P, P), rep(3, 3, [], P)], 3, []);
+  assert.equal(miss.ok, false); assert.match(miss.errors.join('\n'), /^shard 2\/3 missing/);
+  assert.equal(joinShards([], 2, []).errors.length, 2);
+  assert.match(joinShards([rep(1, 1, P, P), rep(1, 1, P, P)], 1, []).errors.join('\n'), /shard 1\/1 reported twice/);
+  assert.match(joinShards([rep(1, 1, P, P), rep(1, 2, [], P)], 1, []).errors.join('\n'), /a report of shard 1\/2, not of 1 shards/);
+  assert.match(joinShards([rep(1, 2, [P[0]], P), rep(2, 2, [P[1]], P.slice(0, 2))], 2, []).errors.join('\n'), /shard 2\/2 picked another file list/);
+  assert.match(joinShards([rep(1, 1, [...P, 'tests/x.test.mjs'], P)], 1, []).errors.join('\n'), /tests\/x\.test\.mjs ran in shard 1 but was not picked/);
+});
+
+test('joinShards: the reds of every shard judged in one place - listed ones pass, a new red, a leak, a hang, a red exit fail', () => {
+  const known = parseKnown('tests/a.test.mjs :: KNOWN\ntests/c.test.mjs :: gone');
+  const ok = joinShards([rep(1, 2, [P[0], P[1]], P, { fails: [{ file: P[0], name: 'KNOWN x' }] }), rep(2, 2, [P[2]], P)], 2, known);
+  assert.equal(ok.ok, true); assert.deepEqual(ok.listed, [{ file: P[0], name: 'KNOWN x', shard: 1 }]);
+  assert.deepEqual(ok.fixed, [{ file: P[2], name: 'gone' }]);
+  const bad = joinShards([rep(1, 2, [P[0], P[1]], P, { exit: 1, fails: [{ file: P[1], name: 'new' }], leaks: [{ file: P[0], name: 'left 1' }] }),
+    rep(2, 2, [P[2]], P, { exit: 1, hangs: [{ file: P[2], name: 'no exit' }], quiet: ['tests/c.test.mjs (parallel phase)'] })], 2, known);
+  assert.equal(bad.ok, false);
+  assert.deepEqual([bad.fresh, bad.leaks, bad.hangs].map(x => x.map(f => `${f.shard}:${f.file}`)), [['1:tests/b.test.mjs'], ['1:tests/a.test.mjs'], ['2:tests/c.test.mjs']]);
+  assert.deepEqual(bad.errors, ['shard 1/2 exited 1', 'shard 2/2 exited 1', 'tests/c.test.mjs (parallel phase) (shard 2/2) exited non-zero with no red reported']);
+});
+
+test('ci-suite --shard K/N and --join GLOB --shards N: two shards run the two files once between them; the join passes, its --json merges the rows; a third shard expected -> missing', () => {
+  const t = mkTmp('meta-ci-shards-'), times = path.join(t, 'times.json'), dir = path.join(t, 'reports'), reports = path.join(dir, '*', 'ci-times.json');
+  fs.writeFileSync(times, JSON.stringify({ files: [{ file: FX, wall_ms: 900 }, { file: OK, wall_ms: 100 }] }));
+  const out = [1, 2].map(k => ci('--shard', `${k}/2`, '--times', times, '--json', path.join(dir, `s${k}`, 'ci-times.json'), FX, OK));
+  for (const r of out) assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(out[0].stdout, /ci-suite: shard 1 of 2: 1 of 2 files, ~0 s expected/);
+  assert.deepEqual(out.map(r => [...r.stdout.matchAll(/ci-suite: start (\S+)/g)].map(m => m[1])), [[FX], [OK]]);
+  assert.doesNotMatch(out[0].stdout, /listed red now passes/, 'a shard leaves the fixed reds to the join');
+  const merged = path.join(t, 'ci-times.json'), j = ci('--join', reports, '--shards', '2', '--json', merged);
+  assert.equal(j.status, 0, j.stdout + j.stderr);
+  assert.match(j.stdout, /ci-suite join: 2 report\(s\) for 2 shard\(s\), 2 file\(s\) picked/);
+  assert.match(j.stdout, /slowest shard: [12]\/2/);
+  assert.match(j.stdout, /listed red: tests\/fixtures\/ci-suite\/fx\.test\.mjs :: KNOWN: fx listed red \(shard 1\)/);
+  assert.match(j.stdout, /listed red now passes \(remove it\): tests\/fixtures\/ci-suite\/gone\.test\.mjs :: never fails/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(merged, 'utf8')).files.map(r => r.file), [FX, OK].sort());
+  const three = ci('--join', reports, '--shards', '3');
+  assert.equal(three.status, 1); assert.match(three.stdout, /JOIN RED: a report of shard 1\/2, not of 3 shards/); assert.match(three.stdout, /JOIN RED: shard 3\/3 missing/);
+  // N larger than the files: the empty shard runs nothing and still reports, so the join sees it
+  const empty = ci('--shard', '3/3', '--times', times, '--json', path.join(t, 'e', 'r.json'), FX, OK);
+  assert.equal(empty.status, 0, empty.stdout + empty.stderr); assert.match(empty.stdout, /shard 3 of 3: 0 of 2 files/); assert.doesNotMatch(empty.stdout, /phase/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(t, 'e', 'r.json'), 'utf8')).picked, [FX, OK].sort());
+  for (const [a, re] of [[['--shard', '3/2'], /--shard needs K\/N/], [['--join', reports], /--join GLOB and --shards N go together/], [['--plan'], /--plan needs --changed/],
+    [['--join', reports, '--shards', '0'], /--join needs a glob of the shard reports and --shards a number >= 1/]]) {
+    const b = ci(...a); assert.equal(b.status, 2, b.stdout + b.stderr); assert.match(b.stderr, re);
+  }
+});
+
+test('ci-suite --changed BASE --plan: prints files=, shards=, matrix= for GITHUB_OUTPUT and runs nothing', () => {
+  const t = mkTmp('meta-ci-plan-'), g = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8' });
+  fs.mkdirSync(path.join(t, 'tests')); fs.writeFileSync(path.join(t, 'known.txt'), '');
+  fs.writeFileSync(path.join(t, 'tests', 'a.test.mjs'), "import test from 'node:test';\ntest('a', () => {});\n");
+  g('init', '-q', '-b', 'main'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base');
+  const run = () => spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--max', 'all', '--plan'], { cwd: t, encoding: 'utf8' });
+  assert.match(run().stdout, /^files=0\nshards=1\nmatrix=\[1\]$/m);
+  g('switch', '-q', '-c', 'pr'); fs.appendFileSync(path.join(t, 'tests', 'a.test.mjs'), '// x\n'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'pr');
+  const r = run();
+  assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /^files=1\nshards=1\nmatrix=\[1\]$/m); assert.doesNotMatch(r.stdout, /phase/);
+});
+
+test('ci.yml / pr.yml: the shard counts the join expects are the matrix sizes; the join is the job that gates', () => {
+  const wf = fs.readFileSync(path.join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8'), pr = fs.readFileSync(path.join(REPO, '.github', 'workflows', 'pr.yml'), 'utf8');
+  for (const [os, n] of [['windows-latest', 4], ['ubuntu-latest', 2]]) {
+    const ks = [...wf.matchAll(new RegExp(`- \\{ os: ${os}, shard: (\\d+), of: (\\d+) \\}`, 'g'))];
+    assert.deepEqual(ks.map(m => [Number(m[1]), Number(m[2])]), Array.from({ length: n }, (_, i) => [i + 1, n]), os);
+    assert.ok(wf.includes(`--join "$RUNNER_TEMP/shards/shard-${os}-*/shard.json" --shards ${n} `), `${os}: the join expects ${n} shards`);
+  }
+  assert.ok(pr.includes('--shard "${{ matrix.shard }}/${{ needs.plan.outputs.shards }}"') && pr.includes('shard: ${{ fromJSON(needs.plan.outputs.matrix) }}'));
+  assert.ok(pr.includes('--join "$RUNNER_TEMP/shards/shard-*/shard.json" --shards "${{ needs.plan.outputs.shards }}"'));
+});
