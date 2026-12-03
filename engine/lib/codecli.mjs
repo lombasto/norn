@@ -39,7 +39,7 @@ import { readSymbols, symbolLines, symbolExit } from './codesymbol.mjs';
 import { refactorTargets, targetLines, writeTargets, TARGET_LIMITS } from './codetargets.mjs';
 import { useCmd, USE_USAGE } from './codeusecli.mjs';
 import { foldable } from './codeusestore.mjs';
-import { timeCmd, timeFoldable, TIME_USAGE } from './codetimestore.mjs';
+import { timeCmd, timeFoldable, timeTop, timeFile, TIME_USAGE } from './codetimestore.mjs';
 
 export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [--repo DIR] [--json]   (history = <state>/code/index.json: per tracked text file '
   + 'its lines, growth over 26 weeks, churn over 90 days, fan-in and importance, from git)\n'
@@ -402,16 +402,17 @@ export async function codeAt(p, url) {
     const sizes = areas.map(a => ({ area: a.key, ...sizeOf(ix.files.filter(x => areaOf(x.file) === a.key), Boolean(ix.tokens_v)) }));   // the chart's areas, in its order
     return { days: ix.weeks, areas, sizes, fastest: sorted(rows.filter(r => r.delta > 0), 'growth').slice(0, 10) };
   }
-  if (part === 'outliers') {
-    if (!rows) return { size: [], growth: [], churn: [] };
+  if (part === 'outliers') {   // code-heat S3: where the time goes (codetimestore.mjs timeTop) heads the view; null = no store yet
+    const t = await timeTop({ state: p.state }), time = t.ok ? { window: t.window, kinds: t.kinds, fns: t.fns, as_of: t.as_of } : null;
+    if (!rows) return { size: [], growth: [], churn: [], time };
     const pts = k => rows.map(r => ({ id: r.file, label: r.file, value: r[k] }));
-    return { size: pts('lines'), growth: pts('delta'), churn: pts('churn_90d') };
+    return { size: pts('lines'), growth: pts('delta'), churn: pts('churn_90d'), time };
   }
   if (part === 'file') {
-    const x = ix?.files.find(f => f.file === q('file'));
+    const x = ix?.files.find(f => f.file === q('file')), time = q('file') ? await timeFile({ state: p.state, repo: p.root ? projectHome(p) : null, file: q('file') }) : null;   // the drawer's Time block
     const sg = x && sig?.files[x.file], read = x && ix.tokens_v ? readTokensAt(p, ix.sha, x.file) : null, handoff = 1000 * ctxLimits(specPolicy({ ctx_from: p.file }), 'implementer').handoff_k;
     return { file: x ? { ...rowOf(x, sg), read_tokens: read, handoff, read_pct: read === null ? null : Math.round(100 * read / handoff), born: x.born, bytes: x.bytes, last: x.last, days: ix.weeks, signals: sig ? sig.sha : null, partners: sg ? sg.partners : null, fixes: sg?.fixes ?? null,
-      fixes_na: sig && sig.fixes.status !== 'measured' ? sig.fixes.reason : null } : null };
+      fixes_na: sig && sig.fixes.status !== 'measured' ? sig.fixes.reason : null } : null, time };
   }
   throw new Error(`unknown code part ${part}`);
 }

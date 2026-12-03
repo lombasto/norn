@@ -155,11 +155,21 @@ const noStore = o => `no code time store: nothing folded yet in ${o.d} (norn cod
  *  fns: [{ kind, file, name, line, self_us, total_us, share }] (most self first), files: Map<path, { self_us, total_us }>,
  *  skipped: { old_version, torn, stale_content } } | { ok: false, why }. A function's times add up over the contents that ran. */
 export function timeAt({ state, now = Date.now() }) {
-  const o = dirs(state), meta = readJsonS(o.meta);
-  if (!meta) return { ok: false, why: noStore(o) };
-  if (meta.v !== TIME_STORE.v) return { ok: false, why: `the code time store is version ${meta.v}, this Norn reads ${TIME_STORE.v}` };
-  const wd = windowDays(now), w = windowOf(wd.map(k => { try { return fs.readFileSync(path.join(o.days, k + '.json'), 'utf8'); } catch { return null; /* no day file: no profile that day */ } }));
-  const kinds = {}, fns = new Map(), files = new Map(), skipped = newSkipped();
+  const o = dirs(state), meta = readJsonS(o.meta), wd = windowDays(now);
+  return meta?.v === TIME_STORE.v ? sumOf(o, meta, wd, wd.map(k => { try { return fs.readFileSync(path.join(o.days, k + '.json'), 'utf8'); } catch { return null; /* no day file: no profile that day */ } })) : notOk(o, meta);
+}
+/** timeAt for a request path (the Code page's Outliers): fs.promises only, the top TIME_STORE.top functions -> as timeAt, its fns cut to those */
+export async function timeTop({ state, now = Date.now() }) {
+  const o = dirs(state), read = f => fs.promises.readFile(f, 'utf8').catch(() => null), wd = windowDays(now);
+  let meta = null; try { meta = JSON.parse(await read(o.meta)); } catch { /* none or torn: no store */ }
+  if (meta?.v !== TIME_STORE.v) return notOk(o, meta);
+  const t = sumOf(o, meta, wd, await Promise.all(wd.map(k => read(path.join(o.days, k + '.json')))));
+  return t.ok ? { ...t, fns: t.fns.slice(0, TIME_STORE.top) } : t;
+}
+const notOk = (o, meta) => ({ ok: false, why: !meta ? noStore(o) : `the code time store is version ${meta.v}, this Norn reads ${TIME_STORE.v}` });
+/** the window's day texts (null: no day file) summed -> timeAt's answer */
+function sumOf(o, meta, wd, texts) {
+  const w = windowOf(texts), kinds = {}, fns = new Map(), files = new Map(), skipped = newSkipped();
   skipped.old_version += w.old;
   for (const D of w.days) {
     for (const k of Object.keys(skipped)) skipped[k] += D.skipped?.[k] || 0;
