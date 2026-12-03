@@ -77,6 +77,7 @@ test('norn proposal rule: queue = a queued run of the brief (--item) + a decisio
   assert.match(r.stdout, /(QUEUED|STARTED) RUN-2 lane sizing/, 'queued; the fill starts it at once when a slot is free'); assert.match(r.stdout, /DEC-1 RUN-1 S1: queue -> RUN-2/);
   const s = loadState(state), q = s.items['RUN-2'], d = s.items['DEC-1'];
   assert.ok(['queued', 'running', 'exited'].includes(q.state), q.state); assert.equal(q.data.stage, 'S1'); assert.equal(q.data.lane, 'sizing');
+  assert.equal(q.data.plan_stage, 'RUN-1:S1', 'queueArgv passes --plan-stage; the run keeps it when the fill starts it');
   assert.equal(path.resolve(q.data.brief), path.resolve(notesDir, 'brief-S1.md'));
   assert.equal(path.resolve(q.data.notes), path.resolve(notesDir, 'NOTES-S1.md'));
   assert.ok(loadRoadmap(state).items['RM-2'].links.includes('run:RUN-2'), '--item links the run to the roadmap item');
