@@ -162,10 +162,14 @@ test('norn status fills a slot a kill freed', async () => {
   const env = { ...process.env, META_HB_MS: '150', META_NO_TICK: '1', CLAUDE_CONFIG_DIR: d.t };
   const x = spawnSync(process.execPath, [META, 'status', '--state', d.state, '--budget', budget, '--machine', path.join(d.t, 'no-machine.json'), '--out', path.join(d.t, 'STATUS.md')], { env, encoding: 'utf8', timeout: 60000 });
   assert.equal(x.status, 0, x.stderr);
-  assert.match(x.stdout, new RegExp(`queue: ${q} -> STARTED RUN-\\d+`));
-  const next = d.item(q).fill?.next;
-  assert.ok(next, 'status started the queued run');
+  // outside-kills S1: status hands the fill to a detached norn fill and returns - no STARTED row of its own
+  assert.match(x.stdout, /fill requested: norn fill pid \d+/);
+  assert.doesNotMatch(x.stdout, /STARTED/);
+  const next = (await waitFor(() => d.item(q).fill)).next;
+  assert.equal(d.item(next).data.launcher.verb, 'fill');
+  assert.match(d.item(next).data.launcher.for, /^status:\d+$/);
   assert.equal((await d.ended(next)).end.outcome, 'done');
+  assert.match(fs.readFileSync(path.join(d.state, 'fill.log'), 'utf8'), new RegExp(`fill pid \\d+ for status:\\d+: queue: ${q} -> STARTED ${next}`));
 });
 
 test('the tick fills a slot a kill freed before its gate (tick.log names the fill)', async () => {
