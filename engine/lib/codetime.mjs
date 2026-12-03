@@ -36,16 +36,37 @@
 // The numbers are "time while the call counters are on" (counted: true): a dashboard that is timed is counted with blocks, and block
 // counters slow a tight loop (PLAN 0). The profiler starts before the dashboard serves: one started after a function ran hot credits
 // an inlined function's time to its caller (PLAN 0, "start order").
+// code-heat S4: the other processes (timeProcess). The supervisor (supervisor.mjs, exit-watch.mjs) and the short-lived kinds (cli,
+// hook, tick: norn.mjs) hold one profile for the whole process from the entry, right after countProcess, and write one line at the
+// exit with load_ms (the module load before the session, which no profile holds). In cli, hook and tick the counters run at function
+// level, so a run is counted OR timed, never both (PLAN 0, "counted and timed": function-level counting made a tight loop 12 to 15
+// times slower and the profile gave its function 43 % of its time). The supervisor counts with blocks: both, the line counted: true.
+// The gate per kind (`node tools/s4-gate.mjs <worktree> <kind> 40`, state/norn/notes/code-heat; NOTES-S4; Node 26.14, Windows 11,
+// 3 December 2026, a shared machine): 40 interleaved runs per cell of the real entry, spawn to exit, on a layout the rule passes; off =
+// neither counted nor timed, on = timed every run. One in N costs d / N on average (an untimed run only draws). N = the smallest of
+// 1, 2, 4, 8, 16, 32 with the upper end of d's 95 % range (d + 1.96 se), over N, within max(5 %, 10 ms) of off:
+//   cli  (`norn help`):            off 1,213.3 ms (sd 312.5), on 1,331.4 (sd 309.7): d +118.1 ms (+9.7 %, se 69.6, upper 254.4), limit 60.7 -> 8 (by the mean alone 2)
+//   hook (`norn scope check`):     off   874.3 ms (sd 114.4), on   956.8 (sd 127.5): d  +82.5 ms (+9.4 %, se 27.1, upper 135.6), limit 43.7 -> 4 (mean 2)
+//   tick (`norn tick`, new state): off 3,334.9 ms (sd 797.2), on 3,518.4 (sd 688.5): d +183.5 ms (+5.5 %, se 166.5, upper 509.9), limit 166.7 -> 4 (mean 2)
+//   supervisor (exit-watch.mjs over a 2 s CLI, both cells counted): off 2,584.1 ms (sd 183.0), on 2,624.5 (sd 164.9): d +40.4 ms
+//     (+1.6 %, se 39.0, upper 116.7), limit 129.2 -> 1. A real run lasts minutes: its limit is seconds.
+// The short kinds sample at 1 ms: the tick at 10 ms was no cheaper (+260.3 ms, se 360.8, 20 runs). A first tick gate without reaping
+// the tick's detached children (`norn slop daily` on a new state) read +5.8 s (+73 %): they piled up under the next runs.
+// A supervisor's one profile grows with its run: about 96 samples a second at 10 ms (S1: 81,453 samples and a 1.35 MB text in 15
+// minutes, its stop 31 ms and parse 13 ms), so a run of an hour stops and parses a profile of about 5 MB at its exit.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import v8 from 'node:v8';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { useHome, slotFile } from './codeuse.mjs';
+import { USE, useHome, slotFile } from './codeuse.mjs';
 
 // every: one run in N is timed (its line has w: N); interval_us: the sampling interval asked of V8 (Windows gives about 96 samples a
-// second at 10000). max_fns / max_lines: the bounds of one line.
-export const TIME = { v: 1, dash_interval_ms: 900000, max_fns: 400, max_lines: 2000, kinds: { dash: { every: 1, interval_us: 10000 } } };
+// second at 10000, one per 1.6 ms at 1000). max_fns / max_lines: the bounds of one line. A kind with no row is not timed ("not
+// measured"). The short kinds sample every 1 ms: a timed `norn help` holds 89 ms after its load, 9 samples at 10 ms. Their N and the
+// supervisor's are S4's gate (the header, NOTES-S4).
+export const TIME = { v: 1, dash_interval_ms: 900000, max_fns: 400, max_lines: 2000, kinds: { dash: { every: 1, interval_us: 10000 },
+  supervisor: { every: 1, interval_us: 10000 }, cli: { every: 8, interval_us: 1000 }, hook: { every: 4, interval_us: 1000 }, tick: { every: 4, interval_us: 1000 } } };
 export const timeDir = state => path.join(state, 'code', 'time');
 // one line is one append: under 64 KB with its head. The fold (codetimestore.mjs foldTime) owns the spool: it removes each slot it folded.
 const LINE_BYTES = 64 * 1024, HEAD_BYTES = 512;
@@ -188,4 +209,40 @@ export function timeServer({ env = process.env, argv = [], rand = Math.random, c
   const timer = setInterval(tick, TIME.dash_interval_ms);
   timer.unref(); process.on('exit', flush);
   return { timing: true, why: 'timing for ' + home.name, stop() { clearInterval(timer); process.off('exit', flush); flush(); s.end(); } };
+}
+
+/** the draw of a short-lived kind -> { p, w }: p = the chance this run is timed, w = the runs its line stands for. Where a run is
+ *  counted or timed (blocks off), only an uncounted run draws, so it draws with p = 1 / (N (1 - 1/U)) (U: one in U counted) and one
+ *  run in N of ALL runs is timed: w = N. A p over 1 is cut to 1 and w is then 1 / (1 - 1/U), the uncounted share's inverse. */
+export function drawOf(kind) {
+  const N = TIME.kinds[kind].every, U = USE.kinds[kind]?.every ?? 1, either = USE.kinds[kind]?.blocks === false && U > 1;
+  if (!either) return { p: 1 / N, w: N };
+  const p = 1 / (N * (1 - 1 / U));
+  return p < 1 ? { p, w: N } : { p: 1, w: U / (U - 1) };
+}
+
+/** at an entry, right after countProcess (counted: its answer's counting): one profile for the whole process when the kind has a row,
+ *  the run is not counted where counting is at function level, the draw falls and the rule passes; one line at the exit (prepended
+ *  to the exit listeners, so the use line's own take is not in it; never throws, never changes the exit code) -> { timing, why }.
+ *  load_ms = the milliseconds from the process start to the session's start (the module load: no profile holds it). */
+export function timeProcess({ kind, cmd, counted = false, env = process.env, argv = process.argv.slice(2), rand = Math.random }) {
+  const off = why => ({ timing: false, why }), row = TIME.kinds[kind];
+  try {
+    if (!row) return off('not measured: the profiler costs more than the gate allows');
+    if (counted && USE.kinds[kind]?.blocks === false) return off('counted: a run of a kind counted at function level is counted or timed, never both');
+    const { p, w } = drawOf(kind);
+    if (p < 1 && !(rand() < p)) return off(`not drawn (one run in ${row.every})`);   // the draw first: an untimed run reads no file
+    if (!(v8.startCpuProfile?.length > 0)) return off('this Node cannot start a CPU profile at a set interval (v8.startCpuProfile with options: Node 26)');
+    const home = useHome(env, argv);
+    if (!home) return off('the rule of code use gives no home project (codeuse.mjs useHome)');
+    const load_ms = +performance.now().toFixed(1), s = sampler({ root: home.root, interval_us: row.interval_us });
+    const word = /^[a-z][a-z-]*$/.test(cmd ?? '') ? cmd : '?';   // the command's first word only, as the use line (codeuse.mjs cmdOf)
+    process.prependListener('exit', () => {
+      try {
+        const at = Date.now(), profile = s.take(true), m = profile && s.compact(profile);
+        if (m) handOverTime(home.state, { v: TIME.v, src: 'node', kind, cmd: word, at, w, interval_us: row.interval_us, counted: !!counted, load_ms, ...m });
+      } catch { /* never fails the command */ }
+    });
+    return { timing: true, why: 'timing for ' + home.name };
+  } catch (e) { return off('not timed: ' + e.message); }
 }

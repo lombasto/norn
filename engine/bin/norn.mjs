@@ -12,7 +12,7 @@ import { qShown } from '../lib/qshown.mjs';
 import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE } from '../lib/records.mjs';
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
-import { timeServer } from '../lib/codetime.mjs';
+import { timeServer, timeProcess } from '../lib/codetime.mjs';
 import { readSources, runMigration, migrateMachine, MigrationError, planRunBase } from '../lib/migrate.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
@@ -3672,8 +3672,9 @@ async function shotCmd(argv, out, err) {
 }
 
 if (isMain(import.meta.url)) {
-  // RM-a-92: count this process's calls (code use) when the rule passes; the server counts per interval in dashCmd
-  if (process.argv[2] !== 'dash') countProcess({ kind: kindOf(process.argv.slice(2)), cmd: process.argv[2], entry: import.meta.url });
+  // RM-a-92: count this process's calls (code use) when the rule passes; the server counts per interval in dashCmd. code-heat S4: then
+  // time it, when it is not counted (cli, hook and tick count at function level: a run is counted or timed, never both)
+  if (process.argv[2] !== 'dash') { const kind = kindOf(process.argv.slice(2)), use = countProcess({ kind, cmd: process.argv[2], entry: import.meta.url }); timeProcess({ kind, cmd: process.argv[2], counted: use.counting }); }
   const code = main(process.argv.slice(2));
   if (code instanceof Promise) code.then(c => { process.exitCode = c; }); else process.exitCode = code;
 }
