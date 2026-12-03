@@ -46,12 +46,12 @@ function parse(argv) {
 
 /** a file's text as the profiler hashes the executed source (codetime.mjs: utf-8, BOM dropped, len in UTF-16 units) -> { len, sha } | {} */
 function contentAt(file) {
-  try { const t = fs.readFileSync(file, 'utf8').replace(/^﻿/, ''); return { len: t.length, sha: crypto.createHash('sha1').update(t, 'utf8').digest('hex') }; } catch { return {}; /* unreadable: the fold keeps its totals only */ }
+  try { const t = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''); return { len: t.length, sha: crypto.createHash('sha1').update(t, 'utf8').digest('hex') }; } catch { return {}; /* unreadable: the fold keeps its totals only */ }
 }
 /** the text -> a V8 profile | null (no JSON with nodes, samples and timeDeltas). A profile of v8.stopCpuProfile's text needs parseProfile */
 export function v8Of(text) {
   if (!/^\s*\{/.test(text)) return null;
-  let p = null;
+  let p;
   try { p = JSON.parse(text); } catch { try { p = parseProfile(text); } catch { return null; /* not JSON either way */ } }
   return Array.isArray(p?.nodes) && Array.isArray(p.samples) && Array.isArray(p.timeDeltas) ? p : null;
 }
@@ -123,7 +123,19 @@ export function collapsedLine(stacks, { us, under, place, content }) {
   return { ...Object.fromEntries(Object.entries(m).map(([k, v]) => [k, Math.round(v)])), rest_us: Math.round(rest), files, unplaced };
 }
 
-/** `norn code time add <file> --source <name> [--hz N]`: o: { out, err, where(flags) -> { project, state }, now } -> exit code */
+/** one profile -> { m: the line's measured part | null, unit, interval_us }. repo: the root in its long form; hz: --hz (stacks only) */
+function measure({ prof, stacks, hz, repo, place }) {
+  if (prof) {
+    const m = compactProfile(longUrls(prof), pathToFileURL(repo).href, (id, url) => contentAt(fileURLToPath(url)));
+    return { m: m && { ...m, unplaced_us: 0, unplaced: [] }, unit: 'us', interval_us: prof.samples.length && prof.endTime > prof.startTime ? Math.round((prof.endTime - prof.startTime) / prof.samples.length) : null };
+  }
+  const fold = p => (process.platform === 'win32' ? p.toLowerCase() : p), root = fold(repo + path.sep), interval_us = hz ? 1e6 / Number(hz) : null;
+  // a frame's path -> its path under the repo, `/` separators | null (outside, or no file there: a `<frozen runpy>` frame is no file)
+  const under = p => { try { const a = fs.realpathSync.native(path.resolve(repo, p)); return fold(a).startsWith(root) && fs.statSync(a).isFile() ? a.slice(root.length).split(path.sep).join('/') : null; } catch { return null; /* no such file, or no valid name */ } };
+  return { m: collapsedLine(stacks, { us: interval_us ?? 1, under, place, content: p => contentAt(path.join(repo, p)) }), unit: hz ? 'us' : 'samples', interval_us };
+}
+
+/** `norn code time add <file> --source <name> [--hz N]`: o:{ out, err, where(flags) -> { project, state }, now } -> exit code */
 export function addCmd(argv, { out, err, where, now = Date.now() }) {
   const no = m => { err(`error: code time add: ${m}`); err(ADD_USAGE); return 2; };
   let f, w;
@@ -132,25 +144,12 @@ export function addCmd(argv, { out, err, where, now = Date.now() }) {
   // the long form of the root: a profile names files by their real path, a temp folder may come as an 8.3 short name (CBOELL~1)
   let repo = asked; try { repo = fs.realpathSync.native(asked); } catch { /* no such folder: no frame will lie under it */ }
   let size;
-  try { size = fs.statSync(file).size; } catch { return no(`no file ${file}`); }
+  try { size = fs.statSync(file).size; } catch { return no(`no file ${file}`); /* missing or unreadable: refused, nothing written */ }
   if (size > MAX_BYTES) return no(`${file} is over ${MAX_BYTES / 1048576} MB`);
   const text = fs.readFileSync(file, 'utf8'), prof = v8Of(text), stacks = prof ? null : stacksOf(text);
   if (!prof && !stacks) return no(`${file} is neither a V8 profile (JSON with nodes, samples, timeDeltas) nor collapsed stacks (frames joined by ;, a count at the end of each line)`);
   if (prof && f.hz) return no('--hz belongs to collapsed stacks: a V8 profile carries its own times');
-  const fold = p => (process.platform === 'win32' ? p.toLowerCase() : p), root = fold(repo + path.sep);
-  // a frame's path -> its path under the repo, `/` separators | null (outside, or no file there: a `<frozen runpy>` frame is no file)
-  const under = p => { try { const a = fs.realpathSync.native(path.resolve(repo, p)); return fold(a).startsWith(root) && fs.statSync(a).isFile() ? a.slice(root.length).split(path.sep).join('/') : null; } catch { return null; /* no such file, or no valid name */ } };
-  const content = p => contentAt(path.join(repo, p)), P = placer({ state: w.state, repo });
-  let m, unit = 'us', interval_us;
-  if (prof) {
-    m = compactProfile(longUrls(prof), pathToFileURL(repo).href, (id, url) => contentAt(fileURLToPath(url)));
-    m = m && { ...m, unplaced_us: 0, unplaced: [] };
-    interval_us = prof.samples.length && prof.endTime > prof.startTime ? Math.round((prof.endTime - prof.startTime) / prof.samples.length) : null;
-  } else {
-    if (!f.hz) unit = 'samples';
-    interval_us = f.hz ? 1e6 / Number(f.hz) : null;
-    m = collapsedLine(stacks, { us: interval_us ?? 1, under, place: P.place, content });
-  }
+  const P = placer({ state: w.state, repo }), { m, unit, interval_us } = measure({ prof, stacks, hz: f.hz, repo, place: P.place });
   if (!m || !Object.keys(m.files).length) return no(`no frame of ${file} lies under the repo ${repo}${P.why() ? ` (and no symbol was placed: ${P.why()})` : ''}`);
   const at = now, slot = path.join(timeDir(w.state), 'spool', path.basename(slotFile(w.state, at, `add-${process.pid}-${at}`)));
   fs.mkdirSync(path.dirname(slot), { recursive: true });

@@ -81,7 +81,7 @@ its own.
   `profiles` counts lines (not `w`); `counted` is true when every profile of the kind was counted. A file's `total_us` is the largest
   total of its functions per profile, added up: the line keeps no stack, so it is a lower bound of the time the file was on the stack.
   Two functions that start on one line share its entry, their names joined by `, `. A line of another source than `node` (see
-  "Feeding a source") folds into the kind `<kind>:<source>`, `<kind>:<source>:samples` when its `unit` is `samples`. `unit` is `us`
+  "Feeding a source") is summed under the kind `<kind>:<source>`, `<kind>:<source>:samples` when its `unit` is `samples`. `unit` is `us`
   or `samples`; `unplaced_us` and `unplaced` are a fed source's frames with no file (a day folded before S8 has neither: read as 0).
 - **Keeping**: day files older than 30 days are removed at each fold. When `days/` is over 20 MB, the line maps (`l`) of the oldest
   days are dropped first (`lines_dropped`); `norn code time` names those days.

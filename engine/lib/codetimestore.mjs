@@ -10,9 +10,9 @@
 // 7-day window. A function is a kind, a file, a name and the line it starts on; its share is its self time over the busy time of its
 // kind (busy = wall - idle), never across kinds. timeCmd is `norn code time`: its first line says what the numbers are;
 // its verb run is a profiler session (codetimerun.mjs), and sessionsAt lists the sessions.
-// S8: its verb add hands a profile of another source over (codetimeadd.mjs). A line of a source other than node folds into the kind
+// S8: its verb add hands a profile of another source over (codetimeadd.mjs). A line of a source other than node is summed under the kind
 // `<kind>:<source>` (`:samples` after it when the line has no rate: its _us fields hold samples), so its shares are over its own busy
-// time and never mix with node's; its frames that the graph could not place in a file fold into the day's `unplaced`.
+// time and never mix with node's; its frames that the graph could not place in a file are summed in the day's `unplaced`.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -33,7 +33,7 @@ export const TIME_USAGE = 'usage: norn code time [<file>] [--top N] [--json] [--
   + ADD_USAGE + '\n' + RUN_USAGE;
 const FLAGS = ['project', 'state', 'repo', 'top', 'json!'], DAY_MS = 86400e3, CLAIM_STALE_MS = 10 * 60e3;
 const SUMS = ['wall_us', 'idle_us', 'gc_us', 'program_us', 'other_us', 'own_us', 'rest_us', 'unplaced_us'];
-/** the kind a line folds into: node's kinds as they are; another source's `<kind>:<source>`, `:samples` when its line holds samples */
+/** the kind a line is summed under: node's kinds as they are; another source's `<kind>:<source>`, `:samples` when its line holds samples */
 const kindOf = line => { const k = String(line.kind || '?'); return !line.src || line.src === 'node' ? k : `${k}:${line.src}${line.unit === 'samples' ? ':samples' : ''}`; };
 /** the UTC day n days before now, 'YYYY-MM-DD' */
 const daysBack = (now, n) => new Date(now - n * DAY_MS).toISOString().slice(0, 10);
