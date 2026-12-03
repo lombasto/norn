@@ -139,6 +139,8 @@ test('tickCode: starts `norn code history` (which redraws the map too) detached 
   assert.deepEqual(calls[0], ['norn.mjs', 'code', 'history', '--project', p.file, '--state', state]);
   assert.equal(tickCode(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 5 * 60e3 }), null, 'one started 5 min ago');
   fs.mkdirSync(path.join(state, 'code'), { recursive: true });
+  const rk = path.join(state, 'code', 'rank.json'), later = new Date(Date.now() + 86400e3);   // a rank newer than every index below: no rank start (coderank.test.mjs covers tickRank)
+  fs.writeFileSync(rk, '{}'); fs.utimesSync(rk, later, later);
   const head = g(['rev-parse', '--short=12', 'HEAD']).trim(), ixAt = o => fs.writeFileSync(path.join(state, 'code', 'index.json'), JSON.stringify({ sha: head, files: [], ...o }));
   ixAt({ tokens_v: TOKENS_V });
   assert.equal(tickCode(p, state, { metaCmd: 'norn.mjs', spawnFn, now: NOW + 60 * 60e3 }), null, 'the index is at HEAD');
