@@ -1816,10 +1816,13 @@ data: ${JSON.stringify(l)}
   const keyOf = r => path.resolve(String(r)).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   const fwdP = r => String(r).replace(/\\/g, '/');
   const projectAt = root => projects.find(p => p.root && keyOf(p.root) === keyOf(root))?.name ?? null;
+  // dash-speed S5: a child CLI's appends are not this process's writes (no dirty mark): the stores poll once it exits, so the route
+  // reads them at once (an adopt draft, then a close that reads the new proposal)
   function metaCli(args, { timeout = 120000, env = null } = {}) {
     return new Promise(resolve => {
       execFile(process.execPath, [META_CLI, ...args], { env: env ? { ...cliEnv, ...env } : cliEnv, timeout, windowsHide: true, maxBuffer: 32 << 20 }, (e, out, errText) =>
-        resolve({ code: e ? (typeof e.code === 'number' ? e.code : 1) : 0, out: String(out || ''), err: String(errText || '') }));
+        Promise.all([...stores.values()].map(c => c.store.poll())).catch(() => { /* the next poll retries */ })
+          .then(() => resolve({ code: e ? (typeof e.code === 'number' ? e.code : 1) : 0, out: String(out || ''), err: String(errText || '') })));
     });
   }
   // a CLI refusal -> its one error line; "exists / already / is open|applied|closed / no proposal / REFUSED" are conflicts (409)
