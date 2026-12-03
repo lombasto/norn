@@ -32,7 +32,7 @@ test('controllerTodo: an open question whose owner message waits for a reply say
 test('norn rec list marks a question whose owner message waits for a reply (text and --json); a reply clears the mark', () => {
   const st = mkTmp('meta-todo-list-'), env = { ...process.env };
   for (const k of ['META_STATE', 'META_PROJECT', 'META_ROLE', 'META_RUN_ID']) delete env[k];
-  const list = (...a) => { const r = spawnSync(process.execPath, [META, 'rec', 'list', '--state', st, '--kind', 'Q', ...a], { env, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
+  const list = (...a) => { const r = spawnSync(process.execPath, [META, 'rec', 'list', '--state', st, '--kind', 'Q', ...a], { env, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
   record(st, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'p3' } });
   for (const t of ['which ores?', 'which sleeve?']) record(st, { kind: 'question', ev: 'create', by: 'controller', data: { title: t, lane: 'p3', options: [{ key: 'a', text: 'x' }] } });
   record(st, { kind: 'question', ev: 'say', id: 'Q-1', by: 'dashboard', data: { text: 'need more than 3-4 types', via: 'dashboard' } });
