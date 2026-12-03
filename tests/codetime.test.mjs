@@ -369,6 +369,14 @@ test('a supervisor run is counted and timed: both lines, the time line with coun
   assert.ok(lines[0].load_ms > 0, String(lines[0].load_ms));
 });
 
+test('hook: counting and timing share one gate budget (DEC-a-927): each one run in 4, a run counted OR timed, never both', () => {
+  assert.deepEqual([USE.kinds.hook.every, TIME.kinds.hook.every, USE.kinds.hook.blocks], [4, 4, false]);
+  // one in 4 counted, and an uncounted run timed with p 1/3: one in 4 of all runs timed, and no run both
+  assert.deepEqual(drawOf('hook'), { p: 1 / 3, w: 4 });
+  const counted = timeProcess({ kind: 'hook', cmd: 'scope', counted: true, rand: () => 0 });
+  assert.deepEqual([counted.timing, /^counted: /.test(counted.why)], [false, true], counted.why);
+});
+
 test('one run in N: of N cli runs with the draws spread evenly, one is timed, and its line says w: N; an untimed run reads no file', TIMED, () => {
   const N = TIME.kinds.cli.every, U = USE.kinds.cli.every;
   // an uncounted run draws with p = 1 / (N (1 - 1/U)): with one run in U counted, one in N of all runs is timed
