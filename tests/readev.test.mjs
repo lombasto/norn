@@ -61,11 +61,11 @@ test('touchedPaths (doc-findings-view S4): reads AND edits in the cold window, k
     use('2026-10-01T10:00:00.000Z', 'Read', { file_path: `${root}/docs/old.md` }),   // 44 days before NOW: the transcripts cover 14+ days, the window is 14
     use('2026-11-10T10:00:00.000Z', 'Read', { file_path: `${root}/engine/lib/a.mjs`.replace(/\//g, '\\') }),
     use('2026-11-11T10:00:00.000Z', 'Edit', { file_path: `${t}/state/wt/lane-a/engine/lib/b.mjs`, old_string: 'x', new_string: 'y' }),
-    use('2026-11-12T10:00:00.000Z', 'Write', { file_path: 'C:/Users/me/notes/x.md', content: '' }),
+    use('2026-11-12T10:00:00.000Z', 'Write', { file_path: 'C:/w/notes/x.md', content: '' }),
     use('2026-11-12T11:00:00.000Z', 'NotebookEdit', { notebook_path: `${root}/nb/n.ipynb` }),
     use('2026-11-12T12:00:00.000Z', 'Grep', { pattern: 'x', path: `${root}/engine/lib/c.mjs` }), ''].join('\n'));
   const r = touchedPaths(p, { files: [tr], now: NOW });
-  assert.deepEqual([...r.paths.keys()].sort(), ['c:/users/me/notes/x.md', 'engine/lib/a.mjs', 'engine/lib/b.mjs', 'nb/n.ipynb'], 'reads + edits; a Grep is no read; older than 14 days: out');
+  assert.deepEqual([...r.paths.keys()].sort(), ['c:/w/notes/x.md', 'engine/lib/a.mjs', 'engine/lib/b.mjs', 'nb/n.ipynb'], 'reads + edits; a Grep is no read; older than 14 days: out');
   assert.equal(r.days, 14); assert.equal(r.covered_days, 14); assert.equal(r.transcripts, 1);
   assert.deepEqual(transcriptReads(tr).filter(e => e[1] === 'edit').map(e => e[2].split('/').pop()), ['b.mjs', 'x.md', 'n.ipynb']);
   // a machine that kept 5 days of transcripts: the window is those 5 days, said so

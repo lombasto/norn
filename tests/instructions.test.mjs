@@ -375,7 +375,7 @@ test('sectionMeasures (S4): tokens and age per section; cold = its paths untouch
   assert.deepEqual(s[1].paths, ['docs/engine/lib/a.mjs', 'docs/engine/lib/b.mjs', 'engine/lib/a.mjs', 'engine/lib/b.mjs'], 'backticked and bare, each from the root and from the file folder');
   assert.deepEqual(s[2].paths, ['docs/notes/x.md', 'notes/x.md'], 'relative: from the repo root and from the file folder');
   assert.ok(sectionMeasures(SEC, { touched: new Set(['docs/notes/x.md']), file, p })[2].cold === false, 'from the file folder counts');
-  assert.deepEqual(namedPaths('see https://x.io/a.md, and/or `--flag` and C:\\Users\\me\\n.md', { p }), ['c:/users/me/n.md'], 'a URL, a word pair and a flag are no path; a path outside the repo stays absolute');
+  assert.deepEqual(namedPaths('see https://x.io/a.md, and/or `--flag` and C:\\w\\n.md', { p }), ['c:/w/n.md'], 'a URL, a word pair and a flag are no path; a path outside the repo stays absolute');
   assert.deepEqual(sectionMeasures(SEC, { p }).map(x => x.age_days), [null, null, null, null], 'no ages: no age');
 });
 
