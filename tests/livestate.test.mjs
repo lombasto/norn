@@ -169,6 +169,22 @@ test('S5: two stores that name one log share its entry: each polls it, the folds
   assert.notEqual(readEvents(crew), readEvents(crew), 'both closed: the plain read');
 });
 
+// CI-47296009694: on Windows a log open in a poll keeps its folder from being deleted; the dashboard's close() awaits store.close()
+test('close() settles once the poll in flight has read and closed its log; a closed store\'s poll reads nothing, a shared log stays the other\'s', async () => {
+  const root = tmp(), a = path.join(root, 'a'), b = path.join(root, 'b'), crew = crewFile(a), f = recordsFile(a, 'question');
+  fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, Array.from({ length: 4000 }, (_, i) => line(i + 1, 'q' + i)).join(''));
+  fs.mkdirSync(path.dirname(crew), { recursive: true }); fs.writeFileSync(crew, '');
+  const sa = createStore({ files: [...filesOf(a), crew] }), sb = createStore({ files: [...filesOf(b), crew] });
+  try {
+    let polled = false; const p = sa.poll().then(() => { polled = true; });
+    await sa.close();
+    assert.equal(polled, true, 'close() waited for the poll it found running'); await p;
+    fs.appendFileSync(crew, JSON.stringify({ v: 1, seq: 1, at: '2026-12-01T02:00:00Z', id: 'd1', kind: 'dwarf', ev: 'hire', by: 'launcher', data: { name: 'One' } }) + '\n');
+    assert.deepEqual(await sa.poll(), { changed: [], reset: [], broken: [] }, 'closed: no log read');
+    assert.deepEqual((await sb.poll()).changed, [crew], 'the shared log is the open store\'s to read');
+  } finally { await sa.close(); await sb.close(); }
+});
+
 test('S5: a relay-only append (home a refuses b\'s answer) changes b\'s pending and conflicts through the store, no parity rebuild', async () => {
   const homeDir = id => { const d = path.join(tmp(), 'state', 'demo'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'home.json'), JSON.stringify({ id, bare_home: 'a', cut_at: '2026-11-20T09:00:00Z' }) + '\n'); return d; };
   const a = homeDir('a'), b = homeDir('b'), copyA = path.join(b, 'homes', 'a');
