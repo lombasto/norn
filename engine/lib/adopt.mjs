@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { record, readEvents, recordsFile, fold, loadState, withLock, withLockAsync, idPrefix } from './records.mjs';
+import { NID } from './nid.mjs';
 import { loadRoadmap, world, goneLinks, planEvents, checkLinks, buildTree, writeRoadmapView, writeRoadmapViewAsync, roadmapViewPath } from './roadmap.mjs';
 import { laneSteps, LANE_IO } from './lanenew.mjs';
 import { runSteps, runStepsAsync } from './steps.mjs';
@@ -212,6 +213,9 @@ export function importPlan(text, o = {}) {
 // o.shas, o.docs, o.lanes: lists, maps or functions); what does not resolve is listed per item as `unresolved` for the review.
 const ARCHIVE = /^(superseded|archive|archived|old\b|history)/i;
 const LINK_OF = { DIR: 'dir', DEC: 'dec', Q: 'q', RUN: 'run', DLV: 'dlv', EP: 'ep' };
+// a row's record ids, a home's too (DEC-b-3: NID); the drop ref is a directive or decision
+const idsRe = ps => new RegExp(`(?<![\\w-])(?:${ps.map(NID).join('|')})(?![\\w-])`, 'g');
+const LINK_ID = idsRe(Object.keys(LINK_OF)), REF_ID = idsRe(['DIR', 'DEC']);
 const BRANCH_PREFIXES = ['feat', 'feature', 'fix', 'bugfix', 'hotfix', 'release'];
 const resolver = v => (typeof v === 'function' ? v : Array.isArray(v) ? (x => (v.includes(x) ? x : null)) : v ? (x => v[x] ?? null) : (() => null));
 const cleanCell = s => String(s).replace(/\*\*/g, '').replace(/`/g, '').replace(/\s+/g, ' ').trim();
@@ -248,7 +252,7 @@ export function catalogueOf(text, o) {
   let theme = null, cols = null, count = 0;
   const linksOf = (raw, statusCell) => {
     const links = [], unresolved = [], add = (t, ok) => { const L = ok ? links : unresolved; if (!links.includes(t) && !unresolved.includes(t)) L.push(t); };
-    for (const m of raw.matchAll(/(?<![\w-])(DIR|DEC|Q|RUN|DLV|EP)-(\d+)(?![\w-])/g)) { const id = `${m[1]}-${m[2]}`; add(`${LINK_OF[m[1]]}:${id}`, !!ids(id)); }
+    for (const m of raw.matchAll(LINK_ID)) add(`${LINK_OF[m[0].split('-')[0]]}:${m[0]}`, !!ids(m[0]));
     for (const m of raw.matchAll(BR)) {
       const b = m[0].replace(/[.]+$/, ''), ok = !!branch(b);
       add('branch:' + b, ok);
@@ -257,7 +261,7 @@ export function catalogueOf(text, o) {
     }
     for (const m of raw.matchAll(/(?<![\w-])[0-9a-f]{7,40}(?![\w-])/g)) if (/\d/.test(m[0]) && /[a-f]/.test(m[0]) && sha(m[0])) add('sha:' + m[0], true);
     for (const m of raw.matchAll(/(?<![\w.\/-])(?:[\w.-]+\/)*[\w.-]+\.md(?![\w-])/g)) { const p = doc(m[0]); add('doc:' + (p || m[0]), !!p); }
-    const ref = [...statusCell.matchAll(/(?<![\w-])(DIR|DEC)-\d+(?![\w-])/g), ...raw.matchAll(/(?<![\w-])(DIR|DEC)-\d+(?![\w-])/g)].map(m => m[0]).find(id => ids(id));
+    const ref = [...statusCell.matchAll(REF_ID), ...raw.matchAll(REF_ID)].map(m => m[0]).find(id => ids(id));
     return { links, unresolved, ref };
   };
   lines.forEach((l, i) => {
@@ -834,7 +838,7 @@ export function draftRead(facts, { read, problems = [] }, { answers = {}, existi
 }
 
 export const READ_CAP_MIN = 15;
-const BUILTIN_EXECUTORS = ['claude', 'codex-sol', 'codex-astra'];
+const BUILTIN_EXECUTORS = ['claude', 'codex-sol', 'codex-astra', 'agy'];
 /** the read's executor when none is named: the project's planning class (policy.executors.planning); an agent name there runs on claude */
 export function readExecutor(project) {
   const pl = withDefaults({ policy: project?.policy }).policy.executors.planning || {};
@@ -845,7 +849,7 @@ export function readExecutor(project) {
 export function readProvider(executor, provider) {
   if (executor === 'fake') return 'nobody (the fake executor sends nothing)';
   if (provider) { try { return new URL(provider.base_url).host; } catch { return `the provider of ${provider.preset || executor}`; } }
-  return /^codex/.test(executor) ? 'OpenAI' : 'Anthropic';
+  return /^codex/.test(executor) ? 'OpenAI' : executor === 'agy' ? 'Google' : 'Anthropic';
 }
 export const consentLine = ({ executor, model, provider }) =>
   `the read is one read-only run of ${executor}${model ? ` (${model})` : ''}, capped at ${READ_CAP_MIN} min, costing one run of tokens (GUESS 40-120k on a small repo, `

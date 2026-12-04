@@ -8,7 +8,8 @@
 import { billingOf } from './billing.mjs';
 import { loginCommand } from './authguard.mjs';
 import { PAUSE_MODES } from './pausemode.mjs';
-import { NID, RUN_ID_RE } from './records.mjs';
+import { RUN_ID_RE } from './records.mjs';
+import { NID } from './nid.mjs';
 
 const AFTER_WORD = { merged: 'merge', done: 'finish', ended: 'end', reviewed: 'be reviewed' };   // after.mjs AFTER_KINDS.run states
 export const hhmm = iso => `${String(iso).slice(0, 16).replace('T', ' ')}Z`;

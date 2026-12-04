@@ -30,6 +30,7 @@ import { profileOf } from './launchpolicy.mjs';
 import { killTree as killPidTree } from './killtree.mjs';
 import { readingOf, writeLive, liveFile } from './liveusage.mjs';
 import { metaRoot } from './config.mjs';
+import { usageUsd } from './livecost.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CHAT_PROMPT = path.join(HERE, '..', 'prompts', 'CHAT.md');
@@ -240,22 +241,27 @@ function waitingCards(state) {
  * { turns, tokens, usd, weekly_pct, estimate }. Tokens = each turn's own usage (the result line sums its model calls; the assistant
  * lines repeat a call's usage per content block, so usage lines are never summed). usd = the CLI's per-PROCESS running total taken as
  * deltas (reset at each start; C2 finding: summing it would count a process's turns again and again) - API-equivalent, not money on a
- * plan. weekly_pct = cache-read tokens / the calibration's cacheR_per_pct: an ESTIMATE (null without a calibration).
+ * plan. weekly_pct (usage-priced S1) = each turn's usage priced at its process's model (the session line's resolved id, else the start
+ * line's; livecost.usageUsd, the meter's one pricer) / the calibration's usd_per_pct: an ESTIMATE (null without a calibration).
  */
 export function chatCost(lines, { day = null, since = null, perPct = null } = {}) {
   const today = day ?? (since === null ? new Date().toISOString().slice(0, 10) : null);
-  let prev = 0, turns = 0, tokens = 0, usd = 0, read = 0;
+  let prev = 0, turns = 0, tokens = 0, usd = 0, list = 0, model = null;
   for (const l of lines) {
-    if (l.kind === 'start') { prev = 0; continue; }
+    if (l.kind === 'start') { prev = 0; model = l.model ?? null; continue; }
+    if (l.kind === 'session' && l.model) { model = l.model; continue; }
     if (l.kind !== 'turn') continue;
     const c = Number.isFinite(l.cost_usd) ? l.cost_usd : null, d = c === null ? 0 : c >= prev ? c - prev : c;
     if (c !== null) prev = c;
     if (today !== null ? String(l.ts ?? '').slice(0, 10) !== today : !(Date.parse(l.ts ?? '') >= since)) continue;
     turns++; usd += d;
     const u = l.usage;
-    if (u) { tokens += (u.input || 0) + (u.cache_read || 0) + (u.cache_write || 0) + (u.output || 0); read += u.cache_read || 0; }
+    if (u) {
+      tokens += (u.input || 0) + (u.cache_read || 0) + (u.cache_write || 0) + (u.output || 0);
+      list += usageUsd({ input_tokens: u.input, output_tokens: u.output, cache_read_input_tokens: u.cache_read, cache_creation_input_tokens: u.cache_write }, model, null, { aggregate: true });
+    }
   }
-  return { turns, tokens, usd: Math.round(usd * 1e6) / 1e6, weekly_pct: perPct ? read / perPct : null, estimate: true };
+  return { turns, tokens, usd: Math.round(usd * 1e6) / 1e6, weekly_pct: perPct ? list / perPct : null, estimate: true };
 }
 
 /**

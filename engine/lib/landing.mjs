@@ -6,7 +6,8 @@
 // failure attached. One check per pass; <state>/mq/land/<DLV>.json remembers the tip tried, so a failed tip is never retried, a new tip is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fold, readEvents, recordsFile, record, NID, loadShared, holdOf, holdWho, hhmm, laneId } from './records.mjs';
+import { fold, readEvents, recordsFile, record, loadShared, holdOf, holdWho, hhmm, laneId } from './records.mjs';
+import { NID } from './nid.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { acquireLock, laneWriter, LEADER_ONLY_PRS } from './runs.mjs';
 import { isLandingStage } from './usageguard.mjs';
@@ -71,7 +72,7 @@ export function landGate(project, { base, cfg }) {
   if (suiteMode(project) === 'skip') return { skip: 'policy merge.suite = skip: a clean merge runs no check' };
   const py = (String(cfg.gate?.cmd || '').match(/^\s*("[^"]+"|\S+)\s+-m\s+pytest\b/) || [])[1]?.replace(/^"|"$/g, '');
   const dir = cfg.gate?.dir ?? subdirOf(project) ?? '';
-  const declared = cfg.gate?.cmd ? { cmd: cfg.gate.cmd, ...(cfg.gate.dir ? { dir: cfg.gate.dir } : {}), timeout_min: cfg.gate.timeout_min ?? QUICK_MIN } : null;
+  const declared = cfg.gate?.cmd ? { cmd: cfg.gate.cmd, ...(cfg.gate.dir ? { dir: cfg.gate.dir } : {}), ...(cfg.gate.env ? { env: cfg.gate.env } : {}), timeout_min: cfg.gate.timeout_min ?? QUICK_MIN } : null;
   return { cmd: `node "${QUICK_CHECK}" --base ${base}${py ? ` --python "${fwd(py)}"` : ''}${py && dir ? ` --dir "${dir}"` : ''}`, timeout_min: QUICK_MIN, declared };
 }
 
@@ -166,7 +167,7 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
       if (g.ok && /, 0 check\(s\)\s*$/m.test(fs.readFileSync(log, 'utf8'))) {   // the quick check had nothing to check: the declared gate runs, or none does
         if (!declared) { saveLand(stateDir, r.id, { tip: r.tip, at: ts, status: 'no-check', why: NO_CHECK, log: g.log }); return { gated: true, skip: { kind: 'no-check', why: NO_CHECK }, why: `${r.id}: ${NO_CHECK}` }; }
         ran = declared;
-        g = await gateRunner({ ...declared, env: { META_ROOT: fwd(root) } }, { cwd: wt, log: path.join(landDir(stateDir), `${r.id}-declared-gate.log`) });
+        g = await gateRunner({ ...declared, env: { ...declared.env, META_ROOT: fwd(root) } }, { cwd: wt, log: path.join(landDir(stateDir), `${r.id}-declared-gate.log`) });
       }
       if (!g.ok) return fail({ kind: 'red', what: ran === quick ? 'Quick check red' : 'Merge gate red', why: `\`${gateText(ran)}\` ${g.timedOut ? `timed out after ${ran.timeout_min} min` : `exit ${g.code}`} on the merge of ${s7(r.tip)} into ${cfg.main} ${s7(base)}`, log: g.log }, true);
     }

@@ -1,9 +1,9 @@
 // META-GUARD R1 item 2 (DIR-23): where the week's tokens went - one row per (project, lane, stage): runs, tokens by type (input /
-// cache write / cache read / output - never summed: they cost 10 / 12.5-20 / 1 / 50 cache-read units each), ~share of the weekly
-// plan (costRollup's calibration: the window's Claude cache reads per weighted token; "~" always), outcomes (done / stopped / handoff,
-// merged = a deliverable of the group's runs on main), tokens per merged branch; the top 5 spenders with why (turns x mean context).
-// Derived only: run records + cost.mjs (usageOfRun, costRollup) + standing.mjs (turns, the context split) + deliverable facts (cv.mjs).
-import { usageOfRun, costRollup, weekStart, parseReset } from './cost.mjs';
+// cache write / cache read / output - never summed: each has its own list price per model), list-price $ (usage-priced S1: each run's
+// tokens x its model's price), ~share of the weekly plan ($ / the budget's usd_per_pct; "~" always), outcomes (done / stopped / handoff,
+// merged = a deliverable of the group's runs on main), tokens per merged branch; the top 5 spenders by $ with why (turns x mean context).
+// Derived only: run records + cost.mjs (usageOfRun) + standing.mjs (turns, the context split) + deliverable facts (cv.mjs).
+import { usageOfRun, weekStart, parseReset } from './cost.mjs';
 import { measureRun, runTranscript, transcriptTrace } from './standing.mjs';
 import { contextSources, fileReads, FILES_METHOD, M } from './guard.mjs';
 import { fwd } from './config.mjs';
@@ -21,26 +21,25 @@ function projectFile(file, wt) {
 
 /**
  * parts: [{ project, items (fold items), dlvs: [{ id, runs, merged_at }] }]; o: { now, week (bool: the plan's weekly window from
- * resetAt), resetAt, cacheRPerPct, projectsDir, codexDir, cache, memo, sources (bool: read every run's transcript for its producers) }
+ * resetAt), resetAt, usdPerPct, projectsDir, codexDir, cache, memo, sources (bool: read every run's transcript for its producers) }
  * -> { since, days, window, rows, totals, top, producers?, files_read? }
  */
 export function usageWeek(parts, o = {}) {
   const now = o.now ?? Date.now(), resetMs = Date.parse(parseReset(o.resetAt) ?? o.resetAt ?? '');
   const week = !!o.week && Number.isFinite(resetMs), since = week ? weekStart(resetMs, now) : now - 7 * DAY;
-  const cache = o.cache || new Map(), memo = o.memo || new Map(), smemo = o.smemo || new Map(), perPct = o.cacheRPerPct || null;
+  const cache = o.cache || new Map(), memo = o.memo || new Map(), smemo = o.smemo || new Map(), perPct = o.usdPerPct || null;
   const rows = new Map(), runsOut = [], prod = new Map(), files = new Map(), windowRuns = [];
   for (const p of parts) {
     const inWin = (p.items || []).filter(i => i.kind === 'run' && Date.parse(i.created) >= since && Date.parse(i.created) <= now);
     windowRuns.push(...inWin);
     const runs = inWin.filter(r => !BOOKKEEPING.includes(r.state));   // OVERVIEW-TRUTH (6): a queue entry is no run of the group
-    const ro = { now, days: Math.max(1, Math.ceil((now - since) / DAY)), cacheRPerPct: perPct, projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project };
-    const mix = costRollup(runs, ro).calib.mix;
+    const ro = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project };
     const merged = new Map();
     for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.set(id, d.id);
     for (const r of runs) {
       const d = r.data || {}, key = [p.project, d.lane ?? '-', d.stage ?? '-'].join('|');
       let x = rows.get(key);
-      if (!x) rows.set(key, x = { project: p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', runs: 0, running: 0, tokens: zero(), weighted: 0, other_tokens: 0,
+      if (!x) rows.set(key, x = { project: p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', runs: 0, running: 0, tokens: zero(), usd: 0, other_tokens: 0,
         pct: null, pct_approx: true, outcomes: { done: 0, stopped: 0, handoff: 0, other: 0, merged: 0 }, branches: new Set() });
       x.runs++;
       if (r.state === 'running') x.running++;
@@ -48,8 +47,8 @@ export function usageWeek(parts, o = {}) {
       let pct = null;
       if (u.tokens) {
         for (const k of Object.keys(x.tokens)) x.tokens[k] += u.tokens[k];
-        x.weighted += u.tokens.weighted;
-        if (u.family === 'claude' && perPct && mix !== null) { pct = (u.tokens.weighted * mix) / perPct; x.pct = (x.pct ?? 0) + pct; }
+        x.usd += u.tokens.usd;
+        if (u.family === 'claude' && perPct) { pct = u.tokens.usd / perPct; x.pct = (x.pct ?? 0) + pct; }
       } else if (Number.isFinite(u.total)) x.other_tokens += u.total;
       const out = r.state === 'exited' ? r.end?.outcome : null;
       if (r.state !== 'running') x.outcomes[OUTS.includes(out) ? out : 'other']++;
@@ -57,7 +56,7 @@ export function usageWeek(parts, o = {}) {
       if (u.tokens) {
         const m = measureRun(r, { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo: smemo, project: p });
         const turns = m.turns ?? null, ctx = turns ? u.tokens.cache_read / turns : null;
-        runsOut.push({ id: r.id, project: p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', state: r.state, outcome: out, weighted: u.tokens.weighted, pct,
+        runsOut.push({ id: r.id, project: p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', state: r.state, outcome: out, usd: u.tokens.usd, pct,
           cache_read: u.tokens.cache_read, output: u.tokens.output, turns, ctx_mean: ctx, turn1: m.turn1,
           why: `${turns ?? '?'} turns x ~${M(ctx)} context${m.turn1 ? ` (turn 1 ${M(m.turn1)})` : ''}, output ${M(u.tokens.output)}` });
       }
@@ -84,10 +83,10 @@ export function usageWeek(parts, o = {}) {
   const out = [...rows.values()].map(({ branches, ...x }) => {
     const n = branches.size;
     return { ...x, outcomes: { ...x.outcomes, merged: n }, merged: n, per_merged: n ? { cache_read: x.tokens.cache_read / n, output: x.tokens.output / n, pct: x.pct === null ? null : x.pct / n } : null };
-  }).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.weighted - a.weighted);
+  }).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.usd - a.usd);
   const totals = { runs: out.reduce((a, x) => a + x.runs, 0), tokens: out.reduce((a, x) => { for (const k of Object.keys(a)) a[k] += x.tokens[k]; return a; }, zero()),
     pct: out.some(x => x.pct !== null) ? out.reduce((a, x) => a + (x.pct ?? 0), 0) : null, merged: out.reduce((a, x) => a + x.merged, 0) };
-  const top = runsOut.sort((a, b) => b.weighted - a.weighted).slice(0, 5);
+  const top = runsOut.sort((a, b) => b.usd - a.usd).slice(0, 5);
   const c = runCounts(windowRuns), counts = { ...c, text: countsLine(c) };   // OVERVIEW-TRUTH (6): the one count rule (runcount.mjs)
   const res = { now: new Date(now).toISOString(), since: new Date(since).toISOString(), days: Math.round((now - since) / DAY * 10) / 10, window: week ? 'week' : 'rolling', rows: out, totals, counts, top };
   if (o.sources) {
@@ -127,6 +126,6 @@ export function formatUsageWeek(u) {
     if (!fr.length) L.push('- none: no Read in the window\'s transcripts');
     L.push(FILES_METHOD);
   }
-  L.push('', 'Tokens by type are never added up: a cache read costs 1, a cache write 12.5-20, input 10, output 50 (cost.mjs WEIGHTS). ~plan = the usage calibration.');
+  L.push('', 'Tokens by type are never added up: each type has its own list price per model (engine/presets/prices/claude.json). ~plan = a run\'s list-price $ / the usage calibration (usd_per_pct).');
   return L.join('\n');
 }

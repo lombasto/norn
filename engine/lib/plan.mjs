@@ -7,7 +7,8 @@
 // one day-aware clock ("today 21:41", "Fri 02:13") with the zone named once, plain names (lane title, else the lane humanized).
 import fs from 'node:fs';
 import path from 'node:path';
-import { readEvents, fold, recordsFile, loadShared, laneNameIn, homeOf, idNum, PRIORITIES, NID } from './records.mjs';
+import { readEvents, fold, recordsFile, loadShared, laneNameIn, homeOf, idNum, PRIORITIES } from './records.mjs';
+import { NID } from './nid.mjs';
 import { queueOf, readiness } from './runs.mjs';
 import { follow } from './after.mjs';
 import { isMergeStage } from './usageguard.mjs';
@@ -18,6 +19,7 @@ import { loadRoadmap } from './roadmap.mjs';
 import { lanePins } from './crew.mjs';
 import { laneWorld, lanesState } from './lanestate.mjs';
 import { waitWords, prFixWords } from './waitwords.mjs';
+import { fromUsage } from './cost.mjs';
 
 const MIN = 60000, DAY = 24 * 3600000;
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -93,11 +95,12 @@ export const labelOf = d => makeLabeler({})(d);
 
 // ---------- estimates: this project's own history, one sample per run family ----------
 export const ESTIMATE_METHOD = 'Estimates: the median of this project\'s finished (DONE) work with the same lane, stage and executor - a run counts with its whole family '
-  + '(fill successors, resumes, re-queues: their running time added up, never a fragment alone); for Claude runs the cost as their cache reads / the calibration (weekly %), '
+  + '(fill successors, resumes, re-queues: their running time added up, never a fragment alone); for Claude runs the cost as their list-price $ (each token type x the run\'s model) / the calibration (weekly %), '
   + 'else that executor + model\'s median %/h x the time ("rough"); with no such run, the run\'s own time budget; else "no estimate". A step waiting for a merge adds the '
   + 'median MERGE run. "~" = rough.';
 const parentOf = r => r.data?.from_queue ?? r.data?.resume_of ?? r.data?.requeue_of ?? r.data?.parent ?? null;
-/** families(runs) -> [{ root, members (by id), last (the newest member that ran), min (running time summed), cache (cache reads summed) }] */
+/** families(runs) -> [{ root, members (by id), last (the newest member that ran), min (running time summed), usd (list-price $ summed: each
+ *  ended member's end usage at its model, cost.mjs fromUsage - the one pricer, usage-priced S1) }] */
 export function families(runs) {
   const map = Object.fromEntries(runs.map(r => [r.id, r])), up = new Map();
   for (const r of runs) {
@@ -110,14 +113,14 @@ export function families(runs) {
   return [...by.entries()].map(([root, ms]) => {
     ms.sort((a, b) => idNum(a.id) - idNum(b.id));
     const ran = ms.filter(m => m.state !== 'filled' && m.state !== 'queued' && m.state !== 'withdrawn');
-    let min = 0, cache = null;
+    let min = 0, usd = null;
     for (const m of ran) {
       const s = evTs(m, 'start') ?? Date.parse(m.created), e = endTs(m);
       if (Number.isFinite(s) && Number.isFinite(e) && e > s) min += (e - s) / MIN;
-      const cr = Number(m.end?.usage?.cache_read_input_tokens);
-      if (Number.isFinite(cr)) cache = (cache ?? 0) + cr;
+      const u = m.end?.usage;
+      if (u && Number.isFinite(Number(u.cache_read_input_tokens))) usd = (usd ?? 0) + fromUsage(u, m.end.model ?? m.data?.model, { aggregate: true }).usd;
     }
-    return { root, members: ms, last: ran.at(-1) ?? null, min, cache };
+    return { root, members: ms, last: ran.at(-1) ?? null, min, usd };
   });
 }
 /** estimator(runs, { per }) -> (run data) => { min, cost, costBasis: history | rough | null, basis: history | budget | null, n, word }; .mergeMin */
@@ -129,10 +132,10 @@ export function estimator(runs, { per = null } = {}) {
     const k = `${l.data.lane}|${l.data.stage}|${l.data.executor}`, x = by.get(k) || { min: [], cost: [] };
     x.min.push(f.min);
     if (isMergeStage(l.data.stage)) merges.push(f.min);
-    if (onClaude(l.data) && per > 0 && f.cache !== null) {
-      x.cost.push(f.cache / per);
+    if (onClaude(l.data) && per > 0 && f.usd !== null) {
+      x.cost.push(f.usd / per);
       const rk = `${l.data.executor}|${l.data.model ?? ''}`; if (!rates.has(rk)) rates.set(rk, []);
-      rates.get(rk).push(f.cache / per / (f.min / 60));
+      rates.get(rk).push(f.usd / per / (f.min / 60));
     }
     by.set(k, x);
   }
@@ -199,7 +202,7 @@ const LIVE = ['queued', 'running', 'claimed'];
 export function buildPlan({ project = null, runs = [], ready = [], status = '', budget = {}, merges = null, backlog = null, roadmap = [], lanes = [], pins = {}, prs = null, states = [], now = Date.now(), zone = zoneName() } = {}) {
   runs = runs.filter(r => r.kind === 'run');
   const map = Object.fromEntries(runs.map(r => [r.id, r])), rowOf = new Map(ready.map(r => [r.id, r]));
-  const est = estimator(runs, { per: Number(budget.cacheR_per_pct) || null }), mergeMin = est.mergeMin;
+  const est = estimator(runs, { per: Number(budget.usd_per_pct) || null }), mergeMin = est.mergeMin;
   const label = makeLabeler({ project, runs, roadmap, lanes });
   const words = t => waitWords(t, { label: id => (map[id] ? label({ ...map[id].data, id }) : id), now, clock: dayClock }).text;
   const queued = queueOf(runs, pins, prs);   // pr-fix-first: prs = deliverables.mjs redPrLanes, the fill's own order

@@ -13,7 +13,7 @@ import { loadProject } from '../engine/lib/config.mjs';
 import { record, recordsFile } from '../engine/lib/records.mjs';
 import { standingRuns } from '../engine/lib/standing.mjs';
 import { tokensOf, TOKEN_METHOD } from '../engine/lib/tokens.mjs';
-import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX } from '../engine/lib/instructions.mjs';
+import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow } from '../engine/lib/instructions.mjs';
 import { profileOf } from '../engine/lib/launchpolicy.mjs';
 import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
@@ -78,15 +78,15 @@ test('discovery per harness on a fixture repo: repo + nested + user + rules + ch
   assert.deepEqual(claude.harness, ['claude']); assert.equal(claude.kind, 'repo'); assert.equal(claude.load, 'session');
   assert.equal(claude.generated, false); assert.equal(claude.tokens, tokensOf(fs.readFileSync(path.join(f.repo, 'CLAUDE.md'), 'utf8')));
   assert.ok(claude.lines >= 7 && claude.changed && ['git', 'mtime'].includes(claude.changed_by));
-  const agents = byName(rows, 'repo/AGENTS.md');   // codex loads it, and claude through the @AGENTS.md import
-  assert.deepEqual([...agents.harness].sort(), ['claude', 'codex']); assert.equal(agents.load, 'session');
-  assert.deepEqual(byName(rows, 'repo/GEMINI.md').harness, ['gemini']);
+  const agents = byName(rows, 'repo/AGENTS.md');   // codex + agy load it, and claude through the @AGENTS.md import
+  assert.deepEqual([...agents.harness].sort(), ['agy', 'claude', 'codex']); assert.equal(agents.load, 'session');
+  assert.deepEqual([...byName(rows, 'repo/GEMINI.md').harness].sort(), ['agy', 'gemini']);
   assert.equal(byName(rows, 'sub/CLAUDE.md').load, 'on-demand');
   assert.equal(byName(rows, '.claude/agents/reviewer.md').load, 'role');
   const user = byName(rows, 'home/.claude/CLAUDE.md');
   assert.equal(user.kind, 'user'); assert.equal(user.machine_only, true); assert.equal(user.load, 'session');
   assert.deepEqual(byName(rows, 'home/.codex/AGENTS.md').harness, ['codex']);
-  assert.deepEqual(byName(rows, 'home/.gemini/GEMINI.md').harness, ['gemini']);
+  assert.deepEqual([...byName(rows, 'home/.gemini/GEMINI.md').harness].sort(), ['agy', 'gemini']);
   assert.equal(byName(rows, 'rules/DECISION-RULES.md').load, 'checkin');
   assert.equal(byName(rows, 'rules/CHECKIN-x.md').load, 'checkin');
   assert.equal(byName(rows, 'rules/other.md').load, 'on-demand');
@@ -360,4 +360,55 @@ test('the measured header shows start-up beside turn 1; the text lists the calle
   const v = { ...VIEW, measured: m, suggest: [{ id: 'S-d1', class: 'dropped-but-used', role: 'worker', key: 'worker', calls: 1, sessions: 1, of: 191, what: 'skill', name: 'superpowers:systematic-debugging', what_if: 'lean', path: null, file: 'launch profile (worker)', head: 'worker: skill superpowers:systematic-debugging', tokens: 0, loads_per_day: 0, saved_per_day: 0, why: 'lean drops it', action: 'keep it', owner_file: false }],
     findings: [] };
   assert.match(formatInstructions(v), /Called but dropped[^\n]*\n +worker +skill +superpowers:systematic-debugging +\(what-if lean\)/);
+});
+
+// ---------- doc-findings-view S4: curation measures ----------
+const SEC = ['Intro line, no path here.', '', '# Code', 'Edit `engine/lib/a.mjs` and engine/lib/b.mjs.', '', '## Notes', 'See `notes/x.md` (relative to this file).', '', '# State', 'Only prose, no path.', ''].join('\n');
+test('sectionMeasures (S4): tokens and age per section; cold = its paths untouched in the window; a section naming no path is not measurable', () => {
+  const root = 'C:/r', p = { root }, file = 'C:/r/docs/G.md';
+  const ages = [[40, 1], [null, 1], [3, 1], [12, 1], [null, 1], [20, 3], [1, 2]];   // 10 lines (the last newline ends the file): the run-length ages of lineAges
+  const s = sectionMeasures(SEC, { ages, touched: new Set(['engine/lib/b.mjs']), file, p });
+  assert.deepEqual(s.map(x => [x.line, x.end, x.depth, x.title]), [[1, 2, 0, '(before the first heading)'], [3, 5, 1, 'Code'], [6, 8, 2, 'Notes'], [9, 10, 1, 'State']]);
+  assert.deepEqual(s.map(x => x.tokens), s.map(x => tokensOf(SEC.split('\n').slice(x.line - 1, x.end).join('\n'))), 'tokens: the one counter over the section text');
+  assert.deepEqual(s.map(x => x.age_days), [40, 3, 20, 1], 'age: the youngest line of the section');
+  assert.deepEqual(s.map(x => x.cold), [null, false, true, null], 'b.mjs was touched: warm; notes/x.md untouched: cold; no path: not measurable');
+  assert.deepEqual(s[1].paths, ['docs/engine/lib/a.mjs', 'docs/engine/lib/b.mjs', 'engine/lib/a.mjs', 'engine/lib/b.mjs'], 'backticked and bare, each from the root and from the file folder');
+  assert.deepEqual(s[2].paths, ['docs/notes/x.md', 'notes/x.md'], 'relative: from the repo root and from the file folder');
+  assert.ok(sectionMeasures(SEC, { touched: new Set(['docs/notes/x.md']), file, p })[2].cold === false, 'from the file folder counts');
+  assert.deepEqual(namedPaths('see https://x.io/a.md, and/or `--flag` and C:\\w\\n.md', { p }), ['c:/w/n.md'], 'a URL, a word pair and a flag are no path; a path outside the repo stays absolute');
+  assert.deepEqual(sectionMeasures(SEC, { p }).map(x => x.age_days), [null, null, null, null], 'no ages: no age');
+});
+
+test('coldWindow (S4): no transcript and no git = the full 14 days, nothing touched', () => {
+  const t = mkTmp('meta-cold-'), c = coldWindow({ root: t, state: t }, { git: false, files: [] });
+  assert.deepEqual({ ...c, touched: [...c.touched] }, { days: 14, covered_days: 0, transcripts: 0, git: false, touched: [] });
+});
+
+/** a measured summary (standingSummary's shape) whose worker runs loaded these instruction files in turn 1 */
+const MEAS = (files, runs = 10) => ({ window_days: 7, roles: [], parts: {}, items: { worker: { runs, n: files.length, items: files.map(([name, loaded_in, tokens]) => ({ kind: 'instruction file', name, tokens, loaded_in })) } } });
+test('the load record (S4): a nested CLAUDE.md takes its class from context-breakdown\'s turn-1 items, not the discover guess; loads and tokens per day measured', () => {
+  const f = fx(), p = { ...f.p, subdir: 'sub' }, wt = `${fwd(f.state)}/wt/lane-a`;
+  const guess = discover(p, { home: f.home, machine: f.machine, git: false });
+  assert.equal(byName(guess, 'repo/sub/CLAUDE.md').load, 'session', 'the guess: a monorepo subdir file loads every session');
+  // the record: 10 worker runs, the root CLAUDE.md (a worktree copy) in each turn 1, the nested one in none (the runs start in the root)
+  const m = MEAS([[`${wt}/CLAUDE.md`, 10, 700], [`${fwd(f.home)}/.claude/CLAUDE.md`, 10, 5]]);
+  const rec = fileLoads(m, p);
+  assert.equal(rec.runs, 10); assert.equal(rec.files.get('claude.md').loaded, 10, 'a worktree copy is the repo file');
+  const rows = measuredClass(discover(p, { home: f.home, machine: f.machine, git: false }), rec, p), sub = byName(rows, 'repo/sub/CLAUDE.md');
+  assert.equal(sub.load, 'on-demand'); assert.equal(sub.class_from, 'measured'); assert.deepEqual(sub.turn1, { loaded: 0, runs: 10, days: 7 });
+  assert.equal(byName(rows, 'repo/CLAUDE.md').load, 'session', 'a root file keeps its class'); assert.equal(byName(rows, 'repo/CLAUDE.md').class_from, undefined);
+  assert.equal(byName(rows, 'repo/AGENTS.md').turn1, undefined, 'a file other harnesses load too: the Claude record cannot see it all');
+  // seen in turn 1: every session
+  const on = measuredClass(discover(p, { home: f.home, machine: f.machine, git: false }), fileLoads(MEAS([[`${wt}/sub/CLAUDE.md`, 4, 9]]), p), p);
+  assert.equal(byName(on, 'repo/sub/CLAUDE.md').load, 'session'); assert.equal(byName(on, 'repo/sub/CLAUDE.md').turn1.loaded, 4);
+  assert.equal(fileLoads({ items: {} }, p), null, 'no record: nothing measured');
+  // the view: not in turn 1 = not counted in a worker's standing context; loads and tokens per day from the record
+  const v = instructionsView(p, { home: f.home, machine: f.machine, git: false, standing: m });
+  const vs = byName(v.rows, 'repo/sub/CLAUDE.md'), vr = byName(v.rows, 'repo/CLAUDE.md');
+  assert.equal(vs.load, 'on-demand'); assert.equal(vs.loads_day, 0); assert.equal(vs.tokens_day, 0);
+  assert.equal(vr.loads_day, 1.43); assert.equal(vr.tokens_day, 1000, '10 loads x 700 tokens / 7 days');
+  assert.deepEqual(vr.measures.sections.map(x => x[0]), [1], 'the section table: one per heading'); assert.equal(vr.measures.sections[0][3], 1, 'docs/real.md untouched in 14 days: cold');
+  assert.equal(vr.measures.days, 14); assert.equal(vr.measures.transcripts, 0);
+  const rules = byName(v.rows, 'proj/rules/DECISION-RULES.md');
+  assert.equal(rules.turn1, undefined); assert.equal(rules.tokens_day, Math.round(rules.standing_tokens * rules.loads_day), 'a check-in reads it: its class x the sessions');
 });

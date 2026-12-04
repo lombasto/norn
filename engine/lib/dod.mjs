@@ -40,7 +40,7 @@ export function readyGate({ brief, policy, stage, gate = null }) {
   const ready = parseReady(text), ok = text !== null && !ready.missing.length;
   const why = text === null ? `brief ${fwd(brief ?? '-')} is not readable` : `brief ${fwd(brief)} lacks ${ready.missing.join(', ')}`;
   const msg = `${why} (policy.dod.ready = ${mode}): add the lines Scope: / Tests: / Done: (the paths the run may change, the tests that prove it, what done means)`;
-  const dod = { mode, ok, missing: ready.missing, ...(ok ? { ready } : {}), ...(gate?.cmd ? { gate: { cmd: gate.cmd, timeout_min: gate.timeout_min, suite: suiteMode({ policy }), ...(gate.dir ? { dir: gate.dir } : {}) } } : {}),
+  const dod = { mode, ok, missing: ready.missing, ...(ok ? { ready } : {}), ...(gate?.cmd ? { gate: { cmd: gate.cmd, timeout_min: gate.timeout_min, suite: suiteMode({ policy }), ...(gate.dir ? { dir: gate.dir } : {}), ...(gate.env ? { env: gate.env } : {}) } } : {}),
     ...(policy?.dod?.test_cmd ? { test_cmd: policy.dod.test_cmd } : {}), timeout_min: policy?.dod?.timeout_min ?? 20, tests: testsPolicy(policy), ...(ok ? {} : { why: msg }) };
   if (ok) return { refused: null, warning: null, dod };
   return mode === 'refuse' ? { refused: msg, warning: null, dod } : { refused: null, warning: msg, dod };
@@ -182,10 +182,10 @@ export async function doneCheck({ worktree, dod, logDir, run, locksDir, state = 
     }
   }
   const jobs = [...(t.cmds || []).map((c, i) => ({ name: t.cmds.length > 1 ? `tests-${i + 1}` : 'tests', ...(typeof c === 'string' ? { cmd: c } : c), timeout_min: dod.timeout_min ?? 20, heavy: false })),
-    ...(g?.cmd ? [{ name: 'gate', cmd: g.cmd, mode: g.mode, dir: dod.gate.dir, timeout_min: dod.gate.timeout_min ?? dod.timeout_min ?? 20, heavy: true }] : [])];
+    ...(g?.cmd ? [{ name: 'gate', cmd: g.cmd, mode: g.mode, dir: dod.gate.dir, env: dod.gate.env, timeout_min: dod.gate.timeout_min ?? dod.timeout_min ?? 20, heavy: true }] : [])];
   for (const j of jobs) {
     if (spent()) { left.push(j.cmd); continue; }
-    const log = path.join(logDir, `${run}-dod-${j.name}.log`), r = await runGate({ cmd: j.cmd, timeout_min: j.timeout_min, ...(j.dir ? { dir: j.dir } : {}) }, { cwd: worktree, log, heavy: j.heavy, ...(locksDir ? { locksDir } : {}),
+    const log = path.join(logDir, `${run}-dod-${j.name}.log`), r = await runGate({ cmd: j.cmd, timeout_min: j.timeout_min, ...(j.dir ? { dir: j.dir } : {}), ...(j.env ? { env: j.env } : {}) }, { cwd: worktree, log, heavy: j.heavy, ...(locksDir ? { locksDir } : {}),
       cases: { dir: cache, state, home: worktree, run } });   // RM-b-20 S3: a pytest job's case times reach the case log (the impact groups' dirs are relative to the worktree)
     let text = '';
     try { text = fs.readFileSync(log, 'utf8'); } catch { /* no log */ }

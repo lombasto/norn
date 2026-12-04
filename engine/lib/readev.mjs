@@ -1,7 +1,8 @@
 // META-TEND P5 (REPORT 3.2 check 20, s.5.4): read evidence - which steering files (memory, docs, rules, skills) the agents actually
 // opened, from the transcripts of the project's runs + chat sessions (Read file_path with its offset / limit, a Skill call, a shell
 // command naming the file), and which a decision cited (its text names the file, maybe its line). An on-demand file never read in
-// the window and never cited = a prune candidate: an advisory only, never an automatic delete. Reads only. Node built-ins only.
+// the window and never cited = a prune candidate: an advisory only, never an automatic delete. doc-findings-view S4: + the edits, and
+// the paths runs read or edited in the cold window (touchedPaths). Reads only. Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
 import { advisory, placeOf } from './advisory.mjs';
@@ -14,9 +15,10 @@ const DAY = 86400000;
 const fwd = p => String(p ?? '').replace(/\\/g, '/');
 const lc = p => fwd(p).toLowerCase();
 const GENERIC = new Set(['claude.md', 'agents.md', 'memory.md', 'readme.md', 'skill.md', 'claude.local.md', 'notes.md']);
+const EDITS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);   // doc-findings-view S4: a run that changed a file worked on it too
 const scanCache = new Map();   // transcript -> { size, offset, e: [[ts, kind, value, offset?, limit?]] } (only appended bytes are read again)
 
-/** the read events of one transcript (and its subagents): [ts, 'read', path, offset, limit] | [ts, 'skill', name] | [ts, 'cmd', text] */
+/** the events of one transcript (and its subagents): [ts, 'read', path, offset, limit] | [ts, 'edit', path] | [ts, 'skill', name] | [ts, 'cmd', text] */
 export function transcriptReads(file, cache = scanCache) {
   let st; try { st = fs.statSync(file); } catch { return []; }
   let c = cache.get(file);
@@ -27,13 +29,14 @@ export function transcriptReads(file, cache = scanCache) {
     const text = buf.toString('utf8'), end = text.lastIndexOf('\n');
     if (end >= 0) {
       for (const l of text.slice(0, end).split('\n')) {
-        if (!l.includes('"tool_use"') || !(l.includes('"file_path"') || l.includes('"Skill"') || /\.(?:md|txt)\b/i.test(l))) continue;   // the cheap filter first
+        if (!l.includes('"tool_use"') || !(l.includes('"file_path"') || l.includes('"notebook_path"') || l.includes('"Skill"') || /\.(?:md|txt)\b/i.test(l))) continue;   // the cheap filter first
         let j; try { j = JSON.parse(l); } catch { continue; }
         const ts = j.timestamp;
         for (const b of Array.isArray(j.message?.content) ? j.message.content : []) {
           if (b?.type !== 'tool_use') continue;
           const i = b.input || {};
           if (b.name === 'Read' && i.file_path) c.e.push([ts, 'read', fwd(i.file_path), Number.isFinite(i.offset) ? i.offset : null, Number.isFinite(i.limit) ? i.limit : null]);
+          else if (EDITS.has(b.name) && (i.file_path || i.notebook_path)) c.e.push([ts, 'edit', fwd(i.file_path || i.notebook_path)]);
           else if (b.name === 'Skill' && i.skill) c.e.push([ts, 'skill', String(i.skill)]);
           else if ((b.name === 'Bash' || b.name === 'PowerShell') && /\.(?:md|txt)\b/i.test(String(i.command ?? ''))) c.e.push([ts, 'cmd', String(i.command).slice(0, 2000)]);
         }
@@ -95,7 +98,7 @@ export function readEvidence(rows, p, { items = {}, files = null, projectsDir = 
     if (!first || t < first) first = t;
     if (kind === 'read') { const i = fileOf(v); if (i !== undefined) hit(i, t, off || lim ? [off || 1, lim ? (off || 1) + lim - 1 : Infinity] : null); }
     else if (kind === 'skill') { const i = bySkill.get(v.toLowerCase().split(':').pop()); if (i !== undefined) hit(i, t, null); }
-    else { const s = lc(v); rows.forEach((r, i) => { if (s.includes(lc(r.path)) || needles[i].some(n => n.includes('/') && s.includes(n))) hit(i, t, null); }); }
+    else if (kind === 'cmd') { const s = lc(v); rows.forEach((r, i) => { if (s.includes(lc(r.path)) || needles[i].some(n => n.includes('/') && s.includes(n))) hit(i, t, null); }); }
   }
   for (const d of Object.values(items).filter(i => i.kind === 'decision' && Date.parse(i.created) >= since)) {
     const text = lc([d.data?.question, d.data?.choice, d.data?.why, d.data?.text].filter(Boolean).join(' \n '));
@@ -122,4 +125,31 @@ export function paraMarks(par, e) {
   if (!e) return { read: 0, cited: [] };
   const read = e.ranges.filter(x => x === null || (x[0] <= par.end && x[1] >= par.line)).length;
   return { read, cited: e.cites.filter(c => c.line && c.line >= par.line && c.line <= par.end).map(c => c.id) };
+}
+
+// doc-findings-view S4 (PLAN 4, DEC-b-226 Q4 = B): COLD - the paths the project's runs read or edited in the last COLD_DAYS, the window cut to
+// what the transcripts hold (a machine that kept 9 days says 9, never 14). A path in the repo (or a lane worktree's copy) is keyed by its
+// repo-relative form, any other by its absolute form, both lower-cased.
+export const COLD_DAYS = 14;
+/** a path as the cold check keys it: repo-relative (p.root, a worktree copy) or absolute, lower-case, forward slashes */
+export function touchKey(v, p) {
+  const s = lc(v), R = p.root ? lc(p.root).replace(/\/+$/, '') + '/' : null;
+  return R && s.startsWith(R) ? s.slice(R.length) : s.match(/\/(?:wt|worktrees)\/[^/]+\/(.+)$/)?.[1] ?? s;
+}
+/**
+ * project p -> { days (the window: COLD_DAYS, or the shorter span the transcripts cover), covered_days, transcripts, paths: Map(touchKey ->
+ * the last read or edit) }. o: { items (records fold), files (transcript paths; else found from the runs), projectsDir, now, days }
+ */
+export function touchedPaths(p, { items = {}, files = null, projectsDir = null, now = Date.now(), days = COLD_DAYS, cache = scanCache } = {}) {
+  const ts = files ?? (p.state ? sessionTranscripts(p.state, items, { projectsDir, now, days }) : []), evs = ts.flatMap(f => transcriptReads(f, cache));
+  const covered = spanOf(evs, now), win = covered ? Math.min(days, covered) : days, since = now - win * DAY, paths = new Map();
+  for (const [t, , v] of evs.filter(e => (e[1] === 'read' || e[1] === 'edit') && Date.parse(e[0]) >= since && Date.parse(e[0]) <= now)) {
+    const k = touchKey(v, p); if (!paths.has(k) || t > paths.get(k)) paths.set(k, t);
+  }
+  return { days: win, covered_days: Math.min(covered, days), transcripts: ts.length, paths };
+}
+/** the days from the oldest event (up to now) to now, at least 1; 0 = no event */
+function spanOf(evs, now) {
+  const first = evs.reduce((m, [t]) => (Date.parse(t) <= now && (!m || t < m) ? t : m), null);
+  return first ? Math.max(1, Math.ceil((now - Date.parse(first)) / DAY)) : 0;
 }

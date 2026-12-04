@@ -14,6 +14,7 @@ import { speedwatch, countsOf, cmdOf, BUDGETS } from '../engine/dash/speedwatch.
 import { snap, newSnap, readTextA, key } from '../engine/lib/fsnap.mjs';
 import { inbox } from '../engine/dash/pages/inbox.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
+import { insViewFile } from '../engine/lib/ctxitems.mjs';
 
 const MIN = 60000, H = 60 * MIN;
 const loopBreach = vs => vs.filter(v => v.over && v.budget.startsWith('loop_'));
@@ -36,8 +37,8 @@ test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not
     await new Promise(r => setTimeout(r, 50)); t += MIN;
     assert.deepEqual(loopBreach(sw.evaluate()), [], '90 ms: no loop breach');
     assert.equal((await f.get('/api/strip?project=kestrel')).data.speed.state, 'ok');
-    // the 90 ms block leaves loop_over's window: on a loaded runner it measures over loop_over_ms, and its over count plus the 300 ms
-    // block's summed past loop_over_n (CI 47241142154: loop_over 4), so the 300 ms evaluation decides on its own block
+    // the 90 ms block leaves loop_over's window (a starved runner can run it late past loop_over_ms), so the 300 ms evaluation decides
+    // on its own block; CI 47241142154's and 47351483105's loop_over 4 was the histogram estimate (the loop_over test below)
     t += BUDGETS.process.loop_over_h * H;
 
     assert.equal((await f.get('/api/test/block?ms=300')).status, 200);
@@ -59,6 +60,24 @@ test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not
     assert.deepEqual(mine().map(r => r.ev), ['open', 'clear']);
     assert.equal((await f.get('/api/strip?project=kestrel')).data.speed.state, 'ok');
   } finally { await f.done(); }
+});
+
+// CI 47351483105 (Windows, loaded): the 300 ms block and one stall of the runner's own were loop_over 4 (limit 3). The count was an
+// estimate off the minute histogram's percentile ladder (its steps halve: 2 stalls in a few dozen ticks read as 4); a stall is one late
+// tick, counted once, the way a stall row is one
+test('loop_over counts each stall once: a 300 ms block and one 150 ms stall are 2, not over loop_over_n; 3 more are', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z');
+  const sw = speedwatch({ file: null, evalMs: 0, clock: () => t }), sleep = ms => new Promise(r => setTimeout(r, ms));
+  const block = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), over = () => sw.evaluate().find(v => v.budget === 'loop_over');
+  try {
+    await sleep(50); sw.evaluate(); t += BUDGETS.process.loop_over_h * H + MIN;   // start-up stalls leave the window
+    for (const ms of [300, 150]) { await sleep(20); block(ms); }
+    await sleep(20); t += MIN;
+    { const v = over(); assert.deepEqual([v.value, v.over], [2, false], JSON.stringify(v)); }
+    for (const ms of [150, 150, 150]) { await sleep(20); block(ms); }
+    await sleep(20); t += MIN;
+    { const v = over(); assert.deepEqual([v.value, v.over], [5, true], JSON.stringify(v)); }
+  } finally { await sw.stop(); }
 });
 
 test('a restarted dashboard reads its open breach back from dash-speed.jsonl', async () => {
@@ -147,5 +166,29 @@ test('two open breaches are ONE Inbox row (the worst, the other folded in it), n
     assert.equal(needsYou(items), 0);
     const html = inbox({ items }, { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) });
     assert.match(html, /id="inbox-speed"/); assert.match(html, /\/api\/strip max_ms 1500 ms/); assert.doesNotMatch(html, /id="inbox-clear"/);
+  } finally { await f.done(); }
+});
+
+// context-breakdown S7 (PLAN 5): the Context flags are ONE information row per project, from the view the dashboard keeps (no scan, no
+// transcript on the Inbox's path): the worst flag in the title (a drop a run needed first), the others folded, a link to the tab; it asks
+// nothing, so the badge does not move
+test('the Context flags are ONE Inbox information row per project (the worst in the title, the rest folded), not counted in the badge', async () => {
+  const f = await fixture({ dash: { insTtlMs: 1e9 } });
+  try {
+    const before = (await f.get('/api/inbox?project=kestrel')).data;
+    assert.ok(!before.items.some(i => i.type === 'context'), 'no view kept: no row');
+    const flags = { worker: [{ kind: 'never', key: 'worker', never_tokens: 25200, words: 'worker workers load 25.2k tokens per run that 126 runs never called (59 % of turn 1), about $29 a week at API list prices' }],
+      checkin: [{ kind: 'dropped', key: 'checkin', what: 'tool', name: 'WebFetch', words: 'checkin runs called tool WebFetch that was not loaded (2 runs, 3 calls)' },
+        { kind: 'above', key: 'checkin', name: 'C:/w/repo/CLAUDE.md', words: 'checkin sessions load C:/w/repo/CLAUDE.md from a folder above the project (1.2k tokens)' }] };
+    fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ at: new Date().toISOString(), hash: 'h1', paras: [], ages: [], v: { project: 'kestrel', rows: [], hints: [], suggest: [], findings: [], rules: null, measured: { roles: [], parts: {}, items: {}, flags } } }));
+    assert.equal((await f.get('/api/instructions?project=kestrel')).status, 200);
+    const ib = (await f.get('/api/inbox?project=kestrel')).data, rows = ib.items.filter(i => i.type === 'context');
+    assert.equal(rows.length, 1, JSON.stringify(rows));
+    assert.equal(rows[0].title, 'kestrel: checkin runs called tool WebFetch that was not loaded (2 runs, 3 calls)', 'the worst first: a drop a run needed');
+    assert.deepEqual(rows[0].others, [flags.checkin[1].words, flags.worker[0].words]);
+    assert.equal(ib.needs_you, before.needs_you, 'the row asks nothing: the badge does not move'); assert.equal(needsYou(rows), 0);
+    assert.ok(Buffer.byteLength(JSON.stringify(rows)) < 1024, 'under 1 KB');
+    const html = inbox({ items: rows }, { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) });
+    assert.match(html, /id="inbox-context-kestrel"/); assert.match(html, /data-go="context">Open Context<\/button>/); assert.match(html, /<summary>the other 2<\/summary>/);
   } finally { await f.done(); }
 });

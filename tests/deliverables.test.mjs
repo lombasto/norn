@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { record, loadState, RecordError } from '../engine/lib/records.mjs';
 import { scanRepo, globToRe, makeGit } from '../engine/lib/dlvgit.mjs';
 import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged } from '../engine/lib/deliverables.mjs';
+import '../engine/lib/lanestate.mjs';   // the lane archive guard asks it (records.mjs archiveReads: registered when it loads)
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
 
@@ -349,6 +350,49 @@ test('norn deliverables: list / --json / backfill dry run + --apply / park + unp
   assert.equal(cli(['deliverables', '--state', f.state]).code, 2, 'no project: the repo is unknown');
 });
 
+// hand-landing G3: `norn deliverables --project sappers` and `norn mergeq --project sappers` answered "not found: sappers" while
+// `norn rec` took the name; the controller typed the project.json path each time. One resolver (pickProject, as where()) for all.
+test('norn deliverables and norn mergeq take a project by its name, as norn rec does', () => {
+  const f = backfillFixture(), pf = projectFile(f.p), root = tmp('meta'), cwd = process.cwd();
+  fs.mkdirSync(path.join(root, 'local'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: root.split(path.sep).join('/'), claude: { exe: '/bin/claude', version: null, projects_dir: '/c', config_dir: '/c' },
+    node: '/bin/node', scheduler: { kind: 'cron', name: 'norn-tick', interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' }, projects: [{ name: 't', config: pf.split(path.sep).join('/') }] }));
+  const run = argv => { const o = [], e = []; const code = main(argv, { META_ROOT: root }, s => o.push(s), s => e.push(s)); return { code, out: o.join('\n'), err: e.join('\n') }; };
+  try {
+    process.chdir(tmp('cwd'));   // no ./t folder: the name must come from machine.json
+    const rec = run(['rec', 'list', '--project', 't', '--state', f.state]);
+    assert.equal(rec.code, 0, `norn rec takes the name: ${rec.err}`);
+    const d = run(['deliverables', '--project', 't', '--state', f.state, '--json']);
+    assert.equal(d.code, 0, d.err); assert.deepEqual(JSON.parse(d.out).rows, []);
+    const m = run(['mergeq', '--project', 't', '--state', f.state, '--json']);
+    assert.equal(m.code, 0, m.err); assert.ok(JSON.parse(m.out));
+    assert.equal(run(['deliverables', '--project', 'nope', '--state', f.state]).code, 2, 'an unknown name is still an error');
+  } finally { process.chdir(cwd); }
+});
+
+// hand-landing H1b (DIAG G1 option A; critique P2): the controller's verdict is recorded at the full done tip; a check-in may not give one;
+// accept names the tip it reviewed and a newer DONE refuses that name (review again)
+test('norn deliverables accept / refuse record the full done tip; a check-in may not (exit 2); a stale --tip is refused (exit 3)', () => {
+  const f = backfillFixture(), pf = projectFile(f.p), base = ['deliverables', '--project', pf, '--state', f.state];
+  const tip = 'a'.repeat(40), tip2 = 'c'.repeat(40), last = id => loadDeliverables(f.state)[id].history.at(-1);
+  const id = record(f.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: f.repo, branch: 'feat/x', lane: 'x', delivers: 'x', tip } }, { views: false }).id;
+  assert.equal(cli([...base, 'refuse', id, '--as', 'controller']).code, 2, 'refuse needs the reason');
+  assert.equal(cli([...base, 'refuse', id, '--why', 'no', '--as', 'checkin']).code, 2, 'a check-in may not refuse');
+  assert.equal(cli([...base, 'accept', id, '--tip', 'aaaaaaa', '--as', 'checkin']).code, 2, 'a check-in may not accept');
+  assert.equal(last(id).ev, 'create', 'nothing recorded');
+  const r = cli([...base, 'refuse', id, '--why', 'the gate skips the new test', '--as', 'controller']);
+  assert.equal(r.code, 0, r.err); assert.match(r.out, new RegExp(`${id} refused at aaaaaaaaa`));
+  assert.deepEqual([last(id).ev, last(id).data], ['refuse', { tip, why: 'the gate skips the new test' }], 'the full done tip');
+  assert.equal(cli([...base, 'accept', id, '--as', 'controller']).code, 2, 'accept needs the tip it reviewed');
+  const stale = cli([...base, 'accept', id, '--tip', 'bbbbbbb', '--as', 'controller']);
+  assert.equal(stale.code, 3); assert.match(stale.out, /^REFUSED: .*DONE tip is aaaaaaaaa, not bbbbbbb/);
+  const a = cli([...base, 'accept', id, '--tip', 'aaaaaaa', '--as', 'controller']);
+  assert.equal(a.code, 0, a.err); assert.deepEqual([last(id).ev, last(id).data.tip], ['accept', tip]);
+  record(f.state, { kind: 'deliverable', ev: 'done', id, by: 'launcher', data: { tip: tip2 } }, { views: false });
+  assert.equal(cli([...base, 'accept', id, '--tip', 'aaaaaaa', '--as', 'controller']).code, 3, 'a newer DONE: the old review does not carry over');
+  assert.equal(last(id).ev, 'done');
+});
+
 test('backfill --only: the named branches are created whatever their evidence (pre-record lanes the owner names DONE)', () => {
   const f = backfillFixture();
   const plan = backfillPlan({ stateDir: f.state, project: f.p, now: NOW });
@@ -487,20 +531,30 @@ test('norn deliverables --due lists only the due rows; ask through the CLI refus
 });
 
 // ---------- lane lifecycle (DELIVERABLES-SPEC 5): no archive while a deliverable is DONE-not-merged, unless parked with a reason ----------
-test('lane archive guard: refused while its deliverable is not merged; allowed once parked or merged', () => {
+// RM-a-87 S3a: the guard asks the lane's one answer (lanestate.mjs archiveHeld) - the run the deliverable answers for, never git itself:
+// a merge git has holds the archive until the tick latches it; the owner's override passes everything but a live run
+test('lane archive guard: refused while its deliverable is not merged; allowed once parked, overridden by the owner or merged', () => {
   const { repo, a } = fixture();
   const state = tmp('state');
   const rec = (e, h) => record(state, e, { now: () => at(h), views: false });
   rec({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'a' } }, -50);
   rec({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'free' } }, -50);
-  mkDlv(state, { repo, branch: 'feat/a', tip: a, lane: 'a', delivers: 'native a', done_utc: at(-48).toISOString() });
+  const run = rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'a', stage: 'S1' } }, -49).id;
+  rec({ kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done' } }, -48.5);
+  mkDlv(state, { repo, branch: 'feat/a', tip: a, lane: 'a', run, delivers: 'native a', done_utc: at(-48).toISOString() });
+  const HELD = `L:a cannot be archived: ${run} (S1): awaits its merge - land that work or rule it dropped first (norn runs drop / norn branches drop), or archive it as the owner with an override (data.override: the why)`;
   assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:free', by: 'owner', data: {} }, 0).ev, 'archive', 'no deliverable: archive as before');
-  assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'dashboard', data: {} }, 0), e => e instanceof RecordError && e.code === 2 && /DLV-1 \(feat\/a\) is done but not merged/.test(e.message));
+  assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'dashboard', data: {} }, 0), e => e instanceof RecordError && e.code === 2 && e.message === HELD);
   rec({ kind: 'deliverable', ev: 'park', id: 'DLV-1', by: 'owner', data: { why: 'owner: superseded by the C4 sink' } }, 1);
-  assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 2).ev, 'archive', 'parked with a reason');
+  assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 2).ev, 'archive', 'parked with a reason: holds nothing');
   rec({ kind: 'lane', ev: 'unarchive', id: 'L:a', by: 'controller', data: {} }, 3);
   rec({ kind: 'deliverable', ev: 'unpark', id: 'DLV-1', by: 'controller', data: {} }, 4);
-  assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 5), /not merged/);
+  assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 5), e => e.message === HELD);
+  assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: { override: 'not the owner' } }, 5), e => e.message === HELD, 'an override counts from the owner only');
+  assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'owner', data: { override: 'the C4 sink carries it' } }, 5).ev, 'archive', 'the owner\'s override passes an open deliverable');
+  rec({ kind: 'lane', ev: 'unarchive', id: 'L:a', by: 'controller', data: {} }, 5.5);
   g(repo, 'merge', '-q', '--no-ff', '-m', 'merge a', 'feat/a');
-  assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 6).ev, 'archive', 'merged: archive');
+  assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 6), e => e.message === HELD, 'git has the merge, the records not yet: held until the tick latches it');
+  assert.ok(latchMerged(state, { project: project(repo, tmp('doors')), nowMs: at(6).getTime() }).some(x => x.dlv === 'DLV-1' && x.ev === 'merged'));
+  assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 7).ev, 'archive', 'merged: archive');
 });

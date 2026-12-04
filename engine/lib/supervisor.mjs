@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { slopOn } from './policy.mjs';
 import { record, RecordError, loadState } from './records.mjs';
 import { providerEnv, limitPatterns, authPatterns, executorInfo } from './executors.mjs';
@@ -117,6 +118,28 @@ const beat = () => {
 };
 beat();
 const timer = setInterval(beat, spec.hbMs);
+// RM-a-121 (RUN-b-1471): the end steps after the executor's exit (the slop check, the autofix, git evidence, the Done check, the ledger)
+// run synchronous child processes for minutes, and a timer on this event loop does not fire meanwhile: the sweep read the stale beat as
+// lost. From the exit on, a worker thread beats (the .hb + the locks) - it runs whatever blocks this thread - until the .hb goes.
+// The flag: 0 idle, 2 the worker is writing, 1 stopped; stop waits out a write in progress, so no beat lands after the .hb is removed
+const END_BEAT = `const { workerData: w } = require('node:worker_threads');
+import(w.runs).then(({ hbWriter, refreshLock }) => {
+  const write = hbWriter(w.hb);
+  const beat = () => {
+    if (Atomics.compareExchange(w.flag, 0, 0, 2) !== 0) return clearInterval(t);
+    try { write({ ...w.beat, ts: new Date().toISOString() }); for (const lf of w.lockFiles) { try { refreshLock(lf, w.beat.run, { pid: w.beat.supervisor_pid }); } catch { /* the next beat */ } } }
+    finally { Atomics.store(w.flag, 0, 0); Atomics.notify(w.flag, 0); }
+  };
+  const t = setInterval(beat, w.hbMs); beat();
+});`;
+function endBeat() {
+  const flag = new Int32Array(new SharedArrayBuffer(4));
+  try {
+    new Worker(END_BEAT, { eval: true, workerData: { flag, hb: hbPath(state, run), lockFiles, hbMs: spec.hbMs, runs: new URL('./runs.mjs', import.meta.url).href,
+      beat: { run, pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted } } }).unref();
+  } catch (e) { logLine(`end steps: no heartbeat thread (${e.message}): the beat stops with the exit`); }
+  return () => { while (Atomics.compareExchange(flag, 0, 0, 1) === 2) Atomics.wait(flag, 0, 2, 50); };
+}
 
 const env = { ...process.env };
 // executor env from the project: null deletes; "${env:NAME}" expands from this process (e.g. PATH prepends); Windows keys
@@ -228,6 +251,7 @@ async function finish(code, signal, error) {
   finished = true;
   await supStartedP;   // the end names the start time: the beat timer runs on until it is known
   clearInterval(timer);
+  const stopBeat = endBeat();
   if (nudgeTimer) clearInterval(nudgeTimer);
   if (ctxTimer) clearInterval(ctxTimer);
   if (flagTimer) { clearInterval(flagTimer); try { clearFlag(state, run); } catch { /* state gone */ } }   // an ended run takes no more mail by hook
@@ -239,6 +263,7 @@ async function finish(code, signal, error) {
     const raw = read(spec.final) || '';
     let text = raw;
     if (cmd?.parse === 'claude') { try { text = String(JSON.parse(raw).result ?? ''); } catch { text = ''; } }
+    else if (cmd?.parse === 'agy') text = ADAPTERS.agy.finalText(raw);
     try { if (text.trim()) fs.writeFileSync(spec.notes, text.endsWith('\n') ? text : text + '\n'); } catch (e) { logLine(`answer not written: ${e.message}`); }
   }
   // gap #3: a worker run's outcome is its own result (`norn done`, <state>/results/RUN-n/) and nothing else: none = no-result
@@ -310,9 +335,7 @@ ${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? 
   // tests: dod.mjs); one that cannot be had holds the branch "could not check" with that ONE reason, and the check does not run
   let slopOpen = [];
   if (!rustBlock && slopRuns()) {
-    const hb = setInterval(beat, spec.hbMs);
-    let r;
-    try { r = graphRead() ? await rustReady(rustParts({ code: true })) : { ok: true }; } finally { clearInterval(hb); }
+    const r = graphRead() ? await rustReady(rustParts({ code: true })) : { ok: true };
     if (r.ok) slopOpen = slopEnd();
     else { try { const p = couldNotCheck(spec.worktree, r.why); if (p) hostWrite(state, { ...p, lane: spec.lane, run }); } catch (e) { logLine(`slop: the could-not-check hold was not stored: ${e.message.split('\n')[0]}`); } }
   }
@@ -322,18 +345,15 @@ ${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? 
     try { const s = sizeOfRun(data.transcript, { notesDir: spec.notes ? path.dirname(spec.notes) : null }); if (s) data.ctx = s; } catch (e) { logLine(`session size: ${e.message}`); }
   }
   // META-DOD 1 (DIR-68): a DONE counts only on Norn's own green Done check (dod.mjs) - the agent's words are never the evidence.
-  // The heartbeat beats on while the brief's tests and the gate run; a red check ends the run STOPPED with the evidence (dodEnd resumes it once)
+  // The end beat (endBeat) runs on while the brief's tests and the gate run; a red check ends the run STOPPED with the evidence (dodEnd resumes it once)
   if (outcome === 'done' && dodOn()) {
-    const hb = setInterval(beat, spec.hbMs);
     const dodHere = async () => {
       try { return await doneCheck({ worktree: spec.worktree, dod: spec.dod, logDir: path.dirname(spec.log), run, locksDir: path.join(path.dirname(path.resolve(state)), 'locks'), state, cache: cacheDirOf(state), since: spec.dod_since ?? null }); }
       catch (e) { return { ok: false, why: `Done check could not run: ${e.message.split(/\r?\n/)[0]}`, at: iso(), dirty: [], changed: [], out_of_scope: [], tests: [], problems: [] }; }
     };
-    try {
-      data.dod = await dodHere();
-      const was = !data.dod.ok && slopFix ? await unfixEnd(dodHere) : null;   // SPEC 3.5 safety: did the autofix turn it red?
-      if (was) { data.dod = was; slopOpen = slopFix.open; data.autofix.reverted = true; }
-    } finally { clearInterval(hb); }
+    data.dod = await dodHere();
+    const was = !data.dod.ok && slopFix ? await unfixEnd(dodHere) : null;   // SPEC 3.5 safety: did the autofix turn it red?
+    if (was) { data.dod = was; slopOpen = slopFix.open; data.autofix.reverted = true; }
     logLine(`dod: Done ${data.dod.ok ? 'green' : 'RED: ' + data.dod.why}${data.dod.tests.length ? ' (' + data.dod.tests.map(testLine).join('; ') + ')' : ''}`);
     if (!data.dod.ok) { outcome = 'stopped'; data.outcome = 'stopped'; data.why = `Done check failed: ${data.dod.why}`; }
   }
@@ -345,14 +365,21 @@ ${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? 
   try { recordEnd(state, run, data); try { fs.unlinkSync(endFile); } catch { /* not written */ } }
   catch (e) {   // killed meanwhile: `norn stop` owns the cleanup
     logLine(`end not recorded: ${e.message}`);
-    // CIRED-7b3d67d: swept lost meanwhile (a stall, not a death): nobody else frees its locks or fills the queue - this exit does
-    if (!killedByMeta()) {
-      try { fs.unlinkSync(hbPath(state, run)); } catch { /* gone */ }
-      for (const lf of lockFiles) releaseLock(lf, run);
-      dropMergeWt(outcome);
-      try { for (const f of fillAll(state)) logLine(fillWords(f, path.basename(state))); } catch (e2) { logLine(`queue fill failed: ${e2.message}`); }
+    // RM-a-121: the sweep recorded the end from this run's result (or end data) while the end steps ran: the post-end steps below
+    // (the hand-off's resume, the deliverable, the ledger, the queue fill, the tick) are still this exit's
+    const swept = sweptEnd();
+    if (swept) { logLine(`the end is the sweep's (${swept.outcome}, ${swept.swept}): the post-end steps run`); try { fs.unlinkSync(endFile); } catch { /* not written */ } }
+    else {
+      stopBeat();
+      // CIRED-7b3d67d: swept lost meanwhile (a stall, not a death): nobody else frees its locks or fills the queue - this exit does
+      if (!killedByMeta()) {
+        try { fs.unlinkSync(hbPath(state, run)); } catch { /* gone */ }
+        for (const lf of lockFiles) releaseLock(lf, run);
+        dropMergeWt(outcome);
+        try { for (const f of fillAll(state)) logLine(fillWords(f, path.basename(state))); } catch (e2) { logLine(`queue fill failed: ${e2.message}`); }
+      }
+      await holdGone(job); process.exit(0);
     }
-    await holdGone(job); process.exit(0);
   }
   // issue #87: an item-linked run's end renders the roadmap view again (its project's views.roadmap); never fails the exit
   try { const v = refreshRoadView(state, spec.refill?.project_file ? loadProject(spec.refill.project_file, spec.refill.meta ? { meta: spec.refill.meta } : {}) : {}); if (v !== 'fresh') logLine(`roadmap view ${v}`); }
@@ -370,6 +397,7 @@ ${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? 
   if (spec.git_ledger) { try { const n = ledgerStep(spec.git_ledger, `run end ${run} (${outcome})`); if (n) logLine(n); } catch (e) { logLine(`ledger: failed: ${e.message}`); } }
   // RM-46 S1c (SPEC 4.1): the run end publishes home/<id> too (sync off = null; syncStep never throws)
   if (spec.git_ledger) { const n = syncStep(spec.git_ledger, `run end ${run}`); if (n) logLine(n); }
+  stopBeat();
   try { fs.unlinkSync(hbPath(state, run)); } catch { /* gone */ }
   for (const lf of lockFiles) releaseLock(lf, run);
   try { const gone = stopOrphans(state); if (gone.length) logLine(`helpers stopped with the parent: ${gone.join(', ')}`); } catch (e) { logLine(`helper stop failed: ${e.message}`); }
@@ -409,6 +437,10 @@ function dropMergeWt(outcome) {
 
 function killedByMeta() {
   try { return !!loadState(state).items[run]?.history.some(h => h.ev === 'kill'); } catch { return false; }
+}
+// the end the sweep recorded from this run's evidence (runs.mjs endFromEvidence: data.swept) -> its data | null
+function sweptEnd() {
+  try { const it = loadState(state).items[run]; return it?.state === 'exited' && it.end?.swept ? it.end : null; } catch { return null; /* a state that does not read: not known as swept - this exit cleans up and exits as before */ }
 }
 
 // one `git status --porcelain=v2 --branch` (5 s): { dirty: {files, untracked}, branch, head }; any failure = no fields

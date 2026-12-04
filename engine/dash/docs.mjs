@@ -4,6 +4,7 @@
 // DEC- / DIR- / RUN- / Q- / RM- / L: ids become clickable chips (data-rid), DONE / STOPPED / HANDOFF markers, PROPOSED ... GUESS tags.
 import { Marked } from './vendor/marked.esm.js';
 import hljs from './vendor/highlight.min.js';
+import { NID } from '../lib/nid.mjs';   // the browser gets it at /lib/nid.mjs (server.mjs)
 
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SAFE_URL = /^(https?:\/\/|mailto:|#)/i;
@@ -14,7 +15,7 @@ const slug = s => plainText(s).toLowerCase().replace(/[^a-z0-9 _-]+/g, '').trim(
 const MARK = { DONE: 'done', STOPPED: 'stopped', HANDOFF: 'handoff' };
 
 // ids / markers / tags in text outside <a>, <code>, <pre> (the rendered HTML is well-formed: marked output, raw HTML escaped)
-const CUE = /\b(?:((?:DEC|DIR|RUN|Q|RM)-\d+)|(L:[A-Za-z0-9][\w.-]*[\w])|(PROPOSED|DECIDED|MEASURED|GUESS|VERIFIED)|(DONE|STOPPED|HANDOFF))\b/g;
+const CUE = new RegExp(String.raw`\b(?:(${NID('(?:DEC|DIR|RUN|Q|RM)')})|(L:[A-Za-z0-9][\w.-]*[\w])|(PROPOSED|DECIDED|MEASURED|GUESS|VERIFIED)|(DONE|STOPPED|HANDOFF))\b`, 'g');   // DIR-a-12 too (NID)
 export function decorate(html) {
   let skip = 0;
   return html.split(/(<[^>]+>)/).map(part => {

@@ -11,13 +11,14 @@ import { fileURLToPath } from 'node:url';
 import { spawnOutside } from '../lib/jobguard.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { qShown } from '../lib/qshown.mjs';
-import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE, idNum, SEEN_MIN, isoSec } from '../lib/records.mjs';
+import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, RUN_ID_RE, idNum, SEEN_MIN, isoSec } from '../lib/records.mjs';
+import { NID } from '../lib/nid.mjs';
 import { unanswered } from '../lib/qthread.mjs';
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
 import { timeServer, timeProcess } from '../lib/codetime.mjs';
 import { sessionProcess, inSession } from '../lib/codetimerun.mjs';
-import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, migratePlaces } from '../lib/migrate.mjs';
+import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, migratePlaces, migrateBudgetPriced, CACHE_READ_CALIB } from '../lib/migrate.mjs';
 import { storedFindings } from '../lib/advisory.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
@@ -45,7 +46,7 @@ import { scan, importLegacy, renderImport, adoptStart, adoptDecide, adoptApply, 
 import { providersOf, typedExe, executorInfo } from '../lib/executors.mjs';
 import { launchParts, refillOf, agentRefusal, profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../lib/launchpolicy.mjs';
 import { setupOf, keepUsed, setupLines, setupDecision } from '../lib/ctxsetup.mjs';
-import { insViewFile } from '../lib/guard-scan.mjs';
+import { insViewFile } from '../lib/ctxitems.mjs';
 import { launchArgsRefusal, modelOfferNote } from '../lib/launchargs.mjs';
 import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../lib/models.mjs';
 import { loginCommand } from '../lib/authguard.mjs';
@@ -53,8 +54,8 @@ import { presetExe } from '../lib/presets.mjs';
 import { capsMatrix, formatCapsMatrix } from '../lib/harness/index.mjs';
 import { openLimits, limitKey } from '../lib/limitgate.mjs';
 import { runProbe } from '../lib/probe.mjs';
-import { writeStatus, roadItems, weeklyEstimate, accountCacheR, crTotal } from '../lib/status.mjs';
-import { weekStart, parseReset, runsTotal } from '../lib/cost.mjs';
+import { writeStatus, roadItems, weeklyEstimate, perPctFrom } from '../lib/status.mjs';
+import { runsTotal } from '../lib/cost.mjs';
 import { digest, tryDigest } from '../lib/digest.mjs';
 import { running } from '../lib/procs.mjs';
 import { projectOverlap, overlapOn, overlapText } from '../lib/overlap.mjs';
@@ -70,7 +71,7 @@ import { installPlan, applyPlan, FAMILIES } from '../lib/harness.mjs';
 import { writeDash, clearDash, dashRestart, DashError } from '../lib/dashlive.mjs';
 import { remoteSetup, remoteOff } from '../lib/remote.mjs';
 import { fwd } from '../lib/config.mjs';
-import { liveFile } from '../lib/liveusage.mjs';
+import { liveFile, readLive } from '../lib/liveusage.mjs';
 import { newLane, lanePaths, LaneError } from '../lib/lanenew.mjs';
 import { renderMergeBrief, shotsMode, briefMarker } from '../lib/mergebrief.mjs';
 import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdAutoMerge, lastPrUrl } from '../lib/mergeland.mjs';
@@ -79,7 +80,8 @@ import { delegateStart, delegateWait, ASK_MAX_S } from '../lib/delegate.mjs';
 import { askStart, askWait } from '../lib/ask.mjs';
 import { deliverableConfig, loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, doneTipOf, verdictOf, verdictHold } from '../lib/deliverables.mjs';
 import { readPrs, redPrLanes } from '../lib/prcache.mjs';
-import { tickLanes, othersShipped, foldFacts, applyFold, undoFold } from '../lib/lifecycle.mjs';
+import { tickLanes, foldFacts, applyFold, undoFold } from '../lib/lifecycle.mjs';
+import { laneWorld, lanesState } from '../lib/lanestate.mjs';
 import { makeGit } from '../lib/dlvgit.mjs';
 import { mergeQueue, formatMq, updatePass, mergeqRun, mqSummary, setBatching } from '../lib/mergeq.mjs';
 import { mergeConfig } from '../lib/mergecfg.mjs';
@@ -299,14 +301,14 @@ function answerEach(state, f, pos, by, vpaths, out, err) {
   return 0;
 }
 
-const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]';
+const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]\n       norn migrate --budget-priced [--budget F] [--machine F] [--dry-run]    (usage-priced S1: the budget\'s cache-read calibration cacheR_per_pct -> usd_per_pct, list-price $ per 1 %: the stored ratio x the $ per cache read of its reading\'s week; the tick runs it once too)';
 function migrateCmd(argv, env, out, err) {
   const f = {};
   try {
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i], name = a.replace(/^--/, '');
-      if (name === 'dry-run' || name === 'run-base' || name === 'places') { f[name] = true; continue; }
-      if (!a.startsWith('--') || !['src', 'decisions', 'state', 'budget-out', 'project-out', 'project', 'now', 'machine'].includes(name)) throw new MigrationError(`unknown argument ${a}`);
+      if (name === 'dry-run' || name === 'run-base' || name === 'places' || name === 'budget-priced') { f[name] = true; continue; }
+      if (!a.startsWith('--') || !['src', 'decisions', 'state', 'budget-out', 'project-out', 'project', 'now', 'machine', 'budget'].includes(name)) throw new MigrationError(`unknown argument ${a}`);
       if (i + 1 >= argv.length) throw new MigrationError(`${a} needs a value`);
       f[name] = argv[++i];
     }
@@ -331,6 +333,14 @@ function migrateCmd(argv, env, out, err) {
       out(`run-base: ${plan.length} run${plan.length === 1 ? '' : 's'}${f['dry-run'] ? ' would get' : ' got'} a start commit`);
       return 0;
     }
+    if (f['budget-priced']) {   // usage-priced S1: local/budget.json off the cache-read calibration (the tick runs it once too)
+      const other = Object.keys(f).filter(k => !['budget-priced', 'dry-run', 'budget', 'machine'].includes(k));
+      if (other.length) throw new MigrationError(`--${other[0]} is not a --budget-priced flag`);
+      const m = machineOf({ budget: f.budget, machine: f.machine }, env);
+      for (const l of migrateBudgetPriced(fwd(m.budgetFile), spendSources(m, env), { dryRun: !!f['dry-run'] })) out(l);
+      return 0;
+    }
+    if (f.budget) throw new MigrationError('--budget goes with --budget-priced');
     if (!f.src) {   // no --src: the machine file (default <META_ROOT>/local/machine.json)
       const other = Object.keys(f).filter(k => !['machine', 'dry-run'].includes(k));
       if (other.length) throw new MigrationError(`--${other[0]} needs --src`);
@@ -436,7 +446,7 @@ function setupCmd(argv, env, out, err) {
 
 // ---------- S4: norn run / norn stop / norn hook session ----------
 const RUN_USAGE = {
-  run: 'norn run --executor claude|codex-sol|codex-astra|fake|<configured typed executor name> --lane L --brief F [--parent RUN-n] [--worktree W] [--notes F] [--stage STAGE] [--round N] [--budget-min N] [--agent A] [--model M] [--effort E] [--class C (the work class stamped on the run; with no --model / --effort the run takes the model and effort of that class\'s routing row; else derived: workclass.mjs)] [--project <name | project.json> | --state D] [--locks D] [--machine F] [--budget F] [--no-tick] [--queue] [--wait (block until the run ends; exit 0 = DONE)] [--after "q:Q-n[:answered|applied],dlv:DLV-n[:merged],run:RUN-n[:done|ended|merged],dir:DIR-n[:done]"] [--inputs DLV-n,..] [--priority P0|P1|P2|P3 (default P2)] [--part-of LANE (a declared part of the item of that lane: no item collision with it)] [--plan-stage RUN-n:S<k> (this run builds stage S<k> of the plan of that planner run: the stage reads launched, whatever the brief path)] [--item RM-n [--why W] (links the run to its roadmap item; a lane the item does not link warns, and is refused without --why when the item links other lanes)]    exit 3 = worktree held, 4 = worker cap, 6 = the brief lacks its Ready lines Scope: / Tests: / Done: (policy.dod.ready refuse) (--queue: QUEUED instead, exit 0; --after: always QUEUED, started by the fill once every condition is met, held as "needs a ruling" when one can no longer be met; exit 3 also = a second queued / running run of the same lane + stage + round)',
+  run: 'norn run --executor claude|codex-sol|codex-astra|agy|fake|<configured typed executor name> --lane L --brief F [--parent RUN-n] [--worktree W] [--notes F] [--stage STAGE] [--round N] [--budget-min N] [--agent A] [--model M] [--effort E] [--class C (the work class stamped on the run; with no --model / --effort the run takes the model and effort of that class\'s routing row; else derived: workclass.mjs)] [--project <name | project.json> | --state D] [--locks D] [--machine F] [--budget F] [--no-tick] [--queue] [--wait (block until the run ends; exit 0 = DONE)] [--after "q:Q-n[:answered|applied],dlv:DLV-n[:merged],run:RUN-n[:done|ended|merged],dir:DIR-n[:done]"] [--inputs DLV-n,..] [--priority P0|P1|P2|P3 (default P2)] [--part-of LANE (a declared part of the item of that lane: no item collision with it)] [--plan-stage RUN-n:S<k> (this run builds stage S<k> of the plan of that planner run: the stage reads launched, whatever the brief path)] [--item RM-n [--why W] (links the run to its roadmap item; a lane the item does not link warns, and is refused without --why when the item links other lanes)]    exit 3 = worktree held, 4 = worker cap, 6 = the brief lacks its Ready lines Scope: / Tests: / Done: (policy.dod.ready refuse) (--queue: QUEUED instead, exit 0; --after: always QUEUED, started by the fill once every condition is met, held as "needs a ruling" when one can no longer be met; exit 3 also = a second queued / running run of the same lane + stage + round)',
   stop: 'norn stop RUN-n --as owner|dashboard|controller|checkin [--why W (required for checkin)] [--project project.json | --state D] [--locks D]    (a queued run is withdrawn; a check-in withdraws only a QUEUED run - a kill stays owner / controller)',
   requeue: 'norn requeue RUN-n [--after "<conditions as norn run --after> | none"] [--priority P0-P4] [--not-before ISO|none] --why W --as owner|dashboard|controller|checkin [--project project.json | --state D]    (a QUEUED run re-queued with new conditions or priority: same launch args, a flag left out keeps the old value (a MERGE / resolve stays at P1 or above); the old one withdrawn naming the new one; every queued run waiting on it rewired onto it; exit 3 = not queued)',
   hook: 'norn hook session --state D | --project project.json    (Claude Code SessionStart / SessionEnd hook; payload on stdin; always exits 0)',
@@ -477,6 +487,9 @@ function pickProject(flags, env) {
   const reg = registeredProjects(env);
   return reg.length === 1 ? reg[0].config : null;
 }
+// hand-landing G3: verbs that need a project (deliverables, mergeq) take --project / META_PROJECT as a name or a path, as rec does;
+// unlike where() none named is no project (never the only registered one: --state alone stays an error there)
+const namedProject = (flags, env) => (flags.project || env.META_PROJECT ? pickProject({ project: flags.project || env.META_PROJECT }, env) : null);
 const noProjectHint = env => { const n = registeredProjects(env).map(p => p.name); return n.length ? ` (registered: ${n.join(', ')})` : ' (none registered: norn project new --root <repo>)'; };
 // test-diet S1: `norn tests run` inside a run with no --project / --state: the run's own state and project (its spec's ctx_from, whose
 // policy.tests applies) - a worker on a machine with several projects registered names neither, and must not need to
@@ -544,7 +557,7 @@ function runSpec(flags, env, { project, state, locks, prev }) {
   const noAgent = harnessClaude ? agentRefusal(parts.agent, { claudeDir, worktree: wt, project }) : null;
   if (noAgent) throw new RunError(noAgent);
   if (prov?.preset && !presetExe(prov, env)) throw new RunError(`executor ${ex}: preset ${prov.preset}: exe ${prov.exe} is not detected (not on PATH) - install it or set executors.${ex}.exe`);
-  const exe = prov?.preset ? presetExe(prov, env) : prov ? typedExe(prov, machine) : { claude: machine?.claude?.exe, 'codex-sol': machine?.codex?.exe, 'codex-astra': machine?.codex?.exe }[ex];
+  const exe = prov?.preset ? presetExe(prov, env) : prov ? typedExe(prov, machine) : machine?.[executorInfo(ex)?.harness]?.exe;
   const cadence = project?.policy?.cadence || {};
   const o = {
     state, locksDir: locks, executor: ex, lane: flags.lane, brief: callerPath(flags.brief), project: project?.name,
@@ -769,6 +782,8 @@ function machineOf(flags, env) {
     budget: fs.existsSync(bf) ? JSON.parse(fs.readFileSync(bf, 'utf8').replace(/^﻿/, '')) : {} };
 }
 const projectsDirOf = (machine, env) => machine?.claude?.projects_dir || path.join(env.CLAUDE_CONFIG_DIR || path.join(env.USERPROFILE || env.HOME || '', '.claude'), 'projects');
+// usage-priced S1: the sources the priced spend sums (status.accountSpend) - transcripts, check-in / chat result jsons, the imported node runs
+const spendSources = (m, env) => ({ projectsDir: projectsDirOf(m.machine, env), usageJson: m.machine?.usage || {}, stateRoot: path.join(m.root, 'state'), env });
 // outside-kills S1 (DEC-a-928): a CLI command never fills the queue in its own process tree. A check-in that killed its norn command mid-fill
 // (`timeout 40`, TaskStop: both tree kills) took the supervisors that fill had just started with it (RUN-786, RUN-825). The fill runs in a
 // detached `norn fill` outside the caller's tree and job (jobguard spawn; elsewhere its own session) and the command returns at once; a
@@ -817,6 +832,12 @@ function s5Cmd(argv, env, out, err) {
         const ms = Date.parse(flags.at) + 2000 - Date.now();
         if (!Number.isFinite(ms)) throw new RunError(`--at needs an ISO time (got ${flags.at})`);
         if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(ms, 3600e3));
+      }
+      // usage-priced S1: a budget still on the cache-read calibration is migrated once (usd_per_pct: the stored ratio priced at its reading's window), so the
+      // merge never leaves it unmeasured; a failed derivation is said every tick, the file as it was, until norn calib sets the key
+      if (Object.hasOwn(m.budget, CACHE_READ_CALIB)) {
+        try { for (const l of migrateBudgetPriced(m.budgetFile, spendSources(m, env))) out(`tick: ${l}`); m.budget = machineOf(flags, env).budget; }
+        catch (e) { err(`tick: budget migration failed: ${e.message}`); }
       }
       let code = 0;
       const flushes = [];
@@ -1105,41 +1126,41 @@ function billingCmd(argv, env, out, err) {
   }
 }
 
-// ---------- META-USAGE-WEEK: norn calib --pct N [--at <ISO UTC>] [--budget F] (an owner's claude.ai weekly reading -> the budget) ----------
-const CALIB_USAGE = 'usage: norn calib --pct N (0-100) [--at <YYYY-MM-DDTHH:MMZ>, default now] [--budget F] [--machine F]    (records an owner\'s claude.ai weekly reading: calib_time_utc + calib_pct; N >= 10 re-derives cacheR_per_pct from the week start; appends usage/CALIB.txt when it exists)';
+// ---------- META-USAGE-WEEK: norn calib [--pct N] [--at <ISO UTC>] [--budget F] (a weekly reading -> the budget) ----------
+// usage-priced S1: the reading re-derives usd_per_pct (list-price $ per 1 %: the priced spend STATUS sums, accountSpend, over
+// [week start, the reading) / its %). With no --pct the reading is Claude Code's own (liveusage.readLive, under 30 min old: DEC-a-882).
+const CALIB_USAGE = 'usage: norn calib [--pct N (0-100)] [--at <YYYY-MM-DDTHH:MMZ>, default now] [--budget F] [--machine F]    (records a weekly reading: calib_time_utc + calib_pct - the owner\'s claude.ai reading, or with no --pct Claude Code\'s live one (local/live-usage.json, under 30 min old); N >= 10 re-derives usd_per_pct, list-price $ per 1 %, from the week start; appends usage/CALIB.txt when it exists)';
 function calibCmd(argv, env, out, err) {
   try {
-    const f = h1Flags(argv, ['pct', 'at', 'budget', 'machine']);
-    if (f.pct === undefined) throw new Usage('--pct is required', null);
-    if (!/^\d+(\.\d+)?$/.test(f.pct) || Number(f.pct) > 100) throw new Usage(`--pct must be a number 0-100 (got ${f.pct})`, null);
-    const pct = Number(f.pct), now = Date.now();
-    const at = f.at ?? new Date(now).toISOString().slice(0, 16) + 'Z', atMs = Date.parse(at);
+    const f = h1Flags(argv, ['pct', 'at', 'budget', 'machine']), now = Date.now();
+    const live = f.pct === undefined ? readLive(liveFile(metaRoot(env)), 30, now) : null;
+    if (f.pct === undefined && !live) throw new Usage('--pct is required: no live reading under 30 min old (local/live-usage.json)', null);
+    if (live && f.at !== undefined) throw new Usage('--at goes with --pct: the live reading carries its own time', null);
+    if (!live && (!/^\d+(\.\d+)?$/.test(f.pct) || Number(f.pct) > 100)) throw new Usage(`--pct must be a number 0-100 (got ${f.pct})`, null);
+    const pct = live ? live.seven_day_pct : Number(f.pct), src = live ? 'live reading' : 'owner reports';
+    const at = live ? live.at_utc.slice(0, 19) + 'Z' : f.at ?? new Date(now).toISOString().slice(0, 16) + 'Z', atMs = Date.parse(at);
     if (!Number.isFinite(atMs) || atMs > now + 60000) throw new Usage(`--at must be a past UTC instant YYYY-MM-DDTHH:MMZ (got ${at})`, null);
     const m = machineOf({ budget: f.budget, machine: f.machine }, env);
     // + the node runs imported under the state root (META-GTP-FED-2 piece 2): the same sources the status sums
-    const o = { budget: m.budget, projectsDir: projectsDirOf(m.machine, env), usageJson: m.machine?.usage || {}, stateRoot: path.join(metaRoot(env), 'state') };
-    const changes = { calib_time_utc: at, calib_pct: pct }, old = m.budget.cacheR_per_pct;
-    const resetIso = parseReset(m.budget.reset), ws = resetIso ? weekStart(Date.parse(resetIso), atMs) : null;
-    let sinceWeek = null;
-    if (pct >= 10) {   // the same cacheR the status sums (accountCacheR), over [week start, --at)
-      if (ws === null) throw new Usage(`the budget has no valid reset (${m.budget.reset ?? 'none'}): cannot re-derive cacheR_per_pct`, null);
-      sinceWeek = crTotal(accountCacheR(o, ws)) - crTotal(accountCacheR(o, atMs));
-      changes.cacheR_per_pct = Math.round(sinceWeek / pct);
-    }
+    const o = { budget: m.budget, ...spendSources(m, env) };
+    const changes = { calib_time_utc: at, calib_pct: pct }, old = m.budget.usd_per_pct;
+    const d = pct >= 10 ? perPctFrom(o, m.budget, atMs, pct) : null;   // the same priced spend the status sums, over [week start, the reading)
+    if (d?.error) throw new Usage(d.error, null);
+    if (d) changes.usd_per_pct = d.usd_per_pct;
     let updated;
     try { updated = applySettings(merged(m.budget, {}), floorChanges(merged(m.budget, {}), changes).changes); } catch (e) { if (e.status === 400) throw new Usage(e.message, null); throw e; }   // the policy rows, as the dash Settings save
     writeBudget(m.budgetFile, m.budget, updated);
-    const B = { ...m.budget, ...split(updated).budget }, n0 = x => Number(x).toLocaleString('en-US');
-    const est = weeklyEstimate({ ...o, budget: B }, new Date(now));
-    const perLine = pct >= 10 ? `cacheR_per_pct ${n0(old)} -> ${n0(B.cacheR_per_pct)} (cacheR ${n0(Math.round(sinceWeek / 1e5) / 10)}M since the week start ${new Date(ws).toISOString().slice(0, 16)}Z / ${pct} %)`
-      : `cacheR_per_pct ${n0(old)} kept (under 10 %: too little data to re-derive)`;
+    const B = { ...m.budget, ...split(updated).budget }, usd = x => (typeof x === 'number' && Number.isFinite(x) ? `$${x.toLocaleString('en-US', { maximumFractionDigits: 4 })}` : 'unset');
+    const est = weeklyEstimate({ ...o, budget: B, live: null }, new Date(now));   // the reading just recorded is the calibration point
+    const perLine = d ? `usd_per_pct ${usd(old)} -> ${usd(B.usd_per_pct)} (${usd(Math.round(d.usd * 100) / 100)} list price since the week start ${new Date(d.weekStartMs).toISOString().slice(0, 16)}Z / ${pct} %)`
+      : `usd_per_pct ${usd(old)} kept (under 10 %: too little data to re-derive)`;
     const cf = path.join(m.root, 'usage', 'CALIB.txt');
     if (fs.existsSync(cf)) {
       const txt = fs.readFileSync(cf, 'utf8'), n = Math.max(0, ...[...txt.matchAll(/^CALIBRATION (\d+) /gm)].map(x => Number(x[1]))) + 1;
-      fs.appendFileSync(cf, `${txt.endsWith('\n') || !txt ? '' : '\n'}\nCALIBRATION ${n} ${at}: owner reports ${pct}% weekly (norn calib; next reset ${est.next ? est.next.slice(0, 16) + 'Z' : '?'}). ${perLine}.\n`);
+      fs.appendFileSync(cf, `${txt.endsWith('\n') || !txt ? '' : '\n'}\nCALIBRATION ${n} ${at}: ${src} ${pct}% weekly (norn calib; next reset ${est.next ? est.next.slice(0, 16) + 'Z' : '?'}). ${perLine}.\n`);
       out(`${cf}: CALIBRATION ${n} appended`);
     }
-    out(`calib ${m.budgetFile}: calib_time_utc ${at}, calib_pct ${pct} %; ${perLine}`);
+    out(`calib ${m.budgetFile}: calib_time_utc ${at}, calib_pct ${pct} % (${src}); ${perLine}`);
     out(`estimated weekly now ~${est.weekly.toFixed(1)} % (${est.inWeek ? `calib ${pct} %` : 'new week: base 0 %'})`);
     return 0;
   } catch (e) {
@@ -1230,7 +1251,7 @@ function mergeLandCmd(argv, env, out, err) {
 // ---------- H1: norn mcp (stdio MCP server) / norn harness install ----------
 const H1_USAGE = {
   mcp: 'norn mcp --project <project.json> | --state <dir>  --profile controller|checkin|worker|chat (chat: the Norn chat only - controller tools + norn_show / norn_cli / norn_approve, by tier) | (machine-scoped, no project) --profile setup [--client <name> (stamps via chat:<name>; default mcp)]',
-  harness: 'norn harness install --family claude|codex|opencode|<configured cli name> --project <project.json> | --state <dir> [--profile controller|checkin|worker] | --profile setup (machine-scoped: no project; server norn-setup) [--scope local|user|project] [--codex-config F] [--opencode-config F] [--dry-run]',
+  harness: 'norn harness install --family claude|codex|opencode|agy|<configured cli name> --project <project.json> | --state <dir> [--profile controller|checkin|worker] | --profile setup (machine-scoped: no project; server norn-setup) [--scope local|user|project] [--codex-config F] [--opencode-config F] [--dry-run]',
 };
 function h1Flags(argv, names) {
   const flags = {};
@@ -1393,7 +1414,7 @@ function askCmd(argv, env, out, err) {
 }
 
 // ---------- norn deliverables (DELIVERABLES-SPEC 6): done work followed to main / the install, any harness ----------
-const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | backfill [--apply [--all | --only b1,b2]] [--json] | accept DLV-n --tip <sha> [--why W] | refuse DLV-n --why W [--tip <sha>] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] | recheck [--dry]    [--project F] [--state D] [--as role]';
+const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | backfill [--apply [--all | --only b1,b2]] [--json] | accept DLV-n --tip <sha> [--why W] | refuse DLV-n --why W [--tip <sha>] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] | recheck [--dry]    [--project <name | project.json>] [--state D] [--as role]';
 const DLV_FLAGS = ['project', 'state', 'as', 'why', 'by', 'commit', 'tip', 'only', 'executor', 'json!', 'all!', 'due!', 'apply!', 'resolve!', 'dry!'];
 function deliverablesCmd(argv, env, out, err) {
   try {
@@ -1407,8 +1428,8 @@ function deliverablesCmd(argv, env, out, err) {
       if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
       flags[a.slice(2)] = argv[++i];
     }
-    const pf = flags.project || env.META_PROJECT || null;
-    if (!pf) throw new RunError('no project: pass --project <project.json> or set META_PROJECT (the deliverables repo is project config)');
+    const pf = namedProject(flags, env);
+    if (!pf) throw new RunError('no project: pass --project <name | project.json> or set META_PROJECT (the deliverables repo is project config)');
     const project = loadProject(pf);
     const state = flags.state || project.state;
     const [sub, id, ...more] = pos;
@@ -1513,8 +1534,9 @@ function deliverablesCmd(argv, env, out, err) {
       for (const c of qs) out(`${c.q} withdrawn - ${c.why}`);
       const ls = tickLanes(state, { project, dry });
       for (const x of ls) out(x.act === 'unarchive' ? `${x.id} reopened - ${x.why}` : x.refused ? `${x.id} (${x.rule}) not archived: ${x.refused}` : `${x.id} archived (${x.rule}${dry ? '' : `; worktree ${x.worktree}${x.at_risk ? ', at risk: ' + x.at_risk : ''}`}) - ${x.why}`);
-      const away = othersShipped(state);
-      for (const x of away) out(`${x.id} (${x.state}, home ${x.home}: read-only here - for home ${x.home}) work on main: ${x.why}`);
+      // another home's lane whose work is on main by what this machine holds reads so in its state (lanestate.mjs away: landed there, or its branch on main - the Old group)
+      const away = lanesState(laneWorld(state)).filter(s => s.state === 'away' && s.group === 'old');
+      for (const s of away) out(`L:${s.lane} (home ${s.home}: read-only here - for home ${s.home}) ${s.reason}`);
       out(`${dry ? 'DRY RUN - nothing written: ' : ''}${done.length} deliverable change(s), ${qs.length} question(s) withdrawn, ${ls.filter(x => !x.refused && x.act !== 'unarchive').length} lane(s) archived, ${ls.filter(x => x.act === 'unarchive').length} reopened${ls.some(x => x.refused) ? `, ${ls.filter(x => x.refused).length} refused` : ''}${away.length ? `; ${away.length} other-home lane(s) listed` : ''}`);
       return 0;
     }
@@ -1593,7 +1615,7 @@ const HELP = `Norn - a local controller for headless coding agents. Command: nor
 
 Start here:
   norn init <repo>                 setup when needed + project new + a drafted roadmap, rules, commands and first task to review
-  norn setup                       find node, git, claude (codex); write local/machine.json; put norn on PATH
+  norn setup                       find node, git, claude (codex, agy); write local/machine.json; put norn on PATH
   norn project new --root <repo>   register a repository as a project (its config lives outside this clone)
   norn doctor                      check the install and every registered project
   norn smoke                       end-to-end self-test in a temp clone (nothing real starts)
@@ -1872,7 +1894,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
 // ---------- META-GTP-DAG piece 3: norn ready - every queued run, ready | blocked + its unmet terms (the fill's own walk, dry; read-only) ----------
 const READY_USAGE = 'norn ready [--json] [--project F | --state D] [--locks D]';
 // ---------- META-GTP-MERGEQ: norn mergeq - the merge queue (MR score order; code only, no LLM) ----------
-const MQ_USAGE = 'norn mergeq [--json] [--update | --run | --batching on|off --why W] [--project F] [--state D] [--locks D]    (DONE-not-merged deliverables in Gas Town MR-score order: score, priority, gate kind door | batch | stage, merge rehearsal, behind, target; --update merges main into every idle branch behind it and pushes - never a force-push; --run = --update + one batch where merge.gate.fast: build mq/batch-<n>, gate, retry once, bisect, the MERGE brief / fix ask; else the mechanical landing: merge the top clean pushed row in a merge worktree, run the quick check (syntax + its changed test files), open its PR - a conflict, red check or slop block queues its MERGE run; --batching = the kill switch)';
+const MQ_USAGE = 'norn mergeq [--json] [--update | --run | --batching on|off --why W] [--project <name | project.json>] [--state D] [--locks D]    (DONE-not-merged deliverables in Gas Town MR-score order: score, priority, gate kind door | batch | stage, merge rehearsal, behind, target; --update merges main into every idle branch behind it and pushes - never a force-push; --run = --update + one batch where merge.gate.fast: build mq/batch-<n>, gate, retry once, bisect, the MERGE brief / fix ask; else the mechanical landing: merge the top clean pushed row in a merge worktree, run the quick check (syntax + its changed test files), open its PR - a conflict, red check or slop block queues its MERGE run; --batching = the kill switch)';
 function mergeqCmd(argv, env, out, err) {
   try {
     const flags = {};
@@ -1883,8 +1905,8 @@ function mergeqCmd(argv, env, out, err) {
       if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
       flags[a.slice(2)] = argv[++i];
     }
-    const pf = flags.project || env.META_PROJECT || null;
-    if (!pf) throw new RunError('no project: pass --project <project.json> or set META_PROJECT');
+    const pf = namedProject(flags, env);
+    if (!pf) throw new RunError('no project: pass --project <name | project.json> or set META_PROJECT');
     const project = loadProject(pf);
     const state = flags.state || project.state;
     if (flags.batching) {   // the kill switch (piece 3): off with a why; on resets the unpinned count
@@ -3187,7 +3209,7 @@ function usageCmd(argv, env, out, err) {
     const now = flags.now ? Date.parse(flags.now) : Date.now();   // the caller's clock (tests pin it)
     if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
     const B = withDefaults(m.budget || {});
-    const u = usageWeek(targets.map(t => cvPart(t.project || {}, { state: t.state })), { now, week: !!flags.week, resetAt: B.reset, cacheRPerPct: B.cacheR_per_pct ?? null,
+    const u = usageWeek(targets.map(t => cvPart(t.project || {}, { state: t.state })), { now, week: !!flags.week, resetAt: B.reset, usdPerPct: B.usd_per_pct ?? null,
       projectsDir: projectsDirOf(m.machine, env), codexDir: path.join(env.USERPROFILE || env.HOME || '', '.codex', 'sessions'), sources: !!flags.sources, lean: true });
     out(flags.json ? JSON.stringify(u, null, 1) : formatUsageWeek(u));
     return 0;
@@ -3523,7 +3545,7 @@ const CV_FLAGS = ['by', 'since', 'json!', 'project', 'state', 'machine', 'budget
 /** The CV of the given state(s): o { projects: [{ project, state }] } + the machine's budget calibration and transcript roots. */
 function cvOf(targets, { m, env, by, days }) {
   const parts = targets.map(t => cvPart(t.project || {}, { state: t.state }));
-  return cv(parts, { by, days, cacheRPerPct: m.budget.cacheR_per_pct ?? null, projectsDir: projectsDirOf(m.machine, env),
+  return cv(parts, { by, days, usdPerPct: m.budget.usd_per_pct ?? null, projectsDir: projectsDirOf(m.machine, env),
     codexDir: path.join(env.USERPROFILE || env.HOME || '', '.codex', 'sessions') });
 }
 function cvCmd(argv, env, out, err) {

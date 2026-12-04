@@ -9,7 +9,6 @@ import path from 'node:path';
 import { whyNotMerged, stoppedLine } from '../engine/lib/dlvwhy.mjs';
 import { mergeBacklog, closeLandedQuestions } from '../engine/lib/deliverables.mjs';
 import { dlvWhyNot, renderDeliverable } from '../engine/dash/ui.mjs';
-import { laneAsksOwner } from '../engine/lib/lifecycle.mjs';
 import { runCounts, countsLine, withdrawClass } from '../engine/lib/runcount.mjs';
 import { record, loadState, recordsFile } from '../engine/lib/records.mjs';
 import { stopRun } from '../engine/lib/runs.mjs';
@@ -68,13 +67,6 @@ test('done-not-merged is counted by mergeBacklog: the one N and oldest the Lanes
 });
 
 // ---------- (6) run counts and the withdraw why ----------
-// RM-b-69 S3 gap (b): a lane ended by a drop asks the owner nothing in the Inbox (lifecycle.mjs laneAsksOwner), as a shipped one
-test('laneAsksOwner: a lane ended by a drop asks nothing, parked or not; a lane neither shipped nor dropped still asks', () => {
-  const h = { shipped: () => null, dropped: l => (l === 'x' ? 'not wanted' : null), branchOf: () => 'open' };
-  assert.equal(laneAsksOwner(h, 'x'), false); assert.equal(laneAsksOwner(h, 'x', { parked: true }), false);
-  assert.equal(laneAsksOwner(h, 'y'), true); assert.equal(laneAsksOwner(h, 'y', { parked: true }), true);
-});
-
 test('run counts: queue bookkeeping apart, a hand-off chain is one piece of work, unfinished = stopped + lost + crash + no-result with cost', () => {
   const rs = [run(1, { outcome: 'handoff', end: { cost_usd: 2 } }), run(2, { data: { resume_of: 'RUN-1' }, outcome: 'handoff', end: { cost_usd: 1 } }), run(3, { data: { resume_of: 'RUN-2' }, end: { cost_usd: 1 } }),
     run(4, { outcome: 'stopped', end: { cost_usd: 1.5 } }), run(5, { state: 'lost' }), run(6, { outcome: 'crash', end: { cost_usd: 0.25 } }), run(7, { outcome: 'no-result' }), run(8, { state: 'running' }),

@@ -10,6 +10,7 @@
       "exe": { "type": "string" }, "version": { "type": ["string", "null"] }, "config_dir": { "type": "string" }, "projects_dir": { "type": "string" } } },
     "git": { "type": "object", "required": ["exe"], "properties": { "exe": { "type": "string" } } },
     "codex": { "type": ["object", "null"], "required": ["exe"], "properties": { "exe": { "type": "string" }, "optional": { "type": "boolean" } } },
+    "agy": { "type": ["object", "null"], "required": ["exe"], "properties": { "exe": { "type": "string" }, "version": { "type": ["string", "null"] }, "config_dir": { "type": "string" }, "optional": { "type": "boolean" } } },
     "node": { "type": "string" },
     "scheduler": { "type": "object", "required": ["kind", "name", "interval_min"], "additionalProperties": false, "properties": {
       "kind": { "enum": ["windows-task", "launchd", "systemd", "cron"] }, "name": { "type": "string" }, "interval_min": { "type": "integer", "minimum": 1 },

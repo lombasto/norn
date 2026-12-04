@@ -1,0 +1,92 @@
+// RM-a-121 (MAIL-b-408): a run whose supervisor is still in its end steps is never marked lost. RUN-b-1471 wrote result.json
+// `handoff` and exited 0; the supervisor's end steps (the slop check, the autofix: synchronous child processes) ran ~11 min with no beat
+// and the sweep recorded it lost. RUN-b-1438: a run Norn itself stopped (the tick's claim stop) got the sweep's `crash` end.
+// FAKE executor, temp dirs; the slow end step is a `git` (spec.git) that blocks the supervisor's event loop past the stale limit.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { startRun, sweepLost, endLost, hbPath } from '../engine/lib/runs.mjs';
+import { record, loadState } from '../engine/lib/records.mjs';
+import { resultDir, writeResult } from '../engine/lib/result.mjs';
+import { settled } from './helpers/settled.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitFor(fn, ms = 40000) {
+  const t0 = performance.now();
+  for (;;) { const v = fn(); if (v) return v; if (performance.now() - t0 > ms) throw new Error('timeout waiting'); await sleep(50); }
+}
+const STALE = 1500;
+// the supervisor runs `<git> status --porcelain=v2 --branch` in the worktree after the executor exits (gitEvidence, spawnSync 5 s):
+// node as git runs the worktree's file `status`, which blocks 4.5 s - three stale limits with no event loop
+function sandbox() {
+  const t = mkTmp('meta-postexit-');
+  const d = { t, state: path.join(t, 'state', 'demo'), locks: path.join(t, 'state', 'locks'), wt: path.join(t, 'wt'), notes: path.join(t, 'NOTES.md'), ticks: path.join(t, 'ticks.txt') };
+  for (const k of ['state', 'locks', 'wt']) fs.mkdirSync(d[k], { recursive: true });
+  fs.writeFileSync(path.join(d.wt, 'status'), 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4500);\n');
+  const brief = path.join(t, 'brief.md'); fs.writeFileSync(brief, 'mode: handoff\n');
+  d.run = () => startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes: d.notes, hbMs: 150, staleMs: STALE, git: process.execPath,
+    policy: { auto_resume_max: 0 }, budget: {}, brief, tick: [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(d.ticks)}, 'tick\\n')`] }).run;
+  d.item = id => loadState(d.state).items[id];
+  d.log = id => { try { return fs.readFileSync(JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).log, 'utf8'); } catch { return ''; /* no spec or log yet: the wait polls again */ } };
+  return d;
+}
+
+test('a hand-off whose end steps outlast the stale limit: swept all along, the run reads ended / handoff, never lost', async () => {
+  const d = sandbox(), id = d.run(), swept = [];
+  const it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: STALE, load: () => 0 })); const x = d.item(id); return settled(x) && x; });
+  assert.deepEqual(swept, [], 'never swept lost during its end steps');
+  assert.equal(it.history.some(h => h.ev === 'lost'), false, it.history.map(h => h.ev).join(' '));
+  assert.equal(it.state, 'exited'); assert.equal(it.end.outcome, 'handoff'); assert.equal(it.end.swept, undefined, 'its own end');
+  assert.match(d.log(id), /exit=0/);
+});
+
+// the sweep cannot tell a frozen supervisor from a dead one; once the run's own result holds an outcome, that is the run's end
+test('sweep: a stale beat of a live supervisor whose result.json holds an outcome -> ended from the result, not lost; no result -> lost (stale)', () => {
+  const d = sandbox();
+  fs.mkdirSync(path.join(d.state, 'hb'), { recursive: true });
+  const start = () => record(d.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'demo' } }).id;
+  const a = start(), b = start(), old = new Date(Date.now() - 300e3);
+  for (const id of [a, b]) { fs.writeFileSync(hbPath(d.state, id), JSON.stringify({ run: id, supervisor_pid: process.pid, ts: old.toISOString() })); fs.utimesSync(hbPath(d.state, id), old, old); }
+  writeResult(resultDir(d.state, a), { run: a, outcome: 'handoff', handoff: 'next: go on\n\n## Read next\n- none' });
+  assert.deepEqual(sweepLost(d.state, { load: () => 0 }), [b]);
+  const e = d.item(a);
+  assert.equal(e.state, 'exited'); assert.equal(e.history.some(h => h.ev === 'lost'), false);
+  assert.equal(e.end.outcome, 'handoff'); assert.equal(e.end.outcome_source, 'result'); assert.match(e.end.swept, /result\.json/);
+  assert.equal(d.item(b).lost.cause, 'stale');
+});
+
+// the sweep ended it from its result while its supervisor was still busy: the supervisor's own end is refused, and it still does its
+// post-end steps (the hand-off's resume, the queue fill, the tick) - the end steps are not lost with the record
+test('the sweep recorded the end from the result while the supervisor ran its end steps: the supervisor still does its post-end steps', async () => {
+  const d = sandbox(), id = d.run();
+  await waitFor(() => /exit=0/.test(d.log(id)));
+  record(d.state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'handoff', outcome_source: 'result', swept: 'end not recorded by its supervisor: recorded by the sweep from its result.json' } });
+  const it = await waitFor(() => { const x = d.item(id); return settled(x) && x; });
+  assert.equal(it.history.filter(h => h.ev === 'end').length, 1);
+  await waitFor(() => fs.existsSync(d.ticks) && /tick/.test(fs.readFileSync(d.ticks, 'utf8')), 10000);
+  assert.match(d.log(id), /tick triggered/);
+  assert.equal(fs.existsSync(hbPath(d.state, id)), false);
+});
+
+// RUN-b-1438 (DEC-b-233): the tick stopped it for its claim (a `lost` by the launcher, no cause, then the kill); the sweep's end said crash
+test('endLost: a run Norn itself stopped (lost by the launcher, no cause) ends stopped with Norn\'s why, never crash - also over its log\'s kill exit', () => {
+  const d = sandbox();
+  fs.mkdirSync(path.join(d.state, 'hb'), { recursive: true }); fs.mkdirSync(path.join(d.state, 'runs'), { recursive: true });
+  const start = () => record(d.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'demo' } }).id;
+  const dead = spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid, a = start(), b = start();
+  const log = path.join(d.t, 'b.log'); fs.writeFileSync(log, `${new Date().toISOString()} exit=1\n`);
+  fs.writeFileSync(path.join(d.state, 'runs', b + '.spec.json'), JSON.stringify({ run: b, log }));
+  for (const id of [a, b]) {
+    fs.writeFileSync(hbPath(d.state, id), JSON.stringify({ run: id, supervisor_pid: dead, pid: dead }));
+    record(d.state, { kind: 'run', ev: 'lost', id, by: 'launcher', data: { why: 'claim taken over on 2026-12-03T17:42:36Z' } });
+  }
+  assert.deepEqual(endLost(d.state).sort(), [a, b].sort());
+  for (const id of [a, b]) {
+    const e = d.item(id).end;
+    assert.equal(e.outcome, 'stopped', id); assert.equal(e.outcome_source, 'sweep');
+    assert.match(e.why, /stopped by Norn: claim taken over on 2026-12-03T17:42:36Z/);
+  }
+});

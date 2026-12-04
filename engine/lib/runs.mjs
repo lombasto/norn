@@ -57,7 +57,7 @@ export class RunError extends Error { constructor(msg, code = 2) { super(msg); t
 
 // built-in executor -> RUN kind + the machine budget caps that count it (exit 4); typed executors (o.provider = the entry) are data (executors.mjs)
 export const EXECUTORS = BUILTIN;
-const CAP_LABEL = { max_claude_workers: 'claude', max_codex: 'codex', max_sol: 'codex-sol', max_astra: 'codex-astra' };
+const CAP_LABEL = { max_claude_workers: 'claude', max_codex: 'codex', max_sol: 'codex-sol', max_astra: 'codex-astra', max_agy: 'agy' };
 const infoOf = o => executorInfo(o.executor, o.provider);
 const unknownExecutor = ex => new RunError(`unknown executor ${JSON.stringify(ex)} (${Object.keys(EXECUTORS).join(' | ')} | a configured typed executor name)`);
 
@@ -330,10 +330,10 @@ const beatSinceLost = (state, it) => (fs.statSync(hbPath(state, it.id), { throwI
 // MAIL-28 (2): a supervisor deletes its heartbeat as it exits; when its end record did not land (refused: RUN-80, RUN-89) the run still
 // read running, and the sweep saw no heartbeat and recorded it lost, cause no-start - a certain death, so relaunchLost relaunched a run
 // that had finished. What a finished run leaves: its supervisor's end data (END_FILE, written before the record), its result.json, its
-// log's exit line. -> { data, from } | null
+// log's exit line (exitLine false: the end data and the result only - RM-a-121: a live supervisor's exit line is no end). -> { data, from } | null
 export const END_FILE = 'end.json';
 export const endFilePath = (state, run) => path.join(resultDir(state, run), END_FILE);
-function endEvidence(state, it) {
+function endEvidence(state, it, { exitLine = true } = {}) {
   const e = readJson(endFilePath(state, it.id));
   if (e?.run === it.id && e.data && typeof e.data === 'object') return { data: e.data, from: `its supervisor's end data (${END_FILE})` };
   const log = readJson(path.join(state, 'runs', it.id + '.spec.json'))?.log;
@@ -341,7 +341,7 @@ function endEvidence(state, it) {
   const m = [...text.matchAll(/^\S+ exit=(\S+)/gm)].at(-1), code = m && /^-?\d+$/.test(m[1]) ? Number(m[1]) : null;
   const r = readResult(resultDir(state, it.id), { run: it.id });
   if (r && !r.error && (!m || code === 0)) return { data: { exit: code, outcome: r.outcome, outcome_source: 'result', result: fwd(resultDir(state, it.id)), ...drop({ why: r.why, summary: r.summary, handoff: r.handoff && fwd(r.handoff) }) }, from: 'its result.json' };
-  return m ? { data: { exit: code, outcome: code === 0 ? NO_RESULT : 'crash', outcome_source: 'exit' }, from: `its log's exit line (exit=${m[1]})` } : null;
+  return m && exitLine ? { data: { exit: code, outcome: code === 0 ? NO_RESULT : 'crash', outcome_source: 'exit' }, from: `its log's exit line (exit=${m[1]})` } : null;
 }
 // the end a sweep records from a finished run's evidence (and its heartbeat goes) -> true when recorded
 function endFromEvidence(state, it, ev) {
@@ -405,7 +405,9 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
     // a stall (not a death) also goes stale - the supervisor may live on; the record names the cause
     else if (has) { cause = 'stale'; why = `heartbeat ${Math.round(age / 1000)} s old`; }
     else { cause = 'no-start'; why = `no heartbeat for ${Math.round(age / 1000)} s: the run never started`; }
-    const ev = DEAD_CAUSES.includes(cause) ? endEvidence(state, it) : null;   // a finished run is ended, never lost
+    // a finished run is ended, never lost. RM-a-121 (RUN-b-1471): a stale beat whose run's result.json (or end data) holds its outcome is
+    // ended from it too - a supervisor frozen in its end steps is no death; its own end is refused then and its post-end steps still run
+    const ev = endEvidence(state, it, { exitLine: DEAD_CAUSES.includes(cause) });
     if (ev && endFromEvidence(state, it, ev)) continue;
     const said = DEAD_CAUSES.includes(cause) ? bootWords(state, it) : '';
     why += said;   // supervisor-trace S1: what node said on the way down
@@ -451,7 +453,7 @@ export function relaunchLost(state, { now = Date.now(), start = startRun } = {})
   return out;
 }
 // lost only says the beat stopped: once its supervisor and executor pids are gone and relaunchLost had its say, the sweep writes the
-// one end (crash, the lost why) and drops its heartbeat -> [ids ended]
+// one end (crash, the lost why; Norn's own stop: stopped) and drops its heartbeat -> [ids ended]
 export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
   const out = [];
   for (const it of runsOf(state)) {
@@ -459,10 +461,13 @@ export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
     if (beatSinceLost(state, it)) continue;   // it beat after the lost record - never ended (a live stall is revived above)
     const hb = readJson(hbPath(state, it.id)), pids = [hb?.supervisor_pid, hb?.pid, it.lost?.supervisor_pid].filter(p => Number.isInteger(p) && p > 0);
     if (!pids.every(gone)) continue;
+    // RM-a-121 (RUN-b-1438, DEC-b-233): a `lost` the launcher wrote with no cause is Norn's own stop (tick.mjs stopForClaim, stopOrphans:
+    // the record, then the kill) - it ends stopped with that why, and the kill's exit line is no crash. The sweep's own lost has a cause
+    const ln = it.history.findLast(h => h.ev === 'lost'), nornStop = ln?.by === 'launcher' && !ln.data?.cause;
     const ev = endEvidence(state, it);   // the end its supervisor could not record, else a crash
-    if (ev) { if (endFromEvidence(state, it, ev)) out.push(it.id); continue; }
-    const why = `lost: ${it.lost?.why ?? 'no heartbeat'}; supervisor and executor gone, no end record`;
-    if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause, external_term: it.lost?.external_term,
+    if (ev && !(nornStop && ev.data.outcome === 'crash')) { if (endFromEvidence(state, it, ev)) out.push(it.id); continue; }
+    const why = nornStop ? `stopped by Norn: ${it.lost.why}` : `lost: ${it.lost?.why ?? 'no heartbeat'}; supervisor and executor gone, no end record`;
+    if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: nornStop ? 'stopped' : 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause, external_term: it.lost?.external_term,
       launcher: it.lost?.launcher, died_with_launcher: it.lost?.died_with_launcher }) } })) continue;
     try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ }
     dropEmptyBoot(state, it);
@@ -979,13 +984,13 @@ export function startRun(o) {
     if (!o.fromQueue) shareCheck(o, staleMs);
     if (isMergeWtSpec(o)) prepareMergeWt(o);   // GAP-6: its own merge worktree (kept on a resume), the leftovers swept
     const base = path.join(o.state, 'logs', `${o.lane}-${stamp()}-${crypto.randomBytes(3).toString('hex')}`);
-    const log = base + '.log', final = base + (info.harness === 'codex' ? '.md' : '.json');
+    const log = base + '.log', final = base + (info.harness === 'agy' ? '.jsonl' : info.harness === 'codex' ? '.md' : '.json');
     // META-GTP-MAIL piece 3: a nudge resumes the SAME session (claude --resume <sid> keeps its id unless --fork-session)
     const session_id = o.resumeSid || (info.harness === 'claude' || info.harness === 'fake' ? crypto.randomUUID() : null);
     const resumes = o.resumes || 0;
     const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];   // META-DOD 1: policy.dod.ready warn
     // WORK-SIZING S1: the context marks the run starts under, on its record (enforcement still reads the live policy: ctxlimit.mjs)
-    const ctx_marks = info.harness === 'claude' || info.harness === 'fake' ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
+    const ctx_marks = info.harness === 'claude' || info.harness === 'fake' || info.harness === 'agy' ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
     const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
     const run = ev.id;
     lock.refresh({ run });

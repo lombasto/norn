@@ -17,7 +17,7 @@ export const SID = '11111111-2222-4333-8444-555555555555';
 export const CSID = '01a18ee7-ebab-72f0-8d34-66a0b62f4a01';
 export const budget0 = { max_claude_workers: 2, max_codex: 5, max_astra: 5, max_sol: 5, usage_rate_cap_pct_per_h: 0.43, claude_model: 'claude-opus-5-5',
   claude_effort: 'medium', checkin_model: 'claude-opus-5-5', checkin_effort: 'medium', codex_astra_effort: 'xhigh', codex_sol_effort: 'medium',
-  calib_pct: 54, cacheR_per_pct: 40900000, weekly_stop_pct: 95, reset: '2026-11-04T08:00 local' };
+  calib_pct: 54, usd_per_pct: 8.18, weekly_stop_pct: 95, reset: '2026-11-04T08:00 local' };
 
 export function walkFiles(d, out = []) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walkFiles(p, out); else out.push(p); } return out; }
 

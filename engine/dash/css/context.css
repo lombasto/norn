@@ -39,6 +39,10 @@
 .dunit:is(.lit-bad,.pin-bad),.docsrc tr:is(.lit-bad,.pin-bad)>td.ln{box-shadow:inset 3px 0 0 var(--bad)}
 /* the side column: the file's findings above Contents (a phone: above the text), each with its place chips; the pinned bar stays in view */
 .dtoc{display:flex;flex-direction:column;gap:1px}
+/* S4: Contents is the section table - a section's link, then its figures (tokens · share · age · findings) and the cold mark under it */
+.dsects{list-style:none;margin:2px 0 0;padding:0;display:flex;flex-direction:column;gap:2px}
+.dsec{display:flex;flex-direction:column;min-width:0}.dsec a{overflow-wrap:anywhere}.dsecm{padding:0 6px 2px;overflow-wrap:anywhere}.dsec:has(.toc3) .dsecm{padding-left:18px}
+.dsecnm{font-style:italic}.dsecwin{margin-top:6px;padding-top:6px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .dfinds{display:flex;flex-direction:column;gap:4px;margin:0 0 10px;padding:0 0 8px;border-bottom:1px solid var(--line)}
 .dfinds .dfind{padding:6px;border-radius:6px;font-size:12.5px;line-height:1.4;min-width:0;overflow-wrap:anywhere}.dfinds .dfind:is(:hover,:focus-within){background:var(--soft)}
 .dfind.pinned{background:var(--soft);box-shadow:inset 3px 0 0 var(--accent)}

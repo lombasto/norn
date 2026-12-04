@@ -12,10 +12,11 @@ import { spawnSync } from 'node:child_process';
 import { resolveShim } from './paths.mjs';
 import claude from './harness/claude.mjs';
 import codex from './harness/codex.mjs';
+import agy from './harness/agy.mjs';
 
 export const BUILT_IN = JSON.parse(fs.readFileSync(new URL('../presets/models/built-in.json', import.meta.url), 'utf8'));
-export const LIVE_HARNESSES = { claude, codex };
-const HOW = { claude: 'claude -p stream-json initialize', codex: 'codex debug models' };
+export const LIVE_HARNESSES = { claude, codex, agy };
+const HOW = { claude: 'claude -p stream-json initialize', codex: 'codex debug models', agy: 'agy models' };
 export const REFRESH_MS = 24 * 3600e3;
 /** <state home>/model-catalogue.json, beside vendor-status.json: { refreshed, sources: { <harness>: { at, ok, cli, how, error, models, aliases } } } */
 export const catalogueFile = stateHome => path.join(stateHome, 'model-catalogue.json');
@@ -34,10 +35,15 @@ export async function loadCatalogueA(stateHome) {
   const live = readLive(t);
   return live ? mergeCatalogue(BUILT_IN, live) : BUILT_IN;
 }
-// a live id the built-in list lacks: family and version read from the id (claude-<family>-<major>-<minor>[-date], gpt-<major>.<minor>-<line>)
+// a live id the built-in list lacks: family and version read from the id (claude-<family>-<major>-<minor>[-date], gpt-<major>.<minor>-<line>, gemini-<major>[.<minor>]-<family>)
 function idParts(harness, id) {
-  const c = harness === 'claude' && id.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/), x = harness === 'codex' && id.match(/^gpt-(\d+)(?:\.(\d+))?-([a-z]+)$/);
-  return c ? { family: c[1], version: [Number(c[2]), Number(c[3] ?? 0)] } : x ? { family: x[3], version: [Number(x[1]), Number(x[2] ?? 0)] } : { family: null, version: [0, 0] };
+  const c = harness === 'claude' && id.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/);
+  const x = harness === 'codex' && id.match(/^gpt-(\d+)(?:\.(\d+))?-([a-z]+)$/);
+  const g = harness === 'agy' && id.match(/^gemini-(\d+)(?:\.(\d+))?-([a-z]+)$/);
+  return c ? { family: c[1], version: [Number(c[2]), Number(c[3] ?? 0)] }
+    : x ? { family: x[3], version: [Number(x[1]), Number(x[2] ?? 0)] }
+    : g ? { family: g[3], version: [Number(g[1]), Number(g[2] ?? 0)] }
+    : { family: null, version: [0, 0] };
 }
 /**
  * The built-in list with the live lists over it (pure). A harness with a list (read now, or the last good one of a failed refresh)
@@ -109,7 +115,7 @@ export function refreshDue(stateHome, now = Date.now()) {
   const t = Date.parse(j?.refreshed);
   return !(now - t < REFRESH_MS);
 }
-const NAMES = { claude: 'Claude', codex: 'Codex' }, when = s => (s ? s.slice(0, 16).replace('T', ' ') + 'Z' : 'never');
+const NAMES = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' }, when = s => (s ? s.slice(0, 16).replace('T', ' ') + 'Z' : 'never');
 /** one line per asked harness: "Claude models: 14 offered (list of 2026-11-30 17:19Z)" or its error, the kept list named */
 export function sourceLines(live) {
   return Object.entries(live?.sources || {}).map(([h, s]) => { const n = (s.models || []).filter(m => !m.hidden).length, name = `${NAMES[h] || h} models`;
@@ -156,9 +162,9 @@ export function ranOn(cat, models) {
 }
 /** the differs rule: the most used model is not the one the row names or resolves to (`rowModel`); false when either is not known */
 export const ranDiffers = (cat, groups, rowModel) => !!(groups[0]?.model && rowModel) && modelInfo(cat, groups[0].model).id !== modelInfo(cat, rowModel).id;
-/** the values a work-class routing row offers: blank, every Claude alias and id, every listed Codex id */
+/** the values a work-class routing row offers: blank, every Claude alias and id, every listed Codex id, every offered Antigravity id */
 export const routingModels = cat => ['', ...Object.keys(cat.aliases?.claude || {}),
-  ...cat.models.filter(m => m.harness === 'claude' || (m.harness === 'codex' && m.visibility === 'list')).map(m => m.id)];
+  ...cat.models.filter(m => m.harness === 'claude' || (m.harness === 'codex' && m.visibility === 'list') || (m.harness === 'agy' && m.offered !== false)).map(m => m.id)];
 /**
  * The model a launch of `executor` takes when none is given -> { model, from } (from = the words the page shows). The ONE resolver of a
  * blank: launchpolicy.mjs launchParts and the Settings rows both call it. A role agent runs as a Claude worker; `auto` is the check-in's
@@ -167,6 +173,7 @@ export const routingModels = cat => ['', ...Object.keys(cat.aliases?.claude || {
 export function defaultModel(executor, { project, budget = {}, cat = BUILT_IN } = {}) {
   const d = cat.defaults, xc = project?.executors?.[executor], claude = budget.claude_model || d.claude;
   if (executor === 'codex-sol' || executor === 'codex-astra') return { model: d[executor], from: `the ${executor} executor` };
+  if (executor === 'agy') return { model: budget.agy_model || d.agy, from: 'the Antigravity worker model (agy_model)' };
   if (executor === 'fake') return { model: 'fake', from: 'the fake executor' };
   if (executor === 'fable') return { model: 'fable', from: 'the fable executor' };
   if (executor === 'auto') return { model: claude, from: 'the Claude worker model (claude_model) when the check-in picks a Claude worker' };
@@ -186,6 +193,8 @@ export function codexModels(cat, executor) {
   const line = cat.models.find(m => m.id === cat.defaults?.[executor] && m.harness === 'codex')?.family;
   return line ? cat.models.filter(m => m.harness === 'codex' && m.visibility === 'list' && m.family === line && m.offered !== false).map(m => m.id) : [];
 }
+/** the offered Antigravity CLI ids (agy executor) */
+export const agyModels = cat => cat.models.filter(m => m.harness === 'agy' && m.offered !== false).map(m => m.id);
 
 // settings-models S5: availability on the page and at launch. A model is "not offered" only by a GOOD list of its harness (the last
 // refresh succeeded): a failed refresh or no list never says so (offered = null, not known). Nothing here swaps a model.

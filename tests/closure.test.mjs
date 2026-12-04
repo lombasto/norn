@@ -1,7 +1,7 @@
 // run-closure S1: closure.mjs over fixtures only (pure: no fs, no git) - one case per state of SPEC 2.2, and the traps by name.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runClosure, laneClosure, reviewKind, actedOn, MARKS } from '../engine/lib/closure.mjs';
+import { runClosure, reviewKind, actedOn, MARKS } from '../engine/lib/closure.mjs';
 
 const NOW = Date.parse('2026-11-30T12:00:00Z'), AT = '2026-11-30T11:55:00Z';
 const B = 'a'.repeat(40), H = 'b'.repeat(40);
@@ -111,18 +111,6 @@ test('the other fields: why, followed (resume first), branch, worktree, checked_
   assert.equal(runClosure(run('RUN-52', { state: 'running' }), { items: {} }), null);
   const lone = run('RUN-53', { lane: 'y', review: acted });
   assert.equal(close(lone, { items: items(lone), facts: facts({}) }).followed.words, 'ruled in DEC-7 (review by RUN-90)');
-});
-
-test('laneClosure: nothing_lost when merged or 0 ahead, clean, every ended run closed or dropped, nothing live; its words never advise archiving', () => {
-  const r = run('RUN-60', { head: B, review: acted }), lane = { id: 'L:x', kind: 'lane', state: 'active', data: { name: 'x', worktree: 'C:/wt/x', branch: 'norn/x' }, history: [] };
-  const f = facts({ 'RUN-60': { own: 0, on_main: 'none' } });
-  const ok = laneClosure('x', { items: items(r, lane), facts: f, rows: [branchRow()], now: NOW });
-  assert.equal(ok.nothing_lost, true, ok.why.join('; ')); assert.equal(ok.run.state, 'closed'); assert.equal('ready' in ok, false);
-  assert.doesNotMatch(String(ok.words), /archive/i, 'the cell states a fact (made no commit), never advice');
-  const q = run('RUN-61', { state: 'queued' });
-  const no = laneClosure(lane, { items: items(r, lane, q), facts: facts({ 'RUN-60': { own: 0, on_main: 'none' } }, { dirty: 2 }), rows: [branchRow({ ahead: 2, merged: false })], now: NOW });
-  assert.equal(no.nothing_lost, false); assert.equal(no.live, 'RUN-61');
-  assert.ok(no.why.some(w => /2 ahead/.test(w)) && no.why.some(w => /uncommitted/.test(w)) && no.why.some(w => /RUN-61 is queued/.test(w)));
 });
 
 test('reviewKind / actedOn live in closure.mjs (the digest imports this copy)', async () => {

@@ -138,7 +138,7 @@ export function oneLine(s, n = 160) {
   const t = String(s ?? '').split(/\r?\n/).map(x => x.trim()).find(Boolean) || '';
   return t.length > n ? t.slice(0, n - 1) + '…' : t;
 }
-const ARG_KEYS = ['file_path', 'command', 'cmd', 'pattern', 'path', 'url', 'query', 'skill', 'description', 'prompt'];
+const ARG_KEYS = ['file_path', 'Path', 'AbsolutePath', 'TargetFile', 'command', 'CommandLine', 'cmd', 'pattern', 'path', 'url', 'query', 'skill', 'toolSummary', 'description', 'prompt'];
 /** A tool call's first argument as a short summary (80 chars): a known key, else the first string, else "key value". */
 export function argSummary(input) {
   if (typeof input === 'string') return oneLine(input, 80);
@@ -157,7 +157,7 @@ export function slimInput(input) {
   if (!input || typeof input !== 'object') return {};
   const o = {};
   for (const [k, v] of Object.entries(input)) {
-    if (typeof v === 'string') { o[k] = cut(v, INPUT_MAX); if (k === 'content') o.content_lines = v.split('\n').length; }
+    if (typeof v === 'string') { o[k] = cut(v, INPUT_MAX); if (k === 'content' || k === 'Content' || k === 'CodeContent') o.content_lines = v.split('\n').length; }
     else if (typeof v === 'number' || typeof v === 'boolean') o[k] = v;
     else if (k === 'todos' && Array.isArray(v)) o.todos = v.filter(t => t && typeof t === 'object').slice(0, 50).map(t => ({ content: cut(String(t.content ?? ''), 300), status: String(t.status ?? ''), activeForm: cut(String(t.activeForm ?? ''), 300) }));
   }

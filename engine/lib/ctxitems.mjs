@@ -20,6 +20,9 @@ import { fwd } from './config.mjs';
 import { readJsonS, readdirS } from './fsnap.mjs';
 
 /** the item kinds of PLAN 2.2, in the order the page lists them */
+/** where the scan keeps the last instructions view (guard-scan writes it; the doctor, `norn context`, the dash read it): here, not in guard-scan.mjs, which imports instructions.mjs -> setup.mjs (K10 cycle) */
+export const insViewFile = state => path.join(state, 'instructions-view.json');
+
 export const ITEM_KINDS = ['tool', 'MCP tool', 'deferred tool', 'MCP server', 'MCP server state', 'skill', 'agent type', 'hook', 'instruction file', 'prompt part'];
 const low = s => fwd(s ?? '').toLowerCase();
 const isMemory = p => /[\\/]memory[\\/]|MEMORY\.md/i.test(p);
@@ -339,6 +342,59 @@ export function roleItems(runs, { days = 7 } = {}) {
     cells.push(cell);
   }
   cells.sort((a, b) => b.runs - a.runs || a.profile.localeCompare(b.profile));
-  const use = { runs: all.runs, never_tokens: all.runs ? Math.round(all.never / all.runs) : 0, share: all.turn1 ? rnd(all.never / all.turn1, 4) : 0, usd_week: rnd(all.usd * wk, 2), cells };
-  return { runs: withSet.length, n: items.length, items, use };
+  const use = { runs: all.runs, never_tokens: all.runs ? Math.round(all.never / all.runs) : 0, share: all.turn1 ? rnd(all.never / all.turn1, 4) : 0, usd_week: rnd(all.usd * wk, 2), cells,
+    now: withSet.at(-1)?.profile || 'none' };
+  return { runs: withSet.length, n: items.length, items, use, asked: askedOf(withSet, toks) };
+}
+
+// ---------- S7 (PLAN 4.5): "asked for, not there" - a call for a name the run's first request did not carry ----------
+// Judged on the MAIN chain's calls (standing.mjs useOf calls: tools, skills, subagents): a subagent loads its own tools (web-fetch's WebFetch
+// is not the run's). A tool only on a run whose set has the request shape (an older CLI's set holds the tool schemas as one row); a skill
+// and an agent type always (their lists are attachments). An MCP tool (by its server) and a ToolSearch select: are not judged here.
+const ASK = [['tools', 'tool'], ['skills', 'skill'], ['subagents', 'agent type']];
+/** the ended runs with their items -> [{ what, name, runs, calls, newest }]: each name a run's main chain called and its first request did not carry, most runs first */
+function askedOf(rs, toks) {
+  const by = new Map();
+  for (const r of rs) {
+    if (!r.used || !r.calls) continue;
+    const held = new Set(toks.get(r).map(x => (x.kind === 'tool' ? x.name.replace(/^tool /, '') : x.name))), request = r.items?.method === 'request';
+    for (const [k, what] of ASK) for (const [name, c] of Object.entries(r.calls[k] || {})) {
+      if (held.has(name) || (k === 'tools' && !request) || name === '(none)') continue;
+      const key = what + '\u0000' + name, a = by.get(key) ?? by.set(key, { what, name, runs: 0, calls: 0, newest: null }).get(key);
+      a.runs++; a.calls += c; if (String(r.created) > String(a.newest ?? '')) a.newest = r.created;
+    }
+  }
+  return [...by.values()].sort((a, b) => b.runs - a.runs || b.calls - a.calls || a.name.localeCompare(b.name));
+}
+
+// ---------- S7 (PLAN 5): the flags of a role ----------
+/** the advisory's marks (PLAN 5.2): never-called tokens per run, or their share of turn 1, over at least this many ended runs of the
+ *  role's current launch (the newest run's profile; with sigs: its launch_sig) */
+export const ADVISE = { runs: 20, tokens: 2000, share: 0.1 };
+const kt = n => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+const pct = v => `${Math.round(v * 100)} %`;
+/**
+ * one role's roleItems answer -> its open flags, the worst first: [{ kind, key, words, ... }]. kinds (PLAN 5): 'dropped' (4: a call for a
+ * name the run did not load, red, with Undo), 'above' (3: an instruction file from a folder above the project's own), 'never' (2: the
+ * never-called tokens at the marks of ADVISE over >= ADVISE.runs runs; fresh = the fresh runs of the current launch_sig, when known).
+ */
+export function flagsOf(key, it, { fresh = null } = {}) {
+  if (!it?.use) return [];
+  const out = [], role = key.split(' ')[0];
+  for (const a of it.asked || []) out.push({ kind: 'dropped', key, what: a.what, name: a.name, runs: a.runs, calls: a.calls,
+    words: `${key} runs called ${a.what} ${a.name} that was not loaded (${a.runs} run${a.runs === 1 ? '' : 's'}, ${a.calls} call${a.calls === 1 ? '' : 's'})` });
+  for (const x of it.items || []) if (x.kind === 'instruction file' && String(x.source).startsWith('folder above:'))
+    out.push({ kind: 'above', key, name: x.name, tokens: x.tokens, loaded_in: x.loaded_in, words: `${key} sessions load ${x.name} from a folder above the project (${kt(x.tokens)} tokens)` });
+  const c = (it.use.cells || []).find(x => x.profile === it.use.now), n = Math.min(c?.runs ?? 0, fresh ?? Infinity);
+  if (c && n >= ADVISE.runs && (c.never_tokens >= ADVISE.tokens || c.share >= ADVISE.share))
+    out.push({ kind: 'never', key, profile: c.profile, runs: n, never_tokens: c.never_tokens, share: c.share, usd_week: c.usd_week,
+      words: `${role} ${role === 'checkin' ? 'check-ins' : role + 's'} load ${kt(c.never_tokens)} tokens per run that ${n} runs never called (${pct(c.share)} of turn 1), about $${Math.round(c.usd_week)} a week at API list prices` });
+  return out;
+}
+/** the worst flag of a role first: a drop a run needed, then a file of another project, then by never-called tokens */
+export const FLAG_RANK = { dropped: 0, above: 1, never: 2 };
+/** measured.flags { key: flags } -> one line per flagged role (norn doctor): its worst flag's words, + how many more */
+export function flagLines(flags) {
+  return Object.values(flags || {}).filter(f => f?.length).map(f => [...f].sort((a, b) => FLAG_RANK[a.kind] - FLAG_RANK[b.kind]))
+    .map(f => `${f[0].words}${f.length > 1 ? ` (+${f.length - 1} more flag${f.length > 2 ? 's' : ''})` : ''}`);
 }

@@ -1,5 +1,6 @@
 // META-OPS-R1 #7 cost per lane: tokens by type per run (ended = the CLI final usage, running = live transcript tail), the
-// price-weighted roll-up per lane / stage / executor / day, the check-in baseline, and the ended-run memo. Temp dirs only.
+// priced roll-up per lane / stage / executor / day (usage-priced S1: tokens x their model's list price / usd_per_pct), the check-in
+// baseline, and the ended-run memo. Temp dirs only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,14 +12,22 @@ import { mkTmp } from './helpers/tmp.mjs';
 const tmp = () => mkTmp('meta-cost-');
 const u = (cr, cc, inp, out, split) => ({ cache_read_input_tokens: cr, cache_creation_input_tokens: cc, input_tokens: inp, output_tokens: out,
   ...(split ? { cache_creation: { ephemeral_5m_input_tokens: split[0], ephemeral_1h_input_tokens: split[1] } } : {}) });
-const line = (id, req, usage, ts = '2026-11-08T10:00:00.000Z') => JSON.stringify({ type: 'assistant', timestamp: ts, requestId: req,
-  message: { id, model: 'claude-opus-5-5', role: 'assistant', content: [], usage } }) + '\n';
+const line = (id, req, usage, ts = '2026-11-08T10:00:00.000Z', model = 'claude-opus-5-5') => JSON.stringify({ type: 'assistant', timestamp: ts, requestId: req,
+  message: { id, model, role: 'assistant', content: [], usage } }) + '\n';
+const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg ?? ''}: ${a} != ${b}`);
+// list $ per million tokens (engine/presets/prices/claude.json): Opus 5.5 input 4 / output 20 / cache read 0.2, Fable 5.2 8 / 40 / 0.2,
+// Sonnet 5.5 cache read 0.1; a cache write = input x 1.25 (5 min) or x 2 (1 h, also an unsplit write)
+const OPUS = (cr, cc, inp, out, c5 = 0) => (cr * 0.2 + c5 * 4 * 1.25 + (cc - c5) * 4 * 2 + inp * 4 + out * 20) / 1e6;
 
-test('fromUsage: four token types + the cache-read-equivalent weight (Anthropic price ratios; unsplit cache writes = 1 h)', () => {
+test('fromUsage: four token types, the relative weight, and usd = each type x its model\'s list price (unsplit cache writes = 1 h)', () => {
   assert.deepEqual(WEIGHTS, { cache_read: 1, cache_create_5m: 12.5, cache_create_1h: 20, input: 10, output: 50 });
-  assert.deepEqual(fromUsage(u(100, 10, 2, 3, [4, 6])), { cache_read: 100, cache_create: 10, input: 2, output: 3, weighted: 100 + 4 * 12.5 + 6 * 20 + 20 + 150 });
+  const t = fromUsage(u(100, 10, 2, 3, [4, 6]), 'claude-opus-5-5');
+  assert.deepEqual({ ...t, usd: 0 }, { cache_read: 100, cache_create: 10, input: 2, output: 3, weighted: 100 + 4 * 12.5 + 6 * 20 + 20 + 150, usd: 0 });
+  near(t.usd, OPUS(100, 10, 2, 3, 4), 'opus: cache read + 5 min write + 1 h write + input + output');
+  near(fromUsage(u(100, 10, 2, 3, [4, 6]), 'claude-fable-5-2').usd, (100 * 0.2 + 4 * 8 * 1.25 + 6 * 8 * 2 + 2 * 8 + 3 * 40) / 1e6, 'fable: its own prices');
   assert.equal(fromUsage(u(100, 10, 2, 3)).weighted, 100 + 200 + 20 + 150);
-  assert.deepEqual(fromUsage({}), { cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0 });
+  near(fromUsage(u(100, 10, 2, 3)).usd, OPUS(100, 10, 2, 3), 'no model: the default (opus 5.5); an unsplit write at 1 h');
+  assert.deepEqual(fromUsage({}), { cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, usd: 0 });
 });
 
 test('transcriptUsage: main + subagents, deduped on message id + request id, only appended bytes parsed', () => {
@@ -30,7 +39,8 @@ test('transcriptUsage: main + subagents, deduped on message id + request id, onl
     fs.writeFileSync(path.join(d, 'sid', 'subagents', 'agent-a1.jsonl'), line('s1', 'q1', u(300, 30, 0, 3)));
     const cache = new Map();
     const a = transcriptUsage(f, cache);
-    assert.deepEqual({ ...a.tokens }, { cache_read: 3300, cache_create: 130, input: 2, output: 33, weighted: 3300 + 130 * 20 + 20 + 33 * 50 });
+    assert.deepEqual({ ...a.tokens, usd: 0 }, { cache_read: 3300, cache_create: 130, input: 2, output: 33, weighted: 3300 + 130 * 20 + 20 + 33 * 50, usd: 0 });
+    near(a.tokens.usd, OPUS(3300, 130, 2, 33), 'each message at its model');
     assert.ok(a.bytesRead > 0);
     const b = transcriptUsage(f, cache);
     assert.equal(b.bytesRead, 0, 'nothing appended: nothing re-read');
@@ -60,7 +70,10 @@ test('usageOfRun: Claude ended = final usage, running = live transcript; Codex t
     fs.writeFileSync(path.join(wt, 'live-sid.jsonl'), line('m1', 'r1', u(700, 70, 1, 7)));
     const o = { projectsDir: pd, codexDir: path.join(d, 'codex'), cache: new Map(), memo: new Map() };
     const ended = usageOfRun(run('RUN-1', 3, { kind: 'worker', executor: 'claude', lane: 'gen' }, { usage: u(1000, 100, 10, 50) }), o);
-    assert.deepEqual(ended, { family: 'claude', src: 'end', tokens: { cache_read: 1000, cache_create: 100, input: 10, output: 50, weighted: 1000 + 2000 + 100 + 2500 }, total: 1160 });
+    assert.deepEqual({ ...ended, tokens: { ...ended.tokens, usd: 0 } }, { family: 'claude', src: 'end', tokens: { cache_read: 1000, cache_create: 100, input: 10, output: 50, weighted: 1000 + 2000 + 100 + 2500, usd: 0 }, total: 1160 });
+    near(ended.tokens.usd, OPUS(1000, 100, 10, 50), 'no model on the run: the default');
+    near(usageOfRun(run('RUN-1F', 3, { kind: 'worker', executor: 'claude', lane: 'gen', model: 'opus' }, { usage: u(1000, 0, 0, 50), model: 'claude-fable-5-2' }), o).tokens.usd,
+      (1000 * 0.2 + 50 * 40) / 1e6, 'an ended run at the model its end record resolved to');
     const live = usageOfRun(run('RUN-2', 1, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'live-sid' }), o);
     assert.equal(live.src, 'live'); assert.equal(live.tokens.cache_read, 700); assert.equal(live.total, 778);
     const killed = usageOfRun(run('RUN-3', 2, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'live-sid' }, null, 'killed'), o);
@@ -89,7 +102,7 @@ test('runsTotal: tokens and minutes over a set of runs; a run with no measure is
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
-test('costRollup: rows per day / lane / stage / executor; %-of-week = weighted share of the calibrated cacheR; check-in baseline', () => {
+test('costRollup: rows per day / lane / stage / executor; a row\'s %-of-week = its priced spend / usd_per_pct; check-in baseline', () => {
   const runs = [
     run('RUN-1', 3, { kind: 'worker', executor: 'claude', lane: 'gen', stage: 'S1' }, { usage: u(1000, 100, 10, 50) }),
     run('RUN-2', 2, { kind: 'worker', executor: 'claude', lane: 'gen', stage: 'S1' }, { usage: u(3000, 0, 0, 100) }),
@@ -100,24 +113,24 @@ test('costRollup: rows per day / lane / stage / executor; %-of-week = weighted s
     run('RUN-7', 2, { kind: 'provider', executor: 'glm', lane: 'gen', stage: 'S1' }, { usage: u(10, 0, 5, 5) }),
     { id: 'Q-1', kind: 'question', created: at(1), data: {} },
   ];
-  const r = costRollup(runs, { now: NOW, days: 7, cacheRPerPct: 1000, project: 'kestrel' });
+  const r = costRollup(runs, { now: NOW, days: 7, usdPerPct: 0.001, project: 'kestrel' });
   assert.equal(r.since, new Date(NOW - 7 * 86400000).toISOString());
   assert.ok(!r.rows.some(x => x.lane === 'old'), 'runs started before the window are out');
   const gen = r.rows.find(x => x.lane === 'gen' && x.executor === 'claude');
   assert.deepEqual([gen.project, gen.day, gen.stage, gen.family, gen.runs, gen.running], ['kestrel', '2026-11-08', 'S1', 'claude', 2, 0]);
   assert.deepEqual([gen.cache_read, gen.cache_create, gen.input, gen.output], [4000, 100, 10, 150]);
   const codex = r.rows.find(x => x.executor === 'codex-sol');
-  assert.deepEqual([codex.family, codex.tokens, codex.pct, codex.cache_read], ['codex', 7000, null, null], 'Codex: totals only, its own plan');
+  assert.deepEqual([codex.family, codex.tokens, codex.pct, codex.cache_read, codex.usd], ['codex', 7000, null, null, null], 'Codex: totals only, its own plan');
   const prov = r.rows.find(x => x.executor === 'glm');
   assert.equal(prov.pct, null); assert.equal(prov.family, 'provider');
-  // the calibration: total %-of-week = sum(cacheR) / cacheR_per_pct; each row its price-weighted share of it
-  const claude = r.rows.filter(x => x.family === 'claude');
-  const cr = claude.reduce((a, x) => a + x.cache_read, 0), w = claude.reduce((a, x) => a + x.weighted, 0);
-  assert.equal(r.totals.claude.cache_read, cr);
-  assert.equal(r.totals.claude.pct, cr / 1000);
-  assert.ok(Math.abs(claude.reduce((a, x) => a + x.pct, 0) - cr / 1000) < 1e-9, 'row % sum to the calibrated total');
-  assert.ok(Math.abs(gen.pct - gen.weighted * (cr / w) / 1000) < 1e-9);
-  assert.equal(r.calib.cacheR_per_pct, 1000); assert.ok(Math.abs(r.calib.mix - cr / w) < 1e-12);
+  // the calibration: a row's % = its list-price $ / usd_per_pct; the rows sum to the total
+  const claude = r.rows.filter(x => x.family === 'claude'), usd = claude.reduce((a, x) => a + x.usd, 0);
+  assert.equal(r.totals.claude.cache_read, claude.reduce((a, x) => a + x.cache_read, 0));
+  near(gen.usd, OPUS(1000, 100, 10, 50) + OPUS(3000, 0, 0, 100), 'gen: both runs at list price');
+  near(gen.pct, gen.usd / 0.001, 'a row: its $ / usd_per_pct');
+  near(r.totals.claude.usd, usd); near(r.totals.claude.pct, usd / 0.001);
+  near(claude.reduce((a, x) => a + x.pct, 0), usd / 0.001, 'row % sum to the calibrated total');
+  assert.deepEqual(r.calib, { usd_per_pct: 0.001 }, 'the one calibration key; no cache-read mix, no weights');
   assert.equal(r.totals.codex.tokens, 7000); assert.equal(r.totals.provider.tokens, 20);
   // check-ins: their own block (the event-driven baseline): ticks / day over the window, per-tick means, the last 24 h
   const c = r.checkins;
@@ -125,9 +138,46 @@ test('costRollup: rows per day / lane / stage / executor; %-of-week = weighted s
   assert.deepEqual([c.per_tick.cache_read, c.per_tick.cache_create, c.per_tick.input, c.per_tick.output], [3000, 100, 2, 20]);
   assert.equal(c.mean_s, 150);
   assert.deepEqual([c.last24h.ticks, c.last24h.cache_read, c.last24h.cache_create], [1, 2000, 50]);
-  assert.ok(c.last24h.pct > 0 && Math.abs(c.per_tick.pct * 2 - claude.filter(x => x.lane === 'checkin').reduce((a, x) => a + x.pct, 0)) < 1e-9);
+  near(c.last24h.pct, OPUS(2000, 50, 1, 10) / 0.001, 'the last 24 h of check-ins: priced');
+  near(c.per_tick.pct * 2, claude.filter(x => x.lane === 'checkin').reduce((a, x) => a + x.pct, 0));
   assert.equal(r.cost.runs, 7); assert.ok(Number.isFinite(r.cost.ms));
-  assert.equal(costRollup(runs, { now: NOW, days: 7, cacheRPerPct: null }).totals.claude.pct, null, 'no calibration: no %');
+  assert.equal(costRollup(runs, { now: NOW, days: 7, usdPerPct: null }).totals.claude.pct, null, 'no calibration: no %');
+});
+
+// usage-priced S1 (DEC-a-879): the meter is priced spend, so the % follows the dollars, not the cache reads
+test('costRollup: a Fable-heavy window and an Opus-only window with the same list $ read the same %', () => {
+  const opusOnly = [
+    run('RUN-1', 3, { kind: 'worker', executor: 'claude', lane: 'gen', model: 'opus' }, { usage: u(2e6, 0, 0, 10000), model: 'claude-opus-5-5' }),   // $0.4 + $0.2
+    run('RUN-2', 2, { kind: 'worker', executor: 'claude', lane: 'gen', model: 'opus' }, { usage: u(1e6, 0, 0, 0), model: 'claude-opus-5-5' }),       // $0.2
+  ];
+  const fableHeavy = [
+    run('RUN-1', 3, { kind: 'worker', executor: 'claude', lane: 'gen', model: 'fable' }, { usage: u(1e6, 0, 0, 12500), model: 'claude-fable-5-2' }), // $0.2 + $0.5
+    run('RUN-2', 2, { kind: 'worker', executor: 'claude', lane: 'gen', model: 'opus' }, { usage: u(250000, 0, 0, 2500), model: 'claude-opus-5-5' }), // $0.05 + $0.05
+  ];
+  const o = { now: NOW, days: 7, usdPerPct: 0.2 };
+  const a = costRollup(opusOnly, o), b = costRollup(fableHeavy, o);
+  assert.notEqual(a.totals.claude.cache_read, b.totals.claude.cache_read, 'the windows differ in cache reads (3M vs 1.25M)');
+  near(a.totals.claude.usd, 0.8); near(b.totals.claude.usd, 0.8);
+  near(a.totals.claude.pct, 4, 'opus-only: $0.8 / $0.2 per %'); near(b.totals.claude.pct, 4, 'fable-heavy: the same $, the same %');
+});
+
+test('costRollup: the same cache reads on two models read different % (each at its own list price)', () => {
+  const on = (model, usage) => [run('RUN-1', 2, { kind: 'worker', executor: 'claude', lane: 'gen' }, { usage, model })];
+  const o = { now: NOW, days: 7, usdPerPct: 0.1 };
+  const pct = (model, usage) => costRollup(on(model, usage), o).totals.claude.pct;
+  near(pct('claude-opus-5-5', u(1e6, 0, 0, 0)), 2, 'opus 5.5: 1M cache reads = $0.2');
+  near(pct('claude-sonnet-5-5', u(1e6, 0, 0, 0)), 1, 'sonnet 5.5: 1M cache reads = $0.1');
+  near(pct('claude-opus-5-5', u(1e6, 0, 0, 10000)), 4, 'opus: + 10k output at $20/M');
+  near(pct('claude-fable-5-2', u(1e6, 0, 0, 10000)), 6, 'fable: the same tokens, output at $40/M');
+  // a running run: each transcript message priced at its own model
+  const d = tmp();
+  try {
+    const pd = path.join(d, 'projects'), wt = path.join(pd, 'C--wt');
+    fs.mkdirSync(wt, { recursive: true });
+    fs.writeFileSync(path.join(wt, 'mix-sid.jsonl'), line('m1', 'r1', u(1e6, 0, 0, 0), undefined, 'claude-opus-5-5') + line('m2', 'r2', u(1e6, 0, 0, 0), undefined, 'claude-sonnet-5-5'));
+    const live = costRollup([run('RUN-9', 1, { kind: 'worker', executor: 'claude', lane: 'gen', session_id: 'mix-sid' })], { ...o, projectsDir: pd, codexDir: path.join(d, 'codex') });
+    assert.equal(live.totals.claude.cache_read, 2e6); near(live.totals.claude.pct, 3, 'opus $0.2 + sonnet $0.1');
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 
 test('costRollup: with the budget reset the % of week is over the CURRENT weekly window (last reset -> now); rolling 7 d + 24 h are secondary', () => {
@@ -139,14 +189,15 @@ test('costRollup: with the budget reset the % of week is over the CURRENT weekly
   // the reset is a recurring weekly instant: an older one steps forward by whole weeks to the last one <= now
   assert.equal(weekStart(Date.parse('2026-10-21T14:00:00Z'), NOW), Date.parse('2026-11-04T14:00:00Z'));
   assert.equal(weekStart(Date.parse('2026-11-11T14:00:00Z'), NOW), Date.parse('2026-11-04T14:00:00Z'), 'a future reset steps back');
-  const r = costRollup(runs, { now: NOW, days: 7, cacheRPerPct: 1000, resetAt: '2026-11-04T14:00:00.000Z' });
+  const per = OPUS(1000, 0, 0, 0);   // 1 % = 1000 opus cache reads
+  const r = costRollup(runs, { now: NOW, days: 7, usdPerPct: per, resetAt: '2026-11-04T14:00:00.000Z' });
   assert.equal(r.window, 'week');
   assert.equal(r.since, '2026-11-04T14:00:00.000Z'); assert.equal(r.next_reset, '2026-11-11T14:00:00.000Z');
   assert.ok(!r.rows.some(x => x.lane === 'old'), 'a run before the weekly reset is out of the headline and the lane rows');
-  assert.equal(r.totals.claude.cache_read, 4000); assert.equal(r.totals.claude.pct, 4);
-  assert.equal(r.rows.filter(x => x.lane === 'gen').reduce((a, x) => a + x.pct, 0), 4, 'per-lane % over the same weekly window');
-  assert.deepEqual([r.secondary.rolling.days, r.secondary.rolling.runs, r.secondary.rolling.cache_read, r.secondary.rolling.pct], [7, 3, 9000, 9]);
-  assert.deepEqual([r.secondary.last24h.runs, r.secondary.last24h.cache_read, r.secondary.last24h.pct], [1, 3000, 3]);
-  const old = costRollup(runs, { now: NOW, days: 7, cacheRPerPct: 1000 });
-  assert.equal(old.window, 'rolling'); assert.equal(old.totals.claude.pct, 9, 'no reset known: the rolling window, as before');
+  assert.equal(r.totals.claude.cache_read, 4000); near(r.totals.claude.pct, 4);
+  near(r.rows.filter(x => x.lane === 'gen').reduce((a, x) => a + x.pct, 0), 4, 'per-lane % over the same weekly window');
+  assert.deepEqual([r.secondary.rolling.days, r.secondary.rolling.runs, r.secondary.rolling.cache_read], [7, 3, 9000]); near(r.secondary.rolling.pct, 9);
+  assert.deepEqual([r.secondary.last24h.runs, r.secondary.last24h.cache_read], [1, 3000]); near(r.secondary.last24h.pct, 3);
+  const old = costRollup(runs, { now: NOW, days: 7, usdPerPct: per });
+  assert.equal(old.window, 'rolling'); near(old.totals.claude.pct, 9, 'no reset known: the rolling window, as before');
 });

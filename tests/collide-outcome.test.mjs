@@ -269,7 +269,8 @@ test('a merged lane with commits left ahead, another home\'s run and a live lane
   assert.deepEqual(outcomePass(r.state, r.p, { now: Date.now() + 60e3 }), [], 'ci still runs');
   assert.deepEqual(outcomePass(r.state, r.p, { now: Date.now() + 60e3, lanes: new Set(['doc']) }), [], 'doc is still open work the judge sees');
   r.end(C);
-  record(r.state, { kind: 'lane', ev: 'archive', id: 'L:ci', by: 'owner', data: {} });
+  // CI-1 ended with no scan read after it: its work is not checked against git, so only the owner's override archives the lane (archiveGuard)
+  record(r.state, { kind: 'lane', ev: 'archive', id: 'L:ci', by: 'owner', data: { override: 'the case closes on the archive' } });
   assert.deepEqual(outcomePass(r.state, r.p, { now: Date.now() + 60e3 }), [col]);
   assert.equal(casesOf(r.state)[col].outcome.cause, 'archived');
 });

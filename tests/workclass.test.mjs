@@ -124,9 +124,9 @@ test('Spend page: the per-kind-of-work card (cost per finished task by class, by
   const { renderTab } = await import('../engine/dash/ui.mjs');
   const { part } = fixture();
   const classes = classCost([part], { now: NOW, since: NOW - 7 * 86400000 });
-  const zero = { cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, pct: null, runs: 0, tokens: 0 };
+  const zero = { cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, usd: 0, pct: null, runs: 0, tokens: 0 };
   const p = { project: 'x', window: 'rolling', days: 7, since: '2026-11-06T12:00:00Z', rows: [], totals: { claude: zero, codex: zero, provider: zero, unmeasured: 0 },
-    checkins: { ticks: 0 }, calib: { cacheR_per_pct: 1e6, mix: 1, weights: { input: 10, output: 50, cache_create_1h: 20, cache_create_5m: 12.5 } }, cost: { runs: 0, ms: 1, bytesRead: 0 },
+    checkins: { ticks: 0 }, calib: { usd_per_pct: 0.2 }, cost: { runs: 0, ms: 1, bytesRead: 0 },
     secondary: null, headline: null, account: null, classes };
   const html = renderTab('spend', { parts: [p], sub: 'work' }, { project: 'x', now: NOW });
   assert.match(html, /id="spend-class"[\s\S]*What each kind of work costs/);

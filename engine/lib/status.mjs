@@ -10,7 +10,10 @@ import { renderDigest } from './views.mjs';
 import { threadStatus } from './qthread.mjs';
 import { qShown } from './qshown.mjs';
 import { liveRuns, sweepLost, STALE_MS } from './runs.mjs';
-import { cacheRSince, jsonCacheRSince } from './usage.mjs';
+import { spendSince, jsonSpendSince } from './usage.mjs';
+import { PRICES, priceOf } from './livecost.mjs';
+import { readLive, liveFile } from './liveusage.mjs';
+import { metaRoot } from './config.mjs';
 import { capKey, capDefault, capsOfRun } from './executors.mjs';
 import { BUILT_IN } from './models.mjs';
 import { capText } from './policy.mjs';
@@ -75,27 +78,59 @@ function fedCacheR(stateRoot, sinceMs, until = Infinity) {
   for (const v of seen.values()) sum += v;
   return sum;
 }
-/** the account's cacheR in [sinceMs, until), by source: transcripts, check-in and dashboard chat result jsons, and (META-GTP-FED-2 piece 2) the
- * node runs the home fills imported into every project's fed-cache.json under the state root (o.stateRoot, else the parent of o.state);
- * byFamily (model-limits S2a) = the transcripts' and result jsons' cache reads per catalogue family (node runs carry no model) */
-export function accountCacheR(o, sinceMs, { transcripts = true, until = Infinity } = {}) {
+/** usage-priced S1 (DEC-a-879): the account's list-price spend in [sinceMs, until), by source: transcripts, check-in and dashboard chat
+ * result jsons (each message / modelUsage entry x its model's list price: livecost.usageUsd, the one pricer), and (META-GTP-FED-2 piece 2)
+ * the node runs the home fills imported into every project's fed-cache.json under the state root (o.stateRoot, else the parent of
+ * o.state). A node run carries cache reads only (no model, no token types): priced by ONE rule, the window's own $ per cache read (the
+ * account's mix over the same window), else the default model's cache-read price. -> { tr, ck, chat, nodes ($), cr { tr, ck, chat, nodes }
+ * (cache reads), byFamily (model-limits S2a: cache reads per catalogue family; node runs carry no model), usdByFamily } */
+export function accountSpend(o, sinceMs, { transcripts = true, until = Infinity } = {}) {
   const root = o.stateRoot ?? (o.state ? path.dirname(path.resolve(o.state)) : null);
-  const tr = transcripts ? cacheRSince(o.projectsDir, sinceMs, { cacheFile: o.cacheFile, until }) : { cr: 0, byFamily: {} };
-  const ck = jsonCacheRSince(o.usageJson?.checkin, sinceMs, { until }), chat = jsonCacheRSince(o.usageJson?.chat, sinceMs, { until }), byFamily = {};
+  const tr = transcripts ? spendSince(o.projectsDir, sinceMs, { cacheFile: o.cacheFile, until }) : { usd: 0, cr: 0, byFamily: {}, usdByFamily: {} };
+  const ck = jsonSpendSince(o.usageJson?.checkin, sinceMs, { until }), chat = jsonSpendSince(o.usageJson?.chat, sinceMs, { until }), byFamily = {}, usdByFamily = {};
   for (const x of [tr, ck, chat]) for (const [k, v] of Object.entries(x.byFamily)) byFamily[k] = (byFamily[k] || 0) + v;
-  return { tr: tr.cr, ck: ck.cr, chat: chat.cr, nodes: fedCacheR(root, sinceMs, until), byFamily };
+  for (const x of [tr, ck, chat]) for (const [k, v] of Object.entries(x.usdByFamily)) usdByFamily[k] = (usdByFamily[k] || 0) + v;
+  const nodeCr = fedCacheR(root, sinceMs, until), cr = tr.cr + ck.cr + chat.cr;
+  const perCr = cr > 0 ? (tr.usd + ck.usd + chat.usd) / cr : priceOf(PRICES.default).cache_read / 1e6;
+  return { tr: tr.usd, ck: ck.usd, chat: chat.usd, nodes: nodeCr * perCr, cr: { tr: tr.cr, ck: ck.cr, chat: chat.cr, nodes: nodeCr }, byFamily, usdByFamily };
 }
-export const crTotal = c => c.tr + c.ck + c.chat + (c.nodes || 0);
-/** META-USAGE-WEEK: the ONE weekly estimator. The anchor is the calibration while it lies inside the current week (base calib_pct),
- * else the start of the current week (base 0: the weekly reset zeroed the account). No valid budget reset = the calibration as before.
- * Returns { weekly, pct, all, per, anchor, inWeek, weekStartMs, next (ISO of the next reset | null) }. */
+export const usdTotal = c => c.tr + c.ck + c.chat + (c.nodes || 0);
+/** usage-priced S1 (MAIL-b-324, DEC-a-882): THE weekly calibration point - one function, so a later stage (the passive usage reading,
+ * RM-a-79 S3) can be its automatic source. Claude Code's own seven-day % (liveusage.readLive: the dashboard chat's rate_limit_event,
+ * null once 30 min old; o.live overrides the file: a reading or null) wins over the owner's last reading in the budget (calib_pct at
+ * calib_time_utc) unless that one is newer. -> { pct, at (ISO; unset = no reading yet), src: 'live' | 'budget' } */
+export function weeklyCalib(B = {}, o = {}, now = Date.now()) {
+  const live = o.live !== undefined ? o.live : readLive(liveFile(metaRoot(o.env)), 30, now);
+  const own = { pct: Number(B.calib_pct), at: B.calib_time_utc, src: 'budget' };
+  return live && !(Date.parse(own.at ?? '') > Date.parse(live.at_utc)) ? { pct: live.seven_day_pct, at: live.at_utc, src: 'live' } : own;
+}
+/** usage-priced S1: the window one weekly reading at atMs measures - [its week start (the budget's reset), the reading) - and the
+ * priced spend the status sums over it (accountSpend). One window for norn calib and the budget migration.
+ * -> { usd, cr (cache reads, every source), weekStartMs } | { error } (no valid reset, or nothing priced in the window) */
+export function readingWindow(o, B, atMs) {
+  const resetIso = parseReset(B.reset), ws = resetIso ? weekStart(Date.parse(resetIso), atMs) : null;
+  if (ws === null) return { error: `the budget has no valid reset (${B.reset ?? 'none'}): cannot derive usd_per_pct` };
+  const all = accountSpend(o, ws, { until: atMs }), usd = usdTotal(all), cr = all.cr.tr + all.cr.ck + all.cr.chat + all.cr.nodes;
+  if (!(usd > 0)) return { error: `no priced usage between the week start ${new Date(ws).toISOString().slice(0, 16)}Z and the reading: cannot derive usd_per_pct` };
+  return { usd, cr, weekStartMs: ws };
+}
+/** usage-priced S1: usd_per_pct from one weekly reading (pct at atMs) - its window's priced spend (readingWindow) / pct, to 4
+ * significant digits; the caller keeps pct >= 10. -> { usd_per_pct, usd, weekStartMs } | { error } */
+export function perPctFrom(o, B, atMs, pct) {
+  const w = readingWindow(o, B, atMs);
+  return w.error ? w : { usd_per_pct: Number((w.usd / pct).toPrecision(4)), usd: w.usd, weekStartMs: w.weekStartMs };
+}
+/** META-USAGE-WEEK: the ONE weekly estimator. The anchor is the calibration point (weeklyCalib) while it lies inside the current week
+ * (base its pct), else the start of the current week (base 0: the weekly reset zeroed the account). No valid budget reset = the
+ * calibration as before. pct = the priced spend since the anchor / budget usd_per_pct. Returns { weekly, pct, all (accountSpend), per,
+ * calib (weeklyCalib), anchor, inWeek, weekStartMs, next (ISO of the next reset | null) }. */
 export function weeklyEstimate(o, now = new Date(), { transcripts = true } = {}) {
   const B = o.budget || {}, resetIso = parseReset(B.reset), resetMs = Date.parse(resetIso ?? '');
   const weekStartMs = Number.isFinite(resetMs) ? weekStart(resetMs, now.getTime()) : null;
-  const calib = new Date(B.calib_time_utc), inWeek = weekStartMs === null || !(calib.getTime() < weekStartMs);
+  const cal = weeklyCalib(B, o, now.getTime()), calib = new Date(cal.at), inWeek = weekStartMs === null || !(calib.getTime() < weekStartMs);
   const anchor = inWeek ? calib : new Date(weekStartMs);
-  const all = accountCacheR(o, anchor.getTime(), { transcripts }), per = Number(B.cacheR_per_pct), pct = crTotal(all) / per;
-  return { weekly: (inWeek ? Number(B.calib_pct) : 0) + pct, pct, all, per, anchor, inWeek, weekStartMs, next: resetIso ? nextReset(resetIso, now.getTime()) : null };
+  const all = accountSpend(o, anchor.getTime(), { transcripts }), per = Number(B.usd_per_pct), pct = usdTotal(all) / per;
+  return { weekly: (inWeek ? Number(cal.pct) : 0) + pct, pct, all, per, calib: cal, anchor, inWeek, weekStartMs, next: resetIso ? nextReset(resetIso, now.getTime()) : null };
 }
 const famLabel = f => f.charAt(0).toUpperCase() + f.slice(1);   // a catalogue family as STATUS names it: fable -> Fable
 /** model-limits S2a (PLAN-S2 4.2): a usage reading per catalogue family with budget model_calib.<family>.pct + time_utc. No stored rate:
@@ -113,9 +148,9 @@ export function modelReadings(o, now = new Date()) {
     const inWeek = weekStartMs === null || !(atMs < weekStartMs), anchor = new Date(inWeek ? atMs : weekStartMs);
     const base = { family, label, pct, at, inWeek, anchor, per: null, cr: null, reading: null, asCalibrated: inWeek ? pct : 0 };
     if (weekStartMs === null) return { ...base, state: 'no reset' };
-    const win = pct >= 10 ? accountCacheR(o, weekStart(resetMs, atMs), { until: atMs }).byFamily[family] || 0 : 0;
+    const win = pct >= 10 ? accountSpend(o, weekStart(resetMs, atMs), { until: atMs }).byFamily[family] || 0 : 0;
     if (!win) return { ...base, state: 'too little' };
-    const per = win / pct, cr = accountCacheR(o, anchor.getTime()).byFamily[family] || 0;
+    const per = win / pct, cr = accountSpend(o, anchor.getTime()).byFamily[family] || 0;
     return { ...base, state: 'ok', per, cr, reading: (inWeek ? pct : 0) + cr / per, asCalibrated: null };
   });
   return { models, uncalibrated: BUILT_IN.families.filter(f => !isCal(f)), next: resetIso ? nextReset(resetIso, now.getTime()) : null };
@@ -132,9 +167,10 @@ function modelLines(m, B) {
     : `${x.label} ${x.asCalibrated} % (new week; calib ${x.pct} % at ${x.at} no longer counts; no rate yet: calibrate again at >= 10 %); reset ${reset}`}`),
   ...(m.uncalibrated.length ? [`- model readings not calibrated: ${m.uncalibrated.join(', ')} (norn calib --pct N --model <family>, or Settings > Usage calibration)`] : [])];
 }
-// the weekly since line's split: the families with cache reads, biggest first ('' when no record named a known model)
+const usd = x => `$${N(x, 2)}`;   // list-price dollars, as STATUS prints them
+// the weekly since line's split: the families with spend, biggest first ('' when no record named a known model)
 const byModel = bf => { const e = Object.entries(bf).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
-  return e.length ? `; by model: ${e.map(([k, v]) => `${famLabel(k)} ${N(v / 1e6, 1)}M`).join(', ')}` : ''; };
+  return e.length ? `; by model: ${e.map(([k, v]) => `${famLabel(k)} ${usd(v)}`).join(', ')}` : ''; };
 
 // DEC-a-679 (oh-checkin-diet S7): the ## Runs lines - running / NEW / unreviewed runs in full, the rest one line each; paths relative to STATE
 function runLines(items, state, now, lastCk) {
@@ -179,8 +215,8 @@ export function buildStatus(o) {
 
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
   L.push('## Steering (BUDGET; future dispatch only)');
-  L.push(`- caps: max_claude_workers=${cs(B.max_claude_workers)}; max_codex=${cs(B.max_codex)}; max_astra=${cs(astraCap)}; max_sol=${cs(solCap)}; usage_rate_cap_pct_per_h=${cs(B.usage_rate_cap_pct_per_h)}`);
-  L.push(`- defaults: claude_model=${B.claude_model || BUILT_IN.defaults.claude}; claude_effort=${B.claude_effort || 'medium'}; checkin_model=${ps(B.checkin_model)}; checkin_effort=${ps(B.checkin_effort)}; codex_astra_effort=${B.codex_astra_effort || 'xhigh'}; codex_sol_effort=${B.codex_sol_effort || 'medium'}`);
+  L.push(`- caps: max_claude_workers=${cs(B.max_claude_workers)}; max_codex=${cs(B.max_codex)}; max_astra=${cs(astraCap)}; max_sol=${cs(solCap)}${B.max_agy !== undefined ? `; max_agy=${cs(B.max_agy)}` : ''}; usage_rate_cap_pct_per_h=${cs(B.usage_rate_cap_pct_per_h)}`);
+  L.push(`- defaults: claude_model=${B.claude_model || BUILT_IN.defaults.claude}; claude_effort=${B.claude_effort || 'medium'}; checkin_model=${ps(B.checkin_model)}; checkin_effort=${ps(B.checkin_effort)}; codex_astra_effort=${B.codex_astra_effort || 'xhigh'}; codex_sol_effort=${B.codex_sol_effort || 'medium'}${B.agy_model || B.agy_effort || B.max_agy !== undefined ? `; agy_model=${B.agy_model || BUILT_IN.defaults.agy}; agy_effort=${B.agy_effort || 'high'}` : ''}`);
   const pz = readPause(paused);   // RM-37: the mode in force, who set it and why (pausemode.mjs)
   L.push(`- pause: ${pz ? `${pz.label}${pz.by ? ` by ${pz.by}` : ''}${pz.at ? ` since ${pz.at.slice(0, 16)}Z` : ''}${pz.why ? ` (${pz.why})` : ''} - ${PAUSE_MODES[pz.mode].says}` : 'none'}`);
   const items = Object.values(st.items);
@@ -202,9 +238,11 @@ export function buildStatus(o) {
   // DEC-a-679 (oh-checkin-diet S7): only running / NEW / unreviewed runs in full, the rest one line each; paths relative to STATE
   L.push(`## Runs (NEW = ended since the last tick ${localMd(lastCk)}; full: running, NEW, unreviewed; paths relative to STATE; caps count the live runs of every project)`);
   L.push(...runLines(items, o.state, now, lastCk));
+  const agy = live.filter(r => r.data.executor === 'agy').length;
   L.push(`- claude workers alive: ${alive} / cap ${cs(B.max_claude_workers)}`);
   L.push(`- codex exec runs: ${cx.length} / cap ${cs(B.max_codex)}`);
   L.push(`- codex split: astra=${astra} / cap ${cs(astraCap)}; sol=${sol} / cap ${cs(solCap)}`);
+  if (agy || B.max_agy !== undefined) L.push(`- agy runs: ${agy} / cap ${cs(B.max_agy)}`);
   // typed executors (META-EXEC-S1, META-AGNOSTIC-EXEC): own accounts, own caps max_<name> (default the entry's cap, else 1), never Claude usage
   const pv = Object.entries(o.providers || {});
   if (pv.length) L.push(`- own-account executors (not Claude usage): ${pv.map(([n, x]) => `${n}=${live.filter(r => capsOfRun(r.data).includes(capKey(n))).length} / cap ${B[capKey(n)] ?? capDefault(x)}${x.enabled === false ? ' (disabled)' : ''}`).join('; ')}`);
@@ -226,28 +264,30 @@ export function buildStatus(o) {
   // the level-triggered resume digest (digest.mjs) when the caller computed one, or the error that stopped it
   if (o.digest) L.push(...(o.digest.error ? ['## Digest', `- could not be built: ${o.digest.error}`] : renderDigest(o.digest).trimEnd().split('\n')), '');
 
-  // ---- usage: cacheR since the anchor (META-USAGE-WEEK: the calibration, or the week start once the weekly reset passed it) and over
-  // the trailing 2 h (always now - 2 h, never shrunk to a fresh calibration)
+  // ---- usage (usage-priced S1): list-price spend since the anchor (META-USAGE-WEEK: the calibration point - the live reading or the
+  // owner's -, or the week start once the weekly reset passed it) and over the trailing 2 h (always now - 2 h, never shrunk to a fresh
+  // calibration), both / the budget's usd_per_pct
   L.push('## Usage');
-  // no calibration (a fresh project: budget cacheR_per_pct unset) = no estimate, said so - never NaN (OOTB F-10) - and no transcript
+  // no calibration (a fresh project: budget usd_per_pct unset) = no estimate, said so - never NaN (OOTB F-10) - and no transcript
   // read for it: a cold usage cache would parse every transcript since the epoch for a figure nobody sees (META-CONTROLLER C1)
-  const per = Number(B.cacheR_per_pct), measured = per > 0 && Number.isFinite(per);
+  const per = Number(B.usd_per_pct), measured = per > 0 && Number.isFinite(per);
   const est = weeklyEstimate(o, now, { transcripts: measured });
-  const { all } = est;
+  const { all } = est, cal = est.calib;
   const winStart = new Date(now.getTime() - 2 * 3600000);
-  const winCr = measured ? crTotal(accountCacheR(o, winStart.getTime())) : 0;
+  const win = measured ? accountSpend(o, winStart.getTime()) : null, winUsd = win ? usdTotal(win) : 0;
   const hours = Math.max(0.1, (now - winStart) / 3600000);
-  const rate = measured ? winCr / per / hours : null, cap = Number(B.usage_rate_cap_pct_per_h);
+  const rate = measured ? winUsd / per / hours : null, cap = Number(B.usage_rate_cap_pct_per_h);
   const api = isApi(B), over = !api && measured && rate > cap;   // API billing: no rate cap (billing.mjs)
   const weekly = measured && !api ? est.weekly : null;
+  const calWord = cal.src === 'live' ? `live reading ${ps(cal.at)}` : `calibration ${ps(cal.at)}`, calBase = cal.src === 'live' ? `live ${N(cal.pct, 1)} %` : `calib ${ps(B.calib_pct)} %`;
   L.push(`- ${billingLine(B, o.state, { now: now.getTime(), stateRoot: o.stateRoot, projectsDir: o.projectsDir })}`);
   if (api) { /* no weekly limit: no calibration asked for */ } else if (!measured) L.push(`- usage not estimated: no usage calibration yet (Settings > Usage calibration, or norn calib --pct N once the week shows >= 10 %); rate cap ${cs(B.usage_rate_cap_pct_per_h)}`);
-  else L.push(`- trailing 2 h since ${utcMin(winStart)}: cache reads ${N(winCr / 1e6, 1)}M over ${N(hours, 1)} h = ${N(rate, 2)} %/h vs cap ${cs(B.usage_rate_cap_pct_per_h)} -> ${over ? 'OVER CAP -> no new Claude dispatch' : 'within cap'}`);
-  if (measured && !api) L.push(`- since ${est.inWeek ? `calibration ${ps(B.calib_time_utc)}` : `week start ${utcMin(est.anchor)} (calibration ${ps(B.calib_time_utc)} predates it)`}: cache reads ${N(all.tr / 1e6, 1)}M (+ check-ins ${N(all.ck / 1e6, 1)}M) (+ nodes ${N(all.nodes / 1e6, 1)}M, as of the last fill's ledger import: one push of lag) = ${N(est.pct, 2)} %${byModel(all.byFamily)}`);
-  if (measured && !api) L.push(`- estimated weekly now ~${N(weekly, 1)} % (${est.inWeek ? `calib ${ps(B.calib_pct)} %` : 'new week: base 0 %'}); reset ${est.next ? utcMin(new Date(est.next)) : ps(B.reset)}`);
-  const mr = api ? null : modelReadings(o, now);
+  else L.push(`- trailing 2 h since ${utcMin(winStart)}: ${usd(winUsd)} list price over ${N(hours, 1)} h = ${N(rate, 2)} %/h vs cap ${cs(B.usage_rate_cap_pct_per_h)} -> ${over ? 'OVER CAP -> no new Claude dispatch' : 'within cap'}`);
+  if (measured && !api) L.push(`- since ${est.inWeek ? calWord : `week start ${utcMin(est.anchor)} (${calWord} predates it)`}: transcripts ${usd(all.tr)} (+ check-ins ${usd(all.ck)}) (+ nodes ${usd(all.nodes)} for ${N(all.cr.nodes / 1e6, 1)}M cache reads at the window's $ per cache read, as of the last fill's ledger import: one push of lag) = ${N(est.pct, 2)} % at ${usd(per)} per 1 %${byModel(all.usdByFamily)}`);
+  if (measured && !api) L.push(`- estimated weekly now ~${N(weekly, 1)} % (${est.inWeek ? calBase : 'new week: base 0 %'}); reset ${est.next ? utcMin(new Date(est.next)) : ps(B.reset)}`);
+  const mr = api ? null : modelReadings(o, now);   // kept: the account reading below carries the same model readings
   if (mr) L.push(...modelLines(mr, B));   // model-limits S2a: after the weekly line, so its parsers never meet them
-  L.push(`- dashboard chat cache reads included: ${N(all.chat / 1e6, 2)}M`);
+  L.push(`- dashboard chat spend included: ${usd(all.chat)}`);
   L.push(`RATE_OK=${over ? 0 : 1}`);
   // usage-onereading S1: the same numbers as the account's one reading (usageReading), stamped with the budget they were counted under
   const reading = { v: 1, at: now.toISOString(), stamp: readingStamp(B), weekly, rate, cap: Number.isFinite(cap) ? cap : null, rateOK: !over,

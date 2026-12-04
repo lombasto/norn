@@ -140,12 +140,13 @@ test('a non-leader opens the PR of its DONE pushed lane branch through a fake gh
 });
 
 // DLV-a-237 (DEC-a-681): ci-fix lanes are reused and a check-in may not unarchive, so a DONE run can end on an archived lane; its work
-// is newer than the archive and gets its PR. A lane archived after its last DONE run stays skipped: no git, no gh.
+// is newer than the archive and gets its PR. A lane archived after its last DONE run stays skipped: no git, no gh. Its DONE work is off
+// main, so only the owner's override archives it (records.mjs archiveGuard): the tick would be refused
 test('followerPrs opens the PR of a DONE run whose start reopened its archived lane; a lane archived after its DONE run is skipped with no gh call', () => {
   const g = rig(), t = mkTmp('meta-leader-arch-'), rp = laneRepo(t), at = s => () => new Date(T0 + s * S);
   const lane = (name, archiveAt, startAt, endAt) => {
     const w = rp.lane(name, `${name}.txt`), id = record(g.b.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name } }, { now: at(0), views: false }).id;
-    const archive = () => record(g.b.state, { kind: 'lane', ev: 'archive', id, by: 'tick', data: { why: 'test' } }, { now: at(archiveAt), views: false });
+    const archive = () => record(g.b.state, { kind: 'lane', ev: 'archive', id, by: 'owner', data: { override: 'test' } }, { now: at(archiveAt), views: false });
     if (archiveAt < startAt) archive();
     const r = record(g.b.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: name, worktree: w.wt } }, { now: at(startAt) });
     record(g.b.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done', branch: w.branch, head: git(w.wt, 'rev-parse', 'HEAD') } }, { now: at(endAt) });
@@ -166,7 +167,7 @@ test('followerPrs opens the PR of a DONE run whose start reopened its archived l
   const id = record(g2.b.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'old' } }, { now: at(0), views: false }).id;
   const r = record(g2.b.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'old', worktree: w.wt } }, { now: at(1) });
   record(g2.b.state, { kind: 'run', ev: 'end', id: r.id, by: 'launcher', data: { exit: 0, outcome: 'done', branch: w.branch, head: git(w.wt, 'rev-parse', 'HEAD') } }, { now: at(2) });
-  record(g2.b.state, { kind: 'lane', ev: 'archive', id, by: 'tick', data: { why: 'test' } }, { now: at(3), views: false });
+  record(g2.b.state, { kind: 'lane', ev: 'archive', id, by: 'owner', data: { override: 'test' } }, { now: at(3), views: false });
   const calls2 = [], gits = [], spy = makeGit((cwd, args) => { gits.push(args); return git(cwd, ...args) + '\n'; });
   assert.deepEqual(followerPrs({ ...p, state: g2.b.state, deliverables: { repo: rp2.repo, main: 'main' } }, g2.b.state, { git: spy, gh: a => { calls2.push(a); return { code: 0, out: '[]', err: '' }; }, door: null }), []);
   assert.deepEqual([calls2.length, gits.length], [0, 0], 'no gh and no git call');

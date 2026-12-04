@@ -27,6 +27,7 @@ import { newTopic, subscribeLink, ntfyServer } from './notify.mjs';
 import { remoteDoctor } from './remote.mjs';
 import { authDoctorLines } from './authguard.mjs';
 import { profileDoctorLines } from './standing.mjs';
+import { flagLines, insViewFile } from './ctxitems.mjs';
 import { checkinDoctorLines } from './checkins.mjs';
 import { limitLines } from './limitgate.mjs';
 import { splitRepo, normSubdir } from './monorepo.mjs';
@@ -94,10 +95,11 @@ export function frontmatter(text) {
 // norn-lifecycle item 6: never for an executor whose cap in force is 0 (local/budget.json: the Codex total / both Codex models,
 // max_<name> of a cli executor) - no run can use the pack, and a pack written before is removed by installProject (orphan packs).
 const packTargets = (p, machine, caps = capsInForce(p.meta)) => [...(machine.codex && allowedExecutors(CODEX_EXECUTORS, caps).length ? [['codex', ADAPTERS.codex]] : []),
+  ...(machine.agy && allowedExecutors(['agy'], caps).length ? [['agy', ADAPTERS.agy]] : []),
   ...Object.entries(providersOf(p)).filter(([n, x]) => isCli(x) && x.enabled !== false && (Number.isInteger(caps[capKey(n)]) ? caps[capKey(n)] : capDefault(x)) > 0).map(([n]) => [n, ADAPTERS.cli])];
-// skill dirs per family: claude = today's target; codex = <home>/.codex/skills (MEASURED: exists, holds .system), opt-in per skill
-// via `harnesses: [...]` in its SKILL.md (default [claude] = today). Other families: no known dir (GUESS paths are not written).
-const skillDir = (family, machine, home) => ({ claude: `${machine.claude.config_dir}/skills`, codex: machine.codex ? `${fwd(home)}/.codex/skills` : null })[family] || null;
+// skill dirs per family: claude = today's target; codex = <home>/.codex/skills (MEASURED: exists, holds .system); agy = <home>/.gemini/config/skills;
+// opt-in per skill via `harnesses: [...]` in its SKILL.md (default [claude] = today). Other families: no known dir (GUESS paths are not written).
+const skillDir = (family, machine, home) => ({ claude: `${machine.claude.config_dir}/skills`, codex: machine.codex ? `${fwd(home)}/.codex/skills` : null, agy: machine.agy ? `${fwd(home)}/.gemini/config/skills` : null })[family] || null;
 const mdFiles = d => fs.readdirSync(d).filter(x => x.endsWith('.md') && fs.statSync(path.join(d, x)).isFile()).sort();
 
 /** Every generated target of project p: { items: [{ kind, source, target, body }], problems } (problems = unrenderable sources). */
@@ -282,8 +284,9 @@ function capsInForce(meta) {
 /** a caps profile on this machine (setup and adopt both apply one through here) -> { cur, next }: the caps in force and them with the
  *  profile's keys merged in - Codex caps only when machine.json has a Codex (else 0), the worker raised to the floor in force */
 export function profileCaps(meta, prof, cost) {
-  const cur = capsInForce(meta), codex = exists(machineFile(meta)) && !!rawMachine(meta).codex?.exe;
-  return { cur, next: { ...cur, ...profileBudget(prof, { found: ['claude', ...(codex ? CODEX_EXECUTORS : [])], cost, floor: floorOf(cur) }) } };
+  const cur = capsInForce(meta), raw = exists(machineFile(meta)) ? rawMachine(meta) : {};
+  const codex = !!raw.codex?.exe, agy = !!raw.agy?.exe;
+  return { cur, next: { ...cur, ...profileBudget(prof, { found: ['claude', ...(codex ? CODEX_EXECUTORS : []), ...(agy ? ['agy'] : [])], cost, floor: floorOf(cur) }) } };
 }
 
 /** o: { root, name, title, branch, ci, executors, dir, nonInteractive, register, print, env, out, err, ask } -> exit code */
@@ -302,7 +305,8 @@ export function projectNew(o) {
   const root = path.resolve(split.root);
   if (subdir && !exists(path.join(root, subdir))) throw new SetupError(`subdir ${subdir}: no such folder in ${fwd(root)}`);
   const facts = repoFacts(root, subdir), detected = { name: facts.name, branch: facts.default_branch, ci: githubRepo(facts.origin) || 'none' };
-  const hasCodex = !!machine.codex?.exe, have = ['claude', ...(hasCodex ? CODEX_EXECUTORS : [])];
+  const hasCodex = !!machine.codex?.exe, hasAgy = !!machine.agy?.exe;
+  const have = ['claude', ...(hasCodex ? CODEX_EXECUTORS : []), ...(hasAgy ? ['agy'] : [])];
   detected.executors = have.join(',');
   const interactive = !o.nonInteractive && (process.stdin.isTTY || env.META_INTERACTIVE === '1');
   const ask = (label, def) => {
@@ -318,9 +322,10 @@ export function projectNew(o) {
   // META-OOTB-POLISH F-6: --profile / --cost (a cost alone = the default profile); refused before any question is asked
   const prof = o.profile !== undefined || o.cost !== undefined ? choose(o) : null;
   const exList = ask('executors', o.executors ?? detected.executors).split(',').map(s => s.trim()).filter(Boolean);
+  const knownNew = ['claude', ...CODEX_EXECUTORS, 'agy'];
   for (const x of exList) {
-    if (!['claude', ...CODEX_EXECUTORS].includes(x)) throw new SetupError(`unknown executor ${x} (project new knows: claude, ${CODEX_EXECUTORS.join(', ')}; others are added by hand - SETUP.md)`);
-    if (!have.includes(x)) throw new SetupError(`executor ${x} not detected on this machine (codex not found: run norn setup after installing it)`);
+    if (!knownNew.includes(x)) throw new SetupError(`unknown executor ${x} (project new knows: ${knownNew.join(', ')}; others are added by hand - SETUP.md)`);
+    if (!have.includes(x)) throw new SetupError(`executor ${x} not detected on this machine (${x === 'agy' ? 'agy' : 'codex'} not found: run norn setup after installing it)`);
   }
   const draft = {
     schema: 1, name, title, root: fwd(root), ...(subdir ? { subdir } : {}),
@@ -328,7 +333,7 @@ export function projectNew(o) {
     views: { questions: '${state}/views/OWNER-QUESTIONS.md', directives: '${state}/views/DIRECTIVES.md', decisions: '${state}/views/DECISIONS-LOG.md' },
     lane_defaults: { worktree: '${state}/wt/${lane}', notes: '${state}/notes/${lane}/NOTES.md' },
     ...(ciRepo && ciRepo !== 'none' ? { ci: { repo: ciRepo, branch } } : {}),
-    executors: Object.fromEntries(CODEX_EXECUTORS.map(x => [x, { enabled: exList.includes(x) }])),
+    executors: Object.fromEntries([...CODEX_EXECUTORS.map(x => [x, { enabled: exList.includes(x) }]), ...(hasAgy || exList.includes('agy') ? [['agy', { enabled: exList.includes('agy') }]] : [])]),
     // META-OOTB F-2: the engine's generic role agents, copied next to project.json (yours to edit) and installed from there
     install: { agents: '${project_dir}/agents' },
     policy: prof
@@ -532,6 +537,7 @@ export function setup({ force = false, nonInteractive = false, projects = [], as
   out(`git: ${d.git ? d.git.exe : 'NOT FOUND'}`);
   out(`claude: ${d.claude ? `${d.claude.exe} (${d.claude.version ?? 'version unknown'}), config ${d.claude.config_dir}` : 'NOT FOUND'}`);
   out(`codex: ${d.codex ? d.codex.exe : 'not found (optional, disabled)'}`);
+  out(`agy: ${d.agy ? `${d.agy.exe} (${d.agy.version ?? 'version unknown'})` : 'not found (optional, disabled)'}`);
   if (d.problems.length) { for (const x of d.problems) { err('error: ' + x.msg); err('  ' + hint(x.tool)); } err('setup: nothing written'); return 1; }
   // Norn's Rust parts (rustbin.mjs): norn-hook (every claude run's hooks) and norn-code (the code graph), each built here with --locked
   // when missing or stale; no build = no setup
@@ -553,7 +559,7 @@ export function setup({ force = false, nonInteractive = false, projects = [], as
     catch (e) { sc.notes.push(`scheduler: ${e.message}`); }
   }
   const m = {
-    schema: 1, home: fwd(home), claude: d.claude, git: d.git, codex: d.codex, node: d.node.exe,
+    schema: 1, home: fwd(home), claude: d.claude, git: d.git, codex: d.codex, ...(d.agy ? { agy: d.agy } : {}), node: d.node.exe,
     scheduler: { ...d.scheduler, name: sc.name, interval_min: old?.scheduler?.interval_min ?? (chosen ? prof.scheduler.interval_min : d.scheduler.interval_min) },
     dash: old?.dash ?? { port: 8737, bind: '127.0.0.1' }, projects_home: old?.projects_home ?? '${home}/.norn/projects', projects: old?.projects ?? [],
     ...(nr.block ? { notify: nr.block } : {}),   // H4: the owner's opt-in backend survives a re-setup (nr.kept)
@@ -564,7 +570,7 @@ export function setup({ force = false, nonInteractive = false, projects = [], as
   // key nested in a block setup owns (discovered values win). Dropped on purpose: codex when not found (null), notify when turned off / not
   // now (nr.block undefined), and a notify block replaced whole (an old topic never leaks into a new backend).
   const nested = (o, n) => (o && n && typeof o === 'object' && typeof n === 'object' && !Array.isArray(n) ? { ...o, ...n } : n);
-  const own = raw => ({ ...m, ...Object.fromEntries(['claude', 'git', 'codex', 'scheduler', 'dash'].map(k => [k, nested(raw[k], m[k])])), notify: nr.block });
+  const own = raw => ({ ...m, ...Object.fromEntries(['claude', 'git', 'codex', 'agy', 'scheduler', 'dash'].map(k => [k, nested(raw[k], m[k])])), notify: nr.block });
   // META-ONBOARD S1: the write is verified by reading it back from the path reported; anything else is a loud failure, never a 0
   const mf = machineFile(meta);
   try { const w = updateMachine(mf, own); if (JSON.stringify(JSON.parse(fs.readFileSync(mf, 'utf8'))) !== JSON.stringify(w)) throw new Error('read back differs'); }
@@ -630,11 +636,12 @@ export function doctor({ env = process.env, out }) {
   try { m = loadMachine(machineFile(meta), { meta }); } catch (e) { bad(e.message); out(`doctor: ${problems.length} problem(s)`); return 1; }
   // META-ONBOARD S2: a missing required tool = PROBLEM + this OS's install line; a missing optional one = a note (never a non-zero exit)
   if (!nodeOk(process.versions.node)) { bad(`node ${process.versions.node} < 22 (required)`); out('  ' + hint('node')); }
-  for (const [k, exe] of [['node', m.node], ['git', m.git?.exe], ['claude', m.claude.exe], ['codex', m.codex?.exe]]) {
+  for (const [k, exe] of [['node', m.node], ['git', m.git?.exe], ['claude', m.claude.exe], ['codex', m.codex?.exe], ['agy', m.agy?.exe]]) {
     if (!exe) continue;
     if (exists(exe)) out(`ok ${k} ${exe}`); else { bad(`${k}: ${exe} does not exist (rerun norn setup)`); if (PREREQS[k]?.required) out('  ' + hint(k)); }
   }
   if (!m.codex?.exe) out(`note codex not found (optional) - ${hint('codex')}`);
+  if (!m.agy?.exe) out(`note agy not found (optional) - ${hint('agy')}`);
   for (const p of Object.keys(RUST_PARTS)) {   // every claude run's hooks and the code graph are these binaries
     const pp = partProblem(p);
     if (pp) { bad(pp); out(`  build: ${buildOf(p)} (norn setup does it)`); } else out(`ok ${RUST_PARTS[p].bin} ${fwd(binOf(p))}`);
@@ -658,6 +665,15 @@ export function doctor({ env = process.env, out }) {
       if (r.status === 0) out(`ok codex command ${cmd} (${(r.stdout || '').trim().split(/\r?\n/)[0]})`);
       else bad(`codex: ${cmd} --version failed (exit ${r.status}${r.error ? ' ' + r.error.message : ''})`);
     } catch (e) { bad(`codex: ${e.message}`); }
+  }
+  if (m.agy?.exe && exists(m.agy.exe)) {
+    try {
+      const sp = resolveShim(m.agy.exe, ['--version']);
+      const r = spawnSync(sp.exe, sp.args, { encoding: 'utf8', timeout: 30000, windowsHide: true });
+      const cmd = [sp.exe, ...sp.args.slice(0, -1)].map(fwd).join(' ');
+      if (r.status === 0) out(`ok agy command ${cmd} (${(r.stdout || '').trim().split(/\r?\n/)[0]})`);
+      else bad(`agy: ${cmd} --version failed (exit ${r.status}${r.error ? ' ' + r.error.message : ''})`);
+    } catch (e) { bad(`agy: ${e.message}`); }
   }
   // OOTB F-14: one cheap auth probe of the found claude (`claude auth status --json`, local, no turn): logged in or not + the method
   // only - never the account fields; no answer (an old claude, offline, a hang) = a note, never a problem
@@ -697,6 +713,9 @@ export function doctor({ env = process.env, out }) {
     // that the role's runs called (called but dropped, from the transcripts) - a warning: opt-in
     for (const l of profileDoctorLines(p, { home: m.home, claudeDir: m.claude?.config_dir, projectsDir: m.claude?.projects_dir })) out('warn launch profile: ' + l);
     for (const l of checkinDoctorLines(p)) out(`${l.level} ${l.text}`);   // META-CHECKIN-DIET R1
+    // context-breakdown S7 (PLAN 5): one line per flagged role, from the Context view the dashboard keeps (no view: none; never a scan here)
+    let cv = null; try { cv = JSON.parse(fs.readFileSync(insViewFile(p.state), 'utf8')).v?.measured; } catch { /* no view kept yet */ }
+    for (const l of flagLines(cv?.flags)) out(`warn context: ${p.name}: ${l} (Context tab; norn context use)`);
   }
   // NORN-WATCH S5: what ended runs left running (a warning, not a problem: it names them, the owner / Norn stops them)
   const procs = listProcs();

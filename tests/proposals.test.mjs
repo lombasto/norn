@@ -201,7 +201,8 @@ test('stalledPlans: no row while a run is queued, claimed or running on the lane
   record(busy.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'sizing', stage: 'y', worktree: busy.wt, brief: path.join(busy.state, 'y.md') } });
   record(busy.state, { kind: 'run', ev: 'withdraw', id: 'RUN-2', by: 'owner', data: { why: 'not now' } });
   assert.deepEqual(stalls(busy.state, 30), [], 'running');
-  for (const ev of ['park', 'archive']) { const f = fixture(); lane(f.state); record(f.state, { kind: 'lane', ev, id: 'L:sizing', by: 'checkin', data: { why: 'wait' } }); assert.deepEqual(stalls(f.state, 30), [], ev); }
+  // RUN-1 ended with no scan read after it: its work is not checked against git, so only the owner's override archives the lane (records.mjs archiveGuard)
+  for (const [ev, by, data] of [['park', 'checkin', { why: 'wait' }], ['archive', 'owner', { override: 'wait' }]]) { const f = fixture(); lane(f.state); record(f.state, { kind: 'lane', ev, id: 'L:sizing', by, data }); assert.deepEqual(stalls(f.state, 30), [], ev); }
   const held = fixture(); lane(held.state);
   record(held.state, { kind: 'lane', ev: 'claim', id: 'L:sizing', by: 'controller', data: { until: new Date(Date.now() + 100 * H).toISOString(), why: 'the chat works on it' } });
   assert.deepEqual(stalls(held.state, 30), [], 'held by the controller');
