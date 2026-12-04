@@ -30,7 +30,7 @@ import { readJsonS } from './fsnap.mjs';
 import { fwd } from './config.mjs';
 import { loadRoadmap } from './roadmap.mjs';
 import { actedOn, reviewKind } from './closure.mjs';
-import { idNum, laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems } from './records.mjs';
+import { idNum, laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 
 const LIVE = ['queued', 'claimed', 'running'], QUEUED = ['queued', 'claimed'], BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
 const D = 864e5, H = 3600e3, MIN = 60000;
@@ -186,8 +186,10 @@ function whereOf(r, s) {
     // superseded is its own place off the track: other work carries it, so "dropped" (it will not land) and "merged" (this run landed,
     // scenario 34's never) are both false of it - the words say what carries it
     if (sup) return dlv('dropped', `superseded by ${sup.data?.by ?? 'other work'}: ${whyOf(sup.data?.why)}`, sup.ts, { tone: 'muted', ...track('superseded') });
-    if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', ...track('done') });
-    const gh = (what, need = null) => ({ where: 'pr', pr: n, what, need, key: 'delivery', src: 'github', at: s.dlv_rows?.at ?? null, since: end, tone: 'blue', ...track('pr') });
+    // parked: the owner parked this deliverable with a reason (DELIVERABLES-SPEC 5) - still not on main, and no hold on the lane's archive
+    const parked = d.state === 'parked';
+    if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', parked, ...track('done') });
+    const gh = (what, need = null) => ({ where: 'pr', pr: n, what, need, key: 'delivery', src: 'github', at: s.dlv_rows?.at ?? null, since: end, tone: 'blue', parked, ...track('pr') });
     if (!row) return gh(row === undefined ? `PR #${n}: state not read from GitHub yet` : `PR #${n}: no answer from GitHub for it yet`);
     return row.auto || row.approved ? gh(`PR #${n} merges when its checks pass`) : gh(`PR #${n} open, awaits your approval`, 'approve');
   }
@@ -207,6 +209,9 @@ function whereOf(r, s) {
   if (g.on_main === 'no') return git('off', `${plural(own, 'commit')} not on main: no pull request, no run - open a pull request, or drop them`, { tone: 'red' });
   return git('unchecked', 'not checked against git yet (git could not tell)', { tone: 'amber' });
 }
+/** 2.5 rules 3 and 4 alone: where a run's work is by the records (a ruling on the run, the deliverable that answers for it), no scan
+ *  asked - lanepaths.mjs tickPaths reads it for the work it must never push (where: dropped) */
+export const workByRecords = (r, dlvs) => whereOf(r, { dlvs, git: null, dlv_rows: null });
 // a where as the reason's full line (its stage and run named), and as a fact's words (the fact carries its run)
 const fullOf = (r, w) => (w.where === 'landed' || w.ruled ? did(r, w.what, w.tail ?? '') : w.where === 'none' ? `${did(r, 'done')}, no commit` : w.what);
 const shortOf = w => `${w.what}${w.tail ? ` (${w.tail.replace(/^[;,] /, '')})` : ''}`;
@@ -492,6 +497,18 @@ function settled(c, w, at, wr) {
   return c.out('finished', LANE_WORDS.finished(full), review ? 'the check-in' : rule ? 'Norn' : 'you', at, now - ts(at) < D ? 'today' : 'old');
 }
 
+/** what holds a lane's archive, or null (PLAN 3.1, the archive guard: records.mjs asks it before every lane archive event the owner
+ *  did not override). Nothing holds it when `acts` has archive; nor when the one landing rule (whereOf) finds no ended run of the lane
+ *  with work off main and none it cannot tell - a new, a parked or an idle lane archives as it did. Else the words of what is not on
+ *  main: the off-main state's reason, or the first such run and where its work is. A deliverable the owner parked holds nothing */
+export function archiveHeld(s) {
+  const st = laneState(s);
+  if (st.acts.includes('archive')) return null;
+  if (st.state === 'off-main') return st.reason;
+  for (const x of workOf(s.runs)) if (!LIVE.includes(x.state)) { const w = whereOf(x, s); if (![...SETTLED, 'review', 'nocommit'].includes(w.where) && !w.parked) return `${x.id}${tag(x)}: ${w.what}`; }
+  return null;
+}
+
 // ---------- computed once per change (PLAN 5) ----------
 // Per fold (the items object): the last world's input identities, the index and each lane's answer. A request with no input changed
 // and no time rule due returns the kept rows - 0 laneState calls; a time rule due recomputes its lane only. live joins by what the
@@ -565,3 +582,5 @@ export function laneWorld(state, extra = {}) {
     live: Object.fromEntries(running.map(r => [r.id, { hb_age_ms: now - (mtime(hbPath(state, r.id)) ?? Date.parse(r.created)), late: null, talked: true }])),
     notes, briefs, away, ...extra };
 }
+// the archive guard's reader: records.mjs cannot import this module (it reads the records: a K10 cycle), so it is handed in at load
+archiveReads((state, lane) => archiveHeld(laneSnap(laneWorld(state), lane)));
