@@ -276,6 +276,74 @@ test('the brief quotes the exact lines now around each finding, its path relativ
   assert.match(pr, /^Read C:\/s\/fixer\/DIR-9-1\.brief\.md /); assert.ok(pr.length < 400);
 });
 
+// doc-findings-view S5 (F2): an `also at:` place in a file comes with its lines now too (the edit of a rule said twice is at its OTHER
+// places), at most 3 of them; a record place is named, never quoted
+test('F2: every `also at:` file place quotes its lines now, capped at 3; the rest are named', () => {
+  const files = { 'C:/r/CLAUDE.md': 'a\nb\nrule one\nc\n', 'C:/r/RULES.md': 'x\ny\nz\nrule one again\nw\n' }, readFile = f => files[f.replace(/\\/g, '/')] ?? null;
+  const b = fixerBrief({ project: 'k', dir: 'DIR-9', dec: 'DEC-1', root: 'C:/r', readFile, rows: [{ id: 'I-1', why: 'said twice',
+    places: [{ file: 'C:/r/CLAUDE.md', line: 3 }, { file: 'C:/r/RULES.md', line: 4 }, { record: 'DIR-7' }, ...[1, 2, 3].map(n => ({ file: 'C:/r/CLAUDE.md', line: n }))] }] });
+  assert.match(b, /also at: RULES\.md:4, DIR-7, CLAUDE\.md:1, CLAUDE\.md:2, CLAUDE\.md:3/);
+  assert.match(b, /lines now at RULES\.md:4:\n {4}2\| y\n {4}3\| z\n {4}4\| rule one again\n {4}5\| w/, 'the other file\'s lines, numbered');
+  assert.match(b, /lines now at CLAUDE\.md:2:/); assert.doesNotMatch(b, /lines now at CLAUDE\.md:3:/, 'capped at 3 quoted places');
+  assert.match(b, /\(1 more place\(s\) not quoted: Read them in their files\)/);
+  assert.deepEqual(briefRows(b), [{ id: 'I-1', file: 'CLAUDE.md', line: 3 }], 'the first place is still the row');
+});
+
+// doc-findings-view S5 (PLAN 4 "Curation"): "Curate this file" = ONE curation row of one file down the Fix all path. Its brief holds the
+// section table (tokens, share, age, cold), every finding with all its places and their lines now, the owner's rulings (Q1 A, Q2 A+C,
+// Q3 A), and marks a keepIn section (hard stop / safety) never-move; a new file (a moved block's home) is a hunk that applies.
+import { curateRow, curateId, curateGuard, CURATE_RULINGS } from '../engine/lib/fixer.mjs';
+import { sectionsOf } from '../engine/lib/instructions.mjs';
+
+test('the curation brief of one file: the section table, every finding with all its places and lines now, the rulings, never-move sections', () => {
+  const text = ['# Repo', 'intro', '## Rules', 'never push main', 'run the tests', '## Hard stops', 'stop on a red build', '## State on 12 November 2026', ...Array.from({ length: 6 }, (_, i) => `- done ${i}`)].join('\n') + '\n';
+  const files = { 'C:/r/sub/CLAUDE.md': text, 'C:/r/RULES.md': 'a\nb\nnever push main\nc\n' }, readFile = f => files[f.replace(/\\/g, '/')] ?? null;
+  const f = { path: 'C:/r/sub/CLAUDE.md', text, lines: 14, tokens: 300, loads_day: 26, tokens_day: 7800, sections: sectionsOf(text),
+    measures: { days: 14, sections: [[1, 10, 3, null], [3, 30, 40, 0], [6, 20, 5, null], [8, 240, 22, 1]] },
+    findings: [{ id: 'I-twice', surface: 'same rule in 2 places', why: 'said twice', fix: { action: 'keep one home' }, places: [{ file: 'C:/r/sub/CLAUDE.md', line: 4 }, { file: 'C:/r/RULES.md', line: 3 }] },
+      { id: 'I-hist', why: 'history line', places: [{ file: 'C:/r/sub/CLAUDE.md', line: 9 }] }] };
+  const keep = s => (/Hard stops/.test(text.split('\n')[s.line - 1]) ? 'it is in a hard-stop / safety section' : null);
+  const row = curateRow(f, { keep });
+  assert.equal(row.id, curateId('C:\\r\\sub\\CLAUDE.md'), 'one id per file, whatever the slashes');
+  assert.deepEqual(row.places, [{ file: 'C:/r/sub/CLAUDE.md', line: null }]);
+  assert.deepEqual(row.curate.sections.map(s => [s.line, s.title, s.tokens, s.share, s.age, s.cold, !!s.keep]),
+    [[1, 'Repo', 10, 3, 3, null, false], [3, 'Rules', 30, 10, 40, 0, false], [6, 'Hard stops', 20, 7, 5, null, true], [8, 'State on 12 November 2026', 240, 80, 22, 1, false]]);
+  const b = fixerBrief({ project: 'k', dir: 'DIR-9', dec: 'DEC-1', root: 'C:/r', rows: [JSON.parse(JSON.stringify(row))], readFile });   // as the findings file keeps it
+  assert.deepEqual(briefIds(b), [row.id], 'ONE item: one run, one card');
+  assert.deepEqual(briefRows(b), [{ id: row.id, file: 'sub/CLAUDE.md', line: null }]);
+  assert.match(b, /READ-ONLY/); assert.match(b, /nothing lands before he taps Apply/);
+  for (const r of CURATE_RULINGS) assert.ok(b.includes(r), `the ruling: ${r.slice(0, 20)}`);
+  assert.match(b, /Q1 = A[^\n]*ONE diff/); assert.match(b, /Q2 = A \+ C[^\n]*on-demand file beside it[^\n]*nested CLAUDE\.md/); assert.match(b, /Q3 = A/);
+  assert.match(b, /- L8-14 "State on 12 November 2026" · 240 tokens · 80% · 22 d · cold · may move/);
+  assert.match(b, /- L3-5 "Rules" · 30 tokens · 10% · 40 d · warm · may move/);
+  assert.match(b, /- L6-7 "Hard stops" · 20 tokens · 7% · 5 d · not measurable · NEVER MOVE \(it is in a hard-stop \/ safety section\): trim in place/);
+  assert.match(b, /- I-twice: said twice fix: keep one home\n {6}at: sub\/CLAUDE\.md:4, RULES\.md:3\n {6}lines now at sub\/CLAUDE\.md:4:\n[^]* {8}4\| never push main[^]*lines now at RULES\.md:3:\n[^]* {8}3\| never push main/);
+  assert.match(b, /- I-hist: history line\n {6}at: sub\/CLAUDE\.md:9\n {6}lines now at sub\/CLAUDE\.md:9:/);
+  assert.match(b, /may also create the one new home its move needs/);
+  // the run's answer: the file's whole change - a block removed with a pointer, its new home a new file - ONE card, both files applying
+  const notes = ['### `sub/CLAUDE.md:8` - medium - rewrite', '```diff', '--- a/sub/CLAUDE.md', '+++ b/sub/CLAUDE.md', '@@ -7,8 +7,3 @@', ' stop on a red build', '-## State on 12 November 2026',
+    ...Array.from({ length: 6 }, (_, i) => `-- done ${i}`), '+## State', '+See docs/state-2026-11-12.md (read it when you need the status).', '```',
+    '### `sub/docs/state-2026-11-12.md:1` - medium - rewrite', '```diff', '--- /dev/null', '+++ b/sub/docs/state-2026-11-12.md', '@@ -0,0 +1,2 @@', '+# State on 12 November 2026', '+- done 0', '```', '## Findings', `- ${row.id}: drafted`].join('\n');
+  const res = fixResult(notes, [row.id], { rows: briefRows(b), readFile: x => files[`C:/r/${x}`] ?? null });
+  assert.deepEqual(res.hunks.map(h => [h.file, h.applies, h.why]), [['sub/CLAUDE.md', true, null], ['sub/docs/state-2026-11-12.md', true, null]]);
+  assert.deepEqual([res.failed, res.open], [false, []]);
+  assert.match(hunkMisfit('--- /dev/null\n+++ b/x.md\n@@ -0,0 +1,1 @@\n+a\n', 'there'), /the file is there/, 'a new file never overwrites one');
+  assert.match(hunkMisfit('--- /dev/null\n+++ b/x.md\n@@ -0,0 +1,2 @@\n+a\n', null), /2 "\+" line\(s\)/);
+  // the result card says it is the curation of that file
+  const items = { 'DEC-1': { id: 'DEC-1', kind: 'decision', state: 'in-force', created: '1', data: { lane: 'fixall', findings: [row.id] } },
+    'DIR-9': { id: 'DIR-9', kind: 'directive', state: 'active', created: '2', data: { fixall: 'DEC-1', findings: [row.id] } },
+    'RUN-1': { id: 'RUN-1', kind: 'run', state: 'ended', created: '3', end: { outcome: 'done' }, data: { lane: 'fixall', brief: '/s/fixer/DIR-9-1.brief.md', notes: '/s/n.md' } } };
+  const [c] = fixCards(items, { readNotes: () => notes, readBrief: () => b, root: 'C:/r', readFile: x => files[x.replace(/\\/g, '/')] ?? null });
+  assert.deepEqual([c.curate, c.state, c.n, c.files.map(x => x.file)], ['sub/CLAUDE.md', 'ready', 2, ['sub/CLAUDE.md', 'sub/docs/state-2026-11-12.md']]);
+});
+
+test('curateGuard: the owner\'s home files, Norn\'s prompts and role files need his own tap; a project file does not', () => {
+  assert.equal(curateGuard({ path: 'C:/r/CLAUDE.md' }), null);
+  assert.match(curateGuard({ machine_only: true }), /owner's own home file/);
+  assert.match(curateGuard({ norn_file: true }), /Norn's prompts/);
+  assert.match(curateGuard({ generated: true }), /role file/);
+});
+
 // ---- the dash: Send -> the findings file + "starting"; a fixer run's end -> ONE result card in the Inbox; Apply (a skipped file) = ONE
 // decision + ONE directive; the rest tap approves the runs the rest needs. The shared dash fixture (temp dirs), no browser.
 import { fixture } from './helpers/dash-fixture.mjs';
