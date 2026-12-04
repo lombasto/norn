@@ -105,6 +105,24 @@ function lineFacts(f, n) {
 // one line's number: its marker, the number (age edge, bold on a heading), its own age in the title
 const lineNum = (n, lf, by, id) => `${gutMark(by.at.get(n), n, by)}<span class="dln ${ageCls(lf.ages[n - 1])}${lf.heads.has(n) ? ' dhead' : ''}"${id ? ` id="docl-${n}"` : ''} title="${esc(`line ${n}${lf.ages[n - 1] === null || lf.ages[n - 1] === undefined ? '' : ` · ${lf.ages[n - 1]} d old`}`)}">${n}</span>`;
 const bandCls = (lf, n) => (lf.band[n - 1] < 0 ? '' : ` band${lf.band[n - 1]}`);
+// Source: one row per line, the same gutter cell; a row over a finding's lines carries its ids (data-f), the pinned one drawn lit
+const srcBody = (lines, lf, by, foc) => `<div class="card docsrc" id="doc-src"><table><tbody>${lines.map((t, i) => { const xs = by.lit.get(i + 1);
+  return `<tr id="docl-${i + 1}" class="${pinCls(xs, by.pf).trim()}${foc(i + 1, i + 1)}"${fAttr(xs)}><td class="ln mute${bandCls(lf, i + 1)}">${lineNum(i + 1, lf, by, false)}</td><td class="lt"><code>${esc(t)}</code></td></tr>`; }).join('')}</tbody></table></div>`;
+/** Rendered: the line units, one parse for all (renderUnits); a unit's row and each of its gutter lines carry the findings over them */
+function unitsBody(lines, lf, by, foc, sanitize) {
+  const units = lineUnits(lines), parsed = units.filter(u => PARSED.has(u.kind)), r = renderUnits(parsed.map(u => unitSource(u, lines)), { sanitize });
+  const html = new Map(parsed.map((u, i) => [u, r.html[i]])), span = u => Array.from({ length: u.end - u.line + 1 }, (_, i) => u.line + i);
+  const cell = u => span(u).map(n => { const xs = by.lit.get(n); return `<span class="dl${pinCls(xs, by.pf)}"${fAttr(xs)}>${lineNum(n, lf, by, true)}</span>`; }).join('');
+  const txt = u => (u.kind === 'mark' ? `<code class="dfence">${esc(lines[u.line - 1].trim())}</code>` : u.kind === 'blank' ? '' : html.get(u));
+  return { toc: r.toc, body: `<article class="card md gutter" id="doc-body">${units.map(u => { const xs = [...new Set(span(u).flatMap(n => by.lit.get(n) || []))];
+    return `<div class="dunit k-${u.kind}${u.depth ? ` dd${Math.min(u.depth, 6)}` : ''}${pinCls(xs, by.pf)}${foc(u.line, u.end)}"${fAttr(xs)}><div class="dgut${bandCls(lf, u.line)}">${cell(u)}</div><div class="dtext">${txt(u)}</div></div>`; }).join('')}</article>` };
+}
+// S3: the side column starts with the findings that have a line here (worst first; a phone shows it above the text), then Contents
+function sideCol(lined, by, toc, src) {
+  const links = toc.map(t => `<a class="toc${t.depth}" href="#${esc(t.id)}">${esc(t.text)}</a>`).join('');
+  const finds = lined.length ? `<div class="dfinds" id="doc-finds" role="list" aria-label="Findings on this file"><b class="small">Findings · ${int(lined.length)}</b>${lined.map(docFind(by)).join('')}</div>` : '';
+  return `<div class="doctoc" id="doc-side">${finds}${src ? '' : `<nav class="dtoc" id="doc-toc" aria-label="Contents"><b class="small">Contents</b>${links || '<span class="small mute">no headings</span>'}</nav>`}</div>`;
+}
 // a JSON file, or a source file a run touched (f.code: its language, RM-36), is one code block; the fence outruns any ``` inside it
 function docReader(f, ctx, d = {}) {
   const lang = /\.json$/i.test(f.path) ? 'json' : f.code ?? null, text = f.text ?? '', lines = fileLines(text);
@@ -112,32 +130,18 @@ function docReader(f, ctx, d = {}) {
   const pf = (ctx.find && findings.find(x => x.id === ctx.find)) || null, me = low(f.path);
   const by = { ...findingsByLine(findings, lines.length, me), me, pf, pop: ctx.pop ?? null }, whole = by.whole, lf = lineFacts(f, lines.length);
   let body, toc = [];
-  if (d.src) {   // Source: one row per line, the same gutter cell
-    body = `<div class="card docsrc" id="doc-src"><table><tbody>${lines.map((t, i) => { const xs = by.lit.get(i + 1);
-      return `<tr id="docl-${i + 1}" class="${pinCls(xs, pf).trim()}${foc(i + 1, i + 1)}"${fAttr(xs)}><td class="ln mute${bandCls(lf, i + 1)}">${lineNum(i + 1, lf, by, false)}</td><td class="lt"><code>${esc(t)}</code></td></tr>`; }).join('')}</tbody></table></div>`;
-  } else if (lang) {   // a code file: one highlighted block, the whole-file findings on top
+  if (d.src) body = srcBody(lines, lf, by, foc);
+  else if (lang) {   // a code file: one highlighted block, the whole-file findings on top
     const fence = '`'.repeat([...text.matchAll(/`{3,}/g)].reduce((n, m) => Math.max(n, m[0].length + 1), 3)), r = renderMarkdown(`${fence}${lang}\n${text}\n${fence}`,{ sanitize: ctx.sanitize });
     toc = r.toc; body = `<article class="card md" id="doc-body">${r.html}</article>`;
-  } else {
-    const units = lineUnits(lines), parsed = units.filter(u => PARSED.has(u.kind)), r = renderUnits(parsed.map(u => unitSource(u, lines)), { sanitize: ctx.sanitize });
-    const html = new Map(parsed.map((u, i) => [u, r.html[i]])); toc = r.toc;
-    const unitXs = u => [...new Set(Array.from({ length: u.end - u.line + 1 }, (_, i) => by.lit.get(u.line + i) || []).flat())];
-    const cell = u => Array.from({ length: u.end - u.line + 1 }, (_, i) => { const xs = by.lit.get(u.line + i); return `<span class="dl${pinCls(xs, pf)}"${fAttr(xs)}>${lineNum(u.line + i, lf, by, true)}</span>`; }).join('');
-    const txt = u => (u.kind === 'mark' ? `<code class="dfence">${esc(lines[u.line - 1].trim())}</code>` : u.kind === 'blank' ? '' : html.get(u));
-    body = `<article class="card md gutter" id="doc-body">${units.map(u => { const xs = unitXs(u);
-      return `<div class="dunit k-${u.kind}${u.depth ? ` dd${Math.min(u.depth, 6)}` : ''}${pinCls(xs, pf)}${foc(u.line, u.end)}"${fAttr(xs)}><div class="dgut${bandCls(lf, u.line)}">${cell(u)}</div><div class="dtext">${txt(u)}</div></div>`; }).join('')}</article>`;
-  }
-  const links = toc.map(t => `<a class="toc${t.depth}" href="#${esc(t.id)}">${esc(t.text)}</a>`).join('');
+  } else ({ body, toc } = unitsBody(lines, lf, by, foc, ctx.sanitize));
   const load = f.load ? ` ${chip(INS_CHIP[f.load] ?? 'idle', f.load === 'role' ? `role ${f.role}` : INS_LOAD[f.load] ?? f.load)}` : '';
   const on = v => (v === 'src') === !!d.src;
   const btn = (v, label) => `<button data-act="doc-view" data-view="${v}" aria-pressed="${on(v)}" class="${on(v) ? 'strong' : ''}">${label}</button>`;
-  // S3: the side column starts with the findings that have a line here (worst first; a phone shows it above the text), then Contents
   const lined = findings.filter(x => !whole.includes(x)).sort((a, b) => sevRank(a) - sevRank(b));
-  const finds = lined.length ? `<div class="dfinds" id="doc-finds" role="list" aria-label="Findings on this file"><b class="small">Findings · ${int(lined.length)}</b>${lined.map(docFind(by)).join('')}</div>` : '';
-  const side = `<div class="doctoc" id="doc-side">${finds}${d.src ? '' : `<nav class="dtoc" id="doc-toc" aria-label="Contents"><b class="small">Contents</b>${links || '<span class="small mute">no headings</span>'}</nav>`}</div>`;
   return `<div class="dochd" id="docs-head"><button class="docback" data-act="doc-back">&larr; Back</button> <b class="dfname">${esc(f.name ?? f.tab)}</b>${load}
     <span class="small mute">${f.tokens ? `${tk(f.tokens)} tokens · ` : ''}${int(f.lines ?? lines.length)} lines${f.changed ? ` · changed ${esc(fmtTime(f.changed, ctx.now))}` : ''} · <span class="inspath">${esc(f.path)}</span></span></div>
    <div class="filters" id="docs-mode">${btn('md', 'Rendered')}${btn('src', 'Source')}<span class="small mute">${findings.length ? `${int(findings.length)} finding${findings.length === 1 ? '' : 's'}: hover one to light its lines, tap its name to pin it` : 'no findings on this file'}</span></div>
    ${pf ? pinBar(pf, by, L) : ''}${insStrip(f)}${whole.length ? `<div class="card small" id="doc-file-findings"><b>About the whole file</b>${whole.map(docFind(by)).join('')}</div>` : ''}
-   ${d.src && !finds ? body : `<div class="docwrap">${side}${body}</div>`}`;
+   ${d.src && !lined.length ? body : `<div class="docwrap">${sideCol(lined, by, toc, d.src)}${body}</div>`}`;
 }
