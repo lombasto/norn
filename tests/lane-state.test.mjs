@@ -5,6 +5,9 @@
 // Check 2, on every scenario (2.3 rules 1-2): a fact names its run or is the lane's and says so; a fact of another run than the subject
 // is a before / withdrawn fact (or the build's, under a merge subject) and factWords leads with that run. The NEVER words of the plan's
 // table are checked on the reason, the facts and the acts here; the other surfaces join in S2a to S5.
+// Check 3 (S2a), on every scenario: the Lanes row is that answer and nothing else - lanes.mjs laneRows carries laneState's own state,
+// reason, who, group and acts (st), its line is stateLine's, its `before` the before fact's words, and the page's row prints them
+// in the lane's group; the NEVER words are checked on what the row prints. The same over the real server: tests/dash-lanes.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,6 +18,9 @@ import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, sta
 import { copyFile } from '../engine/lib/records.mjs';
 import { refreshBranches } from '../engine/lib/branches.mjs';
 import { isMergeStage } from '../engine/lib/usageguard.mjs';
+import { laneRows } from '../engine/lib/lanes.mjs';
+import { lanes as lanesPart } from '../engine/dash/pages/lanes.mjs';
+import { esc } from '../engine/dash/cells.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 test.after(cleanTmp);
@@ -266,6 +272,18 @@ function checkRow(st, want, name) {
   for (const re of NEVER[name.split(' ')[0]] ?? []) for (const l of [st.reason, ...st.facts.map(f => factWords(f, st)), ...st.acts]) assert.doesNotMatch(l, re, 'the plan\'s never column');
 }
 for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane state ${name}`, () => checkRow(laneState(laneSnap(laneFixture(build).world, lane)), want, name));
+const said = ({ state, reason, who, group, acts }) => ({ state, reason, who, group, acts });
+for (const [name, build, , lane = 'x'] of SCENARIOS) test(`lane row ${name}: the Lanes row carries the lane's state and the page prints it (check 3)`, () => {
+  const { world } = laneFixture(build), st = laneState(laneSnap(world, lane)), row = laneRows(world, { all: true }).find(l => l.name === lane), bf = st.facts.find(f => f.key === 'before');
+  assert.deepEqual(said(row.st), said(st));
+  assert.deepEqual([row.line, row.before, row.run], [stateLine(st), bf ? factWords(bf, st) : null, st.run]);
+  const html = lanesPart({ lanes: [{ ...row, project: 'p' }] }, { laneShow: [st.group], now: NOW }), line = /<div class="lnow[^>]*>([^<]*)</.exec(html)?.[1];
+  assert.equal(line, esc(row.line), 'the now line is the state line');
+  assert.match(html, new RegExp(`<section class="lgroup g-${st.group}"`), 'the row sits in the group of its state');
+  if (bf) assert.ok(html.includes(esc(row.before)), 'the run before the subject run is printed under the line');
+  assert.equal(/class="primary" data-act="archive"/.test(html), st.acts.includes('archive'), 'Archive leads only when it is an act of the state');
+  for (const re of NEVER[name.split(' ')[0]] ?? []) assert.doesNotMatch(row.line, re, 'the never column of the plan, on the line the row prints');
+});
 
 test('the gates (2.5 rules 8-9): finished and its archive act need git read after the subject\'s end; as_of is the oldest source the state rests on', () => {
   const lane4 = git => b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 9); b.merged(d, 9); b.stages('x', []); if (git != null) b.git(git, { [r1]: { own: 3, on_main: 'gone', how: null, took: null, reachable: false } }); };

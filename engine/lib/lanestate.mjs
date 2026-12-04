@@ -10,7 +10,8 @@
 //   lanesState(world, { all }) -> one laneState per lane, kept until an input or a time rule changes it (PLAN 5)
 //   factWords(fact, state)     -> a fact's words as a page prints them: another run's fact leads with its run and stage (2.3 rule 2)
 //   stateLine(state)           -> the reason and who moves it next, one line: what the Lanes row and STATUS.md print
-// S2a: lane-words' rules (closure.mjs laneSays, PR #407) live here now - the fill walk's hold, the rulings, the questions, the words.
+// S2a: lane-words' rules (PR #407) live here - the fill walk's hold, the rulings, the questions, the words - and lanes.mjs laneRows
+// carries the answer to the Lanes row; no other module says what state a lane is in (tests/lane-state-guard.test.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
 import { isMergeStage } from './usageguard.mjs';
@@ -51,7 +52,7 @@ export const laneStateCounts = { calls: 0, scans: 0, work: 0 };
 // The owner's rulings on the words, in this one map. DEC-b-224 (Q-b-106): "parked" is never said of work Norn holds - a queued run reads
 // "Queued: ..." with its reason; planned work not queued yet reads "Awaiting queue assignment by the controller" with the stage it waits
 // to queue; every pause or park names who, how long (indefinitely, or until a named condition), why, and the follow-up when there is
-// one. DEC-b-225 (Q-b-107 = b): an idle lane sits in Waiting until its next stage is queued or it finishes. The group ids are boardOf's.
+// one. DEC-b-225 (Q-b-107 = b): an idle lane sits in Waiting until its next stage is queued or it finishes. The group ids are the Lanes page's (LANE_SHOW).
 export const LANE_WORDS = {
   queued: (r, why) => `Queued: ${r.id}${tag(r, 'stage ')}, ${why}`,
   set: (verb, who, until, why, then = null) => `${verb}${who ? ` by ${who}` : ''}${until ? ` until ${until}` : ', indefinitely'}: ${why}${then ? `; ${then}` : ''}`,
@@ -468,11 +469,13 @@ const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.a
  *  with the Archived group); the same array back while nothing changed. A lane name only runs carry is no lane and gets no row (C1 F1:
  *  19 rows for slop-audit-*, w1-*, checkin, ...) */
 export function lanesState(world, { all = false } = {}) {
-  const now = world.now, sig = [all, ...sigOf(world)], m = MEMO.get(world.items), same = !!m && sig.every((x, i) => x === m.sig[i]);
+  // one kept answer per `all`: the dashboard asks for both (the board without the archived lanes, the Runs page's lane cards with
+  // them), and one slot would compute every lane anew each time the two took turns
+  const now = world.now, sig = sigOf(world), slots = MEMO.get(world.items) ?? MEMO.set(world.items, {}).get(world.items), m = slots[all], same = !!m && sig.every((x, i) => x === m.sig[i]);
   if (same && !(m.until <= now)) return m.rows;
   const ix = same ? m.ix : indexOf(world), names = same ? m.names : [...ix.lanes.keys()].filter(n => all || ix.lanes.get(n).state !== 'archived');
   const rows = names.map((n, i) => { const old = same ? m.rows[i] : null; return old && !(old.valid_until && ts(old.valid_until) <= now) ? old : laneState(laneSnap(world, n, ix)); });
-  MEMO.set(world.items, { sig, ix, names, rows, until: rows.reduce((a, x) => (x.valid_until ? Math.min(a, ts(x.valid_until)) : a), Infinity) });
+  slots[all] = { sig, ix, names, rows, until: rows.reduce((a, x) => (x.valid_until ? Math.min(a, ts(x.valid_until)) : a), Infinity) };
   return rows;
 }
 

@@ -128,7 +128,7 @@ export function laneRules(st, { now = Date.now(), idleH = IDLE_H, archiveDays = 
 
 // the tick's git answers for the Lanes page (the dash never runs git per lane): { at, landed: [lane], merged: [lane], unlanded: [lane] }
 export const laneRulesFile = state => path.join(state, 'lane-rules.json');
-/** lanesView's hooks from the tick's caches: landed / merged (a ruling, or the lane named there) and path (lane -> its path to main
+/** the lane rules' hooks (laneRules, the tick and the CLI; the Lanes row reads lanestate.mjs) from the tick's caches: landed / merged (a ruling, or the lane named there) and path (lane -> its path to main
  * with its words, or null). A snapshot read in a dash GET: it primes both files. */
 export function laneHooks(state) {
   const c = readJsonS(laneRulesFile(state)), ps = readJsonS(lanePathsFile(state))?.paths || {};
@@ -149,7 +149,7 @@ function closureHook(state, st = null, dlvs = null, home = null) {
   let ctx = null;
   return name => laneClosure(name, ctx ??= closureCtxOf(state, st, dlvs, home));
 }
-/** the closure context (closure.mjs laneClosure / laneSays ctx) of a state dir: the records, branches.json, the deliverables, the acted-on ids, this home, its branchesView rows (no git) */
+/** the closure context (closure.mjs laneClosure ctx; a lane's state is lanestate.mjs laneWorld's) of a state dir: the records, branches.json, the deliverables, the acted-on ids, this home, its branchesView rows (no git) */
 export function closureCtxOf(state, st = null, dlvs = null, home = null) {
   const items = (st ?? loadState(state)).items, facts = readJsonS(path.join(state, 'branches.json')), ds = dlvs ?? deliverables(state);
   return { items, facts, dlvs: ds, cited: actedOn(Object.values(items)), home: homeOf(state), rows: branchesView({ facts, items, dlvs: ds, home, exists: () => true, live: new Set(Object.values(items).filter(r => r.kind === 'run' && r.state === 'running').map(r => r.id)) }).rows };
