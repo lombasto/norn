@@ -48,15 +48,20 @@ const checkOf = c => 'context' in c ? { name: c.context, done: !['PENDING', 'EXP
   : { name: c.name, done: c.status === 'COMPLETED', word: c.status === 'COMPLETED' ? c.conclusion || 'NONE' : c.status };
 /**
  * land-waits-for-checks: the required checks of a PR's head judged by Norn. required = the contexts of the branch rules, rollup = GitHub's
- * statusCheckRollup. -> { go } every one SUCCESS (or none required) | { fail } one concluded otherwise | { wait } one pending, or absent
- * while another check still runs | { absent: [names] } absent while every check present concluded (it may never come: a paths filter)
+ * statusCheckRollup, where one context may have several entries (several workflow runs of the head: solve-shack PR #125, a run the
+ * workflow's concurrency cancelled beside one that passed). -> { go } every one has a SUCCESS (or none required) | { fail } one concluded
+ * otherwise than SUCCESS or CANCELLED (a failure wins over a sibling's success) | { wait } one pending, or only CANCELLED (a cancelled run
+ * never decides: asked again next pass), or absent while another check still runs | { absent: [names] } absent while every check present
+ * concluded (it may never come: a paths filter)
  */
 export function checksVerdict(required, rollup) {
   const all = (rollup || []).map(checkOf), of = name => all.filter(c => c.name === name);
-  const fail = required.flatMap(n => of(n).filter(c => c.done && c.word !== 'SUCCESS').map(c => `${n} concluded ${c.word}`));
+  const fail = required.flatMap(n => of(n).filter(c => c.done && !['SUCCESS', 'CANCELLED'].includes(c.word)).map(c => `${n} concluded ${c.word}`));
   if (fail.length) return { fail: fail.join(', ') };
   const pend = required.flatMap(n => of(n).filter(c => !c.done).map(c => `${n} (${c.word})`));
   if (pend.length) return { wait: pend.join(', ') };
+  const cancelled = required.filter(n => of(n).length && !of(n).some(c => c.word === 'SUCCESS'));
+  if (cancelled.length) return { wait: cancelled.map(n => `${n} (CANCELLED)`).join(', ') };
   const absent = required.filter(n => !of(n).length);
   if (!absent.length) return { go: true };
   return all.some(c => !c.done) ? { wait: `${absent.join(', ')} (not reported yet)` } : { absent };

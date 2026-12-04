@@ -124,6 +124,8 @@ import { recordWeights } from '../lib/recordweight.mjs';
 import { pickHalf, nearEndMin, pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
 import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
+import { setupOf as ctxSetupOf, keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../lib/ctxsetup.mjs';
+import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../lib/launchpolicy.mjs';
 
 const DASH = path.dirname(fileURLToPath(import.meta.url));
 const META_CLI = path.join(DASH, '..', 'bin', 'norn.mjs');
@@ -1956,6 +1958,49 @@ data: ${JSON.stringify(l)}
     reloadProjects(true);
     return { ok: true, gate: cmd, written: [p.file] };
   }
+  // context-breakdown S6 (PLAN 4.3): Context > Review the setup - one role's review (ctxsetup setupOf; keep_used: "Keep what the runs used")
+  // from the Context view's measured items, and its save on the Settings write path: the version the page saw (stale: 409, nothing written),
+  // one atomic write of project.json with only policy.launch's changed keys, one "context setup" decision with the launch before and after,
+  // their launch_sig, the median before and the prediction. Undo (data.undo: the decision) writes the before back while the after is in force.
+  const setupRec = i => i.kind === 'decision' && i.data?.lane === 'settings' && i.data?.question === SETUP_Q;
+  const launchNow = s => s.proj.policy?.launch ?? null;
+  function setupUndoOf(p, s = settingsState(p)) {
+    const d = Object.values(st(p).items).filter(setupRec).sort((a, b) => decNum(b) - decNum(a))[0];
+    return d && !d.data.undoes && JSON.stringify(d.data.to ?? null) === JSON.stringify(launchNow(s)) ? { id: d.id, role: d.data.role, choice: d.data.choice, at: d.created } : null;
+  }
+  function setupReview(p, data, save = false) {
+    const s = settingsState(p), role = String(data.role ?? '');
+    if ((save || data.version !== undefined) && data.version !== s.version) throw fail(409, 'Settings changed elsewhere. Reload and review the setup again.');   // the first review asks without one
+    if (!PROFILE_ROLES.includes(role)) throw fail(400, `role must be one of ${PROFILE_ROLES.join(', ')}`);
+    const m = insCache(p).v?.measured; if (!m) throw fail(503, 'The first instruction scan of this project is still running');
+    const part = m.items?.[role] ?? null, cells = (m.roles || []).find(r => r.key === role)?.cells ?? [], policy = s.proj.policy ?? {};
+    const keep = data.keep_used === true ? keepUsed({ part, policy, role }) : null;
+    if (keep?.none) return { s, none: keep };
+    let r; try { r = ctxSetupOf({ part, cells, policy, role, profile: profileOf(policy, role, { claudeDir: machine.claude?.config_dir }), ticks: keep ?? data.ticks ?? null }); } catch (e) { throw fail(e.status ?? 400, e.message); }
+    return { s, r, keep };
+  }
+  const setupAnswer = (p, { s, r, keep, none }) => (none ? { ok: true, version: s.version, none: none.none, runs: none.runs, undo: setupUndoOf(p, s) }
+    : { ok: true, version: s.version, ...r, next: undefined, say: setupLines(r), why: keep?.why ?? null, undo: setupUndoOf(p, s) });
+  async function setupSave(p, data) {
+    if (data.undo !== undefined) {
+      const s = settingsState(p), id = String(data.undo), u = setupUndoOf(p, s);
+      if (data.version !== s.version) throw fail(409, 'Settings changed elsewhere. Reload and review the setup again.');
+      if (u?.id !== id) throw fail(409, `${id} is not the last setup change in force: nothing to undo (a later change or an Undo came after it)`);
+      const d = st(p).items[id], policy = s.proj.policy ?? {}, back = withLaunch(policy, d.data.from), role = d.data.role;
+      await atomicA(p.file, JSON.stringify({ ...s.proj, policy: back }, null, 2) + '\n'); reloadProjects(true);
+      const r = { role, lines: [{ text: `undo of ${id}` }], diff: { before: launchNow(s), after: d.data.from }, predict: null };
+      const dec = (await rec(p, setupDecision(r, { sigBefore: launchSig(profileOf(policy, role), memoryOf(policy, role)), sigAfter: launchSig(profileOf(back, role), memoryOf(back, role)), undoes: id }))).id;
+      return { ok: true, written: [p.file], decision: dec };
+    }
+    const v = setupReview(p, data, true);
+    if (v.none) throw fail(409, v.none.none);
+    const { s, r } = v, policy = s.proj.policy ?? {}, role = r.role;
+    if (!r.changed) return { ok: true, written: [], decision: null, lines: [] };
+    await atomicA(p.file, JSON.stringify({ ...s.proj, policy: r.next }, null, 2) + '\n'); reloadProjects(true);
+    const sig = pol => launchSig(profileOf(pol, role, { claudeDir: machine.claude?.config_dir }), memoryOf(pol, role));
+    const dec = (await rec(p, setupDecision(r, { sigBefore: sig(policy), sigAfter: sig(r.next) }))).id;
+    return { ok: true, written: [p.file], decision: dec, lines: r.lines, predict: r.predict };
+  }
   async function adoptView(p) {
     const P = existsS(p.state) ? proposalOf(p.state) : null;
     let facts = factsKnown(p), scanError = null;
@@ -2212,6 +2257,8 @@ data: ${JSON.stringify(l)}
     if (route === '/api/settings') return saveSettings(p, data.changes, data.version, data.profile);
     if (route === '/api/settings/review') return reviewSettings(p, data.changes, data.version);
     if (route === '/api/models/refresh') return modelsRefresh(p);   // settings-models S5: Settings > Executors & models, Refresh now
+    if (route === '/api/context/setup/review') return setupAnswer(p, setupReview(p, data));   // context-breakdown S6
+    if (route === '/api/context/setup') return setupSave(p, data);
     if (route === '/api/settings/capacity-undo') return capUndo(p, String(data.id ?? ''));   // fair-slots item 8d
     if (route === '/api/audit') {   // META-TEND P5: an audit hunk card's tap - accept (a decision + the directive the check-in applies) or decline (a decision)
       if (!['accept', 'decline'].includes(data.verdict)) throw fail(400, 'verdict must be accept or decline');

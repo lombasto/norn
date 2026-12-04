@@ -59,10 +59,10 @@ test('a required check failed: not merged, the why recorded on the deliverable; 
   assert.match(whyNotMerged({ id: r.id, state: 'done', record_state: 'open', lane: 'x', branch: 'norn/x', pr: r.row().pr }).text,/PR #88 open: auto-merge refused \(required check tests \(Windows, py3\.13\) concluded FAILURE: not merged\)/);
   const n = fg.calls.length;
   assert.deepEqual(r.tick(fg.gh), []); assert.equal(fg.calls.length, n, 'the same head within the hour: no gh call');
-  // a cancelled or skipped run is no SUCCESS either; a later SUCCESS on a new head merges
-  o.rollup = [run(WIN, 'CANCELLED')]; o.head = 'b'.repeat(40);
+  // a skipped run is no SUCCESS either (a cancelled one only waits: round 3 below)
+  o.rollup = [run(WIN, 'SKIPPED')]; o.head = 'b'.repeat(40);
   fs.writeFileSync(path.join(r.state, 'deliverables-pr.json'), JSON.stringify({ [URL]: { at: new Date().toISOString(), state: 'OPEN', draft: false, auto: false, head: o.head } }));
-  assert.equal(r.tick(fg.gh)[0].why, `required check ${WIN} concluded CANCELLED: not merged`); assert.equal(fg.merges().length, 0);
+  assert.equal(r.tick(fg.gh)[0].why, `required check ${WIN} concluded SKIPPED: not merged`); assert.equal(fg.merges().length, 0);
   assert.equal(r.tries().head, o.head);
   never(fg.calls);
 });
@@ -169,4 +169,28 @@ test("round 2: GitHub's auto-merge armed by Norn's own ask is taken back (it wou
   cacheOf(r, { head: B }); o.rollup = [run('what changed', 'SUCCESS'), run('shard 1', 'SUCCESS'), run(WIN, 'SUCCESS')];
   assert.deepEqual(r.tick(fg.gh).map(x => x.auto), ['on']); assert.deepEqual(arms(fg), [['pr', 'merge', URL, '--auto', '--merge', '--match-head-commit', B]]);
   never(fg.calls);
+});
+
+// round 3 (solve-shack PR #125, 4 Dec): two workflow runs of the same head, the workflow's concurrency cancelled one (every job CANCELLED)
+// and the other passed; the rollup holds both entries of the required context, and the cancelled one refused the merge
+test('round 3: a required context reported by several runs of the head: a cancelled one never hides a success; only cancelled waits; a failure refuses', () => {
+  const r = rig(), o = { head: H, required: [WIN], rollup: [run(WIN, 'CANCELLED'), run(WIN, 'SUCCESS'), run(LIN, 'CANCELLED'), run(LIN, 'SUCCESS')] }, fg = fakeGh(o);
+  assert.deepEqual(r.tick(fg.gh).map(x => x.auto), ['on'], '[cancelled, success] -> merged');
+  assert.deepEqual(fg.merges(), [['pr', 'merge', URL, '--auto', '--merge', '--match-head-commit', H]]);
+  assert.deepEqual(r.tick(fg.gh), []); assert.equal(fg.merges().length, 1, 'merged once');
+  // [cancelled] only: pending, not failed - no why, no refusal on the row, judged again on the next tick
+  const r2 = rig(), o2 = { head: H, required: [WIN], rollup: [run(WIN, 'CANCELLED'), run(LIN, 'SUCCESS')] }, fg2 = fakeGh(o2);
+  assert.deepEqual(r2.tick(fg2.gh), []); assert.equal(fg2.merges().length, 0);
+  assert.equal(r2.tries().wait, `waits for required check ${WIN} (CANCELLED)`); assert.equal(r2.tries().why, null); assert.equal(r2.row().pr.refused, null);
+  const n = fg2.calls.length; assert.deepEqual(r2.tick(fg2.gh), []); assert.ok(fg2.calls.length > n, 'asked again on the next tick');
+  o2.rollup = [run(WIN, 'CANCELLED'), run(WIN, 'SUCCESS')];
+  assert.deepEqual(r2.tick(fg2.gh).map(x => x.auto), ['on'], 'the re-run passed: merged'); assert.equal(fg2.merges().length, 1);
+  // [success, failure]: not merged, the why recorded
+  const r3 = rig(), fg3 = fakeGh({ head: H, required: [WIN], rollup: [run(WIN, 'SUCCESS'), run(WIN, 'FAILURE')] }), why = `required check ${WIN} concluded FAILURE: not merged`;
+  assert.deepEqual(r3.tick(fg3.gh).map(x => [x.auto, x.why]), [['refused', why]]); assert.equal(fg3.merges().length, 0);
+  assert.equal(r3.tries().why, why); assert.equal(r3.row().pr.refused, why);
+  assert.deepEqual(checksVerdict(['a'], [run('a', 'CANCELLED'), run('a', 'CANCELLED')]), { wait: 'a (CANCELLED)' });
+  assert.deepEqual(checksVerdict(['a'], [run('a', 'SUCCESS'), run('a', 'CANCELLED')]), { go: true }, 'order does not matter');
+  assert.deepEqual(checksVerdict(['a'], [run('a', 'CANCELLED'), run('a', null)]), { wait: 'a (IN_PROGRESS)' });
+  never([...fg.calls, ...fg2.calls, ...fg3.calls]);
 });
