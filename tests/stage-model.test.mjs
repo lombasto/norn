@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { fillQueue } from '../engine/lib/runs.mjs';
+import { fillQueue, readiness, fillLogFile } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { runEnded, waitFor } from './helpers/wait.mjs';
@@ -38,6 +38,10 @@ function sandbox() {
   d.data = id => loadState(d.state).items[id].data;
   d.spec = id => JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.queue.json'), 'utf8'));
   d.id = out => out.match(/QUEUED (RUN-\d+)/)?.[1];
+  // PR #470 CI red (shard 2/3, Linux; not reproduced on Windows or WSL): a fill that started nothing says why - the walk's terms per
+  // queued row, the queue lock's holder, the fillers' log - so the next red names its cause instead of 0 !== 1
+  d.whyNot = () => { const read = f => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return '(none)'; } };
+    return `rows: ${JSON.stringify(readiness(d.state, { resources: () => ({ free_gb: 64, cpu_pct: 0 }) }).map(r => ({ id: r.id, ready: r.ready, terms: r.terms })))}; queue.lock: ${read(path.join(d.state, 'queue.lock'))}; fill.log: ${read(fillLogFile(d.state))}`; };
   return d;
 }
 
@@ -57,7 +61,7 @@ test('item 1: a stage queued again with no --model / --effort / --agent takes th
   await d.fillersGone();
   d.open();
   const filled = fillQueue(d.state, { resources: () => ({ free_gb: 64, cpu_pct: 0 }) });
-  assert.equal(filled.length, 1);
+  assert.equal(filled.length, 1, filled.length === 1 ? '' : d.whyNot());
   const started = d.data(filled[0].next);
   assert.equal(started.model, 'm-fable'); assert.equal(started.effort, 'xhigh'); assert.equal(started.agent, 'planner-a');
   await runEnded(d.state, filled[0].next);
@@ -91,7 +95,7 @@ test('item 2: norn requeue carries model, effort and agent (the same args), thro
   await d.fillersGone();
   d.open();
   const filled = fillQueue(d.state, { resources: () => ({ free_gb: 64, cpu_pct: 0 }) });
-  assert.equal(filled.length, 1);
+  assert.equal(filled.length, 1, filled.length === 1 ? '' : d.whyNot());
   const started = d.data(filled[0].next);
   assert.equal(started.model, 'm-fable'); assert.equal(started.effort, 'xhigh'); assert.equal(started.agent, 'planner-a');
   await runEnded(d.state, filled[0].next);
