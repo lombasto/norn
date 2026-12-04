@@ -1,4 +1,4 @@
-// RM-39 on the dashboard: a run's progress line on its Runs row and its lane's Lanes row ("1 of 4 items done", the pace chip), and
+// RM-39 on the dashboard: a run's progress line on its Runs row ("1 of 4 items done") and its lane's Lanes row (the state's count, the pace chip), and
 // the lane overview card (objective, type, the stage's checklist, pace, why slow, alarms, last / next) on a Runs row's lane;
 // on Lanes the checklist is in the open row (the chevron opens it, Esc closes it), with no sideways scroll at 390 px. Sandbox only: the shared dash
 // fixture (temp dirs) and a private headless browser.
@@ -12,14 +12,15 @@ import { fixture, SID } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const BRIEF = '# task gen S1 (relief) - relief maps\n## Checklist\n1. **Relief shading**: shade the relief\n2. **Contour labels**: label the contours\n3. **Legend box**: a legend\nTime budget 60 min\nDone: ## DONE\n';
-// lane gen: a running S1 worker with a brief (3 items), NOTES naming item 1 done, and a mail to the lane sent after it started
+// lane gen: a running S1 worker with a brief (3 items), NOTES naming item 1 done, and a mail to the lane sent after it started. The NOTES
+// are written after the start, as a worker writes them: the lane's state reads notes older than the run as another run's (lanestate.mjs progressOf)
 function genRun(f) {
   const S = f.pa.state, briefs = path.join(S, 'briefs'), notes = path.join(S, 'notes', 'gen');
   fs.mkdirSync(briefs, { recursive: true }); fs.mkdirSync(notes, { recursive: true });
   fs.writeFileSync(path.join(briefs, 'task-gen-S1-brief.md'), BRIEF);
-  fs.writeFileSync(path.join(notes, 'NOTES.md'), '# gen S1\n## What was built\n- item 1: relief shading\n');
   const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen', stage: 'S1', agent: 'implementer',
     brief: path.join(briefs, 'task-gen-S1-brief.md'), notes: path.join(notes, 'NOTES.md'), session_id: SID } }).id;
+  fs.writeFileSync(path.join(notes, 'NOTES.md'), '# gen S1\n## What was built\n- item 1: relief shading\n');
   record(S, { kind: 'mail', ev: 'create', by: 'controller', data: { from: 'role:controller', to: 'lane:gen', subject: 'Owner: add a scale bar', body: 'a scale bar under the legend' } });
   return id;
 }
@@ -38,9 +39,12 @@ test('the API: a Lanes row and a Runs node carry the run\'s progress and the lan
     assert.equal(gen.card.lane, 'gen');
     assert.equal(gen.card.stage, `S1 · ${id}`);
     assert.equal(gen.card.progress.run, id);
-    assert.match(gen.card.last ?? 'no stage finished yet', /./);
+    // last / next are the lane state's facts as the row says them: gen's first run, nothing queued beside it and no rule - none
+    assert.deepEqual(gen.said.filter(x => ['before', 'queued', 'rule'].includes(x.key)), []); assert.deepEqual([gen.card.last, gen.card.next], [null, null]);
+    // the row's count is the state's progress fact: the brief's items the NOTES state done (## Checklist lines) - "What was built" is the checklist's evidence, not a stated tick
+    assert.equal(gen.said.find(x => x.key === 'progress')?.words, '0 of 3');
     const html = renderTab('lanes', data, { project: 'kestrel', now: Date.now() }), row = html.match(/id="lane-gen"[^]*?<\/article>/)[0];
-    assert.match(row, /<div class="lprog small">[^]*?<span class="pline">1 of 4 items done/, 'the closed row: the brief line');
+    assert.match(row, /<div class="lprog small">[^]*?<span class="pline">0 of 3/, 'the closed row: the progress fact');
     assert.match(row, /<div class="lexp" id="lx-gen" hidden>/, 'the checklist waits in the open row');
     assert.match(row, /<ol class="prog-items small"><li class="prog-done">.*Relief shading/);
     assert.match(row, /<b>Pace<\/b> (on track|slow|stalled)/);
@@ -76,7 +80,7 @@ test('a runaway alarm on the card in words: the ratio, its numbers and the owner
   assert.match(html, /<div class="rline small warn">slow: 70 % of the last hour in test runs; the machine is at 98 % CPU; the same file re-run 6 times \(a\.test\.mjs\)<\/div>/);
   assert.match(html, /runaway<\/span> uses 4\.2x the tokens of similar runs - most of it re-reading a long context while waiting on tests/);
   assert.match(html, /You can: mail it \/ stop it \/ nothing needed - let it run/);
-  assert.match(html, /no stage finished yet · next: MERGE queued \(RUN-6\)/);
+  assert.match(html, /<div class="small mute">next: MERGE queued \(RUN-6\)<\/div>/, 'no stage before it: the card says only what is next');
 });
 
 test('the browser: the chevron opens the lane in place (the checklist), Esc closes it; a stream repaint keeps it open; at 390 px nothing scrolls sideways', { skip: skipWhy, timeout: 180000 }, async () => {

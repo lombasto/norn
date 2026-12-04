@@ -1,5 +1,5 @@
-// run-closure S4: the closure on the dashboard - /api/agents and /api/lanes carry it, the Runs row's ahead / behind and work columns
-// (look C, Q-a-117), its closure line, "need a look" past the window, the Lanes row's state and line (lanestate.mjs) and Archive first on a finished lane, the four
+// run-closure S4: the closure on the dashboard - /api/agents carries it, the Runs row's ahead / behind and work columns
+// (look C, Q-a-117), its closure line, "need a look" past the window, the Lanes row's state, line and work facts (lanestate.mjs) and Archive first on a finished lane, the four
 // marks by shape. The dash fixture (temp dirs) and a synthetic branches.json; no browser, no git.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -65,12 +65,12 @@ test('the payloads, the Runs row and the need-a-look rows past the window, the L
     // 0 ahead with 6 uncommitted files: the square, never the check
     assert.match(cell(rowOf(html, r6), 'work'), /data-shape="square"[^]*6 uncommitted files/); assert.doesNotMatch(cell(rowOf(html, r6), 'work'), /check-ring/);
     assert.equal(rowOf(html, 'RUN-2').match(/data-label="work"[^>]*><\/td>/)?.length, 1, 'a running row shows nothing in work');
-    // the lanes: one closure and one state per row; finished (the roadmap read, nothing next, nothing off main) = the archive act,
-    // Archive first and primary; seabed (6 files) keeps its files in view and never offers Archive first; no "ready for archive"
+    // the lanes: one state per row, where its work is = its work facts (said; lane-state S2b: no closure beside the state); finished (the roadmap
+    // read, nothing next, nothing off main) = the archive act, Archive first and primary; seabed (6 files) keeps its files in view and never offers Archive first; no "ready for archive"
     await f.get('/api/roadmap?project=kestrel');   // the roadmap tree read once (a cold Lanes ask never waits on its child)
-    const l = (await f.get('/api/lanes?project=kestrel')).data, lane = n => l.lanes.find(x => x.name === n);
-    for (const x of l.lanes.filter(x => x.project === 'kestrel')) assert.ok(x.closure && x.st && x.line, `${x.name} carries its closure, its state and its line`);
-    assert.equal(lane('ready').closure.nothing_lost, true); assert.equal(lane('seabed').closure.nothing_lost, false);
+    const l = (await f.get('/api/lanes?project=kestrel')).data, lane = n => l.lanes.find(x => x.name === n), tones = n => lane(n).said.filter(x => x.key === 'work').map(x => x.tone);
+    for (const x of l.lanes.filter(x => x.project === 'kestrel')) assert.ok(x.st && x.line && Array.isArray(x.said) && !('closure' in x), `${x.name} carries its state, its line and its facts, no closure`);
+    assert.deepEqual([tones('ready'), tones('seabed')], [['green'], ['green', 'amber']], 'ready: nothing lost; seabed: its 6 uncommitted files');
     assert.deepEqual([lane('ready').st.state, lane('ready').st.acts.includes('archive'), lane('seabed').st.acts.includes('archive')], ['finished', true, false]);
     assert.deepEqual([lane('gen').st.state, lane('gen').st.who], ['running', 'nobody']);
     assert.equal(lane('ready').line, stateLine(lane('ready').st), 'the server joins the line: the page imports no engine/lib module');

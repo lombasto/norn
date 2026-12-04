@@ -10,7 +10,8 @@ import { execFileSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { laneShipped, landedOf, dlvMerged } from '../engine/lib/dlvmerge.mjs';
 import { laneHooks, laneRules, tickLanes, laneAsksOwner, laneShippedIn } from '../engine/lib/lifecycle.mjs';
-import { prStep } from '../engine/lib/lanes.mjs';
+import { laneRows } from '../engine/lib/lanes.mjs';
+import { laneWorld } from '../engine/lib/lanestate.mjs';
 import { deliverablesView, latchMerged, mergeBacklog, loadDeliverables, onRunDone } from '../engine/lib/deliverables.mjs';
 import { dlvCopyRow } from '../engine/lib/roadmap.mjs';
 import { controllerTodo } from '../engine/lib/mcp.mjs';
@@ -43,7 +44,7 @@ test('rm29: a parked lane whose PR merged asks nothing - no Open Inbox, norn_inb
   assert.deepEqual(out.map(x => [x.id, x.rule]), [['L:rm29', 'shipped']]); assert.equal(loadState(state).items['L:rm29'].state, 'archived');
 });
 
-test('rm26: a superseded deliverable whose PR merged long ago ships, is merged on the PR track, never in the merge backlog', () => {
+test('rm26: a superseded deliverable whose PR merged long ago ships, is superseded on the PR track (never PR, never dropped), never in the merge backlog', () => {
   const state = mkTmp('lt-rm26-');
   lane(state, 'rm26'); const r = run(state, 'rm26', -25, 'done');
   const d = dlv(state, 'rm26', { run: r }); prEv(state, d, 28);
@@ -51,7 +52,10 @@ test('rm26: a superseded deliverable whose PR merged long ago ships, is merged o
   assert.equal(landedOf(loadDeliverables(state)[d]).how, 'superseded');
   assert.equal(laneHooks(state).shipped('rm26'), `${d} landed (superseded by 3a55f8fc8)`);
   const row = { id: d, lane: 'rm26', state: 'done', record_state: 'superseded', superseded: { by: '3a55f8fc8' }, pr: { url: 'u', number: 28 }, branch: 'norn/b/rm26', done_utc: new Date(NOW - 25 * H).toISOString() };
-  assert.equal(prStep([row]).step, 'merged', 'the PR track: merged, not PR');
+  // the PR track is the Lanes row's delivery fact's: superseded is its own word off the track - other work carries it (the fact's words
+  // name the commit), so it is never PR (an open one to merge), never dropped (given up) and never this delivery's own merge
+  const said = laneRows(laneWorld(state, { now: NOW })).find(l => l.name === 'rm26').said.find(f => f.key === 'delivery');
+  assert.equal(said?.track?.step, 'superseded', 'the PR track: superseded, not PR and not dropped'); assert.match(said.words, /superseded by 3a55f8fc8: its branch merged on main as PR #28/);
   assert.equal(mergeBacklog([row]).n, 0, 'not in the merge backlog');
   // the listing: the PR of a superseded deliverable reads merged (no GitHub answer cached for it)
   const repo = mkTmp('lt-rm26-repo-'); g(repo, 'init', '-q', '-b', 'main'); write(repo, 'a', 'a'); commitAll(repo, 'init');
