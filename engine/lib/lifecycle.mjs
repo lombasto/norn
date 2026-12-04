@@ -222,8 +222,9 @@ export function ciFixPlan(st, red, { landed = r => !!r.landed } = {}) {
 //   a dirty worktree with its commits pushed -> staged, and named at risk
 //   else -> its MERGE stage queued: merge-brief --sha <head> + norn run --queue --stage MERGE --priority P1 (checkins.mjs stageArgs).
 //   A MERGE run after it that ended without landing the work is not re-queued (a loop): a finding.
-// The paths go to lane-paths.json (lanestate.mjs lanePathsFile) for records.mjs: a lane whose work is not on main is archived only with
-// the owner's override. What the Lanes page and the digest say of such a lane is its state (lanestate.mjs: off-main).
+// The paths go to lane-paths.json (lanestate.mjs lanePathsFile): tickPaths' own memory of what it staged, read too by the claim release
+// and the controller's to-do until S3b. What the Lanes page, the digest and the archive guard say of such a lane is its state
+// (lanestate.mjs: off-main; a lane whose work is not on main is archived only with the owner's override).
 
 // ---------- lane-collide S2b: fold (SPEC 4A.4 fold, steps 1 to 6 and the undo) ----------
 // lane park / unpark are the check-in's and the controller's events (records.mjs KINDS.lane): an owner's fold writes them as the controller's step
