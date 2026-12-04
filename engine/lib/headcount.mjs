@@ -17,7 +17,7 @@ const time = at => (typeof at === 'string' && Number.isFinite(Date.parse(at)) ? 
 const isCodex = d => String(d?.executor ?? '').startsWith('codex') || capsOfRun(d).includes('max_codex');
 const onClaude = d => capsOfRun(d).includes('max_claude_workers');
 // the budget's cap keys that are no executor of their own: the two pools and the built-in executors' sub-caps (max_sol, max_astra)
-const POOL_KEYS = new Set(Object.values(BUILTIN).flatMap(x => x.caps));
+const POOL_KEYS = new Set(['max_claude_workers', 'max_codex', 'max_sol', 'max_astra']);
 /**
  * the kind a run's data counts as: 'chat' (the Controller session), 'checkin', 'codex', 'merge' (a landing stage sits in a merge slot,
  * runs.mjs inMergeSlot), 'workers' (the Claude worker cap), 'own' (any other executor: its own account, its own cap max_<name>), or
@@ -38,7 +38,7 @@ const capsOf = c => (c && typeof c === 'object' && !Array.isArray(c) ? { claude:
 // representable). A reason wins over an older sample: after a failed listing the last numbers are not passed off as now.
 function outsideOf(s) {
   const x = s?.sample, at = time(s?.at), why = typeof s?.why === 'string' && s.why ? s.why : null;
-  return x && !why ? { claude: x.claude?.other ?? 0, codex: x.codex?.other ?? 0, at } : { unknown: why ?? 'not sampled yet', at };
+  return x && !why ? { claude: x.claude?.other ?? 0, codex: x.codex?.other ?? 0, ...(x.agy?.other ? { agy: x.agy.other } : {}), at } : { unknown: why ?? 'not sampled yet', at };
 }
 
 /**
@@ -53,7 +53,7 @@ function outsideOf(s) {
 export function headcount({ now = Date.now(), staleMs, budget, projects = [], homes = [], sync, sessions } = {}) {
   const total = zero(), own = new Map(Object.keys(budget ?? {}).filter(k => k.startsWith('max_') && !POOL_KEYS.has(k) && Number.isInteger(budget[k])).map(k => [k.slice(4), 0]));
   const rows = projects.map(p => {
-    const by = { ...zero(), checkin: 0, chat: 0 }; let queued = 0, helpers = 0;
+    const by = { ...zero(), checkin: 0, chat: 0 }, byModel = new Map(); let queued = 0, helpers = 0;
     for (const r of p.runs ?? []) {
       const k = kindOf(r.data); if (!k) continue;
       if (k === 'own' && !own.has(r.data.executor)) own.set(r.data.executor, 0);
@@ -62,10 +62,16 @@ export function headcount({ now = Date.now(), staleMs, budget, projects = [], ho
       by[k]++; if (r.data.role === 'helper') helpers++;
       if (k in total) total[k]++;
       if (k === 'own') own.set(r.data.executor, own.get(r.data.executor) + 1);
+      if (AGENT.includes(k)) {
+        const ex = r.data.executor || 'claude', mod = r.data.model ?? null, mk = `${ex}\0${mod ?? ''}`;
+        const cur = byModel.get(mk) ?? byModel.set(mk, { executor: ex, model: mod, n: 0 }).get(mk);
+        cur.n++;
+      }
     }
+    const models = [...byModel.values()].sort((a, b) => a.executor.localeCompare(b.executor) || String(a.model ?? '').localeCompare(String(b.model ?? '')));
     const pause = MODE_NAMES.includes(p.pause) ? p.pause : null;   // S5: the header marks a paused project whatever its queue holds
     return { project: p.name, workers: by.workers, merge: by.merge, codex: by.codex, own: by.own, queued, held: holdsStarts({ mode: pause }) ? queued : 0, pause,
-      reserve: p.share?.reserve ?? null, ceiling: p.share?.ceiling ?? null, checkin: by.checkin, chat: by.chat, helpers };
+      reserve: p.share?.reserve ?? null, ceiling: p.share?.ceiling ?? null, checkin: by.checkin, chat: by.chat, helpers, models };
   });
   const sum = k => rows.reduce((a, r) => a + r[k], 0), fetched = { fetched_at: time(sync?.fetched_at), fetch_error: typeof sync?.fetch_error === 'string' && sync.fetch_error ? sync.fetch_error : null };
   const away = homes.map(h => {

@@ -4,14 +4,14 @@
    (cyan; never the bad red, so an error never reads as a highlight). Each X on X-bg is WCAG AA (>= 4.5:1) for chip text, light and dark. */
 :root{--field-line:#7d8693;--bg:#f6f7f9;--panel:#fff;--ink:#1b1f24;--mute:#5d6672;--line:#e3e6ea;--soft:#eef1f4;
   --accent:#0e7490;--accent-bg:#e0f5f9;--ok:#166534;--ok-bg:#e8f6ed;--run:#1d4ed8;--run-bg:#e8efff;--warn:#854d0e;--warn-bg:#fdf5dc;
-  --bad:#b91c1c;--bad-bg:#fdecec;--codex:#6d28d9;--codex-bg:#f1eafe;--bar:#d5dae0;--on-accent:#fff;--shadow:rgba(0,0,0,.14);--zebra:color-mix(in srgb,var(--soft) 45%,transparent)}
+  --bad:#b91c1c;--bad-bg:#fdecec;--codex:#6d28d9;--codex-bg:#f1eafe;--agy:#0f766e;--agy-bg:#e6f7f5;--bar:#d5dae0;--on-accent:#fff;--shadow:rgba(0,0,0,.14);--zebra:color-mix(in srgb,var(--soft) 45%,transparent)}
 @media (prefers-color-scheme:dark){:root{--field-line:#6e7781;--bg:#121417;--panel:#1a1d21;--ink:#e6e8eb;--mute:#9aa3ad;--line:#2b3036;--soft:#22262b;
   --accent:#22d3ee;--accent-bg:#13303a;--ok:#4ade80;--ok-bg:#16301f;--run:#7aa2ff;--run-bg:#1b2747;--warn:#facc15;--warn-bg:#3a3214;
-  --bad:#f87171;--bad-bg:#3d1c1c;--codex:#b794f6;--codex-bg:#2d2145;--bar:#3a4048;--on-accent:#121417;--shadow:rgba(0,0,0,.14);--zebra:color-mix(in srgb,var(--soft) 45%,transparent)}}
+  --bad:#f87171;--bad-bg:#3d1c1c;--codex:#b794f6;--codex-bg:#2d2145;--agy:#2dd4bf;--agy-bg:#133330;--bar:#3a4048;--on-accent:#121417;--shadow:rgba(0,0,0,.14);--zebra:color-mix(in srgb,var(--soft) 45%,transparent)}}
 :root.light{--field-line:#7d8693;--bg:#f6f7f9;--panel:#fff;--ink:#1b1f24;--mute:#5d6672;--line:#e3e6ea;--soft:#eef1f4;--accent:#0e7490;--accent-bg:#e0f5f9;
-  --ok:#166534;--ok-bg:#e8f6ed;--run:#1d4ed8;--run-bg:#e8efff;--warn:#854d0e;--warn-bg:#fdf5dc;--bad:#b91c1c;--bad-bg:#fdecec;--codex:#6d28d9;--codex-bg:#f1eafe;--bar:#d5dae0;--on-accent:#fff;--shadow:rgba(0,0,0,.14);--zebra:color-mix(in srgb,var(--soft) 45%,transparent)}
+  --ok:#166534;--ok-bg:#e8f6ed;--run:#1d4ed8;--run-bg:#e8efff;--warn:#854d0e;--warn-bg:#fdf5dc;--bad:#b91c1c;--bad-bg:#fdecec;--codex:#6d28d9;--codex-bg:#f1eafe;--agy:#0f766e;--agy-bg:#e6f7f5;--bar:#d5dae0;--on-accent:#fff;--shadow:rgba(0,0,0,.14);--zebra:color-mix(in srgb,var(--soft) 45%,transparent)}
 :root.dark{--field-line:#6e7781;--bg:#121417;--panel:#1a1d21;--ink:#e6e8eb;--mute:#9aa3ad;--line:#2b3036;--soft:#22262b;--accent:#22d3ee;--accent-bg:#13303a;
-  --ok:#4ade80;--ok-bg:#16301f;--run:#7aa2ff;--run-bg:#1b2747;--warn:#facc15;--warn-bg:#3a3214;--bad:#f87171;--bad-bg:#3d1c1c;--codex:#b794f6;--codex-bg:#2d2145;--bar:#3a4048;--on-accent:#121417;--shadow:rgba(0,0,0,.14);--zebra:color-mix(in srgb,var(--soft) 45%,transparent)}
+  --ok:#4ade80;--ok-bg:#16301f;--run:#7aa2ff;--run-bg:#1b2747;--warn:#facc15;--warn-bg:#3a3214;--bad:#f87171;--bad-bg:#3d1c1c;--codex:#b794f6;--codex-bg:#2d2145;--agy:#2dd4bf;--agy-bg:#133330;--bar:#3a4048;--on-accent:#121417;--shadow:rgba(0,0,0,.14);--zebra:color-mix(in srgb,var(--soft) 45%,transparent)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums}
 header{display:flex;align-items:center;gap:12px;padding:10px 20px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
@@ -32,7 +32,7 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 /* the Workers box: the Check-ins box's look; ONE grid, the totals line and the combobox row share its columns (subgrid) */
 .wkbox{position:relative;display:block;margin:-6px 0 0;padding:0 6px 5px;border:1px solid var(--line);border-radius:6px;flex:none;min-width:0}
 .wkbox legend{font-size:11px;color:var(--mute);padding:0 4px}
-.wkg{display:grid;grid-template-columns:repeat(6,auto);gap:2px 7px;align-items:center;font-size:12px;white-space:nowrap}
+.wkg{display:grid;grid-template-columns:repeat(5,auto);gap:2px 7px;align-items:center;font-size:12px;white-space:nowrap}
 .wktot,.wkrow{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center}
 .wktot{padding:0 8px;cursor:default}
 .wkrow{padding:2px 7px;border:1px solid var(--field-line);background:var(--soft);color:var(--ink);font:inherit;font-size:12px;text-align:left;cursor:pointer;min-height:0;border-radius:4px}
@@ -53,7 +53,7 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .whb{position:absolute;top:-17px;right:10px;display:inline-flex;align-items:center;gap:5px;padding:0 5px;background:var(--panel);font-size:11.5px;line-height:16px;cursor:default}
 /* the open list: our own listbox. The head, Total, home b and the foot stay put; past 8 projects the project rows scroll inside */
 .wklist{position:absolute;left:-1px;top:100%;margin-top:6px;z-index:5;width:max(100%,540px);background:var(--panel);border:1px solid var(--line);box-shadow:0 6px 18px var(--shadow);font-size:12.5px;white-space:nowrap}
-.lr{display:grid;grid-template-columns:16px minmax(0,1fr) 112px 46px 46px 46px;align-items:center;gap:0 8px;padding:0 12px;min-height:30px}
+.lr{display:grid;grid-template-columns:16px minmax(0,1fr) 112px 46px 46px;align-items:center;gap:0 8px;padding:0 12px;min-height:30px}
 .lr.hd{min-height:24px;font-size:11px;color:var(--mute)}.lr .n{text-align:right}
 .lr .nm{font-weight:650;overflow:hidden;text-overflow:ellipsis;font-size:13px}
 .lr[role=option]{cursor:pointer}.lr[role=option]:hover,.lr.act{background:var(--soft)}
@@ -69,6 +69,7 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
    phone width and visible text under the row on the phone (no hover there, a tap picks) */
 .wsum{padding:5px 12px;font-size:11.5px;color:var(--mute);white-space:normal;overflow-wrap:anywhere;border-top:1px solid var(--line)}
 .lr .wwhy{display:none}
+.lr .wmods{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:4px;padding:0 0 5px;white-space:normal}.lr .wmods .chip{font-size:11px;padding:0 6px;line-height:17px}
 .cog{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;flex:none;border-radius:6px;color:var(--ink)}.cog svg{width:20px;height:20px}
 .cog:hover,.cog[aria-current=page]{background:var(--run-bg)}
 /* norn-version S1: the version right of the cog (the header's last item), small and muted; its update mark in the warn tone. A phone hides it */
@@ -157,6 +158,7 @@ main{padding:18px 20px;max-width:1500px;margin:0 auto}
 .chip.open,.chip.needs{background:var(--accent-bg);color:var(--accent)}
 .chip.running,.chip.claude{background:var(--run-bg);color:var(--run)}
 .chip.codex{background:var(--codex-bg);color:var(--ink)}.chip.codex::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--codex);margin-right:5px;vertical-align:1px}
+.chip.agy{background:var(--agy-bg);color:var(--ink)}.chip.agy::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--agy);margin-right:5px;vertical-align:1px}
 .chip.prov{background:var(--soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
 .chip.done,.chip.applied,.chip.in-force,.chip.active,.chip.ok{background:var(--ok-bg);color:var(--ok)}
 .chip.handoff,.chip.answered,.chip.parked,.chip.warn{background:var(--warn-bg);color:var(--warn)}
@@ -518,7 +520,7 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
     them); the list opens as a sheet from the bottom with 44 px rows (the More sheet is the precedent) */
  .wkbox{order:9;flex:1 1 100%;margin-top:-2px}.wkg{grid-template-columns:repeat(4,auto);gap:2px 8px}.wkbox .px{display:none}.wkrow{min-height:44px}
  .wklist{position:fixed;left:0;right:0;top:auto;bottom:58px;z-index:6;width:auto;margin:0;max-height:calc(100vh - 140px);display:flex;flex-direction:column;border-width:2px 0 0;box-shadow:0 -8px 24px var(--shadow);font-size:13.5px}
- .lr{grid-template-columns:16px minmax(0,1fr) 92px 34px 40px 40px;gap:0 6px;padding:0 10px;min-height:44px}.lr.hd{min-height:28px}.lr.info{min-height:34px}
+ .lr{grid-template-columns:16px minmax(0,1fr) 92px 40px 40px;gap:0 6px;padding:0 10px;min-height:44px}.lr.hd{min-height:28px}.lr.info{min-height:34px}
  .scr{max-height:none;flex:1 1 auto;min-height:88px}.lr.fix:not(.info) .who>.mute{display:none}.wnote{padding-left:32px}.wfoot .lr{min-height:44px}
  .wklist .grip{display:block;width:40px;height:4px;margin:8px auto 2px;background:var(--line)}
  .lr .wwhy{display:block;grid-column:2/-1;padding:0 0 6px;font-size:12px;color:var(--mute);white-space:normal;overflow-wrap:anywhere}}

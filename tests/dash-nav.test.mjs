@@ -97,8 +97,8 @@ test('the status strip: running (never the machine sum of the caps), usage vs gu
   const w = workersBox({ at: '2030-01-10T12:00:00.000Z', norn: { workers: { n: 2, cap: 8 }, merge: { n: 1, cap: 1 }, codex: { n: 0, cap: 1 }, own: [], queued: 0, held: 0, projects: [p] },
     homes: [], unsynced: [], outside: null }, { project: 'p', order: ['p'] });
   const ws = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  assert.match(ws(w.match(/<div class="wktot"[^]*?<\/div>/)[0]), /^Total 2\/8 merge 1\/1 /, 'the Workers box counts the merge slot apart: 2 workers, merge 1 / 1');
-  assert.match(ws(w.match(/<button[^>]*id="wk-row"[^]*?<\/button>/)[0]), /^p 2\/8 merge 1 /, "and the project's row: its 2 workers of the machine cap 8 (header-agents S7), its merge 1");
+  assert.match(ws(w.match(/<div class="wktot"[^]*?<\/div>/)[0]), /^Total 2\/9 merge 1\/1 /, 'the Workers box counts the merge slot apart: 2 workers, merge 1 / 1');
+  assert.match(ws(w.match(/<button[^>]*id="wk-row"[^]*?<\/button>/)[0]), /^p 2\/9 merge 1 /, "and the project's row: its 2 workers of the combined machine cap 9, its merge 1");
 });
 
 test('the header: the cog links Settings, the check-ins status line, the worker pool counted apart; times print local, no Z', () => {
@@ -135,8 +135,8 @@ test("agentSessions: the Claude Code and Codex CLI sessions on the machine, Norn
     { pid: 50, ppid: 1, name: 'Claude.exe', cmd: 'AnthropicClaude\\Claude.exe' }, { pid: 51, ppid: 50, name: 'Claude.exe', cmd: 'AnthropicClaude\\Claude.exe --type=renderer' },
     { pid: 52, ppid: 50, name: 'claude.exe', cmd: 'C:\\x\\claude-code\\2.1\\claude.exe' },  // a session the desktop app started
   ];
-  assert.deepEqual(agentSessions(procs, { norn: new Set([10]) }), { claude: { norn: 1, other: 3 }, codex: { norn: 0, other: 1 } });
-  assert.deepEqual(agentSessions([], {}), { claude: { norn: 0, other: 0 }, codex: { norn: 0, other: 0 } });
+  assert.deepEqual(agentSessions(procs, { norn: new Set([10]) }), { claude: { norn: 1, other: 3 }, codex: { norn: 0, other: 1 }, agy: { norn: 0, other: 0 } });
+  assert.deepEqual(agentSessions([], {}), { claude: { norn: 0, other: 0 }, codex: { norn: 0, other: 0 }, agy: { norn: 0, other: 0 } });
 });
 
 test('the Overview parts re-homed: Lanes shows the first task + setup gaps from the strip, Spend its tiles from the strip and the forecast from /api/plan', async () => {
@@ -255,7 +255,7 @@ test('the browser: the header holds the pool, the check-ins box and the cog; the
         await pg.go(`${f.url}/?project=kestrel&tab=lanes`, 90000);
         assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && /^status \\d\\d:\\d\\d · /.test(document.querySelector('#ckbox #status')?.textContent ?? '')`, 30000), 'the status line in the check-ins box: a local time, no Z');
         assert.ok(await pg.ev(`!!document.querySelector('#ckbox #pause') && !!document.querySelector('#ckbox #tick') && !document.querySelector('header #look, header #theme, #more-sheet [data-tab=settings]')`), 'Pause + Run tick in the box; no Look / Theme in the header, no Settings in More');
-        assert.ok(await pg.until(`/^Total\\s*\\d+\\/2/.test(document.querySelector('#workers .wktot')?.textContent.trim() ?? '') && !!document.querySelector('#workers #wk-row[role=combobox]')`, 30000), 'the Workers box: Total, workers in use / the machine cap; the project row is the combobox');
+        assert.ok(await pg.until(`/^Total\\s*\\d+\\/7/.test(document.querySelector('#workers .wktot')?.textContent.trim() ?? '') && !!document.querySelector('#workers #wk-row[role=combobox]')`, 30000), 'the Workers box: Total, workers in use / combined machine cap; the project row is the combobox');
         await pg.ev(`document.querySelector('#tab-settings').click()`);
         assert.ok(await pg.until(`document.body.dataset.ready === 'settings' && !document.querySelector('#setview').hidden && !!document.querySelector('#setview .settings')`, 60000), 'the cog opens Settings in the overlay');
         assert.ok(await pg.ev(`!!document.querySelector('#main #panel-lanes') && document.querySelector('#tab-settings').getAttribute('aria-current') === 'page'`), 'the page under it stays; the cog is current');
