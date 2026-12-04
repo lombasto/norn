@@ -229,7 +229,10 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
 ## 4. Never
 - edit code, run builds/tests/captures, merge to main, delete branches/worktrees;
 - start a second writer in a worktree; exceed a cap; dispatch on Claude when RATE_OK=0 (a MERGE stage excepted, sec. 3);
-- create a Q on a subject with an open Q; edit a generated view; write records for another project; wait / poll / sleep.
+- create a Q on a subject with an open Q; edit a generated view; write records for another project; wait / poll / sleep;
+- wrap a run-starting META command (`META run`, `META resume --all`) in `timeout`, or stop one with TaskStop: a tree kill of that
+  command can take the run it just started with it. `status`, `requeue`, `resume RUN-n` and `run --after` fill in a detached
+  `META fill` and return at once.
 
 ## 5. Close (always, even when nothing changed)
 - Append exactly ONE line to {{ledger}}:

@@ -138,6 +138,11 @@ export const KINDS = {
     // road-hardening S1: its merge was reverted on main { how: git | ruling, commit (the revert; required for git), why? }: it reads DONE
     // again (git ancestry still says merged: a revert removes no history). A later `done` or `merged` decides again, by order alone.
     revert: { from: ['open', 'parked'], to: null, roles: ['launcher', ...CK, ...OWNER] },
+    // hand-landing H1b (DIAG G1 option A; Bors r+ / r-): the controller's verdict on the tip it reviewed { tip (the row's done_tip), why }
+    // (why required for refuse). It counts while its tip is the tip of the last DONE (deliverables.mjs verdictOf): a refused tip never
+    // lands, an accepted one lands on a held lane (and is what merge.review = controller waits for); a new DONE ends it. Never a check-in's
+    accept: { from: ['open', 'parked'], to: null, roles: ['controller', ...OWNER] },
+    refuse: { from: ['open', 'parked'], to: null, roles: ['controller', ...OWNER] },
   } },
   // META-GTP-MAIL piece 1 (GT-PARITY-PLAN 2.7; Gas Town: mail = a bead with an assignee, internal/mail/router.go:214-225,1113-1179):
   // a message to RUN-n | lane:L | role:checkin | role:controller. Its own file (mail.jsonl), so loadState stays as is. deliver is
@@ -505,6 +510,9 @@ export async function loadStateAsync(stateDir) {
 
 // ---------- lock (exclusive create, retry 25 ms, stale after 10 s or at once when its holder pid on this host is gone) ----------
 const sleepMs = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// dash-speed S2: a sleep blocks the whole dashboard (its budget is 0); the dashboard sets `dash`, then each sleep is counted for its
+// watcher (speedwatch.mjs) and on the request whose snapshot it ran in
+export const lockSleeps = { dash: false, n: 0 };
 // NORN-LOCK-DEAD-PID: the record names its holder on this machine (host, pid, the holder's start ms); a waiter breaks it at once when
 // the host is ours and that pid runs no more (a dashboard restart left home.lock: every publish stalled 2 min on the age rule). A running
 // pid - even a reused one - waits for staleMs as before, so a live holder's lock is never broken early; another host / no pid: age only.
@@ -533,6 +541,7 @@ export function withLock(lockFile, fn, { retryMs = 25, staleMs = 10000, timeoutM
       try { text = fs.readFileSync(lockFile, 'utf8'); } catch { /* being written / removed */ }
       if (text !== null && lockBreakable(text, staleMs)) { try { fs.unlinkSync(lockFile); } catch { /* someone else broke it */ } continue; }
       if (Date.now() - t0 > timeoutMs) throw new RecordError(`lock busy: ${lockFile} (held > ${timeoutMs} ms)`, 1);
+      if (lockSleeps.dash) { lockSleeps.n++; const s = snap.getStore(); if (s) s.sleeps = (s.sleeps ?? 0) + 1; }
       sleepMs(retryMs);
     }
   }
@@ -744,6 +753,10 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       if (d.commit && !/^[0-9a-f]{7,40}$/.test(d.commit)) bad(`commit ${JSON.stringify(d.commit)} is not a sha`);
     }
     if (ev === 'park' || ev === 'drop') { str(d.why, 'why', { max: 600 }); str(d.q, 'q', { req: false }); }
+    if (ev === 'accept' || ev === 'refuse') {
+      str(d.tip, 'tip', { max: 64 }); str(d.why, 'why', { req: ev === 'refuse', max: 600 });
+      if (!/^[0-9a-f]{40}$/.test(d.tip)) fail(`tip ${JSON.stringify(d.tip)} is not a full commit sha`);
+    }
     if (ev === 'supersede') {
       str(d.why, 'why', { max: 600 }); str(d.by, 'by');
       if (new RegExp(`^${NID('DLV')}$`).test(d.by)) {

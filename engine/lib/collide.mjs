@@ -1,7 +1,8 @@
 // lane-collide S1a (SPEC sec. 2, 3, 4A.2): THE collision model - one pure judge for two pieces of open work (intents), whether they are
 // two lanes of one home or two homes (claims.mjs imports the claim overlap below: one model from the first commit). No git, no files,
 // no clock but the `now` a caller passes. intents.mjs gathers the intents; `norn collide plan` prints what this returns.
-//   intent = { lane, run, stage, state: new | queued | running | unlanded, since (ms), role: work | landing | review | helper | none,
+//   intent = { lane, run, stage, state: new | queued | running | unlanded, since (ms), family: [run ids, oldest first], place (a queued
+//              run's index in the fill order), role: work | landing | review | helper | none,
 //              items: [RM-n], part_of, scope: [globs] | [] (Scope: none) | null (not readable), exclusive: [globs], touched: [paths],
 //              commits, branch, tip, dlv, stacked_on: [{ lane, n }], names: { runs, dlvs, lanes, declared (from its Builds on: line) }, tests, done, brief }
 // Kinds built here: item, territory (grades exclusive > conflict > same-files > covers > scopes, the commons dropped; conflict from the tick's merge-tree), order (stacked, planned, named), stale
@@ -67,10 +68,17 @@ export const UNREADABLE = 'no machine-readable Scope: territory is judged from c
 
 // ---------- first come (SPEC 3.3) ----------
 const RANK = { running: 0, unlanded: 0, remote: 0, upstream: 0, queued: 1, new: 2 };
-/** a is ahead of b: running and unlanded work is ahead of every queued or starting run; between two queued runs the queue order (a tie
- *  in the same millisecond: the older run id, as the fill orders them) */
-const runNo = x => Number(String(x.run ?? '').match(/(\d+)$/)?.[1] ?? Infinity);
-export const ahead = (a, b) => RANK[a.state] < RANK[b.state] || (a.state === 'queued' && b.state === 'queued' && (a.since < b.since || (a.since === b.since && runNo(a) < runNo(b))));
+/** a is ahead of b: running and unlanded work is ahead of every queued or starting run; between two queued runs the fill order (work-order
+ *  W1: their places, gatherIntents' order); intents gathered without one by their families' first queue time, then the older family's first run id
+ *  (two runs queued in the same ms: a re-queue's new id must not cost its family its place) */
+const runNo = x => Number(String(x.family?.[0] ?? x.run ?? '').match(/(\d+)$/)?.[1] ?? Infinity);
+const placed = (a, b) => Number.isFinite(a.place) && Number.isFinite(b.place);
+export const ahead = (a, b) => RANK[a.state] < RANK[b.state] || (a.state === 'queued' && b.state === 'queued'
+  && (placed(a, b) ? a.place < b.place : a.since < b.since || (a.since === b.since && runNo(a) < runNo(b))));
+/** the key of one intent among a home's (work-order W1: one per run): its run, a DONE deliverable's id, a start's lane */
+export const intentKey = x => (x.state === 'unlanded' ? x.dlv ?? x.run : x.run) ?? `lane:${x.lane}`;
+/** the intent a hit names (its other side) */
+export const otherOf = (intents, h) => intents.find(x => intentKey(x) === h.other_key);
 
 // ---------- the judge ----------
 const literal = g => String(g).split(/[*?]/)[0];
@@ -154,7 +162,7 @@ export function collisions(me, others, ctx = {}) {
   for (const o of others) {
     if (!o || o.lane === me.lane) continue;
     const add = h => { if (h.verdict === 'off' || allowedBy(ctx.rulings, me.lane, o.lane, h.kind)) return; const w = waitedBy(ctx.rulings, me, o.lane, h.kind);
-      out.push({ ...h, ...(w ? { verdict: 'hold', ruled: w } : {}), why: bound(h.why), other: o.lane, pick: recommend(h, me, o, ctx.policy) }); };
+      out.push({ ...h, ...(w ? { verdict: 'hold', ruled: w } : {}), why: bound(h.why), other: o.lane, other_run: o.run ?? null, other_stage: o.stage ?? null, other_key: intentKey(o), pick: recommend(h, me, o, ctx.policy) }); };
     const items = exempt.item(me) || exempt.item(o) || me.part_of === o.lane || o.part_of === me.lane || partBy(ctx.rulings, me.lane, o.lane) ? [] : (me.items || []).filter(i => (o.items || []).includes(i));
     if (items.length) add({ kind: 'item', grade: null, verdict: loud('item', o), items, why: `${few(items)}: lane ${o.lane} holds it (${held(o)}); this run is not a declared part` });
     const t = territory(me, o, P, ctx.tracked, ctx.conflicts);
@@ -245,10 +253,11 @@ const REMEDY = {
   correct: a => `correct  automatic: Norn adds the run's end to ${a.item}'s caveat`,
 };
 const head = h => `collide: ${h.kind}${h.grade ? ` (${h.grade})` : ''}, ${h.verdict}${h.col ? ` (${h.col})` : ''}`;
-/** one hit -> its lines: the head with the evidence, then SloppaChoppa's pick */
-export function hitLines(h, me = {}) {
+/** one hit -> its lines: the head with the evidence, then SloppaChoppa's pick. stage: the other side's stage after its lane (the plan's
+ *  pairs: a lane has an intent per run, so per stage) */
+export function hitLines(h, me = {}, { stage = false } = {}) {
   const pick = h.pick, line = pick && REMEDY[pick.remedy] ? REMEDY[pick.remedy](pick.args || {}, me, h) : null;
-  return [`${head(h)}${h.other ? ` - lane ${h.other}` : ''}. ${h.why}`, ...(h.after && h.kind === 'order' && h.verdict === 'hold' ? [`  waits for ${h.after}`] : []),
+  return [`${head(h)}${h.other ? ` - lane ${h.other}${stage && h.other_stage ? ` ${h.other_stage}` : ''}` : ''}. ${h.why}`, ...(h.after && h.kind === 'order' && h.verdict === 'hold' ? [`  waits for ${h.after}`] : []),
     ...(line ? [`  SloppaChoppa: ${line} (${pick.why})`] : [])];
 }
 

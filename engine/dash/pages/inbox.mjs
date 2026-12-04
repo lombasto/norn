@@ -12,7 +12,9 @@ import { replyLine, reloadBtn } from '../home.mjs';   // inbox-live S2: the phas
 
 // the groups the chip row shows; the view lives in this module (one per page: the acts flip it, a stream repaint keeps it)
 export const INBOX_SHOW = [['questions', 'Questions'], ['cards', 'Cards'], ['resolved', 'Resolved']];
-const CARD_TYPES = ['hold', 'login', 'handedit', 'setup', 'audit', 'fixresult', 'enforce'];
+const CARD_TYPES = ['hold', 'login', 'handedit', 'setup', 'speed', 'audit', 'fixresult', 'enforce'];
+// the dashboard's open speed breaches (server.mjs speedRows): the worst in the title, the rest folded; GET /api/speed has every budget
+const speedRow = (i, ctx) => `<div class="item" id="inbox-speed">${chip('warn', 'slow')}<div style="flex:1;min-width:0"><b>${esc(i.title)}</b><div class="small mute">${projTag(ctx, i.project)}the dashboard's own speed budgets (engine/dash/budgets.json); nothing to answer, it clears after 24 h under budget${i.others?.length ? `<details><summary>the other ${int(i.others.length)}</summary>${i.others.map(o => `<div class="mono">${esc(o)}</div>`).join('')}</details>` : ''}</div></div></div>`;
 export const inboxView = { show: new Set(['questions', 'cards']) };
 
 // RM-30 S1: the Inbox's text goes through the one prose renderer (prose.mjs) with its project's lanes / repo / Docs keys (/api/inbox prose)
@@ -90,7 +92,7 @@ function resolved(r, d, ctx) {
 // the owner cards: the machine rows (hold, login, hand edit, setup) in one card, then the audit hunks, fixer results and enforce cards
 function cards(items, d, ctx) {
   const of = t => items.filter(i => i.type === t), px = i => proseCx(d, ctx, i.project);
-  const rows = [...of('hold').map(i => holdRow(i, ctx)), ...of('login').map(i => loginRow(i, ctx)), ...of('handedit').map(i => editRow(i, ctx, px(i))), ...of('setup').map(i => setupRow(i, ctx))].join('');
+  const rows = [...of('hold').map(i => holdRow(i, ctx)), ...of('login').map(i => loginRow(i, ctx)), ...of('handedit').map(i => editRow(i, ctx, px(i))), ...of('setup').map(i => setupRow(i, ctx)), ...of('speed').map(i => speedRow(i, ctx))].join('');
   const aud = of('audit'), enf = of('enforce');
   return (rows ? `<section class="card needs" id="inbox-machine">${rows}</section>` : '')
     + (aud.length ? `<section class="tablecard" id="inbox-audit"><h3>Audit hunks <b>${int(aud.length)}</b></h3><ul>${aud.map(i => auditCard(i.card, i.project)).join('')}</ul></section>` : '')
