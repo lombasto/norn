@@ -28,6 +28,11 @@ export const acts = {
   'ctx-setup-undo': (b, c) => { const u = ctxView.setup; u.busy = true; c.render();
     c.post('/api/context/setup', { project: c.S.project, undo: b.dataset.id, version: u.r.version })
       .then(r => { u.r.version = null; return review(c, {}, `undone: ${r.decision}`); }, e => { u.busy = false; c.render(); c.err(e.message); }); },
+  // context-breakdown S7: Undo from a role's row (a flag or Since the change): the settings version of a fresh review, then the undo
+  'ctx-since-undo': (b, c) => { b.disabled = true;
+    c.post('/api/context/setup/review', { project: c.S.project, role: b.dataset.role })
+      .then(r => c.post('/api/context/setup', { project: c.S.project, undo: b.dataset.id, version: r.version }))
+      .then(() => c.render(), e => { b.disabled = false; c.err(e.message); }); },
   'doc-fix': (b, { S, post, err }) => { const box = b.closest('.dfix'); b.disabled = true;
     post('/api/fixall', { project: S.project, id: b.dataset.id, ...(b.dataset.way ? { way: b.dataset.way } : {}) })
       .then(r => { if (box) box.innerHTML = `<span class="chip ok">sent</span> <span class="small">${esc(r.id)} + ${esc(r.directive)}${r.again ? ' (sent already)' : ''}: the check-in starts the fixer; apply its change from the fixer's card in Slop</span>`; },
