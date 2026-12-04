@@ -352,6 +352,19 @@ test('Review the setup: review, Keep what the runs used, 409 on a stale version,
     assert.equal(d.data.from, null); assert.deepEqual(d.data.to, proj.policy.launch); assert.equal(d.data.role, 'worker');
     assert.match(d.data.launch_sig.before, /^[0-9a-f]+$/); assert.notEqual(d.data.launch_sig.before, d.data.launch_sig.after);
     assert.equal(d.data.median_before, 40000); assert.deepEqual(Object.keys(d.data.predicted), ['lo', 'hi', 'mid']);
+    // S7 (PLAN 4.5): the first answer carries the change in force; the role shows the runs since it against the before and the prediction,
+    // and a call for a dropped item in red with Undo
+    const ia = await f.get('/api/instructions?project=kestrel');
+    assert.deepEqual(ia.data.setup, { id: s1.data.decision, role: 'worker', choice: d.data.choice, at: d.created, after: d.data.launch_sig.after, median_before: 40000, predicted: d.data.predicted });
+    const m7 = { ...measured, parts: { worker: { parts: [] } }, sigs: { worker: [{ sig: d.data.launch_sig.before, fresh: 400, resumed: 0, median_turn1: 40000, now: false }, { sig: d.data.launch_sig.after, fresh: 3, resumed: 1, median_turn1: 38000, now: true }] },
+      flags: { worker: [{ kind: 'dropped', key: 'worker', what: 'agent type', name: 'web-fetch', runs: 1, calls: 2, words: 'worker runs called agent type web-fetch that was not loaded (1 run, 2 calls)' }] } };
+    const page = renderTab('context', { ...ia.data, measured: m7, items_worker: measured.items.worker, sub: 'role', parts_loading: false });
+    const since = page.match(/<li data-since="worker">[\s\S]*?<\/li>/)?.[0], P = d.data.predicted;
+    assert.ok(since, 'Since the change is drawn'); assert.ok(since.includes(`3 fresh runs on the new launch, median turn 1 ~38.0k · before ~40.0k · predicted ${tk(P.mid)} (${tk(P.lo)} - ${tk(P.hi)}) · 1 resumed run beside`), since);
+    assert.ok(since.includes(`data-act="ctx-since-undo" data-role="worker" data-id="${s1.data.decision}"`));
+    assert.ok(page.includes(`<li data-flag="dropped" style="color:var(--bad)"><b>asked for, not there:</b> worker runs called agent type web-fetch that was not loaded (1 run, 2 calls) <button class="btn ghost" data-act="ctx-since-undo" data-role="worker" data-id="${s1.data.decision}"`), 'a call for a dropped item: red, with Undo');
+    assert.ok(page.indexOf('data-flag="dropped"') < page.indexOf('data-since="worker"'), 'the drop a run needed first');
+    assert.doesNotMatch(renderTab('context', { ...ia.data, setup: null, measured: m7, items_worker: measured.items.worker, sub: 'role', parts_loading: false }), /data-since=|ctx-since-undo/, 'no change in force: no Since the change, no Undo');
     // Undo: the before, byte for byte; recorded with undoes, and not offered again
     const r2 = await f.post('/api/context/setup/review', { project: 'kestrel', role: 'worker' });
     assert.equal(r2.data.undo.id, s1.data.decision);
