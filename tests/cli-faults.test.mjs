@@ -1,6 +1,7 @@
 // cli-faults S1 (MAIL-a-619, MAIL-b-428): norn requeue re-points every waiter of the old id (each run condition kind) and keeps every
 // --after given (norn run --queue too); norn collide allow takes a home-prefixed case id (COL-b-n).
-// reads: engine/lib/after.mjs, engine/lib/collide.mjs, engine/lib/intents.mjs
+// cli-faults S2 (RM-a-130, RM-a-135): a chat collide act takes COL-b-n too; an fyi notice takes a home-prefixed record id (Q-a-12).
+// reads: engine/lib/after.mjs, engine/lib/collide.mjs, engine/lib/intents.mjs, engine/lib/chatact.mjs, engine/lib/notify.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,6 +12,8 @@ import { queueRun, queueSpecPath } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
 import { casesOf, actionsOf } from '../engine/lib/intents.mjs';
+import { cliPlan } from '../engine/lib/chatact.mjs';
+import { notify } from '../engine/lib/notify.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
@@ -69,4 +72,21 @@ test('norn collide allow takes a home-prefixed case id (COL-b-n)', () => {
   assert.equal(r.code, 0, r.out + r.err);
   assert.deepEqual(actionsOf(casesOf(d.state)[id]).map(a => a.action), ['allow']);
   assert.equal(d.cli(['collide', 'show', id]).code, 0);
+});
+
+const openCol = d => record(d.state, { kind: 'collision', ev: 'open', by: 'launcher', data: { key: 'territory:x>y', kind: 'territory', grade: 'covers', verdict: 'warn', door: 'run',
+  a: { lane: 'x' }, b: { lane: 'y' }, files: [], files_n: 0, why: 'test' } }, { views: false }).id;
+
+test('a chat collide act takes a home-prefixed case id (COL-b-n), as the CLI does', () => {
+  const d = sandbox('b'), id = openCol(d);
+  assert.match(id, /^COL-b-\d+$/);
+  const p = cliPlan(['collide', 'narrow', id, '--why', 'w'], { state: d.state });
+  assert.deepEqual([p.tier, p.argv.at(-1)], [1, 'controller'], 'the case is found: its cell (covers / narrow = the check-in) decides');
+  assert.throws(() => cliPlan(['collide', 'narrow', 'COL-b-999', '--why', 'w'], { state: d.state }), /COL-b-999 not found/);
+});
+
+test('an fyi notice takes a home-prefixed record id (Q-a-12, RUN-b-1660) and still refuses none', async () => {
+  const d = sandbox(), o = { cls: 'fyi', machine: {}, state: d.state };
+  for (const id of ['Q-a-12', 'RUN-b-1660', 'DIR-a-119', 'DEC-7']) assert.equal((await notify({ ...o, title: 'ruling', body: `see ${id}` })).batched, true, id);
+  await assert.rejects(notify({ ...o, title: 'ruling', body: 'no id here (RUN-, Q-a-)' }), /names its record id/);
 });
