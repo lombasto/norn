@@ -22,7 +22,7 @@ const WHO = { executor: 'claude', model: 'opus', effort: 'high' };
  *  itself builds its lane with laneFixture, never with this. */
 export function pageRow(name, st = {}, o = {}) {
   const s = { lane: name, home: null, state: 'idle', reason: 'Idle', who: 'you', run: null, stage: null, group: 'waiting', since: null, as_of: null, facts: [], acts: [], valid_until: null, ...st };
-  return { name, id: `L:${name}`, state: 'active', data: {}, run: s.run, run_state: null, runs: [], runs_total: 0, ask: null, st: s, line: `${s.reason} - ${s.who} moves it next`, before: null, ...o };
+  return { name, id: `L:${name}`, state: 'active', data: {}, run: s.run, run_state: null, runs: [], runs_total: 0, ask: null, st: s, line: `${s.reason} - ${s.who} moves it next`, said: [], ...o };
 }
 
 export function laneFixture(build, { home = 'b' } = {}) {

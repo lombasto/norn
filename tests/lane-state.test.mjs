@@ -6,8 +6,10 @@
 // is a before / withdrawn fact (or the build's, under a merge subject) and factWords leads with that run. The NEVER words of the plan's
 // table are checked on the reason, the facts and the acts here; the other surfaces join in S2a to S5.
 // Check 3 (S2a), on every scenario: the Lanes row is that answer and nothing else - lanes.mjs laneRows carries laneState's own state,
-// reason, who, group and acts (st), its line is stateLine's, its `before` the before fact's words, and the page's row prints them
-// in the lane's group; the NEVER words are checked on what the row prints. The same over the real server: tests/dash-lanes.test.mjs.
+// reason, who, group and acts (st), its line is stateLine's, its `said` every fact's words through factWords, and the page's row
+// prints them in the lane's group. S2b: the row's fact cells are those facts - every fact line, the work cell with the mark of its
+// tone, the PR track of the delivery fact - and the NEVER words are checked on the line and on every fact the row says. The same
+// over the real server: tests/dash-lanes.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -284,15 +286,22 @@ function checkRow(st, want, name) {
 for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane state ${name}`, () => checkRow(laneState(laneSnap(laneFixture(build).world, lane)), want, name));
 const said = ({ state, reason, who, group, acts }) => ({ state, reason, who, group, acts });
 for (const [name, build, , lane = 'x'] of SCENARIOS) test(`lane row ${name}: the Lanes row carries the lane's state and the page prints it (check 3)`, () => {
-  const { world } = laneFixture(build), st = laneState(laneSnap(world, lane)), row = laneRows(world, { all: true }).find(l => l.name === lane), bf = st.facts.find(f => f.key === 'before');
+  const { world } = laneFixture(build), st = laneState(laneSnap(world, lane)), row = laneRows(world, { all: true }).find(l => l.name === lane);
   assert.deepEqual(said(row.st), said(st));
-  assert.deepEqual([row.line, row.before, row.run], [stateLine(st), bf ? factWords(bf, st) : null, st.run]);
+  assert.deepEqual([row.line, row.run, row.said.map(f => [f.key, f.words])], [stateLine(st), st.run, st.facts.map(f => [f.key, factWords(f, st)])]);
   const html = lanesPart({ lanes: [{ ...row, project: 'p' }] }, { laneShow: [st.group], now: NOW }), line = /<div class="lnow[^>]*>([^<]*)</.exec(html)?.[1];
   assert.equal(line, esc(row.line), 'the now line is the state line');
   assert.match(html, new RegExp(`<section class="lgroup g-${st.group}"`), 'the row sits in the group of its state');
-  if (bf) assert.ok(html.includes(esc(row.before)), 'the run before the subject run is printed under the line');
+  // S2b: every fact is on the row in factWords' words, but one the line already says in the same words (the subject's own hold); a work or
+  // delivery fact sits in the work cell, and only one with a tone has a mark; no pip is lit but by the state's own delivery fact
+  for (const f of row.said) if (!f.in_line || ['work', 'delivery'].includes(f.key)) assert.ok(html.includes(esc(f.words)), `the ${f.key} fact is printed: ${f.words}`);
+  const cell = row.said.filter(f => ['work', 'delivery'].includes(f.key));
+  assert.equal((html.match(/<div class="lwork small">/g) ?? []).length, cell.length, 'one work cell per work / delivery fact');
+  assert.equal((html.match(/class="cmark"/g) ?? []).length, cell.filter(f => f.tone).length, 'a mark only on a work / delivery fact with a tone');
+  assert.equal(/<i class="on/.test(html), row.said.some(f => f.track && !['dropped', 'reverted'].includes(f.track.step)), 'the PR track is the delivery fact\'s');
+  assert.doesNotMatch(html, /stopped at \d+ of \d|items done/, 'no line of another reader of progress');
   assert.equal(/class="primary" data-act="archive"/.test(html), st.acts.includes('archive'), 'Archive leads only when it is an act of the state');
-  for (const re of NEVER[name.split(' ')[0]] ?? []) assert.doesNotMatch(row.line, re, 'the never column of the plan, on the line the row prints');
+  for (const re of NEVER[name.split(' ')[0]] ?? []) for (const l of [row.line, ...row.said.map(f => f.words)]) assert.doesNotMatch(l, re, 'the never column of the plan, on the line and the facts the row prints');
 });
 
 test('the gates (2.5 rules 8-9): finished and its archive act need git read after the subject\'s end; as_of is the oldest source the state rests on', () => {

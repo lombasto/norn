@@ -1,11 +1,13 @@
 // The Lanes page (stage LANES, SPEC 4.2: "the attention board"): one list grouped by what the owner must do. Each row: a state
-// tile, name, the now line (lanestate.mjs's one answer, joined by the server as row.st and row.line), progress and pace, the run strip (the retired Map's lane band as beads), the PR track and at most 3
+// tile, name, the now line (lanestate.mjs's one answer, joined by the server as row.st and row.line), its facts as the row says them
+// (row.said: the work mark and words, the progress line, the PR track, the run before and the other fact lines - S2b: no cell reads
+// a second source), a running run's pace, the run strip (the retired Map's lane band as beads) and at most 3
 // actions; the chevron (or Feed) opens the lane's story, brief and latest run's live feed in place (S.laneOpen keeps it open through a stream repaint). No timer:
 // the elapsed bar is a CSS animation, rows redraw on stream events only. Waiting holds the queued lanes in fill order with the
 // retired Plan page's Up next (priority control, estimate, start, hold-ups; /api/plan). Its Branches / Worktrees sub-views list
 // every branch and worktree.
 import { closeBtn } from '../norn/assets.mjs';
-import { esc, fin, dash, chip, exClass, exChip, projTag, homeChip, pendingChips, pauseAct, progDetail, backlogLine, runWho, int, plural, fmtTime, filterChips, closureCell } from '../cells.mjs';
+import { esc, fin, dash, chip, exClass, exChip, projTag, homeChip, pendingChips, pauseAct, progDetail, backlogLine, runWho, int, plural, fmtTime, filterChips, factCell } from '../cells.mjs';
 import { renderMarkdown } from '../docs.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
 
@@ -40,8 +42,8 @@ export const laneSrcLink = s => s.doc ? `<button class="lnk lane-src" data-go="d
 export const laneWhy = d => !d ? '' : !d.sources.length ? `<div class="lane-why">${chip('warn', d.finding)}</div>`
   : `<details class="lane-why"><summary title="${esc(d.objective)}">${esc(d.objective)}</summary><ul class="small">${d.sources.map(s => `<li>${laneSrcLink(s)} ${esc(s.title)}</li>`).join('')}</ul></details>
     <div class="lane-srcs small">${d.sources.map(laneSrcLink).join(' ')}</div>`;
-// MAIL-29: a landing run in flight - in the open row; where the output goes in words (laneOutput: a PR and its state, or the notes) is
-// the story's Landed line when the lane has no deliverable yet (ui-pass S4: a deliverable's PR is said once, by its track)
+// MAIL-29: a landing run in flight - in the open row; where the output goes (laneOutput: a PR to the repo, or the notes) is the
+// story's Landed line when the lane's state has no delivery fact (ui-pass S4: a deliverable's PR is said once, by its track)
 export const laneKind = l => (l.lane_type?.now ? `<div class="lane-kind small">${chip('running', l.lane_type.now)}</div>` : '');
 const laneOut = o => (!o ? '' : o.href ? `<a class="lane-out" href="${esc(o.href)}" target="_blank" rel="noopener">${esc(o.text)}</a>` : `<span class="lane-out">${esc(o.text)}</span>`);
 export const laneAge = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`; };
@@ -61,14 +63,20 @@ const BOARD_TOKEN = { needs: 'needs', running: 'running', stopped: 'stopped', wa
 const tileToken = l => l.st.group === 'old' ? (l.st.state === 'finished' ? 'done' : 'stopped') : BOARD_TOKEN[l.st.group] ?? 'idle';
 const groupWord = id => LANE_SHOW.find(g => g[0] === id)?.[1] ?? id;
 
-// progress and pace: the brief's line, pace as a word on a tint (never a shape), the elapsed-vs-budget bar drawn by CSS from the
-// run's start (its width grows from elapsed / budget to 100 % over the remaining minutes; static under QUIET / reduced motion)
+// what the row says of its facts (lanes.mjs laneRows said: { key, tone, words, in_line, track }), by key; the delivery fact's track
+const saidOf = (l, ...keys) => (l.said || []).filter(f => keys.includes(f.key));
+const trackOf = l => saidOf(l, 'delivery')[0]?.track ?? null;
+// progress and pace: the progress fact (what the run's notes state done of its brief, named with its run when it is not the subject's)
+// and, of a running run, what it is doing, its pace as a word on a tint (never a shape) and the elapsed-vs-budget bar drawn by CSS
+// from the run's start (its width grows from elapsed / budget to 100 % over the remaining minutes; static under QUIET / reduced
+// motion). An ended or queued run has no pace and no line of its own: l.progress (runProgress) is a running run's only
 const PACE = { 'on track': 'ok', testing: 'ok', slow: 'warn', stalled: 'bad' };
+const progLine = l => { const g = l.progress; return [saidOf(l, 'progress')[0]?.words, g?.now ? `${g.now.verb}${g.now.item ? ` item ${g.now.item}` : ''}` : ''].filter(Boolean).join(', '); };
 function progress(l, now) {
-  const g = l.progress, pace = g?.pace?.state ? `<span class="pace p-${PACE[g.pace.state] ?? 'idle'}" title="${esc(g.slow?.line ?? g.pace.words ?? '')}">${esc(g.pace.state)}</span>` : '';
+  const g = l.progress, line = progLine(l), pace = g?.pace?.state ? `<span class="pace p-${PACE[g.pace.state] ?? 'idle'}" title="${esc(g.slow?.line ?? g.pace.words ?? '')}">${esc(g.pace.state)}</span>` : '';
   const el = l.run_state === 'running' && l.started ? Math.max(0, (now - Date.parse(l.started)) / 60000) : null, b = Number(l.budget_min) || 0;
   const bar = el != null && b ? `<span class="ebar" role="img" aria-label="${Math.round(el)} of ${b} min"><i style="--from:${Math.min(100, el / b * 100).toFixed(1)}%;--dur:${Math.max(0, Math.round((b - el) * 60))}s"></i></span>` : '';
-  return !g?.line && !pace && !bar ? '' : `<div class="lprog small">${pace}${g?.line ? `<span class="pline">${esc(g.line)}</span>` : ''}${bar}</div>`;
+  return !line && !pace && !bar ? '' : `<div class="lprog small">${pace}${line ? `<span class="pline">${esc(line)}</span>` : ''}${bar}</div>`;
 }
 // ---------- the run strip: up to 6 beads oldest left, joined on a hand-off chain, "!" for an open question, helpers on the bead ----------
 const beadTip = r => `${r.id}${r.dwarf || r.kind_word ? ` ${r.dwarf?.name ?? r.kind_word}` : ''}: ${r.word}, ${r.min} min${r.cont ? ', resumes the run before' : ''}${r.helpers ? `, ${r.helpers} helper${r.helpers === 1 ? '' : 's'}` : ''}`;
@@ -80,18 +88,19 @@ export function strip(l) {
     `<li class="bd t-${RUN_TOKEN[r.cls] ?? 'idle'}${r.cont ? ' cont' : ''}" title="${esc(beadTip(r))}"><span class="sr">${esc(beadTip(r))}</span>${shape(RUN_TOKEN[r.cls] ?? 'idle')}${r.helpers ? `<b class="hc">${r.helpers}</b>` : ''}</li>`).join('')}${
     l.ask ? `<li class="bd t-needs ask" title="${esc(`${l.ask}: an open question parks the lane`)}"><span class="sr">${esc(`${l.ask}: open question`)}</span>${shape('needs')}</li>` : ''}</ol>`;
 }
-// ---------- the PR track: done -> PR -> merged (-> installed, only when the project's target is an install), with the PR number ----------
+// ---------- the PR track: done -> PR -> merged (-> installed, only when the project's target is an install), with the PR number.
+// d = the track of the state's delivery fact (lanestate.mjs: { step, pr, url, install }): the delivery of the state's own run, so a
+// lane whose newer run is queued or running lights no pip of the stage before - that stage is the row's `before` line ----------
 const MAIN_STEPS = [['done', 'done'], ['pr', 'PR'], ['merged', 'merged']], INSTALL_STEPS = [...MAIN_STEPS, ['installed', 'installed']];
+// off the track (no pip fills): the word, muted, as a closed PR is shown. RM-b-69 S3: dropped; a merge reverted on main is off main again
+const OFF_TRACK = { dropped: 'dropped: the owner gave this work up - it will not land', reverted: 'reverted: merged, then reverted on main - it is off main again' };
 export function track(d) {
   if (!d) return '<span class="ltrack none"></span>';
-  // RM-b-69 S3: a dropped delivery is off the track (no pip fills): the word, muted, as a closed PR is shown
-  if (d.step === 'dropped') return '<span class="ltrack" role="img" aria-label="PR track: dropped" title="dropped: the owner gave this work up - it will not land"><span class="small mute">dropped</span></span>';
+  if (OFF_TRACK[d.step]) return `<span class="ltrack" role="img" aria-label="PR track: ${d.step}" title="${OFF_TRACK[d.step]}"><span class="small mute">${d.step}</span></span>`;
   const STEPS = d.install ? INSTALL_STEPS : MAIN_STEPS;   // a main-target lane ends at merged: no fourth pip that can never fill
   const k = STEPS.findIndex(s => s[0] === d.step), num = d.pr != null ? `#${d.pr}` : '';
-  const label = d.last || `PR track: ${STEPS[k][1]}${num ? ` (PR ${num})` : ''}`;
-  const title = d.last || `${STEPS.map(s => s[1]).join(' → ')}: ${STEPS[k][1]}`;
-  return `<span class="ltrack" role="img" aria-label="${esc(label)}" title="${esc(title)}">${STEPS.map((s, i) => `<i class="${i <= k ? 'on' : ''}${i === k ? ' at' : ''}"></i>`).join('')}<span class="small">${
-    d.url && num ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(num)}</a>` : esc(num || (k < 0 ? `last: ${d.last_step}` : STEPS[k][1]))}</span></span>`;
+  return `<span class="ltrack" role="img" aria-label="${esc(`PR track: ${STEPS[k][1]}${num ? ` (PR ${num})` : ''}`)}" title="${esc(`${STEPS.map(s => s[1]).join(' → ')}: ${STEPS[k][1]}`)}">${STEPS.map((s, i) => `<i class="${i <= k ? 'on' : ''}${i === k ? ' at' : ''}"></i>`).join('')}<span class="small">${
+    d.url && num ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(num)}</a>` : esc(num || STEPS[k][1])}</span></span>`;
 }
 // ---------- the row's actions: at most 3, the first the way out of its group (in the accent where it answers the owner) ----------
 /** the Undo bar after an Archive (S.laneUndo), on Lanes and on Runs (Archive lane on a run's row) alike */
@@ -101,17 +110,24 @@ function actions(l) {
   const feed = l.run ? `<button data-act="lane-feed" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" data-run="${esc(l.run)}" title="Open ${esc(l.run)}'s live feed in this row">Feed</button>` : '';   // S5: opens this row, the feed inside
   const pa = pauseAct(l.pause, l.project, l.run).replace('data-act="run-resume"', 'class="primary" data-act="run-resume"');   // RM-37: Pause / pausing / Resume
   const arch = btn('archive', l, 'Archive', 'ghost'), inbox = word => `<button class="primary" data-tab="inbox">${word}</button>`;
-  const pr = l.dlv?.url ? `<a class="btn primary" href="${esc(l.dlv.url)}" target="_blank" rel="noopener">Open PR</a>` : '';
+  const url = trackOf(l)?.url, pr = url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener">Open PR</a>` : '';
   const a = { needs: [inbox(l.ask ? 'Answer' : 'Open Inbox'), feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop', '', ` title="${esc(`Stop ${l.run} now: it ends where it is (asks first; can't be undone)`)}"`) : ''], stopped: [pa, feed, arch],
     waiting: [feed, arch], away: [feed, arch], land: [pr, feed, arch], parked: [inbox('Open Inbox'), feed], archived: [feed, btn('lane-undo', l, 'Unarchive', 'ghost')] }[l.st.group] ?? [feed, arch];
   // only a lane whose acts (lanestate.mjs) hold archive leads with Archive, the primary act - an act, never advice
   const ready = l.st.acts.includes('archive') ? [btn('archive', l, 'Archive', 'primary')] : [];
   return [...ready, ...a.filter(x => x && !(ready.length && x === arch))].slice(0, 3);
 }
-// the state line is the row's now line (row.line); this cell only keeps work at risk (uncommitted files, off main, lost) in view with the
-// closure's mark and own words ("0 ahead, 6 uncommitted files") until S2b
-const AT_RISK = ['dirty', 'off-main', 'lost'];
-const laneWork = c => AT_RISK.includes(c?.cell_state) ? `<div class="lwork small">${closureCell({ state: c.cell_state, mark: c.mark ?? null, words: c.words })}</div>` : '';
+// where the lane's work is: the work and delivery facts of its state, each with the mark of its tone. The now line says the same in
+// its sentence and is cut to one line on a narrow row; this cell wraps, so work off main or lost is always readable
+const work = l => saidOf(l, 'work', 'delivery').map(f => `<div class="lwork small">${factCell(f)}</div>`).join('');
+// the other facts beside the state, one muted line each in the state's order: the run before the subject's and where its work is, a
+// run withdrawn since, a second queued run, the lane record's park, Norn's rule, an open question, the lane's hold. A fact the line
+// already says in the same words (the subject's own hold) is not said twice; the cells above print progress, work and delivery
+const CELLS = ['progress', 'work', 'delivery'];
+const factLines = l => (l.said || []).filter(f => !CELLS.includes(f.key) && !f.in_line).map(f => `<div class="lfact small mute" data-fact="${esc(f.key)}">${esc(f.words)}</div>`).join('');
+// the open row's path-to-main chip: the same work and delivery facts, as chips in the tone's colour
+const TONE_CHIP = { green: 'ok', blue: 'running', red: 'bad', amber: 'warn', muted: 'idle' };
+const pathChips = l => { const fs = saidOf(l, 'work', 'delivery'); return fs.length ? `<div class="lpath small">${fs.map(f => chip(TONE_CHIP[f.tone] ?? 'idle', f.words)).join(' ')}</div>` : ''; };
 // ---------- the open row: the lane's story (Asked · Ran · Cost · Landed · Decided · Open), the brief checklist with evidence, why slow,
 // the goal with its links, the facts the closed row leaves out, and the details (GET /api/lane) ----------
 // the flow of runs left to right: hand-offs, helpers, the check-in that started the last run (the Ran line)
@@ -130,17 +146,18 @@ const ridLink = (id, title = '') => `<a data-rid="${esc(id)}" href="#"${title ? 
 const prLink = p => (/^https:\/\//.test(p.url || '') ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">#${esc(p.number ?? '?')}</a>` : `#${esc(p.number ?? '?')}`);
 // fair-slots item 2: the figure sums every run of the lane, and says so
 const laneUsd = l => (l.usd?.runs ? `<span class="mono lane-usd" title="every run of the lane; ~ = one is still running (an estimate)">${l.usd.live ? '~' : ''}$${l.usd.total.toFixed(2)} to date, all runs</span>` : '');
-// S4 r2: until the deliverables answer arrives (GET /api/lanes backlog.pending, server.mjs deliverablesOf, ~1 min after a dashboard start)
-// no lane has its dlv: Landed (and a run-less Ran: by hand or not built?) says loading ..., never "nothing landed" or the output's "no PR yet" about work that merged hours before
-function story(l, ctx, pending) {
+// Landed = the track of the state's delivery fact (lanestate.mjs: read from the records, so it needs no child's answer), else where the
+// lane's output goes; then the lane's other PRs (GET /api/lane: a list, not state). A lane with no run says so; "committed by hand"
+// only once its PRs are loaded and there is one
+function story(l, ctx) {
   const d = ctx.laneDetail === laneKey(l.project, l.name) ? ctx.laneDet : undefined, det = d && !d.error ? d : null, now = ctx.now;
   const brief = (l.driver?.sources || []).find(s => s.kind === 'brief');
   const asked = brief ? `${laneSrcLink(brief)} ${esc(brief.title)}` : '<span class="mute">no brief</span>';
   // the owner's case (slop-waiver-b9): a lane with no run says why in words, never a bare "no runs"
   const prs = det?.prs || [], ran = (l.runs || []).length || l.run ? flow(l) : l.st.group === 'away' ? `<span class="mute">no run here: it runs at home ${esc(l.home)}</span>`
-    : pending && !prs.length ? '<span class="mute">no run · loading ...</span>' : l.dlv || prs.length ? '<span>no run: committed by hand</span>' : '<span class="mute">nothing built yet</span>';
-  const mine = l.dlv && prs.find(p => p.number === l.dlv.pr), more = prs.filter(p => p !== mine);
-  const landed = pending ? '<span class="mute">loading ...</span>' : [l.dlv ? `${l.dlv.branch ? `<span class="mono">${esc(l.dlv.branch)}</span> ` : ''}${track(l.dlv)}${mine?.merged_at ? ` <span class="small mute">merged ${esc(fmtTime(mine.merged_at, now))}</span>` : ''}` : laneOut(l.output),
+    : prs.length ? '<span>no run: committed by hand</span>' : `<span class="mute">${det ? 'nothing built yet' : 'no run'}</span>`;
+  const dv = trackOf(l), mine = dv && prs.find(p => p.number === dv.pr), more = prs.filter(p => p !== mine);
+  const landed = [dv ? `${track(dv)}${mine?.merged_at ? ` <span class="small mute">merged ${esc(fmtTime(mine.merged_at, now))}</span>` : ''}` : laneOut(l.output),
     ...more.map(p => `${prLink(p)} ${chip(PR_CLS[p.state] ?? 'idle', p.state)}${p.merged_at ? ` <span class="small mute">${p.state === 'merged' ? '' : 'merged '}${esc(fmtTime(p.merged_at, now))}</span>` : ''}`)].filter(Boolean).join(' · ') || '<span class="mute">nothing landed</span>';   // another PR's chip already says merged: the time alone
   const ruled = (det?.asks || []).filter(a => !a.open && a.answer), answer = a => [a.answer.choice && `(${a.answer.choice})`, a.answer.text].filter(Boolean).join(' ');
   const decided = d === undefined ? `<span class="mute">not loaded</span> ${detailBtn(l)}` : d === null ? '<span class="mute">loading ...</span>' : d.error ? `${chip('bad', 'not loaded')} <span class="small">${esc(d.error)}</span>`
@@ -156,13 +173,13 @@ function story(l, ctx, pending) {
 // A fixed seed: a stream repaint keeps the kinds the owner pressed. A lane at another home runs there: no run files here, no feed
 const feedSlot = (l, ctx, open) => open && l.run && l.st.group !== 'away' && ctx.laneDetail === laneKey(l.project, l.name)
   ? `<section id="run-feed-slot" data-project="${esc(l.project)}" data-run="${esc(l.run)}" data-kind="tools" data-seed="lane"></section>` : '';
-function expand(l, ctx, open, pending) {
-  const g = l.progress, k = laneKey(l.project, l.name);
+function expand(l, ctx, open) {
+  const g = l.progress, k = laneKey(l.project, l.name), line = progLine(l);
   const ex = l.executor && exClass(l.executor) !== 'claude' ? '' : l.executor ? `<span>${esc(l.executor)}</span>` : '';
   const facts = [`<span class="mono">${esc(l.id)}</span>`, l.run ? `<span class="mono">${esc(l.run)}</span>${runWho(l.dwarf, l.kind_word)}` : '', ex, `<span class="mute">${esc(l.st.reason)}</span>`].filter(Boolean).join(' · ');
-  return `<div class="lexp" id="lx-${esc(l.name)}"${open ? '' : ' hidden'}>${story(l, ctx, pending)}${feedSlot(l, ctx, open)}
-    <div class="lexp-cols"><div>${g ? `${g.line ? `<div class="small"><b>${esc(g.stage ?? 'Brief')}</b>: ${esc(g.line)}</div>` : ''}${progDetail(g)}` : l.run_state === 'running' ? '<p class="small mute">No brief checklist for this run.</p>' : ''}</div>
-    <div>${laneWhy(l.driver)}${laneKind(l)}${overlapChips(l.overlap)}<div class="small lfacts">${facts}</div>${l.st.group !== 'archived' ? `<div class="rowacts">${btn('archive', l, 'Archive', 'ghost')}</div>` : ''}</div></div>
+  return `<div class="lexp" id="lx-${esc(l.name)}"${open ? '' : ' hidden'}>${story(l, ctx)}${feedSlot(l, ctx, open)}
+    <div class="lexp-cols"><div>${line ? `<div class="small"><b>${esc(l.st.stage ?? 'Brief')}</b>: ${esc(line)}</div>` : ''}${g ? progDetail(g) : l.run_state === 'running' ? '<p class="small mute">No brief checklist for this run.</p>' : ''}</div>
+    <div>${laneWhy(l.driver)}${laneKind(l)}${overlapChips(l.overlap)}${pathChips(l)}<div class="small lfacts">${facts}</div>${l.st.group !== 'archived' ? `<div class="rowacts">${btn('archive', l, 'Archive', 'ghost')}</div>` : ''}</div></div>
     ${ctx.laneDetail === k && ctx.laneDet && !ctx.laneDet.error ? laneDetail(ctx.laneDet, ctx, ctx.laneFile) : ''}</div>`;
 }
 // owner 2026-11-23: who runs the lane - its latest run's dwarf (or kind word) · the agent file · the executor and model (Claude too)
@@ -178,17 +195,17 @@ function upLine(up, now) {
   const words = [u.estimate?.word, start && !holds.includes(u.start.word) ? start : '', ...holds].filter(Boolean);
   return words.length ? `<div class="lane-up small mute">${words.map(esc).join(' · ')}</div>` : '';
 }
-function row(l, ctx, up = null, pending = false) {
+function row(l, ctx, up = null) {
   const k = laneKey(l.project, l.name), open = ctx.laneOpen?.has(k), why = ctx.laneRefused?.[k], tok = tileToken(l), late = /heartbeat late/.test(l.st.reason);
   const word = `${groupWord(l.st.group)}${late ? ', heartbeat late' : ''}`;
   return `<article class="lrow b-${esc(l.st.group)}" id="lane-${esc(l.name)}" data-type="${esc(l.lane_type?.type ?? '')}">
     <span class="ltile t-${tok}" role="img" aria-label="${esc(word)}" title="${esc(word)}">${shape(tok)}</span>
     <div class="lmain"><div class="lhead"><b class="lname">${projTag(ctx, l.project)}${esc(l.name)}</b>${l.lane_type?.type ? ` <span class="ltype small mute" title="${esc(`type from ${l.lane_type.signal ?? '-'}`)}">${esc(l.lane_type.type)}</span>` : ''} ${homeChip(l)}${pendingChips(l)}${conflictChips(l.conflicts)}${l.priority ? ` ${l.priority.live && up ? prioCtl(l, up) : prioChip(l)}` : ''}</div>
-      <div class="lnow small" title="${esc(l.line)}">${esc(l.line)}</div>${l.before ? `<div class="lbefore small mute">${esc(l.before)}</div>` : ''}${whoLine(l)}${upLine(up, ctx.now)}${laneWork(l.closure)}${why ? `<div class="lane-refused small">${esc(why)}</div>` : ''}</div>
-    ${progress(l, ctx.now) || '<span class="lprog"></span>'}${strip(l)}${track(l.dlv)}
+      <div class="lnow small" title="${esc(l.line)}">${esc(l.line)}</div>${factLines(l)}${whoLine(l)}${upLine(up, ctx.now)}${work(l)}${why ? `<div class="lane-refused small">${esc(why)}</div>` : ''}</div>
+    ${progress(l, ctx.now) || '<span class="lprog"></span>'}${strip(l)}${track(trackOf(l))}
     <div class="rowacts">${actions(l).join(' ')}</div>
     <button class="lopen" data-act="lane-open" data-project="${esc(l.project)}" data-lane="${esc(l.name)}" aria-expanded="${!!open}" aria-controls="lx-${esc(l.name)}" aria-label="${esc(`${open ? 'Close' : 'Open'} ${l.name}`)}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
-    ${expand(l, ctx, open, pending)}</article>`;
+    ${expand(l, ctx, open)}</article>`;
 }
 /** the priority control of a queued run (index.html: a change posts /api/requeue; Runs and Lanes): re-queued at that priority, its conditions kept */
 export const prioSelect = (project, run, p, priorities) => !(priorities || []).length ? '' : `<select class="pl-prio" data-act="prio" data-project="${esc(project)}" data-run="${esc(run)}" aria-label="priority of ${esc(run)}" title="re-queue at this priority (its conditions are kept)">${priorities.map(x => `<option${x === (p ?? 'P2') ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
@@ -242,7 +259,7 @@ export function lanes(d, ctx) {
   // Waiting = the queued lanes in the order they will start (their place in the fill order; none last)
   const fill = (a, b) => (a.position ?? Infinity) - (b.position ?? Infinity);
   const groups = LANE_SHOW.filter(([k]) => show.has(k)).map(([k, w]) => { const rs = rows.filter(l => l.st.group === k); if (k === 'waiting') rs.sort(fill);
-    return !rs.length ? '' : `<section class="lgroup g-${k}" aria-labelledby="lg-${k}"><h2 class="lgh" id="lg-${k}">${esc(w)} <b>${rs.length}</b></h2>${rs.map(l => row(l, ctx, k === 'waiting' ? upOf(d, l) : null, !!d.backlog?.pending)).join('')}</section>`; }).join('');
+    return !rs.length ? '' : `<section class="lgroup g-${k}" aria-labelledby="lg-${k}"><h2 class="lgh" id="lg-${k}">${esc(w)} <b>${rs.length}</b></h2>${rs.map(l => row(l, ctx, k === 'waiting' ? upOf(d, l) : null)).join('')}</section>`; }).join('');
   const link = ([k, w]) => `<button class="lnk" data-act="lane-show" data-show="${k}" aria-pressed="${show.has(k)}">${esc(w)} <b>${n(k)}</b></button>`;
   const help = `<details class="lhelp"><summary aria-label="About this list">?</summary><div class="small">Lanes come from LANE records only (no folder scan). A lane's line says what it is doing, why, and who moves it next, whatever executor owns its runs. <b>Needs you</b> holds only the lanes an Inbox row names; <b>Old</b> = finished before today, or idle too long. <b>Waiting</b> = the lanes that wait to start or go on, the queued ones in the order they start. <b>At another home</b> = another home's lanes not yet on main: they run there, never here (those on main are under Old). The beads are the lane's runs, oldest first (joined = a hand-off, a gap = a fresh start, "!" = an open question); the pips are done → PR → merged (→ installed, for a project that installs). Dropped work (the owner gave it up) reads dropped and sits under Done today / Old, never To land. Hover any of them for its words.</div></details>`;
   return `${backlogLine(d.backlog)}
