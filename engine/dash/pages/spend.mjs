@@ -109,12 +109,12 @@ function checkinsView(p) {
      <span class="mute small">% of week per day</span><div><b>${pct2(c.pct_per_day)}</b></div></div>` : '<div class="small mute">No check-in with measured usage in this window.</div>'}</section>`;
 }
 // the tokens behind the numbers: the account (every Claude session since the reset) vs the runs Norn started, the rolling and 24 h
-// windows, the four token types, Codex and other providers apart, the scale (cache reads per 1 % of the week) and what was counted
+// windows, the four token types, Codex and other providers apart, the scale (list-price $ per 1 % of the week) and what was counted
 function tokensView(p, ctx, u) {
   const t = p.totals, k = p.calib, sec = p.secondary, A = p.account, hp = p.headline ? p.headline.pct : t.claude.pct, rf = ctx.refresh || {}, out = A ? A.outside : null;
   const acctRows = A ? `<span class="mute small">account, since the weekly reset</span><div class="mono"><b>${ofWeek(A.pct)}</b> <span class="small mute">every Claude session on your account</span> · ${int(A.messages)} messages · ${mTok(A.cache_read)} cache read · <span class="mute">cache age ${fmtS(A.age_s)}: counted ${esc(fmtTime(A.at, ctx.now))}${rf.running ? ', refreshing' : ''}</span></div>
      <span class="mute small">runs Norn started</span><div class="mono">${ofWeek(t.claude.pct)} · ${plural(t.claude.runs, 'run')}</div>
-     <span class="mute small">outside runs (interactive)</span><div class="mono"><b>${ofWeek(out.pct)}</b> · ${mTok(out.cache_read)} cache read${out.clamped ? ` <span class="small">(reads 0: Norn's runs count ${out.raw_pct.toFixed(2)} % more than the account shows)</span>` : ''}</div>`
+     <span class="mute small">outside runs (interactive)</span><div class="mono"><b>${ofWeek(out.pct)}</b> · ${$usd(out.usd)} at list price${out.clamped ? ` <span class="small">(reads 0: Norn's runs count ${out.raw_pct.toFixed(2)} % more than the account shows)</span>` : ''}</div>`
     : `<span class="mute small">account: n/a</span><div class="small mute">${rf.running ? 'counting your whole account (the first count reads every Claude session file: minutes)' : 'this provider has no account-wide count'}</div>`;
   const secRows = sec ? `<span class="mute small">rolling ${sec.rolling.days} days</span><div class="mono" id="spend-rolling">${ofWeek(sec.rolling.pct)} · ${plural(sec.rolling.runs, 'run')} · ${mTok(sec.rolling.cache_read)} cache read</div>
      <span class="mute small">last 24 h</span><div class="mono" id="spend-24h-tok">${ofWeek(sec.last24h.pct)} · ${plural(sec.last24h.runs, 'run')} · ${mTok(sec.last24h.cache_read)} cache read</div>` : '';
@@ -124,8 +124,8 @@ function tokensView(p, ctx, u) {
      <span class="mute small">Codex tokens</span><div class="mono">${plural(t.codex.runs, 'run')} · ${mTok(t.codex.tokens)} tokens <span class="small mute">(own plan: not in the Claude %)</span></div>
      <span class="mute small">other providers</span><div class="mono">${plural(t.provider.runs, 'run')} · ${mTok(t.provider.tokens)} tokens <span class="small mute">(your own API keys: not in the Claude %)</span></div>
      <span class="mute small">not measured</span><div class="small">${plural(t.unmeasured, 'run')}</div>
-     <span class="mute small">scale</span><div class="small">${fin(k.cacheR_per_pct) ? `${mTok(k.cacheR_per_pct)} cache-read tokens = 1 % of your week` : 'not set: enter the % from your claude.ai usage page in Settings > Usage calibration (or norn calib --pct N)'}
-       <div class="mute">in cache reads: 1 input = ${k.weights.input}, 1 output = ${k.weights.output}, 1 cache write = ${k.weights.cache_create_1h} (1 h) / ${k.weights.cache_create_5m} (5 min)${fin(k.mix) ? ` · this window: 1 token = ${k.mix.toFixed(3)} cache reads` : ''}</div></div>
+     <span class="mute small">scale</span><div class="small">${fin(k.usd_per_pct) ? `${$usd(k.usd_per_pct)} at list price = 1 % of your week` : 'not set: enter the % from your claude.ai usage page in Settings > Usage calibration (or norn calib --pct N)'}
+       <div class="mute">each token at its model's list price for its type (input, output, cache read, 5-min / 1-h cache write)${fin(t.claude.usd) ? ` · the runs Norn started: ${$usd(t.claude.usd)}` : ''}</div></div>
      <span class="mute small">counted</span><div class="small mute">${plural(p.cost.runs, 'run')} in ${p.cost.ms.toFixed(1)} ms · ${mTok(p.cost.bytesRead)} bytes of session files read</div></div></section>`;
 }
 // META-GUARD R1 item 2: where the week's tokens went - per lane + stage, how the runs ended, merged, tokens per merged branch

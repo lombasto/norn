@@ -358,6 +358,29 @@ test('usage priced: a live reading is the calibration point (its % + the spend s
   assert.equal(weeklyCalib(wkBudget(now - 60000), { live }, now).src, 'budget', 'an owner reading newer than the live one wins');
 });
 
+// MAIL-b-324 / DEC-a-882: the usage guard takes the live reading as the week when it is newer than STATUS.md, else STATUS's priced estimate
+test("usage guard: a live reading newer than STATUS.md is the week's reading; older, stale or none, STATUS's estimate", () => {
+  const t = tmp('meta-guard-live-'), sf = path.join(t, 'STATUS.md'), spec = l => ({ budget: { weekly_stop_pct: 95 }, statusFile: sf, ...(l === undefined ? {} : { live: l }) });
+  const reading = (pct, ms) => ({ seven_day_pct: pct, resets_at_utc: null, at_utc: new Date(ms).toISOString() }), q = (s, now) => usageRefusal(s, t, { rate: false, now });
+  fs.writeFileSync(sf, '- estimated weekly now ~50.0 % (calib 40 %)\n');
+  const written = fs.statSync(sf).mtimeMs;
+  assert.equal(q(spec(null)), null, 'no live reading: STATUS 50 %');
+  assert.equal(q(spec(reading(96, written + 60000))), 'weekly 96.0 % >= guard 95 %', 'newer than STATUS: the live reading');
+  assert.equal(q(spec(reading(96, written - 60000))), null, 'older than STATUS: STATUS already counts it');
+  fs.writeFileSync(sf, '- estimated weekly now ~97.0 %\n');
+  const w2 = fs.statSync(sf).mtimeMs;
+  assert.equal(q(spec(reading(20, w2 + 60000))), null, 'a newer live 20 % lifts a STATUS 97 %');
+  assert.equal(q(spec(null)), 'weekly 97.0 % >= guard 95 %');
+  // no spec.live: the file the dashboard chat writes (liveFile(metaRoot())), under 30 min old
+  const root = tmp('meta-guard-root-'), lf = path.join(root, 'local', 'live-usage.json'), was = process.env.META_ROOT;
+  fs.mkdirSync(path.dirname(lf), { recursive: true }); fs.writeFileSync(lf, JSON.stringify(reading(20, w2 + 60000)));
+  try {
+    process.env.META_ROOT = root;
+    assert.equal(q(spec(), w2 + 2 * 60000), null, 'the live file read: 20 %');
+    assert.equal(q(spec(), w2 + 32 * 60000), 'weekly 97.0 % >= guard 95 %', 'the live file 30 min old: STATUS');
+  } finally { if (was === undefined) delete process.env.META_ROOT; else process.env.META_ROOT = was; }
+});
+
 // META-GTP-FED-2 piece 2: node runs' Claude usage counts in the home guard. The home fill imports node runs into <state>/fed-cache.json
 // (a full rewrite per import); every node run's end carries node_usage { tokens, cache_read }. Kill criterion: the estimate moves by
 // EXACTLY a node run's priced cache_read / usd_per_pct - never 0, never twice. usage-priced S1: a node run has no model and no token

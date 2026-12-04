@@ -1089,9 +1089,9 @@ export function createDashboard(o) {
     const laneRow = new Map(running.map(l => [`${l.project}|${l.run}`, l]));
     running = live.filter(n => isCodex(n) || isClaude(n)).map(n => laneRow.get(`${n.project}|${n.id}`)
       ?? { name: n.lane ?? n.id, id: null, state: null, data: {}, run: n.id, dwarf: n.dwarf ?? null, kind_word: n.kind_word ?? null, executor: n.executor ?? null, run_state: 'running', text: 'running', project: n.project });
-    const perPct = m.cacheR_per_pct || null;
+    // burn30 = cache tokens of the last 30 min with no model or token split: no list price, so no %/h (usage-priced S1; priced burn: S2)
     const burners = tree.flatMap(n => [n, ...(n.children || [])]).filter(n => n.burn30 > 0)
-      .map(n => ({ id: n.id, project: n.project, lane: n.lane ?? null, burn30: n.burn30, pct_per_h: perPct ? Math.round((n.burn30 * 2 / perPct) * 100) / 100 : null }))
+      .map(n => ({ id: n.id, project: n.project, lane: n.lane ?? null, burn30: n.burn30 }))
       .sort((a, b) => b.burn30 - a.burn30).slice(0, 5);
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needsYou(needs), needs,
       running: { ...claudePool(live.filter(isClaude).map(n => n.stage), m), codex: { n: codex, cap: m.max_codex ?? null }, lanes: running },
@@ -1180,15 +1180,15 @@ export function createDashboard(o) {
     const key = ps.map(p => p.name).join(',') + '|' + days, hit = costViews.get(key);
     if (hit && Date.now() - hit.at < USAGE_TICK_MS) return { ...hit.v, cached: true };
     // the headline window is the current weekly window: the budget's one reset key (local/budget.json reset) -> now (META-OPS-R2)
-    const t0 = process.hrtime.bigint(), B = policyOf(ps[0]), perPct = B.cacheR_per_pct ?? null, resetAt = parseReset(B.reset);
+    const t0 = process.hrtime.bigint(), B = policyOf(ps[0]), perPct = B.usd_per_pct ?? null, resetAt = parseReset(B.reset);
     const now = Date.now(), resetMs = Date.parse(resetAt ?? ''), since = Number.isFinite(resetMs) ? weekStart(resetMs, now) : null;
     const account = since === null || !acct.data ? null : accountUsage('claude', { ...acct.data, since, now });   // provider of the runs headline: Claude
     accountKick();
-    const parts = ps.map(p => costRollup(runsOf(stCached(p)), { project: p.name, now, days, resetAt, cacheRPerPct: perPct, projectsDir, codexDir, cache: costTail, memo: costMemo, account }));
+    const parts = ps.map(p => costRollup(runsOf(stCached(p)), { project: p.name, now, days, resetAt, usdPerPct: perPct, projectsDir, codexDir, cache: costTail, memo: costMemo, account }));
     // META-GUARD R1 item 2: where the week's tokens went (outcomes, merged = the cached deliverables rows, top 5 spenders)
     ps.forEach((p, i) => { try {
       const dl = dlvFacts(p);
-      parts[i].week = usageWeek([{ project: p.name, items: runsOf(stCached(p)), dlvs: dl }], { now, week: !!resetAt, resetAt, cacheRPerPct: perPct, projectsDir, codexDir, cache: costTail, memo: costMemo, smemo: weekMemo });
+      parts[i].week = usageWeek([{ project: p.name, items: runsOf(stCached(p)), dlvs: dl }], { now, week: !!resetAt, resetAt, usdPerPct: perPct, projectsDir, codexDir, cache: costTail, memo: costMemo, smemo: weekMemo });
     } catch (e) { parts[i].week = { error: String(e.message).slice(0, 200) }; } });
     // META-TEND P2: what each kind of work costs - per completed stage by class x executor x model x effort, same window; the Fable count
     ps.forEach((p, i) => { try { parts[i].classes = classesFor(p, now, since); } catch (e) { parts[i].classes = { error: String(e.message).slice(0, 200) }; } });
@@ -1545,7 +1545,7 @@ export function createDashboard(o) {
       rawShell: ['off', 'ask', 'on'].includes(b.chat_raw_shell) ? b.chat_raw_shell : 'off', context: { ...CONTEXT_DEFAULT, ...(b.policy?.context?.controller || {}) },
       // what the picker / /model / /effort may choose (the Settings rows' own lists: the coordinator models, and the catalogue's Claude
       // aliases that name one, so /model fable cannot reach a model the row does not offer), the usage estimate for /cost
-      choices: { models: coordinatorModels(cat), efforts: EFFORTS, alias: Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) }, perPct: b.cacheR_per_pct || null };
+      choices: { models: coordinatorModels(cat), efforts: EFFORTS, alias: Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) }, perPct: b.usd_per_pct || null };
   }
   function chatOf(p) {
     let c = chats.get(p.name);
@@ -1606,7 +1606,7 @@ export function createDashboard(o) {
     const status = { ...chatStatus(p), executor: live?.executor ?? seg?.executor ?? m.chat_executor ?? 'claude', model: pick?.model ?? dm,
       effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live?.choices ?? null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
       ctx: usageLine?.ctx ?? null, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
-      cost: chatCost(lines, { since: day.getTime(), perPct: m.cacheR_per_pct || null }) };
+      cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
     const nodes = new Map((await agents(p)).map(n => [n.id, n])), today = new Date().toDateString(), byNew = (a, b) => String(b.created).localeCompare(String(a.created));
     // + a run that just ended HANDOFF and waits for its resume verdict (handoffOf step 'ending'): the lane is not idle, it hands off
     const now = runs.filter(r => (['running', 'queued', 'claimed'].includes(r.state) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')

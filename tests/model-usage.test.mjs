@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cacheRSince, jsonCacheRSince } from '../engine/lib/usage.mjs';
+import { spendSince, jsonSpendSince } from '../engine/lib/usage.mjs';
 import { buildStatus, modelReadings } from '../engine/lib/status.mjs';
 import { parseReset } from '../engine/lib/cost.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -26,26 +26,31 @@ function fixture(recs) {
   return { t, f, state, projectsDir: path.join(t, 'p') };
 }
 const budget = (extra = {}) => ({ reset: '2026-11-04T08:00 local', usage_rate_cap_pct_per_h: 0.43, weekly_stop_pct: 95, ...extra });
-const weekly = calibMs => ({ calib_time_utc: iso(calibMs), calib_pct: 30, cacheR_per_pct: 10000000 });
+const weekly = calibMs => ({ calib_time_utc: iso(calibMs), calib_pct: 30, usd_per_pct: 2 });   // $2 per 1 % = 10M Opus 5.5 cache reads
 const fableCalib = (pct, calibMs) => ({ model_calib: { fable: { pct, time_utc: iso(calibMs) } } });
 const status = (fx, b, now) => buildStatus({ state: fx.state, project: 'demo', budget: b, projectsDir: fx.projectsDir, usageJson: {}, now: new Date(now) });
 const line = (txt, re) => { const m = txt.split('\r\n').find(l => re.test(l)); assert.ok(m, `no ${re} in\n${txt}`); return m; };
 
-test('(a) cacheRSince sums byFamily; a v1 cache file is rebuilt, never read; result JSONs split by modelUsage', () => {
+test('(a) spendSince sums cache reads and list $ by family; a v2 cache file (no $) is rebuilt, never read; result JSONs split by modelUsage', () => {
   const now = Date.now(), fx = fixture([[now - 3 * H, 400e6, FABLE], [now - 2 * H, 300e6, OPUS], [now - H, 7e6, '<synthetic>'], [now - H / 2, 5e6, undefined]]);
-  const cacheFile = path.join(fx.t, 'usage-cache.json'), size = fs.statSync(fx.f).size;
-  fs.writeFileSync(cacheFile, JSON.stringify({ v: 1, files: { [fx.f]: { offset: size, entries: [[now - H, 'old:', 999]] } } }));   // a v1 cache: no family
-  const r = cacheRSince(fx.projectsDir, now - 4 * H, { cacheFile });
+  const cacheFile = path.join(fx.t, 'usage-cache.json'), size = fs.statSync(fx.f).size, c2 = x => Math.round(x * 100) / 100;
+  fs.writeFileSync(cacheFile, JSON.stringify({ v: 2, files: { [fx.f]: { offset: size, entries: [[now - H, 'old:', 999, 'opus']] } } }));   // a v2 cache: no $
+  const r = spendSince(fx.projectsDir, now - 4 * H, { cacheFile });
   assert.equal(r.cr, 712e6);
   assert.deepEqual(r.byFamily, { fable: 400e6, opus: 300e6 }, 'a synthetic or unrecorded model counts in cr only');
-  assert.equal(r.bytesRead, size, 'the v1 cache was not read: the file was parsed from 0');
-  assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).v, 2);
-  assert.deepEqual(cacheRSince(fx.projectsDir, now - 4 * H, { cacheFile, until: now - 2 * H }).byFamily, { fable: 400e6 }, 'until is exclusive');
+  // $0.2 / M cache reads on Fable 5.2 and Opus 5.5; a synthetic or unrecorded model at the table's default (Opus 5.5)
+  assert.deepEqual([c2(r.usd), c2(r.usdByFamily.fable), c2(r.usdByFamily.opus)], [142.4, 80, 60]);
+  assert.equal(r.bytesRead, size, 'the v2 cache was not read: the file was parsed from 0');
+  assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).v, 3);
+  assert.deepEqual(spendSince(fx.projectsDir, now - 4 * H, { cacheFile, until: now - 2 * H }).byFamily, { fable: 400e6 }, 'until is exclusive');
   const j = path.join(fx.t, 'ck');
   fs.mkdirSync(j);
-  fs.writeFileSync(path.join(j, 'ck-1.json'), JSON.stringify({ usage: { cache_read_input_tokens: 9 }, modelUsage: { [OPUS]: { cacheReadInputTokens: 6 }, 'claude-sonnet-5-5': { cacheReadInputTokens: 3 } } }));
-  fs.writeFileSync(path.join(j, 'ck-2.json'), JSON.stringify({ usage: { cache_read_input_tokens: 4 } }));
-  assert.deepEqual(jsonCacheRSince([path.join(j, 'ck-*.json')], 0), { cr: 13, byFamily: { opus: 6, sonnet: 3 } });
+  fs.writeFileSync(path.join(j, 'ck-1.json'), JSON.stringify({ usage: { cache_read_input_tokens: 9e6 }, modelUsage: { [OPUS]: { cacheReadInputTokens: 6e6 }, 'claude-sonnet-5-5': { cacheReadInputTokens: 3e6 } } }));
+  fs.writeFileSync(path.join(j, 'ck-2.json'), JSON.stringify({ usage: { cache_read_input_tokens: 4e6 } }));
+  const js = jsonSpendSince([path.join(j, 'ck-*.json')], 0);
+  assert.deepEqual([js.cr, js.byFamily], [13e6, { opus: 6e6, sonnet: 3e6 }]);
+  // each modelUsage model at its own price (Opus 5.5 $0.2, Sonnet 5.5 $0.1 / M cache reads); no modelUsage = the default model
+  assert.deepEqual([c2(js.usd), c2(js.usdByFamily.opus), c2(js.usdByFamily.sonnet)], [2.3, 1.2, 0.3]);
 });
 
 test('(b) Fable calibrated at 40 % with 400M Fable cache reads in [week start, T) = 10M per 1 %; 50M more after T reads ~45.0 %', () => {
