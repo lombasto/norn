@@ -16,8 +16,8 @@
 .lgh+.lrow{border-top:0}.lrow:hover{background:var(--zebra)}.lrow:has(>.lopen[aria-expanded=true]){background:var(--soft)}
 .lmain{min-width:0}.lhead{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline;min-width:0}.lrow .lname{font-size:14.5px;font-weight:650;overflow-wrap:anywhere}
 .lwork{margin-top:2px;overflow-wrap:anywhere}   /* run-closure S4: where the lane's work is (closure mark + words) */
-.ltype{color:var(--mute)}.waits{padding:0 6px;border:1px solid var(--line);border-radius:6px;color:var(--mute);white-space:nowrap}
-.lnow{margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}.lane-refused{color:var(--bad);margin-top:3px;white-space:normal}
+.ltype{color:var(--mute)}
+.lnow{margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}.lbefore{margin-top:1px;overflow-wrap:anywhere}   /* the run before the subject's and where its work is: wraps, never scrolls */.lane-refused{color:var(--bad);margin-top:3px;white-space:normal}
 /* the state tile and the beads: the shape in currentColor on its token's tint */
 .ltile,.bd{display:inline-grid;place-items:center;flex:none;color:var(--mute);background:var(--soft)}
 .ltile{width:32px;height:32px;border-radius:6px}.ltile svg{width:18px;height:18px}
@@ -77,13 +77,13 @@ details.lane-overlap>summary::after{content:' \25B8'}details.lane-overlap[open]>
   .lrow:has(>.lopen[aria-expanded=true])>.ltrack{display:none}.lstory{gap:2px 10px}
 }
 /* Norn look: square corners, the woven panel frame stays on the group (theme in the frame + style only) */
-:root.norn .lgroup,:root.norn .ltile,:root.norn .bd,:root.norn .pace,:root.norn .waits,:root.norn .ebar,:root.norn .fl-run,:root.norn .lhelp>summary,:root.norn .lhelp>div,:root.norn .lrow .rowacts a.btn{border-radius:0}
+:root.norn .lgroup,:root.norn .ltile,:root.norn .bd,:root.norn .pace,:root.norn .ebar,:root.norn .fl-run,:root.norn .lhelp>summary,:root.norn .lhelp>div,:root.norn .lrow .rowacts a.btn{border-radius:0}
 :root.norn .ltrack i{border-radius:0}:root.norn .lgh{font-family:var(--pix);font-weight:400}
 /* fair-slots item 3: a lane run's priority + fill position (pages/lanes.mjs prioChip) in the row head; the default P2 is faded */
 .chip.prio{font-family:ui-monospace,Consolas,monospace;box-shadow:inset 0 0 0 1px var(--line)}.chip.prio.dflt{opacity:.6;font-style:italic}
-/* lane-outputs: what happens next under the now line; the lane's details inside its open row and a notes file opened in place */
+/* lane-outputs: the lane's details inside its open row (the run's last summary line, the work its CLI cut off) and a notes file opened in place */
 .lane-up{margin-top:2px;overflow-wrap:anywhere}.lhead .pl-prio{font-size:12px;padding:0 2px;max-width:56px}
-.lane-next{margin-top:3px;display:flex;flex-wrap:wrap;gap:4px}.lane-next .chip{white-space:normal}.lane-status{margin-top:2px;max-width:46ch;overflow-wrap:anywhere}button.chip.lnk{cursor:pointer;border:0;font:inherit}
+.lane-status{margin-top:2px;max-width:46ch;overflow-wrap:anywhere}.lane-cut{margin-top:3px}.lane-cut .chip{white-space:normal}
 .lane-det{min-width:0;overflow-wrap:anywhere;margin-top:10px;padding-top:4px;border-top:1px solid var(--line)}.lane-det h4{margin:12px 0 4px;font-size:13px}.lane-det ul{margin:0;padding-left:18px}.lane-det li{margin:2px 0}.lane-files li.on{font-weight:600}.lane-find{border-left:3px solid var(--accent);padding-left:10px}.lane-find table,.fileview .md table{display:block;overflow-x:auto;max-width:100%}
 .fileview{margin-top:12px;min-width:0}.fileview-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px}.fileview-head .inspath{flex:1;min-width:0;overflow-wrap:anywhere}.fileview-img{max-width:100%;height:auto;display:block}.fileview .md pre{overflow-x:auto;max-width:100%}.fileview-src{max-height:70vh;overflow:auto}
 /* the Branches / Worktrees sub-views (pages/lanes.mjs branchesPart): one table, a card per row under 700 px */

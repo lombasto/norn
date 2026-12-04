@@ -17,7 +17,8 @@ import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
 import { timeServer, timeProcess } from '../lib/codetime.mjs';
 import { sessionProcess, inSession } from '../lib/codetimerun.mjs';
-import { readSources, runMigration, migrateMachine, MigrationError, planRunBase } from '../lib/migrate.mjs';
+import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, migratePlaces } from '../lib/migrate.mjs';
+import { storedFindings } from '../lib/advisory.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
 import { loadPlan, formatPlan } from '../lib/plan.mjs';
@@ -296,16 +297,26 @@ function answerEach(state, f, pos, by, vpaths, out, err) {
   return 0;
 }
 
-const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]';
+const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]';
 function migrateCmd(argv, env, out, err) {
   const f = {};
   try {
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i], name = a.replace(/^--/, '');
-      if (name === 'dry-run' || name === 'run-base') { f[name] = true; continue; }
+      if (name === 'dry-run' || name === 'run-base' || name === 'places') { f[name] = true; continue; }
       if (!a.startsWith('--') || !['src', 'decisions', 'state', 'budget-out', 'project-out', 'project', 'now', 'machine'].includes(name)) throw new MigrationError(`unknown argument ${a}`);
       if (i + 1 >= argv.length) throw new MigrationError(`${a} needs a value`);
       f[name] = argv[++i];
+    }
+    if (f.places) {   // doc-findings-view S2: the stored findings of one project to `places` (a second run changes nothing)
+      const other = Object.keys(f).filter(k => !['places', 'dry-run', 'state'].includes(k));
+      if (other.length) throw new MigrationError(`--${other[0]} is not a --places flag`);
+      const state = f.state || env.META_STATE;
+      if (!state) throw new MigrationError('no state dir: pass --state <dir> or set META_STATE');
+      const res = migratePlaces(state, { dryRun: !!f['dry-run'] }), dry = f['dry-run'] ? ' (dry run)' : '';
+      for (const x of res) out(`${fwd(x.file)}: ${x.deleted ? 'deleted (the next scan writes it)' : `${x.changed} finding${x.changed === 1 ? '' : 's'} ${f['dry-run'] ? 'to rewrite' : 'rewritten'}`}${dry}`);
+      out(`places: ${res.reduce((n, x) => n + x.changed, 0)} finding(s) of the old form${f['dry-run'] ? ' would be' : ''} rewritten${dry}`);
+      return 0;
     }
     if (f['run-base']) {   // run-closure S3 (S1's planRunBase): the start commit of the ended runs of the last 30 days, from a recorded Done-check base only
       const other = Object.keys(f).filter(k => !['run-base', 'dry-run', 'state', 'now'].includes(k));
@@ -2119,7 +2130,7 @@ function fixCmd(argv, env, out, err) {
     if (!plan.next) { out(`${id}: nothing to start (${plan.live ? `fixer run ${plan.live} is ${items[plan.live]?.state}` : d.state !== 'active' ? `the directive is ${d.state}` : plan.left.length ? `${plan.left.length} left: the tap approved ${plan.approved} run(s), all ran` : 'every finding taken'})`); return 0; }
     const ff = findingsFile(state, id);
     if (!fs.existsSync(ff)) throw new RunError(`${id}: no findings file yet (${ff.replace(/\\/g, '/')}): the dashboard writes it when it draws the guard view`);
-    const kept = new Map(readJsonFile(ff).rows.map(r => [r.id, r])), rows = plan.next.map(x => kept.get(x)).filter(Boolean);
+    const kept = new Map(storedFindings(readJsonFile(ff).rows, path.basename(ff)).map(r => [r.id, r])), rows = plan.next.map(x => kept.get(x)).filter(Boolean);
     if (!rows.length) throw new RunError(`${id}: none of the next batch's ids is in ${path.basename(ff)}`);
     const dec = items[d.data.fixall], stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
     const notes = path.join(fixerDir(state), `${id}-${stamp}.md`), brief = notes.replace(/\.md$/, '.brief.md');

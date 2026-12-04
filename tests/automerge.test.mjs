@@ -13,7 +13,6 @@ import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { record, fold, readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { deliverablesView, formatDeliverable, askDeliverable, AUTO_FILE } from '../engine/lib/deliverables.mjs';
 import { whyNotMerged } from '../engine/lib/dlvwhy.mjs';
-import { laneNext } from '../engine/lib/laneout.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
 import { checksAnswer, run } from './helpers/gh-checks.mjs';
@@ -104,6 +103,9 @@ test('merge-land: a draft is left alone; the policy off asks nothing; a PR GitHu
   // the project's policy on (the default): openProjectPrs asks
   fg.prs.set('feat/a', { url: URL41, number: 41, isDraft: false, autoMergeRequest: null });
   assert.equal(openProjectPrs(b.P, { wt: b.wt, branches: ['feat/a'], git: b.git, gh: fg.gh, door: null })[0].auto, 'on'); assert.equal(fg.merges().length, 1);
+  // land-waits round 2: GitHub's auto-merge on after Norn's own ask (GitHub armed it instead of merging): taken back, then asked
+  fg.prs.set('feat/a', { url: URL41, number: 41, isDraft: false, autoMergeRequest: { enabledAt: '2026-12-04T06:01:15Z' } });
+  assert.equal(land(b, fg.gh).auto, 'on'); assert.deepEqual(fg.merges().slice(1), [['pr', 'merge', URL41, '--disable-auto'], ['pr', 'merge', URL41, '--auto', '--merge', '--match-head-commit', b.f.tip]]);
 });
 
 test('a refusal never fails merge-land; it is kept with its words, shown on the row and in the listing, not retried by the tick, retried on a new head', () => {
@@ -166,24 +168,25 @@ test('the tick turns auto-merge on for a ready PR without it (a draft marked rea
   const t = autoMergeOpen(state, { project: {}, gh: fg.gh });
   assert.deepEqual(t.map(x => [x.dlv, x.auto]), [[id, 'on']]); assert.deepEqual(fg.merges(), [['pr', 'merge', url, '--auto', '--merge', '--match-head-commit', 'h1']]);
   assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), [], 'not again for the same head');
-  cache({ auto: true, head: 'h2' });
-  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), [], 'GitHub already has it on'); assert.equal(fg.merges().length, 1);
+  // land-waits round 2: GitHub answers auto-merge on after that ask (it armed instead of merging) and h2 is pushed: taken back, h2 judged
+  cache({ auto: true, head: 'h2' }); fg.o.head = 'h2';
+  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }).map(x => [x.dlv, x.auto]), [[id, 'held'], [id, 'on']]);
+  assert.deepEqual(fg.merges().slice(1), [['pr', 'merge', url, '--disable-auto'], ['pr', 'merge', url, '--auto', '--merge', '--match-head-commit', 'h2']]);
+  fs.rmSync(path.join(state, AUTO_FILE)); cache({ auto: true, head: 'h2' });
+  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), [], 'auto-merge a person turned on: left alone'); assert.equal(fg.merges().length, 3);
   cache({ state: 'MERGED', head: 'h3' });
   assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), []);
   // an answer from before this stage (no draft field) is not acted on: it is asked again first
   fs.writeFileSync(path.join(state, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date().toISOString(), state: 'OPEN' } }));
-  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), []); assert.equal(fg.merges().length, 1);
+  assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), []); assert.equal(fg.merges().length, 3);
 });
 
-test('the words of an open PR by auto-merge state: merges when its checks pass (no owner need), refused, draft, off', () => {
+// the lane's words for its open PR (merges when its checks pass, or waits for your approval) are tests/lane-state.test.mjs's rows
+test('the words of an open PR by auto-merge state: merges when its checks pass, draft, awaiting approval', () => {
   const row = pr => ({ id: 'DLV-2', state: 'done', record_state: 'open', lane: 'a', branch: 'norn/a', pr: { url: 'u', number: 9, state: 'open', ...pr } });
   assert.deepEqual(whyNotMerged(row({ auto: true })), { kind: 'pr', text: 'PR #9 open: merges when its checks pass', warn: false, url: 'u' });
   assert.equal(whyNotMerged(row({ draft: true })).text, 'PR #9 open (draft), awaiting approval');
   assert.equal(whyNotMerged(row({})).text, 'PR #9 open, awaiting approval');
-  assert.deepEqual(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'open', auto: true }] }), { key: 'merge', words: 'PR #9 merges when its checks pass', cls: 'idle' });
-  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'open', refused: 'not allowed' }] }).words, 'PR #9 awaiting your approval (auto-merge refused: not allowed)');
-  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'open', draft: true }] }).words, 'PR #9 awaiting your approval (draft)');
-  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'open' }] }).cls, 'needs');
 });
 
 test('a stuck PR with auto-merge on: its question says the checks have not passed; the young open one is refused in the words of auto-merge', () => {

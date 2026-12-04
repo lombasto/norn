@@ -11,9 +11,10 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 
 const STALL_MS = 1000;
-/** stall every read (sync or promise) of a path for which hit(path) is true; returns the undo */
+/** stall every read (sync or promise) of a path for which hit(path) is true; returns the undo. dash-speed S5: a log is read by the
+ * dashboard's state store (livestate.mjs: fs.promises.open, then the appended bytes), so the promise open stalls too */
 function stallReads(hit) {
-  const sync = fs.readFileSync, prom = fs.promises.readFile, n = { sync: 0, async: 0 };
+  const sync = fs.readFileSync, prom = fs.promises.readFile, open = fs.promises.open, n = { sync: 0, async: 0 };
   const is = p => typeof p === 'string' && hit(path.resolve(p));
   fs.readFileSync = function (p, ...a) {
     if (is(p)) { n.sync++; const end = Date.now() + STALL_MS; while (Date.now() < end) { /* a blocked syscall */ } }
@@ -23,7 +24,11 @@ function stallReads(hit) {
     if (is(p)) { n.async++; await new Promise(r => setTimeout(r, STALL_MS)); }
     return prom.call(this, p, ...a);
   };
-  return { n, undo: () => { fs.readFileSync = sync; fs.promises.readFile = prom; } };
+  fs.promises.open = async function (p, ...a) {
+    if (is(p)) { n.async++; await new Promise(r => setTimeout(r, STALL_MS)); }
+    return open.call(this, p, ...a);
+  };
+  return { n, undo: () => { fs.readFileSync = sync; fs.promises.readFile = prom; fs.promises.open = open; } };
 }
 
 const CASES = [

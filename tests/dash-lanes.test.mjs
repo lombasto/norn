@@ -1,4 +1,4 @@
-// The Lanes page: the board groups of the rows, newest first in a group, the filter chips (URL), one-tap
+// The Lanes page: the server's rows (each carries lanestate.mjs's answer, check 3), newest first, the filter chips (URL), one-tap
 // Archive with Undo, and the owner's archive that "did not take effect" (a guard refusal wiped by the next live re-render).
 // Sandbox only: the shared dash fixture (temp dirs), fixture git repos and a private headless browser.
 import test from 'node:test';
@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { lanesView, sortLanes, boardOf } from '../engine/lib/lanes.mjs';
+import { laneRows, sortLanes } from '../engine/lib/lanes.mjs';
+import { laneWorld, laneSnap, laneState, stateLine } from '../engine/lib/lanestate.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -33,6 +34,66 @@ test('lane-live-work C1/C2: the Lanes API and track name an older merged deliver
     const queued = await row(); assert.equal(queued.run_state, 'queued');
     assert.equal(queued.dlv.step, null); assert.equal(queued.dlv.last, `last delivery ${d} merged, PR #51`);
     const html = track(queued.dlv); assert.doesNotMatch(html, /<i class="on/); assert.match(html, new RegExp(`title="last delivery ${d} merged, PR #51"`));
+  } finally { await f.done(); }
+});
+
+// dash-speed S13: the archived lanes were most of norn's /api/lanes answer; they load only when the page's Archived group is shown
+test('S13: the default /api/lanes answer leaves the archived lanes out and counts them (archived_n); ?archived=1 answers them alone', async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state;
+    for (const n of ['gone1', 'gone2']) { record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } }); record(S, { kind: 'lane', ev: 'archive', id: `L:${n}`, by: 'controller', data: {} }); }
+    const archived = Object.values(loadState(S).items).filter(i => i.kind === 'lane' && i.state === 'archived').length;
+    const d = (await f.get('/api/lanes?project=kestrel')).data;
+    assert.ok(d.lanes.length > 0, 'the default answer has the open lanes');
+    assert.ok(!d.lanes.some(l => l.state === 'archived' || ['gone1', 'gone2'].includes(l.name)), 'no archived row in the default answer');
+    assert.equal(d.archived_n, archived, 'archived_n counts the archived lanes'); assert.ok(d.backlog, 'the default answer keeps the backlog');
+    const a = (await f.get('/api/lanes?project=kestrel&archived=1')).data;
+    assert.deepEqual(Object.keys(a), ['lanes'], 'the archived answer is the rows alone');
+    assert.deepEqual(a.lanes.map(l => l.name).sort(), Object.values(loadState(S).items).filter(i => i.kind === 'lane' && i.state === 'archived').map(i => i.data.name).sort());
+    for (const l of a.lanes) { assert.equal(l.st.group, 'archived', l.name); for (const k of ['driver', 'card', 'st', 'line']) assert.ok(k in l, `${l.name} has ${k}`); }
+  } finally { await f.done(); }
+});
+
+// lane-state check 3 (notes/lane-state/PLAN.md): the server carries lanestate.mjs's one answer - each row's st is laneState over the
+// same files, its line stateLine(st) - and no row keeps a field the old lane words had. The rules themselves are tests/lane-state.test.mjs's
+const GONE = ['text', 'handoff', 'ended', 'rule', 'path', 'outcome', 'ruled', 'waits', 'land', 'pr', 'shipped', 'dropped', 'says', 'next', 'status_line', 'asks_open', 'cutoff', 'not_queued', 'needs', 'board'];
+test('check 3 over the server: each /api/lanes row\'s st is laneState over the same files, its line stateLine(st); no gone field', async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, R = e => record(S, e);
+    for (const n of ['fresh', 'parkd', 'gone', 'mine']) R({ kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });
+    R({ kind: 'lane', ev: 'park', id: 'L:parkd', by: 'controller', data: { why: 'owner call' } });
+    R({ kind: 'lane', ev: 'archive', id: 'L:gone', by: 'controller', data: {} });
+    const run = R({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'mine' } }).id;
+    R({ kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'stopped', why: 'needs a call' } });
+    const q = R({ kind: 'question', ev: 'create', by: 'controller', data: { title: 'which door', lane: 'mine', owner_only: true, options: [{ key: 'a', text: 'left' }, { key: 'b', text: 'right' }] } }).id;
+    const rows = [...(await f.get('/api/lanes?project=kestrel')).data.lanes, ...(await f.get('/api/lanes?project=kestrel&archived=1')).data.lanes], by = n => rows.find(l => l.name === n);
+    // the world from the same files a moment later; its needs are the lanes' open questions, as the Inbox's lane rows are here (gen,
+    // parked by its Q-1 that blocks it, and mine)
+    const w = laneWorld(S, { now: Date.now() }), pick = st => ({ state: st.state, reason: st.reason, who: st.who, group: st.group, acts: st.acts }), names = ['gen', 'seabed', 'fresh', 'parkd', 'gone', 'mine'];
+    for (const n of names) assert.deepEqual(pick(by(n).st), pick(laneState(laneSnap(w, n))), n);
+    assert.deepEqual(Object.fromEntries(names.map(n => [n, [by(n).st.state, by(n).st.who, by(n).st.group, by(n).st.acts]])), {
+      gen: ['parked', 'the controller', 'needs', ['answer']], seabed: ['stopped', 'the controller', 'stopped', []], fresh: ['new', 'the controller', 'waiting', []],
+      parkd: ['parked', 'the controller', 'parked', []], gone: ['archived', 'nobody', 'archived', []], mine: ['waits-you', 'you', 'needs', ['answer']] });
+    assert.equal(by('fresh').st.reason, 'No run yet'); assert.equal(by('parkd').st.reason, 'Parked by the controller, indefinitely: owner call');
+    assert.match(by('seabed').st.reason, /^RUN-1 stopped: red test; /); assert.equal(by('mine').st.reason, `Waits for you: ${q} "which door"`);
+    assert.match(by('gone').st.reason, /^Archived \d{4}-\d\d-\d\d by controller: no reason given$/);
+    for (const l of rows) { assert.equal(l.line, stateLine(l.st), l.name); assert.equal(l.run, l.st.run, l.name); for (const k of GONE) assert.ok(!(k in l), `${l.name} has no ${k}`); }
+  } finally { await f.done(); }
+});
+
+test('S13: a lane\'s driver is kept until a change: the same answer twice, a new one after a records change', async () => {
+  const f = await fixture();
+  try {
+    const kept = async () => Object.fromEntries((await f.get('/api/lanes?project=kestrel')).data.lanes.map(l => [l.name, { driver: l.driver, lane_type: l.lane_type, output: l.output }]));
+    const one = await kept();
+    assert.deepEqual(await kept(), one, 'nothing changed: the same driver, type and output');
+    const dir = record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'dig the seabed deeper', via: 'chat', scope: ['seabed'] } }).id;
+    record(f.pa.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'newcomer' } });
+    const two = await kept();
+    assert.ok(two.seabed.driver.sources.some(s => s.kind === 'dir' && s.id === dir), 'the records change shows in the driver');
+    assert.ok(two.newcomer?.driver, 'a new lane has its driver');
   } finally { await f.done(); }
 });
 
@@ -100,31 +161,24 @@ test('the browser: a lane row\'s Feed opens its run\'s live feed inside the row 
   } finally { await pg.close(); await f.done(); }
 });
 
-test('lanesView + boardOf: running, stopped, waiting, done today, archived, parked; ended and at; sortLanes is newest first', () => {
+test('laneRows: at (a live run\'s start, else since when the state holds), an archived lane only with all; sortLanes is newest first', () => {
   const s = mkTmp('rm19-lanes-');
-  for (const n of ['run', 'stop', 'idle', 'fin', 'gone', 'parkd']) record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });
+  for (const n of ['run', 'stop', 'idle', 'gone']) record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });
   record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'stop' } });
   record(s, { kind: 'run', ev: 'end', id: 'RUN-1', by: 'launcher', data: { exit: 0, outcome: 'stopped', why: 'red' } });
-  record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'fin' } });
-  record(s, { kind: 'run', ev: 'end', id: 'RUN-2', by: 'launcher', data: { exit: 0, outcome: 'done' } });
   record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'run' } });
   record(s, { kind: 'lane', ev: 'archive', id: 'L:gone', by: 'controller', data: {} });
-  record(s, { kind: 'lane', ev: 'park', id: 'L:parkd', by: 'controller', data: { why: 'owner call' } });
-  const st = loadState(s), v = lanesView(st, { all: true }), by = n => v.find(l => l.name === n);
-  assert.deepEqual(Object.fromEntries(v.map(l => [l.name, boardOf({ ...l, needs: 0 })])), { run: 'running', stop: 'stopped', idle: 'waiting', fin: 'today', gone: 'archived', parkd: 'parked' });
-  const fin = by('fin');
-  assert.equal(fin.ended, st.items['RUN-2'].history.findLast(h => h.ev === 'end').ts); assert.equal(fin.at, fin.ended, 'an ended lane sorts by its end');
-  assert.equal(by('run').at, st.items['RUN-3'].created, 'a live lane sorts by the start of its run');
-  assert.equal(boardOf({ ...fin, needs: 0 }, Date.now() + 3 * 864e5), 'old', 'done before today: Old');
-  assert.deepEqual(lanesView(st).map(l => l.name).sort(), ['fin', 'idle', 'parkd', 'run', 'stop'], 'without all: no archived lane');
+  const st = loadState(s), v = laneRows(laneWorld(s), { all: true }), by = n => v.find(l => l.name === n);
+  assert.equal(by('stop').at, by('stop').st.since, 'an ended lane sorts by since when its state holds');
+  assert.equal(by('run').at, st.items['RUN-2'].created, 'a live lane sorts by the start of its run');
+  assert.deepEqual(laneRows(laneWorld(s)).map(l => l.name).sort(), ['idle', 'run', 'stop'], 'without all: no archived lane');
   const rows = [{ name: 'd1', at: '2026-01-01' }, { name: 'a', at: '2026-12-01' }, { name: 'd2', at: '2026-02-01' }, { name: 'r', at: '2025-01-01' }];
   assert.deepEqual(sortLanes(rows).map(r => r.name), ['a', 'd2', 'd1', 'r']);
 });
 
-// fair-slots items 2 + 3 (owner 2026-11-19): a lane whose build is DONE and whose MERGE waits read only 'queued'; once merge-land
-// opened the PR it reads 'awaiting PR approval'. Each queued / running lane says its run's priority (none = the default P2, marked)
-// and a queued one its place in the fill order.
-test('lanesView: done - awaiting merge, awaiting PR approval; the run priority on every lane with a run (P2 default marked, live while queued / running), the fill position; who runs it', () => {
+// fair-slots item 3 (owner 2026-11-19): each queued / running lane says its run's priority (none = the default P2, marked) and a
+// queued one its place in the fill order.
+test('laneRows: the run priority on every lane with a run (P2 default marked, live while queued / running), the fill position; who runs it', () => {
   const s = mkTmp('fair-lanes-');
   for (const n of ['mrg', 'prd', 'fast', 'live', 'red']) record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });
   const run = (lane, extra = {}, outcome) => { const e = record(s, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane, ...extra } });
@@ -135,11 +189,7 @@ test('lanesView: done - awaiting merge, awaiting PR approval; the run priority o
   queue('fast', { priority: 'P1' });                                // a queued build at P1: after the P2 MERGEs (MERGE-FIRST)
   run('live', { priority: 'P0', agent: 'kestrel-implementer', model: 'claude-opus-5-5', effort: 'medium' });   // running at P0
   run('red', {}, 'stopped'); queue('red', { stage: 'MERGE' });      // the build did not finish: its queued MERGE is plain queued
-  const v = lanesView(loadState(s), { prs: { prd: { url: 'https://github.com/o/r/pull/7', number: 7 } } }), by = n => v.find(l => l.name === n);
-  assert.equal(by('mrg').land, 'awaiting-merge'); assert.equal(by('mrg').text, 'done - awaiting merge'); assert.equal(boardOf({ ...by('mrg'), needs: 0 }), 'waiting');
-  assert.equal(by('prd').land, 'awaiting-pr'); assert.equal(by('prd').text, 'awaiting PR approval: PR #7'); assert.equal(by('prd').pr.number, 7);
-  assert.equal(boardOf({ ...by('prd'), needs: 0, dlv: { step: 'pr', pr: 7 } }), 'land', 'a PR to approve: To land');
-  assert.equal(by('red').land, null); assert.equal(by('red').text, 'queued');
+  const v = laneRows(laneWorld(s)), by = n => v.find(l => l.name === n);
   assert.deepEqual(by('mrg').priority, { p: 'P2', dflt: true, live: true }, 'no priority: the default P2, marked as the default');
   assert.deepEqual(by('fast').priority, { p: 'P1', dflt: false, live: true }); assert.deepEqual(by('live').priority, { p: 'P0', dflt: false, live: true });
   assert.deepEqual(by('prd').priority, { p: 'P1', dflt: false, live: false }, 'an ended run keeps its priority (not changeable)');
@@ -148,7 +198,6 @@ test('lanesView: done - awaiting merge, awaiting PR approval; the run priority o
   // MERGE-FIRST (runs.mjs fillKey): a landing run outranks the runs of one priority level above, so the two P2 MERGEs go before the P1 build
   assert.deepEqual([by('mrg').position, by('red').position, by('fast').position], [1, 2, 3], 'the fill order: landing first (FIFO), then the P1 build');
   assert.equal(by('live').position, null, 'a running run has no queue position');
-  assert.equal(lanesView(loadState(s)).find(l => l.name === 'prd').land, null, 'no PR known: no awaiting PR approval');
 });
 
 test('the browser: the filter chips survive a live re-render and a reload (the URL); the phone has no sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {

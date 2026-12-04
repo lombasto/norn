@@ -71,7 +71,7 @@ test('norn tests check: no test file changed says so; a changed test file that r
   g('add', '-A'); g('commit', '-q', '-m', 'y');
   r = norn('check', '--base', 'HEAD~1');
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /1 changed test file\(s\), 1 advisory finding\(s\) - advisory, never a merge block/);
-  assert.match(r.stdout, /NEW tests-copy-paste tests\/y\.test\.mjs: \d+(\.\d)?% of its tokens/);
+  assert.match(r.stdout, /NEW tests-copy-paste tests\/y\.test\.mjs, tests\/y\.test\.mjs:\d+: \d+(\.\d)?% of its tokens/);
   const adv = JSON.parse(fs.readFileSync(path.join(st, 'tests', 'advisories.json'), 'utf8'));
   assert.deepEqual([adv.base, adv.files, adv.list.map(a => [a.key, a.phase, a.fix.tier])], ['HEAD~1', ['tests/y.test.mjs'], [['tests-copy-paste', 'TESTS', 'card']]]);
   assert.equal(norn('check').status, 2, 'check needs --base');
@@ -100,9 +100,10 @@ test('a pytest project: check judges a changed pytest file anywhere in the folde
   g('add', '-A'); g('commit', '-q', '-m', 'y');
   r = norn('check', '--base', 'HEAD~1');
   assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /1 changed test file\(s\), 1 advisory finding\(s\)/);
-  assert.match(r.stdout, /NEW tests-copy-paste tests\/sub\/test_y\.py: \d+(\.\d)?% of its tokens/);
+  assert.match(r.stdout, /NEW tests-copy-paste tests\/sub\/test_y\.py, tests\/sub\/test_y\.py:\d+[^\n]*, tests\/test_x\.py: \d+(\.\d)?% of its tokens/, 'every place: the file, its clone lines, the file it copies');
   const adv = JSON.parse(fs.readFileSync(path.join(st, 'tests', 'advisories.json'), 'utf8'));
-  assert.deepEqual([adv.files, adv.list.map(a => [a.key, a.path, a.items[0].text])], [['tests/sub/test_y.py'], [['tests-copy-paste', 'tests/sub/test_y.py', 'same as tests/test_x.py']]]);
+  assert.deepEqual([adv.files, adv.list.map(a => [a.key, a.places[0], a.places.at(-1)])], [['tests/sub/test_y.py'], [['tests-copy-paste', { file: 'tests/sub/test_y.py', line: null }, { file: 'tests/test_x.py', line: null, note: 'copied' }]]]);
+  assert.ok(adv.list[0].places.slice(1, -1).every(p => p.file === 'tests/sub/test_y.py' && p.line >= 1 && p.note === 'clone') && !adv.list[0].items, 'each clone line is a place; no items');
 });
 
 // a folder that is neither suite: check still says nothing was checked (exit 0)
@@ -189,7 +190,7 @@ async function tabFixture() {
   fs.writeFileSync(path.join(repo, 'tests', 'a.test.mjs'), Array.from({ length: 80 }, (_, i) => (i === 59 ? "test('two <slow>', async () => { await new Promise(r => setTimeout(r, 300)); });" : `// line ${i + 1} of a long test file that wraps on a phone: ${'x'.repeat(i % 7 * 20)}`)).join('\n'));
   fs.writeFileSync(path.join(f.root, 'secret.txt'), 'outside the repo');
   fs.writeFileSync(path.join(d, 'impact.json'), JSON.stringify(IMPACT)); fs.writeFileSync(path.join(d, 'git-history.json'), JSON.stringify(GIT));
-  fs.writeFileSync(path.join(d, 'advisories.json'), JSON.stringify({ at: GIT.at, base: 'origin/main', head: 'def456', files: ['tests/a.test.mjs'], list: [{ id: 'A-1', key: 'tests-copy-paste', severity: 'low', path: 'tests/a.test.mjs', why: '40% of its tokens are in a 50-token run that is repeated (limit 25%)', fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases' }, new: true }] }));
+  fs.writeFileSync(path.join(d, 'advisories.json'), JSON.stringify({ at: GIT.at, base: 'origin/main', head: 'def456', files: ['tests/a.test.mjs'], list: [{ id: 'A-1', key: 'tests-copy-paste', severity: 'low', places: [{ file: 'tests/a.test.mjs', line: null }], why: '40% of its tokens are in a 50-token run that is repeated (limit 25%)', fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases' }, new: true }] }));
   fs.mkdirSync(path.join(f.pa.state, 'mq'), { recursive: true });
   fs.writeFileSync(path.join(f.pa.state, 'mq', 'batch-3.json'), JSON.stringify({ n: 3, status: 'merged', result: 'green', gate: 'node engine/bin/ci-suite.mjs', built: GIT.at, done_at: GIT.at, members: [{ id: 'RUN-5' }], runs: [{ label: 'tip', ok: true, ms: 61000 }] }));
   record(f.pa.state, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'tests/a.test.mjs::outer::two failed 3 times under load', lane: 'gen', area: 'tests', options: [{ key: 'a', text: 'quarantine this test' }, { key: 'b', text: 'open a fix lane' }], recommend: { key: 'a', why: 'passes alone' } } });
@@ -245,7 +246,7 @@ test('Tests tab: nothing yet, a pytest project, a suite Norn cannot read', async
   const empty = renderTab('tests', { ...base, sub: 'suite' }, {});
   assert.match(empty, /id="tests-scope"[^>]*>Nothing yet\. The tick fills the charts under <b>Suite<\/b> from git once a day/);
   assert.match(empty, /no history yet/);
-  const advisories = { at: GIT.at, base: 'origin/main', head: 'def456', files: ['tests/sub/test_y.py'], list: [{ id: 'A-2', key: 'tests-copy-paste', severity: 'low', path: 'tests/sub/test_y.py', why: '90% of its tokens are in a 50-token run that is repeated (limit 25%)', fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases' } }] };
+  const advisories = { at: GIT.at, base: 'origin/main', head: 'def456', files: ['tests/sub/test_y.py'], list: [{ id: 'A-2', key: 'tests-copy-paste', severity: 'low', places: [{ file: 'tests/sub/test_y.py', line: null }], why: '90% of its tokens are in a 50-token run that is repeated (limit 25%)', fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases' } }] };
   const costs = renderTab('tests', { ...base, suite: 'pytest', git: GIT, sub: 'costs', merges: [], advisories }, {});
   assert.doesNotMatch(costs, /id="tests-scope"/, 'no banner for a pytest suite');
   assert.match(costs, /id="tests-adv"[^]*tests-copy-paste[^]*<b>tests\/sub\/test_y\.py<\/b> 90% of its tokens/);

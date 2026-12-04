@@ -28,7 +28,7 @@ const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` :
 export function docsList({ v = null, docs = [], limit = SUB_CAP } = {}) {
   const scanned = new Set((v?.rows || []).map(r => fwd(r.path)));
   const perPath = new Map();
-  for (const f of v?.findings || []) for (const p of new Set([f.path, f.other].filter(Boolean).map(fwd))) perPath.set(p, (perPath.get(p) || 0) + 1);
+  for (const f of v?.findings || []) for (const p of new Set(f.places.filter(x => x.file).map(x => fwd(x.file)))) perPath.set(p, (perPath.get(p) || 0) + 1);
   const linked = new Map((v?.memory_map?.topics || []).map(t => [t.id, t.linked]));
   const all = new Map(DOC_GROUPS.map(([k]) => [k, []]));
   for (const r of v?.rows || []) all.get(groupOf(r)).push({ key: r.id, name: r.name, note: note(r), path: r.path, tokens: r.tokens ?? null, findings: r.findings || 0, exists: !!r.exists,
@@ -44,10 +44,15 @@ export function docsList({ v = null, docs = [], limit = SUB_CAP } = {}) {
 /** the first file a wide screen opens when the URL names none: the first one that exists */
 export const firstDoc = list => list.groups.flatMap(g => g.rows).find(r => r.exists)?.key ?? null;
 
-/** the findings by line (both reader modes): Map line -> findings, + the whole-file ones (no line, or past the end) */
-export function findingsByLine(findings = [], lines = Infinity) {
-  const at = new Map(), whole = [];
-  for (const f of findings) { const L = Number(f.line); if (L >= 1 && L <= lines) { if (!at.has(L)) at.set(L, []); at.get(L).push(f); } else whole.push(f); }
+/** the findings of one file by line (both reader modes): Map line -> findings (a finding sits on each of its places in this file: two copies
+ * of a rule in one file are two lines), + the whole-file ones (no place with a line here, or past the end). file = the file's path */
+export function findingsByLine(findings = [], lines = Infinity, file = '') {
+  const at = new Map(), whole = [], me = fwd(file);
+  for (const f of findings) {
+    const Ls = [...new Set(f.places.filter(p => p.file && fwd(p.file) === me && p.line >= 1 && p.line <= lines).map(p => p.line))];
+    for (const L of Ls) { if (!at.has(L)) at.set(L, []); at.get(L).push(f); }
+    if (!Ls.length) whole.push(f);
+  }
   return { at, whole };
 }
 

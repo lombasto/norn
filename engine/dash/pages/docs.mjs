@@ -5,7 +5,7 @@ import { esc, fin, int, chip, fmtTime } from '../cells.mjs';
 import { subMore } from '../subviews.mjs';
 import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges } from '../docparts.mjs';
 import { tk, INS_LOAD, INS_CHIP, memGauge } from './context.mjs';
-import { SEV_CHIP } from '../cards.mjs';
+import { SEV_CHIP, baseName } from '../cards.mjs';
 
 // META-UX-BUILD S3 (REPORT s.2): Docs = the one reader. A side list of every file the agents read + the project's own docs, grouped by
 // who loads it (docparts.mjs; each group capped, "show more"); the Memory group is headed by its gauge. The open file is its own part:
@@ -59,12 +59,16 @@ const FIXABLE = ['ready', 'drafts', 'call'];
 const fixBtns = x => (!x.id || !FIXABLE.includes(x.fix?.kind) || x.fix?.tier === 'flag' ? ''
   : `<div class="dfix">${x.fix.kind === 'call' ? (x.fix.ways || []).map(w => `<button data-act="doc-fix" data-id="${esc(x.id)}" data-way="${esc(w)}" title="send it to the fixer this way">${esc(w)}</button>`).join(' ')
     : `<button class="primary" data-act="doc-fix" data-id="${esc(x.id)}" title="a fixer run drafts the change; you apply it from its card">Send to the fixer</button>`}</div>`);
-const docFind = x => `<div class="insfind dfind">${chip(SEV_CHIP[x.severity] ?? 'idle', x.severity ?? 'note')} <b>${esc(x.surface ?? 'finding')}</b> <span class="small mute">${x.line ? `line ${esc(x.line)}` : 'whole file'}${x.check ? ` · check ${esc(x.check)}` : ''}</span>
+// doc-findings-view S2: a finding names every place - its lines in this file (me: the file's path, lower-cased), then the others
+const low = p => String(p ?? '').replace(/\\/g, '/').toLowerCase();
+const placesAt = (x, me) => { const mine = p => p.file && low(p.file) === me, here = [...new Set(x.places.filter(p => mine(p) && p.line).map(p => p.line))], other = x.places.filter(p => !mine(p));
+  return `${here.length ? `line${here.length > 1 ? 's' : ''} ${here.join(', ')}` : 'whole file'}${other.length ? ` · also ${other.map(p => p.record ?? `${baseName(String(p.file).replace(/\\/g, '/'))}${p.line ? ':' + p.line : ''}`).join(', ')}` : ''}`; };
+const docFind = me => x => `<div class="insfind dfind">${chip(SEV_CHIP[x.severity] ?? 'idle', x.severity ?? 'note')} <b>${esc(x.surface ?? 'finding')}</b> <span class="small mute">${esc(placesAt(x, me))}${x.check ? ` · check ${esc(x.check)}` : ''}</span>
   <div>${esc(x.why)}</div>${x.fix?.action ? `<div class="small"><span class="mute">Fix:</span> ${esc(x.fix.action)}</div>` : ''}${fixBtns(x)}</div>`;
 const SEV_RANK = ['high', 'medium', 'low', 'count'];
 // a gutter marker: the worst severity's colour + the count; its popover lists the findings (a <details>: no script, Esc / a second tap closes)
-const gutMark = (xs, ln) => { if (!xs?.length) return ''; const top = SEV_RANK.find(s => xs.some(x => x.severity === s)) ?? 'low';
-  return `<details class="dmark"><summary class="chip ${SEV_CHIP[top] ?? 'idle'}" aria-label="${esc(`${xs.length} finding${xs.length === 1 ? '' : 's'} on line ${ln}`)}">${xs.length}</summary><div class="dpop" role="dialog" aria-label="${esc(`Findings on line ${ln}`)}">${xs.map(docFind).join('')}</div></details>`; };
+const gutMark = (xs, ln, me) => { if (!xs?.length) return ''; const top = SEV_RANK.find(s => xs.some(x => x.severity === s)) ?? 'low';
+  return `<details class="dmark"><summary class="chip ${SEV_CHIP[top] ?? 'idle'}" aria-label="${esc(`${xs.length} finding${xs.length === 1 ? '' : 's'} on line ${ln}`)}">${xs.length}</summary><div class="dpop" role="dialog" aria-label="${esc(`Findings on line ${ln}`)}">${xs.map(docFind(me)).join('')}</div></details>`; };
 // the gutter number's age colour (g-prefixed: base.css .age-* paint a background)
 const ageCls = a => `g${a === null || a === undefined ? 'age-unk' : AGE_BANDS.find(([d]) => a < d)[1]}`;
 /** the line facts both modes draw: ages (one per line), the section band of each line (0 / 1, -1 = none) and the heading lines */
@@ -74,13 +78,13 @@ function lineFacts(f, n) {
   return { ages, band, heads };
 }
 // one line's number: its marker, the number (age edge, bold on a heading), its own age in the title
-const lineNum = (n, lf, by, id) => `${gutMark(by.at.get(n), n)}<span class="dln ${ageCls(lf.ages[n - 1])}${lf.heads.has(n) ? ' dhead' : ''}"${id ? ` id="docl-${n}"` : ''} title="${esc(`line ${n}${lf.ages[n - 1] === null || lf.ages[n - 1] === undefined ? '' : ` · ${lf.ages[n - 1]} d old`}`)}">${n}</span>`;
+const lineNum = (n, lf, by, id) => `${gutMark(by.at.get(n), n, by.me)}<span class="dln ${ageCls(lf.ages[n - 1])}${lf.heads.has(n) ? ' dhead' : ''}"${id ? ` id="docl-${n}"` : ''} title="${esc(`line ${n}${lf.ages[n - 1] === null || lf.ages[n - 1] === undefined ? '' : ` · ${lf.ages[n - 1]} d old`}`)}">${n}</span>`;
 const bandCls = (lf, n) => (lf.band[n - 1] < 0 ? '' : ` band${lf.band[n - 1]}`);
 // a JSON file, or a source file a run touched (f.code: its language, RM-36), is one code block; the fence outruns any ``` inside it
 function docReader(f, ctx, d = {}) {
   const lang = /\.json$/i.test(f.path) ? 'json' : f.code ?? null, text = f.text ?? '', lines = fileLines(text);
   const findings = f.findings || [], L = d.line, foc = (a, b) => (L && a <= L && L <= b ? ' focus" data-focus="1' : '');
-  const by = findingsByLine(findings, lines.length), whole = by.whole, lf = lineFacts(f, lines.length);
+  const me = low(f.path), by = { ...findingsByLine(findings, lines.length, me), me }, whole = by.whole, lf = lineFacts(f, lines.length);
   let body, toc = [];
   if (d.src) {   // Source: one row per line, the same gutter cell
     body = `<div class="card docsrc" id="doc-src"><table><tbody>${lines.map((t, i) => `<tr id="docl-${i + 1}" class="${foc(i + 1, i + 1)}"><td class="ln mute${bandCls(lf, i + 1)}">${lineNum(i + 1, lf, by, false)}</td><td class="lt"><code>${esc(t)}</code></td></tr>`).join('')}</tbody></table></div>`;
@@ -101,6 +105,6 @@ function docReader(f, ctx, d = {}) {
   return `<div class="dochd" id="docs-head"><button class="docback" data-act="doc-back">&larr; Back</button> <b class="dfname">${esc(f.name ?? f.tab)}</b>${load}
     <span class="small mute">${f.tokens ? `${tk(f.tokens)} tokens · ` : ''}${int(f.lines ?? lines.length)} lines${f.changed ? ` · changed ${esc(fmtTime(f.changed, ctx.now))}` : ''} · <span class="inspath">${esc(f.path)}</span></span></div>
    <div class="filters" id="docs-mode">${btn('md', 'Rendered')}${btn('src', 'Source')}<span class="small mute">${findings.length ? `${int(findings.length)} finding${findings.length === 1 ? '' : 's'}: tap a marker in the gutter` : 'no findings on this file'}</span></div>
-   ${insStrip(f)}${whole.length ? `<div class="card small" id="doc-file-findings"><b>About the whole file</b>${whole.map(docFind).join('')}</div>` : ''}
+   ${insStrip(f)}${whole.length ? `<div class="card small" id="doc-file-findings"><b>About the whole file</b>${whole.map(docFind(me)).join('')}</div>` : ''}
    ${d.src ? body : `<div class="docwrap"><nav class="doctoc" id="doc-toc" aria-label="Contents"><b class="small">Contents</b>${links || '<span class="small mute">no headings</span>'}</nav>${body}</div>`}`;
 }
