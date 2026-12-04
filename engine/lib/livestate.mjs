@@ -15,8 +15,9 @@ const sha1 = b => crypto.createHash('sha1').update(b).digest('hex');
 const held = new Map();
 // memoised folds: key -> { v, deps [[entry, version]] }; the frames collect the entries a fold read (a nested memo hands its deps up)
 const memos = new Map(), frames = [];
-// dash-speed S5: a write in this process (records.mjs record / recordAsync) marks its log dirty: until a poll has read past it the log
-// is read plainly (and nothing is memoised), so this process reads its own write at once; a write plans on a plain read (plainRead)
+// dash-speed S5: a write in this process (records.mjs record / recordAsync) or a new store marks its log dirty: until a poll has read
+// past it the log is read plainly (and nothing is memoised), so this process reads its own write at once; a write plans on a plain
+// read (plainRead)
 const dirty = new Set();
 let plainDepth = 0;
 
@@ -89,7 +90,8 @@ export const digestOf = st => sha1(Object.values(st.items).map(i => `${i.id} ${i
  */
 export function createStore({ files = [] } = {}) {
   const mine = files.map(blank);
-  for (const e of mine) held.set(e.key, e);
+  // a log no poll has read yet is dirty: its blank entry is no view of the file (a POST at the dashboard's start read no runs)
+  for (const e of mine) { held.set(e.key, e); dirty.add(e); }
   const pollAll = async () => {
     const out = { changed: [], reset: [], broken: [] };
     for (const e of mine) { if (held.get(e.key) !== e) continue; const r = await follow(e); if (r) out[r].push(e.file); }
