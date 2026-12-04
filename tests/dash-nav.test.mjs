@@ -98,7 +98,7 @@ test('the status strip: running (never the machine sum of the caps), usage vs gu
     homes: [], unsynced: [], outside: null }, { project: 'p', order: ['p'] });
   const ws = h => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   assert.match(ws(w.match(/<div class="wktot"[^]*?<\/div>/)[0]), /^Total 2\/8 merge 1\/1 /, 'the Workers box counts the merge slot apart: 2 workers, merge 1 / 1');
-  assert.match(ws(w.match(/<button[^>]*id="wk-row"[^]*?<\/button>/)[0]), /^p 2 merge 1 /, "and the project's row: its 2 workers, its merge 1");
+  assert.match(ws(w.match(/<button[^>]*id="wk-row"[^]*?<\/button>/)[0]), /^p 2\/8 merge 1 /, "and the project's row: its 2 workers of the machine cap 8 (header-agents S7), its merge 1");
 });
 
 test('the header: the cog links Settings, the check-ins status line, the worker pool counted apart; times print local, no Z', () => {
