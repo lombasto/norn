@@ -118,7 +118,11 @@ function hotScene(f) {
 const scrub = (f, x) => JSON.stringify(x).split(f.root.split(path.sep).join('/')).join('<T>').split(JSON.stringify(f.root).slice(1, -1)).join('<T>')
   .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<TS>').replace(/"(\w*age\w*|at|now|last|\w*_ms)":-?\d+(\.\d+)?/g, '"$1":0').replace(/"pending":(true|false)/g, '"pending":0')   // pending: the deliverables child's first answer
   .replace(/\d+ (?:d|h|min|s)(?: \d+ (?:h|min|s))? ago/g, '<AGO>');   // "59 s ago" becomes "1 min ago" between two asks
-async function askAll(f) { const out = []; for (const r of ROUTES) out.push(scrub(f, (await f.get(r)).data)); return out; }
+// the roadmap tree first: a lane's next stage is the tree's (server.mjs worldOf reads the `road show` child's last tree, never waits
+// for it), so a dashboard that had it said "S2 landed ...; RUN-1 is not closed" and one restarted a moment before, its boot child
+// not landed, said "next stage unknown (the roadmap is not read yet)" (CI 47374502151, Windows: a child starts slower there). The
+// GET awaits the first tree (roadmapOf); it builds no branchesView, so hotCount's count is the routes' alone
+async function askAll(f) { await f.get('/api/roadmap?project=kestrel'); const out = []; for (const r of ROUTES) out.push(scrub(f, (await f.get(r)).data)); return out; }
 async function hotCount(fn) {
   const orig = fs.realpathSync.native; let n = 0;
   // only the keying of a branchesView: the routes realpath the same worktrees elsewhere too. S13: every branchesView a request builds
