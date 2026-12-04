@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { readEvidence, paraMarks, transcriptReads } from '../engine/lib/readev.mjs';
+import { readEvidence, paraMarks, transcriptReads, touchedPaths, touchKey, COLD_DAYS } from '../engine/lib/readev.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 
 after(cleanTmp);
@@ -51,4 +51,28 @@ test('readEvidence: reads (whole / a range), skills, shell reads and decision ci
   // appended lines are read on the next call (the cache keeps the offset)
   fs.appendFileSync(tr, use('2026-11-13T10:00:00.000Z', 'Read', { file_path: `${root}/docs/old-notes.md` }) + '\n');
   assert.equal(transcriptReads(tr).filter(e => e[1] === 'read').length, 4);
+});
+
+test('touchedPaths (doc-findings-view S4): reads AND edits in the cold window, keyed repo-relative (a worktree copy too); the window cut to what the transcripts cover', () => {
+  const t = mkTmp('meta-touch-'), root = path.join(t, 'repo').replace(/\\/g, '/'), p ={ root, state: path.join(t, 'state') };
+  assert.equal(COLD_DAYS, 14, 'DEC-b-226 Q4 = B');
+  const tr = path.join(t, 'a.jsonl');
+  fs.writeFileSync(tr, [
+    use('2026-10-01T10:00:00.000Z', 'Read', { file_path: `${root}/docs/old.md` }),   // 44 days before NOW: the transcripts cover 14+ days, the window is 14
+    use('2026-11-10T10:00:00.000Z', 'Read', { file_path: `${root}/engine/lib/a.mjs`.replace(/\//g, '\\') }),
+    use('2026-11-11T10:00:00.000Z', 'Edit', { file_path: `${t}/state/wt/lane-a/engine/lib/b.mjs`, old_string: 'x', new_string: 'y' }),
+    use('2026-11-12T10:00:00.000Z', 'Write', { file_path: 'C:/Users/me/notes/x.md', content: '' }),
+    use('2026-11-12T11:00:00.000Z', 'NotebookEdit', { notebook_path: `${root}/nb/n.ipynb` }),
+    use('2026-11-12T12:00:00.000Z', 'Grep', { pattern: 'x', path: `${root}/engine/lib/c.mjs` }), ''].join('\n'));
+  const r = touchedPaths(p, { files: [tr], now: NOW });
+  assert.deepEqual([...r.paths.keys()].sort(), ['c:/users/me/notes/x.md', 'engine/lib/a.mjs', 'engine/lib/b.mjs', 'nb/n.ipynb'], 'reads + edits; a Grep is no read; older than 14 days: out');
+  assert.equal(r.days, 14); assert.equal(r.covered_days, 14); assert.equal(r.transcripts, 1);
+  assert.deepEqual(transcriptReads(tr).filter(e => e[1] === 'edit').map(e => e[2].split('/').pop()), ['b.mjs', 'x.md', 'n.ipynb']);
+  // a machine that kept 5 days of transcripts: the window is those 5 days, said so
+  const short = path.join(t, 'b.jsonl');
+  fs.writeFileSync(short, [use('2026-11-09T13:00:00.000Z', 'Read', { file_path: `${root}/a.md` }), ''].join('\n'));
+  const s = touchedPaths(p, { files: [short], now: NOW });
+  assert.equal(s.days, 5); assert.equal(s.covered_days, 5);
+  assert.deepEqual(touchedPaths(p, { files: [], now: NOW }), { days: 14, covered_days: 0, transcripts: 0, paths: new Map() }, 'no transcript: the full window, nothing touched');
+  assert.equal(touchKey(`${root}/X/Y.md`, p), 'x/y.md'); assert.equal(touchKey('D:/elsewhere/z.md', p), 'd:/elsewhere/z.md');
 });
