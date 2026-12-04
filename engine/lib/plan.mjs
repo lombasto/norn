@@ -12,11 +12,11 @@ import { queueOf, readiness } from './runs.mjs';
 import { follow } from './after.mjs';
 import { isMergeStage } from './usageguard.mjs';
 import { mergeQueue } from './mergeq.mjs';
-import { deliverablesView, mergeBacklog, backlogMax } from './deliverables.mjs';
+import { deliverablesView, mergeBacklog, backlogMax, redPrLanes } from './deliverables.mjs';
 import { loadRoadmap } from './roadmap.mjs';
 import { lanePins } from './crew.mjs';
 import { landState, LAND_WORDS } from './lanes.mjs';
-import { waitWords } from './waitwords.mjs';
+import { waitWords, prFixWords } from './waitwords.mjs';
 
 const MIN = 60000, DAY = 24 * 3600000;
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -191,16 +191,16 @@ const SHAPE = { done: 'check', merged: 'check', running: 'play', ready: 'ring', 
 const LIVE = ['queued', 'running', 'claimed'];
 /**
  * buildPlan({ project, runs: run items (fold), ready: the fill walk's rows (runs.readiness), status: STATUS.md text, budget,
- *   merges: { rows (mergeQueue order), error? }, roadmap: [{ id, title, links }], lanes: [{ name, title }], now, zone })
+ *   merges: { rows (mergeQueue order), error? }, roadmap: [{ id, title, links }], lanes: [{ name, title }], prs (deliverables.mjs redPrLanes), now, zone })
  *   -> { upnext, chains, landing, forecast, method, zone }
  */
-export function buildPlan({ project = null, runs = [], ready = [], status = '', budget = {}, merges = null, backlog = null, roadmap = [], lanes = [], pins = {}, now = Date.now(), zone = zoneName() } = {}) {
+export function buildPlan({ project = null, runs = [], ready = [], status = '', budget = {}, merges = null, backlog = null, roadmap = [], lanes = [], pins = {}, prs = null, now = Date.now(), zone = zoneName() } = {}) {
   runs = runs.filter(r => r.kind === 'run');
   const map = Object.fromEntries(runs.map(r => [r.id, r])), rowOf = new Map(ready.map(r => [r.id, r]));
   const est = estimator(runs, { per: Number(budget.cacheR_per_pct) || null }), mergeMin = est.mergeMin;
   const label = makeLabeler({ project, runs, roadmap, lanes });
   const words = t => waitWords(t, { label: id => (map[id] ? label({ ...map[id].data, id }) : id), now, clock: dayClock }).text;
-  const queued = queueOf(runs, pins);
+  const queued = queueOf(runs, pins, prs);   // pr-fix-first: prs = deliverables.mjs redPrLanes, the fill's own order
   const at = ms => ({ at: new Date(ms).toISOString(), word: `~${dayClock(ms, now)}` });
 
   // a queued run's status from its walk row
@@ -293,7 +293,7 @@ export function buildPlan({ project = null, runs = [], ready = [], status = '', 
     const holds = row ? (row.ready ? ['ready to start'] : row.terms.map(words)) : ['not checked yet'];
     const holdAt = row && !row.ready ? row.terms.map(t => { const m = String(t).match(/^not_before (\S+)$/); return m && Number.isFinite(Date.parse(m[1])) ? new Date(Date.parse(m[1])).toISOString() : null; }) : holds.map(() => null);
     return { id: q.id, dwarf: q.dwarf, label: label({ ...r.data, id: q.id }), position: q.position, lane: q.lane, stage: q.stage, executor: q.executor,
-      priority: q.priority, status: qStatus(q.id), land: laneLand(q.lane), holds, holdAt, estimate: e,
+      priority: q.priority, pr_fix: q.pr_fix ? prFixWords(q.pr_fix) : null, status: qStatus(q.id), land: laneLand(q.lane), holds, holdAt, estimate: e,
       start: s === null ? { at: null, word: 'no estimate', why: why.get(`s${q.id}`) ?? null } : s <= now ? { at: new Date(now).toISOString(), word: 'now' } : at(s) };
   });
 
@@ -453,7 +453,7 @@ export function loadPlan({ state, project = null, budget = {}, now = Date.now(),
   }
   let roadmap = [];
   try { roadmap = Object.values(loadRoadmap(state).items).filter(i => i.state !== 'dropped').map(i => ({ id: i.id, title: i.title, links: i.links })); } catch { /* none */ }
-  return buildPlan({ project: project?.name ?? path.basename(path.resolve(state)), runs, ready, status, budget, merges, backlog, roadmap, lanes, pins: lanePins(state), now });
+  return buildPlan({ project: project?.name ?? path.basename(path.resolve(state)), runs, ready, status, budget, merges, backlog, roadmap, lanes, pins: lanePins(state), prs: redPrLanes(state), now });
 }
 
 // ---------- text (norn plan, norn_plan) ----------
@@ -461,7 +461,7 @@ export const GLYPH = { check: '✓', play: '▶', ring: '○', pause: '‖', sto
 export function formatPlan(p) {
   const L = [`Plan - ${p.project ?? '-'}   (times in ${p.zone ?? 'local time'})`, '', 'Up next'];
   if (!p.upnext.length) L.push('  nothing is waiting to start');
-  for (const u of p.upnext) L.push(`  ${u.position}. ${u.label} (${u.id})${u.land ? ` [${LAND_WORDS[u.land]}]` : ''}  ${u.estimate.word}  start ${u.start.word}${u.start.why ? ` (${u.start.why})` : ''}  - ${u.holds.join('; ')}`);
+  for (const u of p.upnext) L.push(`  ${u.position}. ${u.label} (${u.id})${u.pr_fix ? ` [${u.pr_fix}]` : ''}${u.land ? ` [${LAND_WORDS[u.land]}]` : ''}  ${u.estimate.word}  start ${u.start.word}${u.start.why ? ` (${u.start.why})` : ''}  - ${u.holds.join('; ')}`);
   L.push('', 'Chains');
   if (!p.chains.length) L.push('  no queued run waits for another');
   for (const c of p.chains) {
