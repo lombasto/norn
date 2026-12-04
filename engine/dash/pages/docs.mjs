@@ -153,6 +153,15 @@ function loadFacts(f) {
   const t1 = f.turn1, how = t1 ? `measured: in turn 1 of ${t1.loaded} of ${t1.runs} runs in ${t1.days} days (the load record)` : 'estimated: its load class x the sessions of the last 7 days';
   return ` · <span id="doc-loads" title="${esc(how)}">${esc(String(f.loads_day))} loads a day · ${tk(f.tokens_day ?? 0)} tokens a day${t1 ? '' : ' (est.)'}</span>`;
 }
+// doc-findings-view S5 (PLAN 4 "Curation", Q3 A): "Curate this file" - a markdown file of the scan or a project doc; it sends ONE read-only
+// fixer run (POST /api/fixall { curate }) whose one result card is the file's whole diff. The owner's home files, Norn's prompts and its role
+// files (lib/fixer.mjs curateGuard) are offered too, and say so: the tap on this button is his own tap (tap: true), never a tick for him.
+function curateBtn(f, lang) {
+  if (lang || f.image || !f.sections || (!f.id && !/^doc-\d+$/.test(f.key ?? ''))) return '';
+  const own = f.machine_only ? 'your own home file' : f.norn_file ? "one of Norn's prompts" : f.generated ? 'a role file Norn generates' : null;
+  const title = `a read-only fixer run drafts this file's whole change by your rulings; you apply or discard its one card in Slop${own ? ` (${own}: sent only on this tap)` : ''}`;
+  return `<button class="ghost" id="doc-curate" data-act="doc-curate" data-file="${esc(f.key ?? '')}"${own ? ' data-tap="1"' : ''} title="${esc(title)}">Curate this file${own ? ` <span class="small mute">(${esc(own)})</span>` : ''}</button>`;
+}
 // a JSON file, or a source file a run touched (f.code: its language, RM-36), is one code block; the fence outruns any ``` inside it
 function docReader(f, ctx, d = {}) {
   const lang = /\.json$/i.test(f.path) ? 'json' : f.code ?? null, text = f.text ?? '', lines = fileLines(text);
@@ -170,7 +179,7 @@ function docReader(f, ctx, d = {}) {
   const btn = (v, label) => `<button data-act="doc-view" data-view="${v}" aria-pressed="${on(v)}" class="${on(v) ? 'strong' : ''}">${label}</button>`;
   const lined = findings.filter(x => !whole.includes(x)).sort((a, b) => sevRank(a) - sevRank(b));
   return `<div class="dochd" id="docs-head"><button class="docback" data-act="doc-back">&larr; Back</button> <b class="dfname">${esc(f.name ?? f.tab)}</b>${load}
-    <span class="small mute">${f.tokens ? `${tk(f.tokens)} tokens · ` : ''}${int(f.lines ?? lines.length)} lines${loadFacts(f)}${f.changed ? ` · changed ${esc(fmtTime(f.changed, ctx.now))}` : ''} · <span class="inspath">${esc(f.path)}</span></span></div>
+    <span class="small mute">${f.tokens ? `${tk(f.tokens)} tokens · ` : ''}${int(f.lines ?? lines.length)} lines${loadFacts(f)}${f.changed ? ` · changed ${esc(fmtTime(f.changed, ctx.now))}` : ''} · <span class="inspath">${esc(f.path)}</span></span>${curateBtn(f, lang)}</div>
    <div class="filters" id="docs-mode">${btn('md', 'Rendered')}${btn('src', 'Source')}<span class="small mute">${findings.length ? `${int(findings.length)} finding${findings.length === 1 ? '' : 's'}: hover one to light its lines, tap its name to pin it` : 'no findings on this file'}</span></div>
    ${pf ? pinBar(pf, by, L) : ''}${insStrip(f)}${whole.length ? `<div class="card small" id="doc-file-findings"><b>About the whole file</b>${whole.map(docFind(by)).join('')}</div>` : ''}
    <div class="docwrap">${sideCol(lined, by, sectTable(f, lines, by))}${body}</div>`;

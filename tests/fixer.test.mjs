@@ -294,6 +294,7 @@ test('F2: every `also at:` file place quotes its lines now, capped at 3; the res
 // Q3 A), and marks a keepIn section (hard stop / safety) never-move; a new file (a moved block's home) is a hunk that applies.
 import { curateRow, curateId, curateGuard, CURATE_RULINGS } from '../engine/lib/fixer.mjs';
 import { sectionsOf } from '../engine/lib/instructions.mjs';
+import { fixResultCard } from '../engine/dash/pages/slop.mjs';
 
 test('the curation brief of one file: the section table, every finding with all its places and lines now, the rulings, never-move sections', () => {
   const text = ['# Repo', 'intro', '## Rules', 'never push main', 'run the tests', '## Hard stops', 'stop on a red build', '## State on 12 November 2026', ...Array.from({ length: 6 }, (_, i) => `- done ${i}`)].join('\n') + '\n';
@@ -335,6 +336,16 @@ test('the curation brief of one file: the section table, every finding with all 
     'RUN-1': { id: 'RUN-1', kind: 'run', state: 'ended', created: '3', end: { outcome: 'done' }, data: { lane: 'fixall', brief: '/s/fixer/DIR-9-1.brief.md', notes: '/s/n.md' } } };
   const [c] = fixCards(items, { readNotes: () => notes, readBrief: () => b, root: 'C:/r', readFile: x => files[x.replace(/\\/g, '/')] ?? null });
   assert.deepEqual([c.curate, c.state, c.n, c.files.map(x => x.file)], ['sub/CLAUDE.md', 'ready', 2, ['sub/CLAUDE.md', 'sub/docs/state-2026-11-12.md']]);
+  // the card: "Curation of <file>", each file's whole change as ONE diff (two hunks of one file: one header), Apply all / Discard
+  const two = { ...c, n: 3, files: [{ ...c.files[0], hunks: [c.files[0].hunks[0], { ...c.files[0].hunks[0], id: 'h2', line: 1, patch: '--- a/sub/CLAUDE.md\n+++ b/sub/CLAUDE.md\n@@ -1,2 +1,2 @@\n-# Repo\n+# The repo\n intro\n' }], n: 2 }, c.files[1]] };
+  const html = fixResultCard(two, 'k');
+  assert.match(html, /<b>Curation of sub\/CLAUDE\.md<\/b> <span class="small mute">RUN-1 · DIR-9/);
+  const f0 = html.match(/<div class="fxfile" data-file="sub\/CLAUDE\.md"[^]*?<div class="fxfile"/)?.[0] ?? '';
+  assert.equal((f0.match(/class="[^"]*fxdiff/g) || []).length, 1, 'ONE diff for the file');
+  assert.match(f0, /the whole change: 2 hunks/); assert.equal((f0.match(/\+\+\+ b\/sub\/CLAUDE\.md/g) || []).length, 1, 'one header');
+  assert.match(f0, /@@ -7,8 \+7,3 @@[^]*@@ -1,2 \+1,2 @@/, 'both hunks in it');
+  assert.match(html, /data-act="fixresult" data-choice="apply"[^>]*>Apply all <span class="fx-kept">3<\/span>/); assert.match(html, /data-choice="discard"[^>]*>Discard</);
+  assert.match(fixResultCard({ ...c, curate: null }, 'k'), /<b>Fixer result RUN-1<\/b>/, 'a Fix all card keeps its title');
 });
 
 test('curateGuard: the owner\'s home files, Norn\'s prompts and role files need his own tap; a project file does not', () => {
