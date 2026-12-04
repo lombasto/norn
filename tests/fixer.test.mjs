@@ -218,7 +218,7 @@ test('the result card: one per ended fixer run without a verdict - files with th
 
 // R2 (controller ruling): "Apply all n" counts only hunks that apply to the file as it is now; one that does not shows "does not apply" with
 // its reason, is left out of n and of the verdict, and its finding stays open (the plan offers it to a later batch).
-import { hunkMisfit } from '../engine/lib/fixer.mjs';
+import { hunkMisfit, curateRow, curateId, curateGuard, CURATE_RULINGS } from '../engine/lib/fixer.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 
 test('one hunk applies, one does not: the card counts 1, says why for the other, its finding stays open for a later batch', () => {
@@ -292,7 +292,6 @@ test('F2: every `also at:` file place quotes its lines now, capped at 3; the res
 // doc-findings-view S5 (PLAN 4 "Curation"): "Curate this file" = ONE curation row of one file down the Fix all path. Its brief holds the
 // section table (tokens, share, age, cold), every finding with all its places and their lines now, the owner's rulings (Q1 A, Q2 A+C,
 // Q3 A), and marks a keepIn section (hard stop / safety) never-move; a new file (a moved block's home) is a hunk that applies.
-import { curateRow, curateId, curateGuard, CURATE_RULINGS } from '../engine/lib/fixer.mjs';
 import { sectionsOf } from '../engine/lib/instructions.mjs';
 import { fixResultCard } from '../engine/dash/pages/slop.mjs';
 

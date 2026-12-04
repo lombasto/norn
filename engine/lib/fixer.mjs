@@ -137,16 +137,17 @@ export function fixerBrief({ project, dir, dec, rows, picks = [], root = '', rea
     `Keep every unrelated line as it is. Never touch a file the list does not name (a \`file:\` or an \`also at:\` line names it${rows.some(r => r.curate) ? '; a curation entry may also create the one new home its move needs' : ''}).`, '', '## The findings', '', ...items, ''].join('\n');
 }
 
+// a new file (a curation's moved block, S5): `--- /dev/null`, one @@ -0,0 +1,m @@ of `+` lines; it applies only where no file is
+function newFileMisfit(ls, at, t) {
+  const m = ls[at]?.match(/^@@ -0,0 \+1(?:,(\d+))? @@/), body = ls.slice(at + 1).filter(l => !l.startsWith('\\')), n = Number(m?.[1] ?? 1);
+  if (t != null) return 'a new file, but the file is there';
+  if (!m) return 'a new file needs one @@ -0,0 +1,m @@ header';
+  return body.some(l => l[0] !== '+') || body.length !== n ? `a new file's hunk is ${n} "+" line(s); it has ${body.length} line(s), ${body.filter(l => l[0] === '+').length} of them "+"` : null;
+}
 /** does a unified hunk (--- / +++ / one @@ -l,n +l,m @@ and its lines) apply to the file's text as it is now? null = it applies, else why not */
 export function hunkMisfit(patch, text) {
   const t = plain(text), ls = String(patch ?? '').replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n'), at = ls.findIndex(l => l.startsWith('@@'));
-  // a new file (a curation's moved block, S5): `--- /dev/null`, one @@ -0,0 +1,m @@ of `+` lines; it applies only where no file is
-  if (ls.some(l => /^--- \/dev\/null\s*$/.test(l))) {
-    const m = ls[at]?.match(/^@@ -0,0 \+1(?:,(\d+))? @@/), body = ls.slice(at + 1).filter(l => !l.startsWith('\\'));
-    if (t != null) return 'a new file, but the file is there';
-    if (!m) return 'a new file needs one @@ -0,0 +1,m @@ header';
-    return body.some(l => l[0] !== '+') || body.length !== Number(m[1] ?? 1) ? `a new file's hunk is ${Number(m[1] ?? 1)} "+" line(s); it has ${body.length} line(s), ${body.filter(l => l[0] === '+').length} of them "+"` : null;
-  }
+  if (ls.some(l => /^--- \/dev\/null\s*$/.test(l))) return newFileMisfit(ls, at, t);
   if (t == null) return 'the file is not there';
   const h = ls[at]?.match(/^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@/);
   if (!h) return 'no @@ -l,n +l,m @@ header';
