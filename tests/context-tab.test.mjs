@@ -6,7 +6,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONTEXT_SUBS, INS_CAPS, contextNumbers, standingRows, INS_PARTS, measuredRows, fileAdvice, insSummary, insPart, pctOf, switchDrops } from '../engine/dash/insparts.mjs';
-import { ctxView, filesOf, tk } from '../engine/dash/pages/context.mjs';
+import { ctxView, filesOf, tk, setupDialog } from '../engine/dash/pages/context.mjs';
+import { main } from '../engine/bin/norn.mjs';
+import { loadState } from '../engine/lib/records.mjs';
 import { TABS, ONE_PROJECT, renderTab, loadTab, loadParts, partsKey } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -268,7 +270,7 @@ test('S2: the first answer carries no item (categories + counts) and stays under
 
 // context-breakdown S3: the use columns (called in K · C calls) on each item; the standing table's never-called columns (per run, share of
 // turn 1, $ per week) from the first answer; the card "Loaded, never called" per role and launch profile from the role's items part, the
-// rarely called items listed apart and not counted; no button yet
+// rarely called items listed apart and not counted; S6: one "Review the setup" button per role
 test('S3: items show called in K and their calls; the standing table carries never-called per run and $ per week; the card "Loaded, never called" lists never and rarely apart, no button', () => {
   const s = summary(), sp = itemsSplit();
   const roles = s.measured.roles.map(r => (r.key === 'worker' ? { ...r, never: { runs: 6, never_tokens: 6500, share: 0.2438, usd_week: 25.5 } } : r));
@@ -290,7 +292,7 @@ test('S3: items show called in K and their calls; the standing table carries nev
   // the card
   const card = html.match(/<div class="tablecard" id="ctx-unused">[\s\S]*?<\/div><!--ctx-unused-->/)?.[0];
   assert.ok(card, 'the card is drawn'); assert.match(card, /<h3>Loaded, never called/);
-  assert.doesNotMatch(card, /<button|data-act=/, 'no button yet');
+  assert.equal((card.match(/data-act="ctx-setup"/g) || []).length, 1, 'one Review the setup per role'); assert.match(card, /<li data-setup="worker"><button class="btn ghost" data-act="ctx-setup" data-role="worker">Review the setup<\/button><\/li>/);
   const lean = card.match(/<li data-cell="worker:lean">[\s\S]*?<\/ul><\/li>/)?.[0] ?? '';
   assert.match(lean, /workers · lean<\/b> <span class="small mute">4 runs · never called ~2\.0k per run · 10 % of turn 1 · \$10\.00 \/ week · \$5\.000 per 1k standing tokens \/ week/);
   assert.match(lean, /data-never="Skill">Skill <span class="mute">built-in · ~1\.0k · loaded in 4 of 4<\/span>/);
@@ -301,4 +303,61 @@ test('S3: items show called in K and their calls; the standing table carries nev
   const wait = renderTab('context', { ...s, measured, sub: 'role', parts_loading: false });
   assert.match(wait.match(/<div class="tablecard" id="ctx-unused">[\s\S]*?<\/div><!--ctx-unused-->/)[0], /loading \.\.\./);
   assert.equal((html.match(/<table/g) || []).length, 1, 'the card is a list, not a second table');
+});
+
+// context-breakdown S6 (PLAN 4.3): the two routes on the Settings save path and the command, over the kept Context view of a worker with
+// 400 ended runs (PowerShell called in 1 of them): the review and "Keep what the runs used" write nothing; a stale version answers 409 and
+// writes nothing; a save writes policy.launch and records before / after with their launch_sig; Undo gives project.json back byte for byte;
+// `norn context setup` prints the numbers the page's preview shows
+test('Review the setup: review, Keep what the runs used, 409 on a stale version, the decision before and after, Undo byte for byte, the command prints the page\'s numbers', { timeout: 120000 }, async () => {
+  const f = await fixture({ dash: { insTtlMs: 1e9 } });
+  try {
+    const x = (kind, name, source, tokens, called_in = 0) => ({ kind, name, source, part: 'base', chars: tokens * 4, tokens, loaded_in: 400, called_in, calls: called_in ?? null });
+    const items = [x('prompt part', 'system prompt', 'harness', 5000, null), x('tool', 'tool Bash', 'built-in', 1200, 400), x('tool', 'tool PowerShell', 'built-in', 3880, 1),
+      x('skill', 'deep-research', 'bundled', 300), x('agent type', 'web-fetch', 'built-in', 900), x('MCP server', 'claude.ai Gmail', 'connector (claude.ai)', 800), x('MCP server', 'norn', 'norn', 500, 300)];
+    const measured = { method: 'm', window_days: 7, parts: {}, roles: [{ key: 'worker', role: 'worker', runs: 400, cells: [{ profile: 'full', runs: 400, fresh: 400, median_turn1: 40000, newest: true }] }],
+      items: { worker: { runs: 400, n: items.length, items, use: { runs: 400, cells: [{ profile: 'full', runs: 400, rate_1k_week: 0.5, never: [], rarely: [] }] } } } };
+    fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ at: new Date().toISOString(), hash: 'h1', paras: [], ages: [], v: { project: 'kestrel', rows: [], hints: [], suggest: [], findings: [], rules: null, measured } }));
+    const before = fs.readFileSync(f.pa.file, 'utf8'), decs = () => Object.values(loadState(f.pa.state).items).filter(i => i.kind === 'decision' && i.data?.question === 'context setup');
+    const r0 = await f.post('/api/context/setup/review', { project: 'kestrel', role: 'worker' });
+    assert.equal(r0.status, 200, JSON.stringify(r0.data)); assert.equal(r0.data.changed, false); assert.equal(r0.data.profile.now, 'full'); assert.equal(r0.data.next, undefined, 'the policy to write stays on the server');
+    assert.ok(r0.data.no_switch.some(n => n.name === 'claude.ai Gmail'), 'what has no switch, before anything is written');
+    const k = await f.post('/api/context/setup/review', { project: 'kestrel', role: 'worker', keep_used: true, version: r0.data.version });
+    assert.equal(k.status, 200); assert.equal(k.data.profile.next, 'full', 'a called connector keeps the role on full'); assert.match(k.data.why, /claude\.ai Gmail|lean would drop/);
+    assert.equal(k.data.rows.find(r => r.name === 'tool PowerShell').tick, 'kept', '1 call in 400 runs: kept');
+    assert.deepEqual(k.data.lines.map(l => l.key), ['policy.launch.items.worker.agent_types_off', 'policy.launch.items.worker.skills_off']);
+    assert.ok(k.data.predict && k.data.predict.lo < k.data.predict.hi, 'the predicted range'); assert.match(JSON.stringify(k.data.diff.after), /web-fetch/);
+    assert.equal(fs.readFileSync(f.pa.file, 'utf8'), before, 'a review writes nothing');
+    // the page's preview and the command's lines: the same numbers
+    const html = setupDialog({ role: 'worker', r: k.data });
+    assert.match(html, /id="ctx-setup-preview"/); assert.ok(html.includes(`<div data-predict>${k.data.say[1].replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`));
+    assert.match(html, /data-setup-item="tool:tool PowerShell"[^>]*><label><input type="checkbox" data-act="ctx-setup-tick" data-id="tool:tool PowerShell" checked>/);
+    assert.match(html, /data-setup-item="MCP server:claude\.ai Gmail" class="mute"><label><input [^>]*disabled>/, 'no switch: greyed, its tick disabled');
+    const lines = []; assert.equal(main(['context', 'setup', '--role', 'worker', '--keep-used', '--dry', '--project', f.pa.file], process.env, l => lines.push(l), () => {}), 0);
+    assert.equal(lines[0], `from the Context view of ${JSON.parse(fs.readFileSync(insViewFile(f.pa.state), 'utf8')).at}`);
+    assert.deepEqual(lines.slice(1, 1 + k.data.say.length), k.data.say, 'the command prints the review the page shows'); assert.equal(lines.at(-1), 'dry: nothing written');
+    assert.equal(fs.readFileSync(f.pa.file, 'utf8'), before, '--dry writes nothing');
+    const ticks = { profile: 'full', drop: ['skill:deep-research', 'agent type:web-fetch'] };
+    // a stale version: 409, nothing written, no decision
+    const stale = await f.post('/api/context/setup', { project: 'kestrel', role: 'worker', version: 'stale', ticks });
+    assert.equal(stale.status, 409); assert.equal(fs.readFileSync(f.pa.file, 'utf8'), before); assert.equal(decs().length, 0);
+    // the save: only policy.launch changes; the decision holds before and after
+    const s1 = await f.post('/api/context/setup', { project: 'kestrel', role: 'worker', version: k.data.version, ticks });
+    assert.equal(s1.status, 200, JSON.stringify(s1.data)); assert.match(s1.data.decision, /^DEC-/);
+    const proj = JSON.parse(fs.readFileSync(f.pa.file, 'utf8')), was = JSON.parse(before);
+    assert.deepEqual(proj.policy.launch, { items: { worker: { agent_types_off: ['web-fetch'], skills_off: ['deep-research'] } } }); assert.deepEqual({ ...proj, policy: was.policy }, was, 'nothing else changed');
+    const d = loadState(f.pa.state).items[s1.data.decision];
+    assert.equal(d.data.from, null); assert.deepEqual(d.data.to, proj.policy.launch); assert.equal(d.data.role, 'worker');
+    assert.match(d.data.launch_sig.before, /^[0-9a-f]+$/); assert.notEqual(d.data.launch_sig.before, d.data.launch_sig.after);
+    assert.equal(d.data.median_before, 40000); assert.deepEqual(Object.keys(d.data.predicted), ['lo', 'hi', 'mid']);
+    // Undo: the before, byte for byte; recorded with undoes, and not offered again
+    const r2 = await f.post('/api/context/setup/review', { project: 'kestrel', role: 'worker' });
+    assert.equal(r2.data.undo.id, s1.data.decision);
+    assert.equal((await f.post('/api/context/setup', { project: 'kestrel', undo: s1.data.decision, version: 'stale' })).status, 409);
+    const u = await f.post('/api/context/setup', { project: 'kestrel', undo: s1.data.decision, version: r2.data.version });
+    assert.equal(u.status, 200, JSON.stringify(u.data)); assert.equal(fs.readFileSync(f.pa.file, 'utf8'), before, 'Undo gives the before byte for byte');
+    assert.equal(loadState(f.pa.state).items[u.data.decision].data.undoes, s1.data.decision);
+    assert.equal((await f.post('/api/context/setup/review', { project: 'kestrel', role: 'worker' })).data.undo, null);
+    assert.equal((await f.post('/api/context/setup/review', { project: 'kestrel', role: 'nope' })).status, 400);
+  } finally { await f.done(); }
 });
