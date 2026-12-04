@@ -304,3 +304,27 @@ test('a queued run with a class takes the row in force when it fills; the worker
   assert.deepEqual(q2.floor, { model: ['claude-haiku-5-5', 'claude-sonnet-5-5'], effort: ['low', 'medium'] });
   assert.deepEqual(q2.from_row, { class: 'docs', parts: ['model', 'effort'] });
 });
+
+// context-breakdown S4 (PLAN 4.2, the golden test): a project without the new policy.launch keys (items, claude_md_excludes, lanes) launches
+// byte-same with the launch before them, full and lean, every role. The lists are literal: the launch of 2026-12-03 (4a47ccf5).
+const GOLD_O = { exe: 'claude', promptText: 'x', model: 'claude-opus-5-5', effort: 'medium', session_id: 's', worktree: 'W', mail_hook: { type: 'command', command: 'norn-hook mail' } };
+const GOLD_SETTINGS = '{"hooks":{"PostToolUse":[{"matcher":"^(?!(?:Read|Grep|Glob)$)","hooks":[{"type":"command","command":"norn-hook mail"}]}]},"attribution":{"commit":"","pr":""}}';
+const GOLD_RUN = ['-p', 'x', '--model', 'claude-opus-5-5', '--effort', 'medium', '--session-id', 's', '--permission-mode', 'bypassPermissions', '--output-format', 'json', '--add-dir', 'W', '--settings', GOLD_SETTINGS];
+const GOLD_LEAN = ['--strict-mcp-config', '--setting-sources', 'project,local', '--exclude-dynamic-system-prompt-sections', '--disallowedTools', 'Artifact,Workflow,ScheduleWakeup,ReportFindings'];
+const GOLD_CHAT = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--model', 'm', '--effort', 'e', '--session-id', 's', '--disallowedTools'];
+const GOLD = {
+  full: { work: GOLD_RUN, 'merge-work': GOLD_RUN, checkin: GOLD_RUN, chat: [...GOLD_CHAT, 'Bash,PowerShell,Edit,Write,NotebookEdit,Agent', '--strict-mcp-config'] },
+  lean: { work: [...GOLD_RUN, ...GOLD_LEAN], 'merge-work': [...GOLD_RUN, ...GOLD_LEAN], checkin: [...GOLD_RUN, ...GOLD_LEAN],
+    chat: [...GOLD_CHAT, 'Bash,PowerShell,Edit,Write,NotebookEdit,Agent,Artifact,Workflow,ScheduleWakeup,ReportFindings', '--strict-mcp-config', '--setting-sources', 'project,local', '--exclude-dynamic-system-prompt-sections'] },
+};
+test('golden: a project without the new launch keys gets byte-same arguments for full and lean (worker, merge, check-in, chat)', () => {
+  const claudeDir = mkTmp('meta-launch-gold-'), worktree = mkTmp('meta-launch-gold-wt-');
+  for (const [name, policy] of [['full', {}], ['lean', LEAN]]) {
+    for (const lane of ['work', 'merge-work']) {
+      const profile = launchParts({ project: { policy }, executor: 'claude', lane, claudeDir, worktree }).profile;
+      assert.deepEqual(claude.command({ ...GOLD_O, profile }).args, GOLD[name][lane], `${name} ${lane}`);
+    }
+    assert.deepEqual(claude.command({ ...GOLD_O, profile: profileOf(policy, 'checkin') }).args, GOLD[name].checkin, `${name} checkin`);
+    assert.deepEqual(claude.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', profile: profileOf(policy, 'chat') }).args, GOLD[name].chat, `${name} chat`);
+  }
+});
