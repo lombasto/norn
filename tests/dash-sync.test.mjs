@@ -103,7 +103,7 @@ test('set up from the page: a public ledger is refused; Check is the dry run; Ap
       const taken = await B.post('/api/sync/plan', { ...jb, home: 'a' });
       assert.equal(taken.data.ok, false); assert.match(taken.data.refused.join('\n'), /home id a is taken/);
       const j = await B.post('/api/sync/apply', jb);
-      assert.equal(j.data.ok, true, j.data.lines.join('\n'));
+      assert.equal(j.data.ok, true, JSON.stringify(j));   // a 500 has no lines: its error is the message
       assert.equal(homeOf(B.pa.state).id, 'b');
       const mf = fs.readFileSync(B.mf, 'utf8'), again = await B.post('/api/sync/apply', jb);
       assert.equal(again.data.ok, true); assert.equal(again.data.noop, true, again.data.lines.join('\n'));
