@@ -13,6 +13,10 @@
 // server: tests/dash-lanes.test.mjs.
 // Check 4 (S3a, archive), on every scenario: the tick's act is that answer and nothing else (2.5 rule 9) - the real tickLanes over the
 // fixture's own state dir archives the lane exactly when tickArchives says so of its state, and never without the archive act.
+// Check 4 (S3b, claims and the to-do), on every scenario: the tick's claim release (tick.mjs claimFree) frees a lane as landed only
+// where its state is idle or finished on a landing of its subject run - the list is written out, each verdict read - and the
+// controller's to-do (mcp.mjs controllerTodo over todoLanes) lists the lane's parked record and its unreviewed runs exactly when the
+// state says the controller or its check-in moves the lane next.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,7 +25,9 @@ import { execFileSync } from 'node:child_process';
 import { laneFixture, NOW, H, iso } from './helpers/lane-fixture.mjs';
 import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, stateLine, tickArchives, archiveHeld } from '../engine/lib/lanestate.mjs';
 import { tickLanes } from '../engine/lib/lifecycle.mjs';
-import { copyFile, loadState } from '../engine/lib/records.mjs';
+import { claimFree } from '../engine/lib/tick.mjs';
+import { controllerTodo, todoLanes } from '../engine/lib/mcp.mjs';
+import { copyFile, loadState, laneName } from '../engine/lib/records.mjs';
 import { refreshBranches } from '../engine/lib/branches.mjs';
 import { isMergeStage } from '../engine/lib/usageguard.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
@@ -359,6 +365,55 @@ test('the gates (2.5 rules 8-9): finished and its archive act need git read afte
   const two = laneState(laneSnap(laneFixture(b => { b.lane('x', { h: -80 }); const r1 = b.run('x', 'done', { stage: 'refresh', h: -70 }); b.dlv('x', r1, { h: -69 });
     const r2 = b.run('x', 'done', { stage: 'S1b', h: -50 }); const d2 = b.dlv('x', r2, { h: -49, branch: 'norn/b/x-s1b' }); b.pr(d2, 284, -48); b.merged(d2, 284, -47); b.stages('x', []); b.git(-1, {}); }).world, 'x'));
   assert.deepEqual([two.state, two.acts], ['idle', []]); assert.match(two.reason, /RUN-1 \(refresh\) is not closed: awaits its merge$/);
+});
+
+// Check 4 (S3b, claims): with no live and no queued run the tick releases a lane's claim as landed where claimFree says so of its
+// state (tick.mjs freeWhy; the real pass over a ledger: tests/claim-orphan.test.mjs, tests/claim-release.test.mjs). The scenarios it
+// frees, each read against the plan's table and the rule it replaces (the records' shipped rule with its own newest-run guard): the
+// subject's work landed by its merged deliverable (2, 4, 8, 32, 34, 36, 38b, 48c), by the scan's commit or PR on main for a done run
+// (47d, 47e), by a stopped run's commits on main once a review ruled or acted on it (6b, 47a, 47b). Two verdicts are new: 2 (the old
+// guard took the withdrawn queue entry RUN-2 for new work and kept the claim to the lease) and the reviewed git landings (the old
+// rule knew a stopped run's landing only by a `runs landed` ruling). Never freed as landed: a lane whose next stage is queued,
+// running or ended after an older landing (1, 9, 30), landed work beside uncommitted files (21), a reverted merge (18), work
+// dropped (19, 33), a run with no commit (47c), work no scan has read (17), a park or an owner question that stands over the
+// landing (44, 48d), another home's lane (3, 37, 43) - the lease frees those that sit
+const FREED = ['2 idle: RUN-1 (S1) landed as PR #414', '4 finished: RUN-1 (S1) landed as PR #9 (its branch was rewritten before the merge)', '6b idle: RUN-1 (S1) landed on main (stopped; DEC-b-9)',
+  '8 finished: RUN-1 (S1) landed as PR #12', '32 finished: RUN-1 (S1) landed on main (merge 8e221c6)', '34 finished: RUN-2 (S1b) landed as PR #284', '36 finished: RUN-1 (S1) landed as PR #418', '38b finished: RUN-1 landed as PR #408',
+  '47a idle: RUN-1 (S1) landed on main (stopped; DIR-12)', '47b idle: RUN-1 (S1) landed on main (stopped)', '47d finished: RUN-1 (S1) landed as 29902d64', '47e finished: RUN-1 (S1) landed as PR #8', '48c idle: RUN-1 (S1) landed as PR #418'];
+test('lane claim: a claim is released as landed exactly where the state is idle or finished on a landing of its subject run (check 4, claims)', () => {
+  const sts = SCENARIOS.map(([name, build, , lane = 'x']) => [name.split(' ')[0], laneState(laneSnap(laneFixture(build).world, lane))]);
+  assert.deepEqual(sts.filter(([, st]) => claimFree(st)).map(([n, st]) => `${n} ${st.state}: ${claimFree(st)}`), FREED);
+  for (const [n, st] of sts) if (claimFree(st)) {
+    assert.ok(['idle', 'finished'].includes(st.state) && !st.acts.includes('open-pr') && !st.acts.includes('resume'), `${n}: freed only when idle or finished, nothing left to open or resume`);
+    assert.ok(claimFree(st).startsWith(`${st.run} `) || isMergeStage(st.stage), `${n}: the landing is the subject run's own (or the build's a merge subject lands)`);
+  }
+  // scenario 9 by name (claim-orphan): S1 landed as PR #5, S2's run stopped with commits off main - the claim is not released
+  const nine = sts.find(([n]) => n === '9')[1];
+  assert.deepEqual([nine.state, nine.run, claimFree(nine)], ['off-main', 'RUN-2', null]);
+  // the words alone free nothing: a green fact that is no landing (a run that made no commit), a landing under another state
+  const fact = (words, more = {}) => ({ key: 'work', run: 'RUN-1', stage: 'S1', tone: 'green', words, ...more }), st = (state, ...facts) => claimFree({ state, facts });
+  assert.deepEqual([st('finished', fact('landed as PR #5')), st('idle', fact('landed on main', { stage: null })), st('finished', fact('no commit')), st('finished', fact('dropped - why', { tone: 'muted' })), st('stopped', fact('landed as PR #5')),
+    st('parked', fact('landed as PR #5')), st('finished', fact('landed as PR #5', { key: 'before' })), st('idle', fact('not checked against git yet', { tone: 'amber' }))],
+  ['RUN-1 (S1) landed as PR #5', 'RUN-1 landed on main', null, null, null, null, null, null]);
+});
+
+// Check 4 (S3b, the to-do): norn_inbox and the boot digest's to_act (mcp.mjs controllerTodo) over the fixture's own state dir list a
+// lane's parked record and each of its unreviewed ended runs exactly when the lane's state - the same one the Lanes row prints, over
+// the files the server reads (laneWorld) - says the controller or its check-in moves the lane next
+test('lane to-do: the controller\'s to-do names a lane\'s parked record and unreviewed runs exactly when its state says the controller or the check-in moves it next (check 4)', () => {
+  const MINE = ['the controller', 'the check-in'], seen = { asks: 0, quiet: 0 };
+  for (const [name, build, , lane = 'x'] of SCENARIOS) {
+    const fx = laneFixture(build), sts = todoLanes(fx.state), st = sts.get(lane), items = Object.values(loadState(fx.state).items);
+    const mine = items.filter(i => (i.kind === 'lane' && i.state === 'parked' && laneName(i.id, fx.state) === lane) || (i.kind === 'run' && i.data?.lane === lane && ['exited', 'lost', 'killed'].includes(i.state) && !i.review));
+    for (const i of mine) {
+      const want = MINE.includes(st.who) ? (i.kind === 'lane' ? 'parked lane' : 'unreviewed run') : null;
+      assert.equal(controllerTodo(i, sts, fx.state), want, `${name}: ${i.id} under "${stateLine(st)}"`);
+      seen[want ? 'asks' : 'quiet']++;
+    }
+    // with no states handed in, every such record asks (a caller that has no lane answer)
+    for (const i of mine) assert.ok(controllerTodo(i), `${name}: ${i.id} asks when no lane state is given`);
+  }
+  assert.ok(seen.asks > 10 && seen.quiet > 10, `both verdicts are met: ${JSON.stringify(seen)}`);
 });
 
 // the archive guard's answer (records.mjs archiveGuard asks archiveHeld before every lane archive the owner did not override). The fold
