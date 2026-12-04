@@ -12,13 +12,13 @@ import { rustReady } from './helpers/rust.mjs';
 import { runEnded, waitFor, stateBusy } from './helpers/wait.mjs';
 import { which } from '../engine/lib/paths.mjs';
 import { loadMachine, loadProject } from '../engine/lib/config.mjs';
-import { loadState } from '../engine/lib/records.mjs';
+import { loadState, record } from '../engine/lib/records.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 import { createDashboard } from '../engine/dash/server.mjs';
 import { renderTab, loadTab, stripCards } from '../engine/dash/ui.mjs';
 import { renderAdopt, adoptStep, ADOPT_STEPS } from '../engine/dash/adopt.mjs';
 import { proposalOf } from '../engine/lib/adopt.mjs';
-import { plainRead } from '../engine/lib/livestate.mjs';
+import { plainRead, createStore } from '../engine/lib/livestate.mjs';
 
 test.before(rustReady);   // norn setup builds norn-hook and norn-code: a cold build runs here, never inside a step's time limit
 
@@ -229,6 +229,29 @@ test('the read from the dashboard: the explicit choice starts ONE read-only run 
     assert.ok(a.read.ingested, 'GET /api/adopt follows the read to the run whose end wrote the draft');
     await runEnded(stateOf(sb), a.read.id);   // CI-RED-A0994AB: the draft lands before the supervisor's tail ends
   } finally { await d.close(); }
+});
+
+// CI-47312402564 at the helper (tests/helpers/wait.mjs): with a state store in this process (the dashboard's), loadState is the
+// store's fold as of its last poll. A run another process has just started (the retry, by RUN-1's supervisor) is on disk but not in
+// that fold, so stateBusy answered "no run lives" while the retry's supervisor lived. The append below is raw bytes, as another
+// process's is: record() in this process would mark the store's log as written and hide the gap.
+test('stateBusy beside a state store in this process: a run another process just started is the producer before the store polls it', async () => {
+  const state = path.join(mkTmp('meta-busy-store-'), 'state', 'demo'), runs = path.join(state, 'runs.jsonl');
+  fs.mkdirSync(state, { recursive: true });
+  const start = lane => record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane } }, { views: false }).id;
+  const one = start('a');
+  record(state, { kind: 'run', ev: 'end', id: one, by: 'launcher', data: { exit: 0, outcome: 'done' } }, { views: false });
+  const before = fs.readFileSync(runs), two = start('b'), retry = fs.readFileSync(runs).subarray(before.length);
+  fs.writeFileSync(runs, before);   // back to RUN-1 ended: the store polls this
+  const store = createStore({ files: [runs] });
+  try {
+    await store.poll();
+    fs.appendFileSync(runs, retry);
+    assert.deepEqual(Object.keys(loadState(state).items).filter(id => /^RUN-/.test(id)), [one], 'the store has not polled: its fold ends at RUN-1');
+    const busy = stateBusy(state, { live: (_st, it) => it.id === two });
+    assert.equal(busy(), true, 'the run on disk is the producer');
+    await assert.rejects(waitFor(() => false, { producer: stateBusy(state, { live: () => false }), what: 'x', pollMs: 5 }), new RegExp(`its producer is gone and the condition is still false \\(the runs it saw: ${one} exited, ${two} running\\)`));
+  } finally { await store.close(); }
 });
 
 // ---------- the screens (pure renders over GET /api/adopt) ----------
