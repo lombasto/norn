@@ -178,7 +178,8 @@ test('sync publish: a manifest one publish behind home/<id> (its rename failed a
 
 test('sync publish: a home/<id> tip that does not descend from the manifest head is still the clash (update-ref refuses, nothing pushed)', () => {
   const remote = remoteRepo(), a = home('a', remote), { first } = manifestBehind(a);
-  const stray = g(a.cfg.dir, 'commit-tree', first.sha + '^{tree}', '-m', 'stray').out;
+  // the CI runner has no git identity: commit-tree needs one (publishHome sets its own)
+  const stray = g(a.cfg.dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit-tree', first.sha + '^{tree}', '-m', 'stray').out;
   assert.equal(g(a.cfg.dir, 'update-ref', ref('a'), stray).status, 0);
   const r = publishHome(a.cfg, { now: T0 });
   assert.match(r.error || '', /update-ref/, JSON.stringify(r));
