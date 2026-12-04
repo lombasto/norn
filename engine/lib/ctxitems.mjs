@@ -177,9 +177,12 @@ export function itemsOf(head, { inventory = NO_INV } = {}) {
       else { if (k > 0) segs.push(seg(own, 'prompt part', name, text.slice(0, k), { fixed: true, source: src })); segs.push(seg('norn', 'prompt part', 'headless line (--append-system-prompt)', text.slice(k), { fixed: true, source: 'norn' })); }
     });
     // a built-in tool is named "tool <name>" (the lean suggestion matches it so), Agent / Task / Skill and an MCP tool by their own name
-    for (const t of head.shape.tools || []) { const n = String(t.name ?? t.type ?? 'tool'), own = /^mcp__/.test(n) || partOfTool(n) !== 'base'; segs.push(seg(partOfTool(n), /^mcp__/.test(n) ? 'MCP tool' : 'tool', own ? n : `tool ${n}`, JSON.stringify(t), { fixed: true })); }
+    const toolSeg = (n, text) => seg(partOfTool(n), /^mcp__/.test(n) ? 'MCP tool' : 'tool', /^mcp__/.test(n) || partOfTool(n) !== 'base' ? n : `tool ${n}`, text, { fixed: true });
+    for (const t of head.shape.tools || []) segs.push(toolSeg(String(t.name ?? t.type ?? 'tool'), JSON.stringify(t)));
     for (const m of head.messages) for (const c of Array.isArray(m.content) ? m.content : [{ text: String(m.content ?? '') }]) {
-      if (c?.type && c.type !== 'text') segs.push(seg('base', 'prompt part', c.type, JSON.stringify(c), { fixed: true }));
+      // DEC-b-236: a tool loaded up front rides the messages as one tool_addition block per tool: one item per tool, as the tools list
+      if (c?.type === 'tool_addition' && c.tool?.definition?.name) segs.push(toolSeg(String(c.tool.definition.name), JSON.stringify(c)));
+      else if (c?.type && c.type !== 'text') segs.push(seg('base', 'prompt part', c.type, JSON.stringify(c), { fixed: true }));
       else segs.push(...segments(String(c.text ?? ''), m.role));
     }
     // the names inside a header: each line the attachments name is carved out of its header (the rest stays the header's own row)
@@ -237,8 +240,9 @@ export const setHash = set => createHash('sha256').update(JSON.stringify([set.me
 
 // ---------- the store: a record per ended run, each item set once ----------
 export const ctxStoreDir = state => path.join(state, 'context-items');
-/** the record format: 2 = S3 (calls by item + the cost of one standing token) */
-export const STORE_V = 2;
+/** the record format: 2 = S3 (calls by item + the cost of one standing token); 3 = S4 (DEC-b-236: one item per tool loaded up front -
+ *  an older record's set holds them as one block, so its run is measured once more) */
+export const STORE_V = 3;
 /** state -> { runs: Map(run id -> record), set(hash) -> set | null, put(record, set|null) }; a read-only state keeps nothing */
 export function openStore(state) {
   const dir = ctxStoreDir(state), runsFile = path.join(dir, 'runs.jsonl'), sets = new Map(), runs = new Map();

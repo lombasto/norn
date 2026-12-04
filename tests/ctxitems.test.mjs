@@ -106,6 +106,17 @@ test('items: the agent types are items when their list shares one reminder with 
   assert.equal(tokensFor(set, 22002).reduce((n, x) => n + x.tokens, 0), 22002);
 });
 
+// DEC-b-236: the tools loaded up front (Claude Code 2.1.334: one tool_addition block per tool in the system message) are one item per tool
+test('items: each tool loaded up front is its own item (DEC-b-236); the items still add up to turn 1', () => {
+  const h = homeWith(), hd = head(h), add = (name, n) => ({ type: 'tool_addition', tool: { type: 'tool_definition', definition: { name, description: 'd'.repeat(n), input_schema: {} } } });
+  hd.messages[1].content.push(add('mcp__claude_ai_Lantern__lamp_off', 300), add('mcp__claude_ai_Lantern__lamp_dim', 500), add('NotebookEdit', 200));
+  const set = itemsOf(hd, { inventory: inventoryOf(h.home) }), one = n => set.items.find(x => x.name === n);
+  assert.deepEqual(['mcp__claude_ai_Lantern__lamp_off', 'mcp__claude_ai_Lantern__lamp_dim', 'tool NotebookEdit'].map(n => [one(n)?.kind, one(n)?.part]), [['MCP tool', 'mcp'], ['MCP tool', 'mcp'], ['tool', 'base']]);
+  assert.equal(one('mcp__claude_ai_Lantern__lamp_dim').chars, JSON.stringify(add('mcp__claude_ai_Lantern__lamp_dim', 500)).length);
+  assert.ok(!set.items.some(x => x.name === 'tool_addition'), 'no block row');
+  for (const t of [22002, 21675]) assert.equal(tokensFor(set, t).reduce((n, x) => n + x.tokens, 0), t, `turn 1 = ${t}`);
+});
+
 test('items: no request shape (an older CLI) - the attachments are weighed, the rest is one row, the sum is still the turn 1', () => {
   const h = homeWith(), hd = { ...head(h, 9000), shape: null, messages: [] };
   const set = itemsOf(hd, { inventory: inventoryOf(h.home) });
