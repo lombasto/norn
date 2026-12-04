@@ -1609,15 +1609,17 @@ export function createDashboard(o) {
   // ---------- live feed: SSE per run through the run's harness adapter feed() ----------
   const FEED_MAX = 4, feeds = createFeeds({ pollMs: o.feedPollMs ?? 2000, lingerMs: o.feedLingerMs ?? 10000, max: FEED_MAX });
   const commits = new Map();   // worktree -> git log -1 (read-only, cached 30 s, async: never blocks a poll)
+  // CI-47312402564: asked by the feed head on the hub's timer, outside a request, so the child is a `kid`. `git -C <wt>` runs IN the
+  // worktree, and Windows removes no folder a live process runs in: left alive past close(), it failed the rmSync of a tree that holds
+  // the worktree (EPERM). close() kills and awaits it; once closing none starts.
   function lastCommit(wt) {
     if (!wt) return null;
     let c = commits.get(wt);
     if (!c) { c = { at: 0, val: null, busy: false }; commits.set(wt, c); }
     if (!c.busy && Date.now() - c.at > 30000) {
       c.busy = true;
-      execFile('git', ['-C', wt, 'log', '-1', '--format=%h%x1f%s%x1f%cI'], { timeout: 5000, windowsHide: true }, (e, out) => {
+      kid('git', ['-C', wt, 'log', '-1', '--format=%h%x1f%s%x1f%cI'], { timeout: 5000 }).then(out => String(out).trim().split('\x1f'), () => []).then(([sha, subject, at]) => {
         c.busy = false; c.at = Date.now();
-        const [sha, subject, at] = e ? [] : String(out).trim().split('\x1f');
         c.val = sha ? { sha, subject: subject ?? '', at: at ?? null } : null;
       });
     }
