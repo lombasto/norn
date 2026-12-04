@@ -106,6 +106,8 @@ export const POLICY_DEFAULTS={
   // MERGE-FIRST (merge-first lane): the queue fill keeps merge_reserve slots of each cap for a queued MERGE / resolve run (runs.mjs FILL_DEFAULTS);
   // more than backlog_max finished-not-landed deliverables tell the check-in to land work before it starts new lanes (digest row 0c)
   fill:{merge_reserve:1},
+  // orphan-loops S1: `norn wait` (wake.mjs) ends at cap_min whatever --timeout-min says; the tick stops a shell loop calling norn whose parent is gone (derelict.mjs orphanLoops)
+  wake:{cap_min:60,stop_loops:true},
   // hand-landing H1b (DIAG G1 option A): review controller = a deliverable lands only with the controller's accept at its done tip (mergecfg.mjs)
   merge:{backlog_max:3,review:'none'},
   // RM-b-69 S2 (deliverables.mjs prStuckH): a deliverable's pull request open this many hours asks the owner ONCE (reopen / park / drop); 0 = never.
@@ -204,6 +206,8 @@ export const SETTINGS=[
   S('sync','policy.sync.heartbeat_min','Tell me: a home silent after (min)',int(5,1440),'Each home publishes when it last polled the ledger (rounded to 5 min). A home whose poll is older than this, as this home last fetched it, is one owner notice per silence (class alert), a digest row, and norn sync status exits 1. A home on an older Norn publishes no poll time: unknown, never an alert.','15','Lower = earlier notices; below 10 the 5-min rounding gives false ones.',['the tick (sync notice)','norn sync status','the digest (sync rows)']),
   S('sync','policy.sync.tick_fetch_min','Tick fetches after (min)',int(1,60),'When this home has not fetched the other homes for this long (the dashboard sync loop and norn sync watch fetch every 30 s), the tick runs the fetch itself. A dead dashboard no longer leaves a home deaf.','2','Higher = fewer fetches from the tick, a home with no dashboard hears later.',['the tick (fetch pass)']),
   S('sync','policy.sync.stale_grace_s','Stale grace (s)',int(0,3600),'The extra time past the lease before another home calls a claim stale (on its own clock, so clock offsets between machines cancel out).','300','Higher = a slower take over of a quiet home\'s work.',['engine/lib/claims.mjs (work claims, the merge leader)']),
+  S('agents','policy.wake.cap_min','Wait at most (min)',int(1,240),'norn wait (the controller\'s one wake call) ends after this many minutes whatever its --timeout-min says, so a waiter whose caller is gone cannot live on. The controller calls it again when it returns.','60','Lower = more re-arms; higher = a lost waiter lives longer.',['norn wait (engine/lib/wake.mjs)']),
+  S('agents','policy.wake.stop_loops','Stop orphaned watch loops',bool,'on: the tick stops a shell loop that calls norn, whose parent is gone and that is older than 60 min (at most 5 per pass, each named in tick.log). Off: norn doctor still names them.','true','Off = a watch loop left behind by an ended session keeps running norn for ever.',['the tick (derelict sweep)','norn doctor']),
   S('agents','policy.agents.max_lane_writers','Max writers per lane',int(1,1),'One writer per worktree; meta run refuses a second.','1','Fixed at 1: two writers in one tree corrupt each other.',['worker.ps1 (worktree refusal)'],{readonly:true}),
   ...Object.entries(WORK_CLASSES).flatMap(([k,label])=>[
     S('executors',`policy.executors.${k}.executor`,`${label}: executor`,en(EXECUTORS),`Who does ${label.toLowerCase()} work (auto = by load).`,POLICY_DEFAULTS.executors[k].executor,'A stronger executor costs more usage per task.',['the dispatch skill (policy:executors)',CHECKIN]),
@@ -350,6 +354,7 @@ export const SECTION_RULES=[
   [/^policy\.roadmap\./,'agents/rounds'],
   [/^policy\.mail\./,'agents/rounds'],
   [/^policy\.pause\./,'agents/rounds'],
+  [/^policy\.wake\./,'agents/rounds'],
   [/^policy\.tests\./,'agents/rounds'],
   [/^policy\.dod\./,'agents/rounds'],
   [/^policy\.overlap\./,'agents/rounds'],

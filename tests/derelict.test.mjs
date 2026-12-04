@@ -2,6 +2,7 @@
 // process is gone, every supervisor exits once its run's state is deleted, and the tick kills a derelict test process only on the
 // evidence rule (parent dead or dir deleted, no live run owns it, older than 2 h), recording each kill. Fake process lists and
 // processes these tests start themselves only: nothing here lists or kills a real process of the machine.
+// reads: engine/lib/supervisor.mjs, engine/lib/derelict.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startRun } from '../engine/lib/runs.mjs';
 import { loadState } from '../engine/lib/records.mjs';
-import { TEST_OWNER, testOwner, testOwnerValue, ownerGoneWhy, testDirOf, derelictVerdict, derelictFacts, sweepDerelicts, tickDerelicts, DERELICTS_FILE } from '../engine/lib/derelict.mjs';
+import { TEST_OWNER, testOwner, testOwnerValue, ownerGoneWhy, testDirOf, derelictVerdict, derelictFacts, sweepDerelicts, tickDerelicts, DERELICTS_FILE, orphanLoops, orphanLoopLine, stopLoops, LOOP_MIN, LOOP_STOP_MAX } from '../engine/lib/derelict.mjs';
 import { tick } from '../engine/lib/tick.mjs';
 import { mkTmp, cleanTmp, SYSTEM_TMP } from './helpers/tmp.mjs';
 
@@ -129,7 +130,7 @@ test('tickDerelicts: once per window machine-wide (a stamp in <state root>/locks
   assert.deepEqual(tickDerelicts(mkTmp('meta-drl3-'), { env: {}, kill: () => assert.fail('killed a real process') }), [], 'a state in the temp dir (a fixture whose spawn dropped META_*): no real listing');
 });
 
-test('tick: the dry tick sweeps with the injected listing and logs each kill in tick.log', async () => {
+test('tick: the dry tick sweeps with the injected listing and logs each kill in tick.log (an orphaned norn loop too: policy.wake.stop_loops is on by default)', async () => {
   const t = mkTmp('meta-drlt-');
   const root = path.join(t, 'root'), state = path.join(t, 'state', 'demo');
   fs.mkdirSync(root, { recursive: true });
@@ -138,9 +139,11 @@ test('tick: the dry tick sweeps with the injected listing and logs each kill in 
   const killed = [];
   const r = tick({ project: p, machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') } }, budget: { ...budget, calib_time_utc: new Date().toISOString() },
     budgetFile: path.join(t, 'budget.json'), reason: 'test', dry: true, hbMs: 100, staleMs: 3000, fakeMs: 100,
-    listProcs: () => [{ pid: 39280, ppid: 9004, name: 'node.exe', created: Date.now() - 23 * 3600e3, cmd: `node.exe -e x ${path.join(SYSTEM_TMP, `meta-leak-gone${process.pid}`)}` }], killProc: pid => killed.push(pid) });
+    listProcs: () => [{ pid: 39280, ppid: 9004, name: 'node.exe', created: Date.now() - 23 * 3600e3, cmd: `node.exe -e x ${path.join(SYSTEM_TMP, `meta-leak-gone${process.pid}`)}` },
+      { pid: 39281, ppid: 9005, name: 'bash.exe', created: Date.now() - 3 * 3600e3, cmd: 'bash -c "while true; do norn runs; sleep 45; done"' }], killProc: pid => killed.push(pid) });
   assert.equal(r.code, 0, r.msg);
-  assert.deepEqual(killed, [39280]);
+  assert.deepEqual(killed, [39280, 39281]);
+  assert.match(fs.readFileSync(path.join(state, 'tick.log'), 'utf8'), /tick demo \(test\): orphan loop stopped: pid 39281 bash\.exe \(inline: bash -c "while true; do norn runs; sleep 45; done"; parent 9005 gone/);
   assert.match(fs.readFileSync(path.join(state, 'tick.log'), 'utf8'), /tick demo \(test\): derelict killed: pid 39280 node\.exe \(parent 9004 gone; .*meta-leak-gone\d+ deleted; no live run owns it; 23\.0 h old\)/);
   const id = r.msg.match(/check-in (RUN-\d+)/)?.[1];
   if (id) await waitFor(() => loadState(state).items[id]?.state === 'exited', 30000);
@@ -195,4 +198,60 @@ fs.writeFileSync(${JSON.stringify(out)}, JSON.stringify(r)); setInterval(() => {
     assert.ok(gone, `still alive: supervisor ${alive(r.pid)} executor ${alive(p.pid)} grandchild ${alive(p.grandchild)}`);
     assert.match(logOf(d, r.run), new RegExp(`supervisor exits: its test process ${owner.pid} is gone; the executor's tree is killed`));
   } finally { try { owner.kill('SIGKILL'); } catch { /* the owner already exited: nothing to kill, the test ends */ } }
+});
+
+// orphan-loops S1: a shell loop that calls norn, whose parent is gone (its Monitor / session ended) and that is older than LOOP_MIN - the
+// 12-03 "watch loop spam" (~100 `while true; norn runs; gh pr list; sleep 45` loops, two a hour for 2.5 days). A fake process table and
+// fake script files: nothing here lists, reads or kills a real process of the machine.
+const LOOP = 'while true; do norn runs --project norn; gh pr list; sleep 45; done';
+const sh = (pid, o = {}) => ({ pid, ppid: 9999, name: 'bash.exe', created: h(3), cmd: `"C:/Program Files/Git/usr/bin/bash.exe" -c -l "source /c/h/.claude/shell-snapshots/snapshot-bash-1.sh && eval '${LOOP}'"`, ...o });
+const LOOP_PROCS = [
+  sh(801),                                                                                   // the 12-03 shape: inline loop, parent gone, 3 h
+  sh(802, { cmd: 'bash scratchpad/watch.sh', created: h(26) }),                              // a script file that loops over norn
+  sh(803, { ppid: 600 }),                                                                    // its parent lives (the Monitor still runs it)
+  sh(804, { created: NOW - 30 * 60e3 }),                                                     // 30 min old: under LOOP_MIN
+  sh(805, { cmd: "bash -c 'while true; do sleep 1; done'" }),                                // a loop that never calls norn
+  sh(806, { cmd: 'bash -c "norn tick --project norn"' }),                                    // calls norn once, no loop
+  { ...sh(807), name: 'node.exe', cmd: `node norn.mjs runs ${LOOP}` },                       // not a shell
+  sh(808, { ppid: 701 }),                                                                    // under a live run (701 is live, its parent 700 gone)
+  sh(809, { cmd: 'sh /c/w/watch2.sh', ppid: 600, created: h(5) }),                          // a script loop with a live parent
+  { pid: 600, ppid: 1, name: 'node.exe', created: h(40), cmd: 'node claude' },
+  { pid: 701, ppid: 700, name: 'node.exe', created: h(4), cmd: 'node supervisor.mjs' },
+];
+const SCRIPTS = { 'scratchpad/watch.sh': '#!/bin/sh\nwhile true; do\n  norn rec list --project norn\n  sleep 45\ndone\n', '/c/w/watch2.sh': 'until false; do norn runs; sleep 30; done' };
+const readScript = p => { if (!(p in SCRIPTS)) throw new Error('ENOENT ' + p); return SCRIPTS[p]; };
+
+test('orphanLoops: a shell loop calling norn (inline or in its script), parent gone, older than 60 min - named with pid, age and script; nothing else', () => {
+  const got = orphanLoops(LOOP_PROCS, { live: new Set([701]), now: NOW, read: readScript, self: 1 });
+  assert.deepEqual(got.map(l => l.pid), [801, 802]);
+  assert.deepEqual([got[0].script, got[1].script], [null, 'scratchpad/watch.sh']);
+  assert.deepEqual([got[0].hours, got[1].hours], [3, 26]);
+  assert.match(got[0].evidence, /parent 9999 gone/); assert.match(got[0].evidence, /3\.0 h old/);
+  assert.match(orphanLoopLine(got[1]), /^orphan loop pid 802 bash\.exe 26 h old, script scratchpad\/watch\.sh: a shell loop calling norn, parent 9999 gone/);
+  assert.match(orphanLoopLine(got[1]), /policy\.wake\.stop_loops/);
+  assert.deepEqual(orphanLoops(LOOP_PROCS, { live: new Set([701]), now: NOW, read: readScript, self: 801 }).map(l => l.pid), [802], 'never this process or its ancestors');
+  assert.equal(LOOP_MIN, 60);
+});
+
+test('stopLoops: at most LOOP_STOP_MAX (5) a pass, the oldest first; a kill that throws is reported, not killed', () => {
+  const many = Array.from({ length: 8 }, (_, i) => sh(900 + i, { created: h(2 + i) })), killed = [];
+  const rows = stopLoops(many, { kill: pid => { killed.push(pid); if (pid === 906) throw new Error('access denied'); }, now: NOW, read: readScript, self: 1 });
+  assert.equal(LOOP_STOP_MAX, 5);
+  assert.deepEqual(killed, [907, 906, 905, 904, 903]);
+  assert.deepEqual(rows.map(r => [r.pid, r.killed]), [[907, true], [906, false], [905, true], [904, true], [903, true]]);
+  assert.equal(rows[1].error, 'access denied');
+});
+
+test('tickDerelicts with loops on: each orphaned loop stopped is a derelicts.jsonl row (kind loop) and a tick line; loops off: none stopped', () => {
+  const state = mkTmp('meta-drl-loop-'), killed = [];
+  const o = { list: () => LOOP_PROCS, kill: pid => killed.push(pid), live: new Set([701]), now: NOW, tmpRoots: [TMP], read: readScript, loops: true };
+  const lines = tickDerelicts(state, o);
+  assert.deepEqual(killed, [802, 801]);
+  assert.deepEqual(lines.filter(l => /^orphan loop stopped: /.test(l)).length, 2, lines.join('\n'));
+  assert.match(lines.find(l => /pid 802/.test(l)), /script scratchpad\/watch\.sh/);
+  const rec = fs.readFileSync(path.join(state, DERELICTS_FILE), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.deepEqual(rec.map(r => [r.kind, r.pid, r.killed]), [['loop', 802, true], ['loop', 801, true]]);
+  const off = mkTmp('meta-drl-loop-off-'), none = [];
+  assert.deepEqual(tickDerelicts(off, { ...o, kill: pid => none.push(pid), loops: false }), []);
+  assert.deepEqual(none, []);
 });

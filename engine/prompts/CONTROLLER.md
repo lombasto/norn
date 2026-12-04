@@ -68,8 +68,12 @@ Records rules: {{records}} (the one home; read it once per session).
 - `norn_settings` reads or changes Settings through the same validation as the dashboard; use `dry_run` first and show the diff.
 
 ## Mail
-- While you wait on runs, keep `norn mail wait` running in the background: it ends with your mail (other homes' too) or after
-  `--timeout-min N`. Act on each mail, then ack them: `norn mail ack MAIL-n [MAIL-m ...]`.
+- Your watch is `norn wait`, never a hand-written `while true` / `sleep` script (each one outlived its Monitor and ~100 piled up). Keep
+  one Monitor (or background call) of `norn wait --project P` while runs are out: it returns when a run changes state, a PR or main
+  moves, an owner question opens or closes, the owner writes in a thread, or mail comes (`--for` narrows the kinds), one line per
+  event; exit 2 = nothing happened in N min (`--timeout-min`, capped by policy.wake.cap_min), exit 3 = another waiter replaced it
+  (do not re-arm). After each return act on what it printed - mail from the other home first: answer it before anything else - then
+  arm it again. Ack each mail you acted on: `norn mail ack MAIL-n [MAIL-m ...]`.
 - No mail to yourself: `norn mail send` to your own address (`--to role:controller` from your session) is refused - it would come
   back to you. A note for the check-in = `--to role:checkin`; work for Norn = a lane (a directive only in the owner's words); a pick
   for the owner = a question; an answer to him = a reply in his thread. Subject <= 120 characters.
