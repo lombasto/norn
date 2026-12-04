@@ -104,15 +104,21 @@ export function weeklyCalib(B = {}, o = {}, now = Date.now()) {
   const own = { pct: Number(B.calib_pct), at: B.calib_time_utc, src: 'budget' };
   return live && !(Date.parse(own.at ?? '') > Date.parse(live.at_utc)) ? { pct: live.seven_day_pct, at: live.at_utc, src: 'live' } : own;
 }
-/** usage-priced S1: usd_per_pct from one weekly reading (pct at atMs) - the priced spend the status sums (accountSpend) over
- * [the reading's week start, the reading) / pct, to 4 significant digits. One derivation for norn calib and the budget migration;
- * the caller keeps pct >= 10. -> { usd_per_pct, usd, weekStartMs } | { error } (no valid reset, or nothing priced in the window) */
-export function perPctFrom(o, B, atMs, pct) {
+/** usage-priced S1: the window one weekly reading at atMs measures - [its week start (the budget's reset), the reading) - and the
+ * priced spend the status sums over it (accountSpend). One window for norn calib and the budget migration.
+ * -> { usd, cr (cache reads, every source), weekStartMs } | { error } (no valid reset, or nothing priced in the window) */
+export function readingWindow(o, B, atMs) {
   const resetIso = parseReset(B.reset), ws = resetIso ? weekStart(Date.parse(resetIso), atMs) : null;
-  if (ws === null) return { error: `the budget has no valid reset (${B.reset ?? 'none'}): cannot re-derive usd_per_pct` };
-  const usd = usdTotal(accountSpend(o, ws, { until: atMs }));
-  if (!(usd > 0)) return { error: `no priced usage since the week start ${new Date(ws).toISOString().slice(0, 16)}Z: cannot re-derive usd_per_pct` };
-  return { usd_per_pct: Number((usd / pct).toPrecision(4)), usd, weekStartMs: ws };
+  if (ws === null) return { error: `the budget has no valid reset (${B.reset ?? 'none'}): cannot derive usd_per_pct` };
+  const all = accountSpend(o, ws, { until: atMs }), usd = usdTotal(all), cr = all.cr.tr + all.cr.ck + all.cr.chat + all.cr.nodes;
+  if (!(usd > 0)) return { error: `no priced usage between the week start ${new Date(ws).toISOString().slice(0, 16)}Z and the reading: cannot derive usd_per_pct` };
+  return { usd, cr, weekStartMs: ws };
+}
+/** usage-priced S1: usd_per_pct from one weekly reading (pct at atMs) - its window's priced spend (readingWindow) / pct, to 4
+ * significant digits; the caller keeps pct >= 10. -> { usd_per_pct, usd, weekStartMs } | { error } */
+export function perPctFrom(o, B, atMs, pct) {
+  const w = readingWindow(o, B, atMs);
+  return w.error ? w : { usd_per_pct: Number((w.usd / pct).toPrecision(4)), usd: w.usd, weekStartMs: w.weekStartMs };
 }
 /** META-USAGE-WEEK: the ONE weekly estimator. The anchor is the calibration point (weeklyCalib) while it lies inside the current week
  * (base its pct), else the start of the current week (base 0: the weekly reset zeroed the account). No valid budget reset = the

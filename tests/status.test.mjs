@@ -458,3 +458,73 @@ test("status: ## Lanes says per open lane whether it runs, why not, and who move
   // no digest: the fill walk's rows are not read, and the queued lane says so
   assert.ok(text({ digest: null, roadmap: [] }).split('\r\n').includes(`- held: Queued: ${q} (stage S2), the fill walk is not read yet - Norn resumes it by itself`));
 });
+
+// usage-priced S1 (DEC-a-879) item 4: the one-time budget migration cacheR_per_pct -> usd_per_pct = the stored ratio x the $ per cache read
+// of the stored reading's window [week start, calib_time_utc) (status.readingWindow, the window norn calib derives from). Its tests sit
+// here, beside the window they price (tests/migrate.test.mjs is outside the brief's Scope). Week 2026-11-11, the reading on day 2.
+import { migrateBudgetPriced, MigrationError } from '../engine/lib/migrate.mjs';
+import { perPctFrom } from '../engine/lib/status.mjs';
+const PWEEK = R + 7 * 24 * H, PREAD = PWEEK + 2 * 24 * H, isoMin = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
+function pricedFixture(recs) {   // recs: [[ms, cacheR, output]] on Opus 5.5 ($0.2 / M cache reads, $20 / M output) -> { dir, projectsDir, o }
+  const dir = tmp('meta-priced-'), f = path.join(dir, 'p', 'C--w', 'w.jsonl');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, recs.map(([ms, cr, out], i) => JSON.stringify({ type: 'assistant', timestamp: new Date(ms).toISOString(), requestId: 'r' + i,
+    message: { id: 'm' + i, model: 'claude-opus-5-5', usage: { cache_read_input_tokens: cr, output_tokens: out } } })).join('\n') + '\n');
+  const last = new Date(Math.max(...recs.map(r => r[0]))); fs.utimesSync(f, last, last);
+  fs.mkdirSync(path.join(dir, 'state'));
+  return { dir, projectsDir: path.join(dir, 'p'), o: { projectsDir: path.join(dir, 'p'), usageJson: {}, stateRoot: path.join(dir, 'state'), env: {} } };
+}
+// in the window: 200M cache reads ($40) + 1M output ($20) = $60 over 200M cache reads = $0.30 per M; before the week start and after the
+// reading: outside it
+const PWINDOW = [[PWEEK - H, 900e6, 0], [PREAD - H, 200e6, 1e6], [PREAD + H, 500e6, 5e6]];
+const oldBudget = extra => ({ reset: '2026-11-04T08:00 local', calib_time_utc: isoMin(PREAD), calib_pct: 20, cacheR_per_pct: 1e7, weekly_stop_pct: 95, ...extra });
+const putBudget = (dir, b) => { const f = path.join(dir, 'budget.json'); fs.writeFileSync(f, JSON.stringify(b, null, 2) + '\n'); return f; };
+
+test('budget-priced: cacheR_per_pct x the reading window\'s $ per cache read -> usd_per_pct in its place; = norn calib\'s $ / pct for a ratio it derived', () => {
+  const fx = pricedFixture(PWINDOW), f = putBudget(fx.dir, oldBudget()), before = fs.readFileSync(f, 'utf8');
+  const lines = migrateBudgetPriced(f, fx.o);
+  const B = JSON.parse(fs.readFileSync(f, 'utf8'));
+  assert.equal(B.usd_per_pct, 3, '1e7 cache reads per 1 % x $0.30 per M');
+  assert.equal(B.usd_per_pct, perPctFrom(fx.o, B, PREAD, 20).usd_per_pct, 'the ratio norn calib derived from 20 % (200M / 20) converts to the $ / pct it derives now ($60 / 20)');
+  assert.deepEqual(Object.keys(B), ['reset', 'calib_time_utc', 'calib_pct', 'usd_per_pct', 'weekly_stop_pct'], 'the new key takes the old one\'s place; cacheR_per_pct gone');
+  assert.equal(fs.readFileSync(f + '.pre-migrate', 'utf8'), before, 'the old file kept as .pre-migrate');
+  assert.match(lines.join('\n'), /cacheR_per_pct 10000000 -> usd_per_pct 3 \(x \$0\.3000 per M cache reads: \$60\.00 list price \/ 200\.0M cache reads from the week start /);
+  assert.deepEqual(migrateBudgetPriced(f, fx.o), [`${f}: nothing to migrate`], 'a second call changes nothing');
+});
+
+test('budget-priced: a stored reading under 10 % (the account reset mid-week) still converts; a dry run writes nothing', () => {
+  const fx = pricedFixture(PWINDOW), f = putBudget(fx.dir, oldBudget({ calib_pct: 0, cacheR_per_pct: 4e7 })), before = fs.readFileSync(f, 'utf8');
+  assert.match(migrateBudgetPriced(f, fx.o, { dryRun: true })[0], /^would migrate .*cacheR_per_pct 40000000 -> usd_per_pct 12 /);
+  assert.equal(fs.readFileSync(f, 'utf8'), before); assert.ok(!fs.existsSync(f + '.pre-migrate'));
+  migrateBudgetPriced(f, fx.o);
+  assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).usd_per_pct, 12, '4e7 x $0.30 per M');
+});
+
+test('budget-priced: usd_per_pct already set -> only the old key dropped; no reading time / reset / priced window -> fail, the file as it was', () => {
+  const fx = pricedFixture(PWINDOW), f = putBudget(fx.dir, oldBudget({ usd_per_pct: 7 }));
+  assert.match(migrateBudgetPriced(f, fx.o)[0], /dropped cacheR_per_pct 10000000 \(usd_per_pct 7 already set\)/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(f, 'utf8')), { reset: '2026-11-04T08:00 local', calib_time_utc: isoMin(PREAD), calib_pct: 20, weekly_stop_pct: 95, usd_per_pct: 7 });
+  const bad = (b, re, o = fx.o) => {
+    const g = putBudget(tmp('meta-priced-'), b), raw = fs.readFileSync(g, 'utf8');
+    assert.throws(() => migrateBudgetPriced(g, o), e => e instanceof MigrationError && re.test(e.message), String(re));
+    assert.equal(fs.readFileSync(g, 'utf8'), raw); assert.ok(!fs.existsSync(g + '.pre-migrate'));
+  };
+  bad(oldBudget({ calib_time_utc: undefined }), /no stored calibration to convert .*run norn calib --pct N/);
+  bad(oldBudget(), /no priced usage between the week start .* and the reading/, pricedFixture([[PWEEK - H, 900e6, 0]]).o);
+  bad(oldBudget({ reset: 'whenever' }), /no valid reset \(whenever\)/);
+});
+
+test('CLI: norn migrate --budget-priced --budget F --machine M: --dry-run writes nothing, the real run converts, a second finds nothing', () => {
+  const fx = pricedFixture(PWINDOW), f = putBudget(fx.dir, oldBudget()), mf = path.join(fx.dir, 'machine.json');
+  fs.writeFileSync(mf, JSON.stringify({ schema: 1, home: fx.dir, claude: { exe: 'claude', config_dir: fx.dir, projects_dir: fx.projectsDir }, node: process.execPath,
+    scheduler: { kind: 'cron', name: 'x', interval_min: 5 }, dash: { port: 0, bind: '127.0.0.1' }, projects: [] }));
+  const env = { ...process.env, META_ROOT: fx.dir }; delete env.META_RUN_ID; delete env.META_STATE;
+  const cli = (...a) => spawnSync(process.execPath, [META, 'migrate', '--budget-priced', '--budget', f, '--machine', mf, ...a], { env, encoding: 'utf8', windowsHide: true });
+  const before = fs.readFileSync(f, 'utf8'), dry = cli('--dry-run');
+  assert.equal(dry.status, 0, dry.stderr); assert.match(dry.stdout, /would migrate .*-> usd_per_pct 3 /);
+  assert.equal(fs.readFileSync(f, 'utf8'), before);
+  const real = cli();
+  assert.equal(real.status, 0, real.stderr); assert.match(real.stdout, /-> usd_per_pct 3 .*\(old file: budget\.json\.pre-migrate\)/);
+  assert.equal(JSON.parse(fs.readFileSync(f, 'utf8')).usd_per_pct, 3);
+  assert.match(cli().stdout, /nothing to migrate/);
+});
