@@ -439,7 +439,7 @@ function killedByMeta() {
 }
 // the end the sweep recorded from this run's evidence (runs.mjs endFromEvidence: data.swept) -> its data | null
 function sweptEnd() {
-  try { const it = loadState(state).items[run]; return it?.state === 'exited' && it.end?.swept ? it.end : null; } catch { return null; }
+  try { const it = loadState(state).items[run]; return it?.state === 'exited' && it.end?.swept ? it.end : null; } catch { return null; /* a state that does not read: not known as swept - this exit cleans up and exits as before */ }
 }
 
 // one `git status --porcelain=v2 --branch` (5 s): { dirty: {files, untracked}, branch, head }; any failure = no fields

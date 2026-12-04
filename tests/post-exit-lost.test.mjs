@@ -30,7 +30,7 @@ function sandbox() {
   d.run = () => startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes: d.notes, hbMs: 150, staleMs: STALE, git: process.execPath,
     policy: { auto_resume_max: 0 }, budget: {}, brief, tick: [process.execPath, '-e', `require('fs').appendFileSync(${JSON.stringify(d.ticks)}, 'tick\\n')`] }).run;
   d.item = id => loadState(d.state).items[id];
-  d.log = id => { try { return fs.readFileSync(JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).log, 'utf8'); } catch { return ''; } };
+  d.log = id => { try { return fs.readFileSync(JSON.parse(fs.readFileSync(path.join(d.state, 'runs', id + '.spec.json'), 'utf8')).log, 'utf8'); } catch { return ''; /* no spec or log yet: the wait polls again */ } };
   return d;
 }
 
