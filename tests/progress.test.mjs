@@ -65,8 +65,9 @@ test('RUN-123 (session 1): 3 of 5 items done by commit evidence, MAIL-29 added s
 
 test('RUN-148 (session 2 after a hand-off): MAIL-29 done by the commit naming it, item 4 by a NOTES line; 2 sessions, 1 hand-off', () => {
   const r123 = { ...R123, state: 'exited', end: { outcome: 'handoff' }, history: [{ ev: 'end', ts: '2026-11-19T01:34:01Z' }] };
-  const r148 = run('RUN-148', { created: '2026-11-19T01:34:01Z' }), w = fold('run-123.jsonl', 'run-148.jsonl');
-  const p = runProgress(r148, { runs: { 'RUN-123': r123, 'RUN-148': r148 }, brief: BRIEF, notes: NOTES, mails: [MAIL29], work: w, now: at(w) });
+  // the next session names the one it resumes (data.resume_of); its notes were written since that chain started (notes_at)
+  const r148 = run('RUN-148', { created: '2026-11-19T01:34:01Z', data: { resume_of: 'RUN-123' } }), w = fold('run-123.jsonl', 'run-148.jsonl');
+  const p = runProgress(r148, { runs: { 'RUN-123': r123, 'RUN-148': r148 }, brief: BRIEF, notes: NOTES, notes_at: at(w), mails: [MAIL29], work: w, now: at(w) });
   assert.equal(p.items[4].state, 'done');
   assert.match(p.items[4].evidence, /^commit 7873296 "feat\(lanes\): laneType/);
   assert.equal(p.items[3].state, 'done');
@@ -115,10 +116,10 @@ test('a stalled run: no commit, edit or test change for N min - the same failing
   assert.match(p.slow.line, /^stalled: (8\d|9\d) % of the last hour in test runs; the machine is at 98 % CPU; the same file re-run 6 times \(queue-lock\.test\.mjs\)$/);
 });
 
-test('the estimate: the lane\'s own finished stages first (every session of a stage summed), else similar runs of the same agent', () => {
-  const ended = (id, lane, stage, startMin, endMin, outcome = 'done') => ({ id, kind: 'run', state: 'exited', created: iso(startMin), updated: iso(endMin), end: { outcome },
-    history: [{ ev: 'end', ts: iso(endMin) }], data: { kind: 'worker', lane, stage, agent: 'implementer' } });
-  const runs = { 'RUN-1': ended('RUN-1', 'demo', 'S1', -500, -440, 'handoff'), 'RUN-2': ended('RUN-2', 'demo', 'S1', -440, -400),
+test('the estimate: the lane\'s own finished stages first (every session of a hand-off chain summed), else similar runs of the same agent', () => {
+  const ended = (id, lane, stage, startMin, endMin, outcome = 'done', resume_of = undefined) => ({ id, kind: 'run', state: 'exited', created: iso(startMin), updated: iso(endMin), end: { outcome },
+    history: [{ ev: 'end', ts: iso(endMin) }], data: { kind: 'worker', lane, stage, agent: 'implementer', ...(resume_of ? { resume_of } : {}) } });
+  const runs = { 'RUN-1': ended('RUN-1', 'demo', 'S1', -500, -440, 'handoff'), 'RUN-2': ended('RUN-2', 'demo', 'S1', -440, -400, 'done', 'RUN-1'),
     'RUN-3': ended('RUN-3', 'demo', 'S2', -300, -200), 'RUN-9': run('RUN-9', { created: iso(0), data: { lane: 'demo', stage: 'S3' } }) };
   const p = runProgress(runs['RUN-9'], { runs, brief: FIVE, work: workInit(), now: T0 + 10 * 60000 });
   assert.deepEqual(p.pace.estimate, { min: 100, n: 2, from: 'the lane\'s own stages' });   // S1 = 60 + 40, S2 = 100
@@ -147,7 +148,8 @@ test('doneLines: bullets under a "What was built" heading and lines with a done 
 test('a records change (a new fold) re-derives the sessions and the estimate: the run index never outlives its fold', () => {
   const ended = (id, stage, startMin, endMin, outcome = 'done') => ({ id, kind: 'run', state: 'exited', created: iso(startMin), updated: iso(endMin), end: { outcome },
     history: [{ ev: 'end', ts: iso(endMin) }], data: { kind: 'worker', lane: 'demo', stage, agent: 'implementer' } });
-  const live = run('RUN-9', { created: iso(0), data: { lane: 'demo', stage: 'S3' } });
+  // RUN-9 resumes RUN-5, a session the first fold does not have yet
+  const live = run('RUN-9', { created: iso(0), data: { lane: 'demo', stage: 'S3', resume_of: 'RUN-5' } });
   const a = { 'RUN-1': ended('RUN-1', 'S1', -500, -440), 'RUN-2': ended('RUN-2', 'S2', -300, -200), 'RUN-9': live };
   const p = runProgress(live, { runs: a, brief: FIVE, now: T0 + 10 * 60000 });
   assert.deepEqual([p.pace.sessions, p.pace.estimate], [1, { min: 80, n: 2, from: 'the lane\'s own stages' }]);   // median of 60, 100
@@ -223,6 +225,8 @@ test('a live round-2 worker run 2 min old whose round 1 last moved 3 h ago is no
   const p = runProgress(runs['RUN-2'], { runs, brief: FIVE, work: w, now: T0 + 2 * 60000 });
   assert.notEqual(p.pace.state, 'stalled');
   assert.equal(p.pace.still_min, null);
+  // round 2 resumes nothing: round 1's 70 min are another run's time (lane-state S4a)
+  assert.deepEqual([p.pace.sessions, p.pace.handoffs, p.pace.elapsed_min], [1, 0, 2]);
   // still quiet 40 min into its own life: stalled for 40 min (its own age), not 3 h
   const q = runProgress(runs['RUN-2'], { runs, brief: FIVE, work: w, now: T0 + 40 * 60000 });
   assert.equal(q.pace.state, 'stalled');
@@ -231,8 +235,37 @@ test('a live round-2 worker run 2 min old whose round 1 last moved 3 h ago is no
 
 test('a hand-off chain still sums its sessions: 2 ended hand-offs + the live session = 3 sessions, their time summed', () => {
   const d = { kind: 'worker', lane: 'demo', stage: 'S2', agent: 'implementer' };
-  const runs = { 'RUN-1': ended('RUN-1', iso(-100), iso(-70), d, 'handoff'), 'RUN-2': ended('RUN-2', iso(-70), iso(-50), d, 'handoff'), 'RUN-3': run('RUN-3', { created: iso(0), data: d }) };
+  const runs = { 'RUN-1': ended('RUN-1', iso(-100), iso(-70), d, 'handoff'), 'RUN-2': ended('RUN-2', iso(-70), iso(-50), { ...d, resume_of: 'RUN-1' }, 'handoff'),
+    'RUN-3': run('RUN-3', { created: iso(0), data: { ...d, resume_of: 'RUN-2' } }) };
   const p = runProgress(runs['RUN-3'], { runs, brief: FIVE, work: work([call(1, 2, 'Edit', { file_path: '/fx/repo/a.mjs' })]), now: T0 + 10 * 60000 });
   assert.deepEqual([p.pace.sessions, p.pace.handoffs, p.pace.elapsed_min], [3, 2, 60]);
   assert.match(p.pace.words, /session 3 \(2 hand-offs\)/);
+});
+
+// lane-state S4a (PLAN 2.3 rule 6): RUN-b-1472, 30 min old, read 5 h 07 min - an earlier round's minutes and a queue entry's wait
+const S13 = { kind: 'worker', lane: 'demo', stage: 'S13', agent: 'implementer' };
+const entry = (id, state, created, data) => ({ id, kind: 'run', state, created, updated: iso(-30), history: [], data });
+test('scenario 25, a run\'s age: a run filled from a queue entry that waited 4 h, after a stopped round of 22 min, is 30 min old in 1 session', () => {
+  const runs = { 'RUN-1': ended('RUN-1', iso(-300), iso(-278), S13, 'stopped'), 'RUN-2': entry('RUN-2', 'filled', iso(-270), S13),
+    'RUN-3': run('RUN-3', { created: iso(-30), data: { ...S13, from_queue: 'RUN-2' } }) };
+  const p = runProgress(runs['RUN-3'], { runs, brief: FIVE, now: T0 });
+  assert.deepEqual([p.pace.sessions, p.pace.handoffs, p.pace.elapsed_min], [1, 0, 30]);
+  assert.equal(p.pace.words, 'stalled: no commit, edit or test change for 30 min · 30 min of a 1 h 30 min budget');
+  assert.doesNotMatch(p.pace.words, /5 h|4 h|22 min|52 min/, 'no minute of RUN-1 or of the queue wait');
+  // a queue entry in a chain is no session, but the run it resumes is: RUN-6 resumes RUN-5 (filled), which resumes RUN-4 (a hand-off)
+  const c = { 'RUN-4': ended('RUN-4', iso(-300), iso(-278), S13, 'handoff'), 'RUN-5': entry('RUN-5', 'filled', iso(-270), { ...S13, resume_of: 'RUN-4' }),
+    'RUN-6': run('RUN-6', { created: iso(-30), data: { ...S13, from_queue: 'RUN-5', resume_of: 'RUN-5' } }),
+    'RUN-7': entry('RUN-7', 'queued', iso(-270), S13), 'RUN-8': run('RUN-8', { created: iso(-30), data: { ...S13, resume_of: 'RUN-7' } }) };
+  assert.deepEqual(sessionsOf(c['RUN-6'], c).map(r => r.id), ['RUN-4', 'RUN-6']);
+  const q = runProgress(c['RUN-6'], { runs: c, brief: FIVE, now: T0 });
+  assert.deepEqual([q.pace.sessions, q.pace.handoffs, q.pace.elapsed_min], [2, 1, 52]);   // 22 + 30, never the 4 h wait
+  // a queued entry that resumes nothing ends the chain: RUN-8 is its own
+  assert.deepEqual(sessionsOf(c['RUN-8'], c).map(r => r.id), ['RUN-8']);
+  assert.equal(runProgress(c['RUN-8'], { runs: c, brief: FIVE, now: T0 }).pace.elapsed_min, 30);
+});
+
+test('a queued run has not started: no line, no item and no minute, even with notes that state every item', () => {
+  const notes = '## Checklist\n1. done - a\n2. done - b\n3. done - c\n4. done - d\n5. done - e\n', q = entry('RUN-9', 'queued', iso(-60), S13);
+  const p = runProgress(q, { runs: { 'RUN-9': q }, brief: FIVE, notes, notes_at: T0, now: T0 });
+  assert.deepEqual([p.line, p.items, p.pace.elapsed_min], ['', [], 0]);
 });
