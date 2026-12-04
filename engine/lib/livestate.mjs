@@ -11,7 +11,7 @@ import { key } from './fsnap.mjs';
 
 const HEAD = 4096;   // the bytes hashed to tell an append from a rewrite of the same or a bigger size
 const sha1 = b => crypto.createHash('sha1').update(b).digest('hex');
-// every log some open store holds (resolved path -> entry): one process-wide lookup, like fsnap's snapshot (a store per process is the use)
+// every log some open store holds (resolved path -> entry): one process-wide lookup, like fsnap's snapshot (the dashboard: a store per project)
 const held = new Map();
 // memoised folds: key -> { v, deps [[entry, version]] }; the frames collect the entries a fold read (a nested memo hands its deps up)
 const memos = new Map(), frames = [];
@@ -40,7 +40,8 @@ function heapOf(v) {
 // every reader shares one parsed event: frozen, a caller that would change it (and so every other reader's view) throws instead
 const freeze = v => { if (v && typeof v === 'object' && !Object.isFrozen(v)) { for (const k in v) freeze(v[k]); Object.freeze(v); } return v; };
 
-const blank = file => ({ file, key: key(file), size: 0, ino: null, mtimeMs: 0, head: null, headLen: 0, offset: 0, lines: 0, events: Object.freeze([]), version: 0, broken: null, heap: 0, wrote: 0 });
+// stores: the open stores that follow it; tail: its reads, one at a time
+const blank = file => ({ file, key: key(file), size: 0, ino: null, mtimeMs: 0, head: null, headLen: 0, offset: 0, lines: 0, events: Object.freeze([]), version: 0, broken: null, heap: 0, wrote: 0, stores: 0, tail: Promise.resolve() });
 function clear(e) { Object.assign(e, { size: 0, ino: null, mtimeMs: 0, head: null, headLen: 0, offset: 0, lines: 0, events: Object.freeze([]), broken: null, heap: 0 }); }
 
 // the complete lines of [e.offset, size) onto e (a torn last line waits: offset stays before it); the RecordError text is parseEvents'
@@ -62,8 +63,10 @@ async function readOn(e, fh, size) {
 // the head hash over the first min(HEAD, offset) bytes: a log that grew keeps it, one rewritten from its start does not
 async function headOf(fh, n) { const b = Buffer.alloc(n); const { bytesRead } = await fh.read(b, 0, n, 0); return sha1(b.subarray(0, bytesRead)); }
 
-// one log, one poll -> 'changed' | 'reset' | 'broken' | null; a dirty mark from before its stat is read past, so it clears
-async function follow(e) { const w = e.wrote, r = await followOn(e); if (e.wrote === w) dirty.delete(e); return r; }
+// one log, one poll -> 'changed' | 'reset' | 'broken' | null; a dirty mark from before its stat is read past, so it clears. One read
+// of a log at a time (e.tail): the stores that share it poll on their own chains, and two reads of one [offset, size) append it twice
+const follow = e => (e.tail = e.tail.then(() => followOne(e), () => followOne(e)));
+async function followOne(e) { const w = e.wrote, r = await followOn(e); if (e.wrote === w) dirty.delete(e); return r; }
 async function followOn(e) {
   const st = await fs.promises.stat(e.file).catch(() => null);
   if (!st) { if (e.ino === null && !e.offset) return null; clear(e); e.version++; return 'reset'; }   // gone: it reads as empty, as readEvents does
@@ -89,9 +92,12 @@ export const digestOf = st => sha1(Object.values(st.items).map(i => `${i.id} ${i
  * as given); entry(file) -> { size, ino, mtimeMs, head, offset, events, version, broken, ... }; stats() -> { bytes, heap_est }.
  */
 export function createStore({ files = [] } = {}) {
-  const mine = files.map(blank);
+  // one entry a log, process-wide: a log an open store follows already is shared (the machine's crew log is in every project's
+  // store), so each of them polls it. A second entry took the first's place in `held`, the first was never polled again and its
+  // start mark never cleared: one mark turns every memo off, so each GET folded anew (dash-hotloops: closureCtx built per ask).
   // a log no poll has read yet is dirty: its blank entry is no view of the file (a POST at the dashboard's start read no runs)
-  for (const e of mine) { held.set(e.key, e); dirty.add(e); }
+  const mine = []; let open = true;
+  for (const f of files) { let e = held.get(key(f)); if (!e) { e = blank(f); held.set(e.key, e); dirty.add(e); } if (!mine.includes(e)) { e.stores++; mine.push(e); } }
   const pollAll = async () => {
     const out = { changed: [], reset: [], broken: [] };
     for (const e of mine) { if (held.get(e.key) !== e) continue; const r = await follow(e); if (r) out[r].push(e.file); }
@@ -112,7 +118,9 @@ export function createStore({ files = [] } = {}) {
       w.once('message', m => (m.error ? reject(new Error(m.error)) : resolve(m.digest))); w.once('error', reject);
       w.once('exit', c => reject(new Error(`parity worker exited ${c}`)));
     }),
-    close() { for (const e of mine) { if (held.get(e.key) === e) held.delete(e.key); dirty.delete(e); } for (const [k, m] of memos) if (m.deps.some(([e]) => mine.includes(e))) memos.delete(k); },
+    // a log another open store still follows stays held; the memos over a log that went are dropped
+    close() { if (!open) return; open = false; for (const e of mine) if (!--e.stores) { held.delete(e.key); dirty.delete(e); }
+      for (const [k, m] of memos) if (m.deps.some(([e]) => held.get(e.key) !== e)) memos.delete(k); },
   };
   return store;
 }
