@@ -139,8 +139,10 @@ test('headcount: every project whatever the page shows; the other home from its 
     assert.deepEqual([h.norn.queued, h.norn.held], [1, 0]);
     assert.deepEqual(h.norn.own, [], 'max_sol / max_astra are Codex sub-caps, no executor of their own');
     assert.deepEqual(h.norn.projects, [
-      { project: 'kestrel', workers: 0, merge: 0, codex: 1, own: 0, queued: 0, held: 0, pause: null, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0 },
-      { project: 'other', workers: 0, merge: 1, codex: 1, own: 0, queued: 1, held: 0, pause: null, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0 }]);
+      { project: 'kestrel', workers: 0, merge: 0, codex: 1, own: 0, queued: 0, held: 0, pause: null, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0,
+        models: [{ executor: 'codex-sol', model: null, n: 1 }] },
+      { project: 'other', workers: 0, merge: 1, codex: 1, own: 0, queued: 1, held: 0, pause: null, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0,
+        models: [{ executor: 'codex-astra', model: null, n: 1 }, { executor: 'fake', model: null, n: 1 }] }]);
     assert.deepEqual(h.homes, [{ home: 'b', name: null, running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0,
       by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0 }],
       polled_at: t0, fetched_at: t0, fetch_error: null, stale: false, caps: { claude: 8, merge: 1, codex: 2, at: t0 } }]);

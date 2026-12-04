@@ -19,6 +19,7 @@ export const BUILTIN = {
   fake: { kind: 'fake', harness: 'fake', caps: ['max_claude_workers'], model: 'fake' },
   'codex-sol': { kind: 'codex', harness: 'codex', caps: ['max_codex', 'max_sol'], model: D['codex-sol'] },
   'codex-astra': { kind: 'codex', harness: 'codex', caps: ['max_codex', 'max_astra'], model: D['codex-astra'] },
+  agy: { kind: 'agy', harness: 'agy', caps: ['max_agy'], model: D.agy },
 };
 export const PROVIDER_TYPE = 'claude-compatible';
 export const OPENAI_TYPE = 'openai-compatible';
@@ -228,6 +229,8 @@ export const LIMIT_PATTERNS = {
   fake: CLAUDE_LIMIT,   // the fake executor stands in for claude
   // codex-cli 0.162: "ERROR: You’ve hit your usage limit. ... or try again at 6:14 PM." (curly or straight apostrophe)
   codex: { match: [String.raw`You[’']ve hit your usage limit`], reset: [String.raw`try again at (?:${DATE})?(?<clock>\d{1,2}:\d\d\s*[ap]m)`, String.raw`try again at [^\n]*?(?<clock>\d{1,2}:\d\d\s*[ap]m)`] },
+  // Antigravity CLI (agy): quota / rate-limit errors (429, RESOURCE_EXHAUSTED, weekly / 5-hour limit exhausted)
+  agy: { match: [String.raw`\bRESOURCE_EXHAUSTED\b`, String.raw`\b429\b.*(Too Many Requests|rate limit|quota)`, String.raw`(weekly|5-hour|five hour|usage|rate) limit (reached|exceeded|exhausted)`], reset: [] },
   // GUESS (no grok limit seen in our logs yet): an HTTP 429 / "rate limit" / "usage limit" error line; replace once one is seen
   grok: { match: [String.raw`\b429\b.*(Too Many Requests|rate limit)`, String.raw`\b(usage|rate) limit (reached|exceeded)`], reset: [] },
 };
@@ -275,6 +278,10 @@ export const AUTH_PATTERNS = {
     vendor: [String.raw`unexpected status 5\d\d\b`, String.raw`Attention Required! \| Cloudflare`],
     // MEASURED 11-13: OpenAI's page (incident.io) answers the Statuspage incidents.json (resolved ones included: vendorstatus filters)
     status: { vendor: 'OpenAI', url: 'https://status.openai.com/api/v2/incidents.json' } },
+  // Antigravity CLI (agy): Google OAuth / API auth errors; `agy` interactive launch triggers Google sign-in
+  agy: { match: [String.raw`\bUNAUTHENTICATED\b`, String.raw`\b401\b.*Unauthorized`, String.raw`OAuth.*(expired|revoked)`, String.raw`Please sign in|not logged in|authentication required`],
+    vendor: [String.raw`\bUNAVAILABLE\b`, String.raw`\b5\d\d\b.*(Service Unavailable|Internal Server Error|Bad Gateway)`],
+    login: 'agy' },
   // GUESS (no grok auth failure seen in our logs yet): an HTTP 401 / invalid key line; replace once one is seen
   grok: { match: [String.raw`\b401\b.*Unauthorized`, String.raw`invalid api key`], login: 'grok login' },
 };

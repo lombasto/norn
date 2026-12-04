@@ -78,15 +78,15 @@ test('discovery per harness on a fixture repo: repo + nested + user + rules + ch
   assert.deepEqual(claude.harness, ['claude']); assert.equal(claude.kind, 'repo'); assert.equal(claude.load, 'session');
   assert.equal(claude.generated, false); assert.equal(claude.tokens, tokensOf(fs.readFileSync(path.join(f.repo, 'CLAUDE.md'), 'utf8')));
   assert.ok(claude.lines >= 7 && claude.changed && ['git', 'mtime'].includes(claude.changed_by));
-  const agents = byName(rows, 'repo/AGENTS.md');   // codex loads it, and claude through the @AGENTS.md import
-  assert.deepEqual([...agents.harness].sort(), ['claude', 'codex']); assert.equal(agents.load, 'session');
-  assert.deepEqual(byName(rows, 'repo/GEMINI.md').harness, ['gemini']);
+  const agents = byName(rows, 'repo/AGENTS.md');   // codex + agy load it, and claude through the @AGENTS.md import
+  assert.deepEqual([...agents.harness].sort(), ['agy', 'claude', 'codex']); assert.equal(agents.load, 'session');
+  assert.deepEqual([...byName(rows, 'repo/GEMINI.md').harness].sort(), ['agy', 'gemini']);
   assert.equal(byName(rows, 'sub/CLAUDE.md').load, 'on-demand');
   assert.equal(byName(rows, '.claude/agents/reviewer.md').load, 'role');
   const user = byName(rows, 'home/.claude/CLAUDE.md');
   assert.equal(user.kind, 'user'); assert.equal(user.machine_only, true); assert.equal(user.load, 'session');
   assert.deepEqual(byName(rows, 'home/.codex/AGENTS.md').harness, ['codex']);
-  assert.deepEqual(byName(rows, 'home/.gemini/GEMINI.md').harness, ['gemini']);
+  assert.deepEqual([...byName(rows, 'home/.gemini/GEMINI.md').harness].sort(), ['agy', 'gemini']);
   assert.equal(byName(rows, 'rules/DECISION-RULES.md').load, 'checkin');
   assert.equal(byName(rows, 'rules/CHECKIN-x.md').load, 'checkin');
   assert.equal(byName(rows, 'rules/other.md').load, 'on-demand');

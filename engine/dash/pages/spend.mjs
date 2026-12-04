@@ -41,14 +41,15 @@ export function spendGroup(rows, keys) {
     const k = keys.map(x => r[x]).join('|');
     let g = m.get(k);
     if (!g) m.set(k, g = { ...Object.fromEntries(keys.map(x => [x, r[x]])), runs: 0, running: 0, cache_read: 0, cache_create: 0, input: 0, output: 0,
-      pct: null, codex: 0, provider: 0, executors: [] });
+      pct: null, codex: 0, agy: 0, provider: 0, executors: [] });
     g.runs += r.runs; g.running += r.running;
     if (!g.executors.includes(r.executor)) g.executors.push(r.executor);
     if (r.family === 'claude') { for (const t of ['cache_read', 'cache_create', 'input', 'output']) g[t] += r[t] || 0; if (fin(r.pct)) g.pct = (g.pct ?? 0) + r.pct; }
     else if (r.family === 'codex') g.codex += r.tokens || 0;
+    else if (r.family === 'agy') g.agy += r.tokens || 0;
     else if (r.family === 'provider') g.provider += r.tokens || 0;
   }
-  return [...m.values()].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.codex - a.codex || String(keys.map(x => a[x])).localeCompare(String(keys.map(x => b[x]))));
+  return [...m.values()].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.codex - a.codex || b.agy - a.agy || String(keys.map(x => a[x])).localeCompare(String(keys.map(x => b[x]))));
 }
 const pct2 = n => (fin(n) ? `${n < 0.1 && n > 0 ? n.toFixed(3) : n.toFixed(2)} %` : '-');
 const ofWeek = n => (fin(n) ? `${pct2(n)} of week` : '% of week not known');
@@ -60,10 +61,10 @@ function spendTable(id, title, note, rows, keys, maxPct) {
     <td class="small">${g.executors.map(e => chip(exClass(e), e)).join(' ')}</td>
     <td class="mono">${mTok(g.cache_read)}</td><td class="mono">${mTok(g.cache_create)}</td><td class="mono">${mTok(g.input)}</td><td class="mono">${mTok(g.output)}</td>
     <td style="width:16%">${fin(g.pct) ? `<span class="mono">${pct2(g.pct)}</span>${meter(g.pct, maxPct)}` : dash}</td>
-    <td class="mono">${g.codex ? mTok(g.codex) : dash}</td><td class="mono">${g.provider ? mTok(g.provider) : dash}</td></tr>`).join('')
+    <td class="mono">${g.codex ? mTok(g.codex) : dash}</td><td class="mono">${g.agy + g.provider ? mTok(g.agy + g.provider) : dash}</td></tr>`).join('')
     || `<tr><td colspan="${keys.length + 9}" class="mute">No runs in the window.</td></tr>`;
   return `<div class="tablecard" id="${esc(id)}"><h3>${esc(title)} <span class="mute small">${esc(note)}</span></h3><table><thead><tr>${head}<th>runs</th><th>agent CLIs</th>
-    <th>cache read</th><th>cache write</th><th>input</th><th>output</th><th>% of weekly Claude limit</th><th>Codex tokens</th><th>other-provider tokens</th></tr></thead><tbody>${body}</tbody></table></div>`;
+    <th>cache read</th><th>cache write</th><th>input</th><th>output</th><th>% of weekly Claude limit</th><th>Codex tokens</th><th>Antigravity / other tokens</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 const $usd = v => `$${(Number(v) || 0).toFixed(2)}`;
 // gap #9: API billing - the project's $ per lane today / last 7 days, the dashboard chats on their own line (ended runs = the CLI's
@@ -89,7 +90,7 @@ function tiles(p, u) {
     : { n: fin(hp) ? pct2(hp) : mTok(t.claude.cache_read), label: `${fin(hp) ? 'of the week' : 'cache read'} · ${p.account ? 'whole account' : 'Norn runs'} · ${winWords(p)}` };
   const g = u?.guard, guard = { n: g === 'STOP' ? 'stop' : g === 'ok' ? 'ok' : '-', cls: g === 'STOP' ? 'warn' : g === 'ok' ? 'ok' : '',
     label: api ? (cap ? `guard · daily cap ${$usd(cap)}` : 'guard · no daily cap') : fin(u?.weeklyStopPct) ? `guard · ${fin(u?.weeklyUsed) ? `${u.weeklyUsed.toFixed(1)} %` : '-'} of the ${u.weeklyStopPct} % stop` : 'guard · weekly stop not set' };
-  const runs = { n: int(t.claude.runs + t.codex.runs + t.provider.runs), label: `runs · ${winWords(p)}${live ? ` · ${live} live` : ''}${t.codex.runs ? ` · ${t.codex.runs} Codex` : ''}` };
+  const runs = { n: int(t.claude.runs + t.codex.runs + (t.agy?.runs ?? 0) + t.provider.runs), label: `runs · ${winWords(p)}${live ? ` · ${live} live` : ''}${t.codex.runs ? ` · ${t.codex.runs} Codex` : ''}${t.agy?.runs ? ` · ${t.agy.runs} Antigravity` : ''}` };
   return [['24h', day], ['total', total], ['runs', runs], ['guard', guard]].map(([k, x]) => `<div class="subnum ${x.cls ?? ''}" id="spend-${k}"><b class="mono">${esc(x.n)}</b><span class="small mute">${esc(x.label)}</span></div>`).join('');
 }
 // META-GUARD R1 item 2: the top 5 spenders of the week (why = turns x average context size, its tooltip); a run id opens its run
@@ -122,6 +123,7 @@ function tokensView(p, ctx, u) {
    <section class="card" id="spend-summary"><h2>${fin(hp) ? `<b>${pct2(hp)}</b> of your weekly Claude limit` : 'Weekly share not known: set it in Settings > Usage calibration'} <span class="mute small">${A ? 'your whole Claude account' : 'the runs Norn started'}, ${esc(p.window === 'week' ? `since the weekly reset ${fmtTime(p.since, ctx.now)}` : `the last ${p.days} days`)}${p.next_reset ? ` · next reset ${esc(fmtTime(p.next_reset, ctx.now))}` : ''}</span></h2>
      <div class="kv" id="spend-account">${acctRows}</div><div class="kv">${secRows}<span class="mute small">Claude tokens</span><div class="mono">${plural(t.claude.runs, 'run')} · ${mTok(t.claude.cache_read)} cache read · ${mTok(t.claude.cache_create)} cache write · ${mTok(t.claude.input)} input · ${mTok(t.claude.output)} output</div>
      <span class="mute small">Codex tokens</span><div class="mono">${plural(t.codex.runs, 'run')} · ${mTok(t.codex.tokens)} tokens <span class="small mute">(own plan: not in the Claude %)</span></div>
+     <span class="mute small">Antigravity tokens</span><div class="mono">${plural(t.agy?.runs ?? 0, 'run')} · ${mTok(t.agy?.tokens ?? 0)} tokens <span class="small mute">(own quota: not in the Claude %)</span></div>
      <span class="mute small">other providers</span><div class="mono">${plural(t.provider.runs, 'run')} · ${mTok(t.provider.tokens)} tokens <span class="small mute">(your own API keys: not in the Claude %)</span></div>
      <span class="mute small">not measured</span><div class="small">${plural(t.unmeasured, 'run')}</div>
      <span class="mute small">scale</span><div class="small">${fin(k.usd_per_pct) ? `${$usd(k.usd_per_pct)} at list price = 1 % of your week` : 'not set: enter the % from your claude.ai usage page in Settings > Usage calibration (or norn calib --pct N)'}
@@ -234,7 +236,7 @@ const maxPct = rows => Math.max(0.01, ...spendGroup(rows, ['lane']).map(g => g.p
 const VIEW = {
   lane: p => apiSpend(p.spend) + spendTable('spend-lane', 'By lane', `each line of work, ${winWords(p)}`, spendGroup(p.rows || [], ['lane']), ['lane'], maxPct(p.rows || [])),
   stage: p => stageCard(p.week),
-  cli: p => spendTable('spend-executor', 'By agent CLI', 'claude, codex, or fake (the free rehearsal)', spendGroup(p.rows || [], ['executor']), ['executor'], maxPct(p.rows || [])),
+  cli: p => spendTable('spend-executor', 'By agent CLI', 'claude, codex, agy, or fake (the free rehearsal)', spendGroup(p.rows || [], ['executor']), ['executor'], maxPct(p.rows || [])),
   day: p => spendTable('spend-day', 'By day', 'the day the run started', spendGroup(p.rows || [], ['day']).sort((a, b) => String(b.day).localeCompare(String(a.day))), ['day'], maxPct(p.rows || [])),
   work: p => classCard(p.classes, p.advice),
   checkins: p => checkinsView(p) + replayCard(p.replay),
@@ -242,7 +244,7 @@ const VIEW = {
   forecast: (p, ctx, d) => forecastCard((d.forecasts || {})[p.project], ctx.now) || '<p class="small mute" id="spend-noforecast">No forecast for this project.</p>',
   advice: (p, ctx) => adviceStrip(p.advice, ctx),
 };
-const HELP = `<details class="lhelp"><summary aria-label="About these numbers">?</summary><div class="small">"% of week" = the share of your weekly Claude usage limit, estimated from token counts (Tokens: the scale). Token types: input (new text sent), output (text written), cache write (context stored for reuse), cache read (stored context re-read on every turn, usually the biggest). k = thousand, M = million tokens. Codex and other providers have their own plans: token totals only.</div></details>`;
+const HELP = `<details class="lhelp"><summary aria-label="About these numbers">?</summary><div class="small">"% of week" = the share of your weekly Claude usage limit, estimated from token counts (Tokens: the scale). Token types: input (new text sent), output (text written), cache write (context stored for reuse), cache read (stored context re-read on every turn, usually the biggest). k = thousand, M = million tokens. Codex, Antigravity and other providers have their own plans: token totals only.</div></details>`;
 function drawer(parts, open, d, ctx) {
   const n = parts.reduce((a, p) => a + (p.advice?.cards?.length || 0), 0), multi = ctx.project === 'all';
   const chips = filterChips('Breakdown', SPEND_VIEWS.map(([k, text]) => ({ act: 'sub', data: { sub: k }, text, on: k === open, ...(k === 'advice' ? { n } : {}) })), 'spend-views');

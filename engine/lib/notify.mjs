@@ -12,6 +12,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { remoteUrl } from './remote.mjs';
+import { NID } from './nid.mjs';
 
 export class NotifyError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
 
@@ -23,7 +24,7 @@ export const PRIORITIES = ['low', 'default', 'high', 'urgent'];
 // unless the caller passes push (policy guard.push): then one low-priority notice at once.
 export const CLASSES = ['ask', 'merge', 'alert', 'fyi', 'usage'];
 const CLASS_PRIO = { alert: 'high', usage: 'low' };
-const RECORD_ID = /\b(?:Q|DEC|DIR|RUN|DLV|GRD)-\d+\b/;
+const RECORD_ID = new RegExp(`\\b${NID('(?:Q|DEC|DIR|RUN|DLV|GRD)')}\\b`);   // NID: a home's ids (Q-a-12) count as well
 export function batchHours(project) {
   const h = project?.policy?.notify?.batch_h ?? 3;
   if (!(typeof h === 'number' && h > 0)) throw new NotifyError(`${project?.name ?? 'project'}: policy.notify.batch_h must be a number > 0 (got ${h})`);

@@ -133,7 +133,7 @@ test('sections: a heading to the line before the next (fences and frontmatter sk
   assert.ok(Buffer.byteLength(added) < 8 * 1024, `${Buffer.byteLength(added)} bytes`);
 });
 
-test('suggest: stale, duplicated, superseded, one-role, large and lean classes ranked by ~tokens saved per day; read-only; the exact patch printed', () => {
+test('suggest: stale, duplicated, superseded, one-role and large classes ranked by ~tokens saved per day; read-only; the exact patch printed', () => {
   const f = fx();
   const hash = p => fs.readFileSync(p, 'utf8');
   const before = [path.join(f.repo, 'CLAUDE.md'), path.join(f.home, '.claude', 'CLAUDE.md'), path.join(f.pd, 'rules', 'other.md')].map(hash);
@@ -141,14 +141,13 @@ test('suggest: stale, duplicated, superseded, one-role, large and lean classes r
     parts: { worker: { parts: [{ key: 'skills', tokens: 4000 }, { key: 'plugins', tokens: 5000 }, { key: 'mcp', tokens: 1000 }, { key: 'hooks', tokens: 1200 }, { key: 'base', tokens: 9000, items: [{ name: 'tool Artifact', tokens: 3000 }, { name: 'tool Bash', tokens: 900 }] }] } }, window_days: 7 };
   const v = instructionsView(f.p, { home: f.home, machine: f.machine, now: NOW, standing });
   const s = v.suggest;
-  for (const k of ['stale', 'duplicate', 'superseded', 'one-role', 'large', 'lean']) assert.ok(s.some(x => x.class === k), `class ${k}: ${JSON.stringify(s.map(x => x.class))}`);
+  for (const k of ['stale', 'duplicate', 'superseded', 'one-role', 'large']) assert.ok(s.some(x => x.class === k), `class ${k}: ${JSON.stringify(s.map(x => x.class))}`);
   for (let i = 1; i < s.length; i++) assert.ok(s[i - 1].saved_per_day >= s[i].saved_per_day, 'ranked by tokens saved per day');
   const st = s.find(x => x.class === 'stale' && /Old rule/.test(x.head));
   assert.equal(st.loads_per_day, 3, 'the repo CLAUDE.md loads in every session: 3 a day');
   assert.equal(st.saved_per_day, st.tokens * 3);
   assert.match(st.patch, /^--- a\/.*CLAUDE\.md\n\+\+\+ b\/.*CLAUDE\.md\n@@ -3,\d+ \+2,0 @@\n-Old rule/m);
-  const lean = s.find(x => x.class === 'lean' && x.role === 'worker');
-  assert.equal(lean.saved_per_day, (5000 + 1000 + 1200 + 3000) * 1, 'plugins + MCP + hooks + the dropped harness tools x one worker a day (skills kept)');
+  assert.ok(!s.some(x => x.class === 'lean'), 'no lean class: what a lean launch saves is the advisory of the Context tab (ctxitems flagsOf)');
   const one = s.find(x => x.class === 'one-role');
   assert.equal(one.role, 'checkin'); assert.equal(one.saved_per_day, one.tokens * 1, 'only the worker sessions stop paying it');
   assert.ok(s.find(x => x.class === 'stale' && x.owner_file) || true);

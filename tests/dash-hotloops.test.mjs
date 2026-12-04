@@ -1,7 +1,8 @@
 // dash-speed S1a (RM-b-82, DIR-b-37): the hot loops of /api/lanes stay linear. On a fixture of 200 lanes (half with a worktree that
 // does not exist), 150 branch refs and 1,500 runs: one branchesView keys each path once (a realpath per distinct path, not per ref x
-// lane), and laneClosure + runClosure over every lane and run index the records once (normRepo / idNum per record, not per pair).
-// The answers are the ones before the change: a digest of branchesView, every laneClosure and every runClosure on the fixture.
+// lane), and runClosure over every run indexes the records once (normRepo / idNum per record, not per pair). The answers are the
+// ones before the change: a digest of branchesView and every runClosure on the fixture. A lane's own answer is lanestate.mjs's, and
+// its cost is tests/lane-state-speed.test.mjs's.
 // Counts, never wall time (docs/TESTING.md T3). Records + temp dirs, no git; S1b's tests below ask the dash fixture's server.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { mkTmp } from './helpers/tmp.mjs';
 import { branchesView, branchesFile } from '../engine/lib/branches.mjs';
-import { laneClosure, runClosure, closureCounts } from '../engine/lib/closure.mjs';
+import { runClosure, closureCounts } from '../engine/lib/closure.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { fixture as dashFixture } from './helpers/dash-fixture.mjs';
 
@@ -59,7 +60,7 @@ function fixture() {
 }
 const view = f => branchesView({ facts: f.facts, items: f.items, live: f.live, dlvs: f.dlvs, project: 'p', now: NOW });
 const ctxOf = (f, v) => ({ items: f.items, facts: f.facts, rows: v.rows, dlvs: f.dlvs, now: NOW, live: f.live });
-const lanesOf = f => Object.values(f.items).filter(i => i.kind === 'lane'), runsOf = f => Object.values(f.items).filter(i => i.kind === 'run');
+const runsOf = f => Object.values(f.items).filter(i => i.kind === 'run');
 
 test('one branchesView keys each path once: realpath calls <= refs + lanes + worktrees + 10, not refs x lanes', () => {
   const f = fixture(), orig = fs.realpathSync.native;
@@ -70,24 +71,24 @@ test('one branchesView keys each path once: realpath calls <= refs + lanes + wor
   assert.ok(n <= max, `${n} realpath calls for one branchesView (at most ${max})`);
 });
 
-test('laneClosure + runClosure over every lane and run index the records once: normRepo <= 4 x (runs + lanes), idNum <= 20 x runs', () => {
+test('runClosure over every run indexes the records once: normRepo <= 4 x (runs + lanes), idNum <= 20 x runs', () => {
   const f = fixture(), ctx = ctxOf(f, view(f));
   closureCounts.key = 0; closureCounts.idNum = 0;
-  for (const l of lanesOf(f)) laneClosure(l, ctx);
   for (const r of runsOf(f)) runClosure(r, ctx);
   assert.ok(closureCounts.key <= 4 * (RUNS + LANES), `${closureCounts.key} normRepo calls (at most ${4 * (RUNS + LANES)})`);
   assert.ok(closureCounts.idNum <= 20 * RUNS, `${closureCounts.idNum} idNum calls (at most ${20 * RUNS})`);
 });
 
-test('the answers are the ones before the change: branchesView, every laneClosure, every runClosure (a digest)', () => {
+test('the answers are the ones before the change: branchesView, every runClosure (a digest)', () => {
   const f = fixture(), v = view(f), ctx = ctxOf(f, v);
-  const out = { v, lanes: lanesOf(f).map(l => laneClosure(l, ctx)), byName: lanesOf(f).slice(0, 20).map(l => laneClosure(l.data.name, ctx)), runs: runsOf(f).map(r => runClosure(r, ctx)) };
+  const out = { v, runs: runsOf(f).map(r => runClosure(r, ctx)) };
   const text = JSON.stringify(out).split(f.root).join('<T>');
   // taken before the change (red: 10,899 realpath, 4,952,656 normRepo); run-own-commits re-pinned it: the 140 fixture runs with own 0 /
   // on_main none whose base is not their head now read 'made no commit of its own' (was 'made no commit'), nothing else moved;
   // lane-words S1 re-pinned it: laneClosure's ready is nothing_lost (no 'ready for archive' words) and work off main reads what is missing and
-  // the act ('N commits not on main: no pull request, no run - open a pull request, or drop them', 'pull request #n is open for them'), nothing else moved
-  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), 'cee127d01dfcdf8759e7e725540728e7d0aef266571504f7febd6e8b0898b9f6');
+  // the act ('N commits not on main: no pull request, no run - open a pull request, or drop them', 'pull request #n is open for them'), nothing else moved;
+  // lane-state S3a re-pinned it (was cee127d0...): laneClosure is deleted, so its lane answers left the digest; branchesView and runClosure unchanged
+  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), '1b017349ac548173131f7c7e401fedd98493629e937fc7f2ec68bb3b7d44b1d6');
 });
 
 // dash-speed S1b: the server's closureCtx is memoised per project. /api/lanes, /api/agents and /api/home asked twice with nothing
@@ -118,7 +119,11 @@ function hotScene(f) {
 const scrub = (f, x) => JSON.stringify(x).split(f.root.split(path.sep).join('/')).join('<T>').split(JSON.stringify(f.root).slice(1, -1)).join('<T>')
   .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, '<TS>').replace(/"(\w*age\w*|at|now|last|\w*_ms)":-?\d+(\.\d+)?/g, '"$1":0').replace(/"pending":(true|false)/g, '"pending":0')   // pending: the deliverables child's first answer
   .replace(/\d+ (?:d|h|min|s)(?: \d+ (?:h|min|s))? ago/g, '<AGO>');   // "59 s ago" becomes "1 min ago" between two asks
-async function askAll(f) { const out = []; for (const r of ROUTES) out.push(scrub(f, (await f.get(r)).data)); return out; }
+// the roadmap tree first: a lane's next stage is the tree's (server.mjs worldOf reads the `road show` child's last tree, never waits
+// for it), so a dashboard that had it said "S2 landed ...; RUN-1 is not closed" and one restarted a moment before, its boot child
+// not landed, said "next stage unknown (the roadmap is not read yet)" (CI 47374502151, Windows: a child starts slower there). The
+// GET awaits the first tree (roadmapOf); it builds no branchesView, so hotCount's count is the routes' alone
+async function askAll(f) { await f.get('/api/roadmap?project=kestrel'); const out = []; for (const r of ROUTES) out.push(scrub(f, (await f.get(r)).data)); return out; }
 async function hotCount(fn) {
   const orig = fs.realpathSync.native; let n = 0;
   // only the keying of a branchesView: the routes realpath the same worktrees elsewhere too. S13: every branchesView a request builds

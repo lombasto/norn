@@ -1,5 +1,7 @@
-// issue #123: the tick (tick.mjs claimsPass) releases an own work claim whose lane stays open after its work landed (merged on main, or a
-// `norn runs landed` ruling), or whose lane has had no run for longer than the claim lease - only with no live and no queued run on the lane.
+// issue #123: the tick (tick.mjs claimsPass) releases an own work claim whose lane stays open after its work landed, or whose lane has
+// had no run for longer than the claim lease - only with no live and no queued run on the lane. Landed is the lane's one answer
+// (lanestate.mjs, RM-a-87 S3b): its state idle or finished on a landing of its newest run - here its commits on main by a scan read
+// after its end, or a `norn runs landed` ruling.
 // The release drops the allow files that name the claim; the digest's claims rows name the reason. Two synthetic homes a and b of project
 // demo share one temp bare remote; clocks are injected, no test sleeps.
 import test from 'node:test';
@@ -40,7 +42,8 @@ function held(g, lane = 'x', { live = false } = {}) {
   if (!live) rec(g.a.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done' } }, T0 + 60 * S);
   return { key: c.key, run };
 }
-const merged = (g, lane, run) => fs.writeFileSync(path.join(g.a.state, 'lane-paths.json'), JSON.stringify({ paths: { [lane]: { state: 'merged', branch: `norn/a/${lane}`, run } } }));
+// branches.json as the scan writes it (branches.mjs scanRuns), read at ms: the run's commits are on main
+const merged = (g, run, ms) => fs.writeFileSync(path.join(g.a.state, 'branches.json'), JSON.stringify({ at: new Date(ms).toISOString(), runs: { [run]: { own: 1, on_main: 'yes', how: 'on main', took: null, reachable: true } }, refs: [], worktrees: [] }));
 const pass = (g, now) => claimsPass(g.a.state, { ledger: g.a.ledger, policy: { sync: POL }, now });
 const row = (g, key) => tryDigest(g.a.state, {}).sections.claims?.find(r => r.id === key && r.kind === 'released');
 
@@ -49,19 +52,21 @@ test('issue #123: an open lane whose work merged on main, no run live or queued:
   const allow = allowKey('demo', 'a/x', 'b/y');
   assert.equal(allowPair(g.b.f, { project: 'demo', a: 'a/x', b: 'b/y', why: 'by hand' }).ok, true);
   assert.deepEqual(pass(g, T0 + 120 * S).released, [], 'not landed, not idle past the lease: kept');
-  merged(g, 'x', run);
+  merged(g, run, T0 + 30 * S);
+  assert.deepEqual(pass(g, T0 + 150 * S).released, [], 'a scan from before the run\'s end says nothing of it: kept');
+  merged(g, run, T0 + 160 * S);
   assert.deepEqual(pass(g, T0 + 180 * S).released, [key]);
   assert.equal(g.show(key), null, 'the claim file is gone');
   assert.equal(g.show(allow), null, 'its allow file went with it');
   assert.deepEqual(readSync(g.a.state, 'own'), {});
-  assert.match(row(g, key).why, /^a\/x: released - landed \(norn\/a\/x on main\)/);
+  assert.equal(row(g, key).why, `a/x: released - ${run} landed on main`);
 });
 
 test('a `norn runs landed` ruling releases the claim the same way', () => {
   const g = rig(), { key, run } = held(g);
   rec(g.a.state, { kind: 'run', ev: 'landed', id: run, by: 'checkin', data: { why: 'DEC-9: landed as PR #6' } }, T0 + 90 * S);
   assert.deepEqual(pass(g, T0 + 120 * S).released, [key]);
-  assert.match(row(g, key).why, /released - landed \(ruled landed: DEC-9/);
+  assert.equal(row(g, key).why, `a/x: released - ${run} landed on main (ruled: DEC-9: landed as PR #6)`);
 });
 
 test('a lane with no run for longer than the lease: released as idle past lease; at the lease it is kept', () => {
@@ -74,7 +79,7 @@ test('a lane with no run for longer than the lease: released as idle past lease;
 
 test('a live or a queued run on the lane keeps its claim, landed or idle', () => {
   const g = rig(), { key, run } = held(g, 'x', { live: true });
-  merged(g, 'x', run);
+  merged(g, run, T0 + 2 * H);
   assert.deepEqual(pass(g, T0 + 3 * H).released, [], 'a live run');
   rec(g.a.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done' } }, T0 + 3 * H);
   rec(g.a.state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'x' } }, T0 + 3 * H);

@@ -6,7 +6,8 @@
 // git-perf S1: every git fact comes from gitfacts.mjs (HEAD and refs from the files, sha-keyed answers memoized, bounded children).
 import fs from 'node:fs';
 import path from 'node:path';
-import { readEvents, recordsFile, fold, idNum, record, NID, homeOfId } from './records.mjs';
+import { readEvents, recordsFile, fold, idNum, record, homeOfId } from './records.mjs';
+import { NID } from './nid.mjs';
 import { boundedSync } from './bounded.mjs';
 import { parseReady } from './ready.mjs';
 import { readScope, ahead, caseKey, pairKey, foldLine } from './collide.mjs';
@@ -55,7 +56,7 @@ export function briefFacts(file) {
   try { text = file ? fs.readFileSync(file, 'utf8') : null; } catch { /* a brief that is gone: nothing declared */ }
   if (text == null) return { scope: null, why: 'no brief file', exclusive: [], tests: null, done: null, items: [], names: {} };
   const r = parseReady(text), s = readScope(r.scope);
-  return { scope: s.scope, why: s.why ?? null, exclusive: r.exclusive, tests: r.tests, done: r.done, items: ids(heading(text), /\bRM-\d+\b/g), names: namesOf(text, r.builds_on) };
+  return { scope: s.scope, why: s.why ?? null, exclusive: r.exclusive, tests: r.tests, done: r.done, items: ids(heading(text), new RegExp(`\\b${NID('RM')}\\b`, 'g')), names: namesOf(text, r.builds_on) };
 }
 const RUN_RE = () => new RegExp(`^${NID('RUN')}$`), DLV_RE = () => new RegExp(`^${NID('DLV')}$`);
 /** the open work a brief names (DEC-a-683): its Builds on: line alone when it has one (declared: a bare word is a lane), else a search of

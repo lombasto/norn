@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withDefaults } from './policy.mjs';
 import { loadState } from './records.mjs';
+import { NID } from './nid.mjs';
 import { readText } from './fsnap.mjs';
 import { makeEval } from './after.mjs';
 
@@ -57,7 +58,7 @@ export function critiqueSkip(it, items, policy) {
 export function critiquePrompt({ plan, brief, filter, findings }) {
   let req = '';
   try { req = fs.readFileSync(brief, 'utf8'); } catch { /* gone: the brief path is still named */ }
-  const dirs = [...new Set(req.match(/\bDIR-\d+\b/g) || [])];
+  const dirs = [...new Set(req.match(new RegExp(`\\b${NID('DIR')}\\b`, 'g')) || [])];   // DIR-a-12 too: a home's ids (NID)
   let rule = DEFAULT_FILTER;
   if (filter) { try { rule = fs.readFileSync(filter, 'utf8').trim(); } catch { rule = `${DEFAULT_FILTER}\n(policy.dod.critique_filter ${fwd(filter)} is not readable)`; } }
   return fs.readFileSync(TEMPLATE, 'utf8').replaceAll('{{plan}}', fwd(plan)).replaceAll('{{brief}}', fwd(brief))

@@ -17,9 +17,10 @@ import { fileURLToPath } from 'node:url';
 import { ADAPTERS, harnessOf } from './harness/index.mjs';
 import { genStates, frontmatter } from './setup.mjs';
 import { loadState } from './records.mjs';
+import { NID } from './nid.mjs';
 import { threadFile } from './chatact.mjs';
 import { standingRuns, standingSummary, toolsUsed, droppedButUsed, keptMcp, userOnlyAgents } from './standing.mjs';
-import { openStore, inventoryOf } from './ctxitems.mjs';
+import { openStore, inventoryOf, flagsOf } from './ctxitems.mjs';
 import { placeFiles, placeText, placeOf } from './advisory.mjs';
 import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { checkinDays } from './checkins.mjs';
@@ -43,7 +44,7 @@ const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch { retur
 export function harnessRows() {
   // src = the adapter file that holds the row (check 23 pins its finding there); the cli presets live in cli.mjs
   const src = n => fileURLToPath(new URL(`./harness/${n}.mjs`, import.meta.url)).replace(/\\/g, '/');
-  return [[ADAPTERS.claude.instructions, 'claude'], [ADAPTERS.codex.instructions, 'codex'], ...Object.values(ADAPTERS.cli.instructions || {}).map(h => [h, 'cli'])]
+  return [[ADAPTERS.claude.instructions, 'claude'], [ADAPTERS.codex.instructions, 'codex'], [ADAPTERS.agy.instructions, 'agy'], ...Object.values(ADAPTERS.cli.instructions || {}).map(h => [h, 'cli'])]
     .filter(([h]) => h).map(([h, n]) => ({ ...h, src: src(n) }));
 }
 /** a lint hint's Slop row id (guardview.mjs guardRows uses it; Context links a file's first hint to it) */
@@ -57,8 +58,8 @@ export const LOAD_LABEL = { session: 'every session', checkin: 'check-ins', chat
 const SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', 'build', '.venv', 'venv', '__pycache__']);
 /** repo-relative paths of the instruction files under root: git ls-files (tracked + untracked, not ignored), else a bounded walk */
 function repoFiles(root, names) {
-  const want = f => names.includes(path.posix.basename(f)) || /^\.claude\/agents\/[^/]+\.md$/.test(f) || /^\.claude\/skills\/[^/]+\/SKILL\.md$/.test(f) || /^\.claude\/rules\/.+\.md$/.test(f);
-  const r = spawnSync('git', ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...names.map(n => `*${n}`), '.claude/agents/*.md', '.claude/skills/*/SKILL.md', '.claude/rules/*.md'],
+  const want = f => names.includes(path.posix.basename(f)) || /^\.claude\/agents\/[^/]+\.md$/.test(f) || /^\.(?:claude|agents)\/skills\/[^/]+\/SKILL\.md$/.test(f) || /^\.(?:claude|agents)\/rules\/.+\.md$/.test(f);
+  const r = spawnSync('git', ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...names.map(n => `*${n}`), '.claude/agents/*.md', '.claude/skills/*/SKILL.md', '.claude/rules/*.md', '.agents/skills/*/SKILL.md', '.agents/rules/*.md'],
     { encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 64 * 1024 * 1024 });
   if (r.status === 0) return [...new Set(r.stdout.split('\0').filter(Boolean).map(fwd).filter(want))].sort();
   const out = [];
@@ -68,7 +69,7 @@ function repoFiles(root, names) {
     for (const e of es) {
       if (++seen > 50000) return;
       const r2 = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) { if (depth < 6 && !SKIP_DIRS.has(e.name) && (!e.name.startsWith('.') || e.name === '.claude')) walk(path.join(d, e.name), r2, depth + 1); }
+      if (e.isDirectory()) { if (depth < 6 && !SKIP_DIRS.has(e.name) && (!e.name.startsWith('.') || e.name === '.claude' || e.name === '.agents')) walk(path.join(d, e.name), r2, depth + 1); }
       else if (e.isFile() && want(r2)) out.push(r2);
     }
   };
@@ -207,7 +208,7 @@ export function discover(p, { home, machine = null, git = true } = {}) {
     const cfg = vars.claude_config;
     for (const it of items) {
       if (!/\.(md|json|txt)$/i.test(it.target)) continue;
-      const b = path.basename(it.target), fam = under(it.target, cfg) ? 'claude' : 'codex';
+      const b = path.basename(it.target), fam = under(it.target, cfg) ? 'claude' : under(it.target, path.join(home, '.gemini')) ? 'agy' : 'codex';
       const specs = it.kind === 'agent' ? [{ class: 'role', role: path.basename(b, '.md'), families: ['claude'] }]
         : it.kind === 'skill' ? [b === 'SKILL.md' ? { class: 'session', families: [fam], part: 'description' } : { class: 'on-demand', families: [fam] }]
         : it.kind === 'pack' ? [{ class: 'role', role: b.split('.')[0], families: [b.split('.').slice(-2, -1)[0]] }]
@@ -377,7 +378,7 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home }
         const cands = c.abs ? [c.t] : [path.dirname(r.path), ...bases].map(b => fwd(path.join(b, c.t)));
         if (!cands.some(x => fs.existsSync(x))) hint('missing-path', n, `${c.t} does not exist`, { cands }); // cands: where it was looked for
       }
-      for (const m of l.matchAll(/\b((?:DIR|DEC)-\d+)\b/g)) {
+      for (const m of l.matchAll(CITES)) {
         const it = items[m[1]];
         if (it && ['revoked', 'superseded', 'overruled'].includes(it.state)) hint('stale-citation', n, `cites ${m[1]}, which is ${it.state}${it.superseded_by ? ` (by ${it.superseded_by})` : ''}`);
       }
@@ -433,7 +434,26 @@ export function measuredStanding(p, { machine = null, home, now = Date.now(), da
     store: openStore(p.state), inventory: inventory ?? (h ? inventoryOf(h) : undefined) });
   const since = now - days * 86400000, win = runs.filter(r => Date.parse(r.created) >= since);
   // META-TEND P5 (REPORT 5.3 view 1): "is it growing forever?" - the median standing context per session, per role and day, 30 days
-  return { ...standingSummary(win, { days }), window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days }, used: toolsUsed(win, { cache: tailCache }) };
+  const sum = standingSummary(win, { days }), sigs = sigsOf(win, loadState(p.state).items);
+  const flags = Object.fromEntries(Object.entries(sum.items || {}).map(([k, it]) => [k, flagsOf(k, it, { fresh: sigs[k]?.find(x => x.now)?.fresh ?? null })]).filter(([, f]) => f.length));
+  return { ...sum, window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days }, used: toolsUsed(win, { cache: tailCache }), sigs, flags };
+}
+const med = xs => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b), m = v.length >> 1; return !v.length ? null : v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
+/** context-breakdown S7 (PLAN 4.5): the window's runs per role key and launch_sig (the run record's; kept state, no transcript) -> { key: [{ sig,
+ *  fresh, resumed, median_turn1, first, now }] }: "Since the change" reads the decision's launch_sig.after here; now = the newest run's sig.
+ *  A resumed run keeps its first launch's switches: counted beside, out of the median. */
+function sigsOf(win, items) {
+  const by = {};
+  for (const r of win) {
+    const sig = items[r.id]?.data?.launch_sig; if (!sig) continue;
+    const k = r.role + (r.family !== 'claude' ? ` (${r.family})` : ''), g = (by[k] ??= new Map()), x = g.get(sig) ?? g.set(sig, { sig, rs: [], resumed: 0, first: r.created, last: r.created }).get(sig);
+    if (r.resumed) x.resumed++; else x.rs.push(r.turn1);
+    if (String(r.created) < String(x.first)) x.first = r.created; if (String(r.created) > String(x.last)) x.last = r.created;
+  }
+  return Object.fromEntries(Object.entries(by).map(([k, g]) => {
+    const xs = [...g.values()], last = xs.reduce((a, b) => (String(b.last) > String(a.last) ? b : a));
+    return [k, xs.map(o => { const { rs, last: _l, ...x } = o; return { ...x, fresh: rs.length, median_turn1: med(rs), now: o === last }; })];
+  }));
 }
 
 /** doc-findings-view S4: loadsPerDay, with a file the load record sees counted from it (turn 1 of the window's runs: loads and tokens) */
@@ -565,6 +585,7 @@ export function formatInstructions(v) {
 
 // ---------- META-STANDING-CONTEXT R1: dated lines, STALE, confirm, suggest ----------
 const DAY_MS = 86400000;
+const CITES = new RegExp(`\\b(${NID('(?:DIR|DEC)')})\\b`, 'g');   // a cited directive / decision, DIR-a-12 too (NID); matchAll only (it copies the regex)
 const sha = s => createHash('sha1').update(s).digest('hex');
 const gitOut = (cwd, args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 64 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; };
 /** git blame of one file -> [iso per line] (an uncommitted line: now), or null (not in a repo / not tracked) */
@@ -617,7 +638,7 @@ export function statedDates(line, lineIso, items = {}) {
     if (t !== null && Number.isFinite(ref) && t > ref + DAY_MS) t = ok(y - 1, +m[1], +m[2]);
     if (t !== null) out.push({ date: iso(t), from: m[0] });
   }
-  for (const m of line.matchAll(/\b((?:DIR|DEC)-\d+)\b/g)) { const c = items[m[1]]?.created; if (c) out.push({ date: String(c).slice(0, 10), from: m[1] }); }
+  for (const m of line.matchAll(CITES)) { const c = items[m[1]]?.created; if (c) out.push({ date: String(c).slice(0, 10), from: m[1] }); }
   return out;
 }
 
@@ -652,7 +673,7 @@ export function paragraphs(text, dates, { items = {}, now = Date.now(), staleDay
     const anchor = 'p' + sha(paraNorm(t)).slice(0, 8), conf = file ? confirms.get(`${key(file)}#${anchor}`) || null : null;
     const base = stated ? `${stated}T00:00:00.000Z` : changed, since = [base, conf].filter(Boolean).sort().pop() || null;
     const age = since ? Math.max(0, Math.floor((now - Date.parse(since)) / DAY_MS)) : null;
-    const cites = [...new Set([...t.matchAll(/\b((?:DIR|DEC)-\d+)\b/g)].map(m => m[1]))].map(id => items[id]).filter(it => it && SUPERSEDED.includes(it.state))
+    const cites = [...new Set([...t.matchAll(CITES)].map(m => m[1]))].map(id => items[id]).filter(it => it && SUPERSEDED.includes(it.state))
       .map(it => ({ id: it.id, state: it.state, by: it.superseded_by ?? null }));
     const old = age !== null && age > staleDays;
     const src = stated ? 'its stated date' : conf ? 'its confirmation' : dates?.by === 'git' ? 'its last commit' : 'first seen';
@@ -805,7 +826,6 @@ export const TIGHTEN_FIX = {
   superseded: { kind: 'ready', title: 'Tighten: cites a record no longer in force' }, duplicate: { kind: 'ready', title: 'Tighten: a duplicate paragraph' },
   stale: { kind: 'call', ways: ['Delete it', 'Confirm it'], title: 'Tighten: a stale paragraph' },
   'one-role': { kind: 'drafts', title: 'Tighten: a one-role paragraph every session loads' }, large: { kind: 'drafts', title: 'Tighten: a large block loaded every time' },
-  lean: { kind: 'call', ways: ['Switch the role to lean', 'Keep the full profile'], title: 'Tighten: a lean launch profile' },
   'dropped-but-used': { kind: 'call', ways: ['Keep it in the profile', 'Accept losing it'], title: 'Check: a launch profile drops what a role called' },
 };
 // A block never moves out of a file that says it is read whole ("Every worker reads this file whole") nor out of a hard-stop or safety
@@ -819,13 +839,11 @@ function keepIn(text, p, whole) {
   return SAFETY.test(head ?? '') || SAFETY.test(p.head) ? `it is in a hard-stop / safety section${head ? ` (${head.replace(/^#+\s*/, '').trim().slice(0, 60)})` : ''}` : null;
 }
 const trimAction = why => `trim it in place: shorten the wording, keep it in this file (${why}: never move it out)`;
-const LEAN_DROPS = { skills: s => s.skills === false, plugins: s => s.user_setup === false || s.skills === false, hooks: s => s.user_setup === false, mcp: s => s.mcp === 'norn' || s.mcp === 'none' };
 
 /**
  * Ranked tightening candidates (read-only): [{ id, class, path, file, anchor, line, head, tokens, loads_per_day, saved_per_day, why, action,
  * patch?, role?, owner_file }]. Classes: superseded, duplicate, stale (paragraphs), one-role (a paragraph addressed to one role in a file
- * every session loads), large (>= LARGE_TOKENS in a loaded file), lean (the standing parts a lean launch profile drops, per role),
- * dropped-but-used (standing-context S1, the safety net: a tool / skill / subagent / MCP server a role called in the window that its
+ * every session loads), large (>= LARGE_TOKENS in a loaded file), dropped-but-used (standing-context S1, the safety net: a tool / skill / subagent / MCP server a role called in the window that its
  * profile drops - or, for a role on "full", that a lean what-if would drop; first in the list, no saving).
  * o: { rows, hints, paras (Map id -> paragraphs), perDay (Map id -> { loads, byRole }), standing (+ window_days, used), profiles { role: profile, lean },
  *   userAgents, keepMcp (droppedButUsed) }
@@ -854,20 +872,9 @@ export function suggest({ rows, hints = [], paras, perDay, standing = null, prof
       }
     }
   }
-  // lean: what a lean launch profile drops from each role's measured standing context (only where the role runs "full" today)
+  // context-breakdown S7: what a lean launch would save is the Context tab's advisory (ctxitems flagsOf: "Loaded, never called"), one home per
+  // finding; Slop keeps dropped-but-used as the safety row
   const win = standing?.window_days || 7, lean = profiles.lean || profileOf({ launch: { roles: { x: 'lean' } } }, 'x');
-  for (const g of standing?.roles || []) {
-    const sp = standing.parts?.[g.key], cur = profiles[g.role]?.name ?? 'full';
-    if (!sp || cur !== 'full' || g.family !== 'claude') continue;
-    const tools = new Set((lean.disallowed_tools || []).map(t => `tool ${t}`));
-    const drop = [...(sp.parts || []).filter(x => LEAN_DROPS[x.key]?.(lean) && x.tokens > 0),
-      ...(sp.parts || []).flatMap(x => (x.items || []).filter(i => tools.has(i.name) && i.tokens > 0).map(i => ({ key: i.name, tokens: i.tokens })))];
-    const tok = drop.reduce((n, x) => n + x.tokens, 0), per = g.runs / win;
-    if (!tok) continue;
-    out.push({ id: 'S-' + sha(`lean|${g.key}`).slice(0, 8), class: 'lean', role: g.role, key: g.key, places: [], file: `launch profile (${g.key})`, anchor: null,
-      head: `${g.key}: ${drop.map(x => `${x.key} ~${x.tokens}`).join(', ')}`, tokens: tok, loads_per_day: per, saved_per_day: Math.round(tok * per),
-      why: `the lean profile drops ${drop.map(x => x.key).join(' + ')} from each ${g.key} session (measured turn 1)`, action: `policy.launch.roles.${g.role} = "lean" (after the calibration in NOTES)`, owner_file: false });
-  }
   // dropped-but-used: what each role called against its profile (a role on "full": against the lean what-if)
   for (const [key, u] of Object.entries(standing?.used || {})) {
     const cur = profiles[u.role] ?? { name: 'full' }, what_if = cur.name === 'full' ? lean.name : null, pr = what_if ? lean : cur, per = u.sessions / win;

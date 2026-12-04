@@ -10,7 +10,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, fold, readEvents, recordsFile, RecordError } from '../engine/lib/records.mjs';
 import { deliverablesView, askDeliverable, askPrQuestions, resolveDeliverable, closeLandedQuestions, latchMerged, formatDeliverable, isLanded, mergeBacklog, onRunDone, prStuckH, PR_STUCK_H } from '../engine/lib/deliverables.mjs';
-import { landedOf, laneShipped } from '../engine/lib/dlvmerge.mjs';
+import { landedOf } from '../engine/lib/dlvmerge.mjs';
 import { whyNotMerged } from '../engine/lib/dlvwhy.mjs';
 import { mergeQueue } from '../engine/lib/mergeq.mjs';
 import { makeEval } from '../engine/lib/after.mjs';
@@ -75,8 +75,7 @@ test('a dropped deliverable is ended, not landed: its row is at its end, never d
   assert.equal(r.record_state, 'dropped'); assert.equal(r.state, 'done'); assert.equal(r.at_target, true); assert.equal(r.due, false);
   assert.equal(r.rehearsal, null); assert.equal(r.resolve, null); assert.equal(r.why_not, null);
   assert.deepEqual({ ...r.dropped, at: Date.parse(r.dropped.at) }, { why: 'not wanted', by: 'owner', at: at(-1).getTime() });
-  assert.equal(isLanded(r), false, 'dropped is not on main'); assert.equal(landedOf(s.dlvs()[s.id]), null);
-  assert.equal(laneShipped({ dlvs: [s.dlvs()[s.id]] }), null, 'a lane whose only deliverable is dropped is not shipped');
+  assert.equal(isLanded(r), false, 'dropped is not on main'); assert.equal(landedOf(s.dlvs()[s.id]), null, 'a dropped deliverable never lands its lane');
   assert.equal(whyNotMerged(r), null);
   assert.equal(mergeBacklog([r]).n, 0);
   assert.match(formatDeliverable(r), /dropped: not wanted/);

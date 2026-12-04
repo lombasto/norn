@@ -12,7 +12,8 @@
 // per stage) - read by the tick and the digest only, never by a dash GET. Node built-ins.
 import path from 'node:path';
 import { readText, readTextA, readdirS, readdirA } from './fsnap.mjs';
-import { laneId, laneIdIn, heldLanes, NID } from './records.mjs';
+import { laneId, laneIdIn, heldLanes } from './records.mjs';
+import { NID } from './nid.mjs';
 
 export const PICKS = ['queue', 'later', 'drop'];
 const BRIEF_RE = /^brief-(S\d+)\.md$/i;

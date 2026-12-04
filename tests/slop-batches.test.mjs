@@ -41,7 +41,8 @@ test('every check declares its kind of fix where it is written - none is guessed
   for (const [n, c] of Object.entries(CHECKS)) { okFix(c.fix, `check ${n}`); if (c.info) assert.ok(FIX_KINDS.includes(c.info), `check ${n} info rows`); }
   for (const [k, f] of Object.entries(HINT_FIX)) { okFix(f, `hint ${k}`); assert.ok(f.title, `hint ${k} title`); }
   for (const k of ['missing-path', 'unknown-command', 'stale-citation', 'directive-clash', 'duplicate']) assert.ok(HINT_FIX[k], `hint kind ${k}`);
-  for (const k of ['superseded', 'duplicate', 'stale', 'one-role', 'large', 'lean']) { okFix(TIGHTEN_FIX[k], `tighten ${k}`); assert.ok(TIGHTEN_FIX[k].title); }
+  for (const k of ['superseded', 'duplicate', 'stale', 'one-role', 'large', 'dropped-but-used']) { okFix(TIGHTEN_FIX[k], `tighten ${k}`); assert.ok(TIGHTEN_FIX[k].title); }
+  assert.equal(TIGHTEN_FIX.lean, undefined, 'no lean class: what a lean launch saves is the Context advisory (ctxitems flagsOf)');
   okFix(ADVICE_FIX, 'model advice'); okFix(SLOP_FIX, 'code (slop) blocks');
   // a check written without its kind fails at once
   const base = { key: 'x-check', severity: 'low', why: 'w', source: 's' };
