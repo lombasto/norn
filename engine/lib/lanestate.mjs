@@ -128,7 +128,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
   const here = ix.here, record = ix.lanes.get(lane) ?? null, runs = ix.runs.get(lane) ?? [], dlvs = ix.dlvs.get(lane) ?? [];
   const pick = (o, ids) => Object.fromEntries(ids.filter(k => o && k in o).map(k => [k, o[k]])), ids = runs.map(r => r.id);
   const wts = [...new Set(runs.map(r => key(r.data?.worktree)).filter(Boolean))].map(k => ix.wts.get(k)).filter(Boolean), home = record ? homeOfId(record.id, here) : here, away = ix.away.get(lane) ?? null;
-  // the scan's rows of the lane's branches, by the names lifecycle.mjs othersShipped asks for (another home's lane: norn/a/x)
+  // the scan's rows of the lane's branches, by every name it may have (another home's lane: norn/a/x)
   const branches = laneBranchNames(record ? laneNameIn(record.id, home) : lane, { home, lane: record, dlvs: [...dlvs, ...(away?.dlvs ?? [])] }).map(b => ix.refs.get(b)).filter(Boolean);
   return { now: world.now, lane, here, home, record, runs, dlvs, cited: ix.cited,
     maker: record?.run ? world.items[record.run] ?? null : null, questions: ix.qs.get(lane) ?? [],
@@ -304,13 +304,13 @@ export function laneState(s) {
 
 // a lane of another home with no run here: what this machine's copies of that home say (C1 F10; PLAN 2.4 row 2) - a run live there,
 // or its work landed there (its newest merged deliverable, not reverted since: Old, as today's row has it), or - no copy says it - the
-// scan has its branch on main (othersShipped's second source; C1 round 2 F10, a/hand-landing), else nothing of it is known
+// scan has its branch on main (C1 round 2 F10, a/hand-landing), else nothing of it is known
 function away(c) {
   const { s, l } = c, a = s.away ?? { runs: [], dlvs: [] }, said = (what, since = l?.created, group = undefined) => c.out('away', `At home ${s.home}: ${what}`, `home ${s.home}`, since, group);
   for (const st of ['running', ...QUEUED]) { const n = a.runs.filter(x => x.state === st); if (n.length) return said(`${plural(n.length, 'run')} ${st} there`, n.at(-1).created); }
   const merged = x => { const m = lastEv(x, ['merged']), rv = lastEv(x, ['revert']); return m && !(rv && ts(rv.ts) > ts(m.ts)) ? m : null; }, m = a.dlvs.map(merged).findLast(Boolean), sha = String(m?.data?.merge_commit ?? '').slice(0, 7);
   if (m) return said(m.data?.pr != null ? `landed there as PR #${m.data.pr}` : `landed there on main${sha ? ` (merge ${sha})` : ''}`, m.ts, 'old');
-  // a reverted deliverable is off main though git ancestry still reads its branch merged (othersShipped, road-hardening S5)
+  // a reverted deliverable is off main though git ancestry still reads its branch merged (road-hardening S5)
   const b = a.dlvs.some(x => lastEv(x, ['revert'])) ? null : s.git?.branches.find(x => x.merged), last = (b?.local ?? b?.remote)?.last;
   return b ? said(`its branch ${b.name} is on main`, last ? new Date(last).toISOString() : s.git.at, 'old') : said('no run of it known here');
 }
@@ -566,8 +566,8 @@ export function roadmapLeft(items, here = null) {
  *  lane). extra, spread last, is what a live caller already probed (dlv_rows, queue, roadmap: roadmapLeft, live, needs, now, policy:
  *  lifecycle.mjs lanePolicy). needs here = the lane's open questions (the Inbox's other rows are the dashboard's). live = each running
  *  run's heartbeat age as the sweep reads it (the .hb mtime; none yet = since its start); notes / briefs = the files a running run
- *  names, relative to the state dir; away = the other homes' copies of their runs and deliverables (records.mjs copyItems, as
- *  lifecycle.mjs othersShipped reads them): { home: { runs, dlvs } }, {} in a solo dir */
+ *  names, relative to the state dir; away = the other homes' copies of their runs and deliverables (records.mjs copyItems):
+ *  { home: { runs, dlvs } }, {} in a solo dir */
 export function laneWorld(state, extra = {}) {
   const now = extra.now ?? Date.now(), items = loadState(state).items, all = Object.values(items), at = p => path.resolve(state, p);
   // a file that is missing or does not parse is "not read": null here, and the state says "not checked" for it (2.5 rule 8)

@@ -11,7 +11,7 @@ const ROCKY = 'NAME="Rocky Linux"\nID="rocky"\nID_LIKE="rhel centos fedora"\n';
 const ARCH = 'NAME="Arch Linux"\nID=arch\n';
 
 test('every PREREQS entry: required flag, why, a command per family and an https source', () => {
-  assert.deepEqual(Object.keys(PREREQS).sort(), ['claude', 'codex', 'gh', 'git', 'node']);
+  assert.deepEqual(Object.keys(PREREQS).sort(), ['agy', 'claude', 'codex', 'gh', 'git', 'node']);
   for (const [k, p] of Object.entries(PREREQS)) {
     assert.equal(typeof p.required, 'boolean', k); assert.ok(p.why, k); assert.match(p.source, /^https:\/\//, k);
     for (const f of ['win32', 'darwin', 'apt', 'dnf', 'other']) assert.ok(p.install[f], `${k}.${f}`);

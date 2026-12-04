@@ -9,6 +9,7 @@ import { findTranscript, findTranscriptA, usageCtx } from './harness/claude.mjs'
 import { ctxView } from './ctxlimit.mjs';
 import { critiqueOfNode } from './critique.mjs';
 import { findRollout, findRolloutA } from './harness/codex.mjs';
+import { usageCtx as agyUsageCtx } from './harness/agy.mjs';
 import { statS, statA, readdirS, readdirA, readJsonS, readText, readTextA } from './fsnap.mjs';
 
 // the Runs page's window (owner 2026-11-19): ended runs stay in the tree for 2 h by default; the page widens it to 12 h, 24 h or
@@ -136,6 +137,37 @@ export function codexInfo(file, cache = new Map()) {
   return r ? { total: r.c.total, last: r.c.last, window: r.c.window, ts: r.c.ts } : null;
 }
 
+/** Antigravity CLI stream-json file (spec.final) -> { model, ctx, peak, total, acts { tools, words, commits }, said }. */
+const aInit = () => ({ model: null, ctx: null, peak: null, total: null, tools: 0, words: 0, commits: 0, said: false });
+function onAgyStream(c, j) {
+  if (j.event === 'init' && j.init?.model) c.model = j.init.model;
+  else if (j.event === 'step_update' && j.step_update) {
+    const s = j.step_update;
+    if (s.step_type === 'tool' && s.state !== 'DONE') {
+      c.tools++;
+      if (GIT_COMMIT.test(String(s.tool_info?.parameters?.CommandLine ?? s.tool_info?.parameters?.command ?? ''))) c.commits++;
+    } else if (s.step_type === 'agent_response') {
+      if (typeof s.text_delta === 'string' && s.text_delta.trim()) c.words += s.text_delta.trim().split(/\s+/).filter(Boolean).length;
+      if (s.state === 'DONE' && s.usage) {
+        c.said = true;
+        const ctx = agyUsageCtx(s.usage);
+        if (ctx > 0) { c.ctx = ctx; c.peak = Math.max(c.peak ?? 0, ctx); }
+        const stepTot = (Number(s.usage.input_tokens) || 0) + (Number(s.usage.output_tokens) || 0) + (Number(s.usage.cache_read_tokens) || 0) + (Number(s.usage.thinking_tokens) || 0);
+        if (stepTot > 0) c.total = (c.total ?? 0) + stepTot;
+      }
+    }
+  } else if (j.event === 'result' && j.result?.usage) {
+    c.said = true;
+    const u = j.result.usage;
+    const tot = (Number(u.input_tokens) || 0) + (Number(u.output_tokens) || 0) + (Number(u.cache_read_tokens) || 0) + (Number(u.thinking_tokens) || 0);
+    if (tot > 0) c.total = tot;
+  }
+}
+export function agyInfo(file, cache = new Map()) {
+  const r = tail(file, cache, aInit, onAgyStream);
+  return r ? { model: r.c.model, ctx: r.c.ctx, peak: r.c.peak, total: r.c.total, acts: { tools: r.c.tools, words: r.c.words, commits: r.c.commits }, said: r.c.said } : null;
+}
+
 /**
  * handoffOf's talked(id) (lanes.mjs): has run r's session produced its first model event? Claude: an assistant call with usage in
  * its transcript (the prompt line alone is not the session talking); Codex: a token_count event in its rollout; an executor with
@@ -144,6 +176,7 @@ export function codexInfo(file, cache = new Map()) {
 export function runTalked(r, o = {}) {
   const d = r?.data || {}, end = r?.end || {}, exe = d.executor || '', cache = o.cache || new Map();
   if (exe.startsWith('codex')) { const b = d.log ? parseCodexLog(readText(d.log)) : {}, f = findRollout(o.codexDir, end.codex_session ?? b.session_id); return !!(f && codexInfo(f, cache)?.ts); }
+  if (d.kind === 'agy' || exe === 'agy') return !!(d.final && agyInfo(d.final, cache)?.said);
   if (d.kind === 'cli') return true;
   const f = end.transcript || d.transcript || findTranscript(o.projectsDir, d.session_id);
   return !!(f && transcriptInfo(f, cache)?.said);
@@ -174,6 +207,8 @@ export async function primeAgents(runs, o = {}) {
       const b = d.log ? parseCodexLog(await readTextA(d.log).catch(() => null)) : {};
       const rollout = await findRolloutA(o.codexDir, end.codex_session ?? b.session_id);
       if (rollout) await tailA(rollout, cache, cInit, onRollout);
+    } else if (d.kind === 'agy' || exe === 'agy') {
+      if (d.final) await tailA(d.final, cache, aInit, onAgyStream);
     } else if (d.kind !== 'cli') {
       const file = end.transcript || d.transcript || await findTranscriptA(o.projectsDir, d.session_id);
       if (!file || !await tailA(file, cache, tInit, onTranscript)) return;
@@ -214,6 +249,13 @@ export function agentsTree(runs, o = {}) {
       const ci = rollout ? codexInfo(rollout, cache) : null;
       if (ci && ci.total !== null) { node.tokens = ci.total; node.tokens_src = 'live'; node.ctx = ci.last; }
       else if (Number.isInteger(end.tokens ?? b.tokens)) { node.tokens = end.tokens ?? b.tokens; node.tokens_src = 'end'; }
+    } else if (d.kind === 'agy' || exe === 'agy') {
+      const ai = d.final ? agyInfo(d.final, cache) : null;
+      if (ai) {
+        Object.assign(node, { ctx: ai.ctx, ctx_peak: ai.peak, acts: ai.acts, model: ai.model ?? node.model });
+        if (ai.total !== null) { node.tokens = ai.total; node.tokens_src = r.state === 'running' ? 'live' : 'end'; }
+      }
+      if (node.tokens === null && Number.isInteger(end.tokens)) { node.tokens = end.tokens; node.tokens_src = 'end'; }
     } else if (d.kind === 'cli') {   // a cli executor's plain output carries no usage
       node.tokens = '-';
     } else {   // a check-in too: its end usage SUMS its requests (RUN-869: "1176k" for a 64k session) - the transcript has the truth

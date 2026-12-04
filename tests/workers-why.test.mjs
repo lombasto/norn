@@ -92,7 +92,7 @@ test('more than one other home: one row per home in the home section, the first 
   const homes = [home('b', { name: 'laptop' }), home('c', { name: 'tower', running: { ...ZERO, workers: 3 }, stale: true, polled_at: ago(50) })];
   const h = hc(BUSY, { homes }), list = workersList(h, { order: ORDER }), box = workersBox(h, { project: 'prism', order: ORDER });
   assert.deepEqual([...list.matchAll(/<div class="lr fix info"[^>]*><span>[\s\S]*?<span class="nm">([^<]+)<\/span>/g)].map(m => m[1]), ['laptop', 'tower']);
-  assert.match(text(list), /tower 50m ago 3 0 0 0 Tower has not published for 50 min: the last known numbers\. Its work on every project\./);
+  assert.match(text(list), /tower 50m ago 3 0 0 Tower has not published for 50 min: the last known numbers\. Its work on every project\./);
   assert.match(box, /class="whb" title="laptop \(the other computer\)[\s\S]*?<span class="mute">\+1<\/span>/, 'the chip: the first home by id, +1 more');
   assert.doesNotMatch(box, /class="whb"[^>]*title="tower/);
 });

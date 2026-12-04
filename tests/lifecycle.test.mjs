@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState, recordsFile } from '../engine/lib/records.mjs';
-import { tickLanes, lanesProbe, lanesToActOn, lanePolicy, laneHooks } from '../engine/lib/lifecycle.mjs';
+import { tickLanes, lanesProbe, lanesToActOn, lanePolicy } from '../engine/lib/lifecycle.mjs';
 import { tickPaths } from '../engine/lib/lanepaths.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { laneWorld, lanesState, lanePathsFile, laneRulesFile } from '../engine/lib/lanestate.mjs';
@@ -385,7 +385,7 @@ test('F-09: a broken deliverables log or an unwritable lane-rules cache fails lo
   const state = mkTmp('lc-loud-');
   lane(state, 'rm30', T0); const r = start(state, 'rm30', T0 + H); end(state, r, T0 + 2 * H, 'stopped', 'x');
   fs.writeFileSync(path.join(state, 'deliverables.jsonl'), '{"torn":');
-  assert.throws(() => laneHooks(state), /integrity error/);
+  assert.throws(() => laneWorld(state), /integrity error/);
   fs.rmSync(path.join(state, 'deliverables.jsonl'));
   fs.mkdirSync(path.join(state, 'lane-rules.json'));   // a directory: the cache write fails
   assert.throws(() => tickLanes(state, { now: T0 + 3 * H, git: noGit }), /EISDIR|EPERM/);

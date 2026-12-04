@@ -11,6 +11,7 @@ import { ownerPickGuard, carriesOwnerPick, ownerWordsOf, choiceKeyOf } from './q
 import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
 import { checkinBelow } from './floor.mjs';
 import { running } from './procs.mjs';
+import { NID } from './nid.mjs';   // the one id rule (its own module: the browser loads it too)
 import { unanswered, seenFresh, closingOf } from './qthread.mjs';   // unanswered: + held-reply S1, the owner's words that wait on a held lane
 
 // worker (META-GTP-MAIL): a supervised run speaking for itself (META_RUN_ID) - only mail events allow it; tick (lifecycle.mjs): the
@@ -212,8 +213,6 @@ export const KINDS = {
 // lane-collide S1b: the kinds a case names (SPEC 2; any = a ruling on a whole pair) and the actions S1b records (SPEC 4A.1 hold, after, told; allow)
 export const COLLIDE_KINDS = ['item', 'lead', 'goal', 'territory', 'resource', 'order', 'stale', 'any'];
 export const COLLIDE_ACTIONS = ['hold', 'after', 'told', 'released', 'allow', 'caveat', 'claim-release', 'wait', 'narrow', 'part', 'ask', 'fold'];   // S1c: the tick's stale corrections; S2a: the remedies (wait, narrow, part) and ask; S2b: fold
-// the one id rule (<P>-n, <P>-<home>-n): every module builds its id regexes from NID, so a home's ids (RUN-b-12) parse everywhere
-export const NID = p => `${p}-(?:[a-z][a-z0-9]{0,15}-)?\\d+`;
 export const HOME_RE = /^[a-z][a-z0-9]{0,7}$/;
 // a lane is <name> (this home's) or <home>/<name> (another home's, or a home's own in an address)
 const LANE_REF = '(?:[a-z][a-z0-9]{0,15}/)?[A-Za-z0-9][A-Za-z0-9_.-]*';
@@ -787,7 +786,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
   if (kind === 'proposal') validateProposal(ev, d, target, st);
   if (kind === 'run') {
     if (ev === 'start' || ev === 'queue') oneOf(d.priority, 'priority', PRIORITIES, false);
-    if (ev === 'start' || ev === 'queue') oneOf(d.kind, 'kind', ['worker', 'codex', 'cli', 'checkin', 'talk', 'interactive', 'fake', 'provider', 'audit']);
+    if (ev === 'start' || ev === 'queue') oneOf(d.kind, 'kind', ['worker', 'codex', 'agy', 'cli', 'checkin', 'talk', 'interactive', 'fake', 'provider', 'audit']);
     if ((ev === 'start' || ev === 'queue') && d.after !== undefined && !(Array.isArray(d.after) && d.after.every(c => c && ['kind', 'id', 'state'].every(k => typeof c[k] === 'string'))))
       bad('after must be a list of {kind, id, state}');
     if ((ev === 'start' || ev === 'queue') && d.inputs !== undefined) list(d.inputs, 'inputs');

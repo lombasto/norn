@@ -22,6 +22,7 @@ import { floorOf } from '../lib/floor.mjs';
 import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, REQUIRED_CAPS, WORK_CLASSES } from '../lib/policy.mjs';
 import { classOfRun } from '../lib/workclass.mjs';
 import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, copyItems, copyItemsAsync, HOME_RE, crewFile, RUN_ID_RE, holdOnLane, holdWho } from '../lib/records.mjs';
+import { NID } from '../lib/nid.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { possibleAnswers } from '../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../lib/qthread.mjs';
@@ -792,7 +793,7 @@ export function createDashboard(o) {
   // /api/agents' time, a fifth of /api/lanes'. A found path is kept (a transcript never moves); a running run's miss is asked again at
   // most every 5 s, an ended run's never. txRun hands a run to those readers with the path as data.transcript, the field they read first.
   const txs = new Map();   // session id -> { file } | { at (the miss), final }
-  const txNeeds = r => r?.kind === 'run' && !!r.data?.session_id && !r.end?.transcript && !r.data.transcript && r.data.kind !== 'cli' && !String(r.data.executor ?? '').startsWith('codex');
+  const txNeeds = r => r?.kind === 'run' && !!r.data?.session_id && !r.end?.transcript && !r.data.transcript && r.data.kind !== 'cli' && r.data.kind !== 'agy' && !String(r.data.executor ?? '').startsWith('codex');
   const txFind = runs => Promise.all(runs.filter(txNeeds).map(async r => { const sid = r.data.session_id, c = txs.get(sid);
     if (c && (c.file || c.final || Date.now() - c.at < 5000)) return;
     const f = await findTranscriptA(projectsDir, sid); txs.set(sid, f ? { file: f } : { at: Date.now(), final: r.state !== 'running' }); }));
@@ -1157,7 +1158,7 @@ export function createDashboard(o) {
   const homeNamesOf = async () => { const cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null; if (!cfg) return {}; try { return JSON.parse(await readA(path.join(cfg.dir, 'home-names.json'), '{}')) || {}; } catch { return {}; } };
   async function statusStrip(ps) {
     const m = policyOf(ps[0]), live = ps.flatMap(p => runsOf(st(p)).filter(r => r.state === 'running').map(r => ({ ...r, project: p.name })));
-    const codexR = r => String(r.data.executor).startsWith('codex'), claudeR = r => !codexR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
+    const codexR = r => String(r.data.executor).startsWith('codex'), agyR = r => r.data.executor === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
     let needs = 0; for (const p of ps) needs += needsYou(await inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
@@ -1165,13 +1166,13 @@ export function createDashboard(o) {
     // whose running run is lost (no heartbeat) reads failed and is not counted
     const lanesRunning = ps.flatMap(p => { const on = new Set(runsOf(st(p)).filter(r => r.state === 'running' && r.data?.lane).map(r => r.data.lane)); return on.size ? rowsOf(p, { pick: (_l, name) => on.has(name) }).filter(l => l.st.state === 'running') : []; });
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs,
-      running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null } },
+      running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null }, agy: { n: live.filter(agyR).length, cap: m.max_agy ?? null } },
       home_names: await homeNamesOf(),
       model_aliases: (await catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
       headcount: await headcountOf(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
       usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: stripOf(ps, lanesRunning, m).checkin, strip: stripOf(ps, lanesRunning, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
-        caps: Object.fromEntries(['max_claude_workers', 'max_codex', 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
+        caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
       setup: ps.length === 1 ? setupOf(ps[0]) : null, slop: meterP ? meterView(meterP, { full: false }) : null, speed: (await speed.ready, speed.strip()), version: ver };
   }
   // end statusStrip
@@ -1208,34 +1209,34 @@ export function createDashboard(o) {
     let needs = [], running = [], tree = [];
     for (const p of ps) { needs.push(...(await inbox(p)).filter(isNeed)); running.push(...rowsOf(p).filter(l => l.st.state === 'running')); tree.push(...await agents(p)); }
     const live = tree.filter(n => n.state === 'running');
-    const isCodex = n => String(n.executor).startsWith('codex'), isClaude = n => n.kind === 'worker' || n.kind === 'fake';
-    const codex = live.filter(isCodex).length;
+    const isCodex = n => String(n.executor).startsWith('codex'), isAgy = n => n.executor === 'agy', isClaude = n => !isCodex(n) && !isAgy(n) && (n.kind === 'worker' || n.kind === 'fake');
+    const codex = live.filter(isCodex).length, agy = live.filter(isAgy).length;
     // the Running table lists exactly the runs its header counts (VISUAL-B S1 bug 1): a counted run whose lane has no LANE record
     // (or whose lane row is not "running") gets a row from its agents-tree node; a LANE row keeps its fields
     const laneRow = new Map(running.map(l => [`${l.project}|${l.run}`, l]));
-    running = live.filter(n => isCodex(n) || isClaude(n)).map(n => laneRow.get(`${n.project}|${n.id}`)
+    running = live.filter(n => isCodex(n) || isAgy(n) || isClaude(n)).map(n => laneRow.get(`${n.project}|${n.id}`)
       ?? { name: n.lane ?? n.id, id: null, state: null, data: {}, run: n.id, dwarf: n.dwarf ?? null, kind_word: n.kind_word ?? null, executor: n.executor ?? null, run_state: 'running', line: 'Running', project: n.project });
     // burn30 = cache tokens of the last 30 min with no model or token split: no list price, so no %/h (usage-priced S1; priced burn: S2)
     const burners = tree.flatMap(n => [n, ...(n.children || [])]).filter(n => n.burn30 > 0)
       .map(n => ({ id: n.id, project: n.project, lane: n.lane ?? null, burn30: n.burn30 }))
       .sort((a, b) => b.burn30 - a.burn30).slice(0, 5);
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needsYou(needs), needs,
-      running: { ...claudePool(live.filter(isClaude).map(n => n.stage), m), codex: { n: codex, cap: m.max_codex ?? null }, lanes: running },
+      running: { ...claudePool(live.filter(isClaude).map(n => n.stage), m), codex: { n: codex, cap: m.max_codex ?? null }, agy: { n: agy, cap: m.max_agy ?? null }, lanes: running },
       burn: { usage: usage(ps[0], m, await spendDayOf(ps[0], m)), top: burners, executors: providerUsage(ps) },
       strip: stripOf(ps, running, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       // META-OOTB F-1: a project with no records yet gets the first-task box (+ the caps in force; null = unset = no limit)
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
-        caps: Object.fromEntries(['max_claude_workers', 'max_codex', 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
+        caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
       backlog: backlogOf(ps),   // MERGE-FIRST (4)
       setup: ps.length === 1 ? setupOf(ps[0]) : null };   // META-ADOPT A3: the setup gaps (rules, caps nobody chose, no merge gate)
   }
   // the Records page: every directive and decision with its weight (recordweight.mjs: cited where, by whom, edits, conflicts, age,
   // recorded violations) over the ledger lines, the newest NOTES_MAX runs' notes (read once per file version) and the scope refusals
-  const NOTES_MAX = 400, noteIds = new Map();   // path -> { m: mtime, text: the DIR / DEC ids it names }
+  const NOTES_MAX = 400, noteIds = new Map(), NOTE_IDS = new RegExp(`\\b${NID('(?:DIR|DEC)')}\\b`, 'g');   // path -> { m: mtime, text: the DIR / DEC ids it names, DIR-a-12 too (NID) }
   async function noteTexts(runs) {
     const xs = runs.filter(r => r.data?.notes).sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, NOTES_MAX);
     return (await Promise.all(xs.map(async r => { const f = r.data.notes, m = (await statA(f))?.mtimeMs; if (!m) return null;
-      let c = noteIds.get(f); if (!c || c.m !== m) { c = { m, text: ((await readA(f)).match(/\b(?:DIR|DEC)-\d+\b/g) || []).join(' ') }; noteIds.set(f, c); }
+      let c = noteIds.get(f); if (!c || c.m !== m) { c = { m, text: ((await readA(f)).match(NOTE_IDS) || []).join(' ') }; noteIds.set(f, c); }
       return { run: r.id, lane: r.data.lane ?? null, path: f.replace(/\\/g, '/'), text: c.text }; }))).filter(Boolean);
   }
   // dash-speed S13: a log the Guard and the Records answers read whole (scope/refusals.jsonl, slop/checks.jsonl: 1.8 MB on
@@ -1955,7 +1956,7 @@ data: ${JSON.stringify(l)}
     const caps = capsChosen(p, s, items);
     return { project: p.name, rules: rulesFrom.length > 0, rules_from: rulesFrom, caps_chosen: !!caps, caps_from: caps, gate: p.merge?.gate?.cmd ?? null,
       found_gate: facts?.commands?.find(c => c.id === 'test')?.cmd ?? null,
-      roadmap, agent_files: agentFiles, version: s.version, caps: Object.fromEntries(['max_claude_workers', 'max_codex', 'weekly_stop_pct'].map(k => [k, view[k] ?? null])), profile_now: profileNow(p, s) };
+      roadmap, agent_files: agentFiles, version: s.version, caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(view.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct'].map(k => [k, view[k] ?? null])), profile_now: profileNow(p, s) };
   }
   /** "Set it": merge.gate.cmd into project.json on the Settings write path (the version the page saw, one atomic write) */
   async function saveGate(p, cmd, version) {
@@ -2481,6 +2482,7 @@ data: ${JSON.stringify(l)}
         if (route === '/ui.mjs' || route === '/docs.mjs' || route === '/prose.mjs' || route === '/ledger.mjs' || route === '/adopt.mjs' || route === '/home.mjs' || route === '/shell.mjs' || route === '/cells.mjs' || route === '/cards.mjs' || route === '/widgets.mjs' || route === '/insparts.mjs' || route === '/subviews.mjs' || route === '/terms.mjs' || route === '/guardparts.mjs' || route === '/docparts.mjs' || route === '/activity.mjs' || route === '/testparts.mjs' || route === '/srchistory.mjs' || route === '/diffview.mjs' || route === '/goto.mjs' || route === '/confirm.mjs') return send(200, await readA(path.join(DASH, route.slice(1))), 'text/javascript; charset=utf-8');
         if (route === '/code-map/') { const r = graphMapPage(one(url).state, req.headers['if-none-match']); res.writeHead(r.status, r.headers); return void res.end(r.body); }   // Code > Map: the import-graph map (codemapgraph.mjs) under its sandboxed CSP
         if (route === '/lib/testcmd.mjs') return send(200, await readA(path.join(DASH, '..', 'lib', 'testcmd.mjs')), 'text/javascript; charset=utf-8');   // activity.mjs's one lib import (TEST-GOVERNANCE S1: the test-command classifier)
+        if (route === '/lib/nid.mjs') return send(200, await readA(path.join(DASH, '..', 'lib', 'nid.mjs')), 'text/javascript; charset=utf-8');   // the id rule docs / home / prose build their id patterns from (cli-faults S4)
         const vm = route.match(/^\/vendor\/([a-z0-9.-]+)$/);   // pinned browser libraries + font (vendor/VENDOR.md), allowlist only
         if (vm && VENDOR.includes(vm[1])) return send(200, await fs.promises.readFile(path.join(DASH, 'vendor', vm[1])), typeOf(vm[1]));
         const pg = route.match(/^\/(pages|css)\/([a-z.-]+)$/);   // the pages' modules and the sheets (stage NAV), allowlist only

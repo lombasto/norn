@@ -50,14 +50,13 @@ import { isApi, usdCap } from './billing.mjs';
 import { loadRoadmap, buildTree, itemsOf, setCaveat } from './roadmap.mjs';
 import { stuckSweep, stuckProbe, stuckWake } from './stuck.mjs';
 import { tickDerelicts } from './derelict.mjs';
-import { tickLanes, lanesProbe, laneShippedIn, foldPass } from './lifecycle.mjs';
-import { lanePathsFile } from './lanestate.mjs';
+import { tickLanes, lanesProbe, foldPass } from './lifecycle.mjs';
+import { laneWorld, lanesState } from './lanestate.mjs';
 import { tickPaths } from './lanepaths.mjs';
 import { tickProposals, plansProbe } from './proposals.mjs';
 import { lateNotice, cleanMin } from './pause.mjs';
 import { pauseFiles, readPause, stopsTick, stopsCheckins } from './pausemode.mjs';
 import { fedOf } from './claimsref.mjs';
-import { readJsonS } from './fsnap.mjs';
 import { listClaims, localClaims, renewWork, releaseWork, observeClaims, isStale, readSync, writeSync, updateSync, claimLeader, leaderKey } from './claims.mjs';
 
 const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -280,6 +279,15 @@ function stopForClaim(state, run, why, kill) {
   try { fs.unlinkSync(hbPath(state, run.id)); } catch { /* gone */ }
   return true;
 }
+/** may the claim on a lane with no live run be released as landed: its state (lanestate.mjs laneState) is idle or finished and the work
+ *  fact of its subject run says landed - a merged deliverable, a landed ruling, its commits on main by a scan read after its end
+ *  -> the landing in words ("RUN-3 (S1) landed as PR #5") | null. The subject is the lane's newest work run (PLAN 2.2), so an older
+ *  stage's landing never frees a lane whose next stage has run (claim-orphan, 2 Dec: released on an old PR). Work dropped, a run with
+ *  no commit and work no scan has read are no landing: the lease decides those */
+export function claimFree(st) {
+  const f = ['idle', 'finished'].includes(st.state) ? st.facts.find(x => ['work', 'delivery'].includes(x.key) && x.run && x.tone === 'green' && x.words.startsWith('landed ')) : null;
+  return f ? `${f.run}${f.stage ? ` (${f.stage})` : ''} ${f.words}` : null;
+}
 /** claimsPass(state, { ledger, policy, now, kill, mergeq }) -> null (not synced) | { renewed, fenced, taken, released, stale, offline?,
  *  leader: { leader, holder, why, took?, fenced } } (mergeq: the project runs the merge queue, so it may claim the leader) */
 export function claimsPass(state, { ledger, policy, now = Date.now(), kill = killTree, mergeq = false } = {}) {
@@ -295,18 +303,19 @@ export function claimsPass(state, { ledger, policy, now = Date.now(), kill = kil
   let claims;
   try { claims = listClaims(f); } catch { claims = localClaims(f); out.offline = true; }
   // issue #123: a lane whose work merged stays open, so done / archived alone renewed its claim forever and blocked the other home. With no
-  // live and no queued run, a landed lane (lifecycle.mjs laneShippedIn: merged on main, or a `runs landed` ruling) or one with no run past
-  // the lease releases too (a digest row names why); a new run on the lane claims again at its dispatch
-  const shipped = laneShippedIn(state), paths = readJsonS(lanePathsFile(state))?.paths || {}, runsOf = lane => Object.values(items).filter(i => i.kind === 'run' && i.data?.lane === lane && i.data.kind !== 'checkin' && i.data.role !== 'helper');
+  // live and no queued run, a lane whose work landed or one with no run past the lease releases too (a digest row names why); a new
+  // run on the lane claims again at its dispatch. Landed is the lane's one answer (lanestate.mjs, PLAN 2.5 rule 9; claimFree above),
+  // built only when a claim is judged; the tick's own probe stays the guard before the act, as for its archive: a lane it found work
+  // of that main lacks (lane-rules.json unlanded, lifecycle.mjs tickLanes) keeps its claim
+  let sts = null, world = null;
+  const stOf = lane => (sts ??= new Map(lanesState(world = laneWorld(state, { now }), { all: true }).filter(s => s.home === home).map(s => [s.lane, s]))).get(lane);
+  const runsOf = lane => Object.values(items).filter(i => i.kind === 'run' && i.data?.lane === lane && i.data.kind !== 'checkin' && i.data.role !== 'helper');
   const freeWhy = c => {
     if (['done', 'archived'].includes(items[laneId(c.lane, state)]?.state)) return runOf(c.lane) ? null : '';
     const rs = runsOf(c.lane);
     if (!rs.length || rs.some(r => ['running', 'queued'].includes(r.state))) return null;   // a claim before its first run record: not judged
-    // claim-orphan: a reused lane between two runs (2 Dec: released on an old PR while its next stage had run) - its newest run, unless
-    // ruled landed itself, came after every run the landed proof cites (its deliverables, its path's tip): new work, not judged landed
-    const top = rs.reduce((a, r) => idNum(r.id) > idNum(a.id) ? r : a), cited = [paths[c.lane]?.run, ...shipped.dlvs(c.lane).flatMap(d => [d.data?.run, ...d.history.filter(h => h.ev === 'done').map(h => h.data?.run)])].map(idNum).filter(n => n >= 0);
-    const s = !top.landed && idNum(top.id) > Math.max(-1, ...cited) ? null : shipped(c.lane, ...rs);
-    if (s) return `landed (${s})`;
+    const st = stOf(c.lane), s = st && !(world.probe?.unlanded || []).includes(c.lane) ? claimFree(st) : null;
+    if (s) return s;
     const last = Math.max(...rs.map(r => Date.parse(r.history.at(-1)?.ts ?? '') || 0));
     return last && now - last > pol.lease_s * 1000 ? `idle past lease (no run for ${Math.floor((now - last) / 60000)} min)` : null;
   };

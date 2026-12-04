@@ -2,6 +2,7 @@
 // (the proposal record folded + the facts it saw + the read run + the setup gaps), or for Add a project { project: null, repos }.
 // The step is DERIVED from that data (adoptStep), never stored: close the page, come back next week, it opens where you were.
 // Pure render (no fetch, no DOM): index.html wires the data-act buttons to the POST /api/adopt/* routes. Node built-ins only.
+import { exClass } from './cells.mjs';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const chip = (cls, txt) => `<span class="chip ${esc(cls)}">${esc(txt)}</span>`;
 const src = s => (s ? `<span class="adp-src" title="where this line comes from">${esc(s)}</span>` : '');
@@ -103,7 +104,7 @@ function scan(d) {
      <div class="item card" style="margin-bottom:14px">${chip('ok', 'instructions')}<div><b>${(f.agent_files || []).map(a => esc(a.file)).join(', ') || 'No agent instruction file'}</b> <span class="small mute">${(f.agent_files || []).length ? 'is in the repository. Workers start inside a worktree of it, so their own tool reads it. Norn keeps it as it is.' : 'Norn will offer to write one as a first task (a branch you merge).'}</span></div></div>${reg}
      <div class="adp-path"><section class="card on"><h2>Read it and draft</h2>
        <p style="margin:0 0 8px">One read-only agent run reads the plans, design docs and a few source files, and drafts a roadmap, project rules and a first task.</p>
-       <div class="kv small"><span class="mute">runs as</span><span>${chip('claude', c.executor ?? 'claude')} read-only: no edits, no shell; your tests are not run</span>
+       <div class="kv small"><span class="mute">runs as</span><span>${chip(exClass(c.executor ?? 'claude'), c.executor ?? 'claude')} read-only: no edits, no shell; your tests are not run</span>
         <span class="mute">cost</span><span>${esc(c.line ?? '')}</span></div>
        <div style="margin-top:12px"><button class="primary" data-act="adopt-read">Read and draft</button></div></section>
       <section class="card"><h2>Draft from the facts only</h2>
@@ -122,7 +123,7 @@ function progress(d) {
   return wrap('progress', `Reading ${proj(d)}`, 'You can close this page. The read is a recorded run; the draft waits for you in Needs you when it is ready.',
     `<div class="adp-half"><section class="card"><h2>Progress</h2>${rows.map(([s, t, x]) => `<div class="item">${chip(s, s === 'done' ? 'done' : s === 'running' ? 'now' : 'next')}<div><b>${esc(t)}</b><div class="small mute">${esc(x)}</div></div></div>`).join('')}
        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">${r.id && r.state === 'running' ? `<button data-act="stop" data-run="${esc(r.id)}" data-project="${esc(d.project)}">Stop the read</button>` : ''}<button class="ghost" data-act="adopt-facts">Use the facts-only draft instead</button></div></section>
-      <section class="card"><h2>${esc(r.id ?? 'the read')} ${chip('running', r.state ?? 'starting')} ${r.executor ? chip('claude', r.executor) : ''}</h2>
+      <section class="card"><h2>${esc(r.id ?? 'the read')} ${chip('running', r.state ?? 'starting')} ${r.executor ? chip(exClass(r.executor), r.executor) : ''}</h2>
        ${r.id ? `<p style="margin:0 0 8px"><button class="primary" data-feed="${esc(r.id)}" data-project="${esc(d.project)}">Open its live feed</button></p>` : ''}
        <p class="small mute" style="margin:0">Read-only: it opens tracked files and writes one answer. When it ends, the engine checks the draft (a command nothing backs is shown unverified; a link to nothing is dropped) and the review opens.</p></section></div>`);
 }

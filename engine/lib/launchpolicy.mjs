@@ -217,13 +217,13 @@ export function agentRefusal(agent, o = {}) {
 // reaches a Codex executor, a Codex row never the Claude one (a codex executor takes its own model line only: models.mjs codexModels).
 // A row with a blank model belongs to the family of the executor it names (auto = any; a role agent runs as a Claude worker). The fake
 // and the typed executors bring their own model and effort: no row. A model the built-in list does not know fits no executor.
-const HARNESS = { claude: 'claude', 'codex-sol': 'codex', 'codex-astra': 'codex' };
+const HARNESS = { claude: 'claude', 'codex-sol': 'codex', 'codex-astra': 'codex', agy: 'agy' };
 /** the row a launch of `executor` with work class `cls` takes a blank --model / --effort from: { model, effort } ('' = a blank cell), or null */
 export function rowFor(pol, cls, executor, project) {
   const h = HARNESS[executor], e = cls && Object.hasOwn(WORK_CLASSES, cls) ? pol?.executors?.[cls] : null;
   if (!h || !e) return null;
   const named = !e.executor || e.executor === 'auto' ? h : HARNESS[e.executor] ?? (isTyped(project?.executors?.[e.executor] || {}) ? null : 'claude');
-  const fits = e.model ? (h === 'claude' ? modelInfo(BUILT_IN, e.model).harness === 'claude' : codexModels(BUILT_IN, executor).includes(e.model)) : named === h;
+  const fits = e.model ? (h === 'claude' ? modelInfo(BUILT_IN, e.model).harness === 'claude' : h === 'agy' ? modelInfo(BUILT_IN, e.model).harness === 'agy' : codexModels(BUILT_IN, executor).includes(e.model)) : named === h;
   return fits ? { model: e.model || '', effort: e.effort || '' } : null;
 }
 
@@ -245,7 +245,7 @@ export function launchParts({ project, budget = {}, executor, lane, explicit = {
   // a typed executor (claude-compatible / openai-compatible / cli): data only; its model / effort / exe come from the entry
   const prov = isTyped(xc) ? xc : undefined;
   // settings-models S2: a blank model resolves in models.mjs defaultModel (the Settings rows show the same); the effort defaults stay here
-  const defEffort = { claude: budget.claude_effort || 'medium', 'codex-sol': budget.codex_sol_effort || 'medium', 'codex-astra': budget.codex_astra_effort || 'medium', fake: '-' }[executor]
+  const defEffort = { claude: budget.claude_effort || 'medium', 'codex-sol': budget.codex_sol_effort || 'medium', 'codex-astra': budget.codex_astra_effort || 'medium', agy: budget.agy_effort || 'high', fake: '-' }[executor]
     ?? (prov ? prov.effort || 'medium' : undefined);
   const role = roleOfSpec({ lane }), agent = explicit.agent || xc.agent, memory = memoryOf(project?.policy, role);
   const needs = briefNeeds(brief);

@@ -21,17 +21,17 @@ const H = hc(THREE);
 const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const rowOf = html => html.match(/<button[^>]*id="wk-row"[\s\S]*?<\/button>/)[0];
 
-test('busy: the picked project at work - a running mark, its workers with one cell each, merge, Codex, queue; the totals line every project', () => {
+test('busy: the picked project at work - harness-agnostic workers with cells, merge, queue; the totals line every project', () => {
   const html = workersBox(H, { project: 'prism', order: ORDER }), r = rowOf(html);
   assert.match(html, /<fieldset class="wkbox" id="workers"><legend>Workers<\/legend>/);
   assert.match(r, /class="wmk running"/);
-  assert.equal((r.match(/<i class="use"><\/i>/g) || []).length, 5, 'one filled cell per worker');
-  assert.match(text(r), /prism 5\/8 merge 1 Codex 1 queue 2/, 'no own max: n over the machine cap');
-  assert.equal((r.match(/<i( class="use")?><\/i>/g) || []).length, 8, 'one cell per slot');
+  assert.equal((r.match(/<i class="use"><\/i>/g) || []).length, 6, 'one filled cell per active worker across harnesses');
+  assert.match(text(r), /prism 6\/9 merge 1 queue 2/, 'combined workers over combined caps (no hardcoded Codex column)');
+  assert.equal((r.match(/<i( class="use")?><\/i>/g) || []).length, 9, 'one cell per slot');
   assert.doesNotMatch(r, /wtag/, 'neither paused nor at its max');
   const tot = html.match(/<div class="wktot"[\s\S]*?<\/div>/)[0];
-  assert.match(text(tot), /^Total 7\/8 merge 1\/2 Codex 1\/1 queue 6$/);
-  assert.match(tot, /title="Total: every project on this computer - 7 of 8 worker slots in use, merge 1 of 2, Codex 1 of 1, 6 queued, 3 of them held"/);
+  assert.match(text(tot), /^Total 8\/9 merge 1\/2 queue 6$/);
+  assert.match(tot, /title="Total: every project on this computer: 7 of 8 workers, 1 of 2 merge, 1 of 1 Codex; 6 queued:/);
   assert.match(r, /role="combobox" aria-haspopup="listbox" aria-controls="wk-list" aria-expanded="false"/);
   assert.doesNotMatch(html, /id="wk-list"/, 'closed: no list drawn');
   assert.doesNotMatch(html, /not counted/, '"not counted" is gone from the page');
@@ -41,13 +41,13 @@ test('idle: a project with nothing running reads idle, no cell used, its numbers
   const h = hc([row('prism'), row('kestrel', { workers: 1 })]), r = rowOf(workersBox(h, { project: 'prism', order: ['prism', 'kestrel'] }));
   assert.match(r, /class="wmk idle"/); assert.doesNotMatch(r, /wmk (running|parked)/);
   assert.doesNotMatch(r, /class="use"/);
-  assert.match(text(r), /prism 0\/8 merge 0 Codex 0 queue 0/);
+  assert.match(text(r), /prism 0\/9 merge 0 queue 0/);
 });
 
 test('at its max with home b stale: workers as n/max in the warn colour, a max tag; home b\'s chip keeps its counts, its age in warn with why', () => {
   const html = workersBox(H, { project: 'coreengine', order: ORDER }), r = rowOf(html);
   assert.match(r, /<b class="mono wold">2\/2<\/b><span class="wtag">max<\/span>/);
-  assert.match(r, /aria-label="Project coreengine: 2 workers of its max 2 \(at its max\), merge 0, Codex 0, 1 queued"/);
+  assert.match(r, /aria-label="Project coreengine: 2 workers of its max 2 \(at its max\), merge 0, 1 queued"/);
   const chip = html.match(/<span class="whb"[\s\S]*?<\/span><\/span>|<span class="whb"[\s\S]*?(?=<div class="wkg">)/)[0];
   assert.match(chip, /laptop/); assert.match(chip, /class="wmk running"/); assert.match(chip, /<b class="mono">2<\/b>/);
   assert.match(chip, /<span class="wold" title="laptop has not published for 42 min">42m<\/span>/);
@@ -66,9 +66,9 @@ test('n/max on every row: 0 workers reads 0/max; no project max = the machine ca
   const h = hc([row('prism'), row('kestrel', { workers: 1, ceiling: 3 }), row('sappers', { workers: 3 })]), order = ['prism', 'kestrel', 'sappers'];
   // the closed box's picked row
   const zero = rowOf(workersBox(h, { project: 'prism', order }));
-  assert.match(text(zero), /^prism 0\/8 merge 0 Codex 0 queue 0$/, '0 workers, no own max: 0 over the machine cap');
-  assert.deepEqual(cellsOf(zero), [8, 0], 'eight cells, none used');
-  assert.match(zero, /aria-label="Project prism: 0 workers of the machine cap 8, merge 0/);
+  assert.match(text(zero), /^prism 0\/9 merge 0 queue 0$/, '0 workers, no own max: 0 over the combined machine cap');
+  assert.deepEqual(cellsOf(zero), [9, 0], 'nine cells, none used');
+  assert.match(zero, /aria-label="Project prism: 0 workers of the machine cap 9, merge 0/);
   const own = rowOf(workersBox(h, { project: 'kestrel', order }));
   assert.match(text(own), /^kestrel 1\/3 merge/, 'its own max wins over the machine cap'); assert.deepEqual(cellsOf(own), [3, 1]);
   assert.doesNotMatch(own, /wtag|wold/, 'below its max: no max tag, no warn colour');
@@ -81,12 +81,12 @@ test('n/max on every row: 0 workers reads 0/max; no project max = the machine ca
   assert.deepEqual(cellsOf(at), [2, 2], 'at its max: its cells too'); assert.equal((at.match(/wtag">max/g) || []).length, 1);
   // every row of the open list, the tooltip the same numbers
   const list = workersList(h, { project: 'prism', order }), opt = name => list.match(new RegExp(`<div class="lr[^"]*" role="option"[^>]*data-pick="${name}"[\\s\\S]*?(?=<div class="lr|</div><div class="wnote|</div><div class="wsum)`))[0];
-  assert.match(text(opt('prism')), /^prism 0\/8 0 0 0$/); assert.deepEqual(cellsOf(opt('prism')), [8, 0]); assert.match(opt('prism'), /title="prism: 0 of 8 workers"/);
-  assert.match(text(opt('kestrel')), /^kestrel 1\/3 0 0 0$/); assert.deepEqual(cellsOf(opt('kestrel')), [3, 1]); assert.match(opt('kestrel'), /title="kestrel: 1 of 3 workers"/);
-  assert.match(text(opt('sappers')), /^sappers 3\/8 0 0 0$/); assert.deepEqual(cellsOf(opt('sappers')), [8, 3]);
+  assert.match(text(opt('prism')), /^prism 0\/9 0 0$/); assert.deepEqual(cellsOf(opt('prism')), [9, 0]); assert.match(opt('prism'), /title="prism: 0 of 8 workers"/);
+  assert.match(text(opt('kestrel')), /^kestrel 1\/3 0 0 Claude$/); assert.deepEqual(cellsOf(opt('kestrel')), [3, 1]); assert.match(opt('kestrel'), /title="kestrel: 1 of 3 workers"/);
+  assert.match(text(opt('sappers')), /^sappers 3\/9 0 0 Claude ×3$/); assert.deepEqual(cellsOf(opt('sappers')), [9, 3]);
   assert.doesNotMatch(list, /wtag/, 'nobody at its max: no max tag');
   const bl = workersList(none, { order: ['prism', 'sappers'] });
-  assert.match(text(bl), /prism 0 0 0 0 sappers 3 0 0 0/, 'no cap at all: bare counts'); assert.match(bl, /title="sappers: 3 workers"/);
+  assert.match(text(bl), /prism 0 0 0 sappers 3 0 0 Claude ×3/, 'no cap at all: bare counts'); assert.match(bl, /title="sappers: 3 workers"/);
 });
 
 test('Total picked: the row counts the projects, those working and those paused', () => {
@@ -119,7 +119,7 @@ test('the open list: head, Total, the projects in the given order, home b and wh
   assert.match(list, /id="wk-opt-2" data-pick="prism" aria-selected="true"/);
   assert.match(list, /class="lr act" role="option" id="wk-opt-2"/);
   assert.equal((list.match(/ act"/g) || []).length, 1);
-  assert.match(text(list), /Total all 3 projects 7\/8 1\/2 1\/1 6/);
+  assert.match(text(list), /Total all 3 projects 8\/9 1\/2 6 Claude 7\/8 Codex 1\/1/);
   assert.match(list, /<span class="nm">laptop<\/span><span class="wold"[^>]*>42m ago<\/span>/);
   assert.match(text(list), /Laptop has not published for 42 min: the last known numbers\. Its work on every project\./);
   assert.match(text(workersList(hc(THREE, { unsynced: ['hemline'] }), { order: ORDER })), /Its work on prism, coreengine only: hemline is not synced\./);
@@ -142,7 +142,7 @@ test('12 projects: in the given order, never sorted; the list is long (its rows 
 
 test('unknown forms: no headcount yet, a project absent from the count, home b\'s age not known - a mute ? with its reason; a long name cut', () => {
   const none = workersBox(null, { project: 'prism', order: ORDER });
-  assert.equal((none.match(/class="mono wq"/g) || []).length, 8, 'four on the totals line, four on the row');
+  assert.equal((none.match(/class="mono wq"/g) || []).length, 6, 'three on the totals line, three on the row');
   assert.match(none, /class="mono wq" title="not counted yet: the dashboard waits for its first count">\?/);
   assert.match(none, /class="wktot" title="Total: not counted yet/);
   assert.match(text(rowOf(workersBox(null, { project: 'all', order: ORDER }))), /^Total 3 projects$/);

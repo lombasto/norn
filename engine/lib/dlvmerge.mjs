@@ -1,5 +1,5 @@
 // DLV-MERGED-TRUTH: THE merge state of a deliverable (judge), the per-repo git scanner it reads, and (LANE-TRUTH) the one shipped
-// rule of a record and of a lane over the records (landedOf, laneShipped). Kept apart from deliverables.mjs
+// rule of a deliverable record (landedOf). Kept apart from deliverables.mjs
 // so after.mjs (`--after dlv:`) and records.mjs (the lane archive guard) use the same rule without an import cycle: this module
 // imports git helpers and path spelling only, never the records.
 import { scanRepo, makeGit, pruneCache, workOnMain, contentOnMain, goneTip } from './dlvgit.mjs';
@@ -75,9 +75,8 @@ export const revertOf = it => { const h = it && mergeLatch(it)?.reverted; return
 // Rows said parked + shipped + "awaiting approval" + "to land" at once, because each page asked its own question. A reader of one
 // deliverable RECORD (no git) asks landedOf; the deliverables listing (git) adds what judge() finds before the tick latches it
 // (deliverables.mjs isLanded, the row form of this rule). For a LANE the answer is its state (lanestate.mjs whereOf, PLAN 2.5 rules 3
-// and 4): the Lanes rows, the tick, the archive guard and tickPaths read that (RM-a-87 S3a). laneShipped / laneDropped below are left
-// to the readers S3b moves last: the claim release (tick.mjs freeWhy), the controller's to-do (mcp.mjs) and the other homes' lanes
-// (lifecycle.mjs othersShipped).
+// and 4): the Lanes rows, the tick and its claim release, the archive guard, tickPaths, the controller's to-do and the other homes'
+// lanes read that (RM-a-87 S3a, S3b); no second rule of a lane lives here.
 /** a deliverable record's landing, or null: superseded (its work landed another way), or a merge latched after its last DONE (a merged
  * PR, git ancestry / cherry / squash, the content check, the owner's ruling - the tick latches each) -> { how, pr, words } */
 export function landedOf(it) {
@@ -85,36 +84,6 @@ export function landedOf(it) {
   if (it.state === 'superseded') { const s = lastEv(it, ['supersede'])?.data || {}; return { how: 'superseded', pr: null, words: `landed (superseded by ${s.by ?? '?'})` }; }
   const m = mergeLatch(it)?.merged?.data;
   return !m ? null : { how: m.how ?? 'git', pr: m.pr ?? null, words: m.pr ? `PR #${m.pr}` : m.how === 'ruling' ? 'ruled merged' : 'on main' };
-}
-const runN = id => Number(String(id ?? '').match(/-(\d+)$/)?.[1] ?? -1);
-/**
- * THE shipped rule of a lane: why its work is on main, or null. dlvs = the lane's deliverable records (superseded ones included), path =
- * its lane-paths.json entry (lanepaths.mjs: the branch of its last DONE run read against main), runs = its runs (a `norn runs landed`
- * ruling on one). In order: every deliverable landed (unless the path read a NEWER DONE run off main: that work is not on main yet);
- * else the path merged; else a landed ruling. A shipped lane is never parked, "needs you", "to land" or "awaiting approval".
- */
-export function laneShipped({ dlvs = [], path = null, runs = [] } = {}) {
-  // RM-b-69 S3: a dropped record ended without landing - left out here (never shipped by a drop); laneDropped answers a lane of drops
-  const live = dlvs.filter(d => d.state !== 'dropped');
-  const ls = live.map(d => [d, landedOf(d)]), newestDone = Math.max(-1, ...live.flatMap(d => [d.data?.run, ...d.history.filter(h => h.ev === 'done').map(h => h.data?.run)]).map(runN));
-  const newer = path && path.state !== 'merged' && runN(path.run) > newestDone;
-  if (ls.length && ls.every(([, x]) => x) && !newer) return ls.map(([d, x]) => `${d.id} ${x.words}`).join(', ');
-  // road-hardening S1: a reverted record's branch is still on main in git (the path reads merged): that is no landing
-  if (path?.state === 'merged' && !live.some(d => revertOf(d))) return `${path.branch ?? 'its branch'} on main`;
-  const r = runs.find(x => x?.landed);
-  return r ? `ruled landed${r.landed.why ? `: ${r.landed.why}` : ''}` : null;
-}
-/**
- * RM-b-69 S3 (DEC-b-101): a deliverable ENDED when it landed or was dropped. A lane is ended by a drop when every deliverable of it
- * ended, one was dropped, and no newer work sits on its path: the path's tip (lane-paths.json) is a dropped
- * record's last tip, or there is no path. Asked after laneShipped (a landed newest record ships the lane). -> { dlv, why } (the newest
- * dropped record) | null. New commits after the drop are new work: their tip is no dropped tip, so the lane takes the normal path.
- */
-export function laneDropped({ dlvs = [], path = null } = {}) {
-  const drops = dlvs.filter(d => d.state === 'dropped').sort((a, b) => runN(b.id) - runN(a.id));
-  if (!drops.length || !dlvs.every(d => d.state === 'dropped' || landedOf(d))) return null;
-  if (path?.tip && !drops.some(d => (lastEv(d, ['done'])?.data?.tip || d.data?.tip) === path.tip)) return null;
-  return { dlv: drops[0].id, why: lastEv(drops[0], ['drop'])?.data?.why ?? '' };
 }
 
 const noScan = tip =>({ tip, exists: null, merged: false, installed: false, behind: null, ahead: null, native: null, native_files: [], ref_date: null, subject: null });

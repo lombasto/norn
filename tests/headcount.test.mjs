@@ -65,8 +65,10 @@ test('this home: every project counted, n of cap per kind, own-account executors
   assert.equal(x.norn.queued, 4);
   assert.equal(x.norn.held, 2, 'the queued runs of the project a pause holds');
   assert.deepEqual(x.norn.projects, [
-    { project: 'kestrel', workers: 2, merge: 1, codex: 1, own: 1, queued: 2, held: 0, pause: null, reserve: 1, ceiling: 3, checkin: 1, chat: 1, helpers: 1 },
-    { project: 'other', workers: 1, merge: 1, codex: 0, own: 0, queued: 2, held: 2, pause: 'queue', reserve: null, ceiling: null, checkin: 0, chat: 0, helpers: 0 }]);
+    { project: 'kestrel', workers: 2, merge: 1, codex: 1, own: 1, queued: 2, held: 0, pause: null, reserve: 1, ceiling: 3, checkin: 1, chat: 1, helpers: 1,
+      models: [{ executor: 'claude', model: null, n: 3 }, { executor: 'codex-sol', model: null, n: 1 }, { executor: 'grok', model: null, n: 1 }] },
+    { project: 'other', workers: 1, merge: 1, codex: 0, own: 0, queued: 2, held: 2, pause: 'queue', reserve: null, ceiling: null, checkin: 0, chat: 0, helpers: 0,
+      models: [{ executor: 'claude', model: null, n: 2 }] }]);
   assert.deepEqual(x.unsynced, ['other'], "the projects whose other-home work is not known");
 });
 

@@ -3,7 +3,8 @@
 // The rule: lifecycle.mjs ("path to main"); what a page says of such a lane is its state (lanestate.mjs), and so is what the archive guard asks
 // (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once) and the claim release's (tick.mjs).
 import fs from 'node:fs';
-import { loadState, loadShared, readEvents, recordsFile, fold, idNum as runNum, laneName, NID, holdOf, holdWho, hhmm } from './records.mjs';
+import { loadState, loadShared, readEvents, recordsFile, fold, idNum as runNum, laneName, holdOf, holdWho, hhmm } from './records.mjs';
+import { NID } from './nid.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { stageArgs, isMergeRun, checkinPolicy } from './checkins.mjs';

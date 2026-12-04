@@ -14,7 +14,7 @@
 import { globsIntersect, inScope } from './ready.mjs';
 import { follow, successorOf } from './after.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
-import { NID } from './records.mjs';
+import { NID } from './nid.mjs';
 
 // records.mjs validates a collision action's why at max 600 (`str(d.why, 'why', { max: 600 })`, no exported constant): a longer why
 // threw a RecordError and aborted the whole tick, so every why built here stays at or under this

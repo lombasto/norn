@@ -81,7 +81,7 @@ export function renderMore(tab, o = {}) {
 const WAIT = '<span class="mute">…</span>';
 function fields(s, ctx) {
   if (!s) return { running: WAIT, usage: WAIT, checkin: WAIT, needs: WAIT };
-  const r = s.running || {}, n = (r.claude?.n ?? 0) + (r.codex?.n ?? 0), u = s.usage || {}, ck = s.checkin || {};
+  const r = s.running || {}, n = (r.claude?.n ?? 0) + (r.codex?.n ?? 0) + (r.agy?.n ?? 0), u = s.usage || {}, ck = s.checkin || {};
   const who = s.projects?.length === 1 && ctx.project && ctx.project !== 'all' ? `${esc(ctx.project)}: ` : '';
   const usage = u.billing?.type === 'api' ? esc(u.billing.label ?? 'API billing')
     : `usage <b>${pct(u.weeklyUsed)}</b> of ${pct(u.weeklyStopPct, 0)}${fin(u.rate) ? ` · ${u.rate.toFixed(2)} %/h of ${fin(u.cap) ? u.cap.toFixed(2) : '-'}` : ''}`;

@@ -4,7 +4,7 @@
 // what a guard or Norn's scope hook wrote down, citing it - nothing is guessed). Pure over the folded items and the texts the caller
 // read (the dash reads the ledger, the notes and the refusals on fs.promises). Node built-ins only.
 import { dupPairs } from './dupdirs.mjs';
-import { NID } from './records.mjs';
+import { NID } from './nid.mjs';
 
 const ID = new RegExp(`\\b(?:${NID('DIR')}|${NID('DEC')})\\b`, 'g');   // DIR-a-5 too: a home's ids (NID)
 const DAY = 864e5;
