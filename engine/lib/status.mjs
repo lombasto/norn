@@ -302,7 +302,7 @@ export function buildStatus(o) {
 // calibration the Norn tick had already replaced). A reading counted under other budget usage keys (a calibration since) reads null:
 // unknown until the next tick of any project counts it again, never the old number.
 export const readingFile = stateRoot => path.join(stateRoot, 'usage-reading.json');
-const READING_KEYS = ['billing', 'reset', 'calib_time_utc', 'calib_pct', 'cacheR_per_pct', 'usage_rate_cap_pct_per_h', 'model_calib'];
+const READING_KEYS = ['billing', 'reset', 'calib_time_utc', 'calib_pct', 'usd_per_pct', 'usage_rate_cap_pct_per_h', 'model_calib'];   // the keys the estimate reads (usage-priced: $ per 1 %)
 export const readingStamp = B => JSON.stringify(READING_KEYS.map(k => B?.[k] ?? null));
 /** the account's reading under budget B: { at, weekly, rate, cap, rateOK, models [{ family, label, state, reading, rated, calib_pct, calib_at }],
  * uncalibrated, next } | null (none, or counted under other budget usage keys). text: the file's text when the caller read it already (the dashboard's snapshot) */
