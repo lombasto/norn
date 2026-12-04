@@ -105,3 +105,16 @@ test('a branch whose deliverable exists is untouched; a dropped one stays ended 
   assert.equal(fresh.data.source, 'hand');
   assert.deepEqual(fresh.history.map(h => h.ev), ['create', 'pr']);
 });
+
+// lane-state S4a: a reused lane keeps one deliverable across its stages; each stage's `done` carries its own brief's heading, and the PR
+// opened after the second stage is titled by it, never by the stage that created the record
+test('a second stage\'s PR on a reused lane is titled with its own brief\'s heading (the newest done), not the create\'s', () => {
+  const b = box();
+  const id = record(b.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: fwd(b.f.repo), branch: BR, tip: b.f.tip, lane: 'w', run: 'RUN-3', delivers: 'w S1: the first stage', done_utc: '2026-12-01T00:00:00.000Z', source: 'run' } }, { views: false }).id;
+  record(b.state, { kind: 'deliverable', ev: 'done', id, by: 'launcher', data: { run: 'RUN-4', tip: b.f.tip, done_utc: '2026-12-02T00:00:00.000Z', delivers: 'w S2: the second stage' } }, { views: false });
+  const fg = fakeGh(), r = land(b, fg.gh);
+  assert.equal(r.status, 'opened', r.why); assert.equal(r.dlv, id);
+  const create = fg.calls.filter(a => a[0] === 'pr' && a[1] === 'create');
+  assert.equal(create.length, 1);
+  assert.equal(create[0][create[0].indexOf('--title') + 1], 'w S2: the second stage');
+});
