@@ -349,6 +349,49 @@ test('norn deliverables: list / --json / backfill dry run + --apply / park + unp
   assert.equal(cli(['deliverables', '--state', f.state]).code, 2, 'no project: the repo is unknown');
 });
 
+// hand-landing G3: `norn deliverables --project sappers` and `norn mergeq --project sappers` answered "not found: sappers" while
+// `norn rec` took the name; the controller typed the project.json path each time. One resolver (pickProject, as where()) for all.
+test('norn deliverables and norn mergeq take a project by its name, as norn rec does', () => {
+  const f = backfillFixture(), pf = projectFile(f.p), root = tmp('meta'), cwd = process.cwd();
+  fs.mkdirSync(path.join(root, 'local'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'local', 'machine.json'), JSON.stringify({ schema: 1, home: root.split(path.sep).join('/'), claude: { exe: '/bin/claude', version: null, projects_dir: '/c', config_dir: '/c' },
+    node: '/bin/node', scheduler: { kind: 'cron', name: 'norn-tick', interval_min: 15 }, dash: { port: 8737, bind: '127.0.0.1' }, projects: [{ name: 't', config: pf.split(path.sep).join('/') }] }));
+  const run = argv => { const o = [], e = []; const code = main(argv, { META_ROOT: root }, s => o.push(s), s => e.push(s)); return { code, out: o.join('\n'), err: e.join('\n') }; };
+  try {
+    process.chdir(tmp('cwd'));   // no ./t folder: the name must come from machine.json
+    const rec = run(['rec', 'list', '--project', 't', '--state', f.state]);
+    assert.equal(rec.code, 0, `norn rec takes the name: ${rec.err}`);
+    const d = run(['deliverables', '--project', 't', '--state', f.state, '--json']);
+    assert.equal(d.code, 0, d.err); assert.deepEqual(JSON.parse(d.out).rows, []);
+    const m = run(['mergeq', '--project', 't', '--state', f.state, '--json']);
+    assert.equal(m.code, 0, m.err); assert.ok(JSON.parse(m.out));
+    assert.equal(run(['deliverables', '--project', 'nope', '--state', f.state]).code, 2, 'an unknown name is still an error');
+  } finally { process.chdir(cwd); }
+});
+
+// hand-landing H1b (DIAG G1 option A; critique P2): the controller's verdict is recorded at the full done tip; a check-in may not give one;
+// accept names the tip it reviewed and a newer DONE refuses that name (review again)
+test('norn deliverables accept / refuse record the full done tip; a check-in may not (exit 2); a stale --tip is refused (exit 3)', () => {
+  const f = backfillFixture(), pf = projectFile(f.p), base = ['deliverables', '--project', pf, '--state', f.state];
+  const tip = 'a'.repeat(40), tip2 = 'c'.repeat(40), last = id => loadDeliverables(f.state)[id].history.at(-1);
+  const id = record(f.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: f.repo, branch: 'feat/x', lane: 'x', delivers: 'x', tip } }, { views: false }).id;
+  assert.equal(cli([...base, 'refuse', id, '--as', 'controller']).code, 2, 'refuse needs the reason');
+  assert.equal(cli([...base, 'refuse', id, '--why', 'no', '--as', 'checkin']).code, 2, 'a check-in may not refuse');
+  assert.equal(cli([...base, 'accept', id, '--tip', 'aaaaaaa', '--as', 'checkin']).code, 2, 'a check-in may not accept');
+  assert.equal(last(id).ev, 'create', 'nothing recorded');
+  const r = cli([...base, 'refuse', id, '--why', 'the gate skips the new test', '--as', 'controller']);
+  assert.equal(r.code, 0, r.err); assert.match(r.out, new RegExp(`${id} refused at aaaaaaaaa`));
+  assert.deepEqual([last(id).ev, last(id).data], ['refuse', { tip, why: 'the gate skips the new test' }], 'the full done tip');
+  assert.equal(cli([...base, 'accept', id, '--as', 'controller']).code, 2, 'accept needs the tip it reviewed');
+  const stale = cli([...base, 'accept', id, '--tip', 'bbbbbbb', '--as', 'controller']);
+  assert.equal(stale.code, 3); assert.match(stale.out, /^REFUSED: .*DONE tip is aaaaaaaaa, not bbbbbbb/);
+  const a = cli([...base, 'accept', id, '--tip', 'aaaaaaa', '--as', 'controller']);
+  assert.equal(a.code, 0, a.err); assert.deepEqual([last(id).ev, last(id).data.tip], ['accept', tip]);
+  record(f.state, { kind: 'deliverable', ev: 'done', id, by: 'launcher', data: { tip: tip2 } }, { views: false });
+  assert.equal(cli([...base, 'accept', id, '--tip', 'aaaaaaa', '--as', 'controller']).code, 3, 'a newer DONE: the old review does not carry over');
+  assert.equal(last(id).ev, 'done');
+});
+
 test('backfill --only: the named branches are created whatever their evidence (pre-record lanes the owner names DONE)', () => {
   const f = backfillFixture();
   const plan = backfillPlan({ stateDir: f.state, project: f.p, now: NOW });
