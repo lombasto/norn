@@ -190,7 +190,7 @@ test('a done lane whose work is merged is archived archive_days after its end (b
 // RM-a-87 S3a: both lanes' work is ruled landed (norn runs landed, no deliverable): the tick archives neither and removes no worktree; the
 // clean one is Finished for the owner's Archive, the dirty one is off main (its uncommitted file) and its Archive is refused
 test('lane-live-work A: only the clean landed lane can be archived; a dirty lane and its worktree stay active', async () => {
-  // the long spelling of the temp dir (Windows' may be an 8.3 name, CBOELL~1): the scan lists the worktrees as git spells them, long
+  // the long spelling of the temp dir (Windows' may be an 8.3 name, LONGNA~1): the scan lists the worktrees as git spells them, long
   const t = fs.realpathSync.native(mkTmp('lc-wt-')), repo = path.join(t, 'repo'), state = path.join(t, 'state', 'p');
   const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
   const g = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
