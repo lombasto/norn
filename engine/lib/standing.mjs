@@ -578,9 +578,10 @@ export function probeAnswer(stdout) {
  * turn1, delta, exit, counts, cost_usd } | { id, what, skipped }] }
  */
 export function contextProbe(stateHome, { exe, cwd: cwdIn, emptyDir: emptyIn, claudeDir, run = runProbe, model = 'haiku', now = Date.now() } = {}) {
-  // the long real path: os.tmpdir() on Windows can be spelled with the 8.3 short home name (C:\Users\CBOELL~1\...), and a launch whose cwd
+  // the long real path: os.tmpdir() on Windows can be spelled with the 8.3 short home name (C:\Users\LONGNA~1\...), and a launch whose cwd
   // is spelled so loads ~/.claude's skills and agents as a project folder above it (Claude Code 2.1.335: +951 on P16's empty folder)
-  const real = d => { try { return fs.realpathSync.native(d); } catch { return d; } }, cwd   // a folder realpath cannot read: launched as given (the spawn names its failure) = real(cwdIn), emptyDir = emptyIn && real(emptyIn);
+  const real = d => { try { return fs.realpathSync.native(d); } catch { return d; } };   // a folder realpath cannot read: launched as given (the spawn names its failure)
+  const cwd = real(cwdIn), emptyDir = emptyIn && real(emptyIn);
   const cfg = claudeDir || path.join(process.env.USERPROFILE || process.env.HOME || '', '.claude'), read = readJsonS;
   const userPlugins = Object.entries(read(path.join(cfg, 'settings.json'))?.enabledPlugins || {}).filter(([, v]) => v).map(([k]) => k);
   const pluginDir = userPlugins.map(id => read(path.join(cfg, 'plugins', 'installed_plugins.json'))?.plugins?.[id]?.[0]?.installPath).find(Boolean)?.replace(/\\/g, '/') ?? null;
