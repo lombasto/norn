@@ -369,6 +369,29 @@ test('norn deliverables and norn mergeq take a project by its name, as norn rec 
   } finally { process.chdir(cwd); }
 });
 
+// hand-landing H1b (DIAG G1 option A; critique P2): the controller's verdict is recorded at the full done tip; a check-in may not give one;
+// accept names the tip it reviewed and a newer DONE refuses that name (review again)
+test('norn deliverables accept / refuse record the full done tip; a check-in may not (exit 2); a stale --tip is refused (exit 3)', () => {
+  const f = backfillFixture(), pf = projectFile(f.p), base = ['deliverables', '--project', pf, '--state', f.state];
+  const tip = 'a'.repeat(40), tip2 = 'c'.repeat(40), last = id => loadDeliverables(f.state)[id].history.at(-1);
+  const id = record(f.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: f.repo, branch: 'feat/x', lane: 'x', delivers: 'x', tip } }, { views: false }).id;
+  assert.equal(cli([...base, 'refuse', id, '--as', 'controller']).code, 2, 'refuse needs the reason');
+  assert.equal(cli([...base, 'refuse', id, '--why', 'no', '--as', 'checkin']).code, 2, 'a check-in may not refuse');
+  assert.equal(cli([...base, 'accept', id, '--tip', 'aaaaaaa', '--as', 'checkin']).code, 2, 'a check-in may not accept');
+  assert.equal(last(id).ev, 'create', 'nothing recorded');
+  const r = cli([...base, 'refuse', id, '--why', 'the gate skips the new test', '--as', 'controller']);
+  assert.equal(r.code, 0, r.err); assert.match(r.out, new RegExp(`${id} refused at aaaaaaaaa`));
+  assert.deepEqual([last(id).ev, last(id).data], ['refuse', { tip, why: 'the gate skips the new test' }], 'the full done tip');
+  assert.equal(cli([...base, 'accept', id, '--as', 'controller']).code, 2, 'accept needs the tip it reviewed');
+  const stale = cli([...base, 'accept', id, '--tip', 'bbbbbbb', '--as', 'controller']);
+  assert.equal(stale.code, 3); assert.match(stale.out, /^REFUSED: .*DONE tip is aaaaaaaaa, not bbbbbbb/);
+  const a = cli([...base, 'accept', id, '--tip', 'aaaaaaa', '--as', 'controller']);
+  assert.equal(a.code, 0, a.err); assert.deepEqual([last(id).ev, last(id).data.tip], ['accept', tip]);
+  record(f.state, { kind: 'deliverable', ev: 'done', id, by: 'launcher', data: { tip: tip2 } }, { views: false });
+  assert.equal(cli([...base, 'accept', id, '--tip', 'aaaaaaa', '--as', 'controller']).code, 3, 'a newer DONE: the old review does not carry over');
+  assert.equal(last(id).ev, 'done');
+});
+
 test('backfill --only: the named branches are created whatever their evidence (pre-record lanes the owner names DONE)', () => {
   const f = backfillFixture();
   const plan = backfillPlan({ stateDir: f.state, project: f.p, now: NOW });
