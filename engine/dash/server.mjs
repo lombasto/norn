@@ -32,13 +32,14 @@ import { isLandingStage } from '../lib/usageguard.mjs';
 import { SHARE_KEY, RESERVE, CEILING, shareOf } from '../lib/share.mjs';
 import { runSpeedA, isWorker, speedWords } from '../lib/speed.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, isLanded } from '../lib/deliverables.mjs';
+import { prFile, redPrLanes } from '../lib/prcache.mjs';
 import { lanesView, sortLanes, handoffOf, boardOf, prStep } from '../lib/lanes.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../lib/purpose.mjs';
 import { laneIndex } from '../lib/laneindex.mjs';
 import { lanePolicy, laneHooks, laneRulesFile, lanePathsFile, othersShipped } from '../lib/lifecycle.mjs';
 import { overlapFile, overlapOn, githubRepo } from '../lib/overlap.mjs';
 import { agentsTree, primeAgents, runTalked, tailA, RUN_WINDOWS, RUN_PARTS, windowMs, stopOf, endedAt } from '../lib/agents.mjs';
-import { runClosure, laneClosure, actedOn } from '../lib/closure.mjs';
+import { runClosure, laneClosure, laneSays, saysLine, actedOn } from '../lib/closure.mjs';
 import { runProgress, workInit, onWork, mergeWork, sessionsOf, laneSteps } from '../lib/progress.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
 import { agentSessions } from '../lib/agentprocs.mjs';
@@ -60,7 +61,7 @@ import { gateFile } from '../lib/gate.mjs';
 import { newLaneAsync, LaneError } from '../lib/lanenew.mjs';
 import { proposalsOf, primeProposals } from '../lib/proposals.mjs';
 import { laneNow, lanePlan, laneAsks, lanePrs, ownerSummary, walkOutputs, groupOutputs, laneRuns, notesDirOf, lastRun, outcomeOf, NEXT_STATES } from '../lib/laneout.mjs';
-import { loadRoadmap, checkLinks, linkForm, refTerm, writeRoadmapViewAsync, roadmapViewPath, RoadmapError, dlvCopyRow } from '../lib/roadmap.mjs';
+import { loadRoadmap, itemsOf, checkLinks, linkForm, refTerm, writeRoadmapViewAsync, roadmapViewPath, RoadmapError, dlvCopyRow } from '../lib/roadmap.mjs';
 import { proposalOf, addRuleAsync, adoptDecideAsync, adoptApplyAsync, adoptCloseAsync, AdoptError, interviewOf, readExecutor, consentLine, ANSWER_KEYS, RULES_FILE, AGENT_FILES, laneNameOf } from '../lib/adopt.mjs';
 import { lanePaths } from '../lib/lanenew.mjs';
 import { loadMachine, loadProject, ConfigError } from '../lib/config.mjs';
@@ -331,7 +332,7 @@ export function createDashboard(o) {
       return Promise.all([prime({ files: [...auditFiles(p, x.items), ...live.map(r => resultPath(p.state, r.id))], stats: live.map(r => hbPath(p.state, r.id)) }),
         txFind(live.filter(r => r.data.resume_of)).then(() => primeAgents(live.filter(r => r.data.resume_of).map(txRun), { projectsDir, codexDir, cache }))]); }),
     readA(p.file), readA(path.join(p.state, 'STATUS.md')), readdirA(path.join(p.state, 'homes')),
-    prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), path.join(p.state, 'tick.lock'), ...(p.policy_targets || [])],
+    prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), prFile(p.state), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), path.join(p.state, 'tick.lock'), ...(p.policy_targets || [])],
       stats: [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), path.join(p.state, 'tick.lock'), p.state, briefsDirOf(p), (p.project_dir || p.file) && rulesFile(p), ...(p.docs || []).map(d => d.path), ...agentPaths(p).map(([abs]) => abs)] })])
     .concat(o.budgetFile ? [readA(o.budgetFile, '{}')] : [], o.quietFile ? [readA(o.quietFile)] : [], o.liveUsage ? [readA(o.liveUsage)] : []));
   const pausedFiles = p => [path.join(path.dirname(path.resolve(p.state)), 'PAUSED'), path.join(p.state, 'PAUSED')];
@@ -626,7 +627,7 @@ export function createDashboard(o) {
   function lanes(p, all, pick = null) {
     const pol = policyOf(p).policy, ov = overlapOn(pol) ? readJsonS(overlapFile(p.state))?.lanes || {} : {};   // pol: lifecycle.mjs's row rule (idle / stopped / archives in n days)
     const s = st(p), pz = l => pauseState(s.items[l.run]), lh = laneHooks(p.state);   // RM-37: the lane's latest run: Pause / pausing / Resume; lh read once
-    return lanesView(s, { all, pick, hbAge: hbAge(p), hbLate: hbLateOf(p), cpu: sweptCpu(p.state, { read: readJsonS }), ...hoHooks(p), prs: openPrs(p), oldDays: pol.done_lanes.old_days, ...lanePolicy(pol), ...lh, shipped: shippedOf(p, s, lh.shipped) }).map(l => ({ ...l, project: p.name, ...foreign(p, s, l.id), ...(l.run_state === 'running' && ov[l.name]?.overlaps?.length ? { overlap: ov[l.name].overlaps } : {}), ...(ov[l.name]?.conflicts?.length ? { conflicts: ov[l.name].conflicts } : {}), ...(pz(l) ? { pause: pz(l) } : {}) }));
+    return lanesView(s, { all, pick, hbAge: hbAge(p), hbLate: hbLateOf(p), cpu: sweptCpu(p.state, { read: readJsonS }), ...hoHooks(p), prs: openPrs(p), redPrs: redPrLanes(p.state), oldDays: pol.done_lanes.old_days, ...lanePolicy(pol), ...lh, shipped: shippedOf(p, s, lh.shipped) }).map(l => ({ ...l, project: p.name, ...foreign(p, s, l.id), ...(l.run_state === 'running' && ov[l.name]?.overlaps?.length ? { overlap: ov[l.name].overlaps } : {}), ...(ov[l.name]?.conflicts?.length ? { conflicts: ov[l.name].conflicts } : {}), ...(pz(l) ? { pause: pz(l) } : {}) }));
   }
   // gap #9: API billing only - one project's $ per lane: today / 7 days / to date (ended runs = the CLI's figure, running = a live estimate)
   const apiOn = ps => billingOf(policyOf(ps[0]))?.type === 'api';
@@ -764,11 +765,21 @@ export function createDashboard(o) {
   // (the fold, branches.json, the live runs, the deliverables, the worktrees; at most 60 s): kept per view. Its day ages may be a minute old
   const closMemo = new WeakMap();
   const closOf = (name, cl) => { let m = closMemo.get(cl.view); if (!m) closMemo.set(cl.view, m = new Map()); if (!m.has(name)) m.set(name, laneClosure(name, cl)); return m.get(name); };
+  // lane-words S1: the line joined here (closure.mjs saysLine), so the page imports no engine/lib module (the browser is served engine/dash only)
+  const saysOf = s => ({ ...s, line: saysLine(s) });
   async function withCards(p, rows) {
     // LANE-TRUTH: a shipped row has one state - no pace ("on track") or checklist ("1 of 7 items done · stopped") of its last run beside it
-    const items = st(p).items, pg = await progressOf(p, rows.filter(l => !l.shipped).map(l => l.run).filter(Boolean)), cl = await closureCtx(p);
+    const items = st(p).items, pg = await progressOf(p, rows.filter(l => !l.shipped).map(l => l.run).filter(Boolean)), cl = await closureCtx(p), sx = saysCtx(p, rows);
     return rows.map(l => { const g = pg.get(l.run), steps = stepsOf(p, l.name);
-      return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: items[l.run]?.data?.stage, steps }, g), closure: closOf(l.name, cl) }; });
+      return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: items[l.run]?.data?.stage, steps }, g), closure: closOf(l.name, cl), says: saysOf(laneSays(l.name, { ...cl, ...sx })) }; });
+  }
+  // lane-words S1: what laneSays reads besides the closure - never awaited (a poll does not wait on a child): the fill walk's rows from the
+  // plan child (only while a lane has a queued run; null until its first answer), the PAUSED file, the derived roadmap items (the last
+  // tree; null until the first is in: laneSays never says finished on a roadmap it has not read). dash-speed S5: asking is all a GET
+  // does - planOf and rmEntry note that a page wants them, and the refresher starts the children
+  function saysCtx(p, rows) {
+    const pl = rows.some(l => ['queued', 'claimed'].includes(l.run_state)) ? planOf(p) : null, tree = rmEntry(p).val;
+    return { queue: pl?.upnext ? pl.upnext.filter(u => u.terms).map(u => ({ id: u.id, ready: u.ready, terms: u.terms })) : null, pause: pauseOfP(p), roadmap: tree && !tree.error ? itemsOf(tree) : null };
   }
   // what happens next on a lane whose last run ended, in words (laneout.mjs laneNow: needs your input /
   // PR awaiting approval or merging when its checks pass / shipped / dropped / stages on the roadmap / not queued / ended without a result), the run's own last summary line and
@@ -961,8 +972,8 @@ export function createDashboard(o) {
     const cx = { items, facts, view, rows: view.rows, dlvs, live, cited: actedOn(Object.values(items)), home: homeIdOf(p.state), now: Date.now() };   // home: another home's lane is never ready here
     ctxMemo.set(p.state, { s, key, cx }); return cx;
   }
-  // a lane (open, not archived) ready for archive, once per lane name: a ready run row offers Archive lane
-  const laneReadyOf = (p, cx) => { const m = new Map(); return n => { if (!m.has(n)) { const rec = cx.items[laneId(n, p.state)]; m.set(n, !!rec && rec.state !== 'archived' && laneClosure(rec, cx).ready); } return m.get(n); }; };
+  // a lane (open, not archived) that laneSays calls finished, once per lane name: its finished run row offers Archive lane (an act, never advice)
+  const laneReadyOf = (p, cx) => { const m = new Map(), sx = saysCtx(p, []); return n => { if (!m.has(n)) { const rec = cx.items[laneId(n, p.state)]; m.set(n, !!rec && rec.state !== 'archived' && laneSays(rec, { ...cx, ...sx }).archive); } return m.get(n); }; };
   // SPEC 2.3: the ended worker runs past the window whose work needs a look (dirty, lost, off main), from the records and branches.json only
   // (no transcript): oldest first, at most LOOK_MAX; the last one listed carries look_more (the page's "n more": the client keeps only the tree)
   const LOOK = ['dirty', 'lost', 'off-main'], LOOK_MAX = 50;
@@ -2393,7 +2404,7 @@ data: ${JSON.stringify(l)}
           const looks = part === 'live' ? [] : ps.flatMap((p, i) => lookRuns(p, cls[i], new Set(win0.filter(n => n.project === p.name).map(n => n.id)))).sort((a, b) => String(a.ended).localeCompare(String(b.ended)));
           const listed = looks.slice(0, LOOK_MAX); if (looks.length > LOOK_MAX) listed[LOOK_MAX - 1] = { ...listed[LOOK_MAX - 1], look_more: looks.length - LOOK_MAX };
           const tree = [...win0, ...listed];
-          return send(200, { window: w, at: iso(), ...(part ? { part } : {}), counts, tree, ...(part === 'history' ? {} : { queue: (await Promise.all(ps.map(async p => queueOf(runsOf(st(p)), await lanePinsAsync(p.state)).map(q => ({ ...q, agent: st(p).items[q.id]?.data.agent ?? null, priority: q.priority ?? null, project: p.name }))))).flat() }) });
+          return send(200, { window: w, at: iso(), ...(part ? { part } : {}), counts, tree, ...(part === 'history' ? {} : { queue: (await Promise.all(ps.map(async p => queueOf(runsOf(st(p)), await lanePinsAsync(p.state), redPrLanes(p.state)).map(q => ({ ...q, agent: st(p).items[q.id]?.data.agent ?? null, priority: q.priority ?? null, project: p.name }))))).flat() }) });
         }
         if (route === '/api/branches') {
           const vs = await Promise.all(pick(url, { all: true }).map(branchesOf)), counts = {};

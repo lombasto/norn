@@ -35,7 +35,7 @@ export function laneFixture(build, { home = 'b' } = {}) {
     awayLanded: (name, h2, n, h = -30) => { const r = rec2(h2, { kind: 'run', ev: 'start', by: 'launcher', data: runData(name, {}) }, h).id; rec2(h2, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome: 'done' } }, h + 0.5);
       const d = rec2(h2, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${h2}/${name}`, lane: name, tip: 'abc1234', run: r, delivers: name } }, h + 0.6).id;
       rec2(h2, { kind: 'deliverable', ev: 'merged', id: d, by: 'checkin', data: { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h + 1) } }, h + 1); },
-    park: (name, why, { h = -1, q } = {}) => rec({ kind: 'lane', ev: 'park', id: `L:${name}`, by: 'controller', data: { why, ...(q ? { q } : {}) } }, h),
+    park: (name, why, { h = -1, q, by = 'controller' } = {}) => rec({ kind: 'lane', ev: 'park', id: `L:${name}`, by, data: { why, ...(q ? { q } : {}) } }, h),
     claim: (name, why, min, h = -0.5) => rec({ kind: 'lane', ev: 'claim', id: `L:${name}`, by: 'controller', data: { until: iso(h + min / 60), why } }, h),
     /** a run queued (it has no start, no end) -> its id */
     queue: (lane, o = {}) => run('queue', null, runData(lane, o), o.h ?? -0.5).id,

@@ -98,3 +98,29 @@ test('reserve across projects: a merge waiting in project B is reserved against 
   assert.match(a.row(lane).terms.join(), /^cap: 3 claude workers running, budget max_claude_workers=3: 1 slot\(s\) kept for the queued merges \(fill\.merge_reserve\)$/);
   assert.equal(b.row(bm).ready, true, 'B\'s merge takes the kept slot');
 });
+
+// pr-fix-first S1: a lane's deliverable with an open PR whose checks the tick read red (deliverables-pr.json, deliverables.mjs latchMerged)
+const redPr = (state, lane, number) => {
+  const url = `https://github.com/o/r/pull/${number}`, id = record(state, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: 'r', branch: `norn/${lane}`, lane, delivers: 'x' } }, { views: false }).id;
+  record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url, number } }, { views: false });
+  fs.writeFileSync(path.join(state, 'deliverables-pr.json'), JSON.stringify({ [url]: { at: new Date().toISOString(), state: 'OPEN', checks: 'red' } }));
+};
+
+test('pr-fix-first: the fix of a red open PR may take the slot the merge reserve keeps, never the merge slot', () => {
+  const m = machine({ max_claude_workers: 3, merge_workers: 1 });
+  const a = m.project('norn'), b = m.project('shack');
+  a.live(); b.live('MERGE');   // the merge slot taken
+  b.queue({ stage: 'MERGE' });   // B's merge waits for a normal slot: the reserve keeps one of A's two free ones
+  const lane = a.queue({ stage: 'BUILD' }), fix = a.queue({ stage: 'S1e', lane: 'red' }), late = a.queue({ stage: 'S2' });
+  a.backdate(60e3);   // A's runs have waited longest: the share never holds them (the reserve is what is tested)
+  let rows = readiness(a.state, { resources: () => COOL });
+  assert.deepEqual(rows.filter(r => r.ready).map(r => r.id), [lane], 'no red PR: the lane takes one slot, the other is kept for B\'s merge');
+  assert.match(rows.find(r => r.id === fix).terms.join(), /kept for the queued merges \(fill\.merge_reserve\)$/);
+  redPr(a.state, 'red', 407);
+  rows = readiness(a.state, { resources: () => COOL });
+  assert.deepEqual(rows.map(r => r.id), [fix, lane, late], 'the fix goes first');
+  assert.deepEqual(rows.filter(r => r.ready).map(r => r.id), [fix], 'the fix takes a slot the reserve would keep from new work');
+  assert.match(rows.find(r => r.id === lane).terms.join(), /kept for the queued merges \(fill\.merge_reserve\)$/);
+  a.live(); a.live();   // A's cap full, B's merge slot taken: a fix round is no merge, so it waits like a lane
+  assert.match(a.row(fix).terms.join(), /^cap: 4 claude workers running, budget max_claude_workers=3 \(\+ 1 merging, merge_workers=1\)$/);
+});

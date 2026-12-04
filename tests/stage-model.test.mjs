@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { fillQueue } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
-import { runEnded } from './helpers/wait.mjs';
+import { runEnded, waitFor } from './helpers/wait.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 
@@ -23,7 +23,11 @@ function sandbox() {
   fs.writeFileSync(d.brief, 'mode: done\n');
   fs.writeFileSync(d.project, JSON.stringify({ schema: 1, name: 'p', title: 'P', root: t.replace(/\\/g, '/'), executors: { fake: {} }, policy: {} }));
   const env = { ...process.env, META_ROOT: t, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' };
-  d.norn = args => { const r = spawnSync(process.execPath, [META, ...args, '--project', d.project, '--state', d.state], { encoding: 'utf8', windowsHide: true, env }); return { code: r.status, out: r.stdout.trim() + r.stderr.trim() }; };
+  // norn run --after / requeue each spawn a detached `norn fill` (outside-kills S1, 011989ac); one still mid-pass holds queue.lock, so
+  // the test's own fillQueue only flags queue.refill and returns [] (CI-47255526541, Windows). Their pids are kept: fillersGone waits them out.
+  const fillers = [];
+  d.norn = args => { const r = spawnSync(process.execPath, [META, ...args, '--project', d.project, '--state', d.state], { encoding: 'utf8', windowsHide: true, env }); const out = r.stdout.trim() + r.stderr.trim(); for (const m of out.matchAll(/norn fill pid (\d+)/g)) fillers.push(Number(m[1])); return { code: r.status, out }; };
+  d.fillersGone = () => waitFor(() => fillers.every(pid => { try { process.kill(pid, 0); return false; } catch { return true; /* ESRCH: that filler is gone */ } }), { what: 'the detached norn fills exited' });
   d.queue = args => d.norn(['run', '--executor', 'fake', '--brief', d.brief, '--worktree', d.wt, '--no-tick', '--after', `run:${d.gate}:done`, ...args]);
   d.rec = (ev, data, id) => record(d.state, { kind: 'run', ev, id, by: 'launcher', data }, { views: false });
   // an earlier run of a stage that started and ended (no process)
@@ -50,6 +54,7 @@ test('item 1: a stage queued again with no --model / --effort / --agent takes th
   assert.equal(rec.model_from, prev, 'the queue event names the run the choice came from');
   assert.match(q.out, new RegExp(`model: m-fable xhigh from ${prev} \\(S4's newest earlier run; no --model given\\)`));
   assert.deepEqual(d.spec(id).refill.explicit, { model: 'm-fable', effort: 'xhigh', agent: 'planner-a' }, 'kept as given: the fill never re-defaults it');
+  await d.fillersGone();
   d.open();
   const filled = fillQueue(d.state, { resources: () => ({ free_gb: 64, cpu_pct: 0 }) });
   assert.equal(filled.length, 1);
@@ -83,6 +88,7 @@ test('item 2: norn requeue carries model, effort and agent (the same args), thro
   const next = r.out.match(/-> (RUN-\d+)/)[1], rec = d.data(next);
   assert.equal(rec.model, 'm-fable'); assert.equal(rec.effort, 'xhigh'); assert.equal(rec.agent, 'planner-a'); assert.equal(rec.replaces, d.id(q.out));
   assert.deepEqual(d.spec(next).refill.explicit, { model: 'm-fable', effort: 'xhigh', agent: 'planner-a' });
+  await d.fillersGone();
   d.open();
   const filled = fillQueue(d.state, { resources: () => ({ free_gb: 64, cpu_pct: 0 }) });
   assert.equal(filled.length, 1);
