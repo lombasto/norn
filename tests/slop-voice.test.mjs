@@ -146,7 +146,9 @@ test('a read runs lean in its own empty folder: the prompt on stdin, no memory, 
   for (const flag of ['--strict-mcp-config', '--disable-slash-commands', '--exclude-dynamic-system-prompt-sections']) assert.ok(a.includes(flag), flag);
   assert.equal(a[a.indexOf('--setting-sources') + 1], 'project,local', 'no user setup: no user memory, hooks, plugins');
   assert.equal(a[a.indexOf('--tools') + 1], '', 'no tools');
-  assert.ok(!a.includes('--mcp-config') && !a.includes('--settings') && !a.includes('--agent'), a.join(' '));
+  assert.ok(!a.includes('--mcp-config') && !a.includes('--agent'), a.join(' '));
+  // every claude run carries --settings (harness/claude.mjs NO_ATTRIBUTION): no hooks in it, only attribution off
+  assert.deepEqual(JSON.parse(a[a.indexOf('--settings') + 1]), { hooks: {}, attribution: { commit: '', pr: '' } });
   assert.deepEqual(a.flatMap((x, i) => (x === '--add-dir' ? [a[i + 1]] : [])), [c.cwd], 'the empty folder only');
   assert.deepEqual(fs.readdirSync(c.cwd), [], 'nothing in the folder the voice reads');
   assert.ok(!c.brief.startsWith(c.cwd) && !c.final.startsWith(c.cwd));

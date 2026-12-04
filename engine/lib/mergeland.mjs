@@ -16,7 +16,7 @@ import { boundedSync } from './bounded.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { ownRevs } from './gitfacts.mjs';
 import { mergeConfig } from './mergecfg.mjs';
-import { loadDeliverables, readPrs, readAutoTries, noteAutoTry, handDeliverable } from './deliverables.mjs';
+import { loadDeliverables, readPrs, readAutoTries, noteAutoTry, handDeliverable, verdictHold, verdictRow } from './deliverables.mjs';
 import { sameRepo } from './dlvmerge.mjs';
 import { record, loadState, laneName, idNum as runNum } from './records.mjs';
 import { readSync, writeSync } from './claims.mjs';
@@ -100,6 +100,19 @@ export function autoMerge(gh, url, { prev = null, waitMin = checkWaitMin(), now 
 }
 // the try kept for a PR (AUTO_FILE): a wait has no why (the row reads no refusal) and is asked again next pass (askAgain)
 const tryOf = (a, head, x = {}) => ({ head: a.head || head, on: a.on, why: a.why, ...(a.wait ? { wait: a.wait } : {}), ...(a.absent_since ? { absent_since: a.absent_since } : {}), ...x, at: new Date().toISOString() });
+/** hand-landing H1b (critique P1): take a PR's GitHub auto-merge back - `gh pr merge <url> --disable-auto` -> { off, why (GitHub's refusal) | null } */
+export function disarmAuto(gh, url) {
+  const r = gh(['pr', 'merge', url, '--disable-auto']);
+  return r.code === 0 ? { off: true, why: null } : { off: false, why: (String(r.err || r.out).trim().split(/\r?\n/)[0] || `exit ${r.code}`).slice(0, 300) };
+}
+/** the controller's verdict holds a deliverable's last PR (a refusal; policy.merge.review = controller and no accept): its auto-merge is taken
+ *  back and the try noted as held (AUTO_FILE), so neither the tick nor merge-land turns it on again while the verdict stands -> { dlv, url, auto: held, why } */
+export function holdAutoMerge(stateDir, { dlv, url, gh = makeGh(), why, head = null }) {
+  const d = disarmAuto(gh, url), w = d.off ? why : `${why}; auto-merge not taken back: ${d.why}`;
+  if (stateDir) noteAutoTry(stateDir, url, { head, on: false, held: true, why: w, at: new Date().toISOString() });
+  return { dlv, url, auto: 'held', why: w };
+}
+export const lastPrUrl = it => it.history.findLast(h => h.ev === 'pr' && h.data?.url)?.data.url ?? null;
 /** owner/name of a GitHub remote URL (https or ssh), else null */
 export const ghSlug = url => (String(url || '').trim().match(/github\.com[:/]+([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/) || [])[1] || null;
 
@@ -107,12 +120,12 @@ export const ghSlug = url => (String(url || '').trim().match(/github\.com[:/]+([
  * Open (or reuse) the PR of each lane branch of the tested merge in wt. o: { repo, wt, branches, main, remote, stateDir, run, git, gh,
  * door ((branch, tip) -> the slop door's check of that head (doorCheck); door null = SloppaChoppa is off), riskDir (the project's folder in
  * wt, where the risk rank reads git: its paths are the signals'; default wt), auto (pr-ask S4: turn GitHub auto-merge on, policy.pr.auto_merge),
- * waitMin (policy.pr.check_wait_min: autoMerge's wait for a required check that never reports),
- * briefsDir (the project's briefs_dir: a hand deliverable's delivers line) }.
- * Returns [{ branch, status: opened | open | refused, url?, number?, ahead?, why, dlv?, auto?: on | wait | refused | draft | off, auto_why? }].
+ * waitMin (policy.pr.check_wait_min: autoMerge's wait for a required check that never reports), review (hand-landing H1b: policy.merge.review -
+ * the controller's verdict holds auto-merge), briefsDir (the project's briefs_dir: a hand deliverable's delivers line) }.
+ * Returns [{ branch, status: opened | open | refused, url?, number?, ahead?, why, dlv?, auto?: on | wait | refused | draft | off | held (the verdict), auto_why? }].
  */
 export function openPrs(o) {
-  const { repo, wt, branches, main = 'main', remote = 'origin', stateDir = null, run = null, git = makeGit(), gh = makeGh(), door = null, riskDir = wt, auto = true, waitMin = checkWaitMin(), briefsDir } = o;
+  const { repo, wt, branches, main = 'main', remote = 'origin', stateDir = null, run = null, git = makeGit(), gh = makeGh(), door = null, riskDir = wt, auto = true, waitMin = checkWaitMin(), review = 'none', briefsDir } = o;
   const all = why => branches.map(branch => ({ branch, status: 'refused', why }));
   if (!branches?.length) return [{ branch: '', status: 'refused', why: 'no lane branch named (--branch)' }];
   if ((git(wt, ['status', '--porcelain', '--untracked-files=no'], { allowFail: true }) ?? 'x').trim()) return all(`the merge worktree ${fwd(wt)} has uncommitted changes (or is no git worktree): commit the merge first`);
@@ -160,8 +173,10 @@ export function openPrs(o) {
     }
     if (dlv && stateDir && dlv.state !== 'superseded' && dlv.history.findLast?.(h => h.ev === 'pr')?.data?.url !== pr.url)
       record(stateDir, { kind: 'deliverable', ev: 'pr', id: dlv.id, by: 'launcher', data: { url: pr.url, number: pr.number, repo: slug, head: branch, base: main, merge: head, ...(run ? { run } : {}) } }, { views: false });
-    // pr-ask S4: merged once its required checks passed (autoMerge); a wait or a refusal never fails merge-land (the PR is open either way) and is kept for this head
-    const am = !auto ? { auto: 'off' } : pr.isDraft ? { auto: 'draft' } : pr.autoMergeRequest ? { auto: 'on' } : (() => { const a = autoMerge(gh, pr.url, { prev: stateDir ? readAutoTries(stateDir)[pr.url] : null, waitMin });
+    // pr-ask S4: merged once its required checks passed (autoMerge); a wait or a refusal never fails merge-land (the PR is open either way) and is kept for this head.
+    // hand-landing H1b: never while the controller's verdict holds the deliverable (refused, or no accept under merge.review = controller)
+    const vh = dlv ? verdictHold(verdictRow(dlv), review) : null;
+    const am = vh ? { auto: 'held', auto_why: pr.autoMergeRequest ? holdAutoMerge(stateDir, { dlv: dlv.id, url: pr.url, gh, why: vh.why, head: tip }).why : vh.why } : !auto ? { auto: 'off' } : pr.isDraft ? { auto: 'draft' } : pr.autoMergeRequest ? { auto: 'on' } : (() => { const a = autoMerge(gh, pr.url, { prev: stateDir ? readAutoTries(stateDir)[pr.url] : null, waitMin });
       if (stateDir) noteAutoTry(stateDir, pr.url, tryOf(a, tip));
       return a.on ? { auto: 'on' } : a.wait ? { auto: 'wait', auto_why: a.wait } : { auto: 'refused', auto_why: a.why }; })();
     return res(status, `${branch} -> ${slug} ${main}${ahead ? `; the branch is past the tested merge by ${main} updates only (${ahead} commit(s))` : ''}`, { url: pr.url, number: pr.number, ahead, dlv: dlv?.id ?? null, ...am });
@@ -170,13 +185,13 @@ export function openPrs(o) {
 
 /** the words of one branch's result (the CLI's line; the brief tells the worker what each first word means) */
 const AUTO_WORDS = { on: 'auto-merge on', draft: 'draft: left alone', off: 'auto-merge off (policy.pr.auto_merge)' };
-export const prLine = r => r.status === 'refused' ? `NOT OPENED ${r.branch}: ${r.why}` : `PR ${r.status === 'opened' ? 'OPENED' : 'ALREADY OPEN'} ${r.url}: ${r.why}${r.dlv ? ` (recorded on ${r.dlv})` : ''}${r.auto ? `; ${r.auto === 'refused' ? `auto-merge refused: ${r.auto_why}` : r.auto === 'wait' ? `merge ${r.auto_why}` : AUTO_WORDS[r.auto]}` : ''}`;
+export const prLine = r => r.status === 'refused' ? `NOT OPENED ${r.branch}: ${r.why}` : `PR ${r.status === 'opened' ? 'OPENED' : 'ALREADY OPEN'} ${r.url}: ${r.why}${r.dlv ? ` (recorded on ${r.dlv})` : ''}${r.auto ? `; ${r.auto === 'refused' ? `auto-merge refused: ${r.auto_why}` : r.auto === 'held' ? `auto-merge off: ${r.auto_why}` : r.auto === 'wait' ? `merge ${r.auto_why}` : AUTO_WORDS[r.auto]}` : ''}`;
 
 /** openPrs with a project's settings (project.json deliverables), its slop door (on unless the project's switch is off; tests pass `door`) and policy.pr.auto_merge */
 export function openProjectPrs(p, { wt, branches, run, git, gh, door: d } = {}) {
   const cfg = mergeConfig(p);
   const door = d !== undefined ? d : slopOn(p.policy) ? (branch, tip) => doorCheck({ state: p.state, repo: cfg.repo, branch, head: tip, projectDir: p.project_dir, main: cfg.main, remote: cfg.remote }) : null;
-  return openPrs({ repo: cfg.repo, wt, branches, main: cfg.main, remote: cfg.remote, stateDir: p.state || null, run, door, riskDir: path.join(wt, subdirOf(p)), auto: autoMergeOn(p.policy), waitMin: checkWaitMin(p.policy), ...(p.briefs_dir ? { briefsDir: path.resolve(p.briefs_dir) } : {}), ...(git ? { git } : {}), ...(gh ? { gh } : {}) });
+  return openPrs({ repo: cfg.repo, wt, branches, main: cfg.main, remote: cfg.remote, stateDir: p.state || null, run, door, riskDir: path.join(wt, subdirOf(p)), auto: autoMergeOn(p.policy), waitMin: checkWaitMin(p.policy), review: cfg.review, ...(p.briefs_dir ? { briefsDir: path.resolve(p.briefs_dir) } : {}), ...(git ? { git } : {}), ...(gh ? { gh } : {}) });
 }
 
 /**
@@ -187,18 +202,24 @@ export function openProjectPrs(p, { wt, branches, run, git, gh, door: d } = {}) 
  * auto-merge setting off, the same `--auto` ask merges a clean PR), or AUTO_RETRY_MS after it. land-waits-for-checks: a PR that waits for its
  * required checks (autoMerge's wait) is asked again every pass, so it merges on the first tick after they passed; the waits are not returned
  * (nothing happened). Policy off or a dry tick: nothing.
- * -> [{ dlv, url, auto: on | refused, why }]
+ * hand-landing H1b (critique P1): a PR whose deliverable the controller's verdict holds (deliverables.mjs verdictHold: refused at its done
+ * tip, or no accept under policy.merge.review = controller) is never turned on; one GitHub says is on is taken back (holdAutoMerge) - with
+ * the policy off too - once per GitHub answer newer than the last take-back. A held try is asked again as soon as the verdict lets it.
+ * -> [{ dlv, url, auto: on | refused | held, why }]
  */
 const MERGEABLE_NOW = ['CLEAN', 'HAS_HOOKS', 'UNSTABLE'];   // GitHub's mergeStateStatus values of a PR it would merge now
 const AUTO_RETRY_MS = 60 * 60e3;   // the repository's auto-merge setting may have changed: one `gh pr merge` per refused PR per hour at most
-const askAgain = (t, c, now) => !t || t.head !== c.head || !!t.wait || (!t.on && ((MERGEABLE_NOW.includes(c.merge_state) && c.merge_state !== t.merge_state) || now - Date.parse(t.at) > AUTO_RETRY_MS));
+const askAgain = (t, c, now) => !t || t.held || t.head !== c.head || !!t.wait || (!t.on && ((MERGEABLE_NOW.includes(c.merge_state) && c.merge_state !== t.merge_state) || now - Date.parse(t.at) > AUTO_RETRY_MS));
 export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), dry = false } = {}) {
-  if (dry || !autoMergeOn(project.policy)) return [];
-  const cache = readPrs(stateDir), tries = readAutoTries(stateDir), waitMin = checkWaitMin(project.policy), out = [];
+  if (dry) return [];
+  const on = autoMergeOn(project.policy), review = mergeConfig(project).review, cache = readPrs(stateDir), tries = readAutoTries(stateDir), waitMin = checkWaitMin(project.policy), out = [];
   for (const it of Object.values(loadDeliverables(stateDir))) {
-    const url = it.state === 'open' ? it.history.findLast(h => h.ev === 'pr' && h.data?.url)?.data.url : null, c = url ? cache[url] : null;
-    if (!c || c.state !== 'OPEN' || typeof c.draft !== 'boolean' || c.draft || c.auto || !askAgain(tries[url], c, Date.now())) continue;
-    const a = autoMerge(gh, url, { prev: tries[url], waitMin });
+    const url = it.state === 'open' ? lastPrUrl(it) : null, c = url ? cache[url] : null, t = tries[url];
+    if (!c || c.state !== 'OPEN') continue;
+    const vh = verdictHold(verdictRow(it), review);
+    if (vh) { if (c.auto && !(t?.held && Date.parse(t.at) >= Date.parse(c.at))) out.push(holdAutoMerge(stateDir, { dlv: it.id, url, gh, why: vh.why, head: c.head })); continue; }
+    if (!on || typeof c.draft !== 'boolean' || c.draft || c.auto || !askAgain(t, c, Date.now())) continue;
+    const a = autoMerge(gh, url, { prev: t, waitMin });
     noteAutoTry(stateDir, url, tryOf(a, c.head, { merge_state: c.merge_state ?? null }));
     if (!a.wait) out.push({ dlv: it.id, url, auto: a.on ? 'on' : 'refused', why: a.why });
   }

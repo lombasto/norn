@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runSteps, runStepsAsync } from './steps.mjs';
-import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared } from './records.mjs';
+import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, PRIORITIES, idNum } from './records.mjs';
 import { busyRefusal, BUSY_EXIT } from './checkinguards.mjs';
 import { BUILTIN, isApi, capDefault, capsOfRun, executorInfo, providerEnv } from './executors.mjs';
 import { adapterFor, harnessOf } from './harness/index.mjs';
@@ -24,7 +24,6 @@ import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
 import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitgate.mjs';
 import { briefMarker } from './mergebrief.mjs';
 import { slotKey, ensureMergeWorktree, sweepMergeWorktrees, mergeWorktrees } from './mergewt.mjs';
-import { PRIORITIES } from './records.mjs';
 import { mailHook, raiseFlag } from './mail.mjs';
 import { scopeHookOf, guardSettings, writeScopeFile } from './scope.mjs';
 import { specPolicy, ctxLimits, ctxRole } from './ctxlimit.mjs';
@@ -39,8 +38,8 @@ import { resultDir, readResult, NO_RESULT } from './result.mjs';
 import { readPause, holdsStarts, pauseTerm, heldPriority } from './pausemode.mjs';
 import { claimWork, claimHold, renewWork, workKey, readSync, updateSync, leaderWhy } from './claims.mjs';
 import { ClaimsError, readClaims, fedOf } from './claimsref.mjs';
-import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, openCase, caseAction, itemStages, foldLines } from './intents.mjs';
-import { collisions, collidePolicy, holdsOf, holdTerm, workerLine, hitLines, caseKey } from './collide.mjs';
+import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, openCase, caseAction, itemStages, foldLines, queuedSince, familyOf } from './intents.mjs';
+import { collisions, collidePolicy, holdsOf, holdTerm, workerLine, hitLines, caseKey, otherOf } from './collide.mjs';
 import { prompt as basePrompt } from './harness/common.mjs';
 export { touchedOf };   // the tick renews claims with it; intents.mjs gathers every git fact of open work
 import { syncPolicy, POLICY_DEFAULTS, MACHINE_DEFAULTS } from './policy.mjs';
@@ -411,7 +410,10 @@ export function sweepLost(state, { staleMs = STALE_MS, by = 'status', now = () =
     why += said;   // supervisor-trace S1: what node said on the way down
     // RM-a-90: a supervisor gone with no word from node was killed from outside (a tree kill of a reused parent pid): external, as an exit 143
     const external = cause === 'gone' && !said.startsWith('; boot:');
-    if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), ...(external ? { external_term: true } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started }) })) lost.push(it.id);
+    const ln = it.data.launcher, lg = Number.isInteger(ln?.pid) ? gone(ln.pid) : undefined;   // outside-kills S1: gone by this sweep (a live pid may be a reuse)
+    if (lg) why += `; its launcher pid ${ln.pid} (${ln.verb ?? '?'}) gone too`;
+    if (tryRecord(state, { kind: 'run', ev: 'lost', id: it.id, by, data: drop({ why, cause, ...(cause === 'boot' ? { boot: new Date(bt).toISOString() } : {}), ...(external ? { external_term: true } : {}), supervisor_pid: hb?.supervisor_pid, supervisor_started: hb?.supervisor_started,
+      launcher: ln ? { ...ln, gone: lg } : undefined, died_with_launcher: external && lg ? true : undefined }) })) lost.push(it.id);
   }
   return lost;
 }
@@ -459,7 +461,8 @@ export function endLost(state, { now = Date.now(), gone = pidGone } = {}) {
     const ev = endEvidence(state, it);   // the end its supervisor could not record, else a crash
     if (ev) { if (endFromEvidence(state, it, ev)) out.push(it.id); continue; }
     const why = `lost: ${it.lost?.why ?? 'no heartbeat'}; supervisor and executor gone, no end record`;
-    if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause, external_term: it.lost?.external_term }) } })) continue;
+    if (!tryRecord(state, { kind: 'run', ev: 'end', id: it.id, by: 'launcher', data: { exit: null, ...drop({ outcome: 'crash', outcome_source: 'sweep', why, cause: it.lost?.cause, external_term: it.lost?.external_term,
+      launcher: it.lost?.launcher, died_with_launcher: it.lost?.died_with_launcher }) } })) continue;
     try { fs.unlinkSync(hbPath(state, it.id)); } catch { /* none */ }
     dropEmptyBoot(state, it);
     out.push(it.id);
@@ -668,6 +671,13 @@ export function notesWarnings(o) {
 // base..end.head. Only the start record has it (a queue record's HEAD is not the start's). No worktree or no git: absent.
 const startBase = o => (o.worktree && headOf(o.worktree)?.sha) || undefined;
 // the RUN start fields of spec o (a queue record keeps the same fields)
+// outside-kills S1 (DEC-a-928): the start record names the process that started the supervisor - its pid, its verb (norn's subcommand,
+// else its script: supervisor / tick) and parent run; a detached `norn fill` adds the command that asked for it (its own --for verb:pid).
+// The sweep's lost / end record then says whether that launcher was gone too (a tree kill of the launching command took the run with it)
+const launcherOf = () => {
+  const [script, verb, ...rest] = process.argv.slice(1), own = path.basename(script || '', '.mjs'), f = rest.indexOf('--for');
+  return drop({ pid: process.pid, verb: own === 'norn' ? verb : own, parent_run: process.env.META_RUN_ID, for: own === 'norn' && verb === 'fill' && f >= 0 ? rest[f + 1] : undefined });
+};
 const startFields = (o, info) => ({
   kind: o.kind || info.kind, executor: o.executor, project: o.project, lane: o.lane, stage: o.stage, round: o.round,
   agent: o.agent, model: o.model, effort: o.effort, worktree: o.worktree, brief: o.brief, notes: o.notes });
@@ -830,28 +840,26 @@ const collideExempt = o => !o.lane || !o.state || !!o.resumeOf || ['checkin', 'a
 export const collideHoldsFile = state => path.join(state, 'collide-holds.json');
 export const readCollideHolds = state => readJson(collideHoldsFile(state)) || {};
 const writeHolds = (state, fn) => writeAtomic(collideHoldsFile(state), fn(readCollideHolds(state)));
-// a queued run's place in the queue: its first event, as intents.mjs reads every other queued run's (one clock for first come)
-const queuedAt = r => Date.parse(r?.history?.[0]?.ts ?? r?.created ?? '') || 0;
 /** judge launch spec o now -> null (exempt, no project, policy.collide off) | { me, hits, held, warns, g, cases }. queued: the id of
  *  the queued run the fill judges; tracked: false = no `git ls-files` (the walk: the scopes grade only warns); cache: one gather per walk;
  *  ttlMs: a lane's touched files per unchanged tip (SPEC 4.2 cost: cached per tip; fresh, 8 live lanes cost the start about 700 ms) */
-export function judgeLaunch(o, { queued = null, now = o.now ?? Date.now(), ttlMs = WALK_TOUCH_TTL_MS, tracked = true, cache = null } = {}) {
+export function judgeLaunch(o, { queued = null, now = o.now ?? Date.now(), ttlMs = WALK_TOUCH_TTL_MS, tracked = true, cache = null, order = null } = {}) {
   const pf = collideExempt(o) ? null : policySource(o);
   if (!pf || !fs.existsSync(pf)) return null;
   const pj = loadProject(pf), P = collidePolicy(pj.policy);
   if (P.enabled === false) return null;
   // project.json `deliverables` read here, not through deliverables.mjs (it imports this module); main / remote: gatherIntents' defaults
   const cfg = pj.deliverables || {}, repo = cfg.repo || pj.root || o.worktree, home = homeOf(o.state)?.id ?? null, key = `${o.state}|${repo}`;
-  const g = cache?.[key] ?? gatherIntents({ state: o.state, repo, main: cfg.main, remote: cfg.remote, now, recent_days: P.recent_days, home, ttlMs, tracked });
+  const g = cache?.[key] ?? gatherIntents({ state: o.state, repo, main: cfg.main, remote: cfg.remote, now, recent_days: P.recent_days, home, ttlMs, tracked, order: order ?? fillOrder(o.state) });
   if (cache) cache[key] = g;
   const me = briefIntent({ lane: o.lane, brief: o.brief, stage: o.stage ?? null, role: o.role ?? null, kind: o.kind ?? 'worker', critique: o.critique ?? null, now, home,
-    worktree: o.worktree ?? null, part_of: o.part_of ?? null, ttlMs, ...(queued ? { state: 'queued', run: queued, since: queuedAt(g.runs[queued]) } : {}) }, g, { repo });
+    worktree: o.worktree ?? null, part_of: o.part_of ?? null, ttlMs, ...(queued ? { state: 'queued', run: queued } : {}) }, g, { repo });
   const cases = casesOf(o.state);   // never cached: a walk's hold opens cases the next row must see
   const hits = collisions(me, g.intents, { policy: pj.policy?.collide, tracked: g.tracked, items: itemStages(g.itemEvents), rulings: rulingsOf(cases) });
   const held = holdsOf(hits, pj.policy?.collide);
   return { me, hits, held, warns: hits.filter(h => !held.includes(h)), g, P, cases };
 }
-const caseOf = (state, h, j, door) => (h.col = openCase(state, h, j.me, j.g.intents.find(x => x.lane === h.other), { door, cases: j.cases }));
+const caseOf = (state, h, j, door) => (h.col = openCase(state, h, j.me, otherOf(j.g.intents, h), { door, cases: j.cases }));
 /** a queued run held: its case per held hit (opened once per key), the action once per case (hold, or after with the derived condition),
  *  the holds entry (written only on a change: the walk runs on every fill) */
 export function noteCollideHeld(state, run, j, { door }) {
@@ -892,8 +900,8 @@ export function collideDoor(o) {
     promptText: line && !o.promptText ? `${runPrompt(o)}\n\n${line}` : undefined };
 }
 // the walk's term for queued spec q: the door's judgement with the walk's cache and ttl -> { held: [hits] | null, j }
-function collideTerm(spec, q, cache, now) {
-  const j = judgeLaunch(spec, { queued: q.id, now, ttlMs: WALK_TOUCH_TTL_MS, tracked: false, cache });
+function collideTerm(spec, q, cache, now, order) {
+  const j = judgeLaunch(spec, { queued: q.id, now, ttlMs: WALK_TOUCH_TTL_MS, tracked: false, cache, order });
   for (const h of j?.held || []) h.col = Object.values(j.cases).find(c => c.state === 'open' && c.data.key === caseKey(h, j.me))?.id;   // the dry walk names the case too
   return j && { held: j.held.length ? j.held : null, j };
 }
@@ -975,7 +983,7 @@ export function startRun(o) {
     const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];   // META-DOD 1: policy.dod.ready warn
     // WORK-SIZING S1: the context marks the run starts under, on its record (enforcement still reads the live policy: ctxlimit.mjs)
     const ctx_marks = info.harness === 'claude' || info.harness === 'fake' ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
-    const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...dw, log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
+    const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
     const run = ev.id;
     lock.refresh({ run });
     fs.mkdirSync(path.join(o.state, 'hb'), { recursive: true });
@@ -1094,10 +1102,13 @@ export function queueRun(o) {
 export const DEFAULT_PRIORITY = 'P2';
 const rank = r => PRIORITIES.indexOf(PRIORITIES.includes(r.data.priority) ? r.data.priority : DEFAULT_PRIORITY);
 const fillKey = r => 2 * rank(r) - (isLandingStage(r.data.stage) ? 3 : 0);
-/** The queued runs of a fold's run items in fill order (priority, landing first, then oldest first), with their 1-based position in it (pure).
+/** the run ids of a home's queue in fill order (work-order W1: the order gatherIntents places queued runs by) */
+export const fillOrder = state => queueOf(runsOf(state)).map(q => q.id);
+/** The queued runs of a fold's run items in fill order (priority, landing first, then the oldest family first), with their 1-based position in it (pure).
  * pins (crew.mjs lanePins): a pinned lane's row names the dwarf who takes it; no other queued row has a dwarf (it is picked at the start) */
 export function queueOf(runs, pins = {}) {
-  return runs.filter(r => r.kind === 'run' && r.state === 'queued').sort((a, b) => fillKey(a) - fillKey(b) || Number(a.id.slice(4)) - Number(b.id.slice(4)))
+  const by = Object.fromEntries(runs.map(r => [r.id, r])), since = r => queuedSince(by, r), first = r => idNum(familyOf(by, r)[0]);   // work-order W1: a re-queue keeps its family's place (a same-ms tie: the older family's first id)
+  return runs.filter(r => r.kind === 'run' && r.state === 'queued').sort((a, b) => fillKey(a) - fillKey(b) || since(a) - since(b) || first(a) - first(b) || idNum(a.id) - idNum(b.id))
     .map((r, i) => ({ id: r.id, dwarf: pins[r.data.lane] ?? null, state: r.state, position: i + 1, lane: r.data.lane ?? null, stage: r.data.stage ?? null, kind: r.data.kind ?? null, role: r.data.role ?? null,
       executor: r.data.executor ?? null, model: r.data.model ?? null, not_before: r.data.not_before ?? null, requeue_of: r.data.requeue_of ?? null, queued: r.created,
       after: r.data.after ?? [], inputs: r.data.inputs ?? [], priority: r.data.priority ?? null }));
@@ -1387,7 +1398,7 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
     { const dw = dwarfWait(spec, staleMs); if (dw) row.terms.push(dw); }   // DWARVES 1.3: a busy pinned dwarf; holds no cap
     { const ct = claimTerm(spec, (CL ??= new Map())); if (ct) { row.terms.push(ct.term); act?.claimHeld?.(q.id, ct); } }   // queue-stall: the claim door's no-network pre-check; holds no cap
     // lane-collide S1b: the collision door's judgement, re-done every pass (level-triggered); a held row names its holder or after (auto)
-    { const ct = collideTerm(spec, q, (CC ??= {}), now); if (ct?.held) { row.terms.push(...ct.held.map(holdTerm)); act?.collideHeld?.(q.id, ct.j); } else if (ct) act?.collideHeld?.(q.id, null); }
+    { const ct = collideTerm(spec, q, (CC ??= {}), now, queue.map(x => x.id)); if (ct?.held) { row.terms.push(...ct.held.map(holdTerm)); act?.collideHeld?.(q.id, ct.j); } else if (ct) act?.collideHeld?.(q.id, null); }
     if (row.terms.length) continue;   // the terms above wait without holding a cap for younger runs
     const reserve = land ? 0 : Math.max(0, Number({ ...FILL_DEFAULTS, ...(spec.policy?.fill || {}) }.merge_reserve) || 0);
     const full = capFull(spec, staleMs, pending, { reserve, waiting: reserve ? landing.size + othersLanding() : 0 });
@@ -1508,6 +1519,8 @@ export function requeueRun({ state, run, after, by, why, notBefore, priority }) 
     if (s) fs.writeFileSync(f, JSON.stringify({ ...s, after: swapped }, null, 1));
     rewired.push(q.id);
   }
+  // work-order W1: a re-queued run keeps its holds - its collide-holds entry (its since too) moves to the new id
+  if (readCollideHolds(state)[run]) writeHolds(state, H => { const { [run]: h, ...rest } = H; return h ? { ...rest, [next]: h } : H; });
   return { run, next, rewired, priority: runsOf(state).find(r => r.id === next)?.data.priority ?? null };
 }
 
