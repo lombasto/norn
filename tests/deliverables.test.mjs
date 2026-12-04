@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState, RecordError } from '../engine/lib/records.mjs';
 import { scanRepo, globToRe, makeGit } from '../engine/lib/dlvgit.mjs';
-import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged } from '../engine/lib/deliverables.mjs';
+import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged, backfillPlan, applyBackfill, formatBackfill, onRunDone, deliversOf, askDeliverable, closeLandedQuestions } from '../engine/lib/deliverables.mjs';
 import '../engine/lib/lanestate.mjs';   // the lane archive guard asks it (records.mjs archiveReads: registered when it loads)
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
@@ -228,7 +228,6 @@ test('git cost: a cold scan of N unmerged branches is ONE git call; behind / ahe
 });
 
 // ---------- backfill (DELIVERABLES-SPEC 2): dry run first, a printed table; --apply writes; never touches a branch ----------
-import { backfillPlan, applyBackfill, formatBackfill, onRunDone, deliversOf } from '../engine/lib/deliverables.mjs';
 
 function runDone(state, data, h = -30) {
   const s = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'codex-sol', ...data } }, { now: () => at(h - 1), views: false });
@@ -414,7 +413,6 @@ test('backfill --only: the named branches are created whatever their evidence (p
 });
 
 // ---------- check-in rule (DELIVERABLES-SPEC 4): DONE > 24 h and not MERGED = ONE question per deliverable, never one per tick ----------
-import { askDeliverable, closeLandedQuestions } from '../engine/lib/deliverables.mjs';
 
 test('a merge / batch / park question is withdrawn once its deliverable lands; an open one stays; a dry pass writes nothing', () => {
   const { repo, a, b } = fixture();
