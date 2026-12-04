@@ -11,14 +11,17 @@
 // tone, the PR track of the delivery fact - and the NEVER words are checked on the line, on every fact the row says and on every
 // text the row's article prints (but the run strip and the buttons: each run's own word, the page's offers). The same over the real
 // server: tests/dash-lanes.test.mjs.
+// Check 4 (S3a, archive), on every scenario: the tick's act is that answer and nothing else (2.5 rule 9) - the real tickLanes over the
+// fixture's own state dir archives the lane exactly when tickArchives says so of its state, and never without the archive act.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { laneFixture, NOW, H, iso } from './helpers/lane-fixture.mjs';
-import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, stateLine } from '../engine/lib/lanestate.mjs';
-import { copyFile } from '../engine/lib/records.mjs';
+import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, stateLine, tickArchives } from '../engine/lib/lanestate.mjs';
+import { tickLanes } from '../engine/lib/lifecycle.mjs';
+import { copyFile, loadState } from '../engine/lib/records.mjs';
 import { refreshBranches } from '../engine/lib/branches.mjs';
 import { isMergeStage } from '../engine/lib/usageguard.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
@@ -41,7 +44,7 @@ const done1 = b => { b.lane('x'); return b.run('x', 'done'); };
 const authRequeue = (b, cls) => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.end(r1, 'auth', -0.5, { exit: 1, auth_class: cls }); return b.queue('x', { data: { requeue_of: r1 }, h: -0.4 }); };
 const row = (state, reason, who, run, stage, group, facts = [], acts = []) => ({ state, reason, who, run, stage, group, facts: facts.map(([key, of, words]) => ({ key, run: of, words })), acts });
 const NO_GIT = 'not checked against git yet (no git facts read)', OFF = '2 commits not on main: no pull request, no run - open a pull request, or drop them';
-// the tick's rule (lifecycle.mjs laneRules): a parked lane whose work is on main archives at the next tick, a done lane 7 days after its end
+// the tick's rule (the rule fact lifecycle.mjs tickLanes acts on): a parked lane whose work is on main archives at the next tick, a done lane 7 days after its end
 const ARCHIVES = ['rule', null, 'the lane archives at the next tick'], IN7 = ['rule', null, 'the lane archives in 7 days (10 Dec)'];
 const SAYS_PARKED = ['record', null, 'the lane record says parked by the controller, indefinitely: wait for the design'];
 // C1's faults (CHECK-C1.md section 7): a run the controller paused, with its why
@@ -112,7 +115,7 @@ export const SCENARIOS = [
   ['20a a new lane, no run', b => b.lane('x', { h: -1 }),
     row('new', 'No run yet', 'the controller', null, null, 'waiting')],
   ['20b a lane its check-in made and dispatched nothing on', b => { const c = b.checkin(-2); b.lane('x', { h: -1.9, run: c }); },
-    row('new', 'No run: its check-in dispatched nothing - archives at the next tick', 'Norn', null, null, 'waiting', [['rule', null, 'the lane archives at the next tick: its check-in dispatched nothing']])],
+    row('new', 'No run: its check-in dispatched nothing - archives at the next tick', 'Norn', null, null, 'waiting', [['rule', null, 'the lane archives at the next tick: its check-in dispatched nothing']], ['archive'])],
   ['20c a lane with no run for 8 h', b => b.lane('x', { h: -8.5 }),
     row('new', 'Idle: no run for 8 h - start it, park it or archive it', 'the controller', null, null, 'old')],
   ['21 landed, 6 uncommitted files in its worktree, no run uses it', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 3); b.merged(d, 3);
@@ -309,6 +312,33 @@ for (const [name, build, , lane = 'x'] of SCENARIOS) test(`lane row ${name}: the
   const art = /<article[^]*<\/article>/.exec(html)[0].replace(/<ol class="lstrip"[^]*?<\/ol>|<div class="lflow"[^]*?<\/div>|<button[^]*?<\/button>|<a class="btn[^]*?<\/a>/g, '');
   const texts = [row.line, ...row.said.map(f => f.words), ...art.split(/<[^>]*>/).map(t => t.trim()).filter(Boolean)];
   for (const re of NEVER[name.split(' ')[0]] ?? []) for (const l of texts) assert.doesNotMatch(l, re, `the never column of the plan, on every text of the row: ${l}`);
+});
+
+// Check 4 (S3a, archive): the tick's act on a lane is the lane's answer (PLAN 2.5 rule 9). The real tick runs on the fixture's own
+// state dir - its records, its branches.json, the roadmap as the fixture set it; git answers nothing (no repo is behind a fixture) -
+// and archives the lane exactly when tickArchives says so of its state, never without the archive act: now, and 8 days on, when every
+// archive day has passed. An archive is a record, so each tick gets a fresh fixture. Fixtures only: no tick here runs on a live state
+const ticked = (build, lane, now) => { const fx = laneFixture(build), out = tickLanes(fx.state, { now, git: () => null, roadmap: fx.world.roadmap });
+  return { st: laneState(laneSnap({ ...fx.world, now }, lane)), out, archived: loadState(fx.state).items[`L:${lane}`]?.state === 'archived' }; };
+for (const [name, build, , lane = 'x'] of SCENARIOS) test(`lane tick ${name}: the tick archives the lane exactly when its state says Norn does (check 4)`, () => {
+  for (const now of [NOW, NOW + 8 * 24 * H]) {
+    const { st, out, archived } = ticked(build, lane, now);
+    assert.equal(archived, tickArchives(st, now), `${st.state}: ${st.reason} -> the tick: ${JSON.stringify(out)}`);
+    assert.ok(!archived || st.acts.includes('archive'), 'the tick archives only a lane whose state has the archive act');
+  }
+});
+test('the tick archives no lane on a state that rests on a scan older than its run\'s end (2.5 rule 9)', () => {
+  // scenario 8's lane - parked, its PR merged: finished, "archives at the next tick" - with the scan read after the run's end, and before it
+  const lane8 = h => b => { const d = parked7(b); b.merged(d, 12, -0.5); b.stages('x', []); b.git(h, {}); };
+  const fresh = ticked(lane8(-0.4), 'x', NOW), stale = ticked(lane8(-9.8), 'x', NOW), later = ticked(lane8(-9.8), 'x', NOW + 8 * 24 * H);
+  assert.deepEqual([fresh.st.state, fresh.st.acts, fresh.archived], ['finished', ['archive'], true]);
+  assert.deepEqual(fresh.out, [{ id: 'L:x', rule: 'finished', why: 'Finished: S1 landed as PR #12 (RUN-1) - by the tick', worktree: 'none' }]);
+  assert.deepEqual([stale.st.state, stale.st.acts, stale.archived, stale.out], ['idle', [], false, []]);
+  assert.equal(stale.st.reason, 'Idle: S1 landed as PR #12 (RUN-1); its worktree is not checked yet (git facts from 08:12, the run ended 08:30)');
+  assert.deepEqual([later.st.state, later.archived, later.out], ['idle', false, []], 'no archive day turns a scan from before the run\'s end into an archive');
+  // tickArchives itself: the act, and a rule fact with nothing left to wait for - no act, no rule, a review still due or a day ahead is no archive
+  const rule = more => ({ key: 'rule', ...more }), at = (acts, ...facts) => tickArchives({ acts, facts }, NOW);
+  assert.deepEqual([at(['archive'], rule()), at([], rule()), at(['archive']), at(['archive'], rule({ after: 'review' })), at(['archive'], rule({ due: iso(1) })), at(['archive'], rule({ due: iso(-1) }))], [true, false, false, false, false, true]);
 });
 
 test('the gates (2.5 rules 8-9): finished and its archive act need git read after the subject\'s end; as_of is the oldest source the state rests on', () => {
