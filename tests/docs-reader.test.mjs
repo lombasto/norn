@@ -4,7 +4,9 @@
 // Sandbox only: pure renders, the shared dash fixture (temp dirs, no real ~/.claude) and a private headless browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DOC_GROUPS, docsList, firstDoc, placeFindings, findingsByLine, docKey } from '../engine/dash/docparts.mjs';
+import { DOC_GROUPS, docsList, firstDoc, findingsByLine, docKey, fileLines, lineUnits, unitSource, expandAges } from '../engine/dash/docparts.mjs';
+import { mdParses } from '../engine/dash/docs.mjs';
+import { sectionsOf } from '../engine/lib/instructions.mjs';
 import { renderTab, loadTab, loadParts, partsKey } from '../engine/dash/ui.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -42,17 +44,70 @@ test('the list: project docs + every scanned file, grouped by who loads it, each
   assert.deepEqual(pending.groups.map(x => x.id), ['project'], 'before the first scan lands: the project docs');
 });
 
-test('findings sit beside their paragraph (Rendered) or line (Source); no line = about the whole file', () => {
-  const paras = [{ anchor: 'pa', line: 1, end: 2 }, { anchor: 'pb', line: 4, end: 6 }];
-  const fs = [{ id: 1, line: 5 }, { id: 2, line: 3 }, { id: 3 }, { id: 4, line: 1 }];
-  const p = placeFindings(paras, fs);
-  assert.deepEqual(p.at.get('pb').map(x => x.id), [1]); assert.deepEqual(p.at.get('pa').map(x => x.id), [2, 4], 'a blank line between: the paragraph before');
-  assert.deepEqual(p.whole.map(x => x.id), [3]);
-  const b = findingsByLine(fs, 6);
-  assert.deepEqual([...b.at.keys()].sort(), [1, 3, 5]); assert.deepEqual(b.whole.map(x => x.id), [3]);
+test('findings sit beside their line; no line (or past the end) = about the whole file', () => {
+  const b = findingsByLine([{ id: 1, line: 5 }, { id: 2, line: 3 }, { id: 3 }, { id: 4, line: 1 }, { id: 5, line: 9 }], 6);
+  assert.deepEqual([...b.at.keys()].sort(), [1, 3, 5]); assert.deepEqual(b.whole.map(x => x.id), [3, 5]);
+});
+
+// doc-findings-view S1: a 60-line prompt file with every unit kind - frontmatter, headings, a two-line paragraph, nested items, a fence
+// inside a list, ordered items (10 keeps its number), a quote, a table, a rule, a four-backtick fence holding a fence, an indented code
+// block, a tilde fence, a run of blank lines
+const SIXTY = ['---', 'name: fixture', 'description: every unit kind', '---', '# Rules', '', 'A paragraph of one line.', 'A second line of the same paragraph.', '',
+  '- a list item', '  that wraps onto a lazy line', '  - a nested item', '    - deeper still', '- back at the top, with a fence inside:', '', '  ```sh', '  norn tests run', '  ```', '',
+  '1. first', '2. second', '10. tenth', '', '> a quote', '> on two lines', '', '| a | b |', '|---|---|', '| 1 | 2 |', '| 3 | 4 |', '', '---', '', '## Code', '',
+  '````md', '```js', 'inner fence', '```', '````', '', '    an indented code block', '    of two lines', '', '## Last section', '', 'Text with `code` and a [link](https://example.com).',
+  '### Deeper heading', '- item', '* another item', '+ third', '', '~~~', 'tilde fence', '~~~', 'Closing paragraph.', '', '', '', 'The end.'].join('\n') + '\n';
+
+test('line units: every line of the file in exactly one unit, in order, joined back the file; nested items keep their depth, a fence in a list, frontmatter', () => {
+  const lines = fileLines(SIXTY), u = lineUnits(lines);
+  assert.equal(lines.length, 60, 'a final newline opens no 61st line');
+  assert.deepEqual(u.flatMap(x => Array.from({ length: x.end - x.line + 1 }, (_, i) => x.line + i)), Array.from({ length: 60 }, (_, i) => i + 1), 'each line once, in order');
+  assert.equal(u.map(x => lines.slice(x.line - 1, x.end).join('\n')).join('\n') + '\n', SIXTY, 'the units put back together are the file');
+  const at = n => u.find(x => x.line === n);
+  assert.deepEqual([at(1).kind, at(2).kind, at(2).lang, at(4).kind], ['mark', 'code', 'yaml', 'mark'], 'frontmatter: a fenced block, each marker line its own row');
+  assert.deepEqual([at(7).kind, at(7).end], ['para', 8]);
+  assert.deepEqual([10, 12, 13, 14].map(n => [at(n).kind, at(n).depth]), [['item', 0], ['item', 1], ['item', 2], ['item', 0]]);
+  assert.equal(at(10).end, 11, 'a lazy line stays with its item');
+  assert.deepEqual([16, 17, 18].map(n => [at(n).kind, at(n).depth]), [['mark', 1], ['code', 1], ['mark', 1]], 'a fence inside a list: its depth, its two marker rows');
+  assert.equal(unitSource(at(17), lines), '```sh\nnorn tests run\n```');
+  assert.equal(unitSource(at(13), lines), '- deeper still', 'a nested item alone loses its indent (4 spaces would be a code block)');
+  assert.deepEqual([at(27).kind, at(27).end], ['table', 30], 'the separator line is in the table');
+  assert.deepEqual([at(32).kind, at(36).kind, at(37).kind, at(37).end, at(40).kind, at(42).kind], ['rule', 'mark', 'code', 39, 'mark', 'code']);
+  assert.equal(unitSource(at(37), lines), '````md\n```js\ninner fence\n```\n````', 'the body fence outruns the fence inside');
+  assert.deepEqual([at(57).kind, at(57).end], ['blank', 59]);
+  // the lib's sections and the browser's units agree: every section after the preamble starts on a heading unit
+  for (const s of sectionsOf(SIXTY).filter(x => x.depth)) assert.equal(at(s.line)?.kind, 'heading', `section at ${s.line}`);
+});
+
+const SIXTY_DOC = { key: 'x60', name: 'SIXTY.md', path: 'C:/r/SIXTY.md', load: 'session', lines: 60, text: SIXTY, sections: sectionsOf(SIXTY),
+  ages: [[2, 7], [70, 1], [null, 52]], findings: [{ id: 'A-1', line: 13, severity: 'medium', surface: 'deep', why: 'a finding on a nested item' }] };
+const numbersIn = (html, re) => { const c = new Map(); for (const m of html.matchAll(re)) c.set(+m[1], (c.get(+m[1]) || 0) + 1); return c; };
+
+test('the reader numbers every line once in both modes; bands alternate at headings; each number carries its own line\'s age; one parse per render', () => {
+  const base = { project: 'kestrel', groups: [], files: 1, pending: false, file: 'x60', picked: true, doc: SIXTY_DOC, parts_loading: false };
+  const p0 = mdParses.n, md = renderTab('docs', base, {});
+  assert.equal(mdParses.n - p0, 1, 'one Markdown parse for the whole file');
+  const p1 = mdParses.n; assert.equal(renderTab('docs', base, {}), md); assert.equal(mdParses.n - p1, 0, 'a repaint of the same text parses nothing');
+  for (const [html, re, mode] of [[md, /id="docl-(\d+)"/g, 'Rendered'], [renderTab('docs', { ...base, src: true }, {}), /<tr id="docl-(\d+)"/g, 'Source']]) {
+    const c = numbersIn(html, re);
+    assert.deepEqual([...c.keys()].sort((a, b) => a - b), Array.from({ length: 60 }, (_, i) => i + 1), `${mode}: 60 numbers`);
+    assert.ok([...c.values()].every(k => k === 1), `${mode}: each once`);
+  }
+  const gut = n => md.match(new RegExp(`<div class="dgut([^"]*)">(?:(?!</div><div class="dtext">).)*id="docl-${n}"`))?.[1];
+  assert.deepEqual([1, 5, 33, 34, 45, 48, 60].map(gut), [' band0', ' band1', ' band1', ' band0', ' band1', ' band0', ' band0'], 'a section\'s cells share a band; it alternates at each heading');
+  assert.match(md, /<span class="dln gage-new dhead" id="docl-5" title="line 5 · 2 d old">5<\/span>/, 'a heading\'s number is bold');
+  assert.match(md, /<span class="dln gage-new" id="docl-7" title="line 7 · 2 d old">7<\/span><\/span><span class="dl"><span class="dln gage-old" id="docl-8" title="line 8 · 70 d old">8<\/span>/, 'two lines of one paragraph: two numbers, each its own age');
+  assert.match(md, /<div class="dunit k-item dd2"><div class="dgut band1"><span class="dl"><details class="dmark"><summary class="chip warn" aria-label="1 finding on line 13">/, 'a nested item: its depth, its finding beside its number');
+  assert.match(md, /<div class="dunit k-item"><div class="dgut band1"><span class="dl"><span class="dln gage-unk" id="docl-22"[^]*?<ol start="10">/, 'an ordered item keeps its own number');
+  assert.match(md, /<div class="dunit k-mark dd1"><div class="dgut band1">(?:(?!dtext).)*<\/div><div class="dtext"><code class="dfence">```sh<\/code>/, 'a fence\'s marker line is a row');
+  assert.match(md, /<div class="dunit k-code"><div class="dgut band0">(?:<span class="dl"><span [^>]*>\d+<\/span><\/span>){3}<\/div><div class="dtext"><pre class="code"><code class="hljs language-md">/, 'a code body: one number per line');
+  assert.doesNotMatch(md, /<h1 id="name/, 'frontmatter is not a heading');
+  assert.match(renderTab('docs', { ...base, src: true }, {}), /<tr id="docl-5" class=""><td class="ln mute band1"><span class="dln gage-new dhead" title="line 5 · 2 d old">5<\/span><\/td>/, 'Source: the same gutter cell');
+  assert.equal(expandAges(SIXTY_DOC.ages).length, 60);
 });
 
 const FILE = { key: 's1', name: 'CLAUDE.md', path: 'C:/r/CLAUDE.md', load: 'session', tokens: 1234, lines: 7, text: '# Rules\n\nNever push to main.\n\nRun the tests.\n\nEnd.',
+  ages: [[2, 2], [70, 1], [null, 4]], sections: [{ line: 1, end: 7, depth: 1 }],
   paras: [{ anchor: 'p1', line: 1, end: 1, age_days: 2, changed: '2026-11-12T00:00:00Z' }, { anchor: 'p3', line: 3, end: 3, age_days: 70, stale: true, changed: '2026-09-01T00:00:00Z' }, { anchor: 'p5', line: 5, end: 5 }, { anchor: 'p7', line: 7, end: 7 }],
   findings: [{ id: 'A-1', check: 14, line: 3, severity: 'medium', surface: 'emphasis density', why: 'a never line nothing enforces', fix: { action: 'bind it with a hook', kind: 'call', ways: ['Bind it with a hook or gate', 'Accept it as prose'] } },
     { id: 'A-3', check: 15, line: 3, severity: 'low', surface: 'dated-model phrases', why: 'names a dated model', fix: { action: 'drop the date', kind: 'drafts' } },
@@ -67,8 +122,8 @@ test('the Docs page: the grouped list beside the reader; line numbers in the gut
   assert.match(html, /57 files/);
   assert.match(html, /id="docf-s1"[^>]*data-docfile="s1" aria-current="true"/);
   assert.match(html, /docs-g-memory[^]*showing 40 of 46[^]*data-act="sub-more"/);
-  assert.match(html, /id="ins-p3"><div class="dgut"><span class="dln gage-old" title="70 d old[^"]*STALE">3<\/span><details class="dmark"><summary class="chip warn" aria-label="2 findings on line 3">2<\/summary><div class="dpop"[^>]*>[^]*<b>emphasis density<\/b> <span class="small mute">line 3 · check 14[^]*a never line nothing enforces[^]*Fix:<\/span> bind it with a hook/, 'the gutter: the line number (coloured by its age), then one marker for the line');
-  assert.match(html, /<\/details><\/div><div class="docptext"><p>Never push to main\.<\/p>\s*<\/div><\/div>/, 'the text itself carries no line number and no finding');
+  assert.match(html, /<div class="dgut band0"><span class="dl"><details class="dmark"><summary class="chip warn" aria-label="2 findings on line 3">2<\/summary><div class="dpop"[^>]*>[^]*<b>emphasis density<\/b> <span class="small mute">line 3 · check 14[^]*a never line nothing enforces[^]*Fix:<\/span> bind it with a hook[^]*<\/details><span class="dln gage-old" id="docl-3" title="line 3 · 70 d old">3<\/span><\/span><\/div>/, 'the gutter: one marker for the line, then its number (coloured by its own age)');
+  assert.match(html, /id="docl-3"[^>]*>3<\/span><\/span><\/div><div class="dtext"><p>Never push to main\.<\/p>\s*<\/div><\/div>/, 'the text itself carries no line number and no finding');
   assert.doesNotMatch(html, /<aside class="docfind">|class="small mute">L\d/, 'nothing inline any more');
   assert.match(html, /data-act="doc-fix" data-id="A-1" data-way="Bind it with a hook or gate"[^]*data-act="doc-fix" data-id="A-1" data-way="Accept it as prose"/, 'your call: one button per way');
   assert.match(html, /data-act="doc-fix" data-id="A-3"[^>]*>Send to the fixer</, 'a drafts finding: one button');
@@ -80,13 +135,13 @@ test('the Docs page: the grouped list beside the reader; line numbers in the gut
   assert.match(html, /data-act="doc-back"/);
   assert.match(html, /<h1 id="rules">Rules<\/h1>/);
   const src = renderTab('docs', { ...base, src: true }, { project: 'kestrel' });
-  assert.match(src, /id="doc-src"/); assert.match(src, /id="docl-3"[^>]*><td class="ln mute"><details class="dmark">[^]*<\/details>3<\/td><td class="lt"><code>Never push to main\.<\/code><\/td><\/tr>/, 'Source: the marker beside the line number, no third column');
+  assert.match(src, /id="doc-src"/); assert.match(src, /id="docl-3"[^>]*><td class="ln mute band0"><details class="dmark">[^]*<\/details><span class="dln gage-old" title="line 3 · 70 d old">3<\/span><\/td><td class="lt"><code>Never push to main\.<\/code><\/td><\/tr>/, 'Source: the marker beside the line number, no third column');
   assert.match(src, /data-view="src" aria-pressed="true"/);
   assert.match(renderTab('docs', { ...base, doc: null, parts_loading: true }, {}), /id="docs-loading"/);
   assert.match(renderTab('docs', { ...base, picked: true }, {}), /class="docsplit picked"/, 'a picked file: the phone shows the reader');
   assert.match(renderTab('docs', { ...base, file: null, doc: null }, {}), /id="docs-none"/, 'a phone with no pick: the list only, no file fetched');
-  assert.match(renderTab('docs', { ...base, line: 3 }, {}), /id="ins-p3"[^>]*|focus" data-focus="1" id="ins-p3"/);
-  assert.match(renderTab('docs', { ...base, line: 3 }, {}), /docpara stale hasfind focus" data-focus="1" id="ins-p3"/, 'a link with a line lands on its paragraph');
+  assert.match(renderTab('docs', { ...base, line: 3 }, {}), /<div class="dunit k-para focus" data-focus="1"><div class="dgut band0"><span class="dl"><details[^]*?id="docl-3"/, 'a link with a line lands on its row');
+  assert.match(html, /id="ins-strip"[^]*href="#docl-3"/, 'the strip links a paragraph to its first line');
 });
 
 test('GET /api/docs: the grouped list from the one scan (pending at first); ?part=file opens one file with its paragraphs and findings; the loader', { timeout: 180000 }, async () => {
@@ -103,10 +158,11 @@ test('GET /api/docs: the grouped list from the one scan (pending at first); ?par
     const file = (await get(`/api/docs?project=kestrel&part=file&file=${withF.key}`)).doc;
     assert.equal(file.key, withF.key); assert.ok(file.paras.length && file.text.length);
     assert.equal(file.findings.length >= withF.findings, true);
-    const placed = placeFindings(file.paras, file.findings);
-    assert.ok(placed.at.size > 0, 'a finding of the real scan sits beside a paragraph');
+    assert.ok(findingsByLine(file.findings, file.lines).at.size > 0, 'a finding of the real scan sits beside its line');
+    assert.equal(expandAges(file.ages).length, fileLines(file.text).length, 'every line has its own age from the scan');
+    assert.ok(file.sections.length && file.sections.at(-1).end === fileLines(file.text).length, 'the sections cover the file');
     const plan = (await get('/api/docs?project=kestrel&part=file&file=doc-0')).doc;
-    assert.match(plan.text, /step one/); assert.equal(plan.paras[0].line, 1);
+    assert.match(plan.text, /step one/); assert.equal(plan.paras[0].line, 1); assert.equal(plan.sections[0].line, 1);
     assert.equal((await f.get('/api/docs?project=kestrel&part=file&file=doc-1')).status, 404, 'a missing doc');
     assert.equal((await f.get('/api/docs?project=kestrel&part=file&file=nope')).status, 404);
     assert.equal((await f.get('/api/docs?project=kestrel&part=nope')).status, 400);

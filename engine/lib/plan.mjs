@@ -294,7 +294,7 @@ export function buildPlan({ project = null, runs = [], ready = [], status = '', 
     const holds = row ? (row.ready ? ['ready to start'] : row.terms.map(words)) : ['not checked yet'];
     const holdAt = row && !row.ready ? row.terms.map(t => { const m = String(t).match(/^not_before (\S+)$/); return m && Number.isFinite(Date.parse(m[1])) ? new Date(Date.parse(m[1])).toISOString() : null; }) : holds.map(() => null);
     return { id: q.id, dwarf: q.dwarf, label: label({ ...r.data, id: q.id }), position: q.position, lane: q.lane, stage: q.stage, executor: q.executor,
-      priority: q.priority, pr_fix: q.pr_fix ? prFixWords(q.pr_fix) : null, status: qStatus(q.id), land: laneLand(q.lane), holds, holdAt, estimate: e,
+      priority: q.priority, pr_fix: q.pr_fix ? prFixWords(q.pr_fix) : null, status: qStatus(q.id), land: laneLand(q.lane), holds, holdAt, ...(row ? { ready: row.ready, terms: row.terms } : {}), estimate: e,
       start: s === null ? { at: null, word: 'no estimate', why: why.get(`s${q.id}`) ?? null } : s <= now ? { at: new Date(now).toISOString(), word: 'now' } : at(s) };
   });
 

@@ -109,7 +109,7 @@ export function laneRules(st, { now = Date.now(), idleH = IDLE_H, archiveDays = 
     if (r?.state === 'exited' && r.end?.outcome === 'stopped') {
       const ld = landed(name, r), c = ld ? null : closure(name), own = c?.run?.own, cw = own?.on_main === 'none' ? 'made no commit'
         : `its commits are on main (${own?.took?.sha ? own.took.sha.slice(0, 8) : own?.took?.pr ? `PR #${own.took.pr}` : own?.how ?? 'on main'})`;
-      if (c?.ready || c?.only_review) {   // only_review: its runs left nothing off main and wait for a review: the tick waits for it (an empty review counts, as for landed)
+      if (c?.nothing_lost || c?.only_review) {   // only_review: its runs left nothing off main and wait for a review: the tick waits for it (an empty review counts, as for landed)
         if (unreviewed) row('stopped', 'wait', waits, null);
         else row('stopped', 'tick', 'stopped, closed - archives at the next tick', `stopped (${r.id}), ${cw}`);
         continue;
@@ -147,11 +147,12 @@ export function laneHooks(state) {
 // branch view is built on the first lane asked, once per hook
 function closureHook(state, st = null, dlvs = null, home = null) {
   let ctx = null;
-  return name => {
-    if (!ctx) { const items = (st ?? loadState(state)).items, facts = readJsonS(path.join(state, 'branches.json')), ds = dlvs ?? deliverables(state);
-      ctx = { items, facts, dlvs: ds, cited: actedOn(Object.values(items)), home: homeOf(state), rows: branchesView({ facts, items, dlvs: ds, home, exists: () => true, live: new Set(Object.values(items).filter(r => r.kind === 'run' && r.state === 'running').map(r => r.id)) }).rows }; }
-    return laneClosure(name, ctx);
-  };
+  return name => laneClosure(name, ctx ??= closureCtxOf(state, st, dlvs, home));
+}
+/** the closure context (closure.mjs laneClosure / laneSays ctx) of a state dir: the records, branches.json, the deliverables, the acted-on ids, this home, its branchesView rows (no git) */
+export function closureCtxOf(state, st = null, dlvs = null, home = null) {
+  const items = (st ?? loadState(state)).items, facts = readJsonS(path.join(state, 'branches.json')), ds = dlvs ?? deliverables(state);
+  return { items, facts, dlvs: ds, cited: actedOn(Object.values(items)), home: homeOf(state), rows: branchesView({ facts, items, dlvs: ds, home, exists: () => true, live: new Set(Object.values(items).filter(r => r.kind === 'run' && r.state === 'running').map(r => r.id)) }).rows };
 }
 // RM-b-69 S3: dropped (lane) -> the why of the newest drop when the lane ended by one (dlvmerge.mjs laneDropped over its records and path), or null
 const laneDroppedIn = (state, ps, dlvs) => l => laneDropped({ dlvs: dlvs(l), path: ps[l] ?? null })?.why ?? null;

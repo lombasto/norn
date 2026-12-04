@@ -140,8 +140,8 @@ test('a run counts the commits it made: main fast-forwarded or merged in is not 
   assert.deepEqual(runs.map(r => R[r.id].own), [4, 2, 0, 2, 2, 3]);
   const items = Object.fromEntries(runs.map(r => [r.id, { ...r, review: { refs: ['DEC-1'] } }]));
   const words = id => runClosure(items[id], { items, facts: { at: new Date().toISOString(), worktrees: [], runs: R } }).words;
-  assert.equal(words('RUN-1'), '4 commits not on main, nothing carries them');
-  assert.equal(words('RUN-2'), '2 commits not on main, nothing carries them');
+  assert.equal(words('RUN-1'), '4 commits not on main: no pull request, no run - open a pull request, or drop them');
+  assert.equal(words('RUN-2'), '2 commits not on main: no pull request, no run - open a pull request, or drop them');
   assert.equal(words('RUN-3'), 'made no commit of its own');
   assert.equal(words('RUN-4'), '2 commits on main, taken by PR #7');
   assert.equal(words('RUN-5'), '2 commits on main, taken by PR #8');

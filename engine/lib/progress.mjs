@@ -275,7 +275,8 @@ export function runProgress(run, { runs = {}, brief = null, notes = null, mails 
   const tw = items.map(it => ({ ...it, tw: stems(it.title) })), which = doing && doing.files.map(f => fileItem(f, tw)).find(it => it && it.state !== 'done');
   // an ended run's line (run-closure S2): DONE says what the worker stated, never a guessed part count; no declared checklist = no line
   const line = live ? (n ? `${done} of ${n} items done` : 'no numbered items in the brief') + (doing ? `, ${doing.verb}${which ? ` item ${which.n}` : ''}` : '')
-    : !n ? '' : run.end?.outcome !== 'done' ? `${run.end?.outcome ?? 'stopped'} at ${done} of ${n}`
+    // a stopped / handed-off run that stated no item: its count is the evidence guess - said so, never a bare "0 of n" (lane-words S1, stance)
+    : !n ? '' : run.end?.outcome !== 'done' ? `${run.end?.outcome ?? 'stopped'} at ${done} of ${n}${unstated === n ? ` confirmed · ${unstated} not stated` : ''}`
     : done === n ? `${n} of ${n}` : [`${done} of ${n}${unstated ? ' confirmed' : ''}`, skipped ? `${skipped} not done` : null, unstated ? `${unstated} not stated` : null].filter(Boolean).join(' · ');
   // pace: every session of the stage counts; the budget is the brief's (else the run's own)
   const elapsed = sess.reduce((s, x) => s + ((x.id === run.id ? end : Date.parse(endOf(x) ?? '') || end) - Date.parse(x.created)), 0) / 60000;

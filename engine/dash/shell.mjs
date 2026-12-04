@@ -5,7 +5,7 @@
 // default rule, no alias table); and the keyed refetch contract: each page declares the state-stream keys it reads, so a pulse
 // repaints the strip only and a record append refetches the open page only when the page reads that file. The header (UI redesign
 // 2026-11-20, header-agents S5): the Workers box (widgets.mjs workersBox), the check-ins group box (checkinStatus + Pause + Run tick now) and the cog
-// (renderCog), which opens Settings over the page - Settings is on neither the bar nor the More sheet.
+// (renderCog), which opens Settings over the page - Settings is on neither the bar nor the More sheet; right of the cog, Norn's version (renderVersion).
 // LANES and RUNS build on: BAR / MORE ids, renderBar / renderMore / renderStatus markup ids (#tabs, #tab-<id>, #more-sheet,
 // #status-strip), PAGE_KEYS (add or narrow a page's keys here), routeTab.
 import { TABS } from './ui.mjs';
@@ -59,6 +59,9 @@ export function renderBar(tab, o = {}) {
 }
 /** the header's cog: a link to Settings (a plain click opens the overlay, index.html), current while Settings is open */
 export const renderCog = (tab, o = {}) => `<a href="${href(o.project, COG)}" id="tab-${COG}" class="cog" data-tab="${COG}" title="Settings" aria-label="Settings"${tab === COG ? ' aria-current="page"' : ''}>${G.settings}</a>`;
+/** norn-version S1: the header's last item, small and muted right of the cog: v<version> of the code the dashboard runs (v = /api/strip
+ *  .version; null = not come yet), its sha and date in the title; `update` when the checkout's HEAD is newer (a restart runs it) */
+export const renderVersion = v => v?.version ? `<span id="nver" class="nver" title="norn ${esc(v.version)} (${v.sha ? `${esc(v.sha)}, ${esc(v.date)}` : 'no git'})">v${esc(v.version)}${v.update ? `<span class="nup" title="restart to run ${esc(v.update)}">update</span>` : ''}</span>` : '<span id="nver" class="nver" hidden></span>';
 /** the check-ins group box's status line (ov = the /api/strip answer): the status time (local), check-ins on / the pause mode, a
  *  tick running, the stream live; o: { live, remote (a remote viewer's name) }. It does not name the project: the Workers row beside it
  *  and both buttons do (header-agents S5: the box stays one line at 1440 px) */
