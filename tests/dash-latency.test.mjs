@@ -45,6 +45,20 @@ test('timing log: Server-Timing on every answer, slow requests and loop stalls i
   } finally { await f.done(); }
 });
 
+// two stalls in one minute, the second shorter: each is its own row (a row once came only when the minute's loop max grew, RUN-b-1629)
+test('timing log: a shorter stall later in the same minute still reaches /api/timing and the jsonl', async () => {
+  const f = await fixture({ dash: { slowMs: 60000, stallMs: 200, testBlockMs: 1000 } });
+  try {
+    for (const ms of [700, 400]) { assert.equal((await f.get(`/api/test/block?ms=${ms}`)).status, 200); await new Promise(r => setTimeout(r, 100)); }
+    const d = (await f.get('/api/timing')).data, of = ms => s => s.ms >= ms && s.requests.includes(`GET /api/test/block?ms=${ms}`);
+    assert.ok(d.stalls.some(of(700)) && d.stalls.some(of(400)), JSON.stringify(d.stalls));
+    const file = path.join(f.root, 'local', `dash-timing-${new URL(f.url).port}.jsonl`);
+    await f.app.close();
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(l => l.kind === 'stalls');
+    assert.ok(lines.some(of(700)) && lines.some(of(400)), JSON.stringify(lines));
+  } finally { await f.done(); }
+});
+
 test('the browser: a tab render fetches the header (/api/strip) and the tab at once; the header never asks for /api/overview', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage();
   try {
