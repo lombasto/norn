@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { cacheRSince, jsonCacheRSince } from '../engine/lib/usage.mjs';
-import { buildStatus, ciMainLine, weeklyEstimate } from '../engine/lib/status.mjs';
+import { spendSince, jsonSpendSince } from '../engine/lib/usage.mjs';
+import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib } from '../engine/lib/status.mjs';
 import { renderCheckin, tick } from '../engine/lib/tick.mjs';
 import { ADAPTERS, adapterFor } from '../engine/lib/sched/index.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -56,18 +56,18 @@ test('usage: offset-cached transcript reader = tokens.js semantics, re-reads onl
   const since = Date.now() - 3600000, cacheFile = path.join(t, 'usage-cache.json');
   const dedup = new Map(); for (const j of LINES) dedup.set(j.message.id + ':' + j.requestId, j.message.usage.cache_read_input_tokens);
   const want = [...dedup.values()].reduce((a, b) => a + b, 0);
-  const r1 = cacheRSince(path.join(t, 'p'), since, { cacheFile });
+  const r1 = spendSince(path.join(t, 'p'), since, { cacheFile });
   assert.equal(r1.cr, want);
   assert.equal(r1.bytesRead, fs.statSync(f).size);
   const extra = JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), requestId: 'r-new', message: { id: 'm-new', usage: { cache_read_input_tokens: 1000 } } }) + '\n';
   fs.appendFileSync(f, extra + '{"partial": "usage"');      // a torn last line is not consumed yet
-  const r2 = cacheRSince(path.join(t, 'p'), since, { cacheFile });
+  const r2 = spendSince(path.join(t, 'p'), since, { cacheFile });
   assert.equal(r2.cr, want + 1000);
   assert.equal(r2.bytesRead, Buffer.byteLength(extra));
-  assert.equal(cacheRSince(path.join(t, 'p'), Date.now() - 60000, { cacheFile }).cr, 1000, 'window filter by record timestamp');
+  assert.equal(spendSince(path.join(t, 'p'), Date.now() - 60000, { cacheFile }).cr, 1000, 'window filter by record timestamp');
   fs.writeFileSync(f, extra);                                  // rewritten (smaller) file -> read from 0
-  assert.equal(cacheRSince(path.join(t, 'p'), since, { cacheFile }).cr, 1000);
-  assert.deepEqual(jsonCacheRSince([path.join(t, 'none', '*.json')], 0), { cr: 0, byFamily: {} });
+  assert.equal(spendSince(path.join(t, 'p'), since, { cacheFile }).cr, 1000);
+  assert.deepEqual(jsonSpendSince([path.join(t, 'none', '*.json')], 0), { usd: 0, cr: 0, byFamily: {}, usdByFamily: {} });
 });
 
 
@@ -280,17 +280,18 @@ test('status: CI main line from gh run list, cached 10 min, a gh failure reads u
 // META-USAGE-WEEK: the weekly estimate rolls at the weekly reset; the rate window is always the trailing 2 h (fixed clock)
 import { parseReset, nextReset } from '../engine/lib/cost.mjs';
 import { usageRefusal } from '../engine/lib/usageguard.mjs';
-function weekFixture(recs) {   // recs: [[ms, cacheR]] -> one transcript under a temp projects dir (mtime = the last record)
+function weekFixture(recs) {   // recs: [[ms, cacheR, model?, output?]] -> one transcript under a temp projects dir (mtime = the last record)
   const t = tmp('meta-week-'), f = path.join(t, 'p', 'C--w', 'w.jsonl');
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, recs.map(([ms, cr], i) => JSON.stringify({ type: 'assistant', timestamp: new Date(ms).toISOString(), requestId: 'r' + i, message: { id: 'm' + i, usage: { cache_read_input_tokens: cr } } })).join('\n') + '\n');
+  fs.writeFileSync(f, recs.map(([ms, cr, model, out], i) => JSON.stringify({ type: 'assistant', timestamp: new Date(ms).toISOString(), requestId: 'r' + i,
+    message: { id: 'm' + i, ...(model ? { model } : {}), usage: { cache_read_input_tokens: cr, ...(out ? { output_tokens: out } : {}) } } })).join('\n') + '\n');
   const last = new Date(Math.max(...recs.map(r => r[0]))); fs.utimesSync(f, last, last);
   const state = path.join(t, 'state', 'demo'); fs.mkdirSync(state, { recursive: true });
   return { t, state, projectsDir: path.join(t, 'p') };
 }
 const H = 3600000, R = Date.parse(parseReset('2026-11-04T08:00 local'));   // a reset instant; the week starts at R + k * 7 d
 const wkBudget = calibMs => ({ reset: '2026-11-04T08:00 local', calib_time_utc: new Date(calibMs).toISOString().replace(/:\d\d\.\d+Z$/, 'Z'), calib_pct: 90,
-  cacheR_per_pct: 10000000, usage_rate_cap_pct_per_h: 0.43, weekly_stop_pct: 98 });
+  usd_per_pct: 2, usage_rate_cap_pct_per_h: 0.43, weekly_stop_pct: 98 });   // $2 per 1 % = 10M Opus 5.5 cache reads ($0.2 / M)
 const wkStatus = (fx, budget, now) => buildStatus({ state: fx.state, project: 'demo', budget, projectsDir: fx.projectsDir, usageJson: {}, now: new Date(now) });
 const weeklyOf = s => num(grab(s.text, /^- estimated weekly now ~([\d.,]+) %/m)[1]);
 
@@ -312,22 +313,55 @@ test('usage week (b): the same budget one minute after the weekly reset -> 0 + c
   const sf = path.join(fx.t, 'STATUS.md'), spec = { budget: { weekly_stop_pct: 98 }, statusFile: sf };
   fs.writeFileSync(sf, before.text); assert.match(usageRefusal(spec, fx.state, { rate: false }), /weekly 103.0 % >= guard 98/);
   fs.writeFileSync(sf, after.text); assert.equal(usageRefusal(spec, fx.state, { rate: false }), null);
-  assert.match(after.text, /^- since week start .*: cache reads 20\.0M/m);
+  assert.match(after.text, /^- since week start .*: transcripts \$4\.00 /m, '20M Opus cache reads = $4 list price');
 });
 
 test('usage week (c): the rate window is the trailing 2 h even right after a calibration', () => {
   const calib = R + 2 * 24 * H, now = calib + 10 * 60000;
   const fx = weekFixture([[now - 90 * 60000, 2e6], [now - 5 * 60000, 2e6]]);
   const s = wkStatus(fx, wkBudget(calib), now);
-  const m = grab(s.text, /^- trailing 2 h since (\S+): cache reads ([\d.]+)M over ([\d.]+) h = ([\d.]+) %\/h/m);
+  const m = grab(s.text, /^- trailing 2 h since (\S+): \$([\d.]+) list price over ([\d.]+) h = ([\d.]+) %\/h/m);
   assert.equal(m[1], new Date(now - 2 * H).toISOString().slice(0, 16) + 'Z');
-  assert.deepEqual([m[2], m[3], m[4]], ['4.0', '2.0', '0.20']);
+  assert.deepEqual([m[2], m[3], m[4]], ['0.80', '2.0', '0.20'], '4M Opus cache reads = $0.80 over 2 h at $2 per 1 %');
   assert.equal(s.rateOk, 1);
+});
+
+// usage-priced S1 (DEC-a-879): STATUS's weekly and 2 h rate are priced spend per model and token type, not cache reads
+test('usage priced: a Fable-heavy and an Opus-only window with the same list $ read the same weekly and rate; the same cache reads on Sonnet read less', () => {
+  const calib = R + 2 * 24 * H, now = calib + H, at = now - 30 * 60000, st = recs => wkStatus(weekFixture(recs), wkBudget(calib), now);
+  const rateOf = s => num(grab(s.text, /= ([\d.]+) %\/h vs cap/m)[1]);
+  const opus = st([[at, 50e6, 'claude-opus-5-5']]);                                                          // $10
+  const fable = st([[at, 25e6, 'claude-fable-5-2', 100000], [at + 60000, 5e6, 'claude-opus-5-5', 0]]);     // $5 + $4 + $1
+  const sonnet = st([[at, 50e6, 'claude-sonnet-5-5']]);                                                      // $5
+  assert.deepEqual([weeklyOf(opus), weeklyOf(fable), weeklyOf(sonnet)], [95, 95, 92.5], 'calib 90 % + $ / $2 per 1 %');
+  assert.deepEqual([rateOf(opus), rateOf(fable), rateOf(sonnet)], [2.5, 2.5, 1.25], '$ over the trailing 2 h / $2 / 2 h');
+  assert.equal(opus.rateOk, 0); assert.match(fable.text, /; by model: Fable \$9\.00, Opus \$1\.00$/m);
+});
+
+// MAIL-b-324 / DEC-a-882: Claude Code's own seven-day reading (liveusage.mjs, under 30 min old) is the weekly calibration point
+test('usage priced: a live reading is the calibration point (its % + the spend since it); stale or older than the budget reading, the budget one', () => {
+  const calib = R + 2 * 24 * H, now = calib + 3 * H, liveAt = now - 10 * 60000;
+  const fx = weekFixture([[calib + H, 40e6], [liveAt + 60000, 10e6]]);   // $8 after the calibration, $2 of it after the live reading
+  const live = { seven_day_pct: 40, resets_at_utc: null, at_utc: new Date(liveAt).toISOString() };
+  const o = { state: fx.state, project: 'demo', budget: wkBudget(calib), projectsDir: fx.projectsDir, usageJson: {}, now: new Date(now) };
+  assert.equal(weeklyEstimate({ ...o, live: null }, new Date(now)).weekly, 95, 'no live reading: calib 90 % + $10 / $2');
+  const e = weeklyEstimate({ ...o, live }, new Date(now));
+  assert.deepEqual([e.calib.src, e.weekly], ['live', 41], 'live 40 % + $2 since it / $2');
+  const s = buildStatus({ ...o, live });
+  assert.equal(weeklyOf(s), 41); assert.match(s.text, /^- estimated weekly now ~41\.0 % \(live 40\.0 %\)/m);
+  assert.match(s.text, new RegExp(`^- since live reading ${live.at_utc.replace(/\./g, '\\.')}: transcripts \\$2\\.00 `, 'm'));
+  // the file the dashboard chat writes (liveFile(metaRoot)): read when the caller passes none; 30 min old = no reading
+  const root = tmp('meta-live-'), lf = path.join(root, 'local', 'live-usage.json');
+  fs.mkdirSync(path.dirname(lf), { recursive: true }); fs.writeFileSync(lf, JSON.stringify(live));
+  assert.deepEqual(weeklyCalib(wkBudget(calib), { env: { META_ROOT: root } }, now), { pct: 40, at: live.at_utc, src: 'live' });
+  assert.equal(weeklyCalib(wkBudget(calib), { env: { META_ROOT: root } }, liveAt + 31 * 60000).src, 'budget', 'stale: the budget reading');
+  assert.equal(weeklyCalib(wkBudget(now - 60000), { live }, now).src, 'budget', 'an owner reading newer than the live one wins');
 });
 
 // META-GTP-FED-2 piece 2: node runs' Claude usage counts in the home guard. The home fill imports node runs into <state>/fed-cache.json
 // (a full rewrite per import); every node run's end carries node_usage { tokens, cache_read }. Kill criterion: the estimate moves by
-// EXACTLY a node run's cache_read / cacheR_per_pct - never 0, never twice.
+// EXACTLY a node run's priced cache_read / usd_per_pct - never 0, never twice. usage-priced S1: a node run has no model and no token
+// types, so its cache reads are priced at the window's own $ per cache read (here all Opus 5.5: $0.2 / M).
 function fedCache(state, nodes) {   // nodes: { node: [[id, endMs, cache_read | undefined]] } -> fed-cache.json (folded run items, as importForeign)
   const runs = rs => rs.map(([id, ms, cr]) => {
     const end = { ev: 'end', ts: new Date(ms).toISOString(), by: 'launcher', data: { exit: 0, outcome: 'done', ...(cr === undefined ? {} : { node_usage: { tokens: cr + 45, cache_read: cr } }) } };
@@ -345,13 +379,14 @@ test('usage + nodes: the weekly estimate and the 2 h rate add the cache_read of 
   const other = path.join(path.dirname(fx.state), 'other'); fs.mkdirSync(other);
   fedCache(other, { nodew: [['RUN-wsl-1', calib + 30 * 60000, 3e6]] });   // another project's node run (its own id space)
   const after = weeklyEstimate(o, new Date(now));
-  assert.equal(after.all.nodes, 10e6, 'ended since the anchor: 7M + 3M; the run before the calibration and a run without usage add 0');
-  assert.equal(after.weekly - before.weekly, 10e6 / 1e7, 'exactly the node cache_read / cacheR_per_pct');
+  assert.equal(after.all.cr.nodes, 10e6, 'ended since the anchor: 7M + 3M; the run before the calibration and a run without usage add 0');
+  assert.ok(Math.abs(after.all.nodes - 2) < 1e-9, '10M cache reads at the window\'s $0.2 / M');
+  assert.ok(Math.abs(after.weekly - before.weekly - 2 / 2) < 1e-9, 'exactly the priced node cache_read / usd_per_pct');
   const s = buildStatus(o);
   assert.equal(weeklyOf(s), 96);
-  assert.match(grab(s.text, /^- since calibration .*$/m)[0], /\(\+ nodes 10\.0M/);
-  const rate = t => num(grab(t, /^- trailing 2 h since \S+: cache reads ([\d.]+)M/m)[1]);
-  assert.equal(rate(s.text) - rate(sBefore.text), 7, 'the 2 h window: only the node run that ended inside it (7M)');
+  assert.match(grab(s.text, /^- since calibration .*$/m)[0], /\(\+ nodes \$2\.00 for 10\.0M cache reads/);
+  const rate = t => num(grab(t, /^- trailing 2 h since \S+: \$([\d.]+) list price/m)[1]);
+  assert.ok(Math.abs(rate(s.text) - rate(sBefore.text) - 1.4) < 1e-9, 'the 2 h window: only the node run that ended inside it (7M = $1.40)');
   fedCache(fx.state, { nodew: [['RUN-wsl-1', now - 30 * 60000, 7e6], ['RUN-wsl-0', calib - H, 900e6], ['RUN-wsl-2', now - 20 * 60000, undefined]] });   // the next fill re-imports
   assert.equal(weeklyEstimate(o, new Date(now)).weekly, after.weekly, 're-import = the same estimate (idempotent, never twice)');
 });
@@ -359,14 +394,14 @@ test('usage + nodes: the weekly estimate and the 2 h rate add the cache_read of 
 // META-CONTROLLER C1 (C0 finding: norn_status took ~58 s on an empty state): with no usage calibration the status shows no usage
 // figure, so it reads no transcript - a cold state (no usage-cache.json) used to parse every transcript under projects_dir since the
 // epoch (the anchor of an unset calibration is no date), ~5.5 GB on the owner's machine, for a number it then did not print.
-test('status: no usage calibration = no transcript read (no usage-cache written), the chat cache-read line still there', () => {
+test('status: no usage calibration = no transcript read (no usage-cache written), the chat spend line still there', () => {
   const t = tmp('meta-status-uncal-'), state = path.join(t, 'state', 'p'), projects = path.join(t, 'projects');
   transcript(path.join(projects, 'C--x', 'a.jsonl'), 10);
   fs.mkdirSync(state, { recursive: true });
   const cacheFile = path.join(state, 'usage-cache.json');
   const r = buildStatus({ state, project: 'p', budget: { usage_rate_cap_pct_per_h: 1 }, projectsDir: projects, usageJson: {}, cacheFile });
   assert.match(r.text, /usage not estimated: no usage calibration yet/);
-  assert.match(r.text, /dashboard chat cache reads included: 0\.00M/);
+  assert.match(r.text, /dashboard chat spend included: \$0\.00/);
   assert.equal(r.weekly, null);
   assert.ok(!fs.existsSync(cacheFile), 'no transcript scan: the usage cache is not even created');
 });
