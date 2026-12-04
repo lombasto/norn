@@ -179,6 +179,19 @@ export const SCENARIOS = [
     row('failed', 'RUN-1 failed: login needed - run `claude auth login`', 'you', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
   ['41b a run that ended on a vendor outage', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.end(r1, 'auth', -0.5, { exit: 1, auth_class: 'vendor' }); },
     row('failed', 'RUN-1 failed: a vendor outage, no login needed', 'Norn', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
+  // F10 left (a/hand-landing): no copy of a run or a deliverable here, only the scan's row of its branch, on main
+  ['43 another home\'s lane known only by its branch on main', b => { b.awayLane('x', 'a');
+    b.git(-1, {}, { branches: [{ name: 'norn/a/x', local: null, remote: { sha: 'abc1234', last: NOW - 30 * H }, ahead: 0, behind: 3, merged: true, how: 'ancestor' }] }); },
+    row('away', 'At home a: its branch norn/a/x is on main', 'home a', null, null, 'old'), 'a/x'],
+  // F16 (rate-override): the check-in reviewed the stopped run (git: its commits on main), then parked the lane - the park stands
+  ['44 a lane parked after its stopped run was reviewed', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'prerequisite missing', h: -2 });
+    b.git(-1, { [r1]: { own: 164, on_main: 'yes', how: 'on main', took: null, reachable: true } }); b.review(r1, ['DEC-1'], -0.2); b.park('x', 'waits for lane-words S1 on main', { h: -0.1, by: 'checkin' }); b.stages('x', []); },
+    row('parked', 'Parked by the check-in, indefinitely: waits for lane-words S1 on main', 'the check-in', 'RUN-1', 'S1', 'parked', [['work', 'RUN-1', 'landed on main (stopped; DEC-1)']])],
+  // F17 (speed-inbox): parked by the check-in with no run, before and after the idle rule's hour
+  ['45a a parked lane with no run, 2 h after it was made', b => { b.lane('x', { h: -2 }); b.park('x', 'waits for dash-speed S13', { h: -1.9, by: 'checkin' }); b.stages('x', ['S13'], 'RM-b-82'); },
+    row('parked', 'Parked by the check-in, indefinitely: waits for dash-speed S13', 'the check-in', null, null, 'parked')],
+  ['45b the same 10 h after it was made', b => { b.lane('x', { h: -10 }); b.park('x', 'waits for dash-speed S13', { h: -9.9, by: 'checkin' }); b.stages('x', ['S13'], 'RM-b-82'); },
+    row('parked', 'Parked by the check-in, indefinitely: waits for dash-speed S13', 'the check-in', null, null, 'parked')],
 ];
 
 // the plan's "never" column, as far as the reason, the facts and the acts can show it (the page's row joins in S2b)
@@ -187,7 +200,8 @@ const NEVER = { 1: [/stopped at/, /3 of 3/, /^(?!.*RUN-1).*(merged|PR #414)/], 2
   '12a': [/merged/, /approval/], '12b': [/merged/, /approval/], '13b': [/running/], '14a': [/exited/i], 15: [/Norn resumes/, /Parked/], 16: [/Waits for you/], 17: [/finished/i, /archive/i], 18: [/landed/, /finished/i],
   19: [/off main/], '20a': [/stopped/, /\d of \d/], '20b': [/stopped/, /\d of \d/], '20c': [/stopped/, /\d of \d/], 21: [/finished/i, /archive/i], 22: [/stopped at/, /\d of \d/],
   '26a': [/\blost\b/, /no heartbeat/, /stopped/i], '26b': [/\blost\b/, /no heartbeat/, /stopped/i], '26c': [/\blost\b/, /no heartbeat/], 27: [/crash/, /\blost\b/, /ended without a result/], 32: [/#null/], 33: [/no pull request/, /open-pr/],
-  34: [/RUN-1.*landed/], 36: [/next tick/], '37a': [/no run of it known here/], '37b': [/no run of it known here/], '38a': [/no stage/, /\(stage/], '38b': [/no stage/], 39: [/No run yet/, /^then /] };
+  34: [/RUN-1.*landed/], 36: [/next tick/], '37a': [/no run of it known here/], '37b': [/no run of it known here/], '38a': [/no stage/, /\(stage/], '38b': [/no stage/], 39: [/No run yet/, /^then /],
+  43: [/no run of it known here/, /At another home/], 44: [/Finished/, /archive/], '45a': [/Idle: no run/, /park it/, /Awaiting queue assignment/], '45b': [/Idle: no run/, /park it/, /Awaiting queue assignment/] };
 function checkRow(st, want, name) {
   assert.deepEqual({ ...Object.fromEntries(Object.keys(want).map(k => [k, st[k]])), facts: st.facts.map(({ key, run, words }) => ({ key, run, words })) }, want);
   for (const f of st.facts) {
@@ -227,21 +241,48 @@ test('lane state 31: a run that names a lane no record has is no row (F1)', () =
 });
 
 // F6 (RM-b-87: lost-false S7, repeat-detect S8, merge-only-branch S11): the item nodes are roadmap.mjs derive's ({ stages: [{ key, lane, run,
-// ts, state }, the planned ones with lane null] }), hand-built here - the tree asks git
-test('lane state 35: one roadmap item, a lane per stage - only the lane of the item\'s newest run awaits the next stage, and it is named (F6)', () => {
+// ts, state }, the planned ones with lane null] }), hand-built here - the tree asks git. Since S1b round 3 (C1 round 2 R7) an item whose
+// stages ran on several lanes leaves its planned stage to none of them: z, the lane of the newest run, is finished too
+test('lane state 35: one roadmap item, a lane per stage - no lane that ran awaits the next stage, a linked lane with no run does, and it is named (F6)', () => {
   const ids = {}, L = [['x', 'S7', 409, -30], ['y', 'S8', 406, -20], ['z', 'S11', 429, -10]];
   const fx = laneFixture(b => { for (const l of ['x', 'y', 'z']) b.lane(l, { h: -72 });
     for (const [l, stage, n, h] of L) { const r = ids[l] = b.run(l, 'done', { stage, h }); const d = b.dlv(l, r, { h: h + 0.6 }); b.pr(d, n, h + 0.7); b.merged(d, n, h + 0.8); } b.lane('w', { h: -1 }); b.git(-1, {}); });
   const stages = [...L.map(([l, key]) => ({ key, lane: l, runs: 1, state: 'done', run: ids[l], ts: fx.world.items[ids[l]].created })), { key: 'S12', lane: null, runs: 0, state: 'planned' }];
   const left = roadmapLeft([{ id: 'RM-b-87', status: 'building', links: ['lane:x', 'lane:b/y', 'lane:z', 'lane:w', 'doc:d'], stages }], 'b'), st = l => laneState(laneSnap({ ...fx.world, roadmap: left }, l));
-  assert.deepEqual(left, { x: [], y: [], z: [{ item: 'RM-b-87', stage: 'S12' }], w: [{ item: 'RM-b-87', stage: 'S12' }] });
+  assert.deepEqual(left, { x: [], y: [], z: [], w: [{ item: 'RM-b-87', stage: 'S12' }] });
   assert.deepEqual([st('x').state, st('x').reason, st('x').acts], ['finished', 'Finished: S7 landed as PR #409 (RUN-1)', ['archive']]);
   assert.deepEqual([st('y').state, st('y').reason], ['finished', 'Finished: S8 landed as PR #406 (RUN-2)']);
-  assert.deepEqual([st('z').state, st('z').reason, st('z').who, st('z').group], ['idle', 'Awaiting queue assignment by the controller: stage S12 of RM-b-87; S11 landed as PR #429 (RUN-3)', 'the controller', 'waiting']);
+  assert.deepEqual([st('z').state, st('z').reason], ['finished', 'Finished: S11 landed as PR #429 (RUN-3)']);
   assert.equal(st('w').reason, 'Awaiting queue assignment by the controller: stage S12 of RM-b-87; no run yet');
   for (const l of ['x', 'y', 'z', 'w']) assert.doesNotMatch(st(l).reason, /the next stage of/, 'an item id where a stage is known');
   // every stage done and the item still open (it waits for its install): nothing is left to queue on the lanes that ran
   assert.deepEqual(roadmapLeft([{ id: 'RM-1', status: 'merged', links: ['lane:x', 'lane:w'], stages: stages.slice(0, 1) }], 'b'), { x: [], w: [{ item: 'RM-1', stage: null }] });
+});
+
+// F6 left (C1 round 2 R7): stage-model (RM-b-87) was told it awaits "S1 claim allow ..." - another lane's stopped S1, by the declared
+// line's whole key; stuck-rule (RM-37) a stage of a/meta-catch's though its own work was ruled dropped. Only a planned stage is left,
+// named by its first word, to a linked lane with no run or to the one lane that ran the item's stages
+test('lane state 42: a planned stage only, by its first word, never to a lane of a many-lane item; a dropped work is finished (F6)', () => {
+  const ids = {};
+  const fx = laneFixture(b => { for (const l of ['x', 'v', 'y', 'z', 'd']) b.lane(l, { h: -72 }); b.lane('w', { h: -1 });
+    for (const [l, stage, n, h] of [['x', 'S7', 409, -30], ['v', 'S1', null, -20], ['y', 'S10', 443, -10], ['z', 'S1b', 437, -8]]) {
+      const r = ids[l] = b.run(l, n ? 'done' : 'stopped', { stage, h, why: n ? undefined : 'prerequisite missing' });
+      if (n) { const d = b.dlv(l, r, { h: h + 0.6 }); b.pr(d, n, h + 0.7); b.merged(d, n, h + 0.8); } }
+    ids.d = b.run('d', 'stopped', { stage: 'S2', why: 'tests red', h: -40 }); b.drop(ids.d, 'DEC-a-840: S2 dropped, no second round', -30); b.git(-1, {}); });
+  const ran = (l, key, state) => ({ key, lane: l, runs: 1, state, run: ids[l], ts: fx.world.items[ids[l]].created }), plan = key => ({ key, lane: null, runs: 0, state: 'planned' });
+  const left = roadmapLeft([
+    { id: 'RM-b-87', status: 'building', links: ['lane:x', 'lane:y', 'lane:v', 'lane:w'], stages: [ran('x', 'S7', 'done'), ran('v', 'S1', 'stopped'), ran('y', 'S10', 'done'), plan('S9 split the guard from the allow list')] },
+    { id: 'RM-a-87', status: 'building', links: ['lane:z'], stages: [ran('z', 'S1b', 'done'), plan('S2a wire the reader into the dashboard'), plan('S2b the page prints it')] },
+    { id: 'RM-37', status: 'building', links: ['lane:d'], stages: [ran('d', 'S2', 'stopped'), plan('S3 claim allow lasts for the lane pair until one lane is archived')] }], 'b');
+  assert.deepEqual(left, { x: [], y: [], v: [], w: [{ item: 'RM-b-87', stage: 'S9' }], z: [{ item: 'RM-a-87', stage: 'S2a' }], d: [{ item: 'RM-37', stage: 'S3' }] });
+  const st = l => laneState(laneSnap({ ...fx.world, roadmap: left }, l));
+  assert.deepEqual([st('x').state, st('x').reason, st('x').acts], ['finished', 'Finished: S7 landed as PR #409 (RUN-1)', ['archive']]);
+  assert.deepEqual([st('y').state, st('y').reason], ['finished', 'Finished: S10 landed as PR #443 (RUN-3)']);
+  assert.deepEqual([st('z').state, st('z').reason, st('z').group], ['idle', 'Awaiting queue assignment by the controller: stage S2a of RM-a-87; S1b landed as PR #437 (RUN-4)', 'waiting']);
+  assert.equal(st('w').reason, 'Awaiting queue assignment by the controller: stage S9 of RM-b-87; no run yet');
+  assert.deepEqual([st('d').state, st('d').reason], ['finished', 'Finished: dropped - DEC-a-840: S2 dropped, no second round']);
+  for (const l of ['x', 'y']) assert.doesNotMatch(st(l).reason, /Awaiting queue assignment/);
+  for (const l of ['x', 'y', 'z', 'w', 'd']) assert.doesNotMatch(st(l).reason, /stage S1 of|split the guard|wire the reader|claim allow/, 'a stage that ran on another lane, or a declared stage\'s whole line');
 });
 
 test('factWords: another run\'s fact leads with its run, and with its stage only when it has one (F3); a second queued run reads "also queued" (scenario 30)', () => {
