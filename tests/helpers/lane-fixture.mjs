@@ -33,7 +33,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
   const run = (ev, id, data, h, by = 'launcher') => rec({ kind: 'run', ev, ...(id ? { id } : {}), by, data }, h);
   const dlvEv = (ev, id, data, h, by = 'launcher') => rec({ kind: 'deliverable', ev, id, by, data }, h);
   const w = { dlv_rows: { at: iso(0), rows: {} }, git: null, queue: { at: iso(0), rows: {} }, pause: null, roadmap: {}, needs: {}, live: {}, notes: {}, briefs: {}, away: {} };
-  const runData = (lane, o) => ({ kind: 'worker', ...WHO, lane, ...(o.stage === null ? {} : { stage: o.stage ?? 'S1' }), worktree: o.worktree ?? `wt/${lane}`, ...(o.brief ? { brief: o.brief } : {}), ...(o.data || {}) });
+  // resume_of = the run whose hand-off (or round) this one continues: the pace's sessions and the run chain's links read it
+  const runData = (lane, o) => ({ kind: 'worker', ...WHO, lane, ...(o.stage === null ? {} : { stage: o.stage ?? 'S1' }), worktree: o.worktree ?? `wt/${lane}`, ...(o.brief ? { brief: o.brief } : {}), ...(o.resume_of ? { resume_of: o.resume_of } : {}), ...(o.data || {}) });
   const b = {
     state, ids,
     lane: (name, { h = -48, run: by = null } = {}) => rec({ kind: 'lane', ev: 'create', id: `L:${name}`, by: by ? 'checkin' : 'controller', data: { name } }, h, by),
@@ -47,13 +48,15 @@ export function laneFixture(build, { home = 'b' } = {}) {
     claim: (name, why, min, h = -0.5) => rec({ kind: 'lane', ev: 'claim', id: `L:${name}`, by: 'controller', data: { until: iso(h + min / 60), why } }, h),
     /** a run queued (it has no start, no end) -> its id */
     queue: (lane, o = {}) => run('queue', null, runData(lane, o), o.h ?? -0.5).id,
-    /** a run started, ended with outcome unless o.live (it stays running) -> its id */
+    /** a run started, ended with outcome unless outcome is null (it stays running) -> its id. o.checklist = the count its end record
+     *  keeps ({ done, total, not_done, not_stated }, what `norn done` wrote into its result: lane-state S4a) */
     run: (lane, outcome, o = {}) => {
       const id = run('start', null, runData(lane, o), o.h ?? -10).id;
-      if (outcome) run('end', id, { exit: 0, outcome, ...(o.why ? { why: o.why } : {}), ...(o.branch ? { branch: o.branch } : {}), ...(o.head ? { head: o.head } : {}) }, o.end ?? (o.h ?? -10) + 0.5);
+      if (outcome) b.end(id, outcome, o.end ?? (o.h ?? -10) + 0.5, { ...(o.why ? { why: o.why } : {}), ...(o.branch ? { branch: o.branch } : {}), ...(o.head ? { head: o.head } : {}), ...(o.checklist ? { checklist: o.checklist } : {}) });
       return id;
     },
-    /** a run's own later events: its end with any data (the sweep's crash end, a paused hand-off), a pause order, a lost, a queue entry's fill */
+    /** a run's own later events: its end with any data (the sweep's crash end, a paused hand-off, the checklist count), a pause order, a
+     *  lost, a queue entry's fill */
     end: (id, outcome, h, data = {}) => run('end', id, { exit: 0, outcome, ...data }, h),
     pauseRun: (id, why, h, by = 'controller') => run('pause', id, { mail: 'MAIL-1', why }, h, by),
     lost: (id, why, h, cause = null) => run('lost', id, { why, ...(cause ? { cause } : {}) }, h),
