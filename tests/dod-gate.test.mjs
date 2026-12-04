@@ -85,6 +85,18 @@ test('readyGate records the suite mode from suiteMode (default changed; a bad va
   assert.throws(() => readyGate({ brief: b, policy: { dod: { ready: 'warn' }, merge: { suite: 'full' } }, gate: g }), /merge\.suite must be one of/);
 });
 
+// hand-landing G2: readyGate and the Done check dropped merge.gate.env, so a gate that needs a variable (SAPPERS_GPU_LOCK) went red
+test('the run-end gate runs with merge.gate.env: readyGate keeps it and the Done check\'s gate sees the variable', async () => {
+  const t = mkTmp('meta-dodgate-env-'), { wt } = suiteRepo(t, 'a'), b = path.join(t, 'b.md');
+  fs.writeFileSync(b, 'Scope: src/**, tests/**\nTests: `node -e ""`\nDone: ## DONE\n');
+  const cmd = 'node -e "console.log(\'v=\' + process.env.NORN_T_GATE_VAR); process.exit(process.env.NORN_T_GATE_VAR === \'lock-1\' ? 0 : 1)"';
+  const dod = readyGate({ brief: b, policy: { dod: { ready: 'warn' } }, gate: { cmd, timeout_min: 5, env: { NORN_T_GATE_VAR: 'lock-1' } } }).dod;
+  assert.deepEqual(dod.gate.env, { NORN_T_GATE_VAR: 'lock-1' });
+  const d = await doneCheck({ worktree: wt, dod: { ...dod, tests: CHANGED }, logDir: path.join(t, 'logs'), run: 'RUN-1', locksDir: path.join(t, 'locks') });
+  assert.match(fs.readFileSync(gateOf(d).log, 'utf8'), /v=lock-1/);
+  assert.equal(gateOf(d).ok, true, d.why);
+});
+
 test('gateProgress reads the files to run and the files done from a ci-suite log; a timeout names mode and files done / total', async () => {
   assert.deepEqual(gateProgress('ci-suite: 3 test file(s) to run\nci-suite: done tests/a.test.mjs\nci-suite: done tests/b.test.mjs\n'), { files: 3, done: 2 });
   assert.deepEqual(gateProgress('no suite here'), { files: null, done: null });

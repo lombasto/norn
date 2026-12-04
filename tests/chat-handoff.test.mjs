@@ -284,7 +284,7 @@ test('C5 settings live through the dashboard: a Settings save changes the next c
 });
 
 // ---------- the cost line ----------
-test('C5 cost: per-turn tokens (never the repeated per-message usage), per-process cumulative cost as deltas, ~ weekly % from the calibration', () => {
+test('C5 cost: per-turn tokens (never the repeated per-message usage), per-process cumulative cost as deltas, ~ weekly % = list-price $ at the process model / the calibration', () => {
   const day = '2026-11-13';
   const u = (r, w = 0) => ({ input: 10, cache_read: r, cache_write: w, output: 5 });
   const L = [
@@ -293,13 +293,16 @@ test('C5 cost: per-turn tokens (never the repeated per-message usage), per-proce
     { ts: `${day}T08:00:01Z`, kind: 'usage', ctx: 50000 }, { ts: `${day}T08:00:01Z`, kind: 'usage', ctx: 50000 },   // one call, two lines
     { ts: `${day}T08:00:02Z`, kind: 'turn', cost_usd: 0.01, usage: u(40000, 10000) },
     { ts: `${day}T08:05:00Z`, kind: 'turn', cost_usd: 0.03, usage: u(60000) },   // cumulative: this turn cost 0.02
-    { ts: `${day}T09:00:00Z`, kind: 'stop', why: 'idle' }, { ts: `${day}T10:00:00Z`, kind: 'start' },
+    { ts: `${day}T09:00:00Z`, kind: 'stop', why: 'idle' }, { ts: `${day}T10:00:00Z`, kind: 'start', model: 'opus' },
+    { ts: `${day}T10:00:01Z`, kind: 'session', model: 'claude-fable-5-2' },   // the resolved model prices this process's turns
     { ts: `${day}T10:00:02Z`, kind: 'turn', cost_usd: 0.02, usage: u(20000) }];   // a new process: its own total
-  const c = chatCost(L, { day, perPct: 1e6 });
+  const c = chatCost(L, { day, perPct: 0.5 });
   assert.equal(c.turns, 3);
   assert.equal(c.tokens, (10 + 40000 + 10000 + 5) + (10 + 60000 + 5) + (10 + 20000 + 5));
   assert.equal(Math.round(c.usd * 1000) / 1000, 0.05);
-  assert.equal(c.weekly_pct, (40000 + 60000 + 20000) / 1e6);
+  // no model = the default (Opus 5.5: $4 in, $20 out, $0.2 cache read, 1-h cache write 2 x input), then Fable 5.2 ($8 / $40 / $0.2), per M
+  const opus = (10 * 4 + 5 * 20 + 40000 * 0.2 + 10000 * 8) + (10 * 4 + 5 * 20 + 60000 * 0.2), fable = 10 * 8 + 5 * 40 + 20000 * 0.2;
+  assert.equal(Math.round(c.weekly_pct * 1e9), Math.round((opus + fable) / 1e6 / 0.5 * 1e9));
   assert.equal(c.estimate, true);
   assert.equal(chatCost(L, { day }).weekly_pct, null, 'no calibration: no %');
   const html = renderHome({ project: 'p', status: { cost: { ...c, weekly_pct: 0.12 } }, events: [] }, { now: Date.parse(`${day}T12:00:00Z`) });

@@ -298,6 +298,18 @@ test('a quick check of 0 checks with merge.gate.cmd set: the declared gate runs 
   }
 });
 
+// hand-landing G2: the Sappers gate needs SAPPERS_GPU_LOCK; the landing dropped merge.gate.env, so it went into the cmd as `set ... &&`
+test('the declared gate runs with merge.gate.env: the command sees the variable', async () => {
+  const f = fixture([['feat/r', { 'src/lib.rs': 'pub fn r() {}\n' }]]), x = { ...fakeCli(), ...fakeGh() };
+  const gate = path.join(f.t, 'gate.cjs');
+  fs.writeFileSync(gate, `console.log('NORN_T_GATE_VAR=' + process.env.NORN_T_GATE_VAR); process.exit(process.env.NORN_T_GATE_VAR === 'lock-1' ? 0 : 1);\n`);
+  f.project.merge = { gate: { cmd: `node "${fwd(gate)}"`, env: { NORN_T_GATE_VAR: 'lock-1' } } };
+  const r = await pass(f, x);
+  assert.match(fs.readFileSync(path.join(f.state, 'mq', 'land', 'DLV-1-declared-gate.log'), 'utf8'), /NORN_T_GATE_VAR=lock-1/);
+  assert.deepEqual(r.land.landed, ['DLV-1'], r.why);
+  assert.deepEqual(x.calls.filter(c => c[0] === 'run'), [], 'no MERGE queued');
+});
+
 test('a STOPPED run\'s commits, then a no-commit DONE run on the lane: not landed (kind not-done), no PR', async () => {
   const f = fixture([['feat/s', { 'engine/s.mjs': 'export const s = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
   const wt = path.join(f.t, 'wt-s'), head = f.tips['feat/s'];

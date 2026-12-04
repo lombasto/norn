@@ -126,10 +126,10 @@ test('lane output: code -> a PR to the repo, linked to the newest deliverable\'s
   const row = (id, state, pr) => ({ id, state, repo: 'C:/repos/norn-public', lane: 'lane-purpose', pr });
   assert.deepEqual(laneOutput('build', { deliverables: [] }), { kind: 'code', text: 'code → PR to the repo', href: null });
   assert.deepEqual(laneOutput('build', { deliverables: [row('DLV-20', 'done', null)] }), { kind: 'code', text: 'code → PR to norn-public', href: null });
-  assert.deepEqual(laneOutput('build', { deliverables: [row('DLV-3', 'merged', null), row('DLV-20', 'done', { url: 'https://github.com/lombasto/norn/pull/18', number: 18 })] }),
-    { kind: 'code', text: 'code → PR to lombasto/norn', href: 'https://github.com/lombasto/norn/pull/18' }, 'the newest deliverable');
-  assert.deepEqual(laneOutput('bug fix', { deliverables: [row('DLV-20', 'merged', { url: 'https://github.com/lombasto/norn/pull/18', number: 18 })] }),
-    { kind: 'code', text: 'code → PR to lombasto/norn', href: 'https://github.com/lombasto/norn/pull/18' }, 'merged or open: the same words');
+  assert.deepEqual(laneOutput('build', { deliverables: [row('DLV-3', 'merged', null), row('DLV-20', 'done', { url: 'https://github.com/kestrel/prism/pull/18', number: 18 })] }),
+    { kind: 'code', text: 'code → PR to kestrel/prism', href: 'https://github.com/kestrel/prism/pull/18' }, 'the newest deliverable');
+  assert.deepEqual(laneOutput('bug fix', { deliverables: [row('DLV-20', 'merged', { url: 'https://github.com/kestrel/prism/pull/18', number: 18 })] }),
+    { kind: 'code', text: 'code → PR to kestrel/prism', href: 'https://github.com/kestrel/prism/pull/18' }, 'merged or open: the same words');
   assert.deepEqual(laneOutput('design', { notes: 'state/norn/notes/dwarves/' }),
     { kind: 'documents', text: 'documents → state/norn/notes/dwarves/ (not in git; backed up only if the ledger is on)', href: null });
   assert.equal(laneOutput('check-in', {}), null);

@@ -67,14 +67,15 @@ const runAt = (id, cr) => ({ id, kind: 'run', state: 'exited', created: '2026-11
   data: { kind: 'worker', executor: 'claude', lane: 'gen' }, end: { usage: u(cr) }, history: [{ ev: 'start', ts: '2026-11-08T10:00:00Z' }] });
 
 test('costRollup: headline = account % since the reset, lanes stay runs, outside runs = account - runs; clamped with the raw delta', () => {
-  const o = { now: NOWR, days: 7, cacheRPerPct: 1000, resetAt: '2026-11-04T14:00:00.000Z' };
-  const acct = cr => ({ provider: 'claude', cache_read: cr, messages: 3, files: 2, at: '2026-11-08T11:59:00.000Z', age_s: 60 });
-  const r = costRollup([runAt('RUN-1', 3000)], { ...o, account: acct(5000) });
-  assert.deepEqual([r.headline.source, r.headline.pct], ['account', 5]);
-  assert.equal(r.totals.claude.pct, 3, 'runs total unchanged'); assert.equal(r.rows[0].pct, 3, 'lane rows stay runs');
-  assert.deepEqual([r.account.pct, r.account.outside.cache_read, r.account.outside.pct, r.account.outside.raw_pct, r.account.outside.clamped], [5, 2000, 2, 2, false]);
-  const neg = costRollup([runAt('RUN-1', 3000)], { ...o, account: acct(2500) });
-  assert.deepEqual([neg.account.outside.pct, neg.account.outside.raw_pct, neg.account.outside.clamped], [0, -0.5, true]);
-  const na = costRollup([runAt('RUN-1', 3000)], o);
-  assert.deepEqual([na.headline.source, na.headline.pct, na.account], ['runs', 3, null], 'no account source: account n/a, the runs headline');
+  // list $: the run's end usage and the account at the default model (Opus 5.5, $0.2 / M cache reads); $2 per 1 %
+  const o = { now: NOWR, days: 7, usdPerPct: 2, resetAt: '2026-11-04T14:00:00.000Z' }, r6 = x => Math.round(x * 1e6) / 1e6;
+  const acct = cr => ({ provider: 'claude', cache_read: cr, usd: cr * 0.2 / 1e6, messages: 3, files: 2, at: '2026-11-08T11:59:00.000Z', age_s: 60 });
+  const r = costRollup([runAt('RUN-1', 30e6)], { ...o, account: acct(50e6) });
+  assert.deepEqual([r.headline.source, r6(r.headline.pct)], ['account', 5]);
+  assert.equal(r6(r.totals.claude.pct), 3, 'runs total unchanged'); assert.equal(r6(r.rows[0].pct), 3, 'lane rows stay runs');
+  assert.deepEqual([r6(r.account.pct), r6(r.account.outside.usd), r6(r.account.outside.pct), r6(r.account.outside.raw_pct), r.account.outside.clamped], [5, 4, 2, 2, false]);
+  const neg = costRollup([runAt('RUN-1', 30e6)], { ...o, account: acct(25e6) });
+  assert.deepEqual([neg.account.outside.pct, r6(neg.account.outside.raw_pct), neg.account.outside.clamped], [0, -0.5, true]);
+  const na = costRollup([runAt('RUN-1', 30e6)], o);
+  assert.deepEqual([na.headline.source, r6(na.headline.pct), na.account], ['runs', 3, null], 'no account source: account n/a, the runs headline');
 });

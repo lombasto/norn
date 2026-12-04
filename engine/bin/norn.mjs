@@ -17,7 +17,7 @@ import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
 import { timeServer, timeProcess } from '../lib/codetime.mjs';
 import { sessionProcess, inSession } from '../lib/codetimerun.mjs';
-import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, migratePlaces } from '../lib/migrate.mjs';
+import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, migratePlaces, migrateBudgetPriced, CACHE_READ_CALIB } from '../lib/migrate.mjs';
 import { storedFindings } from '../lib/advisory.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
@@ -53,8 +53,8 @@ import { presetExe } from '../lib/presets.mjs';
 import { capsMatrix, formatCapsMatrix } from '../lib/harness/index.mjs';
 import { openLimits, limitKey } from '../lib/limitgate.mjs';
 import { runProbe } from '../lib/probe.mjs';
-import { writeStatus, roadItems, weeklyEstimate, accountCacheR, crTotal } from '../lib/status.mjs';
-import { weekStart, parseReset, runsTotal } from '../lib/cost.mjs';
+import { writeStatus, roadItems, weeklyEstimate, perPctFrom } from '../lib/status.mjs';
+import { runsTotal } from '../lib/cost.mjs';
 import { digest, tryDigest } from '../lib/digest.mjs';
 import { running } from '../lib/procs.mjs';
 import { projectOverlap, overlapOn, overlapText } from '../lib/overlap.mjs';
@@ -70,7 +70,7 @@ import { installPlan, applyPlan, FAMILIES } from '../lib/harness.mjs';
 import { writeDash, clearDash, dashRestart, DashError } from '../lib/dashlive.mjs';
 import { remoteSetup, remoteOff } from '../lib/remote.mjs';
 import { fwd } from '../lib/config.mjs';
-import { liveFile } from '../lib/liveusage.mjs';
+import { liveFile, readLive } from '../lib/liveusage.mjs';
 import { newLane, lanePaths, LaneError } from '../lib/lanenew.mjs';
 import { renderMergeBrief, shotsMode, briefMarker } from '../lib/mergebrief.mjs';
 import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdAutoMerge, lastPrUrl } from '../lib/mergeland.mjs';
@@ -299,14 +299,14 @@ function answerEach(state, f, pos, by, vpaths, out, err) {
   return 0;
 }
 
-const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]';
+const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]\n       norn migrate --budget-priced [--budget F] [--machine F] [--dry-run]    (usage-priced S1: the budget\'s cache-read calibration cacheR_per_pct -> usd_per_pct, list-price $ per 1 %: the stored ratio x the $ per cache read of its reading\'s week; the tick runs it once too)';
 function migrateCmd(argv, env, out, err) {
   const f = {};
   try {
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i], name = a.replace(/^--/, '');
-      if (name === 'dry-run' || name === 'run-base' || name === 'places') { f[name] = true; continue; }
-      if (!a.startsWith('--') || !['src', 'decisions', 'state', 'budget-out', 'project-out', 'project', 'now', 'machine'].includes(name)) throw new MigrationError(`unknown argument ${a}`);
+      if (name === 'dry-run' || name === 'run-base' || name === 'places' || name === 'budget-priced') { f[name] = true; continue; }
+      if (!a.startsWith('--') || !['src', 'decisions', 'state', 'budget-out', 'project-out', 'project', 'now', 'machine', 'budget'].includes(name)) throw new MigrationError(`unknown argument ${a}`);
       if (i + 1 >= argv.length) throw new MigrationError(`${a} needs a value`);
       f[name] = argv[++i];
     }
@@ -331,6 +331,14 @@ function migrateCmd(argv, env, out, err) {
       out(`run-base: ${plan.length} run${plan.length === 1 ? '' : 's'}${f['dry-run'] ? ' would get' : ' got'} a start commit`);
       return 0;
     }
+    if (f['budget-priced']) {   // usage-priced S1: local/budget.json off the cache-read calibration (the tick runs it once too)
+      const other = Object.keys(f).filter(k => !['budget-priced', 'dry-run', 'budget', 'machine'].includes(k));
+      if (other.length) throw new MigrationError(`--${other[0]} is not a --budget-priced flag`);
+      const m = machineOf({ budget: f.budget, machine: f.machine }, env);
+      for (const l of migrateBudgetPriced(fwd(m.budgetFile), spendSources(m, env), { dryRun: !!f['dry-run'] })) out(l);
+      return 0;
+    }
+    if (f.budget) throw new MigrationError('--budget goes with --budget-priced');
     if (!f.src) {   // no --src: the machine file (default <META_ROOT>/local/machine.json)
       const other = Object.keys(f).filter(k => !['machine', 'dry-run'].includes(k));
       if (other.length) throw new MigrationError(`--${other[0]} needs --src`);
@@ -477,6 +485,9 @@ function pickProject(flags, env) {
   const reg = registeredProjects(env);
   return reg.length === 1 ? reg[0].config : null;
 }
+// hand-landing G3: verbs that need a project (deliverables, mergeq) take --project / META_PROJECT as a name or a path, as rec does;
+// unlike where() none named is no project (never the only registered one: --state alone stays an error there)
+const namedProject = (flags, env) => (flags.project || env.META_PROJECT ? pickProject({ project: flags.project || env.META_PROJECT }, env) : null);
 const noProjectHint = env => { const n = registeredProjects(env).map(p => p.name); return n.length ? ` (registered: ${n.join(', ')})` : ' (none registered: norn project new --root <repo>)'; };
 // test-diet S1: `norn tests run` inside a run with no --project / --state: the run's own state and project (its spec's ctx_from, whose
 // policy.tests applies) - a worker on a machine with several projects registered names neither, and must not need to
@@ -769,6 +780,8 @@ function machineOf(flags, env) {
     budget: fs.existsSync(bf) ? JSON.parse(fs.readFileSync(bf, 'utf8').replace(/^﻿/, '')) : {} };
 }
 const projectsDirOf = (machine, env) => machine?.claude?.projects_dir || path.join(env.CLAUDE_CONFIG_DIR || path.join(env.USERPROFILE || env.HOME || '', '.claude'), 'projects');
+// usage-priced S1: the sources the priced spend sums (status.accountSpend) - transcripts, check-in / chat result jsons, the imported node runs
+const spendSources = (m, env) => ({ projectsDir: projectsDirOf(m.machine, env), usageJson: m.machine?.usage || {}, stateRoot: path.join(m.root, 'state'), env });
 // outside-kills S1 (DEC-a-928): a CLI command never fills the queue in its own process tree. A check-in that killed its norn command mid-fill
 // (`timeout 40`, TaskStop: both tree kills) took the supervisors that fill had just started with it (RUN-786, RUN-825). The fill runs in a
 // detached `norn fill` outside the caller's tree and job (jobguard spawn; elsewhere its own session) and the command returns at once; a
@@ -817,6 +830,12 @@ function s5Cmd(argv, env, out, err) {
         const ms = Date.parse(flags.at) + 2000 - Date.now();
         if (!Number.isFinite(ms)) throw new RunError(`--at needs an ISO time (got ${flags.at})`);
         if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(ms, 3600e3));
+      }
+      // usage-priced S1: a budget still on the cache-read calibration is migrated once (usd_per_pct: the stored ratio priced at its reading's window), so the
+      // merge never leaves it unmeasured; a failed derivation is said every tick, the file as it was, until norn calib sets the key
+      if (Object.hasOwn(m.budget, CACHE_READ_CALIB)) {
+        try { for (const l of migrateBudgetPriced(m.budgetFile, spendSources(m, env))) out(`tick: ${l}`); m.budget = machineOf(flags, env).budget; }
+        catch (e) { err(`tick: budget migration failed: ${e.message}`); }
       }
       let code = 0;
       const flushes = [];
@@ -1105,41 +1124,41 @@ function billingCmd(argv, env, out, err) {
   }
 }
 
-// ---------- META-USAGE-WEEK: norn calib --pct N [--at <ISO UTC>] [--budget F] (an owner's claude.ai weekly reading -> the budget) ----------
-const CALIB_USAGE = 'usage: norn calib --pct N (0-100) [--at <YYYY-MM-DDTHH:MMZ>, default now] [--budget F] [--machine F]    (records an owner\'s claude.ai weekly reading: calib_time_utc + calib_pct; N >= 10 re-derives cacheR_per_pct from the week start; appends usage/CALIB.txt when it exists)';
+// ---------- META-USAGE-WEEK: norn calib [--pct N] [--at <ISO UTC>] [--budget F] (a weekly reading -> the budget) ----------
+// usage-priced S1: the reading re-derives usd_per_pct (list-price $ per 1 %: the priced spend STATUS sums, accountSpend, over
+// [week start, the reading) / its %). With no --pct the reading is Claude Code's own (liveusage.readLive, under 30 min old: DEC-a-882).
+const CALIB_USAGE = 'usage: norn calib [--pct N (0-100)] [--at <YYYY-MM-DDTHH:MMZ>, default now] [--budget F] [--machine F]    (records a weekly reading: calib_time_utc + calib_pct - the owner\'s claude.ai reading, or with no --pct Claude Code\'s live one (local/live-usage.json, under 30 min old); N >= 10 re-derives usd_per_pct, list-price $ per 1 %, from the week start; appends usage/CALIB.txt when it exists)';
 function calibCmd(argv, env, out, err) {
   try {
-    const f = h1Flags(argv, ['pct', 'at', 'budget', 'machine']);
-    if (f.pct === undefined) throw new Usage('--pct is required', null);
-    if (!/^\d+(\.\d+)?$/.test(f.pct) || Number(f.pct) > 100) throw new Usage(`--pct must be a number 0-100 (got ${f.pct})`, null);
-    const pct = Number(f.pct), now = Date.now();
-    const at = f.at ?? new Date(now).toISOString().slice(0, 16) + 'Z', atMs = Date.parse(at);
+    const f = h1Flags(argv, ['pct', 'at', 'budget', 'machine']), now = Date.now();
+    const live = f.pct === undefined ? readLive(liveFile(metaRoot(env)), 30, now) : null;
+    if (f.pct === undefined && !live) throw new Usage('--pct is required: no live reading under 30 min old (local/live-usage.json)', null);
+    if (live && f.at !== undefined) throw new Usage('--at goes with --pct: the live reading carries its own time', null);
+    if (!live && (!/^\d+(\.\d+)?$/.test(f.pct) || Number(f.pct) > 100)) throw new Usage(`--pct must be a number 0-100 (got ${f.pct})`, null);
+    const pct = live ? live.seven_day_pct : Number(f.pct), src = live ? 'live reading' : 'owner reports';
+    const at = live ? live.at_utc.slice(0, 19) + 'Z' : f.at ?? new Date(now).toISOString().slice(0, 16) + 'Z', atMs = Date.parse(at);
     if (!Number.isFinite(atMs) || atMs > now + 60000) throw new Usage(`--at must be a past UTC instant YYYY-MM-DDTHH:MMZ (got ${at})`, null);
     const m = machineOf({ budget: f.budget, machine: f.machine }, env);
     // + the node runs imported under the state root (META-GTP-FED-2 piece 2): the same sources the status sums
-    const o = { budget: m.budget, projectsDir: projectsDirOf(m.machine, env), usageJson: m.machine?.usage || {}, stateRoot: path.join(metaRoot(env), 'state') };
-    const changes = { calib_time_utc: at, calib_pct: pct }, old = m.budget.cacheR_per_pct;
-    const resetIso = parseReset(m.budget.reset), ws = resetIso ? weekStart(Date.parse(resetIso), atMs) : null;
-    let sinceWeek = null;
-    if (pct >= 10) {   // the same cacheR the status sums (accountCacheR), over [week start, --at)
-      if (ws === null) throw new Usage(`the budget has no valid reset (${m.budget.reset ?? 'none'}): cannot re-derive cacheR_per_pct`, null);
-      sinceWeek = crTotal(accountCacheR(o, ws)) - crTotal(accountCacheR(o, atMs));
-      changes.cacheR_per_pct = Math.round(sinceWeek / pct);
-    }
+    const o = { budget: m.budget, ...spendSources(m, env) };
+    const changes = { calib_time_utc: at, calib_pct: pct }, old = m.budget.usd_per_pct;
+    const d = pct >= 10 ? perPctFrom(o, m.budget, atMs, pct) : null;   // the same priced spend the status sums, over [week start, the reading)
+    if (d?.error) throw new Usage(d.error, null);
+    if (d) changes.usd_per_pct = d.usd_per_pct;
     let updated;
     try { updated = applySettings(merged(m.budget, {}), floorChanges(merged(m.budget, {}), changes).changes); } catch (e) { if (e.status === 400) throw new Usage(e.message, null); throw e; }   // the policy rows, as the dash Settings save
     writeBudget(m.budgetFile, m.budget, updated);
-    const B = { ...m.budget, ...split(updated).budget }, n0 = x => Number(x).toLocaleString('en-US');
-    const est = weeklyEstimate({ ...o, budget: B }, new Date(now));
-    const perLine = pct >= 10 ? `cacheR_per_pct ${n0(old)} -> ${n0(B.cacheR_per_pct)} (cacheR ${n0(Math.round(sinceWeek / 1e5) / 10)}M since the week start ${new Date(ws).toISOString().slice(0, 16)}Z / ${pct} %)`
-      : `cacheR_per_pct ${n0(old)} kept (under 10 %: too little data to re-derive)`;
+    const B = { ...m.budget, ...split(updated).budget }, usd = x => (typeof x === 'number' && Number.isFinite(x) ? `$${x.toLocaleString('en-US', { maximumFractionDigits: 4 })}` : 'unset');
+    const est = weeklyEstimate({ ...o, budget: B, live: null }, new Date(now));   // the reading just recorded is the calibration point
+    const perLine = d ? `usd_per_pct ${usd(old)} -> ${usd(B.usd_per_pct)} (${usd(Math.round(d.usd * 100) / 100)} list price since the week start ${new Date(d.weekStartMs).toISOString().slice(0, 16)}Z / ${pct} %)`
+      : `usd_per_pct ${usd(old)} kept (under 10 %: too little data to re-derive)`;
     const cf = path.join(m.root, 'usage', 'CALIB.txt');
     if (fs.existsSync(cf)) {
       const txt = fs.readFileSync(cf, 'utf8'), n = Math.max(0, ...[...txt.matchAll(/^CALIBRATION (\d+) /gm)].map(x => Number(x[1]))) + 1;
-      fs.appendFileSync(cf, `${txt.endsWith('\n') || !txt ? '' : '\n'}\nCALIBRATION ${n} ${at}: owner reports ${pct}% weekly (norn calib; next reset ${est.next ? est.next.slice(0, 16) + 'Z' : '?'}). ${perLine}.\n`);
+      fs.appendFileSync(cf, `${txt.endsWith('\n') || !txt ? '' : '\n'}\nCALIBRATION ${n} ${at}: ${src} ${pct}% weekly (norn calib; next reset ${est.next ? est.next.slice(0, 16) + 'Z' : '?'}). ${perLine}.\n`);
       out(`${cf}: CALIBRATION ${n} appended`);
     }
-    out(`calib ${m.budgetFile}: calib_time_utc ${at}, calib_pct ${pct} %; ${perLine}`);
+    out(`calib ${m.budgetFile}: calib_time_utc ${at}, calib_pct ${pct} % (${src}); ${perLine}`);
     out(`estimated weekly now ~${est.weekly.toFixed(1)} % (${est.inWeek ? `calib ${pct} %` : 'new week: base 0 %'})`);
     return 0;
   } catch (e) {
@@ -1393,7 +1412,7 @@ function askCmd(argv, env, out, err) {
 }
 
 // ---------- norn deliverables (DELIVERABLES-SPEC 6): done work followed to main / the install, any harness ----------
-const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | backfill [--apply [--all | --only b1,b2]] [--json] | accept DLV-n --tip <sha> [--why W] | refuse DLV-n --why W [--tip <sha>] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] | recheck [--dry]    [--project F] [--state D] [--as role]';
+const DLV_USAGE = 'norn deliverables [--due | --resolve | --all] [--json] | backfill [--apply [--all | --only b1,b2]] [--json] | accept DLV-n --tip <sha> [--why W] | refuse DLV-n --why W [--tip <sha>] | park DLV-n --why W | unpark DLV-n | supersede DLV-n --by <DLV-m | commit sha> --why W | drop DLV-n --why W | revert DLV-n --commit <sha> --why W | ask DLV-n | resolve DLV-n [--executor E] [--dry] | recheck [--dry]    [--project <name | project.json>] [--state D] [--as role]';
 const DLV_FLAGS = ['project', 'state', 'as', 'why', 'by', 'commit', 'tip', 'only', 'executor', 'json!', 'all!', 'due!', 'apply!', 'resolve!', 'dry!'];
 function deliverablesCmd(argv, env, out, err) {
   try {
@@ -1407,8 +1426,8 @@ function deliverablesCmd(argv, env, out, err) {
       if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
       flags[a.slice(2)] = argv[++i];
     }
-    const pf = flags.project || env.META_PROJECT || null;
-    if (!pf) throw new RunError('no project: pass --project <project.json> or set META_PROJECT (the deliverables repo is project config)');
+    const pf = namedProject(flags, env);
+    if (!pf) throw new RunError('no project: pass --project <name | project.json> or set META_PROJECT (the deliverables repo is project config)');
     const project = loadProject(pf);
     const state = flags.state || project.state;
     const [sub, id, ...more] = pos;
@@ -1872,7 +1891,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
 // ---------- META-GTP-DAG piece 3: norn ready - every queued run, ready | blocked + its unmet terms (the fill's own walk, dry; read-only) ----------
 const READY_USAGE = 'norn ready [--json] [--project F | --state D] [--locks D]';
 // ---------- META-GTP-MERGEQ: norn mergeq - the merge queue (MR score order; code only, no LLM) ----------
-const MQ_USAGE = 'norn mergeq [--json] [--update | --run | --batching on|off --why W] [--project F] [--state D] [--locks D]    (DONE-not-merged deliverables in Gas Town MR-score order: score, priority, gate kind door | batch | stage, merge rehearsal, behind, target; --update merges main into every idle branch behind it and pushes - never a force-push; --run = --update + one batch where merge.gate.fast: build mq/batch-<n>, gate, retry once, bisect, the MERGE brief / fix ask; else the mechanical landing: merge the top clean pushed row in a merge worktree, run the quick check (syntax + its changed test files), open its PR - a conflict, red check or slop block queues its MERGE run; --batching = the kill switch)';
+const MQ_USAGE = 'norn mergeq [--json] [--update | --run | --batching on|off --why W] [--project <name | project.json>] [--state D] [--locks D]    (DONE-not-merged deliverables in Gas Town MR-score order: score, priority, gate kind door | batch | stage, merge rehearsal, behind, target; --update merges main into every idle branch behind it and pushes - never a force-push; --run = --update + one batch where merge.gate.fast: build mq/batch-<n>, gate, retry once, bisect, the MERGE brief / fix ask; else the mechanical landing: merge the top clean pushed row in a merge worktree, run the quick check (syntax + its changed test files), open its PR - a conflict, red check or slop block queues its MERGE run; --batching = the kill switch)';
 function mergeqCmd(argv, env, out, err) {
   try {
     const flags = {};
@@ -1883,8 +1902,8 @@ function mergeqCmd(argv, env, out, err) {
       if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
       flags[a.slice(2)] = argv[++i];
     }
-    const pf = flags.project || env.META_PROJECT || null;
-    if (!pf) throw new RunError('no project: pass --project <project.json> or set META_PROJECT');
+    const pf = namedProject(flags, env);
+    if (!pf) throw new RunError('no project: pass --project <name | project.json> or set META_PROJECT');
     const project = loadProject(pf);
     const state = flags.state || project.state;
     if (flags.batching) {   // the kill switch (piece 3): off with a why; on resets the unpinned count
@@ -3187,7 +3206,7 @@ function usageCmd(argv, env, out, err) {
     const now = flags.now ? Date.parse(flags.now) : Date.now();   // the caller's clock (tests pin it)
     if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
     const B = withDefaults(m.budget || {});
-    const u = usageWeek(targets.map(t => cvPart(t.project || {}, { state: t.state })), { now, week: !!flags.week, resetAt: B.reset, cacheRPerPct: B.cacheR_per_pct ?? null,
+    const u = usageWeek(targets.map(t => cvPart(t.project || {}, { state: t.state })), { now, week: !!flags.week, resetAt: B.reset, usdPerPct: B.usd_per_pct ?? null,
       projectsDir: projectsDirOf(m.machine, env), codexDir: path.join(env.USERPROFILE || env.HOME || '', '.codex', 'sessions'), sources: !!flags.sources, lean: true });
     out(flags.json ? JSON.stringify(u, null, 1) : formatUsageWeek(u));
     return 0;
@@ -3523,7 +3542,7 @@ const CV_FLAGS = ['by', 'since', 'json!', 'project', 'state', 'machine', 'budget
 /** The CV of the given state(s): o { projects: [{ project, state }] } + the machine's budget calibration and transcript roots. */
 function cvOf(targets, { m, env, by, days }) {
   const parts = targets.map(t => cvPart(t.project || {}, { state: t.state }));
-  return cv(parts, { by, days, cacheRPerPct: m.budget.cacheR_per_pct ?? null, projectsDir: projectsDirOf(m.machine, env),
+  return cv(parts, { by, days, usdPerPct: m.budget.usd_per_pct ?? null, projectsDir: projectsDirOf(m.machine, env),
     codexDir: path.join(env.USERPROFILE || env.HOME || '', '.codex', 'sessions') });
 }
 function cvCmd(argv, env, out, err) {

@@ -13,19 +13,19 @@ import { weekStart } from '../engine/lib/cost.mjs';
 
 const getter = f => async r => { const x = await f.get(r); if (x.status !== 200) throw new Error(`${r} -> ${x.status} ${x.data.error}`); return x.data; };
 
-test('/api/usage: per-run rows from the fixture transcripts + rollout, weighted % via the budget calibration, cached one tick', async () => {
+test('/api/usage: per-run rows from the fixture transcripts + rollout, list-price % via the budget calibration, cached one tick', async () => {
   const f = await fixture();
   try {
     const a = await f.get('/api/usage?project=kestrel');
     assert.equal(a.status, 200);
     assert.equal(a.data.parts.length, 1);
     const p = a.data.parts[0];
-    assert.equal(p.project, 'kestrel'); assert.equal(p.days, 7); assert.equal(p.calib.cacheR_per_pct, 40900000);
+    assert.equal(p.project, 'kestrel'); assert.equal(p.days, 7); assert.equal(p.calib.usd_per_pct, 8.18);
     assert.equal(p.window, 'week', 'the budget reset sets the headline window'); assert.equal(p.since, new Date(weekStart(Date.parse('2026-11-04T08:00'), Date.parse(p.now))).toISOString());
     const seabed = p.rows.find(r => r.lane === 'seabed');
     assert.equal(seabed.family, 'claude'); assert.equal(seabed.runs, 1);
     assert.ok(seabed.cache_read > 0 && seabed.output > 0, 'the stopped run without a final usage counts its transcript');
-    assert.ok(seabed.pct > 0 && Math.abs(p.totals.claude.pct - p.totals.claude.cache_read / 40900000) < 1e-12);
+    assert.ok(seabed.pct > 0 && Math.abs(p.totals.claude.pct - p.totals.claude.usd / 8.18) < 1e-12);
     const render = p.rows.find(r => r.lane === 'render');
     assert.deepEqual([render.family, render.executor, render.running, render.pct], ['codex', 'codex-sol', 1, null]);
     assert.equal(render.tokens, 60559, 'Codex: the live rollout total');
@@ -54,12 +54,12 @@ test('Spend page: one screen (tiles, top 5, the check-ins line), the drawer view
     const html = [page, ...VIEWS.map(([sub]) => view(sub))].join('');
     for (const s of ['since the weekly reset', 'rolling 7 days', 'seabed', 'codex-sol', '% of week', 'per check-in, on average', 'check-ins per day', '1.4M cache read', '10k output']) assert.ok(html.includes(s), s);
     // SHIP-READY R1: the words for someone who never read the records - units and spans spelled out, no internal shorthand
-    for (const s of ['of your weekly Claude limit', 'cache-read tokens = 1 % of your week', 'k = thousand, M = million tokens', 'cache read (stored context re-read on every turn']) assert.ok(html.includes(s), s);
-    for (const s of ['heartbeat', 'roll-up', 'grok', 'tok<', 'own-account', 'transcripts root', 'tokens / tick', 'ticks / day', '~plan', 'cache create', 'cacheR_per_pct']) assert.ok(!html.includes(s), 'jargon left: ' + s);
+    for (const s of ['of your weekly Claude limit', 'at list price = 1 % of your week', 'k = thousand, M = million tokens', 'cache read (stored context re-read on every turn']) assert.ok(html.includes(s), s);
+    for (const s of ['heartbeat', 'roll-up', 'grok', 'tok<', 'own-account', 'transcripts root', 'tokens / tick', 'ticks / day', '~plan', 'cache create', 'usd_per_pct']) assert.ok(!html.includes(s), 'jargon left: ' + s);
     assert.doesNotMatch(html, /\b1 runs\b/, 'one run is "1 run"');
     // NAME-W2 item 5: no calibration = the headline says what to do; no '- of week', no 'unknown'
     const raw = await loadTab('spend', 'kestrel', get), part = raw.parts[0];
-    const nc = { ...raw, parts: [{ ...part, account: null, headline: { ...(part.headline || {}), pct: null }, calib: { ...part.calib, cacheR_per_pct: null },
+    const nc = { ...raw, parts: [{ ...part, account: null, headline: { ...(part.headline || {}), pct: null }, calib: { ...part.calib, usd_per_pct: null },
       totals: { ...part.totals, claude: { ...part.totals.claude, pct: null, runs: 1 } }, secondary: { rolling: { days: 7, pct: null, runs: 1, cache_read: 0 }, last24h: { pct: null, runs: 1, cache_read: 0 } }, week: part.week && { ...part.week, totals: { ...part.week.totals, pct: null } } }] };
     const u = view(null, nc) + view('tokens', nc) + view('stage', nc);
     assert.ok(u.includes('Weekly share not known: set it in Settings > Usage calibration'), 'the uncalibrated headline');
@@ -97,7 +97,7 @@ test('/api/usage account headline (META-OPS-R3): never scanned inline - a backgr
     assert.ok(done.ok && done.files >= 1 && Number.isFinite(done.ms));
     const b = (await f.get('/api/usage?project=kestrel&days=6')).data, p = b.parts[0];
     assert.equal(p.headline.source, 'account');
-    assert.ok(p.account.cache_read >= 409000000 && Math.abs(p.headline.pct - p.account.cache_read / 40900000) < 1e-9);
+    assert.ok(p.account.cache_read >= 409000000 && p.account.usd >= 81.8 - 1e-9 && Math.abs(p.headline.pct - p.account.usd / 8.18) < 1e-9);
     assert.ok(Number.isFinite(p.account.age_s) && b.account_refresh.last.ok);
     const html = renderTab('spend', { ...b, sub: 'tokens' }, { project: 'kestrel' });
     for (const s of ['id="spend-account"', 'outside runs (interactive)', 'account, since the weekly reset', 'cache age']) assert.ok(html.includes(s), s);

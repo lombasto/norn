@@ -36,8 +36,8 @@ test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not
     await new Promise(r => setTimeout(r, 50)); t += MIN;
     assert.deepEqual(loopBreach(sw.evaluate()), [], '90 ms: no loop breach');
     assert.equal((await f.get('/api/strip?project=kestrel')).data.speed.state, 'ok');
-    // the 90 ms block leaves loop_over's window: on a loaded runner it measures over loop_over_ms, and its over count plus the 300 ms
-    // block's summed past loop_over_n (CI 47241142154: loop_over 4), so the 300 ms evaluation decides on its own block
+    // the 90 ms block leaves loop_over's window (a starved runner can run it late past loop_over_ms), so the 300 ms evaluation decides
+    // on its own block; CI 47241142154's and 47351483105's loop_over 4 was the histogram estimate (the loop_over test below)
     t += BUDGETS.process.loop_over_h * H;
 
     assert.equal((await f.get('/api/test/block?ms=300')).status, 200);
@@ -59,6 +59,24 @@ test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not
     assert.deepEqual(mine().map(r => r.ev), ['open', 'clear']);
     assert.equal((await f.get('/api/strip?project=kestrel')).data.speed.state, 'ok');
   } finally { await f.done(); }
+});
+
+// CI 47351483105 (Windows, loaded): the 300 ms block and one stall of the runner's own were loop_over 4 (limit 3). The count was an
+// estimate off the minute histogram's percentile ladder (its steps halve: 2 stalls in a few dozen ticks read as 4); a stall is one late
+// tick, counted once, the way a stall row is one
+test('loop_over counts each stall once: a 300 ms block and one 150 ms stall are 2, not over loop_over_n; 3 more are', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z');
+  const sw = speedwatch({ file: null, evalMs: 0, clock: () => t }), sleep = ms => new Promise(r => setTimeout(r, ms));
+  const block = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), over = () => sw.evaluate().find(v => v.budget === 'loop_over');
+  try {
+    await sleep(50); sw.evaluate(); t += BUDGETS.process.loop_over_h * H + MIN;   // start-up stalls leave the window
+    for (const ms of [300, 150]) { await sleep(20); block(ms); }
+    await sleep(20); t += MIN;
+    { const v = over(); assert.deepEqual([v.value, v.over], [2, false], JSON.stringify(v)); }
+    for (const ms of [150, 150, 150]) { await sleep(20); block(ms); }
+    await sleep(20); t += MIN;
+    { const v = over(); assert.deepEqual([v.value, v.over], [5, true], JSON.stringify(v)); }
+  } finally { await sw.stop(); }
 });
 
 test('a restarted dashboard reads its open breach back from dash-speed.jsonl', async () => {

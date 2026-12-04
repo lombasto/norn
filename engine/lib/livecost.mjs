@@ -23,16 +23,29 @@ export function priceOf(model, fallback = null) {
 }
 
 const n = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
-/** one API usage object (transcript message) at a model's price -> $ */
-export function usageUsd(u = {}, model, fallback = null) {
+/**
+ * THE priced-spend function (usage-priced S1, DEC-a-879): one API usage object x its model's list price per token type -> $ (input,
+ * output, cache read, 5-min and 1-h cache write, the long-prompt tier, fast mode). Every usage meter prices through it: the live $, the
+ * cost roll-up, STATUS's weekly estimate and the 2 h rate. aggregate: the usage sums many calls (a CLI final json, a run's end record):
+ * no message to judge the long-prompt tier by, so the base tier.
+ */
+export function usageUsd(u = {}, model, fallback = null, { aggregate = false } = {}) {
   const row = priceOf(model, fallback), M = 1e6, cw = n(u.cache_creation_input_tokens);
   const c5 = Math.min(cw, n(u.cache_creation?.ephemeral_5m_input_tokens)), c1 = cw - c5;   // no split = 1 h (the CLI's default)
   // the prompt counts input + cache reads + cache writes; exactly over.prompt_tokens is still the lower tier
-  const t = row.over && n(u.input_tokens) + n(u.cache_read_input_tokens) + cw > row.over.prompt_tokens ? row.over : row;
+  const t = !aggregate && row.over && n(u.input_tokens) + n(u.cache_read_input_tokens) + cw > row.over.prompt_tokens ? row.over : row;
   // fast: the caching multipliers apply on top of the fast input price (no fast cache-read price is published: scale it the same)
   const p = u.speed === 'fast' && row.fast ? { input: row.fast.input, output: row.fast.output, cache_read: t.cache_read * row.fast.input / t.input } : t;
   return (n(u.input_tokens) * p.input + n(u.output_tokens) * p.output + n(u.cache_read_input_tokens) * p.cache_read
     + c5 * p.input * PRICES.cache_write_5m_x + c1 * p.input * PRICES.cache_write_1h_x) / M;
+}
+/** a CLI final json (claude -p --output-format json: check-ins, dashboard chats) -> $: each modelUsage entry at its own model's price
+ *  (an aggregate); a json without modelUsage prices its usage at the default model (claude.json default) */
+export function resultUsd(j = {}) {
+  const mu = Object.entries(j.modelUsage || {}), speed = j.usage?.speed;
+  if (!mu.length) return usageUsd(j.usage || {}, PRICES.default, null, { aggregate: true });
+  return mu.reduce((s, [model, x]) => s + usageUsd({ input_tokens: x?.inputTokens, output_tokens: x?.outputTokens, cache_read_input_tokens: x?.cacheReadInputTokens,
+    cache_creation_input_tokens: x?.cacheCreationInputTokens, cache_creation: { ephemeral_5m_input_tokens: x?.cacheCreationEphemeral5mInputTokens }, speed }, model, null, { aggregate: true }), 0);
 }
 
 // ---------- the tail cache: key = file + the run's start (a resumed session's file holds the earlier run's lines: those are its own $) ----------

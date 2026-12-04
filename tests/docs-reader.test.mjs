@@ -211,6 +211,29 @@ test('the bar counts from the URL\'s line; a step in this file scrolls there; an
   assert.match(b, /id="doc-pinbar"/);
 });
 
+// S4: Contents = the section table; the head line = tokens, loads per day, tokens per day
+const SECT = { ...FILE, text: 'Intro.\n# Rules\n\nNever push to main.\n\n## State\n\nRun the tests.', lines: 8, ages: [[5, 8]],
+  sections: [{ line: 1, end: 1, depth: 0 }, { line: 2, end: 5, depth: 1 }, { line: 6, end: 8, depth: 2 }], loads_day: 3.71, tokens_day: 4578, turn1: { loaded: 26, runs: 30, days: 7 },
+  measures: { days: 9, covered_days: 9, transcripts: 12, git: true, sections: [[1, 10, 40, null], [2, 300, 3, 0], [6, 690, 5, 1]] } };
+test('S4: Contents is the section table - tokens, share, age, findings and the cold mark per section; "not measurable" with no path; the head line\'s loads', () => {
+  for (const src of [false, true]) {
+    const html = renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: 's1', picked: true, doc: SECT, src, parts_loading: false }, { project: 'kestrel' });
+    const toc = html.match(/<nav class="dtoc" id="doc-toc"[^]*?<\/nav>/)?.[0] ?? '';
+    const lis = [...toc.matchAll(/<li class="dsec">([^]*?)<\/li>/g)].map(m => m[1]);
+    assert.equal(lis.length, 3, `one row per section (${src ? 'Source' : 'Rendered'})`);
+    assert.match(lis[0], /href="#docl-1">before the first heading<\/a><span class="dsecm small mute">~10 · 1% · 40 d <span class="dsecnm"[^>]*>not measurable<\/span>/);
+    assert.match(lis[1], /class="toc1" href="#docl-2">Rules<\/a><span class="dsecm small mute">~300 · 30% · 3 d · <b>2 findings<\/b><\/span>/, 'A-1 and A-3 (line 3) are in Rules; warm: no mark');
+    assert.match(lis[2], /class="toc2" href="#docl-6">State<\/a>[^]*~690 · 69% · 5 d <span title="no commit on main and no run read or edited a path it names in 9 days \(the transcripts cover 9\)"><span class="chip warn">cold<\/span>/);
+    assert.match(toc, /cold: no commit on main and no run read or edited a path it names in 9 days/, 'the window, said once');
+    assert.match(html, /id="doc-loads" title="measured: in turn 1 of 26 of 30 runs in 7 days \(the load record\)">3\.71 loads a day · ~4\.6k tokens a day<\/span>/);
+  }
+  const est = renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: 's1', picked: true, doc: { ...SECT, turn1: undefined, measures: undefined }, parts_loading: false }, { project: 'kestrel' });
+  assert.match(est, /title="estimated: its load class x the sessions of the last 7 days">3\.71 loads a day · ~4\.6k tokens a day \(est\.\)/);
+  assert.match(est, /href="#docl-2">Rules<\/a><span class="dsecm small mute"><b>2 findings<\/b><\/span>/, 'not measured yet: the title and the findings only');
+  const nested = renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: 's1', picked: true, doc: { ...SECT, load: 'on-demand', class_from: 'measured', turn1: { loaded: 0, runs: 30, days: 7 } }, parts_loading: false }, { project: 'kestrel' });
+  assert.match(nested, /id="doc-class" title="from the load record: in turn 1 of 0 of 30 runs"><span class="chip[^"]*">on demand<\/span>/, 'a nested CLAUDE.md: its class from the measurement');
+});
+
 test('lightFind: a hover lights every element carrying the finding, in its colour; the next hover or none puts them out', () => {
   const el = f => { const cls = new Set(); return { cls, dataset: f ? { f } : {}, classList: { add: (...c) => c.forEach(x => cls.add(x)), remove: (...c) => c.forEach(x => cls.delete(x)) } }; };
   const els = [el('A-1 A-7'), el('A-7'), el('A-1'), el('A-77'), el(null)], seen = () => els.map(e => [...e.cls].sort().join(' '));
@@ -239,6 +262,11 @@ test('GET /api/docs: the grouped list from the one scan (pending at first); ?par
     assert.ok(findingsByLine(file.findings, file.lines, file.path).at.size > 0, 'a finding of the real scan sits beside its line');
     assert.equal(expandAges(file.ages).length, fileLines(file.text).length, 'every line has its own age from the scan');
     assert.ok(file.sections.length && file.sections.at(-1).end === fileLines(file.text).length, 'the sections cover the file');
+    assert.deepEqual(file.measures.sections.map(x => x[0]), file.sections.map(s => s.line), 'S4: the scan measured every section (by its first line)');
+    assert.ok(file.measures.sections.every(x => Number.isInteger(x[1]) && [0, 1, null].includes(x[3])) && file.measures.days === 14, 'tokens; cold 1 / 0 / null; the 14-day window');
+    assert.ok(Number.isFinite(file.loads_day) && Number.isFinite(file.tokens_day), 'the head line\'s loads and tokens per day');
+    const bytes = Buffer.byteLength(JSON.stringify((await get(`/api/docs?project=kestrel&part=file&file=${withF.key}`))));
+    assert.ok(bytes < 100 * 1024, `the file part stays within other (100 kB): ${bytes}`);
     const plan = (await get('/api/docs?project=kestrel&part=file&file=doc-0')).doc;
     assert.match(plan.text, /step one/); assert.equal(plan.paras[0].line, 1); assert.equal(plan.sections[0].line, 1);
     assert.equal((await f.get('/api/docs?project=kestrel&part=file&file=doc-1')).status, 404, 'a missing doc');

@@ -1,5 +1,5 @@
 // Cost per lane (META-OPS-R1, META-OVERVIEW-2026-11-08 #7): tokens by type per RUN and their roll-up per day / lane / stage /
-// executor, weighted to a %-of-week through the budget's calibration (cacheR_per_pct). Claude: an ended run counts its CLI final
+// executor, priced to a %-of-week through the budget's calibration (usd_per_pct: list-price $ per 1 %, usage-priced S1). Claude: an ended run counts its CLI final
 // usage (claude -p json, = its transcript sum), a running / killed / lost one its transcript (+ subagents), tailed incrementally.
 // Codex: totals only (rollout token_count live, end.tokens at the end) - its own plan, no Claude %. Providers bill their own
 // account. Node built-ins only; the transcript tail is the Runs page's (agents.mjs), the file finders the harness adapters'.
@@ -10,22 +10,26 @@ import { parseCodexLog } from './runs.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { usageUsd } from './livecost.mjs';
 
-// Price ratios to one cache read (Anthropic list pricing, every current Claude model: cache read 0.1x base input, 5-min cache
-// write 1.25x, 1-h cache write 2x, output 5x input). A cache write without the 5m / 1h split counts as 1 h (the CLI's default).
+// Price ratios to one cache read (cache read 0.1x base input, 5-min cache write 1.25x, 1-h cache write 2x, output 5x input), the same for
+// every model: the relative token-type weights the class cost (classcost.mjs) and the replay test (outreplay.mjs) rank by. No %-of-week
+// uses them: that is the priced spend (usd: each type x its model's list price, livecost.usageUsd). A write without the 5m / 1h split = 1 h.
 export const WEIGHTS = { cache_read: 1, cache_create_5m: 12.5, cache_create_1h: 20, input: 10, output: 50 };
-const TYPES = ['cache_read', 'cache_create', 'input', 'output'];
-const zero = () => ({ cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0 });
+const TYPES = ['cache_read', 'cache_create', 'input', 'output'], SUMS = [...TYPES, 'weighted', 'usd'];
+const zero = () => ({ cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, usd: 0 });
 const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
-const add = (a, b) => { for (const k of [...TYPES, 'weighted']) a[k] += b[k]; return a; };
+const add = (a, b) => { for (const k of SUMS) a[k] += b[k]; return a; };
 const sum4 = t => t.cache_read + t.cache_create + t.input + t.output;
 
-/** An API usage object (transcript message / CLI final json) -> { cache_read, cache_create, input, output, weighted }. */
-export function fromUsage(u = {}) {
+/** An API usage object (transcript message / CLI final json) on model -> { cache_read, cache_create, input, output, weighted, usd (list
+ *  price, livecost.usageUsd; aggregate: a sum of many calls, so no long-prompt tier) }. */
+export function fromUsage(u = {}, model, { aggregate = false } = {}) {
   const t = { cache_read: num(u.cache_read_input_tokens), cache_create: num(u.cache_creation_input_tokens), input: num(u.input_tokens), output: num(u.output_tokens) };
   const c5 = Math.min(t.cache_create, num(u.cache_creation?.ephemeral_5m_input_tokens));
   t.weighted = t.cache_read * WEIGHTS.cache_read + c5 * WEIGHTS.cache_create_5m + (t.cache_create - c5) * WEIGHTS.cache_create_1h
     + t.input * WEIGHTS.input + t.output * WEIGHTS.output;
+  t.usd = usageUsd(u, model, null, { aggregate });
   return t;
 }
 
@@ -36,7 +40,7 @@ function onAssistant(c, j) {
   const key = (m.id || '') + ':' + (j.requestId || '');
   if (c.seen.has(key)) return;
   c.seen.add(key);
-  add(c.sum, fromUsage(us));
+  add(c.sum, fromUsage(us, m.model));
 }
 function tailUsage(file, cache) {
   const k = COST_KEY + file, view = { get: () => cache.get(k), set: (_f, v) => cache.set(k, v) };
@@ -79,7 +83,8 @@ function measure(r, o, live) {
   }
   if (exe === 'grok') return NONE('grok');
   const family = d.kind === 'provider' ? 'provider' : 'claude';
-  if (!live && end.usage && 'cache_read_input_tokens' in end.usage) { const t = fromUsage(end.usage); return { family, src: 'end', tokens: t, total: sum4(t) }; }
+  // the end record keeps the CLI's summed usage and the model the run resolved to: priced at that model (its subagents' tokens too)
+  if (!live && end.usage && 'cache_read_input_tokens' in end.usage) { const t = fromUsage(end.usage, end.model ?? d.model, { aggregate: true }); return { family, src: 'end', tokens: t, total: sum4(t) }; }
   const file = runTranscript(r, o);
   const tu = file ? transcriptUsage(file, cache) : null;
   if (!tu) return NONE(family);
@@ -117,24 +122,24 @@ export function runsTotal(runs, o = {}) {
 }
 
 /**
- * The roll-up: o { now, days (rolling window), resetAt (budget weekly reset: the headline window is last reset -> now), cacheRPerPct (budget calibration), project, projectsDir, codexDir, cache, memo }.
- * rows: one per (day of start, lane, stage, executor) with runs / running / tokens by type / weighted / pct (Claude only).
- * %-of-week: the window's Claude cacheR / cacheR_per_pct (the calibration's own measure), shared out by price-weighted tokens.
+ * The roll-up: o { now, days (rolling window), resetAt (budget weekly reset: the headline window is last reset -> now), usdPerPct (budget calibration), project, projectsDir, codexDir, cache, memo }.
+ * rows: one per (day of start, lane, stage, executor) with runs / running / tokens by type / weighted / usd / pct (Claude only).
+ * %-of-week (usage-priced S1): a row's priced spend (usd: its tokens x their model's list price) / usd_per_pct, the calibration's own measure.
  */
 export function costRollup(items, o = {}) {
-  const t0 = process.hrtime.bigint(), now = o.now ?? Date.now(), days = o.days ?? 7, rollSince = now - days * DAY, perPct = o.cacheRPerPct || null;
+  const t0 = process.hrtime.bigint(), now = o.now ?? Date.now(), days = o.days ?? 7, rollSince = now - days * DAY, perPct = o.usdPerPct || null;
   const resetMs = typeof o.resetAt === 'number' ? o.resetAt : Date.parse(o.resetAt ?? ''), week = Number.isFinite(resetMs);
   const since = week ? weekStart(resetMs, now) : rollSince, winDays = week ? Math.max((now - since) / DAY, 1 / 24) : days;
   const stats = { bytesRead: 0 }, rows = new Map(), runs = items.filter(i => i.kind === 'run');
   const ck = { ticks: 0, sum: zero(), dur: [], last24h: { ticks: 0, ...zero() } };
-  const sec = { rolling: { days, since: new Date(rollSince).toISOString(), runs: 0, cache_read: 0 }, last24h: { runs: 0, cache_read: 0 } };
+  const sec = { rolling: { days, since: new Date(rollSince).toISOString(), runs: 0, cache_read: 0, usd: 0 }, last24h: { runs: 0, cache_read: 0, usd: 0 } };
   for (const r of runs) {
     const c = Date.parse(r.created);
     if (!(c >= Math.min(since, rollSince))) continue;
     const d = r.data || {}, u = usageOfRun(r, { ...o, stats });
-    if (u.family === 'claude' && u.tokens) {                                    // secondary rows: Claude cacheR, rolling N days + 24 h
-      if (c >= rollSince) { sec.rolling.runs++; sec.rolling.cache_read += u.tokens.cache_read; }
-      if (c >= now - DAY) { sec.last24h.runs++; sec.last24h.cache_read += u.tokens.cache_read; }
+    if (u.family === 'claude' && u.tokens) {                                    // secondary rows: Claude spend, rolling N days + 24 h
+      if (c >= rollSince) { sec.rolling.runs++; sec.rolling.cache_read += u.tokens.cache_read; sec.rolling.usd += u.tokens.usd; }
+      if (c >= now - DAY) { sec.last24h.runs++; sec.last24h.cache_read += u.tokens.cache_read; sec.last24h.usd += u.tokens.usd; }
     }
     if (!(c >= since)) continue;
     const key = [r.created.slice(0, 10), d.lane ?? '-', d.stage ?? '-', d.executor || d.kind || '-'].join('|');
@@ -152,48 +157,47 @@ export function costRollup(items, o = {}) {
     }
   }
   const out = [...rows.values()];
-  for (const x of out) if (x.family !== 'claude' && x.family !== 'provider') for (const k of [...TYPES, 'weighted']) x[k] = null;
+  for (const x of out) if (x.family !== 'claude' && x.family !== 'provider') for (const k of SUMS) x[k] = null;
   const claude = out.filter(x => x.family === 'claude'), tot = add(zero(), claude.reduce((a, x) => add(a, x), zero()));
-  const mix = tot.weighted > 0 ? tot.cache_read / tot.weighted : null;          // cacheR per weighted token over the window
-  const pctOf = w => (perPct && mix !== null ? (w * mix) / perPct : null);
-  for (const x of claude) x.pct = pctOf(x.weighted);
+  const pctOf = usd => (perPct ? usd / perPct : null);
+  for (const x of claude) x.pct = pctOf(x.usd);
   const fam = f => out.filter(x => x.family === f).reduce((a, x) => ({ runs: a.runs + x.runs, tokens: a.tokens + x.tokens }), { runs: 0, tokens: 0 });
-  const per = (s, n) => (n ? { ...Object.fromEntries([...TYPES, 'weighted'].map(k => [k, s[k] / n])), pct: pctOf(s.weighted / n) } : null);
+  const per = (s, n) => (n ? { ...Object.fromEntries(SUMS.map(k => [k, s[k] / n])), pct: pctOf(s.usd / n) } : null);
   // account headline (META-OPS-R3): o.account = the provider's account usage since the same reset (readAccountUsage), or none
-  const runsPct = perPct ? tot.cache_read / perPct : null, A = o.account;
+  const runsPct = pctOf(tot.usd), A = o.account;
   let account = null;
   if (A && perPct) {
-    const raw = A.cache_read - tot.cache_read;
-    account = { provider: A.provider, cache_read: A.cache_read, messages: A.messages, files: A.files, at: A.at, age_s: A.age_s, pct: A.cache_read / perPct,
-      outside: { cache_read: Math.max(0, raw), pct: Math.max(0, raw) / perPct, raw_cache_read: raw, raw_pct: raw / perPct, clamped: raw < 0 } };
+    const raw = A.usd - tot.usd;
+    account = { provider: A.provider, cache_read: A.cache_read, usd: A.usd, messages: A.messages, files: A.files, at: A.at, age_s: A.age_s, pct: A.usd / perPct,
+      outside: { usd: Math.max(0, raw), pct: Math.max(0, raw) / perPct, raw_usd: raw, raw_pct: raw / perPct, clamped: raw < 0 } };
   }
   const headline = account ? { source: 'account', provider: account.provider, pct: account.pct } : { source: 'runs', provider: null, pct: runsPct };
   const meanS = ck.dur.length ? ck.dur.reduce((a, b) => a + b, 0) / ck.dur.length : null;
   return {
     project: o.project ?? null, now: new Date(now).toISOString(), since: new Date(since).toISOString(), days,
     window: week ? 'week' : 'rolling', next_reset: week ? new Date(since + WEEK).toISOString() : null,
-    secondary: { rolling: { ...sec.rolling, pct: perPct ? sec.rolling.cache_read / perPct : null },
-      last24h: { ...sec.last24h, pct: perPct ? sec.last24h.cache_read / perPct : null } },
+    secondary: { rolling: { ...sec.rolling, pct: pctOf(sec.rolling.usd) }, last24h: { ...sec.last24h, pct: pctOf(sec.last24h.usd) } },
     headline, account,
-    calib: { cacheR_per_pct: perPct, mix, weights: WEIGHTS },
+    calib: { usd_per_pct: perPct },
     rows: out.sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.tokens - a.tokens),
     totals: { claude: { runs: claude.reduce((a, x) => a + x.runs, 0), ...tot, tokens: sum4(tot), pct: runsPct },
       codex: fam('codex'), provider: fam('provider'), unmeasured: out.reduce((a, x) => a + x.unmeasured, 0) },
     checkins: { ticks: ck.ticks, ticks_per_day: ck.ticks / winDays, days: winDays, mean_s: meanS, per_tick: per(ck.sum, ck.ticks),
-      pct_per_day: perPct && ck.ticks ? pctOf(ck.sum.weighted) / winDays : null,
-      last24h: { ...ck.last24h, pct: pctOf(ck.last24h.weighted) } },
+      pct_per_day: perPct && ck.ticks ? pctOf(ck.sum.usd) / winDays : null,
+      last24h: { ...ck.last24h, pct: pctOf(ck.last24h.usd) } },
     cost: { runs: runs.length, bytesRead: stats.bytesRead, ms: Number(process.hrtime.bigint() - t0) / 1e6 },
   };
 }
 
 // ---------- account usage (META-OPS-R3): the account's weekly number, not only the norn runs ----------
 // Every assistant message in the Claude transcripts root (machine.json claude.projects_dir) with a claude-* model, deduped on
-// message id + request id across all files, kept per file as [ts, cache_read, cache_create, input, output, weighted] entries
-// (exact window edges) and offset-cached in one state-dir JSON file ({files: {path: {size, offset, head, keys, e}}}). A shrunk
+// message id + request id across all files, kept per file as [ts, cache_read, cache_create, input, output, weighted, usd] entries
+// (exact window edges; usd: the message at its model's list price) and offset-cached in one state-dir JSON file (version ACCOUNT_V,
+// {files: {path: {size, offset, head, keys, e}}}; a cache of another version is rebuilt: derived data, never read). A shrunk
 // file or one whose head changed is rescanned (its entries and keys dropped first); a deleted one leaves. Entries / keys older
 // than RETAIN_DAYS are pruned at save. The first scan reads the whole root (minutes): run it OFF the request path
 // (account-refresh.mjs: the dash's background worker or the CLI); readers only read the cache file.
-const RETAIN_DAYS = 10, HEAD = 256, CHUNK = 8 << 20;
+const RETAIN_DAYS = 10, HEAD = 256, CHUNK = 8 << 20, ACCOUNT_V = 2;   // 2: the entries carry usd
 const keyOf = (m, j) => createHash('sha1').update((m.id || '') + ':' + (j.requestId || '')).digest('base64url').slice(0, 16);
 function jsonlFiles(dir, out = []) {
   let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
@@ -228,8 +232,8 @@ function scanFile(file, x, size, seen, floor) {
         const k = keyOf(m, j);
         if (seen.has(k)) continue;
         seen.add(k); x.keys.push(k);
-        const t = fromUsage(us);
-        x.e.push([ts, t.cache_read, t.cache_create, t.input, t.output, t.weighted]);
+        const t = fromUsage(us, m.model);
+        x.e.push([ts, t.cache_read, t.cache_create, t.input, t.output, t.weighted, t.usd]);
       }
       used += nl + 1; carry = buf.subarray(nl + 1);
     }
@@ -237,7 +241,7 @@ function scanFile(file, x, size, seen, floor) {
   x.offset += used;
   return used;
 }
-const loadCache = f => { try { const c = JSON.parse(fs.readFileSync(f, 'utf8')); return c && c.files ? c : null; } catch { return null; } };
+const loadCache = f => { try { const c = JSON.parse(fs.readFileSync(f, 'utf8')); return c?.version === ACCOUNT_V && c.files ? c : null; } catch { return null; } };
 
 /** o: { projectsDir, cacheFile, now?, entries? } -> { files, bytesRead, rescanned, opened, ms, at, entries? (o.entries) }; writes the cache file atomically. */
 export function refreshAccountUsage(o) {
@@ -273,7 +277,7 @@ export function refreshAccountUsage(o) {
   const ms = Number(process.hrtime.bigint() - t0) / 1e6, at = new Date(now).toISOString();
   fs.mkdirSync(path.dirname(o.cacheFile), { recursive: true });
   const tmpF = o.cacheFile + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmpF, JSON.stringify({ version: 1, provider: 'claude', projectsDir: path.resolve(o.projectsDir), at, scan_ms: ms, bytes_read: bytesRead, files }));
+  fs.writeFileSync(tmpF, JSON.stringify({ version: ACCOUNT_V, provider: 'claude', projectsDir: path.resolve(o.projectsDir), at, scan_ms: ms, bytes_read: bytesRead, files }));
   fs.renameSync(tmpF, o.cacheFile);
   const res = { files: list.length, bytesRead, rescanned, opened, ms, at };
   if (o.entries) res.entries = Object.values(files).flatMap(x => x.e);   // for the dash worker: read without parsing the cache
@@ -281,7 +285,7 @@ export function refreshAccountUsage(o) {
 }
 
 const readMemo = new Map();   // cacheFile -> { mtimeMs, size, c }: the dash re-parses the cache only when it changed
-/** o: { cacheFile, since, until?, now? } -> { provider, cache_read, cache_create, input, output, weighted, messages, files, at, age_s, scan_ms } | null */
+/** o: { cacheFile, since, until?, now? } -> { provider, cache_read, cache_create, input, output, weighted, usd, messages, files, at, age_s, scan_ms } | null */
 export function readAccountUsage(o) {
   let st; try { st = fs.statSync(o.cacheFile); } catch { return null; }
   let h = readMemo.get(o.cacheFile);
@@ -289,12 +293,12 @@ export function readAccountUsage(o) {
   const c = h.c;
   return { ...sumEntries(Object.values(c.files).flatMap(x => x.e), c.at, o), provider: c.provider || 'claude', files: Object.keys(c.files).length, scan_ms: c.scan_ms ?? null };
 }
-/** Entries [ts, cacheR, cacheC, input, output, weighted] in [since, until) -> sums + messages + the cache age. */
+/** Entries [ts, cacheR, cacheC, input, output, weighted, usd] in [since, until) -> sums + messages + the cache age. */
 function sumEntries(entries, at, o) {
   const since = o.since ?? -Infinity, until = o.until ?? Infinity, now = o.now ?? Date.now(), s = { ...zero(), messages: 0 };
   for (const e of entries) {
     if (!(e[0] >= since && e[0] < until)) continue;
-    s.cache_read += e[1]; s.cache_create += e[2]; s.input += e[3]; s.output += e[4]; s.weighted += e[5]; s.messages++;
+    s.cache_read += e[1]; s.cache_create += e[2]; s.input += e[3]; s.output += e[4]; s.weighted += e[5]; s.usd += e[6]; s.messages++;
   }
   return { provider: 'claude', ...s, files: null, at, age_s: Math.round((now - Date.parse(at)) / 1000) };
 }

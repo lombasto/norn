@@ -38,7 +38,7 @@ function fixture() {
   ];
 }
 const part = (items, extra = {}) => ({ project: 'kestrel', items, dlvs: [], executors: { glm: { type: 'claude-compatible', price_usd_per_mtok: 2 } }, ...extra });
-const O = { now: NOW, cacheRPerPct: 1000 };
+const O = { now: NOW, usdPerPct: 1 };
 const row = (w, agent, effort = 'medium') => w.rows.find(r => r.key.agent === agent && r.key.effort === effort);
 
 test('cvWindow: one row per (executor, model, effort, agent); outcome % over ended runs; killed from the kill event; the window by start', () => {
@@ -77,7 +77,7 @@ test('cvWindow: wall minutes and wall / budget_min (median, p90); cacheR per DON
 test('kill criterion: runs and plan % equal costRollup over the same window (cost.mjs reused, never a second accounting path)', () => {
   for (const days of [7, 30]) {
     const items = fixture(), w = cvWindow([part(items)], { ...O, days });
-    const r = costRollup(items, { now: NOW, days, cacheRPerPct: 1000 });
+    const r = costRollup(items, { now: NOW, days, usdPerPct: 1 });
     const runs = r.rows.reduce((a, x) => a + x.runs, 0);
     assert.equal(w.totals.runs, runs);
     assert.equal(w.rows.reduce((a, x) => a + x.runs, 0), runs);
@@ -178,7 +178,7 @@ import { settled } from './helpers/settled.mjs';
 test('checkinCv: the 7 d pack of a project state (top 5 keys by runs, <= 600 bytes); no run in 7 d -> empty; renderCheckin appends it', () => {
   const { d, st } = tempState();
   try {
-    const pack = checkinCv({ name: 'demo', state: st }, { budget: { cacheR_per_pct: 1000 } });
+    const pack = checkinCv({ name: 'demo', state: st }, { budget: { usd_per_pct: 1 } });
     assert.ok(Buffer.byteLength(pack) <= 600);
     assert.match(pack, /^CV 7 d/);
     assert.match(pack, /claude \/ opus-5-5 \/ high \/ kestrel-implementer \| 1 \| 100\/0\/0 /);

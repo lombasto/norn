@@ -11,7 +11,7 @@ import { providersOf, providerEnv, capsOfRun, PROVIDER_CLASSES } from '../engine
 import { buildCommand, startRun, RunRefused, RunError } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { POLICY_DEFAULTS, applySettings, settingsView, settingsFor, split, generatedLines, allowedClasses, WORK_CLASSES } from '../engine/lib/policy.mjs';
-import { cacheRSince } from '../engine/lib/usage.mjs';
+import { spendSince } from '../engine/lib/usage.mjs';
 import { agentsTree } from '../engine/lib/agents.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -142,7 +142,7 @@ test('burn: transcript records of a non-Claude model are not Claude cacheR; a pr
   const ts = new Date().toISOString();
   const line = (id, model, cr) => JSON.stringify({ timestamp: ts, requestId: 'r' + id, message: { id: 'm' + id, model, usage: { cache_read_input_tokens: cr } } });
   fs.writeFileSync(path.join(dir, 'a.jsonl'), [line(1, 'claude-opus-5-5', 100), line(2, 'glm-5.3', 5000), line(3, '<synthetic>', 0)].join('\n') + '\n');
-  assert.equal(cacheRSince(t, 0).cr, 100);
+  assert.equal(spendSince(t, 0).cr, 100);
   const run = { id: 'RUN-1', kind: 'run', state: 'exited', created: ts, updated: ts, data: { kind: 'provider', executor: 'glm', model: 'glm-5.3' },
     end: { outcome: 'done', usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 20, cache_creation_input_tokens: 30 }, cost_usd: 0.01 } };
   const [n] = agentsTree([run], { projectsDir: t });
