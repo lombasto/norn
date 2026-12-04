@@ -170,7 +170,7 @@ const lockErr = (f, what) => Object.assign(new Error(`${f}.lock: ${what} for ${L
  * -> true when tmp landed; false (the target back in place) when even that failed - the caller's retry goes on. */
 const replaceHeld = (tmp, f) => {
   const old = `${f}.${process.pid}.old`;
-  try { fs.renameSync(f, old); } catch { return false; }
+  try { fs.renameSync(f, old); } catch { return false; /* the target is held without delete sharing (an editor): not set aside, the caller retries */ }
   try { fs.renameSync(tmp, f); } catch { try { fs.renameSync(old, f); } catch { /* f stays missing: the caller's retry still lands tmp there */ } return false; }
   try { fs.unlinkSync(old); } catch { /* still held: a leftover copy no reader looks for, the next set-aside replaces it */ }
   return true;
