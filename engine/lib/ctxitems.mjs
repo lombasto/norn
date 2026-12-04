@@ -357,7 +357,7 @@ function askedOf(rs, toks) {
     const held = new Set(toks.get(r).map(x => (x.kind === 'tool' ? x.name.replace(/^tool /, '') : x.name))), request = r.items?.method === 'request';
     for (const [k, what] of ASK) for (const [name, c] of Object.entries(r.calls[k] || {})) {
       if (held.has(name) || (k === 'tools' && !request) || name === '(none)') continue;
-      const key = what + ' ' + name, a = by.get(key) ?? by.set(key, { what, name, runs: 0, calls: 0, newest: null }).get(key);
+      const key = what + '\u0000' + name, a = by.get(key) ?? by.set(key, { what, name, runs: 0, calls: 0, newest: null }).get(key);
       a.runs++; a.calls += c; if (String(r.created) > String(a.newest ?? '')) a.newest = r.created;
     }
   }
