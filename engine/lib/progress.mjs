@@ -363,15 +363,3 @@ export function mergeWork(ws) {
   }
   return out;
 }
-
-/**
- * laneSteps(name, items, now) -> { last: "S1 done 2 h ago (RUN-148)" | null, next: "MERGE queued" | null }: the newest finished stage of
- * the lane and the run queued on it (a queued MERGE reads "merge queued"); the PR state is laneOutput's (purpose.mjs)
- */
-export function laneSteps(name, items = {}, now = Date.now()) {
-  const runs = [...(indexOf(items).lanes.get(name) ?? [])].sort((a, b) => num(b.id) - num(a.id));
-  const fin = runs.find(r => r.state === 'exited' && r.end?.outcome === 'done'), q = runs.filter(r => r.state === 'queued').at(-1);
-  const ago = r => { const t = Date.parse(endOf(r) ?? ''); return Number.isFinite(t) ? ` ${fmtMin(mins(now - t))} ago` : ''; };
-  return { last: fin ? `${fin.data.stage ?? 'a run'} done${ago(fin)} (${fin.id})` : null,
-    next: q ? (isLanding(q.data) ? `merge queued (${q.id})` : `${q.data.stage ?? 'a run'} queued (${q.id})`) : null };
-}

@@ -13,11 +13,14 @@ const G_SEV = { high: 'bad', medium: 'warn', low: 'idle', count: 'idle' };
 export const voiceThumbs = r => `<button class="ghost" data-act="slop-rate" data-fp="${esc(r.rate.fp)}" data-up="1" aria-label="right" title="Rate this finding right: it teaches the second voice; nothing else changes">&#128077; right</button> <button class="ghost" data-act="slop-rate" data-fp="${esc(r.rate.fp)}" data-up="0" aria-label="wrong" title="Rate this finding wrong: it teaches the second voice; nothing else changes">&#128078; wrong</button>`;
 const shortPath = p => String(p).replace(/\\/g, '/').split('/').slice(-2).join('/');
 // doc-findings-view S2: a row names every place it has (the list answer caps them at 12: places_n keeps the count); a file place is a
-// link that opens Docs at that file and line with the finding named; a record place is its id
+// link that opens Docs at that file and line with the finding pinned (S3: &find=, its lines lit, the bar walks its places); a record place
+// opens the record (data-rid, as a record chip in Docs)
 const placeLabel = p => (p.record ?? `${shortPath(p.file)}${p.line ? ':' + p.line : ''}`);
 const placeLinks = r => { const ps = r.places || []; if (!ps.length) return '';
   const more = r.places_n > ps.length ? ` <span class="mute">+${int(r.places_n - ps.length)}</span>` : '';
-  return ` · <span class="gplaces">${ps.map(p => (p.file ? `<button class="lnk" ${goAttrs({ tab: 'docs', ins: `path:${p.file}`, line: p.line, finding: r.id })}>${esc(placeLabel(p))}</button>` : esc(placeLabel(p)))).join(', ')}${more}</span>`; };
+  const link = p => (p.file ? `<button class="lnk" ${goAttrs({ tab: 'docs', ins: `path:${p.file}`, line: p.line, finding: r.id })}>${esc(placeLabel(p))}</button>`
+    : p.record ? `<a class="rid" href="#" data-rid="${esc(p.record)}">${esc(p.record)}</a>` : '');
+  return ` · <span class="gplaces">${ps.map(link).filter(Boolean).join(', ')}${more}</span>`; };
 // a finding the fixer declined with a reason (fixer.mjs markDeclines): the reason, and the owner's two answers - accept the decline (the
 // finding closes) or re-scope it (a new fix sentence, e.g. "trim in place" for "move to an on-demand file": Fix all offers it again)
 const declinedLine = r => `<div class="small gdecl">${chip('idle', 'declined')} declined by ${esc(r.declined.run)}: ${esc(r.declined.why)}

@@ -4,7 +4,7 @@
 // Sandbox only: pure renders, the shared dash fixture (temp dirs, no real ~/.claude) and a private headless browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DOC_GROUPS, docsList, firstDoc, findingsByLine, docKey, fileLines, lineUnits, unitSource, expandAges } from '../engine/dash/docparts.mjs';
+import { DOC_GROUPS, docsList, firstDoc, findingsByLine, docKey, fileLines, lineUnits, unitSource, expandAges, lightFind, litOf } from '../engine/dash/docparts.mjs';
 import { mdParses } from '../engine/dash/docs.mjs';
 import { sectionsOf } from '../engine/lib/instructions.mjs';
 import { renderTab, loadTab, loadParts, partsKey } from '../engine/dash/ui.mjs';
@@ -51,6 +51,9 @@ test('findings sit beside each of their lines in this file; no line here (or pas
     { id: 6, places: [{ file: 'C:/r/B.md', line: 2 }, ...at(2, 4)] }], 6, 'c:\\r\\a.md');
   assert.deepEqual([...b.at.keys()].sort(), [1, 2, 3, 4, 5]); assert.deepEqual(b.whole.map(x => x.id), [3, 5]);
   assert.deepEqual([b.at.get(2), b.at.get(4)].map(xs => xs.map(x => x.id)), [[6], [6]], 'two copies in one file: the finding on both lines; the other file\'s line is not this file\'s');
+  const s = findingsByLine([{ id: 7, places: [{ file: F, line: 2, end: 4 }, { file: F, line: 5, end: 9 }] }], 6, F);   // S3: what a hover or a pin lights
+  assert.deepEqual([...s.at.keys()], [2, 5], 'the marker on each place\'s first line');
+  assert.deepEqual([...s.lit.keys()], [2, 3, 4, 5, 6], 'every line of each place lit, cut at the file\'s end');
 });
 
 // doc-findings-view S1: a 60-line prompt file with every unit kind - frontmatter, headings, a two-line paragraph, nested items, a fence
@@ -101,7 +104,7 @@ test('the reader numbers every line once in both modes; bands alternate at headi
   assert.deepEqual([1, 5, 33, 34, 45, 48, 60].map(gut), [' band0', ' band1', ' band1', ' band0', ' band1', ' band0', ' band0'], 'a section\'s cells share a band; it alternates at each heading');
   assert.match(md, /<span class="dln gage-new dhead" id="docl-5" title="line 5 · 2 d old">5<\/span>/, 'a heading\'s number is bold');
   assert.match(md, /<span class="dln gage-new" id="docl-7" title="line 7 · 2 d old">7<\/span><\/span><span class="dl"><span class="dln gage-old" id="docl-8" title="line 8 · 70 d old">8<\/span>/, 'two lines of one paragraph: two numbers, each its own age');
-  assert.match(md, /<div class="dunit k-item dd2"><div class="dgut band1"><span class="dl"><details class="dmark"><summary class="chip warn" aria-label="1 finding on line 13">/, 'a nested item: its depth, its finding beside its number');
+  assert.match(md, /<div class="dunit k-item dd2" data-f="A-1"><div class="dgut band1"><span class="dl" data-f="A-1"><details class="dmark" data-pop="13"><summary class="chip warn" aria-label="1 finding on line 13">/, 'a nested item: its depth, its finding beside its number');
   assert.match(md, /<div class="dunit k-item"><div class="dgut band1"><span class="dl"><span class="dln gage-unk" id="docl-22"[^]*?<ol start="10">/, 'an ordered item keeps its own number');
   assert.match(md, /<div class="dunit k-mark dd1"><div class="dgut band1">(?:(?!dtext).)*<\/div><div class="dtext"><code class="dfence">```sh<\/code>/, 'a fence\'s marker line is a row');
   assert.match(md, /<div class="dunit k-code"><div class="dgut band0">(?:<span class="dl"><span [^>]*>\d+<\/span><\/span>){3}<\/div><div class="dtext"><pre class="code"><code class="hljs language-md">/, 'a code body: one number per line');
@@ -126,7 +129,7 @@ test('the Docs page: the grouped list beside the reader; line numbers in the gut
   assert.match(html, /57 files/);
   assert.match(html, /id="docf-s1"[^>]*data-docfile="s1" aria-current="true"/);
   assert.match(html, /docs-g-memory[^]*showing 40 of 46[^]*data-act="sub-more"/);
-  assert.match(html, /<div class="dgut band0"><span class="dl"><details class="dmark"><summary class="chip warn" aria-label="2 findings on line 3">2<\/summary><div class="dpop"[^>]*>[^]*<b>emphasis density<\/b> <span class="small mute">line 3 · check 14[^]*a never line nothing enforces[^]*Fix:<\/span> bind it with a hook[^]*<\/details><span class="dln gage-old" id="docl-3" title="line 3 · 70 d old">3<\/span><\/span><\/div>/, 'the gutter: one marker for the line, then its number (coloured by its own age)');
+  assert.match(html, /<div class="dgut band0"><span class="dl" data-f="A-1 A-3"><details class="dmark" data-pop="3"><summary class="chip warn" aria-label="2 findings on line 3">2<\/summary><div class="dpop"[^>]*>[^]*<b>emphasis density<\/b><\/button> <span class="small mute">check 14<\/span>\s*<div class="dplaces small"><button class="lnk dplace" data-act="doc-place" data-pin="A-1" data-line="3"[^>]*>L3<\/button><\/div>[^]*a never line nothing enforces[^]*Fix:<\/span> bind it with a hook[^]*<\/details><span class="dln gage-old" id="docl-3" title="line 3 · 70 d old">3<\/span><\/span><\/div>/, 'the gutter: one marker for the line, then its number (coloured by its own age)');
   assert.match(html, /id="docl-3"[^>]*>3<\/span><\/span><\/div><div class="dtext"><p>Never push to main\.<\/p>\s*<\/div><\/div>/, 'the text itself carries no line number and no finding');
   assert.doesNotMatch(html, /<aside class="docfind">|class="small mute">L\d/, 'nothing inline any more');
   assert.match(html, /data-act="doc-fix" data-id="A-1" data-way="Bind it with a hook or gate"[^]*data-act="doc-fix" data-id="A-1" data-way="Accept it as prose"/, 'your call: one button per way');
@@ -139,12 +142,12 @@ test('the Docs page: the grouped list beside the reader; line numbers in the gut
   assert.match(html, /data-act="doc-back"/);
   assert.match(html, /<h1 id="rules">Rules<\/h1>/);
   const src = renderTab('docs', { ...base, src: true }, { project: 'kestrel' });
-  assert.match(src, /id="doc-src"/); assert.match(src, /id="docl-3"[^>]*><td class="ln mute band0"><details class="dmark">[^]*<\/details><span class="dln gage-old" title="line 3 · 70 d old">3<\/span><\/td><td class="lt"><code>Never push to main\.<\/code><\/td><\/tr>/, 'Source: the marker beside the line number, no third column');
+  assert.match(src, /id="doc-src"/); assert.match(src, /id="docl-3" class="" data-f="A-1 A-3"><td class="ln mute band0"><details class="dmark" data-pop="3">[^]*<\/details><span class="dln gage-old" title="line 3 · 70 d old">3<\/span><\/td><td class="lt"><code>Never push to main\.<\/code><\/td><\/tr>/, 'Source: the marker beside the line number, no third column');
   assert.match(src, /data-view="src" aria-pressed="true"/);
   assert.match(renderTab('docs', { ...base, doc: null, parts_loading: true }, {}), /id="docs-loading"/);
   assert.match(renderTab('docs', { ...base, picked: true }, {}), /class="docsplit picked"/, 'a picked file: the phone shows the reader');
   assert.match(renderTab('docs', { ...base, file: null, doc: null }, {}), /id="docs-none"/, 'a phone with no pick: the list only, no file fetched');
-  assert.match(renderTab('docs', { ...base, line: 3 }, {}), /<div class="dunit k-para focus" data-focus="1"><div class="dgut band0"><span class="dl"><details[^]*?id="docl-3"/, 'a link with a line lands on its row');
+  assert.match(renderTab('docs', { ...base, line: 3 }, {}), /<div class="dunit k-para focus" data-focus="1" data-f="A-1 A-3"><div class="dgut band0"><span class="dl" data-f="A-1 A-3"><details[^]*?id="docl-3"/, 'a link with a line lands on its row');
   assert.match(html, /id="ins-strip"[^]*href="#docl-3"/, 'the strip links a paragraph to its first line');
 });
 
@@ -155,8 +158,68 @@ test('the reader shows a finding on a copy\'s file too, with its lines there and
   const l = docsList({ v: view(), docs: DOCS });
   const html = renderTab('docs', { project: 'kestrel', ...l, pending: false, sig: 's', limit: 40, file: 's1', picked: false, doc: { ...FILE, findings: [copy] }, parts_loading: false }, { project: 'kestrel' });
   for (const n of [5, 7]) assert.match(html, new RegExp(`aria-label="1 finding on line ${n}"`), `the copy on line ${n} has its marker`);
-  assert.match(html, /<b>rule<\/b> <span class="small mute">lines 5, 7 · also RULES\.md:7/, 'its lines here, then its other places');
+  assert.match(html, /<b>rule<\/b><\/button>[^]*?<div class="dplaces small">[^]*?>RULES\.md:7<\/button> [^]*?>L5<\/button> [^]*?>L7<\/button><\/div>/, 'every place a chip, in its order: the home, then its lines here');
   assert.doesNotMatch(html, /aria-label="1 finding on line 3"/, 'RULES.md:7 is not this file\'s line 7 or any other');
+});
+
+// doc-findings-view S3: the owner's case (A-09a274ed5e: CLAUDE.md:19 | RULES.md:7 | DIR-43) on the 7-line FILE - its copy here spans
+// lines 5-6, its home is another file, its ledger home a record
+const OWN = { id: 'A-7', check: '5.0-5', places: [{ file: 'C:/r/CLAUDE.md', line: 5, end: 6, note: 'copy' }, { file: 'C:/r/docs/RULES.md', line: 7, note: 'home' }, { record: 'DIR-43' }],
+  severity: 'medium', surface: 'same rule in 3 places', why: 'one rule in CLAUDE.md, RULES.md and a directive', fix: { action: 'keep it in RULES.md', kind: 'drafts' } };
+const pinned = (ctx = {}, d = {}, extra = []) => renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: 's1', picked: true,
+  doc: { ...FILE, findings: [...FILE.findings, OWN, ...extra] }, parts_loading: false, ...d }, { project: 'kestrel', ...ctx });
+/** each gutter line of the Rendered reader -> its classes ('' or ' pin pin-<colour>') */
+const dlPins = html => new Map([...html.matchAll(/<span class="dl([^"]*)"(?: data-f="[^"]*")?>(?:<details[^]*?<\/details>)?<span class="dln[^"]*" id="docl-(\d+)"/g)].map(m => [Number(m[2]), m[1]]));
+
+test('a pinned finding (&find=) lights exactly its lines, a marker on every place, a bar that names it "place 1 of 3" and walks its places', () => {
+  const html = pinned({ find: 'A-7' });
+  const pins = dlPins(html);
+  assert.equal(pins.size, 7, 'every line drawn');
+  assert.deepEqual([...pins].filter(([, c]) => c).map(([n, c]) => [n, c]), [[5, ' pin pin-warn'], [6, ' pin pin-warn']], 'its lines 5-6 lit in its colour (medium: --warn-bg), no other line');
+  assert.equal((html.match(/<div class="dunit[^"]* pin pin-warn"/g) || []).length, 2, 'the rows of lines 5 and 6 lit too');
+  assert.match(html, /<div class="dunit k-para pin pin-warn" data-f="A-7"><div class="dgut band0"><span class="dl pin pin-warn" data-f="A-7"><details class="dmark" data-pop="5">/, 'the copy\'s first line carries the marker');
+  assert.match(html, /aria-label="1 finding on line 5"/); assert.doesNotMatch(html, /aria-label="1 finding on line 7"/, 'RULES.md:7 is not this file\'s line 7');
+  const bar = html.match(/<div class="dpinbar pin-warn" id="doc-pinbar" role="status">[^]*?<\/div>/)?.[0] ?? '';
+  assert.match(bar, /<b class="dpname">same rule in 3 places<\/b> <span class="small">place 1 of 3<\/span> <span class="small mute">L5<\/span>/, 'the bar: its name, the place it is at');
+  assert.match(bar, /<a class="rid dstep" href="#" data-rid="DIR-43"[^>]*>‹ previous<\/a>/, 'previous (wrapping): the record place opens the record');
+  assert.match(bar, /<button class="lnk dstep" data-go="docs" data-goins="path:C:\/r\/docs\/RULES\.md" data-goline="7" data-gofinding="A-7"[^>]*>next ›<\/button>/, 'next: the other file opens at its line with the same pin');
+  assert.match(bar, /data-act="doc-unpin"/, 'close');
+  const side = html.match(/id="doc-finds"[^]*?<nav/)?.[0] ?? '';
+  assert.match(side, /<div class="insfind dfind pinned" data-find="A-7" data-lit="warn"><button class="lnk dpin" data-act="doc-pin" data-pin="A-7" aria-pressed="true"/, 'the side list: the pinned finding marked, its name the pin');
+  assert.match(side, /data-act="doc-place" data-pin="A-7" data-line="5"[^>]*>L5<\/button> <button class="lnk dplace" data-go="docs" data-goins="path:C:\/r\/docs\/RULES\.md" data-goline="7" data-gofinding="A-7"[^>]*>RULES\.md:7<\/button> <a class="rid dplace" href="#" data-rid="DIR-43"/, 'every place a chip: a line here, another file with the pin, the record');
+  assert.doesNotMatch(side, /data-find="A-9"/, 'a whole-file finding stays in its own card above the text');
+  const src = pinned({ find: 'A-7' }, { src: true });
+  assert.match(src, /<tr id="docl-5" class="pin pin-warn" data-f="A-7">/); assert.match(src, /<tr id="docl-6" class="pin pin-warn" data-f="A-7">/); assert.match(src, /<tr id="docl-7" class="">/, 'Source: the same lines lit');
+  assert.match(src, /id="doc-pinbar"/); assert.match(src, /id="doc-finds"/, 'Source keeps the findings beside it');
+  const none = pinned();
+  assert.doesNotMatch(none, /pin pin-|id="doc-pinbar"/, 'no pin: nothing lit, no bar');
+  assert.match(none, /<div class="insfind dfind" data-find="A-7" data-lit="warn">/, 'hover hooks: the finding carries its id and colour');
+  assert.doesNotMatch(pinned({ find: 'A-nope' }), /pin pin-|id="doc-pinbar"/, 'a pin of a finding not on this file draws nothing');
+});
+
+test('the bar counts from the URL\'s line; a step in this file scrolls there; an open popover and the pin survive a repaint that renders nothing again', () => {
+  const two = { id: 'A-8', places: [{ file: 'C:/r/CLAUDE.md', line: 3 }, { file: 'C:/r/CLAUDE.md', line: 7 }, { file: 'C:/r/AGENTS.md', line: 2 }], severity: 'high', surface: 'twin rule', why: 'w' };
+  const html = pinned({ find: 'A-8' }, { line: 7 }, [two]);
+  assert.match(html, /<div class="dpinbar pin-bad" id="doc-pinbar"[^]*?place 2 of 3<\/span> <span class="small mute">L7<\/span>/, 'at line 7: place 2 of 3, in the high colour');
+  assert.match(html, /<button class="lnk dstep" data-act="doc-place" data-pin="A-8" data-line="3"[^>]*>‹ previous<\/button>/, 'previous: line 3 of this file (scroll)');
+  assert.match(html, /data-goins="path:C:\/r\/AGENTS\.md" data-goline="2" data-gofinding="A-8"[^>]*>next ›/);
+  assert.deepEqual([...dlPins(html)].filter(([, c]) => c).map(([n]) => n), [3, 7]);
+  const p0 = mdParses.n, a = pinned({ find: 'A-7', pop: 5 }), b = pinned({ find: 'A-7', pop: 5 });
+  assert.equal(a, b, 'the same page drawn twice'); assert.ok(mdParses.n - p0 <= 1, 'the second render parses nothing');
+  assert.match(b, /<details class="dmark" data-pop="5" open>/, 'the open popover is drawn open again');
+  assert.doesNotMatch(b, /data-pop="3" open/, 'only that one');
+  assert.match(b, /id="doc-pinbar"/);
+});
+
+test('lightFind: a hover lights every element carrying the finding, in its colour; the next hover or none puts them out', () => {
+  const el = f => { const cls = new Set(); return { cls, dataset: f ? { f } : {}, classList: { add: (...c) => c.forEach(x => cls.add(x)), remove: (...c) => c.forEach(x => cls.delete(x)) } }; };
+  const els = [el('A-1 A-7'), el('A-7'), el('A-1'), el('A-77'), el(null)], seen = () => els.map(e => [...e.cls].sort().join(' '));
+  const root = { querySelectorAll: s => (s === '.lit' ? els.filter(e => e.cls.has('lit')) : s === '[data-f]' ? els.filter(e => e.dataset.f) : []) };
+  assert.equal(lightFind(root, 'A-7', 'warn'), 2); assert.deepEqual(seen(), ['lit lit-warn', 'lit lit-warn', '', '', ''], 'exactly its elements (A-77 is another id)');
+  assert.equal(lightFind(root, 'A-1', 'bad'), 2); assert.deepEqual(seen(), ['lit lit-bad', '', 'lit lit-bad', '', ''], 'the last one put out');
+  assert.equal(lightFind(root, 'A-7', 'nonsense'), 2); assert.deepEqual(seen(), ['lit lit-soft', 'lit lit-soft', '', '', ''], 'an unknown colour: --soft');
+  assert.equal(lightFind(root, null), 0); assert.deepEqual(seen(), ['', '', '', '', '']);
+  assert.deepEqual([litOf({ severity: 'high' }), litOf({ severity: 'medium' }), litOf({ severity: 'low' }), litOf({})], ['bad', 'warn', 'soft', 'soft']);
 });
 
 test('GET /api/docs: the grouped list from the one scan (pending at first); ?part=file opens one file with its paragraphs and findings; the loader', { timeout: 180000 }, async () => {
@@ -218,5 +281,38 @@ test('the phone: the list, a tap opens the reader with Back (pushed), Back retur
     assert.ok(await pg.until(`document.body.dataset.ready === 'docs' && !!document.querySelector('.docsplit.picked #docs-head')`, 60000), 'a Context file link opens the Docs reader');
     assert.match(await pg.ev('location.search'), /tab=docs&doc=/);
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (list)');
+  } finally { await pg?.close(); await f.done(); }
+});
+
+// doc-findings-view S3 (CI): a phone has no hover - the findings sit above the text, a tap on a finding's name pins it (in the URL, its
+// lines lit, the bar), Back removes it; one hover step lights its lines; nothing scrolls sideways at 390 px
+test('the pin on a phone: a tap pins (the URL, its lines lit, the bar), Back unpins; a hover lights; no sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
+  const f = await fixture(); let pg;
+  try {
+    const get = async r => (await f.get(r)).data;
+    let d = await get('/api/docs?project=kestrel');
+    for (let i = 0; d.pending && i < 1200; i++) { await new Promise(r => setTimeout(r, 100)); d = await get('/api/docs?project=kestrel'); }
+    let key = null;
+    for (const r of d.groups.flatMap(g => g.rows).filter(r => r.findings)) {
+      const x = (await get(`/api/docs?project=kestrel&part=file&file=${encodeURIComponent(r.key)}`)).doc;
+      if (!/\.json$/i.test(x.path) && !x.code && findingsByLine(x.findings, fileLines(x.text).length, x.path).at.size) { key = r.key; break; }
+    }
+    assert.ok(key, 'the fixture scan has a finding on a line of a Markdown file');
+    pg = await openPage([390, 844]);
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=docs&doc=${encodeURIComponent(key)}`);
+    const pin = '#doc-finds [data-act=doc-pin]';
+    assert.ok(await pg.until(`!!document.querySelector('${pin}') && !!document.querySelector('#doc-body')`, 90000), 'the reader with its findings');
+    assert.ok(await pg.ev(`document.querySelector('#doc-finds').getBoundingClientRect().top < document.querySelector('#doc-body').getBoundingClientRect().top`), 'the findings above the text');
+    assert.ok(await pg.ev(`document.querySelector('${pin}').getBoundingClientRect().height >= 44`), 'a 44 px target');
+    const id = await pg.ev(`document.querySelector('${pin}').dataset.pin`);
+    await pg.ev(`document.querySelector('${pin}').click()`);
+    assert.ok(await pg.until(`!!document.querySelector('#doc-pinbar') && document.querySelectorAll('#doc-body .pin').length > 0`, 20000), 'pinned: the bar, its lines lit');
+    assert.match(await pg.ev('location.search'), new RegExp(`[?&]find=${id}`));
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (pinned)');
+    await pg.ev('history.back()');
+    assert.ok(await pg.until(`!document.querySelector('#doc-pinbar') && !document.querySelector('#doc-body .pin')`, 20000), 'Back removes the pin');
+    await pg.ev(`document.querySelector('#doc-finds .dfind[data-find]').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))`);
+    assert.ok(await pg.until(`document.querySelectorAll('#doc-body .lit').length > 0`, 5000), 'a hover lights its lines');
   } finally { await pg?.close(); await f.done(); }
 });

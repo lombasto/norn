@@ -15,9 +15,9 @@
 .lrow{display:grid;grid-template-columns:32px minmax(0,2fr) minmax(0,1fr) auto auto auto 32px;gap:4px 14px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
 .lgh+.lrow{border-top:0}.lrow:hover{background:var(--zebra)}.lrow:has(>.lopen[aria-expanded=true]){background:var(--soft)}
 .lmain{min-width:0}.lhead{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline;min-width:0}.lrow .lname{font-size:14.5px;font-weight:650;overflow-wrap:anywhere}
-.lwork{margin-top:2px;overflow-wrap:anywhere}   /* run-closure S4: where the lane's work is (closure mark + words) */
+.lwork{margin-top:2px;overflow-wrap:anywhere}   /* lane-state S2b: where the lane's work is (the work / delivery fact: its tone's mark + its words) */
 .ltype{color:var(--mute)}
-.lnow{margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}.lbefore{margin-top:1px;overflow-wrap:anywhere}   /* the run before the subject's and where its work is: wraps, never scrolls */.lane-refused{color:var(--bad);margin-top:3px;white-space:normal}
+.lnow{margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}.lfact{margin-top:1px;overflow-wrap:anywhere}   /* a fact beside the state (the run before and where its work is, a withdrawn or second queued run, the record's park, the rule): wraps, never scrolls */.lane-refused{color:var(--bad);margin-top:3px;white-space:normal}
 /* the state tile and the beads: the shape in currentColor on its token's tint */
 .ltile,.bd{display:inline-grid;place-items:center;flex:none;color:var(--mute);background:var(--soft)}
 .ltile{width:32px;height:32px;border-radius:6px}.ltile svg{width:18px;height:18px}
@@ -57,7 +57,7 @@
 .fl-run.t-running,.fl-run.t-done,.fl-run.t-handoff,.fl-run.t-stopped,.fl-run.t-needs,.fl-run.t-idle{background:var(--panel)}
 .fl-j{font-size:12px;color:var(--mute)}.fl-j.cont{color:var(--warn)}.fl-h{color:var(--mute)}
 .lexp-cols{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px 24px;margin-top:8px}
-.lfacts{margin-top:6px;overflow-wrap:anywhere}.lexp .rowacts{justify-content:flex-start;margin-top:8px}
+.lfacts{margin-top:6px;overflow-wrap:anywhere}.lpath{margin-top:6px;display:flex;flex-wrap:wrap;gap:4px}.lpath .chip{white-space:normal;overflow-wrap:anywhere}.lexp .rowacts{justify-content:flex-start;margin-top:8px}
 .lane-why{margin-top:3px;font-size:12.5px}.lane-why summary{cursor:pointer;list-style:none}.lane-why summary::-webkit-details-marker{display:none}
 .lane-why ul{margin:4px 0 0;padding-left:16px;font-weight:400}.lane-srcs{display:flex;flex-wrap:wrap;gap:2px 8px}.lane-src{font-size:12px}
 button.lnk.lane-src{background:none;border:0;padding:0;color:var(--accent);cursor:pointer}
