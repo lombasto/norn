@@ -181,3 +181,56 @@ test('POST /api/fixall: ONE decision + ONE directive with the ids, the picked wa
     } finally { await pg.close(); }
   } finally { await f.done(); }
 });
+
+// doc-findings-view S5 (PLAN 4 "Curation", Q3 A): "Curate this file" posts { curate: <the reader's key>, tap? } on the same route: ONE
+// decision + ONE directive whose one finding is the file's curation row, kept in the findings file for `norn fix start`. Norn's prompts
+// and the owner's home files are refused unless the request carries his own tap; a project file needs none. The run it starts is the
+// fixer's read-only run; no file changes before Apply. Server only (the dash fixture, temp dirs), no browser.
+import fs from 'node:fs';
+import path from 'node:path';
+import { findingsFile, fixerBrief, curateId } from '../engine/lib/fixer.mjs';
+import { main } from '../engine/bin/norn.mjs';
+
+test('POST /api/fixall { curate }: a Norn prompt only on its own tap, a project doc without; ONE pair, the row kept; the run read-only; nothing edited', { timeout: 240000 }, async () => {
+  const f = await fixture({ project: { policy: { lanes: {}, executors: { docs: { executor: 'fake', model: 'm', effort: 'low' } } } } });   // a fake docs executor: norn fix start needs no claude here
+  try {
+    let d = (await f.get('/api/docs?project=kestrel')).data;
+    for (let i = 0; d.pending && i < 1200; i++) { await new Promise(r => setTimeout(r, 100)); d = (await f.get('/api/docs?project=kestrel')).data; }
+    const rows = d.groups.flatMap(g => g.rows), keyOf = async k => (await f.get(`/api/docs?project=kestrel&part=file&file=${k}`)).data.doc;
+    let prompt = null;
+    for (const r of rows.filter(x => x.exists !== false && !/^doc-/.test(x.key))) { const x = await keyOf(r.key); if (x.norn_file) { prompt = x; break; } }
+    assert.ok(prompt, 'the fixture scan lists one of Norn\'s prompts');
+    const bytes = fs.readFileSync(prompt.path), count = async () => { const x = (await f.get('/api/records?project=kestrel')).data; return x.decisions.length + x.directives.length; };
+    const n0 = await count();
+    const no = await f.post('/api/fixall', { project: 'kestrel', curate: prompt.key });
+    assert.equal(no.status, 403, JSON.stringify(no.data)); assert.match(no.data.error ?? JSON.stringify(no.data), /one of Norn's prompts: it is curated only on your own tap/);
+    assert.equal(await count(), n0, 'refused: nothing written');
+    const yes = await f.post('/api/fixall', { project: 'kestrel', curate: prompt.key, tap: true });
+    assert.equal(yes.status, 200, JSON.stringify(yes.data));
+    const recs = (await f.get('/api/records?project=kestrel')).data, dec = recs.decisions.find(x => x.id === yes.data.id), dir = recs.directives.find(x => x.id === yes.data.directive);
+    assert.equal(await count(), n0 + 2, 'ONE decision + ONE directive');
+    const id = curateId(prompt.path);
+    assert.deepEqual([dec.data.lane, dec.data.findings, dec.data.runs, dec.data.tap, dir.data.fixall, dir.data.findings], ['fixall', [id], 1, "one of Norn's prompts", dec.id, [id]]);
+    assert.match(dec.data.why, /approves ONE fixer run[^]*edits nothing[^]*only on Apply/);
+    const kept = JSON.parse(fs.readFileSync(findingsFile(f.pa.state, dir.id), 'utf8')).rows;
+    assert.deepEqual(kept.map(r => r.id), [id], 'the curation row is kept for norn fix start');
+    assert.equal(kept[0].curate.sections.length, prompt.sections.length, 'its section table');
+    assert.equal(kept[0].curate.findings.length, prompt.findings.filter(x => x.id && x.places?.length).length, 'every finding with a place in the file');
+    const again = await f.post('/api/fixall', { project: 'kestrel', curate: prompt.key, tap: true });
+    assert.deepEqual([again.status, again.data.again, again.data.directive], [200, true, dir.id], 'a second tap: the pair it wrote');
+    // a project doc: no tap needed
+    const doc = await f.post('/api/fixall', { project: 'kestrel', curate: 'doc-0' });
+    assert.equal(doc.status, 200, JSON.stringify(doc.data));
+    assert.equal((await f.post('/api/fixall', { project: 'kestrel', curate: 'doc-1' })).status, 404, 'a missing doc');
+    // the run: norn fix start briefs the kept row and starts the fixer's read-only run (queued: no worker slot); still no byte changed
+    fs.writeFileSync(f.budgetFile, JSON.stringify({ max_claude_workers: 0 }));
+    const o = [], e = [], pf = path.join(f.root, 'projects', 'kestrel.json');
+    assert.equal(main(['fix', 'start', dir.id, '--queue', '--project', pf, '--state', f.pa.state, '--budget', f.budgetFile], { META_ROOT: f.root, META_ROLE: 'owner', META_NO_TICK: '1' }, s => o.push(s), s => e.push(s)), 0, e.join(' '));
+    assert.match(o.join('\n'), /QUEUED RUN-\d+ fixer of [^:]+: 1 finding\(s\), read-only/);
+    const brief = fs.readdirSync(path.join(f.pa.state, 'fixer')).find(x => x.startsWith(`${dir.id}-`) && x.endsWith('.brief.md'));
+    const text = fs.readFileSync(path.join(f.pa.state, 'fixer', brief), 'utf8');
+    assert.match(text, /^You are READ-ONLY: draft every change, edit nothing\./m); assert.match(text, new RegExp(`- id: ${id}\n`)); assert.match(text, /Q2 = A \+ C/);
+    assert.equal(text, fixerBrief({ project: 'kestrel', dir: dir.id, dec: dec.id, rows: kept, root: f.pa.root }), 'the brief is the kept row\'s');
+    assert.ok(fs.readFileSync(prompt.path).equals(bytes), 'nothing on disk changed before Apply');
+  } finally { await f.done(); }
+});
