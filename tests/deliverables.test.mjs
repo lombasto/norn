@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { record, loadState, RecordError } from '../engine/lib/records.mjs';
 import { scanRepo, globToRe, makeGit } from '../engine/lib/dlvgit.mjs';
 import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged } from '../engine/lib/deliverables.mjs';
+import '../engine/lib/lanestate.mjs';   // the lane archive guard asks it (records.mjs archiveReads: registered when it loads)
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
 
@@ -487,20 +488,30 @@ test('norn deliverables --due lists only the due rows; ask through the CLI refus
 });
 
 // ---------- lane lifecycle (DELIVERABLES-SPEC 5): no archive while a deliverable is DONE-not-merged, unless parked with a reason ----------
-test('lane archive guard: refused while its deliverable is not merged; allowed once parked or merged', () => {
+// RM-a-87 S3a: the guard asks the lane's one answer (lanestate.mjs archiveHeld) - the run the deliverable answers for, never git itself:
+// a merge git has holds the archive until the tick latches it; the owner's override passes everything but a live run
+test('lane archive guard: refused while its deliverable is not merged; allowed once parked, overridden by the owner or merged', () => {
   const { repo, a } = fixture();
   const state = tmp('state');
   const rec = (e, h) => record(state, e, { now: () => at(h), views: false });
   rec({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'a' } }, -50);
   rec({ kind: 'lane', ev: 'create', by: 'controller', data: { name: 'free' } }, -50);
-  mkDlv(state, { repo, branch: 'feat/a', tip: a, lane: 'a', delivers: 'native a', done_utc: at(-48).toISOString() });
+  const run = rec({ kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'a', stage: 'S1' } }, -49).id;
+  rec({ kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done' } }, -48.5);
+  mkDlv(state, { repo, branch: 'feat/a', tip: a, lane: 'a', run, delivers: 'native a', done_utc: at(-48).toISOString() });
+  const HELD = `L:a cannot be archived: ${run} (S1): awaits its merge - land that work or rule it dropped first (norn runs drop / norn branches drop), or archive it as the owner with an override (data.override: the why)`;
   assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:free', by: 'owner', data: {} }, 0).ev, 'archive', 'no deliverable: archive as before');
-  assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'dashboard', data: {} }, 0), e => e instanceof RecordError && e.code === 2 && /DLV-1 \(feat\/a\) is done but not merged/.test(e.message));
+  assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'dashboard', data: {} }, 0), e => e instanceof RecordError && e.code === 2 && e.message === HELD);
   rec({ kind: 'deliverable', ev: 'park', id: 'DLV-1', by: 'owner', data: { why: 'owner: superseded by the C4 sink' } }, 1);
-  assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 2).ev, 'archive', 'parked with a reason');
+  assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 2).ev, 'archive', 'parked with a reason: holds nothing');
   rec({ kind: 'lane', ev: 'unarchive', id: 'L:a', by: 'controller', data: {} }, 3);
   rec({ kind: 'deliverable', ev: 'unpark', id: 'DLV-1', by: 'controller', data: {} }, 4);
-  assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 5), /not merged/);
+  assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 5), e => e.message === HELD);
+  assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: { override: 'not the owner' } }, 5), e => e.message === HELD, 'an override counts from the owner only');
+  assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'owner', data: { override: 'the C4 sink carries it' } }, 5).ev, 'archive', 'the owner\'s override passes an open deliverable');
+  rec({ kind: 'lane', ev: 'unarchive', id: 'L:a', by: 'controller', data: {} }, 5.5);
   g(repo, 'merge', '-q', '--no-ff', '-m', 'merge a', 'feat/a');
-  assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 6).ev, 'archive', 'merged: archive');
+  assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 6), e => e.message === HELD, 'git has the merge, the records not yet: held until the tick latches it');
+  assert.ok(latchMerged(state, { project: project(repo, tmp('doors')), nowMs: at(6).getTime() }).some(x => x.dlv === 'DLV-1' && x.ev === 'merged'));
+  assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 7).ev, 'archive', 'merged: archive');
 });

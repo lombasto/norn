@@ -1,5 +1,5 @@
-// run-closure S3: the rulings and the standing check through the CLI - norn runs drop, norn branches drop, norn branches --unclosed - and the
-// tick's archive guard honouring a dropped tip (critique P2, RUN-a-2100). An empty META_ROOT and a temp repo from mkTmp.
+// run-closure S3: the rulings and the standing check through the CLI - norn runs drop, norn branches drop, norn branches --unclosed - and a dropped
+// run's lane left to the owner's Archive with its branch kept (critique P2, RUN-a-2100). An empty META_ROOT and a temp repo from mkTmp.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { runClosure } from '../engine/lib/closure.mjs';
 import { tickLanes } from '../engine/lib/lifecycle.mjs';
+import { laneState, laneSnap, laneWorld } from '../engine/lib/lanestate.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
@@ -96,7 +97,9 @@ test('norn branches --unclosed lists work nothing carries, worst first; a queued
   assert.ok(unclosed().some(r => r.name === 'hand/d'), 'the tip moved: the ruling no longer applies');
 });
 
-test('tickLanes: a stopped lane whose run was ruled dropped archives as a dropped lane, its branch ahead of main kept (critique P2)', () => {
+// RM-a-87 S3a: the tick no longer archives dropped work (PLAN 2.4 row 15: Finished, who you) - the lane waits for the owner's Archive,
+// which the guard lets through on that same answer; the branch ahead of main and its worktree stay, nothing of the dropped work is lost
+test('tickLanes: a stopped lane whose run was ruled dropped reads Finished for your Archive, its branch ahead of main kept (critique P2)', () => {
   const s = sandbox(), { repo } = s, wt = path.join(s.root, 'wt-x');
   g(repo, 'worktree', 'add', '-q', '-b', 'norn/x', wt, 'main');
   const base = g(wt, 'rev-parse', 'HEAD'), head = commit(wt, 'x.txt', 'x work');
@@ -108,8 +111,14 @@ test('tickLanes: a stopped lane whose run was ruled dropped archives as a droppe
   assert.deepEqual(tickLanes(s.state, { project }), [], 'commits off main, no ruling: the tick never archives it');
   assert.equal(s.item('L:x').state, 'active');
   assert.equal(s.cli(['runs', 'drop', id, '--why', 'kill criterion', '--as', 'checkin']).code, 0);
-  const out = tickLanes(s.state, { project });
-  assert.equal(out.length, 1, JSON.stringify(out)); assert.equal(out[0].rule, 'dropped'); assert.equal(out[0].worktree, 'kept');
-  assert.equal(s.item('L:x').state, 'archived');
+  // the scan after the run's end: finished needs its worktree read clean (2.5 rule 8)
+  assert.equal(s.cli(['branches', '--refresh', '--project', s.pf]).code, 0);
+  const st = laneState(laneSnap(laneWorld(s.state), 'x'));
+  assert.deepEqual([st.state, st.reason, st.who, st.acts], ['finished', 'Finished: dropped - kill criterion (kept on branch norn/x)', 'you', ['archive']]);
+  assert.ok(!st.facts.some(f => f.key === 'rule'), 'no rule fact: the tick never archives dropped work');
+  assert.deepEqual(tickLanes(s.state, { project }), [], 'dropped: the tick leaves it to your Archive');
+  assert.equal(s.item('L:x').state, 'active');
+  record(s.state, { kind: 'lane', ev: 'archive', id: 'L:x', by: 'owner', data: { why: 'dropped work, kept on its branch' } }, { views: false });
+  assert.equal(s.item('L:x').state, 'archived', 'the guard reads the same answer: the owner\'s Archive passes with no override');
   assert.ok(fs.existsSync(wt), 'the worktree is kept'); assert.equal(g(repo, 'rev-parse', 'norn/x'), head, 'the branch is kept');
 });

@@ -47,7 +47,10 @@ test('HTTP actions are authenticated, bounded and conflict-aware; buttons go thr
     assert.equal((await f.post('/api/directive/revoke', { id: 'DIR-1' })).status, 200);
     assert.equal((await f.post('/api/directive/revoke', { id: 'DIR-1' })).status, 409);
     assert.equal((await f.post('/api/decision/overrule', { id: 'DEC-1', text: 'no', rework_lane: 'render' })).status, 200);
-    assert.equal((await f.post('/api/lane/archive', { lane: 'seabed' })).status, 200);
+    // seabed's stopped RUN-1 has no scan read after its end: the Archive is refused with the guard's words, the owner's override passes
+    const held = await f.post('/api/lane/archive', { lane: 'seabed' });
+    assert.deepEqual([held.status, held.data.error], [409, 'L:seabed cannot be archived: RUN-1: not checked against git yet (no git facts read) - land that work or rule it dropped first (norn runs drop / norn branches drop), or archive it as the owner with an override (data.override: the why)']);
+    assert.equal((await f.post('/api/lane/archive', { lane: 'seabed', override: 'red test, not worth landing' })).status, 200);
     assert.equal((await f.post('/api/stop', { run: 'RUN-2' })).status, 400, 'confirm required');
     assert.equal((await f.post('/api/stop', { run: 'RUN-2', confirm: true })).status, 200);
     assert.equal(loadState(f.pa.state).items['RUN-2'].state, 'killed');
