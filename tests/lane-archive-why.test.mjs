@@ -15,7 +15,7 @@ const T0 = Date.parse('2026-11-17T10:00:00Z'), H = 3600e3;
 const at = ms => () => new Date(ms);
 const rec = (state, ev, o = {}) => record(state, ev, { views: false, ...o });
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
-const g = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const g = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 
 // a repo with main, a worktree on branch lane/<n> per lane; each lane parked after a stopped run ruled landed and reviewed (shipped by the records)
 function world(lanes) {
