@@ -2231,7 +2231,7 @@ async function doneCmd(argv, env, out, err) {
 // result written | off. No brief or no declared checklist = nothing to state; a NOTES file that cannot be read states nothing.
 // stated = the run's brief and notes text, read once for the gate and for the count the result keeps
 const CHECK_MODES = ['off', 'warn', 'refuse'];
-const fileText = f => { try { return f ? fs.readFileSync(f, 'utf8') : ''; } catch { return ''; } };
+const fileText = f => { try { return f ? fs.readFileSync(f, 'utf8') : ''; } catch { return ''; /* a brief or NOTES file that cannot be read states nothing: the gate and the count go on with no text */ } };
 function doneChecklist(spec, stated, run, out) {
   let mode;
   try { mode = specPolicy(spec).dod?.checklist; } catch { /* a project file that does not load: the default holds */ }
