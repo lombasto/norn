@@ -1,6 +1,7 @@
 // RM-b-69 S3: the lane of a dropped deliverable ends (one rule: a deliverable ended when it landed or was dropped) - no push, no
-// MERGE run, the path reads `dropped`, the row's PR track `dropped`, archived at its day with its worktree and branch kept (what
-// the row says of it: tests/lane-state.test.mjs); a dropped deliverable beside newer open work is as if it were not there; new commits after the drop are new work. Split
+// MERGE run, the path reads `dropped`, the row's PR track `dropped`, the lane Finished for your Archive (RM-a-87 S3a: the tick archives
+// no dropped work) with its worktree and branch kept (what the row says of it: tests/lane-state.test.mjs); a dropped deliverable beside
+// newer open work is as if it were not there; new commits after the drop are new work. Split
 // from tests/prask.test.mjs: these temp-repo lane cases (bare origin, worktrees, pushes) alone outrun one file's time limit there.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,9 +10,10 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { tickPaths } from '../engine/lib/lanepaths.mjs';
-import { tickLanes, lanePathsFile, pathWords } from '../engine/lib/lifecycle.mjs';
+import { tickLanes } from '../engine/lib/lifecycle.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
-import { laneWorld } from '../engine/lib/lanestate.mjs';
+import { laneWorld, lanesState, lanePathsFile } from '../engine/lib/lanestate.mjs';
+import { latchMerged } from '../engine/lib/deliverables.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
 const tmp = p => mkTmp('meta-prask-' + p + '-');
@@ -51,25 +53,33 @@ function laneFix() {
   const tick = (h = 0) => tickPaths(state, { project, now: NOW + h * 3600e3, cli });
   // the Lanes row's PR track: laneRows over the state dir's world, the track its delivery fact carries (null: no delivery fact)
   const track = (name, ms = NOW) => laneRows(laneWorld(state, { now: ms }), { all: true }).find(x => x.name === name).said.find(f => f.key === 'delivery')?.track ?? null;
-  return { repo, state, project, calls, wt, lane, done, drop, paths, tick, track };
+  // the lane's one answer (lanestate.mjs) as [state, reason, who, acts]
+  const stateOf = (name, ms = NOW) => { const s = lanesState(laneWorld(state, { now: ms })).find(x => x.lane === name); return [s.state, s.reason, s.who, s.acts]; };
+  // branches.json in the scan's shape (branches.mjs scanRuns; tests/helpers/lane-fixture.mjs b.git), read at hour h: finished needs it after the run's end
+  const scan = (h, runs, worktrees) => fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: at(h).toISOString(), runs, refs: [], worktrees: worktrees.map(w => ({ path: fwd(w), dirty: 0 })) }));
+  return { repo, state, project, calls, wt, lane, done, drop, paths, tick, track, stateOf, scan };
 }
 
-test('S3 (a): a lane whose only deliverable is dropped ends - no push, no MERGE run, path and PR track dropped; archived at its day, worktree and branch kept', () => {
+test('S3 (a): a lane whose only deliverable is dropped ends - no push, no MERGE run, path and PR track dropped; Finished for your Archive, worktree and branch kept', () => {
   const f = laneFix(), w = f.wt('lane/x'); f.lane('x');
   const a = f.done('x', w, 'lane/x', -30);
   f.drop(a.id, 'not wanted', -2);
   assert.deepEqual(f.tick(), [], 'nothing pushed, staged or at risk');
   assert.deepEqual(f.calls, [], 'no merge brief, no MERGE run');
-  const p = f.paths().x;
-  assert.deepEqual([p.state, p.dlv, p.why, p.tip], ['dropped', a.id, 'not wanted', a.tip]);
-  assert.deepEqual(pathWords(p, NOW), { text: `dropped (${a.id}): not wanted`, red: false });
+  // the path row: its why is where the one landing rule puts the run's work (lanestate.mjs workByRecords)
+  assert.deepEqual(f.paths().x, { lane: 'x', run: a.run, branch: 'lane/x', tip: a.tip, since: at(-30).toISOString().replace('.000Z', 'Z'), state: 'dropped', why: 'dropped - not wanted (kept on branch lane/x)' });
+  // what the page says of the lane is its state: the records alone leave its worktree unchecked; the scan read after the run's end finishes it
+  const dropped = 'dropped - not wanted (kept on branch lane/x)';
+  assert.deepEqual(f.stateOf('x'), ['idle', `Idle: ${dropped}; its worktree is not checked yet (no git facts read)`, 'Norn (the next scan)', []]);
+  f.scan(0, { [a.run]: { own: 1, on_main: 'no', how: null, took: null, reachable: true } }, [w]);
+  assert.deepEqual(f.stateOf('x'), ['finished', `Finished: ${dropped}`, 'you', ['archive']]);
   assert.deepEqual(f.tick(1), [], 'the next tick: the same, silent');
   assert.equal(f.track('x')?.step, 'dropped', 'the PR track: dropped, never PR');
-  assert.deepEqual(tickLanes(f.state, { project: f.project, now: NOW + 5 * D }), [], 'before policy.done_lanes.archive_days');
-  const out = tickLanes(f.state, { project: f.project, now: NOW + 6 * D });
-  assert.deepEqual(out.map(x => [x.id, x.rule, x.worktree, x.at_risk]), [['L:x', 'dropped', 'kept', undefined]]);
-  const arch = loadState(f.state).items['L:x'].history.findLast(h => h.ev === 'archive');
-  assert.equal(arch.by, 'tick'); assert.equal(arch.data.worktree, 'kept'); assert.match(arch.data.kept, new RegExp(`${a.id} dropped`)); assert.equal(arch.data.at_risk, undefined);
+  // dropped work has no rule of the tick: never archived by it, at any day - the lane waits for your Archive
+  for (const days of [5, 8]) assert.deepEqual(tickLanes(f.state, { project: f.project, now: NOW + days * D }), [], `day ${days}`);
+  assert.equal(loadState(f.state).items['L:x'].state, 'active');
+  record(f.state, { kind: 'lane', ev: 'archive', id: 'L:x', by: 'owner', data: { why: 'dropped: not wanted' } }, { views: false, now: () => at(9 * 24) });
+  assert.equal(loadState(f.state).items['L:x'].state, 'archived', 'your Archive passes the guard: nothing of it is off main but the work you dropped');
   assert.ok(fs.existsSync(w), 'the worktree of dropped commits stays');
   assert.equal(g(f.repo, 'rev-parse', 'refs/heads/lane/x'), a.tip, 'its branch stays');
 });
@@ -89,8 +99,14 @@ test('S3 (b): a dropped deliverable beside newer open work (same branch, another
   for (const br of ['lane/s', 'lane/o2']) g(f.repo, 'merge', '-q', '--no-ff', '-m', `merge ${br}`, br);
   assert.deepEqual(f.tick(1), []);
   assert.deepEqual([f.paths().s, f.paths().o], [undefined, undefined], 'on main by a merge of its own: no path left to walk');
+  // the tick latches the merges git sees (deliverables.mjs latchMerged) and the scan reads the lanes after their runs' end: each lane is
+  // Finished on its open work's landing - the dropped deliverable before it is closed, as if it were not there - and archives at its day
+  latchMerged(f.state, { project: f.project, now: () => at(1) });
+  f.scan(1.5, {}, [ws, w2]);
+  const fin = x => `Finished: ${x.run} landed on main (merge ${x.tip.slice(0, 7)})`;
+  assert.deepEqual([f.stateOf('s', NOW + 2 * 3600e3), f.stateOf('o', NOW + 2 * 3600e3)], [['finished', fin(b), 'Norn', ['archive']], ['finished', fin(d), 'Norn', ['archive']]]);
   const out = tickLanes(f.state, { project: f.project, now: NOW + 8 * D });
-  assert.deepEqual(out.map(x => [x.id, x.rule]).sort(), [['L:o', 'archive'], ['L:s', 'archive']]);
+  assert.deepEqual(out.map(x => [x.id, x.rule, x.why, x.worktree]).sort(), [['L:o', 'finished', `${fin(d)} - by the tick`, 'removed'], ['L:s', 'finished', `${fin(b)} - by the tick`, 'removed']]);
   assert.ok(fs.existsSync(w1), 'the worktree of the dropped branch stays'); assert.equal(g(f.repo, 'rev-parse', 'refs/heads/lane/o1'), c.tip);
 });
 

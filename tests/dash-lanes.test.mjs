@@ -228,9 +228,28 @@ test('the browser: the filter chips survive a live re-render and a reload (the U
   } finally { await pg.close(); await f.done(); }
 });
 
+// seabed's stopped RUN-1 as a scan read after its end has it (branches.json in the scan's shape, branches.mjs scanRuns): it made no commit,
+// so nothing of the lane is off main and its Archive needs no override. With no scan its work is not checked against git and the guard
+// refuses the tap (records.mjs archiveGuard, lanestate.mjs archiveHeld; tests/dashboard.test.mjs has that 409)
+const scanned = f => fs.writeFileSync(path.join(f.pa.state, 'branches.json'), JSON.stringify({ at: new Date().toISOString(), main: 'main', refs: [], worktrees: [], prs: [],
+  runs: { 'RUN-1': { own: 0, on_main: 'none', how: null, took: null, reachable: true } } }));
+
+test('Archive over the server: a stopped run that made no commit, by a scan read after its end, holds nothing - archived with no override, and unarchived', async () => {
+  const f = await fixture();
+  try {
+    scanned(f);
+    assert.equal(stateLine(laneState(laneSnap(laneWorld(f.pa.state), 'seabed'))), "RUN-1 stopped: red test; it made no commit; waits for the controller's ruling - the controller moves it next");
+    assert.equal((await f.post('/api/lane/archive', { project: 'kestrel', lane: 'seabed' })).status, 200);
+    assert.equal(loadState(f.pa.state).items['L:seabed'].state, 'archived');
+    assert.equal((await f.post('/api/lane/archive', { project: 'kestrel', lane: 'seabed', unarchive: true })).status, 200);
+    assert.equal(loadState(f.pa.state).items['L:seabed'].state, 'active');
+  } finally { await f.done(); }
+});
+
 test('the browser: Archive acts on the tap - the row leaves at once, an Undo shows, Undo brings it back', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage();
   try {
+    scanned(f);
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
     assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.querySelector('[data-act=archive][data-lane=seabed]')`, 90000), 'Lanes shows seabed with Archive');
     const gone = await pg.ev(`window.confirm = () => { throw new Error('no confirm on Archive'); }; document.querySelector('[data-act=archive][data-lane=seabed]').click(); !document.querySelector('#lane-seabed')`);

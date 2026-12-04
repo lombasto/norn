@@ -1,15 +1,16 @@
 // Path to main (lane norn-lifecycle item 9, MAIL-20): the tick's step that takes a lane's finished work to a PR - its own module, as it
 // stages a MERGE through checkins.mjs, and lifecycle.mjs (read by lanes.mjs) must not import checkins (a K10 cycle through standing / agents).
-// The rule and its words: lifecycle.mjs ("path to main": pathWords, lane-paths.json).
+// The rule: lifecycle.mjs ("path to main"); what a page says of such a lane is its state (lanestate.mjs), and so is what the archive guard asks
+// (records.mjs); lane-paths.json is this step's own memory (merged stays merged, a finding is said once) and the claim release's (tick.mjs).
 import fs from 'node:fs';
 import { loadState, loadShared, readEvents, recordsFile, fold, idNum as runNum, laneName, holdOf, holdWho, hhmm } from './records.mjs';
 import { NID } from './nid.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { stageArgs, isMergeRun, checkinPolicy } from './checkins.mjs';
-import { laneDropped } from './dlvmerge.mjs';
 import { isWork } from './gate.mjs';
-import { LIVE, endTs, lanePathsFile } from './lifecycle.mjs';
+import { LIVE, endTs } from './lifecycle.mjs';
+import { lanePathsFile, workByRecords } from './lanestate.mjs';
 import { landableRun } from './deliverables.mjs';
 
 // DLV-a-237 (DEC-a-681, DEC-a-683): ci-fix lanes are reused and a check-in may not unarchive, so a DONE run can end on an archived lane: its
@@ -46,9 +47,11 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     const found = a => { const was = before[name], now_ = paths[name]; if (was?.state !== now_.state || was?.why !== now_.why) out.push({ id: l.id, act: a, note: now_.why }); };
     const ahead = Number(git(dir, ['rev-list', '--count', `${main}..${tip}`], { allowFail: true })?.trim() || 0);
     if (!ahead || workOnMain(dir, tip, main, { git })) { if (ahead || merges.some(m => m.end?.outcome === 'done')) set({ state: 'merged', sha: tip.slice(0, 7) }); continue; }
-    // RM-b-69 S3: work the owner dropped (its tip is a dropped deliverable's) is never pushed, staged, stuck or at risk
-    const drop = laneDropped({ dlvs: dlvs.filter(d => d.data.lane === name), path: { tip } });
-    if (drop) { set({ state: 'dropped', ...drop }); continue; }
+    // RM-b-69 S3: work the owner dropped is never pushed, staged, stuck or at risk - by the one landing rule (lanestate.mjs workByRecords:
+    // a drop ruling on the run, or its deliverable dropped; superseded work is carried elsewhere, not dropped). A commit made after the
+    // run's end is new work: the tip is no longer its end commit, and the lane takes the normal path
+    const w = workByRecords(r, dlvs.filter(d => d.data.lane === name));
+    if (w.where === 'dropped' && w.track?.step !== 'superseded' && (!r.end?.head || r.end.head === tip)) { set({ state: 'dropped', why: w.what }); continue; }
     const live = merges.find(m => LIVE.includes(m.state));
     if (live) { set({ state: 'staged', merge: live.id }); continue; }
     // DEC-99: a held lane's branch is the holder's to gate and merge: no push, no MERGE staged under it

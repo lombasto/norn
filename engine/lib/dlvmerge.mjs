@@ -72,9 +72,12 @@ export function mergeLatch(it) {
 export const revertOf = it => { const h = it && mergeLatch(it)?.reverted; return h ? { commit: h.data?.commit ?? null, at: h.ts, why: h.data?.why ?? null } : null; };
 
 // ---------- LANE-TRUTH (owner 2026-11-20, P0): ONE answer to "is this work on main", for a deliverable record and for a lane ----------
-// Rows said parked + shipped + "awaiting approval" + "to land" at once, because each page asked its own question. Every reader of a
-// RECORD (no git: the dash, the Inbox, the tick's lane rules, the archive gate, another home's copy) asks landedOf / laneShipped; the
-// deliverables listing (git) adds what judge() finds before the tick latches it (deliverables.mjs isLanded, the row form of this rule).
+// Rows said parked + shipped + "awaiting approval" + "to land" at once, because each page asked its own question. A reader of one
+// deliverable RECORD (no git) asks landedOf; the deliverables listing (git) adds what judge() finds before the tick latches it
+// (deliverables.mjs isLanded, the row form of this rule). For a LANE the answer is its state (lanestate.mjs whereOf, PLAN 2.5 rules 3
+// and 4): the Lanes rows, the tick, the archive guard and tickPaths read that (RM-a-87 S3a). laneShipped / laneDropped below are left
+// to the readers S3b moves last: the claim release (tick.mjs freeWhy), the controller's to-do (mcp.mjs) and the other homes' lanes
+// (lifecycle.mjs othersShipped).
 /** a deliverable record's landing, or null: superseded (its work landed another way), or a merge latched after its last DONE (a merged
  * PR, git ancestry / cherry / squash, the content check, the owner's ruling - the tick latches each) -> { how, pr, words } */
 export function landedOf(it) {
@@ -103,7 +106,7 @@ export function laneShipped({ dlvs = [], path = null, runs = [] } = {}) {
 }
 /**
  * RM-b-69 S3 (DEC-b-101): a deliverable ENDED when it landed or was dropped. A lane is ended by a drop when every deliverable of it
- * ended, one was dropped, and no newer work sits on its path: the path's tip (lane-paths.json, or the tip tickPaths reads) is a dropped
+ * ended, one was dropped, and no newer work sits on its path: the path's tip (lane-paths.json) is a dropped
  * record's last tip, or there is no path. Asked after laneShipped (a landed newest record ships the lane). -> { dlv, why } (the newest
  * dropped record) | null. New commits after the drop are new work: their tip is no dropped tip, so the lane takes the normal path.
  */

@@ -7,8 +7,6 @@ import path from 'node:path';
 import { readText, readTextA, readdirS, readdirA, readJsonS, snap, newSnap, prime, forget } from './fsnap.mjs';
 import { heldEntry, memo, wrote, plainRead } from './livestate.mjs';
 import { writeViews, writeViewsAsync } from './views.mjs';
-import { dlvMerged, laneShipped, laneDropped } from './dlvmerge.mjs';
-import { isAncestor } from './dlvgit.mjs';
 import { ownerPickGuard, carriesOwnerPick, ownerWordsOf, choiceKeyOf } from './qreconcile.mjs';
 import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
 import { checkinBelow } from './floor.mjs';
@@ -994,31 +992,23 @@ function check(st, { kind, ev, id, by, data = {} }, { pfx = null, home = null, r
 
 export const isoSec = d => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
 
-// DELIVERABLES-SPEC 5: a lane is not archived while one of its deliverables is DONE but not merged, unless it is parked with a
-// reason. Git is asked only here (a lane with an open deliverable), by the one merge rule (dlvmerge.mjs dlvMerged).
-function archiveGuard(stateDir, lane, ev = {}) {
-  const pth = (() => { try { return JSON.parse(readText(path.join(stateDir, 'lane-paths.json'))); } catch { return null; } })()?.paths?.[lane];
-  // LANE-TRUTH: work the records say is on main (dlvmerge.mjs laneShipped: every deliverable landed - a merged PR latched, git cherry /
-  // the content check, a ruling, superseded - or its path merged) archives: the gate never reads a deliverable unmerged the Lanes row calls shipped
-  const dlvs = Object.values(fold(readEvents(recordsFile(stateDir, 'deliverable'))).items).filter(i => i.kind === 'deliverable' && i.data.lane === lane);
-  const runs = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items);
-  const live = runs.find(r => r.kind === 'run' && r.data?.lane === lane && ['queued', 'claimed', 'running'].includes(r.state));
-  // RM-b-87 S9: every refusal names what lets the archive through, this one too
+// The lane archive guard (DELIVERABLES-SPEC 5; RM-a-87 S3a): a lane is not archived while a run of it is live, nor while work of it is not
+// on main - by the lane's one answer (lanestate.mjs archiveHeld: its `acts` hold archive, or the one landing rule finds nothing of it
+// off main) - unless the owner overrides. lanestate.mjs reads the records, so this module cannot import it (K10): it hands its reader
+// in when it loads (archiveReads), and an archive in a process that never loaded it is refused, not waved through.
+// onMain (record's opts.onMain, in-process only: no event data reaches it): the worktrees the caller read from git at this moment with
+// no commit main lacks - the fold's own read (lifecycle.mjs applyFold), which no scan has for a run that just ended.
+let laneHeld = null;
+export const archiveReads = f => { laneHeld = f; };
+function archiveGuard(stateDir, lane, ev = {}, onMain = []) {
+  const live = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items).find(r => r.kind === 'run' && r.data?.lane === lane && ['queued', 'claimed', 'running'].includes(r.state));
+  // RM-b-87 S9: every refusal names what lets the archive through
   if (live) fail(`${laneId(lane, stateDir)} cannot be archived: ${live.id} is ${live.state} - archive it once that run ends, or stop it first (norn stop ${live.id})`);
-  if (laneShipped({ dlvs, path: pth ?? null, runs: runs.filter(r => r.kind === 'run' && r.data?.lane === lane) })) return;
-  // RM-b-69 S3: a lane ended by a drop (every deliverable landed or dropped, no newer work on its path) archives: its kept commits are no work at risk
-  if (laneDropped({ dlvs, path: pth ?? null })) return;
-  // item 9 (MAIL-20): finished work not on main (lanepaths.mjs tickPaths: lane-paths.json) - only the owner's explicit override drops it
-  if (pth && pth.state !== 'merged' && !(['owner', 'dashboard'].includes(ev.by) && String(ev.data?.override ?? '').trim())) {
-    const dir = runs.find(r => r.id === pth.run)?.data?.worktree;
-    if (!(pth.tip && dir && fs.existsSync(dir) && isAncestor(dir, pth.tip, 'main')))
-      fail(`${laneId(lane, stateDir)} cannot be archived: its work is not on main (${pth.branch} ${String(pth.tip).slice(0, 7)}, ${pth.state}${pth.why ? ': ' + pth.why : ''}) - merge it first, or archive it as the owner with an override (data.override: the why)`);
-  }
-  for (const d of dlvs.filter(i => i.state === 'open')) {
-    const m = dlvMerged(d);
-    if (m.merged) continue;
-    fail(`${laneId(lane, stateDir)} cannot be archived: ${d.id} (${d.data.branch}) is ${m.unknown ? `done, cannot tell if merged (${m.unknown})` : 'done but not merged'} - merge it, or park it with the owner's reason (norn deliverables park ${d.id} --why "...")`);
-  }
+  // item 9 (MAIL-20): only the owner's explicit override archives a lane over work that is not on main
+  if (['owner', 'dashboard'].includes(ev.by) && String(ev.data?.override ?? '').trim()) return;
+  if (!laneHeld) fail(`${laneId(lane, stateDir)} cannot be archived: the lane's state is not read in this process (engine/lib/lanestate.mjs is not loaded)`);
+  const held = laneHeld(stateDir, lane, onMain);
+  if (held) fail(`${laneId(lane, stateDir)} cannot be archived: ${held} - land that work or rule it dropped first (norn runs drop / norn branches drop), or archive it as the owner with an override (data.override: the why)`);
 }
 // item 8 (lane norn-lifecycle): a check-in writes a waiver only as the owner's ruling it applies - data.q names a question the owner
 // answered (answered / applied); its own judgement never waives
@@ -1254,7 +1244,7 @@ function recordCtx(stateDir, evIn, opts) {
       for (const k of ['parent', 'after']) if (k in d) d[k] = ref$(d[k]);
       ev = { ...ev, id: ref$(ev.id), data: d };
     }
-    if (kind === 'lane' && ev.ev === 'archive' && ev.by !== 'migration') archiveGuard(stateDir, laneName(ev.id || '', stateDir), ev);
+    if (kind === 'lane' && ev.ev === 'archive' && ev.by !== 'migration') archiveGuard(stateDir, laneName(ev.id || '', stateDir), ev, opts.onMain);
     if (kind === 'waiver' && ev.ev === 'create' && ev.by === 'checkin') waiverGuard(stateDir, ev.data || {});
     if (kind === 'deliverable' && ['park', 'drop'].includes(ev.ev) && ev.by !== 'migration') inputGuard(stateDir, ev.id, ev.ev === 'drop' ? 'dropped' : 'parked');
     if (kind === 'mail') mailGuard(stateDir, ev, run, st);

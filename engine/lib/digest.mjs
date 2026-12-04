@@ -31,7 +31,8 @@ import { critiqueRows } from './critique.mjs';
 import { dupPairs } from './dupdirs.mjs';
 import { wholeHold, readHold, holdItem, noticeMin } from './holds.mjs';
 import { overlapRows, overlapOn } from './overlap.mjs';
-import { laneRules, lanePolicy, ciFixPlan, laneHooks, laneShippedIn } from './lifecycle.mjs';
+import { lanesToActOn, lanePolicy, ciFixPlan } from './lifecycle.mjs';
+import { laneWorld, lanesState } from './lanestate.mjs';
 import { readSync } from './claims.mjs';
 import { readCollide } from './intents.mjs';
 import { applyNeed, demotedWhy } from './collide.mjs';
@@ -216,10 +217,9 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   // cache, the digest only reads it) - the check-in decides: carry on, rebase onto it, or ask the owner
   const ov = overlapOn(project?.policy) ? overlapRows(stateDir, st.items) : [];
   if (ov.length) sections.overlap = ov;
-  // lane norn-lifecycle item 5: no lane sits - each idle / stopped lane is the check-in's to act on this pass (CHECKIN.md 2j); a worktree a
+  // lane norn-lifecycle item 5: no lane sits - each lane the controller moves next (lanestate.mjs: stopped, failed, off main, idle by its rule; lifecycle.mjs lanesToActOn) is the check-in's to act on this pass (CHECKIN.md 2j); a worktree a
   // tick archive kept (dirty or not on main) stays a row while it exists. Only while any.
-  const ln = [...laneRules(st, { now, ...lanePolicy(project?.policy), home: homeOf(stateDir)?.id ?? null, shipped: laneShippedIn(stateDir) }).filter(x => x.act === 'checkin').map(x => ({ id: x.id, lane: x.lane, rule: x.rule, run: x.run, why: x.why })),
-    ...atRisk(stateDir, items), ...offMain(stateDir, items, now), ...unclosedRows(stateDir, st, project, now)];
+  const ln = [...lanesToActOn(lanesState(laneWorld(stateDir, { now, policy: lanePolicy(project?.policy) })), st.items, homeOf(stateDir)?.id ?? null), ...atRisk(stateDir, items), ...unclosedRows(stateDir, st, project, now)];
   if (ln.length) sections.lanes = ln;
   // stalled-plan S1 (DEC-a-679): an approved plan's next stage nobody queued past policy.plans.stall_hours - the check-in rules each
   // this pass (CHECKIN.md 2i); report only, nothing is queued here. Only while any.
@@ -251,11 +251,6 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   return { project: project?.name ?? null, at: new Date(now).toISOString(), window_h: WINDOW_H, sections, counts };
 }
 
-// item 9 (lanepaths.mjs tickPaths): a lane whose finished work is red on its path to main - at risk, or off main past OFF_MAIN_H with no
-// merge step - is a row (rule off-main) until it reaches a PR
-const offMain = (stateDir, items, now) => { const h = laneHooks(stateDir);
-  return items.filter(l => l.kind === 'lane' && ['active', 'done'].includes(l.state)).flatMap(l => { const x = h.path(laneName(l.id, stateDir), now);
-    return x?.red ? [{ id: l.id, lane: x.lane, rule: 'off-main', run: x.run, why: `${x.text} - stage its merge (or say why not)` }] : []; }); };
 // run-closure S3 (SPEC 2.4): the standing check - every branch / worktree whose work nothing carries and every far-behind branch with
 // unmerged work (closure.mjs unclosedWork over branches.json, no git here), one row each with its acts (CHECKIN.md 2j: never delete).
 // Rows of the lanes section (rules unclosed-work / far-behind): views.mjs renderDigest prints that section's rows as they are.
