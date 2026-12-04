@@ -17,6 +17,7 @@
 // where its state is idle or finished on a landing of its subject run - the list is written out, each verdict read - and the
 // controller's to-do (mcp.mjs controllerTodo over todoLanes) lists the lane's parked record and its unreviewed runs exactly when the
 // state says the controller or its check-in moves the lane next and the lane is not idle.
+// reads: engine/lib/result.mjs, engine/lib/progress.mjs, engine/lib/deliverables.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
