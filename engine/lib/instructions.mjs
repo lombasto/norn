@@ -433,7 +433,7 @@ export function measuredStanding(p, { machine = null, home, now = Date.now(), da
 }
 
 /** { project, day, method, sessions, total, rows (+ loads_today, cost_today, hints, stale, oldest_days), standing, hints, measured, suggest, stale_days }
- * (+ a non-enumerable `paras`: Map id -> paragraphs, for the file view). o.standing: a measured summary (tests); else measured here. */
+ * (+ non-enumerable `paras`: Map id -> paragraphs, and `ages`: Map id -> lineAges runs, for the file view). o.standing: a measured summary (tests); else measured here. */
 export function instructionsView(p, { home, machine = null, now = Date.now(), day = new Date(now).toISOString().slice(0, 10), git = true, ages = true, standing, remember = false } = {}) {
   const rows = discover(p, { home, machine, git });
   const sessions = p.state ? sessionsOn(p.state, p, day) : [];
@@ -442,13 +442,14 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
   const count = new Map();
   for (const h of hints) count.set(h.id, (count.get(h.id) || 0) + 1);
   const measured = standing !== undefined ? standing : measuredStanding(p, { machine, home, now });
-  const staleDays = p.policy?.instructions?.stale_days ?? 30, paras = new Map(), perDay = loadsPerDay(rows, p, now);
+  const staleDays = p.policy?.instructions?.stale_days ?? 30, paras = new Map(), lineAgeRuns = new Map(), perDay = loadsPerDay(rows, p, now);
   let sug = [];
   if (ages) {
     const items = p.state ? loadState(p.state).items : {};
     const dated = rows.filter(r => r.exists && !r.generated && r.chars <= 2_000_000), confirms = confirmations(p.state);
     const dates = lineDates(dated, { state: p.state, now, git });
-    for (const r of dated) paras.set(r.id, paragraphs(readText(r.path) || '', dates.get(r.id), { items, now, staleDays, confirms, file: r.path }));
+    for (const r of dated) { const t = readText(r.path) || '', ps = paragraphs(t, dates.get(r.id), { items, now, staleDays, confirms, file: r.path });
+      paras.set(r.id, ps); lineAgeRuns.set(r.id, lineAges(t, dates.get(r.id), ps, { items, now, confirms, file: r.path })); }
     const profiles = Object.fromEntries([...PROFILE_ROLES.map(k => [k, profileOf(p.policy, k)]), ['lean', profileOf({ launch: { ...(p.policy?.launch || {}), roles: { x: 'lean' } } }, 'x')]]);
     const cfg = machine?.claude?.config_dir || path.join(home || machine?.home || '', '.claude');
     sug = suggest({ rows: dated, hints, paras, perDay, standing: measured, profiles, userAgents: userOnlyAgents(cfg, p.root), keepMcp: keptMcp(p.policy) });
@@ -492,6 +493,7 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
   for (const r of v.rows) r.slop = slop.get(r.id);
   v.managed = managedLine(p, v, { remember, now });
   Object.defineProperty(v, 'paras', { value: paras, enumerable: false });
+  Object.defineProperty(v, 'ages', { value: lineAgeRuns, enumerable: false });
   return v;
 }
 
@@ -642,6 +644,43 @@ export function paragraphs(text, dates, { items = {}, now = Date.now(), staleDay
     if (start === null) start = i;
   });
   flush(lines.length);
+  return out;
+}
+
+// doc-findings-view S1: a line's OWN age (the Docs reader colours each number by it): its own stated date, else its own date (git blame /
+// first seen), raised by a confirmation of its paragraph. A paragraph's age is its newest line's, so one edited line no longer makes 390
+// lines read "0 d". Run-length coded ([[age | null, count]]): the file part grows by a few hundred bytes, not one number per line.
+/** (text, dates (lineDates), paras (paragraphs)) -> [[age_days | null, count], ...] covering every line of the text */
+export function lineAges(text, dates, paras = [], { items = {}, now = Date.now(), confirms = new Map(), file = null } = {}) {
+  const lines = String(text).split(/\r?\n/), ds = dates?.dates || [], conf = new Array(lines.length).fill(null);
+  if (lines.length > 1 && lines.at(-1) === '') lines.pop();
+  if (file) for (const p of paras) { const c = confirms.get(`${key(file)}#${p.anchor}`); if (c) for (let i = p.line - 1; i < p.end; i++) conf[i] = c; }
+  const runs = [];
+  lines.forEach((l, i) => {
+    const stated = ds[i] ? statedDates(l, ds[i], items).map(x => x.date).sort().pop() : null;
+    const since = [stated ? `${stated}T00:00:00.000Z` : ds[i], conf[i]].filter(Boolean).sort().pop() || null;
+    const age = since ? Math.max(0, Math.floor((now - Date.parse(since)) / DAY_MS)) : null, last = runs.at(-1);
+    if (last && last[0] === age) last[1]++; else runs.push([age, 1]);
+  });
+  return runs;
+}
+
+/** a file's sections: [{ line, end, depth }] - a heading (outside fences and frontmatter) to the line before the next one; lines
+ * before the first heading are a section of depth 0. Every line is in one section. The heading test is docparts.mjs lineUnits' (a test
+ * holds the two cuts equal). */
+export function sectionsOf(text) {
+  const lines = String(text).split(/\r?\n/), out = [];
+  if (lines.length > 1 && lines.at(-1) === '') lines.pop();
+  let fence = null, i = 0;
+  if (lines.length > 1 && lines[0].trimEnd() === '---') { const j = lines.findIndex((l, k) => k > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(l)); if (j > 0) i = j + 1; }
+  const at = (line, depth) => { if (out.length) out.at(-1).end = line - 1; out.push({ line, end: lines.length, depth }); };
+  if (lines.length) at(1, 0);
+  for (; i < lines.length; i++) {
+    const l = lines[i], f = l.match(/^[ \t]*(`{3,}|~{3,})/);
+    if (f) { if (!fence) fence = f[1]; else if (f[1][0] === fence[0] && f[1].length >= fence.length && !l.trim().slice(f[1].length).trim()) fence = null; continue; }
+    const h = !fence && l.match(/^ {0,3}(#{1,6})(?:[ \t]|$)/);
+    if (h) { if (out.length === 1 && i === 0) out.pop(); at(i + 1, h[1].length); }
+  }
   return out;
 }
 

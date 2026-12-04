@@ -43,8 +43,10 @@ export const safeRenderer = {
 };
 
 /** markdown -> { html, toc: [{ depth, id, text }] }; o.sanitize (browser: DOMPurify) runs last. */
+/** how many times renderMarkdown ran (the Docs reader's one-parse-per-render test reads it) */
+export const mdParses = { n: 0 };
 export function renderMarkdown(text, o = {}) {
-  const src = String(text ?? '');
+  const src = String(text ?? ''); mdParses.n++;
   if (src.length > MAX_DOC) return { html: `<pre class="code">${esc(src)}</pre>`, toc: [] };
   const toc = [], seen = new Map();
   const md = new Marked({ gfm: true });
@@ -60,4 +62,20 @@ export function renderMarkdown(text, o = {}) {
   let html = decorate(md.parse(src));
   if (o.sanitize) html = o.sanitize(html);
   return { html, toc };
+}
+
+// doc-findings-view S1: the Docs reader's line units in ONE parse - their sources joined by a separator line (an HTML comment the safe
+// renderer escapes to text between two blocks), the HTML split back at it. Memoised by the text: a repaint of an unchanged file parses
+// nothing. A unit that swallows the separator (an unclosed HTML comment or <pre>) leaves a different count: then each is parsed alone.
+const UNIT_SEP = '<!--norn-unit-->', SEP_HTML = /&lt;!--norn-unit--&gt;\s*/, unitMemo = new Map();
+/** [unit markdown] -> { html: [unit html], toc }; o.sanitize as renderMarkdown (it runs once on the whole) */
+export function renderUnits(srcs, o = {}) {
+  const src = srcs.join(`\n\n${UNIT_SEP}\n\n`), hit = unitMemo.get(src);
+  if (hit && hit.sanitize === o.sanitize) return hit.r;
+  const one = renderMarkdown(src, o), html = one.html.split(SEP_HTML);
+  let r = { html, toc: one.toc };
+  if (html.length !== srcs.length) { const each = srcs.map(s => renderMarkdown(s, o)); r = { html: each.map(x => x.html), toc: each.flatMap(x => x.toc) }; }
+  unitMemo.delete(src); unitMemo.set(src, { sanitize: o.sanitize, r });
+  if (unitMemo.size > 4) unitMemo.delete(unitMemo.keys().next().value);
+  return r;
 }
