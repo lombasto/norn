@@ -163,13 +163,25 @@ const lockBody = token => JSON.stringify({ pid: process.pid, token, ts: new Date
 /** stale = its ts (else mtime) older than LOCK_STALE_MS: a writer killed mid-write never blocks the next one for long */
 const isStale = (raw, mtimeMs) => { let ts; try { ts = Date.parse(JSON.parse(raw).ts); } catch { ts = mtimeMs; } return !(Date.now() - ts < LOCK_STALE_MS); };
 const lockErr = (f, what) => Object.assign(new Error(`${f}.lock: ${what} for ${LOCK_WAIT_MS} ms`), { code: 'EVIEWLOCK' });
+/** Windows refuses a rename ONTO a file another handle holds open (EPERM), but renaming the held file itself away is allowed (Node opens
+ * with FILE_SHARE_DELETE): set the target aside, put tmp in its place, drop the set-aside copy (its reader keeps the old text whole).
+ * The sync writer needs it: its retry sleep blocks this process's event loop, so a handle an async reader of this same process holds
+ * (the dash server's handEdits read of hashes.json, under a test's or a CLI's record()) is never closed while it waits (CI 47291418460).
+ * -> true when tmp landed; false (the target back in place) when even that failed - the caller's retry goes on. */
+const replaceHeld = (tmp, f) => {
+  const old = `${f}.${process.pid}.old`;
+  try { fs.renameSync(f, old); } catch { return false; }
+  try { fs.renameSync(tmp, f); } catch { try { fs.renameSync(old, f); } catch { /* f stays missing: the caller's retry still lands tmp there */ } return false; }
+  try { fs.unlinkSync(old); } catch { /* still held: a leftover copy no reader looks for, the next set-aside replaces it */ }
+  return true;
+};
 const SYNC = {
   read: f => { try { return fs.readFileSync(f, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } },
   write: (f, text) => {
     fs.mkdirSync(path.dirname(f), { recursive: true });
     const tmp = `${f}.${process.pid}.tmp`, t0 = Date.now();
     fs.writeFileSync(tmp, text);
-    for (;;) { try { return fs.renameSync(tmp, f); } catch (e) { if (!TRANSIENT.includes(e.code) || Date.now() - t0 > RETRY_MS) { try { fs.unlinkSync(tmp); } catch { /* the tmp could not be removed: the rename's error, thrown next, is the one that matters */ } throw e; } sleepMs(15); } }
+    for (;;) { try { return fs.renameSync(tmp, f); } catch (e) { if (TRANSIENT.includes(e.code) && fs.existsSync(f) && replaceHeld(tmp, f)) return; if (!TRANSIENT.includes(e.code) || Date.now() - t0 > RETRY_MS) { try { fs.unlinkSync(tmp); } catch { /* the tmp could not be removed: the rename's error, thrown next, is the one that matters */ } throw e; } sleepMs(15); } }
   },
   lock: hf => {
     const lf = hf + '.lock', token = crypto.randomBytes(6).toString('hex'), t0 = Date.now();
