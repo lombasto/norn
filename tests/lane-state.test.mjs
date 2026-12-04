@@ -16,7 +16,7 @@
 // Check 4 (S3b, claims and the to-do), on every scenario: the tick's claim release (tick.mjs claimFree) frees a lane as landed only
 // where its state is idle or finished on a landing of its subject run - the list is written out, each verdict read - and the
 // controller's to-do (mcp.mjs controllerTodo over todoLanes) lists the lane's parked record and its unreviewed runs exactly when the
-// state says the controller or its check-in moves the lane next.
+// state says the controller or its check-in moves the lane next and the lane is not idle.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -399,21 +399,22 @@ test('lane claim: a claim is released as landed exactly where the state is idle 
 
 // Check 4 (S3b, the to-do): norn_inbox and the boot digest's to_act (mcp.mjs controllerTodo) over the fixture's own state dir list a
 // lane's parked record and each of its unreviewed ended runs exactly when the lane's state - the same one the Lanes row prints, over
-// the files the server reads (laneWorld) - says the controller or its check-in moves the lane next
-test('lane to-do: the controller\'s to-do names a lane\'s parked record and unreviewed runs exactly when its state says the controller or the check-in moves it next (check 4)', () => {
-  const MINE = ['the controller', 'the check-in'], seen = { asks: 0, quiet: 0 };
+// the files the server reads (laneWorld) - says the controller or its check-in moves the lane next, and never while it is idle (its
+// work is on main and it waits for a next stage: nothing to rule on, no park to lift)
+test('lane to-do: the controller\'s to-do names a lane\'s parked record and unreviewed runs exactly when its state says the controller or the check-in moves it next, an idle lane never (check 4)', () => {
+  const MINE = ['the controller', 'the check-in'], seen = { asks: 0, quiet: 0, idle: 0 };
   for (const [name, build, , lane = 'x'] of SCENARIOS) {
     const fx = laneFixture(build), sts = todoLanes(fx.state), st = sts.get(lane), items = Object.values(loadState(fx.state).items);
     const mine = items.filter(i => (i.kind === 'lane' && i.state === 'parked' && laneName(i.id, fx.state) === lane) || (i.kind === 'run' && i.data?.lane === lane && ['exited', 'lost', 'killed'].includes(i.state) && !i.review));
     for (const i of mine) {
-      const want = MINE.includes(st.who) ? (i.kind === 'lane' ? 'parked lane' : 'unreviewed run') : null;
+      const want = MINE.includes(st.who) && st.state !== 'idle' ? (i.kind === 'lane' ? 'parked lane' : 'unreviewed run') : null;
       assert.equal(controllerTodo(i, sts, fx.state), want, `${name}: ${i.id} under "${stateLine(st)}"`);
-      seen[want ? 'asks' : 'quiet']++;
+      seen[want ? 'asks' : st.state === 'idle' && MINE.includes(st.who) ? 'idle' : 'quiet']++;
     }
     // with no states handed in, every such record asks (a caller that has no lane answer)
     for (const i of mine) assert.ok(controllerTodo(i), `${name}: ${i.id} asks when no lane state is given`);
   }
-  assert.ok(seen.asks > 10 && seen.quiet > 10, `both verdicts are met: ${JSON.stringify(seen)}`);
+  assert.ok(seen.asks > 10 && seen.quiet > 10 && seen.idle > 0, `every verdict is met: ${JSON.stringify(seen)}`);
 });
 
 // the archive guard's answer (records.mjs archiveGuard asks archiveHeld before every lane archive the owner did not override). The fold

@@ -91,7 +91,9 @@ export const order = (a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b
 // A lane row is the lane's one answer (RM-a-87 S3b): with the lanes' states (sts = todoLanes(state), stateDir = its state dir) a parked
 // lane and an unreviewed run of a lane ask only while that state says the controller or its check-in moves the lane next - so a lane
 // that runs, waits in the queue, lands by itself, waits for the owner, is another home's or is archived asks nothing, as its Lanes
-// row says. A run with no lane, or of a lane no record has, has no such answer and asks. v = the view the item is from: a
+// row says. Nor does an idle lane: its work is on main (or it made none) and what it waits for is its next stage - no park to lift
+// and no run to rule on (laneWorld builds no roadmap tree, so every landed lane reads idle here; the digest's own rows ask for a
+// stalled plan and for unclosed work). A run with no lane, or of a lane no record has, has no such answer and asks. v = the view the item is from: a
 // question answered here and waiting for its home asks nothing (qshown.mjs asksOwner); no view only where none exists (a solo dir has no waits).
 // inbox-thread S4: an owner message in a question's thread that no reply has followed (qthread.mjs unanswered - the rule the gate's wake and
 // the Inbox's `waiting` count read) is OWNER_WROTE, before the home wait: it is the owner's words to the controller, not a pick on this home.
@@ -100,7 +102,7 @@ const MINE = ['the controller', 'the check-in'];
 /** state dir -> the lanes' states for the to-do, by lane name (lanestate.mjs lanesState over the dir's files, archived lanes too) */
 export const todoLanes = state => new Map(lanesState(laneWorld(state), { all: true }).map(s => [s.lane, s]));
 export function controllerTodo(i, sts = null, stateDir = null, v = null) {
-  const asks = lane => { const s = sts?.get(lane()); return !s || MINE.includes(s.who); };   // the name is asked only with states to look in: no state dir is needed without them
+  const asks = lane => { const s = sts?.get(lane()); return !s || (MINE.includes(s.who) && s.state !== 'idle'); };   // the name is asked only with states to look in: no state dir is needed without them
   if (i.kind === 'question') return unanswered(i).length ? OWNER_WROTE : i.state === 'answered' ? 'answered, not applied' : asksOwner(v, i) ? 'open question' : null;
   if (i.kind === 'lane' && i.state === 'parked') return asks(() => laneName(i.id, stateDir)) ? 'parked lane' : null;
   if (i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.kind !== 'interactive') return asks(() => i.data.lane ?? null) ? 'unreviewed run' : null;
