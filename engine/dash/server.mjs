@@ -103,6 +103,7 @@ import { repoFile } from '../lib/testtimes.mjs';
 import { projectHome, subdirOf, inDir } from '../lib/monorepo.mjs';
 import { guardChips } from '../lib/guard.mjs';
 import { usageWeek } from '../lib/usageweek.mjs';
+import { usageReading, readingFile } from '../lib/status.mjs';
 import { runCounts, countsLine } from '../lib/runcount.mjs';
 import { classCost } from '../lib/classcost.mjs';
 import { advise, decidedKeys, writeAdviceCache, loadAdviceDataAsync } from '../lib/advice.mjs';
@@ -152,14 +153,6 @@ async function tail(p, count) {
 }
 const str = (v, name, max) => { if (typeof v !== 'string' || !line(v) || v.length > max) throw fail(400, `${name} must contain 1-${max} characters`); return line(v); };
 
-// STATUS.md (norn status) numbers: trailing rate vs cap, weekly estimate, RATE_OK (port of the live parseStatus usage part)
-export function parseStatus(text) {
-  const number = s => (s === undefined ? null : Number(s.replaceAll(',', '')));
-  const rate = text.match(/=\s*([\d.,]+)\s*%\/h vs cap\s*([\d.,]+)/);
-  const weekly = text.match(/estimated weekly now ~([\d.,]+)\s*%/);
-  const gate = text.match(/^RATE_OK=([01])/m);
-  return { rate: number(rate?.[1]), cap: number(rate?.[2]), weekly: number(weekly?.[1]), rateOK: gate ? gate[1] === '1' : null };
-}
 
 function run(exe, args, { input, timeout = 25000, ...o } = {}) {
   return new Promise((resolve, reject) => {
@@ -306,7 +299,7 @@ export function createDashboard(o) {
       // handoffOf's reads (hoHooks): each running run's result.json, a running hand-off resume's transcript / rollout tail
       return Promise.all([prime({ files: [...auditFiles(p, x.items), ...live.map(r => resultPath(p.state, r.id))], stats: live.map(r => hbPath(p.state, r.id)) }),
         primeAgents(live.filter(r => r.data.resume_of), { projectsDir, codexDir, cache })]); }),
-    readA(p.file), readA(path.join(p.state, 'STATUS.md')),   // + the other homes' DLV copy files (shippedOf folds them; copyItemsAsync's fold would be thrown away here)
+    readA(p.file), readA(readingFile(path.dirname(path.resolve(p.state)))),   // the account's usage reading (usage-onereading S1) + the other homes' DLV copy files (shippedOf folds them; copyItemsAsync's fold would be thrown away here)
     readdirA(path.join(p.state, 'homes')).then(hs => prime({ files: hs.filter(d => d.isDirectory() && HOME_RE.test(d.name)).map(d => copyFile(p.state, d.name, 'deliverable')) })),
     prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), path.join(p.state, 'tick.lock'), ...(p.policy_targets || []), ...RECORD_FILES.filter(f => f !== 'records' && f !== 'runs').map(f => path.join(p.state, f + '.jsonl'))],
       stats: [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), path.join(p.state, 'tick.lock'), p.state, (p.project_dir || p.file) && rulesFile(p), ...(p.docs || []).map(d => d.path), ...agentPaths(p).map(([abs]) => abs)] })])
@@ -973,8 +966,12 @@ export function createDashboard(o) {
     if (c.busy && c.want === sig) return c.busy;
     return kick ? (build(), null) : build();
   }
+  // usage-onereading S1 (RM-a-129): the account's ONE reading (status.mjs usageReading: <state root>/usage-reading.json, the newest tick of
+  // any project), never this project's STATUS.md - so every project's pages show the same weekly and model readings; counted under
+  // another calibration = unknown until a tick counts it again
+  const readingOf = (p, m) => { const root = path.dirname(path.resolve(p.state)); return usageReading(root, m, read(readingFile(root))); };
   function usage(p, m) {
-    const parsed = parseStatus(read(path.join(p.state, 'STATUS.md')));
+    const r = readingOf(p, m), parsed = { rate: r?.rate ?? null, cap: r?.cap ?? null, weekly: r?.weekly ?? null, rateOK: r ? r.rateOK : null, models: r?.models ?? null, readingAt: r?.at ?? null };
     let live = null; try { live = o.liveUsage ? JSON.parse(read(o.liveUsage, 'null')) : null; } catch { live = null; }
     const at = Date.parse(live?.at_utc ?? ''), ageMinutes = Number.isFinite(at) ? Math.max(0, (Date.now() - at) / 60000) : null;
     const fresh = !!live && typeof live.seven_day_pct === 'number' && ageMinutes !== null && ageMinutes < 30;
@@ -1513,10 +1510,10 @@ export function createDashboard(o) {
   const streamSource = p => ({ project: p.name, hbDir: path.join(p.state, 'hb'),
     files: Object.fromEntries(RECORD_FILES.map(f => [f, path.join(p.state, f + '.jsonl')])),
     flags: () => fresh(async () => { const [a, b, quiet, tick_locked] = await Promise.all([...pausedFiles(p).map(existsA), existsA(quietFlag(p)), lockFreshA(p)]); return { paused: a || b, quiet, tick_locked }; }),
-    // what the tabs show besides records: the ledger, STATUS.md (burn), live usage, the docs, the branch scan (a landed Scan now /
+    // what the tabs show besides records: the ledger, the account usage reading (burn), live usage, the docs, the branch scan (a landed Scan now /
     // tick refresh repaints the Branches view), and the async caches (git-derived deliverables, account usage) - one stat per file +
     // two timestamps per poll; kick() keeps the caches fresh while watched
-    sig: () => fresh(async () => (await Promise.all([p.ledger, path.join(p.state, 'STATUS.md'), o.liveUsage, branchesFile(p.state), ...(p.docs || []).map(d => d.path)].map(f => (f ? statSig(f) : '-'))))
+    sig: () => fresh(async () => (await Promise.all([p.ledger, readingFile(path.dirname(path.resolve(p.state))), o.liveUsage, branchesFile(p.state), ...(p.docs || []).map(d => d.path)].map(f => (f ? statSig(f) : '-'))))
       .concat([dlv.get(p.name)?.sig ?? '-', acct.sig ?? '-', rm.get(p.name)?.hash ?? '-', plans.get(p.name)?.hash ?? '-']).join('|')),   // cache CONTENT hashes: an unchanged refresh is no event
     // DEC-341: a new instruction view / the end of a rebuild a page shows as "refreshing" goes out at once, outside the pulse window
     // (bounded: one change per rebuild, a rebuild at most one per insTtlMs)
