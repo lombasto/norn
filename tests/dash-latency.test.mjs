@@ -22,6 +22,9 @@ const tap = id => `(() => { document.body.dataset.ready = ''; document.querySele
 test('timing log: Server-Timing on every answer, slow requests and loop stalls in /api/timing and the jsonl', async () => {
   const f = await fixture({ dash: { slowMs: 0, stallMs: 200 } });
   try {
+    // the first read blocks the loop 450 ms too, as a cold snapshot read did on a slow Windows runner (418 ms, CI-47254617636): the
+    // assert below must pick the stall it planted on /api/records, not the first one over 400 ms
+    f.app.server.once('request', () => { const t = performance.now(); while (performance.now() - t < 450) { /* an early, unplanted-like stall */ } });
     const x = await fetch(f.url + '/api/lanes?project=kestrel'); await x.text();
     assert.match(x.headers.get('server-timing') ?? '', /^app;dur=[\d.]+, prime;dur=[\d.]+$/);
     const y = await fetch(f.url + '/ui.mjs'); await y.text();
@@ -31,9 +34,8 @@ test('timing log: Server-Timing on every answer, slow requests and loop stalls i
     await fetch(f.url + '/api/records?project=kestrel').then(r => r.text()); await new Promise(r => setTimeout(r, 300));
     const d = (await f.get('/api/timing')).data;
     assert.ok(d.slow.some(s => s.url === 'GET /api/lanes?project=kestrel' && s.status === 200 && Number.isFinite(s.prime)), JSON.stringify(d.slow));
-    const st = d.stalls.find(s => s.ms >= 400);
-    assert.ok(st, JSON.stringify(d.stalls));
-    assert.ok(st.requests.includes('GET /api/records?project=kestrel'), JSON.stringify(st));
+    // the planted stall: one of 400 ms or more naming /api/records (a shorter one in its window, e.g. its own cold read, is not it)
+    assert.ok(d.stalls.some(s => s.ms >= 400 && s.requests.includes('GET /api/records?project=kestrel')), JSON.stringify(d.stalls));
     assert.deepEqual([d.file_lost, d.file_error], [0, null], 'every entry reached the jsonl');
     const file = path.join(f.root, 'local', `dash-timing-${new URL(f.url).port}.jsonl`);
     assert.equal(path.resolve(d.file), path.resolve(file));
