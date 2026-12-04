@@ -13,6 +13,7 @@ import { record } from '../engine/lib/records.mjs';
 import { loadDeliverables } from '../engine/lib/deliverables.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
+import { checksAnswer } from './helpers/gh-checks.mjs';
 
 test.after(cleanTmp);
 const fwd = p => String(p).replace(/\\/g, '/');
@@ -48,6 +49,7 @@ function fakeGh(open = null) {
   let n = 40;
   const gh = args => {
     calls.push(args);
+    const k = checksAnswer(args); if (k) return k;   // land-waits-for-checks: no required check
     const opt = k => args[args.indexOf(k) + 1];
     if (args[0] === 'pr' && args[1] === 'list') return { code: 0, out: JSON.stringify(prs.has(opt('--head')) ? [prs.get(opt('--head'))] : []), err: '' };
     if (args[0] === 'pr' && args[1] === 'create') { const pr = { url: `https://github.com/o/r/pull/${++n}`, number: n, isDraft: false, autoMergeRequest: null, title: opt('--title') }; prs.set(opt('--head'), pr); return { code: 0, out: pr.url + '\n', err: '' }; }
