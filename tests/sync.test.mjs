@@ -152,6 +152,51 @@ test('sync publish refused while home/<id> did not move (a server-side refusal, 
   assert.equal(g(remote, 'rev-parse', ref('a')).out, r.sha);
 });
 
+// home b, 4 Dec 2026: the publish moved home/<id>, then the manifest's rename failed (Windows EPERM): every later pass read the old head and
+// update-ref refused it (15 min of no publishing). The manifest left behind is set up the same way: an offline publish moves the ref, then
+// the manifest's old bytes are put back.
+function manifestBehind(a) {
+  const mf = path.join(a.cfg.dir, 'home-manifest.json');
+  const first = publishHome(a.cfg, { now: T0 }), old = fs.readFileSync(mf);
+  fs.appendFileSync(path.join(a.st, 'records.jsonl'), '{"id":"Q-a-2"}\n');
+  const moved = publishHome({ ...a.cfg, remote: fwdp(path.join(a.t, 'missing.git')) }, { now: T0 });
+  assert.ok(first.pushed && moved.sha && moved.offline, JSON.stringify([first, moved]));
+  fs.writeFileSync(mf, old);
+  return { mf, first, moved };
+}
+
+test('sync publish: a manifest one publish behind home/<id> (its rename failed after the ref moved) - the next publish takes the tip as head and pushes', () => {
+  const remote = remoteRepo(), a = home('a', remote), { mf, moved } = manifestBehind(a);
+  fs.appendFileSync(path.join(a.st, 'records.jsonl'), '{"id":"Q-a-3"}\n');
+  const r = publishHome(a.cfg, { now: T0 });
+  assert.ok(r.sha && r.pushed, JSON.stringify(r));
+  assert.equal(g(a.cfg.dir, 'rev-parse', r.sha + '^').out, moved.sha, 'committed on the tip the lost manifest named');
+  assert.equal(g(remote, 'rev-parse', ref('a')).out, r.sha);
+  assert.equal(JSON.parse(fs.readFileSync(mf, 'utf8')).head, r.sha);
+  assert.deepEqual(publishHome(a.cfg, { now: T0 }), { noop: true });
+});
+
+test('sync publish: a home/<id> tip that does not descend from the manifest head is still the clash (update-ref refuses, nothing pushed)', () => {
+  const remote = remoteRepo(), a = home('a', remote), { first } = manifestBehind(a);
+  const stray = g(a.cfg.dir, 'commit-tree', first.sha + '^{tree}', '-m', 'stray').out;
+  assert.equal(g(a.cfg.dir, 'update-ref', ref('a'), stray).status, 0);
+  const r = publishHome(a.cfg, { now: T0 });
+  assert.match(r.error || '', /update-ref/, JSON.stringify(r));
+  assert.equal(g(a.cfg.dir, 'rev-parse', ref('a')).out, stray);
+  assert.equal(g(remote, 'rev-parse', ref('a')).out, first.sha);
+});
+
+test('sync publish: one Windows EPERM on the manifest rename is retried, not thrown', (t) => {
+  const remote = remoteRepo(), a = home('a', remote), rename = fs.renameSync;
+  let refused = 0;
+  t.after(() => { fs.renameSync = rename; });
+  fs.renameSync = (from, to) => { if (String(to).endsWith('home-manifest.json') && !refused++) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`), { code: 'EPERM' }); return rename(from, to); };
+  const r = publishHome(a.cfg, { now: T0 });
+  assert.ok(r.sha && r.pushed, JSON.stringify(r));
+  assert.ok(refused >= 1, 'the rename was refused once');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(a.cfg.dir, 'home-manifest.json'), 'utf8')).head, r.sha);
+});
+
 test('sync fetch failure: the last copies stay, the status says stale since the last good fetch; a vanished home is marked gone, its copies kept', () => {
   const remote = remoteRepo(), a = home('a', remote), b = home('b', remote);
   publishHome(a.cfg, { now: T0 });
