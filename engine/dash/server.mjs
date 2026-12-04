@@ -124,7 +124,7 @@ import { recordWeights } from '../lib/recordweight.mjs';
 import { pickHalf, nearEndMin, pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
 import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
-import { setupOf, keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../lib/ctxsetup.mjs';
+import {  keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../lib/ctxsetup.mjs';
 import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../lib/launchpolicy.mjs';
 
 const DASH = path.dirname(fileURLToPath(import.meta.url));
