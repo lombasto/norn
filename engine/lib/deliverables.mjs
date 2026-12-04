@@ -199,7 +199,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     };
   });
   for (const sc of scanner.scans()) if (sc.s && sc.want.length) sc.s.rehearseMany(sc.want);
-  const st = (() => { try { return loadState(stateDir); } catch { return { items: {} }; } })(), queue = queueOf(Object.values(st.items), {}, redPrLanes(stateDir));
+  const st = (() => { try { return loadState(stateDir); } catch { return { items: {} }; } })(), queue = queueOf(Object.values(st.items), {}, redPrLanes(stateDir));   // an unreadable state: no runs, so no queue positions in the why words (the deliverables still list)
   const readNotes = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
   const mq = loadMqWhy(stateDir), fill = loadFillWhy(stateDir);   // land-push: the merge queue's skip of each branch; merge-slot: why each queued merge waits
   const rows = later.map(f => f()).map(r => ({ ...r, state_word: stateWord(r), why_not: whyNotMerged(r, { items: st.items, queue, readNotes, mq, fill }) }));

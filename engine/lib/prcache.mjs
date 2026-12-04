@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fold, readEvents, recordsFile } from './records.mjs';
 
 export const prFile = stateDir => path.join(stateDir, 'deliverables-pr.json');
-export const readPrs = stateDir => { try { return JSON.parse(fs.readFileSync(prFile(stateDir), 'utf8')); } catch { return {}; } };
+export const readPrs = stateDir => { try { return JSON.parse(fs.readFileSync(prFile(stateDir), 'utf8')); } catch { return {}; } };   // no cache yet (or a torn write): no PR known; the tick's next PR pass writes it
 // a PR's checks in one word from gh's statusCheckRollup (check runs: conclusion / status; commit statuses: state) - red (one failed,
 // ciwatch.mjs RED), pending (one still running), green, or null (no checks)
 const CHECK_RED = ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR'];
