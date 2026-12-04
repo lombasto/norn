@@ -81,13 +81,16 @@ export function speedwatch(o = {}) {
     else if (r.ev === 'waive') waived.set(r.budget, Date.parse(r.until)); } })
     .catch(e => { if (e.code !== 'ENOENT') readError = String(e.message).slice(0, 200); }) : Promise.resolve();   // no file: no breach yet; else /api/speed says the read failed
 
-  // a stall: the loop max since the last minute grew past stallMs; it names the requests in flight then (one of them blocked the loop,
-  // or the box starved this process). Read on every request's start and end and each minute, so no timer of its own
-  let stallSeen = 0, checkedAt = performance.now();
+  // a stall: the loop max since the last check is over stallMs; it names the requests in flight then (one of them blocked the loop, or
+  // the box starved this process). Read on every request's start and end and each minute. Per check, not per minute: against the
+  // minute's max a shorter stall later in the minute was never a row (RUN-b-1629). Not a second ELD histogram reset at each check: a
+  // reset drops its next sample, and a request's check comes just before its handler blocks, so that stall was lost; a 10 ms tick of
+  // our own keeps the worst lateness since the last check instead
+  let late = 0, tickAt = performance.now(), checkedAt = tickAt;
+  const ticker = setInterval(() => { const t = performance.now(); late = Math.max(late, t - tickAt - RES); tickAt = t; }, RES); ticker.unref();
   function check() {
-    const ms = h.max / 1e6, t = performance.now(), from = checkedAt - ms - 50; checkedAt = t;
-    if (ms <= (o.stallMs ?? 250) || ms <= stallSeen) return;
-    stallSeen = ms;
+    const ms = late, t = performance.now(), from = checkedAt - ms - 50; checkedAt = t; late = 0;
+    if (ms <= (o.stallMs ?? 250)) return;
     const during = (o.inFlight?.() ?? []).filter(r => (r.t1 ?? t) >= from && (r.t1 ?? t) - r.t0 >= ms / 2).map(r => r.url);
     o.onStall?.({ at: new Date(now()).toISOString(), ms: Math.round(ms), requests: [...new Set(during)].slice(0, 10) });
   }
@@ -130,7 +133,7 @@ export function speedwatch(o = {}) {
     check();
     const t = now(), mu = process.memoryUsage(); rssLimit = (() => { try { return o.rssMb?.(); } catch { return null; } })() ?? B.process.rss_mb;   // the setting could not be read (a bad budget file): the budgets.json default holds until it can
     loop.push({ at: t, count: h.count, p99: h.count ? h.percentile(99) / 1e6 : 0, max: h.max / 1e6, over: overOf(h, B.process.loop_over_ms), sleeps: lockSleeps.n - sleeps0 });
-    sleeps0 = lockSleeps.n; h.reset(); stallSeen = 0;
+    sleeps0 = lockSleeps.n; h.reset();
     mem.push({ at: t, rss: mu.rss / 1048576, heap: mu.heapUsed / 1048576 });
     for (const a of [loop, mem]) while (a.length && a[0].at < t - B.process.loop_over_h * H) a.shift();
     for (const [k, xs] of ring) { while (xs.length && xs[0].at <= t - win) xs.shift(); if (!xs.length) ring.delete(k); }
@@ -176,5 +179,5 @@ export function speedwatch(o = {}) {
   }
   return { ready, check, answer, evaluate, event, strip, breaches, flushed: () => writes,
     view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, file_error: readError, window_min: B.alert.window_min, budgets: values(now()), census: census(now()), open: breaches() }),
-    stop: async () => { if (timer) clearInterval(timer); h.disable(); dc.unsubscribe('child_process', onSpawn); unpatchSync(); await writes; } };
+    stop: async () => { if (timer) clearInterval(timer); h.disable(); clearInterval(ticker); dc.unsubscribe('child_process', onSpawn); unpatchSync(); await writes; } };
 }
