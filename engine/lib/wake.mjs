@@ -21,6 +21,7 @@ import { notify as realNotify } from './notify.mjs';
 import { ledgerConfig } from './ledger.mjs';
 import { loadMachine, metaRoot } from './config.mjs';
 import { withDefaults } from './policy.mjs';
+import { readJsonS as readJson } from './fsnap.mjs';   // a missing or half-written file = null: the next look reads it again
 
 export const WAKE_KINDS = ['runs', 'prs', 'main', 'questions', 'owner', 'mail'];
 export const STAT_MS = 15000;     // the stat fallback: a look at every file this often, whatever fs.watch said
@@ -31,7 +32,6 @@ export const WAIT_EXIT = { events: 0, timeout: 2, replaced: 3, parent: 3 };
 
 const clip = (t, n = 160) => { const s = String(t ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const sha7 = s => String(s ?? '-').slice(0, 7);
-const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const writeJson = (f, j) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify(j)); fs.renameSync(t, f); };
 const sizeOf = f => { try { return fs.statSync(f).size; } catch { return 0; } };
 const stamp = f => { try { const st = fs.statSync(f); return `${st.mtimeMs}:${st.size}`; } catch { return null; } };
@@ -142,7 +142,7 @@ export function wake(state, { kinds = WAKE_KINDS, by = 'controller', timeoutMin 
     const finish = r => {
       if (done) return;
       done = true;
-      for (const w of ws) try { w.close(); } catch { /* gone */ }
+      for (const w of ws) w.close();
       for (const t of timers) clearTimeout(t), clearInterval(t);
       clearTimeout(settle);
       if (r.why === 'events' || r.why === 'timeout') try { writeJson(curF, { at: new Date().toISOString(), logs: { ...readJson(curF)?.logs, ...logs }, prs: snap.prs, main: snap.main }); } catch { /* the next waiter starts at the end */ }   // a waiter for some kinds keeps the others' places
