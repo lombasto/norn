@@ -52,13 +52,6 @@ function unpatchSync() { if (--patched) return; fs.readFileSync = plainRead; syn
 const top = (xs, k, n = 10) => { const m = new Map(); for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1); return [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([v, c]) => ({ [k]: v, n: c })); };
 const pct = (xs, q) => { if (!xs.length) return null; const a = [...xs].sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.ceil(q * a.length) - 1)]; };
 const r1 = v => (v === null || v === undefined ? null : Math.round(v * 10) / 10);
-// delays over a limit in one minute's histogram: its count past the highest percentile still at or under the limit (an HDR histogram
-// keeps no per-value counts); at least 1 when its max is over
-function overOf(h, ms) {
-  if (h.max <= ms * 1e6) return 0;
-  let q = 0; for (const [p, v] of h.percentiles) if (v <= ms * 1e6) q = p;
-  return Math.max(1, Math.round(h.count * (100 - q) / 100));
-}
 
 /** the watcher. o: { file (the breach log, null = memory only), clock (ms, the test's), evalMs (0 = the caller evaluates),
  *  stallMs, onStall(row), inFlight() (timing.recent: { url, t0, t1 }), rssMb() (the machine setting dash_memory_mb, read each minute; else budgets.json) } */
@@ -85,9 +78,11 @@ export function speedwatch(o = {}) {
   // the box starved this process). Read on every request's start and end and each minute. Per check, not per minute: against the
   // minute's max a shorter stall later in the minute was never a row (RUN-b-1629). Not a second ELD histogram reset at each check: a
   // reset drops its next sample, and a request's check comes just before its handler blocks, so that stall was lost; a 10 ms tick of
-  // our own keeps the worst lateness since the last check instead
-  let late = 0, tickAt = performance.now(), checkedAt = tickAt;
-  const ticker = setInterval(() => { const t = performance.now(); late = Math.max(late, t - tickAt - RES); tickAt = t; }, RES); ticker.unref();
+  // our own keeps the worst lateness since the last check instead. The same tick counts loop_over: each tick later than loop_over_ms is
+  // one stall, as one is one stall row. Not the minute histogram's count past a percentile: its ladder steps halve, so 2 stalls in a few
+  // dozen ticks read as 3 or 4 and a 300 ms block with one stall of a loaded runner's own was past loop_over_n (CI 47351483105)
+  let late = 0, overs = 0, tickAt = performance.now(), checkedAt = tickAt;
+  const ticker = setInterval(() => { const t = performance.now(), l = t - tickAt - RES; late = Math.max(late, l); if (l > B.process.loop_over_ms) overs++; tickAt = t; }, RES); ticker.unref();
   function check() {
     const ms = late, t = performance.now(), from = checkedAt - ms - 50; checkedAt = t; late = 0;
     if (ms <= (o.stallMs ?? 250)) return;
@@ -132,8 +127,8 @@ export function speedwatch(o = {}) {
   function evaluate() {
     check();
     const t = now(), mu = process.memoryUsage(); rssLimit = (() => { try { return o.rssMb?.(); } catch { return null; } })() ?? B.process.rss_mb;   // the setting could not be read (a bad budget file): the budgets.json default holds until it can
-    loop.push({ at: t, count: h.count, p99: h.count ? h.percentile(99) / 1e6 : 0, max: h.max / 1e6, over: overOf(h, B.process.loop_over_ms), sleeps: lockSleeps.n - sleeps0 });
-    sleeps0 = lockSleeps.n; h.reset();
+    loop.push({ at: t, count: h.count, p99: h.count ? h.percentile(99) / 1e6 : 0, max: h.max / 1e6, over: overs, sleeps: lockSleeps.n - sleeps0 });
+    sleeps0 = lockSleeps.n; h.reset(); overs = 0;
     mem.push({ at: t, rss: mu.rss / 1048576, heap: mu.heapUsed / 1048576 });
     for (const a of [loop, mem]) while (a.length && a[0].at < t - B.process.loop_over_h * H) a.shift();
     for (const [k, xs] of ring) { while (xs.length && xs[0].at <= t - win) xs.shift(); if (!xs.length) ring.delete(k); }
