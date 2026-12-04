@@ -114,14 +114,38 @@ function unitsBody(lines, lf, by, foc, sanitize) {
   const html = new Map(parsed.map((u, i) => [u, r.html[i]])), span = u => Array.from({ length: u.end - u.line + 1 }, (_, i) => u.line + i);
   const cell = u => span(u).map(n => { const xs = by.lit.get(n); return `<span class="dl${pinCls(xs, by.pf)}"${fAttr(xs)}>${lineNum(n, lf, by, true)}</span>`; }).join('');
   const txt = u => (u.kind === 'mark' ? `<code class="dfence">${esc(lines[u.line - 1].trim())}</code>` : u.kind === 'blank' ? '' : html.get(u));
-  return { toc: r.toc, body: `<article class="card md gutter" id="doc-body">${units.map(u => { const xs = [...new Set(span(u).flatMap(n => by.lit.get(n) || []))];
-    return `<div class="dunit k-${u.kind}${u.depth ? ` dd${Math.min(u.depth, 6)}` : ''}${pinCls(xs, by.pf)}${foc(u.line, u.end)}"${fAttr(xs)}><div class="dgut${bandCls(lf, u.line)}">${cell(u)}</div><div class="dtext">${txt(u)}</div></div>`; }).join('')}</article>` };
+  return `<article class="card md gutter" id="doc-body">${units.map(u => { const xs = [...new Set(span(u).flatMap(n => by.lit.get(n) || []))];
+    return `<div class="dunit k-${u.kind}${u.depth ? ` dd${Math.min(u.depth, 6)}` : ''}${pinCls(xs, by.pf)}${foc(u.line, u.end)}"${fAttr(xs)}><div class="dgut${bandCls(lf, u.line)}">${cell(u)}</div><div class="dtext">${txt(u)}</div></div>`; }).join('')}</article>`;
+}
+// S4 (PLAN 4 "Curation"): Contents is the section table - each section (a link to its first line, in both modes) with its tokens, its
+// share of the file, its age (its youngest line), its findings (those with a line in it) and the cold mark. The figures are the scan's
+// (f.measures, matched by line: a section the scan has not measured yet shows its title only). Cold = it names a path, and no commit on
+// main and no run's read or edit touched one in the window; a section that names no path cannot be judged and says so.
+function sectTable(f, lines, by) {
+  const ss = f.sections || [], ms = f.measures, m = new Map((ms?.sections || []).map(x => [x[0], x]));
+  if (!ss.length) return '<span class="small mute">no headings</span>';
+  const tot = ss.reduce((n, s) => n + (m.get(s.line)?.[1] || 0), 0), win = ms ? `${int(ms.days)} days${ms.transcripts ? ` (the transcripts cover ${int(ms.covered_days)})` : ' (no transcripts: commits only)'}` : '';
+  const coldWhy = `no commit on main and no run read or edited a path it names in ${win}`;
+  const li = s => {
+    const x = m.get(s.line), t = s.depth ? String(lines[s.line - 1] ?? '').replace(/^\s*#+\s*/, '').replace(/\s*#+\s*$/, '') : 'before the first heading';
+    const nf = new Set(Array.from({ length: Math.max(0, Math.min(s.end, lines.length) - s.line + 1) }, (_, i) => by.lit.get(s.line + i) || []).flat()).size;
+    const facts = x ? [tk(x[1]), tot ? `${Math.round((100 * x[1]) / tot)}%` : '', x[2] === null ? '' : `${int(x[2])} d`].filter(Boolean).join(' · ') : '';
+    const mark = !x ? '' : x[3] === 1 ? ` <span title="${esc(coldWhy)}">${chip('warn', 'cold')}</span>` : x[3] === null ? ' <span class="dsecnm" title="it names no path: no commit or run can show it is used">not measurable</span>' : '';
+    return `<li class="dsec"><a class="toc${Math.min(s.depth || 1, 3)}" href="#docl-${s.line}">${esc(t || '(untitled)')}</a><span class="dsecm small mute">${facts}${nf ? `${facts ? ' · ' : ''}<b>${int(nf)} finding${nf === 1 ? '' : 's'}</b>` : ''}${mark}</span></li>`;
+  };
+  return `<ol class="dsects">${ss.map(li).join('')}</ol>${ms ? `<div class="small mute dsecwin">tokens · share · age · findings; cold: ${esc(coldWhy)}</div>` : ''}`;
 }
 // S3: the side column starts with the findings that have a line here (worst first; a phone shows it above the text), then Contents
-function sideCol(lined, by, toc, src) {
-  const links = toc.map(t => `<a class="toc${t.depth}" href="#${esc(t.id)}">${esc(t.text)}</a>`).join('');
+function sideCol(lined, by, contents) {
   const finds = lined.length ? `<div class="dfinds" id="doc-finds" role="list" aria-label="Findings on this file"><b class="small">Findings · ${int(lined.length)}</b>${lined.map(docFind(by)).join('')}</div>` : '';
-  return `<div class="doctoc" id="doc-side">${finds}${src ? '' : `<nav class="dtoc" id="doc-toc" aria-label="Contents"><b class="small">Contents</b>${links || '<span class="small mute">no headings</span>'}</nav>`}</div>`;
+  return `<div class="doctoc" id="doc-side">${finds}<nav class="dtoc" id="doc-toc" aria-label="Contents"><b class="small">Contents</b>${contents}</nav></div>`;
+}
+// the head line's load figures: loads and tokens per day - measured (context-breakdown's load record: turn 1 of the window's runs) or,
+// for a file the record cannot see (a check-in's rules, a role file), its load class x the sessions of the last 7 days
+function loadFacts(f) {
+  if (!fin(f.loads_day)) return '';
+  const t1 = f.turn1, how = t1 ? `measured: in turn 1 of ${t1.loaded} of ${t1.runs} runs in ${t1.days} days (the load record)` : 'estimated: its load class x the sessions of the last 7 days';
+  return ` · <span id="doc-loads" title="${esc(how)}">${esc(String(f.loads_day))} loads a day · ${tk(f.tokens_day ?? 0)} tokens a day${t1 ? '' : ' (est.)'}</span>`;
 }
 // a JSON file, or a source file a run touched (f.code: its language, RM-36), is one code block; the fence outruns any ``` inside it
 function docReader(f, ctx, d = {}) {
@@ -129,19 +153,20 @@ function docReader(f, ctx, d = {}) {
   const findings = f.findings || [], L = d.line, foc = (a, b) => (L && a <= L && L <= b ? ' focus" data-focus="1' : '');
   const pf = (ctx.find && findings.find(x => x.id === ctx.find)) || null, me = low(f.path);
   const by = { ...findingsByLine(findings, lines.length, me), me, pf, pop: ctx.pop ?? null }, whole = by.whole, lf = lineFacts(f, lines.length);
-  let body, toc = [];
+  let body;
   if (d.src) body = srcBody(lines, lf, by, foc);
   else if (lang) {   // a code file: one highlighted block, the whole-file findings on top
     const fence = '`'.repeat([...text.matchAll(/`{3,}/g)].reduce((n, m) => Math.max(n, m[0].length + 1), 3)), r = renderMarkdown(`${fence}${lang}\n${text}\n${fence}`,{ sanitize: ctx.sanitize });
-    toc = r.toc; body = `<article class="card md" id="doc-body">${r.html}</article>`;
-  } else ({ body, toc } = unitsBody(lines, lf, by, foc, ctx.sanitize));
-  const load = f.load ? ` ${chip(INS_CHIP[f.load] ?? 'idle', f.load === 'role' ? `role ${f.role}` : INS_LOAD[f.load] ?? f.load)}` : '';
+    body = `<article class="card md" id="doc-body">${r.html}</article>`;
+  } else body = unitsBody(lines, lf, by, foc, ctx.sanitize);
+  const chipLoad = f.load ? chip(INS_CHIP[f.load] ?? 'idle', f.load === 'role' ? `role ${f.role}` : INS_LOAD[f.load] ?? f.load) : '';
+  const load = !chipLoad ? '' : f.class_from === 'measured' ? ` <span id="doc-class" title="${esc(`from the load record: in turn 1 of ${f.turn1?.loaded ?? 0} of ${f.turn1?.runs ?? 0} runs`)}">${chipLoad}</span>` : ` ${chipLoad}`;
   const on = v => (v === 'src') === !!d.src;
   const btn = (v, label) => `<button data-act="doc-view" data-view="${v}" aria-pressed="${on(v)}" class="${on(v) ? 'strong' : ''}">${label}</button>`;
   const lined = findings.filter(x => !whole.includes(x)).sort((a, b) => sevRank(a) - sevRank(b));
   return `<div class="dochd" id="docs-head"><button class="docback" data-act="doc-back">&larr; Back</button> <b class="dfname">${esc(f.name ?? f.tab)}</b>${load}
-    <span class="small mute">${f.tokens ? `${tk(f.tokens)} tokens · ` : ''}${int(f.lines ?? lines.length)} lines${f.changed ? ` · changed ${esc(fmtTime(f.changed, ctx.now))}` : ''} · <span class="inspath">${esc(f.path)}</span></span></div>
+    <span class="small mute">${f.tokens ? `${tk(f.tokens)} tokens · ` : ''}${int(f.lines ?? lines.length)} lines${loadFacts(f)}${f.changed ? ` · changed ${esc(fmtTime(f.changed, ctx.now))}` : ''} · <span class="inspath">${esc(f.path)}</span></span></div>
    <div class="filters" id="docs-mode">${btn('md', 'Rendered')}${btn('src', 'Source')}<span class="small mute">${findings.length ? `${int(findings.length)} finding${findings.length === 1 ? '' : 's'}: hover one to light its lines, tap its name to pin it` : 'no findings on this file'}</span></div>
    ${pf ? pinBar(pf, by, L) : ''}${insStrip(f)}${whole.length ? `<div class="card small" id="doc-file-findings"><b>About the whole file</b>${whole.map(docFind(by)).join('')}</div>` : ''}
-   ${d.src && !lined.length ? body : `<div class="docwrap">${sideCol(lined, by, toc, d.src)}${body}</div>`}`;
+   <div class="docwrap">${sideCol(lined, by, sectTable(f, lines, by))}${body}</div>`;
 }
