@@ -178,23 +178,27 @@ export function runsToScan(items, { now = Date.now(), days = RUNS_DAYS } = {}) {
   return all.filter(r => r.kind === 'run' && ENDED_RUN.includes(r.state) && (now - Date.parse(r.updated ?? '') < days * DAY || (r.data?.lane && open.has(r.data.lane))));
 }
 /**
- * scanRuns(repo, runs (run records), { git, main_sha, prs, memo, progress }) -> { RUN-n: { own, on_main: none | yes | no | gone | unknown, how,
+ * scanRuns(repo, runs (run records), { git, main_sha, main_log, prs, memo, progress }) -> { RUN-n: { own, on_main: none | yes | no | gone | unknown, how,
  * took: { sha, at, pr } | null, reachable } }. own = the run's own commits (gitfacts ownRevs): reachable from end.head, not from data.base
  * nor from main as it was when the run ended, merges left out. Main then, from the repo with no fetch: a head not on main = main now (a
  * commit of the run landed since by a squash or a rebase is a copy: still counted; main's commits merged in are never the run's); a head
  * on main by a merge commit = that merge's first parent (main just before it took the run); a head main fast-forwarded to (no trace of
- * main before it; GitHub never lands a PR so) = the count of the scan before it landed, else base..head without merges. none = no own
- * commit (base equals head: no git; or only merges of main). yes = the head is an
+ * main before it; GitHub never lands a PR so) = the count of the scan before it landed, else base..head without merges. Main at the run's
+ * end is left out too, whichever way the head reached main: main_log (origin's main ref) as its reflog held it at the run's end event
+ * (every fetch and pull logs it): a worktree branch fast-forwarded to origin/main during the run brings main's commits, never the run's.
+ * Origin's ref only: it moves by a fetch, never by the run (a run pushes no main), while a local main may have taken the run's commits
+ * by hand before its end was recorded. No reflog entry by then (a fresh clone, no remote): the rules above alone. none = no own commit (base equals head: no git; or only merges of main). yes = the head is an
  * ancestor of main (how 'on main'; took = the first first-parent commit of main that contains it), or every own commit's patch is on
  * main (`git cherry`, 'patches on main': a merge run's merge commits left out), or a merged PR's head is this tip ('PR merged').
  * no = not on main, and the head is on a branch, or (head on no branch) a branch holds the patches of every own commit not on main
  * (held: its name). gone = neither. lanes: lane name -> its branch (the lane record); refs: scanBranches' refs (the candidates' tips).
  * No data.base or no end.head: { own: null, on_main: 'unknown' }. memo.runs (mutated): per "own base head", { v, main, r }: an on-main answer
- * is kept for good (main only grows), any other is asked again when main moves or RUN_RULES changes. The git children run through the bounded pool.
+ * is kept for good (main only grows) under the same RUN_RULES, any other is asked again when main moves or RUN_RULES changes. The git children run through the bounded pool.
  */
-// RM-b-87 S7: the rules' version in each memo entry: a `gone` an older rule wrote is asked again (the merge-run rules turn some into yes / no)
-const RUN_RULES = 2, HELD_MAX = 4;
-export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = null, prs = [], memo = {}, lanes = {}, refs = [], progress = () => {} } = {}) {
+// RM-b-87 S7: the rules' version in each memo entry: a `gone` an older rule wrote is asked again (the merge-run rules turn some into yes / no).
+// S12: 3, main at the run's end left out (a fast-forwarded worktree read main's 164 commits as a run's own, on main: that yes is asked again)
+const RUN_RULES = 3, HELD_MAX = 4;
+export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = null, main_log: mainLog = null, prs = [], memo = {}, lanes = {}, refs = [], progress = () => {} } = {}) {
   memo.runs ||= {};
   const out = {}, keep = new Set(), ask = [];
   const prOf = new Map((prs || []).filter(p => p.state === 'merged' && p.sha).map(p => [p.sha, p.number]));
@@ -204,7 +208,8 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
     if (base === head) { out[r.id] = { own: 0, on_main: 'none', how: null, took: null, reachable: true }; continue; }
     const k = `own ${base} ${head}`, e = memo.runs[k];
     keep.add(k);
-    if (e && (e.v.on_main === 'yes' || (e.main === mainSha && e.r === RUN_RULES))) out[r.id] = e.v; else ask.push({ id: r.id, base, head, k, lane: r.data?.lane ?? null, was: e?.v.own ?? null });
+    if (e?.r === RUN_RULES && (e.v.on_main === 'yes' || e.main === mainSha)) out[r.id] = e.v;
+    else ask.push({ id: r.id, base, head, k, lane: r.data?.lane ?? null, was: e?.r === RUN_RULES ? e.v.own : null, end: Date.parse(r.history?.findLast(h => h.ev === 'end')?.ts ?? '') });
   }
   const tipOf = new Map((refs || []).map(x => [x.name, (x.local || x.remote)?.sha]).filter(([, s]) => s));
   // a head on no branch: the lane's own branch first, then at most the branches whose name holds the lane's name (no walk over every ref);
@@ -221,16 +226,23 @@ export async function scanRuns(repo, runs, { git = gitA, main_sha: mainSha = nul
     return null;
   };
   const answers = new Map(), NONE = { own: 0, on_main: 'none', how: null, took: null, reachable: true };
+  // origin's main reflog, read once a scan and only when a run is asked: [[sha, epoch ms], ...] newest first
+  let log = null;
+  const reflog = () => (log ||= mainLog ? git(['log', '-g', '--date=unix', '--format=%H%x09%gd', mainLog], repo).then(o => lines(o).map(l => { const [s, d] = l.split('\t'); return [s, Number(/@\{(\d+)\}$/.exec(d)?.[1]) * 1000]; })) : Promise.resolve([]));
+  // main at the run's end: the newest logged value at or before it (none logged then, or no end time: none)
+  const mainAt = async end => (Number.isFinite(end) ? [(await reflog()).find(([, t]) => t <= end)?.[0]].filter(Boolean) : []);
   const count = async (head, ...not) => { const n = await git(['rev-list', '--count', ...ownRevs(head, ...not)], repo); return n === null ? null : Number(n.trim()) || 0; };
-  await pool([...new Map(ask.map(a => [a.k, a])).values()], async ({ base, head, k, lane, was }) => {
+  await pool([...new Map(ask.map(a => [a.k, a])).values()], async ({ base, head, k, lane, was, end }) => {
     let v = null;
+    const then = await mainAt(end);
     if ((await git(['merge-base', '--is-ancestor', head, mainSha], repo)) !== null) {
       const L = lines(await git(['log', '--first-parent', '--ancestry-path', '--reverse', '--format=%H%x09%P%x09%ct%x09%s', `${head}..${mainSha}`], repo)), [sha, par, ct, ...subj] = (L[0] || '').split('\t');
       // a fast-forward: the head itself sits on main's first-parent line (the first commit after it has it as its first parent)
       const p1 = String(par).split(' ')[0], ff = !L.length || p1 === head, at = ff ? (await git(['log', '-1', '--format=%ct', head], repo))?.trim() : ct;
       const pr = Number(/(?:Merge pull request #|\(#)(\d+)/.exec(ff ? '' : subj.join('\t'))?.[1]) || prOf.get(head) || null;
-      // main then: the merge's first parent (main just before it took the run); a fast-forward left none: the last scan's count, else no main
-      const own = ff && was != null ? was : await count(head, base, ff ? null : p1);
+      // main then: the merge's first parent (main just before it took the run) and main at the run's end; a fast-forward left only the
+      // latter: with no reflog for it, the last scan's count, else no main
+      const own = ff && !then.length && was != null ? was : await count(head, base, ff ? null : p1, ...then);
       v = own === 0 ? NONE : { own, on_main: 'yes', how: 'on main', took: { sha: ff ? head : sha, at: at ? new Date(Number(at) * 1000).toISOString() : null, pr }, reachable: true };
     } else {
       const own = await count(head, base, mainSha);   // main then = main now: what landed since by a squash or a rebase is a copy, still counted
@@ -271,7 +283,7 @@ export async function refreshBranches(p, { git = gitA, gh = ghA, now = Date.now(
     try {
       const its = items || loadState(p.state).items, h = homeOf(p.state)?.id;   // a lane's branch by the name its runs type (this home's lanes bare)
       const lanes = Object.fromEntries(Object.values(its).filter(l => l.kind === 'lane' && l.data?.branch).map(l => [laneNameIn(l.id, h), l.data.branch]));
-      runs = await scanRuns(repo, runsToScan(its, { now }), { git, main_sha: facts.main_sha, prs: facts.prs, memo, lanes, refs: facts.refs, progress });
+      runs = await scanRuns(repo, runsToScan(its, { now }), { git, main_sha: facts.main_sha, main_log: `refs/remotes/${facts.remote}/${facts.main}`, prs: facts.prs, memo, lanes, refs: facts.refs, progress });
     } catch { runs = old?.runs; }   // records unreadable or a git child threw: the last runs section stays, the next refresh asks again
     const out = save(f, { ...facts, runs, memo });
     // git-perf S1: the slow landing rules of the deliverables (squash / rebase / content) run here, off the tick and the fill: every
