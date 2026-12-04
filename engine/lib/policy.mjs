@@ -10,30 +10,30 @@ import { floorOf, floorText, modelBelow, effortBelow, claudeRank, CHECKIN_FLOOR_
 import { BILLING_NAMES, isApi, usdCap } from './billing.mjs';
 import { SHARE_KEY, RESERVE, CEILING, sharesProblem } from './share.mjs';
 import { priceOf } from './livecost.mjs';
-import { BUILT_IN, modelInfo, labelOf, routingModels, defaultModel, workerModels, coordinatorModels, newestPerFamily, modelChip } from './models.mjs';
+import { BUILT_IN, modelInfo, labelOf, routingModels, defaultModel, workerModels, coordinatorModels, newestPerFamily, agyModels, modelChip } from './models.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 const EFFORTS=['low','medium','high','xhigh'];
-const OPUS=BUILTIN.claude.model,SOL=BUILTIN['codex-sol'].model,CHEAP=BUILT_IN.defaults.claude_cheap;   // the default ids: the catalogue's defaults (models.mjs)
+const OPUS=BUILTIN.claude.model,SOL=BUILTIN['codex-sol'].model,AGY=BUILTIN.agy.model,CHEAP=BUILT_IN.defaults.claude_cheap;   // the default ids: the catalogue's defaults (models.mjs)
 // the model rows read the catalogue: a worker row every Claude alias and id, a coordinator row (check-in, minor check-in, chat) the
 // coordinator ids (Opus, Sonnet, Fable: Q-a-112), the minimum worker model the newest id of each family
-const WORKER_MODELS=workerModels(BUILT_IN),COORD_MODELS=coordinatorModels(BUILT_IN),MIN_MODELS=newestPerFamily(BUILT_IN);
+const WORKER_MODELS=workerModels(BUILT_IN),COORD_MODELS=coordinatorModels(BUILT_IN),MIN_MODELS=newestPerFamily(BUILT_IN),AGY_MODELS=agyModels(BUILT_IN);
 // Q-a-112: a coordinator row offering Fable says what Fable costs against Opus, from the price table (livecost PRICES), never a typed ratio
 export const FABLE_COST=(()=>{const f=priceOf('fable'),o=priceOf('opus'),lab=a=>modelInfo(BUILT_IN,a).label,by=new Map();
   for(const [k,w] of [['input','input'],['output','output'],['cache_read','cache read']]){const r=+(f[k]/o[k]).toFixed(2);by.set(r,[...(by.get(r)||[]),w]);}
   const parts=[...by].map(([r,ws],i)=>`${r===1?`the same${i?'':` as ${lab('opus')}`}`:`${r}x${i?'':` ${lab('opus')}`}`} per ${ws.join(' and ')} token`);
   return `${lab('fable')} costs ${parts.join(' and ')} (list prices).`;})();
-// CHECKIN-V2 piece 4: the check-in executors = the built-ins whose harness adapter attaches the meta MCP server (caps.mcp); a
+// CHECKIN-V2 piece 4: the check-in executors = the built-ins whose harness adapter attaches the meta MCP server per run (caps.mcp === 'flag'); a
 // non-claude one runs only under checkin_executor_trial (auto-fallback to claude). The chat on adapters is H5: claude only.
-export const HARNESS_EXECUTORS=Object.keys(BUILTIN).filter(n=>n!=='fake'&&(ADAPTERS[BUILTIN[n].harness]?.caps?.mcp??'none')!=='none');
+export const HARNESS_EXECUTORS=Object.keys(BUILTIN).filter(n=>n!=='fake'&&ADAPTERS[BUILTIN[n].harness]?.caps?.mcp==='flag');
 export const CHAT_EXECUTORS=['claude'];
 // META-OOTB F-2: the engine ships GENERIC role agents (engine/agents/<role>.md, installed by `project new`); a project's own agent
 // names come in as extra.agents (executors.mjs roleAgents: its agent files + the names its policy routes to) and replace these.
 export const ROLE_AGENTS=['implementer','planner','runner'];
 const rolesOf=extra=>(extra?.agents?.length?extra.agents:ROLE_AGENTS);
-const executorsOf=extra=>['auto','codex-astra','codex-sol',...rolesOf(extra),'fable'];   // + the project's configured typed executors (extra.providers)
-const fallbacksOf=extra=>['codex-astra','codex-sol',...rolesOf(extra).filter(a=>/(^|-)implementer$/.test(a)),'opus-xhigh','wait'];   // the implementer role takes fallback work
+const executorsOf=extra=>['auto','codex-astra','codex-sol','agy',...rolesOf(extra),'fable'];   // + the project's configured typed executors (extra.providers)
+const fallbacksOf=extra=>['codex-astra','codex-sol','agy',...rolesOf(extra).filter(a=>/(^|-)implementer$/.test(a)),'opus-xhigh','wait'];   // the implementer role takes fallback work
 const EXECUTORS=executorsOf(),FALLBACK=fallbacksOf();
 const ESCALATE=['raise effort','switch to Fable','re-scope','ask owner'];
 const fail=m=>Object.assign(new Error(m),{status:400});
@@ -122,7 +122,7 @@ export const POLICY_DEFAULTS={
 // (read-only analysis -> planner, the rest -> implementer); every fallback naming one becomes wait. Never a route the caps forbid.
 const CODEX_CAP={'codex-sol':'max_sol','codex-astra':'max_astra'};
 const capOpen=(caps,k)=>!(Number.isFinite(caps?.[k])&&caps[k]<=0);
-export const allowedExecutors=(found=['claude'],caps={})=>found.filter(x=>!CODEX_CAP[x]||(capOpen(caps,'max_codex')&&capOpen(caps,CODEX_CAP[x])));
+export const allowedExecutors=(found=['claude'],caps={})=>found.filter(x=>x==='agy'?capOpen(caps,'max_agy'):!CODEX_CAP[x]||(capOpen(caps,'max_codex')&&capOpen(caps,CODEX_CAP[x])));
 // META-PROFILE-BUG R1: a RETIRED executor = a Codex executor whose own cap is 0 while the Codex total is open (the owner closed that
 // one on purpose, e.g. codex-astra with max_astra 0); with the Codex total at 0 Codex is simply not on yet (the starter caps).
 export const retiredExecutors=(caps={})=>capOpen(caps,'max_codex')?Object.keys(CODEX_CAP).filter(x=>!capOpen(caps,CODEX_CAP[x])):[];
@@ -152,6 +152,7 @@ export const SETTINGS=[
   S('agents','max_codex','Max Codex total',int(0,8),'All concurrent Codex runs (codex-astra + codex-sol).','5','Codex has its own plan limits; more runs = more merge work for the controller.',[CHECKIN]),
   S('agents','max_astra','Max codex-astra runs',int(0,8),'Runs of codex-astra (the deeper, slower Codex model) inside the Codex total.','5','Its xhigh runs are slow and heavy on the Codex plan.',[CHECKIN]),
   S('agents','max_sol','Max codex-sol runs',int(0,8),'Runs of codex-sol (the faster, cheaper Codex model) inside the Codex total.','5','Cheap; mainly costs merge attention.',[CHECKIN]),
+  S('agents','max_agy','Max Antigravity runs',int(0,12),'Concurrent Antigravity CLI (agy) runs machine-wide.','2','Antigravity has its own Gemini quota; more runs = more merge work for the controller.',[CHECKIN]),
   S('agents','policy.delegate.max_per_parent','Max helpers per run',int(0,8),'Read-only meta delegate helpers one worker may have running at once.','4','More = more parallel questions per worker; each helper is one executor run.',['meta delegate (exit 4 past the cap)']),
   S('agents','policy.ask.max_per_day','Max meta asks per day',int(0,100),'Questions to ENDED runs (meta ask: a read-only fork of the session, else a cold helper) per UTC day.','10','Each ask is one helper run; a fork re-reads the whole session (~150-250k tokens of cache creation).',['meta ask (exit 4 past the cap)']),
   S('agents','policy.dod.ready','Ready gate (brief Scope / Tests / Done)',en(['off','warn','refuse']),'A brief must carry three plain lines: Scope: (the paths the run may change), Tests: (the test files or a `command` that prove it), Done: (what done means). refuse: norn run refuses a brief without them (exit 6); warn: it starts and says so; off: no check. With the lines, Norn checks the run itself when it ends DONE: a clean tree, every changed path in Scope, the Tests + the merge gate run by Norn. A red check sends the run back once with the evidence; a second red is STOPPED for the check-in.','refuse','Refuse = every brief needs the three lines; the run-end check runs the brief tests and the merge gate (minutes per run).',['norn run (exit 6)','the run supervisor (Done check)',CHECKIN]),
@@ -285,6 +286,8 @@ export const SETTINGS=[
   S('agents','claude_effort','Claude worker effort (default)',en(EFFORTS),'Worker default when the check-in passes no effort.','medium','Each step up roughly doubles thinking.',['worker.ps1 (default)']),
   S('agents','codex_astra_effort','codex-astra effort (default)',en(EFFORTS),'Default effort of codex-astra runs.','xhigh','xhigh is slow; medium misses hard cases.',['codex-impl.sh (default)']),
   S('agents','codex_sol_effort','codex-sol effort (default)',en(EFFORTS),'Default effort of codex-sol runs.','medium','—',[CHECKIN]),
+  S('agents','agy_model','Antigravity worker model (default)',en(AGY_MODELS),'Default model of agy runs when the check-in passes no --model.',AGY,'Gemini 4 Neon is the default; Carbon is faster and lighter.',[CHECKIN]),
+  S('agents','agy_effort','Antigravity worker effort (default)',en(EFFORTS),'Default effort of agy runs.','high','Higher effort uses more thinking tokens.',[CHECKIN]),
   ...['A','B','C','D'].map(k=>S('speed',`policy.speed_mode.${k}`,`Rule switch ${k}`,bool,{A:'Decide, don\'t stop (rules 7 + a + c).',B:'Determinism proofs at merges + installs only.',C:'Speed / RAM budgets measured at merges + installs.',D:'Escalate a stage past the escalation multiplier.'}[k],'on','Off = slower stages (more stops / proofs per round).',['DECISION-RULES.md (policy:speed_mode)',CHECKIN])),
   S('speed','rules.quiet_gpu','House rule line',{type:'text'},'Shown read-only: edit the rules file line 1 by hand (owner rule, not a dial).','as written','—',['${project rules}/common-rules.txt line 1'],{readonly:true})];
 // META-UX-R1 information architecture: the Settings tab's categories -> sub-categories (-> sub-sub-categories only where a
@@ -298,6 +301,7 @@ export const SECTIONS=[
     {id:'claude',label:'Claude workers',help:'Claude worker lanes alive at once (norn run refuses past the cap).'},
     {id:'capacity',label:'Capacity',help:'How the Claude worker pool is split between the projects: a reserve each project keeps while it has queued work, and a ceiling.'},
     {id:'codex',label:'Codex runs',help:'Concurrent Codex runs; codex-astra + codex-sol fit inside the total.'},
+    {id:'agy',label:'Antigravity runs',help:'Concurrent Antigravity CLI (agy) runs.'},
     {id:'helpers',label:'Own-account executors & helpers',help:'Own-account executors (configured in project.json) and norn delegate helpers.'}]},
   {id:'executors',label:'Executors & models',help:'Who does which kind of work, with which model and effort.',subs:[
     {id:'routing',label:'Work-class routing',help:'One line per work class: executor, model, effort (blank = the executor default). A run started with the class takes the model and effort of its line; --model / --effort on the launch win.',inline:true,
@@ -344,9 +348,10 @@ export const SECTION_RULES=[
   [/^(max_claude_workers|merge_workers|policy.dispatch_window.max|policy.fill.merge_reserve|policy.merge.(?:backlog_max|review)|policy.pr.(?:stuck_h|auto_merge|check_wait_min))$/,'workers/claude'],   // MERGE-FIRST: slots kept of the worker caps; the backlog that holds new lanes; merge-slot: the merge workers; hand-landing: the controller's review before landing sits beside auto-merge
   [/^project_workers\./,'workers/capacity'],
   [/^max_(codex|astra|sol)$/,'workers/codex'],
+  [/^max_agy$/,'workers/agy'],
   [/^(max_[a-z0-9_-]+|policy\.delegate\.max_per_parent|policy\.ask\.max_per_day)$/,'workers/helpers'],
   [/^policy\.executors\.([a-z_]+)\.(executor|model|effort)$/,'executors/routing/$1'],
-  [/^(claude_model|claude_effort|codex_astra_effort|codex_sol_effort)$/,'executors/defaults'],
+  [/^(claude_model|claude_effort|codex_astra_effort|codex_sol_effort|agy_model|agy_effort)$/,'executors/defaults'],
   [/^worker_min_(model|effort)$/,'executors/minimum'],
   [/^policy\.critical_(lanes|effort)$/,'executors/critical'],
   [/^policy\.fallbacks\./,'executors/fallbacks'],
@@ -386,7 +391,7 @@ export const SECTION_RULES=[
 export function sectionOf(s){for(const [re,at] of SECTION_RULES){const m=s.key.match(re);if(m)return at.replace('$1',m[1]??'').split('/');}return null;}
 const ALL_CLASSES=Object.keys(WORK_CLASSES);
 // settings-models S2: the rows that name a model; each option gets its words (labelOf), a blank one what it means or resolves to
-const ROUTING_MODEL=/^policy.executors.([a-z_]+).model$/,MODEL_ROW=/^(policy.executors.[a-z_]+.model|policy.checkin.merge_model|(checkin|checkin_minor|chat|claude|worker_min)_model)$/;
+const ROUTING_MODEL=/^policy.executors.([a-z_]+).model$/,MODEL_ROW=/^(policy.executors.[a-z_]+.model|policy.checkin.merge_model|(checkin|checkin_minor|chat|claude|worker_min|agy)_model)$/;
 const BLANK_WORDS={checkin_minor_model:'none: every tick is the full check-in',chat_model:'the check-in model',worker_min_model:'no minimum'};
 // the blank of a routing row = what the launch of the class's executor takes (models.mjs defaultModel, the function launchParts calls)
 function modelWords(s,f,value,extra){const cat=extra.catalogue??BUILT_IN,m=s.key.match(ROUTING_MODEL);
@@ -406,6 +411,7 @@ const rankNames=(providers,extra)=>{const ex=executorsOf(extra);return [...ex.fi
 export function settingsFor(extra={}){const pv=extra.providers||[],ex=executorsOf(extra),fb=fallbacksOf(extra),cat=extra.catalogue??BUILT_IN;
   const base=SETTINGS.map(s=>s.group==='executors'&&s.key.endsWith('.executor')?{...s,options:[...ex,...pv.filter(p=>!ex.includes(p))]}
     :ROUTING_MODEL.test(s.key)?{...s,options:routingModels(cat)}   // settings-models S2: every catalogue alias and id
+    :s.key==='agy_model'?{...s,options:agyModels(cat)}
     :s.key.startsWith('policy.fallbacks.')?{...s,options:fb}:s);
   const at=base.map(s=>s.group).lastIndexOf('agents')+1;
   return [...base.slice(0,at),...capRows(pv,extra.caps),...shareRows(extra.projects),...base.slice(at),...rankRows(pv,extra)];}
@@ -530,7 +536,7 @@ export const workerKind=key=>WORKER_MODEL_KEYS.test(key)?'model':WORKER_EFFORT_K
 export function belowFloor(m){const f=floorOf(m);if(!f)return [];const v=withDefaults(m),out=[],p=v.policy;
   const model=(key,val)=>{if(f.model&&modelBelow(val,f.model))out.push({key,kind:'model',value:val,to:f.model});};
   // an effort counts only where the model is a Claude one (or blank on a Claude-side executor): a codex effort is not Claude's scale
-  const effort=(key,val,mod,exr)=>{const claude=mod?!!claudeRank(mod):!exr||CLAUDE_SIDE.has(exr)||!/^codex-|^gpt/.test(String(exr));
+  const effort=(key,val,mod,exr)=>{const claude=mod?!!claudeRank(mod):!exr||CLAUDE_SIDE.has(exr)||!/^codex-|^gpt|^agy$|^gemini-/.test(String(exr));
     if(claude&&f.effort&&effortBelow(val,f.effort))out.push({key,kind:'effort',value:val,to:f.effort});};
   model('claude_model',v.claude_model);effort('claude_effort',v.claude_effort,v.claude_model);
   model('policy.checkin.merge_model',p.checkin.merge_model);effort('policy.checkin.merge_effort',p.checkin.merge_effort,p.checkin.merge_model);
@@ -564,7 +570,7 @@ export function generatedLines(b,extra={}){const f=withDefaults(b),p=f.policy,c=
     'iteration':`D. Controller: a stage past ~${it.escalation_multiplier}x its round estimate is escalated (first: ${it.escalation_action}${it.escalation_action==='raise effort'?` to ${it.escalation_effort}`:''}; Opus xhigh / Fable) or re-scoped, never left to grind.`,
     'speed_mode':`SPEED MODE switches (dashboard Settings): A ${onoff(p.speed_mode.A)}, B ${onoff(p.speed_mode.B)}, C ${onoff(p.speed_mode.C)}, D ${onoff(p.speed_mode.D)} - an OFF item does not apply.`,
     'executors':`POLICY (dashboard Settings, project policy.executors; wins over the table): ${exs}. Critical lanes [${p.critical_lanes.join(', ')}] at ${p.critical_effort}. Own-account executors on: ${(extra.enabled||[]).join(', ')||'none'}.${ranks}${floorOf(f)?` Worker minimum: ${floorText(floorOf(f))} (lower routes are raised at launch).`:''}`,
-    'checkin':`POLICY (generated from the machine budget + project policy on Save): caps ${capText(f.max_claude_workers)} Claude / ${capText(f.max_codex)} Codex (${capText(f.max_astra)} Astra, ${capText(f.max_sol)} Sol), 1 writer per lane; ${isApi(f)?`API billing: no weekly limit, ${usdCap(f)===null?'no daily $ cap':`daily cap $${usdCap(f)}`}`:`weekly guard ${capText(f.weekly_stop_pct)} %`}, reserve ${f.reserve_pct_for_doors} % for doors, desired burn ${f.desired_burn_pct_per_h} %/h (cap ${capText(f.usage_rate_cap_pct_per_h)}); default round estimate ${it.round_estimate_default}, escalate past ${it.escalation_multiplier}x (${it.escalation_action}); stop runs at ${it.wall_time_multiplier}x their time budget; critical lanes [${p.critical_lanes.join(', ')}] at ${p.critical_effort}; fallbacks: Claude over guard -> ${p.fallbacks.claude_over_guard}, Codex down -> ${p.fallbacks.codex_down}, Fable unavailable -> ${p.fallbacks.fable_unavailable}; own-account executors on: ${(extra.enabled||[]).join(", ")||"none"}; SPEED MODE A ${onoff(p.speed_mode.A)} B ${onoff(p.speed_mode.B)} C ${onoff(p.speed_mode.C)} D ${onoff(p.speed_mode.D)}.`};
+    'checkin':`POLICY (generated from the machine budget + project policy on Save): caps ${capText(f.max_claude_workers)} Claude / ${capText(f.max_codex)} Codex (${capText(f.max_astra)} Astra, ${capText(f.max_sol)} Sol)${f.max_agy!=null?` / ${capText(f.max_agy)} Antigravity`:''}, 1 writer per lane; ${isApi(f)?`API billing: no weekly limit, ${usdCap(f)===null?'no daily $ cap':`daily cap $${usdCap(f)}`}`:`weekly guard ${capText(f.weekly_stop_pct)} %`}, reserve ${f.reserve_pct_for_doors} % for doors, desired burn ${f.desired_burn_pct_per_h} %/h (cap ${capText(f.usage_rate_cap_pct_per_h)}); default round estimate ${it.round_estimate_default}, escalate past ${it.escalation_multiplier}x (${it.escalation_action}); stop runs at ${it.wall_time_multiplier}x their time budget; critical lanes [${p.critical_lanes.join(', ')}] at ${p.critical_effort}; fallbacks: Claude over guard -> ${p.fallbacks.claude_over_guard}, Codex down -> ${p.fallbacks.codex_down}, Fable unavailable -> ${p.fallbacks.fable_unavailable}; own-account executors on: ${(extra.enabled||[]).join(", ")||"none"}; SPEED MODE A ${onoff(p.speed_mode.A)} B ${onoff(p.speed_mode.B)} C ${onoff(p.speed_mode.C)} D ${onoff(p.speed_mode.D)}.`};
 }
 const MARK=/<!-- policy:([a-z_.]+) -->\s*$/;
 export function rewriteMarked(text,lines){const eol=text.includes('\r\n')?'\r\n':'\n',changed=[],unknown=[];

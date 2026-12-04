@@ -43,7 +43,7 @@ const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch { retur
 export function harnessRows() {
   // src = the adapter file that holds the row (check 23 pins its finding there); the cli presets live in cli.mjs
   const src = n => fileURLToPath(new URL(`./harness/${n}.mjs`, import.meta.url)).replace(/\\/g, '/');
-  return [[ADAPTERS.claude.instructions, 'claude'], [ADAPTERS.codex.instructions, 'codex'], ...Object.values(ADAPTERS.cli.instructions || {}).map(h => [h, 'cli'])]
+  return [[ADAPTERS.claude.instructions, 'claude'], [ADAPTERS.codex.instructions, 'codex'], [ADAPTERS.agy.instructions, 'agy'], ...Object.values(ADAPTERS.cli.instructions || {}).map(h => [h, 'cli'])]
     .filter(([h]) => h).map(([h, n]) => ({ ...h, src: src(n) }));
 }
 /** a lint hint's Slop row id (guardview.mjs guardRows uses it; Context links a file's first hint to it) */
@@ -57,8 +57,8 @@ export const LOAD_LABEL = { session: 'every session', checkin: 'check-ins', chat
 const SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', 'build', '.venv', 'venv', '__pycache__']);
 /** repo-relative paths of the instruction files under root: git ls-files (tracked + untracked, not ignored), else a bounded walk */
 function repoFiles(root, names) {
-  const want = f => names.includes(path.posix.basename(f)) || /^\.claude\/agents\/[^/]+\.md$/.test(f) || /^\.claude\/skills\/[^/]+\/SKILL\.md$/.test(f) || /^\.claude\/rules\/.+\.md$/.test(f);
-  const r = spawnSync('git', ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...names.map(n => `*${n}`), '.claude/agents/*.md', '.claude/skills/*/SKILL.md', '.claude/rules/*.md'],
+  const want = f => names.includes(path.posix.basename(f)) || /^\.claude\/agents\/[^/]+\.md$/.test(f) || /^\.(?:claude|agents)\/skills\/[^/]+\/SKILL\.md$/.test(f) || /^\.(?:claude|agents)\/rules\/.+\.md$/.test(f);
+  const r = spawnSync('git', ['-C', root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...names.map(n => `*${n}`), '.claude/agents/*.md', '.claude/skills/*/SKILL.md', '.claude/rules/*.md', '.agents/skills/*/SKILL.md', '.agents/rules/*.md'],
     { encoding: 'utf8', windowsHide: true, timeout: 20000, maxBuffer: 64 * 1024 * 1024 });
   if (r.status === 0) return [...new Set(r.stdout.split('\0').filter(Boolean).map(fwd).filter(want))].sort();
   const out = [];
@@ -68,7 +68,7 @@ function repoFiles(root, names) {
     for (const e of es) {
       if (++seen > 50000) return;
       const r2 = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) { if (depth < 6 && !SKIP_DIRS.has(e.name) && (!e.name.startsWith('.') || e.name === '.claude')) walk(path.join(d, e.name), r2, depth + 1); }
+      if (e.isDirectory()) { if (depth < 6 && !SKIP_DIRS.has(e.name) && (!e.name.startsWith('.') || e.name === '.claude' || e.name === '.agents')) walk(path.join(d, e.name), r2, depth + 1); }
       else if (e.isFile() && want(r2)) out.push(r2);
     }
   };
@@ -207,7 +207,7 @@ export function discover(p, { home, machine = null, git = true } = {}) {
     const cfg = vars.claude_config;
     for (const it of items) {
       if (!/\.(md|json|txt)$/i.test(it.target)) continue;
-      const b = path.basename(it.target), fam = under(it.target, cfg) ? 'claude' : 'codex';
+      const b = path.basename(it.target), fam = under(it.target, cfg) ? 'claude' : under(it.target, path.join(home, '.gemini')) ? 'agy' : 'codex';
       const specs = it.kind === 'agent' ? [{ class: 'role', role: path.basename(b, '.md'), families: ['claude'] }]
         : it.kind === 'skill' ? [b === 'SKILL.md' ? { class: 'session', families: [fam], part: 'description' } : { class: 'on-demand', families: [fam] }]
         : it.kind === 'pack' ? [{ class: 'role', role: b.split('.')[0], families: [b.split('.').slice(-2, -1)[0]] }]

@@ -834,7 +834,7 @@ export function draftRead(facts, { read, problems = [] }, { answers = {}, existi
 }
 
 export const READ_CAP_MIN = 15;
-const BUILTIN_EXECUTORS = ['claude', 'codex-sol', 'codex-astra'];
+const BUILTIN_EXECUTORS = ['claude', 'codex-sol', 'codex-astra', 'agy'];
 /** the read's executor when none is named: the project's planning class (policy.executors.planning); an agent name there runs on claude */
 export function readExecutor(project) {
   const pl = withDefaults({ policy: project?.policy }).policy.executors.planning || {};
@@ -845,7 +845,7 @@ export function readExecutor(project) {
 export function readProvider(executor, provider) {
   if (executor === 'fake') return 'nobody (the fake executor sends nothing)';
   if (provider) { try { return new URL(provider.base_url).host; } catch { return `the provider of ${provider.preset || executor}`; } }
-  return /^codex/.test(executor) ? 'OpenAI' : 'Anthropic';
+  return /^codex/.test(executor) ? 'OpenAI' : executor === 'agy' ? 'Google' : 'Anthropic';
 }
 export const consentLine = ({ executor, model, provider }) =>
   `the read is one read-only run of ${executor}${model ? ` (${model})` : ''}, capped at ${READ_CAP_MIN} min, costing one run of tokens (GUESS 40-120k on a small repo, `

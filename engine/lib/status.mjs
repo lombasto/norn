@@ -215,8 +215,8 @@ export function buildStatus(o) {
 
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
   L.push('## Steering (BUDGET; future dispatch only)');
-  L.push(`- caps: max_claude_workers=${cs(B.max_claude_workers)}; max_codex=${cs(B.max_codex)}; max_astra=${cs(astraCap)}; max_sol=${cs(solCap)}; usage_rate_cap_pct_per_h=${cs(B.usage_rate_cap_pct_per_h)}`);
-  L.push(`- defaults: claude_model=${B.claude_model || BUILT_IN.defaults.claude}; claude_effort=${B.claude_effort || 'medium'}; checkin_model=${ps(B.checkin_model)}; checkin_effort=${ps(B.checkin_effort)}; codex_astra_effort=${B.codex_astra_effort || 'xhigh'}; codex_sol_effort=${B.codex_sol_effort || 'medium'}`);
+  L.push(`- caps: max_claude_workers=${cs(B.max_claude_workers)}; max_codex=${cs(B.max_codex)}; max_astra=${cs(astraCap)}; max_sol=${cs(solCap)}${B.max_agy !== undefined ? `; max_agy=${cs(B.max_agy)}` : ''}; usage_rate_cap_pct_per_h=${cs(B.usage_rate_cap_pct_per_h)}`);
+  L.push(`- defaults: claude_model=${B.claude_model || BUILT_IN.defaults.claude}; claude_effort=${B.claude_effort || 'medium'}; checkin_model=${ps(B.checkin_model)}; checkin_effort=${ps(B.checkin_effort)}; codex_astra_effort=${B.codex_astra_effort || 'xhigh'}; codex_sol_effort=${B.codex_sol_effort || 'medium'}${B.agy_model || B.agy_effort || B.max_agy !== undefined ? `; agy_model=${B.agy_model || BUILT_IN.defaults.agy}; agy_effort=${B.agy_effort || 'high'}` : ''}`);
   const pz = readPause(paused);   // RM-37: the mode in force, who set it and why (pausemode.mjs)
   L.push(`- pause: ${pz ? `${pz.label}${pz.by ? ` by ${pz.by}` : ''}${pz.at ? ` since ${pz.at.slice(0, 16)}Z` : ''}${pz.why ? ` (${pz.why})` : ''} - ${PAUSE_MODES[pz.mode].says}` : 'none'}`);
   const items = Object.values(st.items);
@@ -238,9 +238,11 @@ export function buildStatus(o) {
   // DEC-a-679 (oh-checkin-diet S7): only running / NEW / unreviewed runs in full, the rest one line each; paths relative to STATE
   L.push(`## Runs (NEW = ended since the last tick ${localMd(lastCk)}; full: running, NEW, unreviewed; paths relative to STATE; caps count the live runs of every project)`);
   L.push(...runLines(items, o.state, now, lastCk));
+  const agy = live.filter(r => r.data.executor === 'agy').length;
   L.push(`- claude workers alive: ${alive} / cap ${cs(B.max_claude_workers)}`);
   L.push(`- codex exec runs: ${cx.length} / cap ${cs(B.max_codex)}`);
   L.push(`- codex split: astra=${astra} / cap ${cs(astraCap)}; sol=${sol} / cap ${cs(solCap)}`);
+  if (agy || B.max_agy !== undefined) L.push(`- agy runs: ${agy} / cap ${cs(B.max_agy)}`);
   // typed executors (META-EXEC-S1, META-AGNOSTIC-EXEC): own accounts, own caps max_<name> (default the entry's cap, else 1), never Claude usage
   const pv = Object.entries(o.providers || {});
   if (pv.length) L.push(`- own-account executors (not Claude usage): ${pv.map(([n, x]) => `${n}=${live.filter(r => capsOfRun(r.data).includes(capKey(n))).length} / cap ${B[capKey(n)] ?? capDefault(x)}${x.enabled === false ? ' (disabled)' : ''}`).join('; ')}`);

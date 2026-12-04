@@ -41,7 +41,7 @@ function sandbox(policy) {
 test('norn run refuses an invented executor / model / effort / stage / lane / number / brief, naming the valid choices (exit 2)', () => {
   const d = sandbox(), lane = ['--lane', 'work'];
   const refused = (r, re) => { assert.equal(r.code, 2, r.out); assert.match(r.out, re); assert.doesNotMatch(r.out, /QUEUED|STARTED/); };
-  refused(d.cli(lane, { executor: 'worker' }), /unknown executor "worker" \(known here: claude, fake, codex-sol, codex-astra\)/);
+  refused(d.cli(lane, { executor: 'worker' }), /unknown executor "worker" \(known here: claude, fake, codex-sol, codex-astra, agy\)/);
   const claudeIds = BUILT_IN.models.filter(m => m.harness === 'claude').map(m => m.id);
   refused(d.cli([...lane, '--model', 'gpt-6'], { executor: 'claude' }), new RegExp(`--model gpt-6: not a model of executor claude \\(known: ${claudeIds.join(', ')}, default, opus, fable, sonnet, haiku; or leave --model out`));
   refused(d.cli([...lane, '--model', 'claude-opus-5-5'], { executor: 'codex-sol' }), /--model claude-opus-5-5: not a model of executor codex-sol \(known: gpt-6\.1-sol, gpt-6-sol, gpt-5\.6-sol;/);
@@ -92,8 +92,8 @@ test('a relative --worktree is resolved against the caller: the run starts and q
 
 test('the value lists: typed executors join, disabled ones leave; a Claude model the budget names is known; fake / typed models are free', () => {
   const p = { executors: { glm: { type: 'claude-compatible', base_url: 'https://x', api_key_env: 'K', model: 'glm-5' }, old: { type: 'cli', exe: 'x', model: 'm', enabled: false }, 'codex-astra': { enabled: false } } };
-  assert.deepEqual(knownExecutors(p), ['claude', 'fake', 'codex-sol', 'glm']);
-  assert.deepEqual(knownExecutors(p, { fake: false }), ['claude', 'codex-sol', 'glm']);
+  assert.deepEqual(knownExecutors(p), ['claude', 'fake', 'codex-sol', 'agy', 'glm']);
+  assert.deepEqual(knownExecutors(p, { fake: false }), ['claude', 'codex-sol', 'agy', 'glm']);
   assert.ok(knownModels('claude', { budget: { claude_model: 'claude-opus-4-7' } }).includes('claude-opus-4-7'));
   assert.equal(knownModels('fake'), null); assert.equal(knownModels('glm', { project: p }), null);
   const base = { lane: 'work', state: mkTmp('meta-launch-args-st-'), budget: {}, project: p };
@@ -108,8 +108,8 @@ test('the check-in prompt names the valid executors, models and efforts on its l
   try {
     const txt = fs.readFileSync(renderCheckin({ name: 'p', root: state, state, executors: { glm: { type: 'claude-compatible', base_url: 'https://x', api_key_env: 'K', model: 'glm-5' } } }, { budget: {} }), 'utf8');
     assert.match(txt, /--executor <x> \[--agent <a>\] --model <m>/);
-    assert.match(txt, /<x> = claude \| codex-sol \| codex-astra \| glm;/);
-    assert.match(txt, /<m> per executor = claude: claude-fable-5-2, [^;]*; codex-sol: gpt-6\.1-sol, gpt-6-sol, gpt-5\.6-sol; codex-astra: gpt-6-astra; glm: the model of its entry \(leave --model out\);/);
+    assert.match(txt, /<x> = claude \| codex-sol \| codex-astra \| agy \| glm;/);
+    assert.match(txt, /<m> per executor = claude: claude-fable-5-2, [^;]*; codex-sol: gpt-6\.1-sol, gpt-6-sol, gpt-5\.6-sol; codex-astra: gpt-6-astra; agy: gemini-4-neon, [^;]*; glm: the model of its entry \(leave --model out\);/);
     assert.match(txt, /<e> = low \| medium \| high \| xhigh;/);
     assert.doesNotMatch(txt, /\{\{\w+\}\}/);
   } finally { if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev; }

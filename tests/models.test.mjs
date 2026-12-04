@@ -45,12 +45,12 @@ test('labelOf: name, version, follows or pinned (and the 1M marks)', () => {
   assert.equal(labelOf(cat, 'grok-4.7'), 'grok-4.7 · not in the model list');
 });
 
-test('routingModels: blank, every Claude alias and id, every listed Codex id (no hidden one)', () => {
+test('routingModels: blank, every Claude alias and id, every listed Codex id (no hidden one), every offered Antigravity id', () => {
   const r = routingModels(cat);
   assert.equal(r[0], '');
-  for (const n of ['fable', 'opus', 'default', 'claude-opus-5-5', 'claude-fable-5-1', 'claude-haiku-4-5-20251001', 'gpt-6.1-terra', 'gpt-5.6-luna']) assert.ok(r.includes(n), n);
+  for (const n of ['fable', 'opus', 'default', 'claude-opus-5-5', 'claude-fable-5-1', 'claude-haiku-4-5-20251001', 'gpt-6.1-terra', 'gpt-5.6-luna', 'gemini-4-neon']) assert.ok(r.includes(n), n);
   assert.ok(!r.includes('gpt-reserve') && !r.includes('codex-auto-review'));
-  assert.equal(r.length, 1 + 5 + 13 + 8);
+  assert.equal(r.length, 1 + 5 + 13 + 8 + 6);
 });
 
 test('defaultModel: what a blank resolves to, with the words the page shows', () => {

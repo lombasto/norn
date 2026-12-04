@@ -184,7 +184,7 @@ export function voiceRoute({ project, machine = null, author = 'claude', authorM
   }
   if (!r?.model && !modelOf(r || {})) return null;
   const entry = provs[r.executor] || null;
-  const exe = entry?.preset ? presetExe(entry, env) : entry ? typedExe(entry, machine) : { claude: machine?.claude?.exe, 'codex-sol': machine?.codex?.exe, 'codex-astra': machine?.codex?.exe }[r.executor];
+  const exe = entry?.preset ? presetExe(entry, env) : entry ? typedExe(entry, machine) : machine?.[fam(r.executor)]?.exe;
   return { executor: r.executor, family: fam(r.executor), mode, cap: pol.slop.voice_reads_per_day, model: r.model || modelOf(r), effort: r.effort || entry?.effort || 'medium', exe, entry };
 }
 
@@ -238,6 +238,7 @@ export function askVoice(route, prompt, { env = process.env } = {}) {
     if (r.error) throw r.error;
     if (r.status !== 0) throw new Error(`the voice (${route.executor} ${route.model}) exited ${r.status}: ${String(r.stderr || '').trim().split('\n').slice(-2).join(' ')}`);
     if (cmd.parse === 'claude') { try { return JSON.parse(r.stdout).result ?? ''; } catch { throw new Error(`the voice (${route.executor}) printed no result: ${norm(r.stdout).slice(0, 120)}`); } }
+    if (cmd.parse === 'agy') { const t = adapterFor('agy').finalText(r.stdout); if (!t) throw new Error(`the voice (${route.executor}) printed no result: ${norm(r.stdout).slice(0, 120)}`); return t; }
     return cmd.stdout === 'final' ? r.stdout : fs.readFileSync(final, 'utf8');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
