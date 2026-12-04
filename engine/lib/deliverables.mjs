@@ -15,6 +15,7 @@ import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, 
 import { whyNotMerged } from './dlvwhy.mjs';
 import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
 import { queueOf } from './runs.mjs';
+import { prFile, readPrs, checksWord, redPrLanes } from './prcache.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { testsFor, classify, IMPACT_FILE } from './testtimes.mjs';
 
@@ -529,24 +530,6 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
 }
 
 // ---------- DLV-MERGED-TRUTH: the tick latches merges, and asks / applies the 'cannot tell' rulings ----------
-const prFile = stateDir => path.join(stateDir, 'deliverables-pr.json');
-export const readPrs = stateDir => { try { return JSON.parse(fs.readFileSync(prFile(stateDir), 'utf8')); } catch { return {}; } };
-// pr-fix-first S1: a PR's checks in one word from gh's statusCheckRollup (check runs: conclusion / status; commit statuses: state) -
-// red (one failed, ciwatch.mjs RED), pending (one still running), green, or null (no checks)
-const CHECK_RED = ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR'];
-export const checksWord = roll => { const xs = Array.isArray(roll) ? roll : [], v = x => String(x?.conclusion || x?.state || '').toUpperCase();
-  if (!xs.length) return null; if (xs.some(x => CHECK_RED.includes(v(x)))) return 'red';
-  return xs.some(x => (x?.status != null && String(x.status).toUpperCase() !== 'COMPLETED') || ['PENDING', 'EXPECTED'].includes(v(x))) ? 'pending' : 'green'; };
-/** pr-fix-first S1: { red: { <lane>: { number, url } } } - the lanes whose deliverable's last PR is open with red checks, read from the
- *  records and the tick's PR answers (latchMerged); no gh, no git: the queue fill reads it every pass (usageguard.mjs isPrFix) */
-export function redPrLanes(stateDir) {
-  const prs = readPrs(stateDir), red = {};
-  for (const it of Object.values(loadDeliverables(stateDir))) {
-    const lane = it.data?.lane, p = lastEv(it, ['pr'])?.data, c = p?.url ? prs[p.url] : null;
-    if (lane && ['open', 'parked'].includes(it.state) && c?.state === 'OPEN' && c.checks === 'red') red[lane] = { number: p.number ?? null, url: p.url };
-  }
-  return { red };
-}
 // pr-ask S4 (DEC-a-706): Norn's last ask for GitHub auto-merge of each PR, by URL: { head (the PR head it was for), on, why (GitHub's
 // refusal) | null, merge_state (the cached mergeStateStatus it was asked at, the tick's tries), at }. Written by merge-land and the tick
 // (mergeland.mjs), read by the rows; the tick asks a refusal again on a new head, once the PR can merge now, or an hour later (autoMergeOpen)

@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { fillQueue, queueRun, queueOf, readiness, requeueRun, landingPriority, workPriority, lockPath } from '../engine/lib/runs.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
-import { redPrLanes } from '../engine/lib/deliverables.mjs';
+import { redPrLanes } from '../engine/lib/prcache.mjs';
 import { isPrFix, isLandingStage } from '../engine/lib/usageguard.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
 import { digest } from '../engine/lib/digest.mjs';

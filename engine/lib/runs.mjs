@@ -20,7 +20,7 @@ import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
 import { projectStates } from './runfacts.mjs';
 import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix } from './usageguard.mjs';
-import { redPrLanes } from './deliverables.mjs';
+import { redPrLanes } from './prcache.mjs';
 import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
 import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitgate.mjs';
 import { briefMarker } from './mergebrief.mjs';
