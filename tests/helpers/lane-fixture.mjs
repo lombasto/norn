@@ -17,6 +17,14 @@ export const NOW = Date.parse('2026-12-03T18:00:00Z'), H = 3600e3;
 export const iso = h => new Date(NOW + h * H).toISOString();
 const WHO = { executor: 'claude', model: 'opus', effort: 'high' };
 
+/** One GET /api/lanes row by hand, for a test of something the page draws on a row (a chip, the PR track, Up next) whose state is not
+ *  its subject: laneRows' shape, with st (lanestate.mjs's answer: the group, the reason, who) and line as given. A test of the state
+ *  itself builds its lane with laneFixture, never with this. */
+export function pageRow(name, st = {}, o = {}) {
+  const s = { lane: name, home: null, state: 'idle', reason: 'Idle', who: 'you', run: null, stage: null, group: 'waiting', since: null, as_of: null, facts: [], acts: [], valid_until: null, ...st };
+  return { name, id: `L:${name}`, state: 'active', data: {}, run: s.run, run_state: null, runs: [], runs_total: 0, ask: null, st: s, line: `${s.reason} - ${s.who} moves it next`, before: null, ...o };
+}
+
 export function laneFixture(build, { home = 'b' } = {}) {
   const state = mkTmp('lane-fx-', 'norn'), ids = {}, homes = {};
   // another home's records: written by the real writers in that home's own state dir, joined at the end as its copies are (records.mjs copyItems)
@@ -55,7 +63,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
     review: (id, refs, h = -0.1) => run('review', id, { refs, why: `ruled by ${refs.join(', ')}` }, h, 'checkin'),
     drop: (id, why, h = -30) => run('drop', id, { why, refs: [] }, h, 'controller'),
     resume: (id, next, h) => run('resume', id, { next }, h),
-    question: (lane, text, h = -2) => rec({ kind: 'question', ev: 'create', by: 'checkin', data: { title: text, lane, options: [{ key: 'a', text: 'the first' }, { key: 'b', text: 'the second' }] } }, h).id,
+    /** a question on the lane; more = owner_only (no check-in rules it), ask (posted from a run's notes: laneout.mjs ownerAsks) */
+    question: (lane, text, h = -2, more = {}) => rec({ kind: 'question', ev: 'create', by: 'checkin', data: { title: text, lane, options: [{ key: 'a', text: 'the first' }, { key: 'b', text: 'the second' }], ...more } }, h).id,
     answer: (q, choice, h = -0.5) => rec({ kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice, text: `${choice}, please`, via: 'dashboard' } }, h),
     dlv: (lane, r, { h = -9, branch = `norn/b/${lane}` } = {}) => rec({ kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane, tip: 'abc1234', run: r, delivers: lane } }, h).id,
     done: (d, r, h) => dlvEv('done', d, { run: r, tip: 'def5678' }, h),

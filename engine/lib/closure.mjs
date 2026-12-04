@@ -15,13 +15,12 @@
 //   unknown           no start commit recorded (or no git facts for it yet): what closed would be, never green          words only
 // Green needs `own` (the run's recorded range), never the branch's ahead count: a run stopped before it did anything reads
 // "made no commit", work removed by a reset reads lost.
-// reviewKind / actedOn: the one copy (the digest imports them).
+// reviewKind / actedOn: the one copy (the digest and lanestate.mjs import them). The lane's one line (state, why, who moves it next)
+// is lanestate.mjs laneState, not a closure.
 // S3 (SPEC 2.4): unclosedWork(view) - the standing check over branchesView: every branch and worktree whose work nothing carries, and
 // every far-behind branch with unmerged work; `norn branches --unclosed` and the digest read the one function.
 import { normRepo, homeOfId, laneIdIn, laneNameIn } from './records.mjs';
 import { says as plural } from './collide.mjs';
-import { firstReason } from './waitwords.mjs';
-import { holdsStarts } from './pausemode.mjs';
 
 const ENDED = ['exited', 'killed', 'lost'];
 const LIVE = ['running', 'queued', 'claimed'];
@@ -203,86 +202,6 @@ export function laneClosure(lane, ctx = {}) {
     : run ? { state: run.state, mark: run.mark, words: run.words } : null;
   return { lane: name, branch, worktree, run, runs: closures.map(x => ({ id: x.id, state: x.state })), live: liveRun?.id ?? null,
     nothing_lost: ready, why: [...why, ...other], state: ready ? 'closed' : dropped ? 'dropped' : 'open', only_review: !why.length && other.length > 0, mark: cell?.mark ?? null, words: cell?.words ?? null, cell_state: cell?.state ?? null };
-}
-
-// ---------- lane-words S1 (owner 2026-12-02): the lane's one line - is it running; if not, why, and who moves it next ----------
-// From the records only (+ the fill walk's rows and the pause in force, when the caller read them); first match wins:
-//   running   a live run                                               RUN-n running (stage S)                                nobody
-//   paused    queued, held by a PAUSED file                            paused by <by>: RUN-n queued                           that person
-//   parked    queued, held by Norn (usage, slots, after, collide ...)  parked: RUN-n queued, held by <what> | waits for <what>  Norn
-//             (a hold only a ruling or your answer clears names that: the controller / you)
-//   failed    the newest ended run lost, killed, red on its Done check or without a result   RUN-n failed: <reason>     the controller
-//   stopped   it stopped / handed off, no ruling took it to main      RUN-n stopped: <why>; waits for the controller's ruling | for YOU: Q-n
-//   idle      its stage is on main, a next one known (roadmap item open, a brief not queued)  idle: S landed as <sha>, DEC-n; next stage not queued
-//   finished  the roadmap item done or the lane dropped, nothing off main: the one state that offers Archive (an act, never advice)   owner
-// A newest ended run whose commits are on main adds "S landed as <sha>, DEC-n" (`landed`: the ruling's sha, else the git facts').
-const SLOT_CODES = ['kept', 'ceiling', 'reserved', 'share', 'cap', 'busy'];
-const WHO = { nobody: '', norn: 'Norn resumes it by itself', controller: 'the controller moves it next', owner: 'you move it next', unrecorded: 'whoever set the PAUSED file resumes it' };
-/** a laneSays answer as one line: the words, then who moves it next */
-export const saysLine = s => (!s ? '' : `${s.words}${s.who === 'nobody' ? '' : ` - ${WHO[s.who] ?? `${s.who} resumes it`}`}`);
-const RULING = /\b(?:DEC|DIR)-(?:[a-z][a-z0-9]{0,15}-)?\d+\b/;
-const firstLine = s => String(s ?? '').split(/\r?\n/)[0].replace(/\s+/g, ' ').trim();
-const short = (s, n = 100) => { const t = firstLine(s); return t.length > n ? `${t.slice(0, n - 3)}...` : t; };
-// the fill walk's first reason for a queued run (waitwords.mjs firstReason: what only you can clear first) -> { words, who } | { paused }
-// no row (the walk not read yet, or not for this run): a PAUSED file that holds starts still names its setter; else the hold is unread
-function holdOf(row, pause) {
-  if (!row) return holdsStarts(pause) ? { paused: true, by: pause.by ?? null } : { words: 'its hold not read yet', who: 'norn' };
-  const f = row.ready ? null : firstReason(row);
-  if (!f) return { words: row.ready ? 'starts at the next fill' : null, who: 'norn' };
-  if (f.code === 'paused') return { paused: true, by: pause?.by ?? null };
-  if (f.code === 'usage') return { words: /RATE_OK=0/.test(f.term) ? 'held by the usage rate cap' : `held by the usage guard (${f.text.replace(/^held: /, '')})`, who: 'norn' };
-  if (SLOT_CODES.includes(f.code)) return { words: 'held by the slots', who: 'norn' };
-  const who = f.code === 'ruling' || f.code === 'refused' || f.code === 'unknown' ? 'controller' : f.code === 'login' || /\banswer\b/.test(f.fix ?? '') ? 'owner' : 'norn';
-  return { words: f.text, who };
-}
-function landedOf(r, cl) {
-  const own = cl?.own, git = own?.on_main === 'yes' ? (own.took?.sha ? own.took.sha.slice(0, 8) : own.took?.pr ? `PR #${own.took.pr}` : 'main') : null;
-  if (!r.landed && !git) return null;
-  const ruling = String(r.landed?.why ?? '').match(RULING)?.[0] ?? (r.review?.refs || []).find(x => RULING.test(x)) ?? null;
-  return { run: r.id, stage: r.data?.stage ?? null, sha: r.landed?.sha ?? (git === 'main' ? null : git), ruling };
-}
-const landedWords = l => `${l.stage ?? l.run} landed ${l.sha ? `as ${l.sha}` : 'on main'}${l.ruling ? `, ${l.ruling}` : ''}`;
-const linksLane = (i, name) => (i.links || []).some(x => x === `lane:${name}` || String(x).endsWith(`/${name}`) && String(x).startsWith('lane:'));
-const ROAD_DONE = ['shipped', 'dropped'];   // roadmap.mjs derive: the item's work is out (or given up); any other status = still open
-/**
- * laneSays(lane, { ...laneClosure's ctx, queue (the fill walk's rows: runs.mjs readiness [{ id, ready, terms }]) | null, pause (pausemode.mjs
- * readPause) | null, roadmap (the derived items, roadmap.mjs itemsOf(buildTree): [{ id, links, status }]; [] = the project has none; null = not
- * read: never finished then) }) -> { lane, state, words, who, run, landed, archive }. who: nobody | norn | controller | owner | the person who
- * paused | unrecorded; archive: true only when finished.
- */
-export function laneSays(lane, ctx = {}) {
-  const ix = indexOf(ctx.items), c = laneClosure(lane, ctx), name = c.lane, mine = (ix.byLane.get(name) || []).filter(r => r.data?.role !== 'helper' && r.data?.kind !== 'checkin');
-  const ended = mine.filter(r => ENDED.includes(r.state)), last = ended[0] || null, cl = last ? runClosure(last, { ...ctx, cited: citedOf(ix, ctx) }) : null;
-  const landed = last ? landedOf(last, cl) : null, tail = landed ? `; ${landedWords(landed)}` : '';
-  const out = (state, words, who, run = null) => ({ lane: name, state, words, who, run, landed, archive: state === 'finished' });
-  const live = mine.find(r => r.state === 'running' || r.state === 'claimed');
-  if (live) return out('running', `${live.id} running${live.data?.stage ? ` (stage ${live.data.stage})` : ''}`, 'nobody', live.id);
-  const qs = mine.filter(r => r.state === 'queued'), q = qs.find(r => (ctx.queue || []).some(x => x.id === r.id)) ?? qs[0];
-  if (q) {
-    const h = holdOf((ctx.queue || []).find(x => x.id === q.id) ?? null, ctx.pause);
-    if (h.paused) return out('paused', `paused ${h.by ? `by ${h.by}` : '(the PAUSED file names no one)'}: ${q.id} queued${tail}`, h.by ?? 'unrecorded', q.id);
-    return out('parked', `parked: ${q.id} queued${h.words ? `, ${h.words}` : ''}${tail}`, h.who, q.id);
-  }
-  const qn = ix.all.filter(i => i.kind === 'question' && i.state === 'open' && i.data?.lane === name);
-  const ownerQ = qn.find(i => i.data?.owner_only), notQueued = qn.some(i => i.data?.ask?.kind === 'not-queued');
-  const road = Array.isArray(ctx.roadmap) ? ctx.roadmap.filter(i => linksLane(i, name)) : null;
-  const nextKnown = notQueued || !!road?.some(i => !ROAD_DONE.includes(i.status)), atRisk = ['dirty', 'off-main', 'lost'].includes(c.cell_state);
-  if (!last) return out('idle', `idle: no run yet${nextKnown ? '; next stage not queued' : ''}`, 'controller');
-  const kill = lastEv(last, ['kill']), oc = last.end?.outcome;
-  const failed = last.state === 'lost' ? 'lost (no heartbeat)' : last.state === 'killed' ? `killed${kill?.by ? ` by ${kill.by}` : ''}`
-    : last.end?.dod?.ok === false ? short(last.end.why ?? 'Done check failed') : !['done', 'stopped', 'handoff'].includes(oc) ? `ended without a result (${oc ?? 'no outcome'})` : null;
-  if (failed) return out('failed', `${last.id} failed: ${failed}`, 'controller', last.id);
-  const dropped = !!last.drop || c.state === 'dropped', word = oc === 'handoff' ? 'handed off' : oc;
-  const ruled = !!last.landed || (cl?.reviewed?.refs || []).some(x => RULING.test(x)) || cl?.reviewed?.kind === 'acted', onMain = !!landed || cl?.own?.on_main === 'none';
-  if (oc !== 'done' && !dropped && !(ruled && onMain)) {
-    const wait = ownerQ ? { w: `waits for YOU: ${ownerQ.id}`, who: 'owner' } : { w: "waits for the controller's ruling", who: 'controller' };
-    return out('stopped', `${last.id} ${word}: ${short(last.end?.why ?? 'no reason given')}; ${wait.w}${tail}`, wait.who, last.id);
-  }
-  if (atRisk || (oc === 'done' && !onMain && !dropped)) return out('stopped', `${last.id} ${word}: ${c.words ?? cl?.words ?? 'not checked against git yet'}`, cl?.state === 'carried' ? 'norn' : 'controller', last.id);
-  const done = landed ? landedWords(landed) : `${last.data?.stage ?? last.id} made no commit`;
-  if (!dropped && nextKnown) return out('idle', `idle: ${done}; next stage not queued`, 'controller', last.id);
-  if (!dropped && !road) return out('idle', `idle: ${done}; next stage unknown (the roadmap is not read yet)`, 'controller', last.id);
-  return out('finished', 'finished', 'owner', last.id);
 }
 
 // another home's lane (laneClosure): never nothing_lost here; its words say where it is and the runs this home knows of it (typed a/x here)

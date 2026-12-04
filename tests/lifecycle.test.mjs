@@ -9,7 +9,8 @@ import { execFileSync } from 'node:child_process';
 import { record, loadState, recordsFile } from '../engine/lib/records.mjs';
 import { laneRules, tickLanes, lanesProbe, lanePolicy, laneHooks, lanePathsFile } from '../engine/lib/lifecycle.mjs';
 import { tickPaths } from '../engine/lib/lanepaths.mjs';
-import { lanesView, boardOf } from '../engine/lib/lanes.mjs';
+import { laneRows } from '../engine/lib/lanes.mjs';
+import { laneWorld } from '../engine/lib/lanestate.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -47,9 +48,9 @@ test('home lane rules skip another home without its runs, while keeping own idle
   assert.ok(st.items['L:b/quiet'], 'the foreign lane is shared');
   assert.equal(Object.values(st.items).filter(x => x.kind === 'run').length, 0, 'no foreign runs in this home');
   assert.deepEqual(laneRules(st, { now, home: 'a' }).map(x => [x.id, x.lane, x.rule]), [['L:a/quiet', 'quiet', 'idle']]);
-  const board = lanesView(st, { now, ...laneHooks(state) });
-  assert.equal(board.find(x => x.id === 'L:a/quiet').rule?.rule, 'idle');
-  assert.equal(board.find(x => x.id === 'L:b/quiet').rule, null, 'foreign lanes remain visible without a local rule');
+  const board = laneRows(laneWorld(state, { now }));
+  assert.equal(board.find(x => x.id === 'L:a/quiet').st.state, 'new');
+  assert.equal(board.find(x => x.id === 'L:b/quiet').st.state, 'away', 'foreign lanes remain visible, said as the other home\'s');
   assert.deepEqual(lanesProbe({}, 'a')({ at: now, items: Object.values(st.items) }), ['lanes:idle:L:a/quiet']);
   assert.deepEqual(digest(state, {}, { now, git: noGit }).sections.lanes.map(x => [x.id, x.rule]), [['L:a/quiet', 'idle']]);
   const shipped = [];
@@ -83,8 +84,8 @@ test('model-tab-visualization: an owner lane with no run is idle past policy.idl
   assert.match(rows[0].why, /start it, park it with a why, or archive it/);
   assert.deepEqual(laneRules(loadState(state), { now: T0 + 7 * H, idleH: 12 }), [], 'the policy hours');
   assert.deepEqual(lanePolicy({ idle_lanes: { hours: 12 } }).idleH, 12);
-  const v = lanesView(loadState(state), { now: T0 + 7 * H }).find(l => l.name === 'model-tab-visualization');
-  assert.equal(v.text, 'idle: no run'); assert.equal(boardOf({ ...v, needs: 0 }, T0 + 7 * H), 'old', 'idle by its rule: not Waiting');
+  const v = laneRows(laneWorld(state, { now: T0 + 7 * H })).find(l => l.name === 'model-tab-visualization').st;
+  assert.match(v.reason, /^Idle: no run for 7 h/); assert.equal(v.group, 'old', 'idle by its rule: not Waiting');
   assert.deepEqual(tickLanes(state, { now: T0 + 7 * H, git: noGit }), [], 'never archived by the tick: the check-in decides');
   assert.deepEqual(lanesProbe({})({ at: T0 + 7 * H, items: Object.values(loadState(state).items) }), ['lanes:idle:L:model-tab-visualization'], 'a gate wake');
   const d = digest(state, {}, { now: T0 + 7 * H, git: noGit });
@@ -106,8 +107,8 @@ test('run-efficiency: a stopped lane whose work landed (norn runs landed) is arc
   assert.match(archives(state, 'run-efficiency')[0].data.why, /ruled landed: DEC-9/);
   assert.equal(loadState(state).items['L:stuck-one'].state, 'active', 'its work did not land: never auto-archived');
   assert.deepEqual(tickLanes(state, { now: T0 + 30 * D, git: noGit }), [], 'not later either');
-  const v = lanesView(loadState(state), { now: T0 + 3 * H }).find(l => l.name === 'stuck-one');
-  assert.equal(v.rule?.text, 'stopped: needs a check-in decision', 'the Lanes page says which rule acts');
+  const v = laneRows(laneWorld(state, { now: T0 + 3 * H })).find(l => l.name === 'stuck-one').st;
+  assert.deepEqual([v.state, v.who], ['stopped', 'the controller'], 'the Lanes page: the controller moves it next');
   const d = digest(state, {}, { now: T0 + 3 * H, git: noGit });
   assert.deepEqual(d.sections.lanes.map(x => [x.id, x.rule]), [['L:stuck-one', 'stopped']]);
 });
@@ -238,7 +239,7 @@ const fakeCli = (state, calls) => args => {
 };
 const flag = (a, k) => a[a.indexOf(k) + 1];
 
-test('dash-latency: a lane DONE with pushed commits not on main and no merge run gets its MERGE stage queued (P1) by the tick, once; the Lanes page says so', () => {
+test('dash-latency: a lane DONE with pushed commits not on main and no merge run gets its MERGE stage queued (P1) by the tick, once', () => {
   const t = mkTmp('lc-path-'), state = path.join(t, 'state', 'p'), f = originFixture(t); fs.mkdirSync(state, { recursive: true });
   const w = f.wt('dash-latency', 4); doneLane(state, f, 'dash-latency', w, T0);
   doneLane(state, f, 'design', f.wt('design', 0), T0);   // a planner run with no commits: no path to main, no merge
@@ -248,9 +249,6 @@ test('dash-latency: a lane DONE with pushed commits not on main and no merge run
   const q = calls.find(a => a[0] === 'run'), b = calls.find(a => a[0] === 'merge-brief');
   assert.equal(flag(q, '--stage'), 'MERGE'); assert.equal(flag(q, '--priority'), 'P1'); assert.equal(flag(b, '--sha'), f.g(w, 'rev-parse', 'HEAD'));
   assert.deepEqual(tickPaths(state, { project, now: T0 + 3 * H, cli: fakeCli(state, calls) }), [], 'the queued MERGE run is the record: not queued twice');
-  const rows = lanesView(loadState(state), { all: true, now: T0 + 3 * H, ...laneHooks(state) });
-  assert.match(rows.find(x => x.name === 'dash-latency').path.text, /^done: merge step queued \(RUN-\d+\)$/);
-  assert.equal(rows.find(x => x.name === 'design').path, null, 'no commits, no path');
 });
 
 test('unpushed at the end: a DONE lane\'s unpushed commits are pushed, then staged; a dirty worktree is work at risk, red, and its lane cannot be archived', () => {
@@ -262,8 +260,6 @@ test('unpushed at the end: a DONE lane\'s unpushed commits are pushed, then stag
   assert.deepEqual(out.map(x => [x.id, x.act]).sort(), [['L:rm26', 'at_risk'], ['L:rm9', 'pushed'], ['L:rm9', 'staged']]);
   assert.equal(f.g(f.origin, 'rev-parse', 'lane/rm9'), f.g(w, 'rev-parse', 'HEAD'), 'a plain push: origin has the lane head');
   assert.equal(calls.filter(a => a[0] === 'run').length, 1, 'the dirty lane is not staged');
-  const row = lanesView(loadState(state), { all: true, now: T0 + 4 * H, ...laneHooks(state) }).find(x => x.name === 'rm26');
-  assert.match(row.path.text, /^work at risk: 2 commit\(s\) on lane\/rm26 not pushed: 1 uncommitted file\(s\)/); assert.equal(row.path.red, true);
   assert.throws(() => rec(state, { kind: 'lane', ev: 'archive', id: 'L:rm26', by: 'tick', data: { why: 'x' } }), /L:rm26 cannot be archived: its work is not on main/);
   assert.throws(() => rec(state, { kind: 'lane', ev: 'archive', id: 'L:rm26', by: 'dashboard', data: {} }), /override/);
   rec(state, { kind: 'lane', ev: 'archive', id: 'L:rm26', by: 'owner', data: { override: 'the owner dropped this work' } });
@@ -272,16 +268,14 @@ test('unpushed at the end: a DONE lane\'s unpushed commits are pushed, then stag
 
 // land-push: the run end records a deliverable for every DONE branch; its open record stopped the step before the push, so ui-shell,
 // dwarf-names and ui-runs-lanes sat unpushed on home b (no PR, no landing). The push comes first, on every home.
-test('a DONE lane with an open deliverable and unpushed commits is pushed by the tick; its path reads in the merge queue', () => {
+test('a DONE lane with an open deliverable and unpushed commits is pushed by the tick; its deliverable is in the merge queue', () => {
   const t = mkTmp('lc-dlvpush-'), state = path.join(t, 'state', 'p'), f = originFixture(t); fs.mkdirSync(state, { recursive: true });
   const w = f.wt('ui-shell', 2, { push: false }), run = doneLane(state, f, 'ui-shell', w, T0), head = f.g(w, 'rev-parse', 'HEAD');
-  const dlv = rec(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: f.repo, branch: 'lane/ui-shell', tip: head, lane: 'ui-shell', run } }).id;
+  rec(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: f.repo, branch: 'lane/ui-shell', tip: head, lane: 'ui-shell', run } });
   const calls = [], project = { name: 'p', file: path.join(t, 'project.json'), root: f.repo, briefs_dir: path.join(t, 'briefs') };
   assert.deepEqual(tickPaths(state, { project, now: T0 + 2 * H, cli: fakeCli(state, calls) }).map(x => [x.id, x.act]), [['L:ui-shell', 'pushed']]);
   assert.equal(f.g(f.origin, 'rev-parse', 'lane/ui-shell'), head, 'a plain push: origin has the lane head');
   assert.deepEqual(calls, [], 'its deliverable is in the merge queue: no MERGE stage');
-  const row = lanesView(loadState(state), { all: true, now: T0 + 2 * H, ...laneHooks(state) }).find(x => x.name === 'ui-shell');
-  assert.equal(row.path.text, `${dlv} open: in the merge queue`);
   assert.deepEqual(tickPaths(state, { project, now: T0 + 3 * H, cli: fakeCli(state, calls) }), [], 'pushed once');
 });
 
@@ -305,13 +299,11 @@ test('a DONE run on an archived lane is pushed and gets its path row; a lane arc
   assert.ok(!dirs.includes(o), 'no git call for the lane archived after its DONE run');
 });
 
-test('work not on main past 2 h with no merge step is a red finding on the Lanes page and in the digest', () => {
+test('work not on main past 2 h with no merge step is a red finding in the digest', () => {
   const t = mkTmp('lc-stuck-'), state = path.join(t, 'state', 'p'), f = originFixture(t); fs.mkdirSync(state, { recursive: true });
   doneLane(state, f, 'rm28', f.wt('rm28', 2), T0);
   const project = { name: 'p', root: f.repo };   // no project file: nothing can queue a merge step
   assert.deepEqual(tickPaths(state, { project, now: T0 + 4 * H }).map(x => x.act), ['stuck']);
-  const row = lanesView(loadState(state), { all: true, now: T0 + 4 * H, ...laneHooks(state) }).find(x => x.name === 'rm28');
-  assert.match(row.path.text, /^work not on main for 3 h: no merge step/); assert.equal(row.path.red, true);
   const dg = digest(state, project, { now: T0 + 4 * H });
   assert.ok(dg.sections.lanes?.some(x => x.lane === 'rm28' && x.rule === 'off-main'), JSON.stringify(dg.sections.lanes));
 });
@@ -324,8 +316,8 @@ test('a home id (L:<home>/<name>): the rules, the Lanes page, the probe, the dig
   const r = start(state, 'stuck-one', T0 + H); end(state, r, T0 + 2 * H, 'stopped', 'needs an owner pick');
   const st = loadState(state), now = T0 + 3 * H;
   assert.deepEqual(laneRules(st, { now, home: 'a' }).map(x => [x.id, x.lane, x.rule, x.run]), [[l, 'stuck-one', 'stopped', r]], 'its run, not "no run: idle"');
-  const v = lanesView(st, { now, ...laneHooks(state) }).find(x => x.id === l);
-  assert.equal(v.name, 'stuck-one'); assert.equal(v.run, r); assert.equal(v.rule?.rule, 'stopped');
+  const v = laneRows(laneWorld(state, { now })).find(x => x.id === l);
+  assert.equal(v.name, 'stuck-one'); assert.equal(v.run, r); assert.equal(v.st.state, 'stopped');
   assert.deepEqual(lanesProbe({}, 'a')({ at: now, items: Object.values(st.items) }), [`lanes:stopped:${l}`]);
   assert.deepEqual(digest(state, {}, { now, git: noGit }).sections.lanes.map(x => [x.id, x.lane, x.rule]), [[l, 'stuck-one', 'stopped']]);
   // the archive guard finds the lane's path to main under its name

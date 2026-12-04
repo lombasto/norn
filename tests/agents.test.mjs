@@ -7,7 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { transcriptInfo, subagents, codexInfo, agentsTree } from '../engine/lib/agents.mjs';
 import { findRollout } from '../engine/lib/harness/codex.mjs';
-import { lanesView } from '../engine/lib/lanes.mjs';
+import { laneRows } from '../engine/lib/lanes.mjs';
+import { laneWorld } from '../engine/lib/lanestate.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -122,27 +123,18 @@ function laneState() {
   return state;
 }
 
-test('lanes: no lane without a LANE record; archived only with all; exited / lost / parked / refused strings', () => {
+// the words of each state are tests/lane-state.test.mjs's rows; here only which lanes get a row
+test('lanes: no lane without a LANE record; archived only with all', () => {
   const state = laneState();
   record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'phantom' } });
   record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen' } });
   record(state, { kind: 'run', ev: 'end', id: 'RUN-2', by: 'launcher', data: { exit: 0, outcome: 'handoff' } });
   record(state, { kind: 'run', ev: 'resume', id: 'RUN-2', by: 'launcher', data: { refused: 'cap 8/8', count: 8, max: 8 } });
   record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'idle' } });
-  const st = loadState(state);
-  const v = lanesView(st, { now: Date.now(), hbAge: id => (id === 'RUN-3' ? 10 * 60000 : 0) });
+  const now = Date.now(), v = laneRows(laneWorld(state, { now, live: { 'RUN-3': { hb_age_ms: 10 * 60000, late: null, talked: true } } }));
   assert.deepEqual(v.map(l => l.name).sort(), ['gen', 'idle', 'parkd', 'render']);
-  const by = Object.fromEntries(v.map(l => [l.name, l.text]));
-  assert.equal(by.gen, 'waiting: auto-resume refused (cap 8/8)');
-  assert.equal(by.idle, 'lost', 'a stale beat with no evidence of life (runs.hbLate) is lost');
-  assert.equal(by.parkd, 'parked by Q-7');
-  assert.equal(by.render, 'no runs');
-  assert.ok(lanesView(st, { all: true }).some(l => l.name === 'gone'));
-  assert.ok(!lanesView(st, { all: true }).some(l => l.name === 'phantom'));
-  for (const [outcome, extra, want] of [['done', {}, 'exited: DONE'], ['stopped', { why: 'red test' }, 'exited: STOPPED: red test'], ['no-result', {}, 'exited: no-result']]) {
-    const s2 = laneState();
-    record(s2, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen' } });
-    record(s2, { kind: 'run', ev: 'end', id: 'RUN-1', by: 'launcher', data: { exit: 0, outcome, ...extra } });
-    assert.equal(lanesView(loadState(s2)).find(l => l.name === 'gen').text, want);
-  }
+  assert.deepEqual(Object.fromEntries(v.map(l => [l.name, l.st.state])), { gen: 'stopped', idle: 'failed', parkd: 'parked', render: 'new' }, 'a stale beat with no evidence of life (runs.hbLate) is lost');
+  const all = laneRows(laneWorld(state, { now }), { all: true });
+  assert.ok(all.some(l => l.name === 'gone'));
+  assert.ok(!all.some(l => l.name === 'phantom'));
 });

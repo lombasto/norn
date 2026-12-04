@@ -1,12 +1,12 @@
 // lane-outputs: a lane's notes folder as its output (laneout.mjs) - the files listed and grouped with the run that wrote each, the
 // path guard (no ../ escape), the owner summary taken verbatim, every owner ask a NOTES / plan text makes (one fixture per heading
-// form), the CLI's background cut-off line, the lane state after its last run; runasks.mjs posts the asks as Inbox questions at a
-// run's end whatever its exit (no duplicates), the tick's sweep, and an answered ruling written into its stage brief.
+// form), the CLI's background cut-off line; runasks.mjs posts the asks as Inbox questions at a run's end whatever its exit (no
+// duplicates), the tick's sweep, and an answered ruling written into its stage brief. The lane's state is tests/lane-state.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { groupOf, groupOutputs, walkOutputs, writerOf, ownerSummary, summaryLine, ownerAsks, cutoffOf, laneNext, laneNow, lanePrs, stageWhere, notesDirOf, laneRuns, lastRun, laneAsks } from '../engine/lib/laneout.mjs';
+import { groupOf, groupOutputs, walkOutputs, writerOf, ownerSummary, summaryLine, ownerAsks, cutoffOf, lanePrs, stageWhere, notesDirOf, laneRuns, laneAsks } from '../engine/lib/laneout.mjs';
 import { laneIndex } from '../engine/lib/laneindex.mjs';
 import { postRunAsks, sweepAsks, applyRulings, askedAlready } from '../engine/lib/runasks.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -125,25 +125,6 @@ test('cutoffOf: the CLI\'s "Background tasks still running ... stopping them" li
   assert.equal(cutoffOf('exit=0'), null);
 });
 
-// ---------- the lane state ----------
-test('laneNext: one state in words after the last run - never a bare DONE', () => {
-  assert.equal(laneNext({}), null, 'not ended');
-  assert.equal(laneNext({ outcome: 'done', asks: [{ id: 'Q-1' }, { id: 'Q-2' }] }).words, 'needs your input: 2 rulings');
-  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 7, state: 'open' }] }).words, 'PR #7 awaiting your approval');
-  // pr-ask S4 (DEC-a-706): auto-merge on = GitHub merges it when its checks pass - nothing waits on the owner; refused / draft keep the old words
-  assert.deepEqual(laneNext({ outcome: 'done', prs: [{ number: 7, state: 'open', auto: true }] }), { key: 'merge', words: 'PR #7 merges when its checks pass', cls: 'idle' });
-  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 7, state: 'open', refused: 'not allowed' }] }).words, 'PR #7 awaiting your approval (auto-merge refused: not allowed)');
-  // RM-b-69 S3 gap (a): a lane ended by a drop says so, before any PR word
-  assert.deepEqual(laneNext({ outcome: 'done', dropped: 'not wanted', prs: [{ number: 7, state: 'closed' }] }), { key: 'dropped', words: 'dropped: not wanted', cls: 'idle' });
-  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 7, state: 'approved' }] }).words, 'awaiting merge: PR #7 approved');
-  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'merged', merged_at: '2026-11-19T20:00:00Z' }, { number: 7, state: 'closed' }] }).words, 'shipped: PR #9 merged 2026-11-19');
-  assert.equal(laneNext({ outcome: 'done', stages: [{ key: 'S1', state: 'later', ref: 'RM-40', horizon: 'next' }, { key: 'S2', state: 'drop' }] }).words, 'stages on the roadmap (RM-40, horizon next), none queued');
-  assert.equal(laneNext({ outcome: 'done', notQueued: ['brief-a.md'] }).words, 'not queued: brief-a.md');
-  assert.equal(laneNext({ outcome: 'no-result', written: ['A.md', 'B.md'] }).words, 'ended without a result: 2 files written; review');
-  assert.equal(laneNext({ outcome: 'done', deliverable: 'done' }).words, 'awaiting merge: no PR yet');
-  assert.equal(laneNext({ outcome: 'done' }).words, 'done: nothing waits on you');
-});
-
 test('stageWhere + lanePrs: a stage queued / built / merged / on the roadmap / dropped; every PR of the lane, newest first', () => {
   const items = { 'RUN-5': { id: 'RUN-5', kind: 'run', state: 'queued', data: { lane: 'a' }, history: [] }, 'RUN-6': { id: 'RUN-6', kind: 'run', state: 'exited', end: { outcome: 'done' }, data: { lane: 'a-s2' }, history: [{ ev: 'end', ts: 'x' }] } };
   const R = { items: { 'RM-40': { id: 'RM-40', horizon: 'next' } } };
@@ -203,16 +184,15 @@ test('the asks reach the Inbox whatever the exit: no-result, STOPPED, a lost run
   assert.equal(askedAlready(['Q3 tests: per-run test budget'], 'tg: Where does the suite run?', 'tg'), false);
 });
 
-test('a "not queued" list asks which brief to queue (only the briefs no run took); the lane reads "needs your input" then', () => {
+test('a "not queued" list asks which brief to queue (only the briefs no run took)', () => {
   const { state, dir } = laneState({ notes: '# p\n## Summary for the owner\n8. Ranked briefs, not queued: `brief-fast.md`, `brief-S1.md`, `brief-gone.md`.\n' });
   fs.writeFileSync(path.join(dir, 'brief-fast.md'), '# fast\n');
   record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'audit-s1', stage: 'S1', brief: path.join(dir, 'brief-S1.md') } });
   postRunAsks(state, 'RUN-1');
   const [q] = qs(state);
   assert.deepEqual(q.data.options.map(o => o.text), ['Queue brief-fast.md (ranked first)', 'Queue none of them now']);
-  const now = laneNow({ lane: 'audit', items: loadState(state).items, notes: fs.readFileSync(path.join(dir, 'NOTES.md'), 'utf8') });
-  assert.equal(now.next.words, 'needs your input: 1 ruling'); assert.deepEqual(now.not_queued, ['brief-fast.md']); assert.equal(now.asks_open, 1);
-  assert.equal(now.status_line, '8. Ranked briefs, not queued: `brief-fast.md`, `brief-S1.md`, `brief-gone.md`.'.replace(/^8\. /, ''));
+  assert.deepEqual(laneAsks(loadState(state).items, 'audit').map(a => [a.id, a.open, a.ask]), [[q.id, true, true]]);
+  assert.equal(summaryLine(fs.readFileSync(path.join(dir, 'NOTES.md'), 'utf8')), 'Ranked briefs, not queued: `brief-fast.md`, `brief-S1.md`, `brief-gone.md`.');
 });
 
 test('applyRulings: an answered ask that names a stage brief is written into the brief once', () => {
@@ -229,7 +209,7 @@ test('applyRulings: an answered ask that names a stage brief is written into the
 
 // ---------- the dashboard's parts ----------
 test('laneDetail: Findings verbatim first, the follow-up, the grouped Outputs; fileViewer per kind', () => {
-  const d = { project: 'p', lane: 'audit', dir: '/s/notes/audit', findings: ownerSummary(NOTES), next: { key: 'input', words: 'needs your input: 2 rulings', cls: 'needs' }, asks_open: 2, status_line: 'last line', cutoff: ['Measure'],
+  const d = { project: 'p', lane: 'audit', dir: '/s/notes/audit', findings: ownerSummary(NOTES), status_line: 'last line', cutoff: ['Measure'],
     plan: { run: 'RUN-1', title: 'Decide: audit plan', open: 1, stages: [{ key: 'S1', title: 'outputs', where: 'on the roadmap as RM-40, horizon next', by: 'dashboard', at: '2026-11-19T10:00:00Z' }] },
     asks: [{ id: 'Q-3', title: 'audit: S1', open: false, state: 'answered', answer: { choice: 'default', text: 'details', by: 'owner', at: '2026-11-19T11:00:00Z' } }],
     prs: [{ number: 12, url: 'https://github.com/o/r/pull/12', state: 'merged', merged_at: '2026-11-19T12:00:00Z', dlv: 'DLV-1', branch: 'norn/audit' }],
@@ -237,9 +217,11 @@ test('laneDetail: Findings verbatim first, the follow-up, the grouped Outputs; f
   const h = laneDetail(d, { project: 'p', now: Date.parse('2026-11-19T13:00:00Z') });
   assert.ok(h.indexOf('id="lane-findings"') < h.indexOf('id="lane-outputs"'));
   assert.match(h, /<strong>Lanes<\/strong>/);
+  // lane-state S2a: the subject run's own last summary line and the work its CLI cut off sit under the Findings heading
+  assert.match(h, /<h4>Findings<\/h4><div class="lane-status small mute" title="the run's own last summary line">last line<\/div><div class="lane-cut small"><span class="chip warn">background work cut off: Measure<\/span><\/div>/);
   // ui-pass S4: the details sit in the open row under its story: what happens next is the row's own line, the rulings its Decided line,
   // the PRs its Landed line (tests/lanes-page.test.mjs S4) - none said a second time here
-  assert.doesNotMatch(h, /needs your input|Questions: 2|Q-3|PR #12/);
+  assert.doesNotMatch(h, /Q-3|PR #12/);
   assert.match(h, /S1<\/b> outputs - on the roadmap as RM-40, horizon next/); assert.match(h, /picked by dashboard/);
   assert.match(h, /data-act="lane-file" data-path="\/s\/notes\/audit\/AUDIT.md">AUDIT.md<\/button> <span class="mute">2.0 KB · [^·]+ · RUN-1/);
   assert.match(fileViewer({ name: 'a.png', path: 'C:/s/a.png', image: true }, { project: 'p' }), /<img class="fileview-img" alt="a.png" src="\/api\/file\?project=p&amp;path=C%3A%2Fs%2Fa.png">/);
@@ -249,7 +231,7 @@ test('laneDetail: Findings verbatim first, the follow-up, the grouped Outputs; f
   assert.match(fileViewer({ path: '/x', error: 'Outside the allowed roots' }), /not shown/);
 });
 
-test('lanes-speed: laneRuns, lastRun, laneAsks, notesDirOf and laneNow give the same with one shared lane index as without (merge, helper, withdrawn run, no run)', () => {
+test('lanes-speed: laneRuns, laneAsks and notesDirOf give the same with one shared lane index as without (merge, helper, withdrawn run, no run)', () => {
   const end = (ts, outcome = 'done', summary = null) => ({ history: [{ ev: 'start', ts: '2026-11-01T10:00:00Z' }, { ev: 'end', ts }], end: { outcome, ...(summary ? { summary } : {}) } });
   const r = (id, lane, data, state = 'exited', x = end('2026-11-01T11:00:00Z')) => ({ id, kind: 'run', state, created: '2026-11-01T10:00:00Z', data: { kind: 'worker', lane, ...data }, ...(state === 'exited' ? x : { history: [] }) });
   const items = {
@@ -263,13 +245,9 @@ test('lanes-speed: laneRuns, lastRun, laneAsks, notesDirOf and laneNow give the 
   const ix = laneIndex(items);
   for (const n of ['a', 'b', 'c', 'none']) {
     assert.deepEqual(laneRuns(n, items, ix), laneRuns(n, items), n);
-    assert.deepEqual(lastRun(n, items, ix), lastRun(n, items), n);
     assert.deepEqual(laneAsks(items, n, ix), laneAsks(items, n), n);
     assert.deepEqual(notesDirOf('/s', n, items, ix), notesDirOf('/s', n, items), n);
-    assert.deepEqual(laneNow({ lane: n, items, ix }), laneNow({ lane: n, items }), n);
   }
   assert.deepEqual(laneRuns('a', items, ix).map(x => x.id), ['RUN-11', 'RUN-4'], 'helpers aside, newest first');
-  assert.equal(lastRun('a', items, ix).id, 'RUN-11');
-  assert.deepEqual(laneNow({ lane: 'b', items, ix }).not_queued, ['brief-x.md']);
   assert.deepEqual(laneAsks(items, 'b', ix).map(q => q.id), ['Q-9', 'Q-3']);
 });

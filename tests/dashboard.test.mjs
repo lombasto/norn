@@ -73,8 +73,10 @@ test('each tab has a data endpoint from records / runs / transcripts', async () 
   try {
     const lanes = (await f.get('/api/lanes')).data.lanes, by = Object.fromEntries(lanes.map(l => [l.name, l]));
     assert.deepEqual(Object.keys(by).sort(), ['gen', 'render', 'seabed'], 'only LANE records');
-    assert.equal(by.render.executor, 'codex-sol'); assert.match(by.render.text, /^running codex-sol .*\/ budget 90$/);
-    assert.equal(by.gen.text, 'parked by Q-1'); assert.equal(by.seabed.text, 'exited: STOPPED: red test');
+    // lane-state S2a: what a lane is doing is its st (lanestate.mjs), the row's line its sentence; the budget is the row's own field (the bar)
+    assert.equal(by.render.executor, 'codex-sol'); assert.equal(by.render.st.reason, 'RUN-2 running (codex-sol)'); assert.equal(by.render.budget_min, 90);
+    assert.equal(by.gen.st.reason, 'Parked by the controller until Q-1 is ruled: "choose a relief model"; then the next check-in applies it'); assert.equal(by.gen.st.group, 'needs');
+    assert.match(by.seabed.st.reason, /^RUN-1 stopped: red test; /); assert.equal(by.seabed.line, `${by.seabed.st.reason} - the controller moves it next`);
     const inbox = (await f.get('/api/inbox')).data.items;
     // UI redesign 2026-11-20: only what the owner must answer - the parked lane and the unreviewed run show on Lanes, the advice on Usage
     assert.deepEqual(inbox.map(i => `${i.type} ${i.id}`).sort(), ['question Q-1']);

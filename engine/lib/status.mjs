@@ -3,9 +3,8 @@
 // the lanes / Codex process probes become runs.jsonl + heartbeats of every project (D7, D11); a `## Records` block is added (3.6).
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadState, heldReplies, heldReplyLine, homeOf, homeOfId } from './records.mjs';
-import { laneSays, saysLine } from './closure.mjs';
-import { closureCtxOf } from './lifecycle.mjs';
+import { loadState, heldReplies, heldReplyLine, homeOf } from './records.mjs';
+import { laneWorld, lanesState, roadmapLeft, stateLine } from './lanestate.mjs';
 import { loadRoadmap, buildTree, itemsOf } from './roadmap.mjs';
 import { renderDigest } from './views.mjs';
 import { threadStatus } from './qthread.mjs';
@@ -163,7 +162,8 @@ function runLine(r, lastCk, rel) {
 
 /**
  * o: { state, project, providers? {name: claude-compatible entry}, budget, now?, projectsDir, usageJson {checkin: [globs], chat: [globs]}, cacheFile?, paused? [files], staleMs?,
- *      roadmap? (the derived roadmap items, roadItems: [] none, null / absent = not read - a lane line never says finished then),
+ *      roadmap? (the derived roadmap items, roadItems: [] none; null / absent = lanestate.mjs laneWorld's own read, not read when the
+ *      roadmap has items - a lane line never says finished then),
  *      ci? {repo, workflow?, branch?, gh?, cacheFile?, now?} (project.json `ci`; prints the `CI <branch>:` line) }
  * returns { text, rate, rateOk, weekly, alive, codex }
  */
@@ -222,7 +222,7 @@ export function buildStatus(o) {
       .map(i => `- ${i.id} ${i.state} unreviewed ${i.data.lane ?? '-'} ${i.end?.outcome ?? i.state}`),
   ];
   L.push(...(recs.length ? recs : ['- (nothing open)']), '');
-  L.push('## Lanes (is it running; if not, why, and who moves it next)', ...laneLines(o, st, pz), '');
+  L.push('## Lanes (is it running; if not, why, and who moves it next)', ...laneLines(o, pz), '');
   // the level-triggered resume digest (digest.mjs) when the caller computed one, or the error that stopped it
   if (o.digest) L.push(...(o.digest.error ? ['## Digest', `- could not be built: ${o.digest.error}`] : renderDigest(o.digest).trimEnd().split('\n')), '');
 
@@ -251,13 +251,18 @@ export function buildStatus(o) {
   return { text: L.join('\r\n') + '\r\n', rate, rateOk: over ? 0 : 1, weekly, alive, codex: cx.length };
 }
 
-// lane-words S1: one line a lane of this home that is not archived - closure.mjs laneSays over the records, branches.json, the digest's
-// queued rows (the fill walk's ready / terms; none without a digest), the PAUSED file in force and the derived roadmap items
-function laneLines(o, st, pause) {
-  const home = homeOf(o.state)?.id ?? null, lanes = Object.values(st.items).filter(i => i.kind === 'lane' && i.state !== 'archived' && (!home || homeOfId(i.id) === home));
-  if (!lanes.length) return ['- (no open lane)'];
-  const cx = closureCtxOf(o.state, st, null, home), queue = o.digest && !o.digest.error ? (o.digest.sections?.queued || []).filter(r => r.terms) : null;
-  return lanes.map(l => laneSays(l, { ...cx, now: (o.now || new Date()).getTime(), queue, pause, roadmap: o.roadmap ?? null })).map(s => `- ${s.lane}: ${saysLine(s)}`);
+// one line a lane of this home that is not archived: lanestate.mjs stateLine, the words the Lanes row says, over the state dir's files,
+// the digest's queued rows (the fill walk's ready / terms; none without a digest), the PAUSED file buildStatus read and the derived roadmap
+// items (another home's lane reads 'away': that home's STATUS lists it). L-21: a log the world cannot read (a torn deliverables log) is
+// one line that says so, as the Digest says its own - STATUS.md is still written (the fill reads its RATE_OK), and no lane line is
+// guessed from the logs that did parse
+function laneLines(o, pause) {
+  const dg = o.digest && !o.digest.error ? o.digest : null, home = homeOf(o.state)?.id ?? null;
+  const queue = dg ? { at: dg.at, rows: Object.fromEntries((dg.sections?.queued || []).filter(r => r.terms).map(r => [r.id, { ready: r.ready, terms: r.terms }])) } : null;
+  let rows;
+  try { rows = lanesState(laneWorld(o.state, { now: (o.now || new Date()).getTime(), queue, pause, ...(o.roadmap ? { roadmap: roadmapLeft(o.roadmap, home) } : {}) })).filter(st => st.state !== 'away'); }
+  catch (e) { return [`- could not be built: ${e.message}`]; }
+  return rows.length ? rows.map(st => `- ${st.lane}: ${stateLine(st)}`) : ['- (no open lane)'];
 }
 /** the derived roadmap items a lane line reads (roadmap.mjs itemsOf(buildTree), git): [] when the project has none, null when it could not be built */
 export function roadItems(state, project = {}) {
