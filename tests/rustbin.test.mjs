@@ -73,9 +73,14 @@ test('ensurePartAsync: a missing part is built into the store\'s target dir and 
   assert.match(partProblem('hook', { src, exe }), /^norn-hook is not built for its source \(/);
   const r = await ensurePartAsync('hook', { src, store, run: version, cargo: fakeCargo('norn-hook', calls) });
   assert.deepEqual(r, { ok: true, built: true });
-  assert.deepEqual(calls, ['clean', 'build'].map(c => [c, ...(c === 'clean' ? ['-p', 'norn-hook', '--release', '--locked'] : ['--release', '--locked']), '--target-dir', targetOf('hook', store), '--manifest-path', path.join(src, 'Cargo.toml')]),
-    'the clean of the package by cargo itself, then the build: no layout of the target dir assumed');
+  const args = c => [c, ...(c === 'clean' ? ['-p', 'norn-hook', '--release', '--locked'] : ['--release', '--locked']), '--target-dir', targetOf('hook', store), '--manifest-path', path.join(src, 'Cargo.toml')];
+  // CI-47341763753: a clean of a target dir that is not there yet removes nothing, yet it is cargo's first call on that dir (its rustc
+  // probe, a cold toolchain on a loaded runner) and ran out of CLEAN_MS - so no clean then: no build state there can be called fresh
+  assert.deepEqual(calls, [args('build')], 'no target dir yet: the build alone');
   assert.equal(JSON.parse(fs.readFileSync(exe, 'utf8')).source, sourceHash(src));
+  fs.rmSync(exe); calls.length = 0;
+  assert.deepEqual(await ensurePartAsync('hook', { src, store, run: version, cargo: fakeCargo('norn-hook', calls) }), { ok: true, built: true });
+  assert.deepEqual(calls, [args('clean'), args('build')], 'a target dir with a build in it: the clean of the package by cargo itself, then the build: no layout of the target dir assumed');
   assert.equal(partProblem('hook', { src, exe, run: version }), null);
   assert.deepEqual(await ensurePartAsync('hook', { src, store, run: noCargo, cargo: noCargo }), { ok: true, built: false });
   assert.deepEqual(ensurePart('hook', { src, store, run: noCargo }), { ok: true, built: false }, 'the sync form reads the same store');
@@ -95,6 +100,7 @@ test('ensurePartAsync: cargo absent, a failed build and no C compiler are each O
   assert.match(failed.why, cmd);
   assert.match(errs.join('\n'), /Access is denied/, 'cargo\'s own output goes to err');
   assert.equal(fs.existsSync(binOf('hook', { src, store })), false, 'a failed build stores nothing');
+  fs.mkdirSync(targetOf('hook', store), { recursive: true });   // a target dir: its clean is due
   const unclean = await ensurePartAsync('hook', { src, store, cargo: async a => a[0] === 'clean' ? { status: 101, stdout: '', stderr: 'error: x is locked\n' } : assert.fail('no build after a failed clean') });
   assert.match(unclean.why, /^norn-hook \(.*\) did not build \(cargo clean exit 101: error: x is locked\); clean command: cargo clean -p norn-hook --release --locked --target-dir "[^"]+\/target\/hook" --manifest-path "[^"]+\/hook-rs\/Cargo\.toml"; /);
   assert.match(unclean.why, cmd, 'a failed clean is the ONE reason, like a failed build');
@@ -131,7 +137,7 @@ test('partProblem: an entry that answers another source (or none) is not this so
   assert.equal(partProblem('hook', { src: A, exe, run: () => ({ status: 0, stdout: '{"crate":"0.1.0","store_schema":null}\n' }) }), not('n/a (no source in its version answer)'));
   const calls = [];
   assert.deepEqual(await ensurePartAsync('hook', { src: A, store, run: version, cargo: fakeCargo('norn-hook', calls) }), { ok: true, built: true });
-  assert.deepEqual(calls.map(a => a[0]), ['clean', 'build']);
+  assert.deepEqual(calls.map(a => a[0]), ['build'], 'no target dir yet: no clean');
   assert.equal(JSON.parse(fs.readFileSync(exe, 'utf8')).source, sourceHash(A), 'replaced by its own source\'s build');
   fs.writeFileSync(exe, fakeBin(B));
   assert.deepEqual(ensurePart('hook', { src: A, store, run: syncRun(cargoSync('norn-hook')) }), { ok: true, built: true }, 'the sync form');
@@ -248,7 +254,7 @@ test('a held lock: the async form waits with its event loop free (a supervisor\'
   assert.equal(settled, false); assert.equal(calls.length, 0, 'no cargo while another build holds the part');
   fs.unlinkSync(lock);
   assert.deepEqual(await p, { ok: true, built: true });
-  assert.deepEqual(calls.map(a => a[0]), ['clean', 'build']); assert.equal(fs.existsSync(lock), false, 'released');
+  assert.deepEqual(calls.map(a => a[0]), ['build']); assert.equal(fs.existsSync(lock), false, 'released');
   let held = null;
   assert.deepEqual(ensurePart('hook', { src: B, store, run: (c, a) => { if (c !== 'cargo') return version(c); held = JSON.parse(fs.readFileSync(lock, 'utf8')).pid; return sharedCargo()(a); } }), { ok: true, built: true });
   assert.equal(held, process.pid, 'the sync form holds the lock while cargo runs');
