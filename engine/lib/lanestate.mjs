@@ -355,6 +355,15 @@ function queued(c) {
   if (claimed) return c.out('starting', LANE_WORDS.queued(r, 'starting now: the fill claimed it'), 'Norn', at);
   const ho = handoffOf(r, byId, { now });
   c.read(s.queue?.at, 'queue');
+  // OOTB-R2 N-5 (the rule lanesView's run text had): a run re-queued after an auth exit waits for that login until the walk says it is
+  // ready or names the login itself. The walk asks the login gate last, of a run nothing else holds (runs.mjs walkQueue), so its row
+  // for a run another term holds never names it. A vendor outage clears by itself (PLAN 2.4 row 4)
+  const prev = byId[r.data?.requeue_of];
+  if (prev?.end?.outcome === 'auth' && !row?.ready && f?.code !== 'login') {
+    const vendor = prev.end.auth_class === 'vendor', why = vendor ? `held for a vendor outage (${prev.id} exited: auth), no login needed` : `held for login (${prev.id} exited: auth) - run \`${loginCommand(r.data?.executor)}\``;
+    c.F('hold', r, lastEv(prev, ['end'])?.ts, 'records', why);
+    return c.out('held', LANE_WORDS.queued(r, why), vendor ? 'Norn' : 'you', at);
+  }
   if (!row) return c.out('held', LANE_WORDS.queued(r, s.queue ? 'not in the fill walk yet' : 'the fill walk is not read yet'), 'Norn', at);
   if (row.ready) return c.out('starting', ho?.step === 'queued' ? `Hand-off in progress - session ${ho.session} queued` : LANE_WORDS.queued(r, `${behind}starts at the next fill`), 'Norn', at);
   const h = queueHold(f);

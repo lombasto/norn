@@ -34,6 +34,8 @@ const dec3 = b => {
 const parked7 = b => { b.lane('x'); const r1 = b.run('x', 'done'); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { number: 12, state: 'open', auto: false, approved: false }); b.park('x', 'wait for the design'); return d; };
 const done1 = b => { b.lane('x'); return b.run('x', 'done'); };
 // facts as [key, run, words]: the words are the fact's own (factWords adds another run's name)
+// a run that exited on auth (class login | vendor) and the launcher's re-queue of it -> the queued run
+const authRequeue = (b, cls) => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.end(r1, 'auth', -0.5, { exit: 1, auth_class: cls }); return b.queue('x', { data: { requeue_of: r1 }, h: -0.4 }); };
 const row = (state, reason, who, run, stage, group, facts = [], acts = []) => ({ state, reason, who, run, stage, group, facts: facts.map(([key, of, words]) => ({ key, run: of, words })), acts });
 const NO_GIT = 'not checked against git yet (no git facts read)', OFF = '2 commits not on main: no pull request, no run - open a pull request, or drop them';
 // the tick's rule (lifecycle.mjs laneRules): a parked lane whose work is on main archives at the next tick, a done lane 7 days after its end
@@ -185,6 +187,14 @@ export const SCENARIOS = [
     row('failed', 'RUN-1 failed: login needed - run `claude auth login`', 'you', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
   ['41b a run that ended on a vendor outage', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.end(r1, 'auth', -0.5, { exit: 1, auth_class: 'vendor' }); },
     row('failed', 'RUN-1 failed: a vendor outage, no login needed', 'Norn', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
+  // OOTB-R2 N-5: its re-queue waits for that login whatever else the walk's row names first (the walk asks the login gate last); a
+  // vendor outage clears by itself; a row the walk calls ready has passed the gate
+  ['41c a run re-queued after a login failure, held by a cap in the walk', b => { const r2 = authRequeue(b, 'login'); b.walk(r2, false, [CAP]); },
+    row('held', 'Queued: RUN-2 (stage S1), held for login (RUN-1 exited: auth) - run `claude auth login`', 'you', 'RUN-2', 'S1', 'waiting', [['hold', 'RUN-2', 'held for login (RUN-1 exited: auth) - run `claude auth login`']])],
+  ['41d a run re-queued after a vendor outage, no row in the walk yet', b => { authRequeue(b, 'vendor'); },
+    row('held', 'Queued: RUN-2 (stage S1), held for a vendor outage (RUN-1 exited: auth), no login needed', 'Norn', 'RUN-2', 'S1', 'waiting', [['hold', 'RUN-2', 'held for a vendor outage (RUN-1 exited: auth), no login needed']])],
+  ['41e a run re-queued after a login failure, ready in the walk', b => { const r2 = authRequeue(b, 'login'); b.walk(r2, true); },
+    row('starting', 'Queued: RUN-2 (stage S1), starts at the next fill', 'Norn', 'RUN-2', 'S1', 'waiting')],
   // F10 left (a/hand-landing): no copy of a run or a deliverable here, only the scan's row of its branch, on main
   ['43 another home\'s lane known only by its branch on main', b => { b.awayLane('x', 'a');
     b.git(-1, {}, { branches: [{ name: 'norn/a/x', local: null, remote: { sha: 'abc1234', last: NOW - 30 * H }, ahead: 0, behind: 3, merged: true, how: 'ancestor' }] }); },
