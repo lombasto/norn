@@ -291,7 +291,7 @@ test('F2: every `also at:` file place quotes its lines now, capped at 3; the res
 // doc-findings-view S5 (PLAN 4 "Curation"): "Curate this file" = ONE curation row of one file down the Fix all path. Its brief holds the
 // section table (tokens, share, age, cold), every finding with all its places and their lines now, the owner's rulings (Q1 A, Q2 A+C,
 // Q3 A), and marks a keepIn section (hard stop / safety) never-move; a new file (a moved block's home) is a hunk that applies.
-import { sectionsOf } from '../engine/lib/instructions.mjs';
+import { sectionsOf, keepSection } from '../engine/lib/instructions.mjs';
 import { fixResultCard } from '../engine/dash/pages/slop.mjs';
 
 test('the curation brief of one file: the section table, every finding with all its places and lines now, the rulings, never-move sections', () => {
@@ -301,8 +301,7 @@ test('the curation brief of one file: the section table, every finding with all 
     measures: { days: 14, sections: [[1, 10, 3, null], [3, 30, 40, 0], [6, 20, 5, null], [8, 240, 22, 1]] },
     findings: [{ id: 'I-twice', surface: 'same rule in 2 places', why: 'said twice', fix: { action: 'keep one home' }, places: [{ file: 'C:/r/sub/CLAUDE.md', line: 4 }, { file: 'C:/r/RULES.md', line: 3 }] },
       { id: 'I-hist', why: 'history line', places: [{ file: 'C:/r/sub/CLAUDE.md', line: 9 }] }] };
-  const keep = s => (/Hard stops/.test(text.split('\n')[s.line - 1]) ? 'it is in a hard-stop / safety section' : null);
-  const row = curateRow(f, { keep });
+  const row = curateRow(f, { keep: (s, t) => keepSection(t, s) });   // the live wiring (server.mjs's curate branch)
   assert.equal(row.id, curateId('C:\\r\\sub\\CLAUDE.md'), 'one id per file, whatever the slashes');
   assert.deepEqual(row.places, [{ file: 'C:/r/sub/CLAUDE.md', line: null }]);
   assert.deepEqual(row.curate.sections.map(s => [s.line, s.title, s.tokens, s.share, s.age, s.cold, !!s.keep]),
@@ -315,7 +314,7 @@ test('the curation brief of one file: the section table, every finding with all 
   assert.match(b, /Q1 = A[^\n]*ONE diff/); assert.match(b, /Q2 = A \+ C[^\n]*on-demand file beside it[^\n]*nested CLAUDE\.md/); assert.match(b, /Q3 = A/);
   assert.match(b, /- L8-14 "State on 12 November 2026" · 240 tokens · 80% · 22 d · cold · may move/);
   assert.match(b, /- L3-5 "Rules" · 30 tokens · 10% · 40 d · warm · may move/);
-  assert.match(b, /- L6-7 "Hard stops" · 20 tokens · 7% · 5 d · not measurable · NEVER MOVE \(it is in a hard-stop \/ safety section\): trim in place/);
+  assert.match(b, /- L6-7 "Hard stops" · 20 tokens · 7% · 5 d · not measurable · NEVER MOVE \(it is in a hard-stop \/ safety section \(Hard stops\)\): trim in place/);
   assert.match(b, /- I-twice: said twice fix: keep one home\n {6}at: sub\/CLAUDE\.md:4, RULES\.md:3\n {6}lines now at sub\/CLAUDE\.md:4:\n[^]* {8}4\| never push main[^]*lines now at RULES\.md:3:\n[^]* {8}3\| never push main/);
   assert.match(b, /- I-hist: history line\n {6}at: sub\/CLAUDE\.md:9\n {6}lines now at sub\/CLAUDE\.md:9:/);
   assert.match(b, /may also create the one new home its move needs/);

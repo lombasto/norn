@@ -95,7 +95,7 @@ import { SUB_CAP } from './subviews.mjs';
 import { isNeed, needsYou } from './terms.mjs';
 import { docsList as docsListOf, docKey, fileLines } from './docparts.mjs';
 import { pathsIn } from './prose.mjs';
-import { paragraphs, sectionsOf } from '../lib/instructions.mjs';
+import { paragraphs, sectionsOf, keepSection } from '../lib/instructions.mjs';
 import { enforceCardsAsync } from '../lib/rules.mjs';
 import { auditsView, acceptText, auditFiles } from '../lib/audit.mjs';
 import { dupOf, dupMessage } from '../lib/dupdirs.mjs';
@@ -2319,7 +2319,7 @@ data: ${JSON.stringify(l)}
       if ((!f.id && !/^doc-\d+$/.test(f.key ?? '')) || f.image || f.code || !f.sections) throw fail(400, 'Curate takes an instruction file of the scan or a project doc (a markdown file)');
       const own = curateGuard(f);   // Q3 A: the owner's home files and Norn's prompts are shown, and sent only on his own tap
       if (own && data.tap !== true) throw fail(403, `${path.basename(String(f.path))} is ${own}: it is curated only on your own tap`);
-      const row = curateRow(f), items = Object.values(st(p).items);
+      const row = curateRow(f, { keep: (s, text) => keepSection(text, s) }), items = Object.values(st(p).items);
       const wasDir = items.find(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall && (i.data.findings || []).includes(row.id));
       if (wasDir) return { ok: true, id: wasDir.data.fixall, directive: wasDir.id, n: 1, again: true };
       const u = fixUsage(p), name = String(f.path).split('\\').join('/'), cf = row.curate.findings.length;
