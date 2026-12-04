@@ -115,7 +115,7 @@ import { GUARD_WORDS } from '../lib/checkinguards.mjs';
 import { guardRows, guardView, openRefusals } from '../lib/guardview.mjs';
 import { crossingsAsync } from '../lib/advisory.mjs';
 import { slopHist } from '../lib/slophist.mjs';
-import { slopHolds, openBlocks, slopFiles, slopDir, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite } from '../lib/slop/host.mjs';
+import { slopHolds, unwaived, slopFiles, slopDir, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite } from '../lib/slop/host.mjs';
 import { meterDelta, loadMeter } from '../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules } from '../lib/slop/check.mjs';
 import { lintersFiles } from '../lib/slop/linters.mjs';
@@ -165,12 +165,13 @@ export function parseStatus(text) {
   return { rate: number(rate?.[1]), cap: number(rate?.[2]), weekly: number(weekly?.[1]), rateOK: gate ? gate[1] === '1' : null };
 }
 
-function run(exe, args, { input, timeout = 25000, ...o } = {}) {
+function run(exe, args, { input, timeout = 25000, kids, ...o } = {}) {
   return new Promise((resolve, reject) => {
     let child, stdout = '', stderr = '', settled = false;
     const finish = (e, v) => { if (settled) return; settled = true; clearTimeout(timer); e ? reject(e) : resolve(v); };
     const timer = setTimeout(() => { try { child?.kill('SIGKILL'); } catch { /* gone */ } finish(fail(504, 'Child process timed out')); }, timeout);
     try { child = spawn(exe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], ...o }); } catch (e) { finish(e); return; }
+    kids?.add(child); child.on('close', () => kids?.delete(child));
     child.stdout.on('data', b => { stdout += b.toString('utf8'); });
     child.stderr.on('data', b => { stderr = (stderr + b.toString('utf8')).slice(-16000); });
     child.on('error', finish); child.stdin.on('error', () => {});
@@ -279,20 +280,31 @@ export function createDashboard(o) {
   // a lane name another home wrote (its own x) as this home types it (b/x)
   const laneFrom = (p, id, lane) => { const h = homeIdOf(p.state); return !h || typeof lane !== 'string' ? lane : laneNameIn(laneIdIn(lane, homeOfId(id, h.bare_home)), h.id); };
   // dash-speed S5 (PLAN.md 2.1): one state store per project (livestate.mjs) over every event log a GET reads: the records files, the
-  // crew store, relay and each other home's records / relay / copies. A poll reads only the appended bytes; the folds over them are
+  // crew store, relay and each other home's records files / relay / copies (S13: every shared kind's file under homes/<h>, not
+  // records.jsonl alone - a fold of the roadmap, the mail or the waivers read the other home's log sync in a request at each change
+  // of the own one, and a memoised fold did not see an append to a log no store followed). A poll reads only the appended bytes; the folds over them are
   // memoised by their versions (loadState), so a GET reads no log. Polled by every GET (a write is read back at once), by the
   // stream hub's 1 s poll, and with no hub by its own 1 s timer; rebuilt when the homes listing changes (a new home's files to follow)
   const RECORD_FILES = [...new Set(Object.values(KINDS).map(k => k.file || 'records'))];
+  // CI-47296009694: what reads or writes under a state dir outside a request - a store poll, a refresher step, the refresher's children
+  // (`norn deliverables --state` writes its cache there; plan, road, git) - is tracked: close() starts none more, awaits the reads and
+  // kills and awaits the children. One left running held the dir open on Windows, and the fixture's rmSync of it failed EPERM.
+  let closing = false;
+  const inflight = new Set(), track = pr => { const d = () => inflight.delete(pr); inflight.add(pr); pr.then(d, d); return pr; };
+  const kids = new Set(), kid = (exe, args, opt) => (closing ? Promise.reject(fail(503, 'The dashboard is closing')) : run(exe, args, { ...opt, kids }));
   const stores = new Map();   // p.state -> { store, homes (the listing it follows), polled (ms) }
   const logsOf = (p, hs) => [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), crewFile(p.state), path.join(p.state, 'relay.jsonl'),
-    ...hs.flatMap(h => [...['records', 'relay'].map(f => path.join(p.state, 'homes', h, f + '.jsonl')), ...RECORD_FILES.map(f => path.join(p.state, 'homes', h, 'copy', f + '.jsonl'))])];
+    ...hs.flatMap(h => [...[...RECORD_FILES, 'relay'].map(f => path.join(p.state, 'homes', h, f + '.jsonl')), ...RECORD_FILES.map(f => path.join(p.state, 'homes', h, 'copy', f + '.jsonl'))])];
   async function storeOf(p) {
     const hs = (await fs.promises.readdir(path.join(p.state, 'homes'), { withFileTypes: true }).catch(() => [])).filter(d => d.isDirectory() && HOME_RE.test(d.name)).map(d => d.name).sort().join(',');
     let c = stores.get(p.state);
+    // closing: a store built now would follow logs no close() ends, so none is - but the answer in flight is still finished (CI-47307635360:
+    // a 503 here failed the GET the restart had to finish): it reads the store it has (closed, it reads nothing: the fold reads the files) or an empty one
+    if (closing) return c ?? { store: createStore() };
     if (c?.homes !== hs) { c?.store.close(); c = { store: createStore({ files: logsOf(p, hs ? hs.split(',') : []) }), homes: hs, polled: 0 }; stores.set(p.state, c); }
     return c;
   }
-  const pollStore = async p => { const c = await storeOf(p); c.polled = Date.now(); await c.store.poll(); return c.store; };
+  const pollStore = p => track((async () => { const c = await storeOf(p); c.polled = Date.now(); await c.store.poll(); return c.store; })());
   const storeTimer = setInterval(() => { for (const p of projects) if (Date.now() - (stores.get(p.state)?.polled ?? 0) >= 1000) pollStore(p).then(() => rmAppended(p)).catch(() => { /* the next poll retries */ }); }, 1000);
   storeTimer.unref?.();
   for (const p of projects) pollStore(p).catch(() => { /* the timer retries */ });   // the stores at start
@@ -312,7 +324,7 @@ export function createDashboard(o) {
     }
     return out;
   }
-  const parityTimer = setInterval(() => parity().catch(() => { /* a failed check (a worker error) retries at the next */ }), o.parityMs ?? 600000); parityTimer.unref?.();
+  const parityTimer = setInterval(() => track(parity()).catch(() => { /* a failed check (a worker error) retries at the next */ }), o.parityMs ?? 600000); parityTimer.unref?.();
   // the records fold outside a request (the feed head asks every poll): the store's memoised fold
   const stCached = p => snap.getStore()?.folds.get(p.state) ?? loadState(p.state);
   // lanes-speed: the fold's lane index (laneindex.mjs), built once per fold - safe because an append folds a NEW object (never edited)
@@ -606,7 +618,7 @@ export function createDashboard(o) {
   // read once per root, by the refresher: a GET before its answer links nothing) and the Docs key of each path the Inbox texts name that the Docs reader can show (a scan row or a project doc)
   const repoOf = new Map();
   const repoSlug = p => repoOf.get(p.root) ?? null;
-  const repoRead = p => { if (!repoOf.has(p.root)) repoOf.set(p.root, new Promise(r => execFile('git', ['-C', p.root || '.', 'remote', 'get-url', 'origin'], { timeout: 5000, windowsHide: true }, (e, out) => r(e ? null : githubRepo(String(out).trim()))))); };
+  const repoRead = p => { if (!repoOf.has(p.root)) repoOf.set(p.root, kid('git', ['-C', p.root || '.', 'remote', 'get-url', 'origin'], { timeout: 5000 }).then(out => githubRepo(String(out).trim()), () => null)); };
   async function proseOf(p, items) {
     const home = homeIdOf(p.state)?.id, lanes = Object.values((await stAsync(p)).items).filter(i => i.kind === 'lane').map(i => laneNameIn(i.id, home));
     const texts = items.flatMap(i => [i.body, i.title, i.why, i.answer?.text, i.recommend?.why, i.file && `\`${i.file}\``, i.card?.why, ...(i.options || []).flatMap(o => [o.text ?? o.t, o.cost ?? o.c])]).filter(x => typeof x === 'string');
@@ -672,23 +684,27 @@ export function createDashboard(o) {
   // gap #9: API billing only - one project's $ per lane: today / 7 days / to date (ended runs = the CLI's figure, running = a live estimate)
   const apiOn = ps => billingOf(policyOf(ps[0]))?.type === 'api';
   // dash-speed S13: the API-billing spend ($ of the last 24 h on the strip, $ per lane on the Lanes rows) is kept: a request reads the
-  // last figures unless the records changed since (a new fold object: a run that just ended shows at once); the refresher recomputes
-  // them at most every o.spendMs (15 s) while a page read them in the last minute. spendDay walked every running run's transcript
+  // last figures and never computes them - billing.mjs reads runs.jsonl whole and sync on each change of it, which was 1 strip or
+  // Lanes answer in 10 while runs worked. The refresher computes them: while a page read them in the last minute within
+  // o.spendStaleMs (5 s) of a records change (a new fold object: a run that just ended) and else every o.spendMs (15 s); with no
+  // reader once a minute, so the first answer after a pause is at most that old. Only a key's first ask waits, for the one
+  // computation the refresher's snapshot runs. spendDay walked every running run's transcript
   // search, sync, in each /api/strip: 210 ms of its 390. txSeed makes that search a few lookups: livecost.mjs's sync findTranscript
   // walks the projects dir's listing in order and stops at its first hit, so the folders of the running runs' known transcripts go
   // first in this snapshot's listing (the order of a directory listing means nothing).
-  const spends = new Map();   // key -> { val, at, folds, want, fn }
+  const spends = new Map();   // key -> { val, at (0: the first computation runs), folds, want, fn, first }
   const foldsNow = () => projects.map(p => stCached(p));
   async function txSeed() { if (!projectsDir) return; const live = projects.flatMap(p => runsOf(stCached(p)).filter(r => r.state === 'running')); await txFind(live);
     const first = new Set(live.map(r => txs.get(r.data?.session_id)?.file).filter(Boolean).map(f => path.basename(path.dirname(f)))), ds = await readdirA(projectsDir);
     snap.getStore()?.dirs.set(snapKey(projectsDir), [...ds.filter(d => first.has(d.name)), ...ds.filter(d => !first.has(d.name))]); }
-  async function spendCached(key, fn) { const folds = foldsNow(), c = spends.get(key);
-    if (c && c.folds.length === folds.length && c.folds.every((f, i) => f === folds[i])) { c.want = Date.now(); return c.val; }
-    await txSeed(); const val = fn(); spends.set(key, { val, at: Date.now(), folds: foldsNow(), want: Date.now(), fn }); return val; }
+  async function spendStep(c) { try { await txSeed(); c.val = c.fn(); c.folds = foldsNow(); } finally { c.at = Date.now(); } }
+  function spendCached(key, fn) { let c = spends.get(key);
+    if (!c) { spends.set(key, c = { val: null, at: 0, folds: [], want: 0, fn }); c.first = asRefresher(() => spendStep(c)).catch(e => { spends.delete(key); throw e; }); }   // a first computation that threw is its asker's error: the next ask starts over
+    c.want = Date.now(); c.fn = fn; return c.first.then(() => c.val); }
   /** the refresher's step */
-  async function refreshSpend() { for (const [k, c] of spends) { const now = Date.now(); if (now - c.want > 60000) { spends.delete(k); continue; } if (now - c.at < (o.spendMs ?? 15000)) continue;
-    try { await txSeed(); c.val = c.fn(); c.folds = foldsNow(); } catch { /* the last figures stand (a log torn mid-append): asked again a round on, and the refresher's other steps still run */ }
-    c.at = Date.now(); } }
+  async function refreshSpend() { for (const c of spends.values()) { const now = Date.now(), same = c.folds.length === projects.length && foldsNow().every((f, i) => f === c.folds[i]);
+    if (!c.at || now - c.at < (now - c.want > 60000 ? 60000 : same ? (o.spendMs ?? 15000) : (o.spendStaleMs ?? 5000))) continue;
+    await spendStep(c).catch(() => { /* the last figures stand (a log torn mid-append): asked again at its next turn, and the refresher's other steps still run */ }); } }
   const spendOf = p => spendCached('lanes|' + p.state, () => spendBreakdown(path.dirname(p.state), { projectsDir, projects: [path.basename(p.state)] })[0] ?? { project: p.name, chats: { today: 0, week: 0 }, lanes: [] });
   // RM-34: each Lanes row's driver (purpose.mjs: the objective + where it is written); the briefs it reads are primed by primeBriefs
   const briefsDirOf = p => path.resolve(p.briefs_dir || path.join(p.state, 'briefs'));
@@ -1008,7 +1024,7 @@ export function createDashboard(o) {
     let c = dlv.get(p.name);
     if (!c) { c = { at: 0, val: null, busy: null }; dlv.set(p.name, c); }
     if (!c.busy && Date.now() - c.at > (o.deliverablesTtlMs ?? 60000)) {
-      c.busy = (p.file ? run(process.execPath, [META_CLI, 'deliverables', '--json', '--all', '--project', p.file, '--state', p.state], { timeout: 120000 }).then(s => JSON.parse(s)) : Promise.resolve({ rows: [] }))
+      c.busy = (p.file ? kid(process.execPath, [META_CLI, 'deliverables', '--json', '--all', '--project', p.file, '--state', p.state], { timeout: 120000 }).then(s => JSON.parse(s)) : Promise.resolve({ rows: [] }))
         .catch(e => ({ rows: [], error: 'deliverables: ' + String(e.message).slice(0, 300) }))
         .then(v => { c.val = { ...v, rows: (v.rows || []).map(r => ({ ...r, project: p.name })) }; c.sig = hash(JSON.stringify([c.val.rows, c.val.error ?? null])); c.at = Date.now(); c.busy = null; return c.val; });
     }
@@ -1028,7 +1044,7 @@ export function createDashboard(o) {
     return c.val ? { ...c.val, pending: false } : { project: p.name, pending: true }; };
   function refreshPlan(p, c, basis) {
     c.basis = basis;
-    c.busy = run(process.execPath, [META_CLI, 'plan', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state, ...(o.budgetFile ? ['--budget', o.budgetFile] : [])], { timeout: 120000 }).then(s => JSON.parse(s))
+    c.busy = kid(process.execPath, [META_CLI, 'plan', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state, ...(o.budgetFile ? ['--budget', o.budgetFile] : [])], { timeout: 120000 }).then(s => JSON.parse(s))
         .catch(e => ({ error: String(e.message).slice(0, 300) }))
         .then(v => { c.val = { ...v, project: p.name }; c.at = Date.now(); c.busy = null; c.hash = hash(JSON.stringify({ ...v, now: null })); return c.val; });
   }
@@ -1065,7 +1081,7 @@ export function createDashboard(o) {
     const c = rmEntry(p);
     if (c.busy && c.want === s) return c.busy;
     c.want = s;
-    c.busy = (c.busy || Promise.resolve()).then(() => run(process.execPath, [META_CLI, 'road', 'show', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state], { timeout: 120000 }))
+    c.busy = (c.busy || Promise.resolve()).then(() => kid(process.execPath, [META_CLI, 'road', 'show', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state], { timeout: 120000 }))
         .then(out => JSON.parse(out), e => ({ project: p.name, themes: [], unplaced: [], counts: { items: 0, past: 0, present: 0, future: 0, live: 0, drift: 0, claimed: 0, idle: 0, gone: 0, unplaced: 0 }, error: 'roadmap: ' + String(e.message).slice(0, 300) }))
         .then(v => { c.val = { ...v, project: p.name }; c.sig = s; c.git = g; c.at = Date.now(); c.hash = hash(JSON.stringify({ ...v, generated: null })); if (c.want === s) c.busy = null; c.land(c.val); return c.val; });
     return c.busy;
@@ -1213,11 +1229,21 @@ export function createDashboard(o) {
       let c = noteIds.get(f); if (!c || c.m !== m) { c = { m, text: ((await readA(f)).match(/\b(?:DIR|DEC)-\d+\b/g) || []).join(' ') }; noteIds.set(f, c); }
       return { run: r.id, lane: r.data.lane ?? null, path: f.replace(/\\/g, '/'), text: c.text }; }))).filter(Boolean);
   }
+  // dash-speed S13: a log the Guard and the Records answers read whole (scope/refusals.jsonl, slop/checks.jsonl: 1.8 MB on
+  // solve-shack) is read and parsed once per change of it: a GET stats it on fs.promises and reads it only when its mtime or size
+  // moved (extra: what else the kept value was made from). Each was read and parsed in every /api/guard and /api/records answer.
+  const perFile = new Map();   // key -> { sig, v }
+  async function perChange(k, files, fn, extra = '') {
+    const sig = (await Promise.all(files.map(statSig))).join('|') + '|' + extra, c = perFile.get(k);
+    if (c?.sig === sig) return c.v;
+    await prime({ files }); const v = fn(); perFile.set(k, { sig, v }); return v;
+  }
+  const refusedOf = p => perChange('refused ' + p.state, [refusalsFile(p.state)], () => refusals(p.state));   // every refusal, oldest first
   async function records(p, url) {
     const kinds = ['decision', 'directive'], k = url.searchParams.get('kind'), s = url.searchParams.get('state');
     const S = await stAsync(p), all = Object.values(S.items);
-    const [ledger, notes, refused] = await Promise.all([p.ledger ? tail(p.ledger, Infinity) : [], noteTexts(all.filter(i => i.kind === 'run')), readA(refusalsFile(p.state))]);
-    const W = recordWeights(S.items, { ledger, notes, refusals: refused.split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) });
+    const [ledger, notes, refused] = await Promise.all([p.ledger ? tail(p.ledger, Infinity) : [], noteTexts(all.filter(i => i.kind === 'run')), refusedOf(p)]);
+    const W = recordWeights(S.items, { ledger, notes, refusals: refused });
     const items = all.filter(i => kinds.includes(i.kind) && (!k || i.kind === k) && (!s || i.state === s))
       .map(i => ({ id: i.id, kind: i.kind, state: i.state, by: i.by, created: i.created, updated: i.updated, data: i.data, history: i.history, superseded_by: i.superseded_by ?? null, weight: W[i.id], ...foreign(p, S, i.id) }));
     const prose = await proseOf(p, items.map(i => ({ body: [i.data.text, i.data.question, i.data.choice, i.data.why].filter(Boolean).join('\n') })));
@@ -1344,9 +1370,9 @@ export function createDashboard(o) {
       async () => { const c = plans.get(p.name); if (!c || c.busy) return; const basis = await rmSig(p) + '#' + await gitSig(p); if (!c.at || (c.basis !== basis && Date.now() - c.at > (o.planTtlMs ?? 30000))) refreshPlan(p, c, basis); },
       () => { if (ins.has(p.name)) insCache(p); }]) { if (closing) return; step(); await turn(); }
   }
-  const asRefresher = fn => { const s = newSnap(); s.refresher = true; return snap.run(s, fn); }, refreshIn = () => asRefresher(refresh).catch(() => { /* a step threw: the next tick runs them again */ });
+  const asRefresher = fn => { const s = newSnap(); s.refresher = true; return snap.run(s, fn); }, refreshIn = () => track(asRefresher(refresh)).catch(() => { /* a step threw: the next tick runs them again */ });
   // the stream hub's poll (and the store's own) starts an item append's rebuild before it sends the `rec`: the refetch awaits that build
-  const rmAppended = p => asRefresher(async () => { const r = rm.get(p.name), sg = r && await sigsOf(p); if (r && rmOwn(sg[0]) !== rmOwn(r.busy ? r.want : r.sig)) rmBuild(p, ...sg); });
+  const rmAppended = p => track(asRefresher(async () => { const r = rm.get(p.name), sg = r && await sigsOf(p); if (r && rmOwn(sg[0]) !== rmOwn(r.busy ? r.want : r.sig)) rmBuild(p, ...sg); }));
   const refresher = setInterval(refreshIn, o.refreshMs ?? 1000); refresher.unref?.();
   setImmediate(refreshIn);   // the boot run
   // the first answer: the summary (no list, the lists' counts) + at / refreshing / pending; ?part= one capped list (insparts.mjs)
@@ -1437,22 +1463,27 @@ export function createDashboard(o) {
       top: (last.top || []).map(o => ({ ...o, abs: path.join(home, o.file).replace(/\\/g, '/') })) };
   }
   async function guardOf(p) {
-    await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state), refusalsFile(p.state), targetsFile(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
-    const errors = [], part = (name, f, dflt) => { try { return f(); } catch (e) { errors.push(`${name}: ${String(e.message).slice(0, 200)}`); return dflt; } };
+    const slopLogs = slopFiles(p.state).filter(f => f.endsWith('.jsonl'));   // checks.jsonl, ratings.jsonl: kept per change (perChange), like the refusals
+    await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state).filter(f => !slopLogs.includes(f)), targetsFile(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
+    const errors = [], fault = (name, e, dflt) => { errors.push(`${name}: ${String(e.message).slice(0, 200)}`); return dflt; };
+    const part = (name, f, dflt) => { try { return f(); } catch (e) { return fault(name, e, dflt); } }, partA = async (name, f, dflt) => { try { return await f(); } catch (e) { return fault(name, e, dflt); } };
     const ig = insForGuard(p), ins = ig.v?.error ? (errors.push(ig.v.error), null) : ig.v, tests = part('tests', () => testsView(p.state), null), advice = await adviceOf(p).catch(e => { errors.push(`models: ${String(e.message).slice(0, 200)}`); return null; });
     // the project's one SloppaChoppa switch: off = no slop rows (his recorded holds stay on disk)
     const pol = policyOf(p).policy, slop = pol.slop.enabled;
-    const holds = !slop ? [] : part('code', () => Object.entries(slopHolds(p.state)).map(([branch, h]) => ({ branch, run: h.run, lane: h.lane, blocks: openBlocks(p.state, branch) })), []);
+    // S13: a held branch's open blocks from the one parse of holds.json (host.mjs openBlocks parses it again per branch: 1 MB, 8 branches on solve-shack)
+    const holds = !slop ? [] : part('code', () => Object.entries(slopHolds(p.state)).map(([branch, h]) => ({ branch, run: h.run, lane: h.lane, blocks: unwaived(p.state, h.blocks) })), []);
     // RM-43: the second voice's unrated findings (thumbs) and each model rule's precision (the Rules view)
-    const voiceRows = !slop ? [] : part('voice', () => voiceFindings(p.state), []);
-    const precision = !slop ? [] : part('voice', () => voicePrecision(p.state, effectiveRules({ projectDir: p.project_dir }).filter(r => r.kind === 'model')), []);
+    const voiceRows = !slop ? [] : await partA('voice', () => perChange('voice ' + p.state, slopLogs, () => voiceFindings(p.state)), []);
+    const precision = !slop ? [] : await partA('voice', () => { const rules = effectiveRules({ projectDir: p.project_dir }).filter(r => r.kind === 'model');
+      return perChange('precision ' + p.state, slopLogs, () => voicePrecision(p.state, rules), JSON.stringify(rules.map(r => [r.id, r.title, r.level, !!r.shadow]))); }, []);
     // the first Guard scan of a project is its baseline (<state>/advisory/guard-baseline.json, one timestamp): what was open then is
     // not NEW to anyone, on that scan or later - only a crossing after it warns. It is written once the instruction scan has landed.
     const bf = path.join(p.state, 'advisory', 'guard-baseline.json');
     let at = null; try { at = Date.parse(JSON.parse(await readA(bf, 'null')).at); } catch { at = null; }
     const meter = !slop ? null : part('meter', () => meterView(p), null);
     const targets = !slop ? null : part('targets', () => pageTargets(p.state), null);   // RM-a-65: what `norn code targets` stored, for To fix
-    const refused = !slop ? [] : part('scope', () => { const h = laneHooks(p.state); return openRefusals(refusals(p.state, { since: Date.now() - REFUSAL_DAYS * 86400000 }), runsOf(st(p)), { landed: (l, r) => h.landed(l, r) || h.merged(l, r) }); }, []);   // META-DOD 2; owner 11-24: only the refusals that can still change something
+    const refused = !slop ? [] : await partA('scope', async () => { const all = await refusedOf(p), h = laneHooks(p.state), since = Date.now() - REFUSAL_DAYS * 86400000;
+      return openRefusals(all.filter(r => Date.parse(r.at) >= since), runsOf(st(p)), { landed: (l, r) => h.landed(l, r) || h.merged(l, r) }); }, []);   // META-DOD 2; owner 11-24: only the refusals that can still change something
     // RM-27: a SloppaChoppa row carries its rule's what / why / fix and the waiver path (the same text norn slop check prints)
     const told = new Map(holds.flatMap(h => h.blocks.map(b => ['S-' + b.fp, { ...explainOf(b.rule, p.project_dir), waiver: waiverCmd(b) }])));
     const crossed = (await crossingsAsync(p.state, guardRows({ ins, tests, advice, holds, voice: voiceRows, refusals: refused, docs: docsList(p) }))).map(r => (told.has(r.id) && told.get(r.id).what ? { ...r, explain: told.get(r.id) } : r));
@@ -1682,11 +1713,12 @@ export function createDashboard(o) {
   // C3: the chat profile's outbox (cards, timeouts, shown files) reaches the thread on every read too - also while no process runs
   function drainChat(p, any = true) { try { const c = chatOf(p); if (any) c.drain(); } catch (e) { if (!e.status) throw e; /* no chat-capable executor: nothing to drain into */ } }
   // META-DASH-ASYNC R1: a GET's drain - the outbox is listed on fs.promises; only events waiting there run the (sync, writing) drain;
-  // then the thread is read into the request snapshot (readThread is a lookup after this)
+  // the thread is read into the request snapshot first (readThread is a lookup after this; S13: a chat made by this GET read it sync
+  // for its pick) and again after a drain that wrote to it
   async function drainChatA(p) {
     const any = (await readdirA(outboxDir(p.state))).some(e => e.name.endsWith('.json'));
-    drainChat(p, any); if (any) forget(threadFile(p.state));
     await readTextA(threadFile(p.state));
+    drainChat(p, any); if (any) { forget(threadFile(p.state)); await readTextA(threadFile(p.state)); }
   }
   const actFail = e => (e instanceof ActError ? fail(e.status, e.message) : e);
   // POST /api/chat/undo: the Undo of a done card - the verb the card names, written by the dashboard for the owner (no model)
@@ -2340,8 +2372,7 @@ data: ${JSON.stringify(l)}
   }
   // CI-46573686249: a closing dashboard serves nothing more. A connection kept alive past close() (its request was in flight) took the
   // open page's stream reconnect, the old server held that stream open and its close never ended: the answer in flight is finished, then
-  // its connection ends; a request that still comes in on a kept one is cut, so the page connects anew - to the dashboard that listens now
-  let closing = false;
+  // its connection ends; a request that still comes in on a kept one is cut, so the page connects anew - to the dashboard that listens now (closing: by the stores)
   const serve = async (req, res, store) => {
     if (closing) return void req.socket.destroy();
     res.on('finish', () => { if (closing) req.socket.end(); });
@@ -2541,7 +2572,10 @@ data: ${JSON.stringify(l)}
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => metaCli(args) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { closing = true; syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); for (const c of stores.values()) c.store.close(); feeds.close(); streams.close(); await speed.stop(); await timing.writes;
+  const close = async () => { closing = true; syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); feeds.close(); streams.close();
+    while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's rmAppended): none past closing
+    await Promise.all([...stores.values()].map(c => c.store.close())); await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
+    await speed.stop(); await timing.writes;
     for (const r of chatStreams) r.end();
     await Promise.all([...chats.values()].map(c => c.close())); if (acct.worker) await acct.worker.terminate().catch(() => {});
     await Promise.all([...insWorkers].map(w => w.terminate()));

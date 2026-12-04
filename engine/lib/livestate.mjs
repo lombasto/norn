@@ -90,6 +90,7 @@ export const digestOf = st => sha1(Object.values(st.items).map(i => `${i.id} ${i
 /**
  * createStore({ files }) -> { poll, entry, stats, offsets, digest, parity, close }. poll() -> { changed, reset, broken } (the files,
  * as given); entry(file) -> { size, ino, mtimeMs, head, offset, events, version, broken, ... }; stats() -> { bytes, heap_est }.
+ * close() -> a promise that settles once no poll of this store is mid-read (its logs open: Windows deletes no folder under them).
  */
 export function createStore({ files = [] } = {}) {
   // one entry a log, process-wide: a log an open store follows already is shared (the machine's crew log is in every project's
@@ -100,6 +101,7 @@ export function createStore({ files = [] } = {}) {
   for (const f of files) { let e = held.get(key(f)); if (!e) { e = blank(f); held.set(e.key, e); dirty.add(e); } if (!mine.includes(e)) { e.stores++; mine.push(e); } }
   const pollAll = async () => {
     const out = { changed: [], reset: [], broken: [] };
+    if (!open) return out;   // closed: a log another store still holds is its to read
     for (const e of mine) { if (held.get(e.key) !== e) continue; const r = await follow(e); if (r) out[r].push(e.file); }
     return out;
   };
@@ -118,9 +120,11 @@ export function createStore({ files = [] } = {}) {
       w.once('message', m => (m.error ? reject(new Error(m.error)) : resolve(m.digest))); w.once('error', reject);
       w.once('exit', c => reject(new Error(`parity worker exited ${c}`)));
     }),
-    // a log another open store still follows stays held; the memos over a log that went are dropped
-    close() { if (!open) return; open = false; for (const e of mine) if (!--e.stores) { held.delete(e.key); dirty.delete(e); }
-      for (const [k, m] of memos) if (m.deps.some(([e]) => held.get(e.key) !== e)) memos.delete(k); },
+    // a log another open store still follows stays held; the memos over a log that went are dropped. A poll after it reads nothing
+    // (its logs are no longer held); the one running finishes its read, and the promise waits for it (CI-47296009694)
+    close() { const done = last.then(() => {}, () => {}); if (!open) return done; open = false; for (const e of mine) if (!--e.stores) { held.delete(e.key); dirty.delete(e); }
+      for (const [k, m] of memos) if (m.deps.some(([e]) => held.get(e.key) !== e)) memos.delete(k);
+      return done; },
   };
   return store;
 }

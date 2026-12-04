@@ -165,7 +165,9 @@ test('lane-live-work A: only the clean landed lane archives; a dirty lane and it
     rec(state, { kind: 'run', ev: 'review', id, by: 'checkin', data: { refs: [] } });   // DEC-99: the tick waits for the review
   }
   const out = tickLanes(state, { now: T0 + 2 * H, project: { root: repo } });
-  assert.deepEqual(out.map(x => [x.id, x.worktree]), [['L:clean', 'removed']]);
+  assert.deepEqual(out.filter(x => !x.refused).map(x => [x.id, x.worktree]), [['L:clean', 'removed']]);
+  // RM-b-87 S9: the dirty lane's refusal is named (the tick log line), not skipped in silence
+  assert.deepEqual(out.filter(x => x.refused).map(x => [x.id, x.rule]), [['L:dirty', 'shipped']]); assert.match(out.find(x => x.refused).refused, /uncommitted changes/);
   assert.equal(fs.existsSync(clean), false); assert.equal(fs.readFileSync(path.join(dirty, 'wip.txt'), 'utf8'), 'not committed');
   assert.equal(archives(state, 'dirty').length, 0); assert.equal(loadState(state).items['L:dirty'].state, 'active');
 });

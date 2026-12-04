@@ -1004,7 +1004,8 @@ function archiveGuard(stateDir, lane, ev = {}) {
   const dlvs = Object.values(fold(readEvents(recordsFile(stateDir, 'deliverable'))).items).filter(i => i.kind === 'deliverable' && i.data.lane === lane);
   const runs = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items);
   const live = runs.find(r => r.kind === 'run' && r.data?.lane === lane && ['queued', 'claimed', 'running'].includes(r.state));
-  if (live) fail(`${laneId(lane, stateDir)} cannot be archived: ${live.id} is ${live.state}`);
+  // RM-b-87 S9: every refusal names what lets the archive through, this one too
+  if (live) fail(`${laneId(lane, stateDir)} cannot be archived: ${live.id} is ${live.state} - archive it once that run ends, or stop it first (norn stop ${live.id})`);
   if (laneShipped({ dlvs, path: pth ?? null, runs: runs.filter(r => r.kind === 'run' && r.data?.lane === lane) })) return;
   // RM-b-69 S3: a lane ended by a drop (every deliverable landed or dropped, no newer work on its path) archives: its kept commits are no work at risk
   if (laneDropped({ dlvs, path: pth ?? null })) return;

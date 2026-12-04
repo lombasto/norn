@@ -91,7 +91,7 @@ test('the answers are the ones before the change: branchesView, every laneClosur
 });
 
 // dash-speed S1b: the server's closureCtx is memoised per project. /api/lanes, /api/agents and /api/home asked twice with nothing
-// changed build closureCtx's branchesView once; a records append, a branches.json rewrite or a run going live builds it again, and that answer is
+// changed build each branchesView once; a records append, a branches.json rewrite or a run going live builds it again, and that answer is
 // a fresh dashboard's. branchesView keys every branches.json worktree path (one realpath each), so the realpaths of the scene's
 // hotwt/ paths count the builds. The reused answers equal the built ones (time and temp root scrubbed).
 const ROUTES = ['/api/lanes?project=kestrel', '/api/agents?project=kestrel', '/api/home?project=kestrel'];
@@ -121,8 +121,9 @@ const scrub = (f, x) => JSON.stringify(x).split(f.root.split(path.sep).join('/')
 async function askAll(f) { const out = []; for (const r of ROUTES) out.push(scrub(f, (await f.get(r)).data)); return out; }
 async function hotCount(fn) {
   const orig = fs.realpathSync.native; let n = 0;
-  // only the keying of a branchesView that closureCtx builds: the routes realpath the same worktrees elsewhere too
-  fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/hotwt/') && /at branchesView[^]*at closureCtx /.test(new Error().stack)) n++; return orig.call(this, p, ...a); };
+  // only the keying of a branchesView: the routes realpath the same worktrees elsewhere too. S13: every branchesView a request builds
+  // counts, closureCtx's or any other (the Lanes rows read lanestate.mjs's world, no closure hook of their own)
+  fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/hotwt/') && /at branchesView /.test(new Error().stack)) n++; return orig.call(this, p, ...a); };
   try { return { out: await fn(), n }; } finally { fs.realpathSync.native = orig; }
 }
 
