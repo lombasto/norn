@@ -174,6 +174,6 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
   }
   /** every tab watching project refetches everything (the server rebuilt its store: what the tabs folded may be wrong) */
   const reset = project => { for (const h of hubs.values()) if (h.sources.some(s => s.project === project)) for (const c of h.clients) write(c.res, 'reset', { project, file: '*' }); };
-  const close = () => { closed = true; for (const h of [...hubs.values()]) { for (const c of h.clients) { try { c.res.end(); } catch { /* gone */ } } stop(h); } };
+  const close = () => { closed = true; for (const h of [...hubs.values()]) { for (const c of h.clients) { try { c.res.end(); } catch { /* the tab is gone: its res 'close' leaves the hub, the next one is ended */ } } stop(h); } };
   return { join, reset, close, hubs: () => hubs.size, clients: () => clients };
 }
