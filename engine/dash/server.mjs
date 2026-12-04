@@ -22,6 +22,7 @@ import { floorOf } from '../lib/floor.mjs';
 import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, REQUIRED_CAPS, WORK_CLASSES } from '../lib/policy.mjs';
 import { classOfRun } from '../lib/workclass.mjs';
 import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, copyItems, copyItemsAsync, HOME_RE, crewFile, RUN_ID_RE, holdOnLane, holdWho } from '../lib/records.mjs';
+import { NID } from '../lib/nid.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { possibleAnswers } from '../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../lib/qthread.mjs';
@@ -1224,11 +1225,11 @@ export function createDashboard(o) {
   }
   // the Records page: every directive and decision with its weight (recordweight.mjs: cited where, by whom, edits, conflicts, age,
   // recorded violations) over the ledger lines, the newest NOTES_MAX runs' notes (read once per file version) and the scope refusals
-  const NOTES_MAX = 400, noteIds = new Map();   // path -> { m: mtime, text: the DIR / DEC ids it names }
+  const NOTES_MAX = 400, noteIds = new Map(), NOTE_IDS = new RegExp(`\\b${NID('(?:DIR|DEC)')}\\b`, 'g');   // path -> { m: mtime, text: the DIR / DEC ids it names, DIR-a-12 too (NID) }
   async function noteTexts(runs) {
     const xs = runs.filter(r => r.data?.notes).sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, NOTES_MAX);
     return (await Promise.all(xs.map(async r => { const f = r.data.notes, m = (await statA(f))?.mtimeMs; if (!m) return null;
-      let c = noteIds.get(f); if (!c || c.m !== m) { c = { m, text: ((await readA(f)).match(/\b(?:DIR|DEC)-\d+\b/g) || []).join(' ') }; noteIds.set(f, c); }
+      let c = noteIds.get(f); if (!c || c.m !== m) { c = { m, text: ((await readA(f)).match(NOTE_IDS) || []).join(' ') }; noteIds.set(f, c); }
       return { run: r.id, lane: r.data.lane ?? null, path: f.replace(/\\/g, '/'), text: c.text }; }))).filter(Boolean);
   }
   // dash-speed S13: a log the Guard and the Records answers read whole (scope/refusals.jsonl, slop/checks.jsonl: 1.8 MB on
@@ -2472,6 +2473,7 @@ data: ${JSON.stringify(l)}
         if (route === '/ui.mjs' || route === '/docs.mjs' || route === '/prose.mjs' || route === '/ledger.mjs' || route === '/adopt.mjs' || route === '/home.mjs' || route === '/shell.mjs' || route === '/cells.mjs' || route === '/cards.mjs' || route === '/widgets.mjs' || route === '/insparts.mjs' || route === '/subviews.mjs' || route === '/terms.mjs' || route === '/guardparts.mjs' || route === '/docparts.mjs' || route === '/activity.mjs' || route === '/testparts.mjs' || route === '/srchistory.mjs' || route === '/diffview.mjs' || route === '/goto.mjs' || route === '/confirm.mjs') return send(200, await readA(path.join(DASH, route.slice(1))), 'text/javascript; charset=utf-8');
         if (route === '/code-map/') { const r = graphMapPage(one(url).state, req.headers['if-none-match']); res.writeHead(r.status, r.headers); return void res.end(r.body); }   // Code > Map: the import-graph map (codemapgraph.mjs) under its sandboxed CSP
         if (route === '/lib/testcmd.mjs') return send(200, await readA(path.join(DASH, '..', 'lib', 'testcmd.mjs')), 'text/javascript; charset=utf-8');   // activity.mjs's one lib import (TEST-GOVERNANCE S1: the test-command classifier)
+        if (route === '/lib/nid.mjs') return send(200, await readA(path.join(DASH, '..', 'lib', 'nid.mjs')), 'text/javascript; charset=utf-8');   // the id rule docs / home / prose build their id patterns from (cli-faults S4)
         const vm = route.match(/^\/vendor\/([a-z0-9.-]+)$/);   // pinned browser libraries + font (vendor/VENDOR.md), allowlist only
         if (vm && VENDOR.includes(vm[1])) return send(200, await fs.promises.readFile(path.join(DASH, 'vendor', vm[1])), typeOf(vm[1]));
         const pg = route.match(/^\/(pages|css)\/([a-z.-]+)$/);   // the pages' modules and the sheets (stage NAV), allowlist only

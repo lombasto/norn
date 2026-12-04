@@ -7,6 +7,7 @@
 // and done cards (Undo -> POST /api/chat/undo) come from the chat profile's outbox lines; a card without a verb keeps its button disabled.
 import { dodChips, hoChip } from './widgets.mjs';   // META-DOD 1: a run's Ready / Done chips; the live hand-off chip
 import { dwarfName, runWho, fmtTime } from './cells.mjs';   // DWARVES 3.3: who ran a run
+import { NID } from '../lib/nid.mjs';   // a home's ids (DEC-b-5) link too; the browser gets it at /lib/nid.mjs (server.mjs)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fin = v => typeof v === 'number' && Number.isFinite(v);
 const ago = (iso, now) => { const t = Date.parse(iso ?? ''); if (!Number.isFinite(t)) return ''; const m = Math.max(0, (now - t) / 60000);
@@ -142,8 +143,9 @@ const shots = (imgs, project) => (imgs || []).length ? `<div class="shots">${img
   return `<figure class="shot"><a href="${esc(u)}" target="_blank" rel="noopener" title="Open full size"><img src="${esc(u)}" alt="${esc(base(p))}" loading="lazy"></a><figcaption class="mono">${esc(base(p))}</figcaption></figure>`; }).join('')}</div>` : '';
 const rid = id => `<a href="#" class="id" data-rid="${esc(id)}">${esc(id)}</a>`;
 // ids in a text become record links (RUN-n, Q-n, DEC-n, DIR-n); `code` spans stay code. Input is escaped first.
+const RIDS = new RegExp(`\\b(${NID('(?:RUN|Q|DEC|DIR)')})\\b`, 'g');
 const inline = t => esc(t).split(/(`[^`\n]+`)/).map(s => s.startsWith('`') && s.endsWith('`') && s.length > 2 ? `<code>${s.slice(1, -1)}</code>`
-  : s.replace(/\b((?:RUN|Q|DEC|DIR)-\d+)\b/g, (m, id) => rid(id))).join('');
+  : s.replace(RIDS, (m, id) => rid(id))).join('');
 const tag = (cls, word) => `<span class="tag tag-${cls}">${esc(word)}</span>`;
 const SHORT = m => String(m ?? '').replace(/^claude-/, '').replace(/-\d.*$/, '');
 const OUT = { done: ['ok', 'DONE'], stopped: ['bad', 'STOPPED'], handoff: ['run', 'HANDOFF'], killed: ['bad', 'KILLED'], lost: ['bad', 'LOST'] };

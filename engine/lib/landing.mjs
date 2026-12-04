@@ -6,7 +6,8 @@
 // failure attached. One check per pass; <state>/mq/land/<DLV>.json remembers the tip tried, so a failed tip is never retried, a new tip is.
 import fs from 'node:fs';
 import path from 'node:path';
-import { fold, readEvents, recordsFile, record, NID, loadShared, holdOf, holdWho, hhmm, laneId } from './records.mjs';
+import { fold, readEvents, recordsFile, record, loadShared, holdOf, holdWho, hhmm, laneId } from './records.mjs';
+import { NID } from './nid.mjs';
 import { makeGit } from './dlvgit.mjs';
 import { acquireLock, laneWriter, LEADER_ONLY_PRS } from './runs.mjs';
 import { isLandingStage } from './usageguard.mjs';

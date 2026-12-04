@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { ADAPTERS, harnessOf } from './harness/index.mjs';
 import { genStates, frontmatter } from './setup.mjs';
 import { loadState } from './records.mjs';
+import { NID } from './nid.mjs';
 import { threadFile } from './chatact.mjs';
 import { standingRuns, standingSummary, toolsUsed, droppedButUsed, keptMcp, userOnlyAgents } from './standing.mjs';
 import { openStore, inventoryOf } from './ctxitems.mjs';
@@ -377,7 +378,7 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home }
         const cands = c.abs ? [c.t] : [path.dirname(r.path), ...bases].map(b => fwd(path.join(b, c.t)));
         if (!cands.some(x => fs.existsSync(x))) hint('missing-path', n, `${c.t} does not exist`, { cands }); // cands: where it was looked for
       }
-      for (const m of l.matchAll(/\b((?:DIR|DEC)-\d+)\b/g)) {
+      for (const m of l.matchAll(CITES)) {
         const it = items[m[1]];
         if (it && ['revoked', 'superseded', 'overruled'].includes(it.state)) hint('stale-citation', n, `cites ${m[1]}, which is ${it.state}${it.superseded_by ? ` (by ${it.superseded_by})` : ''}`);
       }
@@ -565,6 +566,7 @@ export function formatInstructions(v) {
 
 // ---------- META-STANDING-CONTEXT R1: dated lines, STALE, confirm, suggest ----------
 const DAY_MS = 86400000;
+const CITES = new RegExp(`\\b(${NID('(?:DIR|DEC)')})\\b`, 'g');   // a cited directive / decision, DIR-a-12 too (NID); matchAll only (it copies the regex)
 const sha = s => createHash('sha1').update(s).digest('hex');
 const gitOut = (cwd, args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', windowsHide: true, timeout: 30000, maxBuffer: 64 * 1024 * 1024 }); return r.status === 0 ? r.stdout : null; };
 /** git blame of one file -> [iso per line] (an uncommitted line: now), or null (not in a repo / not tracked) */
@@ -617,7 +619,7 @@ export function statedDates(line, lineIso, items = {}) {
     if (t !== null && Number.isFinite(ref) && t > ref + DAY_MS) t = ok(y - 1, +m[1], +m[2]);
     if (t !== null) out.push({ date: iso(t), from: m[0] });
   }
-  for (const m of line.matchAll(/\b((?:DIR|DEC)-\d+)\b/g)) { const c = items[m[1]]?.created; if (c) out.push({ date: String(c).slice(0, 10), from: m[1] }); }
+  for (const m of line.matchAll(CITES)) { const c = items[m[1]]?.created; if (c) out.push({ date: String(c).slice(0, 10), from: m[1] }); }
   return out;
 }
 
@@ -652,7 +654,7 @@ export function paragraphs(text, dates, { items = {}, now = Date.now(), staleDay
     const anchor = 'p' + sha(paraNorm(t)).slice(0, 8), conf = file ? confirms.get(`${key(file)}#${anchor}`) || null : null;
     const base = stated ? `${stated}T00:00:00.000Z` : changed, since = [base, conf].filter(Boolean).sort().pop() || null;
     const age = since ? Math.max(0, Math.floor((now - Date.parse(since)) / DAY_MS)) : null;
-    const cites = [...new Set([...t.matchAll(/\b((?:DIR|DEC)-\d+)\b/g)].map(m => m[1]))].map(id => items[id]).filter(it => it && SUPERSEDED.includes(it.state))
+    const cites = [...new Set([...t.matchAll(CITES)].map(m => m[1]))].map(id => items[id]).filter(it => it && SUPERSEDED.includes(it.state))
       .map(it => ({ id: it.id, state: it.state, by: it.superseded_by ?? null }));
     const old = age !== null && age > staleDays;
     const src = stated ? 'its stated date' : conf ? 'its confirmation' : dates?.by === 'git' ? 'its last commit' : 'first seen';

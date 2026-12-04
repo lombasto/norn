@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withDefaults } from './policy.mjs';
-import { loadState, NID } from './records.mjs';
+import { loadState } from './records.mjs';
+import { NID } from './nid.mjs';
 import { readText } from './fsnap.mjs';
 import { makeEval } from './after.mjs';
 

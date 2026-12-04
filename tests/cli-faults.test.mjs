@@ -4,6 +4,9 @@
 // cli-faults S3 (RM-a-130, RM-a-135): a brief heading, a plan review, a record's weight, a legacy roadmap row and K22's cite each take one too.
 // reads: engine/lib/after.mjs, engine/lib/collide.mjs, engine/lib/intents.mjs, engine/lib/chatact.mjs, engine/lib/notify.mjs, engine/lib/critique.mjs,
 // engine/lib/recordweight.mjs, engine/lib/adopt.mjs, engine/lib/slop/rules/K22.json
+// cli-faults S4 (RM-a-130, RM-a-135): NID in the browser-safe lib/nid.mjs; the Docs cue, a chat line, prose, the Records note index
+// and the instructions lint, stated dates and paragraph cites take DIR-a-12 / DEC-b-5 too. reads: engine/lib/nid.mjs, engine/dash/docs.mjs,
+// engine/dash/home.mjs, engine/dash/prose.mjs, engine/dash/server.mjs, engine/lib/instructions.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,7 +14,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { queueRun, queueSpecPath } from '../engine/lib/runs.mjs';
-import { record, loadState, NID } from '../engine/lib/records.mjs';
+import { record, loadState } from '../engine/lib/records.mjs';
+import { NID } from '../engine/lib/nid.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
 import { casesOf, actionsOf, briefFacts } from '../engine/lib/intents.mjs';
 import { cliPlan } from '../engine/lib/chatact.mjs';
@@ -20,6 +24,11 @@ import { critiquePrompt } from '../engine/lib/critique.mjs';
 import { recordWeights } from '../engine/lib/recordweight.mjs';
 import { catalogueOf } from '../engine/lib/adopt.mjs';
 import { loadRules, patterns } from '../engine/lib/slop/check.mjs';
+import { decorate } from '../engine/dash/docs.mjs';
+import { renderThread } from '../engine/dash/home.mjs';
+import { renderProse } from '../engine/dash/prose.mjs';
+import { lint, statedDates, paragraphs } from '../engine/lib/instructions.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
@@ -128,4 +137,44 @@ test('K22 passes a line citing an open home-prefixed item (RM-a-130); its cite i
   const at = (id, st) => patterns(k22, `// for now the retry is off (${id})\nexport const a = 1;\n`, 'a.mjs', { resolve: x => (x === id ? st : null) });
   assert.deepEqual(at('RM-a-130', 'open'), []);
   assert.match(at('RM-a-130', 'dropped')[0].msg, /RM-a-130 is dropped$/);
+});
+
+test('the Docs view links a home-prefixed record id (DIR-a-12)', () => {
+  assert.match(decorate('<p>per DIR-a-12 and RM-b-3</p>'), /data-rid="DIR-a-12"[\s\S]*data-rid="RM-b-3"/);
+});
+
+test('a chat line links a home-prefixed record id (DEC-b-5)', () => {
+  assert.match(renderThread([{ key: 'y1', ts: '2026-12-01T00:00:00Z', cat: 'chat', kind: 'you', text: 'see DEC-b-5' }], { project: 'p' }), /data-rid="DEC-b-5"/);
+});
+
+test('prose marks a home-prefixed record id (RUN-b-1703) as an id', () => {
+  assert.match(renderProse('ran as RUN-b-1703', {}), /RUN-b-1703<\/a>|data-rid="RUN-b-1703"/);
+});
+
+test('the Records page counts a run note citing a home-prefixed directive (DIR-b-n)', { timeout: 120000 }, async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state;
+    fs.writeFileSync(path.join(S, 'home.json'), JSON.stringify({ id: 'b' }));
+    const dir = record(S, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'keep it small', via: 'chat' } }, { views: false }).id;
+    assert.match(dir, /^DIR-b-\d+$/);
+    const notes = path.join(f.root, 'S4-NOTES.md');
+    fs.writeFileSync(notes, `Per ${dir}.\n`);
+    record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake', executor: 'fake', lane: 'gen', notes } }, { views: false });
+    const w = (await f.get('/api/records?project=kestrel')).data.directives.find(x => x.id === dir)?.weight;
+    assert.equal(w?.cited.notes, 1, JSON.stringify(w));
+  } finally { await f.done(); }
+});
+
+test('the instructions lint, stated dates and paragraph cites take a home-prefixed directive (DIR-b-n)', () => {
+  const d = sandbox('b'), id = record(d.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'old rule', via: 'chat' } }, { views: false }).id;
+  record(d.state, { kind: 'directive', ev: 'revoke', id, by: 'owner', data: { why: 'gone' } }, { views: false });
+  assert.match(id, /^DIR-b-\d+$/);
+  const file = path.join(d.t, 'CLAUDE.md'), text = `# Rules\n\nFollow ${id} here.\n`;
+  fs.writeFileSync(file, text);
+  const hints = lint([{ id: 'c', path: file, exists: true, generated: false, chars: text.length }], { project: { state: d.state, root: d.t }, commands: new Set(), home: d.t });
+  assert.deepEqual(hints.filter(h => h.kind === 'stale-citation').map(h => h.text), [`cites ${id}, which is revoked`]);
+  const items = loadState(d.state).items;
+  assert.deepEqual(statedDates(`per ${id}`, '2026-12-04T00:00:00Z', items).map(x => x.from), [id]);
+  assert.deepEqual(paragraphs(text, { dates: [] }, { items }).flatMap(p => p.cites.map(c => c.id)), [id]);
 });
