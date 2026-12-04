@@ -1,4 +1,4 @@
-// The live hand-off state (lanes.mjs handoffOf): one server-side field every page reads. Unit cases over a real records fold (fresh
+// The live hand-off state (handoffs.mjs handoffOf): one server-side field every page reads. Unit cases over a real records fold (fresh
 // run, hand-off pending at each step, resumed, ended, refused, a slop resume), then one dashboard fixture walked through a hand-off:
 // the Lanes, Runs, Map and Controller pages, the live feed head and the plain log each show the chip / line.
 import { test } from 'node:test';
@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { handoffOf, handoffWords } from '../engine/lib/lanes.mjs';
+import { handoffOf, handoffWords } from '../engine/lib/handoffs.mjs';
 import { renderTab, loadTab, loadParts } from '../engine/dash/ui.mjs';
 import { renderFeedHead } from '../engine/dash/cells.mjs';
 import { hoChip } from '../engine/dash/widgets.mjs';

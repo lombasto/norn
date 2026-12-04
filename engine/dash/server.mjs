@@ -33,7 +33,8 @@ import { SHARE_KEY, RESERVE, CEILING, shareOf } from '../lib/share.mjs';
 import { runSpeedA, isWorker, speedWords } from '../lib/speed.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables } from '../lib/deliverables.mjs';
 import { prFile, redPrLanes } from '../lib/prcache.mjs';
-import { laneRows, sortLanes, handoffOf, prStep } from '../lib/lanes.mjs';
+import { laneRows, sortLanes, prStep } from '../lib/lanes.mjs';
+import { handoffOf } from '../lib/handoffs.mjs';
 import { laneSnap, laneState, lanesState, stateLine, roadmapLeft } from '../lib/lanestate.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../lib/purpose.mjs';
 import { laneIndex } from '../lib/laneindex.mjs';
@@ -253,7 +254,7 @@ export function createDashboard(o) {
   const st = p => snap.getStore()?.folds.get(p.state) ?? loadState(p.state);
   const viewsA = async p => writeViewsAsync(p.state, await stAsync(p), p.views || {}, { role: 'dashboard' });
   const hbAge = p => id => { const x = statS(hbPath(p.state, id)); return x ? Date.now() - x.mtimeMs : Infinity; };
-  // the live hand-off state (lanes.mjs handoffOf, one home): wrote = the run's own result.json says HANDOFF, written since its start
+  // the live hand-off state (handoffs.mjs handoffOf, one home): wrote = the run's own result.json says HANDOFF, written since its start
   // (result.mjs readResult's rule); talked = its session's first model event (agents.mjs runTalked, the tree's tail cache)
   const wroteHandoff = p => id => { const j = readJsonS(resultPath(p.state, id)), r = st(p).items[id];
     return !!r && j?.run === id && j.outcome === 'handoff' && Date.parse(j.at) >= Date.parse(r.created) - 2000; };
@@ -636,7 +637,7 @@ export function createDashboard(o) {
     const now = Date.now(), s = st(p), home = homeIdOf(p.state), runs = runsOf(s), running = runs.filter(r => r.state === 'running'), abs = f => path.resolve(p.state, f), dir = path.resolve(p.state);
     const dl = dlv.get(p.name), pl = runs.some(r => r.state === 'queued' && r.data?.lane) ? planOf(p) : null, tree = rmEntry(p).val, hooks = hoHooks(p), cpu = lazy(() => sweptCpu(p.state, { read: readJsonS }));
     // a stale beat is only late when runs.hbLate finds the supervisor alive and busy (no .hb yet: since the run's start, as the sweep
-    // reads it); talked matters to a hand-off resume alone (lanes.mjs handoffOf)
+    // reads it); talked matters to a hand-off resume alone (handoffs.mjs handoffOf)
     const live = Object.fromEntries(running.map(r => { const age = now - (statS(hbPath(p.state, r.id))?.mtimeMs ?? Date.parse(r.created));
       return [r.id, { hb_age_ms: age, late: age > STALE_MS ? hbLate(p.state, r, { age, cpu: cpu() }) ?? null : null, talked: r.data.resume_of ? hooks.talked(r.id) : true }]; }));
     const notes = {}, briefs = {}, asks = {};

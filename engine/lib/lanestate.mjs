@@ -18,7 +18,7 @@ import { isMergeStage } from './usageguard.mjs';
 import { firstReason } from './waitwords.mjs';
 import { STALE_MS, hbPath } from './runs.mjs';
 import { says as plural } from './collide.mjs';
-import { handoffOf } from './lanes.mjs';
+import { handoffOf } from './handoffs.mjs';
 import { IDLE_H, ARCHIVE_DAYS, lanePathsFile, laneRulesFile, laneBranchNames } from './lifecycle.mjs';
 import { loginCommand } from './authguard.mjs';
 import { holdsStarts, readPause, pauseFiles } from './pausemode.mjs';
