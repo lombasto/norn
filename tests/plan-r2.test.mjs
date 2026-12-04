@@ -159,3 +159,12 @@ test('R2 estimates: a run held by a live writer (its folder, or a MERGE while it
   const q = buildPlan({ runs, ready: [{ id: 'RUN-2', ready: false, terms: ['resources: free RAM 1 GB'] }], now: NOW });
   assert.equal(q.upnext[0].start.word, 'no estimate'); assert.equal(q.upnext[0].start.why, 'held: CPU / memory gate');
 });
+
+test('pr-fix-first: a queued fix of a lane whose open PR is red goes before new work, and Up next says why', () => {
+  const runs = [run(1, 'queued', { lane: 'new', stage: 'BUILD', priority: 'P1' }), run(2, 'queued', { lane: 'red', stage: 'S1e' })];
+  const ready = [{ id: 'RUN-1', ready: true, terms: [] }, { id: 'RUN-2', ready: true, terms: [] }];
+  assert.deepEqual(buildPlan({ runs, ready, now: NOW }).upnext.map(u => [u.id, u.pr_fix]), [['RUN-1', null], ['RUN-2', null]]);
+  const p = buildPlan({ runs, ready, prs: { red: { red: { number: 407, url: 'https://github.com/o/r/pull/407' } } }, now: NOW });
+  assert.deepEqual(p.upnext.map(u => [u.id, u.pr_fix]), [['RUN-2', 'fixes PR #407 (red): goes before new work'], ['RUN-1', null]]);
+  assert.match(formatPlan(p), /1\. .*\(RUN-2\) \[fixes PR #407 \(red\): goes before new work\]/);
+});

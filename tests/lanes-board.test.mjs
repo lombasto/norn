@@ -45,6 +45,17 @@ test('the run strip: oldest left, at most 6, joined on a hand-off chain, a gap o
   assert.equal(l.budget_min, null); assert.equal(l.started, loadState(s).items[b].created);
 });
 
+test('dash-speed S13: pick builds rows only for the lanes it takes, the same rows as the unpicked view filtered', () => {
+  const s = mkTmp('lanes-board-');
+  for (const n of ['reef', 'kelp', 'tide']) record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });
+  run(s, 'reef'); end(s, run(s, 'kelp'), 'stopped', { why: 'red' });
+  const st = loadState(s), now = Date.now(), seen = [];
+  const picked = lanesView(st, { now, pick: (l, name) => { seen.push(l.kind); return name !== 'kelp'; } });
+  assert.deepEqual(picked.map(l => l.name).sort(), ['reef', 'tide']);
+  assert.deepEqual(picked, lanesView(st, { now }).filter(l => l.name !== 'kelp'));
+  assert.ok(seen.length === 3 && seen.every(k => k === 'lane'), 'pick is asked once per lane record');
+});
+
 test('waits for: a queued run\'s after-runs are the row\'s waits', () => {
   const s = mkTmp('lanes-board-');
   for (const n of ['up', 'down']) record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });

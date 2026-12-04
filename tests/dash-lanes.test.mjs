@@ -36,6 +36,38 @@ test('lane-live-work C1/C2: the Lanes API and track name an older merged deliver
   } finally { await f.done(); }
 });
 
+// dash-speed S13: the archived lanes were most of norn's /api/lanes answer; they load only when the page's Archived group is shown
+test('S13: the default /api/lanes answer leaves the archived lanes out and counts them (archived_n); ?archived=1 answers them alone', async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state;
+    for (const n of ['gone1', 'gone2']) { record(S, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } }); record(S, { kind: 'lane', ev: 'archive', id: `L:${n}`, by: 'controller', data: {} }); }
+    const archived = Object.values(loadState(S).items).filter(i => i.kind === 'lane' && i.state === 'archived').length;
+    const d = (await f.get('/api/lanes?project=kestrel')).data;
+    assert.ok(d.lanes.length > 0, 'the default answer has the open lanes');
+    assert.ok(!d.lanes.some(l => l.state === 'archived' || ['gone1', 'gone2'].includes(l.name)), 'no archived row in the default answer');
+    assert.equal(d.archived_n, archived, 'archived_n counts the archived lanes'); assert.ok(d.backlog, 'the default answer keeps the backlog');
+    const a = (await f.get('/api/lanes?project=kestrel&archived=1')).data;
+    assert.deepEqual(Object.keys(a), ['lanes'], 'the archived answer is the rows alone');
+    assert.deepEqual(a.lanes.map(l => l.name).sort(), Object.values(loadState(S).items).filter(i => i.kind === 'lane' && i.state === 'archived').map(i => i.data.name).sort());
+    for (const l of a.lanes) { assert.equal(l.board, 'archived', l.name); for (const k of ['driver', 'card', 'needs']) assert.ok(k in l, `${l.name} has ${k}`); }
+  } finally { await f.done(); }
+});
+
+test('S13: a lane\'s driver is kept until a change: the same answer twice, a new one after a records change', async () => {
+  const f = await fixture();
+  try {
+    const kept = async () => Object.fromEntries((await f.get('/api/lanes?project=kestrel')).data.lanes.map(l => [l.name, { driver: l.driver, lane_type: l.lane_type, output: l.output }]));
+    const one = await kept();
+    assert.deepEqual(await kept(), one, 'nothing changed: the same driver, type and output');
+    const dir = record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'dig the seabed deeper', via: 'chat', scope: ['seabed'] } }).id;
+    record(f.pa.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'newcomer' } });
+    const two = await kept();
+    assert.ok(two.seabed.driver.sources.some(s => s.kind === 'dir' && s.id === dir), 'the records change shows in the driver');
+    assert.ok(two.newcomer?.driver, 'a new lane has its driver');
+  } finally { await f.done(); }
+});
+
 const GENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
 const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const commit = (repo, file, text, msg) => { fs.writeFileSync(path.join(repo, file), text); g(repo, 'add', file); g(repo, 'commit', '-q', '-m', msg); return g(repo, 'rev-parse', 'HEAD'); };

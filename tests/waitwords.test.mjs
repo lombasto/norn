@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { queueRun, readiness, queueSpecPath } from '../engine/lib/runs.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
-import { waitWords, firstReason, REASON_ORDER } from '../engine/lib/waitwords.mjs';
+import { waitWords, firstReason, REASON_ORDER, prFixWords } from '../engine/lib/waitwords.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const NOW = Date.parse('2026-11-19T10:00:00Z');
@@ -167,4 +167,9 @@ test('firstReason: the order of CAPACITY-UX 4.3, "+ n more" counts the rest, a r
   assert.ok(at('kept') < at('ceiling') && at('ceiling') < at('reserved') && at('reserved') < at('share'), 'the share codes sit between kept and cap');
   assert.equal(firstReason({ ready: true, terms: [] }).code, 'ready');
   assert.equal(firstReason(null), null);
+});
+
+test('pr-fix-first: a run that fixes a red open PR says so - it goes before new work', () => {
+  assert.equal(prFixWords({ number: 407, url: 'https://github.com/o/r/pull/407' }), 'fixes PR #407 (red): goes before new work');
+  assert.equal(prFixWords({ number: null }), 'fixes PR #? (red): goes before new work');
 });

@@ -123,9 +123,10 @@ export const sortLanes = rows => rows.sort((a, b) => String(b.at ?? '').localeCo
  * way (row `dropped`), never To land.
  * closure (lane) -> closure.mjs laneClosure | null (run-closure S3, laneHooks: from the records and branches.json, no git): the row's `closure`
  * { state closed | dropped | open, ready, why } for a lane whose last run ended without DONE (else null); boardOf keeps an open one in Stopped.
+ * pick (lane record, name) -> boolean: rows are built only for the lanes it takes (the strip: the lanes with a running run; the Lanes page: archived or not)
  */
-export function lanesView(st, { all = false, now = Date.now(), hbAge = null, hbLate = null, staleMs = STALE_MS, cpu = null, talked, wrote, prs = {},
-  idleH = IDLE_H, archiveDays = ARCHIVE_DAYS, landed = (_, r) => !!r.landed, merged = (_, r) => !!r.landed, path = () => null, shipped = () => null, dropped = () => null, closure = () => null, home = null } = {}) {
+export function lanesView(st, { all = false, now = Date.now(), hbAge = null, hbLate = null, staleMs = STALE_MS, cpu = null, talked, wrote, prs = {}, redPrs = null,
+  idleH = IDLE_H, archiveDays = ARCHIVE_DAYS, landed = (_, r) => !!r.landed, merged = (_, r) => !!r.landed, path = () => null, shipped = () => null, dropped = () => null, closure = () => null, home = null, pick = null } = {}) {
   const rules = new Map(laneRules(st, { now, idleH, archiveDays, landed, merged, shipped, dropped, closure, home }).map(x => [x.lane, { rule: x.rule, act: x.act, at: x.at, text: x.text }]));
   const items = Object.values(st.items);
   const strips = stripsOf(items, now), asks = asksOf(items);
@@ -137,8 +138,8 @@ export function lanesView(st, { all = false, now = Date.now(), hbAge = null, hbL
     if (newer(latest, r)) latest[r.data.lane] = r;
     if (!isMergeStage(r.data.stage) && newer(build, r)) build[r.data.lane] = r;
   }
-  const pos = Object.fromEntries(queueOf(items).map(q => [q.id, q.position]));
-  return sortLanes(items.filter(l => l.kind === 'lane' && (all || l.state === 'active' || l.state === 'parked')).map(l => {
+  const pos = Object.fromEntries(queueOf(items, {}, redPrs).map(q => [q.id, q.position]));   // redPrs: deliverables.mjs redPrLanes, the fill's order
+  return sortLanes(items.filter(l => l.kind === 'lane' && (all || l.state === 'active' || l.state === 'parked') && (!pick || pick(l, laneNameIn(l.id, home)))).map(l => {
     const name = laneNameIn(l.id, home), w = newest[name], r = latest[name] ?? (w?.state === 'withdrawn' ? w : null), ship = l.state !== 'archived' ? shipped(name, r, w) : null;
     const live = !!living[name], done = ship && !live ? ship : null, drop = !ship && !live && l.state !== 'archived' ? dropped(name) : null, over = done || drop;
     const cl = r && !live && !over && l.state !== 'archived' && r.end?.outcome !== 'done' && ['exited', 'lost', 'killed'].includes(r.state) ? closure(name) : null;

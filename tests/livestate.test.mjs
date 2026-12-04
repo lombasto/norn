@@ -9,7 +9,7 @@ import vm from 'node:vm';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createStore } from '../engine/lib/livestate.mjs';
-import { record, readEvents, parseEvents, loadState, recordsFile, RecordError } from '../engine/lib/records.mjs';
+import { record, readEvents, parseEvents, loadState, recordsFile, crewFile, RecordError } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -124,6 +124,70 @@ test('S4: folds are memoised by the versions of their logs (a change folds a NEW
     assert.deepEqual(b, (s.close(), loadState(dir)), 'the memoised fold is the fold of the file');
   } finally { s.close(); }
   assert.notEqual(loadState(dir), loadState(dir), 'closed: back to the plain read');
+});
+
+test('S5: a write in this process plans on the file and is read back at once (dirty until the next poll); no seq reused', async () => {
+  const dir = tmp(), f = recordsFile(dir, 'question');
+  ask(dir, 'one');
+  const s = createStore({ files: filesOf(dir) });
+  try {
+    await s.poll();
+    const a = ask(dir, 'two'), b = ask(dir, 'three');   // no poll between: the store still holds one event
+    assert.deepEqual([a.seq, b.seq], [2, 3], 'each write checked against the file, not the store');
+    assert.equal(Object.keys(loadState(dir).items).length, 3, 'this process reads its own writes before a poll');
+    assert.equal(s.entry(f).events.length, 1);
+    await s.poll();
+    assert.equal(s.entry(f).events.length, 3);
+    const v = loadState(dir); assert.equal(loadState(dir), v, 'polled past the writes: memoised again');
+  } finally { s.close(); }
+});
+
+// the dashboard's case: a store per project, and the machine's crew log is in each. A second entry for it took the first's place,
+// the first was never polled again and its start mark turned every memo off (dash-hotloops: each GET folded anew)
+test('S5: two stores that name one log share its entry: each polls it, the folds stay memoised, it is held until the last one closes', async () => {
+  const root = tmp(), a = path.join(root, 'a'), b = path.join(root, 'b'), crew = crewFile(a);
+  const hire = (seq, name) => JSON.stringify({ v: 1, seq, at: '2026-12-01T02:00:00Z', id: 'd1', kind: 'dwarf', ev: seq > 1 ? 'rename' : 'hire', by: 'launcher', data: { name } }) + '\n';
+  assert.equal(crewFile(b), crew, 'one crew log for both state dirs');
+  fs.mkdirSync(path.dirname(crew), { recursive: true }); fs.writeFileSync(crew, hire(1, 'One'));
+  ask(a, 'one'); ask(b, 'two');
+  const sa = createStore({ files: [...filesOf(a), crew] }), sb = createStore({ files: [...filesOf(b), crew] });
+  try {
+    await sa.poll(); await sb.poll();
+    assert.equal(sa.entry(crew), sb.entry(crew), 'one entry for the log');
+    const va = loadState(a), vb = loadState(b);
+    assert.equal(loadState(a), va, 'both stores polled: the first store\'s fold is memoised'); assert.equal(loadState(b), vb);
+    fs.appendFileSync(crew, hire(2, 'Two'));
+    assert.deepEqual((await sa.poll()).changed, [crew], 'the first store polls the shared log');
+    assert.notEqual(loadState(a), va, 'and its fold is folded anew'); assert.notEqual(loadState(b), vb, 'the other store\'s too, with no poll of its own');
+    fs.appendFileSync(crew, hire(3, 'Three'));
+    await Promise.all([sa.poll(), sb.poll()]);
+    assert.equal(readEvents(crew).length, 3, 'two polls at once read the append once');
+    sb.close();
+    assert.equal(sa.entry(crew).events, readEvents(crew), 'the other store closed: still held');
+    const v = loadState(a); assert.equal(loadState(a), v, 'and still memoised');
+  } finally { sa.close(); sb.close(); }
+  assert.notEqual(readEvents(crew), readEvents(crew), 'both closed: the plain read');
+});
+
+test('S5: a relay-only append (home a refuses b\'s answer) changes b\'s pending and conflicts through the store, no parity rebuild', async () => {
+  const homeDir = id => { const d = path.join(tmp(), 'state', 'demo'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'home.json'), JSON.stringify({ id, bare_home: 'a', cut_at: '2026-11-20T09:00:00Z' }) + '\n'); return d; };
+  const a = homeDir('a'), b = homeDir('b'), copyA = path.join(b, 'homes', 'a');
+  const q = ask(a, 'which').id;
+  fs.mkdirSync(copyA, { recursive: true }); fs.copyFileSync(recordsFile(a, 'question'), path.join(copyA, 'records.jsonl'));   // the fetch of a's log
+  const ans = record(b, { kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice: 'a', text: 'a', via: 'dashboard' } }, { now, views: false });
+  const relay = path.join(copyA, 'relay.jsonl');
+  const s = createStore({ files: [...filesOf(b), path.join(b, 'relay.jsonl'), path.join(copyA, 'records.jsonl'), relay] });
+  try {
+    await s.poll();
+    const v1 = loadState(b);
+    assert.equal(v1.pending[q].length, 1); assert.deepEqual(v1.conflicts, []);
+    fs.writeFileSync(relay, JSON.stringify({ home: 'b', seq: ans.seq, file: 'records', id: q, ev: 'answer', why: 'the role may not answer', ts: '2026-11-20T10:02:00Z' }) + '\nnot json\n');   // a's refusal, fetched; a bad line is skipped
+    assert.deepEqual((await s.poll()).changed, [], 'the broken line: the entry is broken, the lines before it stand');
+    const v2 = loadState(b);
+    assert.notEqual(v2, v1, 'the relay is a dependency of the memoised fold');
+    assert.deepEqual([v2.pending[q], v2.conflicts.map(c => [c.kind, c.home, c.id])], [undefined, [['refused', 'b', q]]]);
+    assert.deepEqual(v2, (s.close(), loadState(b)), 'the same view as the plain read');
+  } finally { s.close(); }
 });
 
 test('S4 parity: the store digest equals a plain read in a Worker after 500 appends from another process, a torn write, a shrink and a copy rewrite', async () => {
