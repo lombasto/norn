@@ -1,6 +1,6 @@
 // NORN-UI-SYNC: Settings > Sync on the dash fixture - the state block, the ledger form (the doorbell topic is write-only: never echoed),
-// the guided set up / join through the server (POST /api/sync/plan | apply, the library's syncJoin in-process via o.syncWork with a fake
-// gh), reconcile from the page, and the cross-home conflict chip on a Lanes row. Temp bare repos: one origin, one ledger remote reached under a
+// the guided set up / join through the server (POST /api/sync/plan | apply, the library's syncJoin in a worker thread via o.syncWork with a
+// fake gh), reconcile from the page, and the cross-home conflict chip on a Lanes row. Temp bare repos: one origin, one ledger remote reached under a
 // GitHub-shaped URL through git's url.<base>.insteadOf (env); two dashboards = two machines. Synthetic names only; no network, no sleeps.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,8 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
-import { syncOp } from '../engine/dash/syncwork.mjs';
-import { snap } from '../engine/lib/fsnap.mjs';
+import { syncWorker } from './helpers/sync-worker.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { syncLines } from '../engine/dash/pages/settings.mjs';
 import { conflictChips } from '../engine/dash/pages/lanes.mjs';
@@ -37,9 +36,9 @@ function remotes() {
   git(seed, 'add', '.'); git(seed, ...ident, 'commit', '-qm', 'init'); git(seed, 'remote', 'add', 'origin', origin); git(seed, 'push', '-q', 'origin', 'main');
   return { origin, ledgerRemote };
 }
-/** one machine = one dash fixture (syncOp in-process outside the request's file snapshot, as in its worker thread): kestrel's repo a clone of origin, machine.json with a ledger block (no remote), the fake gh's answer in g */
+/** one machine = one dash fixture (syncOp in a worker thread as the server runs it, tests/helpers/sync-worker.mjs): kestrel's repo a clone of origin, machine.json with a ledger block (no remote), the fake gh's answer in g */
 async function machine(w, g, extra = {}) {
-  const f = await fixture({ dash: { syncWork: (op, a) => snap.exit(() => syncOp(op, { ...a, gh: args => (args[1] === 'repos/synthetic/ledger' ? (g.priv === null ? null : `${g.priv}\n`) : args[1] === 'user' ? 'joiner-login\n' : null), openPr: () => false, ledgerOpts: { push: false, gc: false } })) }, ...extra });
+  const f = await fixture({ dash: { syncWork: syncWorker(g) }, ...extra });
   const repo = f.pa.root;
   record(f.pa.state, { kind: 'run', ev: 'end', id: 'RUN-2', by: 'launcher', data: { exit: 0, outcome: 'done' } });   // the fixture's running run: a cut refuses one
   git(repo, 'init', '-q', '-b', 'main'); git(repo, 'remote', 'add', 'origin', w.origin); git(repo, 'fetch', '-q', 'origin'); git(repo, 'reset', '-q', 'origin/main');
