@@ -19,6 +19,7 @@ import { mergeWtPath } from '../engine/lib/mergewt.mjs';
 import { briefMarker } from '../engine/lib/mergebrief.mjs';
 import { queueRun } from '../engine/lib/runs.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { checksAnswer } from './helpers/gh-checks.mjs';
 
 test.after(cleanTmp);
 const fwd = p => String(p).replace(/\\/g, '/');
@@ -31,6 +32,7 @@ const ghGit = () => makeGit((repo, args, env, input) => (args[0] === 'remote' &&
 function fakeGh() {
   let n = 40; const prs = new Map();
   const gh = args => {
+    const k = checksAnswer(args); if (k) return k;   // land-waits-for-checks: no required check
     const opt = k => args[args.indexOf(k) + 1];
     if (args[1] === 'list') return { code: 0, out: JSON.stringify(prs.has(opt('--head')) ? [prs.get(opt('--head'))] : []), err: '' };
     if (args[1] === 'create') { const pr = { url: `https://github.com/o/r/pull/${++n}`, number: n }; prs.set(opt('--head'), pr); return { code: 0, out: pr.url + '\n', err: '' }; }
