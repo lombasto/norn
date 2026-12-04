@@ -2,6 +2,7 @@
 // RUN-599 and the stage came back as RUN-609 on claude-opus-5-5 medium): a stage queued again keeps the model / effort / agent it was
 // given (model_from on the record), norn requeue carries them, and a queue on the policy default says so in words. Temp state + the
 // fake executor (never a live state).
+// reads: engine/lib/after.mjs, engine/lib/launchpolicy.mjs, engine/lib/executors.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
