@@ -289,7 +289,7 @@ test('dashboard on a fresh project: Settings offers the profiles (fill-in only);
     assert.match(set, /data-act="set-profile"/);
     assert.match(set, /data-set-level="basic"/); assert.match(set, /data-set-level="all"/);
     for (const k of BASIC_KEYS) assert.match(set, new RegExp(`id="set-${k.replace(/\./g, '\\.')}"[^>]*data-basic="1"`), `basic row ${k}`);
-    assert.doesNotMatch(set, /id="set-cacheR_per_pct"[^>]*data-basic="1"/);
+    assert.doesNotMatch(set, /id="set-usd_per_pct"[^>]*data-basic="1"/);
     // Overview: no records yet, so the first-task box with the caps in force
     const ov = await get('/api/strip?project=my-app');
     assert.deepEqual(ov.first_run, { project: 'my-app', lane: 'first', caps: { max_claude_workers: 1, max_codex: 0, weekly_stop_pct: 50, usage_rate_cap_pct_per_h: 0.3 } });
