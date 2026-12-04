@@ -133,9 +133,8 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
   }
   const world = laneWorld(state, { now, policy: lanePolicy(project.policy), ...(roadmap === undefined ? {} : { roadmap }) });
   const mine = w => lanesState(w).filter(s => lanes.has(s.lane) && s.home === home);
-  // the stages the roadmap leaves a lane are derived through git (roadmap.mjs buildTree): asked only when a lane is due but for them.
-  // A tree that does not build leaves the roadmap unread: no lane reads finished, none is archived
-  const left = () => { try { return roadmapLeft(itemsOf(buildTree({ stateDir: state, project })), home); } catch { return null; } };
+  // the stages the roadmap leaves a lane are derived through git (roadmap.mjs buildTree): asked only when a lane is due but for them
+  const left = () => { try { return roadmapLeft(itemsOf(buildTree({ stateDir: state, project })), home); } catch { return null; /* a tree that does not build leaves the roadmap unread: no lane reads finished, none is archived */ } };
   if (world.roadmap === null && mine({ ...world, roadmap: {} }).some(s => tickArchives(s, now))) world.roadmap = left();
   const rows = mine(world), due = rows.filter(s => tickArchives(s, now));
   const workHeld = name => {
