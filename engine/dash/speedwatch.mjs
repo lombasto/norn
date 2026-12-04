@@ -81,7 +81,7 @@ export function speedwatch(o = {}) {
     else if (r.ev === 'waive') waived.set(r.budget, Date.parse(r.until)); } })
     .catch(e => { if (e.code !== 'ENOENT') readError = String(e.message).slice(0, 200); }) : Promise.resolve();   // no file: no breach yet; else /api/speed says the read failed
 
-  // a stall: the loop max since the last check is over stallMs; it names the requests in flight then (one of them blocked the loop, or
+  // a stall: the loop ran late past stallMs since the last check; it names the requests in flight then (one of them blocked the loop, or
   // the box starved this process). Read on every request's start and end and each minute. Per check, not per minute: against the
   // minute's max a shorter stall later in the minute was never a row (RUN-b-1629). Not a second ELD histogram reset at each check: a
   // reset drops its next sample, and a request's check comes just before its handler blocks, so that stall was lost; a 10 ms tick of
