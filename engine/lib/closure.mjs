@@ -285,11 +285,11 @@ export function laneSays(lane, ctx = {}) {
   return out('finished', 'finished', 'owner', last.id);
 }
 
-// another home's lane (laneClosure): never ready; its words say where it is and the runs this home knows of it (typed a/x here)
+// another home's lane (laneClosure): never nothing_lost here; its words say where it is and the runs this home knows of it (typed a/x here)
 function awayClosure(name, home, runs, live) {
   const n = {}; for (const r of runs) { const k = isLive(r, live) ? (r.state === 'running' ? 'running' : 'queued') : ENDED.includes(r.state) ? 'ended' : null; if (k) n[k] = (n[k] || 0) + 1; }
   const known = ['running', 'queued', 'ended'].filter(k => n[k]).map(k => `${plural(n[k], 'run')} ${k}`).join(', ');
-  return { lane: name, branch: null, worktree: null, run: null, runs: [], live: runs.find(r => isLive(r, live))?.id ?? null, ready: false,
+  return { lane: name, branch: null, worktree: null, run: null, runs: [], live: runs.find(r => isLive(r, live))?.id ?? null, nothing_lost: false,
     why: [`a lane of home ${home}: it runs there, and archiving it is that home's act`], state: 'open', only_review: false, mark: null, words: `at home ${home}${known ? `: ${known}` : ''}`, cell_state: 'away' };
 }
 

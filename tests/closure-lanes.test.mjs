@@ -61,9 +61,9 @@ test('a lane of another home is never ready here: with a queued run, with no run
   for (const [items, words] of [[{ 'L:a/y': away, 'RUN-b-2': q }, 'at home a: 1 run queued'], [{ 'L:a/y': away }, 'at home a'], [{ 'L:a/y': away, 'RUN-b-3': e }, 'at home a: 1 run ended']]) {
     for (const n of [away, 'a/y']) {
       const c = cl(items, n);
-      assert.equal(c.ready, false, words); assert.notEqual(c.words, 'ready for archive'); assert.equal(c.words, words); assert.equal(c.state, 'open');
+      assert.equal(c.nothing_lost, false, words); assert.equal('ready' in c, false); assert.equal(c.words, words); assert.equal(c.state, 'open');
     }
   }
   const mine = cl({ 'L:b/e': own }, own);
-  assert.equal(mine.ready, true); assert.equal(mine.words, 'ready for archive');
+  assert.equal(mine.nothing_lost, true); assert.equal(mine.words, null);   // lane-words 4909f4d2: no 'ready for archive' words
 });
