@@ -20,6 +20,7 @@ count. Everything else (ends, questions, directives, stalls, rulings, dispatch) 
 - ESCALATE when the minor facts themselves need the full controller (a run that vanished with no end, a queued stage the guard
   band now holds that must be re-planned, a deliverable row that needs a ruling): end your line with `MAJOR NEEDED: <what, ids>`;
   the gate then wakes the full check-in next. Items the last full check-in already saw are not a reason to escalate.
+- A stage to be queued again keeps its model: name `META requeue RUN-n`, or the earlier run's `--model` / `--effort`, in that line.
 
 ## 3. Never
 - dispatch (`META run`), write a brief, rule, record a decision / question, review runs, supersede / withdraw records;

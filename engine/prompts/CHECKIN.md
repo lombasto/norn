@@ -130,6 +130,7 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   - it needs other conditions: `META requeue RUN-n --after "<conditions>|none" --why DEC-n` (same args, the old run withdrawn,
     every queued run waiting on it rewired onto the new one - one verb, never stop + a hand re-queue of the chain);
   - it is obsolete or a duplicate: `META stop RUN-n --why DEC-n` (a QUEUED run only).
+  - a stage withdrawn and queued again keeps its model: `META requeue` while queued; else `META run` with the earlier run's `--model` / `--effort`, never your own.
 - `META run` refuses (exit 3) a second queued / running run of the same lane + stage + round; resume one with `--parent RUN-n`.
 - A RUNNING run is never yours to stop (a kill stays owner / controller): rule it, and record an owner question if it must die.
 
