@@ -8,6 +8,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { record } from '../engine/lib/records.mjs';
 import { heldEntry } from '../engine/lib/livestate.mjs';
+import { readingFile } from '../engine/lib/status.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -130,7 +131,7 @@ test('stream: "all" watches every project; unknown project 404; the page no long
   } finally { c.close(); await f.done(); }
 });
 
-test('stream: a change the tabs show that is not a record (ledger, STATUS.md) arrives as one coalesced derived event', async () => {
+test('stream: a change the tabs show that is not a record (ledger, the account usage reading) arrives as one coalesced derived event', async () => {
   const f = await fixture({ dash: DASH });
   await booted(f);
   const c = sse(`${f.url}/api/stream?project=kestrel`);
@@ -138,7 +139,7 @@ test('stream: a change the tabs show that is not a record (ledger, STATUS.md) ar
     await c.wait(x => x.events.some(e => e.event === 'hello'));
     await settle(250);
     assert.equal(c.events.filter(e => e.event === 'derived').length, 0, 'nothing changed -> no derived event');
-    fs.appendFileSync(f.pa.ledger, 'p31\n'); fs.appendFileSync(path.join(f.pa.state, 'STATUS.md'), 'RATE_OK=1\n');
+    fs.appendFileSync(f.pa.ledger, 'p31\n'); fs.appendFileSync(readingFile(path.dirname(f.pa.state)), '\n');
     await c.wait(x => x.events.some(e => e.event === 'derived'));
     await settle(250);
     assert.equal(c.events.filter(e => e.event === 'derived').length, 1, 'two file changes in one window -> one event');

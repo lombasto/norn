@@ -7,7 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { parseStatus } from '../engine/dash/server.mjs';
 import { parseReset } from '../engine/lib/cost.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -16,9 +15,7 @@ import { HERE, ENGINE, FIX, SID, CSID, budget0, walkFiles, projectFile, fixture 
 import { GROK } from './helpers/command-matrix.mjs';
 
 
-test('status and reset use file values and local calendar time', () => {
-  const s = parseStatus('- since CALIB x: 0.61 % over 0.3 h = 1.98 %/h vs cap 0.43 -> OVER CAP\n- estimated weekly now ~54.6 %\nRATE_OK=0');
-  assert.equal(s.rate, 1.98); assert.equal(s.cap, 0.43); assert.equal(s.weekly, 54.6); assert.equal(s.rateOK, false);
+test('reset uses the file value and local calendar time', () => {
   assert.equal(new Date(parseReset(budget0.reset)).getHours(), 8);
   assert.equal(parseReset('nonsense'), null);
 });
@@ -102,7 +99,7 @@ test('each tab has a data endpoint from records / runs / transcripts', async () 
   } finally { await f.done(); }
 });
 
-test('usage falls back to the STATUS.md estimate when live usage is stale', async () => {
+test('usage reads the account reading when live usage is stale', async () => {
   const f = await fixture();
   try {
     fs.writeFileSync(path.join(f.root, 'live-usage.json'), JSON.stringify({ seven_day_pct: 10, at_utc: '2026-01-01T00:00:00Z' }));
