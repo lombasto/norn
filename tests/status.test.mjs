@@ -371,7 +371,8 @@ test('status: no usage calibration = no transcript read (no usage-cache written)
   assert.ok(!fs.existsSync(cacheFile), 'no transcript scan: the usage cache is not even created');
 });
 
-// lane-words S1: STATUS's lane lines - one a lane that is not archived, closure.mjs laneSays (the same words as the Lanes row)
+// STATUS's lane lines - one a lane of this home that is not archived, lanestate.mjs stateLine (the same words as the Lanes row) over the
+// digest's queued rows and the derived roadmap items
 test("status: ## Lanes says per open lane whether it runs, why not, and who moves it next (the digest's queue rows, the roadmap)", () => {
   const t = tmp('meta-status-lanes-'), state = path.join(t, 'state', 'p');
   fs.mkdirSync(state, { recursive: true });
@@ -382,17 +383,20 @@ test("status: ## Lanes says per open lane whether it runs, why not, and who move
   const q = record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'held', stage: 'S2', brief: 'b' } }).id;
   const s = start('stop', 'S1'); record(state, { kind: 'run', ev: 'end', id: s, by: 'launcher', data: { exit: 0, outcome: 'stopped', why: 'budget review' } });
   const d = start('done', 'S1'); record(state, { kind: 'run', ev: 'end', id: d, by: 'launcher', data: { exit: 0, outcome: 'done' } });
-  fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: new Date().toISOString(), main: 'main', refs: [], worktrees: [], prs: [], runs: { [d]: { own: 0, on_main: 'none' } } }));
+  fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: new Date().toISOString(), main: 'main', refs: [], worktrees: [], prs: [], runs: { [d]: { own: 0, on_main: 'none' }, [s]: { own: 0, on_main: 'none' } } }));
   const digest = { project: 'p', at: new Date().toISOString(), window_h: 24, counts: {}, sections: { finished: [], questions: [], ended: [], directives: [],
     queued: [{ id: q, lane: 'held', stage: 'S2', not_before: null, after: [], inputs: [], ready: false, terms: ['usage: RATE_OK=0'] }] } };
   const text = r => buildStatus({ state, project: 'p', budget: {}, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(state, 'uc.json'), digest, ...r }).text;
   const lines = text({ roadmap: [] }).split('\r\n'), at = lines.indexOf('## Lanes (is it running; if not, why, and who moves it next)');
   assert.ok(at > 0, 'the section is there');
   assert.deepEqual(lines.slice(at + 1, at + 4).sort(), [
-    `- done: finished - you move it next`,
-    `- held: parked: ${q} queued, held by the usage rate cap - Norn resumes it by itself`,
-    `- stop: ${s} stopped: budget review; waits for the controller's ruling - the controller moves it next`]);
+    `- done: Finished: S1 done (${d}), no commit - you move it next`,
+    `- held: Queued: ${q} (stage S2), held by the usage rate cap - Norn resumes it by itself`,
+    `- stop: ${s} stopped: budget review; it made no commit; waits for the controller's ruling - the controller moves it next`]);
   assert.equal(lines[at + 4], '', 'the archived lane has no line');
-  // the roadmap not read (no tree): the DONE lane is not finished - the controller sees why
-  assert.match(text({}), /^- done: idle: S1 made no commit; next stage unknown \(the roadmap is not read yet\) - the controller moves it next$/m);
+  // an open roadmap item linked to the lane (roadmapLeft): its next stage waits for the controller, never Finished
+  assert.ok(text({ roadmap: [{ id: 'RM-4', status: 'building', links: ['lane:done'], stages: [] }] }).split('\r\n')
+    .includes(`- done: Awaiting queue assignment by the controller: the next stage of RM-4; S1 done (${d}), no commit - the controller moves it next`));
+  // no digest: the fill walk's rows are not read, and the queued lane says so
+  assert.ok(text({ digest: null, roadmap: [] }).split('\r\n').includes(`- held: Queued: ${q} (stage S2), the fill walk is not read yet - Norn resumes it by itself`));
 });
