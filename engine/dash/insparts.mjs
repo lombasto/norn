@@ -1,26 +1,39 @@
 // META-UX-BUILD S1: the Instructions view in parts - the first answer is a small summary (the lists' counts, no list); each list is
 // its own part (GET /api/instructions?part=<name>), capped at what the page shows + its full count. Shared by the server (it cuts
 // the parts from the cached view) and the page (the ladder's column order and caps). Pure, no I/O: the browser loads it too.
-export const INS_PARTS = ['files', 'rules', 'findings', 'hints', 'suggest'];
+export const INS_PARTS = ['files', 'rules', 'findings', 'hints', 'suggest', 'items'];
 // suggest 30 = the Tighten list's length; ladder 40 cards per state column; advisories 60 lines per group (the ladder's findings);
 // hints / findings: the first 60 / 120 (the Guard lists every finding)
-export const INS_CAPS = { suggest: 30, hints: 60, findings: 120, ladder: 40, advisories: 60 };
+// context-breakdown S2: items 300 per role (the part of one role, ?part=items&role=<role>)
+export const INS_CAPS = { suggest: 30, hints: 60, findings: 120, ladder: 40, advisories: 60, items: 300 };
 const LISTS = ['rows', 'hints', 'suggest', 'findings', 'rules', 'evidence'];
 // the ladder's column order (most homes / repeats / newest fired / newest retired first)
 export const LADDER_ORDER = { prose: (a, b) => b.homes.length - a.homes.length, repeated: (a, b) => b.repeats - a.repeats,
   enforced: (a, b) => String(b.fired?.at ?? '').localeCompare(String(a.fired?.at ?? '')), retired: (a, b) => String(b.retired_at ?? '').localeCompare(String(a.retired_at ?? '')) };
 export const LADDER_STATES = Object.keys(LADDER_ORDER);
 
+// context-breakdown S2: the summary keeps each role's categories and its item COUNT; the items (with source and "loaded in N of M") are the
+// part `items`, one role at a time, so the first answer stays small however many skills, tools and servers a role loads
+const slimMeasured = m => {
+  if (!m) return m;
+  const { items: _i, ...rest } = m;
+  return { ...rest, parts: Object.fromEntries(Object.entries(m.parts || {}).map(([k, s]) => [k, { ...s, items_n: m.items?.[k]?.n ?? 0, parts: (s.parts || []).map(({ items, ...p }) => ({ ...p, n: (items || []).length })) }])) };
+};
 /** the view without its lists + { counts: { files, hints, suggest, findings, rules, advisories } } */
 export function insSummary(v) {
   const out = Object.fromEntries(Object.entries(v).filter(([k]) => !LISTS.includes(k)));
+  if (out.measured) out.measured = slimMeasured(out.measured);
   out.counts = { files: (v.rows || []).length, hints: (v.hints || []).length, suggest: (v.suggest || []).length, findings: (v.findings || []).length,
     rules: (v.rules?.rules || []).length, advisories: (v.rules?.advisories || []).length };
   return out;
 }
 
-/** one part of the view, capped; throws on an unknown name */
-export function insPart(v, name) {
+/** one part of the view, capped; throws on an unknown name. items: o.role (a measured role key) -> { items_<role>: { role, runs, n, items } } */
+export function insPart(v, name, { role = null } = {}) {
+  if (name === 'items') {
+    const x = v.measured?.items?.[role] || { runs: 0, n: 0, items: [] };
+    return { [`items_${role}`]: { role, runs: x.runs, n: x.n, items: (x.items || []).slice(0, INS_CAPS.items) } };
+  }
   if (name === 'files') return { rows: v.rows || [] };
   if (name === 'suggest') return { suggest: (v.suggest || []).slice(0, INS_CAPS.suggest), suggest_n: (v.suggest || []).length };
   if (name === 'hints') return { hints: (v.hints || []).slice(0, INS_CAPS.hints), hints_n: (v.hints || []).length };
@@ -43,7 +56,9 @@ export function insPart(v, name) {
 export const CONTEXT_SUBS = [['role', 'Per role'], ['file', 'Per file'], ['growth', 'Growth'], ['checkins', 'Check-ins per day']];
 /** the parts each Context view loads beyond the summary (checks = the page one link away, not a sub-view) */
 // META-UX-BUILD S5: hints and suggest (Tighten) are Slop rows now - the checks page no longer loads them
-export const contextParts = sub => (sub === 'file' ? ['files'] : sub === 'checks' ? INS_PARTS.filter(k => k !== 'hints' && k !== 'suggest') : []);
+// context-breakdown S2: Per role loads each drawn role's items part; the name carries its query (the loader asks for &part=<name>)
+export const ITEM_ROLES = ['chat', 'checkin', 'worker', 'merge'];
+export const contextParts = sub => (sub === 'file' ? ['files'] : sub === 'checks' ? INS_PARTS.filter(k => !['hints', 'suggest', 'items'].includes(k)) : sub === 'role' ? ITEM_ROLES.map(r => `items&role=${r}`) : []);
 const tk = n => (!Number.isFinite(n) ? '-' : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
 // Per file: which files to look at first, and what to do about each. A file's cost per day = its standing tokens x its loads per day
 // (the file map's measure); its problems = what the checks found. Advice is plain: one line per problem, the worst first.
@@ -85,6 +100,11 @@ export function contextNumbers(v) {
     { n: tk(v.total), label: `tokens loaded today by ${v.sessions ?? 0} sessions${each ? ` (${tk(Math.round(each))} each)` : ''}`, ...loadMark(each) },
     pct === null ? { n: '-', label: 'check-in load: no trend yet' } : { n: `${pct > 0 ? '+' : ''}${pct} %`, label: `check-in load since ${pts[0].day}`, mark: pct < 0 ? 'shrinking' : pct > 0 ? 'growing' : 'flat', cls: pct < 0 ? 'ok' : pct > 0 ? 'warn' : 'idle' }];
 }
+/** a part of turn 1 in words: whole per cent, under 1 % "<1 %", no total "" */
+export const pctOf = (n, total) => { if (!(total > 0)) return ''; const p = 100 * (n || 0) / total; return p > 0 && p < 1 ? '<1 %' : `${Math.round(p)} %`; };
+// context-breakdown S1: in a fixed category (standing.mjs PARTS ours: false, the harness base) a launch switch still drops a tool schema
+// (--tools / --disallowedTools) or a deferred built-in tool; the system prompt, the identity, a message block, the rest (prompt parts): none
+export const switchDrops = item => item?.kind === 'tool' || item?.kind === 'deferred tool';
 /**
  * the skills list and each MCP server as one Per file row, from the measured first request of each role (standing.mjs parts: no file
  * to open, so Norn knows their load only where a session was measured) -> [{ key, name, kind: skills | mcp, tokens (the most one role
@@ -94,7 +114,7 @@ export function measuredRows(m) {
   const by = new Map();
   const put = (key, name, kind, role, n) => { if (!(n > 0)) return; const x = by.get(key) || { key, name, kind, per: {} }; x.per[role] = (x.per[role] || 0) + n; by.set(key, x); };
   for (const [role, s] of Object.entries(m?.parts || {})) for (const p of s?.parts || []) {
-    if (p.key === 'mcp') for (const it of p.items || []) { const srv = /^mcp__/.test(it.name) ? it.name.split('__')[1] : null; put(srv ? `mcp:${srv}` : 'mcp', srv ? `MCP server ${srv}` : 'MCP server instructions', 'mcp', role, it.tokens); }
+    if (p.key === 'mcp') for (const [srv, n] of Object.entries(p.servers || {})) put(srv ? `mcp:${srv}` : 'mcp', srv ? `MCP server ${srv}` : 'MCP server instructions', 'mcp', role, n);
     else if (p.key === 'skills' || p.key === 'plugins') put(p.key, p.key === 'skills' ? 'skills list (descriptions)' : 'plugins (their skills)', 'skills', role, p.tokens);
   }
   return [...by.values()].map(({ per, ...x }) => ({ ...x, tokens: Math.max(...Object.values(per)), roles: Object.keys(per) })).sort((a, b) => b.tokens - a.tokens);
