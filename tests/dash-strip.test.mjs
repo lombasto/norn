@@ -194,7 +194,7 @@ test('headcount.outside is never a bare null: the listing off in a test, not sam
 
 // norn-version S1: /api/strip's `version` is the code the dashboard runs (read at its start), the checkout's HEAD read once per
 // interval off the request path; a newer HEAD on disk is `update` ("restart to run <sha>") until a restart reads it
-const gitT = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const gitT = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 test('the strip carries the running version; a newer checkout on disk is marked update with its sha', async () => {
   const d = mkTmp('meta-strip-ver-'); fs.mkdirSync(path.join(d, 'engine')); fs.writeFileSync(path.join(d, 'engine', 'VERSION'), '0.7.0\n');
   gitT(d, 'init', '-q'); gitT(d, 'add', '-A'); gitT(d, 'commit', '-qm', 'one');

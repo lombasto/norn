@@ -11,7 +11,7 @@ import { nornVersion, diskSha, sameSha, NORN_ROOT } from '../engine/lib/version.
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
-const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const checkout = (v = '1.2.3') => { const d = mkTmp('meta-version-'); fs.mkdirSync(path.join(d, 'engine')); fs.writeFileSync(path.join(d, 'engine', 'VERSION'), v + '\n');
   git(d, 'init', '-q'); git(d, 'add', '-A'); git(d, 'commit', '-qm', 'one'); return d; };
 
