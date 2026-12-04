@@ -1629,7 +1629,7 @@ Machine:
   norn remote                      reach the dashboard from your phone (Tailscale Serve): setup prints, --apply runs
   norn executors                   which executors are detected (--caps)
   norn models                      the models each harness offers this login, live (refresh: ask the CLIs now)
-  norn context probe               what each launch switch takes off turn 1 on this Claude Code version (20 Haiku launches)
+  norn context probe               what each launch switch takes off turn 1 on this Claude Code version (21 Haiku launches)
   norn ledger                      the git-backed ledger of the state
   norn version                     this Norn's version, HEAD sha and commit date (also: norn --version)
 
@@ -3360,7 +3360,7 @@ function modelsCmd(argv, env, out, err) {
 }
 
 // ---------- context-breakdown S4: norn context probe - the launch switches of PLAN 4.1 measured on this PC's Claude Code ----------
-const CONTEXT_USAGE = 'usage: norn context probe [--cwd D] [--exe F] [--project P | --state D] [--machine F] [--json]    (20 one-word Claude Code launches on Haiku, '
+const CONTEXT_USAGE = 'usage: norn context probe [--cwd D] [--exe F] [--project P | --state D] [--machine F] [--json]    (21 one-word Claude Code launches on Haiku, '
   + 'no session kept, about $0.03: what each switch of the launch policy takes off turn 1 on this CLI version; writes <state home>/context-probe.json. '
   + '--cwd: the folder the launches start in (default the project root, else this folder); --exe: the claude CLI (default machine.json claude.exe))';
 function contextCmd(argv, env, out, err) {

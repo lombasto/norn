@@ -208,6 +208,9 @@ test('norn doctor rows: a project whose worker profile is lean names the skills 
   const lines = profileDoctorLines({ ...p, policy: { launch: { roles: { worker: 'lean' }, profiles: { lean: { skills: false } } } } }, { home });
   assert.ok(lines.some(l => /kestrel-tests/.test(l) && /kestrel-implementer\.md/.test(l)), lines.join('\n'));
   assert.ok(lines.some(l => /mcp__claude_ai_Docs/.test(l) && /task-x\.md/.test(l)), lines.join('\n'));
+  // a switch without effect (a plugin's skill in skills_off) is named for a full role too: its items apply
+  const ns = profileDoctorLines({ ...p, policy: { launch: { items: { merge: { skills_off: ['otter:brainstorm'] } } } } }, { home });
+  assert.ok(ns.some(l => l.startsWith('kestrel: no switch: role merge skills_off otter:brainstorm - ')), ns.join('\n'));
 });
 
 test('lean without the user setup: a user-level agent goes inline (--agents), a project agent stays on its own; full is untouched', async () => {
