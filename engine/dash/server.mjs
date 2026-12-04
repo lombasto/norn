@@ -163,12 +163,13 @@ export function parseStatus(text) {
   return { rate: number(rate?.[1]), cap: number(rate?.[2]), weekly: number(weekly?.[1]), rateOK: gate ? gate[1] === '1' : null };
 }
 
-function run(exe, args, { input, timeout = 25000, ...o } = {}) {
+function run(exe, args, { input, timeout = 25000, kids, ...o } = {}) {
   return new Promise((resolve, reject) => {
     let child, stdout = '', stderr = '', settled = false;
     const finish = (e, v) => { if (settled) return; settled = true; clearTimeout(timer); e ? reject(e) : resolve(v); };
     const timer = setTimeout(() => { try { child?.kill('SIGKILL'); } catch { /* gone */ } finish(fail(504, 'Child process timed out')); }, timeout);
     try { child = spawn(exe, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], ...o }); } catch (e) { finish(e); return; }
+    kids?.add(child); child.on('close', () => kids?.delete(child));
     child.stdout.on('data', b => { stdout += b.toString('utf8'); });
     child.stderr.on('data', b => { stderr = (stderr + b.toString('utf8')).slice(-16000); });
     child.on('error', finish); child.stdin.on('error', () => {});
@@ -284,16 +285,25 @@ export function createDashboard(o) {
   // memoised by their versions (loadState), so a GET reads no log. Polled by every GET (a write is read back at once), by the
   // stream hub's 1 s poll, and with no hub by its own 1 s timer; rebuilt when the homes listing changes (a new home's files to follow)
   const RECORD_FILES = [...new Set(Object.values(KINDS).map(k => k.file || 'records'))];
+  // CI-47296009694: what reads or writes under a state dir outside a request - a store poll, a refresher step, the refresher's children
+  // (`norn deliverables --state` writes its cache there; plan, road, git) - is tracked: close() starts none more, awaits the reads and
+  // kills and awaits the children. One left running held the dir open on Windows, and the fixture's rmSync of it failed EPERM.
+  let closing = false;
+  const inflight = new Set(), track = pr => { const d = () => inflight.delete(pr); inflight.add(pr); pr.then(d, d); return pr; };
+  const kids = new Set(), kid = (exe, args, opt) => (closing ? Promise.reject(fail(503, 'The dashboard is closing')) : run(exe, args, { ...opt, kids }));
   const stores = new Map();   // p.state -> { store, homes (the listing it follows), polled (ms) }
   const logsOf = (p, hs) => [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), crewFile(p.state), path.join(p.state, 'relay.jsonl'),
     ...hs.flatMap(h => [...[...RECORD_FILES, 'relay'].map(f => path.join(p.state, 'homes', h, f + '.jsonl')), ...RECORD_FILES.map(f => path.join(p.state, 'homes', h, 'copy', f + '.jsonl'))])];
   async function storeOf(p) {
     const hs = (await fs.promises.readdir(path.join(p.state, 'homes'), { withFileTypes: true }).catch(() => [])).filter(d => d.isDirectory() && HOME_RE.test(d.name)).map(d => d.name).sort().join(',');
     let c = stores.get(p.state);
+    // closing: a store built now would follow logs no close() ends, so none is - but the answer in flight is still finished (CI-47307635360:
+    // a 503 here failed the GET the restart had to finish): it reads the store it has (closed, it reads nothing: the fold reads the files) or an empty one
+    if (closing) return c ?? { store: createStore() };
     if (c?.homes !== hs) { c?.store.close(); c = { store: createStore({ files: logsOf(p, hs ? hs.split(',') : []) }), homes: hs, polled: 0 }; stores.set(p.state, c); }
     return c;
   }
-  const pollStore = async p => { const c = await storeOf(p); c.polled = Date.now(); await c.store.poll(); return c.store; };
+  const pollStore = p => track((async () => { const c = await storeOf(p); c.polled = Date.now(); await c.store.poll(); return c.store; })());
   const storeTimer = setInterval(() => { for (const p of projects) if (Date.now() - (stores.get(p.state)?.polled ?? 0) >= 1000) pollStore(p).then(() => rmAppended(p)).catch(() => { /* the next poll retries */ }); }, 1000);
   storeTimer.unref?.();
   for (const p of projects) pollStore(p).catch(() => { /* the timer retries */ });   // the stores at start
@@ -313,7 +323,7 @@ export function createDashboard(o) {
     }
     return out;
   }
-  const parityTimer = setInterval(() => parity().catch(() => { /* a failed check (a worker error) retries at the next */ }), o.parityMs ?? 600000); parityTimer.unref?.();
+  const parityTimer = setInterval(() => track(parity()).catch(() => { /* a failed check (a worker error) retries at the next */ }), o.parityMs ?? 600000); parityTimer.unref?.();
   // the records fold outside a request (the feed head asks every poll): the store's memoised fold
   const stCached = p => snap.getStore()?.folds.get(p.state) ?? loadState(p.state);
   // lanes-speed: the fold's lane index (laneindex.mjs), built once per fold - safe because an append folds a NEW object (never edited)
@@ -605,7 +615,7 @@ export function createDashboard(o) {
   // read once per root, by the refresher: a GET before its answer links nothing) and the Docs key of each path the Inbox texts name that the Docs reader can show (a scan row or a project doc)
   const repoOf = new Map();
   const repoSlug = p => repoOf.get(p.root) ?? null;
-  const repoRead = p => { if (!repoOf.has(p.root)) repoOf.set(p.root, new Promise(r => execFile('git', ['-C', p.root || '.', 'remote', 'get-url', 'origin'], { timeout: 5000, windowsHide: true }, (e, out) => r(e ? null : githubRepo(String(out).trim()))))); };
+  const repoRead = p => { if (!repoOf.has(p.root)) repoOf.set(p.root, kid('git', ['-C', p.root || '.', 'remote', 'get-url', 'origin'], { timeout: 5000 }).then(out => githubRepo(String(out).trim()), () => null)); };
   async function proseOf(p, items) {
     const home = homeIdOf(p.state)?.id, lanes = Object.values((await stAsync(p)).items).filter(i => i.kind === 'lane').map(i => laneNameIn(i.id, home));
     const texts = items.flatMap(i => [i.body, i.title, i.why, i.answer?.text, i.recommend?.why, i.file && `\`${i.file}\``, i.card?.why, ...(i.options || []).flatMap(o => [o.text ?? o.t, o.cost ?? o.c])]).filter(x => typeof x === 'string');
@@ -1011,7 +1021,7 @@ export function createDashboard(o) {
     let c = dlv.get(p.name);
     if (!c) { c = { at: 0, val: null, busy: null }; dlv.set(p.name, c); }
     if (!c.busy && Date.now() - c.at > (o.deliverablesTtlMs ?? 60000)) {
-      c.busy = (p.file ? run(process.execPath, [META_CLI, 'deliverables', '--json', '--all', '--project', p.file, '--state', p.state], { timeout: 120000 }).then(s => JSON.parse(s)) : Promise.resolve({ rows: [] }))
+      c.busy = (p.file ? kid(process.execPath, [META_CLI, 'deliverables', '--json', '--all', '--project', p.file, '--state', p.state], { timeout: 120000 }).then(s => JSON.parse(s)) : Promise.resolve({ rows: [] }))
         .catch(e => ({ rows: [], error: 'deliverables: ' + String(e.message).slice(0, 300) }))
         .then(v => { c.val = { ...v, rows: (v.rows || []).map(r => ({ ...r, project: p.name })) }; c.sig = hash(JSON.stringify([c.val.rows, c.val.error ?? null])); c.at = Date.now(); c.busy = null; return c.val; });
     }
@@ -1031,7 +1041,7 @@ export function createDashboard(o) {
     return c.val ? { ...c.val, pending: false } : { project: p.name, pending: true }; };
   function refreshPlan(p, c, basis) {
     c.basis = basis;
-    c.busy = run(process.execPath, [META_CLI, 'plan', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state, ...(o.budgetFile ? ['--budget', o.budgetFile] : [])], { timeout: 120000 }).then(s => JSON.parse(s))
+    c.busy = kid(process.execPath, [META_CLI, 'plan', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state, ...(o.budgetFile ? ['--budget', o.budgetFile] : [])], { timeout: 120000 }).then(s => JSON.parse(s))
         .catch(e => ({ error: String(e.message).slice(0, 300) }))
         .then(v => { c.val = { ...v, project: p.name }; c.at = Date.now(); c.busy = null; c.hash = hash(JSON.stringify({ ...v, now: null })); return c.val; });
   }
@@ -1065,7 +1075,7 @@ export function createDashboard(o) {
     const c = rmEntry(p);
     if (c.busy && c.want === s) return c.busy;
     c.want = s;
-    c.busy = (c.busy || Promise.resolve()).then(() => run(process.execPath, [META_CLI, 'road', 'show', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state], { timeout: 120000 }))
+    c.busy = (c.busy || Promise.resolve()).then(() => kid(process.execPath, [META_CLI, 'road', 'show', '--json', ...(p.file ? ['--project', p.file] : []), '--state', p.state], { timeout: 120000 }))
         .then(out => JSON.parse(out), e => ({ project: p.name, themes: [], unplaced: [], counts: { items: 0, past: 0, present: 0, future: 0, live: 0, drift: 0, claimed: 0, idle: 0, gone: 0, unplaced: 0 }, error: 'roadmap: ' + String(e.message).slice(0, 300) }))
         .then(v => { c.val = { ...v, project: p.name }; c.sig = s; c.git = g; c.at = Date.now(); c.hash = hash(JSON.stringify({ ...v, generated: null })); if (c.want === s) c.busy = null; c.land(c.val); return c.val; });
     return c.busy;
@@ -1354,9 +1364,9 @@ export function createDashboard(o) {
       async () => { const c = plans.get(p.name); if (!c || c.busy) return; const basis = await rmSig(p) + '#' + await gitSig(p); if (!c.at || (c.basis !== basis && Date.now() - c.at > (o.planTtlMs ?? 30000))) refreshPlan(p, c, basis); },
       () => { if (ins.has(p.name)) insCache(p); }]) { if (closing) return; step(); await turn(); }
   }
-  const asRefresher = fn => { const s = newSnap(); s.refresher = true; return snap.run(s, fn); }, refreshIn = () => asRefresher(refresh).catch(() => { /* a step threw: the next tick runs them again */ });
+  const asRefresher = fn => { const s = newSnap(); s.refresher = true; return snap.run(s, fn); }, refreshIn = () => track(asRefresher(refresh)).catch(() => { /* a step threw: the next tick runs them again */ });
   // the stream hub's poll (and the store's own) starts an item append's rebuild before it sends the `rec`: the refetch awaits that build
-  const rmAppended = p => asRefresher(async () => { const r = rm.get(p.name), sg = r && await sigsOf(p); if (r && rmOwn(sg[0]) !== rmOwn(r.busy ? r.want : r.sig)) rmBuild(p, ...sg); });
+  const rmAppended = p => track(asRefresher(async () => { const r = rm.get(p.name), sg = r && await sigsOf(p); if (r && rmOwn(sg[0]) !== rmOwn(r.busy ? r.want : r.sig)) rmBuild(p, ...sg); }));
   const refresher = setInterval(refreshIn, o.refreshMs ?? 1000); refresher.unref?.();
   setImmediate(refreshIn);   // the boot run
   // the first answer: the summary (no list, the lists' counts) + at / refreshing / pending; ?part= one capped list (insparts.mjs)
@@ -2356,8 +2366,7 @@ data: ${JSON.stringify(l)}
   }
   // CI-46573686249: a closing dashboard serves nothing more. A connection kept alive past close() (its request was in flight) took the
   // open page's stream reconnect, the old server held that stream open and its close never ended: the answer in flight is finished, then
-  // its connection ends; a request that still comes in on a kept one is cut, so the page connects anew - to the dashboard that listens now
-  let closing = false;
+  // its connection ends; a request that still comes in on a kept one is cut, so the page connects anew - to the dashboard that listens now (closing: by the stores)
   const serve = async (req, res, store) => {
     if (closing) return void req.socket.destroy();
     res.on('finish', () => { if (closing) req.socket.end(); });
@@ -2557,7 +2566,10 @@ data: ${JSON.stringify(l)}
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => metaCli(args) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { closing = true; syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); for (const c of stores.values()) c.store.close(); feeds.close(); streams.close(); await speed.stop(); await timing.writes;
+  const close = async () => { closing = true; syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); feeds.close(); streams.close();
+    while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's rmAppended): none past closing
+    await Promise.all([...stores.values()].map(c => c.store.close())); await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
+    await speed.stop(); await timing.writes;
     for (const r of chatStreams) r.end();
     await Promise.all([...chats.values()].map(c => c.close())); if (acct.worker) await acct.worker.terminate().catch(() => {});
     await Promise.all([...insWorkers].map(w => w.terminate()));
