@@ -166,7 +166,8 @@ test('the browser: tab=context opens Context; a sub-view tap is in the URL (Back
     assert.match(await pg.ev('location.search'), /tab=context/);
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (Per role)');
     // S1: a role opened down to its items (the kept view: a measured worker with a long MCP tool name) still fits the phone
-    assert.ok(await pg.until(`!!document.querySelector('#ctx-items-worker')`, 30000), 'the measured worker row opens');
+    // wait for an item, not the row: #ctx-items-worker is first drawn as its "items loading ..." placeholder, the items come with the parts
+    assert.ok(await pg.until(`!!document.querySelector('#ctx-items-worker [data-item^="mcp__madeup"]')`, 30000), 'the measured worker row opens to its items');
     await pg.ev(`document.querySelectorAll('#ctx-items-worker, #ctx-items-worker details').forEach(d => { d.open = true; })`);
     assert.ok(await pg.ev(`!!document.querySelector('#ctx-items-worker [data-item^="mcp__madeup"]').offsetWidth`), 'the items are drawn');
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (Per role, a role opened to its items)');
