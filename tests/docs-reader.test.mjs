@@ -234,6 +234,23 @@ test('S4: Contents is the section table - tokens, share, age, findings and the c
   assert.match(nested, /id="doc-class" title="from the load record: in turn 1 of 0 of 30 runs"><span class="chip[^"]*">on demand<\/span>/, 'a nested CLAUDE.md: its class from the measurement');
 });
 
+// S5 (PLAN 4 "Curation", Q3 A): "Curate this file" in the reader's head - a scan file or a project doc; the owner's home files and
+// Norn's prompts are offered too and say so (the tap carries tap); a code file or a path-only file is not offered
+test('S5: "Curate this file" in the head; Norn\'s prompts and home files say so and carry their own tap; no button on a code file', () => {
+  const head = doc => (renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: doc.key, picked: true, doc, parts_loading: false }, { project: 'kestrel' })
+    .match(/<div class="dochd" id="docs-head">[^]*?<\/div>/)?.[0] ?? '');
+  const own = head({ ...SECT, id: 's1' });
+  assert.match(own, /<button class="ghost" id="doc-curate" data-act="doc-curate" data-file="s1" title="a read-only fixer run drafts this file[^"]*whole change by your rulings; you apply or discard its one card in Slop">Curate this file<\/button><\/div>$/);
+  assert.match(head({ ...SECT, key: 'doc-0' }), /data-act="doc-curate" data-file="doc-0"/, 'a project doc');
+  for (const [flag, says] of [['norn_file', "one of Norn's prompts"], ['machine_only', 'your own home file'], ['generated', 'a role file Norn generates']]) {
+    const h = head({ ...SECT, id: 's1', [flag]: true });
+    assert.match(h, /data-act="doc-curate" data-file="s1" data-tap="1"/, `${flag}: the tap is his own`);
+    assert.match(h, new RegExp(`Curate this file <span class="small mute">\\(${says.replace("'", "(?:'|&#39;)")}\\)</span>`), `${flag}: says ${says}`);
+  }
+  assert.doesNotMatch(head({ ...SECT, id: 's1', path: 'C:/r/x.json', text: '{}' }), /doc-curate/, 'a JSON file: no curation');
+  assert.doesNotMatch(head({ ...SECT, key: 'path:C:/w/x.md' }), /doc-curate/, 'a file outside the scan and the docs list');
+});
+
 test('lightFind: a hover lights every element carrying the finding, in its colour; the next hover or none puts them out', () => {
   const el = f => { const cls = new Set(); return { cls, dataset: f ? { f } : {}, classList: { add: (...c) => c.forEach(x => cls.add(x)), remove: (...c) => c.forEach(x => cls.delete(x)) } }; };
   const els = [el('A-1 A-7'), el('A-7'), el('A-1'), el('A-77'), el(null)], seen = () => els.map(e => [...e.cls].sort().join(' '));
