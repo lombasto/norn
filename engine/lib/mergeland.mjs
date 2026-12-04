@@ -83,16 +83,22 @@ const ghJson = r => { if (r.code !== 0) return null; try { return JSON.parse(r.o
 // one GraphQL read of the PR: its head, base, merge state and the rollup of its last commit WITH that commit's sha (gh pr view's
 // statusCheckRollup carries no sha, so a rollup of an older head could not be told from the head's)
 const GATE_Q = 'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid baseRefName mergeStateStatus commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){nodes{__typename ...on CheckRun{name status conclusion} ...on StatusContext{context state}}}}}}}}}}';
-// the PR's head, base, merge state, rollup (+ its commit) and its base branch's required contexts -> { head, base, merge_state, rollup, rollup_of, required } | { head?, why }
+// the PR's head, base, merge state and the rollup of its last commit (rollup_of: that commit's sha) -> { head, base, merge_state, rollup, rollup_of } | { why }
+function readGatePr(gh, owner, name, number) {
+  const v = gh(['api', 'graphql', '-f', `query=${GATE_Q}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`]), pr = ghJson(v)?.data?.repository?.pullRequest;
+  if (!pr?.headRefOid || !pr.baseRefName) return { why: `the PR's checks could not be read: ${v.code === 0 ? 'no head in the answer' : firstLine(v)}` };
+  const last = pr.commits?.nodes?.[0]?.commit;
+  return { head: pr.headRefOid, base: pr.baseRefName, merge_state: pr.mergeStateStatus || null, rollup: last?.statusCheckRollup?.contexts?.nodes || [], rollup_of: last?.oid || null };
+}
+// the PR read (readGatePr) and its base branch's required contexts (the rules, type required_status_checks) -> { ...the PR, required } | { head?, why }
 function gateReads(gh, url) {
   const [, slug, owner, name, number] = String(url).match(/github\.com\/(([^/]+)\/([^/]+))\/pull\/(\d+)/) || [];
   if (!slug) return { why: `the PR's checks could not be read: ${url} is no GitHub PR URL` };
-  const v = gh(['api', 'graphql', '-f', `query=${GATE_Q}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `number=${number}`]), pr = ghJson(v)?.data?.repository?.pullRequest;
-  if (!pr?.headRefOid || !pr.baseRefName) return { why: `the PR's checks could not be read: ${v.code === 0 ? 'no head in the answer' : firstLine(v)}` };
-  const r = gh(['api', `repos/${slug}/rules/branches/${pr.baseRefName}`]), rules = ghJson(r), last = pr.commits?.nodes?.[0]?.commit;
-  if (!Array.isArray(rules)) return { head: pr.headRefOid, why: `the rules of ${pr.baseRefName} could not be read: ${r.code === 0 ? 'no list' : firstLine(r)}` };
-  const required = [...new Set(rules.filter(x => x.type === 'required_status_checks').flatMap(x => (x.parameters?.required_status_checks || []).map(c => c.context)))];
-  return { head: pr.headRefOid, base: pr.baseRefName, merge_state: pr.mergeStateStatus || null, rollup: last?.statusCheckRollup?.contexts?.nodes || [], rollup_of: last?.oid || null, required };
+  const pr = readGatePr(gh, owner, name, number);
+  if (pr.why) return pr;
+  const r = gh(['api', `repos/${slug}/rules/branches/${pr.base}`]), rules = ghJson(r);
+  if (!Array.isArray(rules)) return { head: pr.head, why: `the rules of ${pr.base} could not be read: ${r.code === 0 ? 'no list' : firstLine(r)}` };
+  return { ...pr, required: [...new Set(rules.filter(x => x.type === 'required_status_checks').flatMap(x => (x.parameters?.required_status_checks || []).map(c => c.context)))] };
 }
 // a required check absent after every other one concluded: a wait from Norn's first sight of it on this head (absent_since), then never reported
 function absentWait(names, head, { prev, waitMin, now }) {
