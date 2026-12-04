@@ -138,7 +138,7 @@ test('close() right after a bare Apply awaits the sync loop it started: no child
   } finally { undo(); if (fs.existsSync(A.root)) await A.done(); }
 });
 
-test('a bad home id or no remote is refused before any work',{ timeout: 60000 }, async () => {
+test('a bad home id or no remote is refused before any work', { timeout: 60000 }, async () => {
   const w = remotes(), A = await machine(w, { priv: true });
   try {
     assert.equal((await A.post('/api/sync/plan', { project: 'kestrel', home: 'Bad-1', remote: URL_ })).status, 400);
