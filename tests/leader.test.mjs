@@ -16,6 +16,7 @@ import { readSync, leaderKey, workKey } from '../engine/lib/claims.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { checksAnswer } from './helpers/gh-checks.mjs';
 
 const S = 1000, POL = { lease_s: 3600, renew_s: 600, fence_s: 3000, stale_grace_s: 300 }, T0 = Date.UTC(2026, 10, 20), KEY = 'leader/demo/merge.json';
 function rig() {
@@ -122,7 +123,7 @@ test('a non-leader opens the PR of its DONE pushed lane branch through a fake gh
   const g = rig(), t = mkTmp('meta-leader-pr-'), rp = laneRepo(t), ok = rp.lane('x', 'x.txt'), bad = rp.lane('y', 'y.orig');
   const rx = doneLane(g.b.state, 'x', ok); doneLane(g.b.state, 'y', bad);
   const created = [], calls = [];
-  const gh = args => { calls.push(args); if (args[1] === 'list') return { code: 0, out: '[]', err: '' }; if (args[1] === 'merge') return { code: 0, out: '', err: '' }; created.push(args[args.indexOf('--head') + 1]); return { code: 0, out: `https://github.com/o/r/pull/${created.length}\n`, err: '' }; };
+  const gh = args => { calls.push(args); const k = checksAnswer(args); if (k) return k; if (args[1] === 'list') return { code: 0, out: '[]', err: '' }; if (args[1] === 'merge') return { code: 0, out: '', err: '' }; created.push(args[args.indexOf('--head') + 1]); return { code: 0, out: `https://github.com/o/r/pull/${created.length}\n`, err: '' }; };
   const bl = { rule: 'K2', level: 'BLOCK', file: 'y.orig', line: 1, msg: 'synthetic' };
   const door = (branch, tip) => ({ check: { head: tip, findings: branch.endsWith('/y') ? [bl] : [] }, open: branch.endsWith('/y') ? [bl] : [] });
   const p = { name: 'demo', file: path.join(t, 'project.json'), state: g.b.state, deliverables: { repo: rp.repo, main: 'main' } };
@@ -152,7 +153,7 @@ test('followerPrs opens the PR of a DONE run whose start reopened its archived l
     return r.id;
   };
   const p = { name: 'demo', file: path.join(t, 'project.json'), state: g.b.state, deliverables: { repo: rp.repo, main: 'main' } };
-  const calls = [], gh = args => { calls.push(args); return args[1] === 'list' ? { code: 0, out: '[]', err: '' } : { code: 0, out: 'https://github.com/o/r/pull/1\n', err: '' }; };
+  const calls = [], gh = args => { calls.push(args); const k = checksAnswer(args); if (k) return k; return args[1] === 'list' ? { code: 0, out: '[]', err: '' } : { code: 0, out: 'https://github.com/o/r/pull/1\n', err: '' }; };
   const late = lane('late', 10, 20, 30);
   lane('old', 40, 1, 2);
   const st = n => Object.values(loadState(g.b.state).items).find(i => i.kind === 'lane' && i.data?.name === n)?.state;

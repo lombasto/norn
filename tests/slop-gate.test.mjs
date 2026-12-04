@@ -24,6 +24,7 @@ import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { rustReady } from './helpers/rust.mjs';
 import { noToolRules, NO_TOOL } from './helpers/slop.mjs';
+import { checksAnswer, HEAD } from './helpers/gh-checks.mjs';
 
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
 const fwd = p => p.split(path.sep).join('/');
@@ -137,6 +138,7 @@ test('D1 merge-land: refuses a lane branch whose pushed head has an open BLOCK; 
   const ghGit = makeGit((cwd, args) => (args[0] === 'remote' && args[1] === 'get-url' ? 'https://github.com/o/r.git\n' : git(cwd, ...args) + '\n'));
   const created = [], merges = [];
   const gh = args => {
+    const k = checksAnswer(args); if (k) return k;   // land-waits-for-checks: no required check
     if (args[1] === 'list') return { code: 0, out: '[]', err: '' };
     if (args[1] === 'merge') { merges.push(args.slice(2)); return { code: 0, out: '', err: '' }; }   // pr-ask S4: merge-land turns auto-merge on (policy.pr.auto_merge)
     if (args[1] !== 'create') return { code: 1, out: '', err: 'unexpected gh call' };
@@ -146,7 +148,7 @@ test('D1 merge-land: refuses a lane branch whose pushed head has an open BLOCK; 
   assert.deepEqual(rs.map(r => [r.branch, r.status]), [['feat/bad', 'refused'], ['feat/ok', 'opened']], JSON.stringify(rs));
   assert.match(rs[0].why, /1 open slop BLOCK finding\(s\) at [0-9a-f]{7}/);
   assert.deepEqual(created, ['feat/ok']);
-  assert.deepEqual(merges, [['https://github.com/o/r/pull/1', '--auto', '--merge']], 'auto-merge asked for the opened PR only');
+  assert.deepEqual(merges, [['https://github.com/o/r/pull/1', '--auto', '--merge', '--match-head-commit', HEAD]], 'auto-merge asked for the opened PR only');
   assert.equal(rs[1].auto, 'on');
 });
 
