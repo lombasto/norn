@@ -119,6 +119,7 @@ import { refusals, withRefusals, REFUSAL_DAYS, refusalsFile } from '../lib/scope
 import { recordWeights } from '../lib/recordweight.mjs';
 import { pickHalf, nearEndMin, pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
+import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
 
 const DASH = path.dirname(fileURLToPath(import.meta.url));
 const META_CLI = path.join(DASH, '..', 'bin', 'norn.mjs');
@@ -1034,7 +1035,7 @@ export function createDashboard(o) {
       usage: usage(ps[0], m), checkin: stripOf(ps, lanesRunning, m).checkin, strip: stripOf(ps, lanesRunning, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
-      setup: ps.length === 1 ? setupOf(ps[0]) : null, slop: meterP ? meterView(meterP, { full: false }) : null, speed: (await speed.ready, speed.strip()) };
+      setup: ps.length === 1 ? setupOf(ps[0]) : null, slop: meterP ? meterView(meterP, { full: false }) : null, speed: (await speed.ready, speed.strip()), version: ver };
   }
   // end statusStrip
   // header-agents S2 (SPEC-header-agents section 9): /api/strip's `headcount` - headcount.mjs counts, this reads what it counts over, on
@@ -2186,6 +2187,9 @@ data: ${JSON.stringify(l)}
   // and a stall row still names the requests in flight (timing.recent). o.speedEvalMs 0 / o.speedClock: a test drives the evaluation
   const speed = speedwatch({ file: metaRootDir ? path.join(metaRootDir, 'local', 'dash-speed.jsonl') : null, clock: o.speedClock, evalMs: o.speedEvalMs,
     stallMs: o.stallMs, onStall: e => noteTiming('stalls', e), inFlight: () => timing.recent, rssMb: () => firstP() && policyOf(firstP()).dash_memory_mb });
+  // norn-version S1: /api/strip's `version` is the code this process runs (nornVersion caches its first read); the disk's HEAD is read
+  // once a minute off the request path (a git child per request would break the dash-speed budgets) and a newer one is `update`
+  const nornRoot = o.nornRoot, ver = { ...nornVersion(nornRoot), update: null }, verT = setInterval(() => diskSha(nornRoot).then(d => { ver.update = d && ver.sha && !sameSha(d, ver.sha) ? d : null; }), o.versionEveryMs ?? 60000); verT.unref();
   function timed(req, res) {
     const r = { url: `${req.method} ${String(req.url).slice(0, 160)}`, t0: performance.now(), t1: null, prime: null, bytes: null, snap: snap.getStore() };
     timing.recent.push(r); if (timing.recent.length > 50) timing.recent.shift(); speed.check();
@@ -2395,7 +2399,7 @@ data: ${JSON.stringify(l)}
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => metaCli(args) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { closing = true; syncL?.stop(); feeds.close(); streams.close(); await speed.stop(); await timing.writes;
+  const close = async () => { closing = true; syncL?.stop(); clearInterval(verT); feeds.close(); streams.close(); await speed.stop(); await timing.writes;
     for (const r of chatStreams) r.end();
     await Promise.all([...chats.values()].map(c => c.close())); if (acct.worker) await acct.worker.terminate().catch(() => {});
     await Promise.all([...insWorkers].map(w => w.terminate()));
