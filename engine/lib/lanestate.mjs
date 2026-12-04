@@ -148,7 +148,7 @@ function subjectOf(work, byId) {
 // stage in them), tail (what its full line adds after the run id), key + src + at (the fact: at = the source's time), since, tone }
 //   where: dropped | landed | pr | dlv | reverted | off | gone | none | nocommit | review | unchecked
 // a delivery also says where it is on the PR track (S2b: the Lanes row's pips are this, never a second read of the deliverable):
-// track { step: done | pr | merged | installed | dropped | reverted, pr, url, install (the project's target is an install: a fourth pip) }
+// track { step: done | pr | merged | installed | dropped | superseded | reverted, pr, url, install (the project's target is an install: a fourth pip) }
 const gitAge = (s, end) => (!s.git ? 'no git facts read' : ts(s.git.at) < ts(end) ? `git facts from ${hm(s.git.at)}, the run ended ${hm(end)}` : 'the scan has no answer for this run');
 function whereOf(r, s) {
   laneStateCounts.work++;
@@ -177,7 +177,9 @@ function whereOf(r, s) {
     // no PR number: the tick latched the merge from git (how: git), and the merge commit names it (C1 F2: "landed as PR #null")
     if (m) return dlv('landed', n != null ? `landed as PR #${n}` : 'landed on main', m.ts, { by: 'dlv', tone: 'green', ...track(row?.install && row.installed ? 'installed' : 'merged'), tail: `${n == null && sha ? `; merge ${sha}` : ''}${g?.on_main === 'gone' ? '; its branch was rewritten before the merge' : ''}` });
     if (d.state === 'dropped') return dlv('dropped', `dropped - ${whyOf(lastEv(d, ['drop'])?.data?.why)}${d.data?.branch ? ` (kept on branch ${d.data.branch})` : ''}`, lastEv(d, ['drop']).ts, { tone: 'muted', ...track('dropped') });
-    if (sup) return dlv('dropped', `superseded by ${sup.data?.by ?? 'other work'}: ${whyOf(sup.data?.why)}`, sup.ts, { tone: 'muted', ...track('dropped') });
+    // superseded is its own place off the track: other work carries it, so "dropped" (it will not land) and "merged" (this run landed,
+    // scenario 34's never) are both false of it - the words say what carries it
+    if (sup) return dlv('dropped', `superseded by ${sup.data?.by ?? 'other work'}: ${whyOf(sup.data?.why)}`, sup.ts, { tone: 'muted', ...track('superseded') });
     if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', ...track('done') });
     const gh = (what, need = null) => ({ where: 'pr', pr: n, what, need, key: 'delivery', src: 'github', at: s.dlv_rows?.at ?? null, since: end, tone: 'blue', ...track('pr') });
     if (!row) return gh(row === undefined ? `PR #${n}: state not read from GitHub yet` : `PR #${n}: no answer from GitHub for it yet`);

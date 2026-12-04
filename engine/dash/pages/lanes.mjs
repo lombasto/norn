@@ -92,8 +92,10 @@ export function strip(l) {
 // d = the track of the state's delivery fact (lanestate.mjs: { step, pr, url, install }): the delivery of the state's own run, so a
 // lane whose newer run is queued or running lights no pip of the stage before - that stage is the row's `before` line ----------
 const MAIN_STEPS = [['done', 'done'], ['pr', 'PR'], ['merged', 'merged']], INSTALL_STEPS = [...MAIN_STEPS, ['installed', 'installed']];
-// off the track (no pip fills): the word, muted, as a closed PR is shown. RM-b-69 S3: dropped; a merge reverted on main is off main again
-const OFF_TRACK = { dropped: 'dropped: the owner gave this work up - it will not land', reverted: 'reverted: merged, then reverted on main - it is off main again' };
+// off the track (no pip fills): the word, muted, as a closed PR is shown. RM-b-69 S3: dropped; a merge reverted on main is off main
+// again; superseded = other work carries it (the fact's words name it): neither given up nor merged by this delivery
+const OFF_TRACK = { dropped: 'dropped: the owner gave this work up - it will not land', superseded: 'superseded: other work carries it - this delivery itself will not merge',
+  reverted: 'reverted: merged, then reverted on main - it is off main again' };
 export function track(d) {
   if (!d) return '<span class="ltrack none"></span>';
   if (OFF_TRACK[d.step]) return `<span class="ltrack" role="img" aria-label="PR track: ${d.step}" title="${OFF_TRACK[d.step]}"><span class="small mute">${d.step}</span></span>`;
@@ -148,7 +150,8 @@ const prLink = p => (/^https:\/\//.test(p.url || '') ? `<a href="${esc(p.url)}" 
 const laneUsd = l => (l.usd?.runs ? `<span class="mono lane-usd" title="every run of the lane; ~ = one is still running (an estimate)">${l.usd.live ? '~' : ''}$${l.usd.total.toFixed(2)} to date, all runs</span>` : '');
 // Landed = the track of the state's delivery fact (lanestate.mjs: read from the records, so it needs no child's answer), else where the
 // lane's output goes; then the lane's other PRs (GET /api/lane: a list, not state). A lane with no run says so; "committed by hand"
-// only once its PRs are loaded and there is one
+// only once its PRs are loaded and there is one. With none of these the line says what the loaded list says, "no pull request", and
+// before it is loaded only that: "nothing landed" was a claim no source made, beside a `before` fact that reads "landed as PR #8"
 function story(l, ctx) {
   const d = ctx.laneDetail === laneKey(l.project, l.name) ? ctx.laneDet : undefined, det = d && !d.error ? d : null, now = ctx.now;
   const brief = (l.driver?.sources || []).find(s => s.kind === 'brief');
@@ -158,7 +161,7 @@ function story(l, ctx) {
     : prs.length ? '<span>no run: committed by hand</span>' : `<span class="mute">${det ? 'nothing built yet' : 'no run'}</span>`;
   const dv = trackOf(l), mine = dv && prs.find(p => p.number === dv.pr), more = prs.filter(p => p !== mine);
   const landed = [dv ? `${track(dv)}${mine?.merged_at ? ` <span class="small mute">merged ${esc(fmtTime(mine.merged_at, now))}</span>` : ''}` : laneOut(l.output),
-    ...more.map(p => `${prLink(p)} ${chip(PR_CLS[p.state] ?? 'idle', p.state)}${p.merged_at ? ` <span class="small mute">${p.state === 'merged' ? '' : 'merged '}${esc(fmtTime(p.merged_at, now))}</span>` : ''}`)].filter(Boolean).join(' · ') || '<span class="mute">nothing landed</span>';   // another PR's chip already says merged: the time alone
+    ...more.map(p => `${prLink(p)} ${chip(PR_CLS[p.state] ?? 'idle', p.state)}${p.merged_at ? ` <span class="small mute">${p.state === 'merged' ? '' : 'merged '}${esc(fmtTime(p.merged_at, now))}</span>` : ''}`)].filter(Boolean).join(' · ') || `<span class="mute">${det ? 'no pull request' : d === null ? 'loading ...' : 'not loaded'}</span>`;   // another PR's chip already says merged: the time alone
   const ruled = (det?.asks || []).filter(a => !a.open && a.answer), answer = a => [a.answer.choice && `(${a.answer.choice})`, a.answer.text].filter(Boolean).join(' ');
   const decided = d === undefined ? `<span class="mute">not loaded</span> ${detailBtn(l)}` : d === null ? '<span class="mute">loading ...</span>' : d.error ? `${chip('bad', 'not loaded')} <span class="small">${esc(d.error)}</span>`
     : ruled.map(a => `<span class="ls-item">${ridLink(a.id, `${a.answer.by}, ${fmtTime(a.answer.at, now)}`)} ${esc(a.title)} <span class="mute">→ ${esc(answer(a))}</span></span>`).join(' ') || '<span class="mute">nothing ruled</span>';
