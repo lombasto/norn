@@ -107,7 +107,7 @@ test('a paused project: the parked mark and a paused tag, even with an empty que
   // another project picked: the paused one reads paused in the list
   const list = workersList(h, { project: 'prism', order: ['hemline', 'prism'], active: 1 });
   const hemline = list.match(/<div class="lr[^"]*" role="option"[^>]*data-pick="hemline"[\s\S]*?<\/div>/)[0];
-  assert.match(hemline, /wmk parked/); assert.match(hemline, /wtag">paused/); assert.match(hemline, /title="hemline \(queue held\): nothing running"/);
+  assert.match(hemline, /wmk parked/); assert.match(hemline, /wtag">paused/); assert.match(hemline, /title="hemline \(queue held\): 0 of 8 workers"/, 'its tooltip the row\'s 0/8 in words');
 });
 
 test('the open list: head, Total, the projects in the given order, home b and what it covers, the foot; options with ids and the active one', () => {
