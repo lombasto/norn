@@ -104,7 +104,7 @@ test('GET /api/instructions never scans in the handler: pending at once, the wor
     assert.ok(row);
     assert.ok((await f.get('/api/instructions?project=kestrel&part=hints')).data.hints.some(h => /missing\.md/.test(h.text)));
     assert.equal((await f.get('/api/instructions?project=kestrel&part=nope')).status, 400);
-    assert.deepEqual((await f.get('/api/instructions?project=kestrel&part=items&role=worker')).data.items_worker, { role: 'worker', runs: 0, n: 0, items: [] }, 'context-breakdown S2: a role\'s items part (none measured here)');
+    assert.deepEqual((await f.get('/api/instructions?project=kestrel&part=items&role=worker')).data.items_worker, { role: 'worker', runs: 0, n: 0, items: [], use: null }, 'context-breakdown S2+S3: a role\'s items part and its use (none measured here)');
     const one = (await f.get(`/api/docs?project=kestrel&part=file&file=${row.id}`)).data.doc;
     assert.match(one.text, /# Rules/); assert.ok(Array.isArray(one.findings), 'the open file carries its own findings');
     const g = (await f.get('/api/guard?project=kestrel')).data;
