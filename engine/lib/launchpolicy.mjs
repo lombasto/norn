@@ -65,7 +65,7 @@ function addsOf(L, lane, needs) {
  * -> [{ name, dir (forward slashes), required }] ([] without a readable manifest)
  */
 export function syncedPlugins(cfg) {
-  const root = path.join(cfg, 'plugins', 'synced'), dirsOf = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch { return []; } };
+  const root = path.join(cfg, 'plugins', 'synced'), dirsOf = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch { return []; } };   // no synced folder (no organisation plugins on this PC) or an unreadable one: no copies, the plugin is reported missing
   const out = [];
   for (const b of dirsOf(root).map(n => path.join(root, n))) {   // a file beside the buckets (.bucket-...) is no bucket: dirsOf lists folders only
     const m = readJson(path.join(b, 'manifest.json')); if (!Array.isArray(m?.plugins)) continue;
