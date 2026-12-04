@@ -8,8 +8,9 @@
 // Check 3 (S2a), on every scenario: the Lanes row is that answer and nothing else - lanes.mjs laneRows carries laneState's own state,
 // reason, who, group and acts (st), its line is stateLine's, its `said` every fact's words through factWords, and the page's row
 // prints them in the lane's group. S2b: the row's fact cells are those facts - every fact line, the work cell with the mark of its
-// tone, the PR track of the delivery fact - and the NEVER words are checked on the line and on every fact the row says. The same
-// over the real server: tests/dash-lanes.test.mjs.
+// tone, the PR track of the delivery fact - and the NEVER words are checked on the line, on every fact the row says and on every
+// text the row's article prints (but the run strip and the buttons: each run's own word, the page's offers). The same over the real
+// server: tests/dash-lanes.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -298,10 +299,16 @@ for (const [name, build, , lane = 'x'] of SCENARIOS) test(`lane row ${name}: the
   const cell = row.said.filter(f => ['work', 'delivery'].includes(f.key));
   assert.equal((html.match(/<div class="lwork small">/g) ?? []).length, cell.length, 'one work cell per work / delivery fact');
   assert.equal((html.match(/class="cmark"/g) ?? []).length, cell.filter(f => f.tone).length, 'a mark only on a work / delivery fact with a tone');
-  assert.equal(/<i class="on/.test(html), row.said.some(f => f.track && !['dropped', 'reverted'].includes(f.track.step)), 'the PR track is the delivery fact\'s');
+  assert.equal(/<i class="on/.test(html), row.said.some(f => f.track && !['dropped', 'superseded', 'reverted'].includes(f.track.step)), 'the PR track is the delivery fact\'s');
   assert.doesNotMatch(html, /stopped at \d+ of \d|items done/, 'no line of another reader of progress');
   assert.equal(/class="primary" data-act="archive"/.test(html), st.acts.includes('archive'), 'Archive leads only when it is an act of the state');
-  for (const re of NEVER[name.split(' ')[0]] ?? []) for (const l of [row.line, ...row.said.map(f => f.words)]) assert.doesNotMatch(l, re, 'the never column of the plan, on the line and the facts the row prints');
+  // the never column on the whole row: every text the row's article prints, piece by piece (a regex of the column is written for one
+  // line), closed and open. Two parts are not the state's and are left out: the run strip and the story's Ran flow print each run's own
+  // word (lanes.mjs stripsOf: "lost", "crash", "running" of a run are true of that run - S4 moves them), and the buttons - an act is
+  // checked above as st.acts and the leading Archive, and the ghost Archive is the page's offer on every row that is not archived
+  const art = /<article[^]*<\/article>/.exec(html)[0].replace(/<ol class="lstrip"[^]*?<\/ol>|<div class="lflow"[^]*?<\/div>|<button[^]*?<\/button>|<a class="btn[^]*?<\/a>/g, '');
+  const texts = [row.line, ...row.said.map(f => f.words), ...art.split(/<[^>]*>/).map(t => t.trim()).filter(Boolean)];
+  for (const re of NEVER[name.split(' ')[0]] ?? []) for (const l of texts) assert.doesNotMatch(l, re, `the never column of the plan, on every text of the row: ${l}`);
 });
 
 test('the gates (2.5 rules 8-9): finished and its archive act need git read after the subject\'s end; as_of is the oldest source the state rests on', () => {
