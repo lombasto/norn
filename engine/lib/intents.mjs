@@ -55,7 +55,7 @@ export function briefFacts(file) {
   try { text = file ? fs.readFileSync(file, 'utf8') : null; } catch { /* a brief that is gone: nothing declared */ }
   if (text == null) return { scope: null, why: 'no brief file', exclusive: [], tests: null, done: null, items: [], names: {} };
   const r = parseReady(text), s = readScope(r.scope);
-  return { scope: s.scope, why: s.why ?? null, exclusive: r.exclusive, tests: r.tests, done: r.done, items: ids(heading(text), /\bRM-\d+\b/g), names: namesOf(text, r.builds_on) };
+  return { scope: s.scope, why: s.why ?? null, exclusive: r.exclusive, tests: r.tests, done: r.done, items: ids(heading(text), new RegExp(`\\b${NID('RM')}\\b`, 'g')), names: namesOf(text, r.builds_on) };
 }
 const RUN_RE = () => new RegExp(`^${NID('RUN')}$`), DLV_RE = () => new RegExp(`^${NID('DLV')}$`);
 /** the open work a brief names (DEC-a-683): its Builds on: line alone when it has one (declared: a bare word is a lane), else a search of

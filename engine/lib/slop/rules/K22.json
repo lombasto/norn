@@ -15,7 +15,7 @@
   "patterns": [
     "\\b(?:(?<!asked )[Ff]or now|[Ss]top-?gap|[Ii]nterim|[Tt]emporarily|[Rr]emove (?:once|when|after)|in a later (?:stage|slice|round)|comes? later|not yet (?:built|wired|implemented)|[Uu]ntil then|(?:in|until|for|by|after|at) (?:[Ss]lice|[Ss]tage) [B-Z])\\b"
   ],
-  "cite": {"id":"\\b(?:RM|DEC|DIR|Q)-\\d+\\b","open":["open","in-force","active"]},
+  "cite": {"id":"\\b(?:RM-(?:[a-z][a-z0-9]{0,15}-)?\\d+|DEC-(?:[a-z][a-z0-9]{0,15}-)?\\d+|DIR-(?:[a-z][a-z0-9]{0,15}-)?\\d+|Q-(?:[a-z][a-z0-9]{0,15}-)?\\d+)\\b","open":["open","in-force","active"]},
   "fixture": {
     "hit": {
       "base": {"src/a.mjs":"export const a = 1;\n"},

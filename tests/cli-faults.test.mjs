@@ -1,7 +1,9 @@
 // cli-faults S1 (MAIL-a-619, MAIL-b-428): norn requeue re-points every waiter of the old id (each run condition kind) and keeps every
 // --after given (norn run --queue too); norn collide allow takes a home-prefixed case id (COL-b-n).
 // cli-faults S2 (RM-a-130, RM-a-135): a chat collide act takes COL-b-n too; an fyi notice takes a home-prefixed record id (Q-a-12).
-// reads: engine/lib/after.mjs, engine/lib/collide.mjs, engine/lib/intents.mjs, engine/lib/chatact.mjs, engine/lib/notify.mjs
+// cli-faults S3 (RM-a-130, RM-a-135): a brief heading, a plan review, a record's weight, a legacy roadmap row and K22's cite each take one too.
+// reads: engine/lib/after.mjs, engine/lib/collide.mjs, engine/lib/intents.mjs, engine/lib/chatact.mjs, engine/lib/notify.mjs, engine/lib/critique.mjs,
+// engine/lib/recordweight.mjs, engine/lib/adopt.mjs, engine/lib/slop/rules/K22.json
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,11 +11,15 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { queueRun, queueSpecPath } from '../engine/lib/runs.mjs';
-import { record, loadState } from '../engine/lib/records.mjs';
+import { record, loadState, NID } from '../engine/lib/records.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
-import { casesOf, actionsOf } from '../engine/lib/intents.mjs';
+import { casesOf, actionsOf, briefFacts } from '../engine/lib/intents.mjs';
 import { cliPlan } from '../engine/lib/chatact.mjs';
 import { notify } from '../engine/lib/notify.mjs';
+import { critiquePrompt } from '../engine/lib/critique.mjs';
+import { recordWeights } from '../engine/lib/recordweight.mjs';
+import { catalogueOf } from '../engine/lib/adopt.mjs';
+import { loadRules, patterns } from '../engine/lib/slop/check.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
@@ -89,4 +95,37 @@ test('an fyi notice takes a home-prefixed record id (Q-a-12, RUN-b-1660) and sti
   const d = sandbox(), o = { cls: 'fyi', machine: {}, state: d.state };
   for (const id of ['Q-a-12', 'RUN-b-1660', 'DIR-a-119', 'DEC-7']) assert.equal((await notify({ ...o, title: 'ruling', body: `see ${id}` })).batched, true, id);
   await assert.rejects(notify({ ...o, title: 'ruling', body: 'no id here (RUN-, Q-a-)' }), /names its record id/);
+});
+
+test('a brief heading names its home-prefixed roadmap items (RM-a-130)', () => {
+  const t = mkTmp('cli-faults-'), f = path.join(t, 'brief.md');
+  fs.writeFileSync(f, '# cli-faults S3 (RM-a-130, RM-7): the patterns\n\nScope: a.mjs\n');
+  assert.deepEqual(briefFacts(f).items, ['RM-a-130', 'RM-7']);
+});
+
+test('a plan review names the home-prefixed directives its brief cites (DIR-a-12)', () => {
+  const t = mkTmp('cli-faults-'), brief = path.join(t, 'brief.md');
+  fs.writeFileSync(brief, 'Per DIR-a-12 and DIR-3.\n');
+  assert.match(critiquePrompt({ plan: path.join(t, 'plan.md'), brief, findings: path.join(t, 'f.json') }), /DIR-a-12, DIR-3/);
+});
+
+test('a record that cites a home-prefixed directive (DIR-a-5) weighs it', () => {
+  const items = { 'DIR-a-5': { id: 'DIR-a-5', kind: 'directive', state: 'active', created: '2026-12-01T00:00:00Z' },
+    'Q-b-2': { id: 'Q-b-2', kind: 'question', data: { body: 'under DIR-a-5' } } };
+  assert.equal(recordWeights(items)['DIR-a-5'].cited.records, 1);
+});
+
+test('a legacy roadmap row links and drops by a home-prefixed id (DEC-b-3, RUN-a-9)', () => {
+  const text = '## 1 Theme\n\n| Item | Status |\n|---|---|\n| Thing | dropped, see DEC-b-3 and RUN-a-9 |\n';
+  const it = catalogueOf(text, { ids: ['DEC-b-3', 'RUN-a-9'] }).themes[0].items[0];
+  assert.deepEqual(it.links, ['dec:DEC-b-3', 'run:RUN-a-9']);
+  assert.equal(it.dropped?.ref, 'DEC-b-3');
+});
+
+test('K22 passes a line citing an open home-prefixed item (RM-a-130); its cite id is NID in JSON', () => {
+  const k22 = loadRules().find(r => r.id === 'K22');
+  assert.equal(k22.cite.id, String.raw`\b(?:${['RM', 'DEC', 'DIR', 'Q'].map(NID).join('|')})\b`, 'the JSON rule cannot import NID: it holds the same text');
+  const at = (id, st) => patterns(k22, `// for now the retry is off (${id})\nexport const a = 1;\n`, 'a.mjs', { resolve: x => (x === id ? st : null) });
+  assert.deepEqual(at('RM-a-130', 'open'), []);
+  assert.match(at('RM-a-130', 'dropped')[0].msg, /RM-a-130 is dropped$/);
 });
