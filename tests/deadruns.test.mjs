@@ -215,7 +215,7 @@ test('sweep: a finished run whose end was not recorded (no heartbeat) is ended f
   const res = (id, j) => { fs.mkdirSync(resultDir(d.state, id), { recursive: true }); fs.writeFileSync(path.join(resultDir(d.state, id), j.file), JSON.stringify(j.body)); };
   for (const id of [byEnd, byResult, byExit, none, wrongRun]) d.spec(id, { log: path.join(d.t, id + '.log') });
   res(byEnd, { file: 'end.json', body: { run: byEnd, data: { exit: 0, outcome: 'done', outcome_source: 'result', dod: { ok: true }, supervisor_pid: 4242 } } });
-  res(byResult, { file: 'result.json', body: { run: byResult, outcome: 'stopped', why: 'blocked', at: new Date().toISOString() } });
+  res(byResult, { file: 'result.json', body: { run: byResult, outcome: 'stopped', why: 'blocked', checklist: { done: 2, total: 5, not_done: 0, not_stated: 3 }, at: new Date().toISOString() } });
   fs.writeFileSync(path.join(d.t, byExit + '.log'), `${new Date().toISOString()} start\n2026-11-18T10:00:00.000Z exit=1\n`);
   res(wrongRun, { file: 'result.json', body: { run: 'RUN-999', outcome: 'done', at: new Date().toISOString() } });
   assert.deepEqual(sweepLost(d.state, later).sort(), [none, wrongRun].sort(), 'only the runs with no evidence of their own are lost');
@@ -224,6 +224,8 @@ test('sweep: a finished run whose end was not recorded (no heartbeat) is ended f
   assert.equal(end(byEnd).outcome, 'done'); assert.deepEqual(end(byEnd).dod, { ok: true }, "the supervisor's own end data, Done check included");
   assert.match(end(byEnd).swept, /end\.json/);
   assert.equal(end(byResult).outcome, 'stopped'); assert.equal(end(byResult).why, 'blocked'); assert.equal(end(byResult).outcome_source, 'result');
+  // lane-state S4a: the count `norn done` wrote into the result is in the end the sweep records (the run's progress is read from it)
+  assert.deepEqual(end(byResult).checklist, { done: 2, total: 5, not_done: 0, not_stated: 3 }); assert.equal('checklist' in end(byExit), false, 'no result, no count');
   assert.equal(end(byExit).outcome, 'crash'); assert.equal(end(byExit).exit, 1); assert.match(end(byExit).swept, /exit line/);
   assert.equal(d.item(none).lost.cause, 'no-start');
   assert.deepEqual(relaunchLost(d.state, { start: () => ({ run: 'RUN-X' }) }).map(r => r.id).sort(), [none, wrongRun].sort(), 'no finished run is relaunched');

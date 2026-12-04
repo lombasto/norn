@@ -95,6 +95,23 @@ test('no declared checklist, no brief: written as before; a declared checklist w
   assert.deepEqual(unstatedItems(null, null), []); assert.deepEqual(unstatedItems(NO_LIST, TWO), []);
 });
 
+// lane-state S4a: the result keeps the count for every outcome (the run's end record takes it from there): the lane's one notes file
+// goes on to the next stage, so an ended run's progress is never read from it again
+const count = state => JSON.parse(fs.readFileSync(result(state), 'utf8')).checklist;
+test('the result carries the checklist count: done with every item stated, stopped with lines missing; no declared checklist = no key', () => {
+  const fx = fixture({ notes: TWO + '3. not done - the cells moved to S3\n' });
+  assert.equal(done(fx).status, 0);
+  assert.deepEqual(count(fx.state), { done: 2, total: 3, not_done: 1, not_stated: 0 });
+  const st = fixture(), r = done(st, '--outcome', 'stopped', '--why', 'x');
+  assert.equal(r.status, 0, r.stdout + r.stderr);   // stopped is never refused by the gate, so the count may hold unstated items
+  assert.equal(outcome(st.state), 'stopped'); assert.deepEqual(count(st.state), { done: 2, total: 3, not_done: 0, not_stated: 1 });
+  const empty = fixture({ notes: '' });
+  assert.equal(done(empty, '--outcome', 'stopped', '--why', 'x').status, 0); assert.deepEqual(count(empty.state), { done: 0, total: 3, not_done: 0, not_stated: 3 });
+  const none = fixture({ brief: NO_LIST });
+  assert.equal(done(none).status, 0); assert.equal(outcome(none.state), 'done');
+  assert.equal('checklist' in JSON.parse(fs.readFileSync(result(none.state), 'utf8')), false);
+});
+
 test('policy.dod.checklist is a setting: off | warn | refuse, recommended refuse', () => {
   const s = SETTINGS.find(x => x.key === 'policy.dod.checklist');
   assert.deepEqual(s.options, ['off', 'warn', 'refuse']); assert.equal(s.recommended, 'refuse');
