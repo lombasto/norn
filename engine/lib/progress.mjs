@@ -53,15 +53,15 @@ const CHECK_HEAD = /^#+\s*checklist\s*$/i;
 /** the lines under the first heading that matches head, up to the next heading ([] with no such heading) */
 const section = (lines, head) => { const i = lines.findIndex(l => head.test(l.trim())); return under(lines, i); };
 const under = (lines, i) => { if (i < 0) return []; const j = lines.findIndex((l, k) => k > i && /^#+\s/.test(l)); return lines.slice(i + 1, j < 0 ? undefined : j); };
-const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
  * the NOTES "Checklist" of a stage: one lane's NOTES holds every stage's section, each "## <stage>" ... "## Checklist", so the first
  * checklist is an earlier stage's (MAIL-b-489). The checklist after the stage's newest heading that has one (a resumed stage may add a
  * second heading with no checklist); no stage or no heading naming it ("S2" is not "S20") = the last checklist in the file
  */
 const notesChecklist = (lines, stage) => {
-  const checks = lines.flatMap((l, k) => CHECK_HEAD.test(l.trim()) ? [k] : []), st = stage ? new RegExp(`^#+\\s*${reEsc(String(stage))}(?![\\w-])`, 'i') : null;
-  const heads = st ? lines.flatMap((l, k) => st.test(l.trim()) ? [k] : []) : [];
+  const checks = lines.flatMap((l, k) => CHECK_HEAD.test(l.trim()) ? [k] : []), st = String(stage ?? '').toLowerCase();
+  const names = l => { const h = l.trim().match(/^#+\s*(.*)$/)?.[1].toLowerCase(); return !!h && h.startsWith(st) && !/^[\w-]/.test(h.slice(st.length)); };
+  const heads = st ? lines.flatMap((l, k) => names(l) ? [k] : []) : [];
   for (const h of heads.reverse()) { const c = checks.find(k => k > h); if (c !== undefined) return under(lines, c); }
   return under(lines, checks.at(-1) ?? -1);
 };
