@@ -85,7 +85,8 @@ test('the status strip fits a phone in both looks and grounds, and each link is 
       assert.ok(await pg.until(`document.querySelector('#nver:not([hidden])')`, 30000), 'the version shows at 1440 px');
       assert.equal(await pg.ev(`document.querySelector('#nver').textContent`), 'v' + nornVersion().version);
       assert.ok(await pg.ev(`(c => (v => v.left >= c.right && v.right <= 1440 && v.width > 0 && v.top < c.bottom)(document.querySelector('#nver').getBoundingClientRect()))(document.querySelector('#tab-settings').getBoundingClientRect())`), 'right of the cog, on its row');
-      assert.equal(await pg.ev('document.documentElement.scrollWidth'), 1440, 'no sideways scroll at 1440 px');
+      // a desktop Chrome on Linux shows a vertical scrollbar (the page is taller than 900 px): the client width, not 1440, is the bound
+      assert.ok(await pg.ev('(e => e.scrollWidth <= e.clientWidth)(document.documentElement)'), 'no sideways scroll at 1440 px');
       await shot(pg, 'strip-norn-dark-1440.png');
     } finally { await pg.close(); }
   } finally { await f.done(); }
