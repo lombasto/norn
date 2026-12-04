@@ -73,7 +73,8 @@ test('Settings > Sync: solo state, the ledger form saves the remote and a write-
 });
 
 test('set up from the page: a public ledger is refused; Check is the dry run; Apply pauses, cuts the first home, publishes and resumes', { timeout: 180000 }, async () => {
-  const w = remotes(), g = { priv: false }, A = await machine(w, g), undo = viaGithub(w.ledgerRemote);
+  // the URL mapped before A boots: its sync loop's publish child (started by the Apply, awaited by close) gets it too, never the network
+  const w = remotes(), g = { priv: false }, undo = viaGithub(w.ledgerRemote), A = await machine(w, g);
   try {
     const body = { project: 'kestrel', home: 'a', remote: URL_, topic: TOPIC, bare: true };
     const pub = await A.post('/api/sync/plan', body);
@@ -118,7 +119,26 @@ test('set up from the page: a public ledger is refused; Check is the dry run; Ap
   } finally { undo(); await A.done(); }
 });
 
-test('a bad home id or no remote is refused before any work', { timeout: 60000 }, async () => {
+// CI-47386958707 (Windows): a successful Apply starts the sync loop at once, its first step a `norn sync publish` child writing <root>/ledger.git;
+// close() only flagged the loop, and the fixture's rmSync of the root failed ENOTEMPTY under that child. Here close() must leave no child and
+// no fs request. Off the network: the GitHub-shaped URL is mapped before the dashboard boots (its CLI children get that env), no doorbell topic
+const holding = () => process.getActiveResourcesInfo().filter(r => /^(ProcessWrap|FSReq|FileHandle)/.test(r));
+test('close() right after a bare Apply awaits the sync loop it started: no child left, rmSync deletes the root', { timeout: 120000 }, async () => {
+  const w = remotes(), undo = viaGithub(w.ledgerRemote), A = await machine(w, { priv: true });
+  try {
+    const body = { project: 'kestrel', home: 'a', remote: URL_, bare: true };
+    assert.equal((await A.post('/api/sync/plan', body)).data.ok, true);   // the dry run first, as the page does
+    const r = await A.post('/api/sync/apply', body);
+    assert.equal(r.data.ok, true, JSON.stringify(r));
+    await A.app.feeds.close(); await A.app.close();
+    await new Promise(t => setTimeout(t, 0));   // an exited child's handle is released in the loop's close phase, after this turn
+    assert.deepEqual(holding(), [], 'close() returned with these still open');
+    fs.rmSync(A.root, { recursive: true });   // no force, no retry: a writer under the root fails here on Windows (ENOTEMPTY)
+    assert.equal(fs.existsSync(A.root), false);
+  } finally { undo(); if (fs.existsSync(A.root)) await A.done(); }
+});
+
+test('a bad home id or no remote is refused before any work',{ timeout: 60000 }, async () => {
   const w = remotes(), A = await machine(w, { priv: true });
   try {
     assert.equal((await A.post('/api/sync/plan', { project: 'kestrel', home: 'Bad-1', remote: URL_ })).status, 400);
