@@ -9,9 +9,9 @@ import { execFileSync } from 'node:child_process';
 import { record } from '../engine/lib/records.mjs';
 import { deliverablesView, latchMerged, loadDeliverables } from '../engine/lib/deliverables.mjs';
 import { checksWord, redPrLanes } from '../engine/lib/prcache.mjs';
-import { dlvMerged, judge, repoScanner, landedOf, laneShipped } from '../engine/lib/dlvmerge.mjs';
+import { dlvMerged, judge, repoScanner, landedOf } from '../engine/lib/dlvmerge.mjs';
 import { dlvCopyRow, derive, worldOf } from '../engine/lib/roadmap.mjs';
-import { othersShipped } from '../engine/lib/lifecycle.mjs';
+import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
 import { main as nornMain } from '../engine/bin/norn.mjs';
 import { contentOnMain, makeGit, scanRepo } from '../engine/lib/dlvgit.mjs';
 import { makeEval } from '../engine/lib/after.mjs';
@@ -282,7 +282,7 @@ test('a merged deliverable with a revert event reads done (reverted), its roadma
   // every reader of the record: none reads it landed
   const it2 = loadDeliverables(state)[id];
   assert.equal(dlvMerged(it2).merged, false); assert.equal(makeEval(state)({ kind: 'dlv', id, state: 'merged' }).met, false);
-  assert.equal(landedOf(it2), null); assert.equal(laneShipped({ dlvs: [it2], path: { state: 'merged', branch: 'feat/x', run: null } }), null, 'its branch is still on main in git');
+  assert.equal(landedOf(it2), null, 'its branch is still on main in git');
   assert.deepEqual([dlvCopyRow(it2).state, dlvCopyRow(it2).at_target, dlvCopyRow(it2).reverted?.commit], ['done', false, rv]);
   const d = derive(rmNode([`dlv:${id}`]), worldOf({ now: NOW, dlv: [r] }));
   assert.deepEqual([d.row, d.status], [8, 'built']); assert.equal(d.why, `${id} reverted on main (${rv.slice(0, 9)})`);
@@ -418,24 +418,26 @@ test('the integration-merge shape: "This reverts merge commit <sha9>" of an inte
 });
 
 // road-hardening S5: another home's lane whose deliverable was reverted on main is not "work on main", though its branch is still an
-// ancestor of main (branches.json merged) - revertOf decides before the branch fallback, as laneShipped does for this home's lanes
-test('othersShipped: another home\'s lane with a reverted deliverable is not listed as work on main by its merged branch', () => {
+// ancestor of main (branches.json merged) - the revert decides before the branch fallback (lanestate.mjs away), as landedOf does for a record
+test('away lanes: another home\'s lane with a reverted deliverable is not read as landed by its merged branch', () => {
   const S = mkTmp('rh-s5-b-'), A = mkTmp('rh-s5-a-');
   for (const [dir, id] of [[S, 'b'], [A, 'a']]) fs.writeFileSync(path.join(dir, 'home.json'), JSON.stringify({ id, bare_home: 'a' }) + '\n');
-  const lanes = {};
   for (const n of ['back', 'kept']) {
-    lanes[n] = record(A, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } }).id;
+    record(A, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n } });
     const d = record(A, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: 'o/r', branch: `feat/${n}-x`, lane: n, delivers: n } }).id;
     record(A, { kind: 'deliverable', ev: 'done', id: d, by: 'launcher', data: { tip: 'c'.repeat(40) } });
+    // the revert a minute after the merge: the away row orders the two by their times
     if (n === 'back') { record(A, { kind: 'deliverable', ev: 'merged', id: d, by: 'controller', data: { how: 'git' } });
-      record(A, { kind: 'deliverable', ev: 'revert', id: d, by: 'owner', data: { how: 'ruling', commit: 'a'.repeat(40), why: 'broke the build' } }); }
+      record(A, { kind: 'deliverable', ev: 'revert', id: d, by: 'owner', data: { how: 'ruling', commit: 'a'.repeat(40), why: 'broke the build' } }, { now: () => new Date(Date.now() + 60e3) }); }
   }
   const to = path.join(S, 'homes', 'a');
   for (const [from, rel] of [['home.json', 'home.json'], ['records.jsonl', 'records.jsonl'], ['deliverables.jsonl', 'copy/deliverables.jsonl']]) {
     fs.mkdirSync(path.dirname(path.join(to, rel)), { recursive: true }); fs.copyFileSync(path.join(A, from), path.join(to, rel));
   }
-  fs.writeFileSync(path.join(S, 'branches.json'), JSON.stringify({ refs: ['back', 'kept'].map(n => ({ name: `feat/${n}-x`, merged: true })) }) + '\n');
-  assert.deepEqual(othersShipped(S), [{ id: lanes.kept, home: 'a', state: 'active', why: 'feat/kept-x on main' }], 'the reverted lane is not on main; the other one ships by its branch');
+  fs.writeFileSync(path.join(S, 'branches.json'), JSON.stringify({ at: new Date().toISOString(), refs: ['back', 'kept'].map(n => ({ name: `feat/${n}-x`, merged: true })) }) + '\n');
+  const rows = lanesState(laneWorld(S)).filter(s => s.state === 'away').map(s => ({ lane: s.lane, home: s.home, reason: s.reason, group: s.group }));
+  assert.deepEqual(rows.filter(s => s.group === 'old'), [{ lane: 'a/kept', home: 'a', reason: 'At home a: its branch feat/kept-x is on main', group: 'old' }], 'the reverted lane is not on main; the other one lands by its branch');
+  assert.equal(rows.find(s => s.lane === 'a/back')?.reason, 'At home a: no run of it known here', 'the reverted lane: nothing landed of it');
 });
 
 test('pr-fix-first S1: the tick keeps an open PR\'s checks in one word; a red one names its lane for the queue fill (no gh in the fill)', () => {

@@ -6,10 +6,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { record, loadState, copyItems } from '../engine/lib/records.mjs';
+import { record, loadState } from '../engine/lib/records.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
-import { laneWorld } from '../engine/lib/lanestate.mjs';
-import { othersShipped } from '../engine/lib/lifecycle.mjs';
+import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
 import { LANE_SHOW, lanes, lanesPage } from '../engine/dash/pages/lanes.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -81,19 +80,14 @@ function awayDir() {
   for (const [from, rel] of [['home.json', 'home.json'], ['records.jsonl', 'records.jsonl'], ['deliverables.jsonl', 'copy/deliverables.jsonl']]) {
     fs.mkdirSync(path.dirname(path.join(to, rel)), { recursive: true }); fs.copyFileSync(path.join(A, from), path.join(to, rel));
   }
-  return { S, ship, d };
+  return { S, ship };
 }
-test('away-lanes S1: othersShipped finds another home\'s lane by its deliverable copies, in this home\'s lane name', () => {
-  const { S, ship, d } = awayDir();
+// the lanes `norn deliverables recheck` lists as landed at another home: the away rows of the Old group (lanestate.mjs away)
+test('away-lanes S1: another home\'s lane reads landed there by its deliverable copies, in this home\'s lane name', () => {
+  const { S, ship } = awayDir();
   assert.ok(loadState(S).items[ship], 'home a\'s lane is shared');
-  assert.deepEqual(othersShipped(S), [{ id: ship, home: 'a', state: 'active', why: `${d} PR #51` }], 'the landed copy ships it; the open one does not');
-});
-test('away-lanes S2: othersShipped over a passed fold and copies answers as over the dir, and reads neither from the dir', () => {
-  const { S, ship, d } = awayDir(), st = loadState(S), copies = copyItems(S, 'deliverable');
-  assert.deepEqual(othersShipped(S, { st, copies }), othersShipped(S), 'the server\'s cached fold gives the same answer');
-  const parked = { ...st, items: { ...st.items, [ship]: { ...st.items[ship], state: 'parked' } } };
-  assert.deepEqual(othersShipped(S, { st: parked, copies }), [{ id: ship, home: 'a', state: 'parked', why: `${d} PR #51` }], 'the passed fold, not the dir\'s');
-  assert.deepEqual(othersShipped(S, { st, copies: [] }), [], 'the passed copies, not the dir\'s');
+  const old = lanesState(laneWorld(S)).filter(s => s.state === 'away' && s.group === 'old').map(s => ({ lane: s.lane, home: s.home, reason: s.reason, group: s.group }));
+  assert.deepEqual(old, [{ lane: 'a/ship', home: 'a', reason: 'At home a: landed there as PR #51', group: 'old' }], 'the landed copy lands it; the open one does not');
 });
 
 // one lane per place on the track; in's project installs (the deliverables child's row: install, installed) - the fourth pip

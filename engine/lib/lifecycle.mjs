@@ -16,10 +16,9 @@
 //            the fold is pending and foldPass (the tick) applies it when that run ends. No branch, worktree, source file or run is touched.
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadState, record, readEvents, recordsFile, fold, idNum as runNum, homeOf, laneNameIn, homeOfId, copyItems, RecordError, laneId } from './records.mjs';
+import { loadState, record, readEvents, recordsFile, fold, idNum as runNum, homeOf, laneNameIn, homeOfId, RecordError, laneId } from './records.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
-import { laneShipped, laneDropped, lastEv, revertOf } from './dlvmerge.mjs';
-import { readJsonS } from './fsnap.mjs';
+import { lastEv } from './dlvmerge.mjs';
 import { queueRun, queueSpecPath, duplicateOf, RunRefused } from './runs.mjs';
 import { casesOf, rulingsOf, caseAction, pendingFolds, mainRef } from './intents.mjs';
 import { foldedText, foldedSources } from './collide.mjs';
@@ -30,7 +29,7 @@ import { gitOut, lines } from './gitfacts.mjs';
 import { sha } from './views.mjs';
 import { runsOf } from './delegate.mjs';
 import { fwd } from './config.mjs';
-import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, ts, IDLE_H, ARCHIVE_DAYS, lanePathsFile, laneRulesFile, laneBranchNames } from './lanestate.mjs';
+import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
 
 export const LIVE = ['queued', 'claimed', 'running'];
 export const endTs = r => r?.history.findLast(h => ['end', 'lost', 'kill', 'withdraw', 'fill'].includes(h.ev))?.ts ?? r?.updated ?? null;
@@ -39,48 +38,7 @@ export const endTs = r => r?.history.findLast(h => ['end', 'lost', 'kill', 'with
 export const lanePolicy = (policy = {}) => ({ idleH: Number.isFinite(policy?.idle_lanes?.hours) ? policy.idle_lanes.hours : IDLE_H,
   archiveDays: Number.isFinite(policy?.done_lanes?.archive_days) ? policy.done_lanes.archive_days : ARCHIVE_DAYS });
 
-/** what the controller's to-do (mcp.mjs laneAsksOwner, its last reader: S3b moves it onto laneState) asks of a lane, from the records
- * and the tick's caches: shipped (lane) -> why its work is on main | null, dropped (lane) -> the why of a lane ended by a drop | null,
- * branchOf (lane, its record) -> gone | merged | open | null (no scan yet). A broken deliverables log throws. */
-export function laneHooks(state) {
-  const ps = readJsonS(lanePathsFile(state))?.paths || {}, shipped = laneShippedIn(state, ps), home = homeOf(state)?.id ?? null;
-  // LANE-TRUTH: the lane's branch (branches.json, the tick's `norn branches --refresh`): gone (none of its names is a branch), merged (every
-  // one left is on main: ancestry or cherry - nothing left to land), open, or null (no scan yet: unknown)
-  const br = readJsonS(path.join(state, 'branches.json')), refs = br ? new Map((br.refs || []).map(r => [r.name, r])) : null;
-  const branchOf = (l, lane = null) => { if (!refs) return null; const xs = laneBranchNames(l, { home, lane, dlvs: shipped.dlvs(l) }).map(b => refs.get(b)).filter(Boolean);
-    return !xs.length ? 'gone' : xs.every(r => r.merged) ? 'merged' : 'open'; };
-  return { home, shipped, dropped: laneDroppedIn(state, ps, shipped.dlvs), branchOf };
-}
-// RM-b-69 S3: dropped (lane) -> the why of the newest drop when the lane ended by one (dlvmerge.mjs laneDropped over its records and path), or null
-const laneDroppedIn = (state, ps, dlvs) => l => laneDropped({ dlvs: dlvs(l), path: ps[l] ?? null })?.why ?? null;
-// shipped (lane, ...runs) -> why | null by dlvmerge.mjs laneShipped over the deliverable records (superseded included) and lane paths;
-// .dlvs(lane) = the lane's records. A broken log throws: "not shipped" from a log that cannot be read would be a guess.
-const deliverables = state => Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');
-export function laneShippedIn(state, ps = readJsonS(lanePathsFile(state))?.paths || {}, dl = deliverables(state), unlanded = readJsonS(laneRulesFile(state))?.unlanded || []) {
-  const dlvs = l => dl.filter(d => d.data?.lane === l);
-  return Object.assign((l, ...runs) => unlanded.includes(l) ? null : laneShipped({ dlvs: dlvs(l), path: ps[l] ?? null, runs }), { dlvs, unlanded: l => unlanded.includes(l) });
-}
-/** LANE-TRUTH: the other homes' lanes (read-only here) whose work is on main by what this machine holds: their deliverable copies
- * (records.mjs copyItems) by laneShipped, or one of their branches on main in branches.json -> [{ id, home, state, why }]. Listed for
- * that home (`norn deliverables recheck`) and on this home's Lanes page (the dash passes its cached fold `st` and the primed `copies`),
- * never written: a home writes only its own records. */
-export function othersShipped(state, { st = null, copies = null } = {}) {
-  const me = homeOf(state); if (!me) return [];
-  st ??= loadState(state); copies ??= copyItems(state, 'deliverable');
-  const on = new Map((readJsonS(path.join(state, 'branches.json'))?.refs || []).map(r => [r.name, r]));
-  return Object.values(st.items).filter(l => l.kind === 'lane' && l.state !== 'archived' && homeOfId(l.id, me.bare_home) !== me.id).flatMap(l => {
-    // copyItems has put each copy's lane in this home's form (a/x); the branch names keep the bare name (norn/a/x)
-    const home = homeOfId(l.id, me.bare_home), name = laneNameIn(l.id, home), here = laneNameIn(l.id, me.id), dlvs = copies.filter(d => d.home === home && d.data?.lane === here);
-    // road-hardening S5: a reverted deliverable (dlvmerge.mjs revertOf) is off main though git ancestry still reads its branch merged
-    const why = laneShipped({ dlvs }) || (dlvs.some(revertOf) ? null : laneBranchNames(name, { home, lane: l, dlvs }).map(b => on.get(b)).filter(r => r?.merged).map(r => `${r.name} on main`)[0]) || null;
-    return why ? [{ id: l.id, home, state: l.state, why }] : [];
-  });
-}
-/** LANE-TRUTH: does an Inbox row about a lane need the owner? Needs you holds an open question, or a lane stopped with no shipped work:
- * a parked lane (parked: true; rec = its LANE record) whose work shipped, that has no branch left or whose branch holds nothing off main
- * asks nothing, nor does an unreviewed stopped run of a shipped lane, nor a lane ended by a drop (RM-b-69 S3). h = laneHooks(state); no lane = not a lane row (true). The dash
- * Inbox and norn_inbox (mcp.mjs) read it. */
-export const laneAsksOwner = (h, lane, { parked = false, rec = null } = {}) => !lane || (!h.shipped(lane) && !h.dropped(lane) && !(parked && ['gone', 'merged'].includes(h.branchOf(lane, rec))));
+const deliverables = state => Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');   // a broken log throws: the tick must not act on a guess
 // the states the controller moves next with nothing queued or running: its run stopped, failed or left work off main, or the lane sat
 // with no run past its hours (lanestate.mjs noRun: state new in the Old group). An idle lane that waits for its next stage is not one
 const ACT_ON = ['stopped', 'failed', 'off-main'];
@@ -142,15 +100,13 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
     return held.get(name);
   };
   const heldWords = why => `work not on main (${why}) - commit it and land it on main, or rule it dropped (norn runs drop / norn branches drop); the next tick archives it then`;
-  // Ask the answer first, probe git only where it can contradict it: a lane the tick archives now, and every lane with no live run that
-  // reads as on main or dropped - by its answer (a green or muted work / delivery fact), or by the records alone as the readers S3b
-  // moves still ask them (laneShippedIn: an older stage's merged deliverable ships a lane whose newest run left commits off main;
-  // lane-truth, lane-live-work A) - but one whose archive day is still ahead
+  // Ask the answer first, probe git only where it can contradict it: a lane the tick archives now, and every lane with no live run
+  // whose answer reads as on main or dropped (a green or muted work / delivery fact) - but one whose archive day is still ahead
   const ahead = s => s.facts.some(f => f.key === 'rule' && ts(f.due) > now), said = s => s.facts.some(f => ['work', 'delivery'].includes(f.key) && ['green', 'muted'].includes(f.tone));
-  const recorded = laneShippedIn(state, undefined, dlvs, []);
-  for (const s of rows) if (due.includes(s) || (!ahead(s) && !liveOf(s.lane) && (said(s) || recorded(s.lane, ...(runsByLane.get(s.lane) || []))))) workHeld(s.lane);
-  // the lanes the probe found work of that main lacks, for the readers that still ask the records alone (laneShippedIn: the claim
-  // release, the controller's to-do). A failed cache write throws (the tick logs it): a silent one leaves them on a stale answer
+  for (const s of rows) if (due.includes(s) || (!ahead(s) && !liveOf(s.lane) && said(s))) workHeld(s.lane);
+  // the lanes the probe found work of that main lacks: the guard before the tick's other act on a landed lane, the release of its
+  // claim (tick.mjs freeWhy reads it as the world's probe). A failed cache write throws (the tick logs it): a silent one leaves the
+  // claims pass on a stale answer
   if (!dry) fs.writeFileSync(laneRulesFile(state), JSON.stringify({ at: new Date(now).toISOString(), unlanded: [...held].filter(([, why]) => why).map(([name]) => name) }) + '\n');
   for (const s of due) {
     const l = lanes.get(s.lane), rule = s.state;
@@ -222,8 +178,7 @@ export function ciFixPlan(st, red, { landed = r => !!r.landed } = {}) {
 //   a dirty worktree with its commits pushed -> staged, and named at risk
 //   else -> its MERGE stage queued: merge-brief --sha <head> + norn run --queue --stage MERGE --priority P1 (checkins.mjs stageArgs).
 //   A MERGE run after it that ended without landing the work is not re-queued (a loop): a finding.
-// The paths go to lane-paths.json (lanestate.mjs lanePathsFile): tickPaths' own memory of what it staged, read too by the claim release
-// and the controller's to-do until S3b. What the Lanes page, the digest and the archive guard say of such a lane is its state
+// The paths go to lane-paths.json (lanestate.mjs lanePathsFile): tickPaths' own memory of what it staged. What the Lanes page, the digest and the archive guard say of such a lane is its state
 // (lanestate.mjs: off-main; a lane whose work is not on main is archived only with the owner's override).
 
 // ---------- lane-collide S2b: fold (SPEC 4A.4 fold, steps 1 to 6 and the undo) ----------

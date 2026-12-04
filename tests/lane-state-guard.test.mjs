@@ -1,4 +1,4 @@
-// lane-state guard (S2a, grown in S2b and S3a): engine/lib/lanestate.mjs is the ONE answer to "what is this lane doing, why, who moves it next". The older
+// lane-state guard (S2a, grown in S2b, S3a and S3b): engine/lib/lanestate.mjs is the ONE answer to "what is this lane doing, why, who moves it next". The older
 // readers it replaced (lanes.mjs lanesView / landState, laneout.mjs laneNext / laneNow, closure.mjs laneSays, the dashboard's own
 // derivations) were deleted with no alias and no fallback; this reads the engine sources as text (no import of them, so a module that
 // does not load still gets checked) and fails when a dead name is defined, exported or imported again. Each name is dead only where the
@@ -12,8 +12,11 @@
 // S3a: the tick, the digest's lane rows, the archive guard and tickPaths' dropped check act on the state, so the second answers to "may
 // this lane be archived" are dead: lifecycle.mjs laneRules with its hooks and words, closure.mjs laneClosure / awayClosure and their
 // fields, the guard's and tickPaths' own asks of dlvmerge.mjs. lanePathsFile, laneRulesFile and laneBranchNames moved to lanestate.mjs:
-// no module imports them from lifecycle.mjs. dlvmerge.mjs laneShipped / laneDropped and lifecycle.mjs laneHooks / laneShippedIn /
-// othersShipped / laneAsksOwner live until S3b moves their last callers (tick.mjs freeWhy, mcp.mjs, norn.mjs).
+// no module imports them from lifecycle.mjs.
+// S3b: the claim release (tick.mjs freeWhy), the controller's to-do (mcp.mjs controllerTodo) and the CLI's list of another home's
+// landed lanes read the state too, so the records' own "is this lane shipped" is dead in every engine file, comments included:
+// dlvmerge.mjs laneShipped / laneDropped, lifecycle.mjs laneHooks / laneShippedIn / othersShipped / laneAsksOwner. tick.mjs reads
+// lane-paths.json no more (its newest-run guard cited the path's run).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -36,7 +39,9 @@ const DEAD = [
   // the archive guard and tickPaths' dropped check ask lanestate.mjs (archiveHeld, workByRecords), the digest's rows are lanesToActOn's
   ['engine/lib/records.mjs', [/\blaneShipped\b/, /\blaneDropped\b/, /\bisAncestor\b/]],
   ['engine/lib/lanepaths.mjs', [/\blaneShipped\b/, /\blaneDropped\b/]],
-  ['engine/lib/digest.mjs', ['offMain', /\blaneRules\b/, /\blaneHooks\b/]],
+  ['engine/lib/digest.mjs', ['offMain', /\blaneRules\b/]],
+  ['engine/', [/\b(?:laneHooks|laneAsksOwner|laneShippedIn|othersShipped|laneShipped|laneDropped)\b/]],
+  ['engine/lib/tick.mjs', [/\blanePathsFile\b/, /lane-paths\.json/]],
   ['engine/lib/progress.mjs', ['laneSteps']],
   ['engine/lib/purpose.mjs', [/no PR yet/]],   // laneOutput says the kind and the link, never where the work is
   ['engine/dash/server.mjs', ['saysOf', 'saysCtx', 'laneReadyOf', 'withNow', 'shippedOf', 'openPrs', /\bfunction\s+lanes\s*\(/, 'stepsOf', 'stepsMemo', 'closOf', 'closMemo', /\blaneClosure\b/, /\bl\.steps\b/]],
@@ -63,14 +68,14 @@ for (const [mod, dead] of DEAD) {
   });
 }
 
-// the lane* exports of engine/lib besides lanestate.mjs, as they stand after S3a: each answers something else (a lane's id or name,
+// the lane* exports of engine/lib besides lanestate.mjs, as they stand after S3b: each answers something else (a lane's id or name,
 // its paths, its runs, its asks, its rules, its pins). A new lane* export that answers "what state is this lane in" belongs in
 // lanestate.mjs, not here; one that answers something else is added to this list.
 const LANE_EXPORTS = {
   'adopt.mjs': ['laneNameOf'], 'checkins.mjs': ['laneLevel'], 'collide.mjs': ['laneAlive'], 'crew.mjs': ['lanePins', 'lanePinsAsync'],
-  'dlvmerge.mjs': ['laneDropped', 'laneShipped'], 'intents.mjs': ['laneItems'], 'landing.mjs': ['laneHolds'], 'laneindex.mjs': ['laneIndex'],
+  'intents.mjs': ['laneItems'], 'landing.mjs': ['laneHolds'], 'laneindex.mjs': ['laneIndex'],
   'lanenew.mjs': ['laneBranch', 'laneBranchPrefix', 'lanePaths', 'laneSteps'], 'laneout.mjs': ['laneAsks', 'lanePlan', 'lanePrs', 'laneRuns'], 'lanes.mjs': ['laneRows'],
-  'launchargs.mjs': ['laneNames'], 'lifecycle.mjs': ['laneAsksOwner', 'laneHooks', 'lanePolicy', 'laneShippedIn', 'lanesProbe', 'lanesToActOn'],
+  'launchargs.mjs': ['laneNames'], 'lifecycle.mjs': ['lanePolicy', 'lanesProbe', 'lanesToActOn'],
   'overlap.mjs': ['laneConflicts'], 'policy.mjs': ['laneMatch'], 'purpose.mjs': ['laneBriefFiles', 'laneDriver', 'laneOutput', 'laneType'],
   'records.mjs': ['laneAddrIn', 'laneId', 'laneIdIn', 'laneName', 'laneNameIn'], 'roadmap.mjs': ['laneFit'], 'runs.mjs': ['laneWriter'],
 };
