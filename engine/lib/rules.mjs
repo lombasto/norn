@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { advisory } from './advisory.mjs';
+import { advisory, placeOf } from './advisory.mjs';
 import { frontOf } from './instrchecks.mjs';
 import { generatedLines, withDefaults } from './policy.mjs';
 import { readText, readTextA } from './fsnap.mjs';
@@ -191,7 +191,8 @@ function repeatCard(c, rules, rc, p, items) {
   if (r) { r.repeats = Math.max(r.repeats, n); if (r.state === 'prose') r.state = 'repeated'; }
   const text = [r?.text, ...c.members.map(m => m.text)].filter(Boolean).join(' '), d = draft(text, p.root), said = `said ${n} times (${ids.slice(0, 6).join(', ')}${n > 6 ? ', ...' : ''})`;
   const olds = fold && c.members.filter(m => m !== fold);
-  const a = advisory({ phase: 'P3', check: '3.6', key: 'rule-repeated', severity: r ? 'medium' : 'low', surface: 'repeated correction', path: r?.home.path ?? null, line: r?.home.line ?? null, subject: [...ids].sort()[0],
+  const a = advisory({ phase: 'P3', check: '3.6', key: 'rule-repeated', severity: r ? 'medium' : 'low', surface: 'repeated correction', subject: [...ids].sort()[0],
+    places: [...(r ? [placeOf(r.home.path, r.home.line, null, 'rule')] : []), ...c.members.map(m => (m.path ? placeOf(m.path, null, null, 'correction') : { record: m.id, note: 'correction' }))],
     why: fold ? `the same directive ${said}: each older one restates ${fold.id}. Fold them into ${fold.id} (supersede the older by it)?`
       : `${said}; ${r ? `it is line ${r.home.line ?? '-'} of ${path.posix.basename(r.home.path)}, and still broken` : 'no rule line says it yet'}. Make it ${d.mech}?`,
     source: 'REPORT meta-practice s.3.6', items: c.members.map(m => ({ text: `${m.id}: ${clean(m.text).slice(0, 160)}` })),
@@ -237,14 +238,15 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
     rules.push({ id, text: shown.length > 300 ? shown.slice(0, 297) + '...' : shown, home: homes[0], homes, enforcement: e, fired, repeats: 0, cluster: null,
       state: e.kind === 'prose' ? 'prose' : 'enforced' });
     const name = f => (f.startsWith('records:') ? f.slice(8) : path.posix.basename(f));
-    if (homes.length > 1 && !e.policy) adv.push(advisory({ phase: 'P3', check: '5.0-5', key: 'rule-several-homes', severity: 'medium', surface: 'rule', path: homes[0].path, line: homes[0].line, subject: id,
-      why: `the same rule in ${homes.length} places, home ${name(homes[0].path)}:${homes[0].line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5',
-      items: homes.slice(1).map(h => ({ path: h.path, line: h.line ?? undefined, text: 'a copy' })), fix: { tier: 'card', action: `keep it in ${name(homes[0].path)}; replace each copy by a one-line pointer`, kind: 'drafts' } }));
+    // the finding names every line of the rule, home first: two copies in one file are two places (homes folds them per file, the finding does not)
+    if (homes.length > 1 && !e.policy) adv.push(advisory({ phase: 'P3', check: '5.0-5', key: 'rule-several-homes', severity: 'medium', surface: 'rule', subject: id,
+      places: ls.map((l, i) => placeOf(l.path, l.line, null, i ? 'copy' : 'home')),
+      why: `the same rule in ${ls.length} places, home ${name(home0.path)}:${home0.line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5', fix: { tier: 'card', action: `keep it in ${name(homes[0].path)}; replace each copy by a one-line pointer`, kind: 'drafts' } }));
     for (const l of ls) {
-      if (e.kind === 'prose' && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', path: l.path, line: l.line,
+      if (e.kind === 'prose' && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)],
         why: `says it is enforced (a hook / deny rule / gate) but no hook, deny rule, test or gate for it exists: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'add the enforcement it names, or drop the claim', kind: 'call', ways: ['Add the enforcement', 'Drop the claim'] } }));
       const k = l.raw.match(MARK_RE)?.[1];
-      if (k && ['speed_mode', 'iteration'].concat(Object.keys(gens).filter(x => x.startsWith('context.'))).includes(k) && gens[k] && clean(l.raw) !== clean(gens[k])) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-policy', severity: 'medium', surface: 'policy line', path: l.path, line: l.line,
+      if (k && ['speed_mode', 'iteration'].concat(Object.keys(gens).filter(x => x.startsWith('context.'))).includes(k) && gens[k] && clean(l.raw) !== clean(gens[k])) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-policy', severity: 'medium', surface: 'policy line', places: [placeOf(l.path, l.line)],
         why: `the line says "${clean(l.raw).slice(0, 110)}" but the policy ${k} says otherwise`, source: SOURCE + ', hole 3; policy.mjs generatedLines', fix: { tier: 'card', action: 'Save the policy in Settings (it rewrites every marked line)', patch: `${gens[k]} <!-- policy:${k} -->`, kind: 'ready' } }));
     }
   }
@@ -252,17 +254,17 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
   // path was tracked once and is deleted now; a path git never had (a runtime flag file, a typo) is its own, lower kind.
   const at = new Map(lines.filter(l => l.line).map(l => [`${lc(l.path)}:${l.line}`, l]));
   for (const h of hints.filter(x => ['missing-path', 'unknown-command'].includes(x.kind))) {
-    const l = at.get(`${lc(h.path)}:${h.line}`);
-    if (l && h.kind === 'missing-path' && !(h.cands || []).some(tracked)) adv.push(advisory({ phase: 'P3', check: '5.0-4', key: 'rule-path-unknown', severity: 'low', surface: 'rule', path: l.path, line: l.line, subject: h.text,
+    const l = at.get(`${lc(h.places[0].file)}:${h.places[0].line}`);
+    if (l && h.kind === 'missing-path' && !(h.cands || []).some(tracked)) adv.push(advisory({ phase: 'P3', check: '5.0-4', key: 'rule-path-unknown', severity: 'low', surface: 'rule', places: [placeOf(l.path, l.line)], subject: h.text,
       why: `a rule names a path git never had (a runtime file or a typo): ${h.text}`, source: SOURCE + ', hole 4', fix: { tier: 'card', action: 'fix the typo; a file made only at run time is fine - say so in the line', kind: 'drafts' } }));
-    else if (l) adv.push(advisory({ phase: 'P3', check: '5.0-4', key: 'rule-drift-path', severity: 'medium', surface: 'rule', path: l.path, line: l.line, subject: h.text,
+    else if (l) adv.push(advisory({ phase: 'P3', check: '5.0-4', key: 'rule-drift-path', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)], subject: h.text,
       why: `a rule points at code that is gone: ${h.text}`, source: SOURCE + ', hole 4', fix: { tier: 'card', action: 'point the rule at the code that replaced it, or retire the rule', kind: 'call', ways: ['Point it at the new code', 'Retire the rule'] } }));
   }
   // hole 2: a hook / deny rule / git hook no rule line explains
   const all = lines.map(l => l.raw.toLowerCase()).join('\n');
   for (const x of [...E.deny, ...E.githooks, ...E.hooks]) {
     const used = rules.some(r => r.enforcement.target === x.name && r.enforcement.path === x.path) || (x.kind !== 'deny' && all.includes(x.match));
-    if (!used) adv.push(advisory({ phase: 'P3', check: '5.0-2', key: 'enforcement-unexplained', severity: 'low', surface: x.kind, path: x.path, subject: x.name,
+    if (!used) adv.push(advisory({ phase: 'P3', check: '5.0-2', key: 'enforcement-unexplained', severity: 'low', surface: x.kind, places: x.path ? [placeOf(x.path)] : [], subject: x.name,
       why: `${x.kind === 'hook' ? x.name : x.name} has no rule line that says why`, source: SOURCE + ', hole 2', fix: { tier: 'card', action: 'add the rule it enforces (one line, its home file), or remove it', kind: 'call', ways: ['Write the rule line', 'Remove it'] } }));
   }
   // hole 6: repeated corrections -> one card per cluster, ranked

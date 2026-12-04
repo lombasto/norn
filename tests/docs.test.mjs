@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { renderMarkdown } from '../engine/dash/docs.mjs';
+import { renderMarkdown, renderUnits, mdParses } from '../engine/dash/docs.mjs';
 import { renderTab, loadTab, loadParts } from '../engine/dash/ui.mjs';
 import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
 
@@ -44,6 +44,21 @@ test('markdown: headings with ids + contents, lists, tables, highlighted code', 
   assert.match(html, /<ul>\s*<li>one<\/li>/); assert.match(html, /<table>/); assert.match(html, /<th>id<\/th>/);
   assert.match(html, /<code class="hljs language-rust">[\s\S]*class="hljs-keyword">fn</, 'rust highlighted');
   assert.match(html, /<code class="hljs language-json">[\s\S]*hljs-/, 'json highlighted');
+});
+
+// doc-findings-view S1: the Docs reader's units in ONE parse, split back per unit; memoised by the text; sanitised once
+test('renderUnits: one parse for all units, each unit its own HTML (as rendered alone), a repaint parses nothing; a unit that eats the separator: each alone', () => {
+  const units = ['# Title', '- one', '3. three', '| a | b |\n|---|---|\n| 1 | 2 |', '```sh\nls\n```', 'DEC-7 said so'];
+  let n = 0; const sanitize = h => { n++; return h; };
+  const p0 = mdParses.n, r = renderUnits(units, { sanitize });
+  assert.equal(mdParses.n - p0, 1); assert.equal(n, 1, 'the sanitiser runs once per file');
+  assert.equal(r.html.length, units.length);
+  assert.deepEqual(r.html.map(h => h.trim()), units.map(u => renderMarkdown(u).html.trim()), 'each unit as if rendered alone');
+  assert.match(r.html[2], /<ol start="3">/); assert.match(r.html[5], /data-rid="DEC-7"/);
+  assert.deepEqual(r.toc.map(t => t.id), ['title']);
+  const p1 = mdParses.n; assert.equal(renderUnits(units, { sanitize }), r); assert.equal(mdParses.n - p1, 0, 'same text: no parse');
+  const odd = ['<!-- an open comment', 'swallowed?', 'after'], o = renderUnits(odd);
+  assert.equal(o.html.length, 3, 'a unit that swallows the separator: each unit parsed alone, the count kept');
 });
 
 test('sanitised: raw HTML escaped, script / relative links neutralised, no external images', () => {
@@ -86,7 +101,7 @@ test('Docs tab: rendered body + contents sidebar from the project doc', async ()
     const d = { ...t, ...(await loadParts('docs', 'kestrel', t, get)), parts_loading: false };
     const html = renderTab('docs', d, { project: 'kestrel' });
     assert.match(html, /id="doc-body"/); assert.match(html, /<h1 id="plan"/); assert.match(html, /<li>step one<\/li>/);
-    assert.match(html, /id="doc-toc"[\s\S]*href="#plan"/);
+    assert.match(html, /id="doc-toc"[\s\S]*<li class="dsec"><a class="toc1" href="#docl-1">Plan<\/a>/, 'Contents: the section table, each section linked to its first line');
     const s = renderTab('docs', d, { project: 'kestrel', sanitize: h => h.replace('step one', 'SANITISED') });
     assert.match(s, /SANITISED/, 'the browser passes DOMPurify as ctx.sanitize');
   } finally { await f.done(); }

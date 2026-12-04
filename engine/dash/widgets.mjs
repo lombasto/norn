@@ -16,7 +16,7 @@ export function bars(rows, { fmt = String, max, id = '' } = {}) {
 }
 
 /**
- * the live hand-off state (lanes.mjs handoffOf, the `handoff` field every payload carries): ONE chip on every page - a pulsing dot
+ * the live hand-off state (handoffs.mjs handoffOf, the `handoff` field every payload carries): ONE chip on every page - a pulsing dot
  * (.pulse, index.html: still under prefers-reduced-motion) + the server's words; amber while pending, blue once the next session talks.
  * self = the run the chip sits on: a chain's other run (the tip) is named after the words. short = the server's short words (a map label).
  */
@@ -59,6 +59,11 @@ const cells = (n, cap = n) => (cap > 0 ? `<span class="wsl" aria-hidden="true">$
 const st = (word, val, cls = '') => `<span class="wst${cls ? ' ' + cls : ''}"><span class="mute">${word}</span> ${val}</span>`;
 const nb = (v, cls = '') => `<b class="mono${cls ? ' ' + cls : ''}">${esc(v)}</b>`;
 const nOf = x => (fin(x?.cap) ? `${x.n}/${x.cap}` : String(x?.n ?? 0));
+// header-agents S7 (RM-a-100 stage 1): a project row's max - its own (ceiling), else the machine cap (n = headcount.norn), else null (the
+// bare count); its workers as n/max with one cell per slot, also at 0 (0/8)
+const maxOf = (n, r) => (fin(r.ceiling) ? r.ceiling : fin(n?.workers?.cap) ? n.workers.cap : null);
+// (tag: the closed row's max tag sits by its number; the open list's in the name column)
+const slotsOf = (n, r, tag) => { const m = maxOf(n, r), mx = atMax(r); return `${nb(m === null ? r.workers : `${r.workers}/${m}`, mx ? 'wold' : '')}${tag && mx ? '<span class="wtag">max</span>' : ''}${cells(r.workers, m ?? r.workers)}`; };
 /** an age in the short form (2m, 1h36, 3d) */
 export const ageShort = ms => { const m = Math.max(0, Math.floor(ms / 60e3)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${Math.floor(m / 1440)}d`; };
 const ageLong = ms => { const m = Math.max(0, Math.floor(ms / 60e3)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
@@ -87,8 +92,9 @@ const cut = s => (s.length > 12 ? s.slice(0, 11) + '…' : s);
 const many = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const andList = xs => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 const extras = r => [...(r.helpers ? [`${r.helpers} helper${r.helpers === 1 ? '' : 's'} under them`] : []), ...(r.chat ? ['the chat'] : []), ...(r.checkin ? ['the check-in'] : [])];
-/** a project's running split: `5 workers, 1 merge, 1 Codex, 2 helpers under them, the chat` (kinds at 0 left out) */
-export const splitOf = r => [...(r.workers ? [many(r.workers, 'worker')] : []), ...(r.merge ? [`${r.merge} merge`] : []), ...(r.codex ? [`${r.codex} Codex`] : []), ...(r.own ? [`${r.own} own-account`] : []), ...extras(r)].join(', ') || 'nothing running';
+/** a project's running split: `5 workers, 1 merge, 1 Codex, 2 helpers under them, the chat` (kinds at 0 left out); with its max (header-agents
+ *  S7: the row's n/max in words) the workers part always, `0 of 8 workers` */
+export const splitOf = (r, max = null) => [...(fin(max) ? [`${r.workers} of ${many(max, 'worker')}`] : r.workers ? [many(r.workers, 'worker')] : []), ...(r.merge ? [`${r.merge} merge`] : []), ...(r.codex ? [`${r.codex} Codex`] : []), ...(r.own ? [`${r.own} own-account`] : []), ...extras(r)].join(', ') || 'nothing running';
 /** why a project's queued work waits (n = headcount.norn), or null: held by a pause, at its max, the pool full, a reserve kept for another */
 export function waitWhy(n, r) {
   if (!r?.queued) return null;
@@ -100,7 +106,7 @@ export function waitWhy(n, r) {
   return kept.length && cap - n.workers.n <= kept.reduce((a, [, k]) => a + k, 0) ? `a reserve kept for ${andList(kept.map(([p]) => p))}` : null;
 }
 /** a list row's words: `norn: 5 workers, 1 merge, 1 Codex, 2 helpers under them, the chat; 4 queued: at its max (2)` */
-export const rowWhy = (n, r) => { const y = waitWhy(n, r); return `${r.project}${r.pause ? ` (${PAUSED[r.pause]})` : ''}: ${splitOf(r)}${r.queued ? `; ${r.queued} queued${y ? `: ${y}` : ''}` : ''}`; };
+export const rowWhy = (n, r) => { const y = waitWhy(n, r); return `${r.project}${r.pause ? ` (${PAUSED[r.pause]})` : ''}: ${splitOf(r, maxOf(n, r))}${r.queued ? `; ${r.queued} queued${y ? `: ${y}` : ''}` : ''}`; };
 const capW = x => `${x.n}${fin(x.cap) ? ` of ${x.cap}` : ''}`;
 /** Total's words: the whole computer, the own-account executors by name and cap, each waiting project's reason */
 export function totalWhy(n) {
@@ -139,8 +145,8 @@ export function workersBox(h, o = {}) {
     row = `<span class="who"><span class="nm">${esc(cut(pick))}</span></span><span class="wn">${unk(w)}</span>${st('merge', unk(w), 'px')}${st('Codex', unk(w), 'px')}${st('queue', unk(w))}`; aria = `Project ${pick}: ${w}`;
   } else {
     const mx = atMax(r);
-    row = `<span class="who">${mark(r)}<span class="nm">${esc(cut(pick))}</span>${r.pause ? '<span class="wtag">paused</span>' : ''}</span><span class="wn">${nb(mx ? `${r.workers}/${r.ceiling}` : r.workers, mx ? 'wold' : '')}${mx ? '<span class="wtag">max</span>' : cells(r.workers)}</span>${st('merge', nb(r.merge), 'px')}${st('Codex', nb(r.codex), 'px')}${st('queue', nb(r.queued))}`;
-    aria = `Project ${pick}${r.pause ? `, ${PAUSED[r.pause]}` : ''}: ${r.workers} workers${fin(r.ceiling) ? ` of its max ${r.ceiling}` : ''}${mx ? ' (at its max)' : ''}, merge ${r.merge}, Codex ${r.codex}, ${r.queued} queued${r.held ? `, ${r.held} of them held` : ''}`;
+    row = `<span class="who">${mark(r)}<span class="nm">${esc(cut(pick))}</span>${r.pause ? '<span class="wtag">paused</span>' : ''}</span><span class="wn">${slotsOf(n, r, true)}</span>${st('merge', nb(r.merge), 'px')}${st('Codex', nb(r.codex), 'px')}${st('queue', nb(r.queued))}`;
+    aria = `Project ${pick}${r.pause ? `, ${PAUSED[r.pause]}` : ''}: ${r.workers} workers${fin(r.ceiling) ? ` of its max ${r.ceiling}` : fin(n?.workers?.cap) ? ` of the machine cap ${n.workers.cap}` : ''}${mx ? ' (at its max)' : ''}, merge ${r.merge}, Codex ${r.codex}, ${r.queued} queued${r.held ? `, ${r.held} of them held` : ''}`;
   }
   const act = o.open && o.active >= 0 ? ` aria-activedescendant="wk-opt-${o.active}"` : '';
   return `<fieldset class="wkbox" id="workers"><legend>Workers</legend>${b ? hbChip(b) : ''}<div class="wkg"><div class="wktot" title="${esc(totT)}"><span class="lab mute">${esc(label)}</span>${tot}<span></span></div>`
@@ -161,7 +167,7 @@ export function workersList(h, o = {}) {
     if (!r) return opt(name, '', `<span></span><span class="who"><span class="nm">${esc(name)}</span></span>${unk4(n ? `${name} is not in the last count yet` : why)}`, name);
     const mx = atMax(r);
     const why = rowWhy(n, r);
-    return opt(name, '', `<span>${mark(r)}</span><span class="who"><span class="nm">${esc(name)}</span>${r.pause ? '<span class="wtag">paused</span>' : ''}${mx ? '<span class="wtag">max</span>' : ''}</span><span class="wn">${nb(mx ? `${r.workers}/${r.ceiling}` : r.workers, mx ? 'wold' : '')}${cells(r.workers)}</span>${num(r.merge)}${num(r.codex)}${num(r.queued)}${r.queued ? `<span class="wwhy">${esc(why)}</span>` : ''}`, why);
+    return opt(name, '', `<span>${mark(r)}</span><span class="who"><span class="nm">${esc(name)}</span>${r.pause ? '<span class="wtag">paused</span>' : ''}${mx ? '<span class="wtag">max</span>' : ''}</span><span class="wn">${slotsOf(n, r, false)}</span>${num(r.merge)}${num(r.codex)}${num(r.queued)}${r.queued ? `<span class="wwhy">${esc(why)}</span>` : ''}`, why);
   };
   const total = order.length > 1 ? opt('all', ' fix', `<span></span><span class="who"><span class="nm">${esc(label)}</span><span class="mute">all ${order.length} projects</span></span>${n ? `<span class="wn">${nb(nOf(n.workers))}${fin(n.workers.cap) ? cells(n.workers.n, n.workers.cap) : ''}</span>${num(nOf(n.merge))}${num(nOf(n.codex))}${num(n.queued)}` : unk4(why)}`, n ? `${label}: ${totalWhy(n)}` : `${label}: ${why}`) : '';
   const off = order.filter(x => (h?.unsynced ?? []).includes(x)), on = order.filter(x => !off.includes(x));

@@ -165,3 +165,5 @@ export function firstReason(row, ctx = {}) {
   if (!ws.length) return READY();
   return { ...ws.reduce((a, b) => (rank(b.code) < rank(a.code) ? b : a)), more: ws.length - 1 };
 }
+// pr-fix-first S1: why a queued run of a lane whose open PR is red goes before new work (runs.mjs queueOf pr_fix: { number, url })
+export const prFixWords = pr => `fixes PR #${pr?.number ?? '?'} (red): goes before new work`;

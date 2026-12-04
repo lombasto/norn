@@ -62,7 +62,7 @@ function addEv(e) {
   // a whole-run replay sends thousands of events at once: one scroll per 50 ms, not one layout per event
   if ($('#feed-follow').checked && !F.scroll) { F.scroll = true; setTimeout(() => { F.scroll = false; list.scrollTop = list.scrollHeight; }, 50); }
 }
-// the live hand-off state (head.handoff, lanes.mjs handoffOf): while the next session is on its way, or once the chain went on in
+// the live hand-off state (head.handoff, handoffs.mjs handoffOf): while the next session is on its way, or once the chain went on in
 // another run, the "now" line is the hand-off, not this session's last words ("I stopped this run with a hand-off ..." read as stopped)
 function feedHead(h) {
   if (F.live0 === undefined) F.live0 = h.state === 'running';

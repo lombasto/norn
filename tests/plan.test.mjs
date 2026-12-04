@@ -2,7 +2,7 @@
 process.env.TZ = 'UTC';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPlan, dayClock, labelOf, estimator, forecastOf } from '../engine/lib/plan.mjs';
+import { buildPlan, loadPlan, formatPlan, dayClock, labelOf, estimator, forecastOf } from '../engine/lib/plan.mjs';
 import { queueOf } from '../engine/lib/runs.mjs';
 import { waitWords } from '../engine/lib/waitwords.mjs';
 
@@ -54,10 +54,10 @@ test('hold-ups in plain words from the real walk terms (after / usage / resource
 test('estimates: median of this lane-stage-executor history, budget_min as the fallback, no basis = no estimate', () => {
   const done = (n, min) => run(n, 'exited', { lane: 'adopt', stage: 'A1' }, { created: T(-200), endTs: T(-200 + min), end: { outcome: 'done', usage: { cache_read_input_tokens: 41e6 * min / 100 } } });
   const runs = [done(1, 30), done(2, 50), done(3, 70), run(4, 'exited', { lane: 'adopt', stage: 'A1' }, { end: { outcome: 'crash' } })];
-  const e = estimator(runs, { per: 41e6 });
+  const e = estimator(runs, { per: 8.2 });   // $8.2 per 1 % = 41M Opus 5.5 cache reads at $0.2 / M
   const a = e({ lane: 'adopt', stage: 'A1', executor: 'claude' });
   assert.equal(a.min, 50); assert.equal(a.basis, 'history'); assert.equal(a.n, 3); assert.equal(a.word, '~50 min');
-  assert.ok(Math.abs(a.cost - 0.5) < 1e-9, 'cost in weekly % = median cache reads / cacheR_per_pct');
+  assert.ok(Math.abs(a.cost - 0.5) < 1e-9, 'cost in weekly % = median list $ / usd_per_pct');
   const b = e({ lane: 'other', stage: 'A1', executor: 'claude', budget_min: 90 });
   assert.equal(b.min, 90); assert.equal(b.basis, 'budget'); assert.equal(b.word, '~1.5 h');
   // R2: no cost history of its own = the executor + model median %/h (0.6 %/h here) x its time, marked rough
@@ -122,25 +122,44 @@ test('landing next: merging now, then the merge queue in its order, plain-words 
   assert.deepEqual(red.landing.map(l => l.word), ['blocked: CI red on main', 'blocked: CI red on main']);
 });
 
-// fair-slots item 2: finished work on its way to main reads 'done - awaiting merge' (build DONE, its MERGE queued) and 'awaiting PR
-// approval' (merge-land opened the PR: the merge queue row's pr), the same words as the Lanes table - never plain 'queued'
-test('landing next + up next + chains: done - awaiting merge; awaiting PR approval once merge-land opened the PR', () => {
+// fair-slots item 2: finished work on its way to main reads the lane's own state words (lanestate.mjs laneState, the Lanes row's): a
+// landing lane (its build done, its MERGE queued) and a PR that waits for your approval (waits-you on its delivery) - never plain 'queued'
+const st = (lane, state, reason, facts = []) => ({ lane, state, reason, facts });
+test('landing next + up next + chains: the lane\'s landing words; a PR waiting for approval in its own words', () => {
   const runs = [run(1, 'exited', { lane: 'adopt', stage: 'A1' }, { end: { outcome: 'done' } }), run(2, 'queued', { lane: 'adopt', stage: 'MERGE' }),
     run(3, 'exited', { lane: 'cv' }, { end: { outcome: 'done' } }), run(4, 'exited', { lane: 'cv', stage: 'MERGE' }, { end: { outcome: 'done' } }),
     run(5, 'queued', { lane: 'adopt', stage: 'A2' }, { created: T(-5) })];
   runs[4].data.after = [after('RUN-1')];
   const merges = { rows: [{ id: 'DLV-7', lane: 'cv', branch: 'feat/cv', word: 'clean', pr: { url: 'https://github.com/o/r/pull/9', number: 9 } }, { id: 'DLV-3', lane: 'adopt', branch: 'feat/adopt', word: 'clean' }] };
-  const p = buildPlan({ runs: runs.slice(0, 4), ready: [{ id: 'RUN-2', ready: true, terms: [] }], merges, now: NOW, status: STATUS('0.62') });
-  assert.deepEqual(p.landing.map(l => [l.id, l.land, l.word]), [['DLV-7', 'awaiting-pr', 'awaiting PR approval (PR #9)'], ['DLV-3', 'awaiting-merge', 'starts next']]);
+  const landing = st('adopt', 'landing', 'RUN-1 done (A1); its merge RUN-2 is queued'), approve = st('cv', 'waits-you', 'Waits for you: approve PR #9 (RUN-3)', [{ key: 'delivery' }]);
+  const p = buildPlan({ runs: runs.slice(0, 4), ready: [{ id: 'RUN-2', ready: true, terms: [] }], merges, states: [landing, approve], now: NOW, status: STATUS('0.62') });
+  assert.deepEqual(p.landing.map(l => [l.id, l.land_words, l.word]), [['DLV-7', approve.reason, approve.reason], ['DLV-3', landing.reason, 'starts next']]);
   assert.equal(p.landing[0].pr.number, 9);
-  assert.equal(p.upnext.find(u => u.id === 'RUN-2').land, 'awaiting-merge');
-  const red = buildPlan({ runs: runs.slice(0, 4), ready: [], merges, now: NOW, status: STATUS('0.62').replace('CI main: success', 'CI main: failure') });
-  assert.equal(red.landing[0].word, 'awaiting PR approval (PR #9)', 'a PR to approve is not blocked by CI red on main: it waits for the owner');
-  const c = buildPlan({ runs: [...runs.slice(0, 2), runs[4]], ready: [], merges, now: NOW }).chains[0];
-  assert.equal(c.steps.find(s => s.id === 'RUN-1').word, 'done', 'the lane\'s latest run is A2 (queued), not its MERGE: no awaiting merge');
+  assert.equal(p.upnext.find(u => u.id === 'RUN-2').land_words, landing.reason);
+  const red = buildPlan({ runs: runs.slice(0, 4), ready: [], merges, states: [landing, approve], now: NOW, status: STATUS('0.62').replace('CI main: success', 'CI main: failure') });
+  assert.equal(red.landing[0].word, approve.reason, 'a PR to approve is not blocked by CI red on main: it waits for the owner');
+  // a lane that waits for you on a question, not on its PR, is not on its way to main; no lane state: the PR in plain words
+  const asks = buildPlan({ runs: runs.slice(0, 4), ready: [], merges, states: [st('cv', 'waits-you', 'Waits for you: Q-3 "which?"', [{ key: 'ask' }])], now: NOW });
+  assert.deepEqual(asks.landing.map(l => [l.land_words, l.word]), [[null, 'PR #9 open'], [null, 'waits to start']]);
+  const c = buildPlan({ runs: [...runs.slice(0, 2), runs[4]], ready: [], merges, states: [st('adopt', 'held', 'Queued: RUN-5 (stage A2), held by the slots')], now: NOW }).chains[0];
+  assert.equal(c.steps.find(s => s.id === 'RUN-1').word, 'done', 'the lane\'s subject is A2 (queued), not its MERGE: not landing');
   const a2done = run(5, 'exited', { lane: 'adopt', stage: 'A2', after: [after('RUN-1')] }, { end: { outcome: 'done' } });
-  const c2 = buildPlan({ runs: [runs[0], a2done, run(6, 'queued', { lane: 'adopt', stage: 'MERGE' })], ready: [], merges, now: NOW }).chains[0];
-  assert.equal(c2.steps.find(s => s.id === 'RUN-1').word, 'done - awaiting merge');
+  const c2 = buildPlan({ runs: [runs[0], a2done, run(6, 'queued', { lane: 'adopt', stage: 'MERGE' })], ready: [], merges, states: [st('adopt', 'landing', 'RUN-5 done (A2); its merge RUN-6 is queued')], now: NOW }).chains[0];
+  assert.equal(c2.steps.find(s => s.id === 'RUN-1').word, 'RUN-5 done (A2); its merge RUN-6 is queued');
+});
+
+test('loadPlan: the lanes\' states come from one laneWorld of the state dir - a done build with its MERGE queued reads landing in Up next', async () => {
+  const fs = await import('node:fs'), path = await import('node:path'), { mkTmp } = await import('./helpers/tmp.mjs');
+  const { record } = await import('../engine/lib/records.mjs');
+  const t = mkTmp('meta-plan-land-'), state = path.join(t, 'state', 'demo');
+  fs.mkdirSync(state, { recursive: true });
+  record(state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'adopt' } });
+  const a1 = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'adopt', stage: 'A1', worktree: t, brief: 'b' } }).id;
+  record(state, { kind: 'run', ev: 'end', id: a1, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+  const m = record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'adopt', stage: 'MERGE', brief: 'b' } }).id;
+  const p = loadPlan({ state });
+  assert.deepEqual(p.upnext.map(u => [u.id, u.land_words]), [[m, `${a1} done (A1); its merge ${m} is queued`]]);
+  assert.ok(formatPlan(p).includes(`(${m}) [${a1} done (A1); its merge ${m} is queued]`), 'the text prints the words in the Up next line');
 });
 
 test('forecast arithmetic: rate vs cap, weekly vs the stop, "lasts to the reset" or the stop time, queued cost vs headroom', () => {
@@ -203,7 +222,8 @@ test('ui: the Plan page is gone (owner 2026-11-20: Up next folds into Lanes); Ru
   const p = buildPlan({ project: 'demo', runs, ready: [{ id: 'RUN-2', ready: false, terms: ['after run:RUN-1:merged unmet'] }], status: STATUS('0.62'), budget: { weekly_stop_pct: 95 }, now: NOW });
   assert.ok(forecastCard(p.forecast, NOW).includes('at this rate the weekly stop is reached'));
   // Up next on Lanes: the queued lane in the Waiting group carries its priority control and what it waits for, in words
-  const lanes = [{ project: 'demo', name: 'adopt', board: 'waiting', run: 'RUN-2', run_state: 'queued', text: 'queued', priority: { p: 'P2', dflt: true, live: true }, position: 1, runs: [] }];
+  const lanes = [{ project: 'demo', name: 'adopt', run: 'RUN-2', run_state: 'queued', line: 'Queued: RUN-2 (stage A2)', before: null, priority: { p: 'P2', dflt: true, live: true }, position: 1, runs: [],
+    st: { lane: 'adopt', state: 'held', reason: 'Queued: RUN-2 (stage A2)', who: 'Norn', run: 'RUN-2', group: 'waiting', facts: [], acts: [] } }];
   const lh = renderTab('lanes', { lanes, plan: { parts: [p] }, sub: 'lanes' }, { project: 'demo', now: NOW, laneShow: ['waiting'] });
   assert.match(lh, /<select class="pl-prio" data-act="prio" data-project="demo" data-run="RUN-2"/);
   assert.match(lh, /class="lane-up small mute">[^<]*waits for Adopt A1 to merge/);

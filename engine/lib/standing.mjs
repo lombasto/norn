@@ -10,20 +10,27 @@
 // (a check-in: and the rules it reads whole) is read, what a session really carries before any work. CALLED: every tool, skill,
 // subagent and MCP server each role called (toolsUsed), against what its launch profile drops (droppedButUsed) - the safety net
 // under every cut of the standing context: a called-but-dropped item is a doctor row and a suggest row.
+// context-breakdown S3 (PLAN 3.1, 3.4): USE - an ended run's calls by item (main chain, side chain and subagents; a ToolSearch select:<name>
+// counts for that tool) and COST - the $ of carrying one standing token through its main chain's API calls (each read from cache at the
+// cache-read price, the part not read at that call's write price; livecost priceOf), both from the one read that finds its calls.
 // Reads only. Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { resolveShim } from './paths.mjs';
+import { readJsonS } from './fsnap.mjs';
 import { tail, subFiles } from './agents.mjs';
 import { findTranscript, usageCtx } from './harness/claude.mjs';
 import { findRollout, parseCodexLog } from './harness/codex.mjs';
-import { HEADLESS_CORE } from './harness/common.mjs';
 import { harnessOf } from './harness/index.mjs';
 import { agentFiles } from './executors.mjs';
 import { loadState } from './records.mjs';
 import { threadFile } from './chatact.mjs';
-import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
+import { profileOf, PROFILE_ROLES, LEAN_DROP_TOOLS, syncedPlugins } from './launchpolicy.mjs';
 import { isTest } from './testcmd.mjs';
 import { tokensOf } from './tokens.mjs';
+import { itemsOf, tokensFor, setHash, roleItems } from './ctxitems.mjs';
+import { priceOf, PRICES } from './livecost.mjs';
 // the launch profiles / memory switch live in launchpolicy.mjs (no import cycle with runs.mjs: META-QUEUE-SPEC R1)
 
 export const STANDING_METHOD = 'standing context = the first API call of a session (input + cache create + cache read, from its transcript); '
@@ -71,11 +78,12 @@ function streamLines(file, onLine, maxBytes = 64 * 1024 * 1024) {
 }
 
 // ---------- the head of a transcript: everything up to the first API answer at / after `since` ----------
-/** file -> { version, agent, ts, usage { input, cache_create, cache_read, context }, shape, messages, attachments } | null */
+/** file -> { version, agent, model, cwd, ts, usage { input, cache_create, cache_read, context }, shape, messages, attachments } | null */
 export function transcriptHead(file, { since = null, maxBytes = 64 * 1024 * 1024 } = {}) {
   const t0 = since ? Date.parse(since) : NaN, blobs = new Map();
-  let out = { version: null, agent: null, shape: null, req: null, attachments: [] }, done = null;
+  let out = { version: null, agent: null, cwd: null, shape: null, req: null, attachments: [] }, done = null;
   const onLine = j => {
+    if (!out.cwd && typeof j.cwd === 'string') out.cwd = j.cwd;
     if (j.type === 'agent-setting') out.agent = j.agentSetting ?? out.agent;
     else if (j.type === 'api-request-shape') { out.shape = j.shape; out.version = j.version ?? out.version; }
     else if (j.type === 'api-request-blob') blobs.set(j.hash, j.message);
@@ -84,14 +92,14 @@ export function transcriptHead(file, { since = null, maxBytes = 64 * 1024 * 1024
     else if (j.type === 'assistant' && j.message?.usage) {
       if (Number.isFinite(t0) && Date.parse(j.timestamp) < t0) { out = { ...out, shape: null, req: null, attachments: [] }; return; }   // an earlier process (resume)
       const u = j.message.usage;
-      done = { ts: j.timestamp ?? null, usage: { input: num(u.input_tokens), cache_create: num(u.cache_creation_input_tokens), cache_read: num(u.cache_read_input_tokens) } };
+      done = { ts: j.timestamp ?? null, model: j.message.model ?? null, usage: { input: num(u.input_tokens), cache_create: num(u.cache_creation_input_tokens), cache_read: num(u.cache_read_input_tokens) } };
     }
     return !!done;
   };
   if (!streamLines(file, onLine, maxBytes) || !done) return null;
   const u = done.usage;
   const messages = (out.req?.tail || []).map(h => blobs.get(h)).filter(Boolean);
-  return { file, version: out.version, agent: out.agent, ts: done.ts, usage: { ...u, context: u.input + u.cache_create + u.cache_read },
+  return { file, version: out.version, agent: out.agent, model: done.model, cwd: out.cwd, ts: done.ts, usage: { ...u, context: u.input + u.cache_create + u.cache_read },
     shape: out.shape, messages, attachments: out.attachments };
 }
 
@@ -130,110 +138,22 @@ export function startupOf(file, files, { since = null } = {}) {
   return reqs[last + 1] ?? null;
 }
 
-// ---------- explain: the parts of the first request ----------
-const HEADLESS_MARK = HEADLESS_CORE.slice(0, 40);
-const BOUND = /^(?:<system-reminder>|[A-Za-z]+ hook additional context:|# Environment\b|# MCP Server Instructions|The following (?:skills|MCP servers|deferred tools|agents)\b)/gm;
-/** a text block -> [{ part, name, text }] */
-function segments(text, role) {
-  const cuts = new Set([0]);
-  for (const m of text.matchAll(BOUND)) cuts.add(m.index);
-  for (const m of text.matchAll(/<\/system-reminder>\n?/g)) cuts.add(m.index + m[0].length);
-  const at = [...cuts].sort((a, b) => a - b), out = [];
-  for (let i = 0; i < at.length; i++) {
-    const s = text.slice(at[i], at[i + 1] ?? text.length);
-    if (s.trim()) out.push(...classify(s, role));
-    else if (s && out.length) out[out.length - 1].text += s;
-  }
-  return out;
-}
-const first = s => s.trim().split('\n')[0].slice(0, 80);
-function skillItems(s, part) {
-  const out = [];
-  for (const l of s.split('\n')) {
-    const m = l.match(/^- ([^\s]+?):\s/);
-    if (m) out.push({ part: m[1].includes(':') ? 'plugins' : 'skills', name: m[1], text: l + '\n' });
-    else if (out.length) out[out.length - 1].text += l + '\n';
-    else out.push({ part, name: 'header', text: l + '\n' });
-  }
-  return out;
-}
-function classify(s, role) {
-  const t = s.trimStart();
-  if (t.startsWith('<system-reminder>')) {
-    if (/Codebase and user instructions are shown below/.test(t)) {
-      const parts = t.split(/(?=^Contents of .+ \()/m);
-      return parts.map((p, i) => {
-        const m = p.match(/^Contents of (.+?) \(/);
-        return !m ? { part: 'claude_md', name: i ? 'other' : 'header', text: p } : { part: /[\\/]memory[\\/]|MEMORY\.md/i.test(m[1]) ? 'memory' : 'claude_md', name: m[1], text: p };
-      });
-    }
-    if (/The following skills are available/.test(t)) return skillItems(s, 'skills');
-    if (/agent types/i.test(t)) return [{ part: 'agents', name: first(t.replace('<system-reminder>', '')), text: s }];
-    return [{ part: 'base', name: 'reminder: ' + first(t.replace('<system-reminder>', '')), text: s }];
-  }
-  if (/^[A-Za-z]+ hook additional context:/.test(t)) return [{ part: 'hooks', name: t.split(':')[0], text: s }];
-  if (/^# Environment/.test(t)) return [{ part: 'base', name: 'environment', text: s }];
-  if (/^(# MCP Server Instructions|The following MCP servers)/.test(t)) return [{ part: 'mcp', name: first(t), text: s }];
-  if (/^The following skills/.test(t)) return skillItems(s, 'skills');
-  if (/^The following agents/.test(t)) return [{ part: 'agents', name: 'agents list', text: s }];
-  if (/^The following deferred tools/.test(t)) { const n = (t.match(/mcp__/g) || []).length; return [{ part: n > t.split('\n').length / 2 ? 'mcp' : 'base', name: 'deferred tools', text: s }]; }
-  return [{ part: role === 'user' ? 'prompt' : 'base', name: role === 'user' ? 'prompt' : first(t), text: s }];
-}
-
-/** largest-remainder shares of total by weights (the parts add up to the measured total exactly) */
-function shareOut(total, weights) {
-  const sum = weights.reduce((a, b) => a + b, 0);
-  if (!sum) return weights.map(() => 0);
-  const raw = weights.map(w => (total * w) / sum), out = raw.map(Math.floor);
-  let left = total - out.reduce((a, b) => a + b, 0);
-  const order = raw.map((r, i) => [r - Math.floor(r), i]).sort((a, b) => b[0] - a[0]);
-  for (let k = 0; left > 0 && k < order.length; k++, left--) out[order[k][1]]++;
-  return out;
-}
-
-/** head -> { method: request | attachments, total, parts [{ key, label, ours, chars, tokens, items [{ name, chars, tokens }] }] } */
-export function splitParts(head) {
-  if (!head) return null;
-  const total = head.usage.context, segs = [];
-  let method = 'request';
-  if (head.shape && head.messages.length) {
-    (head.shape.system || []).forEach((b, i) => {
-      const text = String(b.text ?? '');
-      if (i === 0) { segs.push({ part: 'base', name: 'system: identity', text }); return; }
-      const k = text.indexOf(HEADLESS_MARK);
-      const own = head.agent ? 'agent' : 'base', name = head.agent ? `agent ${head.agent}` : 'system prompt';
-      if (k < 0) segs.push({ part: own, name, text });
-      else { if (k > 0) segs.push({ part: own, name, text: text.slice(0, k) }); segs.push({ part: 'norn', name: 'headless line (--append-system-prompt)', text: text.slice(k) }); }
-    });
-    for (const t of head.shape.tools || []) {
-      const n = String(t.name ?? t.type ?? 'tool');
-      segs.push({ part: n.startsWith('mcp__') ? 'mcp' : n === 'Agent' || n === 'Task' ? 'agents' : n === 'Skill' ? 'skills' : 'base', name: n.startsWith('mcp__') || n === 'Agent' || n === 'Task' || n === 'Skill' ? n : `tool ${n}`, text: JSON.stringify(t) });
-    }
-    for (const m of head.messages) for (const c of Array.isArray(m.content) ? m.content : [{ text: String(m.content ?? '') }]) {
-      if (c?.type && c.type !== 'text') { segs.push({ part: 'base', name: c.type, text: JSON.stringify(c) }); continue; }
-      segs.push(...segments(String(c.text ?? ''), m.role));
-    }
-    const tok = shareOut(total, segs.map(s => tokensOf(s.text)));
-    segs.forEach((s, i) => { s.tokens = tok[i]; });
-  } else {
-    method = 'attachments';
-    for (const a of head.attachments) {
-      if (a.type === 'skill_listing') segs.push(...skillItems(String(a.content ?? ''), 'skills'));
-      else if (a.type === 'hook_additional_context') segs.push({ part: 'hooks', name: 'hook additional context', text: [].concat(a.content ?? []).join('\n') });
-      else if (a.type === 'mcp_instructions_delta') segs.push({ part: 'mcp', name: 'MCP instructions', text: [].concat(a.addedBlocks ?? []).join('\n') });
-      else if (a.type === 'instructions') for (const f of a.files || []) segs.push({ part: /[\\/]memory[\\/]|MEMORY\.md/i.test(f.path) ? 'memory' : 'claude_md', name: f.path, text: String(f.content ?? '') });
-    }
-    for (const s of segs) s.tokens = tokensOf(s.text);
-    const known = segs.reduce((n, s) => n + s.tokens, 0);
-    segs.push({ part: 'base', name: 'the rest (harness base, tools, environment)', text: '', tokens: Math.max(0, total - known) });
-  }
+// ---------- explain: the parts of the first request (context-breakdown S2: built on the items, ctxitems.mjs) ----------
+/** an item set (ctxitems itemsOf) + a measured turn 1 -> { method: request | attachments, total, version, parts [{ key, label, ours, chars,
+ *  tokens, items [{ kind, name, source, chars, tokens }] }] } (the mcp part also: servers { name: tokens }) */
+export function splitOf(set, total) {
+  if (!set) return null;
+  const xs = tokensFor(set, total);
   const parts = PARTS.map(p => {
-    const mine = segs.filter(s => s.part === p.key), items = new Map();
-    for (const s of mine) { const it = items.get(s.name) || { name: s.name, chars: 0, tokens: 0 }; it.chars += s.text.length; it.tokens += s.tokens; items.set(s.name, it); }
-    return { ...p, chars: mine.reduce((n, s) => n + s.text.length, 0), tokens: mine.reduce((n, s) => n + s.tokens, 0), items: [...items.values()].sort((a, b) => b.tokens - a.tokens) };
+    const mine = xs.filter(x => x.part === p.key).sort((a, b) => b.tokens - a.tokens).map(({ part: _p, ...x }) => x);
+    const out = { ...p, chars: mine.reduce((n, x) => n + x.chars, 0), tokens: mine.reduce((n, x) => n + x.tokens, 0), items: mine };
+    if (p.key === 'mcp') { out.servers = {}; for (const x of mine) { const k = /^mcp__/.test(x.name) ? x.name.split('__')[1] : x.kind === 'prompt part' ? '' : x.name; out.servers[k] = (out.servers[k] || 0) + x.tokens; } }
+    return out;
   });
-  return { method, total, version: head.version ?? null, parts };
+  return { method: set.method, total, version: set.version ?? null, parts };
 }
+/** head -> its split (splitOf of its items and its turn 1); o.inventory: the sources (ctxitems inventoryOf) */
+export const splitParts = (head, o = {}) => (head ? splitOf(itemsOf(head, o), head.usage.context) : null);
 
 // ---------- measure: one run ----------
 /** worker | merge | checkin (a chat segment is measured apart) */
@@ -331,16 +251,28 @@ export function familyOf(d, p) {
   return null;
 }
 
+// context-breakdown S2: the fields an ended run's record keeps (ctxitems openStore) - names, sizes and counts, never text
+const REC_KEYS = ['role', 'family', 'executor', 'agent', 'profile', 'resumed', 'model', 'version', 'day', 'created', 'turn1', 'startup', 'create1', 'cache_read', 'turns', 'src', 'transcript', 'calls', 'used', 'unit_usd'];
 /**
- * One run (a records fold item) -> { id, role, family, executor, agent, day, created, live, turn1, startup, create1, cache_read, turns, src, split, transcript }
- * o: { projectsDir, codexDir, cache (tail Map), memo (ended runs), project }
+ * One run (a records fold item) -> { id, role, family, executor, agent, profile, resumed, model, version, day, created, live, turn1, startup,
+ * create1, cache_read, turns, src, items (its item set: ctxitems itemsOf; null = no split, e.g. Codex), calls (main chain, toolsUsed), used (calls
+ * by key, subagents included: useOf), unit_usd (the $ of one standing token through the run), transcript }
+ * o: { projectsDir, codexDir, cache (tail Map), memo (ended runs), project, store (ctxitems openStore: an ended run on record is never read
+ * again; one measured here is recorded), inventory (ctxitems inventoryOf: the items' sources) }
  */
 export function measureRun(r, o = {}) {
   const live = r.state === 'running', mk = r.id + '@' + r.updated;
   if (!live && o.memo?.has(mk)) return o.memo.get(mk);
   const d = r.data || {}, end = r.end || {}, cache = o.cache || new Map(), family = familyOf(d, o.project) ?? 'claude';
-  const base = { id: r.id, role: roleOfRun(r), family, executor: d.executor || 'claude', agent: d.agent ?? null, day: String(r.created).slice(0, 10), created: r.created, live,
-    turn1: null, startup: null, create1: null, cache_read: null, turns: null, src: null, split: null, transcript: null };
+  const base = { id: r.id, role: roleOfRun(r), family, executor: d.executor || 'claude', agent: d.agent ?? null, profile: d.launch_profile ?? null, resumed: !!d.resume_of,
+    model: d.model ?? null, version: null, day: String(r.created).slice(0, 10), created: r.created, live,
+    turn1: null, startup: null, create1: null, cache_read: null, turns: null, src: null, items: null, calls: null, used: null, unit_usd: null, transcript: null };
+  const rec = !live && o.store?.runs.get(r.id);
+  if (rec) {
+    const v = { ...base, ...Object.fromEntries(REC_KEYS.filter(k => k in rec).map(k => [k, rec[k]])), items: o.store.set(rec.set) };
+    if (o.memo) o.memo.set(mk, v);
+    return v;
+  }
   let v = base;
   if (family === 'codex') {
     let sid = end.codex_session ?? d.session_id;
@@ -354,9 +286,12 @@ export function measureRun(r, o = {}) {
     const s = fin ? null : file ? scan(file, t0, cache) : null;
     const turns = fin ? (readJson(d.final)?.num_turns ?? null) : s?.turns ?? null;
     const mandatory = [d.brief, ...(base.role === 'checkin' ? o.project?.rules_read_whole || [] : [])];   // the prompt file; a check-in's rules read whole
-    v = { ...base, turn1: head?.usage.context ?? null, startup: head ? startupOf(file, mandatory, { since }) : null, create1: head?.usage.cache_create ?? null,
-      cache_read: fin ? num(end.usage.cache_read_input_tokens) : s?.cache_read ?? null, turns, src: fin ? 'end' : s ? 'transcript' : null, split: splitParts(head), transcript: file };
+    const use = !live && file ? useOf(file, t0, head?.usage.context ?? 0, cache) : null;
+    v = { ...base, model: head?.model ?? base.model, version: head?.version ?? null, turn1: head?.usage.context ?? null, startup: head ? startupOf(file, mandatory, { since }) : null, create1: head?.usage.cache_create ?? null,
+      cache_read: fin ? num(end.usage.cache_read_input_tokens) : s?.cache_read ?? null, turns, src: fin ? 'end' : s ? 'transcript' : null,
+      items: itemsOf(head, { inventory: o.inventory }), calls: use?.calls ?? null, used: use?.used ?? null, unit_usd: use?.unit_usd ?? null, transcript: file };
   }
+  if (!live && o.store) o.store.put({ run: r.id, set: v.items ? setHash(v.items) : null, ...Object.fromEntries(REC_KEYS.map(k => [k, v[k]])) }, v.items);
   if (!live && o.memo) o.memo.set(mk, v);
   return v;
 }
@@ -385,9 +320,26 @@ export function standingRuns(state, p, o = {}) {
 const median = xs => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b); if (!v.length) return null; const m = v.length >> 1; return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2; };
 const keyOf = r => r.role + (r.family !== 'claude' ? ` (${r.family})` : '');
 const ROLE_ORDER = ['worker', 'merge', 'checkin', 'chat'];
-/** measured runs -> { method, roles [{ key, role, family, runs, measured, median_turn1, median_startup, median_create1, median_turns, max_turn1, cache_read }], days [{ day, key, role, runs, median_turn1, cache_read }], parts { key: split + run } } */
-export function standingSummary(runs) {
-  const groups = new Map(), days = new Map(), parts = {};
+// context-breakdown S2 (PLAN 2.1): a cell = role x launch profile; a run with no profile recorded (before the record had one) = "none".
+// Resumed runs are counted apart and kept out of the medians: a resume keeps its first launch's switches.
+const PROFILE_NONE = 'none';
+/** the runs of one role key -> [{ profile, runs, fresh, resumed, measured, median_turn1, min_turn1, max_turn1, models [{ model, n, median_turn1 }], newest }], most runs first */
+function cellsOf(rs) {
+  const by = new Map();
+  for (const r of rs) { const k = r.profile || PROFILE_NONE; if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
+  const newest = rs.at(-1)?.profile || PROFILE_NONE;
+  return [...by].map(([profile, xs]) => {
+    const fresh = xs.filter(r => !r.resumed), t = fresh.map(r => r.turn1).filter(Number.isFinite), models = new Map();
+    for (const r of fresh) if (Number.isFinite(r.turn1)) { const m = r.model || 'unknown'; if (!models.has(m)) models.set(m, []); models.get(m).push(r.turn1); }
+    return { profile, runs: xs.length, fresh: fresh.length, resumed: xs.length - fresh.length, measured: t.length, median_turn1: median(t), min_turn1: t.length ? Math.min(...t) : null, max_turn1: t.length ? Math.max(...t) : null,
+      models: [...models].map(([model, v]) => ({ model, n: v.length, median_turn1: median(v) })).sort((a, b) => b.n - a.n), newest: profile === newest };
+  }).sort((a, b) => b.runs - a.runs || a.profile.localeCompare(b.profile));
+}
+/** measured runs -> { method, roles [{ key, role, family, runs, measured, median_turn1, median_startup, median_create1, median_turns, max_turn1, cache_read, cells, split: request | attachments | none }],
+ *  days [{ day, key, role, runs, median_turn1, cache_read }], parts { key: split + run } (the newest run with items), items { key: ctxitems roleItems } }.
+ *  S3: each role's never { runs, never_tokens, share, usd_week } (its items' use without the lists; null = no split); days = the window's length */
+export function standingSummary(runs, { days: windowDays = 7 } = {}) {
+  const groups = new Map(), days = new Map(), parts = {}, pick = {};
   for (const r of runs) {
     const k = keyOf(r);
     if (!groups.has(k)) groups.set(k, []);
@@ -395,43 +347,72 @@ export function standingSummary(runs) {
     const dk = `${r.day}\u0000${k}`;
     if (!days.has(dk)) days.set(dk, { day: r.day, key: k, role: r.role, family: r.family, rs: [] });
     days.get(dk).rs.push(r);
-    if (r.split && (!parts[k] || (r.split.method === 'request') >= (parts[k].method === 'request'))) parts[k] = { run: r.id, created: r.created, ...r.split };
+    if (r.items && Number.isFinite(r.turn1) && (!pick[k] || (r.items.method === 'request') >= (pick[k].items.method === 'request'))) pick[k] = r;
   }
+  for (const [k, r] of Object.entries(pick)) parts[k] = { run: r.id, created: r.created, profile: r.profile || PROFILE_NONE, ...splitOf(r.items, r.turn1) };
   const sum = rs => rs.reduce((n, r) => n + (r.cache_read || 0), 0);
+  const items = Object.fromEntries([...groups].filter(([k]) => parts[k]).map(([k, rs]) => [k, roleItems(rs, { days: windowDays })]));
+  const never = k => { const u = items[k]?.use; return u ? { runs: u.runs, never_tokens: u.never_tokens, share: u.share, usd_week: u.usd_week } : null; };
   const rank = k => { const i = ROLE_ORDER.indexOf(k.split(' ')[0]); return (i < 0 ? 9 : i) * 10 + (k.includes('(') ? 1 : 0); };
   const roles = [...groups].map(([key, rs]) => ({ key, role: rs[0].role, family: rs[0].family, runs: rs.length, measured: rs.filter(r => r.turn1 !== null).length,
     median_turn1: median(rs.map(r => r.turn1 ?? NaN)), median_startup: median(rs.map(r => r.startup ?? NaN)), median_create1: median(rs.map(r => r.create1 ?? NaN)), median_turns: median(rs.map(r => r.turns ?? NaN)),
-    max_turn1: Math.max(0, ...rs.map(r => r.turn1 || 0)), cache_read: sum(rs) })).sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
+    max_turn1: Math.max(0, ...rs.map(r => r.turn1 || 0)), cache_read: sum(rs), cells: cellsOf(rs), split: parts[key]?.method ?? 'none', never: never(key) })).sort((a, b) => rank(a.key) - rank(b.key) || a.key.localeCompare(b.key));
   const dayRows = [...days.values()].map(({ rs, ...d }) => ({ ...d, runs: rs.length, median_turn1: median(rs.map(r => r.turn1 ?? NaN)), cache_read: sum(rs) }))
     .sort((a, b) => b.day.localeCompare(a.day) || rank(a.key) - rank(b.key));
-  return { method: STANDING_METHOD, roles, days: dayRows, parts };
+  return { method: STANDING_METHOD, roles, days: dayRows, parts, items };
 }
 
 // ---------- called: what each role really calls, and what a profile drops of it ----------
-const CALLED = '\u0000called:';
+const USED = '\u0000used:';
 const KINDS = ['tools', 'skills', 'subagents', 'mcp'];
-/** a transcript's own (main chain) calls since t0 (ms) -> { tools, skills, subagents, mcp: { name: calls } } | null; only lines holding
- *  a tool_use are parsed; cache: an ended file is read once (keyed by its size + mtime) */
-function callsOf(file, t0, cache) {
+const W5 = PRICES.cache_write_5m_x, W1 = PRICES.cache_write_1h_x, M = 1e6;
+/** a call's cache-write $ per token: its 5 m / 1 h split as its usage gives it (no split = 1 h, the CLI's default) */
+const writeUsd = (row, u) => { const e5 = num(u.cache_creation?.ephemeral_5m_input_tokens), e1 = num(u.cache_creation?.ephemeral_1h_input_tokens); return row.input * (e5 + e1 > 0 ? (W5 * e5 + W1 * e1) / (e5 + e1) : W1) / M; };
+/**
+ * A transcript since t0 (ms) + its turn 1 (P) -> { calls: the main chain's { tools, skills, subagents, mcp: { name: calls } } (toolsUsed: a
+ * subagent's calls are its own tools), used: every call by key - tool:<name> (a ToolSearch select:<a>,<b> also counts tool:<a>, tool:<b>),
+ * skill:<skill>, agent:<subagent_type>, mcp:<server> - of the main chain, its side chain and its subagent files (PLAN 3.1: a denied tool is
+ * denied for them too), unit_usd: the $ of one standing token through the main chain's API calls (PLAN 3.4) } | null. Only assistant lines are
+ * parsed; cache: an ended file is read once (keyed by its size + mtime)
+ */
+function useOf(file, t0, P, cache) {
   let st; try { st = fs.statSync(file); } catch { return null; }
-  const ck = CALLED + file + '@' + t0, hit = cache?.get(ck);
+  const ck = USED + file + '@' + t0 + '@' + P, hit = cache?.get(ck);
   if (hit && hit.size === st.size && hit.mtime === st.mtimeMs) return hit.out;
-  let text; try { text = fs.readFileSync(file, 'utf8'); } catch { return null; }
-  const out = { tools: {}, skills: {}, subagents: {}, mcp: {} }, ids = new Set(), inc = (m, k) => { m[k] = (m[k] || 0) + 1; };
-  for (const l of text.split('\n')) {
-    if (!l.includes('"tool_use"')) continue;
-    let j; try { j = JSON.parse(l); } catch { continue; }
-    if (j.type !== 'assistant' || j.isSidechain || (Number.isFinite(t0) && Date.parse(j.timestamp) < t0)) continue;   // a subagent's calls are its own tools
-    for (const b of Array.isArray(j.message?.content) ? j.message.content : []) {
-      if (b?.type !== 'tool_use' || ids.has(b.id)) continue;
-      ids.add(b.id);
-      const n = String(b.name ?? ''), srv = n.match(/^mcp__(.+?)__/)?.[1];
-      if (srv) { inc(out.mcp, srv); continue; }
-      inc(out.tools, n);
-      if (n === 'Skill' && b.input?.skill) inc(out.skills, String(b.input.skill));
-      if (n === 'Agent' || n === 'Task') inc(out.subagents, String(b.input?.subagent_type || '(none)'));
+  const calls = { tools: {}, skills: {}, subagents: {}, mcp: {} }, used = {}, ids = new Set(), seen = new Set(), inc = (m, k) => { m[k] = (m[k] || 0) + 1; };
+  let usd = 0;
+  const onUse = (b, main) => {
+    const n = String(b.name ?? ''), srv = n.match(/^mcp__(.+?)__/)?.[1], skill = n === 'Skill' && b.input?.skill ? String(b.input.skill) : null;
+    const agent = n === 'Agent' || n === 'Task' ? String(b.input?.subagent_type || '(none)') : null;
+    inc(used, 'tool:' + n);
+    if (srv) inc(used, 'mcp:' + srv);
+    if (skill) inc(used, 'skill:' + skill);
+    if (agent) inc(used, 'agent:' + agent);
+    if (n === 'ToolSearch') for (const t of String(b.input?.query ?? '').match(/^\s*select:(.+)$/)?.[1].split(',') || []) if (t.trim()) inc(used, 'tool:' + t.trim());
+    if (!main) return;
+    if (srv) { inc(calls.mcp, srv); return; }
+    inc(calls.tools, n);
+    if (skill) inc(calls.skills, skill);
+    if (agent) inc(calls.subagents, agent);
+  };
+  const read = (f, main) => {
+    let text; try { text = fs.readFileSync(f, 'utf8'); } catch { return false; }   // gone or locked: the main file -> no use measured (null); a subagent file -> its calls are not counted
+    for (const l of text.split('\n')) {
+      if (!l.includes('"assistant"')) continue;
+      let j; try { j = JSON.parse(l); } catch { continue; }
+      if (j.type !== 'assistant' || (Number.isFinite(t0) && Date.parse(j.timestamp) < t0)) continue;
+      const m = j.message, own = main && !j.isSidechain, k = (m?.id || '') + ':' + (j.requestId || '');
+      for (const b of Array.isArray(m?.content) ? m.content : []) if (b?.type === 'tool_use' && !ids.has(b.id)) { ids.add(b.id); onUse(b, own); }
+      if (!own || !m?.usage || m.model === '<synthetic>' || !(P > 0) || seen.has(k)) continue;
+      seen.add(k);   // one API call: the standing P read from cache at the read price, the rest at this call's write (or input) price
+      const row = priceOf(m.model), u = m.usage, rd = Math.min(P, num(u.cache_read_input_tokens));
+      usd += rd * row.cache_read / M + (P - rd) * (num(u.cache_creation_input_tokens) > 0 ? writeUsd(row, u) : row.input / M);
     }
-  }
+    return true;
+  };
+  if (!read(file, true)) return null;
+  for (const f of subFiles(file)) read(f, false);
+  const out = { calls, used, unit_usd: P > 0 && seen.size ? usd / P : null };
   cache?.set(ck, { size: st.size, mtime: st.mtimeMs, out });
   return out;
 }
@@ -442,8 +423,8 @@ function callsOf(file, t0, cache) {
 export function toolsUsed(runs, { cache = null } = {}) {
   const by = {};
   for (const r of runs) {
-    if (!r.transcript || r.family === 'codex') continue;
-    const c = callsOf(r.transcript, Date.parse(r.created) - 5000, cache);
+    if (r.family === 'codex' || (!r.calls && !r.transcript)) continue;
+    const c = r.calls ?? useOf(r.transcript, Date.parse(r.created) - 5000, r.turn1 ?? 0, cache)?.calls;   // context-breakdown S2: an ended run's calls ride in its record
     if (!c) continue;
     const g = by[keyOf(r)] ??= { role: r.role, sessions: 0, tools: {}, skills: {}, subagents: {}, mcp: {} };
     g.sessions++;
@@ -453,27 +434,41 @@ export function toolsUsed(runs, { cache = null } = {}) {
 }
 /** the agents a launch without the user setup loses: the user-level ones (<claude config>/agents) the project's repo does not also hold */
 export const userOnlyAgents = (claudeDir, root) => { const own = new Set(root ? agentFiles(path.join(root, '.claude', 'agents')) : []); return agentFiles(path.join(claudeDir, 'agents')).filter(n => !own.has(n)); };
-/** the MCP servers a project's launches load by name, whatever the profile (policy.launch.mcp_servers + every lane_mcp_servers list) */
-export const keptMcp = policy => [...new Set([...(policy?.launch?.mcp_servers || []), ...Object.values(policy?.launch?.lane_mcp_servers || {}).flat()].map(String))];
+/** the MCP servers a project's launches load by name, whatever the profile (policy.launch.mcp_servers + every lanes.<glob>.mcp_servers list) */
+export const keptMcp = policy => [...new Set([...(policy?.launch?.mcp_servers || []), ...Object.values(policy?.launch?.lanes || {}).flatMap(v => v?.mcp_servers || [])].map(String))];
+// context-breakdown S4: the plugins a profile loads, by plugin name (ids are name@marketplace): null = all the user setup has (no list)
+const pluginsIn = p => { const ids = Array.isArray(p.plugins) ? p.plugins : p.user_setup === false ? p.plugins_add || [] : null; return ids && new Set(ids.map(id => String(id).split('@')[0])); };
 /**
  * What a launch profile drops of a role's calls (toolsUsed row) -> [{ what: tool | skill | subagent | mcp, name, calls, sessions, why }]:
- * a tool denied or not on the allow list; every skill (skills: false) or a plugin's (name:skill) without the user setup; a user-level or
- * plugin subagent without the user setup (o.userAgents: userOnlyAgents; built-ins stay); an MCP server the
- * profile's MCP switch leaves out (Norn's own stays under "norn"; o.keepMcp: the servers the policy names) or a plugin's.
+ * a tool denied (the profile's list and the role's tools_off) or not on the allow list; every skill (skills: false), one in skills_off, a
+ * user-level one (o.userSkills: ~/.claude/skills) without the user setup (Claude Code 2.1.334, probe P4), a plugin's (name:skill) when its
+ * plugin does not load; a subagent type in agent_types_off, a user-level (o.userAgents: userOnlyAgents) or plugin subagent without the
+ * user setup or its plugin (built-ins stay); an MCP server the profile's MCP switch leaves out (Norn's own stays under "norn"; o.keepMcp:
+ * the servers the policy names) or a plugin's.
  */
-export function droppedButUsed(profile, used, { userAgents = [], keepMcp = [] } = {}) {
+export function droppedButUsed(profile, used, { userAgents = [], userSkills = [], keepMcp = [] } = {}) {
   if (!profile || !used) return [];
   const out = [], deny = new Set(profile.disallowed_tools || []), allow = Array.isArray(profile.tools) ? new Set(profile.tools) : null, noUser = profile.user_setup === false;
+  const plugins = pluginsIn(profile), off = new Set(profile.skills_off || []), types = new Set(profile.agent_types_off || []);
+  const plugGone = n => n.includes(':') && (plugins ? !plugins.has(n.split(':')[0]) : false);   // a plugin item whose plugin does not load
+  const plugWhy = noUser ? 'user_setup: false' : 'not in the role\'s plugins';
   const add = (what, name, x, why) => out.push({ what, name, calls: x.calls, sessions: x.sessions,
     why: `${profile.name} ${why} - role ${used.role} called it ${x.calls}x in ${x.sessions} of ${used.sessions} sessions` });
   for (const [n, x] of Object.entries(used.tools || {})) if (deny.has(n) || (allow && !allow.has(n))) add('tool', n, x, `drops the ${n} tool (${deny.has(n) ? 'disallowed_tools' : 'not on its tools list'})`);
-  for (const [n, x] of Object.entries(used.skills || {})) if (profile.skills === false || (noUser && n.includes(':')))
-    add('skill', n, x, `drops the skill ${n} (${profile.skills === false ? 'skills: false' : 'a plugin skill; user_setup: false'})`);
-  for (const [n, x] of Object.entries(used.subagents || {})) if (noUser && (n.includes(':') || userAgents.includes(n)))
-    add('subagent', n, x, `drops the subagent ${n} (${n.includes(':') ? 'a plugin agent' : 'a user-level agent'}; user_setup: false)`);
+  for (const [n, x] of Object.entries(used.skills || {})) {
+    const why = profile.skills === false ? 'skills: false' : off.has(n) ? 'skills_off' : plugGone(n) || (noUser && !plugins && n.includes(':')) ? `a plugin skill; ${plugWhy}`
+      : noUser && userSkills.includes(n) ? 'a user-level skill; user_setup: false' : null;
+    if (why) add('skill', n, x, `drops the skill ${n} (${why})`);
+  }
+  for (const [n, x] of Object.entries(used.subagents || {})) {
+    const why = types.has(n) ? 'agent_types_off' : plugGone(n) || (noUser && !plugins && n.includes(':')) ? `a plugin agent; ${plugWhy}`
+      : noUser && userAgents.includes(n) && !profile.agents?.[n] ? 'a user-level agent; user_setup: false' : null;
+    if (why) add('subagent', n, x, `drops the subagent ${n} (${why})`);
+  }
   for (const [n, x] of Object.entries(used.mcp || {})) {
     const strict = (profile.mcp === 'none' || (profile.mcp === 'norn' && n !== 'norn')) && !keepMcp.includes(n);
-    if (strict || (noUser && n.startsWith('plugin_'))) add('mcp', n, x, `drops the MCP server ${n} (${strict ? `mcp: ${profile.mcp}` : 'a plugin server; user_setup: false'})`);
+    const plug = n.startsWith('plugin_') && (plugins ? ![...plugins].some(p => n.startsWith(`plugin_${p}_`)) : noUser);
+    if (strict || plug) add('mcp', n, x, `drops the MCP server ${n} (${strict ? `mcp: ${profile.mcp}` : `a plugin server; ${plugWhy}`})`);
   }
   return out;
 }
@@ -481,15 +476,15 @@ export function droppedButUsed(profile, used, { userAgents = [], keepMcp = [] } 
 
 /**
  * What a profile drops that a role's files name: [{ what: skill | mcp | tool, name, file, why }] (the doctor's rows).
- * o: { role, files [paths: agent files, briefs], skills [names available], userSkills? [user-setup skills it drops: none known - the
- * calibration shows ~/.claude/skills load without the user settings; plugin skills (name:skill) go with them] }
+ * o: { role, files [paths: agent files, briefs], skills [names available], userSkills? [the ~/.claude/skills: without the user setup they
+ * go too (Claude Code 2.1.334, probe P4; on 2.1.314 they loaded); plugin skills (name:skill) go with them] }. skills_off drops its names.
  */
 export function profileDrops(profile, { role, files = [], skills = [], userSkills = [] } = {}) {
   const out = [], texts = files.map(f => [f, (() => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } })()]);
   const names = s => new RegExp(`(?<![\\w:-])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
-  const lost = new Set([...(profile.skills === false ? skills : []), ...(profile.user_setup === false ? [...skills.filter(s => s.includes(':')), ...userSkills] : [])]);
+  const lost = new Set([...(profile.skills === false ? skills : []), ...(profile.skills_off || []), ...(profile.user_setup === false ? [...skills.filter(s => s.includes(':')), ...userSkills] : [])]);
   for (const t of [...(profile.disallowed_tools || [])]) for (const [f, x] of texts) if (names(t).test(x)) out.push({ what: 'tool', name: t, file: f, why: `${profile.name} drops the ${t} tool; ${path.basename(f)} names it - role ${role}` });
-  for (const s of lost) for (const [f, t] of texts) if (names(s).test(t)) out.push({ what: 'skill', name: s, file: f, why: `${profile.name} drops the skill ${s} (${profile.skills === false ? 'skills: false' : 'user_setup: false'}); ${path.basename(f)} names it - role ${role}` });
+  for (const s of lost) for (const [f, t] of texts) if (names(s).test(t)) out.push({ what: 'skill', name: s, file: f, why: `${profile.name} drops the skill ${s} (${profile.skills === false ? 'skills: false' : profile.skills_off?.includes(s) ? 'skills_off' : 'user_setup: false'}); ${path.basename(f)} names it - role ${role}` });
   if (profile.mcp === 'norn' || profile.mcp === 'none')
     for (const [f, t] of texts) for (const m of new Set([...t.matchAll(/mcp__([\w.-]+)/g)].map(x => x[1].split('__')[0]))) if (!(profile.mcp === 'norn' && m === 'norn'))
       out.push({ what: 'mcp', name: m, file: f, why: `${profile.name} keeps ${profile.mcp === 'norn' ? "only Norn's" : 'no'} MCP server; ${path.basename(f)} names mcp__${m} - role ${role}` });
@@ -505,22 +500,118 @@ const skillsIn = d => { try { return fs.readdirSync(d, { withFileTypes: true }).
  */
 export function profileDoctorLines(p, { home = '', claudeDir = null, projectsDir = null, now = Date.now() } = {}) {
   const out = [], cfg = claudeDir || path.join(home, '.claude');
-  const cut = PROFILE_ROLES.map(role => [role, profileOf(p.policy, role)]).filter(([, pr]) => pr.name !== 'full');
+  const cut = PROFILE_ROLES.map(role => [role, profileOf(p.policy, role, { claudeDir: cfg })]).filter(([, pr]) => pr.name !== 'full'), userSkills = skillsIn(path.join(cfg, 'skills'));
   if (cut.length && p.state) {
     const used = toolsUsed(standingRuns(p.state, p, { projectsDir: projectsDir || path.join(cfg, 'projects'), now, days: 7 })), userAgents = userOnlyAgents(cfg, p.root);
     for (const [role, pr] of cut) for (const u of Object.values(used).filter(x => x.role === role))
-      for (const d of droppedButUsed(pr, u, { userAgents, keepMcp: keptMcp(p.policy) })) out.push(`${p.name}: called but dropped: ${d.why}`);
+      for (const d of droppedButUsed(pr, u, { userAgents, userSkills, keepMcp: keptMcp(p.policy) })) out.push(`${p.name}: called but dropped: ${d.why}`);
   }
-  const userSkills = skillsIn(path.join(cfg, 'skills'));
   const skills = [...new Set([...skillsIn(p.install?.skills || ''), ...(p.root ? skillsIn(path.join(p.root, '.claude', 'skills')) : []), ...userSkills])];
   const briefs = p.briefs_dir ? mdIn(p.briefs_dir).map(f => [f, fs.statSync(f).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(0, 30).map(x => x[0]) : [];
   const agents = [...mdIn(p.install?.agents || ''), ...(p.root ? mdIn(path.join(p.root, '.claude', 'agents')) : [])];
   for (const role of PROFILE_ROLES) {
-    const pr = profileOf(p.policy, role);
+    const pr = profileOf(p.policy, role, { claudeDir: cfg });
+    for (const x of pr.no_switch || []) out.push(`${p.name}: no switch: role ${role} ${x.key} ${x.name} - ${x.why}`);   // a full role's items apply too
     if (pr.name === 'full') continue;
     const files = [...(role === 'checkin' ? [p.checkin_extra, ...(p.rules_read_whole || [])].filter(Boolean) : role === 'chat' ? [] : [...agents, ...briefs])];
     const seen = new Set();
-    for (const d of profileDrops(pr, { role, files, skills })) { const k = `${d.what}:${d.name}`; if (seen.has(k)) continue; seen.add(k); out.push(`${p.name}: ${d.why}`); }
+    for (const d of profileDrops(pr, { role, files, skills, userSkills })) { const k = `${d.what}:${d.name}`; if (seen.has(k)) continue; seen.add(k); out.push(`${p.name}: ${d.why}`); }
   }
   return out;
+}
+
+// ---------- context-breakdown S4: norn context probe - the switches of PLAN 4.1 measured on this PC's Claude Code ----------
+// The 21 calibration launches of RUN-b-1455 (notes scripts/probe-launch.mjs) as a command: each one headless one-word launch (Haiku,
+// --no-session-persistence: no session kept, about $0.03 for all), its turn 1 against its base launch. A probe whose target is not on
+// this PC (no user plugin, no user skill) is skipped, never guessed. Kept: the CLI version, per probe its flags, turn 1, the
+// delta and the COUNTS of the init event (tools, skills, agents, plugins, MCP servers) - names only in memory to pick the next targets.
+export const PROBE_PROMPT = 'Reply with the single word: ok';
+export const probeFile = stateHome => path.join(stateHome, 'context-probe.json');
+const LEAN_BASE = ['--strict-mcp-config', '--setting-sources', 'project,local', '--exclude-dynamic-system-prompt-sections'];
+const leanWith = (deny = []) => [...LEAN_BASE, '--disallowedTools', [...LEAN_DROP_TOOLS, ...deny].join(',')];
+const settingsArg = o => ['--settings', JSON.stringify(o)];
+const own = xs => (xs || []).filter(n => !String(n).includes(':'));
+const accountSkill = n => String(n).startsWith('anthropic-skills:');   // an account-synced skill: skillOverrides switches it, a plugin's <plugin>:<skill> it does not
+/** the probes: { id, what, base (the probe it is measured against), flags(ctx) -> [flags] | null (no target here), cwd?: 'empty' } */
+export const LAUNCH_PROBES = [
+  { id: 'P0', what: 'lean (the base of the lean probes)', base: null, flags: () => leanWith() },
+  { id: 'P0b', what: 'lean again (turn 1 repeatable: delta 0)', base: 'P0', flags: () => leanWith() },
+  { id: 'P1', what: 'a built-in tool off (--disallowedTools PowerShell)', base: 'P0', flags: () => leanWith(['PowerShell']) },
+  { id: 'P2', what: 'two deferred tools off (ListAgents, ShareOnboardingGuide)', base: 'P0', flags: () => leanWith(['ListAgents', 'ShareOnboardingGuide']) },
+  { id: 'P3', what: 'all skills off (--disable-slash-commands)', base: 'P0', flags: () => [...leanWith(), '--disable-slash-commands'] },
+  { id: 'P4', what: 'the whole user setup (strict MCP only; the base of the user probes)', base: 'P0', flags: () => ['--strict-mcp-config'] },
+  { id: 'P5', what: 'one user plugin off (enabledPlugins false)', base: 'P4', flags: c => (c.userPlugins[0] ? ['--strict-mcp-config', ...settingsArg({ enabledPlugins: { [c.userPlugins[0]]: false } })] : null) },
+  { id: 'P6', what: 'the organisation plugins off too (enabledPlugins: expected no effect)', base: 'P5',
+    flags: c => (c.userPlugins[0] && c.synced.length   // the organisation's own (syncedPlugins), not every plugin of P4: the built-in cc-plugin-* are no @synced ones
+      ? ['--strict-mcp-config', ...settingsArg({ enabledPlugins: { [c.userPlugins[0]]: false, ...Object.fromEntries(c.synced.map(s => [`${s.name}@synced`, false])) } })] : null) },
+  { id: 'P7', what: 'a Skill(name) deny rule (blocks the call only: expected no saving)', base: 'P0', flags: c => (own(c.seen.P0?.skills)[0] ? leanWith([`Skill(${own(c.seen.P0.skills)[0]})`]) : null) },
+  { id: 'P7b', what: 'the same deny rule in --settings (expected no saving)', base: 'P0', flags: c => (own(c.seen.P0?.skills)[0] ? [...leanWith(), ...settingsArg({ permissions: { deny: [`Skill(${own(c.seen.P0.skills)[0]})`] } })] : null) },
+  { id: 'P10', what: 'three subagent types off (Agent(type))', base: 'P0', flags: c => { const t = own(c.seen.P0?.agents).slice(0, 3); return t.length ? leanWith(t.map(x => `Agent(${x})`)) : null; } },
+  { id: 'P14', what: 'lean + one plugin by --plugin-dir', base: 'P0', flags: c => (c.pluginDir ? [...leanWith(), '--plugin-dir', c.pluginDir] : null) },
+  { id: 'P14b', what: 'lean + one organisation plugin by --plugin-dir (its synced folder)', base: 'P0', flags: c => (c.synced[0] ? [...leanWith(), '--plugin-dir', c.synced[0].dir] : null) },
+  { id: 'P15', what: "the folder's CLAUDE.md excluded by glob (claudeMdExcludes)", base: 'P0', flags: c => (c.claudeMd ? [...leanWith(), ...settingsArg({ claudeMdExcludes: [`**/${path.basename(c.cwd)}/CLAUDE.md`] })] : null) },
+  { id: 'P15b', what: "the folder's CLAUDE.md excluded by absolute path", base: 'P0', flags: c => (c.claudeMd ? [...leanWith(), ...settingsArg({ claudeMdExcludes: [c.claudeMd] })] : null) },
+  { id: 'P15c', what: "the folder's CLAUDE.md and AGENTS.md excluded", base: 'P0', flags: c => (c.claudeMd ? [...leanWith(), ...settingsArg({ claudeMdExcludes: [c.claudeMd, c.claudeMd.replace(/CLAUDE\.md$/, 'AGENTS.md')] })] : null) },
+  { id: 'P16', what: 'lean in an empty folder (no instruction file of its own)', base: 'P0', cwd: 'empty', flags: () => leanWith() },
+  // every one, not three: some skills of the lean list are not in the model's skills list at all, so three of them off read 0 (2.1.335)
+  { id: 'P17', what: 'every lean skill off (skillOverrides)', base: 'P0', flags: c => { const s = own(c.seen.P0?.skills); return s.length ? [...leanWith(), ...settingsArg({ skillOverrides: Object.fromEntries(s.map(n => [n, 'off'])) })] : null; } },
+  { id: 'P18', what: 'every bundled skill off (disableBundledSkills)', base: 'P0', flags: () => [...leanWith(), ...settingsArg({ disableBundledSkills: true })] },
+  { id: 'P19', what: 'the user and account-synced skills off (skillOverrides)', base: 'P4',
+    flags: c => { const s = (c.seen.P4?.skills || []).filter(n => !(c.seen.P0?.skills || []).includes(n) && (own([n]).length || accountSkill(n))); return s.length ? ['--strict-mcp-config', ...settingsArg({ skillOverrides: Object.fromEntries(s.map(n => [n, 'off'])) })] : null; } },
+  { id: 'P20', what: "a plugin's skills by skillOverrides (expected no effect)", base: 'P4',
+    flags: c => { const s = (c.seen.P4?.skills || []).filter(n => String(n).includes(':') && !accountSkill(n)).slice(0, 3); return s.length ? ['--strict-mcp-config', ...settingsArg({ skillOverrides: Object.fromEntries(s.map(n => [n, 'off'])) })] : null; } },
+];
+/** one probe's stream-json answer -> { version, names { tools, skills, agents, plugins, mcp }, turn1, cost_usd } (names: memory only) */
+export function probeAnswer(stdout) {
+  const out = { version: null, names: null, turn1: null, cost_usd: null }, nm = v => (Array.isArray(v) ? v.map(x => String(typeof x === 'string' ? x : x?.name ?? x?.id ?? '')) : []);
+  for (const l of String(stdout ?? '').split(/\r?\n/)) {
+    let j; try { j = JSON.parse(l); } catch { continue; }   // a line that is not JSON (a CLI warning): not an event, the next line is read
+    if (j?.type === 'system' && j.subtype === 'init') { out.version = j.claude_code_version ?? null; out.names = { tools: nm(j.tools), skills: nm(j.skills), agents: nm(j.agents), plugins: nm(j.plugins), mcp: nm(j.mcp_servers) }; }
+    else if (j?.type === 'assistant' && j.message?.usage && out.turn1 === null) out.turn1 = usageCtx(j.message.usage);
+    else if (j?.type === 'result') out.cost_usd = j.total_cost_usd ?? null;
+  }
+  return out;
+}
+/**
+ * Run the probes with Claude Code `exe` in folder `cwd` (o.emptyDir: P16's), the user's plugins read from claudeDir; o.run(exe, args, cwd)
+ * -> { status, stdout } (the spawn). Writes <stateHome>/context-probe.json. -> { at, version, model, cwd, rows [{ id, what, base, flags,
+ * turn1, delta, exit, counts, cost_usd } | { id, what, skipped }] }
+ */
+export function contextProbe(stateHome, { exe, cwd: cwdIn, emptyDir: emptyIn, claudeDir, run = runProbe, model = 'haiku', now = Date.now() } = {}) {
+  // the long real path: os.tmpdir() on Windows can be spelled with the 8.3 short name of a long home folder (LONGNA~1), and a launch whose cwd
+  // is spelled so loads ~/.claude's skills and agents as a project folder above it (Claude Code 2.1.335: +951 on P16's empty folder)
+  const real = d => { try { return fs.realpathSync.native(d); } catch { return d; } };   // a folder realpath cannot read: launched as given (the spawn names its failure)
+  const cwd = real(cwdIn), emptyDir = emptyIn && real(emptyIn);
+  const cfg = claudeDir || path.join(process.env.USERPROFILE || process.env.HOME || '', '.claude'), read = readJsonS;
+  const userPlugins = Object.entries(read(path.join(cfg, 'settings.json'))?.enabledPlugins || {}).filter(([, v]) => v).map(([k]) => k);
+  const pluginDir = userPlugins.map(id => read(path.join(cfg, 'plugins', 'installed_plugins.json'))?.plugins?.[id]?.[0]?.installPath).find(Boolean)?.replace(/\\/g, '/') ?? null;
+  const md = path.join(cwd, 'CLAUDE.md'), ctx = { cwd, userPlugins, pluginDir, synced: syncedPlugins(cfg), claudeMd: fs.existsSync(md) ? md.replace(/\\/g, '/') : null, seen: {} };
+  const rows = [], turn = {};
+  for (const p of LAUNCH_PROBES) {
+    const flags = p.flags(ctx);
+    if (!flags) { rows.push({ id: p.id, what: p.what, skipped: 'no target on this PC' }); continue; }
+    const r = run(exe, ['-p', PROBE_PROMPT, '--model', model, '--output-format', 'stream-json', '--verbose', '--no-session-persistence', ...flags], p.cwd === 'empty' ? emptyDir : cwd);
+    const a = probeAnswer(r.stdout);
+    if (a.names) ctx.seen[p.id] = a.names;
+    turn[p.id] = a.turn1;
+    const b = p.base ? turn[p.base] : null;
+    rows.push({ id: p.id, what: p.what, base: p.base, flags: flags.join(' '), turn1: a.turn1, delta: a.turn1 != null && b != null ? a.turn1 - b : null, exit: r.status ?? null,
+      version: a.version, counts: a.names ? Object.fromEntries(Object.entries(a.names).map(([k, v]) => [k, v.length])) : null, cost_usd: a.cost_usd });
+  }
+  const version = rows.find(r => r.version)?.version ?? null, out = { at: new Date(now).toISOString(), version, model, rows: rows.map(({ version: _v, ...r }) => r) };
+  fs.mkdirSync(stateHome, { recursive: true });
+  const tmp = probeFile(stateHome) + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(out, null, 1)); fs.renameSync(tmp, probeFile(stateHome));
+  return out;
+}
+/** the default spawn of a probe: an npm shim resolved, 3 min at most, no input */
+export function runProbe(exe, args, cwd) {
+  const sp = resolveShim(exe, args), r = spawnSync(sp.exe, sp.args, { cwd, input: '', encoding: 'utf8', timeout: 180000, windowsHide: true, maxBuffer: 64 << 20 });
+  return { status: r.status, stdout: r.stdout || '' };
+}
+/** the probe's table: one line per probe (turn 1, the delta against its base, what it switched) */
+export function probeTable(res) {
+  const n = v => (v == null ? '-' : v.toLocaleString('en-US')), d = v => (v == null ? '-' : (v > 0 ? '+' : '') + v.toLocaleString('en-US'));
+  return [`Claude Code ${res.version ?? '?'} (${res.model}), ${res.at.slice(0, 16).replace('T', ' ')}Z`, `${'probe'.padEnd(6)} ${'turn 1'.padStart(8)} ${'delta'.padStart(8)}  vs    what`,
+    ...res.rows.map(r => (r.skipped ? `${r.id.padEnd(6)} ${'-'.padStart(8)} ${'-'.padStart(8)}  -     ${r.what} (skipped: ${r.skipped})`
+      : `${r.id.padEnd(6)} ${n(r.turn1).padStart(8)} ${d(r.delta).padStart(8)}  ${(r.base || '-').padEnd(5)} ${r.what}${r.exit ? ` (exit ${r.exit})` : ''}`))];
 }

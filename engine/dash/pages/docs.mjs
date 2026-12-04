@@ -1,11 +1,11 @@
 // The Docs page (moved from ui.mjs, ui-context-docs): the one reader - the side list of every file the agents read and the project's
 // own docs (docparts.mjs), and the open file Rendered or Source with its paragraph strip and its findings. ui.mjs keeps the dispatch line.
-import { renderMarkdown } from '../docs.mjs';
-import { esc, fin, int, chip, fmtTime } from '../cells.mjs';
+import { renderMarkdown, renderUnits } from '../docs.mjs';
+import { esc, fin, int, chip, fmtTime, goAttrs } from '../cells.mjs';
 import { subMore } from '../subviews.mjs';
-import { placeFindings, findingsByLine } from '../docparts.mjs';
+import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf } from '../docparts.mjs';
 import { tk, INS_LOAD, INS_CHIP, memGauge } from './context.mjs';
-import { SEV_CHIP } from '../cards.mjs';
+import { SEV_CHIP, baseName } from '../cards.mjs';
 
 // META-UX-BUILD S3 (REPORT s.2): Docs = the one reader. A side list of every file the agents read + the project's own docs, grouped by
 // who loads it (docparts.mjs; each group capped, "show more"); the Memory group is headed by its gauge. The open file is its own part:
@@ -38,7 +38,7 @@ function insStrip(f) {
   const readWords = p => (auto ? `loaded with ${who} (~${lpd} a day)${p.read ? ` · opened by a tool ${p.read}x` : ''}` : `read ${p.read ?? 0}x`);
   const segs = f.paras.map(p => {
     const cls = p.age_days === null || p.age_days === undefined ? 'age-unk' : AGE_BANDS.find(([d]) => p.age_days < d)[1], cited = p.cited || [];
-    return `<a class="psg ${cls}${p.stale ? ' stale' : ''}" href="#ins-${esc(p.anchor)}" style="flex-basis:${(100 * Math.max(1, p.tokens) / tot).toFixed(2)}%" title="${esc(`L${p.line}-${p.end} · ${p.age_days ?? '?'} d · ~${p.tokens} tokens · ${readWords(p)}${cited.length ? ` · cited by ${cited.join(', ')}` : ''}${p.stale ? ' · STALE' : ''}`)}">${auto || p.read ? '<i class="pread"></i>' : ''}${cited.length ? '<i class="pcite"></i>' : ''}</a>`;
+    return `<a class="psg ${cls}${p.stale ? ' stale' : ''}" href="#docl-${esc(p.line)}" style="flex-basis:${(100 * Math.max(1, p.tokens) / tot).toFixed(2)}%" title="${esc(`L${p.line}-${p.end} · ${p.age_days ?? '?'} d · ~${p.tokens} tokens · ${readWords(p)}${cited.length ? ` · cited by ${cited.join(', ')}` : ''}${p.stale ? ' · STALE' : ''}`)}">${auto || p.read ? '<i class="pread"></i>' : ''}${cited.length ? '<i class="pcite"></i>' : ''}</a>`;
   }).join('');
   const cites = [...new Set((ev?.cites || []).map(c => c.id))], cite = cites.length ? `cited by ${cites.join(', ')}` : 'cited by no decision';
   const said = auto ? `loaded whole with ${who}: ~${lpd} loads a day${ev?.reads ? ` · opened by a tool ${int(ev.reads)}x in ${int(f.read_days ?? 30)} days` : ''} · ${cite}`
@@ -48,47 +48,130 @@ function insStrip(f) {
 }
 
 // the Docs reader (META-UX-BUILD S3; UI redesign 2026-11-20): head (name, load, size, path) + Rendered / Source; the paragraph strip;
-// findings about the whole file on top. Line numbers sit in a left gutter as in an editor (Rendered: each paragraph's first line), and
-// a line's findings are ONE gutter marker - a tap opens its popover (each finding by its rule's plain name, what it found, the fix, and
-// where Norn can act the button that sends it to the fixer: data-act doc-fix, POST /api/fixall { id, way? }). The text keeps its spacing.
-// ctx.sanitize = DOMPurify.
+// findings about the whole file on top. Line numbers sit in a left gutter as in an editor, and a line's findings are ONE gutter marker -
+// a tap opens its popover (each finding by its rule's plain name, what it found, the fix, and where Norn can act the button that sends
+// it to the fixer: data-act doc-fix, POST /api/fixall { id, way? }). ctx.sanitize = DOMPurify.
+// doc-findings-view S1 (PLAN.md sec. 2): EVERY line has its number, once, in both modes. Rendered = the file's line units (docparts.mjs
+// lineUnits), each rendered by itself in one parse (docs.mjs renderUnits), its gutter cell listing every number it holds; Source = one
+// row per line. A number's colour edge is its own line's age (f.ages, the scan's runs); the gutter cells of a section share a band that
+// alternates at each heading (f.sections), the heading's number bold.
 const FIXABLE = ['ready', 'drafts', 'call'];
 const fixBtns = x => (!x.id || !FIXABLE.includes(x.fix?.kind) || x.fix?.tier === 'flag' ? ''
   : `<div class="dfix">${x.fix.kind === 'call' ? (x.fix.ways || []).map(w => `<button data-act="doc-fix" data-id="${esc(x.id)}" data-way="${esc(w)}" title="send it to the fixer this way">${esc(w)}</button>`).join(' ')
     : `<button class="primary" data-act="doc-fix" data-id="${esc(x.id)}" title="a fixer run drafts the change; you apply it from its card">Send to the fixer</button>`}</div>`);
-const docFind = x => `<div class="insfind dfind">${chip(SEV_CHIP[x.severity] ?? 'idle', x.severity ?? 'note')} <b>${esc(x.surface ?? 'finding')}</b> <span class="small mute">${x.line ? `line ${esc(x.line)}` : 'whole file'}${x.check ? ` · check ${esc(x.check)}` : ''}</span>
-  <div>${esc(x.why)}</div>${x.fix?.action ? `<div class="small"><span class="mute">Fix:</span> ${esc(x.fix.action)}</div>` : ''}${fixBtns(x)}</div>`;
+// doc-findings-view S2 + S3: a finding names every place as a chip (me: the file's path, lower-cased): L19 (a line here: pins it and scrolls
+// there), RULES.md:7 (another file: opens it in Docs with the same finding pinned, index.html goTo), DIR-43 (a record: opens the record,
+// ridGo). The same places, in order, are the pinned bar's jump list.
+const low = p => String(p ?? '').replace(/\\/g, '/').toLowerCase();
+const mineOf = me => p => !!p.file && low(p.file) === me;
+const stops = x => [...new Map((x.places || []).filter(p => p.record || p.file).map(p => [p.record ? `r:${p.record}` : `${low(p.file)}:${p.line ?? ''}`, p])).values()];
+const placeLabel = (p, me) => p.record ?? (mineOf(me)(p) ? (p.line ? `L${p.line}` : 'whole file') : `${baseName(String(p.file).replace(/\\/g, '/'))}${p.line ? ':' + p.line : ''}`);
+const placeLink = (p, x, me, label = placeLabel(p, me), cls = 'dplace') => { const t = esc(label), title = esc(p.record ?? `${p.file}${p.line ? ':' + p.line : ''}`);
+  if (p.record) return `<a class="rid ${cls}" href="#" data-rid="${esc(p.record)}" title="${title}">${t}</a>`;
+  if (mineOf(me)(p)) return `<button class="lnk ${cls}" data-act="doc-place" data-pin="${esc(x.id)}"${p.line ? ` data-line="${esc(p.line)}"` : ''} title="${title}">${t}</button>`;
+  return `<button class="lnk ${cls}" ${goAttrs({ tab: 'docs', ins: `path:${p.file}`, line: p.line, finding: x.id })} title="${title}">${t}</button>`; };
+// a finding: its name pins it (data-act doc-pin; a second tap unpins); hovering or tabbing into it lights its lines (data-find, data-lit:
+// index.html calls docparts lightFind)
+const docFind = by => x => { const on = !!x.id && by.pf?.id === x.id, name = `${chip(SEV_CHIP[x.severity] ?? 'idle', x.severity ?? 'note')} <b>${esc(x.surface ?? 'finding')}</b>`;
+  return `<div class="insfind dfind${on ? ' pinned' : ''}"${x.id ? ` data-find="${esc(x.id)}" data-lit="${litOf(x)}"` : ''}>${x.id ? `<button class="lnk dpin" data-act="doc-pin" data-pin="${esc(x.id)}" aria-pressed="${on}" title="${on ? 'pinned: tap to unpin' : 'pin it: its lines stay lit and the bar walks its places'}">${name}</button>` : name}${x.check ? ` <span class="small mute">check ${esc(x.check)}</span>` : ''}
+  <div class="dplaces small">${stops(x).map(p => placeLink(p, x, by.me)).join(' ')}</div><div>${esc(x.why)}</div>${x.fix?.action ? `<div class="small"><span class="mute">Fix:</span> ${esc(x.fix.action)}</div>` : ''}${fixBtns(x)}</div>`; };
 const SEV_RANK = ['high', 'medium', 'low', 'count'];
-// a gutter marker: the worst severity's colour + the count; its popover lists the findings (a <details>: no script, Esc / a second tap closes)
-const gutMark = (xs, ln) => { if (!xs?.length) return ''; const top = SEV_RANK.find(s => xs.some(x => x.severity === s)) ?? 'low';
-  return `<details class="dmark"><summary class="chip ${SEV_CHIP[top] ?? 'idle'}" aria-label="${esc(`${xs.length} finding${xs.length === 1 ? '' : 's'} on line ${ln}`)}">${xs.length}</summary><div class="dpop" role="dialog" aria-label="${esc(`Findings on line ${ln}`)}">${xs.map(docFind).join('')}</div></details>`; };
-const ageTitle = p => [p.age_days !== null && p.age_days !== undefined ? `${p.age_days} d old` : '', p.stated ? `stated ${p.stated}` : '', p.changed ? `changed ${p.changed.slice(0, 10)}` : '', p.confirmed ? 'confirmed' : '', p.stale ? 'STALE' : '', p.why].filter(Boolean).join(' · ');
+const sevRank = x => { const i = SEV_RANK.indexOf(x.severity); return i < 0 ? SEV_RANK.length : i; };
+// a gutter marker: the worst severity's colour + the count; its popover lists the findings (a <details>: no script, Esc / a second tap
+// closes). S3: an open one is drawn open (by.pop: its line, index.html reads it off the page before a repaint), so a repaint keeps it
+const gutMark = (xs, ln, by) => { if (!xs?.length) return ''; const top = SEV_RANK.find(s => xs.some(x => x.severity === s)) ?? 'low';
+  return `<details class="dmark" data-pop="${ln}"${by.pop === ln ? ' open' : ''}><summary class="chip ${SEV_CHIP[top] ?? 'idle'}" aria-label="${esc(`${xs.length} finding${xs.length === 1 ? '' : 's'} on line ${ln}`)}">${xs.length}</summary><div class="dpop" role="dialog" aria-label="${esc(`Findings on line ${ln}`)}">${xs.map(docFind(by)).join('')}</div></details>`; };
+// doc-findings-view S3: the lit state of a row and a gutter line. data-f = the ids of the findings over it (lightFind's hook); the pinned
+// one is drawn lit (pin pin-<colour>), so a repaint keeps it
+const fAttr = xs => (xs?.length ? ` data-f="${esc(xs.map(x => x.id).join(' '))}"` : '');
+const pinCls = (xs, pf) => (pf && xs?.includes(pf) ? ` pin pin-${litOf(pf)}` : '');
+/** the pinned bar: one line that stays in view - the finding's name, "place k of N" (k: the place at the URL's line, else its first here),
+ * previous / next along its places (wrapping), close */
+function pinBar(pf, by, L) {
+  const P = stops(pf), N = P.length, mine = mineOf(by.me);
+  let k = P.findIndex(p => mine(p) && L && p.line === L); if (k < 0) k = Math.max(0, P.findIndex(mine));
+  const step = (d, w) => (N > 1 ? placeLink(P[(k + d + N) % N], pf, by.me, w, 'dstep') : '');
+  return `<div class="dpinbar pin-${litOf(pf)}" id="doc-pinbar" role="status"><b class="dpname">${esc(pf.surface ?? 'finding')}</b> <span class="small">${N ? `place ${k + 1} of ${N}` : 'no place'}</span>${N ? ` <span class="small mute">${esc(placeLabel(P[k], by.me))}</span>` : ''}
+    <span class="dpsteps">${step(-1, '‹ previous')}${step(1, 'next ›')}<button class="dstep" data-act="doc-unpin" title="close: unpin it" aria-label="${esc(`unpin ${pf.surface ?? 'the finding'}`)}">×</button></span></div>`;
+}
 // the gutter number's age colour (g-prefixed: base.css .age-* paint a background)
-const ageCls = p => `g${p.age_days === null || p.age_days === undefined ? 'age-unk' : AGE_BANDS.find(([d]) => p.age_days < d)[1]}`;
+const ageCls = a => `g${a === null || a === undefined ? 'age-unk' : AGE_BANDS.find(([d]) => a < d)[1]}`;
+/** the line facts both modes draw: ages (one per line), the section band of each line (0 / 1, -1 = none) and the heading lines */
+function lineFacts(f, n) {
+  const ages = expandAges(f.ages), band = new Int8Array(n).fill(-1), heads = new Set();
+  (f.sections || []).forEach((s, k) => { if (s.depth) heads.add(s.line); for (let i = s.line; i <= Math.min(s.end, n); i++) band[i - 1] = k % 2; });
+  return { ages, band, heads };
+}
+// one line's number: its marker, the number (age edge, bold on a heading), its own age in the title
+const lineNum = (n, lf, by, id) => `${gutMark(by.at.get(n), n, by)}<span class="dln ${ageCls(lf.ages[n - 1])}${lf.heads.has(n) ? ' dhead' : ''}"${id ? ` id="docl-${n}"` : ''} title="${esc(`line ${n}${lf.ages[n - 1] === null || lf.ages[n - 1] === undefined ? '' : ` · ${lf.ages[n - 1]} d old`}`)}">${n}</span>`;
+const bandCls = (lf, n) => (lf.band[n - 1] < 0 ? '' : ` band${lf.band[n - 1]}`);
+// Source: one row per line, the same gutter cell; a row over a finding's lines carries its ids (data-f), the pinned one drawn lit
+const srcBody = (lines, lf, by, foc) => `<div class="card docsrc" id="doc-src"><table><tbody>${lines.map((t, i) => { const xs = by.lit.get(i + 1);
+  return `<tr id="docl-${i + 1}" class="${pinCls(xs, by.pf).trim()}${foc(i + 1, i + 1)}"${fAttr(xs)}><td class="ln mute${bandCls(lf, i + 1)}">${lineNum(i + 1, lf, by, false)}</td><td class="lt"><code>${esc(t)}</code></td></tr>`; }).join('')}</tbody></table></div>`;
+/** Rendered: the line units, one parse for all (renderUnits); a unit's row and each of its gutter lines carry the findings over them */
+function unitsBody(lines, lf, by, foc, sanitize) {
+  const units = lineUnits(lines), parsed = units.filter(u => PARSED.has(u.kind)), r = renderUnits(parsed.map(u => unitSource(u, lines)), { sanitize });
+  const html = new Map(parsed.map((u, i) => [u, r.html[i]])), span = u => Array.from({ length: u.end - u.line + 1 }, (_, i) => u.line + i);
+  const cell = u => span(u).map(n => { const xs = by.lit.get(n); return `<span class="dl${pinCls(xs, by.pf)}"${fAttr(xs)}>${lineNum(n, lf, by, true)}</span>`; }).join('');
+  const txt = u => (u.kind === 'mark' ? `<code class="dfence">${esc(lines[u.line - 1].trim())}</code>` : u.kind === 'blank' ? '' : html.get(u));
+  return `<article class="card md gutter" id="doc-body">${units.map(u => { const xs = [...new Set(span(u).flatMap(n => by.lit.get(n) || []))];
+    return `<div class="dunit k-${u.kind}${u.depth ? ` dd${Math.min(u.depth, 6)}` : ''}${pinCls(xs, by.pf)}${foc(u.line, u.end)}"${fAttr(xs)}><div class="dgut${bandCls(lf, u.line)}">${cell(u)}</div><div class="dtext">${txt(u)}</div></div>`; }).join('')}</article>`;
+}
+// S4 (PLAN 4 "Curation"): Contents is the section table - each section (a link to its first line, in both modes) with its tokens, its
+// share of the file, its age (its youngest line), its findings (those with a line in it) and the cold mark. The figures are the scan's
+// (f.measures, matched by line: a section the scan has not measured yet shows its title only). Cold = it names a path, and no commit on
+// main and no run's read or edit touched one in the window; a section that names no path cannot be judged and says so.
+function sectTable(f, lines, by) {
+  const ss = f.sections || [], ms = f.measures, m = new Map((ms?.sections || []).map(x => [x[0], x]));
+  if (!ss.length) return '<span class="small mute">no headings</span>';
+  const tot = ss.reduce((n, s) => n + (m.get(s.line)?.[1] || 0), 0), win = ms ? `${int(ms.days)} days${ms.transcripts ? ` (the transcripts cover ${int(ms.covered_days)})` : ' (no transcripts: commits only)'}` : '';
+  const coldWhy = `no commit on main and no run read or edited a path it names in ${win}`;
+  const li = s => {
+    const x = m.get(s.line), t = s.depth ? String(lines[s.line - 1] ?? '').replace(/^\s*#+\s*/, '').replace(/\s*#+\s*$/, '') : 'before the first heading';
+    const nf = new Set(Array.from({ length: Math.max(0, Math.min(s.end, lines.length) - s.line + 1) }, (_, i) => by.lit.get(s.line + i) || []).flat()).size;
+    const facts = x ? [tk(x[1]), tot ? `${Math.round((100 * x[1]) / tot)}%` : '', x[2] === null ? '' : `${int(x[2])} d`].filter(Boolean).join(' · ') : '';
+    const mark = !x ? '' : x[3] === 1 ? ` <span title="${esc(coldWhy)}">${chip('warn', 'cold')}</span>` : x[3] === null ? ' <span class="dsecnm" title="it names no path: no commit or run can show it is used">not measurable</span>' : '';
+    return `<li class="dsec"><a class="toc${Math.min(s.depth || 1, 3)}" href="#docl-${s.line}">${esc(t || '(untitled)')}</a><span class="dsecm small mute">${facts}${nf ? `${facts ? ' · ' : ''}<b>${int(nf)} finding${nf === 1 ? '' : 's'}</b>` : ''}${mark}</span></li>`;
+  };
+  return `<ol class="dsects">${ss.map(li).join('')}</ol>${ms ? `<div class="small mute dsecwin">tokens · share · age · findings; cold: ${esc(coldWhy)}</div>` : ''}`;
+}
+// S3: the side column starts with the findings that have a line here (worst first; a phone shows it above the text), then Contents
+function sideCol(lined, by, contents) {
+  const finds = lined.length ? `<div class="dfinds" id="doc-finds" role="list" aria-label="Findings on this file"><b class="small">Findings · ${int(lined.length)}</b>${lined.map(docFind(by)).join('')}</div>` : '';
+  return `<div class="doctoc" id="doc-side">${finds}<nav class="dtoc" id="doc-toc" aria-label="Contents"><b class="small">Contents</b>${contents}</nav></div>`;
+}
+// the head's load class; a nested CLAUDE.md's class is measured (the load record), and says so
+function loadChip(f) {
+  if (!f.load) return '';
+  const c = chip(INS_CHIP[f.load] ?? 'idle', f.load === 'role' ? `role ${f.role}` : INS_LOAD[f.load] ?? f.load);
+  return f.class_from === 'measured' ? ` <span id="doc-class" title="${esc(`from the load record: in turn 1 of ${f.turn1?.loaded ?? 0} of ${f.turn1?.runs ?? 0} runs`)}">${c}</span>` : ` ${c}`;
+}
+// the head line's load figures: loads and tokens per day - measured (context-breakdown's load record: turn 1 of the window's runs) or,
+// for a file the record cannot see (a check-in's rules, a role file), its load class x the sessions of the last 7 days
+function loadFacts(f) {
+  if (!fin(f.loads_day)) return '';
+  const t1 = f.turn1, how = t1 ? `measured: in turn 1 of ${t1.loaded} of ${t1.runs} runs in ${t1.days} days (the load record)` : 'estimated: its load class x the sessions of the last 7 days';
+  return ` · <span id="doc-loads" title="${esc(how)}">${esc(String(f.loads_day))} loads a day · ${tk(f.tokens_day ?? 0)} tokens a day${t1 ? '' : ' (est.)'}</span>`;
+}
 // a JSON file, or a source file a run touched (f.code: its language, RM-36), is one code block; the fence outruns any ``` inside it
 function docReader(f, ctx, d = {}) {
-  const lang = /\.json$/i.test(f.path) ? 'json' : f.code ?? null, text = f.text ?? '', lines = text.split(/\r?\n/);
-  const fence = lang ? '`'.repeat([...text.matchAll(/`{3,}/g)].reduce((n, m) => Math.max(n, m[0].length + 1), 3)) : '', src = lang ? `${fence}${lang}\n${text}\n${fence}` : text, json = !!lang;
+  const lang = /\.json$/i.test(f.path) ? 'json' : f.code ?? null, text = f.text ?? '', lines = fileLines(text);
   const findings = f.findings || [], L = d.line, foc = (a, b) => (L && a <= L && L <= b ? ' focus" data-focus="1' : '');
-  let body, whole, toc = [];
-  if (d.src) {   // Source: every line numbered in the gutter, its findings one marker there
-    const by = findingsByLine(findings, lines.length); whole = by.whole;
-    body = `<div class="card docsrc" id="doc-src"><table><tbody>${lines.map((t, i) => `<tr id="docl-${i + 1}" class="${foc(i + 1, i + 1)}"><td class="ln mute">${gutMark(by.at.get(i + 1), i + 1)}${i + 1}</td><td class="lt"><code>${esc(t)}</code></td></tr>`).join('')}</tbody></table></div>`;
-  } else {
-    const r = renderMarkdown(src, { sanitize: ctx.sanitize }); toc = r.toc;
-    if (f.paras?.length && !json) {   // each paragraph rendered on its own; its first line number (coloured by age) and its findings' marker in the gutter
-      const at = placeFindings(f.paras, findings); whole = at.whole;
-      body = f.paras.map(p => `<div class="inspara docpara${p.stale ? ' stale' : ''}${at.at.has(p.anchor) ? ' hasfind' : ''}${foc(p.line, p.end)}" id="ins-${esc(p.anchor)}"><div class="dgut"><span class="dln ${ageCls(p)}" title="${esc(ageTitle(p) || `line ${p.line}`)}">${esc(p.line)}</span>${gutMark(at.at.get(p.anchor), p.line)}</div><div class="docptext">${renderMarkdown(lines.slice(p.line - 1, p.end).join('\n'), { sanitize: ctx.sanitize }).html}</div></div>`).join('');
-    } else { whole = findings; body = r.html; }
-    body = `<article class="card md${f.paras?.length && !json ? ' gutter' : ''}" id="doc-body">${body}</article>`;
-  }
-  const links = toc.map(t => `<a class="toc${t.depth}" href="#${esc(t.id)}">${esc(t.text)}</a>`).join('');
-  const load = f.load ? ` ${chip(INS_CHIP[f.load] ?? 'idle', f.load === 'role' ? `role ${f.role}` : INS_LOAD[f.load] ?? f.load)}` : '';
+  const pf = (ctx.find && findings.find(x => x.id === ctx.find)) || null, me = low(f.path);
+  const by = { ...findingsByLine(findings, lines.length, me), me, pf, pop: ctx.pop ?? null }, whole = by.whole, lf = lineFacts(f, lines.length);
+  let body;
+  if (d.src) body = srcBody(lines, lf, by, foc);
+  else if (lang) {   // a code file: one highlighted block, the whole-file findings on top
+    const fence = '`'.repeat([...text.matchAll(/`{3,}/g)].reduce((n, m) => Math.max(n, m[0].length + 1), 3)), r = renderMarkdown(`${fence}${lang}\n${text}\n${fence}`,{ sanitize: ctx.sanitize });
+    body = `<article class="card md" id="doc-body">${r.html}</article>`;
+  } else body = unitsBody(lines, lf, by, foc, ctx.sanitize);
+  const load = loadChip(f);
   const on = v => (v === 'src') === !!d.src;
   const btn = (v, label) => `<button data-act="doc-view" data-view="${v}" aria-pressed="${on(v)}" class="${on(v) ? 'strong' : ''}">${label}</button>`;
+  const lined = findings.filter(x => !whole.includes(x)).sort((a, b) => sevRank(a) - sevRank(b));
   return `<div class="dochd" id="docs-head"><button class="docback" data-act="doc-back">&larr; Back</button> <b class="dfname">${esc(f.name ?? f.tab)}</b>${load}
-    <span class="small mute">${f.tokens ? `${tk(f.tokens)} tokens · ` : ''}${int(f.lines ?? lines.length)} lines${f.changed ? ` · changed ${esc(fmtTime(f.changed, ctx.now))}` : ''} · <span class="inspath">${esc(f.path)}</span></span></div>
-   <div class="filters" id="docs-mode">${btn('md', 'Rendered')}${btn('src', 'Source')}<span class="small mute">${findings.length ? `${int(findings.length)} finding${findings.length === 1 ? '' : 's'}: tap a marker in the gutter` : 'no findings on this file'}</span></div>
-   ${insStrip(f)}${whole.length ? `<div class="card small" id="doc-file-findings"><b>About the whole file</b>${whole.map(docFind).join('')}</div>` : ''}
-   ${d.src ? body : `<div class="docwrap"><nav class="doctoc" id="doc-toc" aria-label="Contents"><b class="small">Contents</b>${links || '<span class="small mute">no headings</span>'}</nav>${body}</div>`}`;
+    <span class="small mute">${f.tokens ? `${tk(f.tokens)} tokens · ` : ''}${int(f.lines ?? lines.length)} lines${loadFacts(f)}${f.changed ? ` · changed ${esc(fmtTime(f.changed, ctx.now))}` : ''} · <span class="inspath">${esc(f.path)}</span></span></div>
+   <div class="filters" id="docs-mode">${btn('md', 'Rendered')}${btn('src', 'Source')}<span class="small mute">${findings.length ? `${int(findings.length)} finding${findings.length === 1 ? '' : 's'}: hover one to light its lines, tap its name to pin it` : 'no findings on this file'}</span></div>
+   ${pf ? pinBar(pf, by, L) : ''}${insStrip(f)}${whole.length ? `<div class="card small" id="doc-file-findings"><b>About the whole file</b>${whole.map(docFind(by)).join('')}</div>` : ''}
+   <div class="docwrap">${sideCol(lined, by, sectTable(f, lines, by))}${body}</div>`;
 }

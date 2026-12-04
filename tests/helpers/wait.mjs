@@ -5,9 +5,14 @@
 import fs from 'node:fs';
 import { alive, settled } from './settled.mjs';
 import { loadState } from '../../engine/lib/records.mjs';
+import { plainRead } from '../../engine/lib/livestate.mjs';
 import { hbPath } from '../../engine/lib/runs.mjs';
 
 export const HANG_CAP_MS = 10 * 60000;
+// CI-47312402564: a wait reads the DISK. With a dashboard in the test's process loadState is that dashboard's store: its fold as of its
+// last poll (1 s apart). The retry RUN-1's supervisor starts just before it exits was on disk and not in the fold, RUN-1 was ended
+// and its supervisor gone: "the producer is gone" while the retry's supervisor lived (adopt-dash, the read's draft).
+const disk = state => plainRead(() => loadState(state));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const nap = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
@@ -17,7 +22,8 @@ function step(fn, producer, what, t0, capMs) {
   if (producer && !producer()) {   // gone: one last look (it may have delivered just before it exited), then fail
     const last = fn();
     if (last) return { v: last };
-    throw new Error(`${what}: its producer is gone and the condition is still false`);
+    // a producer that knows what it judged says so (stateBusy.seen): a red names the run that was left with no supervisor
+    throw new Error(`${what}: its producer is gone and the condition is still false${producer.seen ? ` (the runs it saw: ${producer.seen()})` : ''}`);
   }
   if (performance.now() - t0 > capMs) throw new Error(`${what}: hang guard ${capMs / 1000} s passed while its producer still lives`);
   return null;
@@ -56,7 +62,7 @@ export const supervisorAlive = (state, item) => () => {
 
 /** d.ended: the run has ended and its supervisor is gone (settled), while that supervisor makes progress */
 export const runEnded = (state, id) => {
-  const item = () => loadState(state).items[id];
+  const item = () => disk(state).items[id];
   return waitFor(() => { const it = item(); return settled(it) && it; }, { producer: supervisorAlive(state, item), what: `${id} settled` });
 };
 
@@ -64,15 +70,21 @@ export const runEnded = (state, id) => {
  * a slot not yet free). None left and the fill still holds = nothing will change. */
 // The probes are slow (a sync start-time probe, 1-1.5 s on a loaded box): a run may start a successor and exit while they run, so a
 // "none" is re-checked on a fresh state until its runs did not change under the check (CI-RED-18A9C0A R2, critique cause B).
-export const stateBusy = (state, { live = (st, it) => supervisorAlive(st, () => it)() } = {}) => () => {
-  const runs = () => Object.values(loadState(state).items).filter(it => it.kind === 'run');
+export const stateBusy = (state, { live = (st, it) => supervisorAlive(st, () => it)() } = {}) => {
+  const runs = () => Object.values(disk(state).items).filter(it => it.kind === 'run');
   const sig = rs => rs.map(it => `${it.id}:${it.state}:${it.history.length}`).join(',');
-  for (let rs = runs(); ;) {
-    if (rs.some(it => (it.state === 'running' || it.end?.supervisor_pid) && live(state, it))) return true;
-    const now = runs();
-    if (sig(now) === sig(rs)) return false;
-    rs = now;
-  }
+  let seen = [];
+  const busy = () => {
+    for (let rs = runs(); ;) {
+      seen = rs;
+      if (rs.some(it => (it.state === 'running' || it.end?.supervisor_pid) && live(state, it))) return true;
+      const now = runs();
+      if (sig(now) === sig(rs)) return false;
+      rs = now;
+    }
+  };
+  busy.seen = () => seen.map(it => `${it.id} ${it.state}`).join(', ') || 'none';   // the runs of its last answer (waitFor's error names them)
+  return busy;
 };
 
 /** a child process's producer: it has not exited (child_process ChildProcess) */

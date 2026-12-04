@@ -52,7 +52,8 @@ function usdOf(r, u, executors) {
 
 /**
  * One window. parts: [{ project, items (fold items; runs are kind 'run'), dlvs: dlvFacts(...) rows, executors (project.json executors) }];
- * o: { now, days, by (key | executor | model | agent | lane), cacheRPerPct, projectsDir, codexDir, cache, memo }.
+ * o: { now, days, by (key | executor | model | agent | lane), usdPerPct, projectsDir, codexDir, cache, memo }. plan % = a Claude run's
+ * list-price $ (its tokens x its model's price per type, cost.mjs) / the budget's usd_per_pct (usage-priced S1).
  * -> { days, since, by, rows: [{ key, runs, ended, out %, wall_min, wall_budget, cacheR_per_done, merged72, reverted, usd_per_run,
  *    usd_runs, plan_pct, plan_pct_per_run }], totals: { runs, plan_pct }, rollup: { runs, plan_pct }, check: { runs, plan_pct } }
  */
@@ -64,8 +65,8 @@ export function cvWindow(parts, o = {}) {
   const tot = { runs: 0, plan_pct: null };
   for (const p of parts) {
     const runs = (p.items || []).filter(i => i.kind === 'run');
-    const ro = { now, days, cacheRPerPct: o.cacheRPerPct ?? null, projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project };
-    const R = costRollup(runs, ro), mix = R.calib.mix, perPct = o.cacheRPerPct || null;
+    const ro = { now, days, usdPerPct: o.usdPerPct ?? null, projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project };
+    const R = costRollup(runs, ro), perPct = o.usdPerPct || null;
     rollup.runs += R.rows.reduce((a, x) => a + x.runs, 0);
     if (R.totals.claude.pct !== null) rollup.plan_pct = (rollup.plan_pct ?? 0) + R.totals.claude.pct;
     // the deliverable of each DONE run, and the reverted merges attributed to the lane's last DONE run before the MERGE run
@@ -90,8 +91,8 @@ export function cvWindow(parts, o = {}) {
       const u = usageOfRun(r, ro);
       const usd = usdOf(r, u, p.executors);
       if (usd !== null) { g.usd += usd; g.usdN++; }
-      if (u.family === 'claude' && u.tokens && perPct && mix !== null) {
-        const x = (u.tokens.weighted * mix) / perPct;
+      if (u.family === 'claude' && u.tokens && perPct) {
+        const x = u.tokens.usd / perPct;
         g.plan = (g.plan ?? 0) + x; g.planN++; tot.plan_pct = (tot.plan_pct ?? 0) + x;
       }
       g.reverted += reverted.get(r.id) || 0;
@@ -209,7 +210,7 @@ export function writeCvView(stateDir, text, file = null) {
 /** The check-in pack's CV table of one project (7 d; no deliverables, so no git on the tick path); '' when no run started in 7 d or on error. */
 export function checkinCv(project, { budget = {}, projectsDir, codexDir, now } = {}) {
   try {
-    const c = cv([cvPart(project, { dlvs: false })], { days: 7, now, cacheRPerPct: budget.cacheR_per_pct ?? null, projectsDir, codexDir });
+    const c = cv([cvPart(project, { dlvs: false })], { days: 7, now, usdPerPct: budget.usd_per_pct ?? null, projectsDir, codexDir });
     return c.windows[0].rows.length ? cvPack(c) : '';
   } catch { return ''; }
 }

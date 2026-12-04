@@ -4,14 +4,20 @@
 // watcher's own (speedwatch.mjs, read back through GET /api/speed), so the test and the live alert measure the same thing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture } from './helpers/dash-fixture.mjs';
+import dc from 'node:diagnostics_channel';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fixture, SID } from './helpers/dash-fixture.mjs';
 import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { lockSleeps } from '../engine/lib/records.mjs';
+import { snap } from '../engine/lib/fsnap.mjs';
 
-// one GET per budget row; `other` stands for every other /api/ GET (plan, projects); the guard badge (part=badge) is not built yet
+// one GET per budget row; `other` stands for every other /api/ GET (plan, projects, docs); the guard badge (part=badge) is not built yet
 const ROUTES = [['/api/strip', '/api/strip?project=kestrel'], ['/api/lanes', '/api/lanes?project=kestrel'], ['/api/agents', '/api/agents?project=kestrel'],
   ['/api/home', '/api/home?project=kestrel'], ['/api/records', '/api/records?project=kestrel'], ['/api/guard', '/api/guard?project=kestrel'],
-  ['/api/inbox', '/api/inbox?project=kestrel'], ['other', '/api/plan'], ['other', '/api/projects']];
+  ['/api/inbox', '/api/inbox?project=kestrel'], ['other', '/api/plan'], ['other', '/api/projects'],
+  ['other', '/api/docs?project=kestrel'], ['other', '/api/docs?project=kestrel&part=file&file=doc-0']];   // doc-findings-view S1: the Docs list and one file part
 const lim = (key, k) => BUDGETS.routes[key].now?.[k] ?? BUDGETS.routes[key][k];
 
 test('budgets.json: every route row has its five numbers, the process, alert and decay rows are whole', () => {
@@ -43,4 +49,61 @@ test('every budget route after its warm-up: 0 starts, log reads within now ?? lo
     }
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
+});
+
+// S5: every child (deliverables, roadmap, plan, the origin's repo) starts from the server's one refresher, in its own flagged snapshot;
+// a GET, cold included, and a stream held through its kicks start none
+test('no GET (cold or warm) and no stream held through 2 kicks starts a process: the refresher starts them all', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0, deliverablesTtlMs: 100, streamPollMs: 30 } });
+  const starts = [], on = () => { if (!snap.getStore()?.refresher) starts.push(new Error('start').stack.split('\n').slice(2, 9).join(' | ')); };
+  dc.subscribe('child_process', on);
+  try {
+    for (const [, r] of [...ROUTES, ['', '/api/roadmap?project=kestrel'], ['', '/api/deliverables?project=kestrel']]) assert.equal((await f.get(r)).status, 200, r);
+    const req = http.get(`${f.url}/api/stream?project=kestrel`), t0 = Date.now();
+    await new Promise(r => setTimeout(r, 450));   // deriveMs = deliverablesTtlMs (100): 3 kicks or more
+    req.destroy();
+    assert.ok(Date.now() - t0 >= 400);
+  } finally { dc.unsubscribe('child_process', on); await f.done(); }
+  assert.deepEqual(starts, []);
+});
+
+// S13: findTranscript stats <sid>.jsonl under every folder of the Claude projects dir; the server keeps a found path (txs)
+test('S13: a run\'s transcript is searched once: the second /api/agents answer stats no other folder of the projects dir', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } }), dir = path.join(f.root, 'claude-projects');
+  for (let i = 0; i < 6; i++) fs.mkdirSync(path.join(dir, `C--other-${i}`), { recursive: true });
+  const seen = [], pst = fs.promises.stat, sst = fs.statSync, note = p => { if (String(p).endsWith(`${SID}.jsonl`)) seen.push(path.basename(path.dirname(String(p)))); };
+  fs.promises.stat = (p, ...r) => { note(p); return pst.call(fs.promises, p, ...r); }; fs.statSync = (p, ...r) => { note(p); return sst.call(fs, p, ...r); };
+  try {
+    assert.equal((await f.get('/api/agents?project=kestrel')).status, 200);
+    const first = seen.splice(0).filter(d => d !== 'C--fx-wt');
+    assert.ok(first.length >= 6, `the first answer searches every folder: ${first.join(', ')}`);
+    assert.equal((await f.get('/api/agents?project=kestrel')).status, 200);
+    assert.deepEqual(seen.filter(d => d !== 'C--fx-wt'), [], 'the second answer reads the kept path');
+  } finally { fs.promises.stat = pst; fs.statSync = sst; await f.done(); }
+});
+
+// S13: scope/refusals.jsonl and slop/checks.jsonl were read and parsed whole in every /api/guard and /api/records answer (1.8 MB
+// of checks on a live project); the server keeps what it made of each until the file's size or mtime moves. Counted by the census.
+test('S13: the Guard and Records answers read scope/refusals.jsonl and slop/checks.jsonl once per change, not per answer', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } }), S = f.pa.state, ref = path.join(S, 'scope', 'refusals.jsonl'), chk = path.join(S, 'slop', 'checks.jsonl');
+  const row = why => JSON.stringify({ at: new Date().toISOString(), run: 'RUN-1', lane: 'seabed', tool: 'Edit', target: 'a.mjs', why }) + '\n';
+  const GETS = ['/api/guard?project=kestrel', '/api/records?project=kestrel'];
+  // how often each of the two logs was read, over both routes' answers so far
+  const reads = async () => { const c = (await f.get('/api/speed')).data.census, n = { 'refusals.jsonl': 0, 'checks.jsonl': 0 };
+    for (const k of ['/api/guard', '/api/records']) for (const r of c[k]?.log_reads ?? []) if (path.basename(r.path) in n) n[path.basename(r.path)] += r.n;
+    return n; };
+  try {
+    for (const r of GETS) assert.equal((await f.get(r)).status, 200, r);   // each route's first answer is its warm-up: the census leaves it out
+    for (const x of [ref, chk]) fs.mkdirSync(path.dirname(x), { recursive: true });
+    fs.writeFileSync(ref, row('outside Scope (DIR-1)')); fs.writeFileSync(chk, JSON.stringify({ branch: 'norn/seabed', base: 'a', head: 'b', hash: 'h', at: new Date().toISOString(), findings: [] }) + '\n');
+    for (let i = 0; i < 3; i++) for (const r of GETS) assert.equal((await f.get(r)).status, 200, r);
+    const a = await reads();
+    assert.equal(a['refusals.jsonl'], 1, `6 answers read the refusals once: ${JSON.stringify(a)}`);
+    assert.ok(a['checks.jsonl'] <= 1, `3 Guard answers read the checks at most once: ${JSON.stringify(a)}`);
+    fs.appendFileSync(ref, row('outside Scope again (DIR-1)'));
+    for (const r of GETS) assert.equal((await f.get(r)).status, 200, r);
+    const b = await reads();
+    assert.equal(b['refusals.jsonl'], 2, `an append is read once more: ${JSON.stringify(b)}`);
+    assert.equal(b['checks.jsonl'], a['checks.jsonl'], 'the unchanged checks log is not read again');
+  } finally { await f.done(); }
 });

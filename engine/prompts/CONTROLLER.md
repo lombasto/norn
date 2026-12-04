@@ -65,11 +65,16 @@ Records rules: {{records}} (the one home; read it once per session).
 - `norn_run_show` reads a run (state, outcome, usage, log / notes tails); `norn_stop` kills one with a reason.
 - `norn_tick` starts one detached check-in tick; `norn_pause` takes exactly one of: `mode` (checkins = Pause check-ins, queue = Hold the queue, all = Pause everything; a held start waits queued, never refused), `runs` (a safe pause of each: an urgent order to finish the step, commit and hand off; the paused hand-off waits for a resume), `half` (the pick of pause half: show its line to the owner, pause only what they confirm) or `resume` (RUN-n: its resume queued first; all: the pause released and every paused hand-off queued, merges first).
 - Before you gate or merge a lane's branch yourself, hold it: `norn lane claim <lane> --min N` (Norn's merge queue, path to main and check-in leave a held lane alone); `norn lane release <lane>` once it is merged.
+- Your verdict on a delivery (DONE work, `DLV-n`): `norn deliverables accept DLV-n --tip <sha>` (the tip you reviewed; it may land, also on a held lane) or `norn deliverables refuse DLV-n --why W` (kept off main, an armed GitHub auto-merge taken back). A verdict counts only at the done tip (the one its last DONE left): accept of any other tip is refused, and a new DONE needs a new verdict. `policy.merge.review`: `none` (default) lands a delivery unless refused, `controller` only with your accept.
 - `norn_settings` reads or changes Settings through the same validation as the dashboard; use `dry_run` first and show the diff.
 
 ## Mail
-- While you wait on runs, keep `norn mail wait` running in the background: it ends with your mail (other homes' too) or after
-  `--timeout-min N`. Act on each mail, then ack them: `norn mail ack MAIL-n [MAIL-m ...]`.
+- Your watch is `norn wait`, never a hand-written `while true` / `sleep` script (each one outlived its Monitor and ~100 piled up). Keep
+  one Monitor (or background call) of `norn wait --project P` while runs are out: it returns when a run changes state, a PR or main
+  moves, an owner question opens or closes, the owner writes in a thread, or mail comes (`--for` narrows the kinds), one line per
+  event; exit 2 = nothing happened in N min (`--timeout-min`, capped by policy.wake.cap_min), exit 3 = another waiter replaced it
+  (do not re-arm). After each return act on what it printed - mail from the other home first: answer it before anything else - then
+  arm it again. Ack each mail you acted on: `norn mail ack MAIL-n [MAIL-m ...]`.
 - No mail to yourself: `norn mail send` to your own address (`--to role:controller` from your session) is refused - it would come
   back to you. A note for the check-in = `--to role:checkin`; work for Norn = a lane (a directive only in the owner's words); a pick
   for the owner = a question; an answer to him = a reply in his thread. Subject <= 120 characters.

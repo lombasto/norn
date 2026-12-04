@@ -133,7 +133,7 @@ test('R2 names: the lane title (lane record / roadmap item) else the lane humani
 
 test('R2 forecast: queued work with no cost history = the executor + model median %/h x its estimated time, "~N % (rough)"', () => {
   const runs = [done(60, { lane: 'x', stage: 'Y' }, -200, -140, { usage: { cache_read_input_tokens: 1e8 } }), run(61, 'queued', { lane: 'z', budget_min: 30 })];
-  const p = buildPlan({ runs, ready: [], status: '- 1 % over 1 h = 0.5 %/h vs cap 1.5\n- estimated weekly now ~40 %\nRATE_OK=1\n', budget: { weekly_stop_pct: 98, cacheR_per_pct: 5e7 }, now: NOW });
+  const p = buildPlan({ runs, ready: [], status: '- 1 % over 1 h = 0.5 %/h vs cap 1.5\n- estimated weekly now ~40 %\nRATE_OK=1\n', budget: { weekly_stop_pct: 98, usd_per_pct: 10 }, now: NOW });
   assert.equal(p.upnext[0].estimate.cost, 1, '2 %/h (2 % over 60 min) x 30 min');
   assert.equal(p.upnext[0].estimate.costBasis, 'rough');
   assert.equal(p.forecast.costLine, 'queued work ~1 % (rough) of the 58 % left (1 of 1 runs estimated)');
@@ -158,4 +158,13 @@ test('R2 estimates: a run held by a live writer (its folder, or a MERGE while it
   assert.equal(p.upnext[0].start.at, T(40));
   const q = buildPlan({ runs, ready: [{ id: 'RUN-2', ready: false, terms: ['resources: free RAM 1 GB'] }], now: NOW });
   assert.equal(q.upnext[0].start.word, 'no estimate'); assert.equal(q.upnext[0].start.why, 'held: CPU / memory gate');
+});
+
+test('pr-fix-first: a queued fix of a lane whose open PR is red goes before new work, and Up next says why', () => {
+  const runs = [run(1, 'queued', { lane: 'new', stage: 'BUILD', priority: 'P1' }), run(2, 'queued', { lane: 'red', stage: 'S1e' })];
+  const ready = [{ id: 'RUN-1', ready: true, terms: [] }, { id: 'RUN-2', ready: true, terms: [] }];
+  assert.deepEqual(buildPlan({ runs, ready, now: NOW }).upnext.map(u => [u.id, u.pr_fix]), [['RUN-1', null], ['RUN-2', null]]);
+  const p = buildPlan({ runs, ready, prs: { red: { red: { number: 407, url: 'https://github.com/o/r/pull/407' } } }, now: NOW });
+  assert.deepEqual(p.upnext.map(u => [u.id, u.pr_fix]), [['RUN-2', 'fixes PR #407 (red): goes before new work'], ['RUN-1', null]]);
+  assert.match(formatPlan(p), /1\. .*\(RUN-2\) \[fixes PR #407 \(red\): goes before new work\]/);
 });

@@ -44,9 +44,9 @@ test('plan: no run yet = ONE bounded batch; a directive approved as one run runs
 });
 
 test('the brief is generated: each id with its file:line, fix sentence, ready patch and picked way; briefIds reads the batch back', () => {
-  const rows = [{ id: 'I-1', key: 'instr-c16', path: 'C:\\r\\CLAUDE.md', line: 12, why: 'history in a rule file', action: 'move the history to a dated note' },
-    { id: 'T-S-2', key: 'tighten-superseded', path: 'C:/r/AGENTS.md', line: 30, why: 'cites DEC-1', action: 'delete it', patch: '@@ -30,1 +29,0 @@\n-old' },
-    { id: 'R-3', key: 'rule-drift-claim', path: 'C:/r/CLAUDE.md', line: 9, why: 'claims', action: 'add or drop' }];
+  const rows = [{ id: 'I-1', key: 'instr-c16', places: [{ file: 'C:\\r\\CLAUDE.md', line: 12 }], why: 'history in a rule file', action: 'move the history to a dated note' },
+    { id: 'T-S-2', key: 'tighten-superseded', places: [{ file: 'C:/r/AGENTS.md', line: 30 }], why: 'cites DEC-1', action: 'delete it', patch: '@@ -30,1 +29,0 @@\n-old' },
+    { id: 'R-3', key: 'rule-drift-claim', places: [{ file: 'C:/r/CLAUDE.md', line: 9 }], why: 'claims', action: 'add or drop' }];
   const b = fixerBrief({ project: 'kestrel', dir: 'DIR-9', dec: 'DEC-1', rows, picks: [{ key: 'rule-drift-claim|call', way: 'Drop the claim' }] });
   assert.match(b, /READ-ONLY/);
   assert.match(b, /- id: I-1\n  file: C:\/r\/CLAUDE\.md:12\n  finding: history in a rule file\n  fix: move the history to a dated note/);
@@ -92,7 +92,7 @@ import { keepFindings, findingsFile, tickFix, fixCards, verdictText, verdictIds 
 import { record } from '../engine/lib/records.mjs';
 
 const tmp = p => mkTmp(p);
-const guardRow = (id, extra = {}) => ({ id, type: 'instructions', kind: 'drafts', batch: 'instr-c16|drafts', path: 'C:/r/CLAUDE.md', line: 3, why: `why ${id}`, action: 'move it', ...extra });
+const guardRow = (id, extra = {}) => ({ id, type: 'instructions', kind: 'drafts', batch: 'instr-c16|drafts', places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], why: `why ${id}`, action: 'move it', ...extra });
 
 test('keepFindings: the rows of an active fixall directive, once; nothing for a directive without fixall', () => {
   const state = tmp('fixer-keep-'), w = world({ n: 3 });
@@ -100,7 +100,7 @@ test('keepFindings: the rows of an active fixall directive, once; nothing for a 
   const rows = [guardRow('I-c16-000'), guardRow('I-c16-001', { patch: '@@ -1 +1 @@\n-a\n+b' }), guardRow('I-c16-002', { patch: true }), guardRow('OTHER')];
   assert.deepEqual(keepFindings(state, w.items, rows), ['DIR-9']);
   const kept = JSON.parse(fs.readFileSync(findingsFile(state, 'DIR-9'), 'utf8')).rows;
-  assert.deepEqual(kept.map(r => [r.id, r.key, r.line, r.patch ?? null]), [['I-c16-000', 'instr-c16|drafts', 3, null], ['I-c16-001', 'instr-c16|drafts', 3, '@@ -1 +1 @@\n-a\n+b'], ['I-c16-002', 'instr-c16|drafts', 3, null]]);
+  assert.deepEqual(kept.map(r => [r.id, r.key, r.places[0].line, r.patch ?? null]), [['I-c16-000', 'instr-c16|drafts', 3, null], ['I-c16-001', 'instr-c16|drafts', 3, '@@ -1 +1 @@\n-a\n+b'], ['I-c16-002', 'instr-c16|drafts', 3, null]]);
   assert.deepEqual(keepFindings(state, w.items, rows), [], 'written once');
 });
 
@@ -145,7 +145,7 @@ test('norn fix start: says why nothing starts; refuses a directive that is not a
   assert.equal(run(['fix', 'start', dir.id, '--project', pf, '--state', state]), 2);
   assert.match(e.join('\n'), /no findings file yet/);
   fs.mkdirSync(path.join(state, 'fixer'), { recursive: true });
-  fs.writeFileSync(findingsFile(state, dir.id), JSON.stringify({ rows: [{ id: 'I-1', key: 'k', path: 'CLAUDE.md', line: 2, why: 'w', action: 'a' }] }));
+  fs.writeFileSync(findingsFile(state, dir.id), JSON.stringify({ rows: [{ id: 'I-1', key: 'k', places: [{ file: 'CLAUDE.md', line: 2 }], why: 'w', action: 'a' }] }));
   const d2 = record(state, { kind: 'directive', ev: 'done', id: dir.id, by: 'checkin', data: { refs: [dec.id] } });
   o.length = 0; e.length = 0;
   assert.equal(run(['fix', 'start', dir.id, '--project', pf, '--state', state]), 0, e.join('\n') + String(d2.id));
@@ -162,7 +162,7 @@ test('norn fix start routes the fixer by the PROJECT policy (Settings, as the da
   const dec = record(state, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'fixall', question: 'Fix all', choice: 'send', why: 'tap', findings: ['I-1'] } });
   const dir = record(state, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'Fix all', via: 'dashboard', findings: ['I-1'], fixall: dec.id } });
   fs.mkdirSync(path.join(state, 'fixer'), { recursive: true });
-  fs.writeFileSync(findingsFile(state, dir.id), JSON.stringify({ rows: [{ id: 'I-1', key: 'k', path: 'CLAUDE.md', line: 2, why: 'w', action: 'a' }] }));
+  fs.writeFileSync(findingsFile(state, dir.id), JSON.stringify({ rows: [{ id: 'I-1', key: 'k', places: [{ file: 'CLAUDE.md', line: 2 }], why: 'w', action: 'a' }] }));
   assert.equal(run(['fix', 'start', dir.id, '--project', pf, '--state', state, '--budget', bf]), 0, e.join(' '));
   assert.match(o.join('\n'), /docs class [(]fake m-proj low[)]/, 'the project policy routes the docs class');
   const sigs = fs.readdirSync(path.join(state, 'fixer')).filter(f => f.endsWith('.sigs.json'));
@@ -183,7 +183,7 @@ test('norn fix start: another directive\'s fixer queued = refused before its bri
     const dec = record(state, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'fixall', question: 'Fix all', choice: 'send', why: 'tap', findings: [f] } });
     const dir = record(state, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'Fix all', via: 'dashboard', findings: [f], fixall: dec.id } });
     fs.mkdirSync(path.join(state, 'fixer'), { recursive: true });
-    fs.writeFileSync(findingsFile(state, dir.id), JSON.stringify({ rows: [{ id: f, key: 'k', path: 'CLAUDE.md', line: 2, why: 'w', action: 'a' }] }));
+    fs.writeFileSync(findingsFile(state, dir.id), JSON.stringify({ rows: [{ id: f, key: 'k', places: [{ file: 'CLAUDE.md', line: 2 }], why: 'w', action: 'a' }] }));
     return dir.id;
   });
   assert.equal(run(['fix', 'start', dirs[0], '--queue', '--project', pf, '--state', state, '--budget', bf]), 0, e.join(' '));
@@ -257,7 +257,7 @@ test('hunkMisfit says why a hunk does not apply: wrong line, wrong counts, a lin
 });
 
 test('the brief quotes the exact lines now around each finding, its path relative to the root', () => {
-  const b = fixerBrief({ project: 'k', dir: 'DIR-9', dec: 'DEC-1', root: 'C:/r', rows: [{ id: 'I-1', path: 'C:\\r\\docs\\CLAUDE.md', line: 6, why: 'w' }],
+  const b = fixerBrief({ project: 'k', dir: 'DIR-9', dec: 'DEC-1', root: 'C:/r', rows: [{ id: 'I-1', places: [{ file: 'C:\\r\\docs\\CLAUDE.md', line: 6 }], why: 'w' }],
     readFile: () => '\uFEFF' + Array.from({ length: 12 }, (_, i) => `l${i + 1}`).join('\r\n') });
   assert.match(b, /- id: I-1\n  file: docs\/CLAUDE\.md:6\n/);
   assert.match(b, /lines now [^\n]*\n    2\| l2\n[^]*    10\| l10$/m);
@@ -266,7 +266,7 @@ test('the brief quotes the exact lines now around each finding, its path relativ
   assert.deepEqual(briefRows(b), [{ id: 'I-1', file: 'docs/CLAUDE.md', line: 6 }]);
   // a very long CONTEXT line is cut and says so (the real batch: 40 findings in memory files with 2000-char lines made a 329 kB brief);
   // the finding's own line stays whole (cut, the fixer skipped 10 of 40 findings "the line is cut, so I cannot quote it")
-  const long = 'w'.repeat(2000), c = fixerBrief({ project: 'k', dir: 'DIR-9', dec: 'DEC-1', rows: [{ id: 'I-2', path: 'C:/r/M.md', line: 1, why: 'w' }], readFile: () => `${'v'.repeat(2000)}\n${long}` });
+  const long = 'w'.repeat(2000), c = fixerBrief({ project: 'k', dir: 'DIR-9', dec: 'DEC-1', rows: [{ id: 'I-2', places: [{ file: 'C:/r/M.md', line: 1 }], why: 'w' }], readFile: () => `${'v'.repeat(2000)}\n${long}` });
   assert.match(c, /    1\| v{2000}\n/, 'the finding line: whole');
   assert.match(c, new RegExp(`    2\\| w{300}… \\[cut: 1700 more chars: Read line 2 in the file to quote it whole\\]`));
   assert.match(c, /never skip a finding because a line is cut/);

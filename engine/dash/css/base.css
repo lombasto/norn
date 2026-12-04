@@ -71,6 +71,8 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .lr .wwhy{display:none}
 .cog{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;flex:none;border-radius:6px;color:var(--ink)}.cog svg{width:20px;height:20px}
 .cog:hover,.cog[aria-current=page]{background:var(--run-bg)}
+/* norn-version S1: the version right of the cog (the header's last item), small and muted; its update mark in the warn tone. A phone hides it */
+.nver{flex:none;margin-left:-6px;font-size:11px;color:var(--mute);white-space:nowrap}.nver .nup{margin-left:4px;padding:0 4px;border-radius:4px;color:var(--warn);background:var(--warn-bg);font-weight:600}
 .drawer.wide{width:min(1180px,100vw)}#setview-body{flex:1;min-height:0;overflow:auto}
 .slook{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
 select,button,input{font:inherit;color:inherit;background:var(--soft);border:1px solid var(--field-line);border-radius:6px;padding:4px 10px}
@@ -510,7 +512,7 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
  .sstrip{padding:6px 10px;gap:2px 12px}
  button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]),.hf{min-height:44px}.hfilters{gap:8px}
  body:not(.more) header>#ckbox,body:not(.more) header>#pause-pop{display:none}
- .ckbox{flex-wrap:wrap;max-width:100%}.cog{width:44px;height:44px}
+ .ckbox{flex-wrap:wrap;max-width:100%}.cog{width:44px;height:44px}.nver{display:none}
  #needs-btn:not([hidden]){display:inline-block;margin-left:auto}
  /* header-agents S5: the Workers box takes a header row of its own, full width; merge and Codex leave its closed lines (the list has
     them); the list opens as a sheet from the bottom with 44 px rows (the More sheet is the precedent) */

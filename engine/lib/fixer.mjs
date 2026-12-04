@@ -73,9 +73,11 @@ export const fixerPrompt = brief => `Read ${fwd(brief)} (your brief: the finding
 /** the generated brief of one fixer run: the findings (id, file:line, fix sentence, patch, picked way, the exact lines now) and the answer format */
 export function fixerBrief({ project, dir, dec, rows, picks = [], root = '', readFile = readOrNull }) {
   const way = r => picks.find(q => r.key && (q.key === r.key || q.key.split('|')[0] === r.key))?.way ?? null;
+  // the first place keeps the brief's `file: path:line` line (in-flight briefs parse the same); every other place is "also at", and named
+  const at = p => (p.record ? p.record : `${relTo(root, p.file)}${p.line ? `:${p.line}${p.end ? `-${p.end}` : ''}` : ''}`);
   const items = rows.map(r => {
-    const now = r.path && r.line ? linesNow(readFile(r.path), Number(r.line)) : null;
-    return [`- id: ${r.id}`, `  file: ${relTo(root, r.path)}${r.line ? `:${r.line}` : ''}`, `  finding: ${String(r.why ?? r.title ?? '').replace(/\s+/g, ' ').slice(0, 400)}`,
+    const [p0, ...more] = r.places.filter(p => p.file || p.record), now = p0?.file && p0.line ? linesNow(readFile(p0.file), Number(p0.line)) : null;
+    return [`- id: ${r.id}`, `  file: ${p0?.file ? relTo(root, p0.file) : p0?.record ?? ''}${p0?.line ? `:${p0.line}` : ''}`, more.length ? `  also at: ${more.map(at).join(', ')}` : null, `  finding: ${String(r.why ?? r.title ?? '').replace(/\s+/g, ' ').slice(0, 400)}`,
       r.action ? `  fix: ${String(r.action).replace(/\s+/g, ' ').slice(0, 300)}` : null, way(r) ? `  the owner picked: ${way(r)}` : null,
       r.patch ? `  patch (ready):\n${String(r.patch).split('\n').map(l => `    ${l}`).join('\n')}` : null,
       now ? `  lines now (the file as it is; quote context exactly from here):\n${now}` : null].filter(Boolean).join('\n');
@@ -86,7 +88,7 @@ export function fixerBrief({ project, dir, dec, rows, picks = [], root = '', rea
     '1. For each file you change, one heading `### `path/to/file:line` - medium - rewrite` and a ```diff block (unified: --- a/<path>, +++ b/<path>, @@ -l,n +l,m @@ hunks) with the exact new text; <path> = the file as the list names it.',
     '   EXACT CONTEXT: every hunk carries 2-3 unchanged context lines before and after the change (fewer only at the start or end of the file); each context line and each `-` line is copied byte for byte from the file (its "lines now" below: same spelling, spaces, punctuation, never shortened); l = the number of the first context line, n = context + `-` lines, m = context + `+` lines. Every hunk is checked against the file as it is: one that does not apply as written shows as "does not apply" and its finding stays open. A line shown cut: Read it in the file and quote it whole; never skip a finding because a line is cut.',
     '2. A list `## Findings` with ONE line per finding below: `- <id>: drafted` or `- <id>: skipped: <why>` (a your-call finding without a picked way, a fix you cannot make safely).',
-    'Keep every unrelated line as it is. Never touch a file the list does not name.', '', '## The findings', '', ...items, ''].join('\n');
+    'Keep every unrelated line as it is. Never touch a file the list does not name (a `file:` or an `also at:` line names it).', '', '## The findings', '', ...items, ''].join('\n');
 }
 
 /** does a unified hunk (--- / +++ / one @@ -l,n +l,m @@ and its lines) apply to the file's text as it is now? null = it applies, else why not */
@@ -151,7 +153,8 @@ export function findingStatus(text, ids) {
 // an instructions row's why carries "loaded 2.1x a day", which moves daily). `norn fix start` writes one per id beside the brief.
 export const findingSig = (row, text) => createHash('sha1').update(JSON.stringify([row.id, row.action ?? null, row.patch ?? null, plain(text)])).digest('hex').slice(0, 12);
 export const sigsFile = brief => String(brief).replace(/\.brief\.md$/, '.sigs.json');
-export const fixerSigs = (rows, readFile = readOrNull) => Object.fromEntries(rows.map(r => [r.id, findingSig(r, r.path ? readFile(r.path) : null)]));
+const homeFile = r => r.places?.find(p => p.file)?.file ?? null;
+export const fixerSigs = (rows, readFile = readOrNull) => Object.fromEntries(rows.map(r => [r.id, findingSig(r, homeFile(r) ? readFile(homeFile(r)) : null)]));
 export const DECLINE_LANE = 'fixall-decline';
 /** the standing declines: Map id -> { run, why, sig, at } from every ended fixer run (oldest first; a later run's line replaces an earlier
  *  one, a later "drafted" ends it). A run without its sigs file has no fingerprint to hold a decline to: it declines nothing. */
@@ -178,7 +181,7 @@ export function declineVerdicts(items) {
 export function markDeclines(rows, items, { readFile = readOrNull, declines = fixDeclines(items), verdicts = declineVerdicts(items) } = {}) {
   return rows.filter(r => verdicts.get(r.id)?.verdict !== 'accept').map(r => {
     const v = verdicts.get(r.id), x = v?.verdict === 'rescope' ? { ...r, action: v.scope, rescoped: v.dec } : r, d = declines.get(r.id);
-    return d && findingSig(x, x.path ? readFile(x.path) : null) === d.sig ? { ...x, declined: { run: d.run, why: d.why } } : x;
+    return d && findingSig(x, homeFile(x) ? readFile(homeFile(x)) : null) === d.sig ? { ...x, declined: { run: d.run, why: d.why } } : x;
   });
 }
 
@@ -186,7 +189,7 @@ export function markDeclines(rows, items, { readFile = readOrNull, declines = fi
 export const findingsFile = (state, id) => path.join(fixerDir(state), `${id}.findings.json`);
 export const fixerRows = (rows, ids) => {
   const want = new Set(ids);
-  return rows.filter(r => want.has(r.id)).map(r => ({ id: r.id, key: r.batch ?? `${r.type}|${r.kind ?? 'drafts'}`, path: r.path ?? null, line: r.line ?? null,
+  return rows.filter(r => want.has(r.id)).map(r => ({ id: r.id, key: r.batch ?? `${r.type}|${r.kind ?? 'drafts'}`, places: r.places,
     why: r.why ?? r.title ?? null, action: r.action ?? null, ...(typeof r.patch === 'string' ? { patch: r.patch } : {}) }));
 };
 /** write the findings file of every active fixall directive that has none yet (the dash's guard view calls it); returns the ids written */

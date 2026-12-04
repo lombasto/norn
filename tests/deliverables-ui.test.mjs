@@ -1,4 +1,4 @@
-// META-DELIVERABLES 6 (DELIVERABLES-SPEC 3): the deliverable drawer, a lane's PR track from its newest deliverable, the /api/deliverables route
+// META-DELIVERABLES 6 (DELIVERABLES-SPEC 3): the deliverable drawer, the Lanes row's PR track (its delivery fact's), the /api/deliverables route
 // (no Inbox card and no Map since the UI redesign 2026-11-20: Lanes shows finished work). Temp-dir dashboards + fixture git repos only (never the live dash / state).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { renderTab, renderDeliverable } from '../engine/dash/ui.mjs';
-import { prStep } from '../engine/lib/lanes.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { fixture as dash } from './helpers/dash-fixture.mjs';
+import { pageRow } from './helpers/lane-fixture.mjs';
 
 const GENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
 const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -24,21 +24,20 @@ test('drawer: the deliverable opened - state, tip, behind / ahead, native files,
     'norn deliverables park DLV-1 --why', 'DONE', 'MERGED', 'INSTALLED']) assert.ok(html.includes(s), s);
 });
 
-test('lanes: a lane\'s newest deliverable is its PR track; the row draws the step', () => {
-  assert.deepEqual(prStep([row({ lane: 'gen' })]), { step: 'done', install: true, pr: null, url: null, branch: 'feat/shader-cache' });
-  assert.equal(prStep([row({ lane: 'gen' }), row({ id: 'DLV-4', lane: 'gen', state: 'merged', branch: 'feat/b' })]).step, 'merged', 'the newest deliverable wins');
-  assert.equal(prStep([]), null);
-  const lane = { name: 'gen', id: 'L:gen', project: 'kestrel', board: 'land', state: 'active', data: {}, run: 'RUN-1', run_state: 'exited', text: 'exited: DONE', dlv: prStep([row({ lane: 'gen' })]) };
+test('lanes: the row draws its delivery fact\'s PR track (what the step is: tests/lane-state.test.mjs)', () => {
+  const said = (tone, words, track) => [{ key: 'delivery', tone, words, track }];
+  const lane = pageRow('gen', { state: 'landing', group: 'land', run: 'RUN-1', stage: 'S1', reason: 'RUN-1 done (S1): awaits its merge', who: 'Norn' },
+    { project: 'kestrel', run_state: 'exited', said: said('blue', 'awaits its merge', { step: 'done', pr: null, url: null, install: true }) });
   const html = renderTab('lanes', { lanes: [lane] }, { project: 'kestrel', now: NOW, laneShow: ['land'] });
   assert.match(html, /id="lane-gen"[^]*class="ltrack" role="img" aria-label="PR track: done"/);
   assert.equal((html.match(/class="ltrack"[^]*?<span class="small">/)[0].match(/<i /g) || []).length, 4, 'an install target draws the installed pip');
-  const main = renderTab('lanes', { lanes: [{ ...lane, dlv: prStep([row({ lane: 'gen', target: 'main', state: 'merged' })]) }] }, { project: 'kestrel', now: NOW, laneShow: ['land', 'old', 'done'] });
+  const main = renderTab('lanes', { lanes: [{ ...lane, said: said('green', 'landed on main', { step: 'merged', pr: null, url: null, install: false }) }] }, { project: 'kestrel', now: NOW, laneShow: ['land', 'old', 'done'] });
   const pips = main.match(/class="ltrack"[^]*?<span class="small">/)?.[0] ?? '';
   assert.equal((pips.match(/<i /g) || []).length, 3, 'a main target ends at merged: no fourth pip that can never fill');
   assert.equal((pips.match(/<i class="on/g) || []).length, 3, 'a merged main-target lane has every pip on');
 });
 
-test('server: /api/deliverables (git-derived, cached child CLI) feeds the Lanes PR track', async () => {
+test('server: /api/deliverables (git-derived, cached child CLI); a lane whose run is live lights no PR pip', async () => {
   const f = await dash();
   try {
     const repo = f.pa.root;
@@ -57,8 +56,10 @@ test('server: /api/deliverables (git-derived, cached child CLI) feeds the Lanes 
     assert.equal(r.data.rows.length, 1); assert.equal(r.data.rows[0].branch, 'feat/a'); assert.equal(r.data.rows[0].state, 'done'); assert.equal(r.data.rows[0].project, 'kestrel');
     assert.equal((await f.get('/api/deliverables?project=all')).data.rows.length, 1);
     const lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes;
-    // render has a live run (the fixture's codex RUN-2): its PR track is the current work, the deliverable its last delivery
-    assert.deepEqual(lanes.find(l => l.name === 'render').dlv, { step: null, install: false, pr: null, url: null, branch: 'feat/a', last_step: 'done', last: 'last delivery DLV-1 done' });
+    // render has a live run (the fixture's codex RUN-2): the track is the delivery of the state's own run, and a running run has none -
+    // DLV-1 names no run of render, so no pip lights and no fact says it
+    const render = lanes.find(l => l.name === 'render');
+    assert.equal(render.st.run, 'RUN-2'); assert.equal(render.said.find(f => f.key === 'delivery'), undefined, 'a running lane lights no PR pip');
     g(repo, 'merge', '-q', '--no-ff', '-m', 'merge a', 'feat/a');
     void loadState;
   } finally { await f.done(); }

@@ -5,12 +5,16 @@
 // Sandbox only: pure renders, the shared dash fixture (temp dirs, no real ~/.claude) and a private headless browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CONTEXT_SUBS, contextNumbers, standingRows, INS_PARTS, measuredRows, fileAdvice } from '../engine/dash/insparts.mjs';
-import { ctxView, filesOf } from '../engine/dash/pages/context.mjs';
+import { CONTEXT_SUBS, INS_CAPS, contextNumbers, standingRows, INS_PARTS, measuredRows, fileAdvice, insSummary, insPart, pctOf, switchDrops } from '../engine/dash/insparts.mjs';
+import { ctxView, filesOf, tk, setupDialog } from '../engine/dash/pages/context.mjs';
+import { main } from '../engine/bin/norn.mjs';
+import { loadState } from '../engine/lib/records.mjs';
 import { TABS, ONE_PROJECT, renderTab, loadTab, loadParts, partsKey } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
+import fs from 'node:fs';
+import { insViewFile } from '../engine/lib/guard-scan.mjs';
 
 const role = (key, runs, t1, extra = {}) => ({ key, role: key.split(' ')[0], family: key.includes('(') ? 'codex' : 'claude', runs, measured: runs, median_turn1: t1, median_create1: 900, median_turns: 30, cache_read: 2.5e6, ...extra });
 const split = (total, run) => ({ run, total, parts: [{ key: 'base', label: 'harness base', tokens: total - 1000 }, { key: 'prompt', label: 'the brief', tokens: 1000 }] });
@@ -100,7 +104,7 @@ test('each sub-view is its own part: Per file (count card, file map, most tokens
 });
 
 test('Per file: the map groups are its filter chips; every block and every name opens Docs; skills + MCP servers are measured rows; "in Slop" opens the finding', () => {
-  const s = summary(), mcp = { run: 'chat', total: 3000, parts: [{ key: 'mcp', tokens: 900, items: [{ name: 'mcp__norn__ask', tokens: 600 }, { name: 'mcp__gh__pr', tokens: 200 }, { name: 'MCP Server Instructions', tokens: 100 }] }, { key: 'skills', label: 'skills list', tokens: 1200, items: [] }] };
+  const s = summary(), mcp = { run: 'chat', total: 3000, parts: [{ key: 'mcp', tokens: 900, servers: { norn: 600, gh: 200, '': 100 } }, { key: 'skills', label: 'skills list', tokens: 1200 }] };
   const measured = { ...s.measured, parts: { ...s.measured.parts, chat: mcp, worker: { ...s.measured.parts.worker, parts: [...s.measured.parts.worker.parts, { key: 'skills', tokens: 1500, items: [] }] } } };
   assert.deepEqual(measuredRows(measured).map(m => [m.name, m.tokens, m.roles.join(',')]), [['skills list (descriptions)', 1500, 'worker,chat'], ['MCP server norn', 600, 'chat'], ['MCP server gh', 200, 'chat'], ['MCP server instructions', 100, 'chat']]);
   const rows = [row('cm', 'CLAUDE.md', 'session', 3000, { findings: 2, hints: 1, slop: { finding: 'A-1f', hint: 'H-2h' } }), row('od', 'notes.md', 'on-demand', 400, { loads_day: 0, reads: 3 }), row('wk', 'impl.md', 'role', 800, { role: 'worker' }), row('src', 'gen.md', 'source', 50)];
@@ -126,18 +130,23 @@ test('Per file: the map groups are its filter chips; every block and every name 
   } finally { ctxView.show = 'all'; }
 });
 
-test('the loader: the summary alone for Per role / growth / check-ins; the files part for Per file; every list for the checks; keyed by sub', async () => {
+test('the loader: the summary alone for growth / check-ins; each role\'s items part for Per role; the files part for Per file; every list for the checks; keyed by sub', async () => {
   const s = summary(), got = [];
   const get = async u => { got.push(u); return u.includes('part=') ? { rows: ROWS } : s; };
   const d = await loadTab('context', 'kestrel', get, {});
-  assert.deepEqual(got, ['/api/instructions?project=kestrel']); assert.equal(d.sub, 'role'); assert.equal(d.parts_loading, false);
+  assert.deepEqual(got, ['/api/instructions?project=kestrel']); assert.equal(d.sub, 'role'); assert.equal(d.parts_loading, true, 'S2: Per role waits for its items (and paints meanwhile)');
+  got.length = 0; await loadParts('context', 'kestrel', d, get);
+  assert.deepEqual(got, ['chat', 'checkin', 'worker', 'merge'].map(r => `/api/instructions?project=kestrel&part=items&role=${r}`), 'one items part per role');
+  assert.match(renderTab('context', d), /id="ins-loads"[\s\S]*items loading/, 'Per role paints at once; only the items wait');
+  for (const sub of ['growth', 'checkins']) { got.length = 0; assert.equal((await loadTab('context', 'kestrel', get, { sub })).parts_loading, false); assert.equal(got.length, 1); }
+  got.length = 0;
   const f = await loadTab('context', 'kestrel', get, { sub: 'file' });
   assert.equal(f.parts_loading, true); assert.equal(f.sub, 'file');
   got.length = 0; await loadParts('context', 'kestrel', f, get);
   assert.deepEqual(got, ['/api/instructions?project=kestrel&part=files']);
   const k = await loadTab('context', 'kestrel', get, { sub: 'checks' });
   got.length = 0; await loadParts('context', 'kestrel', k, get);
-  assert.deepEqual(got, INS_PARTS.filter(p => p !== 'hints' && p !== 'suggest').map(p => `/api/instructions?project=kestrel&part=${p}`), 'hints + suggest are Slop rows now (S5)');
+  assert.deepEqual(got, INS_PARTS.filter(p => !['hints', 'suggest', 'items'].includes(p)).map(p => `/api/instructions?project=kestrel&part=${p}`), 'hints + suggest are Slop rows now (S5)');
   assert.notEqual(partsKey('context', 'kestrel', f), partsKey('context', 'kestrel', k));
   const f2 = await loadTab('context', 'kestrel', get, { sub: 'file', parts: { context: { key: partsKey('context', 'kestrel', f), data: { rows: ROWS } } } });
   assert.equal(f2.parts_loading, false); assert.equal(f2.rows.length, 45);
@@ -146,6 +155,9 @@ test('the loader: the summary alone for Per role / growth / check-ins; the files
 
 test('the browser: tab=context opens Context; a sub-view tap is in the URL (Back returns); the phone has no sideways scroll', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(); let pg;
+  // the kept view (served at once, no rescan for 60 s): the hand-built summary with the S1 items split as the worker's
+  const s = summary();
+  fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ at: new Date().toISOString(), hash: 'h1', paras: [], v: { ...s, rows: ROWS, hints: [], suggest: [], findings: [], rules: { rules: [], counts: { prose: 0, repeated: 0, enforced: 0, retired: 0 }, cards: [], advisories: [] }, measured: { ...s.measured, parts: { ...s.measured.parts, worker: itemsSplit() }, items: { worker: itemsPart() } } } }));
   try {
     pg = await openPage([390, 844]);
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -153,6 +165,12 @@ test('the browser: tab=context opens Context; a sub-view tap is in the URL (Back
     assert.ok(await pg.until(`document.body.dataset.ready === 'context' && !!document.querySelector('#context-subs')`, 90000), 'tab=context opens Context');
     assert.match(await pg.ev('location.search'), /tab=context/);
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (Per role)');
+    // S1: a role opened down to its items (the kept view: a measured worker with a long MCP tool name) still fits the phone
+    // wait for an item, not the row: #ctx-items-worker is first drawn as its "items loading ..." placeholder, the items come with the parts
+    assert.ok(await pg.until(`!!document.querySelector('#ctx-items-worker [data-item^="mcp__madeup"]')`, 30000), 'the measured worker row opens to its items');
+    await pg.ev(`document.querySelectorAll('#ctx-items-worker, #ctx-items-worker details').forEach(d => { d.open = true; })`);
+    assert.ok(await pg.ev(`!!document.querySelector('#ctx-items-worker [data-item^="mcp__madeup"]').offsetWidth`), 'the items are drawn');
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (Per role, a role opened to its items)');
     await pg.ev(`document.querySelector('#context-sub-file').click()`);
     assert.ok(await pg.until(`!!document.querySelector('#ins-table [data-ins]')`, 60000), 'Per file loads its part');
     assert.match(await pg.ev('location.search'), /sub=file/);
@@ -172,4 +190,176 @@ test('the browser: tab=context opens Context; a sub-view tap is in the URL (Back
     assert.match(await pg.ev('location.search'), /tab=context&sub=checks/);
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (checks)');
   } finally { await pg?.close(); await f.done(); }
+});
+
+// context-breakdown S1 + S2: Per role opens into its categories (in the summary, with their item count), each into its items - the role's
+// own part (?part=items&role=<role>): name, source, tokens, share of turn 1, "loaded in N of M"; a fixed category says which of its items
+// a switch can still drop. S2: one chip per launch profile (N, median); a Codex role shows turn 1 and "no split".
+const it = (part, kind, name, tokens, source = 'built-in', loaded_in = 3) => ({ kind, name, source, part, chars: tokens * 4, tokens, loaded_in });
+const ITEMS = [it('base', 'prompt part', 'system prompt', 2500, 'harness'), it('base', 'tool', 'Gizmo', 2000), it('base', 'tool', 'Wobble', 1000, 'built-in', 1), it('base', 'prompt part', 'system: identity', 500, 'harness'),
+  it('skills', 'tool', 'Skill', 900), it('skills', 'skill', 'fake-skill-one', 400, 'user'), it('skills', 'skill', 'fake-skill-two', 200, 'bundled', 2),
+  it('mcp', 'MCP tool', 'mcp__madeup_server_with_a_very_long_name__fetchSomethingQuiteLong', 2400, 'user'),
+  it('prompt', 'prompt part', 'the launch prompt', 60, 'norn'), it('prompt', 'prompt part', 'tiny', 40, 'norn')];
+const cat = (key, label, ours, tokens) => ({ key, label, ours, tokens, n: ITEMS.filter(x => x.part === key).length });
+function itemsSplit() {
+  return { run: 'RUN-x-7', total: 10000, items_n: ITEMS.length, parts: [cat('base', 'harness base prompt + tool schemas', false, 6000), cat('skills', 'skills list', true, 1500),
+    cat('mcp', 'MCP servers: instructions + tools', true, 2400), cat('prompt', 'the prompt (brief path / tick)', true, 100), cat('memory', 'memory index', true, 0)] };
+}
+const itemsPart = () => ({ role: 'worker', runs: 3, n: ITEMS.length, items: ITEMS });
+test('S1 + S2: each role opens into its categories, each into its items (name, source, tokens, share, loaded in N of M); a fixed category names what a switch can drop', () => {
+  const s = summary(), sp = itemsSplit(), measured = { ...s.measured, parts: { ...s.measured.parts, worker: sp } };
+  const html = renderTab('context', { ...s, measured, items_worker: itemsPart(), sub: 'role', parts_loading: false });
+  const role = html.match(/<details class="ctxitems" id="ctx-items-worker">[\s\S]*?<\/ul><\/details><\/li><\/ul><\/details>/)?.[0];
+  assert.ok(role, 'the worker row opens into its items');
+  assert.match(role, /<summary[^>]*>10 items in 4 categories <span class="mute">\(name, source, tokens, share of turn 1, loaded in N of 3 runs\)/);
+  for (const x of ITEMS) {
+    const at = role.indexOf(`<details data-part="${x.part}">`), c = at < 0 ? '' : role.slice(at, role.indexOf('</details>', at));
+    assert.ok(c, `category ${x.part}`);
+    assert.ok(c.includes(`<li data-item="${x.name}"><span class="ctxname">${x.name}</span> <span class="mute">${x.source} · ${tk(x.tokens)} · ${pctOf(x.tokens, sp.total).replace('<', '&lt;')} · loaded in ${x.loaded_in} of 3</span>`), `${x.name} under ${x.part}`);
+  }
+  assert.doesNotMatch(role, /data-part="memory"/, 'a category with no tokens and no item is not drawn');
+  assert.match(role, /data-part="base"><summary>harness base prompt \+ tool schemas \(fixed\)/);
+  assert.match(role, /fixed: a switch can still drop 2 of its 4 items: Gizmo, Wobble/);
+  assert.match(role, /data-item="Gizmo">[\s\S]*?class="chip ok">switch can drop</);
+  assert.match(role, /data-item="system prompt">[\s\S]*?class="chip idle">no switch</);
+  assert.doesNotMatch(role.match(/data-part="skills">[\s\S]*?<\/details>/)[0], /switch can drop|no switch/, 'only a fixed category carries the switch marks');
+  assert.match(role, /overflow-wrap:anywhere/, 'a long item name wraps at 390 px');
+  assert.equal(pctOf(2400, 10000), '24 %'); assert.equal(pctOf(40, 10000), '<1 %'); assert.equal(pctOf(5, 0), '');
+  assert.deepEqual(['tool', 'deferred tool', 'prompt part', 'skill'].map(kind => switchDrops({ kind })), [true, true, false, false]);
+  const capped = renderTab('context', { ...s, measured, items_worker: { ...itemsPart(), n: 412 }, sub: 'role', parts_loading: false });
+  assert.match(capped, /showing 10 of 412/, 'a capped part says so');
+  const plain = renderTab('context', { ...s, sub: 'role', parts_loading: false });
+  assert.equal((plain.match(/class="ctxitems"/g) || []).length, 3, 'one per measured role; a role with no session measured has none');
+  assert.equal((renderTab('context', { ...s, measured, sub: 'role', parts_loading: false }).match(/data-act="sub" data-sub="/g) || []).length, 4, 'still four views');
+});
+
+test('S2: a chip per launch profile (N fresh, resumed apart, median; the current one marked); a Codex role shows its turn 1 and "no split"', () => {
+  const s = summary(), cells = [{ profile: 'lean', runs: 12, fresh: 11, resumed: 1, measured: 11, median_turn1: 21400, newest: true }, { profile: 'none', runs: 4, fresh: 4, resumed: 0, measured: 4, median_turn1: 38500, newest: false }];
+  const roles = s.measured.roles.map(r => (r.key === 'worker' ? { ...r, cells, split: 'request' } : r.key === 'worker (codex)' ? { ...r, split: 'none' } : r));
+  const html = renderTab('context', { ...s, measured: { ...s.measured, roles }, sub: 'role', parts_loading: false });
+  const w = html.match(/<li class="insload"><div><b>workers<\/b>[\s\S]*?<\/li>/)[0];
+  assert.match(w, /data-profile="lean"><span class="chip run">lean \(current\)<\/span> <span class="small mute">N 11 \+ 1 resumed · median ~21\.4k/);
+  assert.match(w, /data-profile="none"><span class="chip idle">no profile recorded<\/span> <span class="small mute">N 4 · median ~38\.5k/);
+  const cx = [...html.matchAll(/<tr class="ctxrole">[\s\S]*?<\/tr>/g)].map(m => m[0]).find(r => /codex/.test(r));
+  assert.match(cx, /no split/); assert.match(cx, /~25\.6k/, 'its turn 1 is shown');
+});
+
+test('S2: the first answer carries no item (categories + counts) and stays under 100 KB; the items part of one role is capped at 300 and under 100 KB', () => {
+  const many = (part, kind, pre, n, t) => Array.from({ length: n }, (_, i) => it(part, kind, `${pre}-${String(i).padStart(3, '0')}-made-up-name-that-is-rather-long`, t, 'plugin made-up-plugin@made-up-market', 117))
+    .map(x => ({ ...x, called_in: 3, calls: 12, cells: { lean: [90, 2, 9], full: [20, 1, 3], none: [7, 0, 0] } }));   // S3: the use columns per cell
+  const items = [...many('base', 'tool', 'Fake', 40, 600), ...many('skills', 'skill', 'fake-skill', 160, 130), ...many('mcp', 'deferred tool', 'mcp__madeup__tool', 180, 250), ...many('agents', 'agent type', 'fake-agent', 20, 130)];
+  const split = { run: 'RUN-x-9', total: 60000, parts: ['base', 'skills', 'mcp', 'agents'].map(k => ({ key: k, label: k, ours: k !== 'base', tokens: 15000, items: items.filter(x => x.part === k) })) };
+  // S3: every cell lists 150 never-called items (the part keeps the first INS_CAPS.unused of each list, biggest first)
+  const never = items.slice(0, 150).map(({ kind, name, source, tokens }) => ({ kind, name, source, tokens, loaded_in: 90 })), rarely = never.map(x => ({ ...x, called_in: 1, calls: 2 }));
+  const cell = profile => ({ profile, runs: 90, never_tokens: 12000, share: 0.2, usd_week: 12.34, rate_1k_week: 1.234, standing_usd_week: 99.5, never, rarely });
+  const roleItems = { runs: 400, n: items.length, items, use: { runs: 117, never_tokens: 12000, share: 0.2, usd_week: 30.1, cells: [cell('lean'), cell('full'), cell('none')] } };
+  const s = summary(), v = { ...s, rows: ROWS, hints: [], suggest: [], findings: [], rules: { rules: [] },
+    measured: { ...s.measured, parts: { chat: split, checkin: split, worker: split, merge: split }, items: { chat: roleItems, checkin: roleItems, worker: roleItems, merge: roleItems } } };
+  const sum = insSummary(v);
+  assert.equal(sum.measured.items, undefined, 'no item list in the first answer');
+  assert.deepEqual(sum.measured.parts.worker.parts.map(p => [p.key, p.n, p.items]), [['base', 40, undefined], ['skills', 160, undefined], ['mcp', 180, undefined], ['agents', 20, undefined]]);
+  const kb = Buffer.byteLength(JSON.stringify(sum)) / 1024;
+  assert.ok(kb < 100, `the summary answer is ${kb.toFixed(1)} KB (budget 100 KB)`);
+  const part = insPart(v, 'items', { role: 'worker' });
+  assert.equal(part.items_worker.items.length, 300); assert.equal(part.items_worker.n, 400); assert.equal(part.items_worker.runs, 400);
+  assert.deepEqual(part.items_worker.use.cells.map(c => [c.never.length, c.never_n, c.rarely.length, c.rarely_n]), Array(3).fill([INS_CAPS.unused, 150, INS_CAPS.unused, 150]));
+  const pk = Buffer.byteLength(JSON.stringify(part)) / 1024;
+  assert.ok(pk < 100, `the items part is ${pk.toFixed(1)} KB at 300 items (budget 100 KB)`);
+  assert.deepEqual(insPart(v, 'items', { role: 'nobody' }), { items_nobody: { role: 'nobody', runs: 0, n: 0, items: [], use: null } });
+  assert.ok(INS_PARTS.includes('items'));
+});
+
+// context-breakdown S3: the use columns (called in K · C calls) on each item; the standing table's never-called columns (per run, share of
+// turn 1, $ per week) from the first answer; the card "Loaded, never called" per role and launch profile from the role's items part, the
+// rarely called items listed apart and not counted; S6: one "Review the setup" button per role
+test('S3: items show called in K and their calls; the standing table carries never-called per run and $ per week; the card "Loaded, never called" lists never and rarely apart, no button', () => {
+  const s = summary(), sp = itemsSplit();
+  const roles = s.measured.roles.map(r => (r.key === 'worker' ? { ...r, never: { runs: 6, never_tokens: 6500, share: 0.2438, usd_week: 25.5 } } : r));
+  const measured = { ...s.measured, roles, parts: { ...s.measured.parts, worker: sp } };
+  const use = { runs: 6, never_tokens: 6500, share: 0.2438, usd_week: 25.5, cells: [
+    { profile: 'lean', runs: 4, never_tokens: 2000, share: 0.1, usd_week: 10, rate_1k_week: 5, standing_usd_week: 100,
+      never: [{ kind: 'tool', name: 'Skill', source: 'built-in', tokens: 1000, loaded_in: 4 }, { kind: 'skill', name: 'fake-skill-one', source: 'user', tokens: 500, loaded_in: 3 }],
+      rarely: [{ kind: 'tool', name: 'Wobble', source: 'built-in', tokens: 3000, loaded_in: 4, called_in: 1, calls: 2 }] },
+    { profile: 'full', runs: 2, never_tokens: 15500, share: 0.3875, usd_week: 15.5, rate_1k_week: 1, standing_usd_week: 40, never: [], rarely: [] }] };
+  const items = ITEMS.map(x => (x.kind === 'prompt part' ? { ...x, called_in: null, calls: null } : { ...x, called_in: x.name === 'Gizmo' ? 2 : 0, calls: x.name === 'Gizmo' ? 7 : 0 }));
+  const html = renderTab('context', { ...s, measured, items_worker: { role: 'worker', runs: 3, n: items.length, items, use }, sub: 'role', parts_loading: false });
+  assert.match(html, /data-item="Gizmo"><span class="ctxname">Gizmo<\/span> <span class="mute">built-in · ~2\.0k · 20 % · loaded in 3 of 3 · called in 2 · 7 calls<\/span>/);
+  assert.match(html, /data-item="Skill"><span class="ctxname">Skill<\/span> <span class="mute">built-in · ~900 · 9 % · loaded in 3 of 3 · called in 0<\/span>/);
+  assert.match(html, /data-item="system prompt"><span class="ctxname">system prompt<\/span> <span class="mute">harness · ~2\.5k · 25 % · loaded in 3 of 3<\/span>/, 'no call kind: no calls');
+  // the standing table: two columns, from the summary
+  assert.match(html, /<th>never called \/ run<\/th><th>\$ \/ week<\/th>/);
+  const wrow = [...html.matchAll(/<tr class="ctxrole">[\s\S]*?<\/tr>/g)].map(m => m[0]).find(r => /<b>workers<\/b>/.test(r));
+  assert.match(wrow, /<td class="num">~6\.5k <span class="small mute">24 %<\/span><\/td><td class="num">\$25\.50<\/td>/);
+  // the card
+  const card = html.match(/<div class="tablecard" id="ctx-unused">[\s\S]*?<\/div><!--ctx-unused-->/)?.[0];
+  assert.ok(card, 'the card is drawn'); assert.match(card, /<h3>Loaded, never called/);
+  assert.equal((card.match(/data-act="ctx-setup"/g) || []).length, 1, 'one Review the setup per role'); assert.match(card, /<li data-setup="worker"><button class="btn ghost" data-act="ctx-setup" data-role="worker">Review the setup<\/button><\/li>/);
+  const lean = card.match(/<li data-cell="worker:lean">[\s\S]*?<\/ul><\/li>/)?.[0] ?? '';
+  assert.match(lean, /workers · lean<\/b> <span class="small mute">4 runs · never called ~2\.0k per run · 10 % of turn 1 · \$10\.00 \/ week · \$5\.000 per 1k standing tokens \/ week/);
+  assert.match(lean, /data-never="Skill">Skill <span class="mute">built-in · ~1\.0k · loaded in 4 of 4<\/span>/);
+  assert.match(lean, /data-rare="Wobble">Wobble <span class="mute">built-in · ~3\.0k · called in 1 of 4 · 2 calls<\/span>/);
+  assert.ok(lean.indexOf('Rarely called') > lean.indexOf('data-never="fake-skill-one"'), 'rarely called listed apart, after the never-called');
+  assert.match(card, /data-cell="worker:full">[\s\S]*?nothing loaded and never called/);
+  // before the part: the card waits; a role with no ended run says so
+  const wait = renderTab('context', { ...s, measured, sub: 'role', parts_loading: false });
+  assert.match(wait.match(/<div class="tablecard" id="ctx-unused">[\s\S]*?<\/div><!--ctx-unused-->/)[0], /loading \.\.\./);
+  assert.equal((html.match(/<table/g) || []).length, 1, 'the card is a list, not a second table');
+});
+
+// context-breakdown S6 (PLAN 4.3): the two routes on the Settings save path and the command, over the kept Context view of a worker with
+// 400 ended runs (PowerShell called in 1 of them): the review and "Keep what the runs used" write nothing; a stale version answers 409 and
+// writes nothing; a save writes policy.launch and records before / after with their launch_sig; Undo gives project.json back byte for byte;
+// `norn context setup` prints the numbers the page's preview shows
+test('Review the setup: review, Keep what the runs used, 409 on a stale version, the decision before and after, Undo byte for byte, the command prints the page\'s numbers', { timeout: 120000 }, async () => {
+  const f = await fixture({ dash: { insTtlMs: 1e9 } });
+  try {
+    const x = (kind, name, source, tokens, called_in = 0) => ({ kind, name, source, part: 'base', chars: tokens * 4, tokens, loaded_in: 400, called_in, calls: called_in ?? null });
+    const items = [x('prompt part', 'system prompt', 'harness', 5000, null), x('tool', 'tool Bash', 'built-in', 1200, 400), x('tool', 'tool PowerShell', 'built-in', 3880, 1),
+      x('skill', 'deep-research', 'bundled', 300), x('agent type', 'web-fetch', 'built-in', 900), x('MCP server', 'claude.ai Gmail', 'connector (claude.ai)', 800), x('MCP server', 'norn', 'norn', 500, 300)];
+    const measured = { method: 'm', window_days: 7, parts: {}, roles: [{ key: 'worker', role: 'worker', runs: 400, cells: [{ profile: 'full', runs: 400, fresh: 400, median_turn1: 40000, newest: true }] }],
+      items: { worker: { runs: 400, n: items.length, items, use: { runs: 400, cells: [{ profile: 'full', runs: 400, rate_1k_week: 0.5, never: [], rarely: [] }] } } } };
+    fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ at: new Date().toISOString(), hash: 'h1', paras: [], ages: [], v: { project: 'kestrel', rows: [], hints: [], suggest: [], findings: [], rules: null, measured } }));
+    const before = fs.readFileSync(f.pa.file, 'utf8'), decs = () => Object.values(loadState(f.pa.state).items).filter(i => i.kind === 'decision' && i.data?.question === 'context setup');
+    const r0 = await f.post('/api/context/setup/review', { project: 'kestrel', role: 'worker' });
+    assert.equal(r0.status, 200, JSON.stringify(r0.data)); assert.equal(r0.data.changed, false); assert.equal(r0.data.profile.now, 'full'); assert.equal(r0.data.next, undefined, 'the policy to write stays on the server');
+    assert.ok(r0.data.no_switch.some(n => n.name === 'claude.ai Gmail'), 'what has no switch, before anything is written');
+    const k = await f.post('/api/context/setup/review', { project: 'kestrel', role: 'worker', keep_used: true, version: r0.data.version });
+    assert.equal(k.status, 200); assert.equal(k.data.profile.next, 'lean', 'every called item survives lean'); assert.equal(k.data.why, null);
+    assert.equal(k.data.rows.find(r => r.name === 'tool PowerShell').tick, 'kept', '1 call in 400 runs: kept');
+    assert.equal(k.data.rows.find(r => r.name === 'claude.ai Gmail').by, 'lean (the user setup)', 'the uncalled connector goes with the profile');
+    assert.deepEqual(k.data.lines.map(l => l.key), ['policy.launch.roles.worker', 'policy.launch.items.worker.agent_types_off', 'policy.launch.items.worker.skills_off']);
+    assert.ok(k.data.predict && k.data.predict.lo < k.data.predict.hi, 'the predicted range'); assert.match(JSON.stringify(k.data.diff.after), /web-fetch/);
+    assert.equal(fs.readFileSync(f.pa.file, 'utf8'), before, 'a review writes nothing');
+    // the page's preview and the command's lines: the same numbers
+    const html = setupDialog({ role: 'worker', r: k.data });
+    assert.match(html, /id="ctx-setup-preview"/); assert.ok(html.includes(`<div data-predict>${k.data.say[1].replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`));
+    assert.match(html, /data-setup-item="tool:tool PowerShell"[^>]*><label><input type="checkbox" data-act="ctx-setup-tick" data-id="tool:tool PowerShell" checked>/);
+    assert.match(html, /data-setup-item="MCP server:claude\.ai Gmail" class="mute"><label><input [^>]*disabled>/, 'no switch: greyed, its tick disabled');
+    const lines = [], errs = []; assert.equal(main(['context', 'setup', '--role', 'worker', '--keep-used', '--dry', '--project', f.pa.file, '--state', f.pa.state], process.env, l => lines.push(l), l => errs.push(l)), 0, JSON.stringify({ lines, errs }));
+    assert.equal(lines[0], `from the Context view of ${JSON.parse(fs.readFileSync(insViewFile(f.pa.state), 'utf8')).at}`);
+    assert.deepEqual(lines.slice(1, 1 + k.data.say.length), k.data.say, 'the command prints the review the page shows'); assert.equal(lines.at(-1), 'dry: nothing written');
+    assert.equal(fs.readFileSync(f.pa.file, 'utf8'), before, '--dry writes nothing');
+    const ticks = { profile: 'full', drop: ['skill:deep-research', 'agent type:web-fetch'] };
+    // a stale version: 409, nothing written, no decision
+    const stale = await f.post('/api/context/setup', { project: 'kestrel', role: 'worker', version: 'stale', ticks });
+    assert.equal(stale.status, 409); assert.equal(fs.readFileSync(f.pa.file, 'utf8'), before); assert.equal(decs().length, 0);
+    // the save: only policy.launch changes; the decision holds before and after
+    const s1 = await f.post('/api/context/setup', { project: 'kestrel', role: 'worker', version: k.data.version, ticks });
+    assert.equal(s1.status, 200, JSON.stringify(s1.data)); assert.match(s1.data.decision, /^DEC-/);
+    const proj = JSON.parse(fs.readFileSync(f.pa.file, 'utf8')), was = JSON.parse(before);
+    assert.deepEqual(proj.policy.launch, { items: { worker: { agent_types_off: ['web-fetch'], skills_off: ['deep-research'] } } }); assert.deepEqual({ ...proj, policy: was.policy }, was, 'nothing else changed');
+    const d = loadState(f.pa.state).items[s1.data.decision];
+    assert.equal(d.data.from, null); assert.deepEqual(d.data.to, proj.policy.launch); assert.equal(d.data.role, 'worker');
+    assert.match(d.data.launch_sig.before, /^[0-9a-f]+$/); assert.notEqual(d.data.launch_sig.before, d.data.launch_sig.after);
+    assert.equal(d.data.median_before, 40000); assert.deepEqual(Object.keys(d.data.predicted), ['lo', 'hi', 'mid']);
+    // Undo: the before, byte for byte; recorded with undoes, and not offered again
+    const r2 = await f.post('/api/context/setup/review', { project: 'kestrel', role: 'worker' });
+    assert.equal(r2.data.undo.id, s1.data.decision);
+    assert.equal((await f.post('/api/context/setup', { project: 'kestrel', undo: s1.data.decision, version: 'stale' })).status, 409);
+    const u = await f.post('/api/context/setup', { project: 'kestrel', undo: s1.data.decision, version: r2.data.version });
+    assert.equal(u.status, 200, JSON.stringify(u.data)); assert.equal(fs.readFileSync(f.pa.file, 'utf8'), before, 'Undo gives the before byte for byte');
+    assert.equal(loadState(f.pa.state).items[u.data.decision].data.undoes, s1.data.decision);
+    assert.equal((await f.post('/api/context/setup/review', { project: 'kestrel', role: 'worker' })).data.undo, null);
+    assert.equal((await f.post('/api/context/setup/review', { project: 'kestrel', role: 'nope' })).status, 400);
+  } finally { await f.done(); }
 });

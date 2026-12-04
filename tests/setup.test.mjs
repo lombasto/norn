@@ -121,7 +121,7 @@ test('setup writes the profile budget when none exists (none named = try-it, the
 test('setup with an existing budget: no --profile = byte-identical ("kept"); an explicit --profile merges only the profile keys and keeps a backup', () => {
   const sb = sandbox();
   fs.mkdirSync(path.dirname(sb.budgetFile), { recursive: true });
-  const mine = '{\n "max_claude_workers": 7,\n "reset": "2026-11-16T09:00 local",\n "cacheR_per_pct": 41000000\n}\n';
+  const mine = '{\n "max_claude_workers": 7,\n "reset": "2026-11-16T09:00 local",\n "usd_per_pct": 8.2\n}\n';
   fs.writeFileSync(sb.budgetFile, mine);
   const k = sb.run('setup', '--non-interactive', '--no-scheduler');
   assert.equal(k.code, 0, k.err + k.out); assert.match(k.out, /budget\.json: kept/);
@@ -129,7 +129,7 @@ test('setup with an existing budget: no --profile = byte-identical ("kept"); an 
   const r = sb.run('setup', '--non-interactive', '--no-scheduler', '--profile', 'solo');
   assert.equal(r.code, 0, r.err + r.out);
   const b = JSON.parse(fs.readFileSync(sb.budgetFile, 'utf8'));
-  assert.equal(b.max_claude_workers, 2); assert.equal(b.reset, '2026-11-16T09:00 local'); assert.equal(b.cacheR_per_pct, 41000000);
+  assert.equal(b.max_claude_workers, 2); assert.equal(b.reset, '2026-11-16T09:00 local'); assert.equal(b.usd_per_pct, 8.2);
   assert.equal(fs.readFileSync(sb.budgetFile + '.pre-profile', 'utf8'), mine);
   assert.match(r.out, /max_claude_workers 7 -> 2/);
 });

@@ -15,15 +15,15 @@ import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 /** an instructions view: drafts (check 16, one row in the owner's own file), a ready tighten, a stale (call) tighten, a call rule, a count row */
 function insView() {
-  const f = (check, i, severity = 'medium', path = 'C:/r/CLAUDE.md') => advisory({ phase: 'P1', check, key: `instr-c${check}`, severity, surface: CHECKS[check].title, path, line: i + 1, why: `c${check} ${i}`, source: 's', subject: `${check}|${i}`,
+  const f = (check, i, severity = 'medium', path = 'C:/r/CLAUDE.md') => advisory({ phase: 'P1', check, key: `instr-c${check}`, severity, surface: CHECKS[check].title, places: [{ file: path, line: i + 1 }], why: `c${check} ${i}`, source: 's', subject: `${check}|${i}`,
     fix: { tier: 'card', action: `fix ${check}`, kind: severity === 'count' ? CHECKS[check].info ?? CHECKS[check].fix.kind : CHECKS[check].fix.kind, ways: CHECKS[check].fix.ways } });
   return { rows: [{ id: 'claude', path: 'C:/r/CLAUDE.md' }, { id: 'user', path: 'C:/u/.claude/CLAUDE.md', machine_only: true }],
     findings: [f(16, 0), f(16, 1), f(16, 2, 'medium', 'C:/u/.claude/CLAUDE.md'), f(9, 4, 'count')],
-    rules: { advisories: [advisory({ phase: 'P3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', path: 'C:/r/CLAUDE.md', line: 9, why: 'claims', source: 's', fix: { tier: 'card', action: 'add or drop', kind: 'call', ways: ['Add the enforcement', 'Drop the claim'] } })] },
+    rules: { advisories: [advisory({ phase: 'P3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [{ file: 'C:/r/CLAUDE.md', line: 9 }], why: 'claims', source: 's', fix: { tier: 'card', action: 'add or drop', kind: 'call', ways: ['Add the enforcement', 'Drop the claim'] } })] },
     hints: [],
-    suggest: [{ id: 'S-1', class: 'stale', path: 'C:/r/CLAUDE.md', line: 20, head: 'old para', why: 'old', action: 'delete it, or confirm it', patch: '@@ -20,1 +19,0 @@', saved_per_day: 50, owner_file: false },
-      { id: 'S-2', class: 'superseded', path: 'C:/r/CLAUDE.md', line: 30, head: 'cites DEC-1', why: 'DEC-1 is superseded', action: 'delete it', patch: '@@ -30,1 +29,0 @@', saved_per_day: 9, owner_file: false },
-      { id: 'S-3', class: 'superseded', path: 'C:/u/.claude/CLAUDE.md', line: 3, head: 'cites DEC-2', why: 'DEC-2 is superseded', action: 'delete it', patch: '@@ -3,1 +2,0 @@', saved_per_day: 4, owner_file: true }] };
+    suggest: [{ id: 'S-1', class: 'stale', places: [{ file: 'C:/r/CLAUDE.md', line: 20 }], head: 'old para', why: 'old', action: 'delete it, or confirm it', patch: '@@ -20,1 +19,0 @@', saved_per_day: 50, owner_file: false },
+      { id: 'S-2', class: 'superseded', places: [{ file: 'C:/r/CLAUDE.md', line: 30 }], head: 'cites DEC-1', why: 'DEC-1 is superseded', action: 'delete it', patch: '@@ -30,1 +29,0 @@', saved_per_day: 9, owner_file: false },
+      { id: 'S-3', class: 'superseded', places: [{ file: 'C:/u/.claude/CLAUDE.md', line: 3 }], head: 'cites DEC-2', why: 'DEC-2 is superseded', action: 'delete it', patch: '@@ -3,1 +2,0 @@', saved_per_day: 4, owner_file: true }] };
 }
 const view = () => ({ ...guardView(guardRows({ ins: insView() })), project: 'kestrel', pending: false, slop: true, voice: { popups: 'off' }, errors: [] });
 

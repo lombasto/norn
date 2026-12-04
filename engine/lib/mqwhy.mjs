@@ -2,7 +2,7 @@
 // sat DONE on home b with "not pushed" only in the mergeq command output and nothing on their Lanes rows. One store per state dir,
 // <state>/mq/why.json { branch: { tip, kind, why, by, at } }, written by the step that skipped the branch: the merge leader's queue pass
 // (mergeq.mjs: the update, the landing, the batch pick) and a follower's PR step (mergeland.mjs followerPrs: its refusals). Read by
-// dlvwhy.mjs whyNotMerged - the deliverable's why_not - which the Lanes row says through laneout.mjs laneNext. An entry counts only at
+// dlvwhy.mjs whyNotMerged - the deliverable's why_not, the words its Deliverables row says. An entry counts only at
 // the tip it was written for: a moved branch reads nothing until the next pass judges it again.
 import fs from 'node:fs';
 import path from 'node:path';

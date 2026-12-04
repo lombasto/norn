@@ -1,15 +1,22 @@
 // CHECKIN-V2 piece 0 (GT-PARITY-PLAN sec. 0 FINDING): ONE home for "may this run start now on the account's usage" - the weekly
-// guard (budget.weekly_stop_pct vs STATUS "estimated weekly now", and model-limits S2b: vs each calibrated model's reading) and the usage-rate cap (STATUS RATE_OK, when the budget has a
+// guard (budget.weekly_stop_pct vs the week's reading: the live seven-day % when newer than STATUS, else STATUS "estimated weekly now", and model-limits S2b: vs each calibrated model's reading) and the usage-rate cap (STATUS RATE_OK, when the budget has a
 // cap). The queue fill applies both to every run on the Claude account (a MERGE stage is exempt from RATE_OK only: NORN-WATCH S4,
 // DEC-688); the HANDOFF auto-resume applies the guard (supervisor.mjs, its rule since S1). An unknown value refuses (fail closed).
 import fs from 'node:fs';
 import path from 'node:path';
 import { isApi, apiRefusal } from './billing.mjs';
 import { loadCatalogue, modelInfo, defaultModel } from './models.mjs';
+import { readLive, liveFile } from './liveusage.mjs';
+import { metaRoot } from './config.mjs';
 
 export const isMergeStage = stage => String(stage ?? '').toUpperCase() === 'MERGE';
 // a LANDING stage: a MERGE, or the resolve run that brings a branch up to main (landing priority, merge slot; it never hands off)
 export const isLandingStage = stage => isMergeStage(stage) || String(stage ?? '').toLowerCase() === 'resolve';
+// pr-fix-first (owner 12-03: "Can't our reserves merge workers get it fixed?"): a run of a lane whose open PR's checks failed fixes work
+// that is already on its way to main - the queue fill ranks it with the landing runs and lets it take a merge-reserve slot. The fill's
+// word only: no landing stage (it may hand off; no merge slot, prompt or headcount). d: run data { lane, stage, kind }; facts:
+// deliverables.mjs redPrLanes ({ red: { <lane>: { number, url } } })
+export const isPrFix = (d, facts) => d?.kind !== 'checkin' && !isLandingStage(d?.stage) && !!facts?.red?.[d?.lane];
 // a run on the Claude account = one the Claude worker cap counts (executors.BUILTIN claude / fake); typed executors have their own
 export const onAccount = info => (info?.caps || []).includes('max_claude_workers');
 
@@ -23,13 +30,22 @@ export function usageRefusal(spec, state, { rate = true, now = Date.now() } = {}
   const wantRate = rate && typeof B.usage_rate_cap_pct_per_h === 'number' && !isMergeStage(spec.stage);
   if (!wantGuard && !wantRate) return null;
   const txt = statusText(spec, state);
-  return (wantGuard && guardRefusal(spec, state, txt)) || (wantRate && rateRefusal(txt)) || null;
+  return (wantGuard && guardRefusal(spec, state, txt, now)) || (wantRate && rateRefusal(txt)) || null;
+}
+/** usage-priced S1 (MAIL-b-324, DEC-a-882): the week's reading - Claude Code's own seven-day % (liveusage.readLive: null once 30 min old;
+ *  spec.live overrides the file: a reading or null) when it is newer than STATUS.md, else STATUS's "estimated weekly now" (the priced
+ *  estimate, anchored on the same reading when STATUS was written). -> '96.0' (the text the refusal carries) | null (unknown) */
+export function weeklyReading(spec, state, txt, now = Date.now()) {
+  const live = spec.live !== undefined ? spec.live : readLive(liveFile(metaRoot()), 30, now);
+  let written = -Infinity; try { written = fs.statSync(spec.statusFile || path.join(state, 'STATUS.md')).mtimeMs; } catch { /* no STATUS: the live reading alone */ }
+  if (live && Date.parse(live.at_utc) > written) return live.seven_day_pct.toFixed(1);
+  return txt.match(/estimated weekly now ~([\d.]+) %/)?.[1] ?? null;
 }
 // the weekly guard: the week's reading, then (model-limits S2b) the reading of the spec's model, each against weekly_stop_pct
-function guardRefusal(spec, state, txt) {
-  const stop = spec.budget.weekly_stop_pct, m = txt.match(/estimated weekly now ~([\d.]+) %/);
-  if (!m) return 'weekly unknown';
-  if (Number(m[1]) >= stop) return `weekly ${m[1]} % >= guard ${stop} %`;
+function guardRefusal(spec, state, txt, now) {
+  const stop = spec.budget.weekly_stop_pct, w = weeklyReading(spec, state, txt, now);
+  if (w === null) return 'weekly unknown';
+  if (Number(w) >= stop) return `weekly ${w} % >= guard ${stop} %`;
   const h = modelHold(spec, state, { txt });
   return h && (h.unknown ? `${h.label} unknown` : `${h.label} ${h.reading} % >= guard ${h.stop} %`);
 }

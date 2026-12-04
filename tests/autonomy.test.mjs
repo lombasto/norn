@@ -14,6 +14,15 @@ import { buildPlan } from '../engine/lib/plan.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { controllerTodo } from '../engine/lib/mcp.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { procsNaming, leakText } from '../engine/lib/testprocs.mjs';
+import { alive } from './helpers/settled.mjs';
+import { waitFor, runEnded } from './helpers/wait.mjs';
+
+// CI 47276940316 (LEAK RED): a CLI requeue fills in a detached norn fill (outside-kills S1) that started RUN-3's supervisor after this
+// file's exit reap. ci-suite's leak check, after each test (the file's end races a slow fill only on a fast runner): no process may still
+// name a sandbox the test made - a test waits for the fill it asked for and the runs that fill started
+const sandboxes = [];
+test.afterEach(() => { const left = procsNaming(sandboxes.splice(0)); assert.equal(left.length, 0, `left alive after the test: ${leakText(left)}`); });
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const META = path.join(HERE, '..', 'engine', 'bin', 'norn.mjs');
@@ -25,6 +34,7 @@ const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf
 
 function sandbox() {
   const t = mkTmp('meta-autonomy-');
+  sandboxes.push(t);
   const d = { t, state: path.join(t, 'state', 'demo'), locks: path.join(t, 'state', 'locks'), notes: path.join(t, 'NOTES.md') };
   for (const k of ['state', 'locks']) fs.mkdirSync(d[k], { recursive: true });
   d.wt = n => { const w = path.join(t, 'wt' + n); fs.mkdirSync(w, { recursive: true }); return w; };
@@ -40,7 +50,14 @@ function sandbox() {
     if (outcome) d.rec('end', { exit: 0, outcome, ...(head ? { head } : {}) }, id);
     return id;
   };
-  d.cli = (args, env) => meta([...args, '--state', d.state], env);
+  // requeue / run --after ask for a detached norn fill ("fill requested: norn fill pid N") and return: the test keeps each filler
+  d.fillers = [];
+  d.cli = (args, env) => { const r = meta([...args, '--state', d.state], env), m = r.out.match(/norn fill pid (\d+)/); if (m) d.fillers.push(Number(m[1])); return r; };
+  // every filler gone (its starts recorded), then every run a fill started settled (its supervisor gone): nothing outlives the test
+  d.quiet = async () => {
+    await waitFor(() => d.fillers.every(pid => !alive(pid)), { what: 'the requested fills done' });
+    for (const id of Object.values(loadState(d.state).items).map(i => i.fill?.next).filter(Boolean)) await runEnded(d.state, id);
+  };
   return d;
 }
 function repo(d) {
@@ -171,7 +188,7 @@ test('DEC-107: run:X:done where X was filled into a STOPPED successor is held as
 });
 
 // ---------- case 5 (DEC-107, ledger 23:25Z): RUN-379 A3 lacks after run:RUN-338:merged - withdraw + re-queue with both ----------
-test('DEC-107: norn requeue swaps the conditions of a QUEUED run, keeps its args and rewires its dependants; recorded, role-checked, --why required', () => {
+test('DEC-107: norn requeue swaps the conditions of a QUEUED run, keeps its args and rewires its dependants; recorded, role-checked, --why required', async () => {
   const d = sandbox();
   const s3 = d.ran({ lane: 'roadmap', stage: 'S3' }), a1 = d.ran({ lane: 'meta-adopt', stage: 'A1' });
   const r379 = queueRun(d.opts({ lane: 'meta-adopt', stage: 'A3', round: 1, model: 'claude-opus-5-5', priority: 'P1', after: parseAfter(`run:${s3}:merged`) })).run;
@@ -202,9 +219,10 @@ test('DEC-107: norn requeue swaps the conditions of a QUEUED run, keeps its args
   const refused = d.cli(['requeue', live, '--after', conds, '--why', 'DEC-107', '--as', 'checkin']);
   assert.equal(refused.code, 3);
   assert.equal(d.item(live).state, 'running');
+  await d.quiet();
 });
 
-test('DEC-337: norn requeue --not-before none | ISO on the command line (a stale limit clock cleared; a bad value refused)', () => {
+test('DEC-337: norn requeue --not-before none | ISO on the command line (a stale limit clock cleared; a bad value refused)', async () => {
   const d = sandbox();
   const q = queueRun({ ...d.opts({ lane: 'meta-ci', stage: 'FIX' }), notBefore: '2026-11-18T14:02:00Z' }).run;
   assert.equal(d.cli(['requeue', q, '--after', 'none', '--not-before', 'soon', '--why', 'DEC-337', '--as', 'controller']).code, 2);
@@ -216,6 +234,7 @@ test('DEC-337: norn requeue --not-before none | ISO on the command line (a stale
   assert.ok(next, r.out);
   assert.match(r.out, /not before: none/);
   assert.equal(d.item(next).data.not_before, undefined);
+  await d.quiet();   // no conditions left: the fill starts it - the CI 47276940316 leak
 });
 
 // ---------- case 6 (DEC-108, ledger 23:25Z / 23:27Z / 23:46Z): RUN-381, a limit re-queue made obsolete, sat queued for hours ----------

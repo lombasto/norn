@@ -32,7 +32,7 @@ function fixture() {
 
 test('weekly table per lane + stage: runs, tokens by type, ~plan share, outcomes, merged, tokens per merged branch; top 5 with why', () => {
   const { ids, part } = fixture();
-  const u = usageWeek([part], { now: NOW, cacheRPerPct: 1e6 });
+  const u = usageWeek([part], { now: NOW, usdPerPct: 0.2 });
   assert.equal(u.days, 7);
   const row = (lane, stage) => u.rows.find(r => r.lane === lane && r.stage === stage);
   const w = row('water', 'S1');
@@ -98,10 +98,10 @@ test('--sources: the files the runs read, summed per project file (a worktree co
 test('dashboard: the Spend page shows the top 5, its drawer the lane and stage table; an Agents run node carries its usage-guard chip', async () => {
   const { renderTab } = await import('../engine/dash/ui.mjs');
   const { part } = fixture();
-  const week = usageWeek([part], { now: NOW, cacheRPerPct: 1e6 });
-  const zero = { cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, pct: null, runs: 0, tokens: 0 };
+  const week = usageWeek([part], { now: NOW, usdPerPct: 0.2 });
+  const zero = { cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, usd: 0, pct: null, runs: 0, tokens: 0 };
   const p = { project: 'x', window: 'rolling', days: 7, since: '2026-11-06T12:00:00Z', rows: [], totals: { claude: zero, codex: zero, provider: zero, unmeasured: 0 },
-    checkins: { ticks: 0 }, calib: { cacheR_per_pct: 1e6, mix: 1, weights: { input: 10, output: 50, cache_create_1h: 20, cache_create_5m: 12.5 } }, cost: { runs: 0, ms: 1, bytesRead: 0 },
+    checkins: { ticks: 0 }, calib: { usd_per_pct: 0.2 }, cost: { runs: 0, ms: 1, bytesRead: 0 },
     secondary: null, headline: null, account: null, week };
   const html = renderTab('spend', { parts: [p] }, { project: 'x', now: NOW }), stage = renderTab('spend', { parts: [p], sub: 'stage' }, { project: 'x', now: NOW });
   assert.match(stage, /id="spend-stage"[\s\S]*Lane and stage[\s\S]*<b>water<\/b><\/td><td>S1<\/td>/);

@@ -13,7 +13,7 @@ import { loadProject } from '../engine/lib/config.mjs';
 import { record, recordsFile } from '../engine/lib/records.mjs';
 import { standingRuns } from '../engine/lib/standing.mjs';
 import { tokensOf, TOKEN_METHOD } from '../engine/lib/tokens.mjs';
-import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX } from '../engine/lib/instructions.mjs';
+import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow } from '../engine/lib/instructions.mjs';
 import { profileOf } from '../engine/lib/launchpolicy.mjs';
 import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
@@ -142,9 +142,9 @@ test('lint hints (read-only): a missing path, an unknown norn command, a duplica
   const before = fs.readFileSync(path.join(f.repo, 'CLAUDE.md'), 'utf8');
   const rows = discover(f.p, { home: f.home, machine: f.machine });
   const hints = lint(rows, { project: f.p, commands: knownCommands() });
-  const of = (rel, kind) => hints.filter(h => h.kind === kind && h.path.toLowerCase().endsWith(rel.toLowerCase()));
+  const of = (rel, kind) => hints.filter(h => h.kind === kind && h.places[0].file.toLowerCase().endsWith(rel.toLowerCase()));
   assert.equal(of('repo/CLAUDE.md', 'missing-path').length, 1); assert.match(of('repo/CLAUDE.md', 'missing-path')[0].text, /engine\/missing\.mjs/);
-  assert.ok(of('repo/CLAUDE.md', 'missing-path')[0].line >= 1);
+  assert.ok(of('repo/CLAUDE.md', 'missing-path')[0].places[0].line >= 1);
   assert.equal(of('repo/CLAUDE.md', 'unknown-command').length, 1); assert.match(of('repo/CLAUDE.md', 'unknown-command')[0].text, /meta frobnicate/);
   assert.equal(of('repo/CLAUDE.md', 'duplicate').length, 1); assert.match(of('repo/CLAUDE.md', 'duplicate')[0].text, /other\.md/);
   assert.equal(of('rules/other.md', 'duplicate').length, 1);
@@ -204,12 +204,12 @@ const VIEW = {
     { id: 'b2', path: 'C:/h/.claude/agents/implementer.md', name: 'implementer.md', where: 'home', harness: ['claude'], kind: 'agent', load: 'role', role: 'implementer', tokens: 900, standing_tokens: 900, lines: 30, changed: null, generated: true, drift: 'stale', source: 'C:/p/agents/implementer.md', loads_today: 2, cost_today: 1800, hints: 0, exists: true, machine_only: true },
   ],
   standing: [{ key: 'worker:claude:implementer', label: 'worker implementer (claude)', sessions: 2, tokens: 2100 }],
-  hints: [{ id: 'a1', path: 'C:/r/CLAUDE.md', kind: 'missing-path', line: 3, text: 'engine/missing.mjs does not exist' }],
+  hints: [{ id: 'a1', places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], kind: 'missing-path', text: 'engine/missing.mjs does not exist' }],
   measured: { method: 'standing context = the first API call', window_days: 7,
     roles: [{ key: 'checkin', role: 'checkin', family: 'claude', runs: 204, measured: 204, median_turn1: 32990, median_create1: 14100, median_turns: 12, cache_read: 133000000 },
       { key: 'worker', role: 'worker', family: 'claude', runs: 170, measured: 170, median_turn1: 21500, median_create1: 11400, median_turns: 26, cache_read: 687000000 }],
     parts: { worker: { run: 'RUN-640', method: 'request', total: 22269, parts: [{ key: 'base', label: 'harness base prompt + tool schemas', ours: false, tokens: 9106 }, { key: 'skills', label: 'skills list', ours: true, tokens: 4251 }, { key: 'plugins', label: 'plugins (their skills)', ours: true, tokens: 4946 }] } } },
-  suggest: [{ id: 'S-1', class: 'stale', path: 'C:/r/CLAUDE.md', file: 'CLAUDE.md', anchor: 'p12345678', line: 3, head: 'Old rule', tokens: 600, loads_per_day: 3, saved_per_day: 1800, why: 'older than 30 d', action: 'delete it', patch: '--- a/C:/r/CLAUDE.md\n+++ b/C:/r/CLAUDE.md\n@@ -3,2 +2,0 @@\n-Old rule\n-\n', owner_file: false }],
+  suggest: [{ id: 'S-1', class: 'stale', places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], file: 'CLAUDE.md', anchor: 'p12345678', head: 'Old rule', tokens: 600, loads_per_day: 3, saved_per_day: 1800, why: 'older than 30 d', action: 'delete it', patch: '--- a/C:/r/CLAUDE.md\n+++ b/C:/r/CLAUDE.md\n@@ -3,2 +2,0 @@\n-Old rule\n-\n', owner_file: false }],
 };
 test('Context: in Health next to Usage (UX review 2), a one-project tab; rows with load class, ~size, daily cost, drift and hints', async () => {
   assert.ok(TABS.some(([k, l]) => k === 'context' && l === 'Context'));   // META-UX-BUILD S4 (owner DIR-65)
@@ -232,9 +232,9 @@ test('Context: in Health next to Usage (UX review 2), a one-project tab; rows wi
   const sv = { ...guardView(guardRows({ ins: VIEW })), project: 'kestrel', pending: false, slop: true, voice: {}, errors: [] };
   const slop = renderTab('slop', { ...guardSummary(sv), sub: 'fix', ...guardPart(sv, 'fix'), parts_loading: false }, {});
   assert.match(slop, /id="slop-T-S-1"[^]*norn instructions apply S-1/); assert.match(slop, /~1800 tokens \/ day/, 'the tokens it saves a day'); assert.match(slop, /engine\/missing\.mjs does not exist/);
-  const aged = renderTab('docs', { groups: [], files: 0, file: 'a1', doc: { ...VIEW.rows[0], text: '# Title\n\nold body', paras: [{ anchor: 'p00000001', line: 1, end: 1, age_days: 2, stale: false }, { anchor: 'p00000002', line: 3, end: 3, age_days: 70, stale: true, why: 'older than 30 d' }] } });
-  // d97d2c0a: the age badge became the paragraph's gutter line number, coloured by age, its title the age and STALE
-  assert.match(aged, /id="ins-p00000002"><div class="dgut"><span class="dln gage-[a-z]+" title="70 d old[^"]*STALE[^"]*">3<\/span>/); assert.match(aged, /old body/);
+  const aged = renderTab('docs', { groups: [], files: 0, file: 'a1', doc: { ...VIEW.rows[0], text: '# Title\n\nold body', ages: [[2, 2], [70, 1]], paras: [{ anchor: 'p00000001', line: 1, end: 1, tokens: 2, age_days: 2, stale: false }, { anchor: 'p00000002', line: 3, end: 3, tokens: 3, age_days: 70, stale: true, why: 'older than 30 d' }] } });
+  // doc-findings-view S1: every gutter number is coloured by its own line's age (f.ages); STALE is the paragraph's, on its strip segment
+  assert.match(aged, /<span class="dln gage-old" id="docl-3" title="line 3 · 70 d old">3<\/span>/); assert.match(aged, /class="psg age-old stale" href="#docl-3"[^>]*title="[^"]*STALE"/); assert.match(aged, /old body/);
   const calls = [];
   const d = await loadTab('context', 'kestrel', async u => { calls.push(u); return VIEW; }, { ins: 'a1' });
   assert.deepEqual(calls, ['/api/instructions?project=kestrel'], 'META-UX-BUILD S3: the tab no longer opens a file (the Docs reader does)');
@@ -340,7 +340,7 @@ test('suggest dropped-but-used: a full role lists what a lean what-if drops of i
   const s = suggest({ ...none, standing: S1({ worker: USED(), checkin: USED({ role: 'checkin', sessions: 230, tools: { Bash: { calls: 2548, sessions: 227 } }, skills: {}, subagents: {} }) }) });
   const d = s.filter(x => x.class === 'dropped-but-used');
   assert.deepEqual(d.map(x => `${x.role} ${x.what} ${x.name}`).sort(), ['worker skill superpowers:systematic-debugging', 'worker tool ScheduleWakeup'], JSON.stringify(d));
-  assert.ok(d.every(x => x.what_if === 'lean' && x.saved_per_day === 0 && /lean/.test(x.why) && x.path === null), 'a what-if row: no saving, the profile it was checked against');
+  assert.ok(d.every(x => x.what_if === 'lean' && x.saved_per_day === 0 && /lean/.test(x.why) && x.places.length === 0), 'a what-if row: no saving, the profile it was checked against');
   assert.equal(s[0].class, 'dropped-but-used', 'the safety rows come before every tightening row');
   assert.ok(TIGHTEN_FIX['dropped-but-used']?.title, 'the Slop page has its batch title');
   // a role already on a profile that drops skills: checked against that profile, not a what-if
@@ -360,4 +360,55 @@ test('the measured header shows start-up beside turn 1; the text lists the calle
   const v = { ...VIEW, measured: m, suggest: [{ id: 'S-d1', class: 'dropped-but-used', role: 'worker', key: 'worker', calls: 1, sessions: 1, of: 191, what: 'skill', name: 'superpowers:systematic-debugging', what_if: 'lean', path: null, file: 'launch profile (worker)', head: 'worker: skill superpowers:systematic-debugging', tokens: 0, loads_per_day: 0, saved_per_day: 0, why: 'lean drops it', action: 'keep it', owner_file: false }],
     findings: [] };
   assert.match(formatInstructions(v), /Called but dropped[^\n]*\n +worker +skill +superpowers:systematic-debugging +\(what-if lean\)/);
+});
+
+// ---------- doc-findings-view S4: curation measures ----------
+const SEC = ['Intro line, no path here.', '', '# Code', 'Edit `engine/lib/a.mjs` and engine/lib/b.mjs.', '', '## Notes', 'See `notes/x.md` (relative to this file).', '', '# State', 'Only prose, no path.', ''].join('\n');
+test('sectionMeasures (S4): tokens and age per section; cold = its paths untouched in the window; a section naming no path is not measurable', () => {
+  const root = 'C:/r', p = { root }, file = 'C:/r/docs/G.md';
+  const ages = [[40, 1], [null, 1], [3, 1], [12, 1], [null, 1], [20, 3], [1, 2]];   // 10 lines (the last newline ends the file): the run-length ages of lineAges
+  const s = sectionMeasures(SEC, { ages, touched: new Set(['engine/lib/b.mjs']), file, p });
+  assert.deepEqual(s.map(x => [x.line, x.end, x.depth, x.title]), [[1, 2, 0, '(before the first heading)'], [3, 5, 1, 'Code'], [6, 8, 2, 'Notes'], [9, 10, 1, 'State']]);
+  assert.deepEqual(s.map(x => x.tokens), s.map(x => tokensOf(SEC.split('\n').slice(x.line - 1, x.end).join('\n'))), 'tokens: the one counter over the section text');
+  assert.deepEqual(s.map(x => x.age_days), [40, 3, 20, 1], 'age: the youngest line of the section');
+  assert.deepEqual(s.map(x => x.cold), [null, false, true, null], 'b.mjs was touched: warm; notes/x.md untouched: cold; no path: not measurable');
+  assert.deepEqual(s[1].paths, ['docs/engine/lib/a.mjs', 'docs/engine/lib/b.mjs', 'engine/lib/a.mjs', 'engine/lib/b.mjs'], 'backticked and bare, each from the root and from the file folder');
+  assert.deepEqual(s[2].paths, ['docs/notes/x.md', 'notes/x.md'], 'relative: from the repo root and from the file folder');
+  assert.ok(sectionMeasures(SEC, { touched: new Set(['docs/notes/x.md']), file, p })[2].cold === false, 'from the file folder counts');
+  assert.deepEqual(namedPaths('see https://x.io/a.md, and/or `--flag` and C:\\w\\n.md', { p }), ['c:/w/n.md'], 'a URL, a word pair and a flag are no path; a path outside the repo stays absolute');
+  assert.deepEqual(sectionMeasures(SEC, { p }).map(x => x.age_days), [null, null, null, null], 'no ages: no age');
+});
+
+test('coldWindow (S4): no transcript and no git = the full 14 days, nothing touched', () => {
+  const t = mkTmp('meta-cold-'), c = coldWindow({ root: t, state: t }, { git: false, files: [] });
+  assert.deepEqual({ ...c, touched: [...c.touched] }, { days: 14, covered_days: 0, transcripts: 0, git: false, touched: [] });
+});
+
+/** a measured summary (standingSummary's shape) whose worker runs loaded these instruction files in turn 1 */
+const MEAS = (files, runs = 10) => ({ window_days: 7, roles: [], parts: {}, items: { worker: { runs, n: files.length, items: files.map(([name, loaded_in, tokens]) => ({ kind: 'instruction file', name, tokens, loaded_in })) } } });
+test('the load record (S4): a nested CLAUDE.md takes its class from context-breakdown\'s turn-1 items, not the discover guess; loads and tokens per day measured', () => {
+  const f = fx(), p = { ...f.p, subdir: 'sub' }, wt = `${fwd(f.state)}/wt/lane-a`;
+  const guess = discover(p, { home: f.home, machine: f.machine, git: false });
+  assert.equal(byName(guess, 'repo/sub/CLAUDE.md').load, 'session', 'the guess: a monorepo subdir file loads every session');
+  // the record: 10 worker runs, the root CLAUDE.md (a worktree copy) in each turn 1, the nested one in none (the runs start in the root)
+  const m = MEAS([[`${wt}/CLAUDE.md`, 10, 700], [`${fwd(f.home)}/.claude/CLAUDE.md`, 10, 5]]);
+  const rec = fileLoads(m, p);
+  assert.equal(rec.runs, 10); assert.equal(rec.files.get('claude.md').loaded, 10, 'a worktree copy is the repo file');
+  const rows = measuredClass(discover(p, { home: f.home, machine: f.machine, git: false }), rec, p), sub = byName(rows, 'repo/sub/CLAUDE.md');
+  assert.equal(sub.load, 'on-demand'); assert.equal(sub.class_from, 'measured'); assert.deepEqual(sub.turn1, { loaded: 0, runs: 10, days: 7 });
+  assert.equal(byName(rows, 'repo/CLAUDE.md').load, 'session', 'a root file keeps its class'); assert.equal(byName(rows, 'repo/CLAUDE.md').class_from, undefined);
+  assert.equal(byName(rows, 'repo/AGENTS.md').turn1, undefined, 'a file other harnesses load too: the Claude record cannot see it all');
+  // seen in turn 1: every session
+  const on = measuredClass(discover(p, { home: f.home, machine: f.machine, git: false }), fileLoads(MEAS([[`${wt}/sub/CLAUDE.md`, 4, 9]]), p), p);
+  assert.equal(byName(on, 'repo/sub/CLAUDE.md').load, 'session'); assert.equal(byName(on, 'repo/sub/CLAUDE.md').turn1.loaded, 4);
+  assert.equal(fileLoads({ items: {} }, p), null, 'no record: nothing measured');
+  // the view: not in turn 1 = not counted in a worker's standing context; loads and tokens per day from the record
+  const v = instructionsView(p, { home: f.home, machine: f.machine, git: false, standing: m });
+  const vs = byName(v.rows, 'repo/sub/CLAUDE.md'), vr = byName(v.rows, 'repo/CLAUDE.md');
+  assert.equal(vs.load, 'on-demand'); assert.equal(vs.loads_day, 0); assert.equal(vs.tokens_day, 0);
+  assert.equal(vr.loads_day, 1.43); assert.equal(vr.tokens_day, 1000, '10 loads x 700 tokens / 7 days');
+  assert.deepEqual(vr.measures.sections.map(x => x[0]), [1], 'the section table: one per heading'); assert.equal(vr.measures.sections[0][3], 1, 'docs/real.md untouched in 14 days: cold');
+  assert.equal(vr.measures.days, 14); assert.equal(vr.measures.transcripts, 0);
+  const rules = byName(v.rows, 'proj/rules/DECISION-RULES.md');
+  assert.equal(rules.turn1, undefined); assert.equal(rules.tokens_day, Math.round(rules.standing_tokens * rules.loads_day), 'a check-in reads it: its class x the sessions');
 });
