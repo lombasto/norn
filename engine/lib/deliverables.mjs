@@ -198,7 +198,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     };
   });
   for (const sc of scanner.scans()) if (sc.s && sc.want.length) sc.s.rehearseMany(sc.want);
-  const st = (() => { try { return loadState(stateDir); } catch { return { items: {} }; } })(), queue = queueOf(Object.values(st.items));
+  const st = (() => { try { return loadState(stateDir); } catch { return { items: {} }; } })(), queue = queueOf(Object.values(st.items), {}, redPrLanes(stateDir));
   const readNotes = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
   const mq = loadMqWhy(stateDir), fill = loadFillWhy(stateDir);   // land-push: the merge queue's skip of each branch; merge-slot: why each queued merge waits
   const rows = later.map(f => f()).map(r => ({ ...r, state_word: stateWord(r), why_not: whyNotMerged(r, { items: st.items, queue, readNotes, mq, fill }) }));
@@ -531,6 +531,22 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
 // ---------- DLV-MERGED-TRUTH: the tick latches merges, and asks / applies the 'cannot tell' rulings ----------
 const prFile = stateDir => path.join(stateDir, 'deliverables-pr.json');
 export const readPrs = stateDir => { try { return JSON.parse(fs.readFileSync(prFile(stateDir), 'utf8')); } catch { return {}; } };
+// pr-fix-first S1: a PR's checks in one word from gh's statusCheckRollup (check runs: conclusion / status; commit statuses: state) -
+// red (one failed, ciwatch.mjs RED), pending (one still running), green, or null (no checks)
+const CHECK_RED = ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR'];
+export const checksWord = roll => { const xs = Array.isArray(roll) ? roll : [], v = x => String(x?.conclusion || x?.state || '').toUpperCase();
+  if (!xs.length) return null; if (xs.some(x => CHECK_RED.includes(v(x)))) return 'red';
+  return xs.some(x => (x?.status != null && String(x.status).toUpperCase() !== 'COMPLETED') || ['PENDING', 'EXPECTED'].includes(v(x))) ? 'pending' : 'green'; };
+/** pr-fix-first S1: { red: { <lane>: { number, url } } } - the lanes whose deliverable's last PR is open with red checks, read from the
+ *  records and the tick's PR answers (latchMerged); no gh, no git: the queue fill reads it every pass (usageguard.mjs isPrFix) */
+export function redPrLanes(stateDir) {
+  const prs = readPrs(stateDir), red = {};
+  for (const it of Object.values(loadDeliverables(stateDir))) {
+    const lane = it.data?.lane, p = lastEv(it, ['pr'])?.data, c = p?.url ? prs[p.url] : null;
+    if (lane && ['open', 'parked'].includes(it.state) && c?.state === 'OPEN' && c.checks === 'red') red[lane] = { number: p.number ?? null, url: p.url };
+  }
+  return { red };
+}
 // pr-ask S4 (DEC-a-706): Norn's last ask for GitHub auto-merge of each PR, by URL: { head (the PR head it was for), on, why (GitHub's
 // refusal) | null, merge_state (the cached mergeStateStatus it was asked at, the tick's tries), at }. Written by merge-land and the tick
 // (mergeland.mjs), read by the rows; the tick asks a refusal again on a new head, once the PR can merge now, or an hour later (autoMergeOpen)
@@ -651,14 +667,14 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
   const open = () => Object.values(loadDeliverables(stateDir)).filter(i => ['open', 'parked'].includes(i.state) && !mergeLatch(i)?.merged);
   if (gh) {
     const cache = readPrs(stateDir), before = JSON.stringify(cache);
-    const ask = (url, last = false) => {   // lane-outputs item 6: review and closedAt too, so the lane lists every PR as open / approved / merged / closed; pr-ask S4: draft, auto-merge, head; b86-gaps S1: merge state
+    const ask = (url, last = false) => {   // lane-outputs item 6: review and closedAt too, so the lane lists every PR as open / approved / merged / closed; pr-ask S4: draft, auto-merge, head; b86-gaps S1: merge state; pr-fix-first S1: its checks
       const c = cache[url];
       if (c && !((c.state === 'OPEN' || (last && c.state === 'CLOSED')) && t - Date.parse(c.at) > PR_TTL)) return c;
-      const r = gh(['pr', 'view', url, '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt,isDraft,autoMergeRequest,headRefOid,mergeStateStatus']);
+      const r = gh(['pr', 'view', url, '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt,isDraft,autoMergeRequest,headRefOid,mergeStateStatus,statusCheckRollup']);
       let j = null; try { j = r.code === 0 ? JSON.parse(r.out) : null; } catch { j = null; }
       if (!j?.state) return null;   // gh absent / offline / not logged in: asked again next tick
       return (cache[url] = { at: new Date(t).toISOString(), state: j.state, merged_at: j.mergedAt || null, merge_commit: j.mergeCommit?.oid || null, review: j.reviewDecision || null, closed_at: j.closedAt || null,
-        draft: !!j.isDraft, auto: !!j.autoMergeRequest, head: j.headRefOid || null, merge_state: j.mergeStateStatus || null });
+        draft: !!j.isDraft, auto: !!j.autoMergeRequest, head: j.headRefOid || null, merge_state: j.mergeStateStatus || null, checks: checksWord(j.statusCheckRollup) });
     };
     for (const it of open()) {
       const p = lastEv(it, ['pr'])?.data;
