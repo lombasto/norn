@@ -6,7 +6,9 @@
 //
 // One row per file (META-STANDING-CONTEXT R2 extends this shape): { id, path, name, where, kind, harness [families], load (the
 // strongest class), role?, loads [specs { class, families?, role?, tick?, part? }], tokens, standing_tokens, lines, chars, changed,
-// changed_by, generated, source?, drift?, feeds?, machine_only, exists }.
+// changed_by, generated, source?, drift?, feeds?, machine_only, exists }. The view adds per row (doc-findings-view S4): loads_day and
+// tokens_day (from context-breakdown's load record for a file the harness loads by itself: turn1 { loaded, runs, days }), class_from
+// (measured: a nested CLAUDE.md's class) and measures { days, covered_days, transcripts, git, sections [[line, tokens, age, cold]] }.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -24,7 +26,7 @@ import { checkinDays } from './checkins.mjs';
 import { staticChecks, CHECKS, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened } from './instrchecks.mjs';
 import { memoryOf, roleOfSpec } from './launchpolicy.mjs';
 import { ruleLedger, rowCounts } from './rules.mjs';
-import { readEvidence } from './readev.mjs';
+import { readEvidence, touchedPaths, touchKey } from './readev.mjs';
 import { auditsView } from './audit.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { tokensOf, TOKEN_METHOD } from './tokens.mjs';
@@ -437,27 +439,35 @@ export function measuredStanding(p, { machine = null, home, now = Date.now(), da
 /** { project, day, method, sessions, total, rows (+ loads_today, cost_today, hints, stale, oldest_days), standing, hints, measured, suggest, stale_days }
  * (+ non-enumerable `paras`: Map id -> paragraphs, and `ages`: Map id -> lineAges runs, for the file view). o.standing: a measured summary (tests); else measured here. */
 export function instructionsView(p, { home, machine = null, now = Date.now(), day = new Date(now).toISOString().slice(0, 10), git = true, ages = true, standing, remember = false } = {}) {
-  const rows = discover(p, { home, machine, git });
+  const measured = standing !== undefined ? standing : measuredStanding(p, { machine, home, now });
+  const rec = fileLoads(measured, p), rows = measuredClass(discover(p, { home, machine, git }), rec, p);   // doc-findings-view S4: the record before the cost
   const sessions = p.state ? sessionsOn(p.state, p, day) : [];
   const c = dailyCost(rows, sessions, { policy: p.policy });
   const hints = lint(rows, { project: p, home: home || machine?.home });
   const count = new Map();
   for (const h of hints) count.set(h.id, (count.get(h.id) || 0) + 1);
-  const measured = standing !== undefined ? standing : measuredStanding(p, { machine, home, now });
-  const staleDays = p.policy?.instructions?.stale_days ?? 30, paras = new Map(), lineAgeRuns = new Map(), perDay = loadsPerDay(rows, p, now);
+  const staleDays = p.policy?.instructions?.stale_days ?? 30, paras = new Map(), lineAgeRuns = new Map(), perDay = loadsPerDay(rows, p, now), measures = new Map();
+  // a file the record sees: its loads and tokens per day as measured (turn 1 of the window's runs); any other: its class x the sessions
+  for (const r of rows) { const m = r.turn1 && rec.files.get(touchKey(r.path, p)), x = perDay.get(r.id);
+    if (r.turn1) perDay.set(r.id, { ...x, loads: Math.round(100 * (m?.loaded || 0) / rec.days) / 100, tokens_day: Math.round((m?.tokens || 0) / rec.days) }); }
   let sug = [];
   if (ages) {
     const items = p.state ? loadState(p.state).items : {};
     const dated = rows.filter(r => r.exists && !r.generated && r.chars <= 2_000_000), confirms = confirmations(p.state);
     const dates = lineDates(dated, { state: p.state, now, git });
-    for (const r of dated) { const t = readText(r.path) || '', ps = paragraphs(t, dates.get(r.id), { items, now, staleDays, confirms, file: r.path });
-      paras.set(r.id, ps); lineAgeRuns.set(r.id, lineAges(t, dates.get(r.id), ps, { items, now, confirms, file: r.path })); }
+    const cold = coldWindow(p, { items, projectsDir: machine?.claude?.projects_dir || path.join(home || machine?.home || '', '.claude', 'projects'), now, git }), hm = home || machine?.home || '';
+    for (const r of dated) { const t = readText(r.path) || '', ps = paragraphs(t, dates.get(r.id), { items, now, staleDays, confirms, file: r.path }), la = lineAges(t, dates.get(r.id), ps, { items, now, confirms, file: r.path });
+      paras.set(r.id, ps); lineAgeRuns.set(r.id, la);
+      // the Docs reader's section table: [line, tokens, age_days, cold 1 | 0 | null (names no path)] per section, the window once
+      measures.set(r.id, { days: cold.days, covered_days: cold.covered_days, transcripts: cold.transcripts, git: cold.git,
+        sections: sectionMeasures(t, { ages: la, touched: cold.touched, file: r.path, p, home: hm }).map(s => [s.line, s.tokens, s.age_days, s.cold === null ? null : s.cold ? 1 : 0]) }); }
     const profiles = Object.fromEntries([...PROFILE_ROLES.map(k => [k, profileOf(p.policy, k)]), ['lean', profileOf({ launch: { ...(p.policy?.launch || {}), roles: { x: 'lean' } } }, 'x')]]);
     const cfg = machine?.claude?.config_dir || path.join(home || machine?.home || '', '.claude');
     sug = suggest({ rows: dated, hints, paras, perDay, standing: measured, profiles, userAgents: userOnlyAgents(cfg, p.root), keepMcp: keptMcp(p.policy) });
   }
   const v = { project: p.name, day, method: TOKEN_METHOD, sessions: sessions.length, total: c.total,
-    rows: c.rows.map(r => { const ps = paras.get(r.id); return { ...r, hints: count.get(r.id) || 0, loads_day: perDay.get(r.id)?.loads ?? 0, ...(ps ? { stale: ps.filter(x => x.stale).length, oldest_days: Math.max(0, ...ps.map(x => x.age_days ?? 0)) } : {}) }; }),
+    rows: c.rows.map(r => { const ps = paras.get(r.id), pd = perDay.get(r.id), ld = pd?.loads ?? 0, ms = measures.get(r.id);
+      return { ...r, hints: count.get(r.id) || 0, loads_day: ld, tokens_day: pd?.tokens_day ?? Math.round((r.standing_tokens ?? r.tokens ?? 0) * ld), ...(ms ? { measures: ms } : {}), ...(ps ? { stale: ps.filter(x => x.stale).length, oldest_days: Math.max(0, ...ps.map(x => x.age_days ?? 0)) } : {}) }; }),
     standing: c.standing, hints, measured, suggest: sug, stale_days: staleDays,
     checkins: p.state ? checkinDays(p.state, { now }) : [] };   // META-CHECKIN-DIET R1: per day check-ins: n (m mechanical, k minor, j full)
   // the static checks (free, no model call) and the one-line "managed" summary; remember = keep the last scan's keys
@@ -686,6 +696,87 @@ export function sectionsOf(text) {
     if (h) { if (out.length === 1 && i === 0) out.pop(); at(i + 1, h[1].length); }
   }
   return out;
+}
+
+// ---------- doc-findings-view S4 (PLAN 4 "Curation"): what each section costs and whether any work still touches it ----------
+// A section's paths = every path its text names (pathCandidate: a folder and an extension, or absolute), keyed as readev touchKey keys
+// a run's read or edit; a relative one is tried from the repo root and from the file's own folder. COLD = it names a path and neither
+// a commit on main nor a run's read or edit touched one in the window (readev COLD_DAYS, cut to what the transcripts cover). A section
+// that names no path cannot be judged: "not measurable", never cold.
+/** text (+ its file, project p) -> the touchKeys of every path it names (sorted, unique) */
+export function namedPaths(text, { file = null, p = {}, home = '' } = {}) {
+  const vars = { home: fwd(home), root: p.root, meta: p.meta, project_dir: p.project_dir, state: p.state, dev: p.dev, name: p.name }, out = new Set();
+  for (const l of String(text).split(/\r?\n/)) for (const tok of l.replace(/`/g, ' ').split(/\s+/)) {
+    const c = tok && pathCandidate(tok, vars);
+    if (!c) continue;
+    if (c.abs) out.add(touchKey(c.t, p));
+    else for (const b of [p.root, file && path.dirname(file)].filter(Boolean)) out.add(touchKey(fwd(path.join(b, c.t)), p));
+  }
+  return [...out].sort();
+}
+const ageList = runs => (runs || []).flatMap(([a, n]) => Array(n).fill(a));
+/**
+ * a file's sections (sectionsOf) with their measures: [{ line, end, depth, title, tokens, age_days (its youngest line, lineAges), paths,
+ * cold: true | false | null (names no path) }]. o: { ages (lineAges runs), touched (Set of touchKeys: main's commits + the runs' reads and
+ * edits in the window), file, p, home }
+ */
+export function sectionMeasures(text, { ages = null, touched = new Set(), file = null, p = {}, home = '' } = {}) {
+  const lines = String(text).split(/\r?\n/), age = ageList(ages);
+  return sectionsOf(text).map(s => {
+    const body = lines.slice(s.line - 1, s.end), paths = namedPaths(body.join('\n'), { file, p, home });
+    const as = age.slice(s.line - 1, s.end).filter(a => a !== null && a !== undefined);
+    return { ...s, title: s.depth ? body[0].replace(/^\s*#+\s*/, '').replace(/\s*#+\s*$/, '').trim() : '(before the first heading)', tokens: tokensOf(body.join('\n')),
+      age_days: as.length ? Math.min(...as) : null, paths, cold: paths.length ? !paths.some(k => touched.has(k)) : null };
+  });
+}
+/** the paths main changed since `since` (repo-relative, lower-case: touchKey's form) | null (no git, no main) */
+function mainChanged(p, since) {
+  if (!p.root) return null;
+  const main = p.deliverables?.main || 'main', remote = p.deliverables?.remote || 'origin', iso = new Date(since).toISOString();
+  for (const ref of [`${remote}/${main}`, main]) {
+    const out = gitOut(p.root, ['log', ref, `--since=${iso}`, '--name-only', '--format=', '--']);
+    if (out !== null) return new Set(out.split('\n').map(s => s.trim().toLowerCase()).filter(Boolean));
+  }
+  return null;
+}
+/** project p -> the cold window: { days, covered_days, transcripts, git (main read), touched: Set } - main's commits + the runs' touches */
+export function coldWindow(p, { items = {}, projectsDir = null, now = Date.now(), git = true, files = null } = {}) {
+  const t = touchedPaths(p, { items, projectsDir, now, files }), m = git ? mainChanged(p, now - t.days * DAY_MS) : null;
+  return { days: t.days, covered_days: t.covered_days, transcripts: t.transcripts, git: !!m, touched: new Set([...t.paths.keys(), ...(m || [])]) };
+}
+
+// The per-file load record is context-breakdown's (ctxitems roleItems over the measured runs, standingSummary items): each role's turn-1
+// items name the instruction files the harness loaded, with tokens and loaded_in of its runs. A file the harness loads by itself is
+// counted from it (loads and tokens per day); a nested CLAUDE.md takes its class from it: in turn 1 of a run = every session, else on
+// demand (a run that starts in the repo root reads it only when it opens a file under it - not standing context).
+const SEEN_KINDS = new Set(['repo', 'user', 'rule', 'memory', 'import']);
+const claudeOnly = r => r.loads.length > 0 && r.loads.every(s => (s.families || []).length && s.families.every(f => f === 'claude'));
+/** measured (standingSummary + window_days) -> { runs, days, files: Map(touchKey -> { loaded, tokens_day, roles { key: loaded_in } }) } | null (no item record) */
+export function fileLoads(measured, p = {}) {
+  const roles = Object.entries(measured?.items || {}), runs = roles.reduce((n, [, x]) => n + (x.runs || 0), 0);
+  if (!runs) return null;
+  const files = new Map(), days = measured.window_days || 7;
+  for (const [k, ri] of roles) for (const x of ri.items || []) {
+    if (x.kind !== 'instruction file') continue;
+    const key = touchKey(x.name, p), f = files.get(key) ?? { loaded: 0, tokens: 0, roles: {} };
+    f.loaded += x.loaded_in; f.tokens += x.loaded_in * (x.tokens || 0); f.roles[k] = (f.roles[k] || 0) + x.loaded_in; files.set(key, f);
+  }
+  return { runs, days, files };
+}
+/** rows (discover) + the record -> the same rows: a nested Claude instruction file's class from the record (class_from: measured), every
+ *  file the record can see its turn1 { loaded, runs, days }; nothing changes without a record */
+export function measuredClass(rows, rec, p = {}) {
+  if (!rec) return rows;
+  for (const r of rows) {
+    if (!SEEN_KINDS.has(r.kind) || !claudeOnly(r)) continue;
+    const k = touchKey(r.path, p), loaded = rec.files.get(k)?.loaded || 0;
+    r.turn1 = { loaded, runs: rec.runs, days: rec.days };
+    if (r.kind !== 'repo' || !k.includes('/') || /^[a-z]:\//.test(k) || k.startsWith('/') || k.startsWith('.claude/')) continue;   // a nested repo file only
+    const cls = loaded ? 'session' : 'on-demand';
+    r.loads = r.loads.map(s => (['session', 'on-demand'].includes(s.class) ? { ...s, class: cls } : s));
+    r.load = LOADS.find(c => r.loads.some(s => s.class === c)) || 'on-demand'; r.class_from = 'measured';
+  }
+  return rows;
 }
 
 // the role a paragraph addresses by its first words ("Check-ins: ...", "Workers ..."), else null
