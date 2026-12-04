@@ -12,6 +12,7 @@ import { withDefaults, merged, laneMatch, WORK_CLASSES } from './policy.mjs';
 import { isTyped, agentFiles } from './executors.mjs';
 import { defaultModel, modelInfo, codexModels, BUILT_IN } from './models.mjs';
 import { frontOf } from './instrchecks.mjs';
+import { readJsonS as readJson } from './fsnap.mjs';
 
 // ---------- lean launch profiles (policy.launch: { roles: { worker | merge | checkin | chat: name }, profiles: { name: overrides } }) ----------
 // harness-agnostic switches; each adapter maps them to its flags (profileArgs) or states a gap (profileGap)
@@ -51,13 +52,12 @@ export function needsOf(text) {
   return bad.length ? { ...out, bad } : out;
 }
 /** needsOf of a brief file (none, '-' or unreadable: null) */
-export const briefNeeds = brief => { if (!brief || brief === '-') return null; try { return needsOf(fs.readFileSync(brief, 'utf8')); } catch { return null; } };
+export const briefNeeds = brief => { if (!brief || brief === '-') return null; try { return needsOf(fs.readFileSync(brief, 'utf8')); } catch { return null; } };   // no brief file to read: no Needs: (the brief's own check refuses a missing one)
 /** what policy.launch.lanes (every glob matching the lane) and the brief's Needs: add to a lane's runs -> { plugins, skills, tools, agents } */
 function addsOf(L, lane, needs) {
   const hit = Object.entries(L.lanes || {}).filter(([g]) => laneMatch([g], lane)).map(([, v]) => v || {});
   return Object.fromEntries(['plugins', 'skills', 'tools', 'agents'].map(k => [k, uniq([...hit.flatMap(v => v[k] || []), ...(needs?.[k] || [])])]));
 }
-const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 /**
  * The plugins and user agents of a profile made concrete on this PC (claudeDir: the Claude config dir). Without the user setup each
  * plugin rides --plugin-dir <install path> (plugins/installed_plugins.json) and each user agent inline (agentDef); with it, `plugins`

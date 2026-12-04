@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { resolveShim } from './paths.mjs';
+import { readJsonS } from './fsnap.mjs';
 import { tail, subFiles } from './agents.mjs';
 import { findTranscript, usageCtx } from './harness/claude.mjs';
 import { findRollout, parseCodexLog } from './harness/codex.mjs';
@@ -560,7 +561,7 @@ export const LAUNCH_PROBES = [
 export function probeAnswer(stdout) {
   const out = { version: null, names: null, turn1: null, cost_usd: null }, nm = v => (Array.isArray(v) ? v.map(x => String(typeof x === 'string' ? x : x?.name ?? x?.id ?? '')) : []);
   for (const l of String(stdout ?? '').split(/\r?\n/)) {
-    let j; try { j = JSON.parse(l); } catch { continue; }
+    let j; try { j = JSON.parse(l); } catch { continue; }   // a line that is not JSON (a CLI warning): not an event, the next line is read
     if (j?.type === 'system' && j.subtype === 'init') { out.version = j.claude_code_version ?? null; out.names = { tools: nm(j.tools), skills: nm(j.skills), agents: nm(j.agents), plugins: nm(j.plugins), mcp: nm(j.mcp_servers) }; }
     else if (j?.type === 'assistant' && j.message?.usage && out.turn1 === null) out.turn1 = usageCtx(j.message.usage);
     else if (j?.type === 'result') out.cost_usd = j.total_cost_usd ?? null;
@@ -573,7 +574,7 @@ export function probeAnswer(stdout) {
  * turn1, delta, exit, counts, cost_usd } | { id, what, skipped }] }
  */
 export function contextProbe(stateHome, { exe, cwd, emptyDir, claudeDir, run = runProbe, model = 'haiku', now = Date.now() } = {}) {
-  const cfg = claudeDir || path.join(process.env.USERPROFILE || process.env.HOME || '', '.claude'), read = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+  const cfg = claudeDir || path.join(process.env.USERPROFILE || process.env.HOME || '', '.claude'), read = readJsonS;
   const userPlugins = Object.entries(read(path.join(cfg, 'settings.json'))?.enabledPlugins || {}).filter(([, v]) => v).map(([k]) => k);
   const pluginDir = userPlugins.map(id => read(path.join(cfg, 'plugins', 'installed_plugins.json'))?.plugins?.[id]?.[0]?.installPath).find(Boolean)?.replace(/\\/g, '/') ?? null;
   const md = path.join(cwd, 'CLAUDE.md'), ctx = { cwd, userPlugins, pluginDir, claudeMd: fs.existsSync(md) ? md.replace(/\\/g, '/') : null, seen: {} };
