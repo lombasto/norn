@@ -1,7 +1,8 @@
 // dash-speed S2 (PLAN.md section 4): the proof the watcher sees a slow loop. A fixture dashboard with the test-only o.testBlockMs route
 // blocks its own event loop with Atomics.wait; the test drives the evaluation clock (o.speedEvalMs 0, o.speedClock). A 300 ms block is a
 // loop breach at the next evaluation: in <meta>/local/dash-speed.jsonl (open), /api/strip's speed, the Inbox row and GET /api/speed. A
-// 90 ms block is not. Then 24 h under budget clears it, and a restarted dashboard reads an open breach back from the file.
+// 90 ms block is not. Then 24 h under budget clears it, and a restarted dashboard reads an open breach back from the file. Open breaches
+// are one Inbox row the page draws (the badge once counted 19 rows the page never showed).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,10 +10,12 @@ import path from 'node:path';
 import cp from 'node:child_process';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
-import { speedwatch, countsOf, cmdOf } from '../engine/dash/speedwatch.mjs';
+import { speedwatch, countsOf, cmdOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
 import { snap, newSnap, readTextA, key } from '../engine/lib/fsnap.mjs';
+import { inbox } from '../engine/dash/pages/inbox.mjs';
+import { needsYou } from '../engine/dash/terms.mjs';
 
-const MIN = 60000;
+const MIN = 60000, H = 60 * MIN;
 const loopBreach = vs => vs.filter(v => v.over && v.budget.startsWith('loop_'));
 
 test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not; 24 h under budget clears it', async () => {
@@ -21,8 +24,13 @@ test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not
   const file = path.join(f.root, 'local', 'dash-speed.jsonl'), rows = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
   try {
     const sw = f.app.speed;
-    sw.evaluate(); t += 16 * MIN;   // the start-up minute (fixture writes, module loads) leaves the 15-min window
+    for (let i = 0; i < 4; i++) { assert.equal((await f.get('/api/test/block?ms=150')).status, 200); await new Promise(r => setTimeout(r, 50)); }   // a loaded runner's start-up stalls (over loop_over_ms, under loop_max_ms)
+    // the start-up minute (fixture writes, module loads: on a loaded runner several stalls over loop_over_ms) may open a breach; it leaves
+    // every loop window (loop_max_ms's 15 min, loop_over's loop_over_h) and any breach it opened clears (clear_h), so the evaluations below
+    // decide on the blocks this test plants and the rows after n0 are theirs
+    sw.evaluate(); t += Math.max(BUDGETS.alert.clear_h, BUDGETS.process.loop_over_h) * H + MIN;
     sw.evaluate();                   // the histogram's first tick after a reset is not recorded: one quiet evaluation first
+    await sw.flushed(); const n0 = rows().length, mine = () => rows().slice(n0);
     await new Promise(r => setTimeout(r, 50));
     assert.equal((await f.get('/api/test/block?ms=90')).status, 200);
     await new Promise(r => setTimeout(r, 50)); t += MIN;
@@ -41,11 +49,11 @@ test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not
     const v = (await f.get('/api/speed')).data;
     assert.ok(v.budgets.some(x => x.budget === 'loop_max_ms' && x.over) && v.budgets.some(x => x.budget === '/api/lanes p95_ms'), 'every budget listed with its value');
     await sw.flushed();
-    assert.deepEqual(rows().map(r => [r.ev, r.budget]), [['open', 'loop_max_ms']]);
+    assert.deepEqual(mine().map(r => [r.ev, r.budget]), [['open', 'loop_max_ms']]);
 
     // still each hour while over; clear after 24 h under budget (the block left the window at once, so it clears 24 h after its last over)
     t += 25 * 60 * MIN; sw.evaluate(); await sw.flushed();
-    assert.deepEqual(rows().map(r => r.ev), ['open', 'clear']);
+    assert.deepEqual(mine().map(r => r.ev), ['open', 'clear']);
     assert.equal((await f.get('/api/strip?project=kestrel')).data.speed.state, 'ok');
   } finally { await f.done(); }
 });
@@ -117,5 +125,23 @@ test('GET /api/speed carries the census: a budget route with no start and no log
   try {
     for (let i = 0; i < 2; i++) assert.equal((await f.get('/api/strip?project=kestrel')).status, 200);
     assert.deepEqual((await f.get('/api/speed')).data.census, {});
+  } finally { await f.done(); }
+});
+
+test('two open breaches are ONE Inbox row (the worst, the other folded in it), not counted in the badge, and the Inbox page draws it', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } });
+  try {
+    const at = new Date().toISOString(), row = (budget, route, value, limit) => JSON.stringify({ ev: 'open', at, budget, route, value, limit, unit: 'ms', since: at });
+    fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), row('/api/lanes p95_ms', '/api/lanes', 2300, 200) + '\n' + row('/api/strip max_ms', '/api/strip', 1500, 1000) + '\n');
+    await f.restart();
+    const items = (await f.get('/api/inbox?project=kestrel')).data.items.filter(i => i.type === 'speed');
+    assert.equal(items.length, 1, JSON.stringify(items));
+    assert.ok(items[0].title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms)') && items[0].title.endsWith('and 1 more budget over'), items[0].title);
+    assert.deepEqual(items[0].others, ['/api/strip max_ms 1500 ms (budget 1000 ms)']);
+    const ib = (await f.get('/api/inbox?project=kestrel')).data;
+    assert.equal(ib.needs_you, needsYou(ib.items.filter(i => i.type !== 'speed')), 'the speed row asks nothing: not in the badge');
+    assert.equal(needsYou(items), 0);
+    const html = inbox({ items }, { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) });
+    assert.match(html, /id="inbox-speed"/); assert.match(html, /\/api\/strip max_ms 1500 ms/); assert.doesNotMatch(html, /id="inbox-clear"/);
   } finally { await f.done(); }
 });

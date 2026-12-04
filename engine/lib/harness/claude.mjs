@@ -28,7 +28,7 @@ function command(o) {
     ...tools, '--model', o.model, '--effort', o.effort, ...(o.resumeSid && !o.fork_of ? ['--resume', o.resumeSid] : ['--session-id', o.session_id]), ...(o.fork_of ? ['--resume', o.fork_of, '--fork-session'] : []),
     '--permission-mode', 'bypassPermissions', ...(remote ? ['--remote-control', `${o.project || 'norn'}-${o.lane}`] : []), '--output-format', 'json',
     ...(o.headless ? ['--append-system-prompt', o.headless] : []), ...[o.worktree, ...(o.addDirs || []), ...(o.scope && o.notes ? [path.dirname(path.resolve(o.notes))] : []), ...(o.scope && o.resultDir ? [o.resultDir] : [])].flatMap(d => ['--add-dir', d]),
-    ...(o.mail_hook || o.scope ? ['--settings', JSON.stringify(runSettings(o))] : []),
+    '--settings', JSON.stringify(runSettings(o)),
     ...extra] };
 }
 // the profile's flags after a command's own: --strict-mcp-config once, one --disallowedTools list (merged into the command's own)
@@ -56,7 +56,10 @@ export function profileArgs(p) {
 // (hookSpecificOutput.additionalContext) reaches the model at the next tool round; no mail = no output
 // META-DOD 2: a guarded run's scope part (scope.mjs scopeSettings: deny rules, the write block, the PreToolUse hook) rides the same JSON;
 // its NOTES folder is a working directory (the write block would refuse the NOTES otherwise)
-const runSettings = o => { const m = o.mail_hook ? mailSettings(o.mail_hook) : { hooks: {} }; return o.scope ? { ...o.scope, hooks: { ...o.scope.hooks, ...m.hooks } } : m; };
+// NO_ATTRIBUTION: the owner forbids Co-Authored-By / "Generated with Claude Code" lines in commits and PRs (2026-06-22). A lean run loads no
+// user settings (launchpolicy.mjs user_setup: false), so the user's own attribution setting never reached a worker: every run says it here
+export const NO_ATTRIBUTION = { commit: '', pr: '' };
+const runSettings = o => { const m = o.mail_hook ? mailSettings(o.mail_hook) : { hooks: {} }; return { ...(o.scope ? { ...o.scope, hooks: { ...o.scope.hooks, ...m.hooks } } : m), attribution: NO_ATTRIBUTION }; };
 // hook-fast S1: not after Read / Grep / Glob - a worker's most frequent calls; their mail waits for its next other call. Claude Code
 // tests a matcher that is not a plain name list as a RegExp against the tool name (seen on 2.1.329: Read, Glob, Grep skipped, Bash hit)
 export const MAIL_MATCHER = '^(?!(?:Read|Grep|Glob)$)';
