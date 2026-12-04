@@ -5,7 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixPlan, fixerBrief, fixerPrompt, fixResult, briefIds, briefRows, fixBatch, runsFor } from '../engine/lib/fixer.mjs';
+import { fixPlan, fixerBrief, fixerPrompt, fixResult, briefIds, briefRows, fixBatch, runsFor, keepFindings, findingsFile, tickFix, fixCards, verdictText, verdictIds,
+  hunkMisfit, curateRow, curateId, curateGuard, CURATE_RULINGS } from '../engine/lib/fixer.mjs';
 import { withDefaults } from '../engine/lib/policy.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -88,7 +89,6 @@ test('rec show: a long id list prints as its first ids + a count; --full prints 
 });
 
 // ---- the start by code: the findings file the dash keeps, the tick's spawn, `norn fix start`; the result card ----
-import { keepFindings, findingsFile, tickFix, fixCards, verdictText, verdictIds } from '../engine/lib/fixer.mjs';
 import { record } from '../engine/lib/records.mjs';
 
 const tmp = p => mkTmp(p);
@@ -218,7 +218,6 @@ test('the result card: one per ended fixer run without a verdict - files with th
 
 // R2 (controller ruling): "Apply all n" counts only hunks that apply to the file as it is now; one that does not shows "does not apply" with
 // its reason, is left out of n and of the verdict, and its finding stays open (the plan offers it to a later batch).
-import { hunkMisfit, curateRow, curateId, curateGuard, CURATE_RULINGS } from '../engine/lib/fixer.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 
 test('one hunk applies, one does not: the card counts 1, says why for the other, its finding stays open for a later batch', () => {
