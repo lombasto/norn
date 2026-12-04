@@ -1,0 +1,49 @@
+// tick-speed S1: the tick's phase timings - one tick.log line per tick (`phases total=ms <phase>=ms ...`), a full pass and a lock-held exit
+// alike, so the next slow phase is visible. Temp dirs only; the fake executor stands in for claude.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadState } from '../engine/lib/records.mjs';
+import { tick, phaseClock } from '../engine/lib/tick.mjs';
+import { settled } from './helpers/settled.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+test('phaseClock: each lap adds the time since the last lap to its phase; the line leaves 0 ms phases out', () => {
+  let t = 1000; const ph = phaseClock(() => t);
+  t += 40; ph.lap('fill'); ph.lap('lock'); t += 5; ph.lap('claims'); t += 7; ph.lap('fill');
+  assert.deepEqual(ph.ms, { fill: 47, lock: 0, claims: 5 });
+  t += 3;
+  assert.equal(ph.line(), 'phases total=55 fill=47 claims=5');
+});
+
+test('a tick writes one phase line to tick.log: a full pass and a lock-held exit', async () => {
+  const t = mkTmp('meta-tickphases-'), state = path.join(t, 'state', 'demo'), root = path.join(t, 'root');
+  for (const d of [state, root]) fs.mkdirSync(d, { recursive: true });
+  const fixture = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^﻿/, ''));
+  const base = { project: { name: 'demo', root, state, ledger: path.join(t, 'progress.md'), briefs_dir: t, checkin: { cwd: root } },
+    machine: { claude: { exe: 'x', projects_dir: path.join(t, 'none') } }, budget: { ...fixture, max_claude_workers: 1, calib_time_utc: new Date().toISOString() },
+    budgetFile: path.join(t, 'budget.json'), dry: true, hbMs: 150, staleMs: 3000, fakeMs: 200 };
+  const phaseLines = () => fs.readFileSync(path.join(state, 'tick.log'), 'utf8').split('\n').filter(l => / phases /.test(l));
+  assert.equal(tick({ ...base, reason: 'schedule' }).code, 0);
+  let lines = phaseLines();
+  assert.equal(lines.length, 1, 'one line for the full pass');
+  assert.match(lines[0], /^\S+ tick demo \(schedule\): phases total=\d+( [a-z]+=\d+)+$/);
+  assert.match(lines[0], / status=\d+/, 'the full pass names its steps');
+  const lockF = path.join(state, 'tick.lock');
+  fs.writeFileSync(lockF, JSON.stringify({ pid: process.pid, host: os.hostname(), ts: new Date().toISOString(), start: 0, reason: 'schedule' }));
+  assert.match(tick({ ...base, reason: 'exit' }).msg, /lock held/);
+  lines = phaseLines();
+  assert.equal(lines.length, 2, 'one line for the lock-held exit');
+  assert.match(lines[1], /^\S+ tick demo \(exit\): phases total=\d+( [a-z]+=\d+)*$/);
+  assert.doesNotMatch(lines[1], / status=/, 'the held exit ran no upkeep');
+  fs.unlinkSync(lockF);
+  for (const r of Object.values(loadState(state).items).filter(i => i.kind === 'run')) {   // the fake check-in the full pass started
+    for (const t0 = performance.now(); !settled(loadState(state).items[r.id]) && performance.now() - t0 < 20000;) await sleep(50);
+  }
+});
