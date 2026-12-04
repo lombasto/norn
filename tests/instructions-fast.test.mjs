@@ -12,20 +12,22 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { createDashboard } from '../engine/dash/server.mjs';
 import { INS_PARTS, INS_CAPS, insSummary, insPart, contextParts } from '../engine/dash/insparts.mjs';
 import { renderTab, loadTab, loadParts } from '../engine/dash/ui.mjs';
+import { placeOf } from '../engine/lib/advisory.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const VIEW_FILE = 'instructions-view.json';
 
 /** a big synthetic view: every list over its cap */
+// the findings, rule advisories and hints carry places (doc-findings-view S2): the server refuses a kept view of the old form
 function bigView() {
   const n = k => Array.from({ length: k }, (_, i) => i);
   const rules = ['prose', 'repeated', 'enforced', 'retired'].flatMap(st => n(55).map(i => ({ id: `${st}-${i}`, state: st, text: `rule ${st} ${i}`, homes: n(i % 3 + 1), repeats: i, home: { path: 'C:/r/CLAUDE.md', line: i + 1 } })));
   return { project: 'kestrel', day: '2026-11-14', method: 'm', sessions: 2, total: 10, standing: [], measured: null, checkins: [], managed: { files: 3, open: 300 },
     rows: n(3).map(i => ({ id: `r${i}`, path: `C:/r/F${i}.md`, name: `F${i}.md`, exists: true, tokens: 10, load: 'session' })),
-    hints: n(200).map(i => ({ id: 'r0', path: 'C:/r/F0.md', kind: 'missing-path', line: i, text: `h${i}` })),
+    hints: n(200).map(i => ({ id: 'r0', places: [placeOf('C:/r/F0.md', i + 1)], kind: 'missing-path', text: `h${i}` })),
     suggest: n(700).map(i => ({ id: `S-${i}`, class: 'large', file: 'F0.md', head: 'x', saved_per_day: 700 - i, why: 'w', action: 'a' })),
-    findings: n(300).map(i => ({ id: `A-${i}`, check: 3, severity: 'low', surface: 's', path: i % 2 ? 'C:/r/F0.md' : 'C:/r/F1.md', line: i, why: 'y', fix: { action: 'f' } })),
-    rules: { rules, counts: { prose: 55, repeated: 55, enforced: 55, retired: 55 }, advisories: n(90).map(i => ({ id: `R-${i}`, key: i < 80 ? 'rule-several-homes' : 'rule-drift-path', severity: 'low', path: 'C:/r/F0.md', why: 'w', source: 's', fix: { action: 'a' } })), cards: [] },
+    findings: n(300).map(i => ({ id: `A-${i}`, check: 3, severity: 'low', surface: 's', places: [placeOf(i % 2 ? 'C:/r/F0.md' : 'C:/r/F1.md', i + 1)], why: 'y', fix: { action: 'f' } })),
+    rules: { rules, counts: { prose: 55, repeated: 55, enforced: 55, retired: 55 }, advisories: n(90).map(i => ({ id: `R-${i}`, key: i < 80 ? 'rule-several-homes' : 'rule-drift-path', severity: 'low', places: [placeOf('C:/r/F0.md')], why: 'w', source: 's', fix: { action: 'a' } })), cards: [] },
     evidence: { files: {} }, memory_map: null, audits: null };
 }
 

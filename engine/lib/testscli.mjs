@@ -10,7 +10,7 @@ import path from 'node:path';
 import { readJsonS } from './fsnap.mjs';
 import { fail } from './clierr.mjs';
 import { spawn, execFileSync } from 'node:child_process';
-import { advisory, crossings } from './advisory.mjs';
+import { advisory, crossings, placeOf, placeText } from './advisory.mjs';
 import { subdirOf, inDir, projectHome } from './monorepo.mjs';
 import { suiteKind, testsFor, classify, pythonOf, IMPACT_FILE } from './testtimes.mjs';
 import { repoIndex, runCached, cacheDir, cacheDirOf, cacheLog, caseLog, casesFile, prune, recordedReads } from './testcache.mjs';
@@ -124,9 +124,11 @@ const COPY_PCT = 25;
 /** texts: { file: source } of the changed test files, corpus: [{ name, text }] of the others -> a tests-copy-paste advisory per file over COPY_PCT */
 const mergeCheck = (texts, corpus, lang) => Object.entries(texts).flatMap(([file, text]) => {
   const c = copyPaste(text, corpus.filter(o => o.name !== file), { lang });
-  return c.pct > COPY_PCT ? [advisory({ phase: 'TESTS', check: 'copy-paste', key: 'tests-copy-paste', severity: 'low', surface: 'test file', path: file,
+  return c.pct > COPY_PCT ? [advisory({ phase: 'TESTS', check: 'copy-paste', key: 'tests-copy-paste', severity: 'low', surface: 'test file',
+    // the file as a whole first (its id hashes the file alone), then each clone line, then each file it copies
+    places: [placeOf(file), ...c.clones.slice(0, 10).map(x => placeOf(file, x.line, null, 'clone')), ...[...new Set(c.clones.map(x => x.with))].filter(w => w !== 'itself').map(w => placeOf(w, null, null, 'copied'))],
     why: `${c.pct}% of its tokens are in a 50-token run that is repeated (limit ${COPY_PCT}%)`, source: 'owner DIR-19 + DIR-47 (lean tests); jscpd min-tokens 50',
-    items: c.clones.slice(0, 10).map(x => ({ line: x.line, text: `same as ${x.with}` })), fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases', kind: 'drafts' } })] : [];
+    fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases', kind: 'drafts' } })] : [];
 });
 
 /** o: { env, out, err, where(flags) -> { project, state } } */
@@ -213,7 +215,7 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
   const list = crossings(w.state, mergeCheck(texts, corpus, suite.lang));
   writeJson(path.join(dir, 'advisories.json'), { at: new Date().toISOString(), base: f.base, head: sha(), files: changed, list });
   print(list, [`tests check: ${changed.length} changed test file(s), ${list.length} advisory finding(s) - advisory, never a merge block`,
-    ...list.map(a => `  ${a.new ? 'NEW ' : ''}${a.key} ${a.path ?? ''}: ${a.why}`)]);
+    ...list.map(a => `  ${a.new ? 'NEW ' : ''}${a.key} ${a.places.map(placeText).join(', ')}: ${a.why}`)]);
   return 0;
 }
 

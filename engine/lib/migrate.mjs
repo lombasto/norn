@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { record, loadState, recordsFile } from './records.mjs';
 import { writeViews } from './views.mjs';
+import { placeOf } from './advisory.mjs';
 
 export class MigrationError extends Error { constructor(msg) { super(msg); this.code = 2; } }
 const fail = msg => { throw new MigrationError(msg); };
@@ -330,4 +331,36 @@ export const RUN_BASE_DAYS = 30;
 export function planRunBase(items, { now = Date.now(), days = RUN_BASE_DAYS } = {}) {
   return Object.values(items || {}).filter(r => r.kind === 'run' && r.end?.head && !r.data?.base && r.end?.dod?.base && now - Date.parse([...(r.history || [])].reverse().find(h => h.ev === 'end')?.ts ?? '') < days * 864e5)
     .map(r => ({ id: r.id, base: r.end.dod.base }));
+}
+
+// ---------- doc-findings-view S2: every stored finding to `places` (norn migrate --places) ----------
+// The old form named one path + line, a conflict's other side (`other`) and a copy's file in `items[].path`. The stores that keep findings
+// are rewritten once per project: the repeat cards of instructions/rules.json, the list of tests/advisories.json, the rows of
+// fixer/<DIR>.findings.json of the active Fix all directives; the scan cache instructions-view.json is deleted (the next scan writes it).
+// A finding that has places already is left as it is: a second run changes nothing.
+const isOld = a => a && !Array.isArray(a.places);
+/** one finding of the old form -> its places form (home first, then the other side, then each copy; an item keeps only its quoted text) */
+export function placesOf(a) {
+  if (!isOld(a)) return a;
+  const { path: file = null, line = null, other, items, ...rest } = a;
+  const copies = (items || []).filter(x => x.path || (x.line && file)), texts = (items || []).filter(x => !x.path && !(x.line && file)).map(({ text }) => ({ text }));
+  const places = [...(file ? [placeOf(file, line)] : []), ...(other ? [placeOf(other)] : []), ...copies.map(x => placeOf(x.path || file, x.line ?? null, null, x.path ? 'copy' : undefined))];
+  return { ...rest, places, ...(texts.length ? { items: texts } : {}) };
+}
+/** state -> [{ file, changed, deleted? }] (dryRun: nothing written); items = the records (the active Fix all directives) */
+export function migratePlaces(state, { dryRun = false, items = loadState(state).items } = {}) {
+  const out = [];
+  const rewrite = (f, list, put) => {
+    let j; try { j = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+    const xs = list(j) || [], n = xs.filter(isOld).length;
+    out.push({ file: f, changed: n });
+    if (n && !dryRun) { put(j, xs.map(placesOf)); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(j)); fs.renameSync(tmp, f); }
+  };
+  rewrite(path.join(state, 'instructions', 'rules.json'), j => j.cards, (j, v) => { j.cards = v; });
+  rewrite(path.join(state, 'tests', 'advisories.json'), j => j.list, (j, v) => { j.list = v; });
+  for (const d of Object.values(items).filter(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall))
+    rewrite(path.join(state, 'fixer', `${d.id}.findings.json`), j => j.rows, (j, v) => { j.rows = v; });
+  const cache = path.join(state, 'instructions-view.json');
+  if (fs.existsSync(cache)) { if (!dryRun) fs.rmSync(cache); out.push({ file: cache, changed: 0, deleted: true }); }
+  return out;
 }

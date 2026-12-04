@@ -20,7 +20,8 @@ function view() {
     row('o1', 'common-rules.txt', 'on-demand', 'rules'), row('m0', 'MEMORY.md', 'session', 'memory'),
     ...n(45).map(i => row(`t${i}`, `topic-${i}.md`, 'on-demand', 'memory-topic')), row('k1', 'SKILL.md', 'session', 'skill'), row('x1', 'gen.md', 'source', 'agent-source'),
     row('p1', 'PLAN.md', 'on-demand', 'repo')];
-  return { rows, findings: [{ id: 'A-1', path: 'C:/r/CLAUDE.md', line: 3, severity: 'medium', why: 'a never line nothing enforces' }, { id: 'A-2', path: 'C:/r/ROADMAP.md', line: 2, severity: 'low', why: 'x' }],
+  return { rows, findings: [{ id: 'A-1', places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], severity: 'medium', why: 'a never line nothing enforces' }, { id: 'A-2', places: [{ file: 'C:/r/ROADMAP.md', line: 2 }], severity: 'low', why: 'x' },
+    { id: 'A-4', places: [{ file: 'C:/r/CLAUDE.md', line: 9 }, { file: 'C:/r/ROADMAP.md', line: 4 }], severity: 'low', why: 'a rule in two places' }],
     memory_map: { lines: 69, kb: 12.9, max_lines: 200, max_kb: 25, topics: n(45).map(i => ({ id: `t${i}`, name: `topic-${i}.md`, linked: i === 7 ? 0 : 1 })), orphans: [{ id: 't7' }], broken: [] } };
 }
 const DOCS = [{ i: 0, tab: 'Plan', path: 'C:/r/PLAN.md', exists: true }, { i: 1, tab: 'Roadmap', path: 'C:/r/ROADMAP.md', exists: true }, { i: 2, tab: 'Gone', path: 'C:/r/gone.md', exists: false }];
@@ -36,7 +37,7 @@ test('the list: project docs + every scanned file, grouped by who loads it, each
   assert.equal(g('memory').n, 46); assert.equal(g('memory').rows.length, 40, 'capped (SUB_CAP)');
   assert.equal(g('memory').rows[0].key, 'm0', 'the index first'); assert.equal(g('memory').rows.find(r => r.key === 't7').linked, 0);
   assert.deepEqual(g('on-demand').rows.map(r => r.key), ['o1', 'p1'], 'a project doc the scan lists stays in its load group');
-  assert.deepEqual(g('project').rows.map(r => [r.key, r.findings, r.exists]), [[docKey(1), 1, true], [docKey(2), 0, false]], 'findings count by path on a project doc');
+  assert.deepEqual(g('project').rows.map(r => [r.key, r.findings, r.exists]), [[docKey(1), 2, true], [docKey(2), 0, false]], 'findings count on each project doc they have a place in (ROADMAP.md: its own and a copy)');
   assert.deepEqual(l.memory, { lines: 69, kb: 12.9, max_lines: 200, max_kb: 25, topics: 45, orphans: 1, broken: 0 });
   assert.equal(docsList({ v: view(), docs: DOCS, limit: 80 }).groups.find(x => x.id === 'memory').rows.length, 46);
   assert.equal(firstDoc(l), 's1');
@@ -44,9 +45,12 @@ test('the list: project docs + every scanned file, grouped by who loads it, each
   assert.deepEqual(pending.groups.map(x => x.id), ['project'], 'before the first scan lands: the project docs');
 });
 
-test('findings sit beside their line; no line (or past the end) = about the whole file', () => {
-  const b = findingsByLine([{ id: 1, line: 5 }, { id: 2, line: 3 }, { id: 3 }, { id: 4, line: 1 }, { id: 5, line: 9 }], 6);
-  assert.deepEqual([...b.at.keys()].sort(), [1, 3, 5]); assert.deepEqual(b.whole.map(x => x.id), [3, 5]);
+test('findings sit beside each of their lines in this file; no line here (or past the end) = about the whole file', () => {
+  const F = 'C:/r/A.md', at = (...ls) => ls.map(line => ({ file: F, line }));
+  const b = findingsByLine([{ id: 1, places: at(5) }, { id: 2, places: at(3) }, { id: 3, places: [{ file: F, line: null }] }, { id: 4, places: at(1) }, { id: 5, places: at(9) },
+    { id: 6, places: [{ file: 'C:/r/B.md', line: 2 }, ...at(2, 4)] }], 6, 'c:\\r\\a.md');
+  assert.deepEqual([...b.at.keys()].sort(), [1, 2, 3, 4, 5]); assert.deepEqual(b.whole.map(x => x.id), [3, 5]);
+  assert.deepEqual([b.at.get(2), b.at.get(4)].map(xs => xs.map(x => x.id)), [[6], [6]], 'two copies in one file: the finding on both lines; the other file\'s line is not this file\'s');
 });
 
 // doc-findings-view S1: a 60-line prompt file with every unit kind - frontmatter, headings, a two-line paragraph, nested items, a fence
@@ -80,7 +84,7 @@ test('line units: every line of the file in exactly one unit, in order, joined b
 });
 
 const SIXTY_DOC = { key: 'x60', name: 'SIXTY.md', path: 'C:/r/SIXTY.md', load: 'session', lines: 60, text: SIXTY, sections: sectionsOf(SIXTY),
-  ages: [[2, 7], [70, 1], [null, 52]], findings: [{ id: 'A-1', line: 13, severity: 'medium', surface: 'deep', why: 'a finding on a nested item' }] };
+  ages: [[2, 7], [70, 1], [null, 52]], findings: [{ id: 'A-1', places: [{ file: 'C:/r/SIXTY.md', line: 13 }], severity: 'medium', surface: 'deep', why: 'a finding on a nested item' }] };
 const numbersIn = (html, re) => { const c = new Map(); for (const m of html.matchAll(re)) c.set(+m[1], (c.get(+m[1]) || 0) + 1); return c; };
 
 test('the reader numbers every line once in both modes; bands alternate at headings; each number carries its own line\'s age; one parse per render', () => {
@@ -109,9 +113,9 @@ test('the reader numbers every line once in both modes; bands alternate at headi
 const FILE = { key: 's1', name: 'CLAUDE.md', path: 'C:/r/CLAUDE.md', load: 'session', tokens: 1234, lines: 7, text: '# Rules\n\nNever push to main.\n\nRun the tests.\n\nEnd.',
   ages: [[2, 2], [70, 1], [null, 4]], sections: [{ line: 1, end: 7, depth: 1 }],
   paras: [{ anchor: 'p1', line: 1, end: 1, age_days: 2, changed: '2026-11-12T00:00:00Z' }, { anchor: 'p3', line: 3, end: 3, age_days: 70, stale: true, changed: '2026-09-01T00:00:00Z' }, { anchor: 'p5', line: 5, end: 5 }, { anchor: 'p7', line: 7, end: 7 }],
-  findings: [{ id: 'A-1', check: 14, line: 3, severity: 'medium', surface: 'emphasis density', why: 'a never line nothing enforces', fix: { action: 'bind it with a hook', kind: 'call', ways: ['Bind it with a hook or gate', 'Accept it as prose'] } },
-    { id: 'A-3', check: 15, line: 3, severity: 'low', surface: 'dated-model phrases', why: 'names a dated model', fix: { action: 'drop the date', kind: 'drafts' } },
-    { id: 'A-9', check: 16, severity: 'low', surface: 'history in an always-loaded file', why: 'history in an always-loaded file', fix: { action: 'move it', kind: 'drafts', tier: 'flag' } }] };
+  findings: [{ id: 'A-1', check: 14, places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], severity: 'medium', surface: 'emphasis density', why: 'a never line nothing enforces', fix: { action: 'bind it with a hook', kind: 'call', ways: ['Bind it with a hook or gate', 'Accept it as prose'] } },
+    { id: 'A-3', check: 15, places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], severity: 'low', surface: 'dated-model phrases', why: 'names a dated model', fix: { action: 'drop the date', kind: 'drafts' } },
+    { id: 'A-9', check: 16, places: [{ file: 'C:/r/CLAUDE.md', line: null }], severity: 'low', surface: 'history in an always-loaded file', why: 'history in an always-loaded file', fix: { action: 'move it', kind: 'drafts', tier: 'flag' } }] };
 
 test('the Docs page: the grouped list beside the reader; line numbers in the gutter, a line\'s findings one gutter marker whose popover names each rule and sends it to the fixer', () => {
   const l = docsList({ v: view(), docs: DOCS });
@@ -144,6 +148,17 @@ test('the Docs page: the grouped list beside the reader; line numbers in the gut
   assert.match(html, /id="ins-strip"[^]*href="#docl-3"/, 'the strip links a paragraph to its first line');
 });
 
+// doc-findings-view S2: a finding is shown on every file it has a place in, naming its other places
+test('the reader shows a finding on a copy\'s file too, with its lines there and its other places', () => {
+  const copy = { id: 'A-7', check: '5.0-5', places: [{ file: 'C:/r/RULES.md', line: 7, note: 'home' }, { file: 'C:/r/CLAUDE.md', line: 5, note: 'copy' }, { file: 'C:/r/CLAUDE.md', line: 7, note: 'copy' }],
+    severity: 'medium', surface: 'rule', why: 'the same rule in 3 places', fix: { action: 'keep it in RULES.md', kind: 'drafts' } };
+  const l = docsList({ v: view(), docs: DOCS });
+  const html = renderTab('docs', { project: 'kestrel', ...l, pending: false, sig: 's', limit: 40, file: 's1', picked: false, doc: { ...FILE, findings: [copy] }, parts_loading: false }, { project: 'kestrel' });
+  for (const n of [5, 7]) assert.match(html, new RegExp(`aria-label="1 finding on line ${n}"`), `the copy on line ${n} has its marker`);
+  assert.match(html, /<b>rule<\/b> <span class="small mute">lines 5, 7 · also RULES\.md:7/, 'its lines here, then its other places');
+  assert.doesNotMatch(html, /aria-label="1 finding on line 3"/, 'RULES.md:7 is not this file\'s line 7 or any other');
+});
+
 test('GET /api/docs: the grouped list from the one scan (pending at first); ?part=file opens one file with its paragraphs and findings; the loader', { timeout: 180000 }, async () => {
   const f = await fixture();
   try {
@@ -158,7 +173,7 @@ test('GET /api/docs: the grouped list from the one scan (pending at first); ?par
     const file = (await get(`/api/docs?project=kestrel&part=file&file=${withF.key}`)).doc;
     assert.equal(file.key, withF.key); assert.ok(file.paras.length && file.text.length);
     assert.equal(file.findings.length >= withF.findings, true);
-    assert.ok(findingsByLine(file.findings, file.lines).at.size > 0, 'a finding of the real scan sits beside its line');
+    assert.ok(findingsByLine(file.findings, file.lines, file.path).at.size > 0, 'a finding of the real scan sits beside its line');
     assert.equal(expandAges(file.ages).length, fileLines(file.text).length, 'every line has its own age from the scan');
     assert.ok(file.sections.length && file.sections.at(-1).end === fileLines(file.text).length, 'the sections cover the file');
     const plan = (await get('/api/docs?project=kestrel&part=file&file=doc-0')).doc;

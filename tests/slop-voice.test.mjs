@@ -288,7 +288,7 @@ test('the Guard lists each unrated model finding with its thumbs (shadow: low, n
   assert.equal(rows.length, 1);
   const r = rows[0];
   assert.equal(r.id, 'V-' + vf('M5', 0).fp);
-  assert.deepEqual([r.type, r.severity, r.kind, r.path, r.line], ['code', 'low', 'count', 'src/a.mjs', 1]);
+  assert.deepEqual([r.type, r.severity, r.kind, r.places], ['code', 'low', 'count', [{ file: 'src/a.mjs', line: 1 }]], 'its one place: the file and line the fix goes to');
   assert.deepEqual(r.rate, { fp: vf('M5', 0).fp, rule: 'M5' });
   assert.match(r.why, /^M5: /);
   assert.equal(r.quote, 'line 0');
