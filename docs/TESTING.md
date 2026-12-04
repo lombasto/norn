@@ -32,21 +32,31 @@ No test installs a tool from the network: the runner sets NORN_NO_TOOL_INSTALL; 
 | **W: worker** | The light set (policy.tests): the test files that directly cover what you changed, through `norn tests run`; no browser tests | your run, local | while building |
 | **L: landing** | The quick check: syntax plus the changed test files. A MERGE run: the changed and conflicted files' tests plus smoke (ruling Q-26) | the tick (code) or the MERGE run | each deliverable |
 | **P: PR check** | slop, smoke, `node engine/bin/ci-suite.mjs --changed --max all` (.github/workflows/pr.yml): the changed files' tests, every test file whose `// reads:` header matches a changed file, and every test file that reaches a changed file through the whole import graph (any depth, through engine modules and tests/helpers), no cap (DEC-a-713, DEC-a-794: a green PR must mean a green main; a change to a hub such as runs.mjs runs nearly the whole suite) | GitHub runner | each PR |
-| **B: batch / main** | The full suite (.github/workflows/ci.yml) | GitHub runner, never local for norn | on main and nightly |
+| **B: batch / main** | The full suite in shards (.github/workflows/ci.yml) | GitHub runner, never local for norn | on main and nightly |
 | **H: heavy** | Timing and speed checks, 390 px browser walks, load tests (.github/workflows/nightly.yml) | alone on the runner | nightly |
 
 The owner makes the PR check's `slop` job a required status (Settings > Rules > Rulesets: "Require status checks to pass", check
 `slop`); only that repository setting lets it hold a merge. engine/lib/slop/rules/README.md ("On a pull request") has the details.
 
-The B tier's times (RM-26 S0): each ci.yml leg uploads the artifact `ci-times-<os>` (ci-suite `--json`), one row per test file with
+The B tier's times (RM-26 S0): each ci.yml run uploads the artifact `ci-times-<os>` (the join's `--json`), one row per test file with
 `wall_ms`, `cases_ms` (its top-level cases), `outside_ms` (the rest: start, imports, teardown) and `cases`. A dispatch is its own
 concurrency group, and nothing cancels a running suite, so a baseline finishes. `gh workflow run ci.yml -f census=true` adds
 `git_procs` and `node_procs` per file (ci-suite `--census`: git trace2 files and a node `--require` preload). The census costs time,
 so it runs only on such a dispatch.
 
-Each ci.yml leg builds norn-hook and norn-code once (RM-26 S2), through rustbin `ensurePart` as pr.yml does, with the store's bin/
-cached by the parts' sources; norn-code's cargo test, fmt and clippy run in that build's target dir. The suite's `test.before(rustReady)`
-then finds the binaries and builds nothing (it still builds them on a machine that has none).
+Shards (ci-shards S1): ci.yml runs the suite in time-balanced shards (Windows 4, ubuntu 2) and pr.yml runs a pick of more than 60
+files in 3. `ci-suite --shard K/N` runs shard K's share (lib/ciShards.mjs: longest file first onto the least-loaded shard, from the
+times table tests/ci-times/<platform>.json; a file not in it weighs the mean), and the join, `ci-suite --join GLOB --shards N`, fails
+when a shard is missing or a file ran in no shard or in two, and lists every shard's reds in one place; the join job (`suite` in
+ci.yml, `tests` in pr.yml) is the check to require. To run one shard by hand: `node engine/bin/ci-suite.mjs --shard 2/4 [glob ...]`
+(without a glob it is a quarter of the full suite: CI's job, and a run's hook refuses it). To refresh the times table, copy a green main run's artifact over it:
+`gh run download <run id> -n ci-times-windows-latest -D <tmp>`, then copy `<tmp>/ci-times.json` to tests/ci-times/win32.json (and
+`ci-times-ubuntu-latest` to linux.json). A stale table only skews the balance; it never changes which files run.
+
+ci.yml's `rust` job builds norn-hook, norn-code and norn-jobguard once per OS (RM-26 S2), through rustbin `ensurePart` as pr.yml does,
+with the store's bin/ cached by the parts' sources, and runs norn-code's cargo test, fmt and clippy in that build's target dir. Each
+shard restores the same cache, so its ensurePart and the suite's `test.before(rustReady)` find the binaries and build nothing (on a
+cache miss they build them).
 
 ## The run budget: policy.tests (ruling Q-28, test-diet S1)
 
