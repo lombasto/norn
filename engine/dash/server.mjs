@@ -88,7 +88,6 @@ import { pageTargets, targetsFile } from '../lib/codetargets.mjs';
 import { graphMapPage } from '../lib/codemapgraph.mjs';
 import { useFile } from '../lib/codeusestore.mjs';
 import { isStale, leaderKey } from '../lib/claims.mjs';
-import { insViewFile } from '../lib/guard-scan.mjs';
 import { insSummary, insPart } from './insparts.mjs';
 import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne } from './guardparts.mjs';
 import { SUB_CAP } from './subviews.mjs';
@@ -125,7 +124,7 @@ import { pickHalf, nearEndMin, pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
 import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
 import { setupOf as ctxSetupOf, keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../lib/ctxsetup.mjs';
-import { FLAG_RANK } from '../lib/ctxitems.mjs';
+import { FLAG_RANK, insViewFile } from '../lib/ctxitems.mjs';
 import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../lib/launchpolicy.mjs';
 
 const DASH = path.dirname(fileURLToPath(import.meta.url));

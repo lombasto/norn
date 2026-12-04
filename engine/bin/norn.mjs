@@ -45,7 +45,7 @@ import { scan, importLegacy, renderImport, adoptStart, adoptDecide, adoptApply, 
 import { providersOf, typedExe, executorInfo } from '../lib/executors.mjs';
 import { launchParts, refillOf, agentRefusal, profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../lib/launchpolicy.mjs';
 import { setupOf, keepUsed, setupLines, setupDecision } from '../lib/ctxsetup.mjs';
-import { insViewFile } from '../lib/guard-scan.mjs';
+import { insViewFile } from '../lib/ctxitems.mjs';
 import { launchArgsRefusal, modelOfferNote } from '../lib/launchargs.mjs';
 import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../lib/models.mjs';
 import { loginCommand } from '../lib/authguard.mjs';

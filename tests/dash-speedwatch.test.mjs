@@ -14,7 +14,7 @@ import { speedwatch, countsOf, cmdOf, BUDGETS } from '../engine/dash/speedwatch.
 import { snap, newSnap, readTextA, key } from '../engine/lib/fsnap.mjs';
 import { inbox } from '../engine/dash/pages/inbox.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
-import { insViewFile } from '../engine/lib/guard-scan.mjs';
+import { insViewFile } from '../engine/lib/ctxitems.mjs';
 
 const MIN = 60000, H = 60 * MIN;
 const loopBreach = vs => vs.filter(v => v.over && v.budget.startsWith('loop_'));

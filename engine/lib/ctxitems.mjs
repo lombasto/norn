@@ -20,6 +20,9 @@ import { fwd } from './config.mjs';
 import { readJsonS, readdirS } from './fsnap.mjs';
 
 /** the item kinds of PLAN 2.2, in the order the page lists them */
+/** where the scan keeps the last instructions view (guard-scan writes it; the doctor, `norn context`, the dash read it): here, not in guard-scan.mjs, which imports instructions.mjs -> setup.mjs (K10 cycle) */
+export const insViewFile = state => path.join(state, 'instructions-view.json');
+
 export const ITEM_KINDS = ['tool', 'MCP tool', 'deferred tool', 'MCP server', 'MCP server state', 'skill', 'agent type', 'hook', 'instruction file', 'prompt part'];
 const low = s => fwd(s ?? '').toLowerCase();
 const isMemory = p => /[\\/]memory[\\/]|MEMORY\.md/i.test(p);

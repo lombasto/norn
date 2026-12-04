@@ -4,11 +4,9 @@
 // entries, each file's per-line ages, a content hash) and keeps it at <state>/instructions-view.json, so a restarted dash answers at once from the last view.
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import fs from 'node:fs';
-import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { instructionsView } from './instructions.mjs';
-
-export const insViewFile = state => path.join(state, 'instructions-view.json');
+import { insViewFile } from './ctxitems.mjs';
 
 /** one scan -> { at, hash, v, paras: [[row id, paragraphs]], ages: [[row id, lineAges runs]] }; written to the state (tmp + rename; a read-only state keeps none) */
 export function insScan({ project, machine = null, home = '' }) {

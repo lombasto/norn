@@ -14,7 +14,7 @@ import { MORE } from '../engine/dash/shell.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import fs from 'node:fs';
-import { insViewFile } from '../engine/lib/guard-scan.mjs';
+import { insViewFile } from '../engine/lib/ctxitems.mjs';
 
 const role = (key, runs, t1, extra = {}) => ({ key, role: key.split(' ')[0], family: key.includes('(') ? 'codex' : 'claude', runs, measured: runs, median_turn1: t1, median_create1: 900, median_turns: 30, cache_read: 2.5e6, ...extra });
 const split = (total, run) => ({ run, total, parts: [{ key: 'base', label: 'harness base', tokens: total - 1000 }, { key: 'prompt', label: 'the brief', tokens: 1000 }] });
