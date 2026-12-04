@@ -14,7 +14,7 @@ const LOG = ['log', '-1', '--format=%h %cd', '--date=short'];
 /** { version, sha, date } of the checkout at root (default: this one), as first read by this process */
 export function nornVersion(root = NORN_ROOT) {
   if (cache.has(root)) return cache.get(root);
-  let version = null, sha = null, date = null;
+  let version, sha, date;
   try { version = fs.readFileSync(path.join(root, 'engine', 'VERSION'), 'utf8').trim() || null; } catch { version = null; /* no VERSION file: the version reads unknown */ }
   try { [sha, date] = execFileSync('git', ['-C', root, ...LOG], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 10000 }).trim().split(' '); } catch { sha = date = null; /* no git or no commit: the line says "no git" */ }
   const v = { version, sha: sha || null, date: date || null }; cache.set(root, v); return v;
