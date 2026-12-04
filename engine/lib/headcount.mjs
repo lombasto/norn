@@ -4,7 +4,7 @@
 // the other homes' copies and receipts and the process sample, and hands them in; this only counts - no fs, no process, no dashboard
 // import. Its answer is /api/strip's `headcount` as it stands (SPEC-header-agents section 9): S3's table and S5's header line read it.
 // This is the display count: the dispatch cap (runs.mjs capRuns, with hbLate and its pid rule) stays the authority for what may start.
-import { BUILTIN, capsOfRun, capKey } from './executors.mjs';
+import { capsOfRun, capKey } from './executors.mjs';
 import { isLandingStage } from './usageguard.mjs';
 import { mergeWorkers } from './runs.mjs';
 import { MODE_NAMES, holdsStarts } from './pausemode.mjs';

@@ -4,6 +4,7 @@
 // time against its budget, on one shared axis), `timeChart` / `nornChart` (a zoomable time series; the <norn-chart>
 // element at the end) and `outliers` (a ranked top N + a log dot strip). Pure: data -> HTML on the palette's CSS variables (css/base.css
 // .wbars / .wcols / .wstack / .wcap / .tchart / .wout); every chart carries its numbers as text and an aria-label.
+import { exClass } from './cells.mjs';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fin = v => typeof v === 'number' && Number.isFinite(v);
 const w = (v, max) => (fin(v) && max > 0 ? Math.max(0, Math.min(100, 100 * v / max)).toFixed(1) : '0');
@@ -49,7 +50,6 @@ export function capStrip(v, { id = 'capstrip', mine = null } = {}) {
  * project, or Total) share one grid of columns; home b is a chip on the box's top edge. A number not known is a mute `?` with its reason.
  */
 const PAUSED = { checkins: 'check-ins paused', queue: 'queue held', all: 'everything paused' };
-const exCls = ex => String(ex ?? '').startsWith('codex') ? 'codex' : ex === 'agy' ? 'agy' : !ex || ['claude', 'fake'].includes(ex) ? 'claude' : 'prov';
 const allWorkers = r => (r.workers ?? 0) + (r.codex ?? 0) + (r.own ?? 0);
 const ran = r => allWorkers(r) + (r.merge ?? 0);
 const atMax = r => fin(r.ceiling) && r.workers >= r.ceiling;
@@ -68,7 +68,7 @@ const poolEntries = n => {
   const out = [];
   if (fin(n.workers?.cap) || (n.workers?.n ?? 0) > 0) out.push({ cls: 'claude', label: 'Claude', n: n.workers?.n ?? 0, cap: n.workers?.cap ?? null });
   if ((fin(n.codex?.cap) && n.codex.cap > 0) || (n.codex?.n ?? 0) > 0) out.push({ cls: 'codex', label: 'Codex', n: n.codex?.n ?? 0, cap: n.codex?.cap ?? null });
-  for (const x of n.own ?? []) if ((fin(x.cap) && x.cap > 0) || (x.n ?? 0) > 0) out.push({ cls: exCls(x.name), label: x.name === 'agy' ? 'Antigravity' : x.name, n: x.n ?? 0, cap: x.cap ?? null });
+  for (const x of n.own ?? []) if ((fin(x.cap) && x.cap > 0) || (x.n ?? 0) > 0) out.push({ cls: exClass(x.name), label: x.name === 'agy' ? 'Antigravity' : x.name, n: x.n ?? 0, cap: x.cap ?? null });
   return out;
 };
 const totalPool = n => {
@@ -95,7 +95,7 @@ const modelChips = r => {
     return `<span class="wmods">${r.models.map(m => {
       const mod = m.model && m.executor && String(m.model).startsWith(m.executor + '-') ? String(m.model).slice(m.executor.length + 1) : m.model;
       const lbl = [m.executor, mod].filter(Boolean).join(' ');
-      return `<span class="chip ${exCls(m.executor)}">${esc(lbl)}${m.n > 1 ? ` ×${m.n}` : ''}</span>`;
+      return `<span class="chip ${exClass(m.executor)}">${esc(lbl)}${m.n > 1 ? ` ×${m.n}` : ''}</span>`;
     }).join('')}</span>`;
   }
   const out = [];

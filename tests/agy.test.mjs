@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ADAPTERS, adapterFor, capsOf, capsMatrix } from '../engine/lib/harness/index.mjs';
+import { adapterFor, capsOf, capsMatrix } from '../engine/lib/harness/index.mjs';
 import { parseModels, parseOutput, finalText, streamEvents } from '../engine/lib/harness/agy.mjs';
 import { PROMPT_ARG_MAX } from '../engine/lib/harness/common.mjs';
 import { BUILTIN, executorInfo, limitPatterns, authPatterns } from '../engine/lib/executors.mjs';
@@ -151,10 +151,10 @@ test('agy models: parseModels groups Gemini effort slugs, keeps non-Gemini verba
 });
 
 test('discovery, MCP install, launch args, policy settings, agentsTree, cost and process tracking', () => {
-  const files = new Set(['C:/bin/git.exe', 'C:/bin/claude.exe', 'C:/Users/u/AppData/Local/agy/bin/agy.exe'].map(p => p.toLowerCase()));
+  const files = new Set(['C:/bin/git.exe', 'C:/bin/claude.exe', 'C:/h/u/AppData/Local/agy/bin/agy.exe'].map(p => p.toLowerCase()));
   const vfs = { isFile: p => files.has(p.replace(/\\/g, '/').toLowerCase()), listDir: () => [], mtimeMs: () => 0, readText: () => '' };
-  const d = discover({ platform: 'win32', home: 'C:\\Users\\u', env: { PATH: 'C:\\bin', LOCALAPPDATA: 'C:\\Users\\u\\AppData\\Local' }, fs: vfs, execPath: 'C:/node.exe', nodeVersion: '22.0.0', probe: () => '1.5.24' });
-  assert.equal(d.agy.exe, 'C:/Users/u/AppData/Local/agy/bin/agy.exe');
+  const d = discover({ platform: 'win32', home: 'C:\\h\\u', env: { PATH: 'C:\\bin', LOCALAPPDATA: 'C:\\h\\u\\AppData\\Local' }, fs: vfs, execPath: 'C:/node.exe', nodeVersion: '22.0.0', probe: () => '1.5.24' });
+  assert.equal(d.agy.exe, 'C:/h/u/AppData/Local/agy/bin/agy.exe');
   assert.equal(d.agy.version, '1.5.24');
   assert.equal(d.agy.optional, true);
 

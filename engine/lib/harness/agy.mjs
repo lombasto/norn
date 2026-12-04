@@ -9,7 +9,6 @@ const caps = { modes: ['write', 'read-only'], resume: true, mcp: 'config', outpu
 
 const EFFORT_SUFFIX = /-(low|medium|high|xhigh|max)$/;
 const EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
-const num = v => (Number.isFinite(v) ? v : null);
 
 /**
  * o: { exe, promptText | brief/worktree/notes/resumes, model, effort, resumeSid, worktree, addDirs, readonly | mode, mcp, profile }
@@ -95,9 +94,9 @@ export function finalText(text) {
 
 const totalTokens = u => {
   if (!u || typeof u !== 'object') return null;
-  const inp = num(u.input_tokens), out = num(u.output_tokens), cr = num(u.cache_read_tokens), th = num(u.thinking_tokens);
-  if (inp === null && out === null && cr === null && th === null) return num(u.total_tokens);
-  return (inp || 0) + (out || 0) + (cr || 0) + (th || 0);
+  const parts = [u.input_tokens, u.output_tokens, u.cache_read_tokens, u.thinking_tokens].filter(Number.isFinite);
+  if (!parts.length) return Number.isFinite(u.total_tokens) ? u.total_tokens : null;
+  return parts.reduce((a, b) => a + b, 0);
 };
 
 /** Normalized: { session_id, model, is_error, usage { input, cache_read, cache_write, output, total }, cost_usd }. */
@@ -110,7 +109,7 @@ function parse(text) {
     session_id: result?.conversation_id ?? init?.conversation_id ?? null,
     model: init?.model ?? null,
     is_error: status ? status.toUpperCase() !== 'SUCCESS' : null,
-    usage: u ? { input: num(u.input_tokens), cache_read: num(u.cache_read_tokens), cache_write: null, output: num(u.output_tokens), total: totalTokens(u) } : null,
+    usage: u ? { input: Number.isFinite(u.input_tokens) ? u.input_tokens : null, cache_read: Number.isFinite(u.cache_read_tokens) ? u.cache_read_tokens : null, cache_write: null, output: Number.isFinite(u.output_tokens) ? u.output_tokens : null, total: totalTokens(u) } : null,
     cost_usd: null,
   };
 }
@@ -178,7 +177,7 @@ export function streamEvents(text) {
   return [];
 }
 
-/** Live feed: tail the run's NDJSON stream (d.final) directly; fall back to d.log before final exists. */
+/** Live feed: tail the run's NDJSON stream (d.final) directly, or d.log before d.final is written. */
 async function feed(run, cursor, env = {}) {
   const d = run.data || {};
   if (d.final && await existsA(d.final)) return feedFiles([['stream', d.final]], cursor, streamEvents, env);

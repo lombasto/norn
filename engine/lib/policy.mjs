@@ -301,7 +301,7 @@ export const SECTIONS=[
     {id:'claude',label:'Claude workers',help:'Claude worker lanes alive at once (norn run refuses past the cap).'},
     {id:'capacity',label:'Capacity',help:'How the Claude worker pool is split between the projects: a reserve each project keeps while it has queued work, and a ceiling.'},
     {id:'codex',label:'Codex runs',help:'Concurrent Codex runs; codex-astra + codex-sol fit inside the total.'},
-    {id:'agy',label:'Antigravity runs',help:'Concurrent Antigravity CLI (agy) runs.'},
+    {id:'antigravity',label:'Antigravity runs',help:'Concurrent Antigravity CLI (agy) runs.'},
     {id:'helpers',label:'Own-account executors & helpers',help:'Own-account executors (configured in project.json) and norn delegate helpers.'}]},
   {id:'executors',label:'Executors & models',help:'Who does which kind of work, with which model and effort.',subs:[
     {id:'routing',label:'Work-class routing',help:'One line per work class: executor, model, effort (blank = the executor default). A run started with the class takes the model and effort of its line; --model / --effort on the launch win.',inline:true,
@@ -348,7 +348,7 @@ export const SECTION_RULES=[
   [/^(max_claude_workers|merge_workers|policy.dispatch_window.max|policy.fill.merge_reserve|policy.merge.(?:backlog_max|review)|policy.pr.(?:stuck_h|auto_merge|check_wait_min))$/,'workers/claude'],   // MERGE-FIRST: slots kept of the worker caps; the backlog that holds new lanes; merge-slot: the merge workers; hand-landing: the controller's review before landing sits beside auto-merge
   [/^project_workers\./,'workers/capacity'],
   [/^max_(codex|astra|sol)$/,'workers/codex'],
-  [/^max_agy$/,'workers/agy'],
+  [/^max_agy$/,'workers/antigravity'],
   [/^(max_[a-z0-9_-]+|policy\.delegate\.max_per_parent|policy\.ask\.max_per_day)$/,'workers/helpers'],
   [/^policy\.executors\.([a-z_]+)\.(executor|model|effort)$/,'executors/routing/$1'],
   [/^(claude_model|claude_effort|codex_astra_effort|codex_sol_effort|agy_model|agy_effort)$/,'executors/defaults'],
