@@ -36,6 +36,9 @@ test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not
     await new Promise(r => setTimeout(r, 50)); t += MIN;
     assert.deepEqual(loopBreach(sw.evaluate()), [], '90 ms: no loop breach');
     assert.equal((await f.get('/api/strip?project=kestrel')).data.speed.state, 'ok');
+    // the 90 ms block leaves loop_over's window: on a loaded runner it measures over loop_over_ms, and its over count plus the 300 ms
+    // block's summed past loop_over_n (CI 47241142154: loop_over 4), so the 300 ms evaluation decides on its own block
+    t += BUDGETS.process.loop_over_h * H;
 
     assert.equal((await f.get('/api/test/block?ms=300')).status, 200);
     await new Promise(r => setTimeout(r, 50)); t += MIN;

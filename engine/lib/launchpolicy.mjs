@@ -4,17 +4,21 @@
 // --effort, --agent, --class) stays as given. settings-models S8 (Q-a-113): a launch with a work class and no --model / --effort takes
 // the class's routing row (policy.executors.<class>: rowFor), at dispatch and again at fill.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { loadProject } from './config.mjs';
 import { withDefaults, merged, laneMatch, WORK_CLASSES } from './policy.mjs';
 import { isTyped, agentFiles } from './executors.mjs';
 import { defaultModel, modelInfo, codexModels, BUILT_IN } from './models.mjs';
 import { frontOf } from './instrchecks.mjs';
+import { readJsonS as readJson } from './fsnap.mjs';
 
 // ---------- lean launch profiles (policy.launch: { roles: { worker | merge | checkin | chat: name }, profiles: { name: overrides } }) ----------
 // harness-agnostic switches; each adapter maps them to its flags (profileArgs) or states a gap (profileGap)
-//   mcp: 'all' (default) | 'norn' (only Norn's own server) | 'none';  user_setup: false = the user-level settings (plugins, their hooks
-//   and skills; ~/.claude/skills stay) not loaded;  skills: false = no skills;  dynamic_prompt: false = cwd / git status out of the system
+//   mcp: 'all' (default) | 'norn' (only Norn's own server) | 'none';  user_setup: false = the user setup not loaded (plugins with their
+//   hooks, skills and agents, ~/.claude/skills and agents, the account-synced skills, the organisation's plugins: Claude Code 2.1.334,
+//   context-breakdown probe P4; on 2.1.314 ~/.claude/skills still loaded);  skills: false = no skills;  dynamic_prompt: false = cwd / git status out of the system
 //   prompt (cache reuse across runs);  tools / disallowed_tools: [names].  Never bare (it never reads the OAuth login).
 // lean = the calibration's best (NOTES, 2026-11-13, haiku, Claude Code 2.1.314: 46.6k -> 20.5k turn 1): skills KEPT - switching them off
 // grows the Artifact / Workflow tool schemas by ~10k (48.1k) - and the harness tools no Norn role uses dropped.
@@ -29,16 +33,103 @@ export const PROFILE_ROLES = ['worker', 'merge', 'checkin', 'chat'];
 // only under a lean or named profile - the full profile stays byte-same with a launch without one. A profile that sets mcp itself
 // ('all' included) wins; a check-in or the chat keeps the profile's default.
 const STRICT_MCP_ROLES = ['worker', 'merge'];
-/** the launch profile of a role under a project's policy: { name, ...switches } ("full" = today's launch; lean / named: strict MCP for workers) */
-export function profileOf(policy, role) {
-  const L = policy?.launch || {}, name = L.roles?.[role] ?? L.default ?? 'full';
-  return { name, ...(name !== 'full' && STRICT_MCP_ROLES.includes(role) ? { mcp: 'none' } : {}), ...(PROFILE_DEFAULTS[name] || {}), ...(L.profiles?.[name] || {}) };
+// context-breakdown S4 (PLAN 4.2): switches finer than a profile, each a harness-agnostic key the adapter maps (claude.mjs profileArgs /
+// profileSettings; the others' profileGap). policy.launch.items.<role>: tools_off, agent_types_off, skills (false), skills_off, plugins
+// (the only plugins the role loads), agents (user agents passed inline); claude_md_excludes: every role; lanes.<glob>: what a lane's runs
+// get in addition (mcp_servers, plugins, skills, tools, agents), as the brief's Needs: line (PLAN 4.4). An addition wins over an off-list.
+// A project without these keys gets the profile of before them, key for key (the golden test in tests/launch-args.test.mjs).
+const uniq = a => [...new Set(a.map(String))];
+const NEED_KINDS = { plugin: 'plugins', skill: 'skills', agent: 'agents', tool: 'tools', mcp: 'mcp' };
+/** the brief's `Needs: plugin <id>, skill <name>, agent <name>, tool <name>, mcp <server>` line -> { plugins, skills, agents, tools, mcp, bad? } or null (no line) */
+export function needsOf(text) {
+  const m = String(text ?? '').match(/^\s*(?:[-*]\s+)?Needs:[ \t]*(.*?)\s*$/m);
+  if (!m) return null;
+  const out = { plugins: [], skills: [], agents: [], tools: [], mcp: [] }, bad = [];
+  for (const part of m[1].split(',').map(s => s.trim()).filter(s => s && !/^none$/i.test(s))) {
+    const [kind, name, ...rest] = part.replace(/`/g, '').split(/\s+/), k = NEED_KINDS[String(kind).toLowerCase()];
+    if (k && name && !rest.length) out[k].push(name); else bad.push(part);
+  }
+  return bad.length ? { ...out, bad } : out;
 }
-/** the MCP servers a lane's run may load, by name: policy.launch.mcp_servers (every lane) + launch.lane_mcp_servers { <lane glob>: [names] } */
+/** needsOf of a brief file (none, '-' or unreadable: null) */
+export const briefNeeds = brief => { if (!brief || brief === '-') return null; try { return needsOf(fs.readFileSync(brief, 'utf8')); } catch { return null; } };   // no brief file to read: no Needs: (the brief's own check refuses a missing one)
+/** what policy.launch.lanes (every glob matching the lane) and the brief's Needs: add to a lane's runs -> { plugins, skills, tools, agents } */
+function addsOf(L, lane, needs) {
+  const hit = Object.entries(L.lanes || {}).filter(([g]) => laneMatch([g], lane)).map(([, v]) => v || {});
+  return Object.fromEntries(['plugins', 'skills', 'tools', 'agents'].map(k => [k, uniq([...hit.flatMap(v => v[k] || []), ...(needs?.[k] || [])])]));
+}
+/**
+ * The plugins and user agents of a profile made concrete on this PC (claudeDir: the Claude config dir). Without the user setup each
+ * plugin rides --plugin-dir <install path> (plugins/installed_plugins.json) and each user agent inline (agentDef); with it, `plugins`
+ * (the only ones the role loads) turns every other user-enabled plugin off and an added one on (enabledPlugins). Not on this PC:
+ * plugins_missing / agents_missing, never guessed.
+ */
+function onThisPc(p, claudeDir) {
+  const ids = p.plugins || p.plugins_add || [], names = p.agents_add || [];
+  if (!ids.length && !Array.isArray(p.plugins) && !names.length) return p;
+  const out = { ...p }, cfg = claudeDir || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  const installed = readJson(path.join(cfg, 'plugins', 'installed_plugins.json'))?.plugins || {}, missing = ids.filter(id => !installed[id]?.[0]?.installPath);
+  if (p.user_setup === false) { const dirs = ids.filter(id => !missing.includes(id)).map(id => installed[id][0].installPath.replace(/\\/g, '/')); if (dirs.length) out.plugin_dirs = dirs; }
+  else {
+    const on = Object.entries(readJson(path.join(cfg, 'settings.json'))?.enabledPlugins || {}).filter(([, v]) => v).map(([k]) => k);
+    const en = { ...(Array.isArray(p.plugins) ? Object.fromEntries(on.filter(id => !ids.includes(id)).map(id => [id, false])) : {}),
+      ...Object.fromEntries(ids.filter(id => !missing.includes(id) && !on.includes(id)).map(id => [id, true])) };
+    if (Object.keys(en).length) out.plugins_enabled = en;
+  }
+  if (missing.length) out.plugins_missing = missing;
+  if (names.length && p.user_setup === false) {
+    const defs = names.map(n => [n, agentDef(path.join(cfg, 'agents', `${n}.md`))]), gone = defs.filter(([, d]) => !d).map(([n]) => n);
+    if (defs.length > gone.length) out.agents = { ...(p.agents || {}), ...Object.fromEntries(defs.filter(([, d]) => d)) };
+    if (gone.length) out.agents_missing = gone;
+  }
+  return out;
+}
+/**
+ * The launch profile of a role under a project's policy: { name, ...switches } ("full" = today's launch; lean / named: strict MCP for
+ * workers). In order: the profile's defaults, the project's override of it, the role's items, what the lane adds (policy.launch.lanes,
+ * o.needs: the brief's Needs:). o: { lane, needs, claudeDir (plugins / user agents are read there; default the user's config dir) }
+ */
+export function profileOf(policy, role, { lane, needs, claudeDir } = {}) {
+  const L = policy?.launch || {}, name = L.roles?.[role] ?? L.default ?? 'full';
+  const p = { name, ...(name !== 'full' && STRICT_MCP_ROLES.includes(role) ? { mcp: 'none' } : {}), ...(PROFILE_DEFAULTS[name] || {}), ...(L.profiles?.[name] || {}) };
+  const it = L.items?.[role] || {}, add = addsOf(L, lane, needs), minus = (a, b) => uniq(a || []).filter(x => !b.includes(x));
+  if (it.tools_off?.length || add.tools.length) {
+    const off = minus([...(p.disallowed_tools || []), ...(it.tools_off || [])], add.tools);
+    if (off.length) p.disallowed_tools = off; else delete p.disallowed_tools;
+  }
+  if (add.tools.length && Array.isArray(p.tools)) p.tools = uniq([...p.tools, ...add.tools]);
+  const types = minus(it.agent_types_off, add.agents); if (types.length) p.agent_types_off = types;
+  if (it.skills === false) p.skills = false;
+  if (add.skills.length && p.skills === false) delete p.skills;   // a skill the lane needs brings the skills back
+  const sk = minus(it.skills_off, add.skills); if (sk.length) p.skills_off = sk;
+  if (Array.isArray(it.plugins)) p.plugins = uniq([...it.plugins, ...add.plugins]); else if (add.plugins.length) p.plugins_add = add.plugins;
+  const ag = uniq([...(it.agents || []), ...add.agents]); if (ag.length) p.agents_add = ag;
+  if (L.claude_md_excludes?.length) p.claude_md_excludes = uniq(L.claude_md_excludes);
+  const asked = needs && Object.fromEntries(Object.entries(needs).filter(([k, v]) => k !== 'bad' && v.length));
+  if (asked && Object.keys(asked).length) p.needs = asked;   // the run record's launch_needs
+  return onThisPc(p, claudeDir);
+}
+/** the MCP servers a lane's run may load, by name: policy.launch.mcp_servers (every lane) + launch.lanes.<lane glob>.mcp_servers */
 export function mcpServersOf(policy, lane) {
   const L = policy?.launch || {};
-  const byLane = Object.entries(L.lane_mcp_servers || {}).filter(([g]) => laneMatch([g], lane)).flatMap(([, v]) => v);
+  const byLane = Object.entries(L.lanes || {}).filter(([g]) => laneMatch([g], lane)).flatMap(([, v]) => v?.mcp_servers || []);
   return [...new Set([...(L.mcp_servers || []), ...byLane].map(String))];
+}
+/** null = the brief's Needs: may launch, else the refusal. An MCP server starts processes on this PC: a worker loads one only when the
+ *  project or its lane names it (proc-hygiene 4, DEC-30), so a Needs: mcp the policy does not cover is refused before the run starts. */
+export function needsRefusal(needs, policy, lane) {
+  if (needs?.bad?.length) return `Needs: ${needs.bad.join(', ')}: want <kind> <name>, kinds plugin | skill | agent | tool | mcp`;
+  const ok = mcpServersOf(policy, lane), no = (needs?.mcp || []).filter(m => !ok.includes(m));
+  return no.length ? `Needs: mcp ${no.join(', ')}: the policy names no such MCP server for lane ${lane} (an MCP server starts processes on this PC) - `
+    + `allow it with policy.launch.lanes ${JSON.stringify({ [lane]: { mcp_servers: no } })} in project.json` : null;
+}
+/** launch_sig: a short hash of a launch's resolved switches (the profile and the memory switch; MCP servers and inline agents by name):
+ *  the runs of one signature launched alike (PLAN 4.5 "since the change") */
+export function launchSig(profile, memory) {
+  const { needs, mcp_servers: mcp, agents, ...p } = profile || {};
+  const canon = v => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v);
+  const s = canon({ ...p, name: p.name || 'full', memory: memory === 'off' ? 'off' : 'on', ...(mcp ? { mcp_servers: Object.keys(mcp) } : {}), ...(agents ? { agents: Object.keys(agents) } : {}) });
+  return crypto.createHash('sha256').update(JSON.stringify(s)).digest('hex').slice(0, 10);
 }
 /** each named server's definition from the owner's Claude config (<config dir>/.claude.json or the one beside it, then the worktree's
  *  .mcp.json) -> { found: { name: def }, missing: [names] } */
@@ -76,7 +167,7 @@ export function inlineAgent(profile, agent, { claudeDir, worktree } = {}) {
   if (!profile || profile.user_setup !== false || !agent) return profile;
   if (worktree && fs.existsSync(path.join(worktree, '.claude', 'agents', `${agent}.md`))) return profile;
   const def = claudeDir ? agentDef(path.join(claudeDir, 'agents', `${agent}.md`)) : null;
-  return def ? { ...profile, agents: { [agent]: def } } : profile;
+  return def ? { ...profile, agents: { ...(profile.agents || {}), [agent]: def } } : profile;
 }
 
 /**
@@ -107,18 +198,19 @@ export function rowFor(pol, cls, executor, project) {
   return fits ? { model: e.model || '', effort: e.effort || '' } : null;
 }
 
-/** the parts the fill resolves again, in record order */
+/** the parts the fill resolves again, in record order (profile: with the role's items, the lane's additions and the brief's Needs:) */
 export const FILL_PARTS = ['memory', 'profile', 'model', 'effort', 'agent', 'class'];
 /** the flags that win over the policy (flag name -> spec key) */
 const EXPLICIT = { model: 'model', effort: 'effort', agent: 'agent', class: 'cls' };
 
 /**
  * The policy-derived launch parts of executor `executor` on `lane` under project `project` (loadProject) + `budget` (budget.json),
- * explicit = { model?, effort?, agent?, class? } (the command line). -> { profile, memory, env, model, effort, agent, cls, fromRow, workPolicy, provider }
+ * explicit = { model?, effort?, agent?, class? } (the command line), brief = the brief file (its Needs: line). -> { profile, memory, env, model,
+ * effort, agent, cls, fromRow, workPolicy, provider, refusal (the brief's Needs: refused: needsRefusal; null = none) }
  * model / effort: the flag, else the class's routing row (rowFor), else the executor's own, else the default. fromRow = { class, parts }
  * names what the row gave (undefined = nothing: the start record's from_row).
  */
-export function launchParts({ project, budget = {}, executor, lane, explicit = {}, claudeDir, worktree }) {
+export function launchParts({ project, budget = {}, executor, lane, explicit = {}, claudeDir, worktree, brief }) {
   const xc = project?.executors?.[executor] || {};
   const pol = withDefaults(merged(budget, project?.policy)).policy;   // META-TEND P2: the class table the launcher stamps from (workclass.mjs)
   // a typed executor (claude-compatible / openai-compatible / cli): data only; its model / effort / exe come from the entry
@@ -127,7 +219,8 @@ export function launchParts({ project, budget = {}, executor, lane, explicit = {
   const defEffort = { claude: budget.claude_effort || 'medium', 'codex-sol': budget.codex_sol_effort || 'medium', 'codex-astra': budget.codex_astra_effort || 'medium', fake: '-' }[executor]
     ?? (prov ? prov.effort || 'medium' : undefined);
   const role = roleOfSpec({ lane }), agent = explicit.agent || xc.agent, memory = memoryOf(project?.policy, role);
-  let profile = profileOf(project?.policy, role);
+  const needs = briefNeeds(brief);
+  let profile = profileOf(project?.policy, role, { lane, needs, claudeDir });
   const names = profile.mcp === 'all' ? [] : mcpServersOf(project?.policy, lane);   // proc-hygiene (4): the named servers ride strict
   if (names.length) { const { found, missing } = mcpDefs(names, { claudeDir, worktree }); profile = { ...profile, mcp_servers: found, ...(missing.length ? { mcp_missing: missing } : {}) }; }
   const row = rowFor(pol, explicit.class, executor, project) || {}, rowParts = ['model', 'effort'].filter(k => !explicit[k] && row[k]);
@@ -136,7 +229,7 @@ export function launchParts({ project, budget = {}, executor, lane, explicit = {
     memory, env: memoryEnv(xc.env, memory),   // META-PRACTICE-P1: auto memory per role
     agent, model: explicit.model || row.model || xc.model || defaultModel(executor, { project, budget }).model, effort: explicit.effort || row.effort || xc.effort || defEffort, cls: explicit.class,
     fromRow: rowParts.length ? { class: explicit.class, parts: rowParts } : undefined,   // always a key: a fill overwrites the queue-time source
-    workPolicy: { executors: pol.executors, critical_lanes: pol.critical_lanes }, provider: prov,
+    workPolicy: { executors: pol.executors, critical_lanes: pol.critical_lanes }, provider: prov, refusal: needsRefusal(needs, project?.policy, lane),
   };
 }
 
@@ -155,8 +248,9 @@ export function resolveAtFill(spec) {
   const r = spec.refill;
   if (!r) return { spec, at_fill: null };
   const project = loadProject(r.project_file, r.meta ? { meta: r.meta } : {});
-  const p = launchParts({ project, budget: spec.budget || {}, executor: spec.executor, lane: spec.lane, explicit: r.explicit || {}, claudeDir: r.claude_dir, worktree: spec.worktree });
-  const { provider, ...parts } = p;
+  const p = launchParts({ project, budget: spec.budget || {}, executor: spec.executor, lane: spec.lane, explicit: r.explicit || {}, claudeDir: r.claude_dir, worktree: spec.worktree, brief: spec.brief });
+  const { provider, refusal, ...parts } = p;
+  if (refusal) throw new Error(refusal);
   if (spec.provider && !provider) throw new Error(`executor ${spec.executor} is no longer a typed executor in ${project.file}`);
   const bf = spec.budget_file;
   return {

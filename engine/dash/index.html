@@ -28,6 +28,7 @@
     <button id="pause" aria-expanded="false" aria-controls="pause-pop">Pause &#9662;</button><button id="tick">Run tick now</button></fieldset>
   <div id="pause-pop" class="ppop" hidden aria-label="Pause"></div>
   <a id="tab-settings" class="cog" href="?tab=settings" data-tab="settings" title="Settings" aria-label="Settings"></a>
+  <span id="nver" class="nver" hidden></span>
 </header>
 <nav class="pagebar" id="tabs" aria-label="Pages"></nav>
 <div class="sstrip" id="status-strip" aria-label="Status"></div>
@@ -94,7 +95,7 @@ const laneTypeQs = v => v || null;
 import { initLook, setLook, setTheme, setQuiet, look, ground, assetImg, assetUrl, motion } from '/norn/look.mjs';
 import { badgeCount, badgeLabel, bestAction, orcLine, mayAppear, logAppearance, stillOnly, createStage, avoidRects } from '/norn/orc.mjs';
 import { createScheduler } from '/norn/motion.mjs';
-import { routeTab, renderBar, renderMore, renderStatus, renderCog, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
+import { routeTab, renderBar, renderMore, renderStatus, renderCog, renderVersion, checkinStatus, keysOf, refetchFor } from '/shell.mjs';
 import { workersBox, listOpts, listKey } from '/widgets.mjs';
 import { renderThread, pickProject, threadOnly, slashMenu, HOME_FILTERS, sendKey, sendingRow, createPost, reloadHold, newerLine, reloadBtn } from '/home.mjs';
 // META-CI-WORKCLASS R2 (DEC-332): body.dataset.step = the last boot / render() step reached (a test timeout names where ready stalled)
@@ -153,7 +154,7 @@ async function header(g = get) {
   pauseWords(); paintWorkers();
   const want = S.project, ov = await g(`/api/strip?project=${encodeURIComponent(want)}`);
   if (want !== S.project) return null;
-  S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; S.at = Date.now(); pausePaint(); paintStrip(); paintNav(); paintStripCards();
+  S.needs = needsCount(ov); S.usage = ov.usage ?? null; S.pause = ov.pause; S.ov = ov; S.at = Date.now(); pausePaint(); paintStrip(); paintNav(); paintStripCards(); $('#nver').outerHTML = renderVersion(ov.version);
   document.title = pageTitle(S.needs, S.project, look());
   $('#status').innerHTML = checkinStatus(ov, { live: S.live, remote: REMOTE?.name }); $('#status').title = $('#status').textContent; paintWorkers(); setHomeNames(ov.home_names ?? {}); setModelAliases(ov.model_aliases ?? {});
   $('#tick').disabled = $('#tick').disabled || !!ov.pause?.checkins || ov.checkin_locked;

@@ -5,7 +5,7 @@
 // Sandbox only: pure renders, the shared dash fixture (temp dirs, no real ~/.claude) and a private headless browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CONTEXT_SUBS, contextNumbers, standingRows, INS_PARTS, measuredRows, fileAdvice, insSummary, insPart, pctOf, switchDrops } from '../engine/dash/insparts.mjs';
+import { CONTEXT_SUBS, INS_CAPS, contextNumbers, standingRows, INS_PARTS, measuredRows, fileAdvice, insSummary, insPart, pctOf, switchDrops } from '../engine/dash/insparts.mjs';
 import { ctxView, filesOf, tk } from '../engine/dash/pages/context.mjs';
 import { TABS, ONE_PROJECT, renderTab, loadTab, loadParts, partsKey } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
@@ -242,10 +242,14 @@ test('S2: a chip per launch profile (N fresh, resumed apart, median; the current
 });
 
 test('S2: the first answer carries no item (categories + counts) and stays under 100 KB; the items part of one role is capped at 300 and under 100 KB', () => {
-  const many = (part, kind, pre, n, t) => Array.from({ length: n }, (_, i) => it(part, kind, `${pre}-${String(i).padStart(3, '0')}-made-up-name-that-is-rather-long`, t, 'plugin made-up-plugin@made-up-market', 117));
+  const many = (part, kind, pre, n, t) => Array.from({ length: n }, (_, i) => it(part, kind, `${pre}-${String(i).padStart(3, '0')}-made-up-name-that-is-rather-long`, t, 'plugin made-up-plugin@made-up-market', 117))
+    .map(x => ({ ...x, called_in: 3, calls: 12, cells: { lean: [90, 2, 9], full: [20, 1, 3], none: [7, 0, 0] } }));   // S3: the use columns per cell
   const items = [...many('base', 'tool', 'Fake', 40, 600), ...many('skills', 'skill', 'fake-skill', 160, 130), ...many('mcp', 'deferred tool', 'mcp__madeup__tool', 180, 250), ...many('agents', 'agent type', 'fake-agent', 20, 130)];
   const split = { run: 'RUN-x-9', total: 60000, parts: ['base', 'skills', 'mcp', 'agents'].map(k => ({ key: k, label: k, ours: k !== 'base', tokens: 15000, items: items.filter(x => x.part === k) })) };
-  const roleItems = { runs: 400, n: items.length, items };
+  // S3: every cell lists 150 never-called items (the part keeps the first INS_CAPS.unused of each list, biggest first)
+  const never = items.slice(0, 150).map(({ kind, name, source, tokens }) => ({ kind, name, source, tokens, loaded_in: 90 })), rarely = never.map(x => ({ ...x, called_in: 1, calls: 2 }));
+  const cell = profile => ({ profile, runs: 90, never_tokens: 12000, share: 0.2, usd_week: 12.34, rate_1k_week: 1.234, standing_usd_week: 99.5, never, rarely });
+  const roleItems = { runs: 400, n: items.length, items, use: { runs: 117, never_tokens: 12000, share: 0.2, usd_week: 30.1, cells: [cell('lean'), cell('full'), cell('none')] } };
   const s = summary(), v = { ...s, rows: ROWS, hints: [], suggest: [], findings: [], rules: { rules: [] },
     measured: { ...s.measured, parts: { chat: split, checkin: split, worker: split, merge: split }, items: { chat: roleItems, checkin: roleItems, worker: roleItems, merge: roleItems } } };
   const sum = insSummary(v);
@@ -255,8 +259,46 @@ test('S2: the first answer carries no item (categories + counts) and stays under
   assert.ok(kb < 100, `the summary answer is ${kb.toFixed(1)} KB (budget 100 KB)`);
   const part = insPart(v, 'items', { role: 'worker' });
   assert.equal(part.items_worker.items.length, 300); assert.equal(part.items_worker.n, 400); assert.equal(part.items_worker.runs, 400);
+  assert.deepEqual(part.items_worker.use.cells.map(c => [c.never.length, c.never_n, c.rarely.length, c.rarely_n]), Array(3).fill([INS_CAPS.unused, 150, INS_CAPS.unused, 150]));
   const pk = Buffer.byteLength(JSON.stringify(part)) / 1024;
   assert.ok(pk < 100, `the items part is ${pk.toFixed(1)} KB at 300 items (budget 100 KB)`);
-  assert.deepEqual(insPart(v, 'items', { role: 'nobody' }), { items_nobody: { role: 'nobody', runs: 0, n: 0, items: [] } });
+  assert.deepEqual(insPart(v, 'items', { role: 'nobody' }), { items_nobody: { role: 'nobody', runs: 0, n: 0, items: [], use: null } });
   assert.ok(INS_PARTS.includes('items'));
+});
+
+// context-breakdown S3: the use columns (called in K · C calls) on each item; the standing table's never-called columns (per run, share of
+// turn 1, $ per week) from the first answer; the card "Loaded, never called" per role and launch profile from the role's items part, the
+// rarely called items listed apart and not counted; no button yet
+test('S3: items show called in K and their calls; the standing table carries never-called per run and $ per week; the card "Loaded, never called" lists never and rarely apart, no button', () => {
+  const s = summary(), sp = itemsSplit();
+  const roles = s.measured.roles.map(r => (r.key === 'worker' ? { ...r, never: { runs: 6, never_tokens: 6500, share: 0.2438, usd_week: 25.5 } } : r));
+  const measured = { ...s.measured, roles, parts: { ...s.measured.parts, worker: sp } };
+  const use = { runs: 6, never_tokens: 6500, share: 0.2438, usd_week: 25.5, cells: [
+    { profile: 'lean', runs: 4, never_tokens: 2000, share: 0.1, usd_week: 10, rate_1k_week: 5, standing_usd_week: 100,
+      never: [{ kind: 'tool', name: 'Skill', source: 'built-in', tokens: 1000, loaded_in: 4 }, { kind: 'skill', name: 'fake-skill-one', source: 'user', tokens: 500, loaded_in: 3 }],
+      rarely: [{ kind: 'tool', name: 'Wobble', source: 'built-in', tokens: 3000, loaded_in: 4, called_in: 1, calls: 2 }] },
+    { profile: 'full', runs: 2, never_tokens: 15500, share: 0.3875, usd_week: 15.5, rate_1k_week: 1, standing_usd_week: 40, never: [], rarely: [] }] };
+  const items = ITEMS.map(x => (x.kind === 'prompt part' ? { ...x, called_in: null, calls: null } : { ...x, called_in: x.name === 'Gizmo' ? 2 : 0, calls: x.name === 'Gizmo' ? 7 : 0 }));
+  const html = renderTab('context', { ...s, measured, items_worker: { role: 'worker', runs: 3, n: items.length, items, use }, sub: 'role', parts_loading: false });
+  assert.match(html, /data-item="Gizmo"><span class="ctxname">Gizmo<\/span> <span class="mute">built-in · ~2\.0k · 20 % · loaded in 3 of 3 · called in 2 · 7 calls<\/span>/);
+  assert.match(html, /data-item="Skill"><span class="ctxname">Skill<\/span> <span class="mute">built-in · ~900 · 9 % · loaded in 3 of 3 · called in 0<\/span>/);
+  assert.match(html, /data-item="system prompt"><span class="ctxname">system prompt<\/span> <span class="mute">harness · ~2\.5k · 25 % · loaded in 3 of 3<\/span>/, 'no call kind: no calls');
+  // the standing table: two columns, from the summary
+  assert.match(html, /<th>never called \/ run<\/th><th>\$ \/ week<\/th>/);
+  const wrow = [...html.matchAll(/<tr class="ctxrole">[\s\S]*?<\/tr>/g)].map(m => m[0]).find(r => /<b>workers<\/b>/.test(r));
+  assert.match(wrow, /<td class="num">~6\.5k <span class="small mute">24 %<\/span><\/td><td class="num">\$25\.50<\/td>/);
+  // the card
+  const card = html.match(/<div class="tablecard" id="ctx-unused">[\s\S]*?<\/div><!--ctx-unused-->/)?.[0];
+  assert.ok(card, 'the card is drawn'); assert.match(card, /<h3>Loaded, never called/);
+  assert.doesNotMatch(card, /<button|data-act=/, 'no button yet');
+  const lean = card.match(/<li data-cell="worker:lean">[\s\S]*?<\/ul><\/li>/)?.[0] ?? '';
+  assert.match(lean, /workers · lean<\/b> <span class="small mute">4 runs · never called ~2\.0k per run · 10 % of turn 1 · \$10\.00 \/ week · \$5\.000 per 1k standing tokens \/ week/);
+  assert.match(lean, /data-never="Skill">Skill <span class="mute">built-in · ~1\.0k · loaded in 4 of 4<\/span>/);
+  assert.match(lean, /data-rare="Wobble">Wobble <span class="mute">built-in · ~3\.0k · called in 1 of 4 · 2 calls<\/span>/);
+  assert.ok(lean.indexOf('Rarely called') > lean.indexOf('data-never="fake-skill-one"'), 'rarely called listed apart, after the never-called');
+  assert.match(card, /data-cell="worker:full">[\s\S]*?nothing loaded and never called/);
+  // before the part: the card waits; a role with no ended run says so
+  const wait = renderTab('context', { ...s, measured, sub: 'role', parts_loading: false });
+  assert.match(wait.match(/<div class="tablecard" id="ctx-unused">[\s\S]*?<\/div><!--ctx-unused-->/)[0], /loading \.\.\./);
+  assert.equal((html.match(/<table/g) || []).length, 1, 'the card is a list, not a second table');
 });

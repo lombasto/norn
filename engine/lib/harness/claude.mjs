@@ -49,8 +49,18 @@ export function profileArgs(p) {
   if (p.bare) throw new Error('launch profile ' + (p.name || '?') + ': never --bare (it never reads the OAuth login - a subscription session fails)');
   return [...(p.mcp === 'norn' || p.mcp === 'none' ? ['--strict-mcp-config'] : []), ...(p.user_setup === false ? ['--setting-sources', 'project,local'] : []),
     ...(p.skills === false ? ['--disable-slash-commands'] : []), ...(p.dynamic_prompt === false ? ['--exclude-dynamic-system-prompt-sections'] : []),
-    ...(p.tools ? ['--tools', p.tools.join(',')] : []), ...(p.disallowed_tools ? ['--disallowedTools', p.disallowed_tools.join(',')] : []),
+    ...(p.tools ? ['--tools', p.tools.join(',')] : []),
+    // context-breakdown S4 (PLAN 4.1): a subagent type rides the deny list as Agent(<type>) (P10: it leaves the agent list)
+    ...(p.disallowed_tools || p.agent_types_off?.length ? ['--disallowedTools', [...(p.disallowed_tools || []), ...(p.agent_types_off || []).map(t => `Agent(${t})`)].join(',')] : []),
+    ...(p.plugin_dirs || []).flatMap(d => ['--plugin-dir', d]),   // a plugin loaded without the user setup (P14)
     ...(p.agents ? ['--agents', JSON.stringify(p.agents)] : [])];   // the user-level agent inline when the user setup is off (standing.inlineAgent)
+}
+/** context-breakdown S4 (PLAN 4.1): the profile's switches that are Claude Code settings, for the launch's one --settings JSON: skills_off
+ *  -> skillOverrides off (P17, P19; a plugin's skill is not affected: P20), plugins_enabled -> enabledPlugins (P5), claude_md_excludes ->
+ *  claudeMdExcludes (P15). None set = {} (the JSON of before, byte-same). */
+export function profileSettings(p) {
+  return { ...(p?.skills_off?.length ? { skillOverrides: Object.fromEntries(p.skills_off.map(n => [n, 'off'])) } : {}),
+    ...(p?.plugins_enabled ? { enabledPlugins: p.plugins_enabled } : {}), ...(p?.claude_md_excludes?.length ? { claudeMdExcludes: p.claude_md_excludes } : {}) };
 }
 // META-GTP-MAIL delivery (a): the launcher's PostToolUse hook (--settings JSON; merged with the user's settings) - its stdout
 // (hookSpecificOutput.additionalContext) reaches the model at the next tool round; no mail = no output
@@ -59,7 +69,9 @@ export function profileArgs(p) {
 // NO_ATTRIBUTION: the owner forbids Co-Authored-By / "Generated with Claude Code" lines in commits and PRs (2026-06-22). A lean run loads no
 // user settings (launchpolicy.mjs user_setup: false), so the user's own attribution setting never reached a worker: every run says it here
 export const NO_ATTRIBUTION = { commit: '', pr: '' };
-const runSettings = o => { const m = o.mail_hook ? mailSettings(o.mail_hook) : { hooks: {} }; return { ...(o.scope ? { ...o.scope, hooks: { ...o.scope.hooks, ...m.hooks } } : m), attribution: NO_ATTRIBUTION }; };
+// context-breakdown S4: the profile's settings switches join the same JSON (one --settings per launch)
+const runSettings = o => { const m = o.mail_hook ? mailSettings(o.mail_hook) : { hooks: {} };
+  return { ...(o.scope ? { ...o.scope, hooks: { ...o.scope.hooks, ...m.hooks } } : m), attribution: NO_ATTRIBUTION, ...profileSettings(o.profile) }; };
 // hook-fast S1: not after Read / Grep / Glob - a worker's most frequent calls; their mail waits for its next other call. Claude Code
 // tests a matcher that is not a plain name list as a RegExp against the tool name (seen on 2.1.329: Read, Glob, Grep skipped, Bash hit)
 export const MAIL_MATCHER = '^(?!(?:Read|Grep|Glob)$)';
@@ -218,11 +230,13 @@ function chatCommand(o) {
   return { exe: o.exe, cwd: o.cwd, stdin: 'stream', args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--model', o.model, '--effort', o.effort, ...(o.resume ? ['--resume', o.session_id] : ['--session-id', o.session_id]),
     ...chatOwn, ...(o.system ? ['--append-system-prompt', o.system] : []),
-    ...(o.addDirs || []).flatMap(d => ['--add-dir', d]), ...chatExtra],
+    ...(o.addDirs || []).flatMap(d => ['--add-dir', d]), ...chatExtra, ...chatSettings(o.profile)],
     // a tier-2 call waits up to 30 min for the owner's tap: the CLI's MCP tool timeout must outlast it
     ...(o.mcp ? { env: { MCP_TOOL_TIMEOUT: String(CHAT_TOOL_TIMEOUT_MS) } } : {}) };
 }
 const CHAT_TOOL_TIMEOUT_MS = 35 * 60000;
+// the chat has no --settings of its own: the profile's settings switches ride one only when it sets any
+const chatSettings = p => { const s = profileSettings(p); return Object.keys(s).length ? ['--settings', JSON.stringify(s)] : []; };
 
 /**
  * Live feed: the run's transcript <projects_dir>/<proj>/<session_id>.jsonl, incremental by byte offset; a run without one
@@ -243,7 +257,7 @@ export const instructions = { family: 'claude', label: 'Claude Code', repo: ['CL
   verified: { version: '2.1.314', date: '2026-11-14', source: 'code.claude.com/docs memory (META-PRACTICE-P1 check 23: re-check on a CLI update)' } };
 
 export default {
-  family: 'claude', caps, instructions, mailHook: true, command, profileArgs, probe, models, parseModels, parse, endData, feed, chatCommand, chatEvents,
+  family: 'claude', caps, instructions, mailHook: true, command, profileArgs, profileSettings, probe, models, parseModels, parse, endData, feed, chatCommand, chatEvents,
   detect: machine => detectExe(machine?.claude?.exe),
   headless: HEADLESS_CORE + HEADLESS_HOOK_MAIL + ' Tools: Claude Code tools; Bash is Git Bash (POSIX). Never end a turn waiting for a background job (it dies with you).',
 };

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { discover, lineDates, paragraphs, statedDates, confirmations, suggest, instructionsView, applySuggestion } from '../engine/lib/instructions.mjs';
+import { discover, lineDates, paragraphs, statedDates, confirmations, instructionsView, applySuggestion, lineAges, sectionsOf } from '../engine/lib/instructions.mjs';
 import { cliPlan } from '../engine/lib/chatact.mjs';
 
 after(cleanTmp);
@@ -100,6 +100,37 @@ test('paragraph ages + STALE: older than stale_days and never confirmed, or citi
   assert.equal(P(/^Old rule/).stale, false); assert.equal(P(/^Old rule/).confirmed, true); assert.equal(P(/^Old rule/).age_days, 0);
   const bad = spawnSync(process.execPath, [META, 'instructions', 'confirm', `${cm.path}#pdeadbeef`, '--project', f.pf, '--as', 'owner'], { env, encoding: 'utf8' });
   assert.equal(bad.status, 2); assert.match(bad.stderr, /no paragraph/);
+});
+
+// doc-findings-view S1: the Docs reader colours each line number by ITS OWN line's age, not its paragraph's newest line
+test('line ages: each line its own (blame, its own stated date, its paragraph\'s confirmation), run-length coded; the scan keeps them per file', () => {
+  const repo = mkTmp('meta-lineage-'), file = path.join(repo, 'CLAUDE.md');
+  git(repo, ['init', '-q', '-b', 'main'], '2026-09-01T00:00:00Z');
+  w(file, '# T\n\nold line one\nold line two\n'); git(repo, ['add', '.'], '2026-09-01T10:00:00Z'); git(repo, ['commit', '-q', '-m', 'one'], '2026-09-01T10:00:00Z');
+  fs.appendFileSync(file, 'a new line in the same paragraph\nsaid by the owner on 2026-11-10\n'); git(repo, ['add', '.'], '2026-11-12T10:00:00Z'); git(repo, ['commit', '-q', '-m', 'two'], '2026-11-12T10:00:00Z');
+  const text = fs.readFileSync(file, 'utf8'), dates = lineDates([{ id: 'c', path: file }], { now: NOW }).get('c'), ps = paragraphs(text, dates, { now: NOW });
+  assert.equal(ps.find(p => p.line === 3).age_days, 3, 'the paragraph: one age for all four lines (its stated date)');
+  assert.deepEqual(lineAges(text, dates, ps, { now: NOW }), [[73, 4], [1, 1], [3, 1]], 'each line its own: 4 old lines (blank included), the new one, the one with its own stated date');
+  const fk = fwd(path.resolve(file)), confirms = new Map([[`${process.platform === 'win32' ? fk.toLowerCase() : fk}#${ps.find(p => p.line === 3).anchor}`, new Date(NOW).toISOString()]]);
+  const conf = lineAges(text, dates, ps, { now: NOW, confirms, file });
+  assert.deepEqual(conf, [[73, 2], [0, 4]], 'a confirmation raises its paragraph\'s lines only');
+  assert.deepEqual(lineAges('a\nb\n', null, [], { now: NOW }), [[null, 2]], 'no dates: unknown, and a final newline opens no line');
+  const f = fx(), v = instructionsView(f.p, { home: f.home, machine: f.machine, now: NOW, standing: null });
+  const cm = byName(v.rows, 'repo/CLAUDE.md'), runs = v.ages.get(cm.id);
+  assert.equal(runs.reduce((n, [, k]) => n + k, 0), fs.readFileSync(cm.path, 'utf8').replace(/\n$/, '').split('\n').length, 'the runs cover every line');
+  assert.ok(runs.some(([a]) => a === 73) && runs.some(([a]) => a === 3), 'old lines and the stated-date line keep their own ages');
+  assert.ok(!Object.keys(v).includes('ages'), 'kept beside the view, not in its JSON');
+});
+
+test('sections: a heading to the line before the next (fences and frontmatter skipped); every line in one; the per-line data stays small on 648 lines', () => {
+  const t = '---\nname: x\n---\nintro\n# One\ntext\n```\n# not a heading\n```\n## Two\n  ### Three ###\nend\n';
+  assert.deepEqual(sectionsOf(t), [{ line: 1, end: 4, depth: 0 }, { line: 5, end: 9, depth: 1 }, { line: 10, end: 10, depth: 2 }, { line: 11, end: 12, depth: 3 }]);
+  assert.deepEqual(sectionsOf('# A\nb\n#nope\n    # code'), [{ line: 1, end: 4, depth: 1 }], 'a heading on line 1: no empty preamble');
+  // the worst case for the file part: 648 lines, every one a different date, 40 sections - what S1 adds to /api/docs?part=file
+  const lines = Array.from({ length: 648 }, (_, i) => (i % 16 === 0 ? `## Section ${i / 16} with a fairly long title for its size` : `- rule line ${i} with some words`));
+  const dates = { by: 'git', dates: lines.map((_, i) => new Date(NOW - i * DAY).toISOString()) };
+  const added = JSON.stringify({ sections: sectionsOf(lines.join('\n')), ages: lineAges(lines.join('\n'), dates, [], { now: NOW }) });
+  assert.ok(Buffer.byteLength(added) < 8 * 1024, `${Buffer.byteLength(added)} bytes`);
 });
 
 test('suggest: stale, duplicated, superseded, one-role, large and lean classes ranked by ~tokens saved per day; read-only; the exact patch printed', () => {

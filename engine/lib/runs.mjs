@@ -28,7 +28,7 @@ import { mailHook, raiseFlag } from './mail.mjs';
 import { scopeHookOf, guardSettings, writeScopeFile } from './scope.mjs';
 import { specPolicy, ctxLimits, ctxRole } from './ctxlimit.mjs';
 import { workClass, isFable } from './workclass.mjs';
-import { resolveAtFill } from './launchpolicy.mjs';
+import { resolveAtFill, launchSig } from './launchpolicy.mjs';
 import { floorOf, raiseToFloor, floorBinds } from './floor.mjs';
 import { pathKey, metaRoot, loadProject } from './config.mjs';
 import { headOf } from './gitfacts.mjs';
@@ -682,13 +682,15 @@ const startFields = (o, info) => ({
   kind: o.kind || info.kind, executor: o.executor, project: o.project, lane: o.lane, stage: o.stage, round: o.round,
   agent: o.agent, model: o.model, effort: o.effort, worktree: o.worktree, brief: o.brief, notes: o.notes });
 const runTail = o => ({ budget_min: o.budgetMin, resumes: o.resumes || 0, resume_of: o.resumeOf, parent: o.parent, via: o.via, role: o.role, ...classStamp(o), q: o.q, tick_class: o.tickClass, trial: o.trial, fallback_of: o.fallbackOf, fallback: o.limitFallback,
+  model_from: o.modelFrom,   // RM-b-87 S10: the earlier run of the stage the model / effort / agent came from (stageChoice)
   from_queue: o.fromQueue, requeue_of: o.requeueOf, after: o.after?.length ? o.after : undefined, inputs: o.inputs?.length ? o.inputs : undefined,
   priority: o.priority, nudge: o.nudge, slop_of: o.slopOf, dod_of: o.dodOf, dod_ready: o.dod ? { mode: o.dod.mode, ok: o.dod.ok, missing: o.dod.missing } : undefined,   // META-DOD 1: the Ready verdict + the Done-check resume
   critique: o.critique, floor: o.floor, from_row: o.fromRow, part_of: o.part_of, plan_stage: o.plan_stage,   // from_row: settings-models S8 - the model / effort came from the class's routing row ({ class, parts }; launchpolicy.mjs rowFor)
       // part_of: norn run --part-of (lane-collide SPEC 4.4); plan_stage: norn run --plan-stage RUN-n:S<k> (proposals.mjs: that stage is launched); floor: the worker floor raised this run (floor.mjs); META-DOD 3: a plan review ({ of: the plan run, plan: its file }; critique.mjs)
     // slop_of: the run-end slop resume
   replaces: o.replaces,
-  launch_profile: o.profile?.name || 'full', memory: o.memory === 'off' ? 'off' : undefined, at_fill: o.atFill });   // memory: META-PRACTICE-P1 (auto memory off for this launch)   // launch_profile: the profile EVERY run launched with (launchpolicy.mjs profileOf; no profile = full) - overhead-audit S1: a floor is judged against it   // replaces: META-AUTONOMY R1 (norn requeue)
+  launch_profile: o.profile?.name || 'full', memory: o.memory === 'off' ? 'off' : undefined, at_fill: o.atFill,
+  launch_sig: launchSig(o.profile, o.memory), launch_needs: o.profile?.needs });   // context-breakdown S4: the resolved switches' hash on every run; what the brief's Needs: added   // memory: META-PRACTICE-P1 (auto memory off for this launch)   // launch_profile: the profile EVERY run launched with (launchpolicy.mjs profileOf; no profile = full) - overhead-audit S1: a floor is judged against it   // replaces: META-AUTONOMY R1 (norn requeue)
 // META-TEND P2: the work class on EVERY run (workclass.mjs: class + how it was decided; o.workPolicy = the project's policy table)
 const classStamp = o => { const w = workClass(o, o.workPolicy); return { class: w.class, class_basis: w.basis }; };
 // owner Q4: Fable is the cost class - a run on it carries a notice (printed at launch, shown on the Spend page with the week's count)
@@ -1039,6 +1041,16 @@ function duplicateCheck(o) {
   const what = `${o.lane} ${o.stage}${o.round !== undefined && o.round !== null ? ' round ' + o.round : ''}`;
   throw new RunRefused(`${what} is already ${dup.state} as ${dup.id}${dup.data.worktree ? ` (${fwd(dup.data.worktree)})` : ''} - one run per lane + stage + round;`
     + ` resume it with --parent ${dup.id}, or re-queue it: norn requeue ${dup.id} --after ... --why DEC-n`, 3);
+}
+
+// RM-b-87 S10 (solve-shack RUN-609: view3d-wgpu-plan S4 ran on Fable high three times, came back on the default after a withdraw): the
+// newest earlier worker run of lane + stage on executor `executor`, in any state - withdrawn, stopped, killed, handoff, failed and done
+// alike (a new round of a finished stage is the same stage: the same choice unless told otherwise); the round is not part of the key
+// (RUN-609 was S4 round 1 after the round-less RUN-599). -> the run item | null. `norn run` takes the parts not given from it.
+export function stageChoice(state, { lane, stage, executor }) {
+  if (!lane || !stage) return null;
+  return runsOf(state).filter(r => r.kind === 'run' && r.data.lane === lane && r.data.stage === stage && r.data.executor === executor && r.data.kind !== 'checkin' && r.data.role !== 'helper')
+    .sort((a, b) => Number(b.id.slice(4)) - Number(a.id.slice(4)))[0] ?? null;
 }
 
 // ---------- queue (META-GT12): a run waiting for a cap slot; filled FIFO per cap on every run exit and by norn status ----------

@@ -161,7 +161,7 @@ export const instructions = { family: 'codex', label: 'Codex CLI', repo: ['AGENT
   imports: false, skills: '.codex/skills' };
 
 export default {
-  family: 'codex', caps, instructions, command, profileArgs: () => [], profileGap: "no lean launch flags are mapped for Codex yet: its MCP servers, skills and instructions come from ~/.codex/config.toml and AGENTS.md, with no verified per-run switch - a profile is ignored (today's launch)", models, parseModels, parse, endData, feed, chatEvents,
+  family: 'codex', caps, instructions, command, profileArgs: () => [], profileGap: "no lean launch flags are mapped for Codex yet: its MCP servers, skills and instructions come from ~/.codex/config.toml and AGENTS.md, with no verified per-run switch - a profile is ignored (today's launch). Not switched either: the role's items (tools_off, agent_types_off, skills_off, plugins, agents), claude_md_excludes and what a lane or a brief's Needs: adds (context-breakdown S4)", models, parseModels, parse, endData, feed, chatEvents,
   // never probed: a probe would spend the Codex plan (a real run proves it). `models` is no probe: `codex debug models` sends no prompt
   probe: () => { throw new Error('Codex is not probed (it would spend the Codex plan; a real run proves it)'); },
   detect: machine => detectExe(machine?.codex?.exe),

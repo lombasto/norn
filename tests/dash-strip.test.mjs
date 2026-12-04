@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { renderStatus } from '../engine/dash/shell.mjs';
+import { renderStatus, renderVersion } from '../engine/dash/shell.mjs';
+import { nornVersion } from '../engine/lib/version.mjs';
+import { execFileSync } from 'node:child_process';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -64,6 +66,7 @@ test('the status strip fits a phone in both looks and grounds, and each link is 
         await pg.go(`${f.url}/?project=kestrel&tab=lanes&look=${look}&theme=${theme}`);
         assert.ok(await pg.until(`document.querySelector('#status-strip a')`, 60000), `${look}/${theme}: the strip shows`);
         assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, `${look}/${theme}: no sideways scroll on a phone`);
+        assert.ok(await pg.ev(`(r => r.width === 0 || (r.left >= 0 && r.right <= 390))(document.querySelector('#nver').getBoundingClientRect())`), `${look}/${theme}: the version hides or fits`);
         assert.equal(await pg.ev(`document.querySelectorAll('#status-strip a[href]').length`), 2, 'two real links: running -> Runs, need you -> Inbox');
         assert.ok(await pg.ev(`[...document.querySelectorAll('#status-strip a')].every(a => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= 390 && r.width > 0 && r.height > 0; })`), `${look}/${theme}: every part on screen`);
         assert.ok(await pg.ev(`[...document.querySelectorAll('#status-strip a')].every(a => { a.focus(); return document.activeElement === a; })`), 'every part takes keyboard focus');
@@ -78,6 +81,12 @@ test('the status strip fits a phone in both looks and grounds, and each link is 
     try {
       await pg.go(`${f.url}/?project=kestrel&tab=lanes&look=norn&theme=dark`);
       assert.ok(await pg.until(`document.querySelector('#status-strip a')`, 60000));
+      // norn-version S1: v<version> small at the top right, right of the cog, inside the page; no sideways scroll
+      assert.ok(await pg.until(`document.querySelector('#nver:not([hidden])')`, 30000), 'the version shows at 1440 px');
+      assert.equal(await pg.ev(`document.querySelector('#nver').textContent`), 'v' + nornVersion().version);
+      assert.ok(await pg.ev(`(c => (v => v.left >= c.right && v.right <= 1440 && v.width > 0 && v.top < c.bottom)(document.querySelector('#nver').getBoundingClientRect()))(document.querySelector('#tab-settings').getBoundingClientRect())`), 'right of the cog, on its row');
+      // a desktop Chrome on Linux shows a vertical scrollbar (the page is taller than 900 px): the client width, not 1440, is the bound
+      assert.ok(await pg.ev('(e => e.scrollWidth <= e.clientWidth)(document.documentElement)'), 'no sideways scroll at 1440 px');
       await shot(pg, 'strip-norn-dark-1440.png');
     } finally { await pg.close(); }
   } finally { await f.done(); }
@@ -186,4 +195,27 @@ test('headcount.outside is never a bare null: the listing off in a test, not sam
     const none = await until(async () => { const x = (await headOf(e)).outside; return x.at ? x : null; });
     assert.equal(none?.unknown, 'the sample failed: the process listing came back empty', 'a listing that failed is no counted zero');
   } finally { await e.done(); }
+});
+
+// norn-version S1: /api/strip's `version` is the code the dashboard runs (read at its start), the checkout's HEAD read once per
+// interval off the request path; a newer HEAD on disk is `update` ("restart to run <sha>") until a restart reads it
+const gitT = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+test('the strip carries the running version; a newer checkout on disk is marked update with its sha', async () => {
+  const d = mkTmp('meta-strip-ver-'); fs.mkdirSync(path.join(d, 'engine')); fs.writeFileSync(path.join(d, 'engine', 'VERSION'), '0.7.0\n');
+  gitT(d, 'init', '-q'); gitT(d, 'add', '-A'); gitT(d, 'commit', '-qm', 'one');
+  const sha = gitT(d, 'log', '-1', '--format=%h'), date = gitT(d, 'log', '-1', '--format=%cd', '--date=short');
+  const f = await fixture({ dash: { nornRoot: d, versionEveryMs: 50 } });
+  try {
+    const verOf = async () => (await f.get('/api/strip?project=kestrel')).data.version;
+    await new Promise(r => setTimeout(r, 200));
+    assert.deepEqual(await verOf(), { version: '0.7.0', sha, date, update: null }, 'the disk at the running sha: no update');
+    fs.writeFileSync(path.join(d, 'engine', 'VERSION'), '0.8.0\n'); gitT(d, 'commit', '-qam', 'two');
+    const now = gitT(d, 'log', '-1', '--format=%h'), v = await until(async () => { const x = await verOf(); return x.update ? x : null; });
+    assert.deepEqual(v, { version: '0.7.0', sha, date, update: now }, 'still the running code; the update names the new sha');
+    const h = renderVersion(v);
+    assert.equal(h, `<span id="nver" class="nver" title="norn 0.7.0 (${sha}, ${date})">v0.7.0<span class="nup" title="restart to run ${now}">update</span></span>`);
+    assert.ok(!renderVersion({ ...v, update: null }).includes('nup'));
+    assert.equal(renderVersion(null), '<span id="nver" class="nver" hidden></span>', 'not come yet: hidden');
+    assert.match(renderVersion({ version: '0.7.0', sha: null, date: null, update: null }), /title="norn 0\.7\.0 \(no git\)"/);
+  } finally { await f.done(); }
 });

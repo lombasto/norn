@@ -232,9 +232,9 @@ test('Context: in Health next to Usage (UX review 2), a one-project tab; rows wi
   const sv = { ...guardView(guardRows({ ins: VIEW })), project: 'kestrel', pending: false, slop: true, voice: {}, errors: [] };
   const slop = renderTab('slop', { ...guardSummary(sv), sub: 'fix', ...guardPart(sv, 'fix'), parts_loading: false }, {});
   assert.match(slop, /id="slop-T-S-1"[^]*norn instructions apply S-1/); assert.match(slop, /~1800 tokens \/ day/, 'the tokens it saves a day'); assert.match(slop, /engine\/missing\.mjs does not exist/);
-  const aged = renderTab('docs', { groups: [], files: 0, file: 'a1', doc: { ...VIEW.rows[0], text: '# Title\n\nold body', paras: [{ anchor: 'p00000001', line: 1, end: 1, age_days: 2, stale: false }, { anchor: 'p00000002', line: 3, end: 3, age_days: 70, stale: true, why: 'older than 30 d' }] } });
-  // d97d2c0a: the age badge became the paragraph's gutter line number, coloured by age, its title the age and STALE
-  assert.match(aged, /id="ins-p00000002"><div class="dgut"><span class="dln gage-[a-z]+" title="70 d old[^"]*STALE[^"]*">3<\/span>/); assert.match(aged, /old body/);
+  const aged = renderTab('docs', { groups: [], files: 0, file: 'a1', doc: { ...VIEW.rows[0], text: '# Title\n\nold body', ages: [[2, 2], [70, 1]], paras: [{ anchor: 'p00000001', line: 1, end: 1, tokens: 2, age_days: 2, stale: false }, { anchor: 'p00000002', line: 3, end: 3, tokens: 3, age_days: 70, stale: true, why: 'older than 30 d' }] } });
+  // doc-findings-view S1: every gutter number is coloured by its own line's age (f.ages); STALE is the paragraph's, on its strip segment
+  assert.match(aged, /<span class="dln gage-old" id="docl-3" title="line 3 · 70 d old">3<\/span>/); assert.match(aged, /class="psg age-old stale" href="#docl-3"[^>]*title="[^"]*STALE"/); assert.match(aged, /old body/);
   const calls = [];
   const d = await loadTab('context', 'kestrel', async u => { calls.push(u); return VIEW; }, { ins: 'a1' });
   assert.deepEqual(calls, ['/api/instructions?project=kestrel'], 'META-UX-BUILD S3: the tab no longer opens a file (the Docs reader does)');
