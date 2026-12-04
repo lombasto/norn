@@ -30,7 +30,8 @@ It is the header's one source: the old `pool` and `running.share` fields are gon
 ## What you see (from records, runs, heartbeats and transcripts - never from an LLM; re-renders on change via `/api/stream`, no timer)
 - Header: the Workers box (`widgets.mjs` `workersBox` / `workersList` / `listKey`, drawn from `headcount`): its totals line
   (`Total`: workers in use of the machine cap with a slot meter, merge, Codex, queue, every project), the combobox row that is the
-  project picker (the picked project's mark - running, idle or paused - its workers, `max` at its ceiling, merge, Codex, queue; or
+  project picker (the picked project's mark - running, idle or paused - its workers as n/max with one cell per slot, also `0/8`: its
+  own max, else the machine cap, with neither the bare count; the same on every row of the open list; `max` at its ceiling, merge, Codex, queue; or
   `Total` = all projects) and home b as a chip on its top edge (the first other home by id); open, one row per project in the
   picker's order, Total, one row per other home and what they cover, a foot line (`3 queued are held: hemline is paused · outside
   Norn: Claude 2, Codex 0 at 18:07`, or why the outside sessions are not known), `+ Add a project`, `Capacity settings`. Each
