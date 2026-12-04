@@ -13,6 +13,7 @@ import { readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { createDashboard } from '../engine/dash/server.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
+import { fmtTime } from '../engine/dash/cells.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
@@ -176,12 +177,15 @@ test('dashboard: a bare option key typed in the box is an explicit pick (closes 
 test('held-reply S1 (DIR-b-39): words on a Q whose lane is held: the line names the holder, never "Waiting for a check-in"', async () => {
   const f = await fixture();
   try {
-    record(f.pa.state, { kind: 'lane', ev: 'claim', id: 'L:gen', by: 'controller', data: { until: new Date(Date.now() + 30 * 60000).toISOString(), why: 'replanning', via: 'chat:chat' } });
+    // the hold ends past local midnight on every run (CI 47225477575: a 30-min hold from 23:31Z rendered "12-04 00:01"): fmtTime's other-day form is what the owner reads then
+    const until = new Date(new Date().setHours(24, 30, 0, 0)).toISOString();
+    record(f.pa.state, { kind: 'lane', ev: 'claim', id: 'L:gen', by: 'controller', data: { until, why: 'replanning', via: 'chat:chat' } });
     record(f.pa.state, { kind: 'question', ev: 'say', id: 'Q-1', by: 'dashboard', data: { text: 'why a?', via: 'dashboard' } });
     const ib = (await f.get('/api/inbox?project=kestrel')).data, card = ib.items.find(i => i.id === 'Q-1' && i.type === 'question');
     assert.equal(card.reply.by, 'holder'); assert.equal(card.reply.who, 'the controller chat');
-    const html = renderTab('inbox', ib, { project: 'kestrel', now: Date.now() });
-    assert.match(html, /qlive[\s\S]*the controller chat holds this lane until \d\d:\d\d \(replanning\): a check-in skips it, so the controller chat answers · <b class="lclock">/);
+    const now = Date.now(), html = renderTab('inbox', ib, { project: 'kestrel', now }), line = html.match(/qlive[\s\S]*?<span class="ltext">([\s\S]*?) · <b class="lclock">/)?.[1];
+    assert.equal(line, `the controller chat holds this lane until ${fmtTime(until, now)} (replanning): a check-in skips it, so the controller chat answers`);
+    assert.match(fmtTime(until, now), /00:30$/, 'the hold\'s end in the owner\'s local time');
     assert.doesNotMatch(html, /Waiting for a check-in to start/);
   } finally { await f.done(); }
 });
