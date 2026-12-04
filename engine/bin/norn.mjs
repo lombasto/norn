@@ -119,6 +119,7 @@ import { sourceQuestion, SourceError, sourceOf, openFromSource } from '../lib/qs
 import { BILLING_MODES, BILLING_NAMES, billingChanges, billingLine, isApi, usdCap } from '../lib/billing.mjs';
 import { PauseError, setPause, pauseRun, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll, pausedHandoffs } from '../lib/pause.mjs';
 import { PAUSE_MODES, pauseFiles, readPause } from '../lib/pausemode.mjs';
+import { versionLine } from '../lib/version.mjs';
 
 const USAGE = {
   'add question': 'norn rec add question --lane L --title T [--body TEXT | --body-file F] [--from-source "<file>#<section>"] [--option "key|text|cost"]... [--recommend "key|why"] [--class i..v] [--blocks a,b] [--source S] [--owner-only] [--new]    (list every real alternative - 3-4 where they exist; never trim to two, never pad with a fake one. --from-source copies every alternative the section lists, verbatim, and records the file + section; an --option next to it is marked "added by <you>". exit 3 = the lane has an open question from the same file + section: supersede that one, or --new to post it anyway)',
@@ -1563,6 +1564,7 @@ Machine:
   norn executors                   which executors are detected (--caps)
   norn models                      the models each harness offers this login, live (refresh: ask the CLIs now)
   norn ledger                      the git-backed ledger of the state
+  norn version                     this Norn's version, HEAD sha and commit date (also: norn --version)
 
 norn <command> --help shows its usage. norn help --all adds the in-run and plumbing commands. SETUP.md walks the first setup.`;
 // `norn help --all`: the commands agents, hooks and the scheduler call (one line each)
@@ -1619,6 +1621,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
     out(HELP); return 0;
   }
   if (usageOf(argv[0]) && (argv.includes('--help') || argv[1] === '-h')) { out(usageOf(argv[0])); return 0; }
+  if (argv[0] === 'version' || argv[0] === '--version') { out(versionLine()); return 0; }   // norn-version S1: engine/VERSION + HEAD (lib/version.mjs)
   if (argv[0] === 'deliverables') return deliverablesCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'mcp') return mcpCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'lane') return laneCmd(argv.slice(1), env, out, err);
