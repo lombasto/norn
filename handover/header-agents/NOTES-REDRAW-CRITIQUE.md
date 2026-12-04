@@ -1,0 +1,4 @@
+- [P2] With norn selected and kestrel paused with an empty queue, S5 cannot distinguish paused kestrel from idle kestrel: `headcount.norn.projects[]` has no pause state, and the existing API exposes only the selected scope’s pause - SPEC-header-agents.md:183; brief-S5.md:41; engine/dash/server.mjs:307 - Include each project’s effective pause mode in S2’s payload and use it for the marks and paused total.
+- [P2] On the phone, checking why sappers’ queue waits loses the answer: merging S3 puts that explanation exclusively in a hover tooltip, while tapping the project selects it and closes the list - PLAN-header-agents.md:34; brief-S6.md:26 - Show the explanation as visible wrapping text beneath queued project rows in the phone sheet.
+
+Dropped: speculative long-name overflow, unmeasured performance concerns, and historical execution claims.

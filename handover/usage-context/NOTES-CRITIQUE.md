@@ -1,0 +1,2 @@
+- [P2] Sappers `net/N1` peers RUN-547/576 yield a required no-new-step mark of ~231k, but S4 retains the standard 170/200/240k row because 231k is below hard max; `ctxLevel` still orders handoff at 200k, before the calculated work allowance ends - PLAN.md:161-163; engine/lib/ctxlimit.mjs:34-37 - Select the existing policy row whose no-new-step mark covers the requirement, and pass that row through dyn-effort’s existing window selection.
+Dropped: attribution, churn and controller-file concerns without a proven concrete failure.

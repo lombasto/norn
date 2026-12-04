@@ -1,0 +1,2 @@
+- [P2] Landing L2 stops live replies in the existing Controller tab: it removes `/api/chat?live=1`, which `engine/dash/index.html:402-403` still consumes until L3; L2’s transport tests can pass despite this regression - PLAN.md:433-442 - Move route removal into L3 and land it atomically with the consumer migration.
+Dropped: security-hardening concerns, timing extrapolations, and dependencies without a proven broken user path.
