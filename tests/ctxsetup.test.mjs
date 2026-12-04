@@ -23,7 +23,7 @@ const ITEMS = [
   it('agent type', 'planner', 'user', 200, 0),
   it('MCP server', 'norn', 'norn', 500, 300),
   it('MCP server', 'claude.ai Gmail', 'connector (claude.ai)', 800, 0),
-  it('instruction file', 'C:/Users/o/Documents/Github/CLAUDE.md', 'folder above: C:/Users/o/Documents/Github', 400, null),
+  it('instruction file', 'C:/w/Documents/Github/CLAUDE.md', 'folder above: C:/w/Documents/Github', 400, null),
   it('hook', 'SessionStart', 'cfs-streng@cfs-marketplace', 100, null),
 ];
 const part = (runs = 400, items = ITEMS) => ({ runs, n: items.length, items, use: { runs, cells: [{ profile: 'full', runs, rate_1k_week: 0.5 }] } });
@@ -37,7 +37,7 @@ test('Keep what the runs used: nothing a run called is dropped (PowerShell: 1 ca
   assert.ok(!k.drop.includes('tool:tool PowerShell'));
   assert.ok(k.drop.includes('skill:deep-research') && k.drop.includes('agent type:web-fetch'), 'an uncalled item with a switch goes');
   assert.ok(!k.drop.includes('deferred tool:WebSearch'), `under ${SMALL} tokens it stays`);
-  assert.ok(k.drop.includes('instruction file:C:/Users/o/Documents/Github/CLAUDE.md'), "another project's instruction file is excluded");
+  assert.ok(k.drop.includes('instruction file:C:/w/Documents/Github/CLAUDE.md'), "another project's instruction file is excluded");
   assert.ok(k.drop.includes('plugin:cfs-streng@cfs-marketplace') && k.drop.includes('agent type:planner'), 'lean loads an uncalled plugin or user agent by name only: it stays out');
   const r = setupOf({ part: part(), cells: CELLS, policy: POL, role: 'worker', ticks: k });
   for (const x of r.rows.filter(x => x.called_in > 0)) assert.equal(x.tick, 'kept', `${x.name} kept in the review`);
@@ -45,7 +45,7 @@ test('Keep what the runs used: nothing a run called is dropped (PowerShell: 1 ca
   const L = r.next.launch;
   assert.equal(L.roles.worker, 'lean'); assert.deepEqual(L.memory, { worker: 'off' }, 'the keys it does not change stay');
   assert.deepEqual(L.items.worker, { agent_types_off: ['web-fetch'], skills_off: ['deep-research'] }, 'only the switches a line of policy needs (lean drops the user setup itself)');
-  assert.deepEqual(L.claude_md_excludes, ['C:/Users/o/Documents/Github/CLAUDE.md']);
+  assert.deepEqual(L.claude_md_excludes, ['C:/w/Documents/Github/CLAUDE.md']);
   assert.deepEqual(r.next.lanes, {}, 'the rest of the policy is untouched');
 });
 
