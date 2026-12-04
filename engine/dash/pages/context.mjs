@@ -275,14 +275,45 @@ const unusedCell = (role, name, c) => {
   return `<li data-cell="${esc(role)}:${esc(c.profile)}"><b>${esc(name)} · ${esc(prof)}</b> <span class="small mute">${plural(n, 'run')} · never called ${tk(c.never_tokens)} per run · ${esc(pctOf(c.share, 1))} of turn 1 · ${usd(c.usd_week)} / week · $${(c.rate_1k_week ?? 0).toFixed(3)} per 1k standing tokens / week</span>
     ${nv ? `<ul>${nv}</ul>${more((c.never || []).length, c.never_n)}` : '<div class="mute">nothing loaded and never called</div>'}${rr ? `<div class="mute">Rarely called (listed apart, not counted)</div><ul>${rr}</ul>${more((c.rarely || []).length, c.rarely_n)}` : ''}</li>`;
 };
+// context-breakdown S6 (PLAN 4.3): "Review the setup" of one role - the launch profile (full | lean, each with its turn 1), the items by kind
+// with a tick each (an item without a switch greyed with the reason; one that goes with its plugin, the Agent or the Skill tool says so),
+// "Keep what the runs used", the preview before any save (the change in words and as JSON, the predicted turn 1 range and the $ per week in the
+// words `norn context setup` prints (the answer's say: ctxsetup setupLines), what cannot be switched), Save and Undo. ctxView.setup = { role, r (the review answer: POST /api/context/setup/review), busy, saved, note };
+// pages/context-acts.mjs asks the server and repaints. Lists, wrapped names and a wrapped <pre>: no sideways scroll at 390 px.
+const SETUP_KINDS = ['plugin', 'tool', 'deferred tool', 'skill', 'agent type', 'MCP server', 'MCP server state', 'MCP tool', 'instruction file', 'hook', 'prompt part'];
+const setupRow = x => {
+  const fixed = !x.switch || !!x.by, why = x.by ? `goes with ${x.by}` : x.why;
+  const use = x.called_in == null ? '' : x.called_in ? ` · called in ${int(x.called_in)}${x.loaded_in ? ` of ${int(x.loaded_in)}` : ''}` : ' · never called';
+  const parts = x.parts ? ` · ${Object.entries(x.parts).map(([k, n]) => plural(n, k)).join(', ')}` : '';
+  return `<li data-setup-item="${esc(x.id)}"${fixed ? ' class="mute"' : ''}><label><input type="checkbox" data-act="ctx-setup-tick" data-id="${esc(x.id)}"${x.tick === 'kept' ? ' checked' : ''}${fixed ? ' disabled' : ''}> ${esc(x.name)}</label> <span class="mute">${esc(x.source ?? '')} · ${tk(x.tokens)}${use}${parts}${why ? ` · ${esc(why)}` : ''}</span></li>`;
+};
+export function setupDialog(u) {
+  const r = u.r, role = u.role, name = LOAD_ROLES.find(([k]) => k === role)?.[1] ?? role;
+  const head = `<div class="small" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"><b>Review the setup · ${esc(name)}</b> <button class="lnk" data-act="ctx-setup-close">close</button>${u.busy ? ` ${chip('run', 'asking ...')}` : ''}</div>`;
+  if (!r) return `<div class="card" id="ctx-setup" data-role="${esc(role)}">${head}</div>`;
+  if (r.none) return `<div class="card" id="ctx-setup" data-role="${esc(role)}">${head}<p class="small mute">${esc(r.none)}</p><button class="btn ghost" data-act="ctx-setup-review">Back to the ticks</button></div>`;
+  const prof = r.profile.options.map(o => `<label class="small"><input type="radio" name="ctx-setup-profile" data-act="ctx-setup-profile" data-profile="${esc(o.name)}"${o.name === r.profile.next ? ' checked' : ''}> ${esc(o.name)} <span class="mute">turn 1 ${o.turn1 == null ? 'not measured' : tk(o.turn1)}${o.measured ? ' (measured)' : o.turn1 == null ? '' : ' (predicted)'}</span></label>`).join(' ');
+  const groups = SETUP_KINDS.map(k => [k, r.rows.filter(x => x.kind === k)]).filter(([, xs]) => xs.length)
+    .map(([k, xs]) => `<li><details><summary>${esc(k)} <span class="mute">${plural(xs.length, 'item')} · ${int(xs.filter(x => x.tick === 'dropped').length)} dropped</span></summary><ul style="padding-left:14px;list-style:none">${xs.map(setupRow).join('')}</ul></details></li>`).join('');
+  const lines = r.lines.length ? `<ul>${r.lines.map(l => `<li>${esc(l.text)}</li>`).join('')}</ul>` : '<p class="mute">no change: the ticks are the policy in force</p>';
+  const json = `<details><summary class="mute">project.json policy.launch, before and after</summary><pre class="small" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(JSON.stringify({ before: r.diff.before, after: r.diff.after }, null, 1))}</pre></details>`;
+  const ns = r.no_switch.length ? `<details><summary class="mute">cannot be switched: ${int(r.no_switch.length)}</summary><ul>${r.no_switch.map(x => `<li>${esc(x.name)} <span class="mute">${esc(x.why)}</span></li>`).join('')}</ul></details>` : '';
+  const undo = r.undo ? `<button class="btn ghost" data-act="ctx-setup-undo" data-id="${esc(r.undo.id)}" title="${esc(r.undo.choice)}">Undo ${esc(r.undo.id)}</button>` : '';
+  return `<div class="card small" id="ctx-setup" data-role="${esc(role)}" style="overflow-wrap:anywhere">${head}
+    <div><b>1. Launch profile</b> ${prof}</div>
+    <div><b>2. The items</b> <span class="mute">${int(r.runs)} runs measured · a tick keeps an item</span><ul style="padding-left:6px;list-style:none">${groups}</ul></div>
+    <div><b>3.</b> <button class="btn ghost" data-act="ctx-setup-keep">Keep what the runs used</button>${r.why ? ` <span class="mute">${esc(r.why)}</span>` : ''}</div>
+    <div id="ctx-setup-preview"><b>4. Preview</b> <span class="mute">nothing is written before Save</span><div data-predict>${esc(r.say?.[1] ?? '')}</div>${lines}${json}${ns}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px"><button class="btn primary" data-act="ctx-setup-save"${r.changed && !u.busy ? '' : ' disabled'}>Save</button>${undo}${u.note ? ` <span class="mute">${esc(u.note)}</span>` : ''}</div></div>`;
+}
 function ctxUnused(d) {
   const li = LOAD_ROLES.filter(([role]) => d.measured?.parts?.[role]).map(([role, name]) => {
     const part = d[`items_${role}`], cells = part?.use?.cells || [];
     if (!part) return `<li data-cell="${esc(role)}"><b>${esc(name)}</b> <span class="small mute">loading ...</span></li>`;
-    return cells.length ? cells.map(c => unusedCell(role, name, c)).join('') : `<li data-cell="${esc(role)}"><b>${esc(name)}</b> <span class="small mute">no ended run measured yet</span></li>`;
+    return `${cells.length ? cells.map(c => unusedCell(role, name, c)).join('') : `<li data-cell="${esc(role)}"><b>${esc(name)}</b> <span class="small mute">no ended run measured yet</span></li>`}<li data-setup="${esc(role)}"><button class="btn ghost" data-act="ctx-setup" data-role="${esc(role)}">Review the setup</button></li>`;
   }).join('');
   return `<div class="tablecard" id="ctx-unused"><h3>Loaded, never called <span class="mute small">per role and launch profile, last ${int(d.measured?.window_days ?? 7)} days: the items at least half the runs loaded and no run called (subagents included), their tokens per run, share of turn 1 and $ per week at API list prices · rarely called (in at most a quarter of the runs) listed apart, not counted · a prompt part, an instruction file or a hook is no call and is not listed</span></h3>
-   <ul class="small ctxunused" style="margin:2px 0 6px;padding-left:14px;list-style:none;overflow-wrap:anywhere">${li || '<li class="mute">no role measured</li>'}</ul></div><!--ctx-unused-->`;
+   ${ctxView.setup ? setupDialog(ctxView.setup) : ''}<ul class="small ctxunused" style="margin:2px 0 6px;padding-left:14px;list-style:none;overflow-wrap:anywhere">${li || '<li class="mute">no role measured</li>'}</ul></div><!--ctx-unused-->`;
 }
 // the MEMORY.md gauge (% of its load limit; over = full + red): Instructions' memory card and the head of the Docs Memory group
 function memBars(m) {
