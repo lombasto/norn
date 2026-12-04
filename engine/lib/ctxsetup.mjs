@@ -23,6 +23,8 @@ const PROFILES = ['full', 'lean'];
 const USER_SRC = new Set(['user', 'account-synced', 'connector (claude.ai)', 'user settings']);
 const isPluginId = s => /^[^\s@]+@[^\s@]+$/.test(String(s ?? ''));
 const fromUserSetup = x => USER_SRC.has(x.source) || isPluginId(x.source) || String(x.source).startsWith('plugin ');
+// under lean an item of the user setup goes with it, except a plugin and a user agent (kept by name) and an instruction file (excluded by path)
+const userSetupOnly = x => fromUserSetup(x) && x.kind !== 'plugin' && x.kind !== 'instruction file' && !(x.kind === 'agent type' && x.source === 'user');
 const toolName = x => String(x.name).replace(/^tool /, '');
 const isMcp = x => /^MCP /.test(x.kind) || (x.kind === 'deferred tool' && /^mcp__/.test(x.name));
 const called = x => (x.called_in || 0) > 0;
@@ -118,6 +120,7 @@ function applyTicks(policy, role, rows, ticks, lean) {
   const agents = new Set(it.agents || []);
   for (const x of rows) {
     const s = switchOf(x, { lean });
+    if (lean && userSetupOnly(x)) continue;   // lean drops it with the user setup: no line of policy
     if (x.kind === 'agent type' && x.source === 'user' && lean) { if (on(x)) agents.add(x.name); else agents.delete(x.name); continue; }
     if (!s.key) continue;
     if (s.key === 'plugins') { const kept = new Set(plugins || []); if (on(x)) kept.add(x.name); else kept.delete(x.name); plugins = [...kept]; continue; }
@@ -162,7 +165,7 @@ function marksOf(rows, policy, role, t) {
   const agentOff = drop.has('tool:Agent'), skillOff = drop.has('tool:Skill'), marks = new Map();
   for (const x of rows) {
     const plug = isPluginId(x.source) && x.kind !== 'plugin', userGone = lean && !leanKeeps(x, policy, it);
-    const by = plug ? `plugin ${x.source}` : x.kind === 'agent type' && agentOff ? 'the Agent tool' : x.kind === 'skill' && skillOff ? 'the Skill tool' : userGone && !switchOf(x, { lean }).key ? 'lean (the user setup)' : null;
+    const by = plug ? `plugin ${x.source}` : x.kind === 'agent type' && agentOff ? 'the Agent tool' : x.kind === 'skill' && skillOff ? 'the Skill tool' : userGone && userSetupOnly(x) ? 'lean (the user setup)' : null;
     const gone = drop.has(itemId(x)) || userGone || (plug ? !lean && drop.has(`plugin:${x.source}`) : by === 'the Agent tool' || by === 'the Skill tool');
     marks.set(itemId(x), { gone, by });
   }
