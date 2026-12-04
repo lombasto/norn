@@ -79,7 +79,7 @@ test('away-lanes S2: b\'s lane whose work is on main reads landed there under Ol
   const f = await fx();
   try {
     const before = (await f.get('/api/lanes?project=kestrel')).data.lanes.find(x => x.name === 'gen');
-    const { dlv } = homeShipped(f);
+    homeShipped(f);
     const lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes, by = id => lanes.find(x => x.id === id);
     const ship = by('L:b/ship'), wait = by('L:b/wait'), slop = by('L:b/slop');
     assert.deepEqual([ship?.home, ship?.st.state, ship?.st.reason, ship?.st.group], ['b', 'away', 'At home b: landed there as PR #51', 'old'], JSON.stringify(ship?.st));

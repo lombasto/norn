@@ -1,9 +1,8 @@
 // run-closure S3 (SPEC 2.3): a stopped lane by its closure - the tick archives a reviewed one that left nothing off main, an unreviewed one
-// waits, one with commits off main stays the check-in's; the board keeps an unclosed lane in Stopped past STOPPED_DAYS. Pure: fixtures only.
+// waits, one with commits off main stays the check-in's. The board group of such a lane is tests/lane-state.test.mjs's. Pure: fixtures only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { laneRules } from '../engine/lib/lifecycle.mjs';
-import { lanesView, boardOf } from '../engine/lib/lanes.mjs';
 import { laneClosure } from '../engine/lib/closure.mjs';
 
 const ENDED = '2026-11-20T10:00:00Z', B = 'a'.repeat(40), H = 'b'.repeat(40), M = 'c'.repeat(40);
@@ -41,16 +40,6 @@ test('the same lane unreviewed waits for the review; with commits off main it is
   assert.equal(c.rule, 'stopped'); assert.equal(c.act, 'checkin'); assert.match(c.why, /RUN-1 stopped: kill criterion - resume it, park it/);
   // no git facts yet (no branches.json): never archived on a guess
   assert.equal(ruleOf(st(run()), null, []).act, 'checkin');
-});
-
-test('board: a stopped lane with work off main is in Stopped on day 8; a closed one is in Old on day 8', () => {
-  const day8 = Date.parse(ENDED) + 8 * 864e5;
-  const row = (f, rows) => { const s = st(run()); return lanesView(s, { now: day8, closure: hook(s, f, rows) }).find(l => l.name === 'x'); };
-  const open = row(facts(OFF), [branch(2, false)]);
-  assert.equal(open.closure.state, 'open'); assert.equal(boardOf({ ...open, needs: 0 }, day8), 'stopped');
-  const closed = row(facts(NONE), [branch(0, true)]);
-  assert.equal(closed.closure.state, 'closed'); assert.equal(boardOf({ ...closed, needs: 0 }, day8), 'old');
-  assert.equal(boardOf({ ...open, needs: 0 }, Date.parse(ENDED) + 2 * 864e5), 'stopped', 'inside STOPPED_DAYS as before');
 });
 
 // RM-b-87 S7: home b holds none of another home's evidence (its runs, worktree, branch), so no evidence must not read as ready there
