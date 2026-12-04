@@ -511,3 +511,13 @@ test('norn_code_symbol: off by default; on lists it for worker runs and reads on
     assert.equal(call(on, 'tools/call', { name: 'norn_code_symbol', arguments: { symbols: ['a.mjs'] } }).isError, true, 'file::name or an error');
   } finally { process.chdir(here); }
 });
+
+// hand-landing H1b (critique P2): on the chat's list refuse is tier 1; accept is tier 2 and names the tip reviewed (--tip), so its card
+// and its command carry that sha and a newer DONE meanwhile is refused by the verb, not accepted
+test('norn_cli deliverables: refuse is tier 1; accept is tier 2 and needs --tip <sha>', async () => {
+  const { cliPlan } = await import('../engine/lib/chatact.mjs');
+  assert.equal(cliPlan(['deliverables', 'refuse', 'DLV-3', '--why', 'w']).tier, 1);
+  assert.deepEqual(cliPlan(['deliverables', 'accept', 'DLV-3', '--tip', 'abc1234']), { sub: 'deliverables accept', tier: 2, argv: ['deliverables', 'accept', 'DLV-3', '--tip', 'abc1234'] });
+  assert.throws(() => cliPlan(['deliverables', 'accept', 'DLV-3']), /accept needs --tip <sha>/);
+  assert.throws(() => cliPlan(['deliverables', 'accept', 'DLV-3', '--tip', 'main']), /accept needs --tip <sha>/, 'a branch name is no reviewed tip');
+});

@@ -82,6 +82,10 @@ test('explain: the standing context split into its parts from the first request,
   assert.ok(by.skills.items.some(i => i.name === 'kestrel-tests')); assert.ok(by.plugins.items.some(i => i.name === 'superpowers:brainstorming'));
   assert.ok(by.memory.items.some(i => /MEMORY\.md$/.test(i.name))); assert.ok(by.claude_md.items.some(i => /CLAUDE\.md$/.test(i.name)));
   assert.ok(by.mcp.items.some(i => i.name === 'mcp__norn__norn_status'));
+  // context-breakdown S2: the split is built on the items (ctxitems.mjs): each carries its kind and source, and the mcp part sums per server
+  assert.deepEqual(['tool Bash', 'mcp__norn__norn_status', 'kestrel-tests', 'SessionStart'].map(n => s.parts.flatMap(p => p.items).find(i => i.name === n)).map(i => [i.kind, i.source]),
+    [['tool', 'built-in'], ['MCP tool', 'norn'], ['skill', 'bundled'], ['hook', 'user settings']]);
+  assert.ok(by.mcp.servers.norn > 0);
   assert.equal(s.parts.reduce((n, p) => n + p.tokens, 0), 22002, 'the parts add up to the measured turn 1 (rounding aside)');
   assert.equal(s.method, 'request'); assert.match(STANDING_METHOD, /first API call/); assert.ok(PARTS.every(p => p.key && p.label));
   // no request shape (an older CLI): the parts from the attachments, the rest is the harness base

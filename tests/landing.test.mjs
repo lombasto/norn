@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { record, loadState, laneId } from '../engine/lib/records.mjs';
+import { record, loadState, laneId, holdOf } from '../engine/lib/records.mjs';
 import { loadDeliverables, deliverablesView } from '../engine/lib/deliverables.mjs';
 import { loadMqWhy } from '../engine/lib/mqwhy.mjs';
 import { laneNow } from '../engine/lib/laneout.mjs';
@@ -19,6 +19,7 @@ import { mergeWtPath } from '../engine/lib/mergewt.mjs';
 import { briefMarker } from '../engine/lib/mergebrief.mjs';
 import { queueRun } from '../engine/lib/runs.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { checksAnswer } from './helpers/gh-checks.mjs';
 
 test.after(cleanTmp);
 const fwd = p => String(p).replace(/\\/g, '/');
@@ -31,6 +32,7 @@ const ghGit = () => makeGit((repo, args, env, input) => (args[0] === 'remote' &&
 function fakeGh() {
   let n = 40; const prs = new Map();
   const gh = args => {
+    const k = checksAnswer(args); if (k) return k;   // land-waits-for-checks: no required check
     const opt = k => args[args.indexOf(k) + 1];
     if (args[1] === 'list') return { code: 0, out: JSON.stringify(prs.has(opt('--head')) ? [prs.get(opt('--head'))] : []), err: '' };
     if (args[1] === 'create') { const pr = { url: `https://github.com/o/r/pull/${++n}`, number: n }; prs.set(opt('--head'), pr); return { code: 0, out: pr.url + '\n', err: '' }; }
@@ -209,6 +211,54 @@ test('a stage-gated row on a held lane is not landed: its skip is kind held (mqw
   assert.equal(loadMqWhy(f.state)['feat/h'].kind, 'held');
   assert.equal(x.calls.length, 0, 'no MERGE queued, no notice');
   record(f.state, { kind: 'lane', ev: 'release', id, by: 'controller', data: {} }, { views: false });
+  assert.deepEqual((await pass(f, x)).land.landed, ['DLV-1']);
+});
+
+// hand-landing H1b (DIAG G1 option A): the 12-01 case - the controller refused DLV-8's tip, released the lane, and the queue landed it
+test('a tip the controller refused is not landed when its lane\'s hold is released: its skip is kind refused; the next DONE tip lands', async () => {
+  const f = fixture([['feat/h', { 'engine/h.mjs': 'export const h = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
+  const id = laneId('h', f.state), tip = f.tips['feat/h'];
+  record(f.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'h' } }, { views: false });
+  record(f.state, { kind: 'lane', ev: 'claim', id, by: 'controller', data: { until: new Date(Date.now() + 30 * 60e3).toISOString() } }, { views: false });
+  record(f.state, { kind: 'deliverable', ev: 'refuse', id: 'DLV-1', by: 'controller', data: { tip, why: 'the water picture is wrong' } }, { views: false });
+  record(f.state, { kind: 'lane', ev: 'release', id, by: 'controller', data: {} }, { views: false });
+  const r = await pass(f, x);
+  assert.deepEqual(r.land.landed, [], r.why);
+  assert.equal(loadMqWhy(f.state)['feat/h'].kind, 'refused');
+  assert.match(loadMqWhy(f.state)['feat/h'].why, new RegExp(`^refused by the controller at ${tip.slice(0, 7)}: the water picture is wrong`));
+  assert.equal(x.prs.size, 0, 'no PR'); assert.deepEqual(x.calls, [], 'no MERGE queued, no notice');
+  const mend = commit(path.join(f.t, 'wt-h'), 'engine/h.mjs', 'export const h = 2;\n', 'mend');   // the mend's DONE: a new tip, a new row
+  g(path.join(f.t, 'wt-h'), 'push', '-q', 'origin', 'feat/h');
+  record(f.state, { kind: 'deliverable', ev: 'done', id: 'DLV-1', by: 'launcher', data: { tip: mend, done_utc: new Date().toISOString() } }, { views: false });
+  assert.deepEqual((await pass(f, x)).land.landed, ['DLV-1']);
+});
+
+test('an accepted row on a held lane lands; the hold stays', async () => {
+  const f = fixture([['feat/h', { 'engine/h.mjs': 'export const h = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
+  const id = laneId('h', f.state);
+  record(f.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'h' } }, { views: false });
+  record(f.state, { kind: 'lane', ev: 'claim', id, by: 'controller', data: { until: new Date(Date.now() + 30 * 60e3).toISOString() } }, { views: false });
+  record(f.state, { kind: 'deliverable', ev: 'accept', id: 'DLV-1', by: 'controller', data: { tip: f.tips['feat/h'] } }, { views: false });
+  const r = await pass(f, x);
+  assert.deepEqual(r.land.landed, ['DLV-1'], r.why);
+  assert.ok(holdOf(loadState(f.state).items[id], Date.now()), 'the hold still keeps the check-ins off the lane');
+});
+
+test('merge.review = controller: a DONE row with no verdict is held and not landed; accepted, it lands; a newer DONE needs a new acceptance', async () => {
+  const f = fixture([['feat/v', { 'engine/v.mjs': 'export const v = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
+  f.project.policy = { ...f.project.policy, merge: { review: 'controller' } };
+  const wt = path.join(f.t, 'wt-v'), tip = f.tips['feat/v'];
+  const r = await pass(f, x);
+  assert.deepEqual(r.land.landed, [], r.why);
+  assert.equal(loadMqWhy(f.state)['feat/v'].kind, 'review');
+  assert.match(loadMqWhy(f.state)['feat/v'].why, new RegExp(`^waits for the controller's verdict at ${tip.slice(0, 7)}`));
+  const mend = commit(wt, 'engine/v.mjs', 'export const v = 2;\n', 'more');   // accepted at the old tip; a newer DONE moved it meanwhile
+  g(wt, 'push', '-q', 'origin', 'feat/v');
+  record(f.state, { kind: 'deliverable', ev: 'accept', id: 'DLV-1', by: 'controller', data: { tip } }, { views: false });
+  record(f.state, { kind: 'deliverable', ev: 'done', id: 'DLV-1', by: 'launcher', data: { tip: mend, done_utc: new Date().toISOString() } }, { views: false });
+  const r2 = await pass(f, x);
+  assert.deepEqual([r2.land.landed, loadMqWhy(f.state)['feat/v'].kind], [[], 'review'], r2.why);
+  record(f.state, { kind: 'deliverable', ev: 'accept', id: 'DLV-1', by: 'controller', data: { tip: mend } }, { views: false });
   assert.deepEqual((await pass(f, x)).land.landed, ['DLV-1']);
 });
 

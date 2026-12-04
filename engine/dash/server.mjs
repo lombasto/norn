@@ -1218,7 +1218,7 @@ export function createDashboard(o) {
   // the first answer: the summary (no list, the lists' counts) + at / refreshing / pending; ?part= one capped list (insparts.mjs)
   function insOf(p, url) {
     const c = insCache(p), name = url.searchParams.get('part');
-    if (name !== null) { if (!c.v) throw fail(503, 'The first instruction scan of this project is still running'); return insPart(c.v, name); }
+    if (name !== null) { if (!c.v) throw fail(503, 'The first instruction scan of this project is still running'); return insPart(c.v, name, { role: url.searchParams.get('role') }); }
     if (c.busy) c.shown = true;   // a page shows the chip: the rebuild's end is an event even when the view did not change
     if (!c.v) return { project: p.name, pending: !c.error, refreshing: c.busy, error: c.error };
     return { ...insSummary(c.v), at: c.iso, refreshing: c.busy, pending: false, error: c.error };
