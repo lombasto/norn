@@ -787,7 +787,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
   if (kind === 'proposal') validateProposal(ev, d, target, st);
   if (kind === 'run') {
     if (ev === 'start' || ev === 'queue') oneOf(d.priority, 'priority', PRIORITIES, false);
-    if (ev === 'start' || ev === 'queue') oneOf(d.kind, 'kind', ['worker', 'codex', 'cli', 'checkin', 'talk', 'interactive', 'fake', 'provider', 'audit']);
+    if (ev === 'start' || ev === 'queue') oneOf(d.kind, 'kind', ['worker', 'codex', 'agy', 'cli', 'checkin', 'talk', 'interactive', 'fake', 'provider', 'audit']);
     if ((ev === 'start' || ev === 'queue') && d.after !== undefined && !(Array.isArray(d.after) && d.after.every(c => c && ['kind', 'id', 'state'].every(k => typeof c[k] === 'string'))))
       bad('after must be a list of {kind, id, state}');
     if ((ev === 'start' || ev === 'queue') && d.inputs !== undefined) list(d.inputs, 'inputs');

@@ -69,7 +69,7 @@ test('Settings > Executors & models: the list lines and Refresh now (a POST that
     dash: { refreshModels: async p => { calls.push(p.name); fs.writeFileSync(catalogueFile(path.dirname(path.resolve(p.state))), JSON.stringify(live({ at: new Date().toISOString() }))); return { code: 0, out: '', err: '' }; } } });
   try {
     let d = (await f.get('/api/settings?project=kestrel')).data;
-    assert.deepEqual(d.model_lists.map(l => l.text), [`Claude models: built-in list of ${BUILT_IN.built_in} (never asked on this home)`, `Codex models: built-in list of ${BUILT_IN.built_in} (never asked on this home)`]);
+    assert.deepEqual(d.model_lists.map(l => l.text), [`Claude models: built-in list of ${BUILT_IN.built_in} (never asked on this home)`, `Codex models: built-in list of ${BUILT_IN.built_in} (never asked on this home)`, `Antigravity models: built-in list of ${BUILT_IN.built_in} (never asked on this home)`]);
     assert.equal(d.settings.find(s => s.key === 'policy.executors.planning.model').chip, null, 'no list yet: no chip');
     assert.deepEqual(calls, [], 'a GET spawns nothing');
     const r = await f.post('/api/models/refresh', { project: 'kestrel' });

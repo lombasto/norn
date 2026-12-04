@@ -239,7 +239,7 @@ export function renderThread(events, ctx = {}) {
 }
 
 // ---------- the Look 3 page ----------
-const HARNESS = { claude: 'Claude Code', codex: 'Codex', fake: 'fake' };
+const HARNESS = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', fake: 'fake' };
 const sh = (h, body) => `<section class="hs"><h4>${esc(h)}</h4>${body}</section>`;
 const NOW_GLYPH = { running: ['run', '▶'], queued: ['idle', '‖'], claimed: ['idle', '‖'] };
 function left(s, ctx) {

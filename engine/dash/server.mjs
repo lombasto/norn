@@ -785,7 +785,7 @@ export function createDashboard(o) {
   // /api/agents' time, a fifth of /api/lanes'. A found path is kept (a transcript never moves); a running run's miss is asked again at
   // most every 5 s, an ended run's never. txRun hands a run to those readers with the path as data.transcript, the field they read first.
   const txs = new Map();   // session id -> { file } | { at (the miss), final }
-  const txNeeds = r => r?.kind === 'run' && !!r.data?.session_id && !r.end?.transcript && !r.data.transcript && r.data.kind !== 'cli' && !String(r.data.executor ?? '').startsWith('codex');
+  const txNeeds = r => r?.kind === 'run' && !!r.data?.session_id && !r.end?.transcript && !r.data.transcript && r.data.kind !== 'cli' && r.data.kind !== 'agy' && !String(r.data.executor ?? '').startsWith('codex');
   const txFind = runs => Promise.all(runs.filter(txNeeds).map(async r => { const sid = r.data.session_id, c = txs.get(sid);
     if (c && (c.file || c.final || Date.now() - c.at < 5000)) return;
     const f = await findTranscriptA(projectsDir, sid); txs.set(sid, f ? { file: f } : { at: Date.now(), final: r.state !== 'running' }); }));
@@ -1150,7 +1150,7 @@ export function createDashboard(o) {
   const homeNamesOf = async () => { const cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null; if (!cfg) return {}; try { return JSON.parse(await readA(path.join(cfg.dir, 'home-names.json'), '{}')) || {}; } catch { return {}; } };
   async function statusStrip(ps) {
     const m = policyOf(ps[0]), live = ps.flatMap(p => runsOf(st(p)).filter(r => r.state === 'running').map(r => ({ ...r, project: p.name })));
-    const codexR = r => String(r.data.executor).startsWith('codex'), claudeR = r => !codexR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
+    const codexR = r => String(r.data.executor).startsWith('codex'), agyR = r => r.data.executor === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
     let needs = 0; for (const p of ps) needs += needsYou(await inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
@@ -1158,13 +1158,13 @@ export function createDashboard(o) {
     // whose running run is lost (no heartbeat) reads failed and is not counted
     const lanesRunning = ps.flatMap(p => { const on = new Set(runsOf(st(p)).filter(r => r.state === 'running' && r.data?.lane).map(r => r.data.lane)); return on.size ? rowsOf(p, { pick: (_l, name) => on.has(name) }).filter(l => l.st.state === 'running') : []; });
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs,
-      running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null } },
+      running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null }, agy: { n: live.filter(agyR).length, cap: m.max_agy ?? null } },
       home_names: await homeNamesOf(),
       model_aliases: (await catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
       headcount: await headcountOf(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
       usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: stripOf(ps, lanesRunning, m).checkin, strip: stripOf(ps, lanesRunning, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
-        caps: Object.fromEntries(['max_claude_workers', 'max_codex', 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
+        caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
       setup: ps.length === 1 ? setupOf(ps[0]) : null, slop: meterP ? meterView(meterP, { full: false }) : null, speed: (await speed.ready, speed.strip()), version: ver };
   }
   // end statusStrip
@@ -1201,24 +1201,24 @@ export function createDashboard(o) {
     let needs = [], running = [], tree = [];
     for (const p of ps) { needs.push(...(await inbox(p)).filter(isNeed)); running.push(...rowsOf(p).filter(l => l.st.state === 'running')); tree.push(...await agents(p)); }
     const live = tree.filter(n => n.state === 'running');
-    const isCodex = n => String(n.executor).startsWith('codex'), isClaude = n => n.kind === 'worker' || n.kind === 'fake';
-    const codex = live.filter(isCodex).length;
+    const isCodex = n => String(n.executor).startsWith('codex'), isAgy = n => n.executor === 'agy', isClaude = n => !isCodex(n) && !isAgy(n) && (n.kind === 'worker' || n.kind === 'fake');
+    const codex = live.filter(isCodex).length, agy = live.filter(isAgy).length;
     // the Running table lists exactly the runs its header counts (VISUAL-B S1 bug 1): a counted run whose lane has no LANE record
     // (or whose lane row is not "running") gets a row from its agents-tree node; a LANE row keeps its fields
     const laneRow = new Map(running.map(l => [`${l.project}|${l.run}`, l]));
-    running = live.filter(n => isCodex(n) || isClaude(n)).map(n => laneRow.get(`${n.project}|${n.id}`)
+    running = live.filter(n => isCodex(n) || isAgy(n) || isClaude(n)).map(n => laneRow.get(`${n.project}|${n.id}`)
       ?? { name: n.lane ?? n.id, id: null, state: null, data: {}, run: n.id, dwarf: n.dwarf ?? null, kind_word: n.kind_word ?? null, executor: n.executor ?? null, run_state: 'running', line: 'Running', project: n.project });
     // burn30 = cache tokens of the last 30 min with no model or token split: no list price, so no %/h (usage-priced S1; priced burn: S2)
     const burners = tree.flatMap(n => [n, ...(n.children || [])]).filter(n => n.burn30 > 0)
       .map(n => ({ id: n.id, project: n.project, lane: n.lane ?? null, burn30: n.burn30 }))
       .sort((a, b) => b.burn30 - a.burn30).slice(0, 5);
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needsYou(needs), needs,
-      running: { ...claudePool(live.filter(isClaude).map(n => n.stage), m), codex: { n: codex, cap: m.max_codex ?? null }, lanes: running },
+      running: { ...claudePool(live.filter(isClaude).map(n => n.stage), m), codex: { n: codex, cap: m.max_codex ?? null }, agy: { n: agy, cap: m.max_agy ?? null }, lanes: running },
       burn: { usage: usage(ps[0], m, await spendDayOf(ps[0], m)), top: burners, executors: providerUsage(ps) },
       strip: stripOf(ps, running, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       // META-OOTB F-1: a project with no records yet gets the first-task box (+ the caps in force; null = unset = no limit)
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
-        caps: Object.fromEntries(['max_claude_workers', 'max_codex', 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
+        caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
       backlog: backlogOf(ps),   // MERGE-FIRST (4)
       setup: ps.length === 1 ? setupOf(ps[0]) : null };   // META-ADOPT A3: the setup gaps (rules, caps nobody chose, no merge gate)
   }
@@ -1947,7 +1947,7 @@ data: ${JSON.stringify(l)}
     const caps = capsChosen(p, s, items);
     return { project: p.name, rules: rulesFrom.length > 0, rules_from: rulesFrom, caps_chosen: !!caps, caps_from: caps, gate: p.merge?.gate?.cmd ?? null,
       found_gate: facts?.commands?.find(c => c.id === 'test')?.cmd ?? null,
-      roadmap, agent_files: agentFiles, version: s.version, caps: Object.fromEntries(['max_claude_workers', 'max_codex', 'weekly_stop_pct'].map(k => [k, view[k] ?? null])), profile_now: profileNow(p, s) };
+      roadmap, agent_files: agentFiles, version: s.version, caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(view.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct'].map(k => [k, view[k] ?? null])), profile_now: profileNow(p, s) };
   }
   /** "Set it": merge.gate.cmd into project.json on the Settings write path (the version the page saw, one atomic write) */
   async function saveGate(p, cmd, version) {

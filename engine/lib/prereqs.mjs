@@ -7,6 +7,7 @@ import fs from 'node:fs';
 const NVM = 'curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh | bash && . "$HOME/.nvm/nvm.sh" && nvm install 22';
 const GH_LINUX = 'https://github.com/cli/cli/blob/trunk/docs/install_linux.md';
 const CLAUDE_SH = 'curl -fsSL https://claude.ai/install.sh | bash';
+const AGY_SH = 'curl -fsSL https://antigravity.google/cli/install.sh | bash';
 
 export const PREREQS = {
   // win32: winget-pkgs OpenJS.NodeJS.LTS; darwin: formulae.brew.sh/formula/node; Linux: nodejs.org's nvm commands (distro packages lag 22)
@@ -18,6 +19,8 @@ export const PREREQS = {
     install: { win32: 'irm https://claude.ai/install.ps1 | iex', darwin: CLAUDE_SH, apt: CLAUDE_SH, dnf: CLAUDE_SH, other: CLAUDE_SH } },
   codex: { required: false, why: 'the codex-sol / codex-astra executors', source: 'https://github.com/openai/codex',
     install: { win32: 'npm install -g @openai/codex', darwin: 'npm install -g @openai/codex', apt: 'npm install -g @openai/codex', dnf: 'npm install -g @openai/codex', other: 'npm install -g @openai/codex' } },
+  agy: { required: false, why: 'the agy (Antigravity CLI) executor', source: 'https://antigravity.google/docs/getting-started',
+    install: { win32: 'irm https://antigravity.google/cli/install.ps1 | iex', darwin: AGY_SH, apt: AGY_SH, dnf: AGY_SH, other: AGY_SH } },
   gh: { required: false, why: 'CI runs, pull requests, remote repos', source: 'https://github.com/cli/cli',
     install: { win32: 'winget install --id GitHub.cli', darwin: 'brew install gh', apt: GH_LINUX, dnf: GH_LINUX, other: GH_LINUX } },
 };

@@ -263,6 +263,7 @@ async function finish(code, signal, error) {
     const raw = read(spec.final) || '';
     let text = raw;
     if (cmd?.parse === 'claude') { try { text = String(JSON.parse(raw).result ?? ''); } catch { text = ''; } }
+    else if (cmd?.parse === 'agy') text = ADAPTERS.agy.finalText(raw);
     try { if (text.trim()) fs.writeFileSync(spec.notes, text.endsWith('\n') ? text : text + '\n'); } catch (e) { logLine(`answer not written: ${e.message}`); }
   }
   // gap #3: a worker run's outcome is its own result (`norn done`, <state>/results/RUN-n/) and nothing else: none = no-result

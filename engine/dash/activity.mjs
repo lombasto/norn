@@ -42,18 +42,19 @@ function touch(s, p, how, ts) {
 }
 function finish(s, call, res) {
   const ok = res.kind !== 'error', inp = call.input, text = String(res.text ?? res.summary ?? ''), ts = res.ts ?? call.ts;
-  const name = call.name;
-  if (name === 'Read' && ok && inp.file_path) touch(s, inp.file_path, 'reads', ts);
-  else if ((name === 'Edit' || name === 'Write') && ok && inp.file_path) {
-    const known = s.files.has(fwd(inp.file_path).toLowerCase()), f = touch(s, inp.file_path, name === 'Edit' ? 'edits' : 'writes', ts);
-    if (name === 'Write' && (/^File created/i.test(text) || (!known && !/updated/i.test(text)))) f.created = true;
-    f.diffs.push(name === 'Edit' ? { ts, old: inp.old_string ?? '', new: inp.new_string ?? '', all: !!inp.replace_all }
-      : { ts, old: '', new: inp.content ?? '', lines: inp.content_lines ?? null, write: true });
+  const name = call.name, fp = inp.file_path ?? inp.Path ?? inp.AbsolutePath ?? inp.TargetFile;
+  if ((name === 'Read' || name === 'read_file' || name === 'view_file') && ok && fp) touch(s, fp, 'reads', ts);
+  else if ((name === 'Edit' || name === 'Write' || name === 'edit_file' || name === 'replace_file_content' || name === 'multi_replace_file_content' || name === 'write_file' || name === 'write_to_file') && ok && fp) {
+    const isWrite = name === 'Write' || name === 'write_file' || name === 'write_to_file';
+    const known = s.files.has(fwd(fp).toLowerCase()), f = touch(s, fp, isWrite ? 'writes' : 'edits', ts);
+    if (isWrite && (/^File created/i.test(text) || (!known && !/updated/i.test(text)))) f.created = true;
+    f.diffs.push(!isWrite ? { ts, old: inp.old_string ?? inp.Target ?? inp.TargetContent ?? '', new: inp.new_string ?? inp.Replacement ?? inp.ReplacementContent ?? '', all: !!inp.replace_all }
+      : { ts, old: '', new: inp.content ?? inp.Content ?? inp.CodeContent ?? '', lines: inp.content_lines ?? null, write: true });
     if (f.diffs.length > MAX_DIFFS) f.diffs.shift();
-  } else if (name === 'Bash' || name === 'PowerShell') {
-    const cmd = String(inp.command ?? ''), sh = shell(cmd), bg = /running in background with ID|moved to the background/i.test(text) || inp.run_in_background === true;
+  } else if (name === 'Bash' || name === 'PowerShell' || name === 'run_command') {
+    const cmd = String(inp.command ?? inp.CommandLine ?? ''), sh = shell(cmd), bg = /running in background with ID|moved to the background/i.test(text) || inp.run_in_background === true;
     const exit = text.match(/^Exit code (\d+)/m);
-    s.cmds.push({ id: call.id, cmd: cut(stripCd(cmd), 400), desc: inp.description ?? null, kind: sh.kind, ts: call.ts, end: res.ts ?? null, secs: secsOf(call.ts, res.ts),
+    s.cmds.push({ id: call.id, cmd: cut(stripCd(cmd), 400), desc: inp.description ?? inp.toolSummary ?? null, kind: sh.kind, ts: call.ts, end: res.ts ?? null, secs: secsOf(call.ts, res.ts),
       outcome: bg ? 'background' : ok ? 'ok' : 'error', exit: exit ? Number(exit[1]) : null, tests: sh.kind === 'test' && !bg ? parseTests(text) : null });
     if (s.cmds.length > MAX_CMDS) s.cmds.shift();
     if (sh.kind === 'read' && ok && !bg) touch(s, sh.file, 'reads', ts);
@@ -139,9 +140,9 @@ const linesOf = (from, n) => (Number.isFinite(from) || Number.isFinite(n) ? `, l
 export function sentence(call, root) {
   const i = call.input || {}, rel = p => relPath(p, root), q = s => `'${cut(s, 60)}'`;
   switch (call.name) {
-    case 'Read': return `Reading ${rel(i.file_path)}${linesOf(i.offset, i.limit)}`;
-    case 'Edit': case 'MultiEdit': return `Editing ${rel(i.file_path)}`;
-    case 'Write': return `Writing ${rel(i.file_path)}`;
+    case 'Read': case 'read_file': case 'view_file': return `Reading ${rel(i.file_path ?? i.Path ?? i.AbsolutePath)}${linesOf(i.offset ?? i.StartLine, i.limit ?? (Number.isFinite(i.EndLine) && Number.isFinite(i.StartLine) ? i.EndLine - i.StartLine + 1 : undefined))}`;
+    case 'Edit': case 'MultiEdit': case 'edit_file': case 'replace_file_content': case 'multi_replace_file_content': return `Editing ${rel(i.file_path ?? i.Path ?? i.TargetFile)}`;
+    case 'Write': case 'write_file': case 'write_to_file': return `Writing ${rel(i.file_path ?? i.Path ?? i.TargetFile)}`;
     case 'NotebookEdit': return `Editing ${rel(i.notebook_path ?? i.file_path)}`;
     case 'Grep': return `Searching ${i.path ? rel(i.path) : 'the worktree'} for ${q(i.pattern)}${i.glob ? ` in ${i.glob}` : ''}`;
     case 'Glob': return `Looking for files ${i.pattern ?? ''}${i.path ? ` in ${rel(i.path)}` : ''}`;
@@ -151,9 +152,9 @@ export function sentence(call, root) {
     case 'TaskStop': return 'Stopping a background job';
     case 'ToolSearch': return 'Loading tool definitions';
     case 'WebFetch': return `Reading ${i.url ?? 'a web page'}`;
-    case 'WebSearch': return `Searching the web for ${q(i.query)}`;
-    case 'Bash': case 'PowerShell': {
-      const c = String(i.command ?? ''), sh = shell(c), short = cut(line1(stripCd(c)), 100);
+    case 'WebSearch': case 'search_web': return `Searching the web for ${q(i.query)}`;
+    case 'Bash': case 'PowerShell': case 'run_command': {
+      const c = String(i.command ?? i.CommandLine ?? ''), sh = shell(c), short = cut(line1(stripCd(c)), 100);
       if (sh.kind === 'test') return `Running tests: ${short}`;
       if (sh.kind === 'commit') return `Committing${sh.msg ? `: ${cut(sh.msg, 100)}` : ''}`;
       if (sh.kind === 'read') return `Reading ${rel(sh.file)}${sh.from ? `, lines ${sh.from}-${sh.to}` : ''}`;

@@ -3,7 +3,7 @@
 // usage (claude -p json, = its transcript sum), a running / killed / lost one its transcript (+ subagents), tailed incrementally.
 // Codex: totals only (rollout token_count live, end.tokens at the end) - its own plan, no Claude %. Providers bill their own
 // account. Node built-ins only; the transcript tail is the Runs page's (agents.mjs), the file finders the harness adapters'.
-import { tail, codexInfo, subFiles } from './agents.mjs';
+import { tail, codexInfo, agyInfo, subFiles } from './agents.mjs';
 import { runTranscript } from './standing.mjs';
 import { findRollout } from './harness/codex.mjs';
 import { parseCodexLog } from './runs.mjs';
@@ -80,6 +80,14 @@ function measure(r, o, live) {
     const ro = findRollout(o.codexDir, end.codex_session ?? b.session_id), ci = ro ? codexInfo(ro, cache) : null;
     if (ci && ci.total !== null) return { family: 'codex', src: live ? 'live' : 'transcript', tokens: null, total: ci.total };
     return Number.isFinite(b.tokens) ? { family: 'codex', src: 'end', tokens: null, total: b.tokens } : NONE('codex');
+  }
+  if (d.kind === 'agy' || exe === 'agy') {
+    const u = end.usage;
+    const fin = end.tokens ?? (u ? ['input_tokens', 'output_tokens', 'cache_read_tokens', 'thinking_tokens'].reduce((a, k) => a + (Number(u[k]) || 0), 0) : null);
+    if (!live && Number.isFinite(fin) && fin > 0) return { family: 'agy', src: 'end', tokens: null, total: fin };
+    const ai = d.final ? agyInfo(d.final, cache) : null;
+    if (ai && ai.total !== null) return { family: 'agy', src: live ? 'live' : 'transcript', tokens: null, total: ai.total };
+    return Number.isFinite(fin) ? { family: 'agy', src: 'end', tokens: null, total: fin } : NONE('agy');
   }
   if (exe === 'grok') return NONE('grok');
   const family = d.kind === 'provider' ? 'provider' : 'claude';
@@ -181,7 +189,7 @@ export function costRollup(items, o = {}) {
     calib: { usd_per_pct: perPct },
     rows: out.sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.tokens - a.tokens),
     totals: { claude: { runs: claude.reduce((a, x) => a + x.runs, 0), ...tot, tokens: sum4(tot), pct: runsPct },
-      codex: fam('codex'), provider: fam('provider'), unmeasured: out.reduce((a, x) => a + x.unmeasured, 0) },
+      codex: fam('codex'), agy: fam('agy'), provider: fam('provider'), unmeasured: out.reduce((a, x) => a + x.unmeasured, 0) },
     checkins: { ticks: ck.ticks, ticks_per_day: ck.ticks / winDays, days: winDays, mean_s: meanS, per_tick: per(ck.sum, ck.ticks),
       pct_per_day: perPct && ck.ticks ? pctOf(ck.sum.usd) / winDays : null,
       last24h: { ...ck.last24h, pct: pctOf(ck.last24h.usd) } },

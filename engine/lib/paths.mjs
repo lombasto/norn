@@ -80,9 +80,20 @@ export function discover({ platform = process.platform, env = process.env, home,
     codexExe = c[0] ? fwd(c[0]) : null;
   }
 
+  const agyFallbacks = W
+    ? [env.LOCALAPPDATA && p.join(env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe'), p.join(home, '.local', 'bin', 'agy.exe')].filter(Boolean)
+    : [p.join(home, '.local', 'bin', 'agy')];
+  const agyExe = which('agy', ctx) || first(agyFallbacks, vfs);
+  let agy = null;
+  if (agyExe) {
+    const v = probe(agyExe);
+    agy = { exe: agyExe, version: v?.match(/\d+\.\d+\.\d+/)?.[0] ?? null, config_dir: fwd(p.join(home, '.gemini', 'antigravity-cli')), optional: true };
+  }
+
   return {
     node: { exe: fwd(execPath), version: nodeVersion }, git: gitExe && { exe: gitExe }, claude,
     codex: codexExe && { exe: codexExe, optional: true },
+    agy,
     scheduler: { kind: SCHED[platform] || 'cron', name: 'norn-tick', interval_min: 15 }, problems,
   };
 }

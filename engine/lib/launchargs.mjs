@@ -21,7 +21,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { BUILTIN, isTyped } from './executors.mjs';
 import { EFFORT_ORDER, claudeRank } from './floor.mjs';
-import { loadCatalogue, workerModels, codexModels, notOfferedNow, fallbackKey, listTime } from './models.mjs';
+import { loadCatalogue, workerModels, codexModels, agyModels, notOfferedNow, fallbackKey, listTime } from './models.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { LANE_RE } from './lanenew.mjs';
 import { loadState } from './records.mjs';
@@ -40,6 +40,7 @@ export function knownExecutors(project, { fake = true } = {}) {
     ...Object.entries(ex).filter(([n, x]) => isTyped(x) && !BUILTIN[n] && x.enabled !== false).map(([n]) => n)];
 }
 const isCodex = executor => BUILTIN[executor]?.kind === 'codex';
+const isAgy = executor => BUILTIN[executor]?.kind === 'agy';
 /** the models of executor `executor` in catalogue `cat` (default: the built-in list) -> [ids], or null = not checked (fake, a typed executor) */
 export function knownModels(executor, { project, budget = {}, cat = loadCatalogue() } = {}) {
   const xc = project?.executors?.[executor] || {};
@@ -50,15 +51,16 @@ export function knownModels(executor, { project, budget = {}, cat = loadCatalogu
     return uniq([...ids, ...named.filter(m => claudeRank(m) && !aliases.includes(m)), ...aliases]);
   }
   if (isCodex(executor)) return uniq([...codexModels(cat, executor), xc.model]);
+  if (isAgy(executor)) return uniq([...agyModels(cat), budget.agy_model, xc.model]);
   return null;
 }
 /** the catalogue of the state home of project state dir `state` (its live lists; no state = the built-in list) */
 export const catalogueOf = state => loadCatalogue(state ? path.dirname(path.resolve(state)) : null);
-const HARNESS = ex => (ex === 'claude' ? 'claude' : isCodex(ex) ? 'codex' : null);
+const HARNESS = ex => (ex === 'claude' ? 'claude' : isCodex(ex) ? 'codex' : isAgy(ex) ? 'agy' : null);
 /** the models of a launch line or a refusal: the built-in list's and the live list's (a not-offered id is known: S5 checks it apart) */
 export const launchModels = (executor, { project, budget, cat }) => { const a = knownModels(executor, { project, budget }), b = knownModels(executor, { project, budget, cat }); return a && uniq([...a, ...(b || [])]); };
-/** the models the good list of executor's harness offers (workerModels / codexModels) */
-const offeredOf = (cat, ex) => (ex === 'claude' ? workerModels(cat) : codexModels(cat, ex));
+/** the models the good list of executor's harness offers (workerModels / codexModels / agyModels) */
+const offeredOf = (cat, ex) => (ex === 'claude' ? workerModels(cat) : isAgy(ex) ? agyModels(cat) : codexModels(cat, ex));
 /** the fallback of not-offered model `a` (notOfferedNow) -> { key, value } | null (only a Fable has one: policy.fallbacks.fable_unavailable) */
 export function fallbackOf(a, project) {
   const key = fallbackKey(a);
@@ -76,7 +78,7 @@ export function modelOfferNote(o) {
   return a ? `--model ${o.model}: not offered to this account (${a.harness} list of ${listTime(a.list.at)}); started as asked - ${fbWords(a)}` : null;
 }
 /** the efforts of executor `executor` -> [names], or null = not checked */
-export const knownEfforts = executor => (executor === 'claude' || isCodex(executor) ? EFFORT_ORDER : null);
+export const knownEfforts = executor => (executor === 'claude' || isCodex(executor) || isAgy(executor) ? EFFORT_ORDER : null);
 
 /** the existing lane names of a state dir (sorted) */
 export function laneNames(state) {

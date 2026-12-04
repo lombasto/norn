@@ -2,13 +2,14 @@
 // .harness; a typed entry: claude-compatible -> claude, openai-compatible -> codex, cli -> cli, runner fake -> fake). Roles stay data, harnesses code.
 import claude from './claude.mjs';
 import codex from './codex.mjs';
+import agy from './agy.mjs';
 import cli from './cli.mjs';
 import fake from './fake.mjs';
 import { executorInfo, BUILTIN, isCli, isTyped } from '../executors.mjs';
 import { presetFor, presetExe, loadPresets } from '../presets.mjs';
 import { detectExe } from './common.mjs';
 
-export const ADAPTERS = { claude, codex, cli, fake };
+export const ADAPTERS = { claude, codex, agy, cli, fake };
 
 /** The family of executor `name` (entry = its project.json executors.<name>, if any); null = unknown. */
 export function harnessOf(name, entry) {

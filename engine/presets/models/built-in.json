@@ -4,7 +4,8 @@
     "claude": "claude-opus-5-5",
     "claude_cheap": "claude-sonnet-5-5",
     "codex-sol": "gpt-6.1-sol",
-    "codex-astra": "gpt-6-astra"
+    "codex-astra": "gpt-6-astra",
+    "agy": "gemini-4-neon"
   },
   "aliases": {
     "claude": {
@@ -294,6 +295,84 @@
       "efforts": ["low", "medium", "high", "xhigh", "max"],
       "coordinator": false,
       "visibility": "list",
+      "source": "built-in",
+      "seen": null,
+      "offered": null
+    },
+    {
+      "id": "gemini-4-neon",
+      "harness": "agy",
+      "family": "neon",
+      "version": [4, 0],
+      "label": "Gemini 4 Neon",
+      "tiers": [],
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "coordinator": false,
+      "source": "built-in",
+      "seen": null,
+      "offered": null
+    },
+    {
+      "id": "gemini-4-carbon",
+      "harness": "agy",
+      "family": "carbon",
+      "version": [4, 0],
+      "label": "Gemini 4 Carbon",
+      "tiers": [],
+      "efforts": ["low", "medium", "high"],
+      "coordinator": false,
+      "source": "built-in",
+      "seen": null,
+      "offered": null
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "harness": "agy",
+      "family": "hydrogen",
+      "version": [4, 0],
+      "label": "Gemini 4 Hydrogen",
+      "tiers": [],
+      "efforts": ["low", "medium", "high", "xhigh"],
+      "coordinator": false,
+      "source": "built-in",
+      "seen": null,
+      "offered": null
+    },
+    {
+      "id": "gemini-pro-orchestrator-neon",
+      "harness": "agy",
+      "family": "orchestrator",
+      "version": [4, 0],
+      "label": "Orchestrator (Neon)",
+      "tiers": [],
+      "efforts": [],
+      "coordinator": false,
+      "source": "built-in",
+      "seen": null,
+      "offered": null
+    },
+    {
+      "id": "gemini-pro-orchestrator",
+      "harness": "agy",
+      "family": "orchestrator",
+      "version": [3, 0],
+      "label": "Orchestrator (Carbon)",
+      "tiers": [],
+      "efforts": [],
+      "coordinator": false,
+      "source": "built-in",
+      "seen": null,
+      "offered": null
+    },
+    {
+      "id": "gemini-pro-orchestrator-argon",
+      "harness": "agy",
+      "family": "orchestrator",
+      "version": [3, 5],
+      "label": "Orchestrator (Argon)",
+      "tiers": [],
+      "efforts": [],
+      "coordinator": false,
       "source": "built-in",
       "seen": null,
       "offered": null
