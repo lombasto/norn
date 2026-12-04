@@ -18,6 +18,7 @@ import { createDashboard } from '../engine/dash/server.mjs';
 import { renderTab, loadTab, stripCards } from '../engine/dash/ui.mjs';
 import { renderAdopt, adoptStep, ADOPT_STEPS } from '../engine/dash/adopt.mjs';
 import { proposalOf } from '../engine/lib/adopt.mjs';
+import { plainRead } from '../engine/lib/livestate.mjs';
 
 test.before(rustReady);   // norn setup builds norn-hook and norn-code: a cold build runs here, never inside a step's time limit
 
@@ -215,7 +216,11 @@ test('the read from the dashboard: the explicit choice starts ONE read-only run 
     // CI-RED-FDECF30: the fake answer is no JSON, so the read's end starts its ONE retry ('ADP-1 read 2') and the draft lands at the
     // RETRY's end. Wait while a run of the state still lives (progress-based, never a fixed 30 s: the Windows NEW RED), then settle
     // the run GET /api/adopt follows (the retry: its supervisor tail was the Linux LEAK RED, the first run had long settled).
-    await waitFor(() => proposalOf(stateOf(sb))?.draft, { producer: stateBusy(stateOf(sb)), what: 'the draft' });
+    // CI-47312402564: both reads plain - the dashboard runs in this process and its store holds runs.jsonl / adopt.jsonl, so loadState
+    // is its fold as of its last 1 s poll: RUN-2's start (written by RUN-1's supervisor just before it exits) was not in it yet, and
+    // stateBusy read "no run lives" twice off the same memo (RUN-1 ended, its supervisor gone) - the producer looked gone mid-retry
+    const plain = fn => () => plainRead(fn), busy = stateBusy(stateOf(sb));
+    await waitFor(plain(() => proposalOf(stateOf(sb))?.draft), { producer: plain(busy), what: 'the draft' });
     a = await d.get('/api/adopt?project=tide');
     assert.ok(a.proposal.draft, 'the read was ingested (a fake answer that is no JSON: the facts-only fallback)');
     assert.equal(adoptStep(a), 'review');
