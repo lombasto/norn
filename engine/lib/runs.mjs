@@ -28,7 +28,7 @@ import { mailHook, raiseFlag } from './mail.mjs';
 import { scopeHookOf, guardSettings, writeScopeFile } from './scope.mjs';
 import { specPolicy, ctxLimits, ctxRole } from './ctxlimit.mjs';
 import { workClass, isFable } from './workclass.mjs';
-import { resolveAtFill } from './launchpolicy.mjs';
+import { resolveAtFill, launchSig } from './launchpolicy.mjs';
 import { floorOf, raiseToFloor, floorBinds } from './floor.mjs';
 import { pathKey, metaRoot, loadProject } from './config.mjs';
 import { headOf } from './gitfacts.mjs';
@@ -688,7 +688,8 @@ const runTail = o => ({ budget_min: o.budgetMin, resumes: o.resumes || 0, resume
       // part_of: norn run --part-of (lane-collide SPEC 4.4); plan_stage: norn run --plan-stage RUN-n:S<k> (proposals.mjs: that stage is launched); floor: the worker floor raised this run (floor.mjs); META-DOD 3: a plan review ({ of: the plan run, plan: its file }; critique.mjs)
     // slop_of: the run-end slop resume
   replaces: o.replaces,
-  launch_profile: o.profile?.name || 'full', memory: o.memory === 'off' ? 'off' : undefined, at_fill: o.atFill });   // memory: META-PRACTICE-P1 (auto memory off for this launch)   // launch_profile: the profile EVERY run launched with (launchpolicy.mjs profileOf; no profile = full) - overhead-audit S1: a floor is judged against it   // replaces: META-AUTONOMY R1 (norn requeue)
+  launch_profile: o.profile?.name || 'full', memory: o.memory === 'off' ? 'off' : undefined, at_fill: o.atFill,
+  launch_sig: launchSig(o.profile, o.memory), launch_needs: o.profile?.needs });   // context-breakdown S4: the resolved switches' hash on every run; what the brief's Needs: added   // memory: META-PRACTICE-P1 (auto memory off for this launch)   // launch_profile: the profile EVERY run launched with (launchpolicy.mjs profileOf; no profile = full) - overhead-audit S1: a floor is judged against it   // replaces: META-AUTONOMY R1 (norn requeue)
 // META-TEND P2: the work class on EVERY run (workclass.mjs: class + how it was decided; o.workPolicy = the project's policy table)
 const classStamp = o => { const w = workClass(o, o.workPolicy); return { class: w.class, class_basis: w.basis }; };
 // owner Q4: Fable is the cost class - a run on it carries a notice (printed at launch, shown on the Spend page with the week's count)

@@ -56,7 +56,7 @@ export function mcpAddCommand(entry, { name, scope, command: cmd, args = [] }) {
 export const instructions = { 'gemini-cli': { family: 'gemini', label: 'Gemini CLI', repo: ['GEMINI.md'], user: ['${home}/.gemini/GEMINI.md'], imports: true } };
 
 export default {
-  family: 'cli', caps, instructions, command, profileArgs: () => [], profileGap: "no lean launch flags for cli presets (each CLI has its own config): a profile is ignored (today's launch)", probe, feed,
+  family: 'cli', caps, instructions, command, profileArgs: () => [], profileGap: "no lean launch flags for cli presets (each CLI has its own config): a profile is ignored (today's launch), with the role's items (tools_off, agent_types_off, skills_off, plugins, agents), claude_md_excludes and what a lane or a brief's Needs: adds", probe, feed,
   parse: () => EMPTY(),          // plain output: no usage
   endData: () => ({}),
   detect: entry => detectExe(entry?.exe),

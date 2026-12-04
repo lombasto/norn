@@ -431,27 +431,41 @@ export function toolsUsed(runs, { cache = null } = {}) {
 }
 /** the agents a launch without the user setup loses: the user-level ones (<claude config>/agents) the project's repo does not also hold */
 export const userOnlyAgents = (claudeDir, root) => { const own = new Set(root ? agentFiles(path.join(root, '.claude', 'agents')) : []); return agentFiles(path.join(claudeDir, 'agents')).filter(n => !own.has(n)); };
-/** the MCP servers a project's launches load by name, whatever the profile (policy.launch.mcp_servers + every lane_mcp_servers list) */
-export const keptMcp = policy => [...new Set([...(policy?.launch?.mcp_servers || []), ...Object.values(policy?.launch?.lane_mcp_servers || {}).flat()].map(String))];
+/** the MCP servers a project's launches load by name, whatever the profile (policy.launch.mcp_servers + every lanes.<glob>.mcp_servers list) */
+export const keptMcp = policy => [...new Set([...(policy?.launch?.mcp_servers || []), ...Object.values(policy?.launch?.lanes || {}).flatMap(v => v?.mcp_servers || [])].map(String))];
+// context-breakdown S4: the plugins a profile loads, by plugin name (ids are name@marketplace): null = all the user setup has (no list)
+const pluginsIn = p => { const ids = Array.isArray(p.plugins) ? p.plugins : p.user_setup === false ? p.plugins_add || [] : null; return ids && new Set(ids.map(id => String(id).split('@')[0])); };
 /**
  * What a launch profile drops of a role's calls (toolsUsed row) -> [{ what: tool | skill | subagent | mcp, name, calls, sessions, why }]:
- * a tool denied or not on the allow list; every skill (skills: false) or a plugin's (name:skill) without the user setup; a user-level or
- * plugin subagent without the user setup (o.userAgents: userOnlyAgents; built-ins stay); an MCP server the
- * profile's MCP switch leaves out (Norn's own stays under "norn"; o.keepMcp: the servers the policy names) or a plugin's.
+ * a tool denied (the profile's list and the role's tools_off) or not on the allow list; every skill (skills: false), one in skills_off, a
+ * user-level one (o.userSkills: ~/.claude/skills) without the user setup (Claude Code 2.1.334, probe P4), a plugin's (name:skill) when its
+ * plugin does not load; a subagent type in agent_types_off, a user-level (o.userAgents: userOnlyAgents) or plugin subagent without the
+ * user setup or its plugin (built-ins stay); an MCP server the profile's MCP switch leaves out (Norn's own stays under "norn"; o.keepMcp:
+ * the servers the policy names) or a plugin's.
  */
-export function droppedButUsed(profile, used, { userAgents = [], keepMcp = [] } = {}) {
+export function droppedButUsed(profile, used, { userAgents = [], userSkills = [], keepMcp = [] } = {}) {
   if (!profile || !used) return [];
   const out = [], deny = new Set(profile.disallowed_tools || []), allow = Array.isArray(profile.tools) ? new Set(profile.tools) : null, noUser = profile.user_setup === false;
+  const plugins = pluginsIn(profile), off = new Set(profile.skills_off || []), types = new Set(profile.agent_types_off || []);
+  const plugGone = n => n.includes(':') && (plugins ? !plugins.has(n.split(':')[0]) : false);   // a plugin item whose plugin does not load
+  const plugWhy = noUser ? 'user_setup: false' : 'not in the role\'s plugins';
   const add = (what, name, x, why) => out.push({ what, name, calls: x.calls, sessions: x.sessions,
     why: `${profile.name} ${why} - role ${used.role} called it ${x.calls}x in ${x.sessions} of ${used.sessions} sessions` });
   for (const [n, x] of Object.entries(used.tools || {})) if (deny.has(n) || (allow && !allow.has(n))) add('tool', n, x, `drops the ${n} tool (${deny.has(n) ? 'disallowed_tools' : 'not on its tools list'})`);
-  for (const [n, x] of Object.entries(used.skills || {})) if (profile.skills === false || (noUser && n.includes(':')))
-    add('skill', n, x, `drops the skill ${n} (${profile.skills === false ? 'skills: false' : 'a plugin skill; user_setup: false'})`);
-  for (const [n, x] of Object.entries(used.subagents || {})) if (noUser && (n.includes(':') || userAgents.includes(n)))
-    add('subagent', n, x, `drops the subagent ${n} (${n.includes(':') ? 'a plugin agent' : 'a user-level agent'}; user_setup: false)`);
+  for (const [n, x] of Object.entries(used.skills || {})) {
+    const why = profile.skills === false ? 'skills: false' : off.has(n) ? 'skills_off' : plugGone(n) || (noUser && !plugins && n.includes(':')) ? `a plugin skill; ${plugWhy}`
+      : noUser && userSkills.includes(n) ? 'a user-level skill; user_setup: false' : null;
+    if (why) add('skill', n, x, `drops the skill ${n} (${why})`);
+  }
+  for (const [n, x] of Object.entries(used.subagents || {})) {
+    const why = types.has(n) ? 'agent_types_off' : plugGone(n) || (noUser && !plugins && n.includes(':')) ? `a plugin agent; ${plugWhy}`
+      : noUser && userAgents.includes(n) && !profile.agents?.[n] ? 'a user-level agent; user_setup: false' : null;
+    if (why) add('subagent', n, x, `drops the subagent ${n} (${why})`);
+  }
   for (const [n, x] of Object.entries(used.mcp || {})) {
     const strict = (profile.mcp === 'none' || (profile.mcp === 'norn' && n !== 'norn')) && !keepMcp.includes(n);
-    if (strict || (noUser && n.startsWith('plugin_'))) add('mcp', n, x, `drops the MCP server ${n} (${strict ? `mcp: ${profile.mcp}` : 'a plugin server; user_setup: false'})`);
+    const plug = n.startsWith('plugin_') && (plugins ? ![...plugins].some(p => n.startsWith(`plugin_${p}_`)) : noUser);
+    if (strict || plug) add('mcp', n, x, `drops the MCP server ${n} (${strict ? `mcp: ${profile.mcp}` : `a plugin server; ${plugWhy}`})`);
   }
   return out;
 }
@@ -459,15 +473,15 @@ export function droppedButUsed(profile, used, { userAgents = [], keepMcp = [] } 
 
 /**
  * What a profile drops that a role's files name: [{ what: skill | mcp | tool, name, file, why }] (the doctor's rows).
- * o: { role, files [paths: agent files, briefs], skills [names available], userSkills? [user-setup skills it drops: none known - the
- * calibration shows ~/.claude/skills load without the user settings; plugin skills (name:skill) go with them] }
+ * o: { role, files [paths: agent files, briefs], skills [names available], userSkills? [the ~/.claude/skills: without the user setup they
+ * go too (Claude Code 2.1.334, probe P4; on 2.1.314 they loaded); plugin skills (name:skill) go with them] }. skills_off drops its names.
  */
 export function profileDrops(profile, { role, files = [], skills = [], userSkills = [] } = {}) {
   const out = [], texts = files.map(f => [f, (() => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } })()]);
   const names = s => new RegExp(`(?<![\\w:-])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
-  const lost = new Set([...(profile.skills === false ? skills : []), ...(profile.user_setup === false ? [...skills.filter(s => s.includes(':')), ...userSkills] : [])]);
+  const lost = new Set([...(profile.skills === false ? skills : []), ...(profile.skills_off || []), ...(profile.user_setup === false ? [...skills.filter(s => s.includes(':')), ...userSkills] : [])]);
   for (const t of [...(profile.disallowed_tools || [])]) for (const [f, x] of texts) if (names(t).test(x)) out.push({ what: 'tool', name: t, file: f, why: `${profile.name} drops the ${t} tool; ${path.basename(f)} names it - role ${role}` });
-  for (const s of lost) for (const [f, t] of texts) if (names(s).test(t)) out.push({ what: 'skill', name: s, file: f, why: `${profile.name} drops the skill ${s} (${profile.skills === false ? 'skills: false' : 'user_setup: false'}); ${path.basename(f)} names it - role ${role}` });
+  for (const s of lost) for (const [f, t] of texts) if (names(s).test(t)) out.push({ what: 'skill', name: s, file: f, why: `${profile.name} drops the skill ${s} (${profile.skills === false ? 'skills: false' : profile.skills_off?.includes(s) ? 'skills_off' : 'user_setup: false'}); ${path.basename(f)} names it - role ${role}` });
   if (profile.mcp === 'norn' || profile.mcp === 'none')
     for (const [f, t] of texts) for (const m of new Set([...t.matchAll(/mcp__([\w.-]+)/g)].map(x => x[1].split('__')[0]))) if (!(profile.mcp === 'norn' && m === 'norn'))
       out.push({ what: 'mcp', name: m, file: f, why: `${profile.name} keeps ${profile.mcp === 'norn' ? "only Norn's" : 'no'} MCP server; ${path.basename(f)} names mcp__${m} - role ${role}` });
@@ -483,22 +497,21 @@ const skillsIn = d => { try { return fs.readdirSync(d, { withFileTypes: true }).
  */
 export function profileDoctorLines(p, { home = '', claudeDir = null, projectsDir = null, now = Date.now() } = {}) {
   const out = [], cfg = claudeDir || path.join(home, '.claude');
-  const cut = PROFILE_ROLES.map(role => [role, profileOf(p.policy, role)]).filter(([, pr]) => pr.name !== 'full');
+  const cut = PROFILE_ROLES.map(role => [role, profileOf(p.policy, role, { claudeDir: cfg })]).filter(([, pr]) => pr.name !== 'full'), userSkills = skillsIn(path.join(cfg, 'skills'));
   if (cut.length && p.state) {
     const used = toolsUsed(standingRuns(p.state, p, { projectsDir: projectsDir || path.join(cfg, 'projects'), now, days: 7 })), userAgents = userOnlyAgents(cfg, p.root);
     for (const [role, pr] of cut) for (const u of Object.values(used).filter(x => x.role === role))
-      for (const d of droppedButUsed(pr, u, { userAgents, keepMcp: keptMcp(p.policy) })) out.push(`${p.name}: called but dropped: ${d.why}`);
+      for (const d of droppedButUsed(pr, u, { userAgents, userSkills, keepMcp: keptMcp(p.policy) })) out.push(`${p.name}: called but dropped: ${d.why}`);
   }
-  const userSkills = skillsIn(path.join(cfg, 'skills'));
   const skills = [...new Set([...skillsIn(p.install?.skills || ''), ...(p.root ? skillsIn(path.join(p.root, '.claude', 'skills')) : []), ...userSkills])];
   const briefs = p.briefs_dir ? mdIn(p.briefs_dir).map(f => [f, fs.statSync(f).mtimeMs]).sort((a, b) => b[1] - a[1]).slice(0, 30).map(x => x[0]) : [];
   const agents = [...mdIn(p.install?.agents || ''), ...(p.root ? mdIn(path.join(p.root, '.claude', 'agents')) : [])];
   for (const role of PROFILE_ROLES) {
-    const pr = profileOf(p.policy, role);
+    const pr = profileOf(p.policy, role, { claudeDir: cfg });
     if (pr.name === 'full') continue;
     const files = [...(role === 'checkin' ? [p.checkin_extra, ...(p.rules_read_whole || [])].filter(Boolean) : role === 'chat' ? [] : [...agents, ...briefs])];
     const seen = new Set();
-    for (const d of profileDrops(pr, { role, files, skills })) { const k = `${d.what}:${d.name}`; if (seen.has(k)) continue; seen.add(k); out.push(`${p.name}: ${d.why}`); }
+    for (const d of profileDrops(pr, { role, files, skills, userSkills })) { const k = `${d.what}:${d.name}`; if (seen.has(k)) continue; seen.add(k); out.push(`${p.name}: ${d.why}`); }
   }
   return out;
 }

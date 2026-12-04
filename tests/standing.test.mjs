@@ -164,13 +164,13 @@ test('profiles: "full" (default) adds no flag - the command stays byte-same, wor
 
 // proc-hygiene (4): every worker loaded the owner's Ansys / agentmemory MCP servers. Strict under a lean / named profile (DEC-30: full
 // stays byte-same); a server the project or lane names comes from the owner's config into the one --mcp-config, beside Norn's own
-test('worker MCP: none under a named profile; launch.mcp_servers + lane_mcp_servers name the servers, read from the owner\'s .claude.json / the worktree\'s .mcp.json', async () => {
+test('worker MCP: none under a named profile; launch.mcp_servers + lanes.<glob>.mcp_servers name the servers, read from the owner\'s .claude.json / the worktree\'s .mcp.json', async () => {
   const { launchParts, mcpServersOf } = await import('../engine/lib/launchpolicy.mjs');
   const t = mkTmp('meta-mcp-'), claudeDir = path.join(t, '.claude'), wt = path.join(t, 'wt');
   fs.mkdirSync(claudeDir, { recursive: true }); fs.mkdirSync(wt, { recursive: true });
   fs.writeFileSync(path.join(t, '.claude.json'), JSON.stringify({ mcpServers: { ansys: { command: 'ansys.exe', args: [] }, memory: { command: 'npx', args: ['m'] } } }));
   fs.writeFileSync(path.join(wt, '.mcp.json'), JSON.stringify({ mcpServers: { local: { command: 'l', args: [] } } }));
-  const policy = { launch: { roles: { worker: 'tight' }, mcp_servers: ['local'], lane_mcp_servers: { 'fea-*': ['ansys', 'gone'] } } };
+  const policy = { launch: { roles: { worker: 'tight' }, mcp_servers: ['local'], lanes: { 'fea-*': { mcp_servers: ['ansys', 'gone'] } } } };
   assert.deepEqual(mcpServersOf(policy, 'fea-1'), ['local', 'ansys', 'gone']);
   assert.deepEqual(mcpServersOf(policy, 'docs'), ['local']);
   assert.deepEqual(mcpServersOf({}, 'x'), []);

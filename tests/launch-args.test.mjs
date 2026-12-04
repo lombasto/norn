@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { launchParts, profileOf, resolveAtFill } from '../engine/lib/launchpolicy.mjs';
+import { launchParts, profileOf, resolveAtFill, needsOf } from '../engine/lib/launchpolicy.mjs';
 import claude from '../engine/lib/harness/claude.mjs';
 import { queueRun, queueSpecPath } from '../engine/lib/runs.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
@@ -327,4 +327,82 @@ test('golden: a project without the new launch keys gets byte-same arguments for
     assert.deepEqual(claude.command({ ...GOLD_O, profile: profileOf(policy, 'checkin') }).args, GOLD[name].checkin, `${name} checkin`);
     assert.deepEqual(claude.chatCommand({ exe: 'claude', model: 'm', effort: 'e', session_id: 's', profile: profileOf(policy, 'chat') }).args, GOLD[name].chat, `${name} chat`);
   }
+});
+
+// context-breakdown S4 (PLAN 4.1 / 4.2): each new key gives its Claude Code switch and nothing else; plugins and user agents come from
+// the owner's config dir (made-up names: heron@marsh, otter@marsh, scout)
+function claudeCfg() {
+  const c = mkTmp('meta-launch-cfg-'), heron = path.join(c, 'plugins', 'cache', 'marsh', 'heron', '1.0');
+  fs.mkdirSync(heron, { recursive: true }); fs.mkdirSync(path.join(c, 'agents'));
+  fs.writeFileSync(path.join(c, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'heron@marsh': [{ scope: 'user', installPath: heron }], 'otter@marsh': [{ scope: 'user', installPath: path.join(c, 'o') }] } }));
+  fs.writeFileSync(path.join(c, 'settings.json'), JSON.stringify({ enabledPlugins: { 'otter@marsh': true, 'heron@marsh': false } }));
+  fs.writeFileSync(path.join(c, 'agents', 'scout.md'), '---\nname: scout\ndescription: looks\n---\nLook.\n');
+  return { c, heron: heron.replace(/\\/g, '/') };
+}
+const keyArgs = (policy, claudeDir, o = {}) => claude.command({ ...GOLD_O, profile: launchParts({ project: { policy }, executor: 'claude', lane: 'work', claudeDir, worktree: claudeDir, ...o }).profile }).args;
+test('each new launch key gives the flag of PLAN 4.1 and nothing else', () => {
+  const { c, heron } = claudeCfg(), DROP = 'Artifact,Workflow,ScheduleWakeup,ReportFindings';
+  const lean = items => ({ launch: { roles: { worker: 'lean' }, ...items } }), base = keyArgs(lean({}), c);
+  assert.deepEqual(base, GOLD.lean.work, 'no new key: the golden lean list');
+  const swap = (from, to) => base.map(a => (a === from ? to : a)), withSettings = extra => swap(GOLD_SETTINGS, JSON.stringify({ ...JSON.parse(GOLD_SETTINGS), ...extra }));
+  assert.deepEqual(keyArgs(lean({ items: { worker: { tools_off: ['PowerShell'] } } }), c), swap(DROP, DROP + ',PowerShell'), 'tools_off -> --disallowedTools');
+  assert.deepEqual(keyArgs(lean({ items: { worker: { agent_types_off: ['Plan', 'web-fetch'] } } }), c), swap(DROP, DROP + ',Agent(Plan),Agent(web-fetch)'), 'agent_types_off -> Agent(type)');
+  assert.deepEqual(keyArgs(lean({ items: { worker: { skills: false } } }), c), base.flatMap(a => (a === 'project,local' ? [a, '--disable-slash-commands'] : [a])), 'skills: false -> --disable-slash-commands');
+  assert.deepEqual(keyArgs(lean({ items: { worker: { skills_off: ['dataviz'] } } }), c), withSettings({ skillOverrides: { dataviz: 'off' } }), 'skills_off -> skillOverrides');
+  assert.deepEqual(keyArgs(lean({ claude_md_excludes: ['**/x/CLAUDE.md'] }), c), withSettings({ claudeMdExcludes: ['**/x/CLAUDE.md'] }), 'claude_md_excludes -> claudeMdExcludes');
+  assert.deepEqual(keyArgs(lean({ items: { worker: { plugins: ['heron@marsh'] } } }), c), [...base, '--plugin-dir', heron], 'plugins without the user setup -> --plugin-dir');
+  const agents = keyArgs(lean({ items: { worker: { agents: ['scout'] } } }), c);
+  assert.deepEqual(agents.slice(0, -2), base); assert.equal(agents.at(-2), '--agents'); assert.deepEqual(Object.keys(JSON.parse(agents.at(-1))), ['scout'], 'agents -> --agents inline');
+  // with the user setup (full): plugins = the only ones loaded -> every other enabled one off, a listed disabled one on
+  const full = items => ({ launch: { ...items } });
+  assert.deepEqual(keyArgs(full({ items: { worker: { plugins: ['heron@marsh'] } } }), c), GOLD.full.work.map(a => (a === GOLD_SETTINGS ? JSON.stringify({ ...JSON.parse(GOLD_SETTINGS), enabledPlugins: { 'otter@marsh': false, 'heron@marsh': true } }) : a)));
+  assert.deepEqual(keyArgs(full({ items: { worker: { agents: ['scout'], skills_off: [] } } }), c), GOLD.full.work, 'a user agent with the user setup: it loads anyway');
+  // a lane's additions win over the off-lists; the lane glob matches
+  assert.deepEqual(keyArgs(lean({ items: { worker: { tools_off: ['PowerShell'], skills_off: ['dataviz'] } }, lanes: { 'wo*': { tools: ['Workflow', 'PowerShell'], skills: ['dataviz'] } } }), c),
+    swap(DROP, 'Artifact,ScheduleWakeup,ReportFindings'));
+  assert.deepEqual(keyArgs(lean({ lanes: { 'ansys-*': { plugins: ['heron@marsh'] } } }), c), base, "another lane's glob adds nothing");
+  assert.deepEqual(keyArgs(lean({ lanes: { work: { plugins: ['heron@marsh', 'gone@marsh'] } } }), c), [...base, '--plugin-dir', heron]);
+  assert.deepEqual(launchParts({ project: { policy: lean({ lanes: { work: { plugins: ['gone@marsh'] } } }) }, executor: 'claude', lane: 'work', claudeDir: c }).profile.plugins_missing, ['gone@marsh'], 'not on this PC: reported');
+});
+
+test("the brief's Needs: line adds to the launch, refuses an MCP server the policy does not cover, and is recorded as launch_needs", () => {
+  const { c, heron } = claudeCfg(), t = mkTmp('meta-launch-needs-'), brief = path.join(t, 'brief.md');
+  assert.deepEqual(needsOf('# x\nScope: a\nNeeds: plugin heron@marsh, skill dataviz, mcp ansys\n'), { plugins: ['heron@marsh'], skills: ['dataviz'], agents: [], tools: [], mcp: ['ansys'] });
+  assert.equal(needsOf('Scope: a\n'), null);
+  assert.deepEqual(needsOf('Needs: plugin\n').bad, ['plugin']);
+  const pol = { launch: { roles: { worker: 'lean' }, items: { worker: { skills_off: ['dataviz'] } } } };
+  fs.writeFileSync(brief, 'Needs: plugin heron@marsh, skill dataviz\n');
+  const p = launchParts({ project: { policy: pol }, executor: 'claude', lane: 'work', claudeDir: c, brief });
+  assert.equal(p.refusal, null); assert.deepEqual(p.profile.plugin_dirs, [heron]); assert.equal(p.profile.skills_off, undefined, 'a needed skill wins over skills_off');
+  assert.deepEqual(p.profile.needs, { plugins: ['heron@marsh'], skills: ['dataviz'] });
+  fs.writeFileSync(brief, 'Needs: mcp ansys\n');
+  assert.match(launchParts({ project: { policy: pol }, executor: 'claude', lane: 'work', claudeDir: c, brief }).refusal, /^Needs: mcp ansys: the policy names no such MCP server for lane work .*"work":\{"mcp_servers":\["ansys"\]\}/);
+  assert.equal(launchParts({ project: { policy: { launch: { ...pol.launch, lanes: { 'wo*': { mcp_servers: ['ansys'] } } } } }, executor: 'claude', lane: 'work', claudeDir: c, brief }).refusal, null, 'the lane names it');
+  // the CLI refuses before the run queues; a Needs: the policy covers queues and records launch_needs + launch_sig
+  const d = sandbox(pol), nb = path.join(d.t, 'needs.md');
+  fs.writeFileSync(nb, 'mode: done\nNeeds: mcp ansys\n');
+  const r = d.cli(['--lane', 'work'], { brief: nb });
+  assert.equal(r.code, 2, r.out); assert.match(r.out, /Needs: mcp ansys: the policy names no such MCP server/);
+  fs.writeFileSync(nb, 'mode: done\nNeeds: tool Workflow\n');
+  const ok = d.cli(['--lane', 'work'], { brief: nb });
+  assert.equal(ok.code, 0, ok.out);
+  const rec = Object.values(loadState(d.state).items).find(i => i.kind === 'run' && i.data.lane === 'work').data;
+  assert.deepEqual(rec.launch_needs, { tools: ['Workflow'] }); assert.match(rec.launch_sig, /^[0-9a-f]{10}$/);
+});
+
+test('launch_sig on every run: the same switches one signature, another switch another; the queue fill resolves the new keys from the project.json of now', () => {
+  const d = sandbox(), qr = (lane, profile, memory) => queueRun({ state: d.state, locksDir: path.join(d.t, 'locks'), lock: false, executor: 'fake', kind: 'worker', lane, worktree: d.wt, brief: d.brief,
+    promptText: 'x', budget: {}, budget_file: path.join(d.t, 'local', 'budget.json'), profile, memory, after: parseAfter(`run:${d.gate}:done`) });
+  qr('a', undefined); qr('b', profileOf({}, 'worker')); qr('c', profileOf({ launch: { items: { worker: { skills_off: ['dataviz'] } } } }, 'worker')); qr('e', undefined, 'off');
+  const sig = lane => Object.values(loadState(d.state).items).find(i => i.kind === 'run' && i.data.lane === lane).data.launch_sig;
+  assert.match(sig('a'), /^[0-9a-f]{10}$/); assert.equal(sig('a'), sig('b'), 'no profile = full'); assert.notEqual(sig('c'), sig('a')); assert.notEqual(sig('e'), sig('a'), 'the memory switch counts');
+  // the fill: the spec keeps its refill; a key added to project.json while it waited reaches the launch
+  const spec = { executor: 'claude', lane: 'work', worktree: d.wt, brief: d.brief, budget: {}, refill: { project_file: d.project, explicit: {}, claude_dir: claudeCfg().c } };
+  assert.equal(resolveAtFill(spec).spec.profile.skills_off, undefined);
+  const pj = JSON.parse(fs.readFileSync(d.project, 'utf8'));
+  fs.writeFileSync(d.project, JSON.stringify({ ...pj, policy: { launch: { items: { worker: { skills_off: ['dataviz'] } }, claude_md_excludes: ['**/x/CLAUDE.md'] } } }));
+  const f = resolveAtFill(spec).spec.profile;
+  assert.deepEqual([f.skills_off, f.claude_md_excludes], [['dataviz'], ['**/x/CLAUDE.md']]);
+  fs.writeFileSync(d.brief, 'mode: done\nNeeds: mcp ansys\n');
+  assert.throws(() => resolveAtFill(spec), /Needs: mcp ansys/, 'a Needs: the policy no longer covers keeps the run queued');
 });
