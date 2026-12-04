@@ -2,6 +2,7 @@
 // process is gone, every supervisor exits once its run's state is deleted, and the tick kills a derelict test process only on the
 // evidence rule (parent dead or dir deleted, no live run owns it, older than 2 h), recording each kill. Fake process lists and
 // processes these tests start themselves only: nothing here lists or kills a real process of the machine.
+// reads: engine/lib/supervisor.mjs, engine/lib/derelict.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -203,7 +204,7 @@ fs.writeFileSync(${JSON.stringify(out)}, JSON.stringify(r)); setInterval(() => {
 // 12-03 "watch loop spam" (~100 `while true; norn runs; gh pr list; sleep 45` loops, two a hour for 2.5 days). A fake process table and
 // fake script files: nothing here lists, reads or kills a real process of the machine.
 const LOOP = 'while true; do norn runs --project norn; gh pr list; sleep 45; done';
-const sh = (pid, o = {}) => ({ pid, ppid: 9999, name: 'bash.exe', created: h(3), cmd: `"C:/Program Files/Git/usr/bin/bash.exe" -c -l "source /c/Users/x/.claude/shell-snapshots/snapshot-bash-1.sh && eval '${LOOP}'"`, ...o });
+const sh = (pid, o = {}) => ({ pid, ppid: 9999, name: 'bash.exe', created: h(3), cmd: `"C:/Program Files/Git/usr/bin/bash.exe" -c -l "source /c/h/.claude/shell-snapshots/snapshot-bash-1.sh && eval '${LOOP}'"`, ...o });
 const LOOP_PROCS = [
   sh(801),                                                                                   // the 12-03 shape: inline loop, parent gone, 3 h
   sh(802, { cmd: 'bash scratchpad/watch.sh', created: h(26) }),                              // a script file that loops over norn

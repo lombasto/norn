@@ -1,6 +1,7 @@
 // orphan-loops S1: `norn wait` (engine/lib/wake.mjs), the controller's one wake call. A mkTmp state per test, fake events written to the
 // state files the tick keeps (runs / records / mail logs, branches.json, deliverables-pr.json); real fs.watch with short stat / check
 // intervals, so each test ends in well under a second. Never a real git, gh or norn child.
+// reads: engine/lib/wake.mjs, engine/lib/mail.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
