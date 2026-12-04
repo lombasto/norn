@@ -4,7 +4,7 @@
 // of bounded.mjs on Windows, handed to it below). Each binary is named by its SOURCE CONTENT and kept in one store
 // that every checkout of this clone shares (NORN-RUST-FRESH, the measured choice: a cold norn-code is ~4 min and 166 MB of target/,
 // too much per lane worktree): <git common dir>/norn/rust/bin/<bin>-<source sha12>[.exe], built by `cargo build --release --locked`
-// (the committed Cargo.lock is what gets built; cargo's `clean -p` of the package first) into the store's one target dir per part,
+// (the committed Cargo.lock is what gets built; cargo's `clean -p` of the package first, once that target dir exists) into the store's one target dir per part,
 // then copied out, all under one lock per part (no other checkout's build replaces the output before it is copied; docs/code-graph.md
 // "The norn-code binary"). So a worktree whose part equals main's costs no build; a pull that changes a part names a new binary, and
 // a live run keeps executing the one it started with (Windows cannot replace a running exe: cargo exit 101, os error 5 - cargo's own
@@ -130,18 +130,19 @@ export function ccProblem({ env = process.env, platform = process.platform, exis
 
 // the build of part `p`, split so ensurePart (spawnSync) and ensurePartAsync (off the event loop: a supervisor's heartbeat beats on)
 // share every step, both under the part's build lock: plan -> { done } when nothing is to build or it cannot start, else { clean,
-// build } (cargo's args); failed -> the ONE reason of a cargo call that did not succeed (null: it did); settle -> the result.
+// build } (cargo's args; clean null: none due); failed -> the ONE reason of a cargo call that did not succeed (null: it did); settle -> the result.
 // The target dir is shared by every checkout, and cargo names a package's build state without its path: a build of another source of
 // it may be called fresh and its binary stored under this source's name (cargo 1.100 did, measured). No binary for this source = this
 // crate must compile: cargo's own `clean -p` of the package goes first. It assumes no layout of cargo's target dir, and the
-// dependencies stay built
+// dependencies stay built. No target dir yet = no build state to call fresh: no clean (CI-47341763753: a clean of a dir that is not
+// there removes nothing, yet as cargo's first call on it pays its rustc probe, a cold toolchain on a loaded runner over CLEAN_MS)
 function plan(p, o) {
   const { bin, why, cc: needsCc } = part(p);
   if (!partProblem(p, o)) return { done: { ok: true, built: false } };
   const noCc = needsCc ? o.cc() : null;
   if (noCc) return { done: { ok: false, built: false, part: p, why: `${bin} (${why}) cannot build: ${noCc}; build command: ${buildOf(p, o)}` } };
   const at = ['--target-dir', targetOf(p, o.store), '--manifest-path', path.join(o.src, 'Cargo.toml')];
-  return { clean: ['clean', '-p', bin, '--release', '--locked', ...at], build: ['build', '--release', '--locked', ...at] };
+  return { clean: fs.existsSync(targetOf(p, o.store)) ? ['clean', '-p', bin, '--release', '--locked', ...at] : null, build: ['build', '--release', '--locked', ...at] };
 }
 const lastError = s => { const ls = String(s ?? '').split(/\r?\n/).map(l => l.trim()).filter(Boolean); return ls.find(l => /^error\b/.test(l)) ?? ls.at(-1) ?? ''; };
 function failed(p, r, o, step) {
@@ -193,7 +194,7 @@ export function ensurePart(p, o = {}) {
       if (pl.done) return pl.done;
       x.start(p);
       const cargo = (args, timeout) => x.run('cargo', args, { encoding: 'utf8', windowsHide: true, timeout });
-      return failed(p, cargo(pl.clean, CLEAN_MS), x, 'clean') ?? settle(p, cargo(pl.build, BUILD_MS), x);
+      return (pl.clean && failed(p, cargo(pl.clean, CLEAN_MS), x, 'clean')) ?? settle(p, cargo(pl.build, BUILD_MS), x);
     }, LOCK);
   } catch (e) { if (held) throw e; return lockBusy(p, x, e); }
 }
@@ -210,7 +211,7 @@ export async function ensurePartAsync(p, { cargo = (args, timeout) => boundedAsy
       const pl = plan(p, x);
       if (pl.done) return pl.done;
       x.start(p);
-      return failed(p, await cargo(pl.clean, CLEAN_MS), x, 'clean') ?? settle(p, await cargo(pl.build, BUILD_MS), x);
+      return (pl.clean && failed(p, await cargo(pl.clean, CLEAN_MS), x, 'clean')) ?? settle(p, await cargo(pl.build, BUILD_MS), x);
     }, LOCK);
   } catch (e) { if (held) throw e; return lockBusy(p, x, e); }
 }
