@@ -1,5 +1,6 @@
 // cli-faults S1 (MAIL-a-619, MAIL-b-428): norn requeue re-points every waiter of the old id (each run condition kind) and keeps every
 // --after given (norn run --queue too); norn collide allow takes a home-prefixed case id (COL-b-n).
+// reads: engine/lib/after.mjs, engine/lib/collide.mjs, engine/lib/intents.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
