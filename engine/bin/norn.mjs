@@ -2197,7 +2197,7 @@ async function doneCmd(argv, env, out, err) {
   }
 }
 // run-closure S5 (Q-a-118): the checklist gate of a DONE -> true = refused. A brief that declares a "## Checklist" asks for one stated
-// line per item in the run's NOTES section "Checklist" (progress.mjs statedTicks); the project's CURRENT policy.dod.checklist decides:
+// line per item in the NOTES section "Checklist" under the run's stage heading (progress.mjs statedTicks); the project's CURRENT policy.dod.checklist decides:
 // refuse = the missing numbers, no result, exit 5 (the worker adds the lines: one turn, not a resumed run) | warn = the same words, the
 // result written | off. No brief or no declared checklist = nothing to state; a NOTES file that cannot be read states nothing.
 const CHECK_MODES = ['off', 'warn', 'refuse'];
@@ -2207,7 +2207,7 @@ function doneChecklist(specFile, run, out) {
   try { mode = specPolicy(spec).dod?.checklist; } catch { /* a project file that does not load: the default holds */ }
   if (!CHECK_MODES.includes(mode)) mode = POLICY_DEFAULTS.dod.checklist;
   if (mode === 'off') return false;
-  const miss = unstatedItems(text(spec.brief), text(spec.notes));
+  const miss = unstatedItems(text(spec.brief), text(spec.notes), spec.stage);
   if (!miss.length) return false;
   const one = miss.length === 1, names = miss.map(it => `${it.n} (${it.title})`).join(', '), where = spec.notes ? fwdSlash(spec.notes) : 'your notes file';
   const words = `checklist ${one ? 'item' : 'items'} ${names} ${one ? 'has' : 'have'} no stated line in ${where}. Under \`## Checklist\` there, one line per item: \`N. done - <evidence>\` or \`N. not done - <why>\``;

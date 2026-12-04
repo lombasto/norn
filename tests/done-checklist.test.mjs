@@ -16,14 +16,14 @@ const BRIEF = '# task\n## Read first\n1. a file\n2. another\n## Checklist\n1. **
 const NO_LIST = '# task\n## Read first\n1. a file\n2. another\n## Build\n1. the parser\n2. the line\n';
 const TWO = '# NOTES\n## Checklist\n1. done - 1111111 feat(progress): the parser\n2. done - tests/checklist.test.mjs\n';
 
-/** a state with run RUN-1 (no worktree: no branch check), its brief and NOTES; mode = the project's policy.dod.checklist (none = no project file) */
-function fixture({ brief = BRIEF, notes = TWO, mode = null } = {}) {
+/** a state with run RUN-1 (no worktree: no branch check), its brief and NOTES; mode = the project's policy.dod.checklist (none = no project file); stage = the run's */
+function fixture({ brief = BRIEF, notes = TWO, mode = null, stage = null } = {}) {
   const root = mkTmp('meta-done-cl-'), state = path.join(root, 'state'), bf = path.join(root, 'brief.md'), nf = path.join(root, 'NOTES.md'), pf = path.join(root, 'project.json');
   fs.mkdirSync(path.join(state, 'runs'), { recursive: true });
   if (brief !== null) fs.writeFileSync(bf, brief);
   if (notes !== null) fs.writeFileSync(nf, notes);
   if (mode) fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: root.replace(/\\/g, '/'), policy: { dod: { checklist: mode } } }));
-  fs.writeFileSync(path.join(state, 'runs', 'RUN-1.spec.json'), JSON.stringify({ run: 'RUN-1', lane: 'x', ...(brief !== null ? { brief: bf } : {}), notes: nf, ...(mode ? { ctx_from: pf } : {}) }));
+  fs.writeFileSync(path.join(state, 'runs', 'RUN-1.spec.json'), JSON.stringify({ run: 'RUN-1', lane: 'x', ...(brief !== null ? { brief: bf } : {}), notes: nf, ...(mode ? { ctx_from: pf } : {}), ...(stage ? { stage } : {}) }));
   return { root, state, nf };
 }
 const done = ({ root, state }, ...a) => spawnSync(process.execPath, [NORN, 'done', ...a], { encoding: 'utf8', env: { ...process.env, META_ROOT: root, META_RUN_ID: 'RUN-1', META_RUN_STATE: state, META_RESULT_DIR: '' }, windowsHide: true });
@@ -63,6 +63,21 @@ test('warn: the result is written and the output names the missing item; off: no
   assert.equal(o.status, 0); assert.doesNotMatch(o.stdout, /checklist/); assert.equal(outcome(off.state), 'done');
   const ref = fixture({ mode: 'refuse' });
   assert.equal(done(ref).status, 5, 'refuse set by the project');
+});
+
+// MAIL-b-489: one lane's NOTES holds every stage's section; S1's "## Checklist" came first and shadowed S2's (RUN-b-1628 renamed its
+// headings to get round it). The gate reads the checklist under the run's own stage heading; with none, the last one
+const STAGED = '# NOTES\n## S1\nbuilt the parser\n## Checklist\n1. done - a\n2. done - b\n3. done - c\n## S2\nthe cells\n## Checklist\n1. done - a\n';
+test('a NOTES with an S1 and an S2 "## Checklist": a run of stage S2 is gated on the S2 items; no stage heading reads the last checklist', () => {
+  const fx = fixture({ notes: STAGED, stage: 'S2' }), r = done(fx);
+  assert.equal(r.status, 5, r.stdout + r.stderr); assert.match(r.stdout, /checklist items 2 \(Line\), 3 \(Cells\) have no stated line/);
+  fs.appendFileSync(fx.nf, '2. done - b\n3. not done - moved to S3\n');
+  assert.equal(done(fx).status, 0); assert.equal(outcome(fx.state), 'done');
+  assert.deepEqual(unstatedItems(BRIEF, STAGED, 'S1').map(it => it.n), [], 'S1 reads its own');
+  assert.deepEqual(unstatedItems(BRIEF, STAGED, 'S2').map(it => it.n), [2, 3]);
+  assert.deepEqual(unstatedItems(BRIEF, STAGED, 'S3').map(it => it.n), [2, 3], 'no S3 heading: the last checklist');
+  assert.deepEqual(unstatedItems(BRIEF, STAGED.replace('## S2', '## S20'), 'S2').map(it => it.n), [2, 3], 'S20 is not S2: the last');
+  assert.deepEqual(unstatedItems(BRIEF, STAGED + '## S2 (resumed)\nmore\n', 'S2').map(it => it.n), [2, 3], 'a resumed S2 heading with no checklist: the S2 one before it');
 });
 
 test('stopped and handoff are written whatever is missing', () => {

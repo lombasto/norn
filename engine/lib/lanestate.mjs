@@ -229,7 +229,7 @@ function progressOf(c, x) {
   const find = (map, rel) => { const k = key(rel); return Object.entries(map).find(([p]) => key(p) === k || key(p).endsWith(`/${k}`))?.[1] ?? null; };
   const n = find(c.s.notes, x.data?.notes ?? `notes/${c.s.lane}/NOTES.md`), b = x.data?.brief ? find(c.s.briefs, x.data.brief) : null, at = ts(n?.mtime);
   if (!n || b == null || at < ts(lastEv(x, ['start'])?.ts ?? x.created) || (!LIVE.includes(x.state) && at > ts(endOf(x)) + 5 * MIN)) return;
-  const items = briefPlan(b).items, { ticks } = statedTicks(n.text);
+  const items = briefPlan(b).items, { ticks } = statedTicks(n.text, x.data?.stage);
   if (items.length) c.F('progress', x, n.mtime, 'notes', `${items.filter(i => ticks.get(i.n)?.[0] === 'done').length} of ${items.length}`);
 }
 
