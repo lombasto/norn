@@ -94,7 +94,8 @@ function worktreeList(raw) {
  * ahead, behind, merged, how }], worktrees [{ path, branch, head, dirty, missing, primary }], prs [{ number, state, head, sha, url }] | null, github, ms, calls }.
  * local / remote: { sha, last (ms), author, subject } | null. git / gh: (args, cwd) -> Promise<stdout | null>.
  * Merged, per distinct tip: an ancestor of main (ahead 0, from the one for-each-ref); else a merged PR whose head is this very tip; else
- * every commit's patch on main (`git cherry`: a rebased or cherry-picked branch). memo (mutated, persisted by the caller): { merged:
+ * every commit's patch on main (`git cherry`: a rebased or cherry-picked branch); else, only merge commits ahead (cherry empty), merging it
+ * into main gives main's own tree (`git merge-tree`: 'merge commits only, main unchanged'). memo (mutated, persisted by the caller): { merged:
  * { sha: how } (main only grows: kept while the tip exists), not: { sha: main sha } (asked again when main moves), prs, pr_ts }.
  * progress(): called after each cherry answer, so a long first scan keeps what it learned when it is stopped.
  */
@@ -139,11 +140,16 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
     else if (memo.not[x.sha] === mainSha) how.set(x.sha, null);
   }
   const ask = [...new Set(rows.flatMap(r => [r.local, r.remote]).filter(x => x && !how.has(x.sha)).map(x => x.sha))];
+  let mainTree;   // asked once, only when a tip needs it
+  // RM-b-87 S11: cherry leaves merge commits out, so a tip whose only commits ahead are merges (the merge queue's "merge: main into <lane>")
+  // answers EMPTY. It is merged only when merging it into main changes nothing (main's own tree); an evil merge carrying a change of its
+  // own gives another tree, and a conflict fails merge-tree (null): both stay unmerged
+  const noChange = async s => (await G(['merge-tree', '--write-tree', mainRef, s]))?.split('\n')[0].trim() === (mainTree ??= (await G(['rev-parse', `${mainRef}^{tree}`]))?.trim() || '-');
   await pool(ask, async s => {
     const out = await G(['cherry', mainRef, s]), own = lines(out);
-    const yes = out !== null && own.length > 0 && own.every(l => l.startsWith('-'));
-    if (yes) memo.merged[s] = 'patches on main'; else if (out !== null) memo.not[s] = mainSha;
-    how.set(s, yes ? 'patches on main' : null);
+    const h = out === null ? null : own.length ? (own.every(l => l.startsWith('-')) ? 'patches on main' : null) : (await noChange(s)) ? 'merge commits only, main unchanged' : null;
+    if (h) memo.merged[s] = h; else if (out !== null) memo.not[s] = mainSha;
+    how.set(s, h);
     progress();
   });
   const refs = rows.map(r => {

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseReady } from '../engine/lib/ready.mjs';
 import { briefFacts } from '../engine/lib/intents.mjs';
+import { queueOf } from '../engine/lib/runs.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const I = (lane, o = {}) => ({ lane, run: null, stage: 'S1', state: 'running', since: 0, role: 'work', items: [], part_of: null, scope: null, exclusive: [],
@@ -36,6 +37,15 @@ test('first come: running and unlanded work is ahead of queued and new runs; two
   assert.equal(ahead(I('a', { state: 'queued', since: 1 }), I('b', { state: 'queued', since: 2 })), true);
   assert.equal(ahead(I('a'), I('b')), false);
   assert.equal(ahead(I('b'), I('a')), false);
+});
+
+test('first come (work-order W1): two families queued in the same ms keep their order across a re-queue - the tie goes to the older family, not the newer run id', () => {
+  const a2 = I('a', { state: 'queued', since: 5, run: 'RUN-9', family: ['RUN-1', 'RUN-9'] }), b = I('b', { state: 'queued', since: 5, run: 'RUN-2', family: ['RUN-2'] });
+  assert.equal(ahead(a2, b), true);
+  assert.equal(ahead(b, a2), false);
+  const ts = '2026-12-03T10:00:00.000Z', run = (id, lane, o = {}) => ({ id, kind: 'run', state: 'queued', created: ts, history: [{ ts }], data: { lane, stage: 'S1', ...o } });
+  const runs = [{ ...run('RUN-1', 'a'), state: 'ended' }, run('RUN-2', 'b'), run('RUN-9', 'a', { replaces: 'RUN-1' })];
+  assert.deepEqual(queueOf(runs).map(q => q.id), ['RUN-9', 'RUN-2']);
 });
 
 test('incident 1 (one item, many lanes): a second work lane on RM-7 while lane brook holds it -> item, warn; pick fold (no commits) / wait (commits) / part (apart)', () => {

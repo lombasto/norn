@@ -100,8 +100,8 @@ export async function landPass(o) {
   git(cfg.repo, ['fetch', '--quiet', cfg.remote], { allowFail: true });
   for (const r of rows) {
     if (r.pr || r.branch_exists === false || !r.lane || !r.tip) continue;
-    const h = hold(r.lane);
-    if (h) { skip(r, 'held', `${heldWhy(h)}: not landed`); continue; }
+    const h = hold(r.lane);   // hand-landing H1b: the holder's accept at the done tip is its word to land it; the hold keeps the check-ins off
+    if (h && r.verdict?.ev !== 'accept') { skip(r, 'held', `${heldWhy(h)}: not landed (norn deliverables accept ${r.id} --tip <sha> lands it)`); continue; }
     if (r.gate === 'door') { out.skips[r.branch] = { tip: r.tip, kind: 'door', why: `native-touching (${(r.native_files || []).join(', ')}): the controller lands it (door work)` }; continue; }
     if (r.gate !== 'stage') continue;
     if (r.red) { out.skips[r.branch] = { tip: r.tip, kind: 'red', why: `red in the merge queue at ${s7(r.red)}: its fix stage merges main itself` }; continue; }

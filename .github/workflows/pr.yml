@@ -1,7 +1,8 @@
-# META-PR-FAST (RM-29): the fast check of a pull request, target < 3 min wall: three jobs side by side on one Linux runner each -
-# slop (`norn slop check` of the PR's diff: exit 1 = an open BLOCK finding), norn smoke, and the tests of the files the PR changes plus
+# META-PR-FAST (RM-29): the fast check of a pull request, target < 3 min wall: three checks side by side on Linux runners -
+# slop (`norn slop check` of the PR's diff: exit 1 = an open BLOCK finding), norn smoke, and tests: the tests of the files the PR changes plus
 # every test file that reaches one through the whole import graph or names it in its `// reads:` header (`ci-suite --changed --max all`:
-# lib/cisuite.mjs pickTests { graph }, no cap: DEC-a-713, DEC-a-794, a green PR must mean a green main). The full suite runs after the
+# lib/cisuite.mjs pickTests { graph }, no cap: DEC-a-713, DEC-a-794, a green PR must mean a green main), planned once (`plan`), run in
+# 1 or 3 shards (`shard`, ci-shards S1) and joined (`tests`, the verdict). The full suite runs after the
 # merge (ci.yml: push to main + nightly), never here; it also covers the tests that depend on a changed file without importing or declaring it.
 name: pr
 
@@ -97,9 +98,39 @@ jobs:
       - name: norn smoke
         shell: bash
         run: node engine/bin/norn.mjs smoke
+  # ci-shards S1: the pick once (ci-suite --changed --max all --plan): its base sha, its size and the shard count (lib/ciShards.mjs
+  # prShards: over 60 test files -> 3 shards, else one). A hub change picks 300+ files, ~12 min in one job; in 3 shards ~4 min each.
+  # Every shard picks again from the same base sha and head, so all of them plan the same files; the join (`tests`) checks it.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      base: ${{ steps.plan.outputs.base }}
+      shards: ${{ steps.plan.outputs.shards }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: pick the tests of the changed files and size the shards
+        id: plan
+        shell: bash
+        run: |
+          base=$(git rev-parse "origin/${{ github.base_ref }}")
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          node engine/bin/ci-suite.mjs --changed "$base" --max all --plan | tee /dev/stderr | grep -E '^(files|shards|matrix)=' >> "$GITHUB_OUTPUT"
   # timeout: a hub diff (engine/lib/records.mjs: 172 of 294 test files) runs nearly the whole suite; ci.yml's full ubuntu suite took
-  # 7.2-8.1 min at concurrency 3 (runs 46486805611, 46482145428; job 8.0-8.9 min), so 20 min holds it with more than 2x margin.
-  tests:
+  # 7.2-8.1 min at concurrency 3 (runs 46486805611, 46482145428; job 8.0-8.9 min), so 20 min holds a shard (a third of that) with room.
+  shard:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: tests shard ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -139,6 +170,33 @@ jobs:
               ls -l "$dir/$h"
             done
           done
-      - name: the tests of the changed files (fails only on a red not in tests/KNOWN-REDS.txt)
+      - name: the tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)
         shell: bash
-        run: node engine/bin/ci-suite.mjs --changed "origin/${{ github.base_ref }}" --max all --concurrency 4
+        run: node engine/bin/ci-suite.mjs --changed "${{ needs.plan.outputs.base }}" --max all --concurrency 4 --shard "${{ matrix.shard }}/${{ needs.plan.outputs.shards }}" --json "$RUNNER_TEMP/shard.json"
+      # the shard's report for the join: its time rows, the files picked, its reds and its exit
+      - name: upload the shard's report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard.json
+  # ci-shards S1: the tests verdict (the check to require). It fails when a shard is missing (no report) or a picked test file ran in no
+  # shard or in two, lists every shard's listed / NEW / LEAK / HANG reds in one place and names the slowest shard. A failed plan leaves
+  # no shard count, and the join refuses that.
+  tests:
+    needs: [plan, shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: ${{ runner.temp }}/shards
+      - name: join the shards
+        shell: bash
+        run: node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-*/shard.json" --shards "${{ needs.plan.outputs.shards }}"
