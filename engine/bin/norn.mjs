@@ -29,7 +29,7 @@ import { openCards } from '../lib/rules.mjs';
 import os from 'node:os';
 import { readyGate } from '../lib/dod.mjs';
 import { critiqueHolds, critiqueSkip, critiqueFiles, critiquePrompt, classExecutor } from '../lib/critique.mjs';
-import { hbPath, STALE_MS, startRun, stopRun, requeueRun, fillAll, fillWords, fillLogFile, queueOf, readiness, FILL_DEFAULTS, RunRefused, RunError, laneWriter, normWt, duplicateOf, readCpu, cpuLogFile, crewLoad, fillOrder } from '../lib/runs.mjs';
+import { hbPath, STALE_MS, startRun, stopRun, requeueRun, stageChoice, fillAll, fillWords, fillLogFile, queueOf, readiness, FILL_DEFAULTS, RunRefused, RunError, laneWriter, normWt, duplicateOf, readCpu, cpuLogFile, crewLoad, fillOrder } from '../lib/runs.mjs';
 import { withCrew, crewState, readCrew, CrewError } from '../lib/crew.mjs';
 import { parseAfter, parseInputs, AfterError, readyWords } from '../lib/after.mjs';
 import { loadRoadmap, setCaveat, setLink, buildTree, renderTree, renderItem, renderAudit, auditOf, itemsOf, findNode, checkLinks, linkForm, planEvents, refTerm, writeRoadmapView, roadmapViewPath, RoadmapError, world, reach, refreshRoadView, laneFit } from '../lib/roadmap.mjs';
@@ -502,7 +502,7 @@ function briefMergeWt(flags, brief) {
   try { return briefMarker(fs.readFileSync(brief, 'utf8'))?.merge_wt || null; } catch { return null; }
 }
 // the launch spec of one run from the norn run flags (norn run, and the review / audit / fix / adopt runs the CLI starts)
-function runSpec(flags, env, { project, state, locks }) {
+function runSpec(flags, env, { project, state, locks, prev }) {
   const ex = flags.executor;
   if (!ex) throw new RunError('--executor is required');
   if (!flags.lane) throw new RunError('--lane is required');
@@ -517,7 +517,10 @@ function runSpec(flags, env, { project, state, locks }) {
   if (xc.enabled === false) throw new RunError(`executor ${ex} is disabled in ${project.name}'s project.json`);
   const late = s => (s ? expandLate(s, { lane: flags.lane }) : undefined);
   // META-QUEUE-SPEC R1: the policy-derived parts (memory, profile, model / effort / agent, class table) - the fill resolves them again
-  const explicit = { model: flags.model, effort: flags.effort, agent: flags.agent, class: flags.class };
+  // RM-b-87 S10: a part not given comes from the stage's earlier run (prev: runs.stageChoice), kept as explicit so the fill never
+  // re-defaults it; a --class names its own model / effort (its routing row)
+  const taken = Object.fromEntries(['model', 'effort', 'agent'].filter(k => flags[k] === undefined && (k === 'agent' || flags.class === undefined) && prev?.data[k]).map(k => [k, prev.data[k]]));
+  const explicit = { model: flags.model ?? taken.model, effort: flags.effort ?? taken.effort, agent: flags.agent ?? taken.agent, class: flags.class };
   const claudeDir = machine?.claude?.config_dir || path.join(os.homedir(), '.claude'), wt = callerPath(flags.worktree) || late(project?.lane_defaults?.worktree);
   const parts = launchParts({ project, budget, executor: ex, lane: flags.lane, explicit, claudeDir, worktree: wt }), prov = parts.provider;
   const harnessClaude = ex === 'claude' || (prov && executorInfo(ex, prov)?.harness === 'claude');
@@ -536,6 +539,7 @@ function runSpec(flags, env, { project, state, locks }) {
     plan_stage: flags['plan-stage'],   // b86 gap 4A: the plan stage this run builds (proposals.mjs reads it launched, a copied brief too)
     parent: flags.parent, via: flags.via, stage: flags.stage, round: flags.round === undefined ? undefined : Number(flags.round), budgetMin: flags['budget-min'] === undefined ? undefined : Number(flags['budget-min']),
     profile: parts.profile, cls: parts.cls, fromRow: parts.fromRow, workPolicy: parts.workPolicy, agent: parts.agent, model: parts.model, effort: parts.effort,
+    modelFrom: Object.keys(taken).length ? prev.id : undefined,
     exe, headless: xc.headless ? fs.readFileSync(xc.headless, 'utf8') : undefined, env: parts.env, memory: parts.memory,
     refill: refillOf({ projectFile: project?.file, budgetFile: bf, meta: root, explicit, claudeDir }),
     limit: prov ? undefined : xc.limit, writable_roots: (xc.writable_roots || []).map(late), provider: prov,
@@ -562,6 +566,15 @@ function runSpec(flags, env, { project, state, locks }) {
   if (!o.worktree) throw new RunError('--worktree is required (no project lane_defaults.worktree)');
   if (!o.brief) throw new RunError('--brief is required');
   return o;
+}
+// RM-b-87 S10: where a queued run's model came from, in words (null = given and the same as the stage's earlier run, or the policy's
+// row / executor entry): taken from the stage's earlier run, the default with no --model, or given over a different earlier choice
+function modelWords(flags, o, prev, project) {
+  const now = `${o.model} ${o.effort}`;
+  if (flags.model === undefined && flags.class === undefined && o.modelFrom && prev.data.model) return `model: ${now} from ${o.modelFrom} (${o.stage}'s newest earlier run; no --model given)`;
+  if (flags.model === undefined && !o.fromRow?.parts.includes('model') && !project?.executors?.[o.executor]?.model) return `model: default ${now} (no --model given)`;
+  if (flags.model !== undefined && prev?.data.model && `${prev.data.model} ${prev.data.effort}` !== now) return `model: ${now} given (${o.stage}'s earlier ${prev.id} ran ${prev.data.model} ${prev.data.effort})`;
+  return null;
 }
 function runCmd(argv, env, out, err) {
   const [cmd, ...rest] = argv;
@@ -592,7 +605,8 @@ function runCmd(argv, env, out, err) {
       return 0;
     }
     if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
-    const o = runSpec(flags, env, { project, state, locks }), ex = o.executor;
+    const prev = flags.stage ? stageChoice(state, { lane: flags.lane, stage: flags.stage, executor: flags.executor }) : null;   // RM-b-87 S10
+    const o = runSpec(flags, env, { project, state, locks, prev }), ex = o.executor;
     // META-OOTB F-1: a lane with no worktree = ONE line naming the command that creates it (exit 2); never a guess at who makes it
     if (!flags.queue && !fs.existsSync(o.worktree)) {
       const wt = String(o.worktree).replace(/\\/g, '/');
@@ -622,6 +636,7 @@ function runCmd(argv, env, out, err) {
     if (flags.item) { if (fit) err(`warning: ${fit.warn}`); linkItem(state, flags.item, 'run:' + r.run, 'launcher', err, { why: fit?.why, project }); }
     if (r.queued) {
       out(`QUEUED ${r.run} lane ${o.lane} ${ex} ${o.model} ${o.effort} position ${r.position} (${r.why})`);
+      const ml = modelWords(flags, o, prev, project); if (ml) out(ml);   // RM-b-87 S10: a check-in / controller sees where the model came from
       const rp = readPrice(o.brief, o.worktree, handoffOf(project?.policy, o)); if (rp) out(rp.line);   // code-tokens S5: the reading list's price, never a gate
       for (const l of r.collide || []) out(l);   // lane-collide S1b: the hold's evidence and SloppaChoppa's pick (SPEC 5.2)
       for (const c of holds) out(`WAITS ${r.run} for the plan review ${c.id} (after run:${c.id}:reviewed: a clean review releases it, findings wait for the check-in's review)`);
