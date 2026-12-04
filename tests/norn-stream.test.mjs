@@ -42,6 +42,7 @@ const recs = c => c.events.filter(e => e.event === 'rec').flatMap(e => e.json.re
 
 test('stream: hello with the flags, then each record append once (records + runs files), silent when idle', async () => {
   const f = await fixture({ dash: DASH });
+  await booted(f);   // its derived event is a change: on a slow runner it landed in the idle window
   const c = sse(`${f.url}/api/stream?project=kestrel`);
   try {
     await c.wait(x => x.events.some(e => e.event === 'state'));
