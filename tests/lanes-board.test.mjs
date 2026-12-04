@@ -80,7 +80,7 @@ function awayDir() {
   for (const [from, rel] of [['home.json', 'home.json'], ['records.jsonl', 'records.jsonl'], ['deliverables.jsonl', 'copy/deliverables.jsonl']]) {
     fs.mkdirSync(path.dirname(path.join(to, rel)), { recursive: true }); fs.copyFileSync(path.join(A, from), path.join(to, rel));
   }
-  return { S, ship, d };
+  return { S, ship };
 }
 // the lanes `norn deliverables recheck` lists as landed at another home: the away rows of the Old group (lanestate.mjs away)
 test('away-lanes S1: another home\'s lane reads landed there by its deliverable copies, in this home\'s lane name', () => {

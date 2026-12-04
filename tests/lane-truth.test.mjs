@@ -16,6 +16,7 @@ import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
 import { deliverablesView, latchMerged, mergeBacklog, loadDeliverables, onRunDone } from '../engine/lib/deliverables.mjs';
 import { dlvCopyRow } from '../engine/lib/roadmap.mjs';
 import { controllerTodo, todoLanes } from '../engine/lib/mcp.mjs';
+import { claimFree } from '../engine/lib/tick.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { buildStatus } from '../engine/lib/status.mjs';
@@ -90,7 +91,7 @@ test('solve-shack model-tab-residual-trail: parked "archive refused" with DLV-24
   assert.deepEqual([todo(state, m), todo(state, `L:${L}`)], [null, null], 'the next scan moves it, not the controller: its unreviewed MERGE run and its park ask nothing');
   scan(state, -1.5, { [b]: { own: 1, on_main: 'yes', how: 'PR merged', took: { pr: 17 }, reachable: null }, [m]: { own: 0, on_main: 'none', how: null, took: null, reachable: null } });
   assert.deepEqual(stateOf(state, L), ['finished', `Finished: ${b} landed as PR #17`, 'the check-in', ['archive']]);
-  assert.equal(todo(state, m), 'unreviewed run', 'S3b: Finished, the check-in moves it next - its unreviewed MERGE run is the controller\'s to-do (the lane hooks said nothing: the work shipped)');
+  assert.deepEqual([todo(state, m), todo(state, `L:${L}`)], ['unreviewed run', 'parked lane'], 'S3b: Finished, the check-in moves it next - its unreviewed MERGE run and its park record are the controller\'s to-do (the lane hooks said nothing: the work shipped)');
   rec(state, { kind: 'lane', ev: 'archive', id: `L:${L}`, by: 'checkin', data: { why: 'its work is on main' } }, -1);   // the gate reads the same truth
   assert.equal(loadState(state).items[`L:${L}`].state, 'archived');
 });
@@ -169,6 +170,8 @@ for (const work of ['commit', 'dirty', 'clean', 'branch-only']) test(`lane-live-
   scan(state, -1.2, { [s]: off ? { own: 1, on_main: 'no', how: null, took: null, reachable: true } : { own: 0, on_main: 'none', how: null, took: null, reachable: null } }, work === 'branch-only' ? [] : [{ path: repo, dirty: work === 'dirty' ? 1 : 0 }]);
   const out = tickLanes(state, { now: NOW, project: project(repo) });
   assert.deepEqual(out, [], 'the tick archives none: the stopped run\'s work has no deliverable');
+  // the claim release reads the same answer (tick.mjs claimFree): the older landing (PR #51) is the run before, so it frees nothing
+  assert.equal(claimFree(lanesState(laneWorld(state, { now: NOW })).find(x => x.lane === 'next')), null, 'no claim released as landed: the lane\'s answer is its stopped run\'s');
   if (work === 'clean') {
     assert.deepEqual(stateOf(state, 'next'), ['finished', `Finished: ${s} made no commit (stopped; DEC-99)`, 'you', ['archive']], 'A2: no work left to land: Finished, your Archive');
     rec(state, { kind: 'lane', ev: 'archive', id: 'L:next', by: 'checkin', data: { why: 'nothing left' } }, -0.5);
