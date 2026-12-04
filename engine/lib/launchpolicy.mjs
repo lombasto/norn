@@ -59,21 +59,46 @@ function addsOf(L, lane, needs) {
   return Object.fromEntries(['plugins', 'skills', 'tools', 'agents'].map(k => [k, uniq([...hit.flatMap(v => v[k] || []), ...(needs?.[k] || [])])]));
 }
 /**
+ * The organisation's synced plugins of this PC (id <name>@synced; Claude Code 2.1.335: not in installed_plugins.json). Each bucket is a
+ * folder of <cfg>/plugins/synced with a manifest.json { plugins: [{ name, installationPreference }], staleDirs } and one folder per copy,
+ * <name> or <name>~g<N>; a staleDirs folder is an old copy Claude Code does not load, of the others the highest ~g<N> is the live one.
+ * -> [{ name, dir (forward slashes), required }] ([] without a readable manifest)
+ */
+export function syncedPlugins(cfg) {
+  const root = path.join(cfg, 'plugins', 'synced'), dirsOf = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch { return []; } };
+  const out = [];
+  for (const b of dirsOf(root).map(n => path.join(root, n))) {   // a file beside the buckets (.bucket-...) is no bucket: dirsOf lists folders only
+    const m = readJson(path.join(b, 'manifest.json')); if (!Array.isArray(m?.plugins)) continue;
+    const stale = m.staleDirs || [], copies = dirsOf(b).filter(d => !stale.includes(d));
+    for (const pl of m.plugins) {
+      const gen = d => (d === pl.name ? 0 : d.startsWith(`${pl.name}~g`) && /^\d+$/.test(d.slice(pl.name.length + 2)) ? Number(d.slice(pl.name.length + 2)) : -1);
+      const best = copies.filter(d => gen(d) >= 0).sort((x, y) => gen(y) - gen(x))[0];
+      if (best) out.push({ name: pl.name, dir: path.join(b, best).replace(/\\/g, '/'), required: pl.installationPreference === 'required' });
+    }
+  }
+  return out;
+}
+const SYNCED_WHY = 'required by the organisation: enabledPlugins does not switch it off (Claude Code 2.1.335); it goes only with the whole user setup (user_setup: false)';
+/**
  * The plugins and user agents of a profile made concrete on this PC (claudeDir: the Claude config dir). Without the user setup each
- * plugin rides --plugin-dir <install path> (plugins/installed_plugins.json) and each user agent inline (agentDef); with it, `plugins`
- * (the only ones the role loads) turns every other user-enabled plugin off and an added one on (enabledPlugins). Not on this PC:
- * plugins_missing / agents_missing, never guessed.
+ * plugin rides --plugin-dir <install path> (plugins/installed_plugins.json; an <name>@synced one: its synced folder, syncedPlugins) and
+ * each user agent inline (agentDef); with it, `plugins` (the only ones the role loads) turns every other user-enabled plugin off and an
+ * added one on (enabledPlugins) - a synced plugin loads anyway and enabledPlugins does not reach it, so a listed one needs nothing and a
+ * required one left out is a no_switch entry. Not on this PC: plugins_missing / agents_missing, never guessed.
  */
 function onThisPc(p, claudeDir) {
   const ids = p.plugins || p.plugins_add || [], names = p.agents_add || [];
   if (!ids.length && !Array.isArray(p.plugins) && !names.length) return p;
-  const out = { ...p }, cfg = claudeDir || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-  const installed = readJson(path.join(cfg, 'plugins', 'installed_plugins.json'))?.plugins || {}, missing = ids.filter(id => !installed[id]?.[0]?.installPath);
-  if (p.user_setup === false) { const dirs = ids.filter(id => !missing.includes(id)).map(id => installed[id][0].installPath.replace(/\\/g, '/')); if (dirs.length) out.plugin_dirs = dirs; }
+  const out = { ...p }, cfg = claudeDir || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), isSynced = id => String(id).endsWith('@synced');
+  const only = Array.isArray(p.plugins) && p.user_setup !== false, synced = only || ids.some(isSynced) ? syncedPlugins(cfg) : [], syncDir = id => synced.find(s => `${s.name}@synced` === id)?.dir;
+  const installed = readJson(path.join(cfg, 'plugins', 'installed_plugins.json'))?.plugins || {}, missing = ids.filter(id => !(isSynced(id) ? syncDir(id) : installed[id]?.[0]?.installPath));
+  if (p.user_setup === false) { const dirs = ids.filter(id => !missing.includes(id)).map(id => syncDir(id) || installed[id][0].installPath.replace(/\\/g, '/')); if (dirs.length) out.plugin_dirs = dirs; }
   else {
+    const kept = only ? synced.filter(s => s.required && !ids.includes(`${s.name}@synced`)).map(s => `${s.name}@synced`) : [];
+    if (kept.length) out.no_switch = [...(p.no_switch || []), ...kept.map(name => ({ key: 'plugins', name, why: SYNCED_WHY }))];
     const on = Object.entries(readJson(path.join(cfg, 'settings.json'))?.enabledPlugins || {}).filter(([, v]) => v).map(([k]) => k);
-    const en = { ...(Array.isArray(p.plugins) ? Object.fromEntries(on.filter(id => !ids.includes(id)).map(id => [id, false])) : {}),
-      ...Object.fromEntries(ids.filter(id => !missing.includes(id) && !on.includes(id)).map(id => [id, true])) };
+    const en = { ...(Array.isArray(p.plugins) ? Object.fromEntries(on.filter(id => !ids.includes(id) && !kept.includes(id)).map(id => [id, false])) : {}),
+      ...Object.fromEntries(ids.filter(id => !missing.includes(id) && !on.includes(id) && !isSynced(id)).map(id => [id, true])) };
     if (Object.keys(en).length) out.plugins_enabled = en;
   }
   if (missing.length) out.plugins_missing = missing;
@@ -101,7 +126,11 @@ export function profileOf(policy, role, { lane, needs, claudeDir } = {}) {
   const types = minus(it.agent_types_off, add.agents); if (types.length) p.agent_types_off = types;
   if (it.skills === false) p.skills = false;
   if (add.skills.length && p.skills === false) delete p.skills;   // a skill the lane needs brings the skills back
-  const sk = minus(it.skills_off, add.skills); if (sk.length) p.skills_off = sk;
+  // skillOverrides switches an own or account-synced (anthropic-skills:) skill, never a plugin's <plugin>:<skill> (Claude Code 2.1.335):
+  // such a name is shown as no_switch (norn doctor), never passed as a switch that does nothing
+  const sk = minus(it.skills_off, add.skills), plugSk = sk.filter(n => n.includes(':') && !n.startsWith('anthropic-skills:')), skOff = sk.filter(n => !plugSk.includes(n));
+  if (skOff.length) p.skills_off = skOff;
+  if (plugSk.length) p.no_switch = plugSk.map(name => ({ key: 'skills_off', name, why: `a plugin's skill goes only with its plugin (skillOverrides does not reach it): policy.launch.items.${role}.plugins is the switch` }));
   if (Array.isArray(it.plugins)) p.plugins = uniq([...it.plugins, ...add.plugins]); else if (add.plugins.length) p.plugins_add = add.plugins;
   const ag = uniq([...(it.agents || []), ...add.agents]); if (ag.length) p.agents_add = ag;
   if (L.claude_md_excludes?.length) p.claude_md_excludes = uniq(L.claude_md_excludes);
@@ -126,7 +155,7 @@ export function needsRefusal(needs, policy, lane) {
 /** launch_sig: a short hash of a launch's resolved switches (the profile and the memory switch; MCP servers and inline agents by name):
  *  the runs of one signature launched alike (PLAN 4.5 "since the change") */
 export function launchSig(profile, memory) {
-  const { needs, mcp_servers: mcp, agents, ...p } = profile || {};
+  const { needs, no_switch: noSwitch, mcp_servers: mcp, agents, ...p } = profile || {};   // needs / no_switch pass no flag: same flags, same signature
   const canon = v => (Array.isArray(v) ? v.map(canon) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v);
   const s = canon({ ...p, name: p.name || 'full', memory: memory === 'off' ? 'off' : 'on', ...(mcp ? { mcp_servers: Object.keys(mcp) } : {}), ...(agents ? { agents: Object.keys(agents) } : {}) });
   return crypto.createHash('sha256').update(JSON.stringify(s)).digest('hex').slice(0, 10);
