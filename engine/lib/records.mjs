@@ -997,16 +997,18 @@ export const isoSec = d => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
 // on main - by the lane's one answer (lanestate.mjs archiveHeld: its `acts` hold archive, or the one landing rule finds nothing of it
 // off main) - unless the owner overrides. lanestate.mjs reads the records, so this module cannot import it (K10): it hands its reader
 // in when it loads (archiveReads), and an archive in a process that never loaded it is refused, not waved through.
+// onMain (record's opts.onMain, in-process only: no event data reaches it): the worktrees the caller read from git at this moment with
+// no commit main lacks - the fold's own read (lifecycle.mjs applyFold), which no scan has for a run that just ended.
 let laneHeld = null;
 export const archiveReads = f => { laneHeld = f; };
-function archiveGuard(stateDir, lane, ev = {}) {
+function archiveGuard(stateDir, lane, ev = {}, onMain = []) {
   const live = Object.values(fold(readEvents(recordsFile(stateDir, 'run'))).items).find(r => r.kind === 'run' && r.data?.lane === lane && ['queued', 'claimed', 'running'].includes(r.state));
   // RM-b-87 S9: every refusal names what lets the archive through
   if (live) fail(`${laneId(lane, stateDir)} cannot be archived: ${live.id} is ${live.state} - archive it once that run ends, or stop it first (norn stop ${live.id})`);
   // item 9 (MAIL-20): only the owner's explicit override archives a lane over work that is not on main
   if (['owner', 'dashboard'].includes(ev.by) && String(ev.data?.override ?? '').trim()) return;
   if (!laneHeld) fail(`${laneId(lane, stateDir)} cannot be archived: the lane's state is not read in this process (engine/lib/lanestate.mjs is not loaded)`);
-  const held = laneHeld(stateDir, lane);
+  const held = laneHeld(stateDir, lane, onMain);
   if (held) fail(`${laneId(lane, stateDir)} cannot be archived: ${held} - land that work or rule it dropped first (norn runs drop / norn branches drop), or archive it as the owner with an override (data.override: the why)`);
 }
 // item 8 (lane norn-lifecycle): a check-in writes a waiver only as the owner's ruling it applies - data.q names a question the owner
@@ -1243,7 +1245,7 @@ function recordCtx(stateDir, evIn, opts) {
       for (const k of ['parent', 'after']) if (k in d) d[k] = ref$(d[k]);
       ev = { ...ev, id: ref$(ev.id), data: d };
     }
-    if (kind === 'lane' && ev.ev === 'archive' && ev.by !== 'migration') archiveGuard(stateDir, laneName(ev.id || '', stateDir), ev);
+    if (kind === 'lane' && ev.ev === 'archive' && ev.by !== 'migration') archiveGuard(stateDir, laneName(ev.id || '', stateDir), ev, opts.onMain);
     if (kind === 'waiver' && ev.ev === 'create' && ev.by === 'checkin') waiverGuard(stateDir, ev.data || {});
     if (kind === 'deliverable' && ['park', 'drop'].includes(ev.ev) && ev.by !== 'migration') inputGuard(stateDir, ev.id, ev.ev === 'drop' ? 'dropped' : 'parked');
     if (kind === 'mail') mailGuard(stateDir, ev, run, st);

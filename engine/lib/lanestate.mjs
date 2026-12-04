@@ -501,12 +501,19 @@ function settled(c, w, at, wr) {
 /** what holds a lane's archive, or null (PLAN 3.1, the archive guard: records.mjs asks it before every lane archive event the owner
  *  did not override). Nothing holds it when `acts` has archive; nor when the one landing rule (whereOf) finds no ended run of the lane
  *  with work off main and none it cannot tell - a new, a parked or an idle lane archives as it did. Else the words of what is not on
- *  main: the off-main state's reason, or the first such run and where its work is. A deliverable the owner parked holds nothing */
-export function archiveHeld(s) {
-  const st = laneState(s);
+ *  main: the off-main state's reason, or the first such run and where its work is. A deliverable the owner parked holds nothing.
+ *  onMain: the worktrees a live caller read from git at this moment with no commit that main lacks (lifecycle.mjs applyFold: the fold
+ *  asks git itself, and the tick applies a pending fold as soon as the lane's run ended - before any scan has read that run). Its
+ *  read is the newer git answer for a run of such a worktree the scan cannot tell of: that run holds nothing. Every other hold stays -
+ *  work the scan or a record finds off main, a run of another worktree not checked */
+export function archiveHeld(s, onMain = []) {
+  const st = laneState(s), read = new Set(onMain.filter(Boolean).map(key));
   if (st.acts.includes('archive')) return null;
   if (st.state === 'off-main') return st.reason;
-  for (const x of workOf(s.runs)) if (!LIVE.includes(x.state)) { const w = whereOf(x, s); if (![...SETTLED, 'review', 'nocommit'].includes(w.where) && !w.parked) return `${x.id}${tag(x)}: ${w.what}`; }
+  for (const x of workOf(s.runs)) if (!LIVE.includes(x.state)) {
+    const w = whereOf(x, s);
+    if (![...SETTLED, 'review', 'nocommit'].includes(w.where) && !w.parked && !(w.where === 'unchecked' && read.has(key(x.data?.worktree)))) return `${x.id}${tag(x)}: ${w.what}`;
+  }
   return null;
 }
 
@@ -584,4 +591,4 @@ export function laneWorld(state, extra = {}) {
     notes, briefs, away, ...extra };
 }
 // the archive guard's reader: records.mjs cannot import this module (it reads the records: a K10 cycle), so it is handed in at load
-archiveReads((state, lane) => archiveHeld(laneSnap(laneWorld(state), lane)));
+archiveReads((state, lane, onMain) => archiveHeld(laneSnap(laneWorld(state), lane), onMain));

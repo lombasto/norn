@@ -237,11 +237,12 @@ const git1 = (wt, args) => (wt && fs.existsSync(wt) ? gitOut(wt, args) : null);
 export function foldFacts(state, { lane, into, repo = null, main = 'main', remote = 'origin' }) {
   const runs = runsOf(state), mine = laneWork(runs, lane), keep = laneWork(runs, into), st = loadState(state);
   const wt = mine.filter(r => r.data.worktree).at(-1)?.data.worktree ?? null, at = repo || (wt && fs.existsSync(wt) ? wt : null), ref = at ? mainRef(at, { main, remote }) : null;
-  const commits = ref?.sha ? lines(git1(wt, ['log', '--oneline', `${ref.sha}..HEAD`])) : [];
+  // read: git answered for the worktree (no repo, no worktree or a failed git gives no commits too, and that says nothing: applyFold)
+  const log = ref?.sha ? git1(wt, ['log', '--oneline', `${ref.sha}..HEAD`]) : null, commits = lines(log);
   const leads = [...new Set([...Object.values(rulingsOf(casesOf(state))).filter(r => r.part?.of === lane).map(r => r.part.lane),
     ...Object.values(runs).filter(r => r.kind === 'run' && r.data?.part_of === lane && LIVE.includes(r.state)).map(r => r.data.lane)])].filter(l => l !== into);
   return { lane, into, live: mine.find(r => ['running', 'claimed'].includes(r.state))?.id ?? null, worktree: wt, branch: git1(wt, ['rev-parse', '--abbrev-ref', 'HEAD']), tip: git1(wt, ['rev-parse', 'HEAD']),
-    commits, leads, keepArchived: st.items[laneId(into, state)]?.state === 'archived', queued: mine.filter(r => r.state === 'queued'),
+    commits, read: log !== null, leads, keepArchived: st.items[laneId(into, state)]?.state === 'archived', queued: mine.filter(r => r.state === 'queued'),
     keepWt: keep.filter(r => r.data.worktree).at(-1)?.data.worktree ?? null, keepNotes: keep.filter(r => r.data.notes).at(-1)?.data.notes ?? null, runs };
 }
 /** the source texts of lane B: its newest brief, then each notes file its runs named (a notes folder: its .md files but FOLDED-*) */
@@ -290,11 +291,14 @@ export function applyFold(state, { col, by, why, facts: f, now = new Date() }) {
   // step 3: the items that link lane:B link lane:K too (lane:B and every record that names B stay)
   const linked = items.filter(([, it]) => it.state === 'open' && !it.links.includes(`lane:${K}`)).map(([id]) => id);
   for (const id of linked) setLink(state, id, `lane:${K}`, true, by);
-  // step 5: B archived when it has no commits of its own, else parked (the tick archives it by today's rule once they are on main)
+  // step 5: B archived when it has no commits of its own, else parked (the tick archives it by today's rule once they are on main).
+  // The archive guard (records.mjs archiveGuard) holds a lane whose ended run no scan has read, and a pending fold is applied the tick
+  // its run ended: the fold hands the guard the worktree it just read from git (onMain) - only when git answered. A guard that still
+  // refuses (a deliverable awaits its merge, a run of another worktree) leaves the lane parked, the refusal in the action's args
   const lid = laneId(B, state), was = st.items[lid]?.state ?? null;
   if (!was) record(state, { kind: 'lane', ev: 'create', id: lid, by, data: { name: B } });
   let after = null, refusedWhy = null;
-  if (!f.commits.length && was !== 'archived') try { record(state, { kind: 'lane', ev: 'archive', id: lid, by, data: { why: reason, rule: 'fold' } }); after = 'archived'; } catch (e) { if (!(e instanceof RecordError)) throw e; refusedWhy = e.message; }
+  if (!f.commits.length && was !== 'archived') try { record(state, { kind: 'lane', ev: 'archive', id: lid, by, data: { why: reason, rule: 'fold' } }, { onMain: f.read ? [f.worktree] : [] }); after = 'archived'; } catch (e) { if (!(e instanceof RecordError)) throw e; refusedWhy = e.message; }
   if (!after && (was ?? 'active') === 'active') { record(state, { kind: 'lane', ev: 'park', id: lid, by: ckRole(by), data: { why: reason } }); after = 'parked'; }
   return { lane: B, into: K, since_run, file: fwd(file), sources: sources.map(({ text: _t, ...s }) => s), moved, linked, lane_before: was, lane_after: after,
     ...(refusedWhy ? { archive_refused: refusedWhy.slice(0, 300) } : {}), branch: f.branch, tip: f.tip, commits_n: f.commits.length, commits: f.commits.slice(0, 20), keep_worktree: f.keepWt };

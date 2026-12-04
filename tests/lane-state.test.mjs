@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { laneFixture, NOW, H, iso } from './helpers/lane-fixture.mjs';
-import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, stateLine, tickArchives } from '../engine/lib/lanestate.mjs';
+import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, stateLine, tickArchives, archiveHeld } from '../engine/lib/lanestate.mjs';
 import { tickLanes } from '../engine/lib/lifecycle.mjs';
 import { copyFile, loadState } from '../engine/lib/records.mjs';
 import { refreshBranches } from '../engine/lib/branches.mjs';
@@ -359,6 +359,25 @@ test('the gates (2.5 rules 8-9): finished and its archive act need git read afte
   const two = laneState(laneSnap(laneFixture(b => { b.lane('x', { h: -80 }); const r1 = b.run('x', 'done', { stage: 'refresh', h: -70 }); b.dlv('x', r1, { h: -69 });
     const r2 = b.run('x', 'done', { stage: 'S1b', h: -50 }); const d2 = b.dlv('x', r2, { h: -49, branch: 'norn/b/x-s1b' }); b.pr(d2, 284, -48); b.merged(d2, 284, -47); b.stages('x', []); b.git(-1, {}); }).world, 'x'));
   assert.deepEqual([two.state, two.acts], ['idle', []]); assert.match(two.reason, /RUN-1 \(refresh\) is not closed: awaits its merge$/);
+});
+
+// the archive guard's answer (records.mjs archiveGuard asks archiveHeld before every lane archive the owner did not override). The fold
+// reads git itself the tick a lane's run ended, before any scan has that run (lifecycle.mjs applyFold): its read answers for the runs of
+// the worktree it read, and opens nothing else
+test('archiveHeld: a run not checked against git holds the archive; a caller\'s own read of its worktree (onMain) answers for that run only, never over work found off main', () => {
+  const held = (build, onMain) => archiveHeld(laneSnap(laneFixture(build).world, 'x'), onMain), unread = 'RUN-1 (S1): not checked against git yet (no git facts read)';
+  assert.equal(held(done1), unread);
+  assert.equal(held(done1, ['wt/x']), null, 'the caller read wt/x: no commit that main lacks');
+  assert.equal(held(done1, ['WT\\x']), null, 'one path, however it is spelled');
+  assert.deepEqual([held(done1, ['wt/y']), held(done1, [null]), held(done1, [])], [unread, unread, unread], 'another worktree, or none read, answers nothing');
+  // an older run of another worktree stays not checked
+  const two = b => { b.lane('x'); b.run('x', 'stopped', { stage: 'S0', worktree: 'wt/old', why: 'tests red', h: -20 }); b.run('x', 'done'); };
+  assert.equal(held(two, ['wt/x']), 'RUN-1 (S0): not checked against git yet (no git facts read)');
+  assert.equal(held(two, ['wt/x', 'wt/old']), null);
+  // what the scan or a record finds off main holds whatever the caller read
+  const off = b => { const r1 = done1(b); b.git(-5, { [r1]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } }); };
+  assert.match(held(off, ['wt/x']), /2 commits not on main/);
+  assert.equal(held(b => { const r1 = done1(b); b.dlv('x', r1); }, ['wt/x']), 'RUN-1 (S1): awaits its merge');
 });
 
 // R6 row 1: no record event sets `claimed` in this fold (the fill's claim is a file); a store that holds one reads it as on its way to its start
