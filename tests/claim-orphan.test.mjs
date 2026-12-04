@@ -1,14 +1,16 @@
 // claim-orphan (RM-b-87 S6, home b 2 Dec): the tick's claims pass (tick.mjs claimsPass) reads the own file, releases, then writes it back.
 // A run's dispatch (runs.mjs claimDoor) that claims the same lane in between writes a NEW nonce to the own file; the write-back must keep
 // it (only the entry under the nonce the pass released leaves), or this home forgets a live claim: never renewed, never released.
-// Second: a reused lane between two runs (its newest run came after the runs its landed proof cites) keeps its claim.
+// Second (PLAN scenario 9): a reused lane between two stages keeps its claim - the release reads the lane's one answer (lanestate.mjs,
+// RM-a-87 S3b), whose subject is the lane's newest run, so the older stage's merged PR frees nothing while the next stage's work is open.
 // A temp bare remote; the dispatch is slipped in by the remote's post-receive hook, which runs while the pass's release push is open.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { claimsPass } from '../engine/lib/tick.mjs';
+import { claimsPass, claimFree } from '../engine/lib/tick.mjs';
+import { laneWorld, lanesState } from '../engine/lib/lanestate.mjs';
 import { claimWork, readSync, writeSync } from '../engine/lib/claims.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { fedOf } from '../engine/lib/claimsref.mjs';
@@ -38,7 +40,9 @@ const ran = (g, lane, ms, outcome = 'done') => {
   rec(g.state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome } }, ms + 60 * S);
   return id;
 };
-const merged = (g, lane, run) => fs.writeFileSync(path.join(g.state, 'lane-paths.json'), JSON.stringify({ paths: { [lane]: { state: 'merged', branch: `norn/a/${lane}`, run } } }));
+// the run's stage landed: its deliverable, merged as PR #n after the run's end (the records' own proof, lanestate.mjs whereOf)
+const merged = (g, lane, run, n = 5) => { const d = rec(g.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/a/${lane}`, lane, tip: 'abc1234', run, delivers: lane } }, T0 + 70 * S).id;
+  rec(g.state, { kind: 'deliverable', ev: 'merged', id: d, by: 'checkin', data: { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}` } }, T0 + 80 * S); };
 const pass = (g, now) => claimsPass(g.state, { ledger: g.ledger, policy: { sync: POL }, now });
 // the remote's post-receive hook, once: a dispatch's own-file write (claimDoor's updateSync) for key under nonce, mid-pass
 function dispatchMidPass(g, key, nonce) {
@@ -73,12 +77,18 @@ test('the entry the pass released, under the nonce it released, still leaves the
   assert.equal(g.show(key), null);
 });
 
-test('a reused lane between two runs: its newest run came after the landed one, so the claim stays; a ruling on that run releases it', () => {
+test('a reused lane between two stages (scenario 9): its newest run stopped after the older stage landed, so the claim stays; a ruling on that run releases it', () => {
   const g = rig(), { key } = held(g), old = ran(g, 'x', T0);
   merged(g, 'x', old);
   const next = ran(g, 'x', T0 + 120 * S, 'stopped');
+  const st = () => lanesState(laneWorld(g.state, { now: T0 + 300 * S })).find(s => s.lane === 'x');
+  assert.deepEqual([st().state, st().run, claimFree(st())], ['stopped', next, null], 'the lane\'s answer is its newest run\'s: stopped, no landing');
   assert.deepEqual(pass(g, T0 + 300 * S).released, [], 'new work after the landed run: kept');
   assert.ok(g.show(key), 'the claim stays on the ledger');
+  // the scan finds the stopped run's commits off main: still no landing, and the older PR is only the stage before
+  fs.writeFileSync(path.join(g.state, 'branches.json'), JSON.stringify({ at: new Date(T0 + 310 * S).toISOString(), runs: { [next]: { own: 2, on_main: 'no', how: null, took: null, reachable: true } }, refs: [], worktrees: [] }));
+  assert.deepEqual([st().state, claimFree(st())], ['off-main', null]);
+  assert.deepEqual(pass(g, T0 + 320 * S).released, [], 'commits off main: kept');
   rec(g.state, { kind: 'run', ev: 'landed', id: next, by: 'checkin', data: { why: 'DEC-9: landed as PR #7' } }, T0 + 400 * S);
   assert.deepEqual(pass(g, T0 + 500 * S).released, [key]);
 });
