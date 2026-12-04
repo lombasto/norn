@@ -16,6 +16,8 @@
 // Reads only. Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { resolveShim } from './paths.mjs';
 import { tail, subFiles } from './agents.mjs';
 import { findTranscript, usageCtx } from './harness/claude.mjs';
 import { findRollout, parseCodexLog } from './harness/codex.mjs';
@@ -23,7 +25,7 @@ import { harnessOf } from './harness/index.mjs';
 import { agentFiles } from './executors.mjs';
 import { loadState } from './records.mjs';
 import { threadFile } from './chatact.mjs';
-import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
+import { profileOf, PROFILE_ROLES, LEAN_DROP_TOOLS } from './launchpolicy.mjs';
 import { isTest } from './testcmd.mjs';
 import { tokensOf } from './tokens.mjs';
 import { itemsOf, tokensFor, setHash, roleItems } from './ctxitems.mjs';
@@ -514,4 +516,93 @@ export function profileDoctorLines(p, { home = '', claudeDir = null, projectsDir
     for (const d of profileDrops(pr, { role, files, skills, userSkills })) { const k = `${d.what}:${d.name}`; if (seen.has(k)) continue; seen.add(k); out.push(`${p.name}: ${d.why}`); }
   }
   return out;
+}
+
+// ---------- context-breakdown S4: norn context probe - the switches of PLAN 4.1 measured on this PC's Claude Code ----------
+// The 20 calibration launches of RUN-b-1455 (notes scripts/probe-launch.mjs) as a command: each one headless one-word launch (Haiku,
+// --no-session-persistence: no session kept, about $0.03 for all), its turn 1 against its base launch. A probe whose target is not on
+// this PC (no user plugin, no user skill) is skipped, never guessed. Kept: the CLI version, per probe its flags, turn 1, the
+// delta and the COUNTS of the init event (tools, skills, agents, plugins, MCP servers) - names only in memory to pick the next targets.
+export const PROBE_PROMPT = 'Reply with the single word: ok';
+export const probeFile = stateHome => path.join(stateHome, 'context-probe.json');
+const LEAN_BASE = ['--strict-mcp-config', '--setting-sources', 'project,local', '--exclude-dynamic-system-prompt-sections'];
+const leanWith = (deny = []) => [...LEAN_BASE, '--disallowedTools', [...LEAN_DROP_TOOLS, ...deny].join(',')];
+const settingsArg = o => ['--settings', JSON.stringify(o)];
+const own = xs => (xs || []).filter(n => !String(n).includes(':'));
+/** the probes: { id, what, base (the probe it is measured against), flags(ctx) -> [flags] | null (no target here), cwd?: 'empty' } */
+export const LAUNCH_PROBES = [
+  { id: 'P0', what: 'lean (the base of the lean probes)', base: null, flags: () => leanWith() },
+  { id: 'P0b', what: 'lean again (turn 1 repeatable: delta 0)', base: 'P0', flags: () => leanWith() },
+  { id: 'P1', what: 'a built-in tool off (--disallowedTools PowerShell)', base: 'P0', flags: () => leanWith(['PowerShell']) },
+  { id: 'P2', what: 'two deferred tools off (ListAgents, ShareOnboardingGuide)', base: 'P0', flags: () => leanWith(['ListAgents', 'ShareOnboardingGuide']) },
+  { id: 'P3', what: 'all skills off (--disable-slash-commands)', base: 'P0', flags: () => [...leanWith(), '--disable-slash-commands'] },
+  { id: 'P4', what: 'the whole user setup (strict MCP only; the base of the user probes)', base: 'P0', flags: () => ['--strict-mcp-config'] },
+  { id: 'P5', what: 'one user plugin off (enabledPlugins false)', base: 'P4', flags: c => (c.userPlugins[0] ? ['--strict-mcp-config', ...settingsArg({ enabledPlugins: { [c.userPlugins[0]]: false } })] : null) },
+  { id: 'P6', what: 'the organisation plugins off too (enabledPlugins: expected no effect)', base: 'P5',
+    flags: c => { const org = (c.seen.P4?.plugins || []).filter(n => !c.userPlugins.some(id => id.split('@')[0] === n)); return c.userPlugins[0] && org.length
+      ? ['--strict-mcp-config', ...settingsArg({ enabledPlugins: { [c.userPlugins[0]]: false, ...Object.fromEntries(org.map(n => [`${n}@synced`, false])) } })] : null; } },
+  { id: 'P7', what: 'a Skill(name) deny rule (blocks the call only: expected no saving)', base: 'P0', flags: c => (own(c.seen.P0?.skills)[0] ? leanWith([`Skill(${own(c.seen.P0.skills)[0]})`]) : null) },
+  { id: 'P7b', what: 'the same deny rule in --settings (expected no saving)', base: 'P0', flags: c => (own(c.seen.P0?.skills)[0] ? [...leanWith(), ...settingsArg({ permissions: { deny: [`Skill(${own(c.seen.P0.skills)[0]})`] } })] : null) },
+  { id: 'P10', what: 'three subagent types off (Agent(type))', base: 'P0', flags: c => { const t = own(c.seen.P0?.agents).slice(0, 3); return t.length ? leanWith(t.map(x => `Agent(${x})`)) : null; } },
+  { id: 'P14', what: 'lean + one plugin by --plugin-dir', base: 'P0', flags: c => (c.pluginDir ? [...leanWith(), '--plugin-dir', c.pluginDir] : null) },
+  { id: 'P15', what: "the folder's CLAUDE.md excluded by glob (claudeMdExcludes)", base: 'P0', flags: c => (c.claudeMd ? [...leanWith(), ...settingsArg({ claudeMdExcludes: [`**/${path.basename(c.cwd)}/CLAUDE.md`] })] : null) },
+  { id: 'P15b', what: "the folder's CLAUDE.md excluded by absolute path", base: 'P0', flags: c => (c.claudeMd ? [...leanWith(), ...settingsArg({ claudeMdExcludes: [c.claudeMd] })] : null) },
+  { id: 'P15c', what: "the folder's CLAUDE.md and AGENTS.md excluded", base: 'P0', flags: c => (c.claudeMd ? [...leanWith(), ...settingsArg({ claudeMdExcludes: [c.claudeMd, c.claudeMd.replace(/CLAUDE\.md$/, 'AGENTS.md')] })] : null) },
+  { id: 'P16', what: 'lean in an empty folder (no instruction file of its own)', base: 'P0', cwd: 'empty', flags: () => leanWith() },
+  { id: 'P17', what: 'three bundled skills off (skillOverrides)', base: 'P0', flags: c => { const s = own(c.seen.P0?.skills).slice(0, 3); return s.length ? [...leanWith(), ...settingsArg({ skillOverrides: Object.fromEntries(s.map(n => [n, 'off'])) })] : null; } },
+  { id: 'P18', what: 'every bundled skill off (disableBundledSkills)', base: 'P0', flags: () => [...leanWith(), ...settingsArg({ disableBundledSkills: true })] },
+  { id: 'P19', what: 'the user and account-synced skills off (skillOverrides)', base: 'P4',
+    flags: c => { const s = own(c.seen.P4?.skills).filter(n => !(c.seen.P0?.skills || []).includes(n)); return s.length ? ['--strict-mcp-config', ...settingsArg({ skillOverrides: Object.fromEntries(s.map(n => [n, 'off'])) })] : null; } },
+  { id: 'P20', what: "a plugin's skills by skillOverrides (expected no effect)", base: 'P4',
+    flags: c => { const s = (c.seen.P4?.skills || []).filter(n => String(n).includes(':')).slice(0, 3); return s.length ? ['--strict-mcp-config', ...settingsArg({ skillOverrides: Object.fromEntries(s.map(n => [n, 'off'])) })] : null; } },
+];
+/** one probe's stream-json answer -> { version, names { tools, skills, agents, plugins, mcp }, turn1, cost_usd } (names: memory only) */
+export function probeAnswer(stdout) {
+  const out = { version: null, names: null, turn1: null, cost_usd: null }, nm = v => (Array.isArray(v) ? v.map(x => String(typeof x === 'string' ? x : x?.name ?? x?.id ?? '')) : []);
+  for (const l of String(stdout ?? '').split(/\r?\n/)) {
+    let j; try { j = JSON.parse(l); } catch { continue; }
+    if (j?.type === 'system' && j.subtype === 'init') { out.version = j.claude_code_version ?? null; out.names = { tools: nm(j.tools), skills: nm(j.skills), agents: nm(j.agents), plugins: nm(j.plugins), mcp: nm(j.mcp_servers) }; }
+    else if (j?.type === 'assistant' && j.message?.usage && out.turn1 === null) out.turn1 = usageCtx(j.message.usage);
+    else if (j?.type === 'result') out.cost_usd = j.total_cost_usd ?? null;
+  }
+  return out;
+}
+/**
+ * Run the probes with Claude Code `exe` in folder `cwd` (o.emptyDir: P16's), the user's plugins read from claudeDir; o.run(exe, args, cwd)
+ * -> { status, stdout } (the spawn). Writes <stateHome>/context-probe.json. -> { at, version, model, cwd, rows [{ id, what, base, flags,
+ * turn1, delta, exit, counts, cost_usd } | { id, what, skipped }] }
+ */
+export function contextProbe(stateHome, { exe, cwd, emptyDir, claudeDir, run = runProbe, model = 'haiku', now = Date.now() } = {}) {
+  const cfg = claudeDir || path.join(process.env.USERPROFILE || process.env.HOME || '', '.claude'), read = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+  const userPlugins = Object.entries(read(path.join(cfg, 'settings.json'))?.enabledPlugins || {}).filter(([, v]) => v).map(([k]) => k);
+  const pluginDir = userPlugins.map(id => read(path.join(cfg, 'plugins', 'installed_plugins.json'))?.plugins?.[id]?.[0]?.installPath).find(Boolean)?.replace(/\\/g, '/') ?? null;
+  const md = path.join(cwd, 'CLAUDE.md'), ctx = { cwd, userPlugins, pluginDir, claudeMd: fs.existsSync(md) ? md.replace(/\\/g, '/') : null, seen: {} };
+  const rows = [], turn = {};
+  for (const p of LAUNCH_PROBES) {
+    const flags = p.flags(ctx);
+    if (!flags) { rows.push({ id: p.id, what: p.what, skipped: 'no target on this PC' }); continue; }
+    const r = run(exe, ['-p', PROBE_PROMPT, '--model', model, '--output-format', 'stream-json', '--verbose', '--no-session-persistence', ...flags], p.cwd === 'empty' ? emptyDir : cwd);
+    const a = probeAnswer(r.stdout);
+    if (a.names) ctx.seen[p.id] = a.names;
+    turn[p.id] = a.turn1;
+    const b = p.base ? turn[p.base] : null;
+    rows.push({ id: p.id, what: p.what, base: p.base, flags: flags.join(' '), turn1: a.turn1, delta: a.turn1 != null && b != null ? a.turn1 - b : null, exit: r.status ?? null,
+      version: a.version, counts: a.names ? Object.fromEntries(Object.entries(a.names).map(([k, v]) => [k, v.length])) : null, cost_usd: a.cost_usd });
+  }
+  const version = rows.find(r => r.version)?.version ?? null, out = { at: new Date(now).toISOString(), version, model, rows: rows.map(({ version: _v, ...r }) => r) };
+  fs.mkdirSync(stateHome, { recursive: true });
+  const tmp = probeFile(stateHome) + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(out, null, 1)); fs.renameSync(tmp, probeFile(stateHome));
+  return out;
+}
+/** the default spawn of a probe: an npm shim resolved, 3 min at most, no input */
+export function runProbe(exe, args, cwd) {
+  const sp = resolveShim(exe, args), r = spawnSync(sp.exe, sp.args, { cwd, input: '', encoding: 'utf8', timeout: 180000, windowsHide: true, maxBuffer: 64 << 20 });
+  return { status: r.status, stdout: r.stdout || '' };
+}
+/** the probe's table: one line per probe (turn 1, the delta against its base, what it switched) */
+export function probeTable(res) {
+  const n = v => (v == null ? '-' : v.toLocaleString('en-US')), d = v => (v == null ? '-' : (v > 0 ? '+' : '') + v.toLocaleString('en-US'));
+  return [`Claude Code ${res.version ?? '?'} (${res.model}), ${res.at.slice(0, 16).replace('T', ' ')}Z`, `${'probe'.padEnd(6)} ${'turn 1'.padStart(8)} ${'delta'.padStart(8)}  vs    what`,
+    ...res.rows.map(r => (r.skipped ? `${r.id.padEnd(6)} ${'-'.padStart(8)} ${'-'.padStart(8)}  -     ${r.what} (skipped: ${r.skipped})`
+      : `${r.id.padEnd(6)} ${n(r.turn1).padStart(8)} ${d(r.delta).padStart(8)}  ${(r.base || '-').padEnd(5)} ${r.what}${r.exit ? ` (exit ${r.exit})` : ''}`))];
 }
