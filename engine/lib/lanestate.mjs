@@ -21,7 +21,6 @@ import { firstReason } from './waitwords.mjs';
 import { STALE_MS, hbPath } from './runs.mjs';
 import { says as plural } from './collide.mjs';
 import { handoffOf } from './handoffs.mjs';
-import { IDLE_H, ARCHIVE_DAYS, lanePathsFile, laneRulesFile, laneBranchNames } from './lifecycle.mjs';
 import { loginCommand } from './authguard.mjs';
 import { holdsStarts, readPause, pauseFiles } from './pausemode.mjs';
 import { briefPlan, statedTicks } from './progress.mjs';
@@ -31,12 +30,19 @@ import { readJsonS } from './fsnap.mjs';
 import { fwd } from './config.mjs';
 import { loadRoadmap } from './roadmap.mjs';
 import { actedOn, reviewKind } from './closure.mjs';
-import { idNum, laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems } from './records.mjs';
+import { idNum, laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, copyItems, archiveReads } from './records.mjs';
 
 const LIVE = ['queued', 'claimed', 'running'], QUEUED = ['queued', 'claimed'], BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
 const D = 864e5, H = 3600e3, MIN = 60000;
+// the lane rules' defaults (lifecycle.mjs lanePolicy reads a project's): idle after IDLE_H hours with no run, a done lane archived ARCHIVE_DAYS after its end
+export const IDLE_H = 6, ARCHIVE_DAYS = 7;
+// the tick's two caches of git answers: the path to main of each lane's finished work (lanepaths.mjs tickPaths), the lanes its archive probe found work of that main lacks (lifecycle.mjs tickLanes)
+export const lanePathsFile = state => path.join(state, 'lane-paths.json'), laneRulesFile = state => path.join(state, 'lane-rules.json');
+// the names a lane's branch may have: its LANE record's, its deliverables', norn/<lane> and the multi-home form norn/<home>/<lane>
+export const laneBranchNames = (l, { home = null, lane = null, dlvs = [] } = {}) =>
+  [...new Set([lane?.data?.branch, ...dlvs.map(d => d.data?.branch), `norn/${l}`, home ? `norn/${home}/${l}` : null].filter(Boolean))];
 const hm = t => String(t ?? '').slice(11, 16);
-const ts = t => Date.parse(t ?? '') || 0;
+export const ts = t => Date.parse(t ?? '') || 0;
 const key = p => fwd(p ?? '').toLowerCase();   // one path, however a record or the scan spelled it
 const lastEv = (it, evs) => it?.history?.findLast(h => evs.includes(h.ev)) ?? null;
 // a run's end is its `end` event; when the sweep wrote that end for a run already recorded lost or killed, the earlier event is when it
@@ -129,7 +135,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, ids), worktrees: wts, branches } : null,
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null,
     dlv_rows: world.dlv_rows ? { at: world.dlv_rows.at, rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
-    live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS,
+    live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H,
     roadmap: world.roadmap ? world.roadmap[lane] ?? [] : null, notes: world.notes ?? {}, briefs: world.briefs ?? {} };
 }
 
@@ -180,8 +186,10 @@ function whereOf(r, s) {
     // superseded is its own place off the track: other work carries it, so "dropped" (it will not land) and "merged" (this run landed,
     // scenario 34's never) are both false of it - the words say what carries it
     if (sup) return dlv('dropped', `superseded by ${sup.data?.by ?? 'other work'}: ${whyOf(sup.data?.why)}`, sup.ts, { tone: 'muted', ...track('superseded') });
-    if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', ...track('done') });
-    const gh = (what, need = null) => ({ where: 'pr', pr: n, what, need, key: 'delivery', src: 'github', at: s.dlv_rows?.at ?? null, since: end, tone: 'blue', ...track('pr') });
+    // parked: the owner parked this deliverable with a reason (DELIVERABLES-SPEC 5) - still not on main, and no hold on the lane's archive
+    const parked = d.state === 'parked';
+    if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', parked, ...track('done') });
+    const gh = (what, need = null) => ({ where: 'pr', pr: n, what, need, key: 'delivery', src: 'github', at: s.dlv_rows?.at ?? null, since: end, tone: 'blue', parked, ...track('pr') });
     if (!row) return gh(row === undefined ? `PR #${n}: state not read from GitHub yet` : `PR #${n}: no answer from GitHub for it yet`);
     return row.auto || row.approved ? gh(`PR #${n} merges when its checks pass`) : gh(`PR #${n} open, awaits your approval`, 'approve');
   }
@@ -201,6 +209,9 @@ function whereOf(r, s) {
   if (g.on_main === 'no') return git('off', `${plural(own, 'commit')} not on main: no pull request, no run - open a pull request, or drop them`, { tone: 'red' });
   return git('unchecked', 'not checked against git yet (git could not tell)', { tone: 'amber' });
 }
+/** 2.5 rules 3 and 4 alone: where a run's work is by the records (a ruling on the run, the deliverable that answers for it), no scan
+ *  asked - lanepaths.mjs tickPaths reads it for the work it must never push (where: dropped) */
+export const workByRecords = (r, dlvs) => whereOf(r, { dlvs, git: null, dlv_rows: null });
 // a where as the reason's full line (its stage and run named), and as a fact's words (the fact carries its run)
 const fullOf = (r, w) => (w.where === 'landed' || w.ruled ? did(r, w.what, w.tail ?? '') : w.where === 'none' ? `${did(r, 'done')}, no commit` : w.what);
 const shortOf = w => `${w.what}${w.tail ? ` (${w.tail.replace(/^[;,] /, '')})` : ''}`;
@@ -252,6 +263,10 @@ function beside(c) {
  *  (2.3 rule 2), so no cell of an older run reads as the row's own; no page prints fact.words of another run without it */
 const runOf = f => `${f.run}${f.stage ? ` (${f.stage})` : ''}`;
 export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} withdrawn: ${f.words}` : f.key === 'queued' ? `also queued: ${runOf(f)} ${f.words}` : f.run && f.run !== st.run ? `${runOf(f)}: ${f.words}` : f.words);
+/** PLAN 2.5 rule 9, the tick's reading of a lane's answer: it archives the lane now only when `acts` holds archive (finished on probes
+ *  read after its run's end, or a check-in's orphan) and a rule fact says Norn does - with no condition left (after: a review) and no
+ *  day still ahead (due). A finished lane with no rule fact waits for your Archive; the tick never archives on anything else */
+export const tickArchives = (st, now) => st.acts.includes('archive') && st.facts.some(f => f.key === 'rule' && !f.after && !(ts(f.due) > now));
 /** who moves the lane next, as words ('' = nobody: it runs); a paused lane says who resumes it, a finished one Norn's rule archives says so */
 const MOVES = { Norn: 'Norn resumes it by itself', 'Norn (the next scan)': 'Norn checks it at the next scan', you: 'you move it next' };
 export const whoWords = st => (st.who === 'nobody' ? '' : st.state === 'finished' && st.who === 'Norn' ? 'Norn archives it by itself'
@@ -306,14 +321,16 @@ function noRun(c) {
   const { s, l, now } = c, wd = s.runs.findLast(x => x.state === 'withdrawn'), we = wd ? lastEv(wd, ['withdraw']) : null, from = we?.ts ?? l?.created, age = now - ts(from);
   if (s.home !== s.here) return away(c);
   if (c.park) return byPark(c);
-  if (!wd && s.maker?.data?.kind === 'checkin' && s.maker.state !== 'running') {
+  if (!s.runs.length && s.maker?.data?.kind === 'checkin' && s.maker.state !== 'running') {
     c.F('rule', null, l.created, 'records', 'the lane archives at the next tick: its check-in dispatched nothing');
+    c.acts.push('archive');
     return c.out('new', 'No run: its check-in dispatched nothing - archives at the next tick', 'Norn', l.created);
   }
   const gone = wd ? `${wd.id} withdrawn - ${whyOf(we?.data?.why)}` : null, next = nextKnown(s);
   // the words count whole hours: the answer changes at the rule's hour, then once an hour
-  c.until.push(ts(from) + Math.max(IDLE_H, Math.floor(age / H) + 1) * H);
-  if (age > IDLE_H * H) return c.out('new', gone ? `No run: ${gone}` : `Idle: no run for ${Math.floor(age / H)} h - start it, park it or archive it`, 'the controller', from, 'old');
+  // policy.idle_lanes.hours (lifecycle.mjs lanePolicy): the hours a lane may sit with no run before the controller is asked
+  c.until.push(ts(from) + Math.max(s.idle_h, Math.floor(age / H) + 1) * H);
+  if (age > s.idle_h * H) return c.out('new', gone ? `No run: ${gone}` : `Idle: no run for ${Math.floor(age / H)} h - start it, park it or archive it`, 'the controller', from, 'old');
   return c.out('new', next ? LANE_WORDS.unqueued(next, gone ?? 'no run yet') : gone ? `No run: ${gone}` : 'No run yet', 'the controller', from);
 }
 // the next stage known for the lane, as the stage it waits to queue: a brief its run wrote and nobody queued (an open question of ask
@@ -466,15 +483,38 @@ function settled(c, w, at, wr) {
   const live = s.runs.find(x => LIVE.includes(x.state));
   if (live) return idle(LANE_WORDS.idle(`${full}; ${live.id} (${live.data?.role ?? live.data?.kind ?? 'run'}) is ${live.state}`), 'nobody');
   for (const x of work) if (x.id !== r.id && x.id !== wr.id) { const wx = whereOf(x, s); if (!SETTLED.includes(wx.where)) return idle(LANE_WORDS.idle(`${full}; ${x.id}${tag(x)} is not closed: ${wx.what}`)); }
-  // finished. The rule fact is the tick's own rule for work a deliverable landed (lifecycle.mjs laneRules; C1 F7): a parked lane, or one
+  // finished. The rule fact is the tick's rule for work a deliverable landed (lifecycle.mjs tickLanes acts on it; C1 F7): a parked lane, or one
   // whose last run ended without DONE, archives at the next tick; a done lane ages out archive_days after its run's end - the fact says
   // that day and carries it (due), and the answer changes when the day count drops. A dropped lane, one landed with no deliverable, or a
   // policy with no archive days has no rule: it waits for your Archive
   const aged = r.end?.outcome === 'done' && l?.state !== 'parked', due = ts(end) + s.archive_days * D, left = Math.ceil((due - now) / D), rule = w.by === 'dlv' && (!aged || s.archive_days > 0);
-  if (rule) c.F('rule', null, at, 'records', aged && left > 0 ? `the lane archives in ${plural(left, 'day')} (${dayOf(due)})` : 'the lane archives at the next tick', null, aged ? { due: new Date(due).toISOString() } : null);
+  // DEC-99 (Sappers RUN-87): a run that ended without DONE is the check-in's to review before the tick archives its lane - the archive
+  // removes the worktree a resume of it needs. The rule fact says so (after), and the tick waits for the review
+  const review = rule && r.end?.outcome !== 'done' && !r.review;
+  if (rule) c.F('rule', null, at, 'records', review ? `the lane archives once ${r.id} is reviewed` : aged && left > 0 ? `the lane archives in ${plural(left, 'day')} (${dayOf(due)})` : 'the lane archives at the next tick', null,
+    review ? { after: 'review' } : aged ? { due: new Date(due).toISOString() } : null);
   if (rule && aged && left > 0) c.until.push(due - (left - 1) * D);
   c.until.push(ts(at) + D);
-  return c.out('finished', LANE_WORDS.finished(full), rule ? 'Norn' : 'you', at, now - ts(at) < D ? 'today' : 'old');
+  return c.out('finished', LANE_WORDS.finished(full), review ? 'the check-in' : rule ? 'Norn' : 'you', at, now - ts(at) < D ? 'today' : 'old');
+}
+
+/** what holds a lane's archive, or null (PLAN 3.1, the archive guard: records.mjs asks it before every lane archive event the owner
+ *  did not override). Nothing holds it when `acts` has archive; nor when the one landing rule (whereOf) finds no ended run of the lane
+ *  with work off main and none it cannot tell - a new, a parked or an idle lane archives as it did. Else the words of what is not on
+ *  main: the off-main state's reason, or the first such run and where its work is. A deliverable the owner parked holds nothing.
+ *  onMain: the worktrees a live caller read from git at this moment with no commit that main lacks (lifecycle.mjs applyFold: the fold
+ *  asks git itself, and the tick applies a pending fold as soon as the lane's run ended - before any scan has read that run). Its
+ *  read is the newer git answer for a run of such a worktree the scan cannot tell of: that run holds nothing. Every other hold stays -
+ *  work the scan or a record finds off main, a run of another worktree not checked */
+export function archiveHeld(s, onMain = []) {
+  const st = laneState(s), read = new Set(onMain.filter(Boolean).map(key));
+  if (st.acts.includes('archive')) return null;
+  if (st.state === 'off-main') return st.reason;
+  for (const x of workOf(s.runs)) if (!LIVE.includes(x.state)) {
+    const w = whereOf(x, s);
+    if (![...SETTLED, 'review', 'nocommit'].includes(w.where) && !w.parked && !(w.where === 'unchecked' && read.has(key(x.data?.worktree)))) return `${x.id}${tag(x)}: ${w.what}`;
+  }
+  return null;
 }
 
 // ---------- computed once per change (PLAN 5) ----------
@@ -482,7 +522,7 @@ function settled(c, w, at, wr) {
 // and no time rule due returns the kept rows - 0 laneState calls; a time rule due recomputes its lane only. live joins by what the
 // words read (late or not, talked, stale or not), never by its ages: a heartbeat ticking recomputes nothing
 const MEMO = new WeakMap();
-const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null,
+const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null, w.policy?.idleH ?? null,
   JSON.stringify([w.pause ?? null, w.needs ?? null, Object.entries(w.live || {}).map(([id, v]) => [id, !!v.late, v.talked ?? null, (v.hb_age_ms ?? 0) > STALE_MS])])];
 /** world -> one laneState per lane record, in the records' order (an archived lane only with all: its state is one line, asked for
  *  with the Archived group); the same array back while nothing changed. A lane name only runs carry is no lane and gets no row (C1 F1:
@@ -550,3 +590,5 @@ export function laneWorld(state, extra = {}) {
     live: Object.fromEntries(running.map(r => [r.id, { hb_age_ms: now - (mtime(hbPath(state, r.id)) ?? Date.parse(r.created)), late: null, talked: true }])),
     notes, briefs, away, ...extra };
 }
+// the archive guard's reader: records.mjs cannot import this module (it reads the records: a K10 cycle), so it is handed in at load
+archiveReads((state, lane, onMain) => archiveHeld(laneSnap(laneWorld(state), lane), onMain));

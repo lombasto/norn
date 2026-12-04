@@ -1,4 +1,4 @@
-// run-closure S1 (SPEC-run-closure 2.2): the closure of an ended run and of a lane, from the records and the cached git facts only.
+// run-closure S1 (SPEC-run-closure 2.2): the closure of an ended run, from the records and the cached git facts only.
 // Pure: no fs, no git. The git half is branches.json's `runs` section (branches.mjs scanRuns, run by the detached refresh), keyed by
 // run id: { own, on_main: none | yes | no | gone | unknown, how, took, reachable }. The run's own commits are the ones it made (gitfacts
 // ownRevs, counted by scanRuns): past data.base and past main as it was when the run ended, merges left out - main fast-forwarded or
@@ -19,7 +19,7 @@
 // is lanestate.mjs laneState, not a closure.
 // S3 (SPEC 2.4): unclosedWork(view) - the standing check over branchesView: every branch and worktree whose work nothing carries, and
 // every far-behind branch with unmerged work; `norn branches --unclosed` and the digest read the one function.
-import { normRepo, homeOfId, laneIdIn, laneNameIn } from './records.mjs';
+import { normRepo } from './records.mjs';
 import { says as plural } from './collide.mjs';
 
 const ENDED = ['exited', 'killed', 'lost'];
@@ -159,57 +159,6 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   if (own.on_main === 'none') return out('closed', run.data.base === run.end?.head ? 'made no commit' : 'made no commit of its own');   // its only commits merged main in
   if (own.on_main === 'yes') return out('closed', `${plural(own.n ?? 0, 'commit')} on main${own.took?.pr ? `, taken by PR #${own.took.pr}` : own.took?.sha ? `, taken by ${own.took.sha.slice(0, 8)}` : own.how ? ` (${own.how})` : ''}`);
   return out('unknown', own.on_main === 'unknown' && !run.data?.base ? 'start commit not recorded' : 'not checked against git yet');
-}
-
-/**
- * laneClosure(lane (a LANE record or its name), { items, facts, rows, dlvs, now, live }) -> { lane, branch (its branchesView row) | null,
- * worktree, run (the closure of its newest ended run) | null, runs (each ended run's state), live (a live run id | null), ready, why, state,
- * only_review, mark, words, cell_state (S4: the Lanes row's cell) }. ready (archive) = branch merged or 0 ahead, no uncommitted files, every ended run closed or dropped, nothing live (SPEC 2.3).
- * state = closed (ready) | dropped (its newest run or its branch tip ruled dropped, no dirt, nothing live) | open. only_review = the one
- * thing between it and ready is the review of runs that left nothing off main (the tick waits for that review, lifecycle.mjs laneRules).
- * ctx.home ({ id, bare_home }: records.mjs homeOf of this state dir; none = a solo dir): a lane of another home is never ready here.
- */
-export function laneClosure(lane, ctx = {}) {
-  const ix = indexOf(ctx.items), me = ctx.home?.id ? ctx.home : null;
-  // RM-b-87 S7: a lane of another home (its id names that home, as the Lanes page's "on a" chip tells it) runs there: its runs, worktree and
-  // branch are that home's, so finding no reason against it here proves nothing - and archiving it is that home's act
-  const at = me ? homeOfId(typeof lane === 'string' ? laneIdIn(lane, me.id) : lane?.id, me.bare_home) : null, away = !!at && at !== me.id;
-  const name = typeof lane === 'string' ? lane : away ? laneNameIn(lane.id, me.id) : lane?.data?.name ?? String(lane?.id || '').replace(/^L:(?:[^/]+\/)?/, '');
-  if (away) return awayClosure(name, at, ix.byLane.get(name) || [], ctx.live);
-  const rec = typeof lane === 'string' ? ix.lanes.get(name)?.[1] || null : lane;
-  const mine = ix.byLane.get(name) || [];   // newest first
-  const cited = citedOf(ix, ctx), c = { ...ctx, cited };
-  const ended = mine.filter(r => ENDED.includes(r.state)), closures = ended.map(r => ({ id: r.id, ...runClosure(r, c) }));
-  const liveRun = mine.find(r => isLive(r, ctx.live)) || null;
-  const bname = rec?.data?.branch || ended.find(r => r.end?.branch && r.end.branch !== 'HEAD')?.end.branch || null;
-  const rs = rowsOf(ctx.rows), byLane = rs.lane.get(name), byName = bname ? rs.name.get(bname) : null;   // the first row of either
-  const branch = (byLane && byName ? (byLane[0] < byName[0] ? byLane : byName) : byLane || byName)?.[1] || null;
-  const wt = rec?.data?.worktree || mine.find(r => r.data?.worktree)?.data.worktree || null, wf = wt ? wtsOf(ctx.facts).get(key(wt))?.[1] : null;
-  const worktree = wt ? { path: wt, exists: !!wf && !wf.missing, dirty: wf?.dirty ?? null } : null;
-  const why = [], other = [];
-  const ahead = branch && !(branch.merged || branch.ahead === 0), dirt = worktree?.exists && worktree.dirty !== 0;
-  if (ahead) why.push(`branch ${branch.name} is ${branch.ahead ?? '?'} ahead of main and not merged`);
-  if (dirt) why.push(worktree.dirty == null ? `worktree ${wt} not checked` : `${plural(worktree.dirty, 'uncommitted file')} in ${wt}`);
-  for (const x of closures) if (!['closed', 'dropped'].includes(x.state)) (x.state === 'waits-for-review' && ['none', 'yes'].includes(x.own?.on_main) ? other : why).push(`${x.id} is ${x.state}`);
-  if (liveRun) why.push(`${liveRun.id} is ${liveRun.state}`);
-  const ready = !why.length && !other.length, dropped = !ready && !dirt && !liveRun && (closures[0]?.state === 'dropped' || !!branch?.dropped);
-  const run = closures[0] ? runClosure(ended[0], c) : null;
-  // S4: the Lanes row's cell (mark + words): ready = the check; uncommitted files = the square, never the check; work off main that
-  // no live run, no open PR, no drop ruling has (the plain words: what is missing, the act) = the triangle; else its newest ended run's
-  const cell = dirt && worktree.dirty > 0 ? { state: 'dirty', mark: MARKS.dirty, words: `${branch ? `${branch.ahead ?? '?'} ahead, ` : ''}${plural(worktree.dirty, 'uncommitted file')}` }
-    : ahead && !liveRun && branch.pr?.state !== 'open' && !branch.dropped ? { state: 'off-main', mark: MARKS['off-main'], words: `${branch.ahead == null ? 'commits' : plural(branch.ahead, 'commit')} not on main: ${NO_CARRIER}` }
-    : dropped ? { state: 'dropped', mark: MARKS.dropped, words: run?.state === 'dropped' ? run.words : `dropped${branch?.dropped?.why ? `: ${branch.dropped.why}` : ''}` }
-    : run ? { state: run.state, mark: run.mark, words: run.words } : null;
-  return { lane: name, branch, worktree, run, runs: closures.map(x => ({ id: x.id, state: x.state })), live: liveRun?.id ?? null,
-    nothing_lost: ready, why: [...why, ...other], state: ready ? 'closed' : dropped ? 'dropped' : 'open', only_review: !why.length && other.length > 0, mark: cell?.mark ?? null, words: cell?.words ?? null, cell_state: cell?.state ?? null };
-}
-
-// another home's lane (laneClosure): never nothing_lost here; its words say where it is and the runs this home knows of it (typed a/x here)
-function awayClosure(name, home, runs, live) {
-  const n = {}; for (const r of runs) { const k = isLive(r, live) ? (r.state === 'running' ? 'running' : 'queued') : ENDED.includes(r.state) ? 'ended' : null; if (k) n[k] = (n[k] || 0) + 1; }
-  const known = ['running', 'queued', 'ended'].filter(k => n[k]).map(k => `${plural(n[k], 'run')} ${k}`).join(', ');
-  return { lane: name, branch: null, worktree: null, run: null, runs: [], live: runs.find(r => isLive(r, live))?.id ?? null, nothing_lost: false,
-    why: [`a lane of home ${home}: it runs there, and archiving it is that home's act`], state: 'open', only_review: false, mark: null, words: `at home ${home}${known ? `: ${known}` : ''}`, cell_state: 'away' };
 }
 
 // ---------- S3: the standing check (SPEC 2.4) ----------

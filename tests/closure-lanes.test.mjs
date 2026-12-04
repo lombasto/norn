@@ -1,58 +1,29 @@
-// run-closure S3 (SPEC 2.3): a stopped lane by its closure - the tick archives a reviewed one that left nothing off main, an unreviewed one
-// waits, one with commits off main stays the check-in's. The board group of such a lane is tests/lane-state.test.mjs's. Pure: fixtures only.
+// run-closure S3 (SPEC 2.3), moved to the lane's one answer (lane-state S3a): a stopped lane by where its run's work is - a reviewed one
+// that left nothing off main is finished and waits for your Archive (no deliverable landed it, so no rule fact: the tick does not archive
+// it), an unreviewed one waits for the controller's ruling. The rest of these lanes are rows of tests/lane-state.test.mjs: 47c (reviewed,
+// no commit), 6a (unreviewed, commits on main), 9 (commits off main), 48a / 49 (no git facts read); RM-b-87 S7's lane of another home,
+// never archived here, is 3 / 37a / 37b / 43 (no run known, landed there, a run queued there, its branch on main), and an empty lane of
+// this home 20a. Fixtures only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { laneRules } from '../engine/lib/lifecycle.mjs';
-import { laneClosure } from '../engine/lib/closure.mjs';
+import { laneFixture, NOW } from './helpers/lane-fixture.mjs';
+import { laneSnap, laneState, tickArchives } from '../engine/lib/lanestate.mjs';
+import { cleanTmp } from './helpers/tmp.mjs';
 
-const ENDED = '2026-11-20T10:00:00Z', B = 'a'.repeat(40), H = 'b'.repeat(40), M = 'c'.repeat(40);
-const lane = { id: 'L:x', kind: 'lane', state: 'active', data: { name: 'x', branch: 'norn/x' }, created: '2026-11-19T00:00:00Z', updated: ENDED,
-  history: [{ ev: 'create', by: 'controller', ts: '2026-11-19T00:00:00Z', data: {} }] };
-// a stopped run as loadState folds it; reviewed = a review whose refs name a DEC (acted)
-const run = ({ reviewed = true } = {}) => {
-  const end = { outcome: 'stopped', exit: 0, head: H, branch: 'norn/x', why: 'kill criterion' };
-  const r = { id: 'RUN-1', kind: 'run', state: 'exited', data: { kind: 'worker', lane: 'x', stage: 'S1', base: B }, created: '2026-11-20T09:00:00Z', updated: ENDED, end,
-    history: [{ ev: 'start', by: 'launcher', ts: '2026-11-20T09:00:00Z', data: {} }, { ev: 'end', by: 'launcher', ts: ENDED, data: end }] };
-  if (reviewed) { r.review = { refs: ['DEC-7'] }; r.history.push({ ev: 'review', by: 'checkin', run: 'RUN-9', ts: ENDED, data: r.review }); }
-  return r;
-};
-const st = r => ({ items: { 'L:x': lane, 'RUN-1': r } });
-const facts = own => ({ at: ENDED, worktrees: [], runs: { 'RUN-1': own } });
-const NONE = { own: 0, on_main: 'none', how: null, took: null, reachable: true };
-const ON_MAIN = { own: 2, on_main: 'yes', how: 'on main', took: { sha: M, at: ENDED, pr: null }, reachable: true };
-const OFF = { own: 2, on_main: 'no', how: null, took: null, reachable: true };
-const branch = (ahead, merged) => ({ kind: 'branch', name: 'norn/x', ahead, behind: 1, merged, last: Date.parse(ENDED), lane: { name: 'x', state: 'active' }, pr: null });
-const hook = (s, f, rows = []) => n => laneClosure(n, { items: s.items, facts: f, rows, now: Date.parse(ENDED) });
-const ruleOf = (s, f, rows) => laneRules(s, { now: Date.parse(ENDED) + 3600e3, closure: hook(s, f, rows) }).find(x => x.lane === 'x');
+test.after(cleanTmp);
+const M = 'c'.repeat(40), said = ({ state, reason, who, group, acts, facts }) => ({ state, reason, who, group, acts, facts: facts.map(({ key, run, words }) => ({ key, run, words })) });
+const stopped = (own, { review = true } = {}) => laneFixture(b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'kill criterion', branch: 'norn/b/x' });
+  b.git(-5, { [r1]: own }); if (review) b.review(r1, ['DEC-7']); b.stages('x', []); });
 
-test('a stopped, reviewed lane whose run made no commit archives at the next tick, with that why', () => {
-  const s = st(run()), x = ruleOf(s, facts(NONE), [branch(0, true)]);
-  assert.equal(x.rule, 'stopped'); assert.equal(x.act, 'tick');
-  assert.equal(x.why, 'stopped (RUN-1), made no commit');
-  const y = ruleOf(s, facts(ON_MAIN), [branch(0, true)]);
-  assert.equal(y.act, 'tick'); assert.equal(y.why, `stopped (RUN-1), its commits are on main (${M.slice(0, 8)})`);
+test('a stopped, reviewed lane whose commits are on main is finished and waits for your Archive: no deliverable landed it, the tick leaves it', () => {
+  const st = laneState(laneSnap(stopped({ own: 2, on_main: 'yes', how: 'on main', took: { sha: M, at: null, pr: null }, reachable: true }).world, 'x'));
+  assert.deepEqual(said(st), { state: 'finished', reason: `Finished: S1 landed as ${M.slice(0, 8)} (RUN-1, stopped; DEC-7)`, who: 'you', group: 'today', acts: ['archive'],
+    facts: [{ key: 'work', run: 'RUN-1', words: `landed as ${M.slice(0, 8)} (stopped; DEC-7)` }] });
+  assert.equal(tickArchives(st, NOW), false, 'no rule fact: the owner archives it, never the tick');
 });
 
-test('the same lane unreviewed waits for the review; with commits off main it is the check-in finding, as today', () => {
-  const w = ruleOf(st(run({ reviewed: false })), facts(NONE), [branch(0, true)]);
-  assert.equal(w.rule, 'stopped'); assert.equal(w.act, 'wait'); assert.match(w.text, /waits for the check-in's review of RUN-1/);
-  const c = ruleOf(st(run()), facts(OFF), [branch(2, false)]);
-  assert.equal(c.rule, 'stopped'); assert.equal(c.act, 'checkin'); assert.match(c.why, /RUN-1 stopped: kill criterion - resume it, park it/);
-  // no git facts yet (no branches.json): never archived on a guess
-  assert.equal(ruleOf(st(run()), null, []).act, 'checkin');
-});
-
-// RM-b-87 S7: home b holds none of another home's evidence (its runs, worktree, branch), so no evidence must not read as ready there
-test('a lane of another home is never ready here: with a queued run, with no run, with an ended run; an empty lane of this home still is', () => {
-  const away = { ...lane, id: 'L:a/y', data: { name: 'y' } }, own = { ...lane, id: 'L:b/e', data: { name: 'e' } };
-  const q = { ...run(), id: 'RUN-b-2', state: 'queued', data: { kind: 'worker', lane: 'a/y' }, end: null }, e = { ...run(), id: 'RUN-b-3', data: { ...run().data, lane: 'a/y' } };
-  const cl = (items, n) => laneClosure(n, { items, facts: { at: ENDED, worktrees: [], runs: { 'RUN-b-3': NONE } }, rows: [], now: Date.parse(ENDED), home: { id: 'b', bare_home: 'a' } });
-  for (const [items, words] of [[{ 'L:a/y': away, 'RUN-b-2': q }, 'at home a: 1 run queued'], [{ 'L:a/y': away }, 'at home a'], [{ 'L:a/y': away, 'RUN-b-3': e }, 'at home a: 1 run ended']]) {
-    for (const n of [away, 'a/y']) {
-      const c = cl(items, n);
-      assert.equal(c.nothing_lost, false, words); assert.equal('ready' in c, false); assert.equal(c.words, words); assert.equal(c.state, 'open');
-    }
-  }
-  const mine = cl({ 'L:b/e': own }, own);
-  assert.equal(mine.nothing_lost, true); assert.equal(mine.words, null);   // lane-words 4909f4d2: no 'ready for archive' words
+test('the same lane unreviewed, its run made no commit: it waits for the controller\'s ruling, never archived', () => {
+  const st = laneState(laneSnap(stopped({ own: 0, on_main: 'none', how: null, took: null, reachable: true }, { review: false }).world, 'x'));
+  assert.deepEqual(said(st), { state: 'stopped', reason: 'RUN-1 stopped: kill criterion; it made no commit; waits for the controller\'s ruling', who: 'the controller', group: 'stopped', acts: [],
+    facts: [{ key: 'work', run: 'RUN-1', words: 'it made no commit; waits for the controller\'s ruling' }] });
 });

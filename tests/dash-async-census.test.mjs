@@ -116,7 +116,8 @@ test('no warmed POST write route makes a sync fs write or a sync child process',
   const taps = [
     ['/api/directive', () => ({ project: 'kestrel', text: 'census directive' })],
     ['/api/directive/revoke', async () => ({ project: 'kestrel', id: (await f.post('/api/directive', { project: 'kestrel', text: 'to revoke' })).data.id })],
-    ['/api/lane/archive', warm => ({ project: 'kestrel', lane: 'seabed', unarchive: !warm })],   // archive (warm), then unarchive
+    // archive (warm), then unarchive; seabed's stopped RUN-1 is not checked against git, so the archive is the owner's override (archiveGuard)
+    ['/api/lane/archive', warm => ({ project: 'kestrel', lane: 'seabed', unarchive: !warm, ...(warm ? { override: 'census' } : {}) })],
     ['/api/pause', () => ({ project: 'kestrel', mode: 'queue' })],
     ['/api/pause', () => ({ project: 'kestrel', resume: 'all' })],
     // HANDOFF R1 resume 3 step 1: Settings saves (machine budget, project policy + its marked lines, a caps-profile decision) and a roadmap add

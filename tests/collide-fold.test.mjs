@@ -167,7 +167,8 @@ test('fold behind a live run: pending, the run is not stopped; --pause sends the
   const two = f.case('item', { a: { lane: 'web-nav', home: 'a' }, b: { lane: 'web-runs', home: 'b' }, key: 'item:x' });
   refused(f.norn(['fold', two, '--into', 'web-nav', '--as', 'controller', '--why', 'x']), /two homes/);
   record(f.state, { kind: 'lane', ev: 'create', id: laneId('web-nav', f.state), by: 'checkin', data: { name: 'web-nav' } });
-  record(f.state, { kind: 'lane', ev: 'archive', id: laneId('web-nav', f.state), by: 'checkin', data: { why: 'old' } });
+  // web-nav's NAV run left a commit on its branch and no scan has read it: only the owner's override archives the lane (records.mjs archiveGuard)
+  record(f.state, { kind: 'lane', ev: 'archive', id: laneId('web-nav', f.state), by: 'owner', data: { override: 'old' } });
   const three = f.case('item', { key: 'item:y' });
   refused(f.norn(['fold', three, '--into', 'web-nav', '--as', 'controller', '--why', 'x']), /lane web-nav is archived/);
 });
