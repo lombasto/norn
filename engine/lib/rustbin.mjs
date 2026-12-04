@@ -4,7 +4,7 @@
 // of bounded.mjs on Windows, handed to it below). Each binary is named by its SOURCE CONTENT and kept in one store
 // that every checkout of this clone shares (NORN-RUST-FRESH, the measured choice: a cold norn-code is ~4 min and 166 MB of target/,
 // too much per lane worktree): <git common dir>/norn/rust/bin/<bin>-<source sha12>[.exe], built by `cargo build --release --locked`
-// (the committed Cargo.lock is what gets built; cargo's `clean -p` of the package first) into the store's one target dir per part,
+// (the committed Cargo.lock is what gets built; cargo's `clean -p` of the package first, once that target dir exists) into the store's one target dir per part,
 // then copied out, all under one lock per part (no other checkout's build replaces the output before it is copied; docs/code-graph.md
 // "The norn-code binary"). So a worktree whose part equals main's costs no build; a pull that changes a part names a new binary, and
 // a live run keeps executing the one it started with (Windows cannot replace a running exe: cargo exit 101, os error 5 - cargo's own
