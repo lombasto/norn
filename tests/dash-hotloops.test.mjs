@@ -121,8 +121,7 @@ const scrub = (f, x) => JSON.stringify(x).split(f.root.split(path.sep).join('/')
 async function askAll(f) { const out = []; for (const r of ROUTES) out.push(scrub(f, (await f.get(r)).data)); return out; }
 async function hotCount(fn) {
   const orig = fs.realpathSync.native; let n = 0;
-  // only the keying of a branchesView that closureCtx builds: lanesView's closure hook (lifecycle.mjs closureHook) builds its own per
-  // ask, outside this memo, and the routes realpath the same worktrees elsewhere too
+  // only the keying of a branchesView that closureCtx builds: the routes realpath the same worktrees elsewhere too
   fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/hotwt/') && /at branchesView[^]*at closureCtx /.test(new Error().stack)) n++; return orig.call(this, p, ...a); };
   try { return { out: await fn(), n }; } finally { fs.realpathSync.native = orig; }
 }

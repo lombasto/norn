@@ -1,5 +1,5 @@
-// lane-outputs on the dashboard: GET /api/lane (Findings, the grouped Outputs with their runs, the follow-up, what happens next),
-// the Lanes row's next state, a notes file opened in place through the Docs reader's path route (an image is shown, never read as
+// lane-outputs on the dashboard: GET /api/lane (Findings, the grouped Outputs with their runs, the files its run wrote, the lane's
+// state and line - as on its Lanes row), a notes file opened in place through the Docs reader's path route (an image is shown, never read as
 // text; nothing outside the allowed roots opens), and the details at 390 px with a file open: no sideways scroll.
 // Sandbox only: the shared dash fixture (temp dirs) and a private headless browser.
 import test from 'node:test';
@@ -26,7 +26,7 @@ function audit(f, { outcome = 'no-result' } = {}) {
   return { dir, run };
 }
 
-test('GET /api/lane: Findings verbatim, Outputs grouped with their run, the next state; the Lanes row says it too; a file opens in place, nothing outside the roots does', { timeout: 120000 }, async () => {
+test('GET /api/lane: Findings verbatim, Outputs grouped with their run, the files written, the state; the Lanes row says it too; a file opens in place, nothing outside the roots does', { timeout: 120000 }, async () => {
   const f = await fixture();
   try {
     const { dir, run } = audit(f), fwd = p => p.replace(/\\/g, '/');
@@ -35,14 +35,13 @@ test('GET /api/lane: Findings verbatim, Outputs grouped with their run, the next
     assert.match(data.findings.text, /^1\. The (very )+long finding about \*\*Lanes\*\*\.\n2\. \| col a \| col b \|$/);
     assert.deepEqual(data.outputs.map(g => [g.group, g.files.map(x => x.rel)]), [['report', ['AUDIT.md', 'NOTES.md']], ['briefs', ['brief-S1.md']], ['images', ['shots/lanes-phone.png']], ['data', ['data/walk.json']]]);
     assert.ok(data.outputs.flatMap(g => g.files).every(x => x.run === run && x.size > 0 && x.mtime), 'each file: its run, size and time');
-    assert.equal(data.next.words, 'ended without a result: 5 files written; review');
-    assert.deepEqual(data.cutoff, ['Measure test time']);
+    assert.deepEqual([data.st.state, data.st.run, data.line], ['failed', run, `${run} failed: ended without a result (no-result) - the controller moves it next`]);
+    assert.equal(data.written.length, 5, 'every file the run wrote');
+    assert.deepEqual(data.cutoff, ['Measure test time']); assert.match(data.status_line, /col a/);
     assert.equal(data.runs[0].outcome, 'no-result');
     assert.equal((await f.get('/api/lane?project=kestrel&lane=nope')).status, 404);
     const lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes, row = lanes.find(l => l.name === 'audit');
-    assert.equal(row.next.key, 'noresult'); assert.deepEqual(row.cutoff, ['Measure test time']);
-    assert.match(row.status_line, /col a/);
-    assert.equal(lanes.find(l => l.name === 'render').next, undefined, 'a running lane has no next state yet');
+    assert.deepEqual([row.st.reason, row.line], [data.st.reason, data.line], 'the row and the details say one state');
     const doc = async p => f.get('/api/docs?project=kestrel&part=file&file=' + encodeURIComponent('path:' + p));
     const img = await doc(path.join(dir, 'shots', 'lanes-phone.png'));
     assert.equal(img.status, 200); assert.equal(img.data.doc.image, true); assert.equal(img.data.doc.text, '');
@@ -63,8 +62,8 @@ test('the browser at 390 px: Details opens the lane\'s findings and outputs; a M
     audit(f);
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await pg.go(`${f.url}/?project=kestrel&tab=lanes`);
-    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.querySelector('#lane-audit .lane-next')`, 90000), 'the row says what happens next');
-    assert.match(await pg.ev(`document.querySelector('#lane-audit .lane-next').textContent`), /ended without a result: 5 files written; review/);
+    assert.ok(await pg.until(`document.body.dataset.ready === 'lanes' && !!document.querySelector('#lane-audit .lnow')`, 90000), 'the row says its state');
+    assert.match(await pg.ev(`document.querySelector('#lane-audit .lnow').textContent`), /failed: ended without a result \(no-result\)/);
     await pg.ev(`document.querySelector('#lane-audit .lopen').click()`);   // ui-pass S4: opening the row loads its details inside it
     assert.ok(await pg.until(`!!document.querySelector('#lane-det #lane-outputs [data-act="lane-file"]')`, 30000), 'the details load');
     assert.match(await pg.ev(`document.querySelector('#lane-findings').textContent`), /long finding about Lanes/);

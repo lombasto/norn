@@ -1,6 +1,6 @@
 // RM-b-69 S3: the lane of a dropped deliverable ends (one rule: a deliverable ended when it landed or was dropped) - no push, no
-// MERGE run, the path reads `dropped`, the row `dropped: <why>` (never To land), archived at its day with its worktree and branch
-// kept; a dropped deliverable beside newer open work is as if it were not there; new commits after the drop are new work. Split
+// MERGE run, the path reads `dropped`, the row's PR track `dropped`, archived at its day with its worktree and branch kept (what
+// the row says of it: tests/lane-state.test.mjs); a dropped deliverable beside newer open work is as if it were not there; new commits after the drop are new work. Split
 // from tests/prask.test.mjs: these temp-repo lane cases (bare origin, worktrees, pushes) alone outrun one file's time limit there.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,8 +9,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { tickPaths } from '../engine/lib/lanepaths.mjs';
-import { tickLanes, laneHooks, lanePathsFile, pathWords } from '../engine/lib/lifecycle.mjs';
-import { lanesView, boardOf, prStep } from '../engine/lib/lanes.mjs';
+import { tickLanes, lanePathsFile, pathWords } from '../engine/lib/lifecycle.mjs';
+import { laneRows, prStep } from '../engine/lib/lanes.mjs';
+import { laneWorld } from '../engine/lib/lanestate.mjs';
 import { deliverablesView } from '../engine/lib/deliverables.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -49,13 +50,13 @@ function laneFix() {
   const drop = (id, why, h) => rec({ kind: 'deliverable', ev: 'drop', id, by: 'owner', data: { why } }, h);
   const paths = () => JSON.parse(fs.readFileSync(lanePathsFile(state), 'utf8')).paths;
   const tick = (h = 0) => tickPaths(state, { project, now: NOW + h * 3600e3, cli });
-  // the Lanes row as the dash builds it: lanesView over the tick's hooks + the PR track of the lane's deliverables
-  const row = (name, ms = NOW) => { const l = lanesView(loadState(state), { all: true, now: ms, ...laneHooks(state) }).find(x => x.name === name);
+  // the Lanes row as the dash builds it: laneRows over the state dir's world + the PR track of the lane's deliverables
+  const row = (name, ms = NOW) => { const l = laneRows(laneWorld(state, { now: ms }), { all: true }).find(x => x.name === name);
     return { ...l, dlv: prStep(deliverablesView({ stateDir: state, project, now: ms }).rows.filter(r => r.lane === name), l) }; };
   return { repo, state, project, calls, wt, lane, done, drop, paths, tick, row };
 }
 
-test('S3 (a): a lane whose only deliverable is dropped ends - no push, no MERGE run, path dropped; "dropped: <why>", never To land; archived at its day, worktree and branch kept', () => {
+test('S3 (a): a lane whose only deliverable is dropped ends - no push, no MERGE run, path and PR track dropped; archived at its day, worktree and branch kept', () => {
   const f = laneFix(), w = f.wt('lane/x'); f.lane('x');
   const a = f.done('x', w, 'lane/x', -30);
   f.drop(a.id, 'not wanted', -2);
@@ -65,12 +66,7 @@ test('S3 (a): a lane whose only deliverable is dropped ends - no push, no MERGE 
   assert.deepEqual([p.state, p.dlv, p.why, p.tip], ['dropped', a.id, 'not wanted', a.tip]);
   assert.deepEqual(pathWords(p, NOW), { text: `dropped (${a.id}): not wanted`, red: false });
   assert.deepEqual(f.tick(1), [], 'the next tick: the same, silent');
-  const r = f.row('x');
-  assert.deepEqual([r.text, r.dropped, r.land, r.shipped], ['dropped: not wanted', 'not wanted', null, null]);
-  assert.equal(r.dlv.step, 'dropped');
-  assert.equal(boardOf(r, NOW), 'old', 'ended 30 h ago: Old');
-  assert.equal(boardOf(r, at(-29).getTime()), 'today', 'within a day of its end: Done today');
-  assert.equal(boardOf({ ...r, dropped: null }, NOW), 'old', 'the PR track alone keeps it out of To land');
+  assert.equal(f.row('x').dlv.step, 'dropped', 'the PR track: dropped, never PR');
   assert.deepEqual(tickLanes(f.state, { project: f.project, now: NOW + 5 * D }), [], 'before policy.done_lanes.archive_days');
   const out = tickLanes(f.state, { project: f.project, now: NOW + 6 * D });
   assert.deepEqual(out.map(x => [x.id, x.rule, x.worktree, x.at_risk]), [['L:x', 'dropped', 'kept', undefined]]);
@@ -89,7 +85,7 @@ test('S3 (b): a dropped deliverable beside newer open work (same branch, another
   assert.deepEqual(f.tick(), []); assert.deepEqual(f.calls, []);
   const p = f.paths();
   assert.deepEqual([p.s.state, p.s.dlv, p.o.state, p.o.dlv], ['pr', b.id, 'pr', d.id]);
-  for (const n of ['s', 'o']) { const r = f.row(n); assert.equal(r.dropped, null, n); assert.equal(r.dlv.step, 'done', n); assert.equal(boardOf(r, NOW), 'land', n); }
+  for (const n of ['s', 'o']) assert.equal(f.row(n).dlv.step, 'done', n);
   assert.notEqual(a.id, b.id, 'the new work on the dropped branch is a deliverable of its own');
   for (const br of ['lane/s', 'lane/o2']) g(f.repo, 'merge', '-q', '--no-ff', '-m', `merge ${br}`, br);
   assert.deepEqual(f.tick(1), []);
@@ -106,5 +102,4 @@ test('S3 (c): new commits on the branch after the drop are new work - the normal
   assert.deepEqual(f.tick().map(x => [x.id, x.act]), [['L:n', 'staged']]);
   assert.deepEqual([f.paths().n.state, f.paths().n.tip], ['staged', n.tip]);
   assert.equal(f.calls.filter(x => x[0] === 'run').length, 1);
-  assert.equal(f.row('n').dropped, null);
 });
