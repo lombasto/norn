@@ -6,7 +6,8 @@
 // git-perf S1: every git fact comes from gitfacts.mjs (HEAD and refs from the files, sha-keyed answers memoized, bounded children).
 import fs from 'node:fs';
 import path from 'node:path';
-import { readEvents, recordsFile, fold, idNum, record, NID, homeOfId } from './records.mjs';
+import { readEvents, recordsFile, fold, idNum, record, homeOfId } from './records.mjs';
+import { NID } from './nid.mjs';
 import { boundedSync } from './bounded.mjs';
 import { parseReady } from './ready.mjs';
 import { readScope, ahead, caseKey, pairKey, foldLine } from './collide.mjs';

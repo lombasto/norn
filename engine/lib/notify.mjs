@@ -12,7 +12,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { remoteUrl } from './remote.mjs';
-import { NID } from './records.mjs';
+import { NID } from './nid.mjs';
 
 export class NotifyError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
 

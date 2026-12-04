@@ -2,7 +2,8 @@
 // stages a MERGE through checkins.mjs, and lifecycle.mjs (read by lanes.mjs) must not import checkins (a K10 cycle through standing / agents).
 // The rule and its words: lifecycle.mjs ("path to main": pathWords, lane-paths.json).
 import fs from 'node:fs';
-import { loadState, loadShared, readEvents, recordsFile, fold, idNum as runNum, laneName, NID, holdOf, holdWho, hhmm } from './records.mjs';
+import { loadState, loadShared, readEvents, recordsFile, fold, idNum as runNum, laneName, holdOf, holdWho, hhmm } from './records.mjs';
+import { NID } from './nid.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { stageArgs, isMergeRun, checkinPolicy } from './checkins.mjs';

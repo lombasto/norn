@@ -22,6 +22,7 @@
 // ≥ ≤ ≠ ≈ ×; $...$ formulas monospace (no TeX engine).
 import { Marked } from './vendor/marked.esm.js';
 import { safeRenderer, esc } from './docs.mjs';
+import { NID } from '../lib/nid.mjs';   // the browser gets it at /lib/nid.mjs (server.mjs)
 
 const MAX_PROSE = 200000;      // text above this many characters is shown as plain escaped text
 const CLAMP_CHARS = 280, CLAMP_LINES = 3;
@@ -123,7 +124,7 @@ const SYM = { '>=': '≥', '<=': '≤', '!=': '≠', '~': '≈' };
 const sym = s => s.replace(/>=|<=|!=|~/g, m => SYM[m]).replace(/(\d)\s?x$/, '$1×');
 const val = (s, cls = 'pv') => `<span class="${cls}">${esc(sym(s.trim()).replace(/(\d)\s(?=[A-Za-z%$])/, '$1\u00a0'))}</span>`;
 const GIT_WORD = String.raw`commits?|sha|merged?|merge commit|cherry-picked|reverted|reverts?|landed|pushed|rebased|HEAD|git`;
-const IDS = String.raw`(?:RUN|Q|DEC|DIR|DLV|RM|WVR|MAIL)-\d+`;
+const IDS = NID('(?:RUN|Q|DEC|DIR|DLV|RM|WVR|MAIL)');   // RUN-b-1703 too: a home's ids
 const laneRes = (lanes = []) => {
   const q = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), named = [...new Set(lanes.filter(l => /^[A-Za-z0-9][\w.-]*$/.test(String(l))))].sort((a, b) => b.length - a.length);
   const odd = named.filter(l => /[-_.\d]/.test(l)), plain = named.filter(l => !/[-_.\d]/.test(l));
