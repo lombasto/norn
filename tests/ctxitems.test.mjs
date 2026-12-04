@@ -8,7 +8,7 @@ import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
-import { itemsOf, tokensFor, inventoryOf, ITEM_KINDS, ctxStoreDir, openStore, setHash, roleItems } from '../engine/lib/ctxitems.mjs';
+import { itemsOf, tokensFor, inventoryOf, ITEM_KINDS, ctxStoreDir, openStore, setHash, roleItems, flagsOf, ADVISE } from '../engine/lib/ctxitems.mjs';
 import { splitParts, standingRuns, standingSummary, toolsUsed } from '../engine/lib/standing.mjs';
 
 after(cleanTmp);
@@ -245,7 +245,8 @@ test('use: a hand-built window - per cell and item loaded_in / called_in / calls
   const s = standingSummary(USE_RUNS, { days: 14 }), w = s.roles.find(x => x.key === 'worker');
   assert.deepEqual(w.never, { runs: 6, never_tokens: 6500, share: 0.2438, usd_week: 25.5 });
   assert.deepEqual(s.items.worker.use, u);
-  assert.deepEqual(roleItems([]).use, { runs: 0, never_tokens: 0, share: 0, usd_week: 0, cells: [] });
+  assert.deepEqual(roleItems([]).use, { runs: 0, never_tokens: 0, share: 0, usd_week: 0, cells: [], now: 'none' });
+  assert.equal(u.now, 'lean', 'the current launch = the profile of the newest run');
 });
 
 test('use: a run\'s calls by item (main chain, its side chain and its subagents; select: counts for the deferred tool) and the cost of one standing token ride in its record', () => {
@@ -284,4 +285,38 @@ test('use: a run\'s calls by item (main chain, its side chain and its subagents;
   const old = path.join(ctxStoreDir(st), 'runs.jsonl'), lines = fs.readFileSync(old, 'utf8').trim().split('\n').map(l => JSON.parse(l));
   fs.writeFileSync(old, lines.map(({ v: _v, used: _u, unit_usd: _c, ...rest }) => JSON.stringify(rest)).join('\n') + '\n');
   assert.ok(readsUnder(pdir, rebuild).reads > 0, 'an older record is not trusted'); assert.equal(readsUnder(pdir, rebuild).reads, 0, 'its new record is');
+});
+
+// ---------- S7: the flags (PLAN 5) and "asked for, not there" (PLAN 4.5) ----------
+// n ended lean runs of the LEAN set (20,000 each; never called: Skill 1,000 + Explore 500 + heron-notes 500 = 2,000 per run = 10 %: both marks
+// exactly); called = the main chain's calls (useOf calls) of each run
+const flagRuns = (n, { calls = { tools: { Bash: 2 } }, items = LEAN, method = 'request' } = {}) => Array.from({ length: n }, (_, i) => ({ id: 'f' + i, role: 'worker', family: 'claude', profile: 'lean', turn1: 20000,
+  created: `2026-11-${String(10 + (i % 9)).padStart(2, '0')}T08:${String(i).padStart(2, '0')}:00Z`, day: '2026-11-10', items: { method, items }, used: { 'tool:Bash': 2, 'tool:PowerShell': 1, 'tool:Monitor': 1, 'mcp:claude_ai_Lantern': 1 }, calls, unit_usd: 0.001 }));
+test('flags: "loaded, never called" fires at 2,000 tokens per run or 10 % of turn 1 over >= 20 runs of the current launch, and not under 20 runs', () => {
+  assert.deepEqual(ADVISE, { runs: 20, tokens: 2000, share: 0.1 });
+  const at = flagsOf('worker', roleItems(flagRuns(20), { days: 14 }));
+  assert.deepEqual(at.map(x => [x.kind, x.runs, x.never_tokens, x.share]), [['never', 20, 2000, 0.1]], 'both marks met exactly: it fires');
+  assert.equal(at[0].words, 'worker workers load 2.0k tokens per run that 20 runs never called (10 % of turn 1), about $20 a week at API list prices');
+  assert.deepEqual(flagsOf('worker', roleItems(flagRuns(19), { days: 14 })), [], 'under 20 runs: nothing');
+  assert.deepEqual(flagsOf('worker', roleItems(flagRuns(30), { days: 14 }), { fresh: 19 }), [], 'under 20 fresh runs of the current launch_sig: nothing');
+  // heron-notes called in every run: 1,500 per run = 7.5 %: under both marks
+  assert.deepEqual(flagsOf('worker', roleItems(flagRuns(25).map(r => ({ ...r, used: { ...r.used, 'skill:heron-notes': 1 } })), { days: 14 })), []);
+  // the share mark alone: a 12,000-token set with the same 1,500 never-called = 12.5 %
+  const small = [item('tool', 'tool Bash', 10500), item('tool', 'Skill', 1000, 'built-in', 'skills'), item('agent type', 'Explore', 500, 'built-in', 'agents')];
+  const sh = flagsOf('checkin', roleItems(flagRuns(20, { items: small }).map(r => ({ ...r, role: 'checkin', turn1: 12000 })), { days: 14 }));
+  assert.deepEqual(sh.map(x => [x.kind, x.never_tokens, x.share]), [['never', 1500, 0.125]]); assert.match(sh[0].words, /^checkin check-ins load 1.5k tokens/);
+  assert.deepEqual(flagsOf('worker', null), []);
+});
+
+test('flags: "asked for, not there" - a main-chain call for a name the run did not load; a file from a folder above; the worst first', () => {
+  const runs = flagRuns(3, { calls: { tools: { Bash: 1, WebFetch: 2 }, skills: { ghost: 1 }, subagents: { '(none)': 1, Explore: 1 } } });
+  runs.push(...flagRuns(1, { method: 'attachments', calls: { tools: { Ghost: 1 } } }).map(r => ({ ...r, id: 'old' })));
+  const it = roleItems(runs, { days: 14 });
+  assert.deepEqual(it.asked, [{ what: 'tool', name: 'WebFetch', runs: 3, calls: 6, newest: runs[2].created }, { what: 'skill', name: 'ghost', runs: 3, calls: 3, newest: runs[2].created }],
+    'Explore was loaded; an agent call with no type is the default one; a tool on a set without the request shape is not judged');
+  const above = [...LEAN.filter(x => x.kind !== 'instruction file'), item('instruction file', 'C:/w/repo/CLAUDE.md', 2000, 'folder above: C:/w/repo', 'claude_md')];
+  const f = flagsOf('worker', roleItems([...flagRuns(2, { items: above }), ...runs], { days: 14 }));
+  assert.deepEqual(f.map(x => [x.kind, x.name]), [['dropped', 'WebFetch'], ['dropped', 'ghost'], ['above', 'C:/w/repo/CLAUDE.md']], 'under 20 runs: no never-called flag');
+  assert.equal(f[0].words, 'worker runs called tool WebFetch that was not loaded (3 runs, 6 calls)');
+  assert.ok(!JSON.stringify(f).includes('uuu'), 'names and sizes only');
 });
