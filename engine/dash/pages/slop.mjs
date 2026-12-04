@@ -12,6 +12,15 @@ const G_SEV = { high: 'bad', medium: 'warn', low: 'idle', count: 'idle' };
 // RM-43: a second-voice row is rated here (thumbs: the finding is right / wrong), not fixed; its quote is the added line it read
 export const voiceThumbs = r => `<button class="ghost" data-act="slop-rate" data-fp="${esc(r.rate.fp)}" data-up="1" aria-label="right" title="Rate this finding right: it teaches the second voice; nothing else changes">&#128077; right</button> <button class="ghost" data-act="slop-rate" data-fp="${esc(r.rate.fp)}" data-up="0" aria-label="wrong" title="Rate this finding wrong: it teaches the second voice; nothing else changes">&#128078; wrong</button>`;
 const shortPath = p => String(p).replace(/\\/g, '/').split('/').slice(-2).join('/');
+// doc-findings-view S2: a row names every place it has (the list answer caps them at 12: places_n keeps the count); a file place is a
+// link that opens Docs at that file and line with the finding pinned (S3: &find=, its lines lit, the bar walks its places); a record place
+// opens the record (data-rid, as a record chip in Docs)
+const placeLabel = p => (p.record ?? `${shortPath(p.file)}${p.line ? ':' + p.line : ''}`);
+const placeLinks = r => { const ps = r.places || []; if (!ps.length) return '';
+  const more = r.places_n > ps.length ? ` <span class="mute">+${int(r.places_n - ps.length)}</span>` : '';
+  const link = p => (p.file ? `<button class="lnk" ${goAttrs({ tab: 'docs', ins: `path:${p.file}`, line: p.line, finding: r.id })}>${esc(placeLabel(p))}</button>`
+    : p.record ? `<a class="rid" href="#" data-rid="${esc(p.record)}">${esc(p.record)}</a>` : '');
+  return ` · <span class="gplaces">${ps.map(link).filter(Boolean).join(', ')}${more}</span>`; };
 // a finding the fixer declined with a reason (fixer.mjs markDeclines): the reason, and the owner's two answers - accept the decline (the
 // finding closes) or re-scope it (a new fix sentence, e.g. "trim in place" for "move to an on-demand file": Fix all offers it again)
 const declinedLine = r => `<div class="small gdecl">${chip('idle', 'declined')} declined by ${esc(r.declined.run)}: ${esc(r.declined.why)}
@@ -32,14 +41,14 @@ export function ageLine(iso, now = Date.now()) {
 const ageSpan = (iso, pre = '') => { const a = ageLine(iso); return a ? ` <span class="gage">${pre}${esc(a)}</span>` : ''; };
 // hit = the row a link named (&finding=<id>): highlighted, and index.html scrolls to it once
 const guardRow = (r, labels, hit = false) => `<li class="grow${hit ? ' hit' : ''}" id="slop-${esc(r.id)}"${hit ? ' aria-current="true"' : ''}><div>${chip(G_SEV[r.severity] ?? 'idle', r.severity)} ${chip('idle', labels[r.type] ?? r.type)}${r.new ? ' ' + chip('needs', 'new') : ''}
-    <span>${esc(r.why)}</span>${ageSpan(r.first_seen)}</div><div class="small mute">${r.sent ? chip('prov', `sent ${esc(r.sent)}`) + ' ' : ''}${esc(r.surface ?? '')}${r.path ? ` · ${esc(shortPath(r.path))}${r.line ? ':' + esc(r.line) : ''}` : ''} ${r.rate ? voiceThumbs(r) : `<button class="lnk" ${goAttrs(r.go)}>fix in ${esc(G_TAB[r.go?.tab] ?? r.go?.tab)}</button>`}</div>${r.quote ? `<code class="small">${esc(r.quote)}</code>` : ''}${r.explain ? slopExplain(r.explain) : ''}${r.declined ? declinedLine(r) : ''}${r.apply ? `<details><summary class="small">patch (norn instructions apply ${esc(r.apply)})</summary>${typeof r.patch === 'string' ? `<pre class="inspatch">${esc(r.patch)}</pre>` : ''}</details>` : ''}</li>`;
+    <span>${esc(r.why)}</span>${ageSpan(r.first_seen)}</div><div class="small mute">${r.sent ? chip('prov', `sent ${esc(r.sent)}`) + ' ' : ''}${esc(r.surface ?? '')}${placeLinks(r)} ${r.rate ? voiceThumbs(r) : `<button class="lnk" ${goAttrs(r.go)}>fix in ${esc(G_TAB[r.go?.tab] ?? r.go?.tab)}</button>`}</div>${r.quote ? `<code class="small">${esc(r.quote)}</code>` : ''}${r.explain ? slopExplain(r.explain) : ''}${r.declined ? declinedLine(r) : ''}${r.apply ? `<details><summary class="small">patch (norn instructions apply ${esc(r.apply)})</summary>${typeof r.patch === 'string' ? `<pre class="inspatch">${esc(r.patch)}</pre>` : ''}</details>` : ''}</li>`;
 // META-UX-BUILD S5 (REPORT s.2-3): To fix = ONE list in batches (check + the kind of fix the check declares), the kinds apart:
 // ready (the exact text is known), to draft (a worker writes the text), your call (two ways), and the rows that only count (folded).
 // A batch shows its first rows; "all n" opens it (one batch at a time, every row, capped + show more). The two ways are named here;
 // picking one is the Fix all sheet (slice 6).
 const KIND_HEAD = { ready: 'Ready', drafts: 'To draft', call: 'Your call' };
 function slopBatch(b, labels, open, hit = null) {
-  const paths = b.rows.filter(r => r.path).map(r => `${shortPath(r.path)}${r.line ? ':' + r.line : ''}`);
+  const paths = b.rows.filter(r => r.places?.length).map(r => placeLabel(r.places[0]));
   const all = b.n > b.rows.length ? ` <button class="lnk" data-act="slop-batch" data-batch="${esc(b.key)}">all ${int(b.n)}</button>` : '';
   return `<li class="sbatch" id="slop-b-${esc(b.key.replace(/[^\w-]/g, '_'))}"><div><b>${esc(b.title)}</b> <span class="mute">× ${int(b.n)}</span> ${chip(G_SEV[b.severity] ?? 'idle', b.severity)}${b.new ? ' ' + chip('needs', `${int(b.new)} new`) : ''}${ageSpan(b.rows[0]?.batch_oldest, 'oldest: ')}</div>
     ${open ? '' : `<div class="small mute sbpaths">${esc(paths.join(' · '))}${b.n > paths.length && paths.length ? ` +${int(b.n - paths.length)}` : ''}</div>`}

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { record } from '../engine/lib/records.mjs';
+import { heldEntry } from '../engine/lib/livestate.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -35,10 +36,15 @@ function sse(url, headers = {}) {
   return c;
 }
 const settle = ms => new Promise(r => setTimeout(r, ms));
+// the refresher's boot runs land as derived events of their own: the deliverables child's rows, and (lane-state S2a: every project's tree
+// is built from the start, a lane's next stage reads it) the roadmap child's first tree, which its GET awaits. A test counting derived
+// events waits both out
+const booted = async f => { while ((await f.get('/api/deliverables?project=kestrel')).data.pending) await settle(50); await f.get('/api/roadmap?project=kestrel'); };
 const recs = c => c.events.filter(e => e.event === 'rec').flatMap(e => e.json.records.map(r => r.id ?? r.ev));
 
 test('stream: hello with the flags, then each record append once (records + runs files), silent when idle', async () => {
   const f = await fixture({ dash: DASH });
+  await booted(f);   // its derived event is a change: on a slow runner it landed in the idle window
   const c = sse(`${f.url}/api/stream?project=kestrel`);
   try {
     await c.wait(x => x.events.some(e => e.event === 'state'));
@@ -126,6 +132,7 @@ test('stream: "all" watches every project; unknown project 404; the page no long
 
 test('stream: a change the tabs show that is not a record (ledger, STATUS.md) arrives as one coalesced derived event', async () => {
   const f = await fixture({ dash: DASH });
+  await booted(f);
   const c = sse(`${f.url}/api/stream?project=kestrel`);
   try {
     await c.wait(x => x.events.some(e => e.event === 'hello'));
@@ -233,4 +240,25 @@ test('stream: a flags read that fails sends no state; the paused flag holds unti
     broken = true; await settle(100);
     assert.deepEqual(out, [{ project: 'p', paused: true }], 'no state without paused while the read fails');
   } finally { s.close(); }
+});
+
+test('stream (dash-speed S5): a parity mismatch rebuilds the project store and resets its tabs; the rebuilt store agrees', async () => {
+  const f = await fixture({ dash: DASH });
+  const c = sse(`${f.url}/api/stream?project=kestrel`);
+  try {
+    await c.wait(x => x.events.some(e => e.event === 'hello'));
+    assert.deepEqual(await f.app.parity(), [], 'a store that follows its logs agrees with the plain read');
+    const file = ['roadmap', 'runs', 'records'].map(n => path.join(f.pa.state, n + '.jsonl')).find(x => heldEntry(x)?.events?.length), e = heldEntry(file);
+    assert.ok(e, 'the fixture has a held log with events');
+    e.events = e.events.slice(0, -1); e.version++;   // the fold in memory goes wrong: one event lost
+    const bad = await f.app.parity();
+    assert.deepEqual(bad.map(b => b.project), ['kestrel']);
+    assert.notEqual(bad[0].store, bad[0].disk);
+    await c.wait(x => x.events.some(ev => ev.event === 'reset' && ev.json.project === 'kestrel' && ev.json.file === '*'));
+    const open = (await f.get('/api/speed')).data.open.filter(b => b.budget === 'parity');
+    assert.deepEqual(open.map(b => [b.project, b.value, b.limit, b.unit]), [['kestrel', 1, 0, 'n']], 'the mismatch is an open parity breach');
+    assert.equal((await f.get('/api/strip?project=kestrel')).status, 200);   // the GET's poll builds the new store
+    assert.notEqual(heldEntry(file), e);
+    assert.deepEqual(await f.app.parity(), [], 'the rebuilt store agrees');
+  } finally { c.close(); await f.done(); }
 });

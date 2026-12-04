@@ -26,7 +26,7 @@ import { harnessOf } from './harness/index.mjs';
 import { agentFiles } from './executors.mjs';
 import { loadState } from './records.mjs';
 import { threadFile } from './chatact.mjs';
-import { profileOf, PROFILE_ROLES, LEAN_DROP_TOOLS } from './launchpolicy.mjs';
+import { profileOf, PROFILE_ROLES, LEAN_DROP_TOOLS, syncedPlugins } from './launchpolicy.mjs';
 import { isTest } from './testcmd.mjs';
 import { tokensOf } from './tokens.mjs';
 import { itemsOf, tokensFor, setHash, roleItems } from './ctxitems.mjs';
@@ -511,6 +511,7 @@ export function profileDoctorLines(p, { home = '', claudeDir = null, projectsDir
   const agents = [...mdIn(p.install?.agents || ''), ...(p.root ? mdIn(path.join(p.root, '.claude', 'agents')) : [])];
   for (const role of PROFILE_ROLES) {
     const pr = profileOf(p.policy, role, { claudeDir: cfg });
+    for (const x of pr.no_switch || []) out.push(`${p.name}: no switch: role ${role} ${x.key} ${x.name} - ${x.why}`);   // a full role's items apply too
     if (pr.name === 'full') continue;
     const files = [...(role === 'checkin' ? [p.checkin_extra, ...(p.rules_read_whole || [])].filter(Boolean) : role === 'chat' ? [] : [...agents, ...briefs])];
     const seen = new Set();
@@ -520,7 +521,7 @@ export function profileDoctorLines(p, { home = '', claudeDir = null, projectsDir
 }
 
 // ---------- context-breakdown S4: norn context probe - the switches of PLAN 4.1 measured on this PC's Claude Code ----------
-// The 20 calibration launches of RUN-b-1455 (notes scripts/probe-launch.mjs) as a command: each one headless one-word launch (Haiku,
+// The 21 calibration launches of RUN-b-1455 (notes scripts/probe-launch.mjs) as a command: each one headless one-word launch (Haiku,
 // --no-session-persistence: no session kept, about $0.03 for all), its turn 1 against its base launch. A probe whose target is not on
 // this PC (no user plugin, no user skill) is skipped, never guessed. Kept: the CLI version, per probe its flags, turn 1, the
 // delta and the COUNTS of the init event (tools, skills, agents, plugins, MCP servers) - names only in memory to pick the next targets.
@@ -530,6 +531,7 @@ const LEAN_BASE = ['--strict-mcp-config', '--setting-sources', 'project,local', 
 const leanWith = (deny = []) => [...LEAN_BASE, '--disallowedTools', [...LEAN_DROP_TOOLS, ...deny].join(',')];
 const settingsArg = o => ['--settings', JSON.stringify(o)];
 const own = xs => (xs || []).filter(n => !String(n).includes(':'));
+const accountSkill = n => String(n).startsWith('anthropic-skills:');   // an account-synced skill: skillOverrides switches it, a plugin's <plugin>:<skill> it does not
 /** the probes: { id, what, base (the probe it is measured against), flags(ctx) -> [flags] | null (no target here), cwd?: 'empty' } */
 export const LAUNCH_PROBES = [
   { id: 'P0', what: 'lean (the base of the lean probes)', base: null, flags: () => leanWith() },
@@ -540,22 +542,24 @@ export const LAUNCH_PROBES = [
   { id: 'P4', what: 'the whole user setup (strict MCP only; the base of the user probes)', base: 'P0', flags: () => ['--strict-mcp-config'] },
   { id: 'P5', what: 'one user plugin off (enabledPlugins false)', base: 'P4', flags: c => (c.userPlugins[0] ? ['--strict-mcp-config', ...settingsArg({ enabledPlugins: { [c.userPlugins[0]]: false } })] : null) },
   { id: 'P6', what: 'the organisation plugins off too (enabledPlugins: expected no effect)', base: 'P5',
-    flags: c => { const org = (c.seen.P4?.plugins || []).filter(n => !c.userPlugins.some(id => id.split('@')[0] === n)); return c.userPlugins[0] && org.length
-      ? ['--strict-mcp-config', ...settingsArg({ enabledPlugins: { [c.userPlugins[0]]: false, ...Object.fromEntries(org.map(n => [`${n}@synced`, false])) } })] : null; } },
+    flags: c => (c.userPlugins[0] && c.synced.length   // the organisation's own (syncedPlugins), not every plugin of P4: the built-in cc-plugin-* are no @synced ones
+      ? ['--strict-mcp-config', ...settingsArg({ enabledPlugins: { [c.userPlugins[0]]: false, ...Object.fromEntries(c.synced.map(s => [`${s.name}@synced`, false])) } })] : null) },
   { id: 'P7', what: 'a Skill(name) deny rule (blocks the call only: expected no saving)', base: 'P0', flags: c => (own(c.seen.P0?.skills)[0] ? leanWith([`Skill(${own(c.seen.P0.skills)[0]})`]) : null) },
   { id: 'P7b', what: 'the same deny rule in --settings (expected no saving)', base: 'P0', flags: c => (own(c.seen.P0?.skills)[0] ? [...leanWith(), ...settingsArg({ permissions: { deny: [`Skill(${own(c.seen.P0.skills)[0]})`] } })] : null) },
   { id: 'P10', what: 'three subagent types off (Agent(type))', base: 'P0', flags: c => { const t = own(c.seen.P0?.agents).slice(0, 3); return t.length ? leanWith(t.map(x => `Agent(${x})`)) : null; } },
   { id: 'P14', what: 'lean + one plugin by --plugin-dir', base: 'P0', flags: c => (c.pluginDir ? [...leanWith(), '--plugin-dir', c.pluginDir] : null) },
+  { id: 'P14b', what: 'lean + one organisation plugin by --plugin-dir (its synced folder)', base: 'P0', flags: c => (c.synced[0] ? [...leanWith(), '--plugin-dir', c.synced[0].dir] : null) },
   { id: 'P15', what: "the folder's CLAUDE.md excluded by glob (claudeMdExcludes)", base: 'P0', flags: c => (c.claudeMd ? [...leanWith(), ...settingsArg({ claudeMdExcludes: [`**/${path.basename(c.cwd)}/CLAUDE.md`] })] : null) },
   { id: 'P15b', what: "the folder's CLAUDE.md excluded by absolute path", base: 'P0', flags: c => (c.claudeMd ? [...leanWith(), ...settingsArg({ claudeMdExcludes: [c.claudeMd] })] : null) },
   { id: 'P15c', what: "the folder's CLAUDE.md and AGENTS.md excluded", base: 'P0', flags: c => (c.claudeMd ? [...leanWith(), ...settingsArg({ claudeMdExcludes: [c.claudeMd, c.claudeMd.replace(/CLAUDE\.md$/, 'AGENTS.md')] })] : null) },
   { id: 'P16', what: 'lean in an empty folder (no instruction file of its own)', base: 'P0', cwd: 'empty', flags: () => leanWith() },
-  { id: 'P17', what: 'three bundled skills off (skillOverrides)', base: 'P0', flags: c => { const s = own(c.seen.P0?.skills).slice(0, 3); return s.length ? [...leanWith(), ...settingsArg({ skillOverrides: Object.fromEntries(s.map(n => [n, 'off'])) })] : null; } },
+  // every one, not three: some skills of the lean list are not in the model's skills list at all, so three of them off read 0 (2.1.335)
+  { id: 'P17', what: 'every lean skill off (skillOverrides)', base: 'P0', flags: c => { const s = own(c.seen.P0?.skills); return s.length ? [...leanWith(), ...settingsArg({ skillOverrides: Object.fromEntries(s.map(n => [n, 'off'])) })] : null; } },
   { id: 'P18', what: 'every bundled skill off (disableBundledSkills)', base: 'P0', flags: () => [...leanWith(), ...settingsArg({ disableBundledSkills: true })] },
   { id: 'P19', what: 'the user and account-synced skills off (skillOverrides)', base: 'P4',
-    flags: c => { const s = own(c.seen.P4?.skills).filter(n => !(c.seen.P0?.skills || []).includes(n)); return s.length ? ['--strict-mcp-config', ...settingsArg({ skillOverrides: Object.fromEntries(s.map(n => [n, 'off'])) })] : null; } },
+    flags: c => { const s = (c.seen.P4?.skills || []).filter(n => !(c.seen.P0?.skills || []).includes(n) && (own([n]).length || accountSkill(n))); return s.length ? ['--strict-mcp-config', ...settingsArg({ skillOverrides: Object.fromEntries(s.map(n => [n, 'off'])) })] : null; } },
   { id: 'P20', what: "a plugin's skills by skillOverrides (expected no effect)", base: 'P4',
-    flags: c => { const s = (c.seen.P4?.skills || []).filter(n => String(n).includes(':')).slice(0, 3); return s.length ? ['--strict-mcp-config', ...settingsArg({ skillOverrides: Object.fromEntries(s.map(n => [n, 'off'])) })] : null; } },
+    flags: c => { const s = (c.seen.P4?.skills || []).filter(n => String(n).includes(':') && !accountSkill(n)).slice(0, 3); return s.length ? ['--strict-mcp-config', ...settingsArg({ skillOverrides: Object.fromEntries(s.map(n => [n, 'off'])) })] : null; } },
 ];
 /** one probe's stream-json answer -> { version, names { tools, skills, agents, plugins, mcp }, turn1, cost_usd } (names: memory only) */
 export function probeAnswer(stdout) {
@@ -573,11 +577,15 @@ export function probeAnswer(stdout) {
  * -> { status, stdout } (the spawn). Writes <stateHome>/context-probe.json. -> { at, version, model, cwd, rows [{ id, what, base, flags,
  * turn1, delta, exit, counts, cost_usd } | { id, what, skipped }] }
  */
-export function contextProbe(stateHome, { exe, cwd, emptyDir, claudeDir, run = runProbe, model = 'haiku', now = Date.now() } = {}) {
+export function contextProbe(stateHome, { exe, cwd: cwdIn, emptyDir: emptyIn, claudeDir, run = runProbe, model = 'haiku', now = Date.now() } = {}) {
+  // the long real path: os.tmpdir() on Windows can be spelled with the 8.3 short name of a long home folder (LONGNA~1), and a launch whose cwd
+  // is spelled so loads ~/.claude's skills and agents as a project folder above it (Claude Code 2.1.335: +951 on P16's empty folder)
+  const real = d => { try { return fs.realpathSync.native(d); } catch { return d; } };   // a folder realpath cannot read: launched as given (the spawn names its failure)
+  const cwd = real(cwdIn), emptyDir = emptyIn && real(emptyIn);
   const cfg = claudeDir || path.join(process.env.USERPROFILE || process.env.HOME || '', '.claude'), read = readJsonS;
   const userPlugins = Object.entries(read(path.join(cfg, 'settings.json'))?.enabledPlugins || {}).filter(([, v]) => v).map(([k]) => k);
   const pluginDir = userPlugins.map(id => read(path.join(cfg, 'plugins', 'installed_plugins.json'))?.plugins?.[id]?.[0]?.installPath).find(Boolean)?.replace(/\\/g, '/') ?? null;
-  const md = path.join(cwd, 'CLAUDE.md'), ctx = { cwd, userPlugins, pluginDir, claudeMd: fs.existsSync(md) ? md.replace(/\\/g, '/') : null, seen: {} };
+  const md = path.join(cwd, 'CLAUDE.md'), ctx = { cwd, userPlugins, pluginDir, synced: syncedPlugins(cfg), claudeMd: fs.existsSync(md) ? md.replace(/\\/g, '/') : null, seen: {} };
   const rows = [], turn = {};
   for (const p of LAUNCH_PROBES) {
     const flags = p.flags(ctx);

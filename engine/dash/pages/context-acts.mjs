@@ -1,11 +1,33 @@
 // The Context and Docs pages' handlers: data-act -> fn(el, c), dispatched by index.html's one registry (pages/*-acts.mjs `acts`).
 // ctx-show: Per file's filter chips pick the group (pages/context.mjs ctxView) - the map and the table repaint from the same rows.
+// ctx-setup*: context-breakdown S6 (PLAN 4.3) - "Review the setup" of one role (ctxView.setup): open asks the review of the policy in force,
+// a tick or the profile asks it again with the new ticks, "Keep what the runs used" asks with keep_used, Save sends the ticks with the
+// version of the last review (stale: 409, nothing written), Undo the decision it names. Every answer repaints the dialog.
 // doc-fix: a Docs gutter popover's button sends that one finding to the fixer (POST /api/fixall { id, way? }: the Fix all sheet's
 // decision + directive); the popover then says what was sent - the fixer's card is where its change is applied.
 import { ctxView } from './context.mjs';
 import { esc } from '../cells.mjs';
+const ticksOf = u => ({ profile: u.r.profile.next, drop: u.r.rows.filter(x => x.tick === 'dropped' && x.switch && !x.by).map(x => x.id) });
+function review({ S, post, render, err }, body, note = null) {
+  const u = ctxView.setup; u.busy = true; render();
+  return post('/api/context/setup/review', { project: S.project, role: u.role, ...(u.r?.version ? { version: u.r.version } : {}), ...body })
+    .then(r => { Object.assign(u, { r, busy: false, note }); render(); }, e => { u.busy = false; render(); err(e.message); });
+}
 export const acts = {
   'ctx-show': (b, { S, render }) => { ctxView.show = b.dataset.show; S.subLimit = null; render(); },
+  'ctx-setup': (b, c) => { ctxView.setup = { role: b.dataset.role, r: null, busy: false }; review(c, {}); },
+  'ctx-setup-close': (b, { render }) => { ctxView.setup = null; render(); },
+  'ctx-setup-review': (b, c) => review(c, {}),
+  'ctx-setup-keep': (b, c) => review(c, { keep_used: true }),
+  'ctx-setup-profile': (b, c) => { const t = ticksOf(ctxView.setup); review(c, { ticks: { ...t, profile: b.dataset.profile } }); },
+  'ctx-setup-tick': (b, c) => { const t = ticksOf(ctxView.setup), id = b.dataset.id;
+    review(c, { ticks: { ...t, drop: b.checked ? t.drop.filter(x => x !== id) : [...t.drop, id] } }); },
+  'ctx-setup-save': (b, c) => { const u = ctxView.setup; u.busy = true; c.render();
+    c.post('/api/context/setup', { project: c.S.project, role: u.role, version: u.r.version, ticks: ticksOf(u) })
+      .then(r => { u.r.version = null; return review(c, {}, r.decision ? `saved: ${r.decision}` : 'nothing to save'); }, e => { u.busy = false; c.render(); c.err(e.message); }); },
+  'ctx-setup-undo': (b, c) => { const u = ctxView.setup; u.busy = true; c.render();
+    c.post('/api/context/setup', { project: c.S.project, undo: b.dataset.id, version: u.r.version })
+      .then(r => { u.r.version = null; return review(c, {}, `undone: ${r.decision}`); }, e => { u.busy = false; c.render(); c.err(e.message); }); },
   'doc-fix': (b, { S, post, err }) => { const box = b.closest('.dfix'); b.disabled = true;
     post('/api/fixall', { project: S.project, id: b.dataset.id, ...(b.dataset.way ? { way: b.dataset.way } : {}) })
       .then(r => { if (box) box.innerHTML = `<span class="chip ok">sent</span> <span class="small">${esc(r.id)} + ${esc(r.directive)}${r.again ? ' (sent already)' : ''}: the check-in starts the fixer; apply its change from the fixer's card in Slop</span>`; },

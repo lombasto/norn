@@ -38,13 +38,13 @@ test('writers in four processes on four files sharing one hash file: no writer l
 });
 
 // Hypothesis (a) of the brief: a rename blocked on Windows (the target open in an editor, a scanner on the fresh tmp: EPERM / EBUSY).
-// Simulated by failing fs.renameSync onto the view file: a short block is retried and the write lands; a lasting one is a write
-// failure - thrown, the hash and the write record left as they were (never ahead of the file), no tmp file left behind.
+// Simulated by failing fs.renameSync of the tmp onto the view file (a held TARGET is set aside, see the next test; a held tmp is what
+// still blocks): a short block is retried and the write lands; a lasting one is a write failure - thrown, the hash and the write record left as they were (never ahead of the file), no tmp file left behind.
 test('a rename blocked like Windows does it: retried through a short block; a lasting block throws and leaves the hash at the file', () => {
   const state = mkTmp('meta-guard-eperm-'), hf = path.join(state, 'views', 'roadmap-hashes.json'), f = path.join(state, 'views', 'ROADMAP.md');
   assert.equal(writeGuarded(hf, f, 'one\n'), 'written');
   const real = fs.renameSync; let left = 0;
-  fs.renameSync = (a, b) => { if (path.resolve(b) === path.resolve(f) && left-- > 0) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); return real(a, b); };
+  fs.renameSync = (a, b) => { if (a.endsWith('.tmp') && path.resolve(b) === path.resolve(f) && left-- > 0) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); return real(a, b); };
   try {
     left = 3;
     assert.equal(writeGuarded(hf, f, 'two\n'), 'written', 'a short block is waited out');
@@ -56,6 +56,24 @@ test('a rename blocked like Windows does it: retried through a short block; a la
   assert.equal(JSON.parse(fs.readFileSync(hf, 'utf8'))[hashKey(f)], sha('two\n'), 'the hash is the text on disk, not the one that never landed');
   assert.deepEqual(fs.readdirSync(path.dirname(f)).filter(x => x.endsWith('.tmp') || x.endsWith('.lock')), [], 'no tmp or lock left');
   assert.equal(writeGuarded(hf, f, 'four\n'), 'written', 'and the next write is no "hand edit"');
+});
+
+// CI 47291418460 (dash-lanes, windows): the dash server runs in the test's process; its async read of hashes.json (handEdits, an Inbox
+// build) held the file open when the test's record() wrote the views sync. On Windows a rename onto an open file is EPERM, and the sync
+// retry's sleep blocks the very event loop that would close that handle, so it waited RETRY_MS and threw. Real handle, no mock.
+test('the sync writer replaces a hash file and a view this process holds open (an async reader mid-read): written at once, the reader keeps its old text', async () => {
+  const state = mkTmp('meta-guard-held-'), hf = path.join(state, 'views', 'hashes.json'), f = path.join(state, 'views', 'OWNER-QUESTIONS.md');
+  assert.equal(writeGuarded(hf, f, 'one\n'), 'written');
+  const hh = await fs.promises.open(hf, 'r'), hv = await fs.promises.open(f, 'r'), t0 = Date.now();
+  try {
+    assert.equal(writeGuarded(hf, f, 'two\n'), 'written', 'no EPERM out of a handle this process holds');
+    assert.ok(Date.now() - t0 < 2000, `no retry wait (${Date.now() - t0} ms)`);
+    assert.equal(fs.readFileSync(f, 'utf8'), 'two\n');
+    assert.equal(JSON.parse(fs.readFileSync(hf, 'utf8'))[hashKey(f)], sha('two\n'), 'the hash is the new text\'s');
+    assert.equal(await hv.readFile('utf8'), 'one\n', 'the open reader reads the text it opened, whole');
+  } finally { await hh.close(); await hv.close(); }
+  assert.deepEqual(fs.readdirSync(path.dirname(f)).filter(x => /\.(tmp|old|lock)$/.test(x)), [], 'no tmp, set-aside or lock left');
+  assert.equal(writeGuarded(hf, f, 'three\n'), 'written', 'and the next write is no "hand edit"');
 });
 
 test('the async writer (the dash server) shares the lock, the retry and the write record', async () => {

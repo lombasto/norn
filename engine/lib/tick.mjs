@@ -18,7 +18,7 @@ import { readEvents, recordsFile, fold, loadState, record, RecordError, homeOf, 
 import { checkinGate, noteCheckin, noteSkip, notePaused, noteDebounce, readGate, rateBand, idleProbe, STALL_IDLE_MIN } from './gate.mjs';
 import { handleRoutineEnds, checkinPolicy, laneLevel, debounceOf, metaCli, isMergeRun } from './checkins.mjs';
 import { watchProbe } from './watch.mjs';
-import { MACHINE_DEFAULTS, HARNESS_EXECUTORS, capText, syncPolicy } from './policy.mjs';
+import { MACHINE_DEFAULTS, HARNESS_EXECUTORS, capText, syncPolicy, withDefaults } from './policy.mjs';
 import { profileOf, memoryOf, memoryEnv, knownAgents } from './launchpolicy.mjs';
 import { knownExecutors, knownEfforts, launchModels, catalogueOf, notOfferedModel, fallbackOf } from './launchargs.mjs';
 import { BUILTIN } from './executors.mjs';
@@ -534,8 +534,9 @@ function tickPass(o, g = {}) {
       for (const id of endLost(state, o.now ? { now: o.now().getTime() } : {})) tickLog(state, `${tag}: lost ${id}: supervisor and executor gone -> ended (crash)`);   // after the relaunch: it judges first
     } catch (e) { tickLog(state, `${tag}: dead runs: ${e.message}`); }
     stopOrphans(state);   // helpers of a lost / ended parent (metadelegate sec. 2)
-    // fair-slots 5c: derelict test processes (derelict.mjs; once per window machine-wide) - a dry tick only with o.listProcs
-    if (o.derelicts !== false && (!o.dry || o.listProcs)) { try { for (const l of tickDerelicts(state, { list: o.listProcs, ...(o.killProc ? { kill: o.killProc } : {}), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, `${tag}: ${l}`); } catch (e) { tickLog(state, `${tag}: derelict sweep: ${e.message}`); } }
+    // fair-slots 5c: derelict test processes (derelict.mjs; once per window machine-wide) - a dry tick only with o.listProcs; orphan-loops S1:
+    // with policy.wake.stop_loops the same pass stops orphaned norn-calling shell loops (at most 5)
+    if (o.derelicts !== false && (!o.dry || o.listProcs)) { try { for (const l of tickDerelicts(state, { list: o.listProcs, loops: withDefaults({ policy: p.policy || {} }).policy.wake.stop_loops, ...(o.killProc ? { kill: o.killProc } : {}), ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, `${tag}: ${l}`); } catch (e) { tickLog(state, `${tag}: derelict sweep: ${e.message}`); } }
     // META-GUARD R1: the usage watch before the status - a new GRD alarm is in this tick's digest and wakes the check-in (gate probe); never fails the tick
     try { const w = guardWatch(state, p, { projectsDir: o.machine?.claude?.projects_dir }); g.raised = w.raised; g.push = guardPolicy(p.policy).push; } catch (e) { tickLog(state, `${tag}: guard: ${e.message}`); }
     // RM-46 S2b: renew, fence, release, observe the work claims before the fill (which claims with the claims just fetched)

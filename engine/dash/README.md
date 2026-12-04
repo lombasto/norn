@@ -30,7 +30,8 @@ It is the header's one source: the old `pool` and `running.share` fields are gon
 ## What you see (from records, runs, heartbeats and transcripts - never from an LLM; re-renders on change via `/api/stream`, no timer)
 - Header: the Workers box (`widgets.mjs` `workersBox` / `workersList` / `listKey`, drawn from `headcount`): its totals line
   (`Total`: workers in use of the machine cap with a slot meter, merge, Codex, queue, every project), the combobox row that is the
-  project picker (the picked project's mark - running, idle or paused - its workers, `max` at its ceiling, merge, Codex, queue; or
+  project picker (the picked project's mark - running, idle or paused - its workers as n/max with one cell per slot, also `0/8`: its
+  own max, else the machine cap, with neither the bare count; the same on every row of the open list; `max` at its ceiling, merge, Codex, queue; or
   `Total` = all projects) and home b as a chip on its top edge (the first other home by id); open, one row per project in the
   picker's order, Total, one row per other home and what they cover, a foot line (`3 queued are held: hemline is paused · outside
   Norn: Claude 2, Codex 0 at 18:07`, or why the outside sessions are not known), `+ Add a project`, `Capacity settings`. Each
@@ -75,9 +76,13 @@ It is the header's one source: the old `pool` and `running.share` fields are gon
   dropped; "waits for review" and "unknown" are words only. The shapes differ without colour. The ended line under pace reads why it
   ended · reviewed by which refs (or waits for review) · what followed (its run id opens that run); the drawer's Result adds own
   commits, branch, worktree and the facts' age past 20 min. An ended run that is dirty, lost or off main counts under "need a look"
-  and stays listed whatever the window (at most 50, oldest first, then "n more"). Lanes shows the same mark with the lane's one line
-  (closure.mjs laneSays: running / parked, held by what / paused by whom / stopped and whose ruling it waits for / failed / idle / finished, and
-  who moves it next); only a finished lane leads with Archive, the primary act (never as advice), and its runs' rows offer Archive lane.
+  and stays listed whatever the window (at most 50, oldest first, then "n more"). Lanes shows the same shapes beside the lane's one line
+  (lanestate.mjs laneState, joined by the server as the row's `st` and `line`: what the lane is doing, why, and who moves it next), but
+  from the state's facts, never from a run's closure: the row's `said` is `st.facts` as it prints them (`{ key, tone, words, track }`), a
+  work or delivery fact is a work cell with the mark of its tone (`cells.mjs` `factCell`: green = on main or no commit, blue = on its
+  way, red = off main or lost, amber = not checked or uncommitted, muted = dropped), the PR track is the delivery fact's `track`
+  (dropped, superseded and reverted are words off the track), and every other fact is one muted line under the now line; only a
+  lane whose `st.acts` hold archive leads with Archive, the primary act (never as advice), and its runs' rows offer Archive lane.
 - Records: directives and decisions with their history; Add / Revoke directive, Overrule decision.
 - Docs: the project's `docs` list rendered as markdown (docs.mjs + pinned vendor/ libs, contents sidebar, record-id chips).
   Ledger: the project ledger, one row per entry, newest first (`ledger.mjs` parses check-in / minor / auto / controller lines into a headline + labelled sub-lines, record ids link to where they live, headings / prose as markdown), search + kind filter, 100 lines then "Show older" (`/api/ledger?count=&offset=`). Settings: categories from the schema (policy.mjs `SECTIONS`) with left nav, search (`@modified`),

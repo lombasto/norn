@@ -7,8 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { hbWriter, hbPath, hbLate, sweepLost, liveRuns } from '../engine/lib/runs.mjs';
-import { lanesView } from '../engine/lib/lanes.mjs';
-import { stateOf } from '../engine/dash/cells.mjs';
+import { laneRows } from '../engine/lib/lanes.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -92,12 +91,12 @@ test('second signal: a stale .hb with a live supervisor and an advancing log or 
   d.age(logOf('b'), 300e3);                                                       // b: its output is stale too -> lost
   d.age(logOf('e'), 300e3); fs.writeFileSync(path.join(proj, 'wt', 'sid-e.jsonl'), '{}');   // e: the transcript advances, the log does not
   assert.ok(hbLate(d.state, d.item(a))); assert.equal(hbLate(d.state, d.item(b)), null); assert.equal(hbLate(d.state, d.item(c)), null); assert.ok(hbLate(d.state, d.item(e)));
-  // the dashboard's lane text and chip, with the same rule the server passes in
+  // the lane's state, with the same rule the server's world passes in (live: hbLate's answer); one lane per run
   const st = loadState(d.state);
-  const text = id => lanesView({ items: { 'L:demo': { kind: 'lane', id: 'L:demo', state: 'active', data: {}, history: [], created: st.items[id].created, updated: st.items[id].created }, [id]: st.items[id] } },
-    { hbAge: () => 300e3, hbLate: (_, r) => hbLate(d.state, r) })[0].text;
-  assert.match(text(a), /^running .* - heartbeat late \(300 s, output \d+ s ago\)$/); assert.deepEqual(stateOf(text(a)), ['warn', 'heartbeat late']);
-  assert.equal(text(b), 'lost'); assert.deepEqual(stateOf(text(b)), ['lost', 'lost']);
+  const lane = id => laneRows({ now: Date.now(), items: { 'L:demo': { kind: 'lane', id: 'L:demo', state: 'active', data: {}, history: [], created: st.items[id].created, updated: st.items[id].created }, [id]: st.items[id] },
+    live: { [id]: { hb_age_ms: 300e3, late: hbLate(d.state, st.items[id]), talked: true } } })[0].st;
+  assert.equal(lane(a).state, 'running'); assert.match(lane(a).reason, /^RUN-\d+ running .* - heartbeat late \(300 s, output \d+ s ago\)$/);
+  assert.equal(lane(b).state, 'failed'); assert.match(lane(b).reason, /lost: no heartbeat for 5 min/);
   assert.deepEqual(liveRuns(d.state).map(r => r.id).sort(), [a, e].sort(), 'a late run still counts as live (caps, the lane writer gate)');
   assert.deepEqual(sweepLost(d.state, { load: () => 0 }).sort(), [b, c].sort(), "the fixture's CPU is idle: never the machine's (a busy runner makes b late)");
   assert.equal(d.item(a).state, 'running'); assert.equal(d.item(e).state, 'running');

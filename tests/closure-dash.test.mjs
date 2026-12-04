@@ -1,5 +1,5 @@
-// run-closure S4: the closure on the dashboard - /api/agents and /api/lanes carry it, the Runs row's ahead / behind and work columns
-// (look C, Q-a-117), its closure line, "need a look" past the window, the Lanes row's cell (lane-words S1: laneSays' line) and Archive first on a finished lane, the four
+// run-closure S4: the closure on the dashboard - /api/agents carries it, the Runs row's ahead / behind and work columns
+// (look C, Q-a-117), its closure line, "need a look" past the window, the Lanes row's state, line and work facts (lanestate.mjs) and Archive first on a finished lane, the four
 // marks by shape. The dash fixture (temp dirs) and a synthetic branches.json; no browser, no git.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,7 +11,8 @@ import { renderTab } from '../engine/dash/ui.mjs';
 import { runsViewOf } from '../engine/dash/pages/runs.mjs';
 import { LANE_SHOW } from '../engine/dash/pages/lanes.mjs';
 import { closureCell, progDetail } from '../engine/dash/cells.mjs';
-import { MARKS, saysLine } from '../engine/lib/closure.mjs';
+import { MARKS } from '../engine/lib/closure.mjs';
+import { stateLine } from '../engine/lib/lanestate.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
 const B = 'a'.repeat(40), H = 'b'.repeat(40);
@@ -64,21 +65,21 @@ test('the payloads, the Runs row and the need-a-look rows past the window, the L
     // 0 ahead with 6 uncommitted files: the square, never the check
     assert.match(cell(rowOf(html, r6), 'work'), /data-shape="square"[^]*6 uncommitted files/); assert.doesNotMatch(cell(rowOf(html, r6), 'work'), /check-ring/);
     assert.equal(rowOf(html, 'RUN-2').match(/data-label="work"[^>]*><\/td>/)?.length, 1, 'a running row shows nothing in work');
-    // the lanes: one closure and one laneSays line per row; finished (the roadmap read, nothing next, nothing off main) = the check,
-    // "finished", Archive first and primary; seabed (6 files) reads its files first and never offers Archive first; no "ready for archive"
+    // the lanes: one state per row, where its work is = its work facts (said; lane-state S2b: no closure beside the state); finished (the roadmap
+    // read, nothing next, nothing off main) = the archive act, Archive first and primary; seabed (6 files) keeps its files in view and never offers Archive first; no "ready for archive"
     await f.get('/api/roadmap?project=kestrel');   // the roadmap tree read once (a cold Lanes ask never waits on its child)
-    const l = (await f.get('/api/lanes?project=kestrel')).data, lane = n => l.lanes.find(x => x.name === n);
-    for (const x of l.lanes.filter(x => x.project === 'kestrel')) assert.ok(x.closure && x.says, `${x.name} carries its closure and its line`);
-    assert.equal(lane('ready').closure.nothing_lost, true); assert.equal(lane('seabed').closure.nothing_lost, false);
-    assert.deepEqual([lane('ready').says.state, lane('ready').says.archive, lane('seabed').says.archive], ['finished', true, false]);
-    assert.deepEqual([lane('gen').says.state, lane('gen').says.who], ['running', 'nobody']);
-    assert.equal(lane('ready').says.line, saysLine(lane('ready').says), 'the server joins the line: the page imports no engine/lib module');
+    const l = (await f.get('/api/lanes?project=kestrel')).data, lane = n => l.lanes.find(x => x.name === n), tones = n => lane(n).said.filter(x => x.key === 'work').map(x => x.tone);
+    for (const x of l.lanes.filter(x => x.project === 'kestrel')) assert.ok(x.st && x.line && Array.isArray(x.said) && !('closure' in x), `${x.name} carries its state, its line and its facts, no closure`);
+    assert.deepEqual([tones('ready'), tones('seabed')], [['green'], ['green', 'amber']], 'ready: nothing lost; seabed: its 6 uncommitted files');
+    assert.deepEqual([lane('ready').st.state, lane('ready').st.acts.includes('archive'), lane('seabed').st.acts.includes('archive')], ['finished', true, false]);
+    assert.deepEqual([lane('gen').st.state, lane('gen').st.who], ['running', 'nobody']);
+    assert.equal(lane('ready').line, stateLine(lane('ready').st), 'the server joins the line: the page imports no engine/lib module');
     // CI PR #407: lanes.mjs imported ../../lib/closure.mjs, a 404 to the browser - no page painted. Every import the served page makes is served
     const src = await (await fetch(`${f.url}/pages/lanes.mjs`)).text(), deps = [...src.matchAll(/^import [^;]*? from '([^']+)'/gm)].map(m => new URL(m[1], `${f.url}/pages/lanes.mjs`).pathname);
     for (const d of deps) assert.equal((await fetch(`${f.url}${d}`)).status, 200, `the page's import ${d} is served`);
     const lh = renderTab('lanes', l, { now: Date.now(), projects: [], laneShow: LANE_SHOW.map(([k]) => k) });
     const ready = laneRow(lh, 'ready'), sea = laneRow(lh, 'seabed');
-    assert.match(ready, /data-shape="check-ring"[^]*finished - you move it next/);
+    assert.ok(ready.includes(`>${lane('ready').line}</div>`), 'the row prints its line');
     assert.match(ready, /<div class="rowacts"><button class="primary" data-act="archive"/, 'Archive is the first, primary act');
     assert.match(sea, /data-shape="square"[^]*6 uncommitted files/); assert.doesNotMatch(lh, /ready for archive/);
     assert.doesNotMatch(sea, /<div class="rowacts"><button class="primary" data-act="archive"/);

@@ -133,11 +133,12 @@ A lane whose branch is predicted to conflict with another home's open branch car
   the way the item's home types its lanes: its own lanes bare, another home's with the prefix. A lane that is not known here is refused.
 - **Mail.** `norn mail --to RUN-b-12`, `lane:b/x` or `role:checkin@b` reaches the other home's run, lane or check-in at its next sync
   pass.
-- **The controller's wake.** While it waits on runs, the controller's session keeps `norn mail wait` running in the background. It
-  delivers and prints the controller's mail as `norn mail check` does, at once if some is queued; otherwise it looks every 10 s
-  (`MAIL_WAIT_POLL_S`, engine/lib/mail.mjs) and, on a synced home, runs the tick's stale fetch, so mail from another home wakes the
-  session even when the dashboard is down. It ends when mail comes, or after `--timeout-min N` with `no new mail in N min`. A run gets its
-  mail from its hook and a check-in must not block: both are refused. Ack each mail you acted on: `norn mail ack MAIL-a-4 MAIL-b-9`.
+- **The controller's wake.** While it waits on runs, the controller's session keeps `norn wait` (engine/lib/wake.mjs) running in the
+  background. `--for mail` (or the default, every kind) delivers and prints the controller's mail as `norn mail check` does, at once if
+  some is queued; otherwise it watches the mail logs (its own and homes/<h>/) and, on a synced home, runs the tick's stale fetch once a
+  minute, so mail from another home wakes the session within seconds of the sync bringing it, even when the dashboard is down. It ends
+  when an event comes, or after `--timeout-min N` with `nothing happened in N min`. A run gets its mail from its hook and a check-in must
+  not block: both are refused. Ack each mail you acted on: `norn mail ack MAIL-a-4 MAIL-b-9`.
   The fetch (the dashboard's sync loop, the tick's stale fetch, this wait) and the publish (run end, tick, sync loop) already run by
   themselves: never run `norn sync fetch` or `norn sync publish` by hand for mail.
 - **Cross-home conflict warnings.** When an own lane (running, or with an open deliverable) changes the same files as another home's

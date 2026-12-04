@@ -11,17 +11,18 @@ import { fileURLToPath } from 'node:url';
 import { spawnOutside } from '../lib/jobguard.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { qShown } from '../lib/qshown.mjs';
-import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE, SEEN_MIN, isoSec } from '../lib/records.mjs';
+import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE, idNum, SEEN_MIN, isoSec } from '../lib/records.mjs';
 import { unanswered } from '../lib/qthread.mjs';
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
 import { timeServer, timeProcess } from '../lib/codetime.mjs';
 import { sessionProcess, inSession } from '../lib/codetimerun.mjs';
-import { readSources, runMigration, migrateMachine, MigrationError, planRunBase } from '../lib/migrate.mjs';
+import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, migratePlaces } from '../lib/migrate.mjs';
+import { storedFindings } from '../lib/advisory.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
 import { loadPlan, formatPlan } from '../lib/plan.mjs';
-import { instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../lib/instructions.mjs';
+import { measuredStanding, instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../lib/instructions.mjs';
 import { auditScope, auditPrompt, auditStamp, writeStamp, auditsDir, auditsView, AUDIT_MODEL, AUDIT_EFFORT } from '../lib/audit.mjs';
 import { FIX_LANE, fixBatch, fixPlan, fixerBrief, fixerPrompt, fixerDir, findingsFile, readRunBrief, fixerSigs, sigsFile } from '../lib/fixer.mjs';
 import { resultDir, writeResult, ResultError } from '../lib/result.mjs';
@@ -34,7 +35,7 @@ import { withCrew, crewState, readCrew, CrewError } from '../lib/crew.mjs';
 import { parseAfter, parseInputs, AfterError, readyWords } from '../lib/after.mjs';
 import { loadRoadmap, setCaveat, setLink, buildTree, renderTree, renderItem, renderAudit, auditOf, itemsOf, findNode, checkLinks, linkForm, planEvents, refTerm, writeRoadmapView, roadmapViewPath, RoadmapError, world, reach, refreshRoadView, laneFit } from '../lib/roadmap.mjs';
 import { stuckRefusal, readStuck, reviewBrief, replayLines } from '../lib/stuck.mjs';
-import { collisions, staleCaveats, hitLines, ahead, otherOf, UNREADABLE, applyRefusal, applyNeed, needsDecision, menuOf, REMEDIES, partRefusal, narrowScope, takenBy, namesDropped, collidePolicy, pairKey, foldRefusal, replayPairs, replayLine, collideReport, reportLines } from '../lib/collide.mjs';
+import { COL_ID_RE, collisions, staleCaveats, hitLines, ahead, otherOf, UNREADABLE, applyRefusal, applyNeed, needsDecision, menuOf, REMEDIES, partRefusal, narrowScope, takenBy, namesDropped, collidePolicy, pairKey, foldRefusal, replayPairs, replayLine, collideReport, reportLines } from '../lib/collide.mjs';
 import { gatherIntents, briefIntent, casesOf, actionsOf, caseAction, caseView, historySides } from '../lib/intents.mjs';
 import { landOutcome } from '../lib/landing.mjs';
 import { proposalsOf, openStage, queueArgv, laterItem, pickDecision, renderProposals, PICKS } from '../lib/proposals.mjs';
@@ -42,7 +43,9 @@ import { scanAsks } from '../lib/runasks.mjs';
 import { lookItemsFor, lookBriefRefusal } from '../lib/look.mjs';
 import { scan, importLegacy, renderImport, adoptStart, adoptDecide, adoptApply, adoptClose, proposalOf, renderProposal, AdoptError, interviewOf, laneNameOf, readExecutor, readStart, readWait, consentLine, ANSWER_KEYS } from '../lib/adopt.mjs';
 import { providersOf, typedExe, executorInfo } from '../lib/executors.mjs';
-import { launchParts, refillOf, agentRefusal } from '../lib/launchpolicy.mjs';
+import { launchParts, refillOf, agentRefusal, profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../lib/launchpolicy.mjs';
+import { setupOf, keepUsed, setupLines, setupDecision } from '../lib/ctxsetup.mjs';
+import { insViewFile } from '../lib/guard-scan.mjs';
 import { launchArgsRefusal, modelOfferNote } from '../lib/launchargs.mjs';
 import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../lib/models.mjs';
 import { loginCommand } from '../lib/authguard.mjs';
@@ -59,7 +62,7 @@ import { refreshBranches, projectBranches, branchLines, deleteBranch, restoreBra
 import { runClosure, unclosedWork, unclosedActs, actedOn } from '../lib/closure.mjs';
 import { renderDigest } from '../lib/views.mjs';
 import { tick, quietFlag } from '../lib/tick.mjs';
-import { POLICY_DEFAULTS, withDefaults, applySettings, floorChanges, merged, split, writeBudget, capsMissing, slopOn, syncPolicy } from '../lib/policy.mjs';
+import { POLICY_DEFAULTS, atomicWrite, withDefaults, applySettings, floorChanges, merged, split, writeBudget, capsMissing, slopOn, syncPolicy } from '../lib/policy.mjs';
 import { CLASS_LABELS } from '../lib/workclass.mjs';
 import { adapterFor, schedState, liveName, schedApply } from '../lib/sched/index.mjs';
 import { serve, refusal, order, OWNER_WROTE } from '../lib/mcp.mjs';
@@ -74,7 +77,8 @@ import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdAutoMerge, lastPrUrl } f
 import { isMergeStage, isLandingStage } from '../lib/usageguard.mjs';
 import { delegateStart, delegateWait, ASK_MAX_S } from '../lib/delegate.mjs';
 import { askStart, askWait } from '../lib/ask.mjs';
-import { deliverableConfig, loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, doneTipOf, verdictOf, verdictHold, readPrs } from '../lib/deliverables.mjs';
+import { deliverableConfig, loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, doneTipOf, verdictOf, verdictHold } from '../lib/deliverables.mjs';
+import { readPrs, redPrLanes } from '../lib/prcache.mjs';
 import { tickLanes, othersShipped, foldFacts, applyFold, undoFold } from '../lib/lifecycle.mjs';
 import { makeGit } from '../lib/dlvgit.mjs';
 import { mergeQueue, formatMq, updatePass, mergeqRun, mqSummary, setBatching } from '../lib/mergeq.mjs';
@@ -86,7 +90,7 @@ import { publishHome, syncPass, syncStatus, homeIdOf, ringHome, loopOf, LOOP, do
 import { reconcile } from '../lib/reconcile.mjs';
 import { cv, cvPart, renderWindow, renderCv, writeCvView, CV_BY } from '../lib/cv.mjs';
 import { sendMail, checkMail, ackMails, listMail, formatMail, injectJson, mailRole, hookWatchdog, clearFlag, qualify, CHECKIN_TAKE_MIN } from '../lib/mail.mjs';
-import { mailWait } from '../lib/mailwait.mjs';
+import { waitCmd, WAKE_KINDS } from '../lib/wake.mjs';
 import { ctxOrder, ctxLimits, ctxRole, specPolicy } from '../lib/ctxlimit.mjs';
 import { unstatedItems } from '../lib/progress.mjs';
 import { priceBrief, priceLine } from '../lib/readprice.mjs';
@@ -295,16 +299,26 @@ function answerEach(state, f, pos, by, vpaths, out, err) {
   return 0;
 }
 
-const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]';
+const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]';
 function migrateCmd(argv, env, out, err) {
   const f = {};
   try {
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i], name = a.replace(/^--/, '');
-      if (name === 'dry-run' || name === 'run-base') { f[name] = true; continue; }
+      if (name === 'dry-run' || name === 'run-base' || name === 'places') { f[name] = true; continue; }
       if (!a.startsWith('--') || !['src', 'decisions', 'state', 'budget-out', 'project-out', 'project', 'now', 'machine'].includes(name)) throw new MigrationError(`unknown argument ${a}`);
       if (i + 1 >= argv.length) throw new MigrationError(`${a} needs a value`);
       f[name] = argv[++i];
+    }
+    if (f.places) {   // doc-findings-view S2: the stored findings of one project to `places` (a second run changes nothing)
+      const other = Object.keys(f).filter(k => !['places', 'dry-run', 'state'].includes(k));
+      if (other.length) throw new MigrationError(`--${other[0]} is not a --places flag`);
+      const state = f.state || env.META_STATE;
+      if (!state) throw new MigrationError('no state dir: pass --state <dir> or set META_STATE');
+      const res = migratePlaces(state, { dryRun: !!f['dry-run'] }), dry = f['dry-run'] ? ' (dry run)' : '';
+      for (const x of res) out(`${fwd(x.file)}: ${x.deleted ? 'deleted (the next scan writes it)' : `${x.changed} finding${x.changed === 1 ? '' : 's'} ${f['dry-run'] ? 'to rewrite' : 'rewritten'}`}${dry}`);
+      out(`places: ${res.reduce((n, x) => n + x.changed, 0)} finding(s) of the old form${f['dry-run'] ? ' would be' : ''} rewritten${dry}`);
+      return 0;
     }
     if (f['run-base']) {   // run-closure S3 (S1's planRunBase): the start commit of the ended runs of the last 30 days, from a recorded Done-check base only
       const other = Object.keys(f).filter(k => !['run-base', 'dry-run', 'state', 'now'].includes(k));
@@ -430,6 +444,7 @@ const RUN_USAGE = {
 // SHIP-READY minor: a misused `norn run` says the short form, never the full option list with its record-id syntax
 const RUN_SHORT = 'norn run --executor E --lane L --brief F [options]    (every option: norn run --help)';
 const RUN_FLAGS = ['executor', 'after', 'inputs', 'priority', 'parent', 'via', 'lane', 'brief', 'worktree', 'notes', 'stage', 'round', 'budget-min', 'agent', 'model', 'effort', 'class', 'project', 'state', 'locks', 'machine', 'budget', 'no-tick!', 'queue!', 'as', 'why', 'wait!', 'item', 'not-before', 'part-of', 'plan-stage'];
+const LIST_FLAGS = ['after', 'inputs'];   // comma lists: a repeated flag adds to the list
 function runFlags(cmd, argv) {
   const flags = {}, pos = [];
   for (let i = 0; i < argv.length; i++) {
@@ -439,7 +454,8 @@ function runFlags(cmd, argv) {
     if (!s) throw new RunError(`unknown flag ${a}`);
     if (s.endsWith('!')) { flags[a.slice(2)] = true; continue; }
     if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
-    flags[a.slice(2)] = argv[++i];
+    const k = a.slice(2), v = argv[++i];
+    flags[k] = LIST_FLAGS.includes(k) && flags[k] !== undefined ? `${flags[k]},${v}` : v;   // cli-faults: every --after given counts, not the last
   }
   return { flags, pos };
 }
@@ -950,7 +966,7 @@ function s5Cmd(argv, env, out, err) {
       rows: branchesView({ facts, items: st0.items, dlvs, project: project?.name ?? null, home: homeOf(state)?.id ?? null }).rows };
     const clo = Object.fromEntries(items.filter(i => !i.home).map(i => [i.id, runClosure(i, cctx)]));
     if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => ({ ...i, outcome: i.end?.outcome ?? null, closure: clo[i.id] ?? null })), null, 1));
-    const pos1 = Object.fromEntries(queueOf(items.filter(i => !i.home)).map(q => [q.id, q]));
+    const pos1 = Object.fromEntries(queueOf(items.filter(i => !i.home), {}, redPrLanes(state)).map(q => [q.id, q]));
     const col3 = i => pos1[i.id] ? `#${pos1[i.id].position} not_before ${pos1[i.id].not_before ?? '-'}` : i.end?.outcome ?? '-';
     if (!flags.json) for (const i of items) out(`${i.id}  ${i.state}  ${col3(i)}  ${clo[i.id]?.state ?? '-'}  ${i.data.lane ?? '-'}  ${i.data.executor ?? i.data.kind}  ${i.data.notes ?? i.data.final ?? ''}${i.home ? `  on ${i.home}` : ''}`);
     return 0;
@@ -1600,6 +1616,7 @@ Every day:
   norn requeue                     re-queue a queued run with new conditions or priority (its dependants follow)
   norn rec                         questions, decisions, directives, lanes: the records
   norn digest                      what needs attention now (read-only)
+  norn wait                        the controller's wake: block until a run, PR, main, question, the owner or mail moves
   norn notify                      send the owner a notice
 
 Plan and land work:
@@ -1632,7 +1649,7 @@ Machine:
   norn remote                      reach the dashboard from your phone (Tailscale Serve): setup prints, --apply runs
   norn executors                   which executors are detected (--caps)
   norn models                      the models each harness offers this login, live (refresh: ask the CLIs now)
-  norn context probe               what each launch switch takes off turn 1 on this Claude Code version (20 Haiku launches)
+  norn context probe               what each launch switch takes off turn 1 on this Claude Code version (21 Haiku launches)
   norn ledger                      the git-backed ledger of the state
   norn version                     this Norn's version, HEAD sha and commit date (also: norn --version)
 
@@ -1663,7 +1680,7 @@ Plumbing:
 function usageOf(c) {
   const u = { rec: ALL_USAGE, migrate: MIGRATE_USAGE, ...SETUP_USAGE, ...RUN_USAGE, ...S5_USAGE, dash: DASH_USAGE, smoke: 'norn smoke [--keep] [--update-goldens]',
     calib: CALIB_USAGE, billing: BILLING_USAGE, notify: NOTIFY_USAGE, 'merge-brief': MERGE_USAGE, 'merge-land': LAND_USAGE, ...H1_USAGE, executors: EXECUTORS_USAGE, delegate: DELEGATE_USAGE, ask: ASK_USAGE,
-    eval: EVAL_USAGE, deliverables: DLV_USAGE, ready: READY_USAGE, plan: PLAN_USAGE, instructions: INS_USAGE, audit: AUDIT_USAGE, mergeq: MQ_USAGE, crew: CREW_USAGE, road: ROAD_USAGE, stuck: STUCK_USAGE, collide: COLLIDE_USAGE, proposal: PROPOSAL_USAGE, asks: ASKS_USAGE, pause: PAUSE_USAGE, resume: RESUME_USAGE, adopt: ADOPT_USAGE, init: INIT_USAGE, cv: CV_USAGE, guard: GUARD_USAGE, size: SIZE_USAGE, models: MODELS_USAGE, usage: USAGE_USAGE, mail: MAIL_USAGE, scope: SCOPE_USAGE,
+    eval: EVAL_USAGE, deliverables: DLV_USAGE, ready: READY_USAGE, plan: PLAN_USAGE, instructions: INS_USAGE, audit: AUDIT_USAGE, mergeq: MQ_USAGE, crew: CREW_USAGE, road: ROAD_USAGE, stuck: STUCK_USAGE, collide: COLLIDE_USAGE, proposal: PROPOSAL_USAGE, asks: ASKS_USAGE, pause: PAUSE_USAGE, resume: RESUME_USAGE, adopt: ADOPT_USAGE, init: INIT_USAGE, cv: CV_USAGE, guard: GUARD_USAGE, size: SIZE_USAGE, models: MODELS_USAGE, usage: USAGE_USAGE, mail: MAIL_USAGE, wait: WAIT_USAGE, scope: SCOPE_USAGE,
     claim: CLAIM_USAGE, sync: SYNC_USAGE, done: DONE_USAGE, ledger: LEDGER_USAGE, remote: REMOTE_USAGE, lane: LANE_USAGE + '\n       ' + LANE_HOLD_USAGE, shot: SHOT_USAGE }[c];
   return u && 'usage: ' + u.replace(/^usage: /, '');
 }
@@ -1739,6 +1756,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
   if (argv[0] === 'critique') return critiqueCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'mergeq') return mergeqCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'mail') return mailCmd(argv.slice(1), env, out, err);
+  if (argv[0] === 'wait') return waitCmdCli(argv.slice(1), env, out, err);
   if (argv[0] === 'scope') return scopeCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'cv') return cvCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'guard') return guardCmd(argv.slice(1), env, out, err);
@@ -2121,7 +2139,7 @@ function fixCmd(argv, env, out, err) {
     if (!plan.next) { out(`${id}: nothing to start (${plan.live ? `fixer run ${plan.live} is ${items[plan.live]?.state}` : d.state !== 'active' ? `the directive is ${d.state}` : plan.left.length ? `${plan.left.length} left: the tap approved ${plan.approved} run(s), all ran` : 'every finding taken'})`); return 0; }
     const ff = findingsFile(state, id);
     if (!fs.existsSync(ff)) throw new RunError(`${id}: no findings file yet (${ff.replace(/\\/g, '/')}): the dashboard writes it when it draws the guard view`);
-    const kept = new Map(readJsonFile(ff).rows.map(r => [r.id, r])), rows = plan.next.map(x => kept.get(x)).filter(Boolean);
+    const kept = new Map(storedFindings(readJsonFile(ff).rows, path.basename(ff)).map(r => [r.id, r])), rows = plan.next.map(x => kept.get(x)).filter(Boolean);
     if (!rows.length) throw new RunError(`${id}: none of the next batch's ids is in ${path.basename(ff)}`);
     const dec = items[d.data.fixall], stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
     const notes = path.join(fixerDir(state), `${id}-${stamp}.md`), brief = notes.replace(/\.md$/, '.brief.md');
@@ -2188,7 +2206,7 @@ async function doneCmd(argv, env, out, err) {
   }
 }
 // run-closure S5 (Q-a-118): the checklist gate of a DONE -> true = refused. A brief that declares a "## Checklist" asks for one stated
-// line per item in the run's NOTES section "Checklist" (progress.mjs statedTicks); the project's CURRENT policy.dod.checklist decides:
+// line per item in the NOTES section "Checklist" under the run's stage heading (progress.mjs statedTicks); the project's CURRENT policy.dod.checklist decides:
 // refuse = the missing numbers, no result, exit 5 (the worker adds the lines: one turn, not a resumed run) | warn = the same words, the
 // result written | off. No brief or no declared checklist = nothing to state; a NOTES file that cannot be read states nothing.
 const CHECK_MODES = ['off', 'warn', 'refuse'];
@@ -2198,7 +2216,7 @@ function doneChecklist(specFile, run, out) {
   try { mode = specPolicy(spec).dod?.checklist; } catch { /* a project file that does not load: the default holds */ }
   if (!CHECK_MODES.includes(mode)) mode = POLICY_DEFAULTS.dod.checklist;
   if (mode === 'off') return false;
-  const miss = unstatedItems(text(spec.brief), text(spec.notes));
+  const miss = unstatedItems(text(spec.brief), text(spec.notes), spec.stage);
   if (!miss.length) return false;
   const one = miss.length === 1, names = miss.map(it => `${it.n} (${it.title})`).join(', '), where = spec.notes ? fwdSlash(spec.notes) : 'your notes file';
   const words = `checklist ${one ? 'item' : 'items'} ${names} ${one ? 'has' : 'have'} no stated line in ${where}. Under \`## Checklist\` there, one line per item: \`N. done - <evidence>\` or \`N. not done - <why>\``;
@@ -2504,13 +2522,13 @@ function collideCase(pos, flags, env, out) {
     if (flags.for && !['checkin', 'controller', 'owner'].includes(flags.for)) throw new RunError('--for takes checkin, controller or owner');
     // --for R: the cases marked for R by their last live ask; a case nobody asked about is the check-in's (it walks the open cases)
     const asked = c => actionsOf(c).filter(a => a.action === 'ask' && !a.undone).at(-1)?.args?.role ?? 'checkin';
-    const xs = Object.values(cases).filter(c => (flags.all || c.state === 'open') && (!flags.for || asked(c) === flags.for)).sort((a, b) => Number(a.id.slice(4)) - Number(b.id.slice(4)));
+    const xs = Object.values(cases).filter(c => (flags.all || c.state === 'open') && (!flags.for || asked(c) === flags.for)).sort((a, b) => idNum(a.id) - idNum(b.id));
     if (flags.json) { out(JSON.stringify(xs.map(json), null, 1)); return 0; }
     if (!xs.length) out(flags.all ? 'no collision case' : 'no open collision case');
     for (const c of xs) out(caseLine(c));
     return 0;
   }
-  const col = /^COL-\d+$/.test(args[0] ?? '') ? cases[args[0]] : null;
+  const col = COL_ID_RE.test(args[0] ?? '') ? cases[args[0]] : null;
   if (/^COL-/.test(args[0] ?? '') && !col) throw new RunError(`no case ${args[0]}`);
   if (verb === 'show') {
     if (!col) throw new RunError('show needs COL-n');
@@ -3362,7 +3380,12 @@ function modelsCmd(argv, env, out, err) {
 }
 
 // ---------- context-breakdown S4: norn context probe - the launch switches of PLAN 4.1 measured on this PC's Claude Code ----------
-const CONTEXT_USAGE = 'usage: norn context probe [--cwd D] [--exe F] [--project P | --state D] [--machine F] [--json]    (20 one-word Claude Code launches on Haiku, '
+const CONTEXT_USAGE = 'usage: norn context use | setup | probe\n'
+  + '       norn context use [--role R] [--project P] [--json]    (what each role called in the window; loaded, never called)\n'
+  + '       norn context setup --role R [--keep-used] [--dry] [--as WHO] [--project P] [--json]    (the review of the Context page\'s "Review the setup": '
+  + 'the change in words, the predicted turn 1 range, what has no switch; --keep-used: Keep what the runs used; without --dry a change is saved: '
+  + 'project.json policy.launch + a "context setup" decision)\n'
+  + '       norn context probe [--cwd D] [--exe F] [--project P | --state D] [--machine F] [--json]    (21 one-word Claude Code launches on Haiku, '
   + 'no session kept, about $0.03: what each switch of the launch policy takes off turn 1 on this CLI version; writes <state home>/context-probe.json. '
   + '--cwd: the folder the launches start in (default the project root, else this folder); --exe: the claude CLI (default machine.json claude.exe))';
 function contextCmd(argv, env, out, err) {
@@ -3370,13 +3393,15 @@ function contextCmd(argv, env, out, err) {
     const flags = {}, pos = [];
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i];
-      if (a === '--json') { flags.json = true; continue; }
+      if (['--json', '--keep-used', '--dry'].includes(a)) { flags[a.slice(2)] = true; continue; }
       if (!a.startsWith('--')) { pos.push(a); continue; }
-      if (!['--project', '--state', '--machine', '--exe', '--cwd'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (!['--project', '--state', '--machine', '--exe', '--cwd', '--role', '--as'].includes(a)) throw new RunError(`unexpected ${a}`);
       if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
       flags[a.slice(2)] = argv[++i];
     }
-    if (pos.length !== 1 || pos[0] !== 'probe') throw new RunError(pos.length ? `unexpected ${pos[pos.length - 1]}` : 'want: norn context probe');
+    if (pos.length === 1 && pos[0] === 'use') return contextUse(flags, env, out);
+    if (pos.length === 1 && pos[0] === 'setup') return contextSetup(flags, env, out, err);
+    if (pos.length !== 1 || pos[0] !== 'probe') throw new RunError(pos.length ? `unexpected ${pos[pos.length - 1]}` : 'want: norn context probe | use | setup');
     const w = where(flags, env), home = path.dirname(path.resolve(w.state)), { machine } = machineOf(flags, env);
     const exe = flags.exe ? path.resolve(flags.exe) : machine?.claude?.exe;
     if (!exe || !fs.existsSync(exe)) throw new RunError(`no Claude Code CLI to probe (${exe || 'machine.json names no claude.exe'}): pass --exe`);
@@ -3390,6 +3415,55 @@ function contextCmd(argv, env, out, err) {
     if (e instanceof RunError) return fail(err, e.message, CONTEXT_USAGE, 2);
     throw e;
   }
+}
+
+// context-breakdown S6 (PLAN 4.3): `norn context use` (what each role called in the window, and what it loaded and never called) and
+// `norn context setup --role r [--keep-used] [--dry]` (the review the Context page's "Review the setup" gives, from the same ctxsetup
+// functions; without --dry a change is saved as the caller --as: project.json's policy.launch and one "context setup" decision, as the page)
+/** the measured items the Context page shows: the dashboard's kept view (instructions-view.json), so the command prints the page's numbers;
+ *  no view kept yet (no dashboard ran on this state): measured now from the runs' transcripts */
+function ctxMeasured(w, machine) {
+  try { const b = JSON.parse(fs.readFileSync(insViewFile(w.state), 'utf8')); if (b?.v?.measured) return { m: b.v.measured, from: `the Context view of ${b.at}` }; } catch { /* no view kept: measured now */ }
+  return { m: measuredStanding(w.project || { state: w.state }, { machine, home: machine?.home }), from: 'measured now' };
+}
+function contextUse(flags, env, out) {
+  const w = where(flags, env), { machine } = machineOf(flags, env), { m, from } = ctxMeasured(w, machine);
+  if (flags.role && !PROFILE_ROLES.includes(flags.role)) throw new RunError(`--role must be one of ${PROFILE_ROLES.join(', ')}`);
+  const roles = (flags.role ? [flags.role] : PROFILE_ROLES).filter(r => m?.items?.[r]);
+  if (flags.json) { out(JSON.stringify({ from, roles: Object.fromEntries(roles.map(r => [r, m.items[r]])) }, null, 1)); return 0; }
+  out(`from ${from}`);
+  if (!roles.length) out('no role measured in the window');
+  for (const r of roles) {
+    const x = m.items[r], n = x.use?.runs ?? 0, used = (x.items || []).filter(i => i.called_in > 0).sort((a, b) => b.called_in - a.called_in || b.calls - a.calls);
+    out(`${r}: ${x.runs} runs, ${n} ended · called ${used.length} item(s)`);
+    for (const i of used) out(`  ${i.kind} ${i.name}: called in ${i.called_in} of ${n} runs, ${i.calls} call(s) · ${i.tokens} tokens`);
+    for (const c of x.use?.cells || []) out(`  loaded, never called (${c.profile}, ${c.runs} runs): ${c.never_tokens} tokens per run · $${(c.usd_week ?? 0).toFixed(2)} / week · ${c.never.map(i => `${i.name} ${i.tokens}`).join(', ') || 'none'}`);
+  }
+  return 0;
+}
+function contextSetup(flags, env, out) {
+  const role = flags.role;
+  if (!PROFILE_ROLES.includes(role)) throw new RunError(`--role must be one of ${PROFILE_ROLES.join(', ')}`);
+  const w = where(flags, env);
+  if (!w.project?.file) throw new RunError('norn context setup needs --project: its project.json is what a save writes');
+  const { machine } = machineOf(flags, env), { m, from } = ctxMeasured(w, machine), claudeDir = machine?.claude?.config_dir;
+  const proj = JSON.parse(fs.readFileSync(w.project.file, 'utf8')), policy = proj.policy ?? {};
+  const part = m?.items?.[role] ?? null, cells = (m?.roles || []).find(r => r.key === role)?.cells ?? [];
+  const keep = flags['keep-used'] ? keepUsed({ part, policy, role }) : null;
+  if (keep?.none) { if (flags.json) out(JSON.stringify({ none: keep.none, runs: keep.runs, from })); else { out(`from ${from}`); out(keep.none); } return 1; }
+  const r = setupOf({ part, cells, policy, role, profile: profileOf(policy, role, { claudeDir }), ticks: keep });
+  let saved = null;
+  if (!flags.dry && r.changed) {
+    atomicWrite(w.project.file, JSON.stringify({ ...proj, policy: r.next }, null, 2) + '\n');
+    const sig = pol => launchSig(profileOf(pol, role, { claudeDir }), memoryOf(pol, role));
+    saved = record(w.state, setupDecision(r, { sigBefore: sig(policy), sigAfter: sig(r.next), by: flags.as || env.META_ROLE || 'owner' })).id;
+  }
+  if (flags.json) out(JSON.stringify({ ...r, next: undefined, say: setupLines(r), why: keep?.why ?? null, from, saved }, null, 1));
+  else {
+    out(`from ${from}`); for (const l of setupLines(r)) out(l); if (keep?.why) out(keep.why);
+    out(saved ? `saved ${fwd(w.project.file)} · ${saved} (Undo: Context > Review the setup)` : r.changed ? 'dry: nothing written' : 'nothing to save');
+  }
+  return 0;
 }
 
 // ---------- WORK-SIZING S1 (RM-25): norn size - the sessions of a lane stage, their size against the marks they ran under, a verdict ----------
@@ -3502,10 +3576,10 @@ function scopeCmd(argv, env, out, err) {
 }
 
 const MAIL_USAGE = 'norn mail send --to RUN-n|lane:L|role:checkin|role:controller --subject S (--body B (<= 2 KB) | --body-file F) [--urgent] [--as checkin|controller]'
-  + '  |  norn mail check [--inject] [--run RUN-n (your own run) | --to role:controller]  |  norn mail wait [--to role:controller] [--timeout-min N]  |  norn mail ack MAIL-n [MAIL-m ...]  |  norn mail list [--to X] [--open] [--json]'
+  + '  |  norn mail check [--inject] [--run RUN-n (your own run) | --to role:controller]  |  norn mail ack MAIL-n [MAIL-m ...]  |  norn mail list [--to X] [--open] [--json]'
   + '    [--project project.json | --state D]    (a run speaks as itself: META_RUN_ID; --inject = the PostToolUse hook output, always exit 0;'
-  + ' check with no --run / --to reads your own box: a run its run, else this home\'s controller; a check-in takes controller mail older than policy.mail.checkin_take_min, 15 min; wait = the controller session\'s blocking read: delivers as check does, else looks every 10 s (with the tick\'s stale fetch on a synced home) until mail comes or --timeout-min passes - not for a run or a check-in; ack takes several ids, one line each, the exit code of the first refusal)';
-const MAIL_FLAGS = ['project', 'state', 'to', 'subject', 'body', 'body-file', 'as', 'run', 'timeout-min', 'urgent!', 'inject!', 'open!', 'json!'];
+  + ' check with no --run / --to reads your own box: a run its run, else this home\'s controller; a check-in takes controller mail older than policy.mail.checkin_take_min, 15 min; the controller session waits for mail with norn wait --for mail; ack takes several ids, one line each, the exit code of the first refusal)';
+const MAIL_FLAGS = ['project', 'state', 'to', 'subject', 'body', 'body-file', 'as', 'run', 'urgent!', 'inject!', 'open!', 'json!'];
 function mailCmd(argv, env, out, err) {
   const [sub, ...rest] = argv;
   const inject = sub === 'check' && rest.includes('--inject');
@@ -3521,7 +3595,7 @@ function mailCmd(argv, env, out, err) {
       if (i + 1 >= rest.length) throw new RunError(`${a} needs a value`);
       flags[a.slice(2)] = rest[++i];
     }
-    if (!['send', 'check', 'wait', 'ack', 'list'].includes(sub)) throw new RunError(sub ? `unknown mail subcommand ${sub}` : 'missing subcommand');
+    if (!['send', 'check', 'ack', 'list'].includes(sub)) throw new RunError(sub ? `unknown mail subcommand ${sub}` : 'missing subcommand');
     if (sub === 'ack' ? !pos.length : pos.length) throw new RunError(sub === 'ack' ? 'ack needs a MAIL-n' : `unexpected ${pos[0]}`);
     if (flags.as !== undefined && !['checkin', 'controller'].includes(flags.as)) throw new RunError('--as must be checkin | controller');
     const { state, project } = where(flags, env);
@@ -3557,7 +3631,6 @@ function mailCmd(argv, env, out, err) {
       if (left.length) out(`left for the controller: ${left.map(l => `${l.id} (${l.age_min} min)`).join(', ')}`);
       return 0;
     }
-    if (sub === 'wait') return mailWait(state, { by, run, to: flags.to, timeoutMin: flags['timeout-min'], project, env, out, err });   // NORN-MAIL-WAIT (mailwait.mjs)
     if (sub === 'ack') return ackMails(state, { by, run, ids: pos, out, err });
     const rows = listMail(state, { to: flags.to, open: !!flags.open });
     if (flags.json) out(JSON.stringify(rows, null, 1));
@@ -3567,6 +3640,27 @@ function mailCmd(argv, env, out, err) {
     // the hook never fails the tool call it follows: its errors go to stderr, exit 0
     if (inject) { err(`norn mail check --inject: ${e.message}`); return 0; }
     if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, MAIL_USAGE));
+    if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
+    throw e;
+  }
+}
+
+// ---------- orphan-loops S1: norn wait, the controller's one wake call (wake.mjs) ----------
+const WAIT_USAGE = `norn wait [--for ${WAKE_KINDS.join(',')}] [--timeout-min N] [--project P | --state D]    (the controller session's wake: blocks until the first event of the asked kinds (default all) - a run changes state, a PR opens / moves / merges, main moves, an owner question opens or closes, the owner writes in a question's thread, mail for this home's controller (other homes' too, as the sync brings it) - and prints one line per event that came together (mail as norn mail check prints it, delivered), exit 0. Nothing in N min: "nothing happened in N min", exit 2; policy.wake.cap_min (60) caps N. One waiter per project and home: a new one replaces the older ("replaced by pid N", exit 3); it also ends when its parent process is gone. Reads Norn's state files only. Not for a run (its hook) or a check-in (it must not block))`;
+function waitCmdCli(argv, env, out, err) {
+  try {
+    const flags = {}, FL = ['project', 'state', 'for', 'timeout-min'];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (!a.startsWith('--') || !FL.includes(a.slice(2))) throw new RunError(a.startsWith('--') ? `unknown flag ${a}` : `unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    const { state, project } = where(flags, env);
+    const r = waitCmd(state, { by: mailRole(state, env), run: env.META_RUN_ID || null, kinds: flags.for, timeoutMin: flags['timeout-min'], project, env, out, err });
+    return r instanceof Promise ? r.catch(e => { if (!(e instanceof RecordError)) throw e; err('error: ' + e.message); return e.code; }) : r;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, WAIT_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }

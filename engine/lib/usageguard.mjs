@@ -12,6 +12,11 @@ import { metaRoot } from './config.mjs';
 export const isMergeStage = stage => String(stage ?? '').toUpperCase() === 'MERGE';
 // a LANDING stage: a MERGE, or the resolve run that brings a branch up to main (landing priority, merge slot; it never hands off)
 export const isLandingStage = stage => isMergeStage(stage) || String(stage ?? '').toLowerCase() === 'resolve';
+// pr-fix-first (owner 12-03: "Can't our reserves merge workers get it fixed?"): a run of a lane whose open PR's checks failed fixes work
+// that is already on its way to main - the queue fill ranks it with the landing runs and lets it take a merge-reserve slot. The fill's
+// word only: no landing stage (it may hand off; no merge slot, prompt or headcount). d: run data { lane, stage, kind }; facts:
+// deliverables.mjs redPrLanes ({ red: { <lane>: { number, url } } })
+export const isPrFix = (d, facts) => d?.kind !== 'checkin' && !isLandingStage(d?.stage) && !!facts?.red?.[d?.lane];
 // a run on the Claude account = one the Claude worker cap counts (executors.BUILTIN claude / fake); typed executors have their own
 export const onAccount = info => (info?.caps || []).includes('max_claude_workers');
 

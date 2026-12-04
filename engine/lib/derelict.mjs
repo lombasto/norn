@@ -104,13 +104,57 @@ export function sweepDerelicts(procs, { kill, ...o } = {}) {
   return out;
 }
 
+// orphan-loops S1 (owner 2026-12-03, "watch loop spam"): a shell loop that calls norn - a controller's hand-written Monitor watch
+// (`while true; norn runs; gh pr list; sleep 45`) - lives on when its Monitor or session ends; ~100 ran at once, each pass a norn, a gh
+// and a git. norn wait (wake.mjs) replaces them; these are the ones left behind: a shell, its loop calling norn in its command line or in
+// the script file it runs, its parent gone (a pid reused by a younger process counts as gone), no live run above it, older than LOOP_MIN.
+export const LOOP_MIN = 60;
+export const LOOP_STOP_MAX = 5;    // the tick stops at most this many a pass, the oldest first
+const SHELL = /^(?:bash|sh|dash|zsh|ksh)(?:\.exe)?$/i;
+const LOOPS = /\b(?:while|until|for)\b[^]*?\bdo\b/;
+const CALLS_NORN = /(?:^|[\s;|&('"`=/])norn(?:\.mjs|\.cmd)?(?=$|[\s;|&)'"`])/m;
+const SCRIPT_RE = /[^\s'"=;|&()]+\.(?:sh|bash)(?=$|[\s'";|&)])/g;
+const gitBashPath = p => /^\/[a-z]\//i.test(p) ? `${p[1].toUpperCase()}:${p.slice(2)}` : p;
+/** a script file's text as a shell names it (a Git Bash /c/... path too); a missing or unreadable one throws */
+const readScript = p => fs.readFileSync(gitBashPath(p), 'utf8').slice(0, 64e3);
+
+/** the orphaned norn loops of a process list: [{ pid, ppid, name, created, cmd, hours, script (the file it runs, or null: inline), evidence }].
+ * read(path) -> the script's text (throws = unreadable: the command line alone decides); self: this process (it and its ancestors never count) */
+export function orphanLoops(procs, { live = new Set(), now = Date.now(), minutes = LOOP_MIN, read = readScript, self = process.pid } = {}) {
+  const byPid = new Map(procs.map(p => [p.pid, p]));
+  const parentOf = p => { const q = byPid.get(p.ppid); return q && q.pid !== p.pid && !(Number.isFinite(q.created) && Number.isFinite(p.created) && q.created > p.created) ? q : null; };
+  const mine = new Set();
+  for (let x = byPid.get(self), n = 0; x && n < 64 && !mine.has(x.pid); x = parentOf(x), n++) mine.add(x.pid);
+  const underLive = p => { for (let x = p, n = 0; x && n < 64; x = parentOf(x), n++) if (live.has(x.pid)) return true; return false; };
+  const out = [];
+  for (const p of procs) {
+    if (!SHELL.test(p.name) || !Number.isFinite(p.created) || now - p.created < minutes * 60e3 || parentOf(p) || mine.has(p.pid) || underLive(p)) continue;
+    const scripts = [...String(p.cmd).matchAll(SCRIPT_RE)].map(m => m[0]).filter(s => !/shell-snapshots/.test(s));
+    let script = null;
+    const calls = t => CALLS_NORN.test(t) && LOOPS.test(t);
+    if (!calls(p.cmd)) { script = scripts.find(s => { try { return calls(read(s)); } catch { return false; } }) ?? null; if (!script) continue; }
+    const h = (now - p.created) / 3600e3;
+    out.push({ pid: p.pid, ppid: p.ppid, name: p.name, created: p.created, cmd: p.cmd, hours: +h.toFixed(1), script, evidence: `parent ${p.ppid} gone, no live run above it, ${h.toFixed(1)} h old` });
+  }
+  return out;
+}
+const loopWhat = l => l.script ? `script ${l.script}` : `inline: ${String(l.cmd).slice(0, 120)}`;
+export const orphanLoopLine = l => `orphan loop pid ${l.pid} ${l.name} ${l.hours} h old, ${loopWhat(l)}: a shell loop calling norn, ${l.evidence} - the tick stops it while policy.wake.stop_loops is on (by hand: taskkill /PID ${l.pid} /T /F | kill ${l.pid})`;
+/** stop the orphaned loops, the oldest first, at most max: [{ ...orphanLoops row, killed, error? }] (kill(pid) throws = not killed) */
+export function stopLoops(procs, { kill, max = LOOP_STOP_MAX, ...o } = {}) {
+  return orphanLoops(procs, o).sort((a, b) => a.created - b.created).slice(0, max).map(l => {
+    try { kill(l.pid); return { ...l, killed: true }; } catch (e) { return { ...l, killed: false, error: e.message }; }
+  });
+}
+
 /**
  * The tick's sweep: at most once per SWEEP_MS machine-wide (a stamp in <state root>/locks), list the processes, kill the derelicts and
- * record each (<state>/derelicts.jsonl). Returns its log lines. o: { list, kill, live (pids), now, tmpRoots, everyMs, env }. With no
+ * record each (<state>/derelicts.jsonl); with loops (policy.wake.stop_loops) also stop the orphaned norn loops (stopLoops, kind loop).
+ * Returns its log lines. o: { list, kill, live (pids), now, tmpRoots, everyMs, env, loops, read }. With no
  * list given, a tick inside a test (META_TEST_OWNER) or on a state in the temp dir (a test fixture whose spawn dropped the env) lists
  * nothing: a test never sweeps the machine's real processes. live (default): the live runs of this state and every state beside it.
  */
-export function tickDerelicts(state, { list, kill = killTree, live, now = Date.now(), tmpRoots, everyMs = SWEEP_MS, env = process.env } = {}) {
+export function tickDerelicts(state, { list, kill = killTree, live, now = Date.now(), tmpRoots, everyMs = SWEEP_MS, env = process.env, loops = false, read } = {}) {
   const rel = path.relative(os.tmpdir(), path.resolve(state)), inTmp = !rel.startsWith('..') && !path.isAbsolute(rel);
   if (!list && (testOwner(env) || inTmp)) return [];
   list ||= listProcs;
@@ -118,8 +162,13 @@ export function tickDerelicts(state, { list, kill = killTree, live, now = Date.n
   try { if (now - fs.statSync(stamp).mtimeMs < everyMs) return []; } catch { /* first sweep */ }
   fs.mkdirSync(path.dirname(stamp), { recursive: true });
   fs.writeFileSync(stamp, new Date(now).toISOString());
-  const rows = sweepDerelicts(list(), { kill, live: live ?? runFacts(projectStates(state)).live, now, ...(tmpRoots ? { tmpRoots } : {}) });
+  const procs = list(), liveSet = live ?? runFacts(projectStates(state)).live;
+  const rows = sweepDerelicts(procs, { kill, live: liveSet, now, ...(tmpRoots ? { tmpRoots } : {}) });
+  const lps = loops ? stopLoops(procs, { kill, live: liveSet, now, ...(read ? { read } : {}) }) : [];
   const at = new Date(now).toISOString();
-  if (rows.length) fs.appendFileSync(path.join(state, DERELICTS_FILE), rows.map(r => JSON.stringify({ at, by: 'tick', ...r }) + '\n').join(''));
-  return rows.map(r => `derelict ${r.killed ? 'killed' : 'NOT killed'}: pid ${r.pid} ${r.name} (${r.why})${r.error ? `: ${r.error}` : ''} - ${r.cmd.slice(0, 160)}`);
+  const recs = [...rows.map(r => ({ at, by: 'tick', ...r })),
+    ...lps.map(l => ({ at, by: 'tick', kind: 'loop', pid: l.pid, ppid: l.ppid, name: l.name, created: new Date(l.created).toISOString(), cmd: l.cmd, script: l.script, why: l.evidence, killed: l.killed, ...(l.error ? { error: l.error } : {}) }))];
+  if (recs.length) fs.appendFileSync(path.join(state, DERELICTS_FILE), recs.map(r => JSON.stringify(r) + '\n').join(''));
+  return [...rows.map(r => `derelict ${r.killed ? 'killed' : 'NOT killed'}: pid ${r.pid} ${r.name} (${r.why})${r.error ? `: ${r.error}` : ''} - ${r.cmd.slice(0, 160)}`),
+    ...lps.map(l => `orphan loop ${l.killed ? 'stopped' : 'NOT stopped'}: pid ${l.pid} ${l.name} (${loopWhat(l)}; ${l.evidence})${l.error ? `: ${l.error}` : ''}`)];
 }

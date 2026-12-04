@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { briefPlan, workInit, onWork, checklist, doneLines, runProgress, alarmWords, testCounts, laneSteps, mergeWork, sessionsOf } from '../engine/lib/progress.mjs';
+import { briefPlan, workInit, onWork, checklist, doneLines, runProgress, alarmWords, testCounts, mergeWork, sessionsOf } from '../engine/lib/progress.mjs';
 
 const FX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'progress');
 const read = f => fs.readFileSync(path.join(FX, f), 'utf8');
@@ -155,8 +155,6 @@ test('a records change (a new fold) re-derives the sessions and the estimate: th
   const b = { ...a, 'RUN-5': ended('RUN-5', 'S3', -30, -10, 'handoff'), 'RUN-6': ended('RUN-6', 'S4', -100, -80) };
   const q = runProgress(live, { runs: b, brief: FIVE, now: T0 + 10 * 60000 });
   assert.deepEqual([q.pace.sessions, q.pace.handoffs, q.pace.estimate], [2, 1, { min: 60, n: 3, from: 'the lane\'s own stages' }]);
-  assert.deepEqual(laneSteps('demo', b, T0).last, 'S4 done 1 h 20 min ago (RUN-6)');
-  assert.deepEqual(laneSteps('demo', a, T0).last, 'S2 done 3 h 20 min ago (RUN-2)');
 });
 
 test('mergeWork: a stage\'s sessions as one fold - calls in order, a commit seen in an earlier session once, the open calls and last of the newest', () => {

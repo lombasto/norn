@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { BUILT_IN, modelInfo } from './models.mjs';
-import { advisory } from './advisory.mjs';
+import { advisory, placeOf } from './advisory.mjs';
 import { realPath } from './config.mjs';
 import { subdirOf } from './monorepo.mjs';
 import { tokensOf } from './tokens.mjs';
@@ -107,9 +107,13 @@ const MODEL_RE = /\b(claude-(?:\d[\w.-]*[a-z0-9]|[a-z]+-\d[\w.-]*\d)|gpt-\d[\w.-
 export function staticChecks(rows, { project: p = {}, home = '', items = {}, harness = [], versions = {} } = {}) {
   const out = [], text = new Map(), root = p.root;
   const T = r => { if (!text.has(r.path)) text.set(r.path, r.exists !== false && r.chars <= 2_000_000 ? readText(r.path) : null); return text.get(r.path); };
-  const add = (check, severity, r, line, msg, fix) => { const file = fwd(r?.path ?? r), f = advisory({ phase: 'P1', check, key: `instr-c${check}`, severity: severity === 'info' ? 'count' : severity,
-    surface: CHECKS[check].title, path: file, line: Math.max(1, line || 1), why: msg.length > 300 ? `${msg.slice(0, 297)}...` : msg, source: `REPORT meta-practice s.3.2, check ${check}`,
-    subject: `${lc(file)}|${msg.replace(/\d+/g, '#')}`, row: r?.id ?? undefined, fix: { tier: !root || under(file, root) ? 'card' : 'flag', action: fix, kind: severity === 'info' ? CHECKS[check].info ?? CHECKS[check].fix.kind : CHECKS[check].fix.kind, ways: CHECKS[check].fix.ways } }); out.push(f); return f; };
+  // o.lines = every line of the finding (the first is line), o.also = the other files it names, as places; o.said = the text its id's
+  // subject hashes when the why changed shape (16 and 19 listed their lines in the why once: the id keeps hashing that list's shape)
+  const add = (check, severity, r, line, msg, fix, o = {}) => { const file = fwd(r?.path ?? r), lines = o.lines?.length ? o.lines : [Math.max(1, line || 1)];
+    const places = [...lines.map(n => placeOf(file, n)), ...(o.also || []).map(x => (typeof x === 'string' ? placeOf(fwd(x)) : { ...x, file: fwd(x.file) }))];
+    const f = advisory({ phase: 'P1', check, key: `instr-c${check}`, severity: severity === 'info' ? 'count' : severity,
+    surface: CHECKS[check].title, places, why: msg.length > 300 ? `${msg.slice(0, 297)}...` : msg, source: `REPORT meta-practice s.3.2, check ${check}`,
+    subject: `${lc(file)}|${(o.said ?? msg).replace(/\d+/g, '#')}`, row: r?.id ?? undefined, fix: { tier: !root || under(file, root) ? 'card' : 'flag', action: fix, kind: severity === 'info' ? CHECKS[check].info ?? CHECKS[check].fix.kind : CHECKS[check].fix.kind, ways: CHECKS[check].fix.ways } }); out.push(f); return f; };
   const hand = rows.filter(r => r.exists !== false && !r.generated && T(r) != null);
   const byPath = new Map(rows.map(r => [lc(r.path), r]));
 
@@ -132,9 +136,9 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     });
     for (const r of topics) for (const m of (T(r) || '').matchAll(/\]\(([^)\s]+\.md)\)/g)) linked.add(lc(path.join(dir, m[1])));   // a legacy index counts
     const orphans = topics.filter(r => !linked.has(lc(r.path)));
-    for (const r of orphans) add(4, 'low', idx, 1, `topic file ${r.name} is in no index`, `link ${r.name} from MEMORY.md or a legacy index, or delete it`);
+    for (const r of orphans) add(4, 'low', idx, 1, `topic file ${r.name} is in no index`, `link ${r.name} from MEMORY.md or a legacy index, or delete it`, { also: [r.path] });
     const noFm = topics.filter(r => { const f = frontOf(T(r)); return !f.ok || !f.meta.type || !f.meta.modified; });
-    if (noFm.length) add(5, 'low', idx, 1, `${noFm.length} topic file(s) lack \`type\` or \`modified\`: ${noFm.slice(0, 5).map(r => r.name).join(', ')}${noFm.length > 5 ? ', ...' : ''}`, 'add `type` and `modified` to each topic file\'s frontmatter');
+    if (noFm.length) add(5, 'low', idx, 1, `${noFm.length} topic file(s) lack \`type\` or \`modified\`: ${noFm.slice(0, 5).map(r => r.name).join(', ')}${noFm.length > 5 ? ', ...' : ''}`, 'add `type` and `modified` to each topic file\'s frontmatter', { also: noFm.map(r => r.path) });
     const fb = topics.filter(r => frontOf(T(r)).meta.type === 'feedback').length;
     if (fb) add(5, 'info', idx, 1, `${fb} feedback topic file(s) of ${topics.length}`, 'feedback that became a rule moves to a repo file');
     // 6: a memory line that shares a 7-word run with a repo file (two sources drift)
@@ -144,21 +148,21 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     for (const r of [idx, ...topics.filter(x => x.chars <= 64 * 1024)]) {
       for (const { n: ln, text: l } of proseLines(T(r))) {
         const w = words(l);
-        for (let i = 0; i + SHINGLE <= w.length; i++) { const hit = shingles.get(w.slice(i, i + SHINGLE).join(' ')); if (hit) { add(6, 'medium', r, ln, `restates ${hit.r.name}:${hit.ln} (${fwd(hit.r.path)})`, `keep the rule in ${hit.r.name}; let the memory line point to it`).other = fwd(hit.r.path); break; } }
+        for (let i = 0; i + SHINGLE <= w.length; i++) { const hit = shingles.get(w.slice(i, i + SHINGLE).join(' ')); if (hit) { add(6, 'medium', r, ln, `restates ${hit.r.name}:${hit.ln} (${fwd(hit.r.path)})`, `keep the rule in ${hit.r.name}; let the memory line point to it`, { also: [placeOf(fwd(hit.r.path), hit.ln)] }); break; } }
       }
     }
   }
   // ---- 2: encoding damage (every file) ----
   for (const r of hand) {
     const bad = T(r).split(/\r?\n/).map((l, i) => (MOJIBAKE.test(l) ? i + 1 : 0)).filter(Boolean);
-    if (bad.length) add(2, 'high', r, bad[0], `encoding damage on ${bad.length} line(s) (e.g. "â€”" for a dash)`, 're-encode the file as UTF-8 (the text was decoded as cp1252 once)');
+    if (bad.length) add(2, 'high', r, bad[0], `encoding damage on ${bad.length} line(s) (e.g. "â€”" for a dash)`, 're-encode the file as UTF-8 (the text was decoded as cp1252 once)', { lines: bad });
   }
   // ---- 7: CLAUDE.local.md ----
   const locals = hand.filter(r => r.name === 'CLAUDE.local.md' && under(r.path, root));
   for (const r of locals) {
     const rel = fwd(path.relative(root, r.path));
     if (spawnSync('git', ['-C', root, 'check-ignore', '-q', '--', rel], { windowsHide: true, timeout: 10000 }).status !== 0) add(7, 'medium', r, 1, 'CLAUDE.local.md is not git-ignored: a private file can be committed', 'add CLAUDE.local.md to .gitignore');
-    if (isFile(path.join(path.dirname(r.path), 'AGENTS.md'))) add(7, 'low', r, 1, 'CLAUDE.local.md shadows AGENTS.md for Claude only: Codex and other harnesses never see it', 'move shared lines into AGENTS.md; keep only personal ones here');
+    if (isFile(path.join(path.dirname(r.path), 'AGENTS.md'))) add(7, 'low', r, 1, 'CLAUDE.local.md shadows AGENTS.md for Claude only: Codex and other harnesses never see it', 'move shared lines into AGENTS.md; keep only personal ones here', { also: [path.join(path.dirname(r.path), 'AGENTS.md')] });
     const wts = (gitOut(root, ['worktree', 'list', '--porcelain']) || '').split('\n').filter(l => l.startsWith('worktree ')).map(l => l.slice(9).trim());
     const have = wts.filter(d => isFile(path.join(d, rel))).length;
     if (wts.length > 1 && have < wts.length) add(7, 'medium', r, 1, `present in ${have} of ${wts.length} worktrees: sessions differ by checkout`, 'keep personal rules in ~/.claude/CLAUDE.md, or the same CLAUDE.local.md in every worktree');
@@ -179,9 +183,9 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     for (const ref of importRefs(T(r), r.path, home)) {
       if (!ref.exists) { add(9, 'high', r, ref.line, `imports @${ref.target}, which does not exist`, 'fix the import path or delete the line'); continue; }
       const t = byPath.get(lc(ref.abs));
-      if (depth + 1 > 4) add(9, 'medium', r, ref.line, `@${ref.target} is ${depth + 1} hops deep (Claude Code stops at 5)`, 'import the file straight from the root file');
-      if (root && !under(ref.abs, root) && !under(ref.abs, home)) add(9, 'low', r, ref.line, `@${ref.target} points outside the repo`, 'keep imported files inside the repository');
-      if (t?.tokens) add(9, 'info', r, ref.line, `@${ref.target} adds ~${t.tokens} tokens to every session that loads ${r.name}`, 'counted on the importer');
+      if (depth + 1 > 4) add(9, 'medium', r, ref.line, `@${ref.target} is ${depth + 1} hops deep (Claude Code stops at 5)`, 'import the file straight from the root file', { also: [ref.abs] });
+      if (root && !under(ref.abs, root) && !under(ref.abs, home)) add(9, 'low', r, ref.line, `@${ref.target} points outside the repo`, 'keep imported files inside the repository', { also: [ref.abs] });
+      if (t?.tokens) add(9, 'info', r, ref.line, `@${ref.target} adds ~${t.tokens} tokens to every session that loads ${r.name}`, 'counted on the importer', { also: [ref.abs] });
     }
   }
   // ---- 10-12: Codex chain, twins, Claude-only root ----
@@ -189,12 +193,12 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     const userCodex = [path.join(home, '.codex', 'AGENTS.override.md'), path.join(home, '.codex', 'AGENTS.md')].find(isFile);
     const base = userCodex ? fs.statSync(userCodex).size : 0;
     for (const r of rows.filter(x => x.exists !== false && x.name === 'AGENTS.md' && under(x.path, root))) {
-      let d = path.dirname(r.path), sum = base;
-      for (;;) { const f = path.join(d, 'AGENTS.md'); if (isFile(f)) sum += fs.statSync(f).size; if (lc(d) === lc(root) || !under(d, root)) break; d = path.dirname(d); }
-      if (sum > 32 * 1024) add(10, 'high', r, 1, `the Codex chain for a launch here is ${(sum / 1024).toFixed(1)} KiB: past 32 KiB the tail is dropped silently`, 'cut the chain under 32 KiB (move long parts to on-demand files)');
+      let d = path.dirname(r.path), sum = base; const chain = userCodex ? [userCodex] : [];
+      for (;;) { const f = path.join(d, 'AGENTS.md'); if (isFile(f)) { sum += fs.statSync(f).size; if (lc(f) !== lc(r.path)) chain.push(f); } if (lc(d) === lc(root) || !under(d, root)) break; d = path.dirname(d); }
+      if (sum > 32 * 1024) add(10, 'high', r, 1, `the Codex chain for a launch here is ${(sum / 1024).toFixed(1)} KiB: past 32 KiB the tail is dropped silently`, 'cut the chain under 32 KiB (move long parts to on-demand files)', { also: chain });
       const c = path.join(path.dirname(r.path), 'CLAUDE.md');
       if (isFile(c) && !importRefs(readText(c), c, home).some(x => lc(x.abs) === lc(r.path)) && !importRefs(T(r) || '', r.path, home).some(x => lc(x.abs) === lc(c)))
-        add(11, 'medium', byPath.get(lc(c)) || c, 1, 'CLAUDE.md beside AGENTS.md, both hand-written, no import: two sources', 'make CLAUDE.md `@AGENTS.md` plus Claude-only lines');
+        add(11, 'medium', byPath.get(lc(c)) || c, 1, 'CLAUDE.md beside AGENTS.md, both hand-written, no import: two sources', 'make CLAUDE.md `@AGENTS.md` plus Claude-only lines', { also: [r.path] });
     }
     const claudeRoot = [path.join(root, 'CLAUDE.md'), path.join(root, '.claude', 'CLAUDE.md')].find(isFile);
     if (claudeRoot && !isFile(path.join(root, 'AGENTS.md'))) add(12, 'medium', byPath.get(lc(claudeRoot)) || claudeRoot, 1, 'a Claude-only root file and no AGENTS.md: other harnesses get none of it', 'move the shared rules to AGENTS.md; CLAUDE.md = `@AGENTS.md`');
@@ -207,17 +211,17 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
   const enforce = enforcementText(root, home, subdirOf(p));
   for (const r of hand.filter(x => x.kind !== 'memory-topic' && /\.(md|txt)$/i.test(x.path))) {
     const pl = proseLines(T(r)), every = always(r);
-    let shout = 0, hist = [], never = [];
+    let shout = 0, hist = [], never = [], loud = [];
     for (const { n, text: l } of pl) {
-      shout += (l.match(/\b(?:MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/g) || []).length;
+      const k = (l.match(/\b(?:MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/g) || []).length; shout += k; if (k) loud.push(n);
       for (const tk of [...l.matchAll(/`([^`\s]+)`/g)].map(m => m[1])) {
         const t = tk.replace(/\\/g, '/').replace(/[.,:;)]+$/, '');
         if (!t.includes('/') || !/\.[A-Za-z0-9]{1,8}$/.test(t) || /[*?<>{}$]/.test(t)) continue;
         const f = [path.dirname(r.path), root, p.project_dir].filter(Boolean).map(b => path.join(b, t)).find(isFile);
         const first = f ? (readText(f) || '').split(/\r?\n/).find(x => x.trim()) || '' : '';
         const mv = first.match(/^\s*#*\s*Moved\b:?\s*(\S+)/i);
-        if (mv) add(13, 'high', r, n, `points to ${t}, a "Moved:" stub`, `point to ${mv[1]}`);
-        else if (!f && root && renamed(t)) add(13, 'high', r, n, `points to ${t}, which git shows as renamed`, `point to ${renamed(t)}`);
+        if (mv) add(13, 'high', r, n, `points to ${t}, a "Moved:" stub`, `point to ${mv[1]}`, { also: [f] });
+        else if (!f && root && renamed(t)) add(13, 'high', r, n, `points to ${t}, which git shows as renamed`, `point to ${renamed(t)}`, { also: [path.join(root, renamed(t))] });
       }
       for (const [re, what] of DATED) if (re.test(l)) { add(15, 'low', r, n, `dated-model phrase (${what}): "${l.trim().slice(0, 80)}"`, 'test the line without it; current models need no push here'); break; }
       for (const m of l.matchAll(MODEL_RE)) { const nm = modelInfo(BUILT_IN, m[1]).id.toLowerCase(); if (!policyModels.has(nm)) add(18, 'low', r, n, `model name ${m[1]} is not in the policy's models`, 'name a policy model, or the role and let policy pick'); }
@@ -227,9 +231,10 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     }
     // limits kept in characters (code-tokens S1): 5 per 1k at chars / 4 = 5 per 4,000 chars = 2.76 per 1k counted tokens; the floor 0.1k = 0.18k
     const t1k = tokensOf(T(r) ?? '') / 1000;
-    if (shout >= 3 && shout / Math.max(t1k, 0.18) > 2.76) add(14, 'low', r, pl.find(x => /\b(?:MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT)\b/.test(x.text))?.n, `${shout} shouted words (~${(shout / Math.max(t1k, 0.18)).toFixed(0)} per 1k tokens)`, 'state the rule and its reason in plain case');
-    if (hist.length) add(16, 'medium', r, hist[0], `${hist.length} history line(s) in an always-loaded file (dates, run ids, "was X", "no longer"): l.${hist.slice(0, 8).join(', ')}${hist.length > 8 ? ', ...' : ''}`, 'move the history to a dated note; keep one rule line');
-    if (never.length) add(19, 'info', r, never[0], `${never.length} "never" line(s) name no hook, deny rule, test or gate: l.${never.slice(0, 8).join(', ')}`, 'bind the rule with a hook / deny rule / gate, or accept it as prose');
+    if (shout >= 3 && shout / Math.max(t1k, 0.18) > 2.76) add(14, 'low', r, loud[0], `${shout} shouted words (~${(shout / Math.max(t1k, 0.18)).toFixed(0)} per 1k tokens)`, 'state the rule and its reason in plain case', { lines: loud });
+    const hm = `${hist.length} history line(s) in an always-loaded file (dates, run ids, "was X", "no longer")`, nm = `${never.length} "never" line(s) name no hook, deny rule, test or gate`;
+    if (hist.length) add(16, 'medium', r, hist[0], hm, 'move the history to a dated note; keep one rule line', { lines: hist, said: `${hm}: l.${hist.slice(0, 8).join(', ')}${hist.length > 8 ? ', ...' : ''}` });
+    if (never.length) add(19, 'info', r, never[0], nm, 'bind the rule with a hook / deny rule / gate, or accept it as prose', { lines: never, said: `${nm}: l.${never.slice(0, 8).join(', ')}` });
   }
   // ---- 21: agents ----
   const agents = rows.filter(r => r.kind === 'agent' && r.exists !== false);
@@ -242,7 +247,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     if (fm.effort && pol.effort && fm.effort !== pol.effort) add(21, 'medium', r, ln('effort'), `agent effort ${fm.effort} differs from policy ${pol.effort}`, 'drop `effort` from the agent file or align it');
   }
   // 27,000 counted tokens = the 60,000 chars that 15,000 at chars / 4 meant (code-tokens S1: chars / 4 was 1.81 times low)
-  if (desc > 27000 && agents[0]) add(21, 'medium', agents[0], 1, `agent descriptions total ~${desc} tokens (over 27,000)`, 'shorten the descriptions: each one costs every session');
+  if (desc > 27000 && agents[0]) add(21, 'medium', agents[0], 1, `agent descriptions total ~${desc} tokens (over 27,000)`, 'shorten the descriptions: each one costs every session', { also: agents.slice(1).map(r => r.path) });
   // ---- 22: hooks (keys only) ----
   for (const f of [root && path.join(root, '.claude', 'settings.json'), root && path.join(root, '.claude', 'settings.local.json'), home && path.join(home, '.claude', 'settings.json')].filter(Boolean)) {
     const t = readText(f); if (t == null) continue;
@@ -267,7 +272,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     if (v && v !== h.verified.version) add(23, 'medium', at, srcLine(h), `${h.label} ${v} is installed; its load rules were checked on ${h.verified.version} (${h.verified.date}): re-check`, `re-read the ${h.label} docs and re-stamp instructions.verified in ${file}`);
   }
   const SEV = { high: 0, medium: 1, low: 2, count: 3 };
-  return out.sort((a, b) => SEV[a.severity] - SEV[b.severity] || a.check - b.check || a.path.localeCompare(b.path) || a.line - b.line);
+  return out.sort((a, b) => SEV[a.severity] - SEV[b.severity] || a.check - b.check || a.places[0].file.localeCompare(b.places[0].file) || a.places[0].line - b.places[0].line);
 }
 
 // what can enforce a "never" line: hook commands + deny rules (read, never shown), test file names, git hooks

@@ -89,10 +89,13 @@ test('N-5 an auth exit: the CLI line names the login command; Overview counts a 
     assert.match(row.title, /claude auth login/);
     assert.deepEqual(row.runs, ['RUN-2'], 'the re-queued run is the one held');
     assert.ok((await get('/api/inbox')).items.some(i => i.type === 'login'), 'the inbox carries it too');
+    // lane-state S2a: the lane's subject is the re-queued RUN-2; it waits for the login RUN-1 exited on, whatever the fill walk's row
+    // names first (here the usage guard: the walk asks the login gate last) and before the walk is read - and you move it
     const lane = (await get('/api/lanes')).lanes.find(l => l.name === 'tide');
-    assert.match(lane.text, /auth/);
-    assert.doesNotMatch(lane.text, /no-result/);
-    assert.match(lane.text, /claude auth login/);
+    assert.deepEqual([lane.st.state, lane.st.run, lane.st.who], ['held', 'RUN-2', 'you'], lane.line);
+    assert.match(lane.line, /^Queued: RUN-2, held for login \(RUN-1 exited: auth\)/);
+    assert.doesNotMatch(lane.line, /no-result/);
+    assert.match(lane.line, /claude auth login/);
   } finally { await app.close(); }
 });
 

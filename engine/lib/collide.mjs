@@ -19,6 +19,8 @@ import { NID } from './records.mjs';
 // records.mjs validates a collision action's why at max 600 (`str(d.why, 'why', { max: 600 })`, no exported constant): a longer why
 // threw a RecordError and aborted the whole tick, so every why built here stays at or under this
 export const WHY_MAX = 600;
+// a collision case id: COL-n, or COL-<home>-n in a home (the one pattern every case-id reader tests)
+export const COL_ID_RE = new RegExp(`^${NID('COL')}$`);
 /** a list as a reader needs it: the first items (at most n, at least one, within `room` chars), then "+N more" - two lists and the words
  *  of a why fit under WHY_MAX */
 const few = (xs, n = 8, room = 200) => {

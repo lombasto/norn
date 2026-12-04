@@ -9,6 +9,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { fillQueue, queueRun, queueOf, readiness, requeueRun, landingPriority, workPriority, lockPath } from '../engine/lib/runs.mjs';
 import { loadState, record } from '../engine/lib/records.mjs';
+import { redPrLanes } from '../engine/lib/prcache.mjs';
+import { isPrFix, isLandingStage } from '../engine/lib/usageguard.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
@@ -139,4 +141,42 @@ test('digest row 0c: over policy.merge.backlog_max finished deliverables, the ch
   assert.match(renderDigest(g), /0c MERGE BACKLOG[^\n]*\n- MERGE BACKLOG 4 \(oldest 10 h\): over max 3 - land work before starting new lanes: DLV-1, DLV-2, DLV-3, DLV-4/);
   assert.equal(dg([1, 2, 3, 4].map(row), { merge: { backlog_max: 5 } }).sections.backlog, undefined, 'the setting raises the line');
   assert.equal(dg([1, 2, 3, 4].map(n => ({ ...row(n), pr: { number: n } }))).sections.backlog, undefined, 'a PR opened = on its way: not backlog');
+});
+
+// pr-fix-first S1: a lane's deliverable with an open PR whose checks the tick read red (deliverables-pr.json, deliverables.mjs latchMerged)
+const redPr = (state, lane, number, checks = 'red') => {
+  const url = `https://github.com/o/r/pull/${number}`, id = record(state, { kind: 'deliverable', ev: 'create', by: 'controller', data: { repo: 'r', branch: `norn/${lane}`, lane, delivers: 'x' } }, { views: false }).id;
+  record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url, number } }, { views: false });
+  const f = path.join(state, 'deliverables-pr.json'); let all = {}; try { all = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* the first */ }
+  fs.writeFileSync(f, JSON.stringify({ ...all, [url]: { at: new Date().toISOString(), state: 'OPEN', checks } }));
+};
+
+test('fill order with home-prefixed ids: priority first, then oldest first by the number after the last "-"', () => {
+  const q = (id, priority) => ({ id, kind: 'run', state: 'queued', created: '2026-12-03T16:00:00Z', data: { lane: id, stage: 'BUILD', priority } });
+  assert.deepEqual(queueOf([q('RUN-a-3', 'P2'), q('RUN-a-20', 'P0')]).map(x => x.id), ['RUN-a-20', 'RUN-a-3'], 'a P0 outranks an older P2');
+  assert.deepEqual(queueOf([q('RUN-a-20', 'P2'), q('RUN-a-100', 'P2'), q('RUN-a-3', 'P2')]).map(x => x.id), ['RUN-a-3', 'RUN-a-20', 'RUN-a-100'], 'equal keys: oldest first');
+  assert.deepEqual(queueOf([q('RUN-b2-12', 'P1'), q('RUN-b2-9', 'P1')]).map(x => x.id), ['RUN-b2-9', 'RUN-b2-12'], 'a home id may hold digits');
+});
+
+test('pr-fix-first: a run of a lane whose open PR is red ranks with the landing runs; green, pending or a landed lane do not', () => {
+  const d = sandbox();
+  const p1 = d.q({ lane: 'new', stage: 'BUILD', priority: 'P1' }), fix = d.q({ lane: 'red', stage: 'S1e' }), other = d.q({ lane: 'calm', stage: 'S2' });
+  const order = () => queueOf(runs(d), {}, redPrLanes(d.state)).map(x => x.id);
+  assert.deepEqual(order(), [p1, fix, other], 'no PR fact: priority, then oldest first');
+  redPr(d.state, 'calm', 12, 'pending'); redPr(d.state, 'red', 407);
+  assert.deepEqual(redPrLanes(d.state), { red: { red: { number: 407, url: 'https://github.com/o/r/pull/407' } } }, 'only the red PR; pending is no fact');
+  assert.deepEqual(order(), [fix, p1, other], 'the fix of red PR #407 goes before new work of one priority above');
+  assert.deepEqual(queueOf(runs(d), {}, redPrLanes(d.state)).find(x => x.id === fix).pr_fix, { number: 407, url: 'https://github.com/o/r/pull/407' });
+  assert.deepEqual(readiness(d.state, { resources: () => PIN }).map(r => r.id), [fix, p1, other], 'the fill walks the same order');
+  assert.equal(queueOf(runs(d)).find(x => x.id === fix).pr_fix, null, 'no facts given: no rank');
+});
+
+test('pr-fix-first: isPrFix is the fill\'s word only - a fix round stays ordinary work (no landing stage: it may hand off), a check-in is none', () => {
+  const f = { red: { red: { number: 407, url: 'u' } } };
+  assert.equal(isPrFix({ lane: 'red', stage: 'S1e' }, f), true);
+  assert.equal(isLandingStage('S1e'), false, 'not a landing stage for hand-off, prompts or headcount');
+  assert.equal(isPrFix({ lane: 'red', stage: 'MERGE' }, f), false, 'a merge is landing work already');
+  assert.equal(isPrFix({ lane: 'red', stage: 'S1e', kind: 'checkin' }, f), false);
+  assert.equal(isPrFix({ lane: 'calm', stage: 'S1e' }, f), false);
+  assert.equal(isPrFix({ lane: 'red', stage: 'S1e' }), false, 'no facts: none');
 });

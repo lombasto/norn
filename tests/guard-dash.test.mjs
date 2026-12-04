@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
-import { advisory } from '../engine/lib/advisory.mjs';
+import { advisory, placeOf } from '../engine/lib/advisory.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { MORE, renderMore } from '../engine/dash/shell.mjs';
 import { GUARD_SUBS, guardSummary, guardPart } from '../engine/dash/guardparts.mjs';
+import { guardRows, guardView } from '../engine/lib/guardview.mjs';
 import { explainOf } from '../engine/lib/slop/check.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { record } from '../engine/lib/records.mjs';
@@ -22,7 +23,7 @@ test('GET /api/guard: code, tests and the instruction scan in one ranked list, e
   try {
     const S = f.pa.state;
     fs.mkdirSync(path.join(S, 'tests'), { recursive: true });
-    fs.writeFileSync(path.join(S, 'tests', 'advisories.json'), JSON.stringify({ at: new Date().toISOString(), list: [advisory({ phase: 'TESTS', key: 'tests-copy-paste', severity: 'medium', surface: 'test file', path: 'tests/a.test.mjs', why: 'copy-paste', source: 't', fix: { tier: 'flag', kind: 'drafts', action: 'look' } })] }));
+    fs.writeFileSync(path.join(S, 'tests', 'advisories.json'), JSON.stringify({ at: new Date().toISOString(), list: [advisory({ phase: 'TESTS', key: 'tests-copy-paste', severity: 'medium', surface: 'test file', places: [placeOf('tests/a.test.mjs')], why: 'copy-paste', source: 't', fix: { tier: 'flag', kind: 'drafts', action: 'look' } })] }));
     let g0 = (await f.get('/api/guard?project=kestrel')).data;
     assert.ok(g0.rows.every(r => !r.new), 'while the instruction scan is pending there is no baseline yet: nothing is new');
     for (let i = 0; g0.pending && i < 1200; i++) { await sleep(100); g0 = (await f.get('/api/guard?project=kestrel')).data; }
@@ -70,6 +71,16 @@ test('Slop sits in More under Health beside Usage, Tests, Code and Context; chip
   const docs = renderTab('docs', { files: 2, groups: [{ id: 'project', label: 'Project docs', n: 2, rows: [{ key: 'doc-0', name: 'Plan', path: 'P', exists: true, findings: 0 }, { key: 'doc-1', name: 'Spec', path: 'S', exists: true, findings: 1 }] }] }, {});
   assert.match(docs, /id="docf-doc-1"[^]*?Spec[^]*?<span class="gchip"[^>]*><span class="chip warn">1 finding<\/span>/);
   assert.ok(!docs.split('id="docf-doc-1"')[0].includes('class="gchip"'), 'no chip on a file without findings');
+});
+
+// doc-findings-view S3: a Slop row's places open Docs at the place with the finding pinned (data-gofinding: index.html goTo sets &find=);
+// a record place opens the record
+test('Slop\'s place links: a file place opens Docs pinned at its line, a record place opens the record', () => {
+  const a = advisory({ phase: 'P3', key: 'rule-several-homes', severity: 'medium', surface: 'rule', subject: 'R-1', why: 'the same rule in 3 places', source: 's', fix: { tier: 'card', action: 'keep one', kind: 'drafts' },
+    places: [placeOf('C:/r/CLAUDE.md', 19, null, 'copy'), placeOf('C:/r/RULES.md', 7, null, 'home'), placeOf('records:DIR-43')] });
+  const g = { ...guardView(guardRows({ ins: { rows: [{ id: 'claude', path: 'C:/r/CLAUDE.md' }], rules: { advisories: [a] } } })), project: 'kestrel', pending: false, slop: true, voice: {}, errors: [] };
+  const html = renderTab('slop', { ...guardSummary(g), sub: 'fix', limit: 40, ...guardPart(g, 'fix', 40, 'rule-several-homes|drafts'), parts_loading: false }, { project: 'kestrel' });
+  assert.match(html, new RegExp(`<button class="lnk" data-go="docs" data-goins="path:C:/r/CLAUDE\\.md" data-goline="19" data-gofinding="${a.id}">r/CLAUDE\\.md:19</button>, <button class="lnk" data-go="docs" data-goins="path:C:/r/RULES\\.md" data-goline="7" data-gofinding="${a.id}">r/RULES\\.md:7</button>, <a class="rid" href="#" data-rid="DIR-43">DIR-43</a>`));
 });
 
 // RM-27: on a phone the explanation opens under its row and nothing scrolls sideways (the waiver command wraps)

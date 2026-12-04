@@ -8,6 +8,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record } from '../engine/lib/records.mjs';
 import { deliverablesView, latchMerged, loadDeliverables } from '../engine/lib/deliverables.mjs';
+import { checksWord, redPrLanes } from '../engine/lib/prcache.mjs';
 import { dlvMerged, judge, repoScanner, landedOf, laneShipped } from '../engine/lib/dlvmerge.mjs';
 import { dlvCopyRow, derive, worldOf } from '../engine/lib/roadmap.mjs';
 import { othersShipped } from '../engine/lib/lifecycle.mjs';
@@ -56,7 +57,7 @@ test('a rebased-and-merged PR deliverable reads merged (PR #n) with its merge co
   assert.equal(row(state, repo).state, 'unknown', 'git and the content check cannot see it: cannot tell, not done');
   const calls = [];
   const out = latchMerged(state, { project: project(repo, state), gh: fakeGh({ state: 'MERGED', mergedAt: at(-2).toISOString(), mergeCommit: { oid: landed } }, calls), now: () => at(0), nowMs: NOW });
-  assert.deepEqual(calls[0], ['pr', 'view', 'https://github.com/o/r/pull/34', '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt,isDraft,autoMergeRequest,headRefOid,mergeStateStatus']);
+  assert.deepEqual(calls[0], ['pr', 'view', 'https://github.com/o/r/pull/34', '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt,isDraft,autoMergeRequest,headRefOid,mergeStateStatus,statusCheckRollup']);
   assert.ok(out.some(c => c.dlv === id && c.ev === 'merged'));
   const r = row(state, repo);
   assert.equal(r.state, 'merged'); assert.equal(r.merged_how, 'pr'); assert.equal(r.merge_pr, 34);
@@ -435,4 +436,19 @@ test('othersShipped: another home\'s lane with a reverted deliverable is not lis
   }
   fs.writeFileSync(path.join(S, 'branches.json'), JSON.stringify({ refs: ['back', 'kept'].map(n => ({ name: `feat/${n}-x`, merged: true })) }) + '\n');
   assert.deepEqual(othersShipped(S), [{ id: lanes.kept, home: 'a', state: 'active', why: 'feat/kept-x on main' }], 'the reverted lane is not on main; the other one ships by its branch');
+});
+
+test('pr-fix-first S1: the tick keeps an open PR\'s checks in one word; a red one names its lane for the queue fill (no gh in the fill)', () => {
+  assert.equal(checksWord([{ status: 'COMPLETED', conclusion: 'SUCCESS' }, { state: 'SUCCESS' }]), 'green');
+  assert.equal(checksWord([{ status: 'IN_PROGRESS', conclusion: '' }, { status: 'COMPLETED', conclusion: 'SUCCESS' }]), 'pending');
+  assert.equal(checksWord([{ status: 'IN_PROGRESS', conclusion: '' }, { status: 'COMPLETED', conclusion: 'FAILURE' }]), 'red', 'one failed: red, even while others run');
+  assert.equal(checksWord([{ state: 'ERROR' }]), 'red');
+  assert.equal(checksWord([]), null);
+  const { repo, tip } = repoWithBranch();
+  const state = tmp('state');
+  const id = mkDlv(state, { repo, branch: 'feat/x', tip, delivers: 'x', done_utc: at(-10).toISOString(), lane: 'x' });
+  record(state, { kind: 'deliverable', ev: 'pr', id, by: 'launcher', data: { url: 'https://github.com/o/r/pull/34', number: 34, repo: 'o/r', head: 'feat/x', base: 'main' } }, { now: () => at(-9), views: false });
+  assert.deepEqual(redPrLanes(state), { red: {} }, 'no answer yet: no fact');
+  latchMerged(state, { project: project(repo, state), gh: fakeGh({ state: 'OPEN', statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'FAILURE' }] }), now: () => at(0), nowMs: NOW });
+  assert.deepEqual(redPrLanes(state), { red: { x: { number: 34, url: 'https://github.com/o/r/pull/34' } } });
 });
