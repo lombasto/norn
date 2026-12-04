@@ -3,8 +3,9 @@
 // Pure, no I/O: the server (server.mjs) and the browser (ui.mjs, home.mjs) both load it.
 
 /** an Inbox row that waits for you: every row but a resolved question (INBOX-REPLIES: the Resolved view keeps its thread) and an
- * enforce card already asked for (its directive exists). The Inbox holds only what the owner must answer (UI redesign 2026-11-20). */
-export const isNeed = i => !!i && i.type !== 'resolved' && !(i.type === 'enforce' && i.asked);
+ * enforce card already asked for (its directive exists), and the dashboard speed row (it asks nothing; the strip says slow, and a breach
+ * opening on a slow machine must not move the badge). The Inbox holds only what the owner must answer (UI redesign 2026-11-20). */
+export const isNeed = i => !!i && i.type !== 'resolved' && i.type !== 'speed' && !(i.type === 'enforce' && i.asked);
 /** the rows of an Inbox list that need you */
 export const needsOf = items => (items || []).filter(isNeed);
 /** THE needs-you count of an Inbox list */

@@ -240,7 +240,7 @@ test('MR score = Gas Town score.go at the default P2: 1200 - min(retries*50, 300
   // parked / superseded / merged rows are not queued
   record(state, { kind: 'deliverable', ev: 'park', id: 'DLV-1', by: 'controller', data: { why: 'owner: later' } }, { views: false });
   record(state, { kind: 'deliverable', ev: 'supersede', id: 'DLV-4', by: 'controller', data: { by: 'DLV-2', why: 'same work' } }, { views: false });
-  g(f.repo, 'merge', '-q', '--no-ff', '-m', 'merge c', 'feat/c');
+  g(f.repo, 'merge', '-q', '--no-ff', '-m', 'merge c', 'feat/c'); g(f.repo, 'update-ref', 'refs/remotes/origin/main', 'main');   // merged = on the remote's main (b86-gaps S3): a merge only in the local checkout is not
   assert.deepEqual(mergeQueue({ stateDir: state, project: qProject(f.repo), now: NOW }).rows.map(r => r.id), ['DLV-2']);
 });
 
@@ -484,4 +484,23 @@ test('fast gate: a member whose lane is held after the pick (while the batch gat
   if (b.brief) assert.ok(!fs.readFileSync(b.brief, 'utf8').includes('--branch feat/a'), 'its MERGE brief opens no PR for the held branch');
   else assert.equal(b.status, 'held');
   assert.match(r.why, /dropped before it lands: DLV-1 \(lane a is held by the controller/);
+});
+
+// hand-landing H1b (DIAG G1 option A): the controller's verdict at the done tip - a refused row is held whatever the lane's hold says
+test('a refused row is in held, never updated; an accepted row on a held lane is batched', () => {
+  const f = remoteFixture();
+  const state = remoteState(f, ['feat/a', 'feat/c']), locks = path.join(path.dirname(state), 'locks');
+  const project = { name: 't', root: fwd(f.repo), deliverables: { receipts: [] } };
+  record(state, { kind: 'deliverable', ev: 'refuse', id: 'DLV-1', by: 'controller', data: { tip: f.tips['feat/a'], why: 'not this' } }, { views: false });
+  const q = mergeQueue({ stateDir: state, project, now: NOW });
+  assert.deepEqual(q.rows.map(r => r.id), ['DLV-2']);
+  assert.deepEqual([q.held[0].id, q.held[0].kind], ['DLV-1', 'refused']);
+  assert.match(q.held[0].why, new RegExp(`^refused by the controller at ${f.tips['feat/a'].slice(0, 7)}: not this$`));
+  const res = Object.fromEntries(updatePass({ stateDir: state, project, locksDir: locks }).map(u => [u.branch, u]));
+  assert.equal(res['feat/a'], undefined, 'not updated');
+  assert.equal(g(f.origin, 'rev-parse', 'feat/a'), f.tips['feat/a'], 'refused: no push');
+  const hs = path.join(tmp('hacc'), 'state', 't');
+  claim(hs, 'l1', Date.now() + 30 * 60e3);
+  const row = { id: 'DLV-1', branch: 'feat/1', lane: 'l1', gate: 'batch', word: 'clean', tip: '1'.repeat(7), slop: 0, verdict: { ev: 'accept', tip: '1'.repeat(40) } };
+  assert.deepEqual(pickBatch([row], { cfg: { batch_max: 4 }, mq: { red: {} }, stateDir: hs, writer: () => null, door: () => 0, skips: {} }).map(p => p.id), ['DLV-1'], 'the holder\'s accept is its word to land it');
 });

@@ -164,7 +164,7 @@ export function lanesView(st, { all = false, now = Date.now(), hbAge = null, hbL
       runs_total: strips[name]?.length ?? 0, ask: park?.q && st.items[park.q]?.state === 'open' ? park.q : asks[name] ?? null,
       waits: ['queued', 'claimed'].includes(r?.state) ? (r.data.after || []).filter(c => c.kind === 'run').map(c => c.id) : [],
       land, pr: land === 'awaiting-pr' ? pr : null, priority: priorityOf(r), position: pos[r?.id] ?? null, shipped: done, dropped: drop, live, build: build[name]?.id ?? null,
-      closure: cl ? { state: cl.state, ready: cl.ready, why: cl.why } : null };
+      closure: cl ? { state: cl.state, nothing_lost: cl.nothing_lost, why: cl.why } : null };
   }));
 }
 

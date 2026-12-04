@@ -16,7 +16,8 @@ import { ADAPTERS, harnessOf } from './harness/index.mjs';
 import { genStates, frontmatter } from './setup.mjs';
 import { loadState } from './records.mjs';
 import { threadFile } from './chatact.mjs';
-import { standingRuns, standingSummary } from './standing.mjs';
+import { standingRuns, standingSummary, toolsUsed, droppedButUsed, keptMcp, userOnlyAgents } from './standing.mjs';
+import { openStore, inventoryOf } from './ctxitems.mjs';
 import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { checkinDays } from './checkins.mjs';
 import { staticChecks, CHECKS, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened } from './instrchecks.mjs';
@@ -417,19 +418,22 @@ export function loadsPerDay(rows, p, now = Date.now(), days = 7) {
 }
 const tailCache = new Map();
 export const TREND_DAYS = 30;
-/** the measured standing context of project p (standing.mjs) over the last `days` days, + window_days */
-export function measuredStanding(p, { machine = null, home, now = Date.now(), days = 7 } = {}) {
+/** the measured standing context of project p (standing.mjs) over the last `days` days, + window_days, + used (what each role called: toolsUsed).
+ *  context-breakdown S2: through the project's item store (ctxitems openStore) - an ended run on record is not read again, so a rebuild
+ *  reads only the runs that are new or still running; the items' sources from this home's inventory (o.inventory: a test's own) */
+export function measuredStanding(p, { machine = null, home, now = Date.now(), days = 7, inventory } = {}) {
   if (!p.state) return null;
   const h = home || machine?.home || '';
   const runs = standingRuns(p.state, p, { projectsDir: machine?.claude?.projects_dir || path.join(h, '.claude', 'projects'),
-    codexDir: machine?.codex?.sessions_dir || path.join(h, '.codex', 'sessions'), now, days: Math.max(days, TREND_DAYS), cache: tailCache });
-  const since = now - days * 86400000;
+    codexDir: machine?.codex?.sessions_dir || path.join(h, '.codex', 'sessions'), now, days: Math.max(days, TREND_DAYS), cache: tailCache,
+    store: openStore(p.state), inventory: inventory ?? (h ? inventoryOf(h) : undefined) });
+  const since = now - days * 86400000, win = runs.filter(r => Date.parse(r.created) >= since);
   // META-TEND P5 (REPORT 5.3 view 1): "is it growing forever?" - the median standing context per session, per role and day, 30 days
-  return { ...standingSummary(runs.filter(r => Date.parse(r.created) >= since)), window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days } };
+  return { ...standingSummary(win, { days }), window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days }, used: toolsUsed(win, { cache: tailCache }) };
 }
 
 /** { project, day, method, sessions, total, rows (+ loads_today, cost_today, hints, stale, oldest_days), standing, hints, measured, suggest, stale_days }
- * (+ a non-enumerable `paras`: Map id -> paragraphs, for the file view). o.standing: a measured summary (tests); else measured here. */
+ * (+ non-enumerable `paras`: Map id -> paragraphs, and `ages`: Map id -> lineAges runs, for the file view). o.standing: a measured summary (tests); else measured here. */
 export function instructionsView(p, { home, machine = null, now = Date.now(), day = new Date(now).toISOString().slice(0, 10), git = true, ages = true, standing, remember = false } = {}) {
   const rows = discover(p, { home, machine, git });
   const sessions = p.state ? sessionsOn(p.state, p, day) : [];
@@ -438,15 +442,17 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
   const count = new Map();
   for (const h of hints) count.set(h.id, (count.get(h.id) || 0) + 1);
   const measured = standing !== undefined ? standing : measuredStanding(p, { machine, home, now });
-  const staleDays = p.policy?.instructions?.stale_days ?? 30, paras = new Map(), perDay = loadsPerDay(rows, p, now);
+  const staleDays = p.policy?.instructions?.stale_days ?? 30, paras = new Map(), lineAgeRuns = new Map(), perDay = loadsPerDay(rows, p, now);
   let sug = [];
   if (ages) {
     const items = p.state ? loadState(p.state).items : {};
     const dated = rows.filter(r => r.exists && !r.generated && r.chars <= 2_000_000), confirms = confirmations(p.state);
     const dates = lineDates(dated, { state: p.state, now, git });
-    for (const r of dated) paras.set(r.id, paragraphs(readText(r.path) || '', dates.get(r.id), { items, now, staleDays, confirms, file: r.path }));
+    for (const r of dated) { const t = readText(r.path) || '', ps = paragraphs(t, dates.get(r.id), { items, now, staleDays, confirms, file: r.path });
+      paras.set(r.id, ps); lineAgeRuns.set(r.id, lineAges(t, dates.get(r.id), ps, { items, now, confirms, file: r.path })); }
     const profiles = Object.fromEntries([...PROFILE_ROLES.map(k => [k, profileOf(p.policy, k)]), ['lean', profileOf({ launch: { ...(p.policy?.launch || {}), roles: { x: 'lean' } } }, 'x')]]);
-    sug = suggest({ rows: dated, hints, paras, perDay, standing: measured, profiles });
+    const cfg = machine?.claude?.config_dir || path.join(home || machine?.home || '', '.claude');
+    sug = suggest({ rows: dated, hints, paras, perDay, standing: measured, profiles, userAgents: userOnlyAgents(cfg, p.root), keepMcp: keptMcp(p.policy) });
   }
   const v = { project: p.name, day, method: TOKEN_METHOD, sessions: sessions.length, total: c.total,
     rows: c.rows.map(r => { const ps = paras.get(r.id); return { ...r, hints: count.get(r.id) || 0, loads_day: perDay.get(r.id)?.loads ?? 0, ...(ps ? { stale: ps.filter(x => x.stale).length, oldest_days: Math.max(0, ...ps.map(x => x.age_days ?? 0)) } : {}) }; }),
@@ -487,6 +493,7 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
   for (const r of v.rows) r.slop = slop.get(r.id);
   v.managed = managedLine(p, v, { remember, now });
   Object.defineProperty(v, 'paras', { value: paras, enumerable: false });
+  Object.defineProperty(v, 'ages', { value: lineAgeRuns, enumerable: false });
   return v;
 }
 
@@ -509,6 +516,14 @@ function managedLine(p, v, { remember, now }) {
 }
 const k = n => (n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
 const loadText = r => (r.load === 'role' ? `role ${r.role}` : r.load === 'session' && r.standing_tokens < r.tokens ? 'every session (description)' : LOAD_LABEL[r.load] || r.load);
+/** the dropped-but-used rows as text lines (empty when none): role, what, name, the profile checked (a what-if or the role's own) */
+function formatDropped(sug) {
+  const d = (sug || []).filter(x => x.class === 'dropped-but-used');
+  if (!d.length) return [];
+  return [`Called but dropped (${d.length}): what a role called in the window that its launch profile drops - a full role checked against the lean what-if:`,
+    ...d.map(x => `  ${x.key.padEnd(18)} ${x.what.padEnd(9)} ${x.name}  ${x.what_if ? `(what-if ${x.what_if})` : '(its profile)'}  ${callsText(x, x.of)}`), ''];
+}
+const callsText = (d, of) => `${d.calls} calls in ${d.sessions} of ${of} sessions`;
 /** the view as text (norn instructions) */
 export function formatInstructions(v) {
   const rows = [['load', 'harness', 'size', 'today', 'changed', 'gen', 'hints', 'file'],
@@ -517,7 +532,7 @@ export function formatInstructions(v) {
   const w = rows[0].map((_, i) => Math.max(...rows.map(c => c[i].length)));
   const table = rows.map(c => c.map((s, i) => (i === c.length - 1 ? s : s.padEnd(w[i]))).join('  ').trimEnd());
   return [`Instructions of ${v.project} - ${v.day}: ${v.rows.length} files, ${k(v.total)} tokens loaded today by ${v.sessions} session(s)`,
-    `(${v.method})`, '', ...formatMeasured(v.measured), ...table, '', 'Standing context per role from the files alone (tokens one session of it loads before any work):',
+    `(${v.method})`, '', ...formatMeasured(v.measured), ...formatDropped(v.suggest), ...table, '', 'Standing context per role from the files alone (tokens one session of it loads before any work):',
     ...v.standing.map(s => `  ${s.label.padEnd(32)} ${k(s.tokens).padStart(8)}   ${s.sessions} session(s) today`), '',
     `Hints (${v.hints.length}, read-only - nothing is edited):`, ...v.hints.map(h => `  ${h.kind.padEnd(16)} ${h.path}:${h.line}  ${h.text}`), '',
     ...(v.managed ? [`Managed: ${v.managed.files} files scanned, ${v.managed.open} findings open, ${v.managed.fixed} fixed since the last scan; memory: ${Object.entries(v.managed.memory).map(([r, m]) => `${r} ${m}`).join(', ')}`] : []),
@@ -632,6 +647,43 @@ export function paragraphs(text, dates, { items = {}, now = Date.now(), staleDay
   return out;
 }
 
+// doc-findings-view S1: a line's OWN age (the Docs reader colours each number by it): its own stated date, else its own date (git blame /
+// first seen), raised by a confirmation of its paragraph. A paragraph's age is its newest line's, so one edited line no longer makes 390
+// lines read "0 d". Run-length coded ([[age | null, count]]): the file part grows by a few hundred bytes, not one number per line.
+/** (text, dates (lineDates), paras (paragraphs)) -> [[age_days | null, count], ...] covering every line of the text */
+export function lineAges(text, dates, paras = [], { items = {}, now = Date.now(), confirms = new Map(), file = null } = {}) {
+  const lines = String(text).split(/\r?\n/), ds = dates?.dates || [], conf = new Array(lines.length).fill(null);
+  if (lines.length > 1 && lines.at(-1) === '') lines.pop();
+  if (file) for (const p of paras) { const c = confirms.get(`${key(file)}#${p.anchor}`); if (c) for (let i = p.line - 1; i < p.end; i++) conf[i] = c; }
+  const runs = [];
+  lines.forEach((l, i) => {
+    const stated = ds[i] ? statedDates(l, ds[i], items).map(x => x.date).sort().pop() : null;
+    const since = [stated ? `${stated}T00:00:00.000Z` : ds[i], conf[i]].filter(Boolean).sort().pop() || null;
+    const age = since ? Math.max(0, Math.floor((now - Date.parse(since)) / DAY_MS)) : null, last = runs.at(-1);
+    if (last && last[0] === age) last[1]++; else runs.push([age, 1]);
+  });
+  return runs;
+}
+
+/** a file's sections: [{ line, end, depth }] - a heading (outside fences and frontmatter) to the line before the next one; lines
+ * before the first heading are a section of depth 0. Every line is in one section. The heading test is docparts.mjs lineUnits' (a test
+ * holds the two cuts equal). */
+export function sectionsOf(text) {
+  const lines = String(text).split(/\r?\n/), out = [];
+  if (lines.length > 1 && lines.at(-1) === '') lines.pop();
+  let fence = null, i = 0;
+  if (lines.length > 1 && lines[0].trimEnd() === '---') { const j = lines.findIndex((l, k) => k > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(l)); if (j > 0) i = j + 1; }
+  const at = (line, depth) => { if (out.length) out.at(-1).end = line - 1; out.push({ line, end: lines.length, depth }); };
+  if (lines.length) at(1, 0);
+  for (; i < lines.length; i++) {
+    const l = lines[i], f = l.match(/^[ \t]*(`{3,}|~{3,})/);
+    if (f) { if (!fence) fence = f[1]; else if (f[1][0] === fence[0] && f[1].length >= fence.length && !l.trim().slice(f[1].length).trim()) fence = null; continue; }
+    const h = !fence && l.match(/^ {0,3}(#{1,6})(?:[ \t]|$)/);
+    if (h) { if (out.length === 1 && i === 0) out.pop(); at(i + 1, h[1].length); }
+  }
+  return out;
+}
+
 // the role a paragraph addresses by its first words ("Check-ins: ...", "Workers ..."), else null
 const ROLE_LEAD = [[/^(?:[-*]\s*)?(?:\*\*)?check-?ins?\b/i, 'checkin'], [/^(?:[-*]\s*)?(?:\*\*)?(?:workers?|implementers?)\b/i, 'worker'], [/^(?:[-*]\s*)?(?:\*\*)?merge(?: runs?)?\b/i, 'merge'], [/^(?:[-*]\s*)?(?:\*\*)?(?:the )?chat\b/i, 'chat']];
 const roleOfPara = head => ROLE_LEAD.find(([re]) => re.test(head))?.[1] ?? null;
@@ -649,6 +701,7 @@ export const TIGHTEN_FIX = {
   stale: { kind: 'call', ways: ['Delete it', 'Confirm it'], title: 'Tighten: a stale paragraph' },
   'one-role': { kind: 'drafts', title: 'Tighten: a one-role paragraph every session loads' }, large: { kind: 'drafts', title: 'Tighten: a large block loaded every time' },
   lean: { kind: 'call', ways: ['Switch the role to lean', 'Keep the full profile'], title: 'Tighten: a lean launch profile' },
+  'dropped-but-used': { kind: 'call', ways: ['Keep it in the profile', 'Accept losing it'], title: 'Check: a launch profile drops what a role called' },
 };
 // A block never moves out of a file that says it is read whole ("Every worker reads this file whole") nor out of a hard-stop or safety
 // section: a pointer there is a rule a worker may skip (solve-shack RUN-180 declined both moves, rightly). Such a block is trimmed in place.
@@ -666,10 +719,13 @@ const LEAN_DROPS = { skills: s => s.skills === false, plugins: s => s.user_setup
 /**
  * Ranked tightening candidates (read-only): [{ id, class, path, file, anchor, line, head, tokens, loads_per_day, saved_per_day, why, action,
  * patch?, role?, owner_file }]. Classes: superseded, duplicate, stale (paragraphs), one-role (a paragraph addressed to one role in a file
- * every session loads), large (>= LARGE_TOKENS in a loaded file), lean (the standing parts a lean launch profile drops, per role).
- * o: { rows, hints, paras (Map id -> paragraphs), perDay (Map id -> { loads, byRole }), standing (+ window_days), profiles { role: profile, lean } }
+ * every session loads), large (>= LARGE_TOKENS in a loaded file), lean (the standing parts a lean launch profile drops, per role),
+ * dropped-but-used (standing-context S1, the safety net: a tool / skill / subagent / MCP server a role called in the window that its
+ * profile drops - or, for a role on "full", that a lean what-if would drop; first in the list, no saving).
+ * o: { rows, hints, paras (Map id -> paragraphs), perDay (Map id -> { loads, byRole }), standing (+ window_days, used), profiles { role: profile, lean },
+ *   userAgents, keepMcp (droppedButUsed) }
  */
-export function suggest({ rows, hints = [], paras, perDay, standing = null, profiles = {} }) {
+export function suggest({ rows, hints = [], paras, perDay, standing = null, profiles = {}, userAgents = [], keepMcp = [] }) {
   const out = [], dupAt = new Map();
   for (const h of hints) if (h.kind === 'duplicate') dupAt.set(`${h.id}#${h.line}`, h.text);
   for (const r of rows) {
@@ -707,7 +763,17 @@ export function suggest({ rows, hints = [], paras, perDay, standing = null, prof
       head: `${g.key}: ${drop.map(x => `${x.key} ~${x.tokens}`).join(', ')}`, tokens: tok, loads_per_day: per, saved_per_day: Math.round(tok * per),
       why: `the lean profile drops ${drop.map(x => x.key).join(' + ')} from each ${g.key} session (measured turn 1)`, action: `policy.launch.roles.${g.role} = "lean" (after the calibration in NOTES)`, owner_file: false });
   }
-  return out.sort((a, b) => b.saved_per_day - a.saved_per_day || b.tokens - a.tokens || String(a.id).localeCompare(String(b.id)));
+  // dropped-but-used: what each role called against its profile (a role on "full": against the lean what-if)
+  for (const [key, u] of Object.entries(standing?.used || {})) {
+    const cur = profiles[u.role] ?? { name: 'full' }, what_if = cur.name === 'full' ? lean.name : null, pr = what_if ? lean : cur, per = u.sessions / win;
+    for (const d of droppedButUsed(pr, u, { userAgents, keepMcp }))
+      out.push({ id: 'S-' + sha(`dropped|${key}|${pr.name}|${d.what}|${d.name}`).slice(0, 8), class: 'dropped-but-used', role: u.role, key, what: d.what, name: d.name, what_if, calls: d.calls, sessions: d.sessions, of: u.sessions,
+        path: null, file: `launch profile (${key})`, anchor: null, line: null, head: `${key}: ${d.what} ${d.name} (${callsText(d, u.sessions)})`,
+        tokens: 0, loads_per_day: Math.round(per * 100) / 100, saved_per_day: 0, why: (what_if ? 'what-if: ' : '') + d.why,
+        action: what_if ? `before policy.launch.roles.${u.role} = "${pr.name}": keep ${d.name} in that profile, or accept losing it` : `keep ${d.name} in policy.launch.profiles.${pr.name} (role ${u.role} calls it), or accept losing it`, owner_file: false });
+  }
+  const safety = x => (x.class === 'dropped-but-used' ? 0 : 1);   // the safety rows first, then by the saving
+  return out.sort((a, b) => safety(a) - safety(b) || b.saved_per_day - a.saved_per_day || b.tokens - a.tokens || String(a.id).localeCompare(String(b.id)));
 }
 
 /** apply one suggestion's patch (the controller chat's tap tier / the owner): the paragraph must be unchanged; user files: the owner only */
@@ -731,9 +797,9 @@ export function applySuggestion(v, id, { role = 'controller', dryRun = false } =
 export function formatMeasured(m) {
   if (!m?.roles?.length) return [];
   const M = n => (n === null || n === undefined ? '-' : k(Math.round(n)));
-  const rows = m.roles.map(r => `  ${r.key.padEnd(18)} ${String(r.runs).padStart(5)} runs  turn 1 ${M(r.median_turn1).padStart(7)}  create ${M(r.median_create1).padStart(7)}  turns ${String(r.median_turns ?? '-').padStart(5)}  cache reads ${M(r.cache_read).padStart(8)}`);
+  const rows = m.roles.map(r => `  ${r.key.padEnd(18)} ${String(r.runs).padStart(5)} runs  turn 1 ${M(r.median_turn1).padStart(7)}  start-up ${M(r.median_startup).padStart(7)}  create ${M(r.median_create1).padStart(7)}  turns ${String(r.median_turns ?? '-').padStart(5)}  cache reads ${M(r.cache_read).padStart(8)}`);
   const parts = Object.entries(m.parts || {}).map(([key, s]) => `  ${key.padEnd(18)} ${s.parts.filter(x => x.tokens).map(x => `${x.key} ${k(x.tokens)}`).join(' · ')}  (${s.run}, ${s.method})`);
-  return [`Measured standing context, last ${m.window_days ?? 7} days (median per session; ${m.method}):`, ...rows, '', 'Where it goes (the latest run of each role):', ...parts, ''];
+  return [`Measured standing context, last ${m.window_days ?? 7} days (median per session; start-up = turn 1 + the role's mandatory reads: the context once its prompt / brief file is read; ${m.method}):`, ...rows, '', 'Where it goes (the latest run of each role):', ...parts, ''];
 }
 /** norn instructions suggest (text): the ranked list with the exact patch where there is one */
 export function formatSuggest(v) {

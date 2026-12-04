@@ -116,24 +116,29 @@ test('list --open includes answered-not-applied Q and unreviewed ended runs', ()
   assert.deepEqual(open.map(i => `${i.id}:${i.state}`), ['Q-1:open', 'Q-2:answered', 'RUN-1:exited']);
 });
 
-test('invalid input exits 2 with an error and a usage line; nothing is written', () => {
+// inbox-thread S1b: a malformed command line (a missing or bad flag value, an unknown verb or role) prints the usage first and the
+// error last; a refusal by role, existence or state is no fault of the command line, so it prints the error alone
+test('invalid input exits 2 with the error last: a usage line for a malformed command line, none for a refusal; nothing is written', () => {
   const s = tmp();
-  const cases = [
+  const shape = [
     ['checkin', 'rec', 'add', 'question', '--lane', 'gen'],                                   // missing title
     ['checkin', 'rec', 'add', 'question', '--lane', 'gen', '--title', 'T', '--bogus', 'x'],    // unknown flag
-    ['checkin', 'rec', 'add', 'directive', '--text', 'x', '--via', 'chat'],                    // role
-    ['checkin', 'rec', 'answer', 'Q-1', '--text', 'x', '--via', 'chat'],                       // role + missing id
-    ['owner', 'rec', 'answer', 'Q-9', '--text', 'x', '--via', 'chat'],                         // unknown id
     ['nobody', 'rec', 'add', 'question', '--lane', 'gen', '--title', 'T'],                     // unknown role
     ['checkin', 'rec', 'add', 'question', '--lane', 'gen', '--title', 'T', '--option', 'nokey'], // option grammar
     ['checkin', 'rec', 'frobnicate'],
     ['checkin', 'rec'],
   ];
-  for (const c of cases) {
-    const r = run(s, ...c);
+  const refusals = [
+    ['checkin', 'rec', 'add', 'directive', '--text', 'x', '--via', 'chat'],                    // role
+    ['checkin', 'rec', 'answer', 'Q-1', '--text', 'x', '--via', 'chat'],                       // role + missing id
+    ['owner', 'rec', 'answer', 'Q-9', '--text', 'x', '--via', 'chat'],                         // unknown id
+  ];
+  for (const [cases, usage] of [[shape, true], [refusals, false]]) for (const c of cases) {
+    const r = run(s, ...c), lines = r.err.split(/\r?\n/).filter(l => l.trim());
     assert.equal(r.code, 2, c.join(' ') + '\n' + r.err);
-    assert.match(r.err, /^error: /m, c.join(' '));
-    assert.match(r.err, /^usage: norn rec/m, c.join(' '));
+    assert.match(lines.at(-1), /^error: /, c.join(' ') + ': the error is the last line');
+    if (usage) assert.match(r.err, /^usage: norn rec/m, c.join(' '));
+    else assert.doesNotMatch(r.err, /^usage: /m, c.join(' ') + ': a refusal prints no usage');
   }
   assert.equal(fs.existsSync(path.join(s, 'records.jsonl')), false);
   const noState = spawnSync(process.execPath, [META, 'rec', 'list'], { env: { ...process.env, META_STATE: '', META_PROJECT: '', META_ROLE: 'checkin' }, encoding: 'utf8' });

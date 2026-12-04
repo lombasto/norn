@@ -83,7 +83,11 @@ test('the answers are the ones before the change: branchesView, every laneClosur
   const f = fixture(), v = view(f), ctx = ctxOf(f, v);
   const out = { v, lanes: lanesOf(f).map(l => laneClosure(l, ctx)), byName: lanesOf(f).slice(0, 20).map(l => laneClosure(l.data.name, ctx)), runs: runsOf(f).map(r => runClosure(r, ctx)) };
   const text = JSON.stringify(out).split(f.root).join('<T>');
-  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), 'def0b01bb4a6ba8141b252c9a4a8a801f047a2fc899ad327bf5ebf0c8c5725b4');   // taken before the change (red: 10,899 realpath, 4,952,656 normRepo)
+  // taken before the change (red: 10,899 realpath, 4,952,656 normRepo); run-own-commits re-pinned it: the 140 fixture runs with own 0 /
+  // on_main none whose base is not their head now read 'made no commit of its own' (was 'made no commit'), nothing else moved;
+  // lane-words S1 re-pinned it: laneClosure's ready is nothing_lost (no 'ready for archive' words) and work off main reads what is missing and
+  // the act ('N commits not on main: no pull request, no run - open a pull request, or drop them', 'pull request #n is open for them'), nothing else moved
+  assert.equal(crypto.createHash('sha256').update(text).digest('hex'), 'cee127d01dfcdf8759e7e725540728e7d0aef266571504f7febd6e8b0898b9f6');
 });
 
 // dash-speed S1b: the server's closureCtx is memoised per project. /api/lanes, /api/agents and /api/home asked twice with nothing

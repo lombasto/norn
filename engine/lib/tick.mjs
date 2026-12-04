@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { startRun, liveRuns, stopOrphans, fillAll, fillWords, readiness, sweepLost, relaunchLost, endLost, lostNotice, STALE_MS, hbPath, touchedOf, readCollideHolds } from './runs.mjs';
+import { startRun, liveRuns, stopOrphans, fillAll, fillWords, readiness, sweepLost, relaunchLost, endLost, lostNotice, STALE_MS, hbPath, touchedOf, readCollideHolds, fillOrder } from './runs.mjs';
 import { killTree } from './killtree.mjs';
 import { trackHold, holdNoticeDue, noticeMin } from './holds.mjs';
 import { writeStatus } from './status.mjs';
@@ -41,7 +41,7 @@ import { gatherIntents, casesOf, actionsOf, rulingsOf, openCase, caseAction, ite
 import { landOutcome } from './landing.mjs';
 import { runsTotal } from './cost.mjs';
 import { refusals } from './scope.mjs';
-import { collisions, collidePolicy, staleCaveats, caveatSuffix, laneAlive, ahead, wholeRepo, closeCause, realOf, demotedClasses } from './collide.mjs';
+import { collisions, collidePolicy, staleCaveats, caveatSuffix, laneAlive, ahead, wholeRepo, closeCause, realOf, demotedClasses, otherOf } from './collide.mjs';
 import { sendMail } from './mail.mjs';
 import { gitOut } from './gitfacts.mjs';
 import { guardWatch, guardProbe, guardPolicy } from './guard.mjs';
@@ -379,7 +379,7 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
   const save = () => { const f = collideFile(state), t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, JSON.stringify({ at: out.at, rows: out.rows, handled: out.handled, wide: out.wide, demoted: out.demoted })); fs.renameSync(t, f); return out; };
   if (P.enabled === false) return save();
   const cfg = deliverableConfig(p), repo = cfg.repo || p.root, home = homeOf(state)?.id ?? null;
-  const g = gatherIntents({ state, repo, main: cfg.main, remote: cfg.remote, now, recent_days: P.recent_days, home });
+  const g = gatherIntents({ state, repo, main: cfg.main, remote: cfg.remote, now, recent_days: P.recent_days, home, order: fillOrder(state) });
   const cases = casesOf(state), X = g.intents, pairs = [];
   for (let i = 0; i < X.length; i++) for (let j = i + 1; j < X.length; j++) if (X[i].tip && X[j].tip && X[i].tip !== X[j].tip && X[i].touched.some(f => X[j].touched.includes(f))) pairs.push([X[i].tip, X[j].tip]);
   const conflicts = pairs.length && repo ? laneConflicts(state, repo, pairs, { now, ...(mergeTree ? { mergeTree } : {}) }) : {};
@@ -393,7 +393,7 @@ export function collidePass(state, p, { now = Date.now(), ledger = null, mergeTr
   const done = y => y.state === 'unlanded';
   const later = (x, o) => done(x) !== done(o) ? done(o) : ahead(o, x) || (!ahead(x, o) && (x.since > o.since || (x.since === o.since && x.lane > o.lane)));
   for (const x of X) for (const h of collisions(x, X, ctx)) {
-    const o = X.find(y => y.lane === h.other);
+    const o = otherOf(X, h);
     if (!later(x, o) || h.verdict === 'shadow') continue;
     h.col = openCase(state, h, x, o, { door: 'tick', by: 'tick', cases });
     out.rows.push({ col: h.col, kind: h.kind, grade: h.grade ?? null, verdict: h.verdict, lane: x.lane, run: x.run, state: x.state, other: o.lane, other_run: o.run ?? null,
@@ -578,8 +578,9 @@ function tickPass(o, g = {}) {
     // RM-b-69 S2: a deliverable's PR closed without a merge, or open past policy.pr.stuck_h, asks the owner ONCE: reopen, park or drop (never fails the tick)
     if (!o.dry) try { for (const x of askPrQuestions(state, { project: p })) tickLog(state, `${tag}: ${x.dlv} ${x.q ? `asked ${x.q}` : 'not asked'} - ${x.why}`); } catch (e) { tickLog(state, `${tag}: PR questions: ${e.message}`); }
     // pr-ask S4 (DEC-a-706): an open, ready PR of an open deliverable with no GitHub auto-merge yet gets it (a draft marked ready, PRs opened
-    // before this stage); a refusal is kept and asked again on a new head, once the PR can merge now, or an hour later (mergeland.mjs autoMergeOpen; never fails the tick)
-    if (!o.dry) try { for (const x of autoMergeOpen(state, { project: p, gh: o.gh || makeGh() })) tickLog(state, `${tag}: ${x.dlv} ${x.url}: auto-merge ${x.auto === 'on' ? 'on' : `refused - ${x.why}`}`); } catch (e) { tickLog(state, `${tag}: auto-merge: ${e.message}`); }
+    // before this stage); a refusal is kept and asked again on a new head, once the PR can merge now, or an hour later (mergeland.mjs autoMergeOpen; never fails the tick);
+    // hand-landing H1b: the controller's verdict (a refused tip; no accept under merge.review = controller) takes it back and keeps it off
+    if (!o.dry) try { for (const x of autoMergeOpen(state, { project: p, gh: o.gh || makeGh() })) tickLog(state, `${tag}: ${x.dlv} ${x.url}: auto-merge ${x.auto === 'on' ? 'on' : x.auto === 'held' ? `taken back - ${x.why}` : `refused - ${x.why}`}`); } catch (e) { tickLog(state, `${tag}: auto-merge: ${e.message}`); }
     // lane-outputs items 7, 9, 10a: the asks of a run no supervisor ended (lost, killed) reach the Inbox; an answered ruling is written
     // into the stage brief that needs it (runasks.mjs; never fails the tick)
     if (!o.dry) try { for (const x of sweepAsks(state, { views: p.views || {}, ...(o.now ? { now: o.now().getTime() } : {}) })) tickLog(state, `${tag}: ${x.run} asks the owner: ${x.posted.map(q => q.id ?? `(refused) ${q.title}`).join(', ')}`); for (const x of applyRulings(state)) tickLog(state, `${tag}: ruling ${x.q} written into ${x.brief}`); } catch (e) { tickLog(state, `${tag}: owner asks: ${e.message}`); }
@@ -601,11 +602,12 @@ function tickPass(o, g = {}) {
     if (!o.dry) try { for (const x of foldPass(state, { project: p })) tickLog(state, x.refused ? `${tag}: collide ${x.col}: the pending fold is refused: ${x.refused}` : `${tag}: collide ${x.col}: lane ${x.lane} folded into lane ${x.into}`); }
     catch (e) { tickLog(state, `${tag}: collide fold: ${e.message}`); }
     // META-CATCH S1: the stuck sweep (stuck.mjs) - the flags into stuck.json (the gate fact, the run refusal); one notice per new flag
-    try { const tr = Object.keys(loadRoadmap(state).items).length ? buildTree({ stateDir: state, project: p }) : null; const sw = stuckSweep(state, tr ? itemsOf(tr) : [], { project: p.name }); if (sw.notices.length) g.stuck = sw.notices; }
+    let road = null;   // lane-words S1: the derived items, also STATUS's lane lines (null when the tree did not build: no lane reads finished)
+    try { const tr = Object.keys(loadRoadmap(state).items).length ? buildTree({ stateDir: state, project: p }) : null; road = tr ? itemsOf(tr) : []; const sw = stuckSweep(state, road, { project: p.name }); if (sw.notices.length) g.stuck = sw.notices; }
     catch (e) { tickLog(state, `${tag}: stuck sweep failed: ${e.message}`); }
     const start = new Date().toISOString();
     const s = writeStatus({ state, project: p.name, providers: providersOf(p), budget: B, projectsDir: machine.claude?.projects_dir, usageJson: machine.usage || {},
-      cacheFile: path.join(state, 'usage-cache.json'), paused, staleMs, ci: p.ci, digest: tryDigest(state, p) });
+      cacheFile: path.join(state, 'usage-cache.json'), paused, staleMs, ci: p.ci, digest: tryDigest(state, p), roadmap: road });
     { const pz = readPause(paused); if (stopsCheckins(pz)) { notePaused(state); tickLog(state, `${tag}: ${pz.label} - no check-in`); return { code: 0, msg: `${tag}: ${s.line}; PAUSED (${pz.label}) - no check-in` }; } }
     // META-CHECKIN-GATE: wake the LLM only on a material change since the last real check-in (or past checkin_max_quiet_min)
     const live = { band: Number.isFinite(s.weekly) ? Math.floor(s.weekly / 5) : null, rate_ok: s.rateOk, rate_band: rateBand(s.rate, B.usage_rate_cap_pct_per_h),

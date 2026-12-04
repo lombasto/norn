@@ -2,6 +2,7 @@
 // native-touching paths. Read-only git, batched: a warm scan is ONE `for-each-ref`; everything else is cached by commit ids
 // (merged sets by main sha, behind counts by tip + main, native paths by tip). Node built-ins only; no records import.
 import { boundedSync } from './bounded.mjs';
+import { ownRevs } from './gitfacts.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -54,21 +55,34 @@ const branchRe = globs => globs.map(globToRe);
  */
 export function scanRepo(repo, { main = 'main', remote = 'origin', cache = {}, git = makeGit(), native = null, installed = [], history = [] } = {}) {
   // ENGINE-GIT (DEC-88): the one listing also carries every ref's ahead / behind against main (`%(ahead-behind:<main>)`, git 2.41;
-  // one commit walk for all refs): merged-on-main is ahead == 0 and the behind counts need no rev-list per branch. main is the local
-  // branch, else the remote's (scanRepo's order); a repo with neither lists without the counts (they are then asked per tip below).
+  // one commit walk for all refs): merged-on-main is ahead == 0 and the behind counts need no rev-list per branch. main is the remote's
+  // main, else the local branch: a checkout that was not pulled is behind the PRs GitHub merged, and counting against it hides how
+  // far a branch is behind (mergewt.mjs mainTip has the same rule). A repo with neither lists without the counts (asked per tip below).
   const list = mainRef => git(repo, ['for-each-ref', `--format=%(objectname)%09%(refname)%09%(committerdate:unix)%09${mainRef ? `%(ahead-behind:${mainRef})` : '-'}%09%(subject)`,
     'refs/heads', `refs/remotes/${remote}`], { allowFail: !!mainRef });
-  let mainRef = 'refs/heads/' + main, raw = list(mainRef);
-  if (raw === null) { mainRef = `refs/remotes/${remote}/${main}`; raw = list(mainRef); }
+  // The local main is listed first only for the cost: a repo with no remote main, or one whose remote main is the local one, stays ONE
+  // call (no failed listing against a missing ref); a remote main that points elsewhere is listed again against it.
+  const parse = (raw, mainRef) => {
+    const refs = new Map(), ab = new Map();
+    for (const l of raw.split('\n')) {
+      if (!l) continue;
+      const [sha, ref, date, abs, ...subj] = l.split('\t');
+      refs.set(ref, { sha, date: Number(date) * 1000, subject: subj.join('\t') });
+      if (mainRef) { const [ahead, behind] = abs.split(' ').map(Number); ab.set(sha, [behind, ahead]); }
+    }
+    return { refs, ab };
+  };
+  const localRef = 'refs/heads/' + main, remoteRef = `refs/remotes/${remote}/${main}`;
+  let mainRef = localRef, raw = list(mainRef);
+  if (raw === null) { mainRef = remoteRef; raw = list(mainRef); }
   if (raw === null) { mainRef = null; raw = list(null) || ''; }
-  const refs = new Map(), ab = new Map();
-  for (const l of raw.split('\n')) {
-    if (!l) continue;
-    const [sha, ref, date, abs, ...subj] = l.split('\t');
-    refs.set(ref, { sha, date: Number(date) * 1000, subject: subj.join('\t') });
-    if (mainRef) { const [ahead, behind] = abs.split(' ').map(Number); ab.set(sha, [behind, ahead]); }
+  let { refs, ab } = parse(raw, mainRef);
+  const remoteSha = refs.get(remoteRef)?.sha;
+  if (remoteSha && mainRef !== remoteRef && remoteSha !== refs.get(localRef)?.sha) {
+    const again = list(remoteRef);
+    if (again !== null) { mainRef = remoteRef; ({ refs, ab } = parse(again, mainRef)); }
   }
-  const mainSha = refs.get('refs/heads/' + main)?.sha || refs.get(`refs/remotes/${remote}/${main}`)?.sha || null;
+  const mainSha = refs.get(remoteRef)?.sha || refs.get(localRef)?.sha || null;
   const c = cache;
   c.merged ||= {}; c.counts ||= {}; c.native ||= {}; c.anc ||= {}; c.full ||= {}; c.rehearse ||= {};
   const allShas = [...new Set([...refs.values()].map(r => r.sha))];
@@ -249,9 +263,9 @@ export function refTip(repo, branch, { remote = 'origin', git = makeGit() } = {}
  * landed). Not used: "a merge commit naming the branch" (a branch name is reused across rounds - R1 / R2 of meta-plan - so it would
  * count an older round's merge).
  */
-// rule 5: main..head holds merge commits only, each with exactly the tree git's merge of its two parents gives (no conflict, no edit)
+// rule 5: head has no own commit past main (gitfacts ownRevs), only merge commits, each with exactly the tree git's merge of its two parents gives (no conflict, no edit)
 function onlyCleanMerges(repo, head, base, git) {
-  const own = git(repo, ['rev-list', '--no-merges', '--count', `${base}..${head}`], { allowFail: true });
+  const own = git(repo, ['rev-list', '--count', ...ownRevs(head, base)], { allowFail: true });
   if (own === null || Number(own.trim()) !== 0) return false;
   const merges = String(git(repo, ['rev-list', '--merges', '--parents', `${base}..${head}`], { allowFail: true }) ?? '').split('\n').filter(Boolean);
   if (!merges.length) return false;

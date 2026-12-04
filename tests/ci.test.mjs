@@ -38,12 +38,12 @@ test('smoke workflow: triggers are workflow_dispatch + push to main only; matrix
 
 // ---------- ci.yml + nightly.yml on GitHub-hosted runners ----------
 const WF = n => fs.readFileSync(path.join(path.dirname(F), n), 'utf8');
-function common(t, name, conc = [`group: ${name}-\${{ github.ref }}`, 'cancel-in-progress: true']) {
+function common(t, name, conc = [`group: ${name}-\${{ github.ref }}`, 'cancel-in-progress: true'], os = 'os: [windows-latest, ubuntu-latest]') {
   assert.ok(!t.includes('\t'), `${name}: tabs in YAML`);
   assert.deepEqual(block(t, 'permissions').map(l => l.trim()), ['contents: read'], name);
   assert.deepEqual(block(t, 'concurrency').map(l => l.trim()), conc, name);
   const jobs = block(t, 'jobs');
-  assert.ok(jobs.some(l => l.trim() === 'os: [windows-latest, ubuntu-latest]'), `${name}: Windows + Linux hosted legs`);
+  assert.ok(jobs.some(l => l.trim() === os), `${name}: Windows + Linux hosted legs`);
   assert.ok(jobs.some(l => l.trim() === 'runs-on: ${{ matrix.os }}'), name);
   assert.doesNotMatch(t, /self-hosted/, `${name}: no self-hosted runner`);
   assert.ok(jobs.some(l => l.trim() === '- uses: actions/setup-node@v4') && /node-version: (2[2-9]|[3-9]\d)\b/.test(t), `${name}: node >= 22`);
@@ -52,61 +52,81 @@ function common(t, name, conc = [`group: ${name}-\${{ github.ref }}`, 'cancel-in
 
 // RM-26 S0 (DEC-a-651 Q6): a dispatch is its own concurrency group and nothing cancels a running suite; the per-file time JSON is an
 // artifact on both legs; the census runs only on a dispatch that asks for it (census input), never on a push or the nightly.
-test('ci.yml: push to main + nightly + dispatch, never a pull request; the full suite via ci-suite on both hosted legs', () => {
+// ci-shards S1: the suite runs in shards (Windows 4, ubuntu 2), each uploads its report red or green, and the join `suite` (needs every
+// shard, runs always) uploads the per-OS times; tests/ci-shards.test.mjs pins the shard counts against the join.
+test('ci.yml: push to main + nightly + dispatch, never a pull request; the full suite via ci-suite shards on both hosted legs, one join', () => {
   const t = WF('ci.yml');
   const on = block(t, 'on');
   assert.deepEqual(on.filter(l => /^ {2}\S/.test(l)).map(l => l.trim()), ['push:', 'schedule:', 'workflow_dispatch:']);
   assert.ok(on.some(l => l.trim() === 'branches: [main]') && on.some(l => l.trim() === "- cron: '0 6 * * *'"));
   assert.doesNotMatch(t, /^\s*(pull_request|pull_request_target):/m);
-  const jobs = common(t, 'ci', ["group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}", 'cancel-in-progress: false']);
-  const at = jobs.indexOf('run: node engine/bin/ci-suite.mjs --json "$RUNNER_TEMP/ci-times.json" $CENSUS');
+  const jobs = common(t, 'ci', ["group: ci-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}", 'cancel-in-progress: false'],
+    'os: [windows-latest, ubuntu-latest, macos-latest]');
+  assert.deepEqual(block(t, 'jobs').filter(l => /^ {2}\S/.test(l)).map(l => l.trim()), ['rust:', 'shard:', 'suite:']);
+  const at = jobs.indexOf('run: node engine/bin/ci-suite.mjs --shard "${{ matrix.shard }}/${{ matrix.of }}" --json "$RUNNER_TEMP/shard.json" $CENSUS');
   assert.ok(at > 0 && jobs[at - 1] === "CENSUS: ${{ github.event_name == 'workflow_dispatch' && inputs.census && '--census' || '' }}", 'the census only on a dispatch asking for it');
-  const up = jobs.indexOf('- name: upload the per-file times');
-  assert.deepEqual(jobs.slice(up + 1, up + 6), ['if: ${{ always() && !matrix.code_rs_only }}', 'uses: actions/upload-artifact@v4', 'with:',
-    'name: ci-times-${{ matrix.os }}', 'path: ${{ runner.temp }}/ci-times.json'], 'the times JSON uploaded on both legs, red or green');
+  const up = jobs.indexOf("- name: upload the shard's report");
+  assert.deepEqual(jobs.slice(up + 1, up + 6), ['if: always()', 'uses: actions/upload-artifact@v4', 'with:',
+    'name: shard-${{ matrix.os }}-${{ matrix.shard }}', 'path: ${{ runner.temp }}/shard.json'], 'each shard report uploaded, red or green');
   assert.ok(up > at);
+  const j = jobs.indexOf('suite:');
+  assert.deepEqual(jobs.slice(j + 1, j + 3), ['needs: [rust, shard]', 'if: always()'], 'the join waits for every shard and the Rust gate, and runs when one failed');
+  for (const os of ['windows-latest', 'ubuntu-latest']) {
+    const u = jobs.indexOf(`name: ci-times-${os}`);
+    assert.ok(u > j && jobs[u + 1] === `path: \${{ runner.temp }}/times/${os}/ci-times.json` && jobs[u - 3] === 'if: always()', `${os}: the times JSON uploaded, red or green`);
+  }
   const inp = on.map(l => l.trim()), ci = inp.indexOf('census:');
   assert.deepEqual(inp.slice(ci + 1, ci + 4).filter(l => !l.startsWith('description:')), ['type: boolean', 'default: false']);
 });
 
 // RM-26 S2 (DEC-a-651): one Rust build per job and one way to build. The parts are built through rustbin ensurePart (cached by their
 // sources, as pr.yml) before the suite, so its rustReady builds nothing; norn-code's cargo checks run in ensurePart's target dir; no
-// other cargo build; macOS builds norn-code only.
+// other cargo build; macOS builds norn-code only. ci-shards S1: the cargo checks run once per OS (`rust`); a shard restores the same bin
+// cache and its ensurePart builds only on a miss, before its suite.
 test('ci.yml: each Rust part is built once per job through ensurePart, and norn-code\'s cargo checks reuse its target dir', () => {
   const s = WF('ci.yml').split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('#')).map(l => l.trim());
-  const c = s.indexOf('path: .git/norn/rust/bin'), b = s.findIndex(l => l.startsWith("- name: Norn's Rust parts")), at = s.indexOf('- name: suite (fails only on a red not in tests/KNOWN-REDS.txt)');
-  assert.ok(c > 0 && s[c - 2] === '- uses: actions/cache@v4' && s[c + 1] === "key: rust-hook-code-jobguard-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/hook-rs/**', '!engine/hook-rs/target/**', 'engine/code-rs/**', '!engine/code-rs/target/**', 'engine/jobguard-rs/**', '!engine/jobguard-rs/target/**') }}", 'the store\'s bin/ cached by the parts\' sources');
-  assert.ok(s.indexOf('- uses: actions/setup-node@v4') < b && s[s.indexOf('- uses: actions/setup-node@v4') + 1] === 'with:', 'node on every leg (ensurePart is Node), before the build');
-  assert.ok(b > c && b < at, 'the build step runs after the cache restore, before the suite');
-  assert.deepEqual(s.slice(b + 1, b + 5), ['env:', "PARTS: ${{ matrix.code_rs_only && 'code' || 'hook code jobguard' }}", 'shell: bash', 'run: |']);
-  const body = s.slice(b + 5, s.findIndex((l, k) => k > b && l.startsWith('- ') && !l.startsWith('- name: Norn')));
-  assert.ok(body.includes('import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";') && body.some(l => /ensurePart\(p, /.test(l)) && body.some(l => l.includes('process.exit(1)')), 'Norn\'s part build; a part that cannot be had fails the step');
-  const tgt = body.indexOf('export CARGO_TARGET_DIR="$(node --input-type=module -e \'import { targetOf } from "./engine/lib/rustbin.mjs"; console.log(targetOf("code"))\')"');
-  assert.ok(tgt > 0 && body.slice(tgt + 1).join('\n') === ['cd engine/code-rs', 'cargo test --locked', 'cargo fmt --check', 'cargo clippy --locked --all-targets -- -D warnings'].join('\n'), 'the cargo checks in ensurePart\'s target dir');
+  const job = n => { const i = s.indexOf(`${n}:`), j = s.findIndex((l, k) => k > i && /^(rust|shard|suite):$/.test(l)); return s.slice(i + 1, j < 0 ? undefined : j); };
+  const key = "key: rust-hook-code-jobguard-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/hook-rs/**', '!engine/hook-rs/target/**', 'engine/code-rs/**', '!engine/code-rs/target/**', 'engine/jobguard-rs/**', '!engine/jobguard-rs/target/**') }}";
+  for (const [n, parts, check] of [['rust', "PARTS: ${{ matrix.os == 'macos-latest' && 'code' || 'hook code jobguard' }}", null],
+    ['shard', 'PARTS: hook code jobguard', '- name: suite shard (fails only on a red not in tests/KNOWN-REDS.txt)']]) {
+    const j = job(n), c = j.indexOf('path: .git/norn/rust/bin'), b = j.findIndex(l => l.startsWith("- name: Norn's Rust parts")), at = check ? j.indexOf(check) : Infinity;
+    assert.ok(c > 0 && j[c - 2] === '- uses: actions/cache@v4' && j[c + 1] === key, `${n}: the store's bin/ cached by the parts' sources`);
+    assert.ok(j.indexOf('- uses: actions/setup-node@v4') < b && j[j.indexOf('- uses: actions/setup-node@v4') + 1] === 'with:', `${n}: node (ensurePart is Node), before the build`);
+    assert.ok(b > c && b < at, `${n}: the build step runs after the cache restore, before the suite`);
+    assert.deepEqual(j.slice(b + 1, b + 5), ['env:', parts, 'shell: bash', 'run: |'], n);
+    const e = j.findIndex((l, k) => k > b && l.startsWith('- ')), body = j.slice(b + 5, e < 0 ? undefined : e);
+    assert.ok(body.includes('import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";') && body.some(l => /ensurePart\(p, /.test(l)) && body.some(l => l.includes('process.exit(1)')), `${n}: Norn's part build; a part that cannot be had fails the step`);
+    const tgt = body.indexOf('export CARGO_TARGET_DIR="$(node --input-type=module -e \'import { targetOf } from "./engine/lib/rustbin.mjs"; console.log(targetOf("code"))\')"');
+    if (n === 'rust') assert.ok(tgt > 0 && body.slice(tgt + 1).join('\n') === ['cd engine/code-rs', 'cargo test --locked', 'cargo fmt --check', 'cargo clippy --locked --all-targets -- -D warnings'].join('\n'), 'the cargo checks in ensurePart\'s target dir');
+    else assert.ok(tgt < 0 && !body.some(l => /^cargo (test|fmt|clippy)/.test(l)), 'a shard runs no cargo check: the gate runs once per OS');
+  }
   assert.ok(!s.some(l => /cargo build/.test(l)), 'no second way to build');
 });
 
-test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --changed --max all run as three side-by-side Linux jobs; no full suite', () => {
+// ci-shards S1: the tests check is plan (the pick, sized), shard (1 or 3, each its share) and tests (the join): slop and smoke wait for nothing.
+test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --changed --max all (planned, sharded, joined) side by side on Linux; no full suite', () => {
   const t = WF('pr.yml');
   assert.ok(!t.includes('\t'), 'tabs in YAML');
   assert.deepEqual(block(t, 'on').map(l => l.trim()), ['pull_request:']);
   assert.deepEqual(block(t, 'permissions').map(l => l.trim()), ['contents: read']);
   assert.deepEqual(block(t, 'concurrency').map(l => l.trim()), ['group: pr-${{ github.ref }}', 'cancel-in-progress: true']);
   const jobs = block(t, 'jobs'), names = jobs.filter(l => /^ {2}\S/.test(l)).map(l => l.trim());
-  assert.deepEqual(names, ['slop:', 'smoke:', 'tests:']);
-  assert.doesNotMatch(t, /needs:/, 'the three jobs run side by side');
-  assert.equal(jobs.filter(l => l.trim() === 'runs-on: ubuntu-latest').length, 3);
+  assert.deepEqual(names, ['slop:', 'smoke:', 'plan:', 'shard:', 'tests:']);
+  assert.deepEqual(jobs.map(l => l.trim()).filter(l => l.startsWith('needs:')), ['needs: plan', 'needs: [plan, shard]'], 'slop and smoke start at once; the shards wait for the plan, the join for them');
+  assert.equal(jobs.filter(l => l.trim() === 'runs-on: ubuntu-latest').length, 5);
   const runs = jobs.map(l => l.trim()).filter(l => l.startsWith('run: '));
   assert.deepEqual(runs.filter(l => /norn\.mjs|ci-suite/.test(l)), ['run: node engine/bin/norn.mjs smoke',
-    'run: node engine/bin/ci-suite.mjs --changed "origin/${{ github.base_ref }}" --max all --concurrency 4'], 'DEC-a-713: every importer of a changed file runs (no cap of 20)');
-  const tj = jobs.slice(jobs.findIndex(l => l.trim() === 'tests:')).map(l => l.trim());
-  assert.equal(tj.find(l => l.startsWith('timeout-minutes:')), 'timeout-minutes: 20', 'tests: room for a hub diff (nearly the whole suite)');
+    'run: node engine/bin/ci-suite.mjs --changed "${{ needs.plan.outputs.base }}" --max all --concurrency 4 --shard "${{ matrix.shard }}/${{ needs.plan.outputs.shards }}" --json "$RUNNER_TEMP/shard.json"',
+    'run: node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-*/shard.json" --shards "${{ needs.plan.outputs.shards }}"'], 'DEC-a-713: every importer of a changed file runs (no cap of 20)');
+  assert.ok(jobs.some(l => l.trim() === `node engine/bin/ci-suite.mjs --changed "$base" --max all --plan | tee /dev/stderr | grep -E '^(files|shards|matrix)=' >> "$GITHUB_OUTPUT"`), 'the plan: the same pick, sized');
+  const tj = jobs.slice(jobs.findIndex(l => l.trim() === 'shard:')).map(l => l.trim());
+  assert.equal(tj.find(l => l.startsWith('timeout-minutes:')), 'timeout-minutes: 20', 'shard: room for a hub diff (nearly the whole suite)');
   // slop (d3afd1fe): a `run: |` block - the PR head's diff from its merge base with the target, --ci (no machine-only rules)
   const s = jobs.map(l => l.trim()), at = s.indexOf('- name: slop check of the PR\'s diff from its merge base');
   assert.deepEqual(s.slice(at + 1, at + 7), ['env:', 'META_ROOT: ${{ runner.temp }}/norn', 'shell: bash', 'run: |', 'base=$(git merge-base "origin/${{ github.base_ref }}" HEAD)',
     'node engine/bin/norn.mjs slop check --ci --diff "$base..HEAD"']);
   assert.ok(jobs.some(l => l.trim() === 'ref: ${{ github.event.pull_request.head.sha }}'), 'slop checks out the PR head');
-  assert.equal(jobs.filter(l => l.trim() === 'fetch-depth: 0').length, 2, 'slop and tests diff against the base: full history');
+  assert.equal(jobs.filter(l => l.trim() === 'fetch-depth: 0').length, 3, 'slop, plan and shard diff against the base: full history');
   const code = t.split(/\r?\n/).filter(l => !l.trim().startsWith('#')).join('\n');
   assert.doesNotMatch(code, /retry|retries|continue-on-error/i, 'never retries');
 });
@@ -115,12 +135,12 @@ test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --cha
 // Norn's own part build (rustbin ensurePart), never skipped; smoke shares the step pattern for both parts, and so does tests
 // (NORN-CI-TESTS-PARTS: its pick can hold the graph tests, slop-lang / slop-kinds, red without norn-code). The cache is keyed by the
 // parts' sources (target/ left out), so a PR that does not touch Rust builds nothing.
-test('pr.yml: slop, smoke and tests build their Rust parts through ensurePart before their check, cached by the parts\' sources', () => {
+test('pr.yml: slop, smoke and the test shards build their Rust parts through ensurePart before their check, cached by the parts\' sources', () => {
   const lines = WF('pr.yml').split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('#')).map(l => l.trim());
-  const job = n => { const i = lines.indexOf(`${n}:`), j = lines.findIndex((l, k) => k > i && /^(slop|smoke|tests):$/.test(l)); return lines.slice(i + 1, j < 0 ? undefined : j); };
+  const job = n => { const i = lines.indexOf(`${n}:`), j = lines.findIndex((l, k) => k > i && /^(slop|smoke|plan|shard|tests):$/.test(l)); return lines.slice(i + 1, j < 0 ? undefined : j); };
   const key = parts => `key: rust-${parts.join('-')}-\${{ runner.os }}-\${{ runner.arch }}-\${{ hashFiles(${parts.map(p => `'engine/${p}-rs/**', '!engine/${p}-rs/target/**'`).join(', ')}) }}`;
   for (const [n, parts, check] of [['slop', ['code'], "- name: slop check of the PR's diff from its merge base"], ['smoke', ['hook', 'code', 'jobguard'], '- name: norn smoke'],
-    ['tests', ['hook', 'code', 'jobguard'], '- name: the tests of the changed files (fails only on a red not in tests/KNOWN-REDS.txt)']]) {
+    ['shard', ['hook', 'code', 'jobguard'], "- name: the tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)"]]) {
     const s = job(n), c = s.indexOf('path: .git/norn/rust/bin'), b = s.findIndex(l => l.startsWith("- name: Norn's Rust parts")), at = s.indexOf(check);
     assert.ok(c > 0 && s[c - 2] === '- uses: actions/cache@v4' && s[c + 1] === key(parts), `${n}: the store's bin/ cached by the parts' sources`);
     assert.ok(b > c && b < at, `${n}: the build step runs after the cache restore, before the check`);

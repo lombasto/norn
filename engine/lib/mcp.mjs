@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { asksOwner } from './qshown.mjs';
+import { unanswered } from './qthread.mjs';
 import { record, loadState, kindOfId, kindNamed, RecordError, KINDS, holdOf, laneId, laneName, idNum, NID } from './records.mjs';
 import { ConfigError, metaRoot, fwd, loadMachine, loadProject, expandVars } from './config.mjs';
 import { genAfterPolicy, projectNew, SetupError } from './setup.mjs';
@@ -18,7 +19,7 @@ import { renderDigest } from './views.mjs';
 import { formatInstructions } from './instructions.mjs';
 import { formatPlan } from './plan.mjs';
 import { checkMail, sendMail, ackMail, formatMail, mailRole } from './mail.mjs';
-import { tierOf, promptTier, cliPlan, ownerSaid, emit, requestApproval, showRoots, insideRoots, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN } from './chatact.mjs';
+import { tierOf, promptTier, reachRefusal, chatDir, cliPlan, ownerSaid, emit, requestApproval, showRoots, insideRoots, ActError, APPROVAL_MS, CLI_ALLOWED, HOLD_MIN } from './chatact.mjs';
 import { readThread } from './chat.mjs';
 import { splitRepo, projectHome } from './monorepo.mjs';
 import { dupOf, dupMessage } from './dupdirs.mjs';
@@ -90,9 +91,12 @@ export const order = (a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b
 // with a project's lane hooks (h = laneHooks(state), stateDir = its state dir) a parked lane whose work shipped or that has no branch left,
 // an unreviewed run of a shipped lane, and a lane ended by a drop, ask nothing (lifecycle.mjs laneAsksOwner). v = the view the item is from: a
 // question answered here and waiting for its home asks nothing (qshown.mjs asksOwner); no view only where none exists (a solo dir has no waits).
+// inbox-thread S4: an owner message in a question's thread that no reply has followed (qthread.mjs unanswered - the rule the gate's wake and
+// the Inbox's `waiting` count read) is OWNER_WROTE, before the home wait: it is the owner's words to the controller, not a pick on this home.
+export const OWNER_WROTE = 'owner wrote: reply in the thread';
 export function controllerTodo(i, h = null, stateDir = null, v = null) {
   const asks = (lane, o) => !h || laneAsksOwner(h, lane(), o);
-  if (i.kind === 'question') return i.state === 'answered' ? 'answered, not applied' : asksOwner(v, i) ? 'open question' : null;
+  if (i.kind === 'question') return unanswered(i).length ? OWNER_WROTE : i.state === 'answered' ? 'answered, not applied' : asksOwner(v, i) ? 'open question' : null;
   if (i.kind === 'lane' && i.state === 'parked') return asks(() => laneName(i.id, stateDir), { parked: true, rec: i }) ? 'parked lane' : null;
   if (i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.kind !== 'interactive') return asks(() => i.data.lane ?? null) ? 'unreviewed run' : null;
   if (i.kind === 'run' && i.state === 'queued' && i.hold && !i.hold.cleared) return 'needs a ruling';   // META-AUTONOMY R1: the fill held it (norn requeue / stop / runs landed)
@@ -113,7 +117,7 @@ export const TOOLS = [
     schema: obj({ project: S.str('project name (optional; this server serves one project)'),
       view: S.str('status (default) | plan: up next, chains, landing next, usage forecast | instructions: the files that steer agents, ~tokens, cost today, hints (read-only) | collide: the open lanes and their collisions, each with the pick of SloppaChoppa | ledger: its last lines (checkin / controller)', { enum: ['status', 'plan', 'instructions', 'collide', 'ledger'] }),
       tail: S.int(1, 40) }), run: status },
-  { name: 'norn_inbox', profiles: CK, description: 'Items for the controller to act on (open / answered-unapplied questions, parked lanes, unreviewed runs) plus a cursor.',
+  { name: 'norn_inbox', profiles: CK, description: `Items for the controller to act on (${OWNER_WROTE}; open / answered-unapplied questions, parked lanes, unreviewed runs) plus a cursor.`,
     schema: obj({ project: S.str(), since_seq: S.int(0), since_runs_seq: S.int(0) }), run: inbox },
   { name: 'norn_records', profiles: CK, description: 'Record rows: questions, decisions, directives, lanes, runs (filter by kind / state / id / lane).',
     schema: obj({ kind: S.str('', { enum: ['question', 'decision', 'directive', 'lane', 'run', 'Q', 'DEC', 'DIR', 'L', 'RUN'] }), state: S.str(), id: S.str(), lane: S.str(), limit: S.int(1, 50) }), run: records },
@@ -125,7 +129,7 @@ export const TOOLS = [
     schema: obj({ lane: S.str(), title: S.str(), body: S.str('short markdown: a lead sentence, then bullets; ids bare (the Inbox links them), backticks only for code (a command, a path)'), options: { type: 'array', description: 'every real alternative (3-4 if they exist, never padded)', items: obj({ key: S.str(), text: S.str(), cost: S.str() }, ['key', 'text']) },
       recommend: obj({ key: S.str(), why: S.str() }, ['key', 'why']), class: S.str('', { enum: ['i', 'ii', 'iii', 'iv', 'v'] }), blocks: S.strs, source: S.str(), owner_only: S.bool }, ['lane', 'title', 'options']), run: questionAdd },
   { name: 'norn_decision_add', profiles: CK, description: 'Record a controller decision (question, choice, why, cost, source).',
-    schema: obj({ lane: S.str(), question: S.str(), choice: S.str(), why: S.str(), cost: S.str(), source: S.str(), answers: S.str('Q-n it answers (with owner_words: closes it in the same step)'), owner_words: S.str("the owner's words, verbatim (with answers)"), not_an_answer: S.bool, notify: S.bool }, ['lane', 'question', 'choice', 'why']), run: decisionAdd },
+    schema: obj({ lane: S.str(), question: S.str(), choice: S.str(), why: S.str(), cost: S.str(), source: S.str(), answers: S.str('Q-n it answers (with owner_words: closes it in the same step)'), owner_words: S.str("the owner's words, verbatim (with answers)"), reply: S.str("your reply in that Q's thread (with answers): written before the answer in the same act"), not_an_answer: S.bool, notify: S.bool }, ['lane', 'question', 'choice', 'why']), run: decisionAdd },
   { name: 'norn_record_event', profiles: CK, description: `One event on a record: ${EVENTS.join(' | ')} (role-gated by the records core).`,
     schema: obj({ id: S.str('Q-n | DEC-n | DIR-n | L:name'), event: S.str('', { enum: EVENTS }), fields: { type: 'object' } }, ['id', 'event']), run: recordEvent },
   { name: 'norn_run', profiles: CK, description: 'Start a supervised run (lane, brief, executor or work class). Error code 4 = cap full, do it later.',
@@ -627,9 +631,9 @@ const tap = (ctx, o) => requestApproval(ctx.state, { ...o, ms: ctx.approvalMs ??
 const deniedWhy = v => (v.why === 'timeout' ? 'no tap from the owner in time: denied (the owner was pinged)' : 'denied by the owner');
 async function approveTool(a, ctx) {
   // the CLI takes ONE text block holding the decision JSON (live 2.1.314: structuredContent beside it = "an invalid result")
-  const t = promptTier(a.tool_name, chatSettings(ctx).rawShell), input = a.input ?? {}, answer = d => ({ text: JSON.stringify(d) });
+  const input = a.input ?? {}, t = promptTier(a.tool_name, chatSettings(ctx).rawShell, input, chatDir(ctx.state)), answer = d => ({ text: JSON.stringify(d) });   // the chat CLI runs in <state>/chat
   if (t.decide === 'allow') return answer({ behavior: 'allow', updatedInput: input });
-  if (t.decide === 'deny') return answer({ behavior: 'deny', message: `${a.tool_name} is off in Norn's chat (tier 3: raw shell and file edits) - act through the Norn tools` });
+  if (t.decide === 'deny') return answer({ behavior: 'deny', message: t.why ?? `${a.tool_name} is off in Norn's chat (tier 3: raw shell and file edits) - act through the Norn tools` });
   const v = await tap(ctx, { title: `${a.tool_name} needs your OK`, text: clip(JSON.stringify(input), 600), tool: a.tool_name });
   return answer(v.verdict === 'approve' ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: deniedWhy(v) });
 }
@@ -639,6 +643,10 @@ function cardOf(t, a, ctx) {
   if (t.name === 'norn_pause') return a.mode ? { title: `${PAUSE_MODES[a.mode].label}: ${who}`, text: PAUSE_MODES[a.mode].says } : a.runs ? { title: `Pause ${a.runs.join(', ')} safely`, text: 'Each gets an urgent order: finish the step, commit, hand off and end. Its hand-off waits for your resume.' }
     : a.resume === 'all' ? { title: `Resume all: ${who}`, text: 'The pause is released and every paused hand-off is queued, merges first.' } : { title: `Resume ${a.resume}`, text: 'Its hand-off is queued at the front.' };
   if (t.name === 'norn_settings') return { title: `Change setting ${a.set.key}`, text: settings({ ...a, dry_run: true }, ctx).text };
+  // hand-landing H1b (critique P2): the card names the tip reviewed; the command carries it, so a newer DONE meanwhile is refused, not accepted
+  if (t.name === 'norn_cli' && a.args[0] === 'deliverables' && a.args[1] === 'accept') { const tip = a.args[a.args.indexOf('--tip') + 1];
+    return { title: `Accept ${a.args[2] ?? '?'} at ${String(tip).slice(0, 9)}`, command: 'norn ' + a.args.join(' '),
+      text: `Lands the tip you reviewed, ${tip}, on main: the merge queue merges main in, runs the gate and opens the pull request; GitHub merges it. If a newer DONE moved the tip since, this is refused: review that tip.` }; }
   if (t.name === 'norn_cli') return { title: `norn ${cliPlan(a.args, actOf(ctx)).sub}`, command: 'norn ' + a.args.join(' '),
     text: a.args[0] === 'collide' ? 'A collision remedy above the check-in cell (SPEC 4A.3): applied as the owner.' : a.args.includes('--batching') ? 'The merge-queue kill switch.' : 'Builds and gates a merge batch; its MERGE run moves main.' };
   return { title: t.name, text: clip(JSON.stringify(a), 600) };
@@ -657,7 +665,7 @@ function doneCard(t, a, r, ctx) {
 /** profile chat: tier 0 / 1 run (an act leaves its done card), tier 2 waits for the owner's tap, tier 3 is refused */
 function gated(t, a, ctx) {
   const tier = tierOf(t.name, a, actOf(ctx));
-  if (tier >= 3) bad(`${t.name} is off in the chat (tier 3)`);
+  if (tier >= 3) bad(reachRefusal(t.name, a) ?? `${t.name} is off in the chat (tier 3)`);
   if (tier < 2) {
     const r = t.run(a, ctx);
     if (typeof r?.then === 'function') return r;

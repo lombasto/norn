@@ -1,8 +1,9 @@
 # The full node suite on GitHub-hosted runners (Windows + Linux) after the merge: on a push to main and nightly. A pull request runs
 # the fast check instead (pr.yml, META-PR-FAST RM-29): slop, smoke and the tests of the files it changes.
-# engine/bin/ci-suite.mjs fails only on a red NOT listed in tests/KNOWN-REDS.txt. Before the suite, norn-hook, norn-code and
-# norn-jobguard are built once through rustbin ensurePart (cached by their sources) and norn-code (engine/code-rs, the code graph: docs/code-graph.md) is
-# gated: test, fmt and clippy with --locked in that build's target dir; macOS runs that step only, for norn-code (DEC-a-574).
+# engine/bin/ci-suite.mjs fails only on a red NOT listed in tests/KNOWN-REDS.txt. The suite runs in time-balanced shards (ci-shards S1:
+# Windows 4, ubuntu 2) and one join job, `suite`, is the run's verdict. norn-hook, norn-code and norn-jobguard are built through rustbin
+# ensurePart (cached by their sources) and norn-code (engine/code-rs, the code graph: docs/code-graph.md) is gated once per OS in `rust`:
+# test, fmt and clippy with --locked in that build's target dir; macOS runs that gate only, for norn-code (DEC-a-574).
 name: ci
 
 # A docs-only push (markdown / docs / images / html) runs no suite; the nightly runs regardless.
@@ -35,17 +36,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  suite:
+  # ci-shards S1: the Rust gate once per OS. norn-code's cargo test, fmt and clippy compile its dependencies into an uncached target dir
+  # (run 47204701738: 35 s ubuntu, 1m45 s Windows, 43 s macOS), a cost each shard would pay again; a shard needs only the release
+  # binaries, which the bin cache restores (ensurePart: "cached in 0.0 s"). On a miss (a Rust change) this job and the shards each build
+  # them and the first to finish saves the cache: a shard never waits on this job, so a Rust change costs a build per shard, not a delay.
+  rust:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
-        code_rs_only: [false]
-        include:
-          - os: macos-latest
-            code_rs_only: true
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -55,12 +56,12 @@ jobs:
         with:
           path: .git/norn/rust/bin
           key: rust-hook-code-jobguard-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/hook-rs/**', '!engine/hook-rs/target/**', 'engine/code-rs/**', '!engine/code-rs/target/**', 'engine/jobguard-rs/**', '!engine/jobguard-rs/target/**') }}
-      # RM-26 S2: the one build of each part per job is Norn's own (rustbin ensurePart, as pr.yml), so the suite's rustReady finds the
+      # RM-26 S2: the one build of each part is Norn's own (rustbin ensurePart, as pr.yml), so the suite's rustReady finds the
       # content-named binary and builds nothing; norn-code's test, fmt and clippy run in ensurePart's target dir (targetOf), so the
-      # crate's dependencies compile once per job. macOS gates norn-code only.
+      # crate's dependencies compile once per job.
       - name: Norn's Rust parts (norn-hook, norn-code, norn-jobguard) - ensurePart, then norn-code's test, fmt, clippy in its target dir
         env:
-          PARTS: ${{ matrix.code_rs_only && 'code' || 'hook code jobguard' }}
+          PARTS: ${{ matrix.os == 'macos-latest' && 'code' || 'hook code jobguard' }}
         shell: bash
         run: |
           rustup component add rustfmt clippy
@@ -77,11 +78,51 @@ jobs:
           cargo test --locked
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
+  # ci-shards S1: the node suite in time-balanced shards (ci-suite --shard K/N over tests/ci-times/<platform>.json). Run 47204701738's
+  # files at concurrency 3: Windows 4892 s = ~27 min in one job, ~7 min a shard in 4; ubuntu 1430 s = ~8 min, ~4 min a shard in 2. With a
+  # job's ~1 min start each OS lands under 10 min wall, in 6 concurrent jobs of the plan's 20. The join below expects `of` reports per OS
+  # (tests/ci-shards.test.mjs checks the two agree).
+  shard:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, shard: 1, of: 4 }
+          - { os: windows-latest, shard: 2, of: 4 }
+          - { os: windows-latest, shard: 3, of: 4 }
+          - { os: windows-latest, shard: 4, of: 4 }
+          - { os: ubuntu-latest, shard: 1, of: 2 }
+          - { os: ubuntu-latest, shard: 2, of: 2 }
+    name: shard ${{ matrix.shard }}/${{ matrix.of }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: .git/norn/rust/bin
+          key: rust-hook-code-jobguard-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/hook-rs/**', '!engine/hook-rs/target/**', 'engine/code-rs/**', '!engine/code-rs/target/**', 'engine/jobguard-rs/**', '!engine/jobguard-rs/target/**') }}
+      - name: Norn's Rust parts (norn-hook, norn-code, norn-jobguard) - ensurePart, built only on a cache miss
+        env:
+          PARTS: hook code jobguard
+        shell: bash
+        run: |
+          cargo --version
+          node --input-type=module -e '
+            import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";
+            for (const p of process.env.PARTS.split(" ")) {
+              const t0 = Date.now(), r = ensurePart(p, { err: s => console.error(s), start: () => console.log("building " + p) });
+              if (!r.ok) { console.error(r.why); process.exit(1); }
+              console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
+            }'
       # Chromium's Linux SUID sandbox: the helper beside each browser (Edge's msedge-sandbox, Chrome's chrome-sandbox) must be
       # owned by root with mode 4755, else the browser aborts rather than run unsandboxed (setuid_sandbox_host.cc; "Linux SUID
       # Sandbox", https://chromium.googlesource.com/chromium/src/+/main/docs/linux/suid_sandbox_development.md). The sandbox stays on.
       - name: configure the browsers' SUID sandbox helper (Linux)
-        if: runner.os == 'Linux' && !matrix.code_rs_only
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           for b in microsoft-edge microsoft-edge-stable google-chrome google-chrome-stable chromium chromium-browser; do
@@ -93,16 +134,57 @@ jobs:
               ls -l "$dir/$h"
             done
           done
-      - name: suite (fails only on a red not in tests/KNOWN-REDS.txt)
-        if: ${{ !matrix.code_rs_only }}
+      - name: suite shard (fails only on a red not in tests/KNOWN-REDS.txt)
         shell: bash
         env:
           CENSUS: ${{ github.event_name == 'workflow_dispatch' && inputs.census && '--census' || '' }}
-        run: node engine/bin/ci-suite.mjs --json "$RUNNER_TEMP/ci-times.json" $CENSUS
-      # RM-26 S0: one time row per test file (wall_ms, cases_ms, outside_ms, cases; with the census git_procs, node_procs)
-      - name: upload the per-file times
-        if: ${{ always() && !matrix.code_rs_only }}
+        run: node engine/bin/ci-suite.mjs --shard "${{ matrix.shard }}/${{ matrix.of }}" --json "$RUNNER_TEMP/shard.json" $CENSUS
+      # the shard's report for the join: one time row per test file (wall_ms, cases_ms, outside_ms, cases; with the census git_procs,
+      # node_procs), the files picked, its reds and its exit. A shard that stopped before its end has none: the join names it missing.
+      - name: upload the shard's report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ci-times-${{ matrix.os }}
-          path: ${{ runner.temp }}/ci-times.json
+          name: shard-${{ matrix.os }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard.json
+  # ci-shards S1: the run's one verdict (the check to require). Per OS the join fails when a shard is missing (no report) or a test file
+  # ran in no shard or in two, lists every shard's listed / NEW / LEAK / HANG reds in one place and names the slowest shard; the Rust gate
+  # counts too. It uploads ci-times-<os>, every shard's time rows in one file: tests/ci-times/<platform>.json is a copy of it.
+  suite:
+    needs: [rust, shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # every report, one folder per artifact (shard-<os>-<k>/shard.json); a lost shard has none, and the join names it missing
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: ${{ runner.temp }}/shards
+      # both joins run whatever the first says, so one log lists every red of the run; the Rust gate's result counts as well
+      - name: join the shards (Windows 4, ubuntu 2) and the Rust gate
+        shell: bash
+        run: |
+          ok=0
+          node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-windows-latest-*/shard.json" --shards 4 --json "$RUNNER_TEMP/times/windows-latest/ci-times.json" || ok=1
+          node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-ubuntu-latest-*/shard.json" --shards 2 --json "$RUNNER_TEMP/times/ubuntu-latest/ci-times.json" || ok=1
+          echo "rust gate (windows, ubuntu, macos): ${{ needs.rust.result }}"
+          [ "${{ needs.rust.result }}" = success ] || ok=1
+          exit $ok
+      # RM-26 S0: one time row per test file, per OS (the artifact names of the one-job suite, so a refresh reads the same file)
+      - name: upload the Windows times
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-times-windows-latest
+          path: ${{ runner.temp }}/times/windows-latest/ci-times.json
+      - name: upload the ubuntu times
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-times-ubuntu-latest
+          path: ${{ runner.temp }}/times/ubuntu-latest/ci-times.json

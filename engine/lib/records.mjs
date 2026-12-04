@@ -13,6 +13,7 @@ import { ownerPickGuard, carriesOwnerPick, ownerWordsOf, choiceKeyOf } from './q
 import { ownerOnlyRefusal, OWNER_ONLY_EXIT } from './checkinguards.mjs';
 import { checkinBelow } from './floor.mjs';
 import { running } from './procs.mjs';
+import { unanswered, seenFresh, closingOf } from './qthread.mjs';   // unanswered: + held-reply S1, the owner's words that wait on a held lane
 
 // worker (META-GTP-MAIL): a supervised run speaking for itself (META_RUN_ID) - only mail events allow it; tick (lifecycle.mjs): the
 // tick archiving a lane by its rules - only the lane archive allows it
@@ -21,10 +22,13 @@ export const OWNER = ['owner', 'dashboard']; // the dashboard's buttons act for 
 const CK = ['controller', 'checkin'];
 const MAILERS = ['worker', ...CK];
 
+// shape: a missing or malformed value, an unknown kind / event / role - the command line's fault, so the CLI shows its usage (the flags);
+// without it a RecordError is a refusal by state, role, existence or the current options: the error alone (inbox-thread S1b, clierr.mjs)
 export class RecordError extends Error {
-  constructor(message, code = 2) { super(message); this.code = code; }
+  constructor(message, code = 2, { shape = false } = {}) { super(message); this.code = code; this.shape = shape; }
 }
 const fail = msg => { throw new RecordError(msg, 2); };
+const bad = msg => { throw new RecordError(msg, 2, { shape: true }); };
 
 // kind -> { prefix, file, initial, events: { ev: { from: [states] | null (create), to: state | null (flag), roles } } }
 export const KINDS = {
@@ -40,8 +44,16 @@ export const KINDS = {
     // ruling - the Q stays open. reply = the controller's / check-in's answer in the thread ({ text, options?, recommend?, propose? }):
     // options revises the list (shown in the thread), propose { key?, text } = a ruling from the owner's words the owner confirms with
     // one tap (an answer naming the reply's seq in `ruling`). Only an answer closes the Q (qthread.mjs reads the thread).
+    // inbox-thread S2 ("close with a comment"): a reply also stands on an answered / applied Q - the closing note, text only (a
+    // revision of a closed Q is the owner's reopen); a decision that closes the Q carries it in the same act (data.reply).
     say: { from: ['open'], to: null, roles: OWNER },
-    reply: { from: ['open'], to: null, roles: CK },
+    reply: { from: ['open', 'answered', 'applied'], to: null, roles: CK },
+    // inbox-thread S3 (one answerer): seen = "I took this message and answer it" ({ seq: the owner's waiting say, until ISO: the lease,
+    // now + policy.inbox.seen_min, SEEN_MIN when the writer gives none}). While it is fresh another writer's reply or seen on the thread
+    // is refused with exit 5 (HELD_EXIT), as a held lane's; the holder's reply ends it (qthread.mjs seenOf), the clock at `until`.
+    // S7 (the kept closed thread): the owner's seen = his read receipt ("Got it") on the reply that closed his thread on an answered /
+    // applied Q ({ seq: that reply, qthread.mjs closingOf }, no lease); it lets the Inbox move the Q to Resolved. The check is by role.
+    seen: { from: ['open', 'answered', 'applied'], to: null, roles: [...CK, ...OWNER] },
   } },
   decision: { prefix: 'DEC-', file: 'records', events: {
     create: { from: null, to: 'in-force', roles: [...CK, ...OWNER] },
@@ -126,6 +138,11 @@ export const KINDS = {
     // road-hardening S1: its merge was reverted on main { how: git | ruling, commit (the revert; required for git), why? }: it reads DONE
     // again (git ancestry still says merged: a revert removes no history). A later `done` or `merged` decides again, by order alone.
     revert: { from: ['open', 'parked'], to: null, roles: ['launcher', ...CK, ...OWNER] },
+    // hand-landing H1b (DIAG G1 option A; Bors r+ / r-): the controller's verdict on the tip it reviewed { tip (the row's done_tip), why }
+    // (why required for refuse). It counts while its tip is the tip of the last DONE (deliverables.mjs verdictOf): a refused tip never
+    // lands, an accepted one lands on a held lane (and is what merge.review = controller waits for); a new DONE ends it. Never a check-in's
+    accept: { from: ['open', 'parked'], to: null, roles: ['controller', ...OWNER] },
+    refuse: { from: ['open', 'parked'], to: null, roles: ['controller', ...OWNER] },
   } },
   // META-GTP-MAIL piece 1 (GT-PARITY-PLAN 2.7; Gas Town: mail = a bead with an assignee, internal/mail/router.go:214-225,1113-1179):
   // a message to RUN-n | lane:L | role:checkin | role:controller. Its own file (mail.jsonl), so loadState stays as is. deliver is
@@ -493,6 +510,9 @@ export async function loadStateAsync(stateDir) {
 
 // ---------- lock (exclusive create, retry 25 ms, stale after 10 s or at once when its holder pid on this host is gone) ----------
 const sleepMs = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// dash-speed S2: a sleep blocks the whole dashboard (its budget is 0); the dashboard sets `dash`, then each sleep is counted for its
+// watcher (speedwatch.mjs) and on the request whose snapshot it ran in
+export const lockSleeps = { dash: false, n: 0 };
 // NORN-LOCK-DEAD-PID: the record names its holder on this machine (host, pid, the holder's start ms); a waiter breaks it at once when
 // the host is ours and that pid runs no more (a dashboard restart left home.lock: every publish stalled 2 min on the age rule). A running
 // pid - even a reused one - waits for staleMs as before, so a live holder's lock is never broken early; another host / no pid: age only.
@@ -521,6 +541,7 @@ export function withLock(lockFile, fn, { retryMs = 25, staleMs = 10000, timeoutM
       try { text = fs.readFileSync(lockFile, 'utf8'); } catch { /* being written / removed */ }
       if (text !== null && lockBreakable(text, staleMs)) { try { fs.unlinkSync(lockFile); } catch { /* someone else broke it */ } continue; }
       if (Date.now() - t0 > timeoutMs) throw new RecordError(`lock busy: ${lockFile} (held > ${timeoutMs} ms)`, 1);
+      if (lockSleeps.dash) { lockSleeps.n++; const s = snap.getStore(); if (s) s.sleeps = (s.sleeps ?? 0) + 1; }
       sleepMs(retryMs);
     }
   }
@@ -547,20 +568,20 @@ export async function withLockAsync(lockFile, fn, { retryMs = 25, staleMs = 1000
 
 // ---------- validation ----------
 const str = (v, name, { max, req = true } = {}) => {
-  if (v === undefined || v === null || v === '') { if (req) fail(`${name} is required`); return; }
-  if (typeof v !== 'string') fail(`${name} must be a string`);
-  if (max && v.length > max) fail(`${name} is ${v.length} chars (max ${max})`);
+  if (v === undefined || v === null || v === '') { if (req) bad(`${name} is required`); return; }
+  if (typeof v !== 'string') bad(`${name} must be a string`);
+  if (max && v.length > max) bad(`${name} is ${v.length} chars (max ${max})`);
 };
 const list = (v, name, { req = false } = {}) => {
-  if (v === undefined) { if (req) fail(`${name} is required`); return; }
-  if (!Array.isArray(v)) fail(`${name} must be a list`);
-  if (req && !v.length) fail(`${name} needs at least one entry`);
+  if (v === undefined) { if (req) bad(`${name} is required`); return; }
+  if (!Array.isArray(v)) bad(`${name} must be a list`);
+  if (req && !v.length) bad(`${name} needs at least one entry`);
 };
 // RM-a-58: --paths = the repo paths a DEC / DIR governs (declinks.mjs): relative, forward slashes, never outside the repo
-const repoPaths = v => { list(v, 'paths'); for (const p of v || []) if (typeof p !== 'string' || !p || /^[\\/]|^[A-Za-z]:|\\|(^|\/)\.\.(\/|$)/.test(p)) fail(`paths: ${JSON.stringify(p)} is not a repo-relative path (forward slashes, no .. or drive)`); };
+const repoPaths = v => { list(v, 'paths'); for (const p of v || []) if (typeof p !== 'string' || !p || /^[\\/]|^[A-Za-z]:|\\|(^|\/)\.\.(\/|$)/.test(p)) bad(`paths: ${JSON.stringify(p)} is not a repo-relative path (forward slashes, no .. or drive)`); };
 const oneOf = (v, name, allowed, req = true) => {
   if (v === undefined && !req) return;
-  if (!allowed.includes(v)) fail(`${name} must be one of ${allowed.join(' | ')} (got ${JSON.stringify(v)})`);
+  if (!allowed.includes(v)) bad(`${name} must be one of ${allowed.join(' | ')} (got ${JSON.stringify(v)})`);
 };
 // `via` of an owner act: dashboard | talk | chat | cli (the owner's own terminal: norn lane new --task, META-OOTB F-1), or chat:<client> stamped by the meta MCP server from its launch args (H1).
 export const VIA_CLIENT_RE = /^chat:[a-z0-9][a-z0-9._-]{0,30}$/;
@@ -573,9 +594,9 @@ const isOwnerRecord = it => it && (it.kind === 'directive' || (it.kind === 'ques
 function validateData(kind, ev, d, target, st, by, home = null) {
   if (kind === 'waiver') {
     if (ev === 'create') {
-      str(d.rule, 'rule'); if (!/^[A-Z]+\d*[A-Z]?(?:\/[\w@:-]+)?$/.test(d.rule)) fail('rule must be a slop rule id (K2, K11A, LJ, a lint sub-rule LJ/no-console, ...)');
+      str(d.rule, 'rule'); if (!/^[A-Z]+\d*[A-Z]?(?:\/[\w@:-]+)?$/.test(d.rule)) bad('rule must be a slop rule id (K2, K11A, LJ, a lint sub-rule LJ/no-console, ...)');
       str(d.scope, 'scope', { max: 300 }); str(d.why, 'why', { max: 600 }); str(d.until, 'until', { req: false }); str(d.q, 'q', { req: false });
-      if (d.until !== undefined && !Number.isFinite(Date.parse(d.until))) fail(`until must be an ISO time (got ${JSON.stringify(d.until)})`);
+      if (d.until !== undefined && !Number.isFinite(Date.parse(d.until))) bad(`until must be an ISO time (got ${JSON.stringify(d.until)})`);
     }
     return;
   }
@@ -587,17 +608,17 @@ function validateData(kind, ev, d, target, st, by, home = null) {
     return;
   }
   if (kind === 'guard') {
-    if (ev === 'create') { str(d.run, 'run'); if (!/^RUN-/.test(d.run)) fail('run must be RUN-n'); oneOf(d.cls, 'cls', ['runaway', 'over-handoff', 'tool-spam']); str(d.why, 'why'); }
+    if (ev === 'create') { str(d.run, 'run'); if (!/^RUN-/.test(d.run)) bad('run must be RUN-n'); oneOf(d.cls, 'cls', ['runaway', 'over-handoff', 'tool-spam']); str(d.why, 'why'); }
     if (ev === 'rule') { oneOf(d.action, 'action', ['let-run', 'mail', 'stop']); str(d.why, 'why'); }
     return;
   }
-  if (kind === 'confirm') { str(d.file, 'file'); str(d.anchor, 'anchor'); if (!/^p[0-9a-f]{8}$/.test(d.anchor)) fail('anchor must be p<8 hex> (meta instructions suggest / the tab name it)'); str(d.why, 'why', { req: false }); }
+  if (kind === 'confirm') { str(d.file, 'file'); str(d.anchor, 'anchor'); if (!/^p[0-9a-f]{8}$/.test(d.anchor)) bad('anchor must be p<8 hex> (meta instructions suggest / the tab name it)'); str(d.why, 'why', { req: false }); }
   if (kind === 'question') {
     // an option: { key, text, cost?, added_by? } - added_by = the writer that added it to a question built from a source (origin)
     const opts = (v, name) => {
       list(v, name);
-      for (const o of v || []) { if (!o || typeof o.key !== 'string' || !o.key) fail('option key is required'); str(o.text, 'option text'); str(o.added_by, 'option added_by', { req: false, max: 60 }); }
-      if (new Set((v || []).map(o => o.key)).size !== (v || []).length) fail(`${name}: each option key once`);
+      for (const o of v || []) { if (!o || typeof o.key !== 'string' || !o.key) bad('option key is required'); str(o.text, 'option text'); str(o.added_by, 'option added_by', { req: false, max: 60 }); }
+      if (new Set((v || []).map(o => o.key)).size !== (v || []).length) bad(`${name}: each option key once`);
     };
     const rec = (r, keys) => {
       if (r === undefined) return;
@@ -608,23 +629,39 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       str(d.title, 'title', { max: 120 }); str(d.lane, 'lane'); str(d.body, 'body', { req: false });
       opts(d.options, 'options'); rec(d.recommend, (d.options || []).map(o => o.key));
       oneOf(d.class, 'class', ['i', 'ii', 'iii', 'iv', 'v'], false); list(d.blocks, 'blocks');
-      if (d.owner_only !== undefined && typeof d.owner_only !== 'boolean') fail('owner_only must be true or false');   // NORN-WATCH S3
+      if (d.owner_only !== undefined && typeof d.owner_only !== 'boolean') bad('owner_only must be true or false');   // NORN-WATCH S3
       if (d.origin !== undefined) {   // INBOX-REPLIES: the plan / notes / brief section the options were copied from
-        if (!d.origin || typeof d.origin !== 'object') fail('origin must be { file, section, line? }');
+        if (!d.origin || typeof d.origin !== 'object') bad('origin must be { file, section, line? }');
         str(d.origin.file, 'origin.file', { max: 400 }); str(d.origin.section, 'origin.section', { max: 200 });
-        if (d.origin.line !== undefined && !(Number.isInteger(d.origin.line) && d.origin.line > 0)) fail('origin.line must be a line number');
+        if (d.origin.line !== undefined && !(Number.isInteger(d.origin.line) && d.origin.line > 0)) bad('origin.line must be a line number');
       }
     }
     if (ev === 'say') { str(d.text, 'text', { max: 4000 }); via(d.via, ['dashboard', 'chat']); }
     if (ev === 'reply') {
       str(d.text, 'text', { max: 4000 });
-      if (d.options !== undefined) { opts(d.options, 'options'); if (!d.options.length) fail('options: a revision keeps at least one option'); }
+      const rev = ['options', 'recommend', 'propose'].filter(k => d[k] !== undefined);
+      if (target.state !== 'open' && rev.length) fail(`${target.id} is ${target.state}: a reply on it is a closing note, text only - ${rev.join(' / ')} need an open question (the owner reopens it)`);
+      if (d.options !== undefined) { opts(d.options, 'options'); if (!d.options.length) bad('options: a revision keeps at least one option'); }
       const keys = (d.options ?? target.data.options ?? []).map(o => o.key);
       rec(d.recommend, keys);
       if (d.propose !== undefined) {
         str(d.propose?.text, 'propose.text', { max: 600 });
-        if (d.propose.key !== undefined && !keys.includes(d.propose.key)) fail(`propose.key must be one of ${keys.join(' | ') || '(no options)'}`);
+        // inbox-thread S1: the refusal names the form that works for a ruling outside the options - an empty key (no new key: a key names an option)
+        if (d.propose.key !== undefined && !keys.includes(d.propose.key)) fail(`propose.key must be one of ${keys.join(' | ') || '(no options)'} (got ${JSON.stringify(d.propose.key)}), or empty for a ruling that picks no one option: --propose "|ruling"`);
       }
+    }
+    if (ev === 'seen' && OWNER.includes(by)) {   // S7: his read receipt names the closing reply still unread - a stale tap (read already, a newer reply) is refused
+      if (target.state === 'open') fail(`role ${by} may not question seen on an open question (allowed: ${CK.join(', ')}: the claim on his waiting message); the owner's seen marks the reply that closed his thread`);
+      const c = closingOf(target);
+      if (!c || c.seq !== d.seq) fail(`${target.id} #${JSON.stringify(d.seq)} is not a closing reply waiting for the owner (${c ? `that is #${c.seq}` : 'none waits'}) - nothing to mark seen`);
+      if (d.until !== undefined) bad('an owner seen is a read receipt: it takes no until');
+    } else if (ev === 'seen') {
+      if (target.state !== 'open') fail(`${target.id} is ${target.state}; a ${by}'s seen needs open (on a closed question only the owner marks the closing reply seen)`);
+      if (!target.history.some(h => h.seq === d.seq && h.ev === 'say')) fail(`seq ${JSON.stringify(d.seq)} is not an owner message in ${target.id}'s thread`);
+      const r = unanswered(target).some(x => x.seq === d.seq) ? null : target.history.find(h => h.seq > d.seq && h.ev === 'reply');
+      if (r) fail(`${target.id} #${d.seq} already has a reply (#${r.seq} by ${r.by}${r.run ? ' ' + r.run : ''} at ${r.ts}) - read it: norn rec show ${target.id} --full`);
+      str(d.until, 'until');
+      if (!Number.isFinite(Date.parse(d.until))) bad(`until must be an ISO time (got ${JSON.stringify(d.until)})`);
     }
     if (ev === 'answer') {
       str(d.text, 'text'); via(d.via, ['dashboard', 'chat']); str(d.mapped_from, 'mapped_from', { req: false });
@@ -653,12 +690,12 @@ function validateData(kind, ev, d, target, st, by, home = null) {
   if (kind === 'decision') {
     if (ev === 'create') {
       str(d.lane, 'lane'); str(d.question, 'question'); str(d.choice, 'choice'); str(d.why, 'why');
-      if (d.answers !== undefined && kindOfId(d.answers) !== 'question') fail('answers must be a Q-n id');
+      if (d.answers !== undefined && kindOfId(d.answers) !== 'question') bad('answers must be a Q-n id');
       list(d.on_runs, 'on_runs'); repoPaths(d.paths);
       str(d.owner_words, 'owner_words', { req: false, max: 4000 });   // META-Q-RECONCILE R1
-      if (d.not_an_answer !== undefined && d.not_an_answer !== true) fail('not_an_answer must be true');
-      if (d.not_an_answer && d.answers) fail('--answers and --not-an-answer exclude each other');
-      if (d.approach_review !== undefined && !/^RM-\S+$/.test(d.approach_review)) fail('approach_review must name a roadmap item (RM-n)');   // META-CATCH S1 (stuck.mjs)
+      if (d.not_an_answer !== undefined && d.not_an_answer !== true) bad('not_an_answer must be true');
+      if (d.not_an_answer && d.answers) bad('--answers and --not-an-answer exclude each other');
+      if (d.approach_review !== undefined && !/^RM-\S+$/.test(d.approach_review)) bad('approach_review must name a roadmap item (RM-n)');   // META-CATCH S1 (stuck.mjs)
     }
     if (ev === 'notanswer') {
       if (kindOfId(d.q) !== 'question' || st.items[d.q]?.kind !== 'question') fail(`q must name an existing Q-n (got ${JSON.stringify(d.q)})`);
@@ -690,11 +727,11 @@ function validateData(kind, ev, d, target, st, by, home = null) {
     }
   }
   if (kind === 'lane') {
-    if (ev === 'create' && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(d.name || '')) fail('lane name is required ([A-Za-z0-9_.-])');
+    if (ev === 'create' && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(d.name || '')) bad('lane name is required ([A-Za-z0-9_.-])');
     if (ev === 'park') str(d.why, 'why');
     if (ev === 'claim') {
       str(d.until, 'until');
-      if (!Number.isFinite(Date.parse(d.until))) fail(`until must be an ISO time (got ${JSON.stringify(d.until)})`);
+      if (!Number.isFinite(Date.parse(d.until))) bad(`until must be an ISO time (got ${JSON.stringify(d.until)})`);
       str(d.holder, 'holder', { req: false }); str(d.why, 'why', { req: false, max: 300 });
     }
     if (ev === 'release') str(d.why, 'why', { req: false, max: 300 });
@@ -713,28 +750,32 @@ function validateData(kind, ev, d, target, st, by, home = null) {
     if (ev === 'still_open') for (const k of ['why', 'q']) str(d[k], k, { req: false, max: 600 });
     if (ev === 'revert') {
       oneOf(d.how, 'how', ['git', 'ruling']); str(d.commit, 'commit', { req: d.how === 'git', max: 64 }); str(d.why, 'why', { req: false, max: 600 });
-      if (d.commit && !/^[0-9a-f]{7,40}$/.test(d.commit)) fail(`commit ${JSON.stringify(d.commit)} is not a sha`);
+      if (d.commit && !/^[0-9a-f]{7,40}$/.test(d.commit)) bad(`commit ${JSON.stringify(d.commit)} is not a sha`);
     }
     if (ev === 'park' || ev === 'drop') { str(d.why, 'why', { max: 600 }); str(d.q, 'q', { req: false }); }
+    if (ev === 'accept' || ev === 'refuse') {
+      str(d.tip, 'tip', { max: 64 }); str(d.why, 'why', { req: ev === 'refuse', max: 600 });
+      if (!/^[0-9a-f]{40}$/.test(d.tip)) fail(`tip ${JSON.stringify(d.tip)} is not a full commit sha`);
+    }
     if (ev === 'supersede') {
       str(d.why, 'why', { max: 600 }); str(d.by, 'by');
       if (new RegExp(`^${NID('DLV')}$`).test(d.by)) {
         if (d.by === target.id) fail(`${target.id} cannot supersede itself`);
         if (!st.items[d.by]) fail(`supersede cites ${d.by}, which does not exist`);
-      } else if (!/^[0-9a-f]{7,40}$/.test(d.by)) fail(`supersede --by must be a DLV-n or a commit sha (7-40 hex), got ${JSON.stringify(d.by)}`);
+      } else if (!/^[0-9a-f]{7,40}$/.test(d.by)) bad(`supersede --by must be a DLV-n or a commit sha (7-40 hex), got ${JSON.stringify(d.by)}`);
     }
   }
   if (kind === 'mail') {
     if (ev === 'create') {
       str(d.subject, 'subject', { max: 120 }); str(d.from, 'from'); str(d.to, 'to');
-      if (!MAIL_TO_RE.test(d.to)) fail(`to must be RUN-n | lane:<name> | role:checkin | role:controller, each with an optional home (RUN-b-n, lane:b/x, role:checkin@b) (got ${JSON.stringify(d.to)})`);
-      if ((d.body === undefined) === (d.body_file === undefined)) fail('give exactly one of body (<= 2 KB) or body_file');
+      if (!MAIL_TO_RE.test(d.to)) bad(`to must be RUN-n | lane:<name> | role:checkin | role:controller, each with an optional home (RUN-b-n, lane:b/x, role:checkin@b) (got ${JSON.stringify(d.to)})`);
+      if ((d.body === undefined) === (d.body_file === undefined)) bad('give exactly one of body (<= 2 KB) or body_file');
       if (d.body !== undefined) {
         str(d.body, 'body');
         const n = Buffer.byteLength(d.body, 'utf8');
-        if (n > MAIL_BODY_MAX) fail(`body is ${n} bytes: at most 2 KB (${MAIL_BODY_MAX}) - put a longer message in a body_file`);
+        if (n > MAIL_BODY_MAX) bad(`body is ${n} bytes: at most 2 KB (${MAIL_BODY_MAX}) - put a longer message in a body_file`);
       } else str(d.body_file, 'body_file', { max: 400 });
-      if (d.urgent !== undefined && typeof d.urgent !== 'boolean') fail('urgent must be true or false');
+      if (d.urgent !== undefined && typeof d.urgent !== 'boolean') bad('urgent must be true or false');
       if (by !== 'worker' && by !== 'migration' && d.from !== roleAddrIn(by, home?.id)) fail(`from must be ${roleAddrIn(by, home?.id)} (a ${by} sends as itself)`);
     }
     if (ev === 'deliver') { str(d.run, 'run', { req: false }); oneOf(d.via, 'via', MAIL_VIA); }   // no run = the controller's session (role:controller)
@@ -746,19 +787,19 @@ function validateData(kind, ev, d, target, st, by, home = null) {
     if (ev === 'start' || ev === 'queue') oneOf(d.priority, 'priority', PRIORITIES, false);
     if (ev === 'start' || ev === 'queue') oneOf(d.kind, 'kind', ['worker', 'codex', 'cli', 'checkin', 'talk', 'interactive', 'fake', 'provider', 'audit']);
     if ((ev === 'start' || ev === 'queue') && d.after !== undefined && !(Array.isArray(d.after) && d.after.every(c => c && ['kind', 'id', 'state'].every(k => typeof c[k] === 'string'))))
-      fail('after must be a list of {kind, id, state}');
+      bad('after must be a list of {kind, id, state}');
     if ((ev === 'start' || ev === 'queue') && d.inputs !== undefined) list(d.inputs, 'inputs');
     if (ev === 'end') { oneOf(d.outcome, 'outcome', ['done', 'stopped', 'handoff', 'no-result', 'crash', 'limit', 'auth', 'nudged', ...(target?.data?.kind === 'interactive' ? ['ended'] : []),...(by === 'migration' ? ['legacy'] : [])]); if (d.exit !== null && !Number.isInteger(d.exit)) fail('exit must be an integer or null'); }
     if (ev === 'review') list(d.refs, 'refs');
-    if (ev === 'resume' && !d.next === !d.refused) fail('resume needs exactly one of next / refused');
+    if (ev === 'resume' && !d.next === !d.refused) bad('resume needs exactly one of next / refused');
     if (ev === 'fill') str(d.next, 'next');
     // META-AUTONOMY R1 + OVERVIEW-TRUTH (6a): every withdraw names its reason (21 queue entries were dropped with none recorded)
     if (ev === 'withdraw') str(d.why, 'why');
-    if (ev === 'rewire') { str(d.why, 'why'); if (!(Array.isArray(d.after) && d.after.every(c => c && ['kind', 'id', 'state'].every(k => typeof c[k] === 'string')))) fail('after must be a list of {kind, id, state}'); }
+    if (ev === 'rewire') { str(d.why, 'why'); if (!(Array.isArray(d.after) && d.after.every(c => c && ['kind', 'id', 'state'].every(k => typeof c[k] === 'string')))) bad('after must be a list of {kind, id, state}'); }
     if (ev === 'hold' && !d.cleared) str(d.why, 'why');
     if (ev === 'landed') { str(d.why, 'why'); str(d.sha, 'sha', { req: false }); }
     if (ev === 'drop') { str(d.why, 'why'); list(d.refs, 'refs'); if (target?.end?.outcome === 'done') fail(`${target.id} ended DONE: finished work is not given up by a run drop (drop its deliverable instead)`); }
-    if (ev === 'base' && !/^[0-9a-f]{7,40}$/.test(String(d.base ?? ''))) fail('base must be a commit sha');
+    if (ev === 'base' && !/^[0-9a-f]{7,40}$/.test(String(d.base ?? ''))) bad('base must be a commit sha');
     if (ev === 'resume' && target.resume) fail(`${target.id} already has a resume verdict`);
   }
 }
@@ -766,8 +807,8 @@ function validateData(kind, ev, d, target, st, by, home = null) {
 // META-ROADMAP S1 (SPEC sec. 1): roadmap structure rules. Status / phase are derived, never typed; a link is a kind:id term; a theme
 // sits at the root, an item under an open theme or item (never under itself); `after` names a sibling (null = first).
 function validateItem(ev, d, target, st, by) {
-  for (const k of ['status', 'phase', 'progress']) if (k in d) fail(`${k} is derived from the item's links, never typed (SPEC sec. 2)`);
-  const links = v => { list(v, 'links'); for (const x of v || []) if (typeof x !== 'string' || !ITEM_LINK_RE.test(x)) fail(`link ${JSON.stringify(x)}: want dir: | dec: | q: | lane: | run: | dlv: | branch: | sha: | doc: <id>`); };
+  for (const k of ['status', 'phase', 'progress']) if (k in d) bad(`${k} is derived from the item's links, never typed (SPEC sec. 2)`);
+  const links = v => { list(v, 'links'); for (const x of v || []) if (typeof x !== 'string' || !ITEM_LINK_RE.test(x)) bad(`link ${JSON.stringify(x)}: want dir: | dec: | q: | lane: | run: | dlv: | branch: | sha: | doc: <id>`); };
   const node = (id, name) => {
     const it = st.items[id];
     if (!it || it.kind !== 'item') fail(`${name} ${id} does not exist`);
@@ -775,9 +816,9 @@ function validateItem(ev, d, target, st, by) {
     return it;
   };
   const place = (kind, parent, after, self) => {
-    if (kind === 'theme') { if (parent !== null && parent !== undefined) fail('a theme sits at the root: no parent'); }
+    if (kind === 'theme') { if (parent !== null && parent !== undefined) bad('a theme sits at the root: no parent'); }
     else {
-      if (!parent) fail('an item needs a parent (a theme or an item)');
+      if (!parent) bad('an item needs a parent (a theme or an item)');
       node(parent, 'parent');
       for (let p = parent, n = 0; p && n < 1000; p = itemParent(st.items[p] || { history: [], data: {} }), n++) if (p === self) fail(`${self} cannot move under itself`);
     }
@@ -795,7 +836,7 @@ function validateItem(ev, d, target, st, by) {
     place(d.kind, d.parent, d.after, null);
   }
   if (ev === 'edit') {
-    if (!['title', 'note', 'horizon', 'stages', 'caveat', 'proof', 'views'].some(k => k in d)) fail('edit needs one of title, note, horizon, stages, caveat, proof, views');
+    if (!['title', 'note', 'horizon', 'stages', 'caveat', 'proof', 'views'].some(k => k in d)) bad('edit needs one of title, note, horizon, stages, caveat, proof, views');
     if ('title' in d) str(d.title, 'title', { max: 200 });
     if ('note' in d) str(d.note, 'note', { max: 4000, req: false });
     if ('horizon' in d && d.horizon !== null) oneOf(d.horizon, 'horizon', HORIZONS);
@@ -805,38 +846,38 @@ function validateItem(ev, d, target, st, by) {
     if ('proof' in d && d.proof !== null) oneOf(d.proof, 'proof', ['look']);
     if ('views' in d) { list(d.views, 'views'); for (const x of d.views || []) str(x, 'view', { max: 80 }); }
     const proof = 'proof' in d ? d.proof : itemProof(target), views = 'views' in d ? d.views : itemViews(target);
-    if (proof === 'look' && !(views || []).length) fail('a look item names its views (--views "a,b")');
+    if (proof === 'look' && !(views || []).length) bad('a look item names its views (--views "a,b")');
   }
   if (ev === 'verdict') {
     oneOf(d.verdict, 'verdict', ['pass', 'fail']); str(d.image, 'image', { max: 600 });
     if (itemProof(target) !== 'look') fail(`${target.id} is not a look item (norn road edit ${target.id} --proof look --views ..)`);
   }
   if (ev === 'move') {
-    if (!('parent' in d) && !('after' in d)) fail('move needs a parent and / or after');
-    if (d.ref !== undefined && !/^(DEC|DIR)-/.test(d.ref)) fail('ref must be a DEC-n or DIR-n (the ruling the reorder follows)');
+    if (!('parent' in d) && !('after' in d)) bad('move needs a parent and / or after');
+    if (d.ref !== undefined && !/^(DEC|DIR)-/.test(d.ref)) bad('ref must be a DEC-n or DIR-n (the ruling the reorder follows)');
     place(target.data.kind, 'parent' in d ? d.parent : itemParent(target), d.after, target.id);
   }
   if (ev === 'link' || ev === 'unlink') {
-    links(d.links); if (!d.links?.length) fail('links: at least one');
+    links(d.links); if (!d.links?.length) bad('links: at least one');
     if (ev === 'unlink') { const cur = itemLinks(target); for (const x of d.links) if (!cur.includes(x)) fail(`${x} is not linked to ${target.id}`); }
   }
-  if (ev === 'drop') { str(d.why, 'why', { max: 600 }); if (typeof d.ref !== 'string' || !/^(DEC|DIR)-/.test(d.ref)) fail('drop needs ref: the DEC-n or DIR-n that rules it'); }
+  if (ev === 'drop') { str(d.why, 'why', { max: 600 }); if (typeof d.ref !== 'string' || !/^(DEC|DIR)-/.test(d.ref)) bad('drop needs ref: the DEC-n or DIR-n that rules it'); }
   if (ev === 'reopen') str(d.why, 'why', { max: 600 });
 }
 
 // META-ADOPT A1 (SPEC sec. 4): the proposal events. decide names a part of the latest draft and the part sha that was seen.
 const SHA_RE = /^[0-9a-f]{64}$/;
 function validateProposal(ev, d, target, st) {
-  const sha = (v, name) => { if (typeof v !== 'string' || !SHA_RE.test(v)) fail(`${name} must be a sha256 (64 hex)`); };
+  const sha = (v, name) => { if (typeof v !== 'string' || !SHA_RE.test(v)) bad(`${name} must be a sha256 (64 hex)`); };
   if (ev === 'create') {
     const open = Object.values(st.items).find(i => i.kind === 'proposal' && i.state === 'open');
     if (open) fail(`${open.id} is open: one open proposal per project (draft it again, or close it)`);
     str(d.facts, 'facts'); sha(d.sha, 'sha'); oneOf(d.path, 'path', ['new', 'adopt']); str(d.why, 'why', { max: 600 });
   }
-  if (ev === 'answer' && (!d.answers || typeof d.answers !== 'object' || Array.isArray(d.answers))) fail('answers must be an object');
+  if (ev === 'answer' && (!d.answers || typeof d.answers !== 'object' || Array.isArray(d.answers))) bad('answers must be an object');
   if (ev === 'draft') {
     str(d.file, 'file'); sha(d.sha, 'sha'); str(d.source, 'source'); list(d.parts, 'parts', { req: true });
-    for (const p of d.parts) { str(p?.id, 'part id'); str(p.type, 'part type'); sha(p.sha, `part ${p.id} sha`); if (!Number.isInteger(p.lines)) fail(`part ${p.id} lines must be a count`); }
+    for (const p of d.parts) { str(p?.id, 'part id'); str(p.type, 'part type'); sha(p.sha, `part ${p.id} sha`); if (!Number.isInteger(p.lines)) bad(`part ${p.id} lines must be a count`); }
   }
   if (ev === 'decide') {
     const draft = [...target.history].reverse().find(h => h.ev === 'draft');
@@ -845,7 +886,7 @@ function validateProposal(ev, d, target, st) {
     if (!draft.data.parts.some(p => p.id === d.part)) fail(`${target.id} has no part ${d.part} (${draft.data.parts.map(p => p.id).join(' | ')})`);
     oneOf(d.verdict, 'verdict', ['approve', 'skip']); list(d.off, 'off'); sha(d.sha, 'sha');
   }
-  if (ev === 'apply') { list(d.parts, 'parts'); if (d.complete !== undefined && typeof d.complete !== 'boolean') fail('complete must be true or false'); }
+  if (ev === 'apply') { list(d.parts, 'parts'); if (d.complete !== undefined && typeof d.complete !== 'boolean') bad('complete must be true or false'); }
   if (ev === 'close') str(d.why, 'why', { max: 600 });
 }
 
@@ -866,6 +907,24 @@ export const holdWho = h => (h.holder === 'chat' ? 'the controller chat' : h.hol
 export const hhmm = t => new Date(Date.parse(t)).toISOString().slice(11, 16) + 'Z';
 export const holdMessage = h => `${h.id} is held by ${holdWho(h)} until ${hhmm(h.until)}${h.why ? ` (${h.why})` : ''} - a check-in skips a held lane `
   + '(exit 5) and leaves it to the holder; to reach the holder: norn mail send --to role:controller';
+/** held-reply S1 (DIR-b-39): the live hold on a record's lane (its data.lane as typed: this home's x, another's b/x) | null.
+ * bare = the home of an id without one (home.json bare_home) */
+export const holdOnLane = (items, it, now = Date.now(), bare = null) =>
+  (typeof it?.data?.lane === 'string' ? holdOf(items[laneIdIn(it.data.lane, homeOfId(it.id, bare))], now) : null);
+/** held-reply S1: every open question whose owner's typed words wait while its lane is held - a check-in skips a held lane, so only
+ * its holder answers: { id, lane, who, until, since = the oldest waiting message, min = minutes it waits }, oldest first */
+export const heldReplies = (items, now = Date.now(), bare = null) => Object.values(items).filter(i => i.kind === 'question' && i.state === 'open')
+  .map(q => { const w = unanswered(q), h = w.length ? holdOnLane(items, q, now, bare) : null;
+    return h && { id: q.id, lane: q.data.lane, who: holdWho(h), until: h.until, since: w[0].ts, min: Math.max(0, Math.floor((now - Date.parse(w[0].ts)) / 60000)) }; })
+  .filter(Boolean).sort((a, b) => a.since.localeCompare(b.since));
+/** the line of one held reply for its holder (STATUS.md, the digest): question id, lane, who holds it, minutes waiting, the command */
+export const heldReplyLine = r => `- ${r.id} HELD REPLY ${r.lane}: held by ${r.who} until ${hhmm(r.until)}; the owner's words wait ${r.min} min - a check-in skips a `
+  + `held lane, so the holder replies: META rec reply ${r.id} --text T`;
+// inbox-thread S3: the seen lease (policy.inbox.seen_min's default) and the refusal of a second answerer, worded like a held lane's
+export const SEEN_MIN = 10;
+const seenWho = s => (s.who === 'controller' ? 'the controller' : `a check-in${s.run ? ` (${s.run})` : ''}`);
+export const seenMessage = (id, s) => `${id}: the owner's message #${s.of} was seen by ${seenWho(s)} at ${hhmm(s.ts)}; it is theirs to answer until `
+  + `${hhmm(s.until)} - one answerer per message (exit 5): leave it, or reach them: norn mail send --to role:${s.who}`;
 // the lane an event writes on: the LANE itself, the record's lane field, or the target record's
 function laneOfEvent(e, st, home) {
   if (e.kind === 'lane') return e.id ? laneNameIn(e.id, home) : e.data?.name ?? null;
@@ -904,12 +963,12 @@ function reviewerDecision(st, kind, ev, by, data, run, runOf) {
 const liveRunForLane = (r, id, home) => r?.kind === 'run' && r.data?.lane && ['queued', 'claimed', 'running'].includes(r.state) && laneIdIn(r.data.lane, home) === id;
 function check(st, { kind, ev, id, by, data = {} }, { pfx = null, home = null, run = null, runOf = () => null } = {}) {
   const k = KINDS[kind];
-  if (!k) fail(`unknown kind ${JSON.stringify(kind)} (question | decision | directive | lane | run | mail)`);
+  if (!k) bad(`unknown kind ${JSON.stringify(kind)} (question | decision | directive | lane | run | mail)`);
   const def = k.events[ev];
-  if (!def) fail(`unknown event ${kind} ${JSON.stringify(ev)} (${Object.keys(k.events).join(' | ')})`);
-  if (!ROLES.includes(by)) fail(`unknown role ${JSON.stringify(by)} (${ROLES.join(' | ')})`);
+  if (!def) bad(`unknown event ${kind} ${JSON.stringify(ev)} (${Object.keys(k.events).join(' | ')})`);
+  if (!ROLES.includes(by)) bad(`unknown role ${JSON.stringify(by)} (${ROLES.join(' | ')})`);
   if (by !== 'migration' && !def.roles.includes(by) && !reviewerDecision(st, kind, ev, by, data, run, runOf)) fail(`role ${by} may not ${kind} ${ev} (allowed: ${def.roles.join(', ')})`);
-  if (data === null || typeof data !== 'object' || Array.isArray(data)) fail('data must be an object');
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) bad('data must be an object');
   let target = null;
   if (def.from === null) {
     if (kind === 'lane') {
@@ -918,7 +977,7 @@ function check(st, { kind, ev, id, by, data = {} }, { pfx = null, home = null, r
       if (st.items[id]) fail(`${id} already exists`);
     } else id = k.prefix + (pfx ? pfx + '-' : '') + nextNum(st, kind, home);
   } else {
-    if (kindOfId(id) !== kind) fail(`${JSON.stringify(id)} is not a ${kind} id`);
+    if (kindOfId(id) !== kind) bad(`${JSON.stringify(id)} is not a ${kind} id`);
     target = st.items[id];
     if (!target) fail(`${id} does not exist`);
     if (!def.from.includes(target.state)) fail(`${id} is ${target.state}; ${ev} needs ${def.from.join(' | ')}${firstWriter(kind, target)}`);
@@ -1119,10 +1178,10 @@ export async function recordAsync(stateDir, evIn, opts = {}) {
 }
 function recordCtx(stateDir, evIn, opts) {
   const many = Array.isArray(evIn), evs = many ? evIn : [evIn];   // an array = one all-or-nothing batch of one kind (S3 --each)
-  if (!evs.length) fail('no events');
+  if (!evs.length) bad('no events');
   const kind = evs[0].kind;
-  if (evs.some(e => e.kind !== kind)) fail('a batch holds one record kind');
-  if (!KINDS[kind]) fail(`unknown kind ${JSON.stringify(kind)} (question | decision | directive | lane | run | mail)`);
+  if (evs.some(e => e.kind !== kind)) bad('a batch holds one record kind');
+  if (!KINDS[kind]) bad(`unknown kind ${JSON.stringify(kind)} (question | decision | directive | lane | run | mail)`);
   if (snap.getStore()) { snap.getStore().folds.delete(stateDir); forget(recordsFile(stateDir, kind)); }   // META-DASH-ASYNC R1: a write inside a request: its snapshot reads again
   const file = recordsFile(stateDir, kind);
   const lock = file.replace(/\.jsonl$/, '.lock');
@@ -1161,7 +1220,11 @@ function recordCtx(stateDir, evIn, opts) {
       // SPEC 3.8: each home's check-ins (and controller) act only on its own lanes
       const ln = home && CK.includes(e.by) ? laneOfEvent(e, st, home.id) : null, lh = ln ? homePart(ln) : null;
       if (lh && lh !== home.id) fail(`L:${ln} belongs to home ${lh}: a ${e.by} acts only on the lanes of its own home (${home.id})`);
+      if (e.kind === 'question' && e.ev === 'seen' && CK.includes(e.by) && e.data && e.data.until === undefined) e = { ...e, data: { ...e.data, until: isoSec(new Date(now().getTime() + SEEN_MIN * 60000)) } };
       const c = check(st, e, { ...ids, run, runOf }), def = KINDS[c.kind].events[c.ev], to = typeof def.to === 'function' ? def.to(c.data) : def.to;
+      // inbox-thread S3: first writer wins on the thread - another writer's fresh seen mark on the waiting messages holds it
+      const held = c.kind === 'question' && (c.ev === 'reply' || c.ev === 'seen') ? seenFresh(st.items[c.id], now().getTime()) : null;
+      if (held && held.who !== c.by) throw new RecordError(seenMessage(c.id, held), HELD_EXIT);
       const p = hs && c.ev !== createEv(c.kind) ? primaryOf(st.items[c.id], home.bare_home) : home?.id;
       if (hs && p !== home.id) {
         const twin = (st.pending[c.id] || []).find(x => x.ev === c.ev);
@@ -1177,7 +1240,7 @@ function recordCtx(stateDir, evIn, opts) {
     };
     const primaries = [];
     // META-ROADMAP S1: an item batch (norn road apply) names its own earlier creates as $n (n = index in the batch)
-    const ref$ = v => (typeof v === 'string' && /^\$\d+$/.test(v) ? (primaries[Number(v.slice(1))]?.id ?? fail(`${v}: no earlier event ${v.slice(1)} in this batch`)) : v);
+    const ref$ = v => (typeof v === 'string' && /^\$\d+$/.test(v) ? (primaries[Number(v.slice(1))]?.id ?? bad(`${v}: no earlier event ${v.slice(1)} in this batch`)) : v);
     for (let ev of evs) {
     // Two dispatches may both see archived before either takes this lock. Only the first needs an unarchive event.
     if (kind === 'lane' && ev.ev === 'unarchive' && ev.by === 'launcher' && st.items[ev.id]?.state === 'active' && liveRunForLane(runOf(ev.data?.run), ev.id, home?.id)) continue;
@@ -1192,15 +1255,18 @@ function recordCtx(stateDir, evIn, opts) {
     if (kind === 'mail') mailGuard(stateDir, ev, run, st);
     // META-Q-RECONCILE R1: an owner pick in a decision closes the Q it answers in the same step, or the write is refused
     const caller = ev.by;
+    let reply;   // inbox-thread S2: a decision's closing note for the Q it answers - its own reply event in that thread, not DEC data
     if (kind === 'decision' && ev.ev === 'create' && caller !== 'migration') {
-      const d = ev.data || {}, g = ownerPickGuard(st.items, d);
+      const { reply: r, ...d } = ev.data || {}, g = ownerPickGuard(st.items, d);
+      reply = r;
+      if (reply !== undefined && !d.answers) bad('--reply needs --answers Q-n: the reply is written in that question\'s thread');
       // NORN-WATCH S3 + META-CHECKIN-GUARDS R1 guard B (checkinguards.ownerOnlyRefusal, the grader's too): an open owner_only Q is
       // ruled by the owner only (DIR-47 covers every other Q) - exit 7, noted on the writer's run (the Runs page shows it)
       const oo = d.answers ? ownerOnlyRefusal(st.items[d.answers], caller) : null;
       if (oo) throw Object.assign(new RecordError(oo, OWNER_ONLY_EXIT), { refusal: { guard: 'owner-only', lane: d.lane ?? null, answers: d.answers } });
       if (g) throw new RecordError(`${g.id} is open on lane ${d.lane} - pass --answers ${g.id} or --not-an-answer`, 3);
       if (d.answers && st.items[d.answers]?.state === 'open' && carriesOwnerPick(d) && !d.owner_words)
-        fail(`${d.answers} is open: --answers with an owner pick needs --owner-words "<the owner's words, verbatim>" (they answer it in the same step)`);
+        bad(`${d.answers} is open: --answers with an owner pick needs --owner-words "<the owner's words, verbatim>" (they answer it in the same step)`);
       ev = { ...ev, data: madeUnder(stateDir, d, caller, run) };
     }
     if (kind === 'question' && ev.ev === 'answer' && ev.data?.from !== undefined && caller !== 'migration') ev = answerFrom(st, ev);
@@ -1221,6 +1287,8 @@ function recordCtx(stateDir, evIn, opts) {
           push({ kind: 'lane', ev: 'unpark', id: l.id, by, data: { q: qid } });
       }
     };
+    // the reply before the answer (one act): the thread reads the owner's words, the reply, then the close it announces
+    if (reply !== undefined) push({ kind: 'question', ev: 'reply', id: primary.data.answers, by: caller, data: { text: reply } });
     if (kind === 'decision' && ev.ev === 'create' && caller !== 'migration' && primary.data.answers && primary.data.owner_words && st.items[primary.data.answers]?.state === 'open')
       closeQ(primary.data.answers, primary.id);
     if (kind === 'question' && ev.ev === 'answer' && primary.data.from && KINDS.question.events.apply.roles.includes(caller)) {

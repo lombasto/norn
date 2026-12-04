@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { suiteEnv } from '../engine/lib/cisuite.mjs';
-import { procsNaming, leakText } from '../engine/lib/testprocs.mjs';
+import { procsNaming, leakText, doomed } from '../engine/lib/testprocs.mjs';
 import { killTree } from '../engine/lib/killtree.mjs';
 import { listProcs } from '../engine/lib/strays.mjs';
 import { mkTmp, orphanHolds } from './helpers/tmp.mjs';
@@ -49,6 +49,25 @@ test('the exit reap of a file leaves reap.json in each temp dir it made: what it
   assert.ok(sup && Number.isInteger(sup.ppid), reapsIn(dir));
   assert.ok(rec.kills.some(k => k.pid === sup.pid && k.tree.includes(sup.pid)), reapsIn(dir));
   assert.deepEqual(rec.left, [], reapsIn(dir));
+});
+
+// CI 47194064991 (ubuntu): the reap's "left" listing ran right after kill(SIGKILL) returned; the loaded runner had not yet run the
+// supervisor's exit, so ps still showed it with its command line (a zombie shows none). A process the kernel already doomed - gone,
+// a zombie, exiting (PF_EXITING in stat's flags) or with SIGKILL pending - is not left; a live one is.
+test('doomed: on Linux a process gone, a zombie, exiting or with SIGKILL pending is doomed; a running or stopped one is not', () => {
+  const stat = (state, flags) => `96651 (MainThread) ${state} 96633 96651 96651 0 -1 ${flags} 0 0 0 0`;
+  const status = (sig, shd) => `Name:\tMainThread\nState:\tS (sleeping)\nSigPnd:\t${sig}\nShdPnd:\t${shd}\nSigBlk:\t0000000000000000\n`;
+  const proc = (st, su) => f => { if (st == null) throw Object.assign(new Error('gone'), { code: 'ENOENT' }); return f.endsWith('/stat') ? st : su; };
+  const quiet = status('0000000000000000', '0000000000000000');
+  const at = (read, platform = 'linux') => doomed(96651, { platform, read });
+  assert.equal(at(proc(null)), true, 'no /proc entry: gone');
+  assert.equal(at(proc(stat('Z', 4194316), quiet)), true, 'a zombie');
+  assert.equal(at(proc(stat('R', 4194308), quiet)), true, 'PF_EXITING set');
+  assert.equal(at(proc(stat('T', 4194304), status('0000000000000100', '0000000000000000'))), true, 'SIGKILL pending on the thread');
+  assert.equal(at(proc(stat('T', 4194304), status('0000000000000000', '0000000000000100'))), true, 'SIGKILL pending on the group');
+  assert.equal(at(proc(stat('S', 4194304), status('0000000000004000', '0000000000000000'))), false, 'a live process (SIGTERM pending is not a kill)');
+  assert.equal(at(proc(stat('T', 4194304), quiet)), false, 'a stopped process is alive');
+  assert.equal(at(proc(null), 'darwin'), false, 'no /proc to judge by: alive');
 });
 
 // the hard check: ci-suite runs each file with its own temp dir; a process still naming it after the file is a red no KNOWN-REDS

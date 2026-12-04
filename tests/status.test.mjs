@@ -262,18 +262,18 @@ test('status: CI main line from gh run list, cached 10 min, a gh failure reads u
   let calls = 0;
   const run = [{ conclusion: 'failure', status: 'completed', headSha: 'cf2b2ce63aaaaaaaa', createdAt: '2026-11-07T06:47:35Z' }];
   const gh = args => { calls++; assert.deepEqual(args, ['run', 'list', '--repo', 'o/r', '--workflow', 'ci.yml', '--branch', 'main', '-L', '10', '--json', 'databaseId,conclusion,status,headSha,createdAt']); return JSON.stringify(run); };
-  assert.equal(ciMainLine({ repo: 'o/r', gh, cacheFile, now }), 'CI main: failure cf2b2ce63 1d5h');
-  assert.equal(ciMainLine({ repo: 'o/r', gh, cacheFile, now: new Date(now.getTime() + 9 * 60000) }), 'CI main: failure cf2b2ce63 1d5h', 'cached');
+  assert.equal(ciMainLine({ repo: 'o/r', workflow: 'ci.yml', gh, cacheFile, now }), 'CI main: failure cf2b2ce63 1d5h');
+  assert.equal(ciMainLine({ repo: 'o/r', workflow: 'ci.yml', gh, cacheFile, now: new Date(now.getTime() + 9 * 60000) }), 'CI main: failure cf2b2ce63 1d5h', 'cached');
   assert.equal(calls, 1);
   run[0] = { conclusion: '', status: 'in_progress', headSha: '66f342153bbbb', createdAt: '2026-11-08T11:15:00Z' };
-  assert.equal(ciMainLine({ repo: 'o/r', gh, cacheFile, now: new Date(now.getTime() + 11 * 60000) }), 'CI main: in_progress 66f342153 56m', 'refetched after 10 min');
+  assert.equal(ciMainLine({ repo: 'o/r', workflow: 'ci.yml', gh, cacheFile, now: new Date(now.getTime() + 11 * 60000) }), 'CI main: in_progress 66f342153 56m', 'refetched after 10 min');
   assert.equal(calls, 2);
   const broken = () => { throw new Error('gh: not logged in'); };
   assert.equal(ciMainLine({ repo: 'o/r', gh: broken, cacheFile: path.join(t, 'other.json'), now }), 'CI main: unknown');
   assert.equal(ciMainLine({ repo: 'o/r', gh: () => '[]', cacheFile: path.join(t, 'empty.json'), now }), 'CI main: unknown');
   const p = project(t);
   const s = buildStatus({ state: p.state, project: 'demo', budget: readBudget(), projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(t, 'uc.json'),
-    ci: { repo: 'o/r', gh, cacheFile, now: new Date(now.getTime() + 11 * 60000) } });
+    ci: { repo: 'o/r', workflow: 'ci.yml', gh, cacheFile, now: new Date(now.getTime() + 11 * 60000) } });
   assert.match(s.text, /^CI main: in_progress 66f342153 56m\r$/m);
 });
 
@@ -369,4 +369,30 @@ test('status: no usage calibration = no transcript read (no usage-cache written)
   assert.match(r.text, /dashboard chat cache reads included: 0\.00M/);
   assert.equal(r.weekly, null);
   assert.ok(!fs.existsSync(cacheFile), 'no transcript scan: the usage cache is not even created');
+});
+
+// lane-words S1: STATUS's lane lines - one a lane that is not archived, closure.mjs laneSays (the same words as the Lanes row)
+test("status: ## Lanes says per open lane whether it runs, why not, and who moves it next (the digest's queue rows, the roadmap)", () => {
+  const t = tmp('meta-status-lanes-'), state = path.join(t, 'state', 'p');
+  fs.mkdirSync(state, { recursive: true });
+  const lane = name => record(state, { kind: 'lane', ev: 'create', by: 'controller', data: { name } }).id;
+  lane('held'); lane('stop'); lane('done'); const gone = lane('gone');
+  record(state, { kind: 'lane', ev: 'archive', id: gone, by: 'tick', data: { why: 'test' } });
+  const start = (l, stage) => record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: l, stage, worktree: t, brief: 'b', base: 'a'.repeat(40) } }).id;
+  const q = record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'held', stage: 'S2', brief: 'b' } }).id;
+  const s = start('stop', 'S1'); record(state, { kind: 'run', ev: 'end', id: s, by: 'launcher', data: { exit: 0, outcome: 'stopped', why: 'budget review' } });
+  const d = start('done', 'S1'); record(state, { kind: 'run', ev: 'end', id: d, by: 'launcher', data: { exit: 0, outcome: 'done' } });
+  fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: new Date().toISOString(), main: 'main', refs: [], worktrees: [], prs: [], runs: { [d]: { own: 0, on_main: 'none' } } }));
+  const digest = { project: 'p', at: new Date().toISOString(), window_h: 24, counts: {}, sections: { finished: [], questions: [], ended: [], directives: [],
+    queued: [{ id: q, lane: 'held', stage: 'S2', not_before: null, after: [], inputs: [], ready: false, terms: ['usage: RATE_OK=0'] }] } };
+  const text = r => buildStatus({ state, project: 'p', budget: {}, projectsDir: path.join(t, 'none'), usageJson: {}, cacheFile: path.join(state, 'uc.json'), digest, ...r }).text;
+  const lines = text({ roadmap: [] }).split('\r\n'), at = lines.indexOf('## Lanes (is it running; if not, why, and who moves it next)');
+  assert.ok(at > 0, 'the section is there');
+  assert.deepEqual(lines.slice(at + 1, at + 4).sort(), [
+    `- done: finished - you move it next`,
+    `- held: parked: ${q} queued, held by the usage rate cap - Norn resumes it by itself`,
+    `- stop: ${s} stopped: budget review; waits for the controller's ruling - the controller moves it next`]);
+  assert.equal(lines[at + 4], '', 'the archived lane has no line');
+  // the roadmap not read (no tree): the DONE lane is not finished - the controller sees why
+  assert.match(text({}), /^- done: idle: S1 made no commit; next stage unknown \(the roadmap is not read yet\) - the controller moves it next$/m);
 });

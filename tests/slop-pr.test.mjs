@@ -17,6 +17,7 @@ import { openPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { NO_TOOL, noToolRules } from './helpers/slop.mjs';
+import { checksAnswer, HEAD } from './helpers/gh-checks.mjs';
 
 const ROOT = path.join(import.meta.dirname, '..'), NORN = path.join(ROOT, 'engine', 'bin', 'norn.mjs');
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
@@ -96,6 +97,7 @@ test('merge-land: refuses a held branch; the PR of a clean one carries the WARN 
   const ghGit = makeGit((cwd, args) => (args[0] === 'remote' && args[1] === 'get-url' ? 'https://github.com/o/r.git\n' : git(cwd, ...args) + '\n'));
   const bodies = {}, merges = [];
   const gh = args => {
+    const k = checksAnswer(args); if (k) return k;   // land-waits-for-checks: no required check
     if (args[1] === 'list') return { code: 0, out: '[]', err: '' };
     if (args[1] === 'merge') { merges.push(args.slice(2)); return { code: 0, out: '', err: '' }; }   // pr-ask S4: merge-land turns auto-merge on (policy.pr.auto_merge)
     if (args[1] !== 'create') return { code: 1, out: '', err: 'unexpected gh call' };
@@ -107,7 +109,7 @@ test('merge-land: refuses a held branch; the PR of a clean one carries the WARN 
   assert.deepEqual(rs.map(r => [r.branch, r.status]), [['feat/bad', 'refused'], ['feat/warn', 'opened'], ['feat/ok', 'opened']], JSON.stringify(rs));
   assert.match(rs[0].why, /1 open slop BLOCK finding\(s\) at [0-9a-f]{7}/);
   assert.deepEqual(Object.keys(bodies), ['feat/warn', 'feat/ok'], 'no PR for the held branch');
-  assert.deepEqual(merges, [1, 2].map(n => [`https://github.com/o/r/pull/${n}`, '--auto', '--merge']), 'auto-merge asked for each opened PR, never for the held branch');
+  assert.deepEqual(merges, [1, 2].map(n => [`https://github.com/o/r/pull/${n}`, '--auto', '--merge', '--match-head-commit', HEAD]), 'auto-merge asked for each opened PR, never for the held branch');
   assert.deepEqual(rs.map(r => r.auto ?? null), [null, 'on', 'on']);
   const tip = git(repo, 'rev-parse', 'feat/warn');
   const warn = doorCheck({ state, repo, branch: 'feat/warn', head: tip, rules: [K15, WARN], tool: NO_TOOL }).check.findings.filter(f => f.level === 'WARN');

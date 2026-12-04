@@ -17,10 +17,12 @@
 //            result instead of starting a second copy (a dead or reused pid = stale, gatelock.mjs holderGone; waiting is bounded).
 //   log      <dir>/log.jsonl, one row per file a run asked for { at, run, file, key, how: ran | reused | waited, ok, ms (this run's
 //            wall time on it), saved_ms (what a reuse or wait spared it), by (the run whose result it took) }: the Tests tab's Run time.
-//   cases    <dir>/cases.jsonl, one row per test case of a file that ran here { at, run, state (the run's state folder name | null), file,
-//            id (<file>::<title path>), ms, ok }: the Tests tab's per-test times (SPEC dash-owner-1123 s.1.1). The child's second
+//   cases    <dir>/cases.jsonl, one row per test case of a file that ran { at, run, state (the run's state folder name | null), file,
+//            id (<file>::<title path>), ms, ok, ci }: the Tests tab's per-test times (SPEC dash-owner-1123 s.1.1). The child's second
 //            reporter (casereport.mjs) writes them; its arguments live in runNode, outside the key. A reused or waited file adds none.
-//            pytest cases come from runGate (mergeq.mjs: a gate's junit xml, junit.mjs); appendCases is the one writer of both.
+//            pytest cases come from runGate (mergeq.mjs: a gate's junit xml, junit.mjs) and from the project's CI runs (ciwatch.mjs
+//            ciJunit: a run's junit artifact); appendCases is the one writer of all three. ci: null = it ran on this machine, else
+//            { run (the GitHub run id), sha, branch, event } - another machine's speed, never one median with the local rows.
 // <dir> is machine-wide: <the state root>/testcache, beside the gate lock (every project and run of the machine shares it).
 import fs from 'node:fs';
 import os from 'node:os';
@@ -41,12 +43,13 @@ export const RESULT_TTL_MS = 24 * 3600e3, LOG_DAYS = 7, WAIT_POLL_MS = 1000, FIL
 export const cacheDirOf = state => path.join(path.dirname(path.resolve(state)), 'testcache');
 export const cacheDir = (env = process.env) => (env.META_RUN_STATE ? cacheDirOf(env.META_RUN_STATE) : path.join(metaRoot(env), 'state', 'testcache'));
 export const logFile = dir => path.join(dir, 'log.jsonl'), casesFile = dir => path.join(dir, 'cases.jsonl');
-/** the one writer of the case log: rows [{ file, id, ms, ok }] of one run -> cases.jsonl lines { at, run, state, file, id, ms, ok } (runCached's node
- *  cases; runGate's pytest cases read by junit.mjs). state: the run's state folder name | null. No rows: nothing written. */
-export function appendCases(dir, rows, { at = new Date().toISOString(), run = null, state = null } = {}) {
+/** the one writer of the case log: rows [{ file, id, ms, ok }] of one run -> cases.jsonl lines { at, run, state, file, id, ms, ok, ci } (runCached's
+ *  node cases; runGate's and the CI runs' pytest cases read by junit.mjs). state: the run's state folder name | null; ci: null (this machine)
+ *  | { run, sha, branch, event } (a CI run). No rows: nothing written. */
+export function appendCases(dir, rows, { at = new Date().toISOString(), run = null, state = null, ci = null } = {}) {
   if (!rows.length) return;
   fs.mkdirSync(dir, { recursive: true });
-  fs.appendFileSync(casesFile(dir), rows.map(c => JSON.stringify({ at, run, state, file: c.file, id: c.id, ms: c.ms, ok: c.ok }) + '\n').join(''));
+  fs.appendFileSync(casesFile(dir), rows.map(c => JSON.stringify({ at, run, state, file: c.file, id: c.id, ms: c.ms, ok: c.ok, ci }) + '\n').join(''));
 }
 const CASE_REPORTER = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'casereport.mjs')).href;
 const READREC = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'readrec.mjs')).href;   // percent-encoded: a space holds in NODE_OPTIONS

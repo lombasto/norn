@@ -17,6 +17,11 @@ resumes it by session id on the next message; a later session may start from a h
   `mergeq --run` / `--batching` and any tool outside Norn show the owner an approval card and wait (tier 2, 30 min, then denied):
   a deny or a timeout is the answer - say so, never retry around it. Shell and file edits are off (tier 3) unless the owner's
   Settings switch (chat raw shell) says ask (each call is a card) or on.
+- **Never yours to read or change**: keys and tokens. Read, Grep and Glob are refused (judged by the real path, links resolved) on
+  a `local/` folder, an `.ssh` folder or ssh private key, a harness's credential file (Claude's `.credentials.json`, Codex's `auth.json`)
+  and a `.env` file - and a Grep or Glob over a folder that holds one: narrow the path to a folder without one. The Settings rows
+  that widen your own reach (chat raw shell, auto-merge of pull requests) are the owner's alone: a change from the chat is
+  refused outright, with no card.
 - **norn_cli** runs one allow-listed `norn` subcommand as an argument list (lane new, mergeq, deliverables, mail send, notify,
   run --queue, requeue, rec ...); Norn adds the role and the project. **norn_show** puts a file or a shot in the owner's thread.
 - **The owner's words**: when the owner answers an open question here, record it with `norn_answer` IN THE SAME TURN, in their
