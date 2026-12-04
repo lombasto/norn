@@ -436,6 +436,22 @@ export function measuredStanding(p, { machine = null, home, now = Date.now(), da
   return { ...standingSummary(win, { days }), window_days: days, trend: { days: TREND_DAYS, rows: standingSummary(runs).days }, used: toolsUsed(win, { cache: tailCache }) };
 }
 
+/** doc-findings-view S4: loadsPerDay, with a file the load record sees counted from it (turn 1 of the window's runs: loads and tokens) */
+function measuredPerDay(rows, rec, p, now) {
+  const perDay = loadsPerDay(rows, p, now);
+  for (const r of rows) {
+    if (!r.turn1) continue;
+    const m = rec.files.get(touchKey(r.path, p));
+    perDay.set(r.id, { ...perDay.get(r.id), loads: Math.round((100 * (m?.loaded || 0)) / rec.days) / 100, tokens_day: Math.round((m?.tokens || 0) / rec.days) });
+  }
+  return perDay;
+}
+/** a row's loads_day + tokens_day: measured, else its standing tokens x its loads per day */
+const dayFigures = (r, pd) => { const ld = pd?.loads ?? 0; return { loads_day: ld, tokens_day: pd?.tokens_day ?? Math.round((r.standing_tokens ?? r.tokens ?? 0) * ld) }; };
+/** the Docs reader's section table of one file: the window once + [line, tokens, age_days, cold 1 | 0 | null (names no path)] per section */
+const rowMeasures = (text, ages, cold, o) => ({ days: cold.days, covered_days: cold.covered_days, transcripts: cold.transcripts, git: cold.git,
+  sections: sectionMeasures(text, { ...o, ages, touched: cold.touched }).map(s => [s.line, s.tokens, s.age_days, s.cold === null ? null : s.cold ? 1 : 0]) });
+
 /** { project, day, method, sessions, total, rows (+ loads_today, cost_today, hints, stale, oldest_days), standing, hints, measured, suggest, stale_days }
  * (+ non-enumerable `paras`: Map id -> paragraphs, and `ages`: Map id -> lineAges runs, for the file view). o.standing: a measured summary (tests); else measured here. */
 export function instructionsView(p, { home, machine = null, now = Date.now(), day = new Date(now).toISOString().slice(0, 10), git = true, ages = true, standing, remember = false } = {}) {
@@ -446,10 +462,7 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
   const hints = lint(rows, { project: p, home: home || machine?.home });
   const count = new Map();
   for (const h of hints) count.set(h.id, (count.get(h.id) || 0) + 1);
-  const staleDays = p.policy?.instructions?.stale_days ?? 30, paras = new Map(), lineAgeRuns = new Map(), perDay = loadsPerDay(rows, p, now), measures = new Map();
-  // a file the record sees: its loads and tokens per day as measured (turn 1 of the window's runs); any other: its class x the sessions
-  for (const r of rows) { const m = r.turn1 && rec.files.get(touchKey(r.path, p)), x = perDay.get(r.id);
-    if (r.turn1) perDay.set(r.id, { ...x, loads: Math.round(100 * (m?.loaded || 0) / rec.days) / 100, tokens_day: Math.round((m?.tokens || 0) / rec.days) }); }
+  const staleDays = p.policy?.instructions?.stale_days ?? 30, paras = new Map(), lineAgeRuns = new Map(), perDay = measuredPerDay(rows, rec, p, now), measures = new Map();
   let sug = [];
   if (ages) {
     const items = p.state ? loadState(p.state).items : {};
@@ -457,17 +470,14 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
     const dates = lineDates(dated, { state: p.state, now, git });
     const cold = coldWindow(p, { items, projectsDir: machine?.claude?.projects_dir || path.join(home || machine?.home || '', '.claude', 'projects'), now, git }), hm = home || machine?.home || '';
     for (const r of dated) { const t = readText(r.path) || '', ps = paragraphs(t, dates.get(r.id), { items, now, staleDays, confirms, file: r.path }), la = lineAges(t, dates.get(r.id), ps, { items, now, confirms, file: r.path });
-      paras.set(r.id, ps); lineAgeRuns.set(r.id, la);
-      // the Docs reader's section table: [line, tokens, age_days, cold 1 | 0 | null (names no path)] per section, the window once
-      measures.set(r.id, { days: cold.days, covered_days: cold.covered_days, transcripts: cold.transcripts, git: cold.git,
-        sections: sectionMeasures(t, { ages: la, touched: cold.touched, file: r.path, p, home: hm }).map(s => [s.line, s.tokens, s.age_days, s.cold === null ? null : s.cold ? 1 : 0]) }); }
+      paras.set(r.id, ps); lineAgeRuns.set(r.id, la); measures.set(r.id, rowMeasures(t, la, cold, { file: r.path, p, home: hm })); }
     const profiles = Object.fromEntries([...PROFILE_ROLES.map(k => [k, profileOf(p.policy, k)]), ['lean', profileOf({ launch: { ...(p.policy?.launch || {}), roles: { x: 'lean' } } }, 'x')]]);
     const cfg = machine?.claude?.config_dir || path.join(home || machine?.home || '', '.claude');
     sug = suggest({ rows: dated, hints, paras, perDay, standing: measured, profiles, userAgents: userOnlyAgents(cfg, p.root), keepMcp: keptMcp(p.policy) });
   }
   const v = { project: p.name, day, method: TOKEN_METHOD, sessions: sessions.length, total: c.total,
-    rows: c.rows.map(r => { const ps = paras.get(r.id), pd = perDay.get(r.id), ld = pd?.loads ?? 0, ms = measures.get(r.id);
-      return { ...r, hints: count.get(r.id) || 0, loads_day: ld, tokens_day: pd?.tokens_day ?? Math.round((r.standing_tokens ?? r.tokens ?? 0) * ld), ...(ms ? { measures: ms } : {}), ...(ps ? { stale: ps.filter(x => x.stale).length, oldest_days: Math.max(0, ...ps.map(x => x.age_days ?? 0)) } : {}) }; }),
+    rows: c.rows.map(r => { const ps = paras.get(r.id), ms = measures.get(r.id);
+      return { ...r, hints: count.get(r.id) || 0, ...dayFigures(r, perDay.get(r.id)), ...(ms ? { measures: ms } : {}), ...(ps ? { stale: ps.filter(x => x.stale).length, oldest_days: Math.max(0, ...ps.map(x => x.age_days ?? 0)) } : {}) }; }),
     standing: c.standing, hints, measured, suggest: sug, stale_days: staleDays,
     checkins: p.state ? checkinDays(p.state, { now }) : [] };   // META-CHECKIN-DIET R1: per day check-ins: n (m mechanical, k minor, j full)
   // the static checks (free, no model call) and the one-line "managed" summary; remember = keep the last scan's keys

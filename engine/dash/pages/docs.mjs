@@ -140,6 +140,12 @@ function sideCol(lined, by, contents) {
   const finds = lined.length ? `<div class="dfinds" id="doc-finds" role="list" aria-label="Findings on this file"><b class="small">Findings · ${int(lined.length)}</b>${lined.map(docFind(by)).join('')}</div>` : '';
   return `<div class="doctoc" id="doc-side">${finds}<nav class="dtoc" id="doc-toc" aria-label="Contents"><b class="small">Contents</b>${contents}</nav></div>`;
 }
+// the head's load class; a nested CLAUDE.md's class is measured (the load record), and says so
+function loadChip(f) {
+  if (!f.load) return '';
+  const c = chip(INS_CHIP[f.load] ?? 'idle', f.load === 'role' ? `role ${f.role}` : INS_LOAD[f.load] ?? f.load);
+  return f.class_from === 'measured' ? ` <span id="doc-class" title="${esc(`from the load record: in turn 1 of ${f.turn1?.loaded ?? 0} of ${f.turn1?.runs ?? 0} runs`)}">${c}</span>` : ` ${c}`;
+}
 // the head line's load figures: loads and tokens per day - measured (context-breakdown's load record: turn 1 of the window's runs) or,
 // for a file the record cannot see (a check-in's rules, a role file), its load class x the sessions of the last 7 days
 function loadFacts(f) {
@@ -159,8 +165,7 @@ function docReader(f, ctx, d = {}) {
     const fence = '`'.repeat([...text.matchAll(/`{3,}/g)].reduce((n, m) => Math.max(n, m[0].length + 1), 3)), r = renderMarkdown(`${fence}${lang}\n${text}\n${fence}`,{ sanitize: ctx.sanitize });
     body = `<article class="card md" id="doc-body">${r.html}</article>`;
   } else body = unitsBody(lines, lf, by, foc, ctx.sanitize);
-  const chipLoad = f.load ? chip(INS_CHIP[f.load] ?? 'idle', f.load === 'role' ? `role ${f.role}` : INS_LOAD[f.load] ?? f.load) : '';
-  const load = !chipLoad ? '' : f.class_from === 'measured' ? ` <span id="doc-class" title="${esc(`from the load record: in turn 1 of ${f.turn1?.loaded ?? 0} of ${f.turn1?.runs ?? 0} runs`)}">${chipLoad}</span>` : ` ${chipLoad}`;
+  const load = loadChip(f);
   const on = v => (v === 'src') === !!d.src;
   const btn = (v, label) => `<button data-act="doc-view" data-view="${v}" aria-pressed="${on(v)}" class="${on(v) ? 'strong' : ''}">${label}</button>`;
   const lined = findings.filter(x => !whole.includes(x)).sort((a, b) => sevRank(a) - sevRank(b));

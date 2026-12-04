@@ -142,11 +142,14 @@ export function touchKey(v, p) {
  */
 export function touchedPaths(p, { items = {}, files = null, projectsDir = null, now = Date.now(), days = COLD_DAYS, cache = scanCache } = {}) {
   const ts = files ?? (p.state ? sessionTranscripts(p.state, items, { projectsDir, now, days }) : []), evs = ts.flatMap(f => transcriptReads(f, cache));
-  const first = evs.reduce((m, [t]) => (Date.parse(t) <= now && (!m || t < m) ? t : m), null);
-  const covered = first ? Math.max(1, Math.ceil((now - Date.parse(first)) / DAY)) : 0, win = covered ? Math.min(days, covered) : days, since = now - win * DAY, paths = new Map();
-  for (const [t, kind, v] of evs) {
-    if ((kind !== 'read' && kind !== 'edit') || !(Date.parse(t) >= since && Date.parse(t) <= now)) continue;
+  const covered = spanOf(evs, now), win = covered ? Math.min(days, covered) : days, since = now - win * DAY, paths = new Map();
+  for (const [t, kind, v] of evs.filter(e => (e[1] === 'read' || e[1] === 'edit') && Date.parse(e[0]) >= since && Date.parse(e[0]) <= now)) {
     const k = touchKey(v, p); if (!paths.has(k) || t > paths.get(k)) paths.set(k, t);
   }
   return { days: win, covered_days: Math.min(covered, days), transcripts: ts.length, paths };
+}
+/** the days from the oldest event (up to now) to now, at least 1; 0 = no event */
+function spanOf(evs, now) {
+  const first = evs.reduce((m, [t]) => (Date.parse(t) <= now && (!m || t < m) ? t : m), null);
+  return first ? Math.max(1, Math.ceil((now - Date.parse(first)) / DAY)) : 0;
 }
