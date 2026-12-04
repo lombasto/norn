@@ -89,7 +89,6 @@ import { pageTargets, targetsFile } from '../lib/codetargets.mjs';
 import { graphMapPage } from '../lib/codemapgraph.mjs';
 import { useFile } from '../lib/codeusestore.mjs';
 import { isStale, leaderKey } from '../lib/claims.mjs';
-import { insViewFile } from '../lib/guard-scan.mjs';
 import { insSummary, insPart } from './insparts.mjs';
 import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne } from './guardparts.mjs';
 import { SUB_CAP } from './subviews.mjs';
@@ -126,6 +125,7 @@ import { pickHalf, nearEndMin, pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
 import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
 import { setupOf as ctxSetupOf, keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../lib/ctxsetup.mjs';
+import { FLAG_RANK, insViewFile } from '../lib/ctxitems.mjs';
 import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../lib/launchpolicy.mjs';
 
 const DASH = path.dirname(fileURLToPath(import.meta.url));
@@ -567,6 +567,13 @@ export function createDashboard(o) {
       title: `${breachWords(w)} since ${String(w.since).slice(11, 16)}${bs.length > 1 ? ` and ${bs.length - 1} more budget${bs.length > 2 ? 's' : ''} over` : ''}`,
       others: bs.filter(b => b.budget !== w.budget).map(breachWords) }];
   }
+  // context-breakdown S7 (PLAN 5): ONE information row per project while a role of its Context view has an open flag - the worst in the
+  // title, the others folded, a link to the tab. From the view this process keeps (the scan's; never a scan, a file or a transcript here):
+  // before the project's first scan since start, no row. It asks nothing (terms.mjs isNeed: no need, no badge), like the speed row.
+  function contextRows(p) {
+    const c = ins.get(p.name), fl = Object.values(c?.v?.measured?.flags || {}).flat().sort((a, b) => FLAG_RANK[a.kind] - FLAG_RANK[b.kind] || (b.never_tokens ?? 0) - (a.never_tokens ?? 0));
+    return fl.length ? [{ type: 'context', id: 'context-' + p.name, project: p.name, kind: fl[0].kind, title: `${p.name}: ${fl[0].words}`, others: fl.slice(1).map(x => x.words), created: c.iso }] : [];
+  }
   async function inbox(p) {
     const s = await stAsync(p), items = Object.values(s.items), out = [];
     // META-ADOPT A3: ONE needs-you row while a drafted setup has parts to review (not one per missing thing)
@@ -578,7 +585,7 @@ export function createDashboard(o) {
     // one row while all queued work has waited on one machine-level hold past policy.holds.notice_min (gone with the tick's hold.json)
     { const h = holdItem(await readHoldAsync(p.state), { min: noticeMin(policyOf(p).policy), status: await readA(path.join(p.state, 'STATUS.md')), project: p.name });
       if (h) out.push(h); }
-    out.push(...await speedRows(p));
+    out.push(...await speedRows(p), ...contextRows(p));
     // GAP-8 (handedits.mjs): a generated file edited by hand is no longer regenerated - one row each (take it back / keep mine)
     for (const e of await handEdits(p.state)) if (!e.kept) out.push({ type: 'handedit', id: 'edit-' + path.basename(e.file), project: p.name, file: e.file.replace(/\\/g, '/'), created: e.edited, generated: e.generated,
       verdict: e.verdict, recommend: e.recommend, why: e.why, lines: e.lines, diff: e.diff,   // RM-35: what changed and who probably did it
@@ -1389,7 +1396,8 @@ export function createDashboard(o) {
     if (name !== null) { if (!c.v) throw fail(503, 'The first instruction scan of this project is still running'); return insPart(c.v, name, { role: url.searchParams.get('role') }); }
     if (c.busy) c.shown = true;   // a page shows the chip: the rebuild's end is an event even when the view did not change
     if (!c.v) return { project: p.name, pending: !c.error, refreshing: c.busy, error: c.error };
-    return { ...insSummary(c.v), at: c.iso, refreshing: c.busy, pending: false, error: c.error };
+    // context-breakdown S7: + the last setup change in force (setupUndoOf: its launch_sig after, the median before, the prediction) for "Since the change"
+    return { ...insSummary(c.v), at: c.iso, refreshing: c.busy, pending: false, error: c.error, setup: setupUndoOf(p) };
   }
   function insFile(p, id) {
     const c = insCache(p);
@@ -1967,7 +1975,8 @@ data: ${JSON.stringify(l)}
   const launchNow = s => s.proj.policy?.launch ?? null;
   function setupUndoOf(p, s = settingsState(p)) {
     const d = Object.values(st(p).items).filter(setupRec).sort((a, b) => decNum(b) - decNum(a))[0];
-    return d && !d.data.undoes && JSON.stringify(d.data.to ?? null) === JSON.stringify(launchNow(s)) ? { id: d.id, role: d.data.role, choice: d.data.choice, at: d.created } : null;
+    return d && !d.data.undoes && JSON.stringify(d.data.to ?? null) === JSON.stringify(launchNow(s))
+      ? { id: d.id, role: d.data.role, choice: d.data.choice, at: d.created, after: d.data.launch_sig?.after ?? null, median_before: d.data.median_before ?? null, predicted: d.data.predicted ?? null } : null;
   }
   function setupReview(p, data, save = false) {
     const s = settingsState(p), role = String(data.role ?? '');

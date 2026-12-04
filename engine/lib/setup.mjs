@@ -27,6 +27,7 @@ import { newTopic, subscribeLink, ntfyServer } from './notify.mjs';
 import { remoteDoctor } from './remote.mjs';
 import { authDoctorLines } from './authguard.mjs';
 import { profileDoctorLines } from './standing.mjs';
+import { flagLines, insViewFile } from './ctxitems.mjs';
 import { checkinDoctorLines } from './checkins.mjs';
 import { limitLines } from './limitgate.mjs';
 import { splitRepo, normSubdir } from './monorepo.mjs';
@@ -712,6 +713,9 @@ export function doctor({ env = process.env, out }) {
     // that the role's runs called (called but dropped, from the transcripts) - a warning: opt-in
     for (const l of profileDoctorLines(p, { home: m.home, claudeDir: m.claude?.config_dir, projectsDir: m.claude?.projects_dir })) out('warn launch profile: ' + l);
     for (const l of checkinDoctorLines(p)) out(`${l.level} ${l.text}`);   // META-CHECKIN-DIET R1
+    // context-breakdown S7 (PLAN 5): one line per flagged role, from the Context view the dashboard keeps (no view: none; never a scan here)
+    let cv = null; try { cv = JSON.parse(fs.readFileSync(insViewFile(p.state), 'utf8')).v?.measured; } catch { /* no view kept yet */ }
+    for (const l of flagLines(cv?.flags)) out(`warn context: ${p.name}: ${l} (Context tab; norn context use)`);
   }
   // NORN-WATCH S5: what ended runs left running (a warning, not a problem: it names them, the owner / Norn stops them)
   const procs = listProcs();

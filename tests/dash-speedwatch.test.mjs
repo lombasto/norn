@@ -14,6 +14,7 @@ import { speedwatch, countsOf, cmdOf, BUDGETS } from '../engine/dash/speedwatch.
 import { snap, newSnap, readTextA, key } from '../engine/lib/fsnap.mjs';
 import { inbox } from '../engine/dash/pages/inbox.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
+import { insViewFile } from '../engine/lib/ctxitems.mjs';
 
 const MIN = 60000, H = 60 * MIN;
 const loopBreach = vs => vs.filter(v => v.over && v.budget.startsWith('loop_'));
@@ -165,5 +166,29 @@ test('two open breaches are ONE Inbox row (the worst, the other folded in it), n
     assert.equal(needsYou(items), 0);
     const html = inbox({ items }, { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) });
     assert.match(html, /id="inbox-speed"/); assert.match(html, /\/api\/strip max_ms 1500 ms/); assert.doesNotMatch(html, /id="inbox-clear"/);
+  } finally { await f.done(); }
+});
+
+// context-breakdown S7 (PLAN 5): the Context flags are ONE information row per project, from the view the dashboard keeps (no scan, no
+// transcript on the Inbox's path): the worst flag in the title (a drop a run needed first), the others folded, a link to the tab; it asks
+// nothing, so the badge does not move
+test('the Context flags are ONE Inbox information row per project (the worst in the title, the rest folded), not counted in the badge', async () => {
+  const f = await fixture({ dash: { insTtlMs: 1e9 } });
+  try {
+    const before = (await f.get('/api/inbox?project=kestrel')).data;
+    assert.ok(!before.items.some(i => i.type === 'context'), 'no view kept: no row');
+    const flags = { worker: [{ kind: 'never', key: 'worker', never_tokens: 25200, words: 'worker workers load 25.2k tokens per run that 126 runs never called (59 % of turn 1), about $29 a week at API list prices' }],
+      checkin: [{ kind: 'dropped', key: 'checkin', what: 'tool', name: 'WebFetch', words: 'checkin runs called tool WebFetch that was not loaded (2 runs, 3 calls)' },
+        { kind: 'above', key: 'checkin', name: 'C:/w/repo/CLAUDE.md', words: 'checkin sessions load C:/w/repo/CLAUDE.md from a folder above the project (1.2k tokens)' }] };
+    fs.writeFileSync(insViewFile(f.pa.state), JSON.stringify({ at: new Date().toISOString(), hash: 'h1', paras: [], ages: [], v: { project: 'kestrel', rows: [], hints: [], suggest: [], findings: [], rules: null, measured: { roles: [], parts: {}, items: {}, flags } } }));
+    assert.equal((await f.get('/api/instructions?project=kestrel')).status, 200);
+    const ib = (await f.get('/api/inbox?project=kestrel')).data, rows = ib.items.filter(i => i.type === 'context');
+    assert.equal(rows.length, 1, JSON.stringify(rows));
+    assert.equal(rows[0].title, 'kestrel: checkin runs called tool WebFetch that was not loaded (2 runs, 3 calls)', 'the worst first: a drop a run needed');
+    assert.deepEqual(rows[0].others, [flags.checkin[1].words, flags.worker[0].words]);
+    assert.equal(ib.needs_you, before.needs_you, 'the row asks nothing: the badge does not move'); assert.equal(needsYou(rows), 0);
+    assert.ok(Buffer.byteLength(JSON.stringify(rows)) < 1024, 'under 1 KB');
+    const html = inbox({ items: rows }, { now: Date.now(), inboxShow: new Set(['questions', 'cards', 'resolved']) });
+    assert.match(html, /id="inbox-context-kestrel"/); assert.match(html, /data-go="context">Open Context<\/button>/); assert.match(html, /<summary>the other 2<\/summary>/);
   } finally { await f.done(); }
 });

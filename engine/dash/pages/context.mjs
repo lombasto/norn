@@ -306,11 +306,26 @@ export function setupDialog(u) {
     <div id="ctx-setup-preview"><b>4. Preview</b> <span class="mute">nothing is written before Save</span><div data-predict>${esc(r.say?.[1] ?? '')}</div>${lines}${json}${ns}</div>
     <div style="display:flex;flex-wrap:wrap;gap:6px"><button class="btn primary" data-act="ctx-setup-save"${r.changed && !u.busy ? '' : ' disabled'}>Save</button>${undo}${u.note ? ` <span class="mute">${esc(u.note)}</span>` : ''}</div></div>`;
 }
+// context-breakdown S7 (PLAN 4.5, 5): under a role, its open flags (instructions measuredStanding: ctxitems flagsOf) - a call for a name the
+// run did not load first, in red, with Undo while the last setup change of that role is in force (d.setup: server setupUndoOf) - and,
+// after a save, "Since the change": the fresh runs on the launch_sig after it, their median turn 1 against the median before and the
+// prediction; resumed runs (they keep their first launch's switches) counted beside
+const sinceUndo = (role, u) => (u?.role === role ? ` <button class="btn ghost" data-act="ctx-since-undo" data-role="${esc(role)}" data-id="${esc(u.id)}" title="${esc(u.choice ?? '')}">Undo ${esc(u.id)}</button>` : '');
+function roleFlags(d, role) {
+  const fl = d.measured?.flags?.[role] || [], u = d.setup;
+  return fl.map(f => `<li data-flag="${esc(f.kind)}"${f.kind === 'dropped' ? ' style="color:var(--bad)"' : ''}>${f.kind === 'dropped' ? '<b>asked for, not there:</b> ' : ''}${esc(f.words)}${f.kind === 'dropped' ? sinceUndo(role, u) : ''}</li>`).join('');
+}
+function sinceLine(d, role) {
+  const u = d.setup; if (u?.role !== role) return '';
+  const g = (d.measured?.sigs?.[role] || []).find(x => x.sig === u.after), p = u.predicted;
+  const now = g?.fresh ? `${plural(g.fresh, 'fresh run')} on the new launch, median turn 1 ${tk(g.median_turn1)}` : 'no fresh run on the new launch yet';
+  return `<li data-since="${esc(role)}"><b>Since the change</b> <span class="mute">(${esc(u.id)}, ${esc(fmtTime(u.at, Date.now()))})</span>: ${now} · before ${tk(u.median_before)} · predicted ${p ? `${tk(p.mid)} (${tk(p.lo)} - ${tk(p.hi)})` : '-'}${g?.resumed ? ` · ${plural(g.resumed, 'resumed run')} beside, not in the median` : ''}${sinceUndo(role, u)}</li>`;
+}
 function ctxUnused(d) {
   const li = LOAD_ROLES.filter(([role]) => d.measured?.parts?.[role]).map(([role, name]) => {
     const part = d[`items_${role}`], cells = part?.use?.cells || [];
     if (!part) return `<li data-cell="${esc(role)}"><b>${esc(name)}</b> <span class="small mute">loading ...</span></li>`;
-    return `${cells.length ? cells.map(c => unusedCell(role, name, c)).join('') : `<li data-cell="${esc(role)}"><b>${esc(name)}</b> <span class="small mute">no ended run measured yet</span></li>`}<li data-setup="${esc(role)}"><button class="btn ghost" data-act="ctx-setup" data-role="${esc(role)}">Review the setup</button></li>`;
+    return `${roleFlags(d, role)}${sinceLine(d, role)}${cells.length ? cells.map(c => unusedCell(role, name, c)).join('') : `<li data-cell="${esc(role)}"><b>${esc(name)}</b> <span class="small mute">no ended run measured yet</span></li>`}<li data-setup="${esc(role)}"><button class="btn ghost" data-act="ctx-setup" data-role="${esc(role)}">Review the setup</button></li>`;
   }).join('');
   return `<div class="tablecard" id="ctx-unused"><h3>Loaded, never called <span class="mute small">per role and launch profile, last ${int(d.measured?.window_days ?? 7)} days: the items at least half the runs loaded and no run called (subagents included), their tokens per run, share of turn 1 and $ per week at API list prices · rarely called (in at most a quarter of the runs) listed apart, not counted · a prompt part, an instruction file or a hook is no call and is not listed</span></h3>
    ${ctxView.setup ? setupDialog(ctxView.setup) : ''}<ul class="small ctxunused" style="margin:2px 0 6px;padding-left:14px;list-style:none;overflow-wrap:anywhere">${li || '<li class="mute">no role measured</li>'}</ul></div><!--ctx-unused-->`;
