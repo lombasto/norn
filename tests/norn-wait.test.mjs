@@ -25,7 +25,7 @@ const pr = (n, state = 'open', sha = 'c'.repeat(40)) => ({ number: n, state, hea
 // a waiter with fast clocks: parent alive, its own lease pid, stat fallback 40 ms, the minute check 60 ms
 const fast = o => ({ pid: 1001, ppid: 7, alive: () => true, statMs: 40, checkMs: 60, timeoutMin: 0.05, capMin: 60, ...o });
 const later = (ms, fn) => new Promise(res => setTimeout(() => res(fn()), ms));
-const meta = (args, env = {}) => spawnSync(process.execPath, [META, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+const meta = (args, env = {}) => spawnSync(process.execPath, [META, ...args], { encoding: 'utf8', windowsHide: true, env: { ...process.env, ...env } });
 
 test('each kind wakes it, from the state file alone; an event of a kind not asked for does not', async () => {
   const s = tmp(), r = startRun(s), q = ask(s);
