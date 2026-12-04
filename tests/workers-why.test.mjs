@@ -45,10 +45,14 @@ test('the reasons, in the fill\'s order: held by a pause, at its max, the pool f
 
 test('each project row\'s tooltip says its split by kind and why its work waits, in words', () => {
   const h = hc(BUSY), list = workersList(h, { project: 'prism', order: ORDER });
-  assert.equal(rowWhy(h.norn, h.norn.projects[1]), 'prism: 2 workers, 1 merge, 1 Codex, 2 helpers under them, the chat; 4 queued: at its max (2)');
-  assert.match(optOf(list, 'prism'), /title="prism: 2 workers, 1 merge, 1 Codex, 2 helpers under them, the chat; 4 queued: at its max \(2\)"/);
-  assert.match(optOf(list, 'hemline'), /title="hemline \(queue held\): nothing running; 3 queued: held by a pause"/);
-  assert.match(optOf(list, 'sappers'), /title="sappers: 3 workers"/);
+  // header-agents S7: the workers part says the row's n/max in words (its own max, else the machine cap), also at 0
+  assert.equal(rowWhy(h.norn, h.norn.projects[1]), 'prism: 2 of 2 workers, 1 merge, 1 Codex, 2 helpers under them, the chat; 4 queued: at its max (2)');
+  assert.match(optOf(list, 'prism'), /title="prism: 2 of 2 workers, 1 merge, 1 Codex, 2 helpers under them, the chat; 4 queued: at its max \(2\)"/);
+  assert.match(optOf(list, 'hemline'), /title="hemline \(queue held\): 0 of 8 workers; 3 queued: held by a pause"/);
+  assert.match(optOf(list, 'sappers'), /title="sappers: 3 of 8 workers"/);
+  const nocap = hc(BUSY, { cap: null });
+  assert.equal(rowWhy(nocap.norn, nocap.norn.projects[2]), 'sappers: 3 workers', 'no max at all: the bare count');
+  assert.equal(rowWhy(nocap.norn, nocap.norn.projects[0]), 'hemline (queue held): nothing running; 3 queued: held by a pause');
   assert.equal(splitOf(row('x', { workers: 1, own: 1, checkin: 1 })), '1 worker, 1 own-account, the check-in');
 });
 
@@ -60,8 +64,8 @@ test('Total\'s tooltip: the whole computer, own-account executors by name and ca
 
 test('the phone sheet shows the same words as visible text under each row with queued work (no hover there; a tap picks)', () => {
   const h = hc(BUSY), list = workersList(h, { project: 'prism', order: ORDER });
-  assert.match(optOf(list, 'prism'), /<span class="wwhy">prism: 2 workers, 1 merge, 1 Codex, 2 helpers under them, the chat; 4 queued: at its max \(2\)<\/span>/);
-  assert.match(optOf(list, 'hemline'), /<span class="wwhy">hemline \(queue held\): nothing running; 3 queued: held by a pause<\/span>/);
+  assert.match(optOf(list, 'prism'), /<span class="wwhy">prism: 2 of 2 workers, 1 merge, 1 Codex, 2 helpers under them, the chat; 4 queued: at its max \(2\)<\/span>/);
+  assert.match(optOf(list, 'hemline'), /<span class="wwhy">hemline \(queue held\): 0 of 8 workers; 3 queued: held by a pause<\/span>/);
   assert.doesNotMatch(optOf(list, 'sappers'), /wwhy/, 'nothing queued: no line');
   const css = dashCss(), phone = css.slice(css.indexOf('header-agents S5: the Workers box takes a header row of its own'));
   assert.match(css, /\.lr \.wwhy\{display:none\}/, 'above phone width: the tooltip only');

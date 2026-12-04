@@ -26,7 +26,8 @@ test('busy: the picked project at work - a running mark, its workers with one ce
   assert.match(html, /<fieldset class="wkbox" id="workers"><legend>Workers<\/legend>/);
   assert.match(r, /class="wmk running"/);
   assert.equal((r.match(/<i class="use"><\/i>/g) || []).length, 5, 'one filled cell per worker');
-  assert.match(text(r), /prism 5 merge 1 Codex 1 queue 2/);
+  assert.match(text(r), /prism 5\/8 merge 1 Codex 1 queue 2/, 'no own max: n over the machine cap');
+  assert.equal((r.match(/<i( class="use")?><\/i>/g) || []).length, 8, 'one cell per slot');
   assert.doesNotMatch(r, /wtag/, 'neither paused nor at its max');
   const tot = html.match(/<div class="wktot"[\s\S]*?<\/div>/)[0];
   assert.match(text(tot), /^Total 7\/8 merge 1\/2 Codex 1\/1 queue 6$/);
@@ -36,11 +37,11 @@ test('busy: the picked project at work - a running mark, its workers with one ce
   assert.doesNotMatch(html, /not counted/, '"not counted" is gone from the page');
 });
 
-test('idle: a project with nothing running reads idle, no cells, its numbers 0', () => {
+test('idle: a project with nothing running reads idle, no cell used, its numbers 0', () => {
   const h = hc([row('prism'), row('kestrel', { workers: 1 })]), r = rowOf(workersBox(h, { project: 'prism', order: ['prism', 'kestrel'] }));
   assert.match(r, /class="wmk idle"/); assert.doesNotMatch(r, /wmk (running|parked)/);
   assert.doesNotMatch(r, /class="use"/);
-  assert.match(text(r), /prism 0 merge 0 Codex 0 queue 0/);
+  assert.match(text(r), /prism 0\/8 merge 0 Codex 0 queue 0/);
 });
 
 test('at its max with home b stale: workers as n/max in the warn colour, a max tag; home b\'s chip keeps its counts, its age in warn with why', () => {
@@ -56,6 +57,36 @@ test('at its max with home b stale: workers as n/max in the warn colour, a max t
   assert.equal(fresh.why, null); assert.match(workersBox(hc(THREE, { homes: [homeB({ stale: false, polled_at: ago(3) })] }), { project: 'prism', order: ORDER }), /<span class="mute">3m<\/span>/);
   assert.match(homeOf(hc(THREE, { homes: [homeB({ fetch_error: 'HTTP 502' })] })).why, /the last fetch failed: HTTP 502/);
   assert.doesNotMatch(workersBox(hc(THREE, { homes: [] }), { project: 'prism', order: ORDER }), /whb/, 'no other home: no chip');
+});
+
+// header-agents S7 (RM-a-100 stage 1): every project row reads n/max with one cell per slot - max = the project's own max (ceiling), else
+// the machine cap; with neither the bare count. Also at 0 (0/8). The max tag only at the max; the aria words and the tooltips the same numbers.
+test('n/max on every row: 0 workers reads 0/max; no project max = the machine cap; no cap at all = the bare count; one cell per slot', () => {
+  const cellsOf = s => [(s.match(/<i( class="use")?><\/i>/g) || []).length, (s.match(/<i class="use"><\/i>/g) || []).length];
+  const h = hc([row('prism'), row('kestrel', { workers: 1, ceiling: 3 }), row('sappers', { workers: 3 })]), order = ['prism', 'kestrel', 'sappers'];
+  // the closed box's picked row
+  const zero = rowOf(workersBox(h, { project: 'prism', order }));
+  assert.match(text(zero), /^prism 0\/8 merge 0 Codex 0 queue 0$/, '0 workers, no own max: 0 over the machine cap');
+  assert.deepEqual(cellsOf(zero), [8, 0], 'eight cells, none used');
+  assert.match(zero, /aria-label="Project prism: 0 workers of the machine cap 8, merge 0/);
+  const own = rowOf(workersBox(h, { project: 'kestrel', order }));
+  assert.match(text(own), /^kestrel 1\/3 merge/, 'its own max wins over the machine cap'); assert.deepEqual(cellsOf(own), [3, 1]);
+  assert.doesNotMatch(own, /wtag|wold/, 'below its max: no max tag, no warn colour');
+  assert.match(own, /aria-label="Project kestrel: 1 workers of its max 3, merge/);
+  const none = hc([row('prism'), row('sappers', { workers: 3 })]); none.norn.workers.cap = null;
+  const bare = rowOf(workersBox(none, { project: 'sappers', order: ['prism', 'sappers'] }));
+  assert.match(text(bare), /^sappers 3 merge/, 'no cap at all: the bare count'); assert.deepEqual(cellsOf(bare), [3, 3]);
+  assert.match(text(rowOf(workersBox(none, { project: 'prism', order: ['prism', 'sappers'] }))), /^prism 0 merge/);
+  const at = rowOf(workersBox(H, { project: 'coreengine', order: ORDER }));
+  assert.deepEqual(cellsOf(at), [2, 2], 'at its max: its cells too'); assert.equal((at.match(/wtag">max/g) || []).length, 1);
+  // every row of the open list, the tooltip the same numbers
+  const list = workersList(h, { project: 'prism', order }), opt = name => list.match(new RegExp(`<div class="lr[^"]*" role="option"[^>]*data-pick="${name}"[\\s\\S]*?(?=<div class="lr|</div><div class="wnote|</div><div class="wsum)`))[0];
+  assert.match(text(opt('prism')), /^prism 0\/8 0 0 0$/); assert.deepEqual(cellsOf(opt('prism')), [8, 0]); assert.match(opt('prism'), /title="prism: 0 of 8 workers"/);
+  assert.match(text(opt('kestrel')), /^kestrel 1\/3 0 0 0$/); assert.deepEqual(cellsOf(opt('kestrel')), [3, 1]); assert.match(opt('kestrel'), /title="kestrel: 1 of 3 workers"/);
+  assert.match(text(opt('sappers')), /^sappers 3\/8 0 0 0$/); assert.deepEqual(cellsOf(opt('sappers')), [8, 3]);
+  assert.doesNotMatch(list, /wtag/, 'nobody at its max: no max tag');
+  const bl = workersList(none, { order: ['prism', 'sappers'] });
+  assert.match(text(bl), /prism 0 0 0 0 sappers 3 0 0 0/, 'no cap at all: bare counts'); assert.match(bl, /title="sappers: 3 workers"/);
 });
 
 test('Total picked: the row counts the projects, those working and those paused', () => {
@@ -76,7 +107,7 @@ test('a paused project: the parked mark and a paused tag, even with an empty que
   // another project picked: the paused one reads paused in the list
   const list = workersList(h, { project: 'prism', order: ['hemline', 'prism'], active: 1 });
   const hemline = list.match(/<div class="lr[^"]*" role="option"[^>]*data-pick="hemline"[\s\S]*?<\/div>/)[0];
-  assert.match(hemline, /wmk parked/); assert.match(hemline, /wtag">paused/); assert.match(hemline, /title="hemline \(queue held\): nothing running"/);
+  assert.match(hemline, /wmk parked/); assert.match(hemline, /wtag">paused/); assert.match(hemline, /title="hemline \(queue held\): 0 of 8 workers"/, 'its tooltip the row\'s 0/8 in words');
 });
 
 test('the open list: head, Total, the projects in the given order, home b and what it covers, the foot; options with ids and the active one', () => {
