@@ -143,7 +143,7 @@ export function touchKey(v, p) {
 export function touchedPaths(p, { items = {}, files = null, projectsDir = null, now = Date.now(), days = COLD_DAYS, cache = scanCache } = {}) {
   const ts = files ?? (p.state ? sessionTranscripts(p.state, items, { projectsDir, now, days }) : []), evs = ts.flatMap(f => transcriptReads(f, cache));
   const covered = spanOf(evs, now), win = covered ? Math.min(days, covered) : days, since = now - win * DAY, paths = new Map();
-  for (const [t, kind, v] of evs.filter(e => (e[1] === 'read' || e[1] === 'edit') && Date.parse(e[0]) >= since && Date.parse(e[0]) <= now)) {
+  for (const [t, , v] of evs.filter(e => (e[1] === 'read' || e[1] === 'edit') && Date.parse(e[0]) >= since && Date.parse(e[0]) <= now)) {
     const k = touchKey(v, p); if (!paths.has(k) || t > paths.get(k)) paths.set(k, t);
   }
   return { days: win, covered_days: Math.min(covered, days), transcripts: ts.length, paths };
