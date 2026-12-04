@@ -401,11 +401,24 @@ test('lane claim: a claim is released as landed exactly where the state is idle 
 // lane's parked record and each of its unreviewed ended runs exactly when the lane's state - the same one the Lanes row prints, over
 // the files the server reads (laneWorld) - says the controller or its check-in moves the lane next, and never while it is idle (its
 // work is on main and it waits for a next stage: nothing to rule on, no park to lift)
+// The scenarios that ask, written out and each read against PLAN 2.4's "who moves it next": a run that stopped, failed or left work
+// off main (the controller rules), a lane parked by the controller or the check-in (its parker lifts it; 44, 45: parked after its
+// work landed), a ruling the check-in applies (16), a hold or a pause the controller set (23, 26b, 26c). Never asked: a lane that runs,
+// is queued or lands by itself, one that waits for you (a question, your Archive), dropped work (19, 33: Finished), another home's
+// lane. The states are read over the fixture's files at its own clock, as the server reads a state dir: a heartbeat the scenario
+// holds only in memory is not there, so 10's running run reads failed
+const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the controller: unreviewed run', '7a parked, the controller: parked lane + unreviewed run', '7b parked, the controller: parked lane + unreviewed run',
+  '9 off-main, the controller: unreviewed run', '10 failed, the controller: parked lane + unreviewed run', '14b failed, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
+  '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '25 failed, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
+  '27 failed, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '44 parked, the check-in: parked lane', '45a parked, the check-in: parked lane', '45b parked, the check-in: parked lane',
+  '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run'];
 test('lane to-do: the controller\'s to-do names a lane\'s parked record and unreviewed runs exactly when its state says the controller or the check-in moves it next, an idle lane never (check 4)', () => {
-  const MINE = ['the controller', 'the check-in'], seen = { asks: 0, quiet: 0, idle: 0 };
+  const MINE = ['the controller', 'the check-in'], seen = { asks: 0, quiet: 0, idle: 0 }, asked = [];
   for (const [name, build, , lane = 'x'] of SCENARIOS) {
-    const fx = laneFixture(build), sts = todoLanes(fx.state), st = sts.get(lane), items = Object.values(loadState(fx.state).items);
+    const fx = laneFixture(build), sts = todoLanes(fx.state, { now: NOW }), st = sts.get(lane), items = Object.values(loadState(fx.state).items);
     const mine = items.filter(i => (i.kind === 'lane' && i.state === 'parked' && laneName(i.id, fx.state) === lane) || (i.kind === 'run' && i.data?.lane === lane && ['exited', 'lost', 'killed'].includes(i.state) && !i.review));
+    const got = mine.map(i => controllerTodo(i, sts, fx.state)).filter(Boolean);
+    if (got.length) asked.push(`${name.split(' ')[0]} ${st.state}, ${st.who}: ${[...new Set(got)].sort().join(' + ')}`);
     for (const i of mine) {
       const want = MINE.includes(st.who) && st.state !== 'idle' ? (i.kind === 'lane' ? 'parked lane' : 'unreviewed run') : null;
       assert.equal(controllerTodo(i, sts, fx.state), want, `${name}: ${i.id} under "${stateLine(st)}"`);
@@ -414,6 +427,7 @@ test('lane to-do: the controller\'s to-do names a lane\'s parked record and unre
     // with no states handed in, every such record asks (a caller that has no lane answer)
     for (const i of mine) assert.ok(controllerTodo(i), `${name}: ${i.id} asks when no lane state is given`);
   }
+  assert.deepEqual(asked, ASKS);
   assert.ok(seen.asks > 10 && seen.quiet > 10 && seen.idle > 0, `every verdict is met: ${JSON.stringify(seen)}`);
 });
 

@@ -99,8 +99,9 @@ export const order = (a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b
 // the Inbox's `waiting` count read) is OWNER_WROTE, before the home wait: it is the owner's words to the controller, not a pick on this home.
 export const OWNER_WROTE = 'owner wrote: reply in the thread';
 const MINE = ['the controller', 'the check-in'];
-/** state dir -> the lanes' states for the to-do, by lane name (lanestate.mjs lanesState over the dir's files, archived lanes too) */
-export const todoLanes = state => new Map(lanesState(laneWorld(state), { all: true }).map(s => [s.lane, s]));
+/** state dir -> the lanes' states for the to-do, by lane name (lanestate.mjs lanesState over the dir's files, archived lanes too);
+ *  world = what the caller adds to those files (laneWorld's extra: its own clock, { now }) */
+export const todoLanes = (state, world = {}) => new Map(lanesState(laneWorld(state, world), { all: true }).map(s => [s.lane, s]));
 export function controllerTodo(i, sts = null, stateDir = null, v = null) {
   const asks = lane => { const s = sts?.get(lane()); return !s || (MINE.includes(s.who) && s.state !== 'idle'); };   // the name is asked only with states to look in: no state dir is needed without them
   if (i.kind === 'question') return unanswered(i).length ? OWNER_WROTE : i.state === 'answered' ? 'answered, not applied' : asksOwner(v, i) ? 'open question' : null;

@@ -37,7 +37,7 @@ const stateOf = (state, name, world = {}) => { const s = lanesState(laneWorld(st
 // one fact of the lane's state as [words, tone] (the delivery fact: what the lane's deliverable says of its landing)
 const factOf = (state, name, key) => { const f = lanesState(laneWorld(state, { now: NOW })).find(x => x.lane === name).facts.find(x => x.key === key); return f ? [f.words, f.tone] : null; };
 // norn_inbox's verdict on a record, over the lanes' states as the MCP server reads them (mcp.mjs todoLanes)
-const todo = (state, id) => controllerTodo(loadState(state).items[id], todoLanes(state), state);
+const todo = (state, id) => controllerTodo(loadState(state).items[id], todoLanes(state, { now: NOW }), state);
 // branches.json in the scan's shape (branches.mjs scanRuns; tests/helpers/lane-fixture.mjs b.git): finished needs it read after the run's end
 const scan = (state, h, runs = {}, worktrees = []) => fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: new Date(NOW + h * H).toISOString(), runs, refs: [], worktrees }));
 
@@ -134,7 +134,7 @@ test('needs you: a parked lane with shipped work, no branch left, nothing off ma
   assert.deepEqual(names.map(ask), each, 'no branch scan yet: each is Parked by the check-in (was: [false, true, true, true] by the lane hooks)');
   fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: new Date(NOW).toISOString(), refs: [{ name: 'norn/has-branch', merged: false }, { name: 'norn/on-main', merged: true }] }));
   assert.deepEqual(names.map(ask), each, 'the scan read: still Parked by the check-in (was: [false, false, false, true] by the lane hooks)');
-  const items = Object.values(loadState(state).items), sts = todoLanes(state);
+  const items = Object.values(loadState(state).items), sts = todoLanes(state, { now: NOW });
   assert.equal(items.filter(i => controllerTodo(i, sts, state)).length, 4, 'norn_inbox counts the four parks (was 1)');
 });
 
