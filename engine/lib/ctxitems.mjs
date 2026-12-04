@@ -390,3 +390,8 @@ export function flagsOf(key, it, { fresh = null } = {}) {
 }
 /** the worst flag of a role first: a drop a run needed, then a file of another project, then by never-called tokens */
 export const FLAG_RANK = { dropped: 0, above: 1, never: 2 };
+/** measured.flags { key: flags } -> one line per flagged role (norn doctor): its worst flag's words, + how many more */
+export function flagLines(flags) {
+  return Object.values(flags || {}).filter(f => f?.length).map(f => [...f].sort((a, b) => FLAG_RANK[a.kind] - FLAG_RANK[b.kind]))
+    .map(f => `${f[0].words}${f.length > 1 ? ` (+${f.length - 1} more flag${f.length > 2 ? 's' : ''})` : ''}`);
+}

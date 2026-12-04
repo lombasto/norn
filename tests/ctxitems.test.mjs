@@ -8,7 +8,7 @@ import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
-import { itemsOf, tokensFor, inventoryOf, ITEM_KINDS, ctxStoreDir, openStore, setHash, roleItems, flagsOf, ADVISE } from '../engine/lib/ctxitems.mjs';
+import { itemsOf, tokensFor, inventoryOf, ITEM_KINDS, ctxStoreDir, openStore, setHash, roleItems, flagsOf, flagLines, ADVISE } from '../engine/lib/ctxitems.mjs';
 import { splitParts, standingRuns, standingSummary, toolsUsed } from '../engine/lib/standing.mjs';
 
 after(cleanTmp);
@@ -319,4 +319,6 @@ test('flags: "asked for, not there" - a main-chain call for a name the run did n
   assert.deepEqual(f.map(x => [x.kind, x.name]), [['dropped', 'WebFetch'], ['dropped', 'ghost'], ['above', 'C:/w/repo/CLAUDE.md']], 'under 20 runs: no never-called flag');
   assert.equal(f[0].words, 'worker runs called tool WebFetch that was not loaded (3 runs, 6 calls)');
   assert.ok(!JSON.stringify(f).includes('uuu'), 'names and sizes only');
+  // norn doctor: one line per flagged role, its worst flag first
+  assert.deepEqual(flagLines({ worker: [f[2], f[0], f[1]], merge: [] }), [`${f[0].words} (+2 more flags)`]);
 });
