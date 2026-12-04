@@ -55,7 +55,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
     review: (id, refs, h = -0.1) => run('review', id, { refs, why: `ruled by ${refs.join(', ')}` }, h, 'checkin'),
     drop: (id, why, h = -30) => run('drop', id, { why, refs: [] }, h, 'controller'),
     resume: (id, next, h) => run('resume', id, { next }, h),
-    question: (lane, text, h = -2) => rec({ kind: 'question', ev: 'create', by: 'checkin', data: { title: text, lane, options: [{ key: 'a', text: 'the first' }, { key: 'b', text: 'the second' }] } }, h).id,
+    /** a question on the lane; more = owner_only (no check-in rules it), ask (posted from a run's notes: laneout.mjs ownerAsks) */
+    question: (lane, text, h = -2, more = {}) => rec({ kind: 'question', ev: 'create', by: 'checkin', data: { title: text, lane, options: [{ key: 'a', text: 'the first' }, { key: 'b', text: 'the second' }], ...more } }, h).id,
     answer: (q, choice, h = -0.5) => rec({ kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice, text: `${choice}, please`, via: 'dashboard' } }, h),
     dlv: (lane, r, { h = -9, branch = `norn/b/${lane}` } = {}) => rec({ kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch, lane, tip: 'abc1234', run: r, delivers: lane } }, h).id,
     done: (d, r, h) => dlvEv('done', d, { run: r, tip: 'def5678' }, h),
