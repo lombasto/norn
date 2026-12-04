@@ -1,12 +1,14 @@
 // pr-fix-first S1: the tick's GitHub answers about the deliverables' PRs (deliverables-pr.json, by URL; written by deliverables.mjs
 // latchMerged, 10-min TTL per open PR) and the one fact the queue fill reads from them every pass: the lanes whose open PR's checks
 // failed (usageguard.mjs isPrFix). A leaf under deliverables.mjs and runs.mjs (records only), so the fill reads it with no gh and no git.
-import fs from 'node:fs';
 import path from 'node:path';
 import { fold, readEvents, recordsFile } from './records.mjs';
+import { readJsonS } from './fsnap.mjs';
 
 export const prFile = stateDir => path.join(stateDir, 'deliverables-pr.json');
-export const readPrs = stateDir => { try { return JSON.parse(fs.readFileSync(prFile(stateDir), 'utf8')); } catch { return {}; } };   // no cache yet (or a torn write): no PR known; the tick's next PR pass writes it
+// no cache yet (or a torn write): no PR known; the tick's next PR pass writes it. Read through the request snapshot (fsnap.mjs): a dash GET
+// primes the file on fs.promises (server.mjs primeFor), so its Lanes / Runs rows read it from memory, not a sync read on the event loop
+export const readPrs = stateDir => readJsonS(prFile(stateDir)) ?? {};
 // a PR's checks in one word from gh's statusCheckRollup (check runs: conclusion / status; commit statuses: state) - red (one failed,
 // ciwatch.mjs RED), pending (one still running), green, or null (no checks)
 const CHECK_RED = ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ERROR'];
