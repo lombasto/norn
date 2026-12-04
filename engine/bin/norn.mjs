@@ -22,7 +22,7 @@ import { storedFindings } from '../lib/advisory.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
 import { loadPlan, formatPlan } from '../lib/plan.mjs';
-import { instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../lib/instructions.mjs';
+import { measuredStanding, instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../lib/instructions.mjs';
 import { auditScope, auditPrompt, auditStamp, writeStamp, auditsDir, auditsView, AUDIT_MODEL, AUDIT_EFFORT } from '../lib/audit.mjs';
 import { FIX_LANE, fixBatch, fixPlan, fixerBrief, fixerPrompt, fixerDir, findingsFile, readRunBrief, fixerSigs, sigsFile } from '../lib/fixer.mjs';
 import { resultDir, writeResult, ResultError } from '../lib/result.mjs';
@@ -43,7 +43,9 @@ import { scanAsks } from '../lib/runasks.mjs';
 import { lookItemsFor, lookBriefRefusal } from '../lib/look.mjs';
 import { scan, importLegacy, renderImport, adoptStart, adoptDecide, adoptApply, adoptClose, proposalOf, renderProposal, AdoptError, interviewOf, laneNameOf, readExecutor, readStart, readWait, consentLine, ANSWER_KEYS } from '../lib/adopt.mjs';
 import { providersOf, typedExe, executorInfo } from '../lib/executors.mjs';
-import { launchParts, refillOf, agentRefusal } from '../lib/launchpolicy.mjs';
+import { launchParts, refillOf, agentRefusal, profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../lib/launchpolicy.mjs';
+import { setupOf, keepUsed, setupLines, setupDecision } from '../lib/ctxsetup.mjs';
+import { insViewFile } from '../lib/guard-scan.mjs';
 import { launchArgsRefusal, modelOfferNote } from '../lib/launchargs.mjs';
 import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../lib/models.mjs';
 import { loginCommand } from '../lib/authguard.mjs';
@@ -60,7 +62,7 @@ import { refreshBranches, projectBranches, branchLines, deleteBranch, restoreBra
 import { runClosure, unclosedWork, unclosedActs, actedOn } from '../lib/closure.mjs';
 import { renderDigest } from '../lib/views.mjs';
 import { tick, quietFlag } from '../lib/tick.mjs';
-import { POLICY_DEFAULTS, withDefaults, applySettings, floorChanges, merged, split, writeBudget, capsMissing, slopOn, syncPolicy } from '../lib/policy.mjs';
+import { POLICY_DEFAULTS, atomicWrite, withDefaults, applySettings, floorChanges, merged, split, writeBudget, capsMissing, slopOn, syncPolicy } from '../lib/policy.mjs';
 import { CLASS_LABELS } from '../lib/workclass.mjs';
 import { adapterFor, schedState, liveName, schedApply } from '../lib/sched/index.mjs';
 import { serve, refusal, order, OWNER_WROTE } from '../lib/mcp.mjs';
@@ -1640,7 +1642,7 @@ Machine:
   norn remote                      reach the dashboard from your phone (Tailscale Serve): setup prints, --apply runs
   norn executors                   which executors are detected (--caps)
   norn models                      the models each harness offers this login, live (refresh: ask the CLIs now)
-  norn context probe               what each launch switch takes off turn 1 on this Claude Code version (20 Haiku launches)
+  norn context probe               what each launch switch takes off turn 1 on this Claude Code version (21 Haiku launches)
   norn ledger                      the git-backed ledger of the state
   norn version                     this Norn's version, HEAD sha and commit date (also: norn --version)
 
@@ -3371,7 +3373,12 @@ function modelsCmd(argv, env, out, err) {
 }
 
 // ---------- context-breakdown S4: norn context probe - the launch switches of PLAN 4.1 measured on this PC's Claude Code ----------
-const CONTEXT_USAGE = 'usage: norn context probe [--cwd D] [--exe F] [--project P | --state D] [--machine F] [--json]    (20 one-word Claude Code launches on Haiku, '
+const CONTEXT_USAGE = 'usage: norn context use | setup | probe\n'
+  + '       norn context use [--role R] [--project P] [--json]    (what each role called in the window; loaded, never called)\n'
+  + '       norn context setup --role R [--keep-used] [--dry] [--as WHO] [--project P] [--json]    (the review of the Context page\'s "Review the setup": '
+  + 'the change in words, the predicted turn 1 range, what has no switch; --keep-used: Keep what the runs used; without --dry a change is saved: '
+  + 'project.json policy.launch + a "context setup" decision)\n'
+  + '       norn context probe [--cwd D] [--exe F] [--project P | --state D] [--machine F] [--json]    (21 one-word Claude Code launches on Haiku, '
   + 'no session kept, about $0.03: what each switch of the launch policy takes off turn 1 on this CLI version; writes <state home>/context-probe.json. '
   + '--cwd: the folder the launches start in (default the project root, else this folder); --exe: the claude CLI (default machine.json claude.exe))';
 function contextCmd(argv, env, out, err) {
@@ -3379,13 +3386,15 @@ function contextCmd(argv, env, out, err) {
     const flags = {}, pos = [];
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i];
-      if (a === '--json') { flags.json = true; continue; }
+      if (['--json', '--keep-used', '--dry'].includes(a)) { flags[a.slice(2)] = true; continue; }
       if (!a.startsWith('--')) { pos.push(a); continue; }
-      if (!['--project', '--state', '--machine', '--exe', '--cwd'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (!['--project', '--state', '--machine', '--exe', '--cwd', '--role', '--as'].includes(a)) throw new RunError(`unexpected ${a}`);
       if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
       flags[a.slice(2)] = argv[++i];
     }
-    if (pos.length !== 1 || pos[0] !== 'probe') throw new RunError(pos.length ? `unexpected ${pos[pos.length - 1]}` : 'want: norn context probe');
+    if (pos.length === 1 && pos[0] === 'use') return contextUse(flags, env, out);
+    if (pos.length === 1 && pos[0] === 'setup') return contextSetup(flags, env, out, err);
+    if (pos.length !== 1 || pos[0] !== 'probe') throw new RunError(pos.length ? `unexpected ${pos[pos.length - 1]}` : 'want: norn context probe | use | setup');
     const w = where(flags, env), home = path.dirname(path.resolve(w.state)), { machine } = machineOf(flags, env);
     const exe = flags.exe ? path.resolve(flags.exe) : machine?.claude?.exe;
     if (!exe || !fs.existsSync(exe)) throw new RunError(`no Claude Code CLI to probe (${exe || 'machine.json names no claude.exe'}): pass --exe`);
@@ -3399,6 +3408,55 @@ function contextCmd(argv, env, out, err) {
     if (e instanceof RunError) return fail(err, e.message, CONTEXT_USAGE, 2);
     throw e;
   }
+}
+
+// context-breakdown S6 (PLAN 4.3): `norn context use` (what each role called in the window, and what it loaded and never called) and
+// `norn context setup --role r [--keep-used] [--dry]` (the review the Context page's "Review the setup" gives, from the same ctxsetup
+// functions; without --dry a change is saved as the caller --as: project.json's policy.launch and one "context setup" decision, as the page)
+/** the measured items the Context page shows: the dashboard's kept view (instructions-view.json), so the command prints the page's numbers;
+ *  no view kept yet (no dashboard ran on this state): measured now from the runs' transcripts */
+function ctxMeasured(w, machine) {
+  try { const b = JSON.parse(fs.readFileSync(insViewFile(w.state), 'utf8')); if (b?.v?.measured) return { m: b.v.measured, from: `the Context view of ${b.at}` }; } catch { /* no view kept: measured now */ }
+  return { m: measuredStanding(w.project || { state: w.state }, { machine, home: machine?.home }), from: 'measured now' };
+}
+function contextUse(flags, env, out) {
+  const w = where(flags, env), { machine } = machineOf(flags, env), { m, from } = ctxMeasured(w, machine);
+  if (flags.role && !PROFILE_ROLES.includes(flags.role)) throw new RunError(`--role must be one of ${PROFILE_ROLES.join(', ')}`);
+  const roles = (flags.role ? [flags.role] : PROFILE_ROLES).filter(r => m?.items?.[r]);
+  if (flags.json) { out(JSON.stringify({ from, roles: Object.fromEntries(roles.map(r => [r, m.items[r]])) }, null, 1)); return 0; }
+  out(`from ${from}`);
+  if (!roles.length) out('no role measured in the window');
+  for (const r of roles) {
+    const x = m.items[r], n = x.use?.runs ?? 0, used = (x.items || []).filter(i => i.called_in > 0).sort((a, b) => b.called_in - a.called_in || b.calls - a.calls);
+    out(`${r}: ${x.runs} runs, ${n} ended · called ${used.length} item(s)`);
+    for (const i of used) out(`  ${i.kind} ${i.name}: called in ${i.called_in} of ${n} runs, ${i.calls} call(s) · ${i.tokens} tokens`);
+    for (const c of x.use?.cells || []) out(`  loaded, never called (${c.profile}, ${c.runs} runs): ${c.never_tokens} tokens per run · $${(c.usd_week ?? 0).toFixed(2)} / week · ${c.never.map(i => `${i.name} ${i.tokens}`).join(', ') || 'none'}`);
+  }
+  return 0;
+}
+function contextSetup(flags, env, out) {
+  const role = flags.role;
+  if (!PROFILE_ROLES.includes(role)) throw new RunError(`--role must be one of ${PROFILE_ROLES.join(', ')}`);
+  const w = where(flags, env);
+  if (!w.project?.file) throw new RunError('norn context setup needs --project: its project.json is what a save writes');
+  const { machine } = machineOf(flags, env), { m, from } = ctxMeasured(w, machine), claudeDir = machine?.claude?.config_dir;
+  const proj = JSON.parse(fs.readFileSync(w.project.file, 'utf8')), policy = proj.policy ?? {};
+  const part = m?.items?.[role] ?? null, cells = (m?.roles || []).find(r => r.key === role)?.cells ?? [];
+  const keep = flags['keep-used'] ? keepUsed({ part, policy, role }) : null;
+  if (keep?.none) { if (flags.json) out(JSON.stringify({ none: keep.none, runs: keep.runs, from })); else { out(`from ${from}`); out(keep.none); } return 1; }
+  const r = setupOf({ part, cells, policy, role, profile: profileOf(policy, role, { claudeDir }), ticks: keep });
+  let saved = null;
+  if (!flags.dry && r.changed) {
+    atomicWrite(w.project.file, JSON.stringify({ ...proj, policy: r.next }, null, 2) + '\n');
+    const sig = pol => launchSig(profileOf(pol, role, { claudeDir }), memoryOf(pol, role));
+    saved = record(w.state, setupDecision(r, { sigBefore: sig(policy), sigAfter: sig(r.next), by: flags.as || env.META_ROLE || 'owner' })).id;
+  }
+  if (flags.json) out(JSON.stringify({ ...r, next: undefined, say: setupLines(r), why: keep?.why ?? null, from, saved }, null, 1));
+  else {
+    out(`from ${from}`); for (const l of setupLines(r)) out(l); if (keep?.why) out(keep.why);
+    out(saved ? `saved ${fwd(w.project.file)} · ${saved} (Undo: Context > Review the setup)` : r.changed ? 'dry: nothing written' : 'nothing to save');
+  }
+  return 0;
 }
 
 // ---------- WORK-SIZING S1 (RM-25): norn size - the sessions of a lane stage, their size against the marks they ran under, a verdict ----------
