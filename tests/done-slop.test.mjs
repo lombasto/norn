@@ -106,7 +106,8 @@ test('norn done, the check reads the graph: norn-code is built first, said in on
     calls.push(args); const t = args[args.indexOf('--target-dir') + 1]; fs.mkdirSync(path.join(t, 'release'), { recursive: true }); fs.writeFileSync(path.join(t, 'release', 'norn-code' + EXE), JSON.stringify({ crate: '0.1.0', store_schema: CODE_STORE_SCHEMA, source: sourceHash(parts[0].src) })); return { status: 0 };
   };
   await doneSlop(fx.state, 'RUN-1', s => outs.push(s), s => outs.push(s), { parts, rust: { cargo, cc: () => null, run: says } });
-  assert.deepEqual(calls.map(a => a[0]), ['clean', 'build'], 'the package cleaned, then built (rustbin.mjs plan)');
+  // a fresh store has no target dir yet: no build state there to call fresh, so no clean (rustbin.mjs plan, CI-47341763753)
+  assert.deepEqual(calls.map(a => a[0]), ['build'], 'the build alone (rustbin.mjs plan)');
   assert.match(outs[0], /^norn done: building norn-code \(the code graph .*\) for this engine's sources before the branch check/);
   assert.equal(slopChecks(fx.state).length, 1, 'the check ran and is stored');
 });
