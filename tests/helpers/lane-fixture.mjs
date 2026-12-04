@@ -1,7 +1,7 @@
 // lane-state (RM-a-87, PLAN section 4): one lane built across every store a lane row reads - the records through the real writers
 // (run queue / start / end / withdraw / review / landed / drop / resume, lane create / park, question create / answer, deliverable
-// create / done / pr / merged / revert), a branches.json in the scan's shape, a NOTES.md with a set mtime, a brief with a checklist, the
-// fill walk's row, a PAUSED file, roadmap stages, the Inbox needs - on an mkTmp state dir. Hand-built input per reader is what let five
+// create / done / pr / merged / revert / drop / supersede), a branches.json in the scan's shape, a NOTES.md with a set mtime, a brief
+// with a checklist, the fill walk's row, a PAUSED file, roadmap stages, the Inbox needs, another home's copies - on an mkTmp state dir. Hand-built input per reader is what let five
 // fixes each pass their own test while the row stayed wrong; here every reader (the new one and today's) reads the same lane.
 // laneFixture(build) -> { state, ids, world }: build(b) calls the b.* writers below; world is the laneWorld shape of PLAN 2.1, with what
 // no file holds (the PR rows, the fill walk, the Inbox needs, live evidence) as the test set it; lanestate.mjs laneWorld(state) reads
@@ -18,19 +18,24 @@ export const iso = h => new Date(NOW + h * H).toISOString();
 const WHO = { executor: 'claude', model: 'opus', effort: 'high' };
 
 export function laneFixture(build, { home = 'b' } = {}) {
-  const state = mkTmp('lane-fx-', 'norn'), ids = {}, away = [];
+  const state = mkTmp('lane-fx-', 'norn'), ids = {}, homes = {};
+  // another home's records: written by the real writers in that home's own state dir, joined at the end as its copies are (records.mjs copyItems)
+  const rec2 = (h2, ev, h) => record(homes[h2] ??= mkTmp('lane-fx-away-', 'norn'), ev, { views: false, now: () => new Date(NOW + h * H) });
   const rec = (ev, h, run = undefined) => record(state, ev, { views: false, now: () => new Date(NOW + h * H), ...(run ? { run } : {}) });
   const run = (ev, id, data, h, by = 'launcher') => rec({ kind: 'run', ev, ...(id ? { id } : {}), by, data }, h);
   const dlvEv = (ev, id, data, h, by = 'launcher') => rec({ kind: 'deliverable', ev, id, by, data }, h);
   const w = { dlv_rows: { at: iso(0), rows: {} }, git: null, queue: { at: iso(0), rows: {} }, pause: null, roadmap: {}, needs: {}, live: {}, notes: {}, briefs: {}, away: {} };
-  const runData = (lane, o) => ({ kind: 'worker', ...WHO, lane, stage: o.stage ?? 'S1', worktree: o.worktree ?? `wt/${lane}`, ...(o.brief ? { brief: o.brief } : {}), ...(o.data || {}) });
+  const runData = (lane, o) => ({ kind: 'worker', ...WHO, lane, ...(o.stage === null ? {} : { stage: o.stage ?? 'S1' }), worktree: o.worktree ?? `wt/${lane}`, ...(o.brief ? { brief: o.brief } : {}), ...(o.data || {}) });
   const b = {
     state, ids,
     lane: (name, { h = -48, run: by = null } = {}) => rec({ kind: 'lane', ev: 'create', id: `L:${name}`, by: by ? 'checkin' : 'controller', data: { name } }, h, by),
-    /** a lane of another home: written by the real writer in that home's own state dir, joined as its copy is (L:<home>/<name>) */
-    awayLane: (name, h2, h = -48) => { const s2 = mkTmp('lane-fx-away-', 'norn'); record(s2, { kind: 'lane', ev: 'create', id: `L:${name}`, by: 'controller', data: { name } }, { views: false, now: () => new Date(NOW + h * H) });
-      const l = loadState(s2).items[`L:${name}`]; away.push({ ...l, id: `L:${h2}/${name}` }); },
-    park: (name, why, { h = -1, q } = {}) => rec({ kind: 'lane', ev: 'park', id: `L:${name}`, by: 'controller', data: { why, ...(q ? { q } : {}) } }, h),
+    /** a lane of another home (joined as L:<home>/<name>), a run queued there, a stage done and merged there as PR #n */
+    awayLane: (name, h2, h = -48) => { rec2(h2, { kind: 'lane', ev: 'create', id: `L:${name}`, by: 'controller', data: { name } }, h); },
+    awayQueue: (name, h2, h = -0.5) => rec2(h2, { kind: 'run', ev: 'queue', by: 'launcher', data: runData(name, {}) }, h).id,
+    awayLanded: (name, h2, n, h = -30) => { const r = rec2(h2, { kind: 'run', ev: 'start', by: 'launcher', data: runData(name, {}) }, h).id; rec2(h2, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome: 'done' } }, h + 0.5);
+      const d = rec2(h2, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${h2}/${name}`, lane: name, tip: 'abc1234', run: r, delivers: name } }, h + 0.6).id;
+      rec2(h2, { kind: 'deliverable', ev: 'merged', id: d, by: 'checkin', data: { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h + 1) } }, h + 1); },
+    park: (name, why, { h = -1, q, by = 'controller' } = {}) => rec({ kind: 'lane', ev: 'park', id: `L:${name}`, by, data: { why, ...(q ? { q } : {}) } }, h),
     claim: (name, why, min, h = -0.5) => rec({ kind: 'lane', ev: 'claim', id: `L:${name}`, by: 'controller', data: { until: iso(h + min / 60), why } }, h),
     /** a run queued (it has no start, no end) -> its id */
     queue: (lane, o = {}) => run('queue', null, runData(lane, o), o.h ?? -0.5).id,
@@ -40,6 +45,11 @@ export function laneFixture(build, { home = 'b' } = {}) {
       if (outcome) run('end', id, { exit: 0, outcome, ...(o.why ? { why: o.why } : {}), ...(o.branch ? { branch: o.branch } : {}), ...(o.head ? { head: o.head } : {}) }, o.end ?? (o.h ?? -10) + 0.5);
       return id;
     },
+    /** a run's own later events: its end with any data (the sweep's crash end, a paused hand-off), a pause order, a lost, a queue entry's fill */
+    end: (id, outcome, h, data = {}) => run('end', id, { exit: 0, outcome, ...data }, h),
+    pauseRun: (id, why, h, by = 'controller') => run('pause', id, { mail: 'MAIL-1', why }, h, by),
+    lost: (id, why, h, cause = null) => run('lost', id, { why, ...(cause ? { cause } : {}) }, h),
+    fill: (id, next, h) => run('fill', id, { next }, h),
     checkin: (h = -9) => { const id = run('start', null, { kind: 'checkin', executor: 'claude' }, h).id; run('end', id, { exit: 0, outcome: 'done' }, h + 0.2); return id; },
     withdraw: (id, why, h = -0.2) => run('withdraw', id, { why }, h, 'checkin'),
     review: (id, refs, h = -0.1) => run('review', id, { refs, why: `ruled by ${refs.join(', ')}` }, h, 'checkin'),
@@ -51,6 +61,10 @@ export function laneFixture(build, { home = 'b' } = {}) {
     done: (d, r, h) => dlvEv('done', d, { run: r, tip: 'def5678' }, h),
     pr: (d, n, h = -8) => dlvEv('pr', d, { url: `https://github.com/o/r/pull/${n}`, number: n }, h),
     merged: (d, n, h = -6) => dlvEv('merged', d, { how: 'pr', pr: n, url: `https://github.com/o/r/pull/${n}`, merged_at: iso(h) }, h, 'checkin'),
+    /** merged by git with no PR (the tick's latch: how git, the merge commit), a deliverable ruled dropped, one superseded by another */
+    mergedGit: (d, commit, h = -6) => dlvEv('merged', d, { how: 'git', tip: commit, merge_commit: commit }, h, 'checkin'),
+    dropDlv: (d, why, h = -3) => dlvEv('drop', d, { why }, h, 'checkin'),
+    supersede: (d, by, why, h = -3) => dlvEv('supersede', d, { by, why }, h, 'controller'),
     revert: (d, commit, h = -3) => dlvEv('revert', d, { how: 'git', commit }, h, 'checkin'),
     /** the PR state GitHub answered for a deliverable (null rows = not read yet) */
     prRow: (d, row) => { w.dlv_rows.rows[d] = row; },
@@ -68,13 +82,18 @@ export function laneFixture(build, { home = 'b' } = {}) {
     walk: (r, ready, terms = []) => { w.queue.rows[r] = { ready, terms }; },
     /** a PAUSED file that holds every start (pausemode.mjs: mode queue), read back as the tick reads it */
     pause: (by, why = null) => { const f = path.join(state, 'PAUSED'); fs.writeFileSync(f, JSON.stringify({ mode: 'queue', by, why, at: iso(-1) })); w.pause = parsePause(fs.readFileSync(f, 'utf8'), f); },
-    /** the roadmap's stages left for a lane ([] = none left); null for the whole map = not read */
-    stages: (lane, left) => { if (w.roadmap) w.roadmap[lane] = left; },
+    /** the roadmap's stages left for a lane ([] = none left), in roadmapLeft's shape; null for the whole map = not read */
+    stages: (lane, left, item = null) => { if (w.roadmap) w.roadmap[lane] = left.map(stage => ({ item, stage })); },
     noRoadmap: () => { w.roadmap = null; },
     needs: (lane, ids2) => { w.needs[lane] = ids2; },
     live: (r, o) => { w.live[r] = o; },
   };
   build(b);
-  const st = loadState(state);
-  return { state, ids, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs: loadDeliverables(state), ...w, paths: null, probe: null, holds: {}, conflicts: {} } };
+  const st = loadState(state), away = [];
+  for (const [h2, s2] of Object.entries(homes)) {
+    const there = Object.values(loadState(s2).items), copy = it => ({ ...it, home: h2, data: { ...it.data, lane: `${h2}/${it.data.lane}` } });
+    for (const l of there) if (l.kind === 'lane') away.push({ ...l, id: `L:${h2}/${l.data.name}` });
+    w.away[h2] = { runs: there.filter(i => i.kind === 'run').map(copy), dlvs: Object.values(loadDeliverables(s2)).map(copy) };
+  }
+  return { state, ids, homes, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs: loadDeliverables(state), ...w, paths: null, probe: null, holds: {}, conflicts: {} } };
 }

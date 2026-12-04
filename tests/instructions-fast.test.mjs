@@ -34,7 +34,7 @@ test('the summary carries no list, only its count; each part is capped at what t
   for (const k of ['rows', 'hints', 'suggest', 'findings', 'rules', 'evidence']) assert.equal(s[k], undefined, `${k} is a part, not in the first answer`);
   assert.deepEqual(s.counts, { files: 3, hints: 200, suggest: 700, findings: 300, rules: 220, advisories: 90 });
   assert.equal(s.managed.open, 300);
-  assert.deepEqual(INS_PARTS, ['files', 'rules', 'findings', 'hints', 'suggest']);
+  assert.deepEqual(INS_PARTS, ['files', 'rules', 'findings', 'hints', 'suggest', 'items']);
   assert.equal(insPart(v, 'files').rows.length, 3);
   const sg = insPart(v, 'suggest');
   assert.equal(sg.suggest.length, INS_CAPS.suggest); assert.equal(sg.suggest_n, 700); assert.equal(sg.suggest[0].id, 'S-0');
@@ -47,6 +47,15 @@ test('the summary carries no list, only its count; each part is capped at what t
   assert.equal(r.advisories.filter(a => a.key === 'rule-several-homes').length, INS_CAPS.advisories);
   assert.deepEqual(r.adv_counts, { 'rule-several-homes': 80, 'rule-drift-path': 10 });
   assert.throws(() => insPart(v, 'nope'), /unknown part/);
+  // context-breakdown S2: a role's items part is cut from the kept view: capped, its full count, and no file read on the request path
+  const items = Array.from({ length: 450 }, (_, i) => ({ kind: 'skill', name: `made-up-skill-${i}`, source: 'user', part: 'skills', chars: 40, tokens: 12, loaded_in: 3 }));
+  const mv = { ...v, measured: { roles: [], parts: { worker: { run: 'RUN-1', total: 5400, parts: [{ key: 'skills', tokens: 5400, items }] } }, items: { worker: { runs: 3, n: 450, items } } } };
+  const o = fs.openSync, rf = fs.readFileSync; let reads = 0;
+  fs.openSync = (...a) => { reads++; return o(...a); }; fs.readFileSync = (...a) => { reads++; return rf(...a); };
+  let ip, sm; try { ip = insPart(mv, 'items', { role: 'worker' }); sm = insSummary(mv); } finally { fs.openSync = o; fs.readFileSync = rf; }
+  assert.equal(reads, 0, 'the summary and the items part read no file (no transcript on a request path)');
+  assert.equal(ip.items_worker.items.length, INS_CAPS.items); assert.equal(ip.items_worker.n, 450);
+  assert.equal(sm.measured.items, undefined); assert.equal(sm.measured.parts.worker.parts[0].n, 450); assert.equal(sm.measured.parts.worker.parts[0].items, undefined);
   assert.ok(JSON.stringify(insPart(v, 'suggest')).length < JSON.stringify(v.suggest).length / 10);
 });
 
@@ -95,6 +104,7 @@ test('GET /api/instructions never scans in the handler: pending at once, the wor
     assert.ok(row);
     assert.ok((await f.get('/api/instructions?project=kestrel&part=hints')).data.hints.some(h => /missing\.md/.test(h.text)));
     assert.equal((await f.get('/api/instructions?project=kestrel&part=nope')).status, 400);
+    assert.deepEqual((await f.get('/api/instructions?project=kestrel&part=items&role=worker')).data.items_worker, { role: 'worker', runs: 0, n: 0, items: [], use: null }, 'context-breakdown S2+S3: a role\'s items part and its use (none measured here)');
     const one = (await f.get(`/api/docs?project=kestrel&part=file&file=${row.id}`)).data.doc;
     assert.match(one.text, /# Rules/); assert.ok(Array.isArray(one.findings), 'the open file carries its own findings');
     const g = (await f.get('/api/guard?project=kestrel')).data;

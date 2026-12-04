@@ -21,6 +21,7 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
 import { waitForSync, supervisorAlive } from './helpers/wait.mjs';
 import { settled } from './helpers/settled.mjs';
+import { checksAnswer } from './helpers/gh-checks.mjs';
 
 test.after(cleanTmp);
 const tmp = p => mkTmp('meta-mwt-' + p + '-');
@@ -71,6 +72,7 @@ function fakeGh({ fail = false } = {}) {
   let n = 40;
   const gh = args => {
     calls.push(args);
+    const k = checksAnswer(args); if (k) return k;   // land-waits-for-checks: no required check
     const opt = k => args[args.indexOf(k) + 1];
     if (args[0] === 'pr' && args[1] === 'list') return { code: 0, out: JSON.stringify(prs.has(opt('--head')) ? [prs.get(opt('--head'))] : []), err: '' };
     if (args[0] === 'pr' && args[1] === 'create') {
