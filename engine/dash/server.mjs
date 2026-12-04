@@ -33,7 +33,7 @@ import { SHARE_KEY, RESERVE, CEILING, shareOf } from '../lib/share.mjs';
 import { runSpeedA, isWorker, speedWords } from '../lib/speed.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables } from '../lib/deliverables.mjs';
 import { prFile, redPrLanes } from '../lib/prcache.mjs';
-import { laneRows, sortLanes, prStep } from '../lib/lanes.mjs';
+import { laneRows, sortLanes } from '../lib/lanes.mjs';
 import { handoffOf } from '../lib/handoffs.mjs';
 import { laneSnap, laneState, lanesState, stateLine, roadmapLeft } from '../lib/lanestate.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../lib/purpose.mjs';
@@ -41,8 +41,8 @@ import { laneIndex } from '../lib/laneindex.mjs';
 import { lanePolicy, laneHooks, laneRulesFile, lanePathsFile } from '../lib/lifecycle.mjs';
 import { overlapFile, overlapOn, githubRepo } from '../lib/overlap.mjs';
 import { agentsTree, primeAgents, runTalked, tailA, RUN_WINDOWS, RUN_PARTS, windowMs, stopOf, endedAt } from '../lib/agents.mjs';
-import { runClosure, laneClosure, actedOn } from '../lib/closure.mjs';
-import { runProgress, workInit, onWork, mergeWork, sessionsOf, laneSteps } from '../lib/progress.mjs';
+import { runClosure, actedOn } from '../lib/closure.mjs';
+import { runProgress, workInit, onWork, mergeWork, sessionsOf } from '../lib/progress.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
 import { agentSessions } from '../lib/agentprocs.mjs';
 import { testOwner } from '../lib/derelict.mjs';
@@ -665,8 +665,9 @@ export function createDashboard(o) {
       dlvs: memo(`lanes dlvs ${dir}`, () => loadDeliverables(p.state)), away: Object.keys(away).length ? away : NO_AWAY,
       git: keepW(p, 'git', text, () => { let br = null; try { br = JSON.parse(text); } catch { /* not scanned yet, or torn mid-write: not read */ }
         return br?.at ? { at: br.at, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null; }),
-      // GitHub's answer per deliverable with a PR, as old as the deliverables child's last answer
-      dlv_rows: dl?.val ? keepW(p, 'dlv_rows', dl.at, () => ({ at: new Date(dl.at).toISOString(), rows: Object.fromEntries(dl.val.rows.filter(r => r.pr).map(r => [r.id, { number: r.pr.number ?? null, state: r.pr.state, auto: !!r.pr.auto, approved: r.pr.state === 'approved' }])) })) : null,
+      // GitHub's answer per deliverable with a PR, as old as the deliverables child's last answer; install / installed = the project's
+      // target is an install and its receipt has this work (the PR track's fourth pip: lanestate.mjs whereOf)
+      dlv_rows: dl?.val ? keepW(p, 'dlv_rows', dl.at, () => ({ at: new Date(dl.at).toISOString(), rows: Object.fromEntries(dl.val.rows.filter(r => r.pr).map(r => [r.id, { number: r.pr.number ?? null, state: r.pr.state, auto: !!r.pr.auto, approved: r.pr.state === 'approved', install: r.target === 'install', installed: r.state === 'installed' }])) })) : null,
       // the fill walk's rows, asked for only while a lane has a queued run (planOf notes that a page wants the plan; the refresher runs it)
       queue: pl?.upnext ? keepW(p, 'queue', plans.get(p.name).at, () => ({ at: new Date(plans.get(p.name).at).toISOString(), rows: Object.fromEntries(pl.upnext.filter(u => u.terms).map(u => [u.id, { ready: u.ready, terms: u.terms }])) })) : null,
       roadmap: tree && !tree.error ? keepW(p, 'roadmap', tree, () => roadmapLeft(itemsOf(tree), home?.id ?? null)) : null,
@@ -711,8 +712,9 @@ export function createDashboard(o) {
   const briefHead = f => (readText(f) ?? '').split(/\r?\n/).find(l => /^#/.test(l)) ?? null;
   // dash-speed S13: only the named lanes' briefs, and only those whose driver is not kept yet (drvOf): a kept row reads no brief
   const primeBriefs = (p, names) => { const m = drvOf(p), ix = ixOf(p); return prime({ files: names.filter(n => !m.by.has(n)).flatMap(n => laneBriefFiles(n, null, briefsDirOf(p), ix)) }); };
-  // MAIL-29: its type (purpose.mjs laneType) and where its output goes (laneOutput): PR state from the deliverables cache (the child
-  // process keeps it; never git here), the branch tips' subjects as the commit-type signal, documents to the run's notes folder
+  // MAIL-29: its type (purpose.mjs laneType) and where its output goes (laneOutput: a PR to the repo of its newest deliverable row, the
+  // child process's cache, never git here; where that work is now is the lane's state, never said here), the branch tips' subjects as
+  // the commit-type signal, documents to the run's notes folder
   const notesOf = (p, lane, ix) => {
     const n = ix.runs(lane).filter(r => r.data.notes).sort((a, b) => b.id.localeCompare(a.id, 'en', { numeric: true }))[0]?.data.notes;
     const dir = n ? (/\.md$/i.test(n) ? path.dirname(n) : n) : path.join(p.state, 'notes', lane), rel = path.relative(path.resolve(p.root || path.dirname(p.state)), path.resolve(dir));
@@ -729,7 +731,7 @@ export function createDashboard(o) {
       if (!c) { o ??= { items: st(p).items, ix: ixOf(p), roadmap: loadRoadmap(p.state), briefTitle: briefHead, briefsDir: briefsDirOf(p), project: p.name };
         const lane_type = laneType(l.name, { ...o, commits: dv.map(r => r.subject).filter(Boolean) });
         m.by.set(l.name, c = { driver: laneDriver(l.name, o), lane_type, output: laneOutput(lane_type.type, { deliverables: dv, notes: notesOf(p, l.name, o.ix), repo: p.root ? path.basename(p.root) : null }) }); }
-      return { ...l, driver: c.driver, lane_type: c.lane_type, dlv: prStep(dv, l), output: c.output }; });
+      return { ...l, driver: c.driver, lane_type: c.lane_type, output: c.output }; });
   }
   // RM-39: each run's progress against its brief, pace, why slow and alarms in words (progress.mjs). The files are read on
   // fs.promises first (the brief, NOTES, every session's transcript - tailed into the shared cache under its own key), then the
@@ -811,21 +813,19 @@ export function createDashboard(o) {
     return out;
   }
   // RM-39 item 5: the lane overview card's data (one shape on Lanes and on the Runs page's Lane cell): why it exists, its type and
-  // output (RM-34), the current stage and its run's progress, pace, why slow and alarms, the last finished stage and what comes next
+  // output (RM-34), the current stage and its run's progress, pace, why slow and alarms, and - lane-state S2b - the stage before and
+  // what comes next as the lane's state has them: its `before` fact, and the run queued beside the subject's or Norn's rule, in
+  // the words the row says (l = a laneRows row: said). No second reading of the lane's runs
+  const factOf = (l, ...keys) => (l.said || []).find(f => keys.includes(f.key))?.words ?? null;
   const cardOf = (l, pg) => ({ lane: l.name, objective: l.driver?.objective ?? null, source: l.driver?.sources?.[0] ?? null, finding: l.driver?.finding ?? null,
-    type: l.lane_type?.type ?? null, output: l.output?.text ?? null, stage: pg ? [l.stage ?? null, pg.run].filter(Boolean).join(' · ') : null, progress: pg ?? null, ...l.steps });
-  // dash-speed S13: a lane's steps read only the fold (laneSteps is pure in it): kept per fold object, a records change folds a new one
-  const stepsMemo = new WeakMap();
-  const stepsOf = (p, name) => { const s = st(p); let m = stepsMemo.get(s); if (!m) stepsMemo.set(s, m = new Map()); if (!m.has(name)) m.set(name, laneSteps(name, s.items)); return m.get(name); };
-  // dash-speed S13: a lane's closure reads only the closure context, and closureCtx keeps one view object while every input of it holds
-  // (the fold, branches.json, the live runs, the deliverables, the worktrees; at most 60 s): kept per view. Its day ages may be a minute old
-  const closMemo = new WeakMap();
-  const closOf = (name, cl) => { let m = closMemo.get(cl.view); if (!m) closMemo.set(cl.view, m = new Map()); if (!m.has(name)) m.set(name, laneClosure(name, cl)); return m.get(name); };
+    type: l.lane_type?.type ?? null, output: l.output?.text ?? null, stage: pg ? [l.stage ?? null, pg.run].filter(Boolean).join(' · ') : null, progress: pg ?? null,
+    last: factOf(l, 'before'), next: factOf(l, 'queued', 'rule') });
+  // lane-state S2b: only a running subject run has progress of its own on the row (runProgress: its pace, what it is doing, why slow).
+  // An ended or queued run's count is the state's progress fact, and where the lane's work is its work and delivery facts (row.said):
+  // no closure and no ended run's line ("stopped at 3 of 3") of another reader beside the state
   async function withCards(p, rows) {
-    // LANE-TRUTH: a finished or idle row has one state - no pace ("on track") or checklist ("1 of 7 items done · stopped") of its last run beside it
-    const pg = await progressOf(p, rows.filter(l => !['finished', 'idle'].includes(l.st.state)).map(l => l.run).filter(Boolean)), cl = await closureCtx(p);
-    return rows.map(l => { const g = pg.get(l.run), steps = stepsOf(p, l.name);
-      return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: l.st.stage, steps }, g), closure: closOf(l.name, cl) }; });
+    const pg = await progressOf(p, rows.filter(l => l.run_state === 'running').map(l => l.run).filter(Boolean));
+    return rows.map(l => { const g = pg.get(l.run); return { ...l, ...(g ? { progress: g } : {}), card: cardOf({ ...l, stage: l.st.stage }, g) }; });
   }
   /**
    * GET /api/lane?project=&lane=: a lane's details - its Findings (the last 'Summary for the owner' of its NOTES.md, verbatim), its
@@ -880,7 +880,7 @@ export function createDashboard(o) {
       return c ? { closure: c, ...(acts.get(r.data?.lane)?.length ? { lane_acts: acts.get(r.data.lane) } : {}) } : {}; };
     return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id)), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id);
       return { ...n, project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
-        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage, steps: stepsOf(p, l.name) }, g) } : {}), ...closureOf(n) }; }), ...away];
+        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage }, g) } : {}), ...closureOf(n) }; }), ...away];
   }
   // the Ledger tab (LEDGER-UX R1): `count` lines (default 100, max 2000) ending `offset` lines before the end ("show older" pages);
   // runs = the run ids the Runs page lists, so the tab links only those

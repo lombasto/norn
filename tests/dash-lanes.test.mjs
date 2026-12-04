@@ -16,7 +16,9 @@ import { loadTab, renderTab } from '../engine/dash/ui.mjs';
 import { setTimeout as wait } from 'node:timers/promises';
 import { track } from '../engine/dash/pages/lanes.mjs';
 
-test('lane-live-work C1/C2: the Lanes API and track name an older merged delivery without lighting it for queued work', async () => {
+// the PR track is the track of the row's delivery fact (lanestate.mjs: the delivery of the state's own run); queued work has none, and
+// the older stage is the row's `before` fact
+test('lane-live-work C1/C2: the Lanes API lights the merged delivery, and for queued work names it as the run before without lighting it', async () => {
   const f = await fixture();
   try {
     const S = f.pa.state;
@@ -28,12 +30,13 @@ test('lane-live-work C1/C2: the Lanes API and track name an older merged deliver
     let delivery;
     for (let i = 0; i < 200; i++) { delivery = (await f.get('/api/deliverables?project=kestrel')).data; if (!delivery.pending) break; await wait(50); }
     assert.equal(delivery.pending, false); assert.equal(delivery.error, null);
-    const row = async () => (await f.get('/api/lanes?project=kestrel')).data.lanes.find(l => l.name === 'stages');
-    assert.equal((await row()).dlv.step, 'merged', 'C2: the newest work is the merged delivery');
+    const row = async () => (await f.get('/api/lanes?project=kestrel')).data.lanes.find(l => l.name === 'stages'), trackOf = l => l.said.find(x => x.key === 'delivery')?.track ?? null;
+    assert.equal(trackOf(await row())?.step, 'merged', 'C2: the newest work is the merged delivery');
     record(S, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'stages', stage: 'S2' } });
     const queued = await row(); assert.equal(queued.run_state, 'queued');
-    assert.equal(queued.dlv.step, null); assert.equal(queued.dlv.last, `last delivery ${d} merged, PR #51`);
-    const html = track(queued.dlv); assert.doesNotMatch(html, /<i class="on/); assert.match(html, new RegExp(`title="last delivery ${d} merged, PR #51"`));
+    assert.equal(trackOf(queued), null, 'queued work has no delivery of its own');
+    assert.deepEqual(queued.said.filter(x => x.key === 'before').map(x => x.words), [`${r}: done, landed as PR #51`], `${d}'s merge is the run before, in words`);
+    const html = track(trackOf(queued)); assert.doesNotMatch(html, /<i class="on/); assert.equal(html, '<span class="ltrack none"></span>');
   } finally { await f.done(); }
 });
 
@@ -57,7 +60,7 @@ test('S13: the default /api/lanes answer leaves the archived lanes out and count
 
 // lane-state check 3 (notes/lane-state/PLAN.md): the server carries lanestate.mjs's one answer - each row's st is laneState over the
 // same files, its line stateLine(st) - and no row keeps a field the old lane words had. The rules themselves are tests/lane-state.test.mjs's
-const GONE = ['text', 'handoff', 'ended', 'rule', 'path', 'outcome', 'ruled', 'waits', 'land', 'pr', 'shipped', 'dropped', 'says', 'next', 'status_line', 'asks_open', 'cutoff', 'not_queued', 'needs', 'board'];
+const GONE = ['text', 'handoff', 'ended', 'rule', 'path', 'outcome', 'ruled', 'waits', 'land', 'pr', 'shipped', 'dropped', 'says', 'next', 'status_line', 'asks_open', 'cutoff', 'not_queued', 'needs', 'board', 'dlv', 'before', 'closure', 'live', 'build'];
 test('check 3 over the server: each /api/lanes row\'s st is laneState over the same files, its line stateLine(st); no gone field', async () => {
   const f = await fixture();
   try {

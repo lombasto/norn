@@ -1,7 +1,7 @@
 {
   "routes": {
     "/api/strip": { "p95_ms": 50, "max_ms": 1000, "kb": 8, "starts": 0, "log_reads": 0 },
-    "/api/lanes": { "p95_ms": 200, "max_ms": 1000, "kb": 400, "starts": 0, "log_reads": 0 },
+    "/api/lanes": { "p95_ms": 200, "max_ms": 1000, "kb": 200, "starts": 0, "log_reads": 0 },
     "/api/agents": { "p95_ms": 200, "max_ms": 1000, "kb": 100, "starts": 0, "log_reads": 0 },
     "/api/home": { "p95_ms": 150, "max_ms": 1000, "kb": 200, "starts": 0, "log_reads": 0 },
     "/api/records": { "p95_ms": 150, "max_ms": 1000, "kb": 250, "starts": 0, "log_reads": 0, "row_b": 250, "now": { "row_b": 640 } },

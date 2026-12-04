@@ -1,9 +1,14 @@
-// lane-state S2a guard: engine/lib/lanestate.mjs is the ONE answer to "what is this lane doing, why, who moves it next". The older
+// lane-state guard (S2a, grown in S2b): engine/lib/lanestate.mjs is the ONE answer to "what is this lane doing, why, who moves it next". The older
 // readers it replaced (lanes.mjs lanesView / landState, laneout.mjs laneNext / laneNow, closure.mjs laneSays, the dashboard's own
 // derivations) were deleted with no alias and no fallback; this reads the engine sources as text (no import of them, so a module that
 // does not load still gets checked) and fails when a dead name is defined, exported or imported again. Each name is dead only where the
 // table says: records.mjs exports another holdOf, dlvmerge.mjs another landedOf, landing.mjs and lanestate.mjs keep private LAND_WORDS /
 // RULING, closure.mjs unclosedWork a local lastRun, pages/runs.mjs and activity.mjs their own nowLine.
+// S2b: the row's fact cells (its work mark and words, its progress line, the PR track, the card's last and next) are printed from the
+// state's facts, so the readers that fed them are dead too: lanes.mjs prStep and the row's `before`, progress.mjs laneSteps, the page's
+// laneWork and its reads of the row fields closure / dlv / before / path / card and of a run's own progress line, the server's steps
+// and lane closure per row, purpose.mjs laneOutput's landing word. lanenew.mjs keeps its own laneSteps (the steps that make a lane),
+// pages/runs.mjs the closure cell of a run.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,13 +24,15 @@ const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // [module, dead names]: a string name may not be defined (function / const / let / var, exported or not) in the module, nor imported
 // from it by any engine file; a RegExp may not match the module's text (a module ending in / = every file under it)
 const DEAD = [
-  ['engine/lib/lanes.mjs', ['lanesView', 'landState', 'LAND_WORDS', 'boardOf', 'STOPPED_DAYS', 'runText']],
+  ['engine/lib/lanes.mjs', ['lanesView', 'landState', 'LAND_WORDS', 'boardOf', 'STOPPED_DAYS', 'runText', 'prStep', /\bbefore:/, /\bisLanded\b/]],
   ['engine/lib/laneout.mjs', ['laneNext', 'laneNow', 'NEXT_STATES', 'lastRun']],
   ['engine/lib/closure.mjs', ['laneSays', 'saysLine', 'holdOf', 'landedOf', 'landedWords', 'WHO', 'SLOT_CODES', 'RULING', 'linksLane', 'ROAD_DONE']],
-  ['engine/dash/server.mjs', ['saysOf', 'saysCtx', 'laneReadyOf', 'withNow', 'shippedOf', 'openPrs', /\bfunction\s+lanes\s*\(/]],
+  ['engine/lib/progress.mjs', ['laneSteps']],
+  ['engine/lib/purpose.mjs', [/no PR yet/]],   // laneOutput says the kind and the link, never where the work is
+  ['engine/dash/server.mjs', ['saysOf', 'saysCtx', 'laneReadyOf', 'withNow', 'shippedOf', 'openPrs', /\bfunction\s+lanes\s*\(/, 'stepsOf', 'stepsMemo', 'closOf', 'closMemo', /\blaneClosure\b/, /\bl\.steps\b/]],
   ['engine/dash/', [/\b(?:l|lane|row)\.says\b/, /\blane_ready\b/]],   // the pause view keeps its own `says` (a pause mode's words): only a lane row's is dead
-  ['engine/dash/pages/lanes.mjs', ['nowLine', 'nextLine', /\bsays\.line\b/, /\bsays\.archive\b/]],
-  ['engine/dash/cells.mjs', ['landChip', 'LAND_CHIP']],
+  ['engine/dash/pages/lanes.mjs', ['nowLine', 'nextLine', /\bsays\.line\b/, /\bsays\.archive\b/, 'laneWork', 'AT_RISK', /\bl\.(?:closure|dlv|before|path|card)\b/, /\blast_step\b/, /\bd\.last\b/, /\bg\??\.line\b/, /\bclosureCell\b/]],
+  ['engine/dash/cells.mjs', ['landChip', 'LAND_CHIP', /no stage finished yet/]],
 ];
 const defines = (text, name) => new RegExp(`(?:^|[\\s;(])(?:export\\s+)?(?:async\\s+)?(?:function\\s*\\*?\\s*|const\\s+|let\\s+|var\\s+)${esc(name)}\\b`, 'm').test(text)
   || new RegExp(`\\bexport\\s*\\{[^}]*\\b${esc(name)}\\b[^}]*\\}`).test(text);
@@ -46,7 +53,7 @@ for (const [mod, dead] of DEAD) {
   });
 }
 
-// the lane* exports of engine/lib besides lanestate.mjs, as they stand after S2a: each answers something else (a lane's id or name,
+// the lane* exports of engine/lib besides lanestate.mjs, as they stand after S2b: each answers something else (a lane's id or name,
 // its paths, its runs, its asks, its rules, its pins). A new lane* export that answers "what state is this lane in" belongs in
 // lanestate.mjs, not here; one that answers something else is added to this list.
 const LANE_EXPORTS = {
@@ -54,7 +61,7 @@ const LANE_EXPORTS = {
   'dlvmerge.mjs': ['laneDropped', 'laneShipped'], 'intents.mjs': ['laneItems'], 'landing.mjs': ['laneHolds'], 'laneindex.mjs': ['laneIndex'],
   'lanenew.mjs': ['laneBranch', 'laneBranchPrefix', 'lanePaths', 'laneSteps'], 'laneout.mjs': ['laneAsks', 'lanePlan', 'lanePrs', 'laneRuns'], 'lanes.mjs': ['laneRows'],
   'launchargs.mjs': ['laneNames'], 'lifecycle.mjs': ['laneAsksOwner', 'laneBranchNames', 'laneHooks', 'lanePathsFile', 'lanePolicy', 'laneRules', 'laneRulesFile', 'laneShippedIn', 'lanesProbe'],
-  'overlap.mjs': ['laneConflicts'], 'policy.mjs': ['laneMatch'], 'progress.mjs': ['laneSteps'], 'purpose.mjs': ['laneBriefFiles', 'laneDriver', 'laneOutput', 'laneType'],
+  'overlap.mjs': ['laneConflicts'], 'policy.mjs': ['laneMatch'], 'purpose.mjs': ['laneBriefFiles', 'laneDriver', 'laneOutput', 'laneType'],
   'records.mjs': ['laneAddrIn', 'laneId', 'laneIdIn', 'laneName', 'laneNameIn'], 'roadmap.mjs': ['laneFit'], 'runs.mjs': ['laneWriter'],
 };
 test('lane-state guard: no engine/lib module but lanestate.mjs grows a new lane* export', () => {

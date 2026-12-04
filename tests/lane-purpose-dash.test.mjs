@@ -62,16 +62,18 @@ test('the Lanes rows: a type chip naming its signal and the output in words; the
     assert.equal(by('sketch').output.kind, 'documents');
     assert.match(by('sketch').output.text, /^documents → (.+\/)?notes\/sketch\/ \(not in git; backed up only if the ledger is on\)$/);
     assert.equal(by('gen').lane_type.type, 'build');
-    assert.match(by('gen').output.text, /^code → PR to .+ · no PR yet$/);
+    // where the output goes, never whether it is merged (that is the lane's state, its delivery fact): no "· no PR yet" after it
+    assert.match(by('gen').output.text, /^code → PR to [^·]+$/);
     assert.equal(by('seabed').lane_type.type, null, 'a run with no stage, brief, item or commit: no type');
-    // a code lane whose PR is open (the deliverables cache's row), rendered
-    const lanes = data.lanes.map(l => l.name !== 'gen' ? l : { ...l, output: { kind: 'code', text: 'code → PR to example/kestrel · PR #18 open', href: 'https://github.com/example/kestrel/pull/18' } });
+    // a code lane with a PR (the deliverables cache's row: its link), rendered
+    const lanes = data.lanes.map(l => l.name !== 'gen' ? l : { ...l, output: { kind: 'code', text: 'code → PR to example/kestrel', href: 'https://github.com/example/kestrel/pull/18' } });
     const ALL = LANE_SHOW.map(g => g[0]), html = renderTab('lanes', { lanes }, { project: 'kestrel', now: Date.now(), laneShow: ALL }), row = n => html.match(new RegExp(`id="lane-${n}"[^]*?</article>`))?.[0];
     // the type is a quiet word by the name (its signal the title); "no type" shows once, as a filter count (SPEC 4.2 item 4)
     assert.match(row('gen'), /<span class="ltype small mute" title="type from RUN-\d+: stage S1">build<\/span>/);
-    // ui-pass S4: where the output goes is the story's Landed line - the deliverable's track when it has one (the PR said once), else the words
-    assert.match(row('gen'), lanes.find(l => l.name === 'gen').dlv ? /<div class="ls-landed"><dt>Landed<\/dt><dd>[^]*?class="ltrack"/
-      : /<div class="ls-landed"><dt>Landed<\/dt><dd><a class="lane-out" href="https:\/\/github.com\/example\/kestrel\/pull\/18" target="_blank" rel="noopener">code → PR to example\/kestrel · PR #18 open<\/a>/);
+    // ui-pass S4: where the output goes is the story's Landed line - the PR track of the state's delivery fact when it has one (the PR said
+    // once), else the words; gen has no deliverable record, so no delivery fact: the output's words, linked
+    assert.ok(!by('gen').said.some(x => x.key === 'delivery'), 'gen delivered nothing yet');
+    assert.match(row('gen'), /<div class="ls-landed"><dt>Landed<\/dt><dd><a class="lane-out" href="https:\/\/github.com\/example\/kestrel\/pull\/18" target="_blank" rel="noopener">code → PR to example\/kestrel<\/a>/);
     assert.match(row('sketch'), /title="type from RUN-\d+: agent planner">design<\/span>[^]*<span class="lane-out">documents → [^<]*notes\/sketch\/ \(not in git; backed up only if the ledger is on\)<\/span>/);
     assert.doesNotMatch(row('seabed'), /no type/, 'no amber "no type" chip on the row');
     assert.match(html, /data-type="no type" aria-pressed="false">no type <b>2<\/b>/, 'seabed and render, counted once in the filter');
