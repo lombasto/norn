@@ -17,7 +17,7 @@ import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
 import { timeServer, timeProcess } from '../lib/codetime.mjs';
 import { sessionProcess, inSession } from '../lib/codetimerun.mjs';
-import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, migratePlaces, migrateBudgetPriced, OLD_CALIB } from '../lib/migrate.mjs';
+import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, migratePlaces, migrateBudgetPriced, CACHE_READ_CALIB } from '../lib/migrate.mjs';
 import { storedFindings } from '../lib/advisory.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
@@ -830,7 +830,7 @@ function s5Cmd(argv, env, out, err) {
       }
       // usage-priced S1: a budget still on the cache-read calibration is migrated once (usd_per_pct: the stored ratio priced at its reading's window), so the
       // merge never leaves it unmeasured; a failed derivation is said every tick, the file as it was, until norn calib sets the key
-      if (Object.hasOwn(m.budget, OLD_CALIB)) {
+      if (Object.hasOwn(m.budget, CACHE_READ_CALIB)) {
         try { for (const l of migrateBudgetPriced(m.budgetFile, spendSources(m, env))) out(`tick: ${l}`); m.budget = machineOf(flags, env).budget; }
         catch (e) { err(`tick: budget migration failed: ${e.message}`); }
       }

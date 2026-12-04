@@ -327,32 +327,32 @@ export function migrateMachine(file, { dryRun = false, moved = ['grok'] } = {}) 
 // ---------- usage-priced S1 (DEC-a-879): local/budget.json cacheR_per_pct -> usd_per_pct ----------
 // The cache-read calibration gives way to list-price $ per 1 %. The stored calibration (cacheR_per_pct, cache reads per 1 %) is
 // priced at the $ per cache read of the stored reading's window ([its week start, calib_time_utc): status.readingWindow, the window
-// norn calib derives from), and usd_per_pct takes the old key's place. For a ratio norn calib derived from that reading this is the
-// number norn calib would derive now ($ / pct); a ratio set by hand (two readings across a mid-week reset) keeps its measure; a
-// reading under 10 % (a fresh week, or the account reset mid-week) needs no re-derivation. A budget that has usd_per_pct already only
-// loses the old key. No reading time or nothing priced in its window = fail, the file as it was (norn calib --pct N sets the key).
-// The old file is kept as <file>.pre-migrate. o: the sources accountSpend sums { projectsDir, usageJson, stateRoot, env }. The legacy
-// importer above (mapBudget) still writes the old key: this converts its budget.
-export const OLD_CALIB = 'cacheR_per_pct';
+// norn calib derives from), and usd_per_pct takes cacheR_per_pct's place in the file. For a ratio norn calib derived from that reading
+// this is the number norn calib would derive now ($ / pct); a ratio set by hand (two readings across a mid-week reset) keeps its
+// measure; a reading under 10 % (a fresh week, or the account reset mid-week) needs no re-derivation. A budget that has usd_per_pct
+// already only loses cacheR_per_pct. No reading time or nothing priced in its window = fail, the file as it was (norn calib --pct N
+// sets the key). The file before the migration is kept as <file>.pre-migrate. o: the sources accountSpend sums { projectsDir,
+// usageJson, stateRoot, env }. The importer above (mapBudget) maps a BUDGET.json's cacheR_per_pct as it is: this converts its budget.
+export const CACHE_READ_CALIB = 'cacheR_per_pct';
 export function migrateBudgetPriced(file, o = {}, { dryRun = false } = {}) {
   let raw;
   try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { fail(e.code === 'ENOENT' ? `no budget at ${file}` : e.message); }
   let B;
   try { B = JSON.parse(noBom(raw)); } catch (e) { fail(`${file}: ${e.message}`); }
-  if (!Object.hasOwn(B, OLD_CALIB)) return [`${file}: nothing to migrate`];
-  const had = Number(B.usd_per_pct) > 0, old = Number(B[OLD_CALIB]);
-  let per = Number(B.usd_per_pct), line = `dropped ${OLD_CALIB} ${B[OLD_CALIB]} (usd_per_pct ${per} already set)`;
+  if (!Object.hasOwn(B, CACHE_READ_CALIB)) return [`${file}: nothing to migrate`];
+  const had = Number(B.usd_per_pct) > 0, ratio = Number(B[CACHE_READ_CALIB]);
+  let per = Number(B.usd_per_pct), line = `dropped ${CACHE_READ_CALIB} ${B[CACHE_READ_CALIB]} (usd_per_pct ${per} already set)`;
   if (!had) {
     const atMs = Date.parse(B.calib_time_utc ?? '');
-    if (!(old > 0) || !Number.isFinite(atMs)) fail(`${file}: no stored calibration to convert (${OLD_CALIB} ${B[OLD_CALIB]} at ${B.calib_time_utc ?? 'unset'}): run norn calib --pct N`);
+    if (!(ratio > 0) || !Number.isFinite(atMs)) fail(`${file}: no stored calibration to convert (${CACHE_READ_CALIB} ${B[CACHE_READ_CALIB]} at ${B.calib_time_utc ?? 'unset'}): run norn calib --pct N`);
     const w = readingWindow(o, B, atMs);
     if (w.error) fail(`${file}: ${w.error}`);
-    if (!(w.cr > 0)) fail(`${file}: no cache reads between the week start ${new Date(w.weekStartMs).toISOString().slice(0, 16)}Z and the reading: cannot price ${OLD_CALIB}`);
-    per = Number((old * w.usd / w.cr).toPrecision(4));
-    line = `${OLD_CALIB} ${B[OLD_CALIB]} -> usd_per_pct ${per} (x $${(w.usd / w.cr * 1e6).toFixed(4)} per M cache reads: $${w.usd.toFixed(2)} list price / ${(w.cr / 1e6).toFixed(1)}M cache reads from the week start ${new Date(w.weekStartMs).toISOString().slice(0, 16)}Z to the reading ${B.calib_time_utc})`;
+    if (!(w.cr > 0)) fail(`${file}: no cache reads between the week start ${new Date(w.weekStartMs).toISOString().slice(0, 16)}Z and the reading: cannot price ${CACHE_READ_CALIB}`);
+    per = Number((ratio * w.usd / w.cr).toPrecision(4));
+    line = `${CACHE_READ_CALIB} ${B[CACHE_READ_CALIB]} -> usd_per_pct ${per} (x $${(w.usd / w.cr * 1e6).toFixed(4)} per M cache reads: $${w.usd.toFixed(2)} list price / ${(w.cr / 1e6).toFixed(1)}M cache reads from the week start ${new Date(w.weekStartMs).toISOString().slice(0, 16)}Z to the reading ${B.calib_time_utc})`;
   }
   if (dryRun) return [`would migrate ${file}: ${line}`];
-  const next = Object.fromEntries(Object.entries(B).flatMap(([k, v]) => (k !== OLD_CALIB ? [[k, v]] : had ? [] : [['usd_per_pct', per]])));
+  const next = Object.fromEntries(Object.entries(B).flatMap(([k, v]) => (k !== CACHE_READ_CALIB ? [[k, v]] : had ? [] : [['usd_per_pct', per]])));
   fs.writeFileSync(file + '.pre-migrate', raw);
   fs.writeFileSync(file + '.tmp', JSON.stringify(next, null, 2) + '\n');
   fs.renameSync(file + '.tmp', file);

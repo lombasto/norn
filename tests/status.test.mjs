@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { spendSince, jsonSpendSince } from '../engine/lib/usage.mjs';
-import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib } from '../engine/lib/status.mjs';
+import { buildStatus, ciMainLine, weeklyEstimate, weeklyCalib, perPctFrom } from '../engine/lib/status.mjs';
 import { renderCheckin, tick } from '../engine/lib/tick.mjs';
 import { ADAPTERS, adapterFor } from '../engine/lib/sched/index.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
@@ -467,7 +467,6 @@ test("status: ## Lanes says per open lane whether it runs, why not, and who move
 // of the stored reading's window [week start, calib_time_utc) (status.readingWindow, the window norn calib derives from). Its tests sit
 // here, beside the window they price (tests/migrate.test.mjs is outside the brief's Scope). Week 2026-11-11, the reading on day 2.
 import { migrateBudgetPriced, MigrationError } from '../engine/lib/migrate.mjs';
-import { perPctFrom } from '../engine/lib/status.mjs';
 const PWEEK = R + 7 * 24 * H, PREAD = PWEEK + 2 * 24 * H, isoMin = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
 function pricedFixture(recs) {   // recs: [[ms, cacheR, output]] on Opus 5.5 ($0.2 / M cache reads, $20 / M output) -> { dir, projectsDir, o }
   const dir = tmp('meta-priced-'), f = path.join(dir, 'p', 'C--w', 'w.jsonl');
