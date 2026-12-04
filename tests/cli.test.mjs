@@ -206,7 +206,7 @@ test('rec --project P --state D: --state wins (one rule with run / stop / delega
 });
 
 // META-USAGE-WEEK: norn calib records an owner's claude.ai reading (temp META_ROOT / budget / projects; never the live files)
-test('norn calib: writes calib_time_utc + calib_pct, re-derives cacheR_per_pct from the week start, appends the CALIB line; refuses bad pct', async () => {
+test('norn calib: writes calib_time_utc + calib_pct, re-derives usd_per_pct (list-price $ per 1 %) from the week start, appends the CALIB line; refuses bad pct', async () => {
   const { parseReset } = await import('../engine/lib/cost.mjs');
   const t = tmp(), root = path.join(t, 'meta'), cfg = path.join(t, 'claude'), bf = path.join(t, 'budget.json');
   const R = Date.parse(parseReset('2026-11-04T08:00 local')), H = 3600000, at = new Date(R + 5 * 24 * H);
@@ -217,7 +217,7 @@ test('norn calib: writes calib_time_utc + calib_pct, re-derives cacheR_per_pct f
   fs.writeFileSync(f, recs.map(([ms, cr], i) => JSON.stringify({ type: 'assistant', timestamp: new Date(ms).toISOString(), requestId: 'r' + i, message: { id: 'm' + i, usage: { cache_read_input_tokens: cr } } })).join('\n') + '\n');
   fs.mkdirSync(path.join(root, 'usage'), { recursive: true });
   fs.writeFileSync(path.join(root, 'usage', 'CALIB.txt'), 'CALIBRATION 9 2026-11-08T23:05Z: owner reports 71% weekly.\n\nCALIBRATION 10 2026-11-09T18:47Z: owner reports 90% weekly.\n');
-  const budget0 = { reset: '2026-11-04T08:00 local', calib_time_utc: '2026-11-01T00:00Z', calib_pct: 3, cacheR_per_pct: 41000000, weekly_stop_pct: 98, lanes: { x: { note: 'kept' } } };
+  const budget0 = { reset: '2026-11-04T08:00 local', calib_time_utc: '2026-11-01T00:00Z', calib_pct: 3, usd_per_pct: 20, weekly_stop_pct: 98, lanes: { x: { note: 'kept' } } };
   fs.writeFileSync(bf, JSON.stringify(budget0, null, 2));
   const calib = (...a) => {
     const env = { ...process.env, META_ROOT: root, CLAUDE_CONFIG_DIR: cfg }; delete env.META_RUN_ID; delete env.META_PROJECT; delete env.META_STATE;
@@ -227,15 +227,15 @@ test('norn calib: writes calib_time_utc + calib_pct, re-derives cacheR_per_pct f
   const r = calib('--pct', '50', '--at', atIso, '--budget', bf, '--machine', path.join(t, 'none.json'));
   assert.equal(r.code, 0, r.err);
   const b = JSON.parse(fs.readFileSync(bf, 'utf8'));
-  assert.deepEqual([b.calib_time_utc, b.calib_pct, b.cacheR_per_pct], [atIso, 50, 10000000]);   // 500M since the week start / 50
+  assert.deepEqual([b.calib_time_utc, b.calib_pct, b.usd_per_pct], [atIso, 50, 2]);   // 500M cache reads since the week start, no model = the default (Opus 5.5, $0.2 / M) = $100 / 50
   assert.deepEqual(b.lanes, budget0.lanes, 'the rest of the budget is kept');
-  assert.match(r.out, /cacheR_per_pct 41,000,000 -> 10,000,000/);
+  assert.match(r.out, /usd_per_pct \$20 -> \$2 \(\$100 list price since the week start/);
   assert.match(r.out, /estimated weekly now ~[\d.]+ %/);
   assert.equal(fs.readFileSync(path.join(root, 'usage', 'CALIB.txt'), 'utf8').trimEnd().split('\n').at(-1).slice(0, 52), `CALIBRATION 11 ${atIso}: owner reports 50% weekly`.slice(0, 52));
-  // under 10 %: the reading is recorded, cacheR_per_pct is kept (too little data to re-derive)
+  // under 10 %: the reading is recorded, usd_per_pct is kept (too little data to re-derive)
   const r2 = calib('--pct', '5', '--at', atIso, '--budget', bf, '--machine', path.join(t, 'none.json'));
   assert.equal(r2.code, 0, r2.err);
-  assert.deepEqual(['calib_pct', 'cacheR_per_pct'].map(k => JSON.parse(fs.readFileSync(bf, 'utf8'))[k]), [5, 10000000]);
+  assert.deepEqual(['calib_pct', 'usd_per_pct'].map(k => JSON.parse(fs.readFileSync(bf, 'utf8'))[k]), [5, 2]);
   const before = fs.readFileSync(bf, 'utf8');
   for (const bad of [['--pct', '101'], ['--pct', '-1'], ['--pct', 'x'], [], ['--pct', '50', '--at', 'yesterday']]) {
     const x = calib(...bad, '--budget', bf, '--machine', path.join(t, 'none.json'));

@@ -54,10 +54,10 @@ test('hold-ups in plain words from the real walk terms (after / usage / resource
 test('estimates: median of this lane-stage-executor history, budget_min as the fallback, no basis = no estimate', () => {
   const done = (n, min) => run(n, 'exited', { lane: 'adopt', stage: 'A1' }, { created: T(-200), endTs: T(-200 + min), end: { outcome: 'done', usage: { cache_read_input_tokens: 41e6 * min / 100 } } });
   const runs = [done(1, 30), done(2, 50), done(3, 70), run(4, 'exited', { lane: 'adopt', stage: 'A1' }, { end: { outcome: 'crash' } })];
-  const e = estimator(runs, { per: 41e6 });
+  const e = estimator(runs, { per: 8.2 });   // $8.2 per 1 % = 41M Opus 5.5 cache reads at $0.2 / M
   const a = e({ lane: 'adopt', stage: 'A1', executor: 'claude' });
   assert.equal(a.min, 50); assert.equal(a.basis, 'history'); assert.equal(a.n, 3); assert.equal(a.word, '~50 min');
-  assert.ok(Math.abs(a.cost - 0.5) < 1e-9, 'cost in weekly % = median cache reads / cacheR_per_pct');
+  assert.ok(Math.abs(a.cost - 0.5) < 1e-9, 'cost in weekly % = median list $ / usd_per_pct');
   const b = e({ lane: 'other', stage: 'A1', executor: 'claude', budget_min: 90 });
   assert.equal(b.min, 90); assert.equal(b.basis, 'budget'); assert.equal(b.word, '~1.5 h');
   // R2: no cost history of its own = the executor + model median %/h (0.6 %/h here) x its time, marked rough

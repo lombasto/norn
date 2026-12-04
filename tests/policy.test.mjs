@@ -6,7 +6,7 @@ import { world } from '../engine/lib/roadmap.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const budget=()=>({max_claude_workers:8,max_codex:5,max_astra:5,max_sol:5,usage_rate_cap_pct_per_h:0.43,reset:'2026-11-04T08:00 local',
-  calib_time_utc:'2026-10-30T19:45:00Z',calib_pct:64,cacheR_per_pct:40900000,checkin_model:'claude-opus-5-5',checkin_effort:'medium',
+  calib_time_utc:'2026-10-30T19:45:00Z',calib_pct:64,usd_per_pct:8.18,checkin_model:'claude-opus-5-5',checkin_effort:'medium',
   claude_model:'claude-opus-5-5',claude_effort:'medium',codex_astra_effort:'xhigh',codex_sol_effort:'medium',weekly_stop_pct:95});
 const policy=()=>({dispatch_window:{max:8,order:['x']},lanes:{}});
 
