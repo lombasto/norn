@@ -253,12 +253,15 @@ export function buildStatus(o) {
 
 // one line a lane of this home that is not archived: lanestate.mjs stateLine, the words the Lanes row says, over the state dir's files,
 // the digest's queued rows (the fill walk's ready / terms; none without a digest), the PAUSED file buildStatus read and the derived roadmap
-// items (another home's lane reads 'away': that home's STATUS lists it)
+// items (another home's lane reads 'away': that home's STATUS lists it). L-21: a log the world cannot read (a torn deliverables log) is
+// one line that says so, as the Digest says its own - STATUS.md is still written (the fill reads its RATE_OK), and no lane line is
+// guessed from the logs that did parse
 function laneLines(o, pause) {
   const dg = o.digest && !o.digest.error ? o.digest : null, home = homeOf(o.state)?.id ?? null;
   const queue = dg ? { at: dg.at, rows: Object.fromEntries((dg.sections?.queued || []).filter(r => r.terms).map(r => [r.id, { ready: r.ready, terms: r.terms }])) } : null;
-  const world = laneWorld(o.state, { now: (o.now || new Date()).getTime(), queue, pause, ...(o.roadmap ? { roadmap: roadmapLeft(o.roadmap, home) } : {}) });
-  const rows = lanesState(world).filter(st => st.state !== 'away');
+  let rows;
+  try { rows = lanesState(laneWorld(o.state, { now: (o.now || new Date()).getTime(), queue, pause, ...(o.roadmap ? { roadmap: roadmapLeft(o.roadmap, home) } : {}) })).filter(st => st.state !== 'away'); }
+  catch (e) { return [`- could not be built: ${e.message}`]; }
   return rows.length ? rows.map(st => `- ${st.lane}: ${stateLine(st)}`) : ['- (no open lane)'];
 }
 /** the derived roadmap items a lane line reads (roadmap.mjs itemsOf(buildTree), git): [] when the project has none, null when it could not be built */
