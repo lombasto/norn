@@ -124,7 +124,7 @@ import { recordWeights } from '../lib/recordweight.mjs';
 import { pickHalf, nearEndMin, pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
 import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
-import {  keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../lib/ctxsetup.mjs';
+import { setupOf as ctxSetupOf, keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../lib/ctxsetup.mjs';
 import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../lib/launchpolicy.mjs';
 
 const DASH = path.dirname(fileURLToPath(import.meta.url));
@@ -1973,7 +1973,7 @@ data: ${JSON.stringify(l)}
     const part = m.items?.[role] ?? null, cells = (m.roles || []).find(r => r.key === role)?.cells ?? [], policy = s.proj.policy ?? {};
     const keep = data.keep_used === true ? keepUsed({ part, policy, role }) : null;
     if (keep?.none) return { s, none: keep };
-    let r; try { r = setupOf({ part, cells, policy, role, profile: profileOf(policy, role, { claudeDir: machine.claude?.config_dir }), ticks: keep ?? data.ticks ?? null }); } catch (e) { throw fail(e.status ?? 400, e.message); }
+    let r; try { r = ctxSetupOf({ part, cells, policy, role, profile: profileOf(policy, role, { claudeDir: machine.claude?.config_dir }), ticks: keep ?? data.ticks ?? null }); } catch (e) { throw fail(e.status ?? 400, e.message); }
     return { s, r, keep };
   }
   const setupAnswer = (p, { s, r, keep, none }) => (none ? { ok: true, version: s.version, none: none.none, runs: none.runs, undo: setupUndoOf(p, s) }

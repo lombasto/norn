@@ -3373,7 +3373,8 @@ function modelsCmd(argv, env, out, err) {
 }
 
 // ---------- context-breakdown S4: norn context probe - the launch switches of PLAN 4.1 measured on this PC's Claude Code ----------
-const CONTEXT_USAGE = 'usage: norn context use [--role R] [--project P] [--json]    (what each role called in the window; loaded, never called)\n'
+const CONTEXT_USAGE = 'usage: norn context use | setup | probe\n'
+  + '       norn context use [--role R] [--project P] [--json]    (what each role called in the window; loaded, never called)\n'
   + '       norn context setup --role R [--keep-used] [--dry] [--as WHO] [--project P] [--json]    (the review of the Context page\'s "Review the setup": '
   + 'the change in words, the predicted turn 1 range, what has no switch; --keep-used: Keep what the runs used; without --dry a change is saved: '
   + 'project.json policy.launch + a "context setup" decision)\n'
@@ -3442,7 +3443,7 @@ function contextSetup(flags, env, out) {
   const proj = JSON.parse(fs.readFileSync(w.project.file, 'utf8')), policy = proj.policy ?? {};
   const part = m?.items?.[role] ?? null, cells = (m?.roles || []).find(r => r.key === role)?.cells ?? [];
   const keep = flags['keep-used'] ? keepUsed({ part, policy, role }) : null;
-  if (keep?.none) { out(flags.json ? JSON.stringify({ none: keep.none, runs: keep.runs, from }) : keep.none); return 1; }
+  if (keep?.none) { if (flags.json) out(JSON.stringify({ none: keep.none, runs: keep.runs, from })); else { out(`from ${from}`); out(keep.none); } return 1; }
   const r = setupOf({ part, cells, policy, role, profile: profileOf(policy, role, { claudeDir }), ticks: keep });
   let saved = null;
   if (!flags.dry && r.changed) {

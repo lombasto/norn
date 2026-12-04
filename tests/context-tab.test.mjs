@@ -334,7 +334,7 @@ test('Review the setup: review, Keep what the runs used, 409 on a stale version,
     assert.match(html, /id="ctx-setup-preview"/); assert.ok(html.includes(`<div data-predict>${k.data.say[1].replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`));
     assert.match(html, /data-setup-item="tool:tool PowerShell"[^>]*><label><input type="checkbox" data-act="ctx-setup-tick" data-id="tool:tool PowerShell" checked>/);
     assert.match(html, /data-setup-item="MCP server:claude\.ai Gmail" class="mute"><label><input [^>]*disabled>/, 'no switch: greyed, its tick disabled');
-    const lines = []; assert.equal(main(['context', 'setup', '--role', 'worker', '--keep-used', '--dry', '--project', f.pa.file], process.env, l => lines.push(l), () => {}), 0);
+    const lines = [], errs = []; assert.equal(main(['context', 'setup', '--role', 'worker', '--keep-used', '--dry', '--project', f.pa.file, '--state', f.pa.state], process.env, l => lines.push(l), l => errs.push(l)), 0, JSON.stringify({ lines, errs }));
     assert.equal(lines[0], `from the Context view of ${JSON.parse(fs.readFileSync(insViewFile(f.pa.state), 'utf8')).at}`);
     assert.deepEqual(lines.slice(1, 1 + k.data.say.length), k.data.say, 'the command prints the review the page shows'); assert.equal(lines.at(-1), 'dry: nothing written');
     assert.equal(fs.readFileSync(f.pa.file, 'utf8'), before, '--dry writes nothing');
