@@ -30,9 +30,7 @@ import { gitOut, lines } from './gitfacts.mjs';
 import { sha } from './views.mjs';
 import { runsOf } from './delegate.mjs';
 import { fwd } from './config.mjs';
-import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, IDLE_H, ARCHIVE_DAYS, lanePathsFile, laneRulesFile, laneBranchNames } from './lanestate.mjs';
-
-const ts = t => Date.parse(t ?? '') || 0;
+import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, ts, IDLE_H, ARCHIVE_DAYS, lanePathsFile, laneRulesFile, laneBranchNames } from './lanestate.mjs';
 
 export const LIVE = ['queued', 'claimed', 'running'];
 export const endTs = r => r?.history.findLast(h => ['end', 'lost', 'kill', 'withdraw', 'fill'].includes(h.ev))?.ts ?? r?.updated ?? null;
@@ -137,18 +135,21 @@ export function tickLanes(state, { project = {}, now = Date.now(), git = makeGit
   const mine = w => lanesState(w).filter(s => lanes.has(s.lane) && s.home === home);
   // the stages the roadmap leaves a lane are derived through git (roadmap.mjs buildTree): asked only when a lane is due but for them.
   // A tree that does not build leaves the roadmap unread: no lane reads finished, none is archived
-  if (world.roadmap === null && mine({ ...world, roadmap: {} }).some(s => tickArchives(s, now)))
-    try { world.roadmap = roadmapLeft(itemsOf(buildTree({ stateDir: state, project })), home); } catch { /* unread */ }
+  const left = () => { try { return roadmapLeft(itemsOf(buildTree({ stateDir: state, project })), home); } catch { return null; } };
+  if (world.roadmap === null && mine({ ...world, roadmap: {} }).some(s => tickArchives(s, now))) world.roadmap = left();
   const rows = mine(world), due = rows.filter(s => tickArchives(s, now));
   const workHeld = name => {
     if (!held.has(name)) held.set(name, laneWorkHeld(lanes.get(name), name, runsByLane.get(name) || [], dlvs.filter(d => d.data?.lane === name), { project, home, main, git, verdict, dropTips }));
     return held.get(name);
   };
   const heldWords = why => `work not on main (${why}) - commit it and land it on main, or rule it dropped (norn runs drop / norn branches drop); the next tick archives it then`;
-  // Ask the answer first, probe git only where it can contradict it: a lane the tick archives now, and every lane with no live run whose
-  // answer says its work is on main or dropped (a green or muted work / delivery fact) - but one whose archive day is still ahead
+  // Ask the answer first, probe git only where it can contradict it: a lane the tick archives now, and every lane with no live run that
+  // reads as on main or dropped - by its answer (a green or muted work / delivery fact), or by the records alone as the readers S3b
+  // moves still ask them (laneShippedIn: an older stage's merged deliverable ships a lane whose newest run left commits off main;
+  // lane-truth, lane-live-work A) - but one whose archive day is still ahead
   const ahead = s => s.facts.some(f => f.key === 'rule' && ts(f.due) > now), said = s => s.facts.some(f => ['work', 'delivery'].includes(f.key) && ['green', 'muted'].includes(f.tone));
-  for (const s of rows) if (due.includes(s) || (said(s) && !ahead(s) && !liveOf(s.lane))) workHeld(s.lane);
+  const recorded = laneShippedIn(state, undefined, dlvs, []);
+  for (const s of rows) if (due.includes(s) || (!ahead(s) && !liveOf(s.lane) && (said(s) || recorded(s.lane, ...(runsByLane.get(s.lane) || []))))) workHeld(s.lane);
   // the lanes the probe found work of that main lacks, for the readers that still ask the records alone (laneShippedIn: the claim
   // release, the controller's to-do). A failed cache write throws (the tick logs it): a silent one leaves them on a stale answer
   if (!dry) fs.writeFileSync(laneRulesFile(state), JSON.stringify({ at: new Date(now).toISOString(), unlanded: [...held].filter(([, why]) => why).map(([name]) => name) }) + '\n');

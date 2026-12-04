@@ -42,7 +42,7 @@ export const lanePathsFile = state => path.join(state, 'lane-paths.json'), laneR
 export const laneBranchNames = (l, { home = null, lane = null, dlvs = [] } = {}) =>
   [...new Set([lane?.data?.branch, ...dlvs.map(d => d.data?.branch), `norn/${l}`, home ? `norn/${home}/${l}` : null].filter(Boolean))];
 const hm = t => String(t ?? '').slice(11, 16);
-const ts = t => Date.parse(t ?? '') || 0;
+export const ts = t => Date.parse(t ?? '') || 0;
 const key = p => fwd(p ?? '').toLowerCase();   // one path, however a record or the scan spelled it
 const lastEv = (it, evs) => it?.history?.findLast(h => evs.includes(h.ev)) ?? null;
 // a run's end is its `end` event; when the sweep wrote that end for a run already recorded lost or killed, the earlier event is when it
@@ -135,7 +135,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, ids), worktrees: wts, branches } : null,
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null,
     dlv_rows: world.dlv_rows ? { at: world.dlv_rows.at, rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
-    live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS,
+    live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H,
     roadmap: world.roadmap ? world.roadmap[lane] ?? [] : null, notes: world.notes ?? {}, briefs: world.briefs ?? {} };
 }
 
@@ -328,8 +328,9 @@ function noRun(c) {
   }
   const gone = wd ? `${wd.id} withdrawn - ${whyOf(we?.data?.why)}` : null, next = nextKnown(s);
   // the words count whole hours: the answer changes at the rule's hour, then once an hour
-  c.until.push(ts(from) + Math.max(IDLE_H, Math.floor(age / H) + 1) * H);
-  if (age > IDLE_H * H) return c.out('new', gone ? `No run: ${gone}` : `Idle: no run for ${Math.floor(age / H)} h - start it, park it or archive it`, 'the controller', from, 'old');
+  // policy.idle_lanes.hours (lifecycle.mjs lanePolicy): the hours a lane may sit with no run before the controller is asked
+  c.until.push(ts(from) + Math.max(s.idle_h, Math.floor(age / H) + 1) * H);
+  if (age > s.idle_h * H) return c.out('new', gone ? `No run: ${gone}` : `Idle: no run for ${Math.floor(age / H)} h - start it, park it or archive it`, 'the controller', from, 'old');
   return c.out('new', next ? LANE_WORDS.unqueued(next, gone ?? 'no run yet') : gone ? `No run: ${gone}` : 'No run yet', 'the controller', from);
 }
 // the next stage known for the lane, as the stage it waits to queue: a brief its run wrote and nobody queued (an open question of ask
@@ -514,7 +515,7 @@ export function archiveHeld(s) {
 // and no time rule due returns the kept rows - 0 laneState calls; a time rule due recomputes its lane only. live joins by what the
 // words read (late or not, talked, stale or not), never by its ages: a heartbeat ticking recomputes nothing
 const MEMO = new WeakMap();
-const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null,
+const sigOf = w => [w.dlvs, w.git, w.dlv_rows, w.roadmap, w.notes, w.briefs, w.away, w.queue?.at ?? null, w.paths?.at ?? null, w.probe?.at ?? null, w.home?.id ?? null, w.policy?.archiveDays ?? null, w.policy?.idleH ?? null,
   JSON.stringify([w.pause ?? null, w.needs ?? null, Object.entries(w.live || {}).map(([id, v]) => [id, !!v.late, v.talked ?? null, (v.hb_age_ms ?? 0) > STALE_MS])])];
 /** world -> one laneState per lane record, in the records' order (an archived lane only with all: its state is one line, asked for
  *  with the Archived group); the same array back while nothing changed. A lane name only runs carry is no lane and gets no row (C1 F1:
