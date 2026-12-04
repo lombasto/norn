@@ -21,7 +21,6 @@ import { firstReason } from './waitwords.mjs';
 import { STALE_MS, hbPath } from './runs.mjs';
 import { says as plural } from './collide.mjs';
 import { handoffOf } from './handoffs.mjs';
-import { IDLE_H, ARCHIVE_DAYS, lanePathsFile, laneRulesFile, laneBranchNames } from './lifecycle.mjs';
 import { loginCommand } from './authguard.mjs';
 import { holdsStarts, readPause, pauseFiles } from './pausemode.mjs';
 import { briefPlan, statedTicks } from './progress.mjs';
@@ -35,6 +34,13 @@ import { idNum, laneNameIn, homeOfId, holdOf, holdWho, hhmm, loadState, homeOf, 
 
 const LIVE = ['queued', 'claimed', 'running'], QUEUED = ['queued', 'claimed'], BOOKKEEPING = ['withdrawn', 'filled'], SETTLED = ['landed', 'dropped', 'none'];
 const D = 864e5, H = 3600e3, MIN = 60000;
+// the lane rules' defaults (lifecycle.mjs lanePolicy reads a project's): idle after IDLE_H hours with no run, a done lane archived ARCHIVE_DAYS after its end
+export const IDLE_H = 6, ARCHIVE_DAYS = 7;
+// the tick's two caches of git answers: the path to main of each lane's finished work (lanepaths.mjs tickPaths), the lanes its archive probe found work of that main lacks (lifecycle.mjs tickLanes)
+export const lanePathsFile = state => path.join(state, 'lane-paths.json'), laneRulesFile = state => path.join(state, 'lane-rules.json');
+// the names a lane's branch may have: its LANE record's, its deliverables', norn/<lane> and the multi-home form norn/<home>/<lane>
+export const laneBranchNames = (l, { home = null, lane = null, dlvs = [] } = {}) =>
+  [...new Set([lane?.data?.branch, ...dlvs.map(d => d.data?.branch), `norn/${l}`, home ? `norn/${home}/${l}` : null].filter(Boolean))];
 const hm = t => String(t ?? '').slice(11, 16);
 const ts = t => Date.parse(t ?? '') || 0;
 const key = p => fwd(p ?? '').toLowerCase();   // one path, however a record or the scan spelled it
@@ -252,6 +258,10 @@ function beside(c) {
  *  (2.3 rule 2), so no cell of an older run reads as the row's own; no page prints fact.words of another run without it */
 const runOf = f => `${f.run}${f.stage ? ` (${f.stage})` : ''}`;
 export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} withdrawn: ${f.words}` : f.key === 'queued' ? `also queued: ${runOf(f)} ${f.words}` : f.run && f.run !== st.run ? `${runOf(f)}: ${f.words}` : f.words);
+/** PLAN 2.5 rule 9, the tick's reading of a lane's answer: it archives the lane now only when `acts` holds archive (finished on probes
+ *  read after its run's end, or a check-in's orphan) and a rule fact says Norn does - with no condition left (after: a review) and no
+ *  day still ahead (due). A finished lane with no rule fact waits for your Archive; the tick never archives on anything else */
+export const tickArchives = (st, now) => st.acts.includes('archive') && st.facts.some(f => f.key === 'rule' && !f.after && !(ts(f.due) > now));
 /** who moves the lane next, as words ('' = nobody: it runs); a paused lane says who resumes it, a finished one Norn's rule archives says so */
 const MOVES = { Norn: 'Norn resumes it by itself', 'Norn (the next scan)': 'Norn checks it at the next scan', you: 'you move it next' };
 export const whoWords = st => (st.who === 'nobody' ? '' : st.state === 'finished' && st.who === 'Norn' ? 'Norn archives it by itself'
@@ -306,8 +316,9 @@ function noRun(c) {
   const { s, l, now } = c, wd = s.runs.findLast(x => x.state === 'withdrawn'), we = wd ? lastEv(wd, ['withdraw']) : null, from = we?.ts ?? l?.created, age = now - ts(from);
   if (s.home !== s.here) return away(c);
   if (c.park) return byPark(c);
-  if (!wd && s.maker?.data?.kind === 'checkin' && s.maker.state !== 'running') {
+  if (!s.runs.length && s.maker?.data?.kind === 'checkin' && s.maker.state !== 'running') {
     c.F('rule', null, l.created, 'records', 'the lane archives at the next tick: its check-in dispatched nothing');
+    c.acts.push('archive');
     return c.out('new', 'No run: its check-in dispatched nothing - archives at the next tick', 'Norn', l.created);
   }
   const gone = wd ? `${wd.id} withdrawn - ${whyOf(we?.data?.why)}` : null, next = nextKnown(s);
@@ -466,15 +477,19 @@ function settled(c, w, at, wr) {
   const live = s.runs.find(x => LIVE.includes(x.state));
   if (live) return idle(LANE_WORDS.idle(`${full}; ${live.id} (${live.data?.role ?? live.data?.kind ?? 'run'}) is ${live.state}`), 'nobody');
   for (const x of work) if (x.id !== r.id && x.id !== wr.id) { const wx = whereOf(x, s); if (!SETTLED.includes(wx.where)) return idle(LANE_WORDS.idle(`${full}; ${x.id}${tag(x)} is not closed: ${wx.what}`)); }
-  // finished. The rule fact is the tick's own rule for work a deliverable landed (lifecycle.mjs laneRules; C1 F7): a parked lane, or one
+  // finished. The rule fact is the tick's rule for work a deliverable landed (lifecycle.mjs tickLanes acts on it; C1 F7): a parked lane, or one
   // whose last run ended without DONE, archives at the next tick; a done lane ages out archive_days after its run's end - the fact says
   // that day and carries it (due), and the answer changes when the day count drops. A dropped lane, one landed with no deliverable, or a
   // policy with no archive days has no rule: it waits for your Archive
   const aged = r.end?.outcome === 'done' && l?.state !== 'parked', due = ts(end) + s.archive_days * D, left = Math.ceil((due - now) / D), rule = w.by === 'dlv' && (!aged || s.archive_days > 0);
-  if (rule) c.F('rule', null, at, 'records', aged && left > 0 ? `the lane archives in ${plural(left, 'day')} (${dayOf(due)})` : 'the lane archives at the next tick', null, aged ? { due: new Date(due).toISOString() } : null);
+  // DEC-99 (Sappers RUN-87): a run that ended without DONE is the check-in's to review before the tick archives its lane - the archive
+  // removes the worktree a resume of it needs. The rule fact says so (after), and the tick waits for the review
+  const review = rule && r.end?.outcome !== 'done' && !r.review;
+  if (rule) c.F('rule', null, at, 'records', review ? `the lane archives once ${r.id} is reviewed` : aged && left > 0 ? `the lane archives in ${plural(left, 'day')} (${dayOf(due)})` : 'the lane archives at the next tick', null,
+    review ? { after: 'review' } : aged ? { due: new Date(due).toISOString() } : null);
   if (rule && aged && left > 0) c.until.push(due - (left - 1) * D);
   c.until.push(ts(at) + D);
-  return c.out('finished', LANE_WORDS.finished(full), rule ? 'Norn' : 'you', at, now - ts(at) < D ? 'today' : 'old');
+  return c.out('finished', LANE_WORDS.finished(full), review ? 'the check-in' : rule ? 'Norn' : 'you', at, now - ts(at) < D ? 'today' : 'old');
 }
 
 // ---------- computed once per change (PLAN 5) ----------

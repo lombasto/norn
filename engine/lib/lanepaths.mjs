@@ -1,6 +1,6 @@
 // Path to main (lane norn-lifecycle item 9, MAIL-20): the tick's step that takes a lane's finished work to a PR - its own module, as it
 // stages a MERGE through checkins.mjs, and lifecycle.mjs (read by lanes.mjs) must not import checkins (a K10 cycle through standing / agents).
-// The rule and its words: lifecycle.mjs ("path to main": pathWords, lane-paths.json).
+// The rule: lifecycle.mjs ("path to main"); what a page says of such a lane is its state (lanestate.mjs), lane-paths.json is the archive guard's.
 import fs from 'node:fs';
 import { loadState, loadShared, readEvents, recordsFile, fold, idNum as runNum, laneName, NID, holdOf, holdWho, hhmm } from './records.mjs';
 import { makeGit, workOnMain } from './dlvgit.mjs';
@@ -8,7 +8,8 @@ import { readJsonS } from './fsnap.mjs';
 import { stageArgs, isMergeRun, checkinPolicy } from './checkins.mjs';
 import { laneDropped } from './dlvmerge.mjs';
 import { isWork } from './gate.mjs';
-import { LIVE, endTs, lanePathsFile } from './lifecycle.mjs';
+import { LIVE, endTs } from './lifecycle.mjs';
+import { lanePathsFile } from './lanestate.mjs';
 import { landableRun } from './deliverables.mjs';
 
 // DLV-a-237 (DEC-a-681, DEC-a-683): ci-fix lanes are reused and a check-in may not unarchive, so a DONE run can end on an archived lane: its
