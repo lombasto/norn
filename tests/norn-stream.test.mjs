@@ -36,8 +36,10 @@ function sse(url, headers = {}) {
   return c;
 }
 const settle = ms => new Promise(r => setTimeout(r, ms));
-// the refresher's boot run of the deliverables child lands as a derived event of its own: a test counting derived events waits it out
-const booted = async f => { while ((await f.get('/api/deliverables?project=kestrel')).data.pending) await settle(50); };
+// the refresher's boot runs land as derived events of their own: the deliverables child's rows, and (lane-state S2a: every project's tree
+// is built from the start, a lane's next stage reads it) the roadmap child's first tree, which its GET awaits. A test counting derived
+// events waits both out
+const booted = async f => { while ((await f.get('/api/deliverables?project=kestrel')).data.pending) await settle(50); await f.get('/api/roadmap?project=kestrel'); };
 const recs = c => c.events.filter(e => e.event === 'rec').flatMap(e => e.json.records.map(r => r.id ?? r.ev));
 
 test('stream: hello with the flags, then each record append once (records + runs files), silent when idle', async () => {

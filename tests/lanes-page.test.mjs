@@ -15,11 +15,13 @@ import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const DASH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'dash');
 const ALL = LANE_SHOW.map(g => g[0]);
-const lane = (name, board, extra = {}) => ({ name, id: `L:${name}`, project: 'k', board, state: 'active', data: {}, run: `RUN-${name.length}`, run_state: 'exited', text: 'exited: DONE', ...extra });
-const ROWS = [lane('ask', 'needs', { ask: 'Q-7', needs: 1 }), lane('go', 'running', { run_state: 'running', text: 'running claude for 5 min / budget 60', started: new Date(Date.now() - 3e5).toISOString(), budget_min: 60 }),
-  lane('halt', 'stopped', { text: 'exited: STOPPED: red test' }), lane('wait', 'waiting', { run_state: 'queued', text: 'queued', waits: ['RUN-3'] }),
-  lane('ship', 'land', { dlv: { step: 'pr', pr: 12, url: 'https://example.invalid/pr/12' } }), lane('far', 'away', { id: 'L:a/far', home: 'a', run: null, run_state: null, text: '' }), lane('rest', 'parked', { state: 'parked' }),
-  lane('fresh', 'today'), lane('dusty', 'old'), lane('gone', 'archived', { state: 'archived' })];
+// a GET /api/lanes row: st is lanestate.mjs's answer (built by hand here; extra.st overrides its fields), line its sentence and who moves it next
+const lane = (name, group, { st = {}, ...extra } = {}) => ({ name, id: `L:${name}`, project: 'k', state: 'active', data: {}, run: `RUN-${name.length}`, run_state: 'exited', line: 'Finished: S1 landed - Norn archives it by itself', before: null, ...extra,
+  st: { lane: name, home: extra.home ?? null, state: 'finished', reason: 'Finished: S1 landed', who: 'Norn', run: extra.run === undefined ? `RUN-${name.length}` : extra.run, stage: null, group, since: null, as_of: null, facts: [], acts: [], valid_until: null, ...st } });
+const ROWS = [lane('ask', 'needs', { ask: 'Q-7', st: { state: 'waits-you' } }), lane('go', 'running', { run_state: 'running', line: 'Running claude for 5 min / budget 60 - Norn watches it', started: new Date(Date.now() - 3e5).toISOString(), budget_min: 60, st: { state: 'running' } }),
+  lane('halt', 'stopped', { line: 'Stopped: red test - you move it next', st: { state: 'stopped' } }), lane('wait', 'waiting', { run_state: 'queued', line: 'Queued: RUN-4 (stage S1), waits for RUN-3 - Norn resumes it by itself', before: 'RUN-3 (S0): done, landed as PR #8', st: { state: 'held' } }),
+  lane('ship', 'land', { dlv: { step: 'pr', pr: 12, url: 'https://example.invalid/pr/12' }, st: { state: 'landing' } }), lane('far', 'away', { id: 'L:a/far', home: 'a', run: null, run_state: null, line: 'At home a: no run of it known here', st: { state: 'away' } }), lane('rest', 'parked', { state: 'parked', st: { state: 'parked' } }),
+  lane('fresh', 'today', { st: { acts: ['archive'] } }), lane('dusty', 'old'), lane('gone', 'archived', { state: 'archived', st: { state: 'archived' } })];
 const page = (show = ALL) => renderTab('lanes', { lanes: ROWS }, { project: 'k', now: Date.now(), laneShow: show });
 
 test('lane-live-work C1: an older delivery lights no pip and its title names the last delivery', async () => {
@@ -47,11 +49,13 @@ test('every group from rows: its heading and count in page order; Old and Archiv
   assert.match(d, /data-show="parked" aria-pressed="false">Parked <b>1<\/b>/, 'a folded group still shows its count');
   assert.match(h, /aria-label="Filter lanes"/, 'the filter box is labelled (A-09)');
   assert.match(h, /<details class="lhelp"><summary aria-label="About this list">\?<\/summary>[^]*LANE records only/, 'the LANE-records note is in the ? popover');
-  assert.match(h, /id="lane-wait"[^]*?<span class="waits small">waits for RUN-3<\/span>/, 'a waits-for chip');
+  assert.match(h, /id="lane-wait"[^]*?class="lnow small"[^>]*>Queued: RUN-4 \(stage S1\), waits for RUN-3 - Norn resumes it by itself<\/div><div class="lbefore small mute">RUN-3 \(S0\): done, landed as PR #8<\/div>/, 'the row\'s line, the run before under it');
+  assert.doesNotMatch(h.slice(h.indexOf('id="lane-halt"'), h.indexOf('id="lane-wait"')), /lbefore/, 'no run before: no second line');
   assert.match(h, /id="lane-ask"[^]*?<div class="rowacts"><button class="primary" data-tab="inbox">Answer<\/button>/, 'Needs you: Answer first, in the accent');
+  assert.match(h, /id="lane-fresh"[^]*?<div class="rowacts"><button class="primary" data-act="archive"/, 'st.acts holds archive: Archive first, in the accent');
   assert.match(d, /data-show="away" aria-pressed="false">At another home <b>1<\/b>/, 'another home\'s lanes: a folded group with its count');
-  assert.match(h, /id="lane-far"[^]*?class="lnow small"[^>]*>Runs at home a\.</, 'another home\'s lane says where it runs');
-  assert.match(h, /id="lane-halt"[^]*?class="lnow small"[^>]*>Stopped: red test\.</, 'the now line in plain words');
+  assert.match(h, /id="lane-far"[^]*?class="lnow small"[^>]*>At home a: no run of it known here</, 'another home\'s lane says where it runs');
+  assert.match(h, /id="lane-halt"[^]*?class="lnow small"[^>]*>Stopped: red test - you move it next</, 'the now line in plain words');
   for (const r of h.split('<div class="rowacts">').slice(1, -1)) assert.ok((r.split('</div>')[0].match(/<(button|a) /g) ?? []).length <= 3, 'at most 3 actions');
 });
 
@@ -59,7 +63,7 @@ test('Needs you = the lanes the Inbox\'s isNeed rows name; its count is never ab
   const f = await fixture();
   try {
     const lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes, items = (await f.get('/api/inbox?project=kestrel')).data.items;
-    const named = new Set(items.filter(isNeed).map(i => i.lane).filter(Boolean)), needs = lanes.filter(l => l.board === 'needs').map(l => l.name);
+    const named = new Set(items.filter(isNeed).map(i => i.lane).filter(Boolean)), needs = lanes.filter(l => l.st.group === 'needs').map(l => l.name);
     assert.ok(needs.length > 0, 'the fixture has a lane that needs the owner');
     assert.deepEqual(needs.sort(), lanes.filter(l => named.has(l.name)).map(l => l.name).sort());
     assert.ok(needs.length <= items.filter(isNeed).length, 'never more than the badge');
@@ -116,7 +120,7 @@ test('the PR track: done -> PR -> merged (-> installed for an install target, c3
 // while its run is live, and a "who" line: the dwarf (or the kind word) · the agent file · the executor and model, Claude included
 test('L1-L4 the priority chip on every lane with a run, the select only while live; the who line names the dwarf, the agent and the model', () => {
   const rows = [lane('ended', 'today', { priority: { p: 'P1', dflt: false, live: false }, dwarf: { id: 'brokk', name: 'Brokk' }, agent: 'kestrel-implementer', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium' }),
-    lane('queued', 'waiting', { run: 'RUN-9', run_state: 'queued', text: 'queued', priority: { p: 'P1', dflt: false, live: true } }),
+    lane('queued', 'waiting', { run: 'RUN-9', run_state: 'queued', priority: { p: 'P1', dflt: false, live: true } }),
     lane('plain', 'today', { priority: { p: 'P2', dflt: true, live: false }, kind_word: 'check-in' }), lane('never', 'today', { run: null, run_state: null, priority: null })];
   const plan = { parts: [{ project: 'k', priorities: ['P0', 'P1', 'P2'], upnext: [{ id: 'RUN-9', priority: 'P1' }, { id: 'RUN-6', priority: 'P1' }] }] };
   const h = renderTab('lanes', { lanes: rows, plan }, { project: 'k', now: Date.now(), laneShow: ALL }), art = n => h.match(new RegExp(`<article class="lrow[^"]*" id="lane-${n}"[^]*?</article>`))[0];
@@ -230,7 +234,7 @@ test('S3 the browser: ?tab=lanes&lane= opens that row in view and a reload keeps
 // ui-pass S4 (PLAN 2b, A LANE'S WHOLE STORY): the open row reads the whole story in one block - Asked · Ran · Cost · Landed · Decided ·
 // Open - with the PR said once (Landed) and the details (GET /api/lane: findings, the plan, outputs) inside that row, never above the board
 const STORY = ['Asked', 'Ran', 'Cost', 'Landed', 'Decided', 'Open'];
-const READER = lane('pytest-reader', 'today', { run: 'RUN-140', ask: 'Q-81', asks_open: 1, usd: { total: 4.38, live: 0, runs: 4 },
+const READER = lane('pytest-reader', 'today', { run: 'RUN-140', ask: 'Q-81', usd: { total: 4.38, live: 0, runs: 4 },
   driver: { objective: 'Read pytest output', sources: [{ kind: 'brief', id: 'task-reader-brief', title: 'Read pytest output into the run record', doc: 'brief:task-reader-brief', href: '?tab=docs' }] },
   runs: [{ id: 'RUN-137', cls: 'handoff', word: 'HANDOFF', min: 40 }, { id: 'RUN-138', cls: 'done', word: 'DONE', min: 30, cont: true }, { id: 'RUN-139', cls: 'done', word: 'DONE', min: 5 }, { id: 'RUN-140', cls: 'done', word: 'DONE', min: 4 }],
   dlv: { step: 'merged', install: false, pr: 350, url: 'https://example.invalid/pr/350', branch: 'norn/b/pytest-reader' } });
@@ -238,8 +242,8 @@ const READER_DET = { project: 'k', lane: 'pytest-reader', dir: '/s/notes/pytest-
   plan: { run: 'RUN-136', title: 'Decide: pytest-reader plan', open: 1, stages: [{ key: 'S2', title: 'xdist', where: 'waiting for your pick' }] },
   asks: [{ id: 'Q-81', title: 'reader: keep xfail?', open: true, state: 'open' }, { id: 'Q-80', title: 'reader: where the parse lives', open: false, state: 'answered', answer: { choice: 'a', text: 'in lib', by: 'owner', at: '2026-11-30T10:00:00Z' } }],
   prs: [{ number: 350, url: 'https://example.invalid/pr/350', state: 'merged', merged_at: '2026-11-30T12:00:00Z', dlv: 'DLV-b-139', branch: 'norn/b/pytest-reader' }, { number: 349, url: 'https://example.invalid/pr/349', state: 'closed', dlv: 'DLV-b-138', branch: 'norn/b/pytest-reader' }] };
-const HAND = lane('slop-waiver-b9', 'today', { run: null, run_state: null, runs: [], text: 'no runs', dlv: { step: 'merged', install: false, pr: 364, url: 'https://example.invalid/pr/364', branch: 'norn/b/slop-waiver-b9' } });
-const BARE = lane('bare', 'waiting', { run: null, run_state: null, runs: [], text: 'no runs' });
+const HAND = lane('slop-waiver-b9', 'today', { run: null, run_state: null, runs: [], dlv: { step: 'merged', install: false, pr: 364, url: 'https://example.invalid/pr/364', branch: 'norn/b/slop-waiver-b9' } });
+const BARE = lane('bare', 'waiting', { run: null, run_state: null, runs: [] });
 const storyOf = (rows, open, det) => renderTab('lanes', { lanes: rows }, { project: 'k', now: Date.parse('2026-12-01T09:00:00Z'), laneShow: ALL, laneOpen: new Set(open.map(n => `k:${n}`)), laneDetail: det ? `k:${open[0]}` : null, laneDet: det ?? null });
 const expOf = (h, n) => h.match(new RegExp(`<div class="lexp" id="lx-${n}"[^]*?</article>`))[0];
 const lineOf = (x, k) => (x.match(new RegExp(`<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>([^]*?)</dd></div>`)) ?? [])[1] ?? '';
@@ -321,7 +325,7 @@ test('S4 the browser at 390 px: a click on the chevron opens the lane\'s story i
 const OUT = { text: 'code → PR to norn-public · no PR yet' };
 test('S4 r2 Landed while the deliverables answer is pending: loading ..., never nothing landed or no PR yet; the next answer corrects it', () => {
   const merged = lane('stage-landed', 'today', { output: OUT, dlv: { step: 'merged', install: false, pr: 374, url: 'https://example.invalid/pr/374', branch: 'norn/b/stage-landed' } });
-  const before = lane('stage-landed', 'today', { output: OUT }), quiet = lane('bare', 'waiting', { run: null, run_state: null, runs: [], text: 'no runs', output: OUT });
+  const before = lane('stage-landed', 'today', { output: OUT }), quiet = lane('bare', 'waiting', { run: null, run_state: null, runs: [], output: OUT });
   const at = (rows, backlog) => renderTab('lanes', { lanes: rows, backlog }, { project: 'k', now: Date.parse('2026-12-01T09:00:00Z'), laneShow: ALL, laneOpen: new Set(rows.map(l => `k:${l.name}`)) });
   const h = at([before, quiet], { pending: true });
   for (const n of ['stage-landed', 'bare']) {

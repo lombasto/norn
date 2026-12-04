@@ -13,7 +13,6 @@ import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { record, fold, readEvents, recordsFile } from '../engine/lib/records.mjs';
 import { deliverablesView, formatDeliverable, askDeliverable, AUTO_FILE } from '../engine/lib/deliverables.mjs';
 import { whyNotMerged } from '../engine/lib/dlvwhy.mjs';
-import { laneNext } from '../engine/lib/laneout.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
 import { checksAnswer, run } from './helpers/gh-checks.mjs';
@@ -182,15 +181,12 @@ test('the tick turns auto-merge on for a ready PR without it (a draft marked rea
   assert.deepEqual(autoMergeOpen(state, { project: {}, gh: fg.gh }), []); assert.equal(fg.merges().length, 3);
 });
 
-test('the words of an open PR by auto-merge state: merges when its checks pass (no owner need), refused, draft, off', () => {
+// the lane's words for its open PR (merges when its checks pass, or waits for your approval) are tests/lane-state.test.mjs's rows
+test('the words of an open PR by auto-merge state: merges when its checks pass, draft, awaiting approval', () => {
   const row = pr => ({ id: 'DLV-2', state: 'done', record_state: 'open', lane: 'a', branch: 'norn/a', pr: { url: 'u', number: 9, state: 'open', ...pr } });
   assert.deepEqual(whyNotMerged(row({ auto: true })), { kind: 'pr', text: 'PR #9 open: merges when its checks pass', warn: false, url: 'u' });
   assert.equal(whyNotMerged(row({ draft: true })).text, 'PR #9 open (draft), awaiting approval');
   assert.equal(whyNotMerged(row({})).text, 'PR #9 open, awaiting approval');
-  assert.deepEqual(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'open', auto: true }] }), { key: 'merge', words: 'PR #9 merges when its checks pass', cls: 'idle' });
-  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'open', refused: 'not allowed' }] }).words, 'PR #9 awaiting your approval (auto-merge refused: not allowed)');
-  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'open', draft: true }] }).words, 'PR #9 awaiting your approval (draft)');
-  assert.equal(laneNext({ outcome: 'done', prs: [{ number: 9, state: 'open' }] }).cls, 'needs');
 });
 
 test('a stuck PR with auto-merge on: its question says the checks have not passed; the young open one is refused in the words of auto-merge', () => {

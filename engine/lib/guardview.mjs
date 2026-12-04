@@ -7,6 +7,7 @@ import { CHECKS } from './instrchecks.mjs';
 import { HINT_FIX, TIGHTEN_FIX, hintSlopId } from './instructions.mjs';
 import { ADVICE_FIX } from './advice.mjs';
 import { lintersView } from './slop/linters.mjs';
+import { placeOf } from './advisory.mjs';
 
 /** [type, label, the tab that owns it] in display order */
 export const GUARD_TYPES = [['code', 'code', 'runs'], ['tests', 'tests', 'tests'], ['instructions', 'instruction files', 'context'],
@@ -39,58 +40,60 @@ export function insType(a) {
 }
 
 /**
- * guardRows({ ins, tests, advice, holds, docs }) -> rows [{ id, type, severity, surface, path, line, why, source, action, go }]
+ * guardRows({ ins, tests, advice, holds, docs }) -> rows [{ id, type, severity, surface, places, why, source, action, go }] (places: advisory.mjs's,
+ * the first is where the fix goes; a code or voice finding has one, a model card or a refusal none)
  * ins = instructionsView (findings + rules.advisories), tests = testsView, advice = adviceOf (cards), holds = [{ branch, run, lane,
  * blocks }] (slop holds with their OPEN blocks), voice = [{ branch, run, findings }] (host.mjs voiceFindings: the unrated model findings), refusals = scope.mjs refusals (META-DOD 2), docs = the project's docs list [{ i, path }]. go = where it is fixed: { tab, ins?,
  * line?, doc?, jump? }. A finding on a file the Docs tab lists is a docs row (fixed there).
  */
 export function guardRows({ ins = null, tests = null, advice = null, holds = [], voice = [], refusals = [], docs = [] } = {}) {
   const out = [], docAt = new Map(docs.map(d => [fwd(d.path), d.i]));
-  const rowOf = a => a.row || (ins?.rows || []).find(r => fwd(r.path) === fwd(a.path))?.id || null;
+  const fileOf = x => x.places?.find(p => p.file)?.file ?? null, lineOf = x => x.places?.[0]?.line ?? null;
+  const rowOf = a => a.row || (ins?.rows || []).find(r => fwd(r.path) === fwd(fileOf(a)))?.id || null;
   // META-UX-BUILD S6 (REPORT s.7): a row on one of the owner's own files (the scan's machine_only rows) says so - Fix all never ticks it for him
   // Norn's own prompts (norn_file: the engine's, shared by every project) are offered the same way: never ticked by a project's Fix all
   const own = new Set((ins?.rows || []).filter(r => r.machine_only || r.norn_file).map(r => fwd(r.path).toLowerCase()));
-  const ownerOf = x => (x.owner_file === true || (x.path && own.has(fwd(x.path).toLowerCase())) ? { owner_file: true } : {});
+  const ownerOf = x => (x.owner_file === true || (fileOf(x) && own.has(fwd(fileOf(x)))) ? { owner_file: true } : {});
   const seen = new Set();
   for (const a of [...(ins?.findings || []), ...(ins?.rules?.advisories || [])]) {
     if (seen.has(a.id)) continue;
     seen.add(a.id);
-    const doc = a.path ? docAt.get(fwd(a.path)) : undefined, row = rowOf(a);
+    const doc = fileOf(a) ? docAt.get(fwd(fileOf(a))) : undefined, row = rowOf(a), line = lineOf(a);
     const type = doc !== undefined ? 'docs' : insType(a);
     const check = /^instr-c\d+$/.test(a.key) ? CHECKS[a.check] : null;
-    out.push({ id: a.id, type, severity: a.severity, surface: a.surface, path: a.path, line: a.line, why: a.why, source: a.source, action: a.fix?.action ?? null,
+    out.push({ id: a.id, type, severity: a.severity, surface: a.surface, places: a.places, why: a.why, source: a.source, action: a.fix?.action ?? null,
       ...fixOf(a.key, a.fix, check?.title ?? BATCH_TITLE[a.key] ?? a.surface), ...(a.fix?.patch ? { patch: true } : {}), ...ownerOf(a),
-      go: doc !== undefined ? { tab: 'docs', doc } : row ? { tab: 'docs', ins: row, ...(a.line ? { line: a.line } : {}) } : { tab: 'context', sub: 'checks' } });
+      go: doc !== undefined ? { tab: 'docs', doc } : row ? { tab: 'docs', ins: row, ...(line ? { line } : {}) } : { tab: 'context', sub: 'checks' } });
   }
   // the lint's hints and the tightening candidates of the same scan (META-UX-BUILD S5: they moved here from Context's checks page)
   for (const h of ins?.hints || []) {
     const f = HINT_FIX[h.kind];
-    out.push({ id: hintSlopId(h), type: 'instructions', severity: 'low', surface: `hint: ${h.kind}`, path: h.path, line: h.line, why: String(h.text).slice(0, 300),
-      source: 'norn instructions (lint, read-only)', action: null, ...fixOf(`hint-${h.kind}`, f, f.title), ...ownerOf(h), go: { tab: 'docs', ins: h.id, ...(h.line ? { line: h.line } : {}) } });
+    out.push({ id: hintSlopId(h), type: 'instructions', severity: 'low', surface: `hint: ${h.kind}`, places: h.places, why: String(h.text).slice(0, 300),
+      source: 'norn instructions (lint, read-only)', action: null, ...fixOf(`hint-${h.kind}`, f, f.title), ...ownerOf(h), go: { tab: 'docs', ins: h.id, ...(lineOf(h) ? { line: lineOf(h) } : {}) } });
   }
   for (const x of ins?.suggest || []) {
-    const f = TIGHTEN_FIX[x.class], row = x.path ? rowOf({ path: x.path }) : null;
-    out.push({ id: 'T-' + x.id, type: 'instructions', severity: 'low', surface: `tighten: ${x.class} · ~${x.saved_per_day} tokens / day`, path: x.path, line: x.line, why: `${x.why}: "${String(x.head ?? '').slice(0, 120)}"`.slice(0, 300),
+    const f = TIGHTEN_FIX[x.class], row = fileOf(x) ? rowOf(x) : null;
+    out.push({ id: 'T-' + x.id, type: 'instructions', severity: 'low', surface: `tighten: ${x.class} · ~${x.saved_per_day} tokens / day`, places: x.places, why: `${x.why}: "${String(x.head ?? '').slice(0, 120)}"`.slice(0, 300),
       source: 'norn instructions suggest (read-only)', action: x.action, ...fixOf(`tighten-${x.class}`, f, f.title), ...(x.patch ? { patch: String(x.patch), apply: x.id } : {}), ...ownerOf(x),   // the patch + its apply id (Context's Tighten card showed both)
-      go: row ? { tab: 'docs', ins: row, ...(x.line ? { line: x.line } : {}) } : { tab: 'context', sub: 'role' } });
+      go: row ? { tab: 'docs', ins: row, ...(lineOf(x) ? { line: lineOf(x) } : {}) } : { tab: 'context', sub: 'role' } });
   }
   for (const a of tests?.advisories?.list || [])
-    out.push({ id: a.id, type: 'tests', severity: a.severity, surface: a.surface, path: a.path, line: a.line, why: a.why, source: a.source, action: a.fix?.action ?? null,
+    out.push({ id: a.id, type: 'tests', severity: a.severity, surface: a.surface, places: a.places, why: a.why, source: a.source, action: a.fix?.action ?? null,
       ...fixOf(a.key, a.fix, BATCH_TITLE[a.key] ?? a.surface), go: { tab: 'tests', sub: 'costs' } });
   for (const c of (advice?.cards || []).filter(x => !x.decided))
-    out.push({ id: 'M-' + c.key, type: 'models', severity: c.severity, surface: `class ${c.id}`, path: null, line: null, why: c.title, source: c.source?.ref ?? c.source ?? null,
+    out.push({ id: 'M-' + c.key, type: 'models', severity: c.severity, surface: `class ${c.id}`, places: [], why: c.title, source: c.source?.ref ?? c.source ?? null,
       action: c.fix ?? null, cls: c.id, ...fixOf('model-advice', ADVICE_FIX, 'Model advice for a class of work'), go: { tab: 'spend', sub: 'advice' } });
   for (const h of holds) for (const b of h.blocks || [])
-    out.push({ id: 'S-' + b.fp, type: 'code', severity: 'high', surface: `branch ${h.branch}`, path: b.file, line: b.line ?? null, why: `${b.rule}: ${b.msg}`,
+    out.push({ id: 'S-' + b.fp, type: 'code', severity: 'high', surface: `branch ${h.branch}`, places: b.file ? [placeOf(b.file, b.line)] : [], why: `${b.rule}: ${b.msg}`,
       source: 'SloppaChoppa (norn slop check)', action: 'fix it on the branch, or waive it (norn rec add waiver)', run: h.run ?? null, rule: b.rule, msg: b.msg, branch: h.branch, ...fixOf('slop-block', SLOP_FIX, SLOP_FIX.title),
       go: { tab: 'slop', jump: 'slop-S-' + b.fp } });   // its own Slop row (an ended run is on no live Runs view)
   for (const v of voice) for (const f of v.findings || [])
-    out.push({ id: 'V-' + f.fp, type: 'code', severity: 'low', surface: `branch ${v.branch} · second voice`, path: f.file, line: f.line ?? null, why: `${f.rule}: ${f.msg}`, quote: f.snippet,
+    out.push({ id: 'V-' + f.fp, type: 'code', severity: 'low', surface: `branch ${v.branch} · second voice`, places: f.file ? [placeOf(f.file, f.line)] : [], why: `${f.rule}: ${f.msg}`, quote: f.snippet,
       source: 'SloppaChoppa second voice (shadow: recorded, never holds)', action: 'rate it: right or wrong', run: v.run ?? null, rate: { fp: f.fp, rule: f.rule },
       ...fixOf('slop-voice', VOICE_FIX, VOICE_FIX.title), go: { tab: 'slop', jump: 'slop-V-' + f.fp } });
   // META-DOD 2: a call Norn's scope hook refused (scope.mjs refusals: the run, its tool, the target, the plain reason)
   for (const r of refusals)
-    out.push({ id: 'R-' + hash(`${r.run}|${r.tool}|${r.target}|${r.why}`), type: 'code', severity: 'medium', surface: `run ${r.run}${r.lane ? ' · ' + r.lane : ''} · ${r.tool}`, path: null, line: null,
+    out.push({ id: 'R-' + hash(`${r.run}|${r.tool}|${r.target}|${r.why}`), type: 'code', severity: 'medium', surface: `run ${r.run}${r.lane ? ' · ' + r.lane : ''} · ${r.tool}`, places: [],
       why: `refused: ${r.why}`.slice(0, 300), source: 'Norn scope hook (norn scope check)', action: 'widen the brief Scope and resume the run, or leave it refused', run: r.run,
       ...fixOf('scope-refusal', SCOPE_FIX, SCOPE_FIX.title), go: { tab: 'slop', jump: 'slop-R-' + hash(`${r.run}|${r.tool}|${r.target}|${r.why}`) } });
   return out;

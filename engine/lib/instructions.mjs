@@ -18,6 +18,7 @@ import { loadState } from './records.mjs';
 import { threadFile } from './chatact.mjs';
 import { standingRuns, standingSummary, toolsUsed, droppedButUsed, keptMcp, userOnlyAgents } from './standing.mjs';
 import { openStore, inventoryOf } from './ctxitems.mjs';
+import { placeFiles, placeText, placeOf } from './advisory.mjs';
 import { profileOf, PROFILE_ROLES } from './launchpolicy.mjs';
 import { checkinDays } from './checkins.mjs';
 import { staticChecks, CHECKS, memoryDir, rulePaths, frontOf, memoryMap, memoryOpened } from './instrchecks.mjs';
@@ -44,7 +45,7 @@ export function harnessRows() {
     .filter(([h]) => h).map(([h, n]) => ({ ...h, src: src(n) }));
 }
 /** a lint hint's Slop row id (guardview.mjs guardRows uses it; Context links a file's first hint to it) */
-export const hintSlopId = h => 'H-' + createHash('sha1').update(`${h.kind}|${fwd(h.path ?? '').toLowerCase()}|${h.line}|${h.text}`).digest('hex').slice(0, 10);
+export const hintSlopId = h => 'H-' + createHash('sha1').update(`${h.kind}|${fwd(h.places[0]?.file ?? '').toLowerCase()}|${h.places[0]?.line}|${h.text}`).digest('hex').slice(0, 10);
 
 // load classes, strongest first; a row's `load` is its strongest spec
 export const LOADS = ['session', 'checkin', 'chat', 'role', 'on-demand', 'source'];
@@ -358,7 +359,7 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home }
   const directives = Object.values(items).filter(i => i.kind === 'directive' && i.state === 'active');
   const paras = new Map();
   for (const r of files) {
-    const text = readText(r.path) || '', lines = proseLines(text), hint = (kind, line, t, x = {}) => hints.push({ id: r.id, path: r.path, kind, line, text: t, ...x });
+    const text = readText(r.path) || '', lines = proseLines(text), hint = (kind, line, t, x = {}) => hints.push({ id: r.id, places: [placeOf(r.path, line)], kind, text: t, ...x });
     const seen = new Set();
     for (const { n, text: l } of lines) {
       const spans = [...l.matchAll(/`([^`\n]+)`/g)].map(m => m[1]);
@@ -395,7 +396,8 @@ export function lint(rows, { project: p = {}, commands = knownCommands(), home }
   for (const [t, at] of paras) {
     const distinct = [...new Map(at.map(a => [a.r.id, a])).values()];
     if (distinct.length < 2) continue;
-    for (const a of distinct) hints.push({ id: a.r.id, path: a.r.path, kind: 'duplicate', line: a.line,
+    // a duplicate names the other copies with their lines
+    for (const a of distinct) hints.push({ id: a.r.id, places: [a, ...distinct.filter(b => b !== a)].map(b => placeOf(b.r.path, b.line)), kind: 'duplicate',
       text: `paragraph "${t.slice(0, 60)}..." also in ${distinct.filter(b => b !== a).map(b => `${b.r.name} (${b.r.path})`).join(', ')}` });
   }
   return hints;
@@ -461,12 +463,14 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
   // the static checks (free, no model call) and the one-line "managed" summary; remember = keep the last scan's keys
   const items = p.state ? loadState(p.state).items : {};
   v.findings = staticChecks(rows, { project: p, home: fwd(home || machine?.home || process.env.USERPROFILE || process.env.HOME || ''), items, harness: harnessRows(), versions: { claude: machine?.claude?.version } });
+  // a finding counts on its own row and on every file it has a place in (a rule copy's file lists the finding too)
+  const rowAt = new Map(v.rows.map(r => [fwd(r.path).toLowerCase(), r.id])), rowsOf = f => [...new Set([f.row, ...placeFiles(f).map(x => rowAt.get(x))].filter(Boolean))];
   const fc = new Map();
-  for (const f of v.findings) if (f.row) fc.set(f.row, (fc.get(f.row) || 0) + 1);
+  for (const f of v.findings) for (const id of rowsOf(f)) fc.set(id, (fc.get(id) || 0) + 1);
   for (const r of v.rows) r.findings = fc.get(r.id) || 0;
   // META-TEND P1-VISUAL: the file map's colour per file + the memory map (REPORT 5.3 views 3 and 5)
   const conflict = new Set();
-  for (const f of v.findings) { if (CONFLICT_CHECKS.has(f.check)) conflict.add(f.path.toLowerCase()); if (f.other) conflict.add(f.other.toLowerCase()); }
+  for (const f of v.findings) if (CONFLICT_CHECKS.has(f.check)) for (const x of placeFiles(f)) conflict.add(x);
   for (const r of v.rows) r.map_state = mapState(r, conflict);
   const memRow = rows.find(r => r.kind === 'memory');
   v.memory_map = memoryMap(rows, { opened: memRow ? memoryOpened(path.dirname(memRow.path), { now }) : new Map() });
@@ -481,15 +485,15 @@ export function instructionsView(p, { home, machine = null, now = Date.now(), da
     for (const r of v.rows) { const e = v.evidence.files[r.id]; if (e) { r.reads = e.reads; r.read_last = e.last; r.cites = e.cites.length; } }
     v.audits = auditsView(p, items, { rows: v.rows, cards: v.rules.cards, machine });
     v.findings.push(...v.evidence.advisories, ...v.audits.advisories);
-    for (const a of [...v.evidence.advisories, ...v.audits.advisories]) { const r = v.rows.find(x => x.id === a.row || fwd(x.path).toLowerCase() === fwd(a.path ?? '').toLowerCase()); if (r) r.findings = (r.findings || 0) + 1; }
+    for (const a of [...v.evidence.advisories, ...v.audits.advisories]) for (const id of rowsOf(a)) { const r = v.rows.find(x => x.id === id); if (r) r.findings = (r.findings || 0) + 1; }
   }
   // the Slop rows a file's advice links to (Context's "in Slop" opens Slop at &finding=<id>): its worst finding, its first hint, its
   // first stale paragraph (a tightening row)
-  const rowAt = new Map(v.rows.map(r => [fwd(r.path).toLowerCase(), r.id])), slop = new Map(v.rows.map(r => [r.id, {}]));
+  const slop = new Map(v.rows.map(r => [r.id, {}]));
   const put = (id, k, sid) => { const s = id && slop.get(id); if (s && !s[k]) s[k] = sid; };
-  for (const f of v.findings) put(f.row || rowAt.get(fwd(f.path ?? '').toLowerCase()), 'finding', f.id);
+  for (const f of v.findings) for (const id of rowsOf(f)) put(id, 'finding', f.id);
   for (const h of hints) put(h.id, 'hint', hintSlopId(h));
-  for (const x of sug) if (x.class === 'stale' && x.path) put(rowAt.get(fwd(x.path).toLowerCase()), 'stale', 'T-' + x.id);
+  for (const x of sug) if (x.class === 'stale' && x.places.length) put(rowAt.get(fwd(x.places[0].file).toLowerCase()), 'stale', 'T-' + x.id);
   for (const r of v.rows) r.slop = slop.get(r.id);
   v.managed = managedLine(p, v, { remember, now });
   Object.defineProperty(v, 'paras', { value: paras, enumerable: false });
@@ -534,9 +538,9 @@ export function formatInstructions(v) {
   return [`Instructions of ${v.project} - ${v.day}: ${v.rows.length} files, ${k(v.total)} tokens loaded today by ${v.sessions} session(s)`,
     `(${v.method})`, '', ...formatMeasured(v.measured), ...formatDropped(v.suggest), ...table, '', 'Standing context per role from the files alone (tokens one session of it loads before any work):',
     ...v.standing.map(s => `  ${s.label.padEnd(32)} ${k(s.tokens).padStart(8)}   ${s.sessions} session(s) today`), '',
-    `Hints (${v.hints.length}, read-only - nothing is edited):`, ...v.hints.map(h => `  ${h.kind.padEnd(16)} ${h.path}:${h.line}  ${h.text}`), '',
+    `Hints (${v.hints.length}, read-only - nothing is edited):`, ...v.hints.map(h => `  ${h.kind.padEnd(16)} ${h.places.map(placeText).join(', ')}  ${h.text}`), '',
     ...(v.managed ? [`Managed: ${v.managed.files} files scanned, ${v.managed.open} findings open, ${v.managed.fixed} fixed since the last scan; memory: ${Object.entries(v.managed.memory).map(([r, m]) => `${r} ${m}`).join(', ')}`] : []),
-    ...(v.findings || []).map(f => `  C${String(f.check).padEnd(3)} ${f.severity.padEnd(6)} ${f.path}:${f.line}  ${f.why}  -> ${f.fix.action}`)].join('\n');
+    ...(v.findings || []).map(f => `  C${String(f.check).padEnd(3)} ${f.severity.padEnd(6)} ${f.places.map(placeText).join(', ')}  ${f.why}  -> ${f.fix.action}`)].join('\n');
 }
 
 // ---------- META-STANDING-CONTEXT R1: dated lines, STALE, confirm, suggest ----------
@@ -727,14 +731,14 @@ const LEAN_DROPS = { skills: s => s.skills === false, plugins: s => s.user_setup
  */
 export function suggest({ rows, hints = [], paras, perDay, standing = null, profiles = {}, userAgents = [], keepMcp = [] }) {
   const out = [], dupAt = new Map();
-  for (const h of hints) if (h.kind === 'duplicate') dupAt.set(`${h.id}#${h.line}`, h.text);
+  for (const h of hints) if (h.kind === 'duplicate') dupAt.set(`${h.id}#${h.places[0].line}`, h.text);
   for (const r of rows) {
     const ps = paras.get(r.id);
     if (!ps) continue;
     const text = readText(r.path) || '', pd = perDay.get(r.id) || { loads: 0, byRole: {} }, owner = !!r.machine_only;
     const every = r.loads.some(sp => sp.class === 'session' && sp.part !== 'description'), whole = READ_WHOLE.test(text);
-    const add = (cls, p, saved, why, action, patch, extra = {}) => out.push({ id: 'S-' + sha(`${cls}|${key(r.path)}|${p.anchor}`).slice(0, 8), class: cls, path: r.path, file: r.name,
-      anchor: p.anchor, line: p.line, head: p.head, tokens: p.tokens, loads_per_day: pd.loads, saved_per_day: Math.round(saved), why, action, ...(patch ? { patch } : {}), owner_file: owner, ...extra });
+    const add = (cls, p, saved, why, action, patch, extra = {}) => out.push({ id: 'S-' + sha(`${cls}|${key(r.path)}|${p.anchor}`).slice(0, 8), class: cls, places: [placeOf(r.path, p.line, p.end)], file: r.name,
+      anchor: p.anchor, head: p.head, tokens: p.tokens, loads_per_day: pd.loads, saved_per_day: Math.round(saved), why, action, ...(patch ? { patch } : {}), owner_file: owner, ...extra });
     for (const p of ps) {
       const dup = dupAt.get(`${r.id}#${p.line}`);
       if (p.cites.length) add('superseded', p, p.tokens * pd.loads, p.why, 'delete it (or cite the record in force)', deletePatch(r, text, p));
@@ -759,7 +763,7 @@ export function suggest({ rows, hints = [], paras, perDay, standing = null, prof
       ...(sp.parts || []).flatMap(x => (x.items || []).filter(i => tools.has(i.name) && i.tokens > 0).map(i => ({ key: i.name, tokens: i.tokens })))];
     const tok = drop.reduce((n, x) => n + x.tokens, 0), per = g.runs / win;
     if (!tok) continue;
-    out.push({ id: 'S-' + sha(`lean|${g.key}`).slice(0, 8), class: 'lean', role: g.role, key: g.key, path: null, file: `launch profile (${g.key})`, anchor: null, line: null,
+    out.push({ id: 'S-' + sha(`lean|${g.key}`).slice(0, 8), class: 'lean', role: g.role, key: g.key, places: [], file: `launch profile (${g.key})`, anchor: null,
       head: `${g.key}: ${drop.map(x => `${x.key} ~${x.tokens}`).join(', ')}`, tokens: tok, loads_per_day: per, saved_per_day: Math.round(tok * per),
       why: `the lean profile drops ${drop.map(x => x.key).join(' + ')} from each ${g.key} session (measured turn 1)`, action: `policy.launch.roles.${g.role} = "lean" (after the calibration in NOTES)`, owner_file: false });
   }
@@ -768,7 +772,7 @@ export function suggest({ rows, hints = [], paras, perDay, standing = null, prof
     const cur = profiles[u.role] ?? { name: 'full' }, what_if = cur.name === 'full' ? lean.name : null, pr = what_if ? lean : cur, per = u.sessions / win;
     for (const d of droppedButUsed(pr, u, { userAgents, keepMcp }))
       out.push({ id: 'S-' + sha(`dropped|${key}|${pr.name}|${d.what}|${d.name}`).slice(0, 8), class: 'dropped-but-used', role: u.role, key, what: d.what, name: d.name, what_if, calls: d.calls, sessions: d.sessions, of: u.sessions,
-        path: null, file: `launch profile (${key})`, anchor: null, line: null, head: `${key}: ${d.what} ${d.name} (${callsText(d, u.sessions)})`,
+        places: [], file: `launch profile (${key})`, anchor: null, head: `${key}: ${d.what} ${d.name} (${callsText(d, u.sessions)})`,
         tokens: 0, loads_per_day: Math.round(per * 100) / 100, saved_per_day: 0, why: (what_if ? 'what-if: ' : '') + d.why,
         action: what_if ? `before policy.launch.roles.${u.role} = "${pr.name}": keep ${d.name} in that profile, or accept losing it` : `keep ${d.name} in policy.launch.profiles.${pr.name} (role ${u.role} calls it), or accept losing it`, owner_file: false });
   }
@@ -781,16 +785,17 @@ export function applySuggestion(v, id, { role = 'controller', dryRun = false } =
   const s = (v.suggest || []).find(x => x.id === id);
   if (!s) throw new Error(`${id}: no such suggestion (norn instructions suggest lists them)`);
   if (!s.patch) throw new Error(`${id} (${s.class}) has no patch: ${s.action}`);
-  if (s.owner_file && role !== 'owner') throw new Error(`${s.path} is the owner's user-level file: only the owner applies it (--as owner)`);
-  const text = readText(s.path);
-  if (text == null) throw new Error(`${s.path} is gone`);
+  const { file, line } = s.places[0];
+  if (s.owner_file && role !== 'owner') throw new Error(`${file} is the owner's user-level file: only the owner applies it (--as owner)`);
+  const text = readText(file);
+  if (text == null) throw new Error(`${file} is gone`);
   const p = paragraphs(text, null).find(x => x.anchor === s.anchor);
-  if (!p) throw new Error(`${id}: the paragraph ${s.anchor} is no longer in ${s.path} (changed since the suggestion) - run suggest again`);
-  if (p.line !== s.line) throw new Error(`${id}: the paragraph moved (line ${s.line} -> ${p.line}) - run suggest again`);
+  if (!p) throw new Error(`${id}: the paragraph ${s.anchor} is no longer in ${file} (changed since the suggestion) - run suggest again`);
+  if (p.line !== line) throw new Error(`${id}: the paragraph moved (line ${line} -> ${p.line}) - run suggest again`);
   const eol = text.includes('\r\n') ? '\r\n' : '\n', lines = text.split(/\r?\n/), drop = Number(s.patch.match(/^@@ -\d+,(\d+)/m)[1]);
   lines.splice(p.line - 1, drop);
-  if (!dryRun) { const tmp = `${s.path}.${process.pid}.tmp`; fs.writeFileSync(tmp, lines.join(eol)); fs.renameSync(tmp, s.path); }
-  return { applied: !dryRun, id, path: s.path, removed: drop };
+  if (!dryRun) { const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, lines.join(eol)); fs.renameSync(tmp, file); }
+  return { applied: !dryRun, id, path: file, removed: drop };
 }
 
 /** the measured standing context as text lines (empty when nothing was measured) */
@@ -807,7 +812,7 @@ export function formatSuggest(v) {
   const out = [`Tightening candidates for ${v.project} - ${s.length}, ranked by ~tokens saved / day (read-only: nothing is edited; apply = norn instructions apply <S-id>, the owner's tap)`, ''];
   for (const x of s) {
     out.push(`${x.id}  ${x.class.padEnd(10)} ~${x.saved_per_day} saved / day  (~${x.tokens} tokens x ${x.loads_per_day} loads / day)${x.owner_file ? '  [owner file]' : ''}`,
-      `    ${x.path ? `${x.path}:${x.line} #${x.anchor}` : x.file}  "${x.head.slice(0, 90)}"`, `    why: ${x.why}`, `    do:  ${x.action}`);
+      `    ${x.places.length ? `${placeText(x.places[0])} #${x.anchor}` : x.file}  "${x.head.slice(0, 90)}"`, `    why: ${x.why}`, `    do:  ${x.action}`);
     if (x.patch) out.push(x.patch.trimEnd());
     out.push('');
   }

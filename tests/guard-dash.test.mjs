@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
-import { advisory } from '../engine/lib/advisory.mjs';
+import { advisory, placeOf } from '../engine/lib/advisory.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { MORE, renderMore } from '../engine/dash/shell.mjs';
 import { GUARD_SUBS, guardSummary, guardPart } from '../engine/dash/guardparts.mjs';
@@ -22,7 +22,7 @@ test('GET /api/guard: code, tests and the instruction scan in one ranked list, e
   try {
     const S = f.pa.state;
     fs.mkdirSync(path.join(S, 'tests'), { recursive: true });
-    fs.writeFileSync(path.join(S, 'tests', 'advisories.json'), JSON.stringify({ at: new Date().toISOString(), list: [advisory({ phase: 'TESTS', key: 'tests-copy-paste', severity: 'medium', surface: 'test file', path: 'tests/a.test.mjs', why: 'copy-paste', source: 't', fix: { tier: 'flag', kind: 'drafts', action: 'look' } })] }));
+    fs.writeFileSync(path.join(S, 'tests', 'advisories.json'), JSON.stringify({ at: new Date().toISOString(), list: [advisory({ phase: 'TESTS', key: 'tests-copy-paste', severity: 'medium', surface: 'test file', places: [placeOf('tests/a.test.mjs')], why: 'copy-paste', source: 't', fix: { tier: 'flag', kind: 'drafts', action: 'look' } })] }));
     let g0 = (await f.get('/api/guard?project=kestrel')).data;
     assert.ok(g0.rows.every(r => !r.new), 'while the instruction scan is pending there is no baseline yet: nothing is new');
     for (let i = 0; g0.pending && i < 1200; i++) { await sleep(100); g0 = (await f.get('/api/guard?project=kestrel')).data; }

@@ -26,10 +26,10 @@ function world(notes = DECLINE) {
   const rules = path.join(repo, 'RULES.md'), checkin = path.join(repo, 'CHECKIN.md');
   fs.writeFileSync(rules, '# Rules\n\nEvery worker reads this file whole.\n\n## Hard stops\n\nNever push main.\n');
   fs.writeFileSync(checkin, '# Check-in\n\n' + 'step\n'.repeat(40));
-  const rows = [{ id: IDS[0], key: 'tighten-large|drafts', path: rules, line: 5, why: 'loaded 3.0x a day', action: 'move it to an on-demand file and leave a one-line pointer' },
-    { id: IDS[1], key: 'tighten-large|drafts', path: checkin, line: 26, why: 'loaded 3.0x a day', action: 'move it to an on-demand file and leave a one-line pointer' }];
+  const rows = [{ id: IDS[0], key: 'tighten-large|drafts', places: [{ file: rules, line: 5 }], why: 'loaded 3.0x a day', action: 'move it to an on-demand file and leave a one-line pointer' },
+    { id: IDS[1], key: 'tighten-large|drafts', places: [{ file: checkin, line: 26 }], why: 'loaded 3.0x a day', action: 'move it to an on-demand file and leave a one-line pointer' }];
   const brief = path.join(fx, 'DIR-11-20261119T070000.brief.md'), note = brief.replace(/\.brief\.md$/, '.md');
-  fs.writeFileSync(brief, rows.map(r => `- id: ${r.id}\n  file: ${r.path}:${r.line}`).join('\n'));
+  fs.writeFileSync(brief, rows.map(r => `- id: ${r.id}\n  file: ${r.places[0].file}:${r.places[0].line}`).join('\n'));
   fs.writeFileSync(sigsFile(brief), JSON.stringify(fixerSigs(rows)));
   fs.writeFileSync(note, notes);
   const items = { 'DEC-3': { id: 'DEC-3', kind: 'decision', state: 'in-force', created: '2026-11-19T06:00:00Z', data: { lane: 'fixall', findings: IDS } },
@@ -116,12 +116,12 @@ test('suggest never proposes moving a block out of a file read whole or out of a
   const paras = new Map(rows.map(r => [r.id, paragraphs(fs.readFileSync(r.path, 'utf8'), null)]));
   const perDay = new Map(rows.map(r => [r.id, { loads: 3, byRole: { checkin: 2, worker: 1 } }]));
   const s = suggest({ rows, paras, perDay });
-  const of = (p, cls) => s.find(x => x.path === p && x.class === cls);
+  const of = (p, cls) => s.find(x => x.places[0]?.file === p && x.class === cls);
   assert.match(of(whole, 'large').action, /^trim it in place.*the file says it is read whole/);
   assert.match(of(safety, 'large').action, /^trim it in place.*hard-stop \/ safety section \(Hard stops\)/);
   assert.match(of(safety, 'one-role').action, /^move it to the checkin prompt/, 'outside the hard-stop section a move is still proposed');
   assert.match(of(free, 'large').action, /^move it to an on-demand file/);
-  for (const x of s.filter(x => x.path === whole)) assert.doesNotMatch(x.action, /^move/);
+  for (const x of s.filter(x => x.places[0]?.file === whole)) assert.doesNotMatch(x.action, /^move/);
 });
 
 test('POST /api/fixdecline: the row shows the decline; re-scope needs the new fix; accept closes the finding (ONE decision); a second tap is refused', { timeout: 240000 }, async () => {
@@ -130,12 +130,12 @@ test('POST /api/fixdecline: the row shows the decline; re-scope needs the new fi
     let s = (await f.get('/api/guard?project=kestrel&part=summary')).data;
     for (let i = 0; s.pending && i < 1200; i++) { await new Promise(r => setTimeout(r, 100)); s = (await f.get('/api/guard?project=kestrel&part=summary')).data; }
     const fix = (await f.get('/api/guard?project=kestrel&part=fix&limit=500')).data.fix, rows = fix.batches.flatMap(b => b.rows);
-    const row = rows.find(r => r.path && (r.kind ?? 'drafts') !== 'count');
+    const row = rows.find(r => r.places?.length && (r.kind ?? 'drafts') !== 'count');
     assert.ok(row, 'the fixture has a finding to decline');
     const state = f.pa.state, fx = path.join(state, 'fixer'), brief = path.join(fx, 'DIR-1-20261119T070000.brief.md'), note = brief.replace(/\.brief\.md$/, '.md');
     fs.mkdirSync(fx, { recursive: true });
-    let text = null; try { text = fs.readFileSync(row.path, 'utf8'); } catch { /* no file: the fingerprint holds null */ }
-    fs.writeFileSync(brief, `- id: ${row.id}\n  file: ${row.path}`); fs.writeFileSync(sigsFile(brief), JSON.stringify({ [row.id]: findingSig(row, text) }));
+    let text = null; try { text = fs.readFileSync(row.places[0].file, 'utf8'); } catch { /* no file: the fingerprint holds null */ }
+    fs.writeFileSync(brief, `- id: ${row.id}\n  file: ${row.places[0].file}`); fs.writeFileSync(sigsFile(brief), JSON.stringify({ [row.id]: findingSig(row, text) }));
     fs.writeFileSync(note, `## Findings\n- ${row.id}: skipped: the move is unsafe`);
     const run = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'audit', executor: 'claude', lane: 'fixall', stage: 'fixer', brief, notes: note } });
     record(state, { kind: 'run', ev: 'end', id: run.id, by: 'launcher', data: { exit: 0, outcome: 'done' } });

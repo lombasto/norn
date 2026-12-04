@@ -4,13 +4,12 @@
 // run's 'Summary for the owner' section verbatim (the Findings card), finds every ruling the notes ask of the owner (an 'Open for the
 // owner' / 'Decisions for you' / 'your rulings' / 'owner to decide' section, an 'Owner-only questions' section (each ask owner_only), a
 // STOPPED heading, a 'not queued' brief list - runasks.mjs posts one Inbox question each), reads the CLI's "Background tasks still
-// running ... stopping them" line, and says in words what happens next on a lane whose last run ended (laneNext: one state vocabulary,
-// NEXT_STATES). Pure but for listOutputs (fs.promises).
+// running ... stopping them" line, and lists the lane's asks, PRs and plan stages. What state the lane is in, and who moves it next, is
+// lanestate.mjs laneState, not this module. Pure but for walkOutputs (fs.promises).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fwd } from './config.mjs';
 import { idNum as num } from './records.mjs';
-import { isLanded } from './deliverables.mjs';
 import { laneIndex } from './laneindex.mjs';
 import { keyAlts, inlineAlts, keyedPara } from './qsource.mjs';
 
@@ -191,62 +190,10 @@ export function cutoffOf(log) {
   return names.length ? names : [m[1].trim()];
 }
 
-// ---------- what happens next ----------
-/**
- * The lane states after its last run ended, in words - ONE vocabulary (the queue side, fair-slots' "awaiting merge", reads the same
- * keys). A bare DONE never shows on its own: a lane whose last run ended always says one of these.
- */
-export const NEXT_STATES = {
-  input: 'needs your input', approval: 'awaiting your approval', merge: 'awaiting merge', roadmap: 'stages on the roadmap', notqueued: 'not queued',
-  shipped: 'shipped', dropped: 'dropped', noresult: 'ended without a result', stopped: 'stopped', handoff: 'handed off', closed: 'PR closed', done: 'done',
-};
-const day = iso => (iso ? String(iso).slice(0, 10) : '?');
-/**
- * laneNext({ outcome, asks, prs, stages, notQueued, written, deliverable, shipped, dropped, why }) -> { key, words, cls } | null (the last run has not ended).
- *   outcome   the last run's end outcome (done, stopped, handoff, no-result, crash, lost ...)
- *   asks      the lane's open owner questions [{ id, title }]
- *   prs       the lane's PRs, newest first [{ number, state open | approved | merged | closed, merged_at?, auto?, refused?, draft? }] - pr-ask S4:
- *             an open one with GitHub auto-merge on merges when its checks pass (awaiting merge, nothing waits on the owner)
- *   stages    the plan's stages [{ key, state open | queue | later | drop | launched, ref?, horizon? }]
- *   notQueued brief files a run proposed and nothing queued
- *   written   files the last run wrote in the notes folder (a no-result run's evidence)
- *   deliverable the lane's newest deliverable state (done | merged | installed) when it has no PR yet
- *   shipped   LANE-TRUTH: why the lane's work is on main (dlvmerge.mjs laneShipped) | null - it decides first: a shipped lane never reads
- *             'awaiting your approval' or 'needs your input' (rm26 read 'PR #28 awaiting your approval' long after #28 merged)
- *   dropped   RM-b-69 S3: the why of the drop that ended the lane (lifecycle.mjs laneHooks().dropped) | null - after shipped, before all else
- *   why       that deliverable's why_not (dlvwhy.mjs whyNotMerged: the merge queue's skip in words - not pushed, slop BLOCK, conflict and
- *             its MERGE, ...): a done lane waiting to merge says why, never only "no PR yet" (land-push)
- */
-export function laneNext({ outcome = null, asks = [], prs = [], stages = [], notQueued = [], written = [], deliverable = null, shipped = null, dropped = null, why = null } = {}) {
-  if (!outcome) return null;
-  const S = NEXT_STATES, n = (k, s) => `${k} ${s}${k === 1 ? '' : 's'}`;
-  if (shipped) return { key: 'shipped', words: prs[0]?.state === 'merged' ? `${S.shipped}: PR #${prs[0].number} merged${prs[0].merged_at ? ` ${day(prs[0].merged_at)}` : ''}` : `${S.shipped}: ${shipped}`, cls: 'ok' };
-  if (dropped) return { key: 'dropped', words: `${S.dropped}: ${dropped}`, cls: 'idle' };
-  if (asks.length) return { key: 'input', words: `${S.input}: ${n(asks.length, 'ruling')}`, cls: 'needs' };
-  if (['no-result', 'crash', 'lost', 'killed'].includes(outcome) && written.length) return { key: 'noresult', words: `${S.noresult}: ${n(written.length, 'file')} written; review`, cls: 'warn' };
-  const pr = prs[0];
-  if (pr?.state === 'approved') return { key: 'merge', words: `${S.merge}: PR #${pr.number} approved`, cls: 'idle' };
-  if (pr?.state === 'open' && pr.auto) return { key: 'merge', words: `PR #${pr.number} merges when its checks pass`, cls: 'idle' };
-  if (pr?.state === 'open') return { key: 'approval', words: `PR #${pr.number} ${S.approval}${pr.refused ? ` (auto-merge refused: ${pr.refused})` : pr.draft ? ' (draft)' : ''}`, cls: 'needs' };
-  if (pr?.state === 'merged') return { key: 'shipped', words: `${S.shipped}: PR #${pr.number} merged ${day(pr.merged_at)}`, cls: 'ok' };
-  if (deliverable === 'merged' || deliverable === 'installed') return { key: 'shipped', words: `${S.shipped}: on main`, cls: 'ok' };
-  if (deliverable === 'done') return { key: 'merge', words: `${S.merge}: ${why?.text ?? 'no PR yet'}`, cls: why?.warn ? 'warn' : 'idle' };
-  const queued = stages.filter(s => s.state === 'queue' || s.state === 'launched'), later = stages.filter(s => s.state === 'later');
-  if (later.length) return { key: 'roadmap', words: `${S.roadmap} (${later.map(s => `${s.ref ?? s.key}${s.horizon ? `, horizon ${s.horizon}` : ''}`).join('; ')}), ${queued.length ? `${queued.length} queued` : 'none queued'}`, cls: 'idle' };
-  if (notQueued.length) return { key: 'notqueued', words: `${S.notqueued}: ${notQueued.join(', ')}`, cls: 'warn' };
-  if (pr?.state === 'closed') return { key: 'closed', words: `${S.closed}: PR #${pr.number} not merged`, cls: 'warn' };
-  if (outcome === 'stopped') return { key: 'stopped', words: `${S.stopped}: read its notes`, cls: 'warn' };
-  if (outcome === 'handoff') return { key: 'handoff', words: `${S.handoff}: the next run continues`, cls: 'idle' };
-  if (outcome !== 'done') return { key: 'noresult', words: `${S.noresult} (${outcome})`, cls: 'bad' };
-  return { key: 'done', words: `${S.done}: nothing waits on you`, cls: 'ok' };
-}
-
 // ---------- one lane, assembled (the dash's Lanes row and its details) ----------
 const endEv = r => (r?.history || []).findLast(h => ['end', 'lost', 'kill'].includes(h.ev)) ?? null;
 /** a run's outcome once it ended: its end's outcome (done, stopped, handoff, no-result, crash ...), lost or killed; null = not ended */
 export const outcomeOf = r => { const e = endEv(r); return !e ? null : e.ev === 'end' ? r.end?.outcome ?? 'done' : e.ev === 'lost' ? 'lost' : 'killed'; };
-/** the lane's newest run (helpers aside) */
-export const lastRun = (lane, items, ix = laneIndex(items)) => laneRuns(lane, items, ix)[0] ?? null;
 /** the owner questions on the lane, newest first: [{ id, title, state, open, ask (posted from the notes), origin, answer { choice, text, by, at } }] */
 export function laneAsks(items, lane, ix = laneIndex(items)) {
   return [...ix.questions(lane)].sort((a, b) => num(b.id) - num(a.id)).map(q => {
@@ -275,15 +222,4 @@ export function lanePlan(prop, { items = {}, R = { items: {} }, rows = [] } = {}
   if (!prop) return null;
   return { run: prop.run, title: `Decide: ${prop.lane} plan`, item: prop.item ?? null, plans: prop.plans || [], open: prop.open,
     stages: prop.stages.map(s => { const d = s.dec ? items[s.dec] : null; return { ...stageWhere(s, { items, R, rows }), ...(d ? { by: d.by, at: d.created } : {}) }; }) };
-}
-/**
- * laneNow({ lane, items, R, rows, prop, written, notes, shipped, dropped, ix }) -> { next, status_line, asks_open, cutoff, not_queued }: the Lanes row's
- * state after its last run (laneNext) and the run's own last summary line (its `norn done` summary, else NOTES.md's summary section)
- */
-export function laneNow({ lane, items = {}, R = { items: {} }, rows = [], prop = null, written = [], notes = null, shipped = null, dropped = null, ix = laneIndex(items) }) {
-  const r = lastRun(lane, items, ix), outcome = outcomeOf(r), asks = laneAsks(items, lane, ix), open = asks.filter(a => a.open);
-  const notQueued = [...new Set(ix.questions(lane).filter(q => q.data.ask?.kind === 'not-queued' && q.state === 'open').flatMap(q => q.data.ask.briefs || []))];
-  const plan = lanePlan(prop, { items, R, rows }), dl = rows.filter(d => d.lane === lane).sort((a, b) => num(b.id) - num(a.id))[0];
-  const next = laneNext({ outcome, asks: open, prs: lanePrs(rows, lane), stages: plan?.stages ?? [], notQueued, written, deliverable: isLanded(dl) && dl.state === 'done' ? 'merged' : dl?.state ?? null, shipped, dropped, why: dl?.why_not ?? null });
-  return { next, status_line: outcome ? r.end?.summary ?? summaryLine(notes) : null, asks_open: open.length, cutoff: r?.end?.cutoff ?? null, not_queued: notQueued };
 }

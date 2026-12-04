@@ -94,16 +94,16 @@ test('memory off per role: default per REPORT 5.5, a policy key overrides; a wor
 test('memory checks 1-6: limit, encoding, long entries, pointers + names, frontmatter, a rule restated from a repo file', () => {
   const { p, home, items } = fx();
   const f = staticChecks(discover(p, { home, git: false }), { project: p, home, items });
-  for (const x of f) { assert.ok(CHECKS[x.check], `check ${x.check} known`); assert.ok(['high', 'medium', 'low', 'count'].includes(x.severity)); assert.ok(x.fix.action && x.path && x.line >= 1);
+  for (const x of f) { assert.ok(CHECKS[x.check], `check ${x.check} known`); assert.ok(['high', 'medium', 'low', 'count'].includes(x.severity)); assert.ok(x.fix.action && x.places[0].file && x.places[0].line >= 1);
     assert.match(x.id, /^A-[0-9a-f]{10}$/, 'META-TEND DEC-278: each finding is one advisory record'); assert.equal(x.phase, 'P1'); assert.ok(TIERS.includes(x.fix.tier) && x.why && x.source); }
   assert.equal(by(f, 1)[0].severity, 'high');
-  assert.ok(by(f, 2).some(x => /MEMORY\.md$/.test(x.path) && x.line === 6));
-  assert.ok(by(f, 3).some(x => x.line === 5));
+  assert.ok(by(f, 2).some(x => /MEMORY\.md$/.test(x.places[0].file) && x.places[0].line === 6));
+  assert.ok(by(f, 3).some(x => x.places[0].line === 5));
   assert.ok(by(f, 4).some(x => /gone\.md/.test(x.why) && x.severity === 'high'));
   assert.ok(by(f, 4).some(x => /11-11/.test(x.why)), 'title and file name disagree');
   assert.ok(by(f, 4).some(x => /orphan\.md/.test(x.why)), 'a topic file in no index');
   assert.ok(by(f, 5).some(x => /orphan\.md|norn-paused/.test(x.why)));
-  assert.ok(by(f, 6).some(x => x.line === 7 && /AGENTS\.md/.test(x.why)));
+  assert.ok(by(f, 6).some(x => x.places[0].line === 7 && /AGENTS\.md/.test(x.why)));
 });
 
 test('file checks 7-13: CLAUDE.local.md, rules, imports, the Codex 32 KiB chain, twins, Claude-only root, Moved: stubs', () => {
@@ -111,15 +111,15 @@ test('file checks 7-13: CLAUDE.local.md, rules, imports, the Codex 32 KiB chain,
   const f = staticChecks(discover(p, { home, git: false }), { project: p, home, items });
   assert.ok(by(f, 7).some(x => /not git-ignored/.test(x.why)));
   assert.ok(by(f, 7).some(x => /1 of 2 worktrees/.test(x.why)));
-  assert.ok(by(f, 8).some(x => /bad\.md$/.test(x.path) && /does not parse/.test(x.why)));
-  assert.ok(by(f, 8).some(x => /zero\.md$/.test(x.path) && /0 files/.test(x.why)));
-  assert.ok(by(f, 8).some(x => /always\.md$/.test(x.path) && x.severity === 'count'));
-  assert.ok(!by(f, 8).some(x => /ok\.md$/.test(x.path)));
+  assert.ok(by(f, 8).some(x => /bad\.md$/.test(x.places[0].file) && /does not parse/.test(x.why)));
+  assert.ok(by(f, 8).some(x => /zero\.md$/.test(x.places[0].file) && /0 files/.test(x.why)));
+  assert.ok(by(f, 8).some(x => /always\.md$/.test(x.places[0].file) && x.severity === 'count'));
+  assert.ok(!by(f, 8).some(x => /ok\.md$/.test(x.places[0].file)));
   assert.ok(by(f, 9).some(x => /missing\.md/.test(x.why) && x.severity === 'high'));
   assert.ok(by(f, 9).some(x => /hops/.test(x.why)));
-  assert.ok(by(f, 10).some(x => /sub\/AGENTS\.md$/.test(fwd(x.path)) && x.severity === 'high'));
-  assert.ok(by(f, 11).some(x => /sub/.test(fwd(x.path))));
-  assert.ok(!by(f, 11).some(x => fwd(x.path) === `${p.root}/CLAUDE.md`), 'the root CLAUDE.md imports AGENTS.md: no twin');
+  assert.ok(by(f, 10).some(x => /sub\/AGENTS\.md$/.test(fwd(x.places[0].file)) && x.severity === 'high'));
+  assert.ok(by(f, 11).some(x => /sub/.test(fwd(x.places[0].file))));
+  assert.ok(!by(f, 11).some(x => fwd(x.places[0].file) === `${p.root}/CLAUDE.md`), 'the root CLAUDE.md imports AGENTS.md: no twin');
   assert.ok(by(f, 13).some(x => /rules\/NEW\.md/.test(x.fix.action) && x.severity === 'high'));
   const c = fx({ claudeOnly: true });
   assert.ok(by(staticChecks(discover(c.p, { home: c.home, git: false }), { project: c.p, home: c.home, items: {} }), 12).length === 1);
@@ -128,15 +128,15 @@ test('file checks 7-13: CLAUDE.local.md, rules, imports, the Codex 32 KiB chain,
 test('prose checks 14-19 and agents / hooks / harness checks 21-23 (keys only, never a hook value)', () => {
   const { p, home, items } = fx();
   const f = staticChecks(discover(p, { home, git: false }), { project: p, home, items, harness: [{ family: 'claude', label: 'Claude Code', verified: { version: '2.1.314', date: '2026-11-13' } }, { family: 'codex', label: 'Codex' }], versions: { claude: '2.1.400' } });
-  const ag = x => /AGENTS\.md$/.test(x.path) && !/sub/.test(fwd(x.path));
+  const ag = x => /AGENTS\.md$/.test(x.places[0].file) && !/sub/.test(fwd(x.places[0].file));
   assert.ok(by(f, 14).some(ag));
-  assert.ok(by(f, 15).some(x => ag(x) && x.line === 4));
+  assert.ok(by(f, 15).some(x => ag(x) && x.places[0].line === 4));
   assert.ok(by(f, 16).some(ag));
-  assert.ok(by(f, 17).some(x => ag(x) && x.line === 6));
-  assert.ok(by(f, 18).some(x => ag(x) && x.line === 7 && /claude-3-opus/.test(x.why)));
+  assert.ok(by(f, 17).some(x => ag(x) && x.places[0].line === 6));
+  assert.ok(by(f, 18).some(x => ag(x) && x.places[0].line === 7 && /claude-3-opus/.test(x.why)));
   assert.ok(!by(f, 18).some(x => /Fable 5\.2|opus 5\.5/.test(x.why)), 'a catalogue label in prose is its model (models.mjs modelInfo)');
   assert.ok(by(f, 19).some(ag));
-  assert.ok(by(f, 21).some(x => /rev\.md$/.test(x.path) && /model/.test(x.why)));
+  assert.ok(by(f, 21).some(x => /rev\.md$/.test(x.places[0].file) && /model/.test(x.why)));
   assert.ok(by(f, 22).some(x => /Stop/.test(x.why) && x.severity === 'high'));
   assert.ok(by(f, 22).some(x => /PreToolUse/.test(x.why) && /prompt/.test(x.why)));
   assert.ok(!JSON.stringify(f).includes('SECRET-VALUE') && !JSON.stringify(f).includes('gone.mjs'));
@@ -150,10 +150,10 @@ test('check 23 sits on the adapter that holds the rules, at its family line (bug
   const { p, home, items } = fx();
   const f = staticChecks(discover(p, { home, git: false }), { project: p, home, items, harness: harnessRows().map(h => ({ ...h, verified: null })) });
   const gem = by(f, 23).find(x => /Gemini/.test(x.why));
-  assert.match(gem.path, /engine\/lib\/harness\/cli\.mjs$/); assert.match(gem.fix.action, /in cli\.mjs/);
-  const line = fs.readFileSync(gem.path, 'utf8').split(/\r?\n/)[gem.line - 1];
+  assert.match(gem.places[0].file, /engine\/lib\/harness\/cli\.mjs$/); assert.match(gem.fix.action, /in cli\.mjs/);
+  const line = fs.readFileSync(gem.places[0].file, 'utf8').split(/\r?\n/)[gem.places[0].line - 1];
   assert.match(line, /family: 'gemini'/);
-  assert.match(by(f, 23).find(x => /Claude Code/.test(x.why)).path, /harness\/claude\.mjs$/);
+  assert.match(by(f, 23).find(x => /Claude Code/.test(x.why)).places[0].file, /harness\/claude\.mjs$/);
 });
 
 test('Context (the checks page, Per file) shows findings in place (severity chips, counts, fix) and the managed line; fixed since last scan', () => {
@@ -168,7 +168,7 @@ test('Context (the checks page, Per file) shows findings in place (severity chip
   assert.match(html, /chip bad">high/);
   assert.match(html, /id="ins-findings"/);
   // DEC-273: one row per file x check (count + the check's title), its lines in an expandable list - not one row per line
-  const groups = new Set(v.findings.map(f => `${f.path}|${f.check}`));
+  const groups = new Set(v.findings.flatMap(f => f.places.filter(q => q.file).map(q => `${q.file}|${f.check}`)));   // listed under every file it has a place in
   assert.equal((html.match(/class="insgroup/g) || []).length, groups.size);
   assert.ok(groups.size < v.findings.length, 'the toy has a check with several lines in one file');
   assert.match(html, /<details class="insgroup[^"]*"><summary>[\s\S]*?C\d+[\s\S]*?<\/summary>/);
@@ -239,7 +239,7 @@ test('Context sits in Health beside Usage; the tab draws what one session loads,
   assert.match(renderTab('context', { ...v, memory_map: null, sub: 'checks' }, {}), /id="ins-memory"[\s\S]*?No MEMORY\.md for this repo/, 'no memory folder: said, not hidden');
   // the opened file shows its own findings
   const agents = v.rows.find(r => r.name === 'AGENTS.md' && /repo\/AGENTS\.md$/.test(r.path));
-  const own = v.findings.filter(x => x.path === agents.path || x.other === agents.path);   // the file part sends its own findings (server docFile)
+  const own = v.findings.filter(x => x.places.some(p => p.file === agents.path));   // the file part sends its own findings (server docFile)
   const open = renderTab('docs', { groups: [], files: 0, file: agents.id, doc: { ...agents, text: '# Agents', findings: own } }, {});   // META-UX-BUILD S3: the Docs reader
   assert.ok(own.length); assert.match(open, /id="doc-file-findings"[\s\S]*?restates|id="doc-file-findings"[\s\S]*?C\d+/);
 });

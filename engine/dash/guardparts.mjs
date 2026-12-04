@@ -22,6 +22,9 @@ function fnv(s) {
   return h.toString(36);
 }
 const ruleRows = g => (g.rows || []).filter(r => r.type === 'rules');
+// doc-findings-view S2: a list answer carries at most PLACES_CAP places per row and their count (places_n); the Docs reader gets all
+export const PLACES_CAP = 12;
+const capPlaces = r => (r.places?.length > PLACES_CAP ? { ...r, places: r.places.slice(0, PLACES_CAP), places_n: r.places.length } : r);
 
 const SEV = { high: 0, medium: 1, low: 2, count: 3 };
 /** rows (ranked) -> batches [{ key, title, kind, ways, action, n, new, warn, severity (the worst), rows }], kinds in order, then warn, new, size */
@@ -43,7 +46,7 @@ const kindsOf = rows => Object.fromEntries(KIND_ORDER.map(k => [k, rows.filter(r
 
 /** META-UX-BUILD S5: the full view the header and the chips on every tab read - without the lint's hints and the tightening candidates
  * (H- / T- rows: low, never warn, no chip; on a big project most of the rows) and without patch text; the counts stay whole */
-export const chipView = g => ({ ...g, rows: (g.rows || []).filter(r => !/^[HT]-/.test(r.id)).map(r => (typeof r.patch === 'string' ? { ...r, patch: true } : r)) });
+export const chipView = g => ({ ...g, rows: (g.rows || []).filter(r => !/^[HT]-/.test(r.id)).map(r => capPlaces(typeof r.patch === 'string' ? { ...r, patch: true } : r)) });
 
 /** the guard view (guardOf) without its lists */
 export function guardSummary(g) {
@@ -64,7 +67,7 @@ export function guardSummary(g) {
 const OFFER = r => !r.sent && !r.declined && (r.kind ?? 'drafts') !== 'count';
 const TICK = r => (r.kind === 'ready' || r.kind === 'drafts') && !r.owner_file && !r.sent && !r.declined;
 const OWN = '|own';
-const where = rows => rows.filter(r => r.path).slice(0, 3).map(r => `${String(r.path).replace(/\\/g, '/').split('/').slice(-2).join('/')}${r.line ? ':' + r.line : ''}`);
+const where = rows => rows.filter(r => r.places?.[0]?.file).slice(0, 3).map(({ places: [p] }) => `${p.file.replace(/\\/g, '/').split('/').slice(-2).join('/')}${p.line ? ':' + p.line : ''}`);
 function sheetItems(g) {
   const out = [];
   for (const b of batchesOf((g.rows || []).filter(OFFER))) {
@@ -123,11 +126,11 @@ export function guardPart(g, name, limit = SUB_CAP, batch = null, finding = null
     const want = batch ?? home?.key ?? null, open = all.some(b => b.key === want) ? want : null, c = capList(all, limit);
     const shown = home && !c.rows.includes(home) ? [...c.rows, home] : c.rows;
     const batches = shown.map(b => { const x = capList(b.rows, b.key === open ? limit : BATCH_ROWS), miss = b === home && !x.rows.some(r => r.id === finding);
-      return { ...b, rows: miss ? [...x.rows, b.rows.find(r => r.id === finding)] : x.rows }; });
+      return { ...b, rows: (miss ? [...x.rows, b.rows.find(r => r.id === finding)] : x.rows).map(capPlaces) }; });
     return { fix: { batches, nb: c.n, n: (g.rows || []).length, ...(open ? { open } : {}), ...(finding ? { finding, found: !!home } : {}) } };
   }
   if (name === 'types') return { types: { rows: g.types || [], n: (g.types || []).length, hist: g.hist ?? null } };   // hist: lib/slophist.mjs histTypes
-  if (name === 'rules') return { rules: { ledger: g.ledger ?? null, precision: g.precision ?? [], linters: g.linters ?? null, ...capList(ruleRows(g), limit) } };
+  if (name === 'rules') return { rules: { ledger: g.ledger ?? null, precision: g.precision ?? [], linters: g.linters ?? null, ...((c) => ({ ...c, rows: c.rows.map(capPlaces) }))(capList(ruleRows(g), limit)) } };
   if (name === 'age') return { age: { trend: g.trend ?? null } };
   throw Object.assign(new Error(`unknown part ${name} (summary, or one of ${GUARD_SUBS.map(x => x[0]).join(', ')})`), { status: 400 });
 }

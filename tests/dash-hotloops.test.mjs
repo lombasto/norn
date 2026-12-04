@@ -90,8 +90,8 @@ test('the answers are the ones before the change: branchesView, every laneClosur
   assert.equal(crypto.createHash('sha256').update(text).digest('hex'), 'cee127d01dfcdf8759e7e725540728e7d0aef266571504f7febd6e8b0898b9f6');
 });
 
-// dash-speed S1b: the server's closureCtx is memoised per project (S13: and the context of the Lanes rows' closure hook). /api/lanes,
-// /api/agents and /api/home asked twice with nothing changed build each branchesView once; a records append, a branches.json rewrite or a run going live builds it again, and that answer is
+// dash-speed S1b: the server's closureCtx is memoised per project. /api/lanes, /api/agents and /api/home asked twice with nothing
+// changed build each branchesView once; a records append, a branches.json rewrite or a run going live builds it again, and that answer is
 // a fresh dashboard's. branchesView keys every branches.json worktree path (one realpath each), so the realpaths of the scene's
 // hotwt/ paths count the builds. The reused answers equal the built ones (time and temp root scrubbed).
 const ROUTES = ['/api/lanes?project=kestrel', '/api/agents?project=kestrel', '/api/home?project=kestrel'];
@@ -122,8 +122,7 @@ async function askAll(f) { const out = []; for (const r of ROUTES) out.push(scru
 async function hotCount(fn) {
   const orig = fs.realpathSync.native; let n = 0;
   // only the keying of a branchesView: the routes realpath the same worktrees elsewhere too. S13: every branchesView a request builds
-  // counts - closureCtx's and the one of lanesView's closure hook (the server's hookClosure over lifecycle.mjs closureCtxOf: the
-  // scene's stopped lane gen asks it), which was built per ask outside closureCtx's memo
+  // counts, closureCtx's or any other (the Lanes rows read lanestate.mjs's world, no closure hook of their own)
   fs.realpathSync.native = function (p, ...a) { if (String(p).split('\\').join('/').includes('/hotwt/') && /at branchesView /.test(new Error().stack)) n++; return orig.call(this, p, ...a); };
   try { return { out: await fn(), n }; } finally { fs.realpathSync.native = orig; }
 }

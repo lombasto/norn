@@ -11,9 +11,9 @@ export const placeEl = at => (at ? PLACE_EL[at.tab] + at.id : null);
 /** a linked lane in the rows: its group shown, no type filter hiding it, its row open; true when the board must repaint */
 export function laneAt(S, lanes) {
   const l = S.place?.tab === 'lanes' && lanes.find(x => x.name === S.place.id); if (!l) return false;
-  const k = laneKey(l.project, l.name), hidden = !S.laneShow.has(l.board) || (S.laneType && S.laneType !== (l.lane_type?.type ?? 'no type'));
+  const k = laneKey(l.project, l.name), hidden = !S.laneShow.has(l.st.group) || (S.laneType && S.laneType !== (l.lane_type?.type ?? 'no type'));
   if (!hidden && S.laneOpen.has(k)) return false;
-  S.laneShow.add(l.board); if (hidden) S.laneType = null; S.laneOpen.add(k); return true;
+  S.laneShow.add(l.st.group); if (hidden) S.laneType = null; S.laneOpen.add(k); return true;
 }
 /** a row opened or closed: the last opened row is the place (&lane=); closing it drops the place */
 const laneMark = (S, lane, on, tabUrl) => { if (on) S.place = { tab: 'lanes', id: lane }; else if (S.place?.tab === 'lanes' && S.place.id === lane) S.place = null; history.replaceState(null, '', tabUrl()); };

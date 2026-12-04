@@ -1,4 +1,4 @@
-// The live hand-off state (lanes.mjs handoffOf): one server-side field every page reads. Unit cases over a real records fold (fresh
+// The live hand-off state (handoffs.mjs handoffOf): one server-side field every page reads. Unit cases over a real records fold (fresh
 // run, hand-off pending at each step, resumed, ended, refused, a slop resume), then one dashboard fixture walked through a hand-off:
 // the Lanes, Runs, Map and Controller pages, the live feed head and the plain log each show the chip / line.
 import { test } from 'node:test';
@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { handoffOf, handoffWords } from '../engine/lib/lanes.mjs';
+import { handoffOf, handoffWords } from '../engine/lib/handoffs.mjs';
 import { renderTab, loadTab, loadParts } from '../engine/dash/ui.mjs';
 import { renderFeedHead } from '../engine/dash/cells.mjs';
 import { hoChip } from '../engine/dash/widgets.mjs';
@@ -88,8 +88,8 @@ test('dashboard: every page that shows the run or its lane carries the hand-off 
     fs.writeFileSync(path.join(S, 'results', a, 'HANDOFF.md'), 'next: the suite\n');
     fs.writeFileSync(path.join(S, 'results', a, 'result.json'), JSON.stringify({ v: 1, run: a, outcome: 'handoff', handoff: 'HANDOFF.md', at: new Date().toISOString() }));
     const lane = (await f.get('/api/lanes?project=kestrel')).data.lanes.find(l => l.name === 'relay');
-    assert.equal(lane.handoff?.step, 'closing', JSON.stringify(lane));
-    assert.match(renderTab('lanes', await loadTab('lanes', 'kestrel', ui), ctx), /id="lane-relay"[^]*?class="lnow small"[^>]*>Hand-off in progress - session 2 next \(the last session is closing\)\.</, 'the Lanes row says it in its now line');
+    // the Lanes row is the lane's state (lanestate.mjs): a session that is closing still runs - its chip is the run's, on Runs and the feed head
+    assert.deepEqual([lane.st.state, lane.st.run, 'handoff' in lane], ['running', a, false], JSON.stringify(lane.st));
     // 2. it ended; the supervisor started session 2, which has said nothing yet
     end(S, a); fs.rmSync(path.join(S, 'hb', `${a}.hb`));
     const b = start(S, { log, session_id: sid2, resume_of: a, resumes: 1 }); resume(S, a, { next: b, count: 1, max: 2 });
@@ -102,8 +102,8 @@ test('dashboard: every page that shows the run or its lane carries the hand-off 
     assert.match(old, new RegExp(`resumed by <button class="lnk" data-act="run-open" data-run="${b}"[^>]*>${b}</button> \\(running\\)`), 'the old run names the run its work went on in');
     assert.doesNotMatch(old, /class="ho /, 'said once: no chip beside "resumed by" (the chip is on the live run)');
     const lanes = await loadTab('lanes', 'kestrel', ui);
-    assert.equal(lanes.lanes.find(l => l.name === 'relay')?.handoff?.step, 'starting');
-    assert.match(renderTab('lanes', lanes, ctx), /id="lane-relay"[^]*?class="lnow small"[^>]*>Hand-off in progress - session 2 starting\.</, 'the Lanes row says it in its now line');
+    assert.deepEqual([lanes.lanes.find(l => l.name === 'relay')?.st.run, lanes.lanes.find(l => l.name === 'relay')?.st.reason], [b, 'Hand-off in progress - session 2 starting']);
+    assert.match(renderTab('lanes', lanes, ctx), /id="lane-relay"[^]*?class="lnow small"[^>]*>Hand-off in progress - session 2 starting</, 'the Lanes row says it in its now line');
     const home = await loadTab('controller', 'kestrel', ui);
     assert.equal(home.side.now.find(n => n.run === b)?.handoff?.step, 'starting');
     assert.match(renderTab('controller', home, ctx), /class="hrow ho-row"><span class="ho pending"/);
@@ -112,11 +112,10 @@ test('dashboard: every page that shows the run or its lane carries the hand-off 
     fs.writeFileSync(path.join(dir, `${sid2}.jsonl`), JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), requestId: 'r1',
       message: { id: 'm1', model: 'claude-opus-5-5', usage: { input_tokens: 5, output_tokens: 9, cache_read_input_tokens: 100, cache_creation_input_tokens: 10 } } }) + '\n');
     const l2 = (await f.get('/api/lanes?project=kestrel')).data.lanes.find(l => l.name === 'relay');
-    assert.deepEqual([l2.handoff.phase, l2.handoff.text], ['resumed', 'resumed after hand-off (session 2)']);
-    assert.match(renderTab('lanes', await loadTab('lanes', 'kestrel', ui), ctx), /id="lane-relay"[^]*?class="lnow small"[^>]*>Resumed after hand-off \(session 2\)\.</);
+    assert.deepEqual([l2.st.state, l2.st.run, l2.st.reason.startsWith(`${b} running `)], ['running', b, true], 'once session 2 talks the lane reads as its run running');
     // 4. the chain ends: no chip anywhere
     end(S, b, 'done'); fs.rmSync(path.join(S, 'hb', `${b}.hb`));
-    assert.equal((await f.get('/api/lanes?project=kestrel')).data.lanes.find(l => l.name === 'relay').handoff, null);
+    assert.doesNotMatch((await f.get('/api/lanes?project=kestrel')).data.lanes.find(l => l.name === 'relay').line, /hand-off/i);
     assert.doesNotMatch(renderTab('lanes', await loadTab('lanes', 'kestrel', ui), ctx), /class="ho /);
   } finally { await f.done(); }
 });
