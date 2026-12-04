@@ -78,14 +78,19 @@ function progress(l, now) {
   const bar = el != null && b ? `<span class="ebar" role="img" aria-label="${Math.round(el)} of ${b} min"><i style="--from:${Math.min(100, el / b * 100).toFixed(1)}%;--dur:${Math.max(0, Math.round((b - el) * 60))}s"></i></span>` : '';
   return !line && !pace && !bar ? '' : `<div class="lprog small">${pace}${line ? `<span class="pline">${esc(line)}</span>` : ''}${bar}</div>`;
 }
-// ---------- the run strip: up to 6 beads oldest left, joined on a hand-off chain, "!" for an open question, helpers on the bead ----------
-const beadTip = r => `${r.id}${r.dwarf || r.kind_word ? ` ${r.dwarf?.name ?? r.kind_word}` : ''}: ${r.word}, ${r.min} min${r.cont ? ', resumes the run before' : ''}${r.helpers ? `, ${r.helpers} helper${r.helpers === 1 ? '' : 's'}` : ''}`;
+// ---------- the run strip: up to 6 beads of the lane's run chain (lanes.mjs stripsOf: by stage, each stage oldest left), a bead joined
+// to the one before it when it is that run's next session after a hand-off, "!" for an open question, helpers on the bead ----------
+// what a run continues, in words: the session that handed off to it, or which round of its stage it is; '' = a fresh start
+const linkWords = r => (r.link === 'handoff' ? `the next session of ${r.of}` : r.link === 'round' ? `round ${r.round} of ${r.of}` : '');
+const ranWords = r => `${r.word}${r.min != null ? ` · ${r.min} min` : ''}`;
+const joined = (r, i, rs) => r.link === 'handoff' && r.of === rs[i - 1]?.id;
+const beadTip = r => `${r.id}${r.stage ? ` (${r.stage})` : ''}${r.dwarf || r.kind_word ? ` ${r.dwarf?.name ?? r.kind_word}` : ''}: ${ranWords(r).replace(' · ', ', ')}${linkWords(r) ? `, ${linkWords(r)}` : ''}${r.helpers ? `, ${r.helpers} helper${r.helpers === 1 ? '' : 's'}` : ''}`;
 export function strip(l) {
   const rs = l.runs || [];
   if (!rs.length && !l.ask) return '<span class="lstrip none small mute">no runs</span>';
   const more = (l.runs_total ?? rs.length) - rs.length;
-  return `<ol class="lstrip" aria-label="${esc(`Runs of ${l.name}, oldest first`)}">${more > 0 ? `<li class="bmore small mute" title="${more} older run${more === 1 ? '' : 's'}">+${more}</li>` : ''}${rs.map(r =>
-    `<li class="bd t-${RUN_TOKEN[r.cls] ?? 'idle'}${r.cont ? ' cont' : ''}" title="${esc(beadTip(r))}"><span class="sr">${esc(beadTip(r))}</span>${shape(RUN_TOKEN[r.cls] ?? 'idle')}${r.helpers ? `<b class="hc">${r.helpers}</b>` : ''}</li>`).join('')}${
+  return `<ol class="lstrip" aria-label="${esc(`Runs of ${l.name}, by stage, oldest first`)}">${more > 0 ? `<li class="bmore small mute" title="${more} more run${more === 1 ? '' : 's'} before these">+${more}</li>` : ''}${rs.map((r, i) =>
+    `<li class="bd t-${RUN_TOKEN[r.cls] ?? 'idle'}${joined(r, i, rs) ? ' cont' : ''}" title="${esc(beadTip(r))}"><span class="sr">${esc(beadTip(r))}</span>${shape(RUN_TOKEN[r.cls] ?? 'idle')}${r.helpers ? `<b class="hc">${r.helpers}</b>` : ''}</li>`).join('')}${
     l.ask ? `<li class="bd t-needs ask" title="${esc(`${l.ask}: an open question parks the lane`)}"><span class="sr">${esc(`${l.ask}: open question`)}</span>${shape('needs')}</li>` : ''}</ol>`;
 }
 // ---------- the PR track: done -> PR -> merged (-> installed, only when the project's target is an install), with the PR number.
@@ -132,12 +137,19 @@ const TONE_CHIP = { green: 'ok', blue: 'running', red: 'bad', amber: 'warn', mut
 const pathChips = l => { const fs = saidOf(l, 'work', 'delivery'); return fs.length ? `<div class="lpath small">${fs.map(f => chip(TONE_CHIP[f.tone] ?? 'idle', f.words)).join(' ')}</div>` : ''; };
 // ---------- the open row: the lane's story (Asked · Ran · Cost · Landed · Decided · Open), the brief checklist with evidence, why slow,
 // the goal with its links, the facts the closed row leaves out, and the details (GET /api/lane) ----------
-// the flow of runs left to right: hand-offs, helpers, the check-in that started the last run (the Ran line)
+// the run chain left to right, one line per stage (the Ran line; S4a, C1 8.4): before each run what it continues - "⇢ hand-off" from the
+// session that handed off to it, "round n of RUN-x" for a later round of its stage, "fresh start" only for a run with no run before
+// it on its stage. A run's own mark (how it ended) sits at its end, after its words: at its left a hand-off's mark read as a hand-off
+// into the run (context-breakdown RUN-b-1453, the lane's first run). Then helpers, and the check-in that started the newest run
+const runNo = id => Number(/(\d+)$/.exec(id)?.[1] ?? 0);
+const START = { handoff: ['⇢ hand-off', ' cont'], round: ['· round', ''] };
 function flow(l) {
-  const rs = l.runs || [], last = rs.at(-1);
-  const steps = rs.map((r, i) => `${i ? `<span class="fl-j${r.cont ? ' cont' : ''}" title="${r.cont ? 'hand-off: resumes the run before' : 'a fresh start'}">${r.cont ? '⇢ hand-off' : '· fresh start'}</span>` : ''}<span class="fl-run t-${RUN_TOKEN[r.cls] ?? 'idle'}">${shape(RUN_TOKEN[r.cls] ?? 'idle')}<b>${esc(r.id)}</b>${runWho(r.dwarf, r.kind_word)} <span class="mute">${esc(r.word)} · ${r.min} min</span>${r.helpers ? ` <span class="fl-h">+${r.helpers} helper${r.helpers === 1 ? '' : 's'}</span>` : ''}</span>`).join('');
+  const rs = l.runs || [], last = rs.reduce((a, r) => (!a || runNo(r.id) > runNo(a.id) ? r : a), null), stages = [];
+  for (const r of rs) if (stages.at(-1)?.[0].stage === r.stage) stages.at(-1).push(r); else stages.push([r]);
+  const start = r => { const [word, cls] = START[r.link] ?? ['· fresh start', '']; return `<span class="fl-j${cls}" title="${esc(linkWords(r) || 'a fresh start: no run before it on this stage')}">${word}${r.link === 'round' ? esc(` ${r.round} of ${r.of}`) : ''}</span>`; };
+  const run = r => `${start(r)}<span class="fl-run t-${RUN_TOKEN[r.cls] ?? 'idle'}"><b>${esc(r.id)}</b>${runWho(r.dwarf, r.kind_word)} <span class="mute">${esc(ranWords(r))}</span>${r.helpers ? ` <span class="fl-h">+${r.helpers} helper${r.helpers === 1 ? '' : 's'}</span>` : ''}${shape(RUN_TOKEN[r.cls] ?? 'idle')}</span>`;
   const by = last?.by ? `<span class="small mute">${esc(last.id)} started by <b>${esc(last.by)}</b></span>` : '';
-  return `<div class="lflow" aria-label="Lane flow">${steps || '<span class="mute small">no runs yet</span>'}</div>${by}`;
+  return `${stages.map(st => `<div class="lflow" aria-label="${esc(`Lane flow${st[0].stage ? `, stage ${st[0].stage}` : ''}`)}">${st[0].stage ? `<b class="small mute">${esc(st[0].stage)}</b>` : ''}${st.map(run).join('')}</div>`).join('') || '<div class="lflow" aria-label="Lane flow"><span class="mute small">no runs yet</span></div>'}${by}`;
 }
 // ui-pass S4 (PLAN 2b, A LANE'S WHOLE STORY): the open row tells the lane in one block, one line each - what was Asked (the brief and its
 // first line), what Ran, what it Cost, what Landed (the PR said once: its track, its merge, the lane's other PRs), what was Decided (the

@@ -234,12 +234,16 @@ function endSays(r) {
 const follow = r => (r.resume?.next ? `requeued as ${r.resume.next}` : 'nothing queued: the controller decides');
 const endWord = r => (r.end?.outcome === 'done' ? 'done,' : `${endSays(r)};`);
 
-// 2.3 rule 3: the notes speak for run x only when written at or after x started and, once it ended, by the time it ended (a later
-// stage's lines in the lane's one notes file are not x's); the count is the brief's items the notes state done. Never for a queued run
+// 2.3 rules 3 to 5 (S4a): a run's progress is its own. An ended run's is its record's - the count `norn done` wrote into its result and
+// its end keeps (end.checklist); one that ended with none has no progress fact, the notes are never asked for it (the lane's stages
+// share the file: the 3 December row). A running run's is the brief's items its notes state done, only when the notes were written
+// at or after it started. Never for a queued run: it has not started
 function progressOf(c, x) {
+  if (!LIVE.includes(x.state)) { const k = x.end?.checklist; if (k?.total) c.F('progress', x, lastEv(x, ['end'])?.ts ?? x.updated, 'records', `${k.done} of ${k.total}`); return; }
+  if (x.state !== 'running') return;
   const find = (map, rel) => { const k = key(rel); return Object.entries(map).find(([p]) => key(p) === k || key(p).endsWith(`/${k}`))?.[1] ?? null; };
-  const n = find(c.s.notes, x.data?.notes ?? `notes/${c.s.lane}/NOTES.md`), b = x.data?.brief ? find(c.s.briefs, x.data.brief) : null, at = ts(n?.mtime);
-  if (!n || b == null || at < ts(lastEv(x, ['start'])?.ts ?? x.created) || (!LIVE.includes(x.state) && at > ts(endOf(x)) + 5 * MIN)) return;
+  const n = find(c.s.notes, x.data?.notes ?? `notes/${c.s.lane}/NOTES.md`), b = x.data?.brief ? find(c.s.briefs, x.data.brief) : null;
+  if (!n || b == null || ts(n.mtime) < ts(lastEv(x, ['start'])?.ts ?? x.created)) return;
   const items = briefPlan(b).items, { ticks } = statedTicks(n.text, x.data?.stage);
   if (items.length) c.F('progress', x, n.mtime, 'notes', `${items.filter(i => ticks.get(i.n)?.[0] === 'done').length} of ${items.length}`);
 }
