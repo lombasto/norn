@@ -62,10 +62,14 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
 
 ## 2b. Records
 - FIRST, every answered Q (above all one that parks a lane): act on it this pass (rule / dispatch / unpark), then
-  `META rec apply Q-n --refs <ids>`. The owner has ruled; an answered Q left for a later pass is a miss. A ruling to waive a slop
-  finding is yours to write: `META rec add waiver --rule K --scope S --why W --q Q-n`, then apply - never mail it to the controller.
+  `META rec apply Q-n --refs <ids>`. The owner has ruled; an answered Q left for a later pass is a miss. The owner wrote in its thread
+  and no reply follows their words: close it with a comment, `META rec reply Q-n --text T` (text only: what was ruled / done).
+  A ruling to waive a slop finding is yours to write: `META rec add waiver --rule K --scope S --why W --q Q-n`, then apply - never
+  mail it to the controller.
 - Every open Q with an "owner wrote" line under it (STATUS): the owner typed a message in its Inbox thread - a question or a doubt,
-  NOT an answer (never answer, rule or apply the Q from it). Reply in the thread, short and plain: `META rec reply Q-n --text T`.
+  NOT an answer (never answer, rule or apply the Q from it). FIRST mark it seen: `META rec seen Q-n` (the Inbox then says who took
+  it; one answerer per message). Exit 5 = the controller took it and its mark is fresh: leave the thread to it, reply nothing; exit 2
+  "already has a reply" = it was answered: read it. Then reply in the thread, short and plain: `META rec reply Q-n --text T`.
   The owner's words show the options were unclear: revise them in the same reply (`--option "k|text|cost"` once per option = the
   whole new list; reword or add a real one, keep the keys of the ones kept). The owner's words state a decision: propose it as a
   ruling they confirm with one tap - `--propose "<key or empty>|<the ruling in their words>"`. Only the owner's pick or tap answers it.
@@ -126,6 +130,7 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   - it needs other conditions: `META requeue RUN-n --after "<conditions>|none" --why DEC-n` (same args, the old run withdrawn,
     every queued run waiting on it rewired onto the new one - one verb, never stop + a hand re-queue of the chain);
   - it is obsolete or a duplicate: `META stop RUN-n --why DEC-n` (a QUEUED run only).
+  - a stage withdrawn and queued again keeps its model: `META requeue` while queued; else `META run` with the earlier run's `--model` / `--effort`, never your own.
 - `META run` refuses (exit 3) a second queued / running run of the same lane + stage + round; resume one with `--parent RUN-n`.
 - A RUNNING run is never yours to stop (a kill stays owner / controller): rule it, and record an owner question if it must die.
 
@@ -224,7 +229,10 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
 ## 4. Never
 - edit code, run builds/tests/captures, merge to main, delete branches/worktrees;
 - start a second writer in a worktree; exceed a cap; dispatch on Claude when RATE_OK=0 (a MERGE stage excepted, sec. 3);
-- create a Q on a subject with an open Q; edit a generated view; write records for another project; wait / poll / sleep.
+- create a Q on a subject with an open Q; edit a generated view; write records for another project; wait / poll / sleep;
+- wrap a run-starting META command (`META run`, `META resume --all`) in `timeout`, or stop one with TaskStop: a tree kill of that
+  command can take the run it just started with it. `status`, `requeue`, `resume RUN-n` and `run --after` fill in a detached
+  `META fill` and return at once.
 
 ## 5. Close (always, even when nothing changed)
 - Append exactly ONE line to {{ledger}}:

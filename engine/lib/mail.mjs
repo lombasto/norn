@@ -39,14 +39,29 @@ export function mailRole(state, env, as) {
   return as || (env.META_ROLE === 'checkin' ? 'checkin' : 'controller');
 }
 
-/** create MAIL-n from `by` (worker: from = its run; checkin / controller: from = role:<by>, role:<by>@<home> in a home); returns the envelope */
+/**
+ * create MAIL-n from `by` (worker: from = its run; checkin / controller: from = role:<by>, role:<by>@<home> in a home); returns the
+ * envelope. Mail to the sender's own address is refused (notSelf).
+ */
 export function sendMail(state, { by, run = null, to: typed, subject, body: typedBody, body_file: typedFile, urgent }) {
   const home = homeOf(state), to = qualify(typed, home?.id);
-  const { body, body_file } = inlineBody(typedBody, typedFile, home && addrHome(to, home.bare_home) !== home.id);
   const from = by === 'worker' ? run : roleAddr(by, state);
+  notSelf(from, to);
+  const { body, body_file } = inlineBody(typedBody, typedFile, home && addrHome(to, home.bare_home) !== home.id);
   const e = record(state, { kind: 'mail', ev: 'create', by, data: drop({ from, to, subject, body, body_file, urgent: urgent ? true : undefined }) }, { run });
   flagRecipients(state, e.data.to);
   return e;
+}
+
+// inbox-thread S6 (fault 8): mail to the sender's own address is a loop. MAIL-a-523/524/542 went role:controller@a ->
+// role:controller@a: 542 came back on the sender's own `mail check`, 523 / 524 waited until a check-in took them. Refused, naming
+// where such mail goes, never the sender's own role: a note for the other role, or work for Norn as a directive or a lane.
+const ROLE_NOTES = [['role:checkin', 'the check-in'], ['role:controller', 'the controller']];
+function notSelf(from, to) {
+  if (!from || to !== from) return;
+  const own = from.match(/^role:[a-z]+/)?.[0];
+  const go = ROLE_NOTES.filter(([a]) => a !== own).map(([a, who]) => `a note for ${who} goes to ${a}`);
+  throw new RecordError(`mail to ${to} is your own address (from ${from}): it would come back to you - ${[...go, 'work for Norn is a directive (norn rec add directive) or a lane'].join('; ')}`, 2);
 }
 
 // A body_file is a path on the sender's machine: another home cannot read it. A file that fits the body limit goes in as the body
@@ -108,24 +123,6 @@ export function checkMail(state, { by, run = null, to, via, before = Infinity, n
     got.push({ ...m, text: bodyOf(m) });
   }
   return got;
-}
-
-// ---------- NORN-MAIL-WAIT: `norn mail wait`, the controller session's blocking read (a run is woken by its hook, a check-in never blocks) ----------
-export const MAIL_WAIT_POLL_S = 10;   // one look at the box (and the stale fetch) per this many seconds while nothing came
-/**
- * Deliver the reader's queued mail through checkMail; none queued = wait for it: each round sleeps one poll, runs `fetch` (the CLI: the
- * tick's stale fetch, sync.mjs tickFetch; null = a home with no sync) and looks again. Ends with the round's mail, or [] once timeoutMin
- * (null = never) has passed on `now`. now / sleep (ms -> promise) / fetch are passed in: the CLI's real ones, a test's fakes.
- */
-export async function waitMail(state, { by, to, timeoutMin = null, now = Date.now, sleep, fetch = null, pollS = MAIL_WAIT_POLL_S }) {
-  const end = timeoutMin === null ? Infinity : now() + timeoutMin * 60000, take = () => checkMail(state, { by, to, via: 'cli', now: now() });
-  let got = take();
-  while (!got.length && now() < end) {
-    await sleep(Math.min(pollS * 1000, end - now()));
-    if (fetch) await fetch();
-    got = take();
-  }
-  return [...got];   // the mail only: checkMail's got.left is a check-in's take, not the controller's
 }
 
 export function ackMail(state, { by, run = null, id }) {

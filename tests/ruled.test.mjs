@@ -5,7 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { record, loadState, readEvents, recordsFile, fold, RecordError } from '../engine/lib/records.mjs';
-import { lanesView } from '../engine/lib/lanes.mjs';
+import { laneRows } from '../engine/lib/lanes.mjs';
+import { laneWorld } from '../engine/lib/lanestate.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
 
@@ -28,15 +29,8 @@ test('RUN-61 / RUN-68: the owner answered "waive" - the check-in writes that wai
   assert.equal(loadState(state).items['L:ci-fix4'].state, 'active', 'the apply unparks the lane');
 });
 
-test('a lane parked on an answered question reads "waiting: your ruling is being applied", not parked / needs you', () => {
-  const state = mkTmp('ruled-lane-'), q = parkedOnQ(state);
-  rec(state, { kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice: 'waive', text: 'yes', via: 'chat' } });
-  const l = lanesView(loadState(state)).find(x => x.name === 'ci-fix4');
-  assert.match(l.text, /^waiting: your ruling is being applied \(you ruled: waive/);
-  assert.notEqual(l.group, 'needs');
-});
-
-// UI redesign 2026-11-20: the Inbox holds only what the owner must answer - the open Q; its parked lane shows on Lanes (lanesView above)
+// UI redesign 2026-11-20: the Inbox holds only what the owner must answer - the open Q; its parked lane shows on Lanes (applying, not
+// needs: tests/lane-state.test.mjs)
 test('the dashboard: an answer starts a tick at once; the Q leaves the needs-you count; the parked lane is no Inbox row', async () => {
   const f = await fixture();
   try {
@@ -68,9 +62,11 @@ test('RUN-61 / RUN-68 in the digest: a check-in that ended after the answer with
   assert.match(renderDigest(d), new RegExp(`${q} answered .*MISSED by ${ck}: apply it first`));
 });
 
-test('after the apply the lane says who applied the ruling and what it did, until its next run', () => {
+test('after the apply the lane is no longer parked on the ruling: the controller moves it next', () => {
   const state = mkTmp('ruled-applied-'), q = parkedOnQ(state);
   rec(state, { kind: 'question', ev: 'answer', id: q, by: 'owner', data: { choice: 'waive', text: 'yes', via: 'chat' } });
+  assert.equal(laneRows(laneWorld(state)).find(x => x.name === 'ci-fix4').st.state, 'applying');
   record(state, { kind: 'question', ev: 'apply', id: q, by: 'checkin', data: { refs: ['WVR-1'] } }, { views: false, run: 'RUN-69' });
-  assert.equal(lanesView(loadState(state)).find(x => x.name === 'ci-fix4').text, `Applied by RUN-69: your ruling on ${q} (waive) -> WVR-1`);
+  const st = laneRows(laneWorld(state)).find(x => x.name === 'ci-fix4').st;
+  assert.deepEqual([st.state, st.who, st.group], ['new', 'the controller', 'waiting']);
 });

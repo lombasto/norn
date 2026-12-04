@@ -10,7 +10,6 @@ import { execFileSync } from 'node:child_process';
 import { record, loadState, laneId, holdOf } from '../engine/lib/records.mjs';
 import { loadDeliverables, deliverablesView } from '../engine/lib/deliverables.mjs';
 import { loadMqWhy } from '../engine/lib/mqwhy.mjs';
-import { laneNow } from '../engine/lib/laneout.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { mergeqRun } from '../engine/lib/mergeq.mjs';
 import { loadLand, landGate, landOutcome } from '../engine/lib/landing.mjs';
@@ -19,6 +18,7 @@ import { mergeWtPath } from '../engine/lib/mergewt.mjs';
 import { briefMarker } from '../engine/lib/mergebrief.mjs';
 import { queueRun } from '../engine/lib/runs.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { checksAnswer } from './helpers/gh-checks.mjs';
 
 test.after(cleanTmp);
 const fwd = p => String(p).replace(/\\/g, '/');
@@ -31,6 +31,7 @@ const ghGit = () => makeGit((repo, args, env, input) => (args[0] === 'remote' &&
 function fakeGh() {
   let n = 40; const prs = new Map();
   const gh = args => {
+    const k = checksAnswer(args); if (k) return k;   // land-waits-for-checks: no required check
     const opt = k => args[args.indexOf(k) + 1];
     if (args[1] === 'list') return { code: 0, out: JSON.stringify(prs.has(opt('--head')) ? [prs.get(opt('--head'))] : []), err: '' };
     if (args[1] === 'create') { const pr = { url: `https://github.com/o/r/pull/${++n}`, number: n }; prs.set(opt('--head'), pr); return { code: 0, out: pr.url + '\n', err: '' }; }
@@ -175,8 +176,8 @@ test('a conflict on a non-leader home queues the resolve run, not a MERGE', asyn
   assert.match(loadMqWhy(f.state)['feat/r'].why, /; its resolve RUN-91 is queued$/);
 });
 
-// land-push: ui-shell, dwarf-names, ui-runs-lanes sat DONE with "not pushed" only in the mergeq output; the Lanes row said nothing
-test('a DONE branch the queue skips says why on its deliverable and its Lanes row: not pushed; a landed row clears it', async () => {
+// land-push: ui-shell, dwarf-names, ui-runs-lanes sat DONE with "not pushed" only in the mergeq output; the rows said nothing
+test('a DONE branch the queue skips says why on its deliverable: not pushed; a landed row clears it', async () => {
   const f = fixture([['feat/d', { 'engine/d.mjs': 'export const d = 1;\n' }]]), x = { ...fakeCli(), ...fakeGh() };
   const wt = path.join(f.t, 'wt-d'), tip = f.tips['feat/d'];
   g(wt, 'push', '-q', 'origin', '--delete', 'feat/d');   // never pushed, as on home b
@@ -188,8 +189,6 @@ test('a DONE branch the queue skips says why on its deliverable and its Lanes ro
   assert.deepEqual([loadMqWhy(f.state)['feat/d'].kind, loadMqWhy(f.state)['feat/d'].tip], ['unpushed', tip]);
   const rows = deliverablesView({ stateDir: f.state, project: f.project, git: ghGit() }).rows;
   assert.match(rows[0].why_not.text, /^not pushed at [0-9a-f]{7}: the tick's path to main pushes it$/); assert.equal(rows[0].why_not.warn, true);
-  const next = laneNow({ lane: 'd', items: loadState(f.state).items, rows }).next;
-  assert.deepEqual([next.words, next.cls], [`awaiting merge: ${rows[0].why_not.text}`, 'warn'], 'the Lanes row says why, not "no PR yet"');
   g(wt, 'push', '-q', 'origin', 'feat/d');   // the tick's path to main pushes it: the next pass lands it and the skip goes
   const r2 = await pass(f, x);
   assert.deepEqual(r2.land.landed, ['DLV-1'], r2.why);

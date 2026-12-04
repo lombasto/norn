@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readJsonS, readText as readTextS } from './fsnap.mjs';
 import { createHash } from 'node:crypto';
-import { advisory } from './advisory.mjs';
+import { advisory, placeOf, placeText } from './advisory.mjs';
 import { BUILT_IN } from './models.mjs';
 
 export const AUDIT_CMD = '/doctor prompt-audit';
@@ -153,7 +153,7 @@ const WORDS = s => new Set(String(s ?? '').toLowerCase().match(/[a-z][a-z0-9-]{4
 const overlap = (a, b) => { let n = 0; for (const x of a) if (b.has(x)) n++; return n; };
 const resolveIn = (f, p) => (/^[a-z]:\/|^\//i.test(f) ? f : fwd(path.join(p.root || '.', f)));
 /** the approval card's directive (accept): the check-in applies the hunk; Norn edits nothing */
-export const acceptText = a => `Apply audit hunk (advisory ${a.id}, audit ${a.run}) to ${a.path}: ${a.why} Patch:\n${String(a.fix.patch).slice(0, 3000)}\n- apply it as one commit; the next ${WATCH_RUNS} runs are watched for the failure it might cause.`;
+export const acceptText = a => `Apply audit hunk (advisory ${a.id}, audit ${a.run}) to ${placeText(a.places[0])}: ${a.why} Patch:\n${String(a.fix.patch).slice(0, 3000)}\n- apply it as one commit; the next ${WATCH_RUNS} runs are watched for the failure it might cause.`;
 
 /** one audit run (a records fold item) -> its hunks as advisories with status open | accepted | declined (+ decided, decision) */
 export function auditHunks(run, p, items) {
@@ -162,7 +162,7 @@ export function auditHunks(run, p, items) {
   const dec = Object.values(items).filter(i => i.kind === 'decision' && i.data?.lane === 'audit' && i.data?.advisory);
   return parseAudit(text).hunks.map(h => {
     const f = h.finding, sev = f && f.confidence !== 'low' ? f.confidence : 'medium';
-    const a = advisory({ phase: 'P5', check: '3.3', key: 'audit-hunk', severity: sev, surface: 'audit hunk', path: resolveIn(h.file, p), line: h.line,
+    const a = advisory({ phase: 'P5', check: '3.3', key: 'audit-hunk', severity: sev, surface: 'audit hunk', places: [placeOf(resolveIn(h.file, p), h.line, h.line + Math.max(h.count, 1) - 1)],
       subject: createHash('sha1').update(h.patch).digest('hex').slice(0, 12),
       why: `${f ? f.title : `a hunk at ${h.file}:${h.line}`}`.replace(/\s+/g, ' ').slice(0, 290), source: `${SOURCE}, audit ${run.id}`,
       fix: { tier: 'card', action: 'accept = a decision + a directive: the check-in applies this hunk; decline = keep the text', patch: h.patch, kind: 'ready' } });
@@ -202,7 +202,7 @@ export function auditsView(p, items, { rows = [], cards = [], machine = null } =
     const n = s => hunks.filter(h => h.status === s).length;
     return { id: r.id, created: r.created, state: r.state, outcome: r.end?.outcome ?? null, notes: r.data.notes ?? null, hunks, accepted: n('accepted'), declined: n('declined'), open: n('open') };
   });
-  const advisories = audits.flatMap(a => a.hunks.filter(h => h.watch?.alarms.length).map(h => advisory({ phase: 'P5', check: '3.3', key: 'audit-watch', severity: 'medium', surface: 'audit hunk', path: h.path, line: h.line, subject: h.id,
+  const advisories = audits.flatMap(a => a.hunks.filter(h => h.watch?.alarms.length).map(h => advisory({ phase: 'P5', check: '3.3', key: 'audit-watch', severity: 'medium', surface: 'audit hunk', places: h.places, subject: h.id,
     why: `after hunk ${h.id} (${h.decision}): ${h.watch.alarms.map(x => x.why).join('; ')}`.slice(0, 300), source: `${SOURCE}, watch after apply`, fix: { tier: 'card', action: 'read the run / correction; if the hunk caused it, revert the hunk', kind: 'call', ways: ['Revert the hunk', 'Keep it'] } })));
   return { runs: audits.map(({ hunks, ...a }) => ({ ...a, watch: hunks.filter(h => h.watch).map(h => ({ id: h.id, ...h.watch })) })),
     cards: audits.flatMap(a => a.hunks.filter(h => h.status === 'open')), advisories,

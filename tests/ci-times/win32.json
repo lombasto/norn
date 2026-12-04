@@ -1,0 +1,3048 @@
+{
+ "platform": "win32",
+ "node": "v24.22.3",
+ "concurrency": 3,
+ "census": false,
+ "files": [
+  {
+   "file": "tests/account-usage.test.mjs",
+   "wall_ms": 1258,
+   "cases_ms": 42,
+   "outside_ms": 1216,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/adapters.test.mjs",
+   "wall_ms": 1932,
+   "cases_ms": 349,
+   "outside_ms": 1583,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/adopt-dash.test.mjs",
+   "wall_ms": 22633,
+   "cases_ms": 20737,
+   "outside_ms": 1896,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/adopt-e2e.test.mjs",
+   "wall_ms": 36350,
+   "cases_ms": 34854,
+   "outside_ms": 1496,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/adopt-read.test.mjs",
+   "wall_ms": 36198,
+   "cases_ms": 34444,
+   "outside_ms": 1754,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/adopt.test.mjs",
+   "wall_ms": 17085,
+   "cases_ms": 15587,
+   "outside_ms": 1498,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/advice.test.mjs",
+   "wall_ms": 2423,
+   "cases_ms": 1082,
+   "outside_ms": 1341,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/agent-refusal.test.mjs",
+   "wall_ms": 2230,
+   "cases_ms": 24,
+   "outside_ms": 2206,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/agents.test.mjs",
+   "wall_ms": 1720,
+   "cases_ms": 556,
+   "outside_ms": 1164,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/agnostic.test.mjs",
+   "wall_ms": 13040,
+   "cases_ms": 12020,
+   "outside_ms": 1020,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ask-options.test.mjs",
+   "wall_ms": 2029,
+   "cases_ms": 270,
+   "outside_ms": 1759,
+   "cases": 11,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ask.test.mjs",
+   "wall_ms": 18881,
+   "cases_ms": 17485,
+   "outside_ms": 1396,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/asks-owner-only.test.mjs",
+   "wall_ms": 1415,
+   "cases_ms": 82,
+   "outside_ms": 1333,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/audit.test.mjs",
+   "wall_ms": 3743,
+   "cases_ms": 2663,
+   "outside_ms": 1080,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/auth-vendor.test.mjs",
+   "wall_ms": 5557,
+   "cases_ms": 4252,
+   "outside_ms": 1305,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/auth.test.mjs",
+   "wall_ms": 10370,
+   "cases_ms": 8880,
+   "outside_ms": 1490,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/automerge.test.mjs",
+   "wall_ms": 14441,
+   "cases_ms": 12929,
+   "outside_ms": 1512,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/autonomy.test.mjs",
+   "wall_ms": 27177,
+   "cases_ms": 24619,
+   "outside_ms": 2558,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/billing.test.mjs",
+   "wall_ms": 4628,
+   "cases_ms": 3054,
+   "outside_ms": 1574,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/branches-merge-only.test.mjs",
+   "wall_ms": 2951,
+   "cases_ms": 1838,
+   "outside_ms": 1113,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/branches.test.mjs",
+   "wall_ms": 26483,
+   "cases_ms": 24858,
+   "outside_ms": 1625,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/caps.test.mjs",
+   "wall_ms": 1668,
+   "cases_ms": 396,
+   "outside_ms": 1272,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/chat-act.test.mjs",
+   "wall_ms": 2790,
+   "cases_ms": 1137,
+   "outside_ms": 1653,
+   "cases": 15,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/chat-controls.test.mjs",
+   "wall_ms": 24365,
+   "cases_ms": 22906,
+   "outside_ms": 1459,
+   "cases": 13,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/chat-events.test.mjs",
+   "wall_ms": 260,
+   "cases_ms": 6,
+   "outside_ms": 254,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/chat-handoff.test.mjs",
+   "wall_ms": 6960,
+   "cases_ms": 4933,
+   "outside_ms": 2027,
+   "cases": 15,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/chat.test.mjs",
+   "wall_ms": 4860,
+   "cases_ms": 3097,
+   "outside_ms": 1763,
+   "cases": 11,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/checkin-diet.test.mjs",
+   "wall_ms": 12586,
+   "cases_ms": 11125,
+   "outside_ms": 1461,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/checkin-floor-mark.test.mjs",
+   "wall_ms": 7746,
+   "cases_ms": 6186,
+   "outside_ms": 1560,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/checkin-guards.test.mjs",
+   "wall_ms": 7707,
+   "cases_ms": 4703,
+   "outside_ms": 3004,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/checklist.test.mjs",
+   "wall_ms": 1232,
+   "cases_ms": 18,
+   "outside_ms": 1214,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ci-suite.test.mjs",
+   "wall_ms": 85973,
+   "cases_ms": 84809,
+   "outside_ms": 1164,
+   "cases": 22,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ci.test.mjs",
+   "wall_ms": 709,
+   "cases_ms": 17,
+   "outside_ms": 692,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/cisuite-pulse.test.mjs",
+   "wall_ms": 5899,
+   "cases_ms": 5606,
+   "outside_ms": 293,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ciwatch.test.mjs",
+   "wall_ms": 1530,
+   "cases_ms": 158,
+   "outside_ms": 1372,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/claim-orphan.test.mjs",
+   "wall_ms": 9013,
+   "cases_ms": 7646,
+   "outside_ms": 1367,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/claim-release.test.mjs",
+   "wall_ms": 15888,
+   "cases_ms": 14487,
+   "outside_ms": 1401,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/claim-scope.test.mjs",
+   "wall_ms": 1303,
+   "cases_ms": 16,
+   "outside_ms": 1287,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/claimdispatch.test.mjs",
+   "wall_ms": 29156,
+   "cases_ms": 27847,
+   "outside_ms": 1309,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/claims.test.mjs",
+   "wall_ms": 57928,
+   "cases_ms": 56808,
+   "outside_ms": 1120,
+   "cases": 13,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/cli-error-last.test.mjs",
+   "wall_ms": 1943,
+   "cases_ms": 362,
+   "outside_ms": 1581,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/cli.test.mjs",
+   "wall_ms": 29559,
+   "cases_ms": 28367,
+   "outside_ms": 1192,
+   "cases": 14,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/closure-cli.test.mjs",
+   "wall_ms": 21120,
+   "cases_ms": 19843,
+   "outside_ms": 1277,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/closure-dash.test.mjs",
+   "wall_ms": 3006,
+   "cases_ms": 585,
+   "outside_ms": 2421,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/closure-lanes.test.mjs",
+   "wall_ms": 696,
+   "cases_ms": 12,
+   "outside_ms": 684,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/closure-scan.test.mjs",
+   "wall_ms": 26473,
+   "cases_ms": 25177,
+   "outside_ms": 1296,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/closure.test.mjs",
+   "wall_ms": 284,
+   "cases_ms": 13,
+   "outside_ms": 271,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/code-graph-build.test.mjs",
+   "wall_ms": 25957,
+   "cases_ms": 24887,
+   "outside_ms": 1070,
+   "cases": 20,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/code-graph-grade.test.mjs",
+   "wall_ms": 54242,
+   "cases_ms": 53039,
+   "outside_ms": 1203,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/code-graph.test.mjs",
+   "wall_ms": 29521,
+   "cases_ms": 28343,
+   "outside_ms": 1178,
+   "cases": 14,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/code-page.test.mjs",
+   "wall_ms": 15174,
+   "cases_ms": 13536,
+   "outside_ms": 1638,
+   "cases": 18,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codecard.test.mjs",
+   "wall_ms": 1631,
+   "cases_ms": 207,
+   "outside_ms": 1424,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codeindex.test.mjs",
+   "wall_ms": 20385,
+   "cases_ms": 18269,
+   "outside_ms": 2116,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codemapdata.test.mjs",
+   "wall_ms": 288,
+   "cases_ms": 15,
+   "outside_ms": 273,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codemapgraph.test.mjs",
+   "wall_ms": 1398,
+   "cases_ms": 113,
+   "outside_ms": 1285,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codemappage.test.mjs",
+   "wall_ms": 24682,
+   "cases_ms": 23037,
+   "outside_ms": 1645,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codemappick.test.mjs",
+   "wall_ms": 877,
+   "cases_ms": 47,
+   "outside_ms": 830,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codemapscale.test.mjs",
+   "wall_ms": 688,
+   "cases_ms": 7,
+   "outside_ms": 681,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codemaptreemap.test.mjs",
+   "wall_ms": 1714,
+   "cases_ms": 81,
+   "outside_ms": 1633,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codemeaning.test.mjs",
+   "wall_ms": 4028,
+   "cases_ms": 1312,
+   "outside_ms": 2716,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/coderank.test.mjs",
+   "wall_ms": 1364,
+   "cases_ms": 50,
+   "outside_ms": 1314,
+   "cases": 11,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/coderisk.test.mjs",
+   "wall_ms": 24191,
+   "cases_ms": 22704,
+   "outside_ms": 1487,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codesignals.test.mjs",
+   "wall_ms": 44663,
+   "cases_ms": 42501,
+   "outside_ms": 2162,
+   "cases": 11,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codesummary.test.mjs",
+   "wall_ms": 2041,
+   "cases_ms": 542,
+   "outside_ms": 1499,
+   "cases": 11,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codesuspects.test.mjs",
+   "wall_ms": 5269,
+   "cases_ms": 3090,
+   "outside_ms": 2179,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codesymbol.test.mjs",
+   "wall_ms": 9341,
+   "cases_ms": 8147,
+   "outside_ms": 1194,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codetargets.test.mjs",
+   "wall_ms": 1234,
+   "cases_ms": 124,
+   "outside_ms": 1110,
+   "cases": 16,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codetime.test.mjs",
+   "wall_ms": 2672,
+   "cases_ms": 1163,
+   "outside_ms": 1509,
+   "cases": 19,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codetimeadd.test.mjs",
+   "wall_ms": 2474,
+   "cases_ms": 1287,
+   "outside_ms": 1187,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codetimerun.test.mjs",
+   "wall_ms": 3648,
+   "cases_ms": 2514,
+   "outside_ms": 1134,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codetimestore.test.mjs",
+   "wall_ms": 1859,
+   "cases_ms": 298,
+   "outside_ms": 1561,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codeuse-rule.test.mjs",
+   "wall_ms": 1397,
+   "cases_ms": 61,
+   "outside_ms": 1336,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codeuse.test.mjs",
+   "wall_ms": 8740,
+   "cases_ms": 7329,
+   "outside_ms": 1411,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codeusecli.test.mjs",
+   "wall_ms": 5098,
+   "cases_ms": 3879,
+   "outside_ms": 1219,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codeuselcov.test.mjs",
+   "wall_ms": 238,
+   "cases_ms": 5,
+   "outside_ms": 233,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codeusestore.test.mjs",
+   "wall_ms": 7321,
+   "cases_ms": 6067,
+   "outside_ms": 1254,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codeview-use.test.mjs",
+   "wall_ms": 2081,
+   "cases_ms": 548,
+   "outside_ms": 1533,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/codewarn.test.mjs",
+   "wall_ms": 3177,
+   "cases_ms": 1940,
+   "outside_ms": 1237,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/collide-door.test.mjs",
+   "wall_ms": 30327,
+   "cases_ms": 29140,
+   "outside_ms": 1187,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/collide-fold.test.mjs",
+   "wall_ms": 18439,
+   "cases_ms": 17229,
+   "outside_ms": 1210,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/collide-outcome.test.mjs",
+   "wall_ms": 40157,
+   "cases_ms": 38894,
+   "outside_ms": 1263,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/collide-plan.test.mjs",
+   "wall_ms": 21025,
+   "cases_ms": 19705,
+   "outside_ms": 1320,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/collide-records.test.mjs",
+   "wall_ms": 7945,
+   "cases_ms": 6639,
+   "outside_ms": 1306,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/collide-remedy.test.mjs",
+   "wall_ms": 35876,
+   "cases_ms": 32924,
+   "outside_ms": 2952,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/collide-stale.test.mjs",
+   "wall_ms": 10632,
+   "cases_ms": 9379,
+   "outside_ms": 1253,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/collide-tick.test.mjs",
+   "wall_ms": 10851,
+   "cases_ms": 9593,
+   "outside_ms": 1258,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/collide-why.test.mjs",
+   "wall_ms": 1562,
+   "cases_ms": 92,
+   "outside_ms": 1470,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/collide.test.mjs",
+   "wall_ms": 1406,
+   "cases_ms": 29,
+   "outside_ms": 1377,
+   "cases": 14,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/config.test.mjs",
+   "wall_ms": 1356,
+   "cases_ms": 51,
+   "outside_ms": 1305,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/confirm.test.mjs",
+   "wall_ms": 1818,
+   "cases_ms": 344,
+   "outside_ms": 1474,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/context-tab.test.mjs",
+   "wall_ms": 7790,
+   "cases_ms": 6237,
+   "outside_ms": 1553,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/controller-todo-thread.test.mjs",
+   "wall_ms": 4021,
+   "cases_ms": 2656,
+   "outside_ms": 1365,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/cost.test.mjs",
+   "wall_ms": 1206,
+   "cases_ms": 26,
+   "outside_ms": 1180,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/crew.test.mjs",
+   "wall_ms": 17973,
+   "cases_ms": 16712,
+   "outside_ms": 1261,
+   "cases": 13,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/critique.test.mjs",
+   "wall_ms": 20562,
+   "cases_ms": 18501,
+   "outside_ms": 2061,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ctx-enforce.test.mjs",
+   "wall_ms": 12425,
+   "cases_ms": 10970,
+   "outside_ms": 1455,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/cv.test.mjs",
+   "wall_ms": 1516,
+   "cases_ms": 55,
+   "outside_ms": 1461,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dag.test.mjs",
+   "wall_ms": 30752,
+   "cases_ms": 28565,
+   "outside_ms": 2187,
+   "cases": 11,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-async-census.test.mjs",
+   "wall_ms": 28356,
+   "cases_ms": 26493,
+   "outside_ms": 1863,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-async.test.mjs",
+   "wall_ms": 6184,
+   "cases_ms": 4375,
+   "outside_ms": 1809,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-budgets.test.mjs",
+   "wall_ms": 2890,
+   "cases_ms": 1130,
+   "outside_ms": 1760,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-capacity.test.mjs",
+   "wall_ms": 9122,
+   "cases_ms": 7458,
+   "outside_ms": 1664,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-charts.test.mjs",
+   "wall_ms": 477,
+   "cases_ms": 37,
+   "outside_ms": 440,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-colours.test.mjs",
+   "wall_ms": 340,
+   "cases_ms": 28,
+   "outside_ms": 312,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-counts.test.mjs",
+   "wall_ms": 3394,
+   "cases_ms": 1345,
+   "outside_ms": 2049,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-fixture.test.mjs",
+   "wall_ms": 15857,
+   "cases_ms": 12706,
+   "outside_ms": 3151,
+   "cases": 1,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-homes.test.mjs",
+   "wall_ms": 24067,
+   "cases_ms": 22387,
+   "outside_ms": 1680,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-hotloops.test.mjs",
+   "wall_ms": 5225,
+   "cases_ms": 3588,
+   "outside_ms": 1637,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-lanes.test.mjs",
+   "wall_ms": 36114,
+   "cases_ms": 33304,
+   "outside_ms": 2810,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-latency.test.mjs",
+   "wall_ms": 19910,
+   "cases_ms": 17971,
+   "outside_ms": 1939,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-live.test.mjs",
+   "wall_ms": 24466,
+   "cases_ms": 22223,
+   "outside_ms": 2243,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-model-chip.test.mjs",
+   "wall_ms": 238,
+   "cases_ms": 1,
+   "outside_ms": 237,
+   "cases": 1,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-nav.test.mjs",
+   "wall_ms": 112061,
+   "cases_ms": 110176,
+   "outside_ms": 1885,
+   "cases": 14,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-shell-1123.test.mjs",
+   "wall_ms": 11480,
+   "cases_ms": 7366,
+   "outside_ms": 4114,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-speedwatch.test.mjs",
+   "wall_ms": 6020,
+   "cases_ms": 2546,
+   "outside_ms": 3474,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-strip.test.mjs",
+   "wall_ms": 48955,
+   "cases_ms": 45698,
+   "outside_ms": 3257,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-sync.test.mjs",
+   "wall_ms": 46397,
+   "cases_ms": 41788,
+   "outside_ms": 4609,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-timechart.test.mjs",
+   "wall_ms": 853,
+   "cases_ms": 14,
+   "outside_ms": 839,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dash-token.test.mjs",
+   "wall_ms": 5155,
+   "cases_ms": 1984,
+   "outside_ms": 3171,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dashboard.test.mjs",
+   "wall_ms": 14406,
+   "cases_ms": 11368,
+   "outside_ms": 3038,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dashstale.test.mjs",
+   "wall_ms": 842,
+   "cases_ms": 6,
+   "outside_ms": 836,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/deadruns.test.mjs",
+   "wall_ms": 5480,
+   "cases_ms": 4143,
+   "outside_ms": 1337,
+   "cases": 16,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/declinks.test.mjs",
+   "wall_ms": 44927,
+   "cases_ms": 43220,
+   "outside_ms": 1707,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/delegate.test.mjs",
+   "wall_ms": 26768,
+   "cases_ms": 25626,
+   "outside_ms": 1142,
+   "cases": 13,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/deliverables-resolve.test.mjs",
+   "wall_ms": 43907,
+   "cases_ms": 42250,
+   "outside_ms": 1657,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/deliverables-ui.test.mjs",
+   "wall_ms": 5069,
+   "cases_ms": 3501,
+   "outside_ms": 1568,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/deliverables.test.mjs",
+   "wall_ms": 54063,
+   "cases_ms": 51682,
+   "outside_ms": 2381,
+   "cases": 22,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/derelict.test.mjs",
+   "wall_ms": 4791,
+   "cases_ms": 3582,
+   "outside_ms": 1209,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/diffview.test.mjs",
+   "wall_ms": 7001,
+   "cases_ms": 5652,
+   "outside_ms": 1349,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/digest.test.mjs",
+   "wall_ms": 5947,
+   "cases_ms": 4727,
+   "outside_ms": 1220,
+   "cases": 17,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dlv-landed.test.mjs",
+   "wall_ms": 28806,
+   "cases_ms": 27517,
+   "outside_ms": 1289,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dlv-merged-truth.test.mjs",
+   "wall_ms": 51452,
+   "cases_ms": 49299,
+   "outside_ms": 2153,
+   "cases": 18,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dlvgit-remote-main.test.mjs",
+   "wall_ms": 5535,
+   "cases_ms": 4371,
+   "outside_ms": 1164,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/docs-reader.test.mjs",
+   "wall_ms": 8536,
+   "cases_ms": 7146,
+   "outside_ms": 1390,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/docs.test.mjs",
+   "wall_ms": 3852,
+   "cases_ms": 886,
+   "outside_ms": 2966,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dod-gate.test.mjs",
+   "wall_ms": 16824,
+   "cases_ms": 15555,
+   "outside_ms": 1269,
+   "cases": 16,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dod-nocommit.test.mjs",
+   "wall_ms": 5954,
+   "cases_ms": 4748,
+   "outside_ms": 1206,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dod-tests-none.test.mjs",
+   "wall_ms": 4771,
+   "cases_ms": 3695,
+   "outside_ms": 1076,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dod.test.mjs",
+   "wall_ms": 32202,
+   "cases_ms": 30786,
+   "outside_ms": 1416,
+   "cases": 17,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/done-checklist.test.mjs",
+   "wall_ms": 6620,
+   "cases_ms": 5286,
+   "outside_ms": 1334,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/done-slop.test.mjs",
+   "wall_ms": 18922,
+   "cases_ms": 17695,
+   "outside_ms": 1227,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/drift.test.mjs",
+   "wall_ms": 1292,
+   "cases_ms": 64,
+   "outside_ms": 1228,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/dupdirs.test.mjs",
+   "wall_ms": 5277,
+   "cases_ms": 3858,
+   "outside_ms": 1419,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/enforce-asked.test.mjs",
+   "wall_ms": 2360,
+   "cases_ms": 955,
+   "outside_ms": 1405,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/eval-checkin.test.mjs",
+   "wall_ms": 1460,
+   "cases_ms": 65,
+   "outside_ms": 1395,
+   "cases": 11,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/eval-report.test.mjs",
+   "wall_ms": 1274,
+   "cases_ms": 32,
+   "outside_ms": 1242,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/executors.test.mjs",
+   "wall_ms": 7684,
+   "cases_ms": 6736,
+   "outside_ms": 948,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/exit-watch.test.mjs",
+   "wall_ms": 14806,
+   "cases_ms": 13653,
+   "outside_ms": 1153,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/fair-slots.test.mjs",
+   "wall_ms": 7592,
+   "cases_ms": 6373,
+   "outside_ms": 1219,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/feed-activity-dash.test.mjs",
+   "wall_ms": 9942,
+   "cases_ms": 7981,
+   "outside_ms": 1961,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/feed-activity.test.mjs",
+   "wall_ms": 230,
+   "cases_ms": 43,
+   "outside_ms": 187,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/feed-sse.test.mjs",
+   "wall_ms": 4403,
+   "cases_ms": 2451,
+   "outside_ms": 1952,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/feed.test.mjs",
+   "wall_ms": 1390,
+   "cases_ms": 74,
+   "outside_ms": 1316,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/fixall.test.mjs",
+   "wall_ms": 10426,
+   "cases_ms": 9006,
+   "outside_ms": 1420,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/fixcard.test.mjs",
+   "wall_ms": 10741,
+   "cases_ms": 8881,
+   "outside_ms": 1860,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/fixer-declines.test.mjs",
+   "wall_ms": 6451,
+   "cases_ms": 4004,
+   "outside_ms": 2447,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/fixer.test.mjs",
+   "wall_ms": 6595,
+   "cases_ms": 5142,
+   "outside_ms": 1453,
+   "cases": 16,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/floor.test.mjs",
+   "wall_ms": 2564,
+   "cases_ms": 114,
+   "outside_ms": 2450,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/foldhomes.test.mjs",
+   "wall_ms": 3249,
+   "cases_ms": 1294,
+   "outside_ms": 1955,
+   "cases": 13,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/gate.test.mjs",
+   "wall_ms": 13369,
+   "cases_ms": 12213,
+   "outside_ms": 1156,
+   "cases": 20,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/gatelock.test.mjs",
+   "wall_ms": 20014,
+   "cases_ms": 18236,
+   "outside_ms": 1778,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/gen.test.mjs",
+   "wall_ms": 3881,
+   "cases_ms": 2783,
+   "outside_ms": 1098,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/gitfacts.test.mjs",
+   "wall_ms": 5211,
+   "cases_ms": 4211,
+   "outside_ms": 1000,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/gitfile.test.mjs",
+   "wall_ms": 11092,
+   "cases_ms": 9504,
+   "outside_ms": 1588,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/globsx.test.mjs",
+   "wall_ms": 196,
+   "cases_ms": 6,
+   "outside_ms": 190,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/goto.test.mjs",
+   "wall_ms": 1759,
+   "cases_ms": 594,
+   "outside_ms": 1165,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/guard-dash.test.mjs",
+   "wall_ms": 9629,
+   "cases_ms": 6769,
+   "outside_ms": 2860,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/guard-subviews.test.mjs",
+   "wall_ms": 16894,
+   "cases_ms": 15297,
+   "outside_ms": 1597,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/guard-view.test.mjs",
+   "wall_ms": 483,
+   "cases_ms": 39,
+   "outside_ms": 444,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/guard.test.mjs",
+   "wall_ms": 3599,
+   "cases_ms": 1055,
+   "outside_ms": 2544,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/guide.test.mjs",
+   "wall_ms": 47412,
+   "cases_ms": 45613,
+   "outside_ms": 1799,
+   "cases": 1,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/hand-landed.test.mjs",
+   "wall_ms": 10405,
+   "cases_ms": 8957,
+   "outside_ms": 1448,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/handedits.test.mjs",
+   "wall_ms": 3178,
+   "cases_ms": 1678,
+   "outside_ms": 1500,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/handoff-live.test.mjs",
+   "wall_ms": 3184,
+   "cases_ms": 1856,
+   "outside_ms": 1328,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/harness.test.mjs",
+   "wall_ms": 3829,
+   "cases_ms": 2570,
+   "outside_ms": 1259,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/headcount.test.mjs",
+   "wall_ms": 344,
+   "cases_ms": 20,
+   "outside_ms": 324,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/heartbeat.test.mjs",
+   "wall_ms": 1892,
+   "cases_ms": 788,
+   "outside_ms": 1104,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/held-reply.test.mjs",
+   "wall_ms": 1888,
+   "cases_ms": 275,
+   "outside_ms": 1613,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/holds.test.mjs",
+   "wall_ms": 3570,
+   "cases_ms": 782,
+   "outside_ms": 2788,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/home-caps.test.mjs",
+   "wall_ms": 1340,
+   "cases_ms": 19,
+   "outside_ms": 1321,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/home-names.test.mjs",
+   "wall_ms": 14080,
+   "cases_ms": 12742,
+   "outside_ms": 1338,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/home-polish.test.mjs",
+   "wall_ms": 1778,
+   "cases_ms": 356,
+   "outside_ms": 1422,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/home.test.mjs",
+   "wall_ms": 9044,
+   "cases_ms": 7583,
+   "outside_ms": 1461,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/homeids.test.mjs",
+   "wall_ms": 1558,
+   "cases_ms": 157,
+   "outside_ms": 1401,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/inbox-closed-thread.test.mjs",
+   "wall_ms": 3004,
+   "cases_ms": 730,
+   "outside_ms": 2274,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/inbox-draft.test.mjs",
+   "wall_ms": 10354,
+   "cases_ms": 8814,
+   "outside_ms": 1540,
+   "cases": 1,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/inbox-live.test.mjs",
+   "wall_ms": 47383,
+   "cases_ms": 45576,
+   "outside_ms": 1807,
+   "cases": 17,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/inbox-no-options.test.mjs",
+   "wall_ms": 643,
+   "cases_ms": 90,
+   "outside_ms": 553,
+   "cases": 1,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/inbox-replies.test.mjs",
+   "wall_ms": 12081,
+   "cases_ms": 9393,
+   "outside_ms": 2688,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/instrchecks.test.mjs",
+   "wall_ms": 17268,
+   "cases_ms": 14261,
+   "outside_ms": 3007,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/instructions-age.test.mjs",
+   "wall_ms": 14564,
+   "cases_ms": 13434,
+   "outside_ms": 1130,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/instructions-fast.test.mjs",
+   "wall_ms": 7342,
+   "cases_ms": 5531,
+   "outside_ms": 1811,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/instructions-subdir.test.mjs",
+   "wall_ms": 1833,
+   "cases_ms": 444,
+   "outside_ms": 1389,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/instructions.test.mjs",
+   "wall_ms": 24496,
+   "cases_ms": 22908,
+   "outside_ms": 1588,
+   "cases": 14,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/jobguard-isolation.test.mjs",
+   "wall_ms": 2556,
+   "cases_ms": 1627,
+   "outside_ms": 929,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/join.test.mjs",
+   "wall_ms": 114951,
+   "cases_ms": 113474,
+   "outside_ms": 1477,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/junit.test.mjs",
+   "wall_ms": 285,
+   "cases_ms": 7,
+   "outside_ms": 278,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/kill-receipts.test.mjs",
+   "wall_ms": 4636,
+   "cases_ms": 3073,
+   "outside_ms": 1563,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/killtree.test.mjs",
+   "wall_ms": 404,
+   "cases_ms": 51,
+   "outside_ms": 353,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/landing.test.mjs",
+   "wall_ms": 81785,
+   "cases_ms": 79885,
+   "outside_ms": 1900,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/lane-hold.test.mjs",
+   "wall_ms": 2426,
+   "cases_ms": 1009,
+   "outside_ms": 1417,
+   "cases": 13,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/lane-outputs-dash.test.mjs",
+   "wall_ms": 8337,
+   "cases_ms": 6840,
+   "outside_ms": 1497,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/lane-outputs.test.mjs",
+   "wall_ms": 1915,
+   "cases_ms": 671,
+   "outside_ms": 1244,
+   "cases": 20,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/lane-purpose-dash.test.mjs",
+   "wall_ms": 9609,
+   "cases_ms": 8155,
+   "outside_ms": 1454,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/lane-state.test.mjs",
+   "wall_ms": 2664,
+   "cases_ms": 1499,
+   "outside_ms": 1165,
+   "cases": 30,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/lane-truth.test.mjs",
+   "wall_ms": 17089,
+   "cases_ms": 15513,
+   "outside_ms": 1576,
+   "cases": 16,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/laneindex.test.mjs",
+   "wall_ms": 307,
+   "cases_ms": 3,
+   "outside_ms": 304,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/lanenew.test.mjs",
+   "wall_ms": 291,
+   "cases_ms": 5,
+   "outside_ms": 286,
+   "cases": 1,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/lanes-board.test.mjs",
+   "wall_ms": 2217,
+   "cases_ms": 539,
+   "outside_ms": 1678,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/lanes-page.test.mjs",
+   "wall_ms": 26779,
+   "cases_ms": 25127,
+   "outside_ms": 1652,
+   "cases": 22,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/launch-args.test.mjs",
+   "wall_ms": 19018,
+   "cases_ms": 16681,
+   "outside_ms": 2337,
+   "cases": 14,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/layout.test.mjs",
+   "wall_ms": 401,
+   "cases_ms": 173,
+   "outside_ms": 228,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/leader.test.mjs",
+   "wall_ms": 28301,
+   "cases_ms": 26856,
+   "outside_ms": 1445,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ledger-view.test.mjs",
+   "wall_ms": 2032,
+   "cases_ms": 477,
+   "outside_ms": 1555,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ledger.test.mjs",
+   "wall_ms": 16164,
+   "cases_ms": 15004,
+   "outside_ms": 1160,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/lifecycle.test.mjs",
+   "wall_ms": 29463,
+   "cases_ms": 27631,
+   "outside_ms": 1832,
+   "cases": 20,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/limit-gate.test.mjs",
+   "wall_ms": 4911,
+   "cases_ms": 3749,
+   "outside_ms": 1162,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/lint.test.mjs",
+   "wall_ms": 904,
+   "cases_ms": 355,
+   "outside_ms": 549,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/livecost.test.mjs",
+   "wall_ms": 9261,
+   "cases_ms": 7726,
+   "outside_ms": 1535,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/livestate.test.mjs",
+   "wall_ms": 9300,
+   "cases_ms": 7957,
+   "outside_ms": 1343,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/liveusage.test.mjs",
+   "wall_ms": 1543,
+   "cases_ms": 210,
+   "outside_ms": 1333,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/long-prompt.test.mjs",
+   "wall_ms": 2906,
+   "cases_ms": 1639,
+   "outside_ms": 1267,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/look.test.mjs",
+   "wall_ms": 8338,
+   "cases_ms": 7115,
+   "outside_ms": 1223,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/mail-homes.test.mjs",
+   "wall_ms": 5176,
+   "cases_ms": 4064,
+   "outside_ms": 1112,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/mail-self.test.mjs",
+   "wall_ms": 1118,
+   "cases_ms": 23,
+   "outside_ms": 1095,
+   "cases": 1,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/mail.test.mjs",
+   "wall_ms": 44996,
+   "cases_ms": 43831,
+   "outside_ms": 1165,
+   "cases": 30,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/mcp.test.mjs",
+   "wall_ms": 39667,
+   "cases_ms": 37631,
+   "outside_ms": 2036,
+   "cases": 21,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/merge-first.test.mjs",
+   "wall_ms": 5451,
+   "cases_ms": 4022,
+   "outside_ms": 1429,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/merge-marker.test.mjs",
+   "wall_ms": 9206,
+   "cases_ms": 7840,
+   "outside_ms": 1366,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/merge-slot.test.mjs",
+   "wall_ms": 4099,
+   "cases_ms": 2498,
+   "outside_ms": 1601,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/mergelock.test.mjs",
+   "wall_ms": 20473,
+   "cases_ms": 19361,
+   "outside_ms": 1112,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/mergeq-batch.test.mjs",
+   "wall_ms": 110248,
+   "cases_ms": 107150,
+   "outside_ms": 3098,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/mergeq-remote-main.test.mjs",
+   "wall_ms": 5808,
+   "cases_ms": 4561,
+   "outside_ms": 1247,
+   "cases": 1,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/mergeq.test.mjs",
+   "wall_ms": 98429,
+   "cases_ms": 95332,
+   "outside_ms": 3097,
+   "cases": 16,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/mergewt.test.mjs",
+   "wall_ms": 21734,
+   "cases_ms": 20043,
+   "outside_ms": 1691,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/migrate.test.mjs",
+   "wall_ms": 13650,
+   "cases_ms": 12336,
+   "outside_ms": 1314,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/model-limits.test.mjs",
+   "wall_ms": 4968,
+   "cases_ms": 3920,
+   "outside_ms": 1048,
+   "cases": 13,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/model-usage.test.mjs",
+   "wall_ms": 1249,
+   "cases_ms": 116,
+   "outside_ms": 1133,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/models-refresh.test.mjs",
+   "wall_ms": 1873,
+   "cases_ms": 531,
+   "outside_ms": 1342,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/models.test.mjs",
+   "wall_ms": 249,
+   "cases_ms": 12,
+   "outside_ms": 237,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/monorepo-scope.test.mjs",
+   "wall_ms": 17450,
+   "cases_ms": 15833,
+   "outside_ms": 1617,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/monorepo.test.mjs",
+   "wall_ms": 11932,
+   "cases_ms": 10667,
+   "outside_ms": 1265,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/norn-golive.test.mjs",
+   "wall_ms": 1909,
+   "cases_ms": 639,
+   "outside_ms": 1270,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/norn-hook.test.mjs",
+   "wall_ms": 7927,
+   "cases_ms": 6869,
+   "outside_ms": 1058,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/norn-look.test.mjs",
+   "wall_ms": 2297,
+   "cases_ms": 840,
+   "outside_ms": 1457,
+   "cases": 10,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/norn-project.test.mjs",
+   "wall_ms": 13947,
+   "cases_ms": 12020,
+   "outside_ms": 1927,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/norn-stream.test.mjs",
+   "wall_ms": 7233,
+   "cases_ms": 5449,
+   "outside_ms": 1784,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/norn-var.test.mjs",
+   "wall_ms": 1537,
+   "cases_ms": 63,
+   "outside_ms": 1474,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/norn-vocab.test.mjs",
+   "wall_ms": 1355,
+   "cases_ms": 61,
+   "outside_ms": 1294,
+   "cases": 1,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/notify-batch.test.mjs",
+   "wall_ms": 2941,
+   "cases_ms": 1510,
+   "outside_ms": 1431,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/notify-setup.test.mjs",
+   "wall_ms": 16749,
+   "cases_ms": 14714,
+   "outside_ms": 2035,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/notify.test.mjs",
+   "wall_ms": 3795,
+   "cases_ms": 2378,
+   "outside_ms": 1417,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ootb-r2.test.mjs",
+   "wall_ms": 19720,
+   "cases_ms": 18648,
+   "outside_ms": 1072,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ootb.test.mjs",
+   "wall_ms": 35869,
+   "cases_ms": 34562,
+   "outside_ms": 1307,
+   "cases": 15,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/orc.test.mjs",
+   "wall_ms": 252,
+   "cases_ms": 6,
+   "outside_ms": 246,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/outside-kills.test.mjs",
+   "wall_ms": 11615,
+   "cases_ms": 10496,
+   "outside_ms": 1119,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/overlap-homes.test.mjs",
+   "wall_ms": 15844,
+   "cases_ms": 14693,
+   "outside_ms": 1151,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/overlap.test.mjs",
+   "wall_ms": 20846,
+   "cases_ms": 19401,
+   "outside_ms": 1445,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/overview-truth.test.mjs",
+   "wall_ms": 3173,
+   "cases_ms": 1258,
+   "outside_ms": 1915,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/owner-ask.test.mjs",
+   "wall_ms": 7056,
+   "cases_ms": 5566,
+   "outside_ms": 1490,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/pair-page.test.mjs",
+   "wall_ms": 4407,
+   "cases_ms": 3012,
+   "outside_ms": 1395,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/paths.test.mjs",
+   "wall_ms": 280,
+   "cases_ms": 8,
+   "outside_ms": 272,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/pause-dash.test.mjs",
+   "wall_ms": 20528,
+   "cases_ms": 17939,
+   "outside_ms": 2589,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/pause.test.mjs",
+   "wall_ms": 17380,
+   "cases_ms": 16103,
+   "outside_ms": 1277,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/plan-r2.test.mjs",
+   "wall_ms": 3075,
+   "cases_ms": 1391,
+   "outside_ms": 1684,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/plan.test.mjs",
+   "wall_ms": 5112,
+   "cases_ms": 3673,
+   "outside_ms": 1439,
+   "cases": 11,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/policy-gen.test.mjs",
+   "wall_ms": 2959,
+   "cases_ms": 280,
+   "outside_ms": 2679,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/policy.test.mjs",
+   "wall_ms": 1397,
+   "cases_ms": 87,
+   "outside_ms": 1310,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/pr-pick.test.mjs",
+   "wall_ms": 764,
+   "cases_ms": 305,
+   "outside_ms": 459,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/prask-lanes.test.mjs",
+   "wall_ms": 27122,
+   "cases_ms": 25840,
+   "outside_ms": 1282,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/prask.test.mjs",
+   "wall_ms": 40684,
+   "cases_ms": 38706,
+   "outside_ms": 1978,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/prereqs.test.mjs",
+   "wall_ms": 220,
+   "cases_ms": 4,
+   "outside_ms": 216,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/price-table.test.mjs",
+   "wall_ms": 234,
+   "cases_ms": 4,
+   "outside_ms": 230,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/probe.test.mjs",
+   "wall_ms": 3398,
+   "cases_ms": 2065,
+   "outside_ms": 1333,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/procs.test.mjs",
+   "wall_ms": 1340,
+   "cases_ms": 8,
+   "outside_ms": 1332,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/profile-pick.test.mjs",
+   "wall_ms": 5196,
+   "cases_ms": 3769,
+   "outside_ms": 1427,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/progress.test.mjs",
+   "wall_ms": 309,
+   "cases_ms": 71,
+   "outside_ms": 238,
+   "cases": 15,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/project-new.test.mjs",
+   "wall_ms": 46546,
+   "cases_ms": 44137,
+   "outside_ms": 2409,
+   "cases": 17,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/project-remove.test.mjs",
+   "wall_ms": 17129,
+   "cases_ms": 15692,
+   "outside_ms": 1437,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/proposals.test.mjs",
+   "wall_ms": 12359,
+   "cases_ms": 11256,
+   "outside_ms": 1103,
+   "cases": 15,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/prose.test.mjs",
+   "wall_ms": 6371,
+   "cases_ms": 4909,
+   "outside_ms": 1462,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/purpose.test.mjs",
+   "wall_ms": 378,
+   "cases_ms": 26,
+   "outside_ms": 352,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/q-close-reply.test.mjs",
+   "wall_ms": 1781,
+   "cases_ms": 352,
+   "outside_ms": 1429,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/q-reconcile.test.mjs",
+   "wall_ms": 7333,
+   "cases_ms": 5810,
+   "outside_ms": 1523,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/q-seen.test.mjs",
+   "wall_ms": 2143,
+   "cases_ms": 741,
+   "outside_ms": 1402,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/qshown.test.mjs",
+   "wall_ms": 222,
+   "cases_ms": 5,
+   "outside_ms": 217,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/qsource-para-list.test.mjs",
+   "wall_ms": 567,
+   "cases_ms": 24,
+   "outside_ms": 543,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/queue-after.test.mjs",
+   "wall_ms": 13449,
+   "cases_ms": 11868,
+   "outside_ms": 1581,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/queue-spec.test.mjs",
+   "wall_ms": 11731,
+   "cases_ms": 10021,
+   "outside_ms": 1710,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/queue.test.mjs",
+   "wall_ms": 32336,
+   "cases_ms": 30755,
+   "outside_ms": 1581,
+   "cases": 16,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/readev.test.mjs",
+   "wall_ms": 1272,
+   "cases_ms": 58,
+   "outside_ms": 1214,
+   "cases": 1,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/readprice.test.mjs",
+   "wall_ms": 1553,
+   "cases_ms": 26,
+   "outside_ms": 1527,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/reads-headers.test.mjs",
+   "wall_ms": 1181,
+   "cases_ms": 466,
+   "outside_ms": 715,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/rec-paths.test.mjs",
+   "wall_ms": 7743,
+   "cases_ms": 6102,
+   "outside_ms": 1641,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/reconcile.test.mjs",
+   "wall_ms": 2912,
+   "cases_ms": 1598,
+   "outside_ms": 1314,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/records-text.test.mjs",
+   "wall_ms": 505,
+   "cases_ms": 128,
+   "outside_ms": 377,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/records.test.mjs",
+   "wall_ms": 13478,
+   "cases_ms": 12093,
+   "outside_ms": 1385,
+   "cases": 57,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/remote.test.mjs",
+   "wall_ms": 11639,
+   "cases_ms": 9986,
+   "outside_ms": 1653,
+   "cases": 13,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/resume-budget.test.mjs",
+   "wall_ms": 2624,
+   "cases_ms": 274,
+   "outside_ms": 2350,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/roadmap-edit.test.mjs",
+   "wall_ms": 11819,
+   "cases_ms": 9854,
+   "outside_ms": 1965,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/roadmap-fresh.test.mjs",
+   "wall_ms": 5164,
+   "cases_ms": 3688,
+   "outside_ms": 1476,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/roadmap-links.test.mjs",
+   "wall_ms": 1888,
+   "cases_ms": 574,
+   "outside_ms": 1314,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/roadmap-stages.test.mjs",
+   "wall_ms": 538,
+   "cases_ms": 27,
+   "outside_ms": 511,
+   "cases": 15,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/roadmap.test.mjs",
+   "wall_ms": 52629,
+   "cases_ms": 51602,
+   "outside_ms": 1027,
+   "cases": 26,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ruled.test.mjs",
+   "wall_ms": 2165,
+   "cases_ms": 602,
+   "outside_ms": 1563,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/rules-repeat.test.mjs",
+   "wall_ms": 1550,
+   "cases_ms": 70,
+   "outside_ms": 1480,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/rules.test.mjs",
+   "wall_ms": 13158,
+   "cases_ms": 11869,
+   "outside_ms": 1289,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/run-progress-dash.test.mjs",
+   "wall_ms": 71645,
+   "cases_ms": 69556,
+   "outside_ms": 2089,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/run-result.test.mjs",
+   "wall_ms": 15133,
+   "cases_ms": 14111,
+   "outside_ms": 1022,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/runs-drawer.test.mjs",
+   "wall_ms": 338,
+   "cases_ms": 46,
+   "outside_ms": 292,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/runs-view.test.mjs",
+   "wall_ms": 14887,
+   "cases_ms": 13678,
+   "outside_ms": 1209,
+   "cases": 13,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/runs.test.mjs",
+   "wall_ms": 30651,
+   "cases_ms": 29581,
+   "outside_ms": 1070,
+   "cases": 20,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/rustbin.test.mjs",
+   "wall_ms": 34342,
+   "cases_ms": 33184,
+   "outside_ms": 1158,
+   "cases": 19,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/scope.test.mjs",
+   "wall_ms": 19206,
+   "cases_ms": 16582,
+   "outside_ms": 2624,
+   "cases": 17,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/settings-ia.test.mjs",
+   "wall_ms": 17350,
+   "cases_ms": 15471,
+   "outside_ms": 1879,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/settings-models.test.mjs",
+   "wall_ms": 2859,
+   "cases_ms": 1336,
+   "outside_ms": 1523,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/setup-checks.test.mjs",
+   "wall_ms": 5244,
+   "cases_ms": 2566,
+   "outside_ms": 2678,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/setup-keeps-keys.test.mjs",
+   "wall_ms": 4471,
+   "cases_ms": 3250,
+   "outside_ms": 1221,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/setup.test.mjs",
+   "wall_ms": 25304,
+   "cases_ms": 24045,
+   "outside_ms": 1259,
+   "cases": 26,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/shot.test.mjs",
+   "wall_ms": 24145,
+   "cases_ms": 22970,
+   "outside_ms": 1175,
+   "cases": 15,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/sizing.test.mjs",
+   "wall_ms": 10394,
+   "cases_ms": 9362,
+   "outside_ms": 1032,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-batches.test.mjs",
+   "wall_ms": 6121,
+   "cases_ms": 4897,
+   "outside_ms": 1224,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-companion.test.mjs",
+   "wall_ms": 6851,
+   "cases_ms": 5694,
+   "outside_ms": 1157,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-explain-origin.test.mjs",
+   "wall_ms": 1649,
+   "cases_ms": 20,
+   "outside_ms": 1629,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-fix.test.mjs",
+   "wall_ms": 24607,
+   "cases_ms": 23373,
+   "outside_ms": 1234,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-gate.test.mjs",
+   "wall_ms": 61060,
+   "cases_ms": 59772,
+   "outside_ms": 1288,
+   "cases": 23,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-hp1.test.mjs",
+   "wall_ms": 5596,
+   "cases_ms": 4402,
+   "outside_ms": 1194,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-kinds.test.mjs",
+   "wall_ms": 40003,
+   "cases_ms": 38674,
+   "outside_ms": 1329,
+   "cases": 13,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-lang.test.mjs",
+   "wall_ms": 14926,
+   "cases_ms": 13683,
+   "outside_ms": 1243,
+   "cases": 11,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-lint.test.mjs",
+   "wall_ms": 31941,
+   "cases_ms": 30684,
+   "outside_ms": 1257,
+   "cases": 11,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-linters.test.mjs",
+   "wall_ms": 525,
+   "cases_ms": 49,
+   "outside_ms": 476,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-measure.test.mjs",
+   "wall_ms": 17799,
+   "cases_ms": 16555,
+   "outside_ms": 1244,
+   "cases": 14,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-meter.test.mjs",
+   "wall_ms": 2722,
+   "cases_ms": 804,
+   "outside_ms": 1918,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-off.test.mjs",
+   "wall_ms": 7582,
+   "cases_ms": 5301,
+   "outside_ms": 2281,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-page.test.mjs",
+   "wall_ms": 292,
+   "cases_ms": 23,
+   "outside_ms": 269,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-pr.test.mjs",
+   "wall_ms": 22295,
+   "cases_ms": 20901,
+   "outside_ms": 1394,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-register.test.mjs",
+   "wall_ms": 2780,
+   "cases_ms": 1581,
+   "outside_ms": 1199,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-sarif.test.mjs",
+   "wall_ms": 6778,
+   "cases_ms": 5632,
+   "outside_ms": 1146,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-secrets.test.mjs",
+   "wall_ms": 11396,
+   "cases_ms": 10112,
+   "outside_ms": 1284,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-shims.test.mjs",
+   "wall_ms": 413,
+   "cases_ms": 9,
+   "outside_ms": 404,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-testsmells.test.mjs",
+   "wall_ms": 8800,
+   "cases_ms": 7588,
+   "outside_ms": 1212,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-voice.test.mjs",
+   "wall_ms": 20064,
+   "cases_ms": 18799,
+   "outside_ms": 1265,
+   "cases": 19,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop-warn-text.test.mjs",
+   "wall_ms": 7354,
+   "cases_ms": 5728,
+   "outside_ms": 1626,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/slop.test.mjs",
+   "wall_ms": 95823,
+   "cases_ms": 94546,
+   "outside_ms": 1277,
+   "cases": 48,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/smoke.test.mjs",
+   "wall_ms": 19779,
+   "cases_ms": 19007,
+   "outside_ms": 772,
+   "cases": 6,
+   "phase": "serial"
+  },
+  {
+   "file": "tests/speed.test.mjs",
+   "wall_ms": 3031,
+   "cases_ms": 1791,
+   "outside_ms": 1240,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/spend-view.test.mjs",
+   "wall_ms": 3812,
+   "cases_ms": 2033,
+   "outside_ms": 1779,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/srcview-history.test.mjs",
+   "wall_ms": 17995,
+   "cases_ms": 16530,
+   "outside_ms": 1465,
+   "cases": 9,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/standing.test.mjs",
+   "wall_ms": 1459,
+   "cases_ms": 277,
+   "outside_ms": 1182,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/status.test.mjs",
+   "wall_ms": 9877,
+   "cases_ms": 8490,
+   "outside_ms": 1387,
+   "cases": 14,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/stuck-rule.test.mjs",
+   "wall_ms": 400,
+   "cases_ms": 8,
+   "outside_ms": 392,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/stuck.test.mjs",
+   "wall_ms": 5469,
+   "cases_ms": 3225,
+   "outside_ms": 2244,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/supervisor-boot.test.mjs",
+   "wall_ms": 2063,
+   "cases_ms": 720,
+   "outside_ms": 1343,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/supervisor.test.mjs",
+   "wall_ms": 38253,
+   "cases_ms": 37093,
+   "outside_ms": 1160,
+   "cases": 19,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/sync.test.mjs",
+   "wall_ms": 74451,
+   "cases_ms": 73309,
+   "outside_ms": 1142,
+   "cases": 17,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/synccut.test.mjs",
+   "wall_ms": 43680,
+   "cases_ms": 42486,
+   "outside_ms": 1194,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/syncloop.test.mjs",
+   "wall_ms": 9581,
+   "cases_ms": 8415,
+   "outside_ms": 1166,
+   "cases": 17,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/test-procs.test.mjs",
+   "wall_ms": 45100,
+   "cases_ms": 43769,
+   "outside_ms": 1331,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/testcache.test.mjs",
+   "wall_ms": 14181,
+   "cases_ms": 13290,
+   "outside_ms": 891,
+   "cases": 11,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/testcmd.test.mjs",
+   "wall_ms": 232,
+   "cases_ms": 9,
+   "outside_ms": 223,
+   "cases": 2,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/testimpact.test.mjs",
+   "wall_ms": 2490,
+   "cases_ms": 1351,
+   "outside_ms": 1139,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/testindex.test.mjs",
+   "wall_ms": 14784,
+   "cases_ms": 13557,
+   "outside_ms": 1227,
+   "cases": 14,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/testpolicy.test.mjs",
+   "wall_ms": 1137,
+   "cases_ms": 40,
+   "outside_ms": 1097,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/tests-output-replay.test.mjs",
+   "wall_ms": 984,
+   "cases_ms": 35,
+   "outside_ms": 949,
+   "cases": 3,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/tests-page.test.mjs",
+   "wall_ms": 299,
+   "cases_ms": 35,
+   "outside_ms": 264,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/testtimes.test.mjs",
+   "wall_ms": 17090,
+   "cases_ms": 15742,
+   "outside_ms": 1348,
+   "cases": 16,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/tmpdir-guard.test.mjs",
+   "wall_ms": 325,
+   "cases_ms": 49,
+   "outside_ms": 276,
+   "cases": 1,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/tokencheck.test.mjs",
+   "wall_ms": 2697,
+   "cases_ms": 1169,
+   "outside_ms": 1528,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/tokens.test.mjs",
+   "wall_ms": 337,
+   "cases_ms": 7,
+   "outside_ms": 330,
+   "cases": 8,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/tree-kill.test.mjs",
+   "wall_ms": 3283,
+   "cases_ms": 1722,
+   "outside_ms": 1561,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ui-feed.test.mjs",
+   "wall_ms": 3017,
+   "cases_ms": 658,
+   "outside_ms": 2359,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/ui.test.mjs",
+   "wall_ms": 6609,
+   "cases_ms": 5138,
+   "outside_ms": 1471,
+   "cases": 15,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/usage-week.test.mjs",
+   "wall_ms": 2442,
+   "cases_ms": 490,
+   "outside_ms": 1952,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/views-guard.test.mjs",
+   "wall_ms": 13319,
+   "cases_ms": 12348,
+   "outside_ms": 971,
+   "cases": 4,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/views.test.mjs",
+   "wall_ms": 2319,
+   "cases_ms": 1150,
+   "outside_ms": 1169,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/wait-helper.test.mjs",
+   "wall_ms": 4839,
+   "cases_ms": 3854,
+   "outside_ms": 985,
+   "cases": 5,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/waitwords.test.mjs",
+   "wall_ms": 1164,
+   "cases_ms": 136,
+   "outside_ms": 1028,
+   "cases": 6,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/workclass.test.mjs",
+   "wall_ms": 2898,
+   "cases_ms": 1396,
+   "outside_ms": 1502,
+   "cases": 7,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/workers-box.test.mjs",
+   "wall_ms": 219,
+   "cases_ms": 12,
+   "outside_ms": 207,
+   "cases": 12,
+   "phase": "parallel"
+  },
+  {
+   "file": "tests/workers-why.test.mjs",
+   "wall_ms": 573,
+   "cases_ms": 14,
+   "outside_ms": 559,
+   "cases": 6,
+   "phase": "parallel"
+  }
+ ]
+}

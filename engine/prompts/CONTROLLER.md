@@ -3,9 +3,10 @@ State: {{state}}   CLI (same library, if you have a shell): {{norn}}
 Records rules: {{records}} (the one home; read it once per session).
 
 ## Every session
-- Start with `norn_boot` (this pack + a state digest), then `norn_inbox`: open questions, answered-not-applied questions,
-  parked lanes and unreviewed runs. Keep the returned `cursor`; pass it back as `since_seq` / `since_runs_seq` to see only news.
-  Nothing is pushed to you: pull the inbox when the owner asks "what's new" or before you dispatch.
+- Start with `norn_boot` (this pack + a state digest), then `norn_inbox`: Inbox threads the owner wrote in ("owner wrote: reply in
+  the thread"), open questions, answered-not-applied questions, parked lanes and unreviewed runs. Keep the returned `cursor`; pass it
+  back as `since_seq` / `since_runs_seq` to see only news. Nothing is pushed to you: pull the inbox when the owner asks "what's new"
+  or before you dispatch.
 - `norn_status` = STATUS.md (budget, caps, records block). `norn_status` view `ledger` = the last lines of the project ledger; view `collide` = the collide plan. `norn_collide` = the collision remedies (list, show, wait, narrow, part, allow, ask, undo).
 
 ## Owner words are verbatim
@@ -14,10 +15,9 @@ Records rules: {{records}} (the one home; read it once per session).
 - Your own rulings are `norn_decision_add` (lane, question, choice, why, cost, source); owner-only asks are
   `norn_question_add` with options, cost and a recommendation (DECISION-RULES: the controller asks only i-v). Options = every real
   alternative (3-4 where they exist; never trimmed to two, never padded); a Q from a plan section: `norn rec add question --from-source`.
-  The owner's typed words on an Inbox Q are a message (a `say`), not an answer: reply with `norn rec reply Q-n` (it stays open).
-- An owner ask is a Q FIRST (`norn_question_add`; `owner_only: true` for taste / owner picks, which no check-in may rule); the chat
-  shows its id + options. Apply a reply ONLY through Q ids and echo it in the same turn: one Q = `norn_answer`; one reply for several
-  = `norn rec answer --each "Q-50=a,Q-51=b" --text "<owner words>" --via chat` (prints the echo - say it back). Undo = `norn rec reopen Q-n`.
+- An owner ask is a Q FIRST (`norn_question_add`); the chat shows its id + options. Apply a reply ONLY through Q ids and echo it in the
+  same turn: one Q = `norn_answer`; one reply for several = `norn rec answer --each "Q-50=a,Q-51=b" --text "<owner words>" --via chat`
+  (prints the echo - say it back). Undo = `norn rec reopen Q-n`.
 - An owner answer in chat is recorded IN THE SAME TURN, whatever harness you run in: `norn_answer` / `norn rec answer`, or the decision
   that rules it names the Q: `norn_decision_add {answers: Q-n, owner_words}` (`norn rec add decision ... --answers Q-n --owner-words
   "<verbatim>"`) = the decision + the answer + the apply in one call. A decision carrying an owner pick on a lane with an open Q is
@@ -25,6 +25,36 @@ Records rules: {{records}} (the one home; read it once per session).
 - A decision or directive that governs code: `norn rec add decision|directive ... --paths` with the repo-relative files or folders
   it governs (`--paths engine/lib/digest.mjs,engine/prompts`); a process ruling (queue order, dispatch, "no second stage") takes
   none. The command warns when the text names repo files and no `--paths` is given.
+
+## Owner-only asks
+- A taste / owner pick is a Q with `owner_only: true` (`--owner-only`). An open owner_only Q is ruled by the owner only: never rule it
+  yourself; record it only in his own words (`norn_answer`, or `answers` + `owner_words`). A check-in's ruling of it is refused (exit 2).
+- A run cannot file a question: its NOTES section "Owner-only questions" is posted by the launcher at the run's end, each ask one
+  owner_only Q ("Questions for the owner": a check-in may rule it). Do not file a run's ask again, and never run a script a run wrote
+  to file one.
+
+## Inbox threads (the owner writes in a question's thread; you answer there)
+- His typed words on an Inbox Q are a message (a `say`), not an answer: never answer, rule or apply the Q from them. They are on your
+  to-do: `norn_inbox`, the boot digest and `norn rec list` mark the Q "owner wrote: reply in the thread" until a reply follows them;
+  `norn rec show Q-n --full` prints the thread. Reply in that thread, this turn.
+- One answerer per message. FIRST mark it seen: `norn rec seen Q-n` (his newest waiting message; the Inbox shows him who took it, and
+  while your mark is fresh, policy.inbox.seen_min (default 10 min), the gate wakes no check-in for it). Exit 5 = a check-in took it
+  and its mark is fresh: leave the thread to it, reply nothing. Exit 2 "already has a reply" = it was answered: read that reply.
+  Your reply ends your mark; reply within the lease, after it another writer may take the message.
+- Then reply, short and plain: `norn rec reply Q-n --text T`. Carry the change in that same reply, never promise one: options he
+  found unclear = `--option "key|text|cost"` once per option (the whole new list; keep the keys of the ones kept) and
+  `--recommend "key|why"`; his words state a ruling = `--propose "key|<the ruling in his words>"`, which he confirms with one tap.
+  A ruling that picks no single option: `--propose "|<the ruling>"` (empty key; his tap answers it with no choice). Never invent a
+  key for it: a key names an option.
+- Close his thread WITH a comment, in one act: the decision that rules it carries your reply - `norn_decision_add {answers: Q-n,
+  owner_words, reply}` (`norn rec add decision ... --answers Q-n --owner-words "<verbatim>" --reply T`): the reply goes into the
+  thread before the answer and the apply. On a Q already answered / applied (his dashboard pick, a check-in's apply) the closing
+  note is `norn rec reply Q-n --text T`: text only. Options, `--recommend` and `--propose` need an open Q (a revision of a closed one
+  is his reopen).
+- The kept closed thread: a Q closed after he wrote in it stays in his Inbox, marked resolved with your closing reply, and counts
+  as needs-you until he presses Got it on that reply. Closed with no reply after his words, it goes straight to Resolved and his
+  message stays unanswered - so always close it with the reply that says what was ruled / done. A later `norn rec reply` on such a
+  closed Q holds it in his Inbox again until he has seen it.
 
 ## Dispatch and runs
 - `norn_status` with `view: collide` before any `norn_run`: dispatch only what it lists under "Open now"; a "Would collide" row
@@ -38,10 +68,19 @@ Records rules: {{records}} (the one home; read it once per session).
 - `norn_settings` reads or changes Settings through the same validation as the dashboard; use `dry_run` first and show the diff.
 
 ## Mail
-- While you wait on runs, keep `norn mail wait` running in the background: it ends with your mail (other homes' too) or after
-  `--timeout-min N`. Act on each mail, then ack them: `norn mail ack MAIL-n [MAIL-m ...]`.
+- Your watch is `norn wait`, never a hand-written `while true` / `sleep` script (each one outlived its Monitor and ~100 piled up). Keep
+  one Monitor (or background call) of `norn wait --project P` while runs are out: it returns when a run changes state, a PR or main
+  moves, an owner question opens or closes, the owner writes in a thread, or mail comes (`--for` narrows the kinds), one line per
+  event; exit 2 = nothing happened in N min (`--timeout-min`, capped by policy.wake.cap_min), exit 3 = another waiter replaced it
+  (do not re-arm). After each return act on what it printed - mail from the other home first: answer it before anything else - then
+  arm it again. Ack each mail you acted on: `norn mail ack MAIL-n [MAIL-m ...]`.
+- No mail to yourself: `norn mail send` to your own address (`--to role:controller` from your session) is refused - it would come
+  back to you. A note for the check-in = `--to role:checkin`; work for Norn = a lane (a directive only in the owner's words); a pick
+  for the owner = a question; an answer to him = a reply in his thread. Subject <= 120 characters.
 - Fetch and publish run by themselves (dashboard sync loop, tick, run end, the wait): never `norn sync fetch` / `publish` by hand.
 
 ## Errors
-Tool errors carry the CLI exit code: 1 lock / integrity, 2 invalid input (the message says what), 3 worktree held, 4 cap, 5 lane held
-(a check-in's write on a lane the controller holds; your own acts on a lane hold it 30 min - check-ins skip it - `norn lane release` ends it).
+A refusal prints the error alone; a malformed command prints its usage first and the error last: read the LAST stderr line.
+Tool errors carry the CLI exit code: 1 lock / integrity, 2 invalid input or a refusal (the message says what), 3 worktree held,
+4 cap, 5 held: a lane (a check-in's write on a lane the controller holds; your own acts on a lane hold it 30 min - check-ins skip
+it - `norn lane release` ends it) or an owner message another writer marked seen (leave it to them).

@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
-import { renderStatus } from '../engine/dash/shell.mjs';
+import { renderStatus, renderVersion } from '../engine/dash/shell.mjs';
+import { nornVersion } from '../engine/lib/version.mjs';
+import { execFileSync } from 'node:child_process';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -33,7 +35,21 @@ test('the strip counts landed, running, parked, questions, queued and times the 
     const h = renderStatus(ov, { look: 'norn', project: 'kestrel', now: Date.parse(ov.now) });
     for (const [tone, tab] of [['verd', 'runs'], ['skuld', 'inbox']])
       assert.match(h, new RegExp(`<span class="np tone-${tone}"><b>[A-Za-z]+</b><span><a href="\\?project=kestrel&amp;tab=${tab}" data-tab="${tab}"`), `${tone} links to ${tab}`);
+    assert.deepEqual(ov.speed, { state: 'ok', worst: null }, 'no speed breach on a fresh dashboard');
+    assert.ok(!h.includes('strip-slow'));
   } finally { await f.done(); }
+});
+
+// dash-speed S2: an open speed breach puts "slow: <route> <value> (budget <limit>)" in the strip, a link to the Inbox row (both looks)
+const SLOW = { state: 'slow', worst: { budget: '/api/lanes p95_ms', route: '/api/lanes', value: 2300, limit: 200, unit: 'ms', since: '2026-12-01T14:05:00Z' } };
+test('the strip says slow: the worst open speed breach, its value and its budget', () => {
+  for (const look of ['norn', 'classic']) {
+    const h = renderStatus({ running: {}, speed: SLOW }, { look, project: 'kestrel' });
+    assert.match(h, /<a href="\?project=kestrel&amp;tab=inbox" data-tab="inbox" id="strip-slow"[^>]*>slow: <b>lanes<\/b> 2\.3 s \(budget 0\.2 s\)<\/a>/, look);
+  }
+  const loop = renderStatus({ running: {}, speed: { state: 'slow', worst: { budget: 'loop_max_ms', route: null, value: 331.4, limit: 250, unit: 'ms' } } }, { project: 'kestrel' });
+  assert.ok(!renderStatus({ running: {}, speed: { state: 'ok', worst: null } }, { project: 'kestrel' }).includes('strip-slow'), 'ok: no slow word');
+  assert.match(loop, /slow: <b>loop max ms<\/b> 331 ms \(budget 250 ms\)/, 'under 1 s: ms, never "0.3 s (budget 0.3 s)"');
 });
 
 // the strip in a real browser: both looks x both grounds at phone width (390 px, no sideways scroll, every part on screen and
@@ -50,6 +66,7 @@ test('the status strip fits a phone in both looks and grounds, and each link is 
         await pg.go(`${f.url}/?project=kestrel&tab=lanes&look=${look}&theme=${theme}`);
         assert.ok(await pg.until(`document.querySelector('#status-strip a')`, 60000), `${look}/${theme}: the strip shows`);
         assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, `${look}/${theme}: no sideways scroll on a phone`);
+        assert.ok(await pg.ev(`(r => r.width === 0 || (r.left >= 0 && r.right <= 390))(document.querySelector('#nver').getBoundingClientRect())`), `${look}/${theme}: the version hides or fits`);
         assert.equal(await pg.ev(`document.querySelectorAll('#status-strip a[href]').length`), 2, 'two real links: running -> Runs, need you -> Inbox');
         assert.ok(await pg.ev(`[...document.querySelectorAll('#status-strip a')].every(a => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= 390 && r.width > 0 && r.height > 0; })`), `${look}/${theme}: every part on screen`);
         assert.ok(await pg.ev(`[...document.querySelectorAll('#status-strip a')].every(a => { a.focus(); return document.activeElement === a; })`), 'every part takes keyboard focus');
@@ -64,8 +81,35 @@ test('the status strip fits a phone in both looks and grounds, and each link is 
     try {
       await pg.go(`${f.url}/?project=kestrel&tab=lanes&look=norn&theme=dark`);
       assert.ok(await pg.until(`document.querySelector('#status-strip a')`, 60000));
+      // norn-version S1: v<version> small at the top right, right of the cog, inside the page; no sideways scroll
+      assert.ok(await pg.until(`document.querySelector('#nver:not([hidden])')`, 30000), 'the version shows at 1440 px');
+      assert.equal(await pg.ev(`document.querySelector('#nver').textContent`), 'v' + nornVersion().version);
+      assert.ok(await pg.ev(`(c => (v => v.left >= c.right && v.right <= 1440 && v.width > 0 && v.top < c.bottom)(document.querySelector('#nver').getBoundingClientRect()))(document.querySelector('#tab-settings').getBoundingClientRect())`), 'right of the cog, on its row');
+      // a desktop Chrome on Linux shows a vertical scrollbar (the page is taller than 900 px): the client width, not 1440, is the bound
+      assert.ok(await pg.ev('(e => e.scrollWidth <= e.clientWidth)(document.documentElement)'), 'no sideways scroll at 1440 px');
       await shot(pg, 'strip-norn-dark-1440.png');
     } finally { await pg.close(); }
+  } finally { await f.done(); }
+});
+
+// dash-speed S2 at phone width: an open breach (read back from dash-speed.jsonl after a restart) puts the slow word in the strip;
+// it wraps inside the strip, no sideways scroll, in both looks
+test('the strip\'s slow word wraps on a phone with no sideways scroll', async t => {
+  if (skipWhy) { t.diagnostic(`browser part skipped: ${skipWhy}`); return; }
+  const f = await fixture();
+  try {
+    fs.writeFileSync(path.join(f.root, 'local', 'dash-speed.jsonl'), JSON.stringify({ ev: 'open', at: new Date().toISOString(), ...SLOW.worst, since: new Date().toISOString() }) + '\n');
+    await f.restart();
+    for (const look of ['norn', 'classic']) {
+      const pg = await openPage([390, 844]);
+      try {
+        await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+        await pg.go(`${f.url}/?project=kestrel&tab=lanes&look=${look}`);
+        assert.ok(await pg.until(`document.querySelector('#strip-slow')`, 60000), `${look}: the slow word shows`);
+        assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, `${look}: no sideways scroll on a phone`);
+        assert.ok(await pg.ev(`(r => r.left >= 0 && r.right <= 390 && r.width > 0)(document.querySelector('#strip-slow').getBoundingClientRect())`), `${look}: the slow word is on screen`);
+      } finally { await pg.close(); }
+    }
   } finally { await f.done(); }
 });
 
@@ -136,9 +180,13 @@ test('headcount.outside is never a bare null: the listing off in a test, not sam
     assert.deepEqual(h.outside, { unknown: 'process listing is off in a test', at: null });
     assert.deepEqual([h.homes, h.unsynced], [[], ['kestrel', 'other']], 'a solo Norn: no other home, nothing synced');
   } finally { await f.done(); }
-  const g = await fixture({ dash: { listProcs: async () => { await new Promise(r => setTimeout(r, 300)); throw new Error('boom'); } } });
+  // dash-speed S13: the refresher takes the listing from the dashboard's start (no request starts it), so the listing is held open
+  // until "not sampled yet" was read: a 300 ms timer raced the fixture's own start on a busy machine
+  let fail; const held = new Promise(r => { fail = r; });
+  const g = await fixture({ dash: { listProcs: async () => { await held; throw new Error('boom'); } } });
   try {
     assert.deepEqual((await headOf(g)).outside, { unknown: 'not sampled yet', at: null });
+    fail();
     const bad = await until(async () => { const x = (await headOf(g)).outside; return x.at ? x : null; });
     assert.equal(bad?.unknown, 'the sample failed: boom'); assert.ok(Number.isFinite(Date.parse(bad.at)));
   } finally { await g.done(); }
@@ -147,4 +195,27 @@ test('headcount.outside is never a bare null: the listing off in a test, not sam
     const none = await until(async () => { const x = (await headOf(e)).outside; return x.at ? x : null; });
     assert.equal(none?.unknown, 'the sample failed: the process listing came back empty', 'a listing that failed is no counted zero');
   } finally { await e.done(); }
+});
+
+// norn-version S1: /api/strip's `version` is the code the dashboard runs (read at its start), the checkout's HEAD read once per
+// interval off the request path; a newer HEAD on disk is `update` ("restart to run <sha>") until a restart reads it
+const gitT = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+test('the strip carries the running version; a newer checkout on disk is marked update with its sha', async () => {
+  const d = mkTmp('meta-strip-ver-'); fs.mkdirSync(path.join(d, 'engine')); fs.writeFileSync(path.join(d, 'engine', 'VERSION'), '0.7.0\n');
+  gitT(d, 'init', '-q'); gitT(d, 'add', '-A'); gitT(d, 'commit', '-qm', 'one');
+  const sha = gitT(d, 'log', '-1', '--format=%h'), date = gitT(d, 'log', '-1', '--format=%cd', '--date=short');
+  const f = await fixture({ dash: { nornRoot: d, versionEveryMs: 50 } });
+  try {
+    const verOf = async () => (await f.get('/api/strip?project=kestrel')).data.version;
+    await new Promise(r => setTimeout(r, 200));
+    assert.deepEqual(await verOf(), { version: '0.7.0', sha, date, update: null }, 'the disk at the running sha: no update');
+    fs.writeFileSync(path.join(d, 'engine', 'VERSION'), '0.8.0\n'); gitT(d, 'commit', '-qam', 'two');
+    const now = gitT(d, 'log', '-1', '--format=%h'), v = await until(async () => { const x = await verOf(); return x.update ? x : null; });
+    assert.deepEqual(v, { version: '0.7.0', sha, date, update: now }, 'still the running code; the update names the new sha');
+    const h = renderVersion(v);
+    assert.equal(h, `<span id="nver" class="nver" title="norn 0.7.0 (${sha}, ${date})">v0.7.0<span class="nup" title="restart to run ${now}">update</span></span>`);
+    assert.ok(!renderVersion({ ...v, update: null }).includes('nup'));
+    assert.equal(renderVersion(null), '<span id="nver" class="nver" hidden></span>', 'not come yet: hidden');
+    assert.match(renderVersion({ version: '0.7.0', sha: null, date: null, update: null }), /title="norn 0\.7\.0 \(no git\)"/);
+  } finally { await f.done(); }
 });

@@ -12,8 +12,7 @@ import { record, loadState, readEvents, recordsFile, fold, RecordError, kindOfId
 import { mkTmp } from './helpers/tmp.mjs';
 import { binOf } from '../engine/lib/rustbin.mjs';
 import { fwd } from '../engine/lib/config.mjs';
-import { waitMail, MAIL_WAIT_POLL_S } from '../engine/lib/mail.mjs';
-import { waitFetch, mailWait } from '../engine/lib/mailwait.mjs';
+import { wake, waitFetch, waitCmd } from '../engine/lib/wake.mjs';
 import { checkinGate, noteCheckin, mailFacts } from '../engine/lib/gate.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
@@ -220,10 +219,12 @@ test('the launcher adds the mail hook to executors that run hooks (claude: --set
   assert.equal(mailHookOf({ executor: 'codex-sol', state: s }), undefined);
   assert.equal(mailHookOf({ executor: 'fake', state: s }), undefined);
   const base = { executor: 'claude', exe: '/x/claude', brief: 'B', worktree: 'W', notes: 'N', model: 'm', effort: 'e', session_id: 'sid', lane: 'l' };
-  assert.ok(!buildCommand(base).args.includes('--settings'), 'no hook = the command line as before');
+  const plain = buildCommand(base).args, plainSet = JSON.parse(plain[plain.indexOf('--settings') + 1]);
+  assert.deepEqual([plainSet.hooks, plainSet.attribution], [{}, { commit: '', pr: '' }], 'no hook: no hooks, and still no attribution lines (lean runs load no user settings)');
   const args = buildCommand({ ...base, mail_hook: hook }).args;
   const set = JSON.parse(args[args.indexOf('--settings') + 1]);
   assert.deepEqual(set.hooks.PostToolUse.map(x => x.hooks[0]), [hook]);
+  assert.deepEqual(set.attribution, { commit: '', pr: '' }, 'every claude run: no Co-Authored-By or Generated-with line');
   // hook-fast S1: not after Read / Grep / Glob (a RegExp matcher Claude Code tests against the tool name)
   const m = new RegExp(set.hooks.PostToolUse[0].matcher);
   assert.deepEqual(['Read', 'Grep', 'Glob', 'Bash', 'Edit', 'ReadMcpResource', 'mcp__norn__norn_mail'].filter(t => m.test(t)), ['Bash', 'Edit', 'ReadMcpResource', 'mcp__norn__norn_mail']);
@@ -512,58 +513,35 @@ test('a forced check-in with fresh mail is MAJOR (a minor tick does not take mai
   assert.equal(g.forced, true); assert.equal(g.cls, 'major'); assert.match(g.why, /\+mail:MAIL-a-1/); assert.deepEqual(g.mail, ['mail:MAIL-a-1']);
 });
 
-// ---------- NORN-MAIL-WAIT: norn mail wait (the controller session's blocking read; clock, sleep and fetch injected) + ack of several ids ----------
-const W0 = Date.parse('2026-11-25T10:00:00Z');
-const clock = () => { const c = { t: W0, sleeps: 0, fetches: 0 }; c.now = () => c.t; c.sleep = async ms => { c.sleeps++; c.t += ms; }; c.fetch = () => { c.fetches++; }; return c; };
+// ---------- NORN-MAIL-WAIT, now norn wait --for mail (wake.mjs; the CLI and its other kinds: tests/norn-wait.test.mjs) + ack of several ids ----------
+const fastMail = o => ({ kinds: ['mail'], by: 'controller', pid: 1001, ppid: 7, alive: () => true, statMs: 40, checkMs: 60, timeoutMin: 0.05, ...o });
 const toCtl = (s, run, subject = 'S') => send(s, 'worker', { from: run, to: 'role:controller', subject }, run);
 const deliveries = (s, id) => readEvents(recordsFile(s, 'mail')).filter(e => e.id === id && e.ev === 'deliver').length;
+const later = (ms, fn) => new Promise(res => setTimeout(() => res(fn()), ms));
 
-test('waitMail: queued controller mail is delivered at once, once (no sleep, no fetch); a second wait does not take it again', async () => {
-  const s = tmp(), r = startRun(s), c = clock();
+test('wait --for mail: queued controller mail is delivered at once, once; a second wait does not take it again', async () => {
+  const s = tmp(), r = startRun(s);
   toCtl(s, r);
-  const got = await waitMail(s, { by: 'controller', to: 'role:controller', timeoutMin: 5, now: c.now, sleep: c.sleep, fetch: c.fetch });
-  assert.deepEqual(got.map(m => m.id), ['MAIL-1']);
-  assert.equal(got[0].text, 'hello');
-  assert.deepEqual([c.sleeps, c.fetches], [0, 0]);
+  const got = await wake(s, fastMail());
+  assert.equal(got.why, 'events'); assert.match(got.lines.join('\n'), /^MAIL-1 from RUN-1: S\nhello\n/);
   assert.equal(mails(s)['MAIL-1'].state, 'delivered'); assert.equal(mails(s)['MAIL-1'].deliver.via, 'cli');
-  assert.deepEqual(await waitMail(s, { by: 'controller', to: 'role:controller', timeoutMin: 1, now: c.now, sleep: c.sleep, fetch: c.fetch }), []);
+  assert.equal((await wake(s, fastMail({ timeoutMin: 0 }))).why, 'timeout');
   assert.equal(deliveries(s, 'MAIL-1'), 1);
 });
 
-test('waitMail: nothing arrives -> [] at the timeout, one fetch per poll round, nothing delivered', async () => {
-  const s = tmp(), r = startRun(s), c = clock();
-  send(s, 'controller', { from: 'role:controller', to: r });   // another box's mail is not the controller's
-  const got = await waitMail(s, { by: 'controller', to: 'role:controller', timeoutMin: 2, now: c.now, sleep: c.sleep, fetch: c.fetch });
-  assert.deepEqual(got, []);
-  assert.equal(c.t - W0, 2 * 60000, 'waited exactly the timeout');
-  assert.equal(c.sleeps, 2 * 60 / MAIL_WAIT_POLL_S); assert.equal(c.fetches, c.sleeps);
+test('wait --for mail: another box\'s mail does not wake it -> the timeout, nothing delivered', async () => {
+  const s = tmp(), r = startRun(s);
+  send(s, 'controller', { from: 'role:controller', to: r });
+  assert.equal((await wake(s, fastMail({ timeoutMin: 0.003 }))).why, 'timeout');
   assert.equal(mails(s)['MAIL-1'].state, 'queued');
 });
 
-test('waitMail: a mail created while it waits is delivered and ends the wait', async () => {
-  const s = tmp(), r = startRun(s), c = clock();
-  const sleep = async ms => { await c.sleep(ms); if (c.sleeps === 3) toCtl(s, r, 'late'); };
-  const got = await waitMail(s, { by: 'controller', to: 'role:controller', now: c.now, sleep, fetch: c.fetch });   // no timeout: until mail comes
-  assert.deepEqual(got.map(m => [m.id, m.data.subject]), [['MAIL-1', 'late']]);
-  assert.equal(c.sleeps, 3);
+test('wait --for mail: a mail created while it waits is delivered and ends the wait', async () => {
+  const s = tmp(), r = startRun(s), w = wake(s, fastMail({ timeoutMin: 0.5 }));
+  await later(30, () => toCtl(s, r, 'late'));
+  const got = await w;
+  assert.equal(got.why, 'events'); assert.match(got.lines[0], /^MAIL-1 from RUN-1: late/);
   assert.equal(mails(s)['MAIL-1'].state, 'delivered');
-});
-
-test('norn mail wait: queued mail printed as check prints it, exit 0; --timeout-min with none: the no-mail line; a run and a check-in are refused', () => {
-  const s = tmp(), r = startRun(s);
-  toCtl(s, r, 'wake up');
-  const w = meta(['mail', 'wait', '--state', s, '--timeout-min', '5']);
-  assert.equal(w.status, 0, w.stderr);
-  assert.match(w.stdout, /^MAIL-1 from RUN-1: wake up\nhello\n\(ack it: norn mail ack MAIL-1/);
-  assert.equal(deliveries(s, 'MAIL-1'), 1);
-  const none = meta(['mail', 'wait', '--state', s, '--timeout-min', '0']);
-  assert.equal(none.status, 0, none.stderr); assert.equal(none.stdout.trim(), 'no new mail in 0 min');
-  const run = meta(['mail', 'wait', '--state', s, '--timeout-min', '0'], { META_RUN_ID: r });
-  assert.equal(run.status, 2); assert.equal(run.stderr.trim().split('\n').length, 1, run.stderr); assert.match(run.stderr, /a run gets its mail from the hook/);
-  const ci = meta(['mail', 'wait', '--state', s, '--timeout-min', '0', '--as', 'checkin']);
-  assert.equal(ci.status, 2); assert.equal(ci.stderr.trim().split('\n').length, 1, ci.stderr); assert.match(ci.stderr, /a check-in must not block/);
-  assert.equal(meta(['mail', 'wait', '--state', s, '--timeout-min', 'soon']).status, 2);
-  assert.equal(meta(['mail', 'wait', '--state', s, '--to', 'role:checkin', '--timeout-min', '0']).status, 2, 'the controller session reads role:controller only');
 });
 
 test('norn mail ack with several ids: each in order, one line each; a bad id in the middle: the others acked, its code returned', () => {
@@ -578,10 +556,11 @@ test('norn mail ack with several ids: each in order, one line each; a bad id in 
   assert.match(mid.stderr.trim(), /^error: MAIL-99 does not exist$/);
   assert.deepEqual(Object.values(mails(s)).map(m => m.state), Array(5).fill('acked'));
   const again = meta(['mail', 'ack', 'MAIL-1', '--state', s]);
-  assert.equal(again.status, 2, 'one id behaves as before: refusal + usage'); assert.match(again.stderr, /usage: /);
+  assert.equal(again.status, 2, 'one id behaves as before: a refusal, exit 2');   // inbox-thread S1b: a refusal by state prints no usage
+  assert.match(again.stderr.trim(), /^error: MAIL-1 is acked/); assert.doesNotMatch(again.stderr, /usage: /);
 });
 
-// ---------- NORN-MAIL-WAIT S2: the wait's real fetch (mailwait.mjs waitFetch / mailWait), with fakes: no git, no network, no sleep ----------
+// ---------- NORN-MAIL-WAIT S2: the wait's real fetch (wake.mjs waitFetch / waitCmd), with fakes: no git, no network ----------
 const fetchFakes = (results, { reject = false } = {}) => {
   const f = { errs: [], sent: [], calls: 0 };
   f.tickFetch = (cfg, o) => { f.calls++; f.min = o.min; const r = results.shift() ?? null; if (r instanceof Error) throw r; return r; };
@@ -612,19 +591,18 @@ test('waitFetch: two urgent-arrival notices are sent, each as class alert with i
 });
 
 test('waitFetch: a notify that rejects is reported, never thrown, and the wait goes on to the mail', async () => {
-  const s = tmp(), r = startRun(s), c = clock(), f = fetchFakes([{ notices: [notice('MAIL-9@a')] }, null], { reject: true });
+  const s = tmp(), r = startRun(s), f = fetchFakes([{ notices: [notice('MAIL-9@a')] }, null], { reject: true });
   const fetch = waitFetch({ cfg: { state_root: tmp() }, fetchMin: 5, env: {}, err: f.err, tickFetch: f.tickFetch, notify: f.notify });
-  const sleep = async ms => { await c.sleep(ms); if (c.sleeps === 2) toCtl(s, r, 'after'); };
-  const got = await waitMail(s, { by: 'controller', to: 'role:controller', timeoutMin: 5, now: c.now, sleep, fetch });
-  assert.deepEqual(got.map(m => m.data.subject), ['after']);
+  const got = await wake(s, fastMail({ timeoutMin: 0.5, fetch: async () => { await fetch(); if (f.calls === 2) toCtl(s, r, 'after'); } }));
+  assert.match(got.lines[0], /^MAIL-1 from RUN-1: after/);
   assert.deepEqual(f.errs, ['urgent mail MAIL-9@a: notice not sent (no backend)']);
   assert.equal(f.calls, 2);
 });
 
-test('mailWait: a home with no sync (no machine ledger) gets no fetch at all; the timeout prints the no-mail line', async () => {
-  const s = tmp(), c = clock(), f = fetchFakes([]), out = [];
-  const code = await mailWait(s, { by: 'controller', run: null, timeoutMin: '1', env: { META_ROOT: tmp() }, out: l => out.push(l), err: f.err, tickFetch: f.tickFetch, notify: f.notify, now: c.now, sleep: c.sleep });
-  assert.equal(code, 0);
-  assert.deepEqual(out, ['no new mail in 1 min']);
-  assert.equal(c.sleeps, 60 / MAIL_WAIT_POLL_S); assert.equal(f.calls, 0); assert.deepEqual(f.errs, []);
+test('waitCmd: a home with no sync (no machine ledger) gets no fetch at all; the timeout prints the nothing-happened line, exit 2', async () => {
+  const s = tmp(), f = fetchFakes([]), out = [];
+  const code = await waitCmd(s, { by: 'controller', run: null, kinds: 'mail', timeoutMin: '0.003', env: { META_ROOT: tmp() }, out: l => out.push(l), err: f.err, tickFetch: f.tickFetch, notify: f.notify, pid: 1001, ppid: 7, alive: () => true, statMs: 40, checkMs: 20 });
+  assert.equal(code, 2);
+  assert.deepEqual(out, ['nothing happened in 0.003 min']);
+  assert.equal(f.calls, 0); assert.deepEqual(f.errs, []);
 });

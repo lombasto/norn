@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { sendMail, checkMail, listMail, qualify, arrivalNotices, waitMail } from '../engine/lib/mail.mjs';
+import { sendMail, checkMail, listMail, qualify, arrivalNotices } from '../engine/lib/mail.mjs';
+import { wake } from '../engine/lib/wake.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 function homes() {
@@ -81,7 +82,7 @@ test('a body_file that fits 2 KB goes in as the body, so the other home reads th
 test('a body_file over 2 KB: kept as a path for this home, refused for another home', () => {
   const { a } = homes(), f = path.join(a, 'long.txt');
   fs.writeFileSync(f, 'x'.repeat(3000));
-  assert.equal(sendMail(a, { by: 'controller', to: 'role:controller', subject: 'S', body_file: f }).data.body_file, f);
+  assert.equal(sendMail(a, { by: 'controller', to: 'role:checkin', subject: 'S', body_file: f }).data.body_file, f);
   assert.throws(() => sendMail(a, { by: 'controller', to: 'role:controller@b', subject: 'S', body_file: f }), /another home carries its body inline/);
 });
 
@@ -89,7 +90,7 @@ test('a body_file over 2 KB: kept as a path for this home, refused for another h
 test('mail list rows carry body, where and age_min; where: sent / at b from the receipt of b, the state once b took it, the state for local mail', () => {
   const { a, b, sync } = homes();
   const m = sendMail(a, { by: 'controller', to: 'role:controller@b', subject: 'S', body: 'the body' });
-  const local = sendMail(a, { by: 'controller', to: 'role:controller', subject: 'L', body: 'mine' });
+  const local = sendMail(a, { by: 'controller', to: 'role:checkin', subject: 'L', body: 'mine' });
   const now = Date.parse(m.ts) + 7 * 60000 + 5000;
   let rows = listMail(a, { now });
   assert.deepEqual(rows.map(r => [r.id, r.body, r.where, r.age_min]), [[m.id, 'the body', 'sent, b unknown', 7], [local.id, 'mine', 'queued', 7]]);
@@ -172,11 +173,11 @@ test('an urgent arrival for the controller returns exactly one notice; plain mai
   assert.deepEqual(arrivalNotices(b), [], 'a second fetch of the same mail: still once');
 });
 
-// NORN-MAIL-WAIT: home b's controller session waits; its fetch (here the fixture's sync, in the CLI the tick's stale fetch) brings home a's mail
+// NORN-MAIL-WAIT (orphan-loops S1: norn wait --for mail): home b's controller session waits; its fetch (here the fixture's sync, in the CLI the tick's stale fetch) brings home a's mail
 test('home a mails role:controller@b -> home b\'s wait gets it through the fetch, delivers it; home a\'s list: at b, then delivered', async () => {
   const { a, b, sync } = homes();
   const m = sendMail(a, { by: 'controller', to: 'role:controller@b', subject: 'wake', body: 'from a' });
-  let t = Date.parse('2026-11-25T10:00:00Z'), fetches = 0;
+  let fetches = 0;
   // the fetch: b pulls a's log, and b's receipt (it holds a's mail up to m) reaches a, as b's next publish carries it
   const fetch = () => {
     fetches++;
@@ -185,8 +186,8 @@ test('home a mails role:controller@b -> home b\'s wait gets it through the fetch
     fs.mkdirSync(path.join(a, 'homes', 'b'), { recursive: true });
     fs.writeFileSync(path.join(a, 'homes', 'b', 'seen.json'), JSON.stringify({ polled_at: '2026-11-25T10:00:00Z', held: { a: { 'mail.jsonl': m.seq } } }));
   };
-  const got = await waitMail(b, { by: 'controller', to: 'role:controller', timeoutMin: 5, now: () => t, sleep: async ms => { t += ms; }, fetch });
-  assert.deepEqual(got.map(x => [x.id, x.text]), [[m.id, 'from a']]);
+  const got = await wake(b, { kinds: ['mail'], timeoutMin: 0.5, fetch, pid: 1001, ppid: 7, alive: () => true, statMs: 40, checkMs: 40 });
+  assert.equal(got.why, 'events'); assert.equal(got.lines.join('\n').split('\n').slice(0, 2).join('|'), `${m.id} from role:controller@a: wake|from a`);
   assert.equal(fetches, 2);
   assert.match(listMail(a)[0].where, /^at b, b last polled /, 'before b\'s log comes back: at b, from the receipt');
   sync();

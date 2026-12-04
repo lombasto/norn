@@ -1,9 +1,8 @@
 // run-closure S3 (SPEC 2.3): a stopped lane by its closure - the tick archives a reviewed one that left nothing off main, an unreviewed one
-// waits, one with commits off main stays the check-in's; the board keeps an unclosed lane in Stopped past STOPPED_DAYS. Pure: fixtures only.
+// waits, one with commits off main stays the check-in's. The board group of such a lane is tests/lane-state.test.mjs's. Pure: fixtures only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { laneRules } from '../engine/lib/lifecycle.mjs';
-import { lanesView, boardOf } from '../engine/lib/lanes.mjs';
 import { laneClosure } from '../engine/lib/closure.mjs';
 
 const ENDED = '2026-11-20T10:00:00Z', B = 'a'.repeat(40), H = 'b'.repeat(40), M = 'c'.repeat(40);
@@ -43,12 +42,17 @@ test('the same lane unreviewed waits for the review; with commits off main it is
   assert.equal(ruleOf(st(run()), null, []).act, 'checkin');
 });
 
-test('board: a stopped lane with work off main is in Stopped on day 8; a closed one is in Old on day 8', () => {
-  const day8 = Date.parse(ENDED) + 8 * 864e5;
-  const row = (f, rows) => { const s = st(run()); return lanesView(s, { now: day8, closure: hook(s, f, rows) }).find(l => l.name === 'x'); };
-  const open = row(facts(OFF), [branch(2, false)]);
-  assert.equal(open.closure.state, 'open'); assert.equal(boardOf({ ...open, needs: 0 }, day8), 'stopped');
-  const closed = row(facts(NONE), [branch(0, true)]);
-  assert.equal(closed.closure.state, 'closed'); assert.equal(boardOf({ ...closed, needs: 0 }, day8), 'old');
-  assert.equal(boardOf({ ...open, needs: 0 }, Date.parse(ENDED) + 2 * 864e5), 'stopped', 'inside STOPPED_DAYS as before');
+// RM-b-87 S7: home b holds none of another home's evidence (its runs, worktree, branch), so no evidence must not read as ready there
+test('a lane of another home is never ready here: with a queued run, with no run, with an ended run; an empty lane of this home still is', () => {
+  const away = { ...lane, id: 'L:a/y', data: { name: 'y' } }, own = { ...lane, id: 'L:b/e', data: { name: 'e' } };
+  const q = { ...run(), id: 'RUN-b-2', state: 'queued', data: { kind: 'worker', lane: 'a/y' }, end: null }, e = { ...run(), id: 'RUN-b-3', data: { ...run().data, lane: 'a/y' } };
+  const cl = (items, n) => laneClosure(n, { items, facts: { at: ENDED, worktrees: [], runs: { 'RUN-b-3': NONE } }, rows: [], now: Date.parse(ENDED), home: { id: 'b', bare_home: 'a' } });
+  for (const [items, words] of [[{ 'L:a/y': away, 'RUN-b-2': q }, 'at home a: 1 run queued'], [{ 'L:a/y': away }, 'at home a'], [{ 'L:a/y': away, 'RUN-b-3': e }, 'at home a: 1 run ended']]) {
+    for (const n of [away, 'a/y']) {
+      const c = cl(items, n);
+      assert.equal(c.nothing_lost, false, words); assert.equal('ready' in c, false); assert.equal(c.words, words); assert.equal(c.state, 'open');
+    }
+  }
+  const mine = cl({ 'L:b/e': own }, own);
+  assert.equal(mine.nothing_lost, true); assert.equal(mine.words, null);   // lane-words 4909f4d2: no 'ready for archive' words
 });

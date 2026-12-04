@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { loadState } from './records.mjs';
-import { realPath } from './config.mjs';
+import { realPath, fwd } from './config.mjs';
 import { casesOf } from './intents.mjs';
 import { applyNeed } from './collide.mjs';
 
@@ -22,14 +22,75 @@ export const outboxDir = state => path.join(chatDir(state), 'outbox');
 export const approvalsDir = state => path.join(chatDir(state), 'approvals');
 export class ActError extends Error { constructor(msg, status = 400) { super(msg); this.status = status; } }
 
+// ---------- controller-window S0 (PLAN sec. 4 "Never reachable from a chat"): keys and tokens, and the chat's own reach ----------
+// A secret place, by its real path (links resolved): a `local` folder (Norn's budget, devices, keys), an ssh folder or private key,
+// a harness's credential file (claude .credentials.json, codex auth.json), a .env file. The dashboard token lives in memory only.
+const SECRET_DIRS = { local: 'a local/ folder (keys, tokens, the machine budget)', '.ssh': 'an ssh folder' };
+function secretName(name, parent) {
+  if (SECRET_DIRS[name]) return SECRET_DIRS[name];
+  if (/^\.env(\..+)?$/.test(name)) return 'a .env file';
+  if (/^id_(rsa|dsa|ecdsa|ed25519)(_sk)?$/.test(name)) return 'an ssh private key';
+  if (name === '.credentials.json' || (name === 'auth.json' && parent === '.codex')) return "a harness's credential file";
+  return null;
+}
+/** why the real path p is (or lies inside) a secret place, else null */
+export function secretOf(p) {
+  const r = path.resolve(p), root = path.parse(r).root, parts = r.slice(root.length).split(path.sep).filter(Boolean);
+  for (let i = 0; i < parts.length; i++) { const w = secretName(parts[i], parts[i - 1]); if (w) return { why: w, at: path.join(root, ...parts.slice(0, i + 1)) }; }
+  return null;
+}
+export const WALK_MAX = 300000;   // a search root with more entries than this is not vetted: the chat narrows its path
+// a Grep / Glob over a folder reads the whole tree below it: the first secret place inside (links followed, each real folder once)
+function secretBelow(root) {
+  const seen = new Set(), stack = [root]; let n = 0;
+  while (stack.length) {
+    const dir = stack.pop();
+    if (seen.has(dir)) continue; seen.add(dir);
+    let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }   // unlistable (no access, gone): the search cannot read it either
+    for (const e of ents) {
+      if (++n > WALK_MAX) return { why: `more than ${WALK_MAX} entries to vet - narrow the path`, at: root };
+      let p = path.join(dir, e.name), w = secretName(e.name, path.basename(dir));
+      if (w) return { why: w, at: p };
+      if (e.isSymbolicLink()) { try { p = fs.realpathSync.native(p); } catch { continue; } const s = secretOf(p); if (s) return s; try { if (fs.statSync(p).isDirectory()) stack.push(p); } catch { /* a dead link */ } }
+      else if (e.isDirectory()) stack.push(p);
+    }
+  }
+  return null;
+}
+const GLOBBY = /[*?[\]{}]/;
+/** the CLI's read tools (Read, Grep, Glob, LS, NotebookRead): why this call would reach a secret place, else null. cwd: the chat's own */
+export function readRefusal(name, input = {}, cwd = process.cwd()) {
+  const at = p => path.resolve(cwd, String(p)), says = s => `${name} would reach ${fwd(s.at)}: ${s.why} - keys and tokens are never reachable from a chat`;
+  let target, tree = name !== 'Read' && name !== 'NotebookRead';
+  if (name === 'Read' || name === 'NotebookRead') target = input.file_path ?? input.notebook_path;
+  else if (name === 'Glob') {
+    const segs = String(input.pattern ?? '').split(/[\\/]/), lit = [];
+    while (segs.length > 1 && !GLOBBY.test(segs[0])) lit.push(segs.shift());   // the pattern's literal head is part of the folder searched
+    if (segs.includes('..')) return `${name}: a pattern that climbs out of its folder (..) after a wildcard is refused in the chat`;
+    target = path.resolve(at(input.path ?? cwd), ...(path.isAbsolute(String(input.pattern ?? '')) ? [lit.join('/') || '/'] : lit));
+  } else target = input.path ?? cwd;
+  if (target === undefined || target === null || target === '') return null;   // a Read with no path reads nothing (the CLI refuses it)
+  const real = realPath(at(target)), s = secretOf(real);
+  if (s) return says(s);
+  let dir = false; try { dir = fs.statSync(real).isDirectory(); } catch { /* not there: nothing below it */ }
+  const b = tree && dir ? secretBelow(real) : null;
+  return b ? says(b) : null;
+}
+// the Settings rows that widen the chat's own reach: never the chat's to change, not even behind a card (the owner sets them)
+export const CHAT_REACH = ['chat_raw_shell', 'policy.pr.auto_merge'];
+/** why a Norn tool call is refused outright in the chat (beyond its tier), else null */
+export function reachRefusal(tool, a = {}) {
+  return tool === 'norn_settings' && a.set && CHAT_REACH.includes(a.set.key) ? `norn_settings: ${a.set.key} is not the chat's to change (it widens the chat's own reach) - the owner sets it in Settings` : null;
+}
+
 // ---------- tiers ----------
-const READ = new Set(['norn_boot', 'norn_status', 'norn_inbox', 'norn_records', 'norn_show', 'norn_approve']);
+const READ =new Set(['norn_boot', 'norn_status', 'norn_inbox', 'norn_records', 'norn_show', 'norn_approve']);
 const ACT = new Set(['norn_answer', 'norn_directive', 'norn_question_add', 'norn_decision_add', 'norn_record_event', 'norn_run', 'norn_stop', 'norn_tick']);
 /** The tier of a Norn tool call (norn_cli by its subcommand; a refused subcommand throws). Unknown = 3 (off). */
 export function tierOf(tool, a = {}, o = {}) {
   if (READ.has(tool)) return 0;   // norn_approve is the tap itself: it decides nothing, the owner does
   if (tool === 'norn_run_show') return a.ask !== undefined ? 1 : 0;   // an ask is a paid run, as a check-in may start
-  if (tool === 'norn_settings') return a.set && !a.dry_run ? 2 : 0;
+  if (tool === 'norn_settings') return reachRefusal(tool, a) ? 3 : a.set && !a.dry_run ? 2 : 0;
   if (tool === 'norn_pause') return a.half ? 0 : 2;   // RM-37: pause half's pick only reads
   if (tool === 'norn_cli') return cliPlan(a.args, o).tier;
   return ACT.has(tool) ? 1 : 3;
@@ -37,11 +98,12 @@ export function tierOf(tool, a = {}, o = {}) {
 // the CLI's own tools, as its permission prompt (--permission-prompt-tool -> norn_approve) names them
 const FILE_RO = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead']);
 const RAW = new Set(['Bash', 'PowerShell', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Agent', 'Task', 'BashOutput', 'KillShell', 'KillBash']);
-/** -> { tier, decide: allow | deny | ask }. Norn's own tools are allowed here: the Norn server gates their tier itself. */
-export function promptTier(name, rawShell = 'off') {
+/** -> { tier, decide: allow | deny | ask, why? }. Norn's own tools are allowed here: the Norn server gates their tier itself.
+ *  input: the tool's input - a read tool is judged by the real path it reaches (S0); cwd: the chat's own working folder */
+export function promptTier(name, rawShell = 'off', input = {}, cwd = process.cwd()) {
   const n = String(name ?? '');
   if (/^mcp__norn__/.test(n)) return { tier: 1, decide: 'allow' };
-  if (FILE_RO.has(n)) return { tier: 0, decide: 'allow' };
+  if (FILE_RO.has(n)) { const why = readRefusal(n, input, cwd); return why ? { tier: 3, decide: 'deny', why } : { tier: 0, decide: 'allow' }; }
   // C5 (SPEC sec. 3 tier 3): the Settings switch - off (default) / ask each time (a card) / on
   if (RAW.has(n)) return rawShell === 'on' ? { tier: 1, decide: 'allow' } : rawShell === 'ask' ? { tier: 2, decide: 'ask' } : { tier: 3, decide: 'deny' };
   return { tier: 2, decide: 'ask' };   // anything else (web, another tool): your tap

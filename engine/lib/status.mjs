@@ -3,7 +3,9 @@
 // the lanes / Codex process probes become runs.jsonl + heartbeats of every project (D7, D11); a `## Records` block is added (3.6).
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadState } from './records.mjs';
+import { loadState, heldReplies, heldReplyLine, homeOf } from './records.mjs';
+import { laneWorld, lanesState, roadmapLeft, stateLine } from './lanestate.mjs';
+import { loadRoadmap, buildTree, itemsOf } from './roadmap.mjs';
 import { renderDigest } from './views.mjs';
 import { threadStatus } from './qthread.mjs';
 import { qShown } from './qshown.mjs';
@@ -38,15 +40,16 @@ function lastMarker(notes) {
 
 // One line on the project's CI (WASTE-CI-SIGNAL; project.json `ci: {repo, workflow?, branch?}`): the newest main run from ciwatch.mjs
 // ciMain (META-CIWATCH: one cache file shared with the gate fact and the digest row, so a tick costs at most one gh list per
-// 10 min); any gh failure (absent, not logged in, timeout, no run) reads 'CI <branch>: unknown'. gh is injectable for tests.
+// 10 min; ci.workflow unset: ciwatch workflowOf picks it by the project's name); any gh failure (absent, not logged in, timeout, no
+// run, no workflow) reads 'CI <branch>: unknown'. gh is injectable for tests.
 const age = ms => {
   const m = Math.max(0, Math.floor(ms / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24);
   return d ? `${d}d${h % 24}h` : h ? `${h}h${m % 60}m` : `${m}m`;
 };
-export function ciMainLine({ repo, workflow = 'ci.yml', branch = 'main', cacheFile, now = new Date(), gh } = {}) {
+export function ciMainLine({ repo, workflow, branch = 'main', subdir, name, cacheFile, now = new Date(), gh } = {}) {
   const label = `CI ${branch}:`;
   let r = null;
-  try { r = ciMain({ repo, workflow, branch, cacheFile, now, gh }).latest; } catch { r = null; }
+  try { r = ciMain({ repo, workflow, branch, subdir, name, cacheFile, now, gh }).latest; } catch { r = null; }
   if (!r || !r.headSha || !Date.parse(r.createdAt)) return `${label} unknown`;
   return `${label} ${r.conclusion || r.status || 'unknown'} ${r.headSha.slice(0, 9)} ${age(now - Date.parse(r.createdAt))}`;
 }
@@ -159,6 +162,8 @@ function runLine(r, lastCk, rel) {
 
 /**
  * o: { state, project, providers? {name: claude-compatible entry}, budget, now?, projectsDir, usageJson {checkin: [globs], chat: [globs]}, cacheFile?, paused? [files], staleMs?,
+ *      roadmap? (the derived roadmap items, roadItems: [] none; null / absent = lanestate.mjs laneWorld's own read, not read when the
+ *      roadmap has items - a lane line never says finished then),
  *      ci? {repo, workflow?, branch?, gh?, cacheFile?, now?} (project.json `ci`; prints the `CI <branch>:` line) }
  * returns { text, rate, rateOk, weekly, alive, codex }
  */
@@ -170,7 +175,7 @@ export function buildStatus(o) {
   sweepLost(o.state, { staleMs, by: 'status' });
   const st = loadState(o.state);
   const L = [`# META STATUS ${utcMin(now)} (local ${DAYS[now.getDay()]} ${pad(now.getHours())}:${pad(now.getMinutes())})`, ''];
-  if (o.ci) L.push(ciMainLine({ now, cacheFile: path.join(o.state, 'ci-main.json'), ...o.ci }), '');
+  if (o.ci) L.push(ciMainLine({ now, cacheFile: path.join(o.state, 'ci-main.json'), name: o.project, ...o.ci }), '');
 
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
   L.push('## Steering (BUDGET; future dispatch only)');
@@ -210,12 +215,14 @@ export function buildStatus(o) {
   const day = 24 * 3600000;
   const recs = [
     ...items.filter(i => i.kind === 'question' && ['open', 'answered'].includes(i.state)).map(i => [i, qShown(st, i)]).flatMap(([i, s]) => [`- ${i.id} ${s.short}${i.state === 'open' && s.key !== 'waiting' && now - Date.parse(i.created) > day ? ' STALE' : ''} ${i.data.lane ?? '-'}: ${i.data.title}`, ...threadStatus(i)]),   // INBOX-REPLIES: + its thread's wait; answer-pending: the words (qshown.mjs), a waiting one never STALE
+    ...heldReplies(st.items, now.getTime(), homeOf(o.state)?.bare_home).map(heldReplyLine),   // held-reply S1: the holder answers, no check-in
     ...dirs.map(i => `- ${i.id} active: ${String(i.data.text).split('\n')[0].slice(0, 80)}`),   // the full text: norn rec show DIR-n (DEC-a-679)
     ...items.filter(i => i.kind === 'lane' && i.state === 'parked').map(i => `- ${i.id} parked: ${i.history.at(-1).data.why ?? ''}`),
     ...items.filter(i => i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.kind !== 'interactive' && i.data.role !== 'helper')
       .map(i => `- ${i.id} ${i.state} unreviewed ${i.data.lane ?? '-'} ${i.end?.outcome ?? i.state}`),
   ];
   L.push(...(recs.length ? recs : ['- (nothing open)']), '');
+  L.push('## Lanes (is it running; if not, why, and who moves it next)', ...laneLines(o, pz), '');
   // the level-triggered resume digest (digest.mjs) when the caller computed one, or the error that stopped it
   if (o.digest) L.push(...(o.digest.error ? ['## Digest', `- could not be built: ${o.digest.error}`] : renderDigest(o.digest).trimEnd().split('\n')), '');
 
@@ -242,6 +249,24 @@ export function buildStatus(o) {
   L.push(`- dashboard chat cache reads included: ${N(all.chat / 1e6, 2)}M`);
   L.push(`RATE_OK=${over ? 0 : 1}`);
   return { text: L.join('\r\n') + '\r\n', rate, rateOk: over ? 0 : 1, weekly, alive, codex: cx.length };
+}
+
+// one line a lane of this home that is not archived: lanestate.mjs stateLine, the words the Lanes row says, over the state dir's files,
+// the digest's queued rows (the fill walk's ready / terms; none without a digest), the PAUSED file buildStatus read and the derived roadmap
+// items (another home's lane reads 'away': that home's STATUS lists it). L-21: a log the world cannot read (a torn deliverables log) is
+// one line that says so, as the Digest says its own - STATUS.md is still written (the fill reads its RATE_OK), and no lane line is
+// guessed from the logs that did parse
+function laneLines(o, pause) {
+  const dg = o.digest && !o.digest.error ? o.digest : null, home = homeOf(o.state)?.id ?? null;
+  const queue = dg ? { at: dg.at, rows: Object.fromEntries((dg.sections?.queued || []).filter(r => r.terms).map(r => [r.id, { ready: r.ready, terms: r.terms }])) } : null;
+  let rows;
+  try { rows = lanesState(laneWorld(o.state, { now: (o.now || new Date()).getTime(), queue, pause, ...(o.roadmap ? { roadmap: roadmapLeft(o.roadmap, home) } : {}) })).filter(st => st.state !== 'away'); }
+  catch (e) { return [`- could not be built: ${e.message}`]; }
+  return rows.length ? rows.map(st => `- ${st.lane}: ${stateLine(st)}`) : ['- (no open lane)'];
+}
+/** the derived roadmap items a lane line reads (roadmap.mjs itemsOf(buildTree), git): [] when the project has none, null when it could not be built */
+export function roadItems(state, project = {}) {
+  try { return Object.keys(loadRoadmap(state).items).length ? itemsOf(buildTree({ stateDir: state, project })) : []; } catch { return null; }
 }
 
 /** write STATUS.md (UTF-8, no BOM, CRLF as status.ps1) atomically; returns the buildStatus result + out path */

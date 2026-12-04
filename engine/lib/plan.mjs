@@ -13,10 +13,11 @@ import { follow } from './after.mjs';
 import { isMergeStage } from './usageguard.mjs';
 import { mergeQueue } from './mergeq.mjs';
 import { deliverablesView, mergeBacklog, backlogMax } from './deliverables.mjs';
+import { redPrLanes } from './prcache.mjs';
 import { loadRoadmap } from './roadmap.mjs';
 import { lanePins } from './crew.mjs';
-import { landState, LAND_WORDS } from './lanes.mjs';
-import { waitWords } from './waitwords.mjs';
+import { laneWorld, lanesState } from './lanestate.mjs';
+import { waitWords, prFixWords } from './waitwords.mjs';
 
 const MIN = 60000, DAY = 24 * 3600000;
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -191,16 +192,17 @@ const SHAPE = { done: 'check', merged: 'check', running: 'play', ready: 'ring', 
 const LIVE = ['queued', 'running', 'claimed'];
 /**
  * buildPlan({ project, runs: run items (fold), ready: the fill walk's rows (runs.readiness), status: STATUS.md text, budget,
- *   merges: { rows (mergeQueue order), error? }, roadmap: [{ id, title, links }], lanes: [{ name, title }], now, zone })
+ *   merges: { rows (mergeQueue order), error? }, roadmap: [{ id, title, links }], lanes: [{ name, title }], prs (deliverables.mjs redPrLanes),
+ *   states (lanestate.mjs lanesState: one laneState per lane), now, zone })
  *   -> { upnext, chains, landing, forecast, method, zone }
  */
-export function buildPlan({ project = null, runs = [], ready = [], status = '', budget = {}, merges = null, backlog = null, roadmap = [], lanes = [], pins = {}, now = Date.now(), zone = zoneName() } = {}) {
+export function buildPlan({ project = null, runs = [], ready = [], status = '', budget = {}, merges = null, backlog = null, roadmap = [], lanes = [], pins = {}, prs = null, states = [], now = Date.now(), zone = zoneName() } = {}) {
   runs = runs.filter(r => r.kind === 'run');
   const map = Object.fromEntries(runs.map(r => [r.id, r])), rowOf = new Map(ready.map(r => [r.id, r]));
   const est = estimator(runs, { per: Number(budget.cacheR_per_pct) || null }), mergeMin = est.mergeMin;
   const label = makeLabeler({ project, runs, roadmap, lanes });
   const words = t => waitWords(t, { label: id => (map[id] ? label({ ...map[id].data, id }) : id), now, clock: dayClock }).text;
-  const queued = queueOf(runs, pins);
+  const queued = queueOf(runs, pins, prs);   // pr-fix-first: prs = deliverables.mjs redPrLanes, the fill's own order
   const at = ms => ({ at: new Date(ms).toISOString(), word: `~${dayClock(ms, now)}` });
 
   // a queued run's status from its walk row
@@ -213,11 +215,11 @@ export function buildPlan({ project = null, runs = [], ready = [], status = '', 
     if (row.offer) return 'offered';
     return 'waiting';
   };
-  // fair-slots item 2: a lane's finished work on its way to main, in the Lanes table's words (lanes.mjs landState); its open PR = the
-  // merge queue row's (the deliverable merge-land recorded it on, its branch not on main yet)
-  const prOf = lane => (lane && (merges?.rows || []).find(d => d.lane === lane && d.pr)?.pr) || null;
-  const laneLand = lane => { if (!lane) return null; const ls = runs.filter(r => r.data.lane === lane).sort((a, b) => idNum(b.id) - idNum(a.id));
-    return landState(ls[0], ls.find(r => !isMergeStage(r.data.stage)), prOf(lane)); };
+  // fair-slots item 2: a lane's finished work on its way to main, in the Lanes row's words (lanestate.mjs laneState): its merge queued
+  // (landing), or its PR waiting for your approval (waits-you on its delivery); null = the lane is not on its way to main
+  const stOf = new Map(states.map(st => [st.lane, st]));
+  const landWords = lane => { const st = lane ? stOf.get(lane) : null;
+    return st && (st.state === 'landing' || (st.state === 'waits-you' && st.facts.some(f => f.key === 'delivery'))) ? st.reason : null; };
   // the run that will merge a lane's work: its queued / running MERGE-stage run
   const mergeRunOf =lane => runs.filter(r => LIVE.includes(r.state) && r.data.lane === lane && isMergeStage(r.data.stage)).sort((a, b) => idNum(b.id) - idNum(a.id))[0] ?? null;
   // start / finish estimates (ms | null) with the reason in words when null; memoised; a cycle = no estimate
@@ -293,7 +295,7 @@ export function buildPlan({ project = null, runs = [], ready = [], status = '', 
     const holds = row ? (row.ready ? ['ready to start'] : row.terms.map(words)) : ['not checked yet'];
     const holdAt = row && !row.ready ? row.terms.map(t => { const m = String(t).match(/^not_before (\S+)$/); return m && Number.isFinite(Date.parse(m[1])) ? new Date(Date.parse(m[1])).toISOString() : null; }) : holds.map(() => null);
     return { id: q.id, dwarf: q.dwarf, label: label({ ...r.data, id: q.id }), position: q.position, lane: q.lane, stage: q.stage, executor: q.executor,
-      priority: q.priority, status: qStatus(q.id), land: laneLand(q.lane), holds, holdAt, estimate: e,
+      priority: q.priority, pr_fix: q.pr_fix ? prFixWords(q.pr_fix) : null, status: qStatus(q.id), land_words: landWords(q.lane), holds, holdAt, ...(row ? { ready: row.ready, terms: row.terms } : {}), estimate: e,
       start: s === null ? { at: null, word: 'no estimate', why: why.get(`s${q.id}`) ?? null } : s <= now ? { at: new Date(now).toISOString(), word: 'now' } : at(s) };
   });
 
@@ -363,7 +365,7 @@ export function buildPlan({ project = null, runs = [], ready = [], status = '', 
     if (r.state === 'withdrawn') { status = 'withdrawn'; word = 'withdrawn'; }
     else if (['running', 'claimed'].includes(f.state)) { status = 'running'; word = 'running'; }
     else if (f.state === 'queued') { status = qStatus(f.id); word = status === 'ready' ? 'ready to start' : (rowOf.get(f.id)?.terms || []).map(words)[0] ?? 'waiting'; if (status === 'ready') status = 'waiting'; }
-    else if (f.state === 'exited' && f.end?.outcome === 'done') { const pend = ids.some(unmetMerge), ld = laneLand(r.data.lane); status = 'done'; word = ld ? LAND_WORDS[ld] : pend ? 'done, not merged yet' : 'done'; }
+    else if (f.state === 'exited' && f.end?.outcome === 'done') { status = 'done'; word = landWords(r.data.lane) ?? (ids.some(unmetMerge) ? 'done, not merged yet' : 'done'); }
     else { status = 'stopped'; word = f.state === 'exited' ? `ended ${f.end?.outcome ?? '?'}` : f.state; }
     return { id, now: f.id !== id ? f.id : null, label: lbl, lane: r.data.lane ?? null, stage: r.data.stage ?? null, epic: r.data.epic ?? null, status, shape: SHAPE[status], word };
   };
@@ -421,13 +423,13 @@ export function buildPlan({ project = null, runs = [], ready = [], status = '', 
     if (d.lane && live.some(r => r.data.lane === d.lane)) continue;
     const q = d.lane ? qm.find(x => x.lane === d.lane && !used.has(x.id)) : null;
     if (q) used.add(q.id);
-    const pr = !q && d.pr ? d.pr : null;   // fair-slots item 2: merge-land opened its PR - the owner's approval is what it waits for
-    const word = pr ? `${LAND_WORDS['awaiting-pr']} (PR #${pr.number ?? '?'})` : ciRed ? 'blocked: CI red on main' : d.red ? 'blocked: its last merge test was red' : q ? mergeRunWord(q.id)
+    const pr = !q && d.pr ? d.pr : null;   // fair-slots item 2: merge-land opened its PR - the owner's approval is what it waits for, not CI
+    const word = pr ? landWords(d.lane) ?? `PR #${pr.number ?? '?'} open` : ciRed ? 'blocked: CI red on main' : d.red ? 'blocked: its last merge test was red' : q ? mergeRunWord(q.id)
       : String(d.word || '').startsWith('conflict') ? 'needs a conflict fix first' : d.word === 'clean' ? 'ready to merge' : 'not checked against main yet';
     landing.push({ kind: 'work', id: d.id, run: q?.id ?? null, label: d.lane ? label({ lane: d.lane }) : String(d.branch ?? d.id).replace(SHA, ''), branch: d.branch ?? null, what: d.delivers ?? null, word,
-      land: pr ? 'awaiting-pr' : q && laneLand(d.lane) === 'awaiting-merge' ? 'awaiting-merge' : null, pr });
+      land_words: landWords(d.lane), pr });
   }
-  for (const q of qm) if (!used.has(q.id)) landing.push({ kind: 'run', id: q.id, label: label({ ...map[q.id].data, id: q.id }), word: mergeRunWord(q.id), land: laneLand(q.lane) === 'awaiting-merge' ? 'awaiting-merge' : null, pr: null });
+  for (const q of qm) if (!used.has(q.id)) landing.push({ kind: 'run', id: q.id, label: label({ ...map[q.id].data, id: q.id }), word: mergeRunWord(q.id), land_words: landWords(q.lane), pr: null });
 
   // 4. Forecast: usage now + the queued Claude work's rough cost
   const qc = upnext.filter(u => onClaude(map[u.id].data));
@@ -444,6 +446,8 @@ export function loadPlan({ state, project = null, budget = {}, now = Date.now(),
   // a lane log that does not read is an integrity error (as in deliverables.mjs): it throws, never an empty lane list
   const home = homeOf(state)?.id, lanes = Object.values(loadShared(state, 'lane').items).filter(l => l.kind === 'lane').map(l => ({ name: laneNameIn(l.id, home), title: l.data?.title ?? null }));
   const ready = readiness(state, { now });
+  // one world per plan: the lanes' states over the same fill walk rows the plan reads
+  const states = lanesState(laneWorld(state, { now, queue: { at: new Date(now).toISOString(), rows: Object.fromEntries(ready.map(r => [r.id, { ready: r.ready, terms: r.terms }])) } }));
   let status = '';
   try { status = fs.readFileSync(path.join(state, 'STATUS.md'), 'utf8'); } catch { /* not written yet */ }
   let merges = null, backlog = null;
@@ -453,7 +457,7 @@ export function loadPlan({ state, project = null, budget = {}, now = Date.now(),
   }
   let roadmap = [];
   try { roadmap = Object.values(loadRoadmap(state).items).filter(i => i.state !== 'dropped').map(i => ({ id: i.id, title: i.title, links: i.links })); } catch { /* none */ }
-  return buildPlan({ project: project?.name ?? path.basename(path.resolve(state)), runs, ready, status, budget, merges, backlog, roadmap, lanes, pins: lanePins(state), now });
+  return buildPlan({ project: project?.name ?? path.basename(path.resolve(state)), runs, ready, status, budget, merges, backlog, roadmap, lanes, pins: lanePins(state), prs: redPrLanes(state), states, now });
 }
 
 // ---------- text (norn plan, norn_plan) ----------
@@ -461,7 +465,7 @@ export const GLYPH = { check: '✓', play: '▶', ring: '○', pause: '‖', sto
 export function formatPlan(p) {
   const L = [`Plan - ${p.project ?? '-'}   (times in ${p.zone ?? 'local time'})`, '', 'Up next'];
   if (!p.upnext.length) L.push('  nothing is waiting to start');
-  for (const u of p.upnext) L.push(`  ${u.position}. ${u.label} (${u.id})${u.land ? ` [${LAND_WORDS[u.land]}]` : ''}  ${u.estimate.word}  start ${u.start.word}${u.start.why ? ` (${u.start.why})` : ''}  - ${u.holds.join('; ')}`);
+  for (const u of p.upnext) L.push(`  ${u.position}. ${u.label} (${u.id})${u.pr_fix ? ` [${u.pr_fix}]` : ''}${u.land_words ? ` [${u.land_words}]` : ''}  ${u.estimate.word}  start ${u.start.word}${u.start.why ? ` (${u.start.why})` : ''}  - ${u.holds.join('; ')}`);
   L.push('', 'Chains');
   if (!p.chains.length) L.push('  no queued run waits for another');
   for (const c of p.chains) {

@@ -5,13 +5,16 @@
 // The watch runs the CLI with the same stdio (stdin / stdout = the final file / stderr = the log, all inherited) and ends the
 // CLI's process tree once BOTH hold: the run's result file (gap #3: `norn done`, F = <state>/results/RUN-n/result.json) was written
 // after the start and the CLI wrote nothing to stdout / stderr for S seconds. Then it exits 0, so the run ends by its result.
-// Otherwise it exits with the CLI's own code. Node built-ins, killtree.mjs and codeuse.mjs (it counts its code use as a supervisor).
+// Otherwise it exits with the CLI's own code. Node built-ins, killtree.mjs, codeuse.mjs and codetime.mjs (it counts and times
+// its code as a supervisor).
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { killTree } from '../lib/killtree.mjs';
 import { countProcess } from '../lib/codeuse.mjs';
+import { timeProcess } from '../lib/codetime.mjs';
 
-countProcess({ kind: 'supervisor', cmd: 'exit-watch', entry: import.meta.url, argv: [] });   // RM-a-92: code use (its argv is the CLI's: none of it is read)
+// RM-a-92: code use; code-heat S4: code time beside it (its argv is the CLI's: none of it is read)
+timeProcess({ kind: 'supervisor', cmd: 'exit-watch', counted: countProcess({ kind: 'supervisor', cmd: 'exit-watch', entry: import.meta.url, argv: [] }).counting, argv: [] });
 
 const argv = process.argv.slice(2);
 const sep = argv.indexOf('--');

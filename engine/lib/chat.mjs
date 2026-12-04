@@ -80,6 +80,12 @@ export function threadState(lines) {
   }
   return { seg, begun };
 }
+/** b86-gaps S6: a turn is in flight - an owner line with no turn, stop or Norn answer (a slash command's) after it. */
+export function turnRunning(lines) {
+  let open = false;
+  for (const l of lines) if (l.kind === 'owner') open = true; else if (l.kind === 'turn' || l.kind === 'stop' || l.kind === 'norn') open = false;
+  return open;
+}
 
 /** R1: the chat's picked model / effort (the last pick line; a null field = the Settings row) - null when nothing is picked. */
 export function chatPick(lines) {

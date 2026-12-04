@@ -3,7 +3,8 @@
 // copies = a "several homes" finding), its enforcement (hook, deny rule, test, lint, gate, or prose only - by choice when the line
 // says `<!-- prose-only -->`) linked to the real file, and when that enforcement last fired where a record of it exists (CI runs, the
 // slop / tests check reports; null = unknown, said plainly). The repeat detector clusters the same correction said 2-3+ times
-// (directives, overruled decisions, feedback memories) into ONE ranked approval card with a drafted enforcement; Norn never installs
+// (directives the owner still means, once per supersede chain, none Norn wrote; overruled decisions; feedback memories) into ONE ranked
+// approval card with a drafted enforcement, or, when they are near copies of one directive, a card to fold them; Norn never installs
 // a hook, test or gate itself. Drift: a rule that names a hook none of which exists, a policy-generated line the policy now
 // contradicts, a rule pointing at a path that is gone. State per rule: prose -> repeated (n) -> enforced -> retired (gone from the
 // files since a remembered scan: <state>/instructions/rules.json, a cache, not a record). Every finding is an advisory record.
@@ -12,10 +13,11 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { advisory } from './advisory.mjs';
+import { advisory, placeOf } from './advisory.mjs';
 import { frontOf } from './instrchecks.mjs';
 import { generatedLines, withDefaults } from './policy.mjs';
 import { readText, readTextA } from './fsnap.mjs';
+import { dupMatch } from './dupdirs.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
 const lc = p => (process.platform === 'win32' ? fwd(p).toLowerCase() : fwd(p));
@@ -38,6 +40,9 @@ const HOME_RANK = { repo: 0, import: 1, rule: 2, rules: 2, checkin_extra: 3, pro
 const rank = h => (HOME_RANK[h.kind] ?? (String(h.kind).endsWith('-source') ? 3 : 5));
 export const STATES = ['prose', 'repeated', 'enforced', 'retired'];
 const SOURCE = 'REPORT meta-practice s.5.0 (the rule ledger)';
+// a repeat cluster names a rule line ("it is line N of F, and still broken") only at this content-word Jaccard or above (and >= 3
+// shared words): below it the best line shares a few common words, not the correction (the data: the repeat-detect lane notes)
+export const RULE_MATCH_J = 0.15;
 
 /** the rule lines of the hand-written rows + active directives: [{ path, row, kind, line, raw, text }] */
 export function ruleLines(rows, items = {}) {
@@ -138,12 +143,27 @@ export function repeats(texts) {
   }).filter(c => c.members.length >= 3 || (c.members.length >= 2 && c.repeat_words > 0))
     .sort((a, b) => b.members.length - a.members.length || b.repeat_words - a.repeat_words);
 }
+// Norn's own directives hold no owner words (each read where it is created): a card approval (data.card, approvalText), Fix all
+// (data.fixall, server /api/fixall), an audit hunk accept (audit.mjs acceptText), a fixer verdict (fixer.mjs verdictText). They share
+// their boilerplate, so they would cluster with each other.
+const APPROVAL_RE = /^(?:Enforce|Fold) \(advisory A-[0-9a-f]+/;
+const MACHINE_RE = /^(?:Apply audit hunk \(advisory A-|Apply the fixer hunks of |Then close DIR-)/;
+const machineMade = i => !!(i.data.card || i.data.fixall) || APPROVAL_RE.test(i.data.text) || MACHINE_RE.test(i.data.text);
+// what the owner still means, once: a revoked or expired directive is no longer the owner's wish (an enforcement drafted from it would outlive
+// it), and a directive superseded by a newer DIR is an older wording of that DIR, which stands for the chain (done = carried out, still said)
+const stillMeant = (i, now) => i.state !== 'revoked' && !(i.data.expires_utc && Date.parse(i.data.expires_utc) <= now) && !/^DIR-/.test(i.superseded_by || '');
+/** a cluster that is one directive written again: every member a directive, each older one a restatement of the newest by dupdirs'
+ * measure (dupMatch: >= MIN_SHARED words and word overlap >= JACCARD_ALONE, lower when it names the other or the same RM) -> the newest, else null */
+function sameDirective(members) {
+  if (!members.every(m => /^DIR-/.test(m.id))) return null;
+  const num = m => Number(m.id.match(/(\d+)$/)[1]), newest = members.reduce((a, b) => (num(b) > num(a) ? b : a));
+  return members.every(m => m === newest || dupMatch(newest.text, { id: m.id, text: m.text })) ? newest : null;
+}
 /** the corrections: owner directives, overruled decisions (the overrule text), feedback memory files */
-function corrections(items, rows) {
+function corrections(items, rows, now) {
   const out = [];
   for (const i of Object.values(items)) {
-    // an approval of a card (data.card / "Enforce (advisory A-...") is the answer, not one more correction: it never grows a cluster
-    if (i.kind === 'directive' && i.data?.text && !i.data.card && !/^Enforce \(advisory A-/.test(i.data.text)) out.push({ id: i.id, text: String(i.data.text).slice(0, 600), date: i.created });
+    if (i.kind === 'directive' && i.data?.text && !machineMade(i) && stillMeant(i, now)) out.push({ id: i.id, text: String(i.data.text).slice(0, 600), date: i.created });
     if (i.kind === 'decision' && i.state === 'overruled') { const h = [...(i.history || [])].reverse().find(x => x.ev === 'overrule'); out.push({ id: i.id, text: `${i.data?.question || ''} ${h?.data?.text || ''}`.slice(0, 600), date: h?.ts || i.updated }); }
   }
   for (const r of rows.filter(x => x.kind === 'memory-topic' && x.exists !== false)) {
@@ -160,6 +180,29 @@ function draft(text, root) {
   const cmd = text.match(/`((?:uv|cargo|git|npm|pip|python|sleep|rm|norn)\b[^`]{0,40})`/i)?.[1];
   if (cmd) return { mech: 'a Claude deny rule', patch: JSON.stringify({ permissions: { deny: [`Bash(${cmd.trim()}:*)`] } }, null, 1) + '\n(.claude/settings.json of the repo; Claude only - other executors need a gate)' };
   return { mech: 'a repo test', patch: [`test('rule: ${clean(text).slice(0, 80).replace(/'/g, "\\'")}', () => {`, `  // assert the corrected behaviour on the real code path (the brief names the file + the red case)`, '});'].join('\n') };
+}
+
+/** one repeat cluster -> its card; marks the rule line it names (repeats, state, cluster). A believed match with a rule line = written,
+ * and still broken; a cluster of near copies of one directive is that directive written again: its card asks to fold them, not for a rule */
+function repeatCard(c, rules, rc, p, items) {
+  let best = null;
+  rules.forEach((r, i) => { if (r.home.kind === 'directive') return; const s = jac(c.terms, rc[i]); if (s.n >= 3 && (!best || s.j > best.j)) best = { r, ...s }; });
+  const fold = sameDirective(c.members), r = !fold && best?.j >= RULE_MATCH_J ? best.r : null, n = c.members.length, ids = c.members.map(m => m.id);
+  if (r) { r.repeats = Math.max(r.repeats, n); if (r.state === 'prose') r.state = 'repeated'; }
+  const text = [r?.text, ...c.members.map(m => m.text)].filter(Boolean).join(' '), d = draft(text, p.root), said = `said ${n} times (${ids.slice(0, 6).join(', ')}${n > 6 ? ', ...' : ''})`;
+  const olds = fold && c.members.filter(m => m !== fold);
+  const a = advisory({ phase: 'P3', check: '3.6', key: 'rule-repeated', severity: r ? 'medium' : 'low', surface: 'repeated correction', subject: [...ids].sort()[0],
+    places: [...(r ? [placeOf(r.home.path, r.home.line, null, 'rule')] : []), ...c.members.map(m => (m.path ? placeOf(m.path, null, null, 'correction') : { record: m.id, note: 'correction' }))],
+    why: fold ? `the same directive ${said}: each older one restates ${fold.id}. Fold them into ${fold.id} (supersede the older by it)?`
+      : `${said}; ${r ? `it is line ${r.home.line ?? '-'} of ${path.posix.basename(r.home.path)}, and still broken` : 'no rule line says it yet'}. Make it ${d.mech}?`,
+    source: 'REPORT meta-practice s.3.6', items: c.members.map(m => ({ text: `${m.id}: ${clean(m.text).slice(0, 160)}` })),
+    fix: fold ? { tier: 'card', action: `approve = a directive asks the check-in to supersede the older by ${fold.id}; one directive stays`, patch: olds.map(m => `norn rec supersede ${m.id} --by ${fold.id} --why "restated"`).join('\n'), kind: 'call', ways: [`Fold into ${fold.id}`, 'Keep them apart'] }
+      : { tier: 'card', action: `approve = a directive asks the check-in for a task brief that adds ${d.mech}; Norn installs nothing`, patch: d.patch, kind: 'call', ways: ['Make it enforced', 'Leave it as prose'] } });
+  if (fold) a.fold = fold.id;
+  if (best) a.match = { rule: best.r.id, n: best.n, j: +best.j.toFixed(3) };   // the best rule line, named in the card only at >= RULE_MATCH_J
+  if (r) { r.cluster = a.id; a.rule = r.id; }
+  a.approve = approvalText(a); a.asked = askedBy(a, items);
+  return a;
 }
 
 /** was this absolute path ever tracked in its git repo (any branch)? -> bool; asked from its nearest existing folder, cached. --full-history:
@@ -195,14 +238,15 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
     rules.push({ id, text: shown.length > 300 ? shown.slice(0, 297) + '...' : shown, home: homes[0], homes, enforcement: e, fired, repeats: 0, cluster: null,
       state: e.kind === 'prose' ? 'prose' : 'enforced' });
     const name = f => (f.startsWith('records:') ? f.slice(8) : path.posix.basename(f));
-    if (homes.length > 1 && !e.policy) adv.push(advisory({ phase: 'P3', check: '5.0-5', key: 'rule-several-homes', severity: 'medium', surface: 'rule', path: homes[0].path, line: homes[0].line, subject: id,
-      why: `the same rule in ${homes.length} places, home ${name(homes[0].path)}:${homes[0].line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5',
-      items: homes.slice(1).map(h => ({ path: h.path, line: h.line ?? undefined, text: 'a copy' })), fix: { tier: 'card', action: `keep it in ${name(homes[0].path)}; replace each copy by a one-line pointer`, kind: 'drafts' } }));
+    // the finding names every line of the rule, home first: two copies in one file are two places (homes folds them per file, the finding does not)
+    if (homes.length > 1 && !e.policy) adv.push(advisory({ phase: 'P3', check: '5.0-5', key: 'rule-several-homes', severity: 'medium', surface: 'rule', subject: id,
+      places: ls.map((l, i) => placeOf(l.path, l.line, null, i ? 'copy' : 'home')),
+      why: `the same rule in ${ls.length} places, home ${name(home0.path)}:${home0.line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5', fix: { tier: 'card', action: `keep it in ${name(homes[0].path)}; replace each copy by a one-line pointer`, kind: 'drafts' } }));
     for (const l of ls) {
-      if (e.kind === 'prose' && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', path: l.path, line: l.line,
+      if (e.kind === 'prose' && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)],
         why: `says it is enforced (a hook / deny rule / gate) but no hook, deny rule, test or gate for it exists: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'add the enforcement it names, or drop the claim', kind: 'call', ways: ['Add the enforcement', 'Drop the claim'] } }));
       const k = l.raw.match(MARK_RE)?.[1];
-      if (k && ['speed_mode', 'iteration'].concat(Object.keys(gens).filter(x => x.startsWith('context.'))).includes(k) && gens[k] && clean(l.raw) !== clean(gens[k])) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-policy', severity: 'medium', surface: 'policy line', path: l.path, line: l.line,
+      if (k && ['speed_mode', 'iteration'].concat(Object.keys(gens).filter(x => x.startsWith('context.'))).includes(k) && gens[k] && clean(l.raw) !== clean(gens[k])) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-policy', severity: 'medium', surface: 'policy line', places: [placeOf(l.path, l.line)],
         why: `the line says "${clean(l.raw).slice(0, 110)}" but the policy ${k} says otherwise`, source: SOURCE + ', hole 3; policy.mjs generatedLines', fix: { tier: 'card', action: 'Save the policy in Settings (it rewrites every marked line)', patch: `${gens[k]} <!-- policy:${k} -->`, kind: 'ready' } }));
     }
   }
@@ -210,36 +254,22 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
   // path was tracked once and is deleted now; a path git never had (a runtime flag file, a typo) is its own, lower kind.
   const at = new Map(lines.filter(l => l.line).map(l => [`${lc(l.path)}:${l.line}`, l]));
   for (const h of hints.filter(x => ['missing-path', 'unknown-command'].includes(x.kind))) {
-    const l = at.get(`${lc(h.path)}:${h.line}`);
-    if (l && h.kind === 'missing-path' && !(h.cands || []).some(tracked)) adv.push(advisory({ phase: 'P3', check: '5.0-4', key: 'rule-path-unknown', severity: 'low', surface: 'rule', path: l.path, line: l.line, subject: h.text,
+    const l = at.get(`${lc(h.places[0].file)}:${h.places[0].line}`);
+    if (l && h.kind === 'missing-path' && !(h.cands || []).some(tracked)) adv.push(advisory({ phase: 'P3', check: '5.0-4', key: 'rule-path-unknown', severity: 'low', surface: 'rule', places: [placeOf(l.path, l.line)], subject: h.text,
       why: `a rule names a path git never had (a runtime file or a typo): ${h.text}`, source: SOURCE + ', hole 4', fix: { tier: 'card', action: 'fix the typo; a file made only at run time is fine - say so in the line', kind: 'drafts' } }));
-    else if (l) adv.push(advisory({ phase: 'P3', check: '5.0-4', key: 'rule-drift-path', severity: 'medium', surface: 'rule', path: l.path, line: l.line, subject: h.text,
+    else if (l) adv.push(advisory({ phase: 'P3', check: '5.0-4', key: 'rule-drift-path', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)], subject: h.text,
       why: `a rule points at code that is gone: ${h.text}`, source: SOURCE + ', hole 4', fix: { tier: 'card', action: 'point the rule at the code that replaced it, or retire the rule', kind: 'call', ways: ['Point it at the new code', 'Retire the rule'] } }));
   }
   // hole 2: a hook / deny rule / git hook no rule line explains
   const all = lines.map(l => l.raw.toLowerCase()).join('\n');
   for (const x of [...E.deny, ...E.githooks, ...E.hooks]) {
     const used = rules.some(r => r.enforcement.target === x.name && r.enforcement.path === x.path) || (x.kind !== 'deny' && all.includes(x.match));
-    if (!used) adv.push(advisory({ phase: 'P3', check: '5.0-2', key: 'enforcement-unexplained', severity: 'low', surface: x.kind, path: x.path, subject: x.name,
+    if (!used) adv.push(advisory({ phase: 'P3', check: '5.0-2', key: 'enforcement-unexplained', severity: 'low', surface: x.kind, places: x.path ? [placeOf(x.path)] : [], subject: x.name,
       why: `${x.kind === 'hook' ? x.name : x.name} has no rule line that says why`, source: SOURCE + ', hole 2', fix: { tier: 'card', action: 'add the rule it enforces (one line, its home file), or remove it', kind: 'call', ways: ['Write the rule line', 'Remove it'] } }));
   }
-  // hole 6: repeated corrections -> one card per cluster, ranked; a match with a rule line = written, and still broken
-  const cards = [];
+  // hole 6: repeated corrections -> one card per cluster, ranked
   const rc = rules.map(r => content(r.text));
-  for (const c of repeats(corrections(items, rows))) {
-    let best = null;
-    rules.forEach((r, i) => { if (r.home.kind === 'directive') return; const s = jac(c.terms, rc[i]); if (s.n >= 3 && (!best || s.j > best.j)) best = { r, j: s.j }; });
-    const r = best?.r, n = c.members.length, ids = c.members.map(m => m.id);
-    if (r) { r.repeats = Math.max(r.repeats, n); if (r.state === 'prose') r.state = 'repeated'; }
-    const text = [r?.text, ...c.members.map(m => m.text)].filter(Boolean).join(' '), d = draft(text, p.root);
-    const a = advisory({ phase: 'P3', check: '3.6', key: 'rule-repeated', severity: r ? 'medium' : 'low', surface: 'repeated correction', path: r?.home.path ?? null, line: r?.home.line ?? null,
-      subject: [...ids].sort()[0], why: `said ${n} times (${ids.slice(0, 6).join(', ')}${n > 6 ? ', ...' : ''}); ${r ? `it is line ${r.home.line ?? '-'} of ${path.posix.basename(r.home.path)}, and still broken` : 'no rule line says it yet'}. Make it ${d.mech}?`,
-      source: 'REPORT meta-practice s.3.6', items: c.members.map(m => ({ text: `${m.id}: ${clean(m.text).slice(0, 160)}` })),
-      fix: { tier: 'card', action: `approve = a directive asks the check-in for a task brief that adds ${d.mech}; Norn installs nothing`, patch: d.patch, kind: 'call', ways: ['Make it enforced', 'Leave it as prose'] } });
-    if (r) { r.cluster = a.id; a.rule = r.id; }
-    a.approve = approvalText(a); a.asked = askedBy(a, items);
-    cards.push(a);
-  }
+  const cards = repeats(corrections(items, rows, now)).map(c => repeatCard(c, rules, rc, p, items));
   // retired: in the last remembered scan, gone now (<state>/instructions/rules.json, a cache)
   const file = p.state ? path.join(p.state, 'instructions', 'rules.json') : null, last = file ? readJson(file) : null;
   const ids = new Set(rules.map(r => r.id)), retired = { ...(last?.retired || {}) };
@@ -256,7 +286,7 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
 /**
  * the directive that asked for a card (its approval) -> { id, state, at } or null. A card's id is a hash of its cluster's first
  * correction and rule line, so it moves when the cluster grows or the line moves; the approval still counts when the directive records
- * the card (data.card), cites its id, or is an "Enforce (advisory A-...)" approval naming the same corrections (more than half of the
+ * the card (data.card), cites its id, or is an "Enforce / Fold (advisory A-...)" approval naming the same corrections (more than half of the
  * ids it lists are in the card, at least 2). Newest first, an active directive before any other.
  */
 export function askedBy(card, items = {}) {
@@ -264,7 +294,7 @@ export function askedBy(card, items = {}) {
   const hit = d => {
     const t = String(d.data?.text || '');
     if (d.data?.card === card.id || t.includes(card.id)) return true;
-    const said = /^Enforce \(advisory A-[0-9a-f]+/.test(t) ? t.match(/said \d+ times \(([^)]*)\)/)?.[1] : null;
+    const said = APPROVAL_RE.test(t) ? t.match(/said \d+ times \(([^)]*)\)/)?.[1] : null;
     const ids = said ? said.split(/,\s*/).filter(x => /^[A-Z]+-\d+$/.test(x)) : [], n = ids.filter(x => mine.has(x)).length;
     return n >= 2 && n * 2 > ids.length;
   };
@@ -286,7 +316,8 @@ export async function enforceCardsAsync(state, items = {}) {
   return cardsOf(t === null ? null : JSON.parse(t), items);
 }
 /** the directive an approval writes: the check-in turns it into a task brief (Norn installs nothing itself) */
-export const approvalText = c => `Enforce (advisory ${c.id}, the repeat detector): ${c.why} Draft: ${String(c.fix?.patch || '').slice(0, 1500)} - write a task brief that adds it, red-first, and retire the prose line once it lands.`;
+export const approvalText = c => (c.fold ? `Fold (advisory ${c.id}, the repeat detector): ${c.why} Draft: ${String(c.fix.patch).slice(0, 1500)} - run these supersedes; no brief needed.`
+  : `Enforce (advisory ${c.id}, the repeat detector): ${c.why} Draft: ${String(c.fix?.patch || '').slice(0, 1500)} - write a task brief that adds it, red-first, and retire the prose line once it lands.`);
 /** per row id: { total, prose, repeated, enforced } (the chips on the Instructions rows; a rule counts on every row it sits in) */
 export function rowCounts(rules) {
   const m = new Map();

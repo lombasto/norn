@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { providersOf, keySet, isCli, capKey, capDefault } from './executors.mjs';
 import { ADAPTERS } from './harness/index.mjs';
 import { listProcs, strays, strayLine, derelicts, derelictLine } from './strays.mjs';
+import { orphanLoops, orphanLoopLine } from './derelict.mjs';
 import { runFacts } from './runfacts.mjs';
 import { readDash, dashRows } from './dashlive.mjs';
 import { starterPolicy, allowedExecutors, ROLE_AGENTS, slopOn } from './policy.mjs';
@@ -692,15 +693,18 @@ export function doctor({ env = process.env, out }) {
       const line = `${p.name}: executor ${n} (${x.type} ${x.base_url} model ${x.model}${x.enabled === false ? ', disabled' : ''}) key env ${x.api_key_env} ${keySet(x, env) ? 'set' : 'NOT set'}`;
       if (x.enabled !== false && !keySet(x, env)) bad(line); else out('ok ' + line);
     }
-    // META-STANDING-CONTEXT R1: what a lean launch profile drops that a role's agent files / rules / briefs name (a warning: opt-in)
-    for (const l of profileDoctorLines(p, { home: m.home, claudeDir: m.claude?.config_dir })) out('warn launch profile: ' + l);
+    // META-STANDING-CONTEXT R1 + S1: what a lean launch profile drops that a role's agent files / rules / briefs name, and what it drops
+    // that the role's runs called (called but dropped, from the transcripts) - a warning: opt-in
+    for (const l of profileDoctorLines(p, { home: m.home, claudeDir: m.claude?.config_dir, projectsDir: m.claude?.projects_dir })) out('warn launch profile: ' + l);
     for (const l of checkinDoctorLines(p)) out(`${l.level} ${l.text}`);   // META-CHECKIN-DIET R1
   }
   // NORN-WATCH S5: what ended runs left running (a warning, not a problem: it names them, the owner / Norn stops them)
   const procs = listProcs();
   const facts = states.length ? runFacts(states) : { live: new Set(), ended: [] };
   if (states.length) for (const s of strays(procs, facts)) out('warn ' + strayLine(s));
-  for (const d of derelicts(procs, facts)) out('warn ' + derelictLine(d));   // proc-hygiene (5): watchers, git, scans, hooks left behind
+  const loops = orphanLoops(procs, facts), looping = new Set(loops.map(l => l.pid));   // orphan-loops S1: norn-calling shell loops left behind
+  for (const l of loops) out('warn ' + orphanLoopLine(l));
+  for (const d of derelicts(procs, facts)) if (!looping.has(d.pid)) out('warn ' + derelictLine(d));   // proc-hygiene (5): watchers, git, scans, hooks left behind
   if (m.scheduler?.name) for (const l of windowedSchedLines({ machine: m, meta })) out('warn ' + l);
   // META-AUTH-VENDOR: an open auth episode (per state home): a login one is a problem (log in), a vendor one a note (no login needed)
   for (const s of [...new Map(states.map(x => [path.dirname(path.resolve(x)), x])).values()])

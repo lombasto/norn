@@ -4,11 +4,13 @@
 //   `for` answers from impact.json. testsView + testsPart read them (and the machine's per-case log) for the dash's Tests tab.
 // `run`: a run's node tests, through the machine's result cache (testcache.mjs) under policy.tests (testpolicy.mjs).
 // `output-replay` (outreplay.mjs): what trimming command logs would have saved on the project's recorded runs, and the gate; writes <state>/trim/replay.json.
+// `ci-sync` (ciwatch.mjs ciJunit): the junit artifact of the project's CI runs into the machine's case log, marked ci; the tick starts it.
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJsonS } from './fsnap.mjs';
+import { fail } from './clierr.mjs';
 import { spawn, execFileSync } from 'node:child_process';
-import { advisory, crossings } from './advisory.mjs';
+import { advisory, crossings, placeOf, placeText } from './advisory.mjs';
 import { subdirOf, inDir, projectHome } from './monorepo.mjs';
 import { suiteKind, testsFor, classify, pythonOf, IMPACT_FILE } from './testtimes.mjs';
 import { repoIndex, runCached, cacheDir, cacheDirOf, cacheLog, caseLog, casesFile, prune, recordedReads } from './testcache.mjs';
@@ -18,13 +20,15 @@ import { graphAt } from './codegraph.mjs';
 import { testsPolicy, pickInRepo, policyWords, BROWSER_SKIP_ENV } from './testpolicy.mjs';
 import { outputReplay, replayLines } from './outreplay.mjs';
 import { defaultProjectsDir } from './billing.mjs';
+import { ciJunit, junitMemoFile, CI_TTL_MS, JUNIT_ARTIFACT } from './ciwatch.mjs';
 
-export const TESTS_USAGE = 'usage: norn tests history [--points N] | check --base REF | for FILE... | index | run [FILE...] [--changed [--base REF]] [-- node flags] | output-replay [--since YYYY-MM-DD]    '
+export const TESTS_USAGE = 'usage: norn tests history [--points N] | check --base REF | for FILE... | index | run [FILE...] [--changed [--base REF]] [-- node flags] | output-replay [--since YYYY-MM-DD] | ci-sync    '
   + '[--project P | --state D] [--repo DIR] [--json]   (check = the merge-time copy-paste advisory of the changed test files (node:test or pytest), exit 0; for = the test files that cover each FILE, from impact.json; '
   + 'index = cases.json, impact.json and times.json: every test case, what each test file reaches, the median time per file; '
   + 'run = node:test files (any FILE that imports node:test, in any repo) through the machine\'s result cache under policy.tests, --changed adds the files policy.tests.mode picks for the change; exit 1 = a red; '
-  + 'output-replay = what trimming command logs would have saved on the project\'s recorded runs since a day (default 31 days back) and the S2 gate, into <state>/trim/replay.json)';
-const FLAGS = { history: ['points'], check: ['base'], for: [], index: [], run: ['changed!', 'base'], 'output-replay': ['since'] };
+  + 'output-replay = what trimming command logs would have saved on the project\'s recorded runs since a day (default 31 days back) and the S2 gate, into <state>/trim/replay.json; '
+  + 'ci-sync = the junit of the project\'s completed CI runs (main and pull requests; the workflow\'s norn-junit artifact, docs/TESTING.md) into the machine\'s case log, 3 runs per call; exit 1 = gh failed)';
+const FLAGS = { history: ['points'], check: ['base'], for: [], index: [], run: ['changed!', 'base'], 'output-replay': ['since'], 'ci-sync': [] };
 const POSITIONAL = new Set(['for', 'run']);   // for: the files to look up; run: the test files
 const fwd = s => s.split('\\').join('/');
 const TEST_GLOB = /^tests\/[^/]+\.test\.mjs$/;
@@ -120,9 +124,11 @@ const COPY_PCT = 25;
 /** texts: { file: source } of the changed test files, corpus: [{ name, text }] of the others -> a tests-copy-paste advisory per file over COPY_PCT */
 const mergeCheck = (texts, corpus, lang) => Object.entries(texts).flatMap(([file, text]) => {
   const c = copyPaste(text, corpus.filter(o => o.name !== file), { lang });
-  return c.pct > COPY_PCT ? [advisory({ phase: 'TESTS', check: 'copy-paste', key: 'tests-copy-paste', severity: 'low', surface: 'test file', path: file,
+  return c.pct > COPY_PCT ? [advisory({ phase: 'TESTS', check: 'copy-paste', key: 'tests-copy-paste', severity: 'low', surface: 'test file',
+    // the file as a whole first (its id hashes the file alone), then each clone line, then each file it copies
+    places: [placeOf(file), ...c.clones.slice(0, 10).map(x => placeOf(file, x.line, null, 'clone')), ...[...new Set(c.clones.map(x => x.with))].filter(w => w !== 'itself').map(w => placeOf(w, null, null, 'copied'))],
     why: `${c.pct}% of its tokens are in a 50-token run that is repeated (limit ${COPY_PCT}%)`, source: 'owner DIR-19 + DIR-47 (lean tests); jscpd min-tokens 50',
-    items: c.clones.slice(0, 10).map(x => ({ line: x.line, text: `same as ${x.with}` })), fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases', kind: 'drafts' } })] : [];
+    fix: { tier: 'card', action: 'fold the copies into one helper or a table of cases', kind: 'drafts' } })] : [];
 });
 
 /** o: { env, out, err, where(flags) -> { project, state } } */
@@ -130,7 +136,7 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
   const verb = argv[0], dd = verb === 'run' ? argv.indexOf('--') : -1, rest = dd >= 0 ? argv.slice(dd + 1) : [];   // run: `--` passes node flags on
   let f;
   try { if (!FLAGS[verb]) throw new Error(verb ? `unknown verb ${verb}` : 'missing verb'); f = parse(verb, (dd >= 0 ? argv.slice(0, dd) : argv).slice(1)); }
-  catch (e) { err('error: ' + e.message); err(TESTS_USAGE); return 2; }
+  catch (e) { return fail(err, e.message, TESTS_USAGE); }
   let w;
   try { w = where(f); } catch (e) { err('error: ' + e.message); return 2; }
   if (verb === 'output-replay') {   // reads the run logs + transcripts only: no repo, no test suite
@@ -139,6 +145,14 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
     writeJson(path.join(w.state, 'trim', 'replay.json'), r);
     (f.json ? [JSON.stringify(r, null, 1)] : replayLines(r)).forEach(l => out(l));
     return 0;
+  }
+  if (verb === 'ci-sync') {   // GitHub through gh only: no repo checkout, no suite
+    const p = w.project;
+    if (!p?.ci?.repo) { err('error: tests ci-sync: the project has no `ci: {repo}` in project.json - no CI to read'); return 2; }
+    const r = ciJunit({ subdir: subdirOf(p), name: p.name, ...p.ci, state: w.state, cacheDir: cacheDirOf(w.state) });
+    const line = `tests ci-sync: ${p.ci.repo} ${r.workflow ?? '?'}: ${r.read.length} run(s) read (${r.read.reduce((n, x) => n + x.rows, 0)} case rows), ${r.none.length} without a ${JUNIT_ARTIFACT} artifact, ${r.waiting} waiting${r.error ? `; ${r.error}` : ''}`;
+    (f.json ? [JSON.stringify(r, null, 1)] : [line]).forEach(l => out(l));
+    return r.error ? 1 : 0;
   }
   const dir = path.join(w.state, 'tests');
   // gap #7: a monorepo project (project.subdir; not with an explicit --repo) reads its own folder: its tests/, its history
@@ -201,7 +215,7 @@ export function testsCmd(argv, { out = console.log, err = console.error, where, 
   const list = crossings(w.state, mergeCheck(texts, corpus, suite.lang));
   writeJson(path.join(dir, 'advisories.json'), { at: new Date().toISOString(), base: f.base, head: sha(), files: changed, list });
   print(list, [`tests check: ${changed.length} changed test file(s), ${list.length} advisory finding(s) - advisory, never a merge block`,
-    ...list.map(a => `  ${a.new ? 'NEW ' : ''}${a.key} ${a.path ?? ''}: ${a.why}`)]);
+    ...list.map(a => `  ${a.new ? 'NEW ' : ''}${a.key} ${a.places.map(placeText).join(', ')}: ${a.why}`)]);
   return 0;
 }
 
@@ -271,7 +285,8 @@ async function testsRun(f, { repo, state, project, rest, out, err, env, print })
 
 /** the tick's hook, each verb detached so the Tests tab fills without anyone running it: `norn tests history` (git only, cheap) once a day
  * (not while one started in the last 30 min); `norn tests index` (node:test and pytest suites) when impact.json is not at the repo's HEAD (not while one
- * started in the last 10 min; the mark is the start time: the stamp tells a fresh map). -> the tick-log words | null */
+ * started in the last 10 min; the mark is the start time: the stamp tells a fresh map); `norn tests ci-sync` every 10 min for a project with
+ * `ci`. -> the tick-log words | null */
 export function tickTests(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
   if (!p?.file) return null;
   const start = (verb, gapMs) => {
@@ -289,6 +304,7 @@ export function tickTests(p, state, { metaCmd, spawnFn, now = Date.now() } = {})
   const head = () => { try { return git(home, ['rev-parse', '--short=12', 'HEAD']); } catch { return null; /* no git repo: no map to index */ } };
   // a node:test or pytest suite is indexed from the first tick; any other (cargo), once indexed by hand, is kept at HEAD too
   if (home && (['node:test', 'pytest'].includes(suiteKind(home)) || have)) { const h = head(); if (h && h !== have) said.push(start('index', 10 * 60e3)); }
+  if (p.ci?.repo) said.push(start('ci-sync', CI_TTL_MS));   // the CI runs' junit (ciwatch ciJunit): gh downloads, so detached like the rest
   return said.filter(Boolean).join('; ') || null;
 }
 
@@ -298,7 +314,7 @@ export function tickTests(p, state, { metaCmd, spawnFn, now = Date.now() } = {})
 const read = (state, f) => readJson(path.join(state, 'tests', f));
 /** the files the summary + a part read, for the dash to prime on fs.promises (off the sync path) */
 export const testsFiles = (state, sub = null) => [...['git-history.json', 'advisories.json', ...(['suite', 'case'].includes(sub) ? [CASES_FILE] : []), ...(['impact', 'case'].includes(sub) ? [IMPACT_FILE] : [])].map(f => path.join(state, 'tests', f)),
-  ...(['suite', 'case', 'runtime'].includes(sub) ? [casesFile(cacheDirOf(state))] : [])];
+  ...(['suite', 'case', 'runtime'].includes(sub) ? [casesFile(cacheDirOf(state)), junitMemoFile(state)] : [])];
 /** which suite the project folder holds ('node:test' | 'pytest' | false = neither; null = no project folder), off the sync path */
 export const suiteOf = project => (project?.root ? fs.promises.access(path.join(projectHome(project), 'tests')).then(() => suiteKind(projectHome(project)) ?? false, () => false) : Promise.resolve(null));
 /** the Tests tab's summary: small files only; a missing file = null (not there yet). suite = suiteOf's answer.
@@ -307,44 +323,71 @@ export function testsView(state, suite = null) {
   return { suite, git: read(state, 'git-history.json'), advisories: read(state, 'advisories.json'), commands: { history: 'norn tests history', for: 'norn tests for' } };
 }
 // SPEC dash-owner-1123 s.1: per-case times come from the machine's case log (testcache cases.jsonl), this project's rows only (a run's
-// state folder is the project's; a hand run has none) and only the ids its cases.json knows
-export const CASE_DAYS = 7, SUITE_SORTS = ['slowest', 'longest', 'file', 'newest'];
-const caseRows = (state, ids, since = 0) => { const me = path.basename(path.resolve(state)); return caseLog(cacheDirOf(state), { since }).filter(r => (!r.state || r.state === me) && ids.has(r.id)); };
+// state folder is the project's; a hand run has none) and only the ids its cases.json knows. A row with `ci` ran on a CI runner
+// (ciwatch.mjs ciJunit): another machine's speed, so every number is this machine's or the runner's, never one median of both.
+export const CASE_DAYS = 7, SUITE_SORTS = ['slowest', 'ci', 'longest', 'file', 'newest'], CI_TOP = 15;
+const caseRows = (state, ids, since = 0) => { const me = path.basename(path.resolve(state)); return caseLog(cacheDirOf(state), { since }).filter(r => (!r.state || r.state === me) && (!ids || ids.has(r.id))); };
+const local = rs => rs.filter(r => !r.ci), onCi = rs => rs.filter(r => r.ci);
+/** a case's CI rows (oldest first) -> { runs, last (ms of the newest), ok (its result), at, run (its GitHub run id), median } | null */
+const ciOf = rs => { const l = rs.at(-1); return rs.length ? { runs: rs.length, last: l.ms ?? null, ok: l.ok === true, at: l.at ?? null, run: l.ci.run ?? null, median: median(rs.map(r => r.ms)) } : null; };
+/** why a project's suite shows no time at all, in one line (the CI sync's memory, ciwatch.mjs junitMemoFile, tells which) */
+function noRunWhy(state, rowsSeen) {
+  const m = readJson(junitMemoFile(state)), runs = Object.values(m?.runs ?? {}), got = runs.filter(r => r.how === 'read');
+  if (got.length) return `no run recorded for an indexed test: ${got.length} CI run(s) gave ${got.reduce((n, r) => n + (r.rows || 0), 0)} case rows, none with an id of cases.json (${rowsSeen ? 'their file paths differ from the project folder\'s' : 'pruned from the case log'})`;
+  if (runs.length) return `no run recorded: this project's suite runs in GitHub CI and its workflow uploads no junit artifact (${runs.length} run(s) read, none with a ${JUNIT_ARTIFACT} artifact: docs/TESTING.md, Test times from CI)`;
+  if (m?.error) return `no run recorded: no test of this project ran on this machine, and reading its CI failed: ${m.error}`;
+  return 'no run recorded: no test of this project ran on this machine (norn tests run, a merge gate) and no CI run was read (project.json has no ci, or norn tests ci-sync has not run yet)';
+}
+/** the last CI run of main among this project's rows (a pull request's run is not main) -> { run, sha, branch, at, cases, ms, fails,
+ *  slow: [{ id, label, file, ms, ok }], files: [{ file, ms, cases }] } (CI_TOP each, slowest first) | null */
+function lastCiMain(rows, label) {
+  const main = rows.filter(r => r.ci && r.ci.event !== 'pull_request');
+  if (!main.length) return null;
+  const top = main.reduce((a, r) => (String(r.at) > String(a.at) ? r : a)), xs = main.filter(r => r.ci.run === top.ci.run), files = new Map();
+  for (const r of xs) { const f = files.get(r.file) ?? { file: r.file, ms: 0, cases: 0 }; f.ms += r.ms || 0; f.cases++; files.set(r.file, f); }
+  return { run: top.ci.run, sha: top.ci.sha ?? null, branch: top.ci.branch ?? null, at: top.at, cases: xs.length, ms: Math.round(xs.reduce((n, r) => n + (r.ms || 0), 0)), fails: xs.filter(r => !r.ok).length,
+    slow: [...xs].sort((a, b) => b.ms - a.ms || a.id.localeCompare(b.id)).slice(0, CI_TOP).map(r => ({ id: r.id, label: label.get(r.id) ?? r.id.slice(r.file.length + 2), file: r.file, ms: r.ms, ok: r.ok })),
+    files: [...files.values()].map(f => ({ ...f, ms: Math.round(f.ms) })).sort((a, b) => b.ms - a.ms || a.file.localeCompare(b.file)).slice(0, CI_TOP) };
+}
 const byId = rows => { const m = new Map(); for (const r of rows) m.set(r.id, [...(m.get(r.id) ?? []), r]); return m; };
 /** a test file's static reach (impact.json sources) and the sources it alone covers */
 const guardOf = (im, file) => { const xs = Object.entries(im?.sources ?? {}).filter(([, ts]) => ts.includes(file)); return { reaches: xs.map(([s]) => s), sole: xs.filter(([, ts]) => ts.length === 1).map(([s]) => s) }; };
 const areaOf = f => { const d = f.split('/').slice(0, -1); return d.slice(0, 2).join('/') || '.'; };
-const SORT = { slowest: (a, b) => (b.median ?? -1) - (a.median ?? -1), longest: (a, b) => b.lines - a.lines, file: (a, b) => a.file.localeCompare(b.file) || a.line - b.line,
+const SORT = { slowest: (a, b) => (b.median ?? -1) - (a.median ?? -1) || (b.ci?.median ?? -1) - (a.ci?.median ?? -1), ci: (a, b) => (b.ci?.median ?? -1) - (a.ci?.median ?? -1), longest: (a, b) => b.lines - a.lines, file: (a, b) => a.file.localeCompare(b.file) || a.line - b.line,
   newest: (a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')) };
 /**
  * one sub-view's part of the Tests tab -> its data. o: { picked: { files, lane, lanes } (impact: the server resolves a lane's changed
  * files), merges: the merge queue's batches (costs: per merge gate time + what it ran), limit / sort / q (suite: the cap, SUITE_SORTS, a
  * name or file filter), case (the case part's id), alerts (case: the open test alerts; one whose title starts with the id is its own) }.
- * Suite = the case list (the summary's git charts at its head); case = one case's detail; runtime = per-case medians for the outlier chart
- * (the per-run list is the server's runtimePart: run records + transcripts)
+ * Suite = the case list (the summary's git charts at its head): per case this machine's last / median / runs and `ci` (ciOf: the runner's),
+ * `none` = the one line saying why no case has a time; case = one case's detail, its runs here and in CI apart; runtime = this machine's
+ * per-case medians for the outlier chart and ci_main (lastCiMain: the slowest cases and files of the last CI run of main) (the per-run
+ * list is the server's runtimePart: run records + transcripts)
  */
 export function testsPart(state, name, { picked = null, merges = [], limit = 40, sort = 'slowest', q = '', case: id = null, alerts = [], now = Date.now() } = {}) {
   if (name === 'costs') return { merges };
   if (name === 'suite') {
     const cs = read(state, CASES_FILE);
     if (!cs) return { list: null };
-    const st = byId(caseRows(state, new Set(cs.cases.map(c => c.id)))), s = SORT[sort] ? sort : 'slowest', needle = String(q ?? '').trim().toLowerCase();
-    const all = cs.cases.map(c => { const rs = st.get(c.id) ?? []; return { ...c, last: rs.at(-1)?.ms ?? null, at: rs.at(-1)?.at ?? null, median: median(rs.map(r => r.ms)), runs: rs.length }; });
+    const mine = caseRows(state, null), ids = new Set(cs.cases.map(c => c.id)), st = byId(mine.filter(r => ids.has(r.id))), s = SORT[sort] ? sort : 'slowest', needle = String(q ?? '').trim().toLowerCase();
+    const all = cs.cases.map(c => { const rs = st.get(c.id) ?? [], h = local(rs); return { ...c, last: h.at(-1)?.ms ?? null, at: h.at(-1)?.at ?? null, median: median(h.map(r => r.ms)), runs: h.length, ci: ciOf(onCi(rs)) }; });
+    const none = all.some(c => c.runs || c.ci) ? null : noRunWhy(state, mine.some(r => r.ci));
     const hit = all.filter(c => !needle || c.name.toLowerCase().includes(needle) || c.file.toLowerCase().includes(needle)).sort((a, b) => SORT[s](a, b) || a.file.localeCompare(b.file) || a.line - b.line);
     const rows = hit.slice(0, Math.max(1, Number(limit) || 40));
-    return { list: { at: cs.at, sha: cs.sha, total: all.length, files: Object.keys(cs.files ?? {}).length, sort: s, q: needle, limit: rows.length, matched: hit.length, shown: rows.length, rows } };
+    return { list: { at: cs.at, sha: cs.sha, total: all.length, files: Object.keys(cs.files ?? {}).length, sort: s, q: needle, limit: rows.length, matched: hit.length, shown: rows.length, none, rows } };
   }
   if (name === 'case') {
     const c = read(state, CASES_FILE)?.cases.find(x => x.id === id);
     if (!c) return { case: null };
-    const rs = caseRows(state, new Set([c.id])).reverse(), ms = rs.map(r => r.ms).filter(Number.isFinite);
+    const all = caseRows(state, new Set([c.id])).reverse(), rs = local(all), ms = rs.map(r => r.ms).filter(Number.isFinite), cr = onCi(all), cms = cr.map(r => r.ms).filter(Number.isFinite);
     return { case: { ...c, runs: rs.slice(0, 20).map(({ at, run, state: s, ms: m, ok }) => ({ at, run, state: s, ms: m, ok })), median: median(ms), max: ms.length ? Math.max(...ms) : null, fails: rs.filter(r => !r.ok).length,
+      ci: cr.length ? { runs: cr.slice(0, 20).map(({ at, ms: m, ok, ci }) => ({ at, ms: m, ok, ...ci })), count: cr.length, median: median(cms), max: cms.length ? Math.max(...cms) : null, fails: cr.filter(r => !r.ok).length } : null,
       ...guardOf(read(state, IMPACT_FILE), c.file), alerts: alerts.filter(a => String(a.title ?? '').startsWith(c.id)) } };
   }
   if (name === 'runtime') {
-    const cs = read(state, CASES_FILE), label = new Map((cs?.cases ?? []).map(c => [c.id, c.name]));
-    const st = byId(caseRows(state, new Set(label.keys()), now - CASE_DAYS * 86400e3));
-    return { medians: [...st].map(([cid, rs]) => { const ms = rs.map(r => r.ms).filter(Number.isFinite); return { id: cid, label: label.get(cid), file: rs[0].file, value: median(ms), max: ms.length ? Math.max(...ms) : null, runs: rs.length }; })
+    const cs = read(state, CASES_FILE), label = new Map((cs?.cases ?? []).map(c => [c.id, c.name])), mine = caseRows(state, null);
+    const st = byId(local(mine).filter(r => label.has(r.id) && Date.parse(r.at) >= now - CASE_DAYS * 86400e3));
+    return { ci_main: lastCiMain(mine, label), medians: [...st].map(([cid, rs]) => { const ms = rs.map(r => r.ms).filter(Number.isFinite); return { id: cid, label: label.get(cid), file: rs[0].file, value: median(ms), max: ms.length ? Math.max(...ms) : null, runs: rs.length }; })
       .filter(c => Number.isFinite(c.value)).sort((a, b) => b.value - a.value || a.id.localeCompare(b.id)), case_days: CASE_DAYS };
   }
   if (name === 'impact') {

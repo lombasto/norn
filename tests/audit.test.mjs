@@ -74,7 +74,7 @@ test('auditsView: one advisory + open card per hunk; accept / decline = a decisi
   assert.equal(v.cards.length, 2);
   const c = v.cards[0];
   assert.equal(c.phase, 'P5'); assert.equal(c.key, 'audit-hunk'); assert.equal(c.severity, 'high'); assert.equal(c.fix.tier, 'card'); assert.equal(c.run, r1);
-  assert.equal(c.path, path.join(f.root, 'CLAUDE.md').replace(/\\/g, '/'));
+  assert.equal(c.places[0].file, path.join(f.root, 'CLAUDE.md').replace(/\\/g, '/'));
   assert.match(acceptText(c), new RegExp(`advisory ${c.id}.*Patch:\\n--- a/CLAUDE.md`, 's'));
   assert.equal(f.view().cards[0].id, c.id, 'the same hunk keeps its id');
   f.decide(v.cards[0].id, 'accept', '2026-11-01T11:00:00.000Z');
@@ -176,7 +176,8 @@ test('the per-file strip: one segment per paragraph, width by tokens, coloured b
   const file = { id: 'r1', path: 'C:/r/AGENTS.md', name: 'AGENTS.md', text: 'a\n\nb\n', tokens: 30, lines: 3, read_days: 30, evidence: { reads: 3, last: '2026-11-13T10:00:00.000Z', ranges: [], cites: [{ id: 'DEC-7', line: 3 }] },
     paras: [{ anchor: 'p1', line: 1, end: 1, tokens: 10, age_days: 3, read: 2, cited: [] }, { anchor: 'p2', line: 3, end: 3, tokens: 20, age_days: 45, stale: true, read: 0, cited: ['DEC-7'] }] };
   const html = renderTab('docs', { groups: [], files: 0, file: 'r1', doc: file }, {});   // META-UX-BUILD S3: the strip heads the Docs reader
-  assert.match(html, /id="ins-strip"[\s\S]*class="psg age-new" href="#ins-p1" style="flex-basis:33\.33%"[^>]*><i class="pread"><\/i><\/a><a class="psg age-old stale" href="#ins-p2"[^>]*><i class="pcite"><\/i><\/a>/);
+  // doc-findings-view S1: a segment links its paragraph's first line (every line has its own anchor)
+  assert.match(html, /id="ins-strip"[\s\S]*class="psg age-new" href="#docl-1" style="flex-basis:33\.33%"[^>]*><i class="pread"><\/i><\/a><a class="psg age-old stale" href="#docl-3"[^>]*><i class="pcite"><\/i><\/a>/);
   assert.match(html, /read 3x in 30 days[\s\S]*cited by DEC-7/);
 });
 

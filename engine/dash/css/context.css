@@ -1,4 +1,4 @@
-/* The Context page (pages/context.mjs): the summary marks, Per file's one card (chips, the named map, the table). Docs' gutter and
+/* The Context page (pages/context.mjs): the summary marks, Per file's one card (chips, the named map, the table). Docs' rows, gutter and
    finding popover (pages/docs.mjs) and the Roadmap Gantt's status labels (ui.mjs rmTime) live here too. */
 .subnum b .submark{font-size:11px;vertical-align:middle;margin-left:4px;font-family:inherit}
 .subnum.bad b{color:var(--bad)}
@@ -11,16 +11,40 @@
 /* Growth (owner list 2026-11-23 item 2): the <norn-chart> at the card's width; on a wide screen its height stays readable */
 #ins-trend norn-chart{margin:2px 0 4px}#ins-trend .tcplot{max-height:340px}
 .ctxfhead{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 12px 0}
-/* Docs: line numbers in a left gutter (Rendered: each paragraph's first line, its left edge coloured by age), a line's findings one
-   marker there; its popover floats over the text, so a paragraph keeps its normal height and spacing */
+/* Docs (doc-findings-view S1): one row per line unit, its gutter cell lists every line number it holds at the text's line height, so no
+   number hides; each number's right edge is its own line's age; a section's cells share a band (two existing tokens, the number column
+   only), the heading's number bold. A line's findings are one marker there; its popover floats over the text. */
 .md.gutter{padding-left:12px}
-.md.gutter .docpara,.md.gutter .docpara.hasfind{grid-template-columns:3.4em minmax(0,1fr);gap:10px;background:none;padding:0;border-radius:0}
-.dgut{display:flex;flex-direction:column;align-items:flex-end;gap:3px;padding:.35em 6px 0 0;border-right:1px solid var(--line);user-select:none}
-.dln{font-size:12px;line-height:1.5;color:var(--mute);font-variant-numeric:tabular-nums;border-right:3px solid transparent;padding-right:4px}
+.dunit{display:grid;grid-template-columns:3.8em minmax(0,1fr);gap:10px;line-height:22px}.dunit.focus{outline:2px solid var(--accent);outline-offset:2px}
+.dtext{min-width:0}.dtext>*{margin-top:0;margin-bottom:0}.dtext h1,.dtext h2,.dtext h3,.dtext h4{line-height:22px;margin:0}.dtext pre.code{margin:0;padding:0 14px;line-height:20px}
+.dunit.k-code .dln{line-height:20px}.dfence{display:block;background:none;color:var(--mute);padding:0}
+.dunit.dd1 .dtext{padding-left:1.5em}.dunit.dd2 .dtext{padding-left:3em}.dunit.dd3 .dtext{padding-left:4.5em}.dunit.dd4 .dtext,.dunit.dd5 .dtext,.dunit.dd6 .dtext{padding-left:6em}
+.dgut{display:flex;flex-direction:column;align-items:stretch;padding:0 6px 0 0;border-right:1px solid var(--line);user-select:none}
+.dgut.band0,.docsrc td.ln.band0{background:var(--panel)}.dgut.band1,.docsrc td.ln.band1{background:var(--soft)}
+.dl{display:flex;justify-content:flex-end;align-items:center;gap:3px}
+.dln{font-size:12px;line-height:22px;color:var(--mute);font-variant-numeric:tabular-nums;border-right:3px solid transparent;padding-right:4px}.dln.dhead{font-weight:700;color:var(--ink)}
 .dln.gage-new{border-right-color:var(--ok)}.dln.gage-mid{border-right-color:var(--warn)}.dln.gage-old{border-right-color:var(--mute)}
 .dmark{position:relative}.dmark>summary{list-style:none;cursor:pointer;min-width:24px;min-height:22px;justify-content:center}.dmark>summary::-webkit-details-marker{display:none}
 .dpop{position:absolute;z-index:6;left:0;top:26px;width:min(380px,78vw);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;box-shadow:0 6px 18px var(--shadow);font-size:13px;line-height:1.45;text-align:left;white-space:normal;color:var(--ink)}
 .dpop .dfind{margin:0 0 8px;padding-bottom:8px;border-bottom:1px solid var(--line)}.dpop .dfind:last-child{border:0;margin:0;padding:0}
 .dfix{margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.docsrc .ln{white-space:nowrap}.docsrc .ln .dmark{display:inline-block;margin-right:4px;vertical-align:top}.docsrc td.lt{width:auto}
-@media (max-width:700px){.md.gutter{padding-left:6px}.md.gutter .docpara,.md.gutter .docpara.hasfind{grid-template-columns:2.8em minmax(0,1fr);gap:6px}}
+.docsrc .ln{white-space:nowrap}.docsrc .ln .dmark{display:inline-block;margin-right:4px;vertical-align:top}.docsrc .ln .dln{line-height:inherit}.docsrc td.lt{width:auto}
+/* doc-findings-view S3: a lit finding - hover / focus (.lit, docparts lightFind) or pinned (.pin, drawn) - its rows and gutter lines take
+   its colour (--bad-bg high, --warn-bg medium, else --soft) and the row a 3 px bar: a shape and a word (the bar names it) as well as a colour */
+.dunit:is(.lit-bad,.pin-bad),.dl:is(.lit-bad,.pin-bad),.docsrc tr:is(.lit-bad,.pin-bad)>td:is(.ln,.lt){background:var(--bad-bg)}
+.dunit:is(.lit-warn,.pin-warn),.dl:is(.lit-warn,.pin-warn),.docsrc tr:is(.lit-warn,.pin-warn)>td:is(.ln,.lt){background:var(--warn-bg)}
+.dunit:is(.lit-soft,.pin-soft),.dl:is(.lit-soft,.pin-soft),.docsrc tr:is(.lit-soft,.pin-soft)>td:is(.ln,.lt){background:var(--soft)}
+.dunit:is(.lit,.pin),.docsrc tr:is(.lit,.pin)>td.ln{box-shadow:inset 3px 0 0 var(--mute)}
+.dunit:is(.lit-warn,.pin-warn),.docsrc tr:is(.lit-warn,.pin-warn)>td.ln{box-shadow:inset 3px 0 0 var(--warn)}
+.dunit:is(.lit-bad,.pin-bad),.docsrc tr:is(.lit-bad,.pin-bad)>td.ln{box-shadow:inset 3px 0 0 var(--bad)}
+/* the side column: the file's findings above Contents (a phone: above the text), each with its place chips; the pinned bar stays in view */
+.dtoc{display:flex;flex-direction:column;gap:1px}
+.dfinds{display:flex;flex-direction:column;gap:4px;margin:0 0 10px;padding:0 0 8px;border-bottom:1px solid var(--line)}
+.dfinds .dfind{padding:6px;border-radius:6px;font-size:12.5px;line-height:1.4;min-width:0;overflow-wrap:anywhere}.dfinds .dfind:is(:hover,:focus-within){background:var(--soft)}
+.dfind.pinned{background:var(--soft);box-shadow:inset 3px 0 0 var(--accent)}
+.dplaces{display:flex;flex-wrap:wrap;gap:4px;margin:3px 0}.dplace{padding:0 6px;border:1px solid var(--line);border-radius:10px;font-size:12px;font-weight:400}
+.dpinbar{position:sticky;top:var(--hdr-h,58px);z-index:3;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0 0 8px;padding:6px 10px;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--mute);border-radius:8px;box-shadow:0 2px 8px var(--shadow)}
+.dpinbar.pin-warn{border-left-color:var(--warn)}.dpinbar.pin-bad{border-left-color:var(--bad)}.dpname{min-width:0;overflow-wrap:anywhere}
+.dpsteps{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px}.dstep{min-height:32px;padding:2px 10px;border:1px solid var(--line);border-radius:6px;display:inline-flex;align-items:center}
+@media (max-width:700px){.dpin,.dplace,.dstep{min-height:44px}.dplace,.dpin{display:inline-flex;align-items:center;gap:4px}.dstep{min-width:44px;justify-content:center}}
+@media (max-width:700px){.md.gutter{padding-left:6px}.dunit{grid-template-columns:3em minmax(0,1fr);gap:6px}.dunit.dd2 .dtext,.dunit.dd3 .dtext,.dunit.dd4 .dtext,.dunit.dd5 .dtext,.dunit.dd6 .dtext{padding-left:2em}}

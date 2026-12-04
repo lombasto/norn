@@ -124,7 +124,7 @@ const closureLine = n => { const c = n.closure;
     + (n.handoff && c.followed.kind !== 'resumed' ? ` ${hoChip(n.handoff, n.id)}` : ''); };
 // look C (Q-a-117): the branch's ahead / behind main, and the verdict - the mark and its words; a ready lane's run offers Archive lane
 const aheadTd = n => `<td class="rahead" data-label="ahead / behind">${n.closure ? aheadCell(n.closure.branch) : ''}</td>`;
-const workTd = n => `<td class="rwork small" data-label="work">${n.closure ? closureCell(n.closure) : ''}${n.closure && n.lane_ready ? ` <button class="lnk" data-act="run-lane-archive" data-project="${esc(n.project)}" data-lane="${esc(n.lane)}" title="Archive lane ${esc(n.lane)}: it moves to Archived on the Lanes page (asks first; Undo on the bar that follows)">Archive lane</button>` : ''}</td>`;
+const workTd = n => `<td class="rwork small" data-label="work">${n.closure ? closureCell(n.closure) : ''}${n.closure && n.lane_acts?.includes('archive') ? ` <button class="lnk" data-act="run-lane-archive" data-project="${esc(n.project)}" data-lane="${esc(n.lane)}" title="Archive lane ${esc(n.lane)}: it moves to Archived on the Lanes page (asks first; Undo on the bar that follows)">Archive lane</button>` : ''}</td>`;
 // a live run's one line: why slow or stalled, else what it does now
 const nowLine = n => { const g = n.progress, s = paceOf(n), why = (s === 'slow' || s === 'stalled') && (g?.slow?.line ?? g?.pace?.words);
   return why ? `<div class="rline small ${PACE[s]}">${esc(why)}</div>` : g?.line ? `<div class="rline small">${esc(g.line)}</div>` : ''; };
@@ -210,7 +210,7 @@ const FOLD = 3;   // the Summary's checklist: the first 3 items, the rest behind
 const itemLi = i => `<li class="it-${esc(i.state)}"><span class="small mute">${esc(i.state === 'done' ? 'done' : i.state === 'doing' ? 'now' : i.state === 'skipped' ? 'not done' : '')}</span> ${esc(i.title)}${i.state === 'skipped' && i.evidence ? ` <span class="small">- ${esc(i.evidence)}</span>` : ''}</li>`;
 // run-closure S4: the closure's facts in the drawer's Result block (closure.mjs runClosure)
 const ON_MAIN = { yes: 'on main', no: 'not on main', gone: 'on no branch', none: 'on main', unknown: 'not checked against git' };
-const ownWords = (o, now) => o.n == null ? ON_MAIN[o.on_main] ?? o.on_main : o.n === 0 ? 'none: made no commit'
+const ownWords = (o, now) => o.n == null ? ON_MAIN[o.on_main] ?? o.on_main : o.n === 0 ? 'none of its own'
   : `${plural(o.n, 'commit')}, ${ON_MAIN[o.on_main] ?? o.on_main}${o.took?.pr ? `, taken by PR #${o.took.pr}` : o.took?.sha ? `, taken by ${o.took.sha.slice(0, 8)}` : ''}${o.took?.at ? ` ${fmtTime(o.took.at, now)}` : ''}`;
 const branchWords = b => `${b.name} · ${b.exists ? `+${b.ahead ?? '?'} / -${b.behind ?? '?'}` : 'gone'}${b.pr ? ` · PR #${b.pr.number} (${b.pr.state})` : ''}`;
 const wtWords = w => `${w.path} · ${!w.exists ? 'gone' : w.dirty == null ? 'not checked' : w.dirty ? plural(w.dirty, 'uncommitted file') : 'clean'}${w.live ? ` · used by ${w.live}` : ''}`;

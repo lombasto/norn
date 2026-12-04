@@ -1,22 +1,28 @@
 #!/usr/bin/env node
 // norn CLI (META-GENERAL-DESIGN 3.5). S1: `norn rec` - the only writer of records.jsonl.
 // State dir: --state <dir> or env META_STATE. Role: --as <role> or env META_ROLE. Run id: env META_RUN_ID.
-// Exit: 0 ok, 1 integrity / lock / refused view (`rec views`), 2 invalid input (with a usage line).
+// Exit: 0 ok, 1 integrity / lock / refused view (`rec views`), 2 invalid input (the usage, then the error as the last line) or a
+// refusal by state, role or existence (the error alone; clierr.mjs).
 import '../lib/gitprof.mjs';   // first: NORN_GIT_PROFILE=<file> counts every git call of this process (git-perf S1); unset, a no-op
 import fs from 'node:fs';
 import path from 'node:path';
 import { inScope } from '../lib/ready.mjs';
 import { fileURLToPath } from 'node:url';
+import { spawnOutside } from '../lib/jobguard.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { qShown } from '../lib/qshown.mjs';
-import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE } from '../lib/records.mjs';
+import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE, idNum, SEEN_MIN, isoSec } from '../lib/records.mjs';
+import { unanswered } from '../lib/qthread.mjs';
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
-import { readSources, runMigration, migrateMachine, MigrationError, planRunBase } from '../lib/migrate.mjs';
+import { timeServer, timeProcess } from '../lib/codetime.mjs';
+import { sessionProcess, inSession } from '../lib/codetimerun.mjs';
+import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, migratePlaces } from '../lib/migrate.mjs';
+import { storedFindings } from '../lib/advisory.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
 import { loadPlan, formatPlan } from '../lib/plan.mjs';
-import { instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../lib/instructions.mjs';
+import { measuredStanding, instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../lib/instructions.mjs';
 import { auditScope, auditPrompt, auditStamp, writeStamp, auditsDir, auditsView, AUDIT_MODEL, AUDIT_EFFORT } from '../lib/audit.mjs';
 import { FIX_LANE, fixBatch, fixPlan, fixerBrief, fixerPrompt, fixerDir, findingsFile, readRunBrief, fixerSigs, sigsFile } from '../lib/fixer.mjs';
 import { resultDir, writeResult, ResultError } from '../lib/result.mjs';
@@ -24,12 +30,12 @@ import { openCards } from '../lib/rules.mjs';
 import os from 'node:os';
 import { readyGate } from '../lib/dod.mjs';
 import { critiqueHolds, critiqueSkip, critiqueFiles, critiquePrompt, classExecutor } from '../lib/critique.mjs';
-import { hbPath, STALE_MS, startRun, stopRun, requeueRun, fillAll, fillWords, queueOf, readiness, FILL_DEFAULTS, RunRefused, RunError, laneWriter, normWt, duplicateOf, readCpu, cpuLogFile, crewLoad } from '../lib/runs.mjs';
+import { hbPath, STALE_MS, startRun, stopRun, requeueRun, stageChoice, fillAll, fillWords, fillLogFile, queueOf, readiness, FILL_DEFAULTS, RunRefused, RunError, laneWriter, normWt, duplicateOf, readCpu, cpuLogFile, crewLoad, fillOrder } from '../lib/runs.mjs';
 import { withCrew, crewState, readCrew, CrewError } from '../lib/crew.mjs';
 import { parseAfter, parseInputs, AfterError, readyWords } from '../lib/after.mjs';
 import { loadRoadmap, setCaveat, setLink, buildTree, renderTree, renderItem, renderAudit, auditOf, itemsOf, findNode, checkLinks, linkForm, planEvents, refTerm, writeRoadmapView, roadmapViewPath, RoadmapError, world, reach, refreshRoadView, laneFit } from '../lib/roadmap.mjs';
 import { stuckRefusal, readStuck, reviewBrief, replayLines } from '../lib/stuck.mjs';
-import { collisions, staleCaveats, hitLines, ahead, UNREADABLE, applyRefusal, applyNeed, needsDecision, menuOf, REMEDIES, partRefusal, narrowScope, takenBy, namesDropped, collidePolicy, pairKey, foldRefusal, replayPairs, replayLine, collideReport, reportLines } from '../lib/collide.mjs';
+import { COL_ID_RE, collisions, staleCaveats, hitLines, ahead, otherOf, UNREADABLE, applyRefusal, applyNeed, needsDecision, menuOf, REMEDIES, partRefusal, narrowScope, takenBy, namesDropped, collidePolicy, pairKey, foldRefusal, replayPairs, replayLine, collideReport, reportLines } from '../lib/collide.mjs';
 import { gatherIntents, briefIntent, casesOf, actionsOf, caseAction, caseView, historySides } from '../lib/intents.mjs';
 import { landOutcome } from '../lib/landing.mjs';
 import { proposalsOf, openStage, queueArgv, laterItem, pickDecision, renderProposals, PICKS } from '../lib/proposals.mjs';
@@ -37,7 +43,9 @@ import { scanAsks } from '../lib/runasks.mjs';
 import { lookItemsFor, lookBriefRefusal } from '../lib/look.mjs';
 import { scan, importLegacy, renderImport, adoptStart, adoptDecide, adoptApply, adoptClose, proposalOf, renderProposal, AdoptError, interviewOf, laneNameOf, readExecutor, readStart, readWait, consentLine, ANSWER_KEYS } from '../lib/adopt.mjs';
 import { providersOf, typedExe, executorInfo } from '../lib/executors.mjs';
-import { launchParts, refillOf, agentRefusal } from '../lib/launchpolicy.mjs';
+import { launchParts, refillOf, agentRefusal, profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../lib/launchpolicy.mjs';
+import { setupOf, keepUsed, setupLines, setupDecision } from '../lib/ctxsetup.mjs';
+import { insViewFile } from '../lib/guard-scan.mjs';
 import { launchArgsRefusal, modelOfferNote } from '../lib/launchargs.mjs';
 import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../lib/models.mjs';
 import { loginCommand } from '../lib/authguard.mjs';
@@ -45,7 +53,7 @@ import { presetExe } from '../lib/presets.mjs';
 import { capsMatrix, formatCapsMatrix } from '../lib/harness/index.mjs';
 import { openLimits, limitKey } from '../lib/limitgate.mjs';
 import { runProbe } from '../lib/probe.mjs';
-import { writeStatus, weeklyEstimate, accountCacheR, crTotal } from '../lib/status.mjs';
+import { writeStatus, roadItems, weeklyEstimate, accountCacheR, crTotal } from '../lib/status.mjs';
 import { weekStart, parseReset, runsTotal } from '../lib/cost.mjs';
 import { digest, tryDigest } from '../lib/digest.mjs';
 import { running } from '../lib/procs.mjs';
@@ -54,10 +62,10 @@ import { refreshBranches, projectBranches, branchLines, deleteBranch, restoreBra
 import { runClosure, unclosedWork, unclosedActs, actedOn } from '../lib/closure.mjs';
 import { renderDigest } from '../lib/views.mjs';
 import { tick, quietFlag } from '../lib/tick.mjs';
-import { POLICY_DEFAULTS, withDefaults, applySettings, floorChanges, merged, split, writeBudget, capsMissing, slopOn, syncPolicy } from '../lib/policy.mjs';
+import { POLICY_DEFAULTS, atomicWrite, withDefaults, applySettings, floorChanges, merged, split, writeBudget, capsMissing, slopOn, syncPolicy } from '../lib/policy.mjs';
 import { CLASS_LABELS } from '../lib/workclass.mjs';
 import { adapterFor, schedState, liveName, schedApply } from '../lib/sched/index.mjs';
-import { serve, refusal, order } from '../lib/mcp.mjs';
+import { serve, refusal, order, OWNER_WROTE } from '../lib/mcp.mjs';
 import { installPlan, applyPlan, FAMILIES } from '../lib/harness.mjs';
 import { writeDash, clearDash, dashRestart, DashError } from '../lib/dashlive.mjs';
 import { remoteSetup, remoteOff } from '../lib/remote.mjs';
@@ -69,7 +77,8 @@ import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdAutoMerge, lastPrUrl } f
 import { isMergeStage, isLandingStage } from '../lib/usageguard.mjs';
 import { delegateStart, delegateWait, ASK_MAX_S } from '../lib/delegate.mjs';
 import { askStart, askWait } from '../lib/ask.mjs';
-import { deliverableConfig, loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, doneTipOf, verdictOf, verdictHold, readPrs } from '../lib/deliverables.mjs';
+import { deliverableConfig, loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, doneTipOf, verdictOf, verdictHold } from '../lib/deliverables.mjs';
+import { readPrs, redPrLanes } from '../lib/prcache.mjs';
 import { tickLanes, othersShipped, foldFacts, applyFold, undoFold } from '../lib/lifecycle.mjs';
 import { makeGit } from '../lib/dlvgit.mjs';
 import { mergeQueue, formatMq, updatePass, mergeqRun, mqSummary, setBatching } from '../lib/mergeq.mjs';
@@ -81,7 +90,7 @@ import { publishHome, syncPass, syncStatus, homeIdOf, ringHome, loopOf, LOOP, do
 import { reconcile } from '../lib/reconcile.mjs';
 import { cv, cvPart, renderWindow, renderCv, writeCvView, CV_BY } from '../lib/cv.mjs';
 import { sendMail, checkMail, ackMails, listMail, formatMail, injectJson, mailRole, hookWatchdog, clearFlag, qualify, CHECKIN_TAKE_MIN } from '../lib/mail.mjs';
-import { mailWait } from '../lib/mailwait.mjs';
+import { waitCmd, WAKE_KINDS } from '../lib/wake.mjs';
 import { ctxOrder, ctxLimits, ctxRole, specPolicy } from '../lib/ctxlimit.mjs';
 import { unstatedItems } from '../lib/progress.mjs';
 import { priceBrief, priceLine } from '../lib/readprice.mjs';
@@ -92,7 +101,7 @@ import { ClaimsError, fedOf } from '../lib/claimsref.mjs';
 import { syncCut, cutLines } from '../lib/synccut.mjs';
 import { localClaims, listClaims, allowPair, releaseWork, takeWork, observeClaims, readSync, updateSync, writeSync } from '../lib/claims.mjs';
 import { guardScan, guardWatch, openGuards, formatGuard, contextSources, fileReads, GUARD_ACTIONS, SOURCES_METHOD, FILES_METHOD, M as mTok } from '../lib/guard.mjs';
-import { runTranscript, transcriptTrace } from '../lib/standing.mjs';
+import { runTranscript, transcriptTrace, contextProbe, probeTable, probeFile } from '../lib/standing.mjs';
 import { sessionTranscripts } from '../lib/readev.mjs';
 import { turnsOf, checkOf, refit, CHECK } from '../lib/tokencheck.mjs';
 import { stageSizes, verdict, sizingThresholds } from '../lib/sizing.mjs';
@@ -101,6 +110,7 @@ import { speedReport, formatSpeed } from '../lib/speed.mjs';
 import { slopCmd } from '../lib/slop/cli.mjs';
 import { testsCmd } from '../lib/testscli.mjs';
 import { codeCmd } from '../lib/codecli.mjs';
+import { fail } from '../lib/clierr.mjs';
 import { normPath, pathsWarning } from '../lib/declinks.mjs';
 import { findingLine, slopHolds, slopChecks } from '../lib/slop/host.mjs';
 import { writeWaiverFile, WAIVER_FILE } from '../lib/slop/waivers.mjs';
@@ -114,16 +124,18 @@ import { sourceQuestion, SourceError, sourceOf, openFromSource } from '../lib/qs
 import { BILLING_MODES, BILLING_NAMES, billingChanges, billingLine, isApi, usdCap } from '../lib/billing.mjs';
 import { PauseError, setPause, pauseRun, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll, pausedHandoffs } from '../lib/pause.mjs';
 import { PAUSE_MODES, pauseFiles, readPause } from '../lib/pausemode.mjs';
+import { versionLine } from '../lib/version.mjs';
 
 const USAGE = {
   'add question': 'norn rec add question --lane L --title T [--body TEXT | --body-file F] [--from-source "<file>#<section>"] [--option "key|text|cost"]... [--recommend "key|why"] [--class i..v] [--blocks a,b] [--source S] [--owner-only] [--new]    (list every real alternative - 3-4 where they exist; never trim to two, never pad with a fake one. --from-source copies every alternative the section lists, verbatim, and records the file + section; an --option next to it is marked "added by <you>". exit 3 = the lane has an open question from the same file + section: supersede that one, or --new to post it anyway)',
-  'add decision': 'norn rec add decision --lane L --question Q --choice C --why W [--cost C] [--source S] [--answers Q-n --owner-words "<owner words, verbatim>" | --not-an-answer] [--notify] [--on-runs RUN-1,RUN-2] [--paths a/b.mjs,c] [--approach-review RM-n]    (exit 3 = an owner pick on a lane with an open Q: name it with --answers, or --not-an-answer)',
+  'add decision': 'norn rec add decision --lane L --question Q --choice C --why W [--cost C] [--source S] [--answers Q-n --owner-words "<owner words, verbatim>" [--reply T] | --not-an-answer] [--notify] [--on-runs RUN-1,RUN-2] [--paths a/b.mjs,c] [--approach-review RM-n]    (exit 3 = an owner pick on a lane with an open Q: name it with --answers, or --not-an-answer; --reply T = your reply in the thread of that Q, written before the answer in the same act)',
   'add directive': 'norn rec add directive --text T --via dashboard|talk|chat [--scope a,b] [--paths a/b.mjs,c] [--expires UTC] [--new]    (owner contexts only; exit 3 = it restates an active DIR: supersede that one, or --new to create anyway)',
   'add waiver': 'norn rec add waiver --rule K2 --scope <fingerprint | path glob> --why W [--until ISO] [--q Q-n]    (owner / controller: a slop finding that may stay; a check-in only with --q, the answered Q whose ruling is the waiver)',
   'add lane': 'norn rec add lane --name N [--worktree W] [--notes F] [--branch B] [--brief-dir D] [--stage STAGE] [--round-estimate R] [--executor-hint E] [--item RM-n (links lane:N to the roadmap item)]',
   answer: 'norn rec answer Q-n --text "<owner words>" --via dashboard|chat [--choice key]  |  norn rec answer Q-n --from DEC-m (the owner words the DEC recorded; + apply)  |  norn rec answer --each "Q-50=a,Q-51=b" --text "<owner words>" --via chat',
   say: 'norn rec say Q-n --text "<owner words>" --via dashboard|chat    (the owner message on an open Q: the Q stays open, the controller replies in its thread)',
-  reply: 'norn rec reply Q-n --text T [--option "key|text|cost"]... [--recommend "key|why"] [--propose "key|ruling"]    (the controller in the thread of a Q: --option revises the whole option list, --propose = a ruling from the owner words the owner confirms with one tap; key may be empty)',
+  reply: 'norn rec reply Q-n --text T [--option "key|text|cost"]... [--recommend "key|why"] [--propose "key|ruling"]    (the controller in the thread of a Q: --option revises the whole option list, --propose = a ruling from the owner words the owner confirms with one tap; key may be empty. On an answered / applied Q: --text only, the closing note)',
+  seen: 'norn rec seen Q-n [--seq N]    (the controller / a check-in, FIRST when it takes an owner message in a thread: marks the newest waiting message (or #N) seen - the Inbox says who saw it; while the mark is fresh, policy.inbox.seen_min (10 min), a reply by another writer is refused with exit 5; your reply ends it)',
   apply: 'norn rec apply Q-n --refs DEC-n,RUN-n',
   'not-an-answer': 'norn rec not-an-answer DEC-m --q Q-n [--why W]    (the DEC is not the answer to Q-n: the digest / Inbox stop pointing at it)',
   supersede: 'norn rec supersede ID --by ID --why W',
@@ -143,17 +155,21 @@ const USAGE = {
 const COMMON = ['state', 'project', 'as'];
 const FLAGS = {
   'add question': ['lane', 'title', 'body', 'body-file', 'from-source', 'option*', 'recommend', 'class', 'blocks', 'source', 'owner-only!', 'new!'],
-  'add decision': ['lane', 'question', 'choice', 'why', 'cost', 'source', 'answers', 'owner-words', 'not-an-answer!', 'notify!', 'on-runs', 'paths', 'approach-review'],
+  'add decision': ['lane', 'question', 'choice', 'why', 'cost', 'source', 'answers', 'owner-words', 'reply', 'not-an-answer!', 'notify!', 'on-runs', 'paths', 'approach-review'],
   'add directive': ['text', 'via', 'scope', 'paths', 'expires', 'new!'],
   'add waiver': ['rule', 'scope', 'why', 'until', 'q'],
   'add lane': ['name', 'worktree', 'notes', 'branch', 'brief-dir', 'stage', 'round-estimate', 'executor-hint', 'item'],
-  answer: ['text', 'via', 'choice', 'each', 'from'], say: ['text', 'via'], reply: ['text', 'option*', 'recommend', 'propose'], apply: ['refs'], 'not-an-answer': ['q', 'why'], supersede: ['by', 'why'], withdraw: ['why'], reopen: [],
+  answer: ['text', 'via', 'choice', 'each', 'from'], say: ['text', 'via'], reply: ['text', 'option*', 'recommend', 'propose'], seen: ['seq'], apply: ['refs'], 'not-an-answer': ['q', 'why'], supersede: ['by', 'why'], withdraw: ['why'], reopen: [],
   overrule: ['text', 'rework-lane'], done: ['refs'], revoke: [], park: ['why', 'q'], unpark: [], archive: [], unarchive: [],
   list: ['open!', 'kind', 'lane', 'json!'], show: ['json!', 'full!'], views: [],
 };
-const ALL_USAGE = 'usage: norn rec <add question|add decision|add directive|add lane|add waiver|answer|say|reply|apply|not-an-answer|supersede|withdraw|reopen|overrule|done|revoke|park|unpark|archive|unarchive|list|show|views> ...';
+const ALL_USAGE = 'usage: norn rec <add question|add decision|add directive|add lane|add waiver|answer|say|reply|seen|apply|not-an-answer|supersede|withdraw|reopen|overrule|done|revoke|park|unpark|archive|unarchive|list|show|views> ...';
 
 class Usage extends Error { constructor(msg, cmd) { super(msg); this.cmd = cmd; } }
+// inbox-thread S1b: a RecordError is a refusal by state, role, existence or the current options - no fault of the command line, so the
+// error stands alone - unless records.mjs marked it a shape error (a missing or malformed value: the usage lists the flags); a RunRefused
+// (a full cap, a held lock) is a refusal too
+const shapeUsage = (e, usage) => ((e instanceof RecordError && !e.shape) || e instanceof RunRefused ? null : usage);
 
 // META-UX-BUILD S7: `rec show` without --full - a long id list (a Fix all directive holds hundreds) = its first ids + a count, a long
 // text = its head + a count; a check-in reads what the record is, never the whole list
@@ -222,7 +238,7 @@ function addData(what, f, cmd, by) {
     const body = f['body-file'] !== undefined ? fs.readFileSync(f['body-file'], 'utf8') : f.body;
     return drop({ title: f.title, lane: f.lane, body, options, recommend, class: f.class, blocks: csv(f.blocks) || [], source, origin, owner_only: f['owner-only'] ? true : undefined });
   }
-  if (what === 'decision') return drop({ lane: f.lane, question: f.question, choice: f.choice, why: f.why, cost: f.cost, source: f.source, answers: f.answers, owner_words: f['owner-words'], not_an_answer: f['not-an-answer'] ? true : undefined, notify: f.notify ? true : undefined, on_runs: csv(f['on-runs']), paths: repoCsv(f.paths), approach_review: f['approach-review'] });
+  if (what === 'decision') return drop({ lane: f.lane, question: f.question, choice: f.choice, why: f.why, cost: f.cost, source: f.source, answers: f.answers, owner_words: f['owner-words'], reply: f.reply, not_an_answer: f['not-an-answer'] ? true : undefined, notify: f.notify ? true : undefined, on_runs: csv(f['on-runs']), paths: repoCsv(f.paths), approach_review: f['approach-review'] });
   if (what === 'directive') return drop({ text: f.text, via: f.via, scope: csv(f.scope), paths: repoCsv(f.paths), expires_utc: f.expires });
   if (what === 'waiver') return drop({ rule: f.rule, scope: f.scope, why: f.why, until: f.until, q: f.q });
   if (what === 'lane') return drop({ name: f.name, worktree: f.worktree, notes: f.notes, branch: f.branch, brief_dir: f['brief-dir'], stage: f.stage, round_estimate: f['round-estimate'], executor_hint: f['executor-hint'] });
@@ -238,6 +254,7 @@ function eventData(ev, f, by) {
       if (f.propose !== undefined) { const i = f.propose.indexOf('|'); if (i < 0) throw new Usage('--propose must be "key|ruling" (key may be empty)', 'reply'); propose = drop({ key: f.propose.slice(0, i).trim() || undefined, text: f.propose.slice(i + 1).trim() }); }
       return drop({ text: f.text, options: f.option ? optionsOf(f, 'reply') : undefined, recommend: recommendOf(f, 'reply', by), propose });
     }
+    case 'seen': return drop({ seq: f.seq === undefined ? undefined : Number(f.seq) });
     case 'not-an-answer': return drop({ q: f.q, why: f.why });
     case 'apply': case 'done': return drop({ refs: csv(f.refs) });
     case 'supersede': return drop({ by: f.by, why: f.why });
@@ -282,16 +299,26 @@ function answerEach(state, f, pos, by, vpaths, out, err) {
   return 0;
 }
 
-const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]';
+const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]';
 function migrateCmd(argv, env, out, err) {
   const f = {};
   try {
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i], name = a.replace(/^--/, '');
-      if (name === 'dry-run' || name === 'run-base') { f[name] = true; continue; }
+      if (name === 'dry-run' || name === 'run-base' || name === 'places') { f[name] = true; continue; }
       if (!a.startsWith('--') || !['src', 'decisions', 'state', 'budget-out', 'project-out', 'project', 'now', 'machine'].includes(name)) throw new MigrationError(`unknown argument ${a}`);
       if (i + 1 >= argv.length) throw new MigrationError(`${a} needs a value`);
       f[name] = argv[++i];
+    }
+    if (f.places) {   // doc-findings-view S2: the stored findings of one project to `places` (a second run changes nothing)
+      const other = Object.keys(f).filter(k => !['places', 'dry-run', 'state'].includes(k));
+      if (other.length) throw new MigrationError(`--${other[0]} is not a --places flag`);
+      const state = f.state || env.META_STATE;
+      if (!state) throw new MigrationError('no state dir: pass --state <dir> or set META_STATE');
+      const res = migratePlaces(state, { dryRun: !!f['dry-run'] }), dry = f['dry-run'] ? ' (dry run)' : '';
+      for (const x of res) out(`${fwd(x.file)}: ${x.deleted ? 'deleted (the next scan writes it)' : `${x.changed} finding${x.changed === 1 ? '' : 's'} ${f['dry-run'] ? 'to rewrite' : 'rewritten'}`}${dry}`);
+      out(`places: ${res.reduce((n, x) => n + x.changed, 0)} finding(s) of the old form${f['dry-run'] ? ' would be' : ''} rewritten${dry}`);
+      return 0;
     }
     if (f['run-base']) {   // run-closure S3 (S1's planRunBase): the start commit of the ended runs of the last 30 days, from a recorded Done-check base only
       const other = Object.keys(f).filter(k => !['run-base', 'dry-run', 'state', 'now'].includes(k));
@@ -320,7 +347,7 @@ function migrateCmd(argv, env, out, err) {
     out(res.table.trimEnd());
     return 0;
   } catch (e) {
-    if (e instanceof MigrationError || (e instanceof RecordError && e.code === 2) || e.code === 'ENOENT') { err('error: ' + e.message); err(MIGRATE_USAGE); return 2; }
+    if (e instanceof MigrationError || (e instanceof RecordError && e.code === 2) || e.code === 'ENOENT') return fail(err, e.message, shapeUsage(e, MIGRATE_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -403,22 +430,21 @@ function setupCmd(argv, env, out, err) {
     return projectAdd(rest[1], { env, out, err });
   } catch (e) {
     if (!(e instanceof SetupError || e instanceof ConfigError)) throw e;
-    err('error: ' + e.message);
-    if ((e.code ?? 2) === 2) err('usage: ' + SETUP_USAGE[cmd]);
-    return e.code ?? 2;
+    return fail(err, e.message, (e.code ?? 2) === 2 && SETUP_USAGE[cmd], e.code ?? 2);
   }
 }
 
 // ---------- S4: norn run / norn stop / norn hook session ----------
 const RUN_USAGE = {
-  run: 'norn run --executor claude|codex-sol|codex-astra|fake|<configured typed executor name> --lane L --brief F [--parent RUN-n] [--worktree W] [--notes F] [--stage STAGE] [--round N] [--budget-min N] [--agent A] [--model M] [--effort E] [--class C (the work class stamped on the run; with no --model / --effort the run takes the model and effort of that class\'s routing row; else derived: workclass.mjs)] [--project <name | project.json> | --state D] [--locks D] [--machine F] [--budget F] [--no-tick] [--queue] [--wait (block until the run ends; exit 0 = DONE)] [--after "q:Q-n[:answered|applied],dlv:DLV-n[:merged],run:RUN-n[:done|ended|merged],dir:DIR-n[:done]"] [--inputs DLV-n,..] [--priority P0|P1|P2|P3 (default P2)] [--part-of LANE (a declared part of the item of that lane: no item collision with it)] [--item RM-n [--why W] (links the run to its roadmap item; a lane the item does not link warns, and is refused without --why when the item links other lanes)]    exit 3 = worktree held, 4 = worker cap, 6 = the brief lacks its Ready lines Scope: / Tests: / Done: (policy.dod.ready refuse) (--queue: QUEUED instead, exit 0; --after: always QUEUED, started by the fill once every condition is met, held as "needs a ruling" when one can no longer be met; exit 3 also = a second queued / running run of the same lane + stage + round)',
+  run: 'norn run --executor claude|codex-sol|codex-astra|fake|<configured typed executor name> --lane L --brief F [--parent RUN-n] [--worktree W] [--notes F] [--stage STAGE] [--round N] [--budget-min N] [--agent A] [--model M] [--effort E] [--class C (the work class stamped on the run; with no --model / --effort the run takes the model and effort of that class\'s routing row; else derived: workclass.mjs)] [--project <name | project.json> | --state D] [--locks D] [--machine F] [--budget F] [--no-tick] [--queue] [--wait (block until the run ends; exit 0 = DONE)] [--after "q:Q-n[:answered|applied],dlv:DLV-n[:merged],run:RUN-n[:done|ended|merged],dir:DIR-n[:done]"] [--inputs DLV-n,..] [--priority P0|P1|P2|P3 (default P2)] [--part-of LANE (a declared part of the item of that lane: no item collision with it)] [--plan-stage RUN-n:S<k> (this run builds stage S<k> of the plan of that planner run: the stage reads launched, whatever the brief path)] [--item RM-n [--why W] (links the run to its roadmap item; a lane the item does not link warns, and is refused without --why when the item links other lanes)]    exit 3 = worktree held, 4 = worker cap, 6 = the brief lacks its Ready lines Scope: / Tests: / Done: (policy.dod.ready refuse) (--queue: QUEUED instead, exit 0; --after: always QUEUED, started by the fill once every condition is met, held as "needs a ruling" when one can no longer be met; exit 3 also = a second queued / running run of the same lane + stage + round)',
   stop: 'norn stop RUN-n --as owner|dashboard|controller|checkin [--why W (required for checkin)] [--project project.json | --state D] [--locks D]    (a queued run is withdrawn; a check-in withdraws only a QUEUED run - a kill stays owner / controller)',
   requeue: 'norn requeue RUN-n [--after "<conditions as norn run --after> | none"] [--priority P0-P4] [--not-before ISO|none] --why W --as owner|dashboard|controller|checkin [--project project.json | --state D]    (a QUEUED run re-queued with new conditions or priority: same launch args, a flag left out keeps the old value (a MERGE / resolve stays at P1 or above); the old one withdrawn naming the new one; every queued run waiting on it rewired onto it; exit 3 = not queued)',
   hook: 'norn hook session --state D | --project project.json    (Claude Code SessionStart / SessionEnd hook; payload on stdin; always exits 0)',
 };
 // SHIP-READY minor: a misused `norn run` says the short form, never the full option list with its record-id syntax
 const RUN_SHORT = 'norn run --executor E --lane L --brief F [options]    (every option: norn run --help)';
-const RUN_FLAGS = ['executor', 'after', 'inputs', 'priority', 'parent', 'via', 'lane', 'brief', 'worktree', 'notes', 'stage', 'round', 'budget-min', 'agent', 'model', 'effort', 'class', 'project', 'state', 'locks', 'machine', 'budget', 'no-tick!', 'queue!', 'as', 'why', 'wait!', 'item', 'not-before', 'part-of'];
+const RUN_FLAGS = ['executor', 'after', 'inputs', 'priority', 'parent', 'via', 'lane', 'brief', 'worktree', 'notes', 'stage', 'round', 'budget-min', 'agent', 'model', 'effort', 'class', 'project', 'state', 'locks', 'machine', 'budget', 'no-tick!', 'queue!', 'as', 'why', 'wait!', 'item', 'not-before', 'part-of', 'plan-stage'];
+const LIST_FLAGS = ['after', 'inputs'];   // comma lists: a repeated flag adds to the list
 function runFlags(cmd, argv) {
   const flags = {}, pos = [];
   for (let i = 0; i < argv.length; i++) {
@@ -428,7 +454,8 @@ function runFlags(cmd, argv) {
     if (!s) throw new RunError(`unknown flag ${a}`);
     if (s.endsWith('!')) { flags[a.slice(2)] = true; continue; }
     if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
-    flags[a.slice(2)] = argv[++i];
+    const k = a.slice(2), v = argv[++i];
+    flags[k] = LIST_FLAGS.includes(k) && flags[k] !== undefined ? `${flags[k]},${v}` : v;   // cli-faults: every --after given counts, not the last
   }
   return { flags, pos };
 }
@@ -494,10 +521,11 @@ function briefMergeWt(flags, brief) {
   try { return briefMarker(fs.readFileSync(brief, 'utf8'))?.merge_wt || null; } catch { return null; }
 }
 // the launch spec of one run from the norn run flags (norn run, and the review / audit / fix / adopt runs the CLI starts)
-function runSpec(flags, env, { project, state, locks }) {
+function runSpec(flags, env, { project, state, locks, prev }) {
   const ex = flags.executor;
   if (!ex) throw new RunError('--executor is required');
   if (!flags.lane) throw new RunError('--lane is required');
+  if (flags['plan-stage'] !== undefined && !new RegExp(`^${NID('RUN')}:S\\d+$`).test(flags['plan-stage'])) throw new RunError(`--plan-stage ${JSON.stringify(flags['plan-stage'])}: want RUN-n:S<k> (a planner run and its stage key)`);
   const root = metaRoot(env);
   const mf = flags.machine || path.join(root, 'local', 'machine.json');
   const machine = flags.machine || fs.existsSync(mf) ? loadMachine(mf, { meta: root }) : null;
@@ -508,9 +536,13 @@ function runSpec(flags, env, { project, state, locks }) {
   if (xc.enabled === false) throw new RunError(`executor ${ex} is disabled in ${project.name}'s project.json`);
   const late = s => (s ? expandLate(s, { lane: flags.lane }) : undefined);
   // META-QUEUE-SPEC R1: the policy-derived parts (memory, profile, model / effort / agent, class table) - the fill resolves them again
-  const explicit = { model: flags.model, effort: flags.effort, agent: flags.agent, class: flags.class };
+  // RM-b-87 S10: a part not given comes from the stage's earlier run (prev: runs.stageChoice), kept as explicit so the fill never
+  // re-defaults it; a --class names its own model / effort (its routing row)
+  const taken = Object.fromEntries(['model', 'effort', 'agent'].filter(k => flags[k] === undefined && (k === 'agent' || flags.class === undefined) && prev?.data[k]).map(k => [k, prev.data[k]]));
+  const explicit = { model: flags.model ?? taken.model, effort: flags.effort ?? taken.effort, agent: flags.agent ?? taken.agent, class: flags.class };
   const claudeDir = machine?.claude?.config_dir || path.join(os.homedir(), '.claude'), wt = callerPath(flags.worktree) || late(project?.lane_defaults?.worktree);
-  const parts = launchParts({ project, budget, executor: ex, lane: flags.lane, explicit, claudeDir, worktree: wt }), prov = parts.provider;
+  const parts = launchParts({ project, budget, executor: ex, lane: flags.lane, explicit, claudeDir, worktree: wt, brief: callerPath(flags.brief) }), prov = parts.provider;
+  if (parts.refusal) throw new RunError(parts.refusal);   // context-breakdown S4: a Needs: mcp the policy does not cover
   const harnessClaude = ex === 'claude' || (prov && executorInfo(ex, prov)?.harness === 'claude');
   const noAgent = harnessClaude ? agentRefusal(parts.agent, { claudeDir, worktree: wt, project }) : null;
   if (noAgent) throw new RunError(noAgent);
@@ -524,8 +556,10 @@ function runSpec(flags, env, { project, state, locks }) {
     after: afterOf(flags.after), inputs: afterOf(flags.inputs, parseInputs), priority: flags.priority,
     caller: flags.as || env.META_ROLE,   // META-CONTROLLER C4: a check-in's run on a held lane is refused (runs.heldRefusal)
     part_of: flags['part-of'],   // lane-collide SPEC 4.4: this run is a declared part of that lane's item (no item collision with it)
+    plan_stage: flags['plan-stage'],   // b86 gap 4A: the plan stage this run builds (proposals.mjs reads it launched, a copied brief too)
     parent: flags.parent, via: flags.via, stage: flags.stage, round: flags.round === undefined ? undefined : Number(flags.round), budgetMin: flags['budget-min'] === undefined ? undefined : Number(flags['budget-min']),
     profile: parts.profile, cls: parts.cls, fromRow: parts.fromRow, workPolicy: parts.workPolicy, agent: parts.agent, model: parts.model, effort: parts.effort,
+    modelFrom: Object.keys(taken).length ? prev.id : undefined,
     exe, headless: xc.headless ? fs.readFileSync(xc.headless, 'utf8') : undefined, env: parts.env, memory: parts.memory,
     refill: refillOf({ projectFile: project?.file, budgetFile: bf, meta: root, explicit, claudeDir }),
     limit: prov ? undefined : xc.limit, writable_roots: (xc.writable_roots || []).map(late), provider: prov,
@@ -553,6 +587,15 @@ function runSpec(flags, env, { project, state, locks }) {
   if (!o.brief) throw new RunError('--brief is required');
   return o;
 }
+// RM-b-87 S10: where a queued run's model came from, in words (null = given and the same as the stage's earlier run, or the policy's
+// row / executor entry): taken from the stage's earlier run, the default with no --model, or given over a different earlier choice
+function modelWords(flags, o, prev, project) {
+  const now = `${o.model} ${o.effort}`;
+  if (flags.model === undefined && flags.class === undefined && o.modelFrom && prev.data.model) return `model: ${now} from ${o.modelFrom} (${o.stage}'s newest earlier run; no --model given)`;
+  if (flags.model === undefined && !o.fromRow?.parts.includes('model') && !project?.executors?.[o.executor]?.model) return `model: default ${now} (no --model given)`;
+  if (flags.model !== undefined && prev?.data.model && `${prev.data.model} ${prev.data.effort}` !== now) return `model: ${now} given (${o.stage}'s earlier ${prev.id} ran ${prev.data.model} ${prev.data.effort})`;
+  return null;
+}
 function runCmd(argv, env, out, err) {
   const [cmd, ...rest] = argv;
   try {
@@ -568,7 +611,7 @@ function runCmd(argv, env, out, err) {
         notBefore: nb === 'none' ? null : nb, priority: flags.priority });
       const what = [flags.after !== undefined ? `after ${flags.after}` : 'its after: kept', ...(nb ? [`not before: ${nb}`] : []), ...(flags.priority ? [`priority ${r.priority}`] : [])];
       out(`REQUEUED ${r.run} -> ${r.next} (${what.join('; ')})${r.rewired.length ? `; rewired ${r.rewired.join(', ')}` : ''}`);
-      for (const q of fillAll(state)) out(fillWords(q, path.basename(state)));   // met now = starts now (as norn run --after)
+      fillOutside(state, 'requeue', out);   // met now = starts now (as norn run --after)
       roadView(state, project, err);   // issue #87
       return 0;
     }
@@ -582,7 +625,8 @@ function runCmd(argv, env, out, err) {
       return 0;
     }
     if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
-    const o = runSpec(flags, env, { project, state, locks }), ex = o.executor;
+    const prev = flags.stage ? stageChoice(state, { lane: flags.lane, stage: flags.stage, executor: flags.executor }) : null;   // RM-b-87 S10
+    const o = runSpec(flags, env, { project, state, locks, prev }), ex = o.executor;
     // META-OOTB F-1: a lane with no worktree = ONE line naming the command that creates it (exit 2); never a guess at who makes it
     if (!flags.queue && !fs.existsSync(o.worktree)) {
       const wt = String(o.worktree).replace(/\\/g, '/');
@@ -612,10 +656,11 @@ function runCmd(argv, env, out, err) {
     if (flags.item) { if (fit) err(`warning: ${fit.warn}`); linkItem(state, flags.item, 'run:' + r.run, 'launcher', err, { why: fit?.why, project }); }
     if (r.queued) {
       out(`QUEUED ${r.run} lane ${o.lane} ${ex} ${o.model} ${o.effort} position ${r.position} (${r.why})`);
+      const ml = modelWords(flags, o, prev, project); if (ml) out(ml);   // RM-b-87 S10: a check-in / controller sees where the model came from
       const rp = readPrice(o.brief, o.worktree, handoffOf(project?.policy, o)); if (rp) out(rp.line);   // code-tokens S5: the reading list's price, never a gate
       for (const l of r.collide || []) out(l);   // lane-collide S1b: the hold's evidence and SloppaChoppa's pick (SPEC 5.2)
       for (const c of holds) out(`WAITS ${r.run} for the plan review ${c.id} (after run:${c.id}:reviewed: a clean review releases it, findings wait for the check-in's review)`);
-      if (o.after?.length) for (const q of fillAll(state)) out(fillWords(q, path.basename(state)));   // S4: met now = starts now
+      if (o.after?.length) fillOutside(state, 'run', out);   // S4: met now = starts now
       return 0;
     }
     out(`STARTED ${r.run} lane ${o.lane} ${ex}${o.model === ex ? '' : ' ' + o.model} ${o.effort} supervisor pid ${r.pid} log ${r.log}`);
@@ -641,7 +686,7 @@ function runCmd(argv, env, out, err) {
     return 0;
   } catch (e) {
     if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + (cmd === 'run' ? RUN_SHORT : RUN_USAGE[cmd] || RUN_USAGE.run)); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, cmd === 'run' ? RUN_SHORT : RUN_USAGE[cmd] || RUN_USAGE.run));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -697,6 +742,7 @@ function hookCmd(argv, env, err) {
 // ---------- S5: norn status / norn tick / norn runs / norn sched ----------
 const S5_USAGE = {
   status: 'norn status [--project <name | project.json> | --state D] [--machine F] [--budget F] [--out F]',
+  fill: 'norn fill [--project <name | project.json> | --state D] [--for <verb>:<pid>]    (fill the queue of every project on this machine now, in this process, and log its starts to <state>/fill.log. status, requeue, resume and run --after start it detached and return at once, so a kill of those commands cannot reach the runs it starts)',
   tick: 'norn tick [--project <name | project.json>] [--reason R] [--at ISO] [--dry] [--machine F] [--budget F]    (no --project = every project in machine.json; --dry = FAKE claude; --at = wait until then: the debounce tick)',
   runs: 'norn runs [--unreviewed] [--lane L] [--json] [--homes (+ the runs of the other homes of a synced project, read-only: their fetched copies, each "on <home>")] [--project <name | F> | --state D]  |  norn runs review RUN-n --refs X,Y --as checkin|controller  |  norn runs landed RUN-n --why W [--sha S] --as checkin|controller|owner    (a ruling: the work of the run counts as merged on main where git cannot see it - run:RUN-n:merged / :done conditions on its family are met)  |  norn runs drop RUN-n --why W [--refs X,Y] --as checkin|controller|owner    (a ruling: the ended run\'s work is given up - its closure reads dropped, the commits stay on its branch; refused on a live run and on one that ended DONE). The list\'s 4th column is the closure state (closure.mjs); --json carries the closure object',
   overlap: 'norn overlap [--project <name | project.json>] [--state D] [--force]    (GAP-12: fetch origin (at most every 10 min; --force now) and list each running lane overlaps with the remote branches and open PRs (gh, GitHub); policy.overlap.enabled false = off)',
@@ -704,7 +750,7 @@ const S5_USAGE = {
   digest: 'norn digest [--project F | --state D] [--json | --hook]    (NORN-WATCH S1: the level-triggered resume digest; --hook = a SessionStart hook payload; read-only)',
   sched: 'norn sched show|install|remove [--machine F]    (the machine scheduler, D13; install / remove touch the real OS scheduler)',
 };
-const S5_FLAGS = ['project', 'state', 'machine', 'budget', 'out', 'reason', 'dry!', 'force!', 'unreviewed!', 'lane', 'json!', 'refs', 'as', 'hook!', 'homes!', 'why', 'sha', 'at', 'refresh!', 'undo', 'unclosed!'];
+const S5_FLAGS = ['for', 'project', 'state', 'machine', 'budget', 'out', 'reason', 'dry!', 'force!', 'unreviewed!', 'lane', 'json!', 'refs', 'as', 'hook!', 'homes!', 'why', 'sha', 'at', 'refresh!', 'undo', 'unclosed!'];
 function s5Flags(argv) {
   const flags = {}, pos = [];
   for (let i = 0; i < argv.length; i++) {
@@ -726,6 +772,23 @@ function machineOf(flags, env) {
     budget: fs.existsSync(bf) ? JSON.parse(fs.readFileSync(bf, 'utf8').replace(/^﻿/, '')) : {} };
 }
 const projectsDirOf = (machine, env) => machine?.claude?.projects_dir || path.join(env.CLAUDE_CONFIG_DIR || path.join(env.USERPROFILE || env.HOME || '', '.claude'), 'projects');
+// outside-kills S1 (DEC-a-928): a CLI command never fills the queue in its own process tree. A check-in that killed its norn command mid-fill
+// (`timeout 40`, TaskStop: both tree kills) took the supervisors that fill had just started with it (RUN-786, RUN-825). The fill runs in a
+// detached `norn fill` outside the caller's tree and job (jobguard spawn; elsewhere its own session) and the command returns at once; a
+// fill that cannot leave the caller's job is the tick's next beat.
+function fillOutside(state, verb, out) {
+  // no state folder = nothing queued (nothing to say), and the folder is the filler's cwd: spawning there is ENOENT (PR #421 CI red, a fresh project's status)
+  if (!fs.existsSync(path.resolve(state))) return;
+  const args = [fileURLToPath(import.meta.url), 'fill', '--state', path.resolve(state), '--for', `${verb}:${process.pid}`];
+  const away = spawnOutside(process.execPath, args, { cwd: path.resolve(state), strict: !!process.env.META_JOB });
+  if (away?.refused) return out(`fill: left to the tick (${away.refused})`);
+  let pid = away?.pid;
+  if (!pid) { const c = spawn(process.execPath, args, { detached: true, stdio: 'ignore', windowsHide: true, cwd: path.resolve(state) });
+    c.once('error', e => out(`fill: norn fill did not start (${e.code || e.message}); the tick's next beat fills`)); c.unref(); pid = c.pid;
+    if (!pid) return;   // the 'error' event reports it
+  }
+  out(`fill requested: norn fill pid ${pid} (its starts: ${fillLogFile(path.resolve(state)).replace(/\\/g, '/')})`);
+}
 function s5Cmd(argv, env, out, err) {
   const [cmd, ...rest] = argv;
   try {
@@ -795,11 +858,17 @@ function s5Cmd(argv, env, out, err) {
       return Promise.all(flushes).then(() => code);
     }
     const { project, state } = where(flags, env);
+    if (cmd === 'fill') {   // outside-kills S1: the detached filler (fillOutside); nobody reads its output, so its rows also go to <state>/fill.log
+      if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
+      const log = l => { out(l); try { fs.appendFileSync(fillLogFile(state), `${new Date().toISOString()} fill pid ${process.pid}${flags.for ? ' for ' + flags.for : ''}: ${l}\n`); } catch { /* the log never fails the fill */ } };
+      for (const q of fillAll(state)) log(fillWords(q, path.basename(state)));
+      return 0;
+    }
     if (cmd === 'status') {
       if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
-      for (const q of fillAll(state)) out(fillWords(q, path.basename(state)));   // a slot a kill / lost run freed (META-GT12)
+      fillOutside(state, 'status', out);   // a slot a kill / lost run freed (META-GT12)
       const s = writeStatus({ state, project: project?.name, providers: providersOf(project), budget: m.budget, projectsDir: projectsDirOf(m.machine, env), usageJson: m.machine?.usage || {}, ci: project?.ci,
-        cacheFile: path.join(state, 'usage-cache.json'), digest: tryDigest(state, project || {}) }, flags.out || path.join(state, 'STATUS.md'));
+        cacheFile: path.join(state, 'usage-cache.json'), digest: tryDigest(state, project || {}), roadmap: roadItems(state, project || {}) }, flags.out || path.join(state, 'STATUS.md'));
       out(s.line);
       return 0;
     }
@@ -900,12 +969,12 @@ function s5Cmd(argv, env, out, err) {
       rows: branchesView({ facts, items: st0.items, dlvs, project: project?.name ?? null, home: homeOf(state)?.id ?? null }).rows };
     const clo = Object.fromEntries(items.filter(i => !i.home).map(i => [i.id, runClosure(i, cctx)]));
     if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => ({ ...i, outcome: i.end?.outcome ?? null, closure: clo[i.id] ?? null })), null, 1));
-    const pos1 = Object.fromEntries(queueOf(items.filter(i => !i.home)).map(q => [q.id, q]));
+    const pos1 = Object.fromEntries(queueOf(items.filter(i => !i.home), {}, redPrLanes(state)).map(q => [q.id, q]));
     const col3 = i => pos1[i.id] ? `#${pos1[i.id].position} not_before ${pos1[i.id].not_before ?? '-'}` : i.end?.outcome ?? '-';
     if (!flags.json) for (const i of items) out(`${i.id}  ${i.state}  ${col3(i)}  ${clo[i.id]?.state ?? '-'}  ${i.data.lane ?? '-'}  ${i.data.executor ?? i.data.kind}  ${i.data.notes ?? i.data.final ?? ''}${i.home ? `  on ${i.home}` : ''}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + S5_USAGE[cmd]); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, S5_USAGE[cmd]));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -923,7 +992,7 @@ function dashCmd(argv, env, out, err) {
     else if (a === '--open') o.open = o.open ?? true;
     else if (a === '--port' && /^\d+$/.test(argv[i + 1] || '')) o.port = Number(argv[++i]);
     else if (a === '--project' && i + 1 < argv.length) o.projects.push(argv[++i]);
-    else { err('error: unexpected ' + a); err(DASH_USAGE); return 2; }
+    else return fail(err, 'unexpected ' + a, DASH_USAGE);
   }
   const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json');
   if (!fs.existsSync(mf)) { err('error: no machine.json: run norn setup'); return 1; }
@@ -937,7 +1006,9 @@ function dashCmd(argv, env, out, err) {
   const quietFile = projects.length ? [path.join(path.dirname(projects[0].file), 'rules', 'common-rules.txt')].find(f => fs.existsSync(f)) : undefined;
   import('../dash/server.mjs').then(({ createDashboard }) => {
     const d = createDashboard({ projects, machine, budgetFile: path.join(root, 'local', 'budget.json'), quietFile, liveUsage: liveFile(root), metaRoot: root, env, registered: !o.projects.length });
-    const use = countServer({ env }); d.server.on('request', use.hit);   // RM-a-92: one code-use line per 15 minutes that served a request
+    // RM-a-92: one code-use line per 15 minutes that served a request; code-heat S1: one code-time line per 15 minutes with busy time,
+    // under the counters' rule. Neither in a profiler session (code-heat S5: the profiler alone, uncounted)
+    if (!inSession()) { const use = countServer({ env }); d.server.on('request', use.hit); timeServer({ env, counted: use.counting }); }
     const bind = machine.dash?.bind || '127.0.0.1';
     d.server.on('error', e => { err('error: ' + e.message); process.exit(1); });
     const cfgPort = machine.dash?.port ?? 8737;
@@ -950,6 +1021,10 @@ function dashCmd(argv, env, out, err) {
           process.on('exit', () => clearDash(root, process.pid));
           for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => process.exit(130));
         } catch (e) { err('warn: dashboard record not written: ' + e.message); }
+        // b86-gaps S6 (owner Q-b-92 a): a pull that changed engine code restarts this dashboard, never while a chat turn runs
+        // (busy re-reads machine.json: a project added on the page since the start counts; a read that throws = no restart that minute)
+        Promise.all([import('../lib/dashstale.mjs'), import('../lib/chat.mjs')]).then(([{ watchStale }, { readThread, turnRunning }]) =>
+          watchStale({ env, busy: () => loadMachine(mf, { meta: root }).projects.some(m => turnRunning(readThread(loadProject(m.config, { home: machine.home, meta: root }).state).items)) }), e => err('warn: no stale-code watch: ' + e.message));
       }
       out(`DASH ${url} - ${projects.length ? 'projects ' + projects.map(p => p.name).join(', ') : 'no project yet: add one on the page (or norn project new --root <repo>)'} (Ctrl+C stops)`);
       // a browser tab only for a human at a terminal, or when asked; a script / agent gets the URL alone. --no-open always wins
@@ -964,14 +1039,14 @@ function dashCmd(argv, env, out, err) {
 const REMOTE_USAGE = 'usage: norn remote setup [--apply] [--host <pc>.<tailnet>.ts.net] [--login <you>]    (checks for tailscale and prints each command + what it does; only --apply runs "tailscale serve --bg http://127.0.0.1:<dash.port>" and writes machine.json dash.remote)\n       norn remote off [--apply]    (prints, and with --apply runs, "tailscale serve --https=443 off" and sets dash.remote.enabled false)';
 function remoteCmd(argv, env, out, err) {
   const [sub, ...rest] = argv;
-  if (!['setup', 'off'].includes(sub)) { err(REMOTE_USAGE); return 2; }
+  if (!['setup', 'off'].includes(sub)) return fail(err, sub ? `unknown remote subcommand ${sub}` : 'missing subcommand', REMOTE_USAGE);
   if (rest.some(a => /funnel/i.test(a))) { err('error: Tailscale Funnel puts the dashboard on the public internet - refused (a page that starts agents on this PC stays inside your own tailnet)'); return 2; }
   const o = { apply: false, host: null, login: null };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (a === '--apply') o.apply = true;
     else if (sub === 'setup' && (a === '--host' || a === '--login') && rest[i + 1]) o[a.slice(2)] = rest[++i];
-    else { err('error: unexpected ' + a); err(REMOTE_USAGE); return 2; }
+    else return fail(err, 'unexpected ' + a, REMOTE_USAGE);
   }
   const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json');
   if (!fs.existsSync(mf)) { err('error: no machine.json: run norn setup'); return 1; }
@@ -981,7 +1056,7 @@ function remoteCmd(argv, env, out, err) {
 }
 // keep = `norn dash --background`: the recorded dashboard answering stays; else it starts as restart starts it (detached, hidden)
 function dashRestartCmd(argv, env, out, err, { keep = false } = {}) {
-  if (argv.length) { err('error: unexpected ' + argv[0]); err(DASH_USAGE); return 2; }
+  if (argv.length) return fail(err, 'unexpected ' + argv[0], DASH_USAGE);
   const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json');
   if (!fs.existsSync(mf)) { err('error: no machine.json: run norn setup'); return 1; }
   let machine;
@@ -996,7 +1071,7 @@ function dashRestartCmd(argv, env, out, err, { keep = false } = {}) {
 }
 function smokeCmd(argv, env, out, err) {
   const bad = argv.find(a => !['--keep', '--update-goldens'].includes(a));
-  if (bad) { err('error: unexpected ' + bad); err('usage: norn smoke [--keep] [--update-goldens]'); return 2; }
+  if (bad) return fail(err, 'unexpected ' + bad, 'norn smoke [--keep] [--update-goldens]');
   import('../lib/smoke.mjs').then(({ smoke }) => smoke({ out, err, keep: argv.includes('--keep'), update: argv.includes('--update-goldens') }))
     .then(c => { process.exitCode = c; }, e => { err(e.stack); process.exitCode = 1; });
   return undefined;
@@ -1028,7 +1103,7 @@ function billingCmd(argv, env, out, err) {
     if (isApi(B) && usdCap(B) === null) out('note: no daily $ cap - only the worker cap limits spend (norn billing api --usd-per-day N)');
     return 0;
   } catch (e) {
-    if (e instanceof Usage || e instanceof ConfigError) { err('error: ' + e.message); err(BILLING_USAGE); return 2; }
+    if (e instanceof Usage || e instanceof ConfigError) return fail(err, e.message, BILLING_USAGE);
     throw e;
   }
 }
@@ -1071,7 +1146,7 @@ function calibCmd(argv, env, out, err) {
     out(`estimated weekly now ~${est.weekly.toFixed(1)} % (${est.inWeek ? `calib ${pct} %` : 'new week: base 0 %'})`);
     return 0;
   } catch (e) {
-    if (e instanceof Usage || e instanceof ConfigError) { err('error: ' + e.message); err(CALIB_USAGE); return 2; }
+    if (e instanceof Usage || e instanceof ConfigError) return fail(err, e.message, CALIB_USAGE);
     throw e;
   }
 }
@@ -1094,10 +1169,10 @@ function notifyCmd(argv, env, out, err) {
         else if (r.batched && !r.flushed) out('notify: batched (fyi) - leaves in the next FYI digest notice');
         else out((r.sent ? `notify: sent via ${r.backend}` : 'notify: backend none (machine.json has no notify opt-in) - recorded, nothing sent') + (r.flushed ? ` (digest of ${r.flushed} FYI)` : ''));
         process.exitCode = 0; },
-        e => { err('error: ' + e.message); if ((e.code ?? 1) === 2) err(NOTIFY_USAGE); process.exitCode = e.code ?? 1; });
+        e => { process.exitCode = fail(err, e.message, (e.code ?? 1) === 2 && NOTIFY_USAGE, e.code ?? 1); });
     return undefined;
   } catch (e) {
-    if (e instanceof Usage || e instanceof ConfigError) { err('error: ' + e.message); err(NOTIFY_USAGE); return 2; }
+    if (e instanceof Usage || e instanceof ConfigError) return fail(err, e.message, NOTIFY_USAGE);
     throw e;
   }
 }
@@ -1128,8 +1203,8 @@ function mergeBriefCmd(argv, env, out, err) {
     out(`merge-brief -> ${fwd(path.resolve(f.out))} (${f.sha ? `staged ${f.sha.slice(0, 7)}, lane worktree untouched; ` : ''}shots ${f.ui ? shotsMode(p) : 'none: no UI change'})`);
     return 0;
   } catch (e) {
-    err('error: ' + e.message); err(MERGE_USAGE);
-    return e instanceof Usage || e instanceof ConfigError ? 2 : 1;
+    const c = e instanceof Usage || e instanceof ConfigError ? 2 : 1;
+    return fail(err, e.message, c === 2 && MERGE_USAGE, c);   // a failed merge (exit 1) is no fault of the command line
   }
 }
 
@@ -1150,8 +1225,8 @@ function mergeLandCmd(argv, env, out, err) {
     for (const r of rs) out(prLine(r));
     return rs.every(r => r.status !== 'refused') ? LAND_EXIT.opened : LAND_EXIT.refused;
   } catch (e) {
-    err('error: ' + e.message); err(LAND_USAGE);
-    return e instanceof Usage || e instanceof ConfigError ? 2 : 1;
+    const c = e instanceof Usage || e instanceof ConfigError ? 2 : 1;
+    return fail(err, e.message, c === 2 && LAND_USAGE, c);
   }
 }
 
@@ -1186,7 +1261,7 @@ function mcpCmd(argv, env, out, err) {
     serve({ state, project, profile: f.profile, client, env, cli: main }).then(c => { process.exitCode = c; });
     return undefined;
   } catch (e) {
-    if (e instanceof Usage || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + H1_USAGE.mcp); return 2; }
+    if (e instanceof Usage || e instanceof ConfigError) return fail(err, e.message, H1_USAGE.mcp);
     throw e;
   }
 }
@@ -1201,7 +1276,7 @@ function harnessCmd(argv, env, out, err) {
     out(`${f['dry-run'] ? 'would register' : 'registered'} MCP server "${plan.name}" (${f.profile || 'controller'}) for ${plan.family}`);
     return 0;
   } catch (e) {
-    if (e instanceof Usage || !(e.status || e.code)) { err('error: ' + e.message); err('usage: ' + H1_USAGE.harness); return 2; }
+    if (e instanceof Usage || !(e.status || e.code)) return fail(err, e.message, H1_USAGE.harness);
     err('error: ' + e.message); return 1;
   }
 }
@@ -1225,7 +1300,7 @@ function executorsCmd(argv, env, out, err) {
     }
     return 0;
   } catch (e) {
-    if (e instanceof Usage || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + EXECUTORS_USAGE); return 2; }
+    if (e instanceof Usage || e instanceof ConfigError) return fail(err, e.message, EXECUTORS_USAGE);
     throw e;
   }
 }
@@ -1272,7 +1347,7 @@ function delegateCmd(argv, env, out, err) {
     return w.code;
   } catch (e) {
     if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + DELEGATE_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, DELEGATE_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -1314,7 +1389,7 @@ function askCmd(argv, env, out, err) {
     return w.code;
   } catch (e) {
     if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + ASK_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, ASK_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -1458,7 +1533,7 @@ function deliverablesCmd(argv, env, out, err) {
     }
     throw new RunError(`unknown subcommand ${sub}`);
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + DLV_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, DLV_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -1473,13 +1548,13 @@ function laneCmd(argv, env, out, err) {
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (!a.startsWith('--')) { pos.push(a); continue; }
-    if (!allowed.includes(a.slice(2)) || i + 1 >= rest.length) { err(`error: ${i + 1 >= rest.length && allowed.includes(a.slice(2)) ? `${a} needs a value` : `unknown flag ${a}`}`); err('usage: ' + usage); return 2; }
+    if (!allowed.includes(a.slice(2)) || i + 1 >= rest.length) return fail(err, i + 1 >= rest.length && allowed.includes(a.slice(2)) ? `${a} needs a value` : `unknown flag ${a}`, usage);
     f[a.slice(2)] = rest[++i];
   }
   if (sub === 'claim' || sub === 'release') return laneHold(sub, pos, f, env, out, err);
-  if (sub !== 'new' || pos.length !== 1) { err(sub !== 'new' ? `error: ${sub ? `unknown lane subcommand ${sub}` : 'missing subcommand'}` : 'error: lane new needs one lane name'); err('usage: ' + LANE_USAGE); return 2; }
+  if (sub !== 'new' || pos.length !== 1) return fail(err, sub !== 'new' ? (sub ? `unknown lane subcommand ${sub}` : 'missing subcommand') : 'lane new needs one lane name', LANE_USAGE);
   const pf = f.project || env.META_PROJECT;
-  if (!pf) { err('error: no project: pass --project <project.json>'); err('usage: ' + LANE_USAGE); return 2; }
+  if (!pf) return fail(err, 'no project: pass --project <project.json>', LANE_USAGE);
   try {
     const p = loadProject(pf), name = pos[0];
     const r = newLane(p, { name, task: f.task, by: f.as || 'owner' });
@@ -1497,9 +1572,9 @@ function laneCmd(argv, env, out, err) {
 
 // META-CONTROLLER C4 (SPEC sec. 2): norn lane claim / release - the hold as a record (the controller or the owner; never a check-in)
 function laneHold(sub, pos, f, env, out, err) {
-  if (pos.length !== 1) { err(`error: lane ${sub} needs one lane name`); err('usage: ' + LANE_HOLD_USAGE); return 2; }
+  if (pos.length !== 1) return fail(err, `lane ${sub} needs one lane name`, LANE_HOLD_USAGE);
   const min = f.min === undefined ? 30 : Number(f.min);
-  if (!(Number.isFinite(min) && min > 0 && min <= 24 * 60)) { err('error: --min must be minutes, 1..1440'); err('usage: ' + LANE_HOLD_USAGE); return 2; }
+  if (!(Number.isFinite(min) && min > 0 && min <= 24 * 60)) return fail(err, '--min must be minutes, 1..1440', LANE_HOLD_USAGE);
   try {
     const { state } = where(f, env), by = f.as || env.META_ROLE || 'owner', id = laneId(pos[0], state);
     const data = { ...(f.why ? { why: f.why } : {}), ...(f.via ? { via: f.via } : {}) };
@@ -1509,7 +1584,7 @@ function laneHold(sub, pos, f, env, out, err) {
     out(sub === 'claim' ? `${id} held by ${holdWho(h)} until ${hhmm(h.until)} (${min} min): check-ins skip it` : `${id} released: the check-ins may act on it again`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + LANE_HOLD_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, LANE_HOLD_USAGE);
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -1539,6 +1614,7 @@ Every day:
   norn requeue                     re-queue a queued run with new conditions or priority (its dependants follow)
   norn rec                         questions, decisions, directives, lanes: the records
   norn digest                      what needs attention now (read-only)
+  norn wait                        the controller's wake: block until a run, PR, main, question, the owner or mail moves
   norn notify                      send the owner a notice
 
 Plan and land work:
@@ -1552,6 +1628,7 @@ Plan and land work:
   norn adopt                       look at a repo and draft its setup: roadmap, rules, commands, caps, a first task
   norn plan                        what happens next, and when (up next, chains, landing, forecast)
   norn instructions                every file that steers the agents: load, ~tokens, cost today, hints, the measured standing context
+                                   (turn 1 and start-up: turn 1 + the role's mandatory reads; called but dropped: what a profile drops that runs called)
                                    (suggest: ranked tightening candidates; confirm <file>#<anchor>: "still true"; apply <S-id>: the owner's tap)
   norn usage                        where the week's tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)
   norn tokens check                 the token counter's error per model against the runs' own counts; whether its weights hold
@@ -1570,7 +1647,9 @@ Machine:
   norn remote                      reach the dashboard from your phone (Tailscale Serve): setup prints, --apply runs
   norn executors                   which executors are detected (--caps)
   norn models                      the models each harness offers this login, live (refresh: ask the CLIs now)
+  norn context probe               what each launch switch takes off turn 1 on this Claude Code version (21 Haiku launches)
   norn ledger                      the git-backed ledger of the state
+  norn version                     this Norn's version, HEAD sha and commit date (also: norn --version)
 
 norn <command> --help shows its usage. norn help --all adds the in-run and plumbing commands. SETUP.md walks the first setup.`;
 // `norn help --all`: the commands agents, hooks and the scheduler call (one line each)
@@ -1599,7 +1678,7 @@ Plumbing:
 function usageOf(c) {
   const u = { rec: ALL_USAGE, migrate: MIGRATE_USAGE, ...SETUP_USAGE, ...RUN_USAGE, ...S5_USAGE, dash: DASH_USAGE, smoke: 'norn smoke [--keep] [--update-goldens]',
     calib: CALIB_USAGE, billing: BILLING_USAGE, notify: NOTIFY_USAGE, 'merge-brief': MERGE_USAGE, 'merge-land': LAND_USAGE, ...H1_USAGE, executors: EXECUTORS_USAGE, delegate: DELEGATE_USAGE, ask: ASK_USAGE,
-    eval: EVAL_USAGE, deliverables: DLV_USAGE, ready: READY_USAGE, plan: PLAN_USAGE, instructions: INS_USAGE, audit: AUDIT_USAGE, mergeq: MQ_USAGE, crew: CREW_USAGE, road: ROAD_USAGE, stuck: STUCK_USAGE, collide: COLLIDE_USAGE, proposal: PROPOSAL_USAGE, asks: ASKS_USAGE, pause: PAUSE_USAGE, resume: RESUME_USAGE, adopt: ADOPT_USAGE, init: INIT_USAGE, cv: CV_USAGE, guard: GUARD_USAGE, size: SIZE_USAGE, models: MODELS_USAGE, usage: USAGE_USAGE, mail: MAIL_USAGE, scope: SCOPE_USAGE,
+    eval: EVAL_USAGE, deliverables: DLV_USAGE, ready: READY_USAGE, plan: PLAN_USAGE, instructions: INS_USAGE, audit: AUDIT_USAGE, mergeq: MQ_USAGE, crew: CREW_USAGE, road: ROAD_USAGE, stuck: STUCK_USAGE, collide: COLLIDE_USAGE, proposal: PROPOSAL_USAGE, asks: ASKS_USAGE, pause: PAUSE_USAGE, resume: RESUME_USAGE, adopt: ADOPT_USAGE, init: INIT_USAGE, cv: CV_USAGE, guard: GUARD_USAGE, size: SIZE_USAGE, models: MODELS_USAGE, usage: USAGE_USAGE, mail: MAIL_USAGE, wait: WAIT_USAGE, scope: SCOPE_USAGE,
     claim: CLAIM_USAGE, sync: SYNC_USAGE, done: DONE_USAGE, ledger: LEDGER_USAGE, remote: REMOTE_USAGE, lane: LANE_USAGE + '\n       ' + LANE_HOLD_USAGE, shot: SHOT_USAGE }[c];
   return u && 'usage: ' + u.replace(/^usage: /, '');
 }
@@ -1627,6 +1706,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
     out(HELP); return 0;
   }
   if (usageOf(argv[0]) && (argv.includes('--help') || argv[1] === '-h')) { out(usageOf(argv[0])); return 0; }
+  if (argv[0] === 'version' || argv[0] === '--version') { out(versionLine()); return 0; }   // norn-version S1: engine/VERSION + HEAD (lib/version.mjs)
   if (argv[0] === 'deliverables') return deliverablesCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'mcp') return mcpCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'lane') return laneCmd(argv.slice(1), env, out, err);
@@ -1640,7 +1720,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
     return evalCmd(argv.slice(1), { out, err, liveStates: [...live, ...(env.META_STATE ? [env.META_STATE] : [])] });
   }
   if (['run', 'stop', 'requeue', 'hook'].includes(argv[0])) return runCmd(argv, env, out, err);
-  if (['status', 'tick', 'runs', 'sched', 'digest', 'overlap', 'branches'].includes(argv[0])) return s5Cmd(argv, env, out, err);
+  if (['status', 'fill', 'tick', 'runs', 'sched', 'digest', 'overlap', 'branches'].includes(argv[0])) return s5Cmd(argv, env, out, err);
   if (argv[0] === 'migrate') return migrateCmd(argv.slice(1), env, out, err);
   if (['setup', 'doctor', 'project', 'gen'].includes(argv[0])) return setupCmd(argv, env, out, err);
   if (argv[0] === 'dash') return dashCmd(argv.slice(1), env, out, err);
@@ -1674,11 +1754,13 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
   if (argv[0] === 'critique') return critiqueCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'mergeq') return mergeqCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'mail') return mailCmd(argv.slice(1), env, out, err);
+  if (argv[0] === 'wait') return waitCmdCli(argv.slice(1), env, out, err);
   if (argv[0] === 'scope') return scopeCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'cv') return cvCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'guard') return guardCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'size') return sizeCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'models') return modelsCmd(argv.slice(1), env, out, err);
+  if (argv[0] === 'context') return contextCmd(argv.slice(1), env, out, err);
   // slop and tests call back into where(): its ConfigError (a bad --project) is exit 2 and one error line here, never a stack trace
   const configExit = e => { if (!(e instanceof ConfigError)) throw e; err('error: ' + e.message); return 2; };
   const delegate = run => { try { const c = run(); return c instanceof Promise ? c.catch(configExit) : c; } catch (e) { return configExit(e); } };
@@ -1708,16 +1790,18 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
       if (pos.length) throw new Usage(`unexpected ${pos[0]}`, cmd);
       const kind = flags.kind && kindNamed(flags.kind);
       if (kind && !KINDS[kind]) throw new Usage(`--kind must be Q|DEC|DIR|L|RUN`, cmd);
-      const v = st(), shown = i => (i.kind === 'question' ? { shown: qShown(v, i) } : {});   // answer-pending: a question's words on this home
+      // answer-pending: a question's words on this home; inbox-thread S4: owner_wrote = its owner messages no reply has followed, marked
+      // with the controller's to-do words (mcp.mjs OWNER_WROTE) - never "waiting", which names an answer waiting for its home
+      const v = st(), shown = i => (i.kind === 'question' ? { shown: qShown(v, i), owner_wrote: unanswered(i).length } : {});
       const items = Object.values(v.items).filter(i => (!kind || i.kind === kind) && (!flags.lane || i.data.lane === flags.lane || i.id === laneId(flags.lane, state)) && (!flags.open || isOpen(i))).sort(order);
-      if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => ({ ...i, ...shown(i) })), null, 1));
-      else for (const i of items) out(`${i.id}\t${shown(i).shown?.short ?? i.state}${i.review ? ' reviewed' : ''}\t${i.data.lane ?? ''}\t${title(i)}`.replace(/\t/g, '  '));
+      if (flags.json) out(JSON.stringify(items.map(({ history, ...i }) => ({ ...i, ...shown({ ...i, history }) })), null, 1));
+      else for (const i of items) { const s = shown(i); out(`${i.id}\t${s.shown?.short ?? i.state}${s.owner_wrote ? ` - ${OWNER_WROTE}` : ''}${i.review ? ' reviewed' : ''}\t${i.data.lane ?? ''}\t${title(i)}`.replace(/\t/g, '  ')); }
       return 0;
     }
     if (cmd === 'show') {
       if (pos.length !== 1) throw new Usage('show needs one ID', cmd);
       const v = st(), it = v.items[pos[0]];
-      if (!it) throw new Usage(`${pos[0]} does not exist`, cmd);
+      if (!it) throw new RecordError(`${pos[0]} does not exist`, 2);   // a refusal by existence: no usage (S1b)
       const sh = it.kind === 'question' ? qShown(v, it) : null;   // answer-pending: answered here and waiting for its home, or refused there
       if (flags.json) out(JSON.stringify(sh ? { ...it, shown: sh } : it, null, 1));
       else {
@@ -1753,9 +1837,14 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
       if (!kind) throw new Usage(`${pos[0]} is not a record id (Q-n, DEC-n, DIR-n, L:name)`, cmd);
       ev = { kind, ev: cmd === 'not-an-answer' ? 'notanswer' : cmd, id: pos[0], by, data: eventData(cmd, flags, by) };
     }
+    if (cmd === 'seen') {   // inbox-thread S3: the newest waiting message unless --seq; the lease from this project's policy.inbox.seen_min
+      const q = st().items[ev.id], w = q?.kind === 'question' ? unanswered(q) : [];
+      if (q && !w.length && ev.data.seq === undefined) throw new RecordError(`${ev.id} is ${q.state}: no owner message waits for a reply in its thread`, 2);
+      ev.data = { seq: ev.data.seq ?? w.at(-1)?.seq, until: isoSec(new Date(Date.now() + Number(project?.policy?.inbox?.seen_min ?? SEEN_MIN) * 60000)) };
+    }
     if (flags.item) {   // META-ROADMAP S3: --item RM-n (add lane only) - checked before the lane exists
-      try { openItem(state, flags.item); } catch (x) { throw new Usage(x.message, cmd); }
-      if (!KINDS.item.events.link.roles.includes(by)) throw new Usage(`role ${by} may not link roadmap items`, cmd);
+      try { openItem(state, flags.item); } catch (x) { throw new RecordError(x.message, 2); }   // existence / state, role: refusals (S1b)
+      if (!KINDS.item.events.link.roles.includes(by)) throw new RecordError(`role ${by} may not link roadmap items`, 2);
     }
     if (cmd === 'add directive') {   // gap #5: a restatement of an active directive is refused (exit 3) unless --new; --new keeps the pair out of the digest
       const dup = dupOf(st().items, ev.data.text ?? '');
@@ -1776,13 +1865,9 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
     if (cmd === 'add decision' || cmd === 'add directive') { const w = pathsWarning(e.id, ev.data, project?.root ? projectHome(project) : process.cwd()); if (w) err(w); }   // RM-a-58: names files, states none
     return 0;
   } catch (e) {
-    if (e instanceof Usage || (e instanceof RecordError && e.code === 2)) {
-      err('error: ' + e.message);
-      err(cmd && USAGE[cmd] ? 'usage: ' + USAGE[cmd] : ALL_USAGE);
-      return 2;
-    }
+    if (e instanceof Usage || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, cmd && USAGE[cmd] || ALL_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
-    if (e.code === 'ENOENT') { err('error: ' + e.message); err(cmd && USAGE[cmd] ? 'usage: ' + USAGE[cmd] : ALL_USAGE); return 2; }
+    if (e.code === 'ENOENT') return fail(err, e.message, cmd && USAGE[cmd] || ALL_USAGE);
     throw e;
   }
 }
@@ -1848,7 +1933,7 @@ function mergeqCmd(argv, env, out, err) {
     for (const h of q.held) out(`HELD ${h.id} ${h.branch}: ${h.why}`);   // META-CATCH S2: a look item's row waits for its picture proof
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + MQ_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, MQ_USAGE);
     throw e;
   }
 }
@@ -1870,7 +1955,7 @@ function readyCmd(argv, env, out, err) {
     if (!rows.length) out('no queued run');
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + READY_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, READY_USAGE);
     throw e;
   }
 }
@@ -1894,14 +1979,15 @@ function planCmd(argv, env, out, err) {
     out(flags.json ? JSON.stringify(p, null, 1) : formatPlan(p));
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + PLAN_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, PLAN_USAGE);
     throw e;
   }
 }
 
 // ---------- META-INSTRUCTIONS R1: norn instructions - every file that steers the agents, its load, ~tokens, cost today, hints ----------
 const INS_USAGE = 'norn instructions [--json] | suggest [--json] | confirm <file>#<anchor | L<line>> [--why "..."] [--as role] | apply <S-id> [--dry-run] [--as role]'
-  + '    [--project F | --state D] [--machine F]    (the list and suggest are read-only; confirm writes a record, never the file; apply = the owner\'s tap)';
+  + '    [--project F | --state D] [--machine F]    (the list and suggest are read-only; confirm writes a record, never the file; apply = the owner\'s tap)'
+  + '    (the list shows turn 1 beside start-up = turn 1 + the mandatory reads; suggest lists dropped-but-used rows first: a profile drops what runs called)';
 function instructionsCmd(argv, env, out, err) {
   try {
     const flags = {}, pos = [];
@@ -1944,7 +2030,7 @@ function instructionsCmd(argv, env, out, err) {
     out(flags.json ? JSON.stringify(v, null, 1) : formatInstructions(v));
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError) { err('error: ' + e.message); err('usage: ' + INS_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError) return fail(err, e.message, shapeUsage(e, INS_USAGE));
     throw e;
   }
 }
@@ -1974,7 +2060,7 @@ function critiqueCmd(argv, env, out, err) {
     out(`${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} review of ${it.id} (${plan}): ${o.executor}${o.agent ? ' ' + o.agent : ''} ${o.model ?? '-'} ${o.effort ?? '-'}, read-only; findings -> ${files.findings}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) { err('error: ' + e.message); err('usage: ' + CRITIQUE_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) return fail(err, e.message, shapeUsage(e, CRITIQUE_USAGE));
     throw e;
   }
 }
@@ -2021,7 +2107,7 @@ function auditCmd(argv, env, out, err) {
     out(`${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} audit of ${project.name}: ${scope.length} steering files, read-only, ${AUDIT_MODEL} ${AUDIT_EFFORT}; report -> ${notes.replace(/\\/g, '/')}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) { err('error: ' + e.message); err('usage: ' + AUDIT_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) return fail(err, e.message, shapeUsage(e, AUDIT_USAGE));
     throw e;
   }
 }
@@ -2051,7 +2137,7 @@ function fixCmd(argv, env, out, err) {
     if (!plan.next) { out(`${id}: nothing to start (${plan.live ? `fixer run ${plan.live} is ${items[plan.live]?.state}` : d.state !== 'active' ? `the directive is ${d.state}` : plan.left.length ? `${plan.left.length} left: the tap approved ${plan.approved} run(s), all ran` : 'every finding taken'})`); return 0; }
     const ff = findingsFile(state, id);
     if (!fs.existsSync(ff)) throw new RunError(`${id}: no findings file yet (${ff.replace(/\\/g, '/')}): the dashboard writes it when it draws the guard view`);
-    const kept = new Map(readJsonFile(ff).rows.map(r => [r.id, r])), rows = plan.next.map(x => kept.get(x)).filter(Boolean);
+    const kept = new Map(storedFindings(readJsonFile(ff).rows, path.basename(ff)).map(r => [r.id, r])), rows = plan.next.map(x => kept.get(x)).filter(Boolean);
     if (!rows.length) throw new RunError(`${id}: none of the next batch's ids is in ${path.basename(ff)}`);
     const dec = items[d.data.fixall], stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
     const notes = path.join(fixerDir(state), `${id}-${stamp}.md`), brief = notes.replace(/\.md$/, '.brief.md');
@@ -2068,7 +2154,7 @@ function fixCmd(argv, env, out, err) {
     out(flags.json ? JSON.stringify(msg) : `${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} fixer of ${id}: ${rows.length} finding(s), read-only, docs class (${[o.executor, o.agent, o.model, o.effort].filter(Boolean).join(' ')}); ${msg.left} left after it; answer -> ${notes.replace(/\\/g, '/')}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) { err('error: ' + e.message); err('usage: ' + FIX_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) return fail(err, e.message, shapeUsage(e, FIX_USAGE));
     throw e;
   }
 }
@@ -2113,12 +2199,12 @@ async function doneCmd(argv, env, out, err) {
     out(`${run} ${r.outcome.toUpperCase()}${r.why ? `: ${r.why}` : ''} -> ${fwdSlash(path.join(dir, 'result.json'))}${r.handoff ? ` + ${r.handoff}` : ''}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ResultError) { err('error: ' + e.message); err('usage: ' + DONE_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ResultError) return fail(err, e.message, DONE_USAGE);
     throw e;
   }
 }
 // run-closure S5 (Q-a-118): the checklist gate of a DONE -> true = refused. A brief that declares a "## Checklist" asks for one stated
-// line per item in the run's NOTES section "Checklist" (progress.mjs statedTicks); the project's CURRENT policy.dod.checklist decides:
+// line per item in the NOTES section "Checklist" under the run's stage heading (progress.mjs statedTicks); the project's CURRENT policy.dod.checklist decides:
 // refuse = the missing numbers, no result, exit 5 (the worker adds the lines: one turn, not a resumed run) | warn = the same words, the
 // result written | off. No brief or no declared checklist = nothing to state; a NOTES file that cannot be read states nothing.
 const CHECK_MODES = ['off', 'warn', 'refuse'];
@@ -2128,7 +2214,7 @@ function doneChecklist(specFile, run, out) {
   try { mode = specPolicy(spec).dod?.checklist; } catch { /* a project file that does not load: the default holds */ }
   if (!CHECK_MODES.includes(mode)) mode = POLICY_DEFAULTS.dod.checklist;
   if (mode === 'off') return false;
-  const miss = unstatedItems(text(spec.brief), text(spec.notes));
+  const miss = unstatedItems(text(spec.brief), text(spec.notes), spec.stage);
   if (!miss.length) return false;
   const one = miss.length === 1, names = miss.map(it => `${it.n} (${it.title})`).join(', '), where = spec.notes ? fwdSlash(spec.notes) : 'your notes file';
   const words = `checklist ${one ? 'item' : 'items'} ${names} ${one ? 'has' : 'have'} no stated line in ${where}. Under \`## Checklist\` there, one line per item: \`N. done - <evidence>\` or \`N. not done - <why>\``;
@@ -2228,8 +2314,8 @@ function crewCmd(argv, env, out, err) {
     out(`${r.dec}: ${r.what}`);
     return 0;
   } catch (e) {
-    if (e instanceof CrewError) { err('error: ' + e.message); if (e.code === 2) err('usage: ' + CREW_USAGE); return e.code; }
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + CREW_USAGE); return 2; }
+    if (e instanceof CrewError) return fail(err, e.message, e.code === 2 && CREW_USAGE, e.code);
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, CREW_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -2273,7 +2359,7 @@ function pauseCmd(argv, env, out, err, { resume = false } = {}) {
       if (pos.length !== 1) throw new RunError('resume needs one RUN id, or --all');
       const r = resumeRun(state, { run: pos[0], by, priority: flags.priority || 'P0' });
       out(`RESUME ${r.run} queued as ${r.next} (${flags.priority || 'P0'})`);
-      for (const q of fillAll(state)) out(fillWords(q, path.basename(state)));
+      fillOutside(state, 'resume', out);
       return 0;
     }
     if (flags.half) {
@@ -2336,7 +2422,7 @@ function stuckCmd(argv, env, out, err) {
     out(flags.json ? JSON.stringify(f, null, 1) : Object.entries(f).map(([id, x]) => `${id} stuck since ${x.ts.slice(0, 16)}Z: ${x.why.join(', ')} (${x.words})`).join('\n') || 'no stuck item');
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + STUCK_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, STUCK_USAGE);
     throw e;
   }
 }
@@ -2362,35 +2448,38 @@ function collideCmd(argv, env, out, err) {
     if (pos.length > 1) throw new RunError(`unexpected ${pos[1]}`);
     if (!!flags.lane !== !!flags.brief) throw new RunError('--lane and --brief go together');
     const { project, state } = where(flags, env), P = project || {}, cfg = deliverableConfig(P), now = Date.now(), home = homeOf(state)?.id ?? null;
-    const g = gatherIntents({ state, repo: P.root, main: cfg.main, remote: cfg.remote, now, home }), ctx = { policy: P.policy?.collide, tracked: g.tracked, items: loadRoadmap(state).items };
+    const g = gatherIntents({ state, repo: P.root, main: cfg.main, remote: cfg.remote, now, home, order: fillOrder(state) }), ctx = { policy: P.policy?.collide, tracked: g.tracked, items: loadRoadmap(state).items };
+    // work-order W1: one intent per run, so a lane may hold several; the counts name the lanes
+    const lanesN = new Set(g.intents.map(x => x.lane)).size, lanesW = `${lanesN} open lane${lanesN === 1 ? '' : 's'}`;
     const note = x => (x.role === 'work' && x.scope === null ? [`note: ${UNREADABLE.replace(':', ` (${x.scope_why}):`)}`] : []);
     if (flags.lane) {
       const me = briefIntent({ lane: flags.lane, brief: flags.brief, item: flags.item, stage: flags.stage, role: flags.role, now, home }, g, { repo: P.root });
       const hits = collisions(me, g.intents, ctx), notes = note(me);
       if (flags.json) { out(JSON.stringify({ me, hits, notes }, null, 1)); return 0; }
       out(`lane ${me.lane}${me.stage ? `, stage ${me.stage}` : ''}: items ${me.items.join(' ') || '-'}; Scope ${me.scope === null ? '(not readable)' : me.scope.join(' ') || 'none'}`);
-      if (!hits.length) out(`no collision: ${g.intents.length} open lane${g.intents.length === 1 ? '' : 's'} checked`);
+      if (!hits.length) out(`no collision: ${lanesW} checked`);
       for (const h of hits) out(hitLines(h, me).join('\n'));
       for (const n of notes) out(n);
       return 0;
     }
-    // every pair of open lanes once, from the later side (a tie: the later name); the caveats that name a dead run; the free items
-    const pairs = g.intents.flatMap(x => collisions(x, g.intents, ctx).filter(h => { const o = g.intents.find(y => y.lane === h.other); return ahead(o, x) || (!ahead(x, o) && x.lane > o.lane); }).map(h => ({ lane: x.lane, ...h, me: x })));
+    // every pair of open runs once, from the later side (a tie: the later lane name); the caveats that name a dead run; the free items
+    const pairs = g.intents.flatMap(x => collisions(x, g.intents, ctx).filter(h => { const o = otherOf(g.intents, h); return ahead(o, x) || (!ahead(x, o) && x.lane > o.lane); })
+      .map(h => ({ lane: x.lane, run: x.run ?? null, stage: x.stage ?? null, ...h, me: x })));
     const openDlvRuns = new Set(Object.values(g.dlvs).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state)).flatMap(x => (x.history || []).map(e => e.data?.run).filter(Boolean)));
     const hbAge = id => { try { return now - fs.statSync(hbPath(state, id)).mtimeMs; } catch { return null; } };
     const stale = staleCaveats(ctx.items, { runs: g.runs, hbAge, openDlvRuns, staleMs: STALE_MS }, ctx.policy);
     const held = new Set(g.intents.flatMap(x => x.items)), free = itemsOf(buildTree({ stateDir: state, project: P, now })).filter(n => n.phase !== 'past' && !n.live?.length && !n.queued?.length && !held.has(n.id));
     if (flags.json) { out(JSON.stringify({ intents: g.intents, hits: pairs.map(({ me: _m, ...h }) => h), stale, free: free.map(n => ({ id: n.id, title: n.title })) }, null, 1)); return 0; }
     const by = s => g.intents.filter(x => x.state === s).length, counts = ['running', 'queued', 'unlanded'].map(s => by(s) && `${by(s)} ${s}`).filter(Boolean);
-    out(`collide plan ${P.name ?? path.basename(state)}: ${g.intents.length} open lane${g.intents.length === 1 ? '' : 's'}${counts.length ? ` (${counts.join(', ')})` : ''}`);
+    out(`collide plan ${P.name ?? path.basename(state)}: ${lanesW}${counts.length ? ` (${counts.join(', ')})` : ''}`);
     if (!pairs.length) out('no collision between open lanes');
-    for (const h of pairs) out(hitLines(h, h.me).map((l, i) => (i ? `  ${l}` : `${h.lane}: ${l}`)).join('\n'));
+    for (const h of pairs) out(hitLines(h, h.me, { stage: true }).map((l, i) => (i ? `  ${l}` : `${h.lane}${h.stage ? ` ${h.stage}` : ''}: ${l}`)).join('\n'));
     for (const h of stale) out(hitLines(h).join('\n'));
     for (const n of g.intents.filter(x => note(x).length)) out(`${n.lane}: ${note(n)[0]}`);
     for (const n of free) out(`Free: ${n.id} ${n.title}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + COLLIDE_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, COLLIDE_USAGE);
     if (e instanceof RunRefused || e instanceof RecordError) { err('norn collide: refused - ' + e.message); return e.code ?? 3; }
     throw e;
   }
@@ -2431,13 +2520,13 @@ function collideCase(pos, flags, env, out) {
     if (flags.for && !['checkin', 'controller', 'owner'].includes(flags.for)) throw new RunError('--for takes checkin, controller or owner');
     // --for R: the cases marked for R by their last live ask; a case nobody asked about is the check-in's (it walks the open cases)
     const asked = c => actionsOf(c).filter(a => a.action === 'ask' && !a.undone).at(-1)?.args?.role ?? 'checkin';
-    const xs = Object.values(cases).filter(c => (flags.all || c.state === 'open') && (!flags.for || asked(c) === flags.for)).sort((a, b) => Number(a.id.slice(4)) - Number(b.id.slice(4)));
+    const xs = Object.values(cases).filter(c => (flags.all || c.state === 'open') && (!flags.for || asked(c) === flags.for)).sort((a, b) => idNum(a.id) - idNum(b.id));
     if (flags.json) { out(JSON.stringify(xs.map(json), null, 1)); return 0; }
     if (!xs.length) out(flags.all ? 'no collision case' : 'no open collision case');
     for (const c of xs) out(caseLine(c));
     return 0;
   }
-  const col = /^COL-\d+$/.test(args[0] ?? '') ? cases[args[0]] : null;
+  const col = COL_ID_RE.test(args[0] ?? '') ? cases[args[0]] : null;
   if (/^COL-/.test(args[0] ?? '') && !col) throw new RunError(`no case ${args[0]}`);
   if (verb === 'show') {
     if (!col) throw new RunError('show needs COL-n');
@@ -2476,7 +2565,12 @@ function collideCase(pos, flags, env, out) {
   if (verb === 'fold') return collideFold(state, col, flags, project, out);
   refuse(applyRefusal(flags.as, verb, d.kind, d.grade, pol));
   const cfg = deliverableConfig(project || {}), g = gatherIntents({ state, repo: project?.root, main: cfg.main, remote: cfg.remote, now: Date.now(), home: homeOf(state)?.id ?? null });
-  const a = g.intents.find(x => x.lane === (verb === 'part' && flags.of ? flags.of : A)), b = g.intents.find(x => x.lane === B);
+  // work-order W1: a lane may hold several intents (one per run): a case side is its run's (a re-queue: its family's), a DONE side its
+  // deliverable's, a side that names only its lane (a new start, a ruling opened by the CLI, an other side the door did not know) the lane's
+  // newest queued or running run, else its newest unlanded work; --of names a lane
+  const newest = lane => { const of = g.intents.filter(x => x.lane === lane); return of.filter(x => ['queued', 'running'].includes(x.state)).at(-1) ?? of.filter(x => x.state === 'unlanded').at(-1); };
+  const sideOf = s => (s.dlv && g.intents.find(x => x.dlv === s.dlv)) || (s.run ? g.intents.find(x => x.family?.includes(s.run)) : s.dlv ? undefined : newest(s.lane));
+  const a = verb === 'part' && flags.of ? newest(flags.of) : sideOf(d.a), b = sideOf(d.b);
   let act, said;
   if (verb === 'wait') {
     if (!a) refuse(`lane ${A} has no open work (merged or ended): there is nothing to wait for`);
@@ -2644,7 +2738,7 @@ function asksCmd(argv, env, out, err) {
     if (!xs.length) out('nothing new to ask');
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + ASKS_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, ASKS_USAGE);
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -2697,7 +2791,7 @@ function proposalCmd(argv, env, out, err) {
     out(`${d.id} ${run} ${s.key}: ${pick}${ref ? ` -> ${ref}` : ''}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err('usage: ' + PROPOSAL_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, PROPOSAL_USAGE);
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -2832,7 +2926,7 @@ function roadCmd(argv, env, out, err) {
     view();
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof RoadmapError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + ROAD_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof RoadmapError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, ROAD_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -2931,7 +3025,7 @@ async function adoptCmd(argv, env, out, err) {
   } catch (e) {
     if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }   // META-ADOPT A2: the read's start met a full cap / a held lock
     if (e instanceof RunError || e instanceof AdoptError || e instanceof RoadmapError || e instanceof ConfigError || e instanceof LaneError || (e instanceof RecordError && e.code === 2)) {
-      err('error: ' + e.message); err('usage: ' + ADOPT_USAGE); return 2;
+      return fail(err, e.message, shapeUsage(e, ADOPT_USAGE));
     }
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
@@ -3067,7 +3161,7 @@ async function initCmd(argv, env, out, err) {
   } catch (e) {
     if (e instanceof RunRefused) { out('REFUSED: ' + e.message); return e.code; }
     if (e instanceof RunError || e instanceof AdoptError || e instanceof ConfigError || e instanceof LaneError || e instanceof SetupError || (e instanceof RecordError && e.code === 2)) {
-      err('error: ' + e.message); err('usage: ' + INIT_USAGE); return 2;
+      return fail(err, e.message, shapeUsage(e, INIT_USAGE));
     }
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
@@ -3101,7 +3195,7 @@ function usageCmd(argv, env, out, err) {
     out(flags.json ? JSON.stringify(u, null, 1) : formatUsageWeek(u));
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(USAGE_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, USAGE_USAGE);
     throw e;
   }
 }
@@ -3141,7 +3235,7 @@ function tokensCmd(argv, env, out, err) {
     }
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(TOKENS_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, TOKENS_USAGE);
     throw e;
   }
 }
@@ -3172,7 +3266,7 @@ function speedCmd(argv, env, out, err) {
     out(flags.json ? JSON.stringify(rep, null, 1) : formatSpeed(rep));
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(SPEED_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, SPEED_USAGE);
     throw e;
   }
 }
@@ -3231,7 +3325,7 @@ function guardCmd(argv, env, out, err) {
     if (flags.json) out(JSON.stringify({ ...sc, open }, null, 1)); else out(formatGuard(sc, open));
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err(GUARD_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, GUARD_USAGE));
     throw e;
   }
 }
@@ -3278,9 +3372,96 @@ function modelsCmd(argv, env, out, err) {
     }
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(MODELS_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, MODELS_USAGE);
     throw e;
   }
+}
+
+// ---------- context-breakdown S4: norn context probe - the launch switches of PLAN 4.1 measured on this PC's Claude Code ----------
+const CONTEXT_USAGE = 'usage: norn context use | setup | probe\n'
+  + '       norn context use [--role R] [--project P] [--json]    (what each role called in the window; loaded, never called)\n'
+  + '       norn context setup --role R [--keep-used] [--dry] [--as WHO] [--project P] [--json]    (the review of the Context page\'s "Review the setup": '
+  + 'the change in words, the predicted turn 1 range, what has no switch; --keep-used: Keep what the runs used; without --dry a change is saved: '
+  + 'project.json policy.launch + a "context setup" decision)\n'
+  + '       norn context probe [--cwd D] [--exe F] [--project P | --state D] [--machine F] [--json]    (21 one-word Claude Code launches on Haiku, '
+  + 'no session kept, about $0.03: what each switch of the launch policy takes off turn 1 on this CLI version; writes <state home>/context-probe.json. '
+  + '--cwd: the folder the launches start in (default the project root, else this folder); --exe: the claude CLI (default machine.json claude.exe))';
+function contextCmd(argv, env, out, err) {
+  try {
+    const flags = {}, pos = [];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (['--json', '--keep-used', '--dry'].includes(a)) { flags[a.slice(2)] = true; continue; }
+      if (!a.startsWith('--')) { pos.push(a); continue; }
+      if (!['--project', '--state', '--machine', '--exe', '--cwd', '--role', '--as'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    if (pos.length === 1 && pos[0] === 'use') return contextUse(flags, env, out);
+    if (pos.length === 1 && pos[0] === 'setup') return contextSetup(flags, env, out, err);
+    if (pos.length !== 1 || pos[0] !== 'probe') throw new RunError(pos.length ? `unexpected ${pos[pos.length - 1]}` : 'want: norn context probe | use | setup');
+    const w = where(flags, env), home = path.dirname(path.resolve(w.state)), { machine } = machineOf(flags, env);
+    const exe = flags.exe ? path.resolve(flags.exe) : machine?.claude?.exe;
+    if (!exe || !fs.existsSync(exe)) throw new RunError(`no Claude Code CLI to probe (${exe || 'machine.json names no claude.exe'}): pass --exe`);
+    const cwd = path.resolve(flags.cwd || w.project?.root || process.cwd()), emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-probe-'));
+    try {
+      const r = contextProbe(home, { exe, cwd, emptyDir, claudeDir: machine?.claude?.config_dir });
+      if (flags.json) out(JSON.stringify(r, null, 1)); else { for (const l of probeTable(r)) out(l); out(`written ${fwd(probeFile(home))}`); }
+      return r.rows.some(x => !x.skipped && (x.exit || x.turn1 == null)) ? 1 : 0;
+    } finally { fs.rmSync(emptyDir, { recursive: true, force: true }); }
+  } catch (e) {
+    if (e instanceof RunError) return fail(err, e.message, CONTEXT_USAGE, 2);
+    throw e;
+  }
+}
+
+// context-breakdown S6 (PLAN 4.3): `norn context use` (what each role called in the window, and what it loaded and never called) and
+// `norn context setup --role r [--keep-used] [--dry]` (the review the Context page's "Review the setup" gives, from the same ctxsetup
+// functions; without --dry a change is saved as the caller --as: project.json's policy.launch and one "context setup" decision, as the page)
+/** the measured items the Context page shows: the dashboard's kept view (instructions-view.json), so the command prints the page's numbers;
+ *  no view kept yet (no dashboard ran on this state): measured now from the runs' transcripts */
+function ctxMeasured(w, machine) {
+  try { const b = JSON.parse(fs.readFileSync(insViewFile(w.state), 'utf8')); if (b?.v?.measured) return { m: b.v.measured, from: `the Context view of ${b.at}` }; } catch { /* no view kept: measured now */ }
+  return { m: measuredStanding(w.project || { state: w.state }, { machine, home: machine?.home }), from: 'measured now' };
+}
+function contextUse(flags, env, out) {
+  const w = where(flags, env), { machine } = machineOf(flags, env), { m, from } = ctxMeasured(w, machine);
+  if (flags.role && !PROFILE_ROLES.includes(flags.role)) throw new RunError(`--role must be one of ${PROFILE_ROLES.join(', ')}`);
+  const roles = (flags.role ? [flags.role] : PROFILE_ROLES).filter(r => m?.items?.[r]);
+  if (flags.json) { out(JSON.stringify({ from, roles: Object.fromEntries(roles.map(r => [r, m.items[r]])) }, null, 1)); return 0; }
+  out(`from ${from}`);
+  if (!roles.length) out('no role measured in the window');
+  for (const r of roles) {
+    const x = m.items[r], n = x.use?.runs ?? 0, used = (x.items || []).filter(i => i.called_in > 0).sort((a, b) => b.called_in - a.called_in || b.calls - a.calls);
+    out(`${r}: ${x.runs} runs, ${n} ended · called ${used.length} item(s)`);
+    for (const i of used) out(`  ${i.kind} ${i.name}: called in ${i.called_in} of ${n} runs, ${i.calls} call(s) · ${i.tokens} tokens`);
+    for (const c of x.use?.cells || []) out(`  loaded, never called (${c.profile}, ${c.runs} runs): ${c.never_tokens} tokens per run · $${(c.usd_week ?? 0).toFixed(2)} / week · ${c.never.map(i => `${i.name} ${i.tokens}`).join(', ') || 'none'}`);
+  }
+  return 0;
+}
+function contextSetup(flags, env, out) {
+  const role = flags.role;
+  if (!PROFILE_ROLES.includes(role)) throw new RunError(`--role must be one of ${PROFILE_ROLES.join(', ')}`);
+  const w = where(flags, env);
+  if (!w.project?.file) throw new RunError('norn context setup needs --project: its project.json is what a save writes');
+  const { machine } = machineOf(flags, env), { m, from } = ctxMeasured(w, machine), claudeDir = machine?.claude?.config_dir;
+  const proj = JSON.parse(fs.readFileSync(w.project.file, 'utf8')), policy = proj.policy ?? {};
+  const part = m?.items?.[role] ?? null, cells = (m?.roles || []).find(r => r.key === role)?.cells ?? [];
+  const keep = flags['keep-used'] ? keepUsed({ part, policy, role }) : null;
+  if (keep?.none) { if (flags.json) out(JSON.stringify({ none: keep.none, runs: keep.runs, from })); else { out(`from ${from}`); out(keep.none); } return 1; }
+  const r = setupOf({ part, cells, policy, role, profile: profileOf(policy, role, { claudeDir }), ticks: keep });
+  let saved = null;
+  if (!flags.dry && r.changed) {
+    atomicWrite(w.project.file, JSON.stringify({ ...proj, policy: r.next }, null, 2) + '\n');
+    const sig = pol => launchSig(profileOf(pol, role, { claudeDir }), memoryOf(pol, role));
+    saved = record(w.state, setupDecision(r, { sigBefore: sig(policy), sigAfter: sig(r.next), by: flags.as || env.META_ROLE || 'owner' })).id;
+  }
+  if (flags.json) out(JSON.stringify({ ...r, next: undefined, say: setupLines(r), why: keep?.why ?? null, from, saved }, null, 1));
+  else {
+    out(`from ${from}`); for (const l of setupLines(r)) out(l); if (keep?.why) out(keep.why);
+    out(saved ? `saved ${fwd(w.project.file)} · ${saved} (Undo: Context > Review the setup)` : r.changed ? 'dry: nothing written' : 'nothing to save');
+  }
+  return 0;
 }
 
 // ---------- WORK-SIZING S1 (RM-25): norn size - the sessions of a lane stage, their size against the marks they ran under, a verdict ----------
@@ -3335,7 +3516,7 @@ function sizeCmd(argv, env, out, err) {
     out(`verdict: ${v.words}`);
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err(SIZE_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, SIZE_USAGE));
     throw e;
   }
 }
@@ -3372,7 +3553,7 @@ function cvCmd(argv, env, out, err) {
     else out(c.windows.map(w => renderWindow(w)).join('\n').trimEnd());
     return 0;
   } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError) { err('error: ' + e.message); err(CV_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, CV_USAGE);
     throw e;
   }
 }
@@ -3381,8 +3562,8 @@ function cvCmd(argv, env, out, err) {
 const SCOPE_USAGE = 'norn scope check --run RUN-n --state D    (the PreToolUse hook of a guarded run: the payload on stdin; a refusal prints the deny JSON with its reason; exit 0)';
 function scopeCmd(argv, env, out, err) {
   const f = {};
-  for (let i = 1; i < argv.length; i += 2) { const k = { '--run': 'run', '--state': 'state' }[argv[i]]; if (!k || argv[i + 1] === undefined) { err('error: unexpected ' + argv[i]); err('usage: ' + SCOPE_USAGE); return 2; } f[k] = argv[i + 1]; }
-  if (argv[0] !== 'check' || !f.state) { err('error: ' + (argv[0] !== 'check' ? 'scope needs: check' : 'check needs --state')); err('usage: ' + SCOPE_USAGE); return 2; }
+  for (let i = 1; i < argv.length; i += 2) { const k = { '--run': 'run', '--state': 'state' }[argv[i]]; if (!k || argv[i + 1] === undefined) return fail(err, 'unexpected ' + argv[i], SCOPE_USAGE); f[k] = argv[i + 1]; }
+  if (argv[0] !== 'check' || !f.state) return fail(err, argv[0] !== 'check' ? 'scope needs: check' : 'check needs --state', SCOPE_USAGE);
   // the hook's --run $META_RUN_ID: a shell that did not expand it leaves the literal - the env names the run then
   const run = f.run && RUN_ID_RE.test(f.run) ? f.run : env.META_RUN_ID;
   let payload = null;
@@ -3393,10 +3574,10 @@ function scopeCmd(argv, env, out, err) {
 }
 
 const MAIL_USAGE = 'norn mail send --to RUN-n|lane:L|role:checkin|role:controller --subject S (--body B (<= 2 KB) | --body-file F) [--urgent] [--as checkin|controller]'
-  + '  |  norn mail check [--inject] [--run RUN-n (your own run) | --to role:controller]  |  norn mail wait [--to role:controller] [--timeout-min N]  |  norn mail ack MAIL-n [MAIL-m ...]  |  norn mail list [--to X] [--open] [--json]'
+  + '  |  norn mail check [--inject] [--run RUN-n (your own run) | --to role:controller]  |  norn mail ack MAIL-n [MAIL-m ...]  |  norn mail list [--to X] [--open] [--json]'
   + '    [--project project.json | --state D]    (a run speaks as itself: META_RUN_ID; --inject = the PostToolUse hook output, always exit 0;'
-  + ' check with no --run / --to reads your own box: a run its run, else this home\'s controller; a check-in takes controller mail older than policy.mail.checkin_take_min, 15 min; wait = the controller session\'s blocking read: delivers as check does, else looks every 10 s (with the tick\'s stale fetch on a synced home) until mail comes or --timeout-min passes - not for a run or a check-in; ack takes several ids, one line each, the exit code of the first refusal)';
-const MAIL_FLAGS = ['project', 'state', 'to', 'subject', 'body', 'body-file', 'as', 'run', 'timeout-min', 'urgent!', 'inject!', 'open!', 'json!'];
+  + ' check with no --run / --to reads your own box: a run its run, else this home\'s controller; a check-in takes controller mail older than policy.mail.checkin_take_min, 15 min; the controller session waits for mail with norn wait --for mail; ack takes several ids, one line each, the exit code of the first refusal)';
+const MAIL_FLAGS = ['project', 'state', 'to', 'subject', 'body', 'body-file', 'as', 'run', 'urgent!', 'inject!', 'open!', 'json!'];
 function mailCmd(argv, env, out, err) {
   const [sub, ...rest] = argv;
   const inject = sub === 'check' && rest.includes('--inject');
@@ -3412,7 +3593,7 @@ function mailCmd(argv, env, out, err) {
       if (i + 1 >= rest.length) throw new RunError(`${a} needs a value`);
       flags[a.slice(2)] = rest[++i];
     }
-    if (!['send', 'check', 'wait', 'ack', 'list'].includes(sub)) throw new RunError(sub ? `unknown mail subcommand ${sub}` : 'missing subcommand');
+    if (!['send', 'check', 'ack', 'list'].includes(sub)) throw new RunError(sub ? `unknown mail subcommand ${sub}` : 'missing subcommand');
     if (sub === 'ack' ? !pos.length : pos.length) throw new RunError(sub === 'ack' ? 'ack needs a MAIL-n' : `unexpected ${pos[0]}`);
     if (flags.as !== undefined && !['checkin', 'controller'].includes(flags.as)) throw new RunError('--as must be checkin | controller');
     const { state, project } = where(flags, env);
@@ -3448,7 +3629,6 @@ function mailCmd(argv, env, out, err) {
       if (left.length) out(`left for the controller: ${left.map(l => `${l.id} (${l.age_min} min)`).join(', ')}`);
       return 0;
     }
-    if (sub === 'wait') return mailWait(state, { by, run, to: flags.to, timeoutMin: flags['timeout-min'], project, env, out, err });   // NORN-MAIL-WAIT (mailwait.mjs)
     if (sub === 'ack') return ackMails(state, { by, run, ids: pos, out, err });
     const rows = listMail(state, { to: flags.to, open: !!flags.open });
     if (flags.json) out(JSON.stringify(rows, null, 1));
@@ -3457,7 +3637,28 @@ function mailCmd(argv, env, out, err) {
   } catch (e) {
     // the hook never fails the tool call it follows: its errors go to stderr, exit 0
     if (inject) { err(`norn mail check --inject: ${e.message}`); return 0; }
-    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) { err('error: ' + e.message); err('usage: ' + MAIL_USAGE); return 2; }
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, MAIL_USAGE));
+    if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
+    throw e;
+  }
+}
+
+// ---------- orphan-loops S1: norn wait, the controller's one wake call (wake.mjs) ----------
+const WAIT_USAGE = `norn wait [--for ${WAKE_KINDS.join(',')}] [--timeout-min N] [--project P | --state D]    (the controller session's wake: blocks until the first event of the asked kinds (default all) - a run changes state, a PR opens / moves / merges, main moves, an owner question opens or closes, the owner writes in a question's thread, mail for this home's controller (other homes' too, as the sync brings it) - and prints one line per event that came together (mail as norn mail check prints it, delivered), exit 0. Nothing in N min: "nothing happened in N min", exit 2; policy.wake.cap_min (60) caps N. One waiter per project and home: a new one replaces the older ("replaced by pid N", exit 3); it also ends when its parent process is gone. Reads Norn's state files only. Not for a run (its hook) or a check-in (it must not block))`;
+function waitCmdCli(argv, env, out, err) {
+  try {
+    const flags = {}, FL = ['project', 'state', 'for', 'timeout-min'];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (!a.startsWith('--') || !FL.includes(a.slice(2))) throw new RunError(a.startsWith('--') ? `unknown flag ${a}` : `unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    const { state, project } = where(flags, env);
+    const r = waitCmd(state, { by: mailRole(state, env), run: env.META_RUN_ID || null, kinds: flags.for, timeoutMin: flags['timeout-min'], project, env, out, err });
+    return r instanceof Promise ? r.catch(e => { if (!(e instanceof RecordError)) throw e; err('error: ' + e.message); return e.code; }) : r;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, WAIT_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -3467,7 +3668,7 @@ function mailCmd(argv, env, out, err) {
 const CLAIM_USAGE = "norn claim list [--project P] | allow <home>/<lane> <home>/<lane> --project P [--why W] | release <lane> --project P | take <home>/<lane> --project P  [--machine F]    (work claims on the ledger remote's claims branch: list every entry, let two homes' claims overlap (owner), CAS-delete this home's own claim with its allow files, take over another home's STALE claim (owner; stale = its n unchanged for lease_s + policy.sync.stale_grace_s on this home's clock); the home id is the project's home.json)";
 function claimCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {}, pos = [];
-  const usage = msg => { err('error: ' + msg); err('usage: ' + CLAIM_USAGE); return 2; };
+  const usage = msg => fail(err, msg, CLAIM_USAGE);
   if (!['list', 'allow', 'release', 'take'].includes(sub)) return usage(sub ? `unknown claim subcommand ${sub}` : 'missing subcommand');
   for (let i = 0; i < rest.length; i++) {
     const k = { '--project': 'project', '--why': 'why', '--machine': 'machine' }[rest[i]];
@@ -3520,7 +3721,7 @@ function claimCmd(argv, env, out, err) {
 const SYNC_CUT_USAGE = 'norn sync cut --project P --home <id> [--bare] [--apply] [--machine F]    (the one cut that makes this project a home of a synced project: a dry run by default that prints every rename; --apply registers the home on the claims branch, renames the lane branches (local + origin; an open PR keeps its), rewrites the logs, renames the files keyed by id and writes home.json + ID-MAP.md. --bare: the first home, which keeps its bare ids. Pre-conditions: the project paused, no run running or queued, the lane worktrees clean)';
 function syncCutCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {};
-  const usage = msg => { err('error: ' + msg); err('usage: ' + SYNC_CUT_USAGE); return 2; };
+  const usage = msg => fail(err, msg, SYNC_CUT_USAGE);
   if (sub !== 'cut') return usage(sub ? `unknown sync subcommand ${sub}` : 'missing subcommand');
   for (let i = 0; i < rest.length; i++) {
     if (['--bare', '--apply'].includes(rest[i])) { f[rest[i].slice(2)] = true; continue; }
@@ -3546,7 +3747,7 @@ function syncCutCmd(argv, env, out, err) {
 const SYNC_JOIN_USAGE = 'norn sync join --home <id> --ledger <remote> [--doorbell-topic t] [--i-checked-private] [--machine F]    (this machine joins the synced projects of the ledger remote as home <id>, in order: check access, check the ledger repo is private (a public one is refused; when gh cannot say, --i-checked-private), register the home, write machine.json ledger { remote, home_id, doorbell.topic }, cut each local project the ledger names (the dry run shown, then applied; a project not paused is paused for the cut and resumed at the end), the first publish + fetch, then print the collaborator step for the ledger owner. A taken id is refused; a re-join is a no-op)';
 function syncJoinCmd(argv, env, out, err) {
   const f = {}, rest = argv.slice(1);
-  const usage = msg => { err('error: ' + msg); err('usage: ' + SYNC_JOIN_USAGE); return 2; };
+  const usage = msg => fail(err, msg, SYNC_JOIN_USAGE);
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--i-checked-private') { f.checked = true; continue; }
     const k = { '--home': 'home', '--ledger': 'ledger', '--doorbell-topic': 'topic', '--machine': 'machine' }[rest[i]];
@@ -3578,10 +3779,10 @@ function syncCmd(argv, env, out, err) {
     if (sub === 'reconcile' && rest[i] === '--dry-run') { f.dry = true; continue; }
     if (sub === 'reconcile' && rest[i] === '--as' && rest[i + 1] !== undefined) { f.as = rest[++i]; continue; }
     if (sub === 'status' && rest[i] === '--json') { f.json = true; continue; }
-    if (rest[i] !== '--machine' || rest[i + 1] === undefined) { err(`error: unexpected ${rest[i]}`); err('usage: ' + SYNC_USAGE); return 2; }
+    if (rest[i] !== '--machine' || rest[i + 1] === undefined) return fail(err, `unexpected ${rest[i]}`, SYNC_USAGE);
     f.machine = rest[++i];
   }
-  if (!['status', 'publish', 'fetch', 'watch', 'ring', 'reconcile'].includes(sub)) { err(sub ? `error: unknown sync subcommand ${sub}` : 'error: missing subcommand'); err('usage: ' + SYNC_USAGE); return 2; }
+  if (!['status', 'publish', 'fetch', 'watch', 'ring', 'reconcile'].includes(sub)) return fail(err, sub ? `unknown sync subcommand ${sub}` : 'missing subcommand', SYNC_USAGE);
   try {
     const root = metaRoot(env), mf = f.machine || path.join(root, 'local', 'machine.json');
     const machine = fs.existsSync(mf) ? loadMachine(mf, { meta: root }) : null, cfg = ledgerConfig(machine, { metaRoot: root, machineFile: mf });
@@ -3656,10 +3857,10 @@ function ledgerCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {};
   for (let i = 0; i < rest.length; i++) {
     const k = { '-n': 'n', '--at': 'at', '--to': 'to', '--machine': 'machine' }[rest[i]];
-    if (!k || rest[i + 1] === undefined) { err(`error: unexpected ${rest[i]}`); err('usage: ' + LEDGER_USAGE); return 2; }
+    if (!k || rest[i + 1] === undefined) return fail(err, `unexpected ${rest[i]}`, LEDGER_USAGE);
     f[k] = rest[++i];
   }
-  if (!['status', 'log', 'restore'].includes(sub)) { err(sub ? `error: unknown ledger subcommand ${sub}` : 'error: missing subcommand'); err('usage: ' + LEDGER_USAGE); return 2; }
+  if (!['status', 'log', 'restore'].includes(sub)) return fail(err, sub ? `unknown ledger subcommand ${sub}` : 'missing subcommand', LEDGER_USAGE);
   try {
     const root = metaRoot(env), mf = f.machine || path.join(root, 'local', 'machine.json');
     const cfg = ledgerConfig(fs.existsSync(mf) ? loadMachine(mf, { meta: root }) : null, { metaRoot: root, machineFile: mf });
@@ -3689,15 +3890,15 @@ async function shotCmd(argv, out, err) {
     return 0;
   } catch (e) {
     if (!(e instanceof ShotError)) throw e;
-    err('error: ' + e.message);
-    if (e.code === 2) err(SHOT_USAGE);
-    return e.code;
+    return fail(err, e.message, e.code === 2 && SHOT_USAGE, e.code);
   }
 }
 
 if (isMain(import.meta.url)) {
-  // RM-a-92: count this process's calls (code use) when the rule passes; the server counts per interval in dashCmd
-  if (process.argv[2] !== 'dash') countProcess({ kind: kindOf(process.argv.slice(2)), cmd: process.argv[2], entry: import.meta.url });
+  // RM-a-92: count this process's calls (code use) when the rule passes; the server counts per interval in dashCmd. code-heat S4: then
+  // time it, when it is not counted (cli, hook and tick count at function level: a run is counted or timed, never both). code-heat S5:
+  // a session (`norn code time run`) is profiled alone from here, neither counted nor timed
+  if (!sessionProcess() && process.argv[2] !== 'dash') { const kind = kindOf(process.argv.slice(2)), use = countProcess({ kind, cmd: process.argv[2], entry: import.meta.url }); timeProcess({ kind, cmd: process.argv[2], counted: use.counting }); }
   const code = main(process.argv.slice(2));
   if (code instanceof Promise) code.then(c => { process.exitCode = c; }); else process.exitCode = code;
 }

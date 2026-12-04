@@ -4,7 +4,7 @@
 // the window and never cited = a prune candidate: an advisory only, never an automatic delete. Reads only. Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
-import { advisory } from './advisory.mjs';
+import { advisory, placeOf } from './advisory.mjs';
 import { runTranscript } from './standing.mjs';
 import { findTranscript } from './harness/claude.mjs';
 import { threadFile } from './chatact.mjs';
@@ -111,7 +111,7 @@ export function readEvidence(rows, p, { items = {}, files = null, projectsDir = 
   const advisories = [], span = first ? Math.max(1, Math.ceil((now - Date.parse(first)) / DAY)) : 0;
   if (ts.length) for (const [i, r] of rows.entries()) {
     if (!r.exists || r.generated || !['on-demand'].includes(r.load) || ev[i].reads || ev[i].cites.length) continue;
-    advisories.push(advisory({ phase: 'P5', check: 20, key: 'never-read', severity: 'low', surface: r.kind === 'memory-topic' ? 'memory topic' : r.kind === 'skill' ? 'skill' : 'on-demand file', path: fwd(r.path), row: r.id,
+    advisories.push(advisory({ phase: 'P5', check: 20, key: 'never-read', severity: 'low', surface: r.kind === 'memory-topic' ? 'memory topic' : r.kind === 'skill' ? 'skill' : 'on-demand file', places: [placeOf(fwd(r.path))], row: r.id,
       why: `never read in ${span < days ? `the ${span} days the transcripts cover` : `${days} days`} (${ts.length} session transcripts) and never cited by a decision: a prune candidate`, source: 'REPORT meta-practice s.3.2 check 20 (read evidence)',
       fix: { tier: 'card', action: 'prune it, or fold what is still true into the file that points at it - an advisory: Norn deletes nothing', kind: 'call', ways: ['Prune it', 'Fold it into the file that points at it'] } }));
   }

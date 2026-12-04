@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseCodexLog } from './runs.mjs';
 import { doerOf } from './crew.mjs';
-import { handoffOf } from './lanes.mjs';
+import { handoffOf } from './handoffs.mjs';
 import { findTranscript, findTranscriptA, usageCtx } from './harness/claude.mjs';
 import { ctxView } from './ctxlimit.mjs';
 import { critiqueOfNode } from './critique.mjs';
@@ -194,7 +194,7 @@ export async function primeAgents(runs, o = {}) {
 export function agentsTree(runs, o = {}) {
   const now = o.now ?? Date.now(), cache = o.cache || new Map();
   const roots = [], items = Object.fromEntries([...runs].map(x => [x.id, x]));
-  // the live hand-off state (lanes.mjs handoffOf): o.wrote(id) = the run's result says HANDOFF; talked from the same tail cache
+  // the live hand-off state (handoffs.mjs handoffOf): o.wrote(id) = the run's result says HANDOFF; talked from the same tail cache
   const ho = { now, wrote: o.wrote, talked: id => runTalked(items[id], { ...o, cache }) };
   for (const r of [...runs].filter(x => x.kind === 'run').sort((a, b) => Number(a.id.slice(4)) - Number(b.id.slice(4)))) {
     if (!shown(r, now, o.window) || !inPart(r, o.part, items)) continue;

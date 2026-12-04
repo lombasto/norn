@@ -16,9 +16,10 @@ import { ENGINE, metaRoot, pathKey, fwd, loadMachine, loadProject } from './conf
 
 // every: one run in N is counted (its line has w: N); blocks: per-block counts beside the function counts. Set from S1's gate
 // (NOTES-S1, 40 interleaved runs per cell, counting on against off within max(5 %, 10 ms)): cli, hook and tick over it with blocks, so
-// blocks off and the smallest N whose mean is inside; the supervisor and the server inside at every run with blocks.
+// blocks off and the smallest N whose mean is inside; the supervisor and the server inside at every run with blocks. hook's budget
+// is shared with timing (DEC-a-927): counted one in 8 and timed one in 4, the two together within the gate (codetime.mjs's header).
 export const USE = { v: 1, slot_min: 15, grace_ms: 60000, dash_interval_ms: 900000,
-  kinds: { cli: { every: 4, blocks: false }, hook: { every: 2, blocks: false }, tick: { every: 8, blocks: false }, supervisor: { every: 1, blocks: true }, dash: { every: 1, blocks: true } } };
+  kinds: { cli: { every: 4, blocks: false }, hook: { every: 8, blocks: false }, tick: { every: 8, blocks: false }, supervisor: { every: 1, blocks: true }, dash: { every: 1, blocks: true } } };
 export const useDir = state => path.join(state, 'code', 'use');
 export const kindOf = argv => (['hook', 'scope'].includes(argv[0]) ? 'hook' : argv[0] === 'tick' ? 'tick' : argv[0] === 'dash' ? 'dash' : 'cli');
 // the command's first word only: a second word can be free text (norn ask "<text>")

@@ -63,7 +63,7 @@ test('commits off main with a queued run on the lane read carried and name that 
   const c = close(r, { items: items(r, q), facts: f, rows: [branchRow({ ahead: 2, merged: false })] });
   assert.equal(c.state, 'carried'); assert.equal(c.carried_by.id, 'RUN-11'); assert.match(c.words, /RUN-11/); assert.equal(c.mark.tone, 'blue');
   const p = close(r, { items: items(r), facts: f, rows: [branchRow({ ahead: 2, merged: false, pr: { number: 12, state: 'open', url: null } })] });
-  assert.equal(p.state, 'carried'); assert.equal(p.carried_by.kind, 'pr'); assert.match(p.words, /PR #12/);
+  assert.equal(p.state, 'carried'); assert.equal(p.carried_by.kind, 'pr'); assert.equal(p.words, '2 commits not on main: pull request #12 is open for them');
   const dl = close(r, { items: items(r), facts: f, dlvs: [{ id: 'DLV-3', kind: 'deliverable', state: 'open', data: { branch: 'norn/x' } }] });
   assert.equal(dl.carried_by.id, 'DLV-3');
   const later = run('RUN-12', { base: H, head: 'd'.repeat(40), review: acted });   // starts from RUN-10's end commit
@@ -74,7 +74,7 @@ test('commits off main, nothing after them, read off-main; with a drop event the
   const f = facts({ 'RUN-20': { own: 3, on_main: 'no', how: null, took: null, reachable: true } });
   const r = run('RUN-20', { review: acted });
   const c = close(r, { items: items(r), facts: f });
-  assert.equal(c.state, 'off-main'); assert.equal(c.words, '3 commits not on main, nothing carries them'); assert.equal(c.carried_by, null);
+  assert.equal(c.state, 'off-main'); assert.equal(c.words, '3 commits not on main: no pull request, no run - open a pull request, or drop them'); assert.equal(c.carried_by, null);
   const d = run('RUN-20', { review: acted, drop: { why: 'kill criterion fired' } });
   const x = close(d, { items: items(d), facts: f });
   assert.equal(x.state, 'dropped'); assert.equal(x.words, 'dropped: kill criterion fired, kept on branch norn/x'); assert.equal(x.mark.tone, 'muted');
@@ -113,14 +113,15 @@ test('the other fields: why, followed (resume first), branch, worktree, checked_
   assert.equal(close(lone, { items: items(lone), facts: facts({}) }).followed.words, 'ruled in DEC-7 (review by RUN-90)');
 });
 
-test('laneClosure: ready when merged or 0 ahead, clean, every ended run closed or dropped, nothing live', () => {
+test('laneClosure: nothing_lost when merged or 0 ahead, clean, every ended run closed or dropped, nothing live; its words never advise archiving', () => {
   const r = run('RUN-60', { head: B, review: acted }), lane = { id: 'L:x', kind: 'lane', state: 'active', data: { name: 'x', worktree: 'C:/wt/x', branch: 'norn/x' }, history: [] };
   const f = facts({ 'RUN-60': { own: 0, on_main: 'none' } });
   const ok = laneClosure('x', { items: items(r, lane), facts: f, rows: [branchRow()], now: NOW });
-  assert.equal(ok.ready, true, ok.why.join('; ')); assert.equal(ok.run.state, 'closed');
+  assert.equal(ok.nothing_lost, true, ok.why.join('; ')); assert.equal(ok.run.state, 'closed'); assert.equal('ready' in ok, false);
+  assert.doesNotMatch(String(ok.words), /archive/i, 'the cell states a fact (made no commit), never advice');
   const q = run('RUN-61', { state: 'queued' });
   const no = laneClosure(lane, { items: items(r, lane, q), facts: facts({ 'RUN-60': { own: 0, on_main: 'none' } }, { dirty: 2 }), rows: [branchRow({ ahead: 2, merged: false })], now: NOW });
-  assert.equal(no.ready, false); assert.equal(no.live, 'RUN-61');
+  assert.equal(no.nothing_lost, false); assert.equal(no.live, 'RUN-61');
   assert.ok(no.why.some(w => /2 ahead/.test(w)) && no.why.some(w => /uncommitted/.test(w)) && no.why.some(w => /RUN-61 is queued/.test(w)));
 });
 

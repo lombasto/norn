@@ -23,6 +23,8 @@ Norn; renaming them is its own change (every caller, test and doc at once).
 | `NORN_HOOK_MAX_MS` | `engine/lib/mail.mjs` | the time limit in ms of the `mail check --inject` hook before its watchdog ends it (default 20000; tests) |
 | `NORN_READREC_DIR` | `engine/lib/readrec.mjs` | set by `norn tests run` (testcache.mjs runCached) in a test's env: the folder the read recorder writes its records to; unset, the recorder does nothing |
 | `NORN_READREC_ROOT` | `engine/lib/readrec.mjs` | set with `NORN_READREC_DIR`: the repo root; only reads under it are recorded |
+| `NORN_TIME_SESSION` | `engine/lib/codetimerun.mjs` (norn.mjs's entry) | a file: this Norn process is a profiler session (`norn code time run` sets it): profiled alone from the entry, neither counted nor timed, the raw V8 profile written there at the exit. Removed from the process's own environment at once |
+| `NORN_TIME_SESSION_SECONDS` | `engine/lib/codetimerun.mjs` | with `NORN_TIME_SESSION`: the session's process exits (code 0) after this many seconds (`--seconds N`) |
 | `NORN_NO_TOOL_INSTALL` | `engine/lib/slop/tools.mjs` | `1`: a tool set not in the tool cache (slop's, the code-graph grader's) is not installed from the network; the rule could not run (a BLOCK) and its message names the switch. Set by the test runners (suiteEnv) and tests/helpers/tmp.mjs (DEC-a-810, tests only); tests/slop-secrets.test.mjs and tests/code-graph-grade.test.mjs clear it for their one install |
 | `META_INTERACTIVE` | setup | `1`: treat stdin as a terminal (guided setup without a TTY) |
 | `META_TAILSCALE` | `engine/lib/remote.mjs` | the path of the tailscale binary |

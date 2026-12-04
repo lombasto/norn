@@ -1,6 +1,6 @@
 // `norn code history` (SPEC dash-owner-1123 s.7): writes <state>/code/index.json, codeindex.mjs's per-file index of the project folder
 // (git only, no model). tickCode is the tick's hook: it starts the verb detached when HEAD moved past the index. codeAt answers the dash's
-// /api/code: the summary (<= 4 numbers) or one part of the Code tab (files | growth | outliers | file | map), read from that one file.
+// /api/code: the summary (<= 4 numbers) or one part of the Code tab (files | growth | heat | file | map), read from that one file.
 // Tokens (lane code-tokens S2): the index's per-file tokens summed per folder filter and per top-level area (codeindex.mjs sizeOf), and the
 // file drawer's "to read whole" against the implementer's hand-off line (ctxlimit.mjs); an index without tokens_v has none (null: not built yet).
 // RM-a-66: history also redraws the import-graph map (Code > Map) from the graph it read (codemapgraph.mjs, no model); `norn code map` draws only that.
@@ -13,11 +13,16 @@
 // `norn code symbol <file>::<name>..` prints one symbol's source and exact lines, checked against the worktree file (codesymbol.mjs, RM-a-64).
 // `norn code targets [--top N]` prints the refactoring targets as briefs and stores them for the Slop page (codetargets.mjs, RM-a-65).
 // `norn code use [<file>] | fold` prints / folds the store of code use (codeusecli.mjs, RM-a-92); the tick starts the fold (tickUse).
+// `norn code time [<file>]` prints where the dashboard's time goes, from its sampling profiles (codetimestore.mjs, code-heat S1).
+// `norn code meaning <file>` prints what a file is for: its header comment, what it owns, who imports it (codemeaning.mjs, code-heat S9);
+// part `file` carries the same as the drawer's first block, read from the blob at the index's sha.
+// `norn code summary [<area>] | input | write | pin | unpin` keeps a model's checked summary per map area (codesummary.mjs, code-heat S10); S11:
+// with policy.code.summary on, the tick writes one missing or week-old stale area at a time (tickSummary); part `map` carries the areas' cards.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { readJsonS } from './fsnap.mjs';
-import { atomicWrite } from './policy.mjs';
+import { atomicWrite, withDefaults } from './policy.mjs';
 import { projectHome } from './monorepo.mjs';
 import { codeIndex, sizeOf, tokWord } from './codeindex.mjs';
 import { TOKENS_V, readTokens } from './tokens.mjs';
@@ -37,7 +42,14 @@ import { loadState } from './records.mjs';
 import { readSymbols, symbolLines, symbolExit } from './codesymbol.mjs';
 import { refactorTargets, targetLines, writeTargets, TARGET_LIMITS } from './codetargets.mjs';
 import { useCmd, USE_USAGE } from './codeusecli.mjs';
+import { fail } from './clierr.mjs';
 import { foldable } from './codeusestore.mjs';
+import { timeCmd, timeFoldable, timeTop, timeFile, sessionsAt, TIME_USAGE } from './codetimestore.mjs';
+import { rankCmd, readRank, RANK_USAGE, RANK_FILE } from './coderank.mjs';
+import { useDir } from './codeuse.mjs';
+import { timeDir } from './codetime.mjs';
+import { meaningCmd, meaningOf, MEANING_USAGE } from './codemeaning.mjs';
+import { summaryCmd, SUMMARY_USAGE, readAreas, nextArea, inputsFile, summaryFile, triedFile } from './codesummary.mjs';
 
 export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [--repo DIR] [--json]   (history = <state>/code/index.json: per tracked text file '
   + 'its lines, growth over 26 weeks, churn over 90 days, fan-in and importance, from git)\n'
@@ -63,7 +75,7 @@ export const CODE_USAGE = 'usage: norn code history [--project P | --state D] [-
   + 'usage: norn code targets [--top N] [--project P | --state D] [--repo DIR] [--json]   (the refactoring targets as briefs, ranked by the fix-first rank of their files: '
   + 'split a file over the file ratchet, break an import cycle, extract from a function over the function ratchet; proposed, never edited; stored for the Slop page)\n'
   + 'usage: norn code graph index|deps|dependents|cycles|reach|symbols|hash|refs|callers|status ...   (the code graph: the file imports and definitions of JS / TS, Python and Rust; '
-  + '`norn code graph` alone prints its usage; docs/code-graph.md)\n' + USE_USAGE;
+  + '`norn code graph` alone prints its usage; docs/code-graph.md)\n' + USE_USAGE + '\n' + TIME_USAGE + '\n' + RANK_USAGE + '\n' + MEANING_USAGE + '\n' + SUMMARY_USAGE;
 export const CODE_FILE = 'index.json', CODE_CAP = 40, CODE_SORTS = ['importance', 'fix_first', 'lines', 'tokens', 'growth', 'churn', 'fan_in', 'file'];
 const FLAGS = { history: [], map: [], signals: ['top'], links: [], why: [], suspects: ['trace', 'since', 'top'], risk: [], card: ['report!'], symbol: [], warn: ['report!'], targets: ['top'] }, START_GAP_MS = 10 * 60e3, USE_FOLD_GAP_MS = 15 * 60e3;
 const indexOf = state => path.join(state, 'code', CODE_FILE);
@@ -86,9 +98,13 @@ export function codeCmd(argv, { out, err, where, now } = {}) {
   const verb = argv[0];
   if (verb === 'graph') return graphCmd(argv.slice(1), { out, err, where });
   if (verb === 'use') return useCmd(argv.slice(1), { out, err, where, now });
+  if (verb === 'time') return timeCmd(argv.slice(1), { out, err, where, now });
+  if (verb === 'rank') return rankCmd(argv.slice(1), { out, err, where, now });
+  if (verb === 'summary') return summaryCmd(argv.slice(1), { out, err, where, now });
+  if (verb === 'meaning') return meaningCmd(argv.slice(1), { out, err, where, shaOf: state => readJsonS(indexOf(state))?.sha ?? 'HEAD' });
   let f, w;
   try { if (!FLAGS[verb]) throw new Error(verb ? `unknown verb ${verb}` : 'missing verb'); f = parse(verb, argv.slice(1)); w = verb === 'symbol' && !f.project && !f.state ? whereOr(where, f) : where(f); }
-  catch (e) { err('error: ' + e.message); err(CODE_USAGE); return 2; }
+  catch (e) { return fail(err, e.message, CODE_USAGE); }
   const dir = f.repo || (w.project?.root ? projectHome(w.project) : process.cwd()), t0 = Date.now();
   if (verb === 'map') return mapCmd(f, w.state, dir, { out, err });
   if (verb === 'signals') return signalsCmd(f, w.state, { out, err });
@@ -131,7 +147,7 @@ function linksCmd(verb, f, w, repo, { out, err, now = Date.now() }) {
 /** `norn code signals <file>.. | --top N`: the stored signals (readSignals) printed -> exit code (1 = a named file is not in the index) */
 function signalsCmd(f, state, { out, err }) {
   const top = f.top === undefined ? null : Number(f.top);
-  if (top === null ? !f._.length : f._.length || !(Number.isInteger(top) && top > 0)) { err('error: code signals: name files, or --top N (N > 0)'); err(CODE_USAGE); return 2; }
+  if (top === null ? !f._.length : f._.length || !(Number.isInteger(top) && top > 0)) return fail(err, 'code signals: name files, or --top N (N > 0)', CODE_USAGE);
   let s;
   try { s = readSignals(state); } catch (e) { err(`error: code signals: ${e.message}`); return 2; }
   if (!s) { err('error: code signals: none stored yet (`norn code history` writes them; the tick starts it when the sha moves)'); return 2; }
@@ -153,7 +169,7 @@ function signalsCmd(f, state, { out, err }) {
 /** `norn code suspects "<words>" | --trace F`: codesuspects.mjs's ranking -> exit code (1 = no suspect found) */
 function suspectsCmd(f, state, dir, { out, err, now }) {
   const top = f.top === undefined ? undefined : Number(f.top);
-  if ((!f._.length && !f.trace) || (top !== undefined && !(Number.isInteger(top) && top > 0))) { err('error: code suspects: symptom words or --trace <file>, and --top N with N > 0'); err(CODE_USAGE); return 2; }
+  if ((!f._.length && !f.trace) || (top !== undefined && !(Number.isInteger(top) && top > 0))) return fail(err, 'code suspects: symptom words or --trace <file>, and --top N with N > 0', CODE_USAGE);
   let r;
   try { r = suspects({ dir, state, words: f._.join(' '), trace: f.trace ?? null, since: f.since, top, now: now ?? Date.now() }); } catch (e) { err(`error: code suspects: ${String(e.stderr || e.message).trim()}`); return 2; }
   if (f.json) out(JSON.stringify(r)); else suspectsLines(r).forEach(l => out(l));
@@ -162,7 +178,7 @@ function suspectsCmd(f, state, dir, { out, err, now }) {
 /** `norn code risk <base>..<head>`: coderisk.mjs's rank -> exit code (0 also when n/a: the line says why; 2 = no such range) */
 function riskCmd(f, state, dir, { out, err }) {
   const m = f._.length === 1 && /^(.+?)\.\.(.+)$/.exec(f._[0]);
-  if (!m) { err('error: code risk: one range <base>..<head>'); err(CODE_USAGE); return 2; }
+  if (!m) return fail(err, 'code risk: one range <base>..<head>', CODE_USAGE);
   let r;
   try { r = codeRisk({ dir, state, base: m[1], head: m[2] }); } catch (e) { err(`error: code risk: ${String(e.stderr || e.message).trim().split('\n')[0]}`); return 2; }
   if (f.json) { out(JSON.stringify(r)); return 0; }
@@ -175,7 +191,7 @@ function riskCmd(f, state, dir, { out, err }) {
 /** `norn code targets [--top N]`: codetargets.mjs's ranked briefs, stored for the Slop page (at least its page's count) -> exit code (3 = no graph) */
 async function targetsCmd(f, state, dir, { out, err }) {
   const top = f.top === undefined ? TARGET_LIMITS.top : Number(f.top);
-  if (!Number.isInteger(top) || top < 1) { err('error: code targets: --top needs a whole number from 1'); err(CODE_USAGE); return 2; }
+  if (!Number.isInteger(top) || top < 1) return fail(err, 'code targets: --top needs a whole number from 1', CODE_USAGE);
   const r = await refactorTargets({ state, repo: dir, top: Math.max(top, TARGET_LIMITS.page) });
   if (r.ok === false) { if (f.json) out(JSON.stringify(r)); else err(`n/a: ${r.why}`); return 3; }
   writeTargets(state, r);
@@ -188,13 +204,13 @@ const whereOr = (where, f) => { try { return where(f); } catch { return { projec
 /** `norn code symbol <file>::<name>..`: codesymbol.mjs's reads -> exit code (0 all shown, 1 one moved / unknown, 2 usage, 3 n/a) */
 function symbolCmd(f, state, dir, { out, err }) {
   let r;
-  try { if (!f._.length) throw new Error('name one or more symbols as <file>::<name>'); r = readSymbols({ state, repo: dir, specs: f._ }); } catch (e) { err(`error: code symbol: ${e.message}`); err(CODE_USAGE); return 2; }
+  try { if (!f._.length) throw new Error('name one or more symbols as <file>::<name>'); r = readSymbols({ state, repo: dir, specs: f._ }); } catch (e) { return fail(err, `code symbol: ${e.message}`, CODE_USAGE); }
   if (f.json) out(JSON.stringify(r)); else symbolLines(r).forEach(l => out(l));
   return symbolExit(r);
 }
 /** `norn code card <file>.. | --report`: codecard.mjs's cards, or its A/B report -> exit code (1 = the report has too few runs) */
 function cardCmd(f, state, dir, { out, err, now }) {
-  if (Boolean(f.report) === Boolean(f._.length)) { err('error: code card: name files, or --report'); err(CODE_USAGE); return 2; }
+  if (Boolean(f.report) === Boolean(f._.length)) return fail(err, 'code card: name files, or --report', CODE_USAGE);
   if (f.report) { const r = cardReport({ state, items: loadState(state).items }); if (f.json) out(JSON.stringify(r)); else reportLines(r).forEach(l => out(l)); return r.ok ? 0 : 1; }
   const r = cards({ state, repo: dir, files: f._, now: now ?? Date.now() });
   if (f.json) out(JSON.stringify(r)); else out(r.cards.map(c => c.text).join('\n'));
@@ -202,7 +218,7 @@ function cardCmd(f, state, dir, { out, err, now }) {
 }
 /** `norn code warn --report`: the warn-on-edit A/B report (codewarn.mjs marks, codecard.mjs cardReport) -> exit code (1 = too few runs) */
 function warnCmd(f, state, { out, err }) {
-  if (!f.report) { err('error: code warn: --report'); err(CODE_USAGE); return 2; }
+  if (!f.report) return fail(err, 'code warn: --report', CODE_USAGE);
   const r = cardReport({ state, items: loadState(state).items, marks: warnMarks(state), names: ['warn', 'control'] });
   if (f.json) out(JSON.stringify(r)); else reportLines(r, 'the warn line').forEach(l => out(l));
   return r.ok ? 0 : 1;
@@ -261,7 +277,7 @@ function graphCmd(argv, { out, err, where }) {
     f = graphArgs(verb, argv.slice(1));
     // no --project / --state and none found: the repo's own store (<git common dir>/norn), not an error
     if (f.project || f.state) w = where(f); else try { w = where(f); } catch { /* the repo's own store */ }
-  } catch (e) { err('error: ' + e.message); err(GRAPH_USAGE); return 2; }
+  } catch (e) { return fail(err, e.message, GRAPH_USAGE); }
   const repo = f.repo || (w.project?.root ? projectHome(w.project) : process.cwd()), na = why => { if (f.json) out(JSON.stringify({ ok: false, why })); else err(`n/a: ${why}`); return 3; };
   if (verb === 'status') { const s = graphStatus({ state: w.state, repo }); if (s.ok === false) return na(s.why); out(f.json ? JSON.stringify(s) : statusLines(s)); return 0; }
   if (['symbols', 'hash', 'refs', 'callers'].includes(verb)) {   // through norn-code query: no file-level Graph needed
@@ -306,7 +322,7 @@ export function tickCode(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) 
   if (!p?.file || !p.root) return null;
   let head;
   try { head = execFileSync('git', ['-C', projectHome(p), 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; /* no git repo: nothing to index */ }
-  const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now })].filter(Boolean);
+  const said = [tickHistory(p, state, { metaCmd, spawnFn, now, head }), tickLinks(p, state, { metaCmd, spawnFn, now }), tickUse(p, state, { metaCmd, spawnFn, now }), tickTime(p, state, { metaCmd, spawnFn, now }), tickRank(p, state, { metaCmd, spawnFn, now }), tickSummary(p, state, { metaCmd, spawnFn, now, head })].filter(Boolean);
   return said.length ? said.join('; ') : null;
 }
 function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
@@ -321,17 +337,41 @@ function tickHistory(p, state, { metaCmd, spawnFn, now, head }) {
   return `code history: started pid ${r?.pid ?? '?'}`;
 }
 
-/** RM-a-92: `norn code use fold` detached when a slot of the spool can be folded (codeusestore.mjs foldable), not while one started in the
- *  last 15 minutes (the mark is the start time) -> the tick-log words | null */
-export function tickUse(p, state, { metaCmd, spawnFn, now = Date.now() } = {}) {
-  if (!foldable(state, now)) return null;
-  const mark = path.join(state, 'code', 'use.started');
+/** RM-a-92: `norn code use fold` detached when a slot of the use spool can be folded (codeusestore.mjs foldable); code-heat S2: `norn code
+ *  time fold` when one of the time spool can (codetimestore.mjs timeFoldable). Neither while one started in the last 15 minutes (the
+ *  mark <state>/code/<use|time>.started is the start time) -> the tick-log words | null */
+export const tickUse = (p, state, o = {}) => tickFold('use', foldable, p, state, o);
+export const tickTime = (p, state, o = {}) => tickFold('time', timeFoldable, p, state, o);
+function tickFold(store, can, p, state, o) { return can(state, o.now ?? Date.now()) ? startGapped(store, ['fold'], p, state, o) : null; }
+/** code-heat S6: `norn code rank --write` detached when rank.json is older than index.json, the use store's meta.json or the time store's
+ *  (a missing store counts as never written; no index: nothing to rank), not while one started in the last 15 minutes -> the tick-log words | null */
+export function tickRank(p, state, o = {}) {
+  const mt = f => { try { return fs.statSync(f).mtimeMs; } catch { return null; /* no such file: never written (no index: nothing to rank; no rank: due) */ } }, ix = mt(indexOf(state)), have = mt(path.join(state, 'code', RANK_FILE));
+  if (ix === null) return null;
+  const newest = Math.max(ix, mt(path.join(useDir(state), 'meta.json')) ?? 0, mt(path.join(timeDir(state), 'meta.json')) ?? 0);
+  return have === null || have < newest ? startGapped('rank', ['--write'], p, state, o) : null;
+}
+/** code-heat S11 (PLAN-code-heat 4.4): with policy.code.summary 'on' (default off), `norn code summary write <area>` detached for ONE area
+ *  (codesummary.mjs nextArea: the largest missing one, else the oldest stale text at least every_days old; never a pinned one), not while one
+ *  started in the last 15 minutes; and `norn code summary` (no model: it stores every area's input hash) when the stored inputs are of
+ *  another commit than HEAD, under its own mark -> the tick-log words | null. head: HEAD's short sha (tickCode's) */
+export function tickSummary(p, state, o = {}) {
+  if (withDefaults({ policy: p?.policy || {} }).policy.code.summary !== 'on') return null;
+  const ins = readJsonS(inputsFile(state)), said = [];
+  if (!ins || (o.head && !String(ins.commit ?? '').startsWith(o.head))) said.push(startGapped('summary', ['--json'], p, state, { ...o, mark: 'summary-inputs', words: 'code summary inputs' }));
+  const a = ins && nextArea({ inputs: ins, store: readJsonS(summaryFile(state)), tried: readJsonS(triedFile(state)), now: o.now ?? Date.now() });
+  if (a) said.push(startGapped('summary', ['write', a], p, state, { ...o, words: `code summary write ${a}` }));
+  return said.filter(Boolean).join('; ') || null;
+}
+/** `norn code <verb> <args>` detached unless one started in the last 15 minutes (the mark <state>/code/<mark: the verb>.started is the start time) */
+function startGapped(verb, rest, p, state, { metaCmd, spawnFn, now = Date.now(), mark: name = verb, words = `code ${verb}${rest[0] === 'fold' ? ' fold' : ''}` }) {
+  const mark = path.join(state, 'code', `${name}.started`);
   try { if (now - Number(fs.readFileSync(mark, 'utf8')) < USE_FOLD_GAP_MS) return null; } catch { /* never started: start it now */ }
   fs.mkdirSync(path.dirname(mark), { recursive: true }); fs.writeFileSync(mark, String(now));
-  const args = [metaCmd, 'code', 'use', 'fold', '--project', p.file, '--state', state];
+  const args = [metaCmd, 'code', verb, ...rest, '--project', p.file, '--state', state];
   let r = spawnFn ? spawnFn(process.execPath, args) : null;
   if (!r) { const c = spawn(process.execPath, args, { cwd: p.root, detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); r = { pid: c.pid }; }
-  return `code use fold: started pid ${r?.pid ?? '?'}`;
+  return `${words}: started pid ${r?.pid ?? '?'}`;
 }
 
 // RM-a-58: `norn code links` detached when main or the records moved past the stored index (not while one started in the last 10 min;
@@ -377,7 +417,10 @@ export async function codeAt(p, url) {
     return { project: p.name, index: { at: ix.at, sha: ix.sha }, total: { files: s.files, lines: s.lines, tokens: s.tokens, test_tokens: s.test_tokens, w1m: s.w1m, w200k: s.w200k, added_30d: ix.added_30d, hotspot: top?.file ?? null },
       commands: { history: 'norn code history' } };
   }
-  if (part === 'map') return { map: graphMapAt(p.state) };   // RM-a-66: the import-graph map's line (codemapgraph.mjs)
+  if (part === 'map') {   // RM-a-66: the import-graph map's line (codemapgraph.mjs); code-heat S11: the areas' summary cards (codesummary.mjs readAreas) and the switch
+    const sw = withDefaults({ policy: p.policy || {} }).policy.code.summary;
+    try { return { map: graphMapAt(p.state), areas: await readAreas(p.state), summary_switch: sw }; } catch (e) { return { map: graphMapAt(p.state), areas: null, areas_error: e.message, summary_switch: sw }; }   // a broken summaries.json: said on the page, the map still shows
+  }
   let sig = part === 'files' || part === 'file' ? readSignals(p.state) : null;
   if (sig?.sha !== ix?.sha) sig = null;   // signals of another commit say nothing about this index
   const rows = ix ? ix.files.map(x => rowOf(x, sig?.files[x.file])) : null;
@@ -396,16 +439,19 @@ export async function codeAt(p, url) {
     const sizes = areas.map(a => ({ area: a.key, ...sizeOf(ix.files.filter(x => areaOf(x.file) === a.key), Boolean(ix.tokens_v)) }));   // the chart's areas, in its order
     return { days: ix.weeks, areas, sizes, fastest: sorted(rows.filter(r => r.delta > 0), 'growth').slice(0, 10) };
   }
-  if (part === 'outliers') {
-    if (!rows) return { size: [], growth: [], churn: [] };
+  if (part === 'heat') {   // code-heat S3/S7: where the time goes (timeTop; null = no store yet), the stored rank (its rows with a reading; null = none written), the sessions
+    const [t, R] = await Promise.all([timeTop({ state: p.state }), readRank(p.state)]), time = t.ok ? { window: t.window, kinds: t.kinds, fns: t.fns, as_of: t.as_of } : null;
+    const heat = { time, rank: R && { commit: R.commit, as_of: R.as_of, measured: R.measured, rows: R.rows.filter(x => x.readings.length) }, sessions: sessionsAt(p.state) };
+    if (!rows) return { size: [], growth: [], churn: [], ...heat };
     const pts = k => rows.map(r => ({ id: r.file, label: r.file, value: r[k] }));
-    return { size: pts('lines'), growth: pts('delta'), churn: pts('churn_90d') };
+    return { size: pts('lines'), growth: pts('delta'), churn: pts('churn_90d'), ...heat };
   }
   if (part === 'file') {
-    const x = ix?.files.find(f => f.file === q('file'));
+    const x = ix?.files.find(f => f.file === q('file')), time = q('file') ? await timeFile({ state: p.state, repo: p.root ? projectHome(p) : null, file: q('file') }) : null;   // the drawer's Time block
     const sg = x && sig?.files[x.file], read = x && ix.tokens_v ? readTokensAt(p, ix.sha, x.file) : null, handoff = 1000 * ctxLimits(specPolicy({ ctx_from: p.file }), 'implementer').handoff_k;
+    const meaning = x && p.root ? await meaningOf({ state: p.state, repo: projectHome(p), file: x.file, sha: ix.sha }) : null;   // the drawer's "What it is for"
     return { file: x ? { ...rowOf(x, sg), read_tokens: read, handoff, read_pct: read === null ? null : Math.round(100 * read / handoff), born: x.born, bytes: x.bytes, last: x.last, days: ix.weeks, signals: sig ? sig.sha : null, partners: sg ? sg.partners : null, fixes: sg?.fixes ?? null,
-      fixes_na: sig && sig.fixes.status !== 'measured' ? sig.fixes.reason : null } : null };
+      fixes_na: sig && sig.fixes.status !== 'measured' ? sig.fixes.reason : null } : null, time, meaning };
   }
   throw new Error(`unknown code part ${part}`);
 }

@@ -20,26 +20,46 @@ const tap = id => `(() => { document.body.dataset.ready = ''; document.querySele
 // the server's own timing log: Server-Timing on every answer; a slow request and a loop stall (with the requests in its window) in
 // GET /api/timing and <norn>/local/dash-timing-<port>.jsonl (A-21: one file per port, so a second dashboard never mixes into the live one's)
 test('timing log: Server-Timing on every answer, slow requests and loop stalls in /api/timing and the jsonl', async () => {
-  const f = await fixture({ dash: { slowMs: 0, stallMs: 200 } });
+  const f = await fixture({ dash: { slowMs: 0, stallMs: 200, speedEvalMs: 0 } });
   try {
+    // the first read blocks the loop 450 ms too, as a cold snapshot read did on a slow Windows runner (418 ms, CI-47254617636): the
+    // assert below must pick the stall it planted on /api/records, not the first one over 400 ms
+    f.app.server.once('request', () => { const t = performance.now(); while (performance.now() - t < 450) { /* an early, unplanted-like stall */ } });
     const x = await fetch(f.url + '/api/lanes?project=kestrel'); await x.text();
     assert.match(x.headers.get('server-timing') ?? '', /^app;dur=[\d.]+, prime;dur=[\d.]+$/);
     const y = await fetch(f.url + '/ui.mjs'); await y.text();
     assert.match(y.headers.get('server-timing') ?? '', /^app;dur=[\d.]+$/, 'no snapshot read: no prime');
+    // a stall row is the loop max growing past this minute's (speedwatch.mjs check): the 450 ms block plus a cold /api/lanes' own sync
+    // first run (CI-47332062593: 626 ms) outgrew the 600 ms below and hid it. The test ends the minute here, as the watcher's timer does
+    // each minute, then waits out the histogram's first tick after a reset (not recorded), so the next stall is judged on its own
+    f.app.speed.evaluate(); await new Promise(r => setTimeout(r, 50));
     // a request that blocks the server's loop for 600 ms (a listener after the handler: the request is being served) -> a stall naming it
     f.app.server.once('request', () => { const t = performance.now(); while (performance.now() - t < 600) { /* the loop is blocked */ } });
     await fetch(f.url + '/api/records?project=kestrel').then(r => r.text()); await new Promise(r => setTimeout(r, 300));
     const d = (await f.get('/api/timing')).data;
     assert.ok(d.slow.some(s => s.url === 'GET /api/lanes?project=kestrel' && s.status === 200 && Number.isFinite(s.prime)), JSON.stringify(d.slow));
-    const st = d.stalls.find(s => s.ms >= 400);
-    assert.ok(st, JSON.stringify(d.stalls));
-    assert.ok(st.requests.includes('GET /api/records?project=kestrel'), JSON.stringify(st));
+    // the planted stall: one of 400 ms or more naming /api/records (a shorter one in its window, e.g. its own cold read, is not it)
+    assert.ok(d.stalls.some(s => s.ms >= 400 && s.requests.includes('GET /api/records?project=kestrel')), JSON.stringify(d.stalls));
     assert.deepEqual([d.file_lost, d.file_error], [0, null], 'every entry reached the jsonl');
     const file = path.join(f.root, 'local', `dash-timing-${new URL(f.url).port}.jsonl`);
     assert.equal(path.resolve(d.file), path.resolve(file));
     await f.app.close();
     const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
     assert.ok(lines.some(l => l.kind === 'slow') && lines.some(l => l.kind === 'stalls' && l.ms >= 400), JSON.stringify(lines));
+  } finally { await f.done(); }
+});
+
+// two stalls in one minute, the second shorter: each is its own row (a row once came only when the minute's loop max grew, RUN-b-1629)
+test('timing log: a shorter stall later in the same minute still reaches /api/timing and the jsonl', async () => {
+  const f = await fixture({ dash: { slowMs: 60000, stallMs: 200, testBlockMs: 1000 } });
+  try {
+    for (const ms of [700, 400]) { assert.equal((await f.get(`/api/test/block?ms=${ms}`)).status, 200); await new Promise(r => setTimeout(r, 100)); }
+    const d = (await f.get('/api/timing')).data, of = ms => s => s.ms >= ms - 50 && s.requests.includes(`GET /api/test/block?ms=${ms}`);
+    assert.ok(d.stalls.some(of(700)) && d.stalls.some(of(400)), JSON.stringify(d.stalls));
+    const file = path.join(f.root, 'local', `dash-timing-${new URL(f.url).port}.jsonl`);
+    await f.app.close();
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(l => l.kind === 'stalls');
+    assert.ok(lines.some(of(700)) && lines.some(of(400)), JSON.stringify(lines));
   } finally { await f.done(); }
 });
 

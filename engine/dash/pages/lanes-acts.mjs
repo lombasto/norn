@@ -11,9 +11,9 @@ export const placeEl = at => (at ? PLACE_EL[at.tab] + at.id : null);
 /** a linked lane in the rows: its group shown, no type filter hiding it, its row open; true when the board must repaint */
 export function laneAt(S, lanes) {
   const l = S.place?.tab === 'lanes' && lanes.find(x => x.name === S.place.id); if (!l) return false;
-  const k = laneKey(l.project, l.name), hidden = !S.laneShow.has(l.board) || (S.laneType && S.laneType !== (l.lane_type?.type ?? 'no type'));
+  const k = laneKey(l.project, l.name), hidden = !S.laneShow.has(l.st.group) || (S.laneType && S.laneType !== (l.lane_type?.type ?? 'no type'));
   if (!hidden && S.laneOpen.has(k)) return false;
-  S.laneShow.add(l.board); if (hidden) S.laneType = null; S.laneOpen.add(k); return true;
+  S.laneShow.add(l.st.group); if (hidden) S.laneType = null; S.laneOpen.add(k); return true;
 }
 /** a row opened or closed: the last opened row is the place (&lane=); closing it drops the place */
 const laneMark = (S, lane, on, tabUrl) => { if (on) S.place = { tab: 'lanes', id: lane }; else if (S.place?.tab === 'lanes' && S.place.id === lane) S.place = null; history.replaceState(null, '', tabUrl()); };
@@ -49,7 +49,9 @@ export const acts = {
       e => { S.archiving.delete(k); S.laneRefused[k] = e.message; lanesRepaint(); }); }),
   'lane-undo': P((d, p, { S, post, act }) => { S.laneUndo = null; act(() => post('/api/lane/archive', { project: p, lane: d.lane, unarchive: true })); }),
   'lane-type': P((d, p, { S, tabUrl, lanesRepaint }) => { S.laneType = S.laneType === d.type ? null : d.type; history.replaceState(null, '', tabUrl()); lanesRepaint(); }),
-  'lane-show': P((d, p, { S, tabUrl, lanesRepaint }) => { if (S.laneShow.has(d.show)) S.laneShow.delete(d.show); else S.laneShow.add(d.show); history.replaceState(null, '', tabUrl()); lanesRepaint(); }),
+  // dash-speed S13: Archived turned on with its rows not loaded yet fetches them (render -> loadTab); every other toggle repaints
+  'lane-show': P((d, p, { S, render, tabUrl, lanesRepaint }) => { const on = !S.laneShow.has(d.show); if (on) S.laneShow.add(d.show); else S.laneShow.delete(d.show); history.replaceState(null, '', tabUrl());
+    if (on && d.show === 'archived' && S.last?.archived_loaded !== true) render(); else lanesRepaint(); }),
   // the Lanes page's Branches / Worktrees sub-views: filters repaint in place; a row action answers with its Undo (S.brUndo, the
   // Archive bar's pattern); Scan now starts the detached refresh the tick would start
   'br-state': P((d, p, { S, lanesRepaint }) => { const s = S.br.states, all = S.last?.states || []; if (!s.size) for (const k of all) s.add(k); if (s.has(d.state)) s.delete(d.state); else s.add(d.state); if (s.size === all.length) s.clear(); lanesRepaint(); }),

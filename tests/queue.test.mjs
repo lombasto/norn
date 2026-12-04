@@ -16,6 +16,7 @@ import { renderTab } from '../engine/dash/ui.mjs';
 import { tick } from '../engine/lib/tick.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { pageRow } from './helpers/lane-fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const META = path.join(HERE, '..', 'engine', 'bin', 'norn.mjs');
@@ -162,10 +163,14 @@ test('norn status fills a slot a kill freed', async () => {
   const env = { ...process.env, META_HB_MS: '150', META_NO_TICK: '1', CLAUDE_CONFIG_DIR: d.t };
   const x = spawnSync(process.execPath, [META, 'status', '--state', d.state, '--budget', budget, '--machine', path.join(d.t, 'no-machine.json'), '--out', path.join(d.t, 'STATUS.md')], { env, encoding: 'utf8', timeout: 60000 });
   assert.equal(x.status, 0, x.stderr);
-  assert.match(x.stdout, new RegExp(`queue: ${q} -> STARTED RUN-\\d+`));
-  const next = d.item(q).fill?.next;
-  assert.ok(next, 'status started the queued run');
+  // outside-kills S1: status hands the fill to a detached norn fill and returns - no STARTED row of its own
+  assert.match(x.stdout, /fill requested: norn fill pid \d+/);
+  assert.doesNotMatch(x.stdout, /STARTED/);
+  const next = (await waitFor(() => d.item(q).fill)).next;
+  assert.equal(d.item(next).data.launcher.verb, 'fill');
+  assert.match(d.item(next).data.launcher.for, /^status:\d+$/);
   assert.equal((await d.ended(next)).end.outcome, 'done');
+  assert.match(fs.readFileSync(path.join(d.state, 'fill.log'), 'utf8'), new RegExp(`fill pid \\d+ for status:\\d+: queue: ${q} -> STARTED ${next}`));
 });
 
 test('the tick fills a slot a kill freed before its gate (tick.log names the fill)', async () => {
@@ -233,7 +238,7 @@ test('dash: queued runs are not agentsTree roots; Runs shows them as queued rows
   assert.match(renderTab('runs', { tree: [], queue: queue.map(x => ({ ...x, project: 'demo' })) }, { project: 'demo', now: Date.now() }), /<tr class="rrow queued" id="node-RUN-1"[^]*?qlane[^]*?waited \d+ min/);
   const now = Date.parse('2026-11-09T12:00:00Z');
   const plan = { parts: [buildPlan({ project: 'demo', runs, ready: readiness(d.state, { now, resources: () => ({ free_gb: 64, cpu_pct: 0 }) }), now })] };
-  const lanes = [{ project: 'demo', name: 'qlane', board: 'waiting', run: 'RUN-1', run_state: 'queued', text: 'queued', priority: { p: 'P2', dflt: true, live: true }, position: 1, runs: [] }];
+  const lanes = [pageRow('qlane', { state: 'held', group: 'waiting', run: 'RUN-1', reason: 'Queued: RUN-1, held until its time', who: 'Norn' }, { project: 'demo', run_state: 'queued', priority: { p: 'P2', dflt: true, live: true }, position: 1 })];
   const html = renderTab('lanes', { lanes, plan, sub: 'lanes' }, { project: 'demo', now, laneShow: ['waiting'] });
   assert.match(html, /<select class="pl-prio" data-act="prio" data-project="demo" data-run="RUN-1"/, 'the priority control on the queued lane');
   assert.match(html, /#1</, 'its place in the fill order'); assert.match(html, /class="lane-up small mute">[^<]*not before/, 'what it waits for');

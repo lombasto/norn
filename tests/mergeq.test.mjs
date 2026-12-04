@@ -240,7 +240,7 @@ test('MR score = Gas Town score.go at the default P2: 1200 - min(retries*50, 300
   // parked / superseded / merged rows are not queued
   record(state, { kind: 'deliverable', ev: 'park', id: 'DLV-1', by: 'controller', data: { why: 'owner: later' } }, { views: false });
   record(state, { kind: 'deliverable', ev: 'supersede', id: 'DLV-4', by: 'controller', data: { by: 'DLV-2', why: 'same work' } }, { views: false });
-  g(f.repo, 'merge', '-q', '--no-ff', '-m', 'merge c', 'feat/c');
+  g(f.repo, 'merge', '-q', '--no-ff', '-m', 'merge c', 'feat/c'); g(f.repo, 'update-ref', 'refs/remotes/origin/main', 'main');   // merged = on the remote's main (b86-gaps S3): a merge only in the local checkout is not
   assert.deepEqual(mergeQueue({ stateDir: state, project: qProject(f.repo), now: NOW }).rows.map(r => r.id), ['DLV-2']);
 });
 
