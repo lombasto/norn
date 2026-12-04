@@ -2,7 +2,7 @@
 // and of SloppaChoppa, typed, ranked, each linking to the tab that fixes it; counts per type, the trend, the rule ledger summary.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advisory } from '../engine/lib/advisory.mjs';
+import { advisory, placeOf } from '../engine/lib/advisory.mjs';
 import { guardRows, guardView, rankRows, GUARD_TYPES, openRefusals } from '../engine/lib/guardview.mjs';
 import { orcLine, bestAction } from '../engine/dash/norn/orc.mjs';
 import { stepHist, histTypes } from '../engine/lib/slophist.mjs';
@@ -12,15 +12,15 @@ const adv = (o) => advisory({ source: 'test', fix: { tier: 'flag', kind: 'drafts
 test('guardRows: every phase and SloppaChoppa typed, each with the tab that fixes it', () => {
   const ins = {
     rows: [{ id: 'r-claude', path: 'C:/p/CLAUDE.md' }, { id: 'r-mem', path: 'C:/m/MEMORY.md' }],
-    findings: [adv({ check: 14, key: 'emphasis', path: 'C:/p/CLAUDE.md', line: 7 }), adv({ check: 1, key: 'mem-big', path: 'C:/m/MEMORY.md', severity: 'high' }),
-      adv({ check: 13, key: 'pointer', path: 'C:\\p\\docs\\SPEC.md', line: 3, severity: 'low' })],
-    rules: { advisories: [adv({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', path: 'C:/p/CLAUDE.md', line: 9 })] },
+    findings: [adv({ check: 14, key: 'emphasis', places: [placeOf('C:/p/CLAUDE.md', 7)] }), adv({ check: 1, key: 'mem-big', places: [placeOf('C:/m/MEMORY.md')], severity: 'high' }),
+      adv({ check: 13, key: 'pointer', places: [placeOf('C:\\p\\docs\\SPEC.md', 3)], severity: 'low' })],
+    rules: { advisories: [adv({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', places: [placeOf('C:/p/CLAUDE.md', 9)] })] },
   };
   const rows = guardRows({ ins, docs: [{ i: 2, path: 'C:/p/docs/SPEC.md' }],
-    tests: { advisories: { list: [adv({ phase: 'TESTS', key: 'tests-copy-paste', path: 'tests/a.test.mjs', severity: 'low' })] } },
+    tests: { advisories: { list: [adv({ phase: 'TESTS', key: 'tests-copy-paste', places: [placeOf('tests/a.test.mjs')], severity: 'low' })] } },
     advice: { cards: [{ key: 'k1', id: 'chores', severity: 'medium', title: 'Chores on a top model', fix: 'set it to sonnet', source: { ref: 'opus-5-5' } }, { key: 'k2', id: 'docs', severity: 'low', title: 'gone', decided: true }] },
     holds: [{ branch: 'feat/x', run: 'RUN-9', blocks: [{ rule: 'K2', file: 'a.mjs', line: 4, msg: 'empty catch', fp: 'f00' }] }] });
-  const by = Object.fromEntries(rows.map(r => [r.type + ':' + (r.path ?? r.surface), r]));
+  const by = Object.fromEntries(rows.map(r => [r.type + ':' + (r.places[0]?.file ?? r.surface), r]));
   assert.deepEqual(rows.map(r => r.type).sort(), ['code', 'docs', 'instructions', 'memory', 'models', 'rules', 'tests']);
   assert.deepEqual(by['instructions:C:/p/CLAUDE.md'].go, { tab: 'docs', ins: 'r-claude', line: 7 });   // META-UX-BUILD S4: a file is read and fixed in the Docs reader
   assert.deepEqual(by['memory:C:/m/MEMORY.md'].go, { tab: 'docs', ins: 'r-mem' });
@@ -31,6 +31,17 @@ test('guardRows: every phase and SloppaChoppa typed, each with the tab that fixe
   assert.ok(!rows.some(r => r.id === 'M-k2'), 'a decided advice card is closed');
   assert.deepEqual(by['code:a.mjs'].go, { tab: 'slop', jump: 'slop-S-f00' });
   assert.equal(by['code:a.mjs'].severity, 'high');
+  assert.deepEqual(by['code:a.mjs'].places, [{ file: 'a.mjs', line: 4 }], 'a code finding has one place');
+  assert.deepEqual(by['models:class chores'].places, [], 'a model card is about no file');
+});
+
+test('guardRows: a finding sits on its first place (where the fix goes) and carries every place', () => {
+  const ins = { rows: [{ id: 'r-claude', path: 'C:/p/CLAUDE.md' }, { id: 'r-rules', path: 'C:/p/RULES.md' }],
+    rules: { advisories: [adv({ phase: 'P3', check: '5.0-5', key: 'rule-several-homes', subject: 'R-1', places: [placeOf('C:/p/RULES.md', 7, null, 'home'), placeOf('C:/p/CLAUDE.md', 19, null, 'copy'), placeOf('C:/p/CLAUDE.md', 40, null, 'copy')] })] } };
+  const [r] = guardRows({ ins });
+  assert.deepEqual(r.go, { tab: 'docs', ins: 'r-rules', line: 7 });
+  assert.deepEqual(r.places.map(p => `${p.file}:${p.line}`), ['C:/p/RULES.md:7', 'C:/p/CLAUDE.md:19', 'C:/p/CLAUDE.md:40']);
+  assert.ok(!('path' in r) && !('line' in r), 'no path / line on a row');
 });
 
 test('guardView: counts per type, new first, the trend = open findings by the day first seen, the ledger summary', () => {

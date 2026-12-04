@@ -111,7 +111,7 @@ import { advise, decidedKeys, writeAdviceCache, loadAdviceDataAsync } from '../l
 import { replayReportFile } from '../lib/eval/report.mjs';
 import { GUARD_WORDS } from '../lib/checkinguards.mjs';
 import { guardRows, guardView, openRefusals } from '../lib/guardview.mjs';
-import { crossingsAsync } from '../lib/advisory.mjs';
+import { crossingsAsync, placeFiles, placeText, storedFindings } from '../lib/advisory.mjs';
 import { slopHist } from '../lib/slophist.mjs';
 import { slopHolds, unwaived, slopFiles, slopDir, meterSeries, waiverCmd, voiceFindings, voicePrecision, hostWrite } from '../lib/slop/host.mjs';
 import { meterDelta, loadMeter } from '../lib/slop/meter.mjs';
@@ -1323,6 +1323,8 @@ export function createDashboard(o) {
     costViews.set(key, { at: Date.now(), v });
     return { ...v, cached: false };
   }
+  // doc-findings-view S2: the tests view with its stored advisories (tests/advisories.json) held to the places form - an old-form copy throws, naming the migration
+  const testedView = (state, suite) => { const t = testsView(state, suite); storedFindings(t.advisories?.list, 'tests/advisories.json'); return t; };
   const docsList = p => (p.docs || []).map((d, i) => ({ i, tab: d.tab, path: d.path, exists: existsS(d.path) }));
   // META-UX-BUILD S1: Context and Slop read ONE instruction scan per project, never run in a request: the last view
   // is served at once (from memory, else <state>/instructions-view.json, so a restart is not cold) and, once older than o.insTtlMs
@@ -1333,7 +1335,10 @@ export function createDashboard(o) {
     let c = ins.get(p.name);
     if (!c) {
       c = { at: 0, iso: null, v: null, paras: new Map(), ages: new Map(), hash: '-', busy: false, error: null, shown: false, ends: 0 }; ins.set(p.name, c);
-      try { const b = JSON.parse(fs.readFileSync(insViewFile(p.state), 'utf8')); Object.assign(c, { v: b.v, paras: new Map(b.paras), ages: new Map(b.ages), iso: b.at, at: Date.parse(b.at), hash: b.hash }); } catch { /* no view kept yet: the first scan is cold */ }
+      let b = null; try { b = JSON.parse(fs.readFileSync(insViewFile(p.state), 'utf8')); } catch { /* no view kept yet: the first scan is cold */ }
+      // doc-findings-view S2: a kept view of the old form (findings without places) is an error naming the migration, never read
+      try { if (b) { storedFindings(b.v?.findings, 'instructions-view.json'); storedFindings(b.v?.rules?.advisories, 'instructions-view.json'); Object.assign(c, { v: b.v, paras: new Map(b.paras), ages: new Map(b.ages), iso: b.at, at: Date.parse(b.at), hash: b.hash }); } }
+      catch (e) { c.error = 'instructions: ' + String(e.message).slice(0, 300); }
     }
     if (!c.busy && Date.now() - c.at > (o.insTtlMs ?? 60000)) {
       c.busy = true;
@@ -1385,13 +1390,15 @@ export function createDashboard(o) {
     const ev = v.evidence?.files?.[r.id] ?? null;   // META-TEND P5: read / cite marks per paragraph; the file's own findings (the list part is capped)
     const text = read(r.path, null);   // doc-findings-view S1: + each line's own age (the scan's runs) and the sections (a pure cut of the text)
     return { ...r, text, sections: text === null ? null : sectionsOf(text), ages: c.ages.get(r.id) ?? null, paras: c.paras.get(r.id)?.map(x => ({ ...x, ...paraMarks(x, ev) })) || null, evidence: ev, read_days: v.evidence?.window_days ?? null,
-      findings: (v.findings || []).filter(x => x.path === r.path || x.other === r.path) };
+      findings: (v.findings || []).filter(onFile(fwdLow(r.path))) };
   }
   // META-UX-BUILD S3: Docs = the one reader. The list = the project's docs + every file of the ONE instruction scan (insCache: served at
   // once, never scanned in the request; pending before the first scan lands), grouped and capped (docparts.mjs). ?part=file&file=<key>:
   // one file - a scan row (its paragraphs with ages + its findings and rule advisories) or a project doc (its paragraphs, findings by
   // path). A project doc the scan also lists opens as that scan file.
   const fwdLow = s => String(s ?? '').replace(/\\/g, '/').toLowerCase();
+  // doc-findings-view S2: a file shows every finding that has a place in it (a rule copy's file lists the finding too)
+  const onFile = at => x => placeFiles(x).includes(at);
   // RM-34: two more Docs keys (purpose.mjs writes them): brief:<file> = a file of the project's briefs_dir, doc:<path> = a file under the
   // project root (a roadmap item's doc: link). Anything that leaves those folders is no key (null: the plain lookup then 404s).
   function docKeyPath(p, key) {
@@ -1421,22 +1428,22 @@ export function createDashboard(o) {
     return { key, name: path.basename(real), path: real.split('\\').join('/'), text, lines: fileLines(text).length, sections: md ? sectionsOf(text) : null, paras: null, findings: [], ...(md ? {} : { code: path.extname(real).slice(1).toLowerCase() || 'text' }) };
   }
   function docFile(p, c, key) {
-    if (key.startsWith('path:')) return pathDoc(p, key);
+    if (key.startsWith('path:')) { const r = (c.v?.rows || []).find(x => x.exists && fwdLow(x.path) === fwdLow(key.slice(5))); return r ? { ...docFile(p, c, r.id), key } : pathDoc(p, key); }   // doc-findings-view S2: a scan file by its path opens as its row
     const kp = docKeyPath(p, key);   // RM-34: a lane's brief / its item's doc (the Lanes page's source links)
     if (kp) { const text = readText(kp), at = fwdLow(kp); if (text === null) throw fail(404, 'No such file');
-      return { key, name: path.basename(kp), path: kp, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: (c.v?.findings || []).filter(x => fwdLow(x.path) === at) }; }
+      return { key, name: path.basename(kp), path: kp, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null), findings: (c.v?.findings || []).filter(onFile(at)) }; }
     const m = key.match(/^doc-(\d+)$/), d = m ? docsList(p)[Number(m[1])] : null;
     if (m && !d?.exists) throw fail(404, 'No such doc');
     const row = (c.v?.rows || []).find(r => r.exists && (d ? fwdLow(r.path) === fwdLow(d.path) : r.id === key));
     if (row) {
       const f = insFile(p, row.id), seen = new Set(f.findings.map(x => x.id));
-      const adv = (c.v.rules?.advisories || []).filter(a => fwdLow(a.path) === fwdLow(row.path) && !seen.has(a.id));
+      const adv = (c.v.rules?.advisories || []).filter(a => onFile(fwdLow(row.path))(a) && !seen.has(a.id));
       return { ...f, key: row.id, findings: [...f.findings, ...adv] };
     }
     if (!d) { if (!c.v) throw fail(503, 'The first instruction scan of this project is still running'); throw fail(404, 'No such file'); }
     const text = read(d.path, null) ?? '', at = fwdLow(d.path);
     return { key, name: d.tab, path: d.path, text, lines: fileLines(text).length, sections: sectionsOf(text), paras: paragraphs(text, null),
-      findings: (c.v?.findings || []).filter(x => fwdLow(x.path) === at || fwdLow(x.other) === at) };
+      findings: (c.v?.findings || []).filter(onFile(at)) };
   }
   // META-TEND P6: the Guard overview = a query over the advisory records of every phase + SloppaChoppa's open BLOCK findings (it owns
   // no data; first_seen / new come from the one seen store, advisory.mjs crossings). A part that fails names itself and the rest shows.
@@ -1461,7 +1468,7 @@ export function createDashboard(o) {
     await Promise.all([prime({ files: [...testsFiles(p.state), ...slopFiles(p.state).filter(f => !slopLogs.includes(f)), targetsFile(p.state), ...lintersFiles()] }), primeRules(p.project_dir)]);   // META-DASH-ASYNC R1: the parts' files on fs.promises
     const errors = [], fault = (name, e, dflt) => { errors.push(`${name}: ${String(e.message).slice(0, 200)}`); return dflt; };
     const part = (name, f, dflt) => { try { return f(); } catch (e) { return fault(name, e, dflt); } }, partA = async (name, f, dflt) => { try { return await f(); } catch (e) { return fault(name, e, dflt); } };
-    const ig = insForGuard(p), ins = ig.v?.error ? (errors.push(ig.v.error), null) : ig.v, tests = part('tests', () => testsView(p.state), null), advice = await adviceOf(p).catch(e => { errors.push(`models: ${String(e.message).slice(0, 200)}`); return null; });
+    const ig = insForGuard(p), ins = ig.v?.error ? (errors.push(ig.v.error), null) : ig.v, tests = part('tests', () => testedView(p.state), null), advice = await adviceOf(p).catch(e => { errors.push(`models: ${String(e.message).slice(0, 200)}`); return null; });
     // the project's one SloppaChoppa switch: off = no slop rows (his recorded holds stay on disk)
     const pol = policyOf(p).policy, slop = pol.slop.enabled;
     // S13: a held branch's open blocks from the one parse of holds.json (host.mjs openBlocks parses it again per branch: 1 MB, 8 branches on solve-shack)
@@ -1538,7 +1545,7 @@ export function createDashboard(o) {
     if (name === null) {
       const items = Object.values((await stAsync(p)).items);
       const alerts = items.filter(i => i.kind === 'question' && i.state === 'open' && i.data?.area === 'tests').map(q => ({ id: q.id, title: q.data.title, options: q.data.options ?? [], recommend: q.data.recommend ?? null, created: q.created }));
-      return { project: p.name, ...testsView(p.state, await suiteOf(p)), alerts };
+      return { project: p.name, ...testedView(p.state, await suiteOf(p)), alerts };
     }
     if (name === 'impact') {
       const lanes = Object.values((await stAsync(p)).items).filter(i => i.kind === 'lane' && i.state !== 'archived').map(i => i.id.slice(2)).sort();
@@ -2201,7 +2208,7 @@ data: ${JSON.stringify(l)}
       if (!['accept', 'decline'].includes(data.verdict)) throw fail(400, 'verdict must be accept or decline');
       const c = auditsView(p, loadState(p.state).items).cards.find(x => x.id === data.id);
       if (!c) throw fail(409, 'That hunk is no longer open (decided already). Reload.');
-      const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'audit', advisory: c.id, question: `audit hunk ${c.id} (${c.run}): ${c.path}:${c.line}`,
+      const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'audit', advisory: c.id, question: `audit hunk ${c.id} (${c.run}): ${placeText(c.places[0])}`,
         choice: data.verdict === 'accept' ? 'accepted: apply the hunk' : 'declined: keep the text', why: c.why } });
       const d = data.verdict === 'accept' ? await rec(p, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: acceptText(c).slice(0, 4000), via: 'dashboard' } }) : null;
       return { ...r, directive: d?.id ?? null };
