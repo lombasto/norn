@@ -57,7 +57,7 @@ test('no warmed GET route makes a sync fs call', async () => {
   assert.equal(out.length, 0, out.join('\n'));
 });
 
-// away-lanes S2: on a synced project the Lanes rows read the other homes' deliverable copies (othersShipped) - from the GET snapshot.
+// away-lanes S2: on a synced project the Lanes rows read the other homes' deliverable copies (their away rows) - from the GET snapshot.
 // Counted: the calls on homes/<h>/copy/ (the synced fold's roadmap streams are read sync by loadRoadmap today - not this case's subject)
 test('no warmed Lanes GET on a synced project reads a deliverable copy sync', async () => {
   const f = await fixture({ synced: true });
