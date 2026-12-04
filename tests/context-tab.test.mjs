@@ -323,9 +323,10 @@ test('Review the setup: review, Keep what the runs used, 409 on a stale version,
     assert.equal(r0.status, 200, JSON.stringify(r0.data)); assert.equal(r0.data.changed, false); assert.equal(r0.data.profile.now, 'full'); assert.equal(r0.data.next, undefined, 'the policy to write stays on the server');
     assert.ok(r0.data.no_switch.some(n => n.name === 'claude.ai Gmail'), 'what has no switch, before anything is written');
     const k = await f.post('/api/context/setup/review', { project: 'kestrel', role: 'worker', keep_used: true, version: r0.data.version });
-    assert.equal(k.status, 200); assert.equal(k.data.profile.next, 'full', 'a called connector keeps the role on full'); assert.match(k.data.why, /claude\.ai Gmail|lean would drop/);
+    assert.equal(k.status, 200); assert.equal(k.data.profile.next, 'lean', 'every called item survives lean'); assert.equal(k.data.why, null);
     assert.equal(k.data.rows.find(r => r.name === 'tool PowerShell').tick, 'kept', '1 call in 400 runs: kept');
-    assert.deepEqual(k.data.lines.map(l => l.key), ['policy.launch.items.worker.agent_types_off', 'policy.launch.items.worker.skills_off']);
+    assert.equal(k.data.rows.find(r => r.name === 'claude.ai Gmail').by, 'lean (the user setup)', 'the uncalled connector goes with the profile');
+    assert.deepEqual(k.data.lines.map(l => l.key), ['policy.launch.roles.worker', 'policy.launch.items.worker.agent_types_off', 'policy.launch.items.worker.skills_off']);
     assert.ok(k.data.predict && k.data.predict.lo < k.data.predict.hi, 'the predicted range'); assert.match(JSON.stringify(k.data.diff.after), /web-fetch/);
     assert.equal(fs.readFileSync(f.pa.file, 'utf8'), before, 'a review writes nothing');
     // the page's preview and the command's lines: the same numbers
