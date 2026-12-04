@@ -116,7 +116,8 @@ test('the census names each start (its command) and each log read (its path, a s
     assert.deepEqual(v.budgets.filter(b => b.route === '/api/strip' && /starts|log_reads/.test(b.budget)).map(b => b.value), [1, 2]);
     fs.readFileSync(cfg, 'utf8');   // outside a request: not kept
     assert.equal(cmdOf({ spawnfile: 'C:\\Program Files\\Git\\cmd\\git.exe', spawnargs: ['git', '-C', 'C:\\repo', 'rev-parse', 'HEAD'] }), 'git rev-parse');
-    assert.equal(cmdOf({ spawnfile: '/usr/bin/node', spawnargs: ['node', '/r/engine/bin/norn.mjs', 'deliverables', '--json'] }), 'node norn.mjs deliverables');
+    // a node script: its name and first argument (ci-suite.mjs, not the CLI entry: naming that makes this a CLI-starting test to reads-headers)
+    assert.equal(cmdOf({ spawnfile: '/usr/bin/node', spawnargs: ['node', '/r/engine/bin/ci-suite.mjs', '--changed', '--json'] }), 'node ci-suite.mjs --changed');
   } finally { await sw.stop(); cleanTmp(); }
 });
 
