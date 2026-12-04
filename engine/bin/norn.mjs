@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnOutside } from '../lib/jobguard.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { qShown } from '../lib/qshown.mjs';
-import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE, SEEN_MIN, isoSec } from '../lib/records.mjs';
+import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError, launchedHere, holdOf, holdWho, hhmm, laneId, roleAddr, homeOf, copyItems, HOME_RE, NID, RUN_ID_RE, idNum, SEEN_MIN, isoSec } from '../lib/records.mjs';
 import { unanswered } from '../lib/qthread.mjs';
 import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
@@ -34,7 +34,7 @@ import { withCrew, crewState, readCrew, CrewError } from '../lib/crew.mjs';
 import { parseAfter, parseInputs, AfterError, readyWords } from '../lib/after.mjs';
 import { loadRoadmap, setCaveat, setLink, buildTree, renderTree, renderItem, renderAudit, auditOf, itemsOf, findNode, checkLinks, linkForm, planEvents, refTerm, writeRoadmapView, roadmapViewPath, RoadmapError, world, reach, refreshRoadView, laneFit } from '../lib/roadmap.mjs';
 import { stuckRefusal, readStuck, reviewBrief, replayLines } from '../lib/stuck.mjs';
-import { collisions, staleCaveats, hitLines, ahead, otherOf, UNREADABLE, applyRefusal, applyNeed, needsDecision, menuOf, REMEDIES, partRefusal, narrowScope, takenBy, namesDropped, collidePolicy, pairKey, foldRefusal, replayPairs, replayLine, collideReport, reportLines } from '../lib/collide.mjs';
+import { COL_ID_RE, collisions, staleCaveats, hitLines, ahead, otherOf, UNREADABLE, applyRefusal, applyNeed, needsDecision, menuOf, REMEDIES, partRefusal, narrowScope, takenBy, namesDropped, collidePolicy, pairKey, foldRefusal, replayPairs, replayLine, collideReport, reportLines } from '../lib/collide.mjs';
 import { gatherIntents, briefIntent, casesOf, actionsOf, caseAction, caseView, historySides } from '../lib/intents.mjs';
 import { landOutcome } from '../lib/landing.mjs';
 import { proposalsOf, openStage, queueArgv, laterItem, pickDecision, renderProposals, PICKS } from '../lib/proposals.mjs';
@@ -430,6 +430,7 @@ const RUN_USAGE = {
 // SHIP-READY minor: a misused `norn run` says the short form, never the full option list with its record-id syntax
 const RUN_SHORT = 'norn run --executor E --lane L --brief F [options]    (every option: norn run --help)';
 const RUN_FLAGS = ['executor', 'after', 'inputs', 'priority', 'parent', 'via', 'lane', 'brief', 'worktree', 'notes', 'stage', 'round', 'budget-min', 'agent', 'model', 'effort', 'class', 'project', 'state', 'locks', 'machine', 'budget', 'no-tick!', 'queue!', 'as', 'why', 'wait!', 'item', 'not-before', 'part-of', 'plan-stage'];
+const LIST_FLAGS = ['after', 'inputs'];   // comma lists: a repeated flag adds to the list
 function runFlags(cmd, argv) {
   const flags = {}, pos = [];
   for (let i = 0; i < argv.length; i++) {
@@ -439,7 +440,8 @@ function runFlags(cmd, argv) {
     if (!s) throw new RunError(`unknown flag ${a}`);
     if (s.endsWith('!')) { flags[a.slice(2)] = true; continue; }
     if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
-    flags[a.slice(2)] = argv[++i];
+    const k = a.slice(2), v = argv[++i];
+    flags[k] = LIST_FLAGS.includes(k) && flags[k] !== undefined ? `${flags[k]},${v}` : v;   // cli-faults: every --after given counts, not the last
   }
   return { flags, pos };
 }
@@ -2499,13 +2501,13 @@ function collideCase(pos, flags, env, out) {
     if (flags.for && !['checkin', 'controller', 'owner'].includes(flags.for)) throw new RunError('--for takes checkin, controller or owner');
     // --for R: the cases marked for R by their last live ask; a case nobody asked about is the check-in's (it walks the open cases)
     const asked = c => actionsOf(c).filter(a => a.action === 'ask' && !a.undone).at(-1)?.args?.role ?? 'checkin';
-    const xs = Object.values(cases).filter(c => (flags.all || c.state === 'open') && (!flags.for || asked(c) === flags.for)).sort((a, b) => Number(a.id.slice(4)) - Number(b.id.slice(4)));
+    const xs = Object.values(cases).filter(c => (flags.all || c.state === 'open') && (!flags.for || asked(c) === flags.for)).sort((a, b) => idNum(a.id) - idNum(b.id));
     if (flags.json) { out(JSON.stringify(xs.map(json), null, 1)); return 0; }
     if (!xs.length) out(flags.all ? 'no collision case' : 'no open collision case');
     for (const c of xs) out(caseLine(c));
     return 0;
   }
-  const col = /^COL-\d+$/.test(args[0] ?? '') ? cases[args[0]] : null;
+  const col = COL_ID_RE.test(args[0] ?? '') ? cases[args[0]] : null;
   if (/^COL-/.test(args[0] ?? '') && !col) throw new RunError(`no case ${args[0]}`);
   if (verb === 'show') {
     if (!col) throw new RunError('show needs COL-n');
