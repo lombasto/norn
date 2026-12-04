@@ -76,7 +76,7 @@ test('endLost: a run Norn itself stopped (lost by the launcher, no cause) ends s
   const d = sandbox();
   fs.mkdirSync(path.join(d.state, 'hb'), { recursive: true }); fs.mkdirSync(path.join(d.state, 'runs'), { recursive: true });
   const start = () => record(d.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'demo' } }).id;
-  const dead = spawnSync(process.execPath, ['-e', '']).pid, a = start(), b = start();
+  const dead = spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid, a = start(), b = start();
   const log = path.join(d.t, 'b.log'); fs.writeFileSync(log, `${new Date().toISOString()} exit=1\n`);
   fs.writeFileSync(path.join(d.state, 'runs', b + '.spec.json'), JSON.stringify({ run: b, log }));
   for (const id of [a, b]) {
