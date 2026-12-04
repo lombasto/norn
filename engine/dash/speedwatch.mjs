@@ -4,9 +4,13 @@
 // which sees every late 10 ms tick, where the old 100 ms setInterval merged two blocks in one tick and recorded nothing under 250 ms),
 // memory and records.mjs withLock's sleeps. A budget over its limit opens a breach in <meta>/local/dash-speed.jsonl (open, still each
 // hour, clear after 24 h under budget, waive with until), appended async like dash-timing; the strip, the Inbox and GET /api/speed read it.
+// S13: the census names what it counts. Per route over the window: the command of each start and the path of each log read, a sync
+// read included (fs.readFileSync patched while a watcher runs, the way dash-async-census counts it); GET /api/speed lists the top 10.
+// S5: event() opens a breach no budget row measures (the store's parity mismatch); it clears clear_h after its last event.
 import fs from 'node:fs';
 import path from 'node:path';
 import dc from 'node:diagnostics_channel';
+import { syncBuiltinESMExports } from 'node:module';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { snap } from '../lib/fsnap.mjs';
 import { lockSleeps } from '../lib/records.mjs';
@@ -21,8 +25,31 @@ export function routeKey(pathname, params) {
   if (pathname === '/api/stream' || !pathname.startsWith('/api/')) return null;
   return BUDGETS.routes[pathname] ? pathname : 'other';
 }
-/** a request's counters, read when it ends: its snapshot's starts, sleeps and the event logs it read (a missing file is no read) */
-export const countsOf = s => ({ starts: s?.starts ?? 0, sleeps: s?.sleeps ?? 0, log_reads: s ? [...s.files].filter(([k, v]) => v !== null && k.endsWith('.jsonl')).length : 0 });
+/** a request's counters, read when it ends: its snapshot's starts (cmds: each one's command), sleeps and the event logs it read (logs:
+ *  their paths; a missing file is no read, a sync read is "sync <path>"), sync: every other file it read sync */
+export function countsOf(s) {
+  const sync = s?.sync ?? [], logs = s ? [...[...s.files].filter(([k, v]) => v !== null && k.endsWith('.jsonl')).map(([k]) => k), ...sync.filter(isLog).map(p => 'sync ' + p)] : [];
+  return { starts: s?.starts ?? 0, sleeps: s?.sleeps ?? 0, log_reads: logs.length, cmds: s?.cmds ?? [], logs, sync: sync.filter(p => !isLog(p)) };
+}
+const isLog = p => p.endsWith('.jsonl');
+// a start's name: the exe and its first argument, as file names (no folder: the name says which command); a script run by node or a
+// git -C <dir> says nothing with one argument: the script's first word is kept too, git's -C <dir> is passed over
+const base = a => String(a ?? '').replace(/^.*[\\/]/, '').slice(0, 60);
+export function cmdOf(child) {
+  const a = child?.spawnargs ?? [], exe = base(child?.spawnfile).replace(/\.exe$/i, ''), skip = a[1] === '-C' ? 2 : 0;
+  return [exe, base(a[1 + skip]), ...(/\.[cm]?js$/.test(String(a[1])) ? [base(a[2])] : [])].filter(Boolean).join(' ');
+}
+// the sync reads of a request: readFileSync patched once for all watchers of this process (a test runs several dashboards), its named
+// imports synced; outside a request snapshot (the CLI, a timer, the refresher) nothing is kept
+let patched = 0, plainRead = null;
+function patchSync() {
+  if (patched++) return;
+  plainRead = fs.readFileSync;
+  fs.readFileSync = function (p, ...a) { const s = snap.getStore(); if (s && !s.refresher && typeof p !== 'number') (s.sync ??= []).push(String(p)); return plainRead.call(this, p, ...a); };
+  syncBuiltinESMExports();
+}
+function unpatchSync() { if (--patched) return; fs.readFileSync = plainRead; syncBuiltinESMExports(); }
+const top = (xs, k, n = 10) => { const m = new Map(); for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1); return [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([v, c]) => ({ [k]: v, n: c })); };
 const pct = (xs, q) => { if (!xs.length) return null; const a = [...xs].sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.ceil(q * a.length) - 1)]; };
 const r1 = v => (v === null || v === undefined ? null : Math.round(v * 10) / 10);
 // delays over a limit in one minute's histogram: its count past the highest percentile still at or under the limit (an HDR histogram
@@ -41,8 +68,9 @@ export function speedwatch(o = {}) {
   const h = monitorEventLoopDelay({ resolution: RES }); h.enable();
   let sleeps0 = lockSleeps.n, evaluated = null, writes = Promise.resolve(), lost = 0, readError = null, rssLimit = B.process.rss_mb;
   lockSleeps.dash = true;   // records.mjs counts a withLock sleep in this process from now on
-  const onSpawn = () => { const s = snap.getStore(); if (s) s.starts = (s.starts ?? 0) + 1; };
-  dc.subscribe('child_process', onSpawn);
+  // the channel's message comes before spawn() sets the child's file and arguments: the name is read a microtask later
+  const onSpawn = m => { const s = snap.getStore(); if (!s) return; s.starts = (s.starts ?? 0) + 1; const i = (s.cmds ??= []).push('?') - 1; queueMicrotask(() => { s.cmds[i] = cmdOf(m?.process) || '?'; }); };
+  dc.subscribe('child_process', onSpawn); patchSync();
   const append = row => { if (!o.file) return; writes = writes.then(() => fs.promises.mkdir(path.dirname(o.file), { recursive: true }))
     .then(() => fs.promises.appendFile(o.file, JSON.stringify(row) + '\n')).catch(() => { lost++; }); };
   // on restart the open breaches and the waivers come back from the file (nothing in it is deleted)
@@ -114,8 +142,29 @@ export function speedwatch(o = {}) {
         else { Object.assign(b, { value: v.value, last_over: t }); if (t - b.last_still >= B.alert.still_h * H) { b.last_still = t; append({ ev: 'still', at, ...row, since: b.since }); } }
       } else if (b && t - b.last_over >= B.alert.clear_h * H) { open.delete(v.budget); append({ ev: 'clear', at, ...row, since: b.since }); }
     }
+    // an event breach (event(): no budget row in values) clears the same way, clear_h after its last event
+    const rows = new Set(vs.map(v => v.budget));
+    for (const [k, b] of open) if (!rows.has(k) && t - b.last_over >= B.alert.clear_h * H) { open.delete(k); const { last_still: _s, last_over: _o, ev: _e, at: _a, ...r } = b; append({ ...r, ev: 'clear', at }); }
     evaluated = at;
     return vs;
+  }
+  /** a breach that no budget row measures (the store's parity check: a mismatch is an event, not a value over a window): opens it, or
+   *  keeps it open (a still each still_h); evaluate() clears it clear_h after its last event. row: { value, limit, unit, ...more } */
+  function event(budget, row) {
+    const t = now(), at = new Date(t).toISOString(), b = open.get(budget), r = { budget, route: null, ...row };
+    if (waived.get(budget) > t) return;
+    if (!b) { open.set(budget, { ...r, since: at, last_still: t, last_over: t }); append({ ev: 'open', at, ...r, since: at }); return; }
+    Object.assign(b, { ...r, last_over: t });
+    if (t - b.last_still >= B.alert.still_h * H) { b.last_still = t; append({ ev: 'still', at, ...r, since: b.since }); }
+  }
+  /** what the counts are made of, per judged route over the window (warm-ups left out, as in the counts): the top 10 start commands,
+   *  log reads and other sync file reads, each with the number of times */
+  function census(t) {
+    const out = {};
+    for (const [key, all] of ring) { const xs = all.filter(x => x.at > t - win && !x.warm);
+      const c = { starts: top(xs.flatMap(x => x.cmds ?? []), 'cmd'), log_reads: top(xs.flatMap(x => x.logs ?? []), 'path'), sync_reads: top(xs.flatMap(x => x.sync ?? []), 'path') };
+      if (c.starts.length || c.log_reads.length || c.sync_reads.length) out[key] = { answers: xs.length, ...c }; }
+    return out;
   }
   const timer = o.evalMs === 0 ? null : setInterval(evaluate, o.evalMs ?? MIN); timer?.unref();
   const breaches = () => [...open.values()].map(({ last_still: _s, last_over: _o, ev: _e, at: _a, ...b }) => b);
@@ -125,7 +174,7 @@ export function speedwatch(o = {}) {
     const worst = bs.sort((a, b) => ratio(b) - ratio(a))[0];
     return { state: bs.length ? 'slow' : 'ok', worst: worst ? { budget: worst.budget, route: worst.route, value: worst.value, limit: worst.limit, unit: worst.unit, since: worst.since } : null };
   }
-  return { ready, check, answer, evaluate, strip, breaches, flushed: () => writes,
-    view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, file_error: readError, window_min: B.alert.window_min, budgets: values(now()), open: breaches() }),
-    stop: async () => { if (timer) clearInterval(timer); h.disable(); dc.unsubscribe('child_process', onSpawn); await writes; } };
+  return { ready, check, answer, evaluate, event, strip, breaches, flushed: () => writes,
+    view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, file_error: readError, window_min: B.alert.window_min, budgets: values(now()), census: census(now()), open: breaches() }),
+    stop: async () => { if (timer) clearInterval(timer); h.disable(); dc.unsubscribe('child_process', onSpawn); unpatchSync(); await writes; } };
 }

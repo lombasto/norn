@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import os from 'node:os';
 import path from 'node:path';
 import { readText, readTextA, readdirS, readdirA, readJsonS, snap, newSnap, prime, forget } from './fsnap.mjs';
-import { heldEntry, memo } from './livestate.mjs';
+import { heldEntry, memo, wrote, plainRead } from './livestate.mjs';
 import { writeViews, writeViewsAsync } from './views.mjs';
 import { dlvMerged, laneShipped, laneDropped } from './dlvmerge.mjs';
 import { isAncestor } from './dlvgit.mjs';
@@ -443,8 +443,10 @@ export function foldHomes(streams, { bare_home = null, own = streams[0]?.home ??
   for (const it of Object.values(acc.items)) if (it.kind !== 'lane' && homeOfId(it.id, bare_home) === own) next[it.kind] = Math.max(next[it.kind] || 0, idNum(it.id));
   return { seq: acc.seq, next, items: acc.items, pending, conflicts, integrity, events, relayed: [...relayed], newest, waits, refusals };
 }
-// relay.jsonl rows { home, seq, file, id, ev, why, ts } of one log; a line that does not parse is skipped (the file is a home's own)
-const relayRows = (f, file) => (readText(f) ?? '').split('\n').flatMap(l => { try { const r = JSON.parse(l); return r?.file === file ? [r] : []; } catch { return []; } });
+// relay.jsonl rows { home, seq, file, id, ev, why, ts } of one log; a line that does not parse is skipped (the file is a home's own).
+// dash-speed S5: a store's relay is its parsed lines (heldEntry, not fromStore: a bad line is skipped, never an integrity error; the
+// lines before it stand), and the read through heldEntry makes relay a dependency of the memoised fold: a relay-only append folds anew
+const relayRows = (f, file) => (heldEntry(f)?.events ?? (readText(f) ?? '').split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; /* a torn or bad line: no row, the lines after it read on */ } })).filter(r => r?.file === file);
 /** one shared log's streams in a synced dir: the own file first, then each <state>/homes/<h>/ copy (ASCII order); a copy that does
  * not parse is skipped with an integrity row, and so is what the fetch noted (<state>/sync/copy-integrity.json: a copy that was not an append) */
 export function homeStreams(stateDir, home, file) {
@@ -486,7 +488,7 @@ export function copyItems(stateDir, kind) {
 export async function copyItemsAsync(stateDir, kind) {
   if (await readTextA(path.join(stateDir, 'home.json')) === null) return [];
   const hs = (await readdirA(path.join(stateDir, 'homes'))).filter(d => d.isDirectory() && HOME_RE.test(d.name)).map(d => d.name);
-  await prime({ files: hs.map(h => copyFile(stateDir, h, kind)) });
+  await prime({ files: hs.map(h => copyFile(stateDir, h, kind)).filter(f => !heldEntry(f)) });   // dash-speed S5: a store's copies are memory
   return copyItems(stateDir, kind);
 }
 
@@ -497,13 +499,15 @@ const joinFolds = (a, b) => ({ seq: a.seq, runs_seq: b.seq, next: { ...a.next, .
 // dash-speed S4: under a state store the fold is memoised by the versions of the logs it read (an append folds a NEW object)
 export const loadState = stateDir => snap.getStore()?.folds.get(stateDir) ?? memo(`state ${path.resolve(stateDir)}`, () => joinFolds(loadShared(stateDir, 'question'), withNames(fold(readEvents(recordsFile(stateDir, 'run'))), ownNames(stateDir))));
 /** META-DASH-ASYNC R1: loadState on fs.promises (the two records files read concurrently on the threadpool; the same fold) */
+// dash-speed S5: under a state store (the dashboard) its logs are memory: only what no store holds is primed, the fold is loadState's memo
 export async function loadStateAsync(stateDir) {
   if (await readTextA(path.join(stateDir, 'home.json')) !== null && homeOf(stateDir)) {   // a synced dir: the copies primed, then the merged fold
     const hs = (await readdirA(path.join(stateDir, 'homes'))).filter(d => d.isDirectory()).map(d => path.join(stateDir, 'homes', d.name));
     await prime({ files: [recordsFile(stateDir, 'question'), recordsFile(stateDir, 'run'), crewFile(stateDir), path.join(stateDir, 'relay.jsonl'), path.join(stateDir, 'sync', 'copy-integrity.json'),
-      ...hs.flatMap(d => [path.join(d, 'records.jsonl'), path.join(d, 'relay.jsonl')])] });
+      ...hs.flatMap(d => [path.join(d, 'records.jsonl'), path.join(d, 'relay.jsonl')])].filter(f => !heldEntry(f)) });
     return loadState(stateDir);
   }
+  if (heldEntry(recordsFile(stateDir, 'run'))) return loadState(stateDir);
   const [qa, ru, cw] = await Promise.all([readEventsAsync(recordsFile(stateDir, 'question')), readEventsAsync(recordsFile(stateDir, 'run')), readEventsAsync(crewFile(stateDir)).catch(() => [])]);
   return joinFolds(fold(qa), withNames(fold(ru), crewNames(cw)));
 }
@@ -1145,7 +1149,7 @@ export function record(stateDir, evIn, opts = {}) {
     const out = withLock(c.lock, () => {
       const r = c.plan();
       const fd = fs.openSync(c.file, 'a');
-      try { fs.writeSync(fd, r.text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      try { fs.writeSync(fd, r.text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); wrote(c.file); }
       if (r.views) { const v = writeViews(stateDir, r.st, opts.views || {}); if (opts.onViews) opts.onViews(v); }
       return r.out;
     });
@@ -1166,7 +1170,7 @@ export async function recordAsync(stateDir, evIn, opts = {}) {
       c.setIds(stateDir);
       const r = c.plan();
       const fh = await fp.open(c.file, 'a');
-      try { await fh.write(r.text); await fh.sync(); } finally { await fh.close(); }
+      try { await fh.write(r.text); await fh.sync(); } finally { await fh.close(); wrote(c.file); }
       if (r.views) { const v = await writeViewsAsync(stateDir, r.st, opts.views || {}, { role: 'dashboard' }); if (opts.onViews) opts.onViews(v); }
       return r.out;
     }));
@@ -1189,7 +1193,8 @@ function recordCtx(stateDir, evIn, opts) {
   const run = opts.run !== undefined ? opts.run : (process.env.META_RUN_ID && launchedHere(stateDir, process.env) ? process.env.META_RUN_ID : null);
   let ids = {};
   const via = writeOrigin.getStore()?.via ?? null;   // C6: a remote device's write (the dashboard sets it per request)
-  return { file, lock, setIds: s => { ids = { pfx: idPrefix(s), home: homeOf(s) }; }, plan };
+  // dash-speed S5: the checks plan on a plain read under the lock, never on a state store that has not polled the last append yet
+  return { file, lock, setIds: s => { ids = { pfx: idPrefix(s), home: homeOf(s) }; }, plan: () => plainRead(plan) };
   /** the checked batch (no write): its jsonl text, the folded state after it, whether the views follow, the caller's result */
   function plan() {
     // RM-46 S1d (SPEC 3.8): a shared kind in a synced dir is checked against the merged view (own log + the copies); only the own
