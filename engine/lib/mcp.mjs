@@ -25,7 +25,7 @@ import { splitRepo, projectHome } from './monorepo.mjs';
 import { dupOf, dupMessage } from './dupdirs.mjs';
 import { PauseError, setPause, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll } from './pause.mjs';
 import { PAUSE_MODES, MODE_NAMES, pauseFiles, readPause } from './pausemode.mjs';
-import { laneHooks, laneAsksOwner } from './lifecycle.mjs';
+import { laneWorld, lanesState } from './lanestate.mjs';
 import { cards, cardGroup, markCard } from './codecard.mjs';
 import { readSymbols, symbolLines } from './codesymbol.mjs';
 
@@ -87,17 +87,22 @@ const KIND_ORDER = ['question', 'decision', 'directive', 'lane', 'run'];
 export const order = (a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || (a.kind === 'lane' ? a.id.localeCompare(b.id) : idNum(a.id) - idNum(b.id));
 
 // controllerTodo = what the CONTROLLER must act on per record (HARNESS-DESIGN sec. 4 norn_inbox; the boot digest counts it as `to_act`), not the
-// owner's Inbox count (engine/dash/terms.mjs needsYou: an unreviewed run is controller work, no owner ask): open Q, answered-not-applied Q, parked lanes, unreviewed ended runs. LANE-TRUTH:
-// with a project's lane hooks (h = laneHooks(state), stateDir = its state dir) a parked lane whose work shipped or that has no branch left,
-// an unreviewed run of a shipped lane, and a lane ended by a drop, ask nothing (lifecycle.mjs laneAsksOwner). v = the view the item is from: a
+// owner's Inbox count (engine/dash/terms.mjs needsYou: an unreviewed run is controller work, no owner ask): open Q, answered-not-applied Q, parked lanes, unreviewed ended runs.
+// A lane row is the lane's one answer (RM-a-87 S3b): with the lanes' states (sts = todoLanes(state), stateDir = its state dir) a parked
+// lane and an unreviewed run of a lane ask only while that state says the controller or its check-in moves the lane next - so a lane
+// that runs, waits in the queue, lands by itself, waits for the owner, is another home's or is archived asks nothing, as its Lanes
+// row says. A run with no lane, or of a lane no record has, has no such answer and asks. v = the view the item is from: a
 // question answered here and waiting for its home asks nothing (qshown.mjs asksOwner); no view only where none exists (a solo dir has no waits).
 // inbox-thread S4: an owner message in a question's thread that no reply has followed (qthread.mjs unanswered - the rule the gate's wake and
 // the Inbox's `waiting` count read) is OWNER_WROTE, before the home wait: it is the owner's words to the controller, not a pick on this home.
 export const OWNER_WROTE = 'owner wrote: reply in the thread';
-export function controllerTodo(i, h = null, stateDir = null, v = null) {
-  const asks = (lane, o) => !h || laneAsksOwner(h, lane(), o);
+const MINE = ['the controller', 'the check-in'];
+/** state dir -> the lanes' states for the to-do, by lane name (lanestate.mjs lanesState over the dir's files, archived lanes too) */
+export const todoLanes = state => new Map(lanesState(laneWorld(state), { all: true }).map(s => [s.lane, s]));
+export function controllerTodo(i, sts = null, stateDir = null, v = null) {
+  const asks = lane => { const s = sts?.get(lane()); return !s || MINE.includes(s.who); };   // the name is asked only with states to look in: no state dir is needed without them
   if (i.kind === 'question') return unanswered(i).length ? OWNER_WROTE : i.state === 'answered' ? 'answered, not applied' : asksOwner(v, i) ? 'open question' : null;
-  if (i.kind === 'lane' && i.state === 'parked') return asks(() => laneName(i.id, stateDir), { parked: true, rec: i }) ? 'parked lane' : null;
+  if (i.kind === 'lane' && i.state === 'parked') return asks(() => laneName(i.id, stateDir)) ? 'parked lane' : null;
   if (i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.kind !== 'interactive') return asks(() => i.data.lane ?? null) ? 'unreviewed run' : null;
   if (i.kind === 'run' && i.state === 'queued' && i.hold && !i.hold.cleared) return 'needs a ruling';   // META-AUTONOMY R1: the fill held it (norn requeue / stop / runs landed)
   return null;
@@ -224,7 +229,7 @@ function boot({ role }, ctx) {
   const runs = items.filter(i => i.kind === 'run');
   const lastCk = runs.filter(i => i.data.kind === 'checkin').at(-1);
   const resume = tryDigest(ctx.state, ctx.project || {});   // the level-triggered resume digest, or the error that stopped it
-  const lh = laneHooks(ctx.state), digest = { project: ctx.project?.name ?? null, to_act: items.filter(i => controllerTodo(i, lh, ctx.state, s)).length, digest: resume.error ? { error: resume.error } : digestIds(resume),
+  const lh = todoLanes(ctx.state), digest = { project: ctx.project?.name ?? null, to_act: items.filter(i => controllerTodo(i, lh, ctx.state, s)).length, digest: resume.error ? { error: resume.error } : digestIds(resume),
     running: runs.filter(i => i.state === 'running').map(i => ({ run: i.id, lane: i.data.lane ?? null, executor: i.data.executor ?? i.data.kind })),
     last_checkin: lastCk ? { run: lastCk.id, state: lastCk.state, ts: lastCk.history[0].ts } : null,
     other_controllers: otherControllers(ctx).map(h => ({ pid: h.pid, via: h.via, ts: h.ts })), pause: readPause(pauseFiles(ctx.state)) };   // RM-37: the mode in force (null = none)
@@ -259,7 +264,7 @@ function status(a, ctx) {
 function inbox(a, ctx) {
   if (a.project && a.project !== ctx.project?.name) bad(`this server serves ${ctx.project?.name ?? 'no named project'}, not ${a.project}`);
   const s = st(ctx);
-  const lh = laneHooks(ctx.state), why = i => controllerTodo(i, lh, ctx.state, s);
+  const lh = todoLanes(ctx.state), why = i => controllerTodo(i, lh, ctx.state, s);
   const items = Object.values(s.items).filter(i => why(i) && lastSeq(i) > (i.kind === 'run' ? a.since_runs_seq ?? -1 : a.since_seq ?? -1)).sort(order)
     .map(i => ({ id: i.id, kind: i.kind, state: i.state, why: why(i), lane: i.data.lane ?? null, title: title(i) }));
   const cursor = { seq: s.seq, runs_seq: s.runs_seq };
