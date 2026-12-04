@@ -27,7 +27,7 @@ import { setPause, clearPause } from './pause.mjs';
 import { boundedAsync } from './bounded.mjs';
 import { arrivalNotices, listMail } from './mail.mjs';
 import { withDefaults } from './policy.mjs';
-import { machineBudgetFile, liveBudget } from './runs.mjs';
+import { machineBudgetFile, liveBudget, renameRetry } from './runs.mjs';
 import { CAPS_FILE, effectiveCaps, writeCaps } from './homecaps.mjs';
 
 // SPEC 3.3 as data: the shared kinds publish their log, the local kinds with a read-only copy publish it under copy/, the rest stay local
@@ -40,7 +40,9 @@ const HOME_SPEC = '+refs/heads/home/*:refs/sync/home/*';
 const SEG = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
 const ls = d => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch { return []; } };
-const writeAtomic = (f, b) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, b); fs.renameSync(tmp, f); };
+// renameRetry: on Windows a rename onto a file another process holds open fails EPERM / EBUSY for a moment; thrown, the manifest kept
+// its old head after the ref had moved and every later publish was refused (home b, 4 Dec 2026)
+const writeAtomic = (f, b) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, b); renameRetry(tmp, f); };
 const logTo = (cfg, s) => { try { fs.appendFileSync(path.join(cfg.dir, 'sync.log'), `${new Date().toISOString()} ${s}\n`); } catch { /* no dir */ } };
 // the loop's sync.log in a long-lived process (the dashboard): appended async, in order, so a poll's log never blocks its event loop (CI-46607474419)
 const logAsync = cfg => { let q = Promise.resolve(); return s => { const l = `${new Date().toISOString()} ${s}\n`; q = q.then(() => fs.promises.appendFile(path.join(cfg.dir, 'sync.log'), l)).catch(() => { /* no dir */ }); }; };
@@ -112,6 +114,17 @@ function publishCaps(cfg, now) {
 }
 const tipOf = (f, ref) => rgit(f, ['rev-parse', '-q', '--verify', `${ref}^{commit}`], { ok: [0, 1] }).out.trim() || null;
 
+// the head a publish commits on: the manifest's, or the ref's tip when there is no manifest. A manifest behind the ref (its write failed
+// after commitHome moved it: home b, 4 Dec 2026) catches up: a tip that descends from its head is ours; one that does not stays the clash
+// (update-ref refuses it)
+function headOf(cfg, f, ref, m) {
+  const tip = tipOf(f, ref);
+  if (!m?.head || !tip || tip === m.head) return m?.head ?? tip;
+  if (rgit(f, ['merge-base', '--is-ancestor', m.head, tip], { ok: [0, 1, 128] }).status !== 0) return m.head;
+  logTo(cfg, `manifest head ${m.head} behind home/${cfg.home_id} at ${tip}: publishing on the tip`);
+  return tip;
+}
+
 // commit the walk's bytes on home/<id>: -> { sha } | { head } (tree unchanged) | { refused }
 function commitHome(cfg, f, ref, head, files) {
   const secrets = secretsOf(cfg.machine_file).map(s => Buffer.from(s)), lines = [], refused = [];
@@ -159,7 +172,7 @@ export function publishHome(cfg0, o = {}) {
       const held = Object.fromEntries([...files].filter(([rel]) => rel.endsWith('/seen.json')).map(([rel, abs]) => [rel, heldOf(abs)]));
       const changed = Object.keys({ ...stat, ...(m?.files || {}) }).filter(k => m?.files?.[k] !== stat[k]);
       const beat = !!m && changed.length > 0 && changed.every(k => k.endsWith('/seen.json') && held[k] !== undefined && held[k] === m.held?.[k]);
-      let head = m?.head ?? tipOf(f, ref), sha;
+      let head = headOf(cfg, f, ref, m), sha;
       if (!unchanged) {
         const c = commitHome(cfg, f, ref, head, files);
         if (c.refused) return c;

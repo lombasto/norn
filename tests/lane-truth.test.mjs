@@ -150,7 +150,7 @@ for (const work of ['commit', 'dirty', 'clean', 'branch-only']) test(`lane-live-
     assert.deepEqual(out.map(x => [x.id, x.rule]), [['L:next', 'shipped']], 'A2: no work left to land still ships');
     assert.equal(loadState(state).items['L:next'].state, 'archived');
   } else {
-    assert.deepEqual(out, [], 'A1: the tick never archives work main lacks');
+    assert.deepEqual(out.map(x => [x.id, x.rule, !!x.refused]), [['L:next', 'shipped', true]], 'A1: the tick never archives work main lacks, and says why'); assert.match(out[0].refused, /work not on main/);
     const v = view(state).next;
     assert.equal(v.shipped, null); assert.match(v.text, /STOPPED/); assert.equal(boardOf(v, NOW), 'stopped');
     assert.equal(v.rule.rule, 'stopped'); assert.equal(v.rule.act, 'checkin');
