@@ -1,6 +1,6 @@
 // OVERVIEW-TRUTH (owner report 2026-11-19): the Overview, Lanes and run counts said what their sources do not. Fixtures for each fix:
-// (2) every 'why not merged' reason, rendered; (3) the one done-not-merged count; (5) the Lanes page (withdrawn, shipped, lost);
-// (6) run counts (bookkeeping apart, hand-off chains as one piece, unfinished with cost) and the withdraw why. Pure folds + temp state.
+// (2) every 'why not merged' reason, rendered; (3) the one done-not-merged count; (6) run counts (bookkeeping apart, hand-off chains
+// as one piece, unfinished with cost) and the withdraw why. (5), what a Lanes row says, is tests/lane-state.test.mjs's. Pure folds + temp state.
 // A fixture run records how it ended as the supervisor does: an exited run an `end` event, a lost run a `lost` event, an hour after its start.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,9 +9,7 @@ import path from 'node:path';
 import { whyNotMerged, stoppedLine } from '../engine/lib/dlvwhy.mjs';
 import { mergeBacklog, closeLandedQuestions } from '../engine/lib/deliverables.mjs';
 import { dlvWhyNot, renderDeliverable } from '../engine/dash/ui.mjs';
-import { stateOf } from '../engine/dash/cells.mjs';
-import { lanesView, boardOf } from '../engine/lib/lanes.mjs';
-import { laneHooks, laneAsksOwner } from '../engine/lib/lifecycle.mjs';
+import { laneAsksOwner } from '../engine/lib/lifecycle.mjs';
 import { runCounts, countsLine, withdrawClass } from '../engine/lib/runcount.mjs';
 import { record, loadState, recordsFile } from '../engine/lib/records.mjs';
 import { stopRun } from '../engine/lib/runs.mjs';
@@ -67,37 +65,6 @@ test('done-not-merged is counted by mergeBacklog: the one N and oldest the Lanes
   const rows = [row({ id: 'DLV-1', done_utc: T(-13) }), row({ id: 'DLV-2', done_utc: T(-2) }), row({ id: 'DLV-3', pr: { url: 'u', number: 4 } }), row({ id: 'DLV-4', state: 'merged' })];
   const b = mergeBacklog(rows, { now: NOW, max: 3 });
   assert.equal(b.text, 'done, not merged: 2 (oldest 13h)');
-});
-
-// ---------- (5) the Lanes page ----------
-test('Lanes: a withdrawn run says why; bookkeeping never stands for the lane; an old lost behind a DONE does not colour it; a newest lost does', () => {
-  const wd = run(12, { stage: 'MERGE', state: 'withdrawn', h: -1, withdraw: { why: 'landed by hand: PR #33' }, ev: [{ ev: 'withdraw', ts: T(-1), data: { why: 'landed by hand: PR #33' } }] });
-  const st = { items: items(lane('rt'), run(10, { lane: 'rt', state: 'lost', h: -9 }), run(11, { lane: 'rt', h: -6 }), { ...wd, data: { ...wd.data, lane: 'rt' } },
-    lane('lo'), run(20, { lane: 'lo', h: -9 }), run(21, { lane: 'lo', state: 'lost', h: -4 }),
-    lane('only'), { ...wd, id: 'RUN-30', data: { lane: 'only', stage: 'MERGE' } }) };
-  const v = Object.fromEntries(lanesView(st, { now: NOW, all: true }).map(l => [l.name, l])), B = l => boardOf({ ...l, needs: 0 }, NOW);
-  assert.equal(v.rt.run, 'RUN-11', 'the DONE is the newest meaningful run');
-  assert.equal(v.rt.text, 'exited: DONE · then RUN-12 withdrawn: landed by hand: PR #33'); assert.equal(B(v.rt), 'today');
-  assert.equal(v.lo.text, 'lost', 'a lost run that is the newest meaningful run shows'); assert.equal(B(v.lo), 'stopped', 'lost 3 h ago: Stopped, not folded into Old');
-  assert.equal(v.only.text, 'withdrawn: landed by hand: PR #33', 'never "exited: no-result"');
-  assert.deepEqual(stateOf(v.only.text), ['idle', 'withdrawn']);
-});
-
-test('Lanes: a lane whose work is on main is shipped and leaves the active list, whatever its last run says (laneHooks from the records)', () => {
-  const state = mkTmp('ot-state-');
-  const at = h => () => new Date(NOW + h * 3600e3);
-  const mk = (lane, h) => record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'C:/r', branch: `norn/${lane}`, lane, tip: 'abc1234', delivers: lane } }, { views: false, now: at(h) });
-  const d1 = mk('inbox-replies', -8), d2 = mk('rm9', -8); mk('open', -8);
-  record(state, { kind: 'deliverable', ev: 'merged', id: d1.id, by: 'checkin', data: { how: 'pr', pr: 34, url: 'u' } }, { views: false, now: at(-2) });
-  record(state, { kind: 'deliverable', ev: 'merged', id: d2.id, by: 'checkin', data: { how: 'ruling', q: 'Q-1', why: 'w' } }, { views: false, now: at(-2) });
-  const st = { items: items(lane('inbox-replies'), run(1, { lane: 'inbox-replies', state: 'lost', h: -3 }), lane('rm9'), run(2, { lane: 'rm9', outcome: 'no-result', h: -3 }),
-    lane('open'), run(3, { lane: 'open', state: 'lost', h: -3 }), lane('busy'), run(4, { lane: 'busy', state: 'running', h: -1 })) };
-  const h = laneHooks(state);
-  const v = Object.fromEntries(lanesView(st, { now: NOW, ...h }).map(l => [l.name, l])), B = l => boardOf({ ...l, needs: 0 }, NOW);
-  assert.equal(v['inbox-replies'].text, `shipped: ${d1.id} PR #34`); assert.equal(B(v['inbox-replies']), 'today');
-  assert.equal(v.rm9.text, `shipped: ${d2.id} ruled merged`); assert.equal(B(v.rm9), 'today');
-  assert.equal(v.open.text, 'lost'); assert.equal(B(v.open), 'stopped', 'its deliverable is not merged: still needs a look');
-  assert.deepEqual(stateOf(v.rm9.text), ['done', 'shipped']);
 });
 
 // ---------- (6) run counts and the withdraw why ----------

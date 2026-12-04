@@ -142,9 +142,9 @@ test('lint hints (read-only): a missing path, an unknown norn command, a duplica
   const before = fs.readFileSync(path.join(f.repo, 'CLAUDE.md'), 'utf8');
   const rows = discover(f.p, { home: f.home, machine: f.machine });
   const hints = lint(rows, { project: f.p, commands: knownCommands() });
-  const of = (rel, kind) => hints.filter(h => h.kind === kind && h.path.toLowerCase().endsWith(rel.toLowerCase()));
+  const of = (rel, kind) => hints.filter(h => h.kind === kind && h.places[0].file.toLowerCase().endsWith(rel.toLowerCase()));
   assert.equal(of('repo/CLAUDE.md', 'missing-path').length, 1); assert.match(of('repo/CLAUDE.md', 'missing-path')[0].text, /engine\/missing\.mjs/);
-  assert.ok(of('repo/CLAUDE.md', 'missing-path')[0].line >= 1);
+  assert.ok(of('repo/CLAUDE.md', 'missing-path')[0].places[0].line >= 1);
   assert.equal(of('repo/CLAUDE.md', 'unknown-command').length, 1); assert.match(of('repo/CLAUDE.md', 'unknown-command')[0].text, /meta frobnicate/);
   assert.equal(of('repo/CLAUDE.md', 'duplicate').length, 1); assert.match(of('repo/CLAUDE.md', 'duplicate')[0].text, /other\.md/);
   assert.equal(of('rules/other.md', 'duplicate').length, 1);
@@ -204,12 +204,12 @@ const VIEW = {
     { id: 'b2', path: 'C:/h/.claude/agents/implementer.md', name: 'implementer.md', where: 'home', harness: ['claude'], kind: 'agent', load: 'role', role: 'implementer', tokens: 900, standing_tokens: 900, lines: 30, changed: null, generated: true, drift: 'stale', source: 'C:/p/agents/implementer.md', loads_today: 2, cost_today: 1800, hints: 0, exists: true, machine_only: true },
   ],
   standing: [{ key: 'worker:claude:implementer', label: 'worker implementer (claude)', sessions: 2, tokens: 2100 }],
-  hints: [{ id: 'a1', path: 'C:/r/CLAUDE.md', kind: 'missing-path', line: 3, text: 'engine/missing.mjs does not exist' }],
+  hints: [{ id: 'a1', places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], kind: 'missing-path', text: 'engine/missing.mjs does not exist' }],
   measured: { method: 'standing context = the first API call', window_days: 7,
     roles: [{ key: 'checkin', role: 'checkin', family: 'claude', runs: 204, measured: 204, median_turn1: 32990, median_create1: 14100, median_turns: 12, cache_read: 133000000 },
       { key: 'worker', role: 'worker', family: 'claude', runs: 170, measured: 170, median_turn1: 21500, median_create1: 11400, median_turns: 26, cache_read: 687000000 }],
     parts: { worker: { run: 'RUN-640', method: 'request', total: 22269, parts: [{ key: 'base', label: 'harness base prompt + tool schemas', ours: false, tokens: 9106 }, { key: 'skills', label: 'skills list', ours: true, tokens: 4251 }, { key: 'plugins', label: 'plugins (their skills)', ours: true, tokens: 4946 }] } } },
-  suggest: [{ id: 'S-1', class: 'stale', path: 'C:/r/CLAUDE.md', file: 'CLAUDE.md', anchor: 'p12345678', line: 3, head: 'Old rule', tokens: 600, loads_per_day: 3, saved_per_day: 1800, why: 'older than 30 d', action: 'delete it', patch: '--- a/C:/r/CLAUDE.md\n+++ b/C:/r/CLAUDE.md\n@@ -3,2 +2,0 @@\n-Old rule\n-\n', owner_file: false }],
+  suggest: [{ id: 'S-1', class: 'stale', places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], file: 'CLAUDE.md', anchor: 'p12345678', head: 'Old rule', tokens: 600, loads_per_day: 3, saved_per_day: 1800, why: 'older than 30 d', action: 'delete it', patch: '--- a/C:/r/CLAUDE.md\n+++ b/C:/r/CLAUDE.md\n@@ -3,2 +2,0 @@\n-Old rule\n-\n', owner_file: false }],
 };
 test('Context: in Health next to Usage (UX review 2), a one-project tab; rows with load class, ~size, daily cost, drift and hints', async () => {
   assert.ok(TABS.some(([k, l]) => k === 'context' && l === 'Context'));   // META-UX-BUILD S4 (owner DIR-65)
@@ -340,7 +340,7 @@ test('suggest dropped-but-used: a full role lists what a lean what-if drops of i
   const s = suggest({ ...none, standing: S1({ worker: USED(), checkin: USED({ role: 'checkin', sessions: 230, tools: { Bash: { calls: 2548, sessions: 227 } }, skills: {}, subagents: {} }) }) });
   const d = s.filter(x => x.class === 'dropped-but-used');
   assert.deepEqual(d.map(x => `${x.role} ${x.what} ${x.name}`).sort(), ['worker skill superpowers:systematic-debugging', 'worker tool ScheduleWakeup'], JSON.stringify(d));
-  assert.ok(d.every(x => x.what_if === 'lean' && x.saved_per_day === 0 && /lean/.test(x.why) && x.path === null), 'a what-if row: no saving, the profile it was checked against');
+  assert.ok(d.every(x => x.what_if === 'lean' && x.saved_per_day === 0 && /lean/.test(x.why) && x.places.length === 0), 'a what-if row: no saving, the profile it was checked against');
   assert.equal(s[0].class, 'dropped-but-used', 'the safety rows come before every tightening row');
   assert.ok(TIGHTEN_FIX['dropped-but-used']?.title, 'the Slop page has its batch title');
   // a role already on a profile that drops skills: checked against that profile, not a what-if

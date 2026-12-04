@@ -1,9 +1,25 @@
+// doc-findings-view S2: a Slop row lists every place, each a link that opens Docs at that file and line with the finding named; the
+// list answer caps a row's places at 12 and keeps the count
+test('a Slop row names every place as a Docs link; the list answer caps places at 12, the count kept', () => {
+  const ps = [placeOf('C:/r/RULES.md', 7, null, 'home'), ...Array.from({ length: 14 }, (_, i) => placeOf('C:/r/CLAUDE.md', 10 + i, null, 'copy'))];
+  const ins = { rows: [{ id: 'claude', path: 'C:/r/CLAUDE.md' }], rules: { advisories: [advisory({ phase: 'P3', key: 'rule-several-homes', severity: 'medium', surface: 'rule', subject: 'R-1', places: ps, why: 'the same rule in 15 places', source: 's', fix: { tier: 'card', action: 'keep one', kind: 'drafts' } })] } };
+  const g = { ...guardView(guardRows({ ins })), project: 'kestrel', pending: false, slop: true, voice: {}, errors: [] };
+  assert.equal(g.rows[0].places.length, 15, 'the view keeps all of them (the fixer brief reads it)');
+  const part = guardPart(g, 'fix', 40, 'rule-several-homes|drafts'), row = part.fix.batches[0].rows[0];
+  assert.deepEqual([row.places.length, row.places_n], [12, 15]);
+  assert.deepEqual([chipView(g).rows[0].places.length, chipView(g).rows[0].places_n], [12, 15]);
+  const html = renderTab('slop', { ...guardSummary(g), sub: 'fix', limit: 40, ...part, parts_loading: false }, { project: 'kestrel' });
+  assert.match(html, /<button class="lnk" data-go="docs" data-goins="path:C:\/r\/RULES\.md" data-goline="7" data-gofinding="A-[0-9a-f]{10}">r\/RULES\.md:7<\/button>, <button class="lnk" data-go="docs" data-goins="path:C:\/r\/CLAUDE\.md" data-goline="10"/, 'home first, then each copy, a link with the finding');
+  assert.equal((html.match(/data-goins="path:C:\/r\/CLAUDE\.md"/g) || []).length, 11, 'eleven copies shown in the row');
+  assert.match(html, /r\/CLAUDE\.md:20<\/button> <span class="mute">\+3<\/span>/, 'the rest counted');
+});
+
 // META-UX-BUILD S5 (REPORT s.2-3, DIR-64): the Guard tab is Slop - one list in batches. Each check DECLARES its kind of fix where the
 // check is written (ready / drafts / your call with its two ways / only counts); rows group by check + kind; the three kinds sit apart;
 // Hints and Tighten join as rows. Sandbox only: pure renders, the shared dash fixture (temp dirs) and a private headless browser.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { advisory, FIX_KINDS } from '../engine/lib/advisory.mjs';
+import { advisory, FIX_KINDS, placeOf } from '../engine/lib/advisory.mjs';
 import { CHECKS } from '../engine/lib/instrchecks.mjs';
 import { HINT_FIX, TIGHTEN_FIX } from '../engine/lib/instructions.mjs';
 import { ADVICE_FIX } from '../engine/lib/advice.mjs';
@@ -38,13 +54,13 @@ test('every check declares its kind of fix where it is written - none is guessed
 
 /** an instructions view as the scan builds it: findings of two checks (one at count level), a rule advisory, hints, tighten */
 function insView() {
-  const f = (check, i, severity = 'medium') => ({ ...advisory({ phase: 'P1', check, key: `instr-c${check}`, severity, surface: CHECKS[check].title, path: 'C:/r/CLAUDE.md', line: i + 1, why: `c${check} ${i}`, source: 's', subject: `${check}|${i}`,
+  const f = (check, i, severity = 'medium') => ({ ...advisory({ phase: 'P1', check, key: `instr-c${check}`, severity, surface: CHECKS[check].title, places: [placeOf('C:/r/CLAUDE.md', i + 1)], why: `c${check} ${i}`, source: 's', subject: `${check}|${i}`,
     fix: { tier: 'card', action: `fix ${check}`, kind: severity === 'count' ? CHECKS[check].info ?? CHECKS[check].fix.kind : CHECKS[check].fix.kind, ways: CHECKS[check].fix.ways } }) });
   return { rows: [{ id: 'claude', path: 'C:/r/CLAUDE.md' }], findings: [f(16, 0), f(16, 1), f(16, 2), f(16, 5), f(19, 3, 'count'), f(9, 4, 'count')],
-    rules: { advisories: [advisory({ phase: 'P3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', path: 'C:/r/CLAUDE.md', line: 9, why: 'claims', source: 's', fix: { tier: 'card', action: 'add or drop', kind: 'call', ways: ['Add the enforcement', 'Drop the claim'] } })] },
-    hints: [{ id: 'claude', path: 'C:/r/CLAUDE.md', kind: 'missing-path', line: 4, text: 'docs/x.md does not exist' }],
-    suggest: [{ id: 'S-1', class: 'stale', path: 'C:/r/CLAUDE.md', file: 'CLAUDE.md', line: 20, head: 'old para', why: 'not touched in 90 days', action: 'delete it, or confirm it', patch: '@@ -20,1 +19,0 @@', saved_per_day: 50 },
-      { id: 'S-2', class: 'superseded', path: 'C:/r/CLAUDE.md', file: 'CLAUDE.md', line: 30, head: 'cites DEC-1', why: 'DEC-1 is superseded', action: 'delete it', patch: '@@ -30,1 +29,0 @@', saved_per_day: 9 }] };
+    rules: { advisories: [advisory({ phase: 'P3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [placeOf('C:/r/CLAUDE.md', 9)], why: 'claims', source: 's', fix: { tier: 'card', action: 'add or drop', kind: 'call', ways: ['Add the enforcement', 'Drop the claim'] } })] },
+    hints: [{ id: 'claude', places: [placeOf('C:/r/CLAUDE.md', 4)], kind: 'missing-path', text: 'docs/x.md does not exist' }],
+    suggest: [{ id: 'S-1', class: 'stale', places: [placeOf('C:/r/CLAUDE.md', 20)], file: 'CLAUDE.md', head: 'old para', why: 'not touched in 90 days', action: 'delete it, or confirm it', patch: '@@ -20,1 +19,0 @@', saved_per_day: 50 },
+      { id: 'S-2', class: 'superseded', places: [placeOf('C:/r/CLAUDE.md', 30)], file: 'CLAUDE.md', head: 'cites DEC-1', why: 'DEC-1 is superseded', action: 'delete it', patch: '@@ -30,1 +29,0 @@', saved_per_day: 9 }] };
 }
 
 test('rows carry their kind and batch; Hints and Tighten join as rows; batches group by check + kind, the kinds in order', () => {
@@ -94,7 +110,7 @@ test('the Slop page: no "one voice of the Guard"; 4 numbers (open, ready, to dra
   assert.ok(TABS.some(([id, label]) => id === 'slop' && label === 'Slop') && !TABS.some(([id]) => id === 'guard'), 'the tab is Slop');
   assert.equal(GUARD_SUBS[0][0], 'fix');
   // Context's checks page: Hints and Tighten moved to Slop - its link lands there
-  const ctx = renderTab('context', { project: 'kestrel', sub: 'checks', at: 'x', hints: [{ id: 'a', path: 'C:/r/a.md', kind: 'missing-path', line: 1, text: 't' }], suggest: [], rules: null, findings: [], parts_loading: false }, {});
+  const ctx = renderTab('context', { project: 'kestrel', sub: 'checks', at: 'x', hints: [{ id: 'a', places: [placeOf('C:/r/a.md', 1)], kind: 'missing-path', text: 't' }], suggest: [], rules: null, findings: [], parts_loading: false }, {});
   assert.doesNotMatch(ctx, /id="ins-hints-card"|id="ins-suggest-card"/);
   assert.match(ctx, /data-go="slop"[^>]*>[^<]*Slop/);
 });

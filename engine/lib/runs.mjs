@@ -19,7 +19,8 @@ import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
 import { projectStates } from './runfacts.mjs';
-import { usageRefusal, onAccount, isMergeStage, isLandingStage } from './usageguard.mjs';
+import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix } from './usageguard.mjs';
+import { redPrLanes } from './prcache.mjs';
 import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
 import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitgate.mjs';
 import { briefMarker } from './mergebrief.mjs';
@@ -228,7 +229,7 @@ export function mergeWtInUse(state, now = Date.now()) {
     if (!r.data.worktree || !isMergeStage(r.data.stage)) continue;
     const k = normWt(r.data.worktree);
     if (MAY_WORK.includes(r.state)) keep.add(k);
-    if (!last.has(k) || Number(r.id.slice(4)) > Number(last.get(k).id.slice(4))) last.set(k, r);
+    if (!last.has(k) || idNum(r.id) > idNum(last.get(k).id)) last.set(k, r);
   }
   for (const [k, r] of last) if (r.end?.outcome === 'handoff' && now - Date.parse(r.updated || r.created) < MERGE_WT_KEEP_MS) keep.add(k);
   return keep;
@@ -722,7 +723,7 @@ const higher = (a, b) => PRIORITIES[Math.min(PRIORITIES.indexOf(a), PRIORITIES.i
 /** the priority of the work a landing run of lane lands: its newest non-landing run's (no priority = the default) */
 export function workPriority(runs, lane) {
   const w = runs.filter(r => r.kind === 'run' && r.data.lane === lane && r.data.kind !== 'checkin' && !isLandingStage(r.data.stage))
-    .sort((a, b) => Number(b.id.slice(4)) - Number(a.id.slice(4)))[0];
+    .sort((a, b) => idNum(b.id) - idNum(a.id))[0];
   return PRIORITIES.includes(w?.data.priority) ? w.data.priority : DEFAULT_PRIORITY;
 }
 export function landingPriority(o) {
@@ -1105,23 +1106,26 @@ export function queueRun(o) {
   const file = queueSpecPath(o.state, ev.id);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(spec, null, 1));
-  return { run: ev.id, position: queueOf(runsOf(o.state)).find(x => x.id === ev.id)?.position ?? null };
+  return { run: ev.id, position: queueOf(runsOf(o.state), {}, redPrLanes(o.state)).find(x => x.id === ev.id)?.position ?? null };
 }
 // META-GTP-DAG piece 4: the fill order is priority (P0 first), then FIFO. A run with no priority ranks as P2 - the beads default
 // (Gas Town `bd create`, priorities 0-4, default 2) - so a queue with no priorities keeps exactly the old FIFO order.
 // MERGE-FIRST: land before start - a landing run outranks the other runs of its own priority and of one level above (a P1 MERGE
 // goes before a P0 build, a P0 MERGE before everything), so finished work reaches main before new work takes the slot.
+// pr-fix-first: a run of a lane whose open PR is red (usageguard.mjs isPrFix) ranks the same - it fixes work already on its way to main.
+// An id tie-break reads the number after the last '-' (records.mjs idNum: RUN-a-20 is younger than RUN-a-3).
 export const DEFAULT_PRIORITY = 'P2';
 const rank = r => PRIORITIES.indexOf(PRIORITIES.includes(r.data.priority) ? r.data.priority : DEFAULT_PRIORITY);
-const fillKey = r => 2 * rank(r) - (isLandingStage(r.data.stage) ? 3 : 0);
-/** the run ids of a home's queue in fill order (work-order W1: the order gatherIntents places queued runs by) */
-export const fillOrder = state => queueOf(runsOf(state)).map(q => q.id);
+const fillKey = (r, prs) => 2 * rank(r) - (isLandingStage(r.data.stage) || isPrFix(r.data, prs) ? 3 : 0);
+/** the run ids of a home's queue in fill order (work-order W1: the order gatherIntents places queued runs by; pr-fix-first: with the red PRs) */
+export const fillOrder = state => queueOf(runsOf(state), {}, redPrLanes(state)).map(q => q.id);
 /** The queued runs of a fold's run items in fill order (priority, landing first, then the oldest family first), with their 1-based position in it (pure).
- * pins (crew.mjs lanePins): a pinned lane's row names the dwarf who takes it; no other queued row has a dwarf (it is picked at the start) */
-export function queueOf(runs, pins = {}) {
+ * pins (crew.mjs lanePins): a pinned lane's row names the dwarf who takes it; no other queued row has a dwarf (it is picked at the start)
+ * prs (deliverables.mjs redPrLanes): the lanes whose open PR is red; a row of one carries pr_fix { number, url } */
+export function queueOf(runs, pins = {}, prs = null) {
   const by = Object.fromEntries(runs.map(r => [r.id, r])), since = r => queuedSince(by, r), first = r => idNum(familyOf(by, r)[0]);   // work-order W1: a re-queue keeps its family's place (a same-ms tie: the older family's first id)
-  return runs.filter(r => r.kind === 'run' && r.state === 'queued').sort((a, b) => fillKey(a) - fillKey(b) || since(a) - since(b) || first(a) - first(b) || idNum(a.id) - idNum(b.id))
-    .map((r, i) => ({ id: r.id, dwarf: pins[r.data.lane] ?? null, state: r.state, position: i + 1, lane: r.data.lane ?? null, stage: r.data.stage ?? null, kind: r.data.kind ?? null, role: r.data.role ?? null,
+  return runs.filter(r => r.kind === 'run' && r.state === 'queued').sort((a, b) => fillKey(a, prs) - fillKey(b, prs) || since(a) - since(b) || first(a) - first(b) || idNum(a.id) - idNum(b.id))
+    .map((r, i) => ({ id: r.id, pr_fix: isPrFix(r.data, prs) ? prs.red[r.data.lane] : null, dwarf: pins[r.data.lane] ?? null, state: r.state, position: i + 1, lane: r.data.lane ?? null, stage: r.data.stage ?? null, kind: r.data.kind ?? null, role: r.data.role ?? null,
       executor: r.data.executor ?? null, model: r.data.model ?? null, not_before: r.data.not_before ?? null, requeue_of: r.data.requeue_of ?? null, queued: r.created,
       after: r.data.after ?? [], inputs: r.data.inputs ?? [], priority: r.data.priority ?? null }));
 }
@@ -1369,7 +1373,7 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
     mine = Math.min(mine, Math.max(Date.parse(q.queued) || 0, (last ??= lastStart(runsOf(state)))));
     return slotVerdict({ budget: spec.budget, project: me, live: claudeLive(state, staleMs, pending, me, spec.budget), waiting: fair ? (W ??= slotWaiters(state, { now, resources: res, authProbe })) : {}, mine });
   };
-  const queue = queueOf(runsOf(state));
+  const prs = redPrLanes(state), queue = queueOf(runsOf(state), {}, prs);   // pr-fix-first: the red PRs, read once per walk
   // MERGE-FIRST: the landing runs that hold the merge reserve - queued, and not waiting on a condition or a clock (those may wait for hours);
   // merge-slot: the other projects' waiting ones count too (the cap is machine-wide), read once per walk when a lane row needs them
   const landing = new Set(waitingLanding(state, queue, now, () => (E ??= makeEval(state))).map(q => q.id)), landRows = new Set(queue.filter(q => isLandingStage(q.stage)).map(q => q.id));
@@ -1412,7 +1416,7 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
     // lane-collide S1b: the collision door's judgement, re-done every pass (level-triggered); a held row names its holder or after (auto)
     { const ct = collideTerm(spec, q, (CC ??= {}), now, queue.map(x => x.id)); if (ct?.held) { row.terms.push(...ct.held.map(holdTerm)); act?.collideHeld?.(q.id, ct.j); } else if (ct) act?.collideHeld?.(q.id, null); }
     if (row.terms.length) continue;   // the terms above wait without holding a cap for younger runs
-    const reserve = land ? 0 : Math.max(0, Number({ ...FILL_DEFAULTS, ...(spec.policy?.fill || {}) }.merge_reserve) || 0);
+    const reserve = land || isPrFix(q, prs) ? 0 : Math.max(0, Number({ ...FILL_DEFAULTS, ...(spec.policy?.fill || {}) }.merge_reserve) || 0);   // pr-fix-first: a red PR's fix may take a kept slot
     const full = capFull(spec, staleMs, pending, { reserve, waiting: reserve ? landing.size + othersLanding() : 0 });
     if (full) { row.terms.push(`cap: ${full}`); if (!full.includes('fill.merge_reserve')) for (const k of caps) blocked.set(k, q.id); continue; }   // a reserve refusal holds no cap
     const slot = inMergeSlot(spec, staleMs, pending);   // merge-slot: a merge in the merge slot passes the shares and the CPU gate

@@ -28,7 +28,7 @@ const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` :
 export function docsList({ v = null, docs = [], limit = SUB_CAP } = {}) {
   const scanned = new Set((v?.rows || []).map(r => fwd(r.path)));
   const perPath = new Map();
-  for (const f of v?.findings || []) for (const p of new Set([f.path, f.other].filter(Boolean).map(fwd))) perPath.set(p, (perPath.get(p) || 0) + 1);
+  for (const f of v?.findings || []) for (const p of new Set(f.places.filter(x => x.file).map(x => fwd(x.file)))) perPath.set(p, (perPath.get(p) || 0) + 1);
   const linked = new Map((v?.memory_map?.topics || []).map(t => [t.id, t.linked]));
   const all = new Map(DOC_GROUPS.map(([k]) => [k, []]));
   for (const r of v?.rows || []) all.get(groupOf(r)).push({ key: r.id, name: r.name, note: note(r), path: r.path, tokens: r.tokens ?? null, findings: r.findings || 0, exists: !!r.exists,
@@ -44,11 +44,17 @@ export function docsList({ v = null, docs = [], limit = SUB_CAP } = {}) {
 /** the first file a wide screen opens when the URL names none: the first one that exists */
 export const firstDoc = list => list.groups.flatMap(g => g.rows).find(r => r.exists)?.key ?? null;
 
-/** the findings by line (both reader modes): Map line -> findings, + the whole-file ones (no line, or past the end) */
-export function findingsByLine(findings = [], lines = Infinity) {
-  const at = new Map(), whole = [];
-  for (const f of findings) { const L = Number(f.line); if (L >= 1 && L <= lines) { if (!at.has(L)) at.set(L, []); at.get(L).push(f); } else whole.push(f); }
-  return { at, whole };
+/** the findings of one file by line (both reader modes): at = Map line -> findings (a finding's marker sits on the first line of each of its
+ * places in this file: two copies of a rule in one file are two lines), lit = Map line -> findings over EVERY line of their places here
+ * (line..end: what a hover or a pin lights, S3), + the whole-file ones (no place with a line here, or past the end). file = the file's path */
+export function findingsByLine(findings = [], lines = Infinity, file = '') {
+  const at = new Map(), lit = new Map(), whole = [], me = fwd(file), put = (m, L, f) => { if (!m.has(L)) m.set(L, []); if (!m.get(L).includes(f)) m.get(L).push(f); };
+  for (const f of findings) {
+    const ps = f.places.filter(p => p.file && fwd(p.file) === me && p.line >= 1 && p.line <= lines);
+    for (const p of ps) { put(at, p.line, f); for (let L = p.line; L <= Math.min(p.end ?? p.line, lines); L++) put(lit, L, f); }
+    if (!ps.length) whole.push(f);
+  }
+  return { at, lit, whole };
 }
 
 // doc-findings-view S1 (PLAN.md sec. 2): the Rendered reader is cut into LINE UNITS that cover every line of the file once, in order: a
@@ -106,3 +112,17 @@ export function unitSource(u, lines) {
 
 /** run-length ages ([[age_days | null, count], ...], the scan's lineAges) -> one age per line */
 export const expandAges = runs => (runs || []).flatMap(([a, k]) => Array(k).fill(a));
+
+// doc-findings-view S3 (PLAN.md sec. 2 "Hover, focus, tap"): a finding's colour when its lines are lit - high = --bad-bg, medium =
+// --warn-bg, the rest --soft (the bar's colour in context.css follows the same word)
+export const litOf = x => ({ high: 'bad', medium: 'warn' })[x?.severity] ?? 'soft';
+const LIT = ['lit', 'lit-bad', 'lit-warn', 'lit-soft'];
+/** hover / focus on a finding lights every element of the open file that carries it (data-f: the ids on a row or a gutter line) with lit +
+ * lit-<colour>; id null only clears. Lit by hand in the page, not drawn: a hover repaints nothing. A pin is drawn (pin, pages/docs.mjs).
+ * -> the elements lit */
+export function lightFind(root, id, lit = 'soft') {
+  for (const el of root.querySelectorAll('.lit')) el.classList.remove(...LIT);
+  if (!id) return 0;
+  let n = 0; for (const el of root.querySelectorAll('[data-f]')) if (el.dataset.f.split(' ').includes(id)) { el.classList.add('lit', `lit-${LIT.includes(`lit-${lit}`) ? lit : 'soft'}`); n++; }
+  return n;
+}

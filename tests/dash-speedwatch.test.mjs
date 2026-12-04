@@ -7,10 +7,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import cp from 'node:child_process';
 import { fixture } from './helpers/dash-fixture.mjs';
+import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
+import { speedwatch, countsOf, cmdOf, BUDGETS } from '../engine/dash/speedwatch.mjs';
+import { snap, newSnap, readTextA, key } from '../engine/lib/fsnap.mjs';
 import { inbox } from '../engine/dash/pages/inbox.mjs';
 import { needsYou } from '../engine/dash/terms.mjs';
-import { BUDGETS } from '../engine/dash/speedwatch.mjs';
 
 const MIN = 60000, H = 60 * MIN;
 const loopBreach = vs => vs.filter(v => v.over && v.budget.startsWith('loop_'));
@@ -67,6 +70,65 @@ test('a restarted dashboard reads its open breach back from dash-speed.jsonl', a
     const sp = (await f.get('/api/strip?project=kestrel')).data.speed;
     assert.deepEqual([sp.state, sp.worst.route, sp.worst.value, sp.worst.limit], ['slow', '/api/lanes', 2300, 200]);
     assert.ok((await f.get('/api/inbox?project=kestrel')).data.items.some(i => i.type === 'speed' && i.title.startsWith('/api/lanes p95_ms 2300 ms (budget 200 ms)')));
+  } finally { await f.done(); }
+});
+
+// S5 round 3: a breach that is no budget row (the store's parity): event() opens it and appends it, a second event keeps it open,
+// evaluate() clears it after clear_h with no new event; a restart reads it back open
+test('event() opens a non-budget breach in dash-speed.jsonl; it clears after clear_h with no new event', async () => {
+  let t = Date.parse('2026-12-01T10:00:00Z');
+  const dir = mkTmp('speed-event'), file = path.join(dir, 'dash-speed.jsonl'), rows = () => fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  const sw = speedwatch({ file, evalMs: 0, clock: () => t });
+  try {
+    await sw.ready;
+    sw.event('parity', { value: 1, limit: 0, unit: 'n', project: 'kestrel' }); await sw.flushed();
+    assert.deepEqual(rows().map(r => [r.ev, r.budget, r.project]), [['open', 'parity', 'kestrel']]);
+    assert.deepEqual(sw.view().open.map(b => [b.budget, b.value, b.limit, b.since]), [['parity', 1, 0, new Date(t).toISOString()]]);
+    const sw2 = speedwatch({ file, evalMs: 0, clock: () => t }); await sw2.ready;
+    assert.deepEqual(sw2.breaches().map(b => b.budget), ['parity'], 'a restart reads it back open'); await sw2.stop();
+    t += 20 * 60 * MIN; sw.event('parity', { value: 1, limit: 0, unit: 'n', project: 'kestrel' }); sw.evaluate();
+    t += 20 * 60 * MIN; sw.evaluate(); await sw.flushed();
+    assert.deepEqual(sw.breaches().map(b => b.budget), ['parity'], 'a new event keeps it open past 24 h from its open');
+    assert.equal(rows().filter(r => r.ev === 'clear').length, 0);
+    t += 5 * 60 * MIN; sw.evaluate(); await sw.flushed();
+    assert.deepEqual(sw.breaches(), [], 'cleared 24 h after its last event');
+    assert.deepEqual(rows().map(r => r.ev).filter(e => e !== 'still'), ['open', 'clear']);
+  } finally { await sw.stop(); cleanTmp(); }
+});
+
+// S13: the census names what the counts count. A request (its snapshot) that starts a process, reads one log on fs.promises and one
+// sync, and reads another file sync: /api/speed's census lists the command, both log paths (the sync one marked) and the sync file,
+// each with its number of times over the judged answers (a path's first answer is the warm-up: not listed, as it is not counted)
+test('the census names each start (its command) and each log read (its path, a sync read marked), top 10 per route', async () => {
+  const dir = mkTmp('speed-census-'), log = path.join(dir, 'records.jsonl'), log2 = path.join(dir, 'mail.jsonl'), cfg = path.join(dir, 'home.json');
+  for (const f of [log, log2, cfg]) fs.writeFileSync(f, '{}\n');
+  const sw = speedwatch({ file: null, evalMs: 0 });
+  try {
+    const ask = () => snap.run(newSnap(), async () => {
+      await new Promise(ok => cp.spawn(process.execPath, ['-e', '0'], { windowsHide: true }).on('exit', ok));
+      await readTextA(log); fs.readFileSync(log2, 'utf8'); fs.readFileSync(cfg, 'utf8');
+      const c = countsOf(snap.getStore());
+      sw.answer('/api/strip', { ms: 1, bytes: 10, ...c });
+      return c;
+    });
+    await ask();   // the warm-up
+    const c = await ask(); await ask();
+    assert.deepEqual([c.starts, c.log_reads], [1, 2], 'a sync read of a log is a log read');
+    const v = sw.view(), k = v.census['/api/strip'], exe = path.basename(process.execPath).replace(/\.exe$/i, '');
+    assert.deepEqual(k, { answers: 2, starts: [{ cmd: `${exe} -e`, n: 2 }], log_reads: [{ path: key(log), n: 2 }, { path: 'sync ' + log2, n: 2 }], sync_reads: [{ path: cfg, n: 2 }] });
+    assert.deepEqual(v.budgets.filter(b => b.route === '/api/strip' && /starts|log_reads/.test(b.budget)).map(b => b.value), [1, 2]);
+    fs.readFileSync(cfg, 'utf8');   // outside a request: not kept
+    assert.equal(cmdOf({ spawnfile: 'C:\\Program Files\\Git\\cmd\\git.exe', spawnargs: ['git', '-C', 'C:\\repo', 'rev-parse', 'HEAD'] }), 'git rev-parse');
+    // a node script: its name and first argument (ci-suite.mjs, not the CLI entry: naming that makes this a CLI-starting test to reads-headers)
+    assert.equal(cmdOf({ spawnfile: '/usr/bin/node', spawnargs: ['node', '/r/engine/bin/ci-suite.mjs', '--changed', '--json'] }), 'node ci-suite.mjs --changed');
+  } finally { await sw.stop(); cleanTmp(); }
+});
+
+test('GET /api/speed carries the census: a budget route with no start and no log read has no entry', async () => {
+  const f = await fixture({ dash: { speedEvalMs: 0 } });
+  try {
+    for (let i = 0; i < 2; i++) assert.equal((await f.get('/api/strip?project=kestrel')).status, 200);
+    assert.deepEqual((await f.get('/api/speed')).data.census, {});
   } finally { await f.done(); }
 });
 

@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { launchParts, profileOf, resolveAtFill, needsOf } from '../engine/lib/launchpolicy.mjs';
+import { launchParts, profileOf, resolveAtFill, needsOf, syncedPlugins, launchSig } from '../engine/lib/launchpolicy.mjs';
 import claude from '../engine/lib/harness/claude.mjs';
 import { queueRun, queueSpecPath } from '../engine/lib/runs.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
@@ -363,6 +363,29 @@ test('each new launch key gives the flag of PLAN 4.1 and nothing else', () => {
   assert.deepEqual(keyArgs(lean({ lanes: { 'ansys-*': { plugins: ['heron@marsh'] } } }), c), base, "another lane's glob adds nothing");
   assert.deepEqual(keyArgs(lean({ lanes: { work: { plugins: ['heron@marsh', 'gone@marsh'] } } }), c), [...base, '--plugin-dir', heron]);
   assert.deepEqual(launchParts({ project: { policy: lean({ lanes: { work: { plugins: ['gone@marsh'] } } }) }, executor: 'claude', lane: 'work', claudeDir: c }).profile.plugins_missing, ['gone@marsh'], 'not on this PC: reported');
+});
+
+// Claude Code 2.1.335 (measured): an organisation plugin lives in plugins/synced/<bucket>/ (not installed_plugins.json), enabledPlugins
+// does not switch a required one off, skillOverrides does not reach a plugin's skill - such a switch is no_switch, never passed silently
+test('a synced plugin resolves to its live folder; a switch without effect is a no_switch entry, not a flag, and not in launch_sig', () => {
+  const { c } = claudeCfg(), synced = path.join(c, 'plugins', 'synced'), bucket = path.join(synced, 'b1');
+  for (const d of ['cfs-security', 'cfs-security~g2']) { fs.mkdirSync(path.join(bucket, d, '.claude-plugin'), { recursive: true }); fs.writeFileSync(path.join(bucket, d, '.claude-plugin', 'plugin.json'), '{}'); }
+  fs.writeFileSync(path.join(bucket, 'manifest.json'), JSON.stringify({ plugins: [{ name: 'cfs-security', installationPreference: 'required' }], staleDirs: ['cfs-security'] }));
+  fs.writeFileSync(path.join(synced, '.bucket-x'), '');
+  const live = path.join(bucket, 'cfs-security~g2').replace(/\\/g, '/');
+  assert.deepEqual(syncedPlugins(c), [{ name: 'cfs-security', dir: live, required: true }], 'the ~g2 copy; the stale one and the .bucket- file are no copies');
+  const lean = it => ({ launch: { roles: { worker: 'lean' }, items: { worker: it } } }), full = it => ({ launch: { items: { worker: it } } });
+  const pl = profileOf(lean({ plugins: ['cfs-security@synced'] }), 'worker', { claudeDir: c });
+  assert.deepEqual(claude.profileArgs(pl).slice(-2), ['--plugin-dir', live]); assert.equal(pl.plugins_missing, undefined);
+  const pf = profileOf(full({ plugins: ['heron@marsh'] }), 'worker', { claudeDir: c });
+  assert.deepEqual(pf.no_switch, [{ key: 'plugins', name: 'cfs-security@synced', why: pf.no_switch[0].why }]); assert.match(pf.no_switch[0].why, /user_setup: false/);
+  assert.deepEqual(claude.profileSettings(pf).enabledPlugins, { 'otter@marsh': false, 'heron@marsh': true }, 'no enabledPlugins key for the synced plugin');
+  const pk = profileOf(full({ plugins: ['heron@marsh', 'cfs-security@synced'] }), 'worker', { claudeDir: c });
+  assert.equal(pk.no_switch, undefined, 'listed: nothing to switch'); assert.deepEqual(pk.plugins_missing, undefined); assert.ok(!('cfs-security@synced' in claude.profileSettings(pk).enabledPlugins));
+  const ps = profileOf(lean({ skills_off: ['dataviz', 'cfs-streng:streng', 'anthropic-skills:docx'] }), 'worker', { claudeDir: c });
+  assert.deepEqual(claude.profileSettings(ps).skillOverrides, { dataviz: 'off', 'anthropic-skills:docx': 'off' });
+  assert.deepEqual(ps.no_switch.map(x => [x.key, x.name]), [['skills_off', 'cfs-streng:streng']]); assert.match(ps.no_switch[0].why, /policy\.launch\.items\.worker\.plugins/);
+  assert.equal(launchSig(ps), launchSig(profileOf(lean({ skills_off: ['dataviz', 'anthropic-skills:docx'] }), 'worker', { claudeDir: c })), 'same flags, same signature');
 });
 
 test("the brief's Needs: line adds to the launch, refuses an MCP server the policy does not cover, and is recorded as launch_needs", () => {

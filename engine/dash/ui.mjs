@@ -79,8 +79,11 @@ export async function loadTab(tab, project, get, ctx = {}) {
   if (tab === 'lanes') {   // the Lanes page's sub-views: the lane table (+ the queue's plan: Up next on the Waiting lanes), or every branch / worktree of the repo (branches.mjs, the cached scan)
     const sub = pickSub(LANES_SUBS, ctx.sub), limit = ctx.limit || SUB_CAP;
     if (sub !== 'lanes') return { ...(await get(`/api/branches?${q}`)), sub, limit };
-    const [l, plan] = await Promise.all([get(`/api/lanes?${q}`), Promise.resolve().then(() => get(`/api/plan?${q}`)).catch(() => null)]);
-    return { ...l, plan, sub, limit };
+    // dash-speed S13: the archived rows (most of the lanes) come only when the Archived group is shown or a link points at one not in the default rows
+    const arch = () => get(`/api/lanes?${q}&archived=1`), shown = new Set(ctx.laneShow ?? []).has('archived');
+    const [l, plan, a0] = await Promise.all([get(`/api/lanes?${q}`), Promise.resolve().then(() => get(`/api/plan?${q}`)).catch(() => null), shown ? arch() : null]);
+    const id = ctx.place?.tab === 'lanes' ? ctx.place.id : null, a = a0 ?? (id && l.archived_n > 0 && !(l.lanes || []).some(x => x.name === id) ? await arch() : null);
+    return { ...l, lanes: a ? [...(l.lanes || []), ...(a.lanes || [])] : l.lanes, archived_loaded: !!a, plan, sub, limit };
   }
   if (tab === 'runs') {   // stage RUNS: the live part + the queue's plan (up next: holds, estimate, priority); the last history part stands in, marked, until the new one lands
     const [a, plan, guard] = await Promise.all([get(`/api/agents?${q}&part=live${runsWin(ctx.runsWindow)}`), Promise.resolve().then(() => get(`/api/plan?${q}`)).catch(() => null), guardGet(get, q, all)]);

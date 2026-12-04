@@ -29,6 +29,6 @@ test("Norn's own prompts are marked norn_file and a finding on one is never tick
   const rows = discover({ name: 'p', root, state }, { home, git: false });
   const ck = rows.find(r => r.name === 'CHECKIN.md');
   assert.ok(ck?.norn_file, 'the check-in prompt is Norn\'s');
-  const g = guardRows({ ins: { rows, findings: [{ id: 'A-1', key: 'instr-c16', check: 16, severity: 'medium', surface: 's', path: ck.path, line: 3, why: 'w', source: 's', fix: { action: 'a', kind: 'drafts' } }] } });
+  const g = guardRows({ ins: { rows, findings: [{ id: 'A-1', key: 'instr-c16', check: 16, severity: 'medium', surface: 's', places: [{ file: ck.path, line: 3 }], why: 'w', source: 's', fix: { action: 'a', kind: 'drafts' } }] } });
   assert.equal(g.find(r => r.id === 'A-1').owner_file, true);
 });

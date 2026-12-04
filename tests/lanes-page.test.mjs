@@ -15,24 +15,30 @@ import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const DASH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'dash');
 const ALL = LANE_SHOW.map(g => g[0]);
-const lane = (name, board, extra = {}) => ({ name, id: `L:${name}`, project: 'k', board, state: 'active', data: {}, run: `RUN-${name.length}`, run_state: 'exited', text: 'exited: DONE', ...extra });
-const ROWS = [lane('ask', 'needs', { ask: 'Q-7', needs: 1 }), lane('go', 'running', { run_state: 'running', text: 'running claude for 5 min / budget 60', started: new Date(Date.now() - 3e5).toISOString(), budget_min: 60 }),
-  lane('halt', 'stopped', { text: 'exited: STOPPED: red test' }), lane('wait', 'waiting', { run_state: 'queued', text: 'queued', waits: ['RUN-3'] }),
-  lane('ship', 'land', { dlv: { step: 'pr', pr: 12, url: 'https://example.invalid/pr/12' } }), lane('far', 'away', { id: 'L:a/far', home: 'a', run: null, run_state: null, text: '' }), lane('rest', 'parked', { state: 'parked' }),
-  lane('fresh', 'today'), lane('dusty', 'old'), lane('gone', 'archived', { state: 'archived' })];
+// a GET /api/lanes row: st is lanestate.mjs's answer (built by hand here; extra.st overrides its fields), line its sentence and who moves it next
+// said = st.facts as the row prints them ({ key, tone, words, track }): the fact lines, the work cells and the PR track are read from it
+const lane = (name, group, { st = {}, ...extra } = {}) => ({ name, id: `L:${name}`, project: 'k', state: 'active', data: {}, run: `RUN-${name.length}`, run_state: 'exited', line: 'Finished: S1 landed - Norn archives it by itself', said: [], ...extra,
+  st: { lane: name, home: extra.home ?? null, state: 'finished', reason: 'Finished: S1 landed', who: 'Norn', run: extra.run === undefined ? `RUN-${name.length}` : extra.run, stage: null, group, since: null, as_of: null, facts: [], acts: [], valid_until: null, ...st } });
+// a delivery fact with its place on the PR track (lanestate.mjs whereOf: { step, pr, url, install })
+const dlvFact = (step, pr, tone, words, install = false) => ({ key: 'delivery', tone, words, track: { step, pr, url: pr == null ? null : `https://example.invalid/pr/${pr}`, install } });
+const ROWS = [lane('ask', 'needs', { ask: 'Q-7', st: { state: 'waits-you' } }), lane('go', 'running', { run_state: 'running', line: 'Running claude for 5 min / budget 60 - Norn watches it', started: new Date(Date.now() - 3e5).toISOString(), budget_min: 60, st: { state: 'running' } }),
+  lane('halt', 'stopped', { line: 'Stopped: red test - you move it next', st: { state: 'stopped' } }), lane('wait', 'waiting', { run_state: 'queued', line: 'Queued: RUN-4 (stage S1), waits for RUN-3 - Norn resumes it by itself', said: [{ key: 'before', tone: 'muted', words: 'RUN-3 (S0): done, landed as PR #8' }], st: { state: 'held' } }),
+  lane('ship', 'land', { said: [dlvFact('pr', 12, 'blue', 'PR #12 open, waits for its checks')], st: { state: 'landing' } }), lane('far', 'away', { id: 'L:a/far', home: 'a', run: null, run_state: null, line: 'At home a: no run of it known here', st: { state: 'away' } }), lane('rest', 'parked', { state: 'parked', st: { state: 'parked' } }),
+  lane('fresh', 'today', { st: { acts: ['archive'] } }), lane('dusty', 'old'), lane('gone', 'archived', { state: 'archived', st: { state: 'archived' } })];
 const page = (show = ALL) => renderTab('lanes', { lanes: ROWS }, { project: 'k', now: Date.now(), laneShow: show });
 
-test('lane-live-work C1: an older delivery lights no pip and its title names the last delivery', async () => {
-  const { prStep } = await import('../engine/lib/lanes.mjs');
-  const d = prStep([{ id: 'DLV-7', run: 'RUN-10', state: 'merged', merge_pr: 51 }], { run: 'RUN-11', run_state: 'queued' });
-  const html = track(d);
-  assert.equal((html.match(/<i class="on/g) ?? []).length, 0);
-  assert.match(html, /title="last delivery DLV-7 merged, PR #51"/);
-  assert.match(html, /aria-label="last delivery DLV-7 merged, PR #51"/);
-  for (const [state, extra, word] of [['merged', {}, 'merged'], ['done', {}, 'done'], ['done', { pr: { url: 'https://example.invalid/pr/1' } }, 'PR open']]) {
-    const withoutNumber = prStep([{ id: 'DLV-7', run: 'RUN-10', state, ...extra }], { run: 'RUN-11', run_state: 'queued' });
-    assert.match(track(withoutNumber), new RegExp(`last: ${word}</span>`));
-  }
+// lane-live-work C1, as S2b prints it: the track is the delivery fact of the state's own run. A lane whose newer run is queued has no
+// delivery fact - the stage before is its `before` line - so its track is empty: no pip, no word, no "last delivery" of an older stage
+test('lane-live-work C1: an older delivery lights no pip; the stage before is a fact line, the track only the delivery fact\'s', () => {
+  const h = page(), rowOf = n => h.match(new RegExp(`<article class="lrow[^"]*" id="lane-${n}"[^]*?<div class="lexp"`))[0];
+  const wait = rowOf('wait'), ship = rowOf('ship');
+  assert.ok(wait.includes('<span class="ltrack none"></span>'), 'a queued run after a landed stage: an empty track');
+  assert.doesNotMatch(wait, /<i class="on|last delivery|last: /, 'no pip and no word of the older delivery on the track');
+  assert.match(wait, /<div class="lfact small mute" data-fact="before">RUN-3 \(S0\): done, landed as PR #8<\/div>/, 'the stage before is said once, as its fact');
+  assert.doesNotMatch(wait, /class="lwork/, 'no work or delivery fact: no work cell');
+  assert.match(ship, /aria-label="PR track: PR \(PR #12\)"[^]*?<i class="on"><\/i><i class="on at"><\/i><i class=""><\/i>/, 'the delivery fact\'s step: done and PR lit, merged not');
+  assert.match(ship, /<div class="lwork small"><span class="closure c-blue">[^]*?<span>PR #12 open, waits for its checks<\/span><\/span><\/div>/, 'the delivery fact in the work cell, with the mark of its tone');
+  assert.match(ship, /<a class="btn primary" href="https:\/\/example\.invalid\/pr\/12" target="_blank" rel="noopener">Open PR<\/a>/, 'Open PR is the track\'s url');
 });
 
 test('every group from rows: its heading and count in page order; Old and Archived are links with counts; Parked and Done today start off', () => {
@@ -47,11 +53,13 @@ test('every group from rows: its heading and count in page order; Old and Archiv
   assert.match(d, /data-show="parked" aria-pressed="false">Parked <b>1<\/b>/, 'a folded group still shows its count');
   assert.match(h, /aria-label="Filter lanes"/, 'the filter box is labelled (A-09)');
   assert.match(h, /<details class="lhelp"><summary aria-label="About this list">\?<\/summary>[^]*LANE records only/, 'the LANE-records note is in the ? popover');
-  assert.match(h, /id="lane-wait"[^]*?<span class="waits small">waits for RUN-3<\/span>/, 'a waits-for chip');
+  assert.match(h, /id="lane-wait"[^]*?class="lnow small"[^>]*>Queued: RUN-4 \(stage S1\), waits for RUN-3 - Norn resumes it by itself<\/div><div class="lfact small mute" data-fact="before">RUN-3 \(S0\): done, landed as PR #8<\/div>/, 'the row\'s line, the run before under it');
+  assert.doesNotMatch(h.slice(h.indexOf('id="lane-halt"'), h.indexOf('id="lane-wait"')), /class="lfact /, 'no fact beside the state: no second line');
   assert.match(h, /id="lane-ask"[^]*?<div class="rowacts"><button class="primary" data-tab="inbox">Answer<\/button>/, 'Needs you: Answer first, in the accent');
+  assert.match(h, /id="lane-fresh"[^]*?<div class="rowacts"><button class="primary" data-act="archive"/, 'st.acts holds archive: Archive first, in the accent');
   assert.match(d, /data-show="away" aria-pressed="false">At another home <b>1<\/b>/, 'another home\'s lanes: a folded group with its count');
-  assert.match(h, /id="lane-far"[^]*?class="lnow small"[^>]*>Runs at home a\.</, 'another home\'s lane says where it runs');
-  assert.match(h, /id="lane-halt"[^]*?class="lnow small"[^>]*>Stopped: red test\.</, 'the now line in plain words');
+  assert.match(h, /id="lane-far"[^]*?class="lnow small"[^>]*>At home a: no run of it known here</, 'another home\'s lane says where it runs');
+  assert.match(h, /id="lane-halt"[^]*?class="lnow small"[^>]*>Stopped: red test - you move it next</, 'the now line in plain words');
   for (const r of h.split('<div class="rowacts">').slice(1, -1)) assert.ok((r.split('</div>')[0].match(/<(button|a) /g) ?? []).length <= 3, 'at most 3 actions');
 });
 
@@ -59,7 +67,7 @@ test('Needs you = the lanes the Inbox\'s isNeed rows name; its count is never ab
   const f = await fixture();
   try {
     const lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes, items = (await f.get('/api/inbox?project=kestrel')).data.items;
-    const named = new Set(items.filter(isNeed).map(i => i.lane).filter(Boolean)), needs = lanes.filter(l => l.board === 'needs').map(l => l.name);
+    const named = new Set(items.filter(isNeed).map(i => i.lane).filter(Boolean)), needs = lanes.filter(l => l.st.group === 'needs').map(l => l.name);
     assert.ok(needs.length > 0, 'the fixture has a lane that needs the owner');
     assert.deepEqual(needs.sort(), lanes.filter(l => named.has(l.name)).map(l => l.name).sort());
     assert.ok(needs.length <= items.filter(isNeed).length, 'never more than the badge');
@@ -110,13 +118,16 @@ test('the PR track: done -> PR -> merged (-> installed for an install target, c3
   // RM-b-69 S3: a dropped delivery: the word, muted, no pip filled
   const dr = track({ step: 'dropped', install: false, pr: 8, url: 'https://example.invalid/pr/8' });
   assert.equal((dr.match(/<i class="on/g) ?? []).length, 0); assert.match(dr, /aria-label="PR track: dropped"/); assert.ok(dr.includes('<span class="small mute">dropped</span>'));
+  // superseded: other work carries it - its own word, never "dropped" (given up) and no merged pip of its own
+  const su = track({ step: 'superseded', install: false, pr: null, url: null });
+  assert.equal((su.match(/<i /g) ?? []).length, 0); assert.match(su, /aria-label="PR track: superseded" title="superseded: other work carries it[^"]*"><span class="small mute">superseded<\/span>/);
 });
 
 // owner list 2026-11-23 item 3 (SPEC 3 L1-L4): every lane with a run shows its priority (faded when the default), the select only
 // while its run is live, and a "who" line: the dwarf (or the kind word) · the agent file · the executor and model, Claude included
 test('L1-L4 the priority chip on every lane with a run, the select only while live; the who line names the dwarf, the agent and the model', () => {
   const rows = [lane('ended', 'today', { priority: { p: 'P1', dflt: false, live: false }, dwarf: { id: 'brokk', name: 'Brokk' }, agent: 'kestrel-implementer', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium' }),
-    lane('queued', 'waiting', { run: 'RUN-9', run_state: 'queued', text: 'queued', priority: { p: 'P1', dflt: false, live: true } }),
+    lane('queued', 'waiting', { run: 'RUN-9', run_state: 'queued', priority: { p: 'P1', dflt: false, live: true } }),
     lane('plain', 'today', { priority: { p: 'P2', dflt: true, live: false }, kind_word: 'check-in' }), lane('never', 'today', { run: null, run_state: null, priority: null })];
   const plan = { parts: [{ project: 'k', priorities: ['P0', 'P1', 'P2'], upnext: [{ id: 'RUN-9', priority: 'P1' }, { id: 'RUN-6', priority: 'P1' }] }] };
   const h = renderTab('lanes', { lanes: rows, plan }, { project: 'k', now: Date.now(), laneShow: ALL }), art = n => h.match(new RegExp(`<article class="lrow[^"]*" id="lane-${n}"[^]*?</article>`))[0];
@@ -230,16 +241,18 @@ test('S3 the browser: ?tab=lanes&lane= opens that row in view and a reload keeps
 // ui-pass S4 (PLAN 2b, A LANE'S WHOLE STORY): the open row reads the whole story in one block - Asked · Ran · Cost · Landed · Decided ·
 // Open - with the PR said once (Landed) and the details (GET /api/lane: findings, the plan, outputs) inside that row, never above the board
 const STORY = ['Asked', 'Ran', 'Cost', 'Landed', 'Decided', 'Open'];
-const READER = lane('pytest-reader', 'today', { run: 'RUN-140', ask: 'Q-81', asks_open: 1, usd: { total: 4.38, live: 0, runs: 4 },
+const READER = lane('pytest-reader', 'today', { run: 'RUN-140', ask: 'Q-81', usd: { total: 4.38, live: 0, runs: 4 },
   driver: { objective: 'Read pytest output', sources: [{ kind: 'brief', id: 'task-reader-brief', title: 'Read pytest output into the run record', doc: 'brief:task-reader-brief', href: '?tab=docs' }] },
   runs: [{ id: 'RUN-137', cls: 'handoff', word: 'HANDOFF', min: 40 }, { id: 'RUN-138', cls: 'done', word: 'DONE', min: 30, cont: true }, { id: 'RUN-139', cls: 'done', word: 'DONE', min: 5 }, { id: 'RUN-140', cls: 'done', word: 'DONE', min: 4 }],
-  dlv: { step: 'merged', install: false, pr: 350, url: 'https://example.invalid/pr/350', branch: 'norn/b/pytest-reader' } });
+  said: [dlvFact('merged', 350, 'green', 'landed as PR #350')] });
 const READER_DET = { project: 'k', lane: 'pytest-reader', dir: '/s/notes/pytest-reader', findings: { text: 'The reader parses **every** pytest line.' }, outputs: [], written: [],
   plan: { run: 'RUN-136', title: 'Decide: pytest-reader plan', open: 1, stages: [{ key: 'S2', title: 'xdist', where: 'waiting for your pick' }] },
   asks: [{ id: 'Q-81', title: 'reader: keep xfail?', open: true, state: 'open' }, { id: 'Q-80', title: 'reader: where the parse lives', open: false, state: 'answered', answer: { choice: 'a', text: 'in lib', by: 'owner', at: '2026-11-30T10:00:00Z' } }],
   prs: [{ number: 350, url: 'https://example.invalid/pr/350', state: 'merged', merged_at: '2026-11-30T12:00:00Z', dlv: 'DLV-b-139', branch: 'norn/b/pytest-reader' }, { number: 349, url: 'https://example.invalid/pr/349', state: 'closed', dlv: 'DLV-b-138', branch: 'norn/b/pytest-reader' }] };
-const HAND = lane('slop-waiver-b9', 'today', { run: null, run_state: null, runs: [], text: 'no runs', dlv: { step: 'merged', install: false, pr: 364, url: 'https://example.invalid/pr/364', branch: 'norn/b/slop-waiver-b9' } });
-const BARE = lane('bare', 'waiting', { run: null, run_state: null, runs: [], text: 'no runs' });
+// a lane with no run has no delivery fact (the state's facts are its subject run's): its PR is known from GET /api/lane's list only
+const HAND = lane('slop-waiver-b9', 'today', { run: null, run_state: null, runs: [] });
+const HAND_DET = { project: 'k', lane: 'slop-waiver-b9', dir: '/s/notes/slop-waiver-b9', outputs: [], written: [], asks: [], prs: [{ number: 364, url: 'https://example.invalid/pr/364', state: 'merged', merged_at: '2026-11-30T12:00:00Z', branch: 'norn/b/slop-waiver-b9' }] };
+const BARE = lane('bare', 'waiting', { run: null, run_state: null, runs: [] });
 const storyOf = (rows, open, det) => renderTab('lanes', { lanes: rows }, { project: 'k', now: Date.parse('2026-12-01T09:00:00Z'), laneShow: ALL, laneOpen: new Set(open.map(n => `k:${n}`)), laneDetail: det ? `k:${open[0]}` : null, laneDet: det ?? null });
 const expOf = (h, n) => h.match(new RegExp(`<div class="lexp" id="lx-${n}"[^]*?</article>`))[0];
 const lineOf = (x, k) => (x.match(new RegExp(`<div class="ls-${k.toLowerCase()}"><dt>${k}</dt><dd>([^]*?)</dd></div>`)) ?? [])[1] ?? '';
@@ -254,11 +267,13 @@ test('S4 the open row: one block, one line each for Asked · Ran · Cost · Land
   assert.doesNotMatch(ran, /ltrack|Q-81/, 'the flow no longer carries the PR track or the open question');
   assert.match(lineOf(x, 'Cost'), /<span class="mono lane-usd"[^>]*>\$4\.38 to date, all runs<\/span>/, 'Cost: the $ to date');
   const landed = lineOf(x, 'Landed');
-  assert.match(landed, /<span class="mono">norn\/b\/pytest-reader<\/span> <span class="ltrack"[^>]*aria-label="PR track: merged \(PR #350\)"/, 'Landed: the branch and the PR track');
+  assert.match(landed, /^<span class="ltrack"[^>]*aria-label="PR track: merged \(PR #350\)"/, 'Landed: the PR track of the delivery fact');
   assert.match(landed, /<span class="small mute">merged [^<]+<\/span>/, 'the merge time from /api/lane');
   assert.match(landed, /href="https:\/\/example\.invalid\/pr\/349"[^>]*>#349<\/a> <span class="chip idle">closed<\/span>/, 'an earlier PR of the lane, once');
   assert.equal((x.match(/class="ltrack"/g) ?? []).length, 1, 'one PR track in the open row');
-  assert.doesNotMatch(x.replace(/<span class="ltrack"[^]*?<\/span><\/span>/, ''), /#350|PR 350/, 'the PR is said once in the open row: by its track');
+  assert.equal(x.split('href="https://example.invalid/pr/350"').length - 1, 1, 'the PR is linked once in the open row: by its track');
+  assert.match(x, /<div class="lpath small"><span class="chip ok">landed as PR #350<\/span><\/div>/, 'the path-to-main chip is the delivery fact, in the colour of its tone');
+  assert.doesNotMatch(x.replace(/<span class="ltrack"[^]*?<\/span><\/span>/, '').replace(/<div class="lpath small">[^]*?<\/div>/, ''), /#350|PR 350/, 'beside its track and its fact the PR is said nowhere else in the open row');
   assert.doesNotMatch(x, /lane-prs|Pull requests/, 'no second PR list in the details');
   const dec = lineOf(x, 'Decided');
   assert.match(dec, /<a data-rid="Q-80" href="#"[^>]*>Q-80<\/a> reader: where the parse lives <span class="mute">→ \(a\) in lib<\/span>/, 'Decided: the ruling and its answer');
@@ -274,15 +289,21 @@ test('S4 the open row: one block, one line each for Asked · Ran · Cost · Land
   assert.match(css, /\.lstory\{display:grid;grid-template-columns:max-content minmax\(0,1fr\)/);
 });
 
-test('S4 a lane with no run says so in words: committed by hand (Landed still shows the PR and its merge), or nothing built yet', () => {
-  const h = storyOf([HAND, BARE], ['slop-waiver-b9', 'bare']);
-  const hand = expOf(h, 'slop-waiver-b9'), bare = expOf(h, 'bare');
+test('S4 a lane with no run says so in words: committed by hand once its PRs are loaded (Landed shows the PR and its merge), or nothing built yet', () => {
+  const hand = expOf(storyOf([HAND], ['slop-waiver-b9'], HAND_DET), 'slop-waiver-b9');
   assert.deepEqual([...hand.matchAll(/<dt>(\w+)<\/dt>/g)].map(m => m[1]), STORY);
   assert.match(lineOf(hand, 'Ran'), /no run: committed by hand/);
-  assert.match(lineOf(hand, 'Landed'), /aria-label="PR track: merged \(PR #364\)"[^]*>#364<\/a>/, 'the PR and its merge');
+  assert.match(lineOf(hand, 'Landed'), /^<a href="https:\/\/example\.invalid\/pr\/364"[^>]*>#364<\/a> <span class="chip ok">merged<\/span> <span class="small mute">[^<]+<\/span>$/, 'the PR and its merge, from the lane\'s PRs');
   assert.match(lineOf(hand, 'Cost'), /no Claude spend/); assert.match(lineOf(hand, 'Asked'), /no brief/);
-  assert.match(lineOf(bare, 'Ran'), /nothing built yet/); assert.match(lineOf(bare, 'Landed'), /nothing landed/);
-  assert.match(lineOf(bare, 'Decided'), /data-act="lane-detail"/, 'a row whose details are not loaded offers to load them');
+  // not loaded: the row states nothing it does not know - no "by hand", no "nothing built", nothing about what landed
+  const h = storyOf([HAND, BARE], ['slop-waiver-b9', 'bare']);
+  for (const n of ['slop-waiver-b9', 'bare']) {
+    const x = expOf(h, n);
+    assert.match(lineOf(x, 'Ran'), /^<span class="mute">no run<\/span>$/, n); assert.match(lineOf(x, 'Landed'), /^<span class="mute">not loaded<\/span>$/, n);
+    assert.match(lineOf(x, 'Decided'), /data-act="lane-detail"/, `${n}: a row whose details are not loaded offers to load them`);
+  }
+  const bare = expOf(storyOf([BARE], ['bare'], { ...HAND_DET, lane: 'bare', prs: [] }), 'bare');
+  assert.match(lineOf(bare, 'Ran'), /nothing built yet/); assert.match(lineOf(bare, 'Landed'), /^<span class="mute">no pull request<\/span>$/, 'loaded, and the lane has none');
   assert.match(lineOf(bare, 'Open'), /nothing open/);
 });
 
@@ -317,23 +338,21 @@ test('S4 the browser at 390 px: a click on the chevron opens the lane\'s story i
 });
 
 // ui-pass S4 round 2: the live trial - a dashboard that has just started has no deliverables answer yet (GET /api/lanes backlog.pending,
-// server.mjs deliverablesOf, ~1 min): Landed must not say "nothing landed" / "no PR yet" about work that merged hours before
-const OUT = { text: 'code → PR to norn-public · no PR yet' };
-test('S4 r2 Landed while the deliverables answer is pending: loading ..., never nothing landed or no PR yet; the next answer corrects it', () => {
-  const merged = lane('stage-landed', 'today', { output: OUT, dlv: { step: 'merged', install: false, pr: 374, url: 'https://example.invalid/pr/374', branch: 'norn/b/stage-landed' } });
-  const before = lane('stage-landed', 'today', { output: OUT }), quiet = lane('bare', 'waiting', { run: null, run_state: null, runs: [], text: 'no runs', output: OUT });
+// server.mjs deliverablesOf, ~1 min): Landed must not say "nothing landed" / "no PR yet" about work that merged hours before. S2b: Landed
+// is the delivery fact of the lane's state, read from the records - it waits for no child's answer, so it is the same while pending
+const OUT = { text: 'code → PR to norn-public' };
+test('S4 r2 Landed needs no deliverables answer: the delivery fact\'s track while it is pending too; with no such fact where the output goes, never nothing landed or no PR yet', () => {
+  const merged = lane('stage-landed', 'today', { output: OUT, said: [dlvFact('merged', 374, 'green', 'landed as PR #374')] });
+  const quiet = lane('bare', 'waiting', { run: null, run_state: null, runs: [], output: OUT }), none = lane('typeless', 'waiting', { run: null, run_state: null, runs: [] });
   const at = (rows, backlog) => renderTab('lanes', { lanes: rows, backlog }, { project: 'k', now: Date.parse('2026-12-01T09:00:00Z'), laneShow: ALL, laneOpen: new Set(rows.map(l => `k:${l.name}`)) });
-  const h = at([before, quiet], { pending: true });
-  for (const n of ['stage-landed', 'bare']) {
-    const x = expOf(h, n), landed = lineOf(x, 'Landed');
-    assert.match(landed, /^<span class="mute">loading \.\.\.<\/span>$/, `${n}: Landed reads loading ... while the answer is pending`);
-    assert.doesNotMatch(x, /nothing landed|no PR yet|lane-out/, `${n}: no landed fact is stated before it is known`);
+  for (const backlog of [{ pending: true }, { pending: false, n: 0, text: 'done, not merged: 0' }]) {
+    const h = at([merged, quiet, none], backlog), w = backlog.pending ? 'pending' : 'answered';
+    assert.match(lineOf(expOf(h, 'stage-landed'), 'Landed'), /^<span class="ltrack"[^>]*aria-label="PR track: merged \(PR #374\)"/, `${w}: the merged PR, from the delivery fact`);
+    assert.equal(lineOf(expOf(h, 'bare'), 'Landed'), '<span class="lane-out">code → PR to norn-public</span>', `${w}: no delivery fact - where its output goes, and no word of a PR`);
+    assert.equal(lineOf(expOf(h, 'typeless'), 'Landed'), '<span class="mute">not loaded</span>', `${w}: no fact, no output, its PRs not loaded - nothing is claimed`);
+    for (const n of ['bare', 'typeless']) assert.equal(lineOf(expOf(h, n), 'Ran'), '<span class="mute">no run</span>', `${w} ${n}: by hand or nothing built is not known before its PRs are loaded`);
+    assert.doesNotMatch(h, /no PR yet|nothing landed/, `${w}: no row states it, open or closed`);
   }
-  assert.doesNotMatch(h, /no PR yet|nothing landed/, 'the closed row does not state it either');
-  assert.match(lineOf(expOf(h, 'bare'), 'Ran'), /no run · loading .../, 'a run-less lane: by hand or nothing built is not known yet either');
-  const x = expOf(at([merged], { pending: false, n: 0, text: 'done, not merged: 0' }), 'stage-landed');
-  assert.match(lineOf(x, 'Landed'), /aria-label="PR track: merged \(PR #374\)"/, 'the answer arrives: the same open row shows the merged PR');
-  assert.match(lineOf(expOf(at([quiet], { pending: false, n: 0, text: 'done, not merged: 0' }), 'bare'), 'Landed'), /no PR yet/, 'once known, the output words are the fact');
 });
 
 test('S4 r2 the open row says why it is slow once', () => {

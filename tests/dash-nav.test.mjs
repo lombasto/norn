@@ -159,7 +159,7 @@ test('shared fixes: fmtMin shows days past 48 h; the server sets the wordmark sr
   try { assert.match(await (await fetch(`${f.url}/`)).text(), /<img class="art h1-norn" data-asset="wordmark" src="\/norn\/art\/wordmark\.png"/); } finally { await f.done(); }
 });
 
-test('/api/strip: counts from the run records, never the run tree; /api/lanes rows carry `needs` = their Inbox isNeed rows', async () => {
+test('/api/strip: counts from the run records, never the run tree; a /api/lanes row is in Needs you (st.group) exactly when an Inbox isNeed row names it', async () => {
   const f = await fixture();
   try {
     const S = f.pa.state;
@@ -168,8 +168,10 @@ test('/api/strip: counts from the run records, never the run tree; /api/lanes ro
     const q3 = record(S, { kind: 'question', ev: 'create', by: 'controller', data: { title: 'seabed: depth', lane: 'seabed', options: [{ key: 'a', text: 'x' }] } });
     record(S, { kind: 'question', ev: 'answer', id: q3.id, by: 'owner', data: { text: 'a', via: 'chat' } });
     const items = (await f.get('/api/inbox?project=kestrel')).data.items, lanes = (await f.get('/api/lanes?project=kestrel')).data.lanes;
-    for (const l of lanes) assert.equal(l.needs, items.filter(i => isNeed(i) && i.lane === l.name && i.project === l.project).length, l.name);
-    assert.ok(lanes.find(l => l.name === 'render').needs >= 1); assert.ok(!items.some(i => i.id === q3.id && isNeed(i)), 'answered: not a need');
+    // lane-state S2a: the row has no count of its own - the Inbox's rows are the world's needs (server.mjs worldOf), and a lane with one is in Needs you
+    for (const l of lanes) assert.equal(l.st.group === 'needs', items.some(i => isNeed(i) && i.lane === l.name && i.project === l.project), l.name);
+    assert.deepEqual(lanes.filter(l => l.st.group === 'needs').map(l => l.name).sort(), ['gen', 'render'], 'gen parks on the open Q-1, render has the new question; seabed\'s is answered');
+    assert.ok(!items.some(i => i.id === q3.id && isNeed(i)), 'answered: not a need');
     // the strip never builds the run tree: its builder names neither agents() nor overview(), and it answers with the transcripts gone
     const src = fs.readFileSync(path.join(ENGINE, 'dash', 'server.mjs'), 'utf8'), body = src.slice(src.indexOf('async function statusStrip('), src.indexOf('// end statusStrip'));
     assert.ok(body.length > 50 && !/\bagents\(|\boverview\(/.test(body), 'statusStrip reads records, not the tree');

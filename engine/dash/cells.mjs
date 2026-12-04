@@ -98,7 +98,8 @@ export const progLine = g => !g ? '' : `<div class="prog small" title="${esc(g.s
 /**
  * RM-39 item 5: the lane overview card - one component on the Lanes name and the Runs page's Lane cell. Hover (desktop) or focus / tap
  * (keyboard, phone) opens it over the row under the name, never over the row's buttons; Esc closes it (index.html); on a phone it is
- * a bottom sheet (CSS). `label` = what opens it (the lane name, or the Lane cell's link).
+ * a bottom sheet (CSS). `label` = what opens it (the lane name, or the Lane cell's link). last and next are facts of the lane's state
+ * as its row says them (server.mjs cardOf: the run before, and what is queued beside it or Norn's rule), never a second reading.
  */
 export function laneCard(c, label) {
   if (!c) return label;
@@ -107,17 +108,12 @@ export function laneCard(c, label) {
     <div><b>${esc(c.lane)}</b> ${c.type ? chip('idle', c.type) : ''}</div>
     <div class="small">${c.objective ? `${esc(c.objective)}${src}` : chip('warn', c.finding ?? 'no recorded driver')}</div>${c.output ? `<div class="small mute">${esc(c.output)}</div>` : ''}
     ${g ? `<div class="small"><b>${esc(c.stage ?? '')}</b>: ${esc(g.line)}</div>${progDetail(g)}` : ''}
-    <div class="small mute">${esc([c.last ? `last: ${c.last}` : 'no stage finished yet', c.next ? `next: ${c.next}` : null].filter(Boolean).join(' · '))}</div></div></span>`;
+    ${c.last || c.next ? `<div class="small mute">${esc([c.last ? `last: ${c.last}` : null, c.next ? `next: ${c.next}` : null].filter(Boolean).join(' · '))}</div>` : ''}</div></span>`;
 }
 // MERGE-FIRST (4): "done, not merged: N (oldest Xh)" - the finished work not on its way to main yet (Lanes, Plan); over
 // policy.merge.backlog_max it warns: the check-in lands work before it starts new lanes
 export const backlogLine = b => (!b ? '' : `<p class="small backlog">${b.pending ? '<span class="mute">done, not merged: counting ...</span>'
   : `${chip(b.over ? 'warn' : b.n ? 'idle' : 'ok', b.text)}${b.over ? ` <span class="mute">over ${int(b.max)}: new lanes wait while finished work lands</span>` : ''}`}</p>`);
-// fair-slots item 2: finished work on its way to main has its own state (lanes.mjs landState), never plain 'queued'; the PR one links it
-// (the Lanes run state cell)
-export const LAND_CHIP = { 'awaiting-merge': ['done', 'done - awaiting merge'], 'awaiting-pr': ['needs', 'awaiting PR approval'] };
-export const landChip = l => { const [cls, word] = LAND_CHIP[l.land];
-  return l.pr?.url && /^https:\/\//.test(l.pr.url) ? `<a class="chip ${cls}" href="${esc(l.pr.url)}" target="_blank" rel="noopener" title="${esc(`PR #${l.pr.number ?? '?'}: merge-land opened it; approve it on GitHub`)}">${esc(word)}</a>` : chip(cls, word); };
 export const guardOn = (g, pick) => (g?.rows || []).filter(pick);
 export function guardChip(rows, go = null) {
   if (!rows?.length) return '';
@@ -205,8 +201,13 @@ const MARK_SVG = { 'check-ring': '<circle cx="8" cy="8" r="6.5"/><path d="M5 8.3
   triangle: '<path d="M8 1.8l6.6 12H1.4z"/><path d="M8 6.2v3.6M8 11.6v.4"/>', square: '<rect x="2" y="2" width="12" height="12" rx="1"/><path d="M5 8h6"/>', ring: '<circle cx="8" cy="8" r="6.5"/>' };
 const TONE = { green: 'ok', amber: 'warn', red: 'bad', blue: 'run', muted: 'mute' };
 export const closureMark = m => !m ? '' : `<svg class="cmark" data-shape="${esc(m.shape)}" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" style="color:var(--${TONE[m.tone] ?? 'mute'})">${MARK_SVG[m.shape] ?? ''}</svg>`;
-/** the work cell (Runs and Lanes): the closure's mark and its words; c = runClosure, or a lane's { state, mark, words } */
+/** the work cell of a run (Runs): the closure's mark and its words; c = runClosure */
 export const closureCell = c => !c ? '' : `<span class="closure c-${esc(c.state)}">${closureMark(c.mark)}<span>${esc(c.words)}</span></span>`;
+// lane-state S2b: a lane's work or delivery fact has a tone (lanestate.mjs whereOf) and the tone is its mark, in the shapes a run's
+// closure has: on main, on its way, off main or lost, not checked or uncommitted, dropped. A fact with no tone has no mark
+const TONE_SHAPE = { green: 'check-ring', blue: 'arrow-ring', red: 'triangle', amber: 'square', muted: 'ring' };
+/** the work cell of a lane (Lanes): one fact as the row says it (lanes.mjs laneRows said: { key, tone, words }) - its mark and words */
+export const factCell = f => `<span class="closure c-${esc(f.tone ?? 'none')}">${TONE_SHAPE[f.tone] ? closureMark({ shape: TONE_SHAPE[f.tone], tone: f.tone }) : ''}<span>${esc(f.words)}</span></span>`;
 /** ahead / behind main ("+3 / -286"), "branch gone", or a dash: b = a closure's branch (or a branchesView row) */
 export const aheadCell = b => !b ? dash : b.exists === false ? '<span class="small mute">branch gone</span>' : fin(b.ahead) || fin(b.behind) ? `<span class="mono small">+${b.ahead ?? '?'} / -${b.behind ?? '?'}</span>` : dash;
 // minutes since an ISO time (null when it does not parse)

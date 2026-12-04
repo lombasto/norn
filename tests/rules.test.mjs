@@ -88,9 +88,9 @@ test('the rule ledger: one home per rule, its enforcement linked to the real fil
 
 test('drift: a rule that says a hook with none found, a policy line the policy contradicts, a rule pointing at a file that is gone', () => {
   const f = fx(), v = view(f), d = v.rules.advisories.filter(a => a.key.startsWith('rule-drift'));
-  assert.ok(d.some(a => a.key === 'rule-drift-claim' && a.line === 6 && /hook/.test(a.why)), 'hole 3: says a hook blocks it, none exists');
+  assert.ok(d.some(a => a.key === 'rule-drift-claim' && a.places[0].line === 6 && /hook/.test(a.why)), 'hole 3: says a hook blocks it, none exists');
   assert.ok(d.some(a => a.key === 'rule-drift-policy' && /B OFF/.test(a.fix.patch ?? a.why)), 'the line says B on, the policy says B off');
-  assert.ok(d.some(a => a.key === 'rule-drift-path' && a.line === 7 && /docs\/gone\.md/.test(a.why)), 'hole 4: points at code that is gone');
+  assert.ok(d.some(a => a.key === 'rule-drift-path' && a.places[0].line === 7 && /docs\/gone\.md/.test(a.why)), 'hole 4: points at code that is gone');
 });
 
 test('hole 4 asks git history: a path once tracked and deleted is gone (medium); a path never tracked is "path not found" (low, its own key + label)', () => {
@@ -98,7 +98,7 @@ test('hole 4 asks git history: a path once tracked and deleted is gone (medium);
   const gone = adv.find(a => a.key === 'rule-drift-path' && /docs\/gone\.md/.test(a.why));
   assert.equal(gone?.severity, 'medium', 'docs/gone.md was committed, then deleted: gone');
   assert.ok(!adv.some(a => a.key === 'rule-drift-path' && /QUIET/.test(a.why)), 'a never-tracked runtime file is not "code that is gone"');
-  const nf = adv.find(a => a.key === 'rule-path-unknown' && a.line === 9);
+  const nf = adv.find(a => a.key === 'rule-path-unknown' && a.places[0].line === 9);
   assert.ok(nf, 'the never-tracked path is its own kind');
   assert.equal(nf.severity, 'low', 'lower than gone: it never warns');
   assert.match(nf.why, /QUIET/);

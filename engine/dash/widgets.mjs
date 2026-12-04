@@ -16,7 +16,7 @@ export function bars(rows, { fmt = String, max, id = '' } = {}) {
 }
 
 /**
- * the live hand-off state (lanes.mjs handoffOf, the `handoff` field every payload carries): ONE chip on every page - a pulsing dot
+ * the live hand-off state (handoffs.mjs handoffOf, the `handoff` field every payload carries): ONE chip on every page - a pulsing dot
  * (.pulse, index.html: still under prefers-reduced-motion) + the server's words; amber while pending, blue once the next session talks.
  * self = the run the chip sits on: a chain's other run (the tip) is named after the words. short = the server's short words (a map label).
  */

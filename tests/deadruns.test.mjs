@@ -190,18 +190,18 @@ test('a busy CPU stretches the cut: a live supervisor\'s beat 210 s old at CPU 9
   assert.deepEqual(sweepLost(d.state, { load: () => { throw new Error('sampled'); } }), []);
 });
 
-test('the lanes view: a live supervisor\'s late beat under a busy CPU reads "heartbeat late (N s, CPU x %)"; with no evidence (CPU unknown or quiet, output still) "lost"', async () => {
-  const { lanesView } = await import('../engine/lib/lanes.mjs');
+// the lane's words for a late or a lost beat are tests/lane-state.test.mjs's rows (13a, 13b); here hbLate's answer is what the row reads
+test('the lane row: a live supervisor\'s late beat under a busy CPU reads "heartbeat late (N s, CPU x %)"; with no evidence (CPU unknown or quiet, output still) lost', async () => {
+  const { laneRows } = await import('../engine/lib/lanes.mjs');
+  const { laneWorld } = await import('../engine/lib/lanestate.mjs');
   const { hbLate } = await import('../engine/lib/runs.mjs');
   const d = sandbox();
   record(d.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'demo', worktree: '/wt/demo' } });
-  d.hb(d.start(), { supervisor_pid: process.pid });
-  const st = loadState(d.state), view = o => lanesView(st, { hbAge: () => 210e3, hbLate: (_, r, x) => hbLate(d.state, r, x), ...o }).find(l => l.name === 'demo').text;
-  assert.match(view({ cpu: 98 }), /^running .* - heartbeat late \(210 s, CPU 98 %\)$/);
-  assert.equal(view({}), 'lost');
-  assert.equal(view({ cpu: 30 }), 'lost');
-  const { stateOf } = await import('../engine/dash/cells.mjs');
-  assert.deepEqual(stateOf(view({ cpu: 98 })), ['warn', 'heartbeat late']);
+  const id = d.start(); d.hb(id, { supervisor_pid: process.pid });
+  const st = cpu => laneRows(laneWorld(d.state, { live: { [id]: { hb_age_ms: 210e3, late: hbLate(d.state, d.item(id), { age: 210e3, cpu }), talked: true } } })).find(l => l.name === 'demo').st;
+  const late = st(98);
+  assert.equal(late.state, 'running'); assert.match(late.reason, /^RUN-\d+ running .* - heartbeat late \(210 s, CPU 98 %\)$/);
+  for (const cpu of [null, 30]) { const s = st(cpu); assert.equal(s.state, 'failed'); assert.match(s.reason, /lost: no heartbeat/); }
 });
 
 // MAIL-28 (2): a supervisor that exits deletes its heartbeat; when its end was refused (RUN-80, RUN-89) the run still read running,

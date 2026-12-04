@@ -222,7 +222,10 @@ test('L-21: a digest that cannot be built is an {error} STATUS prints; a corrupt
   const env = { ...process.env, META_ROLE: '', META_PROJECT: '' };
   const r = spawnSync(process.execPath, [META, 'status', '--state', state, '--budget', path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), '--machine', path.join(state, 'none.json')], { encoding: 'utf8', env });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(fs.readFileSync(path.join(state, 'STATUS.md'), 'utf8'), /## Digest\r\n- could not be built: .*deliverables\.jsonl/);
+  const md = fs.readFileSync(path.join(state, 'STATUS.md'), 'utf8');
+  assert.match(md, /## Digest\r\n- could not be built: .*deliverables\.jsonl/);
+  // the lane lines read the same log (lanestate.mjs laneWorld): they say it too, never "(no open lane)" from a log that did not parse
+  assert.match(md, /## Lanes [^\r\n]*\r\n- could not be built: .*deliverables\.jsonl[^\r\n]*\r\n\r\n/);
 });
 
 test('digest collisions: each open row carries the real command - the remedy when a check-in may apply it, else an ask for it', () => {
