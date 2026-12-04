@@ -97,7 +97,7 @@ import { ClaimsError, fedOf } from '../lib/claimsref.mjs';
 import { syncCut, cutLines } from '../lib/synccut.mjs';
 import { localClaims, listClaims, allowPair, releaseWork, takeWork, observeClaims, readSync, updateSync, writeSync } from '../lib/claims.mjs';
 import { guardScan, guardWatch, openGuards, formatGuard, contextSources, fileReads, GUARD_ACTIONS, SOURCES_METHOD, FILES_METHOD, M as mTok } from '../lib/guard.mjs';
-import { runTranscript, transcriptTrace } from '../lib/standing.mjs';
+import { runTranscript, transcriptTrace, contextProbe, probeTable, probeFile } from '../lib/standing.mjs';
 import { sessionTranscripts } from '../lib/readev.mjs';
 import { turnsOf, checkOf, refit, CHECK } from '../lib/tokencheck.mjs';
 import { stageSizes, verdict, sizingThresholds } from '../lib/sizing.mjs';
@@ -522,7 +522,8 @@ function runSpec(flags, env, { project, state, locks, prev }) {
   const taken = Object.fromEntries(['model', 'effort', 'agent'].filter(k => flags[k] === undefined && (k === 'agent' || flags.class === undefined) && prev?.data[k]).map(k => [k, prev.data[k]]));
   const explicit = { model: flags.model ?? taken.model, effort: flags.effort ?? taken.effort, agent: flags.agent ?? taken.agent, class: flags.class };
   const claudeDir = machine?.claude?.config_dir || path.join(os.homedir(), '.claude'), wt = callerPath(flags.worktree) || late(project?.lane_defaults?.worktree);
-  const parts = launchParts({ project, budget, executor: ex, lane: flags.lane, explicit, claudeDir, worktree: wt }), prov = parts.provider;
+  const parts = launchParts({ project, budget, executor: ex, lane: flags.lane, explicit, claudeDir, worktree: wt, brief: callerPath(flags.brief) }), prov = parts.provider;
+  if (parts.refusal) throw new RunError(parts.refusal);   // context-breakdown S4: a Needs: mcp the policy does not cover
   const harnessClaude = ex === 'claude' || (prov && executorInfo(ex, prov)?.harness === 'claude');
   const noAgent = harnessClaude ? agentRefusal(parts.agent, { claudeDir, worktree: wt, project }) : null;
   if (noAgent) throw new RunError(noAgent);
@@ -1626,6 +1627,7 @@ Machine:
   norn remote                      reach the dashboard from your phone (Tailscale Serve): setup prints, --apply runs
   norn executors                   which executors are detected (--caps)
   norn models                      the models each harness offers this login, live (refresh: ask the CLIs now)
+  norn context probe               what each launch switch takes off turn 1 on this Claude Code version (20 Haiku launches)
   norn ledger                      the git-backed ledger of the state
   norn version                     this Norn's version, HEAD sha and commit date (also: norn --version)
 
@@ -1737,6 +1739,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
   if (argv[0] === 'guard') return guardCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'size') return sizeCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'models') return modelsCmd(argv.slice(1), env, out, err);
+  if (argv[0] === 'context') return contextCmd(argv.slice(1), env, out, err);
   // slop and tests call back into where(): its ConfigError (a bad --project) is exit 2 and one error line here, never a stack trace
   const configExit = e => { if (!(e instanceof ConfigError)) throw e; err('error: ' + e.message); return 2; };
   const delegate = run => { try { const c = run(); return c instanceof Promise ? c.catch(configExit) : c; } catch (e) { return configExit(e); } };
@@ -3349,6 +3352,37 @@ function modelsCmd(argv, env, out, err) {
     return 0;
   } catch (e) {
     if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, MODELS_USAGE);
+    throw e;
+  }
+}
+
+// ---------- context-breakdown S4: norn context probe - the launch switches of PLAN 4.1 measured on this PC's Claude Code ----------
+const CONTEXT_USAGE = 'usage: norn context probe [--cwd D] [--exe F] [--project P | --state D] [--machine F] [--json]    (20 one-word Claude Code launches on Haiku, '
+  + 'no session kept, about $0.03: what each switch of the launch policy takes off turn 1 on this CLI version; writes <state home>/context-probe.json. '
+  + '--cwd: the folder the launches start in (default the project root, else this folder); --exe: the claude CLI (default machine.json claude.exe))';
+function contextCmd(argv, env, out, err) {
+  try {
+    const flags = {}, pos = [];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json') { flags.json = true; continue; }
+      if (!a.startsWith('--')) { pos.push(a); continue; }
+      if (!['--project', '--state', '--machine', '--exe', '--cwd'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    if (pos.length !== 1 || pos[0] !== 'probe') throw new RunError(pos.length ? `unexpected ${pos[pos.length - 1]}` : 'want: norn context probe');
+    const w = where(flags, env), home = path.dirname(path.resolve(w.state)), { machine } = machineOf(flags, env);
+    const exe = flags.exe ? path.resolve(flags.exe) : machine?.claude?.exe;
+    if (!exe || !fs.existsSync(exe)) throw new RunError(`no Claude Code CLI to probe (${exe || 'machine.json names no claude.exe'}): pass --exe`);
+    const cwd = path.resolve(flags.cwd || w.project?.root || process.cwd()), emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-probe-'));
+    try {
+      const r = contextProbe(home, { exe, cwd, emptyDir, claudeDir: machine?.claude?.config_dir });
+      if (flags.json) out(JSON.stringify(r, null, 1)); else { for (const l of probeTable(r)) out(l); out(`written ${fwd(probeFile(home))}`); }
+      return r.rows.some(x => !x.skipped && (x.exit || x.turn1 == null)) ? 1 : 0;
+    } finally { fs.rmSync(emptyDir, { recursive: true, force: true }); }
+  } catch (e) {
+    if (e instanceof RunError) return fail(err, e.message, CONTEXT_USAGE, 2);
     throw e;
   }
 }

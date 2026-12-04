@@ -7,6 +7,9 @@
 // items of a head add up to its turn 1 exactly. No request shape (an older CLI): the attachments are weighed and the rest is one row.
 // THE STORE (<state>/context-items/): one small record per ended run (its item-set hash, turn 1, role, profile, model, version and the
 // numbers the Context view needs) and each distinct item set once (sets/<hash>.json), so a rebuild reads only runs it has no record of.
+// S3 USE AND COST (PLAN 3.1, 3.3, 3.4): a run's record also keeps its calls by item (standing.mjs useOf: main chain, side chain and subagents)
+// and the $ of carrying one standing token through its main chain; per role and launch profile (a cell) each item's loaded_in / called_in /
+// calls, and the items at least half the cell's runs loaded that no run called - their tokens per run, share of turn 1 and $ per week.
 // Names and sizes only: no item's text, no hook command is ever stored. Node built-ins only.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -174,9 +177,12 @@ export function itemsOf(head, { inventory = NO_INV } = {}) {
       else { if (k > 0) segs.push(seg(own, 'prompt part', name, text.slice(0, k), { fixed: true, source: src })); segs.push(seg('norn', 'prompt part', 'headless line (--append-system-prompt)', text.slice(k), { fixed: true, source: 'norn' })); }
     });
     // a built-in tool is named "tool <name>" (the lean suggestion matches it so), Agent / Task / Skill and an MCP tool by their own name
-    for (const t of head.shape.tools || []) { const n = String(t.name ?? t.type ?? 'tool'), own = /^mcp__/.test(n) || partOfTool(n) !== 'base'; segs.push(seg(partOfTool(n), /^mcp__/.test(n) ? 'MCP tool' : 'tool', own ? n : `tool ${n}`, JSON.stringify(t), { fixed: true })); }
+    const toolSeg = (n, text) => seg(partOfTool(n), /^mcp__/.test(n) ? 'MCP tool' : 'tool', /^mcp__/.test(n) || partOfTool(n) !== 'base' ? n : `tool ${n}`, text, { fixed: true });
+    for (const t of head.shape.tools || []) segs.push(toolSeg(String(t.name ?? t.type ?? 'tool'), JSON.stringify(t)));
     for (const m of head.messages) for (const c of Array.isArray(m.content) ? m.content : [{ text: String(m.content ?? '') }]) {
-      if (c?.type && c.type !== 'text') segs.push(seg('base', 'prompt part', c.type, JSON.stringify(c), { fixed: true }));
+      // DEC-b-236: a tool loaded up front rides the messages as one tool_addition block per tool: one item per tool, as the tools list
+      if (c?.type === 'tool_addition' && c.tool?.definition?.name) segs.push(toolSeg(String(c.tool.definition.name), JSON.stringify(c)));
+      else if (c?.type && c.type !== 'text') segs.push(seg('base', 'prompt part', c.type, JSON.stringify(c), { fixed: true }));
       else segs.push(...segments(String(c.text ?? ''), m.role));
     }
     // the names inside a header: each line the attachments name is carved out of its header (the rest stays the header's own row)
@@ -186,7 +192,7 @@ export function itemsOf(head, { inventory = NO_INV } = {}) {
       if (l.hdr === 'hook') {   // the hook's text is its own segment: name it, or carve its text out of the message it sits in
         const h = segs.find(s => s.hdr === 'hook' && !s.named && s.text.includes(l.text.trim().slice(0, 200)));
         if (h) Object.assign(h, item, { name: l.name || h.name, named: true }); else carve(segs, l.text, s => !s.hdr || s.hdr === 'hook', { ...item, name: l.name || 'hook' });   // unnamed: the text's own event
-      } else carve(segs, l.text, s => s.hdr === l.hdr, item);
+      } else carve(segs, l.text, s => (l.hdr === 'agents' ? !!s.hdr : s.hdr === l.hdr), item);   // S3: the agent list can share another list's reminder (deferred tools, MCP instructions)
     }
     for (const s of segs) s.w = tokensOf(s.text);
   } else {
@@ -234,11 +240,15 @@ export const setHash = set => createHash('sha256').update(JSON.stringify([set.me
 
 // ---------- the store: a record per ended run, each item set once ----------
 export const ctxStoreDir = state => path.join(state, 'context-items');
+/** the record format: 2 = S3 (calls by item + the cost of one standing token); 3 = S4 (DEC-b-236: one item per tool loaded up front -
+ *  an older record's set holds them as one block, so its run is measured once more) */
+export const STORE_V = 3;
 /** state -> { runs: Map(run id -> record), set(hash) -> set | null, put(record, set|null) }; a read-only state keeps nothing */
 export function openStore(state) {
   const dir = ctxStoreDir(state), runsFile = path.join(dir, 'runs.jsonl'), sets = new Map(), runs = new Map();
   let text = ''; try { text = fs.readFileSync(runsFile, 'utf8'); } catch { /* no record yet */ }
-  for (const l of text.split('\n')) { if (!l.trim()) continue; try { const j = JSON.parse(l); if (j?.run) runs.set(j.run, j); } catch { /* a torn last line: that run is measured again */ } }
+  // a record of another format (S2's had no calls by item) is not trusted: that run is measured again and its new record appended
+  for (const l of text.split('\n')) { if (!l.trim()) continue; try { const j = JSON.parse(l); if (j?.run && j.v === STORE_V) runs.set(j.run, j); } catch { /* a torn last line: that run is measured again */ } }
   const setFile = h => path.join(dir, 'sets', `${h}.json`);
   return {
     runs,
@@ -251,24 +261,84 @@ export function openStore(state) {
           const tmp = `${setFile(rec.set)}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(set)); fs.renameSync(tmp, setFile(rec.set));
         }
         if (set && rec.set) sets.set(rec.set, set);
-        fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(runsFile, JSON.stringify(rec) + '\n');
+        fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(runsFile, JSON.stringify({ v: STORE_V, ...rec }) + '\n');
       } catch { /* a read-only state: this scan keeps it in memory only */ }
     },
   };
 }
 
+// ---------- S3: an item's calls in a run's calls by key (standing.mjs useOf: tool:<name>, skill:<skill>, agent:<type>, mcp:<server>) ----------
+// an MCP server is named "claude.ai Lantern" by its instructions and claude_ai_Lantern by mcp__<server>__: compared folded
+const srvKey = v => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+/** an item + a run's calls by key -> its calls (0 = loaded, not called) | null: no call kind (a prompt part, an instruction file, a hook) */
+export function callsOfItem(x, used) {
+  const u = used || {}, k = x.kind, n = String(x.name ?? '');
+  if (k === 'tool') return u['tool:' + n.replace(/^tool /, '')] || 0;
+  if (k === 'MCP tool' || k === 'deferred tool') return u['tool:' + n] || 0;
+  if (k === 'skill') return u['skill:' + n] || 0;
+  if (k === 'agent type') return u['agent:' + n] || 0;
+  if (k === 'MCP server' || k === 'MCP server state') { const s = srvKey(n); let c = 0; for (const key in u) if (key.startsWith('mcp:') && srvKey(key.slice(4)) === s) c += u[key]; return c; }
+  return null;
+}
+/** rarely called = called in at most this share of a cell's runs: listed apart from the never-called, not counted */
+export const RARE = 0.25;
+const rnd = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
+const keyOf = x => x.kind + '\u0000' + x.name;
+const byTokens = (a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name);
+
 // ---------- per role: the union of the window's item sets, "loaded in N of M" ----------
-/** runs (measureRun rows with set + turn1, oldest first) of one role -> { runs: M, n, items [{ kind, name, source, part, chars, tokens, loaded_in }] }:
- *  every item any run of the window loaded, its tokens as the newest run that loaded it measured them, biggest first */
-export function roleItems(runs) {
-  const withSet = runs.filter(r => r.items && Number.isFinite(r.turn1)), by = new Map();
+/** one cell's ended runs -> its never / rarely lists and figures (cell) + the raw sums the role adds up (t); toks: run -> its items with tokens */
+function cellUse(profile, rs, items, toks, wk) {
+  const n = rs.length, never = [], rarely = [];
+  for (const x of items) {
+    const c = x.cells[profile];
+    if (!c || c[1] === null || c[0] * 2 < n) continue;
+    if (c[1] === 0) never.push({ kind: x.kind, name: x.name, source: x.source, tokens: x.tokens, loaded_in: c[0] });
+    else if (c[1] <= RARE * n) rarely.push({ kind: x.kind, name: x.name, source: x.source, tokens: x.tokens, loaded_in: c[0], called_in: c[1], calls: c[2] });
+  }
+  const keys = new Set(never.map(keyOf)), t = { never: 0, turn1: 0, usd: 0, unit: 0, standing: 0 };
+  for (const r of rs) {
+    const nr = toks.get(r).reduce((k, x) => k + (keys.has(keyOf(x)) ? x.tokens : 0), 0), unit = r.unit_usd || 0;
+    t.never += nr; t.turn1 += r.turn1; t.usd += nr * unit; t.unit += unit; t.standing += r.turn1 * unit;
+  }
+  return { t, cell: { profile, runs: n, never_tokens: Math.round(t.never / n), share: t.turn1 ? rnd(t.never / t.turn1, 4) : 0, usd_week: rnd(t.usd * wk, 2),
+    rate_1k_week: rnd(t.unit * 1000 * wk, 3), standing_usd_week: rnd(t.standing * wk, 2), never: never.sort(byTokens), rarely: rarely.sort(byTokens) } };
+}
+/**
+ * runs (measureRun rows with set + turn1, oldest first) of one role -> { runs: M, n, items, use }. items [{ kind, name, source, part, chars,
+ * tokens, loaded_in, called_in, calls, cells { profile: [loaded_in, called_in, calls] } }]: every item any run of the window loaded, its tokens
+ * as the newest run that loaded it measured them, biggest first; loaded_in of the M runs, called_in / calls (null: no call kind) and the cells
+ * over the ENDED runs (a live run's calls are not known yet). use (PLAN 3.3, 3.4): per cell the items at least half its runs loaded and none
+ * called (never) and those called in at most RARE of its runs (rarely: apart, not counted); never_tokens = the never-called tokens per run,
+ * share = of turn 1, usd_week = each run's never-called tokens x its cost of one standing token, x 7 / days; rate_1k_week = $ per 1k standing
+ * tokens a week; standing_usd_week = the whole turn 1's. The role: every ended run by its own cell's never-called set.
+ */
+export function roleItems(runs, { days = 7 } = {}) {
+  const withSet = runs.filter(r => r.items && Number.isFinite(r.turn1)), by = new Map(), toks = new Map(), wk = 7 / days;
   for (let i = withSet.length - 1; i >= 0; i--) {
-    const r = withSet[i];
-    for (const x of tokensFor(r.items, r.turn1)) {
-      const k = x.kind + '\u0000' + x.name, have = by.get(k);
-      if (have) have.loaded_in++; else by.set(k, { ...x, loaded_in: 1 });
+    const r = withSet[i], xs = tokensFor(r.items, r.turn1); toks.set(r, xs);
+    for (const x of xs) { const have = by.get(keyOf(x)); if (have) have.loaded_in++; else by.set(keyOf(x), { ...x, loaded_in: 1, called_in: null, calls: null, cells: {} }); }
+  }
+  const items = [...by.values()].sort(byTokens), cellRuns = new Map();
+  for (const x of items) if (callsOfItem(x, null) !== null) { x.called_in = 0; x.calls = 0; }
+  for (const r of withSet) if (r.used) { const p = r.profile || 'none'; if (!cellRuns.has(p)) cellRuns.set(p, []); cellRuns.get(p).push(r); }
+  for (const [p, rs] of cellRuns) for (const r of rs) {
+    const held = new Set(toks.get(r).map(keyOf));
+    for (const x of items) {
+      const c = callsOfItem(x, r.used), on = held.has(keyOf(x));
+      if (!on && !c) continue;
+      const cell = x.cells[p] ??= [0, x.called_in === null ? null : 0, x.called_in === null ? null : 0];
+      if (on) cell[0]++;
+      if (c) { cell[1]++; cell[2] += c; x.called_in++; x.calls += c; }
     }
   }
-  const items = [...by.values()].sort((a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name));
-  return { runs: withSet.length, n: items.length, items };
+  const all = { runs: 0, never: 0, turn1: 0, usd: 0 }, cells = [];
+  for (const [profile, rs] of cellRuns) {
+    const { t, cell } = cellUse(profile, rs, items, toks, wk);
+    all.runs += rs.length; all.never += t.never; all.turn1 += t.turn1; all.usd += t.usd;
+    cells.push(cell);
+  }
+  cells.sort((a, b) => b.runs - a.runs || a.profile.localeCompare(b.profile));
+  const use = { runs: all.runs, never_tokens: all.runs ? Math.round(all.never / all.runs) : 0, share: all.turn1 ? rnd(all.never / all.turn1, 4) : 0, usd_week: rnd(all.usd * wk, 2), cells };
+  return { runs: withSet.length, n: items.length, items, use };
 }

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { transcriptHead, splitParts, measureRun, roleOfRun, standingRuns, standingSummary, PARTS, STANDING_METHOD,
-  profileDrops, toolsUsed, droppedButUsed } from '../engine/lib/standing.mjs';
+  profileDrops, toolsUsed, droppedButUsed, keptMcp } from '../engine/lib/standing.mjs';
 import { profileOf, PROFILE_DEFAULTS } from '../engine/lib/launchpolicy.mjs';
 import { ADAPTERS } from '../engine/lib/harness/index.mjs';
 import { buildCommand } from '../engine/lib/runs.mjs';
@@ -164,13 +164,13 @@ test('profiles: "full" (default) adds no flag - the command stays byte-same, wor
 
 // proc-hygiene (4): every worker loaded the owner's Ansys / agentmemory MCP servers. Strict under a lean / named profile (DEC-30: full
 // stays byte-same); a server the project or lane names comes from the owner's config into the one --mcp-config, beside Norn's own
-test('worker MCP: none under a named profile; launch.mcp_servers + lane_mcp_servers name the servers, read from the owner\'s .claude.json / the worktree\'s .mcp.json', async () => {
+test('worker MCP: none under a named profile; launch.mcp_servers + lanes.<glob>.mcp_servers name the servers, read from the owner\'s .claude.json / the worktree\'s .mcp.json', async () => {
   const { launchParts, mcpServersOf } = await import('../engine/lib/launchpolicy.mjs');
   const t = mkTmp('meta-mcp-'), claudeDir = path.join(t, '.claude'), wt = path.join(t, 'wt');
   fs.mkdirSync(claudeDir, { recursive: true }); fs.mkdirSync(wt, { recursive: true });
   fs.writeFileSync(path.join(t, '.claude.json'), JSON.stringify({ mcpServers: { ansys: { command: 'ansys.exe', args: [] }, memory: { command: 'npx', args: ['m'] } } }));
   fs.writeFileSync(path.join(wt, '.mcp.json'), JSON.stringify({ mcpServers: { local: { command: 'l', args: [] } } }));
-  const policy = { launch: { roles: { worker: 'tight' }, mcp_servers: ['local'], lane_mcp_servers: { 'fea-*': ['ansys', 'gone'] } } };
+  const policy = { launch: { roles: { worker: 'tight' }, mcp_servers: ['local'], lanes: { 'fea-*': { mcp_servers: ['ansys', 'gone'] } } } };
   assert.deepEqual(mcpServersOf(policy, 'fea-1'), ['local', 'ansys', 'gone']);
   assert.deepEqual(mcpServersOf(policy, 'docs'), ['local']);
   assert.deepEqual(mcpServersOf({}, 'x'), []);
@@ -312,4 +312,21 @@ test('norn doctor: a role whose profile drops a tool / skill its own runs called
   const lines = profileDoctorLines({ ...p, policy: { launch: { roles: { worker: 'lean' } } } }, { home, projectsDir: pdir });
   assert.ok(lines.some(l => /^kestrel: called but dropped: .*ScheduleWakeup.*role worker/.test(l)), lines.join('\n'));
   assert.ok(lines.some(l => /called but dropped: .*superpowers:brainstorming/.test(l)), lines.join('\n'));
+});
+
+// context-breakdown S4: the new keys in what a profile drops (made-up names); lean also drops the user's own skills (Claude Code 2.1.334, P4)
+test('dropped but used: tools_off, agent_types_off, skills_off, a plugins list and the user skills under lean; keptMcp reads lanes.<glob>', () => {
+  const used = { role: 'worker', sessions: 4, tools: { PowerShell: { calls: 3, sessions: 2 } }, skills: { 'kestrel-local': { calls: 1, sessions: 1 }, dataviz: { calls: 1, sessions: 1 }, 'otter:brainstorm': { calls: 2, sessions: 1 }, 'heron:x': { calls: 1, sessions: 1 } },
+    subagents: { Plan: { calls: 1, sessions: 1 }, 'otter:rev': { calls: 1, sessions: 1 } }, mcp: { plugin_otter_pond: { calls: 1, sessions: 1 }, plugin_heron_db: { calls: 1, sessions: 1 } } };
+  const full = profileOf({ launch: { items: { worker: { tools_off: ['PowerShell'], agent_types_off: ['Plan'], skills_off: ['dataviz'], plugins: ['heron@marsh'] } } } }, 'worker', { claudeDir: mkTmp('meta-sc-cfg-') });
+  const d = droppedButUsed(full, used), why = n => d.find(x => x.name === n)?.why;
+  assert.deepEqual(d.map(x => `${x.what} ${x.name}`).sort(), ['mcp plugin_otter_pond', 'skill dataviz', 'skill otter:brainstorm', 'subagent Plan', 'subagent otter:rev', 'tool PowerShell']);
+  assert.match(why('dataviz'), /skills_off/); assert.match(why('Plan'), /agent_types_off/); assert.match(why('otter:brainstorm'), /not in the role's plugins/);
+  const lean = profileOf({ launch: { roles: { worker: 'lean' } } }, 'worker');
+  assert.match(droppedButUsed(lean, used, { userSkills: ['kestrel-local'] }).find(x => x.name === 'kestrel-local').why, /a user-level skill; user_setup: false/);
+  assert.ok(!droppedButUsed(lean, used).some(x => x.name === 'kestrel-local'), 'not a user skill: kept');
+  const st = mkTmp('meta-sc-ud-'), f = w(path.join(st, 'brief.md'), 'Use the kestrel-local skill and dataviz.\n');
+  assert.deepEqual(profileDrops(lean, { role: 'worker', files: [f], skills: ['kestrel-local'], userSkills: ['kestrel-local'] }).map(x => x.name), ['kestrel-local']);
+  assert.match(profileDrops({ name: 'full', skills_off: ['dataviz'] }, { role: 'worker', files: [f], skills: ['dataviz'] })[0].why, /skills_off/);
+  assert.deepEqual(keptMcp({ launch: { mcp_servers: ['a'], lanes: { 'fea-*': { mcp_servers: ['ansys'] }, docs: { plugins: ['x@y'] } } } }), ['a', 'ansys']);
 });

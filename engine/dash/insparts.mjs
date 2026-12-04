@@ -4,8 +4,9 @@
 export const INS_PARTS = ['files', 'rules', 'findings', 'hints', 'suggest', 'items'];
 // suggest 30 = the Tighten list's length; ladder 40 cards per state column; advisories 60 lines per group (the ladder's findings);
 // hints / findings: the first 60 / 120 (the Guard lists every finding)
-// context-breakdown S2: items 300 per role (the part of one role, ?part=items&role=<role>)
-export const INS_CAPS = { suggest: 30, hints: 60, findings: 120, ladder: 40, advisories: 60, items: 300 };
+// context-breakdown S2: items 300 per role (the part of one role, ?part=items&role=<role>); S3: the biggest 20 never- and 20 rarely-called
+// items of each launch profile (the card "Loaded, never called"; the rest counted, and in the figures)
+export const INS_CAPS = { suggest: 30, hints: 60, findings: 120, ladder: 40, advisories: 60, items: 300, unused: 20 };
 const LISTS = ['rows', 'hints', 'suggest', 'findings', 'rules', 'evidence'];
 // the ladder's column order (most homes / repeats / newest fired / newest retired first)
 export const LADDER_ORDER = { prose: (a, b) => b.homes.length - a.homes.length, repeated: (a, b) => b.repeats - a.repeats,
@@ -28,11 +29,12 @@ export function insSummary(v) {
   return out;
 }
 
-/** one part of the view, capped; throws on an unknown name. items: o.role (a measured role key) -> { items_<role>: { role, runs, n, items } } */
+const capUse = u => (u ? { ...u, cells: (u.cells || []).map(c => ({ ...c, never: c.never.slice(0, INS_CAPS.unused), never_n: c.never.length, rarely: c.rarely.slice(0, INS_CAPS.unused), rarely_n: c.rarely.length })) } : null);
+/** one part of the view, capped; throws on an unknown name. items: o.role (a measured role key) -> { items_<role>: { role, runs, n, items, use } } */
 export function insPart(v, name, { role = null } = {}) {
   if (name === 'items') {
-    const x = v.measured?.items?.[role] || { runs: 0, n: 0, items: [] };
-    return { [`items_${role}`]: { role, runs: x.runs, n: x.n, items: (x.items || []).slice(0, INS_CAPS.items) } };
+    const x = v.measured?.items?.[role] || { runs: 0, n: 0, items: [], use: null };
+    return { [`items_${role}`]: { role, runs: x.runs, n: x.n, items: (x.items || []).slice(0, INS_CAPS.items), use: capUse(x.use) } };
   }
   if (name === 'files') return { rows: v.rows || [] };
   if (name === 'suggest') return { suggest: (v.suggest || []).slice(0, INS_CAPS.suggest), suggest_n: (v.suggest || []).length };
