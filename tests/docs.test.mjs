@@ -101,7 +101,7 @@ test('Docs tab: rendered body + contents sidebar from the project doc', async ()
     const d = { ...t, ...(await loadParts('docs', 'kestrel', t, get)), parts_loading: false };
     const html = renderTab('docs', d, { project: 'kestrel' });
     assert.match(html, /id="doc-body"/); assert.match(html, /<h1 id="plan"/); assert.match(html, /<li>step one<\/li>/);
-    assert.match(html, /id="doc-toc"[\s\S]*href="#plan"/);
+    assert.match(html, /id="doc-toc"[\s\S]*<li class="dsec"><a class="toc1" href="#docl-1">Plan<\/a>/, 'Contents: the section table, each section linked to its first line');
     const s = renderTab('docs', d, { project: 'kestrel', sanitize: h => h.replace('step one', 'SANITISED') });
     assert.match(s, /SANITISED/, 'the browser passes DOMPurify as ctx.sanitize');
   } finally { await f.done(); }
