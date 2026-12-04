@@ -280,7 +280,8 @@ export const stateLine = st => { const w = whoWords(st); return w ? `${st.reason
 
 /** snap (laneSnap) -> { lane, home, state, reason, who, run, stage, group, since, as_of, facts[], acts[], valid_until }: the table of
  *  PLAN 2.4, first match wins. facts: { key, run, stage, at, src, words, tone } (2.3; a rule fact with a date also carries due, the
- *  moment the tick acts; a delivery fact track { step, pr, url, install }: where it is on the PR track); as_of: the oldest source time the
+ *  moment the tick acts; a work or delivery fact where (whereOf's: landed, off, ... - what a reader asks, never the words; tick.mjs
+ *  claimFree) and a delivery fact track { step, pr, url, install }: where it is on the PR track); as_of: the oldest source time the
  *  state rests on; acts: archive | answer | open-pr | resume; valid_until:
  *  the next moment a time rule can change the answer | null */
 export function laneState(s) {
@@ -379,7 +380,7 @@ function queued(c) {
   if (build?.end?.outcome === 'done') {
     const w = whereOf(build, s);
     progressOf(c, build);
-    if (w.where !== 'unchecked') c.F(w.key, build, w.at, w.src, shortOf(w), w.tone ?? null, w.track ? { track: w.track } : null);
+    if (w.where !== 'unchecked') c.F(w.key, build, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}) });
     return c.out('landing', `${build.id} done${tag(build)}; its merge ${r.id} is ${claimed ? 'starting' : 'queued'}`, 'Norn', at);
   }
   // a run the fill claimed is on its way to its start: never held, whatever the walk's last row said of it
@@ -424,7 +425,7 @@ function ended(c) {
   const said = x => (x.end?.outcome === 'done' ? `${x.id} done${tag(x)}` : `${x.id} ${endSays(x)}`), head = wr === r ? said(r) : `${said(wr)}; its merge ${r.id} ${done ? 'done' : endSays(r)}`;
   const pq = parkQ(c);
   progressOf(c, wr);
-  c.F(w.key, wr, w.at, w.src, shortOf(w), w.tone ?? null, w.track ? { track: w.track } : null);
+  c.F(w.key, wr, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}) });
   c.read(w.at, w.src);
   if (['open', 'answered'].includes(pq?.state)) return byPark(c);
   // a park set after the work reached main stands (C1 round 2 F16, rate-override: reviewed, then parked to wait for lane-words); a

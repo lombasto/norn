@@ -475,11 +475,15 @@ test('lane claim: a claim is released as landed exactly where the state is idle 
   // scenario 9 by name (claim-orphan): S1 landed as PR #5, S2's run stopped with commits off main - the claim is not released
   const nine = sts.find(([n]) => n === '9')[1];
   assert.deepEqual([nine.state, nine.run, claimFree(nine)], ['off-main', 'RUN-2', null]);
-  // the words alone free nothing: a green fact that is no landing (a run that made no commit), a landing under another state
-  const fact = (words, more = {}) => ({ key: 'work', run: 'RUN-1', stage: 'S1', tone: 'green', words, ...more }), st = (state, ...facts) => claimFree({ state, facts });
-  assert.deepEqual([st('finished', fact('landed as PR #5')), st('idle', fact('landed on main', { stage: null })), st('finished', fact('no commit')), st('finished', fact('dropped - why', { tone: 'muted' })), st('stopped', fact('landed as PR #5')),
-    st('parked', fact('landed as PR #5')), st('finished', fact('landed as PR #5', { key: 'before' })), st('idle', fact('not checked against git yet', { tone: 'amber' }))],
-  ['RUN-1 (S1) landed as PR #5', 'RUN-1 landed on main', null, null, null, null, null, null]);
+  // the fact's `where` decides, never its words or its tone (C2 4.5): a green fact that is no landing (a run that made no commit), words
+  // that say landed on a fact that is none (commits on main that wait for the review), a landing under another state or another key
+  const fact = (where, words, more = {}) => ({ key: 'work', run: 'RUN-1', stage: 'S1', tone: 'green', where, words, ...more }), st = (state, ...facts) => claimFree({ state, facts });
+  assert.deepEqual([st('finished', fact('landed', 'landed as PR #5')), st('idle', fact('landed', 'landed on main', { stage: null })), st('finished', fact('none', 'no commit')), st('finished', fact('dropped', 'dropped - why', { tone: 'muted' })),
+    st('finished', fact('review', 'landed on main')), st('stopped', fact('landed', 'landed as PR #5')), st('parked', fact('landed', 'landed as PR #5')), st('finished', fact('landed', 'landed as PR #5', { key: 'before' })),
+    st('idle', fact('unchecked', 'not checked against git yet', { tone: 'amber' }))],
+  ['RUN-1 (S1) landed as PR #5', 'RUN-1 landed on main', null, null, null, null, null, null, null]);
+  // and the real facts carry it: every lane the pass frees holds a work or delivery fact that is landed
+  for (const [n, s] of sts) if (claimFree(s)) assert.ok(s.facts.some(f => ['work', 'delivery'].includes(f.key) && f.where === 'landed'), `${n}: freed on a landed fact`);
 });
 
 // Check 4 (S3b, the to-do): norn_inbox and the boot digest's to_act (mcp.mjs controllerTodo) over the fixture's own state dir list a
