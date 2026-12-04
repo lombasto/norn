@@ -1,11 +1,11 @@
 // The small cells every page shares - formatters, chips, the run / lane lines, the feed head and activity: moved down out of ui.mjs so
 // that ui.mjs and pages/*.mjs both import them and no import goes back up (pages -> ui.mjs -> pages was a cycle).
-import { meter, hoChip, fin } from './widgets.mjs';
+import { meter, hoChip, fin, exClass } from './widgets.mjs';
 import { esc } from './docs.mjs';
 import { fmtDur } from './activity.mjs';
 import { diffBlock } from './diffview.mjs';
-// esc and fin have one home each (docs.mjs, widgets.mjs); a page takes them from here with the other cells
-export { esc, fin };
+// esc, fin and exClass have one home each (docs.mjs, widgets.mjs); a page takes them from here with the other cells
+export { esc, fin, exClass };
 // ---------- formatting ----------
 export const dash = '<span class="mute">-</span>';
 export const int = n => fin(n) ? Math.round(n).toLocaleString('en-US') : '-';
@@ -36,8 +36,6 @@ export const dwarfName = d => (d ? ` <b class="aname" data-dwarf="${esc(d.id)}">
 /** who ran a run: its dwarf, else its kind word (a check-in, a merge, a run from before the crew) - never a blank */
 export const runWho = (d, kw) => (d ? dwarfName(d) : kw ? ` <span class="mute">${esc(kw)}</span>` : '');
 export const chip = (cls, txt) => `<span class="chip ${esc(cls)}">${esc(txt ?? cls)}</span>`;
-// built-ins by name; every configured (typed) executor - API or cli - is an own-account executor ('prov')
-export const exClass = ex => String(ex ?? '').startsWith('codex') ? 'codex' : ex === 'agy' ? 'agy' : !ex || ['claude', 'fake'].includes(ex) ? 'claude' : 'prov';
 // The catalogue's Claude aliases (the strip's model_aliases, set by index.html): a run launched on an alias (`fable[1m]`) names its
 // version like a pinned run (`claude-fable-5-2[1m]`); a `[1m]` suffix is kept, an unknown value shows as given.
 let MODEL_ALIASES = Object.create(null);
