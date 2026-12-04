@@ -9,6 +9,7 @@ import { renderTab, renderDeliverable } from '../engine/dash/ui.mjs';
 import { prStep } from '../engine/lib/lanes.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { fixture as dash } from './helpers/dash-fixture.mjs';
+import { pageRow } from './helpers/lane-fixture.mjs';
 
 const GENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
 const g = (repo, ...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', env: GENV, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -28,7 +29,7 @@ test('lanes: a lane\'s newest deliverable is its PR track; the row draws the ste
   assert.deepEqual(prStep([row({ lane: 'gen' })]), { step: 'done', install: true, pr: null, url: null, branch: 'feat/shader-cache' });
   assert.equal(prStep([row({ lane: 'gen' }), row({ id: 'DLV-4', lane: 'gen', state: 'merged', branch: 'feat/b' })]).step, 'merged', 'the newest deliverable wins');
   assert.equal(prStep([]), null);
-  const lane = { name: 'gen', id: 'L:gen', project: 'kestrel', board: 'land', state: 'active', data: {}, run: 'RUN-1', run_state: 'exited', text: 'exited: DONE', dlv: prStep([row({ lane: 'gen' })]) };
+  const lane = pageRow('gen', { state: 'landing', group: 'land', run: 'RUN-1', stage: 'S1', reason: 'RUN-1 done (S1): awaits its merge', who: 'Norn' }, { project: 'kestrel', run_state: 'exited', dlv: prStep([row({ lane: 'gen' })]) });
   const html = renderTab('lanes', { lanes: [lane] }, { project: 'kestrel', now: NOW, laneShow: ['land'] });
   assert.match(html, /id="lane-gen"[^]*class="ltrack" role="img" aria-label="PR track: done"/);
   assert.equal((html.match(/class="ltrack"[^]*?<span class="small">/)[0].match(/<i /g) || []).length, 4, 'an install target draws the installed pip');
