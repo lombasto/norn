@@ -58,14 +58,15 @@ test('loop_over counts each stall once: a 300 ms block and one 150 ms stall are 
   let t = Date.parse('2026-12-01T10:00:00Z');
   const sw = speedwatch({ file: null, evalMs: 0, clock: () => t }), sleep = ms => new Promise(r => setTimeout(r, ms));
   const block = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), over = () => sw.evaluate().find(v => v.budget === 'loop_over');
+  // each block follows an evaluation at once (the line below or the last block's), so a minute holds that block and the 20 ms its late
+  // tick needs, not the 20 ms sleeps between blocks where an idle runner once stalled on its own (3, not 2: RUN-b-1897)
+  const planted = async ms => { block(ms); await sleep(20); t += MIN; return over(); };
   try {
-    await sleep(50); sw.evaluate(); t += BUDGETS.process.loop_over_h * H + MIN;   // start-up stalls leave the window
-    for (const ms of [300, 150]) { await sleep(20); block(ms); }
-    await sleep(20); t += MIN;
-    { const v = over(); assert.deepEqual([v.value, v.over], [2, false], JSON.stringify(v)); }
-    for (const ms of [150, 150, 150]) { await sleep(20); block(ms); }
-    await sleep(20); t += MIN;
-    { const v = over(); assert.deepEqual([v.value, v.over], [5, true], JSON.stringify(v)); }
+    sw.evaluate(); t += BUDGETS.process.loop_over_h * H + MIN;   // start-up and the last test's teardown leave the window
+    await planted(300);
+    { const v = await planted(150); assert.deepEqual([v.value, v.over], [2, false], JSON.stringify(v)); }
+    for (const ms of [150, 150]) await planted(ms);
+    { const v = await planted(150); assert.deepEqual([v.value, v.over], [5, true], JSON.stringify(v)); }
   } finally { await sw.stop(); }
 });
 
