@@ -196,8 +196,8 @@ test('S6 places: K9, K10 and K27 carry every place they name as data; msg and fi
     'engine/lib/b.mjs': "const toSlash = (p) => String(p).replace(/\\\\/g, '/');\nexport const b = q => toSlash(q) + '/';\n",
     'engine/lib/pa.py': 'def fwd_py(p):\n    return str(p).replace("-", "_")\n', 'engine/lib/pb.py': 'X = 1\n\ndef to_snake(p):\n    return str(p).replace("-", "_")\n' } });
   assert.deepEqual(k9.map(({ msg, ...f }) => f), [
-    { file: 'engine/lib/a.mjs', fp: 'e9f795544531f0ad', places: [p('engine/lib/a.mjs', 1), p('engine/lib/b.mjs', 1)] },
-    { file: 'engine/lib/b.mjs', fp: '1e968c23d6b143f2', places: [p('engine/lib/b.mjs', 1), p('engine/lib/a.mjs', 1)] },
+    { file: 'engine/lib/a.mjs', fp: '8ae926572dc81ea4', places: [p('engine/lib/a.mjs', 1), p('engine/lib/b.mjs', 1)] },
+    { file: 'engine/lib/b.mjs', fp: 'aea4529cec3f28fb', places: [p('engine/lib/b.mjs', 1), p('engine/lib/a.mjs', 1)] },
     { file: 'engine/lib/pa.py', fp: 'd83f3acebe5e337a', places: [p('engine/lib/pa.py', 1), p('engine/lib/pb.py', 3)] },
     { file: 'engine/lib/pb.py', fp: 'ab7a9cfd76e9c1cf', places: [p('engine/lib/pb.py', 3), p('engine/lib/pa.py', 1)] }]);
   assert.equal(k9[0].msg, 'fwd is a copy of toSlash in engine/lib/b.mjs: import that one');
@@ -213,7 +213,7 @@ test('S6 places: K9, K10 and K27 carry every place they name as data; msg and fi
     msg: 'src/a.mjs usually changes with src/b.mjs (5 of 6 landings); src/b.mjs is not in this branch (measured from git at abcdef012345)' }]);
   // the Slop page's rows (guardRows): a held block and a second-voice finding list the places the finding carries; one naming none has its own
   const one = { rule: 'K1', file: 'engine/lib/c.mjs', line: 4, msg: 'x', fp: 'f0' }, rows = guardRows({ holds: [{ branch: 'feat/x', blocks: [{ rule: 'K10', ...k10[1] }, one] }], voice: [{ branch: 'feat/x', findings: [{ rule: 'M1', ...k9[0] }] }] });
-  assert.deepEqual(rows.map(r => [r.id, r.places]), [['S-05d4d625363da5af', k10[1].places], ['S-f0', [p('engine/lib/c.mjs', 4)]], ['V-e9f795544531f0ad', k9[0].places]]);
+  assert.deepEqual(rows.map(r => [r.id, r.places]), [['S-05d4d625363da5af', k10[1].places], ['S-f0', [p('engine/lib/c.mjs', 4)]], ['V-8ae926572dc81ea4', k9[0].places]]);
 });
 // slop-env-ci S1 (DEC-a-843): K21 sees a read through another name for the environment in the same file - a copy (`{ ...process.env }`,
 // also a filtered one, mergeq's runGate), a reference (`const e = process.env`) and a destructuring - and nothing new on an object that
