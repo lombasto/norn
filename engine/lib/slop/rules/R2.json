@@ -20,6 +20,7 @@
     "miss": {
       "base": {"engine/bin/cmd/a.mjs":"const f = () => 0, U = 'usage: norn slop check | loc | sweep';\nexport const COMMANDS = {\n  run: { run: f },\n  done: { run: f },\n  slop: { run: f, usage: U },\n};\n","docs/guide.md":"# Guide\n","engine/lib/old.mjs":"export const old = 1;\n","CHANGELOG.md":"# Changelog\n"},
       "head": {
+        "engine/bin/cmd/a.mjs": "const f = () => 0, U = 'usage: norn slop check | loc | sweep';\nexport const COMMANDS = {\n  run: { run: f },\n  done: { run: f },\n  slop: { run: f, usage: U },\n};\n",
         "engine/bin/norn.mjs": "// loads: engine/bin/cmd/*.mjs\n",
         "CHANGELOG.md": "# Changelog\n\n- Removed `engine/lib/old.mjs`: the helper moved into the CLI.\n",
         "docs/guide.md": "# Guide\n\nUse `norn <verb>`, never `git stash`; the state is `${state}/x/y.json`; run `norn slop check`; the CLI is `engine/bin/norn.mjs` ([the bin](../engine/bin/norn.mjs)).\n",
