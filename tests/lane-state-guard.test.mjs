@@ -24,6 +24,10 @@
 // S4b (RM-a-134): a stop says its intent, so the lane line can say what is meant by it. Every engine line that writes a run's kill,
 // withdraw, pause or lost carries `intent` - but the sweep's lost, which carries a `cause`: a death it found is nobody's stop. The
 // free-text-only stop is dead with its filler "no reason given: <by> ran norn stop RUN-n".
+// S5: the dashboard's other surfaces read the lane's row, so their own answers are dead: /api/overview's made-up line "Running" on a
+// row, the strip's count of the lane records that say parked and its own list of the lanes that run (lanesRunning), a lane's state
+// worked out beside the kept rows (laneSnap in any dash file, a laneState call in the server). And a run stopped from outside says
+// its stop's intent on its Runs row: a node's stop is never the bare end event alone (stop: stopOf(...)), its chip never "killed".
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -52,11 +56,14 @@ const DEAD = [
   ['engine/lib/progress.mjs', ['laneSteps', 'STANDING']],
   // S4a: the bead's field `cont` (lanes.mjs above: never written; here: never read - the page's class string ' cont' is no field)
   ['engine/dash/pages/', [/\.cont\b/]],
-  ['engine/dash/pages/runs.mjs', ['cutsOf']],
+  ['engine/dash/pages/runs.mjs', ['cutsOf', /'bad',\s*'killed'/]],   // S5: a stop from outside reads "stopped" with its intent
   ['engine/dash/widgets.mjs', [/\bcuts\b/]],
   ['engine/lib/purpose.mjs', [/no PR yet/]],   // laneOutput says the kind and the link, never where the work is
-  ['engine/dash/server.mjs', ['saysOf', 'saysCtx', 'laneReadyOf', 'withNow', 'shippedOf', 'openPrs', /\bfunction\s+lanes\s*\(/, 'stepsOf', 'stepsMemo', 'closOf', 'closMemo', /\blaneClosure\b/, /\bl\.steps\b/]],
-  ['engine/dash/', [/\b(?:l|lane|row)\.says\b/, /\blane_ready\b/, /\bab-cut\b/]],   // the pause view keeps its own `says` (a pause mode's words): only a lane row's is dead
+  ['engine/dash/server.mjs', ['saysOf', 'saysCtx', 'laneReadyOf', 'withNow', 'shippedOf', 'openPrs', /\bfunction\s+lanes\s*\(/, 'stepsOf', 'stepsMemo', 'closOf', 'closMemo', /\blaneClosure\b/, /\bl\.steps\b/,
+    // S5: the Overview's row, the strip's counts, /api/lane and a run node's stop (stopSaid: the intent of lanestate.mjs stopOf's event)
+    /\bline:\s*'Running'/, /kind === 'lane' && \w+\.state === 'parked'/, 'lanesRunning', /\blaneState\(/, /\bstop: stopOf\(/]],
+  // the pause view keeps its own `says` (a pause mode's words): only a lane row's is dead. S5: no dash file builds a lane's snap
+  ['engine/dash/', [/\b(?:l|lane|row)\.says\b/, /\blane_ready\b/, /\bab-cut\b/, /\blaneSnap\b/]],
   ['engine/dash/pages/lanes.mjs', ['nowLine', 'nextLine', /\bsays\.line\b/, /\bsays\.archive\b/, 'laneWork', 'AT_RISK', /\bl\.(?:closure|dlv|before|path|card)\b/, /\blast_step\b/, /\bd\.last\b/, /\bg\??\.line\b/, /\bclosureCell\b/]],
   ['engine/dash/cells.mjs', ['landChip', 'LAND_CHIP', /no stage finished yet/]],
 ];
