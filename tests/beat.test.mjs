@@ -121,7 +121,7 @@ test('norn sched: the beat is a second task beside the tick, its cadence from th
   assert.deepEqual(schedJobs({ scheduler: { name: 'norn-tick-1', interval_min: 15 } }, base, { beat_min: 0 }).map(j => [j.job, j.interval_min]), [['tick', 15], ['beat', 0]], 'beat_min 0: the beat job at 0 min');
   // install at 0 min removes the beat's task (a task once installed), else says off; the tick is never touched by it
   const tasks = new Set([jobs[1].name]), fio = { run: (cmd, args) => { const n = args[args.indexOf('/TN') + 1]; if (args[0] === '/Delete') tasks.delete(n); return { status: args[0] === '/Query' && !tasks.has(n) ? 1 : 0, stdout: '' }; }, rm: () => {}, write: () => {} };
-  const off = { ...jobs[1], interval_min: 0, user: 'H\o' };
+  const off = { ...jobs[1], interval_min: 0, user: 'H\\o' };
   assert.deepEqual(schedApply('install', adapterFor('windows-task'), off, 'windows-task', fio), [`scheduler windows-task '${off.name}' removed (every 0 min: off)`]);
   assert.deepEqual(schedApply('install', adapterFor('windows-task'), off, 'windows-task', fio), [`scheduler windows-task '${off.name}': off (every 0 min)`]);
   for (const kind of Object.keys(ADAPTERS)) {

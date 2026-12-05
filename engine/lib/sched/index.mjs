@@ -34,7 +34,7 @@ export function schedApply(op, a, o, kind, io = realIo) {
 // work-order W4, `norn doctor`: the beat beside an installed tick - its task there (ok), missing (warn: a merge waits for the next tick), or off
 // by beat_min 0 (note). No tick task installed: nothing (no scheduler is a setup choice). Asks the OS (io), never a recorded flag.
 export function beatSchedLines({ machine, meta, budget = {}, io = realIo }) {
-  let a; try { a = adapterFor(machine.scheduler.kind); } catch { return []; }
+  let a; try { a = adapterFor(machine.scheduler.kind); } catch { return []; }   // an unknown scheduler kind: no task to ask about (norn sched says why: adapterFor's error)
   const [tick, beat] = schedJobs(machine, { node: machine.node, meta: normDir(meta), home: machine.home }, budget), own = o => { const st = schedState(a, o, io); return st.installed && !st.foreign; };
   if (!own(tick)) return [];
   if (!beat.interval_min) return ['note scheduler: no beat (beat_min 0): a merge waits for the next tick'];
