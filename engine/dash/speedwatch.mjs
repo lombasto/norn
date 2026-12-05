@@ -123,11 +123,13 @@ export function speedwatch(o = {}) {
     proc('lock_sleeps', ls.length ? ls.reduce((a, x) => a + x.sleeps, 0) : null, P.lock_sleeps, 'n');
     return out;
   }
-  /** each minute (or the test's call): read and reset the loop histogram, sample memory, open / still / clear the breaches */
-  function evaluate() {
+  /** each minute (or the test's call): read and reset the loop histogram, sample memory, open / still / clear the breaches. feed (a
+   *  test's): the minute's loop { count, p99, max, over } in place of this process's own, so a test judges the block it plants and not
+   *  a loaded runner's own stalls (CI 47563610500: a 90 ms block's window read max 284 ms, 4 stalls) */
+  function evaluate(feed) {
     check();
     const t = now(), mu = process.memoryUsage(); rssLimit = (() => { try { return o.rssMb?.(); } catch { return null; } })() ?? B.process.rss_mb;   // the setting could not be read (a bad budget file): the budgets.json default holds until it can
-    loop.push({ at: t, count: h.count, p99: h.count ? h.percentile(99) / 1e6 : 0, max: h.max / 1e6, over: overs, sleeps: lockSleeps.n - sleeps0 });
+    loop.push({ at: t, ...(feed ?? { count: h.count, p99: h.count ? h.percentile(99) / 1e6 : 0, max: h.max / 1e6, over: overs }), sleeps: lockSleeps.n - sleeps0 });
     sleeps0 = lockSleeps.n; h.reset(); overs = 0;
     mem.push({ at: t, rss: mu.rss / 1048576, heap: mu.heapUsed / 1048576 });
     for (const a of [loop, mem]) while (a.length && a[0].at < t - B.process.loop_over_h * H) a.shift();
