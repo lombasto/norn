@@ -430,7 +430,8 @@ const isCapRow=(k,pv)=>pv.some(n=>capKey(n)===k)&&!SETTINGS.some(s=>s.key===k);
 const rankRows=(pv,extra)=>rankNames(pv,extra).map(n=>S('ranks',`policy.allowed_classes.${n}`,`${n}: allowed work classes`,{type:'classes',options:ALL_CLASSES},
   `Work classes ${n} may be given (comma list; hover the field for the names). Class dropdowns offer only allowed executors.`,
   pv.includes(n)?'chores, passfail':'all','Wider = cheaper executors take harder work; a class -> executor pairing outside this list is refused.',['the dispatch skill (policy:executors)',CHECKIN]));
-export const MACHINE_DEFAULTS={desired_burn_pct_per_h:0.4,merge_workers:1,reserve_pct_for_doors:5,checkin_executor:'claude',checkin_executor_trial:false,chat_executor:'claude',chat_idle_min:15,chat_hold_min:30,chat_raw_shell:'off',checkin_gate:true,checkin_max_quiet_min:60,checkin_quiet_max_min:240,checkin_minor_model:CHEAP,checkin_minor_effort:'medium'};
+export const MACHINE_DEFAULTS={desired_burn_pct_per_h:0.4,merge_workers:1,reserve_pct_for_doors:5,checkin_executor:'claude',checkin_executor_trial:false,chat_executor:'claude',chat_idle_min:15,chat_hold_min:30,chat_raw_shell:'off',checkin_gate:true,checkin_max_quiet_min:60,checkin_quiet_max_min:240,checkin_minor_model:CHEAP,checkin_minor_effort:'medium',
+  beat_min:1};   // work-order W4 (owner question 2, option 1): the beat's cadence, min (sched/index.mjs schedJobs; 0 = no beat, the tick alone)
 // META-OOTB F-3: the starter caps `norn setup` writes when local/budget.json is absent = the default profile's budget
 // (META-OOTB-POLISH F-6: engine/presets/profiles/try-it.json, engine/lib/profiles.mjs)
 // the caps the scheduler needs before it may start check-ins unattended (`norn sched install` refuses while one is unset)
