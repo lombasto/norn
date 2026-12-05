@@ -18,6 +18,7 @@ import { redPrLanes } from './prcache.mjs';
 import { loadRoadmap } from './roadmap.mjs';
 import { lanePins } from './crew.mjs';
 import { laneWorld, lanesState } from './lanestate.mjs';
+import { lanePolicy } from './lifecycle.mjs';
 import { waitWords, prFixWords } from './waitwords.mjs';
 import { fromUsage } from './cost.mjs';
 
@@ -450,7 +451,7 @@ export function loadPlan({ state, project = null, budget = {}, now = Date.now(),
   const home = homeOf(state)?.id, lanes = Object.values(loadShared(state, 'lane').items).filter(l => l.kind === 'lane').map(l => ({ name: laneNameIn(l.id, home), title: l.data?.title ?? null }));
   const ready = readiness(state, { now });
   // one world per plan: the lanes' states over the same fill walk rows the plan reads
-  const states = lanesState(laneWorld(state, { now, queue: { at: new Date(now).toISOString(), rows: Object.fromEntries(ready.map(r => [r.id, { ready: r.ready, terms: r.terms }])) } }));
+  const states = lanesState(laneWorld(state, { now, policy: lanePolicy(project?.policy), queue: { at: new Date(now).toISOString(), rows: Object.fromEntries(ready.map(r => [r.id, { ready: r.ready, terms: r.terms }])) } }));
   let status = '';
   try { status = fs.readFileSync(path.join(state, 'STATUS.md'), 'utf8'); } catch { /* not written yet */ }
   let merges = null, backlog = null;

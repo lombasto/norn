@@ -61,7 +61,7 @@
 .lane-why{margin-top:3px;font-size:12.5px}.lane-why summary{cursor:pointer;list-style:none}.lane-why summary::-webkit-details-marker{display:none}
 .lane-why ul{margin:4px 0 0;padding-left:16px;font-weight:400}.lane-srcs{display:flex;flex-wrap:wrap;gap:2px 8px}.lane-src{font-size:12px}
 button.lnk.lane-src{background:none;border:0;padding:0;color:var(--accent);cursor:pointer}
-.lane-kind{margin-top:3px;display:flex;flex-wrap:wrap;gap:2px 6px;align-items:center}.lane-out{color:var(--mute);overflow-wrap:anywhere}
+.lane-out{color:var(--mute);overflow-wrap:anywhere}
 .lane-overlap{margin-top:4px}details.lane-overlap>summary{display:inline-block;cursor:pointer;list-style:none}details.lane-overlap>summary::-webkit-details-marker{display:none}
 details.lane-overlap>summary::after{content:' \25B8'}details.lane-overlap[open]>summary::after{content:' \25BE'}.lane-overlap-list{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin-top:4px}
 @media (max-width:1100px){.lrow{grid-template-columns:32px minmax(0,2fr) minmax(0,1fr) auto auto 32px}.lrow>.ltrack{display:none}}
