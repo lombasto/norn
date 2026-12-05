@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { procsNaming, doomed } from '../../engine/lib/testprocs.mjs';
+import { procsNaming, aliveNaming } from '../../engine/lib/testprocs.mjs';
 import { listProcs } from '../../engine/lib/strays.mjs';
 import { killTree } from '../../engine/lib/killtree.mjs';
 import { CALLER_ENV } from '../../engine/lib/cisuite.mjs';
@@ -48,8 +48,8 @@ export function reapTmp() {
   const procs = listProcs(), left = [...procsNaming(ever, procs), ...orphanHolds(procs)];
   const kills = left.map(p => ({ pid: p.pid, tree: killTree(p.pid).map(r => r.pid) }));
   // CI 46549603300: a leftover's red could not tell a scan that missed it from a kill that did not take - each dir keeps the evidence
-  // CI 47194064991: a killed process the listing still caught mid-exit is not left (testprocs.mjs doomed)
-  const after = left.length ? procsNaming(ever).filter(p => !doomed(p.pid)) : [];
+  // CI 47194064991: a killed process the listing still caught mid-exit is not left (testprocs.mjs aliveNaming: doomed)
+  const after = left.length ? aliveNaming(ever) : [];
   const rec = JSON.stringify({ at: new Date().toISOString(), pid: process.pid, listed: procs.length, named: left.map(({ pid, ppid, cmd }) => ({ pid, ppid, cmd })),
     kills, left: after.map(({ pid, ppid, cmd }) => ({ pid, ppid, cmd })) });
   for (const b of ever) if (fs.existsSync(b)) { try { fs.writeFileSync(path.join(b, 'reap.json'), rec + '\n'); } catch { /* a dir going away: the reap goes on */ } }

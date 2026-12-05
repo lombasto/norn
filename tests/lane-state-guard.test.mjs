@@ -17,6 +17,10 @@
 // landed lanes read the state too, so the records' own "is this lane shipped" is dead in every engine file, comments included:
 // dlvmerge.mjs laneShipped / laneDropped, lifecycle.mjs laneHooks / laneShippedIn / othersShipped / laneAsksOwner. tick.mjs reads
 // lane-paths.json no more (its newest-run guard cited the path's run).
+// S4a: a run's own facts stay its own. The pace counts the run and the runs it resumes (progress.mjs sessionsOf), so the lane + stage
+// rule and its STANDING kinds are dead; the Runs page's time is the run's own start to now, so the divider where a resumed session
+// began (pages/runs.mjs cutsOf, ageBar's cuts, the css class ab-cut) is dead; a run chain bead says link / of / round, so its `cont`
+// field is dead (the css class `cont` that joins a bead stays: the page sets it from link and of). The css files are read too.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -24,7 +28,7 @@ import path from 'node:path';
 
 const ROOT = path.join(import.meta.dirname, '..'), ENGINE = path.join(ROOT, 'engine');
 const rel = f => path.relative(ROOT, f).replace(/\\/g, '/');
-const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.mjs') ? [path.join(d, e.name)] : []));
+const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : /\.(?:mjs|css)$/.test(e.name) ? [path.join(d, e.name)] : []));
 const FILES = ['lib', 'bin', 'dash'].flatMap(d => walk(path.join(ENGINE, d))).map(f => ({ file: rel(f), abs: f, src: fs.readFileSync(f, 'utf8') }));
 const src = f => FILES.find(x => x.file === f)?.src ?? assert.fail(`${f} is gone: move its row of the table`);
 const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -32,7 +36,7 @@ const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // [module, dead names]: a string name may not be defined (function / const / let / var, exported or not) in the module, nor imported
 // from it by any engine file; a RegExp may not match the module's text (a module ending in / = every file under it)
 const DEAD = [
-  ['engine/lib/lanes.mjs', ['lanesView', 'landState', 'LAND_WORDS', 'boardOf', 'STOPPED_DAYS', 'runText', 'prStep', /\bbefore:/, /\bisLanded\b/]],
+  ['engine/lib/lanes.mjs', ['lanesView', 'landState', 'LAND_WORDS', 'boardOf', 'STOPPED_DAYS', 'runText', 'prStep', /\bbefore:/, /\bisLanded\b/, /\bcont\s*:/]],
   ['engine/lib/laneout.mjs', ['laneNext', 'laneNow', 'NEXT_STATES', 'lastRun']],
   ['engine/lib/closure.mjs', ['laneSays', 'saysLine', 'holdOf', 'landedOf', 'landedWords', 'WHO', 'SLOT_CODES', 'RULING', 'linksLane', 'ROAD_DONE', 'laneClosure', 'awayClosure', /\bnothing_lost\b/, /\bonly_review\b/, /\bcell_state\b/]],
   ['engine/lib/lifecycle.mjs', ['laneRules', 'closureHook', 'closureCtxOf', 'pathWords', 'OFF_MAIN_H', 'lanePathsFile', 'laneRulesFile', 'laneBranchNames']],
@@ -42,10 +46,14 @@ const DEAD = [
   ['engine/lib/digest.mjs', ['offMain', /\blaneRules\b/]],
   ['engine/', [/\b(?:laneHooks|laneAsksOwner|laneShippedIn|othersShipped|laneShipped|laneDropped)\b/]],
   ['engine/lib/tick.mjs', [/\blanePathsFile\b/, /lane-paths\.json/]],
-  ['engine/lib/progress.mjs', ['laneSteps']],
+  ['engine/lib/progress.mjs', ['laneSteps', 'STANDING']],
+  // S4a: the bead's field `cont` (lanes.mjs above: never written; here: never read - the page's class string ' cont' is no field)
+  ['engine/dash/pages/', [/\.cont\b/]],
+  ['engine/dash/pages/runs.mjs', ['cutsOf']],
+  ['engine/dash/widgets.mjs', [/\bcuts\b/]],
   ['engine/lib/purpose.mjs', [/no PR yet/]],   // laneOutput says the kind and the link, never where the work is
   ['engine/dash/server.mjs', ['saysOf', 'saysCtx', 'laneReadyOf', 'withNow', 'shippedOf', 'openPrs', /\bfunction\s+lanes\s*\(/, 'stepsOf', 'stepsMemo', 'closOf', 'closMemo', /\blaneClosure\b/, /\bl\.steps\b/]],
-  ['engine/dash/', [/\b(?:l|lane|row)\.says\b/, /\blane_ready\b/]],   // the pause view keeps its own `says` (a pause mode's words): only a lane row's is dead
+  ['engine/dash/', [/\b(?:l|lane|row)\.says\b/, /\blane_ready\b/, /\bab-cut\b/]],   // the pause view keeps its own `says` (a pause mode's words): only a lane row's is dead
   ['engine/dash/pages/lanes.mjs', ['nowLine', 'nextLine', /\bsays\.line\b/, /\bsays\.archive\b/, 'laneWork', 'AT_RISK', /\bl\.(?:closure|dlv|before|path|card)\b/, /\blast_step\b/, /\bd\.last\b/, /\bg\??\.line\b/, /\bclosureCell\b/]],
   ['engine/dash/cells.mjs', ['landChip', 'LAND_CHIP', /no stage finished yet/]],
 ];

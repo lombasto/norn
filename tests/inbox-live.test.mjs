@@ -408,6 +408,22 @@ test('a dashboard restart ends although an open page reconnects its stream on th
     assert.equal((await f.get('/api/inbox?project=kestrel')).status, 200, 'the new dashboard answers on the same port');
   } finally { s.destroy(); await restarted?.catch(() => { /* a failed restart already failed the test in the body (or an assert before it did): only the clean-up is left */ }); await f.done(); }
 });
+// CI-47420374445 (Windows): the page's stream was still joining (its hub opening: stats, sig, flags) when the restart closed the
+// dashboard - the hubs' close missed it, the join then added it and greeted it: the stream held the old dashboard's close past 15 s
+test('a dashboard restart ends although the open page\'s stream is still joining when the close begins', { timeout: 60000 }, async () => {
+  const f = await fixture(), port = Number(new URL(f.url).port), s = net.connect(port, '127.0.0.1');
+  let got = '', restarted = null; s.setEncoding('utf8'); s.on('data', d => { got += d; }); s.on('error', () => {});
+  try {
+    await new Promise((r, j) => { s.once('connect', r); s.once('error', j); });
+    s.write(`GET /api/stream?project=kestrel HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
+    const { streams } = f.app; for (let i = 0; i < 2000 && !streams.clients(); i++) await new Promise(r => setImmediate(r));
+    assert.deepEqual([streams.clients(), streams.hubs()], [1, 0], 'the stream holds its seat while its hub is still opening');
+    restarted = f.restart().then(() => 'restarted');
+    assert.equal(await restarted, 'restarted');
+    assert.doesNotMatch(got, /event: hello/, 'the closed dashboard greeted no stream');
+    assert.equal((await f.get('/api/inbox?project=kestrel')).status, 200, 'the new dashboard answers on the same port');
+  } finally { s.destroy(); await restarted?.catch(() => { /* a failed restart already failed the test in the body: only the clean-up is left */ }); await f.done(); }
+});
 test('the browser: after a dashboard restart the open page says it is older and sends an answer with ONE post; it reloads by itself only once no box holds unsaved text, the draft kept; a send still refused keeps the words and its reload button keeps them too', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(); let pg;
   const said = async () => ((await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.id === 'Q-1' && i.type === 'question').thread ?? []).map(x => x.text);

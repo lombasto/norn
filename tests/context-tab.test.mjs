@@ -15,6 +15,8 @@ import { fixture } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 import fs from 'node:fs';
 import { insViewFile } from '../engine/lib/ctxitems.mjs';
+import { acts } from '../engine/dash/pages/context-acts.mjs';
+import { keepUsed, setupOf } from '../engine/lib/ctxsetup.mjs';
 
 const role = (key, runs, t1, extra = {}) => ({ key, role: key.split(' ')[0], family: key.includes('(') ? 'codex' : 'claude', runs, measured: runs, median_turn1: t1, median_create1: 900, median_turns: 30, cache_read: 2.5e6, ...extra });
 const split = (total, run) => ({ run, total, parts: [{ key: 'base', label: 'harness base', tokens: total - 1000 }, { key: 'prompt', label: 'the brief', tokens: 1000 }] });
@@ -375,4 +377,31 @@ test('Review the setup: review, Keep what the runs used, 409 on a stale version,
     assert.equal((await f.post('/api/context/setup/review', { project: 'kestrel', role: 'worker' })).data.undo, null);
     assert.equal((await f.post('/api/context/setup/review', { project: 'kestrel', role: 'nope' })).status, 400);
   } finally { await f.done(); }
+});
+
+test('Review the setup: Save posts the ticks of the review on display - what "Keep what the runs used" previewed is what is written', async () => {
+  // lean, 30 runs: the Skill and Agent tools never called, so keepUsed ticks the bundled skill, the built-in and the user agent type beside
+  // them (rows that go "with the Skill / Agent tool"); a page that rebuilt its ticks from the rows would leave those out (the user agent: kept by name)
+  const x = (kind, name, source, tokens, called_in = 0) => ({ kind, name, source, part: 'base', chars: tokens * 4, tokens, loaded_in: 30, called_in, calls: called_in });
+  const items = [x('tool', 'Bash', 'built-in', 1200, 30), x('tool', 'Skill', 'built-in', 400), x('skill', 'tidy-notes', 'bundled', 300), x('tool', 'Agent', 'built-in', 1500),
+    x('agent type', 'scout', 'built-in', 600), x('agent type', 'drafter', 'user', 250)];
+  const part = { runs: 30, n: items.length, items, use: { runs: 30, cells: [{ profile: 'lean', runs: 30, rate_1k_week: 0.5 }] } };
+  const policy = { launch: { roles: { checkin: 'lean' } } }, cells = [{ profile: 'lean', runs: 30, fresh: 30, median_turn1: 30000, newest: true }];
+  const of = ticks => setupOf({ part, cells, policy, role: 'checkin', ticks });
+  let saved = null, pending = null;
+  // the server's setupReview + setupAnswer, in memory: keep_used asks keepUsed, else the ticks posted; the answer spreads the review
+  const post = (route, body) => (pending = Promise.resolve(route === '/api/context/setup' ? ((saved = body), { decision: 'D-1' })
+    : (k => ({ ok: true, version: 'v1', ...of(k ?? body.ticks ?? null), next: undefined, why: k?.why ?? null }))(body.keep_used === true ? keepUsed({ part, policy, role: 'checkin' }) : null)));
+  const c = { S: { project: 'kestrel' }, post, render() {}, err(m) { throw new Error(m); } };
+  ctxView.setup = { role: 'checkin', r: null, busy: false };
+  try {
+    await acts['ctx-setup-keep'](null, c);
+    const shown = ctxView.setup.r, preview = shown.diff.after;
+    assert.ok(shown.rows.some(r => r.by === 'the Agent tool' && r.tick === 'dropped'), 'the fixture has a row that goes with the Agent tool');
+    acts['ctx-setup-save'](null, c); await pending; await new Promise(r => setImmediate(r));
+    assert.ok(saved, 'Save posted');
+    assert.deepEqual(saved.ticks, { profile: shown.ticks.profile, drop: shown.ticks.drop }, 'Save posts the ticks of the review on display');
+    assert.deepEqual(of(saved.ticks).diff.after, preview, 'what Save writes is what the preview showed');
+    assert.equal(preview.items.checkin.agents, undefined, 'no user agent is kept by name');
+  } finally { ctxView.setup = null; }
 });

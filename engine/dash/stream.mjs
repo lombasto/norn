@@ -30,7 +30,7 @@ const CHUNK = 200;             // records per rec event
  */
 export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000, lingerMs = 10000, max = 16, boot = null } = {}) {
   const hubs = new Map();
-  let clients = 0;
+  let clients = 0, closed = false;
   const write = (res, event, data, id) => { try { res.write(`${id ? `id: ${id}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* gone */ } };
   // META-DASH-ASYNC R1: every poll's stat / read / flag / sig is on fs.promises - a stalled syscall delays this hub's tick only
   const size = async f => { try { return (await fs.promises.stat(f)).size; } catch { return 0; } };
@@ -136,6 +136,9 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
         h = await opening.get(key);
       }
     } catch (e) { clients--; throw e; }
+    // CI-47420374445: closed while its hub opened - close() never saw this tab, and a greeted stream would hold the closing server open:
+    // its connection is cut (no answer yet), so the page reconnects to the dashboard that listens now
+    if (closed) { clients--; if (!h.clients.size) stop(h); res.destroy(); return true; }
     clearTimeout(h.linger);
     const c = { res };
     h.clients.add(c);
@@ -171,6 +174,6 @@ export function createStreams({ pollMs = 1000, pulseMs = 15000, deriveMs = 60000
   }
   /** every tab watching project refetches everything (the server rebuilt its store: what the tabs folded may be wrong) */
   const reset = project => { for (const h of hubs.values()) if (h.sources.some(s => s.project === project)) for (const c of h.clients) write(c.res, 'reset', { project, file: '*' }); };
-  const close = () => { for (const h of [...hubs.values()]) { for (const c of h.clients) { try { c.res.end(); } catch { /* gone */ } } stop(h); } };
+  const close = () => { closed = true; for (const h of [...hubs.values()]) { for (const c of h.clients) { try { c.res.end(); } catch { /* the tab is gone: its res 'close' leaves the hub, the next one is ended */ } } stop(h); } };
   return { join, reset, close, hubs: () => hubs.size, clients: () => clients };
 }

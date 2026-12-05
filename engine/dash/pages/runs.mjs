@@ -83,20 +83,17 @@ const paceChip = n => paceOf(n) ? chip(PACE[paceOf(n)] ?? 'idle', paceOf(n)) : '
 const OUTCOME = { done: ['done', 'done'], handoff: ['handoff', 'hand-off'], stopped: ['stopped', 'stopped'], 'no-result': ['no-result', 'no result'], crash: ['bad', 'crash'], limit: ['bad', 'limit'], auth: ['bad', 'auth'] };
 const outcomeOf = n => n.state === 'lost' ? ['lost', 'lost'] : n.state === 'killed' ? ['bad', 'killed'] : OUTCOME[n.outcome] ?? ['idle', n.outcome ?? n.state ?? 'ended'];
 const stateChip = n => { const s = runStateOf(n); return s === 'running' ? chip('running', 'running') : s === 'queued' ? chip('idle', 'queued') : chip(...outcomeOf(n)); };
-// the minutes a run ran (the pace's own count while live, else start to end) and its budget, in words: "1 h 40 / 1 h 30"
-const ranMin = (n, now) => fin(n.progress?.pace?.elapsed_min) && runStateOf(n) === 'running' ? n.progress.pace.elapsed_min : runTimes(n, now).ran_min;
+// the minutes a run ran and its budget, in words: "1 h 40 / 1 h 30". A run's age is its own (lane-state S4a, PLAN 2.3 rule 6): its own
+// start to now, or to its end - never the pace's count, which sums the sessions its chain resumed (the hover says the hand-offs)
+const ranMin = (n, now) => runTimes(n, now).ran_min;
 const rtime = (n, now) => { const b = n.progress?.pace?.budget_min; return `<span class="rtime">${fmtMin(ranMin(n, now))}${fin(b) ? ` / ${fmtMin(b)}` : ''}</span>`; };
 const budgetOf = n => { const b = n.progress?.pace?.budget_min; return fin(b) && b > 0 ? b : null; };
-// where this session began in the chain's minutes (the pace counts every session; the run's own start to now is this one): a divider
-// there when the run was resumed. Earlier sessions' starts are not in the payload (follow-up: pace.session_min[])
-const cutsOf = (n, now) => { const p = n.progress?.pace, own = runTimes(n, now).ran_min;
-  return runStateOf(n) === 'running' && p?.handoffs > 0 && fin(p.elapsed_min) && fin(own) && p.elapsed_min - own >= 1 ? [p.elapsed_min - own] : []; };
 // the hover text: state, time against the budget, hand-offs, the run's status line ("running (slow) - 1 h 40 of 1 h 30 - 1 hand-off - ...")
 const ageTip = (n, now) => { const p = n.progress?.pace, s = runStateOf(n), h = p?.handoffs;
   return [s === 'running' && paceOf(n) ? `running (${paceOf(n)})` : s === 'running' ? 'running' : outcomeOf(n)[1], `${fmtMin(ranMin(n, now))} of ${fmtMin(budgetOf(n))}`,
     h > 0 ? `${h} hand-off${h === 1 ? '' : 's'}` : null, n.progress?.line].filter(Boolean).join(' - '); };
 /** time against the budget as one bar (widgets ageBar) on the shared axis's scale (top); '' with no budget */
-const timeBar = (n, now, top = null, cls = '') => budgetOf(n) ? ageBar({ ran: ranMin(n, now), budget: budgetOf(n), top, cuts: cutsOf(n, now), tip: ageTip(n, now), cls }) : '';
+const timeBar = (n, now, top = null, cls = '') => budgetOf(n) ? ageBar({ ran: ranMin(n, now), budget: budgetOf(n), top, tip: ageTip(n, now), cls }) : '';
 /** the checklist as at most 5 segments + its count: a live run's "n of m"; an ended run's line (progress.mjs runProgress: "4 of 5 · 1 not
  * done", "stopped at 2 of 5"), "not done" in the warn tone, "not stated" muted. '' with no declared checklist */
 function count(n) {

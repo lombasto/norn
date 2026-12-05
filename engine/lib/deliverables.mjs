@@ -192,7 +192,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const resolve = state !== 'done' || ended ? null : rehearsal && !rehearsal.clean ? { why: `conflict: ${rehearsal.files.join(', ')}` }
       : Number.isFinite(g.behind) && g.behind > cfg.resolve_behind ? { why: `${g.behind} behind main (> ${cfg.resolve_behind})` } : null;
     return { id: it.id, record_state: it.state, state, target, at_target: at_target || ended, repo: fwd(d.repo), branch: d.branch, lane: d.lane ?? null, run: lastDone?.data?.run || d.run || null,
-      delivers: d.delivers ?? g.subject ?? '', subject: g.subject ?? null, tip: g.tip, done_tip: tipAtDone, verdict, branch_exists: g.exists ?? null, done_utc: doneUtc, days, behind: g.behind, ahead: g.ahead,
+      delivers: deliversOf(it) ?? g.subject ?? '', subject: g.subject ?? null, tip: g.tip, done_tip: tipAtDone, verdict, branch_exists: g.exists ?? null, done_utc: doneUtc, days, behind: g.behind, ahead: g.ahead,
       native: g.native, native_files: g.native_files, pr, prs: prsOf(it, state === 'merged' || state === 'installed' || !!superseded, prCache, tries), merges: mergeTimes(it), park, asked, due, rehearsal, resolve, ...(superseded ? { superseded } : {}), ...(dropped ? { dropped } : {}),
       merged_how: m?.how ?? null, merge_commit: m?.merge_commit ?? null, merged_at: m?.merged_at ?? null, merge_pr: m?.pr ?? null, merge_latched: !!m?.latched,
       unknown_why: j.unknown, ruling: rulingOf(it.id), ...(reverted ? { reverted } : {}) };
@@ -362,10 +362,14 @@ export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
   const opts = { views: false, ...(now ? { now } : {}) };
   const done_utc = endTs(r);
   const ex = findDlv(loadDeliverables(stateDir), info.repo, info.branch, { live: true });
-  if (ex) return record(stateDir, { kind: 'deliverable', ev: 'done', id: ex.id, by: 'launcher', data: { run: r.id, tip: info.tip, done_utc } }, opts);
+  // lane-state S4a (header-agents): a lane's branch keeps one deliverable across its stages, so each `done` carries its own stage's title
+  // (its brief's heading) and the landing PR is titled by the newest (deliversOf) - never by the stage that created the record
   const delivers = heading(r.data.brief) || heading(r.data.notes) || info.branch;
+  if (ex) return record(stateDir, { kind: 'deliverable', ev: 'done', id: ex.id, by: 'launcher', data: { run: r.id, tip: info.tip, done_utc, delivers } }, opts);
   return record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data: dlvData({ ...info, lane: r.data.lane, run: r.id, delivers, done_utc, source: 'run' }) }, opts);
 }
+/** what a deliverable delivers now: the title its newest `done` carries (that stage's brief heading), else the one it was created with | null */
+export const deliversOf = it => it?.history?.findLast(h => h.ev === 'done' && h.data?.delivers)?.data.delivers ?? it?.data?.delivers ?? null;
 /** The data of a new deliverable (ev create), the one builder of onRunDone and handDeliverable: empty fields are left out. */
 const dlvData = ({ repo, branch, tip, lane, run, delivers, done_utc, source }) => Object.fromEntries(Object.entries({ repo, branch, tip, lane, run, delivers, done_utc, source }).filter(([, v]) => v));
 /**

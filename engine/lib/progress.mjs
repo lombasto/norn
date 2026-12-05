@@ -2,10 +2,13 @@
 // Owner: "i really can't see how far along in its own task it is, or why it is taking so long / runaway".
 // Pure (no fs, no DOM): the caller hands in the brief and notes text, the lane's mails, the run records, the guard chips, a CPU sample
 // and the transcript fold (workInit / onWork: the dash tails it with agents.mjs tailA, so only appended lines are parsed again).
-//   checklist  the brief's first numbered list (its items 1..N) + the mails sent to the lane after the run's first session started;
+//   checklist  a running run's: the brief's first numbered list (its items 1..N) + the mails sent to the lane after the run's first
+//              session started. An ended run's count is its record's (end.checklist: what `norn done` counted in its notes at its
+//              end), never the notes as they read today; a queued run has none (lane-state S4a, PLAN 2.3 rules 3 to 5);
 //              done = a commit whose subject names it (its words, "item N" or the mail id), a NOTES line that says it is done, or a
 //              passing test file named like it; doing = the files edited in the last STALE_MIN minutes are named like it
-//   pace       elapsed (every session of the lane's stage) vs the brief's time budget and vs the median of similar ended runs (the
+//   pace       elapsed (the run's own chain: the sessions it resumes, each from its start to its end - never a queue entry's wait or
+//              an earlier round of its stage, lane-state S4a) vs the brief's time budget and vs the median of similar ended runs (the
 //              lane's own first, else the same agent's); stalled = no commit, edit or test change for stall_min minutes AND no test
 //              running now (testRunning: an open test call in the transcript, else a live test process under the run's pid); a run in
 //              one long test reads "running a test for 17 min, limit 25 min", not stalled
@@ -158,6 +161,13 @@ export function statedTicks(notes, stage = null) {
 }
 /** unstatedItems(brief, notes, stage) -> the brief's declared checklist items [{ n, title, text }] with no stated line in the stage's NOTES checklist (run-closure S5: the gate of `norn done`) */
 export const unstatedItems = (brief, notes, stage = null) => { const { ticks } = statedTicks(notes, stage); return briefPlan(brief).items.filter(it => !ticks.has(it.n)); };
+/** checklistCounts(brief, notes, stage) -> { done, total, not_done, not_stated } | null (the brief declares no checklist): the worker's own
+ * word on each declared item at this moment. `norn done` writes it into the run's result and the end record keeps it (end.checklist):
+ * the lane's one notes file goes on to the next stage, so an ended run's count is read from its record (lane-state S4a) */
+export function checklistCounts(brief, notes, stage = null) {
+  const items = briefPlan(brief).items, { ticks } = statedTicks(notes, stage), of = s => items.filter(it => ticks.get(it.n)?.[0] === s).length;
+  return items.length ? { done: of('done'), total: items.length, not_done: of('skipped'), not_stated: items.filter(it => !ticks.has(it.n)).length } : null;
+}
 /**
  * checklist({ plan, mails, work, notes, stage, now }) -> [{ n, title, mail?, state: done | doing | todo | skipped, evidence, stated? }]. mails: the
  * lane's mail records sent after the stage's first session started (a mail added scope). notes: the run's NOTES text; its stated lines
@@ -199,22 +209,27 @@ const IDX = new WeakMap();
 function indexOf(runs) {
   let x = IDX.get(runs); if (x) return x;
   const all = Object.values(runs).filter(r => r.kind === 'run').map(r => [num(r.id), r]).sort((a, b) => a[0] - b[0]);
-  const lanes = new Map(), stages = new Map(), at = (m, k, mk) => m.get(k) ?? (m.set(k, mk()), m.get(k));
-  for (const [n, r] of all) if (r.data?.lane && r.data.role !== 'helper') { at(lanes, r.data.lane, () => []).push(r); at(at(stages, r.data.lane, () => new Map()), r.data.stage, () => []).push([n, r]); }
   const done = all.map(([, r]) => r).filter(r => r.state === 'exited' && r.end?.outcome === 'done' && !isLanding(r.data) && r.data?.role !== 'helper');
-  IDX.set(runs, x = { lanes, stages, done, whole: new Map() });
+  IDX.set(runs, x = { done, whole: new Map() });
   return x;
 }
-/** the sessions of this run's lane + stage up to it (a hand-off resumes the same stage in a new run), oldest first. A check-in or an
- * audit is its own piece of work: its standing lane keeps one stage (none / 'audit'), so the lane + stage rule would chain every
- * check-in or audit ever run into one (issue #153) */
-const STANDING = new Set(['checkin', 'audit']);
-export const sessionsOf = (run, runs) => { if (!run.data?.lane) return []; if (STANDING.has(run.data.kind)) return [run]; const n = num(run.id);
-  return (indexOf(runs).stages.get(run.data.lane)?.get(run.data.stage) ?? []).filter(([k]) => k <= n).map(([, r]) => r); };
+// a run that never ran: a queue entry (waiting, withdrawn, or filled into the run that carries its fields on)
+const NEVER_RAN = ['queued', 'claimed', 'withdrawn', 'filled'];
+/** the sessions of this run's own chain, oldest first, this run last: the run it resumes (data.resume_of: a hand-off's next session,
+ * or the same session taken up again after a red Done check or a nudge), and the run that one resumed. A run's age is its own (PLAN
+ * 2.3 rule 6, C1 8.1): the lane + stage rule this replaces counted every run of the stage with a lower id, so RUN-b-1472, 30 min old,
+ * read 5 h 07 min - an earlier round's 44 min and the 3 h 53 min a queue entry waited. A queue entry never ran and is no session (the
+ * run that filled it names the run it resumes itself); another round of the stage is another run's time. A check-in or an audit
+ * resumes nothing, so each is its own (issue #153) */
+export function sessionsOf(run, runs) {
+  const out = [run];
+  for (let p = runs[run.data?.resume_of]; p && !out.includes(p) && out.length < 100; p = runs[p.data?.resume_of]) if (!NEVER_RAN.includes(p.state)) out.unshift(p);
+  return out;
+}
 /** the median minutes of finished work like it: the lane's own ended stages (2 at least), else the same agent's done runs */
 function estimate(run, runs) {
   const ix = indexOf(runs), done = ix.done.filter(r => r.data?.kind === run.data?.kind && r.id !== run.id);
-  // a stage's whole time = its sessions (the hand-offs before the done run); one sum per run and fold
+  // a piece of work's whole time = its sessions (the hand-offs before the done run); one sum per run and fold
   const whole = r => ix.whole.get(r.id) ?? ix.whole.set(r.id, sessionsOf(r, runs).reduce((s, x) => s + (Date.parse(endOf(x) ?? '') - Date.parse(x.created) || 0), 0) / 60000).get(r.id);
   const lane = done.filter(r => r.data?.lane === run.data?.lane), similar = done.filter(r => (r.data?.agent ?? null) === (run.data?.agent ?? null));
   const pick = lane.length >= 2 ? ['the lane\'s own stages', lane] : similar.length >= 2 ? [`similar runs (${run.data?.agent ?? 'no agent'})`, similar] : null;
@@ -273,26 +288,38 @@ export function alarmWords(g, { test_share = null, ctx = null, moving = false } 
 }
 
 /**
- * runProgress(run, { runs, brief, notes, mails, work, guard, cpu, ctx, now, stall_min }) -> { line, items, done, total, now, pace, slow, alarms }.
- * runs = loadState().items; brief / notes = their text | null; mails = the lane's mail records; work = the transcript fold; guard = the
- * run's guard chips; cpu = the machine's CPU busy % now | null; ctx = the run's context now (tokens) | null.
+ * runProgress(run, { runs, brief, notes, notes_at, mails, work, guard, cpu, ctx, now, stall_min }) -> { line, items, done, total, now, pace, slow, alarms }.
+ * runs = loadState().items; brief / notes = their text | null; notes_at = when the notes file was last written (ms or ISO) | null;
+ * mails = the lane's mail records; work = the transcript fold; guard = the run's guard chips; cpu = the machine's CPU busy % now |
+ * null; ctx = the run's context now (tokens) | null.
+ * A run's own facts stay its own (lane-state S4a, PLAN 2.3 rules 3 to 5): the lane's stages share one notes file, so the notes speak
+ * only for a running run and only when written since its chain started (notes_at; not given = not known = they say nothing). An ended
+ * run's count is its record's (end.checklist, written by `norn done`); a run that ended with none in its record, or never ended by
+ * its own result (lost, killed), has no count and no line. A queued run has not started: no line, no item, no minute.
  */
-export function runProgress(run, { runs = {}, brief = null, notes = null, mails = [], work = workInit(), guard = [], cpu = null, ctx = null, procs = null, pid = null, now = Date.now(), stall_min = STALE_MIN } = {}) {
-  const sess = sessionsOf(run, runs), first = sess[0] ?? run, live = run.state === 'running';
+export function runProgress(run, { runs = {}, brief = null, notes = null, notes_at = null, mails = [], work = workInit(), guard = [], cpu = null, ctx = null, procs = null, pid = null, now = Date.now(), stall_min = STALE_MIN } = {}) {
+  const sess = sessionsOf(run, runs), first = sess[0], live = run.state === 'running', waits = NEVER_RAN.includes(run.state);
   // a check-in has no brief Scope: a mail to its lane adds no item
   const plan = briefPlan(brief), added = run.data?.kind === 'checkin' ? [] : mails.filter(m => Date.parse(m.created) >= Date.parse(first.created)).sort((a, b) => num(a.id) - num(b.id));
-  const end = live ? now : Date.parse(endOf(run) ?? '') || now;
-  const items = checklist({ plan, mails: added, work, notes, stage: run.data?.stage, now: end }), done = items.filter(x => x.state === 'done').length;
-  const skipped = items.filter(x => x.state === 'skipped').length, unstated = items.filter(x => !x.stated).length, n = items.length;
+  const end = live ? now : Date.parse(endOf(run) ?? '') || now, at = typeof notes_at === 'string' ? Date.parse(notes_at) : notes_at;
+  const own = live && Number.isFinite(at) && at >= Date.parse(first.created) ? notes : '', rec = live || waits ? null : run.end?.checklist ?? null;
+  // an ended run's items are the stated lines of its stage's notes section, shown only while they still count as its record does (a
+  // later round writes a new section under the same stage); no evidence guess is added after the end
+  const stated = rec ? checklist({ plan, notes, stage: run.data?.stage, now: end }) : [], agrees = stated.length === rec?.total && stated.filter(x => x.state === 'done').length === rec.done && stated.filter(x => !x.stated).length === rec.not_stated;
+  const items = live ? checklist({ plan, mails: added, work, notes: own, stage: run.data?.stage, now: end }) : agrees ? stated : [];
+  const done = rec ? rec.done : items.filter(x => x.state === 'done').length, skipped = rec ? rec.not_done : items.filter(x => x.state === 'skipped').length;
+  const unstated = rec ? rec.not_stated : items.filter(x => !x.stated).length, n = rec ? rec.total : items.length;
   const doing = live ? nowDoing(work, now) : null;
   const tw = items.map(it => ({ ...it, tw: stems(it.title) })), which = doing && doing.files.map(f => fileItem(f, tw)).find(it => it && it.state !== 'done');
-  // an ended run's line (run-closure S2): DONE says what the worker stated, never a guessed part count; no declared checklist = no line
+  // an ended run's line (run-closure S2) is what the worker stated at its end, from its record: never a guessed part count, never
+  // today's notes; no count in the record = no line. A run that ended without DONE leads with its outcome
+  const said = [skipped ? `${skipped} not done` : null, unstated ? `${unstated} not stated` : null];
   const line = live ? (n ? `${done} of ${n} items done` : 'no numbered items in the brief') + (doing ? `, ${doing.verb}${which ? ` item ${which.n}` : ''}` : '')
-    // a stopped / handed-off run that stated no item: its count is the evidence guess - said so, never a bare "0 of n" (lane-words S1, stance)
-    : !n ? '' : run.end?.outcome !== 'done' ? `${run.end?.outcome ?? 'stopped'} at ${done} of ${n}${unstated === n ? ` confirmed · ${unstated} not stated` : ''}`
-    : done === n ? `${n} of ${n}` : [`${done} of ${n}${unstated ? ' confirmed' : ''}`, skipped ? `${skipped} not done` : null, unstated ? `${unstated} not stated` : null].filter(Boolean).join(' · ');
-  // pace: every session of the stage counts; the budget is the brief's (else the run's own)
-  const elapsed = sess.reduce((s, x) => s + ((x.id === run.id ? end : Date.parse(endOf(x) ?? '') || end) - Date.parse(x.created)), 0) / 60000;
+    : !rec ? '' : run.end.outcome !== 'done' ? [`${run.end.outcome} at ${done} of ${n}`, ...said].filter(Boolean).join(' · ')
+    : done === n ? `${n} of ${n}` : [`${done} of ${n}`, ...said].filter(Boolean).join(' · ');
+  // pace: the sessions of the run's own chain, each from its start to its end; a queued run has run for no minute. The budget is the
+  // brief's (else the run's own)
+  const elapsed = waits ? 0 : sess.reduce((s, x) => s + ((x.id === run.id ? end : Date.parse(endOf(x) ?? '') || end) - Date.parse(x.created)), 0) / 60000;
   const budget = plan.budget_min ?? run.data?.budget_min ?? null, est = estimate(run, runs), moved = lastMove(work);
   // the stall clock starts no earlier than this run's own start: an earlier session's last move is not this run's silence (issue #153)
   const since = Math.max(Date.parse(moved ?? '') || 0, Date.parse(run.created)), quiet = live && mins(now - since) >= stall_min ? mins(now - since) : null;

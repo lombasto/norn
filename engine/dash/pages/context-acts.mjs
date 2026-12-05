@@ -2,14 +2,16 @@
 // ctx-show: Per file's filter chips pick the group (pages/context.mjs ctxView) - the map and the table repaint from the same rows.
 // ctx-setup*: context-breakdown S6 (PLAN 4.3) - "Review the setup" of one role (ctxView.setup): open asks the review of the policy in force,
 // a tick or the profile asks it again with the new ticks, "Keep what the runs used" asks with keep_used, Save sends the ticks with the
-// version of the last review (stale: 409, nothing written), Undo the decision it names. Every answer repaints the dialog.
+// version of the last review (stale: 409, nothing written), Undo the decision it names. Every answer repaints the dialog. The ticks a
+// tick, the profile or Save send are the ticks of the review on display (its answer's ticks), never rebuilt from the rows: a row that goes
+// with something else (the Skill / Agent tool) is ticked on its own by "Keep what the runs used", so Save writes what the preview showed.
 // doc-fix: a Docs gutter popover's button sends that one finding to the fixer (POST /api/fixall { id, way? }: the Fix all sheet's
 // decision + directive); the popover then says what was sent - the fixer's card is where its change is applied.
 // doc-curate: the reader head's "Curate this file" sends the file's curation (POST /api/fixall { curate, tap? }: ONE decision + directive,
 // one read-only fixer run); tap only from a home file / Norn prompt / role file, whose button carries data-tap (doc-findings-view S5).
 import { ctxView } from './context.mjs';
 import { esc } from '../cells.mjs';
-const ticksOf = u => ({ profile: u.r.profile.next, drop: u.r.rows.filter(x => x.tick === 'dropped' && x.switch && !x.by).map(x => x.id) });
+const ticksOf = u => ({ profile: u.r.ticks.profile, drop: [...u.r.ticks.drop] });
 function review({ S, post, render, err }, body, note = null) {
   const u = ctxView.setup; u.busy = true; render();
   return post('/api/context/setup/review', { project: S.project, role: u.role, ...(u.r?.version ? { version: u.r.version } : {}), ...body })
