@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import { discover, resolveShim, which } from './paths.mjs';
 import { PREREQS, hint, nodeOk } from './prereqs.mjs';
 import { loadState } from './records.mjs';
-import { adapterFor as schedAdapter, realIo as schedIo, schedName, schedState, normDir, liveName } from './sched/index.mjs';
+import { adapterFor as schedAdapter, realIo as schedIo, schedName, schedState, normDir, liveName, beatSchedLines, schedJobs } from './sched/index.mjs';
 import { spawnSync } from 'node:child_process';
 import { loadMachine, loadProject, validate, portable, metaRoot, fwd, ConfigError, MACHINE_SCHEMA, PROJECT_SCHEMA, updateMachine } from './config.mjs';
 import { fileURLToPath } from 'node:url';
@@ -445,11 +445,12 @@ export function projectRemove({ name, purgeState = false, dryRun = false, env = 
   if (!left) {
     let a = null;
     try { a = schedAdapter(sc.kind); } catch (e) { out(`scheduler: ${e.message}`); }
-    const o = { name: sc.name, interval_min: sc.interval_min, node: machine.node, meta: fwd(meta), home: machine.home };
-    const ss = a ? schedState(a, o, io) : null;   // OOTB F-4: the task of ANOTHER install is never removed
-    if (ss?.foreign) out(`scheduler ${sc.kind} '${sc.name}': belongs to the install at ${ss.owner} - kept`);
-    else if (ss?.installed) { out(`${W}remove scheduler ${sc.kind} '${sc.name}'`); if (!dryRun) { a.remove(o, io); out(`scheduler ${sc.kind} '${sc.name}' removed (no project left)`); } }
-    else if (a) out(`scheduler ${sc.kind} '${sc.name}': not installed`);
+    for (const o of a ? schedJobs(machine, { node: machine.node, meta: fwd(meta), home: machine.home }) : []) {   // work-order W4: the tick and the beat
+      const ss = schedState(a, o, io);   // OOTB F-4: the task of ANOTHER install is never removed
+      if (ss.foreign) out(`scheduler ${sc.kind} '${o.name}': belongs to the install at ${ss.owner} - kept`);
+      else if (ss.installed) { out(`${W}remove scheduler ${sc.kind} '${o.name}'`); if (!dryRun) { a.remove(o, io); out(`scheduler ${sc.kind} '${o.name}' removed (no project left)`); } }
+      else out(`scheduler ${sc.kind} '${o.name}': not installed`);
+    }
   } else out(`scheduler: kept (${left} project(s) left)`);
   // 5. state
   if (purgeState) { out(`${W}delete state ${f.state}`); if (!dryRun) fs.rmSync(f.state, { recursive: true, force: true }); }
@@ -701,6 +702,7 @@ function doctorRuntime(m, meta, states, out, bad) {
   for (const l of loops) out('warn ' + orphanLoopLine(l));
   for (const d of derelicts(procs, facts)) if (!looping.has(d.pid)) out('warn ' + derelictLine(d));
   if (m.scheduler?.name) for (const l of windowedSchedLines({ machine: m, meta })) out('warn ' + l);
+  if (m.scheduler?.name) try { for (const l of beatSchedLines({ machine: m, meta, budget: capsInForce(meta) })) out(l); } catch (e) { out(`note scheduler: beat not checked (${e.message})`); }   // work-order W4
   for (const s of [...new Map(states.map(x => [path.dirname(path.resolve(x)), x])).values()])
     for (const l of authDoctorLines(s)) (l.level === 'bad' ? bad : x => out(`note ${x}`))(l.text);
   for (const h of [...new Set(states.map(x => path.dirname(path.resolve(x))))]) {
