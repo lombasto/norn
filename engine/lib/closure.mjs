@@ -6,9 +6,9 @@
 // The state, first match wins:
 //   dirty             its worktree has uncommitted files, no live run uses it, it is the worktree's newest ended run   square, amber
 //   lost              own commits exist and are on no branch (a reset, a deleted branch)                                 triangle, red
-//   off-main          own commits not on main, no PR / run / deliverable has them, no drop ruling                               triangle, red
+//   off-main          own commits not on main, no PR / run / pushed deliverable has them, no drop ruling                        triangle, red
 //   carried           own commits not on main, something carries them (a live run on the lane / worktree, an open PR,   arrow in a ring, blue
-//                     a deliverable awaiting merge, a later run whose start chains from this run's end commit)
+//                     a deliverable awaiting merge whose branch origin has, a later run whose start chains from this run's end commit)
 //   waits-for-review  ended without DONE, no acted review                                                               words only
 //   dropped           a drop ruling (the run event `drop`)                                                               ring, muted
 //   closed            made no commit (of its own), or all own commits on main; reviewed or DONE; no dirt                 check in a ring, green
@@ -112,18 +112,22 @@ function ownOf(r, facts) {
   return { n: f.own ?? null, on_main: f.on_main, how: f.how ?? null, took: f.took ?? null, reachable: f.reachable ?? null };
 }
 
-// what carries own commits that are not on main: a live run on the lane / worktree; an open PR; a deliverable awaiting merge; a
+// the newest open / parked deliverable of the run's branch or lane, not merged
+const dlvOf = (r, dlvs) => { const b = r.end?.branch, lane = r.data?.lane; return (dlvs || []).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state) && !x.merged && ((b && x.data?.branch === b) || (lane && x.data?.lane === lane))).sort((a, b2) => idNum(b2.id) - idNum(a.id))[0] || null; };
+// work-order W5 (PLAN 5.2): a deliverable carries only a branch origin has - the scan's row of it says local when only this machine has
+// it (no row, no scan yet: not known as unpushed). Its push is the run's end's step (lanes.mjs landLane), the tick's the sweep
+const unpushed = (d, rows) => !!d?.data?.branch && rowsOf(rows).name.get(d.data.branch)?.[1]?.where === 'local';
+// what carries own commits that are not on main: a live run on the lane / worktree; an open PR; a pushed deliverable awaiting merge; a
 // later run whose start commit chains from this run's end commit (the records' base -> end.head chain: no git here)
-function carrierOf(r, { ix, branch, dlvs, live }) {
+function carrierOf(r, { ix, branch, dlvs, live, rows }) {
   const lane = r.data?.lane, wt = wkOf(ix, r), rn = numOf(ix, r);
   // the newest live run on its lane or worktree (both lists newest first; a tie in id number goes to the earlier record)
   const lv = [...(lane ? ix.byLane.get(lane) || [] : []), ...(wt ? ix.byWt.get(wt) || [] : [])].filter(x => x.id !== r.id && isLive(x, live))
     .reduce((a, x) => (!a || ix.num.get(x) > ix.num.get(a) || (ix.num.get(x) === ix.num.get(a) && ix.pos.get(x) < ix.pos.get(a)) ? x : a), null);
   if (lv) return { kind: 'run', id: lv.id, words: `${lv.id} (${lv.state}) works on them` };
   if (branch?.pr?.state === 'open') return { kind: 'pr', id: branch.pr.number, words: `pull request #${branch.pr.number} is open for them` };
-  const b = r.end?.branch, d = (dlvs || []).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state) && !x.merged && ((b && x.data?.branch === b) || (lane && x.data?.lane === lane)))
-    .sort((a, b2) => idNum(b2.id) - idNum(a.id))[0];
-  if (d) return { kind: 'deliverable', id: d.id, words: `${d.id} waits for its merge` };
+  const d = dlvOf(r, dlvs);
+  if (d && !unpushed(d, rows)) return { kind: 'deliverable', id: d.id, words: `${d.id} waits for its merge` };
   let head = r.end?.head, by = null;
   for (const x of ix.endedAsc) if (ix.num.get(x) > rn && head && x.data?.base === head && x.end?.head) { by = x; head = x.end.head; }
   return by ? { kind: 'later', id: by.id, words: `${by.id} built on them (its end commit contains them)` } : null;
@@ -146,13 +150,14 @@ export function runClosure(run, { items = {}, facts = null, rows = [], dlvs = []
   const liveIn = wtRuns.find(x => isLive(x, live)) || null, newestEnded = wtRuns.find(x => ENDED.includes(x.state));
   const worktree = wk ? { path: run.data.worktree, exists: !!wf && !wf.missing, dirty: wf?.dirty ?? null, live: liveIn?.id ?? null } : null;
   const at = Date.parse(facts?.at ?? ''), checked_at = Number.isFinite(at) ? { at: facts.at, age_ms: now - at, stale: now - at > CHECK_STALE_MS } : null;
-  const offMain = own.n > 0 && own.on_main === 'no', carried_by = offMain ? carrierOf(run, { ix, branch: row, dlvs, live }) : null;
+  const offMain = own.n > 0 && own.on_main === 'no', carried_by = offMain ? carrierOf(run, { ix, branch: row, dlvs, live, rows }) : null;
   const done = run.end?.outcome === 'done', drop = run.drop || null;
   const out = (state, words) => ({ state, mark: MARKS[state], words, why: whyOf(run), reviewed, followed: followedOf(run, ix), own, branch, worktree, carried_by, checked_at });
   if (worktree?.exists && worktree.dirty > 0 && !liveIn && newestEnded?.id === run.id) return out('dirty', `${plural(worktree.dirty, 'uncommitted file')} in ${worktree.path}, no run uses it`);
   if (own.on_main === 'gone' && own.n !== 0) return out('lost', `${own.n == null ? 'its end commit is' : plural(own.n, 'commit')} on no branch (reset or deleted)`);   // n null: the commit itself is gone
   // owner 2026-12-02 (MAIL-a-558): plain words - what is missing and the act, never "nothing carries them"
-  if (offMain && !carried_by && !drop) return out('off-main', `${plural(own.n, 'commit')} not on main: ${NO_CARRIER}`);
+  const local = offMain && !carried_by && !drop ? dlvOf(run, dlvs) : null;
+  if (offMain && !carried_by && !drop) return out('off-main', `${plural(own.n, 'commit')} not on main: ${local ? `${local.id}'s branch ${local.data.branch} is not on origin - the run's end or the tick pushes it` : NO_CARRIER}`);
   if (offMain && carried_by) return out('carried', `${plural(own.n, 'commit')} not on main: ${carried_by.words}`);
   if (!done && rk !== 'acted' && !drop) return out('waits-for-review', 'waits for review');   // S3: a drop ruling is the act on it
   if (drop) return out('dropped', `dropped: ${drop.why ?? 'no reason given'}${bname ? `, kept on branch ${bname}` : ''}`);

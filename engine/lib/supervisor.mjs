@@ -402,15 +402,27 @@ function postEndFollowup(outcome, limit, auth, data, slopOpen) {
   else if (outcome === 'nudged') resumed = nudgeResume();
   else if (outcome === 'done' || data.dod?.ok === false) resumed = fixEnd(slopOpen, data.dod);
   if (outcome === 'done' && !resumed) critiqueEnd();
+  if (outcome === 'done' && !resumed) landEnd();
   if (!resumed) dropMergeWt(outcome);
   try { for (const f of fillAll(state)) logLine(fillWords(f, path.basename(state))); } catch (e) { logLine(`queue fill failed: ${e.message}`); }
-  if (!resumed && spec.tick && spec.policy?.trigger_on_exit !== false) {
-    try {
-      const away = job ? spawnOutside(spec.tick[0], spec.tick.slice(1)) : null;
-      if (!away) spawn(spec.tick[0], spec.tick.slice(1), { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-      logLine(`tick triggered${away ? (away.breakaway ? ' (breakaway)' : ' (inside)') : ''}`);
-    } catch (e) { logLine(`tick failed: ${e.message}`); }
-  }
+  if (!resumed && spec.tick && spec.policy?.trigger_on_exit !== false) detach('tick', spec.tick);
+}
+
+// a step that outlives the supervisor: out of the run's job (spawnOutside), else a detached child; never waited for
+function detach(what, cmd) {
+  try {
+    const away = job ? spawnOutside(cmd[0], cmd.slice(1)) : null;
+    if (!away) spawn(cmd[0], cmd.slice(1), { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    logLine(`${what} triggered${away ? (away.breakaway ? ' (breakaway)' : ' (inside)') : ''}`);
+  } catch (e) { logLine(`${what} failed: ${e.message}`); }
+}
+// work-order W5 (PLAN 5.2 piece 2): a DONE lane run takes its work to main at its end - `norn lane land` (lanes.mjs landLane: the tick's
+// push and PR steps for this lane), detached so the end never waits on git or GitHub, started before the tick so the push is not left to
+// the tick's paths phase. Only a run of Norn's own process tree (spec.tick: the tests' runs have none) on a project lane
+function landEnd() {
+  const pf = spec.ctx_from ?? spec.refill?.project_file;
+  if (!spec.tick || !spec.lane || !pf || spec.kind === 'checkin' || spec.role === 'helper') return;
+  detach(`lane ${spec.lane} land`, [process.execPath, NORN_BIN, 'lane', 'land', spec.lane, '--project', pf, '--state', state]);
 }
 
 async function finish(code, signal, error) {

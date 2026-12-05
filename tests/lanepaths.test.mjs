@@ -1,0 +1,90 @@
+// work-order W5 (PLAN 5.2 piece 2): the run's end takes its work to main. After a DONE end the supervisor starts `norn lane land <lane>`
+// (detached), which runs the tick's own steps for that one lane: tickPaths (the push), then the PR - the merge queue pass on a home that
+// runs it, followerPrs on a home that only opens PRs. Rows: the push and the PR come with no tick; a dirty worktree or a held lane is not
+// pushed and says the tick's words; the tick's sweep afterwards finds nothing to do. Temp repos, a bare origin, a fake gh; no network.
+// reads: engine/bin/cmd/lanes.mjs, engine/lib/mergeland.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { record } from '../engine/lib/records.mjs';
+import { tickPaths } from '../engine/lib/lanepaths.mjs';
+import { followerPrs } from '../engine/lib/mergeland.mjs';
+import { makeGit } from '../engine/lib/dlvgit.mjs';
+import { lanePathsFile } from '../engine/lib/lanestate.mjs';
+import { landLane } from '../engine/bin/cmd/lanes.mjs';
+import { checksAnswer } from './helpers/gh-checks.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+
+const T0 = Date.parse('2026-12-05T10:00:00Z'), H = 3600e3;
+const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
+const g = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+const rec = (state, ev, ms) => record(state, ev, { views: false, ...(ms ? { now: () => new Date(ms) } : {}) });
+// git as the tick runs it, with origin named as a GitHub repo (openPrs asks for a slug; the bare origin is the real remote)
+const ghGit = () => makeGit((cwd, args) => (args[0] === 'remote' && args[1] === 'get-url' ? 'https://github.com/o/r.git\n' : g(cwd, ...args) + '\n'));
+
+// a bare origin, its clone, and per lane a worktree on lane/<name> with n commits (unpushed unless push), its lane record, one worker run
+// ended DONE at its head, and the deliverable the end records (the supervisor's onRunDone)
+function rig() {
+  const t = mkTmp('lp-end-'), state = path.join(t, 'state', 'p'), origin = path.join(t, 'origin.git'), repo = path.join(t, 'repo');
+  fs.mkdirSync(state, { recursive: true }); fs.mkdirSync(origin); g(origin, 'init', '-q', '--bare', '-b', 'main');
+  fs.mkdirSync(repo); g(repo, 'init', '-q', '-b', 'main'); g(repo, 'config', 'commit.gpgsign', 'false'); g(repo, 'remote', 'add', 'origin', origin);
+  fs.writeFileSync(path.join(repo, 'a'), 'a'); g(repo, 'add', 'a'); g(repo, 'commit', '-q', '-m', 'init'); g(repo, 'push', '-q', 'origin', 'main'); g(repo, 'fetch', '-q', 'origin');
+  const lane = (name, n = 1, { push = false } = {}) => {
+    const wt = path.join(t, `wt-${name}`), branch = `lane/${name}`; g(repo, 'worktree', 'add', '-q', '-b', branch, wt);
+    for (let i = 0; i < n; i++) { fs.writeFileSync(path.join(wt, `${name}-${i}.txt`), String(i)); g(wt, 'add', '.'); g(wt, 'commit', '-q', '-m', `${name} ${i}`); }
+    if (push) { g(wt, 'push', '-q', 'origin', branch); g(wt, 'fetch', '-q', 'origin'); }
+    const head = g(wt, 'rev-parse', 'HEAD');
+    rec(state, { kind: 'lane', ev: 'create', id: `L:${name}`, by: 'owner', data: { name } }, T0);
+    const run = rec(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: name, stage: 'S1', worktree: wt, base: g(repo, 'rev-parse', 'main') } }, T0).id;
+    rec(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done', branch, head } }, T0 + H);
+    rec(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo, branch, tip: head, lane: name, run } });
+    return { wt, branch, head, run };
+  };
+  const project = { name: 'p', file: path.join(t, 'project.json'), root: repo, state, briefs_dir: path.join(t, 'briefs'), deliverables: { repo, main: 'main' } };
+  return { t, state, origin, repo, lane, project, onOrigin: b => { try { return g(origin, 'rev-parse', '--verify', '-q', `refs/heads/${b}`); } catch { return null; /* no such branch on origin: git exits 1 */ } } };
+}
+// the merge queue pass as the tick starts it (tickMergeq's spawn), recorded instead of started
+const spawns = () => { const calls = []; const fn = (exe, args) => { calls.push(args); return { pid: 4242 }; }; fn.calls = calls; return fn; };
+// gh: no open PR, `pr create` prints the URL, the merge checks are green (checksAnswer)
+const fakeGh = () => { const calls = []; const gh = args => { calls.push(args); return checksAnswer(args) || (args[1] === 'list' ? { code: 0, out: '[]', err: '' } : { code: 0, out: 'https://github.com/o/r/pull/7\n', err: '' }); }; gh.calls = calls; return gh; };
+
+test('a DONE end pushes its branch and starts the merge queue pass that opens its PR, with no tick; the tick then finds nothing to do', () => {
+  const r = rig(), a = r.lane('a', 2), b = r.lane('b', 1), mq = spawns();
+  const lines = landLane(r.project, r.state, { lane: 'a', now: T0 + 2 * H, spawnMergeq: mq });
+  assert.equal(r.onOrigin(a.branch), a.head, 'the end pushed the lane branch');
+  assert.equal(r.onOrigin(b.branch), null, 'only the ended run\'s lane: another DONE lane waits for its own end or the tick');
+  assert.deepEqual(lines, [`path to main L:a: pushed - pushed lane/a ${a.head.slice(0, 7)} (2 commit(s) of ${a.run})`, 'mergeq: started pid 4242']);
+  assert.equal(mq.calls.length, 1); assert.deepEqual(mq.calls[0].slice(1, 3), ['mergeq', '--run'], 'the pass whose landing opens the PR');
+  const paths = JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8')).paths;
+  assert.equal(paths.a.state, 'pr');
+  // the sweep: the tick's paths phase pushes b (its end never ran the step) and says nothing new of a
+  assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 3 * H }).map(x => [x.id, x.act]), [['L:b', 'pushed']]);
+  assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 4 * H }), [], 'after the end and one sweep: nothing to do');
+});
+
+test('a home that only opens PRs: the end opens the lane\'s PR itself (followerPrs for that lane); the tick\'s follower pass then costs no gh call', () => {
+  const r = rig(), a = r.lane('a', 1), o = r.lane('other', 1, { push: true }), gh = fakeGh(), mq = spawns();
+  const lines = landLane(r.project, r.state, { lane: 'a', leader: { leader: false, why: 'merge leader is a' }, git: ghGit(), gh, door: null, spawnMergeq: mq });
+  assert.equal(r.onOrigin(a.branch), a.head);
+  assert.equal(lines[0], `path to main L:a: pushed - pushed lane/a ${a.head.slice(0, 7)} (1 commit(s) of ${a.run})`);
+  assert.match(lines[1], /^a: PR OPENED https:\/\/github\.com\/o\/r\/pull\/7: lane\/a -> o\/r main/); assert.equal(lines.length, 2);
+  assert.deepEqual(gh.calls.filter(x => x[1] === 'create').map(x => x[x.indexOf('--head') + 1]), ['lane/a'], 'the ended lane\'s PR only');
+  assert.equal(mq.calls.length, 0, 'no merge queue pass on a home that does not lead');
+  const n = gh.calls.length, sweep = followerPrs(r.project, r.state, { git: ghGit(), gh, door: null });
+  assert.deepEqual(sweep.map(x => x.lane), ['other'], 'the sweep opens only what no end did');
+  assert.ok(!gh.calls.slice(n).some(x => x.includes('lane/a')), 'no gh call for the lane the end took to its PR');
+  assert.equal(o.branch, 'lane/other');
+});
+
+test('a dirty worktree or a held lane: the end pushes nothing, starts no PR step, and says the tick\'s words', () => {
+  const r = rig(), d = r.lane('d', 1), h = r.lane('h', 1), mq = spawns();
+  fs.writeFileSync(path.join(d.wt, 'wip.txt'), 'half');
+  assert.deepEqual(landLane(r.project, r.state, { lane: 'd', now: T0 + 2 * H, spawnMergeq: mq }), [`path to main L:d: at_risk - 1 commit(s) on lane/d not pushed: 1 uncommitted file(s) in ${d.wt}`]);
+  rec(r.state, { kind: 'lane', ev: 'claim', id: 'L:h', by: 'controller', data: { until: new Date(T0 + 5 * H).toISOString().replace(/\.\d{3}Z$/, 'Z') } });
+  assert.deepEqual(landLane(r.project, r.state, { lane: 'h', now: T0 + 2 * H, spawnMergeq: mq }), ['path to main L:h: held - lane h is held by the controller until 15:00Z: no push, no merge step']);
+  assert.equal(r.onOrigin(d.branch), null); assert.equal(r.onOrigin(h.branch), null); assert.equal(mq.calls.length, 0);
+  // the tick reads the same rows: it says nothing again (a lane that stays so with the same why is said once)
+  assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 3 * H }), []);
+});

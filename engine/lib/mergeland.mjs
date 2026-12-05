@@ -284,12 +284,13 @@ export function autoMergeOpen(stateDir, { project = {}, gh = makeGh(), dry = fal
 // holds the branch's commits). The PR's GitHub CI is the test; the slop door still applies. An opened (or open) PR is noted per branch
 // tip in <state>/sync/leader-prs.json, so it costs no gh call again until the lane moves; a refusal is retried and said again only when its why changes.
 // land-push: a refusal is the branch's skip in mqwhy.mjs too (the deliverable and the Lanes row say it); an opened PR clears it.
-/** followerPrs(p, state, { git, gh, door }) -> [{ branch, status, why, url?, lane, run }] of the branches it tried this pass (new words only) */
-export function followerPrs(p, state, { git = makeGit(), gh, door } = {}) {
+// work-order W5: the run's end opens its own lane's PR with no tick (lane: that lane only; lanes.mjs landLane); the tick's pass is the sweep.
+/** followerPrs(p, state, { git, gh, door, lane }) -> [{ branch, status, why, url?, lane, run }] of the branches it tried this pass (new words only) */
+export function followerPrs(p, state, { git = makeGit(), gh, door, lane = null } = {}) {
   const items = loadState(state).items, main = mergeConfig(p).main, memo = readSync(state, 'prs'), out = [], skips = {};
   const runs = Object.values(items).filter(r => r.kind === 'run' && r.data?.lane && isWork(r.data) && !isMergeRun(r.data)).sort((a, b) => runNum(a.id) - runNum(b.id));
   for (const l of Object.values(items)) {
-    if (l.kind !== 'lane') continue;
+    if (l.kind !== 'lane' || (lane && laneName(l.id, state) !== lane)) continue;
     const name = laneName(l.id, state), mine = runs.filter(r => r.data.lane === name), r = mine.at(-1);
     if (!r || mine.some(x => LIVE.includes(x.state)) || r.state !== 'exited' || r.end?.outcome !== 'done' || !pathLane(l, r)) continue;   // lanepaths.mjs: archived lanes
     const branch = r.end?.branch || r.data.branch, wt = r.data.worktree && fs.existsSync(r.data.worktree) ? r.data.worktree : null;
