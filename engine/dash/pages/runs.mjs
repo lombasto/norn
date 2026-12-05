@@ -254,15 +254,16 @@ const td = (v, cls = '') => `<td${cls ? ` class="${cls}"` : ''}>${v}</td>`;
 const spamTables = d => !d ? '' : `<div class="rd-break">${tab('by tool', (d.classes || []).map(x => [td(esc(x.key)), td(esc(plural(x.calls, 'call'))), td(`~${mTok(x.tokens)}`), td(pctOf(x.share))]))}
   ${tab('commands', (d.commands || []).map(x => [td(esc(x.cmd), 'mono'), td(esc(plural(x.calls, 'call'))), td(`~${mTok(x.tokens)}`), td(pctOf(x.share))]))}
   ${tab('files read', (d.files || []).map(x => [td(esc(x.file), 'mono'), td(esc(`${plural(x.reads, 'read')} (${x.whole} whole)`)), td(`~${mTok(x.tokens)}`), td(pctOf(x.share))]))}
-  ${tab('largest results', (d.largest || []).map(x => [td(`call ${esc(x.at)}`), td(esc(x.what ? `${x.tool}: ${x.what}` : x.tool), 'mono'), td(`~${mTok(x.tokens)}`)]))}</div>`;
+  ${tab('largest results', (d.largest || []).map(x => [td(esc(x.what ? `${x.tool}: ${x.what}` : x.tool), 'mono'), td(`call ${esc(x.at)}`), td(`~${mTok(x.tokens)}`)]))}</div>`;
 const LOOK_TONE = { runaway: 'bad', stalled: 'bad', 'lost work': 'bad', 'work off main': 'bad' };
-function lookCard(a, now) {
+// the moves name the run itself (an alarm's mail move says run:<id>)
+function lookCard(a, now, id) {
   const kv = (k, v) => v ? `<span class="mute">${k}</span><span>${v}</span>` : '', at = Date.parse(a.at ?? '');
   return `<div class="rd-alarm" role="alert">${chip(a.ruled ? 'idle' : LOOK_TONE[a.cls] ?? 'warn', a.cls)} <b>${esc(a.words)}</b>
     <div class="kv small rd-why">${kv('measured', esc(a.numbers ?? ''))}${kv('compared with', esc(a.against ?? ''))}${kv('may be fine', esc(a.fine ?? ''))}
     ${kv('fixes', (a.fixes || []).length ? `<ul class="rd-fixes">${a.fixes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '')}</div>
     ${a.cls === 'tool-spam' ? spamTables(a.detail) : ''}${Number.isFinite(at) ? `<div class="small mute">measured when raised, ${esc(fmtMin(Math.max(0, now - at) / 60000))} ago</div>` : ''}
-    <div class="small">${a.ruled ? `${esc(a.ruled)}. ` : ''}You can: ${esc((a.act || []).join(' / '))}</div></div><!--/look-->`;
+    <div class="small">${a.ruled ? `${esc(a.ruled)}. ` : ''}You can: ${esc((a.act || []).map(x => x.split('<id>').join(id)).join(' / '))}</div></div><!--/look-->`;
 }
 function runDoc(n, d, ctx) {
   const v = viewOf(n.id), sec = v.view === 'activity' || v.view === 'feed' ? 'live' : v.view, now = ctx.now, s = runStateOf(n), live = s === 'running', g = n.progress, p = g?.pace, at = `data-project="${esc(n.project)}" data-run="${esc(n.id)}"`;
@@ -273,7 +274,7 @@ function runDoc(n, d, ctx) {
     `<button class="ghost" data-act="run-link" data-run="${esc(n.id)}">Copy link</button>`].filter(Boolean).join('');
   const head = `<header class="rd-head"><div class="rd-title"><h2>${projTag(ctx, n.project)}${who(n)}</h2>${stateChip(n)}${live ? paceChip(n) : ''}${homeChip(n)}${n.dod_ready || n.dod ? dodChips(n.dod_ready, n.dod) : ''}${critiqueChip(n.critique)}${guardChips(n, d)}<span class="spacer"></span>${CLOSE}</div>
     ${viewBar(v.view)}<div class="small rd-sub">${laneCard(n.lane_card, runLane(n))} · ${exChip(n.executor, n.model, n.effort)}${n.agent ? ` · <span class="mono">${esc(n.agent)}</span>` : ''}</div><div class="rd-acts">${acts}</div></header>`;
-  const alarms = [live ? g?.look : null, ...(g?.alarms || []), closureLook(n)].filter(Boolean).map(a => lookCard(a, now)).join('');
+  const alarms = [live ? g?.look : null, ...(g?.alarms || []), closureLook(n)].filter(Boolean).map(a => lookCard(a, now, n.id)).join('');
   // C's session beads: one per session of the stage, the hand-offs between them; the last one is this session
   const beads = fin(p?.sessions) && p.sessions > 0 ? `<span class="beads" role="img" aria-label="${esc(`session ${p.sessions}${p.handoffs ? `, ${p.handoffs} hand-off${p.handoffs === 1 ? '' : 's'}` : ''}`)}">${Array.from({ length: Math.min(8, p.sessions) }, (_, i) => `<i${i === Math.min(8, p.sessions) - 1 ? ' class="now"' : ''}></i>`).join('')}</span><span class="small mute">session ${p.sessions}</span>` : '';
   // its subagents, counted, and the way into their feeds: the drawer's Feed view, whose subagent bar switches the stream (runs-feed.mjs)

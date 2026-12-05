@@ -162,9 +162,9 @@ test('runs-look S1: the drawer explains each look reason - a tool-spam alarm wit
   assert.match(t, /<caption>by tool<\/caption>[^]*test runner<\/td><td>30 calls<\/td><td>~90k<\/td><td>60 %<\/td>[^]*file read/);
   assert.match(t, /<caption>commands<\/caption>[^]*<td class="mono">node --test tests\/a\.test\.mjs<\/td><td>30 calls<\/td><td>~90k<\/td><td>60 %<\/td>[^]*grep -rn foo engine\//);
   assert.match(t, /<caption>files read<\/caption>[^]*<td class="mono">engine\/lib\/guard\.mjs<\/td><td>3 reads \(2 whole\)<\/td><td>~9k<\/td><td>5 %<\/td>/);
-  assert.match(t, /<caption>largest results<\/caption>[^]*<td>call 12<\/td><td class="mono">test runner: node --test tests\/a\.test\.mjs<\/td><td>~41k<\/td>/);
+  assert.match(t, /<caption>largest results<\/caption>[^]*<td class="mono">test runner: node --test tests\/a\.test\.mjs<\/td><td>call 12<\/td><td>~41k<\/td>/);
   assert.match(t, /measured when raised, 30 min ago/);
-  assert.match(t, /You can: mail it/);
+  assert.match(t, /You can: mail it \(norn mail send --to run:RUN-2\)/, 'the move names the run');
   const ended = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' }));
   const c = ended.match(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/)?.[0] ?? '';
   assert.match(c, /chip warn">dirty work<[^]*measured<\/span><span>2 uncommitted files in C:\/wt\/old, no run uses it[^]*compared with<\/span><span>[^<]+[^]*may be fine<\/span><span>[^<]+[^]*You can: /);
