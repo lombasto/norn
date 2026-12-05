@@ -441,7 +441,7 @@ test('H6: a draft whose fixture fails never becomes a card; a passing one is ONE
   const wrongMiss = guarantorAnswer(jsonAnswer({ ...STASH_RULE, fixture: { ...STASH_RULE.fixture, miss: [bashCall('git stash show -p')] } }), { row });
   assert.match(wrongMiss.why, /the fixture fails: miss .*git stash show -p.* hits/, 'then the first wrong miss');
   assert.match(guarantorAnswer(jsonAnswer({ ...STASH_RULE, mode: 'on' }), { row }).why, /names a mode/);
-  assert.match(guarantorAnswer(jsonAnswer({ ...STASH_RULE, say: 'see C:/Users/someone/CLAUDE.md' }), { row }).why, /home path, user name or email/);
+  assert.match(guarantorAnswer(jsonAnswer({ ...STASH_RULE, say: 'see ' + ['C:', 'Users', 'someone', 'CLAUDE.md'].join('/') }), { row }).why, /home path, user name or email/);
   assert.match(guarantorAnswer(jsonAnswer(skip(STASH_RULE, 'needles')), { row }).why, /needles must be/);
   assert.match(guarantorAnswer(jsonAnswer({ ...STASH_RULE, on: 'path', paths: ['x/**'] }), { row }).why, /the kind is command/);
   assert.match(guarantorAnswer(jsonAnswer(STASH_RULE) + jsonAnswer(STASH_RULE), { row }).why, /not ONE fenced JSON block \(2\)/);
