@@ -1357,7 +1357,7 @@ export function createDashboard(o) {
   // for the digest line. Never writes a policy: POST /api/advice does, on a tap.
   const adviceMemo = new Map(), ADVICE_TTL_MS = 300000;
   function adviceFor(p, classes, now = Date.now()) {
-    const a = advise(classes, policyOf(p), { project: p.name, now, data: adviceData ?? undefined, decided: decidedKeys(Object.values(st(p).items)) });
+    const a = advise(classes, policyOf(p), { project: p.name, now, data: adviceData, decided: decidedKeys(Object.values(st(p).items)) });
     track(writeAdviceCache(p.state, a));   // the digest's cache, on fs.promises: close() awaits it
     adviceMemo.set(p.name, { at: Date.now(), a });
     return a;
@@ -1389,9 +1389,12 @@ export function createDashboard(o) {
     // META-TEND P2: what each kind of work costs - per completed stage by class x executor x model x effort, same window; the Fable count
     ps.forEach((p, i) => { try { parts[i].classes = classesFor(p, now, since); } catch (e) { parts[i].classes = { error: String(e.message).slice(0, 200) }; } });
     // META-TEND P4: the advice cards over that table (the Inbox shows the same cards) + the replay test report, when one was written
+    // (dash-speed S6: the advice table and the report on fs.promises)
+    adviceData ??= await loadAdviceDataAsync();
+    const replays = await Promise.all(ps.map(p => readA(replayReportFile(p.state), null)));
     ps.forEach((p, i) => {
       try { parts[i].advice = parts[i].classes.error ? { error: parts[i].classes.error } : adviceFor(p, parts[i].classes, now); } catch (e) { parts[i].advice = { error: String(e.message).slice(0, 200) }; }
-      try { parts[i].replay = JSON.parse(fs.readFileSync(replayReportFile(p.state), 'utf8')); } catch { parts[i].replay = null; }
+      try { parts[i].replay = replays[i] === null ? null : JSON.parse(replays[i]); } catch { parts[i].replay = null; }
     });
     if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = await spendOf(p); } catch (e) { parts[i].spend = { error: String(e.message).slice(0, 200) }; } }));   // gap #9
     const v = { parts, ms: Number(process.hrtime.bigint() - t0) / 1e6, account_refresh: { running: !!acct.running, started: acct.started, last: acct.last, cache: accountCacheFile } };
