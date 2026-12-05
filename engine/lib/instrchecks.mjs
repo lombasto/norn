@@ -104,6 +104,29 @@ const DATED = [[/\bthink (?:step[- ]by[- ]step|harder|deeply)\b/i, 'think step b
 const HISTORY = /\b20\d\d-\d\d-\d\d\b|\b(?:0?[1-9]|1[0-2])-(?:[0-2]\d|3[01])\b(?=[\s:),;Z])|\bRUN-(?:[a-z][a-z0-9]{0,15}-)?\d+\b|\bwas \d+\b|\bwas (?:renamed|removed|retired|moved|replaced)\b|\bno longer\b|\brenamed\b|\bused to\b|\bpreviously\b|\bformerly\b/i;
 const MODEL_RE = /\b(claude-(?:\d[\w.-]*[a-z0-9]|[a-z]+-\d[\w.-]*\d)|gpt-\d[\w.-]*|(?:opus|sonnet|haiku|fable)[ -]\d(?:\.\d)?)\b/gi;
 
+/** checks 24-28, the homes (PLAN-HOMES s.2 / s.5 row 3): a note is read on demand by its index line, a nested file reaches only the runs
+ *  that read in its folder. hand = the hand-written rows; T, add, byPath = staticChecks' own text cache, finding writer and row index */
+function homeChecks(hand, { T, add, byPath, home, root }) {
+  for (const r of hand.filter(x => x.kind === 'note')) {
+    const imp = r.loads.find(s => s.via);
+    if (imp) { const ref = importRefs(readText(imp.via) || '', imp.via, home).find(x => lc(x.abs) === lc(r.path));
+      add(26, 'medium', byPath.get(lc(imp.via)) || imp.via, ref?.line ?? 1, `imports the note ${r.name} with @: it loads at the start of every run, so it is no note`, 'drop the import; leave one index line (the note path in backticks, then when to read it)', { also: [r.path] }); }
+    else if (!r.index) add(25, 'medium', r, 1, `no index line names ${r.name}: no run knows when to read it`, 'add one list item to the root CLAUDE.md / AGENTS.md: the note path in backticks, then when to read it');
+    for (const { n, text: l } of proseLines(T(r))) if (!/^\s*#/.test(l) && RULE_RE.test(l)) add(24, 'medium', r, n, `a must / never sentence in a note: a run that never opens ${r.name} never sees it`, 'move the rule up into CLAUDE.md (or the nested file of the folder it is about); keep the note for background');
+  }
+  for (const r of hand.filter(x => x.kind === 'repo' && x.folder && root)) {
+    const F = r.folder, isIn = t => t.startsWith(F + '/') || (!t.startsWith('..') && isFile(path.join(root, F, t)));
+    for (const { n, text: l } of proseLines(T(r))) {
+      if (/^\s*#/.test(l) || !RULE_RE.test(l)) continue;
+      const ps = [...l.matchAll(/`([^`\s]+)`/g)].map(m => m[1].replace(/\\/g, '/').replace(/[.,:;)]+$/, '')).filter(t => t.includes('/') && !/[*?<>{}$]/.test(t) && !/^[a-z]+:\/\//i.test(t));
+      const out2 = ps.filter(t => !isIn(t) && isFile(path.join(root, t)));
+      if (out2.length && !ps.some(isIn)) add(27, 'medium', r, n, `a rule in ${F}/ that names only paths outside it (${out2.join(', ')}): a run working on them never gets it`, 'move it to the CLAUDE.md of the folder it names, or to the root file', { also: out2.map(t => path.join(root, t)) });
+    }
+    // context-breakdown's per-run record holds turn 1 only: which runs changed files in F and whether F's file reached them is not recorded
+    add(28, 'info', r, 1, `not measured: the load record holds turn 1 only, so the runs that changed files in ${F}/ without ${r.name} reaching them are unknown`, `name ${F}/${r.name} in the briefs whose Scope is ${F}/`);
+  }
+}
+
 /**
  * rows (discover) -> findings. o: { project, home, items (records), harness (adapter rows), versions { family: installed CLI version },
  * worktrees (test seam) }.
@@ -240,25 +263,7 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     if (hist.length) add(16, 'medium', r, hist[0], hm, 'move the history to a dated note; keep one rule line', { lines: hist, said: `${hm}: l.${hist.slice(0, 8).join(', ')}${hist.length > 8 ? ', ...' : ''}` });
     if (never.length) add(19, 'info', r, never[0], nm, 'bind the rule with a hook / deny rule / gate, or accept it as prose', { lines: never, said: `${nm}: l.${never.slice(0, 8).join(', ')}` });
   }
-  // ---- 24-28: the homes (PLAN-HOMES s.2: a note is read on demand by its index line; a nested file reaches only runs that read in its folder) ----
-  for (const r of hand.filter(x => x.kind === 'note')) {
-    const imp = r.loads.find(s => s.via);
-    if (imp) { const ref = importRefs(readText(imp.via) || '', imp.via, home).find(x => lc(x.abs) === lc(r.path));
-      add(26, 'medium', byPath.get(lc(imp.via)) || imp.via, ref?.line ?? 1, `imports the note ${r.name} with @: it loads at the start of every run, so it is no note`, 'drop the import; leave one index line (the note path in backticks, then when to read it)', { also: [r.path] }); }
-    else if (!r.index) add(25, 'medium', r, 1, `no index line names ${r.name}: no run knows when to read it`, 'add one list item to the root CLAUDE.md / AGENTS.md: the note path in backticks, then when to read it');
-    for (const { n, text: l } of proseLines(T(r))) if (!/^\s*#/.test(l) && RULE_RE.test(l)) add(24, 'medium', r, n, `a must / never sentence in a note: a run that never opens ${r.name} never sees it`, 'move the rule up into CLAUDE.md (or the nested file of the folder it is about); keep the note for background');
-  }
-  for (const r of hand.filter(x => x.kind === 'repo' && x.folder && root)) {
-    const F = r.folder, isIn = t => t.startsWith(F + '/') || (!t.startsWith('..') && isFile(path.join(root, F, t)));
-    for (const { n, text: l } of proseLines(T(r))) {
-      if (/^\s*#/.test(l) || !RULE_RE.test(l)) continue;
-      const ps = [...l.matchAll(/`([^`\s]+)`/g)].map(m => m[1].replace(/\\/g, '/').replace(/[.,:;)]+$/, '')).filter(t => t.includes('/') && !/[*?<>{}$]/.test(t) && !/^[a-z]+:\/\//i.test(t));
-      const out2 = ps.filter(t => !isIn(t) && isFile(path.join(root, t)));
-      if (out2.length && !ps.some(isIn)) add(27, 'medium', r, n, `a rule in ${F}/ that names only paths outside it (${out2.join(', ')}): a run working on them never gets it`, 'move it to the CLAUDE.md of the folder it names, or to the root file', { also: out2.map(t => path.join(root, t)) });
-    }
-    // context-breakdown's per-run record holds turn 1 only: which runs changed files in F and whether F's file reached them is not recorded
-    add(28, 'info', r, 1, `not measured: the load record holds turn 1 only, so the runs that changed files in ${F}/ without ${r.name} reaching them are unknown`, `name ${F}/${r.name} in the briefs whose Scope is ${F}/`);
-  }
+  homeChecks(hand, { T, add, byPath, home, root });   // ---- 24-28: the homes ----
   // ---- 21: agents ----
   const agents = rows.filter(r => r.kind === 'agent' && r.exists !== false);
   let desc = 0;
