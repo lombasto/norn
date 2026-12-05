@@ -22,6 +22,7 @@ import { slugOf, repoFacts } from './gitfacts.mjs';
 import { profileCaps } from './setup.mjs';
 import { loadProfiles, getProfile } from './profiles.mjs';
 import { lineAt } from './slop/scan.mjs';
+import { adapterFor, harnessOf } from './harness/index.mjs';
 
 export class AdoptError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
 // META-DASH-ASYNC R1 (option a): the review's writes (decide / close / rule / apply) are yielded effects (lib/steps.mjs): the CLI and the
@@ -849,7 +850,8 @@ export function readExecutor(project) {
 export function readProvider(executor, provider) {
   if (executor === 'fake') return 'nobody (the fake executor sends nothing)';
   if (provider) { try { return new URL(provider.base_url).host; } catch { return `the provider of ${provider.preset || executor}`; } }
-  return /^codex/.test(executor) ? 'OpenAI' : executor === 'agy' ? 'Google' : 'Anthropic';
+  const fam = harnessOf(executor);
+  return (fam && adapterFor(fam).vendor) || 'Anthropic';
 }
 export const consentLine = ({ executor, model, provider }) =>
   `the read is one read-only run of ${executor}${model ? ` (${model})` : ''}, capped at ${READ_CAP_MIN} min, costing one run of tokens (GUESS 40-120k on a small repo, `

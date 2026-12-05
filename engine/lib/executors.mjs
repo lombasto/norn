@@ -21,6 +21,15 @@ export const BUILTIN = {
   'codex-astra': { kind: 'codex', harness: 'codex', caps: ['max_codex', 'max_astra'], model: D['codex-astra'] },
   agy: { kind: 'agy', harness: 'agy', caps: ['max_agy'], model: D.agy },
 };
+/** Canonical harness family of a run's data object (claude | codex | agy | cli | fake | null). */
+export function runHarness(d) {
+  if (!d) return null;
+  if (d.kind === 'agy' || d.executor === 'agy') return 'agy';
+  if (d.kind === 'codex' || String(d.executor ?? '').startsWith('codex')) return 'codex';
+  if (d.kind === 'cli') return 'cli';
+  if (d.kind === 'fake' || d.executor === 'fake') return 'fake';
+  return BUILTIN[d.executor]?.harness ?? null;
+}
 export const PROVIDER_TYPE = 'claude-compatible';
 export const OPENAI_TYPE = 'openai-compatible';
 export const CLI_TYPE = 'cli';

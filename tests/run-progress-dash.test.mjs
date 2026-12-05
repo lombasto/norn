@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { record } from '../engine/lib/records.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
+import { keysOf, refetchFor } from '../engine/dash/shell.mjs';
 import { fixture, SID } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
@@ -67,6 +68,12 @@ test('the API: a Lanes row and a Runs node carry the run\'s progress and the lan
     assert.match(snode.speed.line, /^tok\/s 50 · model \d+ % · tests \d+ %$/);
     assert.match(renderTab('runs', { tree: [snode] }, { project: 'kestrel', now }), /<div class="speed small mute"[^>]*>tok\/s 50 · model \d+ % · tests \d+ % \(10 min\)<\/div>/);
   } finally { await f.done(); }
+});
+
+// CI-47466891083: a mail to a lane is an item of its running run's checklist (progress.mjs runProgress), shown on Lanes and Runs; its record
+// (mail.jsonl) refetched neither page, so an open page showed the old checklist until an unrelated event repainted it
+test('a mail record (the stream\'s rec, file mail) refetches Lanes and Runs: the checklist they show reads the lane\'s mail', () => {
+  for (const tab of ['lanes', 'runs']) assert.deepEqual(refetchFor(tab, keysOf('rec', { file: 'mail' })), { strip: true, page: true }, tab);
 });
 
 test('a runaway alarm on the card in words: the ratio, its numbers and the owner\'s moves', () => {

@@ -14,7 +14,7 @@ import { spendSince, jsonSpendSince } from './usage.mjs';
 import { PRICES, priceOf } from './livecost.mjs';
 import { readLive, liveFile } from './liveusage.mjs';
 import { metaRoot } from './config.mjs';
-import { capKey, capDefault, capsOfRun } from './executors.mjs';
+import { capKey, capDefault, capsOfRun, runHarness } from './executors.mjs';
 import { BUILT_IN } from './models.mjs';
 import { capText } from './policy.mjs';
 import { weekStart, nextReset, parseReset } from './cost.mjs';
@@ -203,97 +203,99 @@ function runLine(r, lastCk, rel) {
  *      ci? {repo, workflow?, branch?, gh?, cacheFile?, now?} (project.json `ci`; prints the `CI <branch>:` line) }
  * returns { text, rate, rateOk, weekly, alive, codex }
  */
-export function buildStatus(o) {
-  const B = o.budget || {}, now = o.now || new Date(), staleMs = o.staleMs ?? STALE_MS;
-  const paused = o.paused || pauseFiles(o.state);
-  const lastTickF = path.join(o.state, 'last-tick.txt');
-  const lastCk = fs.existsSync(lastTickF) ? new Date(fs.readFileSync(lastTickF, 'utf8').trim()) : new Date(now.getTime() - 12 * 3600000);
-  sweepLost(o.state, { staleMs, by: 'status' });
-  const st = loadState(o.state);
-  const L = [`# META STATUS ${utcMin(now)} (local ${DAYS[now.getDay()]} ${pad(now.getHours())}:${pad(now.getMinutes())})`, ''];
-  if (o.ci) L.push(ciMainLine({ now, cacheFile: path.join(o.state, 'ci-main.json'), name: o.project, ...o.ci }), '');
-
+function steeringLines(B, pz, dirs, state, now) {
   const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
-  L.push('## Steering (BUDGET; future dispatch only)');
+  const L = ['## Steering (BUDGET; future dispatch only)'];
   L.push(`- caps: max_claude_workers=${cs(B.max_claude_workers)}; max_codex=${cs(B.max_codex)}; max_astra=${cs(astraCap)}; max_sol=${cs(solCap)}${B.max_agy !== undefined ? `; max_agy=${cs(B.max_agy)}` : ''}; usage_rate_cap_pct_per_h=${cs(B.usage_rate_cap_pct_per_h)}`);
   L.push(`- defaults: claude_model=${B.claude_model || BUILT_IN.defaults.claude}; claude_effort=${B.claude_effort || 'medium'}; checkin_model=${ps(B.checkin_model)}; checkin_effort=${ps(B.checkin_effort)}; codex_astra_effort=${B.codex_astra_effort || 'xhigh'}; codex_sol_effort=${B.codex_sol_effort || 'medium'}${B.agy_model || B.agy_effort || B.max_agy !== undefined ? `; agy_model=${B.agy_model || BUILT_IN.defaults.agy}; agy_effort=${B.agy_effort || 'high'}` : ''}`);
-  const pz = readPause(paused);   // RM-37: the mode in force, who set it and why (pausemode.mjs)
   L.push(`- pause: ${pz ? `${pz.label}${pz.by ? ` by ${pz.by}` : ''}${pz.at ? ` since ${pz.at.slice(0, 16)}Z` : ''}${pz.why ? ` (${pz.why})` : ''} - ${PAUSE_MODES[pz.mode].says}` : 'none'}`);
-  const items = Object.values(st.items);
-  const dirs = items.filter(i => i.kind === 'directive' && i.state === 'active');
   L.push(`- directive count: ${dirs.length} active (listed under ## Records; below DECISION-RULES stops and owner-only asks)`);
   const lanes = Object.entries(B.lanes || {});
   if (lanes.length) for (const [k, v] of lanes) L.push(`- lane override ${k}: executor=${ps(v.executor)}; effort=${v.effort || '(executor default)'}`);
   else L.push('- lane overrides: none (auto)');
   // META-LIMIT-GATE: a closed executor family (norn run refuses it, exit 4) - dispatch an open one; a model line (model-limits S1) says where its work goes
-  for (const l of limitLines(o.state, { now: now.getTime() })) L.push(`- limit: ${l}${/ - work routed to it /.test(l) ? '' : ' - closed: dispatch an open executor'}`);
-  L.push('');
+  for (const l of limitLines(state, { now: now.getTime() })) L.push(`- limit: ${l}${/ - work routed to it /.test(l) ? '' : ' - closed: dispatch an open executor'}`);
+  return L;
+}
 
-  // ---- runs: this project's in full; caps count every project's live runs (D11)
+function runCountsSection(o, B, items, now, lastCk, staleMs) {
+  const astraCap = B.max_astra ?? B.max_codex, solCap = B.max_sol ?? B.max_codex;
   const live = liveRuns(o.state, { staleMs }).filter(r => r.data.kind !== 'checkin');
-  const isClaude = r => r.data.executor === 'claude' || r.data.executor === 'fake';
-  const alive = live.filter(isClaude).length;
-  const cx = live.filter(r => String(r.data.executor).startsWith('codex'));
+  const alive = live.filter(r => r.data.executor === 'claude' || r.data.executor === 'fake').length;
+  const cx = live.filter(r => runHarness(r.data) === 'codex');
   const sol = cx.filter(r => r.data.executor === 'codex-sol').length, astra = cx.filter(r => r.data.executor === 'codex-astra').length;
+  const agy = live.filter(r => runHarness(r.data) === 'agy').length;
   // DEC-a-679 (oh-checkin-diet S7): only running / NEW / unreviewed runs in full, the rest one line each; paths relative to STATE
-  L.push(`## Runs (NEW = ended since the last tick ${localMd(lastCk)}; full: running, NEW, unreviewed; paths relative to STATE; caps count the live runs of every project)`);
-  L.push(...runLines(items, o.state, now, lastCk));
-  const agy = live.filter(r => r.data.executor === 'agy').length;
-  L.push(`- claude workers alive: ${alive} / cap ${cs(B.max_claude_workers)}`);
-  L.push(`- codex exec runs: ${cx.length} / cap ${cs(B.max_codex)}`);
-  L.push(`- codex split: astra=${astra} / cap ${cs(astraCap)}; sol=${sol} / cap ${cs(solCap)}`);
+  const L = [`## Runs (NEW = ended since the last tick ${localMd(lastCk)}; full: running, NEW, unreviewed; paths relative to STATE; caps count the live runs of every project)`,
+    ...runLines(items, o.state, now, lastCk),
+    `- claude workers alive: ${alive} / cap ${cs(B.max_claude_workers)}`,
+    `- codex exec runs: ${cx.length} / cap ${cs(B.max_codex)}`,
+    `- codex split: astra=${astra} / cap ${cs(astraCap)}; sol=${sol} / cap ${cs(solCap)}`];
   if (agy || B.max_agy !== undefined) L.push(`- agy runs: ${agy} / cap ${cs(B.max_agy)}`);
   // typed executors (META-EXEC-S1, META-AGNOSTIC-EXEC): own accounts, own caps max_<name> (default the entry's cap, else 1), never Claude usage
   const pv = Object.entries(o.providers || {});
   if (pv.length) L.push(`- own-account executors (not Claude usage): ${pv.map(([n, x]) => `${n}=${live.filter(r => capsOfRun(r.data).includes(capKey(n))).length} / cap ${B[capKey(n)] ?? capDefault(x)}${x.enabled === false ? ' (disabled)' : ''}`).join('; ')}`);
-  L.push('');
+  return { lines: L, alive, codex: cx.length };
+}
 
-  // ---- records (3.6): what a controller must act on
-  L.push('## Records');
+function recordLines(st, items, dirs, state, now) {
   const day = 24 * 3600000;
   const recs = [
-    ...items.filter(i => i.kind === 'question' && ['open', 'answered'].includes(i.state)).map(i => [i, qShown(st, i)]).flatMap(([i, s]) => [`- ${i.id} ${s.short}${i.state === 'open' && s.key !== 'waiting' && now - Date.parse(i.created) > day ? ' STALE' : ''} ${i.data.lane ?? '-'}: ${i.data.title}`, ...threadStatus(i)]),   // INBOX-REPLIES: + its thread's wait; answer-pending: the words (qshown.mjs), a waiting one never STALE
-    ...heldReplies(st.items, now.getTime(), homeOf(o.state)?.bare_home).map(heldReplyLine),   // held-reply S1: the holder answers, no check-in
-    ...dirs.map(i => `- ${i.id} active: ${String(i.data.text).split('\n')[0].slice(0, 80)}`),   // the full text: norn rec show DIR-n (DEC-a-679)
+    ...items.filter(i => i.kind === 'question' && ['open', 'answered'].includes(i.state)).map(i => [i, qShown(st, i)]).flatMap(([i, s]) => [`- ${i.id} ${s.short}${i.state === 'open' && s.key !== 'waiting' && now - Date.parse(i.created) > day ? ' STALE' : ''} ${i.data.lane ?? '-'}: ${i.data.title}`, ...threadStatus(i)]),
+    ...heldReplies(st.items, now.getTime(), homeOf(state)?.bare_home).map(heldReplyLine),
+    ...dirs.map(i => `- ${i.id} active: ${String(i.data.text).split('\n')[0].slice(0, 80)}`),
     ...items.filter(i => i.kind === 'lane' && i.state === 'parked').map(i => `- ${i.id} parked: ${i.history.at(-1).data.why ?? ''}`),
     ...items.filter(i => i.kind === 'run' && ['exited', 'lost', 'killed'].includes(i.state) && !i.review && i.data.kind !== 'interactive' && i.data.role !== 'helper')
       .map(i => `- ${i.id} ${i.state} unreviewed ${i.data.lane ?? '-'} ${i.end?.outcome ?? i.state}`),
   ];
-  L.push(...(recs.length ? recs : ['- (nothing open)']), '');
-  L.push('## Lanes (is it running; if not, why, and who moves it next)', ...laneLines(o, pz), '');
-  // the level-triggered resume digest (digest.mjs) when the caller computed one, or the error that stopped it
-  if (o.digest) L.push(...(o.digest.error ? ['## Digest', `- could not be built: ${o.digest.error}`] : renderDigest(o.digest).trimEnd().split('\n')), '');
+  return ['## Records', ...(recs.length ? recs : ['- (nothing open)'])];
+}
 
-  // ---- usage (usage-priced S1): list-price spend since the anchor (META-USAGE-WEEK: the calibration point - the live reading or the
-  // owner's -, or the week start once the weekly reset passed it) and over the trailing 2 h (always now - 2 h, never shrunk to a fresh
-  // calibration), both / the budget's usd_per_pct
-  L.push('## Usage');
-  // no calibration (a fresh project: budget usd_per_pct unset) = no estimate, said so - never NaN (OOTB F-10) - and no transcript
-  // read for it: a cold usage cache would parse every transcript since the epoch for a figure nobody sees (META-CONTROLLER C1)
+function usageSection(o, B, now) {
+  const L = ['## Usage'];
   const per = Number(B.usd_per_pct), measured = per > 0 && Number.isFinite(per);
-  const est = weeklyEstimate(o, now, { transcripts: measured });
-  const { all } = est, cal = est.calib;
+  const est = weeklyEstimate(o, now, { transcripts: measured }), { all } = est, cal = est.calib;
   const winStart = new Date(now.getTime() - 2 * 3600000);
   const win = measured ? accountSpend(o, winStart.getTime()) : null, winUsd = win ? usdTotal(win) : 0;
   const hours = Math.max(0.1, (now - winStart) / 3600000);
   const rate = measured ? winUsd / per / hours : null, cap = Number(B.usage_rate_cap_pct_per_h);
-  const api = isApi(B), over = !api && measured && rate > cap;   // API billing: no rate cap (billing.mjs)
-  const weekly = measured && !api ? est.weekly : null;
+  const api = isApi(B), over = !api && measured && rate > cap, weekly = measured && !api ? est.weekly : null;
   const calWord = cal.src === 'live' ? `live reading ${ps(cal.at)}` : `calibration ${ps(cal.at)}`, calBase = cal.src === 'live' ? `live ${N(cal.pct, 1)} %` : `calib ${ps(B.calib_pct)} %`;
   L.push(`- ${billingLine(B, o.state, { now: now.getTime(), stateRoot: o.stateRoot, projectsDir: o.projectsDir })}`);
-  if (api) { /* no weekly limit: no calibration asked for */ } else if (!measured) L.push(`- usage not estimated: no usage calibration yet (Settings > Usage calibration, or norn calib --pct N once the week shows >= 10 %); rate cap ${cs(B.usage_rate_cap_pct_per_h)}`);
-  else L.push(`- trailing 2 h since ${utcMin(winStart)}: ${usd(winUsd)} list price over ${N(hours, 1)} h = ${N(rate, 2)} %/h vs cap ${cs(B.usage_rate_cap_pct_per_h)} -> ${over ? 'OVER CAP -> no new Claude dispatch' : 'within cap'}`);
-  if (measured && !api) L.push(`- since ${est.inWeek ? calWord : `week start ${utcMin(est.anchor)} (${calWord} predates it)`}: transcripts ${usd(all.tr)} (+ check-ins ${usd(all.ck)}) (+ nodes ${usd(all.nodes)} for ${N(all.cr.nodes / 1e6, 1)}M cache reads at the window's $ per cache read, as of the last fill's ledger import: one push of lag) = ${N(est.pct, 2)} % at ${usd(per)} per 1 %${byModel(all.usdByFamily)}`);
-  if (measured && !api) L.push(`- estimated weekly now ~${N(weekly, 1)} % (${est.inWeek ? calBase : 'new week: base 0 %'}); reset ${est.next ? utcMin(new Date(est.next)) : ps(B.reset)}`);
+  if (!api && !measured) L.push(`- usage not estimated: no usage calibration yet (Settings > Usage calibration, or norn calib --pct N once the week shows >= 10 %); rate cap ${cs(B.usage_rate_cap_pct_per_h)}`);
+  else if (!api) {
+    L.push(`- trailing 2 h since ${utcMin(winStart)}: ${usd(winUsd)} list price over ${N(hours, 1)} h = ${N(rate, 2)} %/h vs cap ${cs(B.usage_rate_cap_pct_per_h)} -> ${over ? 'OVER CAP -> no new Claude dispatch' : 'within cap'}`);
+    L.push(`- since ${est.inWeek ? calWord : `week start ${utcMin(est.anchor)} (${calWord} predates it)`}: transcripts ${usd(all.tr)} (+ check-ins ${usd(all.ck)}) (+ nodes ${usd(all.nodes)} for ${N(all.cr.nodes / 1e6, 1)}M cache reads at the window's $ per cache read, as of the last fill's ledger import: one push of lag) = ${N(est.pct, 2)} % at ${usd(per)} per 1 %${byModel(all.usdByFamily)}`);
+    L.push(`- estimated weekly now ~${N(weekly, 1)} % (${est.inWeek ? calBase : 'new week: base 0 %'}); reset ${est.next ? utcMin(new Date(est.next)) : ps(B.reset)}`);
+  }
   const mr = api ? null : modelReadings(o, now);   // kept: the account reading below carries the same model readings
   if (mr) L.push(...modelLines(mr, B));   // model-limits S2a: after the weekly line, so its parsers never meet them
-  L.push(`- dashboard chat spend included: ${usd(all.chat)}`);
-  L.push(`RATE_OK=${over ? 0 : 1}`);
+  L.push(`- dashboard chat spend included: ${usd(all.chat)}`, `RATE_OK=${over ? 0 : 1}`);
   // usage-onereading S1: the same numbers as the account's one reading (usageReading), stamped with the budget they were counted under
   const reading = { v: 1, at: now.toISOString(), stamp: readingStamp(B), weekly, rate, cap: Number.isFinite(cap) ? cap : null, rateOK: !over,
     models: (mr?.models ?? []).map(x => ({ family: x.family, label: x.label, state: x.state, reading: x.state === 'ok' ? x.reading : x.asCalibrated, rated: x.state === 'ok', calib_pct: x.pct, calib_at: x.at })),
     uncalibrated: mr?.uncalibrated ?? [], next: est.next ?? null };
-  return { text: L.join('\r\n') + '\r\n', rate, rateOk: over ? 0 : 1, weekly, alive, codex: cx.length, reading };
+  return { lines: L, rate, rateOk: over ? 0 : 1, weekly, reading };
+}
+
+export function buildStatus(o) {
+  const B = o.budget || {}, now = o.now || new Date(), staleMs = o.staleMs ?? STALE_MS;
+  const paused = o.paused || pauseFiles(o.state), lastTickF = path.join(o.state, 'last-tick.txt');
+  const lastCk = fs.existsSync(lastTickF) ? new Date(fs.readFileSync(lastTickF, 'utf8').trim()) : new Date(now.getTime() - 12 * 3600000);
+  sweepLost(o.state, { staleMs, by: 'status' });
+  const st = loadState(o.state), items = Object.values(st.items), dirs = items.filter(i => i.kind === 'directive' && i.state === 'active');
+  const pz = readPause(paused);
+  const L = [`# META STATUS ${utcMin(now)} (local ${DAYS[now.getDay()]} ${pad(now.getHours())}:${pad(now.getMinutes())})`, ''];
+  if (o.ci) L.push(ciMainLine({ now, cacheFile: path.join(o.state, 'ci-main.json'), name: o.project, ...o.ci }), '');
+  L.push(...steeringLines(B, pz, dirs, o.state, now), '');
+  const rc = runCountsSection(o, B, items, now, lastCk, staleMs);
+  L.push(...rc.lines, '');
+  L.push(...recordLines(st, items, dirs, o.state, now), '');
+  L.push('## Lanes (is it running; if not, why, and who moves it next)', ...laneLines(o, pz), '');
+  if (o.digest) L.push(...(o.digest.error ? ['## Digest', `- could not be built: ${o.digest.error}`] : renderDigest(o.digest).trimEnd().split('\n')), '');
+  const us = usageSection(o, B, now);
+  L.push(...us.lines);
+  return { text: L.join('\r\n') + '\r\n', rate: us.rate, rateOk: us.rateOk, weekly: us.weekly, alive: rc.alive, codex: rc.codex, reading: us.reading };
 }
 
 // usage-onereading S1 (RM-a-129): ONE usage reading per account - the state root (every project's state dir under it shares the machine's

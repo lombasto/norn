@@ -143,6 +143,20 @@ export async function findTranscriptA(brainDir, sid) {
   return (await existsA(f)) ? f : null;
 }
 
+function toolStepEvent(s, id) {
+  const name = String(s.tool_name ?? s.tool_info?.name ?? 'tool'), params = s.tool_info?.parameters;
+  if (s.state === 'DONE') return [{ kind: s.error ? 'error' : 'tool', id, done: true, summary: s.error ? oneLine(s.error) : '', ...(s.error ? { text: clip(String(s.error)) } : {}) }];
+  return [{ kind: 'tool', name, id, summary: argSummary(params), input: slimInput(params) }];
+}
+
+function responseStepEvents(s) {
+  const out = [];
+  if (typeof s.text_delta === 'string' && s.text_delta.trim()) out.push({ kind: 'text', summary: oneLine(s.text_delta), text: cut(s.text_delta.trim(), 2000) });
+  const ctx = s.state === 'DONE' && s.usage ? usageCtx(s.usage) : 0;
+  if (ctx > 0) out.push({ kind: 'usage', summary: `context ${Math.round(ctx / 1000)}k`, ctx });
+  return out;
+}
+
 /**
  * One `agy --output-format stream-json` NDJSON line -> normalised feed events (LANE-MAP-DESIGN 2).
  * Handles step_update (tool ACTIVE/DONE, agent_response text_delta & usage, errors) and terminal result errors.
@@ -152,23 +166,9 @@ export function streamEvents(text) {
   if (!j) return [];
   if (j.event === 'step_update' && j.step_update && typeof j.step_update === 'object') {
     const s = j.step_update, id = s.step_index != null ? String(s.step_index) : null;
-    if (s.step_type === 'tool') {
-      const name = String(s.tool_name ?? s.tool_info?.name ?? 'tool');
-      const params = s.tool_info?.parameters;
-      if (s.state === 'DONE') return [{ kind: s.error ? 'error' : 'tool', id, done: true, summary: s.error ? oneLine(s.error) : '', ...(s.error ? { text: clip(String(s.error)) } : {}) }];
-      return [{ kind: 'tool', name, id, summary: argSummary(params), input: slimInput(params) }];
-    }
-    if (s.step_type === 'agent_response') {
-      const out = [];
-      if (typeof s.text_delta === 'string' && s.text_delta.trim()) out.push({ kind: 'text', summary: oneLine(s.text_delta), text: cut(s.text_delta.trim(), 2000) });
-      if (s.state === 'DONE' && s.usage && usageCtx(s.usage) > 0) {
-        const ctx = usageCtx(s.usage);
-        out.push({ kind: 'usage', summary: `context ${Math.round(ctx / 1000)}k`, ctx });
-      }
-      return out;
-    }
-    if (s.error) return [{ kind: 'error', summary: oneLine(s.error) }];
-    return [];
+    if (s.step_type === 'tool') return toolStepEvent(s, id);
+    if (s.step_type === 'agent_response') return responseStepEvents(s);
+    return s.error ? [{ kind: 'error', summary: oneLine(s.error) }] : [];
   }
   if (j.event === 'result' && j.result && typeof j.result === 'object') {
     const status = String(j.result.status || '');
@@ -194,11 +194,14 @@ export const instructions = {
   verified: { version: '1.5.24', date: '2026-12-04', source: 'agy --help + agy-customizations SKILL.md' },
 };
 
+const mcpInstall = ({ name, command: cmd, args }) => [['agy', 'mcp', 'add', name, '--', cmd, ...args]];
+
 export default {
-  family: 'agy', caps, instructions, command,
+  family: 'agy', vendor: 'Google', finalExt: '.jsonl', needsSessionId: false, hasCtxMarks: true,
+  caps, instructions, command,
   profileArgs: () => [],
   profileGap: 'only skills: false (--disable-slash-commands) is mapped for Antigravity CLI; MCP servers and rules come from ~/.gemini/config/ and .agents/',
-  probe, models, parseModels, parse, finalText, endData, feed,
+  probe, models, parseModels, parse, finalText, endData, feed, mcpInstall,
   detect: machine => detectExe(machine?.agy?.exe),
   headless: HEADLESS_CORE + HEADLESS_MAIL + ' Never end a turn waiting for a background job.',
 };

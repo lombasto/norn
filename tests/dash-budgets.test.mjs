@@ -56,14 +56,20 @@ test('every budget route after its warm-up: 0 starts, log reads within now ?? lo
 test('no GET (cold or warm) and no stream held through 2 kicks starts a process: the refresher starts them all', async () => {
   const f = await fixture({ dash: { speedEvalMs: 0, deliverablesTtlMs: 100, streamPollMs: 30 } });
   const starts = [], on = () => { if (!snap.getStore()?.refresher) starts.push(new Error('start').stack.split('\n').slice(2, 9).join(' | ')); };
+  // CI-47466891083: the stream's answer came after the hold had ended (a loaded runner); the hub's first stat of the hb dir waits 600 ms here, so it always does
+  const pst = fs.promises.stat, hb = path.join(f.pa.state, 'hb'); let late = false;
+  fs.promises.stat = async (p, ...r) => { if (late && path.resolve(String(p)) === path.resolve(hb)) { late = false; await new Promise(z => setTimeout(z, 600)); } return pst.call(fs.promises, p, ...r); };
   dc.subscribe('child_process', on);
   try {
     for (const [, r] of [...ROUTES, ['', '/api/roadmap?project=kestrel'], ['', '/api/deliverables?project=kestrel']]) assert.equal((await f.get(r)).status, 200, r);
-    const req = http.get(`${f.url}/api/stream?project=kestrel`), t0 = Date.now();
+    late = true;
+    // the hold starts at the answer: the hub's kicks run only once it opened, and a request cut before its answer is an 'error' (socket hang up)
+    const res = await new Promise((ok, no) => http.get(`${f.url}/api/stream?project=kestrel`, ok).on('error', no)), t0 = Date.now();
+    assert.equal(res.statusCode, 200);
     await new Promise(r => setTimeout(r, 450));   // deriveMs = deliverablesTtlMs (100): 3 kicks or more
-    req.destroy();
+    res.destroy();
     assert.ok(Date.now() - t0 >= 400);
-  } finally { dc.unsubscribe('child_process', on); await f.done(); }
+  } finally { fs.promises.stat = pst; dc.unsubscribe('child_process', on); await f.done(); }
   assert.deepEqual(starts, []);
 });
 

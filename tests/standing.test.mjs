@@ -8,7 +8,7 @@ import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { transcriptHead, splitParts, measureRun, roleOfRun, standingRuns, standingSummary, PARTS, STANDING_METHOD,
-  profileDrops, toolsUsed, droppedButUsed, keptMcp } from '../engine/lib/standing.mjs';
+  profileDrops, toolsUsed, droppedButUsed, keptMcp, toolKey } from '../engine/lib/standing.mjs';
 import { profileOf, PROFILE_DEFAULTS } from '../engine/lib/launchpolicy.mjs';
 import { ADAPTERS } from '../engine/lib/harness/index.mjs';
 import { buildCommand } from '../engine/lib/runs.mjs';
@@ -241,6 +241,29 @@ function callsFile(dir, sid, msgs, { day = '2026-11-13' } = {}) {
   const ts = i => `${day}T10:${String(i).padStart(2, '0')}:00.000Z`;
   return w(path.join(dir, 'proj-x', sid + '.jsonl'), [...firstRequest({ agent: null, ts: ts(0) }), ...msgs.map((m, i) => m(ts(i + 1)))].join('\n') + '\n');
 }
+
+// usage-context S2: shell output keyed by class (file read, search, test runner, build, git, norn, other) - the class of a result's producer
+test('a sed -n result is keyed file read, a cargo build is build', () => {
+  const sh = (command, name = 'Bash') => toolKey(name, { command });
+  assert.equal(sh("sed -n '120,240p' engine/lib/standing.mjs"), 'file read');
+  assert.equal(sh('cargo build --release 2>&1 | tail -40'), 'build');
+  assert.equal(sh('cd wt && cat src/a.rs | head -50'), 'file read', 'cd is no producer; head after a pipe only cuts the file it gets');
+  assert.equal(sh('tail -n 80 build.log'), 'file read');
+  assert.equal(sh('Get-Content engine/lib/guard.mjs -TotalCount 40', 'PowerShell'), 'file read');
+  assert.equal(sh('grep -rn "toolKey" engine | head'), 'search');
+  assert.equal(sh('Get-ChildItem -Recurse src | Select-String "a|b"', 'PowerShell'), 'search', 'a listing piped into a search is a search; the quoted | is no pipe');
+  assert.equal(sh('git grep -n toolKey'), 'search');
+  assert.equal(sh('cargo test -p core 2>&1 | tail -30'), 'test runner', 'as now');
+  assert.equal(sh('norn tests run tests/guard.test.mjs'), 'test runner');
+  assert.equal(sh('npm run build'), 'build');
+  assert.equal(sh('git log --oneline -5 && git diff --stat'), 'git');
+  assert.equal(sh('node engine/bin/norn.mjs guard sources RUN-4'), 'norn');
+  assert.equal(sh('git log -3 && sed -n 1,80p a.mjs'), 'file read', 'the bulkier kind of two commands wins');
+  assert.equal(sh('bash -c "sed -n 1,9p a.txt"'), 'file read', 'a shell -c is read inside');
+  assert.equal(sh('ls -la && echo done'), 'other');
+  assert.equal(toolKey('Read', { file_path: 'a' }), 'Read');
+  assert.equal(toolKey('mcp__norn__norn_status', {}), 'MCP');
+});
 
 test('toolsUsed: the tools, skills, subagents and MCP servers each role called (calls / sessions), its own chain only; nothing called, nothing listed', () => {
   const st = mkTmp('meta-sc-'), pdir = path.join(path.dirname(st), 'projects');

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { adapterFor, capsOf, capsMatrix } from '../engine/lib/harness/index.mjs';
 import { parseModels, parseOutput, finalText, streamEvents } from '../engine/lib/harness/agy.mjs';
 import { PROMPT_ARG_MAX } from '../engine/lib/harness/common.mjs';
-import { BUILTIN, executorInfo, limitPatterns, authPatterns } from '../engine/lib/executors.mjs';
+import { BUILTIN, executorInfo, limitPatterns, authPatterns, runHarness } from '../engine/lib/executors.mjs';
 import { BUILT_IN, agyModels, defaultModel, modelInfo, routingModels, refreshCatalogue, loadCatalogue, sourceLines } from '../engine/lib/models.mjs';
 import { discover } from '../engine/lib/paths.mjs';
 import { installPlan } from '../engine/lib/harness.mjs';
@@ -163,6 +163,16 @@ test('discovery, MCP install, launch args, policy settings, agentsTree, cost and
   assert.deepEqual(plan.files, []);
 
   assert.equal(executorInfo('agy').harness, 'agy');
+  assert.deepEqual([{ executor: 'claude' }, { executor: 'codex-sol' }, { kind: 'agy', executor: 'agy' }, { kind: 'cli', executor: 'grok' }, { executor: 'fake' }].map(runHarness), ['claude', 'codex', 'agy', 'cli', 'fake']);
+  for (const fam of ['claude', 'codex', 'agy', 'cli', 'fake']) {
+    const a = adapterFor(fam);
+    assert.equal(typeof a.finalExt, 'string', fam);
+    assert.equal(typeof a.needsSessionId, 'boolean', fam);
+    assert.equal(typeof a.hasCtxMarks, 'boolean', fam);
+    assert.equal(typeof a.finalText, 'function', fam);
+  }
+  assert.equal(adapterFor('claude').finalText(JSON.stringify({ result: 'hi' })), 'hi');
+  assert.equal(adapterFor('claude').finalText('not json'), null);
   assert.ok(limitPatterns('agy').match.length >= 2);
   assert.equal(authPatterns('agy').login, 'agy');
   assert.equal(readProvider('agy'), 'Google');

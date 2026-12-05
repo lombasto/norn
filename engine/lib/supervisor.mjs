@@ -246,10 +246,7 @@ async function leave(why) {
 }
 const watchTimer = setInterval(() => { const why = derelictWhy(); if (why) leave(why); }, spec.hbMs);
 
-async function finish(code, signal, error) {
-  if (finished) return;
-  finished = true;
-  await supStartedP;   // the end names the start time: the beat timer runs on until it is known
+function stopTimersAndFds() {
   clearInterval(timer);
   const stopBeat = endBeat();
   if (nudgeTimer) clearInterval(nudgeTimer);
@@ -257,82 +254,82 @@ async function finish(code, signal, error) {
   if (flagTimer) { clearInterval(flagTimer); try { clearFlag(state, run); } catch { /* state gone */ } }   // an ended run takes no more mail by hook
   if (capTimer) clearTimeout(capTimer);
   for (const fd of fds) { try { fs.closeSync(fd); } catch { /* closed */ } }
-  logLine(`exit=${code}${signal ? ' signal=' + signal : ''}${error ? ' error=' + error : ''}`);
-  // a read-only helper cannot write: its final message (claude json result / a cli executor's plain stdout) becomes the answer file
-  if ((spec.role === 'helper' || spec.kind === 'audit' || spec.critique) && spec.notes && !(read(spec.notes) || '').trim()) {   // META-TEND P5: an audit's report = its final message; META-DOD 3: so are a plan review's findings
-    const raw = read(spec.final) || '';
-    let text = raw;
-    if (cmd?.parse === 'claude') { try { text = String(JSON.parse(raw).result ?? ''); } catch { text = ''; } }
-    else if (cmd?.parse === 'agy') text = ADAPTERS.agy.finalText(raw);
-    try { if (text.trim()) fs.writeFileSync(spec.notes, text.endsWith('\n') ? text : text + '\n'); } catch (e) { logLine(`answer not written: ${e.message}`); }
-  }
-  // gap #3: a worker run's outcome is its own result (`norn done`, <state>/results/RUN-n/) and nothing else: none = no-result
+  return stopBeat;
+}
+
+function writeAnswerNote() {
+  if (!(spec.role === 'helper' || spec.kind === 'audit' || spec.critique) || !spec.notes || (read(spec.notes) || '').trim()) return;
+  const raw = read(spec.final) || '';
+  const ad = cmd?.parse && ADAPTERS[cmd.parse];
+  const text = ad?.finalText ? (ad.finalText(raw) ?? '') : raw;
+  try { if (text.trim()) fs.writeFileSync(spec.notes, text.endsWith('\n') ? text : text + '\n'); } catch (e) { logLine(`answer not written: ${e.message}`); }
+}
+
+function classifyOutcome(code) {
   const res = readResult(RESULT_DIR, { run, since: supStarted });
   if (res?.error) logLine(`result in ${RESULT_DIR} ignored: ${res.error}`);
   const byResult = res && !res.error ? res : null;
-  // by exit, as before: a check-in (S5), an audit (its notes = the report) and a run whose answer is its final message (a helper, a
-  // plan review): exit 0 = done; any run that exits non-zero = crash
   const byExit = code !== 0 || spec.kind === 'checkin' || spec.kind === 'audit' || spec.role === 'helper' || !!spec.critique;
   let outcome = code !== 0 ? 'crash' : byExit ? 'done' : byResult ? byResult.outcome : NO_RESULT;
-  // META-AUTH: a crash whose log tail / final carries the executor's auth-failure signature is `auth` (its login is down), not a crash
-  let auth = null;
+  let auth = null, limit = null;
   try {
-    if (outcome === 'crash' && cmd) auth = classifyAuth(`${tail(spec.log)}
-${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? { auth: spec.auth } : undefined)));
+    if (outcome === 'crash' && cmd) auth = classifyAuth(`${tail(spec.log)}\n${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? { auth: spec.auth } : undefined)));
   } catch (e) { logLine(`auth patterns failed: ${e.message}`); }
   if (auth) outcome = 'auth';
-  // a crash / no-result exit whose log tail carries the executor's usage-limit signature is a `limit` (META-GT12)
-  let limit = null;
   try {
     if (!auth && ['crash', NO_RESULT].includes(outcome) && cmd) limit = classifyLimit(`${tail(spec.log)}\n${tail(spec.final)}`, limitPatterns(spec.executor, spec.provider || (spec.limit ? { limit: spec.limit } : undefined)));
-  } catch (e) { logLine(`limit patterns failed: ${e.message}`); }   // a broken project pattern never costs the end record
+  } catch (e) { logLine(`limit patterns failed: ${e.message}`); }
   if (limit) outcome = 'limit';
-  if (nudging) { outcome = 'nudged'; limit = null; auth = null; }   // stopped by the nudge: whatever the killed tree exited with
-  if (ctxForced) { outcome = ctxForced.outcome; limit = null; auth = null; }   // ended at the hard max: a HANDOFF (a landing run: STOPPED) whatever the killed tree exited with
-  if (rustBlock) outcome = 'stopped';   // NORN-RUST-FRESH: never started, on a Rust part that cannot be had (data.why names it)
-  // the result counts unless the outcome is the exit's (a forced hand-off's result is Norn's own: its HANDOFF.md feeds the resume)
+  if (nudging) { outcome = 'nudged'; limit = null; auth = null; }
+  if (ctxForced) { outcome = ctxForced.outcome; limit = null; auth = null; }
+  if (rustBlock) outcome = 'stopped';
   const fromResult = !!byResult && (!byExit || !!ctxForced);
-  const outcomeSource = fromResult ? 'result' : byExit ? 'exit' : 'none';
-  const data = { exit: Number.isInteger(code) ? code : null, outcome, outcome_source: outcomeSource, ...(fromResult ? { result: fwdPath(RESULT_DIR), ...(byResult.summary ? { summary: byResult.summary } : {}), ...(byResult.handoff ? { handoff: fwdPath(byResult.handoff) } : {}), ...(byResult.look ? { look: byResult.look } : {}), ...(byResult.checklist ? { checklist: byResult.checklist } : {}) } : {}), pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted, ...(capped ? { capped: true } : {}) };
-  if (limit) { data.reset = limit.reset; data.limit_line = limit.line; if (limit.model) data.limit_model = limit.model; }   // model-limits S1: none = account-wide
-  if (auth) { data.auth_line = auth.line; data.auth_class = auth.cls; }   // META-AUTH-VENDOR: login | vendor
-  if (outcome === 'stopped') data.why = byResult?.why ?? ctxForced?.why;   // a landing run stopped at the hard max: the why even when Norn's result was not written
+  return { outcome, auth, limit, byResult, fromResult, outcomeSource: fromResult ? 'result' : byExit ? 'exit' : 'none' };
+}
+
+function findSessionTranscript() {
+  if (!spec.session_id || !spec.projectsDir) return null;
+  try {
+    for (const d of fs.readdirSync(spec.projectsDir)) {
+      const t = path.join(spec.projectsDir, d, spec.session_id + '.jsonl');
+      if (fs.existsSync(t)) return t.replace(/\\/g, '/');
+    }
+  } catch { /* no projects dir */ }
+  return null;
+}
+
+function buildEndData(code, signal, error, cls) {
+  const { outcome, auth, limit, byResult, fromResult, outcomeSource } = cls;
+  const data = { exit: Number.isInteger(code) ? code : null, outcome, outcome_source: outcomeSource,
+    ...(fromResult ? { result: fwdPath(RESULT_DIR), ...(byResult.summary ? { summary: byResult.summary } : {}), ...(byResult.handoff ? { handoff: fwdPath(byResult.handoff) } : {}), ...(byResult.look ? { look: byResult.look } : {}), ...(byResult.checklist ? { checklist: byResult.checklist } : {}) } : {}),
+    pid: childPid, supervisor_pid: process.pid, supervisor_started: supStarted, ...(capped ? { capped: true } : {}) };
+  if (limit) { data.reset = limit.reset; data.limit_line = limit.line; if (limit.model) data.limit_model = limit.model; }
+  if (auth) { data.auth_line = auth.line; data.auth_class = auth.cls; }
+  if (outcome === 'stopped') data.why = byResult?.why ?? ctxForced?.why;
   if (rustBlock) Object.assign(data, { why: `the run did not start: ${rustBlock}`, rust: rustBlock });
   if (nudging) data.nudge = nudging.mail.id;
   if (ctxForced) data.ctx_forced = ctxForced.at;
-  // RM-a-67: how many warn-on-edit lines norn-hook showed this run (its mark), and its A/B group
   try { const cw = warnsOf(state, run); if (cw) data.code_warn = { mode: cw.mode, group: cw.group, shown: cw.shown }; } catch (e) { logLine(`warn record not read: ${e.message}`); }
-  // RM-37: a HANDOFF after the owner's pause order (to this run, or to the session its nudge resumed) is a paused hand-off: never auto-resumed
   if (outcome === 'handoff') { try { const pz = pauseOf(state, run, spec); if (pz) data.paused = { mail: pz.mail, ...(pz.why ? { why: pz.why } : {}) }; } catch (e) { logLine(`pause order not read: ${e.message}`); } }
   if (signal) data.signal = signal;
   if (error) data.error = error;
-  // lane-outputs item 10b: the CLI stopped the run's background work after its last turn ("Background tasks still running ... stopping
-  // them"): the task names on the end, so the run and its lane say what was cut off
   const cutoff = cutoffOf(tail(spec.log));
   if (cutoff) data.cutoff = cutoff;
-  // NORN-WATCH S5 evidence: an exit no `norn stop` explains, the worktree's uncommitted state, the branch + head it ended on
   if ((code === 143 || signal === 'SIGTERM') && !killedByMeta()) data.external_term = true;
   if (spec.worktree && spec.role !== 'helper') Object.assign(data, gitEvidence(spec.worktree));
-  // DEC-1088: the end keeps WHAT was reaped (pid + image; kills.jsonl has the command lines), and a skipped non-member pid
   const reapRc = { state, killer: `${run} supervisor ${process.pid}`, reason: `reap: ${run} ended` };
   const reap = job ? reapJob(job, process.pid, reapRc) : guard && process.platform !== 'win32' && childPid ? reapGroup(childPid, reapRc) : null;
   if (reap?.error) data.reap_error = reap.error;
   else if (reap) { if (reap.killed.length) data.reaped = reap.killed; if (reap.skipped?.length) data.reap_skipped = reap.skipped; }
   if (data.reaped) logLine(`reaped ${data.reaped.length} process(es) left in the run's tree: ${killNames(data.reaped)}`);
   if (data.reap_skipped) logLine(`reap skipped ${killNames(data.reap_skipped)}: no longer in the run's job (a reused pid)`);
-  // usage fields of the end record, by the adapter that parses this output (claude json final / codex log; cli plain: none)
   if (cmd && ADAPTERS[cmd.parse]) Object.assign(data, ADAPTERS[cmd.parse].endData({ final: spec.final, log: spec.log }));
-  if (spec.session_id && spec.projectsDir) {
-    try {
-      for (const d of fs.readdirSync(spec.projectsDir)) {
-        const t = path.join(spec.projectsDir, d, spec.session_id + '.jsonl');
-        if (fs.existsSync(t)) { data.transcript = t.replace(/\\/g, '/'); break; }
-      }
-    } catch { /* no projects dir */ }
-  }
-  // RM-44 D1: every lane run end that leaves commits is checked (stopped and hand-off too) - slop before the Done check.
-  // NORN-RUST-FRESH: the norn-code the check's graph rules read is built first (the Done check builds the worktree's own before its
-  // tests: dod.mjs); one that cannot be had holds the branch "could not check" with that ONE reason, and the check does not run
+  const tx = findSessionTranscript();
+  if (tx) data.transcript = tx;
+  return data;
+}
+
+async function runEndChecks(data, outcome) {
   let slopOpen = [];
   if (!rustBlock && slopRuns()) {
     const r = graphRead() ? await rustReady(rustParts({ code: true })) : { ok: true };
@@ -340,68 +337,58 @@ ${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? 
     else { try { const p = couldNotCheck(spec.worktree, r.why); if (p) hostWrite(state, { ...p, lane: spec.lane, run }); } catch (e) { logLine(`slop: the could-not-check hold was not stored: ${e.message.split('\n')[0]}`); } }
   }
   if (slopFix) data.autofix = { from: slopFix.from, to: slopFix.to, subject: slopFix.subject };
-  // WORK-SIZING S1: the session's size on its end record, so the run stays judged after its transcript is gone (sizing.mjs)
   if (data.transcript && cmd?.parse === 'claude') {
     try { const s = sizeOfRun(data.transcript, { notesDir: spec.notes ? path.dirname(spec.notes) : null }); if (s) data.ctx = s; } catch (e) { logLine(`session size: ${e.message}`); }
   }
-  // META-DOD 1 (DIR-68): a DONE counts only on Norn's own green Done check (dod.mjs) - the agent's words are never the evidence.
-  // The end beat (endBeat) runs on while the brief's tests and the gate run; a red check ends the run STOPPED with the evidence (dodEnd resumes it once)
   if (outcome === 'done' && dodOn()) {
     const dodHere = async () => {
       try { return await doneCheck({ worktree: spec.worktree, dod: spec.dod, logDir: path.dirname(spec.log), run, locksDir: path.join(path.dirname(path.resolve(state)), 'locks'), state, cache: cacheDirOf(state), since: spec.dod_since ?? null }); }
       catch (e) { return { ok: false, why: `Done check could not run: ${e.message.split(/\r?\n/)[0]}`, at: iso(), dirty: [], changed: [], out_of_scope: [], tests: [], problems: [] }; }
     };
     data.dod = await dodHere();
-    const was = !data.dod.ok && slopFix ? await unfixEnd(dodHere) : null;   // SPEC 3.5 safety: did the autofix turn it red?
+    const was = !data.dod.ok && slopFix ? await unfixEnd(dodHere) : null;
     if (was) { data.dod = was; slopOpen = slopFix.open; data.autofix.reverted = true; }
     logLine(`dod: Done ${data.dod.ok ? 'green' : 'RED: ' + data.dod.why}${data.dod.tests.length ? ' (' + data.dod.tests.map(testLine).join('; ') + ')' : ''}`);
     if (!data.dod.ok) { outcome = 'stopped'; data.outcome = 'stopped'; data.why = `Done check failed: ${data.dod.why}`; }
   }
-  // META-DOD 3: a plan review's end names its findings file and count (critique.mjs: 0 = clean, the build it holds goes)
   if (spec.critique) data.critique = { ...spec.critique, file: String(spec.notes).replace(/\\/g, '/'), findings: findingsCount(read(spec.notes)) };
-  // the end data goes to END_FILE first: an end that does not land (refused, or this process dies) is recorded from it by the sweep
+  return { outcome, slopOpen };
+}
+
+async function persistEnd(data, stopBeat, outcome) {
   const endFile = endFilePath(state, run);
   try { fs.mkdirSync(path.dirname(endFile), { recursive: true }); fs.writeFileSync(endFile, JSON.stringify({ run, data })); } catch (e) { logLine(`end data not kept: ${e.message}`); }
-  try { recordEnd(state, run, data); try { fs.unlinkSync(endFile); } catch { /* not written */ } }
-  catch (e) {   // killed meanwhile: `norn stop` owns the cleanup
+  try { recordEnd(state, run, data); try { fs.unlinkSync(endFile); } catch { /* not written */ } return true; }
+  catch (e) {
     logLine(`end not recorded: ${e.message}`);
-    // RM-a-121: the sweep recorded the end from this run's result (or end data) while the end steps ran: the post-end steps below
-    // (the hand-off's resume, the deliverable, the ledger, the queue fill, the tick) are still this exit's
     const swept = sweptEnd();
-    if (swept) { logLine(`the end is the sweep's (${swept.outcome}, ${swept.swept}): the post-end steps run`); try { fs.unlinkSync(endFile); } catch { /* not written */ } }
-    else {
-      stopBeat();
-      // CIRED-7b3d67d: swept lost meanwhile (a stall, not a death): nobody else frees its locks or fills the queue - this exit does
-      if (!killedByMeta()) {
-        try { fs.unlinkSync(hbPath(state, run)); } catch { /* gone */ }
-        for (const lf of lockFiles) releaseLock(lf, run);
-        dropMergeWt(outcome);
-        try { for (const f of fillAll(state)) logLine(fillWords(f, path.basename(state))); } catch (e2) { logLine(`queue fill failed: ${e2.message}`); }
-      }
-      await holdGone(job); process.exit(0);
+    if (swept) { logLine(`the end is the sweep's (${swept.outcome}, ${swept.swept}): the post-end steps run`); try { fs.unlinkSync(endFile); } catch { /* not written */ } return true; }
+    stopBeat();
+    if (!killedByMeta()) {
+      try { fs.unlinkSync(hbPath(state, run)); } catch { /* gone */ }
+      for (const lf of lockFiles) releaseLock(lf, run);
+      dropMergeWt(outcome);
+      try { for (const f of fillAll(state)) logLine(fillWords(f, path.basename(state))); } catch (e2) { logLine(`queue fill failed: ${e2.message}`); }
     }
+    await holdGone(job); process.exit(0);
+    return false;
   }
-  // issue #87: an item-linked run's end renders the roadmap view again (its project's views.roadmap); never fails the exit
+}
+
+function postEndEffects(outcome) {
   try { const v = refreshRoadView(state, spec.refill?.project_file ? loadProject(spec.refill.project_file, spec.refill.meta ? { meta: spec.refill.meta } : {}) : {}); if (v !== 'fresh') logLine(`roadmap view ${v}`); }
   catch (e) { logLine(`roadmap view not rendered: ${e.message}`); }
-  // DELIVERABLES-SPEC 1: a DONE run's branch becomes (or refreshes) its deliverable; never fails the exit
   if (outcome === 'done') { try { const d = onRunDone(state, run); if (d) logLine(`deliverable ${d.id} ${d.ev}`); } catch (e) { logLine(`deliverable not recorded: ${e.message}`); } }
-  // lane-outputs items 7, 9, 10a: every ruling the run's notes ask of the owner becomes an Inbox question, whatever the outcome
   if (spec.notes && spec.role !== 'helper' && spec.kind !== 'checkin') { try { for (const q of postRunAsks(state, run)) logLine(q.id ? `asked the owner: ${q.id} ${q.title}` : `ask not posted: ${q.title} (${q.refused})`); } catch (e) { logLine(`owner asks not posted: ${e.message}`); } }
-  // META-ADOPT A2: the adopt read's final becomes its proposal's draft (or one retry, or the facts-only draft); a norn stop ingests nothing
   if (spec.adopt && !killedByMeta()) {
     try { const a = ingestRead(state, spec, { capped }); logLine(`adopt ${a.id}: ${a.ev}${a.ev === 'retry' ? ' ' + a.run : ''}${a.why ? ` (${a.why})` : ''}`); }
     catch (e) { logLine(`adopt draft not ingested: ${e.message}`); }
   }
-  // GTP-LEDGER: the run end (after its `end` record) is a ledger commit; a failure is logged, never the run's
   if (spec.git_ledger) { try { const n = ledgerStep(spec.git_ledger, `run end ${run} (${outcome})`); if (n) logLine(n); } catch (e) { logLine(`ledger: failed: ${e.message}`); } }
-  // RM-46 S1c (SPEC 4.1): the run end publishes home/<id> too (sync off = null; syncStep never throws)
   if (spec.git_ledger) { const n = syncStep(spec.git_ledger, `run end ${run}`); if (n) logLine(n); }
-  stopBeat();
-  try { fs.unlinkSync(hbPath(state, run)); } catch { /* gone */ }
-  for (const lf of lockFiles) releaseLock(lf, run);
-  try { const gone = stopOrphans(state); if (gone.length) logLine(`helpers stopped with the parent: ${gone.join(', ')}`); } catch (e) { logLine(`helper stop failed: ${e.message}`); }
+}
 
+function postEndFollowup(outcome, limit, auth, data, slopOpen) {
   if (limit && spec.kind !== 'checkin' && spec.role !== 'helper') requeue(limit);
   if (auth) authExit(auth, data);
   if (spec.kind === 'checkin' && spec.fallback && (outcome !== 'done' || !(read(spec.final) || '').trim())) fallback(outcome === 'done' ? 'no final' : outcome);
@@ -410,19 +397,36 @@ ${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? 
   else if (outcome === 'crash' && data.external_term && spec.kind !== 'checkin' && spec.role !== 'helper') resumed = externalResume();
   else if (outcome === 'nudged') resumed = nudgeResume();
   else if (outcome === 'done' || data.dod?.ok === false) resumed = fixEnd(slopOpen, data.dod);
-  if (outcome === 'done' && !resumed) critiqueEnd();   // a slop resume reviews its own DONE later
+  if (outcome === 'done' && !resumed) critiqueEnd();
   if (!resumed) dropMergeWt(outcome);
   try { for (const f of fillAll(state)) logLine(fillWords(f, path.basename(state))); } catch (e) { logLine(`queue fill failed: ${e.message}`); }
   if (!resumed && spec.tick && spec.policy?.trigger_on_exit !== false) {
-    // CI-RED-319CAF8: born inside this run's job, the tick died with this exit whenever the supervisor had spawned a console child
-    // before holdJob (the jobguard compile in a fresh TEMP - every ci-suite file's first run): it breaks away like a queue-filled run
     try {
       const away = job ? spawnOutside(spec.tick[0], spec.tick.slice(1)) : null;
       if (!away) spawn(spec.tick[0], spec.tick.slice(1), { detached: true, stdio: 'ignore', windowsHide: true }).unref();
       logLine(`tick triggered${away ? (away.breakaway ? ' (breakaway)' : ' (inside)') : ''}`);
-    }
-    catch (e) { logLine(`tick failed: ${e.message}`); }
+    } catch (e) { logLine(`tick failed: ${e.message}`); }
   }
+}
+
+async function finish(code, signal, error) {
+  if (finished) return;
+  finished = true;
+  await supStartedP;   // the end names the start time: the beat timer runs on until it is known
+  const stopBeat = stopTimersAndFds();
+  logLine(`exit=${code}${signal ? ' signal=' + signal : ''}${error ? ' error=' + error : ''}`);
+  writeAnswerNote();
+  const cls = classifyOutcome(code);
+  const data = buildEndData(code, signal, error, cls);
+  const checked = await runEndChecks(data, cls.outcome);
+  const outcome = checked.outcome;
+  if (!await persistEnd(data, stopBeat, outcome)) return;
+  postEndEffects(outcome);
+  stopBeat();
+  try { fs.unlinkSync(hbPath(state, run)); } catch { /* gone */ }
+  for (const lf of lockFiles) releaseLock(lf, run);
+  try { const gone = stopOrphans(state); if (gone.length) logLine(`helpers stopped with the parent: ${gone.join(', ')}`); } catch (e) { logLine(`helper stop failed: ${e.message}`); }
+  postEndFollowup(outcome, cls.limit, cls.auth, data, checked.slopOpen);
   await holdGone(job);   // its hold ends before it: a settled run leaves no process (LEAK RED)
   process.exit(0);
 }
