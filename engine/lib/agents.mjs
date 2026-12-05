@@ -105,20 +105,25 @@ export function transcriptInfo(file, cache = new Map(), { now = Date.now() } = {
 
 const readJson = readJsonS;
 
-const subNames = ents => ents.map(e => e.name).filter(n => /^agent-.+\.jsonl$/.test(n)).sort();
-const subDir = mainFile => path.join(mainFile.replace(/\.jsonl$/, ''), 'subagents');
+export const subNames = ents =>ents.map(e => e.name).filter(n => /^agent-.+\.jsonl$/.test(n)).sort();
+export const subDir = mainFile =>path.join(mainFile.replace(/\.jsonl$/, ''), 'subagents');
 /** the subagent transcripts of a main transcript, <sid>/subagents/agent-<id>.jsonl (the cost and standing readers too) */
 export const subFiles = mainFile => { const dir = subDir(mainFile); return subNames(readdirS(dir)).map(n => path.join(dir, n)); };
-/** Subagents of a main transcript: <sid>/subagents/agent-<id>.jsonl + agent-<id>.meta.json. */
-export function subagents(mainFile, cache = new Map(), { now = Date.now() } = {}) {
+/** what a subagent's meta file says of it (Claude Code writes agent-<id>.meta.json at the launch and sets finished at its end):
+ * foreground = the main session waits on it (its Agent call has no result until it ends; requestShape), tool_use_id = that call */
+export const subFacts = (id, meta) => ({ id, kind: 'subagent', agentType: meta?.agentType ?? null, description: meta?.description ?? null,
+  foreground: meta?.requestShape === 'foreground', tool_use_id: meta?.toolUseId ?? null, finished: meta?.finished === true });
+/** a subagent's state: finished (its meta says so), running, or ended (its run ended first: nothing runs under a dead session) */
+export const subState = (finished, runLive) => finished ? 'finished' : runLive ? 'running' : 'ended';
+/** Subagents of a main transcript: <sid>/subagents/agent-<id>.jsonl + agent-<id>.meta.json. live = its run is running (subState). */
+export function subagents(mainFile, cache = new Map(), { now = Date.now(), live = true } = {}) {
   const dir = subDir(mainFile), names = subNames(readdirS(dir));
   return names.map(n => {
     const id = n.slice('agent-'.length, -'.jsonl'.length);
     const meta = readJson(path.join(dir, `agent-${id}.meta.json`)) || {};
     const t = transcriptInfo(path.join(dir, n), cache, { now }) || {};
-    const finished = meta.finished === true;
-    return { id, kind: 'subagent', agentType: meta.agentType ?? null, description: meta.description ?? null, model: t.model ?? null,
-      effort: meta.effort ?? t.effort ?? null, finished, state: finished ? 'finished' : 'running', first: t.first ?? null,
+    const f = subFacts(id, meta);
+    return { ...f, model: t.model ?? null, effort: meta.effort ?? t.effort ?? null, state: subState(f.finished, live), first: t.first ?? null,
       last: t.last ?? null, ctx: t.ctx ?? null, cacheR: t.cacheR ?? 0, burn30: t.burn30 ?? 0 };
   });
 }
@@ -249,12 +254,12 @@ function attachAgy(node, r, d, end, cache) {
   if (node.tokens === null && Number.isInteger(end.tokens)) { node.tokens = end.tokens; node.tokens_src = 'end'; }
 }
 
-function attachClaude(node, d, end, o, cache, now) {
+function attachClaude(node, r, d, end, o, cache, now) {
   const file = end.transcript || d.transcript || findTranscript(o.projectsDir, d.session_id);
   const t = file ? transcriptInfo(file, cache, { now }) : null;
   if (t) {
     Object.assign(node, { ctx: t.ctx, ctx_peak: t.peak, cacheR: t.cacheR, burn30: t.burn30, acts: t.acts, model: t.model ?? node.model, effort: t.effort ?? node.effort });
-    node.children = subagents(file, cache, { now });
+    node.children = subagents(file, cache, { now, live: r.state === 'running' });
   }
   if (d.kind === 'provider') {
     node.burn30 = null; node.billing = d.executor || ''; node.children = node.children.map(c => ({ ...c, burn30: null }));
@@ -289,7 +294,7 @@ export function agentsTree(runs, o = {}) {
     if (fam === 'codex') attachCodex(node, d, end, o, cache);
     else if (fam === 'agy') attachAgy(node, r, d, end, cache);
     else if (fam === 'cli') node.tokens = '-';
-    else attachClaude(node, d, end, o, cache, now);
+    else attachClaude(node, r, d, end, o, cache, now);
     if (d.kind !== 'interactive' && fam !== 'cli') { const v = ctxView(d, o.policy); node.ctx_limit = v.ctx_limit; node.ctx_hard = v.ctx_hard; node.ctx_role = v.ctx_role; }
     if (d.role === 'helper') Object.assign(node, { kind: 'helper', parent: d.parent ?? null, q: d.q ?? null, class: d.class ?? null });
     if (node.tokens === null && end.usage) { node.tokens = sumEndUsage(end.usage); node.tokens_src = 'end'; }
