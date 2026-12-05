@@ -29,8 +29,8 @@ const DOCS = [{ i: 0, tab: 'Plan', path: 'C:/r/PLAN.md', exists: true }, { i: 1,
 test('the list: project docs + every scanned file, grouped by who loads it, each group capped with its count; the Memory group carries the gauge', () => {
   const l = docsList({ v: view(), docs: DOCS });
   assert.equal(l.files, 55 + 2, 'every scanned file + the project docs the scan does not list (PLAN.md shows once)');
-  assert.deepEqual(l.groups.map(g => g.id), ['session', 'checkin', 'chat', 'role', 'on-demand', 'memory', 'skills', 'source', 'project']);
-  assert.deepEqual(l.groups.map(g => g.label), DOC_GROUPS.map(x => x[1]));
+  assert.deepEqual(l.groups.map(g => g.id), ['session', 'on-demand', 'checkin', 'chat', 'role', 'memory', 'skills', 'source', 'project'], 'the homes first (H3), then the existing groups');
+  assert.deepEqual(l.groups.map(g => g.label), DOC_GROUPS.filter(([k]) => k !== 'on-read').map(x => x[1]), 'every group but in-a-folder (no nested file here), in order');
   const g = id => l.groups.find(x => x.id === id);
   assert.deepEqual(g('session').rows.map(r => [r.key, r.findings, r.note]), [['s1', 2, ''], ['s2', 0, 'user, codex']]);
   assert.equal(g('role').rows[0].note, 'role implementer');
@@ -124,7 +124,7 @@ test('the Docs page: the grouped list beside the reader; line numbers in the gut
   const l = docsList({ v: view(), docs: DOCS });
   const base = { project: 'kestrel', ...l, pending: false, sig: 's', limit: 40, file: 's1', picked: false, doc: FILE, parts_loading: false };
   const html = renderTab('docs', base, { project: 'kestrel' });
-  for (const id of ['docs-list', 'docs-reader', 'docs-g-session', 'docs-g-memory', 'docs-memory', 'docs-head', 'docs-mode', 'doc-body', 'doc-toc', 'doc-file-findings', 'docf-s1']) assert.ok(html.includes(`id="${id}"`), id);
+  for (const id of ['docs-list', 'docs-reader', 'docs-g-session', 'docs-g-memory', 'docs-memory', 'doc-head', 'docs-mode', 'doc-body', 'doc-toc', 'doc-file-findings', 'docf-s1']) assert.ok(html.includes(`id="${id}"`), id);
   assert.ok(!/lists no docs/.test(html));
   assert.match(html, /57 files/);
   assert.match(html, /id="docf-s1"[^>]*data-docfile="s1" aria-current="true"/);
@@ -238,7 +238,7 @@ test('S4: Contents is the section table - tokens, share, age, findings and the c
 // Norn's prompts are offered too and say so (the tap carries tap); a code file or a path-only file is not offered
 test('S5: "Curate this file" in the head; Norn\'s prompts and home files say so and carry their own tap; no button on a code file', () => {
   const head = doc => (renderTab('docs', { project: 'kestrel', groups: [], files: 1, pending: false, sig: 's', limit: 40, file: doc.key, picked: true, doc, parts_loading: false }, { project: 'kestrel' })
-    .match(/<div class="dochd" id="docs-head">[^]*?<\/div>/)?.[0] ?? '');
+    .match(/<div class="dochd" id="doc-head">[^]*?<\/div>/)?.[0] ?? '');
   const own = head({ ...SECT, id: 's1' });
   assert.match(own, /<button class="ghost" id="doc-curate" data-act="doc-curate" data-file="s1" title="a read-only fixer run drafts this file[^"]*whole change by your rulings; you apply or discard its one card in Slop">Curate this file<\/button><\/div>$/);
   assert.match(head({ ...SECT, key: 'doc-0' }), /data-act="doc-curate" data-file="doc-0"/, 'a project doc');
@@ -319,11 +319,11 @@ test('the phone: the list, a tap opens the reader with Back (pushed), Back retur
     await pg.ev(`document.querySelector('[data-act=doc-back]').click()`);
     assert.ok(await pg.until(`!document.querySelector('.docsplit.picked') && ${shown('#docs-list')}`, 20000), 'Back: the list');
     await pg.ev('history.back()');
-    assert.ok(await pg.until(`!!document.querySelector('.docsplit.picked #docs-head')`, 20000), 'browser Back: the file again');
+    assert.ok(await pg.until(`!!document.querySelector('.docsplit.picked #doc-head')`, 20000), 'browser Back: the file again');
     await pg.go(`${f.url}/?project=kestrel&tab=context&sub=file`);   // Context, Per file
     assert.ok(await pg.until(`!!document.querySelector('#ins-table [data-ins]:not([disabled])')`, 60000));
     await pg.ev(`document.querySelector('#ins-table [data-ins]:not([disabled])').click()`);
-    assert.ok(await pg.until(`document.body.dataset.ready === 'docs' && !!document.querySelector('.docsplit.picked #docs-head')`, 60000), 'a Context file link opens the Docs reader');
+    assert.ok(await pg.until(`document.body.dataset.ready === 'docs' && !!document.querySelector('.docsplit.picked #doc-head')`, 60000), 'a Context file link opens the Docs reader');
     assert.match(await pg.ev('location.search'), /tab=docs&doc=/);
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (list)');
   } finally { await pg?.close(); await f.done(); }

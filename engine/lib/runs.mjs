@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { runSteps, runStepsAsync } from './steps.mjs';
 import { NID } from './nid.mjs';
 import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, PRIORITIES, idNum } from './records.mjs';
-import { busyRefusal, BUSY_EXIT } from './checkinguards.mjs';
+import { busyRefusal, BUSY_EXIT, mainFixRefusal } from './checkinguards.mjs';
 import { BUILTIN, isApi, capDefault, capsOfRun, executorInfo, providerEnv } from './executors.mjs';
 import { adapterFor, harnessOf } from './harness/index.mjs';
 import { findTranscript } from './harness/claude.mjs';
@@ -20,8 +20,8 @@ import { noteFillWhy } from './mqwhy.mjs';
 import { spawnOutside } from './jobguard.mjs';
 import { killTree, killTreeAsync } from './killtree.mjs';
 import { projectStates } from './runfacts.mjs';
-import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix } from './usageguard.mjs';
-import { redPrLanes } from './prcache.mjs';
+import { usageRefusal, onAccount, isMergeStage, isLandingStage, isPrFix, fixesMain } from './usageguard.mjs';
+import { fixFacts } from './prcache.mjs';
 import { authRefusal, probeAuth, matchExcerpt } from './authguard.mjs';
 import { limitRefusal, openLimits, limitFallback, limitModelOf } from './limitgate.mjs';
 import { briefMarker } from './mergebrief.mjs';
@@ -40,8 +40,8 @@ import { resultDir, readResult, NO_RESULT } from './result.mjs';
 import { readPause, holdsStarts, pauseTerm, heldPriority } from './pausemode.mjs';
 import { claimWork, claimHold, renewWork, workKey, readSync, updateSync, leaderWhy } from './claims.mjs';
 import { ClaimsError, readClaims, fedOf } from './claimsref.mjs';
-import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, openCase, caseAction, itemStages, foldLines, queuedSince, familyOf } from './intents.mjs';
-import { collisions, collidePolicy, holdsOf, holdTerm, workerLine, hitLines, caseKey, otherOf } from './collide.mjs';
+import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, ringReleases, openCase, caseAction, itemStages, foldLines, queuedSince, familyOf } from './intents.mjs';
+import { collisions, collidePolicy, holdsOf, holdTerm, workerLine, hitLines, caseKey, otherOf, ringsOf, ringWhy } from './collide.mjs';
 import { prompt as basePrompt } from './harness/common.mjs';
 export { touchedOf };   // the tick renews claims with it; intents.mjs gathers every git fact of open work
 import { syncPolicy, POLICY_DEFAULTS, MACHINE_DEFAULTS } from './policy.mjs';
@@ -755,6 +755,14 @@ export function busyDoor(o) {
   noteRefusal(o.state, why, { guard: 'busy', lane: o.lane ?? null, stage: o.stage ?? null });
   throw new RunRefused(why, BUSY_EXIT);
 }
+// work-order W6 (checkinguards.mjs mainFixRefusal): a new main fix never waits on another lane's run or deliverable - on 5 Dec the check-in
+// queued RUN-b-1751 with `after dlv:DLV-b-162:merged`, lane-state's PR. Refused for every caller (exit 2: the request is wrong, not the time)
+function mainFixDoor(o) {
+  if (!o.after?.length || !fixesMain(o, fixFacts(o.state))) return;
+  const runs = runsOf(o.state), dlvs = fold(readEvents(recordsFile(o.state, 'deliverable'))).items;
+  const why = mainFixRefusal(o, c => (c.kind === 'run' ? runs.find(r => r.id === c.id)?.data?.lane : c.kind === 'dlv' ? dlvs[c.id]?.data?.lane : null) ?? null);
+  if (why) throw new RunError(why);
+}
 // a direct start never passes a queued run on a cap it uses, of the same or a higher priority, ready or waiting for capacity only: it
 // joins the queue in fill order (--queue) or is refused like a full cap (exit 4) -> those runs, oldest first
 export function queuedAhead(o) {
@@ -766,7 +774,7 @@ export function queuedAhead(o) {
     let rows;
     try { if (!runsOf(s).some(r => r.kind === 'run' && r.state === 'queued')) continue; rows = walkQueue(s, { now: o.now ?? Date.now(), act: null, fair: false, resources: o.resources || sampleResources }); } catch { continue; }
     for (const r of rows) {
-      if (PRIORITIES.indexOf(r.priority ?? DEFAULT_PRIORITY) > mine) continue;
+      if (PRIORITIES.indexOf(r.priority ?? DEFAULT_PRIORITY) > mine && !r.main_fix) continue;   // work-order W6: no start passes a main fix
       const rc = infoOf(readJson(queueSpecPath(s, r.id)) ?? {})?.caps ?? [];   // a typed executor's caps come with its entry (the queue spec's provider)
       if (!rc.some(k => caps.includes(k))) continue;
       if (r.ready || (r.terms.length && r.terms.every(x => CAPACITY_TERM.test(x)))) out.push({ id: r.id, project: path.basename(s), priority: r.priority ?? DEFAULT_PRIORITY, position: r.position });
@@ -851,8 +859,10 @@ export const readCollideHolds = state => readJson(collideHoldsFile(state)) || {}
 const writeHolds = (state, fn) => writeAtomic(collideHoldsFile(state), fn(readCollideHolds(state)));
 /** judge launch spec o now -> null (exempt, no project, policy.collide off) | { me, hits, held, warns, g, cases }. queued: the id of
  *  the queued run the fill judges; tracked: false = no `git ls-files` (the walk: the scopes grade only warns); cache: one gather per walk;
- *  ttlMs: a lane's touched files per unchanged tip (SPEC 4.2 cost: cached per tip; fresh, 8 live lanes cost the start about 700 ms) */
-export function judgeLaunch(o, { queued = null, now = o.now ?? Date.now(), ttlMs = WALK_TOUCH_TTL_MS, tracked = true, cache = null, order = null } = {}) {
+ *  ttlMs: a lane's touched files per unchanged tip (SPEC 4.2 cost: cached per tip; fresh, 8 live lanes cost the start about 700 ms).
+ *  work-order W2: rings = the dry walk's ring releases not recorded (the recorded ones are read from the cases); conflicts = the tick's
+ *  merge-tree answers per tip pair (overlap.json lane_merges: a landing run waits only on a proven conflict, and the door runs no git merge) */
+export function judgeLaunch(o, { queued = null, now = o.now ?? Date.now(), ttlMs = WALK_TOUCH_TTL_MS, tracked = true, cache = null, order = null, rings = {} } = {}) {
   const pf = collideExempt(o) ? null : policySource(o);
   if (!pf || !fs.existsSync(pf)) return null;
   const pj = loadProject(pf), P = collidePolicy(pj.policy);
@@ -864,7 +874,9 @@ export function judgeLaunch(o, { queued = null, now = o.now ?? Date.now(), ttlMs
   const me = briefIntent({ lane: o.lane, brief: o.brief, stage: o.stage ?? null, role: o.role ?? null, kind: o.kind ?? 'worker', critique: o.critique ?? null, now, home,
     worktree: o.worktree ?? null, part_of: o.part_of ?? null, ttlMs, ...(queued ? { state: 'queued', run: queued } : {}) }, g, { repo });
   const cases = casesOf(o.state);   // never cached: a walk's hold opens cases the next row must see
-  const hits = collisions(me, g.intents, { policy: pj.policy?.collide, tracked: g.tracked, items: itemStages(g.itemEvents), rulings: rulingsOf(cases) });
+  const conflicts = readJson(path.join(o.state, 'overlap.json'))?.lane_merges || {}, live = ringReleases(cases).live;
+  const hits = collisions(me, g.intents, { policy: pj.policy?.collide, tracked: g.tracked, items: itemStages(g.itemEvents), rulings: rulingsOf(cases), conflicts,
+    rings: Object.fromEntries([...new Set([...Object.keys(live), ...Object.keys(rings)])].map(r => [r, { ...rings[r], ...live[r] }])) });
   const held = holdsOf(hits, pj.policy?.collide);
   return { me, hits, held, warns: hits.filter(h => !held.includes(h)), g, P, cases };
 }
@@ -909,8 +921,8 @@ export function collideDoor(o) {
     promptText: line && !o.promptText ? `${runPrompt(o)}\n\n${line}` : undefined };
 }
 // the walk's term for queued spec q: the door's judgement with the walk's cache and ttl -> { held: [hits] | null, j }
-function collideTerm(spec, q, cache, now, order) {
-  const j = judgeLaunch(spec, { queued: q.id, now, ttlMs: WALK_TOUCH_TTL_MS, tracked: false, cache, order });
+function collideTerm(spec, q, cache, now, order, rings) {
+  const j = judgeLaunch(spec, { queued: q.id, now, ttlMs: WALK_TOUCH_TTL_MS, tracked: false, cache, order, rings });
   for (const h of j?.held || []) h.col = Object.values(j.cases).find(c => c.state === 'open' && c.data.key === caseKey(h, j.me))?.id;   // the dry walk names the case too
   return j && { held: j.held.length ? j.held : null, j };
 }
@@ -1103,6 +1115,7 @@ export function queueRun(o) {
   o = mergeSpec(withFloor(landingPriority(checkPriority(noCaller({ ...o, budget: o.budget ?? liveBudget(o) })))));   // a re-queue of a spec (no budget kept): the file's; GAP-6: a MERGE's own merge worktree
   duplicateCheck(o);
   busyDoor({ ...o, caller });
+  if (!o.fromQueue) mainFixDoor(o);
   const info = launchable(o);
   if (o.after?.length || o.inputs?.length) {
     try { checkRefs(o.state, o.after, o.inputs); } catch (e) { if (e instanceof AfterError) throw new RunError(e.message); throw e; }
@@ -1112,26 +1125,32 @@ export function queueRun(o) {
   const file = queueSpecPath(o.state, ev.id);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(spec, null, 1));
-  return { run: ev.id, position: queueOf(runsOf(o.state), {}, redPrLanes(o.state)).find(x => x.id === ev.id)?.position ?? null };
+  return { run: ev.id, position: queueOf(runsOf(o.state), {}, fixFacts(o.state)).find(x => x.id === ev.id)?.position ?? null };
 }
 // META-GTP-DAG piece 4: the fill order is priority (P0 first), then FIFO. A run with no priority ranks as P2 - the beads default
 // (Gas Town `bd create`, priorities 0-4, default 2) - so a queue with no priorities keeps exactly the old FIFO order.
 // MERGE-FIRST: land before start - a landing run outranks the other runs of its own priority and of one level above (a P1 MERGE
 // goes before a P0 build, a P0 MERGE before everything), so finished work reaches main before new work takes the slot.
 // pr-fix-first: a run of a lane whose open PR is red (usageguard.mjs isPrFix) ranks the same - it fixes work already on its way to main.
+// work-order W6: a run that fixes a red main (usageguard.mjs fixesMain) has the rank MAIN_FIX_KEY, the one place it is set.
 // An id tie-break reads the number after the last '-' (records.mjs idNum: RUN-a-20 is younger than RUN-a-3).
 export const DEFAULT_PRIORITY = 'P2';
 const rank = r => PRIORITIES.indexOf(PRIORITIES.includes(r.data.priority) ? r.data.priority : DEFAULT_PRIORITY);
-const fillKey = (r, prs) => 2 * rank(r) - (isLandingStage(r.data.stage) || isPrFix(r.data, prs) ? 3 : 0);
-/** the run ids of a home's queue in fill order (work-order W1: the order gatherIntents places queued runs by; pr-fix-first: with the red PRs) */
-export const fillOrder = state => queueOf(runsOf(state), {}, redPrLanes(state)).map(q => q.id);
+// Owner question Q-b-132 ("How far ahead does the fix go?") is not answered: this is its recommended option 1, ahead of everything - a P0
+// landing run is -3, so -4 passes merges and P0 work. Option 2 (ahead of new work, behind the queued merges: a P1 landing run is -1, P0
+// work 0) is -0.5; option 3 (as today: the check-in's priority) is null.
+export const MAIN_FIX_KEY = -4;
+const fillKey = (r, f) => (MAIN_FIX_KEY !== null && fixesMain(r.data, f) ? MAIN_FIX_KEY : 2 * rank(r) - (isLandingStage(r.data.stage) || isPrFix(r.data, f) ? 3 : 0));
+/** the run ids of a home's queue in fill order (work-order W1: the order gatherIntents places queued runs by; pr-fix-first and W6: with the red PRs and main) */
+export const fillOrder = state => queueOf(runsOf(state), {}, fixFacts(state)).map(q => q.id);
 /** The queued runs of a fold's run items in fill order (priority, landing first, then the oldest family first), with their 1-based position in it (pure).
  * pins (crew.mjs lanePins): a pinned lane's row names the dwarf who takes it; no other queued row has a dwarf (it is picked at the start)
- * prs (deliverables.mjs redPrLanes): the lanes whose open PR is red; a row of one carries pr_fix { number, url } */
+ * prs (prcache.mjs fixFacts): the lanes whose open PR is red, a row of one carries pr_fix { number, url }; main's red CI run, a row that
+ * fixes it carries main_fix { run } (work-order W6) */
 export function queueOf(runs, pins = {}, prs = null) {
   const by = Object.fromEntries(runs.map(r => [r.id, r])), since = r => queuedSince(by, r), first = r => idNum(familyOf(by, r)[0]);   // work-order W1: a re-queue keeps its family's place (a same-ms tie: the older family's first id)
   return runs.filter(r => r.kind === 'run' && r.state === 'queued').sort((a, b) => fillKey(a, prs) - fillKey(b, prs) || since(a) - since(b) || first(a) - first(b) || idNum(a.id) - idNum(b.id))
-    .map((r, i) => ({ id: r.id, pr_fix: isPrFix(r.data, prs) ? prs.red[r.data.lane] : null, dwarf: pins[r.data.lane] ?? null, state: r.state, position: i + 1, lane: r.data.lane ?? null, stage: r.data.stage ?? null, kind: r.data.kind ?? null, role: r.data.role ?? null,
+    .map((r, i) => ({ id: r.id, pr_fix: isPrFix(r.data, prs) ? prs.red[r.data.lane] : null, main_fix: fixesMain(r.data, prs) ? { run: prs.main.run } : null, dwarf: pins[r.data.lane] ?? null, state: r.state, position: i + 1, lane: r.data.lane ?? null, stage: r.data.stage ?? null, kind: r.data.kind ?? null, role: r.data.role ?? null,
       executor: r.data.executor ?? null, model: r.data.model ?? null, not_before: r.data.not_before ?? null, requeue_of: r.data.requeue_of ?? null, queued: r.created,
       after: r.data.after ?? [], inputs: r.data.inputs ?? [], priority: r.data.priority ?? null }));
 }
@@ -1257,6 +1276,7 @@ function fillPass(state, now, resources, authProbe) {
     // lane-collide S1b: the walk's collision hold - the case and the holds entry (mergeq's waiters); null = free again (released)
     collideHeld(id, j) { if (j) noteCollideHeld(state, id, j, { door: 'fill' }); else noteCollideFree(state, id, now); },
     skipped: (id, why) => noteSkip(state, id, why, now),
+    again: () => fs.writeFileSync(path.join(state, 'queue.refill'), ''),   // fillQueue's flag: it passes again before it lets go of the lock
   } });
   return started;
 }
@@ -1371,6 +1391,30 @@ function waitingLanding(state, queue, now, ev = () => makeEval(state)) {
   return queue.filter(q => isLandingStage(q.stage) && !(q.not_before && Date.parse(q.not_before) > now) && !(q.after.length && !evalAll(q.after, (E ??= ev())).conds.every(c => c.met))
     && !(isMergeStage(q.stage) && leaderRefusal({ ...(readJson(queueSpecPath(state, q.id)) || {}), now })));
 }
+/**
+ * work-order W2: the rings of the queue - the holds the walk wrote (collide-holds.json) and the unmet after: conditions that name another
+ * lane's run or deliverable, as collide.mjs ringsOf reads them. write: record each release as an automatic `ring` action on the run's cases
+ * for the lanes of the ring (norn collide undo puts the wait back; the walk never releases that wait again). -> { release, ruling: Map
+ * RUN-n -> why, rings: { RUN-n: { lane: COL-n } } (the releases found, for a dry walk that records nothing) }
+ */
+function ringCheck(state, queue, ev, { write = false } = {}) {
+  const H = readCollideHolds(state), edges = [], out = { release: [], ruling: new Map(), rings: {} };
+  if (!queue.some(q => H[q.id]?.holders?.length || q.after.length)) return out;
+  const recs = Object.fromEntries(['run', 'deliverable'].flatMap(k => Object.entries(fold(readEvents(recordsFile(state, k))).items)));
+  for (const q of queue) {
+    for (const holder of H[q.id]?.holders || []) edges.push({ run: q.id, lane: q.lane, holder });
+    if (q.after.length) evalAll(q.after, ev()).conds.forEach((c, i) => { const holder = !c.met && ['run', 'dlv'].includes(q.after[i].kind) ? recs[q.after[i].id]?.data?.lane : null; if (holder) edges.push({ run: q.id, lane: q.lane, holder, hand: true }); });
+  }
+  if (!edges.length) return out;
+  const cases = casesOf(state), { live, kept } = ringReleases(cases), r = ringsOf(edges, queue.map(q => q.id), new Set([...kept, ...Object.entries(live).flatMap(([run, l]) => Object.keys(l).map(x => `${run}>${x}`))]));
+  for (const x of r.ruling) out.ruling.set(x.run, ringWhy(x.cycle));
+  for (const x of r.release) {
+    const why = ringWhy(x.cycle, x.run), cols = (H[x.run]?.cols || []).filter(c => x.holders.includes(cases[c]?.data?.a?.lane));
+    for (const col of cols) { (out.rings[x.run] ??= {})[cases[col].data.a.lane] = col; if (write) caseAction(state, col, 'ring', { args: { run: x.run, lane: cases[col].data.a.lane, cycle: x.cycle }, why }); }
+    if (cols.length) out.release.push(x);
+  }
+  return out;
+}
 function walkQueue(state, { now = Date.now(), act = null, resources = sampleResources, authProbe = probeAuth, fair = true } = {}) {
   const rows = [], blocked = new Map(), pending = [];   // blocked: cap -> the older row that found it full; pending: dry-run starts
   let E = null, R, L, CL, CC, W = null, mine = Infinity, last = null;
@@ -1380,21 +1424,23 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
     mine = Math.min(mine, Math.max(Date.parse(q.queued) || 0, (last ??= lastStart(runsOf(state)))));
     return slotVerdict({ budget: spec.budget, project: me, live: claudeLive(state, staleMs, pending, me, spec.budget), waiting: fair ? (W ??= slotWaiters(state, { now, resources: res, authProbe })) : {}, mine });
   };
-  const prs = redPrLanes(state), queue = queueOf(runsOf(state), {}, prs);   // pr-fix-first: the red PRs, read once per walk
+  const prs = fixFacts(state), queue = queueOf(runsOf(state), {}, prs);   // pr-fix-first and work-order W6: the red PRs and main, read once per walk
   // MERGE-FIRST: the landing runs that hold the merge reserve - queued, and not waiting on a condition or a clock (those may wait for hours);
   // merge-slot: the other projects' waiting ones count too (the cap is machine-wide), read once per walk when a lane row needs them
   const landing = new Set(waitingLanding(state, queue, now, () => (E ??= makeEval(state))).map(q => q.id)), landRows = new Set(queue.filter(q => isLandingStage(q.stage)).map(q => q.id));
+  const ring = ringCheck(state, queue, () => (E ??= makeEval(state)), { write: !!act });   // work-order W2: a ring is broken before the rows are judged
   let OW = null;
   const othersLanding = () => (OW ??= projectStates(state).filter(s => s !== path.resolve(state)).reduce((n, s) => { try { return n + waitingLanding(s, queueOf(runsOf(s)), now).length; } catch { return n; } }, 0));
   for (const q of queue) {
-    const row = { id: q.id, lane: q.lane, stage: q.stage, executor: q.executor, priority: q.priority, position: q.position, ready: false, terms: [] };
+    const row = { id: q.id, lane: q.lane, stage: q.stage, executor: q.executor, priority: q.priority, position: q.position, ready: false, terms: [], ...(q.main_fix ? { main_fix: q.main_fix } : {}) };
     rows.push(row);
     const gone = why => { row.withdraw = why; row.terms.push(`withdraw: ${why}`); act?.withdraw(q.id, why); };
     if (q.after.length) {   // NORN-WATCH S4: an unmet trigger waits without blocking FIFO (like not_before)
       const a = evalAll(q.after, (E ??= makeEval(state)));
       // META-AUTONOMY R1 cause 4: never a silent withdraw - a condition that can no longer be met (after the run family's fills /
       // resumes / re-queues / same lane + stage successors, after.mjs) HOLDS the run as "needs a ruling" for the check-in to repair
-      if (a.gone.length) { const why = `after: ${a.gone.join('; ')}`; row.hold = why; row.terms.push(`needs a ruling: ${why}`); act?.hold?.(q.id, why); continue; }
+      const rw = ring.ruling.get(q.id);   // work-order W2: a ring of hand-written conditions waits for a person, like a condition that cannot be met
+      if (a.gone.length || rw) { const why = a.gone.length ? `after: ${a.gone.join('; ')}` : rw; row.hold = why; row.terms.push(`needs a ruling: ${why}`); act?.hold?.(q.id, why); continue; }
       act?.hold?.(q.id, null);
       for (const c of a.conds) if (!c.met) row.terms.push(`after ${c.cond} unmet`);
     }
@@ -1421,9 +1467,9 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
     { const dw = dwarfWait(spec, staleMs); if (dw) row.terms.push(dw); }   // DWARVES 1.3: a busy pinned dwarf; holds no cap
     { const ct = claimTerm(spec, (CL ??= new Map())); if (ct) { row.terms.push(ct.term); act?.claimHeld?.(q.id, ct); } }   // queue-stall: the claim door's no-network pre-check; holds no cap
     // lane-collide S1b: the collision door's judgement, re-done every pass (level-triggered); a held row names its holder or after (auto)
-    { const ct = collideTerm(spec, q, (CC ??= {}), now, queue.map(x => x.id)); if (ct?.held) { row.terms.push(...ct.held.map(holdTerm)); act?.collideHeld?.(q.id, ct.j); } else if (ct) act?.collideHeld?.(q.id, null); }
+    { const ct = collideTerm(spec, q, (CC ??= {}), now, queue.map(x => x.id), act ? {} : ring.rings); if (ct?.held) { row.terms.push(...ct.held.map(holdTerm)); act?.collideHeld?.(q.id, ct.j); } else if (ct) act?.collideHeld?.(q.id, null); }
     if (row.terms.length) continue;   // the terms above wait without holding a cap for younger runs
-    const reserve = land || isPrFix(q, prs) ? 0 : Math.max(0, Number({ ...FILL_DEFAULTS, ...(spec.policy?.fill || {}) }.merge_reserve) || 0);   // pr-fix-first: a red PR's fix may take a kept slot
+    const reserve = land || isPrFix(q, prs) || q.main_fix ? 0 : Math.max(0, Number({ ...FILL_DEFAULTS, ...(spec.policy?.fill || {}) }.merge_reserve) || 0);   // pr-fix-first, W6: a red PR's or main's fix may take a kept slot
     const full = capFull(spec, staleMs, pending, { reserve, waiting: reserve ? landing.size + othersLanding() : 0 });
     if (full) { row.terms.push(`cap: ${full}`); if (!full.includes('fill.merge_reserve')) for (const k of caps) blocked.set(k, q.id); continue; }   // a reserve refusal holds no cap
     const slot = inMergeSlot(spec, staleMs, pending);   // merge-slot: a merge in the merge slot passes the shares and the CPU gate
@@ -1444,6 +1490,8 @@ function walkQueue(state, { now = Date.now(), act = null, resources = sampleReso
     act.started(q, next);
     landing.delete(q.id);
   }
+  // work-order W2: holds written in this pass that close a ring are broken by the next pass at once (the filler's refill), not the next event
+  if (act && ringCheck(state, queue, () => (E ??= makeEval(state))).release.length) act.again?.();
   return rows;
 }
 

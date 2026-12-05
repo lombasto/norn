@@ -8,7 +8,7 @@ import { renderHome } from './home.mjs';
 import { CONTEXT_SUBS, contextParts } from './insparts.mjs';
 import { SUB_CAP, pickSub } from './subviews.mjs';
 import { GUARD_SUBS } from './guardparts.mjs';
-import { firstDoc } from './docparts.mjs';
+import { firstDoc, DOCS_SUBS } from './docparts.mjs';
 import { esc, fin, plural, chip, pauseAct, fmtTime } from './cells.mjs';
 import { lanesPage, LANES_SUBS } from './pages/lanes.mjs';
 import { runs } from './pages/runs.mjs';
@@ -100,8 +100,10 @@ export async function loadTab(tab, project, get, ctx = {}) {
     return d;
   }
   if (tab === 'docs') {   // META-UX-BUILD S3: the grouped list first; the open file is its own part (a URL pick, else the first file on a wide screen)
-    const limit = ctx.limit || SUB_CAP, d = { ...(await get(`/api/docs?${q}&limit=${limit}`)), limit, picked: !!ctx.doc, line: ctx.docLine ?? null, src: !!ctx.docSrc };
-    d.file = ctx.doc || (ctx.wide ? firstDoc(d) : null);
+    // doc-findings-view H3: the view (&sub=); Rules and Guarantors fetch their part with the list, only Files opens a file
+    const limit = ctx.limit || SUB_CAP, sub = pickSub(DOCS_SUBS, ctx.sub), [l, part] = await Promise.all([get(`/api/docs?${q}&limit=${limit}`), sub === 'files' ? {} : get(`/api/docs?${q}&part=${sub}`)]);
+    const d = { ...l, ...part, sub, limit, picked: !!ctx.doc, line: ctx.docLine ?? null, src: !!ctx.docSrc };
+    d.file = sub !== 'files' ? null : ctx.doc || (ctx.wide ? firstDoc(d) : null);
     const have = d.file ? partsHave(ctx, 'docs', project, d) : null;
     return { ...d, doc: have?.doc ?? null, parts_loading: !!d.file && !have };
   }
@@ -111,9 +113,9 @@ export async function loadTab(tab, project, get, ctx = {}) {
     return { ...v, ...(have || {}), parts_loading: need && !have };
   }
   if (tab === 'ledger') return get(`/api/ledger?${q}${ctx.ledgerN ? `&count=${ctx.ledgerN}` : ''}`);
-  if (tab === 'settings') {   // C6: /api/remote exists only while dash.remote is on (404 = off)
-    const [d, remote, guard] = await Promise.all([get(`/api/settings?${q}`), get('/api/remote').catch(() => null), guardGet(get, q, all)]);
-    return { ...d, remote: remote?.on === true ? remote : null, guard };
+  if (tab === 'settings') {   // C6: /api/remote answers on or off (remote-header S1); the pane reads `on`
+    const [d, remote, guard] = await Promise.all([get(`/api/settings?${q}`), get('/api/remote'), guardGet(get, q, all)]);
+    return { ...d, remote: remote.on ? remote : null, guard };
   }
   // Spend carries the forecast: /api/plan's forecast per project, beside the usage parts; sub = the open drawer view
   if (tab === 'spend') { const [u, pl] = await Promise.all([get(`/api/usage?${q}`), get(`/api/plan?${q}`).catch(() => null)]); return { ...u, forecasts: Object.fromEntries((pl?.parts || []).map(p => [p.project, p.forecast])), sub: ctx.sub ?? null }; }

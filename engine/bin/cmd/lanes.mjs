@@ -2,24 +2,31 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { record, loadState, KINDS, RecordError, holdOf, holdWho, hhmm, laneId } from '../../lib/records.mjs';
+import { record, loadState, KINDS, RecordError, holdOf, holdWho, hhmm, laneId, homeOf } from '../../lib/records.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
 import { loadPlan, formatPlan } from '../../lib/plan.mjs';
-import { readiness, RunRefused, RunError, laneWriter, crewLoad } from '../../lib/runs.mjs';
+import { readiness, RunRefused, RunError, laneWriter, crewLoad, fillQueue, fillWords } from '../../lib/runs.mjs';
 import { withCrew, crewState, readCrew, CrewError } from '../../lib/crew.mjs';
 import { readyWords } from '../../lib/after.mjs';
-import { slopOn } from '../../lib/policy.mjs';
 import { newLane, LaneError } from '../../lib/lanenew.mjs';
 import { renderMergeBrief, shotsMode } from '../../lib/mergebrief.mjs';
-import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdAutoMerge, lastPrUrl } from '../../lib/mergeland.mjs';
+import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdAutoMerge, lastPrUrl, followerPrs } from '../../lib/mergeland.mjs';
+import { tickPaths } from '../../lib/lanepaths.mjs';
+import { waitedMergeCli } from '../../lib/tick.mjs';
+import { metaCli } from '../../lib/checkins.mjs';
+import { readJsonS } from '../../lib/fsnap.mjs';
+import { leaderWhy } from '../../lib/claims.mjs';
+import { fedOf } from '../../lib/claimsref.mjs';
+import { slopOn, syncPolicy } from '../../lib/policy.mjs';
 import { delegateStart, delegateWait, ASK_MAX_S } from '../../lib/delegate.mjs';
 import { askStart, askWait } from '../../lib/ask.mjs';
-import { loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, doneTipOf, verdictOf, verdictHold } from '../../lib/deliverables.mjs';
+import { loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, verdictHold } from '../../lib/deliverables.mjs';
+import { doneTipOf, verdictOf } from '../../lib/dlvmerge.mjs';
 import { readPrs } from '../../lib/prcache.mjs';
-import { tickLanes } from '../../lib/lifecycle.mjs';
-import { laneWorld, lanesState } from '../../lib/lanestate.mjs';
+import { tickLanes, lanePolicy } from '../../lib/lifecycle.mjs';
+import { laneWorld, lanesState, lanePathsFile } from '../../lib/lanestate.mjs';
 import { makeGit } from '../../lib/dlvgit.mjs';
-import { mergeQueue, formatMq, updatePass, mergeqRun, mqSummary, setBatching } from '../../lib/mergeq.mjs';
+import { mergeQueue, formatMq, updatePass, mergeqRun, mqSummary, setBatching, tickMergeq, mergeqOn } from '../../lib/mergeq.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { findingLine } from '../../lib/slop/host.mjs';
@@ -200,6 +207,9 @@ export function deliverablesCmd(argv, env, out, err) {
     const [sub, id, ...more] = pos;
     if (more.length) throw new RunError(`unexpected ${more[0]}`);
     const by = flags.as || env.META_ROLE;
+    // RM-a-136: a park, refuse or drop is a deliverable nothing lands at its tip: a run held land-first on it (collide.mjs landWait) is judged
+    // again in this fill, not when the next supervisor exit or tick fills (up to the whole land_wait_min)
+    const refill = () => { for (const q of fillQueue(state)) out(fillWords(q)); };
     if (!sub) {
       const v = deliverablesView({ stateDir: state, project });
       // --resolve (META-DLV-R2): the rows a check-in may dispatch a resolve run for - flagged, not native, open, none live
@@ -223,6 +233,7 @@ export function deliverablesCmd(argv, env, out, err) {
       if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
       const e = record(state, { kind: 'deliverable', ev: sub, id, by, data: sub === 'park' ? { why: flags.why } : {} }, { views: false });
       out(`${e.id} ${sub === 'park' ? 'parked' : 'open'}`);
+      if (sub === 'park') refill();
       return 0;
     }
     // hand-landing H1b (DIAG G1 option A; Bors r+ / r-): the controller's verdict at the tip its last DONE left - refuse keeps that tip off
@@ -246,6 +257,7 @@ export function deliverablesCmd(argv, env, out, err) {
         const h = holdAutoMerge(state, { dlv: id, url, gh: makeGh(), why: verdictHold({ id, done_tip: tip, verdict: verdictOf(loadDeliverables(state)[id]) }).why });
         out(`${url}: auto-merge off - ${h.why}`);
       }
+      if (sub === 'refuse') refill();
       return 0;
     }
     if (sub === 'drop') {   // RM-b-69: the owner does not want the work on main - terminal, ended NOT landed, never asked or merged again
@@ -253,6 +265,7 @@ export function deliverablesCmd(argv, env, out, err) {
       if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
       const e = record(state, { kind: 'deliverable', ev: 'drop', id, by, data: { why: flags.why } }, { views: false });
       out(`${e.id} dropped`);
+      refill();
       return 0;
     }
     if (sub === 'revert') {   // road-hardening S1: its merge was reverted on main (git ancestry cannot show it): a person's ruling, the commit checked
@@ -300,7 +313,7 @@ export function deliverablesCmd(argv, env, out, err) {
       const ls = tickLanes(state, { project, dry });
       for (const x of ls) out(x.act === 'unarchive' ? `${x.id} reopened - ${x.why}` : x.refused ? `${x.id} (${x.rule}) not archived: ${x.refused}` : `${x.id} archived (${x.rule}${dry ? '' : `; worktree ${x.worktree}${x.at_risk ? ', at risk: ' + x.at_risk : ''}`}) - ${x.why}`);
       // another home's lane whose work is on main by what this machine holds reads so in its state (lanestate.mjs away: landed there, or its branch on main - the Old group)
-      const away = lanesState(laneWorld(state)).filter(s => s.state === 'away' && s.group === 'old');
+      const away = lanesState(laneWorld(state, { policy: lanePolicy(project.policy) })).filter(s => s.state === 'away' && s.group === 'old');
       for (const s of away) out(`L:${s.lane} (home ${s.home}: read-only here - for home ${s.home}) ${s.reason}`);
       out(`${dry ? 'DRY RUN - nothing written: ' : ''}${done.length} deliverable change(s), ${qs.length} question(s) withdrawn, ${ls.filter(x => !x.refused && x.act !== 'unarchive').length} lane(s) archived, ${ls.filter(x => x.act === 'unarchive').length} reopened${ls.some(x => x.refused) ? `, ${ls.filter(x => x.refused).length} refused` : ''}${away.length ? `; ${away.length} other-home lane(s) listed` : ''}`);
       return 0;
@@ -324,14 +337,15 @@ export function deliverablesCmd(argv, env, out, err) {
 }
 
 // ---------- META-OOTB F-1: norn lane new <name> [--task "<text>"] (the lane + its worktree / branch; with a task the owner directive + brief) ----------
-export const LANE_USAGE = 'norn lane new <name> [--task "<what the lane should do>"] [--as owner|controller|checkin] --project <project.json>    (creates the LANE record, its worktree on branch norn/<name>; --task also records an owner directive and writes the lane\'s first brief)';
+const LANE_LAND_USAGE = 'norn lane land <name> --project <project.json> [--state <dir>]    (work-order W5: the supervisor runs it, detached, after a DONE end - the tick\'s path to main for that lane now: its push, then its PR step)';
+export const LANE_USAGE = 'norn lane new <name> [--task "<what the lane should do>"] [--as owner|controller|checkin] --project <project.json>    (creates the LANE record, its worktree on branch norn/<name>; --task also records an owner directive and writes the lane\'s first brief)\n       ' + LANE_LAND_USAGE;
 
 export const LANE_HOLD_USAGE = 'norn lane claim <name> [--min 30] [--why W] | norn lane release <name> [--why W]    [--as controller|owner] (--project <project.json> | --state <dir>)    (META-CONTROLLER C4: a hold - check-ins skip the lane until it expires or is released; their writes on it exit 5)';
 
-const LANE_FLAGS = { new: ['task', 'project', 'as'], claim: ['project', 'state', 'as', 'min', 'why', 'via'], release: ['project', 'state', 'as', 'why', 'via'] };
+const LANE_FLAGS = { new: ['task', 'project', 'as'], claim: ['project', 'state', 'as', 'min', 'why', 'via'], release: ['project', 'state', 'as', 'why', 'via'], land: ['project', 'state'] };
 
 export function laneCmd(argv, env, out, err) {
-  const [sub, ...rest] = argv, f = {}, pos = [], allowed = LANE_FLAGS[sub] || LANE_FLAGS.new, usage = LANE_FLAGS[sub] && sub !== 'new' ? LANE_HOLD_USAGE : LANE_USAGE;
+  const [sub, ...rest] = argv, f = {}, pos = [], allowed = LANE_FLAGS[sub] || LANE_FLAGS.new, usage = ['claim', 'release'].includes(sub) ? LANE_HOLD_USAGE : LANE_USAGE;
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i];
     if (!a.startsWith('--')) { pos.push(a); continue; }
@@ -339,6 +353,7 @@ export function laneCmd(argv, env, out, err) {
     f[a.slice(2)] = rest[++i];
   }
   if (sub === 'claim' || sub === 'release') return laneHold(sub, pos, f, env, out, err);
+  if (sub === 'land') return laneLandCmd(pos, f, env, out, err);
   if (sub !== 'new' || pos.length !== 1) return fail(err, sub !== 'new' ? (sub ? `unknown lane subcommand ${sub}` : 'missing subcommand') : 'lane new needs one lane name', LANE_USAGE);
   const pf = f.project || env.META_PROJECT;
   if (!pf) return fail(err, 'no project: pass --project <project.json>', LANE_USAGE);
@@ -353,6 +368,39 @@ export function laneCmd(argv, env, out, err) {
     return 0;
   } catch (e) {
     if (e instanceof LaneError || e instanceof ConfigError || e instanceof RecordError) { err('error: ' + e.message); return e.code || 2; }
+    throw e;
+  }
+}
+
+// work-order W5 (PLAN 5.2 piece 2, RM-a-113): the run's end takes its work to main. DONE -> PR took a median 16.8 min, all of it Norn
+// waiting for its own ticks (the push in one tick's paths phase, the PR in a later tick's merge queue pass). After a DONE end the supervisor
+// starts this, detached, for the run's lane; it runs the tick's own steps for that one lane, so nothing has a second copy: tickPaths (the
+// push; a MERGE stage where no merge queue lands), then - the lane's row says its open deliverable is pushed - the PR: the merge queue pass
+// (tickMergeq; its landing opens the PR and asks for auto-merge) on a home that leads or is not synced, followerPrs on a home that only opens
+// PRs (as the tick: merge queue projects only). The tick keeps calling them all: the sweep for what an end missed.
+/** landLane(p, state, { lane, leader (claimsPass's { leader, why } | null = not synced), git, gh, door, cli, spawnMergeq, now }) -> [lines] */
+export function landLane(p, state, { lane, leader = null, git, gh, door, cli = null, spawnMergeq, now = Date.now() } = {}) {
+  const lines = tickPaths(state, { project: p, lane, now, cli, ...(git ? { git } : {}) }).map(x => `path to main ${x.id}: ${x.act} - ${x.note}`);
+  if (readJsonS(lanePathsFile(state))?.paths?.[lane]?.state !== 'pr' || !mergeqOn(p)) return lines;
+  if (leader && !leader.leader) return [...lines, ...followerPrs(p, state, { lane, ...(git ? { git } : {}), ...(gh ? { gh } : {}), ...(door !== undefined ? { door } : {}) }).map(x => `${x.lane}: ${prLine(x)}`)];
+  const m = tickMergeq(p, state, { metaCmd: NORN_BIN, spawnFn: spawnMergeq, leader });
+  return m ? [...lines, m] : lines;
+}
+function laneLandCmd(pos, f, env, out, err) {
+  if (pos.length !== 1) return fail(err, 'lane land needs one lane name', LANE_USAGE);
+  try {
+    const pf = namedProject(f, env);
+    if (!pf) return fail(err, 'no project: pass --project <project.json>', LANE_USAGE);
+    const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json'), p = loadProject(pf), state = f.state || p.state;
+    // the merge leader as claimsPass reads it, local only (runs.mjs leaderRefusal): a synced home that does not lead only opens PRs
+    const fed = homeOf(state) ? fedOf(ledgerConfig(fs.existsSync(mf) ? loadMachine(mf, { meta: root }) : null, { metaRoot: root, machineFile: mf })) : null;
+    const why = fed ? leaderWhy(state, fed, { project: path.basename(path.resolve(state)), pol: syncPolicy(p.policy) }) : null;
+    const lines = landLane({ ...p, state }, state, { lane: pos[0], leader: fed ? { leader: !why, why } : null, cli: waitedMergeCli(state, metaCli(NORN_BIN)) });   // the tick's cli
+    for (const l of lines) out(l);
+    if (!lines.length) out(`lane ${pos[0]}: nothing on its path to main`);
+    return 0;
+  } catch (e) {
+    if (e instanceof ConfigError || e instanceof RecordError) { err('error: ' + e.message); return e.code || 2; }
     throw e;
   }
 }

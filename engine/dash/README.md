@@ -21,19 +21,42 @@ refreshes the strip only, a record refetches the open page only when the page re
 
 `/api/strip` also carries `headcount`, the one count of the agents at work (`engine/lib/headcount.mjs`, pure; the server reads what
 it counts over, `headcountOf`): `norn` = this home over every registered project, whatever the page shows (workers / merge / Codex
-n of cap, own-account executors, queued, held, one row per project with its pause mode or `null`), `homes` = each other home from its read-only run copy with
-its heartbeat (`polled_at`), the last fetch, `stale` (heartbeat older than `policy.sync.heartbeat_min`, or the fetch failed) and its
-published caps, `unsynced` = the projects with no `home.json`, `outside` = the sessions Norn did not start, as
+n of cap, own-account executors, queued, held, one row per project with its pause mode or `null`), `me` = this home's id and name (`null`
+when nothing is synced), `homes` = each other home from its read-only run copy with
+its heartbeat (`polled_at`), the last fetch, `stale` (heartbeat older than `policy.sync.heartbeat_min`, or the fetch failed), its
+machine caps (the newest of its published `caps.json`) and `by_project`: per synced project its running and queued counts, its `max`
+(that project's published ceiling, else that home's machine cap; `null` when it published no caps for it) and `runs`, its lanes at work
+(lane, stage, state, start; running first), `unsynced` = the projects with no `home.json`, `outside` = the sessions Norn did not start, as
 `{ claude, codex, at }` or `{ unknown: '<why>', at }` (never a bare `null`). A number that is not known is `null` with its reason.
 It is the header's one source: the old `pool` and `running.share` fields are gone (header-agents S6).
 
+`/api/strip` also carries `reach`, phone access's state (`{ state, tone, words, at }`, remote-header S1): `engine/lib/reach.mjs`
+`reachOf` folds one sample - `tailscale status --json` and `tailscale serve status --json` (execFile, side by side), machine.json
+`dash.remote`, the paired devices and one self-probe of the address - into one of twelve states (off, Funnel on, not installed, not
+running, signed out, Serve off, Serve elsewhere, Norn refuses, no answer, no device paired, no device online, ok). A strip request that
+finds the sample older than 60 s starts the next in the background and answers with the last one: no page open, no `tailscale` call.
+`GET /api/remote` answers on or off (`{ on: false, reach }` off); `?fresh=1` waits for a fresh sample (8 s at most, one younger than
+5 s reused) and carries the chain (each link a tick or a cross with its fix) and the devices. Read-only; the sampler is off in a test
+unless `META_TAILSCALE` names a fake.
+
 ## What you see (from records, runs, heartbeats and transcripts - never from an LLM; re-renders on change via `/api/stream`, no timer)
+- Header: the phone-access icon right before the cog (`shell.mjs` `renderReach`: a phone with the state's dot - a disc, a
+  triangle or a square with !, none when off; its title the state's words); a tap opens `#reach-pop` (`renderReachPop`, drawing
+  `pages/settings.mjs` `reachPanel`): the state, the address, the chain with the fix on each cross, your devices (online or last seen),
+  Check again, Pair a device. At <= 700 px the header's gap is 6 px and the title gives up its tail, so the pair stays on the first row.
 - Header: the Workers box (`widgets.mjs` `workersBox` / `workersList` / `listKey`, drawn from `headcount`): its totals line
   (`Total`: workers in use of the machine cap with a slot meter, merge, Codex, queue, every project), the combobox row that is the
   project picker (the picked project's mark - running, idle or paused - its workers as n/max with one cell per slot, also `0/8`: its
   own max, else the machine cap, with neither the bare count; the same on every row of the open list; `max` at its ceiling, merge, Codex, queue; or
-  `Total` = all projects) and home b as a chip on its top edge (the first other home by id); open, one row per project in the
-  picker's order, Total, one row per other home and what they cover, a foot line (`3 queued are held: hemline is paused · outside
+  `Total` = all projects). Beside them, when another home is synced, the synced sessions (`syncedArea`, header-agents S8): a sync mark
+  and `Synced sessions` (with the count), then a line for each of the two first homes - running first (the busiest first), then stale,
+  then idle - with its mark, name, the n/max of its busiest project (that project's max there, else that home's machine cap; the bare
+  count when it published no caps), the project and its lane at work (`idle` when none), the age of its numbers (amber with a `stale` tag
+  when stale); the other homes are `+n more`, amber with `n stale` when a hidden one is stale. Then the totals line is named after this
+  home instead of `Total`. Below 1280 px the area folds to the sync mark and the count (amber when a home is stale) on the box's top edge;
+  on a phone it leaves the closed box. Open, one row
+  per project in the picker's order, Total, the synced sessions (every other home, a row each with a row per synced project under it:
+  its n/max and its lanes at work, and what they cover), a foot line (`3 queued are held: hemline is paused · outside
   Norn: Claude 2, Codex 0 at 18:07`, or why the outside sessions are not known), `+ Add a project`, `Capacity settings`. Each
   project row's tooltip gives its split by kind and why its queue waits (held by a pause, at its max, the pool full, a reserve kept
   for another project; `widgets.mjs` `waitWhy`), Total's the whole computer with the own-account executors by name and cap; on a
@@ -76,7 +99,14 @@ It is the header's one source: the old `pool` and `running.share` fields are gon
   dropped; "waits for review" and "unknown" are words only. The shapes differ without colour. The ended line under pace reads why it
   ended · reviewed by which refs (or waits for review) · what followed (its run id opens that run); the drawer's Result adds own
   commits, branch, worktree and the facts' age past 20 min. An ended run that is dirty, lost or off main counts under "need a look"
-  and stays listed whatever the window (at most 50, oldest first, then "n more"). Lanes shows the same shapes beside the lane's one line
+  and stays listed whatever the window (at most 50, oldest first, then "n more").
+- Every status a run has (runs-look S1, DIR-a-112): `runShowsOf` is the run's statuses, its primary (running, queued, finished, failed)
+  first and "need a look" after it when it needs one (`lookOf`: a stalled or slow pace, a usage alarm, a dirty / lost / off-main
+  closure). The row's state cell stacks both chips, each state chip counts every run that carries it, and the filter matches any of
+  them. The drawer's Summary opens with "Needs a look": one card per reason - measured, compared with, may be fine, fixes, You can
+  (`progress.mjs` `alarmWords` and `paceLook`, `runs.mjs` `closureLook`). A tool-spam card adds the breakdown its GRD keeps (by tool,
+  the commands, the files read, the largest results by call number) and its stage peers' median tool share; that detail is measured in
+  the tick's guard scan (`guard.mjs`), so a page request never parses a transcript. Lanes shows the same shapes beside the lane's one line
   (lanestate.mjs laneState, joined by the server as the row's `st` and `line`: what the lane is doing, why, and who moves it next), but
   from the state's facts, never from a run's closure: the row's `said` is `st.facts` as it prints them (`{ key, tone, words, track }`), a
   work or delivery fact is a work cell with the mark of its tone (`cells.mjs` `factCell`: green = on main or no commit, blue = on its

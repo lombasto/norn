@@ -13,6 +13,7 @@ import { repeats, onceTracked } from '../engine/lib/rules.mjs';
 import { SEVERITIES, TIERS } from '../engine/lib/advisory.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { board } from '../engine/dash/widgets.mjs';
+import { rulesPart, docsList } from '../engine/dash/docparts.mjs';
 import { record } from '../engine/lib/records.mjs';
 
 after(cleanTmp);
@@ -102,9 +103,7 @@ test('hole 4 asks git history: a path once tracked and deleted is gone (medium);
   assert.ok(nf, 'the never-tracked path is its own kind');
   assert.equal(nf.severity, 'low', 'lower than gone: it never warns');
   assert.match(nf.why, /QUIET/);
-  const html = ['role', 'file', 'growing', 'checkins', 'checks'].map(sub => renderTab('context', { ...v, sub, limit: 1000 }, {})).join('');
-  assert.match(html, /path not found \(a runtime file or a typo\)/, 'its own label on the ladder');
-  assert.match(html, /points at code that is gone/);
+  // doc-findings-view H3: the ladder that labelled them is gone; they are Slop rows and the reader's findings on their file
 });
 
 test('onceTracked: a file that lived only on a merged-in side branch counts (full history, not the simplified one); a never-tracked path does not', () => {
@@ -152,15 +151,16 @@ test('retired: a rule gone from the files since the last remembered scan', () =>
   assert.ok(gone.retired_at);
 });
 
-test('the ladder: rules as columns by state, each card home / enforcement / last fired, a click opens the source line; chips on the rows', () => {
+// doc-findings-view H3: the ladder left Context; Docs > Rules shows every rule once, its home a chip that opens the reader at the line
+test('Docs > Rules: every rule once, its home opens the reader at its line; the checks page keeps the said-again cards; chips on the rows', () => {
   const f = fx(), v = view(f), html = ['role', 'file', 'growing', 'checkins', 'checks'].map(sub => renderTab('context', { ...v, sub, limit: 1000 }, {})).join('');
-  assert.match(html, /id="ins-ladder"/);
-  for (const col of ['prose only', 'repeated', 'enforced', 'retired']) assert.match(html, new RegExp(`class="wbcol[^"]*"[^>]*>\\s*<h4>${col}`, 'i'));
-  const uv = v.rules.rules.find(r => r.text.includes('uv sync'));
-  assert.match(html, new RegExp(`data-ins="${uv.home.row}" data-line="3"`));
-  assert.match(html, /last fired: unknown/);
-  assert.match(html, /fired 2026-11-13/);
+  assert.doesNotMatch(html, /id="ins-ladder"/, 'no ladder on Context');
   assert.match(html, /id="ins-repeats"[\s\S]*3 times[\s\S]*data-act="adv-approve"/);
+  const P = rulesPart(v);
+  assert.equal(P.n, v.rules.rules.filter(r => r.state !== 'retired').length); assert.equal(new Set(P.rules.map(r => r.id)).size, P.rules.length, 'each rule once');
+  const uv = v.rules.rules.find(r => r.text.includes('uv sync'));
+  const docs = renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: P }, {});
+  assert.match(docs, new RegExp(`data-goins="${uv.home.row}" data-goline="3"`), 'the home chip opens the reader at the line');
   const agents = v.rows.find(r => /AGENTS\.md$/.test(r.path));
   assert.ok(agents.rules.total >= 7 && agents.rules.prose >= 1);
   assert.match(html, new RegExp(`id="ins-row-${agents.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?${agents.rules.total} rules`));
@@ -178,4 +178,84 @@ test('L-19: a corrupt rules.json throws and is not written back (the retired lis
   fs.writeFileSync(file, '{ torn');
   assert.throws(() => view(f, { remember: true }), SyntaxError);
   assert.equal(fs.readFileSync(file, 'utf8'), '{ torn', 'never overwritten after a failed read');
+});
+
+// doc-findings-view H1: the ledger reads the register (PLAN-HOMES s.2): a rule is a row or an unregistered line; drift as advisories with places
+function withRegister(rows, extra = '') {
+  const f = fx();
+  w(path.join(f.repo, 'AGENTS.md'), fs.readFileSync(path.join(f.repo, 'AGENTS.md'), 'utf8') + extra);
+  w(path.join(f.repo, 'tests', 'CLAUDE.md'), '# Tests\n\n- Never sleep in a test helper; wait on the event.\n');
+  git(f.repo, 'add', '-A'); git(f.repo, 'commit', '-qm', 'more rules');
+  w(path.join(f.p.project_dir, 'rules', 'slop', 'register.json'), JSON.stringify({ sources: { repo: ['AGENTS.md', '**/CLAUDE.md'], project: [] }, prose: {}, rows }));
+  return f;
+}
+const ROWS = [
+  { id: 'D-lean', source: 'AGENTS.md', text: 'You must keep `tests/lean.test.mjs` green before a merge.', class: 'mechanical', guarantor: { kind: 'test', ids: ['tests/lean.test.mjs'] } },
+  { id: 'D-direct', source: 'AGENTS.md', text: 'Tests go through norn tests run, one file at a time.', class: 'mechanical', guarantor: { kind: 'hook', ids: ['H-tests-direct'] } },
+  { id: 'D-why', source: 'AGENTS.md', text: 'Always say which test failed and why.', class: 'voice' },
+  { id: 'D-sleep', source: 'AGENTS.md', text: 'Never sleep in a test helper; wait on the event.', class: 'mechanical', guarantor: { kind: 'slop', ids: ['K999'] } },
+  { id: 'D-uv', source: 'AGENTS.md', text: 'Never run `uv sync` in the main tree.', class: 'unchecked' },
+];
+const EXTRA = '- Tests go through norn tests run, one file at a time.\n- Always say which test broke and why.\n';
+
+test('H1 the ledger reads the register: a row is a rule (its id; one with no must / never word too); a row naming H-tests-direct reads enforced; an unregistered line', () => {
+  const f = withRegister(ROWS, EXTRA), L = view(f).rules, at = id => L.rules.find(r => r.id === id);
+  const lean = at('D-lean');
+  assert.equal(lean.state, 'enforced', 'its test guarantor is a tracked test file: on');
+  assert.deepEqual([lean.enforcement.kind, lean.enforcement.target, lean.enforcement.guarantor], ['test', 'tests/lean.test.mjs', true]);
+  assert.match(lean.home.path, /AGENTS\.md$/);
+  const direct = at('D-direct');
+  assert.ok(direct, 'a row with no must / never word is a rule all the same');
+  assert.equal(direct.state, 'enforced', 'H-tests-direct is on under the default policy.tests');
+  assert.equal(direct.enforcement.kind, 'hook');
+  assert.equal(direct.home.line, 10);
+  assert.equal(at('D-why').state, 'prose', 'no guarantor: not enforced');
+  const uv = at('D-uv');
+  assert.equal(uv.state, 'prose', 'a row is enforced only by its guarantor');
+  assert.equal(uv.found.kind, 'deny', 'the scan\'s own find is kept beside it');
+  // an unregistered line: a must / never line no row covers keeps its R- id and its found enforcement, marked unregistered
+  const slop = L.rules.find(r => r.text.includes('slop check'));
+  assert.match(slop.id, /^R-[0-9a-f]{8}$/);
+  assert.equal(slop.unregistered, true);
+  assert.equal(slop.enforcement.kind, 'gate');
+  const un = L.advisories.filter(a => a.key === 'rule-unregistered');
+  assert.ok(un.some(a => /slop check before a merge/.test(a.why) && /AGENTS\.md$/.test(a.places[0].file) && a.places[0].line === 8), 'a source sentence with no row is a finding with its place');
+  assert.ok(!un.some(a => /lean\.test/.test(a.why)), 'a covered sentence is none');
+  const found = L.advisories.find(a => a.key === 'guarantor-found');
+  assert.match(found?.why || '', /^D-uv names no guarantor, but the scan finds deny/, 'the scan finds a deny rule the row does not name');
+  assert.deepEqual(found.places.map(p => p.note), ['rule', 'row']);
+  assert.match(found.places[1].file, /rules\/slop\/register\.json$/);
+});
+
+test('H1 drift: a moved sentence is followed (no finding), an edited one is row-rotten with the drafted quote, an id that resolves to nothing is guarantor-gone', () => {
+  const f = withRegister(ROWS, EXTRA), L = view(f).rules, keys = k => L.advisories.filter(a => a.key === k);
+  const sleep = L.rules.find(r => r.id === 'D-sleep');
+  assert.match(sleep.home.path, /tests\/CLAUDE\.md$/, 'the moved sentence is followed to its new file');
+  assert.ok(!keys('row-rotten').some(a => /^D-sleep/.test(a.why)));
+  assert.ok(!keys('rule-unregistered').some(a => /sleep in a test helper/.test(a.why)), 'the moved sentence is its row\'s, not unregistered');
+  const rot = keys('row-rotten');
+  assert.deepEqual(rot.map(a => a.why.split(':')[0]), ['D-why']);
+  assert.equal(rot[0].fix.tier, 'tap');
+  assert.deepEqual(JSON.parse(rot[0].fix.patch), { id: 'D-why', text: 'Always say which test broke and why.' });
+  assert.equal(rot[0].places[1].line, 11);
+  const gone = keys('guarantor-gone');
+  assert.deepEqual(gone.map(a => a.why), ['D-sleep names its slop guarantor K999, which resolves to nothing']);
+  assert.ok(gone[0].places[0].line > 0, 'the row\'s line in register.json');
+});
+
+test('H1: a rule whose id became its row\'s id is not retired', () => {
+  const f = withRegister([], EXTRA);
+  view(f, { remember: true });
+  w(path.join(f.p.project_dir, 'rules', 'slop', 'register.json'), JSON.stringify({ sources: { repo: ['AGENTS.md'], project: [] }, prose: {}, rows: [ROWS[4]] }));
+  const L = view(f, { remember: true }).rules;
+  assert.ok(L.rules.some(r => r.id === 'D-uv' && r.state !== 'retired'));
+  assert.ok(!L.rules.some(r => r.state === 'retired' && r.text.includes('uv sync')), 'the R- id of the same line is not retired');
+});
+
+test('H1: a register of the old form is a finding naming norn migrate --register; the ledger still shows every rule unregistered', () => {
+  const f = withRegister([{ id: 'D-old', source: 'AGENTS.md', text: 'Never run `uv sync` in the main tree.', class: 'mechanical', home: 'hook' }]), L = view(f).rules;
+  const a = L.advisories.find(x => x.key === 'register-unreadable');
+  assert.match(a?.why || '', /D-old: the old form .*norn migrate --register/);
+  assert.ok(!L.rules.some(r => r.id === 'D-old'), 'no fallback read of the old row');
+  assert.equal(L.rules.find(r => r.text.includes('uv sync')).enforcement.kind, 'deny');
 });

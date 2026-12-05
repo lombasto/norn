@@ -11,6 +11,9 @@ import { NID } from './nid.mjs';
 import { boundedSync } from './bounded.mjs';
 import { parseReady } from './ready.mjs';
 import { readScope, ahead, caseKey, pairKey, foldLine } from './collide.mjs';
+import { wontLand } from './dlvmerge.mjs';
+import { fixesMain } from './usageguard.mjs';
+import { mainRed } from './prcache.mjs';
 import { gitOut, gitDirs, shaOf, mergeBase, diffNames, countOf, isAncestorOf, worktreeFacts, lines, memo } from './gitfacts.mjs';
 
 const have = p => !!p && fs.existsSync(p);
@@ -33,14 +36,19 @@ export function laneItems(events, links) {
 }
 const itemEvents = state => readEvents(recordsFile(state, 'item'));
 /** the work claim of a launch: branch + touched from its worktree (merge-base with origin/main), scope = the path tokens of its brief's
- *  Scope: line (readScope paths; none of them, or no line = the whole repo; `Scope: none` = none: true, no path), items = the open roadmap items linking its lane (this home's roadmap until S1d merges the others).
+ *  Scope: line (readScope paths; no line = the whole repo; `Scope: none`, or words with no path token = none: true, no path), items = the open roadmap items linking its lane (this home's roadmap until S1d merges the others).
  *  ttlMs: touched may be up to ttlMs old for an unchanged HEAD (the queue walk's pre-check; a start reads it fresh) */
 export function workOf(o, home, project, { ttlMs = 0 } = {}) {
   const f = worktreeFacts(o.worktree, { ttlMs, commits: false }), br = f?.branch, touched = f?.touched ?? [];
-  let s = { paths: [], none: false };
-  try { s = readScope(parseReady(fs.readFileSync(o.brief, 'utf8')).scope); } catch { /* no brief file: the whole repo */ }
+  let words = [], s = { paths: [], none: false };
+  try { words = parseReady(fs.readFileSync(o.brief, 'utf8')).scope; s = readScope(words); } catch { /* no brief file: the whole repo */ }
+  // RM-a-109: a Scope line of prose alone ("(notes and evidence only)") read as the whole repo and held every run of another home; it
+  // declares a line, so it claims its touched files only, like none, and says so for the hold's reader. No guess of paths from the prose.
+  // Decided here, not in readScope: the territory judge keeps reading such a line as UNREADABLE (scope null), not as "writes nothing"
+  const prose = !s.none && words.length > 0 && !s.paths.length;
   const items = laneItems(itemEvents(o.state), [`lane:${home}/${o.lane}`, `lane:${o.lane}`]);
-  return { project, home, lane: o.lane, branch: br && br !== 'HEAD' ? br : null, items, scope: s.paths, ...(s.none ? { none: true } : {}), touched, run: o.resumeOf ?? null };
+  return { project, home, lane: o.lane, branch: br && br !== 'HEAD' ? br : null, items, scope: s.paths, ...(s.none || prose ? { none: true } : {}),
+    ...(prose ? { scope_why: 'Scope line names no path: touched files only' } : {}), touched, run: o.resumeOf ?? null };
 }
 
 // ---------- the intent of a brief ----------
@@ -145,14 +153,15 @@ export function gatherIntents({ state, repo, main = 'main', remote = 'origin', n
   const mine = x => !home || homeOfId(x.id, home) === home;
   const all = Object.values(runs).filter(r => r.kind === 'run' && r.data?.lane && mine(r)).sort((a, b) => idNum(a.id) - idNum(b.id));
   for (const r of all) if (LIVE[r.state]) out.push(intentOf(r, LIVE[r.state]));
-  // an open deliverable not on main: the lane's DONE work, its own intent beside the lane's queued stages (a running run on its branch carries its DLV id)
+  // an open deliverable not on main: the lane's DONE work, its own intent beside the lane's queued stages (a running run on its branch carries its DLV id);
+  // wont_land (RM-a-136): parked or refused at its done tip, nothing lands it, so collide.mjs's land-first wait holds no run for it
   for (const x of Object.values(dlvs).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state) && x.data?.lane && mine(x))) {
     const h = [...(x.history || [])].reverse().find(e => ['merged', 'done', 'create'].includes(e.ev)), d = x.data, tip = x.history?.filter(e => e.data?.tip).at(-1)?.data.tip ?? d.tip;
     if (h?.ev === 'merged' || (ref && onMain(repo, tip, ref))) continue;
     const live = out.find(y => y.lane === d.lane && y.state === 'running' && (!d.branch || !y.branch || y.branch === d.branch));
     if (live) { live.dlv ??= x.id; continue; }
     const r = runs[d.run], base = r ? intentOf(r, 'unlanded') : { lane: d.lane, run: null, stage: null, since: 0, family: [], role: 'work', items: itemsOf(d.lane, null), part_of: null, scope: null, exclusive: [], stacked_on: [], names: {} };
-    out.push({ ...base, state: 'unlanded', since: Date.parse(d.done_utc ?? '') || base.since, dlv: x.id, branch: d.branch ?? null, tip, ...(ref ? tipFacts(repo, tip, ref) : { touched: [], commits: 0 }) });
+    out.push({ ...base, state: 'unlanded', since: Date.parse(d.done_utc ?? '') || base.since, dlv: x.id, wont_land: wontLand(x), branch: d.branch ?? null, tip, ...(ref ? tipFacts(repo, tip, ref) : { touched: [], commits: 0 }) });
   }
   // a lane branch ahead of main whose last run ended within recent_days (paused work with commits)
   // - not a lane whose deliverable merged after that run ended: its branch is landed work (a worker's own-branch merge left it "ahead")
@@ -166,7 +175,9 @@ export function gatherIntents({ state, repo, main = 'main', remote = 'origin', n
     if (g?.commits) out.push({ ...intentOf(r, 'unlanded'), ...g, since: endOf(r) });
   }
   if (ref) stackPairs(repo, out, ref);
-  return { intents: out, runs, dlvs, ref, tracked: ref && tracked ? lines(gitOut(repo, ['ls-files'])) : null, itemEvents: ev, places };
+  const red = mainRed(state);   // work-order W6: the fix lane's work while main is red is ahead of every intent (collide.mjs ahead)
+  for (const x of out) if (fixesMain(x, { main: red })) x.fixes_main = true;
+  return { intents: out, runs, dlvs, ref, tracked: ref && tracked ? lines(gitOut(repo, ['ls-files'])) : null, itemEvents: ev, places, red };
 }
 
 /** the intent of a run that would start now: lane L, brief F (its worktree = the one given, else the lane's newest run's, when it is still
@@ -180,6 +191,7 @@ export function briefIntent({ lane, brief, item = null, stage = null, role = nul
   const me = { lane, run, stage, state, since: q ? queuedSince(g.runs, q) : since, family: q ? familyOf(g.runs, q) : run ? [run] : [], ...(q && g.places?.has(run) ? { place: g.places.get(run) } : {}), role: roleOf(d), items: [...new Set([...laneItems(g.itemEvents, [`lane:${lane}`, ...(home ? [`lane:${home}/${lane}`] : [])]), ...b.items, ...(item ? [item] : [])])],
     part_of, scope: b.scope, scope_why: b.why, exclusive: b.exclusive, touched: t?.touched || [], commits: t?.commits || 0, branch: t?.branch ?? null, tip: t?.tip ?? null,
     dlv: null, stacked_on: [], names: b.names, tests: b.tests, done: b.done, brief: brief ? path.resolve(brief) : null };
+  if (fixesMain({ lane, kind, role: me.role, critique }, { main: g.red })) me.fixes_main = true;
   if (g.ref && me.tip) stackPairs(repo, [me, ...g.intents.filter(x => x.lane !== lane).map(x => ({ ...x, stacked_on: [] }))], g.ref);   // copies: only me's facts change
   return me;
 }
@@ -202,6 +214,17 @@ export function rulingsOf(cases) {
     else out[k] = { verdict: 'allow', kinds: r?.verdict === 'allow' && (!r.kinds.length || !kinds.length) ? [] : [...new Set([...(r?.verdict === 'allow' ? r.kinds : []), ...kinds])], ...base };
   }
   return out;
+}
+/** work-order W2: the ring releases of the cases -> { live: { RUN-n: { lane: COL-n } } (the judge reads them: that run no longer waits
+ *  for that lane), kept: Set of 'RUN-n>lane' (every ring action, undone or not: the walk never releases the same wait twice - an undone one
+ *  is a person's wait put back) } */
+export function ringReleases(cases) {
+  const live = {}, kept = new Set();
+  for (const c of Object.values(cases)) for (const a of actionsOf(c)) if (a.action === 'ring' && a.args?.run && a.args.lane) {
+    kept.add(`${a.args.run}>${a.args.lane}`);
+    if (!a.undone) (live[a.args.run] ??= {})[a.args.lane] = c.id;
+  }
+  return { live, kept };
 }
 const side = x => Object.fromEntries(Object.entries({ lane: x.lane, run: x.run ?? null, state: x.state, branch: x.branch ?? null, tip: x.tip ?? null, dlv: x.dlv ?? null }).filter(([, v]) => v != null));
 /** the open case of hit h for intent me (one per key while it is open), else a new one -> COL id */

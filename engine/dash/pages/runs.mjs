@@ -5,6 +5,8 @@
 // The drawer has 4 views (owner list 2026-11-23 item 4): Summary (pace or result, the folded checklist), Activity and Feed (the one
 // live section pages/runs-feed.mjs mounts into the slot: the view only hides parts, the stream never reconnects) and Facts. The
 // table's view lives in the URL (index.html: S.runsView, runsViewOf / runsViewQs); the drawer's view is module state (runView).
+// runs-look S1 (DIR-a-112): a run carries every status it has (runShowsOf: "running" and "need a look" both), and the drawer explains
+// each reason it needs a look (lookCard).
 import { esc, fin, dash, int, mTok, fmtMin, fmtTime, runWho, chip, exChip, projTag, homeChip, ctxMeter, pauseAct, speedLine, laneCard, guardOn, guardChip, filterChips, closureCell, aheadCell, plural } from '../cells.mjs';
 import { dodChips, critiqueChip, hoChip, ageBar, ageAxis, fmtShort } from '../widgets.mjs';
 import { LANE_SHOW, prioSelect, prioChip, laneUndoBar } from './lanes.mjs';
@@ -16,7 +18,7 @@ import { closeBtn } from '../norn/assets.mjs';
 const LANES_ALL = LANE_SHOW.map(([k]) => k).join(',');
 export const runLane = n => n.kind === 'checkin' ? 'check-in' : !n.lane ? dash
   : `<a class="lanelink" data-act="rid" data-rid="L:${esc(n.lane)}" href="?project=${encodeURIComponent(n.project ?? '')}&tab=lanes&show=${LANES_ALL}">${esc(n.lane)}</a>${n.stage ? ` · ${esc(n.stage)}` : ''}`;
-// the state chips: a live run that needs a look (stalled, slow or an alarm) is its own chip, out of "running"
+// the state chips: "need a look" is a status beside the primary one - a run that needs a look counts under both (runShowsOf)
 export const RUNS_STATES = [['running', 'running'], ['look', 'need a look'], ['queued', 'queued'], ['finished', 'finished'], ['failed', 'failed']];
 export const RUNS_KINDS = [['worker', 'worker'], ['checkin', 'check-in'], ['helper', 'helper'], ['talk', 'talk']];
 export const RUNS_WINDOWS = [['2h', '2 h'], ['12h', '12 h'], ['24h', '24 h'], ['today', 'all today']];   // the server's RUN_WINDOWS
@@ -40,9 +42,13 @@ export function runTimes(n, now) {
 const paceOf = n => n.progress?.pace?.state ?? null;
 const URGENT = { stalled: 0, slow: 1 };
 // run-closure S4 (SPEC 2.3): an ended run whose work is dirty, lost or off main needs a look too (the server lists it past the window)
-const LOOK = ['dirty', 'lost', 'off-main'];
-/** the state chip a root counts under: look = running and stalled, slow or alarmed, or ended with its work in a LOOK closure; else its runStateOf */
-export const runShowOf = n => (runStateOf(n) === 'running' && (URGENT[paceOf(n)] != null || (n.progress?.alarms || []).length)) || LOOK.includes(n.closure?.state) ? 'look' : runStateOf(n);
+const LOOK = ['dirty', 'lost', 'off-main'], LOOK_WORD = { dirty: 'dirty work', lost: 'lost work', 'off-main': 'work off main' };
+/** why a root needs a look, in short words: a live run's stalled / slow pace and its alarms' classes; an ended run's LOOK closure. [] = none */
+export const lookOf = n => runStateOf(n) === 'running' ? [URGENT[paceOf(n)] != null ? paceOf(n) : null, ...(n.progress?.alarms || []).map(a => a.cls)].filter(Boolean)
+  : LOOK.includes(n.closure?.state) ? [LOOK_WORD[n.closure.state]] : [];
+/** runs-look S1 (DIR-a-112): every status a root carries, the primary (its runStateOf) first, then 'look' when it needs one: a running run
+ *  that needs a look is both, and counts under (and matches) both state chips */
+export const runShowsOf = n => [runStateOf(n), ...(lookOf(n).length ? ['look'] : [])];
 /** the order: live (stalled, slow, the rest; newest start first in each), then queued (longest waiting first: the fill order), then ended (latest end first) */
 export function runsOrder(roots) {
   const g = n => ({ running: 0, queued: 1 })[runStateOf(n)] ?? 2, t = x => isoMs(x) ?? 0, u = n => g(n) === 0 ? URGENT[paceOf(n)] ?? 2 : 0;
@@ -71,18 +77,26 @@ export function runsViewQs(v) {
   return p.map(([k, x]) => `&${k}=${encodeURIComponent(x)}`).join('');
 }
 /** the roots the view shows (children travel with their root) */
-export const runsFilter = (roots, v) => roots.filter(n => v.state.has(runShowOf(n)) && v.kind.has(runKindOf(n)) && (!v.proj.size || v.proj.has(n.project))
+export const runsFilter = (roots, v) => roots.filter(n => runShowsOf(n).some(s => v.state.has(s)) &&v.kind.has(runKindOf(n)) && (!v.proj.size || v.proj.has(n.project))
   && (!v.lane || String(n.lane ?? '').toLowerCase().includes(v.lane.toLowerCase())));
 const queueNode = q => ({ id: q.id, dwarf: q.dwarf ?? null, agent: q.agent ?? null, priority: q.priority ?? null, kind: q.kind, role: q.role, state: 'queued', lane: q.lane, stage: q.stage, executor: q.executor, model: q.model, effort: q.effort, queued: q.queued, project: q.project, children: [] });
 
 // ---------- the cells of a row and of the document ----------
 // A-05c: one shape, one meaning - "on track" is a word on a neutral chip, never the done check; testing reads as work in progress
-const PACE = { stalled: 'bad', slow: 'warn', testing: 'running', 'on track': 'idle' };
-const paceChip = n => paceOf(n) ? chip(PACE[paceOf(n)] ?? 'idle', paceOf(n)) : '';
-/** an ended run's outcome chip: lost / killed by its state, else its end outcome */
+// a run waiting on its foreground subagents is working, not stalled: delegating is a live colour; the words are the pace's label
+const PACE = { stalled: 'bad', slow: 'warn', testing: 'running', delegating: 'running', 'on track': 'idle' };
+const paceChip = n => paceOf(n) ? chip(PACE[paceOf(n)] ?? 'idle', n.progress.pace.label) : '';
+// the run's own subagents (its children also hold helper runs, which are runs of their own)
+const subsOf = n => (n.children || []).filter(k => k.kind === 'subagent');
+const SUB = { running: 'running', finished: 'ok', ended: 'idle' };
+/** an ended run's outcome chip: lost by its state, else its end outcome. A run stopped from outside (its kill, Norn's own stop: n.stop.says,
+ *  server.mjs stopSaid) reads "stopped" and its line says what is meant by the stop, as its lane's line does - never a bare "killed",
+ *  which the owner read as work discarded (lane-state S5, RM-a-134) */
 const OUTCOME = { done: ['done', 'done'], handoff: ['handoff', 'hand-off'], stopped: ['stopped', 'stopped'], 'no-result': ['no-result', 'no result'], crash: ['bad', 'crash'], limit: ['bad', 'limit'], auth: ['bad', 'auth'] };
-const outcomeOf = n => n.state === 'lost' ? ['lost', 'lost'] : n.state === 'killed' ? ['bad', 'killed'] : OUTCOME[n.outcome] ?? ['idle', n.outcome ?? n.state ?? 'ended'];
+const outcomeOf = n => n.stop?.says || n.state === 'killed' ? OUTCOME.stopped : n.state === 'lost' ? ['lost', 'lost'] : OUTCOME[n.outcome] ?? ['idle', n.outcome ?? n.state ?? 'ended'];
 const stateChip = n => { const s = runStateOf(n); return s === 'running' ? chip('running', 'running') : s === 'queued' ? chip('idle', 'queued') : chip(...outcomeOf(n)); };
+// the row's state cell: the primary chip, then "need a look" beneath it (its reasons on hover; the drawer's Summary says each in full)
+const lookChip = n => lookOf(n).length ? `<span class="chip warn rlook" title="${esc(`needs a look: ${lookOf(n).join(', ')}`)}">need a look</span>` : '';
 // the minutes a run ran and its budget, in words: "1 h 40 / 1 h 30". A run's age is its own (lane-state S4a, PLAN 2.3 rule 6): its own
 // start to now, or to its end - never the pace's count, which sums the sessions its chain resumed (the hover says the hand-offs)
 const ranMin = (n, now) => runTimes(n, now).ran_min;
@@ -90,7 +104,7 @@ const rtime = (n, now) => { const b = n.progress?.pace?.budget_min; return `<spa
 const budgetOf = n => { const b = n.progress?.pace?.budget_min; return fin(b) && b > 0 ? b : null; };
 // the hover text: state, time against the budget, hand-offs, the run's status line ("running (slow) - 1 h 40 of 1 h 30 - 1 hand-off - ...")
 const ageTip = (n, now) => { const p = n.progress?.pace, s = runStateOf(n), h = p?.handoffs;
-  return [s === 'running' && paceOf(n) ? `running (${paceOf(n)})` : s === 'running' ? 'running' : outcomeOf(n)[1], `${fmtMin(ranMin(n, now))} of ${fmtMin(budgetOf(n))}`,
+  return [s === 'running' && paceOf(n) ? `running (${p.label})` : s === 'running' ? 'running' : outcomeOf(n)[1], `${fmtMin(ranMin(n, now))} of ${fmtMin(budgetOf(n))}`,
     h > 0 ? `${h} hand-off${h === 1 ? '' : 's'}` : null, n.progress?.line].filter(Boolean).join(' - '); };
 /** time against the budget as one bar (widgets ageBar) on the shared axis's scale (top); '' with no budget */
 const timeBar = (n, now, top = null, cls = '') => budgetOf(n) ? ageBar({ ran: ranMin(n, now), budget: budgetOf(n), top, tip: ageTip(n, now), cls }) : '';
@@ -109,8 +123,10 @@ function items(n) {
   if (s === 'running') return count(n) || (runKindOf(n) === 'worker' ? '<span class="ritems small mute">no checklist</span>' : '');
   return s === 'queued' ? '' : `${n.dod_ready || n.dod ? dodChips(n.dod_ready, n.dod) : ''}${count(n)}`;
 }
-// why it ended, in words: a lost heartbeat, who stopped it and why (the launcher is the default: not named), a hand-off and what came next
-const stopWords = s => !s ? '' : s.ev === 'lost' ? `lost: ${s.why ?? 'no heartbeat'}` : [s.why, s.by && s.by !== 'launcher' ? `by ${s.by}` : null].filter(Boolean).join(' · ');
+// why it ended, in words: what a stop from outside means ("stopped: paused until RUN-7 ends - the audit goes first"; with no intent on
+// its record "(no intent recorded)"), a lost heartbeat, else its own why; then who (the launcher is the default: not named). A
+// hand-off and what came next follow
+const stopWords = s => !s ? '' : s.ev === 'lost' && !s.says ? `lost: ${s.why ?? 'no heartbeat'}` : [s.says ?? s.why, s.by && s.by !== 'launcher' ? `by ${s.by}` : null].filter(Boolean).join(' · ');
 const whyEnded = n => [stopWords(n.stop) && `<span>${esc(stopWords(n.stop))}</span>`, n.handoff ? hoChip(n.handoff, n.id) : ''].filter(Boolean).join(' ');
 // run-closure S4: an ended worker's closure line (closure.mjs): why it ended · reviewed by which refs (or "waits for review") · what followed
 const reviewWords = c => c.reviewed.kind !== 'none' ? `reviewed ${[...(c.reviewed.refs.length ? c.reviewed.refs : [c.reviewed.by])].filter(Boolean).join(', ')}`.trim() : c.state === 'waits-for-review' ? 'waits for review' : '';
@@ -122,7 +138,7 @@ const closureLine = n => { const c = n.closure;
 // look C (Q-a-117): the branch's ahead / behind main, and the verdict - the mark and its words; a ready lane's run offers Archive lane
 const aheadTd = n => `<td class="rahead" data-label="ahead / behind">${n.closure ? aheadCell(n.closure.branch) : ''}</td>`;
 const workTd = n => `<td class="rwork small" data-label="work">${n.closure ? closureCell(n.closure) : ''}${n.closure && n.lane_acts?.includes('archive') ? ` <button class="lnk" data-act="run-lane-archive" data-project="${esc(n.project)}" data-lane="${esc(n.lane)}" title="Archive lane ${esc(n.lane)}: it moves to Archived on the Lanes page (asks first; Undo on the bar that follows)">Archive lane</button>` : ''}</td>`;
-// a live run's one line: why slow or stalled, else what it does now
+// a live run's one line: why slow or stalled, else what it does now (a delegating run's line says it waits on its subagents)
 const nowLine = n => { const g = n.progress, s = paceOf(n), why = (s === 'slow' || s === 'stalled') && (g?.slow?.line ?? g?.pace?.words);
   return why ? `<div class="rline small ${PACE[s]}">${esc(why)}</div>` : g?.line ? `<div class="rline small">${esc(g.line)}</div>` : ''; };
 // the guard's chips; go = false in a row (a run-open row: a tap on the chip opens the run, the drawer's chip goes to Slop)
@@ -130,7 +146,7 @@ const guardChips = (n, d, go = true) => `${(n.guard || []).map(g => `<span class
 // the row's run cell is the id; the agent cell names who runs it (the dwarf, else the kind word) and its agent file
 const agentCell = n => `<td class="ragent" data-label="agent">${runKindOf(n) === 'helper' ? '<span class="small mute">helper</span>' : n.kind === 'talk' ? '' : runWho(n.dwarf, n.kind_word)}${n.agent ? `<div class="small mono">${esc(n.agent)}</div>` : ''}</td>`;
 const who = n => n.kind === 'talk' ? `<span class="id">${esc(n.id)}</span>` : `<span class="id">${esc(n.id)}</span>${runKindOf(n) === 'helper' ? ' <span class="small mute">helper</span>' : runWho(n.dwarf, n.kind_word)}`;
-const kids = n => (n.children || []).length ? `<span class="small mute">${(n.children || []).length} subagent${n.children.length === 1 ? '' : 's'}</span>` : '';
+const kids = n => subsOf(n).length ? `<span class="small mute">${plural(subsOf(n).length, 'subagent')}</span>` : '';
 
 // ---------- the table ----------
 // the counts of what the run did (lib/agents.mjs acts: a Claude transcript's tool calls, words written, git commits); none read = a dash
@@ -164,7 +180,7 @@ function row(n, d, ctx, sel) {
   const s = runStateOf(n), band = s === 'running' ? 'live' : s === 'queued' ? 'queued' : 'ended';
   const at = feedable(n) ? ` data-act="run-open" data-run="${esc(n.id)}" data-project="${esc(n.project)}" tabindex="0" title="Open ${esc(n.id)}"` : '';
   return `<tr class="rrow ${band}${sel ? ' sel' : ''}" id="node-${esc(n.id)}"${at}${sel ? ' aria-current="true"' : ''}>
-    <td class="rstate" data-label="state">${stateChip(n)}</td>
+    <td class="rstate" data-label="state">${stateChip(n)}${lookChip(n)}</td>
     <td class="rwho" data-label="run">${projTag(ctx, n.project)}<span class="id">${esc(n.id)}</span>${feedCue(n)} ${homeChip(n)}${guardChips(n, d, false)}${kids(n) ? `<div>${kids(n)}</div>` : ''}</td>
     ${agentCell(n)}${prioCell(n, d)}<td class="rlane" data-label="lane">${laneCard(n.lane_card, runLane(n))}</td>${aheadTd(n)}${workTd(n)}
     <td class="rmodel small" data-label="model">${exChip(n.executor, n.model, n.effort)}</td>
@@ -217,6 +233,38 @@ function closureKv(n) {
     + kv('branch', c.branch ? `<span class="mono">${esc(branchWords(c.branch))}</span>` : 'none') + kv('worktree', c.worktree ? `<span class="mono">${esc(wtWords(c.worktree))}</span>` : 'none')
     + kv('checked', c.checked_at?.stale ? esc(`checked ${fmtMin(c.checked_at.age_ms / 60000)} ago`) : '');
 }
+// runs-look S1 (DIR-a-112): each reason a run needs a look is one card - what was measured, compared with what, why it may be fine, the
+// fixes and the owner's moves (progress.mjs alarmWords / paceLook; an ended run's closure here); a tool-spam card adds its breakdown, so
+// the owner tells the work from a habit to fix without opening the transcript
+const CLOSURE_LOOK = {
+  dirty: { against: 'its worktree: a run that ends leaves its work committed', fine: 'scratch files (a log, a probe) are harmless; real work there is lost to its lane until it is committed',
+    act: ['open the worktree and commit or drop the files', 'resume its lane: the next run commits them'] },
+  lost: { against: 'its own commits against every branch', fine: 'a rebase or squash may have carried the work under new commits', act: ['find the commit (git reflog) and push a branch', 'drop it if it was a probe'] },
+  'off-main': { against: 'main, and every PR, run and deliverable that could carry it', fine: 'the work may be dropped on purpose, or a probe', act: ['open a PR from its branch (norn merge-land)', 'archive the lane if the work is dropped'] } };
+function closureLook(n) {
+  const c = n.closure, w = CLOSURE_LOOK[c?.state];
+  if (!w || runStateOf(n) === 'running') return null;
+  return { cls: LOOK_WORD[c.state], words: c.state === 'dirty' ? 'it ended with uncommitted work' : c.state === 'lost' ? 'its commits are on no branch' : 'its work is not on main',
+    numbers: [c.words, c.branch ? `branch ${branchWords(c.branch)}` : null].filter(Boolean).join(' · '), against: w.against, fine: w.fine, fixes: [], act: w.act };
+}
+const pctOf = x => (fin(x) ? `${Math.round(x * 100)} %` : dash);
+const tab = (cap, rows) => rows.length ? `<table class="rd-tab small"><caption>${cap}</caption>${rows.map(r => `<tr>${r.join('')}</tr>`).join('')}</table>` : '';
+const td = (v, cls = '') => `<td${cls ? ` class="${cls}"` : ''}>${v}</td>`;
+/** a tool-spam alarm's breakdown (guard.mjs: the GRD's detail): by tool, the commands, the files read, the largest results */
+const spamTables = d => !d ? '' : `<div class="rd-break">${tab('by tool', (d.classes || []).map(x => [td(esc(x.key)), td(esc(plural(x.calls, 'call'))), td(`~${mTok(x.tokens)}`), td(pctOf(x.share))]))}
+  ${tab('commands', (d.commands || []).map(x => [td(esc(x.cmd), 'mono'), td(esc(plural(x.calls, 'call'))), td(`~${mTok(x.tokens)}`), td(pctOf(x.share))]))}
+  ${tab('files read', (d.files || []).map(x => [td(esc(x.file), 'mono'), td(esc(`${plural(x.reads, 'read')} (${x.whole} whole)`)), td(`~${mTok(x.tokens)}`), td(pctOf(x.share))]))}
+  ${tab('largest results', (d.largest || []).map(x => [td(esc(x.what ? `${x.tool}: ${x.what}` : x.tool), 'mono'), td(`call ${esc(x.at)}`), td(`~${mTok(x.tokens)}`)]))}</div>`;
+const LOOK_TONE = { runaway: 'bad', stalled: 'bad', 'lost work': 'bad', 'work off main': 'bad' };
+// the moves name the run itself (an alarm's mail move says run:<id>)
+function lookCard(a, now, id) {
+  const kv = (k, v) => v ? `<span class="mute">${k}</span><span>${v}</span>` : '', at = Date.parse(a.at ?? '');
+  return `<div class="rd-alarm" role="alert">${chip(a.ruled ? 'idle' : LOOK_TONE[a.cls] ?? 'warn', a.cls)} <b>${esc(a.words)}</b>
+    <div class="kv small rd-why">${kv('measured', esc(a.numbers ?? ''))}${kv('compared with', esc(a.against ?? ''))}${kv('may be fine', esc(a.fine ?? ''))}
+    ${kv('fixes', (a.fixes || []).length ? `<ul class="rd-fixes">${a.fixes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '')}</div>
+    ${a.cls === 'tool-spam' ? spamTables(a.detail) : ''}${Number.isFinite(at) ? `<div class="small mute">measured when raised, ${esc(fmtMin(Math.max(0, now - at) / 60000))} ago</div>` : ''}
+    <div class="small">${a.ruled ? `${esc(a.ruled)}. ` : ''}You can: ${esc((a.act || []).map(x => x.split('<id>').join(id)).join(' / '))}</div></div><!--/look-->`;
+}
 function runDoc(n, d, ctx) {
   const v = viewOf(n.id), sec = v.view === 'activity' || v.view === 'feed' ? 'live' : v.view, now = ctx.now, s = runStateOf(n), live = s === 'running', g = n.progress, p = g?.pace, at = `data-project="${esc(n.project)}" data-run="${esc(n.id)}"`;
   const follow = n.handoff?.run && n.handoff.run !== n.id ? `<button data-act="run-open" data-run="${esc(n.handoff.run)}">Follow ${esc(n.handoff.run)}</button>` : '';
@@ -226,11 +274,13 @@ function runDoc(n, d, ctx) {
     `<button class="ghost" data-act="run-link" data-run="${esc(n.id)}">Copy link</button>`].filter(Boolean).join('');
   const head = `<header class="rd-head"><div class="rd-title"><h2>${projTag(ctx, n.project)}${who(n)}</h2>${stateChip(n)}${live ? paceChip(n) : ''}${homeChip(n)}${n.dod_ready || n.dod ? dodChips(n.dod_ready, n.dod) : ''}${critiqueChip(n.critique)}${guardChips(n, d)}<span class="spacer"></span>${CLOSE}</div>
     ${viewBar(v.view)}<div class="small rd-sub">${laneCard(n.lane_card, runLane(n))} · ${exChip(n.executor, n.model, n.effort)}${n.agent ? ` · <span class="mono">${esc(n.agent)}</span>` : ''}</div><div class="rd-acts">${acts}</div></header>`;
-  const alarms = (g?.alarms || []).map(a => `<div class="rd-alarm" role="alert">${chip(a.cls === 'runaway' ? 'bad' : 'warn', a.cls)} <b>${esc(a.words)}</b><div class="small mute">${esc(a.numbers ?? '')}</div><div class="small">${a.ruled ? `${esc(a.ruled)}. ` : ''}You can: ${esc((a.act || []).join(' / '))}</div></div>`).join('');
+  const alarms = [live ? g?.look : null, ...(g?.alarms || []), closureLook(n)].filter(Boolean).map(a => lookCard(a, now, n.id)).join('');
   // C's session beads: one per session of the stage, the hand-offs between them; the last one is this session
   const beads = fin(p?.sessions) && p.sessions > 0 ? `<span class="beads" role="img" aria-label="${esc(`session ${p.sessions}${p.handoffs ? `, ${p.handoffs} hand-off${p.handoffs === 1 ? '' : 's'}` : ''}`)}">${Array.from({ length: Math.min(8, p.sessions) }, (_, i) => `<i${i === Math.min(8, p.sessions) - 1 ? ' class="now"' : ''}></i>`).join('')}</span><span class="small mute">session ${p.sessions}</span>` : '';
+  // its subagents, counted, and the way into their feeds: the drawer's Feed view, whose subagent bar switches the stream (runs-feed.mjs)
+  const subs = subsOf(n), subLine = subs.length ? `<p class="small">${esc(`${plural(subs.length, 'subagent')}, ${subs.filter(k => k.state === 'running').length} running`)}${feedable(n) ? ` <button class="lnk rcue" data-act="run-feed" ${at} data-kind="tools" title="Watch what ${esc(n.id)}'s subagents do">Subagent feeds ›</button>` : ''}</p>` : '';
   const paceBand = live && p ? `<section class="rd-sec rd-pace"><div class="rd-tline">${timeBar(n, now, null, 'wide')}${rtime(n, now)}</div>
-    ${p.words ? `<p class="small">${esc(p.words)}</p>` : ''}${g.slow?.line ? `<p class="small ${PACE[paceOf(n)] ?? ''}">${esc(g.slow.line)}</p>` : ''}${beads ? `<div class="rd-beads">${beads}</div>` : ''}</section>` : '';
+    ${p.words ? `<p class="small">${esc(p.words)}</p>` : ''}${g.slow?.line ? `<p class="small ${PACE[paceOf(n)] ?? ''}">${esc(g.slow.line)}</p>` : ''}${subLine}${beads ? `<div class="rd-beads">${beads}</div>` : ''}</section>` : '';
   const result = !live ? `<section class="rd-sec" id="run-result"><h3>Result</h3><div class="kv small">
     <span class="mute">outcome</span><span>${stateChip(n)}${n.outcome ? ` <span class="mono">${esc(n.outcome)}</span>` : ''}</span>
     ${n.stop ? `<span class="mute">why</span><span>${esc(stopWords(n.stop))}</span>` : ''}
@@ -245,12 +295,12 @@ function runDoc(n, d, ctx) {
   const facts = [['context', fin(n.ctx) ? ctxMeter(n) : null], ['tokens', tok], ['cache read', fin(n.cacheR) ? mTok(n.cacheR) : null],
     ['burn', fin(n.burn30) && n.burn30 > 0 ? `${mTok(n.burn30)} / 30 min` : null], ['speed', n.speed ? speedLine(n.speed) : null],
     ['helpers', n.helpers ? esc(`${n.helpers.n}${n.helpers.running ? ` (${n.helpers.running} running)` : ''}, ${int(n.helpers.tokens)} tok`) : null],
-    ['subagents', (n.children || []).length ? `<ul class="rd-kids">${n.children.map(k => `<li><b>${esc(k.agentType ?? 'subagent')}</b> <span class="mute">${esc(k.description ?? '')}</span></li>`).join('')}</ul>` : null],
+    ['subagents', subs.length ? `<ul class="rd-kids">${subs.map(k => `<li><b>${esc(k.agentType ?? 'subagent')}</b> <span class="mute">${esc(k.description ?? '')}</span> ${chip(SUB[k.state] ?? 'idle', k.state)} <span class="mute">${esc(fmtTime(k.last, now))}</span></li>`).join('')}</ul>` : null],
     ['refused', (n.refused || []).length ? n.refused.map(x => `<div>${chip('refused', `refused: ${x.words}`)} <span class="mute">${esc(fmtTime(x.ts, now))} - ${esc(x.why)}</span></div>`).join('') : null]]
     .filter(([, v]) => v != null).map(([k, v]) => `<span class="mute">${k}</span><span>${v}</span>`).join('');
   const feed = feedable(n) ? `<section id="run-feed-slot" ${at} data-kind="${esc(v.kind)}" data-seed="${v.seq}"></section>` : '<p class="small mute">No live feed for this run.</p>';
   return `<article class="rdoc drawer" id="run-doc" data-run="${esc(n.id)}" data-project="${esc(n.project ?? '')}" data-view="${v.view}" aria-label="${esc(n.id)}">${head}
-    ${viewSec('summary', sec === 'summary', `${alarms ? `<section class="rd-sec rd-alarms">${alarms}</section>` : ''}${paceBand}${result}${list}`)}
+    ${viewSec('summary', sec === 'summary', `${alarms ? `<section class="rd-sec rd-alarms"><h3>Needs a look</h3>${alarms}</section>` : ''}${paceBand}${result}${list}`)}
     ${viewSec('live', sec === 'live', feed)}${viewSec('facts', sec === 'facts', `<section class="rd-sec"><h3>Facts</h3><div class="kv small rd-facts">${facts}</div></section>`)}</article>`;
 }
 // a run the URL names that the tree does not hold: it ended outside the window, or the ended runs are still loading
@@ -268,11 +318,12 @@ export function runs(d, ctx) {
   // the age column's one shared axis: 0 .. the widest track (2x the largest budget shown); every bar is drawn on its scale
   const ageTop = Math.max(0, ...shown.map(n => 2 * (budgetOf(n) ?? 0))) || null, rctx = { ...ctx, ageTop };
   const rows = shown.map(n => (fold && cks.includes(n) ? (n === cks[0] ? checkinFold(cks, rctx) : '') : row(n, d, rctx, n.id === pick))).join('');
-  // the one filter row: the state chips (with their counts), the kinds, the window, the projects (when the tree spans more than one), the lane box
-  const chips = (group, l, of) => filterChips(group, l.map(([k, t]) => ({ act: 'runs-show', data: { group, show: k }, text: t, n: all.filter(n => of(n) === k).length, on: v[group].has(k) })));
+  // the one filter row: the state chips (with their counts: a run counts under each status it carries), the kinds, the window, the
+  // projects (when the tree spans more than one), the lane box
+  const chips = (group, l, of) => filterChips(group, l.map(([k, t]) => ({ act: 'runs-show', data: { group, show: k }, text: t, n: all.filter(n => [of(n)].flat().includes(k)).length, on: v[group].has(k) })));
   const projs = [...new Set(all.map(n => n.project).filter(Boolean))].sort();
   const help = `<details class="lhelp"><summary aria-label="About this table">?</summary><div class="small">Live runs first (stalled, then slow, then on track), then the queue in fill order, then the runs that ended in the last ${esc(win)}. A row opens the run on its summary (Activity, Feed and Facts on the drawer's head). Tools / words / commits count the run's tool calls, the words it wrote and its git commits (Claude and Antigravity runs); a count opens the feed of that kind.${d.counts ? `<p id="runs-counts">${esc(d.counts.scope)}: ${esc(d.counts.text)}</p>` : ''}</div></details>`;
-  const bar = `<div class="filters runs-filters">${chips('state', RUNS_STATES, runShowOf)}${chips('kind', RUNS_KINDS, runKindOf)}
+  const bar = `<div class="filters runs-filters">${chips('state', RUNS_STATES, runShowsOf)}${chips('kind', RUNS_KINDS, runKindOf)}
     ${filterChips('window', RUNS_WINDOWS.map(([k, t]) => ({ act: 'runs-window', data: { window: k }, text: t, on: k === v.window, title: `ended runs from the last ${t}` })))}
     ${projs.length > 1 ? chips('proj', projs.map(p => [p, p]), n => n.project) : ''}<input type="search" data-runs-lane aria-label="Filter by lane" placeholder="lane" value="${esc(v.lane)}">${help}</div>`;
   const msg = t => `<tr class="rnone"><td colspan="${COLS.length}" class="small mute">${esc(t)}</td></tr>`;

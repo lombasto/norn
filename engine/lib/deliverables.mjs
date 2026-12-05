@@ -11,11 +11,11 @@ import { fold, readEvents, recordsFile, loadState, loadShared, record, idNum } f
 import { makeGit, isAncestor } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
-import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd } from './dlvmerge.mjs';
+import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf } from './dlvmerge.mjs';
 import { whyNotMerged } from './dlvwhy.mjs';
 import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
 import { queueOf } from './runs.mjs';
-import { prFile, readPrs, checksWord, redPrLanes } from './prcache.mjs';
+import { prFile, readPrs, checksWord, fixFacts } from './prcache.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { testsFor, classify, IMPACT_FILE } from './testtimes.mjs';
 
@@ -109,12 +109,31 @@ const autoOf = (c, t) => { const fresh = !!t && !(Date.parse(c?.at) >= Date.pars
 // a PR that ended before t: GitHub's merged / closed answer (deliverables-pr.json), or the `merged` event the tick latched for it
 const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'MERGED' ? c.merged_at : c?.state === 'CLOSED' ? c.closed_at : null;
   return Date.parse(end) < t || it.history.some(h => h.ev === 'merged' && h.data?.url === url && Date.parse(h.data.merged_at || h.ts) < t); };
+const doneUtcOf = it => { const e = lastEv(it, ['done']); return e?.data?.done_utc || e?.ts || it.data.done_utc || it.created; };
+// the PR a deliverable's row answers for: its last PR, unless it merged or closed before the last DONE (land-reuse, DEC-b-56: an earlier
+// round's, ci-fix - in prs, not the row's pr, so the queue lands the new round and why_not claims no open PR); its state from the
+// tick's GitHub answer (RM-b-69 S2; no answer yet: open) -> { pr, c: that answer | undefined } | null
+function lastPr(it, prs, tries) {
+  const e = lastEv(it, ['pr']), url = e?.data?.url;
+  if (!url || prEnded(it, url, prs, Date.parse(doneUtcOf(it)))) return null;
+  const c = prs[url];
+  return { pr: { url, number: e.data.number ?? null, state: c ? prWord(c) : 'open', since: e.ts, ...autoOf(c, tries[url]) }, c };
+}
+/** lane-state S6: GitHub's answer for each deliverable's PR from the state dir's files alone (deliverables-pr.json, the auto-merge asks;
+ *  no git, no gh) - what every lane reader hands laneState, the dashboard's worldOf as much as STATUS.md -> { <dlv id>: { number,
+ *  state open | approved | merged | closed, auto, approved, at: when GitHub gave that answer } }. A PR GitHub has not answered for has
+ *  no row: the lane line says "not read", never the rows' 'open' guess. One rule with deliverablesView's pr (lastPr) */
+export function prRows(stateDir, items = loadDeliverables(stateDir)) {
+  const prs = readPrs(stateDir), tries = readAutoTries(stateDir), out = {};
+  for (const it of Object.values(items)) { const l = lastPr(it, prs, tries); if (l?.c) out[it.id] = { number: l.pr.number, state: l.pr.state, auto: l.pr.auto, approved: l.pr.state === 'approved', at: l.c.at ?? null }; }
+  return out;
+}
 
 /**
  * One row per deliverable. opts: { stateDir, project, now (ms), git (makeGit()), questions (records items, default loaded) }
  * Row: id, record_state open|parked, state done|merged|installed|unknown (cannot tell), state_word, subject (the tip's), merged_how pr|git|equivalent|ruling,
  * merge_commit, merged_at, merge_pr, merge_latched, unknown_why, ruling (the open Q-n asking the owner), target, at_target, repo, branch, lane, run, delivers, tip,
- * done_utc, days, behind, ahead, native, native_files, done_tip, verdict (verdictOf: the controller's accept / refuse at done_tip) | null, park {why, days, expired} | null, superseded {by, why, at} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
+ * done_utc, days, behind, ahead, native, native_files, done_tip, verdict (dlvmerge.mjs verdictOf: the controller's accept / refuse at done_tip) | null, park {why, days, expired} | null, superseded {by, why, at} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
  * due (no held PR: DONE past ask_after_h; a held PR: closed without a merge, or stuck),
  * why_not (OVERVIEW-TRUTH 2, dlvwhy.mjs whyNotMerged: a DONE row's reason it is not merged, { kind, text, warn, run?, url? }) | null,
  * pr (the last PR not ended before the last DONE: url, number, state open | approved | closed, since, stuck) | null, prs (every PR, newest first: url, number, run, opened, state, merged_at, closed_at; prsOf),
@@ -123,14 +142,6 @@ const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'M
  */
 /** land-reuse (DEC-b-56): the times of a deliverable's latched `merged` events, every round's (a newer DONE ends the latch, not the merge) */
 export const mergeTimes = it => it.history.filter(h => h.ev === 'merged').map(h => h.data?.merged_at || h.ts);
-/** the tip a deliverable's last DONE left: what the controller reviews (the queue's own update merge moves the branch, never this) */
-export const doneTipOf = it => lastEv(it, ['done'])?.data?.tip || it.data.tip || null;
-/** hand-landing H1b (DIAG G1 option A; Bors r+ / r-): the controller's verdict at the deliverable's done tip { ev: accept | refuse, tip, why,
- *  by, at } | null - the last accept / refuse recorded at that tip; one at an older tip ended with the DONE that moved it */
-export function verdictOf(it) {
-  const tip = doneTipOf(it), v = tip ? it.history.findLast(h => (h.ev === 'accept' || h.ev === 'refuse') && h.data?.tip === tip) : null;
-  return v ? { ev: v.ev, tip, why: v.data.why ?? null, by: v.by, at: v.ts } : null;
-}
 /** what a verdict keeps off main -> { kind: refused | review, tip, why } | null. row: { id, done_tip, verdict } (a view row, or verdictRow of a
  *  record); review: policy.merge.review (mergeConfig's cfg.review) - controller = no landing without an accept at the done tip */
 export function verdictHold(row, review = 'none') {
@@ -153,7 +164,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
   scanner.prime(items);
   const later = items.map(it => {
     const d = it.data, lastDone = lastEv(it, ['done']);
-    const doneUtc = lastDone?.data?.done_utc || lastDone?.ts || d.done_utc || it.created;
+    const doneUtc = doneUtcOf(it);
     const tipAtDone = doneTipOf(it), verdict = verdictOf(it);
     const target = d.target || (sameRepo(d.repo, cfg.repo) ? cfg.target : 'main');
     const sc = scanner.get(d.repo);
@@ -167,13 +178,9 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const supEv = it.state === 'superseded' ? lastEv(it, ['supersede']) : null;
     // RM-b-69: dropped = terminal too, but ENDED, not landed: at its end (out of the default list), never due / resolved / rehearsed / merged
     const dropEv = it.state === 'dropped' ? lastEv(it, ['drop']) : null, dropped = dropEv ? { why: dropEv.data.why, by: dropEv.by, at: dropEv.ts } : null, ended = !!(supEv || dropEv);
-    // the PR norn merge-land opened; land-reuse (DEC-b-56): one that merged or closed before the last DONE was an earlier round's (a
-    // reused deliverable, ci-fix): in prs, not the row's pr, so the queue lands the new round and why_not claims no open PR
-    // RM-b-69 S2: its state from the tick's GitHub answer (none yet: open), since = merge-land's record of it, stuck = open past policy.pr.stuck_h
-    const prEv = lastEv(it, ['pr']), prOn = !!prEv?.data?.url && !prEnded(it, prEv.data.url, prCache, Date.parse(doneUtc));
-    const prSt = prOn ? (prCache[prEv.data.url] ? prWord(prCache[prEv.data.url]) : 'open') : null;
-    const pr = prOn ? { url: prEv.data.url, number: prEv.data.number ?? null, state: prSt, since: prEv.ts,
-      stuck: ['open', 'approved'].includes(prSt) && stuckH > 0 && now - Date.parse(prEv.ts) > stuckH * 3600e3, ...autoOf(prCache[prEv.data.url], tries[prEv.data.url]) } : null;
+    // the PR norn merge-land opened (lastPr), since = merge-land's record of it, stuck = open past policy.pr.stuck_h
+    const lp = lastPr(it, prCache, tries)?.pr;
+    const pr = lp ? { ...lp, stuck: ['open', 'approved'].includes(lp.state) && stuckH > 0 && now - Date.parse(lp.since) > stuckH * 3600e3 } : null;
     const superseded = supEv ? { by: supEv.data.by, why: supEv.data.why, at: supEv.ts } : null;
     const park = parkEv ? { why: parkEv.data.why, by: parkEv.by, at: parkEv.ts, days: +((now - Date.parse(parkEv.ts)) / DAY).toFixed(1),
       expired: now - Date.parse(parkEv.ts) > cfg.park_days * DAY } : null;
@@ -199,7 +206,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     };
   });
   for (const sc of scanner.scans()) if (sc.s && sc.want.length) sc.s.rehearseMany(sc.want);
-  const st = (() => { try { return loadState(stateDir); } catch { return { items: {} }; } })(), queue = queueOf(Object.values(st.items), {}, redPrLanes(stateDir));   // an unreadable state: no runs, so no queue positions in the why words (the deliverables still list)
+  const st = (() => { try { return loadState(stateDir); } catch { return { items: {} }; } })(), queue = queueOf(Object.values(st.items), {}, fixFacts(stateDir));   // an unreadable state: no runs, so no queue positions in the why words (the deliverables still list)
   const readNotes = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
   const mq = loadMqWhy(stateDir), fill = loadFillWhy(stateDir);   // land-push: the merge queue's skip of each branch; merge-slot: why each queued merge waits
   const rows = later.map(f => f()).map(r => ({ ...r, state_word: stateWord(r), why_not: whyNotMerged(r, { items: st.items, queue, readNotes, mq, fill }) }));
@@ -330,15 +337,29 @@ export function formatBackfill(plan) {
 // land is the work of the lane's newest COMMITTING run, and only when that run ended DONE with its Done check not red (a red one ends
 // STOPPED; policy.dod.ready off runs none). A run commits when its end.head differs from the head before its resume chain (resume_of:
 // a hand-off and its resume are one piece of work) - the end.head of the lane's last earlier run. Commits past the tip by no run (the
-// merge queue's main syncs) are not a run's. runs: the lane's work runs (no MERGE / resolve) -> { run, tip } | { why }
-export function landableRun(runs) {
+// merge queue's main syncs) are not a run's.
+// landable S1 (RM-a-86, RM-a-115): a stopped committing run's tip was stuck even after the work was finished by the book - lane-words' no-commit
+// DONE close-out started at that tip, and DEC-a-778 counted inbox-live's stopped S3 done at its tip (home a worked round it, DEC-a-787). So the
+// tip also lands (1) with a later DONE run of the lane (Done check not red) whose start head (data.base) IS the tip: it began from that work
+// and closed it out, so it is the deliverable's run - a DONE run started elsewhere (a commit came after it) or with no recorded start changes
+// nothing; (2) on a ruling: an in-force decision that the committing run's review cites and whose choice counts that tip done ("done at <sha>":
+// the decision has no structured verdict field, the sha pins the ruling to the tip it saw). runs: the lane's work runs (no MERGE / resolve),
+// decisions: the decision records -> { run, tip, ruling? } | { why }
+const doneRun = r => r.end?.outcome === 'done' && r.end.dod?.ok !== false;
+const rulesDoneAt = (d, tip) => [...String(d.data?.choice ?? '').matchAll(/(?<!\bnot )\bdone at ([0-9a-f]{7,40})\b/gi)].some(m => tip.startsWith(m[1].toLowerCase()));
+export function landableRun(runs, decisions = []) {
   const ended = runs.filter(r => r.end?.head).sort((a, b) => idNum(a.id) - idNum(b.id)), byId = Object.fromEntries(runs.map(r => [r.id, r]));
   const root = r => { let x = r; for (let i = 0; i < 50 && byId[x.data?.resume_of]; i++) x = byId[x.data.resume_of]; return x; };
   const headBefore = r => ended.filter(x => idNum(x.id) < idNum(r.id)).at(-1)?.end.head ?? null;
   const last = ended.findLast(r => r.end.head !== headBefore(root(r)));
   if (!last) return { why: 'no run of the lane committed' };
-  if (last.end.outcome !== 'done' || last.end.dod?.ok === false) return { why: `its commits at ${last.end.head.slice(0, 7)} are ${last.id}'s, which ended ${last.end.outcome ?? last.state}${last.end.dod?.ok === false ? ' with its Done check red' : ''}: no later run ended DONE with commits of its own` };
-  return { run: last, tip: last.end.head };
+  const tip = last.end.head;
+  if (doneRun(last)) return { run: last, tip };
+  const closer = ended.find(r => idNum(r.id) > idNum(last.id) && doneRun(r) && r.data?.base === tip);
+  if (closer) return { run: closer, tip };
+  const ruling = decisions.find(d => d.kind === 'decision' && d.state === 'in-force' && (last.review?.refs || []).includes(d.id) && rulesDoneAt(d, tip));
+  if (ruling) return { run: last, tip, ruling: ruling.id };
+  return { why: `its commits at ${tip.slice(0, 7)} are ${last.id}'s, which ended ${last.end.outcome ?? last.state}${last.end.dod?.ok === false ? ' with its Done check red' : ''}: no later DONE run started at that tip, no ruling counts it done` };
 }
 
 // main = DEFAULTS.main, the name judge uses when it has no project (onRunDone gets none); a repo without either ref creates the deliverable as before.
@@ -538,9 +559,11 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
 // refusal) | null, merge_state (the cached mergeStateStatus it was asked at, the tick's tries), at }. Written by merge-land and the tick
 // (mergeland.mjs), read by the rows; the tick asks a refusal again on a new head, once the PR can merge now, or an hour later (autoMergeOpen)
 export const AUTO_FILE = 'deliverables-automerge.json';
-export const readAutoTries = stateDir => { try { return JSON.parse(fs.readFileSync(path.join(stateDir, AUTO_FILE), 'utf8')); } catch { return {}; } };
+// read through the request snapshot (fsnap.mjs): the dashboard's lane world reads it per request (prRows), primed with deliverables-pr.json
+export const readAutoTries = stateDir => readJsonS(path.join(stateDir, AUTO_FILE)) ?? {};
 export function noteAutoTry(stateDir, url, t) {
-  const all = { ...readAutoTries(stateDir), [url]: t }, f = path.join(stateDir, AUTO_FILE), tmp = f + '.' + process.pid + '.tmp';
+  let had = {}; try { had = JSON.parse(fs.readFileSync(path.join(stateDir, AUTO_FILE), 'utf8')); } catch { /* none yet */ }   // the file as it is now, never a snapshot's copy: it is rewritten whole
+  const all = { ...had, [url]: t }, f = path.join(stateDir, AUTO_FILE), tmp = f + '.' + process.pid + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(all)); fs.renameSync(tmp, f);
 }
 // an open PR is asked again at most every 10 min (the tick runs every 15); a merged answer is final. RM-b-69 S3: a CLOSED one too is asked

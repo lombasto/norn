@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState, RecordError } from '../engine/lib/records.mjs';
 import { scanRepo, globToRe, makeGit } from '../engine/lib/dlvgit.mjs';
-import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged, backfillPlan, applyBackfill, formatBackfill, onRunDone, deliversOf, askDeliverable, closeLandedQuestions } from '../engine/lib/deliverables.mjs';
+import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged, backfillPlan, applyBackfill, formatBackfill, onRunDone, deliversOf, askDeliverable, closeLandedQuestions, landableRun } from '../engine/lib/deliverables.mjs';
 import '../engine/lib/lanestate.mjs';   // the lane archive guard asks it (records.mjs archiveReads: registered when it loads)
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
@@ -566,4 +566,36 @@ test('lane archive guard: refused while its deliverable is not merged; allowed o
   assert.throws(() => rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 6), e => e.message === HELD, 'git has the merge, the records not yet: held until the tick latches it');
   assert.ok(latchMerged(state, { project: project(repo, tmp('doors')), nowMs: at(6).getTime() }).some(x => x.dlv === 'DLV-1' && x.ev === 'merged'));
   assert.equal(rec({ kind: 'lane', ev: 'archive', id: 'L:a', by: 'controller', data: {} }, 7).ev, 'archive', 'merged: archive');
+});
+
+// landable S1 (RM-a-86, RM-a-115): what lands is the work of the lane's last committing run (landableRun). A stopped run's tip lands too
+// when a later no-commit DONE run started at it (it closed the work out), or when a decision the run's review cites counts that tip done.
+const A = 'a'.repeat(40), B = 'b'.repeat(40);
+const lrRun = (state, base, outcome, head) => { const id = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'l', ...(base ? { base } : {}) } }, { views: false }).id;
+  record(state, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome, branch: 'norn/l', head } }, { views: false }); return id; };
+const lrOf = state => { const items = Object.values(loadState(state).items); return landableRun(items.filter(i => i.kind === 'run'), items.filter(i => i.kind === 'decision')); };
+test('landable: a stopped run with no later DONE run is still not landable', () => {
+  const state = tmp('lr-stop'), s = lrRun(state, A, 'stopped', B);
+  assert.match(lrOf(state).why, new RegExp(`${s}'s, which ended stopped`));
+});
+test('landable: a no-commit DONE run started at the stopped run\'s tip makes that tip landable (RM-a-115)', () => {
+  const state = tmp('lr-close'); lrRun(state, A, 'stopped', B); const c = lrRun(state, B, 'done', B), got = lrOf(state);
+  assert.equal(got.why, undefined, got.why); assert.equal(got.run.id, c); assert.equal(got.tip, B);
+});
+test('landable: a DONE run started at another head does not clear it', () => {
+  const state = tmp('lr-other'), s = lrRun(state, A, 'stopped', B); lrRun(state, A, 'done', B); lrRun(state, null, 'done', B);
+  assert.match(lrOf(state).why, new RegExp(`${s}'s, which ended stopped`));
+});
+test('landable: a stopped run ruled done lands its commits (RM-a-86); a ruling on another tip does not', () => {
+  const state = tmp('lr-ruled'), s = lrRun(state, A, 'stopped', B);
+  const dec = choice => record(state, { kind: 'decision', ev: 'create', by: 'checkin', data: { lane: 'l', question: `${s} stopped: resume, or count done?`, choice, why: 'w' } }, { views: false }).id;
+  const other = dec(`S3 counts done at ${A.slice(0, 8)}, no re-run`);
+  record(state, { kind: 'run', ev: 'review', id: s, by: 'checkin', data: { refs: [other] } }, { views: false });
+  assert.match(lrOf(state).why, /ended stopped/, 'the ruling counts another tip done');
+  const state2 = tmp('lr-ruled2'), s2 = lrRun(state2, A, 'stopped', B);
+  const d = record(state2, { kind: 'decision', ev: 'create', by: 'checkin', data: { lane: 'l', question: `${s2} stopped: resume, or count done?`, choice: `S3 counts done at ${B.slice(0, 8)}, no re-run`, why: 'w' } }, { views: false }).id;
+  assert.match(lrOf(state2).why, /ended stopped/, 'a decision the run\'s review does not cite rules nothing on it');
+  record(state2, { kind: 'run', ev: 'review', id: s2, by: 'checkin', data: { refs: [d] } }, { views: false });
+  const got = lrOf(state2);
+  assert.equal(got.why, undefined, got.why); assert.equal(got.run.id, s2); assert.equal(got.tip, B); assert.equal(got.ruling, d);
 });

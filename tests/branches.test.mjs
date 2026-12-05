@@ -224,7 +224,7 @@ async function dashRepo(f) {
   await refreshBranches(f.pa, { gh: null });
 }
 
-test('GET /api/branches + POST /api/branches/act: the rows with states; delete a merged branch, Undo restores it; an unmerged one is refused', { timeout: 900000 }, async () => {
+test('GET /api/branches + POST /api/branches/act: the rows with states; delete a merged branch, Undo restores it; an unmerged one is refused', { timeout: 480000 }, async () => {
   const f = await fixture();
   try {
     await dashRepo(f);
@@ -250,9 +250,13 @@ test('GET /api/branches + POST /api/branches/act: the rows with states; delete a
   } finally { await f.done(); }
 });
 
-test('the browser: Branches at 390 px has no sideways scroll; a state chip and the lane filter hide rows; Worktrees lists the worktrees', { skip: skipWhy, timeout: 900000 }, async () => {
-  const f = await fixture(), pg = await openPage([390, 844]);
+// MAIL-a-541 (CI 46940160170): a page opened outside the try skipped the finally when msedge did not start - the dashboard's server
+// stayed listening and held the file to the 600 s cap. The page opens inside it. The timeout sits under that cap so a stuck step fails
+// as this test, by name, not as the file's hang; the waits below total under 5 min.
+test('the browser: Branches at 390 px has no sideways scroll; a state chip and the lane filter hide rows; Worktrees lists the worktrees', { skip: skipWhy, timeout: 480000 }, async () => {
+  const f = await fixture(); let pg;
   try {
+    pg = await openPage([390, 844]);
     await dashRepo(f);
     await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
     await pg.go(`${f.url}/?project=kestrel&tab=lanes&sub=branches`);
@@ -266,5 +270,5 @@ test('the browser: Branches at 390 px has no sideways scroll; a state chip and t
     assert.ok(await pg.until(`document.querySelector('#lanes-sub')?.dataset.sub === 'worktrees'`, 60000), 'the Worktrees sub-view');
     assert.match(await pg.ev('location.search'), /sub=worktrees/);
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll on Worktrees at 390 px');
-  } finally { await pg.close(); await f.done(); }
+  } finally { await pg?.close(); await f.done(); }
 });

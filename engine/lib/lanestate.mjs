@@ -27,7 +27,7 @@ import { handoffOf } from './handoffs.mjs';
 import { loginCommand } from './authguard.mjs';
 import { holdsStarts, readPause, pauseFiles } from './pausemode.mjs';
 import { briefPlan, statedTicks } from './progress.mjs';
-import { loadDeliverables } from './deliverables.mjs';
+import { loadDeliverables, prRows } from './deliverables.mjs';
 import { readBranches } from './branches.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { fwd } from './config.mjs';
@@ -151,7 +151,7 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
     maker: record?.run ? world.items[record.run] ?? null : null, questions: ix.qs.get(lane) ?? [],
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, ids), worktrees: wts, branches } : null,
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null,
-    dlv_rows: world.dlv_rows ? { at: world.dlv_rows.at, rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
+    dlv_rows: world.dlv_rows ? { rows: pick(world.dlv_rows.rows, dlvs.map(d => d.id)) } : null,
     live: pick(world.live, ids), pause: world.pause ?? null, needs: world.needs?.[lane] ?? [], away, archive_days: world.policy?.archiveDays ?? ARCHIVE_DAYS, idle_h: world.policy?.idleH ?? IDLE_H,
     roadmap: world.roadmap ? world.roadmap[lane] ?? [] : null, notes: world.notes ?? {}, briefs: world.briefs ?? {} };
 }
@@ -192,9 +192,9 @@ function whereOf(r, s) {
     const rest = d.history.slice(di + 1), mi = rest.findIndex(h => h.ev === 'merged'), cut = mi < 0 ? -1 : rest.findIndex((h, i) => i > mi && h.ev === 'done'), after = cut < 0 ? rest : rest.slice(0, cut);
     const m = after.findLast(h => h.ev === 'merged'), rv = after.findLast(h => h.ev === 'revert'), pr = after.findLast(h => h.ev === 'pr'), n = m?.data?.pr ?? pr?.data?.number ?? null;
     const sha = String(m?.data?.merge_commit ?? m?.data?.tip ?? '').slice(0, 7), sup = d.state === 'superseded' ? lastEv(d, ['supersede']) : null;
-    // GitHub's PR state only when read (2.5 rule 6): undefined = the rows not read, null = no answer for this one. The row also says
-    // whether the project installs and the install has this work (the deliverables child's receipts): the track's fourth pip
-    const row = s.dlv_rows ? s.dlv_rows.rows[d.id] ?? null : undefined, url = m?.data?.url ?? pr?.data?.url ?? null;
+    // GitHub's PR state only when read (2.5 rule 6): a row with no state = no answer for this PR (deliverables.mjs prRows). The row also
+    // says whether the project installs and the install has this work (the deliverables child's receipts): the track's fourth pip
+    const row = s.dlv_rows?.rows[d.id] ?? null, url = m?.data?.url ?? pr?.data?.url ?? null;
     const track = step => ({ track: { step, pr: n, url: /^https:\/\//.test(url ?? '') ? url : null, install: !!row?.install } });
     if (m && rv && ts(rv.ts) > ts(m.ts)) return dlv('reverted', `${n != null ? `PR #${n} merged` : 'merged on main'}, then reverted on main (${String(rv.data.commit ?? '?').slice(0, 7)})`, rv.ts, { tone: 'red', ...track('reverted') });
     // no PR number: the tick latched the merge from git (how: git), and the merge commit names it (C1 F2: "landed as PR #null")
@@ -206,8 +206,10 @@ function whereOf(r, s) {
     // parked: the owner parked this deliverable with a reason (DELIVERABLES-SPEC 5) - still not on main, and no hold on the lane's archive
     const parked = d.state === 'parked';
     if (n == null) return dlv('dlv', 'awaits its merge', end, { tone: 'blue', parked, ...track('done') });
-    const gh = (what, need = null) => ({ where: 'pr', pr: n, what, need, key: 'delivery', src: 'github', at: s.dlv_rows?.at ?? null, since: end, tone: 'blue', parked, ...track('pr') });
-    if (!row) return gh(row === undefined ? `PR #${n}: state not read from GitHub yet` : `PR #${n}: no answer from GitHub for it yet`);
+    // the fact's time is when GitHub gave the answer (the tick's ask), never when a reader rebuilt its rows: an answer read 5 min after
+    // the PR merged is as old as it is (C3 3.1, PR #501). need: approve = yours; read = no answer, so no one is named to move it
+    const gh = (what, need = null) => ({ where: 'pr', pr: n, what, need, key: 'delivery', src: 'github', at: row?.at ?? null, since: end, tone: 'blue', parked, ...track('pr') });
+    if (!row?.state) return gh(`PR #${n}: state not read from GitHub yet`, 'read');
     return row.auto || row.approved ? gh(`PR #${n} merges when its checks pass`) : gh(`PR #${n} open, awaits your approval`, 'approve');
   }
   // git answers only for the run it scanned, after that run ended (g is null before that)
@@ -251,8 +253,9 @@ const pausedOf = r => (r.pause && (r.state === 'lost' || (r.end?.outcome === 'ha
 // a run's outcome as a word: a hand-off is said "handed off" (lane-words)
 const outcomeWord = r => (r.end?.outcome === 'handoff' ? 'handed off' : r.end?.outcome ?? r.state);
 // S4b: the event that stopped a run from outside, with who, why and the intent it carries (runs.mjs stopIntent): its kill, or Norn's
-// own `lost` - the one with no cause. null = it ended by itself, or died (a `lost` with a cause is nobody's stop)
-const stopOf = r => (r.state === 'killed' ? lastEv(r, ['kill']) : r.state === 'lost' || r.end?.outcome_source === 'sweep' ? [lastEv(r, ['lost'])].find(l => l?.data?.why && !l.data.cause) ?? null : null);
+// own `lost` - the one with no cause. null = it ended by itself, or died (a `lost` with a cause is nobody's stop). Exported for the
+// Runs row (S5: dash/server.mjs stopSaid), which says the intent of the same event: one rule for "was this run stopped from outside"
+export const stopOf = r => (r.state === 'killed' ? lastEv(r, ['kill']) : r.state === 'lost' || r.end?.outcome_source === 'sweep' ? [lastEv(r, ['lost'])].find(l => l?.data?.why && !l.data.cause) ?? null : null);
 // what an intent names, as the reader knows it: the run with its stage (an audit has none: its kind), the question with its title
 const refTag = (i, s) => { const x = s.refs?.[i.run ?? i.q]; return !x ? '' : i.run ? ` (${x.data?.stage ?? x.data?.kind ?? 'run'})` : ` "${x.data?.title ?? ''}"`; };
 const intentSays = (i, s) => intentWords(i, refTag(i, s));
@@ -326,10 +329,10 @@ export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} with
  *  read after its run's end, or a check-in's orphan) and a rule fact says Norn does - with no condition left (after: a review) and no
  *  day still ahead (due). A finished lane with no rule fact waits for your Archive; the tick never archives on anything else */
 export const tickArchives = (st, now) => st.acts.includes('archive') && st.facts.some(f => f.key === 'rule' && !f.after && !(ts(f.due) > now));
-/** who moves the lane next, as words ('' = nobody: it runs); a paused lane says who resumes it, a finished one Norn's rule archives says
+/** who moves the lane next, as words ('' = nobody: it runs; unknown: an answer not read yet decides it); a paused lane says who resumes it, a finished one Norn's rule archives says
  *  so; a run stopped until another run ends or a PR merges (S4b) waits for that - who is then the run or the PR */
 const MOVES = { Norn: 'Norn resumes it by itself', 'Norn (the next scan)': 'Norn checks it at the next scan', you: 'you move it next' };
-export const whoWords = st => (st.who === 'nobody' ? '' : /^(?:RUN-|PR #)/.test(st.who) ? `it waits for ${st.who}` : st.state === 'finished' && st.who === 'Norn' ? 'Norn archives it by itself'
+export const whoWords = st => (['nobody', 'unknown'].includes(st.who) ? '' : /^(?:RUN-|PR #)/.test(st.who) ? `it waits for ${st.who}` : st.state === 'finished' && st.who === 'Norn' ? 'Norn archives it by itself'
   : st.state === 'paused' && st.who !== 'Norn' ? `${st.who} resume${st.who === 'you' ? '' : 's'} it` : MOVES[st.who] ?? `${st.who} moves it next`);
 /** a lane state as one line: the reason, then who moves it next - the Lanes row and STATUS.md print this (lane-words' line) */
 export const stateLine = st => { const w = whoWords(st); return w ? `${st.reason} - ${w}` : st.reason; };
@@ -509,7 +512,8 @@ function ended(c) {
   // PLAN 2.4 row 4 (C1 F12): a login only you can renew; a vendor outage clears by itself (authguard.mjs: the held runs resume)
   if (o === 'auth') return r.end.auth_class === 'vendor' ? c.out('failed', `${r.id} failed: a vendor outage, no login needed`, 'Norn', at) : c.out('failed', `${r.id} failed: login needed - run \`${loginCommand(r.data?.executor)}\``, 'you', at);
   if (!closes && (red || !['done', 'stopped', 'handoff'].includes(o))) return c.out('failed', `${r.id} failed: ${red ? short(r.end.why ?? 'its Done check is red') : `ended without a result (${o ?? 'no outcome'})`}`, 'the controller', at);
-  if (done && w.where === 'pr') return w.need === 'approve' ? c.out('waits-you', `Waits for you: approve PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at) : c.out('landing', `${head}: ${w.what}`, 'Norn', at);
+  // a PR GitHub has not answered for may wait for you or merge by itself: who moves it is unknown, and the line names no one (C3 3)
+  if (done && w.where === 'pr') return w.need === 'approve' ? c.out('waits-you', `Waits for you: approve PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at) : c.out('landing', `${head}: ${w.what}`, w.need === 'read' ? 'unknown' : 'Norn', at);
   // a lane held (norn lane claim) for a check: its holder moves it next (MAIL-b-388, solve-shack view3d-wgpu-plan S4)
   const hold = holdOf(l, now);
   if (done && w.where === 'dlv' && hold) {
@@ -642,11 +646,12 @@ export function roadmapLeft(items, here = null) {
   }
   return out;
 }
-/** state dir -> the world (PLAN 2.1) from its files: each read once, no git, no process, no network. A source no file holds is null
- *  (not read), never a guess: the PR rows (GitHub), the fill walk's rows (the digest keeps them in memory) and the roadmap's lanes when
- *  it has items (an item's status is derived through git: roadmap.mjs buildTree; a roadmap with no item is {}: nothing left on any
- *  lane). extra, spread last, is what a live caller already probed (dlv_rows, queue, roadmap: roadmapLeft, live, needs, now, policy:
- *  lifecycle.mjs lanePolicy). needs here = the lane's open questions (the Inbox's other rows are the dashboard's). live = each running
+/** state dir -> the world (PLAN 2.1) from its files: each read once, no git, no process, no network. The PR rows are the GitHub answers
+ *  the tick stored (deliverables.mjs prRows, as the dashboard reads them: S6). A source no file holds is null (not read), never a
+ *  guess: the fill walk's rows (the digest keeps them in memory) and the roadmap's lanes when it has items (an item's status is derived
+ *  through git: roadmap.mjs buildTree; a roadmap with no item is {}: nothing left on any lane). extra, spread last, is what a live
+ *  caller already probed (dlv_rows, queue, roadmap: roadmapLeft, live, needs, now) and the project's lane rules (policy:
+ *  lifecycle.mjs lanePolicy - every caller passes its project's; none = the defaults). needs here = the lane's open questions (the Inbox's other rows are the dashboard's). live = each running
  *  run's heartbeat age as the sweep reads it (the .hb mtime; none yet = since its start); notes / briefs = the files a running run
  *  names, relative to the state dir; away = the other homes' copies of their runs and deliverables (records.mjs copyItems):
  *  { home: { runs, dlvs } }, {} in a solo dir */
@@ -665,7 +670,8 @@ export function laneWorld(state, extra = {}) {
     if (n !== null) notes[at(d.notes)] = { text: n, mtime: new Date(mtime(d.notes)).toISOString() };
     if (b !== null) briefs[at(d.brief)] = b;
   }
-  return { now, home: homeOf(state), items, dlvs: loadDeliverables(state), dlv_rows: null,
+  const dlvs = loadDeliverables(state);
+  return { now, home: homeOf(state), items, dlvs, dlv_rows: { rows: prRows(state, dlvs) },
     git: br?.at ? { at: br.at, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null,
     paths: readJsonS(lanePathsFile(state)), probe: readJsonS(laneRulesFile(state)), queue: null,
     pause: quiet(() => readPause(pauseFiles(state))), roadmap: road, needs, holds: {}, conflicts: {},

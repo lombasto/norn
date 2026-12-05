@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { planMigration, runMigration, readSources, MigrationError, planRunBase } from '../engine/lib/migrate.mjs';
+import { planMigration, runMigration, readSources, MigrationError, planRunBase, planRunModels } from '../engine/lib/migrate.mjs';
 import { loadState, readEvents, recordsFile, record } from '../engine/lib/records.mjs';
 import { renderQuestions } from '../engine/lib/views.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -132,4 +132,39 @@ test('CLI: norn migrate --run-base: --dry-run lists and writes nothing; the real
   assert.equal(st.items[done].data.base, D); assert.equal(st.items[bare].data.base, undefined, 'no recorded start commit: no base');
   assert.ok(st.items[done].history.some(h => h.ev === 'base' && h.by === 'migration'));
   assert.match(cli().stdout, /run-base: 0 runs got/, 'a second run finds nothing left');
+});
+
+// usage-context S7a: norn migrate --run-models appends `models` (+ the largest-$ main model) once to each ended run from its final JSON;
+// a run with no final gets none. The fold puts both on end; a second pass finds nothing left
+test('the migration adds models to an ended run once, never twice', () => {
+  const s = tmp(), d = tmp(), fin = path.join(d, 'run.json');
+  fs.writeFileSync(fin, JSON.stringify({ total_cost_usd: 1.26, usage: { input_tokens: 13 }, modelUsage: {
+    'claude-haiku-5-5': { inputTokens: 5, costUSD: 0.01, canonicalModel: 'claude-haiku-5-5' }, 'claude-opus-5-5': { inputTokens: 8, costUSD: 1.25, canonicalModel: 'claude-opus-5-5' } } }));
+  const rec = (ev, data, id) => record(s, { kind: 'run', ev, id, by: 'launcher', data }, { views: false });
+  const ended = rec('start', { kind: 'worker', executor: 'claude', lane: 'x', final: fin }).id;
+  rec('end', { exit: 0, outcome: 'done', model: 'claude-haiku-5-5' }, ended);
+  const none = rec('start', { kind: 'worker', executor: 'claude', lane: 'y', final: path.join(d, 'gone.json') }).id;
+  rec('end', { exit: 0, outcome: 'stopped' }, none);
+  const live = rec('start', { kind: 'worker', executor: 'claude', lane: 'z', final: fin }).id;   // still running: no end to split
+  const plan = planRunModels(loadState(s).items);
+  assert.deepEqual(plan.map(x => [x.id, x.model, x.usd, x.total]), [[ended, 'claude-opus-5-5', 1.26, 1.26]]);
+  const env = { ...process.env }; delete env.META_RUN_ID; delete env.META_STATE;
+  const cli = (...a) => spawnSync(process.execPath, [META, 'migrate', '--run-models', '--state', s, ...a], { env, encoding: 'utf8', windowsHide: true });
+  const before = fs.readFileSync(recordsFile(s, 'run'), 'utf8');
+  const dry = cli('--dry-run');
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.ok(dry.stdout.split(/\r?\n/).includes(`${ended} model claude-opus-5-5, 2 models, $1.26 (dry run)`), dry.stdout);
+  assert.match(dry.stdout, /run-models: 1 run would get models; 0 of 1 off its total_cost_usd by > 0\.5 %/);
+  assert.equal(fs.readFileSync(recordsFile(s, 'run'), 'utf8'), before, 'a dry run writes nothing');
+  const real = cli();
+  assert.equal(real.status, 0, real.stderr); assert.match(real.stdout, /run-models: 1 run got models/);
+  const st = loadState(s);
+  assert.equal(st.items[ended].end.model, 'claude-opus-5-5', 'the main model is the largest $, not the first key');
+  assert.deepEqual(Object.keys(st.items[ended].end.models), ['claude-haiku-5-5', 'claude-opus-5-5']);
+  assert.equal(st.items[ended].end.models['claude-opus-5-5'].usd, 1.25);
+  assert.equal(st.items[none].end.models, undefined, 'no final: no models');
+  assert.equal(st.items[live].end, undefined);
+  assert.equal(st.items[ended].history.filter(h => h.ev === 'models' && h.by === 'migration').length, 1);
+  assert.match(cli().stdout, /run-models: 0 runs got models/, 'a second pass adds nothing');
+  assert.equal(loadState(s).items[ended].history.filter(h => h.ev === 'models').length, 1);
 });

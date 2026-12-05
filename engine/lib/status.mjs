@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadState, heldReplies, heldReplyLine, homeOf } from './records.mjs';
 import { laneWorld, lanesState, roadmapLeft, stateLine } from './lanestate.mjs';
+import { lanePolicy } from './lifecycle.mjs';
 import { loadRoadmap, buildTree, itemsOf } from './roadmap.mjs';
 import { renderDigest } from './views.mjs';
 import { threadStatus } from './qthread.mjs';
@@ -200,7 +201,9 @@ function runLine(r, lastCk, rel) {
  * o: { state, project, providers? {name: claude-compatible entry}, budget, now?, projectsDir, usageJson {checkin: [globs], chat: [globs]}, cacheFile?, paused? [files], staleMs?,
  *      roadmap? (the derived roadmap items, roadItems: [] none; null / absent = lanestate.mjs laneWorld's own read, not read when the
  *      roadmap has items - a lane line never says finished then),
- *      ci? {repo, workflow?, branch?, gh?, cacheFile?, now?} (project.json `ci`; prints the `CI <branch>:` line) }
+ *      ci? {repo, workflow?, branch?, gh?, cacheFile?, now?} (project.json `ci`; prints the `CI <branch>:` line),
+ *      sweep? (runs.mjs sweepLost's machine readers: boot, gone, load; absent = this machine's - a fixture at a fixed clock hands its own, or a
+ *      CI runner booted minutes ago records every running run of the fixture lost to a reboot) }
  * returns { text, rate, rateOk, weekly, alive, codex }
  */
 function steeringLines(B, pz, dirs, state, now) {
@@ -282,7 +285,7 @@ export function buildStatus(o) {
   const B = o.budget || {}, now = o.now || new Date(), staleMs = o.staleMs ?? STALE_MS;
   const paused = o.paused || pauseFiles(o.state), lastTickF = path.join(o.state, 'last-tick.txt');
   const lastCk = fs.existsSync(lastTickF) ? new Date(fs.readFileSync(lastTickF, 'utf8').trim()) : new Date(now.getTime() - 12 * 3600000);
-  sweepLost(o.state, { staleMs, by: 'status' });
+  sweepLost(o.state, { staleMs, by: 'status', ...o.sweep });
   const st = loadState(o.state), items = Object.values(st.items), dirs = items.filter(i => i.kind === 'directive' && i.state === 'active');
   const pz = readPause(paused);
   const L = [`# META STATUS ${utcMin(now)} (local ${DAYS[now.getDay()]} ${pad(now.getHours())}:${pad(now.getMinutes())})`, ''];
@@ -325,14 +328,14 @@ function writeReading(stateRoot, reading) {
 
 // one line a lane of this home that is not archived: lanestate.mjs stateLine, the words the Lanes row says, over the state dir's files,
 // the digest's queued rows (the fill walk's ready / terms; none without a digest), the PAUSED file buildStatus read and the derived roadmap
-// items (another home's lane reads 'away': that home's STATUS lists it). L-21: a log the world cannot read (a torn deliverables log) is
+// items (another home's lane reads 'away': that home's STATUS lists it) and the project's lane rules (o.policy: the project's policy). L-21: a log the world cannot read (a torn deliverables log) is
 // one line that says so, as the Digest says its own - STATUS.md is still written (the fill reads its RATE_OK), and no lane line is
 // guessed from the logs that did parse
 function laneLines(o, pause) {
   const dg = o.digest && !o.digest.error ? o.digest : null, home = homeOf(o.state)?.id ?? null;
   const queue = dg ? { at: dg.at, rows: Object.fromEntries((dg.sections?.queued || []).filter(r => r.terms).map(r => [r.id, { ready: r.ready, terms: r.terms }])) } : null;
   let rows;
-  try { rows = lanesState(laneWorld(o.state, { now: (o.now || new Date()).getTime(), queue, pause, ...(o.roadmap ? { roadmap: roadmapLeft(o.roadmap, home) } : {}) })).filter(st => st.state !== 'away'); }
+  try { rows = lanesState(laneWorld(o.state, { now: (o.now || new Date()).getTime(), queue, pause, policy: lanePolicy(o.policy), ...(o.roadmap ? { roadmap: roadmapLeft(o.roadmap, home) } : {}) })).filter(st => st.state !== 'away'); }
   catch (e) { return [`- could not be built: ${e.message}`]; }
   return rows.length ? rows.map(st => `- ${st.lane}: ${stateLine(st)}`) : ['- (no open lane)'];
 }

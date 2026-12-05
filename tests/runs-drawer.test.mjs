@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { runsViewOf, runView, openRunView, RUN_VIEWS } from '../engine/dash/pages/runs.mjs';
 import { closeBtn } from '../engine/dash/norn/assets.mjs';
+import { alarmWords } from '../engine/lib/progress.mjs';
 
 const DASH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'dash');
 const NOW = Date.parse('2026-11-23T12:00:00Z'), ago = x => new Date(NOW - x * 60000).toISOString();
@@ -16,7 +17,7 @@ const items = n => Array.from({ length: n }, (_, i) => ({ n: i + 1, title: `item
 const data = () => ({
   tree: [{ id: 'RUN-2', dwarf: { id: 'brokk', name: 'Brokk' }, agent: 'kestrel-implementer', priority: 'P1', kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium',
     lane: 'gen-water', stage: 'S3', state: 'running', started: ago(41), project: 'kestrel', acts: { tools: 212, words: 3100, commits: 4 }, children: [],
-    progress: { line: 'wiring the reporter', items: items(7), done: 2, total: 7, pace: { state: 'on track', elapsed_min: 41, budget_min: 90, sessions: 2, handoffs: 1 }, alarms: [] } },
+    progress: { line: 'wiring the reporter', items: items(7), done: 2, total: 7, pace: { state: 'on track', label: 'on track', elapsed_min: 41, budget_min: 90, sessions: 2, handoffs: 1 }, alarms: [] } },
   { id: 'RUN-1', kind_word: 'check-in', kind: 'worker', executor: 'claude', lane: 'old', state: 'exited', outcome: 'done', started: ago(90), ended: ago(60), project: 'kestrel', children: [] }],
   queue: [{ id: 'RUN-9', dwarf: { id: 'eitri', name: 'Eitri' }, kind: 'worker', lane: 'gen', stage: 'G2', queued: ago(25), project: 'kestrel' }],
   plan: { parts: [{ project: 'kestrel', priorities: ['P0', 'P1', 'P2'], upnext: [{ id: 'RUN-9', position: 1, status: 'waiting', priority: 'P1', estimate: { word: '~40 min' } }] }] },
@@ -104,7 +105,7 @@ test('run-closure S2: an ended row leads with its Done check, never "no checklis
   const d = data(), sk = [...items(4).map(x => ({ ...x, state: 'done', stated: true })), { n: 5, title: 'item 5', state: 'skipped', evidence: 'moved to S3', stated: true }];
   d.tree[1] = { ...d.tree[1], dod: { ok: true, tests: [] } };
   d.tree.push({ id: 'RUN-3', kind: 'worker', executor: 'claude', lane: 'gen', state: 'exited', outcome: 'done', started: ago(90), ended: ago(60), project: 'kestrel', children: [], dod: { ok: true, tests: [] },
-    progress: { line: '4 of 5 · 1 not done', items: sk, done: 4, total: 5, skipped: 1, unstated: 0, pace: { state: 'on track', elapsed_min: 30, budget_min: 60, sessions: 1, handoffs: 0 }, alarms: [] } });
+    progress: { line: '4 of 5 · 1 not done', items: sk, done: 4, total: 5, skipped: 1, unstated: 0, pace: { state: 'on track', label: 'on track', elapsed_min: 30, budget_min: 60, sessions: 1, handoffs: 0 }, alarms: [] } });
   const h = renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()) }), one = cell(rowOf(h, 'RUN-1'), 'pace'), three = cell(rowOf(h, 'RUN-3'), 'pace');
   assert.match(one, /class="chip ok"[^>]*>Done ✓/); assert.doesNotMatch(one, /no checklist|ritems/, 'no declared checklist: the Done check alone');
   assert.match(three, /Done ✓[^]*4 of 5 · <span class="warn">1 not done<\/span>/);
@@ -130,6 +131,43 @@ test('run-closure S4: the Result block says reviewed, followed, own commits, bra
   assert.match(res, /checked 35 min ago/);
   const fresh = docOf(renderTab('runs', { ...d, tree: [d.tree[0], { ...d.tree[1], closure: { ...c, checked_at: { ...c.checked_at, stale: false } } }] }, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' }));
   assert.doesNotMatch(fresh, /checked \d/, 'fresh facts: no age line');
+});
+
+// runs-look S1 (DIR-a-112): the owner could not tell from "69 % of its cache reads are tool output (Bash 64 %)" whether that was the
+// work or a problem - the drawer's Summary says, for every reason a run needs a look, what was measured, against what, why it may be
+// fine and what to do; a tool-spam alarm its classes, commands, files and largest results, its stage peers and the fixes
+test('runs-look S1: the drawer explains each look reason - a tool-spam alarm with its breakdown, peers and fixes; a stalled pace; an ended run\'s dirty work', () => {
+  const d = data(), detail = { tool_share: 0.69, limit_pct: 40, result_k: 36, cache_read: 9e6,
+    classes: [{ key: 'test runner', calls: 30, tokens: 90000, share: 0.6 }, { key: 'file read', calls: 12, tokens: 20000, share: 0.07 }],
+    commands: [{ key: 'test runner', cmd: 'node --test tests/a.test.mjs', calls: 30, tokens: 90000, reread: 5.4e6, share: 0.6 }, { key: 'search', cmd: 'grep -rn foo engine/', calls: 4, tokens: 8000, reread: 4e5, share: 0.044 }],
+    files: [{ file: 'engine/lib/guard.mjs', reads: 3, whole: 2, tokens: 9000, share: 0.05 }],
+    largest: [{ tool: 'test runner', what: 'node --test tests/a.test.mjs', tokens: 41000, at: 12 }], peers: { group: 'worker · implementation', n: 6, median_share: 0.31 }, verdict: 'above its peers',
+    fixes: ['node --test tests/a.test.mjs (30 calls, 60 % of the cache reads): log to a file and print the tail or the failures'] };
+  const spam = { id: 'GRD-7', state: 'open', ...alarmWords({ cls: 'tool-spam', why: '69 % of its cache reads are tool output (test runner 60 %)', detail, at: ago(30) }) };
+  const look = { cls: 'stalled', words: 'no move for 52 min', numbers: 'no commit, edit or test change for 52 min', against: 'the stall line: 30 min with no move and no test running', fine: 'a long read', fixes: [], act: ['open its Feed', 'mail it'] };
+  d.tree[0] = { ...d.tree[0], guard: [{ id: 'GRD-7', cls: 'tool-spam', why: 'x', state: 'open' }], progress: { ...d.tree[0].progress, pace: { ...d.tree[0].progress.pace, state: 'stalled', label: 'stalled' }, look, alarms: [spam] } };
+  d.tree[1] = { ...d.tree[1], closure: { state: 'dirty', mark: { shape: 'square', tone: 'amber' }, words: '2 uncommitted files in C:/wt/old, no run uses it', reviewed: { kind: 'none', refs: [] },
+    followed: { kind: 'none', id: null, words: 'nothing followed' }, own: { n: 0, on_main: 'none' }, branch: null, worktree: { path: 'C:/wt/old', exists: true, dirty: 2, live: null } } };
+  const doc = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-2' }));
+  const sec = doc.match(/<section class="rd-sec rd-alarms">[^]*?<\/section>/)?.[0] ?? '';
+  assert.match(sec, /<h3>Needs a look/);
+  const cards = [...sec.matchAll(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/g)].map(m => m[0]);
+  assert.equal(cards.length, 2, 'the pace and the alarm, one card each');
+  assert.match(cards[0], /chip bad">stalled<[^]*measured<\/span><span>no commit, edit or test change for 52 min[^]*compared with<\/span><span>the stall line[^]*may be fine<\/span><span>a long read[^]*You can: open its Feed \/ mail it/);
+  const t = cards[1];
+  assert.match(t, /measured<\/span><span>69 % of its cache reads are tool output \(test runner 60 %\)/);
+  assert.match(t, /compared with<\/span><span>[^<]*its stage peers \(6 ended worker · implementation runs\) spend a median 31 % on tool output: above its peers/);
+  assert.match(t, /may be fine<\/span><span>a first read of a big module/);
+  assert.match(t, /fixes<\/span><span><ul class="rd-fixes"><li>node --test tests\/a\.test\.mjs \(30 calls, 60 % of the cache reads\): log to a file/);
+  assert.match(t, /<caption>by tool<\/caption>[^]*test runner<\/td><td>30 calls<\/td><td>~90k<\/td><td>60 %<\/td>[^]*file read/);
+  assert.match(t, /<caption>commands<\/caption>[^]*<td class="mono">node --test tests\/a\.test\.mjs<\/td><td>30 calls<\/td><td>~90k<\/td><td>60 %<\/td>[^]*grep -rn foo engine\//);
+  assert.match(t, /<caption>files read<\/caption>[^]*<td class="mono">engine\/lib\/guard\.mjs<\/td><td>3 reads \(2 whole\)<\/td><td>~9k<\/td><td>5 %<\/td>/);
+  assert.match(t, /<caption>largest results<\/caption>[^]*<td class="mono">test runner: node --test tests\/a\.test\.mjs<\/td><td>call 12<\/td><td>~41k<\/td>/);
+  assert.match(t, /measured when raised, 30 min ago/);
+  assert.match(t, /You can: mail it \(norn mail send --to run:RUN-2\)/, 'the move names the run');
+  const ended = docOf(renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()), run: 'RUN-1' }));
+  const c = ended.match(/<div class="rd-alarm[^"]*" role="alert">[^]*?<!--\/look-->/)?.[0] ?? '';
+  assert.match(c, /chip warn">dirty work<[^]*measured<\/span><span>2 uncommitted files in C:\/wt\/old, no run uses it[^]*compared with<\/span><span>[^<]+[^]*may be fine<\/span><span>[^<]+[^]*You can: /);
 });
 
 test('ui-pass S5 a Runs row shows that a click opens its feed: a Feed cue in the run cell opens the drawer on Feed; one feed slot on the page', () => {

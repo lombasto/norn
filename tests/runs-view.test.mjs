@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { agentsTree, endedAt, windowMs, RUN_WINDOWS } from '../engine/lib/agents.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
-import { runTimes, runsOrder, runsFilter, runsViewOf, runsViewQs, runStateOf, runKindOf, runShowOf, RUNS_WINDOWS } from '../engine/dash/pages/runs.mjs';
+import { runTimes, runsOrder, runsFilter, runsViewOf, runsViewQs, runStateOf, runKindOf, runShowsOf, RUNS_WINDOWS } from '../engine/dash/pages/runs.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -215,7 +215,7 @@ test('agentsTree: tools / words / commits from a Claude transcript (every line c
 
 const NOW = Date.parse('2026-11-19T12:00:00Z'), ago = x => iso(NOW - x * 60000);
 const pace = (state, extra = {}) => ({ line: '2 of 4 items done, editing item 3', items: [1, 2, 3, 4].map(n => ({ n, title: `item ${n}`, state: n <= 2 ? 'done' : n === 3 ? 'doing' : 'open' })), done: 2, total: 4,
-  pace: { state, elapsed_min: 100, budget_min: 90, sessions: 1, handoffs: 0, estimate: { min: 60, n: 4 } }, slow: { line: state === 'on track' ? null : `${state}: 40 % of the last hour in test runs` }, alarms: [], ...extra });
+  pace: { state, label: state, elapsed_min: 100, budget_min: 90, sessions: 1, handoffs: 0, estimate: { min: 60, n: 4 } }, slow: { line: state === 'on track' ? null : `${state}: 40 % of the last hour in test runs` }, alarms: [], ...extra });
 const listFixture = () => ({
   tree: [
     { id: 'RUN-1', name: 'amber-fox', kind: 'worker', executor: 'claude', lane: 'seabed', stage: 'S2', state: 'exited', outcome: 'stopped', stop: { ev: 'end', by: 'launcher', why: 'red test' }, started: ago(120), ended: ago(30), project: 'kestrel', progress: pace('slow'), children: [] },
@@ -234,8 +234,8 @@ test('the Runs table: one row per run by attention (live, queued, ended), the st
   assert.doesNotMatch(html, /class="subnum|id="runs-sum"/, 'no counter row');
   assert.doesNotMatch(html, /class="rband"/, 'no bands: one table');
   assert.deepEqual([...html.matchAll(/id="node-([^"]+)"/g)].map(x => x[1]), ['RUN-3', 'RUN-2', 'RUN-4', 'RUN-9', 'RUN-1'], 'stalled, slow, on track, the queue, the ended run');
-  assert.deepEqual(d.tree.map(runShowOf), ['failed', 'look', 'look', 'running', 'finished', 'finished', 'finished'], 'a stalled or slow live run needs a look');
-  assert.match(html, /<span class="fchips" role="group" aria-label="state"><button class="hf" data-act="runs-show" data-group="state" data-show="running" aria-pressed="true">running <b>1<\/b><\/button><button class="hf" data-act="runs-show" data-group="state" data-show="look" aria-pressed="true">need a look <b>2<\/b>/, 'the state chips are filterChips with counts');
+  assert.deepEqual(d.tree.map(runShowsOf), [['failed'], ['running', 'look'], ['running', 'look'], ['running'], ['finished'], ['finished'], ['finished']], 'a stalled or slow live run is running and needs a look');
+  assert.match(html, /<span class="fchips" role="group" aria-label="state"><button class="hf" data-act="runs-show" data-group="state" data-show="running" aria-pressed="true">running <b>3<\/b><\/button><button class="hf" data-act="runs-show" data-group="state" data-show="look" aria-pressed="true">need a look <b>2<\/b>/, 'the state chips are filterChips with counts');
   const live = rowOf(html, 'RUN-2');
   assert.match(live, /RUN-2/); assert.match(live, /quiet-heron/, 'name and id always in the row');
   assert.match(live, /chip warn">slow</, 'a live row: its pace');
@@ -262,6 +262,30 @@ test('the Runs table: one row per run by attention (live, queued, ended), the st
   assert.match(html, /aria-label="Filter by lane"/, 'the lane box has a label');
   const look = renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams('state=look')) });
   assert.deepEqual([...look.matchAll(/id="node-([^"]+)"/g)].map(x => x[1]), ['RUN-3', 'RUN-2'], 'need a look alone: the stalled and the slow run');
+});
+
+// runs-look S1 (DIR-a-112): RUN-a-2631 / 2634 read only "running" while they needed a look - a run carries a set of statuses
+test('a run carries every status it has: each is its own chip in the state cell (the primary first, "need a look" beneath, its reasons on hover), and it matches any of their filter chips', () => {
+  const d = listFixture(), spam = { id: 'GRD-7', state: 'open', cls: 'tool-spam', words: 'tool output fills most of what it re-reads every call (69 %)', numbers: '69 %', act: [] };
+  d.tree.push({ id: 'RUN-5', kind: 'worker', executor: 'claude', lane: 'usage', state: 'running', started: ago(20), project: 'kestrel', progress: pace('on track', { alarms: [spam] }), children: [] },
+    { id: 'RUN-6', kind: 'worker', executor: 'claude', lane: 'map', state: 'exited', outcome: 'done', started: ago(80), ended: ago(40), project: 'kestrel', children: [],
+      closure: { state: 'dirty', mark: { shape: 'square', tone: 'amber' }, words: '2 uncommitted files', reviewed: { kind: 'none', refs: [] }, followed: { words: 'nothing followed', id: null, kind: 'none' }, own: { n: 0, on_main: 'none' } } });
+  const by = id => d.tree.find(n => n.id === id);
+  assert.deepEqual(runShowsOf(by('RUN-5')), ['running', 'look'], 'running, alarmed: both');
+  assert.deepEqual(runShowsOf(by('RUN-6')), ['finished', 'look'], 'ended with its work dirty: finished and needs a look');
+  assert.deepEqual(runShowsOf(by('RUN-4')), ['running'], 'on track, no alarm: one status');
+  const ids = q => runsOrder(runsFilter(d.tree, runsViewOf(new URLSearchParams(q)))).map(n => n.id);
+  assert.deepEqual(ids('state=running'), ['RUN-3', 'RUN-2', 'RUN-4', 'RUN-5'], 'running alone: every live run, the ones that need a look too');
+  assert.deepEqual(ids('state=look'), ['RUN-3', 'RUN-2', 'RUN-5', 'RUN-6'], 'need a look alone: the live and the ended ones');
+  assert.deepEqual(ids('state=finished'), ['RUN-12', 'RUN-11', 'RUN-6', 'RUN-10'], 'finished: the dirty run too');
+  assert.deepEqual(ids('state=queued,failed'), ['RUN-1'], 'a chip it does not carry: not matched');
+  const html = renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()) });
+  assert.match(html, /data-show="running" aria-pressed="true">running <b>4<\/b>[^]*data-show="look" aria-pressed="true">need a look <b>4<\/b>[^]*data-show="finished" aria-pressed="true">finished <b>4<\/b>/, 'each chip counts every run that carries it');
+  const st = id => rowOf(html, id).match(/<td class="rstate"[^]*?<\/td>/)?.[0] ?? '';
+  assert.match(st('RUN-5'), /<span class="chip running">running<\/span><span class="chip warn rlook" title="needs a look: tool-spam">need a look<\/span>/, 'the primary, then need a look with its reasons');
+  assert.match(st('RUN-3'), /chip running">running<[^]*title="needs a look: stalled">need a look</);
+  assert.match(st('RUN-6'), /chip done">done<[^]*title="needs a look: dirty work">need a look</, 'an ended run: its outcome, then need a look');
+  assert.doesNotMatch(st('RUN-4'), /need a look/);
 });
 
 test('the age bar: one bar per run on a shared hour axis - track = 2x the budget, a tick at 1x, the fill, over / stop past 1x / near 2x, the run\'s own time (never its chain\'s), the status on hover; no budget = plain text', () => {

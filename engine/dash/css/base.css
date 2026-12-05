@@ -30,7 +30,7 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .ckbox legend{font-size:11px;color:var(--mute);padding:0 4px}.ckbox button{white-space:nowrap;flex:none}
 #status{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:9em}
 /* the Workers box: the Check-ins box's look; ONE grid, the totals line and the combobox row share its columns (subgrid) */
-.wkbox{position:relative;display:block;margin:-6px 0 0;padding:0 6px 5px;border:1px solid var(--line);border-radius:6px;flex:none;min-width:0}
+.wkbox{position:relative;display:flex;align-items:stretch;margin:-6px 0 0;padding:0 6px 5px;border:1px solid var(--line);border-radius:6px;flex:none;min-width:0}
 .wkbox legend{font-size:11px;color:var(--mute);padding:0 4px}
 .wkg{display:grid;grid-template-columns:repeat(5,auto);gap:2px 7px;align-items:center;font-size:12px;white-space:nowrap}
 .wktot,.wkrow{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:center}
@@ -49,8 +49,18 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .wmk.idle{width:10px;height:10px;border:2px solid var(--mute);border-radius:50%}
 .wmk.parked{width:9px;height:10px;border-left:3px solid var(--warn);border-right:3px solid var(--warn)}
 .wtag{font:600 10.5px/1 system-ui,sans-serif;padding:2px 4px;border:1px solid var(--warn);color:var(--warn);flex:none}
-/* home b: a chip on the box's top edge, opposite the legend (it costs no width and no height) */
-.whb{position:absolute;top:-17px;right:10px;display:inline-flex;align-items:center;gap:5px;padding:0 5px;background:var(--panel);font-size:11.5px;line-height:16px;cursor:default}
+/* header-agents S8 (mock D): the synced sessions, a section of the box beside this home's rows (never under them: the header keeps its
+   height) - its own sign, a dashed divider, a darker ground; one line per shown home. Below 1280 px it folds to the sync mark and the
+   count (amber when a home is stale) on the box's top edge, opposite the legend: at 1100 px the header has no width to spare */
+.wkg{flex:none}
+.wsync{display:flex;flex-direction:column;justify-content:center;gap:1px;min-width:0;margin:0 -6px -5px 8px;padding:0 8px 3px;border-left:1px dashed var(--field-line);background:var(--bg);border-radius:0 0 5px 0;font-size:11.5px;line-height:18px;white-space:nowrap;cursor:default}
+.wsign{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--mute)}.wsyn{color:var(--accent);font-size:12px;line-height:1}.wsign b{color:var(--ink)}
+.wsync.one .wsc{display:none}.wsmore{margin-left:auto;padding-left:6px}
+.wsh{display:flex;align-items:center;gap:6px;min-width:0}.wsh .wsn{font-weight:700}.wsp{min-width:0;max-width:18em;overflow:hidden;text-overflow:ellipsis}
+.wsyncl{border-top:1px dashed var(--field-line);background:var(--bg)}.wsyncl .wsign{padding:4px 12px 0}.wsyncl .lr.wsj{min-height:24px;font-size:12px}.wsyncl .lr.wsj .nm{font-weight:500;font-size:12px;flex:none}
+.wsyncl .who>.mute{overflow:hidden;text-overflow:ellipsis}
+@media (max-width:1279px){.wsync{position:absolute;top:-17px;right:10px;margin:0;padding:0 5px;border:0;border-radius:0;background:var(--panel);line-height:16px}
+ .wsync .wsh,.wsync .wsw,.wsmore{display:none}.wsync.one .wsc{display:inline}.wsc.late{color:var(--warn)}}
 /* the open list: our own listbox. The head, Total, home b and the foot stay put; past 8 projects the project rows scroll inside */
 .wklist{position:absolute;left:-1px;top:100%;margin-top:6px;z-index:5;width:max(100%,540px);background:var(--panel);border:1px solid var(--line);box-shadow:0 6px 18px var(--shadow);font-size:12.5px;white-space:nowrap}
 .lr{display:grid;grid-template-columns:16px minmax(0,1fr) 112px 46px 46px;align-items:center;gap:0 8px;padding:0 12px;min-height:30px}
@@ -72,6 +82,16 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .lr .wmods{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:4px;padding:0 0 5px;white-space:normal}.lr .wmods .chip{font-size:11px;padding:0 6px;line-height:17px}
 .cog{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;flex:none;border-radius:6px;color:var(--ink)}.cog svg{width:20px;height:20px}
 .cog:hover,.cog[aria-current=page]{background:var(--run-bg)}
+/* remote-header S1: the phone-access icon (shell.mjs renderReach) sits right before the cog as a pair, 4 px apart (the header's gap less
+   8 px); the cog's size; its dot is a disc / triangle / square with ! in the palette's ok / warn / bad, outlined in the panel colour;
+   off: no dot, the phone muted. Its panel (#reach-pop) is a .ppop: the chain one link a line, the fix under a cross */
+.reach{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;flex:none;padding:0;margin-right:-8px;border:0;border-radius:6px;background:none;color:var(--ink)}
+.reach svg{width:20px;height:20px;overflow:visible}.reach:hover,.reach[aria-expanded=true]{background:var(--run-bg)}.reach.tone-none{color:var(--mute)}
+.reach .rdot{stroke:var(--panel);stroke-width:1.2}.reach.tone-ok .rdot{fill:var(--ok)}.reach.tone-warn .rdot{fill:var(--warn)}.reach.tone-bad .rdot{fill:var(--bad)}
+.reach .rbang{fill:none;stroke:var(--panel);stroke-width:1.6;stroke-linecap:round}
+.rpanel{display:flex;flex-direction:column;gap:6px;min-width:0}.rpanel p{margin:0}.rpanel h4{margin:4px 0 0;font-size:12px;color:var(--mute)}.rpanel a{overflow-wrap:anywhere}
+.rchain,.rdevs{list-style:none;margin:0;padding:0;display:grid;gap:4px}.rlink{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px;align-items:start}
+.rk{display:inline-block;min-width:1.2em;text-align:center;font-weight:700}.rk.ok{color:var(--ok)}.rk.bad{color:var(--bad)}.rk.idle{color:var(--mute)}.rfix{display:block;color:var(--mute);overflow-wrap:anywhere}.rpanel .acts{display:flex;gap:8px;flex-wrap:wrap}
 /* norn-version S1: the version right of the cog (the header's last item), small and muted; its update mark in the warn tone. A phone hides it */
 .nver{flex:none;margin-left:-6px;font-size:11px;color:var(--mute);white-space:nowrap}.nver .nup{margin-left:4px;padding:0 4px;border-radius:4px;color:var(--warn);background:var(--warn-bg);font-weight:600}
 .drawer.wide{width:min(1180px,100vw)}#setview-body{flex:1;min-height:0;overflow:auto}
@@ -515,12 +535,24 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
  button,select,input:not([type=checkbox]):not([type=radio]):not([type=range]),.hf{min-height:44px}.hfilters{gap:8px}
  body:not(.more) header>#ckbox,body:not(.more) header>#pause-pop{display:none}
  .ckbox{flex-wrap:wrap;max-width:100%}.cog{width:44px;height:44px}.nver{display:none}
+ /* remote-header S1: the icon and the cog stay on the first row beside a three-digit needs count (measured: brand, wordmark, 123 need you,
+    the orc and the pair were 372 px of the 370): the header's gap 12 -> 6 px, the pair 4 px apart, and the title takes what is left - it
+    may give up its tail (… in the classic look; the wordmark's 80 px fit), the buttons never wrap off the row */
+ header{gap:6px}header h1{flex:1 1 0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.reach{width:44px;height:44px;margin-right:-2px}
  #needs-btn:not([hidden]){display:inline-block;margin-left:auto}
  /* header-agents S5: the Workers box takes a header row of its own, full width; merge and Codex leave its closed lines (the list has
-    them); the list opens as a sheet from the bottom with 44 px rows (the More sheet is the precedent) */
- .wkbox{order:9;flex:1 1 100%;margin-top:-2px}.wkg{grid-template-columns:repeat(4,auto);gap:2px 8px}.wkbox .px{display:none}.wkrow{min-height:44px}
+    them), so do the synced sessions (S8: the sheet ends with them); the list opens as a sheet from the bottom with 44 px rows (the More
+    sheet is the precedent) */
+ .wkbox{order:9;flex:1 1 100%;margin-top:-2px}.wkbox .wsync{display:none}.wkg{grid-template-columns:repeat(4,auto);gap:2px 8px}.wkbox .px{display:none}.wkrow{min-height:44px}
  .wklist{position:fixed;left:0;right:0;top:auto;bottom:58px;z-index:6;width:auto;margin:0;max-height:calc(100vh - 140px);display:flex;flex-direction:column;border-width:2px 0 0;box-shadow:0 -8px 24px var(--shadow);font-size:13.5px}
  .lr{grid-template-columns:16px minmax(0,1fr) 92px 40px 40px;gap:0 6px;padding:0 10px;min-height:44px}.lr.hd{min-height:28px}.lr.info{min-height:34px}
  .scr{max-height:none;flex:1 1 auto;min-height:88px}.lr.fix:not(.info) .who>.mute{display:none}.wnote{padding-left:32px}.wfoot .lr{min-height:44px}
  .wklist .grip{display:block;width:40px;height:4px;margin:8px auto 2px;background:var(--line)}
  .lr .wwhy{display:block;grid-column:2/-1;padding:0 0 6px;font-size:12px;color:var(--mute);white-space:normal;overflow-wrap:anywhere}}
+/* runs-look S1 (DIR-a-112): a Runs row's second status ("need a look") on its own line under the primary chip */
+.runtab .rstate .rlook{display:table;margin-top:4px}
+/* runs-look S1: the run drawer's look cards - measured / compared with / may be fine / fixes, and a tool-spam alarm's breakdown tables;
+   fixed layout, long commands and paths wrap: no sideways scroll at 390 px */
+.rd-why{grid-template-columns:auto minmax(0,1fr);margin:6px 0;align-items:start}.rd-why>span{min-width:0;overflow-wrap:anywhere}.rd-fixes{margin:0;padding-left:16px}
+.rd-break{display:grid;gap:6px;margin:6px 0}.rd-tab{width:100%;table-layout:fixed;border-collapse:collapse}.rd-tab caption{text-align:left;font-weight:600;color:var(--mute);padding:2px 0}
+.rd-tab td{padding:2px 6px 2px 0;vertical-align:top;overflow-wrap:anywhere;border-top:1px solid var(--line)}.rd-tab td:first-child{width:50%}

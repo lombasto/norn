@@ -8,7 +8,11 @@
 // a hook, test or gate itself. Drift: a rule that names a hook none of which exists, a policy-generated line the policy now
 // contradicts, a rule pointing at a path that is gone. State per rule: prose -> repeated (n) -> enforced -> retired (gone from the
 // files since a remembered scan: <state>/instructions/rules.json, a cache, not a record). Every finding is an advisory record.
-// Pure text / file reads; Node built-ins only.
+// doc-findings-view H1 (PLAN-HOMES s.2): the project's rule register is the one index. A rule is a register row (its id, its
+// guarantor: enforced when the guarantor is on, read from its own switch) or a must / never line no row covers (unregistered: its
+// found enforcement shown as found, not registered). The register's drift is advisory records with places: rule-unregistered (a
+// sentence of a source with no row), row-rotten (the quote is gone; an edited sentence carries its drafted new quote), guarantor-gone
+// (an id that resolves to nothing), guarantor-found (the scan finds an enforcement the row does not name). Pure text / file reads.
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -18,6 +22,9 @@ import { frontOf } from './instrchecks.mjs';
 import { generatedLines, withDefaults } from './policy.mjs';
 import { readText, readTextA } from './fsnap.mjs';
 import { dupMatch } from './dupdirs.mjs';
+import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered } from './slop/register.mjs';
+import { effectiveRules, loadRules } from './slop/check.mjs';
+import { testsPolicy, testsFree } from './testpolicy.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
 const lc = p => (process.platform === 'win32' ? fwd(p).toLowerCase() : fwd(p));
@@ -39,7 +46,7 @@ const proseLines = text => { let fence = false; const out = []; String(text).spl
 const HOME_RANK = { repo: 0, import: 1, rule: 2, rules: 2, checkin_extra: 3, prompt: 3, agent: 4, skill: 4, user: 5, memory: 6, 'memory-topic': 7, directive: 8 };
 const rank = h => (HOME_RANK[h.kind] ?? (String(h.kind).endsWith('-source') ? 3 : 5));
 export const STATES = ['prose', 'repeated', 'enforced', 'retired'];
-const SOURCE = 'REPORT meta-practice s.5.0 (the rule ledger)';
+const SOURCE = 'REPORT meta-practice s.5.0 (the rule ledger)', REG_SOURCE = 'PLAN-HOMES s.2 (the register is the one index)';
 // a repeat cluster names a rule line ("it is line N of F, and still broken") only at this content-word Jaccard or above (and >= 3
 // shared words): below it the best line shares a few common words, not the correction (the data: the repeat-detect lane notes)
 export const RULE_MATCH_J = 0.15;
@@ -219,6 +226,57 @@ export function onceTracked(abs) {
   return yes;
 }
 
+// ---------- the register (H1) ----------
+// The scope hook's refusals today, by guarantor id, each on by its policy switch (H4 moves them into scope.mjs as rule ids)
+export const HOOK_GUARANTORS = {
+  'H-tests-direct': { what: 'a direct test command in a run is refused: tests go through norn tests run', on: t => !testsFree(t) },
+  'H-tests-light': { what: 'a run tests only the files that directly cover its change (policy.tests.mode light)', on: t => t.mode === 'light' },
+  'H-tests-browser': { what: 'a run never starts a page (browser) test (policy.tests.browser ci)', on: t => t.browser === 'ci' },
+  'H-full-suite': { what: 'a run never starts the full suite (policy.tests.full_suite deny)', on: t => t.full_suite === 'deny' },
+  'H-tests-budget': { what: 'a run stops testing past policy.tests.run_budget_min', on: t => t.run_budget_min > 0 },
+};
+/** a row's guarantor -> { on, ids: [{ id, on, gone }], path } read from each guarantor's own switch: a slop rule enabled and not shadow,
+ * a hook id on by its policy, a test or CI file tracked in the repo. No guarantor or no ids: off */
+function guarantorOf(g, { p, files, slop }) {
+  if (!g?.ids.length) return { on: false, ids: [], path: null };
+  const tracked = new Set(files), t = testsPolicy(p.policy);
+  const ids = g.ids.map(id => {
+    if (g.kind === 'slop') { const r = slop.on.get(id); return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id) }; }
+    if (g.kind === 'hook') { const h = HOOK_GUARANTORS[id]; return { id, on: !!h && h.on(t), gone: !h }; }
+    return { id, on: tracked.has(id), gone: !tracked.has(id) };
+  });
+  const f = g.kind === 'test' || g.kind === 'ci' ? g.ids.find(x => tracked.has(x)) : null;
+  return { on: ids.some(x => x.on), ids, path: f && p.root ? fwd(path.join(p.root, f)) : null };
+}
+/** the slop rules of a project: on (enabled, by id) and known (every id, a disabled one too) */
+function slopRules(projectDir) {
+  const on = new Map(effectiveRules({ projectDir }).map(r => [r.id, r])), known = new Set([...loadRules().map(r => r.id), ...on.keys()]);
+  const own = projectDir ? path.join(projectDir, 'rules', 'slop') : null;
+  try { for (const f of own ? fs.readdirSync(own) : []) if (/^P-.*\.json$/.test(f)) known.add(f.slice(0, -5)); } catch { /* no rules folder: the built-ins only */ }
+  return { on, known };
+}
+/**
+ * the register of a project over the working tree -> null (none) | { error } (it does not load: the old form names its migration) |
+ * { reg, rows: [{ w, abs, s (its sentence) | null, moved }], texts: { source: { abs, text } }, regFile, regLine(id) }. A row whose
+ * quote moved to another source is placed there (norn register follow writes it); a rotten row has s null.
+ */
+function registerScan(p, files) {
+  if (!p.project_dir) return null;
+  let reg;
+  try { reg = loadRegister(p.project_dir); } catch (e) { return { error: String(e.message).split('\n')[0].slice(0, 240) }; }
+  if (!reg) return null;
+  const fl = sourceFiles(reg, { repo: files, project: filesUnder(p.project_dir) }), texts = {};
+  for (const f of fl.repo) texts[f] = { abs: fwd(path.join(p.root, f)), text: readText(path.join(p.root, f)) };
+  for (const f of fl.project) if (!texts[f]) texts[f] = { abs: fwd(path.join(p.project_dir, f)), text: readText(path.join(p.project_dir, f)) };
+  const plain = Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, v.text])), to = new Map(follow(reg, plain).map(m => [m.id, m.to]));
+  const rows = reg.rows.map(w => { const src = to.get(w.id) || w.source, x = texts[src]; return { w, src, abs: x?.abs ?? fwd(path.join(p.root || '', w.source)), s: rowLine(w, x?.text), moved: to.has(w.id) }; });
+  const regFile = fwd(registerFile(p.project_dir)), raw = (readText(regFile) || '').split(/\r?\n/);
+  return { reg, rows, texts, regFile, regLine: id => { const i = raw.findIndex(l => l.includes(`"${id}"`)); return i < 0 ? null : i + 1; } };
+}
+/** a ledger line a register row covers -> that row entry | null: a sentence of the line the row's quote covers, in the row's file */
+const rowFor = (R, l) => R?.rows?.find(x => x.s && lc(x.abs) === lc(l.path) && sentences(l.raw).some(s => covers(x.w.text, s.text))) || null;
+const proseFor = (R, l) => !!R?.reg && Object.entries(R.reg.prose).some(([src, qs]) => R.texts[src] && lc(R.texts[src].abs) === lc(l.path) && sentences(l.raw).some(s => qs.some(q => covers(q, s.text))));
+
 // ---------- the ledger ----------
 /**
  * rows (instructions discover, with ids) -> { rules, counts, advisories, cards }. o: { project, items, hints (lint: missing-path /
@@ -226,30 +284,67 @@ export function onceTracked(abs) {
  * was it ever in git history; default onceTracked) }
  */
 export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home = '', files = [], remember = false, now = Date.now(), tracked = onceTracked } = {}) {
-  const lines = ruleLines(rows, items), E = enforcers(p, { home, files }), iso = new Date(now).toISOString();
-  const rules = [], adv = [];
+  const E = enforcers(p, { home, files }), iso = new Date(now).toISOString(), R = registerScan(p, files);
+  const lines = ruleLines(rows, items).filter(l => rowFor(R, l) || !proseFor(R, l));
+  const rules = [], adv = [], taken = new Set();
+  let slop = null;
+  const gOf = w => guarantorOf(w.guarantor, { p, files, slop: w.guarantor?.kind === 'slop' ? (slop ??= slopRules(p.project_dir)) : null });
+  const insRow = abs => rows.find(r => lc(r.path) === lc(abs))?.id ?? null;
+  const regRule = (x, g, found) => ({ register: { class: x.w.class, guarantor: x.w.guarantor ?? null, how: x.w.how ?? null, on: g.on, ids: g.ids }, ...(found && found.kind !== 'prose' ? { found } : {}) });
+  const gEnf = (x, g) => ({ kind: x.w.guarantor?.kind ?? 'prose', target: x.w.guarantor?.ids.join(', ') || null, path: g.path, guarantor: true });
   const gens = generatedLines(withDefaults({ policy: p.policy || {} }));
   for (const ix of groups(lines)) {
     const ls = ix.map(i => lines[i]).sort((a, b) => rank(a) - rank(b) || a.path.length - b.path.length || (a.line ?? 0) - (b.line ?? 0));
-    const home0 = ls[0], { e, fired } = enforcementOf(ls, E, p);
+    // a group a register row covers is that row's rule (its id, its home first, its guarantor); else an unregistered rule (R-<hash>)
+    const x = R?.rows ? ls.map(l => rowFor(R, l)).find(r => r && !taken.has(r.w.id)) : null;
+    if (x) { taken.add(x.w.id); const i = ls.findIndex(l => rowFor(R, l) === x); ls.unshift(...ls.splice(i, 1)); }
+    const home0 = ls[0], found = enforcementOf(ls, E, p), g = x ? gOf(x.w) : null, { e, fired } = x ? { e: gEnf(x, g), fired: null } : found;
     const homes = [...new Map(ls.map(l => [lc(l.path), l])).values()].map(l => ({ path: l.path, line: l.line, row: l.row, kind: l.kind }));
     // a policy-marked placeholder line ({{policy}}) shows the line the policy generates
-    const id = 'R-' + sha(words(home0.text).join(' ')).slice(0, 8), shown = e.policy && gens[e.policy] && !/[a-z]{3}/i.test(home0.text.replace(/\{\{[^}]*\}\}/g, '')) ? gens[e.policy] : home0.text;
+    const id = x ? x.w.id : 'R-' + sha(words(home0.text).join(' ')).slice(0, 8), shown = e.policy && gens[e.policy] && !/[a-z]{3}/i.test(home0.text.replace(/\{\{[^}]*\}\}/g, '')) ? gens[e.policy] : home0.text;
     rules.push({ id, text: shown.length > 300 ? shown.slice(0, 297) + '...' : shown, home: homes[0], homes, enforcement: e, fired, repeats: 0, cluster: null,
-      state: e.kind === 'prose' ? 'prose' : 'enforced' });
+      state: (x ? g.on : e.kind !== 'prose') ? 'enforced' : 'prose', ...(x ? regRule(x, g, found.e) : R?.reg ? { unregistered: true } : {}) });
+    if (x && !x.w.guarantor?.ids.length && found.e.kind !== 'prose') adv.push(advisory({ phase: 'P3', check: 'H1', key: 'guarantor-found', severity: 'low', surface: 'register row', subject: x.w.id,
+      places: [placeOf(home0.path, home0.line, null, 'rule'), placeOf(R.regFile, R.regLine(x.w.id), null, 'row')],
+      why: `${x.w.id} names no guarantor, but the scan finds ${found.e.kind} ${found.e.target || ''}: "${home0.text.slice(0, 100)}"`.replace(/ +:/, ':'), source: REG_SOURCE,
+      fix: { tier: 'card', action: `name it as the row's guarantor in register.json, or say in the row's how why it is not one`, kind: 'call', ways: ['Name it the guarantor', 'Not a guarantor'] } }));
     const name = f => (f.startsWith('records:') ? f.slice(8) : path.posix.basename(f));
     // the finding names every line of the rule, home first: two copies in one file are two places (homes folds them per file, the finding does not)
     if (homes.length > 1 && !e.policy) adv.push(advisory({ phase: 'P3', check: '5.0-5', key: 'rule-several-homes', severity: 'medium', surface: 'rule', subject: id,
       places: ls.map((l, i) => placeOf(l.path, l.line, null, i ? 'copy' : 'home')),
       why: `the same rule in ${ls.length} places, home ${name(home0.path)}:${home0.line ?? '-'}: "${home0.text.slice(0, 120)}"`, source: SOURCE + ', hole 5', fix: { tier: 'card', action: `keep it in ${name(homes[0].path)}; replace each copy by a one-line pointer`, kind: 'drafts' } }));
     for (const l of ls) {
-      if (e.kind === 'prose' && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)],
+      if (e.kind === 'prose' && !e.guarantor && CLAIM_RE.test(l.raw) && l.line) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-claim', severity: 'medium', surface: 'rule', places: [placeOf(l.path, l.line)],
         why: `says it is enforced (a hook / deny rule / gate) but no hook, deny rule, test or gate for it exists: "${l.text.slice(0, 120)}"`, source: SOURCE + ', hole 3', fix: { tier: 'card', action: 'add the enforcement it names, or drop the claim', kind: 'call', ways: ['Add the enforcement', 'Drop the claim'] } }));
       const k = l.raw.match(MARK_RE)?.[1];
       if (k && ['speed_mode', 'iteration'].concat(Object.keys(gens).filter(x => x.startsWith('context.'))).includes(k) && gens[k] && clean(l.raw) !== clean(gens[k])) adv.push(advisory({ phase: 'P3', check: '5.0-3', key: 'rule-drift-policy', severity: 'medium', surface: 'policy line', places: [placeOf(l.path, l.line)],
         why: `the line says "${clean(l.raw).slice(0, 110)}" but the policy ${k} says otherwise`, source: SOURCE + ', hole 3; policy.mjs generatedLines', fix: { tier: 'card', action: 'Save the policy in Settings (it rewrites every marked line)', patch: `${gens[k]} <!-- policy:${k} -->`, kind: 'ready' } }));
     }
   }
+  // H1: the rows no must / never line holds (a row is a rule all the same), then the register's drift
+  if (R?.error) adv.push(advisory({ phase: 'P3', check: 'H1', key: 'register-unreadable', severity: 'medium', surface: 'register', places: [placeOf(fwd(registerFile(p.project_dir)))],
+    why: R.error, source: REG_SOURCE, fix: { tier: 'card', action: /norn migrate --register/.test(R.error) ? 'run norn migrate --register --project <name>' : 'fix register.json', kind: 'drafts' } }));
+  for (const x of (R?.rows || []).filter(r => !taken.has(r.w.id))) {
+    const g = gOf(x.w), home = { path: x.abs, line: x.s?.line ?? null, row: insRow(x.abs), kind: 'register' }, t = x.s?.text || x.w.text;
+    rules.push({ id: x.w.id, text: t.length > 300 ? t.slice(0, 297) + '...' : t, home, homes: [home], enforcement: gEnf(x, g), fired: null, repeats: 0, cluster: null, state: g.on ? 'enforced' : 'prose', ...regRule(x, g, null) });
+  }
+  for (const x of R?.rows || []) {
+    for (const i of gOf(x.w).ids.filter(i => i.gone)) adv.push(advisory({ phase: 'P3', check: 'H1', key: 'guarantor-gone', severity: 'medium', surface: 'register row', subject: `${x.w.id} ${i.id}`,
+      places: [placeOf(R.regFile, R.regLine(x.w.id), null, 'row'), ...(x.s ? [placeOf(x.abs, x.s.line, null, 'rule')] : [])],
+      why: `${x.w.id} names its ${x.w.guarantor.kind} guarantor ${i.id}, which resolves to nothing`, source: REG_SOURCE,
+      fix: { tier: 'card', action: `point the row at the ${x.w.guarantor.kind} check that stops it now, or drop the id`, kind: 'call', ways: ['Point it at the new check', 'Drop the id'] } }));
+    if (x.s) continue;
+    const d = draftQuote(x.w.text, R.texts[x.w.source]?.text);
+    adv.push(advisory({ phase: 'P3', check: 'H1', key: 'row-rotten', severity: 'medium', surface: 'register row', subject: x.w.id,
+      places: [placeOf(R.regFile, R.regLine(x.w.id), null, 'row'), ...(d ? [placeOf(x.abs, d.line, null, 'edited')] : [])],
+      why: `${x.w.id}: its quote is no longer in ${x.w.source}${d ? ` (edited? line ${d.line})` : ''}: "${x.w.text.slice(0, 120)}"`, source: REG_SOURCE,
+      fix: d ? { tier: 'tap', action: `quote the edited sentence in ${x.w.id}`, patch: JSON.stringify({ id: x.w.id, text: d.text }), kind: 'ready' }
+        : { tier: 'card', action: 'quote the rule where it is now, or drop the row', kind: 'call', ways: ['Quote it again', 'Drop the row'] } }));
+  }
+  for (const [src, { abs, text }] of Object.entries(R?.texts || {})) for (const s of text == null ? [] : uncovered(R.reg, src, text))
+    if (!R.rows.some(x => x.moved && x.src === src && covers(x.w.text, s.text))) adv.push(advisory({ phase: 'P3', check: 'H1', key: 'rule-unregistered', severity: 'low', surface: 'rule', subject: `${src} ${s.text.slice(0, 200)}`,
+      places: [placeOf(abs, s.line)], why: `a sentence of ${src} no register row covers: "${s.text.slice(0, 160)}"`, source: REG_SOURCE,
+      fix: { tier: 'card', action: 'add a row (its class and guarantor), or quote it in the prose list if it states no rule', kind: 'call', ways: ['Add a row', 'It is prose'] } }));
   // hole 4: a rule line pointing at a path / command that is gone (the lint's hints, on rule lines only). "Gone" = git history says the
   // path was tracked once and is deleted now; a path git never had (a runtime flag file, a typo) is its own, lower kind.
   const at = new Map(lines.filter(l => l.line).map(l => [`${lc(l.path)}:${l.line}`, l]));
@@ -272,8 +367,9 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
   const cards = repeats(corrections(items, rows, now)).map(c => repeatCard(c, rules, rc, p, items));
   // retired: in the last remembered scan, gone now (<state>/instructions/rules.json, a cache)
   const file = p.state ? path.join(p.state, 'instructions', 'rules.json') : null, last = file ? readJson(file) : null;
-  const ids = new Set(rules.map(r => r.id)), retired = { ...(last?.retired || {}) };
-  for (const [id, r] of Object.entries(last?.rules || {})) if (!ids.has(id) && !retired[id]) retired[id] = { ...r, retired_at: iso };
+  // a rule whose id changed (an R- hash that a register row now names) is the same text, not retired
+  const ids = new Set(rules.map(r => r.id)), texts = new Set(rules.map(r => r.text)), retired = { ...(last?.retired || {}) };
+  for (const [id, r] of Object.entries(last?.rules || {})) if (!ids.has(id) && !texts.has(r.text) && !retired[id]) retired[id] = { ...r, retired_at: iso };
   for (const id of ids) delete retired[id];
   for (const [id, r] of Object.entries(retired)) rules.push({ id, text: r.text, home: r.home, homes: [r.home], enforcement: r.enforcement || { kind: 'prose', target: null, path: null }, fired: null, repeats: 0, cluster: null, state: 'retired', retired_at: r.retired_at });
   if (remember && file) {

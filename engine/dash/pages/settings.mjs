@@ -132,6 +132,25 @@ function remotePane(r) {
     <span class="help">Open the address on a phone signed in to the same private network and pair it once with a code from here. Approvals and every other write from a phone count only on a paired device, and each is stamped with it.</span>
     <ul class="small devices">${r.devices.length ? r.devices.map(dev).join('') : '<li class="mute">No paired device yet.</li>'}</ul>`, pair);
 }
+// remote-header S1 (PLAN section 2, DEC-a-922): the phone-access panel the header's #reach opens (shell.mjs renderReachPop imports it from
+// here: the other way round made a ui -> settings -> shell -> ui cycle). r = reach.mjs reachOf (null: not sampled yet); o.remote = /api/remote
+// ({ on, viewer }). Top to bottom: the state and one sentence, the address; the chain, a tick or a cross per link and the fix on a cross;
+// the devices with the offline hint; Check again, Pair a device (on, desktop only); checked HH:MM:SS and the Settings pane (Revoke). Read-only.
+const RK = { true: ['ok', '✓', 'ok'], false: ['bad', '✗', 'fails'], null: ['idle', '·', 'not checked'] };
+export function reachPanel(r, o = {}) {
+  const check = '<button class="ghost" data-act="reach-check">Check again</button>';
+  if (!r) return `<div class="rpanel"><p class="small mute">Phone access: not checked yet - the dashboard checks Tailscale at most once a minute while a page is open.</p><div class="acts">${check}</div></div>`;
+  const tone = { none: 'idle', ok: 'ok', warn: 'warn', bad: 'bad' }[r.tone] ?? 'warn', rm = o.remote ?? {};
+  const link = c => { const [cls, mark, said] = RK[c.ok]; return `<li class="rlink"><span class="rk ${cls}" role="img" aria-label="${said}">${mark}</span> <span>${esc(c.label)}${c.fix ? `<span class="rfix small">${esc(c.fix)}</span>` : ''}</span></li>`; };
+  const dev = d => `<li><b>${esc(d.name)}</b> <span class="mute">${esc(d.os)}</span> ${chip(d.online ? 'ok' : 'warn', d.seen)}${d.expired ? ` ${chip('bad', 'key expired')}` : ''}${d.online ? '' : '<span class="rfix small">open the Tailscale app on it and switch it on</span>'}</li>`;
+  const devs = r.trust === 'tailscale' && r.state !== 'off' ? `<h4>Your devices</h4><ul class="small rdevs">${r.devices.length ? r.devices.map(dev).join('') : '<li class="mute">No device of yours on this tailnet: install Tailscale on your phone and sign in with the same account.</li>'}</ul>` : '';
+  const pair = rm.on && !rm.viewer ? '<button class="strong" data-act="remote-pair">Pair a device</button>' : '';
+  return `<div class="rpanel"><p>${chip(tone, r.words.replace(/^Phone access: /, ''))} <span class="small">${esc(r.sentence)}</span></p>
+    ${r.url && r.state !== 'off' ? `<p class="small"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a></p>` : ''}
+    <ul class="small rchain">${r.chain.map(link).join('')}</ul>${devs}
+    <div class="acts">${check}${pair}</div><div id="remote-code" class="remote-code" role="status"></div>
+    <p class="small mute">checked ${esc(new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }))} · <a href="?tab=settings&amp;setcat=notify" data-act="reach-settings">Settings &gt; Notifications</a> keeps Revoke</p></div>`;
+}
 // NORN-UI-SYNC: Settings > Sync's pane subs (policy.mjs SECTIONS sync, pane:true) from the server's sync block (server.mjs syncInfo).
 // machine = the state + the ledger form (the topic is write-only: the page only knows on / off); setup = the guided cut --bare / join
 // (Check = the dry run, Apply = pause, cut, publish + fetch, resume); duplicates = Find duplicates (dry) / Write the cards. The buttons

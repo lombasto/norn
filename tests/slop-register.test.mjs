@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRules, effectiveRules, slopCheck } from '../engine/lib/slop/check.mjs';
-import { loadRegister, sentences, uncovered, drift } from '../engine/lib/slop/register.mjs';
-import { renderDaily, dueDeferrals } from '../engine/lib/slop/daily.mjs';
+import { loadRegister, sentences, uncovered, drift, follow, applyFollow, sourceFiles } from '../engine/lib/slop/register.mjs';
+import { migrateRegister } from '../engine/lib/migrate.mjs';
+import { renderDaily, dueDeferrals, followRegister } from '../engine/lib/slop/daily.mjs';
 import { CLASSES, APART } from '../engine/lib/slop/classes.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -37,23 +38,85 @@ const REG = {
   sources: { repo: ['CLAUDE.md'], project: ['rules/team.txt'] },
   prose: { 'CLAUDE.md': ['Kestrel is a synthetic project used here.'] },
   rows: [
-    { id: 'D-stash', source: 'CLAUDE.md', text: 'Never use `git stash`.', class: 'mechanical', home: 'hook' },
-    { id: 'D-commits', source: 'CLAUDE.md', text: 'Commit in small conventional commits ...', class: 'unchecked', home: 'slop' },
-    { id: 'D-style', source: 'CLAUDE.md', text: 'Follow the code around you: dense one-line JavaScript, comments that say why.', class: 'voice', home: 'slop', checks: ['K22', 'K11'] },
+    { id: 'D-stash', source: 'CLAUDE.md', text: 'Never use `git stash`.', class: 'mechanical', guarantor: { kind: 'hook', ids: ['H-tests-direct'] } },
+    { id: 'D-commits', source: 'CLAUDE.md', text: 'Commit in small conventional commits ...', class: 'unchecked', guarantor: { kind: 'slop', ids: [] } },
+    { id: 'D-style', source: 'CLAUDE.md', text: 'Follow the code around you: dense one-line JavaScript, comments that say why.', class: 'voice', guarantor: { kind: 'slop', ids: ['K22', 'K11'] } },
     { id: 'D-gone', source: 'rules/team.txt', text: 'A rule that was deleted.', class: 'proxy' },
   ],
 };
 
-test('loadRegister: no file is null; a row needs a unique id, a listed source, a quote and a class; its home is one of the homes or absent', () => {
+test('loadRegister: no file is null; a row needs a unique id, a source its globs match, a quote and a class; its guarantor is { kind, ids } or absent', () => {
   assert.equal(loadRegister(mkTmp('meta-reg-none-')), null);
   const reg = loadRegister(projectWith(REG));
   assert.deepEqual(reg.rows.map(r => r.id), ['D-stash', 'D-commits', 'D-style', 'D-gone']);
-  for (const [bad, want] of [[{ class: 'sometimes' }, /D-x: a row needs a class/], [{ home: 'review' }, /D-x: a row needs a home of slop \| hook \| tests \| ci or none/],
-    [{ source: 'README.md' }, /D-x: a row needs a source listed in sources/], [{ text: ' ' }, /D-x: a row needs a quoted text/]]) {
-    const row = { id: 'D-x', source: 'CLAUDE.md', text: 'Never use `git stash`.', class: 'mechanical', home: 'hook', ...bad };
+  for (const [bad, want] of [[{ class: 'sometimes' }, /D-x: a row needs a class/], [{ guarantor: { kind: 'review', ids: [] } }, /D-x: a row needs a guarantor \{ kind: slop \| hook \| test \| ci, ids: \[\.\.\] \} or none/],
+    [{ guarantor: { kind: 'hook' } }, /D-x: a row needs a guarantor/], [{ source: 'README.md' }, /D-x: a row needs a source matched by sources/], [{ text: ' ' }, /D-x: a row needs a quoted text/]]) {
+    const row = { id: 'D-x', source: 'CLAUDE.md', text: 'Never use `git stash`.', class: 'mechanical', guarantor: { kind: 'hook', ids: ['H-tests-direct'] }, ...bad };
     assert.throws(() => loadRegister(projectWith({ ...REG, rows: [row] })), want);
   }
   assert.throws(() => loadRegister(projectWith({ ...REG, rows: [REG.rows[0], REG.rows[0]] })), /D-stash: a row needs a unique id/);
+  // sources are globs: a row's source is one file they match
+  const globbed = { sources: { repo: ['**/CLAUDE.md'], project: [] }, rows: [{ id: 'D-sub', source: 'tests/CLAUDE.md', text: 'Never sleep in a test.', class: 'mechanical' }] };
+  assert.deepEqual(loadRegister(projectWith(globbed)).rows.map(r => r.source), ['tests/CLAUDE.md']);
+  assert.deepEqual(sourceFiles(loadRegister(projectWith(globbed)), { repo: ['CLAUDE.md', 'tests/CLAUDE.md', 'README.md'] }).repo, ['CLAUDE.md', 'tests/CLAUDE.md']);
+});
+
+test('the old form (home + checks) does not load: the loader names norn migrate --register; no fallback read of either field', () => {
+  for (const old of [{ home: 'slop', checks: ['K16'] }, { home: 'hook' }, { checks: ['K16'] }]) {
+    const row = { id: 'D-old', source: 'CLAUDE.md', text: 'Never use `git stash`.', class: 'mechanical', ...old };
+    assert.throws(() => loadRegister(projectWith({ ...REG, rows: [row] })), /D-old: the old form \(home \+ checks; guarantor replaces them\): run norn migrate --register --project <name>/);
+  }
+});
+
+test('norn migrate --register: home + checks -> guarantor { kind, ids }; the old file kept; a second run changes nothing', () => {
+  const old = { ...REG, rows: [
+    { id: 'D-a', source: 'CLAUDE.md', text: 'Never use `git stash`.', class: 'unchecked', home: 'hook', how: 'nothing refuses it' },
+    { id: 'D-b', source: 'CLAUDE.md', text: 'Commit in small conventional commits ...', class: 'mechanical', home: 'slop', checks: ['K16', 'R2'] },
+    { id: 'D-c', source: 'CLAUDE.md', text: 'Follow the code around you: dense one-line JavaScript, comments that say why.', class: 'mechanical', home: 'tests' },
+    { id: 'D-d', source: 'rules/team.txt', text: 'A rule that was deleted.', class: 'proxy', checks: ['M2'] },
+    { id: 'D-e', source: 'rules/team.txt', text: 'A rule with no check at all.', class: 'voice' }] };
+  const proj = projectWith(old), f = path.join(proj, 'rules', 'slop', 'register.json');
+  assert.throws(() => loadRegister(proj), /norn migrate --register/);
+  assert.deepEqual(migrateRegister(proj, { dryRun: true }), { file: f, rows: 5, changed: 4 });
+  assert.ok(!fs.existsSync(f + '.pre-migrate'), 'a dry run writes nothing');
+  assert.deepEqual(migrateRegister(proj), { file: f, rows: 5, changed: 4 });
+  const reg = loadRegister(proj);
+  assert.deepEqual(reg.rows.map(r => [r.id, r.guarantor ?? null]), [['D-a', { kind: 'hook', ids: [] }], ['D-b', { kind: 'slop', ids: ['K16', 'R2'] }], ['D-c', { kind: 'test', ids: [] }],
+    ['D-d', { kind: 'slop', ids: ['M2'] }], ['D-e', null]]);
+  assert.ok(reg.rows.every(r => !('home' in r) && !('checks' in r)));
+  assert.equal(reg.rows[0].how, 'nothing refuses it', 'the other fields stay');
+  assert.equal(JSON.parse(fs.readFileSync(f + '.pre-migrate', 'utf8')).rows[1].home, 'slop', 'the old file is kept');
+  const after = fs.readFileSync(f, 'utf8');
+  assert.deepEqual(migrateRegister(proj), { file: f, rows: 5, changed: 0 }, 'the second run changes nothing');
+  assert.equal(fs.readFileSync(f, 'utf8'), after);
+  assert.deepEqual(migrateRegister(mkTmp('meta-reg-none-')).changed, 0, 'no register: nothing to migrate');
+});
+
+test('follow: a moved sentence (same words, another source) is followed and written; an edited one is not, its drift drafts the new quote', () => {
+  const reg = { ...REG, sources: { repo: ['**/CLAUDE.md'], project: ['rules/team.txt'] }, rows: [...REG.rows.slice(0, 3), { id: 'D-edit', source: 'rules/team.txt', text: 'Always say which test failed and why.', class: 'voice' }] };
+  const moved = RULES_MD.replace('- Never use `git stash`. Its list is shared by every worktree.\n', '');
+  const texts = { 'CLAUDE.md': moved, 'tests/CLAUDE.md': '# Tests\n\n- Never use `git stash`.\n', 'rules/team.txt': 'Always say which test broke and why.\n' };
+  const proj = projectWith(reg), r = loadRegister(proj);
+  assert.deepEqual(follow(r, texts), [{ id: 'D-stash', from: 'CLAUDE.md', to: 'tests/CLAUDE.md', line: 3 }]);
+  assert.deepEqual(applyFollow(proj, follow(r, texts)).map(m => m.id), ['D-stash']);
+  const after = loadRegister(proj);
+  assert.equal(after.rows.find(w => w.id === 'D-stash').source, 'tests/CLAUDE.md', 'register.json now names the new file');
+  assert.deepEqual(follow(after, texts), [], 'followed once: nothing moves again');
+  const d = drift(after, texts);
+  assert.deepEqual(d.rotten.map(w => [w.id, w.draft]), [['D-edit', { line: 1, text: 'Always say which test broke and why.' }]], 'the edited sentence is a finding with its drafted quote');
+  assert.match(renderDaily(loc, sw, { day: '2026-01-02', register: { ...d, followed: [{ id: 'D-stash', from: 'CLAUDE.md', to: 'tests/CLAUDE.md', line: 3 }] } }).markdown,
+    /^- followed: D-stash moved from CLAUDE\.md to `tests\/CLAUDE\.md:3` \(its source rewritten\)$/m);
+});
+
+// doc-findings-view F5: with no main tip the repo sources hold no text, so every repo row looked moved to a project file with the same
+// sentence and the daily wrote that source; no tip = nothing followed (as `norn register follow` refuses a missing tip)
+test('followRegister: no main tip = 0 moves, never a repo row moved to a project file that holds the same sentence', () => {
+  const repo = repoOf({ 'CLAUDE.md': RULES_MD }, {});
+  const proj = projectWith({ sources: { repo: ['CLAUDE.md'], project: ['rules/COPY.md'] }, rows: [REG.rows[0]] });
+  writeTree(proj, { 'rules/COPY.md': '# Copy\n\n- Never use `git stash`.\n' });
+  assert.deepEqual(followRegister({ repo, projectDir: proj, tip: 'main', dryRun: true }).moves, [], 'tip known: the sentence is still in CLAUDE.md');
+  assert.deepEqual(followRegister({ repo, projectDir: proj, tip: null, dryRun: true }).moves, [], 'tip null: nothing is followed');
+  assert.equal(loadRegister(proj).rows[0].source, 'CLAUDE.md');
 });
 
 test('sentences: prose and list items split into sentences with their line; headings, code fences, comments and tables are no rule text', () => {
@@ -66,7 +129,7 @@ test('sentences: prose and list items split into sentences with their line; head
   assert.equal(uncovered(null, 'CLAUDE.md', RULES_MD).length, 5, 'no register: every sentence has no row');
 });
 
-test('drift: rules with no check = unchecked rows + sentences with no row; rotten rows; rows with no home; breaches per row from the week of stored checks', () => {
+test('drift: rules with no check = unchecked rows + sentences with no row; rotten rows; rows with no guarantor; breaches per row from the week of stored checks', () => {
   const reg = loadRegister(projectWith(REG));
   const f = (rule, fp, extra = {}) => ({ rule, fp, new: true, level: 'BLOCK', ...extra });
   const checks = [{ findings: [f('K22', 'a'), f('K11/shim', 'b'), f('K1', 'c')] }, { findings: [f('K22', 'a'), f('K22', 'd'), f('K11', 'e', { shadow: true })] }];
@@ -74,7 +137,7 @@ test('drift: rules with no check = unchecked rows + sentences with no row; rotte
   assert.equal(d.noCheck, 3, 'one unchecked row (D-commits) + two sentences with no row');
   assert.deepEqual(d.noRow.map(s => `${s.source}:${s.line}`), ['CLAUDE.md:7', 'rules/team.txt:1']);
   assert.deepEqual(d.rotten.map(r => r.id), ['D-gone']);
-  assert.deepEqual(d.noHome.map(r => r.id), ['D-gone']);
+  assert.deepEqual(d.noGuarantor.map(r => r.id), ['D-gone'], 'no guarantor, or one that names no id yet; a row of class unchecked is listed once, as unchecked (F6)');
   assert.deepEqual(d.breaches, [{ id: 'D-style', n: 3, by: { K22: 2, K11: 1 } }], 'one per fingerprint; a shadow finding is no breach');
   assert.deepEqual(drift(reg, { 'CLAUDE.md': RULES_MD, 'rules/team.txt': null }).rotten.map(r => r.id), ['D-gone'], 'a source that is gone: its rows are rotten');
 });
@@ -89,7 +152,7 @@ test('the daily report: "rules with no check: n" in the report and its line, the
   assert.match(markdown, /^- no row: `CLAUDE\.md:7` Its list is shared by every worktree\.$/m);
   assert.match(markdown, /^- unchecked: D-commits /m);
   assert.match(markdown, /^- rotten: D-gone \(rules\/team\.txt\)/m);
-  assert.match(markdown, /^- no home: D-gone$/m);
+  assert.match(markdown, /^- no guarantor: D-gone$/m);
   assert.match(markdown, /^- `src\/a\.mjs:3` RM-12 is done: do the deferred removal \(\/\/ remove once RM-12 lands\)$/m);
   assert.match(line, /; rules with no check: 2$/);
   assert.match(renderDaily(loc, sw, { day: '2026-01-02', register: { error: 'no register (rules/slop/register.json)' } }).markdown, /^## Rule register: no register \(rules\/slop\/register\.json\)$/m);
@@ -99,7 +162,7 @@ test('K26 on a diff: a new sentence in CLAUDE.md with no row is a WARN; a senten
   const k26 = proj => effectiveRules({ projectDir: proj }).filter(r => r.id === 'K26');
   const base = { 'CLAUDE.md': RULES_MD, 'README.md': 'Read me.\n' };
   const head = { 'CLAUDE.md': RULES_MD + '- Never push main yourself.\n- Always say why.\n', 'README.md': 'Read me. A new readme sentence is here.\n' };
-  const repo = repoOf(base, head), proj = projectWith({ ...REG, rows: [...REG.rows, { id: 'D-push', source: 'CLAUDE.md', text: 'Never push main yourself.', class: 'mechanical', home: 'hook' }] });
+  const repo = repoOf(base, head), proj = projectWith({ ...REG, rows: [...REG.rows, { id: 'D-push', source: 'CLAUDE.md', text: 'Never push main yourself.', class: 'mechanical', guarantor: { kind: 'hook', ids: [] } }] });
   const r = slopCheck({ repo, base: 'main', head: 'HEAD', rules: k26(proj) });
   assert.deepEqual(r.ran, ['K26']);
   assert.deepEqual(r.findings.filter(f => f.new).map(f => [f.level, f.file, f.line, f.snippet]), [['WARN', 'CLAUDE.md', 19, 'Always say why.']]);

@@ -27,6 +27,7 @@ import { dupOf, dupMessage } from './dupdirs.mjs';
 import { PauseError, setPause, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll } from './pause.mjs';
 import { PAUSE_MODES, MODE_NAMES, pauseFiles, readPause } from './pausemode.mjs';
 import { laneWorld, lanesState } from './lanestate.mjs';
+import { lanePolicy } from './lifecycle.mjs';
 import { cards, cardGroup, markCard } from './codecard.mjs';
 import { INTENT_USAGE } from './runs.mjs';
 import { readSymbols, symbolLines } from './codesymbol.mjs';
@@ -102,8 +103,9 @@ export const order = (a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b
 export const OWNER_WROTE = 'owner wrote: reply in the thread';
 const MINE = ['the controller', 'the check-in'];
 /** state dir -> the lanes' states for the to-do, by lane name (lanestate.mjs lanesState over the dir's files, archived lanes too);
- *  world = what the caller adds to those files (laneWorld's extra: its own clock, { now }) */
+ *  world = what the caller adds to those files (laneWorld's extra: its own clock, { now }; the project's lane rules, { policy: lanePolicy }) */
 export const todoLanes = (state, world = {}) => new Map(lanesState(laneWorld(state, world), { all: true }).map(s => [s.lane, s]));
+const ctxLanes = ctx => todoLanes(ctx.state, { policy: lanePolicy(ctx.project?.policy) });
 export function controllerTodo(i, sts = null, stateDir = null, v = null) {
   const asks = lane => { const s = sts?.get(lane()); return !s || (MINE.includes(s.who) && s.state !== 'idle'); };   // the name is asked only with states to look in: no state dir is needed without them
   if (i.kind === 'question') return unanswered(i).length ? OWNER_WROTE : i.state === 'answered' ? 'answered, not applied' : asksOwner(v, i) ? 'open question' : null;
@@ -235,7 +237,7 @@ function boot({ role }, ctx) {
   const runs = items.filter(i => i.kind === 'run');
   const lastCk = runs.filter(i => i.data.kind === 'checkin').at(-1);
   const resume = tryDigest(ctx.state, ctx.project || {});   // the level-triggered resume digest, or the error that stopped it
-  const lh = todoLanes(ctx.state), digest = { project: ctx.project?.name ?? null, to_act: items.filter(i => controllerTodo(i, lh, ctx.state, s)).length, digest: resume.error ? { error: resume.error } : digestIds(resume),
+  const lh = ctxLanes(ctx), digest = { project: ctx.project?.name ?? null, to_act: items.filter(i => controllerTodo(i, lh, ctx.state, s)).length, digest: resume.error ? { error: resume.error } : digestIds(resume),
     running: runs.filter(i => i.state === 'running').map(i => ({ run: i.id, lane: i.data.lane ?? null, executor: i.data.executor ?? i.data.kind })),
     last_checkin: lastCk ? { run: lastCk.id, state: lastCk.state, ts: lastCk.history[0].ts } : null,
     other_controllers: otherControllers(ctx).map(h => ({ pid: h.pid, via: h.via, ts: h.ts })), pause: readPause(pauseFiles(ctx.state)) };   // RM-37: the mode in force (null = none)
@@ -270,7 +272,7 @@ function status(a, ctx) {
 function inbox(a, ctx) {
   if (a.project && a.project !== ctx.project?.name) bad(`this server serves ${ctx.project?.name ?? 'no named project'}, not ${a.project}`);
   const s = st(ctx);
-  const lh = todoLanes(ctx.state), why = i => controllerTodo(i, lh, ctx.state, s);
+  const lh = ctxLanes(ctx), why = i => controllerTodo(i, lh, ctx.state, s);
   const items = Object.values(s.items).filter(i => why(i) && lastSeq(i) > (i.kind === 'run' ? a.since_runs_seq ?? -1 : a.since_seq ?? -1)).sort(order)
     .map(i => ({ id: i.id, kind: i.kind, state: i.state, why: why(i), lane: i.data.lane ?? null, title: title(i) }));
   const cursor = { seq: s.seq, runs_seq: s.runs_seq };

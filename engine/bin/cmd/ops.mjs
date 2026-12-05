@@ -23,12 +23,12 @@ import { writeDash, clearDash, dashRestart, DashError } from '../../lib/dashlive
 import { remoteSetup, remoteOff } from '../../lib/remote.mjs';
 import { liveFile, readLive } from '../../lib/liveusage.mjs';
 import { deliverableConfig, loadDeliverables } from '../../lib/deliverables.mjs';
-import { redPrLanes } from '../../lib/prcache.mjs';
+import { fixFacts } from '../../lib/prcache.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
 import { shot, parseShotArgs, ShotError, SHOT_USAGE } from '../../lib/shot.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { BILLING_MODES, BILLING_NAMES, billingChanges, billingLine, isApi, usdCap } from '../../lib/billing.mjs';
-import { Usage, shapeUsage, csv, pickProject, where, roadView, machineOf, projectsDirOf, spendSources, fillOutside, h1Flags } from './shared.mjs';
+import { Usage, shapeUsage, csv, pickProject, where, roadView, machineOf, projectsDirOf, spendSources, fillOutside, fillIfQueued, h1Flags } from './shared.mjs';
 
 // ---------- S5: norn status / norn tick / norn runs / norn sched ----------
 export const S5_USAGE = {
@@ -142,7 +142,7 @@ export function s5Cmd(argv, env, out, err) {
     if (cmd === 'status') {
       if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
       fillOutside(state, 'status', out);   // a slot a kill / lost run freed (META-GT12)
-      const s = writeStatus({ state, project: project?.name, providers: providersOf(project), budget: m.budget, projectsDir: projectsDirOf(m.machine, env), usageJson: m.machine?.usage || {}, ci: project?.ci,
+      const s = writeStatus({ state, project: project?.name, policy: project?.policy, providers: providersOf(project), budget: m.budget, projectsDir: projectsDirOf(m.machine, env), usageJson: m.machine?.usage || {}, ci: project?.ci,
         cacheFile: path.join(state, 'usage-cache.json'), digest: tryDigest(state, project || {}), roadmap: roadItems(state, project || {}) }, flags.out || path.join(state, 'STATUS.md'));
       out(s.line);
       return 0;
@@ -220,6 +220,7 @@ export function s5Cmd(argv, env, out, err) {
       if (!flags.why) throw new RunError('runs landed needs --why (the ruling, e.g. DEC-n)');
       record(state, { kind: 'run', ev: 'landed', id: pos[1], by, data: { why: flags.why, ...(flags.sha ? { sha: flags.sha } : {}) } });
       out(`${pos[1]} landed (${flags.why})`);
+      fillIfQueued(state, 'landed', out);   // work-order W3: the run:X:merged (or a successor's run:Y:done) the ruling meets starts its waiter now
       return 0;
     }
     if (pos[0] === 'drop') {   // run-closure S3: a ruling 'the work of this ended run is given up' (closure.mjs: dropped); nothing is deleted
@@ -244,7 +245,7 @@ export function s5Cmd(argv, env, out, err) {
       rows: branchesView({ facts, items: st0.items, dlvs, project: project?.name ?? null, home: homeOf(state)?.id ?? null }).rows };
     const clo = Object.fromEntries(items.filter(i => !i.home).map(i => [i.id, runClosure(i, cctx)]));
     if (flags.json) out(JSON.stringify(items.map(({ history: _history, ...i }) => ({ ...i, outcome: i.end?.outcome ?? null, closure: clo[i.id] ?? null })), null, 1));
-    const pos1 = Object.fromEntries(queueOf(items.filter(i => !i.home), {}, redPrLanes(state)).map(q => [q.id, q]));
+    const pos1 = Object.fromEntries(queueOf(items.filter(i => !i.home), {}, fixFacts(state)).map(q => [q.id, q]));
     const col3 = i => pos1[i.id] ? `#${pos1[i.id].position} not_before ${pos1[i.id].not_before ?? '-'}` : i.end?.outcome ?? '-';
     if (!flags.json) for (const i of items) out(`${i.id}  ${i.state}  ${col3(i)}  ${clo[i.id]?.state ?? '-'}  ${i.data.lane ?? '-'}  ${i.data.executor ?? i.data.kind}  ${i.data.notes ?? i.data.final ?? ''}${i.home ? `  on ${i.home}` : ''}`);
     return 0;

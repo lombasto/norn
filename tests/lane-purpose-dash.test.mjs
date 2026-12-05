@@ -58,7 +58,7 @@ test('the Lanes rows: a type chip naming its signal and the output in words; the
   try {
     drivers(f); sketch(f);
     const { data } = await f.get('/api/lanes?project=kestrel'), by = n => data.lanes.find(l => l.name === n);
-    assert.deepEqual(by('sketch').lane_type, { type: 'design', signal: `${by('sketch').run}: agent planner`, now: null });
+    assert.deepEqual(by('sketch').lane_type, { type: 'design', signal: `${by('sketch').run}: agent planner` });
     assert.equal(by('sketch').output.kind, 'documents');
     assert.match(by('sketch').output.text, /^documents → (.+\/)?notes\/sketch\/ \(not in git; backed up only if the ledger is on\)$/);
     assert.equal(by('gen').lane_type.type, 'build');

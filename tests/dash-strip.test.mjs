@@ -132,7 +132,8 @@ test('headcount: every project whatever the page shows; the other home from its 
     fs.writeFileSync(path.join(S, 'homes', 'b', 'caps.json'), JSON.stringify({ at: t0, home: 'b', project: 'kestrel', max_claude_workers: 8, merge_workers: 1, max_codex: 2, accounts: {}, reserve: 0, ceiling: 8 }) + '\n');
     fs.mkdirSync(f.ledgerDir, { recursive: true }); fs.writeFileSync(path.join(f.ledgerDir, 'sync-fetch.json'), JSON.stringify({ fetched_at: t0, fetch_error: null }));
     const ov = (await f.get('/api/strip?project=kestrel')).data, h = ov.headcount;
-    assert.deepEqual(Object.keys(h), ['at', 'norn', 'homes', 'unsynced', 'outside']);
+    assert.deepEqual(Object.keys(h), ['at', 'me', 'norn', 'homes', 'unsynced', 'outside']);
+    assert.deepEqual(h.me, { home: 'a', name: null }, 'header-agents S8: this home, the name on the Workers box row of its own');
     assert.deepEqual(ov.projects, ['kestrel'], 'the page shows one project');
     assert.deepEqual([h.norn.workers, h.norn.merge, h.norn.codex], [{ n: 0, cap: 2 }, { n: 1, cap: 1 }, { n: 2, cap: 5 }], "other's merge and Codex run are counted on kestrel's page");
     assert.deepEqual([ov.running.merge.n, ov.running.codex.n], [0, 1], "`running` stays the page's projects'");
@@ -144,7 +145,7 @@ test('headcount: every project whatever the page shows; the other home from its 
       { project: 'other', workers: 0, merge: 1, codex: 1, own: 0, queued: 1, held: 0, pause: null, reserve: 0, ceiling: null, checkin: 0, chat: 0, helpers: 0,
         models: [{ executor: 'codex-astra', model: null, n: 1 }, { executor: 'fake', model: null, n: 1 }] }]);
     assert.deepEqual(h.homes, [{ home: 'b', name: null, running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0,
-      by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0 }],
+      by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0, max: 8, runs: [{ lane: 'b/slop', stage: null, state: 'running', at: h.homes[0].by_project[0].runs[0]?.at }] }],
       polled_at: t0, fetched_at: t0, fetch_error: null, stale: false, caps: { claude: 8, merge: 1, codex: 2, at: t0 } }]);
     assert.deepEqual(h.unsynced, ['other']);
     assert.ok(!('pool' in ov) && !('share' in ov.running), 'header-agents S6: the old pool / share payload is gone (the Workers box reads headcount)');

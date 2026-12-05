@@ -167,6 +167,7 @@ const KEY = '\u0000standing:';
 // and each piece of text appended to the context ([after call #, source, tokens (tokens.mjs)]: tool:<key> = a tool result, model = the model's own
 // text / thinking / tool inputs, injected = user / hook / mail text) - for the runaway watch and the context-growth split (guard.mjs).
 // code-tokens S7: a Read result's item also names its file and whether the read was whole: [call, 'tool:Read', tokens, path, whole] (guard.mjs fileReads).
+// runs-look S1: a shell, Grep or Glob result's item names its command: [call, 'tool:<key>', tokens, command] (cmdLine; guard.mjs contextSources).
 // usage-context S2 (RM-a-102): shell output keyed by what printed it, so the tool-spam flag and its mail name the habit, not "Bash"
 // (70 % of worker shell re-reads were sed / cat / grep, PLAN sec. 2). testcmd.mjs isTest stays the one test classifier (toolKey asks it
 // first); this sorts the rest. A command line -> statements (split at && || ; & and newlines outside quotes), each a pipeline of stages
@@ -226,9 +227,23 @@ function stageClass(ws, first, depth) {
 }
 /** a shell command that runs no tests -> 'file read' | 'search' | 'build' | 'git' | 'norn' | 'other' (the bulkiest kind of its statements;
  *  a pipeline is its first stage's kind, or a search later in it: gci -r | sls x) */
+const pipeClass = (st, depth = 0) => { const c0 = stageClass(st[0], true, depth); return c0 !== 'other' || !st.slice(1).some(ws => stageClass(ws, false, depth) === 'search') ? c0 : 'search'; };
 export function shellClass(cmd, depth = 0) {
-  const pipeClass = st => { const c0 = stageClass(st[0], true, depth); return c0 !== 'other' || !st.slice(1).some(ws => stageClass(ws, false, depth) === 'search') ? c0 : 'search'; };
-  return SHELL_RANK[Math.min(SHELL_RANK.length - 1, ...pipelines(cmd).map(st => SHELL_RANK.indexOf(pipeClass(st))))];
+  return SHELL_RANK[Math.min(SHELL_RANK.length - 1, ...pipelines(cmd).map(st => SHELL_RANK.indexOf(pipeClass(st, depth))))];
+}
+// runs-look S1 (DIR-a-112): the guard's per-command breakdown. A redirection (2>&1, > f, 2>/dev/null) is no argument; a later stage that
+// cuts the output (| tail, | head, | grep) is said after the command, so "tail it" is never advised for a command already cut
+const REDIR = /^(\d*>>?|&>|<|\d*>&\d+)/, CUT = /^(head|tail|select-object|grep|egrep|rg|select-string|sls|findstr|less|more)$/;
+/** a shell command + its toolKey -> the command as the breakdown names it: the statement that printed (a test run, else the first of the
+ *  key's class, else the first that is not a cd), its program and its first 3 args, the cut a pipe applies; <= 100 chars, no output */
+export function cmdLine(cmd, key) {
+  const sts = pipelines(cmd), text = st => st.map(ws => ws.join(' ')).join(' | ');
+  const st = sts.find(x => key === 'test runner' ? isTest(text(x)) : pipeClass(x) === key) ?? sts.find(x => !/^(cd|pushd|set-location|sl)$/.test(cmdBase(x[0][cmdStart(x[0])]))) ?? sts[0];
+  if (!st) return '';
+  const k = Math.max(0, pipeClass(st) === 'search' ? st.findIndex(ws => SEARCH.test(cmdBase(ws[cmdStart(ws)]))) : 0), ws = st[k], i = cmdStart(ws);
+  const args = []; for (let j = i + 1; j < ws.length && args.length < 3; j++) { if (REDIR.test(ws[j])) { if (/[<>]$/.test(ws[j])) j++; continue; } args.push(ws[j].slice(0, 40)); }
+  const cut = st.slice(k + 1).map(x => cmdBase(x[cmdStart(x)])).find(x => CUT.test(x));
+  return [cmdBase(ws[i]), ...args].join(' ').concat(cut ? ` | ${cut}` : '').slice(0, 100);
 }
 /** a tool use -> its producer key: Bash / PowerShell = 'test runner' (isTest) or its shellClass; mcp__* = 'MCP'; else the tool name */
 export function toolKey(name, input) {
@@ -241,7 +256,9 @@ const ctok = c => (typeof c === 'string' ? tokensOf(c) : Array.isArray(c) ? c.re
   : b?.type === 'image' ? IMAGE_TOKENS : tokensOf(JSON.stringify(b ?? ''))), 0) : c ? tokensOf(JSON.stringify(c)) : 0);
 // WORK-SIZING S1: the MAIN chain's requests too - reqs = the context of each (usageCtx), uses = [request #, tool, path or command] of
 // each tool use - so sizing.mjs finds the first edit and the commits from this one tailed pass (no second read of the transcript)
-const traceInit = () => ({ seen: new Set(), e: [], items: [], tools: {}, reads: {}, max: null, reqs: [], uses: [] });
+const traceInit = () => ({ seen: new Set(), e: [], items: [], tools: {}, reads: {}, cmds: {}, max: null, reqs: [], uses: [] });
+// runs-look S1: what a shell / Grep / Glob result's item names - its command (cmdLine) or its pattern and path, never its output
+const cmdOf = (name, i = {}, key) => name === 'Bash' || name === 'PowerShell' ? cmdLine(i.command, key) : name === 'Grep' || name === 'Glob' ? [name, i.pattern, i.path].filter(Boolean).join(' ').slice(0, 100) : null;
 const useArg = (name, i = {}) => (name === 'Bash' || name === 'PowerShell' ? String(i.command ?? '').slice(0, 400) : i.file_path ?? i.notebook_path ?? i.path ?? null);
 function onTrace(c, j) {
   const m = j.message, put = (src, n, ...rd) => { if (n > 0) c.items.push([c.e.length, src, n, ...rd]); };
@@ -257,6 +274,7 @@ function onTrace(c, j) {
       if (b?.type === 'tool_use') {
         c.tools[b.id] = toolKey(b.name, b.input); put('model', tokensOf(JSON.stringify(b.input ?? {})));
         if (b.name === 'Read' && b.input?.file_path) c.reads[b.id] = [String(b.input.file_path), b.input.offset == null && b.input.limit == null];   // the result names its file by tool use id
+        const what = cmdOf(b.name, b.input ?? {}, c.tools[b.id]); if (what) c.cmds[b.id] = what;
       }
       else if (b?.type === 'text') put('model', tokensOf(String(b.text ?? '')));
       else if (b?.type === 'thinking') put('model', tokensOf(String(b.thinking ?? '')));
@@ -266,7 +284,7 @@ function onTrace(c, j) {
     for (const b of m.content) {
       if (b?.type !== 'tool_result') { put('injected', ctok([b])); continue; }
       const key = c.tools[b.tool_use_id] ?? 'tool', n = ctok(b.content);
-      put('tool:' + key, n, ...(key === 'Read' && c.reads[b.tool_use_id] ? c.reads[b.tool_use_id] : []));
+      put('tool:' + key, n, ...(key === 'Read' && c.reads[b.tool_use_id] ? c.reads[b.tool_use_id] : c.cmds[b.tool_use_id] ? [c.cmds[b.tool_use_id]] : []));
       if (!c.max || n > c.max.tokens) c.max = { tool: key, tokens: n, at: c.e.length };
     }
   } else if (j.type === 'attachment' && j.attachment?.content) put('injected', ctok(j.attachment.content));

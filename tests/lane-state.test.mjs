@@ -17,23 +17,36 @@
 // where its state is idle or finished on a landing of its subject run - the list is written out, each verdict read - and the
 // controller's to-do (mcp.mjs controllerTodo over todoLanes) lists the lane's parked record and its unreviewed runs exactly when the
 // state says the controller or its check-in moves the lane next and the lane is not idle.
+// Check 5 (S5), on every scenario: the other surfaces say that one state and one reason and nothing of their own - the Runs page's
+// lane cell (the card of the lane's row), /api/overview's Running table, the strip's counts (the builders the routes call:
+// dash/server.mjs cardOf, runningRows, laneCounts), STATUS.md's lane line and the digest's lane row over the fixture's own state dir.
+// The routes themselves (/api/lanes, /api/lane, /api/agents, /api/overview, /api/strip) are asked of three lanes over one real
+// server; a server per scenario would cost the file a minute. And the Runs row of a run stopped from outside says the intent of its
+// stop as its lane line does, never a bare "killed" (CHECK-C2 section 3 item 8).
 // reads: engine/lib/result.mjs, engine/lib/progress.mjs, engine/lib/deliverables.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { laneFixture, NOW, H, iso } from './helpers/lane-fixture.mjs';
 import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, stateLine, tickArchives, archiveHeld } from '../engine/lib/lanestate.mjs';
 import { tickLanes } from '../engine/lib/lifecycle.mjs';
 import { claimFree } from '../engine/lib/tick.mjs';
 import { controllerTodo, todoLanes } from '../engine/lib/mcp.mjs';
-import { copyFile, loadState, laneName } from '../engine/lib/records.mjs';
+import { copyFile, loadState, laneName, record } from '../engine/lib/records.mjs';
 import { refreshBranches } from '../engine/lib/branches.mjs';
 import { isMergeStage } from '../engine/lib/usageguard.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { lanes as lanesPart } from '../engine/dash/pages/lanes.mjs';
-import { esc } from '../engine/dash/cells.mjs';
+import { esc, chip, laneCard } from '../engine/dash/cells.mjs';
+import { runs as runsPart } from '../engine/dash/pages/runs.mjs';
+import * as dash from '../engine/dash/server.mjs';
+import { buildStatus } from '../engine/lib/status.mjs';
+import { digest } from '../engine/lib/digest.mjs';
+import { loadProject } from '../engine/lib/config.mjs';
+import { projectFile } from './helpers/dash-fixture.mjs';
 import { readResult } from '../engine/lib/result.mjs';
 import { runProgress } from '../engine/lib/progress.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
@@ -56,9 +69,9 @@ function doneByNorn(b, lane, { brief, items, notes, notes_h, stage = 'S1', h = -
 const dec3 = b => {
   b.lane('x'); const r1 = doneByNorn(b, 'x', { brief: 'x-S1', items: ['one', 'two', 'three'], notes: DONE3, notes_h: -9.5 }); const d = b.dlv('x', r1); b.pr(d, 414); b.merged(d, 414);
   b.brief('x-S2', ['one', 'two', 'three']);
-  const r2 = b.queue('x', { stage: 'S2', brief: 'briefs/x-S2.md' }); b.walk(r2, false, [CAP]); b.stages('x', ['S2']); return r2;
+  const r2 = b.queue('x', { stage: 'S2', brief: 'briefs/x-S2.md' }); b.walk(r2, false, [CAP]); b.stages('x', ['S2'], 'RM-1'); return r2;
 };
-const parked7 = b => { b.lane('x'); const r1 = b.run('x', 'done'); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { number: 12, state: 'open', auto: false, approved: false }); b.park('x', 'wait for the design'); return d; };
+const parked7 = b => { b.lane('x'); const r1 = b.run('x', 'done'); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { auto: false }); b.park('x', 'wait for the design'); return d; };
 const done1 = b => { b.lane('x'); return b.run('x', 'done'); };
 // facts as [key, run, words]: the words are the fact's own (factWords adds another run's name)
 // a run that exited on auth (class login | vendor) and the launcher's re-queue of it -> the queued run
@@ -92,7 +105,7 @@ export const SCENARIOS = [
   ['1 the 3 December lane: S2 queued behind the slots, S1 landed', dec3,
     row('held', 'Queued: RUN-2 (stage S2), waits for a free slot', 'Norn', 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', 'waits for a free slot'], ['before', 'RUN-1', 'done, landed as PR #414']])],
   ['2 the same lane after RUN-2 is withdrawn (ci-fix today)', b => { const r2 = dec3(b); b.withdraw(r2, 'fixed by #424'); },
-    row('idle', 'Awaiting queue assignment by the controller: stage S2; S1 landed as PR #414 (RUN-1)', 'the controller', 'RUN-1', 'S1', 'waiting',
+    row('idle', 'Awaiting queue assignment by the controller: stage S2 of RM-1; S1 landed as PR #414 (RUN-1)', 'the controller', 'RUN-1', 'S1', 'waiting',
       [['progress', 'RUN-1', '3 of 3'], ['delivery', 'RUN-1', 'landed as PR #414'], ['withdrawn', 'RUN-2', 'for good - fixed by #424']])],
   ['3 another home\'s lane never run here', b => b.awayLane('x', 'a'),
     row('away', 'At home a: no run of it known here', 'home a', null, null, 'away'), 'a/x'],
@@ -124,10 +137,11 @@ export const SCENARIOS = [
   row('running', 'RUN-3 running stage S2 (claude opus high)', 'nobody', 'RUN-3', 'S2', 'running', [['before', 'RUN-2', `stopped: tests red; ${NO_GIT}`], SAYS_PARKED])],
   ['11 a queued merge after a done build, 3 of 3 stated', b => { b.lane('x'); doneByNorn(b, 'x', { brief: 'x-S1', items: ['one', 'two', 'three'], notes: DONE3, notes_h: -9.6 }); b.queue('x', { stage: 'MERGE' }); },
     row('landing', 'RUN-1 done (S1); its merge RUN-2 is queued', 'Norn', 'RUN-2', 'MERGE', 'land', [['progress', 'RUN-1', '3 of 3']])],
-  ['12a done, PR open with auto-merge', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); b.prRow(d, { number: 7, state: 'open', auto: true, approved: false }); },
+  ['12a done, PR open with auto-merge', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); b.prRow(d, { auto: true }); },
     row('landing', 'RUN-1 done (S1): PR #7 merges when its checks pass', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7 merges when its checks pass']])],
-  ['12b the same with no GitHub answer yet', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); b.noPrRows(); },
-    row('landing', 'RUN-1 done (S1): PR #7: state not read from GitHub yet', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7: state not read from GitHub yet']])],
+  // S6: no answer read - it may wait for you or merge by itself, so no one is named to move it (C3 section 3: "Norn resumes it by itself")
+  ['12b the same with no GitHub answer yet', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); },
+    row('landing', 'RUN-1 done (S1): PR #7: state not read from GitHub yet', 'unknown', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7: state not read from GitHub yet']])],
   ['13a running, heartbeat late with CPU evidence', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.live(r1, { hb_age_ms: 95e3, late: { cpu: 40 } }); },
     row('running', 'RUN-1 running stage S1 (claude opus high) - heartbeat late (95 s, CPU 40 %)', 'nobody', 'RUN-1', 'S1', 'running')],
   ['13b running, heartbeat stale with no evidence', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.live(r1, { hb_age_ms: 420e3, late: null }); },
@@ -346,6 +360,22 @@ export const SCENARIOS = [
   // norn pause --until: the pause order's own intent, while the run still runs
   ['56 a run paused until an audit ends, still running', b => { b.lane('x'); const r1 = b.run('x', null, { h: -0.4 }); b.pauseRun(r1, SLOT, -0.3, 'controller', { run: other(b, 'audit') }); b.live(r1, { hb_age_ms: 5000 }); },
     row('running', `Paused by the controller until RUN-2 (audit) ends (then norn resume RUN-1): ${SLOT}; RUN-1 hands off, then resumes at the front`, 'nobody', 'RUN-1', 'S1', 'running')],
+  // ---- S6 (CHECK-C3 section 6): every reader gets the PR's state - the row the owner must see where a PR waits for them (usage-context
+  // and doc-findings-view on 5 December: the page said approve PR #501, STATUS.md "Norn resumes it by itself"), the project's lane rules
+  ['57 done, PR #12 open, auto-merge off, not parked', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { auto: false }); },
+    row('waits-you', 'Waits for you: approve PR #12 (RUN-1, S1)', 'you', 'RUN-1', 'S1', 'needs', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']])],
+  ['58 no run for 5 h in a project whose lanes idle after 4', b => { b.policy({ idle_lanes: { hours: 4 } }); b.lane('x', { h: -5.5 }); },
+    row('new', 'Idle: no run for 5 h - start it, park it or archive it', 'the controller', null, null, 'old')],
+  // the pin rows: right today by CHECK-C3's probes, held from here (section 2, instances 12, 18 and 11)
+  ['59 a DONE run with no commit, read by the scan after its end', b => { const r1 = done1(b); b.git(-5, { [r1]: { own: 0, on_main: 'none', how: null, took: null, reachable: true } }); b.stages('x', []); },
+    row('finished', 'Finished: S1 done (RUN-1), no commit', 'you', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'no commit']], ['archive'])],
+  ['60a a run the sweep recorded lost 20 min ago', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.lost(r1, 'heartbeat 201 s old', -1 / 3, 'stale'); },
+    row('failed', `RUN-1 lost: heartbeat 201 s old; nothing queued: the controller decides`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
+  ['60b the same 30 h ago', b => { b.lane('x', { h: -40 }); const r1 = b.run('x', null, { h: -31 }); b.lost(r1, 'heartbeat 201 s old', -30, 'stale'); },
+    row('failed', `RUN-1 lost: heartbeat 201 s old; nothing queued: the controller decides`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
+  ['61 S1 landed, S2 stopped with no commit, not reviewed', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 5); b.merged(d, 5); const r2 = b.run('x', 'stopped', { stage: 'S2', why: 'tests red', h: -2 });
+    b.git(-1, { [r2]: { own: 0, on_main: 'none', how: null, took: null, reachable: true } }); b.stages('x', []); },
+    row('stopped', "RUN-2 stopped: tests red; it made no commit; waits for the controller's ruling", 'the controller', 'RUN-2', 'S2', 'stopped', [['work', 'RUN-2', "it made no commit; waits for the controller's ruling"], ['before', 'RUN-1', 'done, landed as PR #5']])],
 ];
 
 // the plan's "never" column, as far as the reason, the facts and the acts can show it (the page's row joins in S2b)
@@ -353,13 +383,14 @@ export const SCENARIOS = [
 const STOP_NEVER = [/killed/, /failed/, /no intent recorded/];
 const NEVER = { 1: [/stopped at/, /3 of 3/, /^(?!.*RUN-1).*(merged|PR #414)/], 2: [/queued/, /no runs/], 3: [/ready for archive/i, /finished/i, /archive/i, /waiting/i], 4: [/\blost\b/, /on no branch/],
   5: [/finished/i, /idle/i, /archive/i], '6a': [/off main/, /landed/, /archive/], '7a': [/shipped/], '7b': [/shipped/], 8: [/^Parked/], 9: [/shipped/, /RUN-2.*landed/], 10: [/^Parked/i], 11: [/^Queued/, /RUN-2.*\d of \d/],
-  '12a': [/merged/, /approval/], '12b': [/merged/, /approval/], '13b': [/running/], '14a': [/exited/i], 15: [/Norn resumes/, /Parked/], 16: [/Waits for you/], 17: [/finished/i, /archive/i], 18: [/landed/, /finished/i],
+  '12a': [/merged/, /approval/], '12b': [/merged/, /approval/, /Norn resumes/, /moves it/], '13b': [/running/], '14a': [/exited/i], 15: [/Norn resumes/, /Parked/], 16: [/Waits for you/], 17: [/finished/i, /archive/i], 18: [/landed/, /finished/i],
   19: [/off main/], '20a': [/stopped/, /\d of \d/], '20b': [/stopped/, /\d of \d/], '20c': [/stopped/, /\d of \d/], 21: [/finished/i, /archive/i], 22: [/stopped at/, /\d of \d/],
   '26a': [/\blost\b/, /no heartbeat/, /stopped/i], '26b': [/\blost\b/, /no heartbeat/, /stopped/i], '26c': [/\blost\b/, /no heartbeat/], 27: [/crash/, /\blost\b/, /ended without a result/, /failed/], 28: [/RUN-5/], 32: [/#null/], 33: [/no pull request/, /open-pr/],
   34: [/RUN-1.*landed/], 36: [/next tick/], '37a': [/no run of it known here/], '37b': [/no run of it known here/], '38a': [/no stage/, /\(stage/], '38b': [/no stage/], 39: [/No run yet/, /^then /],
   43: [/no run of it known here/, /At another home/], 44: [/Finished/, /archive/], '45a': [/Idle: no run/, /park it/, /Awaiting queue assignment/], '45b': [/Idle: no run/, /park it/, /Awaiting queue assignment/],
   '50a': STOP_NEVER, '50b': [...STOP_NEVER, /waits for/], '50c': STOP_NEVER, '51a': [...STOP_NEVER, /the controller decides/], '51b': STOP_NEVER, '52a': STOP_NEVER, '52b': STOP_NEVER, '53a': [/killed/, /paused|blocked|superseded|withdrawn|discarded/],
-  '53b': [/for good/], 54: STOP_NEVER, '55a': [...STOP_NEVER, /review/, /uncommitted/], '55b': [...STOP_NEVER, /review/, /dirty/] };
+  '53b': [/for good/], 54: STOP_NEVER, '55a': [...STOP_NEVER, /review/, /uncommitted/], '55b': [...STOP_NEVER, /review/, /dirty/],
+  57: [/Norn resumes/, /not read/], 58: [/No run yet/, /Awaiting/], 59: [/landed/], '60a': [/crash/, /^(?!.*heartbeat 201).*lost/], '60b': [/crash/], 61: [/Finished/, /landed as PR #5;/] };
 function checkRow(st, want, name) {
   assert.deepEqual({ ...Object.fromEntries(Object.keys(want).map(k => [k, st[k]])), facts: st.facts.map(({ key, run, words }) => ({ key, run, words })) }, want);
   for (const f of st.facts) {
@@ -543,16 +574,16 @@ test('lane claim: a claim is released as landed exactly where the state is idle 
 // off main (the controller rules), a lane parked by the controller or the check-in (its parker lifts it; 44, 45: parked after its
 // work landed), a ruling the check-in applies (16), a hold or a pause the controller set (23, 26b, 26c). Never asked: a lane that runs,
 // is queued or lands by itself, one that waits for you (a question, your Archive), dropped work (19, 33: Finished), another home's
-// lane. The states are read over the fixture's files at its own clock, as the server reads a state dir: a heartbeat the scenario
-// holds only in memory is not there, so the running run of 10, 14b, 25, 28 and 29 reads failed
+// lane. The states are read over the fixture's files at its own clock, as the server reads a state dir: the heartbeats are files (S6),
+// so a running run reads running there too. S6: a run the sweep recorded lost (60a, 60b) and a stop with no commit (61) ask
 const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the controller: unreviewed run', '7a parked, the controller: parked lane + unreviewed run', '7b parked, the controller: parked lane + unreviewed run',
-  '9 off-main, the controller: unreviewed run', '10 failed, the controller: parked lane + unreviewed run', '14b failed, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
-  '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '25 failed, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
-  '27 blocked, the controller: unreviewed run', '28 failed, the controller: unreviewed run', '29 failed, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '44 parked, the check-in: parked lane', '45a parked, the check-in: parked lane', '45b parked, the check-in: parked lane',
+  '9 off-main, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
+  '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
+  '27 blocked, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '44 parked, the check-in: parked lane', '45a parked, the check-in: parked lane', '45b parked, the check-in: parked lane',
   '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
   // S4b: a stop that waits on a run (51a, 55) or is closed with nothing lost (50b) asks nothing; one whose condition came about, whose commits are off main or that has no intent does
   '50c off-main, the controller: unreviewed run', '51b stopped, the controller: unreviewed run', '52a blocked, the controller: unreviewed run', '52b stopped, the controller: unreviewed run', '53a failed, the controller: unreviewed run',
-  '54 stopped, the controller: unreviewed run'];
+  '54 stopped, the controller: unreviewed run', '60a failed, the controller: unreviewed run', '60b failed, the controller: unreviewed run', '61 stopped, the controller: unreviewed run'];
 test('lane to-do: the controller\'s to-do names a lane\'s parked record and unreviewed runs exactly when its state says the controller or the check-in moves it next, an idle lane never (check 4)', () => {
   const MINE = ['the controller', 'the check-in'], seen = { asks: 0, quiet: 0, idle: 0 }, asked = [];
   for (const [name, build, , lane = 'x'] of SCENARIOS) {
@@ -570,6 +601,114 @@ test('lane to-do: the controller\'s to-do names a lane\'s parked record and unre
   }
   assert.deepEqual(asked, ASKS);
   assert.ok(seen.asks > 10 && seen.quiet > 10 && seen.idle > 0, `every verdict is met: ${JSON.stringify(seen)}`);
+});
+
+// Check 5 (S5): one state and one reason per lane on every surface. A real server over one lane had its Lanes row say "lost",
+// /api/overview's row "Running" and the strip count it "parked": each had its own rule. Here every scenario's lane is asked of the
+// builders the dashboard's routes call - the Runs page's lane cell is the card of the lane's row and prints its one line; the
+// Overview's Running table gives a live run its lane's row, whatever the lane's state; the strip counts the lane as running or parked
+// exactly where the table's row puts it - and of the two readers of a state dir: STATUS.md's lane line is the table's row's line (another
+// home's lane and an archived one have none), and the digest's lane row (the check-in's "act this pass") is that state and that line
+// exactly when the controller moves a stopped, failed, off-main or idle-by-rule lane next. S6: both read the fixture's files at its
+// clock as the tick hands them over - GitHub's PR answers (deliverables-pr.json), the heartbeats, the project's lane rules, the fill
+// walk as the digest's queued rows, the roadmap's items as status.mjs roadItems derives them - and never the table's world. What no
+// file holds is named here with the reason, never guessed; there STATUS.md's line names no other who than the row's. The Inbox's needs
+// set only the group, which STATUS.md does not print
+const HELD_NOT = { '13a': 'the sweep\'s evidence of a late beat (CPU, output moving): the dashboard asks it live (runs.mjs hbLate)',
+  '14b': 'whether a resumed session talked yet: its transcript, read live (handoffs.mjs handoffOf)' };
+const ACT_STATES = ['stopped', 'failed', 'off-main'], noGit = () => null, crlf = /\r?\n/;
+for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${name}: the Runs lane cell, the Overview's row, the strip, STATUS.md and the digest say the lane's one state (check 5)`, () => {
+  const fx = laneFixture(build), st = laneState(laneSnap(fx.world, lane)), line = stateLine(st), rows = laneRows(fx.world, { all: true }).map(l => ({ ...l, project: 'p' })), row = rows.find(l => l.name === lane);
+  const card = dash.cardOf(row, null);
+  assert.deepEqual([card.state, card.line], [st.state, line], 'the lane card carries the state id and the one line of the row');
+  assert.ok(laneCard(card, 'x').includes(`<div class="small lc-line">${esc(line)}</div>`), 'and the Runs page\'s lane cell prints that line');
+  const [over] = dash.runningRows([{ id: 'RUN-99', lane, project: 'p', executor: 'claude' }], rows);
+  assert.deepEqual([over.name, over.run, over.run_state, over.st.state, over.st.reason, over.line], [lane, 'RUN-99', 'running', st.state, st.reason, line], 'the Overview\'s row of a live run is its lane\'s row: no state of its own');
+  assert.deepEqual(dash.laneCounts(lanesState(fx.world, { all: true }).filter(s => s.lane === lane)), { running: +(want.state === 'running'), parked: +(want.group === 'parked') }, 'the strip counts the lane where the table\'s row puts it');
+  // the state dir's two readers, over the files at the fixture's clock (no sweep: a silent run stays the record's; the boot is before every
+  // run - a CI runner boots minutes before the job, after the fixture's 3 December runs). The digest's queued rows carry the fixture's
+  // walk (the tick's digest hands STATUS.md its own walk the same way); a queued run the walk has no row for has none there either
+  const items = loadState(fx.state).items, full = digest(fx.state, { policy: fx.policy }, { now: NOW, git: noGit }), walk = fx.world.queue?.rows ?? {};
+  const fed = { ...full, sections: { ...full.sections, queued: (full.sections.queued || []).map(({ ready, terms, ...r }) => ({ ...r, ...walk[r.id] })) } };
+  const text = buildStatus({ state: fx.state, project: 'p', policy: fx.policy, digest: fed, roadmap: fx.roadItems, budget: {}, now: new Date(NOW), staleMs: 1e15, sweep: { boot: () => 0 }, projectsDir: path.join(fx.state, 'no-projects'), usageJson: {}, cacheFile: path.join(fx.state, 'usage-cache.json') }).text.split(crlf);
+  const at = text.findIndex(l => l.startsWith('## Lanes')), mine = text.slice(at + 1, text.indexOf('', at)).filter(l => l.startsWith(`- ${lane}: `)), k = name.split(' ')[0];
+  const listed = !['archived', 'away'].includes(st.state);
+  if (!HELD_NOT[k]) assert.deepEqual(mine, listed ? [`- ${lane}: ${line}`] : [], 'STATUS.md says the row\'s line and no other');
+  else { const fst = lanesState(laneWorld(fx.state, { now: NOW, policy: fx.world.policy }), { all: true }).find(s => s.lane === lane);
+    assert.deepEqual([mine, fst.who], [[`- ${lane}: ${stateLine(fst)}`], st.who], `STATUS.md cannot hold ${HELD_NOT[k]}: its line names the row's who`); }
+  const asked = st.who === 'the controller' && (ACT_STATES.includes(st.state) || (st.state === 'new' && st.group === 'old'));
+  const dg = (full.sections.lanes || []).filter(r => items[r.id]?.kind === 'lane' && r.lane === lane && r.rule !== 'at-risk');
+  assert.deepEqual(dg.map(r => [r.rule, r.why]), asked ? [[st.state, line]] : [], 'the digest\'s lane row is the row\'s state and line');
+});
+test('the Overview\'s row of a live run whose lane has no row says no lane state (check 5; scenario 31)', () => {
+  const { world } = built(1), rows = laneRows(world).map(l => ({ ...l, project: 'p' }));
+  const [bare, other] = dash.runningRows([{ id: 'RUN-7', lane: 'no-such-lane', project: 'p', dwarf: 'd', kind_word: 'worker', executor: 'codex-sol' }, { id: 'RUN-8', lane: 'x', project: 'q' }], rows);
+  assert.deepEqual(bare, { name: 'no-such-lane', id: null, state: null, data: {}, run: 'RUN-7', dwarf: 'd', kind_word: 'worker', executor: 'codex-sol', run_state: 'running', project: 'p' });
+  assert.ok(!('st' in other) && !('line' in other), 'another project\'s lane of the same name is not this run\'s lane');
+});
+
+// The routes themselves, over one real server (dash/server.mjs createDashboard) and state dirs written at today's clock by the records'
+// own writer: the routes read the real clock, and a fixture's runs of 3 December are out of every window of the Runs page.
+// liveLane() -> { S, lane, park, run (started min minutes ago), beat (a heartbeat now), ev }
+function liveLane() {
+  const S = mkTmp('lane-s5-', 'norn'), ev = (kind, e, data, { id, by = 'launcher', min = 0 } = {}) => record(S, { kind, ev: e, ...(id ? { id } : {}), by, data }, { views: false, now: () => new Date(Date.now() - min * 60e3) }).id;
+  return { S, ev, lane: n => ev('lane', 'create', { name: n }, { id: `L:${n}`, by: 'controller', min: 120 }), park: (n, why) => ev('lane', 'park', { why }, { id: `L:${n}`, by: 'controller', min: 100 }),
+    run: (lane, min, stage = 'S1') => ev('run', 'start', { kind: 'worker', executor: 'claude', model: 'opus', effort: 'high', lane, stage, worktree: `wt/${lane}` }, { min }),
+    beat: r => { fs.mkdirSync(path.join(S, 'hb'), { recursive: true }); fs.writeFileSync(path.join(S, 'hb', `${r}.hb`), '{}'); } };
+}
+// dirs: { project name: its state dir } -> { get (a route's JSON), close }
+async function served(dirs) {
+  const root = mkTmp('lane-s5-dash-'), budgetFile = path.join(root, 'budget.json'); fs.writeFileSync(budgetFile, '{"max_claude_workers":3}\n');
+  const projects = Object.entries(dirs).map(([n, state]) => ({ ...loadProject(projectFile(root, n), { home: root, meta: root }), state }));
+  const app = dash.createDashboard({ projects, machine: { home: root }, budgetFile, projectsDir: path.join(root, 'claude-projects'), codexDir: path.join(root, 'codex-sessions') });
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${app.server.address().port}`;
+  const get = r => new Promise((res, rej) => { http.get(url + r, { agent: false }, x => { let s = ''; x.setEncoding('utf8'); x.on('data', c => { s += c; }); x.on('end', () => { try { res(JSON.parse(s)); } catch { rej(new Error(`${r}: ${s.slice(0, 200)}`)); } }); }).on('error', rej); });
+  return { get, close: async () => { await app.feeds.close(); await app.close(); } };
+}
+test('lane routes: over a real server /api/lanes, /api/lane, the Runs lane cell, /api/overview and /api/strip say one state and one reason of a lane (check 5)', async () => {
+  // the lane record says parked and a run runs on it (scenario 10): with a heartbeat now, and silent for an hour (13b); a parked lane with no run (45)
+  const mk = (min, beat) => { const b = liveLane(); b.lane('x'); b.park('x', 'wait for the design'); const r = b.run('x', min, 'S2'); if (beat) b.beat(r); return b.S; };
+  const quiet = liveLane(); quiet.lane('x'); quiet.park('x', 'wait for the design');
+  const d = await served({ runs: mk(5, true), silent: mk(60, false), parked: quiet.S });
+  try {
+    const WANT = { runs: ['running', { running: 1, parked: 0 }], silent: ['failed', { running: 0, parked: 0 }], parked: ['parked', { running: 0, parked: 1 }] }, flat = s => s.replace(/\d+ min/, 'n min');
+    for (const [p, [state, counts]] of Object.entries(WANT)) {
+      const q = `project=${p}`, [lanes, lane, agents, over, strip] = await Promise.all([`/api/lanes?${q}`, `/api/lane?${q}&lane=x`, `/api/agents?${q}&window=24h`, `/api/overview?${q}`, `/api/strip?${q}`].map(d.get));
+      const row = lanes.lanes.find(l => l.name === 'x'), one = [row.st.state, flat(row.st.reason), flat(row.line)];
+      assert.equal(row.st.state, state, `${p}: the Lanes row - ${row.line}`);
+      assert.deepEqual([lane.st.state, flat(lane.st.reason), flat(lane.line)], one, `${p}: /api/lane`);
+      const nodes = agents.tree.filter(n => n.lane === 'x'), on = nodes.filter(n => n.state === 'running'), listed = over.running.lanes.filter(l => l.name === 'x');
+      assert.equal(nodes.length, p === 'parked' ? 0 : 1, `${p}: the lane's run is on the Runs page`);
+      for (const n of nodes) assert.deepEqual([n.lane_card.state, flat(n.lane_card.line)], [one[0], one[2]], `${p}: the Runs page's lane cell of ${n.id}`);
+      assert.equal(listed.length, on.length, `${p}: /api/overview lists the lane's live run`);
+      for (const l of listed) assert.deepEqual([l.st.state, flat(l.st.reason), flat(l.line)], one, `${p}: /api/overview's row`);
+      for (const [route, s] of [['/api/strip', strip.strip], ['/api/overview', over.strip]]) assert.deepEqual({ running: s.running, parked: s.parked }, counts, `${p}: ${route} counts the lane as the Lanes page groups it (${row.st.group})`);
+    }
+  } finally { await d.close(); }
+});
+test('the Runs row of a run stopped from outside says what is meant by its stop, as its lane line does - never a bare "killed" (S5; CHECK-C2 section 3 item 8)', async () => {
+  // paused: RUN-1 killed by the controller until RUN-2 of lane y ends (scenario 51a); bare: a kill whose record holds no intent (53a: a
+  // record older than S4b); norn: Norn's own stop for the lane's claim, then the sweep's crash end (27)
+  const a = liveLane(); a.lane('x'); a.lane('y'); const a1 = a.run('x', 30), a2 = a.run('y', 20, 'S2'); a.beat(a2); a.ev('run', 'kill', { intent: { kind: 'paused', run: a2 }, why: 'the audit goes first' }, { id: a1, by: 'controller', min: 10 });
+  const o = liveLane(); o.lane('x'); o.ev('run', 'kill', { why: 'wrong brief' }, { id: o.run('x', 30), by: 'controller', min: 10 });
+  const n = liveLane(); n.lane('x'); const n1 = n.run('x', 30); n.ev('run', 'lost', { intent: { kind: 'blocked', lane: 'x' }, why: 'claim taken over' }, { id: n1, min: 10 });
+  n.ev('run', 'end', { exit: null, outcome: 'crash', outcome_source: 'sweep', why: 'lost: claim taken over; supervisor and executor gone, no end record' }, { id: n1, min: 9 });
+  const d = await served({ paused: a.S, bare: o.S, norn: n.S });
+  try {
+    // [the Runs row's words, the same intent in the lane's line]
+    const WANT = { paused: ['stopped: paused until RUN-2 ends - the audit goes first · by controller', 'stopped by the controller: paused until RUN-2 (S2) ends - the audit goes first'],
+      bare: ['stopped: wrong brief (no intent recorded) · by controller', 'stopped by the controller: wrong brief (no intent recorded)'], norn: ['stopped: blocked on lane x - claim taken over', 'stopped by Norn: blocked on lane x - claim taken over'] };
+    for (const [p, [words, laneSays]] of Object.entries(WANT)) {
+      const q = `project=${p}`, [agents, lanes] = await Promise.all([`/api/agents?${q}&window=24h`, `/api/lanes?${q}`].map(d.get)), node = agents.tree.find(x => x.id === 'RUN-1');
+      assert.equal(node.stop.says, words.split(' · ')[0], `${p}: the run's node says its stop's intent`);
+      assert.ok(lanes.lanes.find(l => l.name === 'x').st.reason.includes(laneSays), `${p}: the lane line says the same intent - ${lanes.lanes.find(l => l.name === 'x').st.reason}`);
+      const html = runsPart({ tree: agents.tree, queue: agents.queue, window: agents.window }, { now: Date.now(), project: p }), tr = /<tr class="rrow[^"]*" id="node-RUN-1"[^]*?<!--\/row-->/.exec(html)[0];
+      assert.ok(tr.includes(`<td class="rstate" data-label="state">${chip('stopped', 'stopped')}</td>`), `${p}: the row's state chip says stopped`);
+      assert.ok(tr.includes(`<span>${esc(words)}</span>`), `${p}: the row says "${words}" - ${tr.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')}`);
+      assert.doesNotMatch(tr.replace(/<[^>]+>/g, ' '), /killed|crash|\blost\b/i, `${p}: never a bare "killed", nor the sweep's word for a stop Norn made`);
+    }
+  } finally { await d.close(); }
 });
 
 // the archive guard's answer (records.mjs archiveGuard asks archiveHeld before every lane archive the owner did not override). The fold
@@ -689,7 +828,7 @@ test('laneWorld reads the files once: the fixture\'s world from its state dir, a
   const w = laneWorld(fx.state, { now: NOW });
   for (const k of ['items', 'dlvs', 'briefs', 'pause']) assert.deepEqual(w[k], fx.world[k], k);
   assert.deepEqual([w.git.at, w.git.runs, w.git.worktrees, w.git.branches], [fx.world.git.at, fx.world.git.runs, [], []]);
-  assert.deepEqual([w.dlv_rows, w.queue, w.paths, w.probe], [null, null, null, null], 'the PR rows are GitHub\'s, the fill walk\'s rows are on no file, the tick wrote no paths or rules yet');
+  assert.deepEqual([w.dlv_rows, w.queue, w.paths, w.probe], [{ rows: {} }, null, null, null], 'no PR answer stored (deliverables-pr.json), the fill walk\'s rows are on no file, the tick wrote no paths or rules yet');
   assert.deepEqual(Object.keys(w.live), [r2], 'live: the running run only');
   assert.equal(w.live[r2].hb_age_ms, 0.3 * H, 'no .hb yet: its age runs from the start, as the sweep reads it');
   assert.deepEqual(w.roadmap, {}, 'no roadmap item: nothing left on any lane');

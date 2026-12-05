@@ -110,6 +110,9 @@ export const KINDS = {
     drop: { from: ['exited', 'lost', 'killed'], to: null, roles: [...OWNER, ...CK] },
     // run-closure S3 (S1's migration): the start commit of an ended run that had none recorded ({ base }); fold puts it on data.base
     base: { from: ['exited', 'lost', 'killed'], to: null, roles: ['migration'] },
+    // usage-context S7a: the per-model split of an ended run that had none recorded ({ models, model }: harness/claude.mjs modelSplit of its
+    // final JSON); fold puts both on end, as a run ended since then records them
+    models: { from: ['exited', 'lost', 'killed'], to: null, roles: ['migration'] },
     // RM-37: the owner's safe pause of a running work run ({ mail: MAIL-n, why? }): the urgent order went out; its HANDOFF end is paused (pause.mjs)
     pause: { from: ['running'], to: null, roles: [...OWNER, 'controller'] },
     // META-CHECKIN-GUARDS R1: a guard refused a move of this (running) run ({ guard: busy | owner-only, why, lane, stage?, answers? })
@@ -212,7 +215,7 @@ export const KINDS = {
 // META-ROADMAP S1: a roadmap link is a kind:id term (the --after grammar); existence is checked by roadmap.mjs checkLinks
 // lane-collide S1b: the kinds a case names (SPEC 2; any = a ruling on a whole pair) and the actions S1b records (SPEC 4A.1 hold, after, told; allow)
 export const COLLIDE_KINDS = ['item', 'lead', 'goal', 'territory', 'resource', 'order', 'stale', 'any'];
-export const COLLIDE_ACTIONS = ['hold', 'after', 'told', 'released', 'allow', 'caveat', 'claim-release', 'wait', 'narrow', 'part', 'ask', 'fold'];   // S1c: the tick's stale corrections; S2a: the remedies (wait, narrow, part) and ask; S2b: fold
+export const COLLIDE_ACTIONS = ['hold', 'after', 'told', 'released', 'allow', 'caveat', 'claim-release', 'wait', 'narrow', 'part', 'ask', 'fold', 'ring'];   // S1c: the tick's stale corrections; S2a: the remedies (wait, narrow, part) and ask; S2b: fold; work-order W2: a ring release
 export const HOME_RE = /^[a-z][a-z0-9]{0,7}$/;
 // a lane is <name> (this home's) or <home>/<name> (another home's, or a home's own in an address)
 const LANE_REF = '(?:[a-z][a-z0-9]{0,15}/)?[A-Za-z0-9][A-Za-z0-9_.-]*';
@@ -372,6 +375,7 @@ function applyEv({ items, next }, e, kinds = KINDS) {
   if (e.ev === 'supersede' && e.data?.by) it.superseded_by = e.data.by;
   if (e.ev === 'rewire' && Array.isArray(e.data?.after)) it.data = { ...it.data, after: e.data.after };   // META-AUTONOMY R1
   if (e.kind === 'run' && e.ev === 'base' && e.data?.base) it.data = { ...it.data, base: e.data.base };   // run-closure S3: the migrated start commit
+  if (e.kind === 'run' && e.ev === 'models' && e.data?.models) it.end = { ...it.end, models: e.data.models, model: e.data.model };   // usage-context S7a: the migrated split
   it.history.push(h);
 }
 
@@ -578,6 +582,8 @@ const list = (v, name, { req = false } = {}) => {
   if (!Array.isArray(v)) bad(`${name} must be a list`);
   if (req && !v.length) bad(`${name} needs at least one entry`);
 };
+// usage-context S7a: one model's row of a run's split (harness/claude.mjs modelSplit)
+const MODEL_ROW = ['usd', 'input', 'cache_read', 'cache_create', 'output', 'thinking'];
 // RM-a-58: --paths = the repo paths a DEC / DIR governs (declinks.mjs): relative, forward slashes, never outside the repo
 const repoPaths = v => { list(v, 'paths'); for (const p of v || []) if (typeof p !== 'string' || !p || /^[\\/]|^[A-Za-z]:|\\|(^|\/)\.\.(\/|$)/.test(p)) bad(`paths: ${JSON.stringify(p)} is not a repo-relative path (forward slashes, no .. or drive)`); };
 const oneOf = (v, name, allowed, req = true) => {
@@ -801,6 +807,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
     if (ev === 'landed') { str(d.why, 'why'); str(d.sha, 'sha', { req: false }); }
     if (ev === 'drop') { str(d.why, 'why'); list(d.refs, 'refs'); if (target?.end?.outcome === 'done') fail(`${target.id} ended DONE: finished work is not given up by a run drop (drop its deliverable instead)`); }
     if (ev === 'base' && !/^[0-9a-f]{7,40}$/.test(String(d.base ?? ''))) bad('base must be a commit sha');
+    if (ev === 'models') { str(d.model, 'model'); if (!d.models || typeof d.models !== 'object' || !Object.values(d.models).length || !Object.values(d.models).every(r => r && MODEL_ROW.every(k => Number.isFinite(r[k])))) bad(`models must map each model to { ${MODEL_ROW.join(', ')} }`); if (target?.end?.models) fail(`${target.id} has its models already`); }
     if (ev === 'resume' && target.resume) fail(`${target.id} already has a resume verdict`);
   }
 }

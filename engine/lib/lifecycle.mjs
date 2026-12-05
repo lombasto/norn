@@ -29,6 +29,7 @@ import { gitOut, lines } from './gitfacts.mjs';
 import { sha } from './views.mjs';
 import { runsOf } from './delegate.mjs';
 import { fwd } from './config.mjs';
+import { CI_FIX_LANE } from './usageguard.mjs';
 import { laneWorld, lanesState, tickArchives, roadmapLeft, stateLine, ts, IDLE_H, ARCHIVE_DAYS, laneRulesFile, laneBranchNames } from './lanestate.mjs';
 
 export const LIVE = ['queued', 'claimed', 'running'];
@@ -153,7 +154,6 @@ const removeWorktree = (wt, { root, git }) => git(root && fs.existsSync(root) ? 
 // archived it, never a second lane. Its branch is reset from main before the new stage when its previous work landed (the worker's
 // first step: the lane worktree is clean and its HEAD is on main). A red met while a fix run is live waits for it (one writer).
 // -> { lane, stage, round, create, unarchive, live (RUN id | null), reset, line (the digest's words) }
-export const CI_FIX_LANE = 'ci-fix';
 export function ciFixPlan(st, red, { landed = r => !!r.landed } = {}) {
   const l = st.items[`L:${CI_FIX_LANE}`], stage = `CI-${red.run}`;
   const runs = Object.values(st.items).filter(r => r.kind === 'run' && r.data?.lane === CI_FIX_LANE).sort((a, b) => runNum(a.id) - runNum(b.id));

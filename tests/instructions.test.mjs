@@ -13,7 +13,7 @@ import { loadProject } from '../engine/lib/config.mjs';
 import { record, recordsFile } from '../engine/lib/records.mjs';
 import { standingRuns } from '../engine/lib/standing.mjs';
 import { tokensOf, TOKEN_METHOD } from '../engine/lib/tokens.mjs';
-import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow, keepSection, sectionsOf } from '../engine/lib/instructions.mjs';
+import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow, keepSection, sectionsOf, LOADS, LOAD_LABEL } from '../engine/lib/instructions.mjs';
 import { profileOf } from '../engine/lib/launchpolicy.mjs';
 import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
@@ -81,7 +81,7 @@ test('discovery per harness on a fixture repo: repo + nested + user + rules + ch
   const agents = byName(rows, 'repo/AGENTS.md');   // codex + agy load it, and claude through the @AGENTS.md import
   assert.deepEqual([...agents.harness].sort(), ['agy', 'claude', 'codex']); assert.equal(agents.load, 'session');
   assert.deepEqual([...byName(rows, 'repo/GEMINI.md').harness].sort(), ['agy', 'gemini']);
-  assert.equal(byName(rows, 'sub/CLAUDE.md').load, 'on-demand');
+  assert.equal(byName(rows, 'sub/CLAUDE.md').load, 'on-read'); assert.equal(byName(rows, 'sub/CLAUDE.md').folder, 'sub', 'a nested file: delivered when a run reads in its folder');
   assert.equal(byName(rows, '.claude/agents/reviewer.md').load, 'role');
   const user = byName(rows, 'home/.claude/CLAUDE.md');
   assert.equal(user.kind, 'user'); assert.equal(user.machine_only, true); assert.equal(user.load, 'session');
@@ -389,28 +389,49 @@ const MEAS = (files, runs = 10) => ({ window_days: 7, roles: [], parts: {}, item
 test('the load record (S4): a nested CLAUDE.md takes its class from context-breakdown\'s turn-1 items, not the discover guess; loads and tokens per day measured', () => {
   const f = fx(), p = { ...f.p, subdir: 'sub' }, wt = `${fwd(f.state)}/wt/lane-a`;
   const guess = discover(p, { home: f.home, machine: f.machine, git: false });
-  assert.equal(byName(guess, 'repo/sub/CLAUDE.md').load, 'session', 'the guess: a monorepo subdir file loads every session');
+  assert.equal(byName(guess, 'repo/sub/CLAUDE.md').load, 'on-read', 'a monorepo project file is not every session: its share of runs is measured');
   // the record: 10 worker runs, the root CLAUDE.md (a worktree copy) in each turn 1, the nested one in none (the runs start in the root)
   const m = MEAS([[`${wt}/CLAUDE.md`, 10, 700], [`${fwd(f.home)}/.claude/CLAUDE.md`, 10, 5]]);
   const rec = fileLoads(m, p);
   assert.equal(rec.runs, 10); assert.equal(rec.files.get('claude.md').loaded, 10, 'a worktree copy is the repo file');
   const rows = measuredClass(discover(p, { home: f.home, machine: f.machine, git: false }), rec, p), sub = byName(rows, 'repo/sub/CLAUDE.md');
-  assert.equal(sub.load, 'on-demand'); assert.equal(sub.class_from, 'measured'); assert.deepEqual(sub.turn1, { loaded: 0, runs: 10, days: 7 });
+  assert.equal(sub.load, 'on-read'); assert.equal(sub.class_from, 'measured'); assert.deepEqual(sub.turn1, { loaded: 0, runs: 10, days: 7 });
   assert.equal(byName(rows, 'repo/CLAUDE.md').load, 'session', 'a root file keeps its class'); assert.equal(byName(rows, 'repo/CLAUDE.md').class_from, undefined);
   assert.equal(byName(rows, 'repo/AGENTS.md').turn1, undefined, 'a file other harnesses load too: the Claude record cannot see it all');
-  // seen in turn 1: every session
+  // seen in turn 1 of 4 runs: still on-read, its share measured (4 of 10), never promoted to every session
   const on = measuredClass(discover(p, { home: f.home, machine: f.machine, git: false }), fileLoads(MEAS([[`${wt}/sub/CLAUDE.md`, 4, 9]]), p), p);
-  assert.equal(byName(on, 'repo/sub/CLAUDE.md').load, 'session'); assert.equal(byName(on, 'repo/sub/CLAUDE.md').turn1.loaded, 4);
+  assert.equal(byName(on, 'repo/sub/CLAUDE.md').load, 'on-read'); assert.equal(byName(on, 'repo/sub/CLAUDE.md').turn1.loaded, 4);
   assert.equal(fileLoads({ items: {} }, p), null, 'no record: nothing measured');
   // the view: not in turn 1 = not counted in a worker's standing context; loads and tokens per day from the record
   const v = instructionsView(p, { home: f.home, machine: f.machine, git: false, standing: m });
   const vs = byName(v.rows, 'repo/sub/CLAUDE.md'), vr = byName(v.rows, 'repo/CLAUDE.md');
-  assert.equal(vs.load, 'on-demand'); assert.equal(vs.loads_day, 0); assert.equal(vs.tokens_day, 0);
+  assert.equal(vs.load, 'on-read'); assert.equal(vs.loads_day, 0); assert.equal(vs.tokens_day, 0);
   assert.equal(vr.loads_day, 1.43); assert.equal(vr.tokens_day, 1000, '10 loads x 700 tokens / 7 days');
   assert.deepEqual(vr.measures.sections.map(x => x[0]), [1], 'the section table: one per heading'); assert.equal(vr.measures.sections[0][3], 1, 'docs/real.md untouched in 14 days: cold');
   assert.equal(vr.measures.days, 14); assert.equal(vr.measures.transcripts, 0);
   const rules = byName(v.rows, 'proj/rules/DECISION-RULES.md');
   assert.equal(rules.turn1, undefined); assert.equal(rules.tokens_day, Math.round(rules.standing_tokens * rules.loads_day), 'a check-in reads it: its class x the sessions');
+});
+
+// doc-findings-view H2 (PLAN-HOMES s.2): the three homes - every run (session), in a folder (on-read: a nested CLAUDE.md with its folder,
+// a .claude/rules file with paths), on demand (a docs/agents note with its index line in a session file).
+test('H2 homes: a nested file is on-read with its folder; a docs/agents note is kind note with its index line or none; an @-imported note loads at start', () => {
+  const root = mkTmp('meta-homes-'), state = mkTmp('meta-homes-state-'), home = mkTmp('meta-homes-home-');
+  w(path.join(root, 'CLAUDE.md'), '# Root\n@docs/agents/c.md\n\n## Notes\n- `docs/agents/a.md`: read it before you touch the queue.\n- see docs/agents/b.md, after `web/CLAUDE.md` and `docs/agents/b.md`\n');
+  w(path.join(root, 'web', 'CLAUDE.md'), '# Web\nWeb only.\n');
+  for (const n of ['a', 'b', 'c']) w(path.join(root, 'docs', 'agents', `${n}.md`), `# ${n}\n`);
+  w(path.join(root, '.claude', 'rules', 'ui.md'), '---\npaths:\n  - "web/**/*.js"\n---\nUI rule.\n');
+  const rows = discover({ name: 'h', root, state }, { home, git: false }), at = n => byName(rows, n);
+  assert.deepEqual([at('web/CLAUDE.md').kind, at('web/CLAUDE.md').load, at('web/CLAUDE.md').folder], ['repo', 'on-read', 'web']);
+  assert.equal(at('CLAUDE.md').load, 'session'); assert.equal(at('CLAUDE.md').folder, undefined, 'the root file: every run, no folder');
+  assert.equal(at('.claude/rules/ui.md').load, 'on-read', 'a .claude/rules file with paths: delivered when a matching file is read');
+  const a = at('docs/agents/a.md'), b = at('docs/agents/b.md'), c = at('docs/agents/c.md');
+  assert.deepEqual([a.kind, a.load], ['note', 'on-demand']);
+  assert.deepEqual(a.index, { file: at('CLAUDE.md').path, line: 5, when: 'read it before you touch the queue.' });
+  assert.equal(b.index, null, 'an item whose first backticked path is not the note is no index line');
+  assert.equal(c.kind, 'note'); assert.equal(c.load, 'session', 'an @ import loads it at start'); assert.ok(c.loads.some(s => s.via));
+  const L = LOADS.indexOf.bind(LOADS);
+  assert.ok(L('session') < L('on-read') && L('on-read') < L('on-demand')); assert.equal(LOAD_LABEL['on-read'], 'in a folder');
 });
 
 // doc-findings-view S5 r2: keepSection = keepIn for one section of a file (the curation brief's NEVER MOVE mark): a hard-stop / safety

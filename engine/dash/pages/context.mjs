@@ -1,23 +1,22 @@
 // The Context page (moved from ui.mjs, ui-context-docs): what every session loads before any work and what it costs - the summary
 // numbers once under the view switch, Per role / Per file / Growth / Check-ins per day, and the checks page one link away
-// (sub=checks: findings, the ladder, said again, audits, memory). Every file name opens the Docs reader. ui.mjs keeps the dispatch line.
+// (sub=checks: findings, said again, audits, memory; the rules themselves are Docs > Rules). Every file name opens the Docs reader. ui.mjs keeps the dispatch line.
 // The shared steering-file cells (load words and chips, ~tokens, the memory gauge) live here; pages/docs.mjs imports them. The audit
 // and enforce cards and the severity chips are cards.mjs's (the Inbox shows the same cards).
 import { esc, fin, dash, int, plural, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
-import { bars, stack, board, nornChart } from '../widgets.mjs';
+import { bars, stack, nornChart } from '../widgets.mjs';
 import { SUB_CAP, subviewPage, subMore } from '../subviews.mjs';
-import { INS_CAPS, LADDER_ORDER, LADDER_STATES, CONTEXT_SUBS, contextNumbers, standingRows, perDay, worstFiles, measuredRows, pctOf, switchDrops } from '../insparts.mjs';
-import { diffBlock } from '../diffview.mjs';
-import { SEV_CHIP, baseName, auditCard, enforceCard } from '../cards.mjs';
+import { CONTEXT_SUBS, contextNumbers, standingRows, perDay, worstFiles, measuredRows, pctOf, switchDrops } from '../insparts.mjs';
+import { SEV_CHIP, auditCard, enforceCard } from '../cards.mjs';
 
 // META-INSTRUCTIONS R1: every file that steers the agents - load class, ~size, what it cost today, drift, read-only hints; a row
 // opens the file rendered.
-export const INS_LOAD = { session: 'every session', checkin: 'check-ins', chat: 'chat', role: 'role', 'on-demand': 'on demand', source: 'source' };
-export const INS_CHIP = { session: 'warn', checkin: 'claude', chat: 'claude', role: 'prov', 'on-demand': 'idle', source: 'idle' };
+export const INS_LOAD = { session: 'every session', checkin: 'check-ins', chat: 'chat', role: 'role', 'on-read': 'in a folder', 'on-demand': 'on demand', source: 'source' };
+export const INS_CHIP = { session: 'warn', checkin: 'claude', chat: 'claude', role: 'prov', 'on-read': 'claude', 'on-demand': 'idle', source: 'idle' };
 const DRIFT_CHIP = { ok: 'ok', missing: 'bad', drift: 'bad', unmanaged: 'bad', stale: 'warn', adoptable: 'idle', same: 'idle' };
 export const tk = n => (!fin(n) ? '-' : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
 // META-UX-BUILD S1: a rebuild in the worker (or the first scan) shows a chip, never a blank page; a part not here yet says so
-const INS_TITLE = { files: 'Files', rules: 'The ladder', findings: 'Findings', hints: 'Hints', suggest: 'Tighten' };
+const INS_TITLE = { files: 'Files', rules: 'Said again', findings: 'Findings', hints: 'Hints', suggest: 'Tighten' };
 const insWait = k => `<div class="tablecard" id="ins-wait-${k}"><h3>${INS_TITLE[k]}</h3><p class="small mute inspart">loading ...</p></div>`;
 function insRefreshing(d, now) {
   if (d.pending) return `<div class="card" id="ins-refreshing">${chip('run', 'refreshing')} <b>The first scan of ${esc(d.project ?? 'this project')} is running</b> in the background
@@ -40,11 +39,12 @@ export function context(d, ctx) {
 }
 // Per file (UI redesign 2026-11-20: Files and the file map are ONE view): the files to look at first, then one card - the map's groups
 // as filter chips, the chosen group's blocks (each named, sized by tokens x loads per day; a tap opens the file in Docs) and the same
-// files in the table under them. The skills list and the MCP servers join "always loaded" as measured rows: no file, so no link.
+// files in the table under them. The skills list and the MCP servers join "every run" as measured rows: no file, so no link.
 // The chosen group lives here (one per page): pages/context-acts.mjs flips it, a stream repaint keeps it.
 export const ctxView = { show: 'all' };
-export const FILE_SHOWS = [['session', 'always loaded'], ['role', 'per role'], ['on-demand', 'on demand'], ['top', 'most tokens per day'], ['all', 'all']];
-const SHOW_LOADS = { session: ['session'], role: ['checkin', 'chat', 'role'], 'on-demand': ['on-demand'] };
+// the three homes of PLAN-HOMES s.2 (every run, in a folder, on demand) name the groups; per role sits between the first two
+export const FILE_SHOWS = [['session', 'every run'], ['role', 'per role'], ['on-read', 'in a folder'], ['on-demand', 'on demand'], ['top', 'most tokens per day'], ['all', 'all']];
+const SHOW_LOADS = { session: ['session'], role: ['checkin', 'chat', 'role'], 'on-read': ['on-read'], 'on-demand': ['on-demand'] };
 const MAP_STATE = { fresh: 'fresh', stale: 'stale paragraphs', conflict: 'conflict (two files say it)', 'generated-stale': 'generated, out of sync' };
 const TOP_N = 10;
 const stOf = r => (MAP_STATE[r.map_state] ? r.map_state : 'fresh');
@@ -66,7 +66,7 @@ function ctxFile(d, now) {
   const show = FILE_SHOWS.some(([k]) => k === ctxView.show) ? ctxView.show : 'all', all = filesOf(d.rows, 'all'), xs = filesOf(d.rows, show), shown = xs.slice(0, d.limit || SUB_CAP);
   const worst = worstFiles(all), hot = new Set(worst.map(x => x.r.id)), meas = show === 'session' || show === 'all' ? measuredRows(d.measured) : [];
   const chips = filterChips('Files', FILE_SHOWS.map(([k, text]) => ({ act: 'ctx-show', data: { show: k }, text, n: filesOf(d.rows, k).length + (k === 'session' || k === 'all' ? measuredRows(d.measured).length : 0), on: k === show })), 'ctxshow');
-  const map = show === 'all' ? [['always loaded', 'session'], ['per role', 'role'], ['on demand', 'on-demand']].map(([n, k]) => fmGroup(n, filesOf(d.rows, k))).join('') : fmGroup('', xs);
+  const map = show === 'all' ? [['every run', 'session'], ['per role', 'role'], ['in a folder', 'on-read'], ['on demand', 'on-demand']].map(([n, k]) => fmGroup(n, filesOf(d.rows, k))).join('') : fmGroup('', xs);
   const mblk = meas.length ? `<div class="fmgroup"><div class="small"><b>measured</b> <span class="mute">skills and MCP servers, per session</span></div><div class="fmblocks">${meas.map(m => `<span class="fmblk st-measured" style="flex-basis:${(100 * m.tokens / meas.reduce((n, x) => n + x.tokens, 0)).toFixed(2)}%" title="${esc(`${m.name} · ${tk(m.tokens)} tokens per session · ${m.roles.map(r => MEASURED_ROLES[r] ?? r).join(', ')}`)}">${esc(m.name)}</span>`).join('')}</div></div>` : '';
   const n = k => (d.rows || []).filter(r => r.exists && r.load !== 'source' && stOf(r) === k).length;
   const legend = `<div class="stklegend small">${Object.entries(MAP_STATE).map(([k, w]) => `<span><i class="stkdot st-${k}"></i>${esc(w)} <b>${int(n(k))}</b></span>`).join('')}</div>`;
@@ -123,40 +123,15 @@ function ctxChecks(d) {
   return `<div class="small" id="ctx-checks-head"><button class="lnk" data-act="sub" data-sub="role">‹ Context</button> · <b>The checks</b> <span class="mute">of the files a session loads; tap a file to read it in Docs</span> · the lint's hints and the tightening candidates are rows in <button class="lnk" data-go="slop" data-gosub="fix">Slop › To fix</button></div>
    ${insManaged(d.managed)}
    ${wait('findings') ? insWait('findings') : insFindings(d)}
-   ${wait('rules') ? insWait('rules') : `${insRepeats(d.rules)}${insLadder(d.rules)}`}
+   ${wait('rules') ? insWait('rules') : insRepeats(d.rules)}
    ${insAudits(d.audits)}
    ${insMemory(d.memory_map)}
 `;
 }
-// META-TEND P3 (REPORT 5.3 view 6): the ladder - every must / never rule as a card in its state's column (prose only -> repeated n
-// times -> enforced -> retired): its home (a click opens the source line), its enforcement, when that last fired. Built on board().
-const ENF_LABEL = { prose: 'prose only', hook: 'hook', deny: 'deny rule', test: 'test', lint: 'lint', gate: 'gate', 'git-hook': 'git hook' };
+// the rule chips on a file row (rowCounts: a rule counts on every row it sits in)
 function insRuleChips(c) {
   if (!c?.total) return '';
   return ` ${chip('idle', `${c.total} rule${c.total > 1 ? 's' : ''}`)}${c.prose ? ` ${chip('warn', `${c.prose} prose only`)}` : ''}${c.repeated ? ` ${chip('bad', `${c.repeated} repeated`)}` : ''}${c.enforced ? ` ${chip('ok', `${c.enforced} enforced`)}` : ''}`;
-}
-function ruleCard(r) {
-  const h = r.home || {}, where = `${h.path?.startsWith('records:') ? h.path.slice(8) : baseName(h.path)}${h.line ? `:${h.line}` : ''}`;
-  const e = r.enforcement || { kind: 'prose' };
-  const enf = e.kind === 'prose' ? chip(e.by_choice ? 'idle' : 'warn', e.by_choice ? 'prose only, by choice' : 'prose only') : `${chip('ok', ENF_LABEL[e.kind] ?? e.kind)} <span class="small mute" title="${esc(e.path ?? '')}">${esc(e.target ?? '')}</span>`;
-  const fired = r.state === 'retired' ? `retired ${esc(String(r.retired_at ?? '').slice(0, 10))}` : e.kind === 'prose' ? 'nothing fires: no enforcement' : r.fired ? `fired ${esc(String(r.fired.at).slice(0, 10))} <span class="mute">(${esc(r.fired.what)})</span>` : 'last fired: unknown <span class="mute">(no log of it)</span>';
-  return `<div class="wbtext">${esc(r.text.length > 160 ? r.text.slice(0, 157) + '...' : r.text)}</div>
-    <div class="small">${h.row ? `<button class="lnk" data-ins="${esc(h.row)}" data-line="${esc(h.line ?? '')}" title="${esc(h.path)}">${esc(where)}</button>` : `<b>${esc(where)}</b>`}${r.homes?.length > 1 ? ` ${chip('warn', `${r.homes.length} homes`)}` : ''}${r.repeats ? ` ${chip('bad', `said ${r.repeats}x`)}` : ''} · ${enf}</div>
-    <div class="small mute">${fired}</div>`;
-}
-function insLadder(L) {
-  if (!L) return '';
-  const NOTE = { prose: 'every rule is enforced or retired', repeated: 'no rule said again', enforced: 'nothing enforces a rule yet', retired: 'no rule retired since the first scan' };
-  const cols = LADDER_STATES.map(st => { const xs = L.rules.filter(r => r.state === st).sort(LADDER_ORDER[st]).slice(0, INS_CAPS.ladder);   // the rules part: each column capped
-    return { key: st, label: st === 'prose' ? 'prose only' : st, cards: xs.map(ruleCard), more: Math.max(0, (L.counts[st] ?? 0) - xs.length), note: NOTE[st] }; });
-  const adv = L.advisories || [], by = new Map();
-  for (const a of adv) { if (!by.has(a.key)) by.set(a.key, []); by.get(a.key).push(a); }
-  const KEY = { 'rule-several-homes': 'one rule in several homes', 'rule-drift-claim': 'says enforced, nothing found', 'rule-drift-policy': 'line vs the policy', 'rule-drift-path': 'points at code that is gone', 'rule-path-unknown': 'path not found (a runtime file or a typo)', 'enforcement-unexplained': 'enforcement no rule explains' };
-  const finds = [...by].map(([k, xs]) => `<li><details class="rulegroup insgroup"><summary>${chip(xs[0].severity === 'medium' ? 'warn' : 'idle', xs[0].severity)} <b>${int(L.adv_counts?.[k] ?? xs.length)}</b> × ${esc(KEY[k] ?? k)} <span class="small mute">${esc(xs[0].source)}</span><div class="small">fix: <i>${esc(xs[0].fix.action)}</i></div></summary>
-    <ul>${xs.slice(0, INS_CAPS.advisories).map(a => `<li class="insfind small"><span class="mute">${esc(a.places.length ? a.places.map(p => p.record ?? `${baseName(p.file)}${p.line ? ':' + p.line : ''}`).join(', ') : a.surface)}</span> ${esc(a.why)}${a.fix.patch ? diffBlock({ patch: a.fix.patch }, { title: baseName(a.places.find(p => p.file)?.file) || a.surface, sub: 'proposed fix' }) : ''}</li>`).join('')}</ul></details></li>`).join('');
-  return `<div class="tablecard" id="ins-ladder"><h3>The ladder <span class="mute small">${int(LADDER_STATES.reduce((n, st) => n + (L.counts[st] ?? 0), 0))} must / never rules by state · prose only ${int(L.counts.prose)} → repeated ${int(L.counts.repeated)} → enforced ${int(L.counts.enforced)} → retired ${int(L.counts.retired)} · tap a home to open its line</span></h3>
-    ${board(cols, { id: 'ins-board', aria: 'rules by state' })}
-    ${finds ? `<ul id="ins-rule-findings">${finds}</ul>` : ''}</div>`;
 }
 const AUD_OUT = { done: 'ok', crash: 'bad', stopped: 'warn', limit: 'warn', auth: 'warn' };
 function insAudits(a) {

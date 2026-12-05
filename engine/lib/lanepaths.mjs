@@ -20,20 +20,22 @@ import { landableRun } from './deliverables.mjs';
 export const pathLane = (l, r) => ['active', 'done'].includes(l.state) || (l.state === 'archived' && (r.history.findLast(h => h.ev === 'end')?.ts ?? '') > (l.history.findLast(h => h.ev === 'archive')?.ts ?? ''));
 
 /**
- * The tick's step. o: { project (file, root, briefs_dir, policy, deliverables.main, merge.gate.fast), now (ms), git, cli (args) -> { code, out }
- * (the meta CLI; none = nothing can be queued), dry }. Writes lane-paths.json (a lane of dropped work: state dropped, silent);
+ * The tick's step, and the run's end's for its own lane (work-order W5: norn lane land, lanes.mjs landLane). o: { project (file, root,
+ * briefs_dir, policy, deliverables.main, merge.gate.fast), now (ms), git, cli (args) -> { code, out } (the meta CLI; none = nothing can be
+ * queued), dry, lane (one lane name: only its row is judged and rewritten, the others kept as they were) }. Writes lane-paths.json (a lane
+ * of dropped work: state dropped, silent);
  * -> [{ id, act: pushed | staged | held | at_risk | stuck, note }]
  * (held / at_risk / stuck only when new: a lane that stays so with the same why says nothing again).
  */
-export function tickPaths(state, { project: p = {}, now = Date.now(), git = makeGit(), cli = null, dry = false } = {}) {
+export function tickPaths(state, { project: p = {}, now = Date.now(), git = makeGit(), cli = null, dry = false, lane = null } = {}) {
   const st = loadState(state), main = p.deliverables?.main || 'main', cp = checkinPolicy(p.policy);
   const before = readJsonS(lanePathsFile(state))?.paths || {};
   const dlvs = Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');
   const byLane = {}, holds = (() => { try { return loadShared(state, 'lane').items; } catch { return {}; } })();
   for (const r of Object.values(st.items)) if (r.kind === 'run' && r.data?.lane && isWork(r.data)) (byLane[r.data.lane] ??= []).push(r);
-  const paths = {}, out = [];
+  const paths = lane ? Object.fromEntries(Object.entries(before).filter(([k]) => k !== lane)) : {}, out = [], decisions = Object.values(st.items).filter(i => i.kind === 'decision');
   for (const l of Object.values(st.items)) {
-    if (l.kind !== 'lane') continue;
+    if (l.kind !== 'lane' || (lane && laneName(l.id, state) !== lane)) continue;
     const name = laneName(l.id, state), runs = (byLane[name] || []).sort((a, b) => runNum(a.id) - runNum(b.id));
     const work = runs.filter(x => !isMergeRun(x.data)), r = work.at(-1);
     if (!r || work.some(x => LIVE.includes(x.state)) || r.state !== 'exited' || r.end?.outcome !== 'done' || !pathLane(l, r)) continue;
@@ -57,8 +59,9 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     // DEC-99: a held lane's branch is the holder's to gate and merge: no push, no MERGE staged under it
     const h = holdOf(holds[l.id], now);
     if (h) { set({ state: 'held', why: `lane ${name} is held by ${holdWho(h)} until ${hhmm(h.until)}: no push, no merge step` }); found('held'); continue; }
-    // Sappers fault 7: only a DONE run's own commits take the path to main - a later STOPPED run's commits under a no-commit DONE are not pushed nor staged
-    const landable = landableRun(work);
+    // Sappers fault 7: only a DONE run's work takes the path to main - a later STOPPED run's commits under a no-commit DONE started elsewhere are not
+    // pushed nor staged; a close-out started at them, or a ruling counting them done, makes them its work (landableRun)
+    const landable = landableRun(work, decisions);
     if (landable.why) { set({ state: 'stuck', why: `not landable: ${landable.why}` }); found('stuck'); continue; }
     const dirty = wt ? String(git(wt, ['status', '--porcelain'], { allowFail: true }) ?? '').split('\n').filter(s => s.trim()).length : 0;
     const risk = dirty ? `${dirty} uncommitted file(s) in ${wt}` : null;

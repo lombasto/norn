@@ -8,6 +8,7 @@ import { record, loadState, recordsFile } from './records.mjs';
 import { writeViews } from './views.mjs';
 import { placeOf } from './advisory.mjs';
 import { readingWindow } from './status.mjs';
+import { modelSplit } from './harness/claude.mjs';
 
 export class MigrationError extends Error { constructor(msg) { super(msg); this.code = 2; } }
 const fail = msg => { throw new MigrationError(msg); };
@@ -369,6 +370,23 @@ export function planRunBase(items, { now = Date.now(), days = RUN_BASE_DAYS } = 
     .map(r => ({ id: r.id, base: r.end.dod.base }));
 }
 
+// ---------- usage-context S7a: the per-model split of the ended runs (norn migrate --run-models) ----------
+// A run ended before its end record kept `models` gets them from its final JSON (data.final), by the rule a run ending now records them
+// (harness/claude.mjs modelSplit; model = the largest $, so a Haiku-first final names its main model right). No final, or one that
+// names no model (a codex .md, a crash before the result) = none. A run that has models is left: a second pass finds nothing.
+// Returns [{ id, model, models, usd (the rows' sum), total (the final's total_cost_usd or null) }]; read: the file reader (tests).
+export const SPLIT_TOLERANCE = 0.005;   // the PLAN's kill: rows off total_cost_usd by more than 0.5 % mean modelUsage is no full split
+export function planRunModels(items, { read = f => fs.readFileSync(f, 'utf8') } = {}) {
+  return Object.values(items || {}).filter(r => r.kind === 'run' && r.end && !r.end.models && r.data?.final).flatMap(r => {
+    let j; try { j = JSON.parse(noBom(read(r.data.final))); } catch { /* final gone (logs pruned), never written (a crash) or no JSON (a codex .md): no models */ return []; }
+    const { model, models } = modelSplit(j);
+    if (!models) return [];
+    const usd = Number(Object.values(models).reduce((s, m) => s + m.usd, 0).toFixed(6));
+    return [{ id: r.id, model, models, usd, total: Number.isFinite(j.total_cost_usd) ? j.total_cost_usd : null }];
+  });
+}
+export const splitOff = x => x.total !== null && Math.abs(x.usd - x.total) > SPLIT_TOLERANCE * Math.abs(x.total);
+
 // ---------- doc-findings-view S2: every stored finding to `places` (norn migrate --places) ----------
 // The old form named one path + line, a conflict's other side (`other`) and a copy's file in `items[].path`. The stores that keep findings
 // are rewritten once per project: the repeat cards of instructions/rules.json, the list of tests/advisories.json, the rows of
@@ -399,4 +417,36 @@ export function migratePlaces(state, { dryRun = false, items = loadState(state).
   const cache = path.join(state, 'instructions-view.json');
   if (fs.existsSync(cache)) { if (!dryRun) fs.rmSync(cache); out.push({ file: cache, changed: 0, deleted: true }); }
   return out;
+}
+
+// ---------- doc-findings-view H1: the rule register's rows to `guarantor` (norn migrate --register) ----------
+// The old row named where a rule is checked (`home`: slop | hook | tests | ci) and the rule ids of its breaches (`checks`); `guarantor`
+// { kind, ids } replaces both, so "home" means only the file a rule is written in. home tests -> kind test; checks with no home -> kind
+// slop (they are slop rule ids); no home and no checks -> no guarantor. Ids nothing named stay empty: the owner adds them. The file
+// before is kept as register.json.pre-migrate; a register with no old row is left as it is (a second run changes nothing).
+const KIND_OF_HOME = { slop: 'slop', hook: 'hook', tests: 'test', ci: 'ci' };
+/** one row of the old form -> the new form (a row of the new form as it is) */
+export function guarantorRow(w) {
+  if (!('home' in w) && !('checks' in w)) return w;
+  const { home, checks, ...rest } = w, kind = home === undefined ? (checks?.length ? 'slop' : null) : KIND_OF_HOME[home];
+  if (home !== undefined && !kind) fail(`register.json ${w.id}: home ${JSON.stringify(home)} is none of ${Object.keys(KIND_OF_HOME).join(', ')}`);
+  const out = {};
+  for (const [k, v] of Object.entries(rest)) { out[k] = v; if (k === 'class' && kind) out.guarantor = { kind, ids: checks || [] }; }
+  if (kind && !out.guarantor) out.guarantor = { kind, ids: checks || [] };
+  return out;
+}
+/** <projectDir>/rules/slop/register.json -> { file, rows, changed } (dryRun: nothing written); no register -> changed 0, rows 0 */
+export function migrateRegister(projectDir, { dryRun = false } = {}) {
+  const file = path.join(projectDir, 'rules', 'slop', 'register.json');
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { file, rows: 0, changed: 0 }; throw e; }
+  let r;
+  try { r = JSON.parse(noBom(raw)); } catch (e) { fail(`${file}: ${e.message}`); }
+  const rows = r.rows || [], next = rows.map(guarantorRow), changed = next.filter((w, i) => w !== rows[i]).length;
+  if (changed && !dryRun) {
+    fs.writeFileSync(file + '.pre-migrate', raw);
+    fs.writeFileSync(file + '.tmp', JSON.stringify({ ...r, rows: next }, null, 1) + '\n');
+    fs.renameSync(file + '.tmp', file);
+  }
+  return { file, rows: rows.length, changed };
 }

@@ -296,6 +296,26 @@ To let a second machine build the same project without duplicate work, set up mu
 home (`norn sync cut --bare`), each other machine joins with `norn sync join --home <id> --ledger <remote>`. The ledger repo must
 be private. [docs/MULTI-HOME.md](docs/MULTI-HOME.md) walks it end to end.
 
+### Move Norn to another folder
+
+A plain folder rename breaks the install: its own path is stored in `local/`, the state, each project.json, the `norn` launchers,
+the generated agent files, git's worktree records and the scheduler task. `relocate` moves it properly. Run it from outside the
+folder (cd to its parent first), with node rather than the `norn` launcher (it rewrites the launcher):
+
+<!-- guide:skip reason=moves the install: tests/relocate.test.mjs moves a fixture install -->
+```
+node <old>/engine/bin/norn.mjs relocate --to <new>
+node <old>/engine/bin/norn.mjs relocate --to <new> --apply
+```
+
+The first line is a dry run: it lists every file it would rewrite, every worktree it would move or repair, the folder move and
+the scheduler task. `--apply` does all that, runs `git worktree repair` (and `git status` in each worktree), reinstalls the
+scheduler task and prints `norn doctor`'s checks. It refuses while a run is running, a tick holds its lock or the dashboard runs,
+and when `<new>` exists. Lane worktrees beside the checkout (`<old>-<lane>`) keep their folders unless you add
+`--rename-worktrees`. Norn never moves Claude Code's memory folders (`~/.claude/projects/<path with - for / and :>`): it prints
+each old -> new pair for you to move. It also lists, as manual steps, any shell profile or PATH entry that names the old folder,
+and a project's `lane_defaults.worktree` that would no longer find a lane's worktree after the move.
+
 ## 10. Never
 
 - Run an install command without the human's consent.

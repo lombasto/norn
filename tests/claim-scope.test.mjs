@@ -1,6 +1,6 @@
 // claim-scope S1: a work claim's scope is the PATH TOKENS of its brief's Scope line (collide.mjs readScope), never its words. `Scope: none`
-// claims no path (none: true) and overlaps no claim by scope; a prose remark beside the paths adds no glob; prose alone or no line is the
-// whole repo, as before; touched still counts. The case of 2026-12-01: a generated review brief held by another home's review stage.
+// claims no path (none: true) and overlaps no claim by scope; a prose remark beside the paths adds no glob; no line is the whole repo, as
+// before (prose alone claims touched files only: RM-a-109, tests/intents.test.mjs); touched still counts. The case of 2026-12-01: a generated review brief held by another home's review stage.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -34,12 +34,10 @@ test('a prose remark beside the paths adds no glob: the claim holds the path tok
   assert.deepEqual(overlapOf(a, claim('b', 'docs/x/a.md')), { kind: 'scope', what: ['docs/x/a.md'] });
 });
 
-test('no Scope: line, or a Scope line of prose with no path token: the whole repo, as before', () => {
-  for (const s of [null, 'the files the plan gives']) {
-    const a = claim('a', s);
-    assert.deepEqual(a.scope, []); assert.ok(!a.none); assert.equal(wholeRepo(a), true, String(s));
-    assert.equal(overlapOf(a, claim('b', 'src/x.mjs'))?.kind, 'scope');
-  }
+test('no Scope: line: the whole repo, as before', () => {
+  const a = claim('a', null);
+  assert.deepEqual(a.scope, []); assert.ok(!a.none); assert.equal(wholeRepo(a), true);
+  assert.equal(overlapOf(a, claim('b', 'src/x.mjs'))?.kind, 'scope');
 });
 
 test('a none claim whose worktree touched a file overlaps by that file', () => {

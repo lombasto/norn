@@ -92,7 +92,8 @@ test('another home: running copies count by their recorded state however old (DE
   const x = headcount(deepFreeze({ ...base, homes, sync: { fetched_at: ago(2 * MIN), fetch_error: null } }));
   assert.deepEqual(x.homes, [
     { home: 'b', name: 'laptop', running: { workers: 1, merge: 0, codex: 1, own: 0 }, queued: 1,
-      by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0 }, { project: 'norn', running: { workers: 0, merge: 0, codex: 1, own: 0 }, queued: 1 }],
+      by_project: [{ project: 'kestrel', running: { workers: 1, merge: 0, codex: 0, own: 0 }, queued: 0, max: null, runs: [{ lane: 'b/x', stage: null, state: 'running', at: ago(STALE_MS + 60 * MIN) }] },
+        { project: 'norn', running: { workers: 0, merge: 0, codex: 1, own: 0 }, queued: 1, max: null, runs: [{ lane: 'b/y', stage: null, state: 'running', at: ago(3 * MIN) }, { lane: 'b/q', stage: null, state: 'queued', at: ago(5 * MIN) }] }],
       polled_at: ago(7 * MIN), fetched_at: ago(2 * MIN), fetch_error: null, stale: false, caps: null },
     { home: 'c', name: null, running: NONE, queued: 0, by_project: [], polled_at: null, fetched_at: ago(2 * MIN), fetch_error: null, stale: false, caps: null }]);
   assert.deepEqual([x.norn.workers.n, x.norn.codex.n, x.norn.queued], [0, 0, 0], "another home's runs are not this machine's");
@@ -123,13 +124,38 @@ test('outside: a sample gives the two counts and its time; without one the reaso
 test('the answer is JSON-safe and the inputs are not mutated', () => {
   const x = headcount(deepFreeze({ ...base, projects: [kestrel, other], homes, sync: { fetched_at: ago(MIN), fetch_error: null }, sessions: { sample, at: ago(MIN) } }));
   assert.deepEqual(JSON.parse(JSON.stringify(x)), x);
-  assert.deepEqual(Object.keys(x), ['at', 'norn', 'homes', 'unsynced', 'outside']);
+  assert.deepEqual(Object.keys(x), ['at', 'me', 'norn', 'homes', 'unsynced', 'outside']);
 });
 
-test('S4a: a home row with published caps gives homes[].caps as numbers (+ their time); without, or not an object, null', () => {
+test('S4a: a home row with published caps (one per synced project) gives homes[].caps as the newest numbers (+ their time); without, or not an object, null', () => {
   const caps = { at: ago(30 * MIN), home: 'b', project: 'norn', max_claude_workers: 3, merge_workers: 1, max_codex: null, accounts: { max_sol: 2 }, reserve: 0, ceiling: 3 };
-  const rows = [{ ...homes[0], caps }, { home: 'c', runs: [], caps: null }, { home: 'd', runs: [], caps: '7' }, { home: 'e', runs: [], caps: { max_claude_workers: 'x', merge_workers: 2.5 } }];
+  const older = { ...caps, at: ago(90 * MIN), project: 'kestrel', max_claude_workers: 2 };
+  const rows = [{ ...homes[0], caps: { kestrel: older, norn: caps } }, { home: 'c', runs: [], caps: null }, { home: 'd', runs: [], caps: { norn: '7' } }, { home: 'e', runs: [], caps: { norn: { max_claude_workers: 'x', merge_workers: 2.5 } } }];
   const x = headcount(deepFreeze({ ...base, homes: rows }));
   assert.deepEqual(x.homes.map(h => h.caps), [{ claude: 3, merge: 1, codex: null, at: ago(30 * MIN) }, null, null, { claude: null, merge: null, codex: null, at: null }]);
   assert.deepEqual(x.homes[0].running, { workers: 1, merge: 0, codex: 1, own: 0 }, 'the counts are unchanged');
+});
+
+// header-agents S8 (DIR-a-105, mock D): each synced project of another home carries its max (that project's published ceiling, else that
+// home's machine cap; no caps file for it = no max) and its lanes at work (running, then queued), so a home's line says n/max and project + lane
+test('S8: a project ceiling wins over the machine cap; no caps file = no max; queued and running lanes per project', () => {
+  const c = (project, x = {}) => ({ at: ago(MIN), home: 'b', project, max_claude_workers: 8, merge_workers: 1, max_codex: 2, accounts: {}, reserve: 0, ...x });
+  const row = { home: 'b', name: 'laptop', polled_at: ago(MIN), heartbeat_min: 15, projects: ['kestrel', 'norn', 'sappers'], caps: { kestrel: c('kestrel', { ceiling: 2 }), norn: c('norn', { ceiling: null }) }, runs: [
+    { ...run('q1', 'queued', { lane: 'ui-pass', stage: 'S2' }, ago(2 * MIN)), project: 'norn' },
+    { ...run('k1', 'running', { lane: 'code-use', stage: 'S7' }, ago(41 * MIN)), project: 'norn' },
+    { ...run('k2', 'running', { lane: 'late', stage: 'S1' }, ago(9 * MIN)), project: 'norn' },
+    { ...run('e1', 'ended', { lane: 'gone' }), project: 'norn' },
+    { ...run('s1', 'running', { kind: 'checkin' }), project: 'sappers' }] };
+  const [h] = headcount(deepFreeze({ ...base, homes: [row] })).homes, by = Object.fromEntries(h.by_project.map(p => [p.project, p]));
+  assert.deepEqual(h.by_project.map(p => [p.project, p.max]), [['kestrel', 2], ['norn', 8], ['sappers', null]], 'the ceiling wins; none of its own = the machine cap; no caps file = null');
+  assert.deepEqual(by.norn.runs, [{ lane: 'code-use', stage: 'S7', state: 'running', at: ago(41 * MIN) }, { lane: 'late', stage: 'S1', state: 'running', at: ago(9 * MIN) },
+    { lane: 'ui-pass', stage: 'S2', state: 'queued', at: ago(2 * MIN) }], 'running first (the oldest first), then queued; ended runs and check-ins are no lane at work');
+  assert.deepEqual([by.kestrel.runs, by.sappers.runs], [[], []]);
+  assert.equal(h.caps.claude, 8);
+});
+
+test('S8: me = this home (its id and name) when the caller knows it, else null', () => {
+  assert.deepEqual(headcount({ ...base, me: { home: 'a', name: 'desk' } }).me, { home: 'a', name: 'desk' });
+  assert.deepEqual(headcount({ ...base, me: { home: 'a' } }).me, { home: 'a', name: null });
+  assert.equal(headcount(base).me, null);
 });
