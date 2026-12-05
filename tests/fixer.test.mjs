@@ -411,7 +411,7 @@ test('the dash: Send keeps the findings file; a fixer run\'s end is ONE Inbox ca
 // ---------- doc-findings-view H6 (PLAN-HOMES s.7 row H6): proposals - the guarantor brief, the checked answer, the register draft ----------
 const STASH_ROW = { id: 'D-no-stash', source: 'CLAUDE.md', heading: 'Git', class: 'mechanical', text: 'Never use `git stash`: its list is shared by every worktree of this repo.' };
 const bashCall = command => ({ tool_name: 'Bash', tool_input: { command } });
-const STASH_RULE = { id: 'PH-no-stash', on: 'command', program: 'git', args: '(^|\\s)stash(\\s|$)', needles: ['stash'], rule: 'D-no-stash', say: 'git stash is refused (CLAUDE.md, Git): commit on your branch instead',
+const STASH_RULE = { id: 'PH-no-stash', on: 'command', program: 'git', args: '^((-C|-c)\\s+\\S+\\s+|-\\S+\\s+)*stash(\\s|$)', needles: ['stash'], rule: 'D-no-stash', say: 'git stash is refused (CLAUDE.md, Git): commit on your branch instead',
   explain: 'every stash subcommand hits, its read-only list and show too: the sentence has no read-only exception',
   fixture: { hit: [bashCall('git stash'), bashCall('bash -c "git stash push -m x"'), bashCall('git -C . stash list')], miss: [bashCall('git log --grep stash'), bashCall('git status')] } };
 const jsonAnswer = j => `Here it is.\n\n\`\`\`json\n${JSON.stringify(j, null, 2)}\n\`\`\`\n`;
