@@ -114,7 +114,7 @@ export function applyFollow(projectDir, moves) {
  * The drift numbers (SPEC 4.5) of a register over its sources' texts ({ source: text | null (gone) }) and the stored checks of the week:
  * noCheck (unchecked rows + sentences with no row), the breaches per row (its slop guarantor's new findings, one per fingerprint,
  * shadow left out), the rotten rows (their quote covers no sentence of their source; each with the drafted new quote when the
- * sentence was edited); noGuarantor lists the rows that name no guarantor id.
+ * sentence was edited); noGuarantor lists the rows that name no guarantor id, but those of class unchecked (counted there once).
  */
 export function drift(reg, texts, checks = []) {
   const noRow = Object.entries(texts).flatMap(([source, t]) => (t === null ? [] : uncovered(reg, source, t).map(s => ({ source, ...s }))));
@@ -126,7 +126,7 @@ export function drift(reg, texts, checks = []) {
     return { id: w.id, n: Object.values(by).reduce((a, b) => a + b, 0), by };
   }).filter(b => b.n);
   const unchecked = reg.rows.filter(w => w.class === 'unchecked');
-  return { noCheck: unchecked.length + noRow.length, unchecked, noRow, rotten, noGuarantor: reg.rows.filter(w => !w.guarantor?.ids.length), breaches };
+  return { noCheck: unchecked.length + noRow.length, unchecked, noRow, rotten, noGuarantor: reg.rows.filter(w => w.class !== 'unchecked' && !w.guarantor?.ids.length), breaches };
 }
 
 /** the register's section of the daily report: drift's result + due (dueDeferrals) + followed (the moves written), or { error } */
