@@ -153,7 +153,7 @@ test('re-queue (work-order W1): a re-queued run keeps its place and its holds - 
   assert.equal(readCollideHolds(f.state)[b2].since, since, 'the fill keeps the moved hold, not a new one');
 });
 
-test('allow: `norn collide allow` releases the hold, the next fill starts the run and the case records allow + released', async () => {
+test('allow: `norn collide allow` releases the hold, the fill it requests starts the run and the case records allow + released', async () => {
   const f = fixture();
   const nav = f.lane('web-nav', { 'web/nav.mjs': 'moved\n' });
   f.unlanded('web-nav', nav, f.brief('nav', '# web-nav NAV\nScope: web/**\nExclusive: web/**\nTests: t\nDone: d\n'));
@@ -164,14 +164,14 @@ test('allow: `norn collide allow` releases the hold, the next fill starts the ru
   assert.match(no.stderr, /an allow past territory \(exclusive\) is the controller's/);
   const ok = f.norn('collide', 'allow', 'COL-1', '--as', 'controller', '--why', 'the restructure leaves web/pages alone');
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-  const got = fillQueue(f.state);
-  assert.deepEqual(got.map(x => x.queued), [r.run]);
+  assert.match(ok.stdout, /^COL-1: allow web-nav\+web-runs for territory - the pair is no longer held \(DEC-\d+\)\r?\nfill requested: norn fill pid \d+/);   // work-order W3: no tick
+  const next = await waitFor(() => f.item(r.run).fill?.next);
   const acts = actionsOf(casesOf(f.state)['COL-1']);
   assert.deepEqual(acts.map(a => [a.action, a.by]), [['hold', 'launcher'], ['allow', 'controller'], ['released', 'launcher']]);
   const { dec, ...args } = acts[1].args;   // S2a: an allow is a recorded decision, the case names it
   assert.deepEqual(args, { pair: 'web-nav+web-runs', kinds: ['territory'] });
   assert.match(dec, /^DEC-/);
-  await f.ended(got[0].next);
+  await f.ended(next);
 });
 
 test('a queued run held land-first on a deliverable starts in the same fill when `norn deliverables park` is recorded', async () => {

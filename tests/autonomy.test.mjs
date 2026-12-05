@@ -137,7 +137,7 @@ test('DEC-106: run:X:merged is the WORK on main - a rebase, a rebase + --no-ff m
 });
 
 // ---------- case 3 (DEC-111, ledger 00:21Z): OOTB-REVIEW R2 RUN-383 after RUN-370 + RUN-317 merged, both rebased ----------
-test('DEC-111: a queued run after two rebased merges is ready; "counted merged" is a recorded fact (norn runs landed) the evaluator honours', () => {
+test('DEC-111: a queued run after two rebased merges is ready; "counted merged" is a recorded fact (norn runs landed) the evaluator honours', async () => {
   const d = sandbox();
   const g = repo(d);
   const plan = g.branch('feat/meta-plan', ['plan.txt']);
@@ -157,10 +157,11 @@ test('DEC-111: a queued run after two rebased merges is ready; "counted merged" 
   assert.equal(r.code, 0, r.err);
   assert.deepEqual(makeEval(d.state)(c), { met: true, gone: null });
   assert.equal(d.item(hand).landed.why, 'DEC-111 counted merged');
+  await d.quiet();   // work-order W3: the ruling asks for a fill, which starts the ready r383
 });
 
 // ---------- case 4 (DEC-107, ledger 23:25Z): A5 RUN-356 + OOTB-REVIEW RUN-371 auto-withdrew SILENTLY ----------
-test('DEC-107: run:X:done where X was filled into a STOPPED successor is held as "needs a ruling" (never withdrawn); the ruling releases it', () => {
+test('DEC-107: run:X:done where X was filled into a STOPPED successor is held as "needs a ruling" (never withdrawn); the ruling releases it', async () => {
   const d = sandbox();
   const r350 = queueRun(d.opts({ lane: 'meta-adopt', stage: 'A4' })).run;
   const r364 = d.ran({ lane: 'meta-adopt', stage: 'A4', from_queue: r350, outcome: null });
@@ -182,9 +183,9 @@ test('DEC-107: run:X:done where X was filled into a STOPPED successor is held as
   assert.equal(p.upnext.find(u => u.id === a5).status, 'ruling');
   assert.ok(p.chains.some(c => c.shape === '!' && c.steps.some(s => s.id === a5)), JSON.stringify(p.chains));
   // DEC-104 counted the stopped run's work merged: the ruling on the successor releases the family
-  assert.equal(d.cli(['runs', 'landed', r364, '--why', 'DEC-104 a9cd80d merged', '--as', 'checkin']).code, 0);
+  assert.match(d.cli(['runs', 'landed', r364, '--why', 'DEC-104 a9cd80d merged', '--as', 'checkin']).out, /fill requested: norn fill pid \d+/);
   assert.deepEqual(makeEval(d.state)({ kind: 'run', id: r350, state: 'done' }), { met: true, gone: null });
-  fillQueue(d.state);   // not_before holds the start; the hold clears
+  await d.quiet();   // work-order W3: the ruling's own fill - not_before holds the start; the hold clears
   assert.equal(d.item(a5).hold.cleared, true);
   assert.equal(controllerTodo(d.item(a5)), null);
 });
