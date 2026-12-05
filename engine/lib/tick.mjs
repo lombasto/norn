@@ -50,7 +50,7 @@ import { isApi, usdCap } from './billing.mjs';
 import { loadRoadmap, buildTree, itemsOf, setCaveat } from './roadmap.mjs';
 import { stuckSweep, stuckProbe, stuckWake } from './stuck.mjs';
 import { tickDerelicts } from './derelict.mjs';
-import { tickLanes, lanesProbe, foldPass } from './lifecycle.mjs';
+import { tickLanes, lanesProbe, foldPass, lanePolicy } from './lifecycle.mjs';
 import { laneWorld, lanesState } from './lanestate.mjs';
 import { tickPaths } from './lanepaths.mjs';
 import { tickProposals, plansProbe } from './proposals.mjs';
@@ -311,7 +311,7 @@ export function claimsPass(state, { ledger, policy, now = Date.now(), kill = kil
   // built only when a claim is judged; the tick's own probe stays the guard before the act, as for its archive: a lane it found work
   // of that main lacks (lane-rules.json unlanded, lifecycle.mjs tickLanes) keeps its claim
   let sts = null, world = null;
-  const stOf = lane => (sts ??= new Map(lanesState(world = laneWorld(state, { now }), { all: true }).filter(s => s.home === home).map(s => [s.lane, s]))).get(lane);
+  const stOf = lane => (sts ??= new Map(lanesState(world = laneWorld(state, { now, policy: lanePolicy(policy) }), { all: true }).filter(s => s.home === home).map(s => [s.lane, s]))).get(lane);
   const runsOf = lane => Object.values(items).filter(i => i.kind === 'run' && i.data?.lane === lane && i.data.kind !== 'checkin' && i.data.role !== 'helper');
   const freeWhy = c => {
     if (['done', 'archived'].includes(items[laneId(c.lane, state)]?.state)) return runOf(c.lane) ? null : '';
@@ -673,7 +673,7 @@ function tickPass(o, g = {}) {
     catch (e) { tickLog(state, `${tag}: stuck sweep failed: ${e.message}`); }
     ph.lap('stuck');
     const start = new Date().toISOString();
-    const s = writeStatus({ state, project: p.name, providers: providersOf(p), budget: B, projectsDir: machine.claude?.projects_dir, usageJson: machine.usage || {},
+    const s = writeStatus({ state, project: p.name, policy: p.policy, providers: providersOf(p), budget: B, projectsDir: machine.claude?.projects_dir, usageJson: machine.usage || {},
       cacheFile: path.join(state, 'usage-cache.json'), paused, staleMs, ci: p.ci, digest: tryDigest(state, p), roadmap: road });
     ph.lap('status');
     { const pz = readPause(paused); if (stopsCheckins(pz)) { notePaused(state); tickLog(state, `${tag}: ${pz.label} - no check-in`); return { code: 0, msg: `${tag}: ${s.line}; PAUSED (${pz.label}) - no check-in` }; } }
