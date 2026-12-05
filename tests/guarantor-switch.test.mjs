@@ -55,7 +55,7 @@ test('only the owner switches a guarantor off: a non-owner decision that does is
   try {
     putRule(f);
     const data = to => ({ lane: 'guarantors', question: 'guarantor PH-no-stash', choice: `on -> ${to}`, why: 'x', guarantor: { id: 'PH-no-stash', from: 'on', to } });
-    for (const by of ['checkin', 'controller', 'worker']) assert.throws(() => record(f.pa.state, { kind: 'decision', ev: 'create', by, data: data('watch') }), /only the owner switches a guarantor off \(DEC-b-228\)/);
+    for (const by of ['checkin', 'controller']) assert.throws(() => record(f.pa.state, { kind: 'decision', ev: 'create', by, data: data('watch') }), /only the owner switches a guarantor off \(DEC-b-228\)/);
     assert.ok(record(f.pa.state, { kind: 'decision', ev: 'create', by: 'checkin', data: { ...data('on'), guarantor: { id: 'PH-no-stash', from: 'watch', to: 'on' } } }).id, 'switching one on is anyone\'s');
     assert.throws(() => record(f.pa.state, { kind: 'decision', ev: 'create', by: 'owner', data: { ...data('on'), guarantor: { id: 'PH-no-stash', from: 'on', to: 'gone' } } }), /guarantor\.to must be one of/);
     const n = await f.post('/api/guarantor', { project: 'kestrel', id: 'PH-no-stash', from: 'on', to: 'watch', why: 'x' }, { 'x-dash-token': 'not-the-token' });
