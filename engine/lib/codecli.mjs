@@ -27,10 +27,10 @@ import { projectHome } from './monorepo.mjs';
 import { codeIndex, sizeOf, tokWord } from './codeindex.mjs';
 import { TOKENS_V, readTokens } from './tokens.mjs';
 import { num as int } from './slop/loc.mjs';
-import { ctxLimits, specPolicy } from './ctxlimit.mjs';
+import { ctxLimits } from './ctxlimit.mjs';
 import { graphMapAt } from './codemapgraph.mjs';
 import { drawMap } from './codemapdata.mjs';
-import { codeSignals, writeSignals, readSignals, checkLine } from './codesignals.mjs';
+import { codeSignals, writeSignals, readSignals, readSignalsA, checkLine } from './codesignals.mjs';
 import { graphAt, graphStatus, dependencies, dependents, cycles, reach, symbols, defsByHash, references, callers, ALL_KINDS, LIMITS } from './codegraph.mjs';
 import { refreshLinks, whyOf, linksSummary, linksFresh } from './declinks.mjs';
 import { deliverableConfig } from './deliverables.mjs';
@@ -428,7 +428,7 @@ export async function codeAt(p, url) {
     const sw = withDefaults({ policy: p.policy || {} }).policy.code.summary;
     try { return { map: graphMapAt(p.state), areas: await readAreas(p.state), summary_switch: sw }; } catch (e) { return { map: graphMapAt(p.state), areas: null, areas_error: e.message, summary_switch: sw }; }   // a broken summaries.json: said on the page, the map still shows
   }
-  let sig = part === 'files' || part === 'file' ? readSignals(p.state) : null;
+  let sig = part === 'files' || part === 'file' ? await readSignalsA(p.state) : null;
   if (sig?.sha !== ix?.sha) sig = null;   // signals of another commit say nothing about this index
   const rows = ix ? ix.files.map(x => rowOf(x, sig?.files[x.file])) : null;
   if (part === 'files') {
@@ -455,7 +455,7 @@ export async function codeAt(p, url) {
   }
   if (part === 'file') {
     const x = ix?.files.find(f => f.file === q('file')), time = q('file') ? await timeFile({ state: p.state, repo: p.root ? projectHome(p) : null, file: q('file') }) : null;   // the drawer's Time block
-    const sg = x && sig?.files[x.file], read = x && ix.tokens_v ? await readTokensAt(p, ix.sha, x.file) : null, handoff = 1000 * ctxLimits(specPolicy({ ctx_from: p.file }), 'implementer').handoff_k;
+    const sg = x && sig?.files[x.file], read = x && ix.tokens_v ? await readTokensAt(p, ix.sha, x.file) : null, handoff = 1000 * ctxLimits(p.policy, 'implementer').handoff_k;   // the loaded project's policy (re-read on a project.json change): no read here
     const meaning = x && p.root ? await meaningOf({ state: p.state, repo: projectHome(p), file: x.file, sha: ix.sha }) : null;   // the drawer's "What it is for"
     return { file: x ? { ...rowOf(x, sg), read_tokens: read, handoff, read_pct: read === null ? null : Math.round(100 * read / handoff), born: x.born, bytes: x.bytes, last: x.last, days: ix.weeks, signals: sig ? sig.sha : null, partners: sg ? sg.partners : null, fixes: sg?.fixes ?? null,
       fixes_na: sig && sig.fixes.status !== 'measured' ? sig.fixes.reason : null } : null, time, meaning };
