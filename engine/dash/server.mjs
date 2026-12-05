@@ -95,7 +95,7 @@ import { insSummary, insPart } from './insparts.mjs';
 import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne } from './guardparts.mjs';
 import { SUB_CAP } from './subviews.mjs';
 import { isNeed, needsYou } from './terms.mjs';
-import { docsList as docsListOf, docKey, fileLines } from './docparts.mjs';
+import { docsList as docsListOf, docKey, fileLines, rulesPart, guarantorsPart } from './docparts.mjs';
 import { pathsIn } from './prose.mjs';
 import { paragraphs, sectionsOf, keepSection } from '../lib/instructions.mjs';
 import { enforceCardsAsync } from '../lib/rules.mjs';
@@ -122,7 +122,7 @@ import { slopHolds, unwaived, slopFiles, slopDir, meterSeries, waiverCmd, voiceF
 import { meterDelta, loadMeter } from '../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules } from '../lib/slop/check.mjs';
 import { lintersFiles } from '../lib/slop/linters.mjs';
-import { refusals, withRefusals, REFUSAL_DAYS, refusalsFile } from '../lib/scope.mjs';
+import { refusals, withRefusals, REFUSAL_DAYS, refusalsFile, HOOK_RULES } from '../lib/scope.mjs';
 import { recordWeights } from '../lib/recordweight.mjs';
 import { pickHalf, nearEndMin, pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
@@ -1481,11 +1481,15 @@ export function createDashboard(o) {
     const inside = (dir, f) => { const r = path.relative(dir, f); return !!r && !r.startsWith('..') && !path.isAbsolute(r) ? f : null; };
     return b ? inside(briefsDirOf(p), path.join(briefsDirOf(p), b[1])) : d && p.root ? inside(path.resolve(p.root), path.resolve(p.root, d[1])) : null;
   }
+  const HOOK_WHAT = Object.fromEntries(Object.entries(HOOK_RULES).map(([id, h]) => [id, h.what]));
   function docsAt(p, url) {
     const c = insCache(p), name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
     if (name === null) return { project: p.name, ...docsListOf({ v: c.v, docs: docsList(p), limit: Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP }),
       pending: !c.v && !c.error, refreshing: c.busy, error: c.v ? null : c.error, sig: insSig(p.name) };
-    if (name !== 'file') throw fail(400, `unknown part ${name} (file, or none for the list)`);
+    // doc-findings-view H3: Docs > Rules and Docs > Guarantors, cut from the same stored scan (pending: null until it lands)
+    if (name === 'rules') return { rules: c.v ? rulesPart(c.v) : null };
+    if (name === 'guarantors') return { guarantors: c.v ? guarantorsPart(c.v, { what: HOOK_WHAT }).guarantors : null };
+    if (name !== 'file') throw fail(400, `unknown part ${name} (file, rules, guarantors, or none for the list)`);
     return { doc: docFile(p, c, String(url.searchParams.get('file') ?? '')) };   // the page merges it as d.doc (d.file = its key)
   }
   // RM-36: a file a run touched (the feed's activity view) opens in the reader by its path - inside the roots GET /api/file allows

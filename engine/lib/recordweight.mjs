@@ -14,7 +14,7 @@ const idsIn = t => [...new Set(String(t ?? '').match(ID) || [])];
 const textOf = i => JSON.stringify([i.data ?? null, (i.history || []).map(h => h.data ?? null), i.end ?? null, i.park ?? null]);
 
 /**
- * recordWeights(items, { ledger: [line], notes: [{ run, lane, path, text }], refusals: [{ run, why, at, tool, target }], now })
+ * recordWeights(items, { ledger: [line], notes: [{ run, lane, path, text }], refusals: [{ run, rule, why, at, tool, target, watch? }], now })
  * items = the folded records ({ id: item } or a list, every kind). -> { <DIR|DEC id>: { cited: { records, runs, notes, ledger, total },
  * by: { runs: [id], lanes: [name], records: [id], notes: [path] }, edits, supersedes: [id], superseded_by, conflicts: [{ id, why }],
  * age_days, stood_days, violations: [{ source, run?, why, at? }] } }
@@ -38,7 +38,7 @@ export function recordWeights(items, { ledger = [], notes = [], refusals = [], n
   }
   for (const n of notes) for (const id of idsIn(n.text)) hit(id, w => { w.cited.notes++; w.by.notes.add(n.path); if (n.run) w.by.runs.add(n.run); if (n.lane) w.by.lanes.add(n.lane); });
   for (const l of ledger) for (const id of idsIn(l)) hit(id, w => { w.cited.ledger++; });
-  for (const r of refusals) for (const id of idsIn(r.why)) hit(id, w => { w.violations.push({ source: 'scope hook', run: r.run ?? null, why: r.why, at: r.at ?? null }); if (r.run) w.by.runs.add(r.run); });
+  for (const r of refusals) for (const id of idsIn(r.why)) hit(id, w => { w.violations.push({ source: 'scope hook', run: r.run ?? null, rule: r.rule ?? null, why: r.why, at: r.at ?? null, ...(r.watch ? { watch: true } : {}) }); if (r.run) w.by.runs.add(r.run); });
   for (const p of dupPairs(items)) { hit(p.older, w => w.conflicts.push({ id: p.newer, why: `possible duplicate: ${p.why}` })); hit(p.newer, w => w.conflicts.push({ id: p.older, why: `possible duplicate: ${p.why}` })); }
   for (const t of targets) for (const h of (t.history || []).filter(x => x.ev === 'overrule')) out[t.id].conflicts.push({ id: h.by ?? 'owner', why: `overruled${h.data?.why ? `: ${h.data.why}` : ''}` });
   for (const w of Object.values(out)) {

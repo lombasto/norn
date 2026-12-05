@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
-import { checkTool, killCheck, scopeCheck, scopeOf, scopeSettings, scopeHookOf, refusals, refusalFeed, refusalsFile, withRefusals } from '../engine/lib/scope.mjs';
+import { HOOK_RULES, checkTool, killCheck, scopeCheck, scopeOf, scopeSettings, scopeHookOf, refusals, refusalFeed, refusalsFile, withRefusals } from '../engine/lib/scope.mjs';
 import { scopeOfLaunch, mailHookOf } from '../engine/lib/runs.mjs';
 import { SETTINGS, sectionOf, withDefaults } from '../engine/lib/policy.mjs';
 import { adapterFor } from '../engine/lib/harness/index.mjs';
@@ -29,7 +29,8 @@ function world() {
 }
 const ctx = (w, more = {}) => scopeOf({ ...w.spec, ...more });
 const bash = (command, cwd) => ({ tool_name: 'Bash', tool_input: { command }, cwd });
-const refusedBy = (r, re) => { assert.ok(r, 'refused'); assert.match(r, re); };
+// a refusal is { rule, why } (H4a): its words match, its rule is a HOOK_RULES id
+const refusedBy = (r, re) => { assert.ok(r, 'refused'); assert.match(r.why, re); assert.ok(HOOK_RULES[r.rule], `a known rule id: ${r.rule}`); };
 
 test('file tools: inside the worktree (in Scope), its addDirs and the NOTES folder pass; outside or outside Scope is refused with a plain reason', () => {
   const w = world(), c = ctx(w);
@@ -185,6 +186,32 @@ test('C7: a run whose brief cannot be read is refused with the reason, never lef
   assert.ok(r.stdout.trim(), 'refused, not passed');
   const why = JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason;
   assert.match(why, /cannot read this run's brief/); assert.match(why, /gone-brief\.md/); assert.match(why, /ENOENT/);
+  assert.equal(refusals(w.state).at(-1).rule, 'H-unreadable');
+});
+
+// doc-findings-view H4a: every built-in refusal names its rule id (scope.mjs HOOK_RULES), and the refusals log row carries it
+test('H4a: each built-in refusal returns { rule, why } with its own id; the hook records the rule on the row; HOOK_RULES says what and when each is on', () => {
+  const w = world(), c = ctx(w), sh = cmd => checkTool(bash(cmd, w.wt), c)?.rule ?? null;
+  const want = { 'git push --force': 'H-push-force', 'git push --mirror': 'H-push-force', 'git push origin main': 'H-push-main', 'git push --all': 'H-push-main',
+    'git push origin :feat/x': 'H-push-delete', [`git -C "${w.other}" reset --hard`]: 'H-git-outside', 'git branch -d main': 'H-branch-main', 'gh repo delete me/x': 'H-gh-repo',
+    [`rm -rf "${w.other}"`]: 'H-rm-outside', 'git status': null };
+  for (const [cmd, rule] of Object.entries(want)) assert.equal(sh(cmd), rule, cmd);
+  assert.equal(checkTool({ tool_name: 'Write', tool_input: { file_path: path.join(w.other, 'x.txt') }, cwd: w.wt }, c).rule, 'H-outside-worktree');
+  assert.equal(checkTool({ tool_name: 'Edit', tool_input: { file_path: path.join(w.wt, 'README.md') }, cwd: w.wt }, c).rule, 'H-outside-scope');
+  assert.equal(killCheck(bash('taskkill /PID 5 /T', '.')).rule, 'H-tree-kill');
+  fs.mkdirSync(path.join(w.state, 'runs'), { recursive: true });
+  fs.writeFileSync(path.join(w.state, 'runs', 'RUN-1.spec.json'), JSON.stringify(w.spec));
+  const chk = (command, run = 'RUN-1') => { scopeCheck({ state: w.state, run, payload: bash(command, w.wt) }); return refusals(w.state).at(-1); };
+  assert.equal(chk('git push --force').rule, 'H-push-force');
+  assert.equal(chk('node --test tests/a.test.mjs').rule, 'H-tests-direct');
+  assert.equal(chk('node engine/bin/ci-suite.mjs').rule, 'H-full-suite');
+  assert.equal(chk('git status', 'RUN-404').rule, 'H-unreadable', 'no spec: fails closed, named');
+  for (const r of refusals(w.state)) { assert.ok(HOOK_RULES[r.rule], r.rule); assert.equal(r.watch, undefined, 'a built-in rule never watches'); }
+  for (const [id, h] of Object.entries(HOOK_RULES)) { assert.match(id, /^H-[a-z-]+$/); assert.ok(h.what.length > 10, id); assert.equal(typeof h.on({}), 'boolean', id); }
+  assert.equal(HOOK_RULES['H-push-force'].on({ dod: { scope: 'on' } }), true);
+  assert.equal(HOOK_RULES['H-push-force'].on({}), false, 'a scope rule is off with the scope guard off');
+  assert.equal(HOOK_RULES['H-full-suite'].on({}), true, 'policy.tests.full_suite deny is the default');
+  assert.equal(HOOK_RULES['H-full-suite'].on({ tests: { full_suite: 'allow' } }), false);
 });
 
 // ROUND 2: the guard is per project - policy.dod.scope off | on (default off), read at launch from the run's CURRENT project.json
@@ -335,7 +362,7 @@ test('RM-a-90: the hook refuses a tree kill even where the scope guard and polic
   fs.writeFileSync(p, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: w.root.replace(/\\/g, '/'), policy: { dod: { scope: 'off' }, tests: { mode: 'changed', run_budget_min: 0, browser: 'allow', full_suite: 'allow' } } }));
   fs.writeFileSync(path.join(w.state, 'runs', 'RUN-1.spec.json'), JSON.stringify({ ...w.spec, ctx_from: p }));
   const r = scopeCheck({ state: w.state, run: 'RUN-1', payload: { tool_name: 'Bash', tool_input: { command: 'kill 4242' }, cwd: w.wt } });
-  refusedBy(r.deny, /Git Bash kill/);
+  assert.match(r.deny, /Git Bash kill/);
   assert.equal(scopeCheck({ state: w.state, run: 'RUN-1', payload: { tool_name: 'Bash', tool_input: { command: 'taskkill //PID 4242 //F' }, cwd: w.wt } }).deny, null);
   assert.match(refusals(w.state).at(-1).why, /taskkill/);
 });

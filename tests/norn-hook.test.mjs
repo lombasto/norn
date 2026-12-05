@@ -121,6 +121,32 @@ test('scope: the calls scope.mjs surely allows pass without Node; every other ca
   assert.equal(hook('scope', w.state, { input: judged[0], node: NO_NODE }).status, 1, 'the other checks stay');
 });
 
+// doc-findings-view H4a: the needles of the project's hook rules (scope.mjs writeScopeFile): a call holding one goes to Node, which
+// refuses with the rule; a call holding none never starts Node; a rule file that did not load at launch sends every call to Node
+test('scope: a call with no needle of the project\'s hook rules starts no Node; one with a needle (any case) gets Node\'s answer, the rule\'s refusal', () => {
+  const w = world(), proj = path.join(w.root, 'proj'), pj = path.join(proj, 'project.json'), hooks = path.join(proj, 'rules', 'hooks');
+  fs.mkdirSync(hooks, { recursive: true });
+  fs.writeFileSync(pj, JSON.stringify({ schema: 1, name: 'demo', title: 'Demo', root: w.root.replace(/\\/g, '/'), policy: {} }));
+  fs.writeFileSync(path.join(hooks, 'PH-no-stash.json'), JSON.stringify({ id: 'PH-no-stash', on: 'command', mode: 'on', rule: 'D-no-stash', program: 'git', args: '^stash(\\s|$)',
+    needles: ['stash'], say: 'no git stash in a run', explain: 'x', fixture: { hit: [{ tool_name: 'Bash', tool_input: { command: 'git stash' } }], miss: [{ tool_name: 'Bash', tool_input: { command: 'git status' } }] } }));
+  const specFile = path.join(w.state, 'runs', 'RUN-1.spec.json'), spec = { ...JSON.parse(fs.readFileSync(specFile, 'utf8')), ctx_from: pj };
+  fs.writeFileSync(specFile, JSON.stringify(spec));
+  writeScopeFile(w.state, 'RUN-1', spec);
+  assert.deepEqual(JSON.parse(fs.readFileSync(scopeFile(w.state, 'RUN-1'), 'utf8')).needles, ['stash']);
+  for (const p of [pay('Bash', { command: 'git status' }, w.wt), pay('Bash', { command: 'grep -n x a.mjs' }, w.wt), pay('Edit', { file_path: path.join(w.wt, 'engine', 'lib', 'x.mjs'), new_string: 'y' }, w.wt)])
+    silent(hook('scope', w.state, { input: p, node: NO_NODE }), p);
+  const stash = pay('Bash', { command: 'git stash' }, w.wt);
+  assert.equal(hook('scope', w.state, { input: stash, node: NO_NODE }).status, 1, 'a needle: Node judges');
+  for (const p of [stash, pay('Bash', { command: 'git log --grep STASH' }, w.wt)]) { const h = hook('scope', w.state, { input: p }); assert.equal(h.status, 0, h.stderr); assert.equal(h.stdout, nodeSays(w.state, p), p); }
+  assert.match(hook('scope', w.state, { input: stash }).stdout, /"permissionDecision":"deny".*no git stash in a run/);
+  // a rule file that does not load at launch: no needle list, so every call goes to Node, which refuses naming the file
+  fs.writeFileSync(path.join(hooks, 'PH-torn.json'), '{ torn');
+  writeScopeFile(w.state, 'RUN-1', spec);
+  const status = pay('Bash', { command: 'git status' }, w.wt);
+  assert.equal(hook('scope', w.state, { input: status, node: NO_NODE }).status, 1);
+  assert.match(hook('scope', w.state, { input: status }).stdout, /cannot load this project's hook rule .*PH-torn\.json/);
+});
+
 // RM-a-67 warn-on-edit: the PostToolUse hook prints a risky file's line (codewarn.mjs's table) on a run's first edit of it, without Node
 function warnWorld(mode, { subdir = '' } = {}) {
   const root = mkTmp('meta-hookwarn-'), wt = path.join(root, 'Wt'), state = path.join(root, 'state'), proj = path.join(root, 'project.json');

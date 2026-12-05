@@ -145,7 +145,7 @@ test('the browser at 390 px: the run document feed opens on the activity view (r
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (raw list open)');
     // a file opens in the Docs reader (the run screen and its feed go)
     await pg.ev(`document.querySelector('#fa-g-edited + ul [data-act="feed-doc"]').click()`);
-    assert.ok(await pg.until(`document.body.dataset.ready === 'docs' && !!document.querySelector('#docs-head') && /policy\\.mjs/.test(document.querySelector('#docs-head').textContent)`, 60000), 'the file in Docs');
+    assert.ok(await pg.until(`document.body.dataset.ready === 'docs' && !!document.querySelector('#doc-head') && /policy\\.mjs/.test(document.querySelector('#doc-head').textContent)`, 60000), 'the file in Docs');
     assert.match(await pg.ev('location.search'), /tab=docs&doc=path%3A/);
     assert.equal(await pg.ev(`!!document.querySelector('#run-feed')`), false);
     // replayed: the run ends; reopened, the feed shows the whole run and says it ended

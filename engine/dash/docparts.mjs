@@ -4,9 +4,10 @@
 // The list and the findings come from the ONE instruction scan (server insCache); nothing here reads a file. Pure: the browser loads it.
 import { capList, SUB_CAP } from './subviews.mjs';
 
-/** [id, label] in the order the list shows them: who loads the file; session, on-read and on-demand are the three homes (PLAN-HOMES s.2) */
-export const DOC_GROUPS = [['session', 'Every run loads'], ['checkin', 'Check-ins read'], ['chat', 'The chat reads'], ['role', 'Roles load'],
-  ['on-read', 'In a folder: a run gets it when it reads there'], ['on-demand', 'On demand: notes and files a run opens'], ['memory', 'Memory · the index and its topic files'], ['skills', 'Skills'], ['source', 'Sources (they generate files above)'],
+/** [id, label] in the order the list shows them: who loads the file. doc-findings-view H3 (PLAN-HOMES s.3): the list is a tree by home -
+ * the three homes first (every run, in a folder, on demand), then the existing groups */
+export const DOC_GROUPS = [['session', 'Every run loads'], ['on-read', 'In a folder: a run gets it when it reads there'], ['on-demand', 'On demand: notes and files a run opens'],
+  ['checkin', 'Check-ins read'], ['chat', 'The chat reads'], ['role', 'Roles load'], ['memory', 'Memory · the index and its topic files'], ['skills', 'Skills'], ['source', 'Sources (they generate files above)'],
   ['project', 'Project docs']];
 const fwd = s => String(s ?? '').replace(/\\/g, '/').toLowerCase();
 /** a project doc's key (its index in project.json "docs"); a scan file's key is its row id */
@@ -18,6 +19,11 @@ export function groupOf(r) {
   if (r.kind === 'skill' || r.kind === 'skill-source') return 'skills';
   return DOC_GROUPS.some(([k]) => k === r.load) ? r.load : 'on-demand';
 }
+// H3: a list row - its age (days since its last change), its rules (the ledger's homes in it); an in-a-folder file its folder, a note its
+// index line's "when", a memory topic how many index lines link it
+const ageOf = (r, now) => (r.changed ? Math.max(0, Math.floor((now - Date.parse(r.changed)) / 86400000)) : null);
+const fileRow = (r, { now, rules, linked }) => ({ key: r.id, name: r.name, note: note(r), path: r.path, tokens: r.tokens ?? null, findings: r.findings || 0, exists: !!r.exists, age_days: ageOf(r, now), rules,
+  ...(r.load === 'on-read' ? { folder: fwd(r.folder ?? '').replace(/\/$/, '') || '.' } : {}), ...(r.index?.when ? { when: r.index.when.slice(0, 120) } : {}), ...(r.kind === 'memory-topic' ? { linked: linked.get(r.id) ?? 0 } : {}) });
 const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` : '', (r.harness || []).length === 1 && r.harness[0] !== 'claude' ? r.harness[0] : ''].filter(Boolean).join(', ');
 
 /**
@@ -25,24 +31,109 @@ const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` :
  * -> { files (every file), groups: [{ id, label, n, rows: [{ key, name, note, path, tokens, findings, exists, linked? }] }] (capped,
  * empty groups left out), memory (the gauge numbers, no topic list) }. A project doc the scan also lists shows once, in its load group.
  */
-export function docsList({ v = null, docs = [], limit = SUB_CAP } = {}) {
+export function docsList({ v = null, docs = [], limit = SUB_CAP, now = Date.now() } = {}) {
   const scanned = new Set((v?.rows || []).map(r => fwd(r.path)));
   const perPath = new Map();
   for (const f of v?.findings || []) for (const p of new Set(f.places.filter(x => x.file).map(x => fwd(x.file)))) perPath.set(p, (perPath.get(p) || 0) + 1);
   const linked = new Map((v?.memory_map?.topics || []).map(t => [t.id, t.linked]));
-  const all = new Map(DOC_GROUPS.map(([k]) => [k, []]));
-  for (const r of v?.rows || []) all.get(groupOf(r)).push({ key: r.id, name: r.name, note: note(r), path: r.path, tokens: r.tokens ?? null, findings: r.findings || 0, exists: !!r.exists,
-    ...(r.kind === 'memory-topic' ? { linked: linked.get(r.id) ?? 0 } : {}) });
-  for (const d of docs) if (!scanned.has(fwd(d.path))) all.get('project').push({ key: docKey(d.i), name: d.tab, note: '', path: d.path, tokens: null, findings: perPath.get(fwd(d.path)) || 0, exists: !!d.exists });
+  const all = new Map(DOC_GROUPS.map(([k]) => [k, []])), nRules = rulesPerRow(v);
+  for (const r of v?.rows || []) all.get(groupOf(r)).push(fileRow(r, { now, rules: nRules.get(r.id) || 0, linked }));
+  for (const d of docs) if (!scanned.has(fwd(d.path))) all.get('project').push({ key: docKey(d.i), name: d.tab, note: '', path: d.path, tokens: null, findings: perPath.get(fwd(d.path)) || 0, exists: !!d.exists, age_days: null, rules: 0 });
   const mem = all.get('memory'); mem.sort((a, b) => (a.linked === undefined ? -1 : b.linked === undefined ? 1 : 0));   // the index first
+  all.get('on-read').sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));   // under their folder, one indent level (the page heads each folder once)
   const groups = DOC_GROUPS.filter(([k]) => all.get(k).length).map(([id, label]) => ({ id, label, ...capList(all.get(id), limit) }));
   const m = v?.memory_map;
-  return { files: [...all.values()].reduce((n, xs) => n + xs.length, 0), groups,
+  return { files: [...all.values()].reduce((n, xs) => n + xs.length, 0), groups, summary: docsSummary(v),
     memory: m ? { lines: m.lines, kb: m.kb, max_lines: m.max_lines, max_kb: m.max_kb, topics: (m.topics || []).length, orphans: (m.orphans || []).length, broken: (m.broken || []).length } : null };
 }
 
 /** the first file a wide screen opens when the URL names none: the first one that exists */
 export const firstDoc = list => list.groups.flatMap(g => g.rows).find(r => r.exists)?.key ?? null;
+
+// doc-findings-view H3 (PLAN-HOMES s.3, "The one view"): Docs is one subviewPage - Files (the list above as a tree by home + the reader),
+// Rules (every rule of the ledger once, full width) and Guarantors (every check that backs a rule, once). Rules and Guarantors are parts of
+// /api/docs (part=rules, part=guarantors), cut here from the stored scan (v.rules = lib/rules.mjs ruleLedger): no file, no log, no process.
+// DEC-b-303 (decided here): an unregistered rule (no register row) has no guarantor - it counts as unchecked; what the scan finds that
+// enforces it is shown beside it as "found, not registered", never as its guarantor. Breaks in 30 days are H5's join: null = "not measured".
+/** [id, label]: the three views (a fourth slot stays free) */
+export const DOCS_SUBS = [['files', 'Files'], ['rules', 'Rules'], ['guarantors', 'Guarantors']];
+/** [id, label]: the Rules filter chips (&show=) */
+export const RULE_SHOW = [['all', 'all'], ['unchecked', 'unchecked'], ['broken', 'broken lately'], ['costly', 'costly'], ['cold', 'cold']];
+export const RULES_CAP = 300, COSTLY_N = 20, BACKS_CAP = 20;
+const live = v => (v?.rules?.rules || []).filter(r => r.state !== 'retired');
+/** row id -> the live rules with a home in it */
+export function rulesPerRow(v) {
+  const n = new Map();
+  for (const r of live(v)) for (const id of new Set((r.homes || [r.home]).map(h => h?.row).filter(Boolean))) n.set(id, (n.get(id) || 0) + 1);
+  return n;
+}
+const tokensOf = t => Math.ceil(String(t ?? '').length / 4);
+/** the summary numbers of the page: tokens every run loads, rules, rules with no guarantor that is on, rules broken in 30 days (null: H5) */
+export function docsSummary(v) {
+  if (!v) return null;
+  const rs = live(v);
+  return { every_run: (v.rows || []).filter(r => r.load === 'session' && r.exists).reduce((n, r) => n + (r.standing_tokens ?? r.tokens ?? 0), 0), rules: rs.length,
+    unchecked: rs.filter(r => !r.register?.on).length, broken: null };
+}
+// how a rule reaches a run, in words, from its home file's load class (an in-a-folder file: its folder and, once measured, K of N runs)
+const DELIVER = { session: 'every run', 'on-demand': 'on demand: may not be read', checkin: 'every check-in', chat: 'the chat', source: 'not loaded: it generates a file' };
+function deliverOf(h, row) {
+  if (!row) return String(h?.path ?? '').startsWith('records:') ? 'a record: on demand' : 'no run loads its file';
+  if (row.load === 'on-read') return `when working in ${fwd(row.folder ?? '').replace(/\/$/, '') || '.'}/${row.turn1 ? ` (in a folder: ${row.turn1.loaded} of ${row.turn1.runs} runs)` : ''}`;
+  if (row.load === 'role') return `${row.role ?? 'a role'}'s runs`;
+  return DELIVER[row.load] ?? row.load ?? 'not loaded';
+}
+// cold: the home line's section names paths and none was touched in the window (the scan's S4 measures); null = not measurable
+function coldOf(h, row) {
+  const ss = row?.measures?.sections; if (!ss?.length || !h?.line) return null;
+  const s = ss.filter(x => x[0] <= h.line).at(-1); return !s || s[3] === null || s[3] === undefined ? null : s[3] === 1;
+}
+const baseOf = p => String(p ?? '').replace(/\\/g, '/').split('/').at(-1);
+/** one ledger rule -> its Rules row (compact: 300 of them stay under the `other` budget's 100 kB, so a field at its default is left out -
+ * g / found / tokens_day / cold / breaks null, said 0, homes 1; breaks stays out until H5 measures it) */
+function ruleRow(r, byId) {
+  const h = r.home || {}, row = h.row ? byId.get(h.row) : null, rec = String(h.path ?? '').startsWith('records:'), e = r.enforcement || {};
+  const t = String(r.text ?? ''), reg = r.register, homes = (r.homes || []).length || 1, cold = coldOf(h, row);
+  return { id: r.id, text: t.length > 160 ? t.slice(0, 157) + '...' : t, home: { key: h.row ?? (h.path && !rec ? `path:${h.path}` : null), name: rec ? h.path.slice(8) : baseOf(h.path), line: h.line ?? null },
+    deliver: deliverOf(h, row), ...(reg?.guarantor?.kind ? { g: { kind: reg.guarantor.kind, ids: (reg.ids || []).map(i => i.id), on: !!reg.on } } : {}),
+    ...(!reg && e.kind && e.kind !== 'prose' ? { found: `${e.kind}${e.target ? ` ${String(e.target).slice(0, 60)}` : ''}` } : {}),
+    ...(row && Number.isFinite(row.loads_day) ? { tokens_day: Math.round(tokensOf(r.text) * row.loads_day) } : {}), ...(homes > 1 ? { homes } : {}), ...(r.repeats ? { said: r.repeats } : {}), ...(cold === null ? {} : { cold }) };
+}
+const costlyIds = rs => new Set(rs.filter(r => r.tokens_day > 0).sort((a, b) => b.tokens_day - a.tokens_day).slice(0, COSTLY_N).map(r => r.id));
+/** the rows of one filter chip: unchecked (no guarantor that is on), broken lately (H5: none until measured), costly (the COSTLY_N most tokens
+ * per day), cold (its section cold); all = every row */
+export function showRules(rows, show) {
+  if (show === 'unchecked') return rows.filter(r => !r.g?.on);
+  if (show === 'broken') return rows.filter(r => r.breaks > 0);
+  if (show === 'costly') { const c = costlyIds(rows); return rows.filter(r => c.has(r.id)).sort((a, b) => b.tokens_day - a.tokens_day); }
+  if (show === 'cold') return rows.filter(r => r.cold === true);
+  return rows;
+}
+/** GET /api/docs?part=rules: { rules: [row] (each rule once; broken first, then unchecked, then most tokens per day; capped at RULES_CAP),
+ *  n (the full count), counts: { <show>: n | null (not measured) } over every rule } */
+const brokenFirst = (a, b) => (b.breaks ?? 0) - (a.breaks ?? 0), uncheckedFirst = (a, b) => !!a.g?.on - !!b.g?.on, costlyFirst = (a, b) => (b.tokens_day ?? -1) - (a.tokens_day ?? -1);
+const ruleOrder = (a, b) => brokenFirst(a, b) || uncheckedFirst(a, b) || costlyFirst(a, b) || a.id.localeCompare(b.id);
+export function rulesPart(v, { cap = RULES_CAP } = {}) {
+  const byId = new Map((v?.rows || []).map(r => [r.id, r])), seen = new Set();
+  const rows = live(v).filter(r => !seen.has(r.id) && seen.add(r.id)).map(r => ruleRow(r, byId)).sort(ruleOrder);
+  const counts = Object.fromEntries(RULE_SHOW.map(([k]) => [k, k === 'broken' ? null : showRules(rows, k).length]));
+  return { rules: rows.slice(0, cap), n: rows.length, counts };
+}
+// a guarantor's kind -> what it stops and who it binds (PLAN-HOMES s.4); a hook's own words come from lib/scope.mjs HOOK_RULES (o.what)
+const G_WHAT = { hook: 'the scope hook refuses the act and tells the run why', slop: "a new finding holds the lane's merge", test: 'CI fails the push when the test fails', ci: 'the CI job fails the push' };
+const G_BINDS = { hook: "Norn's claude write runs", slop: "Norn's lanes (a hand-made PR where the repo runs norn slop check --ci)", test: 'everyone, after a push', ci: 'everyone, after a push' };
+/** GET /api/docs?part=guarantors: { guarantors: [{ kind, id, what, binds, on, gone, rules (ids, BACKS_CAP), n, blocked, would, fired (null: not
+ *  measured), unexplained? }] (each check once; a check no rule explains - the enforcement-unexplained advisory - is a row with that mark) } */
+export function guarantorsPart(v, { what = {} } = {}) {
+  const m = new Map();
+  const at = (kind, id, x = {}) => { const k = `${kind}:${id}`; if (!m.has(k)) m.set(k, { kind, id, what: (kind === 'hook' && what[id]) || G_WHAT[kind] || kind, binds: G_BINDS[kind] ?? '', on: false, gone: false, rules: [], n: 0, blocked: null, would: null, fired: null, ...x }); return m.get(k); };
+  for (const r of live(v)) {
+    const g = r.register?.guarantor; if (!g?.kind) continue;
+    for (const i of r.register.ids || []) { const x = at(g.kind, i.id); x.on ||= !!i.on; x.gone ||= !!i.gone; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(r.id); }
+  }
+  for (const a of v?.rules?.advisories || []) if (a.key === 'enforcement-unexplained' && a.subject) at(a.surface, a.subject, { unexplained: true, on: true });
+  return { guarantors: [...m.values()].sort((a, b) => b.n - a.n || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)) };
+}
 
 /** the findings of one file by line (both reader modes): at = Map line -> findings (a finding's marker sits on the first line of each of its
  * places in this file: two copies of a rule in one file are two lines), lit = Map line -> findings over EVERY line of their places here
