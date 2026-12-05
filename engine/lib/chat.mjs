@@ -438,7 +438,8 @@ export function createChat(o) {
    * digest's git runs in a `norn digest` child (execFile), never a spawnSync on the dashboard's thread; it failing = no digest (norn_boot carries it) */
   async function carryOver(sg) {
     let md = '';
-    try { md = (await fs.promises.readFile(path.join(chatDir(p.state), `handoff-${sg.handoff}.md`), 'utf8')).trim(); } catch { md = `(the hand-off file handoff-${sg.handoff}.md is missing: call norn_boot and ask the owner what was open)`; }
+    try { md = (await fs.promises.readFile(path.join(chatDir(p.state), `handoff-${sg.handoff}.md`), 'utf8')).trim(); } catch {   // the file unreadable: the model is told so and asks
+      md =`(the hand-off file handoff-${sg.handoff}.md is missing: call norn_boot and ask the owner what was open)`; }
     const dg = await new Promise(res => execFile(process.execPath, [META_CLI, 'digest', ...(p.file ? ['--project', p.file] : ['--state', p.state])],
       { env: chatEnv(o.env ?? process.env), timeout: DIGEST_MS, windowsHide: true, maxBuffer: 16 << 20 }, (e, out) => res(e ? '' : String(out).trim())));
     return [`NORN CARRY-OVER (from Norn, not the owner's words): you continue the owner's controller chat of project ${p.name} in a FRESH session (segment ${sg.n}); `

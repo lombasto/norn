@@ -127,7 +127,7 @@ async function writeAtomicAsync(f, obj, tries = 40) {
   await fp.writeFile(t, JSON.stringify(obj));
   for (let i = 0; ; i++) {
     try { return await fp.rename(t, f); } catch (e) {
-      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || i >= tries) { await fp.unlink(t).catch(() => {}); throw e; }
+      if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || i >= tries) { try { await fp.unlink(t); } catch { /* the tmp is gone already: the rename's error is thrown next */ } throw e; }
       await new Promise(r => setTimeout(r, 25));
     }
   }
@@ -1632,11 +1632,15 @@ export const REQUEUE_ROLES = ['owner', 'dashboard', 'controller', 'checkin'];
 // lock is a timer there, never an Atomics.wait that freezes every page), so the checks and the order are this one generator in both
 export function requeueRun(a) { return runSteps(requeueSteps(a), SYNC_IO); }
 export const requeueRunAsync = a => runStepsAsync(requeueSteps(a), ASYNC_IO);
-function* requeueSteps({ state, run, after, by, why, notBefore, priority }) {
+/** the re-queue's own arguments, checked before any read: a RunError names the first that is wrong */
+function requeueArgs({ by, why, notBefore, priority }) {
   if (!REQUEUE_ROLES.includes(by)) throw new RunError(`role ${by ?? '(none)'} may not re-queue a run (allowed: ${REQUEUE_ROLES.join(', ')})`);
   if (!why || !String(why).trim()) throw new RunError('norn requeue needs --why (the ruling, e.g. DEC-n)');
   if (notBefore && Number.isNaN(Date.parse(notBefore))) throw new RunError(`--not-before ${notBefore}: an ISO time or none`);
   if (priority !== undefined && !PRIORITIES.includes(priority)) throw new RunError(`--priority ${JSON.stringify(priority)}: want ${PRIORITIES.join(' | ')}`);
+}
+function* requeueSteps({ state, run, after, by, why, notBefore, priority }) {
+  requeueArgs({ by, why, notBefore, priority });
   const cur = runsOf(state).find(r => r.id === run);
   if (!cur) throw new RunError(`${run} does not exist in ${state}`);
   if (cur.state !== 'queued') throw new RunRefused(`${run} is ${cur.state}: only a QUEUED run is re-queued (a kill stays owner / controller: norn stop)`, 3);
