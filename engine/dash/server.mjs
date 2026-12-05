@@ -32,6 +32,7 @@ import { hbPath, hbLate, stopRunAsync, parseIntent, intentWords, requeueRun, que
 import { isLandingStage } from '../lib/usageguard.mjs';
 import { SHARE_KEY, RESERVE, CEILING, shareOf } from '../lib/share.mjs';
 import { runSpeedA, isWorker, speedWords } from '../lib/speed.mjs';
+import { subListA, subOneA, subWorkA, subRows, teamSpeedA } from '../lib/subagents.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../lib/deliverables.mjs';
 import { prFile, redPrLanes } from '../lib/prcache.mjs';
 import { laneRows, sortLanes } from '../lib/lanes.mjs';
@@ -839,13 +840,15 @@ export function createDashboard(o) {
     const sess = new Map(rs.map(r => [r.id, sessionsOf(r, items)])), files = new Map();
     await Promise.all([prime({ files: rs.flatMap(r => [r.data.brief, r.data.notes].filter(Boolean)) }),
       ...[...new Set([...sess.values()].flat())].map(async r => { const f = await transcriptOf(r); if (f) { files.set(r.id, f); await tailA(f, pview(f), workInit, onWork); } })]);
+    // subfeed SUB1: a running run's subagents with the folds of their own transcripts - their moves and tests are the run's (runProgress subs)
+    const subs = new Map(await Promise.all(rs.filter(r => r.state === 'running' && files.has(r.id)).map(async r => [r.id, await subWorkA(files.get(r.id), cache)])));
     let mails = [];
     try { mails = Object.values(loadMail(p.state)); } catch { mails = []; }
     const gc = guardChips(p.state), cpu = cpuNow(), out = new Map();
     for (const r of rs) {
       const work = mergeWork(sess.get(r.id).map(x => files.has(x.id) ? cache.get(PKEY + files.get(x.id)) : null));
       // notes_at: the notes speak for a running run only when written since it started (progress.mjs runProgress, lane-state S4a)
-      const o = { runs: items, brief: readText(r.data.brief), notes: r.data.notes ? readText(r.data.notes) : null, notes_at: r.data.notes ? statS(r.data.notes)?.mtimeMs ?? null : null, work, cpu, ctx: ctxOf(r.id),
+      const o = { runs: items, brief: readText(r.data.brief), notes: r.data.notes ? readText(r.data.notes) : null, notes_at: r.data.notes ? statS(r.data.notes)?.mtimeMs ?? null : null, work, subs: subs.get(r.id) ?? [], cpu, ctx: ctxOf(r.id),
         mails: mails.filter(m => m.data?.to === `lane:${r.data.lane}`), guard: gc.get(r.id) || [] };
       let g = runProgress(r, o);
       if (g.pace.state === 'stalled') {   // the run's pid (its heartbeat) + the process sample: a background test is activity
@@ -907,8 +910,9 @@ export function createDashboard(o) {
       .map(r => ({ id: r.id, ...doerOf(r), kind: r.data.kind ?? 'worker', role: r.data.role ?? null, executor: r.data.executor ?? null, model: r.data.model ?? null, effort: r.data.effort ?? null,
         lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.state === 'exited' ? r.history.findLast(h => h.ev === 'end')?.data?.outcome ?? null : null,
         ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), started: r.created, ended: r.state === 'running' || r.state === 'queued' ? null : r.updated, project: p.name, home: r.home, readonly: true, children: [] }));
-    // worker-speed: a worker run's tok/s and wall split (a live one: its last 10 min) - the same transcript tail, its own cache key
-    const sp = new Map(await Promise.all(tree.filter(n => isWorker(byId.get(n.id))).map(async n => [n.id, await runSpeedA(byId.get(n.id), { projectsDir, cache, now })])));
+    // worker-speed: a worker run's tok/s and wall split (a live one: its last 10 min) - the same transcript tail, its own cache key;
+    // subfeed SUB1: its subagents' requests and tool time counted in (subagents.mjs teamSpeedA), so a delegating run is not 100 % idle
+    const sp = new Map(await Promise.all(tree.filter(n => isWorker(byId.get(n.id))).map(async n => [n.id, await teamSpeedA(byId.get(n.id), { projectsDir, cache, now })])));
     const speedOf = id => { const s = sp.get(id), w = s?.last10 ?? s; return s?.requests ? { line: speedWords(w), rolling: !!s.last10, tok_s: w.tok_s, pct: w.pct } : null; };
     // lane_acts: what can be done to the run's lane (lanestate.mjs `acts`; an archived lane has no row here and no act) - its
     // finished run row offers Archive lane: an act, never advice
@@ -1675,21 +1679,25 @@ export function createDashboard(o) {
   }
   // META-DASH-ASYNC R1 (DEC-338): a feed poll runs on a timer, outside any request - each source call reads on fs.promises in a
   // snapshot of its own (the fold via stAsync; the settings files for the head's policy lines)
-  function feedSource(p, id, adapter) {
-    const env = { projectsDir, codexDir, memo: new Map() }, now = async () => (await stAsync(p)).items[id];
+  // subfeed SUB1: sub = a subagent of the run (subagents.mjs subOneA's row): the SAME adapter feed, handed the run with the subagent's
+  // transcript as its own - one feed implementation; its feed ends with the subagent (or its run). Each head lists the run's subagents
+  function feedSource(p, id, adapter, sub = null) {
+    const env = { projectsDir, codexDir, memo: new Map() }, run = async () => (await stAsync(p)).items[id];
+    const now = sub ? async () => { const r = await run(); return { ...r, data: { ...r.data, transcript: sub.file }, end: { ...r.end, transcript: null } }; } : run;
+    const subsOf = async r => { const f = runHarness(r.data || {}) === 'claude' ? await transcriptOf(r) : null; return f ? subRows(await subListA(f), r.state === 'running') : []; };
     const inSnap = fn => snap.run(newSnap(), fn);
     const policy = () => policyOf(p).policy;   // read per head: the run role's context lines follow a save
     return {
       // META-DOD 2: + the run's scope refusals; RM-36: full = a drawer's first poll reads the whole run (the activity view: every file it touched)
-      poll: (cur, full) => inSnap(async () => withRefusals(adapter.feed(await now(), cur, full ? { ...env, backlog: Infinity } : env), p.state, id, cur)),
-      ended: () => inSnap(async () => (await now())?.state !== 'running'),
+      poll: (cur, full) => inSnap(async () => { const r = adapter.feed(await now(), cur, full ? { ...env, backlog: Infinity } : env); return sub ? r : withRefusals(r, p.state, id, cur); }),   // the scope refusals are the run's: its main feed's
+      ended: () => inSnap(async () => { const r = await run(); return r?.state !== 'running' || (!!sub && (await subsOf(r)).find(x => x.id === sub.id)?.state !== 'running'); }),
       head: ({ ctx, peak, window }) => inSnap(async () => {
-        const [r] = await Promise.all([now(), readA(p.file), o.budgetFile ? readA(o.budgetFile, '{}') : null]);
+        const [r] = await Promise.all([run(), readA(p.file), o.budgetFile ? readA(o.budgetFile, '{}') : null]);
         const d = r.data || {}, end = r.end || {}, t1 = r.state === 'running' ? Date.now() : Date.parse(r.updated), marker = await resultMarker(p.state, r.id);
         return { run: r.id, ...doerOf(r), project: p.name, lane: d.lane ?? null, kind: d.kind ?? null, role: d.role ?? null, executor: d.executor ?? null,
           model: end.model ?? d.model ?? null, effort: end.effort ?? d.effort ?? null, state: r.state, outcome: end.outcome ?? null, started: r.created,
           elapsed_min: Math.max(0, Math.round((t1 - Date.parse(r.created)) / 60000)), budget_min: d.budget_min ?? null, ctx, ctx_peak: peak ?? null,
-          ...(d.kind === 'interactive' ? { ctx_limit: null, ctx_hard: null } : (({ ctx_limit, ctx_hard, ctx_role }) => ({ ctx_limit, ctx_hard, ctx_role }))(ctxView(d, policy()))), ctx_window: window ?? null, commit: lastCommit(d.worktree), marker, handoff: await hoOfA(p, r), worktree: d.worktree ?? null, ...(await briefPlanOf(d)) };
+          ...(d.kind === 'interactive' ? { ctx_limit: null, ctx_hard: null } : (({ ctx_limit, ctx_hard, ctx_role }) => ({ ctx_limit, ctx_hard, ctx_role }))(ctxView(d, policy()))), ctx_window: window ?? null, commit: lastCommit(d.worktree), marker, handoff: await hoOfA(p, r), worktree: d.worktree ?? null, ...(await briefPlanOf(d)), sub: sub?.id ?? null, subagents: await subsOf(r) };
       }),
     };
   }
@@ -1703,8 +1711,11 @@ export function createDashboard(o) {
     if (!r || r.kind !== 'run') throw fail(404, 'No such run');
     const fam = harnessOf(r.data.executor, (p.executors || {})[r.data.executor]), adapter = fam ? ADAPTERS[fam] : null;
     if (!adapter?.feed) throw fail(404, `No live feed for executor ${r.data.executor}`);
+    // &sub=<id>: one of the run's subagents (Claude Code: its own transcript under the session's subagents folder), by the folder's listing
+    const subId = url.searchParams.get('sub'), main = subId && fam === 'claude' ? await transcriptOf(r) : null, sub = main ? await subOneA(main, subId) : null;
+    if (subId && !sub) throw fail(404, `No subagent ${subId} of ${id}`);
     const from = decodeCursor(req.headers['last-event-id'] ?? url.searchParams.get('from') ?? '');
-    if (!(await feeds.join(`${p.name}/${id}`, () => feedSource(p, id, adapter), res, from, { full: url.searchParams.get('full') === '1' }))) throw fail(429, `Too many live feeds: close one first (max ${FEED_MAX})`);
+    if (!(await feeds.join(sub ? `${p.name}/${id}/${sub.id}` : `${p.name}/${id}`, () => feedSource(p, id, adapter, sub), res, from, { full: url.searchParams.get('full') === '1' }))) throw fail(429, `Too many live feeds: close one first (max ${FEED_MAX})`);
   }
 
   // ---------- state stream: record appends + flags pushed to the page, so it never polls ----------

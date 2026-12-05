@@ -259,6 +259,32 @@ test('gate: a live run whose log, transcript and NOTES all stay unmoved for stal
   assert.deepEqual(facts(gateProbes({ ...p, checkin: {} }, { claude: { projects_dir: pd } })), [`idle:${w.id}`]);
 });
 
+// SUB1 (DEC-b-305): a run that waits on a foreground subagent writes nothing to its main transcript (the subagent's lines go to
+// <sid>/subagents/agent-<id>.jsonl), so the subagent files' mtimes count as the run's progress too
+test('gate: a quiet main transcript with a subagent that wrote inside the idle window is no idle:RUN-n; all of them quiet still is', async () => {
+  const { idleProbe } = await import('../engine/lib/gate.mjs');
+  const s = base(), dir = path.dirname(s.state), pd = path.join(dir, 'projects');
+  const sid = 'aaaaaaaa-0000-4000-8000-000000000002';
+  const files = { log: path.join(dir, 'w.log'), notes: path.join(dir, 'NOTES.md'), tr: path.join(pd, 'C--wt', sid + '.jsonl') };
+  const sub = path.join(pd, 'C--wt', sid, 'subagents', 'agent-a1.jsonl'), sub2 = path.join(path.dirname(sub), 'agent-b2.jsonl');
+  fs.mkdirSync(path.dirname(sub), { recursive: true });
+  const touch = (f, min) => { fs.writeFileSync(f, 'x'); fs.utimesSync(f, new Date(T0 + min * 60000), new Date(T0 + min * 60000)); };
+  for (const f of [...Object.values(files), sub, sub2]) touch(f, -4);
+  const w = worker(s.state, -5, { log: files.log, notes: files.notes, session_id: sid, budget_min: 600 });
+  const idle = (min, o = {}) => gateAt(s.state, min, { probes: [idleProbe({ projectsDir: pd, ...o })] });
+  const g = idle(27);
+  assert.equal(g.run, true, 'the main transcript and both subagents quiet for 31 min: idle'); assert.match(g.why, new RegExp(`\\+idle:${w.id}\\b`));
+  touch(sub2, 20);   // one subagent wrote; the main transcript, the log and NOTES did not move
+  assert.equal(idle(27).run, false, 'a subagent that wrote 7 min ago is progress');
+  assert.equal(idle(49).run, false, '29 min since the subagent wrote: not idle yet');
+  assert.match(idle(51).why, new RegExp(`\\+idle:${w.id}\\b`), 'the subagents quiet too for 31 min: idle again');
+  // a run that records its transcript path (data.transcript) reads the subagents beside that file
+  const at = T0 + 27 * 60000, running = [{ id: w.id, created: new Date(T0 - 5 * 60000).toISOString(), data: { log: files.log, notes: files.notes, transcript: files.tr } }];
+  assert.deepEqual(idleProbe()({ at, running }), []);
+  touch(sub2, -4);
+  assert.deepEqual(idleProbe()({ at, running }), [`idle:${w.id}`]);
+});
+
 test('gate: "MAJOR NEEDED" in the last check-in\'s final wakes a full (major) tick next, forced or not', () => {
   const s = base('- meta 10:05Z: band 15; MAJOR NEEDED: RUN-9 ended STOPPED, needs a ruling');
   const g = gateAt(s.state, 20);

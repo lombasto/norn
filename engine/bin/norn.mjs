@@ -18,6 +18,7 @@ import { slopCmd } from '../lib/slop/cli.mjs';
 import { testsCmd } from '../lib/testscli.mjs';
 import { codeCmd } from '../lib/codecli.mjs';
 import { versionLine } from '../lib/version.mjs';
+import { RELOCATE_USAGE, relocateCmd } from '../lib/relocate.mjs';
 import { pickProject, runWhere, where } from './cmd/shared.mjs';
 import { ALL_USAGE, recCmd } from './cmd/rec.mjs';
 import { RUN_USAGE, runCmd, DONE_USAGE, doneCmd, doneSlop, PAUSE_USAGE, RESUME_USAGE, pauseCmd, SCOPE_USAGE, scopeCmd, MAIL_USAGE, mailCmd, WAIT_USAGE, waitCmdCli } from './cmd/run.mjs';
@@ -88,6 +89,7 @@ Machine:
   norn models                      the models each harness offers this login, live (refresh: ask the CLIs now)
   norn context probe               what each launch switch takes off turn 1 on this Claude Code version (21 Haiku launches)
   norn ledger                      the git-backed ledger of the state
+  norn relocate                    move this install to a new folder (a dry run; --apply moves it, repairs every worktree, runs doctor)
   norn version                     this Norn's version, HEAD sha and commit date (also: norn --version)
 
 norn <command> --help shows its usage. norn help --all adds the in-run and plumbing commands. SETUP.md walks the first setup.`;
@@ -125,7 +127,7 @@ const USAGES = {
   proposal: PROPOSAL_USAGE, asks: ASKS_USAGE, pause: PAUSE_USAGE, resume: RESUME_USAGE, adopt: ADOPT_USAGE, init: INIT_USAGE,
   cv: CV_USAGE, guard: GUARD_USAGE, size: SIZE_USAGE, models: MODELS_USAGE, usage: USAGE_USAGE, mail: MAIL_USAGE,
   wait: WAIT_USAGE, scope: SCOPE_USAGE, claim: CLAIM_USAGE, sync: SYNC_USAGE, done: DONE_USAGE, ledger: LEDGER_USAGE,
-  remote: REMOTE_USAGE, lane: LANE_USAGE + '\n       ' + LANE_HOLD_USAGE, shot: SHOT_USAGE,
+  remote: REMOTE_USAGE, relocate: RELOCATE_USAGE, lane: LANE_USAGE + '\n       ' + LANE_HOLD_USAGE, shot: SHOT_USAGE,
 };
 const usageOf = c => (USAGES[c] ? 'usage: ' + USAGES[c].replace(/^usage: /, '') : undefined);
 
@@ -168,6 +170,7 @@ const DISPATCH = {
   'register': (a, e, o, r) => registerCmd(a, e, o, r),
   'dash': (a, e, o, r) => dashCmd(a, e, o, r),
   'remote': (a, e, o, r) => remoteCmd(a, e, o, r),
+  'relocate': (a, e, o, r) => relocateCmd(a, e, o, r),
   'shot': (a, _e, o, r) => shotCmd(a, o, r),
   'smoke': (a, e, o, r) => smokeCmd(a, e, o, r),
   'calib': (a, e, o, r) => calibCmd(a, e, o, r),

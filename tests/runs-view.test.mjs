@@ -215,7 +215,7 @@ test('agentsTree: tools / words / commits from a Claude transcript (every line c
 
 const NOW = Date.parse('2026-11-19T12:00:00Z'), ago = x => iso(NOW - x * 60000);
 const pace = (state, extra = {}) => ({ line: '2 of 4 items done, editing item 3', items: [1, 2, 3, 4].map(n => ({ n, title: `item ${n}`, state: n <= 2 ? 'done' : n === 3 ? 'doing' : 'open' })), done: 2, total: 4,
-  pace: { state, elapsed_min: 100, budget_min: 90, sessions: 1, handoffs: 0, estimate: { min: 60, n: 4 } }, slow: { line: state === 'on track' ? null : `${state}: 40 % of the last hour in test runs` }, alarms: [], ...extra });
+  pace: { state, label: state, elapsed_min: 100, budget_min: 90, sessions: 1, handoffs: 0, estimate: { min: 60, n: 4 } }, slow: { line: state === 'on track' ? null : `${state}: 40 % of the last hour in test runs` }, alarms: [], ...extra });
 const listFixture = () => ({
   tree: [
     { id: 'RUN-1', name: 'amber-fox', kind: 'worker', executor: 'claude', lane: 'seabed', stage: 'S2', state: 'exited', outcome: 'stopped', stop: { ev: 'end', by: 'launcher', why: 'red test' }, started: ago(120), ended: ago(30), project: 'kestrel', progress: pace('slow'), children: [] },
