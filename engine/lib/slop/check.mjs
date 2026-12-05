@@ -18,6 +18,7 @@ import { registerKind, loadRegister, registerFile } from './register.mjs';
 import { graphAt, cycles, ALL_KINDS, LOAD_KINDS } from '../codegraph.mjs';
 import { readText, readdirS, existsS, prime } from '../fsnap.mjs';
 import { waiverFile } from './waivers.mjs';
+import { placeOf } from '../advisory.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const RULES_DIR = path.join(HERE, 'rules');
@@ -250,12 +251,14 @@ function ruleGraph(rule, ctx, side) {
   const mine = f => rule.roots.some(r => f.startsWith(r)) && matchAny(rule.files, f) && !matchAny(rule.exclude, f) && g.files.has(f);
   return { ...g, edges: g.edges.filter(e => mine(e.from)), mine };
 }
+/** a cycle member's place line: its first import of another member (doc-findings-view S6: every file the cycle names is a place) */
+const cycleLine = (g, c, f) => Math.min(...g.edges.filter(e => e.from === f && c.includes(e.to) && LOAD_KINDS.includes(e.kind)).map(e => e.line));
 function layering(rule, ctx, side) {
   const g = ruleGraph(rule, ctx, side), out = [];
   for (const e of g.edges) if (LAYER_KINDS.has(e.kind)) for (const fb of rule.forbid) {
-    if (matchAny([fb.from], e.from) && matchAny(fb.to, e.to)) out.push({ file: e.from, line: e.line, msg: `${e.from} must not import ${e.to} (${fb.from} -> ${fb.to.join(' | ')})`, snippet: norm(lineText(ctx.text(side, e.from) || '', e.line)) });
+    if (matchAny([fb.from], e.from) && matchAny(fb.to, e.to)) out.push({ file: e.from, line: e.line, places: [placeOf(e.from, e.line), placeOf(e.to)], msg: `${e.from} must not import ${e.to} (${fb.from} -> ${fb.to.join(' | ')})`, snippet: norm(lineText(ctx.text(side, e.from) || '', e.line)) });
   }
-  for (const c of cycles({ ...g, edges: g.edges.filter(e => g.mine(e.to)) }, { kinds: LOAD_KINDS }).cycles) out.push({ file: c[0], line: 1, msg: `import cycle: ${c.join(' -> ')}`, snippet: 'cycle ' + c.join(' ') });
+  for (const c of cycles({ ...g, edges: g.edges.filter(e => g.mine(e.to)) }, { kinds: LOAD_KINDS }).cycles) out.push({ file: c[0], line: 1, places: c.map(f => placeOf(f, cycleLine(g, c, f))), msg: `import cycle: ${c.join(' -> ')}`, snippet: 'cycle ' + c.join(' ') });
   return out.map(x => ((rule.shadow_langs || []).includes(packOf(x.file)?.ID) ? { ...x, shadow: true } : x));
 }
 
@@ -326,7 +329,7 @@ const DETECT = {
 export function pairFindings(rule, got, { renamed = new Map(), inBase = () => false } = {}) {
   // got.head null: the tool had no output for head (nothing to report)
   const out = [], id = f => (f.sub ? `${rule.id}/${f.sub}` : rule.id), one = (f, fp, isNew, base) => out.push({ rule: id(f), level: f.level || rule.level, file: f.file, line: f.line, msg: f.msg,
-    snippet: norm(f.snippet).slice(0, 200), fp, new: isNew, ...(f.value !== undefined ? { value: f.value } : {}),
+    snippet: norm(f.snippet).slice(0, 200), fp, new: isNew, ...(f.places ? { places: f.places } : {}), ...(f.value !== undefined ? { value: f.value } : {}),
     ...(base?.value !== undefined ? { base_value: base.value } : {}), ...(f.token !== undefined ? { token: f.token } : {}), ...(rule.shadow || f.shadow ? { shadow: true } : {}), ...(rule.kind === 'model' ? { voice: true } : {}) });
   if (rule.key === 'match') {
     const seen = new Set();
@@ -344,7 +347,7 @@ const pathspecs = rule => [...(rule.files || ['**']).map(g => `:(glob)${g}`), ..
 
 /**
  * slopCheck({ repo, base, head = 'HEAD', rules, only: [rule ids], tool, resolve, brief, machine, state }) -> the ONE result:
- * { base, head, at, findings: [{ rule, level, file, line, msg, snippet, fp, new, value?, base_value?, token?, shadow?, voice? }],
+ * { base, head, at, findings: [{ rule, level, file, line, msg, snippet, fp, new, places?, value?, base_value?, token?, shadow?, voice? }],
  *   blocks: [the new BLOCK findings of rules not in shadow], ran: [ids], files: [the paths the diff changes] }
  * base / head are any revisions (base = the merge base the caller chose). tool(rule, side, { dir, files }) -> raw output | null.
  * resolve(record id) -> its state | null: K22's cited ids (no resolver: an id only has to be named). brief: the run's brief text (the
