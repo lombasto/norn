@@ -11,6 +11,7 @@ import { NID } from './nid.mjs';
 import { boundedSync } from './bounded.mjs';
 import { parseReady } from './ready.mjs';
 import { readScope, ahead, caseKey, pairKey, foldLine } from './collide.mjs';
+import { wontLand } from './dlvmerge.mjs';
 import { gitOut, gitDirs, shaOf, mergeBase, diffNames, countOf, isAncestorOf, worktreeFacts, lines, memo } from './gitfacts.mjs';
 
 const have = p => !!p && fs.existsSync(p);
@@ -150,14 +151,15 @@ export function gatherIntents({ state, repo, main = 'main', remote = 'origin', n
   const mine = x => !home || homeOfId(x.id, home) === home;
   const all = Object.values(runs).filter(r => r.kind === 'run' && r.data?.lane && mine(r)).sort((a, b) => idNum(a.id) - idNum(b.id));
   for (const r of all) if (LIVE[r.state]) out.push(intentOf(r, LIVE[r.state]));
-  // an open deliverable not on main: the lane's DONE work, its own intent beside the lane's queued stages (a running run on its branch carries its DLV id)
+  // an open deliverable not on main: the lane's DONE work, its own intent beside the lane's queued stages (a running run on its branch carries its DLV id);
+  // wont_land (RM-a-136): parked or refused at its done tip, nothing lands it, so collide.mjs's land-first wait holds no run for it
   for (const x of Object.values(dlvs).filter(x => x.kind === 'deliverable' && ['open', 'parked'].includes(x.state) && x.data?.lane && mine(x))) {
     const h = [...(x.history || [])].reverse().find(e => ['merged', 'done', 'create'].includes(e.ev)), d = x.data, tip = x.history?.filter(e => e.data?.tip).at(-1)?.data.tip ?? d.tip;
     if (h?.ev === 'merged' || (ref && onMain(repo, tip, ref))) continue;
     const live = out.find(y => y.lane === d.lane && y.state === 'running' && (!d.branch || !y.branch || y.branch === d.branch));
     if (live) { live.dlv ??= x.id; continue; }
     const r = runs[d.run], base = r ? intentOf(r, 'unlanded') : { lane: d.lane, run: null, stage: null, since: 0, family: [], role: 'work', items: itemsOf(d.lane, null), part_of: null, scope: null, exclusive: [], stacked_on: [], names: {} };
-    out.push({ ...base, state: 'unlanded', since: Date.parse(d.done_utc ?? '') || base.since, dlv: x.id, branch: d.branch ?? null, tip, ...(ref ? tipFacts(repo, tip, ref) : { touched: [], commits: 0 }) });
+    out.push({ ...base, state: 'unlanded', since: Date.parse(d.done_utc ?? '') || base.since, dlv: x.id, wont_land: wontLand(x), branch: d.branch ?? null, tip, ...(ref ? tipFacts(repo, tip, ref) : { touched: [], commits: 0 }) });
   }
   // a lane branch ahead of main whose last run ended within recent_days (paused work with commits)
   // - not a lane whose deliverable merged after that run ended: its branch is landed work (a worker's own-branch merge left it "ahead")

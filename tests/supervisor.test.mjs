@@ -7,24 +7,30 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { startRun, sweepLost } from '../engine/lib/runs.mjs';
+import { startRun, sweepLost, hbPath } from '../engine/lib/runs.mjs';
 import { loadState } from '../engine/lib/records.mjs';
 import { holdGone } from '../engine/lib/jobguard.mjs';
 import { timed } from './helpers/race.mjs';
 import { jobguardExe, jobguardExeAsync, winQuote } from '../engine/lib/bounded.mjs';
 import { killsFile, readKills } from '../engine/lib/kills.mjs';
 import { settled } from './helpers/settled.mjs';
+import { waitFor, supervisorAlive, childAlive, HANG_CAP_MS } from './helpers/wait.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { rustPart } from './helpers/rust.mjs';
 
 test.before(() => rustPart('hook'));   // the run-start test's stored part is the real norn-hook: a cold build runs here (seconds), never in a step; norn-code is not read, so not built
 
+// RM-a-116 (RUN-a-2741: 3 reds alone on a machine with slow process starts): a wait over a process start waits on its condition while
+// its producer lives (helpers/wait.mjs), never a fixed deadline that guesses how long a start takes. The numbers left are under test.
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function waitFor(fn, ms = 30000) {
-  const t0 = performance.now();
-  for (;;) { const v = fn(); if (v) return v; if (performance.now() - t0 > ms) throw new Error('timeout waiting'); await sleep(50); }
-}
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+// a process already sent its kill is gone within 5 s, and every process this waits on would live a minute or more by itself: the bound
+// tells killed from exited, so it is the thing under test (no process start inside it)
+const dies = async pid => { const t0 = performance.now(); while (alive(pid) && performance.now() - t0 < 5000) await sleep(50); return !alive(pid); };
+// a hold given a gone supervisor exits at once, a broken one never: a cap well past any start tells them apart (a hang guard, no guess)
+const EXIT_CAP_MS = 60000;
+// the run's own record: its supervisor is the producer of every record the run writes, its tail too (the resume, the fallback)
+const runWait = (state, id, fn, what) => waitFor(fn, { producer: supervisorAlive(state, () => loadState(state).items[id]), what });
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
 
 function sandbox() {
@@ -32,9 +38,10 @@ function sandbox() {
   const d = { t, state: path.join(t, 'state', 'demo'), locks: path.join(t, 'state', 'locks'), wt: path.join(t, 'wt'), notes: path.join(t, 'NOTES.md') };
   for (const k of ['state', 'locks', 'wt']) fs.mkdirSync(d[k], { recursive: true });
   d.brief = body => { const f = path.join(t, `brief-${Math.random().toString(36).slice(2)}.md`); fs.writeFileSync(f, body); return f; };
-  d.run = (brief, o = {}) => startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes: d.notes, hbMs: 150, staleMs: 3000,
+  // staleMs: the default (startRun sweeps with it): a 3 s one marked a run lost whose supervisor was still starting on a slow machine
+  d.run = (brief, o = {}) => startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes: d.notes, hbMs: 150,
     policy: { auto_resume_max: 0, trigger_on_exit: false }, budget: {}, brief: d.brief(brief), ...o }).run;
-  d.end = async id => waitFor(() => { const it = loadState(d.state).items[id]; return settled(it) && it.history.find(h => h.ev === 'end'); });   // + its supervisor gone (FINDING L1)
+  d.end = async id => runWait(d.state, id, () => { const it = loadState(d.state).items[id]; return settled(it) && it.history.find(h => h.ev === 'end'); }, `${id} ended`);   // + its supervisor gone (FINDING L1)
   return d;
 }
 function repo(dir) {
@@ -97,8 +104,7 @@ test('S5 reap: an orphaned grandchild (its parent already exited) dies with the 
   const id = d.run(`mode: orphan\npids: ${pids}\n`);
   const e = (await d.end(id)).data;
   const p = JSON.parse(fs.readFileSync(pids, 'utf8'));
-  await waitFor(() => !alive(p.orphan), 5000).catch(() => {});
-  assert.equal(alive(p.orphan), false, `orphan ${p.orphan} still alive after the run ended`);
+  assert.equal(await dies(p.orphan), true, `orphan ${p.orphan} still alive after the run ended`);
   assert.ok(e.reaped.some(k => k.pid === p.orphan && /^node(\.exe)?$/i.test(k.image)), `reaped ${JSON.stringify(e.reaped)}`);
   const rec = readKills(killsFile(d.state)).find(k => k.pid === p.orphan);
   assert.equal(rec?.action, 'kill'); assert.equal(rec.reason, `reap: ${id} ended`); assert.match(rec.killer, new RegExp(`^${id} supervisor \\d+$`));
@@ -126,8 +132,7 @@ process.exit(0);`;
   assert.equal(o.error, undefined);
   assert.ok(o.r.killed.some(k => k.pid === o.inside && /^node.exe$/i.test(k.image)), JSON.stringify(o.r.killed));
   assert.ok(o.r.killed.some(k => k.pid === o.after), 'a child born after spawnOutside is inside again: the breakaway window closed');
-  await waitFor(() => !alive(o.inside), 5000).catch(() => {});
-  assert.equal(alive(o.inside), false);
+  assert.equal(await dies(o.inside), true, `inside ${o.inside} died with its job`);
   assert.equal(o.outside.breakaway, true);
   assert.equal(alive(o.outside.pid), true, 'the breakaway process lives on');
   process.kill(o.outside.pid);
@@ -155,27 +160,39 @@ process.exit(0);`;
     assert.equal(o.error, undefined);
     assert.ok(tail > 0, 'the tail started');
     assert.ok(o.r.killed.some(k => k.pid === tail && /^tail\.exe$/i.test(k.image)), `tail ${tail} reaped: ${JSON.stringify(o.r.killed)}`);
-    await waitFor(() => !alive(tail), 5000).catch(() => { /* the assert below names it */ });
-    assert.equal(alive(tail), false, 'the watcher is dead');
+    assert.equal(await dies(tail), true, 'the watcher is dead');
   } finally { if (tail > 0 && alive(tail)) process.kill(tail); }
 });
 
 // proc-hygiene (2): the orphaned git / powershell were children of a killed child (suspended at birth). boundedSync's timeout kills
 // the whole tree - the grandchild too - and keeps spawnSync's shape (exit code, stdout, input, ETIMEDOUT, ENOENT).
+// The kid starts a detached grandchild, writes its pid to the file named by its argument, and lives on; both live KID_LIFE_MS by themselves
+const KID_LIFE_MS = 120000;
+const KID = `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(()=>{},${KID_LIFE_MS})'], { detached: true, stdio: 'ignore' }); require('fs').writeFileSync(process.argv[1], String(c.pid)); setTimeout(()=>{},${KID_LIFE_MS});`;
+const pidIn = f => { try { return Number(fs.readFileSync(f, 'utf8')) || 0; } catch { return 0; /* not written yet: 0 = no pid, the caller waits or asserts on it */ } };
+// RM-a-116 (RUN-a-2741: ENOENT g.pid at a 1.5 s timeout): the timeout must fire after the kid has started the grandchild it tests, and a
+// node start is 0.1 s on one machine and seconds on a loaded one. So the same kid is started once unbounded, its start (the pid file
+// written) waited on while it lives, and the bounded call's timeout is 3x that start, never under 1.5 s. The bound itself (the call gives
+// up at its timeout and kills the tree) is under test, not its number.
+async function kidTimeout(t) {
+  const f = path.join(t, 'probe.pid'), t0 = performance.now(), c = spawn(process.execPath, ['-e', KID, f], { stdio: 'ignore', windowsHide: true });
+  try { await waitFor(() => pidIn(f), { producer: childAlive(c), what: 'the unbounded kid wrote its grandchild pid' }); return Math.max(1500, Math.ceil(3 * (performance.now() - t0))); }
+  finally { c.kill(); const g = pidIn(f); if (g && alive(g)) process.kill(g); }
+}
 test('proc-hygiene: boundedSync kills the whole tree at its timeout; exit code, output and input pass through', { skip: process.platform !== 'win32' && 'job objects: Windows only' }, async () => {
   const { boundedSync } = await import('../engine/lib/bounded.mjs');
-  const t = mkTmp('meta-bsy-'), gpid = path.join(t, 'g.pid');
-  const kid = `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { detached: true, stdio: 'ignore' }); require('fs').writeFileSync(${JSON.stringify(gpid)}, String(c.pid)); setTimeout(()=>{},60000);`;
-  const t0 = Date.now();
-  const r = boundedSync(process.execPath, ['-e', kid], { timeout: 1500 });
-  assert.ok(Date.now() - t0 < 12000, 'bounded');
+  const t = mkTmp('meta-bsy-'), gpid = path.join(t, 'g.pid'), timeout = await kidTimeout(t);
+  const t0 = performance.now();
+  const r = boundedSync(process.execPath, ['-e', KID, gpid], { timeout });
+  assert.ok(performance.now() - t0 < KID_LIFE_MS, 'bounded: back before the kid would have ended by itself');
   assert.equal(r.error?.code, 'ETIMEDOUT'); assert.equal(r.status, null);
-  const g = Number(fs.readFileSync(gpid, 'utf8'));
-  await waitFor(() => !alive(g), 5000).catch(() => { /* the assert below names it */ });
-  try { assert.equal(alive(g), false, `grandchild ${g} died with the timeout`); } finally { if (alive(g)) process.kill(g); }
-  const ok = boundedSync(process.execPath, ['-e', 'process.stdin.pipe(process.stdout); process.stdin.on("end", () => process.exit(3))'], { timeout: 10000, input: 'a "b" c' });
+  const g = pidIn(gpid);
+  assert.ok(g > 0, `the kid wrote its grandchild pid inside the ${timeout} ms timeout`);
+  try { assert.equal(await dies(g), true, `grandchild ${g} died with the timeout`); } finally { if (alive(g)) process.kill(g); }
+  // the timeouts below are hang guards only: these calls end by themselves (exit 3, ENOENT)
+  const ok = boundedSync(process.execPath, ['-e', 'process.stdin.pipe(process.stdout); process.stdin.on("end", () => process.exit(3))'], { timeout: HANG_CAP_MS, input: 'a "b" c' });
   assert.equal(ok.status, 3); assert.equal(ok.stdout, 'a "b" c');
-  assert.equal(boundedSync('no-such-program-zz', [], { timeout: 5000 }).error?.code, 'ENOENT');
+  assert.equal(boundedSync('no-such-program-zz', [], { timeout: HANG_CAP_MS }).error?.code, 'ENOENT');
 });
 
 // git-perf S1: the async twin (branches.mjs / the sync loop's git) - the same tree kill and the same shape, off the event loop
@@ -183,18 +200,18 @@ test('proc-hygiene: boundedAsync kills the whole tree at its timeout; exit code 
   const { boundedAsync } = await import('../engine/lib/bounded.mjs');
   const exe = jobguardExe();
   assert.ok(exe, 'the helper compiles');
-  const t = mkTmp('meta-bas-'), gpid = path.join(t, 'g.pid');
-  const kid = `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { detached: true, stdio: 'ignore' }); require('fs').writeFileSync(${JSON.stringify(gpid)}, String(c.pid)); setTimeout(()=>{},60000);`;
-  const t0 = Date.now();
-  const r = await boundedAsync(process.execPath, ['-e', kid], { timeout: 1500, exe });
-  assert.ok(Date.now() - t0 < 12000, 'bounded');
+  const t = mkTmp('meta-bas-'), gpid = path.join(t, 'g.pid'), timeout = await kidTimeout(t);   // RM-a-116: the timeout follows this machine's start
+  const t0 = performance.now();
+  const r = await boundedAsync(process.execPath, ['-e', KID, gpid], { timeout, exe });
+  assert.ok(performance.now() - t0 < KID_LIFE_MS, 'bounded: back before the kid would have ended by itself');
   assert.equal(r.error?.code, 'ETIMEDOUT'); assert.equal(r.status, null);
-  const g = Number(fs.readFileSync(gpid, 'utf8'));
-  await waitFor(() => !alive(g), 5000).catch(() => { /* the assert below names it */ });
-  try { assert.equal(alive(g), false, `grandchild ${g} died with the timeout`); } finally { if (alive(g)) process.kill(g); }
-  const ok = await boundedAsync(process.execPath, ['-e', 'process.stdout.write("a \\"b\\" c"); process.exit(3)'], { timeout: 10000, exe });
+  const g = pidIn(gpid);
+  assert.ok(g > 0, `the kid wrote its grandchild pid inside the ${timeout} ms timeout`);
+  try { assert.equal(await dies(g), true, `grandchild ${g} died with the timeout`); } finally { if (alive(g)) process.kill(g); }
+  // hang guards only: these calls end by themselves (exit 3, ENOENT)
+  const ok = await boundedAsync(process.execPath, ['-e', 'process.stdout.write("a \\"b\\" c"); process.exit(3)'], { timeout: HANG_CAP_MS, exe });
   assert.equal(ok.status, 3); assert.equal(ok.stdout, 'a "b" c');
-  assert.equal((await boundedAsync('no-such-program-zz', [], { timeout: 5000, exe })).error?.code, 'ENOENT');
+  assert.equal((await boundedAsync('no-such-program-zz', [], { timeout: HANG_CAP_MS, exe })).error?.code, 'ENOENT');
 });
 
 // LEAK RED (CI 44141688462 mergelock, 43996467416 queue, Windows): a `jobguard hold` was alive after its test file, its supervisor
@@ -211,7 +228,7 @@ test('jobguard hold: ends when the held process exits even while its stdin stays
     await new Promise((res, rej) => { hold.stdout.on('data', d => { out += d; if (/^ok/m.test(out)) res(); if (/^err/m.test(out)) rej(new Error(out)); }); hold.once('exit', c => rej(new Error(`hold exited ${c}: ${out}`))); });
     const gone = new Promise(r => hold.once('exit', r));
     held.kill();   // the held process ends; the hold's stdin is still open here
-    assert.equal(await timed(gone.then(() => true), 20000, false), true, 'the hold exited with the held process');
+    assert.equal(await timed(gone.then(() => true), 20000, false), true, 'the hold exited with the held process');   // a started hold's reaction: no start inside the bound
   } finally { try { hold.kill(); } catch { /* gone */ } try { held.kill(); } catch { /* gone */ } }
   // CI 44343850063 (queue: a stop right after the start): the supervisor died while its hold started. A hold given a pid that is gone
   // (or reused by a later process) refuses with "err" and exits, its stdin still open here - it never waits on a stranger
@@ -220,7 +237,7 @@ test('jobguard hold: ends when the held process exits even while its stdin stays
   const late = spawn(exe, ['hold', String(dead.pid), `meta-test-${dead.pid}-${Date.now()}`], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   try {
     let out = ''; late.stdout.on('data', d => { out += d; });
-    const code = await timed(new Promise(r => late.once('exit', r)), 20000, 'alive');
+    const code = await timed(new Promise(r => late.once('exit', r)), EXIT_CAP_MS, 'alive');   // its start is inside this wait
     assert.equal(code, 1, `the hold of a gone pid exits 1 (${out.trim()})`); assert.match(out, /^err /m);
   } finally { late.kill(); }   // a no-op (false) once it has exited
   const p = spawn(process.execPath, ['-e', 'process.stdin.resume(); process.stdin.on("end", () => setTimeout(() => process.exit(0), 200))'], { stdio: ['pipe', 'ignore', 'ignore'] });
@@ -260,10 +277,10 @@ test('jobguard hold exits when its supervisor dies even while its stdin write en
     await new Promise((res, rej) => { hold.stdout.on('data', d => { out += d; if (/^(ok|err)/m.test(out)) res(); }); hold.on('exit', () => rej(new Error(`hold exited: ${out}`))); });
     assert.match(out, /^ok/m);
     sup.kill();   // the supervisor dies; this test still holds the hold's stdin write end open
-    const r = await timed(exited.then(() => 'exited'), 5000, 'alive');
+    const r = await timed(exited.then(() => 'exited'), 5000, 'alive');   // a started hold's reaction (it said ok above): no start inside the bound
     assert.equal(r, 'exited', `hold ${hold.pid} still alive 5 s after its supervisor ${sup.pid} died`);
     const gone = spawn(exe, ['hold', String(sup.pid), `meta-jgp-gone-${Date.now()}`], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-    const r2 = await timed(new Promise(res => gone.on('exit', () => res('exited'))), 5000, 'alive');
+    const r2 = await timed(new Promise(res => gone.on('exit', () => res('exited'))), EXIT_CAP_MS, 'alive');   // its start is inside this wait
     if (r2 !== 'exited') gone.kill();
     assert.equal(r2, 'exited', 'a hold whose supervisor is already gone exits at once');
   } finally { try { hold.stdin.end(); } catch { /* the hold already exited and closed its stdin: nothing to end, the kills below still run */ } if (hold.exitCode === null) hold.kill(); if (sup.exitCode === null) sup.kill(); }
@@ -272,7 +289,7 @@ test('jobguard hold exits when its supervisor dies even while its stdin write en
 test('K3 round 2: a run the supervisor starts itself (auto-resume) breaks away from the supervisor\'s own job', { skip: process.platform !== 'win32' && 'job objects: Windows only' }, async () => {
   const d = sandbox();
   const id = d.run('mode: handoff-once\nms: 300\n', { policy: { auto_resume_max: 1, trigger_on_exit: false } });
-  const next = await waitFor(() => loadState(d.state).items[id]?.resume?.next);
+  const next = await runWait(d.state, id, () => loadState(d.state).items[id]?.resume?.next, `${id} resumed`);
   await d.end(next);
   const log = fs.readFileSync(loadState(d.state).items[id].data.log, 'utf8');
   assert.match(log, new RegExp(`auto-resume -> ${next} \\(1/1\\) breakaway`), log);
@@ -332,7 +349,7 @@ test('S5 durable lane output: a --notes path under a gitignored folder of the wo
   repo(d.wt);
   fs.writeFileSync(path.join(d.wt, '.gitignore'), 'ux/\n'); fs.mkdirSync(path.join(d.wt, 'ux'));
   const notes = path.join(d.wt, 'ux', 'NOTES.md');
-  const r = startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes, hbMs: 150, staleMs: 3000,
+  const r = startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes, hbMs: 150,
     policy: { auto_resume_max: 0, trigger_on_exit: false }, budget: {}, brief: d.brief('mode: done\n') });
   assert.match(r.warnings?.[0] || '', /gitignored.*worktree remove/);
   await d.end(r.run);
@@ -351,28 +368,34 @@ test('trial check-in: a non-DONE tick falls back to its fallback executor (fallb
   const id = ck('mode: crash\n', { executor: 'fake', model: 'claude-opus-5-5', effort: 'medium', brief: d.brief('mode: done\n') });   // the fake stands in for both executors
   noteCheckin(d.state, { run: id, start: loadState(d.state).items[id].created, live: { band: 1 }, budget: { max_codex: 2 }, forced: true, quiet_n: 1, mail: ['mail:MAIL-1'] });
   assert.equal((await d.end(id)).data.outcome, 'crash');
-  const fb = await waitFor(() => Object.values(loadState(d.state).items).find(i => i.kind === 'run' && i.data.fallback_of === id));
+  const fb = await runWait(d.state, id, () => Object.values(loadState(d.state).items).find(i => i.kind === 'run' && i.data.fallback_of === id), `the fallback of ${id}`);
   assert.equal(fb.data.kind, 'checkin'); assert.equal(fb.data.model, 'claude-opus-5-5'); assert.equal(fb.data.trial, undefined);
   assert.equal((await d.end(fb.id)).data.outcome, 'done');
   const g = readGate(d.state);
   assert.equal(g.run, fb.id); assert.deepEqual(g.live, { band: 1 }); assert.deepEqual(g.caps, { max_codex: 2 }); assert.equal(g.quiet_n, 1); assert.deepEqual(g.mail, ['mail:MAIL-1']);
   const ok = ck('mode: done\n', { executor: 'fake' });
-  await d.end(ok);
-  await sleep(500);
+  await d.end(ok);   // its supervisor is gone: a fallback it would start is on disk by now
   assert.equal(Object.values(loadState(d.state).items).filter(i => i.kind === 'run' && i.data.fallback_of === ok).length, 0);
 });
 
 // CI-RED-18A9C0A R2 (ask.test cold, CI: "RUN-2 lost (heartbeat 5 s old)"): the supervisor's OS start-time probe (a PowerShell
 // spawn on Windows, 0.5-2.4 s on a slow runner) ran SYNC before its first beat - until it returned only the launcher's birth hb
 // existed and a 3 s staleMs sweep marked the healthy run lost. META_TEST_PROBE_DELAY_MS makes the probe slower than staleMs.
-test('a slow start-time probe: the supervisor beats first - no lost sweep before its first beat; the end names the start time once known', async () => {
+// RM-a-116 (RUN-a-2741): a sweep from the run's start also timed the supervisor's own node start, seconds on a loaded machine. The fix is
+// an order - the first beat before the probe's end - so the test waits on that order, and sweeps only from the first beat on.
+test('a slow start-time probe: the supervisor beats before its probe ends - no lost sweep while it runs; the end names the start time once known', async () => {
   const d = sandbox();
   const prev = process.env.META_TEST_PROBE_DELAY_MS;
   process.env.META_TEST_PROBE_DELAY_MS = '4500';
   let id;
   try { id = d.run('mode: done\n'); } finally { if (prev === undefined) delete process.env.META_TEST_PROBE_DELAY_MS; else process.env.META_TEST_PROBE_DELAY_MS = prev; }
+  // the launcher writes the hb once with the supervisor's pid; every other write is the supervisor's own beat. A beat with no
+  // supervisor_started came before the probe ended (a probe run sync before the first beat made every beat carry it)
+  const early = new Set(), hb = () => { try { return JSON.parse(fs.readFileSync(hbPath(d.state, id), 'utf8')); } catch { return null; /* no hb (removed at the end) or a torn read: the next poll looks again */ } };
+  await runWait(d.state, id, () => { const h = hb(); if (h?.supervisor_pid && h.supervisor_started === undefined) early.add(h.ts); return early.size >= 2; }, `${id}: a supervisor beat before its probe ended`);
+  // the staleMs is under test: below the probe's 4.5 s, so a probe that stopped the beats would go stale
   const swept = [];
-  const it = await waitFor(() => { swept.push(...sweepLost(d.state, { staleMs: 3000 })); const x = loadState(d.state).items[id]; return settled(x) && x; }, 30000);
+  const it = await runWait(d.state, id, () => { swept.push(...sweepLost(d.state, { staleMs: 3000 })); const x = loadState(d.state).items[id]; return settled(x) && x; }, `${id} settled`);
   assert.deepEqual(swept, [], 'never swept lost while its probe ran');
   const end = it.history.find(h => h.ev === 'end')?.data;
   assert.equal(end?.outcome, 'done', JSON.stringify(it.history.map(h => h.ev)));
@@ -394,7 +417,7 @@ test('run start: this engine\'s own Rust part that cannot be had = stopped on ON
   const d = sandbox(), eng = path.join(d.t, 'copy', 'engine');
   fs.cpSync(path.join(import.meta.dirname, '..', 'engine'), eng, { recursive: true, filter: f => path.basename(f) !== 'target' });
   const { startRun: startCopy } = await import(pathToFileURL(path.join(eng, 'lib', 'runs.mjs')).href);
-  const id = noCargo(() => startCopy({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes: d.notes, hbMs: 150, staleMs: 3000, mail_hook: true,
+  const id = noCargo(() => startCopy({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'demo', worktree: d.wt, notes: d.notes, hbMs: 150, mail_hook: true,
     policy: { auto_resume_max: 0, trigger_on_exit: false, slop: { enabled: false } }, budget: {}, brief: d.brief('mode: done\n') }).run);
   const e = (await d.end(id)).data;
   assert.equal(e.outcome, 'stopped');

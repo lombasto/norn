@@ -11,7 +11,7 @@ import { fold, readEvents, recordsFile, loadState, loadShared, record, idNum } f
 import { makeGit, isAncestor } from './dlvgit.mjs';
 import { pathKey } from './config.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
-import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd } from './dlvmerge.mjs';
+import { sameRepo, repoScanner, judge, mergeLatch, revertOf, stateWord, lastEv, fwd, doneTipOf, verdictOf } from './dlvmerge.mjs';
 import { whyNotMerged } from './dlvwhy.mjs';
 import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
 import { queueOf } from './runs.mjs';
@@ -133,7 +133,7 @@ export function prRows(stateDir, items = loadDeliverables(stateDir)) {
  * One row per deliverable. opts: { stateDir, project, now (ms), git (makeGit()), questions (records items, default loaded) }
  * Row: id, record_state open|parked, state done|merged|installed|unknown (cannot tell), state_word, subject (the tip's), merged_how pr|git|equivalent|ruling,
  * merge_commit, merged_at, merge_pr, merge_latched, unknown_why, ruling (the open Q-n asking the owner), target, at_target, repo, branch, lane, run, delivers, tip,
- * done_utc, days, behind, ahead, native, native_files, done_tip, verdict (verdictOf: the controller's accept / refuse at done_tip) | null, park {why, days, expired} | null, superseded {by, why, at} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
+ * done_utc, days, behind, ahead, native, native_files, done_tip, verdict (dlvmerge.mjs verdictOf: the controller's accept / refuse at done_tip) | null, park {why, days, expired} | null, superseded {by, why, at} / dropped {why, by, at} (terminal), asked (Q-n since the last park / unpark / pr) | null,
  * due (no held PR: DONE past ask_after_h; a held PR: closed without a merge, or stuck),
  * why_not (OVERVIEW-TRUTH 2, dlvwhy.mjs whyNotMerged: a DONE row's reason it is not merged, { kind, text, warn, run?, url? }) | null,
  * pr (the last PR not ended before the last DONE: url, number, state open | approved | closed, since, stuck) | null, prs (every PR, newest first: url, number, run, opened, state, merged_at, closed_at; prsOf),
@@ -142,14 +142,6 @@ export function prRows(stateDir, items = loadDeliverables(stateDir)) {
  */
 /** land-reuse (DEC-b-56): the times of a deliverable's latched `merged` events, every round's (a newer DONE ends the latch, not the merge) */
 export const mergeTimes = it => it.history.filter(h => h.ev === 'merged').map(h => h.data?.merged_at || h.ts);
-/** the tip a deliverable's last DONE left: what the controller reviews (the queue's own update merge moves the branch, never this) */
-export const doneTipOf = it => lastEv(it, ['done'])?.data?.tip || it.data.tip || null;
-/** hand-landing H1b (DIAG G1 option A; Bors r+ / r-): the controller's verdict at the deliverable's done tip { ev: accept | refuse, tip, why,
- *  by, at } | null - the last accept / refuse recorded at that tip; one at an older tip ended with the DONE that moved it */
-export function verdictOf(it) {
-  const tip = doneTipOf(it), v = tip ? it.history.findLast(h => (h.ev === 'accept' || h.ev === 'refuse') && h.data?.tip === tip) : null;
-  return v ? { ev: v.ev, tip, why: v.data.why ?? null, by: v.by, at: v.ts } : null;
-}
 /** what a verdict keeps off main -> { kind: refused | review, tip, why } | null. row: { id, done_tip, verdict } (a view row, or verdictRow of a
  *  record); review: policy.merge.review (mergeConfig's cfg.review) - controller = no landing without an accept at the done tip */
 export function verdictHold(row, review = 'none') {

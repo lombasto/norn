@@ -4,7 +4,7 @@
 //   intent = { lane, run, stage, state: new | queued | running | unlanded, since (ms), family: [run ids, oldest first], place (a queued
 //              run's index in the fill order), role: work | landing | review | helper | none,
 //              items: [RM-n], part_of, scope: [globs] | [] (Scope: none) | null (not readable), exclusive: [globs], touched: [paths],
-//              commits, branch, tip, dlv, stacked_on: [{ lane, n }], names: { runs, dlvs, lanes, declared (from its Builds on: line) }, tests, done, brief }
+//              commits, branch, tip, dlv, wont_land (dlvmerge.mjs wontLand of an unlanded dlv), stacked_on: [{ lane, n }], names: { runs, dlvs, lanes, declared (from its Builds on: line) }, tests, done, brief }
 // Kinds built here: item, territory (grades exclusive > conflict > same-files > covers > scopes, the commons dropped; conflict from the tick's merge-tree), order (stacked, planned, named), stale
 // (a caveat that names a dead run as running; dead = the proof of death of SPEC 4A.1, of a run and of a lane). First come: a hold only
 // from an intent ahead. S1c: the land-first wait (a hold that ends by itself), the caveat suffix. S2a: the remedy menu and who may apply
@@ -148,10 +148,12 @@ export const waitedBy = (rulings, me, o, k) => { const r = rulings?.[pairKey(me.
 export const partBy = (rulings, a, b) => { const p = rulings?.[pairKey(a, b)]?.part; return !!p && ((p.lane === a && p.of === b) || (p.lane === b && p.of === a)); };
 
 /** SPEC 4A.1 the land-first wait: a starting or queued run whose territory warn (covers, same-files) meets a DONE deliverable not merged
- *  waits up to auto.land_wait_min from its queue time while the merge queue lands it -> { until (ms), dlv } | null */
+ *  waits up to auto.land_wait_min from its queue time while the merge queue lands it -> { until (ms), dlv } | null. RM-a-136: not for a
+ *  deliverable that will not land at its current tip (o.wont_land: refused there, parked or dropped): nothing lands it, so a wait for it
+ *  only costs the run the whole land_wait_min (COL-1219: 45 min each); a refusal at an older tip is none (the branch moved, it may land) */
 const landWait = (h, me, o, P, now) => {
   const min = Number(P.auto.land_wait_min) || 0;
-  return min > 0 && h.verdict === 'warn' && ['covers', 'same-files'].includes(h.grade) && o.state === 'unlanded' && o.dlv && ['new', 'queued'].includes(me.state)
+  return min > 0 && h.verdict === 'warn' && ['covers', 'same-files'].includes(h.grade) && o.state === 'unlanded' && o.dlv && !o.wont_land && ['new', 'queued'].includes(me.state)
     && now - me.since < min * 6e4 ? { until: me.since + min * 6e4, min, dlv: o.dlv } : null;
 };
 /**
