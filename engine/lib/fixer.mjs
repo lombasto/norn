@@ -6,10 +6,17 @@
 // finding: drafted, or skipped and why. A run takes at most policy.fixer.batch findings; a Send approves ceil(n / batch) runs, never
 // more (decision.data.runs; a decision without it approved ONE run). Node built-ins only.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { parseAudit } from './audit.mjs';
 import { readJsonS } from './fsnap.mjs';
+import { compileHookRule } from './scope.mjs';
+import { atomicWrite } from './policy.mjs';
+import { floorText } from './floor.mjs';
+import { installHookRule, effectiveRules, patterns, KIND_PARAMS, LEVELS, EXPLAIN } from './slop/check.mjs';
+import { loadRegister, registerFile, rowLine, uncovered, REG_CLASSES, GUARANTOR_KINDS } from './slop/register.mjs';
+import { HARD_RE, namedOf } from './slop/homes.mjs';
 
 export const FIX_LANE = 'fixall';
 export const fixerDir = state => path.join(state, 'fixer');
@@ -116,6 +123,15 @@ function curateLines(c, root, readFile) {
     '  Read the WHOLE file first. Your diff is its whole change: a moved block is removed here (one pointer line left) and added in its new home in the same answer (a new file: `--- /dev/null`, `+++ b/<path>`, one `@@ -0,0 +1,m @@` hunk); line this entry as ONE `- <id>: drafted` / `skipped: <why>`.'];
 }
 
+// doc-findings-view H6: a home move (homes.mjs rule-home-folder / note-on-demand: "move it to <path>") names its new home too, so the run
+// may write it and the card lists it: an existing file is added to, a new one created (`--- /dev/null`), a <placeholder> named by the run
+export const moveTarget = r => String(r.action ?? '').match(/\bmove it to `?([\w.<>-]+(?:\/[\w.<>-]+)*\.md)`?/)?.[1] ?? null;
+function moveLine(r, root, read) {
+  const to = moveTarget(r);
+  if (!to) return null;
+  if (/[<>]/.test(to)) return `  move to: ${to} (a new file: name it in place of the <...> part, then create it with --- /dev/null)`;
+  return `  move to: ${to} (${read(root ? path.join(root, to) : to) == null ? 'a new file: create it with --- /dev/null' : 'it exists: add to it'}; remove the moved lines from \`file:\` in the same answer)`;
+}
 /** the generated brief of one fixer run: the findings (id, file:line, fix sentence, patch, picked way, the exact lines now) and the answer format */
 export function fixerBrief({ project, dir, dec, rows, picks = [], root = '', readFile = readOrNull }) {
   const way = r => picks.find(q => r.key && (q.key === r.key || q.key.split('|')[0] === r.key))?.way ?? null;
@@ -126,7 +142,7 @@ export function fixerBrief({ project, dir, dec, rows, picks = [], root = '', rea
     return [`- id: ${r.id}`, `  file: ${p0?.file ? relTo(root, p0.file) : p0?.record ?? ''}${p0?.line ? `:${p0.line}` : ''}`, more.length ? `  also at: ${more.map(p => placeAt(root, p)).join(', ')}` : null, `  finding: ${String(r.why ?? r.title ?? '').replace(/\s+/g, ' ').slice(0, 400)}`,
       r.action ? `  fix: ${String(r.action).replace(/\s+/g, ' ').slice(0, 300)}` : null, way(r) ? `  the owner picked: ${way(r)}` : null,
       r.patch ? `  patch (ready):\n${String(r.patch).split('\n').map(l => `    ${l}`).join('\n')}` : null,
-      now ? `  lines now (the file as it is; quote context exactly from here):\n${now}` : null, ...(r.curate ? curateLines(r.curate, root, read) : placesNow(root, more, read))].filter(Boolean).join('\n');
+      now ? `  lines now (the file as it is; quote context exactly from here):\n${now}` : null, moveLine(r, root, read), ...(r.curate ? curateLines(r.curate, root, read) : placesNow(root, more, read))].filter(Boolean).join('\n');
   });
   return [`# Fixer run - ${project}, ${dir} (approved by ${dec}): ${rows.length} finding(s)`, '',
     'You are READ-ONLY: draft every change, edit nothing. The owner applies your hunks on one result card (nothing lands before he taps Apply).',
@@ -134,7 +150,7 @@ export function fixerBrief({ project, dir, dec, rows, picks = [], root = '', rea
     '1. For each file you change, one heading `### `path/to/file:line` - medium - rewrite` and a ```diff block (unified: --- a/<path>, +++ b/<path>, @@ -l,n +l,m @@ hunks) with the exact new text; <path> = the file as the list names it.',
     '   EXACT CONTEXT: every hunk carries 2-3 unchanged context lines before and after the change (fewer only at the start or end of the file); each context line and each `-` line is copied byte for byte from the file (its "lines now" below: same spelling, spaces, punctuation, never shortened); l = the number of the first context line, n = context + `-` lines, m = context + `+` lines. Every hunk is checked against the file as it is: one that does not apply as written shows as "does not apply" and its finding stays open. A line shown cut: Read it in the file and quote it whole; never skip a finding because a line is cut.',
     '2. A list `## Findings` with ONE line per finding below: `- <id>: drafted` or `- <id>: skipped: <why>` (a your-call finding without a picked way, a fix you cannot make safely).',
-    `Keep every unrelated line as it is. Never touch a file the list does not name (a \`file:\` or an \`also at:\` line names it${rows.some(r => r.curate) ? '; a curation entry may also create the one new home its move needs' : ''}).`, '', '## The findings', '', ...items, ''].join('\n');
+    `Keep every unrelated line as it is. Never touch a file the list does not name (a \`file:\`, an \`also at:\` or a \`move to:\` line names it${rows.some(r => r.curate) ? '; a curation entry may also create the one new home its move needs' : ''}).`, '', '## The findings', '', ...items, ''].join('\n');
 }
 
 // a new file (a curation's moved block, S5): `--- /dev/null`, one @@ -0,0 +1,m @@ of `+` lines; it applies only where no file is
@@ -324,4 +340,273 @@ export function verdictText(card, { choice, skip = [], close = null }) {
   const closing = close ? ` Then close ${card.directive} (every finding applied, skipped or discarded): \`norn rec done ${card.directive} --refs ${close}\`.` : '';
   if (choice === 'apply' && n) return `Apply the fixer hunks of ${card.run} (Fix all ${card.directive}, ${card.dec}): ${n} hunk(s) in ${files.map(f => f.file).join(', ')}. The diffs are the \`### file:line\` blocks of ${fwd(card.notes)}${skip.length ? `; leave ${skip.join(', ')} as it is` : ''}${bad.length ? `; leave the block(s) that do not apply (${bad.join(', ')})` : ''}. Apply the ${n} as written, one commit; edit nothing else. The next scan drops the fixed findings.${closing}`;
   return close ? closing.trim() : null;
+}
+
+// ---------- doc-findings-view H6 (PLAN-HOMES s.2 "Who creates rows", s.4 "How a guarantor is proposed"): proposals ----------
+// Two more generated briefs on the fixer's read-only pattern (the final message is the answer), each answer checked BY CODE before the
+// owner sees ONE card: the guarantor of one register row (a hook rule file or a slop pattern rule, its fixture run as the hook loader /
+// the slop check runs it, a slop rule replayed over the last 50 merges; a draft that fails is no card), and the register draft (the
+// found links filled by code, the rest classed by the run, every quote checked against its file; Apply writes the project's register).
+// Install and Apply write Norn's own files in the project folder (<project folder>/rules/...), never the project's repo. The CLI entry
+// (`norn register draft`) is a later stage; the dashboard calls these.
+/** the guarantor kind of a rule's text, picked by code (homes.mjs namedOf: what it names in backticks) -> command | path | content | slop |
+ *  null (it names nothing a check can match: a behaviour, a test brief, never a rule file) */
+export function guarantorKind(text) {
+  const n = namedOf(text), t = String(text ?? '');
+  if (n.commands.length) return 'command';
+  if (n.paths.length && /\b(?:edit|change|touch|modify|write|delete)\b/i.test(t)) return 'path';
+  if (n.code.length && /\b(?:writes?|written|calls?|uses?|scripts?)\b/i.test(t) && !/\b(?:imports?|diff|commit|merge)\b/i.test(t)) return 'content';
+  return n.code.length || n.paths.length ? 'slop' : null;
+}
+const KIND_WORDS = { command: 'a hook rule on a command (on: command)', path: 'a hook rule on the paths a run edits (on: path)', content: 'a hook rule on the text a run writes (on: content)', slop: 'a slop pattern rule (kind: pattern) that holds a merge' };
+const omit = (o, k) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
+const firstFault = f => { try { f(); return null; } catch (e) { return e.message; } };
+// the schema as the loader states it: each field of a hook rule taken out of a probe one at a time and the message compileHookRule
+// gives for it (never retyped here: a new check in scope.mjs shows up in the brief by itself); `mode` is Install's, so it is left out
+function hookSchema(on) {
+  const probe = { id: 'PH-probe', on, mode: 'on', say: 's', rule: 'D-probe', explain: 'e', needles: ['probe'], ...{ command: { program: 'probe', args: 'probe' }, path: { paths: ['probe/**'] }, content: { pattern: 'probe' } }[on], fixture: { hit: [{}], miss: [{}] } };
+  const seen = new Set(), out = [`- \`id\`: ${firstFault(() => installHookRule(os.tmpdir(), { id: 'probe' }))}; it is also the file's name`];
+  for (const k of Object.keys(probe).filter(x => !['id', 'mode'].includes(x))) { const m = firstFault(() => compileHookRule(omit(probe, k), 'PH-probe')); if (m && !seen.has(m)) { seen.add(m); out.push(`- \`${k}\`: ${m}`); } }
+  return out;
+}
+// a slop rule's schema from the slop check's own tables (rules/README.md "Kinds" row pattern)
+const slopSchema = () => ['- `id`: P-<name> (its file name), `level`: one of ' + LEVELS.join(' | ') + ', `kind`: "pattern", `title`: the finding in a few words',
+  `- the pattern kind's parameters: patterns (regexes: one list, or lists by pack id), ${KIND_PARAMS.pattern.filter(k => k !== 'patterns').join(', ')}`,
+  `- \`explain\`: { ${EXPLAIN.join(', ')} } in plain words`, '- `fixture`: { hit: { head: { "<file>": "<text>" } }, miss: { head: { "<file>": "<text>" } } }: hit holds the forbidden text, miss the near case'];
+const NO_HOME = /[A-Za-z]:[\\/]|\/(?:home|Users)\/|[\w.+-]+@[\w-]+\.[\w.]+/;
+const breakLine = b => `  - ${b.run ?? '?'}${b.at ? ` ${String(b.at).slice(0, 16)}` : ''}: ${b.tool ? `${b.tool} ` : ''}\`${oneLine(b.target)}\`${b.watch ? ' (watch: would have stopped)' : b.found ? ' (a slop finding)' : ' (refused)'}`;
+const oneLine = s => String(s ?? '').replace(/\s+/g, ' ').slice(0, 200);
+const isHard = row => !!row.hard || HARD_RE.test(String(row.text ?? '')) || HARD_RE.test(String(row.heading ?? ''));
+
+/** the generated brief of ONE guarantor proposal: row { id, source, text, class, heading?, hard? }, places [{ file, line }], breaks of 30 days
+ *  [{ run, at, tool, target, watch?, found? }], floor (floor.mjs floorOf) -> the brief text (its Ready lines first) */
+export function guarantorBrief({ project, row, places = [], breaks = [], root = '', floor = null, readFile = readOrNull }) {
+  const kind = guarantorKind(row.text), hook = kind && kind !== 'slop', texts = new Map(), read = f => { if (!texts.has(f)) texts.set(f, readFile(f)); return texts.get(f); };
+  return [`# Guarantor proposal - ${project}, rule ${row.id}`, '',
+    'Scope: none', 'Tests: none', `Done: your FINAL message is the answer: ONE \`\`\`json block (the rule file) or the one line "not checkable: <why>"`, 'Builds on: none', '',
+    `You are READ-ONLY: write no file, edit nothing, commit nothing. This run is held to the worker floor (${floorText(floor)}) whatever model launched it; it proposes ONE rule. Norn checks your answer by code before the owner sees it: a draft whose fixture fails is dropped, never shown.`, '',
+    '## The rule', `- id: ${row.id}`, `  source: ${row.source}${row.heading ? ` (heading "${row.heading}")` : ''}`, `  class: ${row.class ?? 'unchecked'}${isHard(row) ? ' · a hard stop' : ''}`, `  quote: "${oneLine(row.text).slice(0, 400)}"`,
+    places.length ? `  places: ${places.map(p => placeAt(root, p)).join(', ')}` : null, ...placesNow(root, places, read),
+    '', `## Its breaks in the last 30 days (${breaks.length}): real cases, use them in the fixture`, ...(breaks.length ? breaks.slice(0, 12).map(breakLine) : ['  - none recorded']),
+    '', `## The kind: ${kind ? KIND_WORDS[kind] : 'none: the rule names no command, path or text a check can match'}`,
+    kind ? `Norn picked it from the rule's text (what it names in backticks); propose this kind. If the rule is about what a program does at run time (opens a window, reads a real folder), answer "not checkable: <why>": that becomes a test brief, never a rule file.` : 'Answer "not checkable: <why>" unless the rule plainly names a command, a path or a text after all; then propose the kind that matches it.',
+    '', '## The schema (in the words of the check that loads it)', ...(hook ? hookSchema(kind) : kind ? slopSchema() : [...hookSchema('command'), ...slopSchema()]),
+    `- \`rule\`: "${row.id}" (this row). No \`mode\`: Install sets it (off = watch, or on).`,
+    hook ? '- a payload is the hook\'s own input: { "tool_name": "Bash" | "PowerShell" | "Edit" | "Write" | "NotebookEdit", "tool_input": { "command": "..." } or { "file_path": "...", "content": "..." } }; relative paths are read from the worktree.' : null,
+    '', '## The fixture',
+    hook ? '- hits in every wrapped form a run uses: `bash -c "<the command>"`, `cmd /c <the command>`, `env X=1 <the command>`, `git -C <dir> ...` for a git command, the same as a PowerShell call (tool_name PowerShell); each hit holds a needle.' : '- a hit: a file whose text breaks the rule; a miss: the nearest text that does not.',
+    '- misses that are NEAR: the read-only form of the same command, and the word inside another command (e.g. `<program> log --grep <word>`), so the rule refuses only what the sentence forbids.',
+    '- say in `explain`, per subcommand or form, whether its read-only form hits and why (a read-only form that hits is the owner\'s call, not a surprise).',
+    '- `say` names the rule\'s home (file and heading) and what to do instead. No home path, user name or email anywhere in the answer.',
+    '', '## Do not', '- write any file, or run the act the rule forbids "to see": this brief holds the rule\'s words, so a real try goes through the hook and is refused and recorded as a break.',
+    '- widen past the rule\'s sentence; name a mode; propose a second rule.',
+    '', '## Answer', 'Your FINAL message: ONE ```json block holding the rule file, nothing else in a code block; or the one line `not checkable: <why>`.', ''].filter(x => x !== null).join('\n');
+}
+
+/** a rule file in a temp project folder, the slop check's own load: -> the first fault or null */
+function slopFault(rule) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-guarantor-'));
+  try { const f = path.join(dir, 'rules', 'slop', `${rule.id}.json`); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(rule)); return firstFault(() => effectiveRules({ projectDir: dir })); }
+  finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+// a slop pattern rule's fixture, run as the check runs it (check.mjs patterns): every hit file finds, no miss file does
+function slopFixture(rule) {
+  const finds = side => Object.entries(rule.fixture?.[side]?.head || {}).map(([f, t]) => [f, patterns({ title: rule.title, ...rule }, Array.isArray(t) ? t.join('') : String(t), f, {})]);
+  const hit = finds('hit'), miss = finds('miss'), h = hit.find(([, x]) => !x.length), m = miss.find(([, x]) => x.length);
+  return !hit.length || !miss.length ? 'the fixture needs hit.head and miss.head files' : h ? `hit ${h[0]} finds nothing` : m ? `miss ${m[0]} finds line ${m[1][0].line}: ${oneLine(m[1][0].snippet).slice(0, 80)}` : null;
+}
+/** the hook rule's check, as Install will run it (check.mjs installHookRule, in a temp folder that is removed): its message or null */
+function hookFault(rule) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-guarantor-'));
+  try { return firstFault(() => installHookRule(dir, rule, { mode: 'watch' })); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+/** the check of a proposed rule by code (no replay): -> null (it loads and its fixture passes) | why not. Install runs it again. */
+export function guarantorFault(rule, { row, kind = guarantorKind(row?.text) } = {}) {
+  if (!rule || typeof rule !== 'object' || Array.isArray(rule)) return 'not a JSON object';
+  if ('mode' in rule) return 'the answer names a mode: Install sets it (off = watch, or on)';
+  if (rule.rule !== undefined && rule.rule !== row.id) return `rule is ${JSON.stringify(rule.rule)}, not this row ${row.id}`;
+  const home = JSON.stringify(rule).match(NO_HOME);
+  if (home) return `the answer holds a home path, user name or email (${home[0]})`;
+  if (kind === 'slop') return rule.kind !== 'pattern' || !/^P-[\w-]+$/.test(String(rule.id)) ? 'a slop guarantor is a pattern rule with an id P-<name>' : slopFault(rule) ?? (() => { const f = slopFixture(rule); return f && `${rule.id}: the fixture fails: ${f}`; })();
+  if (rule.on !== kind) return `the kind is ${kind} (picked from the rule's text), the answer is on ${JSON.stringify(rule.on)}`;
+  return hookFault({ ...rule, rule: row.id });
+}
+
+/**
+ * a guarantor run's final message, checked by code BEFORE any card -> { row, kind, state: card | failed | not-checkable, why, rule, would,
+ * on_ok }. The answer is ONE fenced JSON rule file (or "not checkable: <why>"); the schema and the fixture are checked as the loader
+ * checks them (installHookRule's message: the first wrong hit, then the first wrong miss); a slop rule is replayed over the last 50
+ * merges (replay(rule) -> check.mjs replay rows; none = failed: a slop draft is not shown unreplayed). on_ok: PLAN-HOMES Q1 = A (Q-b-115):
+ * only an exact-match hard stop (a hook rule of a hard-stop row) may be installed on at once; every other one starts in watch.
+ */
+export function guarantorAnswer(text, { row, replay = null } = {}) {
+  const t = String(text ?? '').replace(/\r\n/g, '\n'), kind = guarantorKind(row.text), base = { row: { id: row.id, source: row.source, text: row.text }, kind, rule: null, would: null, on_ok: false };
+  const blocks = [...t.matchAll(/```json[^\n]*\n([\s\S]*?)```/g)], nc = t.match(/^\s*not checkable:\s*(.+)$/im);
+  if (!blocks.length && nc) return { ...base, state: 'not-checkable', why: nc[1].trim() };
+  if (blocks.length !== 1) return { ...base, state: 'failed', why: `the answer is not ONE fenced JSON block (${blocks.length})` };
+  let rule; try { rule = JSON.parse(blocks[0][1]); } catch (e) { return { ...base, state: 'failed', why: `not JSON: ${e.message}` }; }
+  const fault = guarantorFault(rule, { row, kind });
+  if (fault) return { ...base, rule, state: 'failed', why: fault };
+  let would = null;
+  if (kind === 'slop') {
+    if (!replay) return { ...base, rule, state: 'failed', why: 'no replay of the last 50 merges ran: a slop draft is not shown unreplayed' };
+    const rows = replay(rule);
+    would = { n: rows.filter(x => (x.old || []).length).length, of: rows.length };
+  }
+  return { ...base, rule: { ...rule, rule: row.id }, would, state: 'card', why: null, on_ok: kind !== 'slop' && isHard(row) };
+}
+/** a proposal's card words: the rule, the guarantor in plain words, the fixture result, the replay, the buttons (Install on only by Q1) */
+export function proposalCard(a) {
+  if (a.state !== 'card') return null;
+  const r = a.rule, what = a.kind === 'slop' ? `a slop rule ${r.id}: a new finding of /${(Array.isArray(r.patterns) ? r.patterns : Object.values(r.patterns || {}).flat()).join('/, /')}/ holds the merge` : `a hook rule ${r.id} on ${r.on === 'command' ? `the command ${r.program}` : r.on === 'path' ? `edits of ${(r.paths || []).join(', ')}` : 'the text a run writes'}: "${oneLine(r.say)}"`;
+  const fx = a.kind === 'slop' ? Object.keys(r.fixture.hit.head || {}).length + ' hit / ' + Object.keys(r.fixture.miss.head || {}).length + ' miss file(s) pass' : `${r.fixture.hit.length} hit(s) hit, ${r.fixture.miss.length} miss(es) miss`;
+  return { row: a.row.id, quote: oneLine(a.row.text), id: r.id, kind: a.kind, what, fixture: fx, would: a.would ? `would have stopped ${a.would.n} of the last ${a.would.of} merges` : null, actions: ['watch', ...(a.on_ok ? ['on'] : []), 'discard'] };
+}
+
+// the checked proposals, kept per project in <state>/fixer/proposals/<row>.json until Install or Discard (the cards read them)
+export const proposalsDir = state => path.join(fixerDir(state), 'proposals');
+export const proposalFile = (state, row) => path.join(proposalsDir(state), `${String(row).replace(/[^\w-]/g, '_')}.json`);
+/** keep a checked answer that is a card (a failed one is dropped: no card) -> the file or null */
+export function keepProposal(state, a) {
+  if (a.state !== 'card') return null;
+  const f = proposalFile(state, a.row.id); fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...a }, null, 2) + '\n'); return f;
+}
+/** the kept proposals with their card words, newest first */
+export function proposalCards(state) {
+  let names = []; try { names = fs.readdirSync(proposalsDir(state)).filter(f => f.endsWith('.json')); } catch { return []; /* no proposal yet */ }
+  return names.map(n => readJsonS(path.join(proposalsDir(state), n))).filter(a => a?.state === 'card').map(a => ({ at: a.at, ...proposalCard(a) })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+
+const regText = projectDir => readOrNull(registerFile(projectDir));
+/** Install: the rule file (checked again as the loader checks it) and the row's link in register.json, both in the project folder; nothing
+ *  in the repo. mode watch | on (on only where the proposal allows it: Q1). -> { id, kind, mode, written: [files] }; throws naming why */
+export function installGuarantor(projectDir, a, { mode = 'watch' } = {}) {
+  if (a?.state !== 'card') throw new Error('only a checked proposal installs');
+  if (!['watch', 'on'].includes(mode)) throw new Error('mode is watch (Install off) or on');
+  if (mode === 'on' && !a.on_ok) throw new Error(`${a.rule.id} starts in watch: only an exact-match hard stop is installed on at once (PLAN-HOMES Q1 = A)`);
+  const t = regText(projectDir), reg = t === null ? null : JSON.parse(t), w = reg?.rows?.find(x => x.id === a.row.id);
+  if (!w) throw new Error(`no register row ${a.row.id} in ${fwd(registerFile(projectDir))}: draft the register first`);
+  const gk = a.kind === 'slop' ? 'slop' : 'hook';
+  if (w.guarantor && w.guarantor.kind !== gk) throw new Error(`${w.id}'s guarantor is ${w.guarantor.kind} (${w.guarantor.ids.join(', ')}): a row has one kind; change it by hand`);
+  const fault = guarantorFault(a.rule, { row: w, kind: a.kind });
+  if (fault) throw new Error(`${a.rule.id}: ${fault}`);
+  const written = [];
+  if (gk === 'hook') written.push(installHookRule(projectDir, a.rule, { mode }).file);
+  else {
+    const dir = path.join(projectDir, 'rules', 'slop'), f = path.join(dir, `${a.rule.id}.json`), of = path.join(dir, 'overrides.json'), ov = JSON.parse(readOrNull(of) ?? '{}');
+    fs.mkdirSync(dir, { recursive: true }); atomicWrite(f, JSON.stringify(a.rule, null, 2) + '\n'); written.push(fwd(f));
+    ov[a.rule.id] = { ...(ov[a.rule.id] || {}), shadow: mode !== 'on' }; atomicWrite(of, JSON.stringify(ov, null, 2) + '\n'); written.push(fwd(of));
+  }
+  w.guarantor = { kind: gk, ids: [...new Set([...(w.guarantor?.ids || []), a.rule.id])] };
+  atomicWrite(registerFile(projectDir), JSON.stringify(reg, null, 2) + '\n'); written.push(fwd(registerFile(projectDir)));
+  return { id: a.rule.id, kind: gk, mode, written };
+}
+/** Install / Discard ends the proposal's card */
+export const dropProposal = (state, row) => fs.rmSync(proposalFile(state, row), { force: true });
+
+// ---------- the register draft (s.2 "Who creates rows"): rows only added, ids D-<name>, every quote exact ----------
+const STOP = new Set(['a', 'an', 'the', 'and', 'or', 'of', 'to', 'in', 'on', 'is', 'it', 'its', 'be', 'by', 'for', 'as', 'at', 'with', 'from', 'that', 'this', 'every', 'any', 'one']);
+/** a new row id from a sentence's words, unique against taken (a Set, added to) */
+export function draftId(text, taken) {
+  const w = (String(text).toLowerCase().replace(/`[^`]*`/g, m => m.slice(1, -1)).match(/[a-z0-9]+/g) || []).filter(x => !STOP.has(x)).slice(0, 4), b = `D-${w.join('-') || 'rule'}`.slice(0, 40).replace(/-$/, '');
+  let id = b; for (let i = 2; taken.has(id); i++) id = `${b}-${i}`;
+  taken.add(id); return id;
+}
+const FOUND_KIND = { test: 'test', lint: 'ci', hook: 'hook', deny: 'hook' };
+// a found link: an id the brief may name (known[kind]) that the sentence names in backticks, or the ledger's found enforcement of that line
+function foundLink(s, source, rules, known) {
+  const named = [...String(s.text).matchAll(/`([^`\n]+)`/g)].map(m => m[1].trim());
+  for (const k of GUARANTOR_KINDS) { const ids = (known[k] || []).filter(id => named.includes(id)); if (ids.length) return { kind: k, ids }; }
+  const r = rules.find(x => x.unregistered && (x.homes || [x.home]).some(h => h && fwd(h.path).toLowerCase().endsWith(fwd(source).toLowerCase()) && h.line === s.line));
+  const k = FOUND_KIND[r?.enforcement?.kind], id = r?.enforcement?.target;
+  return k && (known[k] || []).includes(id) ? { kind: k, ids: [id] } : null;
+}
+/** the heading a line sits under (a hard-stop section's sentences are rules: homes.mjs HARD_RE) */
+const headingAt = (text, line) => String(text).replace(/\r\n/g, '\n').split('\n').slice(0, line).reverse().find(l => /^\s*#/.test(l))?.replace(/^\s*#+\s*/, '').trim() ?? '';
+
+/**
+ * the register draft of a project: files [{ source, side: repo | project, text }] (the register's source files, or the rule files for a
+ * project with none), reg (loadRegister or null), rules (the ledger's: its found enforcement), known { slop, hook, test, ci: [ids] } (the
+ * ids a row may name: HOOK_RULES, the PH- files, the slop rule ids, the test files that exist) -> { filled (rows code drafted from a found
+ * link), items (the rest, one per uncovered sentence: { id S-<n>, source, side, line, text, hard }), batches [[item]] (per file, at most
+ * batch each), runs }
+ */
+export function registerDraft({ files = [], reg = null, rules = [], known = {}, batch = 40 } = {}) {
+  const taken = new Set((reg?.rows || []).map(w => w.id)), filled = [], items = [];
+  for (const f of files) for (const s of uncovered(reg, f.source, f.text ?? '')) {
+    const g = foundLink(s, f.source, rules, known), hard = HARD_RE.test(s.text) || HARD_RE.test(headingAt(f.text, s.line));
+    if (g) filled.push({ id: draftId(s.text, taken), source: f.source, side: f.side, text: s.text, class: g.kind === 'test' || g.kind === 'hook' ? 'mechanical' : 'proxy', guarantor: g, how: `found by the scan: ${g.kind} ${g.ids.join(', ')}` });
+    else items.push({ id: `S-${items.length + 1}`, source: f.source, side: f.side, line: s.line, text: s.text, hard });
+  }
+  const batches = [];
+  for (const src of [...new Set(items.map(x => x.source))]) { const xs = items.filter(x => x.source === src); for (let i = 0; i < xs.length; i += batch) batches.push(xs.slice(i, i + batch)); }
+  return { filled, items, batches, runs: batches.length, taken: [...taken] };
+}
+/** the generated brief of one register-draft run (one batch of one file): each sentence by `- id:` (briefIds reads the batch back) */
+export function registerBrief({ project, items, known = {}, taken = [], run = 1, runs = 1, floor = null }) {
+  const ids = GUARANTOR_KINDS.map(k => `  - ${k}: ${(known[k] || []).length ? known[k].join(', ') : '(none)'}`);
+  return [`# Register draft - ${project}, run ${run} of ${runs}: ${items.length} sentence(s) of ${items[0]?.source ?? '-'}`, '',
+    'Scope: none', 'Tests: none', 'Done: your FINAL message is the answer: one line per `- id:` below, in the format of "## Answer"', 'Builds on: none', '',
+    `You are READ-ONLY: write no file, edit nothing, run no test. This run is held to the worker floor (${floorText(floor)}) whatever model launched it; its batch (${items.length}) is set for that model. The draft is ${runs} run(s); the owner's Send approves all ${runs}, never more. Norn already filled the rows whose check it found; you class only the sentences below. Nothing is written until the owner applies the whole draft on ONE card, and then Norn writes its own register file, never a file of the repo.`, '',
+    '## How to class a sentence', '- rule: it tells a run or a person what to do or not to do. prose: it explains, reports or dates something (a dated note or a history line is prose).',
+    '- a sentence marked "hard stop" is ALWAYS a rule.', `- class: ${REG_CLASSES.join(' | ')}. mechanical = a check can match it (a command, a path, a text); proxy = a check catches a sign of it; voice = only a reader can judge it; unchecked = nothing can check it, and \`how:\` says why.`,
+    '- guarantor: only an id from this list, or none. Never invent one; a check that does not exist yet is no guarantor (leave it out, say it in how:).', ...ids,
+    `- the new id: D-<name> (a few words of the rule, letters, digits and -); not one of: ${taken.length ? taken.slice(0, 60).join(', ') : '(none yet)'}; each new id unique.`,
+    '', '## The sentences', '', ...items.flatMap(x => [`- id: ${x.id}`, `  file: ${x.source}:${x.line}`, `  text: "${x.text}"`, ...(x.hard ? ['  hard stop: always a rule'] : [])]), '',
+    '## Answer', 'One line per sentence, nothing else on those lines:', '- `- S-<n>: rule D-<name> <class> [<kind> <id>[,<id>]] how: <how it is checked, or why nothing can>`', '- `- S-<n>: prose`', ''].join('\n');
+}
+const ANSWER_RE = /^\s*[-*]\s*`?(S-\d+)`?\s*:\s*(rule|prose)\b(.*)$/gim, RULE_RE = /^\s+(D-[\w-]+)\s+(\w+)(?:\s+(slop|hook|test|ci)\s+([^\s]+))?(?:\s+how:\s*(.*))?\s*$/i;
+/**
+ * the draft runs' answers (their final messages, joined) checked by code -> { rows, prose { source: [quote] }, dropped [{ id, why }] }.
+ * The quote of every row is its sentence as the brief gave it and is checked with register.mjs's own rowLine against the file now
+ * (texts { source: text }): a row whose quote is not there is dropped by name; sides { source: repo | project } names where each lives. A hard stop answered prose stays a rule (unchecked); an id
+ * that is taken or malformed, a class outside REG_CLASSES or a guarantor id the brief did not list drops the row or its guarantor, by name.
+ */
+export function registerAnswer(text, { items, filled = [], taken = [], texts = {}, known = {} }) {
+  const got = new Map([...String(text ?? '').replace(/\r\n/g, '\n').matchAll(ANSWER_RE)].map(m => [m[1], m])), rows = [], prose = {}, dropped = [];
+  // taken = the register's ids and the code-filled ones (the brief forbids both); a filled row is checked against the register's alone
+  const mine = new Set(filled.map(w => w.id)), used = new Set(taken.filter(x => !mine.has(x)));
+  const sides = Object.fromEntries([...filled, ...items].map(x => [x.source, x.side ?? 'repo']));
+  const there = (src, q) => rowLine({ text: q }, texts[src] ?? null);
+  for (const w of filled) { if (used.has(w.id) || !there(w.source, w.text)) { dropped.push({ id: w.id, why: used.has(w.id) ? 'the id is taken' : `the quote is not in ${w.source} now` }); continue; } used.add(w.id); rows.push(w); }
+  for (const x of items) {
+    const m = got.get(x.id);
+    if (!m) { dropped.push({ id: x.id, why: 'no answer line' }); continue; }
+    if (!there(x.source, x.text)) { dropped.push({ id: x.id, why: `the quote is not in ${x.source} now` }); continue; }
+    if (m[2].toLowerCase() === 'prose' && !x.hard) { (prose[x.source] ||= []).push(x.text); continue; }
+    const r = m[2].toLowerCase() === 'rule' ? m[3].match(RULE_RE) : null;
+    const id = r?.[1] ?? draftId(x.text, new Set(used)), cls = r ? r[2].toLowerCase() : 'unchecked';
+    if (used.has(id)) { dropped.push({ id: x.id, why: `the id ${id} is taken` }); continue; }
+    if (!REG_CLASSES.includes(cls)) { dropped.push({ id: x.id, why: `class ${cls} is not one of ${REG_CLASSES.join(' | ')}` }); continue; }
+    const ids = r?.[4] ? r[4].split(',').filter(Boolean) : [], bad = ids.filter(i => !(known[r[3].toLowerCase()] || []).includes(i));
+    if (bad.length) dropped.push({ id: x.id, why: `guarantor ${bad.join(', ')} is not a listed id: the row keeps no guarantor` });
+    const how = r?.[5]?.trim() || (r ? '' : 'a hard stop: always a rule (the run said prose)');
+    if (cls === 'unchecked' && !how) { dropped.push({ id: x.id, why: 'class unchecked needs how: (why nothing can check it)' }); continue; }
+    used.add(id);
+    rows.push({ id, source: x.source, side: x.side, text: x.text, class: cls, ...(ids.length && !bad.length ? { guarantor: { kind: r[3].toLowerCase(), ids } } : {}), ...(how ? { how } : {}) });
+  }
+  return { rows, prose, dropped, sides };
+}
+// the checked draft waits in <state>/fixer/register-draft.json for its ONE card
+export const registerDraftFile = state => path.join(fixerDir(state), 'register-draft.json');
+export function keepRegisterDraft(state, d) { const f = registerDraftFile(state); fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify({ at: new Date().toISOString(), ...d }, null, 2) + '\n'); return f; }
+/** the register draft's ONE card: { at, rows (n), prose, dropped, sample (the first rows) } | null */
+export function registerDraftCard(state) {
+  const d = readJsonS(registerDraftFile(state));
+  return d?.rows ? { at: d.at, rows: d.rows.length, prose: Object.values(d.prose || {}).flat().length, dropped: d.dropped || [], sample: d.rows.slice(0, 5).map(w => ({ id: w.id, source: w.source, class: w.class, guarantor: w.guarantor ?? null, text: oneLine(w.text).slice(0, 160) })) } : null;
+}
+/** Apply: the draft's rows and prose ADDED to <project folder>/rules/slop/register.json (sources grow by the files the rows name; an existing
+ *  row is never rewritten; an id already there refuses the whole Apply), checked by loadRegister before it stands -> { added, prose, file } */
+export function applyRegisterDraft(projectDir, d) {
+  const f = registerFile(projectDir), was = readOrNull(f), reg = was === null ? { sources: { repo: [], project: [] }, prose: {}, rows: [] } : JSON.parse(was);
+  reg.sources ||= {}; reg.sources.repo ||= []; reg.sources.project ||= []; reg.prose ||= {}; reg.rows ||= [];
+  const have = new Set(reg.rows.map(w => w.id)), clash = d.rows.filter(w => have.has(w.id)).map(w => w.id);
+  if (clash.length) throw new Error(`the register has ${clash.join(', ')} already: a draft only adds rows; draft again`);
+  const src = (s, side) => { const l = reg.sources[side === 'project' ? 'project' : 'repo']; if (![...reg.sources.repo, ...reg.sources.project].includes(s)) l.push(s); };
+  for (const w of d.rows) { src(w.source, w.side); const { side, ...row } = w; reg.rows.push(row); }
+  let n = 0;
+  for (const [s, qs] of Object.entries(d.prose || {})) { src(s, d.sides?.[s] ?? 'repo'); const p = (reg.prose[s] ||= []); for (const q of qs) if (!p.includes(q)) { p.push(q); n++; } }
+  fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(reg, null, 2) + '\n');
+  try { loadRegister(projectDir); } catch (e) { if (was === null) fs.rmSync(f, { force: true }); else atomicWrite(f, was); throw new Error(`the draft does not load as a register (${e.message}): nothing written`, { cause: e }); }
+  return { added: d.rows.length, prose: n, file: fwd(f) };
 }
