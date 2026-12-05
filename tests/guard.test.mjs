@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { record, readEvents, recordsFile, fold } from '../engine/lib/records.mjs';
-import { transcriptTrace, toolKey } from '../engine/lib/standing.mjs';
+import { transcriptTrace, toolKey, cmdLine } from '../engine/lib/standing.mjs';
 import { contextSources, fileReads, guardScan, guardWatch, guardProbe, guardChips, GUARD_DEFAULTS } from '../engine/lib/guard.mjs';
 import { notify } from '../engine/lib/notify.mjs';
 import { loadMail } from '../engine/lib/mail.mjs';
@@ -72,7 +72,8 @@ test('trace + files: a Read result carries its file and whether it was whole; fi
     asst(5, ts(5), { cr: 13000 })].join('\n') + '\n');
   const t = transcriptTrace(f), reads = t.items.filter(x => x[1] === 'tool:Read');
   assert.deepEqual(reads.map(x => [x[0], x[3], x[4]]), [[1, A, true], [2, A, false], [3, B, true]]);
-  assert.ok(t.items.filter(x => x[1] !== 'tool:Read').every(x => x.length === 3), 'no other source changes');
+  assert.ok(t.items.filter(x => !x[1].startsWith('tool:')).every(x => x.length === 3), 'the model\'s and injected text carry nothing more');
+  assert.deepEqual(t.items.filter(x => x[1] === 'tool:test runner').map(x => x.slice(3)), [['node --test tests/x.test.mjs']], 'a shell result carries its command (runs-look S1)');
   const by = Object.fromEntries(fileReads(t).map(x => [x.file, x]));
   assert.deepEqual(Object.keys(by), [A, B], 'ranked by the cache reads caused');
   const s = contextSources(t), read = s.sources.find(x => x.key === 'tool:Read');
@@ -86,6 +87,34 @@ test('trace + files: a Read result carries its file and whether it was whole; fi
   assert.match(o.join('\n'), /files read most[^\n]*\n- C:\/w\/src\/a\.rs: 2 reads \(1 whole\), ~\S+ tokens written -> \S+ cache reads \(~[\d.]+ % of the run's\)\n- C:\/w\/src\/b\.rs: 1 read \(1 whole\)/);
   o.length = 0; assert.equal(cli('--json'), 0);
   assert.deepEqual(JSON.parse(o.join('\n')).files_read.map(x => x.file), [A, B]);
+});
+
+// runs-look S1 (DIR-a-112): "69 % tool output (Bash 64 %)" did not say which commands - the trace keeps each shell result's command,
+// normalised (cmdLine: the statement that printed, its program and first 3 args, the cut a pipe applies), never its output
+test('trace + commands: per command (program + first args) and per file, with calls, tokens, cache reads caused and share; the largest single results with their call numbers; top 10 each', () => {
+  assert.equal(cmdLine("cd /w && node --test tests/a.test.mjs 2>&1", 'test runner'), 'node --test tests/a.test.mjs');
+  assert.equal(cmdLine('grep -rn "foo bar" engine/lib --include=*.mjs | head -50', 'search'), 'grep -rn foo bar engine/lib | head');
+  assert.equal(cmdLine("git log -3 && sed -n '1,400p' src/big.rs > /tmp/x", 'file read'), 'sed -n 1,400p src/big.rs');
+  assert.equal(cmdLine('Get-ChildItem -Recurse engine | Select-String -Pattern guardScan', 'search'), 'select-string -Pattern guardScan');
+  assert.ok(cmdLine('echo ' + 'y'.repeat(500), 'other').length <= 100, 'bounded');
+  const dir = mkTmp('meta-guard-cmds-'), sh = command => ({ name: 'Bash', input: { command } }), A = 'C:/w/src/a.rs';
+  const f = w(path.join(dir, 's.jsonl'), [
+    asst(1, ts(1), { cc: 10000, cr: 0, tool: sh('cd /w && node --test tests/a.test.mjs 2>&1') }), res(1, ts(1), 8000),
+    asst(2, ts(2), { cc: 2000, cr: 10000, tool: sh('grep -rn foo engine/') }), res(2, ts(2), 4000),
+    asst(3, ts(3), { cc: 1000, cr: 12000, tool: sh('node --test tests/a.test.mjs') }), res(3, ts(3), 8000),
+    asst(4, ts(4), { cc: 2000, cr: 13000, tool: { name: 'Read', input: { file_path: A } } }), res(4, ts(4), 2000),
+    asst(5, ts(5), { cc: 1000, cr: 15000, tool: { name: 'Grep', input: { pattern: 'guardScan', path: 'engine' } } }), res(5, ts(5), 400),
+    asst(6, ts(6), { cr: 16000 })].join('\n') + '\n');
+  const s = contextSources(transcriptTrace(f));
+  assert.deepEqual(s.commands.map(x => [x.key, x.cmd, x.calls]), [['test runner', 'node --test tests/a.test.mjs', 2], ['search', 'grep -rn foo engine/', 1], ['Grep', 'Grep guardScan engine', 1]], 'ranked by the cache reads caused; the same command twice is one row of 2 calls');
+  const tr = s.sources.find(x => x.key === 'tool:test runner');
+  assert.equal(s.commands[0].tokens, tr.tokens); assert.equal(s.commands[0].reread, tr.reread); assert.equal(tr.calls, 2);
+  assert.ok(Math.abs(s.commands[0].share - tr.reread / s.cache_read) < 1e-12);
+  assert.deepEqual(s.files.map(x => [x.file, x.reads, x.whole]), [[A, 1, 1]], 'per file: the Read results');
+  assert.deepEqual(s.largest.map(x => [x.tool, x.what, x.at]), [['test runner', 'node --test tests/a.test.mjs', 1], ['test runner', 'node --test tests/a.test.mjs', 3], ['search', 'grep -rn foo engine/', 2], ['Read', A, 4], ['Grep', 'Grep guardScan engine', 5]]);
+  const many = w(path.join(dir, 'm.jsonl'), Array.from({ length: 14 }, (_, i) => [asst(i, ts(i), { cc: 500, cr: 1000 * i, tool: sh(`cat f${i}.txt`) }), res(i, ts(i), 400)]).flat().join('\n') + '\n');
+  const m = contextSources(transcriptTrace(many));
+  assert.equal(m.commands.length, 10); assert.equal(m.largest.length, 5, 'top 10 commands, top 5 results');
 });
 
 // one project: 4 ended peers (worker / kestrel-implementer / high, 6M cache reads, 60 turns), one other-agent run (not a peer), and four live runs
@@ -127,6 +156,40 @@ test('runaway watch: a RUN-576-shaped run passes k x its peers\' median (same ki
   // k and the floor are policy: k 10 quiets the runaway; a 100M floor too
   assert.ok(!guardScan(st, { policy: { guard: { k: 10 } } }, o).runs.find(x => x.id === ids.runaway).flags.some(f => f.cls === 'runaway'));
   assert.ok(!guardScan(st, { policy: { guard: { floor_m: 100 } } }, o).runs.find(x => x.id === ids.runaway).flags.some(f => f.cls === 'runaway'));
+});
+
+// runs-look S1: each flag carries what was measured and against what; a tool-spam flag its breakdown, its stage peers' median tool share
+// (ended runs of the same role and work class, with a transcript) and the fixes its commands call for; the GRD keeps it, the chip hands it on
+test('a flag\'s detail: tool-spam names classes, commands, files, the largest results, the peers\' median tool share ("above its peers" / "expected for this stage") and fixes; runaway and over-handoff their numbers', () => {
+  const { st, pdir, ids, o } = fixture();
+  for (let i = 0; i < 4; i++) runFile(pdir, 'p' + i, { n: 30, result: 400 });   // the peers' transcripts: little tool output
+  const s = guardScan(st, { policy: {} }, o), run = id => s.runs.find(r => r.id === id), flag = (id, c) => run(id).flags.find(f => f.cls === c);
+  const d = flag(ids.spam, 'tool-spam').detail;
+  assert.ok(d.tool_share > 0.4);
+  assert.deepEqual(d.classes.map(x => x.key), ['test runner']);
+  assert.deepEqual(d.commands.map(x => [x.key, x.cmd, x.calls]), [['test runner', 'node --test tests/x.test.mjs', 42]]);
+  assert.deepEqual(d.largest[0], { tool: 'test runner', what: 'node --test tests/x.test.mjs', tokens: d.largest[0].tokens, at: 4 });
+  assert.ok(d.largest[0].tokens > 36000);
+  assert.equal(d.peers.n, 4); assert.equal(d.peers.group, 'worker'); assert.ok(d.peers.median_share < d.tool_share - 0.1, `peers ${d.peers.median_share}`);
+  assert.equal(d.verdict, 'above its peers');
+  assert.match(d.fixes.join('\n'), /node --test tests\/x\.test\.mjs \(42 calls[^)]*\): log to a file[^\n]*tail/, 'a test runner with no cut: tail it');
+  assert.match(d.fixes.join('\n'), /call 4: one test runner result ~\d+k tokens/, 'the biggest result by its call number');
+  const ra = flag(ids.runaway, 'runaway').detail;
+  assert.deepEqual([ra.peers.n, ra.peers.median_cr, ra.peers.median_turns, ra.peers.key, ra.k], [4, 6e6, 60, 'worker / kestrel-implementer / high', 3]);
+  assert.equal(ra.turns, 227);
+  const oh = flag(ids.over, 'over-handoff').detail;
+  assert.deepEqual([oh.handoff_k, oh.above, oh.limit], [300, 12, GUARD_DEFAULTS.over_handoff_turns]);
+  // the peers spam as much: expected for this stage
+  for (let i = 0; i < 4; i++) runFile(pdir, 'p' + i, { n: 42, ctx0: 5000, grow: 2500, tool: TESTS, result: 10000, big: { at: 3, chars: 160000 } });
+  const e = guardScan(st, { policy: {} }, o).runs.find(r => r.id === ids.spam).flags[0].detail;
+  assert.equal(e.verdict, 'expected for this stage');
+  // the watch keeps it on the GRD and the chip hands it on; a flag already raised is not measured against its peers again
+  const a = guardWatch(st, { name: 'x', policy: {} }, o), g = a.raised.find(x => x.run === ids.spam);
+  const rec = fold(readEvents(recordsFile(st, 'guard'))).items[g.id];
+  assert.equal(rec.data.detail.verdict, 'expected for this stage');
+  assert.equal(guardChips(st).get(ids.spam)[0].detail.commands[0].cmd, 'node --test tests/x.test.mjs');
+  assert.ok(JSON.stringify(rec.data).length < 6000, 'bounded on the record');
+  assert.equal(guardScan(st, { policy: {} }, { ...o, known: new Set([`${ids.spam}|tool-spam`]) }).runs.find(r => r.id === ids.spam).flags[0].detail.peers, null);
 });
 
 test('alarms are GRD records: raised once per run + class, a probe fact wakes the check-in, a run chip, the digest row; closed when the run ends; never a kill', () => {
