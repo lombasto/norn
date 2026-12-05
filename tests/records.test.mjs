@@ -367,3 +367,17 @@ test('S4: readEvents without a store reads the file as today: the same events, a
   a.push({}); a[0].data.title = 'changed';
   assert.equal(readEvents(f).length, 1); assert.equal(readEvents(f)[0].data.title, 'a');
 });
+
+// usage-context S7a: the migrated per-model split of an ended run - migration only, a full row per model, once; fold puts it on end
+test('a models run event: migration only, every row priced and counted, once; it folds onto end with the main model', () => {
+  const dir = tmp(), r = rec(dir, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake' } }).id;
+  const row = { usd: 1.25, input: 8, cache_read: 50000, cache_create: 4000, output: 300, thinking: 120 }, data = { model: 'claude-opus-5-5', models: { 'claude-opus-5-5': row } };
+  assert.throws(() => rec(dir, { kind: 'run', ev: 'models', id: r, by: 'migration', data }), /models/, 'a running run has no split to backfill');
+  rec(dir, { kind: 'run', ev: 'end', id: r, by: 'launcher', data: { exit: 0, outcome: 'done', model: 'claude-haiku-5-5' } });
+  assert.throws(() => rec(dir, { kind: 'run', ev: 'models', id: r, by: 'controller', data }), /role/);
+  assert.throws(() => rec(dir, { kind: 'run', ev: 'models', id: r, by: 'migration', data: { ...data, models: { 'claude-opus-5-5': { usd: 1 } } } }), /models must map/);
+  rec(dir, { kind: 'run', ev: 'models', id: r, by: 'migration', data });
+  const end = loadState(dir).items[r].end;
+  assert.equal(end.model, 'claude-opus-5-5'); assert.deepEqual(end.models, data.models); assert.equal(end.outcome, 'done');
+  assert.throws(() => rec(dir, { kind: 'run', ev: 'models', id: r, by: 'migration', data }), /has its models already/);
+});
