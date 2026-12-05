@@ -232,7 +232,7 @@ test('model guard: calibrated 96 % with no rate inside this week is held at the 
   const { run } = queueRun(gw({ model: 'fable' }));
   const row = readiness(w.state, { now: BEFORE }).find(x => x.id === run);
   assert.ok(row.terms.includes('usage: Fable 96 % >= guard 95 %'), row.terms.join('; '));
-  const words = waitWords('usage: Fable 96 % >= guard 95 %', { status: st.status });
+  const words = waitWords('usage: Fable 96 % >= guard 95 %', { reading: { next: '2026-12-02T14:00:00Z', models: [{ family: 'fable', rated: false, calib_at: '2026-11-30T09:00:00Z' }] } });
   assert.match(words.reason, /as calibrated at 2026-11-30T09:00:00Z and does not advance \(no rate yet\)/);
   assert.match(words.fix, /calibrate Fable again with today's per cent/);
 });

@@ -29,7 +29,8 @@ import { slopOn } from './policy.mjs';
 import { adviceDigestRow } from './advice.mjs';
 import { critiqueRows } from './critique.mjs';
 import { dupPairs } from './dupdirs.mjs';
-import { wholeHold, readHold, holdItem, noticeMin } from './holds.mjs';
+import { wholeHold, readHold, holdItem, noticeMin, holdBudget } from './holds.mjs';
+import { usageReading } from './status.mjs';
 import { overlapRows, overlapOn } from './overlap.mjs';
 import { lanesToActOn, lanePolicy, ciFixPlan } from './lifecycle.mjs';
 import { laneWorld, lanesState } from './lanestate.mjs';
@@ -188,8 +189,8 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   // the walk says it holds NOW, hold.json (the tick's) says since when; it leaves when the walk no longer holds
   const hw = wholeHold(ready), hr = hw ? readHold(stateDir) : null;
   if (hw && hr?.term === hw.term) {
-    let status = ''; try { status = fs.readFileSync(path.join(stateDir, 'STATUS.md'), 'utf8'); } catch { /* no reset words */ }
-    const it = holdItem({ ...hr, ...hw }, { now, min: noticeMin(project?.policy), status });
+    const B = holdBudget(stateDir, hw.runs[0]), reading = B ? usageReading(path.dirname(path.resolve(stateDir)), B) : null;   // the account's one reading under the guard's live budget
+    const it = holdItem({ ...hr, ...hw }, { now, min: noticeMin(project?.policy), reading });
     if (it) sections.hold = [{ id: 'HOLD', term: it.term, scope: it.scope, runs: it.runs, merges: it.merges, since: it.since, min: it.minutes, reason: it.reason, fix: it.fix, clears: it.clears }];
   }
   // MERGE-FIRST (4): over policy.merge.backlog_max finished-but-unlanded deliverables - ONE row; the check-in lands work before it starts lanes
