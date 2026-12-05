@@ -175,7 +175,10 @@ test('a test file whose process exits while a grandchild keeps its stdout open e
     assert.equal(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stdout, /LEAK RED: tests\/fixtures\/ci-suite-held\/held\.test\.mjs :: .*stdio still held/);
     assert.match(r.stdout, /ci-suite: 0 listed red\(s\), 0 new, 1 leak\(s\), 0 hang\(s\)/);
-  } finally { try { process.kill(Number(fs.readFileSync(held, 'utf8'))); } catch {} }
+  } finally {
+    // the grandchild ends by itself in 120 s (and with the suite's job on Windows): no pid file or a gone pid leaves nothing to kill
+    try { process.kill(Number(fs.readFileSync(held, 'utf8'))); } catch (e) { if (!['ENOENT', 'ESRCH'].includes(e.code)) throw e; }
+  }
 });
 
 // ---------- RM-26 S0: the per-file time JSON (--json) and the process census (--census) ----------
