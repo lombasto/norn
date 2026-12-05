@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { loadRules, effectiveRules, slopCheck } from '../engine/lib/slop/check.mjs';
 import { loadRegister, sentences, uncovered, drift, follow, applyFollow, sourceFiles } from '../engine/lib/slop/register.mjs';
 import { migrateRegister } from '../engine/lib/migrate.mjs';
-import { renderDaily, dueDeferrals } from '../engine/lib/slop/daily.mjs';
+import { renderDaily, dueDeferrals, followRegister } from '../engine/lib/slop/daily.mjs';
 import { CLASSES, APART } from '../engine/lib/slop/classes.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -108,6 +108,17 @@ test('follow: a moved sentence (same words, another source) is followed and writ
     /^- followed: D-stash moved from CLAUDE\.md to `tests\/CLAUDE\.md:3` \(its source rewritten\)$/m);
 });
 
+// doc-findings-view F5: with no main tip the repo sources hold no text, so every repo row looked moved to a project file with the same
+// sentence and the daily wrote that source; no tip = nothing followed (as `norn register follow` refuses a missing tip)
+test('followRegister: no main tip = 0 moves, never a repo row moved to a project file that holds the same sentence', () => {
+  const repo = repoOf({ 'CLAUDE.md': RULES_MD }, {});
+  const proj = projectWith({ sources: { repo: ['CLAUDE.md'], project: ['rules/COPY.md'] }, rows: [REG.rows[0]] });
+  writeTree(proj, { 'rules/COPY.md': '# Copy\n\n- Never use `git stash`.\n' });
+  assert.deepEqual(followRegister({ repo, projectDir: proj, tip: 'main', dryRun: true }).moves, [], 'tip known: the sentence is still in CLAUDE.md');
+  assert.deepEqual(followRegister({ repo, projectDir: proj, tip: null, dryRun: true }).moves, [], 'tip null: nothing is followed');
+  assert.equal(loadRegister(proj).rows[0].source, 'CLAUDE.md');
+});
+
 test('sentences: prose and list items split into sentences with their line; headings, code fences, comments and tables are no rule text', () => {
   assert.deepEqual(sentences(RULES_MD).map(s => [s.line, s.text]), [
     [3, 'Kestrel is a synthetic project used here.'], [7, 'Never use `git stash`.'], [7, 'Its list is shared by every worktree.'],
@@ -126,7 +137,7 @@ test('drift: rules with no check = unchecked rows + sentences with no row; rotte
   assert.equal(d.noCheck, 3, 'one unchecked row (D-commits) + two sentences with no row');
   assert.deepEqual(d.noRow.map(s => `${s.source}:${s.line}`), ['CLAUDE.md:7', 'rules/team.txt:1']);
   assert.deepEqual(d.rotten.map(r => r.id), ['D-gone']);
-  assert.deepEqual(d.noGuarantor.map(r => r.id), ['D-commits', 'D-gone'], 'no guarantor, or one that names no id yet');
+  assert.deepEqual(d.noGuarantor.map(r => r.id), ['D-gone'], 'no guarantor, or one that names no id yet; a row of class unchecked is listed once, as unchecked (F6)');
   assert.deepEqual(d.breaches, [{ id: 'D-style', n: 3, by: { K22: 2, K11: 1 } }], 'one per fingerprint; a shadow finding is no breach');
   assert.deepEqual(drift(reg, { 'CLAUDE.md': RULES_MD, 'rules/team.txt': null }).rotten.map(r => r.id), ['D-gone'], 'a source that is gone: its rows are rotten');
 });
