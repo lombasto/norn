@@ -259,3 +259,27 @@ test('H1: a register of the old form is a finding naming norn migrate --register
   assert.ok(!L.rules.some(r => r.id === 'D-old'), 'no fallback read of the old row');
   assert.equal(L.rules.find(r => r.text.includes('uv sync')).enforcement.kind, 'deny');
 });
+
+// doc-findings-view H4a: a hook guarantor is a scope.mjs HOOK_RULES id (on by its policy switch) or a project hook rule PH- (on by its mode)
+test('H4a: a row naming a project hook rule (PH-) reads enforced while its file says mode on; watch reads off; no file is guarantor-gone; a torn file is off, not gone', () => {
+  const rule = mode => JSON.stringify({ id: 'PH-no-stash', on: 'command', mode, rule: 'D-stash', program: 'git', args: '^stash( |$)', needles: ['stash'], say: 'no git stash', explain: 'x',
+    fixture: { hit: [{ tool_name: 'Bash', tool_input: { command: 'git stash' } }], miss: [{ tool_name: 'Bash', tool_input: { command: 'git status' } }] } });
+  const row = { id: 'D-stash', source: 'AGENTS.md', text: 'Never use git stash in a run.', class: 'mechanical', guarantor: { kind: 'hook', ids: ['PH-no-stash'] } };
+  const f = withRegister([row], '- Never use git stash in a run.\n'), file = path.join(f.p.project_dir, 'rules', 'hooks', 'PH-no-stash.json');
+  const at = () => { const L = view(f).rules; return { r: L.rules.find(x => x.id === 'D-stash'), gone: L.advisories.filter(a => a.key === 'guarantor-gone').map(a => a.why) }; };
+  let v = at();
+  assert.equal(v.r.state, 'prose');
+  assert.deepEqual(v.gone, ['D-stash names its hook guarantor PH-no-stash, which resolves to nothing']);
+  w(file, rule('on'));
+  v = at();
+  assert.equal(v.r.state, 'enforced');
+  assert.deepEqual(v.r.register.ids, [{ id: 'PH-no-stash', on: true, gone: false, mode: 'on' }]);
+  assert.deepEqual(v.gone, []);
+  w(file, rule('watch'));
+  v = at();
+  assert.equal(v.r.state, 'prose', 'watch is off: it records, it does not stop');
+  assert.deepEqual(v.r.register.ids, [{ id: 'PH-no-stash', on: false, gone: false, mode: 'watch' }]);
+  w(file, '{ torn');
+  v = at();
+  assert.deepEqual([v.r.state, v.r.register.ids, v.gone], ['prose', [{ id: 'PH-no-stash', on: false, gone: false }], []]);
+});

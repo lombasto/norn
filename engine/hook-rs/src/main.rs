@@ -9,6 +9,8 @@
 //                                                         from <S>/runs/<run>.scope.json, written at launch) exit 0 here; every
 //                                                         other call goes to `norn scope check` unchanged. This binary never
 //                                                         refuses on its own: a refusal, its reason and its record stay Node's.
+//                                                         H4a: a call holding a needle of the project's hook rules (the
+//                                                         scope file's needles; none listed = every call) goes to Node too.
 //   norn-hook version                             { crate, store_schema: null, source }: source = the hash of the sources it was
 //                                                         built from (build.rs, NORN-PART-PROOF; rustbin.mjs partProblem checks it
 //                                                         against its store name). store_schema null: norn-hook keeps no store, and
@@ -634,6 +636,21 @@ struct Scope {
     scope: Vec<String>,
     brief_same: bool,
     tests_free: bool,
+    needles: Option<Vec<String>>, // None: a hook rule file did not load at launch (or no list): Node judges every call
+}
+
+// doc-findings-view H4a: does any string of the tool input (any depth: scope.mjs strsOf) hold a needle of the project's hook rules
+// (lowercased at launch, so compared lowercased)? A hit is a call one of those rules may act on: Node judges it
+fn holds_needle(v: &J, needles: &[String]) -> bool {
+    match v {
+        J::Str(s) => {
+            let l = s.to_lowercase();
+            needles.iter().any(|n| l.contains(n.as_str()))
+        }
+        J::Arr(a) => a.iter().any(|x| holds_needle(x, needles)),
+        J::Obj(o) => o.iter().any(|(_, x)| holds_needle(x, needles)),
+        _ => false,
+    }
 }
 fn file_ok(file: &str, cwd: Option<&str>, c: &Scope) -> bool {
     if !c.brief_same {
@@ -690,6 +707,11 @@ fn surely_allowed(p: &J, c: &Scope) -> bool {
         return false;
     };
     let i = p.get("tool_input");
+    match (&c.needles, i) {
+        (None, _) => return false,
+        (Some(n), Some(i)) if holds_needle(i, n) => return false,
+        _ => {}
+    }
     let field = |k: &str| i.and_then(|i| i.get(k)).filter(|v| !v.nullish());
     match t {
         "Bash" | "PowerShell" => match field("command") {
@@ -746,6 +768,7 @@ fn scope(a: &Args) -> ! {
             scope: j.get("scope")?.strs()?,
             brief_same: brief_same(j),
             tests_free: matches!(j.get("tests_free"), Some(J::Bool(true))), // absent (a file from before test-diet) = Node judges every test command
+            needles: j.get("needles").and_then(J::strs),
         })
     });
     match (c, parse(&input)) {
@@ -827,6 +850,38 @@ mod tests {
             "node --test tests/a.test.mjs && git push",
         ] {
             assert!(shell_may_act(c, true), "{c}");
+        }
+    }
+    // H4a: a call with no needle of the project's hook rules stays on the fast path (no Node); one with a needle, in any field and
+    // any case, goes to Node; no needle list (a rule file that did not load) sends every call to Node
+    #[test]
+    fn needles() {
+        let c = |n: Option<Vec<String>>| Scope {
+            worktree: if WIN { "c:/wt".into() } else { "/wt".into() },
+            free: vec![],
+            scope: vec![],
+            brief_same: true,
+            tests_free: false,
+            needles: n,
+        };
+        let on = c(Some(vec!["stash".into()]));
+        let pay = |s: &str| parse(s.as_bytes()).unwrap();
+        for s in [
+            r#"{"tool_name":"Bash","tool_input":{"command":"git status"}}"#,
+            r#"{"tool_name":"Bash","tool_input":{"command":"grep -n x a.mjs"}}"#,
+            r#"{"tool_name":"Write","tool_input":{"file_path":"a.mjs","content":"x"}}"#,
+        ] {
+            assert!(surely_allowed(&pay(s), &on), "{s}");
+            assert!(surely_allowed(&pay(s), &c(Some(vec![]))), "{s}");
+            assert!(!surely_allowed(&pay(s), &c(None)), "no list: Node, {s}");
+        }
+        for s in [
+            r#"{"tool_name":"Bash","tool_input":{"command":"git stash"}}"#,
+            r#"{"tool_name":"PowerShell","tool_input":{"command":"git log --grep STASH"}}"#,
+            r#"{"tool_name":"Write","tool_input":{"file_path":"a.mjs","content":"run git stash here"}}"#,
+            r#"{"tool_name":"Edit","tool_input":{"file_path":"a.mjs","edits":[{"new_string":"Stash"}]}}"#,
+        ] {
+            assert!(!surely_allowed(&pay(s), &on), "{s}");
         }
     }
     #[test]

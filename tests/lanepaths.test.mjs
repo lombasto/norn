@@ -1,7 +1,8 @@
 // work-order W5 (PLAN 5.2 piece 2): the run's end takes its work to main. After a DONE end the supervisor starts `norn lane land <lane>`
 // (detached), which runs the tick's own steps for that one lane: tickPaths (the push), then the PR - the merge queue pass on a home that
 // runs it, followerPrs on a home that only opens PRs. Rows: the push and the PR come with no tick; a dirty worktree or a held lane is not
-// pushed and says the tick's words; the tick's sweep afterwards finds nothing to do. Temp repos, a bare origin, a fake gh; no network.
+// pushed and says the tick's words; the tick's sweep afterwards finds nothing to do; W5r2: a later DONE end on a lane whose PR is open (its
+// next stage queued) pushes its new commit, and a head behind or beside origin's is never forced. Temp repos, a bare origin, a fake gh; no network.
 // reads: engine/bin/cmd/lanes.mjs, engine/lib/mergeland.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -87,4 +88,42 @@ test('a dirty worktree or a held lane: the end pushes nothing, starts no PR step
   assert.equal(r.onOrigin(d.branch), null); assert.equal(r.onOrigin(h.branch), null); assert.equal(mq.calls.length, 0);
   // the tick reads the same rows: it says nothing again (a lane that stays so with the same why is said once)
   assert.deepEqual(tickPaths(r.state, { project: r.project, now: T0 + 3 * H }), []);
+});
+
+// work-order W5r2: a fix run on a lane whose PR is open (RUN-b-1835 on #521, RUN-b-1837 on #522) ended DONE and its commit stayed local.
+// Both lanes had their next stage queued (RUN-b-1834 H4a, RUN-b-1838 W7), which held their whole path to main. later(r, lane, n): one more
+// worker run on the lane, started at its head, n commits, ended DONE. queue(r, lane, ms): the lane's next stage, queued
+const queue = (r, l, ms) => rec(r.state, { kind: 'run', ev: 'queue', to: 'queued', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: l.branch.slice('lane/'.length), stage: 'S2', queued: true } }, ms).id;
+function later(r, l, n = 1, ms = T0 + 3 * H) {
+  const base = g(l.wt, 'rev-parse', 'HEAD');
+  for (let i = 0; i < n; i++) { fs.writeFileSync(path.join(l.wt, `fix-${ms}-${i}.txt`), String(i)); g(l.wt, 'add', '.'); g(l.wt, 'commit', '-q', '-m', `fix ${i}`); }
+  const head = g(l.wt, 'rev-parse', 'HEAD'), name = l.branch.slice('lane/'.length);
+  const run = rec(r.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: name, stage: 'S1-fixci', worktree: l.wt, base } }, ms).id;
+  rec(r.state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { exit: 0, outcome: 'done', branch: l.branch, head } }, ms + H / 2);
+  return { head, run };
+}
+
+test('a DONE run\'s end on a lane with an open PR pushes its new commit to that PR\'s branch', () => {
+  const r = rig(), a = r.lane('a', 1), mq = spawns();
+  landLane(r.project, r.state, { lane: 'a', now: T0 + 2 * H, spawnMergeq: mq });
+  assert.equal(r.onOrigin(a.branch), a.head); assert.equal(JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8')).paths.a.state, 'pr', 'the PR is open');
+  queue(r, a, T0 + 2 * H); const f = later(r, a, 1); queue(r, a, T0 + 4 * H);   // one queued before the fix run (1834 < 1835), one after (1838 > 1837)
+  const lines = landLane(r.project, r.state, { lane: 'a', now: T0 + 4 * H, spawnMergeq: mq });
+  assert.equal(r.onOrigin(a.branch), f.head, 'the fix commit is on the PR\'s branch');
+  assert.equal(lines[0], `path to main L:a: pushed - pushed lane/a ${f.head.slice(0, 7)} (2 commit(s) of ${f.run})`);
+});
+
+test('a HEAD behind or diverged from origin is never force-pushed', () => {
+  const r = rig(), a = r.lane('a', 1, { push: true }), b = r.lane('b', 1, { push: true }), mq = spawns();
+  // origin moved on under both (another home's push, a merge queue update): a is behind it, b has its own commit beside it
+  const other = path.join(r.t, 'other'); g(r.t, 'clone', '-q', r.origin, other);
+  for (const l of ['a', 'b']) { g(other, 'checkout', '-q', `lane/${l}`); fs.writeFileSync(path.join(other, `${l}-o.txt`), 'o'); g(other, 'add', '.'); g(other, '-c', 'user.name=o', '-c', 'user.email=o@o', 'commit', '-q', '-m', `o ${l}`); g(other, 'push', '-q', 'origin', `lane/${l}`); }
+  const remote = { a: r.onOrigin(a.branch), b: r.onOrigin(b.branch) };
+  g(r.repo, 'fetch', '-q', 'origin');
+  const f = later(r, b, 1);
+  for (const l of ['a', 'b']) landLane(r.project, r.state, { lane: l, now: T0 + 5 * H, spawnMergeq: mq });
+  assert.equal(r.onOrigin(a.branch), remote.a, 'behind: origin keeps its commit'); assert.equal(r.onOrigin(b.branch), remote.b, 'diverged: origin keeps its commit');
+  assert.notEqual(remote.b, f.head);
+  const paths = JSON.parse(fs.readFileSync(lanePathsFile(r.state), 'utf8')).paths;
+  assert.equal(paths.b.state, 'at_risk'); assert.match(paths.b.why, /not pushed \(the push was refused\)/);
 });

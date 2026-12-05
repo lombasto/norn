@@ -60,22 +60,22 @@ const viaNorn = (r, t) => r.runner === 'ci-suite'
   : `in a run node tests go through Norn: \`norn tests run ${r.paths?.length ? r.paths.join(' ') : 'tests/<file>.test.mjs'}\` (the same files with an empty META_ROOT; a file another run already passed on the same content is reused and one running now is waited for, never started twice; ${policyWords(t)})`;
 
 /**
- * The test rule of the scope hook: shell command -> refusal reason | null. t = testsPolicy(...); o: { testMs: the run's test time so far
+ * The test rule of the scope hook: shell command -> { rule, why } (rule: its scope.mjs HOOK_RULES id) | null. t = testsPolicy(...); o: { testMs: the run's test time so far
  * (null = unknown: no budget check), failed: the test file names that failed earlier in the run, reruns: the test commands that ran past
  * the budget so far (both testRunOf), cwd: where relative test paths resolve, read(abs) -> text | null (the browser check) }.
  */
 export function testsCheck(cmd, t, { testMs = null, failed = [], reruns = 0, cwd = '.', read = readOr } = {}) {
   const r = classify(cmd);
   if (r.kind !== 'test' && r.kind !== 'full') return null;
-  if (r.kind === 'full' && t.full_suite === 'deny') return fullSuiteDeny(r);
-  if (t.mode === 'off') return offDeny();
-  if (pastBudget(t, testMs) && !rerunOk(r, failed, reruns)) return budgetDeny(testMs, t, failed, reruns);
+  if (r.kind === 'full' && t.full_suite === 'deny') return { rule: 'H-full-suite', why: fullSuiteDeny(r) };
+  if (t.mode === 'off') return { rule: 'H-tests-off', why: offDeny() };
+  if (pastBudget(t, testMs) && !rerunOk(r, failed, reruns)) return { rule: 'H-tests-budget', why: budgetDeny(testMs, t, failed, reruns) };
   if (testsFree(t) || (r.runner !== 'node' && r.runner !== 'ci-suite')) return null;
   if (t.browser === 'ci' && r.runner === 'node') {
     const br = (r.paths || []).filter(p => isBrowserTest(read(path.resolve(cwd, p))));
-    if (br.length) return browserDeny(br);
+    if (br.length) return { rule: 'H-tests-browser', why: browserDeny(br) };
   }
-  return viaNorn(r, t);
+  return { rule: 'H-tests-direct', why: viaNorn(r, t) };
 }
 // the hook must answer whatever the disk says: a file it may not read (EACCES, a lock) counts as missing, the check goes on without it
 const readOr = f => { try { return readText(f); } catch { return null; } };

@@ -276,10 +276,11 @@ rule (it is not in the summary's `ran:` list); every other check runs it. The fl
 - `class`: `mechanical` (a deterministic check says yes or no), `proxy` (a signal that often goes with a breach; it never blocks
   alone), `voice` (only a reader can tell), `unchecked` (nothing checks it: said out loud). A row without a class does not load.
 - `guarantor`: the check that stops a breach, `{ kind, ids }`. `kind`: `slop` (ids: slop rule ids; their findings are its breaches),
-  `hook` (what an agent does in a run; ids: the scope hook's refusals, `HOOK_GUARANTORS` in `engine/lib/rules.mjs`, e.g.
-  `H-tests-direct`), `test` (ids: test files from the repo's top), `ci` (ids: workflow files). `ids: []` names the kind a rule needs
-  while nothing guarantees it yet; no `guarantor` = none. Whether it is on is read from its own switch (a slop rule enabled and not
-  shadow, the hook's policy, a tracked file), never stored here. The rule ledger (`engine/lib/rules.mjs`) reads the register: a
+  `hook` (what an agent does in a run; ids: the scope hook's rule ids, a built-in one of `HOOK_RULES` in `engine/lib/scope.mjs`, e.g.
+  `H-tests-direct`, or a project hook rule `PH-<name>`, below), `test` (ids: test files from the repo's top), `ci` (ids: workflow
+  files). `ids: []` names the kind a rule needs while nothing guarantees it yet; no `guarantor` = none. Whether it is on is read from
+  its own switch (a slop rule enabled and not shadow, a built-in hook rule's policy, a PH- rule's `mode`, a tracked file), never
+  stored here. The rule ledger (`engine/lib/rules.mjs`) reads the register: a
   rule is a row (its id; enforced when its guarantor is on) or a must / never line no row covers (unregistered).
 - The old form (`home` + `checks`) does not load: the loader names `norn migrate --register --project <name>`, which rewrites
   register.json once (the old file kept as register.json.pre-migrate; a second run changes nothing).
@@ -295,6 +296,26 @@ rule (it is not in the summary's `ran:` list); every other check runs it. The fl
   brief "do the deferred removal". The digest line ends `rules with no check: n`.
 - K26 (WARN) on a diff: a new sentence in a `CLAUDE.md`, an `AGENTS.md` or a repo source that no row covers. Say how it is checked
   (a row), or mark it unchecked. With no register every new sentence is one; the register's rows enter the rule-set hash.
+
+## Hook rules a project declares (`<project folder>/rules/hooks/PH-<name>.json`)
+
+The scope hook (`engine/lib/scope.mjs`) refuses an act in a Norn claude run before it happens. Besides its built-in rules (`HOOK_RULES`),
+a project's own are data, one file each, the last link of `scopeCheck`. Every refusal is recorded (`<state>/scope/refusals.jsonl`)
+with its rule id.
+
+- `id` (the file name), `on`: `command` (`program`: a base name, `args`: a regex over its arguments joined by one space; matched per
+  command, past `env` / `sudo` and the like, `bash -c`, `powershell -Command` and `cmd /c`), `path` (`paths`: globs from the worktree;
+  Edit / Write / NotebookEdit targets) or `content` (`pattern`: a regex over the text written, Write `content` / Edit `new_string` /
+  NotebookEdit `new_source`; `paths` optional).
+- `mode`: `on` (refused) or `watch` (recorded with `watch: true`, the call passes: off is watch, never gone). `say`: the refusal's
+  words. `rule`: the register row it guarantees. `explain`: what it matches, in words.
+- `needles`: plain ASCII substrings, any case, that a hit must hold. `norn-hook` hands a call to Node only when its input holds one,
+  so a call with none keeps the fast path.
+- `fixture`: `{ hit: [payload], miss: [payload] }`, Claude Code PreToolUse payloads (`{ tool_name, tool_input }`). It is checked at
+  every load. A file that does not parse, breaks this shape or fails its fixture fails closed: every call the hook judges is refused,
+  naming the file.
+- A `path` or `content` rule acts only where the scope guard is on (`policy.dod.scope`): only there does the hook see Edit / Write.
+  The register reads such a rule as off elsewhere.
 
 ## Fixed by code (`fix`)
 
