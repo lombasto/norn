@@ -378,6 +378,7 @@ export function planRunBase(items, { now = Date.now(), days = RUN_BASE_DAYS } = 
 export const SPLIT_TOLERANCE = 0.005;   // the PLAN's kill: rows off total_cost_usd by more than 0.5 % mean modelUsage is no full split
 export function planRunModels(items, { read = f => fs.readFileSync(f, 'utf8') } = {}) {
   return Object.values(items || {}).filter(r => r.kind === 'run' && r.end && !r.end.models && r.data?.final).flatMap(r => {
+    // a final that is gone (logs pruned), not written (a crash before the result) or not JSON (a codex .md): this run gets no models
     let j; try { j = JSON.parse(noBom(read(r.data.final))); } catch { return []; }
     const { model, models } = modelSplit(j);
     if (!models) return [];
