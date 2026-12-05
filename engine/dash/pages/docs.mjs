@@ -1,29 +1,81 @@
 // The Docs page (moved from ui.mjs, ui-context-docs): the one reader - the side list of every file the agents read and the project's
 // own docs (docparts.mjs), and the open file Rendered or Source with its paragraph strip and its findings. ui.mjs keeps the dispatch line.
 import { renderMarkdown, renderUnits } from '../docs.mjs';
-import { esc, fin, int, chip, fmtTime, goAttrs } from '../cells.mjs';
-import { subMore } from '../subviews.mjs';
-import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf } from '../docparts.mjs';
+import { esc, fin, int, chip, fmtTime, goAttrs, filterChips } from '../cells.mjs';
+import { subMore, subviewPage } from '../subviews.mjs';
+import { findingsByLine, fileLines, lineUnits, unitSource, PARSED, expandAges, litOf, DOCS_SUBS, RULE_SHOW, showRules } from '../docparts.mjs';
 import { tk, INS_LOAD, INS_CHIP, memGauge } from './context.mjs';
 import { SEV_CHIP, baseName } from '../cards.mjs';
 
-// META-UX-BUILD S3 (REPORT s.2): Docs = the one reader. A side list of every file the agents read + the project's own docs, grouped by
-// who loads it (docparts.mjs; each group capped, "show more"); the Memory group is headed by its gauge. The open file is its own part:
-// Rendered (each paragraph with its age badge and its findings beside it) or Source (each finding beside its line). A wide screen shows
-// list + reader; a phone shows the list, a tap opens the reader with Back (index.html: the file is in the URL, &doc=).
+// META-UX-BUILD S3 (REPORT s.2): Docs = the one reader. doc-findings-view H3 (PLAN-HOMES s.3): one subviewPage, three views (&sub=):
+// Files = the side list of every file the agents read + the project's own docs as a tree by home (docparts.mjs; each group capped, "show
+// more"; in a folder: each folder once, its files one indent under it) and the open file Rendered or Source; Rules = every rule once
+// (part=rules); Guarantors = every check that backs a rule once (part=guarantors). The summary numbers sit once under the view switch.
+// A wide screen shows list + reader; a phone shows the list, a tap opens the reader with Back (index.html: the file is in the URL, &doc=).
+const NOT_MEASURED = 'not measured';
+function docsNumbers(s) {
+  if (!s) return [];
+  return [{ n: tk(s.every_run), label: 'tokens in every run' }, { n: int(s.rules), label: 'rules' }, { n: int(s.unchecked), label: 'rules with no guarantor', cls: s.unchecked ? 'warn' : '' },
+    { n: s.broken === null || s.broken === undefined ? NOT_MEASURED : int(s.broken), label: 'rules broken in 30 days' }];
+}
 export function docs(d, ctx) {
-  const now = ctx.now ?? Date.now(), sel = d.doc?.key ?? d.file;
+  const now = ctx.now ?? Date.now(), sub = DOCS_SUBS.some(([k]) => k === d.sub) ? d.sub : 'files';
   const wait = d.pending ? `<div class="small" id="docs-pending" style="margin:0 0 6px">${chip('run', 'refreshing')} <span class="mute">the first scan of the instruction files is running: they join this list when it lands</span></div>`
     : d.error ? `<div class="small" style="margin:0 0 6px">${chip('bad', 'scan failed')} <span class="mute">${esc(d.error)}</span></div>` : '';
-  const row = r => `<li><button class="docfile${r.key === sel ? ' sel' : ''}" id="docf-${esc(r.key)}" data-docfile="${esc(r.key)}" aria-current="${r.key === sel}" title="${esc(r.path)}"${r.exists ? '' : ' disabled'}>
-    <span class="dfname">${esc(r.name)}${r.note ? ` <span class="mute small">(${esc(r.note)})</span>` : ''}${r.linked === 0 ? ` ${chip('warn', 'in no index')}` : ''}${r.exists ? '' : ` ${chip('bad', 'missing')}`}</span>
-    ${r.findings ? `<span class="gchip" title="${esc(`${r.findings} finding${r.findings === 1 ? '' : 's'} on this file`)}">${chip('warn', `${int(r.findings)} finding${r.findings === 1 ? '' : 's'}`)}</span>` : ''}<span class="mute small dftk">${r.tokens === null || r.tokens === undefined ? '' : tk(r.tokens)}</span></button></li>`;
+  const body = sub === 'rules' ? docsRules(d, ctx.docShow) : sub === 'guarantors' ? docsGuarantors(d) : docsFiles(d, { ...ctx, now });
+  return subviewPage('docs', { title: 'Docs', lead: wait, numbers: docsNumbers(d.summary), views: DOCS_SUBS.map(([k, label]) => [k, label, k === 'files' ? d.files : k === 'rules' ? d.summary?.rules : undefined]), active: sub, body });
+}
+// Files: the tree by home - a group per home, an in-a-folder file under its folder's line (one indent level); a row shows tokens, age, its
+// rules and its findings; a note its index line's "when"
+const AGE_WORD = a => (a === null || a === undefined ? '' : a < 7 ? 'under 7 d' : a < 30 ? '7-30 d' : 'over 30 d');
+function docsFiles(d, ctx) {
+  const sel = d.doc?.key ?? d.file;
+  const row = r => `<li${r.folder ? ' class="dind"' : ''}><button class="docfile${r.key === sel ? ' sel' : ''}" id="docf-${esc(r.key)}" data-docfile="${esc(r.key)}" aria-current="${r.key === sel}" title="${esc(r.path)}"${r.exists ? '' : ' disabled'}>
+    <span class="dfname">${esc(r.name)}${r.note ? ` <span class="mute small">(${esc(r.note)})</span>` : ''}${r.linked === 0 ? ` ${chip('warn', 'in no index')}` : ''}${r.exists ? '' : ` ${chip('bad', 'missing')}`}${r.when ? `<span class="small mute dfwhen">when: ${esc(r.when)}</span>` : ''}</span>
+    ${r.rules ? `<span class="mute small dfrules">${int(r.rules)} rule${r.rules === 1 ? '' : 's'}</span>` : ''}${r.findings ? `<span class="gchip" title="${esc(`${r.findings} finding${r.findings === 1 ? '' : 's'} on this file`)}">${chip('warn', `${int(r.findings)} finding${r.findings === 1 ? '' : 's'}`)}</span>` : ''}<span class="mute small dftk"${r.age_days === null || r.age_days === undefined ? '' : ` title="${esc(`changed ${r.age_days} d ago`)}"`}>${r.tokens === null || r.tokens === undefined ? '' : tk(r.tokens)}${AGE_WORD(r.age_days) ? ` · ${AGE_WORD(r.age_days)}` : ''}</span></button></li>`;
+  const rows = g => g.rows.map((r, i) => `${r.folder && r.folder !== g.rows[i - 1]?.folder ? `<li class="docfold small mono">${esc(r.folder)}/</li>` : ''}${row(r)}`).join('');
   const grp = g => `<div class="docgrp" id="docs-g-${esc(g.id)}"><h4 class="small"><span>${esc(g.label)}</span><span class="mute">${int(g.n)}</span></h4>${g.id === 'memory' && d.memory ? memGauge(d.memory, 'docs-memory') : ''}
-    <ul>${g.rows.map(row).join('')}</ul>${subMore(g.rows.length, g.n)}</div>`;
+    <ul>${rows(g)}</ul>${subMore(g.rows.length, g.n)}</div>`;
   const list = `<div class="card doclist" id="docs-list" role="navigation" aria-label="Files">${(d.groups || []).map(grp).join('') || '<p class="small mute">no files yet</p>'}</div>`;
-  const reader = !d.file ? '<p class="small mute" id="docs-none">Pick a file on the left.</p>' : d.parts_loading ? `<p class="small mute" id="docs-loading">${chip('idle', 'loading')} the file ...</p>` : d.doc ? docReader(d.doc, { ...ctx, now }, d) : '';
-  return `<div class="dochead"><b>Docs</b> <span class="small mute">every file the agents read, and the project's own docs · ${int(d.files ?? 0)} files · rendered · findings beside the text</span></div>${wait}
+  const reader = !d.file ? '<p class="small mute" id="docs-none">Pick a file on the left.</p>' : d.parts_loading ? `<p class="small mute" id="docs-loading">${chip('idle', 'loading')} the file ...</p>` : d.doc ? docReader(d.doc, ctx, d) : '';
+  return `<div class="small mute" id="docs-files-lead">every file the agents read, and the project's own docs · ${int(d.files ?? 0)} files · by home: every run, in a folder, on demand, then the rest</div>
    <div class="docsplit${d.picked ? ' picked' : ''}" id="docs-split">${list}<section class="docread" id="docs-reader">${reader}</section></div>`;
+}
+// Rules: every rule once (docparts rulesPart; broken first, then unchecked, then most tokens per day). Its home is a chip that opens the
+// reader at the line (the Files view, &doc= + &line=: the line drawn in focus); delivery in words; its guarantor or none (DEC-b-303: an
+// unregistered rule is unchecked, its found enforcement shown as found, not registered). At 390 px the table is stacked rows (context.css).
+const SHOW_EMPTY = { unchecked: 'every rule has a guarantor that is on', broken: 'not measured: the breaks join (H5) is not built yet', costly: 'no rule costs tokens per day yet (no file loads measured)', cold: 'no rule sits in a cold section' };
+function guarCell(r) {
+  if (r.g) return `${chip(r.g.on ? 'ok' : 'warn', `${r.g.kind} · ${r.g.on ? 'on' : 'off'}`)}${r.g.ids.length ? ` <span class="small mono">${esc(r.g.ids.join(', '))}</span>` : ''}`;
+  return `${chip('warn', 'none')}${r.found ? ` <span class="small mute" title="the scan finds it; no register row names it">found, not registered: ${esc(r.found)}</span>` : ''}`;
+}
+const homeChip = r => (r.home.key ? `<button class="lnk dhome" ${goAttrs({ tab: 'docs', ins: r.home.key, line: r.home.line })} title="open it in the reader at its line">${chip('idle', `${r.home.name}${r.home.line ? `:${r.home.line}` : ''}`)}</button>`
+  : chip('idle', r.home.name || 'no home'));
+const ruleTr = r => `<tr class="drule" id="drule-${esc(r.id)}"><td class="drtext"><span class="small mono mute">${esc(r.id)}</span> ${esc(r.text)}${r.said ? ` ${chip('bad', `said again ${r.said}x`)}` : ''}${r.homes > 1 ? ` ${chip('warn', `in ${r.homes} places`)}` : ''}${r.cold ? ` ${chip('warn', 'cold')}` : ''}</td>
+  <td data-k="home">${homeChip(r)}</td><td class="small" data-k="delivered">${esc(r.deliver)}</td><td data-k="guarantor">${guarCell(r)}</td>
+  <td class="small mute" data-k="breaks 30 d">${r.breaks === null || r.breaks === undefined ? NOT_MEASURED : int(r.breaks)}</td><td class="num" data-k="tokens / day">${r.tokens_day === null || r.tokens_day === undefined ? '-' : tk(r.tokens_day)}</td></tr>`;
+function docsRules(d, want) {
+  const P = d.rules;
+  if (!P) return `<p class="small mute" id="docs-rules-none">${d.pending ? 'the first scan is running: the rules come with it' : 'The rule ledger is not scanned yet.'}</p>`;
+  const show = RULE_SHOW.some(([k]) => k === want) ? want : 'all', xs = showRules(P.rules, show);
+  const chips = filterChips('Show rules', RULE_SHOW.map(([k, w]) => ({ act: 'docs-show', data: { show: k }, text: w, n: P.counts[k] ?? undefined, on: k === show, title: P.counts[k] === null ? NOT_MEASURED : undefined })));
+  return `<div class="filters" id="docs-rule-show">${chips}</div>
+   <div class="tablecard" id="docs-rules"><h3>Rules <span class="mute small">every rule once · its home opens the reader at its line · ${show === 'all' ? `${int(P.n)} rules` : `${int(xs.length)} ${esc(RULE_SHOW.find(([k]) => k === show)[1])}`}</span></h3>
+   ${xs.length ? `<div class="inswrap"><table class="instab drules" id="docs-rules-table"><thead><tr><th>rule</th><th>home</th><th>delivered</th><th>guarantor</th><th>breaks 30 d</th><th>tokens / day</th></tr></thead><tbody>${xs.map(ruleTr).join('')}</tbody></table></div>`
+    : `<p class="small mute" style="padding:0 12px" id="docs-rules-empty">${esc(SHOW_EMPTY[show] ?? 'no rule')}</p>`}
+   ${P.n > P.rules.length ? `<p class="small mute" style="padding:0 12px">showing ${int(P.rules.length)} of ${int(P.n)} rules</p>` : ''}</div>`;
+}
+// Guarantors: every check that backs a rule, once - what it stops, who it binds, on / off, the rules it backs; blocked, "would have" and
+// last fired wait for their record (not measured). A check no rule explains is a row with that mark.
+function docsGuarantors(d) {
+  const G = d.guarantors;
+  if (!G) return `<p class="small mute" id="docs-guar-none">${d.pending ? 'the first scan is running: the guarantors come with it' : 'The rule ledger is not scanned yet.'}</p>`;
+  const tr = g => `<tr class="dguar" id="dguar-${esc(`${g.kind}-${g.id}`)}"><td><b>${esc(g.kind)}</b> <span class="mono small">${esc(g.id)}</span>${g.unexplained ? ` ${chip('warn', 'no rule explains it')}` : ''}${g.gone ? ` ${chip('bad', 'gone')}` : ''}</td>
+    <td class="small" data-k="stops">${esc(g.what)}</td><td class="small" data-k="binds">${esc(g.binds)}</td><td data-k="state">${chip(g.on ? 'ok' : 'idle', g.on ? 'on' : 'off')}</td>
+    <td class="small" data-k="backs">${g.n ? `<b>${int(g.n)}</b> ${esc(g.rules.join(', '))}${g.n > g.rules.length ? ' ...' : ''}` : '<span class="mute">none</span>'}</td><td class="small mute" data-k="blocked / would have">${NOT_MEASURED}</td><td class="small mute" data-k="last fired">${NOT_MEASURED}</td></tr>`;
+  return `<div class="tablecard" id="docs-guarantors"><h3>Guarantors <span class="mute small">every check that backs a rule, once · ${int(G.length)} checks</span></h3>
+   ${G.length ? `<div class="inswrap"><table class="instab drules" id="docs-guar-table"><thead><tr><th>check</th><th>stops</th><th>binds</th><th>state</th><th>rules it backs</th><th>blocked / would have, 30 d</th><th>last fired</th></tr></thead><tbody>${G.map(tr).join('')}</tbody></table></div>`
+    : '<p class="small mute" style="padding:0 12px">no register row names a guarantor yet</p>'}</div>`;
 }
 
 // META-TEND P5 (REPORT 5.3 view 4): per file - a strip of its paragraphs (width = tokens) coloured by age, with read and cite marks.
@@ -144,7 +196,8 @@ function sideCol(lined, by, contents) {
 function loadChip(f) {
   if (!f.load) return '';
   const c = chip(INS_CHIP[f.load] ?? 'idle', f.load === 'role' ? `role ${f.role}` : INS_LOAD[f.load] ?? f.load);
-  return f.class_from === 'measured' ? ` <span id="doc-class" title="${esc(`from the load record: in turn 1 of ${f.turn1?.loaded ?? 0} of ${f.turn1?.runs ?? 0} runs`)}">${c}</span>` : ` ${c}`;
+  const share = `${f.turn1?.loaded ?? 0} of ${f.turn1?.runs ?? 0} runs`;   // H3: an in-a-folder file's share is worded as its home
+  return f.class_from === 'measured' ? ` <span id="doc-class" title="${esc(f.load === 'on-read' ? `in a folder: ${share} (the load record, turn 1)` : `from the load record: in turn 1 of ${share}`)}">${c}</span>` : ` ${c}`;
 }
 // the head line's load figures: loads and tokens per day - measured (context-breakdown's load record: turn 1 of the window's runs) or,
 // for a file the record cannot see (a check-in's rules, a role file), its load class x the sessions of the last 7 days
@@ -178,7 +231,7 @@ function docReader(f, ctx, d = {}) {
   const on = v => (v === 'src') === !!d.src;
   const btn = (v, label) => `<button data-act="doc-view" data-view="${v}" aria-pressed="${on(v)}" class="${on(v) ? 'strong' : ''}">${label}</button>`;
   const lined = findings.filter(x => !whole.includes(x)).sort((a, b) => sevRank(a) - sevRank(b));
-  return `<div class="dochd" id="docs-head"><button class="docback" data-act="doc-back">&larr; Back</button> <b class="dfname">${esc(f.name ?? f.tab)}</b>${load}
+  return `<div class="dochd" id="doc-head"><button class="docback" data-act="doc-back">&larr; Back</button> <b class="dfname">${esc(f.name ?? f.tab)}</b>${load}
     <span class="small mute">${f.tokens ? `${tk(f.tokens)} tokens · ` : ''}${int(f.lines ?? lines.length)} lines${loadFacts(f)}${f.changed ? ` · changed ${esc(fmtTime(f.changed, ctx.now))}` : ''} · <span class="inspath">${esc(f.path)}</span></span>${curateBtn(f, lang)}</div>
    <div class="filters" id="docs-mode">${btn('md', 'Rendered')}${btn('src', 'Source')}<span class="small mute">${findings.length ? `${int(findings.length)} finding${findings.length === 1 ? '' : 's'}: hover one to light its lines, tap its name to pin it` : 'no findings on this file'}</span></div>
    ${pf ? pinBar(pf, by, L) : ''}${insStrip(f)}${whole.length ? `<div class="card small" id="doc-file-findings"><b>About the whole file</b>${whole.map(docFind(by)).join('')}</div>` : ''}
