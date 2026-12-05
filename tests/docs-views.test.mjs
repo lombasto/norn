@@ -90,7 +90,7 @@ test('Rules: every rule once (retired left out), capped at 300 with the full cou
 
 test('DEC-b-303: an unregistered rule has no guarantor - it is unchecked; what the scan finds is "found, not registered"', () => {
   const P = rulesPart(scan(10)), r7 = P.rules.find(r => r.id === 'R-00000007');
-  assert.equal(r7.g, null); assert.equal(r7.found, 'test tests/rule-7.test.mjs');
+  assert.equal(r7.g, undefined, 'no guarantor'); assert.equal(r7.found, 'test tests/rule-7.test.mjs');
   assert.ok(showRules(P.rules, 'unchecked').includes(r7));
   const html = renderTab('docs', { ...docsList({ v: scan(10) }), sub: 'rules', rules: P }, {});
   assert.match(html, /id="drule-R-00000007">[^]*?chip[^"]*">none<\/span> <span[^>]*>found, not registered: test tests\/rule-7\.test\.mjs/);
