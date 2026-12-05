@@ -1,0 +1,598 @@
+// `norn instructions|audit|critique|fix|guard|models|context|size|cv|usage|tokens|speed` command handlers.
+import fs from 'node:fs';
+import path from 'node:path';
+import { record, loadState, RecordError, RUN_ID_RE } from '../../lib/records.mjs';
+import { NID } from '../../lib/nid.mjs';
+import { storedFindings } from '../../lib/advisory.mjs';
+import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
+import { measuredStanding, instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../../lib/instructions.mjs';
+import { auditScope, auditPrompt, auditStamp, writeStamp, auditsDir, auditsView, AUDIT_MODEL, AUDIT_EFFORT } from '../../lib/audit.mjs';
+import { FIX_LANE, fixBatch, fixPlan, fixerBrief, fixerPrompt, fixerDir, findingsFile, readRunBrief, fixerSigs, sigsFile } from '../../lib/fixer.mjs';
+import { openCards } from '../../lib/rules.mjs';
+import os from 'node:os';
+import { critiqueSkip, critiqueFiles, critiquePrompt, classExecutor } from '../../lib/critique.mjs';
+import { startRun, RunRefused, RunError, duplicateOf, readCpu, cpuLogFile } from '../../lib/runs.mjs';
+import { profileOf, launchSig, memoryOf, PROFILE_ROLES } from '../../lib/launchpolicy.mjs';
+import { setupOf, keepUsed, setupLines, setupDecision } from '../../lib/ctxsetup.mjs';
+import { insViewFile } from '../../lib/ctxitems.mjs';
+import { loadCatalogue, refreshCatalogue, sourceLines, catalogueFile } from '../../lib/models.mjs';
+import { atomicWrite, withDefaults } from '../../lib/policy.mjs';
+import { cvPart, renderWindow, CV_BY } from '../../lib/cv.mjs';
+import { TOKEN_METHOD, TOKEN_WEIGHTS, TOKENS_V } from '../../lib/tokens.mjs';
+import { guardScan, guardWatch, openGuards, formatGuard, contextSources, fileReads, GUARD_ACTIONS, SOURCES_METHOD, FILES_METHOD, M as mTok } from '../../lib/guard.mjs';
+import { runTranscript, transcriptTrace, contextProbe, probeTable, probeFile } from '../../lib/standing.mjs';
+import { sessionTranscripts } from '../../lib/readev.mjs';
+import { turnsOf, checkOf, refit, CHECK } from '../../lib/tokencheck.mjs';
+import { stageSizes, verdict, sizingThresholds } from '../../lib/sizing.mjs';
+import { usageWeek, formatUsageWeek, fileLine } from '../../lib/usageweek.mjs';
+import { speedReport, formatSpeed } from '../../lib/speed.mjs';
+import { fail } from '../../lib/clierr.mjs';
+import { shapeUsage, readJsonFile, pickProject, where, machineOf, projectsDirOf, cvOf, readPrice, handoffOf } from './shared.mjs';
+import { runSpec } from './run.mjs';
+
+// ---------- META-INSTRUCTIONS R1: norn instructions - every file that steers the agents, its load, ~tokens, cost today, hints ----------
+export const INS_USAGE = 'norn instructions [--json] | suggest [--json] | confirm <file>#<anchor | L<line>> [--why "..."] [--as role] | apply <S-id> [--dry-run] [--as role]'
+  + '    [--project F | --state D] [--machine F]    (the list and suggest are read-only; confirm writes a record, never the file; apply = the owner\'s tap)'
+  + '    (the list shows turn 1 beside start-up = turn 1 + the mandatory reads; suggest lists dropped-but-used rows first: a profile drops what runs called)';
+
+export function instructionsCmd(argv, env, out, err) {
+  try {
+    const flags = {}, pos = [];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json' || a === '--dry-run') { flags[a.slice(2)] = true; continue; }
+      if (!a.startsWith('--')) { pos.push(a); continue; }
+      if (!['--project', '--state', '--machine', '--why', '--as'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    const [verb, arg, extra] = pos;
+    if (verb && !['suggest', 'confirm', 'apply'].includes(verb)) throw new RunError(`unexpected ${verb}`);
+    if (extra || (verb === 'suggest' && arg) || ((verb === 'confirm' || verb === 'apply') && !arg)) throw new RunError(verb === 'suggest' || extra ? `unexpected ${extra || arg}` : `norn instructions ${verb} needs ${verb === 'confirm' ? '<file>#<anchor>' : '<S-id>'}`);
+    const { project, state } = where(flags, env);
+    if (!project) throw new RunError('norn instructions needs --project (the files come from project.json)');
+    const role = flags.as || env.META_ROLE || 'owner';
+    if (verb === 'confirm') {
+      const at = arg.lastIndexOf('#');
+      if (at < 1) throw new RunError('confirm needs <file>#<anchor> (p<8 hex>, or L<line>)');
+      const file = path.resolve(arg.slice(0, at)), anchor = arg.slice(at + 1), text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+      if (text == null) throw new RunError(`${file} does not exist`);
+      const ps = paragraphs(text, null), ln = anchor.match(/^L(\d+)$/)?.[1];
+      const p = ln ? ps.find(x => x.line <= Number(ln) && Number(ln) <= x.end) : ps.find(x => x.anchor === anchor);
+      if (!p) throw new RunError(`no paragraph ${anchor} in ${file}`);
+      const ev = record(state, { kind: 'confirm', ev: 'create', by: role, data: { file: file.replace(/\\/g, '/'), anchor: p.anchor, line: p.line, head: p.head, ...(flags.why ? { why: flags.why } : {}) } });
+      out(`${ev.id} confirmed ${file.replace(/\\/g, '/')}#${p.anchor} (line ${p.line}): "${p.head.slice(0, 60)}" - its age restarts today`);
+      return 0;
+    }
+    const mf = flags.machine || path.join(metaRoot(env), 'local', 'machine.json');
+    const machine = fs.existsSync(mf) ? loadMachine(mf, { meta: metaRoot(env) }) : null;
+    const v = instructionsView({ ...project, state }, { machine, home: machine?.home || (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir() });
+    if (verb === 'apply') {
+      let r;
+      try { r = applySuggestion(v, arg, { role, dryRun: !!flags['dry-run'] }); } catch (e) { throw new RunError(e.message); }
+      out(`${r.applied ? 'applied' : 'dry run'}: ${r.id} - ${r.removed} line(s) removed from ${r.path}`);
+      return 0;
+    }
+    if (verb === 'suggest') { out(flags.json ? JSON.stringify({ project: v.project, day: v.day, measured: v.measured, stale_days: v.stale_days, suggest: v.suggest }, null, 1) : formatSuggest(v)); return 0; }
+    out(flags.json ? JSON.stringify(v, null, 1) : formatInstructions(v));
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError) return fail(err, e.message, shapeUsage(e, INS_USAGE));
+    throw e;
+  }
+}
+
+// ---------- META-DOD 3: norn critique --run RUN-n (the plan review; the supervisor calls it when a planning run ends DONE) ----------
+const CRITIQUE_USAGE = 'norn critique --run RUN-n --project <name | project.json> [--state D] [--locks D] [--machine F] [--budget F] [--no-tick]    (queues ONE read-only review of the plan run\'s NOTES on the policy review executor, per policy.dod.critique)';
+
+export function critiqueCmd(argv, env, out, err) {
+  try {
+    const flags = {};
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--no-tick') { flags['no-tick'] = true; continue; }
+      if (!['--run', '--project', '--state', '--locks', '--machine', '--budget'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    if (!flags.run) throw new RunError('--run RUN-n is required (the plan run)');
+    const w = where(flags, env), { project, state } = w;
+    if (!project) throw new RunError('norn critique needs --project (the policy and the review executor come from project.json)');
+    const items = loadState(state).items, it = items[flags.run], skip = critiqueSkip(it, items, project.policy);
+    if (skip) { out(`SKIPPED ${flags.run}: ${skip}`); return 0; }
+    const plan = String(it.data.notes).replace(/\\/g, '/'), files = critiqueFiles(plan), pick = classExecutor(project, 'review');
+    fs.writeFileSync(files.brief, critiquePrompt({ plan, brief: it.data.brief, filter: project.policy?.dod?.critique_filter, findings: files.findings }));
+    const o = runSpec({ executor: pick.executor, agent: pick.agent, model: pick.model, effort: pick.effort, class: 'review', lane: it.data.lane, stage: 'REVIEW',
+      brief: files.brief, worktree: it.data.worktree, notes: files.findings, machine: flags.machine, budget: flags.budget, 'no-tick': flags['no-tick'], as: 'launcher' }, env, w);
+    const r = startRun({ ...o, readonly: true, critique: { of: it.id, plan }, queue: true });
+    out(`${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} review of ${it.id} (${plan}): ${o.executor}${o.agent ? ' ' + o.agent : ''} ${o.model ?? '-'} ${o.effort ?? '-'}, read-only; findings -> ${files.findings}`);
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) return fail(err, e.message, shapeUsage(e, CRITIQUE_USAGE));
+    throw e;
+  }
+}
+
+// ---------- META-TEND P5: norn audit start | list (the vendor prompt audit as a read-only run of kind audit) ----------
+export const AUDIT_USAGE = 'norn audit start [--queue] | list [--json]    --project <name | project.json> [--state D] [--machine F] [--budget F]    (start = a read-only claude run of `/doctor prompt-audit <the project steering files>`; its report + diff become hunk cards; nothing is edited)';
+
+export function auditCmd(argv, env, out, err) {
+  try {
+    const flags = {}, pos = [];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json' || a === '--queue') { flags[a.slice(2)] = true; continue; }
+      if (!a.startsWith('--')) { pos.push(a); continue; }
+      if (!['--project', '--state', '--machine', '--budget', '--as'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    const [verb, extra] = pos;
+    if (!['start', 'list'].includes(verb) || extra) throw new RunError(verb ? `unexpected ${extra || verb}` : 'start or list');
+    const w = where(flags, env), { project, state } = w;
+    if (!project) throw new RunError('norn audit needs --project (the steering files come from project.json)');
+    const mf = flags.machine || path.join(metaRoot(env), 'local', 'machine.json');
+    const machine = fs.existsSync(mf) ? loadMachine(mf, { meta: metaRoot(env) }) : null;
+    const p = { ...project, state }, home = machine?.home || (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir();
+    const rows = discover(p, { home, machine });
+    if (verb === 'list') {
+      const items = loadState(state).items, v = auditsView(p, items, { rows, cards: openCards(state, items), machine });
+      if (flags.json) { out(JSON.stringify(v, null, 1)); return 0; }
+      out(`${v.rule.mode}: ${v.rule.why}`);
+      for (const t of v.triggers) out(`trigger ${t.key}: ${t.why}`);
+      for (const a of v.runs) out(`${a.id} ${a.created.slice(0, 16)} ${a.state}${a.outcome ? ' ' + a.outcome : ''}: ${a.accepted + a.declined + a.open} hunks (${a.accepted} accepted, ${a.declined} declined, ${a.open} open)`);
+      if (!v.runs.length) out('no audit has run yet: ' + v.command);
+      return 0;
+    }
+    const scope = auditScope(rows, p);
+    if (!scope.length) throw new RunError(`${project.name}: no steering files in scope (the repo, the project folder, the memory)`);
+    fs.mkdirSync(auditsDir(state), { recursive: true });
+    const notes = path.join(auditsDir(state), `audit-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '')}.md`);
+    const brief = notes.replace(/\.md$/, '.brief.md');   // the record of what ran (the model gets the prompt itself, never this file)
+    fs.writeFileSync(brief, `# Audit of ${project.name} (read-only, the vendor prompt audit)\n\nprompt: ${auditPrompt(scope)}\n\nscope (${scope.length} files):\n${scope.map(f => `- ${f}`).join('\n')}\n`);
+    const o = runSpec({ executor: 'claude', lane: 'audit', stage: 'audit', brief, worktree: project.root, notes, model: AUDIT_MODEL, effort: AUDIT_EFFORT, machine: flags.machine, budget: flags.budget, as: flags.as }, env, w);
+    const r = startRun({ ...o, kind: 'audit', readonly: true, promptText: auditPrompt(scope), ...(flags.queue ? { queue: true } : {}) });
+    writeStamp(state, { ...auditStamp(p, rows, { machine, run: r.run }), scope });
+    out(`${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} audit of ${project.name}: ${scope.length} steering files, read-only, ${AUDIT_MODEL} ${AUDIT_EFFORT}; report -> ${notes.replace(/\\/g, '/')}`);
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) return fail(err, e.message, shapeUsage(e, AUDIT_USAGE));
+    throw e;
+  }
+}
+
+// ---------- META-UX-BUILD S7: norn fix start DIR-n (the fixer run of a Fix all directive; the tick starts it by code) ----------
+const FIX_USAGE = 'norn fix start DIR-n [--queue] [--json] [--project F | --state D] [--machine F] [--budget F] [--as role]   (the tick runs it for every active Fix all directive: a check-in never reads the ids)';
+
+export function fixCmd(argv, env, out, err) {
+  try {
+    const flags = {}, pos = [];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json' || a === '--queue') { flags[a.slice(2)] = true; continue; }
+      if (!a.startsWith('--')) { pos.push(a); continue; }
+      if (!['--project', '--state', '--machine', '--budget', '--as'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    const [verb, id, extra] = pos;
+    if (verb !== 'start' || !id || extra) throw new RunError('start DIR-n');
+    const w = where(flags, env), { project, state } = w;
+    if (!project) throw new RunError('norn fix needs --project (the files the findings name are in its repo)');
+    const items = loadState(state).items, d = items[id];
+    if (!d || d.kind !== 'directive' || !d.data?.fixall) throw new RunError(`${id} is not a Fix all directive`);
+    const batch = fixBatch(withDefaults({ policy: project.policy }).policy), pick = classExecutor(project, 'docs');   // the project policy (Settings): the docs route the dash names
+    const plan = fixPlan(d, items, { batch, readBrief: readRunBrief });
+    if (!plan.next) { out(`${id}: nothing to start (${plan.live ? `fixer run ${plan.live} is ${items[plan.live]?.state}` : d.state !== 'active' ? `the directive is ${d.state}` : plan.left.length ? `${plan.left.length} left: the tap approved ${plan.approved} run(s), all ran` : 'every finding taken'})`); return 0; }
+    const ff = findingsFile(state, id);
+    if (!fs.existsSync(ff)) throw new RunError(`${id}: no findings file yet (${ff.replace(/\\/g, '/')}): the dashboard writes it when it draws the guard view`);
+    const kept = new Map(storedFindings(readJsonFile(ff).rows, path.basename(ff)).map(r => [r.id, r])), rows = plan.next.map(x => kept.get(x)).filter(Boolean);
+    if (!rows.length) throw new RunError(`${id}: none of the next batch's ids is in ${path.basename(ff)}`);
+    const dec = items[d.data.fixall], stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
+    const notes = path.join(fixerDir(state), `${id}-${stamp}.md`), brief = notes.replace(/\.md$/, '.brief.md');
+    const text = fixerBrief({ project: project.name, dir: id, dec: dec?.id ?? d.data.fixall, rows, picks: dec?.data?.picks || [], root: project.root });
+    // another directive's fixer holds the lane: refuse before the brief is written (a refused start left an orphan brief per tick)
+    const hold = duplicateOf({ state, lane: FIX_LANE, stage: 'fixer', kind: 'audit' });
+    if (hold) throw new RunRefused(`${id}: fixer ${hold.id} is ${hold.state} (one fixer run at a time): this one starts after it`, 3);
+    fs.mkdirSync(fixerDir(state), { recursive: true });
+    fs.writeFileSync(brief, text);
+    fs.writeFileSync(sigsFile(brief), JSON.stringify(fixerSigs(rows)));   // each finding's fingerprint as briefed: a decline holds while it matches (fixDeclines)
+    const o = runSpec({ executor: pick.executor, agent: pick.agent, model: pick.model, effort: pick.effort, lane: FIX_LANE, stage: 'fixer', class: 'docs', brief, worktree: project.root, notes, machine: flags.machine, budget: flags.budget, as: flags.as }, env, w);
+    const r = startRun({ ...o, kind: 'audit', readonly: true, promptText: fixerPrompt(brief), ...(flags.queue ? { queue: true } : {}) });
+    const msg = { run: r.run, queued: !!r.queued, directive: id, batch: rows.length, left: plan.left.length - rows.length, brief: brief.replace(/\\/g, '/') };
+    out(flags.json ? JSON.stringify(msg) : `${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} fixer of ${id}: ${rows.length} finding(s), read-only, docs class (${[o.executor, o.agent, o.model, o.effort].filter(Boolean).join(' ')}); ${msg.left} left after it; answer -> ${notes.replace(/\\/g, '/')}`);
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) return fail(err, e.message, shapeUsage(e, FIX_USAGE));
+    throw e;
+  }
+}
+
+// ---------- META-GTP-MAIL: norn mail send | check [--inject] | ack | list (agent mail; engine/lib/mail.mjs) ----------
+// ---------- META-GTP-CV piece 2: norn cv (the worker track record per routing key; read-only but for views/CV.md via `norn rec views`) ----------
+// ---------- META-GUARD R1 item 2: norn usage - where the week's tokens went (per lane + stage, top 5 spenders, the context producers) ----------
+export const USAGE_USAGE = 'usage: norn usage [--week] [--json] [--sources] [--project project.json | --state D] [--machine F] [--budget F] [--now UTC]    (read-only; default the last 7 days to now, --week = the plan week since the budget reset; --sources reads every run\'s transcript for its context producers and the files it read)';
+
+export function usageCmd(argv, env, out, err) {
+  try {
+    const flags = {};
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (['--week', '--json', '--sources'].includes(a)) { flags[a.slice(2)] = true; continue; }
+      if (!['--project', '--state', '--machine', '--budget', '--now'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    const m = machineOf(flags, env);
+    let targets;
+    if (flags.project || flags.state) { const { project, state } = where(flags, env); targets = [{ project, state }]; }
+    else if (m.machine?.projects?.length) targets = m.machine.projects.map(p => { const project = loadProject(p.config, { meta: m.root }); return { project, state: project.state }; });
+    else { const { project, state } = where(flags, env); targets = [{ project, state }]; }
+    const now = flags.now ? Date.parse(flags.now) : Date.now();   // the caller's clock (tests pin it)
+    if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
+    const B = withDefaults(m.budget || {});
+    const u = usageWeek(targets.map(t => cvPart(t.project || {}, { state: t.state })), { now, week: !!flags.week, resetAt: B.reset, usdPerPct: B.usd_per_pct ?? null,
+      projectsDir: projectsDirOf(m.machine, env), codexDir: path.join(env.USERPROFILE || env.HOME || '', '.codex', 'sessions'), sources: !!flags.sources, lean: true });
+    out(flags.json ? JSON.stringify(u, null, 1) : formatUsageWeek(u));
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, USAGE_USAGE);
+    throw e;
+  }
+}
+
+// ---------- code-tokens S6: norn tokens check - the counter against the counts in the runs' transcripts (a report: exit 0, writes nothing) ----------
+const TOKENS_USAGE = 'usage: norn tokens check [--project P | --state D] [--days N] [--json] [--machine F] [--now UTC]    (read-only; default the last 14 days)';
+
+const pctS = v => (v === null ? '-' : (v * 100).toFixed(1) + ' %'), pctT = v => (v === null ? '-' : (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + ' %');
+
+export function tokensCmd(argv, env, out, err) {
+  try {
+    const flags = {};
+    if (argv[0] !== 'check') throw new RunError(argv[0] ? `unexpected ${argv[0]}` : 'tokens needs check');
+    for (let i = 1; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json') { flags.json = true; continue; }
+      if (!['--project', '--state', '--days', '--machine', '--now'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    const days = flags.days === undefined ? 14 : Number(flags.days);
+    if (!(days > 0)) throw new RunError(`--days ${flags.days}: want a number > 0`);
+    const now = flags.now ? Date.parse(flags.now) : Date.now();
+    if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
+    const { state } = where(flags, env), m = machineOf(flags, env);
+    const files = sessionTranscripts(state, loadState(state).items, { projectsDir: projectsDirOf(m.machine, env), now, days });
+    const turns = files.flatMap(turnsOf), c = checkOf(turns), w = c.verdict === 'drift' ? refit(turns) : null;
+    if (flags.json) { out(JSON.stringify({ days, transcripts: files.length, ...c, refit: w, weights: TOKEN_WEIGHTS, version: TOKENS_V }, null, 1)); return 0; }
+    out(`${files.length} transcripts of the last ${days} days, ${turns.length} turns (counter ${TOKENS_V})`);
+    out(`${'model'.padEnd(26)} ${'turns'.padStart(6)} ${'total error'.padStart(12)} ${'median'.padStart(8)} ${'90th'.padStart(8)}`);
+    for (const [k, r] of [...Object.entries(c.models), ['all', c.all]])
+      out(`${k.padEnd(26)} ${String(r.turns).padStart(6)} ${pctT(r.total).padStart(12)} ${pctS(r.median).padStart(8)} ${pctS(r.p90).padStart(8)}${r.drift ? '  drift' : ''}`);
+    if (c.verdict === null) out(`the sample is too small for a verdict: ${turns.length} turns, ${CHECK.min_turns} wanted (try --days)`);
+    else if (c.verdict === 'hold') out(`the weights hold (total within ${CHECK.total_pct} %, median within ${CHECK.median_pct} %)`);
+    else {
+      out(`DRIFT: the counter is off beyond ${CHECK.total_pct} % in total or ${CHECK.median_pct} % per turn at the median`);
+      out('refit weights (now -> refit): ' + Object.keys(TOKEN_WEIGHTS).map(k => `${k} ${TOKEN_WEIGHTS[k]} -> ${w?.[k] === undefined ? '-' : w[k].toFixed(4)}`).join(', '));
+      out('Changing them is a code change to engine/lib/tokens.mjs, with a new TOKENS_V; this check writes nothing.');
+    }
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, TOKENS_USAGE);
+    throw e;
+  }
+}
+
+// ---------- worker-speed: norn speed - tok/s and the wall split of each ended worker run, by the number of workers running beside it ----------
+const SPEED_USAGE = 'usage: norn speed [--hours N] [--json] [--project project.json | --state D] [--machine F] [--now UTC]    (read-only; default the last 24 h; no --project / --state = every project in machine.json)';
+
+export function speedCmd(argv, env, out, err) {
+  try {
+    const flags = {};
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json') { flags.json = true; continue; }
+      if (!['--hours', '--project', '--state', '--machine', '--now'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    const hours = flags.hours === undefined ? 24 : Number(flags.hours);
+    if (!(hours > 0)) throw new RunError(`--hours ${flags.hours}: want a number > 0`);
+    const now = flags.now ? Date.parse(flags.now) : Date.now();
+    if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
+    const m = machineOf(flags, env);
+    let targets;
+    if (flags.project || flags.state) { const { project, state } = where(flags, env); targets = [{ project, state }]; }
+    else if (m.machine?.projects?.length) targets = m.machine.projects.map(p => { const project = loadProject(p.config, { meta: m.root }); return { project, state: project.state }; });
+    else { const { project, state } = where(flags, env); targets = [{ project, state }]; }
+    const parts = targets.map(t => ({ project: t.project?.name || path.basename(path.resolve(t.state)), items: Object.values(loadState(t.state).items) }));
+    const rep = speedReport(parts, { now, hours, projectsDir: projectsDirOf(m.machine, env), cpu: readCpu({ file: cpuLogFile(m.root), from: now - (hours + 48) * 3600000, to: now }) });
+    out(flags.json ? JSON.stringify(rep, null, 1) : formatSpeed(rep));
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, SPEED_USAGE);
+    throw e;
+  }
+}
+
+// ---------- META-GUARD R1: norn guard - the live usage guard (runaway / over the hand-off line / tool spam), alarms as GRD records ----------
+export const GUARD_USAGE = 'usage: norn guard [--json]    (read-only: every live run vs its peers + the open GRD alarms)\n'
+  + '       norn guard watch [--json]    (the tick runs it: raise a GRD record per new alarm, close those of ended runs)\n'
+  + '       norn guard rule GRD-n --action let-run|mail|stop --why W [--as role]    (the check-in ruling; Norn never kills a run by itself)\n'
+  + '       norn guard sources RUN-n [--json]    (a run\'s context growth by source: tool output by tool, its own text, injected text; the files it read most)\n'
+  + '       [--project project.json | --state D] [--machine F]';
+
+export function guardCmd(argv, env, out, err) {
+  try {
+    const flags = {}, pos = [];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json') { flags.json = true; continue; }
+      if (!a.startsWith('--')) { pos.push(a); continue; }
+      if (!['--project', '--state', '--machine', '--action', '--why', '--as'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    const [verb, arg, extra] = pos;
+    if (verb && !['watch', 'rule', 'sources'].includes(verb)) throw new RunError(`unexpected ${verb}`);
+    if (extra || (!verb || verb === 'watch') && arg) throw new RunError(`unexpected ${extra || arg}`);
+    const { project, state } = where(flags, env), p = project || {}, m = machineOf(flags, env), o = { projectsDir: projectsDirOf(m.machine, env) };
+    if (verb === 'rule') {
+      if (!new RegExp(`^${NID('GRD')}$`).test(arg || '')) throw new RunError('rule needs GRD-n');
+      if (!GUARD_ACTIONS.includes(flags.action)) throw new RunError(`--action must be ${GUARD_ACTIONS.join(' | ')}`);
+      if (!flags.why) throw new RunError('rule needs --why');
+      record(state, { kind: 'guard', ev: 'rule', id: arg, by: flags.as || env.META_ROLE || 'controller', data: { action: flags.action, why: flags.why } });
+      out(`${arg} ruled: ${flags.action}${flags.action === 'let-run' ? '' : flags.action === 'mail' ? ' (send it: NORN mail send --to RUN-n)' : ' (stop it: NORN stop RUN-n)'}`);
+      return 0;
+    }
+    if (verb === 'sources') {
+      const r = loadState(state).items[arg];
+      if (!r || r.kind !== 'run') throw new RunError(`no run ${arg}`);
+      const file = runTranscript(r, o), t = file ? transcriptTrace(file) : null, s = t ? contextSources(t) : null, files = t ? fileReads(t) : [];
+      if (!s) throw new RunError(`${arg}: no transcript found`);
+      const { ctx: _ctx, ...v } = s;
+      if (flags.json) { out(JSON.stringify({ run: arg, ...v, files_read: files, method: SOURCES_METHOD, files_method: FILES_METHOD }, null, 1)); return 0; }
+      const pc = x => (x === null ? '-' : Math.round(x * 100) + ' %');
+      out(`${arg}: ${s.turns} calls, cache reads ${mTok(s.cache_read)}; standing context ${mTok(s.standing.tokens)} = ${pc(s.standing.share)} of them`);
+      for (const x of s.sources) out(`- ${x.key.replace(/^tool:/, 'tool ')}: ~${mTok(x.tokens)} tokens -> ${mTok(x.reread)} cache reads (${pc(x.share)})`);
+      if (s.max) out(`largest tool result: ${s.max.tool} ~${mTok(s.max.tokens)} tokens (call ${s.max.at})`);
+      out(SOURCES_METHOD);
+      if (files.length) { out('files read most (the ten whose reads caused the most cache reads; --json: all):'); for (const z of files.slice(0, 10)) out(fileLine(z)); out(FILES_METHOD); }
+      return 0;
+    }
+    if (verb === 'watch') {
+      const r = guardWatch(state, p, { ...o, by: flags.as || env.META_ROLE || 'launcher' });
+      if (flags.json) { out(JSON.stringify({ raised: r.raised, closed: r.closed, scan: r.scan }, null, 1)); return 0; }
+      out(`guard: ${r.scan.runs.length} live run(s); raised ${r.raised.map(x => `${x.id} ${x.run} ${x.cls}`).join(', ') || 'none'}; closed ${r.closed.join(', ') || 'none'}`);
+      return 0;
+    }
+    const sc = guardScan(state, p, o), open = openGuards(state);
+    if (flags.json) out(JSON.stringify({ ...sc, open }, null, 1)); else out(formatGuard(sc, open));
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, GUARD_USAGE));
+    throw e;
+  }
+}
+
+// ---------- settings-models S4: norn models - the model catalogue of a state home (the live lists merged over the built-in list) ----------
+export const MODELS_USAGE = 'usage: norn models [--json] [--project P | --state D] [--machine F]    (the merged catalogue: per harness its source and the date of its list; per model offered yes / no / ? (not known))\n'
+  + '       norn models refresh [--project P | --state D] [--machine F]    (ask each harness CLI of this machine for the models its login is offered - no prompt, no plan usage - and write <state home>/model-catalogue.json; the tick does it once a day)';
+
+export function modelsCmd(argv, env, out, err) {
+  try {
+    const flags = {}, pos = [];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json') { flags.json = true; continue; }
+      if (!a.startsWith('--')) { pos.push(a); continue; }
+      if (!['--project', '--state', '--machine'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    if (pos.length > 1 || (pos.length && pos[0] !== 'refresh')) throw new RunError(`unexpected ${pos[pos.length - 1]}`);
+    const home = path.dirname(path.resolve(where(flags, env).state));
+    if (pos[0] === 'refresh') {
+      if (flags.json) throw new RunError('--json goes with the list (norn models --json)');
+      const r = refreshCatalogue(home, { machine: machineOf(flags, env).machine });
+      const lines = sourceLines(r);
+      for (const l of lines.length ? lines : ['no harness CLI on this machine (machine.json): the built-in list stands']) out(l);
+      out(`written ${fwd(catalogueFile(home))}`);
+      return Object.values(r.sources).some(s => !s.ok) ? 1 : 0;
+    }
+    const cat = loadCatalogue(home);
+    if (flags.json) { out(JSON.stringify(cat, null, 1)); return 0; }
+    const yn = v => (v === true ? 'yes' : v === false ? 'no' : '?');
+    for (const h of [...new Set(cat.models.map(m => m.harness))]) {
+      const s = cat.sources?.[h];
+      out(`${h}: ${s?.at ? `live list of ${s.at.slice(0, 16).replace('T', ' ')}Z (${s.how})` : `built-in list of ${cat.built_in}`}${s && !s.ok ? ` - last refresh failed: ${s.error}` : ''}`);
+      if (h === 'claude') out(`  aliases: ${Object.entries(cat.aliases?.claude || {}).map(([a, id]) => `${a} -> ${id}`).join(', ')}`);
+      for (const m of cat.models.filter(x => x.harness === h)) out(`  ${m.id.padEnd(28)} ${m.label.padEnd(16)} offered ${yn(m.offered)}${m.visibility === 'hide' ? ' (hidden)' : ''}${m.upgrade ? ` (upgrade: ${m.upgrade})` : ''}`);
+    }
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, MODELS_USAGE);
+    throw e;
+  }
+}
+
+// ---------- context-breakdown S4: norn context probe - the launch switches of PLAN 4.1 measured on this PC's Claude Code ----------
+const CONTEXT_USAGE = 'usage: norn context use | setup | probe\n'
+  + '       norn context use [--role R] [--project P] [--json]    (what each role called in the window; loaded, never called)\n'
+  + '       norn context setup --role R [--keep-used] [--dry] [--as WHO] [--project P] [--json]    (the review of the Context page\'s "Review the setup": '
+  + 'the change in words, the predicted turn 1 range, what has no switch; --keep-used: Keep what the runs used; without --dry a change is saved: '
+  + 'project.json policy.launch + a "context setup" decision)\n'
+  + '       norn context probe [--cwd D] [--exe F] [--project P | --state D] [--machine F] [--json]    (21 one-word Claude Code launches on Haiku, '
+  + 'no session kept, about $0.03: what each switch of the launch policy takes off turn 1 on this CLI version; writes <state home>/context-probe.json. '
+  + '--cwd: the folder the launches start in (default the project root, else this folder); --exe: the claude CLI (default machine.json claude.exe))';
+
+export function contextCmd(argv, env, out, err) {
+  try {
+    const flags = {}, pos = [];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (['--json', '--keep-used', '--dry'].includes(a)) { flags[a.slice(2)] = true; continue; }
+      if (!a.startsWith('--')) { pos.push(a); continue; }
+      if (!['--project', '--state', '--machine', '--exe', '--cwd', '--role', '--as'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    if (pos.length === 1 && pos[0] === 'use') return contextUse(flags, env, out);
+    if (pos.length === 1 && pos[0] === 'setup') return contextSetup(flags, env, out, err);
+    if (pos.length !== 1 || pos[0] !== 'probe') throw new RunError(pos.length ? `unexpected ${pos[pos.length - 1]}` : 'want: norn context probe | use | setup');
+    const w = where(flags, env), home = path.dirname(path.resolve(w.state)), { machine } = machineOf(flags, env);
+    const exe = flags.exe ? path.resolve(flags.exe) : machine?.claude?.exe;
+    if (!exe || !fs.existsSync(exe)) throw new RunError(`no Claude Code CLI to probe (${exe || 'machine.json names no claude.exe'}): pass --exe`);
+    const cwd = path.resolve(flags.cwd || w.project?.root || process.cwd()), emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'norn-probe-'));
+    try {
+      const r = contextProbe(home, { exe, cwd, emptyDir, claudeDir: machine?.claude?.config_dir });
+      if (flags.json) out(JSON.stringify(r, null, 1)); else { for (const l of probeTable(r)) out(l); out(`written ${fwd(probeFile(home))}`); }
+      return r.rows.some(x => !x.skipped && (x.exit || x.turn1 == null)) ? 1 : 0;
+    } finally { fs.rmSync(emptyDir, { recursive: true, force: true }); }
+  } catch (e) {
+    if (e instanceof RunError) return fail(err, e.message, CONTEXT_USAGE, 2);
+    throw e;
+  }
+}
+
+// context-breakdown S6 (PLAN 4.3): `norn context use` (what each role called in the window, and what it loaded and never called) and
+// `norn context setup --role r [--keep-used] [--dry]` (the review the Context page's "Review the setup" gives, from the same ctxsetup
+// functions; without --dry a change is saved as the caller --as: project.json's policy.launch and one "context setup" decision, as the page)
+/** the measured items the Context page shows: the dashboard's kept view (instructions-view.json), so the command prints the page's numbers;
+ *  no view kept yet (no dashboard ran on this state): measured now from the runs' transcripts */
+function ctxMeasured(w, machine) {
+  try { const b = JSON.parse(fs.readFileSync(insViewFile(w.state), 'utf8')); if (b?.v?.measured) return { m: b.v.measured, from: `the Context view of ${b.at}` }; } catch { /* no view kept: measured now */ }
+  return { m: measuredStanding(w.project || { state: w.state }, { machine, home: machine?.home }), from: 'measured now' };
+}
+
+function contextUse(flags, env, out) {
+  const w = where(flags, env), { machine } = machineOf(flags, env), { m, from } = ctxMeasured(w, machine);
+  if (flags.role && !PROFILE_ROLES.includes(flags.role)) throw new RunError(`--role must be one of ${PROFILE_ROLES.join(', ')}`);
+  const roles = (flags.role ? [flags.role] : PROFILE_ROLES).filter(r => m?.items?.[r]);
+  if (flags.json) { out(JSON.stringify({ from, roles: Object.fromEntries(roles.map(r => [r, m.items[r]])) }, null, 1)); return 0; }
+  out(`from ${from}`);
+  if (!roles.length) out('no role measured in the window');
+  for (const r of roles) {
+    const x = m.items[r], n = x.use?.runs ?? 0, used = (x.items || []).filter(i => i.called_in > 0).sort((a, b) => b.called_in - a.called_in || b.calls - a.calls);
+    out(`${r}: ${x.runs} runs, ${n} ended · called ${used.length} item(s)`);
+    for (const i of used) out(`  ${i.kind} ${i.name}: called in ${i.called_in} of ${n} runs, ${i.calls} call(s) · ${i.tokens} tokens`);
+    for (const c of x.use?.cells || []) out(`  loaded, never called (${c.profile}, ${c.runs} runs): ${c.never_tokens} tokens per run · $${(c.usd_week ?? 0).toFixed(2)} / week · ${c.never.map(i => `${i.name} ${i.tokens}`).join(', ') || 'none'}`);
+  }
+  return 0;
+}
+
+function contextSetup(flags, env, out) {
+  const role = flags.role;
+  if (!PROFILE_ROLES.includes(role)) throw new RunError(`--role must be one of ${PROFILE_ROLES.join(', ')}`);
+  const w = where(flags, env);
+  if (!w.project?.file) throw new RunError('norn context setup needs --project: its project.json is what a save writes');
+  const { machine } = machineOf(flags, env), { m, from } = ctxMeasured(w, machine), claudeDir = machine?.claude?.config_dir;
+  const proj = JSON.parse(fs.readFileSync(w.project.file, 'utf8')), policy = proj.policy ?? {};
+  const part = m?.items?.[role] ?? null, cells = (m?.roles || []).find(r => r.key === role)?.cells ?? [];
+  const keep = flags['keep-used'] ? keepUsed({ part, policy, role }) : null;
+  if (keep?.none) { if (flags.json) out(JSON.stringify({ none: keep.none, runs: keep.runs, from })); else { out(`from ${from}`); out(keep.none); } return 1; }
+  const r = setupOf({ part, cells, policy, role, profile: profileOf(policy, role, { claudeDir }), ticks: keep });
+  let saved = null;
+  if (!flags.dry && r.changed) {
+    atomicWrite(w.project.file, JSON.stringify({ ...proj, policy: r.next }, null, 2) + '\n');
+    const sig = pol => launchSig(profileOf(pol, role, { claudeDir }), memoryOf(pol, role));
+    saved = record(w.state, setupDecision(r, { sigBefore: sig(policy), sigAfter: sig(r.next), by: flags.as || env.META_ROLE || 'owner' })).id;
+  }
+  if (flags.json) out(JSON.stringify({ ...r, next: undefined, say: setupLines(r), why: keep?.why ?? null, from, saved }, null, 1));
+  else {
+    out(`from ${from}`); for (const l of setupLines(r)) out(l); if (keep?.why) out(keep.why);
+    out(saved ? `saved ${fwd(w.project.file)} · ${saved} (Undo: Context > Review the setup)` : r.changed ? 'dry: nothing written' : 'nothing to save');
+  }
+  return 0;
+}
+
+// ---------- WORK-SIZING S1 (RM-25): norn size - the sessions of a lane stage, their size against the marks they ran under, a verdict ----------
+export const SIZE_USAGE = 'usage: norn size [RUN-n | --lane L [--stage STAGE]] [--json] [--project project.json | --state D] [--machine F]    (read-only: RUN-n = the stage of that run; '
+  + 'no --stage = the lane\'s last stage)\n       norn size --brief F [--agent A] [--model M] [--json] [--project project.json]    (read-only: one brief priced, no run; '
+  + 'its relative paths against the current folder)\n'
+  + 'reading list: the paths under a brief\'s "## Read first" / "## Read next" heading (path or path:from-to), each priced as the Read tool hands '
+  + 'it over, the file whole or the named lines, against the hand-off line of the run\'s role (policy.context; --agent / --model pick it for --brief). '
+  + 'Shown per session (the brief as it is on disk now, its paths against the run\'s worktree) beside the measured floor, first edit and peak; '
+  + 'norn run prints it at a launch. It prices the list read whole once: it knows nothing of what else the run reads, nor how often a file is read '
+  + 'again. A folder, a missing file or a binary is not priced; at most the first 200 entries. A line, never a gate: nothing is refused or stored. '
+  + 'Counted as: ' + TOKEN_METHOD;
+
+export function sizeCmd(argv, env, out, err) {
+  try {
+    const flags = {}, pos = [];
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === '--json') { flags.json = true; continue; }
+      if (!a.startsWith('--')) { pos.push(a); continue; }
+      if (!['--lane', '--stage', '--project', '--state', '--machine', '--brief', '--agent', '--model'].includes(a)) throw new RunError(`unexpected ${a}`);
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[a.slice(2)] = argv[++i];
+    }
+    if (flags.brief) {   // code-tokens S5: one brief priced before any run, for a controller still writing it
+      if (pos.length || flags.lane || flags.stage) throw new RunError('--brief prices one brief: no RUN-n, --lane or --stage with it');
+      if (!fs.existsSync(flags.brief)) throw new RunError(`no brief ${flags.brief}`);
+      const pf = pickProject(flags, env), policy = pf ? loadProject(pf).policy : null;
+      const rp = readPrice(path.resolve(flags.brief), process.cwd(), handoffOf(policy, { agent: flags.agent, model: flags.model }));
+      out(flags.json ? JSON.stringify({ brief: flags.brief, read_price: rp }, null, 1) : rp?.line ?? 'reading list: brief unreadable');
+      return 0;
+    }
+    if (flags.agent || flags.model) throw new RunError('--agent / --model go with --brief');
+    if (pos.length > 1 || (pos.length && flags.lane) || (!pos.length && !flags.lane)) throw new RunError('name one run (RUN-n) or one --lane');
+    if (pos.length && !RUN_ID_RE.test(pos[0])) throw new RunError(`unexpected ${pos[0]}`);
+    const { project, state } = where(flags, env), m = machineOf(flags, env);
+    let at = { lane: flags.lane, stage: flags.stage };
+    if (pos.length) {
+      const r = loadState(state).items[pos[0]];
+      if (!r || r.kind !== 'run') throw new RunError(`no run ${pos[0]}`);
+      at = { lane: r.data.lane, stage: r.data.stage ?? null };
+    }
+    const s = stageSizes(state, at, { projectsDir: projectsDirOf(m.machine, env) }), v = verdict(s.sessions, sizingThresholds(project?.policy)), items = loadState(state).items;
+    for (const x of s.sessions) { const d = items[x.run]?.data || {}; x.read_price = readPrice(d.brief, d.worktree, x.marks?.handoff_k ?? handoffOf(project?.policy, d)); }
+    if (flags.json) { out(JSON.stringify({ ...s, verdict: v }, null, 1)); return 0; }
+    const k = n => (Number.isFinite(n) ? `${Math.round(n / 1000)}k` : '-');
+    out(`${s.lane}${s.stage ? ' / ' + s.stage : ''}: ${s.sessions.length} session(s)`);
+    for (const x of s.sessions) {
+      const z = x.size || {}, mk = x.marks ? `${x.marks.no_new_step_k}/${x.marks.handoff_k}/${x.marks.hard_max_k}k` : 'not recorded';
+      out(`- ${x.run} ${x.outcome || '-'}: floor ${k(z.floor)}, first edit ${k(z.first_edit)}, peak ${k(z.peak)}; marks ${mk}; orders ${x.orders.join(', ') || 'none'}; commits ${z.commits ?? '-'}`);
+      out(`  ${x.read_price?.line ?? 'reading list: no brief file'}`);
+    }
+    out(`verdict: ${v.words}`);
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2)) return fail(err, e.message, shapeUsage(e, SIZE_USAGE));
+    throw e;
+  }
+}
+
+export const CV_USAGE = 'usage: norn cv [--by executor|model|agent|lane] [--since Nd] [--json] [--project project.json | --state D] [--machine F] [--budget F]    (no --project / --state = every project in machine.json; default windows 7 d + 30 d)';
+
+const CV_FLAGS = ['by', 'since', 'json!', 'project', 'state', 'machine', 'budget'];
+
+export function cvCmd(argv, env, out, err) {
+  try {
+    const flags = {};
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i], s = a.startsWith('--') && CV_FLAGS.find(f => f.replace(/!$/, '') === a.slice(2));
+      if (!s) throw new RunError(`unexpected ${a}`);
+      if (s.endsWith('!')) { flags[s.slice(0, -1)] = true; continue; }
+      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+      flags[s] = argv[++i];
+    }
+    const by = flags.by ?? 'key';
+    if (!CV_BY.includes(by) || by === 'key' && flags.by) throw new RunError(`--by must be executor | model | agent | lane (got ${flags.by})`);
+    let days;
+    if (flags.since !== undefined) { const x = /^(\d+)d$/.exec(flags.since); if (!x || !Number(x[1])) throw new RunError(`--since must be Nd, e.g. 7d (got ${flags.since})`); days = Number(x[1]); }
+    const m = machineOf(flags, env);
+    let targets;
+    if (flags.project || flags.state) { const { project, state } = where(flags, env); targets = [{ project, state }]; }
+    else if (m.machine?.projects?.length) targets = m.machine.projects.map(p => { const project = loadProject(p.config, { meta: m.root }); return { project, state: project.state }; });
+    else { const { project, state } = where(flags, env); targets = [{ project, state }]; }
+    const c = cvOf(targets, { m, env, by, days });
+    if (flags.json) out(JSON.stringify(c, null, 1));
+    else out(c.windows.map(w => renderWindow(w)).join('\n').trimEnd());
+    return 0;
+  } catch (e) {
+    if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, CV_USAGE);
+    throw e;
+  }
+}
