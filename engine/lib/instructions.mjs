@@ -6,9 +6,10 @@
 //
 // One row per file (META-STANDING-CONTEXT R2 extends this shape): { id, path, name, where, kind, harness [families], load (the
 // strongest class), role?, loads [specs { class, families?, role?, tick?, part? }], tokens, standing_tokens, lines, chars, changed,
-// changed_by, generated, source?, drift?, feeds?, machine_only, exists }. The view adds per row (doc-findings-view S4): loads_day and
+// changed_by, generated, source?, drift?, feeds?, machine_only, exists, folder? (an on-read file's folder), index? (a note's index line
+// { file, line, when } | null) }. The view adds per row (doc-findings-view S4): loads_day and
 // tokens_day (from context-breakdown's load record for a file the harness loads by itself: turn1 { loaded, runs, days }), class_from
-// (measured: a nested CLAUDE.md's class) and measures { days, covered_days, transcripts, git, sections [[line, tokens, age, cold]] }.
+// (measured: a nested CLAUDE.md's share of runs) and measures { days, covered_days, transcripts, git, sections [[line, tokens, age, cold]] }.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -50,9 +51,11 @@ export function harnessRows() {
 /** a lint hint's Slop row id (guardview.mjs guardRows uses it; Context links a file's first hint to it) */
 export const hintSlopId = h => 'H-' + createHash('sha1').update(`${h.kind}|${fwd(h.places[0]?.file ?? '').toLowerCase()}|${h.places[0]?.line}|${h.text}`).digest('hex').slice(0, 10);
 
-// load classes, strongest first; a row's `load` is its strongest spec
-export const LOADS = ['session', 'checkin', 'chat', 'role', 'on-demand', 'source'];
-export const LOAD_LABEL = { session: 'every session', checkin: 'check-ins', chat: 'chat', role: 'workers of a role', 'on-demand': 'on demand', source: 'source (norn gen)' };
+// load classes, strongest first; a row's `load` is its strongest spec. The three homes of a rule or note (doc-findings-view PLAN-HOMES
+// s.2): session = every run; on-read = the harness delivers it when a run first reads a file in its folder (a nested CLAUDE.md, a
+// .claude/rules file with paths, a monorepo project's own file); on-demand = the run chooses (a docs/agents note, by its index line)
+export const LOADS = ['session', 'checkin', 'chat', 'role', 'on-read', 'on-demand', 'source'];
+export const LOAD_LABEL = { session: 'every session', checkin: 'check-ins', chat: 'chat', role: 'workers of a role', 'on-read': 'in a folder', 'on-demand': 'on demand', source: 'source (norn gen)' };
 
 // ---------- discovery ----------
 const SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', 'build', '.venv', 'venv', '__pycache__']);
@@ -156,15 +159,16 @@ export function discover(p, { home, machine = null, git = true } = {}) {
   const vars = { home, claude_config: fwd(machine?.claude?.config_dir || path.join(home, '.claude')) };
   const tmpl = s => s.replace(/\$\{(\w+)\}/g, (a, v) => vars[v] ?? a);
 
-  // 1. the repo: root files every session of the family, nested ones on demand; repo agents (role) and skills (their description)
-  // A monorepo project (p.subdir): its runs work inside the subdir, so the files of every folder from the repo root down to it load
-  // every session; files nested under the subdir load on demand; the other folders of the repo are other projects' and are left out
-  // (their CLAUDE.md was scanned, flagged and sent to the fixer as this project's).
+  // 1. the repo: root files every session of the family, nested ones on-read with their folder; repo agents (role) and skills (their
+  // description); the project's notes (docs/agents/*.md, on demand). A monorepo project (p.subdir): the folders from the repo root down
+  // to it and the subdir's own file are on-read too (a run gets them when it reads there: their share of runs is measured, not
+  // assumed); the other folders of the repo are other projects' and are left out (their CLAUDE.md was scanned, flagged and sent to
+  // the fixer as this project's).
   const root = p.root, sub = subdirOf(p), inSub = rel => !sub || rel === sub || rel.startsWith(sub + '/');
   const upTo = sub ? sub.split('/').map((_, i, a) => a.slice(0, i + 1).join('/')) : [];
   if (root && fs.existsSync(root)) {
     for (const h of hs) for (const n of h.repo) { const f = path.join(root, n); if (isFile(f)) add(f, { kind: 'repo', harness0: h.family }, [{ class: 'session', families: [h.family] }]); }
-    for (const d of upTo) for (const h of hs) for (const n of h.repo) { const f = path.join(root, d, n); if (isFile(f)) add(f, { kind: 'repo', harness0: h.family }, [{ class: 'session', families: [h.family] }]); }
+    for (const d of upTo) for (const h of hs) for (const n of h.repo) { const f = path.join(root, d, n); if (isFile(f)) add(f, { kind: 'repo', harness0: h.family, folder: d }, [{ class: 'on-read', families: [h.family], folder: d }]); }
     const names = [...new Set(hs.flatMap(h => h.repo.map(n => path.posix.basename(n))))];
     for (const rel of repoFiles(root, names)) {
       const f = path.join(root, rel), base = path.posix.basename(rel);
@@ -173,9 +177,12 @@ export function discover(p, { home, machine = null, git = true } = {}) {
       if (/^\.claude\/agents\//.test(rel)) { add(f, { kind: 'agent' }, [{ class: 'role', role: path.basename(rel, '.md'), families: ['claude'] }]); continue; }
       if (/^\.claude\/rules\//.test(rel)) { add(f, { kind: 'rule' }, [ruleLoad(f)]); continue; }   // META-PRACTICE-P1: no (parsable) paths = every session
       if (/^\.claude\/skills\//.test(rel)) { add(f, { kind: 'skill' }, [{ class: 'session', families: ['claude'], part: 'description' }]); continue; }
-      const fams = hs.filter(h => h.repo.some(n => path.posix.basename(n) === base)).map(h => h.family);
-      add(f, { kind: 'repo' }, [{ class: 'on-demand', families: fams }]);
+      const fams = hs.filter(h => h.repo.some(n => path.posix.basename(n) === base)).map(h => h.family), folder = path.posix.dirname(rel);
+      add(f, { kind: 'repo', folder }, [{ class: 'on-read', families: fams, folder }]);
     }
+    const notes = path.join(root, sub || '', 'docs', 'agents');
+    let ns = []; try { ns = fs.readdirSync(notes).sort(); } catch { /* no docs/agents folder: the project has no notes */ }
+    for (const n of ns) { const f = path.join(notes, n); if (/\.md$/i.test(n) && isFile(f) && !rows.has(key(f))) add(f, { kind: 'note' }, [{ class: 'on-demand' }]); }
   }
   // 2. the user's own files (this machine only, read-only)
   for (const h of hs) for (const t of h.user || []) { const f = tmpl(t); if (isFile(f)) add(f, { kind: 'user' }, [{ class: 'session', families: [h.family] }]); }
@@ -248,11 +255,29 @@ export function discover(p, { home, machine = null, git = true } = {}) {
       load, ...(role ? { role } : {}), tokens, desc_tokens: desc, standing_tokens: full ? tokens : desc, lines: text != null ? text.split(/\r?\n/).length - (text.endsWith('\n') ? 1 : 0) : 0,
       chars: text != null ? text.length : 0, ...(when.get(key(r.path)) || { changed: null, changed_by: null }), machine_only: where === 'home', ...(where === 'engine' ? { norn_file: true } : {}), exists });
   }
+  const notes = out.filter(r => r.kind === 'note');
+  if (notes.length) { const idx = indexLines(out.filter(r => r.load === 'session' && r.kind !== 'note' && r.exists), p.root); for (const r of notes) r.index = idx.get(key(r.path)) ?? null; }
   const order = r => [LOADS.indexOf(r.load), r.where, r.path];
   return out.sort((a, b) => { const x = order(a), y = order(b); return x[0] - y[0] || x[1].localeCompare(y[1]) || x[2].localeCompare(y[2]); });
 }
-/** a .claude/rules file's load spec: parsable `paths` = on demand (when a matching file is read), else every Claude session */
-function ruleLoad(f) { const t = readText(f) || '', ps = rulePaths(t); return frontOf(t).ok && ps.length ? { class: 'on-demand', families: ['claude'], paths: ps } : { class: 'session', families: ['claude'] }; }
+/** a .claude/rules file's load spec: parsable `paths` = on-read (when a matching file is read), else every Claude session */
+function ruleLoad(f) { const t = readText(f) || '', ps = rulePaths(t); return frontOf(t).ok && ps.length ? { class: 'on-read', families: ['claude'], paths: ps } : { class: 'session', families: ['claude'] }; }
+/** a note's index line (PLAN-HOMES s.2): a list item in a session file whose FIRST backticked path is the note (from the file's folder
+ *  or the repo root); the rest of the item says when to read it. session rows -> Map(key(note) -> { file, line, when }), the first wins */
+function indexLines(rows, root) {
+  const out = new Map();
+  for (const r of rows) {
+    let fence = false;
+    (readText(r.path) || '').split(/\r?\n/).forEach((l, i) => {
+      if (/^\s*(```|~~~)/.test(l)) { fence = !fence; return; }
+      const m = !fence && l.match(/^\s*(?:[-*+]|\d+[.)])\s+(.*)$/), t = m && m[1].match(/`([^`]+)`/);
+      if (!t) return;
+      const when = m[1].slice(t.index + t[0].length).replace(/^[\s:;,.\-\u2013\u2014]+/, '').trim();
+      for (const b of [path.dirname(r.path), root].filter(Boolean)) { const k = key(path.join(b, t[1])); if (!out.has(k)) out.set(k, { file: r.path, line: i + 1, when }); }
+    });
+  }
+  return out;
+}
 const idOf = p => createHash('sha1').update(key(p)).digest('hex').slice(0, 10);
 
 // ---------- sessions + daily cost ----------
@@ -779,8 +804,8 @@ export function coldWindow(p, { items = {}, projectsDir = null, now = Date.now()
 
 // The per-file load record is context-breakdown's (ctxitems roleItems over the measured runs, standingSummary items): each role's turn-1
 // items name the instruction files the harness loaded, with tokens and loaded_in of its runs. A file the harness loads by itself is
-// counted from it (loads and tokens per day); a nested CLAUDE.md takes its class from it: in turn 1 of a run = every session, else on
-// demand (a run that starts in the repo root reads it only when it opens a file under it - not standing context).
+// counted from it (loads and tokens per day); a nested CLAUDE.md stays on-read and takes its share of runs from it (in turn 1 of K of
+// N runs: a run that starts in its folder), never promoted to every session (doc-findings-view H2).
 const SEEN_KINDS = new Set(['repo', 'user', 'rule', 'memory', 'import']);
 const claudeOnly = r => r.loads.length > 0 && r.loads.every(s => (s.families || []).length && s.families.every(f => f === 'claude'));
 /** measured (standingSummary + window_days) -> { runs, days, files: Map(touchKey -> { loaded, tokens_day, roles { key: loaded_in } }) } | null (no item record) */
@@ -795,18 +820,15 @@ export function fileLoads(measured, p = {}) {
   }
   return { runs, days, files };
 }
-/** rows (discover) + the record -> the same rows: a nested Claude instruction file's class from the record (class_from: measured), every
- *  file the record can see its turn1 { loaded, runs, days }; nothing changes without a record */
+/** rows (discover) + the record -> the same rows: every file the record can see gets its turn1 { loaded, runs, days }, a nested Claude
+ *  instruction file (on-read) class_from: measured - its share is turn1.loaded / turn1.runs; nothing changes without a record */
 export function measuredClass(rows, rec, p = {}) {
   if (!rec) return rows;
   for (const r of rows) {
     if (!SEEN_KINDS.has(r.kind) || !claudeOnly(r)) continue;
     const k = touchKey(r.path, p), loaded = rec.files.get(k)?.loaded || 0;
     r.turn1 = { loaded, runs: rec.runs, days: rec.days };
-    if (r.kind !== 'repo' || !k.includes('/') || /^[a-z]:\//.test(k) || k.startsWith('/') || k.startsWith('.claude/')) continue;   // a nested repo file only
-    const cls = loaded ? 'session' : 'on-demand';
-    r.loads = r.loads.map(s => (['session', 'on-demand'].includes(s.class) ? { ...s, class: cls } : s));
-    r.load = LOADS.find(c => r.loads.some(s => s.class === c)) || 'on-demand'; r.class_from = 'measured';
+    if (r.kind === 'repo' && r.load === 'on-read') r.class_from = 'measured';   // a nested repo file only
   }
   return rows;
 }

@@ -389,7 +389,7 @@ const MEAS = (files, runs = 10) => ({ window_days: 7, roles: [], parts: {}, item
 test('the load record (S4): a nested CLAUDE.md takes its class from context-breakdown\'s turn-1 items, not the discover guess; loads and tokens per day measured', () => {
   const f = fx(), p = { ...f.p, subdir: 'sub' }, wt = `${fwd(f.state)}/wt/lane-a`;
   const guess = discover(p, { home: f.home, machine: f.machine, git: false });
-  assert.equal(byName(guess, 'repo/sub/CLAUDE.md').load, 'on-read', 'a monorepo project's own file is not every session: its share of runs is measured');
+  assert.equal(byName(guess, 'repo/sub/CLAUDE.md').load, 'on-read', 'a monorepo project file is not every session: its share of runs is measured');
   // the record: 10 worker runs, the root CLAUDE.md (a worktree copy) in each turn 1, the nested one in none (the runs start in the root)
   const m = MEAS([[`${wt}/CLAUDE.md`, 10, 700], [`${fwd(f.home)}/.claude/CLAUDE.md`, 10, 5]]);
   const rec = fileLoads(m, p);
@@ -417,7 +417,7 @@ test('the load record (S4): a nested CLAUDE.md takes its class from context-brea
 // a .claude/rules file with paths), on demand (a docs/agents note with its index line in a session file).
 test('H2 homes: a nested file is on-read with its folder; a docs/agents note is kind note with its index line or none; an @-imported note loads at start', () => {
   const root = mkTmp('meta-homes-'), state = mkTmp('meta-homes-state-'), home = mkTmp('meta-homes-home-');
-  w(path.join(root, 'CLAUDE.md'), '# Root\n@docs/agents/c.md\n\n## Notes\n- `docs/agents/a.md`: read it before you touch the queue.\n- see docs/agents/b.md, or `docs/agents/b.md`\n');
+  w(path.join(root, 'CLAUDE.md'), '# Root\n@docs/agents/c.md\n\n## Notes\n- `docs/agents/a.md`: read it before you touch the queue.\n- see docs/agents/b.md, after `web/CLAUDE.md` and `docs/agents/b.md`\n');
   w(path.join(root, 'web', 'CLAUDE.md'), '# Web\nWeb only.\n');
   for (const n of ['a', 'b', 'c']) w(path.join(root, 'docs', 'agents', `${n}.md`), `# ${n}\n`);
   w(path.join(root, '.claude', 'rules', 'ui.md'), '---\npaths:\n  - "web/**/*.js"\n---\nUI rule.\n');
