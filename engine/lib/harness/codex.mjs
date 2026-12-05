@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readdirS, readdirA } from '../fsnap.mjs';
-import { modeOf, readText, readHeadA, detectExe, HEADLESS_CORE, HEADLESS_MAIL, feedFiles, logLine, oneLine, argSummary, located, jsonObject } from './common.mjs';
+import { modeOf, readText, readHeadA, detectExe, HEADLESS_CORE, HEADLESS_MAIL, feedFiles, logLine, oneLine, argSummary, located, jsonObject, plainText } from './common.mjs';
 
 const caps = { modes: ['write', 'read-only'], resume: true, mcp: 'flag', output: 'log', usage: 'tokens', skills: 'agents',
   fork: true, hooks: 'settings', resume_style: 'subcommand', chat: 'none', noninteractive: 'exec' };   // codex exec fork | resume, features: hooks stable
@@ -161,7 +161,8 @@ export const instructions = { family: 'codex', label: 'Codex CLI', repo: ['AGENT
   imports: false, skills: '.codex/skills' };
 
 export default {
-  family: 'codex', caps, instructions, command, profileArgs: () => [], profileGap: "no lean launch flags are mapped for Codex yet: its MCP servers, skills and instructions come from ~/.codex/config.toml and AGENTS.md, with no verified per-run switch - a profile is ignored (today's launch). Not switched either: the role's items (tools_off, agent_types_off, skills_off, plugins, agents), claude_md_excludes and what a lane or a brief's Needs: adds (context-breakdown S4)", models, parseModels, parse, endData, feed, chatEvents,
+  family: 'codex', vendor: 'OpenAI', finalExt: '.md', needsSessionId: false, hasCtxMarks: false,
+  caps, instructions, command, profileArgs: () => [], profileGap: "no lean launch flags are mapped for Codex yet: its MCP servers, skills and instructions come from ~/.codex/config.toml and AGENTS.md, with no verified per-run switch - a profile is ignored (today's launch). Not switched either: the role's items (tools_off, agent_types_off, skills_off, plugins, agents), claude_md_excludes and what a lane or a brief's Needs: adds (context-breakdown S4)", models, parseModels, parse, finalText: plainText, endData, feed, chatEvents,
   // never probed: a probe would spend the Codex plan (a real run proves it). `models` is no probe: `codex debug models` sends no prompt
   probe: () => { throw new Error('Codex is not probed (it would spend the Codex plan; a real run proves it)'); },
   detect: machine => detectExe(machine?.codex?.exe),

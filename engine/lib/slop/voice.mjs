@@ -237,8 +237,11 @@ export function askVoice(route, prompt, { env = process.env } = {}) {
     const r = spawnSync(sp.exe, sp.args, { cwd, env: e, input: prompt, encoding: 'utf8', windowsHide: true, timeout: VOICE.timeout_ms, maxBuffer: 1 << 26 });
     if (r.error) throw r.error;
     if (r.status !== 0) throw new Error(`the voice (${route.executor} ${route.model}) exited ${r.status}: ${String(r.stderr || '').trim().split('\n').slice(-2).join(' ')}`);
-    if (cmd.parse === 'claude') { try { return JSON.parse(r.stdout).result ?? ''; } catch { throw new Error(`the voice (${route.executor}) printed no result: ${norm(r.stdout).slice(0, 120)}`); } }
-    if (cmd.parse === 'agy') { const t = adapterFor('agy').finalText(r.stdout); if (!t) throw new Error(`the voice (${route.executor}) printed no result: ${norm(r.stdout).slice(0, 120)}`); return t; }
+    if (cmd.parse === 'claude' || cmd.parse === 'agy') {
+      const t = adapterFor(cmd.parse).finalText(r.stdout);
+      if (t === null || (cmd.parse === 'agy' && !t)) throw new Error(`the voice (${route.executor}) printed no result: ${norm(r.stdout).slice(0, 120)}`);
+      return t;
+    }
     return cmd.stdout === 'final' ? r.stdout : fs.readFileSync(final, 'utf8');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
