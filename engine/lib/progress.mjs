@@ -170,6 +170,8 @@ export function checklistCounts(brief, notes, stage = null) {
   const items = briefPlan(brief).items, { ticks } = statedTicks(notes, stage), of = s => items.filter(it => ticks.get(it.n)?.[0] === s).length;
   return items.length ? { done: of('done'), total: items.length, not_done: of('skipped'), not_stated: items.filter(it => !ticks.has(it.n)).length } : null;
 }
+// a run with no count (queued, or ended with none in its record): 0 of 0
+const NO_COUNT = { done: 0, total: 0, not_done: 0, not_stated: 0 };
 /**
  * checklist({ plan, work, notes, stage, now }) -> [{ n, title, state: done | doing | todo | skipped, evidence, stated? }]: the brief's
  * items. notes: the run's NOTES text; its stated lines (statedTicks, of the run's stage) alone make an item done or skipped (Q-b-129 a:
@@ -354,8 +356,7 @@ export function runProgress(run, { runs = {}, brief = null, notes = null, notes_
   const stated = rec ? checklist({ plan, notes, stage: run.data?.stage, now: end }) : [], agrees = stated.length === rec?.total && stated.filter(x => x.state === 'done').length === rec.done && stated.filter(x => !x.stated).length === rec.not_stated;
   const items = live ? checklist({ plan, work, notes: own, stage: run.data?.stage, now: end }) : agrees ? stated : [];
   // the count: an ended run's record, a live run's stated ticks in its own notes (checklistCounts, the rule `norn done` writes the record by)
-  const cnt = rec ?? (live ? checklistCounts(brief, own, run.data?.stage) : null);
-  const done = cnt?.done ?? 0, skipped = cnt?.not_done ?? 0, unstated = cnt?.not_stated ?? 0, n = cnt?.total ?? 0;
+  const { done, not_done: skipped, not_stated: unstated, total: n } = rec ?? (live ? checklistCounts(brief, own, run.data?.stage) : null) ?? NO_COUNT;
   const doing = live ? nowDoing(work, now) : null;
   const tw = items.map(it => ({ ...it, tw: stems(it.title) })), which = doing && doing.files.map(f => fileItem(f, tw)).find(it => it && it.state !== 'done');
   // an ended run's line (run-closure S2) is what the worker stated at its end, from its record: never a guessed part count, never
