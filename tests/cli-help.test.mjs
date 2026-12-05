@@ -54,7 +54,7 @@ test('a name two modules export stops the merge naming both files; a module with
 test('a file added to a copy of cmd/ with one COMMANDS entry runs and is listed, no other file changed; a second module with a taken name stops the load', () => {
   const root = path.dirname(path.dirname(mkTmp('meta-cli-help-'))), eng = path.join(root, 'engine');
   fs.cpSync(path.join(REPO, 'engine'), eng, { recursive: true, filter: s => !/[\\/](node_modules|target)$/.test(s) });
-  const norn = path.join(eng, 'bin', 'norn.mjs'), run = (...a) => spawnSync(process.execPath, [norn, ...a], { env: nodeEnv(root), encoding: 'utf8' });
+  const norn = path.join(eng, 'bin', 'norn.mjs'), run = (...a) => spawnSync(process.execPath, [norn, ...a], { env: nodeEnv(root), encoding: 'utf8', windowsHide: true });
   fs.writeFileSync(path.join(eng, 'bin', 'cmd', 'zz-hello.mjs'), "export const COMMANDS = { hello: { run: (a, e, o) => { o('hello ' + a.join(' ')); return 0; }, usage: 'norn hello <who>', help: [['Machine', 5, 'norn hello                       says hello']] } };\n");
   const r = run('hello', 'there');
   assert.equal(r.status, 0, r.stderr); assert.equal(r.stdout, 'hello there\n');
@@ -71,12 +71,12 @@ test('norn scope (the PreToolUse hook) loads no module outside the import closur
     + "registerHooks({ load(url, ctx, next) { if (url.startsWith('file:')) seen.add(url); return next(url, ctx); } });\n"
     + 'process.on(\'exit\', () => fs.writeFileSync(process.env.W9B_LOADED, [...seen].join(\'\\n\')));\n');
   const r = spawnSync(process.execPath, ['--import', pathToFileURL(pre).href, path.join(REPO, 'engine', 'bin', 'norn.mjs'), 'scope', 'check', '--run', 'RUN-1', '--state', dir],
-    { env: { ...nodeEnv(path.dirname(path.dirname(dir))), W9B_LOADED: list }, input: '', encoding: 'utf8' });
+    { env: { ...nodeEnv(path.dirname(path.dirname(dir))), W9B_LOADED: list }, input: '', encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stderr);
   const rel = u => path.relative(REPO, fileURLToPath(u)).split(path.sep).join('/');
   const loaded = fs.readFileSync(list, 'utf8').split('\n').filter(u => u.startsWith('file:')).map(rel).filter(f => f.startsWith('engine/'));
   const tracked = execFileSync('git', ['-C', REPO, 'ls-files'], { encoding: 'utf8', windowsHide: true }).split('\n').filter(Boolean);
-  const read = f => { try { return fs.readFileSync(path.join(REPO, f), 'utf8'); } catch { return ''; } };
+  const read = f => { try { return fs.readFileSync(path.join(REPO, f), 'utf8'); } catch { return ''; } };   // a tracked file deleted in the work tree: it imports nothing
   const closure = new Set(['engine/bin/norn.mjs']), todo = ['engine/bin/norn.mjs'];
   while (todo.length) { const m = todo.pop(); for (const f of importsOf(m, read(m), () => tracked)) if (!closure.has(f)) { closure.add(f); todo.push(f); } }
   assert.ok(loaded.length > 100, `the hook saw the loads (${loaded.length})`);
