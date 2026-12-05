@@ -45,7 +45,8 @@ export function overlapOf(a, b) {
   const sa = scopeOf(a), sb = scopeOf(b);
   return globsIntersect(sa, sb) ? { kind: 'scope', what: sb.filter(g => globsIntersect(sa, [g])) } : null;
 }
-export const whyOf = h => bound(`${h.kind} overlaps ${h.home}/${h.lane}: ${few(h.what)}${h.kind === 'scope' && h.noScope ? ' (brief has no Scope: line)' : ''}`);
+// a claim's scope_why (RM-a-109: a Scope line of prose alone claims touched files only) is named in the hold, so its reader sees why
+export const whyOf = h => bound(`${h.kind} overlaps ${h.home}/${h.lane}: ${few(h.what)}${h.kind !== 'scope' ? '' : h.noScope ? ' (brief has no Scope: line)' : h.scopeWhy ? ` (${h.scopeWhy})` : ''}`);
 export const verdict = h => ({ [h.kind === 'scope' ? 'queued' : 'refused']: true, hit: h, why: whyOf(h) });
 
 // ---------- policy (S1b: policy.collide, POLICY_DEFAULTS in policy.mjs) ----------
