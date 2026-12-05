@@ -56,7 +56,7 @@ const IO = {
   code: (args, lines) => codeOut(args, spawnSync(binOf('code'), args, { encoding: 'utf8', windowsHide: true, timeout: LIMITS.index_ms, maxBuffer: 1 << 30, ...(lines ? { input: lines.join('\n') } : {}) })),
   exists: f => fs.existsSync(f),
   json: f => readJsonS(f),
-  text: f => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return null; } },
+  text: f => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return null; /* no HEAD file: the store was never written - the caller says "not indexed" */ } },
   mtime: f => fs.statSync(f).mtimeMs,
 };
 const IO_A = {
