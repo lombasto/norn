@@ -596,6 +596,14 @@ const oneOf = (v, name, allowed, req = true) => {
   if (v === undefined && !req) return;
   if (!allowed.includes(v)) bad(`${name} must be one of ${allowed.join(' | ')} (got ${JSON.stringify(v)})`);
 };
+// doc-findings-view H4b: a decision that switches a hook guarantor (POST /api/guarantor, rules.mjs guarantorSwitch) names it: { id, from,
+// to }. Only the owner switches one off - to watch or off (DEC-b-228, Q-b-116 A); switching one on is anyone's
+export const GUARANTOR_STATES = ['on', 'watch', 'off'];
+function guarantorSwitchData(g, by) {
+  if (!g || typeof g !== 'object') bad('guarantor must be { id, from, to }');
+  str(g.id, 'guarantor.id', { max: 80 }); oneOf(g.from, 'guarantor.from', GUARANTOR_STATES); oneOf(g.to, 'guarantor.to', GUARANTOR_STATES);
+  if (g.to !== 'on' && !OWNER.includes(by)) fail(`only the owner switches a guarantor off (DEC-b-228): ${by} may not switch ${g.id} to ${g.to}; the owner does it on the dashboard (Docs > Guarantors)`);
+}
 // `via` of an owner act: dashboard | talk | chat | cli (the owner's own terminal: norn lane new --task, META-OOTB F-1), or chat:<client> stamped by the meta MCP server from its launch args (H1).
 export const VIA_CLIENT_RE = /^chat:[a-z0-9][a-z0-9._-]{0,30}$/;
 const via = (v, allowed) => { if (!(typeof v === 'string' && VIA_CLIENT_RE.test(v))) oneOf(v, 'via', allowed); };
@@ -709,6 +717,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       if (d.not_an_answer !== undefined && d.not_an_answer !== true) bad('not_an_answer must be true');
       if (d.not_an_answer && d.answers) bad('--answers and --not-an-answer exclude each other');
       if (d.approach_review !== undefined && !/^RM-\S+$/.test(d.approach_review)) bad('approach_review must name a roadmap item (RM-n)');   // META-CATCH S1 (stuck.mjs)
+      if (d.guarantor !== undefined) guarantorSwitchData(d.guarantor, by);
     }
     if (ev === 'notanswer') {
       if (kindOfId(d.q) !== 'question' || st.items[d.q]?.kind !== 'question') fail(`q must name an existing Q-n (got ${JSON.stringify(d.q)})`);

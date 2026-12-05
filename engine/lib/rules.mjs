@@ -24,7 +24,7 @@ import { readText, readTextA } from './fsnap.mjs';
 import { dupMatch } from './dupdirs.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered } from './slop/register.mjs';
 import { effectiveRules, loadRules } from './slop/check.mjs';
-import { HOOK_RULES, hookRules, scopeOn } from './scope.mjs';
+import { HOOK_RULES, hookRules, scopeOn, hookRulesDir, compileHookRule } from './scope.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
 const lc = p => (process.platform === 'win32' ? fwd(p).toLowerCase() : fwd(p));
@@ -248,6 +248,31 @@ function guarantorOf(g, { p, files, slop }) {
   });
   const f = g.kind === 'test' || g.kind === 'ci' ? g.ids.find(x => tracked.has(x)) : null;
   return { on: ids.some(x => x.on), ids, path: f && p.root ? fwd(path.join(p.root, f)) : null };
+}
+// doc-findings-view H4b (PLAN-HOMES s.4 "The switch"): a hook guarantor's states. A PH- rule switches on <-> watch (off is watch: it keeps
+// recording what it would have stopped), a built-in id on <-> off by its policy switch (scope.mjs HOOK_RULES[id].policy). The decision
+// it takes is records.mjs's (data.guarantor: only the owner switches one off, DEC-b-228)
+/** the switch of one hook guarantor, read now and written by no one here -> { id, from, to, file + text (a PH- rule: its file with the new
+ *  mode) | key + value (a built-in: the Settings change) }. Throws, naming the id: no such guarantor, no switch of its own, a state it does
+ *  not take, a rule file that does not load; err.stale: o.from (the state the page showed) is not the state now, or it is in `to` already.
+ *  The caller writes the decision first, then the one file */
+const stale = (id, now, from, to) => { if (from !== undefined && from !== now) throw Object.assign(new Error(`${id} is ${now} now, not ${from}: reload the Guarantors view`), { stale: true }); if (now === to) throw Object.assign(new Error(`${id} is ${to} already`), { stale: true }); };
+export function guarantorSwitch(p, id, to, { from } = {}) {
+  if (/^PH-[\w-]+$/.test(id)) {
+    const f = path.join(hookRulesDir(p.project_dir), `${id}.json`), t = readText(f);
+    if (t === null) throw new Error(`no hook guarantor ${id}: no rule file ${fwd(f)}`);
+    let j; try { j = JSON.parse(t); compileHookRule(j, id); } catch (e) { throw new Error(`${id}: ${fwd(f)} does not load (${e.message}): fix the file before switching it`, { cause: e }); }
+    if (to !== 'on' && to !== 'watch') throw new Error(`${id} is a project hook rule: it switches on or watch (off is watch: it keeps recording what it would have stopped)`);
+    stale(id, j.mode, from, to);
+    return { id, from: j.mode, to, file: f, text: JSON.stringify({ ...j, mode: to }, null, 2) + '\n' };
+  }
+  const h = Object.hasOwn(HOOK_RULES, id) ? HOOK_RULES[id] : null;
+  if (!h) throw new Error(`no hook guarantor ${id}: a built-in id of scope.mjs HOOK_RULES or a project rule file PH-<name>.json`);
+  if (!h.policy) throw new Error(`${id} has no switch of its own: ${id === 'H-tests-direct' ? 'it reads every policy.tests row (Settings)' : 'it is always on (the guard fails closed without it)'}`);
+  if (to !== 'on' && to !== 'off') throw new Error(`${id} is a built-in hook rule: it switches on or off (its policy ${h.policy.key})`);
+  const now = h.on(p.policy) ? 'on' : 'off';
+  stale(id, now, from, to);
+  return { id, from: now, to, key: h.policy.key, value: h.policy[to] };
 }
 /** the slop rules of a project: on (enabled, by id) and known (every id, a disabled one too) */
 function slopRules(projectDir) {

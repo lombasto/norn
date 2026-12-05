@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { loadRules, effectiveRules, slopCheck, explainOf, EXPLAIN, RULES_DIR } from '../engine/lib/slop/check.mjs';
+import { loadRules, effectiveRules, slopCheck, explainOf, EXPLAIN, RULES_DIR, installHookRule } from '../engine/lib/slop/check.mjs';
 import { slopPrompt } from '../engine/lib/slop/runend.mjs';
 import { hostWrite, openBlocks, slopHolds, slopChecks, slopSeries } from '../engine/lib/slop/host.mjs';
 import { record } from '../engine/lib/records.mjs';
@@ -305,4 +305,21 @@ test('K28: an entry a run adds to slop-waivers.json with no active record of its
   const r = slopCheck({ repo, base: 'main', rules: [K28], state });
   assert.deepEqual(r.blocks.map(b => [b.line, b.snippet]), [[3, 'waiver WVR-7 K20 crates/b/Cargo.*'], [4, 'waiver WVR-8 K20 **']], 'the run\'s own entries hold; the record\'s passes');
   assert.deepEqual(slopCheck({ repo, base: 'main', rules: [K28], state, machine: false }).ran, [], '--ci does not run it (no records to match)');
+});
+
+// doc-findings-view H4b (PLAN-HOMES s.4 "How a guarantor is proposed"): the install step of a project hook rule (PH-) runs the file's own
+// fixture (scope.mjs hookRules' check) and refuses an install whose fixture fails, naming the first wrong payload; a passing one is written
+test('installHookRule: a PH- rule whose fixture fails is refused naming the first wrong payload; nothing written; a passing one installs in its mode', () => {
+  const dir = mkTmp('meta-slop-ph-'), file = path.join(dir, 'rules', 'hooks', 'PH-no-stash.json'), cmd = command => ({ tool_name: 'Bash', tool_input: { command } });
+  const rule = { id: 'PH-no-stash', on: 'command', mode: 'watch', rule: 'D-no-stash', program: 'git', args: '^stash( |$)', needles: ['stash'], say: 'no git stash', explain: 'git stash is refused',
+    fixture: { hit: [cmd('git stash'), cmd('git -C x stash')], miss: [cmd('git status')] } };
+  assert.throws(() => installHookRule(dir, rule), e => /PH-no-stash: the fixture fails: hit \{"tool_name":"Bash","tool_input":\{"command":"git -C x stash"\}\} does not hit/.test(e.message));
+  assert.equal(fs.existsSync(file), false, 'a refused install writes nothing');
+  const miss = { ...rule, fixture: { hit: [cmd('git stash')], miss: [cmd('git stash list')] } };
+  assert.throws(() => installHookRule(dir, miss), /miss \{"tool_name":"Bash","tool_input":\{"command":"git stash list"\}\} hits/);
+  assert.throws(() => installHookRule(dir, { ...rule, id: '../PH-x' }), /id must be PH-<name>/);
+  const ok = { ...rule, fixture: { ...rule.fixture, hit: [cmd('git stash')] } };
+  assert.deepEqual(installHookRule(dir, ok), { id: 'PH-no-stash', file: fwd(file), mode: 'watch' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), ok);
+  assert.equal(installHookRule(dir, ok, { mode: 'on' }).mode, 'on'); assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).mode, 'on', 'Install on');
 });

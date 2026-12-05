@@ -66,16 +66,21 @@ function docsRules(d, want) {
     : `<p class="small mute" style="padding:0 12px" id="docs-rules-empty">${esc(SHOW_EMPTY[show] ?? 'no rule')}</p>`}
    ${P.n > P.rules.length ? `<p class="small mute" style="padding:0 12px">showing ${int(P.rules.length)} of ${int(P.n)} rules</p>` : ''}</div>`;
 }
-// Guarantors: every check that backs a rule, once - what it stops, who it binds, on / off, the rules it backs; blocked, "would have" and
-// last fired wait for their record (not measured). A check no rule explains is a row with that mark.
+// Guarantors: every check that backs a rule, once - what it stops, who it binds, its state (on / watch / off / gone), the rules it backs;
+// blocked and last fired wait for their record (not measured). A check no rule explains is a row with that mark. H4b: a hook row's
+// "would have stopped N in 30 days" (its watch refusals) and its switch (data-act guarantor-switch: POST /api/guarantor, the owner's why
+// asked first); off is watch for a PH- rule, so it keeps measuring.
+const G_CHIP = { on: 'ok', watch: 'warn', off: 'idle', gone: 'bad' };
+const wouldOf = g => (g.watched === null ? `<span class="mute">${NOT_MEASURED}</span>` : g.watched ? `would have stopped ${int(g.watched)} in 30 days` : '<span class="mute">none in 30 days</span>');
+const switchOf = g => (g.to ? ` <button class="lnk small" data-act="guarantor-switch" data-id="${esc(g.id)}" data-from="${esc(g.state)}" data-to="${esc(g.to)}" title="${esc(`switch ${g.id} ${g.to}: one file and one decision with your why${g.to === 'on' ? '' : '; it keeps recording what it would have stopped'}`)}">${g.to === 'on' ? 'switch on' : `switch to ${esc(g.to)}`}</button>` : '');
 function docsGuarantors(d) {
   const G = d.guarantors;
   if (!G) return `<p class="small mute" id="docs-guar-none">${d.pending ? 'the first scan is running: the guarantors come with it' : 'The rule ledger is not scanned yet.'}</p>`;
-  const tr = g => `<tr class="dguar" id="dguar-${esc(`${g.kind}-${g.id}`)}"><td><b>${esc(g.kind)}</b> <span class="mono small">${esc(g.id)}</span>${g.unexplained ? ` ${chip('warn', 'no rule explains it')}` : ''}${g.gone ? ` ${chip('bad', 'gone')}` : ''}</td>
-    <td class="small" data-k="stops">${esc(g.what)}</td><td class="small" data-k="binds">${esc(g.binds)}</td><td data-k="state">${chip(g.on ? 'ok' : 'idle', g.on ? 'on' : 'off')}</td>
-    <td class="small" data-k="backs">${g.n ? `<b>${int(g.n)}</b> ${esc(g.rules.join(', '))}${g.n > g.rules.length ? ' ...' : ''}` : '<span class="mute">none</span>'}</td><td class="small mute" data-k="blocked / would have">${NOT_MEASURED}</td><td class="small mute" data-k="last fired">${NOT_MEASURED}</td></tr>`;
+  const tr = g => `<tr class="dguar" id="dguar-${esc(`${g.kind}-${g.id}`)}"><td><b>${esc(g.kind)}</b> <span class="mono small">${esc(g.id)}</span>${g.unexplained ? ` ${chip('warn', 'no rule explains it')}` : ''}</td>
+    <td class="small" data-k="stops">${esc(g.what)}</td><td class="small" data-k="binds">${esc(g.binds)}</td><td data-k="state">${chip(G_CHIP[g.state] ?? 'idle', g.state)}${switchOf(g)}</td>
+    <td class="small" data-k="backs">${g.n ? `<b>${int(g.n)}</b> ${esc(g.rules.join(', '))}${g.n > g.rules.length ? ' ...' : ''}` : '<span class="mute">none</span>'}</td><td class="small" data-k="would have">${wouldOf(g)}</td><td class="small mute" data-k="last fired">${NOT_MEASURED}</td></tr>`;
   return `<div class="tablecard" id="docs-guarantors"><h3>Guarantors <span class="mute small">every check that backs a rule, once · ${int(G.length)} checks</span></h3>
-   ${G.length ? `<div class="inswrap"><table class="instab drules" id="docs-guar-table"><thead><tr><th>check</th><th>stops</th><th>binds</th><th>state</th><th>rules it backs</th><th>blocked / would have, 30 d</th><th>last fired</th></tr></thead><tbody>${G.map(tr).join('')}</tbody></table></div>`
+   ${G.length ? `<div class="inswrap"><table class="instab drules" id="docs-guar-table"><thead><tr><th>check</th><th>stops</th><th>binds</th><th>state</th><th>rules it backs</th><th>would have, 30 d</th><th>last fired</th></tr></thead><tbody>${G.map(tr).join('')}</tbody></table></div>`
     : '<p class="small mute" style="padding:0 12px">no register row names a guarantor yet</p>'}</div>`;
 }
 

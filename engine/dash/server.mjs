@@ -98,7 +98,7 @@ import { isNeed, needsYou } from './terms.mjs';
 import { docsList as docsListOf, docKey, fileLines, rulesPart, guarantorsPart } from './docparts.mjs';
 import { pathsIn } from './prose.mjs';
 import { paragraphs, sectionsOf, keepSection } from '../lib/instructions.mjs';
-import { enforceCardsAsync } from '../lib/rules.mjs';
+import { enforceCardsAsync, guarantorSwitch } from '../lib/rules.mjs';
 import { auditsView, acceptText, auditFiles } from '../lib/audit.mjs';
 import { dupOf, dupMessage } from '../lib/dupdirs.mjs';
 import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, DECLINE_LANE } from '../lib/fixer.mjs';
@@ -122,7 +122,7 @@ import { slopHolds, unwaived, slopFiles, slopDir, meterSeries, waiverCmd, voiceF
 import { meterDelta, loadMeter } from '../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules } from '../lib/slop/check.mjs';
 import { lintersFiles } from '../lib/slop/linters.mjs';
-import { refusals, withRefusals, REFUSAL_DAYS, refusalsFile, HOOK_RULES } from '../lib/scope.mjs';
+import { refusals, withRefusals, REFUSAL_DAYS, refusalsFile, HOOK_RULES, hookRules } from '../lib/scope.mjs';
 import { recordWeights } from '../lib/recordweight.mjs';
 import { pickHalf, nearEndMin, pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
@@ -1490,14 +1490,22 @@ export function createDashboard(o) {
     const inside = (dir, f) => { const r = path.relative(dir, f); return !!r && !r.startsWith('..') && !path.isAbsolute(r) ? f : null; };
     return b ? inside(briefsDirOf(p), path.join(briefsDirOf(p), b[1])) : d && p.root ? inside(path.resolve(p.root), path.resolve(p.root, d[1])) : null;
   }
-  const HOOK_WHAT = Object.fromEntries(Object.entries(HOOK_RULES).map(([id, h]) => [id, h.what]));
-  function docsAt(p, url) {
+  const HOOK_WHAT = Object.fromEntries(Object.entries(HOOK_RULES).map(([id, h]) => [id, h.what])), HOOK_FIXED = Object.keys(HOOK_RULES).filter(id => !HOOK_RULES[id].policy);
+  // doc-findings-view H4b: a PH- row's words are its file's explain (a file that does not load: the kind's words; the hook refuses naming it),
+  // its watch count the watch refusals of that rule in the last REFUSAL_DAYS (refusedOf: read once per change of the file)
+  const ownWhat = p => { try { return Object.fromEntries(hookRules(p.project_dir).map(r => [r.id, r.explain])); } catch { return {}; /* see above */ } };
+  async function guarantorsAt(p, v) {
+    const since = Date.now() - REFUSAL_DAYS * 86400000, watched = {};
+    for (const r of await refusedOf(p)) if (r.watch && r.rule && Date.parse(r.at) >= since) watched[r.rule] = (watched[r.rule] ?? 0) + 1;
+    return guarantorsPart(v, { what: { ...HOOK_WHAT, ...ownWhat(p) }, watched, fixed: HOOK_FIXED }).guarantors;
+  }
+  async function docsAt(p, url) {
     const c = insCache(p), name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
     if (name === null) return { project: p.name, ...docsListOf({ v: c.v, docs: docsList(p), limit: Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP }),
       pending: !c.v && !c.error, refreshing: c.busy, error: c.v ? null : c.error, sig: insSig(p.name) };
     // doc-findings-view H3: Docs > Rules and Docs > Guarantors, cut from the same stored scan (pending: null until it lands)
     if (name === 'rules') return { rules: c.v ? rulesPart(c.v) : null };
-    if (name === 'guarantors') return { guarantors: c.v ? guarantorsPart(c.v, { what: HOOK_WHAT }).guarantors : null };
+    if (name === 'guarantors') return { guarantors: c.v ? await guarantorsAt(p, c.v) : null };
     if (name !== 'file') throw fail(400, `unknown part ${name} (file, rules, guarantors, or none for the list)`);
     return { doc: docFile(p, c, String(url.searchParams.get('file') ?? '')) };   // the page merges it as d.doc (d.file = its key)
   }
@@ -2345,6 +2353,7 @@ data: ${JSON.stringify(l)}
       catch (e) { if (e instanceof RecordError) throw fail(409, e.message); throw e; }
     }
     if (route === '/api/settings') return saveSettings(p, data.changes, data.version, data.profile);
+    if (route === '/api/guarantor') return switchGuarantor(p, data);   // doc-findings-view H4b: Docs > Guarantors' switch
     if (route === '/api/settings/review') return reviewSettings(p, data.changes, data.version);
     if (route === '/api/models/refresh') return modelsRefresh(p);   // settings-models S5: Settings > Executors & models, Refresh now
     if (route === '/api/context/setup/review') return setupAnswer(p, setupReview(p, data));   // context-breakdown S6
@@ -2459,6 +2468,22 @@ data: ${JSON.stringify(l)}
     const r = await metaCli(['gen', '--project', p.file], { env: { META_ROOT: p.meta } });
     const ls = t => t.split(/\r?\n/).filter(Boolean);
     return { ran: true, problems: ls(r.err).map(l => l.replace(/^error: /, '')), lines: ls(r.out) };
+  }
+  // doc-findings-view H4b (PLAN-HOMES s.4 "The switch", DEC-b-228): one hook guarantor switched by the owner (this page's token; records.mjs
+  // refuses a decision that switches one off from any other role). { id, from (the state the page showed: stale = 409), to, why }. The
+  // decision first (the rule, from, to, the why), then ONE file: a PH- rule's own (its mode), or project.json through the Settings save (a
+  // built-in id's policy key, read from the file now: the loaded project's policy is the one of its load). The stored scan is asked again, so the Guarantors view shows the new state on its next read.
+  async function switchGuarantor(p, data) {
+    const id = String(data.id ?? ''), why = typeof data.why === 'string' ? data.why.trim() : '';
+    if (!id || !['on', 'watch', 'off'].includes(data.to)) throw fail(400, 'id and to (on | watch | off) are required');
+    if (!why) throw fail(400, `why is required: the decision that switches ${id} keeps your reason`);
+    let s; try { s = guarantorSwitch({ ...p, policy: settingsState(p).proj.policy ?? {} }, id, data.to, { from: data.from }); } catch (e) { throw fail(e.stale ? 409 : 400, e.message); }
+    const d = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'guarantors', question: `guarantor ${id}`, choice: `${s.from} -> ${s.to}`, why: why.slice(0, 600), guarantor: { id, from: s.from, to: s.to } } });
+    let written;
+    if (s.file) { await atomicA(s.file, s.text); written = [s.file.split(path.sep).join('/')]; }
+    else written = (await saveSettings(p, { [s.key]: s.value }, settingsState(p).version)).written.map(x => x.split(path.sep).join('/'));
+    const c = ins.get(p.name); if (c) c.at = 0;
+    return { ok: true, id, decision: d.id, state: s.to, written };
   }
   async function saveSettings(p, changes, version, profile, undoes = null) {   // undoes: the capacity decision an Undo reverts (capUndo)
     const s = settingsState(p);
@@ -2642,7 +2667,7 @@ data: ${JSON.stringify(l)}
         }
         if (route === '/api/usage') return send(200, await usageView(pick(url, { all: true }), url));
         if (route === '/api/plan') return send(200, { parts: pick(url, { all: true }).map(planOf) });
-        if (route === '/api/docs') { const p = one(url), kp = docKeyPath(p, url.searchParams.get('file') ?? ''); if (kp) await prime({ files: [kp] }); return send(200, docsAt(p, url)); }   // META-UX-BUILD S3
+        if (route === '/api/docs') { const p = one(url), kp = docKeyPath(p, url.searchParams.get('file') ?? ''); if (kp) await prime({ files: [kp] }); return send(200, await docsAt(p, url)); }   // META-UX-BUILD S3
         if (route === '/api/instructions') return send(200, insOf(one(url), url));
         if (route === '/api/guard') return send(200, await guardAt(one(url), url));   // META-TEND P6
         if (route === '/api/tests') return send(200, await testsAt(one(url), url));   // META-TEND TESTS; TESTS-RUNTIME: the summary or one sub-view's part
