@@ -1,0 +1,61 @@
+Norn - a local controller for headless coding agents. Command: norn.
+
+Start here:
+  norn init <repo>                 setup when needed + project new + a drafted roadmap, rules, commands and first task to review
+  norn setup                       find node, git, claude (codex, agy); write local/machine.json; add the norn binary to PATH
+  norn project new --root <repo>   register a repository as a project (its config lives outside this clone)
+  norn doctor                      check the install and every registered project
+  norn smoke                       end-to-end self-test in a temp clone (nothing real starts)
+  norn dash                        the local dashboard (127.0.0.1)
+  norn shot <url> --out <png>      a screenshot / dashboard walk in a private, signed-out headless browser
+
+Every day:
+  norn status                      write STATUS.md: runs, caps, usage
+  norn runs                        list the runs of a project (review one: norn runs review RUN-n)
+  norn tick                        one controller pass now (what the scheduler runs)
+  norn run                         start a worker run in a lane worktree
+  norn stop                        stop a run (a queued run is withdrawn)
+  norn pause                       pause check-ins / hold the queue / pause everything; pause a run safely (it hands off)
+  norn resume                      resume a paused hand-off (at the front), or --all: release the pause
+  norn requeue                     re-queue a queued run with new conditions or priority (its dependants follow)
+  norn rec                         questions, decisions, directives, lanes: the records
+  norn digest                      what needs attention now (read-only)
+  norn wait                        the controller's wake: block until a run, PR, main, question, the owner or mail moves
+  norn notify                      send the owner a notice
+
+Plan and land work:
+  norn lane                        a new lane: its worktree / branch (--task: an owner directive + its first brief)
+  norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall
+  norn road                        the roadmap: themes, items, derived status, audit
+  norn stuck                       stuck roadmap items: the flags, the approach-review brief, --replay
+  norn collide                     lane collisions: what a run would meet now, and SloppaChoppa's pick (plan)
+  norn proposal                    finished planner runs and their stages (the tick queues each in turn); rule one stage queue / later / drop
+  norn asks                        post the rulings a lane's notes ask of the owner as Inbox questions (the run end does it by itself)
+  norn adopt                       look at a repo and draft its setup: roadmap, rules, commands, caps, a first task
+  norn plan                        what happens next, and when (up next, chains, landing, forecast)
+  norn instructions                every file that steers the agents: load, ~tokens, cost today, hints, the measured standing context
+                                   (turn 1 and start-up: turn 1 + the role's mandatory reads; called but dropped: what a profile drops that runs called)
+                                   (suggest: ranked tightening candidates; confirm <file>#<anchor>: "still true"; apply <S-id>: the owner's tap)
+  norn usage                        where the week's tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)
+  norn tokens check                 the token counter's error per model against the runs' own counts; whether its weights hold
+  norn guard                        the usage guard: live runs vs their peers, open alarms (watch / rule / sources)
+  norn speed                        worker speed: tok/s, model / tools / tests / idle per ended run, by workers running (the cap's data)
+  norn size                         the sessions of a lane stage: floor, first edit, peak against the marks they ran under, a verdict
+  norn tests                        lean tests, measured: per-test time + coverage, mutant kill sets, the merge check, the wave gate
+  norn code                         the code history (per tracked file lines, growth, churn, fan-in) and import-graph map: the Code page's data
+  norn deliverables                follow finished work to main and to an install
+  norn mergeq                      the merge queue of finished branches
+  norn cv                          per-executor / model track record
+
+Machine:
+  norn project                     add / list / remove / new projects
+  norn sched                       show / install / remove the OS scheduler
+  norn remote                      reach the dashboard from your phone (Tailscale Serve): setup prints, --apply runs
+  norn executors                   which executors are detected (--caps)
+  norn models                      the models each harness offers this login, live (refresh: ask the CLIs now)
+  norn context probe               what each launch switch takes off turn 1 on this Claude Code version (21 Haiku launches)
+  norn ledger                      the git-backed ledger of the state
+  norn relocate                    move this install to a new folder (a dry run; --apply moves it, repairs every worktree, runs doctor)
+  norn version                     this Norn's version, HEAD sha and commit date (also: norn --version)
+
+norn <command> --help shows its usage. norn help --all adds the in-run and plumbing commands. SETUP.md walks the first setup.
