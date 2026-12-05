@@ -28,7 +28,9 @@ const until = async (fn, ms = 15000, what = 'a condition') => { const t0 = Date.
 const turns = S => readThread(S).items.filter(l => l.kind === 'turn').length;
 
 test('S7: a records lock held by another process 500 ms: requeue and chat send never block the loop (max delay < 50 ms, 0 sleeps), both land after it frees', async () => {
-  const f = await fixture({ dash: { chatSpawnFn: toFake, chatIdleMs: 60000 } }), S = f.pa.state, t = mkTmp('dash-write-async-');
+  // refreshMs: the machine refresher's next pass is an hour away - its own process starts (40-100 ms of main thread each on Windows, a
+  // roadmap rebuild after the requeue's append) are PLAN 2.6's open "cost of a plain spawn" (S8), not the two POSTs this measures
+  const f = await fixture({ dash: { chatSpawnFn: toFake, chatIdleMs: 60000, refreshMs: 3600e3 } }), S = f.pa.state, t = mkTmp('dash-write-async-');
   try {
     const budget_file = path.join(t, 'budget.json'), brief = path.join(t, 'brief.md'), wt = path.join(t, 'wt');
     fs.writeFileSync(budget_file, JSON.stringify({ max_claude_workers: 1 })); fs.writeFileSync(brief, 'mode: done\n'); fs.mkdirSync(wt);
