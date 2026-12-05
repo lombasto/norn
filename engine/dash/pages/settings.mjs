@@ -141,7 +141,7 @@ export function reachPanel(r, o = {}) {
   const check = '<button class="ghost" data-act="reach-check">Check again</button>';
   if (!r) return `<div class="rpanel"><p class="small mute">Phone access: not checked yet - the dashboard checks Tailscale at most once a minute while a page is open.</p><div class="acts">${check}</div></div>`;
   const tone = { none: 'idle', ok: 'ok', warn: 'warn', bad: 'bad' }[r.tone] ?? 'warn', rm = o.remote ?? {};
-  const link = c => { const [cls, mark, said] = RK[c.ok]; return `<li class="rlink"><span class="rk chip ${cls}" role="img" aria-label="${said}">${mark}</span> <span>${esc(c.label)}${c.fix ? `<span class="rfix small">${esc(c.fix)}</span>` : ''}</span></li>`; };
+  const link = c => { const [cls, mark, said] = RK[c.ok]; return `<li class="rlink"><span class="rk ${cls}" role="img" aria-label="${said}">${mark}</span> <span>${esc(c.label)}${c.fix ? `<span class="rfix small">${esc(c.fix)}</span>` : ''}</span></li>`; };
   const dev = d => `<li><b>${esc(d.name)}</b> <span class="mute">${esc(d.os)}</span> ${chip(d.online ? 'ok' : 'warn', d.seen)}${d.expired ? ` ${chip('bad', 'key expired')}` : ''}${d.online ? '' : '<span class="rfix small">open the Tailscale app on it and switch it on</span>'}</li>`;
   const devs = r.trust === 'tailscale' && r.state !== 'off' ? `<h4>Your devices</h4><ul class="small rdevs">${r.devices.length ? r.devices.map(dev).join('') : '<li class="mute">No device of yours on this tailnet: install Tailscale on your phone and sign in with the same account.</li>'}</ul>` : '';
   const pair = rm.on && !rm.viewer ? '<button class="strong" data-act="remote-pair">Pair a device</button>' : '';
