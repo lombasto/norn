@@ -62,11 +62,10 @@ test('mergeBase is memoized by sha in <common>/norn-memo.json; worktreeFacts reu
   assert.deepEqual([f1.tip, f1.commits, f1.touched.includes('y.txt')], [y, 2, true], 'a new tip: read again, inside the TTL too');
 });
 
-test('isAncestorOf keeps only git's own yes / no: a sha the repo does not have yet reads false and is asked again once it is fetched', () => {
+test('isAncestorOf keeps only git\'s own yes / no: a sha the repo does not have yet reads false and is asked again once it is fetched', () => {
   const s = setup(), common = headOf(s.repo).common, other = mkTmp('meta-gf-other-');
   g(other, 'clone', '-q', s.repo, '.'); g(other, 'config', 'commit.gpgsign', 'false');
-  const c = commit(other, 'c.txt', 'c
-', 'c');   // a child of main, only in the other clone
+  const c = commit(other, 'c.txt', 'c\n', 'c');   // a child of main, only in the other clone
   assert.equal(isAncestorOf(s.repo, common, s.m, c), false, 'git exits 128 (no such commit here): no answer, false now');
   g(s.repo, 'fetch', '-q', other, 'main');
   assert.equal(isAncestorOf(s.repo, common, s.m, c), true, 'asked again: the two shas were never memoized as "no"');
