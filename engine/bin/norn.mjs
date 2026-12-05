@@ -103,6 +103,7 @@ Inside a run:
 
 Plumbing:
   norn ready                       what can start now
+  norn beat                        the scheduler's minute pass: main moved = fetch it, latch the merged PRs, fill
   norn merge-brief                 write the brief of one staged merge
   norn merge-land                  open the PR of a tested merge's lane branch(es) to main (never pushes main)
   norn gen                         regenerate (or --check) the generated agent files
@@ -226,7 +227,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
   if (usageOf(argv[0]) && (argv.includes('--help') || argv[1] === '-h')) { out(usageOf(argv[0])); return 0; }
   if (argv[0] === 'version' || argv[0] === '--version') { out(versionLine()); return 0; }
   if (['run', 'stop', 'requeue', 'hook'].includes(argv[0])) return runCmd(argv, env, out, err);
-  if (['status', 'fill', 'tick', 'runs', 'sched', 'digest', 'overlap', 'branches'].includes(argv[0])) return s5Cmd(argv, env, out, err);
+  if (['status', 'fill', 'tick', 'beat', 'runs', 'sched', 'digest', 'overlap', 'branches'].includes(argv[0])) return s5Cmd(argv, env, out, err);
   if (['setup', 'doctor', 'project', 'gen'].includes(argv[0])) return setupCmd(argv, env, out, err);
   const fn = DISPATCH[argv[0]];
   if (fn) return fn(argv.slice(1), env, out, err);

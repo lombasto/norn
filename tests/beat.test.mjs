@@ -14,7 +14,7 @@ import { record, loadState, fold, readEvents, recordsFile } from '../engine/lib/
 import { parseAfter } from '../engine/lib/after.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { beat } from '../engine/lib/beat.mjs';
-import { ADAPTERS, adapterFor, beatName, schedName, schedJobs, beatSchedLines } from '../engine/lib/sched/index.mjs';
+import { ADAPTERS, adapterFor, beatName, schedName, schedJobs, schedApply, beatSchedLines } from '../engine/lib/sched/index.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -23,7 +23,7 @@ const g = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', env: GE
 const commit = (repo, file, msg) => { fs.writeFileSync(path.join(repo, file), msg + '\n'); g(repo, 'add', file); g(repo, 'commit', '-q', '-m', msg); return g(repo, 'rev-parse', 'HEAD'); };
 const fwd = p => p.replace(/\\/g, '/');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function waitFor(fn, ms = 20000) {
+async function waitFor(fn, ms = 60000) {   // the settle of a started fake run: 20 s was short on a loaded machine (7 s for five git commands)
   const t0 = performance.now();
   for (;;) { const v = fn(); if (v) return v; if (performance.now() - t0 > ms) throw new Error('timeout waiting'); await sleep(50); }
 }
@@ -118,7 +118,12 @@ test('norn sched: the beat is a second task beside the tick, its cadence from th
   assert.deepEqual(jobs.map(j => [j.job, j.name, j.interval_min]), [['tick', 'norn-tick-1', 15], ['beat', beatName(meta), 1]]);
   assert.match(beatName(meta), /^norn-beat-[0-9a-f]{8}$/); assert.equal(beatName(meta).slice(-8), schedName(meta).slice(-8), 'the install hash of the tick');
   assert.deepEqual(schedJobs({ scheduler: { name: 'norn-tick-1', interval_min: 15 } }, base, {}).map(j => j.interval_min), [15, 1], 'unset: every minute (MACHINE_DEFAULTS)');
-  assert.deepEqual(schedJobs({ scheduler: { name: 'norn-tick-1', interval_min: 15 } }, base, { beat_min: 0 }).map(j => j.job), ['tick'], 'beat_min 0: no beat');
+  assert.deepEqual(schedJobs({ scheduler: { name: 'norn-tick-1', interval_min: 15 } }, base, { beat_min: 0 }).map(j => [j.job, j.interval_min]), [['tick', 15], ['beat', 0]], 'beat_min 0: the beat job at 0 min');
+  // install at 0 min removes the beat's task (a task once installed), else says off; the tick is never touched by it
+  const tasks = new Set([jobs[1].name]), fio = { run: (cmd, args) => { const n = args[args.indexOf('/TN') + 1]; if (args[0] === '/Delete') tasks.delete(n); return { status: args[0] === '/Query' && !tasks.has(n) ? 1 : 0, stdout: '' }; }, rm: () => {}, write: () => {} };
+  const off = { ...jobs[1], interval_min: 0, user: 'H\o' };
+  assert.deepEqual(schedApply('install', adapterFor('windows-task'), off, 'windows-task', fio), [`scheduler windows-task '${off.name}' removed (every 0 min: off)`]);
+  assert.deepEqual(schedApply('install', adapterFor('windows-task'), off, 'windows-task', fio), [`scheduler windows-task '${off.name}': off (every 0 min)`]);
   for (const kind of Object.keys(ADAPTERS)) {
     const o = { ...jobs[1], ...(kind === 'windows-task' ? { user: 'H\\o' } : {}) }, p = adapterFor(kind).plan(o), text = p.files.map(f => f.content).join('\n');
     assert.match(text, /norn\.mjs['"]* beat\b|<string>beat<\/string>|"beat"/, `${kind}: runs norn beat`);
