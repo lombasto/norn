@@ -56,13 +56,15 @@ export function laneFixture(build, { home = 'b' } = {}) {
       return id;
     },
     /** a run's own later events: its end with any data (the sweep's crash end, a paused hand-off, the checklist count), a pause order, a
-     *  lost, a queue entry's fill */
+     *  lost, a kill, a queue entry's fill. S4b: an event that stops a run carries its intent as the real writers give it (runs.mjs stopIntent:
+     *  a pause until resumed by hand, Norn's claim stop blocked on the lane, a withdraw for good); intent null = a record older than S4b */
     end: (id, outcome, h, data = {}) => run('end', id, { exit: 0, outcome, ...data }, h),
-    pauseRun: (id, why, h, by = 'controller') => run('pause', id, { mail: 'MAIL-1', why }, h, by),
-    lost: (id, why, h, cause = null) => run('lost', id, { why, ...(cause ? { cause } : {}) }, h),
+    pauseRun: (id, why, h, by = 'controller', until = { hand: true }) => run('pause', id, { mail: 'MAIL-1', intent: { kind: 'paused', ...until }, why }, h, by),
+    lost: (id, why, h, cause = null, intent = cause ? null : { kind: 'blocked', lane: loadState(state).items[id].data.lane }) => run('lost', id, { ...(intent ? { intent } : {}), why, ...(cause ? { cause } : {}) }, h),
+    kill: (id, intent, { why = null, h = -0.5, by = 'controller' } = {}) => run('kill', id, { ...(intent ? { intent } : {}), ...(why ? { why } : {}) }, h, by),
     fill: (id, next, h) => run('fill', id, { next }, h),
     checkin: (h = -9) => { const id = run('start', null, { kind: 'checkin', executor: 'claude' }, h).id; run('end', id, { exit: 0, outcome: 'done' }, h + 0.2); return id; },
-    withdraw: (id, why, h = -0.2) => run('withdraw', id, { why }, h, 'checkin'),
+    withdraw: (id, why, h = -0.2, intent = { kind: 'withdrawn' }) => run('withdraw', id, { ...(intent ? { intent } : {}), why }, h, 'checkin'),
     review: (id, refs, h = -0.1) => run('review', id, { refs, why: `ruled by ${refs.join(', ')}` }, h, 'checkin'),
     drop: (id, why, h = -30) => run('drop', id, { why, refs: [] }, h, 'controller'),
     resume: (id, next, h) => run('resume', id, { next }, h),
@@ -81,7 +83,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
     /** the PR state GitHub answered for a deliverable (null rows = not read yet) */
     prRow: (d, row) => { w.dlv_rows.rows[d] = row; },
     noPrRows: () => { w.dlv_rows = null; },
-    /** branches.json in the scan's shape (branches.mjs scanRuns: own, on_main none | yes | no | gone | unknown, how, took, reachable) */
+    /** branches.json in the scan's shape (branches.mjs scanRuns: own, on_main none | yes | no | gone | unknown, how, took, reachable; a
+     *  worktree row { path, dirty, files: the first names of its uncommitted files }) */
     git: (h, runs, { worktrees = [], branches = [] } = {}) => {
       w.git = { at: iso(h), runs, branches, worktrees };
       fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: w.git.at, runs, refs: branches, worktrees }));
