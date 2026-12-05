@@ -350,8 +350,10 @@ export function roleItems(runs, { days = 7 } = {}) {
 // ---------- S7 (PLAN 4.5): "asked for, not there" - a call for a name the run's first request did not carry ----------
 // Judged on the MAIN chain's calls (standing.mjs useOf calls: tools, skills, subagents): a subagent loads its own tools (web-fetch's WebFetch
 // is not the run's). A tool only on a run whose set has the request shape (an older CLI's set holds the tool schemas as one row); a skill
-// and an agent type always (their lists are attachments). An MCP tool (by its server) and a ToolSearch select: are not judged here.
+// and an agent type always (their lists are attachments). An MCP tool (by its server) and a ToolSearch select: are not judged here, nor an
+// agent call of type fork (the Agent tool's own fork of the calling session: never in the agent list).
 const ASK = [['tools', 'tool'], ['skills', 'skill'], ['subagents', 'agent type']];
+const FORK = 'fork';   // the Agent tool's built-in subagent_type that forks the calling session: never in the agent list, so never "loaded"
 /** the ended runs with their items -> [{ what, name, runs, calls, newest }]: each name a run's main chain called and its first request did not carry, most runs first */
 function askedOf(rs, toks) {
   const by = new Map();
@@ -359,7 +361,7 @@ function askedOf(rs, toks) {
     if (!r.used || !r.calls) continue;
     const held = new Set(toks.get(r).map(x => (x.kind === 'tool' ? x.name.replace(/^tool /, '') : x.name))), request = r.items?.method === 'request';
     for (const [k, what] of ASK) for (const [name, c] of Object.entries(r.calls[k] || {})) {
-      if (held.has(name) || (k === 'tools' && !request) || name === '(none)') continue;
+      if (held.has(name) || (k === 'tools' && !request) || name === '(none)' || (k === 'subagents' && name === FORK)) continue;
       const key = what + '\u0000' + name, a = by.get(key) ?? by.set(key, { what, name, runs: 0, calls: 0, newest: null }).get(key);
       a.runs++; a.calls += c; if (String(r.created) > String(a.newest ?? '')) a.newest = r.created;
     }
