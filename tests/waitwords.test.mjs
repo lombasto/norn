@@ -125,14 +125,20 @@ test('literal samples: every term kind has its code and words, never the raw ter
   const lim = waitWords(Object.keys(LITERAL).find(t => t.startsWith('limit:')));
   assert.match(lim.fix, /route the work/); assert.equal(lim.clears, 'by itself at the reset');
   assert.equal(waitWords('usage: RATE_OK=0').setting, 'usage_rate_cap_pct_per_h');
-  const fab = waitWords('usage: Fable 96.0 % >= guard 95 %', { status: '- model reading fable: Fable ~96.0 % (...); reset 2026-12-02T14:00Z\n' });
+  // usage-onereading S2: the words read the account reading (status.usageReading): its next reset; a model rated: false = as calibrated
+  const fab = waitWords('usage: Fable 96.0 % >= guard 95 %', { reading: { next: '2026-12-02T14:00:00.000Z', models: [{ family: 'fable', rated: true, calib_at: '2026-11-30T09:00:00Z' }] } });
   assert.equal(fab.setting, 'weekly_stop_pct');
   assert.match(fab.reason, /Fable usage \(96\.0 %\) reached the weekly stop \(95 %\)/);
   assert.equal(fab.clears, 'by itself at the weekly reset (2026-12-02 14:00Z)');
   assert.equal(fab.fix, 'wait for the reset, or route Fable work elsewhere (policy.fallbacks)');
-  const cal = waitWords('usage: Fable 96 % >= guard 95 %', { status: '- model reading fable: Fable 96 % as calibrated at 2026-11-30T09:00:00Z (does not advance: no rate yet; ...); reset 2026-12-02T14:00Z\n' });
+  const cal = waitWords('usage: Fable 96 % >= guard 95 %', { reading: { next: '2026-12-02T14:00:00.000Z', models: [{ family: 'fable', rated: false, calib_at: '2026-11-30T09:00:00Z' }] } });
+  assert.equal(cal.clears, 'by itself at the weekly reset (2026-12-02 14:00Z)');
   assert.equal(cal.reason, "the week's Fable usage (96 %) reached the weekly stop (95 %); the reading is as calibrated at 2026-11-30T09:00:00Z and does not advance (no rate yet)");
   assert.equal(cal.fix, "calibrate Fable again with today's per cent (norn calib --pct N --model fable), or wait for the reset; or route Fable work elsewhere (policy.fallbacks)");
+  const none = waitWords('usage: Fable 96 % >= guard 95 %', { reading: null });   // a stale reading or none: no reset, no calibration words
+  assert.equal(none.clears, 'by itself at the weekly reset'); assert.doesNotMatch(none.reason, /as calibrated/);
+  assert.equal(none.fix, 'wait for the reset, or route Fable work elsewhere (policy.fallbacks)');
+  assert.equal(waitWords('usage: weekly 96.0 % >= guard 95 %', { reading: null }).clears, 'by itself at the weekly reset');
   assert.doesNotMatch(waitWords('usage: Fable unknown').fix, /under 10 %/, 'a calibration under 10 % is no longer unknown');
   assert.equal(waitWords('reserved: the free Claude slot is kept for other (reserve_claude_workers, 1 owed)').setting, 'reserve_claude_workers');
 });

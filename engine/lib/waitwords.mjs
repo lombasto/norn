@@ -18,12 +18,13 @@ const W = (code, text, o = {}) => ({ code, text, reason: o.reason ?? text, fix: 
 
 /**
  * one fill-walk term -> { code, text, reason, fix, clears, setting, command?, file?, resume?, run? }.
- * ctx: { label (run id -> its name; default the id), now, billing (the budget billing key), status (STATUS.md text: the weekly reset),
+ * ctx: { label (run id -> its name; default the id), now, billing (the budget billing key), reading (the account's usage reading,
+ *   status.usageReading: its next reset, models[] calib_at / rated; null = stale or none: no reset or calibration words),
  *   clock ((ms, now) -> words; default the UTC minute; the Plan passes its day-aware dayClock - plan.mjs imports this module, not back) }
  */
-export function waitWords(term, { label = id => id, now = Date.now(), billing = null, status = '', clock = ms => hhmm(new Date(ms).toISOString()) } = {}) {
+export function waitWords(term, { label = id => id, now = Date.now(), billing = null, reading = null, clock = ms => hhmm(new Date(ms).toISOString()) } = {}) {
   const at = iso => { const ms = Date.parse(iso); return Number.isFinite(ms) ? clock(ms, now) : iso; };
-  const t = String(term), cx = { at, name: id => (RUN_ID_RE.test(id) ? label(id) ?? id : id), billing, status };
+  const t = String(term), cx = { at, name: id => (RUN_ID_RE.test(id) ? label(id) ?? id : id), billing, reading };
   for (const g of GROUPS) { const w = g(t, cx); if (w) return w; }
   return W('unknown', t, { fix: 'see norn plan (the Waiting lanes on the dashboard)' });
 }
@@ -54,8 +55,9 @@ function homeWords(t) {
   return null;
 }
 // ---- the usage guard ----
-function usageWords(t, { billing, status }) {
+function usageWords(t, { billing, reading }) {
   let m;
+  const reset = reading?.next ?? null;
   if (t === 'usage: weekly unknown') {
     const bm = billingOf({ billing }), short = 'held: weekly usage not measured yet (on API billing, set Billing to api)';
     return bm && bm.type !== 'api'
@@ -69,15 +71,14 @@ function usageWords(t, { billing, status }) {
   if (t === 'usage: RATE_OK=0') return W('usage', 'held: usage over the hourly cap', { reason: 'Claude usage over the last 2 h is above the hourly rate cap', setting: 'usage_rate_cap_pct_per_h',
     clears: 'by itself as the trailing 2 h rate falls under the cap', fix: 'wait, or raise the usage rate cap (Settings)' });
   if ((m = t.match(/^usage: weekly ([\d.]+) % >= guard ([\d.]+) %$/))) {
-    const reset = status.match(/reset (\d{4}-\d\d-\d\dT\d\d:\d\dZ)/)?.[1] ?? null;
     return W('usage', `held: weekly usage at the stop (${m[1]} % of ${m[2]} %)`, { reason: `the week's usage (${m[1]} %) reached the weekly stop (${m[2]} %)`, setting: 'weekly_stop_pct',
       clears: reset ? `by itself at the weekly reset (${hhmm(reset)})` : 'by itself at the weekly reset', fix: 'wait for the reset, or raise the weekly stop (Settings)' });
   }
   // model-limits S2b (usageguard.modelHold): a calibrated model's reading at the weekly stop holds that model's work only; a reading with no
-  // rate yet (DEC-a-821) is the same term, its STATUS line says "as calibrated at <time>": the words read that from the status text
+  // rate yet (DEC-a-821) is the same term, its reading's model is rated: false ("as calibrated at <calib_at>")
   if ((m = t.match(/^usage: (\S+) ([\d.]+) % >= guard ([\d.]+) %$/))) {
-    const reset = status.match(/reset (\d{4}-\d\d-\d\dT\d\d:\d\dZ)/)?.[1] ?? null, fam = m[1].toLowerCase(), route = `route ${m[1]} work elsewhere (policy.fallbacks)`;
-    const cal = status.match(new RegExp(`^- model reading ${fam}: \\S+ [\\d.]+ % as calibrated at (\\S+)`, 'm'))?.[1];
+    const fam = m[1].toLowerCase(), route = `route ${m[1]} work elsewhere (policy.fallbacks)`;
+    const x = reading?.models?.find(r => r.family === fam), cal = x?.rated === false ? x.calib_at : null;
     return W('usage', `held: ${m[1]} usage at the stop (${m[2]} % of ${m[3]} %)`, { reason: `the week's ${m[1]} usage (${m[2]} %) reached the weekly stop (${m[3]} %)${cal ? `; the reading is as calibrated at ${cal} and does not advance (no rate yet)` : ''}`,
       setting: 'weekly_stop_pct', clears: reset ? `by itself at the weekly reset (${hhmm(reset)})` : 'by itself at the weekly reset',
       fix: cal ? `calibrate ${m[1]} again with today's per cent (norn calib --pct N --model ${fam}), or wait for the reset; or ${route}` : `wait for the reset, or ${route}` });
