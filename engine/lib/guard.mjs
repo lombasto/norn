@@ -136,7 +136,7 @@ const OTHER_RULE = 'print only what you need: cut long output with head / tail o
 /** a tool-spam GRD -> the mail to its run (subject <= 120, body well under the 2 KB mail limit); f.top: the flag's top class */
 export const spamMail = (id, f) => ({ subject: `${id} tool-spam: ${f.top} output fills your context`.slice(0, 120),
   body: `Norn's usage guard raised ${id} on this run: ${f.why}.\nThe rule for ${f.top} output: ${Object.hasOwn(SPAM_RULES, f.top) ? SPAM_RULES[f.top] : OTHER_RULE}.\n`
-    + `Keep working - this mail is the rule, not a stop. The check-in rules ${id} (let it run, mail it, stop it).` });
+    + `Go on with your work - this mail is the rule, not a stop. The check-in rules ${id} (let it run, mail it, stop it).` });
 // the mail of a new tool-spam GRD -> { mail } | { mail_error } (a refused mail leaves the alarm to the check-in)
 function mailSpam(state, id, run, f) {
   try { return { mail: sendMail(state, { by: 'tick', to: run, ...spamMail(id, f) }).id }; }
