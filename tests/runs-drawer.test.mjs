@@ -16,7 +16,7 @@ const items = n => Array.from({ length: n }, (_, i) => ({ n: i + 1, title: `item
 const data = () => ({
   tree: [{ id: 'RUN-2', dwarf: { id: 'brokk', name: 'Brokk' }, agent: 'kestrel-implementer', priority: 'P1', kind: 'worker', executor: 'claude', model: 'claude-opus-5-5', effort: 'medium',
     lane: 'gen-water', stage: 'S3', state: 'running', started: ago(41), project: 'kestrel', acts: { tools: 212, words: 3100, commits: 4 }, children: [],
-    progress: { line: 'wiring the reporter', items: items(7), done: 2, total: 7, pace: { state: 'on track', elapsed_min: 41, budget_min: 90, sessions: 2, handoffs: 1 }, alarms: [] } },
+    progress: { line: 'wiring the reporter', items: items(7), done: 2, total: 7, pace: { state: 'on track', label: 'on track', elapsed_min: 41, budget_min: 90, sessions: 2, handoffs: 1 }, alarms: [] } },
   { id: 'RUN-1', kind_word: 'check-in', kind: 'worker', executor: 'claude', lane: 'old', state: 'exited', outcome: 'done', started: ago(90), ended: ago(60), project: 'kestrel', children: [] }],
   queue: [{ id: 'RUN-9', dwarf: { id: 'eitri', name: 'Eitri' }, kind: 'worker', lane: 'gen', stage: 'G2', queued: ago(25), project: 'kestrel' }],
   plan: { parts: [{ project: 'kestrel', priorities: ['P0', 'P1', 'P2'], upnext: [{ id: 'RUN-9', position: 1, status: 'waiting', priority: 'P1', estimate: { word: '~40 min' } }] }] },
@@ -104,7 +104,7 @@ test('run-closure S2: an ended row leads with its Done check, never "no checklis
   const d = data(), sk = [...items(4).map(x => ({ ...x, state: 'done', stated: true })), { n: 5, title: 'item 5', state: 'skipped', evidence: 'moved to S3', stated: true }];
   d.tree[1] = { ...d.tree[1], dod: { ok: true, tests: [] } };
   d.tree.push({ id: 'RUN-3', kind: 'worker', executor: 'claude', lane: 'gen', state: 'exited', outcome: 'done', started: ago(90), ended: ago(60), project: 'kestrel', children: [], dod: { ok: true, tests: [] },
-    progress: { line: '4 of 5 · 1 not done', items: sk, done: 4, total: 5, skipped: 1, unstated: 0, pace: { state: 'on track', elapsed_min: 30, budget_min: 60, sessions: 1, handoffs: 0 }, alarms: [] } });
+    progress: { line: '4 of 5 · 1 not done', items: sk, done: 4, total: 5, skipped: 1, unstated: 0, pace: { state: 'on track', label: 'on track', elapsed_min: 30, budget_min: 60, sessions: 1, handoffs: 0 }, alarms: [] } });
   const h = renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()) }), one = cell(rowOf(h, 'RUN-1'), 'pace'), three = cell(rowOf(h, 'RUN-3'), 'pace');
   assert.match(one, /class="chip ok"[^>]*>Done ✓/); assert.doesNotMatch(one, /no checklist|ritems/, 'no declared checklist: the Done check alone');
   assert.match(three, /Done ✓[^]*4 of 5 · <span class="warn">1 not done<\/span>/);

@@ -70,10 +70,13 @@ const trackOf = l => saidOf(l, 'delivery')[0]?.track ?? null;
 // and, of a running run, what it is doing, its pace as a word on a tint (never a shape) and the elapsed-vs-budget bar drawn by CSS
 // from the run's start (its width grows from elapsed / budget to 100 % over the remaining minutes; static under QUIET / reduced
 // motion). An ended or queued run has no pace and no line of its own: l.progress (runProgress) is a running run's only
-const PACE = { 'on track': 'ok', testing: 'ok', slow: 'warn', stalled: 'bad' };
+// motion). A run waiting on its foreground subagents is delegating (a calm word, its label counts them; g.now is null then, so the
+// line names no stale verb); one with live background subagents shows their count beside the pace, the open row after its line
+const PACE = { 'on track': 'ok', testing: 'ok', delegating: 'ok', slow: 'warn', stalled: 'bad' };
 const progLine = l => { const g = l.progress; return [saidOf(l, 'progress')[0]?.words, g?.now ? `${g.now.verb}${g.now.item ? ` item ${g.now.item}` : ''}` : ''].filter(Boolean).join(', '); };
+const subsWord = g => g?.subagents?.live > 0 && g.pace?.state !== 'delegating' ? plural(g.subagents.live, 'subagent') : '';
 function progress(l, now) {
-  const g = l.progress, line = progLine(l), pace = g?.pace?.state ? `<span class="pace p-${PACE[g.pace.state] ?? 'idle'}" title="${esc(g.slow?.line ?? g.pace.words ?? '')}">${esc(g.pace.state)}</span>` : '';
+  const g = l.progress, line = progLine(l), subs = subsWord(g), pace = g?.pace?.state ? `<span class="pace p-${PACE[g.pace.state] ?? 'idle'}" title="${esc(g.slow?.line ?? g.pace.words ?? '')}">${esc(g.pace.label)}</span>${subs ? ` <span class="mute">${esc(subs)}</span>` : ''}` : '';
   const el = l.run_state === 'running' && l.started ? Math.max(0, (now - Date.parse(l.started)) / 60000) : null, b = Number(l.budget_min) || 0;
   const bar = el != null && b ? `<span class="ebar" role="img" aria-label="${Math.round(el)} of ${b} min"><i style="--from:${Math.min(100, el / b * 100).toFixed(1)}%;--dur:${Math.max(0, Math.round((b - el) * 60))}s"></i></span>` : '';
   return !line && !pace && !bar ? '' : `<div class="lprog small">${pace}${line ? `<span class="pline">${esc(line)}</span>` : ''}${bar}</div>`;
@@ -189,7 +192,7 @@ function story(l, ctx) {
 const feedSlot = (l, ctx, open) => open && l.run && l.st.group !== 'away' && ctx.laneDetail === laneKey(l.project, l.name)
   ? `<section id="run-feed-slot" data-project="${esc(l.project)}" data-run="${esc(l.run)}" data-kind="tools" data-seed="lane"></section>` : '';
 function expand(l, ctx, open) {
-  const g = l.progress, k = laneKey(l.project, l.name), line = progLine(l);
+  const g = l.progress, k = laneKey(l.project, l.name), line = [progLine(l), subsWord(g)].filter(Boolean).join(', ');
   const ex = l.executor && exClass(l.executor) !== 'claude' ? '' : l.executor ? `<span>${esc(l.executor)}</span>` : '';
   const facts = [`<span class="mono">${esc(l.id)}</span>`, l.run ? `<span class="mono">${esc(l.run)}</span>${runWho(l.dwarf, l.kind_word)}` : '', ex, `<span class="mute">${esc(l.st.reason)}</span>`].filter(Boolean).join(' · ');
   return `<div class="lexp" id="lx-${esc(l.name)}"${open ? '' : ' hidden'}>${story(l, ctx)}${feedSlot(l, ctx, open)}
