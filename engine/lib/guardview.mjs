@@ -94,10 +94,11 @@ export function guardRows({ ins = null, tests = null, advice = null, holds = [],
     out.push({ id: 'V-' + f.fp, type: 'code', severity: 'low', surface: `branch ${v.branch} · second voice`, places: codePlaces(f), why: `${f.rule}: ${f.msg}`, quote: f.snippet,
       source: 'SloppaChoppa second voice (shadow: recorded, never holds)', action: 'rate it: right or wrong', run: v.run ?? null, rate: { fp: f.fp, rule: f.rule },
       ...fixOf('slop-voice', VOICE_FIX, VOICE_FIX.title), go: { tab: 'slop', jump: 'slop-V-' + f.fp } });
-  // META-DOD 2: a call Norn's scope hook refused (scope.mjs refusals: the run, its tool, the target, the plain reason)
+  // META-DOD 2: a call Norn's scope hook refused (scope.mjs refusals: the run, its tool, the target, its rule, the plain reason); H4a: a
+  // watch rule's row (watch: true) is what it would have stopped - the call passed
   for (const r of refusals)
     out.push({ id: 'R-' + hash(`${r.run}|${r.tool}|${r.target}|${r.why}`), type: 'code', severity: 'medium', surface: `run ${r.run}${r.lane ? ' · ' + r.lane : ''} · ${r.tool}`, places: [],
-      why: `refused: ${r.why}`.slice(0, 300), source: 'Norn scope hook (norn scope check)', action: 'widen the brief Scope and resume the run, or leave it refused', run: r.run,
+      why: `${r.watch ? 'would have stopped' : 'refused'}${r.rule ? ` (${r.rule})` : ''}: ${r.why}`.slice(0, 300), rule: r.rule ?? null, ...(r.watch ? { watch: true } : {}), source: 'Norn scope hook (norn scope check)', action: 'widen the brief Scope and resume the run, or leave it refused', run: r.run,
       ...fixOf('scope-refusal', SCOPE_FIX, SCOPE_FIX.title), go: { tab: 'slop', jump: 'slop-R-' + hash(`${r.run}|${r.tool}|${r.target}|${r.why}`) } });
   return out;
 }
