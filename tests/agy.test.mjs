@@ -254,9 +254,26 @@ test('dashboard UI: agy chip, status strip, spend view, live activity tools, out
   assert.doesNotMatch(outsideWords({ claude: 1, codex: 0, at: '2026-12-04T11:59:00Z' }), /Antigravity/);
   const wb = workersBox(hc, { project: 'norn', order: ['norn', 'other'] });
   assert.match(wb.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /Total 2\/5 merge 0\/1 queue 0/);
+  assert.equal((wb.match(/<i class="use claude"><\/i>/g) || []).length, 2, 'Total + project row each draw 1 Claude-colored slot');
+  assert.equal((wb.match(/<i class="use agy"><\/i>/g) || []).length, 2, 'Total + project row each draw 1 Antigravity-colored slot');
   const wl = workersList(hc, { project: 'norn', order: ['norn', 'other'] });
   assert.match(wl, /class="chip agy">Antigravity 1\/3<\/span>/);
   assert.match(wl, /class="chip agy">agy gemini-4-neon<\/span>/);
   assert.match(wl, /class="chip claude">claude opus<\/span>/);
+  // project with a Claude ceiling + running Gemini workers counts only active non-Claude pools (not idle Codex cap)
+  const hcCap = headcount({ now: Date.parse('2026-12-04T12:00:00Z'), staleMs: 60000, budget: { max_claude_workers: 8, max_codex: 2, max_agy: 2 },
+    projects: [{ name: 'sappers', synced: false, share: { reserve: 0, ceiling: 3 }, runs: [
+      { id: 'RUN-1', kind: 'run', state: 'running', created: '2026-12-04T11:59:30Z', data: { kind: 'worker', executor: 'claude', model: 'opus', lane: 'l1' } },
+      { id: 'RUN-2', kind: 'run', state: 'running', created: '2026-12-04T11:59:30Z', data: { kind: 'worker', executor: 'claude', model: 'opus', lane: 'l2' } },
+      { id: 'RUN-3', kind: 'run', state: 'running', created: '2026-12-04T11:59:30Z', data: { kind: 'worker', executor: 'claude', model: 'opus', lane: 'l3' } },
+      { id: 'RUN-4', kind: 'run', state: 'running', created: '2026-12-04T11:59:30Z', data: { kind: 'agy', executor: 'agy', model: 'gemini-4-neon', lane: 'l4' } },
+      { id: 'RUN-5', kind: 'run', state: 'running', created: '2026-12-04T11:59:30Z', data: { kind: 'agy', executor: 'agy', model: 'gemini-4-neon', lane: 'l5' } },
+    ], beats: { 'RUN-1': Date.parse('2026-12-04T11:59:55Z'), 'RUN-2': Date.parse('2026-12-04T11:59:55Z'), 'RUN-3': Date.parse('2026-12-04T11:59:55Z'), 'RUN-4': Date.parse('2026-12-04T11:59:55Z'), 'RUN-5': Date.parse('2026-12-04T11:59:55Z') } }] });
+  const wbCap = workersBox(hcCap, { project: 'sappers', order: ['sappers'] });
+  const rowCap = wbCap.match(/<button[^>]*id="wk-row"[\s\S]*?<\/button>/)[0];
+  assert.match(rowCap.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '), /sappers 5\/5 max merge 0 queue 0/, 'ceiling 3 + active agy cap 2 = 5/5 (idle codex cap excluded)');
+  assert.equal((rowCap.match(/<i class="use claude"><\/i>/g) || []).length, 3, '3 Claude slots in Claude color');
+  assert.equal((rowCap.match(/<i class="use agy"><\/i>/g) || []).length, 2, '2 Gemini slots in Antigravity color');
+  assert.equal((rowCap.match(/<i><\/i>/g) || []).length, 0, 'all 5 slots filled');
   assert.match(generatedLines({ max_claude_workers: 2, max_codex: 1, max_agy: 3 }).checkin, /3 Antigravity/);
 });
