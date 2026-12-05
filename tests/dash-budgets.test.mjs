@@ -63,9 +63,11 @@ test('no GET (cold or warm) and no stream held through 2 kicks starts a process:
   try {
     for (const [, r] of [...ROUTES, ['', '/api/roadmap?project=kestrel'], ['', '/api/deliverables?project=kestrel']]) assert.equal((await f.get(r)).status, 200, r);
     late = true;
-    const req = http.get(`${f.url}/api/stream?project=kestrel`), t0 = Date.now();
+    // the hold starts at the answer: the hub's kicks run only once it opened, and a request cut before its answer is an 'error' (socket hang up)
+    const res = await new Promise((ok, no) => http.get(`${f.url}/api/stream?project=kestrel`, ok).on('error', no)), t0 = Date.now();
+    assert.equal(res.statusCode, 200);
     await new Promise(r => setTimeout(r, 450));   // deriveMs = deliverablesTtlMs (100): 3 kicks or more
-    req.destroy();
+    res.destroy();
     assert.ok(Date.now() - t0 >= 400);
   } finally { fs.promises.stat = pst; dc.unsubscribe('child_process', on); await f.done(); }
   assert.deepEqual(starts, []);
