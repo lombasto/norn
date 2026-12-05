@@ -41,7 +41,7 @@ import { gatherIntents, casesOf, actionsOf, rulingsOf, openCase, caseAction, ite
 import { landOutcome } from './landing.mjs';
 import { runsTotal } from './cost.mjs';
 import { refusals } from './scope.mjs';
-import { collisions, collidePolicy, staleCaveats, caveatSuffix, laneAlive, ahead, wholeRepo, closeCause, realOf, demotedClasses, otherOf } from './collide.mjs';
+import { collisions, collidePolicy, staleCaveats, caveatSuffix, laneAlive, ahead, wholeRepo, closeCause, realOf, demotedClasses, otherOf, absorbedOf } from './collide.mjs';
 import { sendMail } from './mail.mjs';
 import { gitOut } from './gitfacts.mjs';
 import { guardWatch, guardProbe, guardPolicy } from './guard.mjs';
@@ -513,7 +513,7 @@ export function outcomePass(state, p, { now = Date.now(), usage = {}, lanes = nu
     const a = stale ? null : sideOf(d.a?.lane, opened, F), b = stale ? null : sideOf(d.b?.lane, opened, F), cause = closeCause(c, { a, b }, now);
     if (!cause) continue;
     const acts = actionsOf(c).filter(x => !x.undone), o = { cause, closed_at: new Date(now).toISOString(), held_min: null, merge: 'none', resolve_runs: 0, resolve_tokens: 0, resolve_min: 0,
-      shared_files_at_merge: [], port_commits: 0, duplicate_min: 0, duplicate_tokens: 0, scope_refusals: 0, real: 'unruled' };
+      shared_files_at_merge: [], port_commits: 0, duplicate_min: 0, duplicate_tokens: 0, scope_refusals: 0, real: 'unruled', absorbed: null };
     if (!stale) {
       const h = acts.find(x => HOLD_ACTS.includes(x.action)), t0 = h ? msOf(h.at) : null;
       if (h) { const s = b.runs.map(startOf).filter(t => t >= t0).sort((x, y) => x - y)[0]; o.held_min = Math.round((((s ?? now) - t0) / 60000) * 10) / 10; }
@@ -524,11 +524,13 @@ export function outcomePass(state, p, { now = Date.now(), usage = {}, lanes = nu
       const base = ref ? firstParentBefore(repo, ref.sha, opened) : null, A = ref ? ownWork(repo, a.tip, base) : { files: [] }, B = ref ? ownWork(repo, b.tip, base) : { files: [], ports: [] };
       o.shared_files_at_merge = A.files.filter(f => B.files.includes(f)).sort();
       const meet = new Set([...o.shared_files_at_merge, ...(d.files || [])]);
-      o.port_commits = B.ports.filter(x => x.files.some(f => meet.has(f))).length;
+      const portsOf = W => (W.ports || []).filter(x => x.files.some(f => meet.has(f))).length;
+      o.port_commits = portsOf(B);
       const fold0 = acts.find(x => x.action === 'fold')?.args?.lane, dup = fold0 ? [a, b].find(s => s.lane === fold0) : a.how === 'merged' && b.how !== 'merged' ? b : b.how === 'merged' && a.how !== 'merged' ? a : null;
       if (dup) { const D = total(dup.runs.filter(r => endedAt(r) >= opened)); o.duplicate_min = D.min; o.duplicate_tokens = D.tokens; }
       const nw = acts.find(x => x.action === 'narrow'), dropped = nw?.args?.dropped || [];
       if (nw && dropped.length) o.scope_refusals = refusals(state, { since: msOf(nw.at) }).filter(r => r.lane === b.lane && dropped.some(f => String(r.target ?? '').includes(f))).length;
+      o.absorbed = absorbedOf({ a, b, merge: o.merge, resolve_runs: o.resolve_runs, ports: { [a.lane]: portsOf(A), [b.lane]: o.port_commits }, folded: fold0 ?? null });   // work-order W7
       o.real = realOf(c, { shared_files_at_merge: o.shared_files_at_merge, base_first: d.kind === 'order' && a.merged_at != null && (b.merged_at == null || a.merged_at < b.merged_at) });
     } else o.real = realOf(c, {});
     record(state, { kind: 'collision', ev: 'outcome', id: c.id, by: 'tick', data: o });

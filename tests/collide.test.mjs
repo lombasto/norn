@@ -2,7 +2,7 @@
 // lane and item names, and their near-misses. No git: the judge is pure (the named test reads temp briefs through briefFacts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collisions, recommend, readScope, staleCaveats, dead, ahead, hitLines, UNREADABLE, ringsOf, holdTerm, holdsOf } from '../engine/lib/collide.mjs';
+import { collisions, recommend, readScope, staleCaveats, dead, ahead, hitLines, UNREADABLE, ringsOf, holdTerm, holdsOf, absorbedOf } from '../engine/lib/collide.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseReady } from '../engine/lib/ready.mjs';
@@ -262,4 +262,16 @@ test('W6: a queued run that shares the fix\'s files waits for it, whatever polic
   assert.deepEqual(holdsOn(I('lane-state', { state: 'running', touched: ['engine/dash/pages/lanes.mjs'] }), [fix6()]), [], 'a running run is never held');
   const ex = I('moves', { state: 'running', exclusive: ['engine/dash/**'] });
   assert.deepEqual(holdsOn(fix6(), [fix6(), ex]), [], 'an Exclusive: of running work does not hold the fix either');
+});
+
+// ---------- work-order W7 (PLAN 5.4 item 1): the case records which side absorbed the other ----------
+test('W7: a closed case records which side absorbed the other - the side that landed last and how; a fold: the kept lane; one side not merged: none', () => {
+  const a = { lane: 'a', merged_at: 1 }, b = { lane: 'b', merged_at: 2 };
+  assert.deepEqual(absorbedOf({ a, b, merge: 'clean', ports: { b: 1 } }), { by: 'b', of: 'a', how: 'port' }, 'the later worker merged main itself (what norn done asks)');
+  assert.deepEqual(absorbedOf({ a, b, merge: 'conflict', resolve_runs: 1, ports: { b: 1 } }), { by: 'b', of: 'a', how: 'resolve' });
+  assert.deepEqual(absorbedOf({ a, b, merge: 'conflict' }), { by: 'b', of: 'a', how: 'landing' }, 'the landing run met the conflict, no resolve run');
+  assert.deepEqual(absorbedOf({ a, b, merge: 'clean' }), { by: 'b', of: 'a', how: 'clean' });
+  assert.deepEqual(absorbedOf({ a: { lane: 'a', merged_at: 5 }, b, merge: 'clean', ports: { a: 2, b: 0 } }), { by: 'a', of: 'b', how: 'port' }, 'a landed last: its own ports count, not b\'s');
+  assert.deepEqual(absorbedOf({ a, b: { lane: 'b', merged_at: null }, merge: 'clean', folded: 'b' }), { by: 'a', of: 'b', how: 'fold' });
+  assert.equal(absorbedOf({ a, b: { lane: 'b', merged_at: null }, merge: 'none' }), null, 'one side never landed: nothing absorbed');
 });
