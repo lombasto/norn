@@ -183,7 +183,8 @@ function marksOf(rows, policy, role, t) {
  * loaded_in, called_in, calls, switch | why, tick, by (what it goes with) }], lines (the change in words), diff { before, after }
  * (policy.launch), next (the policy to write), predict { median, profile, lo, hi, mid, saved, back, wide } | null, usd_week, no_switch }.
  * The prediction (PLAN 4.3.4): the median of the cell it starts from (the profile after when measured, else the profile now) less the
- * tokens of what goes plus what comes back (WebFetch when web-fetch or Agent goes); +-SPREAD of the change, and a skill dropped under the
+ * tokens of what goes that its median run holds (loaded in at least half its runs; an item without per-cell counts in full) plus what
+ * comes back (an item switched on again; WebFetch when web-fetch, held so, or Agent goes); +-SPREAD of the change, and a skill dropped under the
  * user setup may save 0 (its list is over its budget there: NOTES S5 K4..K8), so the range reaches its full tokens for it
  */
 export function setupOf({ part, cells = [], policy = {}, role, profile = {}, ticks = null }) {
@@ -198,7 +199,11 @@ export function setupOf({ part, cells = [], policy = {}, role, profile = {}, tic
   const turn1 = (tt, cell) => {
     const from = marksOf(rows, policy, role, { profile: cell.profile, drop: cur.drop }).marks, to = tt === t ? marks : marksOf(rows, policy, role, tt).marks;
     const goneIn = (m, x) => m.get(itemId(x)).gone, flat = rows.filter(x => x.kind !== 'plugin');
-    const goes = flat.filter(x => goneIn(to, x) && !goneIn(from, x)), comes = flat.filter(x => !goneIn(to, x) && goneIn(from, x));
+    // a row that goes moves the median only when the cell's median run holds it: loaded in at least half the cell's ended runs (ctxitems
+    // cellUse's rule); no cells on the row or no run count for the cell: nothing is known per cell, so it counts in full. A row with cells
+    // but no entry for this profile loaded in none of the cell's runs. What comes back is not loaded in the cell now: it counts in full
+    const n = (part?.use?.cells || []).find(c => c.profile === cell.profile)?.runs, held = x => !x.cells || !n || (x.cells[cell.profile]?.[0] ?? 0) * 2 >= n;
+    const goes = flat.filter(x => goneIn(to, x) && !goneIn(from, x) && held(x)), comes = flat.filter(x => !goneIn(to, x) && goneIn(from, x));
     const skill = tt.profile === 'lean' ? 0 : sum(goes.filter(x => x.kind === 'skill')), all = sum(goes) - sum(comes), other = all - skill, med = cell.median_turn1;
     const wf = flat.find(x => x.kind === 'agent type' && x.name === 'web-fetch'), back = wf && goes.includes(wf) && !to.get(itemId(wf)).by?.startsWith('plugin') ? Math.max(0, (wf.tokens || 0) - WEBFETCH_NET) : 0;
     const a = med - (1 + SPREAD) * all + back, b = med - (1 - SPREAD) * other + back;   // b: every skill saves 0 (over its budget)

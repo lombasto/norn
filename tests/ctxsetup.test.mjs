@@ -99,6 +99,14 @@ test('the prediction: the median less what goes, +-10 %, WebFetch counted back; 
   // full -> lean: the profile's options give lean's turn 1 from full's median less the user setup
   const o = setupOf({ part: part(), cells: CELLS, policy: POL, role: 'worker' }).profile.options;
   assert.deepEqual(o.map(x => x.name), ['full', 'lean']); assert.equal(o[0].turn1, 40000); assert.ok(o[1].turn1 < 40000 && !o[1].measured);
+  // (the cases above: ITEMS carry no cells, so nothing is known per cell and every row that goes counts in full)
+  // lean, 40 ended runs: Alpha loaded in 38 (the median run holds it), Beta in 1 (it does not); both go, only Alpha moves the median
+  const li = [it('prompt part', 'system prompt', 'harness', 5000, null), it('tool', 'tool Alpha', 'built-in', 700, 0, { cells: { lean: [38, 0, 0] } }), it('tool', 'tool Beta', 'built-in', 1300, 0, { cells: { lean: [1, 0, 0] } })];
+  const lp = { runs: 40, n: li.length, items: li, use: { runs: 40, cells: [{ profile: 'lean', runs: 40, rate_1k_week: 0.5 }] } }, lpol = { launch: { roles: { worker: 'lean' } } };
+  const lk = keepUsed({ part: lp, policy: lpol, role: 'worker' }), lr = setupOf({ part: lp, cells: lc, policy: lpol, role: 'worker', ticks: lk });
+  assert.equal(lr.rows.find(x => x.name === 'tool Alpha').tick, 'dropped'); assert.equal(lr.rows.find(x => x.name === 'tool Beta').tick, 'dropped', 'loaded in 1 run, never called: still dropped');
+  assert.deepEqual(lr.next.launch.items.worker.tools_off, ['Alpha', 'Beta'], 'both are written off');
+  assert.deepEqual([lr.predict.saved, lr.predict.mid], [700, 20000 - 700], 'Beta was not in the median run: dropping it does not move the turn 1');
 });
 
 test('the ticks of the policy now; off-lists keep the names the window did not measure; no change, no line', () => {
