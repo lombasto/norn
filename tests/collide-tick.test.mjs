@@ -15,7 +15,7 @@ import { collidePass } from '../engine/lib/tick.mjs';
 import { casesOf, actionsOf, readCollide } from '../engine/lib/intents.mjs';
 import { collisions, holdsOf, holdTerm } from '../engine/lib/collide.mjs';
 import { digest } from '../engine/lib/digest.mjs';
-import { wontLand, doneTipOf } from '../engine/lib/deliverables.mjs';
+import { wontLand, doneTipOf } from '../engine/lib/dlvmerge.mjs';
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_TERMINAL_PROMPT: '0' };
 const git = (cwd, ...a) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...a], { cwd, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();

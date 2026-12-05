@@ -25,7 +25,7 @@ const FILES = ['web/app.mjs', 'web/nav.mjs', 'web/pages/runs.mjs', 'web/pages/bo
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function waitFor(fn, ms = 30000) { const t0 = performance.now(); for (;;) { const v = fn(); if (v) return v; if (performance.now() - t0 > ms) throw new Error('timeout waiting'); await sleep(50); } }
 
-function fixture() {
+function fixture({ land_wait_min = 0 } = {}) {
   const t = mkTmp('meta-cdoor-'), origin = path.join(t, 'origin.git'), home = path.join(t, 'home'), state = path.join(t, 'state', 'k'), locks = path.join(t, 'state', 'locks');
   git(t, 'init', '-q', '--bare', '-b', 'main', origin);
   git(t, 'clone', '-q', origin, home);
@@ -34,8 +34,9 @@ function fixture() {
   git(home, 'add', '-A'); git(home, 'commit', '-qm', 'base'); git(home, 'push', '-q', 'origin', 'main');
   for (const d of [state, locks]) fs.mkdirSync(d, { recursive: true });
   const pf = path.join(t, 'project.json');
-  // land_wait_min 0: these tests are about the door's hold / after / warn, not S1c's land-first wait (collide-tick.test.mjs covers it)
-  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'k', title: 'k', root: fwd(home), ledger: '${root}/L.md', briefs_dir: '${root}', policy: { slop: { enabled: false }, collide: { auto: { land_wait_min: 0 } } } }));
+  // land_wait_min 0: these tests are about the door's hold / after / warn, not S1c's land-first wait (collide-tick.test.mjs covers it;
+  // the ruling row here turns it on)
+  fs.writeFileSync(pf, JSON.stringify({ schema: 1, name: 'k', title: 'k', root: fwd(home), ledger: '${root}/L.md', briefs_dir: '${root}', policy: { slop: { enabled: false }, collide: { auto: { land_wait_min } } } }));
   const f = { t, home, state, locks, pf };
   f.lane = (lane, edits = {}, from = 'origin/main') => {
     const wt = path.join(t, 'wt', lane);
@@ -171,6 +172,23 @@ test('allow: `norn collide allow` releases the hold, the next fill starts the ru
   assert.deepEqual(args, { pair: 'web-nav+web-runs', kinds: ['territory'] });
   assert.match(dec, /^DEC-/);
   await f.ended(got[0].next);
+});
+
+test('a queued run held land-first on a deliverable starts in the same fill when `norn deliverables park` is recorded', async () => {
+  // RM-a-136: nothing lands a parked deliverable, so the park itself re-judges the queue - not the next supervisor exit or tick
+  const f = fixture({ land_wait_min: 45 });
+  const ux = f.lane('web-ux', { 'web/app.mjs': 'ux\n' });
+  const dlv = f.unlanded('web-ux', ux, f.brief('ux', '# web-ux S1\nScope: web/app.mjs\nTests: t\nDone: d\n'));
+  const r = startRun(f.opts({ lane: 'web-all', stage: 'S1', worktree: f.lane('web-all'), brief: f.brief('all', '# web-all S1\nScope: web/**\nTests: t\nDone: d\nmode: done\n') }));
+  assert.equal(r.queued, true);
+  assert.match(readCollideHolds(f.state)[r.run].why, new RegExp(`land-first: waits up to 45 min for ${dlv}`));
+  const p = f.norn('deliverables', 'park', dlv, '--as', 'checkin', '--why', 'after the release');
+  assert.equal(p.status, 0, p.stdout + p.stderr);
+  assert.equal(readCollideHolds(f.state)[r.run], undefined, 'released in the park\'s own fill');
+  assert.deepEqual(actionsOf(casesOf(f.state)['COL-1']).map(a => a.action), ['hold', 'released', 'told'], 'it starts with the covers warn');
+  const next = Object.values(loadState(f.state).items).find(x => x.kind === 'run' && x.data?.lane === 'web-all' && x.id !== r.run);
+  assert.ok(next, 'started');
+  await f.ended(next.id);
 });
 
 test('warn: a Scope that covers another lane\'s changed files starts with the collide: line, the hits on its record and the worker\'s prompt line', async () => {
