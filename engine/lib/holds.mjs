@@ -57,7 +57,7 @@ export function trackHold(state, rows, { now = Date.now() } = {}) {
 
 /** the live budget a held run's guard read (its queue spec's budget file, never a copy) | null: no spec, or the budget unreadable */
 export function holdBudget(state, run) {
-  try { return liveBudget(JSON.parse(fs.readFileSync(queueSpecPath(state, run), 'utf8'))); } catch { return null; }
+  try { return liveBudget(JSON.parse(fs.readFileSync(queueSpecPath(state, run), 'utf8'))); } catch { return null; }   // no spec, or the budget file unreadable: the caller has no billing / reading words
 }
 
 const minsOf = (rec, now) => Math.max(0, Math.floor((now - Date.parse(rec.since)) / 60000));

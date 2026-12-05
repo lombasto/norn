@@ -189,8 +189,7 @@ export function digest(stateDir, project = {}, { now = Date.now(), git = makeGit
   // the walk says it holds NOW, hold.json (the tick's) says since when; it leaves when the walk no longer holds
   const hw = wholeHold(ready), hr = hw ? readHold(stateDir) : null;
   if (hw && hr?.term === hw.term) {
-    // the words read the account's one reading (status.usageReading) under the live budget the guard read; none = no reset words
-    const B = holdBudget(stateDir, hw.runs[0]), reading = B ? usageReading(path.dirname(path.resolve(stateDir)), B) : null;
+    const B = holdBudget(stateDir, hw.runs[0]), reading = B ? usageReading(path.dirname(path.resolve(stateDir)), B) : null;   // the account's one reading under the guard's live budget
     const it = holdItem({ ...hr, ...hw }, { now, min: noticeMin(project?.policy), reading });
     if (it) sections.hold = [{ id: 'HOLD', term: it.term, scope: it.scope, runs: it.runs, merges: it.merges, since: it.since, min: it.minutes, reason: it.reason, fix: it.fix, clears: it.clears }];
   }
