@@ -8,7 +8,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { fwd, metaRoot, loadMachine, loadProject, realPath, pathKey } from './config.mjs';
@@ -17,6 +16,7 @@ import { tickLockRule } from './tick.mjs';
 import { readDash, pidAlive } from './dashlive.mjs';
 import { adapterFor, realIo as schedIo, schedState } from './sched/index.mjs';
 import { fail } from './clierr.mjs';
+import { shaBuf as sha } from './setup.mjs';
 
 export const RELOCATE_USAGE = 'usage: norn relocate --to <dir> [--apply] [--rename-worktrees]    (move this Norn install to <dir>: the default is a dry run listing every file it rewrites, every worktree it moves or repairs, the folder move and the Claude Code memory folders to move by hand; --apply does it, then runs the doctor checks. --rename-worktrees: lane worktrees beside the checkout (<old>-<lane>) become <new>-<lane>)';
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'norn.mjs');
@@ -24,8 +24,7 @@ const WIN = process.platform === 'win32';
 const key = p => { const a = fwd(path.resolve(p)).replace(/(.)\/+$/, '$1'); return WIN ? a.toLowerCase() : a; };
 // containment by the canonical path (a Windows 8.3 short name, a junction or a symlink names the same folder as git's answer)
 const under = (p, d) => { const a = pathKey(p), b = pathKey(d); return a === b || a.startsWith(b + '/'); };
-const sha = b => crypto.createHash('sha256').update(b).digest('hex');
-const readBuf = f => { try { return fs.readFileSync(f); } catch { return null; } };
+const readBuf = f => { try { return fs.readFileSync(f); } catch { return null; } };   // unreadable / gone: no file to rewrite
 const isText = b => !b.subarray(0, 8000).includes(0);
 const git = (dir, args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000 });
 // a folder of a project's state that is never rewritten: worktrees (a repo's own files), git dirs, other homes' copies of the ledger
@@ -33,18 +32,17 @@ const SKIP_DIRS = new Set(['.git', 'wt', 'homes', 'node_modules']);
 // Claude Code's memory folder of a cwd: every character but a letter or digit becomes '-' (instrchecks.mjs slugOf, the same rule)
 export const mangle = p => fwd(path.resolve(p)).replace(/[^A-Za-z0-9]/g, '-');
 
-const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** the path rewrites [from, to] (forward slashes) -> a text rewriter (text) -> { text, n }. Each pair matches in its 3 spellings (C:/a,
  * C:\a, the JSON-escaped C:\\a; case-folded on Windows) and only as a whole path part: <old>/x and "<old>" match, <old>-lane does not */
 export function rewriter(pairs) {
   const rules = pairs.flatMap(([a, b]) => [[a, b], ...(WIN ? [[a.replace(/\//g, '\\'), b.replace(/\//g, '\\')], [a.replace(/\//g, '\\\\'), b.replace(/\//g, '\\\\')]] : [])])
     .filter(([a], i, all) => all.findIndex(([x]) => x === a) === i)
-    .map(([a, b]) => [new RegExp(esc(a) + '(?![\\w-]|\\.\\w)', WIN ? 'gi' : 'g'), b]);   // a sentence's full stop ends a path; old.bak does not
+    .map(([a, b]) => [new RegExp(a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-]|\\.\\w)', WIN ? 'gi' : 'g'), b]);   // a sentence's full stop ends a path; old.bak does not
   return text => { let n = 0; for (const [re, b] of rules) text = text.replace(re, () => { n++; return b; }); return { text, n }; };
 }
 
 function filesUnder(dir, skip, acc = []) {
-  let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return acc; }
+  let ents; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return acc; }   // a folder that cannot be listed holds nothing to rewrite
   for (const e of ents) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name) && !skip.has(key(p))) filesUnder(p, skip, acc); } else if (e.isFile()) acc.push(p);
@@ -88,7 +86,7 @@ export function relocatePlan({ meta, to, renameWorktrees = false, env = process.
   if (fs.existsSync(nu)) refused.push(`${nu} exists: the target must be a new folder`);
   if (under(nu, old) || under(old, nu)) refused.push(`${nu} and ${old} contain each other: pick a folder outside the install`);
   const m = loadMachine(mf, { meta: old }), home = fwd(m.home || os.homedir());
-  const projects = m.projects.map(pr => { try { return loadProject(pr.config, { home, meta: old }); } catch { return { name: pr.name, file: fwd(path.resolve(pr.config)) }; } });
+  const projects = m.projects.map(pr => { try { return loadProject(pr.config, { home, meta: old }); } catch { return { name: pr.name, file: fwd(path.resolve(pr.config)) }; } });   // unloadable: its file is still rewritten
 
   // worktrees: every repo whose checkout or worktrees lie in (or, a lane's sibling worktree, beside) the install
   const base = path.basename(old), parent = key(path.dirname(old)), siblings = new Map(), kept = new Set(), worktrees = [], repairs = [], seen = new Set();
@@ -118,7 +116,7 @@ export function relocatePlan({ meta, to, renameWorktrees = false, env = process.
   // a lane worktree beside the checkout that its project's lane_defaults.worktree finds now must be found there after the move too
   // (${root}-${lane} without --rename-worktrees, ${dev}/<old base>-${lane} with it, would lose it)
   for (const p of projects) {
-    let raw; try { raw = JSON.parse(fs.readFileSync(p.file, 'utf8')).lane_defaults?.worktree; } catch { continue; }
+    let raw; try { raw = JSON.parse(fs.readFileSync(p.file, 'utf8')).lane_defaults?.worktree; } catch { continue; }   // unreadable project.json: no template to check
     if (!raw || !p.root) continue;
     const fill = (t, root, norn) => t.replace(/\$\{(\w+)\}/g, (all, k) => ({ root, dev: fwd(path.dirname(root)), norn, state: `${norn}/state/${p.name}`, home, name: p.name })[k] ?? all);
     const before = fill(raw, p.root, old), after = rw(fill(raw, map(p.root), nu)).text;
@@ -130,7 +128,7 @@ export function relocatePlan({ meta, to, renameWorktrees = false, env = process.
     }
   }
   const skip = new Set(worktrees.map(w => key(w.path)));
-  const man = (() => { try { return JSON.parse(fs.readFileSync(path.join(old, 'local', 'install-manifest.json'), 'utf8')).entries || []; } catch { return []; } })();
+  const man = (() => { try { return JSON.parse(fs.readFileSync(path.join(old, 'local', 'install-manifest.json'), 'utf8')).entries || []; } catch { return []; } })();   // no manifest: no generated targets
   const outside = [...projects.map(p => p.file), path.join(home, '.local', 'bin', 'norn'), path.join(home, '.local', 'bin', 'norn.cmd'),
     ...man.map(e => e.target), path.join(home, '.codex', 'config.toml'), path.join(home, '.config', 'opencode', 'opencode.json')];
   const files = new Map();
@@ -239,7 +237,7 @@ export function doctorAt(nu, old, env = process.env) {
 
 /** --apply: o: { io (scheduler io), doctor (nu, old) -> { code, out }, out } -> exit code (0 moved and checked, 1 a check failed) */
 export function relocateApply(p, { io = schedIo, doctor = doctorAt, out }) {
-  const man0 = (() => { try { return JSON.parse(fs.readFileSync(path.join(p.old, 'local', 'install-manifest.json'), 'utf8')); } catch { return null; } })();
+  const man0 = (() => { try { return JSON.parse(fs.readFileSync(path.join(p.old, 'local', 'install-manifest.json'), 'utf8')); } catch { return null; } })();   // no manifest: no sha to follow
   // the manifest's targets / sources unedited since gen wrote them: their recorded sha follows the rewrite (an edited one stays drift)
   const okBefore = new Set();
   for (const e of man0?.entries || []) {
