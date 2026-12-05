@@ -117,12 +117,14 @@ test('CLI: norn run --after/--inputs queues (met now -> started at once); park o
   assert.match(s.out, /fill requested: norn fill pid \d+/);
   assert.doesNotMatch(s.out, /STARTED/);
   const sid = s.out.match(/QUEUED (RUN-\d+) lane b/)[1];
-  // every filler gone, the unmet run's (r) too: one still mid-pass holds queue.lock, so s's filler only flags queue.refill and exits,
-  // and the holder starts sid on its re-check (fillQueue F2) - waiting on s's filler alone read sid before that (CI 47220488580, Windows)
+  // every process that can still fill is gone: a holder mid-pass on queue.lock makes s's filler only flag queue.refill and exit, and the
+  // holder starts sid on its re-check (fillQueue F2). The holder is r's filler (CI 47220488580: waiting on s's filler alone read sid too
+  // early) or the supervisor of a run r's filler started - the answer meets r too, and its run's end fills (CI 47576141675, Windows:
+  // sid RUN-3, so r's filler had started RUN-2). So the fillers gone AND every started run settled (ended, its supervisor gone).
   const fillers = [r.out, s.out].map(o => Number(o.match(/norn fill pid (\d+)/)[1]));
-  await waitFor(() => fillers.every(pid => { try { process.kill(pid, 0); return false; } catch { return true; /* ESRCH: that filler is gone */ } }));
+  const quiet = () => Object.values(loadState(d.state).items).every(it => it.kind !== 'run' || it.state === 'queued' || settled(it));
+  await waitFor(() => fillers.every(pid => { try { process.kill(pid, 0); return false; } catch { return true; /* ESRCH: that filler is gone */ } }) && quiet());
   assert.ok(d.item(sid).fill, `${sid} started by the fill`);
-  for (const it of Object.values(loadState(d.state).items)) if (it.kind === 'run' && it.state === 'running') await d.ended(it.id);
 });
 
 test('META-QUEUE view: generated on every fill (running / queued + triggers / recent ends); a hand edit is refused, not overwritten', async () => {
