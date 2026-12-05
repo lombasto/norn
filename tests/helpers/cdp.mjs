@@ -24,8 +24,12 @@ export async function openPage(size = [1440, 900], { browser = installed } = {})
     for (let i = 0; i < 100 && !page; i++) { try { page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page'); } catch { /* not yet */ } if (!page) await new Promise(r => setTimeout(r, 100)); }
     if (!page) throw new Error(`the browser (${browser.exe}) is up on port ${port} but has no page target after 10 s; its stderr ends:\n${shotLib.stderrTail(profile)}`);
     ws = new WebSocket(page.webSocketDebuggerUrl);
-    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error(`the DevTools WebSocket of ${browser.exe} failed`)); });
-  } catch (e) { await shotLib.closeBrowser(child, profile, { dir: path.dirname(path.dirname(profile)) }); throw e; }
+    // RM-a-110: a browser that took the connection and hung neither opens nor errors the socket - it waited past the 600 s file cap.
+    // Closed or not open in 10 s (the /json/list wait above) = failed.
+    const opened = new Promise((res, rej) => { ws.onopen = () => res(true); ws.onerror = ws.onclose = () => rej(new Error(`the DevTools WebSocket of ${browser.exe} failed`)); });
+    opened.catch(() => { /* a close after the 10 s below already failed openPage: nothing waits on it */ });
+    if (!await timed(opened, 10000, false)) throw new Error(`the DevTools WebSocket of ${browser.exe} did not open in 10 s; its stderr ends:\n${shotLib.stderrTail(profile)}`);
+  } catch (e) { try { ws?.close(); } catch { /* never opened: the browser's end below closes it */ } await shotLib.closeBrowser(child, profile, { dir: path.dirname(path.dirname(profile)) }); throw e; }
   let id = 0; const pend = new Map(), on = new Map();
   // a timeout's message tells why the page stalled: console errors, uncaught exceptions / unhandled rejections, browser log errors
   // (a failed module load) and the requests still in flight
@@ -44,8 +48,12 @@ export async function openPage(size = [1440, 900], { browser = installed } = {})
     if (m.method === 'Target.detachedFromTarget') for (const [i, p] of pend) if (p.sessionId === m.params.sessionId) { pend.delete(i); p.r({ error: { message: `the target of session ${p.sessionId} detached` } }); }
     if (m.method && watch[m.method]) watch[m.method](m.params);
     if (m.method && on.has(m.method)) { on.get(m.method)(m.params); on.delete(m.method); } };
+  // RM-a-110: a browser that dies with its page up closes the socket - a call still out was never answered, and WebSocket.send drops a
+  // later one on a closed socket: both awaits never ended. Each fails at once naming the browser.
+  let gone = null;
+  ws.onclose = e => { gone = `the DevTools socket of ${browser.exe} closed (code ${e.code}): the browser ended`; for (const [i, p] of pend) { pend.delete(i); p.j(new Error(gone)); } };
   // sessionId: a target attached with flatten (an out-of-process frame, Target.attachToTarget) - the message goes to that target
-  const send = (method, params = {}, sessionId) => new Promise(r => { const i = ++id; pend.set(i, { r, sessionId }); ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) })); });
+  const send = (method, params = {}, sessionId) => new Promise((r, j) => { if (gone) return j(new Error(gone)); const i = ++id; pend.set(i, { r, j, sessionId }); ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) })); });
   const ev = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }))?.result?.value;
   await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable'); await send('Log.enable');
   const pageState = async () => {
