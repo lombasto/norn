@@ -11,7 +11,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 import { settled } from './helpers/settled.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { startRun, fillQueue, readiness, readCollideHolds, requeueRun } from '../engine/lib/runs.mjs';
-import { casesOf, actionsOf } from '../engine/lib/intents.mjs';
+import { casesOf, actionsOf, openCase, caseAction } from '../engine/lib/intents.mjs';
 import { mergeQueue } from '../engine/lib/mergeq.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
 import { parseAfter } from '../engine/lib/after.mjs';
@@ -189,6 +189,56 @@ test('a queued run held land-first on a deliverable starts in the same fill when
   const next = Object.values(loadState(f.state).items).find(x => x.kind === 'run' && x.data?.lane === 'web-all' && x.id !== r.run);
   assert.ok(next, 'started');
   await f.ended(next.id);
+});
+
+// work-order W2: the rings the landing order cannot prevent - a ruled wait against it, hand-written after: conditions on each other.
+// alpha's work was done first, so beta's run waits land-first for alpha; a check-in's wait makes alpha wait for beta: a ring.
+function ringFixture(f) {
+  const q = record(f.state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'later', lane: 'x', options: [{ key: 'a', text: 'A' }], blocks: [] } }).id;
+  const wa = f.lane('alpha', { 'web/app.mjs': 'alpha\n' }), wb = f.lane('beta', { 'web/app.mjs': 'beta\n' });
+  const da = f.unlanded('alpha', wa, f.brief('alpha1', '# alpha S1\nScope: web/app.mjs\nTests: t\nDone: d\n'));
+  const db = f.unlanded('beta', wb, f.brief('beta1', '# beta S1\nScope: web/app.mjs\nTests: t\nDone: d\n'));
+  return { q, wa, wb, da, db };
+}
+
+test('W2: a ring through a ruled wait - the first run in fill order is released with a ring action; undo puts its wait back, the other run goes and starts', async () => {
+  const f = fixture({ land_wait_min: 45 }), { q, wa, wb } = ringFixture(f), after = parseAfter(`q:${q}`);
+  const col = openCase(f.state, { kind: 'territory', grade: 'same-files', verdict: 'warn', other: 'beta', files: ['web/app.mjs'], why: 'both change web/app.mjs', pick: null }, { lane: 'alpha' }, { lane: 'beta' }, { door: 'run' });
+  caseAction(f.state, col, 'wait', { by: 'checkin', args: { pair: 'alpha+beta', kinds: ['territory'], waiter: 'alpha', holder: 'beta' }, why: 'beta first' });
+  const a = startRun(f.opts({ lane: 'alpha', stage: 'S2', worktree: wa, after, brief: f.brief('alpha2', '# alpha S2\nScope: web/app.mjs\nTests: t\nDone: d\nmode: done\n') }));
+  const b = startRun(f.opts({ lane: 'beta', stage: 'S2', worktree: wb, after, brief: f.brief('beta2', '# beta S2\nScope: web/app.mjs\nTests: t\nDone: d\nmode: done\n') }));
+  assert.deepEqual(fillQueue(f.state), []);
+  const terms = id => f.row(id).terms.filter(x => x.startsWith('collide:'));
+  const acts = () => actionsOf(casesOf(f.state)[col]);
+  const ring = acts().find(x => x.action === 'ring');
+  assert.ok(ring, 'the fill that wrote the ring broke it in its next pass');
+  assert.deepEqual(ring.args, { run: a.run, lane: 'beta', cycle: ['alpha', 'beta'] });
+  assert.match(ring.why, new RegExp(`a ring of waits: lanes alpha, beta wait on each other; ${a.run} goes first`));
+  assert.deepEqual(terms(a.run), [], 'alpha (first in fill order) waits for nothing now');
+  assert.match(terms(b.run).join(), /land-first: waits up to 45 min for DLV-1 of lane alpha/, 'beta still waits for alpha: the order points one way');
+  assert.deepEqual(Object.keys(readCollideHolds(f.state)), [b.run]);
+  // undo: the ruled wait is back, and the walk does not release it again - the ring now goes through beta's run
+  const n = acts().indexOf(acts().find(x => x.action === 'ring')) + 1, u = f.norn('collide', 'undo', col, '--action', String(n), '--as', 'checkin', '--why', 'alpha must wait');
+  assert.equal(u.status, 0, u.stdout + u.stderr);
+  assert.match(u.stdout, new RegExp(`the ring release of ${a.run} is undone`));
+  assert.deepEqual(fillQueue(f.state), []);
+  assert.match(terms(a.run).join(), /waits for lane beta \(a wait, COL-\d+\)/);
+  assert.equal(acts().filter(x => x.action === 'ring').length, 1, 'never released twice');
+  assert.deepEqual(terms(b.run), [], 'beta\'s run goes instead');
+  record(f.state, { kind: 'question', ev: 'answer', id: q, by: 'owner', data: { text: 'a', via: 'chat' } });
+  const got = fillQueue(f.state);
+  assert.deepEqual(got.map(x => x.queued), [b.run]);
+  await f.ended(got[0].next);
+});
+
+test('W2: a ring of hand-written after: conditions only - each run is a ruling row, nothing is released', () => {
+  const f = fixture(), { wa, wb, da, db } = ringFixture(f);
+  const a = startRun(f.opts({ lane: 'alpha', stage: 'S2', worktree: wa, after: parseAfter(`dlv:${db}:merged`), brief: f.brief('alpha2', '# alpha S2\nScope: lib/core.mjs\nTests: t\nDone: d\n') }));
+  const b = startRun(f.opts({ lane: 'beta', stage: 'S2', worktree: wb, after: parseAfter(`dlv:${da}:merged`), brief: f.brief('beta2', '# beta S2\nScope: lib/util.mjs\nTests: t\nDone: d\n') }));
+  assert.deepEqual(fillQueue(f.state), []);
+  for (const id of [a.run, b.run]) assert.deepEqual(f.row(id).terms, ['needs a ruling: a ring of waits: lanes alpha, beta wait on each other: hand-written after: conditions only, Norn breaks none - change one']);
+  assert.ok(Object.values(casesOf(f.state)).every(c => !actionsOf(c).some(x => x.action === 'ring')));
+  assert.equal(loadState(f.state).items[a.run].hold?.why ?? loadState(f.state).items[a.run].hold, 'a ring of waits: lanes alpha, beta wait on each other: hand-written after: conditions only, Norn breaks none - change one');
 });
 
 test('warn: a Scope that covers another lane\'s changed files starts with the collide: line, the hits on its record and the worker\'s prompt line', async () => {
