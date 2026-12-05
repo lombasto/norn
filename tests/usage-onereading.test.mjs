@@ -1,0 +1,59 @@
+// usage-onereading S1 (RM-a-129): one usage reading per account. Two projects of one account (one budget, one state root): the owner
+// calibrates, one project's tick counts it, the other's STATUS.md still holds the count under the old calibration (its tick has not
+// run: the Sappers view showed 102 % while Norn's showed 86 %). Every page of both projects shows the same weekly and model readings.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { cleanTmp } from './helpers/tmp.mjs';
+import { fixture, budget0 } from './helpers/dash-fixture.mjs';
+import { writeStatus, usageReading, readingFile } from '../engine/lib/status.mjs';
+import { usageUsd } from '../engine/lib/livecost.mjs';
+
+after(cleanTmp);
+const H = 3600e3, pad = n => String(n).padStart(2, '0');
+const localKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())} local`;
+const isoMin = ms => new Date(ms).toISOString().slice(0, 16) + 'Z';
+// one assistant message of a Claude transcript: its cache reads, its model, its time; its list price through the one pricer (usage-priced)
+const use = cr => ({ cache_read_input_tokens: cr, input_tokens: 1, output_tokens: 1 });
+const msg = ([id, ms, model, cr]) => JSON.stringify({ type: 'assistant', timestamp: new Date(ms).toISOString(), requestId: 'r' + id, message: { id: 'm' + id, model, usage: use(cr) } });
+const spend = (ms, sinceMs) => ms.filter(m => m[1] >= sinceMs).reduce((s, [, , model, cr]) => s + usageUsd(use(cr), model), 0);
+
+test('two projects of one account, calibrated through one, show the same weekly and model readings on every page', async () => {
+  const f = await fixture();
+  try {
+    fs.writeFileSync(path.join(f.root, 'live-usage.json'), JSON.stringify({ seven_day_pct: 10, at_utc: '2026-01-01T00:00:00Z' }));   // no fresh live reading: the estimate
+    const now = Date.now(), ws = Math.floor((now - 50 * H) / 60000) * 60000;   // the week started 50 h ago (a local minute)
+    const tr = path.join(f.root, 'claude-projects', 'C--acct', 'acct.jsonl');
+    fs.mkdirSync(path.dirname(tr), { recursive: true });
+    const ms = [[1, ws + 1 * H, 'claude-fable-5', 100e6], [2, ws + 3 * H, 'claude-opus-5-5', 200e6], [3, now - 0.5 * H, 'claude-fable-5', 50e6], [4, now - 0.5 * H, 'claude-opus-5-5', 50e6]];
+    fs.writeFileSync(tr, ms.map(msg).join('\n') + '\n');
+    const old = { ...budget0, reset: localKey(new Date(ws)), weekly_stop_pct: 98, usage_rate_cap_pct_per_h: 500, calib_time_utc: isoMin(ws + 2 * H), calib_pct: 40, usd_per_pct: 2,
+      model_calib: { fable: { pct: 20, time_utc: isoMin(ws + 2 * H) } } };
+    const tick = (p, budget) => writeStatus({ state: p.state, project: p.name, budget, projectsDir: path.join(f.root, 'claude-projects'), usageJson: {}, cacheFile: path.join(p.state, 'usage-cache.json') });
+    tick(f.pb, old);   // the other project's last tick: under the old calibration
+    const calibrated = { ...old, calib_time_utc: isoMin(now - H), calib_pct: 85, usd_per_pct: 3 };   // the owner calibrates
+    fs.writeFileSync(f.budgetFile, JSON.stringify(calibrated, null, 2) + '\n');
+    tick(f.pa, calibrated);   // kestrel's tick counts it
+    // usage-priced: the weekly estimate = calib % + the list price since the calibration / its $ per 1 % (old: $40 + $50 + $10 at $2 ~ 90 %,
+    // now: $50 + $10 at $3 ~ 105 %); the model readings still count cache reads
+    const oldWeekly = 40 + spend(ms, ws + 2 * H) / 2, weekly = 85 + spend(ms, now - H) / 3, fable = 20 + 50e6 / (100e6 / 20);
+    assert.ok(fs.readFileSync(path.join(f.pb.state, 'STATUS.md'), 'utf8').includes(`estimated weekly now ~${oldWeekly.toFixed(1)} %`), 'the other STATUS.md still says the old count');
+    assert.notEqual(oldWeekly.toFixed(1), weekly.toFixed(1));
+    for (const p of [f.pa, f.pb]) {
+      const q = `?project=${p.name}`, strip = (await f.get('/api/strip' + q)).data.usage, ov = (await f.get('/api/overview' + q)).data.burn.usage, home = (await f.get('/api/home' + q)).data.side.usage;
+      assert.ok(Math.abs(strip.weeklyUsed - weekly) < 0.01, `${p.name} strip weekly ${strip.weeklyUsed} != ${weekly}`);
+      assert.equal(ov.weeklyUsed, strip.weeklyUsed, `${p.name} overview`); assert.equal(home.used, strip.weeklyUsed, `${p.name} home`);
+      const fr = strip.models.find(m => m.family === 'fable');
+      assert.ok(Math.abs(fr.reading - fable) < 0.01, `${p.name} fable ${fr.reading} != ${fable}`); assert.deepEqual(ov.models, strip.models);
+    }
+    // the reading names the calibration it was counted under: one counted before a budget change reads unknown, never the old number
+    const r = JSON.parse(fs.readFileSync(readingFile(path.dirname(f.pa.state)), 'utf8'));
+    assert.equal(usageReading(path.dirname(f.pa.state), calibrated).weekly, r.weekly);
+    assert.equal(usageReading(path.dirname(f.pa.state), { ...calibrated, calib_pct: 90 }), null);
+    assert.equal(usageReading(path.dirname(f.pa.state), { ...calibrated, usd_per_pct: 4 }), null, 'a new $ per 1 % is a new calibration');
+    fs.writeFileSync(f.budgetFile, JSON.stringify({ ...calibrated, calib_pct: 90 }, null, 2) + '\n');
+    const u = (await f.get(`/api/strip?project=${f.pb.name}`)).data.usage;
+    assert.equal(u.weeklyUsed, null); assert.equal(u.guard, 'unknown'); assert.equal(u.models, null);
+  } finally { await f.done(); }
+});
