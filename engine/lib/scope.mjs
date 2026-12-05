@@ -126,8 +126,9 @@ export const scopeFile = (state, run) => path.join(state, 'runs', `${run}.scope.
 // that go to Node anyway.
 export function writeScopeFile(state, run, spec) {
   const c = scopeOf(spec), brief = spec.brief && spec.brief !== '-' ? path.resolve(spec.brief) : null;
-  let ms = null, needles;
+  let ms, needles;
   try { ms = brief ? String(Math.floor(fs.statSync(brief).mtimeMs)) : null; } catch { ms = null; }
+  // a rule file that does not load: no needle list, so norn-hook hands every call to Node, whose scopeCheck refuses naming the file
   try { needles = [...new Set(hookRules(projectDirOf(spec)).flatMap(r => r.needles.map(n => n.toLowerCase())))]; } catch { needles = null; }
   fs.writeFileSync(scopeFile(state, run), JSON.stringify({ worktree: c.worktree, free: c.free, scope: c.scope.map(x => fold(fwd(x).replace(/^\.\//, '').replace(/\/+$/, ''))), brief, brief_ms: ms,
     tests_free: testsFree(testsPolicy(spec.ctx_from ? specPolicy(spec) : null)), needles }));
@@ -345,6 +346,7 @@ export function commandsOf(cmd, depth = 0) {
 // every string of a tool input (norn-hook reads the same: hook-rs main.rs holds_needle)
 const strsOf = v => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(strsOf) : []);
 const strList = a => Array.isArray(a) && a.length > 0 && a.every(x => typeof x === 'string' && x !== '');
+// a pattern that does not compile is a schema fault: ruleProblem names it, and the file fails closed
 const reOk = s => { try { new RegExp(s); return typeof s === 'string'; } catch { return false; } };
 function ruleProblem(j, id) {
   if (!j || typeof j !== 'object' || Array.isArray(j)) return 'not a JSON object';
@@ -363,16 +365,16 @@ function compileRule(j, id) {
   const bad = ruleProblem(j, id);
   if (bad) throw new Error(bad);
   const needles = j.needles.map(n => n.toLowerCase()), paths = (j.paths || []).map(g => fold(fwd(g))), prog = base(j.program ?? ''), args = new RegExp(j.args ?? ''), pat = new RegExp(j.pattern ?? '');
-  const relOf = (p, wt) => { const f = p?.tool_input?.file_path ?? p?.tool_input?.notebook_path; if (typeof f !== 'string' || !f) return null; const a = norm(path.resolve(p.cwd || wt, f)), w = norm(wt); return a !== w && under(a, w) ? a.slice(w.length + 1) : null; };
-  const hit = (p, wt) => {
-    const t = p?.tool_name, i = p?.tool_input || {};
-    if (!strsOf(i).some(s => { const l = s.toLowerCase(); return needles.some(n => l.includes(n)); })) return false;
-    if (j.on === 'command') return (t === 'Bash' || t === 'PowerShell') && typeof i.command === 'string' && commandsOf(i.command).some(ws => base(ws[0]) === prog && args.test(ws.slice(1).join(' ')));
-    if (t !== 'Edit' && t !== 'Write' && t !== 'NotebookEdit') return false;
-    const rel = relOf(p, wt), text = i.content ?? i.new_string ?? i.new_source;
-    if (j.on === 'path') return rel !== null && inScope(rel, paths);
-    return typeof text === 'string' && pat.test(text) && (!j.paths || (rel !== null && inScope(rel, paths)));
-  };
+  const relOf = (p, i, wt) => { const f = i.file_path ?? i.notebook_path; if (typeof f !== 'string' || !f) return null; const a = norm(path.resolve(p.cwd || wt, f)), w = norm(wt); return a !== w && under(a, w) ? a.slice(w.length + 1) : null; };
+  const inPaths = (p, i, wt) => { const rel = relOf(p, i, wt); return rel !== null && inScope(rel, paths); };
+  const isFile = t => t === 'Edit' || t === 'Write' || t === 'NotebookEdit';
+  const match = {
+    command: (p, i) => (p.tool_name === 'Bash' || p.tool_name === 'PowerShell') && typeof i.command === 'string' && commandsOf(i.command).some(ws => base(ws[0]) === prog && args.test(ws.slice(1).join(' '))),
+    path: (p, i, wt) => isFile(p.tool_name) && inPaths(p, i, wt),
+    content: (p, i, wt) => { const text = i.content ?? i.new_string ?? i.new_source; return isFile(p.tool_name) && typeof text === 'string' && pat.test(text) && (!j.paths || inPaths(p, i, wt)); },
+  }[j.on];
+  const holds = i => strsOf(i).some(s => { const l = s.toLowerCase(); return needles.some(n => l.includes(n)); });
+  const hit = (p, wt) => { const i = p?.tool_input || {}; return holds(i) && match(p, i, wt); };
   const wrong = [...j.fixture.hit.filter(p => !hit(p, FIXTURE_WT)).map(p => `hit ${JSON.stringify(p)} does not hit`), ...j.fixture.miss.filter(p => hit(p, FIXTURE_WT)).map(p => `miss ${JSON.stringify(p)} hits`)];
   if (wrong.length) throw new Error(`fixture: ${oneLine(wrong[0], 200)}`);
   return { id, on: j.on, mode: j.mode, say: j.say, rule: j.rule, needles, explain: j.explain, hit };
@@ -395,6 +397,12 @@ export function ruleHook(p, rules, worktree) {
 
 // ---------- the hook, the record, the readers ----------
 const readSpec = (state, run) => JSON.parse(fs.readFileSync(path.join(state, 'runs', run + '.spec.json'), 'utf8'));
+// the hook cannot tell what a run may do -> the refusal that says so: a rule file that does not load (named), else the spec / brief / policy
+function failClosed(e, spec, run) {
+  const what = !spec ? 'spec' : e.path && spec.brief && path.resolve(e.path) === path.resolve(spec.brief) ? 'brief' : 'brief or policy';
+  return e.ruleFile ? no('H-rule-bad', `Norn's scope hook cannot load this project's hook rule ${e.message}, so it cannot tell what that rule refuses: name the file in your NOTES for the owner and end with \`norn done --outcome stopped --why "hook rule file does not load"\``)
+    : no('H-unreadable', `Norn's scope hook cannot read this run's ${what} (${what === 'spec' ? run : fwd(e.path || run)}: ${e.code || e.message}), so it cannot tell what you may touch: end with \`norn done --outcome stopped --why "scope hook cannot read the run ${what}"\``);
+}
 /** norn scope check: payload -> { deny: reason | null }; a refusal is appended to refusals.jsonl with its rule id. A spec or brief that
  * cannot be read refuses (the guard fails closed): the run then has no known worktree to keep it in; so does a project hook rule that
  * does not load, naming its file. The project's CURRENT policy (spec.ctx_from) says which test rules (policy.tests) and whether the scope
@@ -408,11 +416,7 @@ export function scopeCheck({ state, run, payload, env = process.env }) {
     r = killCheck(payload) ?? testsHook(payload, pol, spec.worktree, { run, state }) ?? (pol === null || scopeOnFor(pol, spec) ? checkTool(payload, scopeOf(spec), env) : null)
       ?? ruleHook(payload, hookRules(projectDirOf(spec)), spec.worktree);
   }
-  catch (e) {
-    const what = !spec ? 'spec' : e.path && spec.brief && path.resolve(e.path) === path.resolve(spec.brief) ? 'brief' : 'brief or policy';
-    r = e.ruleFile ? no('H-rule-bad', `Norn's scope hook cannot load this project's hook rule ${e.message}, so it cannot tell what that rule refuses: name the file in your NOTES for the owner and end with \`norn done --outcome stopped --why "hook rule file does not load"\``)
-      : no('H-unreadable', `Norn's scope hook cannot read this run's ${what} (${what === 'spec' ? run : fwd(e.path || run)}: ${e.code || e.message}), so it cannot tell what you may touch: end with \`norn done --outcome stopped --why "scope hook cannot read the run ${what}"\``);
-  }
+  catch (e) { r = failClosed(e, spec, run); }
   if (!r) return { deny: null };
   const tool = String(payload?.tool_name ?? '?'), target = oneLine(payload?.tool_input?.file_path ?? payload?.tool_input?.notebook_path ?? payload?.tool_input?.command ?? '', 200);
   fs.mkdirSync(path.dirname(refusalsFile(state)), { recursive: true });
