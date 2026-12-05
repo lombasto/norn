@@ -2,8 +2,10 @@
 # slop (`norn slop check` of the PR's diff: exit 1 = an open BLOCK finding), norn smoke, and tests: the tests of the files the PR changes plus
 # every test file that reaches one through the whole import graph or names it in its `// reads:` header (`ci-suite --changed --max all`:
 # lib/cisuite.mjs pickTests { graph }, no cap: DEC-a-713, DEC-a-794, a green PR must mean a green main), planned once (`plan`), run in
-# 1 or 3 shards (`shard`, ci-shards S1) and joined (`tests`, the verdict). The full suite runs after the
-# merge (ci.yml: push to main + nightly), never here; it also covers the tests that depend on a changed file without importing or declaring it.
+# 1 or 3 shards (`shard`, ci-shards S1) and joined (`tests`, the verdict). The picked files that main's Windows shards have turned red on
+# alone (lib/ciShards.mjs WINDOWS_TESTS) also run on windows-latest (`windows`, pr-windows S1), joined by `tests` too. The full suite runs
+# after the merge (ci.yml: push to main + nightly), never here; it also covers the tests that depend on a changed file without importing or
+# declaring it.
 name: pr
 
 on:
@@ -101,6 +103,7 @@ jobs:
   # ci-shards S1: the pick once (ci-suite --changed --max all --plan): its base sha, its size and the shard count (lib/ciShards.mjs
   # prShards: over 60 test files -> 3 shards, else one). A hub change picks 300+ files, ~12 min in one job; in 3 shards ~4 min each.
   # Every shard picks again from the same base sha and head, so all of them plan the same files; the join (`tests`) checks it.
+  # pr-windows S1: its Windows-sensitive share too (wfiles=, wshards= by ciShards winShards: 0 = no windows job, 1, or 2 over 15 files).
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -108,6 +111,8 @@ jobs:
       base: ${{ steps.plan.outputs.base }}
       shards: ${{ steps.plan.outputs.shards }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      wshards: ${{ steps.plan.outputs.wshards }}
+      wmatrix: ${{ steps.plan.outputs.wmatrix }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -121,7 +126,7 @@ jobs:
         run: |
           base=$(git rev-parse "origin/${{ github.base_ref }}")
           echo "base=$base" >> "$GITHUB_OUTPUT"
-          node engine/bin/ci-suite.mjs --changed "$base" --max all --plan | tee /dev/stderr | grep -E '^(files|shards|matrix)=' >> "$GITHUB_OUTPUT"
+          node engine/bin/ci-suite.mjs --changed "$base" --max all --plan | tee /dev/stderr | grep -E '^w?(files|shards|matrix)=' >> "$GITHUB_OUTPUT"
   # timeout: a hub diff (engine/lib/records.mjs: 172 of 294 test files) runs nearly the whole suite; ci.yml's full ubuntu suite took
   # 7.2-8.1 min at concurrency 3 (runs 46486805611, 46482145428; job 8.0-8.9 min), so 20 min holds a shard (a third of that) with room.
   shard:
@@ -180,11 +185,59 @@ jobs:
         with:
           name: shard-${{ matrix.shard }}
           path: ${{ runner.temp }}/shard.json
+  # pr-windows S1: the picked files main's Windows shards have turned red on alone (lib/ciShards.mjs WINDOWS_TESTS), run on windows-latest
+  # before the merge: #528 (dash-write-async, a loop stall seen only on Windows) reached main through auto-merge. Only when the pick holds
+  # one (wshards 0 skips the job; `tests` still joins). The steps are ci.yml's Windows shard: the Rust bin cache it saves on main is read
+  # here, so a PR that does not touch Rust builds nothing. timeout: the whole set is ~15 min of Windows time (~5 min at concurrency 3).
+  windows:
+    needs: plan
+    if: needs.plan.outputs.wshards != '0'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.wmatrix) }}
+    name: tests windows ${{ matrix.shard }}/${{ needs.plan.outputs.wshards }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: .git/norn/rust/bin
+          key: rust-hook-code-jobguard-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/hook-rs/**', '!engine/hook-rs/target/**', 'engine/code-rs/**', '!engine/code-rs/target/**', 'engine/jobguard-rs/**', '!engine/jobguard-rs/target/**') }}
+      - name: Norn's Rust parts (norn-hook, norn-code, norn-jobguard) - ensurePart, built only on a cache miss
+        env:
+          PARTS: hook code jobguard
+        shell: bash
+        run: |
+          cargo --version
+          node --input-type=module -e '
+            import { ensurePart, binOf } from "./engine/lib/rustbin.mjs";
+            for (const p of process.env.PARTS.split(" ")) {
+              const t0 = Date.now(), r = ensurePart(p, { err: s => console.error(s), start: () => console.log("building " + p) });
+              if (!r.ok) { console.error(r.why); process.exit(1); }
+              console.log(p + ": " + binOf(p) + (r.built ? " built" : " cached") + " in " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
+            }'
+      - name: the Windows-sensitive tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)
+        shell: bash
+        run: node engine/bin/ci-suite.mjs --changed "${{ needs.plan.outputs.base }}" --max all --windows --shard "${{ matrix.shard }}/${{ needs.plan.outputs.wshards }}" --json "$RUNNER_TEMP/shard.json"
+      - name: upload the shard's report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard.json
   # ci-shards S1: the tests verdict (the check to require). It fails when a shard is missing (no report) or a picked test file ran in no
   # shard or in two, lists every shard's listed / NEW / LEAK / HANG reds in one place and names the slowest shard. A failed plan leaves
-  # no shard count, and the join refuses that.
+  # no shard count, and the join refuses that. pr-windows S1: the windows shards are joined apart (their own pick and count); with wshards 0
+  # there are none to join.
   tests:
-    needs: [plan, shard]
+    needs: [plan, shard, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -193,10 +246,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # every report, one folder per artifact: shard-<k>/shard.json (ubuntu), windows-<k>/shard.json
       - uses: actions/download-artifact@v4
         with:
-          pattern: shard-*
           path: ${{ runner.temp }}/shards
-      - name: join the shards
+      - name: join the shards (ubuntu, and windows when the pick holds a Windows-sensitive file)
         shell: bash
-        run: node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-*/shard.json" --shards "${{ needs.plan.outputs.shards }}"
+        run: |
+          ok=0
+          node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-*/shard.json" --shards "${{ needs.plan.outputs.shards }}" || ok=1
+          if [ "${{ needs.plan.outputs.wshards }}" != "0" ]; then
+            node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/windows-*/shard.json" --shards "${{ needs.plan.outputs.wshards }}" || ok=1
+          fi
+          exit $ok

@@ -1,6 +1,8 @@
 // META-SLOP-A (REVIEW-FABLE 3.4): the daily report - trends per area (raw counts, the absolute change beside every %), lines of
 // code, the git sweep list - written once a day on the existing schedule (the tick starts `norn slop daily` detached) and ONE line
 // for the check-in digest. No badge, no tab (slice B). A start that wrote no report by the next tick is a digest row (audit D4).
+// doc-findings-view H5: the "Rule register" section ends with SloppaChoppa's recommendations (homes.mjs recommend over the kept
+// instructions view, the data Docs > Rules is built from), so the report and the page cannot disagree.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -18,6 +20,8 @@ import { mainTip, projectSlop } from './runend.mjs';
 import { readEvents, recordsFile } from '../records.mjs';
 import { meterOf, meterInput, meterPoint, meterDelta, loadMeter } from './meter.mjs';
 import { loadRegister, drift, renderDrift, follow, applyFollow, sourceFiles, filesUnder } from './register.mjs';
+import { recommend, homesOfView, renderHomes } from './homes.mjs';
+import { insViewFile } from '../ctxitems.mjs';
 import { gitRun, blobs, patterns, matchAny } from './check.mjs';
 import { landingPoints, growthOf, renderGrowth, hotspots, fanList } from './measure.mjs';
 import { runTool } from './tools.mjs';
@@ -37,7 +41,7 @@ export function blindSpots(checks, now = Date.now()) {
 const blindWords = b => [b?.voice.k ? `second voice: could not run ${b.voice.k} of ${b.n} (${b.voice.why})` : '', b?.rust.k ? `Rust unchecked: ${b.rust.k} of ${b.n} run ends touched *.rs with no clippy log` : ''].filter(Boolean);
 
 /** the report from a LOC report + a sweep: { markdown, line } */
-export function renderDaily(loc, sw, { day, holds = [], waivers = 0, landed = [], resumes = 0, meter = null, growth = null, register = null, blind = null, ranks = null } = {}) {
+export function renderDaily(loc, sw, { day, holds = [], waivers = 0, landed = [], resumes = 0, meter = null, growth = null, register = null, homes = null, blind = null, ranks = null } = {}) {
   const then = loc.series.length > 7 ? loc.series[loc.series.length - 8] : loc.series[0];
   const L = [`# SloppaChoppa daily ${day}`, '', `Lines of code (non-blank, git) at ${loc.ref} ${loc.head.slice(0, 7)}; the change is against ${then?.day ?? '-'}.`, '',
     '| class | lines | 7 d |', '|---|---:|---:|', ...CLASSES.map(c => `| ${c} | ${num(loc.totals[c])} | ${delta(loc.totals[c], then?.totals[c] ?? 0)} |`),
@@ -64,8 +68,9 @@ export function renderDaily(loc, sw, { day, holds = [], waivers = 0, landed = []
   }
   // S4 (SPEC 4.1 d-f, 4.4 U2): the week's top merges by growth, each area's share, the hotspots, fan-in / fan-out (growthOf's result, or { error })
   if (growth) L.push('', ...renderGrowth(growth));
-  // S7: the rule register's drift numbers and the deferrals that came due (registerDrift's result, or { error })
-  if (register) L.push('', ...renderDrift(register));
+  // S7: the rule register's drift numbers and the deferrals that came due (registerDrift's result, or { error }); H5: then the
+  // recommendations (homesNow's result: recommend's, null = no kept view, or { error })
+  if (register) L.push('', ...renderDrift(register), ...renderHomes(homes));
   // RM-a-70: do the fix-first and importance rankings of 90 days ago predict the fixes since (the code signals' check, checkLine's words)
   if (ranks) L.push('', `## Rank check${ranks.sha ? ` (signals at ${ranks.sha})` : ''}`, '', ...ranks.lines.map(w => `- ${w}`));
   // what the gate could not see in 7 d (blindSpots' result): a part only when its k > 0
@@ -120,6 +125,14 @@ export function registerDrift({ repo, state, projectDir, tip, now = Date.now() }
   } catch (e) { return { error: `could not run: ${String(e.message).split('\n')[0].slice(0, 300)}` }; }
 }
 
+/** H5 (PLAN-HOMES s.5): recommend over the kept instructions view (<state>/instructions-view.json, the page's data) -> its result + at (the
+ *  view's time) | null (no view kept yet) | { error } (a torn file) */
+export function homesNow(state, now = Date.now()) {
+  let b;
+  try { b = JSON.parse(readText(insViewFile(state)) ?? 'null'); } catch (e) { return { error: `could not read the kept view: ${String(e.message).split('\n')[0].slice(0, 200)}` }; }
+  return b?.v ? { ...recommend(homesOfView(b.v, { now })), at: b.at ?? null } : null;
+}
+
 /** RM-a-70: the project's stored rank check (docs/code-signals.md) in the report's words -> { sha (the signals' commit) | null, lines } */
 export function rankLines(state) {
   let s;
@@ -154,7 +167,7 @@ export function dailyReport({ repo, state, now = Date.now(), own = null, main = 
     if (fresh.length) hostWrite(state, { type: 'landings', points: fresh });
     growth = growthOf({ loc, points: [...stored, ...fresh], hotspots: hotspots(home, loc.ref, { tool: mt, now }), fan: fanList(home, loc.ref) });
   } catch (e) { growth = { error: String(e.message).split('\n')[0].slice(0, 300) }; }
-  const { markdown, line } = renderDaily(loc, sw, { day, holds, waivers: activeWaivers(state, now).length, landed, resumes: slopResumes(state, now), meter, growth, register: registerDrift({ repo, state, projectDir, tip, now }), blind: blindSpots(slopChecks(state), now), ranks: rankLines(state) });
+  const { markdown, line } = renderDaily(loc, sw, { day, holds, waivers: activeWaivers(state, now).length, landed, resumes: slopResumes(state, now), meter, growth, register: registerDrift({ repo, state, projectDir, tip, now }), homes: homesNow(state, now), blind: blindSpots(slopChecks(state), now), ranks: rankLines(state) });
   const point = { loc: { totals: loc.totals, apart: loc.apart, areas: loc.areas }, sweep: { real: sw.real.length, conflicts: sw.real.filter(r => r.conflicts).length,
     empty: sw.empty.length, unrelated: sw.unrelated.length, dead: sw.dead.length, at_risk: sw.at_risk.length, remote_merged: sw.remote_merged.length }, ...(meter.error ? {} : { meter: meterPoint(meter) }) };
   const fill = Object.fromEntries(loc.series.filter(p => p.day !== day).map(p => [p.day, { loc: { totals: p.totals, areas: p.areas }, filled: true }]));

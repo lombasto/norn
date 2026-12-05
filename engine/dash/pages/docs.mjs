@@ -45,7 +45,8 @@ function docsFiles(d, ctx) {
 // Rules: every rule once (docparts rulesPart; broken first, then unchecked, then most tokens per day). Its home is a chip that opens the
 // reader at the line (the Files view, &doc= + &line=: the line drawn in focus); delivery in words; its guarantor or none (DEC-b-303: an
 // unregistered rule is unchecked, its found enforcement shown as found, not registered). At 390 px the table is stacked rows (context.css).
-const SHOW_EMPTY = { unchecked: 'every rule has a guarantor that is on', broken: 'not measured: the breaks join (H5) is not built yet', costly: 'no rule costs tokens per day yet (no file loads measured)', cold: 'no rule sits in a cold section' };
+// broken by state: null = no rule's guarantor leaves a record (not measured), 0 = measured and none broke
+const SHOW_EMPTY = { unchecked: 'every rule has a guarantor that is on', broken: c => (c.broken === null || c.broken === undefined ? 'not measured: no rule has a hook or slop guarantor that leaves a record' : 'no rule broke in 30 days'), costly: 'no rule costs tokens per day yet (no file loads measured)', cold: 'no rule sits in a cold section' };
 function guarCell(r) {
   if (r.g) return `${chip(r.g.on ? 'ok' : 'warn', `${r.g.kind} · ${r.g.on ? 'on' : 'off'}`)}${r.g.ids.length ? ` <span class="small mono">${esc(r.g.ids.join(', '))}</span>` : ''}`;
   return `${chip('warn', 'none')}${r.found ? ` <span class="small mute" title="the scan finds it; no register row names it">found, not registered: ${esc(r.found)}</span>` : ''}`;
@@ -63,7 +64,7 @@ function docsRules(d, want) {
   return `<div class="filters" id="docs-rule-show">${chips}</div>
    <div class="tablecard" id="docs-rules"><h3>Rules <span class="mute small">every rule once · its home opens the reader at its line · ${show === 'all' ? `${int(P.n)} rules` : `${int(xs.length)} ${esc(RULE_SHOW.find(([k]) => k === show)[1])}`}</span></h3>
    ${xs.length ? `<div class="inswrap"><table class="instab drules" id="docs-rules-table"><thead><tr><th>rule</th><th>home</th><th>delivered</th><th>guarantor</th><th>breaks 30 d</th><th>tokens / day</th></tr></thead><tbody>${xs.map(ruleTr).join('')}</tbody></table></div>`
-    : `<p class="small mute" style="padding:0 12px" id="docs-rules-empty">${esc(SHOW_EMPTY[show] ?? 'no rule')}</p>`}
+    : `<p class="small mute" style="padding:0 12px" id="docs-rules-empty">${esc((typeof SHOW_EMPTY[show] === 'function' ? SHOW_EMPTY[show](P.counts) : SHOW_EMPTY[show]) ?? 'no rule')}</p>`}
    ${P.n > P.rules.length ? `<p class="small mute" style="padding:0 12px">showing ${int(P.rules.length)} of ${int(P.n)} rules</p>` : ''}</div>`;
 }
 // Guarantors: every check that backs a rule, once - what it stops, who it binds, its state (on / watch / off / gone), the rules it backs;

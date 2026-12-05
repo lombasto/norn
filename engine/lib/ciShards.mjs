@@ -10,6 +10,70 @@ export const PR_SHARD_FILES = 60, PR_SHARDS = 3;
 /** the shard count of a pull request's pick of `files` test files */
 export const prShards = files => files > PR_SHARD_FILES ? PR_SHARDS : 1;
 
+// pr-windows S1: pr.yml runs on ubuntu, ci.yml's 4 Windows shards only after the merge, so a Windows-only red reached main through
+// auto-merge (#528: dash-write-async S7, a 221 ms loop stall from os.hostname() per lock retry). A PR whose pick holds one of these files
+// also runs those files (and only those) on windows-latest. The set, decided from data: every test file with a NEW / LEAK / HANG red in
+// a Windows shard of main's ci.yml while that run's ubuntu jobs passed, 21 Nov - 5 Dec 2026 (the run ids beside each; 32 runs, most of
+// them dashboard servers, workers and streams on a slow Windows runner), plus a short named list of files that drive locks, child
+// processes, process liveness or the dashboard's async writes with no such red yet. Add a file here when main's Windows shards turn red
+// on it alone; tests/ci-shards.test.mjs checks every entry is a test file that exists.
+export const WINDOWS_TESTS = new Set([
+  // the dashboard server's handlers, streams and workers (a stalled event loop, a slow worker start, an SSE timing)
+  'adopt-dash', // 47296009694 47308536839 47314029243 47325401813
+  'chat-controls', // 47333684887
+  'context-tab', // 47339998759
+  'dash-async-census', // 46607474419 46914123503
+  'dash-budgets', // 47302569548 47397158051 47466891083
+  'dash-homes', // 47296009694 47308548521
+  'dash-hotloops', // 47374502151
+  'dash-lanes', // 47291418460
+  'dash-latency', // 47254617636
+  'dash-live', // 46681522862
+  'dash-nav', // 46681522862 47143199996
+  'dash-shell-1123', // 47308548521
+  'dash-speedwatch', // 47231097056 47308536839 47351483105
+  'dash-strip', // 47359625813
+  'dash-sync', // 47308548521 47386958707
+  'dash-token', // 47302569548 47308548521
+  'dash-write-async', // 47541145262 (#528, fixed by #529)
+  'docs', // 47296009694 47308536839
+  'feed-activity-dash', // 47302569548
+  'feed-sse', // 47296009694 47302569548 47308548521
+  'home', // 47308536839
+  'home-polish', // 47302569548
+  'inbox-live', // 46700787490 47420374445
+  'inbox-replies', // 47225477575
+  'instructions-fast', // 47302569548 47308536839 47308548521
+  'ledger-view', // 47308548521
+  'norn-look', // 47308548521
+  'profile-pick', // 47302569548
+  'run-progress-dash', // 47466891083
+  'runs-view', // 47296009694 47308536839
+  'settings-models', // 47296009694 47302569548 47308536839
+  'stage-model', // 47255526541 47473880391
+  'workclass', // 47308536839 47308548521
+  // child processes, kills, the merge queue, scans and builds that spawn
+  'closure-scan', // 47035546662
+  'dupdirs', // 47308536839
+  'mergeq-batch', // 46621013342
+  'outside-kills', // 47333684887
+  'queue-after', // 47220488580
+  'rustbin', // 47341763753
+  'tree-kill', // 47162164054
+  // named, no Windows-only red yet: locks (a held / stale lock file, a pid check), the Job Object, process trees, async dash I/O
+  'gatelock', 'mergelock', // lock files and their holders' liveness
+  'killtree', 'jobguard-isolation', // a tree kill; KILL_ON_JOB_CLOSE and breakaway exist only on Windows
+  'supervisor', // a run's whole process tree ends with it
+  'dash-async', // no sync I/O on the request paths: the Windows-CI readFileSync stall it was written for
+].map(n => `tests/${n}.test.mjs`));
+/** the Windows-sensitive files of a pick, in its order */
+export const windowsTests = files => files.filter(f => WINDOWS_TESTS.has(f));
+// the Windows job's shard count: the whole set is ~15 min of Windows time (tests/ci-times/win32.json, concurrency 3: ~5 min wall), so a
+// pick of more than WIN_SHARD_FILES of them runs in WIN_SHARDS jobs and the Windows leg ends with the ubuntu shards
+export const WIN_SHARD_FILES = 15, WIN_SHARDS = 2;
+/** the Windows shard count of a pull request's pick of `files` Windows-sensitive files: 0 = no Windows job */
+export const winShards = files => !files ? 0 : files > WIN_SHARD_FILES ? WIN_SHARDS : 1;
+
 /** "K/N" -> { k, n } (1 <= k <= n), else null */
 export function parseShard(s) {
   const m = /^(\d+)\/(\d+)$/.exec(String(s ?? '')), k = m && Number(m[1]), n = m && Number(m[2]);
