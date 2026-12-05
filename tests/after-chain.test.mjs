@@ -1,6 +1,7 @@
 // after-chain S1 (MAIL-a-684, the Sappers report of 5 Dec: 17 queued runs stuck for days): a queued run's `--after run:RUN-n:<state>`
 // is met by RUN-n's successor chain - its fill, its hand-off's continuation, its re-queue - whatever id the work ends under. Each test is
 // one reported shape, replayed on SYNTHETIC runs in a temp state dir (fixture ids only, never live state); merged = a real temp repo.
+// reads: engine/bin/cmd/run.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
