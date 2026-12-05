@@ -261,7 +261,7 @@ export function guarantorSwitch(p, id, to, { from } = {}) {
   if (/^PH-[\w-]+$/.test(id)) {
     const f = path.join(hookRulesDir(p.project_dir), `${id}.json`), t = readText(f);
     if (t === null) throw new Error(`no hook guarantor ${id}: no rule file ${fwd(f)}`);
-    let j; try { j = JSON.parse(t); compileHookRule(j, id); } catch (e) { throw new Error(`${id}: ${fwd(f)} does not load (${e.message}): fix the file before switching it`); }
+    let j; try { j = JSON.parse(t); compileHookRule(j, id); } catch (e) { throw new Error(`${id}: ${fwd(f)} does not load (${e.message}): fix the file before switching it`, { cause: e }); }
     if (to !== 'on' && to !== 'watch') throw new Error(`${id} is a project hook rule: it switches on or watch (off is watch: it keeps recording what it would have stopped)`);
     stale(id, j.mode, from, to);
     return { id, from: j.mode, to, file: f, text: JSON.stringify({ ...j, mode: to }, null, 2) + '\n' };

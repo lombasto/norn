@@ -127,6 +127,8 @@ export const guarantorState = x => (x.gone ? 'gone' : x.mode === 'watch' ? 'watc
 // the switch a hook row offers (POST /api/guarantor): a PH- rule on <-> watch, a built-in one on <-> off; none for a gone one or a built-in
 // id with no switch of its own (o.fixed: the server's list from scope.mjs HOOK_RULES)
 const switchTo = (x, fixed) => (x.kind !== 'hook' || x.state === 'gone' || x.unexplained || fixed.includes(x.id) ? null : /^PH-/.test(x.id) ? (x.state === 'watch' ? 'on' : 'watch') : x.state === 'on' ? 'off' : 'on');
+// one register id of a rule onto its check's row: on / gone if any id says so, a PH- id's mode, the rule among those it backs
+const backs = (x, i, rule) => { x.on ||= !!i.on; x.gone ||= !!i.gone; if (i.mode) x.mode = i.mode; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(rule); };
 /** GET /api/docs?part=guarantors: { guarantors: [{ kind, id, what, binds, on, gone, mode?, state (guarantorState), to (the switch: null =
  *  none), watched (a hook row: its watch refusals in 30 days; null: not this record), rules (ids, BACKS_CAP), n, blocked, would, fired (null:
  *  not measured), unexplained? }] (each check once; a check no rule explains - the enforcement-unexplained advisory - is a row with that
@@ -134,10 +136,7 @@ const switchTo = (x, fixed) => (x.kind !== 'hook' || x.state === 'gone' || x.une
 export function guarantorsPart(v, { what = {}, watched = {}, fixed = [] } = {}) {
   const m = new Map();
   const at = (kind, id, x = {}) => { const k = `${kind}:${id}`; if (!m.has(k)) m.set(k, { kind, id, what: (kind === 'hook' && what[id]) || G_WHAT[kind] || kind, binds: G_BINDS[kind] ?? '', on: false, gone: false, rules: [], n: 0, blocked: null, would: null, fired: null, ...x }); return m.get(k); };
-  for (const r of live(v)) {
-    const g = r.register?.guarantor; if (!g?.kind) continue;
-    for (const i of r.register.ids || []) { const x = at(g.kind, i.id); x.on ||= !!i.on; x.gone ||= !!i.gone; if (i.mode) x.mode = i.mode; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(r.id); }
-  }
+  for (const r of live(v)) if (r.register?.guarantor?.kind) for (const i of r.register.ids || []) backs(at(r.register.guarantor.kind, i.id), i, r.id);
   for (const a of v?.rules?.advisories || []) if (a.key === 'enforcement-unexplained' && a.subject) at(a.surface, a.subject, { unexplained: true, on: true });
   for (const x of m.values()) { x.state = guarantorState(x); x.to = switchTo(x, fixed); x.watched = x.kind === 'hook' ? watched[x.id] ?? 0 : null; }
   return { guarantors: [...m.values()].sort((a, b) => b.n - a.n || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id)) };

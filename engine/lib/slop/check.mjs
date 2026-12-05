@@ -86,7 +86,7 @@ export function installHookRule(projectDir, rule, { mode = rule?.mode } = {}) {
   const id = String(rule?.id ?? '');
   if (!/^PH-[\w-]+$/.test(id)) throw new Error(`a hook rule's id must be PH-<name> (letters, digits, - and _): got ${JSON.stringify(rule?.id)}`);
   const j = { ...rule, mode };
-  try { compileHookRule(j, id); } catch (e) { throw new Error(e.fixture ? `${id}: the fixture fails: ${e.fixture}` : `${id}: ${e.message}`); }
+  try { compileHookRule(j, id); } catch (e) { throw new Error(e.fixture ? `${id}: the fixture fails: ${e.fixture}` : `${id}: ${e.message}`, { cause: e }); }
   const file = path.join(hookRulesDir(projectDir), `${id}.json`);
   fs.mkdirSync(path.dirname(file), { recursive: true }); atomicWrite(file, JSON.stringify(j, null, 2) + '\n');
   return { id, file: file.split(path.sep).join('/'), mode };
