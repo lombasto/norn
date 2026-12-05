@@ -109,6 +109,25 @@ const autoOf = (c, t) => { const fresh = !!t && !(Date.parse(c?.at) >= Date.pars
 // a PR that ended before t: GitHub's merged / closed answer (deliverables-pr.json), or the `merged` event the tick latched for it
 const prEnded = (it, url, prs, t) => { const c = prs[url], end = c?.state === 'MERGED' ? c.merged_at : c?.state === 'CLOSED' ? c.closed_at : null;
   return Date.parse(end) < t || it.history.some(h => h.ev === 'merged' && h.data?.url === url && Date.parse(h.data.merged_at || h.ts) < t); };
+const doneUtcOf = it => { const e = lastEv(it, ['done']); return e?.data?.done_utc || e?.ts || it.data.done_utc || it.created; };
+// the PR a deliverable's row answers for: its last PR, unless it merged or closed before the last DONE (land-reuse, DEC-b-56: an earlier
+// round's, ci-fix - in prs, not the row's pr, so the queue lands the new round and why_not claims no open PR); its state from the
+// tick's GitHub answer (RM-b-69 S2; no answer yet: open) -> { pr, c: that answer | undefined } | null
+function lastPr(it, prs, tries) {
+  const e = lastEv(it, ['pr']), url = e?.data?.url;
+  if (!url || prEnded(it, url, prs, Date.parse(doneUtcOf(it)))) return null;
+  const c = prs[url];
+  return { pr: { url, number: e.data.number ?? null, state: c ? prWord(c) : 'open', since: e.ts, ...autoOf(c, tries[url]) }, c };
+}
+/** lane-state S6: GitHub's answer for each deliverable's PR from the state dir's files alone (deliverables-pr.json, the auto-merge asks;
+ *  no git, no gh) - what every lane reader hands laneState, the dashboard's worldOf as much as STATUS.md -> { <dlv id>: { number,
+ *  state open | approved | merged | closed, auto, approved, at: when GitHub gave that answer } }. A PR GitHub has not answered for has
+ *  no row: the lane line says "not read", never the rows' 'open' guess. One rule with deliverablesView's pr (lastPr) */
+export function prRows(stateDir, items = loadDeliverables(stateDir)) {
+  const prs = readPrs(stateDir), tries = readAutoTries(stateDir), out = {};
+  for (const it of Object.values(items)) { const l = lastPr(it, prs, tries); if (l?.c) out[it.id] = { number: l.pr.number, state: l.pr.state, auto: l.pr.auto, approved: l.pr.state === 'approved', at: l.c.at ?? null }; }
+  return out;
+}
 
 /**
  * One row per deliverable. opts: { stateDir, project, now (ms), git (makeGit()), questions (records items, default loaded) }
@@ -153,7 +172,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
   scanner.prime(items);
   const later = items.map(it => {
     const d = it.data, lastDone = lastEv(it, ['done']);
-    const doneUtc = lastDone?.data?.done_utc || lastDone?.ts || d.done_utc || it.created;
+    const doneUtc = doneUtcOf(it);
     const tipAtDone = doneTipOf(it), verdict = verdictOf(it);
     const target = d.target || (sameRepo(d.repo, cfg.repo) ? cfg.target : 'main');
     const sc = scanner.get(d.repo);
@@ -167,13 +186,9 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const supEv = it.state === 'superseded' ? lastEv(it, ['supersede']) : null;
     // RM-b-69: dropped = terminal too, but ENDED, not landed: at its end (out of the default list), never due / resolved / rehearsed / merged
     const dropEv = it.state === 'dropped' ? lastEv(it, ['drop']) : null, dropped = dropEv ? { why: dropEv.data.why, by: dropEv.by, at: dropEv.ts } : null, ended = !!(supEv || dropEv);
-    // the PR norn merge-land opened; land-reuse (DEC-b-56): one that merged or closed before the last DONE was an earlier round's (a
-    // reused deliverable, ci-fix): in prs, not the row's pr, so the queue lands the new round and why_not claims no open PR
-    // RM-b-69 S2: its state from the tick's GitHub answer (none yet: open), since = merge-land's record of it, stuck = open past policy.pr.stuck_h
-    const prEv = lastEv(it, ['pr']), prOn = !!prEv?.data?.url && !prEnded(it, prEv.data.url, prCache, Date.parse(doneUtc));
-    const prSt = prOn ? (prCache[prEv.data.url] ? prWord(prCache[prEv.data.url]) : 'open') : null;
-    const pr = prOn ? { url: prEv.data.url, number: prEv.data.number ?? null, state: prSt, since: prEv.ts,
-      stuck: ['open', 'approved'].includes(prSt) && stuckH > 0 && now - Date.parse(prEv.ts) > stuckH * 3600e3, ...autoOf(prCache[prEv.data.url], tries[prEv.data.url]) } : null;
+    // the PR norn merge-land opened (lastPr), since = merge-land's record of it, stuck = open past policy.pr.stuck_h
+    const lp = lastPr(it, prCache, tries)?.pr;
+    const pr = lp ? { ...lp, stuck: ['open', 'approved'].includes(lp.state) && stuckH > 0 && now - Date.parse(lp.since) > stuckH * 3600e3 } : null;
     const superseded = supEv ? { by: supEv.data.by, why: supEv.data.why, at: supEv.ts } : null;
     const park = parkEv ? { why: parkEv.data.why, by: parkEv.by, at: parkEv.ts, days: +((now - Date.parse(parkEv.ts)) / DAY).toFixed(1),
       expired: now - Date.parse(parkEv.ts) > cfg.park_days * DAY } : null;
@@ -538,9 +553,11 @@ export function closeLandedQuestions(stateDir, { project = {}, now, nowMs, git, 
 // refusal) | null, merge_state (the cached mergeStateStatus it was asked at, the tick's tries), at }. Written by merge-land and the tick
 // (mergeland.mjs), read by the rows; the tick asks a refusal again on a new head, once the PR can merge now, or an hour later (autoMergeOpen)
 export const AUTO_FILE = 'deliverables-automerge.json';
-export const readAutoTries = stateDir => { try { return JSON.parse(fs.readFileSync(path.join(stateDir, AUTO_FILE), 'utf8')); } catch { return {}; } };
+// read through the request snapshot (fsnap.mjs): the dashboard's lane world reads it per request (prRows), primed with deliverables-pr.json
+export const readAutoTries = stateDir => readJsonS(path.join(stateDir, AUTO_FILE)) ?? {};
 export function noteAutoTry(stateDir, url, t) {
-  const all = { ...readAutoTries(stateDir), [url]: t }, f = path.join(stateDir, AUTO_FILE), tmp = f + '.' + process.pid + '.tmp';
+  let had = {}; try { had = JSON.parse(fs.readFileSync(path.join(stateDir, AUTO_FILE), 'utf8')); } catch { /* none yet */ }   // the file as it is now, never a snapshot's copy: it is rewritten whole
+  const all = { ...had, [url]: t }, f = path.join(stateDir, AUTO_FILE), tmp = f + '.' + process.pid + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(all)); fs.renameSync(tmp, f);
 }
 // an open PR is asked again at most every 10 min (the tick runs every 15); a merged answer is final. RM-b-69 S3: a CLOSED one too is asked

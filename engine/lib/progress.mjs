@@ -263,29 +263,60 @@ function share(calls, from, to) {
 
 // ---------- alarms ----------
 const M = x => !Number.isFinite(x) ? '-' : x >= 1e6 ? (x / 1e6).toFixed(1) + 'M' : Math.round(x / 1e3) + 'k';
-const ACT = { 'let-run': 'nothing needed - let it run', mail: 'mail it (norn mail send --to run:<id>)', stop: 'stop it (the Stop button)' };
+const ACT = { 'let-run': 'nothing needed - let it run', mail: 'mail it (norn mail send --to run:<id>)', stop: 'stop it (the Stop button)', feed: 'open its Feed: the last calls show what it is on',
+  pause: 'pause it (Pause: it stops at a clean point and hands off)' };
+// runs-look S1 (DIR-a-112): every reason a run needs a look has one shape - words, numbers (what was measured), against (the line it
+// crossed and what it is compared with; null when the alarm kept no detail: nothing is made up), fine (why it may be fine), fixes (the
+// changes its own numbers call for; tool-spam), act (the owner's moves, the suggested one first)
+const movingWords = m => `it is still moving: a commit, an edit or a changed test result in the last ${m} min`;
+function spamAgainst(d) {
+  if (!d) return null;
+  const line = `the alarm line: tool output over ${d.limit_pct} % of the cache reads, or one result over ${d.result_k}k tokens`, p = d.peers;
+  if (!p) return line;
+  return `${line}; ${p.n && Number.isFinite(p.median_share) ? `its stage peers (${p.n} ended ${p.group} runs) spend a median ${pctOf(p.median_share)} on tool output${d.verdict ? `: ${d.verdict}` : ''}` : `no ended ${p.group} runs with a transcript to compare with`}`;
+}
 /**
- * alarmWords(chip, { test_share, ctx, moving }) -> { cls, words, numbers, act: [the owner's moves, the suggested one first], ruled }.
- * chip: guardChips' { id, cls, why, state, action, ratio?, cache_read?, turns? }; the numbers come from the alarm's own why.
+ * alarmWords(chip, { test_share, ctx, moving, stall_min }) -> { cls, words, numbers, against, fine, fixes, act: [the owner's moves, the suggested one
+ * first], ruled, detail, at (when it was raised) }. chip: guardChips' { id, cls, why, state, action, at?, detail? }; the numbers come from the alarm's detail, else its why.
  */
-export function alarmWords(g, { test_share = null, ctx = null, moving = false } = {}) {
-  const why = String(g.why ?? ''), ratio = g.ratio ?? Number(why.match(/= ([\d.]+)x the median/)?.[1] ?? NaN);
-  const ruled = g.action ? `ruled: ${ACT[g.action] ?? g.action}` : null;
+export function alarmWords(g, { test_share = null, ctx = null, moving = false, stall_min = STALE_MIN } = {}) {
+  const why = String(g.why ?? ''), d = g.detail ?? null, ratio = d?.ratio ?? g.ratio ?? Number(why.match(/= ([\d.]+)x the median/)?.[1] ?? NaN);
+  const ruled = g.action ? `ruled: ${ACT[g.action] ?? g.action}` : null, base = { cls: g.cls, ruled, detail: d, fixes: [], at: g.at ?? null };
   if (g.cls === 'runaway') {
-    const med = why.match(/the median ([\d.]+[kM]) of (\d+) peers/), cr = why.match(/^([\d.]+[kM]) cache reads/);
+    const med = why.match(/the median ([\d.]+[kM]) of (\d+) peers/), cr = why.match(/^([\d.]+[kM]) cache reads/), p = d?.peers, c = d?.ctx ?? ctx;
     const cause = test_share !== null && test_share >= 0.4 ? ' - most of it re-reading a long context while waiting on tests'
       : ctx && ctx >= 100000 ? ` - most of it re-reading a ${M(ctx)} context on every call` : '';
-    return { cls: g.cls, ruled, words: `uses ${Number.isFinite(ratio) ? ratio.toFixed(1) + 'x' : 'far more than'} the tokens of similar runs${cause}`,
+    return { ...base, words: `uses ${Number.isFinite(ratio) ? ratio.toFixed(1) + 'x' : 'far more than'} the tokens of similar runs${cause}`,
       numbers: `${cr ? cr[1] : M(g.cache_read)} cache reads vs a median ${med ? `${med[1]} of ${med[2]} ended runs` : 'of its peers'} of the same kind, agent and effort (usage guard: runaway)`,
+      against: p ? `the alarm line: ${d.k}x the median of ${p.n} ended runs of the same kind, agent and effort (${p.key}): ${M(p.median_cr)} cache reads, ${p.median_turns ?? '-'} turns; above a ${d.floor_m}M floor` : null,
+      fine: [moving ? movingWords(stall_min) : null, test_share !== null && test_share >= 0.2 ? `${pctOf(test_share)} of the last hour in test runs: each call while it waits re-reads the context, which is no new work` : null,
+        c && c >= 100000 ? `a ${M(c)} context makes every call cost more; a hand-off resets it` : null, 'a brief bigger than its peers\' work costs more than their median'].filter(Boolean).join('; '),
       act: moving ? [ACT['let-run'], ACT.mail, ACT.stop] : [ACT.mail, ACT.stop, ACT['let-run']] };
   }
   if (g.cls === 'over-handoff') {
     const m = why.match(/context ([\d.]+[kM]) above the hand-off line \((\d+)k\) for the last (\d+) calls/);
-    return { cls: g.cls, ruled, words: `its context is past the size where it should hand off${m ? ` (${m[1]} vs ${m[2]}k, ${m[3]} calls)` : ''} and it has not handed off yet`,
-      numbers: why, act: [ACT.mail, ACT['let-run'], ACT.stop] };
+    return { ...base, words: `its context is past the size where it should hand off${m ? ` (${m[1]} vs ${m[2]}k, ${m[3]} calls)` : ''} and it has not handed off yet`,
+      numbers: d ? `context ${M(d.ctx)} for the last ${d.above} calls, no HANDOFF yet` : why, against: d ? `the hand-off line of its role: ${d.handoff_k}k, for ${d.limit} calls in a row` : null,
+      fine: 'it may be finishing one item: a hand-off in mid-edit makes the next session read it all again, so it hands off at its next clean point', act: [ACT.mail, ACT['let-run'], ACT.stop] };
   }
-  if (g.cls === 'tool-spam') return { cls: g.cls, ruled, words: `tool output fills most of what it re-reads every call${why.match(/^(\d+ %)/) ? ` (${why.match(/^(\d+ %)/)[1]})` : ''}`, numbers: why, act: [ACT.mail, ACT['let-run'], ACT.stop] };
-  return { cls: g.cls, ruled, words: why, numbers: '', act: [ACT['let-run'], ACT.stop] };
+  if (g.cls === 'tool-spam') return { ...base, words: `tool output fills most of what it re-reads every call${why.match(/^(\d+ %)/) ? ` (${why.match(/^(\d+ %)/)[1]})` : ''}`, numbers: why,
+    against: spamAgainst(d), fixes: d?.fixes ?? [],
+    fine: d?.verdict === 'expected for this stage' ? 'its stage peers do the same: reading code and running tests is this stage\'s work; it costs only where the same output is printed again'
+      : 'a first read of a big module or a test suite it must run is mostly tool output by nature; it is a habit to fix when the same output is printed again, or a whole log or file where a part would do',
+    act: [ACT.mail, ACT['let-run'], ACT.stop] };
+  return { ...base, words: why, numbers: '', against: null, fine: null, act: [ACT['let-run'], ACT.stop] };
+}
+/** a live run's pace as a look reason (stalled or slow; else null), in alarmWords' shape: its numbers, the line it crossed, why it may be fine */
+function paceLook(pace, slow, { stall_min, moving }) {
+  const where = slow.reasons.length ? `where the time went: ${slow.reasons.join('; ')}` : null;
+  if (pace.state === 'stalled') return { cls: 'stalled', words: `no move for ${fmtMin(pace.still_min)}`, numbers: `no commit, edit or test change for ${fmtMin(pace.still_min)}${pace.last_move ? ` (last move ${pace.last_move.slice(11, 16)}Z)` : ''}`,
+    against: `the stall line: ${stall_min} min with no move and no test running`, fine: [where, 'a long read or plan before a big edit, or work its transcript does not show (a background process, a slow tool call)'].filter(Boolean).join('; '),
+    fixes: [], act: [ACT.feed, ACT.mail, ACT.stop] };
+  if (pace.state !== 'slow') return null;
+  const e = pace.estimate;
+  return { cls: 'slow', words: 'over its time', numbers: `${fmtMin(pace.elapsed_min)}${pace.budget_min ? ` of a ${fmtMin(pace.budget_min)} budget` : ''}`,
+    against: [pace.budget_min ? `its budget ${fmtMin(pace.budget_min)}` : null, e ? `similar work took ${fmtMin(e.min)} (median of ${e.n}, ${e.from}): slow past 1.5x` : null].filter(Boolean).join('; '),
+    fine: [moving ? movingWords(stall_min) : null, where, 'a brief bigger than its budget says'].filter(Boolean).join('; '), fixes: [], act: moving ? [ACT['let-run'], ACT.mail, ACT.pause] : [ACT.mail, ACT.pause, ACT['let-run']] };
 }
 
 /**
@@ -365,8 +396,9 @@ export function runProgress(run, { runs = {}, brief = null, notes = null, notes_
   const slow = { test_share: ts, repeats: rn >= 3 ? { key: rk, n: rn } : null, cpu: Number.isFinite(cpu) ? Math.round(cpu) : null, reasons: why,
     line: why.length ? `${state === 'on track' || deleg ? 'time goes to' : state}: ${why.join('; ')}` : null };
   const moving = !!testing || (!!moved && Date.parse(moved) >= now - stall_min * 60000) || (deleg && subQuiet !== null && subQuiet < stall_min);
-  const alarms = guard.map(g => ({ id: g.id, state: g.state, ...alarmWords(g, { test_share: ts, ctx, moving }) }));
-  return { run: run.id, line, items, done, total: n, skipped, unstated, now: doing && !deleg ? { verb: doing.verb, item: which?.n ?? null } : null, pace, slow, alarms, done_when: plan.done,
+  const alarms = guard.map(g => ({ id: g.id, state: g.state, ...alarmWords(g, { test_share: ts, ctx, moving, stall_min }) }));
+  const look = live ? paceLook(pace, slow, { stall_min, moving }) : null;
+  return { run: run.id, line, items, done, total: n, skipped, unstated, now: doing && !deleg ? { verb: doing.verb, item: which?.n ?? null } : null, pace, slow, look, alarms, done_when: plan.done,
     subagents: { live: subLive.length, waiting: waiting.length, last: subLast } };
 }
 

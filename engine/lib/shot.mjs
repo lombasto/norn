@@ -117,7 +117,8 @@ export async function waitDevToolsPort({ browser, profile, child, ms = 30000, fa
     if (!failed && fatalAt === null && fatalLine(stderrTail(profile, Infinity))) fatalAt = Date.now();
     const fatal = !failed && fatalAt !== null && Date.now() - fatalAt >= fatalGraceMs;
     if (failed || fatal || Date.now() > end) {
-      const how = failed ? `exit ${child.exitCode}` : fatal ? 'FATAL on stderr, still running' : `no exit, ${Math.round(ms / 1000)} s`;
+      // an exit 0 is a launcher's hand-off (not a failure, the wait went on): named, so a hand-off whose browser never came up reads as one
+      const how = failed ? `exit ${child.exitCode}` : fatal ? 'FATAL on stderr, still running' : child?.exitCode === 0 ? `exit 0, no port in ${Math.round(ms / 1000)} s` : `no exit, ${Math.round(ms / 1000)} s`;
       const tail = stderrTail(profile), hint = stderrHint(stderrTail(profile, Infinity));
       throw new Error(`no DevTools port from ${browser.exe} (${how})${hint ? `: ${hint}` : ''}; its stderr ${tail ? `ends:\n${tail}` : 'is empty'}`);
     }

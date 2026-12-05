@@ -33,14 +33,19 @@ export function laneItems(events, links) {
 }
 const itemEvents = state => readEvents(recordsFile(state, 'item'));
 /** the work claim of a launch: branch + touched from its worktree (merge-base with origin/main), scope = the path tokens of its brief's
- *  Scope: line (readScope paths; none of them, or no line = the whole repo; `Scope: none` = none: true, no path), items = the open roadmap items linking its lane (this home's roadmap until S1d merges the others).
+ *  Scope: line (readScope paths; no line = the whole repo; `Scope: none`, or words with no path token = none: true, no path), items = the open roadmap items linking its lane (this home's roadmap until S1d merges the others).
  *  ttlMs: touched may be up to ttlMs old for an unchanged HEAD (the queue walk's pre-check; a start reads it fresh) */
 export function workOf(o, home, project, { ttlMs = 0 } = {}) {
   const f = worktreeFacts(o.worktree, { ttlMs, commits: false }), br = f?.branch, touched = f?.touched ?? [];
-  let s = { paths: [], none: false };
-  try { s = readScope(parseReady(fs.readFileSync(o.brief, 'utf8')).scope); } catch { /* no brief file: the whole repo */ }
+  let words = [], s = { paths: [], none: false };
+  try { words = parseReady(fs.readFileSync(o.brief, 'utf8')).scope; s = readScope(words); } catch { /* no brief file: the whole repo */ }
+  // RM-a-109: a Scope line of prose alone ("(notes and evidence only)") read as the whole repo and held every run of another home; it
+  // declares a line, so it claims its touched files only, like none, and says so for the hold's reader. No guess of paths from the prose.
+  // Decided here, not in readScope: the territory judge keeps reading such a line as UNREADABLE (scope null), not as "writes nothing"
+  const prose = !s.none && words.length > 0 && !s.paths.length;
   const items = laneItems(itemEvents(o.state), [`lane:${home}/${o.lane}`, `lane:${o.lane}`]);
-  return { project, home, lane: o.lane, branch: br && br !== 'HEAD' ? br : null, items, scope: s.paths, ...(s.none ? { none: true } : {}), touched, run: o.resumeOf ?? null };
+  return { project, home, lane: o.lane, branch: br && br !== 'HEAD' ? br : null, items, scope: s.paths, ...(s.none || prose ? { none: true } : {}),
+    ...(prose ? { scope_why: 'Scope line names no path: touched files only' } : {}), touched, run: o.resumeOf ?? null };
 }
 
 // ---------- the intent of a brief ----------

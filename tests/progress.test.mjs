@@ -114,6 +114,48 @@ test('a stalled run: no commit, edit or test change for N min - the same failing
   assert.match(p.pace.words, /^stalled: no commit, edit or test change for 52 min/);
   assert.deepEqual(p.slow.repeats, { key: 'queue-lock.test.mjs', n: 6 });
   assert.match(p.slow.line, /^stalled: (8\d|9\d) % of the last hour in test runs; the machine is at 98 % CPU; the same file re-run 6 times \(queue-lock\.test\.mjs\)$/);
+  // runs-look S1: the look says what was measured, against what, why it may be fine and what to do
+  assert.equal(p.look.cls, 'stalled');
+  assert.match(p.look.numbers, /^no commit, edit or test change for 52 min/);
+  assert.match(p.look.against, /^the stall line: 30 min with no move and no test running/);
+  assert.match(p.look.fine, /where the time went: (8\d|9\d) % of the last hour in test runs; the machine is at 98 % CPU; the same file re-run 6 times/);
+  assert.match(p.look.act[0], /Feed/); assert.ok(p.look.act.some(a => /^mail it/.test(a)));
+  const ok = runProgress(r, { runs: { 'RUN-2': r }, brief: FIVE, work: work([call(0, 2, 'Edit', { file_path: '/fx/repo/a.mjs' })]), now: T0 + 10 * 60000 });
+  assert.equal(ok.look, null, 'on track: nothing to look at');
+});
+
+test('a slow run\'s look: its time against the budget and the similar runs\' median, the reasons as why it may be fine', () => {
+  const r = run('RUN-7', { created: iso(0), data: { lane: 'demo', stage: 'S1', budget_min: 60 } }), w = work([call(80, 81, 'Edit', { file_path: '/fx/repo/a.mjs' })]);
+  const p = runProgress(r, { runs: { 'RUN-7': r }, brief: '# x', work: w, now: T0 + 90 * 60000 });
+  assert.equal(p.pace.state, 'slow');
+  assert.deepEqual([p.look.cls, p.look.numbers], ['slow', '1 h 30 min of a 1 h 00 min budget']);
+  assert.match(p.look.against, /^its budget 1 h 00 min/);
+  assert.match(p.look.fine, /still moving/);
+});
+
+test('runs-look S1: every alarm says what was measured, against what, why it may be fine, and what to do; tool-spam its commands, files, largest results, peers and fixes', () => {
+  const detail = { tool_share: 0.69, limit_pct: 40, result_k: 36, classes: [{ key: 'test runner', calls: 30, tokens: 90000, share: 0.6 }],
+    commands: [{ key: 'test runner', cmd: 'node --test tests/a.test.mjs', calls: 30, tokens: 90000, reread: 5e6, share: 0.6 }], files: [{ file: 'engine/a.mjs', reads: 3, whole: 2, tokens: 9000, share: 0.08 }],
+    largest: [{ tool: 'test runner', what: 'node --test tests/a.test.mjs', tokens: 41000, at: 12 }], peers: { group: 'worker · implementation', n: 6, median_share: 0.31 }, verdict: 'above its peers',
+    fixes: ['node --test tests/a.test.mjs (30 calls, 60 % of the cache reads): log to a file and print the tail'] };
+  const t = alarmWords({ cls: 'tool-spam', why: '69 % of its cache reads are tool output (test runner 60 %)', detail });
+  assert.equal(t.numbers, '69 % of its cache reads are tool output (test runner 60 %)');
+  assert.equal(t.against, 'the alarm line: tool output over 40 % of the cache reads, or one result over 36k tokens; its stage peers (6 ended worker · implementation runs) spend a median 31 % on tool output: above its peers');
+  assert.match(t.fine, /^a first read of a big module or a test suite it must run is mostly tool output/);
+  assert.deepEqual(t.fixes, detail.fixes); assert.equal(t.detail, detail, 'the breakdown travels to the drawer');
+  const e = alarmWords({ cls: 'tool-spam', why: 'x', detail: { ...detail, verdict: 'expected for this stage', peers: { ...detail.peers, median_share: 0.65 } } });
+  assert.match(e.against, /median 65 % on tool output: expected for this stage$/);
+  assert.match(e.fine, /^its stage peers do the same/);
+  assert.match(alarmWords({ cls: 'tool-spam', why: 'x', detail: { ...detail, peers: { group: 'worker', n: 0, median_share: null }, verdict: null } }).against, /no ended worker runs with a transcript to compare with$/);
+  const r = alarmWords({ ...GRD9, detail: { cache_read: 10.3e6, turns: 79, ctx: 197078, ratio: 6.3, k: 3, floor_m: 5, peers: { key: 'worker / - / high', n: 5, median_cr: 1.6e6, median_turns: 10 } } }, { test_share: 0.7, ctx: 197078, moving: true });
+  assert.equal(r.against, 'the alarm line: 3x the median of 5 ended runs of the same kind, agent and effort (worker / - / high): 1.6M cache reads, 10 turns; above a 5M floor');
+  assert.match(r.fine, /still moving/); assert.match(r.fine, /70 % of the last hour in test runs/); assert.match(r.fine, /197k context/);
+  const o = alarmWords({ cls: 'over-handoff', why: 'context 180k above the hand-off line (150k) for the last 12 calls, no HANDOFF yet', detail: { ctx: 180000, handoff_k: 150, above: 12, limit: 10 } });
+  assert.equal(o.numbers, 'context 180k for the last 12 calls, no HANDOFF yet');
+  assert.equal(o.against, 'the hand-off line of its role: 150k, for 10 calls in a row');
+  assert.match(o.fine, /finishing one item/);
+  const bare = alarmWords({ cls: 'runaway', why: GRD9.why });
+  assert.equal(bare.against, null, 'a GRD raised before its detail was kept: no comparison is made up');
 });
 
 test('the estimate: the lane\'s own finished stages first (every session of a hand-off chain summed), else similar runs of the same agent', () => {

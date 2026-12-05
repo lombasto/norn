@@ -41,7 +41,7 @@ const ENGINE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export class SetupError extends Error { constructor(msg, code = 2) { super(msg); this.code = code; } }
 
-const shaBuf = b => crypto.createHash('sha256').update(b).digest('hex');
+export const shaBuf = b => crypto.createHash('sha256').update(b).digest('hex');
 const sha = f => shaBuf(fs.readFileSync(f));
 const machineFile = meta => path.join(meta, 'local', 'machine.json');
 const manifestFile = meta => path.join(meta, 'local', 'install-manifest.json');

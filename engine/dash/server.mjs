@@ -33,7 +33,7 @@ import { isLandingStage } from '../lib/usageguard.mjs';
 import { SHARE_KEY, RESERVE, CEILING, shareOf } from '../lib/share.mjs';
 import { runSpeedA, isWorker, speedWords } from '../lib/speed.mjs';
 import { subListA, subOneA, subWorkA, subRows, teamSpeedA } from '../lib/subagents.mjs';
-import { mergeBacklog, backlogMax, loadDeliverables } from '../lib/deliverables.mjs';
+import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../lib/deliverables.mjs';
 import { prFile, redPrLanes } from '../lib/prcache.mjs';
 import { laneRows, sortLanes } from '../lib/lanes.mjs';
 import { handoffOf } from '../lib/handoffs.mjs';
@@ -378,7 +378,7 @@ export function createDashboard(o) {
         txFind(live.filter(r => r.data.resume_of)).then(() => primeAgents(live.filter(r => r.data.resume_of).map(txRun), { projectsDir, codexDir, cache }))]); }),
     readA(p.file), readA(readingFile(path.dirname(path.resolve(p.state)))),   // the account's usage reading (usage-onereading S1)
     readdirA(path.join(p.state, 'homes')),
-    prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), prFile(p.state), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), path.join(p.state, 'tick.lock'), ...(p.policy_targets || [])],
+    prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), prFile(p.state), path.join(p.state, AUTO_FILE), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), path.join(p.state, 'tick.lock'), ...(p.policy_targets || [])],
       stats: [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), path.join(p.state, 'tick.lock'), p.state, briefsDirOf(p), (p.project_dir || p.file) && rulesFile(p), ...(p.docs || []).map(d => d.path), ...agentPaths(p).map(([abs]) => abs)] })])
     .concat(o.budgetFile ? [readA(o.budgetFile, '{}')] : [], o.quietFile ? [readA(o.quietFile)] : [], o.liveUsage ? [readA(o.liveUsage)] : []));
   const pausedFiles = p => [path.join(path.dirname(path.resolve(p.state)), 'PAUSED'), path.join(p.state, 'PAUSED')];
@@ -676,6 +676,7 @@ export function createDashboard(o) {
   // once. needs = the Inbox's rows that name a lane, as inbox(p) last left them: only some requests build the Inbox, and a world
   // that differed by caller would compute every lane anew each time two pages took turns
   const worlds = new Map(), laneNeeds = new Map(), snapWorlds = new WeakMap(), NO_AWAY = {};   // p.state -> { part: { k, v } }; p.name -> { lane: [ids] }
+  let dlvsN = 0;
   const keepW = (p, part, k, fn) => { const m = worlds.get(p.state) ?? worlds.set(p.state, {}).get(p.state); if (m[part]?.k !== k) m[part] = { k, v: fn() }; return m[part].v; };
   function awayOf(p) {
     const out = {};
@@ -698,14 +699,19 @@ export function createDashboard(o) {
     }
     // before the first Inbox of this project: the lanes' open questions (lanestate.mjs laneWorld's needs)
     if (!laneNeeds.has(p.name)) for (const q of Object.values(s.items)) if (q.kind === 'question' && q.state === 'open' && q.data?.lane) (asks[q.data.lane] ??= []).push(q.id);
-    const text = readText(branchesFile(p.state)), away = memo(`lanes away ${dir}`, () => awayOf(p));
+    const text = readText(branchesFile(p.state)), away = memo(`lanes away ${dir}`, () => awayOf(p)), dlvs = memo(`lanes dlvs ${dir}`, () => loadDeliverables(p.state));
+    // the PR rows' inputs: the deliverables (a new fold object when they change: its number here) and the two files GitHub's answers live in
+    const prKey = `${keepW(p, 'dlvs_n', dlvs, () => ++dlvsN)}|${dl?.at ?? ''}|${readText(prFile(p.state))}|${readText(path.join(p.state, AUTO_FILE))}`;
     const w = { now, home, items: s.items, holds: {}, conflicts: {}, live, policy: lanePolicy(policyOf(p).policy), pause: pauseOfP(p), needs: laneNeeds.get(p.name) ?? asks,
-      dlvs: memo(`lanes dlvs ${dir}`, () => loadDeliverables(p.state)), away: Object.keys(away).length ? away : NO_AWAY,
+      dlvs, away: Object.keys(away).length ? away : NO_AWAY,
       git: keepW(p, 'git', text, () => { let br = null; try { br = JSON.parse(text); } catch { /* not scanned yet, or torn mid-write: not read */ }
         return br?.at ? { at: br.at, runs: br.runs ?? {}, branches: br.refs ?? [], worktrees: br.worktrees ?? [] } : null; }),
-      // GitHub's answer per deliverable with a PR, as old as the deliverables child's last answer; install / installed = the project's
-      // target is an install and its receipt has this work (the PR track's fourth pip: lanestate.mjs whereOf)
-      dlv_rows: dl?.val ? keepW(p, 'dlv_rows', dl.at, () => ({ at: new Date(dl.at).toISOString(), rows: Object.fromEntries(dl.val.rows.filter(r => r.pr).map(r => [r.id, { number: r.pr.number ?? null, state: r.pr.state, auto: !!r.pr.auto, approved: r.pr.state === 'approved', install: r.target === 'install', installed: r.state === 'installed' }])) })) : null,
+      // GitHub's answer per deliverable with a PR, each as old as the tick's ask (deliverables.mjs prRows: STATUS.md and every reader of a
+      // state dir get the same rows, S6); install / installed = the project's target is an install and its receipt has this work (the
+      // deliverables child's rows, git: the PR track's fourth pip, lanestate.mjs whereOf) - a row with no PR state is "not read"
+      dlv_rows: keepW(p, 'dlv_rows', prKey, () => { const rows = prRows(p.state, dlvs);
+        for (const r of dl?.val?.rows ?? []) if (r.pr) rows[r.id] = { ...rows[r.id], install: r.target === 'install', installed: r.state === 'installed' };
+        return { rows }; }),
       // the fill walk's rows, asked for only while a lane has a queued run (planOf notes that a page wants the plan; the refresher runs it)
       queue: pl?.upnext ? keepW(p, 'queue', plans.get(p.name).at, () => ({ at: new Date(plans.get(p.name).at).toISOString(), rows: Object.fromEntries(pl.upnext.filter(u => u.terms).map(u => [u.id, { ready: u.ready, terms: u.terms }])) })) : null,
       roadmap: tree && !tree.error ? keepW(p, 'roadmap', tree, () => roadmapLeft(itemsOf(tree), home?.id ?? null)) : null,
