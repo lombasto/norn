@@ -7,7 +7,7 @@ import { record, loadState, loadShared, kindOfId, kindNamed, KINDS, RecordError,
 import { NID } from '../../lib/nid.mjs';
 import { unanswered } from '../../lib/qthread.mjs';
 import { writeViews, writeQueueView } from '../../lib/views.mjs';
-import { loadProject } from '../../lib/config.mjs';
+import { loadProject, pickProject, noProjectHint } from '../../lib/config.mjs';
 import { readiness } from '../../lib/runs.mjs';
 import { order, OWNER_WROTE, title } from '../../lib/mcp.mjs';
 import { projectHome } from '../../lib/monorepo.mjs';
@@ -18,7 +18,7 @@ import { slopHolds, slopChecks } from '../../lib/slop/host.mjs';
 import { writeWaiverFile, WAIVER_FILE } from '../../lib/slop/waivers.mjs';
 import { dupOf, dupMessage } from '../../lib/dupdirs.mjs';
 import { sourceQuestion, SourceError, sourceOf, openFromSource } from '../../lib/qsource.mjs';
-import { Usage, shapeUsage, csv, repoCsv, drop, warnViews, pickProject, noProjectHint, openItem, linkItem, machineOf, cvOf, fillIfQueued } from './shared.mjs';
+import { Usage, shapeUsage, csv, repoCsv, drop, warnViews, openItem, linkItem, machineOf, cvOf, fillIfQueued } from './shared.mjs';
 
 const USAGE = {
   'add question': 'norn rec add question --lane L --title T [--body TEXT | --body-file F] [--from-source "<file>#<section>"] [--option "key|text|cost"]... [--recommend "key|why"] [--class i..v] [--blocks a,b] [--source S] [--owner-only] [--new]    (list every real alternative - 3-4 where they exist; never trim to two, never pad with a fake one. --from-source copies every alternative the section lists, verbatim, and records the file + section; an --option next to it is marked "added by <you>". exit 3 = the lane has an open question from the same file + section: supersede that one, or --new to post it anyway)',

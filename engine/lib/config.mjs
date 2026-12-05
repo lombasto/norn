@@ -135,6 +135,28 @@ export function loadMachine(file, { home = homeDir(), meta = metaRoot() } = {}) 
   try { return walk(obj, exp); } catch (e) { throw new ConfigError(`${label}: ${e.message}`); }
 }
 
+// OOTB F-7: --project takes a project.json path or a registered NAME; none given (no --state / META_PROJECT / META_STATE either)
+// = the only registered project. -> the project.json path, or null. Here beside loadProject, so norn.mjs's scopedEnv and every
+// command module resolve a project the same way without norn.mjs importing a command module (W9B).
+export const registeredProjects = env => {
+  const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json');
+  try { return fs.existsSync(mf) ? loadMachine(mf, { meta: root }).projects : []; } catch { return []; }   // a broken machine.json: paths only
+};
+
+export function pickProject(flags, env) {
+  // OOTB-R2 N-3: a file (a project.json) is a path; else a registered name wins over a same-named folder in the cwd
+  const isFile = v => { try { return fs.statSync(v).isFile(); } catch { return false; } };   // stat failed (missing path): treat v as a registered project name instead of a file path
+  const named = v => (isFile(v) ? v : registeredProjects(env).find(p => p.name === v)?.config ?? v);
+  if (flags.project) return named(flags.project);
+  if (flags.state) return null;
+  if (env.META_PROJECT) return named(env.META_PROJECT);
+  if (env.META_STATE) return null;
+  const reg = registeredProjects(env);
+  return reg.length === 1 ? reg[0].config : null;
+}
+
+export const noProjectHint = env => { const n = registeredProjects(env).map(p => p.name); return n.length ? ` (registered: ${n.join(', ')})` : ' (none registered: norn project new --root <repo>)'; };
+
 // issue #104: THE write path of local/machine.json, a read-modify-write. edit(raw) gets the stored file (unexpanded, BOM stripped; {} when
 // there is none) and returns the top-level keys its writer owns; a key returned as undefined is dropped on purpose; every other key (ledger
 // with its doorbell secret, usage, fed, any unknown one) is carried over unchanged, in its place. An unreadable file throws (never replaced

@@ -7,7 +7,7 @@ import { countServer } from '../../lib/codeuse.mjs';
 import { timeServer } from '../../lib/codetime.mjs';
 import { inSession } from '../../lib/codetimerun.mjs';
 import { migrateBudgetPriced, CACHE_READ_CALIB } from '../../lib/migrate.mjs';
-import { ConfigError, loadProject, loadMachine, metaRoot, updateMachine } from '../../lib/config.mjs';
+import { ConfigError, loadProject, loadMachine, metaRoot, updateMachine, pickProject } from '../../lib/config.mjs';
 import { fillAll, fillWords, fillLogFile, queueOf, RunError } from '../../lib/runs.mjs';
 import { providersOf } from '../../lib/executors.mjs';
 import { writeStatus, roadItems, weeklyEstimate, perPctFrom } from '../../lib/status.mjs';
@@ -29,7 +29,7 @@ import { ledgerConfig } from '../../lib/ledger.mjs';
 import { shot, parseShotArgs, ShotError, SHOT_USAGE } from '../../lib/shot.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { BILLING_MODES, BILLING_NAMES, billingChanges, billingLine, isApi, usdCap } from '../../lib/billing.mjs';
-import { Usage, shapeUsage, csv, pickProject, where, roadView, machineOf, projectsDirOf, spendSources, fillOutside, fillIfQueued, h1Flags } from './shared.mjs';
+import { Usage, shapeUsage, csv, where, roadView, machineOf, projectsDirOf, spendSources, fillOutside, fillIfQueued, h1Flags } from './shared.mjs';
 
 // ---------- S5: norn status / norn tick / norn beat / norn runs / norn sched ----------
 export const S5_USAGE = {

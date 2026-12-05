@@ -4,7 +4,7 @@ import path from 'node:path';
 import { record, loadState, RecordError, RUN_ID_RE } from '../../lib/records.mjs';
 import { NID } from '../../lib/nid.mjs';
 import { storedFindings } from '../../lib/advisory.mjs';
-import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
+import { ConfigError, loadProject, loadMachine, metaRoot, fwd, pickProject } from '../../lib/config.mjs';
 import { measuredStanding, instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../../lib/instructions.mjs';
 import { auditScope, auditPrompt, auditStamp, writeStamp, auditsDir, auditsView, AUDIT_MODEL, AUDIT_EFFORT } from '../../lib/audit.mjs';
 import { FIX_LANE, fixBatch, fixPlan, fixerBrief, fixerPrompt, fixerDir, findingsFile, readRunBrief, fixerSigs, sigsFile } from '../../lib/fixer.mjs';
@@ -27,7 +27,7 @@ import { stageSizes, verdict, sizingThresholds } from '../../lib/sizing.mjs';
 import { usageWeek, formatUsageWeek, fileLine } from '../../lib/usageweek.mjs';
 import { speedReport, formatSpeed } from '../../lib/speed.mjs';
 import { fail } from '../../lib/clierr.mjs';
-import { shapeUsage, readJsonFile, pickProject, where, machineOf, projectsDirOf, cvOf, readPrice, handoffOf } from './shared.mjs';
+import { shapeUsage, readJsonFile, where, machineOf, projectsDirOf, cvOf, readPrice, handoffOf } from './shared.mjs';
 import { runSpec } from './run.mjs';
 
 // ---------- META-INSTRUCTIONS R1: norn instructions - every file that steers the agents, its load, ~tokens, cost today, hints ----------

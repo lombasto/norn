@@ -6,7 +6,7 @@ import { readSources, runMigration, migrateMachine, MigrationError, planRunBase,
 import { mainTip } from '../../lib/slop/runend.mjs';
 import { followRegister } from '../../lib/slop/daily.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../../lib/setup.mjs';
-import { ConfigError, loadProject, loadMachine, metaRoot, MOVED_SLOTS, fwd } from '../../lib/config.mjs';
+import { ConfigError, loadProject, loadMachine, metaRoot, MOVED_SLOTS, fwd, registeredProjects, pickProject, noProjectHint } from '../../lib/config.mjs';
 import { RunRefused, RunError } from '../../lib/runs.mjs';
 import { RoadmapError } from '../../lib/roadmap.mjs';
 import { scan, adoptStart, adoptDecide, adoptApply, adoptClose, proposalOf, renderProposal, AdoptError, interviewOf, laneNameOf, readExecutor, readStart, readWait, consentLine, ANSWER_KEYS } from '../../lib/adopt.mjs';
@@ -18,7 +18,7 @@ import { installPlan, applyPlan, FAMILIES } from '../../lib/harness.mjs';
 import { lanePaths, LaneError } from '../../lib/lanenew.mjs';
 import { subdirOf, splitRepo, projectHome } from '../../lib/monorepo.mjs';
 import { fail } from '../../lib/clierr.mjs';
-import { NORN_BIN, Usage, shapeUsage, registeredProjects, pickProject, noProjectHint, where, machineOf, spendSources, h1Flags } from './shared.mjs';
+import { NORN_BIN, Usage, shapeUsage, where, machineOf, spendSources, h1Flags } from './shared.mjs';
 import { runSpec } from './run.mjs';
 
 export const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --run-models [--state D] [--dry-run]    (usage-context S7a: end.models, the per-model split, + the largest-$ main model on each ended run that has none, from its final JSON; counts the runs whose split is off total_cost_usd by > 0.5 %)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]\n       norn migrate --budget-priced [--budget F] [--machine F] [--dry-run]    (usage-priced S1: the budget\'s cache-read calibration cacheR_per_pct -> usd_per_pct, list-price $ per 1 %: the stored ratio x the $ per cache read of its reading\'s week; the tick runs it once too)\n       norn migrate --register [--project P] [--dry-run]    (doc-findings-view H1: the rule register\'s rows from home + checks to guarantor { kind, ids }; a second run changes nothing)';
