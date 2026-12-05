@@ -77,8 +77,12 @@ const queueNode = q => ({ id: q.id, dwarf: q.dwarf ?? null, agent: q.agent ?? nu
 
 // ---------- the cells of a row and of the document ----------
 // A-05c: one shape, one meaning - "on track" is a word on a neutral chip, never the done check; testing reads as work in progress
-const PACE = { stalled: 'bad', slow: 'warn', testing: 'running', 'on track': 'idle' };
-const paceChip = n => paceOf(n) ? chip(PACE[paceOf(n)] ?? 'idle', paceOf(n)) : '';
+// a run waiting on its foreground subagents is working, not stalled: delegating is a live colour; the words are the pace's label
+const PACE = { stalled: 'bad', slow: 'warn', testing: 'running', delegating: 'running', 'on track': 'idle' };
+const paceChip = n => paceOf(n) ? chip(PACE[paceOf(n)] ?? 'idle', n.progress.pace.label) : '';
+// the run's own subagents (its children also hold helper runs, which are runs of their own)
+const subsOf = n => (n.children || []).filter(k => k.kind === 'subagent');
+const SUB = { running: 'running', finished: 'ok', ended: 'idle' };
 /** an ended run's outcome chip: lost by its state, else its end outcome. A run stopped from outside (its kill, Norn's own stop: n.stop.says,
  *  server.mjs stopSaid) reads "stopped" and its line says what is meant by the stop, as its lane's line does - never a bare "killed",
  *  which the owner read as work discarded (lane-state S5, RM-a-134) */
@@ -92,7 +96,7 @@ const rtime = (n, now) => { const b = n.progress?.pace?.budget_min; return `<spa
 const budgetOf = n => { const b = n.progress?.pace?.budget_min; return fin(b) && b > 0 ? b : null; };
 // the hover text: state, time against the budget, hand-offs, the run's status line ("running (slow) - 1 h 40 of 1 h 30 - 1 hand-off - ...")
 const ageTip = (n, now) => { const p = n.progress?.pace, s = runStateOf(n), h = p?.handoffs;
-  return [s === 'running' && paceOf(n) ? `running (${paceOf(n)})` : s === 'running' ? 'running' : outcomeOf(n)[1], `${fmtMin(ranMin(n, now))} of ${fmtMin(budgetOf(n))}`,
+  return [s === 'running' && paceOf(n) ? `running (${p.label})` : s === 'running' ? 'running' : outcomeOf(n)[1], `${fmtMin(ranMin(n, now))} of ${fmtMin(budgetOf(n))}`,
     h > 0 ? `${h} hand-off${h === 1 ? '' : 's'}` : null, n.progress?.line].filter(Boolean).join(' - '); };
 /** time against the budget as one bar (widgets ageBar) on the shared axis's scale (top); '' with no budget */
 const timeBar = (n, now, top = null, cls = '') => budgetOf(n) ? ageBar({ ran: ranMin(n, now), budget: budgetOf(n), top, tip: ageTip(n, now), cls }) : '';
@@ -126,7 +130,7 @@ const closureLine = n => { const c = n.closure;
 // look C (Q-a-117): the branch's ahead / behind main, and the verdict - the mark and its words; a ready lane's run offers Archive lane
 const aheadTd = n => `<td class="rahead" data-label="ahead / behind">${n.closure ? aheadCell(n.closure.branch) : ''}</td>`;
 const workTd = n => `<td class="rwork small" data-label="work">${n.closure ? closureCell(n.closure) : ''}${n.closure && n.lane_acts?.includes('archive') ? ` <button class="lnk" data-act="run-lane-archive" data-project="${esc(n.project)}" data-lane="${esc(n.lane)}" title="Archive lane ${esc(n.lane)}: it moves to Archived on the Lanes page (asks first; Undo on the bar that follows)">Archive lane</button>` : ''}</td>`;
-// a live run's one line: why slow or stalled, else what it does now
+// a live run's one line: why slow or stalled, else what it does now (a delegating run's line says it waits on its subagents)
 const nowLine = n => { const g = n.progress, s = paceOf(n), why = (s === 'slow' || s === 'stalled') && (g?.slow?.line ?? g?.pace?.words);
   return why ? `<div class="rline small ${PACE[s]}">${esc(why)}</div>` : g?.line ? `<div class="rline small">${esc(g.line)}</div>` : ''; };
 // the guard's chips; go = false in a row (a run-open row: a tap on the chip opens the run, the drawer's chip goes to Slop)
@@ -134,7 +138,7 @@ const guardChips = (n, d, go = true) => `${(n.guard || []).map(g => `<span class
 // the row's run cell is the id; the agent cell names who runs it (the dwarf, else the kind word) and its agent file
 const agentCell = n => `<td class="ragent" data-label="agent">${runKindOf(n) === 'helper' ? '<span class="small mute">helper</span>' : n.kind === 'talk' ? '' : runWho(n.dwarf, n.kind_word)}${n.agent ? `<div class="small mono">${esc(n.agent)}</div>` : ''}</td>`;
 const who = n => n.kind === 'talk' ? `<span class="id">${esc(n.id)}</span>` : `<span class="id">${esc(n.id)}</span>${runKindOf(n) === 'helper' ? ' <span class="small mute">helper</span>' : runWho(n.dwarf, n.kind_word)}`;
-const kids = n => (n.children || []).length ? `<span class="small mute">${(n.children || []).length} subagent${n.children.length === 1 ? '' : 's'}</span>` : '';
+const kids = n => subsOf(n).length ? `<span class="small mute">${plural(subsOf(n).length, 'subagent')}</span>` : '';
 
 // ---------- the table ----------
 // the counts of what the run did (lib/agents.mjs acts: a Claude transcript's tool calls, words written, git commits); none read = a dash
@@ -233,8 +237,10 @@ function runDoc(n, d, ctx) {
   const alarms = (g?.alarms || []).map(a => `<div class="rd-alarm" role="alert">${chip(a.cls === 'runaway' ? 'bad' : 'warn', a.cls)} <b>${esc(a.words)}</b><div class="small mute">${esc(a.numbers ?? '')}</div><div class="small">${a.ruled ? `${esc(a.ruled)}. ` : ''}You can: ${esc((a.act || []).join(' / '))}</div></div>`).join('');
   // C's session beads: one per session of the stage, the hand-offs between them; the last one is this session
   const beads = fin(p?.sessions) && p.sessions > 0 ? `<span class="beads" role="img" aria-label="${esc(`session ${p.sessions}${p.handoffs ? `, ${p.handoffs} hand-off${p.handoffs === 1 ? '' : 's'}` : ''}`)}">${Array.from({ length: Math.min(8, p.sessions) }, (_, i) => `<i${i === Math.min(8, p.sessions) - 1 ? ' class="now"' : ''}></i>`).join('')}</span><span class="small mute">session ${p.sessions}</span>` : '';
+  // its subagents, counted, and the way into their feeds: the drawer's Feed view, whose subagent bar switches the stream (runs-feed.mjs)
+  const subs = subsOf(n), subLine = subs.length ? `<p class="small">${esc(`${plural(subs.length, 'subagent')}, ${subs.filter(k => k.state === 'running').length} running`)}${feedable(n) ? ` <button class="lnk rcue" data-act="run-feed" ${at} data-kind="tools" title="Watch what ${esc(n.id)}'s subagents do">Subagent feeds ›</button>` : ''}</p>` : '';
   const paceBand = live && p ? `<section class="rd-sec rd-pace"><div class="rd-tline">${timeBar(n, now, null, 'wide')}${rtime(n, now)}</div>
-    ${p.words ? `<p class="small">${esc(p.words)}</p>` : ''}${g.slow?.line ? `<p class="small ${PACE[paceOf(n)] ?? ''}">${esc(g.slow.line)}</p>` : ''}${beads ? `<div class="rd-beads">${beads}</div>` : ''}</section>` : '';
+    ${p.words ? `<p class="small">${esc(p.words)}</p>` : ''}${g.slow?.line ? `<p class="small ${PACE[paceOf(n)] ?? ''}">${esc(g.slow.line)}</p>` : ''}${subLine}${beads ? `<div class="rd-beads">${beads}</div>` : ''}</section>` : '';
   const result = !live ? `<section class="rd-sec" id="run-result"><h3>Result</h3><div class="kv small">
     <span class="mute">outcome</span><span>${stateChip(n)}${n.outcome ? ` <span class="mono">${esc(n.outcome)}</span>` : ''}</span>
     ${n.stop ? `<span class="mute">why</span><span>${esc(stopWords(n.stop))}</span>` : ''}
@@ -249,7 +255,7 @@ function runDoc(n, d, ctx) {
   const facts = [['context', fin(n.ctx) ? ctxMeter(n) : null], ['tokens', tok], ['cache read', fin(n.cacheR) ? mTok(n.cacheR) : null],
     ['burn', fin(n.burn30) && n.burn30 > 0 ? `${mTok(n.burn30)} / 30 min` : null], ['speed', n.speed ? speedLine(n.speed) : null],
     ['helpers', n.helpers ? esc(`${n.helpers.n}${n.helpers.running ? ` (${n.helpers.running} running)` : ''}, ${int(n.helpers.tokens)} tok`) : null],
-    ['subagents', (n.children || []).length ? `<ul class="rd-kids">${n.children.map(k => `<li><b>${esc(k.agentType ?? 'subagent')}</b> <span class="mute">${esc(k.description ?? '')}</span></li>`).join('')}</ul>` : null],
+    ['subagents', subs.length ? `<ul class="rd-kids">${subs.map(k => `<li><b>${esc(k.agentType ?? 'subagent')}</b> <span class="mute">${esc(k.description ?? '')}</span> ${chip(SUB[k.state] ?? 'idle', k.state)} <span class="mute">${esc(fmtTime(k.last, now))}</span></li>`).join('')}</ul>` : null],
     ['refused', (n.refused || []).length ? n.refused.map(x => `<div>${chip('refused', `refused: ${x.words}`)} <span class="mute">${esc(fmtTime(x.ts, now))} - ${esc(x.why)}</span></div>`).join('') : null]]
     .filter(([, v]) => v != null).map(([k, v]) => `<span class="mute">${k}</span><span>${v}</span>`).join('');
   const feed = feedable(n) ? `<section id="run-feed-slot" ${at} data-kind="${esc(v.kind)}" data-seed="${v.seq}"></section>` : '<p class="small mute">No live feed for this run.</p>';

@@ -77,7 +77,7 @@ test('a mail record (the stream\'s rec, file mail) refetches Lanes and Runs: the
 });
 
 test('a runaway alarm on the card in words: the ratio, its numbers and the owner\'s moves', () => {
-  const g = { run: 'RUN-5', line: '2 of 5 items done, testing item 3', items: [], pace: { state: 'slow', words: 'slow · 2 h 10 min of a 2 h 00 min budget' },
+  const g = { run: 'RUN-5', line: '2 of 5 items done, testing item 3', items: [], pace: { state: 'slow', label: 'slow', words: 'slow · 2 h 10 min of a 2 h 00 min budget' },
     slow: { line: 'slow: 70 % of the last hour in test runs; the machine is at 98 % CPU; the same file re-run 6 times (a.test.mjs)' },
     alarms: [{ cls: 'runaway', words: 'uses 4.2x the tokens of similar runs - most of it re-reading a long context while waiting on tests', numbers: '310M cache reads vs a median 74M of 9 ended runs',
       act: ['mail it', 'stop it', 'nothing needed - let it run'], ruled: null }] };
