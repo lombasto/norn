@@ -1,7 +1,8 @@
 // test-diet S1 item 2 (owner 2026-11-21): no duplicate runs of the same test on one machine. On 2026-11-20 five concurrent UI lanes ran
 // overlapping test files at once on one CPU, each paying its own process starts and browser launches. `norn tests run` runs every node
 // test file of a run through this cache:
-//   key      (test file, sha256 of the file + every module it reaches - relative imports, transitively; a script it names (`'norn.mjs'`,
+//   key      (test file, sha256 of the file + every module it reaches - relative imports and the files a `// loads:` header of a module
+//            matches (cisuite importsOf), transitively; a script it names (`'norn.mjs'`,
 //            a unique engine/ or tests/helpers basename: a test that spawns the CLI depends on all of it); a tests/fixtures/<dir> it names;
 //            every repo file its `// reads:` header matches (DEC-a-648: the non-JS files it reads - a workflow, a doc - path + content,
 //            a gone one as missing; a glob matches the files git lists as listed, vendored ones too, never the top-level state/: readsFiles;
@@ -104,7 +105,7 @@ export function readsFiles(file, ix) {
   return [...new Set([...lit, ...(wild.length ? ix.files().filter(f => readsMatch(wild, f)) : [])])].sort();
 }
 const SCRIPT = /['"`]([\w.-]+\.mjs)['"`]/g, FIXTURE = /fixtures\/([\w.-]+)/g;
-/** the files `file` (repo-relative) depends on, itself included, sorted: imports, named scripts and fixtures, transitively */
+/** the files `file` (repo-relative) depends on, itself included, sorted: imports (a loader's loaded modules too), named scripts and fixtures, transitively */
 export function depsOf(file, ix) {
   const seen = new Set(), todo = [fwd(file)];
   while (todo.length) {
@@ -113,7 +114,7 @@ export function depsOf(file, ix) {
     seen.add(f);
     const t = /\.[cm]?js$/.test(f) ? ix.read(f) : null;
     if (t === null) continue;
-    todo.push(...importsOf(f, t));
+    todo.push(...importsOf(f, t, ix.files));   // with the modules its `// loads:` header matches (W9A: a folder load)
     for (const m of t.matchAll(SCRIPT)) { const g = ix.mods.get(m[1]); if (g) todo.push(g); }
     if (f.startsWith('tests/')) for (const m of t.matchAll(FIXTURE)) for (const x of walk(ix.root, `tests/fixtures/${m[1]}`, [])) seen.add(x);
   }

@@ -323,3 +323,31 @@ test('ci-suite --changed BASE --max all: every importer runs and no "left" line;
   assert.deepEqual(started(five), IMPORTERS.slice(0, 5));
   for (const v of ['x', 'All', '-1']) { const b = run('--max', v); assert.equal(b.status, 2, b.stdout + b.stderr); assert.match(b.stderr, /--max needs a number of files >= 0 or all/); }
 });
+
+// W9A (PLAN-W9 3.2): a module that loads its parts from a folder names no part in an import line; it says what it loads in its header,
+// `// loads: lib/parts/*.mjs`, and the files that glob matches are imports of that module, for the worker's pick and the PR job's graph.
+const FXL = path.join(REPO, 'tests', 'fixtures', 'ci-suite-loads');
+const tree = (root, rel = '') => fs.readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap(e => e.isDirectory() ? tree(root, `${rel}${e.name}/`) : [`${rel}${e.name}`]);
+test('// loads: a change of a folder-loaded module picks the test that imports its loader, at one level and through the graph; a change of what it imports, through the graph', () => {
+  const read = f => { try { return fs.readFileSync(path.join(FXL, f), 'utf8'); } catch { return null; /* gone (lib/parts/gone.mjs): pickTests reads it as a module with no imports */ } }, files = () => tree(FXL), tests = ['tests/other.test.mjs', 'tests/uses.test.mjs'];
+  assert.deepEqual(importsOf('lib/loader.mjs', read('lib/loader.mjs'), files).sort(), ['lib/parts/_draft.mjs', 'lib/parts/a.mjs', 'lib/parts/b.mjs']);
+  assert.deepEqual(importsOf('lib/loader.mjs', read('lib/loader.mjs')), [], 'no listing given: nothing to match');
+  for (const opt of [{}, { graph: true }]) assert.deepEqual(pickTests(['lib/parts/a.mjs'], tests, read, 20, null, { ...opt, files }), { run: ['tests/uses.test.mjs'], left: [] }, JSON.stringify(opt));
+  assert.deepEqual(pickTests(['lib/parts/a.mjs'], tests, read).run, ['tests/uses.test.mjs'], 'one level: the changed files are listing enough');
+  assert.deepEqual(pickTests(['lib/parts/gone.mjs'], tests, read, 20, null, { graph: true, files }).run, ['tests/uses.test.mjs'], 'a deleted part (in the diff, not listed) still picks');
+  assert.deepEqual(pickTests(['lib/dep.mjs'], tests, read, 20, null, { graph: true, files }).run, ['tests/uses.test.mjs'], 'graph: the test -> loader -> a.mjs -> dep.mjs');
+  assert.deepEqual(pickTests(['lib/dep.mjs'], tests, read, 20, null, { files }).run, [], 'one level stops at the loaded module');
+  assert.deepEqual(pickTests(['lib/elsewhere.mjs'], tests, read, 20, null, { graph: true, files }).run, [], 'a file the glob does not match picks nothing');
+});
+
+test('ci-suite --changed BASE --max all: a change of a file only a folder-loaded module imports picks the loader\'s test (the PR job)', () => {
+  const t = mkTmp('meta-ci-loads-'), g = (...a) => spawnSync('git', ['-C', t, ...a], { encoding: 'utf8', windowsHide: true });
+  fs.cpSync(FXL, t, { recursive: true }); fs.writeFileSync(path.join(t, 'known.txt'), '');
+  g('init', '-q', '-b', 'main'); g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base');
+  g('switch', '-q', '-c', 'pr'); fs.appendFileSync(path.join(t, 'lib', 'dep.mjs'), '// changed\n');
+  g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'pr');
+  const r = spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--max', 'all', '--plan'], { cwd: t, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /1 file\(s\) changed since main: 1 test file\(s\) picked \(whole import graph\)/);
+  assert.match(r.stdout, /^files=1$/m);
+});
