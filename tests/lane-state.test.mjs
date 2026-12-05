@@ -602,9 +602,10 @@ for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${n
   const [over] = dash.runningRows([{ id: 'RUN-99', lane, project: 'p', executor: 'claude' }], rows);
   assert.deepEqual([over.name, over.run, over.run_state, over.st.state, over.st.reason, over.line], [lane, 'RUN-99', 'running', st.state, st.reason, line], 'the Overview\'s row of a live run is its lane\'s row: no state of its own');
   assert.deepEqual(dash.laneCounts(lanesState(fx.world, { all: true }).filter(s => s.lane === lane)), { running: +(want.state === 'running'), parked: +(want.group === 'parked') }, 'the strip counts the lane where the table\'s row puts it');
-  // the state dir's two readers, over the files at the fixture's clock (no sweep: a silent run stays the record's)
+  // the state dir's two readers, over the files at the fixture's clock (no sweep: a silent run stays the record's; the boot is before every
+  // run - a CI runner boots minutes before the job, after the fixture's 3 December runs)
   const fst = lanesState(laneWorld(fx.state, { now: NOW, policy: lanePolicy() }), { all: true }).find(s => s.lane === lane), items = loadState(fx.state).items;
-  const text = buildStatus({ state: fx.state, project: 'p', budget: {}, now: new Date(NOW), staleMs: 1e15, projectsDir: path.join(fx.state, 'no-projects'), usageJson: {}, cacheFile: path.join(fx.state, 'usage-cache.json') }).text.split(crlf);
+  const text = buildStatus({ state: fx.state, project: 'p', budget: {}, now: new Date(NOW), staleMs: 1e15, sweep: { boot: () => 0 }, projectsDir: path.join(fx.state, 'no-projects'), usageJson: {}, cacheFile: path.join(fx.state, 'usage-cache.json') }).text.split(crlf);
   const at = text.findIndex(l => l.startsWith('## Lanes')), mine = text.slice(at + 1, text.indexOf('', at)).filter(l => l.startsWith(`- ${lane}: `));
   assert.deepEqual(mine, fst && fst.state !== 'archived' ? [`- ${lane}: ${stateLine(fst)}`] : [], 'STATUS.md says the state\'s line and no other');
   const asked = !!fst && fst.who === 'the controller' && (ACT_STATES.includes(fst.state) || (fst.state === 'new' && fst.group === 'old'));
