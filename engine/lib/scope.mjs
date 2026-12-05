@@ -27,6 +27,7 @@ import { hookEntry } from './rustbin.mjs';
 import { isTest } from './testcmd.mjs';
 import { testsPolicy, testsFree, testsCheck, readTestRun } from './testpolicy.mjs';
 import { specPolicy } from './ctxlimit.mjs';
+import { POLICY_DEFAULTS } from './policy.mjs';
 
 export const SCOPE_TOOLS = 'Bash|PowerShell|Edit|Write|NotebookEdit';
 /** a refusal stays in the Slop list this long: the Slop trend window (guardView days) */
@@ -56,26 +57,28 @@ export const scopeOn = policy => policy?.dod?.scope === 'on';
 /** scopeOn for one run: a monorepo project's run (o.subdir) is guarded unless policy.dod.scope says off */
 export const scopeOnFor = (policy, o = {}) => scopeOn(policy) || (!!o.subdir && policy?.dod?.scope !== 'off');
 
-/** every built-in refusal of this hook by rule id: what it stops, and on(project policy) = its policy switch (a monorepo run's own
- *  Scope aside). The register names an id as a row's hook guarantor (rules.mjs guarantorOf); a project's own are PH- files (hookRules) */
-const tp = f => pol => f(testsPolicy(pol)), always = () => true;
+/** every built-in refusal of this hook by rule id: what it stops, on(project policy) = whether it acts (a monorepo run's own Scope aside)
+ *  and policy = its switch { key (a Settings key), on, off: the values } - none for one that is always on or reads several keys
+ *  (H-tests-direct: every policy.tests row). The register names an id as a row's hook guarantor (rules.mjs guarantorOf, guarantorSwitch:
+ *  the dashboard's switch); a project's own are PH- files (hookRules). policy.dod.scope switches all nine of its ids at once */
+const tp = f => pol => f(testsPolicy(pol)), always = () => true, sw = (key, on, off) => ({ key, on, off }), SCOPE_SW = sw('policy.dod.scope', 'on', 'off');
 export const HOOK_RULES = {
   'H-tests-direct': { what: 'a direct test command in a run is refused: tests go through norn tests run', on: tp(t => !testsFree(t)) },
-  'H-tests-light': { what: 'a run tests only the files that directly cover its change (policy.tests.mode light)', on: tp(t => t.mode === 'light') },
-  'H-tests-browser': { what: 'a run never starts a page (browser) test (policy.tests.browser ci)', on: tp(t => t.browser === 'ci') },
-  'H-full-suite': { what: 'a run never starts the full suite (policy.tests.full_suite deny)', on: tp(t => t.full_suite === 'deny') },
-  'H-tests-budget': { what: 'a run stops testing past policy.tests.run_budget_min', on: tp(t => t.run_budget_min > 0) },
-  'H-tests-off': { what: 'a run of a project whose policy.tests.mode is off runs no test', on: tp(t => t.mode === 'off') },
+  'H-tests-light': { what: 'a run tests only the files that directly cover its change (policy.tests.mode light)', on: tp(t => t.mode === 'light'), policy: sw('policy.tests.mode', 'light', 'changed') },
+  'H-tests-browser': { what: 'a run never starts a page (browser) test (policy.tests.browser ci)', on: tp(t => t.browser === 'ci'), policy: sw('policy.tests.browser', 'ci', 'allow') },
+  'H-full-suite': { what: 'a run never starts the full suite (policy.tests.full_suite deny)', on: tp(t => t.full_suite === 'deny'), policy: sw('policy.tests.full_suite', 'deny', 'allow') },
+  'H-tests-budget': { what: 'a run stops testing past policy.tests.run_budget_min', on: tp(t => t.run_budget_min > 0), policy: sw('policy.tests.run_budget_min', POLICY_DEFAULTS.tests.run_budget_min, 0) },
+  'H-tests-off': { what: 'a run of a project whose policy.tests.mode is off runs no test', on: tp(t => t.mode === 'off'), policy: sw('policy.tests.mode', 'off', 'light') },
   'H-tree-kill': { what: 'a run never kills by a recorded parent pid (Git Bash kill <pid>, taskkill /T)', on: always },
-  'H-outside-worktree': { what: 'a run writes only inside its working directories (policy.dod.scope on)', on: scopeOn },
-  'H-outside-scope': { what: 'a run writes only inside its brief\'s Scope (policy.dod.scope on)', on: scopeOn },
-  'H-push-force': { what: 'a run never force-pushes (--force, --mirror, a +refspec)', on: scopeOn },
-  'H-push-delete': { what: 'a run never deletes a remote branch', on: scopeOn },
-  'H-push-main': { what: 'a run never pushes main (only a check-in may): the merge opens a pull request', on: scopeOn },
-  'H-git-outside': { what: 'a run resets, cleans, deletes branches and removes worktrees only in its own worktree', on: scopeOn },
-  'H-branch-main': { what: 'a run never deletes main', on: scopeOn },
-  'H-gh-repo': { what: 'a run never edits, deletes or changes the visibility of the repository', on: scopeOn },
-  'H-rm-outside': { what: 'a run deletes recursively only inside its working directories', on: scopeOn },
+  'H-outside-worktree': { what: 'a run writes only inside its working directories (policy.dod.scope on)', on: scopeOn, policy: SCOPE_SW },
+  'H-outside-scope': { what: 'a run writes only inside its brief\'s Scope (policy.dod.scope on)', on: scopeOn, policy: SCOPE_SW },
+  'H-push-force': { what: 'a run never force-pushes (--force, --mirror, a +refspec)', on: scopeOn, policy: SCOPE_SW },
+  'H-push-delete': { what: 'a run never deletes a remote branch', on: scopeOn, policy: SCOPE_SW },
+  'H-push-main': { what: 'a run never pushes main (only a check-in may): the merge opens a pull request', on: scopeOn, policy: SCOPE_SW },
+  'H-git-outside': { what: 'a run resets, cleans, deletes branches and removes worktrees only in its own worktree', on: scopeOn, policy: SCOPE_SW },
+  'H-branch-main': { what: 'a run never deletes main', on: scopeOn, policy: SCOPE_SW },
+  'H-gh-repo': { what: 'a run never edits, deletes or changes the visibility of the repository', on: scopeOn, policy: SCOPE_SW },
+  'H-rm-outside': { what: 'a run deletes recursively only inside its working directories', on: scopeOn, policy: SCOPE_SW },
   'H-unreadable': { what: 'a run whose spec, brief or policy the hook cannot read is refused (the guard fails closed)', on: always },
   'H-rule-bad': { what: 'a run whose project has a hook rule that does not load is refused, naming the file (fails closed)', on: always },
 };
@@ -361,7 +364,9 @@ function ruleProblem(j, id) {
   if (!Array.isArray(j.fixture?.hit) || !j.fixture.hit.length || !Array.isArray(j.fixture?.miss) || !j.fixture.miss.length) return 'fixture needs hit and miss payloads';
   return null;
 }
-function compileRule(j, id) {
+/** one hook rule's JSON, checked (schema, then its own fixture) -> the compiled rule; throws the first fault (err.fixture: the first
+ *  wrong fixture payload, which the install step names - slop/check.mjs installHookRule) */
+export function compileHookRule(j, id) {
   const bad = ruleProblem(j, id);
   if (bad) throw new Error(bad);
   const needles = j.needles.map(n => n.toLowerCase()), paths = (j.paths || []).map(g => fold(fwd(g))), prog = base(j.program ?? ''), args = new RegExp(j.args ?? ''), pat = new RegExp(j.pattern ?? '');
@@ -376,7 +381,7 @@ function compileRule(j, id) {
   const holds = i => strsOf(i).some(s => { const l = s.toLowerCase(); return needles.some(n => l.includes(n)); });
   const hit = (p, wt) => { const i = p?.tool_input || {}; return holds(i) && match(p, i, wt); };
   const wrong = [...j.fixture.hit.filter(p => !hit(p, FIXTURE_WT)).map(p => `hit ${JSON.stringify(p)} does not hit`), ...j.fixture.miss.filter(p => hit(p, FIXTURE_WT)).map(p => `miss ${JSON.stringify(p)} hits`)];
-  if (wrong.length) throw new Error(`fixture: ${oneLine(wrong[0], 200)}`);
+  if (wrong.length) throw Object.assign(new Error(`fixture: ${oneLine(wrong[0], 200)}`), { fixture: oneLine(wrong[0], 200) });
   return { id, on: j.on, mode: j.mode, say: j.say, rule: j.rule, needles, explain: j.explain, hit };
 }
 const ruleError = (file, msg) => Object.assign(new Error(`${fwd(file)} (${msg})`), { ruleFile: fwd(file) });
@@ -387,7 +392,7 @@ export function hookRules(projectDir) {
   const dir = hookRulesDir(projectDir);
   let names;
   try { names = fs.readdirSync(dir).filter(f => /^PH-.+\.json$/.test(f)).sort(); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return []; throw ruleError(dir, e.code || e.message); }
-  return names.map(n => { const f = path.join(dir, n); try { return compileRule(JSON.parse(fs.readFileSync(f, 'utf8')), n.slice(0, -5)); } catch (e) { throw ruleError(f, e.message); } });
+  return names.map(n => { const f = path.join(dir, n); try { return compileHookRule(JSON.parse(fs.readFileSync(f, 'utf8')), n.slice(0, -5)); } catch (e) { throw ruleError(f, e.message); } });
 }
 /** the last link of scopeCheck: the first rule in mode on that hits the call, else the first in watch -> { rule, why, watch? } | null */
 export function ruleHook(p, rules, worktree) {
