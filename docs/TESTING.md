@@ -94,6 +94,12 @@ rounds); the scope hook enforces it at each test command and the run-end Done ch
   `// reads: .github/workflows/*.yml, docs/TESTING.md` (repo-relative globs split on commas: `**` any directories, `*` within
   one segment, `?` one character; several lines add up). The matched files join the key, `--changed` and the PR pick run the
   test when one changes, and `norn tests for <file>` names it. A test that starts the CLI, the dashboard server or another process does not import the code it tests: it declares that code with `// reads:` (tests/done-slop.test.mjs: `// reads: engine/lib/slop/**`), or no pick sees a change to it (PR #332, DEC-a-794).
+- **A module that loads a folder declares it.** A module imported by a computed path (engine/lib/folder.mjs `loadFolder`: a
+  command or route module registers by being in its folder) is in no import line, so no pick and no key would see it. The
+  module that loads the folder says so in its leading comment, beside where a test says `// reads:`, and with the same globs:
+  `// loads: engine/dash/routes/*.mjs`. The tracked files it matches are imports of that module: the worker's pick counts them
+  at the loader's level (a test that imports the loader runs when one changes), the PR pick and the cache key follow them
+  through the whole graph, and tests/reads-headers.test.mjs fails on a `// loads:` glob that matches no tracked file.
 - This replaces TEST-GOVERNANCE S3's share budget (25 % warn / 50 % stop of the run's wall time, budgets.jsonl).
 
 ## Load reds and reruns

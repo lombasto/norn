@@ -123,7 +123,9 @@ if (changed) {
   const paths = diff.split('\n').map(fwd).filter(Boolean);
   const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
   // pr-pick S1 (DEC-a-794): --max all is the pull request pick, the whole import graph; a number (or the default 20) is the worker's one level
-  const graph = max === Infinity, p = pickTests(paths, files, read, max ?? 20, null, { graph });
+  // the tracked files a `// loads:` header matches (W9A: a folder load is an import of its loader); listed only when a module has one
+  const listing = () => execFileSync('git', ['ls-files'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 64 * 2 ** 20 }).split('\n').map(fwd).filter(Boolean);
+  const graph = max === Infinity, p = pickTests(paths, files, read, max ?? 20, null, { graph, files: listing });
   console.log(`ci-suite: ${paths.length} file(s) changed since ${changed}: ${p.run.length} test file(s) picked${graph ? ' (whole import graph)' : ''}`);
   if (p.left.length) console.log(`ci-suite: ${p.left.length} more import a changed file, left to the full suite after the merge: ${p.left.join(' ')}`);
   if (!p.run.length) { console.log('ci-suite: no test file to run'); if (plan) console.log('files=0\nshards=1\nmatrix=[1]'); report({ picked: [] }); process.exit(0); }

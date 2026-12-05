@@ -10,17 +10,21 @@ const fwd = s => s.split('\\').join('/');
 // comment block, `// reads: .github/workflows/*.yml, docs/x.md` (repo-relative globs, globToRe: ** = any directories, * = one segment,
 // ? = one character). A pass made on main's pr.yml was reused for a changed pr.yml: no key and no pick saw the read. The ONE parser and
 // matcher of it: testcache keyOf (the key), pickTests + testpolicy pickRun (the picks), testindex impactOf (`norn tests for`).
-const READS = /^\s*\/\/\s*reads:(.*)$/;
-/** the globs of a test file's `// reads:` lines: the comment lines (and blanks, a #! line) before its first code line only */
-export function readsOf(text) {
+// W9A (PLAN-W9 3.2): the same parser reads a module's `// loads: engine/dash/routes/*.mjs`, the folder it imports by a computed path
+// (folder.mjs loadFolder); importsOf takes the files it matches as imports of that module, so the picks and the key follow a folder load.
+const headerOf = (re, text) => {
   const out = [];
   for (const l of String(text ?? '').split(/\r?\n/)) {
     if (!/^\s*(\/\/|#!|$)/.test(l)) break;
-    const m = READS.exec(l);
+    const m = re.exec(l);
     if (m) out.push(...m[1].split(',').map(g => fwd(g.trim())).filter(Boolean));
   }
   return out;
-}
+};
+/** the globs of a test file's `// reads:` lines: the comment lines (and blanks, a #! line) before its first code line only */
+export const readsOf = text => headerOf(/^\s*\/\/\s*reads:(.*)$/, text);
+/** the globs of a module's `// loads:` lines, read as readsOf reads its lines */
+export const loadsOf = text => headerOf(/^\s*\/\/\s*loads:(.*)$/, text);
 /** does a repo-relative file match one of the globs (readsOf) */
 export const readsMatch = (globs, file) => globs.some(g => globToRe(g).test(fwd(file)));
 
@@ -82,16 +86,24 @@ export const suiteEnv = env => {
 // (ci-suite --max all -> { graph: true }) takes every test that reaches a changed file through the whole relative-import graph, any
 // depth: one level let PR #332 (slop/host.mjs, reached by long-prompt.test.mjs two steps away) and #310 merge green and turn main
 // red. A green PR must mean the tests that can see the change ran; a hub change running nearly the whole suite is that price.
-// No path table, no name search, no hub list.
+// A module a `// loads:` header matches is an import of its loader at both depths. No path table, no name search, no hub list.
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}\/[^'"]+)['"]/g;
 // META-CI-WORKCLASS R4 + test-diet S1: a browser (page) test file is one that imports norn shot's launcher or the CDP helper; ci-suite
 // warms a browser for it, and policy.tests.browser = ci skips its browser tests in a lane run (tests/helpers/cdp.mjs skipWhy)
 export const isBrowserTest = text => /shot\.mjs|helpers\/cdp\.mjs/.test(String(text ?? ''));
 const norm = p => { const out = []; for (const s of p.split('/')) { if (s === '..') out.pop(); else if (s && s !== '.') out.push(s); } return out.join('/'); };
-/** the repo-relative files a module imports by a relative specifier (file: its repo-relative path; text: its source) */
-export const importsOf = (file, text) => {
+const loadedOf = (file, text, files) => { const lo = loadsOf(text); return lo.length ? files().map(fwd).filter(f => f !== file && readsMatch(lo, f)) : []; };
+/** the repo-relative files a module imports by a relative specifier (file: its repo-relative path; text: its source), and the files of
+ *  files() (the repo's listing, asked for only when the module has a `// loads:` header) its loads globs match */
+export const importsOf = (file, text, files = () => []) => {
   const dir = file.split('/').slice(0, -1).join('/');
-  return [...new Set([...text.matchAll(IMPORT)].map(m => norm(`${dir}/${m[1]}`)))];
+  return [...new Set([...text.matchAll(IMPORT)].map(m => norm(`${dir}/${m[1]}`)).concat(loadedOf(file, text, files)))];
+};
+/** one import level: the files a module imports, and the files the modules it imports load (a loaded module counts with its loader, as
+ *  if the loader imported it by name). read(f) -> text | null, files: as importsOf */
+export const directOf = (file, text, read, files = () => []) => {
+  const d = importsOf(file, text, files);
+  return [...new Set(d.concat(d.flatMap(f => loadedOf(f, read(f), files))))];
 };
 const base = f => f.split('/').at(-1);
 const stemOf = f => /\.m?js$/.test(f) && !f.startsWith('tests/') ? base(f).replace(/\.m?js$/, '') : null;
@@ -99,13 +111,18 @@ const fixtureOf = f => { const p = f.split('/'); return p[0] === 'tests' && p[1]
 /** changed: repo-relative paths; tests: the suite's test files (repo-relative); read(f) -> text | null; max: the importers' cap (Infinity
  *  = none); impact: a `norn tests index` impact.json, whose recorded readers of a changed file (NORN-IMPACT-READS) rank with the importers,
  *  under the cap; graph: an importer is any test whose relative imports reach a changed file at any depth (rank: the changed files it
- *  reaches), else a direct importer only. -> { run: the test files to run, sorted; left: the importers past the cap, sorted } */
-export function pickTests(changed, tests, read, max = Infinity, impact = null, { graph = false } = {}) {
+ *  reaches), else a direct importer only (directOf: with the modules its imports load). files() -> the repo's files, which `// loads:`
+ *  globs match: the changed files are always among them (a deleted loaded module is in the diff, not in the listing), and they are all
+ *  one level needs; the graph needs the listing (an unchanged loaded module that imports a changed one).
+ *  -> { run: the test files to run, sorted; left: the importers past the cap, sorted } */
+export function pickTests(changed, tests, read, max = Infinity, impact = null, { graph = false, files = () => [] } = {}) {
   const ch = new Set(changed.map(fwd)), stems = [...ch].map(stemOf).filter(Boolean), fx = [...ch].map(fixtureOf).filter(Boolean);
-  const close = [], importers = [], mods = new Map();
+  const close = [], importers = [], mods = new Map(), texts = new Map();
+  let all = null;
+  const listed = () => (all ??= [...new Set([...files().map(fwd), ...ch])]), src = f => { if (!texts.has(f)) texts.set(f, read(f)); return texts.get(f); };
   // each module read and parsed once; a file that cannot be read has no imports
-  const imps = f => { if (!mods.has(f)) { const x = read(f); mods.set(f, x == null ? [] : importsOf(f, x)); } return mods.get(f); };
-  const reach = (t, text) => { const seen = new Set(), todo = importsOf(t, text); while (todo.length) { const f = todo.pop(); if (!seen.has(f)) { seen.add(f); todo.push(...imps(f)); } } return [...seen]; };
+  const imps = f => { if (!mods.has(f)) { const x = src(f); mods.set(f, x == null ? [] : importsOf(f, x, listed)); } return mods.get(f); };
+  const reach = (t, text) => { const seen = new Set(), todo = importsOf(t, text, listed); while (todo.length) { const f = todo.pop(); if (!seen.has(f)) { seen.add(f); todo.push(...imps(f)); } } return [...seen]; };
   for (const t of tests.map(fwd)) {
     const name = base(t);
     if (ch.has(t) || stems.some(s => name === `${s}.test.mjs` || name.startsWith(`${s}-`))) { close.push(t); continue; }
@@ -114,7 +131,7 @@ export function pickTests(changed, tests, read, max = Infinity, impact = null, {
     if (fx.some(k => text.includes(k))) { close.push(t); continue; }
     const rd = readsOf(text);
     if (rd.length && [...ch].some(f => readsMatch(rd, f))) { close.push(t); continue; }
-    const n = (graph ? reach(t, text) : importsOf(t, text)).filter(f => ch.has(f)).length + [...ch].filter(f => impact?.recorded?.[f]?.[t]).length;
+    const n = (graph ? reach(t, text) : directOf(t, text, src, listed)).filter(f => ch.has(f)).length + [...ch].filter(f => impact?.recorded?.[f]?.[t]).length;
     if (n) importers.push({ t, n });
   }
   importers.sort((a, b) => b.n - a.n || a.t.localeCompare(b.t));
