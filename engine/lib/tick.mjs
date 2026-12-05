@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { startRun, liveRuns, stopOrphans, fillAll, fillWords, readiness, sweepLost, relaunchLost, endLost, lostNotice, STALE_MS, hbPath, touchedOf, readCollideHolds, fillOrder } from './runs.mjs';
+import { startRun, liveRuns, stopOrphans, fillAll, fillWords, readiness, sweepLost, relaunchLost, endLost, lostNotice, STALE_MS, hbPath, touchedOf, readCollideHolds, fillOrder, stopIntent } from './runs.mjs';
 import { killTree } from './killtree.mjs';
 import { trackHold, holdNoticeDue, noticeMin } from './holds.mjs';
 import { writeStatus } from './status.mjs';
@@ -271,9 +271,12 @@ export function tick(o) {
 // S6a (SPEC 4.8): the merge leader rides the same pass - renewed in the same commit, fenced the same way (its live MERGE runs stop),
 // lost when the renew finds it taken over; a home whose project runs the merge queue claims it when free or stale (taken over at once).
 const EVENT_MS = 72 * 3600e3;
-function stopForClaim(state, run, why, kill) {
+// lane-state S4b: Norn's stop says what is meant by it, as every stop does (runs.mjs stopIntent) - a run stopped for its lane's claim is
+// blocked on that lane (another home holds it, or the claim cannot be confirmed); a MERGE stopped with the merge leader is withdrawn
+// for good: the home that leads lands the lane
+function stopForClaim(state, run, why, kill, intent = { kind: 'blocked', lane: run.data.lane }) {
   const hb = (() => { try { return JSON.parse(fs.readFileSync(hbPath(state, run.id), 'utf8')); } catch { return {}; } })();
-  try { record(state, { kind: 'run', ev: 'lost', id: run.id, by: 'launcher', data: { why } }); } catch (e) { if (!(e instanceof RecordError)) throw e; return false; }
+  try { record(state, { kind: 'run', ev: 'lost', id: run.id, by: 'launcher', data: { intent: stopIntent(intent), why } }); } catch (e) { if (!(e instanceof RecordError)) throw e; return false; }
   const rc = { state, killer: `tick pid ${process.pid}`, reason: `claim: ${run.id} ${why}` };   // DEC-1088: receipted (killTree)
   kill(hb.supervisor_pid, rc); kill(hb.pid, rc);
   try { fs.unlinkSync(hbPath(state, run.id)); } catch { /* gone */ }
@@ -299,7 +302,7 @@ export function claimsPass(state, { ledger, policy, now = Date.now(), kill = kil
   const runOf = lane => Object.values(items).find(i => i.kind === 'run' && i.state === 'running' && i.data.lane === lane && i.data.kind !== 'checkin' && i.data.role !== 'helper');
   const project = path.basename(path.resolve(state)), lk = leaderKey(project), lead = { leader: false, holder: null, why: '', fenced: [] };
   let led = readSync(state, 'leader').key === lk ? readSync(state, 'leader') : null;
-  const stopMerges = why => { for (const r of Object.values(items)) if (r.kind === 'run' && r.state === 'running' && isMergeRun(r.data) && stopForClaim(state, r, why, kill)) lead.fenced.push(r.id); };
+  const stopMerges = why => { for (const r of Object.values(items)) if (r.kind === 'run' && r.state === 'running' && isMergeRun(r.data) && stopForClaim(state, r, why, kill, { kind: 'withdrawn' })) lead.fenced.push(r.id); };
   let claims;
   try { claims = listClaims(f); } catch { claims = localClaims(f); out.offline = true; }
   // issue #123: a lane whose work merged stays open, so done / archived alone renewed its claim forever and blocked the other home. With no

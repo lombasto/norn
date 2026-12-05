@@ -118,7 +118,7 @@ function actions(l) {
   const pa = pauseAct(l.pause, l.project, l.run).replace('data-act="run-resume"', 'class="primary" data-act="run-resume"');   // RM-37: Pause / pausing / Resume
   const arch = btn('archive', l, 'Archive', 'ghost'), inbox = word => `<button class="primary" data-tab="inbox">${word}</button>`;
   const url = trackOf(l)?.url, pr = url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener">Open PR</a>` : '';
-  const a = { needs: [inbox(l.ask ? 'Answer' : 'Open Inbox'), feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop', '', ` title="${esc(`Stop ${l.run} now: it ends where it is (asks first; can't be undone)`)}"`) : ''], stopped: [pa, feed, arch],
+  const a = { needs: [inbox(l.ask ? 'Answer' : 'Open Inbox'), feed], running: [pa, feed, l.run ? btn('stop', l, 'Stop', '', ` title="${esc(`Stop ${l.run} now: it ends where it is (asks what is meant by it; can't be undone)`)}"`) : ''], stopped: [pa, feed, arch],
     waiting: [feed, arch], away: [feed, arch], land: [pr, feed, arch], parked: [inbox('Open Inbox'), feed], archived: [feed, btn('lane-undo', l, 'Unarchive', 'ghost')] }[l.st.group] ?? [feed, arch];
   // only a lane whose acts (lanestate.mjs) hold archive leads with Archive, the primary act - an act, never advice
   const ready = l.st.acts.includes('archive') ? [btn('archive', l, 'Archive', 'primary')] : [];

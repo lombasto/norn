@@ -31,7 +31,7 @@ import { openCards } from '../lib/rules.mjs';
 import os from 'node:os';
 import { readyGate } from '../lib/dod.mjs';
 import { critiqueHolds, critiqueSkip, critiqueFiles, critiquePrompt, classExecutor } from '../lib/critique.mjs';
-import { hbPath, STALE_MS, startRun, stopRun, requeueRun, stageChoice, fillAll, fillWords, fillLogFile, queueOf, readiness, FILL_DEFAULTS, RunRefused, RunError, laneWriter, normWt, duplicateOf, readCpu, cpuLogFile, crewLoad, fillOrder } from '../lib/runs.mjs';
+import { hbPath, STALE_MS, startRun, stopRun, parseIntent, intentWords, INTENT_USAGE, requeueRun, stageChoice, fillAll, fillWords, fillLogFile, queueOf, readiness, FILL_DEFAULTS, RunRefused, RunError, laneWriter, normWt, duplicateOf, readCpu, cpuLogFile, crewLoad, fillOrder } from '../lib/runs.mjs';
 import { withCrew, crewState, readCrew, CrewError } from '../lib/crew.mjs';
 import { parseAfter, parseInputs, AfterError, readyWords } from '../lib/after.mjs';
 import { loadRoadmap, setCaveat, setLink, buildTree, renderTree, renderItem, renderAudit, auditOf, itemsOf, findNode, checkLinks, linkForm, planEvents, refTerm, writeRoadmapView, roadmapViewPath, RoadmapError, world, reach, refreshRoadView, laneFit } from '../lib/roadmap.mjs';
@@ -447,13 +447,13 @@ function setupCmd(argv, env, out, err) {
 // ---------- S4: norn run / norn stop / norn hook session ----------
 const RUN_USAGE = {
   run: 'norn run --executor claude|codex-sol|codex-astra|agy|fake|<configured typed executor name> --lane L --brief F [--parent RUN-n] [--worktree W] [--notes F] [--stage STAGE] [--round N] [--budget-min N] [--agent A] [--model M] [--effort E] [--class C (the work class stamped on the run; with no --model / --effort the run takes the model and effort of that class\'s routing row; else derived: workclass.mjs)] [--project <name | project.json> | --state D] [--locks D] [--machine F] [--budget F] [--no-tick] [--queue] [--wait (block until the run ends; exit 0 = DONE)] [--after "q:Q-n[:answered|applied],dlv:DLV-n[:merged],run:RUN-n[:done|ended|merged],dir:DIR-n[:done]"] [--inputs DLV-n,..] [--priority P0|P1|P2|P3 (default P2)] [--part-of LANE (a declared part of the item of that lane: no item collision with it)] [--plan-stage RUN-n:S<k> (this run builds stage S<k> of the plan of that planner run: the stage reads launched, whatever the brief path)] [--item RM-n [--why W] (links the run to its roadmap item; a lane the item does not link warns, and is refused without --why when the item links other lanes)]    exit 3 = worktree held, 4 = worker cap, 6 = the brief lacks its Ready lines Scope: / Tests: / Done: (policy.dod.ready refuse) (--queue: QUEUED instead, exit 0; --after: always QUEUED, started by the fill once every condition is met, held as "needs a ruling" when one can no longer be met; exit 3 also = a second queued / running run of the same lane + stage + round)',
-  stop: 'norn stop RUN-n --as owner|dashboard|controller|checkin [--why W (required for checkin)] [--project project.json | --state D] [--locks D]    (a queued run is withdrawn; a check-in withdraws only a QUEUED run - a kill stays owner / controller)',
+  stop: `norn stop RUN-n --intent "<${INTENT_USAGE}>" --as owner|dashboard|controller|checkin [--why W (free text beside the intent; required for checkin)] [--project project.json | --state D] [--locks D]    (--intent: what is meant by the stop - Norn records and says it, it does not act on the condition; a queued run is withdrawn; a check-in withdraws only a QUEUED run - a kill stays owner / controller)`,
   requeue: 'norn requeue RUN-n [--after "<conditions as norn run --after> | none"] [--priority P0-P4] [--not-before ISO|none] --why W --as owner|dashboard|controller|checkin [--project project.json | --state D]    (a QUEUED run re-queued with new conditions or priority: same launch args, a flag left out keeps the old value (a MERGE / resolve stays at P1 or above); the old one withdrawn naming the new one; every queued run waiting on it rewired onto it; exit 3 = not queued)',
   hook: 'norn hook session --state D | --project project.json    (Claude Code SessionStart / SessionEnd hook; payload on stdin; always exits 0)',
 };
 // SHIP-READY minor: a misused `norn run` says the short form, never the full option list with its record-id syntax
 const RUN_SHORT = 'norn run --executor E --lane L --brief F [options]    (every option: norn run --help)';
-const RUN_FLAGS = ['executor', 'after', 'inputs', 'priority', 'parent', 'via', 'lane', 'brief', 'worktree', 'notes', 'stage', 'round', 'budget-min', 'agent', 'model', 'effort', 'class', 'project', 'state', 'locks', 'machine', 'budget', 'no-tick!', 'queue!', 'as', 'why', 'wait!', 'item', 'not-before', 'part-of', 'plan-stage'];
+const RUN_FLAGS = ['executor', 'after', 'inputs', 'priority', 'parent', 'via', 'lane', 'brief', 'worktree', 'notes', 'stage', 'round', 'budget-min', 'agent', 'model', 'effort', 'class', 'project', 'state', 'locks', 'machine', 'budget', 'no-tick!', 'queue!', 'as', 'why', 'wait!', 'item', 'not-before', 'part-of', 'plan-stage', 'intent'];
 const LIST_FLAGS = ['after', 'inputs'];   // comma lists: a repeated flag adds to the list
 function runFlags(cmd, argv) {
   const flags = {}, pos = [];
@@ -612,6 +612,7 @@ function runCmd(argv, env, out, err) {
     if (cmd === 'hook') return hookCmd(rest, env, err);
     const { flags, pos } = runFlags(cmd, rest);
     if (flags['not-before'] !== undefined && cmd !== 'requeue') throw new RunError('--not-before is a norn requeue flag');
+    if (flags.intent !== undefined && cmd !== 'stop') throw new RunError('--intent is a norn stop flag');
     const { project, state, locks } = where(flags, env);
     if (cmd === 'requeue') {   // META-AUTONOMY R1
       if (pos.length !== 1) throw new RunError('requeue needs one RUN id');
@@ -629,8 +630,9 @@ function runCmd(argv, env, out, err) {
       if (pos.length !== 1) throw new RunError('stop needs one RUN id');
       const by = flags.as || env.META_ROLE;
       if (!by) throw new RunError('no role: pass --as <role>');
-      const ev = stopRun({ state, locksDir: locks, run: pos[0], by, why: flags.why });
-      out(`${pos[0]} ${ev.ev === 'withdraw' ? 'withdrawn' : 'killed'}`);
+      // lane-state S4b: a stop says what is meant by it; none given = refused with the usage, as an unknown flag is (the caller below)
+      const intent = parseIntent(flags.intent), ev = stopRun({ state, locksDir: locks, run: pos[0], by, intent, why: flags.why });
+      out(`${pos[0]} ${ev.ev === 'withdraw' ? 'withdrawn' : 'killed'}: ${intentWords(intent)}`);
       roadView(state, project, err);   // issue #87
       return 0;
     }
@@ -2355,7 +2357,7 @@ function pinTarget(state, lane) {
 // ---------- META-ROADMAP S1: norn road (roadmap records in roadmap.jsonl; status is derived, never typed; engine/lib/roadmap.mjs) ----------
 // ---------- META-CATCH S1: norn stuck (stuck.mjs) ----------
 // RM-37 (pause.mjs): `norn pause` - the pause modes, the safe pause of running runs, pause half; `norn resume` - a paused hand-off, or all
-const PAUSE_USAGE = `norn pause [--mode checkins|queue|all [--why W]] | RUN-n... [--why W] | --half [--n N]    [--as owner|controller] [--project F | --state D]
+const PAUSE_USAGE = `norn pause [--mode checkins|queue|all [--why W]] | RUN-n... [--until RUN-n|Q-n|"PR #n"|<ISO time> (what the pause waits for: recorded and said, never acted on; none = until resumed by hand)] [--why W] | --half [--n N]    [--as owner|controller] [--project F | --state D]
        (no argument: the pause in force, the runs asked to pause, the paused hand-offs; --half prints the pick and the command that confirms it)`;
 const RESUME_USAGE = 'norn resume RUN-n [--priority P0..P4] | --all    [--as owner|controller] [--project F | --state D]    (RUN-n: a paused hand-off, queued at the front; --all: the pause released, every paused hand-off queued, merges first)';
 function pauseCmd(argv, env, out, err, { resume = false } = {}) {
@@ -2366,7 +2368,7 @@ function pauseCmd(argv, env, out, err, { resume = false } = {}) {
       if (!a.startsWith('--')) { pos.push(a); continue; }
       const k = a.slice(2);
       if ((resume ? ['all'] : ['half']).includes(k)) { flags[k] = true; continue; }
-      if (!['project', 'state', 'why', 'as', ...(resume ? ['priority'] : ['mode', 'n'])].includes(k)) throw new RunError(`unknown flag ${a}`);
+      if (!['project', 'state', 'why', 'as', ...(resume ? ['priority'] : ['mode', 'n', 'until'])].includes(k)) throw new RunError(`unknown flag ${a}`);
       flags[k] = argv[++i];
     }
     const { project, state } = where(flags, env), by = flags.as || env.META_ROLE || 'owner';
@@ -2396,8 +2398,10 @@ function pauseCmd(argv, env, out, err, { resume = false } = {}) {
     }
     if (pos.length) {
       if (flags.mode) throw new RunError('pause a run or set a mode, not both');
+      // lane-state S4b: --until is the paused intent's object, typed as norn stop --intent types it
+      const { kind: _k, ...until } = flags.until === undefined ? {} : parseIntent(`paused-until ${flags.until}`);
       let bad = 0;
-      for (const x of pauseRuns(state, pos, { by, why: flags.why })) { if (x.error) { bad++; err(`error: ${x.error}`); } else out(`PAUSE ${x.run}: order ${x.mail} sent (urgent) - it commits, hands off and ends at its next clean point`); }
+      for (const x of pauseRuns(state, pos, { by, why: flags.why, until: flags.until === undefined ? null : until })) { if (x.error) { bad++; err(`error: ${x.error}`); } else out(`PAUSE ${x.run}: order ${x.mail} sent (urgent) - it commits, hands off and ends at its next clean point`); }
       return bad ? 2 : 0;
     }
     if (flags.mode) { const p = setPause(state, { mode: flags.mode, by, why: flags.why }); out(`PAUSED: ${p.label} - ${PAUSE_MODES[p.mode].says}`); return 0; }

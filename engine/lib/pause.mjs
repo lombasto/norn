@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, readEvents, recordsFile, fold, RecordError } from './records.mjs';
-import { queueRun, fillAll, renameRetry } from './runs.mjs';
+import { queueRun, fillAll, renameRetry, stopIntent } from './runs.mjs';
 import { sendMail } from './mail.mjs';
 import { isMergeStage, isLandingStage } from './usageguard.mjs';
 import { HANDOFF_CONTENT } from './result.mjs';
@@ -56,16 +56,20 @@ export function pauseOf(state, run, spec = {}) {
   const items = runsOf(state);
   return items[run]?.pause ?? (spec.nudge && spec.resumeOf ? items[spec.resumeOf]?.pause ?? null : null);
 }
-/** mail RUN-n the pause order (urgent) and record it -> { run, mail } */
-export function pauseRun(state, { run, by, why }) {
+/** mail RUN-n the pause order (urgent) and record it -> { run, mail }. lane-state S4b: the record carries the paused intent (runs.mjs
+ *  stopIntent) - until what the pauser names (until: { run } | { q } | { pr } | { at }: norn pause --until), else until resumed by
+ *  hand. Norn only says the condition: a paused hand-off is resumed by `norn resume`, whatever it waits for */
+export function pauseRun(state, { run, by, why, until = null }) {
   pauser(by, 'pause a run');
   const it = runsOf(state)[run];
   if (!it || it.kind !== 'run') throw new PauseError(`${run}: no such run`);
   if (it.state !== 'running') throw new PauseError(`${run} is ${it.state}, not running`);
   if (!isWork(it)) throw new PauseError(`${run} is a ${it.data.role === 'helper' ? 'helper' : it.data.kind} run: only a work run is paused (a helper ends with its parent)`);
   if (it.pause) throw new PauseError(`${run} was asked to pause at ${it.history.findLast(h => h.ev === 'pause').ts} (${it.pause.mail})`);
+  let intent;
+  try { intent = stopIntent({ kind: 'paused', ...(until ?? { hand: true }) }); } catch (e) { throw new PauseError(e.message); }   // refused before the order is mailed
   const m = sendMail(state, { by, to: run, subject: PAUSE_SUBJECT, body: pauseOrder(run, why, it.data.stage), urgent: true });
-  record(state, { kind: 'run', ev: 'pause', id: run, by, data: { mail: m.id, ...(why ? { why: String(why).slice(0, 300) } : {}) } });
+  record(state, { kind: 'run', ev: 'pause', id: run, by, data: { mail: m.id, intent, ...(why ? { why: String(why).slice(0, 300) } : {}) } });
   return { run, mail: m.id };
 }
 /** a run's pause row state (the Runs / Lanes row actions): running = a work run that can be paused, asked = its order is out,
@@ -123,7 +127,7 @@ export function pickHalf(state, { n, nearEnd = NEAR_END_MIN, now = Date.now() } 
   return { pick, skip, line };
 }
 /** pause the given runs (the confirmed pick) -> [{ run, mail } | { run, error }] */
-export const pauseRuns = (state, runs, { by, why = 'pause half' }) => runs.map(run => { try { return pauseRun(state, { run, by, why }); } catch (e) { if (e instanceof PauseError || e instanceof RecordError) return { run, error: e.message }; throw e; } });
+export const pauseRuns = (state, runs, { by, why = 'pause half', until = null }) => runs.map(run => { try { return pauseRun(state, { run, by, why, until }); } catch (e) { if (e instanceof PauseError || e instanceof RecordError) return { run, error: e.message }; throw e; } });
 
 // ---------- (4) resume all ----------
 /** release this project's pause and queue every paused hand-off (merges first), then fill -> { cleared, still, resumed, started } */

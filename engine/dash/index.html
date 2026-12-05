@@ -889,7 +889,8 @@ document.addEventListener('click', e => {
   if (d.act === 'fixall-rest') act(() => post('/api/fixall', { project: d.project || p, rest: d.dir }));
   if (d.act === 'audit-decline') act(() => post('/api/audit', { project: d.project || p, id: d.id, verdict: 'decline' }));
   if (d.act === 'advice-keep') act(() => post('/api/advice', { project: p, key: d.key, verdict: 'keep' }));
-  if (d.act === 'stop' && confirmAct({ does: `Stop ${d.run} now: it ends where it is.` })) act(() => post('/api/stop', { project: p, run: d.run, confirm: true }));
+  if (d.act === 'stop') { const t = prompt(`Stop ${d.run} now: it ends where it is. What is meant by it? withdrawn | paused-until RUN-n, Q-n, PR #n, a time or hand | blocked-on RUN-n, Q-n or lane NAME | superseded-by RUN-n | discarded-by DEC-n`);   // RM-a-134: the answer is the stop's intent, no default
+    if (t?.trim()) act(() => post('/api/stop', { project: p, run: d.run, confirm: true, intent: t.trim() })); }
   if (d.act === 'revoke' && confirmAct({ does: `Revoke ${d.id}: the check-in no longer reads it.` })) act(() => post('/api/directive/revoke', { project: p, id: d.id }));
   if (d.act === 'overrule') { const t = prompt(`Overrule ${d.id}: what instead?`); if (t) act(() => post('/api/decision/overrule', { project: p, id: d.id, text: t })); }
   if (d.act === 'first-task') { const t = $('#first-task-text').value.trim(); if (t) act(async () => { await post('/api/first-task', { project: d.project || p, text: t }); draftDrop(null, '#first-task-text'); }); }

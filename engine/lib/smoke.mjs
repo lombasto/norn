@@ -177,7 +177,7 @@ export async function smoke({ out = s => process.stdout.write(s + '\n'), err = s
     if (!JSON.stringify(ag).includes(`"${holder}"`)) throw new SmokeError(`/api/agents lacks ${holder}: ${JSON.stringify(ag).slice(0, 300)}`);
     if (!(sp.running?.claude?.n >= 1)) throw new SmokeError(`/api/strip running.claude.n = ${sp.running?.claude?.n}, want >= 1`);
     ok('dashboard', `${url} /api/strip (running ${sp.running.claude.n}) + /api/agents contain ${holder}`);
-    must(['stop', holder, '--as', 'owner', '--project', PJ]);
+    must(['stop', holder, '--as', 'owner', '--intent', 'withdrawn', '--project', PJ]);
     holder = null;
 
     // 9. META-ONBOARD: a user's repo with a GitHub origin -> project new -> list -> remove (an edited installed file is kept)
@@ -219,7 +219,7 @@ export async function smoke({ out = s => process.stdout.write(s + '\n'), err = s
     return 1;
   } finally {
     if (dash) dash.kill();
-    if (holder && meta) meta(['stop', holder, '--as', 'owner', '--project', path.join(M, 'projects', 'example', 'project.json')]);
+    if (holder && meta) meta(['stop', holder, '--as', 'owner', '--intent', 'withdrawn', '--project', path.join(M, 'projects', 'example', 'project.json')]);
     if (keep) err(`smoke dir kept: ${tmp}`);
     else { await sleep(300); try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { err(`note: could not remove ${tmp}`); } }
   }

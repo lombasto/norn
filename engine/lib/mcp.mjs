@@ -28,6 +28,7 @@ import { PauseError, setPause, pauseRuns, pickHalf, nearEndMin, resumeRun, resum
 import { PAUSE_MODES, MODE_NAMES, pauseFiles, readPause } from './pausemode.mjs';
 import { laneWorld, lanesState } from './lanestate.mjs';
 import { cards, cardGroup, markCard } from './codecard.mjs';
+import { INTENT_USAGE } from './runs.mjs';
 import { readSymbols, symbolLines } from './codesymbol.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -144,8 +145,9 @@ export const TOOLS = [
   { name: 'norn_run', profiles: CK, description: 'Start a supervised run (lane, brief, executor or work class). Error code 4 = cap full, do it later.',
     schema: obj({ lane: S.str(), brief: S.str('brief file'), class: S.str('work class'), executor: S.str(), model: S.str(), effort: S.str(), budget_min: S.int(1),
       parent: S.str('RUN-n'), worktree: S.str(), notes: S.str() }, ['lane', 'brief']), run: startRunTool },
-  { name: 'norn_stop', profiles: CK, description: 'Kill a running run (whole process tree) with a reason.',
-    schema: obj({ run: S.str('RUN-n'), why: S.str() }, ['run', 'why']), run: stop },
+  // RM-a-134: a stop says its intent (a permanent stop or a pause waiting on something); Norn records and says it, never acts on it
+  { name: 'norn_stop', profiles: CK, description: 'Kill a running run (whole process tree) or withdraw a queued one, saying what is meant by it (intent) and optionally why.',
+    schema: obj({ run: S.str('RUN-n'), intent: S.str(`what is meant by the stop, one of: ${INTENT_USAGE}. Norn records it and says it; it does not act on the condition`), why: S.str('free text beside the intent (required for the check-in)') }, ['run', 'intent']), run: stop },
   { name: 'norn_run_show', profiles: ALL, description: 'One run: state, outcome, usage, log / NOTES tails. ask = a question to the ENDED run (norn ask; checkin + controller).',
     schema: obj({ run: S.str('RUN-n'), log_tail: S.int(0, 200), notes_tail: S.int(0, 100), ask: S.str('question to the ENDED run: norn ask (fork of its session, else a cold helper)'),
       executor: S.str('cold helper executor (ask)'), max_s: S.int(0, 540) }, ['run']), run: runShow },
@@ -327,7 +329,7 @@ function startRunTool(a, ctx) {
   return { text: r.out, data: { run: m[1], executor: m[2], model: m[3], effort: m[4] } };
 }
 function stop(a, ctx) {
-  const r = ctx.cliRun(['stop', a.run, '--as', ctx.writer, '--why', a.why]);
+  const r = ctx.cliRun(['stop', a.run, '--as', ctx.writer, '--intent', a.intent, ...(a.why ? ['--why', a.why] : [])]);
   if (r.code) throw new ToolError(r.err || r.out, r.code);
   return { text: r.out, data: { run: a.run, state: 'killed' } };
 }
