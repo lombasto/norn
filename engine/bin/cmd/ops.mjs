@@ -1,4 +1,4 @@
-// `norn status|fill|tick|runs|sched|digest|overlap|branches|dash|remote|smoke|billing|calib|notify|shot` command handlers.
+// `norn status|fill|tick|beat|runs|sched|digest|overlap|branches|dash|remote|smoke|billing|calib|notify|shot` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -17,8 +17,9 @@ import { refreshBranches, projectBranches, branchLines, deleteBranch, restoreBra
 import { runClosure, unclosedWork, unclosedActs, actedOn } from '../../lib/closure.mjs';
 import { renderDigest } from '../../lib/views.mjs';
 import { tick } from '../../lib/tick.mjs';
+import { beat } from '../../lib/beat.mjs';
 import { applySettings, floorChanges, merged, split, writeBudget, capsMissing } from '../../lib/policy.mjs';
-import { adapterFor, schedState, liveName, schedApply } from '../../lib/sched/index.mjs';
+import { adapterFor, schedState, liveName, schedApply, schedJobs } from '../../lib/sched/index.mjs';
 import { writeDash, clearDash, dashRestart, DashError } from '../../lib/dashlive.mjs';
 import { remoteSetup, remoteOff } from '../../lib/remote.mjs';
 import { liveFile, readLive } from '../../lib/liveusage.mjs';
@@ -30,16 +31,17 @@ import { fail } from '../../lib/clierr.mjs';
 import { BILLING_MODES, BILLING_NAMES, billingChanges, billingLine, isApi, usdCap } from '../../lib/billing.mjs';
 import { Usage, shapeUsage, csv, pickProject, where, roadView, machineOf, projectsDirOf, spendSources, fillOutside, fillIfQueued, h1Flags } from './shared.mjs';
 
-// ---------- S5: norn status / norn tick / norn runs / norn sched ----------
+// ---------- S5: norn status / norn tick / norn beat / norn runs / norn sched ----------
 export const S5_USAGE = {
   status: 'norn status [--project <name | project.json> | --state D] [--machine F] [--budget F] [--out F]',
   fill: 'norn fill [--project <name | project.json> | --state D] [--for <verb>:<pid>]    (fill the queue of every project on this machine now, in this process, and log its starts to <state>/fill.log. status, requeue, resume and run --after start it detached and return at once, so a kill of those commands cannot reach the runs it starts)',
   tick: 'norn tick [--project <name | project.json>] [--reason R] [--at ISO] [--dry] [--machine F] [--budget F]    (no --project = every project in machine.json; --dry = FAKE claude; --at = wait until that time: the debounce tick)',
+  beat: 'norn beat [--project <name | project.json>] [--machine F]    (work-order W4: what the scheduler runs every beat_min min - per project one git ls-remote of main; main moved: fetch it, latch the merged PRs, fill once. No --project = every project in machine.json)',
   runs: 'norn runs [--unreviewed] [--lane L] [--json] [--homes (+ the runs of the other homes of a synced project, read-only: their fetched copies, each "on <home>")] [--project <name | F> | --state D]  |  norn runs review RUN-n --refs X,Y --as checkin|controller  |  norn runs landed RUN-n --why W [--sha S] --as checkin|controller|owner    (a ruling: the work of the run counts as merged on main where git cannot see it - run:RUN-n:merged / :done conditions on its family are met)  |  norn runs drop RUN-n --why W [--refs X,Y] --as checkin|controller|owner    (a ruling: the ended run\'s work is given up - its closure reads dropped, the commits stay on its branch; refused on a live run and on one that ended DONE). The list\'s 4th column is the closure state (closure.mjs); --json carries the closure object',
   overlap: 'norn overlap [--project <name | project.json>] [--state D] [--force]    (GAP-12: fetch origin (at most every 10 min; --force now) and list each running lane overlaps with the remote branches and open PRs (gh, GitHub); policy.overlap.enabled false = off)',
   branches: 'norn branches [--project P] [--state D] [--refresh] [--json] | delete <branch> | rmwt <path> | adopt <branch> [--lane L] | drop <branch> --why W [--refs X,Y] (a ruling on its tip now: its work is given up, nothing is deleted; a new commit voids it) | --unclosed [--json] (every branch / worktree whose work nothing carries and every branch more than deliverables.resolve_behind behind with unmerged work, worst first) | undo --undo <json>    (every worktree, local and origin branch of the repo: its lane, state, ahead / behind main, PR, deliverable; --refresh = scan git now (the tick does every 10 min); the verbs are the dashboard row actions: only a merged branch / a clean worktree, never by itself)',
   digest: 'norn digest [--project F | --state D] [--json | --hook]    (NORN-WATCH S1: the level-triggered resume digest; --hook = a SessionStart hook payload; read-only)',
-  sched: 'norn sched show|install|remove [--machine F]    (the machine scheduler, D13; install / remove touch the real OS scheduler)',
+  sched: 'norn sched show|install|remove [--machine F]    (the machine scheduler, D13: the tick every scheduler.interval_min min and the beat every budget beat_min min, 0 = no beat; install / remove touch the real OS scheduler)',
 };
 
 const S5_FLAGS = ['for', 'project', 'state', 'machine', 'budget', 'out', 'reason', 'dry!', 'force!', 'unreviewed!', 'lane', 'json!', 'refs', 'as', 'hook!', 'homes!', 'why', 'sha', 'at', 'refresh!', 'undo', 'unclosed!'];
@@ -66,20 +68,35 @@ export function s5Cmd(argv, env, out, err) {
     if (cmd === 'sched') {
       if (!m.machine) throw new RunError('no machine.json: run norn setup first');
       const sc = { ...m.machine.scheduler, name: liveName(m.machine.scheduler.name, m.root) }, a = adapterFor(sc.kind);
-      const o = { name: sc.name, interval_min: sc.interval_min, node: m.machine.node, meta: m.root.replace(/\\/g, '/'), home: m.machine.home };
-      if (pos[0] === 'show' || !pos.length) { const p = a.plan(o); for (const f of p.files) out(`=== ${f.path}\n${f.content}`); for (const c of p.install) out('$ ' + c.join(' ')); const s = schedState(a, o); out(`installed: ${s.installed && !s.foreign ? 'yes' : s.foreign ? `no (task '${sc.name}' belongs to the install at ${s.owner})` : 'no'}`); return 0; }
+      // work-order W4: every job of this install, the tick and the beat (schedJobs); show / install / remove act on each
+      const jobs = schedJobs(m.machine, { node: m.machine.node, meta: m.root.replace(/\\/g, '/'), home: m.machine.home }, m.budget);
+      if (pos[0] === 'show' || !pos.length) {
+        for (const o of jobs) { const p = a.plan(o); for (const f of p.files) out(`=== ${f.path}\n${f.content}`); for (const c of p.install) out('$ ' + c.join(' ')); const s = schedState(a, o); out(`${o.job} installed: ${s.installed && !s.foreign ? 'yes' : s.foreign ? `no (task '${o.name}' belongs to the install at ${s.owner})` : 'no'}${o.interval_min ? '' : ' (every 0 min: off)'}`); }
+        return 0;
+      }
       // OOTB F-4: never install over / remove the task of ANOTHER install (schtasks /F would overwrite it)
-      if (['install', 'remove'].includes(pos[0])) { const s = schedState(a, o); if (s.foreign) throw new RunError(`task '${sc.name}' belongs to the install at ${s.owner}, not this one (${o.meta}): rerun norn setup to derive this install's own task name`); }
+      if (['install', 'remove'].includes(pos[0])) for (const o of jobs) { const s = schedState(a, o); if (s.foreign) throw new RunError(`task '${o.name}' belongs to the install at ${s.owner}, not this one (${o.meta}): rerun norn setup to derive this install's own task name`); }
       if (pos[0] === 'install' && !m.machine.projects.length) throw new RunError('no project registered: add a project first (norn project new --root <repo>)');
       // META-OOTB F-3: no unattended check-ins before the caps are set (unset = no limit); one line, no usage text
       const miss = pos[0] === 'install' ? capsMissing(m.budget) : [];
       if (miss.length) { err(`error: no caps set in ${m.budgetFile.replace(/\\/g, '/')} (missing ${miss.join(', ')}): run norn setup (writes the starter caps when the file is absent) or set them in the dashboard Settings (Workers & budget), then sched install again`); return 2; }
       if (['install', 'remove'].includes(pos[0])) {
-        for (const l of schedApply(pos[0], a, o, sc.kind)) out(l);
+        for (const o of jobs) for (const l of schedApply(pos[0], a, o, sc.kind)) out(l);
         if (sc.name !== m.machine.scheduler.name) updateMachine(m.mf, raw => ({ scheduler: { ...raw.scheduler, name: sc.name } }));
         return 0;
       }
       throw new RunError(`sched needs show | install | remove (got ${pos[0]})`);
+    }
+    if (cmd === 'beat') {   // work-order W4: the scheduled light pass (beat.mjs); a project that does not load is said and skipped
+      if (pos.length) throw new RunError(`unexpected ${pos[0]}`);
+      const files = flags.project ? [pickProject(flags, env)] : (m.machine?.projects || []).map(p => p.config), projects = [];
+      if (!files.length) throw new RunError('no project: pass --project <project.json> or register one (norn project add)');
+      for (const f of files) try { projects.push(loadProject(f, { meta: m.root })); } catch (e) { err(`beat ${f}: ${e.message}`); }
+      const r = beat(projects);
+      for (const x of r.rows) out(`beat ${x.project}: ${x.act}${x.act === 'moved' ? ` ${String(x.from ?? '-').slice(0, 9)}..${x.to.slice(0, 9)}, latched ${x.latched.join(' ') || '-'}` : ''}${x.why ? ` - ${x.why}` : ''}`);
+      for (const f of r.filled) out(fillWords(f, ''));
+      if (r.filled.length) for (const p of projects) roadView(p.state, p, err);   // issue #87: a run the fill started shows in the roadmap view
+      return 0;
     }
     if (cmd === 'tick') {
       if (pos.length) throw new RunError(`unexpected ${pos[0]}`);

@@ -155,11 +155,11 @@ test('sched adapters installed() ask the OS through the injected io', () => {
 
 // caps come before the scheduler: a tick with no caps would start workers without limit. The no-caps case names a cron task with no
 // crontab on PATH, so even a missing refusal installs nothing.
-test('sched install refuses (exit 2): no registered project ("add a project first"); no caps (one line: budget.json, norn setup, Settings); sched show prints installed: yes|no', () => {
+test('sched install refuses (exit 2): no registered project ("add a project first"); no caps (one line: budget.json, norn setup, Settings); sched show prints tick installed: yes|no and beat installed: yes|no', () => {
   const sb = sandbox();
   const r = sb.run('sched', 'install');
   assert.equal(r.code, 2); assert.match(r.err, /add a project first/);
-  assert.match(sb.run('sched', 'show').out, /^installed: (yes|no)$/m);
+  const shown = sb.run('sched', 'show').out; assert.match(shown, /^tick installed: (yes|no)$/m); assert.match(shown, /^beat installed: (yes|no)$/m);
   const mf = path.join(sb.root, 'local', 'machine.json'), bf = path.join(sb.root, 'local', 'budget.json');
   fs.writeFileSync(mf, JSON.stringify({ ...sb.machine(), scheduler: { kind: 'cron', name: 'meta-ootb-test-never-installed', interval_min: 15 }, projects: [{ name: 'x', config: '${norn}/local/x.json' }] }));
   for (const budget of [null, '{"weekly_stop_pct": 50}']) {
