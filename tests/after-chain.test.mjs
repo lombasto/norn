@@ -6,11 +6,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { queueRun, readiness } from '../engine/lib/runs.mjs';
+import { queueRun, readiness, requeueRun, RunError, RunRefused } from '../engine/lib/runs.mjs';
+import { digest } from '../engine/lib/digest.mjs';
+import { renderDigest } from '../engine/lib/views.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { parseAfter, makeEval, evalAll } from '../engine/lib/after.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
+import { fileURLToPath } from 'node:url';
 
+const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 function sandbox() {
   const t = mkTmp('meta-afterchain-');
@@ -73,6 +77,21 @@ test('RUN-1227 shape, landed by its PR: Y DONE, its deliverable latched merged b
   record(d.state, { kind: 'deliverable', ev: 'merged', id: dlv, by: 'launcher', data: { how: 'pr', pr: 7, tip: head } }, { views: false });
   assert.deepEqual(d.ev(x), { met: true, gone: null }, 'its deliverable is merged (DLV-MERGED-TRUTH): so is the run');
   assert.deepEqual(d.ev(y), { met: true, gone: null }, 'the same for a condition on Y itself');
+  assert.deepEqual(afterTerms(d.row(dep)), []);
+});
+
+test('Sappers RUN-1202 / RUN-1211 as home a found it: Y DONE, its DLV with no merged event, its tip merged into main by an outside integration merge (not Norn\'s merge queue) - met, and an answer asked before the merge is asked again', () => {
+  const d = sandbox(), g = repo(d);
+  const head = g.branch('norn/x', [['x.txt'], ['x2.txt']]);
+  const { q: x, id: y } = d.filled({ lane: 'x', stage: 'S1' }, { head });
+  record(d.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: g.r, branch: 'norn/x', tip: head, lane: 'x', run: y, delivers: 'x', done_utc: '2026-12-05T10:00:00Z', source: 'run' } }, { views: false });
+  const dep = d.q({ lane: 'dep', stage: 'S2', worktree: d.wt(2), after: parseAfter(`run:${x}:merged`) });
+  assert.deepEqual(d.ev(x), { met: false, gone: null }, 'asked (and memoized) before the merge');
+  // the controller's gate: an integration branch takes the tip with another lane's work and main, then main fast-forwards to its merge
+  g.branch('norn/other', [['o.txt']]);
+  git(g.r, 'checkout', '-q', '-b', 'norn/trees', 'main'); git(g.r, 'merge', '-q', '--no-ff', '-m', `Merge norn/x (${y})`, 'norn/x'); git(g.r, 'merge', '-q', '--no-ff', '-m', 'Merge norn/other', 'norn/other');
+  git(g.r, 'checkout', '-q', 'main'); git(g.r, 'merge', '-q', '--ff-only', 'norn/trees'); git(g.r, 'branch', '-q', '-D', 'norn/trees', 'norn/x', 'norn/other');
+  assert.deepEqual(d.ev(x), { met: true, gone: null }, 'its tip is on main by ancestry, however it got there');
   assert.deepEqual(afterTerms(d.row(dep)), []);
 });
 
@@ -141,4 +160,57 @@ test('chains behind them (A5c..A10): c after b:merged after a:merged, each one f
   assert.deepEqual(afterTerms(d.row(c)), [`after run:${b}:merged unmet`]);
   g.land('feat/b');
   assert.deepEqual(afterTerms(d.row(c)), [], 'b landed as its fill: c may start');
+});
+
+test('a check-in chains behind a run that went on under another id: after X:ended, X filled as the live Y in that worktree - not refused as lane busy', () => {
+  const d = sandbox(), wt = d.wt(5);
+  const { q: x, id: y } = d.filled({ lane: 'x', stage: 'S1', worktree: wt }, { worktree: wt, outcome: null });
+  assert.equal(d.item(y).state, 'running');
+  assert.ok(d.q({ lane: 'x', stage: 'S2', worktree: wt, caller: 'checkin', after: parseAfter(`run:${x}:ended`) }), 'chained behind Y through X');
+  assert.throws(() => d.q({ lane: 'x', stage: 'S3', worktree: wt, caller: 'checkin' }), e => e instanceof RunRefused && /lane busy/.test(e.message), 'unchained: still refused');
+});
+
+test('norn run / requeue --after on a run withdrawn with nothing that continues it is refused, saying so; ended, a re-queued or a re-dispatched one passes', () => {
+  const d = sandbox();
+  const w = d.q({ lane: 'w', stage: 'S1', worktree: d.wt(3) });
+  d.rec('withdraw', { why: 'DEC-9 discarded' }, w, 'checkin');
+  const refused = st => e => e instanceof RunError && e.message.startsWith(`--after run:${w}:${st}: ${w} was withdrawn (DEC-9 discarded) and no run continues it: it can never be met`);
+  assert.throws(() => d.q({ lane: 'dep', stage: 'S2', worktree: d.wt(2), after: parseAfter(`run:${w}:merged`) }), refused('merged'));
+  const dep = d.q({ lane: 'dep', stage: 'S2', worktree: d.wt(2), after: parseAfter(`run:${w}:ended`) });
+  assert.ok(dep, 'ended: met at once, never stranded');
+  assert.throws(() => requeueRun({ state: d.state, run: dep, after: parseAfter(`run:${w}:done`), by: 'checkin', why: 'DEC-10' }), refused('done'));
+  assert.equal(d.item(dep).state, 'queued', 'a refusal changes nothing');
+  const again = d.ran({ lane: 'w', stage: 'S1', outcome: null });   // re-dispatched: the same lane + stage continues it
+  assert.ok(d.q({ lane: 'dep2', stage: 'S2', worktree: d.wt(4), after: parseAfter(`run:${w}:merged`) }), `${again} continues it`);
+});
+
+test('the digest and norn status list every queued run whose after: can no longer be met, first, with the ways to rule on it', () => {
+  const d = sandbox();
+  const { q: x, id: y } = d.filled({ lane: 'x', stage: 'S1' }, { outcome: 'stopped' });
+  const dep = d.q({ lane: 'dep', stage: 'S2', worktree: d.wt(2), after: parseAfter(`run:${x}:merged`) });
+  const ok = d.q({ lane: 'ok', stage: 'S2', worktree: d.wt(3) });
+  const dg = digest(d.state, {}, { dlv: [], ready: readiness(d.state) });
+  assert.deepEqual(dg.sections.stranded, [{ id: dep, lane: 'dep', stage: 'S2', gone: [`run:${x}:merged: ${x} (via ${y}) ended stopped`] }]);
+  assert.equal(dg.counts.stranded, 1);
+  const text = renderDigest(dg);
+  const lines = text.split(/\r?\n/), at = lines.findIndex(l => l.includes('# 0d CAN NEVER START (an after: condition can no longer be met; rule on each) (1)'));
+  assert.ok(at >= 0 && at < lines.findIndex(l => l.includes('# 1 Finished')), 'first, before the finished work');
+  assert.ok(lines[at + 1].startsWith(`- ${dep} dep S2: run:${x}:merged: ${x} (via ${y}) ended stopped - re-point it (norn requeue ${dep} --after`), lines[at + 1]);
+  assert.ok(!text.includes(`- ${ok} ok S2:`), 'a run that only waits is not listed');
+  d.rec('landed', { why: 'DEC-11 counted merged' }, y, 'checkin');
+  assert.equal(digest(d.state, {}, { dlv: [], ready: readiness(d.state) }).sections.stranded, undefined, 'the ruling clears it');
+});
+
+test('norn stop without --intent names the flag (it read as if the intent were a positional word); a bad --intent names the value', () => {
+  const d = sandbox();
+  const q = d.q({ lane: 'x', stage: 'S1' });
+  const cli = (...a) => spawnSync(process.execPath, [META, 'stop', q, '--as', 'controller', '--state', d.state, '--locks', d.locks, ...a], { encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, META_ROLE: '', META_PROJECT: '', META_STATE: '', META_RUN_ID: '', META_NO_TICK: '1' } });
+  const bare = cli('--why', 'x');
+  assert.equal(bare.status, 2);
+  assert.ok(bare.stderr.includes('stop needs --intent: a stop says what is meant by it - --intent "<superseded-by RUN-n | '), bare.stderr);
+  const bad = cli('--intent', 'killed');
+  assert.equal(bad.status, 2);
+  assert.ok(bad.stderr.includes('--intent "killed": a stop says what is meant by it - one of: '), bad.stderr);
+  assert.equal(d.item(q).state, 'queued', 'a refused stop changes nothing');
 });
