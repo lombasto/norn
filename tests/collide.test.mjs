@@ -2,7 +2,7 @@
 // lane and item names, and their near-misses. No git: the judge is pure (the named test reads temp briefs through briefFacts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collisions, recommend, readScope, staleCaveats, dead, ahead, hitLines, UNREADABLE } from '../engine/lib/collide.mjs';
+import { collisions, recommend, readScope, staleCaveats, dead, ahead, hitLines, UNREADABLE, ringsOf } from '../engine/lib/collide.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseReady } from '../engine/lib/ready.mjs';
@@ -186,4 +186,50 @@ test('named: a --lane flag value is not a lane; "Builds on: none" names nothing;
   const [g] = collisions(I('me', { state: 'new', names: plain.names }), [other]);
   assert.deepEqual(kinds([g]), ['order/named:warn:wait']);
   assert.match(g.why, /the brief names lane other .*; if the brief only cites it, add the line "Builds on: none"$/);
+});
+
+// work-order W2: no rings. Two lanes with DONE work not merged and a queued run each held each other land-first (COL-b-353 / 354: two
+// resolve runs, 17 and 19 min). One landing order - by when the DONE work was done - makes every wait point the same way.
+const T2 = Date.UTC(2026, 11, 5, 12), SHARED = ['engine/lib/migrate.mjs'];
+const done = (lane, at, dlv, o = {}) => I(lane, { state: 'unlanded', since: T2 - at * 6e4, dlv, touched: SHARED, ...o });
+const queued = (lane, run, o = {}) => I(lane, { state: 'queued', run, family: [run], since: T2 - 6e4, touched: SHARED, ...o });
+const waitsOf = (me, all, ctx = {}) => collisions(me, all, { now: T2, ...ctx }).filter(h => h.verdict === 'hold').map(h => h.other);
+
+test('W2: two lanes with DONE work and a queued run each - exactly one waits: the lane whose work was done later', () => {
+  const all = [done('alpha', 90, 'DLV-2'), done('beta', 30, 'DLV-1'), queued('alpha', 'RUN-1'), queued('beta', 'RUN-2')];
+  assert.deepEqual(waitsOf(all[2], all), [], 'alpha\'s work was done first: its run waits for nothing');
+  assert.deepEqual(waitsOf(all[3], all), ['alpha'], 'beta waits land-first for alpha\'s DLV-2');
+  const tie = [done('alpha', 30, 'DLV-9'), done('beta', 30, 'DLV-1'), queued('alpha', 'RUN-1'), queued('beta', 'RUN-2')];
+  assert.deepEqual([waitsOf(tie[2], tie), waitsOf(tie[3], tie)], [['beta'], []], 'done in the same ms: the older deliverable lands first');
+  assert.deepEqual(waitsOf(queued('gamma', 'RUN-3'), all), ['alpha', 'beta'], 'a lane with no DONE work still waits for both (today\'s land-first)');
+});
+
+test('W2: two resolve runs whose tips merge clean - neither waits; whose tips conflict - only the younger DONE waits', () => {
+  const all = [done('alpha', 90, 'DLV-2', { tip: 'a1' }), done('beta', 30, 'DLV-1', { tip: 'b1' }),
+    queued('alpha', 'RUN-1', { stage: 'resolve', role: 'landing', tip: 'a1' }), queued('beta', 'RUN-2', { stage: 'resolve', role: 'landing', tip: 'b1' })];
+  for (const conflicts of [{}, { 'a1 b1': { conflict: false, files: [] } }]) assert.deepEqual([waitsOf(all[2], all, { conflicts }), waitsOf(all[3], all, { conflicts })], [[], []], 'a shared file is no reason for a landing run to wait');
+  const conflicts = { 'a1 b1': { conflict: true, files: SHARED } };
+  assert.deepEqual([waitsOf(all[2], all, { conflicts }), waitsOf(all[3], all, { conflicts })], [[], ['alpha']]);
+  const [h] = collisions(all[3], all, { now: T2, conflicts }).filter(x => x.verdict === 'hold');
+  assert.equal(h.grade, 'conflict');
+  assert.equal(h.land.dlv, 'DLV-2');
+});
+
+test('W2: a ring release frees that run (or its re-queue) from its holds on that lane only; the hit stays a warn', () => {
+  const all = [done('alpha', 90, 'DLV-2'), done('gamma', 60, 'DLV-3'), queued('beta', 'RUN-7', { family: ['RUN-5', 'RUN-7'] })];
+  assert.deepEqual(waitsOf(all[2], all), ['alpha', 'gamma']);
+  const hits = collisions(all[2], all, { now: T2, rings: { 'RUN-5': { alpha: 'COL-4' } } });
+  assert.deepEqual(hits.map(h => [h.other, h.verdict, h.ring ?? null, !!h.land]), [['alpha', 'warn', 'COL-4', false], ['gamma', 'hold', null, true]]);
+});
+
+test('W2 ringsOf: a ring through a derived hold releases the first run in fill order; one a person put back is skipped; hand after: only is a ruling', () => {
+  const e = (run, lane, holder, hand = false) => ({ run, lane, holder, hand });
+  const ruled = [e('RUN-1', 'alpha', 'beta'), e('RUN-2', 'beta', 'alpha'), e('RUN-3', 'gamma', 'alpha')];
+  assert.deepEqual(ringsOf(ruled, ['RUN-2', 'RUN-1', 'RUN-3']), { release: [{ run: 'RUN-2', holders: ['alpha'], cycle: ['alpha', 'beta'] }], ruling: [] }, 'gamma waits, it is no part of the ring');
+  assert.deepEqual(ringsOf(ruled, ['RUN-2', 'RUN-1'], new Set(['RUN-2>alpha'])).release.map(x => x.run), ['RUN-1'], 'undone: that wait stays, the next run goes');
+  assert.deepEqual(ringsOf(ruled, ['RUN-2', 'RUN-1'], new Set(['RUN-2>alpha', 'RUN-1>beta'])).release, [], 'both put back: nothing released');
+  const three = [e('RUN-1', 'a', 'b'), e('RUN-2', 'b', 'c', true), e('RUN-3', 'c', 'a')];
+  assert.deepEqual(ringsOf(three, ['RUN-3', 'RUN-2', 'RUN-1']).release, [{ run: 'RUN-3', holders: ['a'], cycle: ['a', 'b', 'c'] }], 'a hand condition in the ring is never the one released');
+  assert.deepEqual(ringsOf([e('RUN-1', 'a', 'b', true), e('RUN-2', 'b', 'a', true)], ['RUN-1', 'RUN-2']), { release: [], ruling: [{ run: 'RUN-1', cycle: ['a', 'b'] }, { run: 'RUN-2', cycle: ['a', 'b'] }] });
+  assert.deepEqual(ringsOf([e('RUN-1', 'a', 'b'), e('RUN-2', 'b', 'c')], ['RUN-1', 'RUN-2']), { release: [], ruling: [] }, 'a chain is no ring');
 });

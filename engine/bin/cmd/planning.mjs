@@ -344,6 +344,14 @@ function collideUndo(state, col, flags, pol, out) {
     out(`${col.id}: ${t.pending ? `the pending fold of lane ${t.lane} is withdrawn` : `the fold is undone - lane ${t.lane} is back`}${said.length ? `; ${said.join('; ')}` : ''}`);
     return 0;
   }
+  if (a.action === 'ring') {   // work-order W2: the ring release undone puts the wait back; the walk never releases that wait again
+    const r = applyRefusal(flags.as, 'wait', col.data.kind, col.data.grade, pol); if (r) throw new RunRefused(r, 3);
+    // one release is a ring action on each case of the run's holds on that lane (runs.mjs ringCheck): a live one left on another case frees it still
+    const same = Object.values(casesOf(state)).flatMap(c => actionsOf(c).filter(x => x.action === 'ring' && !x.undone && x.args?.run === a.args.run && x.args?.lane === a.args.lane).map(x => [c.id, x.i]));
+    for (const [id, i] of same) record(state, { kind: 'collision', ev: 'undo', id, by: flags.as, data: { action: i, why: flags.why } });
+    out(`${col.id}: the ring release of ${a.args.run} is undone - it waits for lane ${a.args.lane} again from the next fill`);
+    return 0;
+  }
   if (!['allow', 'wait', 'narrow', 'part', 'ask'].includes(a.action)) throw new RunRefused(`${col.id} action ${n} (${a.action}) has no undo: ${a.action === 'told' ? 'it was information' : 'a hold ends by itself when the holder lands, or by norn collide allow'}`, 3);
   if (a.action !== 'ask') { const r = applyRefusal(flags.as, a.action, col.data.kind, col.data.grade, pol); if (r) throw new RunRefused(r, 3); }
   if (a.action === 'narrow') {   // only while the Scope line is the one narrow wrote and no run started from the brief since

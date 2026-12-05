@@ -210,6 +210,17 @@ export function rulingsOf(cases) {
   }
   return out;
 }
+/** work-order W2: the ring releases of the cases -> { live: { RUN-n: { lane: COL-n } } (the judge reads them: that run no longer waits
+ *  for that lane), kept: Set of 'RUN-n>lane' (every ring action, undone or not: the walk never releases the same wait twice - an undone one
+ *  is a person's wait put back) } */
+export function ringReleases(cases) {
+  const live = {}, kept = new Set();
+  for (const c of Object.values(cases)) for (const a of actionsOf(c)) if (a.action === 'ring' && a.args?.run && a.args.lane) {
+    kept.add(`${a.args.run}>${a.args.lane}`);
+    if (!a.undone) (live[a.args.run] ??= {})[a.args.lane] = c.id;
+  }
+  return { live, kept };
+}
 const side = x => Object.fromEntries(Object.entries({ lane: x.lane, run: x.run ?? null, state: x.state, branch: x.branch ?? null, tip: x.tip ?? null, dlv: x.dlv ?? null }).filter(([, v]) => v != null));
 /** the open case of hit h for intent me (one per key while it is open), else a new one -> COL id */
 export function openCase(state, h, me, other, { door, by = 'launcher', cases = casesOf(state) } = {}) {

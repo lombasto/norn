@@ -215,7 +215,7 @@ export const KINDS = {
 // META-ROADMAP S1: a roadmap link is a kind:id term (the --after grammar); existence is checked by roadmap.mjs checkLinks
 // lane-collide S1b: the kinds a case names (SPEC 2; any = a ruling on a whole pair) and the actions S1b records (SPEC 4A.1 hold, after, told; allow)
 export const COLLIDE_KINDS = ['item', 'lead', 'goal', 'territory', 'resource', 'order', 'stale', 'any'];
-export const COLLIDE_ACTIONS = ['hold', 'after', 'told', 'released', 'allow', 'caveat', 'claim-release', 'wait', 'narrow', 'part', 'ask', 'fold'];   // S1c: the tick's stale corrections; S2a: the remedies (wait, narrow, part) and ask; S2b: fold
+export const COLLIDE_ACTIONS = ['hold', 'after', 'told', 'released', 'allow', 'caveat', 'claim-release', 'wait', 'narrow', 'part', 'ask', 'fold', 'ring'];   // S1c: the tick's stale corrections; S2a: the remedies (wait, narrow, part) and ask; S2b: fold; work-order W2: a ring release
 export const HOME_RE = /^[a-z][a-z0-9]{0,7}$/;
 // a lane is <name> (this home's) or <home>/<name> (another home's, or a home's own in an address)
 const LANE_REF = '(?:[a-z][a-z0-9]{0,15}/)?[A-Za-z0-9][A-Za-z0-9_.-]*';
