@@ -418,3 +418,35 @@ export function migratePlaces(state, { dryRun = false, items = loadState(state).
   if (fs.existsSync(cache)) { if (!dryRun) fs.rmSync(cache); out.push({ file: cache, changed: 0, deleted: true }); }
   return out;
 }
+
+// ---------- doc-findings-view H1: the rule register's rows to `guarantor` (norn migrate --register) ----------
+// The old row named where a rule is checked (`home`: slop | hook | tests | ci) and the rule ids of its breaches (`checks`); `guarantor`
+// { kind, ids } replaces both, so "home" means only the file a rule is written in. home tests -> kind test; checks with no home -> kind
+// slop (they are slop rule ids); no home and no checks -> no guarantor. Ids nothing named stay empty: the owner adds them. The file
+// before is kept as register.json.pre-migrate; a register with no old row is left as it is (a second run changes nothing).
+const KIND_OF_HOME = { slop: 'slop', hook: 'hook', tests: 'test', ci: 'ci' };
+/** one row of the old form -> the new form (a row of the new form as it is) */
+export function guarantorRow(w) {
+  if (!('home' in w) && !('checks' in w)) return w;
+  const { home, checks, ...rest } = w, kind = home === undefined ? (checks?.length ? 'slop' : null) : KIND_OF_HOME[home];
+  if (home !== undefined && !kind) fail(`register.json ${w.id}: home ${JSON.stringify(home)} is none of ${Object.keys(KIND_OF_HOME).join(', ')}`);
+  const out = {};
+  for (const [k, v] of Object.entries(rest)) { out[k] = v; if (k === 'class' && kind) out.guarantor = { kind, ids: checks || [] }; }
+  if (kind && !out.guarantor) out.guarantor = { kind, ids: checks || [] };
+  return out;
+}
+/** <projectDir>/rules/slop/register.json -> { file, rows, changed } (dryRun: nothing written); no register -> changed 0, rows 0 */
+export function migrateRegister(projectDir, { dryRun = false } = {}) {
+  const file = path.join(projectDir, 'rules', 'slop', 'register.json');
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { file, rows: 0, changed: 0 }; throw e; }
+  let r;
+  try { r = JSON.parse(noBom(raw)); } catch (e) { fail(`${file}: ${e.message}`); }
+  const rows = r.rows || [], next = rows.map(guarantorRow), changed = next.filter((w, i) => w !== rows[i]).length;
+  if (changed && !dryRun) {
+    fs.writeFileSync(file + '.pre-migrate', raw);
+    fs.writeFileSync(file + '.tmp', JSON.stringify({ ...r, rows: next }, null, 1) + '\n');
+    fs.renameSync(file + '.tmp', file);
+  }
+  return { file, rows: rows.length, changed };
+}

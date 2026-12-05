@@ -265,20 +265,34 @@ rule (it is not in the summary's `ran:` list); every other check runs it. The fl
 { "sources": { "repo": ["CLAUDE.md"], "project": ["rules/team-rules.txt"] },
   "prose": { "CLAUDE.md": ["This file is read by every worker."] },
   "rows": [{ "id": "D-no-shims", "source": "CLAUDE.md", "text": "Never keep old or deprecated behaviour alive through ...",
-             "class": "mechanical", "home": "slop", "checks": ["K11A", "K16", "K11"], "how": "the shapes by K11A and K16, the words by K11" }] }
+             "class": "mechanical", "guarantor": { "kind": "slop", "ids": ["K11A", "K16", "K11"] }, "how": "the shapes by K11A and K16, the words by K11" }] }
 ```
 
-- `sources`: the rule files, `repo` from the repo's top (read at main's tip), `project` from the project folder. A sentence is a
-  sentence of prose or of a list item; headings, code fences, HTML comments and tables are no rule text.
+- `sources`: globs of the rule files, `repo` from the repo's top (read at main's tip), `project` from the project folder. A row's
+  `source` is one file they match: the rule's home, the file it is written in. A sentence is a sentence of prose or of a list
+  item; headings, code fences, HTML comments and tables are no rule text.
 - A row's `text` quotes its source: it covers every sentence it holds, and a quote ending in `...` covers the sentence it starts.
-  `prose` quotes the sentences that state no rule.
+  `prose` quotes the sentences that state no rule. A row is a rule whether or not its sentence says must or never.
 - `class`: `mechanical` (a deterministic check says yes or no), `proxy` (a signal that often goes with a breach; it never blocks
-  alone), `voice` (only a reader can tell), `unchecked` (nothing checks it: said out loud). `home`: `slop`, `hook` (what an agent
-  does in a run), `tests`, `ci`. `checks`: the rule ids whose findings are its breaches. A row without a class does not load.
+  alone), `voice` (only a reader can tell), `unchecked` (nothing checks it: said out loud). A row without a class does not load.
+- `guarantor`: the check that stops a breach, `{ kind, ids }`. `kind`: `slop` (ids: slop rule ids; their findings are its breaches),
+  `hook` (what an agent does in a run; ids: the scope hook's refusals, `HOOK_GUARANTORS` in `engine/lib/rules.mjs`, e.g.
+  `H-tests-direct`), `test` (ids: test files from the repo's top), `ci` (ids: workflow files). `ids: []` names the kind a rule needs
+  while nothing guarantees it yet; no `guarantor` = none. Whether it is on is read from its own switch (a slop rule enabled and not
+  shadow, the hook's policy, a tracked file), never stored here. The rule ledger (`engine/lib/rules.mjs`) reads the register: a
+  rule is a row (its id; enforced when its guarantor is on) or a must / never line no row covers (unregistered).
+- The old form (`home` + `checks`) does not load: the loader names `norn migrate --register --project <name>`, which rewrites
+  register.json once (the old file kept as register.json.pre-migrate; a second run changes nothing).
+- A sentence that moved to another source file with the same words is followed: `norn register follow [--project P]` (and the
+  daily report) rewrites its row's `source`. An edited sentence is a finding (`row-rotten`) with the drafted new quote.
+- The drift as advisory records of the ledger, each with places: `rule-unregistered` (a source sentence with no row), `row-rotten`
+  (its quote is gone), `guarantor-gone` (an id that resolves to nothing), `guarantor-found` (the scan finds an enforcement a row
+  with no guarantor id does not name).
 - The daily report's "Rule register" section: `rules with no check: n` (rows of class `unchecked` + sentences with no row, each
-  listed), the rotten rows (a quote no longer in its source), the rows with no home, the breaches per row in 7 days (the new
-  findings of the week's stored checks, one per fingerprint) and the deferrals that came due: a K22 deferral in the tree whose
-  cited record is done or dropped, each with its brief "do the deferred removal". The digest line ends `rules with no check: n`.
+  listed), the rows it followed, the rotten rows (a quote no longer in its source, with the edited sentence when one is near), the
+  rows with no guarantor, the breaches per row in 7 days (the new findings of its slop guarantor in the week's stored checks, one
+  per fingerprint) and the deferrals that came due: a K22 deferral in the tree whose cited record is done or dropped, each with its
+  brief "do the deferred removal". The digest line ends `rules with no check: n`.
 - K26 (WARN) on a diff: a new sentence in a `CLAUDE.md`, an `AGENTS.md` or a repo source that no row covers. Say how it is checked
   (a row), or mark it unchecked. With no register every new sentence is one; the register's rows enter the rule-set hash.
 

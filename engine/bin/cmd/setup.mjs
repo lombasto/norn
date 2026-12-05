@@ -1,8 +1,10 @@
-// `norn setup|doctor|project|gen|migrate|mcp|harness|executors|adopt|init` command handlers.
+// `norn setup|doctor|project|gen|migrate|register|mcp|harness|executors|adopt|init` command handlers.
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, loadState, RecordError } from '../../lib/records.mjs';
-import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, planRunModels, splitOff, migratePlaces, migrateBudgetPriced } from '../../lib/migrate.mjs';
+import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, planRunModels, splitOff, migratePlaces, migrateBudgetPriced, migrateRegister } from '../../lib/migrate.mjs';
+import { mainTip } from '../../lib/slop/runend.mjs';
+import { followRegister } from '../../lib/slop/daily.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, MOVED_SLOTS, fwd } from '../../lib/config.mjs';
 import { RunRefused, RunError } from '../../lib/runs.mjs';
@@ -16,17 +18,17 @@ import { installPlan, applyPlan, FAMILIES } from '../../lib/harness.mjs';
 import { lanePaths, LaneError } from '../../lib/lanenew.mjs';
 import { subdirOf, splitRepo, projectHome } from '../../lib/monorepo.mjs';
 import { fail } from '../../lib/clierr.mjs';
-import { NORN_BIN, Usage, shapeUsage, registeredProjects, pickProject, where, machineOf, spendSources, h1Flags } from './shared.mjs';
+import { NORN_BIN, Usage, shapeUsage, registeredProjects, pickProject, noProjectHint, where, machineOf, spendSources, h1Flags } from './shared.mjs';
 import { runSpec } from './run.mjs';
 
-export const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --run-models [--state D] [--dry-run]    (usage-context S7a: end.models, the per-model split, + the largest-$ main model on each ended run that has none, from its final JSON; counts the runs whose split is off total_cost_usd by > 0.5 %)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]\n       norn migrate --budget-priced [--budget F] [--machine F] [--dry-run]    (usage-priced S1: the budget\'s cache-read calibration cacheR_per_pct -> usd_per_pct, list-price $ per 1 %: the stored ratio x the $ per cache read of its reading\'s week; the tick runs it once too)';
+export const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --run-models [--state D] [--dry-run]    (usage-context S7a: end.models, the per-model split, + the largest-$ main model on each ended run that has none, from its final JSON; counts the runs whose split is off total_cost_usd by > 0.5 %)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]\n       norn migrate --budget-priced [--budget F] [--machine F] [--dry-run]    (usage-priced S1: the budget\'s cache-read calibration cacheR_per_pct -> usd_per_pct, list-price $ per 1 %: the stored ratio x the $ per cache read of its reading\'s week; the tick runs it once too)\n       norn migrate --register [--project P] [--dry-run]    (doc-findings-view H1: the rule register\'s rows from home + checks to guarantor { kind, ids }; a second run changes nothing)';
 
 export function migrateCmd(argv, env, out, err) {
   const f = {};
   try {
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i], name = a.replace(/^--/, '');
-      if (name === 'dry-run' || name === 'run-base' || name === 'run-models' || name === 'places' || name === 'budget-priced') { f[name] = true; continue; }
+      if (name === 'dry-run' || name === 'run-base' || name === 'run-models' || name === 'places' || name === 'budget-priced' || name === 'register') { f[name] = true; continue; }
       if (!a.startsWith('--') || !['src', 'decisions', 'state', 'budget-out', 'project-out', 'project', 'now', 'machine', 'budget'].includes(name)) throw new MigrationError(`unknown argument ${a}`);
       if (i + 1 >= argv.length) throw new MigrationError(`${a} needs a value`);
       f[name] = argv[++i];
@@ -39,6 +41,15 @@ export function migrateCmd(argv, env, out, err) {
       const res = migratePlaces(state, { dryRun: !!f['dry-run'] }), dry = f['dry-run'] ? ' (dry run)' : '';
       for (const x of res) out(`${fwd(x.file)}: ${x.deleted ? 'deleted (the next scan writes it)' : `${x.changed} finding${x.changed === 1 ? '' : 's'} ${f['dry-run'] ? 'to rewrite' : 'rewritten'}`}${dry}`);
       out(`places: ${res.reduce((n, x) => n + x.changed, 0)} finding(s) of the old form${f['dry-run'] ? ' would be' : ''} rewritten${dry}`);
+      return 0;
+    }
+    if (f.register) {   // doc-findings-view H1: the project's register.json to guarantor (the loader refuses the old form, naming this)
+      const other = Object.keys(f).filter(k => !['register', 'dry-run', 'project'].includes(k));
+      if (other.length) throw new MigrationError(`--${other[0]} is not a --register flag`);
+      const pf = pickProject({ project: f.project }, env);
+      if (!pf) throw new MigrationError(`no project: pass --project <name | project.json>${noProjectHint(env)}`);
+      const p = loadProject(pf), res = migrateRegister(p.project_dir, { dryRun: !!f['dry-run'] }), dry = f['dry-run'] ? ' (dry run)' : '';
+      out(`${fwd(res.file)}: ${res.rows} row${res.rows === 1 ? '' : 's'}, ${res.changed} ${f['dry-run'] ? 'to migrate' : 'migrated'}${res.changed && !f['dry-run'] ? ' (old file: register.json.pre-migrate)' : ''}${dry}`);
       return 0;
     }
     if (f['run-base']) {   // run-closure S3 (S1's planRunBase): the start commit of the ended runs of the last 30 days, from a recorded Done-check base only
@@ -86,9 +97,36 @@ export function migrateCmd(argv, env, out, err) {
     out(res.table.trimEnd());
     return 0;
   } catch (e) {
-    if (e instanceof MigrationError || (e instanceof RecordError && e.code === 2) || e.code === 'ENOENT') return fail(err, e.message, shapeUsage(e, MIGRATE_USAGE));
+    if (e instanceof MigrationError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2) || e.code === 'ENOENT') return fail(err, e.message, shapeUsage(e, MIGRATE_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
+  }
+}
+
+// ---------- doc-findings-view H1: norn register follow (PLAN-HOMES s.2 step 3) ----------
+export const REGISTER_USAGE = 'norn register follow [--project P] [--dry-run]    (a rule sentence that moved to another source file, same words: its row\'s source is rewritten in rules/slop/register.json; an edited sentence is a finding of the daily report, never followed)';
+
+export function registerCmd(argv, env, out, err) {
+  const [sub, ...rest] = argv, f = {};
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--dry-run') { f.dry = true; continue; }
+    if (rest[i] !== '--project' || rest[i + 1] === undefined) return fail(err, `unexpected ${rest[i]}`, REGISTER_USAGE);
+    f.project = rest[++i];
+  }
+  if (sub !== 'follow') return fail(err, sub ? `unknown register subcommand ${sub}` : 'missing subcommand', REGISTER_USAGE);
+  try {
+    const pf = pickProject({ project: f.project }, env);
+    if (!pf) return fail(err, `no project: pass --project <name | project.json>${noProjectHint(env)}`, REGISTER_USAGE);
+    const p = loadProject(pf), tip = mainTip(p.root, { main: p.deliverables?.main, remote: p.deliverables?.remote });
+    if (!tip) { err(`error: no main tip in ${fwd(p.root)}: the repo sources are read at main`); return 1; }
+    const { moves, reg } = followRegister({ repo: p.root, projectDir: p.project_dir, tip, dryRun: !!f.dry });
+    if (!reg) { out(`no register (${fwd(p.project_dir)}/rules/slop/register.json)`); return 0; }
+    for (const m of moves) out(`${m.id}: ${m.from} -> ${m.to}:${m.line}${f.dry ? ' (dry run)' : ''}`);
+    out(`register: ${moves.length} row${moves.length === 1 ? '' : 's'} ${f.dry ? 'would be followed' : 'followed'}`);
+    return 0;
+  } catch (e) {
+    err('error: ' + e.message);
+    return e instanceof ConfigError ? 2 : 1;
   }
 }
 
