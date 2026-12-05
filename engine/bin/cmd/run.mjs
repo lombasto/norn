@@ -39,7 +39,7 @@ import { voiceRoute } from '../../lib/slop/voice.mjs';
 import { scopeCheck, denyJson } from '../../lib/scope.mjs';
 import { PauseError, setPause, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll, pausedHandoffs } from '../../lib/pause.mjs';
 import { PAUSE_MODES, pauseFiles, readPause } from '../../lib/pausemode.mjs';
-import { NORN_BIN, shapeUsage, readJsonFile, where, afterOf, callerPath, briefNotes, briefMergeWt, itemFit, linkItem, roadView, fillOutside, fillIfQueued, readPrice, handoffOf } from './shared.mjs';
+import { NORN_BIN, shapeUsage, readJsonFile, where, afterOf, callerPath, briefNotes, briefMergeWt, itemFit, linkItem, roadView, fillOutside, fillIfQueued, readPrice, handoffOf, whole } from './shared.mjs';
 
 // ---------- S4: norn run / norn stop / norn hook session ----------
 export const RUN_USAGE = {
@@ -549,3 +549,18 @@ export function waitCmdCli(argv, env, out, err) {
     throw e;
   }
 }
+
+// W9B (PLAN-W9 3.3): the commands of this module. norn.mjs loads the folder and merges every module's table, so a new command is one
+// entry here and no line of norn.mjs
+export const COMMANDS = {
+  run: { run: whole('run', runCmd), usage: RUN_USAGE.run, help: [['Every day', 40, 'norn run                         start a worker run in a lane worktree']] },
+  stop: { run: whole('stop', runCmd), usage: RUN_USAGE.stop, help: [['Every day', 50, 'norn stop                        stop a run (a queued run is withdrawn)']] },
+  requeue: { run: whole('requeue', runCmd), usage: RUN_USAGE.requeue, help: [['Every day', 80, 'norn requeue                     re-queue a queued run with new conditions or priority (its dependants follow)']] },
+  hook: { run: whole('hook', runCmd), usage: RUN_USAGE.hook, help: [['Plumbing', 140, 'norn hook                        the Claude Code session hook']] },
+  done: { run: doneCmd, usage: DONE_USAGE, help: [['Inside a run', 40, 'norn done                        end your run: write its result (done | stopped | handoff + its hand-off text)']] },
+  pause: { run: (a, e, o, r) => pauseCmd(a, e, o, r), usage: PAUSE_USAGE, help: [['Every day', 60, 'norn pause                       pause check-ins / hold the queue / pause everything; pause a run safely (it hands off)']] },
+  resume: { run: (a, e, o, r) => pauseCmd(a, e, o, r, { resume: true }), usage: RESUME_USAGE, help: [['Every day', 70, 'norn resume                      resume a paused hand-off (at the front), or --all: release the pause']] },
+  scope: { run: scopeCmd, usage: SCOPE_USAGE, help: [['Plumbing', 150, 'norn scope                       the PreToolUse hook: what a run may touch']] },
+  mail: { run: mailCmd, usage: MAIL_USAGE, help: [['Inside a run', 30, 'norn mail                        messages between runs, the check-in and the controller']] },
+  wait: { run: waitCmdCli, usage: WAIT_USAGE, help: [['Every day', 110, 'norn wait                        the controller\'s wake: block until a run, PR, main, question, the owner or mail moves']] },
+};

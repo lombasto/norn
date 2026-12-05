@@ -382,11 +382,11 @@ export function slopCheck({ repo, base, head = 'HEAD', rules = loadRules(), only
   const picked = rules.filter(r => !only || only.includes(r.id)), run = [...picked.filter(r => r.kind !== 'model'), ...picked.filter(r => r.kind === 'model')];
   const { entries, binary } = diffRead(repo, B, H, { numstat: run.some(r => r.kind === 'junk') });
   const rev = s => (s === 'head' ? H : B), cache = new Map(), trees = {};
-  // the first read of texts takes every text blob of the diff, both sides, and the files the rules name (LJ's config, R2's CLI, K21's
-  // list, the voice's context) at both, in the same cat-file (most rules read them); one that fails (a diff too big for one buffer)
-  // leaves each read to fetch its own
+  // the first read of texts takes every text blob of the diff, both sides, and the files the rules name (LJ's config, K21's list, the
+  // voice's context) at both, in the same cat-file (most rules read them); one that fails (a diff too big for one buffer) leaves each
+  // read to fetch its own. R2's cli is a glob: cliAt reads the files it matches in the tree
   let first = true;
-  const named = [...new Set(run.flatMap(r => [r.config, r.cli, r.allow?.listed_in, ...(r.context || [])]).filter(f => typeof f === 'string'))];
+  const named = [...new Set(run.flatMap(r => [r.config, r.allow?.listed_in, ...(r.context || [])]).filter(f => typeof f === 'string'))];
   const read = (s, want) => {
     const all = new Map(want.map(f => [`${s}:${f}`, `${rev(s)}:${f}`])), add = (side, f) => all.set(`${side}:${f}`, `${rev(side)}:${f}`);
     if (first) { for (const e of entries) if (!binary?.has(e.path)) { if (e.status !== 'D') add('head', e.path); if (e.old) add('base', e.old); } for (const f of named) { add('head', f); add('base', f); } }

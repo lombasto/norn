@@ -237,3 +237,11 @@ export function ledgerCmd(argv, env, out, err) {
     return e instanceof ConfigError ? 2 : 1;
   }
 }
+
+// W9B (PLAN-W9 3.3): the commands of this module. norn.mjs loads the folder and merges every module's table, so a new command is one
+// entry here and no line of norn.mjs
+export const COMMANDS = {
+  claim: { run: claimCmd, usage: CLAIM_USAGE, help: [['Plumbing', 100, 'norn claim                       the multi-home work claims (list, allow a pair, release, take over a stale one)']] },
+  sync: { run: syncCmd, usage: SYNC_USAGE, help: [['Plumbing', 110, 'norn sync                        the multi-home sync (status, publish home/<id>, fetch the other homes\' copies)']] },
+  ledger: { run: ledgerCmd, usage: LEDGER_USAGE, help: [['Machine', 70, 'norn ledger                      the git-backed ledger of the state']] },
+};

@@ -211,8 +211,12 @@ export function exportsKind(rule, ctx) {
 }
 
 // ---------- refs (R2): a `norn <verb> [<sub-verb>]` or a repo path that does not exist at that side ----------
+// The verbs are the keys of the COMMANDS of every file under rule.cli (engine/bin/cmd/*.mjs), the registry norn.mjs loads, read as text:
+// slop reads git sides and cannot import them. An entry starts its own line at two spaces inside `export const COMMANDS = {` ... `\n};`.
+// `help` is norn.mjs's own frame, in no module.
 function cliAt(rule, ctx, side) {
-  const verbs = new Set([...(ctx.text(side, rule.cli) || '').matchAll(/'([a-z][a-z-]*)'/g)].map(m => m[1]));
+  const files = ctx.tree(side).filter(f => ctx.match([rule.cli], f)), verbs = new Set(['help']);
+  for (const t of ctx.texts(side, files)) for (const m of (/^export const COMMANDS = \{\n([\s\S]*?)^\};/m.exec(t || '')?.[1] || '').matchAll(/^ {2}(?:'([a-z][a-z-]*)'|([a-z][a-z-]*)): \{/gm)) verbs.add(m[1] || m[2]);
   const subs = new Map();   // verb -> the words of its usage line, when that usage starts with a sub-verb (not a <placeholder>)
   for (const l of ctx.grepLines(side, 'usage: norn [a-z][a-z-]* [^\'"`]*', rule.usage_in)) {
     const m = /usage: norn ([a-z][a-z-]*) ([^'"`]*)/.exec(l);

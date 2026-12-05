@@ -7,7 +7,7 @@ import { countServer } from '../../lib/codeuse.mjs';
 import { timeServer } from '../../lib/codetime.mjs';
 import { inSession } from '../../lib/codetimerun.mjs';
 import { migrateBudgetPriced, CACHE_READ_CALIB } from '../../lib/migrate.mjs';
-import { ConfigError, loadProject, loadMachine, metaRoot, updateMachine } from '../../lib/config.mjs';
+import { ConfigError, loadProject, loadMachine, metaRoot, updateMachine, pickProject } from '../../lib/config.mjs';
 import { fillAll, fillWords, fillLogFile, queueOf, RunError } from '../../lib/runs.mjs';
 import { providersOf } from '../../lib/executors.mjs';
 import { writeStatus, roadItems, weeklyEstimate, perPctFrom } from '../../lib/status.mjs';
@@ -29,7 +29,7 @@ import { ledgerConfig } from '../../lib/ledger.mjs';
 import { shot, parseShotArgs, ShotError, SHOT_USAGE } from '../../lib/shot.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { BILLING_MODES, BILLING_NAMES, billingChanges, billingLine, isApi, usdCap } from '../../lib/billing.mjs';
-import { Usage, shapeUsage, csv, pickProject, where, roadView, machineOf, projectsDirOf, spendSources, fillOutside, fillIfQueued, h1Flags } from './shared.mjs';
+import { Usage, shapeUsage, csv, where, roadView, machineOf, projectsDirOf, spendSources, fillOutside, fillIfQueued, h1Flags, whole } from './shared.mjs';
 
 // ---------- S5: norn status / norn tick / norn beat / norn runs / norn sched ----------
 export const S5_USAGE = {
@@ -489,3 +489,24 @@ export async function shotCmd(argv, out, err) {
     return fail(err, e.message, e.code === 2 && SHOT_USAGE, e.code);
   }
 }
+
+// W9B (PLAN-W9 3.3): the commands of this module. norn.mjs loads the folder and merges every module's table, so a new command is one
+// entry here and no line of norn.mjs
+export const COMMANDS = {
+  status: { run: whole('status', s5Cmd), usage: S5_USAGE.status, help: [['Every day', 10, 'norn status                      write STATUS.md: runs, caps, usage']] },
+  fill: { run: whole('fill', s5Cmd), usage: S5_USAGE.fill },
+  tick: { run: whole('tick', s5Cmd), usage: S5_USAGE.tick, help: [['Every day', 30, 'norn tick                        one controller pass now (what the scheduler runs)']] },
+  beat: { run: whole('beat', s5Cmd), usage: S5_USAGE.beat, help: [['Plumbing', 20, 'norn beat                        the scheduler\'s minute pass: main moved = fetch it, latch the merged PRs, fill']] },
+  runs: { run: whole('runs', s5Cmd), usage: S5_USAGE.runs, help: [['Every day', 20, 'norn runs                        list the runs of a project (review one: norn runs review RUN-n)']] },
+  sched: { run: whole('sched', s5Cmd), usage: S5_USAGE.sched, help: [['Machine', 20, 'norn sched                       show / install / remove the OS scheduler']] },
+  digest: { run: whole('digest', s5Cmd), usage: S5_USAGE.digest, help: [['Every day', 100, 'norn digest                      what needs attention now (read-only)']] },
+  overlap: { run: whole('overlap', s5Cmd), usage: S5_USAGE.overlap },
+  branches: { run: whole('branches', s5Cmd), usage: S5_USAGE.branches },
+  dash: { run: dashCmd, usage: DASH_USAGE, help: [['Start here', 60, 'norn dash                        the local dashboard (127.0.0.1)']], server: true },
+  remote: { run: remoteCmd, usage: REMOTE_USAGE, help: [['Machine', 30, 'norn remote                      reach the dashboard from your phone (Tailscale Serve): setup prints, --apply runs']] },
+  smoke: { run: smokeCmd, usage: 'norn smoke [--keep] [--update-goldens]', help: [['Start here', 50, 'norn smoke                       end-to-end self-test in a temp clone (nothing real starts)']] },
+  billing: { run: billingCmd, usage: BILLING_USAGE, help: [['Plumbing', 60, 'norn billing                     how the Claude account is paid for: a plan (weekly limit) or API billing']] },
+  calib: { run: calibCmd, usage: CALIB_USAGE, help: [['Plumbing', 70, 'norn calib                       record a weekly usage reading']] },
+  notify: { run: notifyCmd, usage: NOTIFY_USAGE, help: [['Every day', 120, 'norn notify                      send the owner a notice']] },
+  shot: { run: (a, _e, o, r) => shotCmd(a, o, r), usage: SHOT_USAGE, help: [['Start here', 70, 'norn shot <url> --out <png>      a screenshot / dashboard walk in a private, signed-out headless browser']] },
+};
