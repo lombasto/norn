@@ -12,6 +12,7 @@ import { masked, commentsIn } from '../engine/lib/slop/lang/index.mjs';
 import { depsOf } from '../engine/lib/slop/kinds.mjs';
 import { eslintConfig, astGrepOut } from '../engine/lib/slop/tools.mjs';
 import { record } from '../engine/lib/records.mjs';
+import { guardRows } from '../engine/lib/guardview.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { rustReady } from './helpers/rust.mjs';
 
@@ -184,6 +185,35 @@ test('graph rules S6: K10, K4 and K9 find their lines in all four languages (sha
   }
   const d = mkTmp('slop-s6-rules-'); fs.writeFileSync(path.join(d, 'K4.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(RULES_DIR, 'K4.json'), 'utf8')), shadow_langs: ['cobol'] }));
   assert.throws(() => effectiveRules({ dir: d }), /shadow_langs names packs/);
+});
+// doc-findings-view S6: a code finding that names a second place carries it as data (places, advisory.mjs's shape): K9's copy (the JS
+// scanner and the graph), K10's import cycle and layer edge, K27's partner; msg keeps its words and every fingerprint is the pre-S6 one
+test('S6 places: K9, K10 and K27 carry every place they name as data; msg and fingerprints are unchanged', () => {
+  const rule = id => effectiveRules().find(r => r.id === id), run = (id, fx, o = {}) => slopCheck({ repo: fxRepo(fx), base: 'main', rules: [rule(id)], tool: () => null, ...o }).findings
+    .map(f => ({ file: f.file, fp: f.fp, places: f.places, msg: f.msg }));
+  const p = (file, line = null) => ({ file, line });
+  const k9 = run('K9', { base: { 'engine/lib/a.mjs': 'export const a = 1;\n' }, head: { 'engine/lib/a.mjs': "export const fwd = p => String(p).replace(/\\\\/g, '/');\n",
+    'engine/lib/b.mjs': "const toSlash = (p) => String(p).replace(/\\\\/g, '/');\nexport const b = q => toSlash(q) + '/';\n",
+    'engine/lib/pa.py': 'def fwd_py(p):\n    return str(p).replace("-", "_")\n', 'engine/lib/pb.py': 'X = 1\n\ndef to_snake(p):\n    return str(p).replace("-", "_")\n' } });
+  assert.deepEqual(k9.map(({ msg, ...f }) => f), [
+    { file: 'engine/lib/a.mjs', fp: 'e9f795544531f0ad', places: [p('engine/lib/a.mjs', 1), p('engine/lib/b.mjs', 1)] },
+    { file: 'engine/lib/b.mjs', fp: '1e968c23d6b143f2', places: [p('engine/lib/b.mjs', 1), p('engine/lib/a.mjs', 1)] },
+    { file: 'engine/lib/pa.py', fp: 'd83f3acebe5e337a', places: [p('engine/lib/pa.py', 1), p('engine/lib/pb.py', 3)] },
+    { file: 'engine/lib/pb.py', fp: 'ab7a9cfd76e9c1cf', places: [p('engine/lib/pb.py', 3), p('engine/lib/pa.py', 1)] }]);
+  assert.equal(k9[0].msg, 'fwd is a copy of toSlash in engine/lib/b.mjs: import that one');
+  const k10 = run('K10', { base: { 'engine/lib/a.mjs': 'export const a = 1;\n', 'engine/lib/b.mjs': 'export const b = 2;\n', 'engine/bin/x.mjs': 'export const x = 1;\n' },
+    head: { 'engine/lib/a.mjs': "import { b } from './b.mjs';\nexport const a = () => b();\n", 'engine/lib/b.mjs': "export const z = 0;\nimport { a } from './a.mjs';\nimport { x } from '../bin/x.mjs';\nexport const b = () => a() + x;\n" } });
+  assert.deepEqual(k10.map(({ msg, ...f }) => f), [
+    { file: 'engine/lib/b.mjs', fp: 'bffde15a878cafcf', places: [p('engine/lib/b.mjs', 3), p('engine/bin/x.mjs')] },
+    { file: 'engine/lib/a.mjs', fp: '05d4d625363da5af', places: [p('engine/lib/a.mjs', 1), p('engine/lib/b.mjs', 2)] }], 'a cycle: each member at its import of the next');
+  assert.equal(k10[1].msg, 'import cycle: engine/lib/a.mjs -> engine/lib/b.mjs');
+  const fx = rule('K27').fixture.hit, state = mkTmp('slop-s6-state-');
+  fs.mkdirSync(path.join(state, 'code')); fs.writeFileSync(path.join(state, 'code', 'signals.json'), JSON.stringify({ sha: 'abcdef012345', at: '2026-01-02T00:00:00.000Z', basis: 'measured', files: fx.signals }));
+  assert.deepEqual(run('K27', fx, { state }), [{ file: 'src/a.mjs', fp: '5d368a47786ff0a4', places: [p('src/a.mjs'), p('src/b.mjs')],
+    msg: 'src/a.mjs usually changes with src/b.mjs (5 of 6 landings); src/b.mjs is not in this branch (measured from git at abcdef012345)' }]);
+  // the Slop page's rows (guardRows): a held block and a second-voice finding list the places the finding carries; one naming none has its own
+  const one = { rule: 'K1', file: 'engine/lib/c.mjs', line: 4, msg: 'x', fp: 'f0' }, rows = guardRows({ holds: [{ branch: 'feat/x', blocks: [{ rule: 'K10', ...k10[1] }, one] }], voice: [{ branch: 'feat/x', findings: [{ rule: 'M1', ...k9[0] }] }] });
+  assert.deepEqual(rows.map(r => [r.id, r.places]), [['S-05d4d625363da5af', k10[1].places], ['S-f0', [p('engine/lib/c.mjs', 4)]], ['V-e9f795544531f0ad', k9[0].places]]);
 });
 // slop-env-ci S1 (DEC-a-843): K21 sees a read through another name for the environment in the same file - a copy (`{ ...process.env }`,
 // also a filtered one, mergeq's runGate), a reference (`const e = process.env`) and a destructuring - and nothing new on an object that
