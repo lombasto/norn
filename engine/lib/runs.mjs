@@ -13,7 +13,7 @@ import { busyRefusal, BUSY_EXIT, mainFixRefusal } from './checkinguards.mjs';
 import { BUILTIN, isApi, capDefault, capsOfRun, executorInfo, providerEnv } from './executors.mjs';
 import { adapterFor, harnessOf } from './harness/index.mjs';
 import { findTranscript } from './harness/claude.mjs';
-import { makeEval, evalAll, checkRefs, AfterError, readyWords } from './after.mjs';
+import { makeEval, evalAll, checkRefs, AfterError, readyWords, follow } from './after.mjs';
 export { readyWords };
 import { writeQueueView, sleepMs } from './views.mjs';
 import { noteFillWhy } from './mqwhy.mjs';
@@ -761,7 +761,9 @@ export function busyDoor(o) {
   if (o.caller !== 'checkin' || o.fromQueue) return;
   const here = path.resolve(o.state);
   const runs = [...liveRuns(o.state, { staleMs: o.staleMs ?? STALE_MS }).filter(r => r.state_dir === here), ...runsOf(o.state).filter(r => r.state === 'queued')];
-  const why = busyRefusal({ lane: o.lane, worktree: o.worktree, stage: o.stage, after: o.after }, runs);
+  // after-chain S1: a condition on a run that went on under another id (filled, handed off, re-queued) chains behind the run it is now
+  const items = o.after?.some(c => c.kind === 'run') ? fold(readEvents(recordsFile(o.state, 'run'))).items : null, tip = c => (c.kind === 'run' && items?.[c.id] ? { ...c, id: follow(items, items[c.id]).id } : c);
+  const why = busyRefusal({ lane: o.lane, worktree: o.worktree, stage: o.stage, after: o.after?.map(tip) }, runs);
   if (!why) return;
   noteRefusal(o.state, why, { guard: 'busy', lane: o.lane ?? null, stage: o.stage ?? null });
   throw new RunRefused(why, BUSY_EXIT);

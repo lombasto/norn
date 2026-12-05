@@ -275,6 +275,9 @@ export function renderDigest(d, { level = 2 } = {}) {
   // GAP-1: first, while ALL queued work waits on one machine-level hold - no check-in clears it: report it, the owner has the Inbox item
   if (s.hold) sec('0b EVERYTHING HELD (report it; only the owner clears it)', s.hold, r => `- HOLD ${r.runs.length} queued${r.scope === 'claude' ? ' Claude' : ''} run(s)`
     + `${r.merges ? ` incl. ${r.merges} merge(s)` : ''} held since ${r.since} (${r.min} min) on "${r.term}": ${r.reason}; fix: ${r.fix}${r.clears ? `; or it clears ${r.clears}` : ''}`);
+  // after-chain S1: a queued run whose after: can never be met waits for a ruling, not for time
+  if (s.stranded) sec('0d CAN NEVER START (an after: condition can no longer be met; rule on each)', s.stranded, r => `- ${r.id} ${r.lane ?? '-'}${r.stage ? ' ' + r.stage : ''}: ${r.gone.join('; ')}`
+    + ` - re-point it (norn requeue ${r.id} --after ... --why W), count the work landed (norn runs landed RUN-n --why W) or stop it (norn stop ${r.id} --intent ... --why W)`);
   // MERGE-FIRST (4): the merge backlog is over policy.merge.backlog_max - land before starting (CHECKIN.md 3)
   if (s.backlog) sec('0c MERGE BACKLOG (land before starting new lanes)', s.backlog, r => `- MERGE BACKLOG ${r.n} (oldest ${r.oldest_h ?? '?'} h): over max ${r.max} - land work before starting new lanes: ${r.ids.join(', ')}`);
   sec('1 Finished, not on main', s.finished, r => r.kind === 'deliverable'

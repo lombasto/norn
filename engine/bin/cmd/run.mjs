@@ -173,8 +173,11 @@ export function runCmd(argv, env, out, err) {
       if (pos.length !== 1) throw new RunError('stop needs one RUN id');
       const by = flags.as || env.META_ROLE;
       if (!by) throw new RunError('no role: pass --as <role>');
-      // lane-state S4b: a stop says what is meant by it; none given = refused with the usage, as an unknown flag is (the caller below)
-      const intent = parseIntent(flags.intent), ev = stopRun({ state, locksDir: locks, run: pos[0], by, intent, why: flags.why });
+      // lane-state S4b: a stop says what is meant by it; none given = refused with the usage, as an unknown flag is (the caller below).
+      // after-chain S1: the words name the flag - "one of: superseded-by ..." alone read as if the intent were a positional word
+      if (typeof flags.intent !== 'string') throw new RunError(`stop needs --intent: a stop says what is meant by it - --intent "<${INTENT_USAGE}>"`);
+      let intent; try { intent = parseIntent(flags.intent); } catch (e) { throw e instanceof RunError ? new RunError(`--intent ${JSON.stringify(flags.intent)}: ${e.message}`) : e; }
+      const ev = stopRun({ state, locksDir: locks, run: pos[0], by, intent, why: flags.why });
       out(`${pos[0]} ${ev.ev === 'withdraw' ? 'withdrawn' : 'killed'}: ${intentWords(intent)}`);
       fillIfQueued(state, 'stop', out);   // work-order W3: the slot a kill frees, the run:X:ended a withdraw meets
       roadView(state, project, err);   // issue #87
