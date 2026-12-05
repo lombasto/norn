@@ -101,7 +101,8 @@ import { paragraphs, sectionsOf, keepSection } from '../lib/instructions.mjs';
 import { enforceCardsAsync, guarantorSwitch } from '../lib/rules.mjs';
 import { auditsView, acceptText, auditFiles } from '../lib/audit.mjs';
 import { dupOf, dupMessage } from '../lib/dupdirs.mjs';
-import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, DECLINE_LANE } from '../lib/fixer.mjs';
+import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, DECLINE_LANE,
+  guarantorProposal, proposalCards, installGuarantor, dropProposal, registerDraftCard, registerDraftFile, applyRegisterDraft } from '../lib/fixer.mjs';
 import { paraMarks } from '../lib/readev.mjs';
 import { testsView, testsFiles, suiteOf, testsPart, runtimePart, RUNTIME_DAYS } from '../lib/testscli.mjs';
 import { cacheLog, cacheDirOf } from '../lib/testcache.mjs';
@@ -1504,8 +1505,9 @@ export function createDashboard(o) {
     if (name === null) return { project: p.name, ...docsListOf({ v: c.v, docs: docsList(p), limit: Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP }),
       pending: !c.v && !c.error, refreshing: c.busy, error: c.v ? null : c.error, sig: insSig(p.name) };
     // doc-findings-view H3: Docs > Rules and Docs > Guarantors, cut from the same stored scan (pending: null until it lands)
-    if (name === 'rules') return { rules: c.v ? rulesPart(c.v) : null };
-    if (name === 'guarantors') return { guarantors: c.v ? await guarantorsAt(p, c.v) : null };
+    // H6: the register draft's card rides on Rules, the guarantor proposals' cards on Guarantors (fixer.mjs keeps them in the state folder)
+    if (name === 'rules') return { rules: c.v ? rulesPart(c.v) : null, draft: registerDraftCard(p.state) };
+    if (name === 'guarantors') return { guarantors: c.v ? await guarantorsAt(p, c.v) : null, proposals: proposalCards(p.state) };
     if (name !== 'file') throw fail(400, `unknown part ${name} (file, rules, guarantors, or none for the list)`);
     return { doc: docFile(p, c, String(url.searchParams.get('file') ?? '')) };   // the page merges it as d.doc (d.file = its key)
   }
@@ -2353,7 +2355,7 @@ data: ${JSON.stringify(l)}
       catch (e) { if (e instanceof RecordError) throw fail(409, e.message); throw e; }
     }
     if (route === '/api/settings') return saveSettings(p, data.changes, data.version, data.profile);
-    if (route === '/api/guarantor') return switchGuarantor(p, data);   // doc-findings-view H4b: Docs > Guarantors' switch
+    if (route === '/api/guarantor') return switchGuarantor(p, data);   // doc-findings-view H4b: Docs > Guarantors' switch (H6: a proposal's Install / Discard)
     if (route === '/api/settings/review') return reviewSettings(p, data.changes, data.version);
     if (route === '/api/models/refresh') return modelsRefresh(p);   // settings-models S5: Settings > Executors & models, Refresh now
     if (route === '/api/context/setup/review') return setupAnswer(p, setupReview(p, data));   // context-breakdown S6
@@ -2475,6 +2477,8 @@ data: ${JSON.stringify(l)}
   // built-in id's policy key, read from the file now: the loaded project's policy is the one of its load). The stored scan is asked again, so the Guarantors view shows the new state on its next read.
   async function switchGuarantor(p, data) {
     const id = String(data.id ?? ''), why = typeof data.why === 'string' ? data.why.trim() : '';
+    if (data.from === 'proposed') return proposalAct(p, id, data.to, why);
+    if (data.from === 'drafted' && id === 'register') return registerApply(p, data.to, why);
     if (!id || !['on', 'watch', 'off'].includes(data.to)) throw fail(400, 'id and to (on | watch | off) are required');
     if (!why) throw fail(400, `why is required: the decision that switches ${id} keeps your reason`);
     let s; try { s = guarantorSwitch({ ...p, policy: settingsState(p).proj.policy ?? {} }, id, data.to, { from: data.from }); } catch (e) { throw fail(e.stale ? 409 : 400, e.message); }
@@ -2484,6 +2488,37 @@ data: ${JSON.stringify(l)}
     else written = (await saveSettings(p, { [s.key]: s.value }, settingsState(p).version)).written.map(x => x.split(path.sep).join('/'));
     const c = ins.get(p.name); if (c) c.at = 0;
     return { ok: true, id, decision: d.id, state: s.to, written };
+  }
+  // doc-findings-view H6 (PLAN-HOMES s.4 "How a guarantor is proposed"): a proposal card's buttons on the same switch (from: proposed):
+  // Install off (to watch), Install on (only where the proposal allows it, Q1 = A), Discard. The STORED proposal is checked again by code
+  // (installGuarantor: schema + fixture, the register row; never the page's copy), then the decision, then the rule file and the row's link
+  // in the project folder - nothing in the project's repo. The card ends either way.
+  async function proposalAct(p, id, to, why) {
+    const a = guarantorProposal(p.state, id);
+    if (!a) throw fail(404, `no proposal ${id}: reload the Guarantors view`);
+    if (!['watch', 'on', 'discard'].includes(to)) throw fail(400, 'a proposal goes to watch (Install off), on (Install on) or discard');
+    if (!why) throw fail(400, `why is required: the decision on ${id} keeps your reason`);
+    if (to !== 'discard') try { installGuarantor(p.project_dir, a, { mode: to, dry: true }); } catch (e) { throw fail(400, e.message); }
+    const d = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'guarantors', question: `proposed guarantor ${id} for ${a.row.id}`, choice: to === 'discard' ? 'discard' : `install ${to}`, why: why.slice(0, 600), proposal: { id, row: a.row.id, to } } });
+    const written = to === 'discard' ? [] : installGuarantor(p.project_dir, a, { mode: to }).written;
+    dropProposal(p.state, a.row.id);
+    const c = ins.get(p.name); if (c) c.at = 0;
+    return { ok: true, id, decision: d.id, state: to, written };
+  }
+  // H6: the register draft's ONE card, Apply: its rows and prose added to <project folder>/rules/slop/register.json (applyRegisterDraft:
+  // rows only added, loaded before it stands), the decision first; Discard drops the draft. Nothing in the project's repo. It rides on the
+  // switch route (id register, from drafted): the register is the guarantors' index, and the page's switch act sends it with the owner's why
+  async function registerApply(p, to, why) {
+    const d = readJsonS(registerDraftFile(p.state));
+    if (!d?.rows) throw fail(404, 'no register draft: reload the Rules view');
+    if (!['apply', 'discard'].includes(to)) throw fail(400, 'a register draft goes to apply or discard');
+    if (!why) throw fail(400, 'why is required: the decision on the register draft keeps your reason');
+    if (to === 'apply') try { applyRegisterDraft(p.project_dir, d, { dry: true }); } catch (e) { throw fail(409, e.message); }
+    const dec = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'register', question: `register draft of ${d.at}`, choice: to, why: why.slice(0, 600), rows: d.rows.map(w => w.id).slice(0, 200) } });
+    let out = null; if (to === 'apply') try { out = applyRegisterDraft(p.project_dir, d); } catch (e) { throw fail(400, e.message); }
+    await fs.promises.rm(registerDraftFile(p.state), { force: true });
+    const c = ins.get(p.name); if (c) c.at = 0;
+    return { ok: true, decision: dec.id, ...(out ?? { added: 0 }) };
   }
   async function saveSettings(p, changes, version, profile, undoes = null) {   // undoes: the capacity decision an Undo reverts (capUndo)
     const s = settingsState(p);

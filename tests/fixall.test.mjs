@@ -188,7 +188,9 @@ test('POST /api/fixall: ONE decision + ONE directive with the ids, the picked wa
 // fixer's read-only run; no file changes before Apply. Server only (the dash fixture, temp dirs), no browser.
 import fs from 'node:fs';
 import path from 'node:path';
-import { findingsFile, fixerBrief, curateId } from '../engine/lib/fixer.mjs';
+import { findingsFile, fixerBrief, curateId, guarantorAnswer, keepProposal, keepRegisterDraft } from '../engine/lib/fixer.mjs';
+import { loadState } from '../engine/lib/records.mjs';
+import { hookRulesDir } from '../engine/lib/scope.mjs';
 import { main } from '../engine/bin/norn.mjs';
 
 test('POST /api/fixall { curate }: a Norn prompt only on its own tap, a project doc without; ONE pair, the row kept; the run read-only; nothing edited', { timeout: 240000 }, async () => {
@@ -232,5 +234,43 @@ test('POST /api/fixall { curate }: a Norn prompt only on its own tap, a project 
     assert.match(text, /^You are READ-ONLY: draft every change, edit nothing\./m); assert.match(text, new RegExp(`- id: ${id}\n`)); assert.match(text, /Q2 = A \+ C/);
     assert.equal(text, fixerBrief({ project: 'kestrel', dir: dir.id, dec: dec.id, rows: kept, root: f.pa.root }), 'the brief is the kept row\'s');
     assert.ok(fs.readFileSync(prompt.path).equals(bytes), 'nothing on disk changed before Apply');
+  } finally { await f.done(); }
+});
+
+// doc-findings-view H6 (PLAN-HOMES s.4): a checked proposal is ONE card on Docs > Guarantors; its buttons ride on the switch route (from
+// proposed): Install on is refused unless Q1 allows it, Install off writes the rule file (watch) and the row's link in the project folder
+// with ONE decision, nothing in the repo; the card ends. The register draft's card (Docs > Rules) applies the same way (id register, from drafted).
+test('H6: install from the proposal card - the rule file and the row\'s link in the project folder, one decision, nothing in the repo; the register draft applies as ONE card', { timeout: 240000 }, async () => {
+  const f = await fixture();
+  try {
+    const bash = command => ({ tool_name: 'Bash', tool_input: { command } }), row = { id: 'D-no-stash', source: 'CLAUDE.md', class: 'mechanical', text: 'Never use `git stash` in a worktree.' };
+    const rule = { id: 'PH-no-stash', on: 'command', program: 'git', args: '^stash( |$)', needles: ['stash'], rule: 'D-no-stash', say: 'git stash is refused (CLAUDE.md, Git): commit on your branch', explain: 'every stash subcommand hits',
+      fixture: { hit: [bash('git stash'), bash('bash -c "git stash pop"')], miss: [bash('git log --grep stash')] } };
+    const regF = path.join(f.pa.project_dir, 'rules', 'slop', 'register.json'); fs.mkdirSync(path.dirname(regF), { recursive: true });
+    fs.writeFileSync(regF, JSON.stringify({ sources: { repo: ['CLAUDE.md'] }, rows: [{ id: 'D-no-stash', source: 'CLAUDE.md', text: row.text, class: 'mechanical' }] }));
+    const a = guarantorAnswer('```json\n' + JSON.stringify(rule) + '\n```', { row });
+    assert.equal(a.state, 'card', a.why); keepProposal(f.pa.state, a);
+    const snap = d => fs.readdirSync(d, { recursive: true }).filter(x => !x.split(path.sep).includes('.git')).sort().map(x => [x, fs.statSync(path.join(d, x)).mtimeMs]);
+    const before = snap(f.pa.root), decs = () => Object.values(loadState(f.pa.state).items).filter(i => i.kind === 'decision' && ['guarantors', 'register'].includes(i.data?.lane));
+    const g = (await f.get('/api/docs?project=kestrel&part=guarantors')).data;
+    assert.deepEqual(g.proposals.map(c => [c.id, c.row, c.actions]), [['PH-no-stash', 'D-no-stash', ['watch', 'discard']]], 'ONE card, Install on not offered (not a hard stop)');
+    const on = await f.post('/api/guarantor', { project: 'kestrel', id: 'PH-no-stash', from: 'proposed', to: 'on', why: 'now' });
+    assert.equal(on.status, 400); assert.match(on.data.error, /starts in watch/); assert.equal(decs().length, 0, 'refused: no decision');
+    const r = await f.post('/api/guarantor', { project: 'kestrel', id: 'PH-no-stash', from: 'proposed', to: 'watch', why: 'watch it two weeks' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(hookRulesDir(f.pa.project_dir), 'PH-no-stash.json'), 'utf8')).mode, 'watch', 'the rule file, in watch');
+    assert.deepEqual(JSON.parse(fs.readFileSync(regF, 'utf8')).rows[0].guarantor, { kind: 'hook', ids: ['PH-no-stash'] }, 'the row\'s link');
+    assert.deepEqual(decs().map(d => d.data.proposal), [{ id: 'PH-no-stash', row: 'D-no-stash', to: 'watch' }], 'ONE decision');
+    assert.ok(r.data.written.every(x => x.startsWith(f.pa.project_dir.split(path.sep).join('/'))), r.data.written.join(', '));
+    assert.deepEqual(snap(f.pa.root), before, 'nothing in the repo');
+    assert.deepEqual((await f.get('/api/docs?project=kestrel&part=guarantors')).data.proposals, [], 'the card ended');
+    // the register draft: ONE card on Rules, Apply adds its rows to the project's register
+    keepRegisterDraft(f.pa.state, { rows: [{ id: 'D-tests-runner', source: 'CLAUDE.md', side: 'repo', text: 'Run tests through the runner only.', class: 'unchecked', how: 'nothing checks the words' }], prose: {}, dropped: [], sides: {} });
+    assert.equal((await f.get('/api/docs?project=kestrel&part=rules')).data.draft.rows, 1);
+    const ap = await f.post('/api/guarantor', { project: 'kestrel', id: 'register', from: 'drafted', to: 'apply', why: 'the rows read right' });
+    assert.equal(ap.status, 200, JSON.stringify(ap.data)); assert.equal(ap.data.added, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(regF, 'utf8')).rows.map(w => w.id), ['D-no-stash', 'D-tests-runner'], 'rows only added');
+    assert.equal((await f.get('/api/docs?project=kestrel&part=rules')).data.draft, null, 'the card ended');
+    assert.deepEqual(snap(f.pa.root), before, 'still nothing in the repo');
   } finally { await f.done(); }
 });
