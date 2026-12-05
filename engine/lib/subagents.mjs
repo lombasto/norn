@@ -15,7 +15,6 @@ import { findTranscriptA } from './harness/claude.mjs';
 import { speedInit, onSpeed, speedOf } from './speed.mjs';
 
 const KEY = '\u0000team:', ROLL_MS = 10 * 60000;   // ROLL_MS: a live run's rolling window, as speed.mjs measures a run
-const ms = iso => Date.parse(iso ?? '');
 const foldA = async (file, cache) => (await tailA(file, { get: () => cache.get(KEY + file), set: (_f, v) => cache.set(KEY + file, v) }, speedInit, onSpeed))?.c ?? null;
 
 /** the subagents of a main transcript: [{ ...subFacts (agents.mjs), file, mtime: its transcript's last write (ms) | null }] */
@@ -52,6 +51,6 @@ export function teamFold(folds) {
 export async function teamSpeedA(r, { projectsDir, cache = new Map(), now = Date.now() } = {}) {
   const f = r.end?.transcript || r.data?.transcript || await findTranscriptA(projectsDir, r.data?.session_id), main = f ? await foldA(f, cache) : null;
   if (!main) return null;
-  const c = teamFold([main, ...(await subWorkA(f, cache)).map(s => s.speed)]), from = ms(r.created), to = r.state === 'running' ? now : ms(endedAt(r)) || now, all = speedOf(c, { from, to });
+  const c = teamFold([main, ...(await subWorkA(f, cache)).map(s => s.speed)]), from = Date.parse(r.created), to = r.state === 'running' ? now : Date.parse(endedAt(r) ?? '') || now, all = speedOf(c, { from, to });
   return r.state === 'running' ? { ...all, last10: speedOf(c, { from: Math.max(from, now - ROLL_MS), to: now }) } : all;
 }

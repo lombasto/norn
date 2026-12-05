@@ -254,12 +254,12 @@ function attachAgy(node, r, d, end, cache) {
   if (node.tokens === null && Number.isInteger(end.tokens)) { node.tokens = end.tokens; node.tokens_src = 'end'; }
 }
 
-function attachClaude(node, r, d, end, o, cache, now) {
+function attachClaude(node, d, end, o, cache, now) {
   const file = end.transcript || d.transcript || findTranscript(o.projectsDir, d.session_id);
   const t = file ? transcriptInfo(file, cache, { now }) : null;
   if (t) {
     Object.assign(node, { ctx: t.ctx, ctx_peak: t.peak, cacheR: t.cacheR, burn30: t.burn30, acts: t.acts, model: t.model ?? node.model, effort: t.effort ?? node.effort });
-    node.children = subagents(file, cache, { now, live: r.state === 'running' });
+    node.children = subagents(file, cache, { now, live: node.state === 'running' });
   }
   if (d.kind === 'provider') {
     node.burn30 = null; node.billing = d.executor || ''; node.children = node.children.map(c => ({ ...c, burn30: null }));
@@ -294,7 +294,7 @@ export function agentsTree(runs, o = {}) {
     if (fam === 'codex') attachCodex(node, d, end, o, cache);
     else if (fam === 'agy') attachAgy(node, r, d, end, cache);
     else if (fam === 'cli') node.tokens = '-';
-    else attachClaude(node, r, d, end, o, cache, now);
+    else attachClaude(node, d, end, o, cache, now);
     if (d.kind !== 'interactive' && fam !== 'cli') { const v = ctxView(d, o.policy); node.ctx_limit = v.ctx_limit; node.ctx_hard = v.ctx_hard; node.ctx_role = v.ctx_role; }
     if (d.role === 'helper') Object.assign(node, { kind: 'helper', parent: d.parent ?? null, q: d.q ?? null, class: d.class ?? null });
     if (node.tokens === null && end.usage) { node.tokens = sumEndUsage(end.usage); node.tokens_src = 'end'; }

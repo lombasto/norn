@@ -289,6 +289,17 @@ export function alarmWords(g, { test_share = null, ctx = null, moving = false } 
 }
 
 /**
+ * ownSubs(run, work, subs) -> { mine, waiting, live }: the run's own subagents (mine: one that started before the run was left by an
+ * earlier session of the chain and is dead, never counted), the foreground ones a running run waits on (waiting: unfinished, and its
+ * launch call - the main fold's open Agent / Task call - has no result; no id = not waited on) and its unfinished ones (live: the
+ * background ones and the waited-on). A run that is not running has none waiting and none live
+ */
+function ownSubs(run, work, subs) {
+  const on = run.state === 'running', mine = subs.filter(s => !(Date.parse(s.first) < Date.parse(run.created)));
+  const waiting = on ? mine.filter(s => s.foreground && !s.finished && /^(Agent|Task)$/.test(work.open[s.tool_use_id]?.name ?? '')) : [];
+  return { mine, waiting, live: on ? mine.filter(s => !s.finished && (!s.foreground || waiting.includes(s))) : [] };
+}
+/**
  * runProgress(run, { runs, brief, notes, notes_at, mails, work, subs, guard, cpu, ctx, now, stall_min }) -> { line, items, done, total, now, pace, slow, alarms, subagents }.
  * runs = loadState().items; brief / notes = their text | null; notes_at = when the notes file was last written (ms or ISO) | null;
  * mails = the lane's mail records; work = the transcript fold; subs = its subagents [{ id, foreground, finished, tool_use_id, first,
@@ -301,11 +312,7 @@ export function alarmWords(g, { test_share = null, ctx = null, moving = false } 
  */
 export function runProgress(run, { runs = {}, brief = null, notes = null, notes_at = null, mails = [], work = workInit(), subs = [], guard = [], cpu = null, ctx = null, procs = null, pid = null, now = Date.now(), stall_min = STALE_MIN } = {}) {
   const sess = sessionsOf(run, runs), first = sess[0], live = run.state === 'running', waits = NEVER_RAN.includes(run.state);
-  // the run's own subagents: an unfinished one that started before it was left by an earlier session of the chain and is dead. A
-  // foreground one is waited on while its launch call (the main fold's open Agent / Task call) has no result; no id = not waited on
-  const mine = subs.filter(s => !(Date.parse(s.first) < Date.parse(run.created))), works = [work, ...mine.map(s => s.work)];
-  const waiting = live ? mine.filter(s => s.foreground && !s.finished && /^(Agent|Task)$/.test(work.open[s.tool_use_id]?.name ?? '')) : [];
-  const subLive = live ? mine.filter(s => !s.finished && (!s.foreground || waiting.includes(s))) : [], deleg = waiting.length > 0;
+  const { mine, waiting, live: subLive } = ownSubs(run, work, subs), works = [work, ...mine.map(s => s.work)], deleg = waiting.length > 0;
   const subLast = subLive.map(s => s.last).filter(Boolean).sort().at(-1) ?? null;
   // a check-in has no brief Scope: a mail to its lane adds no item
   const plan = briefPlan(brief), added = run.data?.kind === 'checkin' ? [] : mails.filter(m => Date.parse(m.created) >= Date.parse(first.created)).sort((a, b) => num(a.id) - num(b.id));
