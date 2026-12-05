@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fold, readEvents, recordsFile } from './records.mjs';
-import { deliverablesView, rehearsalWord, verdictHold, verdictRow, loadDeliverables } from './deliverables.mjs';
+import { deliverablesView, rehearsalWord, verdictHold, verdictRow, loadDeliverables, afterHold } from './deliverables.mjs';
 import { fwd } from './dlvmerge.mjs';
 import { spawn } from 'node:child_process';
 import { makeGit, globToRe } from './dlvgit.mjs';
@@ -79,7 +79,7 @@ export function mergeQueue({ stateDir, project = {}, now = Date.now(), git = mak
     if (r.pr?.state === 'closed') { held.push({ id: r.id, branch: r.branch, why: `PR #${r.pr.number ?? '?'} closed without a merge: the owner is asked${r.asked ? ` (asked ${r.asked})` : ''}` }); continue; }
     // hand-landing H1b: the controller's verdict at the done tip - a refused tip stays out with or without a lane hold (after a release, after
     // the hold ran out); with policy.merge.review = controller a tip with no accept waits. Its next DONE (a new tip) is judged again
-    const vh = verdictHold(r, cfg.review);
+    const vh = verdictHold(r, cfg.review) ?? afterHold(r);   // work-order W7: a row that lands after DONE work it conflicts with waits for it
     if (vh) { held.push({ id: r.id, branch: r.branch, tip: r.tip, kind: vh.kind, why: vh.why }); continue; }
     // META-CATCH S2: the entry check of a look item's row - a proven DONE (an image newer than its start) and a pass verdict newer than the head
     const lk = looks.length ? rowLookItems(looks, r) : [];
