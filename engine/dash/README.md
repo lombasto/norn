@@ -76,7 +76,14 @@ It is the header's one source: the old `pool` and `running.share` fields are gon
   dropped; "waits for review" and "unknown" are words only. The shapes differ without colour. The ended line under pace reads why it
   ended · reviewed by which refs (or waits for review) · what followed (its run id opens that run); the drawer's Result adds own
   commits, branch, worktree and the facts' age past 20 min. An ended run that is dirty, lost or off main counts under "need a look"
-  and stays listed whatever the window (at most 50, oldest first, then "n more"). Lanes shows the same shapes beside the lane's one line
+  and stays listed whatever the window (at most 50, oldest first, then "n more").
+- Every status a run has (runs-look S1, DIR-a-112): `runShowsOf` is the run's statuses, its primary (running, queued, finished, failed)
+  first and "need a look" after it when it needs one (`lookOf`: a stalled or slow pace, a usage alarm, a dirty / lost / off-main
+  closure). The row's state cell stacks both chips, each state chip counts every run that carries it, and the filter matches any of
+  them. The drawer's Summary opens with "Needs a look": one card per reason - measured, compared with, may be fine, fixes, You can
+  (`progress.mjs` `alarmWords` and `paceLook`, `runs.mjs` `closureLook`). A tool-spam card adds the breakdown its GRD keeps (by tool,
+  the commands, the files read, the largest results by call number) and its stage peers' median tool share; that detail is measured in
+  the tick's guard scan (`guard.mjs`), so a page request never parses a transcript. Lanes shows the same shapes beside the lane's one line
   (lanestate.mjs laneState, joined by the server as the row's `st` and `line`: what the lane is doing, why, and who moves it next), but
   from the state's facts, never from a run's closure: the row's `said` is `st.facts` as it prints them (`{ key, tone, words, track }`), a
   work or delivery fact is a work cell with the mark of its tone (`cells.mjs` `factCell`: green = on main or no commit, blue = on its

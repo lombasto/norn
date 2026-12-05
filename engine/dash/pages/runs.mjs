@@ -5,6 +5,8 @@
 // The drawer has 4 views (owner list 2026-11-23 item 4): Summary (pace or result, the folded checklist), Activity and Feed (the one
 // live section pages/runs-feed.mjs mounts into the slot: the view only hides parts, the stream never reconnects) and Facts. The
 // table's view lives in the URL (index.html: S.runsView, runsViewOf / runsViewQs); the drawer's view is module state (runView).
+// runs-look S1 (DIR-a-112): a run carries every status it has (runShowsOf: "running" and "need a look" both), and the drawer explains
+// each reason it needs a look (lookCard).
 import { esc, fin, dash, int, mTok, fmtMin, fmtTime, runWho, chip, exChip, projTag, homeChip, ctxMeter, pauseAct, speedLine, laneCard, guardOn, guardChip, filterChips, closureCell, aheadCell, plural } from '../cells.mjs';
 import { dodChips, critiqueChip, hoChip, ageBar, ageAxis, fmtShort } from '../widgets.mjs';
 import { LANE_SHOW, prioSelect, prioChip, laneUndoBar } from './lanes.mjs';
@@ -16,7 +18,7 @@ import { closeBtn } from '../norn/assets.mjs';
 const LANES_ALL = LANE_SHOW.map(([k]) => k).join(',');
 export const runLane = n => n.kind === 'checkin' ? 'check-in' : !n.lane ? dash
   : `<a class="lanelink" data-act="rid" data-rid="L:${esc(n.lane)}" href="?project=${encodeURIComponent(n.project ?? '')}&tab=lanes&show=${LANES_ALL}">${esc(n.lane)}</a>${n.stage ? ` · ${esc(n.stage)}` : ''}`;
-// the state chips: a live run that needs a look (stalled, slow or an alarm) is its own chip, out of "running"
+// the state chips: "need a look" is a status beside the primary one - a run that needs a look counts under both (runShowsOf)
 export const RUNS_STATES = [['running', 'running'], ['look', 'need a look'], ['queued', 'queued'], ['finished', 'finished'], ['failed', 'failed']];
 export const RUNS_KINDS = [['worker', 'worker'], ['checkin', 'check-in'], ['helper', 'helper'], ['talk', 'talk']];
 export const RUNS_WINDOWS = [['2h', '2 h'], ['12h', '12 h'], ['24h', '24 h'], ['today', 'all today']];   // the server's RUN_WINDOWS
@@ -231,6 +233,37 @@ function closureKv(n) {
     + kv('branch', c.branch ? `<span class="mono">${esc(branchWords(c.branch))}</span>` : 'none') + kv('worktree', c.worktree ? `<span class="mono">${esc(wtWords(c.worktree))}</span>` : 'none')
     + kv('checked', c.checked_at?.stale ? esc(`checked ${fmtMin(c.checked_at.age_ms / 60000)} ago`) : '');
 }
+// runs-look S1 (DIR-a-112): each reason a run needs a look is one card - what was measured, compared with what, why it may be fine, the
+// fixes and the owner's moves (progress.mjs alarmWords / paceLook; an ended run's closure here); a tool-spam card adds its breakdown, so
+// the owner tells the work from a habit to fix without opening the transcript
+const CLOSURE_LOOK = {
+  dirty: { against: 'its worktree: a run that ends leaves its work committed', fine: 'scratch files (a log, a probe) are harmless; real work there is lost to its lane until it is committed',
+    act: ['open the worktree and commit or drop the files', 'resume its lane: the next run commits them'] },
+  lost: { against: 'its own commits against every branch', fine: 'a rebase or squash may have carried the work under new commits', act: ['find the commit (git reflog) and push a branch', 'drop it if it was a probe'] },
+  'off-main': { against: 'main, and every PR, run and deliverable that could carry it', fine: 'the work may be dropped on purpose, or a probe', act: ['open a PR from its branch (norn merge-land)', 'archive the lane if the work is dropped'] } };
+function closureLook(n) {
+  const c = n.closure, w = CLOSURE_LOOK[c?.state];
+  if (!w || runStateOf(n) === 'running') return null;
+  return { cls: LOOK_WORD[c.state], words: c.state === 'dirty' ? 'it ended with uncommitted work' : c.state === 'lost' ? 'its commits are on no branch' : 'its work is not on main',
+    numbers: [c.words, c.branch ? `branch ${branchWords(c.branch)}` : null].filter(Boolean).join(' · '), against: w.against, fine: w.fine, fixes: [], act: w.act };
+}
+const pctOf = x => (fin(x) ? `${Math.round(x * 100)} %` : dash);
+const tab = (cap, rows) => rows.length ? `<table class="rd-tab small"><caption>${cap}</caption>${rows.map(r => `<tr>${r.join('')}</tr>`).join('')}</table>` : '';
+const td = (v, cls = '') => `<td${cls ? ` class="${cls}"` : ''}>${v}</td>`;
+/** a tool-spam alarm's breakdown (guard.mjs: the GRD's detail): by tool, the commands, the files read, the largest results */
+const spamTables = d => !d ? '' : `<div class="rd-break">${tab('by tool', (d.classes || []).map(x => [td(esc(x.key)), td(esc(plural(x.calls, 'call'))), td(`~${mTok(x.tokens)}`), td(pctOf(x.share))]))}
+  ${tab('commands', (d.commands || []).map(x => [td(esc(x.cmd), 'mono'), td(esc(plural(x.calls, 'call'))), td(`~${mTok(x.tokens)}`), td(pctOf(x.share))]))}
+  ${tab('files read', (d.files || []).map(x => [td(esc(x.file), 'mono'), td(esc(`${plural(x.reads, 'read')} (${x.whole} whole)`)), td(`~${mTok(x.tokens)}`), td(pctOf(x.share))]))}
+  ${tab('largest results', (d.largest || []).map(x => [td(`call ${esc(x.at)}`), td(esc(x.what ? `${x.tool}: ${x.what}` : x.tool), 'mono'), td(`~${mTok(x.tokens)}`)]))}</div>`;
+const LOOK_TONE = { runaway: 'bad', stalled: 'bad', 'lost work': 'bad', 'work off main': 'bad' };
+function lookCard(a, now) {
+  const kv = (k, v) => v ? `<span class="mute">${k}</span><span>${v}</span>` : '', at = Date.parse(a.at ?? '');
+  return `<div class="rd-alarm" role="alert">${chip(a.ruled ? 'idle' : LOOK_TONE[a.cls] ?? 'warn', a.cls)} <b>${esc(a.words)}</b>
+    <div class="kv small rd-why">${kv('measured', esc(a.numbers ?? ''))}${kv('compared with', esc(a.against ?? ''))}${kv('may be fine', esc(a.fine ?? ''))}
+    ${kv('fixes', (a.fixes || []).length ? `<ul class="rd-fixes">${a.fixes.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '')}</div>
+    ${a.cls === 'tool-spam' ? spamTables(a.detail) : ''}${Number.isFinite(at) ? `<div class="small mute">measured when raised, ${esc(fmtMin(Math.max(0, now - at) / 60000))} ago</div>` : ''}
+    <div class="small">${a.ruled ? `${esc(a.ruled)}. ` : ''}You can: ${esc((a.act || []).join(' / '))}</div></div><!--/look-->`;
+}
 function runDoc(n, d, ctx) {
   const v = viewOf(n.id), sec = v.view === 'activity' || v.view === 'feed' ? 'live' : v.view, now = ctx.now, s = runStateOf(n), live = s === 'running', g = n.progress, p = g?.pace, at = `data-project="${esc(n.project)}" data-run="${esc(n.id)}"`;
   const follow = n.handoff?.run && n.handoff.run !== n.id ? `<button data-act="run-open" data-run="${esc(n.handoff.run)}">Follow ${esc(n.handoff.run)}</button>` : '';
@@ -240,7 +273,7 @@ function runDoc(n, d, ctx) {
     `<button class="ghost" data-act="run-link" data-run="${esc(n.id)}">Copy link</button>`].filter(Boolean).join('');
   const head = `<header class="rd-head"><div class="rd-title"><h2>${projTag(ctx, n.project)}${who(n)}</h2>${stateChip(n)}${live ? paceChip(n) : ''}${homeChip(n)}${n.dod_ready || n.dod ? dodChips(n.dod_ready, n.dod) : ''}${critiqueChip(n.critique)}${guardChips(n, d)}<span class="spacer"></span>${CLOSE}</div>
     ${viewBar(v.view)}<div class="small rd-sub">${laneCard(n.lane_card, runLane(n))} · ${exChip(n.executor, n.model, n.effort)}${n.agent ? ` · <span class="mono">${esc(n.agent)}</span>` : ''}</div><div class="rd-acts">${acts}</div></header>`;
-  const alarms = (g?.alarms || []).map(a => `<div class="rd-alarm" role="alert">${chip(a.cls === 'runaway' ? 'bad' : 'warn', a.cls)} <b>${esc(a.words)}</b><div class="small mute">${esc(a.numbers ?? '')}</div><div class="small">${a.ruled ? `${esc(a.ruled)}. ` : ''}You can: ${esc((a.act || []).join(' / '))}</div></div>`).join('');
+  const alarms = [live ? g?.look : null, ...(g?.alarms || []), closureLook(n)].filter(Boolean).map(a => lookCard(a, now)).join('');
   // C's session beads: one per session of the stage, the hand-offs between them; the last one is this session
   const beads = fin(p?.sessions) && p.sessions > 0 ? `<span class="beads" role="img" aria-label="${esc(`session ${p.sessions}${p.handoffs ? `, ${p.handoffs} hand-off${p.handoffs === 1 ? '' : 's'}` : ''}`)}">${Array.from({ length: Math.min(8, p.sessions) }, (_, i) => `<i${i === Math.min(8, p.sessions) - 1 ? ' class="now"' : ''}></i>`).join('')}</span><span class="small mute">session ${p.sessions}</span>` : '';
   // its subagents, counted, and the way into their feeds: the drawer's Feed view, whose subagent bar switches the stream (runs-feed.mjs)
@@ -266,7 +299,7 @@ function runDoc(n, d, ctx) {
     .filter(([, v]) => v != null).map(([k, v]) => `<span class="mute">${k}</span><span>${v}</span>`).join('');
   const feed = feedable(n) ? `<section id="run-feed-slot" ${at} data-kind="${esc(v.kind)}" data-seed="${v.seq}"></section>` : '<p class="small mute">No live feed for this run.</p>';
   return `<article class="rdoc drawer" id="run-doc" data-run="${esc(n.id)}" data-project="${esc(n.project ?? '')}" data-view="${v.view}" aria-label="${esc(n.id)}">${head}
-    ${viewSec('summary', sec === 'summary', `${alarms ? `<section class="rd-sec rd-alarms">${alarms}</section>` : ''}${paceBand}${result}${list}`)}
+    ${viewSec('summary', sec === 'summary', `${alarms ? `<section class="rd-sec rd-alarms"><h3>Needs a look</h3>${alarms}</section>` : ''}${paceBand}${result}${list}`)}
     ${viewSec('live', sec === 'live', feed)}${viewSec('facts', sec === 'facts', `<section class="rd-sec"><h3>Facts</h3><div class="kv small rd-facts">${facts}</div></section>`)}</article>`;
 }
 // a run the URL names that the tree does not hold: it ended outside the window, or the ended runs are still loading

@@ -278,11 +278,11 @@ function spamAgainst(d) {
 }
 /**
  * alarmWords(chip, { test_share, ctx, moving, stall_min }) -> { cls, words, numbers, against, fine, fixes, act: [the owner's moves, the suggested one
- * first], ruled, detail }. chip: guardChips' { id, cls, why, state, action, detail? }; the numbers come from the alarm's detail, else its why.
+ * first], ruled, detail, at (when it was raised) }. chip: guardChips' { id, cls, why, state, action, at?, detail? }; the numbers come from the alarm's detail, else its why.
  */
 export function alarmWords(g, { test_share = null, ctx = null, moving = false, stall_min = STALE_MIN } = {}) {
   const why = String(g.why ?? ''), d = g.detail ?? null, ratio = d?.ratio ?? g.ratio ?? Number(why.match(/= ([\d.]+)x the median/)?.[1] ?? NaN);
-  const ruled = g.action ? `ruled: ${ACT[g.action] ?? g.action}` : null, base = { cls: g.cls, ruled, detail: d, fixes: [] };
+  const ruled = g.action ? `ruled: ${ACT[g.action] ?? g.action}` : null, base = { cls: g.cls, ruled, detail: d, fixes: [], at: g.at ?? null };
   if (g.cls === 'runaway') {
     const med = why.match(/the median ([\d.]+[kM]) of (\d+) peers/), cr = why.match(/^([\d.]+[kM]) cache reads/), p = d?.peers, c = d?.ctx ?? ctx;
     const cause = test_share !== null && test_share >= 0.4 ? ' - most of it re-reading a long context while waiting on tests'
