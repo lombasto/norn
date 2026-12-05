@@ -23,7 +23,7 @@ import { writeDash, clearDash, dashRestart, DashError } from '../../lib/dashlive
 import { remoteSetup, remoteOff } from '../../lib/remote.mjs';
 import { liveFile, readLive } from '../../lib/liveusage.mjs';
 import { deliverableConfig, loadDeliverables } from '../../lib/deliverables.mjs';
-import { redPrLanes } from '../../lib/prcache.mjs';
+import { fixFacts } from '../../lib/prcache.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
 import { shot, parseShotArgs, ShotError, SHOT_USAGE } from '../../lib/shot.mjs';
 import { fail } from '../../lib/clierr.mjs';
@@ -245,7 +245,7 @@ export function s5Cmd(argv, env, out, err) {
       rows: branchesView({ facts, items: st0.items, dlvs, project: project?.name ?? null, home: homeOf(state)?.id ?? null }).rows };
     const clo = Object.fromEntries(items.filter(i => !i.home).map(i => [i.id, runClosure(i, cctx)]));
     if (flags.json) out(JSON.stringify(items.map(({ history: _history, ...i }) => ({ ...i, outcome: i.end?.outcome ?? null, closure: clo[i.id] ?? null })), null, 1));
-    const pos1 = Object.fromEntries(queueOf(items.filter(i => !i.home), {}, redPrLanes(state)).map(q => [q.id, q]));
+    const pos1 = Object.fromEntries(queueOf(items.filter(i => !i.home), {}, fixFacts(state)).map(q => [q.id, q]));
     const col3 = i => pos1[i.id] ? `#${pos1[i.id].position} not_before ${pos1[i.id].not_before ?? '-'}` : i.end?.outcome ?? '-';
     if (!flags.json) for (const i of items) out(`${i.id}  ${i.state}  ${col3(i)}  ${clo[i.id]?.state ?? '-'}  ${i.data.lane ?? '-'}  ${i.data.executor ?? i.data.kind}  ${i.data.notes ?? i.data.final ?? ''}${i.home ? `  on ${i.home}` : ''}`);
     return 0;

@@ -13,6 +13,8 @@
 // S3: the outcome (closeCause, realOf), the demotion of an automatic class, the replay's pairs and the report (tick.mjs and norn.mjs gather their facts).
 // work-order W2: no rings - the land-first wait follows one landing order (lanes by when their DONE work was done), a landing run waits
 // only on a proven conflict, and ringsOf finds the cycles left in the holds the walk wrote (runs.mjs releases the first run of one: `ring`).
+// work-order W6: an intent that fixes a red main (fixes_main, usageguard.mjs fixesMain) is ahead of every other: it is never held for
+// shared files or land-first, and a start or queued run whose territory meets it waits for it (a `main` hold, no clock: main green ends it).
 import { globsIntersect, inScope } from './ready.mjs';
 import { follow, successorOf } from './after.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
@@ -78,8 +80,8 @@ const RANK = { running: 0, unlanded: 0, remote: 0, upstream: 0, queued: 1, new: 
  *  (two runs queued in the same ms: a re-queue's new id must not cost its family its place) */
 const runNo = x => Number(String(x.family?.[0] ?? x.run ?? '').match(/(\d+)$/)?.[1] ?? Infinity);
 const placed = (a, b) => Number.isFinite(a.place) && Number.isFinite(b.place);
-export const ahead = (a, b) => RANK[a.state] < RANK[b.state] || (a.state === 'queued' && b.state === 'queued'
-  && (placed(a, b) ? a.place < b.place : a.since < b.since || (a.since === b.since && runNo(a) < runNo(b))));
+export const ahead = (a, b) => (!!a.fixes_main !== !!b.fixes_main ? !!a.fixes_main : RANK[a.state] < RANK[b.state] || (a.state === 'queued' && b.state === 'queued'
+  && (placed(a, b) ? a.place < b.place : a.since < b.since || (a.since === b.since && runNo(a) < runNo(b)))));
 /** the key of one intent among a home's (work-order W1: one per run): its run, a DONE deliverable's id, a start's lane */
 export const intentKey = x => (x.state === 'unlanded' ? x.dlv ?? x.run : x.run) ?? `lane:${x.lane}`;
 /** the intent a hit names (its other side) */
@@ -158,7 +160,7 @@ export const partBy = (rulings, a, b) => { const p = rulings?.[pairKey(a, b)]?.p
  *  only costs the run the whole land_wait_min (COL-1219: 45 min each); a refusal at an older tip is none (the branch moved, it may land) */
 const landWait = (h, me, o, P, now, others) => {
   const min = Number(P.auto.land_wait_min) || 0;
-  return min > 0 && h.verdict === 'warn' && (me.role === 'landing' ? h.grade === 'conflict' : LAND_GRADES.includes(h.grade)) && o.state === 'unlanded' && o.dlv && !o.wont_land
+  return min > 0 && !me.fixes_main && h.verdict === 'warn' && (me.role === 'landing' ? h.grade === 'conflict' : LAND_GRADES.includes(h.grade)) && o.state === 'unlanded' && o.dlv && !o.wont_land
     && ['new', 'queued'].includes(me.state) && landsBefore(o, doneOf(others, me.lane)) && now - me.since < min * 6e4 ? { until: me.since + min * 6e4, min, dlv: o.dlv } : null;
 };
 // work-order W2 (COL-b-353 / 354: two resolve runs each held 17-19 min on the other's deliverable; 15 such pairs in a week). Each lane's
@@ -171,6 +173,8 @@ const idTail = id => Number(String(id ?? '').match(/(\d+)$/)?.[1] ?? Infinity);
 const doneOf = (xs, lane) => xs.filter(x => x && x.lane === lane && x.state === 'unlanded').sort((a, b) => a.since - b.since || idTail(a.dlv) - idTail(b.dlv))[0] ?? null;
 /** unlanded intent o lands before the lane whose first DONE work is mine (null: that lane has none, so o is ahead) */
 export const landsBefore = (o, mine) => !mine || o.since < mine.since || (o.since === mine.since && idTail(o.dlv) < idTail(mine.dlv));
+/** work-order W6: a start or queued run whose territory meets work that fixes a red main waits for it, whatever policy.collide.kinds says */
+const mainFirst = (me, o) => !!o.fixes_main && !me.fixes_main && ['new', 'queued'].includes(me.state);
 /**
  * collisions(me, others, ctx = { policy, tracked: [paths] | null, items: { RM-n: { stages } }, rulings, rings, conflicts, now }) -> [{ kind, grade, other,
  * verdict, why, files, after, land, pick: recommend() }] - the hits for intent `me`; a pair of one lane never collides (one writer per lane is runs.mjs's).
@@ -182,13 +186,13 @@ export function collisions(me, others, ctx = {}) {
   for (const o of others) {
     if (!o || o.lane === me.lane) continue;
     const add = h => { if (h.verdict === 'off' || allowedBy(ctx.rulings, me.lane, o.lane, h.kind)) return; const w = waitedBy(ctx.rulings, me, o.lane, h.kind);
-      const x = w ? { ...h, verdict: 'hold', ruled: w } : h, ring = x.verdict === 'hold' ? ringOf(ctx.rings, me, o.lane) : null, { land: _l, ruled: _r, ...free } = x;   // a ring release: the hold is a warn
+      const x = w ? { ...h, verdict: 'hold', ruled: w } : h, ring = x.verdict === 'hold' ? ringOf(ctx.rings, me, o.lane) : null, { land: _l, ruled: _r, main: _m, ...free } = x;   // a ring release: the hold is a warn
       out.push({ ...(ring ? { ...free, verdict: 'warn', ring } : x), why: bound(h.why), other: o.lane, other_run: o.run ?? null, other_stage: o.stage ?? null, other_key: intentKey(o), pick: recommend(h, me, o, ctx.policy) }); };
     const items = exempt.item(me) || exempt.item(o) || me.part_of === o.lane || o.part_of === me.lane || partBy(ctx.rulings, me.lane, o.lane) ? [] : (me.items || []).filter(i => (o.items || []).includes(i));
     if (items.length) add({ kind: 'item', grade: null, verdict: loud('item', o), items, why: `${few(items)}: lane ${o.lane} holds it (${held(o)}); this run is not a declared part` });
     const t = territory(me, o, P, ctx.tracked, ctx.conflicts);
     if (t) { const h = { kind: 'territory', ...t, verdict: loud(t.grade === 'exclusive' ? 'exclusive' : 'territory', o) }, land = landWait(h, me, o, P, ctx.now ?? Date.now(), others);
-      add(land ? { ...h, verdict: 'hold', land } : h); }
+      add(mainFirst(me, o) ? { ...h, verdict: 'hold', main: o.run ?? o.dlv ?? `lane ${o.lane}` } : land ? { ...h, verdict: 'hold', land } : h); }
     for (const r of order(me, o, ctx.items)) add({ kind: 'order', ...r, verdict: loud(r.grade === 'named' ? 'order_named' : 'order', o) });
   }
   return out;
@@ -288,10 +292,11 @@ export const caseKey = (h, me) => `${h.kind}${h.grade ? '/' + h.grade : ''}:${h.
 /** the hits that hold a run: verdict hold, from an automatic reaction policy.collide.auto has on (exclusive: hold_exclusive, order: order_after) */
 export function holdsOf(hits, policy) {
   const A = pol(policy).auto;
-  return hits.filter(h => h.verdict === 'hold' && (h.land || h.ruled ? true : h.kind === 'territory' ? A.hold_exclusive : h.kind === 'order' ? A.order_after : true));
+  return hits.filter(h => h.verdict === 'hold' && (h.land || h.ruled || h.main ? true : h.kind === 'territory' ? A.hold_exclusive : h.kind === 'order' ? A.order_after : true));
 }
 /** the term the fill walk shows for one hold: the derived condition for order (SPEC 4A.1: after (auto)), the holder for the rest */
 export const holdTerm = h => (h.kind === 'order' && h.after ? `after (auto): ${h.after} - ${h.why}`
+  : h.main ? `collide: territory (${h.grade}) main first: waits for the main fix ${h.main} of lane ${h.other}${h.col ? ` (${h.col})` : ''}`
   : h.land ? `collide: territory (${h.grade}) land-first: waits up to ${h.land.min} min for ${h.land.dlv} of lane ${h.other}${h.col ? ` (${h.col})` : ''}` : `collide: ${h.kind}${h.grade ? ` (${h.grade})` : ''}${h.col ? ` (${h.col})` : ''} - waits for lane ${h.other}${h.ruled ? ` (a wait, ${h.ruled})` : ''}`);
 /**
  * work-order W2: the rings among the waits of a home's queue -> { release: [{ run, holders: [lanes], cycle: [lanes] }], ruling: [{ run, cycle }] }.

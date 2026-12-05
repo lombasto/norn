@@ -116,6 +116,8 @@ function laneWords(t, { name }) {
     clears: `by itself when ${m[2]} ends`, fix: 'wait, or unpin the dwarf: norn crew unpin <id>', extra: { command: 'norn crew unpin <id>' } });
   if (t.startsWith('crew store ')) return W('dwarf', 'held: the crew store is unreadable', { reason: t, fix: 'repair or move the crew store file: no worker run starts without a dwarf' });
   if ((m = t.match(/^claim: (.*) \(held by (.+)\)$/))) return W('claim', `waits for the home ${m[2]}: it has claimed this work (${m[1]})`, { clears: `by itself when ${m[2]} ends or releases its claim` });
+  if ((m = t.match(/^collide: territory \(([^)]*)\) main first: waits for the main fix (\S+) of lane (\S+)/)))
+    return W('collide', `waits for lane ${m[3]}'s fix of main (${m[2]}) first: it changes the same files`, { clears: 'by itself when main is green again', extra: { run: m[2] } });
   if ((m = t.match(/^collide: territory \(([^)]*)\) land-first: waits up to (\d+) min for (\S+) of lane (\S+)/)))
     return W('collide', `waits up to ${m[2]} min for lane ${m[4]} to land ${m[3]} first (its files overlap)`, { clears: 'by itself when it lands or the wait runs out' });
   if ((m = t.match(/^collide: (\w+)(?: \(([^)]*)\))*.* - waits for lane (\S+?)(?: \(a wait, (.*)\))?$/)))
@@ -169,3 +171,5 @@ export function firstReason(row, ctx = {}) {
 }
 // pr-fix-first S1: why a queued run of a lane whose open PR is red goes before new work (runs.mjs queueOf pr_fix: { number, url })
 export const prFixWords = pr => `fixes PR #${pr?.number ?? '?'} (red): goes before new work`;
+// work-order W6: the mark of a queued run that fixes a red main (runs.mjs queueOf main_fix): it goes before every other run
+export const MAIN_FIX_WORDS = 'fixes main';

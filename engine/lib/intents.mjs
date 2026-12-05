@@ -12,6 +12,8 @@ import { boundedSync } from './bounded.mjs';
 import { parseReady } from './ready.mjs';
 import { readScope, ahead, caseKey, pairKey, foldLine } from './collide.mjs';
 import { wontLand } from './dlvmerge.mjs';
+import { fixesMain } from './usageguard.mjs';
+import { mainRed } from './prcache.mjs';
 import { gitOut, gitDirs, shaOf, mergeBase, diffNames, countOf, isAncestorOf, worktreeFacts, lines, memo } from './gitfacts.mjs';
 
 const have = p => !!p && fs.existsSync(p);
@@ -173,7 +175,9 @@ export function gatherIntents({ state, repo, main = 'main', remote = 'origin', n
     if (g?.commits) out.push({ ...intentOf(r, 'unlanded'), ...g, since: endOf(r) });
   }
   if (ref) stackPairs(repo, out, ref);
-  return { intents: out, runs, dlvs, ref, tracked: ref && tracked ? lines(gitOut(repo, ['ls-files'])) : null, itemEvents: ev, places };
+  const red = mainRed(state);   // work-order W6: the fix lane's work while main is red is ahead of every intent (collide.mjs ahead)
+  for (const x of out) if (fixesMain(x, { main: red })) x.fixes_main = true;
+  return { intents: out, runs, dlvs, ref, tracked: ref && tracked ? lines(gitOut(repo, ['ls-files'])) : null, itemEvents: ev, places, red };
 }
 
 /** the intent of a run that would start now: lane L, brief F (its worktree = the one given, else the lane's newest run's, when it is still
@@ -187,6 +191,7 @@ export function briefIntent({ lane, brief, item = null, stage = null, role = nul
   const me = { lane, run, stage, state, since: q ? queuedSince(g.runs, q) : since, family: q ? familyOf(g.runs, q) : run ? [run] : [], ...(q && g.places?.has(run) ? { place: g.places.get(run) } : {}), role: roleOf(d), items: [...new Set([...laneItems(g.itemEvents, [`lane:${lane}`, ...(home ? [`lane:${home}/${lane}`] : [])]), ...b.items, ...(item ? [item] : [])])],
     part_of, scope: b.scope, scope_why: b.why, exclusive: b.exclusive, touched: t?.touched || [], commits: t?.commits || 0, branch: t?.branch ?? null, tip: t?.tip ?? null,
     dlv: null, stacked_on: [], names: b.names, tests: b.tests, done: b.done, brief: brief ? path.resolve(brief) : null };
+  if (fixesMain({ lane, kind, role: me.role, critique }, { main: g.red })) me.fixes_main = true;
   if (g.ref && me.tip) stackPairs(repo, [me, ...g.intents.filter(x => x.lane !== lane).map(x => ({ ...x, stacked_on: [] }))], g.ref);   // copies: only me's facts change
   return me;
 }
