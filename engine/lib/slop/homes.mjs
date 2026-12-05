@@ -153,12 +153,14 @@ export function recommend({ rules = [], rows = [], checks = [], folders = {}, ru
 export const homesOfView = (v, o = {}) => ({ rules: v?.rules?.rules || [], rows: v?.rows || [], checks: v?.findings || [], folders: v?.rules?.folders || {}, ...o });
 
 const at = p => (p?.file ? `\`${fwd(p.file).split('/').slice(-2).join('/')}${p.line ? ':' + p.line : ''}\`` : p?.record ?? '');
-/** recommend's result -> the daily report's lines (inside its "Rule register" section): each finding by its s.5 name, the tokens per home, what is not measured */
+/** recommend's result (+ at: the view's time) | null (no kept view) | { error } -> the daily report's lines (inside its "Rule register"
+ *  section): each finding by its s.5 name, the tokens per home, what is not measured */
 export function renderHomes(h) {
   if (!h) return ['### Recommendations: not measured (no kept instructions view: the dashboard\'s scan writes it)', ''];
+  if (h.error) return [`### Recommendations: ${h.error}`, ''];
   const tiers = { session: 'every run', 'on-read': 'nested', 'on-demand': 'on demand' }, sum = {};
   for (const c of Object.values(h.costs)) if (tiers[c.load]) { const s = sum[c.load] ??= { n: 0, t: 0, open: false }; s.n++; if (c.per_run === null) s.open = true; else s.t += c.per_run; }
-  const L = [`### Recommendations: ${h.findings.length}`, '', ...h.findings.map(a => `- ${a.home}: ${a.why.slice(0, 200)} -> ${a.fix.action} ${at(a.places[0])}`.trimEnd())];
+  const L = [`### Recommendations: ${h.findings.length}${h.at ? ` (the scan of ${h.at})` : ''}`, '', ...h.findings.map(a => `- ${a.home}: ${a.why.slice(0, 200)} -> ${a.fix.action} ${at(a.places[0])}`.trimEnd())];
   L.push('', `Rule tokens per run: ${Object.entries(tiers).map(([k, w]) => `${w} ${!sum[k] ? 0 : sum[k].open ? 'not measured' : sum[k].t} (${sum[k]?.n ?? 0} rules)`).join('; ')}.`);
   if (h.unmeasured.length) L.push(`Not measured: ${h.unmeasured.join(', ')} (no record to read: the per-run record or the guarantor's watch numbers).`);
   return [...L, ''];
