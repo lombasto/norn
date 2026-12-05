@@ -12,6 +12,7 @@ import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { parseAfter, makeEval, evalAll } from '../engine/lib/after.mjs';
+import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -94,6 +95,26 @@ test('Sappers RUN-1202 / RUN-1211 as home a found it: Y DONE, its DLV with no me
   git(g.r, 'checkout', '-q', 'main'); git(g.r, 'merge', '-q', '--ff-only', 'norn/trees'); git(g.r, 'branch', '-q', '-D', 'norn/trees', 'norn/x', 'norn/other');
   assert.deepEqual(d.ev(x), { met: true, gone: null }, 'its tip is on main by ancestry, however it got there');
   assert.deepEqual(afterTerms(d.row(dep)), []);
+});
+
+// after-memo S1: one slow git on a loaded machine (a timeout: no exit code) once read as "not merged" and was memoized until main moved
+test('a landing check whose git call fails is not memoized: the next evaluation asks again and sees merged', () => {
+  const d = sandbox(), g = repo(d);
+  const head = g.branch('feat/x', [['x.txt']]);
+  const { q: x } = d.filled({ lane: 'x', stage: 'S1' }, { head });
+  g.land('feat/x');
+  let down = true;
+  const gitx = makeGit((cwd, a, env, input) => {
+    if (down) throw Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    const r = spawnSync('git', ['-C', cwd, ...a], { encoding: 'utf8', windowsHide: true, input, ...(env ? { env: { ...process.env, ...env } } : {}) });
+    if (r.status !== 0) throw Object.assign(new Error(`git ${a[0]} exited ${r.status}`), { status: r.status, stdout: r.stdout });
+    return r.stdout;
+  });
+  gitx.real = true;   // the live git's path: its answers go through the memo (<common>/norn-memo.json)
+  const ev = () => makeEval(d.state, { git: gitx })({ kind: 'run', id: x, state: 'merged' });
+  assert.deepEqual(ev(), { met: false, gone: null }, 'git timed out: not known yet - not met, not gone');
+  down = false;
+  assert.deepEqual(ev(), { met: true, gone: null }, 'asked again (main did not move): merged');
 });
 
 test('RUN-1091 shape: X filled as Y, Y ended HANDOFF, continued as Z (resume.next): waits while Z runs, met once Z\'s work lands', () => {
