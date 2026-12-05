@@ -3,13 +3,18 @@
 // create / done / pr / merged / revert / drop / supersede), a branches.json in the scan's shape, a NOTES.md with a set mtime, a brief
 // with a checklist, the fill walk's row, a PAUSED file, roadmap stages, the Inbox needs, another home's copies - on an mkTmp state dir. Hand-built input per reader is what let five
 // fixes each pass their own test while the row stayed wrong; here every reader (the new one and today's) reads the same lane.
-// laneFixture(build) -> { state, ids, world }: build(b) calls the b.* writers below; world is the laneWorld shape of PLAN 2.1, with what
-// no file holds (the PR rows, the fill walk, the Inbox needs, live evidence) as the test set it; lanestate.mjs laneWorld(state) reads
-// the same files back (the records, the deliverables, branches.json, PAUSED).
+// laneFixture(build) -> { state, ids, world, policy, roadItems }: build(b) calls the b.* writers below; world is the laneWorld shape of
+// PLAN 2.1, with what no file holds (the fill walk, the Inbox needs, live evidence: CPU or output, a session's talk) as the test set it;
+// lanestate.mjs laneWorld(state) reads the same files back (the records, the deliverables, GitHub's PR answers as the tick stores them
+// in deliverables-pr.json, branches.json, the heartbeat files, PAUSED). policy = the project's policy the lane rules come from;
+// roadItems = the derived roadmap items a STATUS.md caller hands in (status.mjs roadItems), null when not read.
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, loadState } from '../../engine/lib/records.mjs';
-import { loadDeliverables } from '../../engine/lib/deliverables.mjs';
+import { loadDeliverables, prRows } from '../../engine/lib/deliverables.mjs';
+import { lanePolicy } from '../../engine/lib/lifecycle.mjs';
+import { prFile } from '../../engine/lib/prcache.mjs';
+import { hbPath } from '../../engine/lib/runs.mjs';
 import { parsePause } from '../../engine/lib/pausemode.mjs';
 import { mkTmp } from './tmp.mjs';
 
@@ -32,8 +37,9 @@ export function laneFixture(build, { home = 'b' } = {}) {
   const rec = (ev, h, run = undefined) => record(state, ev, { views: false, now: () => new Date(NOW + h * H), ...(run ? { run } : {}) });
   const run = (ev, id, data, h, by = 'launcher') => rec({ kind: 'run', ev, ...(id ? { id } : {}), by, data }, h);
   const dlvEv = (ev, id, data, h, by = 'launcher') => rec({ kind: 'deliverable', ev, id, by, data }, h);
-  const w = { dlv_rows: { at: iso(0), rows: {} }, git: null, queue: { at: iso(0), rows: {} }, pause: null, roadmap: {}, needs: {}, live: {}, notes: {}, briefs: {}, away: {} };
+  const w = { git: null, queue: { at: iso(0), rows: {} }, pause: null, roadmap: {}, needs: {}, live: {}, notes: {}, briefs: {}, away: {} };
   // resume_of = the run whose hand-off (or round) this one continues: the pace's sessions and the run chain's links read it
+  let policy = {}, prs = {};
   const runData = (lane, o) => ({ kind: 'worker', ...WHO, lane, ...(o.stage === null ? {} : { stage: o.stage ?? 'S1' }), worktree: o.worktree ?? `wt/${lane}`, ...(o.brief ? { brief: o.brief } : {}), ...(o.resume_of ? { resume_of: o.resume_of } : {}), ...(o.data || {}) });
   const b = {
     state, ids,
@@ -80,9 +86,14 @@ export function laneFixture(build, { home = 'b' } = {}) {
     dropDlv: (d, why, h = -3) => dlvEv('drop', d, { why }, h, 'checkin'),
     supersede: (d, by, why, h = -3) => dlvEv('supersede', d, { by, why }, h, 'controller'),
     revert: (d, commit, h = -3) => dlvEv('revert', d, { how: 'git', commit }, h, 'checkin'),
-    /** the PR state GitHub answered for a deliverable (null rows = not read yet) */
-    prRow: (d, row) => { w.dlv_rows.rows[d] = row; },
-    noPrRows: () => { w.dlv_rows = null; },
+    /** GitHub's answer for the deliverable's last PR, written as the tick's ask stores it (deliverables.mjs latchMerged: deliverables-pr.json
+     *  by URL), answered at h; the world's rows are read back from it (prRows). A PR with no answer is not read */
+    prRow: (d, { state: said = 'open', auto = false, approved = false }, h = -0.25) => {
+      const url = loadDeliverables(state)[d].history.findLast(x => x.ev === 'pr').data.url;
+      prs[url] = { at: iso(h), state: { merged: 'MERGED', closed: 'CLOSED' }[said] ?? 'OPEN', merged_at: null, merge_commit: null, review: approved ? 'APPROVED' : null, closed_at: null, draft: false, auto, head: null, merge_state: null, checks: null };
+      fs.writeFileSync(prFile(b.state), JSON.stringify(prs)); },
+    /** the project's policy (its lane rules: idle_lanes.hours, done_lanes.archive_days) */
+    policy: p => { policy = p; },
     /** branches.json in the scan's shape (branches.mjs scanRuns: own, on_main none | yes | no | gone | unknown, how, took, reachable; a
      *  worktree row { path, dirty, files: the first names of its uncommitted files }) */
     git: (h, runs, { worktrees = [], branches = [] } = {}) => {
@@ -99,9 +110,13 @@ export function laneFixture(build, { home = 'b' } = {}) {
     pause: (by, why = null) => { const f = path.join(state, 'PAUSED'); fs.writeFileSync(f, JSON.stringify({ mode: 'queue', by, why, at: iso(-1) })); w.pause = parsePause(fs.readFileSync(f, 'utf8'), f); },
     /** the roadmap's stages left for a lane ([] = none left), in roadmapLeft's shape; null for the whole map = not read */
     stages: (lane, left, item = null) => { if (w.roadmap) w.roadmap[lane] = left.map(stage => ({ item, stage })); },
-    noRoadmap: () => { w.roadmap = null; },
+    /** a roadmap whose items are derived through git and were not: the state dir holds a roadmap item (laneWorld cannot derive what is left), and no caller hands its items in */
+    noRoadmap: () => { w.roadmap = null; rec({ kind: 'item', ev: 'create', by: 'controller', data: { title: 'a theme', kind: 'theme' } }, -48); },
     needs: (lane, ids2) => { w.needs[lane] = ids2; },
-    live: (r, o) => { w.live[r] = o; },
+    /** a running run's heartbeat: its .hb file, touched hb_age_ms before NOW as the run's beat writes it, and the sweep's evidence (late) and
+     *  a resume's talk, which no file holds */
+    live: (r, o) => { w.live[r] = o; const f = hbPath(state, r); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, '');
+      if (o.hb_age_ms != null) fs.utimesSync(f, new Date(NOW - o.hb_age_ms), new Date(NOW - o.hb_age_ms)); },
   };
   build(b);
   const st = loadState(state), away = [];
@@ -110,5 +125,8 @@ export function laneFixture(build, { home = 'b' } = {}) {
     for (const l of there) if (l.kind === 'lane') away.push({ ...l, id: `L:${h2}/${l.data.name}` });
     w.away[h2] = { runs: there.filter(i => i.kind === 'run').map(copy), dlvs: Object.values(loadDeliverables(s2)).map(copy) };
   }
-  return { state, ids, homes, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs: loadDeliverables(state), ...w, paths: null, probe: null, holds: {}, conflicts: {} } };
+  // the roadmap's lanes as items a STATUS.md caller derives (roadItems): one item per stage left, linked to its lane (roadmapLeft reads them back)
+  const roadItems = w.roadmap && Object.entries(w.roadmap).flatMap(([l, left]) => left.map((x, i) => ({ id: x.item ?? `RM-${l}-${i}`, links: [`lane:${l}`], status: 'building', stages: [{ key: x.stage, state: 'planned' }] })));
+  const dlvs = loadDeliverables(state);
+  return { state, ids, homes, policy, roadItems, world: { now: NOW, home: { id: home, bare_home: null }, items: { ...st.items, ...Object.fromEntries(away.map(l => [l.id, l])) }, dlvs, dlv_rows: { rows: prRows(state, dlvs) }, ...w, policy: lanePolicy(policy), paths: null, probe: null, holds: {}, conflicts: {} } };
 }

@@ -147,6 +147,5 @@ test('lanes-speed: laneDriver, laneType and laneBriefFiles give the same with on
     assert.deepEqual(laneType(n, { ...o, ix }), laneType(n, o), n);
     assert.deepEqual(laneBriefFiles(n, items, p.briefsDir, ix), laneBriefFiles(n, items, p.briefsDir), n);
   }
-  assert.equal(laneType('lane-purpose', { ...o, ix }).now, 'MERGE');
   assert.deepEqual(laneBriefFiles('lane-purpose', items, null, ix)[0], `${B}helper.md`, 'purpose keeps the helpers');
 });

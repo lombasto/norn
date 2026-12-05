@@ -32,7 +32,7 @@ import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { laneFixture, NOW, H, iso } from './helpers/lane-fixture.mjs';
 import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, stateLine, tickArchives, archiveHeld } from '../engine/lib/lanestate.mjs';
-import { tickLanes, lanePolicy } from '../engine/lib/lifecycle.mjs';
+import { tickLanes } from '../engine/lib/lifecycle.mjs';
 import { claimFree } from '../engine/lib/tick.mjs';
 import { controllerTodo, todoLanes } from '../engine/lib/mcp.mjs';
 import { copyFile, loadState, laneName, record } from '../engine/lib/records.mjs';
@@ -69,9 +69,9 @@ function doneByNorn(b, lane, { brief, items, notes, notes_h, stage = 'S1', h = -
 const dec3 = b => {
   b.lane('x'); const r1 = doneByNorn(b, 'x', { brief: 'x-S1', items: ['one', 'two', 'three'], notes: DONE3, notes_h: -9.5 }); const d = b.dlv('x', r1); b.pr(d, 414); b.merged(d, 414);
   b.brief('x-S2', ['one', 'two', 'three']);
-  const r2 = b.queue('x', { stage: 'S2', brief: 'briefs/x-S2.md' }); b.walk(r2, false, [CAP]); b.stages('x', ['S2']); return r2;
+  const r2 = b.queue('x', { stage: 'S2', brief: 'briefs/x-S2.md' }); b.walk(r2, false, [CAP]); b.stages('x', ['S2'], 'RM-1'); return r2;
 };
-const parked7 = b => { b.lane('x'); const r1 = b.run('x', 'done'); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { number: 12, state: 'open', auto: false, approved: false }); b.park('x', 'wait for the design'); return d; };
+const parked7 = b => { b.lane('x'); const r1 = b.run('x', 'done'); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { auto: false }); b.park('x', 'wait for the design'); return d; };
 const done1 = b => { b.lane('x'); return b.run('x', 'done'); };
 // facts as [key, run, words]: the words are the fact's own (factWords adds another run's name)
 // a run that exited on auth (class login | vendor) and the launcher's re-queue of it -> the queued run
@@ -105,7 +105,7 @@ export const SCENARIOS = [
   ['1 the 3 December lane: S2 queued behind the slots, S1 landed', dec3,
     row('held', 'Queued: RUN-2 (stage S2), waits for a free slot', 'Norn', 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', 'waits for a free slot'], ['before', 'RUN-1', 'done, landed as PR #414']])],
   ['2 the same lane after RUN-2 is withdrawn (ci-fix today)', b => { const r2 = dec3(b); b.withdraw(r2, 'fixed by #424'); },
-    row('idle', 'Awaiting queue assignment by the controller: stage S2; S1 landed as PR #414 (RUN-1)', 'the controller', 'RUN-1', 'S1', 'waiting',
+    row('idle', 'Awaiting queue assignment by the controller: stage S2 of RM-1; S1 landed as PR #414 (RUN-1)', 'the controller', 'RUN-1', 'S1', 'waiting',
       [['progress', 'RUN-1', '3 of 3'], ['delivery', 'RUN-1', 'landed as PR #414'], ['withdrawn', 'RUN-2', 'for good - fixed by #424']])],
   ['3 another home\'s lane never run here', b => b.awayLane('x', 'a'),
     row('away', 'At home a: no run of it known here', 'home a', null, null, 'away'), 'a/x'],
@@ -137,10 +137,11 @@ export const SCENARIOS = [
   row('running', 'RUN-3 running stage S2 (claude opus high)', 'nobody', 'RUN-3', 'S2', 'running', [['before', 'RUN-2', `stopped: tests red; ${NO_GIT}`], SAYS_PARKED])],
   ['11 a queued merge after a done build, 3 of 3 stated', b => { b.lane('x'); doneByNorn(b, 'x', { brief: 'x-S1', items: ['one', 'two', 'three'], notes: DONE3, notes_h: -9.6 }); b.queue('x', { stage: 'MERGE' }); },
     row('landing', 'RUN-1 done (S1); its merge RUN-2 is queued', 'Norn', 'RUN-2', 'MERGE', 'land', [['progress', 'RUN-1', '3 of 3']])],
-  ['12a done, PR open with auto-merge', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); b.prRow(d, { number: 7, state: 'open', auto: true, approved: false }); },
+  ['12a done, PR open with auto-merge', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); b.prRow(d, { auto: true }); },
     row('landing', 'RUN-1 done (S1): PR #7 merges when its checks pass', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7 merges when its checks pass']])],
-  ['12b the same with no GitHub answer yet', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); b.noPrRows(); },
-    row('landing', 'RUN-1 done (S1): PR #7: state not read from GitHub yet', 'Norn', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7: state not read from GitHub yet']])],
+  // S6: no answer read - it may wait for you or merge by itself, so no one is named to move it (C3 section 3: "Norn resumes it by itself")
+  ['12b the same with no GitHub answer yet', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 7); },
+    row('landing', 'RUN-1 done (S1): PR #7: state not read from GitHub yet', 'unknown', 'RUN-1', 'S1', 'land', [['delivery', 'RUN-1', 'PR #7: state not read from GitHub yet']])],
   ['13a running, heartbeat late with CPU evidence', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.live(r1, { hb_age_ms: 95e3, late: { cpu: 40 } }); },
     row('running', 'RUN-1 running stage S1 (claude opus high) - heartbeat late (95 s, CPU 40 %)', 'nobody', 'RUN-1', 'S1', 'running')],
   ['13b running, heartbeat stale with no evidence', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.live(r1, { hb_age_ms: 420e3, late: null }); },
@@ -359,6 +360,22 @@ export const SCENARIOS = [
   // norn pause --until: the pause order's own intent, while the run still runs
   ['56 a run paused until an audit ends, still running', b => { b.lane('x'); const r1 = b.run('x', null, { h: -0.4 }); b.pauseRun(r1, SLOT, -0.3, 'controller', { run: other(b, 'audit') }); b.live(r1, { hb_age_ms: 5000 }); },
     row('running', `Paused by the controller until RUN-2 (audit) ends (then norn resume RUN-1): ${SLOT}; RUN-1 hands off, then resumes at the front`, 'nobody', 'RUN-1', 'S1', 'running')],
+  // ---- S6 (CHECK-C3 section 6): every reader gets the PR's state - the row the owner must see where a PR waits for them (usage-context
+  // and doc-findings-view on 5 December: the page said approve PR #501, STATUS.md "Norn resumes it by itself"), the project's lane rules
+  ['57 done, PR #12 open, auto-merge off, not parked', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 12); b.prRow(d, { auto: false }); },
+    row('waits-you', 'Waits for you: approve PR #12 (RUN-1, S1)', 'you', 'RUN-1', 'S1', 'needs', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']])],
+  ['58 no run for 5 h in a project whose lanes idle after 4', b => { b.policy({ idle_lanes: { hours: 4 } }); b.lane('x', { h: -5.5 }); },
+    row('new', 'Idle: no run for 5 h - start it, park it or archive it', 'the controller', null, null, 'old')],
+  // the pin rows: right today by CHECK-C3's probes, held from here (section 2, instances 12, 18 and 11)
+  ['59 a DONE run with no commit, read by the scan after its end', b => { const r1 = done1(b); b.git(-5, { [r1]: { own: 0, on_main: 'none', how: null, took: null, reachable: true } }); b.stages('x', []); },
+    row('finished', 'Finished: S1 done (RUN-1), no commit', 'you', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'no commit']], ['archive'])],
+  ['60a a run the sweep recorded lost 20 min ago', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.lost(r1, 'heartbeat 201 s old', -1 / 3, 'stale'); },
+    row('failed', `RUN-1 lost: heartbeat 201 s old; nothing queued: the controller decides`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
+  ['60b the same 30 h ago', b => { b.lane('x', { h: -40 }); const r1 = b.run('x', null, { h: -31 }); b.lost(r1, 'heartbeat 201 s old', -30, 'stale'); },
+    row('failed', `RUN-1 lost: heartbeat 201 s old; nothing queued: the controller decides`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
+  ['61 S1 landed, S2 stopped with no commit, not reviewed', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 5); b.merged(d, 5); const r2 = b.run('x', 'stopped', { stage: 'S2', why: 'tests red', h: -2 });
+    b.git(-1, { [r2]: { own: 0, on_main: 'none', how: null, took: null, reachable: true } }); b.stages('x', []); },
+    row('stopped', "RUN-2 stopped: tests red; it made no commit; waits for the controller's ruling", 'the controller', 'RUN-2', 'S2', 'stopped', [['work', 'RUN-2', "it made no commit; waits for the controller's ruling"], ['before', 'RUN-1', 'done, landed as PR #5']])],
 ];
 
 // the plan's "never" column, as far as the reason, the facts and the acts can show it (the page's row joins in S2b)
@@ -366,13 +383,14 @@ export const SCENARIOS = [
 const STOP_NEVER = [/killed/, /failed/, /no intent recorded/];
 const NEVER = { 1: [/stopped at/, /3 of 3/, /^(?!.*RUN-1).*(merged|PR #414)/], 2: [/queued/, /no runs/], 3: [/ready for archive/i, /finished/i, /archive/i, /waiting/i], 4: [/\blost\b/, /on no branch/],
   5: [/finished/i, /idle/i, /archive/i], '6a': [/off main/, /landed/, /archive/], '7a': [/shipped/], '7b': [/shipped/], 8: [/^Parked/], 9: [/shipped/, /RUN-2.*landed/], 10: [/^Parked/i], 11: [/^Queued/, /RUN-2.*\d of \d/],
-  '12a': [/merged/, /approval/], '12b': [/merged/, /approval/], '13b': [/running/], '14a': [/exited/i], 15: [/Norn resumes/, /Parked/], 16: [/Waits for you/], 17: [/finished/i, /archive/i], 18: [/landed/, /finished/i],
+  '12a': [/merged/, /approval/], '12b': [/merged/, /approval/, /Norn resumes/, /moves it/], '13b': [/running/], '14a': [/exited/i], 15: [/Norn resumes/, /Parked/], 16: [/Waits for you/], 17: [/finished/i, /archive/i], 18: [/landed/, /finished/i],
   19: [/off main/], '20a': [/stopped/, /\d of \d/], '20b': [/stopped/, /\d of \d/], '20c': [/stopped/, /\d of \d/], 21: [/finished/i, /archive/i], 22: [/stopped at/, /\d of \d/],
   '26a': [/\blost\b/, /no heartbeat/, /stopped/i], '26b': [/\blost\b/, /no heartbeat/, /stopped/i], '26c': [/\blost\b/, /no heartbeat/], 27: [/crash/, /\blost\b/, /ended without a result/, /failed/], 28: [/RUN-5/], 32: [/#null/], 33: [/no pull request/, /open-pr/],
   34: [/RUN-1.*landed/], 36: [/next tick/], '37a': [/no run of it known here/], '37b': [/no run of it known here/], '38a': [/no stage/, /\(stage/], '38b': [/no stage/], 39: [/No run yet/, /^then /],
   43: [/no run of it known here/, /At another home/], 44: [/Finished/, /archive/], '45a': [/Idle: no run/, /park it/, /Awaiting queue assignment/], '45b': [/Idle: no run/, /park it/, /Awaiting queue assignment/],
   '50a': STOP_NEVER, '50b': [...STOP_NEVER, /waits for/], '50c': STOP_NEVER, '51a': [...STOP_NEVER, /the controller decides/], '51b': STOP_NEVER, '52a': STOP_NEVER, '52b': STOP_NEVER, '53a': [/killed/, /paused|blocked|superseded|withdrawn|discarded/],
-  '53b': [/for good/], 54: STOP_NEVER, '55a': [...STOP_NEVER, /review/, /uncommitted/], '55b': [...STOP_NEVER, /review/, /dirty/] };
+  '53b': [/for good/], 54: STOP_NEVER, '55a': [...STOP_NEVER, /review/, /uncommitted/], '55b': [...STOP_NEVER, /review/, /dirty/],
+  57: [/Norn resumes/, /not read/], 58: [/No run yet/, /Awaiting/], 59: [/landed/], '60a': [/crash/, /^(?!.*heartbeat 201).*lost/], '60b': [/crash/], 61: [/Finished/, /landed as PR #5;/] };
 function checkRow(st, want, name) {
   assert.deepEqual({ ...Object.fromEntries(Object.keys(want).map(k => [k, st[k]])), facts: st.facts.map(({ key, run, words }) => ({ key, run, words })) }, want);
   for (const f of st.facts) {
@@ -556,16 +574,16 @@ test('lane claim: a claim is released as landed exactly where the state is idle 
 // off main (the controller rules), a lane parked by the controller or the check-in (its parker lifts it; 44, 45: parked after its
 // work landed), a ruling the check-in applies (16), a hold or a pause the controller set (23, 26b, 26c). Never asked: a lane that runs,
 // is queued or lands by itself, one that waits for you (a question, your Archive), dropped work (19, 33: Finished), another home's
-// lane. The states are read over the fixture's files at its own clock, as the server reads a state dir: a heartbeat the scenario
-// holds only in memory is not there, so the running run of 10, 14b, 25, 28 and 29 reads failed
+// lane. The states are read over the fixture's files at its own clock, as the server reads a state dir: the heartbeats are files (S6),
+// so a running run reads running there too. S6: a run the sweep recorded lost (60a, 60b) and a stop with no commit (61) ask
 const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the controller: unreviewed run', '7a parked, the controller: parked lane + unreviewed run', '7b parked, the controller: parked lane + unreviewed run',
-  '9 off-main, the controller: unreviewed run', '10 failed, the controller: parked lane + unreviewed run', '14b failed, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
-  '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '25 failed, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
-  '27 blocked, the controller: unreviewed run', '28 failed, the controller: unreviewed run', '29 failed, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '44 parked, the check-in: parked lane', '45a parked, the check-in: parked lane', '45b parked, the check-in: parked lane',
+  '9 off-main, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
+  '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
+  '27 blocked, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '44 parked, the check-in: parked lane', '45a parked, the check-in: parked lane', '45b parked, the check-in: parked lane',
   '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
   // S4b: a stop that waits on a run (51a, 55) or is closed with nothing lost (50b) asks nothing; one whose condition came about, whose commits are off main or that has no intent does
   '50c off-main, the controller: unreviewed run', '51b stopped, the controller: unreviewed run', '52a blocked, the controller: unreviewed run', '52b stopped, the controller: unreviewed run', '53a failed, the controller: unreviewed run',
-  '54 stopped, the controller: unreviewed run'];
+  '54 stopped, the controller: unreviewed run', '60a failed, the controller: unreviewed run', '60b failed, the controller: unreviewed run', '61 stopped, the controller: unreviewed run'];
 test('lane to-do: the controller\'s to-do names a lane\'s parked record and unreviewed runs exactly when its state says the controller or the check-in moves it next, an idle lane never (check 4)', () => {
   const MINE = ['the controller', 'the check-in'], seen = { asks: 0, quiet: 0, idle: 0 }, asked = [];
   for (const [name, build, , lane = 'x'] of SCENARIOS) {
@@ -589,10 +607,15 @@ test('lane to-do: the controller\'s to-do names a lane\'s parked record and unre
 // /api/overview's row "Running" and the strip count it "parked": each had its own rule. Here every scenario's lane is asked of the
 // builders the dashboard's routes call - the Runs page's lane cell is the card of the lane's row and prints its one line; the
 // Overview's Running table gives a live run its lane's row, whatever the lane's state; the strip counts the lane as running or parked
-// exactly where the table's row puts it - and of the two readers of a state dir: STATUS.md's lane line is the state's line over the
-// fixture's files at its clock (another home's lane and an archived one have none), and the digest's lane row (the check-in's "act
-// this pass") is that state and that line exactly when the controller moves a stopped, failed, off-main or idle-by-rule lane next.
-// What only memory holds (the PR rows, the fill walk, live evidence, the Inbox) is not in a state dir: the two say "not read" there
+// exactly where the table's row puts it - and of the two readers of a state dir: STATUS.md's lane line is the table's row's line (another
+// home's lane and an archived one have none), and the digest's lane row (the check-in's "act this pass") is that state and that line
+// exactly when the controller moves a stopped, failed, off-main or idle-by-rule lane next. S6: both read the fixture's files at its
+// clock as the tick hands them over - GitHub's PR answers (deliverables-pr.json), the heartbeats, the project's lane rules, the fill
+// walk as the digest's queued rows, the roadmap's items as status.mjs roadItems derives them - and never the table's world. What no
+// file holds is named here with the reason, never guessed; there STATUS.md's line names no other who than the row's. The Inbox's needs
+// set only the group, which STATUS.md does not print
+const HELD_NOT = { '13a': 'the sweep\'s evidence of a late beat (CPU, output moving): the dashboard asks it live (runs.mjs hbLate)',
+  '14b': 'whether a resumed session talked yet: its transcript, read live (handoffs.mjs handoffOf)' };
 const ACT_STATES = ['stopped', 'failed', 'off-main'], noGit = () => null, crlf = /\r?\n/;
 for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${name}: the Runs lane cell, the Overview's row, the strip, STATUS.md and the digest say the lane's one state (check 5)`, () => {
   const fx = laneFixture(build), st = laneState(laneSnap(fx.world, lane)), line = stateLine(st), rows = laneRows(fx.world, { all: true }).map(l => ({ ...l, project: 'p' })), row = rows.find(l => l.name === lane);
@@ -603,14 +626,19 @@ for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${n
   assert.deepEqual([over.name, over.run, over.run_state, over.st.state, over.st.reason, over.line], [lane, 'RUN-99', 'running', st.state, st.reason, line], 'the Overview\'s row of a live run is its lane\'s row: no state of its own');
   assert.deepEqual(dash.laneCounts(lanesState(fx.world, { all: true }).filter(s => s.lane === lane)), { running: +(want.state === 'running'), parked: +(want.group === 'parked') }, 'the strip counts the lane where the table\'s row puts it');
   // the state dir's two readers, over the files at the fixture's clock (no sweep: a silent run stays the record's; the boot is before every
-  // run - a CI runner boots minutes before the job, after the fixture's 3 December runs)
-  const fst = lanesState(laneWorld(fx.state, { now: NOW, policy: lanePolicy() }), { all: true }).find(s => s.lane === lane), items = loadState(fx.state).items;
-  const text = buildStatus({ state: fx.state, project: 'p', budget: {}, now: new Date(NOW), staleMs: 1e15, sweep: { boot: () => 0 }, projectsDir: path.join(fx.state, 'no-projects'), usageJson: {}, cacheFile: path.join(fx.state, 'usage-cache.json') }).text.split(crlf);
-  const at = text.findIndex(l => l.startsWith('## Lanes')), mine = text.slice(at + 1, text.indexOf('', at)).filter(l => l.startsWith(`- ${lane}: `));
-  assert.deepEqual(mine, fst && fst.state !== 'archived' ? [`- ${lane}: ${stateLine(fst)}`] : [], 'STATUS.md says the state\'s line and no other');
-  const asked = !!fst && fst.who === 'the controller' && (ACT_STATES.includes(fst.state) || (fst.state === 'new' && fst.group === 'old'));
-  const dg = (digest(fx.state, {}, { now: NOW, git: noGit }).sections.lanes || []).filter(r => items[r.id]?.kind === 'lane' && r.lane === lane && r.rule !== 'at-risk');
-  assert.deepEqual(dg.map(r => [r.rule, r.why]), asked ? [[fst.state, stateLine(fst)]] : [], 'the digest\'s lane row is that state and that line');
+  // run - a CI runner boots minutes before the job, after the fixture's 3 December runs). The digest's queued rows carry the fixture's
+  // walk (the tick's digest hands STATUS.md its own walk the same way); a queued run the walk has no row for has none there either
+  const items = loadState(fx.state).items, full = digest(fx.state, { policy: fx.policy }, { now: NOW, git: noGit }), walk = fx.world.queue?.rows ?? {};
+  const fed = { ...full, sections: { ...full.sections, queued: (full.sections.queued || []).map(({ ready, terms, ...r }) => ({ ...r, ...walk[r.id] })) } };
+  const text = buildStatus({ state: fx.state, project: 'p', policy: fx.policy, digest: fed, roadmap: fx.roadItems, budget: {}, now: new Date(NOW), staleMs: 1e15, sweep: { boot: () => 0 }, projectsDir: path.join(fx.state, 'no-projects'), usageJson: {}, cacheFile: path.join(fx.state, 'usage-cache.json') }).text.split(crlf);
+  const at = text.findIndex(l => l.startsWith('## Lanes')), mine = text.slice(at + 1, text.indexOf('', at)).filter(l => l.startsWith(`- ${lane}: `)), k = name.split(' ')[0];
+  const listed = !['archived', 'away'].includes(st.state);
+  if (!HELD_NOT[k]) assert.deepEqual(mine, listed ? [`- ${lane}: ${line}`] : [], 'STATUS.md says the row\'s line and no other');
+  else { const fst = lanesState(laneWorld(fx.state, { now: NOW, policy: fx.world.policy }), { all: true }).find(s => s.lane === lane);
+    assert.deepEqual([mine, fst.who], [[`- ${lane}: ${stateLine(fst)}`], st.who], `STATUS.md cannot hold ${HELD_NOT[k]}: its line names the row's who`); }
+  const asked = st.who === 'the controller' && (ACT_STATES.includes(st.state) || (st.state === 'new' && st.group === 'old'));
+  const dg = (full.sections.lanes || []).filter(r => items[r.id]?.kind === 'lane' && r.lane === lane && r.rule !== 'at-risk');
+  assert.deepEqual(dg.map(r => [r.rule, r.why]), asked ? [[st.state, line]] : [], 'the digest\'s lane row is the row\'s state and line');
 });
 test('the Overview\'s row of a live run whose lane has no row says no lane state (check 5; scenario 31)', () => {
   const { world } = built(1), rows = laneRows(world).map(l => ({ ...l, project: 'p' }));
@@ -800,7 +828,7 @@ test('laneWorld reads the files once: the fixture\'s world from its state dir, a
   const w = laneWorld(fx.state, { now: NOW });
   for (const k of ['items', 'dlvs', 'briefs', 'pause']) assert.deepEqual(w[k], fx.world[k], k);
   assert.deepEqual([w.git.at, w.git.runs, w.git.worktrees, w.git.branches], [fx.world.git.at, fx.world.git.runs, [], []]);
-  assert.deepEqual([w.dlv_rows, w.queue, w.paths, w.probe], [null, null, null, null], 'the PR rows are GitHub\'s, the fill walk\'s rows are on no file, the tick wrote no paths or rules yet');
+  assert.deepEqual([w.dlv_rows, w.queue, w.paths, w.probe], [{ rows: {} }, null, null, null], 'no PR answer stored (deliverables-pr.json), the fill walk\'s rows are on no file, the tick wrote no paths or rules yet');
   assert.deepEqual(Object.keys(w.live), [r2], 'live: the running run only');
   assert.equal(w.live[r2].hb_age_ms, 0.3 * H, 'no .hb yet: its age runs from the start, as the sweep reads it');
   assert.deepEqual(w.roadmap, {}, 'no roadmap item: nothing left on any lane');

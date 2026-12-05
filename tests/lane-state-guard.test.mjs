@@ -28,6 +28,10 @@
 // row, the strip's count of the lane records that say parked and its own list of the lanes that run (lanesRunning), a lane's state
 // worked out beside the kept rows (laneSnap in any dash file, a laneState call in the server). And a run stopped from outside says
 // its stop's intent on its Runs row: a node's stop is never the bare end event alone (stop: stopOf(...)), its chip never "killed".
+// S6 (CHECK-C3 section 6): every reader gets the PR rows from one builder (deliverables.mjs prRows), so the server's own rule for them
+// (its rows from the deliverables child's view) is dead, and so is a delivery fact stamped with the time the rows were rebuilt
+// (dlv_rows.at) and the second "not read" phrase. The Lanes row's landing chip said a merge was queued or running beside the state line
+// that says it: laneKind, laneType's `now` and the css class lane-kind are dead (no alias: the type chip stays the type).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -61,11 +65,15 @@ const DEAD = [
   ['engine/lib/purpose.mjs', [/no PR yet/]],   // laneOutput says the kind and the link, never where the work is
   ['engine/dash/server.mjs', ['saysOf', 'saysCtx', 'laneReadyOf', 'withNow', 'shippedOf', 'openPrs', /\bfunction\s+lanes\s*\(/, 'stepsOf', 'stepsMemo', 'closOf', 'closMemo', /\blaneClosure\b/, /\bl\.steps\b/,
     // S5: the Overview's row, the strip's counts, /api/lane and a run node's stop (stopSaid: the intent of lanestate.mjs stopOf's event)
-    /\bline:\s*'Running'/, /kind === 'lane' && \w+\.state === 'parked'/, 'lanesRunning', /\blaneState\(/, /\bstop: stopOf\(/]],
-  // the pause view keeps its own `says` (a pause mode's words): only a lane row's is dead. S5: no dash file builds a lane's snap
-  ['engine/dash/', [/\b(?:l|lane|row)\.says\b/, /\blane_ready\b/, /\bab-cut\b/, /\blaneSnap\b/]],
-  ['engine/dash/pages/lanes.mjs', ['nowLine', 'nextLine', /\bsays\.line\b/, /\bsays\.archive\b/, 'laneWork', 'AT_RISK', /\bl\.(?:closure|dlv|before|path|card)\b/, /\blast_step\b/, /\bd\.last\b/, /\bg\??\.line\b/, /\bclosureCell\b/]],
+    /\bline:\s*'Running'/, /kind === 'lane' && \w+\.state === 'parked'/, 'lanesRunning', /\blaneState\(/, /\bstop: stopOf\(/,
+    // S6: the server's own PR rows (deliverables.mjs prRows builds them for every reader)
+    /dl\.val\.rows\.filter\(r => r\.pr\)/]],
+  // the pause view keeps its own `says` (a pause mode's words): only a lane row's is dead. S5: no dash file builds a lane's snap. S6: the landing chip's class
+  ['engine/dash/', [/\b(?:l|lane|row)\.says\b/, /\blane_ready\b/, /\bab-cut\b/, /\blaneSnap\b/, /\blane-kind\b/]],
+  ['engine/dash/pages/lanes.mjs', ['nowLine', 'nextLine', /\bsays\.line\b/, /\bsays\.archive\b/, 'laneWork', 'AT_RISK', /\bl\.(?:closure|dlv|before|path|card)\b/, /\blast_step\b/, /\bd\.last\b/, /\bg\??\.line\b/, /\bclosureCell\b/, 'laneKind', /\blane_type\??\.now\b/]],
   ['engine/dash/cells.mjs', ['landChip', 'LAND_CHIP', /no stage finished yet/]],
+  // S6: a delivery fact is as old as GitHub's answer, never the rows' rebuild; an unanswered PR has one phrase, "not read"
+  ['engine/lib/lanestate.mjs', [/\bdlv_rows\??\.at\b/, /no answer from GitHub for it yet/]],
 ];
 const defines = (text, name) => new RegExp(`(?:^|[\\s;(])(?:export\\s+)?(?:async\\s+)?(?:function\\s*\\*?\\s*|const\\s+|let\\s+|var\\s+)${esc(name)}\\b`, 'm').test(text)
   || new RegExp(`\\bexport\\s*\\{[^}]*\\b${esc(name)}\\b[^}]*\\}`).test(text);
@@ -85,6 +93,13 @@ for (const [mod, dead] of DEAD) {
     assert.deepEqual(bad, [], 'a lane state is lanestate.mjs laneState / lanesState / stateLine: read it, never a second copy');
   });
 }
+
+// S6: what a lane does now is its state line's alone - laneType answers its type and the signal for it, nothing about a merge in flight
+test('lane-state guard: laneType\'s answer has no now, also for a lane whose merge is queued', async () => {
+  const { laneType } = await import('../engine/lib/purpose.mjs');
+  const run = (id, state, stage) => ({ id, kind: 'run', state, created: '2026-12-03T10:00:00Z', updated: '2026-12-03T10:00:00Z', data: { lane: 'x', stage }, history: [{ ev: 'start', ts: '2026-12-03T10:00:00Z', data: { lane: 'x', stage } }] });
+  assert.deepEqual(Object.keys(laneType('x', { items: { 'RUN-1': run('RUN-1', 'exited', 'S1'), 'RUN-2': run('RUN-2', 'queued', 'MERGE') } })).sort(), ['signal', 'type']);
+});
 
 // the lane* exports of engine/lib besides lanestate.mjs, as they stand after S3b: each answers something else (a lane's id or name,
 // its paths, its runs, its asks, its rules, its pins). A new lane* export that answers "what state is this lane in" belongs in
