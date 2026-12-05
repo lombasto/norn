@@ -78,15 +78,12 @@ const LIVE = ['queued', 'running', 'claimed'];   // claimed: a node runs it (MET
 // RUN-n -> the newest run naming it, built once per records map (a fold is a new object on every change; buildPlan follows every run of a
 // group): a helper / check-in naming it as parent is its work, not its continuation
 const BACK_IX = new WeakMap();
-const backOf = (runs, r) => {
-  let ix = BACK_IX.get(runs);
-  if (!ix) {
-    BACK_IX.set(runs, ix = new Map());
-    for (const x of Object.values(runs)) if (x.kind === 'run' && x.data?.role !== 'helper' && x.data?.kind !== 'checkin')
-      for (const p of new Set(BACK.map(k => x.data?.[k]).filter(p => p && p !== x.id))) if (!ix.has(p) || idNum(x.id) > idNum(ix.get(p).id)) ix.set(p, x);
-  }
-  return ix.get(r.id) ?? null;
-};
+function backIndex(runs) {
+  const ix = new Map(), put = (p, x) => { if (!ix.has(p) || idNum(x.id) > idNum(ix.get(p).id)) ix.set(p, x); };
+  for (const x of Object.values(runs).filter(x => x.kind === 'run' && x.data?.role !== 'helper' && x.data?.kind !== 'checkin')) new Set(BACK.map(k => x.data?.[k]).filter(p => p && p !== x.id)).forEach(p => put(p, x));
+  return ix;
+}
+const backOf = (runs, r) => { if (!BACK_IX.has(runs)) BACK_IX.set(runs, backIndex(runs)); return BACK_IX.get(runs).get(r.id) ?? null; };
 export function follow(runs, r, seen = new Set()) {
   if (!r || seen.has(r.id)) return r;
   seen.add(r.id);
