@@ -250,24 +250,27 @@ export function createDashboard(o) {
   // META-ADOPT A3: the project list re-read from machine.json when it changed (Add a project, norn project new / remove elsewhere);
   // explicit --project files are re-loaded one by one (an adopt apply writes merge.gate / rules_read_whole into project.json)
   const machineFile = metaRootDir ? path.join(metaRootDir, 'local', 'machine.json') : null;
-  let machineSig = null;
+  // RM-a-73: the signature is machine.json's mtime:size AND each registered project.json's (regFiles, from the last load) - an adopt apply
+  // from the CLI or a docs key added by hand changes only project.json, and a stale copy's Set it would overwrite the real gate
+  let machineSig = null, regFiles = [];
+  const sigOf = stats => stats.map(x => (x ? x.mtimeMs + ':' + x.size : '-')).join(' ');
   function reloadProjects(force = false) {
     try {
       if (o.metaRoot && o.registered !== false && machineFile) {
         const ms = statS(machineFile); if (!ms) throw Object.assign(new Error('no machine.json'), { code: 'ENOENT' });
-        const sig = ms.mtimeMs + ':' + ms.size;
-        if (!force && sig === machineSig) return;
-        const m = loadMachine(machineFile, { meta: o.metaRoot });
+        if (!force && sigOf([ms, ...regFiles.map(statS)]) === machineSig) return;
+        const m = loadMachine(machineFile, { meta: o.metaRoot }), files = m.projects.map(x => x.config), sig = sigOf([ms, ...files.map(statS)]);   // stat before load: a write between is seen next time
         const next = m.projects.map(x => { try { return loadProject(x.config, { home: m.home, meta: o.metaRoot }); } catch { return null; } }).filter(Boolean);
-        machineSig = sig; projects = next; return;
+        machineSig = sig; regFiles = files; projects = next; return;
       }
       if (force) projects = projects.map(p => { try { return loadProject(p.file, { home, meta: metaRootDir ?? undefined }); } catch { return p; } });
     } catch (e) { if (!(e instanceof ConfigError) && e.code !== 'ENOENT') throw e; }
   }
-  /** META-DASH-ASYNC R1: reloadProjects for a GET (/api/projects): the stat and, when machine.json changed, its text and the projects' files on fs.promises */
+  /** META-DASH-ASYNC R1: reloadProjects for a GET (/api/projects): the stats and, when machine.json or a registered project.json changed,
+   *  its text and the projects' files on fs.promises (the stats land in the snapshot, so reloadProjects' own are hits) */
   async function reloadProjectsA() {
     if (!(o.metaRoot && o.registered !== false && machineFile)) return;
-    const x = await statA(machineFile); if (!x || x.mtimeMs + ':' + x.size === machineSig) return;
+    const x = await statA(machineFile); if (!x || sigOf([x, ...await Promise.all(regFiles.map(statA))]) === machineSig) return;
     await readTextA(machineFile);
     try { await prime({ files: loadMachine(machineFile, { meta: o.metaRoot }).projects.map(q => q.config) }); } catch (e) { if (!(e instanceof ConfigError)) throw e; }
     reloadProjects();
