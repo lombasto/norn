@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { record, loadState, KINDS, RecordError, holdOf, holdWho, hhmm, laneId } from '../../lib/records.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
 import { loadPlan, formatPlan } from '../../lib/plan.mjs';
-import { readiness, RunRefused, RunError, laneWriter, crewLoad } from '../../lib/runs.mjs';
+import { readiness, RunRefused, RunError, laneWriter, crewLoad, fillQueue, fillWords } from '../../lib/runs.mjs';
 import { withCrew, crewState, readCrew, CrewError } from '../../lib/crew.mjs';
 import { readyWords } from '../../lib/after.mjs';
 import { slopOn } from '../../lib/policy.mjs';
@@ -14,7 +14,8 @@ import { renderMergeBrief, shotsMode } from '../../lib/mergebrief.mjs';
 import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdAutoMerge, lastPrUrl } from '../../lib/mergeland.mjs';
 import { delegateStart, delegateWait, ASK_MAX_S } from '../../lib/delegate.mjs';
 import { askStart, askWait } from '../../lib/ask.mjs';
-import { loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, doneTipOf, verdictOf, verdictHold } from '../../lib/deliverables.mjs';
+import { loadDeliverables, deliverablesView, backfillPlan, applyBackfill, formatBackfill, formatDeliverable, askDeliverable, resolveDeliverable, createResolveWorktree, liveResolve, latchMerged, closeLandedQuestions, verdictHold } from '../../lib/deliverables.mjs';
+import { doneTipOf, verdictOf } from '../../lib/dlvmerge.mjs';
 import { readPrs } from '../../lib/prcache.mjs';
 import { tickLanes, lanePolicy } from '../../lib/lifecycle.mjs';
 import { laneWorld, lanesState } from '../../lib/lanestate.mjs';
@@ -200,6 +201,9 @@ export function deliverablesCmd(argv, env, out, err) {
     const [sub, id, ...more] = pos;
     if (more.length) throw new RunError(`unexpected ${more[0]}`);
     const by = flags.as || env.META_ROLE;
+    // RM-a-136: a park, refuse or drop is a deliverable nothing lands at its tip: a run held land-first on it (collide.mjs landWait) is judged
+    // again in this fill, not when the next supervisor exit or tick fills (up to the whole land_wait_min)
+    const refill = () => { for (const q of fillQueue(state)) out(fillWords(q)); };
     if (!sub) {
       const v = deliverablesView({ stateDir: state, project });
       // --resolve (META-DLV-R2): the rows a check-in may dispatch a resolve run for - flagged, not native, open, none live
@@ -223,6 +227,7 @@ export function deliverablesCmd(argv, env, out, err) {
       if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
       const e = record(state, { kind: 'deliverable', ev: sub, id, by, data: sub === 'park' ? { why: flags.why } : {} }, { views: false });
       out(`${e.id} ${sub === 'park' ? 'parked' : 'open'}`);
+      if (sub === 'park') refill();
       return 0;
     }
     // hand-landing H1b (DIAG G1 option A; Bors r+ / r-): the controller's verdict at the tip its last DONE left - refuse keeps that tip off
@@ -246,6 +251,7 @@ export function deliverablesCmd(argv, env, out, err) {
         const h = holdAutoMerge(state, { dlv: id, url, gh: makeGh(), why: verdictHold({ id, done_tip: tip, verdict: verdictOf(loadDeliverables(state)[id]) }).why });
         out(`${url}: auto-merge off - ${h.why}`);
       }
+      if (sub === 'refuse') refill();
       return 0;
     }
     if (sub === 'drop') {   // RM-b-69: the owner does not want the work on main - terminal, ended NOT landed, never asked or merged again
@@ -253,6 +259,7 @@ export function deliverablesCmd(argv, env, out, err) {
       if (!by) throw new RunError('no role: pass --as <role> or set META_ROLE');
       const e = record(state, { kind: 'deliverable', ev: 'drop', id, by, data: { why: flags.why } }, { views: false });
       out(`${e.id} dropped`);
+      refill();
       return 0;
     }
     if (sub === 'revert') {   // road-hardening S1: its merge was reverted on main (git ancestry cannot show it): a person's ruling, the commit checked

@@ -1,5 +1,6 @@
 // DLV-MERGED-TRUTH: THE merge state of a deliverable (judge), the per-repo git scanner it reads, and (LANE-TRUTH) the one shipped
-// rule of a deliverable record (landedOf). Kept apart from deliverables.mjs
+// rule of a deliverable record (landedOf), and the verdict facts at its done tip (doneTipOf, verdictOf, wontLand: intents.mjs reads them,
+// and runs.mjs imports intents.mjs). Kept apart from deliverables.mjs
 // so after.mjs (`--after dlv:`) and records.mjs (the lane archive guard) use the same rule without an import cycle: this module
 // imports git helpers and path spelling only, never the records.
 import { scanRepo, makeGit, pruneCache, workOnMain, contentOnMain, goneTip } from './dlvgit.mjs';
@@ -8,6 +9,22 @@ import { pathKey } from './config.mjs';
 export const fwd = p => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
 export const sameRepo = (a, b) => pathKey(a) === pathKey(b);   // the same repo in any spelling (8.3 short name, link, case)
 export const lastEv = (it, evs) => [...it.history].reverse().find(h => evs.includes(h.ev)) || null;
+/** the tip a deliverable's last DONE left: what the controller reviews (the queue's own update merge moves the branch, never this) */
+export const doneTipOf = it => lastEv(it, ['done'])?.data?.tip || it.data.tip || null;
+/** hand-landing H1b (DIAG G1 option A; Bors r+ / r-): the controller's verdict at the deliverable's done tip { ev: accept | refuse, tip, why,
+ *  by, at } | null - the last accept / refuse recorded at that tip; one at an older tip ended with the DONE that moved it */
+export function verdictOf(it) {
+  const tip = doneTipOf(it), v = tip ? it.history.findLast(h => (h.ev === 'accept' || h.ev === 'refuse') && h.data?.tip === tip) : null;
+  return v ? { ev: v.ev, tip, why: v.data.why ?? null, by: v.by, at: v.ts } : null;
+}
+/** RM-a-136: why a deliverable will not land at its current tip -> { kind: dropped | parked | refused, why[, tip] } | null. Dropped is
+ *  terminal, parked set aside by the owner, refused by a verdict at the tip its last DONE left (verdictOf: a refusal at an older tip
+ *  ended with the DONE that moved the branch, so it may land now). collide.mjs's land-first wait waits for none of them */
+export function wontLand(it) {
+  if (it.state === 'dropped' || it.state === 'parked') return { kind: it.state, why: lastEv(it, [it.state === 'dropped' ? 'drop' : 'park'])?.data?.why ?? null };
+  const v = verdictOf(it);
+  return v?.ev === 'refuse' ? { kind: 'refused', tip: v.tip, why: v.why } : null;
+}
 
 // the scanner for one repo, cached in cache[repo]; returns the scan + prime(items) (git-perf S1: the tips of every item asked about
 // in one batch per repo, before the rows are judged one by one) + a finish() that prunes
