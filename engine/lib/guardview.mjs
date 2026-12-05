@@ -31,6 +31,8 @@ const BATCH_TITLE = { 'rule-several-homes': 'A rule with several homes', 'rule-d
   'rule-path-unknown': 'A rule names a path git never had', 'rule-drift-path': 'A rule points at code that is gone', 'enforcement-unexplained': 'Hooks and gates no rule explains',
   'rule-repeated': 'Said again: a repeated correction', 'tests-no-new-coverage': 'A test file adds no coverage', 'tests-copy-paste': 'Copy-pasted tests',
   'tests-suite-slower': 'The suite got slower', 'audit-hunk': 'An audit hunk to accept', 'audit-watch': 'After an applied audit hunk', 'never-read': 'Files no session reads' };
+/** a refusals row's words on its Slop row: refused or (a watch rule's) would have stopped, its rule id, the reason */
+const refusalWords = r => ({ why: `${r.watch ? 'would have stopped' : 'refused'}${r.rule ? ` (${r.rule})` : ''}: ${r.why}`.slice(0, 300), rule: r.rule ?? null, ...(r.watch ? { watch: true } : {}) });
 const fixOf = (key, f, title) => ({ kind: f.kind, ...(f.kind === 'call' ? { ways: [...f.ways] } : {}), batch: `${key}|${f.kind}`, title });
 
 /** the type of one Instructions advisory: memory (checks 1, 3-6), rules (P3), else instruction files */
@@ -94,10 +96,11 @@ export function guardRows({ ins = null, tests = null, advice = null, holds = [],
     out.push({ id: 'V-' + f.fp, type: 'code', severity: 'low', surface: `branch ${v.branch} · second voice`, places: codePlaces(f), why: `${f.rule}: ${f.msg}`, quote: f.snippet,
       source: 'SloppaChoppa second voice (shadow: recorded, never holds)', action: 'rate it: right or wrong', run: v.run ?? null, rate: { fp: f.fp, rule: f.rule },
       ...fixOf('slop-voice', VOICE_FIX, VOICE_FIX.title), go: { tab: 'slop', jump: 'slop-V-' + f.fp } });
-  // META-DOD 2: a call Norn's scope hook refused (scope.mjs refusals: the run, its tool, the target, the plain reason)
+  // META-DOD 2: a call Norn's scope hook refused (scope.mjs refusals: the run, its tool, the target, its rule, the plain reason); H4a: a
+  // watch rule's row (watch: true) is what it would have stopped - the call passed
   for (const r of refusals)
     out.push({ id: 'R-' + hash(`${r.run}|${r.tool}|${r.target}|${r.why}`), type: 'code', severity: 'medium', surface: `run ${r.run}${r.lane ? ' · ' + r.lane : ''} · ${r.tool}`, places: [],
-      why: `refused: ${r.why}`.slice(0, 300), source: 'Norn scope hook (norn scope check)', action: 'widen the brief Scope and resume the run, or leave it refused', run: r.run,
+      ...refusalWords(r), source: 'Norn scope hook (norn scope check)', action: 'widen the brief Scope and resume the run, or leave it refused', run: r.run,
       ...fixOf('scope-refusal', SCOPE_FIX, SCOPE_FIX.title), go: { tab: 'slop', jump: 'slop-R-' + hash(`${r.run}|${r.tool}|${r.target}|${r.why}`) } });
   return out;
 }

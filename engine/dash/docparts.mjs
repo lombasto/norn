@@ -119,7 +119,7 @@ export function rulesPart(v, { cap = RULES_CAP } = {}) {
   const counts = Object.fromEntries(RULE_SHOW.map(([k]) => [k, k === 'broken' ? null : showRules(rows, k).length]));
   return { rules: rows.slice(0, cap), n: rows.length, counts };
 }
-// a guarantor's kind -> what it stops and who it binds (PLAN-HOMES s.4); a hook's own words come from lib/rules.mjs HOOK_GUARANTORS (o.what)
+// a guarantor's kind -> what it stops and who it binds (PLAN-HOMES s.4); a hook's own words come from lib/scope.mjs HOOK_RULES (o.what)
 const G_WHAT = { hook: 'the scope hook refuses the act and tells the run why', slop: "a new finding holds the lane's merge", test: 'CI fails the push when the test fails', ci: 'the CI job fails the push' };
 const G_BINDS = { hook: "Norn's claude write runs", slop: "Norn's lanes (a hand-made PR where the repo runs norn slop check --ci)", test: 'everyone, after a push', ci: 'everyone, after a push' };
 /** GET /api/docs?part=guarantors: { guarantors: [{ kind, id, what, binds, on, gone, rules (ids, BACKS_CAP), n, blocked, would, fired (null: not
