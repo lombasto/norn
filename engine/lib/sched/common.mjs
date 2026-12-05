@@ -17,6 +17,9 @@ export const TICK_NAME = 'norn-tick';
 export const normDir = p => { const s = String(p).replace(/\\/g, '/').replace(/\/+$/, ''); return /^[a-z]:\//i.test(s) ? s.toLowerCase() : s; };
 const dirHash = meta => createHash('sha1').update(normDir(meta)).digest('hex').slice(0, 8);
 export const schedName = meta => `${TICK_NAME}-${dirHash(meta)}`;
+// work-order W4: the beat's task, beside the tick's, under the same install hash (never recorded: no older name to keep)
+export const BEAT_NAME = 'norn-beat';
+export const beatName = meta => `${BEAT_NAME}-${dirHash(meta)}`;
 // the name to use: the recorded one, else this install's own
 export const liveName = (recorded, meta) => recorded || schedName(meta);
 // the install dir an installed task's text runs: its working dir (XML / unit / plist / `cd X &&`), else the dir of the norn.mjs it starts
@@ -34,8 +37,8 @@ export function schedState(a, o, io = realIo) {
 }
 const readOwner = f => (o, io = realIo) => ownerOf(io.read ? io.read(f(o)) : null);   // file-based adapters (systemd / launchd)
 export { readOwner };
-// the scheduled command: one tick over every project in machine.json
-export const tickArgv = o => [o.node, `${o.meta}/engine/bin/norn.mjs`, 'tick', '--reason', 'schedule'];
+// the scheduled command of a job (o.job): one tick over every project in machine.json (the default), or one beat (norn beat)
+export const jobArgv = o => [o.node, `${o.meta}/engine/bin/norn.mjs`, ...(o.job === 'beat' ? ['beat'] : ['tick', '--reason', 'schedule'])];
 export function steps(list, io) {
   for (const c of list) {
     if (c[0] === 'rm') { io.rm(c[1]); continue; }

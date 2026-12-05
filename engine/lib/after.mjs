@@ -12,13 +12,19 @@ import { gitDirs, refSha, memo } from './gitfacts.mjs';
 // asked them again in every walk. The answer is memoized (gitfacts memo: per process and in <common>/norn-memo.json) under every
 // input it reads - the head, main's and origin main's shas, the extra key (a DLV's branch shas and history) - so any move asks again.
 // null = the refs cannot be read from files (no checkout, reftable): not memoized.
+// after-memo S1: only a real yes / no is memoized. A "no" that rests on a git call with no answer (a timeout, a kill: git.failed moved)
+// is "not known yet" - not met, not gone - and asked again at the next evaluation; memoized, one slow git on a loaded machine held a
+// queued run until main next moved.
 function landKey(repo, main, extra) {
   const d = gitDirs(repo);
   if (!d) return null;
   const m = refSha(d.common, `refs/heads/${main}`), o = refSha(d.common, `refs/remotes/origin/${main}`);
   return m === undefined || o === undefined ? null : { common: d.common, key: `${main} ${m} ${o} ${extra}` };
 }
-const landed = (repo, main, extra, fn) => { const k = landKey(repo, main, extra); return k ? memo(k.common, `land ${k.key}`, fn) : fn(); };
+const landed = git => (repo, main, extra, fn) => {
+  const known = () => { const f = git.failed, v = fn(); return v || git.failed === f ? v : undefined; }, k = landKey(repo, main, extra);   // undefined: not memoized
+  return !!(k ? memo(k.common, `land ${k.key}`, known) : known());
+};
 
 // kind -> { prefix, default state, allowed states }
 export const AFTER_KINDS = {
@@ -104,7 +110,7 @@ export function follow(runs, r, seen = new Set()) {
  * The real git's landing answers are memoized (landKey); an injected one (a test's) is asked every time.
  */
 export function makeEval(stateDir, { git = makeGit() } = {}) {
-  const ask = git.real ? landed : (repo, main, extra, fn) => fn();
+  const ask = git.real ? landed(git) : (repo, main, extra, fn) => fn();
   let items = null, dlv = null;
   const recs = () => (items ??= loadState(stateDir).items);
   const dlvs = () => (dlv ??= fold(readEvents(recordsFile(stateDir, 'deliverable'))).items);

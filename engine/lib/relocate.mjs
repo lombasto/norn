@@ -14,7 +14,7 @@ import { fwd, metaRoot, loadMachine, loadProject, realPath, pathKey } from './co
 import { loadState } from './records.mjs';
 import { tickLockRule } from './tick.mjs';
 import { readDash, pidAlive } from './dashlive.mjs';
-import { adapterFor, realIo as schedIo, schedState } from './sched/index.mjs';
+import { adapterFor, realIo as schedIo, schedState, schedJobs } from './sched/index.mjs';
 import { fail } from './clierr.mjs';
 import { shaBuf as sha } from './setup.mjs';
 
@@ -156,6 +156,10 @@ export function relocatePlan({ meta, to, renameWorktrees = false, env = process.
       const a = adapterFor(m.scheduler.kind), s = schedState(a, o(old), io);
       sched = { a, from: o(old), to: o(nu), act: !s.installed ? 'none' : s.foreign ? 'foreign' : 'reinstall', owner: s.owner,
         line: `scheduler ${m.scheduler.kind} '${m.scheduler.name}': ${!s.installed ? 'not installed (nothing to move)' : s.foreign ? `runs the install at ${s.owner} - kept` : `reinstall it to run ${nu}`}` };
+      // work-order W4: the beat's task is named by the install dir's hash, so it moves under the new dir's name (at the budget's cadence)
+      let budget = {}; try { budget = JSON.parse(fs.readFileSync(path.join(old, 'local', 'budget.json'), 'utf8')); } catch { /* none: the default cadence */ }
+      const bj = d => schedJobs(m, { node: m.node, meta: d, home }, budget)[1], bs = schedState(a, bj(old), io);
+      if (bs.installed && !bs.foreign) sched.beat = { from: bj(old), to: bj(nu), line: `scheduler ${m.scheduler.kind} '${bj(old).name}': reinstall it as '${bj(nu).name}' to run ${nu}` };
     } catch (e) { sched = { act: 'none', line: `scheduler: ${e.message}` }; }
   }
 
@@ -195,6 +199,7 @@ export function planLines(p, { apply = false } = {}) {
   for (const r of p.rewrites) l.push(`  ${r.file} (${r.n})${key(r.to) !== key(r.file) ? ` -> ${r.to}` : ''}`);
   for (const x of p.worktrees) l.push(`${w}repair worktree ${x.path}${x.how === 'kept' ? ' (kept in place)' : ` -> ${x.to} (${x.how})`} of ${x.repo}`);
   if (p.sched) l.push(p.sched.line);
+  if (p.sched?.beat) l.push(p.sched.beat.line);
   for (const x of p.memory) l.push(`move by hand: ${x.from} -> ${x.to} (Claude Code's memory${x.absent ? ', not present here' : ''}; Norn never moves it)`);
   for (const x of p.manual) l.push(`manual: ${x}`);
   return l;
@@ -275,6 +280,10 @@ export function relocateApply(p, { io = schedIo, doctor = doctorAt, out }) {
   if (p.sched?.act === 'reinstall') {
     try { p.sched.a.remove(p.sched.from, io); p.sched.a.install(p.sched.to, io); out(`scheduler '${p.sched.to.name}' reinstalled: it runs ${p.nu}`); }
     catch (e) { out(`scheduler: reinstall failed (${e.message}) - run: norn sched install`); }
+  }
+  if (p.sched?.beat) {
+    try { p.sched.a.remove(p.sched.beat.from, io); p.sched.a.install(p.sched.beat.to, io); out(`scheduler '${p.sched.beat.to.name}' installed: it runs ${p.nu}`); }
+    catch (e) { out(`scheduler: the beat's reinstall failed (${e.message}) - run: norn sched install`); }
   }
   const bad = checkMoved(p);
   for (const b of bad) out(`PROBLEM ${b}`);

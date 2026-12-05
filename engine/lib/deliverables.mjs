@@ -706,10 +706,11 @@ export function revertRows(stateDir, now = Date.now()) {
 }
 
 /**
- * latchMerged(stateDir, { project, git, gh ((args) -> { code, out, err }) | null = no PR step, now (() => Date), nowMs, dry }) ->
+ * latchMerged(stateDir, { project, git, gh ((args) -> { code, out, err }) | null = no PR step, now (() => Date), nowMs, dry, fresh }) ->
  * [{ dlv, ev, why }] (written unless dry). The page polls never call this; they read what it wrote (deliverablesView).
  *  1. an open / parked deliverable with a recorded PR and no merge latched since its last DONE: `gh pr view <url> --json
- *     state,mergedAt,mergeCommit` (cached in deliverables-pr.json) - merged at or after its last DONE = a `merged` event
+ *     state,mergedAt,mergeCommit` (cached in deliverables-pr.json; fresh = an open PR is asked past the cache: the beat saw main move)
+ *     - merged at or after its last DONE = a `merged` event
  *     { how: pr, pr, url, merge_commit, merged_at };
  *  2. an answered ruling question: merged -> `merged` { how: ruling, q }, open -> `still_open` { q }; the question is applied;
  *  3. a row git or the content check finds merged, nothing latched yet = a `merged` event { how: git | equivalent, tip };
@@ -717,7 +718,7 @@ export function revertRows(stateDir, now = Date.now()) {
  *     whose row can tell again is withdrawn.
  *  5. road-hardening S2: main's new commits whose message says "This reverts commit <sha>" (scanReverts): `revert` / `merged` { how: git }.
  */
-export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null, now, nowMs, dry = false } = {}) {
+export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null, now, nowMs, dry = false, fresh = false } = {}) {
   const out = [], t = nowMs ?? (now ? now().getTime() : Date.now()), at = now ? { now } : {};
   const dlv = (ev, id, data, why) => { if (!dry) record(stateDir, { kind: 'deliverable', ev, id, by: 'checkin', data }, { views: false, ...at }); out.push({ dlv: id, ev, why }); };
   const q = (e, why) => { if (!dry) record(stateDir, { kind: 'question', by: 'checkin', ...e }, { views: project.views || {}, ...at }); out.push({ dlv: e.data.deliverable ?? e.dlv, ev: `question ${e.ev}`, why }); };
@@ -729,7 +730,7 @@ export function latchMerged(stateDir, { project = {}, git = makeGit(), gh = null
     const cache = readPrs(stateDir), before = JSON.stringify(cache);
     const ask = (url, last = false) => {   // lane-outputs item 6: review and closedAt too, so the lane lists every PR as open / approved / merged / closed; pr-ask S4: draft, auto-merge, head; b86-gaps S1: merge state; pr-fix-first S1: its checks
       const c = cache[url];
-      if (c && !((c.state === 'OPEN' || (last && c.state === 'CLOSED')) && t - Date.parse(c.at) > PR_TTL)) return c;
+      if (c && !((c.state === 'OPEN' || (last && c.state === 'CLOSED')) && (fresh || t - Date.parse(c.at) > PR_TTL))) return c;
       const r = gh(['pr', 'view', url, '--json', 'state,mergedAt,mergeCommit,reviewDecision,closedAt,isDraft,autoMergeRequest,headRefOid,mergeStateStatus,statusCheckRollup']);
       let j = null; try { j = r.code === 0 ? JSON.parse(r.out) : null; } catch { j = null; }
       if (!j?.state) return null;   // gh absent / offline / not logged in: asked again next tick

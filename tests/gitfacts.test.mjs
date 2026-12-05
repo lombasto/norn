@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { headOf, shaOf, mergeBase, saveMemos, worktreeFacts } from '../engine/lib/gitfacts.mjs';
+import { headOf, shaOf, mergeBase, saveMemos, worktreeFacts, isAncestorOf } from '../engine/lib/gitfacts.mjs';
 import { pathKey } from '../engine/lib/config.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 
@@ -60,6 +60,15 @@ test('mergeBase is memoized by sha in <common>/norn-memo.json; worktreeFacts reu
   const y = commit(s.wt, 'y.txt', 'y\n', 'y');
   const f1 = worktreeFacts(s.wt, { ttlMs: 60000 });
   assert.deepEqual([f1.tip, f1.commits, f1.touched.includes('y.txt')], [y, 2, true], 'a new tip: read again, inside the TTL too');
+});
+
+test('isAncestorOf keeps only git\'s own yes / no: a sha the repo does not have yet reads false and is asked again once it is fetched', () => {
+  const s = setup(), common = headOf(s.repo).common, other = mkTmp('meta-gf-other-');
+  g(other, 'clone', '-q', s.repo, '.'); g(other, 'config', 'commit.gpgsign', 'false');
+  const c = commit(other, 'c.txt', 'c\n', 'c');   // a child of main, only in the other clone
+  assert.equal(isAncestorOf(s.repo, common, s.m, c), false, 'git exits 128 (no such commit here): no answer, false now');
+  g(s.repo, 'fetch', '-q', other, 'main');
+  assert.equal(isAncestorOf(s.repo, common, s.m, c), true, 'asked again: the two shas were never memoized as "no"');
 });
 
 test('worktreeFacts ahead: a worktree 0 commits ahead of main starts no diff (touched []); one commit ahead is diffed as before', () => {
