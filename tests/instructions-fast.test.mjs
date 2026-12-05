@@ -42,12 +42,8 @@ test('the summary carries no list, only its count; each part is capped at what t
   assert.equal(sg.suggest.length, INS_CAPS.suggest); assert.equal(sg.suggest_n, 700); assert.equal(sg.suggest[0].id, 'S-0');
   const h = insPart(v, 'hints'); assert.equal(h.hints.length, INS_CAPS.hints); assert.equal(h.hints_n, 200);
   const f = insPart(v, 'findings'); assert.equal(f.findings.length, INS_CAPS.findings); assert.equal(f.findings_n, 300);
-  const r = insPart(v, 'rules').rules;
-  for (const st of ['prose', 'repeated', 'enforced', 'retired']) assert.equal(r.rules.filter(x => x.state === st).length, INS_CAPS.ladder, `${st}: the ladder's column cap`);
-  assert.equal(r.rules.filter(x => x.state === 'repeated')[0].repeats, 54, 'the column keeps its top cards (the ladder order: most repeats first)');
-  assert.deepEqual(r.counts, v.rules.counts);
-  assert.equal(r.advisories.filter(a => a.key === 'rule-several-homes').length, INS_CAPS.advisories);
-  assert.deepEqual(r.adv_counts, { 'rule-several-homes': 80, 'rule-drift-path': 10 });
+  // doc-findings-view H3: the ladder left Context (Docs > Rules cuts its own part); the checks page's rules part is its said-again cards
+  assert.deepEqual(insPart(v, 'rules'), { rules: { cards: v.rules.cards || [] } });
   assert.throws(() => insPart(v, 'nope'), /unknown part/);
   // context-breakdown S2: a role's items part is cut from the kept view: capped, its full count, and no file read on the request path
   const items = Array.from({ length: 450 }, (_, i) => ({ kind: 'skill', name: `made-up-skill-${i}`, source: 'user', part: 'skills', chars: 40, tokens: 12, loaded_in: 3 }));
@@ -76,8 +72,7 @@ test('the page: a pending first scan shows the refreshing chip (never blank); pa
   assert.doesNotMatch(html, /id="ins-refreshing"/); assert.doesNotMatch(html, /inspart">loading/);
   assert.match(html, /data-go="slop" data-gosub="fix"/, 'S5: Hints + Tighten moved to Slop, one link away');
   assert.match(html, /showing 120 of 300/);
-  assert.match(html, /<b>80<\/b> × one rule in several homes/);
-  assert.match(html, /220 must \/ never rules/);
+  assert.match(html, /id="ins-repeats"/); assert.doesNotMatch(html, /id="ins-ladder"/, 'H3: the ladder (its rules and their findings) left for Docs > Rules');
   // loadTab: the summary; parts already fetched for this view (same project + at) paint at once (S3: a file opens in the Docs reader)
   const got = [];
   const d = await loadTab('context', 'kestrel', async u => { got.push(u); return s; }, { sub: 'checks', parts: { context: { key: `kestrel|${s.at}|checks`, data: parts } } });

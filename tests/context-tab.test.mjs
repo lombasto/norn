@@ -77,7 +77,7 @@ test('the default view: 4 numbers, 4 sub-views, Per role = what one session load
   assert.match(html, /id="ins-loads"/); assert.match(html, /id="ctx-roles"/);
   assert.equal((html.match(/<table/g) || []).length, 1, 'the two standing tables are one');
   assert.doesNotMatch(html, /id="ins-standing"/); assert.equal((html.match(/<h3>Standing context/g) || []).length, 1);
-  for (const gone of ['ins-table', 'ins-findings', 'ins-ladder', 'ins-hints', 'ins-suggest', 'ins-repeats', 'ins-audits', 'ins-memory', 'ins-managed', 'ins-filemap', 'ins-trend', 'ins-checkins'])
+  for (const gone of ['ins-table', 'ins-findings', 'ins-hints', 'ins-suggest', 'ins-repeats', 'ins-audits', 'ins-memory', 'ins-managed', 'ins-filemap', 'ins-trend', 'ins-checkins'])
     assert.doesNotMatch(html, new RegExp(`id="${gone}"`), `${gone} is not in the default view`);
   assert.equal((html.match(/<tr class="ctxrole"/g) || []).length, 5, 'one row per role; its launch-profile estimates inside it');
   const many = renderTab('context', { ...summary(), standing: [...summary().standing, { key: 'worker:claude:runner', label: 'worker runner (claude)', sessions: 3, tokens: 5000 }], sub: 'role' });
@@ -97,12 +97,16 @@ test('each sub-view is its own part: Per file (count card, file map, most tokens
   assert.match(growth, /<norn-chart id="ctx-growth"><script type="application\/json">[^]*<svg [^>]*preserveAspectRatio="xMidYMid meet"/, 'the zoomable chart');
   assert.doesNotMatch(renderTab('context', { ...s, sub: 'growing', parts_loading: false }), /id="ins-trend"/, 'no alias: sub=growing opens the first view');
   assert.match(renderTab('context', { ...s, sub: 'checkins', parts_loading: false }), /id="ins-checkins"[\s\S]*9<\/b> \(5 mechanical/);
-  const checks = renderTab('context', { ...s, sub: 'checks', parts_loading: false, rows: ROWS, findings: [], hints: [], suggest: [], rules: { rules: [], counts: { prose: 0, repeated: 0, enforced: 0, retired: 0 }, cards: [], advisories: [] } });
-  for (const id of ['ins-managed', 'ins-findings-card', 'ins-ladder', 'ins-repeats', 'ins-audits', 'ins-memory']) assert.match(checks, new RegExp(`id="${id}"`), id);
+  const checks = renderTab('context', { ...s, sub: 'checks', parts_loading: false, rows: ROWS, findings: [], hints: [], suggest: [], rules: { cards: [] } });
+  for (const id of ['ins-managed', 'ins-findings-card', 'ins-repeats', 'ins-audits', 'ins-memory']) assert.match(checks, new RegExp(`id="${id}"`), id);
+  // doc-findings-view H3: the ladder left the checks page for Docs > Rules (every rule once); no alias, no board of rules here
+  for (const gone of ['ins-ladder', 'ins-board', 'ins-rule-findings']) assert.doesNotMatch(checks, new RegExp(`id="${gone}"`), `${gone} is gone`);
   for (const id of ['ins-hints-card', 'ins-suggest-card']) assert.doesNotMatch(checks, new RegExp(`id="${id}"`), `${id} moved to Slop (S5)`);
   assert.match(checks, /data-go="slop" data-gosub="fix"/, 'the hints and tightening candidates: one link to Slop › To fix');
   assert.match(checks, /data-sub="role"/, 'back to Context');
   assert.doesNotMatch(checks, /id="context-subs"/, 'the checks page is no fifth sub-view');
+  assert.ok(!CONTEXT_SUBS.some(([k]) => k === 'checks'), 'no checks sub-view');
+  assert.deepEqual(INS_CAPS, { suggest: 30, hints: 60, findings: 120, items: 300, unused: 20 }, 'no ladder caps left');
 });
 
 test('Per file: the map groups are its filter chips; every block and every name opens Docs; skills + MCP servers are measured rows; "in Slop" opens the finding', () => {
@@ -184,11 +188,11 @@ test('the browser: tab=context opens Context; a sub-view tap is in the URL (Back
     }
     await pg.ev('history.back()');
     assert.ok(await pg.until(`document.querySelector('#context-sub')?.dataset.sub === 'growth'`, 30000), 'Back returns to the sub-view before');
-    // the checks page has no link on Context (cac85cda: no footer); Slop › Rules reaches it
+    // the checks page has no link on Context (cac85cda: no footer); Slop › Rules reaches it (and Docs › Rules, H3)
     await pg.go(`${f.url}/?project=kestrel&tab=slop&sub=rules`);
     assert.ok(await pg.until(`!!document.querySelector('[data-go=context][data-gosub=checks]')`, 60000), 'Slop › Rules links the checks');
     await pg.ev(`document.querySelector('[data-go=context][data-gosub=checks]').click()`);
-    assert.ok(await pg.until(`!!document.querySelector('#ins-ladder') && !!document.querySelector('#ins-findings-card')`, 60000), 'the checks stay reachable');
+    assert.ok(await pg.until(`!!document.querySelector('#ins-findings-card') && !document.querySelector('#ins-ladder')`, 60000), 'the checks stay reachable, the ladder is gone');
     assert.match(await pg.ev('location.search'), /tab=context&sub=checks/);
     assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll (checks)');
   } finally { await pg?.close(); await f.done(); }

@@ -8,7 +8,7 @@ import { renderHome } from './home.mjs';
 import { CONTEXT_SUBS, contextParts } from './insparts.mjs';
 import { SUB_CAP, pickSub } from './subviews.mjs';
 import { GUARD_SUBS } from './guardparts.mjs';
-import { firstDoc } from './docparts.mjs';
+import { firstDoc, DOCS_SUBS } from './docparts.mjs';
 import { esc, fin, plural, chip, pauseAct, fmtTime } from './cells.mjs';
 import { lanesPage, LANES_SUBS } from './pages/lanes.mjs';
 import { runs } from './pages/runs.mjs';
@@ -100,8 +100,10 @@ export async function loadTab(tab, project, get, ctx = {}) {
     return d;
   }
   if (tab === 'docs') {   // META-UX-BUILD S3: the grouped list first; the open file is its own part (a URL pick, else the first file on a wide screen)
-    const limit = ctx.limit || SUB_CAP, d = { ...(await get(`/api/docs?${q}&limit=${limit}`)), limit, picked: !!ctx.doc, line: ctx.docLine ?? null, src: !!ctx.docSrc };
-    d.file = ctx.doc || (ctx.wide ? firstDoc(d) : null);
+    // doc-findings-view H3: the view (&sub=); Rules and Guarantors fetch their part with the list, only Files opens a file
+    const limit = ctx.limit || SUB_CAP, sub = pickSub(DOCS_SUBS, ctx.sub), [l, part] = await Promise.all([get(`/api/docs?${q}&limit=${limit}`), sub === 'files' ? {} : get(`/api/docs?${q}&part=${sub}`)]);
+    const d = { ...l, ...part, sub, limit, picked: !!ctx.doc, line: ctx.docLine ?? null, src: !!ctx.docSrc };
+    d.file = sub !== 'files' ? null : ctx.doc || (ctx.wide ? firstDoc(d) : null);
     const have = d.file ? partsHave(ctx, 'docs', project, d) : null;
     return { ...d, doc: have?.doc ?? null, parts_loading: !!d.file && !have };
   }

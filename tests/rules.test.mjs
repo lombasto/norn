@@ -13,6 +13,7 @@ import { repeats, onceTracked } from '../engine/lib/rules.mjs';
 import { SEVERITIES, TIERS } from '../engine/lib/advisory.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { board } from '../engine/dash/widgets.mjs';
+import { rulesPart, docsList } from '../engine/dash/docparts.mjs';
 import { record } from '../engine/lib/records.mjs';
 
 after(cleanTmp);
@@ -102,9 +103,7 @@ test('hole 4 asks git history: a path once tracked and deleted is gone (medium);
   assert.ok(nf, 'the never-tracked path is its own kind');
   assert.equal(nf.severity, 'low', 'lower than gone: it never warns');
   assert.match(nf.why, /QUIET/);
-  const html = ['role', 'file', 'growing', 'checkins', 'checks'].map(sub => renderTab('context', { ...v, sub, limit: 1000 }, {})).join('');
-  assert.match(html, /path not found \(a runtime file or a typo\)/, 'its own label on the ladder');
-  assert.match(html, /points at code that is gone/);
+  // doc-findings-view H3: the ladder that labelled them is gone; they are Slop rows and the reader's findings on their file
 });
 
 test('onceTracked: a file that lived only on a merged-in side branch counts (full history, not the simplified one); a never-tracked path does not', () => {
@@ -152,15 +151,16 @@ test('retired: a rule gone from the files since the last remembered scan', () =>
   assert.ok(gone.retired_at);
 });
 
-test('the ladder: rules as columns by state, each card home / enforcement / last fired, a click opens the source line; chips on the rows', () => {
+// doc-findings-view H3: the ladder left Context; Docs > Rules shows every rule once, its home a chip that opens the reader at the line
+test('Docs > Rules: every rule once, its home opens the reader at its line; the checks page keeps the said-again cards; chips on the rows', () => {
   const f = fx(), v = view(f), html = ['role', 'file', 'growing', 'checkins', 'checks'].map(sub => renderTab('context', { ...v, sub, limit: 1000 }, {})).join('');
-  assert.match(html, /id="ins-ladder"/);
-  for (const col of ['prose only', 'repeated', 'enforced', 'retired']) assert.match(html, new RegExp(`class="wbcol[^"]*"[^>]*>\\s*<h4>${col}`, 'i'));
-  const uv = v.rules.rules.find(r => r.text.includes('uv sync'));
-  assert.match(html, new RegExp(`data-ins="${uv.home.row}" data-line="3"`));
-  assert.match(html, /last fired: unknown/);
-  assert.match(html, /fired 2026-11-13/);
+  assert.doesNotMatch(html, /id="ins-ladder"/, 'no ladder on Context');
   assert.match(html, /id="ins-repeats"[\s\S]*3 times[\s\S]*data-act="adv-approve"/);
+  const P = rulesPart(v);
+  assert.equal(P.n, v.rules.rules.filter(r => r.state !== 'retired').length); assert.equal(new Set(P.rules.map(r => r.id)).size, P.rules.length, 'each rule once');
+  const uv = v.rules.rules.find(r => r.text.includes('uv sync'));
+  const docs = renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: P }, {});
+  assert.match(docs, new RegExp(`data-goins="${uv.home.row}" data-goline="3"`), 'the home chip opens the reader at the line');
   const agents = v.rows.find(r => /AGENTS\.md$/.test(r.path));
   assert.ok(agents.rules.total >= 7 && agents.rules.prose >= 1);
   assert.match(html, new RegExp(`id="ins-row-${agents.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?${agents.rules.total} rules`));
