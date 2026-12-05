@@ -61,7 +61,7 @@ function docsRules(d, want) {
   if (!P) return `<p class="small mute" id="docs-rules-none">${d.pending ? 'the first scan is running: the rules come with it' : 'The rule ledger is not scanned yet.'}</p>`;
   const show = RULE_SHOW.some(([k]) => k === want) ? want : 'all', xs = showRules(P.rules, show);
   const chips = filterChips('Show rules', RULE_SHOW.map(([k, w]) => ({ act: 'docs-show', data: { show: k }, text: w, n: P.counts[k] ?? undefined, on: k === show, title: P.counts[k] === null ? NOT_MEASURED : undefined })));
-  return `<div class="filters" id="docs-rule-show">${chips}</div>
+  return `${draftCard(d.draft)}<div class="filters" id="docs-rule-show">${chips}</div>
    <div class="tablecard" id="docs-rules"><h3>Rules <span class="mute small">every rule once · its home opens the reader at its line · ${show === 'all' ? `${int(P.n)} rules` : `${int(xs.length)} ${esc(RULE_SHOW.find(([k]) => k === show)[1])}`}</span></h3>
    ${xs.length ? `<div class="inswrap"><table class="instab drules" id="docs-rules-table"><thead><tr><th>rule</th><th>home</th><th>delivered</th><th>guarantor</th><th>breaks 30 d</th><th>tokens / day</th></tr></thead><tbody>${xs.map(ruleTr).join('')}</tbody></table></div>`
     : `<p class="small mute" style="padding:0 12px" id="docs-rules-empty">${esc((typeof SHOW_EMPTY[show] === 'function' ? SHOW_EMPTY[show](P.counts) : SHOW_EMPTY[show]) ?? 'no rule')}</p>`}
@@ -74,13 +74,29 @@ function docsRules(d, want) {
 const G_CHIP = { on: 'ok', watch: 'warn', off: 'idle', gone: 'bad' };
 const wouldOf = g => (g.watched === null ? `<span class="mute">${NOT_MEASURED}</span>` : g.watched ? `would have stopped ${int(g.watched)} in 30 days` : '<span class="mute">none in 30 days</span>');
 const switchOf = g => (g.to ? ` <button class="lnk small" data-act="guarantor-switch" data-id="${esc(g.id)}" data-from="${esc(g.state)}" data-to="${esc(g.to)}" title="${esc(`switch ${g.id} ${g.to}: one file and one decision with your why${g.to === 'on' ? '' : '; it keeps recording what it would have stopped'}`)}">${g.to === 'on' ? 'switch on' : `switch to ${esc(g.to)}`}</button>` : '');
+// doc-findings-view H6 (PLAN-HOMES s.4): a checked guarantor proposal is ONE card above the table - the rule, the guarantor in plain words,
+// its fixture result, "would have stopped N of the last 50 merges" (a slop rule), Install off (watch) / Install on (only an exact-match hard
+// stop, Q1 = A) / Discard. Its buttons are the switch's (data-act guarantor-switch, from proposed): the owner's why, one decision, the rule
+// file and the row's link written by the server. The register draft's card (Rules) is the same: Apply / Discard (id register, from drafted).
+const ACT_WORD = { watch: 'Install off (watch)', on: 'Install on', discard: 'Discard', apply: 'Apply' };
+const actBtn = (id, from, to) => `<button class="${to === 'discard' ? 'lnk small' : 'btn small'}" data-act="guarantor-switch" data-id="${esc(id)}" data-from="${from}" data-to="${to}">${ACT_WORD[to]}</button>`;
+const proposalCard = c => `<div class="card dprop" id="dprop-${esc(c.id)}"><h3>Proposed guarantor <span class="mono small">${esc(c.id)}</span> <span class="mute small">for ${esc(c.row)}</span></h3>
+  <p class="small">"${esc(c.quote)}"</p><p class="small">${esc(c.what)}</p><p class="small mute">fixture: ${esc(c.fixture)}${c.would ? ` · ${esc(c.would)}` : ''}</p>
+  <div class="row">${c.actions.map(a => actBtn(c.id, 'proposed', a)).join(' ')}</div></div>`;
+function draftCard(r) {
+  if (!r) return '';
+  const tr = w => `<li class="small"><span class="mono">${esc(w.id)}</span> · ${esc(w.class)}${w.guarantor ? ` · ${esc(w.guarantor.kind)} ${esc(w.guarantor.ids.join(', '))}` : ''} · ${esc(w.source)}: "${esc(w.text)}"</li>`;
+  return `<div class="card dprop" id="docs-reg-draft"><h3>Register draft <span class="mute small">${int(r.rows)} new rows · ${int(r.prose)} prose sentences${r.dropped.length ? ` · ${int(r.dropped.length)} dropped by the check` : ''}</span></h3>
+  <ul>${r.sample.map(tr).join('')}</ul>${r.dropped.length ? `<p class="small mute">dropped: ${esc(r.dropped.slice(0, 5).map(x => `${x.id} (${x.why})`).join('; '))}</p>` : ''}
+  <p class="small mute">Apply adds the rows to the project's register (Norn's file); nothing in the repository changes.</p><div class="row">${actBtn('register', 'drafted', 'apply')} ${actBtn('register', 'drafted', 'discard')}</div></div>`;
+}
 function docsGuarantors(d) {
   const G = d.guarantors;
   if (!G) return `<p class="small mute" id="docs-guar-none">${d.pending ? 'the first scan is running: the guarantors come with it' : 'The rule ledger is not scanned yet.'}</p>`;
   const tr = g => `<tr class="dguar" id="dguar-${esc(`${g.kind}-${g.id}`)}"><td><b>${esc(g.kind)}</b> <span class="mono small">${esc(g.id)}</span>${g.unexplained ? ` ${chip('warn', 'no rule explains it')}` : ''}</td>
     <td class="small" data-k="stops">${esc(g.what)}</td><td class="small" data-k="binds">${esc(g.binds)}</td><td data-k="state">${chip(G_CHIP[g.state] ?? 'idle', g.state)}${switchOf(g)}</td>
     <td class="small" data-k="backs">${g.n ? `<b>${int(g.n)}</b> ${esc(g.rules.join(', '))}${g.n > g.rules.length ? ' ...' : ''}` : '<span class="mute">none</span>'}</td><td class="small" data-k="would have">${wouldOf(g)}</td><td class="small mute" data-k="last fired">${NOT_MEASURED}</td></tr>`;
-  return `<div class="tablecard" id="docs-guarantors"><h3>Guarantors <span class="mute small">every check that backs a rule, once · ${int(G.length)} checks</span></h3>
+  return `${(d.proposals || []).map(proposalCard).join('')}<div class="tablecard" id="docs-guarantors"><h3>Guarantors <span class="mute small">every check that backs a rule, once · ${int(G.length)} checks</span></h3>
    ${G.length ? `<div class="inswrap"><table class="instab drules" id="docs-guar-table"><thead><tr><th>check</th><th>stops</th><th>binds</th><th>state</th><th>rules it backs</th><th>would have, 30 d</th><th>last fired</th></tr></thead><tbody>${G.map(tr).join('')}</tbody></table></div>`
     : '<p class="small mute" style="padding:0 12px">no register row names a guarantor yet</p>'}</div>`;
 }
