@@ -1040,7 +1040,7 @@ function paintWorkers() {
   for (const x of [...row.attributes]) if (!nr.hasAttribute(x.name)) row.removeAttribute(x.name);
   for (const x of nr.attributes) row.setAttribute(x.name, x.value);
   row.innerHTML = nr.innerHTML; w.querySelector('.wktot').replaceWith(nw.querySelector('.wktot'));
-  w.querySelector('.whb')?.remove(); const hb = nw.querySelector('.whb'); if (hb) w.querySelector('legend').after(hb);
+  w.querySelector('.wsync')?.remove(); const sy = nw.querySelector('.wsync'); if (sy) w.querySelector('.wkg').after(sy);   // header-agents S8: the synced sessions
   const ol = w.querySelector('#wk-list'), nl = nw.querySelector('#wk-list');
   if (ol) ol.remove(); if (nl) { w.append(nl); nl.querySelector('.scr').scrollTop = sc; }
 }

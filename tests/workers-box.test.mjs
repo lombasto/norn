@@ -3,7 +3,7 @@
 // projects as the drawing: hemline paused with its queue, prism at work, coreengine at its max; home b stale), then twelve; no page, no server.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { workersBox, workersList, listKey, listOpts, homeOf, ageShort } from '../engine/dash/widgets.mjs';
+import { workersBox, workersList, listKey, listOpts, homesOf, syncedArea, ageShort } from '../engine/dash/widgets.mjs';
 import { dashCss } from './helpers/dash-css.mjs';
 
 const AT = '2026-12-01T12:00:00.000Z', ago = m => new Date(Date.parse(AT) - m * 60e3).toISOString();
@@ -44,19 +44,18 @@ test('idle: a project with nothing running reads idle, no cell used, its numbers
   assert.match(text(r), /prism 0\/9 merge 0 queue 0/);
 });
 
-test('at its max with home b stale: workers as n/max in the warn colour, a max tag; home b\'s chip keeps its counts, its age in warn with why', () => {
+test('at its max with home b stale: workers as n/max in the warn colour, a max tag; home b\'s line keeps its counts, its age in warn with why', () => {
   const html = workersBox(H, { project: 'coreengine', order: ORDER }), r = rowOf(html);
   assert.match(r, /<b class="mono wold">2\/2<\/b><span class="wtag">max<\/span>/);
   assert.match(r, /aria-label="Project coreengine: 2 workers of its max 2 \(at its max\), merge 0, 1 queued"/);
-  const chip = html.match(/<span class="whb"[\s\S]*?<\/span><\/span>|<span class="whb"[\s\S]*?(?=<div class="wkg">)/)[0];
-  assert.match(chip, /laptop/); assert.match(chip, /class="wmk running"/); assert.match(chip, /<b class="mono">2<\/b>/);
-  assert.match(chip, /<span class="wold" title="laptop has not published for 42 min">42m<\/span>/);
-  assert.match(chip, /title="laptop \(the other computer\): 2 running, 1 queued, as of 42m ago - stale: laptop has not published for 42 min"/);
-  const b = homeOf(H); assert.equal(b.stale, true); assert.equal(b.age, '42m');
-  const fresh = homeOf(hc(THREE, { homes: [homeB({ stale: false, polled_at: ago(3) })] }));
-  assert.equal(fresh.why, null); assert.match(workersBox(hc(THREE, { homes: [homeB({ stale: false, polled_at: ago(3) })] }), { project: 'prism', order: ORDER }), /<span class="mute">3m<\/span>/);
-  assert.match(homeOf(hc(THREE, { homes: [homeB({ fetch_error: 'HTTP 502' })] })).why, /the last fetch failed: HTTP 502/);
-  assert.doesNotMatch(workersBox(hc(THREE, { homes: [] }), { project: 'prism', order: ORDER }), /whb/, 'no other home: no chip');
+  const line = html.match(/<div class="wsh[\s\S]*?<\/div>/)[0];
+  assert.match(line, /^<div class="wsh stale" data-home="b"/); assert.match(line, /laptop/); assert.match(line, /class="wmk running"/);
+  assert.match(line, /<span class="wold" title="laptop has not published for 42 min">42m<\/span><span class="wtag">stale<\/span>/);
+  assert.match(line, /title="laptop: 2 running, 1 queued; as of 42m ago - stale: laptop has not published for 42 min"/);
+  const [b] = homesOf(H); assert.equal(b.stale, true); assert.equal(b.age, '42m');
+  const fresh = hc(THREE, { homes: [homeB({ stale: false, polled_at: ago(3) })] });
+  assert.equal(homesOf(fresh)[0].why, null); assert.match(workersBox(fresh, { project: 'prism', order: ORDER }), /<span class="mute">3m<\/span>/);
+  assert.match(homesOf(hc(THREE, { homes: [homeB({ fetch_error: 'HTTP 502' })] }))[0].why, /the last fetch failed: HTTP 502/);
 });
 
 // header-agents S7 (RM-a-100 stage 1): every project row reads n/max with one cell per slot - max = the project's own max (ceiling), else
@@ -80,11 +79,11 @@ test('n/max on every row: 0 workers reads 0/max; no project max = the machine ca
   const at = rowOf(workersBox(H, { project: 'coreengine', order: ORDER }));
   assert.deepEqual(cellsOf(at), [2, 2], 'at its max: its cells too'); assert.equal((at.match(/wtag">max/g) || []).length, 1);
   // every row of the open list, the tooltip the same numbers
-  const list = workersList(h, { project: 'prism', order }), opt = name => list.match(new RegExp(`<div class="lr[^"]*" role="option"[^>]*data-pick="${name}"[\\s\\S]*?(?=<div class="lr|</div><div class="wnote|</div><div class="wsum)`))[0];
+  const list = workersList(h, { project: 'prism', order }), opt = name => list.match(new RegExp(`<div class="lr[^"]*" role="option"[^>]*data-pick="${name}"[\\s\\S]*?(?=<div class="lr|</div><div class="wnote|</div><div class="wsyncl|</div><div class="wsum)`))[0];
   assert.match(text(opt('prism')), /^prism 0\/9 0 0$/); assert.deepEqual(cellsOf(opt('prism')), [9, 0]); assert.match(opt('prism'), /title="prism: 0 of 8 workers"/);
   assert.match(text(opt('kestrel')), /^kestrel 1\/3 0 0 Claude$/); assert.deepEqual(cellsOf(opt('kestrel')), [3, 1]); assert.match(opt('kestrel'), /title="kestrel: 1 of 3 workers"/);
   assert.match(text(opt('sappers')), /^sappers 3\/9 0 0 Claude ×3$/); assert.deepEqual(cellsOf(opt('sappers')), [9, 3]);
-  assert.doesNotMatch(list, /wtag/, 'nobody at its max: no max tag');
+  assert.doesNotMatch(list, /wtag">max/, 'nobody at its max: no max tag');
   const bl = workersList(none, { order: ['prism', 'sappers'] });
   assert.match(text(bl), /prism 0 0 0 sappers 3 0 0 Claude ×3/, 'no cap at all: bare counts'); assert.match(bl, /title="sappers: 3 workers"/);
 });
@@ -150,7 +149,7 @@ test('unknown forms: no headcount yet, a project absent from the count, home b\'
   assert.match(absent, /class="mono wq" title="kestrel is not in the last count yet">\?/);
   assert.match(workersList(H, { order: [...ORDER, 'kestrel'] }), /data-pick="kestrel"[\s\S]*?title="kestrel is not in the last count yet">\?/);
   const noAge = workersBox(hc(THREE, { homes: [homeB({ polled_at: null, stale: false })] }), { project: 'prism', order: ORDER });
-  assert.match(noAge, /class="whb"[\s\S]*?class="mono wq" title="laptop&#39;s heartbeat is not known \(an older Norn there\)[^"]*">\?/);
+  assert.match(noAge, /class="wsh"[\s\S]*?class="mono wq" title="laptop&#39;s heartbeat is not known \(an older Norn there\)[^"]*">\?/);
   assert.match(text(rowOf(workersBox(H, { project: null, order: [] }))), /^no project yet$/);
   assert.match(rowOf(workersBox(hc([row('averyveryverylongname')]), { project: 'averyveryverylongname', order: ['averyveryverylongname'] })), /<span class="nm">averyveryve…<\/span>/);
   assert.deepEqual([ageShort(90e3), ageShort(96 * 60e3), ageShort(3 * 86400e3)], ['1m', '1h36', '3d']);
@@ -198,8 +197,72 @@ test('390 px and between: the phone block gives the box its own full-width row, 
   assert.match(phone, /\.lr\{[^}]*min-height:44px\}/);
   assert.match(phone, /\.lr\.fix:not\(\.info\) \.who>\.mute\{display:none\}/, 'Total keeps its name, not "all n projects"');
   // between phone and 1440: merge and Codex leave the closed lines below 1280 px; below 1100 px the header wraps rather than scroll sideways
-  assert.match(css, /@media \(max-width:1279px\)\{\.wkbox \.px\{display:none\}\}@media \(max-width:1099px\)\{header\{flex-wrap:wrap\}\}/);
+  assert.match(css, /@media \(max-width:1279px\)\{\.wkbox \.px\{display:none\}[^}]*\}[^}]*\}\}@media \(max-width:1099px\)\{header\{flex-wrap:wrap\}\}/);
   assert.match(css, /\.ckbox button\{white-space:nowrap;flex:none\}/); assert.match(css, /#status\{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
   assert.match(workersBox(H, { project: 'prism', order: ORDER }), /<span class="wst px"><span class="mute">merge<\/span>/, 'merge and Codex carry .px');
   assert.doesNotMatch(css, /#pool|\.pool\b|\.psep|#project\b/, 'the picker and the pool line are gone');
+});
+
+// header-agents S8 (DIR-a-105, mock D): the synced sessions inside the Workers box - the sign (sync mark + "Synced sessions"), the two
+// first homes (running, the busiest first; then stale; then idle) a line each: n/max of its busiest project, the project and its lane,
+// the age; the rest behind "+n more" (amber with "n stale" when a hidden home is stale). The left top row is this home's own name.
+const lane = (lane, stage, state = 'running') => ({ lane, stage, state, at: ago(41) });
+const pj = (project, workers, max, runs = [], x = {}) => ({ project, running: { ...ZERO, workers }, queued: runs.filter(r => r.state === 'queued').length, max, runs, ...x });
+const away = (home, name, by_project, x = {}) => ({ home, name, running: { ...ZERO, workers: by_project.reduce((a, p) => a + p.running.workers, 0) }, queued: by_project.reduce((a, p) => a + p.queued, 0),
+  by_project, polled_at: ago(4), fetched_at: null, fetch_error: null, stale: false, caps: { claude: 4, merge: 1, codex: null, at: ago(60) }, ...x });
+const syncedOf = html => html.match(/<div class="wsync[\s\S]*?(?=<\/fieldset>|<div class="wklist|$)/)?.[0] ?? null;
+const lines = html => [...syncedOf(html).matchAll(/<div class="wsh[^"]*" data-home="(\w+)"[\s\S]*?<\/div>/g)].map(m => [m[1], text(m[0])]);
+const B1 = away('b', 'laptop', [pj('kestrel', 0, 4), pj('norn', 1, 2, [lane('b/code-use', 'S7'), lane('b/ui-pass', 'S2', 'queued')])]);
+
+test('S8 one other home: the sign, its line - n/max of its busiest project, the project and its lane, the age; the left row is this home\'s name', () => {
+  const h = hc(THREE, { homes: [B1], me: { home: 'a', name: 'desk' } }), html = workersBox(h, { project: 'prism', order: ORDER }), s = syncedOf(html);
+  assert.match(s, /^<div class="wsync one" role="group" aria-label="Synced sessions, 1 other home: laptop: 1 running, 1 queued; kestrel 0\/4; norn 1\/2: code-use S7, ui-pass S2 \(queued\); as of 4m ago">/);
+  assert.match(text(s.match(/<div class="wsign">[\s\S]*?<\/div>/)[0]), /^⇄ Synced sessions 1$/);
+  assert.deepEqual(lines(html), [['b', 'laptop 1/2 norn code-use S7 4m']]);
+  assert.equal((s.match(/<i( class="use")?><\/i>/g) || []).length, 2, 'one cell per slot of its max');
+  assert.ok(html.indexOf('class="wsync') > html.indexOf('id="wk-row"'), 'beside the rows, after the combobox');
+  assert.match(text(html.match(/<div class="wktot"[\s\S]*?<\/div>/)[0]), /^desk /, 'the left top row: this home\'s own name under the legend Workers');
+  assert.match(text(workersBox(hc(THREE, { homes: [B1], me: { home: 'a', name: null } }), { project: 'prism', order: ORDER }).match(/<div class="wktot"[\s\S]*?<\/div>/)[0]), /^Home a /);
+  assert.doesNotMatch(html, /whb/, 'the old home chip is gone');
+  const list = workersList(h, { order: ORDER });
+  assert.match(text(list.match(/<div class="wsyncl"[\s\S]*?(?=<div class="wsum")/)[0]), /^⇄ Synced sessions laptop 4m ago 1\/4 0 1 kestrel idle 0\/4 0 0 norn code-use S7, ui-pass S2 \(queued\) 1\/2 0 1 Its work on every project\.$/,
+    'the open list (the phone\'s form): every home, a row per synced project with its n/max and lanes');
+});
+
+test('S8 always n/max, also at 0; no caps published = the bare count; idle reads idle', () => {
+  const idle = away('b', 'laptop', [pj('norn', 0, 8)]), none = away('c', null, [pj('norn', 2, null, [lane('c/fix', null)])], { caps: null });
+  assert.deepEqual(lines(syncedArea(hc(THREE, { homes: [idle] }))), [['b', 'laptop 0/8 norn idle 4m']]);
+  assert.deepEqual(lines(syncedArea(hc(THREE, { homes: [none] }))), [['c', 'Home c 2 norn fix 4m']]);
+});
+
+test('S8 two and three other homes: the busiest first, then stale, then idle; the rest behind +n more, amber with how many are stale', () => {
+  const busy = away('d', 'tower', [pj('norn', 3, 4, [lane('d/a', 'S1')])]), one = B1, idle = away('c', 'mini', [pj('norn', 0, 4)]);
+  const late = away('e', 'old', [pj('norn', 0, 4)], { stale: true, polled_at: ago(50) });
+  assert.deepEqual(homesOf(hc(THREE, { homes: [one, idle, busy, late] })).map(b => b.home), ['d', 'b', 'e', 'c'], 'running (busiest first), stale, idle');
+  const two = syncedArea(hc(THREE, { homes: [idle, one] }));
+  assert.deepEqual(lines(two).map(([h]) => h), ['b', 'c']); assert.match(two, /^<div class="wsync"/); assert.doesNotMatch(two, /more</);
+  const three = syncedArea(hc(THREE, { homes: [idle, busy, one] }));
+  assert.deepEqual(lines(three).map(([h]) => h), ['d', 'b']);
+  assert.match(three, /<span class="wsmore" title="mini: 0 running, 0 queued; norn 0\/4; as of 4m ago">\+1 more<\/span>/);
+  assert.match(text(three.match(/<div class="wsign">[\s\S]*?<\/div>/)[0]), /^⇄ Synced sessions 3 \+1 more$/);
+  const hidStale = syncedArea(hc(THREE, { homes: [idle, busy, one, late] }));
+  assert.deepEqual(lines(hidStale).map(([h]) => h), ['d', 'b']);
+  assert.match(hidStale, /<span class="wsmore wold" title="[^"]*">\+2 more · 1 stale<\/span>/, 'a hidden home is stale: amber, said');
+  const shownStale = syncedArea(hc(THREE, { homes: [late, idle] }));
+  assert.deepEqual(lines(shownStale), [['e', 'old 0/4 norn idle 50m stale'], ['c', 'mini 0/4 norn idle 4m']], 'stale before idle; the stale line says so');
+});
+
+test('S8 no other home: no synced area, the left row stays Total', () => {
+  const h = hc(THREE, { homes: [], me: { home: 'a', name: 'desk' } }), html = workersBox(h, { project: 'prism', order: ORDER, open: true });
+  assert.equal(syncedArea(h), ''); assert.doesNotMatch(html, /wsync|Synced sessions/);
+  assert.match(text(html.match(/<div class="wktot"[\s\S]*?<\/div>/)[0]), /^Total /);
+});
+
+test('S8 CSS: the area folds to the sign and the count below 1280 px, leaves the closed box on a phone; palette variables only', () => {
+  const css = dashCss();
+  assert.match(css, /@media \(max-width:1279px\)\{\.wkbox \.px\{display:none\}\.wsync \.wsh\{display:none\}\.wsync\.one \.wsc\{display:inline\}\}/);
+  assert.match(css, /\.wkbox \.wsync\{display:none\}/);
+  assert.doesNotMatch(css, /\.whb\{/, 'the old home chip\'s rule is gone');
+  const mine = css.match(/\.wsync\{[^}]*\}|\.wsyncl\{[^}]*\}/g).join('');
+  assert.match(mine, /white-space:nowrap/); assert.doesNotMatch(mine, /#[0-9a-f]{3,6}\b|rgba?\(/i, 'palette variables only');
 });

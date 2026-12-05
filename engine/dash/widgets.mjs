@@ -48,7 +48,8 @@ export function capStrip(v, { id = 'capstrip', mine = null } = {}) {
  * line in one group box. h = /api/strip's `headcount` (headcount.mjs; null = the strip has not answered yet). o: { project (the picked
  * name, 'all' = Total, null = no project yet), order (the project names in the picker's fixed order, never re-sorted), open, active (the
  * open list's active option index), label ('Total') }. The totals line (this home, every project) and the combobox row (the picked
- * project, or Total) share one grid of columns; home b is a chip on the box's top edge. A number not known is a mute `?` with its reason.
+ * project, or Total) share one grid of columns; beside them the synced sessions (header-agents S8, mock D: the other homes, `syncedArea`).
+ * A number not known is a mute `?` with its reason.
  */
 const PAUSED = { checkins: 'check-ins paused', queue: 'queue held', all: 'everything paused' };
 const allWorkers = r => (r.workers ?? 0) + (r.codex ?? 0) + (r.own ?? 0);
@@ -108,20 +109,47 @@ const modelChips = r => {
 /** an age in the short form (2m, 1h36, 3d) */
 export const ageShort = ms => { const m = Math.max(0, Math.floor(ms / 60e3)); return m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `${Math.floor(m / 1440)}d`; };
 const ageLong = ms => { const m = Math.max(0, Math.floor(ms / 60e3)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
-/** an other home (i: its place by id; the box's chip draws the first, +n more; the open list one row each): its name, counts, the age of
- *  its numbers (null = not known, with why), stale and why (SPEC section 5: the counts stay, never zeroed) */
-export function homeOf(h, i = 0) {
-  const x = h?.homes?.[i]; if (!x) return null;
-  const name = x.name || `Home ${x.home}`, age = x.polled_at ? Date.parse(h.at) - Date.parse(x.polled_at) : null;
-  const why = x.fetch_error ? `the last fetch failed: ${x.fetch_error}` : x.stale && age !== null ? `${name} has not published for ${ageLong(age)}` : null;
-  return { name, running: ran(x.running), queued: x.queued, r: x.running, age: age === null ? null : ageShort(age), stale: !!x.stale, why, more: h.homes.length - 1,
-    unknown: `${name}'s heartbeat is not known (an older Norn there): these are the numbers of its last copy` };
+// header-agents S8 (DIR-a-105): a home's rank in the synced sessions - running first (the busiest first), then stale, then idle; by id within
+const rankOf = b => (b.running ? 0 : b.stale ? 1 : 2);
+const mostWork = (a, b) => b.n - a.n || b.queued - a.queued || String(a.project).localeCompare(String(b.project));
+/** every other home, ranked (rankOf): its name, counts, its synced projects (n of max - max = that project's ceiling there, else that home's
+ *  machine cap, null when it published no caps - and its lanes at work), `top` (the busiest project, the one its line shows) and `lane`
+ *  (that project's first lane at work, running before queued), the age of its numbers (null = not known, with why), stale and why (SPEC
+ *  section 5: the counts stay, never zeroed) */
+export function homesOf(h) {
+  return (h?.homes ?? []).map(x => {
+    const name = x.name || `Home ${x.home}`, age = x.polled_at ? Date.parse(h.at) - Date.parse(x.polled_at) : null;
+    const why = x.fetch_error ? `the last fetch failed: ${x.fetch_error}` : x.stale && age !== null ? `${name} has not published for ${ageLong(age)}` : null;
+    const projects = (x.by_project ?? []).map(p => ({ project: p.project, n: allWorkers(p.running ?? {}), merge: p.running?.merge ?? 0, max: fin(p.max) ? p.max : null, queued: p.queued ?? 0, runs: p.runs ?? [] }));
+    const top = [...projects].sort(mostWork)[0] ?? null;
+    return { home: x.home, name, running: ran(x.running), queued: x.queued, r: x.running, cap: fin(x.caps?.claude) ? x.caps.claude : null, projects, top, lane: top?.runs[0] ?? null,
+      age: age === null ? null : ageShort(age), stale: !!x.stale, why, unknown: `${name}'s heartbeat is not known (an older Norn there): these are the numbers of its last copy` };
+  }).sort((a, b) => rankOf(a) - rankOf(b) || b.running - a.running || String(a.home).localeCompare(String(b.home)));
 }
 const ageCell = (b, suffix = '') => (b.age === null ? unk(b.unknown) : `<span class="${b.stale ? 'wold' : 'mute'}"${b.why ? ` title="${esc(b.why)}"` : ''}>${esc(b.age + suffix)}</span>`);
 const runMk = n => (n ? mk('running', 'running') : mk('idle', 'idle'));
-function hbChip(b) {
-  const t = `${b.name} (the other computer): ${b.running} running, ${b.queued} queued${b.age === null ? '' : `, as of ${b.age} ago`}${b.why ? ` - stale: ${b.why}` : ''}`;
-  return `<span class="whb" title="${esc(t)}"><span class="mute">${esc(b.name)}</span>${runMk(b.running)}${nb(b.running)}${ageCell(b)}${b.more > 0 ? `<span class="mute">+${b.more}</span>` : ''}</span>`;
+const nMax = (n, max) => (max === null ? String(n) : `${n}/${max}`);
+// a lane of another home is stored under its home's prefix (b/code-use): the line already names the home
+const laneName = (b, r) => { const l = String(r.lane ?? '?'), pre = `${b.home}/`; return l.startsWith(pre) ? l.slice(pre.length) : l; };
+const laneW = (b, r) => `${laneName(b, r)}${r.stage ? ` ${r.stage}` : ''}${r.state === 'queued' ? ' (queued)' : ''}`;
+/** a synced home in words (its line's tooltip, the area's aria): `laptop: 1 running, 1 queued; norn 1/2: code-use S7, ui-pass S2 (queued); as of 4m ago` */
+export const homeWords = b => `${b.name}: ${b.running} running, ${b.queued} queued${b.projects.map(p => `; ${p.project} ${nMax(p.n, p.max)}${p.runs.length ? `: ${p.runs.map(r => laneW(b, r)).join(', ')}` : ''}`).join('')}${b.age === null ? '' : `; as of ${b.age} ago`}${b.why ? ` - stale: ${b.why}` : ''}`;
+const SHOWN = 2;   // the lines the closed box draws; the rest is "+n more"
+/** the synced sessions (DIR-a-105, mock D): the sign (sync mark + "Synced sessions", the count, "+n more" - amber with "n stale" when a hidden
+ *  home is stale), then a line for each of the two first homes (homesOf's rank): mark, name, the busiest project's n/max and slots, the
+ *  project and its lane, the age of the numbers. No other home: nothing. Below 1280 px the CSS folds it to the sign and the count. */
+export function syncedArea(h) {
+  const bs = homesOf(h); if (!bs.length) return '';
+  const hid = bs.slice(SHOWN), late = hid.filter(b => b.stale).length;
+  const more = hid.length ? `<span class="wsmore${late ? ' wold' : ''}" title="${esc(hid.map(homeWords).join('\n'))}">+${hid.length} more${late ? ` · ${late} stale` : ''}</span>` : '';
+  const line = b => { const t = b.top, l = b.lane;
+    return `<div class="wsh${b.stale ? ' stale' : ''}" data-home="${esc(b.home)}" title="${esc(homeWords(b))}">${runMk(b.running)}<b class="wsn">${esc(cut(b.name))}</b>`
+      + `<span class="wn">${nb(t ? nMax(t.n, t.max) : '0')}${t ? cells(t.n, t.max ?? t.n) : ''}</span>`
+      + `<span class="wsp">${t ? `<span class="mute">${esc(t.project)}</span> ${l ? esc(laneW(b, l)) : '<span class="mute">idle</span>'}` : '<span class="mute">no synced project</span>'}</span>`
+      + `${ageCell(b)}${b.stale ? '<span class="wtag">stale</span>' : ''}</div>`; };
+  const aria = `Synced sessions, ${bs.length} other ${bs.length === 1 ? 'home' : 'homes'}: ${bs.map(homeWords).join('; ')}`;
+  return `<div class="wsync${bs.length === 1 ? ' one' : ''}" role="group" aria-label="${esc(aria)}"><div class="wsign"><span class="wsyn" aria-hidden="true">⇄</span><span>Synced sessions</span><b class="mono wsc">${bs.length}</b>${more}</div>`
+    + `${bs.slice(0, SHOWN).map(line).join('')}</div>`;
 }
 const rowOf = (h, name) => h?.norn?.projects?.find(r => r.project === name) ?? null;
 const NOT_YET = 'not counted yet: the dashboard waits for its first count';
@@ -168,13 +196,15 @@ export function footWords(h) {
   const n = h?.norn, held = (n?.projects ?? []).filter(r => r.held).map(r => r.project);
   return [...(n?.held ? [`${n.held} queued ${n.held === 1 ? 'is' : 'are'} held: ${andList(held)} ${held.length === 1 ? 'is' : 'are'} paused`] : []), outsideWords(h?.outside)].join(' · ');
 }
-/** the closed box: legend Workers, home b's chip, the harness-agnostic totals line and the combobox row (the picked project, Total, or no project yet) */
+/** the closed box: legend Workers, the harness-agnostic totals line (named after this home while other homes are synced) and the combobox
+ *  row (the picked project, Total, or no project yet), the synced sessions beside them */
 export function workersBox(h, o = {}) {
-  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, b = homeOf(h), why = n ? null : NOT_YET;
+  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, why = n ? null : NOT_YET;
+  const self = h?.homes?.length && h.me ? h.me.name || `Home ${h.me.home}` : label;
   const tp = n ? totalPool(n) : null;
   const tot = n ? `<span class="wn">${nb(nOf(tp))}${fin(tp.cap) ? cells(tp.n, tp.cap) : ''}</span>${st('merge', nb(nOf(n.merge)), 'px')}${st('queue', nb(n.queued))}`
     : `<span class="wn">${unk(why)}</span>${st('merge', unk(why), 'px')}${st('queue', unk(why))}`;
-  const totT = n ? `${label}: ${totalWhy(n)}` : `${label}: ${why}`;
+  const totT = n ? `${self}: ${totalWhy(n)}` : `${self}: ${why}`;
   const r = pick && pick !== 'all' ? rowOf(h, pick) : null;
   let row, aria;
   if (!pick) { row = '<span class="who"><span class="nm">no project yet</span></span><span class="wst wspan"></span>'; aria = 'No project yet'; }
@@ -191,16 +221,18 @@ export function workersBox(h, o = {}) {
     aria = `Project ${pick}${r.pause ? `, ${PAUSED[r.pause]}` : ''}: ${w} workers${fin(r.ceiling) && (r.codex ?? 0) + (r.own ?? 0) === 0 ? ` of its max ${r.ceiling}` : fin(pm) ? ` of the machine cap ${pm}` : ''}${mx ? ' (at its max)' : ''}, merge ${r.merge}, ${r.queued} queued${r.held ? `, ${r.held} of them held` : ''}`;
   }
   const act = o.open && o.active >= 0 ? ` aria-activedescendant="wk-opt-${o.active}"` : '';
-  return `<fieldset class="wkbox" id="workers"><legend>Workers</legend>${b ? hbChip(b) : ''}<div class="wkg"><div class="wktot" title="${esc(totT)}"><span class="lab mute">${esc(label)}</span>${tot}<span></span></div>`
+  return `<fieldset class="wkbox" id="workers"><legend>Workers</legend><div class="wkg"><div class="wktot" title="${esc(totT)}"><span class="lab mute">${esc(cut(self))}</span>${tot}<span></span></div>`
     + `<button type="button" class="wkrow" id="wk-row" role="combobox" aria-haspopup="listbox" aria-controls="wk-list" aria-expanded="${!!o.open}"${act} aria-label="${esc(aria)}" title="${esc(`${aria} - click to pick a project`)}">${row}<span class="chev" aria-hidden="true"></span></button></div>`
-    + `${o.open ? workersList(h, o) : ''}</fieldset>`;
+    + `${syncedArea(h)}${o.open ? workersList(h, o) : ''}</fieldset>`;
 }
 /** the open list's options in their order: the every-project option ('all', named by the box's label) with 2 projects or more, as the
  *  picker had it; every project; + Add a project; Capacity settings */
 export const listOpts = (order = [], label = 'Total') => [...(order.length > 1 ? [{ id: 'all', label }] : []), ...order.map(x => ({ id: x, label: x })), { id: '+add', label: '+ Add a project' }, { id: '+cap', label: 'Capacity settings' }];
-/** the open list: a head of words, Total (with per-harness pools), one row per project (with running model chips), one row per other home, the foot line, the foot */
+/** the open list: a head of words, Total (with per-harness pools), one row per project (with running model chips), the synced sessions
+ *  (every other home, ranked, a row each and a row per synced project under it: n/max and its lanes at work; the phone's form of the
+ *  box's area), the foot line, the foot */
 export function workersList(h, o = {}) {
-  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, b = homeOf(h), opts = listOpts(order, label), why = n ? null : NOT_YET;
+  const label = o.label ?? 'Total', order = o.order ?? [], pick = o.project ?? null, n = h?.norn, bs = homesOf(h), opts = listOpts(order, label), why = n ? null : NOT_YET;
   const tp = n ? totalPool(n) : null;
   const opt = (id, cls, inner, title) => { const i = opts.findIndex(x => x.id === id); return `<div class="lr${cls}${i === o.active ? ' act' : ''}" role="option" id="wk-opt-${i}" data-pick="${esc(id)}" aria-selected="${id === pick}"${title ? ` title="${esc(title)}"` : ''}>${inner}</div>`; };
   const num = v => `<span class="n mono">${esc(v)}</span>`, unk3 = w => `<span class="wn">${unk(w)}</span>${['', ''].map(() => `<span class="n">${unk(w)}</span>`).join('')}`;
@@ -214,9 +246,10 @@ export function workersList(h, o = {}) {
   const total = order.length > 1 ? opt('all', ' fix', `<span></span><span class="who"><span class="nm">${esc(label)}</span><span class="mute">all ${order.length} projects</span></span>${n ? `<span class="wn">${nb(nOf(tp))}${fin(tp.cap) ? cells(tp.n, tp.cap) : ''}</span>${num(nOf(n.merge))}${num(n.queued)}${poolChips(n)}` : unk3(why)}`, n ? `${label}: ${totalWhy(n)}` : `${label}: ${why}`) : '';
   const off = order.filter(x => (h?.unsynced ?? []).includes(x)), on = order.filter(x => !off.includes(x));
   const covers = !off.length ? 'Its work on every project.' : !on.length ? 'No project is synced: its work is not known.' : `Its work on ${on.join(', ')} only: ${off.length > 3 ? 'the other projects are' : `${off.join(' and ')} ${off.length === 1 ? 'is' : 'are'}`} not synced.`;
-  const homeRow = x => `<div class="lr fix info" title="${esc(`${x.name}: its runs as of its last publish`)}"><span>${runMk(x.running)}</span><span class="who"><span class="nm">${esc(x.name)}</span>${ageCell(x, ' ago')}</span><span class="wn">${nb(allWorkers(x.r))}${cells(allWorkers(x.r))}</span>${num(x.r.merge)}${num(x.queued)}</div>`
+  const homeRow = x => `<div class="lr fix info wsh" data-home="${esc(x.home)}" title="${esc(homeWords(x))}"><span>${runMk(x.running)}</span><span class="who"><span class="nm">${esc(x.name)}</span>${ageCell(x, ' ago')}${x.stale ? '<span class="wtag">stale</span>' : ''}</span><span class="wn">${nb(nMax(allWorkers(x.r), x.cap))}${cells(allWorkers(x.r), x.cap ?? allWorkers(x.r))}</span>${num(x.r.merge)}${num(x.queued)}</div>`
+    + x.projects.map(p => `<div class="lr fix info wsj"><span></span><span class="who"><span class="nm">${esc(p.project)}</span><span class="mute">${esc(p.runs.length ? p.runs.map(r => laneW(x, r)).join(', ') : 'idle')}</span></span><span class="wn">${nb(nMax(p.n, p.max))}${cells(p.n, p.max ?? p.n)}</span>${num(p.merge)}${num(p.queued)}</div>`).join('')
     + (x.why ? `<div class="wnote"><span class="wold">${esc(x.why[0].toUpperCase() + x.why.slice(1))}: the last known numbers.</span></div>` : '');
-  const home = b ? `${h.homes.map((_, i) => homeRow(homeOf(h, i))).join('')}<div class="wnote">${esc(covers)}</div>` : '';
+  const home = bs.length ? `<div class="wsyncl" role="group" aria-label="Synced sessions"><div class="wsign"><span class="wsyn" aria-hidden="true">⇄</span><span>Synced sessions</span></div>${bs.map(homeRow).join('')}<div class="wnote">${esc(covers)}</div></div>` : '';
   return `<div class="wklist${order.length > 8 ? ' long' : ''}" id="wk-list" role="listbox" aria-label="Projects and their workers"><span class="grip" aria-hidden="true"></span>`
     + `<div class="lr hd fix" aria-hidden="true"><span></span><span>project</span><span>workers</span><span class="n">merge</span><span class="n">queue</span></div>${total}`
     + `<div class="scr" role="group" aria-label="Projects">${order.map(prow).join('')}</div>${home}`
