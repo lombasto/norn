@@ -167,9 +167,72 @@ const KEY = '\u0000standing:';
 // and each piece of text appended to the context ([after call #, source, tokens (tokens.mjs)]: tool:<key> = a tool result, model = the model's own
 // text / thinking / tool inputs, injected = user / hook / mail text) - for the runaway watch and the context-growth split (guard.mjs).
 // code-tokens S7: a Read result's item also names its file and whether the read was whole: [call, 'tool:Read', tokens, path, whole] (guard.mjs fileReads).
-/** a tool use -> its producer key: Bash / PowerShell running tests = 'test runner'; mcp__* = 'MCP'; else the tool name */
+// usage-context S2 (RM-a-102): shell output keyed by what printed it, so the tool-spam flag and its mail name the habit, not "Bash"
+// (70 % of worker shell re-reads were sed / cat / grep, PLAN sec. 2). testcmd.mjs isTest stays the one test classifier (toolKey asks it
+// first); this sorts the rest. A command line -> statements (split at && || ; & and newlines outside quotes), each a pipeline of stages
+// (split at |), each stage its words. A heredoc / here-string body is data, not commands: dropped before the split.
+function pipelines(cmd) {
+  const text = String(cmd ?? '').replace(/(<<-?\s*['"]?(\w+)['"]?[^\n]*)\n[\s\S]*?\n\s*\2[ \t]*(?=\n|$)/g, '$1').replace(/@(['"])\r?\n[\s\S]*?\r?\n\1@/g, '""');
+  const out = []; let st = [], ws = [], w = '', has = false, q = null;
+  const word = () => { if (has) ws.push(w); w = ''; has = false; }, stage = () => { word(); if (ws.length) st.push(ws); ws = []; }, stmt = () => { stage(); if (st.length) out.push(st); st = []; };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === q) q = null; else w += ch; continue; }
+    if (ch === '"' || ch === "'") { q = ch; has = true; continue; }
+    if (ch === '\n') { stmt(); continue; }
+    if (/\s/.test(ch)) { word(); continue; }
+    if (ch === '|' && text[i + 1] !== '|') { stage(); continue; }
+    if (ch === '|' || ch === ';' || (ch === '&' && !/[0-9>]$/.test(w) && text[i + 1] !== '>')) { stmt(); if (text[i + 1] === ch) i++; continue; }   // 2>&1 and &> stay words
+    w += ch; has = true;
+  }
+  stmt();
+  return out;
+}
+const cmdBase = w => String(w ?? '').replace(/\\/g, '/').split('/').pop().replace(/\.(exe|cmd|ps1)$/i, '').toLowerCase();
+const CMD_WRAP = /^(sudo|command|nohup|time|exec|env|nice|call|do|then|else|&|\{|\(|!|npx|bunx)$/;   // + the call operator, the loop words, npx (npx tsc = tsc)
+// the classes, bulkiest first: of two commands in one line (git log -3 && sed -n 1,80p a), the kind that prints more is what the result is
+const SHELL_RANK = ['build', 'file read', 'search', 'git', 'norn', 'other'];
+// file read: a command that prints a file. sed is a read unless -i (an edit prints nothing); head / tail / sed / cat AFTER a pipe only
+// cut what they get, so they count only as a pipeline's first stage. PowerShell's type / gc are Get-Content.
+const FILE_READ = /^(cat|type|get-content|gc|sed|head|tail|less|more|nl|bat)$/;
+// search: grep and its kin, find / fd (names of files), PowerShell's Select-String; also after a pipe (Get-ChildItem -r | sls x)
+const SEARCH = /^(grep|egrep|fgrep|rg|ag|ack|select-string|sls|findstr|find|fd)$/;
+// build: compilers and build tools; cargo test is caught before by isTest, so any other cargo is a build; npm-likes only install / build
+const BUILD = /^(cargo|make|cmake|ninja|msbuild|gradle|gradlew|mvn|tsc|rustc|gcc|g\+\+|clang|javac|webpack|esbuild|rollup)$/;
+const BUILD_SUB = { vite: /^build$/, dotnet: /^(build|publish|restore|pack)$/, go: /^(build|vet|install|generate)$/, npm: /^(install|i|ci|add|build)$/ };
+const isBuild = (name, a, sub = '') => BUILD.test(name) || BUILD_SUB[name]?.test(sub) || (/^(yarn|pnpm|bun)$/.test(name) && BUILD_SUB.npm.test(sub))
+  || (/^(npm|yarn|pnpm|bun)$/.test(name) && sub === 'run' && /build|compile|bundle|typecheck|lint/.test(a[a.indexOf('run') + 1] ?? ''));
+/** a stage's words -> the index of its command: VAR=x, $x = (PowerShell), wrappers and `timeout [flags] N` in front dropped */
+function cmdStart(ws) {
+  let i = 0;
+  for (let prev = -1; prev !== i;) {
+    prev = i;
+    while (i < ws.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[i]) || CMD_WRAP.test(cmdBase(ws[i])))) i++;
+    if (/^\$[\w:]+$/.test(ws[i] ?? '') && ws[i + 1] === '=') i += 2;
+    if (cmdBase(ws[i]) === 'timeout') { i++; while (i < ws.length && ws[i].startsWith('-')) i++; if (/^\d+(\.\d+)?[smhd]?$/.test(ws[i] ?? '')) i++; }
+  }
+  return i;
+}
+function stageClass(ws, first, depth) {
+  const i = cmdStart(ws), name = cmdBase(ws[i]), a = ws.slice(i + 1), sub = a.find(x => !x.startsWith('-'));
+  if (/^(sh|bash|zsh|dash|powershell|pwsh)$/.test(name) && depth < 4) { const k = a.findIndex(x => /^-(c|command)$/i.test(x)); return k >= 0 && a[k + 1] !== undefined ? shellClass(a.slice(k + 1).join(' '), depth + 1) : 'other'; }
+  if (SEARCH.test(name)) return 'search';
+  if (!first) return 'other';
+  if (FILE_READ.test(name)) return name === 'sed' && a.some(x => /^(-i|--in-place)/.test(x)) ? 'other' : 'file read';
+  if (name === 'git') return a.filter((x, k) => !x.startsWith('-') && !/^-[Cc]$/.test(a[k - 1] ?? ''))[0] === 'grep' ? 'search' : 'git';
+  if (name === 'gh') return 'git';
+  if (/^(norn|meta)$/.test(name) || (name === 'node' && /(^|[\\/])(norn|meta)\.mjs$/.test(sub ?? ''))) return 'norn';
+  return isBuild(name, a, sub) ? 'build' : 'other';
+}
+/** a shell command that runs no tests -> 'file read' | 'search' | 'build' | 'git' | 'norn' | 'other' (the bulkiest kind of its statements;
+ *  a pipeline is its first stage's kind, or a search later in it: gci -r | sls x) */
+export function shellClass(cmd, depth = 0) {
+  const pipeClass = st => { const c0 = stageClass(st[0], true, depth); return c0 !== 'other' || !st.slice(1).some(ws => stageClass(ws, false, depth) === 'search') ? c0 : 'search'; };
+  return SHELL_RANK[Math.min(SHELL_RANK.length - 1, ...pipelines(cmd).map(st => SHELL_RANK.indexOf(pipeClass(st))))];
+}
+/** a tool use -> its producer key: Bash / PowerShell = 'test runner' (isTest) or its shellClass; mcp__* = 'MCP'; else the tool name */
 export function toolKey(name, input) {
-  if ((name === 'Bash' || name === 'PowerShell') && isTest(input?.command)) return 'test runner';
+  if (name === 'Bash' || name === 'PowerShell') return isTest(input?.command) ? 'test runner' : shellClass(input?.command);
   return /^mcp__/.test(name || '') ? 'MCP' : name || 'tool';
 }
 // an image's tokens are not measured: a fixed guess, the same 1,500 the trace counted before the one counter

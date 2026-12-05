@@ -7,7 +7,11 @@
 // tool_result_k, or tool output over tool_share_pct of the run's cache reads.
 // An alarm is a GRD record (guard.jsonl): the check-in reads it in the digest and rules it (let it run / mail it / stop it) - Norn
 // never kills a run by itself. Chips on the run; notice class "usage" (batched into the FYI digest unless policy guard.push).
+// usage-context S2 (RM-a-102): a tool-spam flag names its top class (standing.mjs toolKey: file read, search, test runner, build, git,
+// norn, other; else the tool) and a NEW tool-spam alarm mails its run once with that class's rule (policy guard.mail_tool_spam): the
+// alarm reaches the run that can change the habit, where before the check-in wrote that mail by hand. The check-in still rules the GRD.
 import { loadState, record, readEvents, recordsFile, fold, RecordError } from './records.mjs';
+import { sendMail } from './mail.mjs';
 import { measureRun, roleOfRun, familyOf, runTranscript, scan, transcriptTrace } from './standing.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { ctxRole, ctxLimits } from './ctxlimit.mjs';
@@ -103,12 +107,14 @@ export function guardScan(state, p = {}, o = {}) {
     if (above >= G.over_handoff_turns) x.flags.push({ cls: 'over-handoff', why: `context ${M(s.last_ctx)} above the hand-off line (${hk}k) for the last ${above} calls, no HANDOFF yet` });
     // 3. tool spam: tool output's share of the cache reads, one oversized result
     const why = [];
+    let top = null;   // the class the mail's rule is for: the tool source that causes most cache reads, else the one oversized result's
     if (s.tool_share !== null && s.tool_share * 100 >= G.tool_share_pct && s.cache_read >= G.tool_share_floor_m * 1e6) {
-      const top = s.sources.find(y => y.cls === 'tool');
-      why.push(`${Math.round(s.tool_share * 100)} % of its cache reads are tool output (${label(top.key)} ${Math.round(top.share * 100)} %)`);
+      const t = s.sources.find(y => y.cls === 'tool');
+      top = label(t.key);
+      why.push(`${Math.round(s.tool_share * 100)} % of its cache reads are tool output (${top} ${Math.round(t.share * 100)} %)`);
     }
-    if (s.max && s.max.tokens >= G.tool_result_k * 1000) why.push(`one ${s.max.tool} result ~${Math.round(s.max.tokens / 1000)}k tokens (call ${s.max.at})`);
-    if (why.length) x.flags.push({ cls: 'tool-spam', why: why.join('; ') });
+    if (s.max && s.max.tokens >= G.tool_result_k * 1000) { top ??= s.max.tool; why.push(`one ${s.max.tool} result ~${Math.round(s.max.tokens / 1000)}k tokens (call ${s.max.at})`); }
+    if (why.length) x.flags.push({ cls: 'tool-spam', why: why.join('; '), top });
     out.push(x);
   }
   return { at: new Date(now).toISOString(), policy: G, runs: out };
@@ -119,9 +125,29 @@ const guards = state => Object.values(fold(readEvents(recordsFile(state, 'guard'
 /** open GRD records (the digest rows) */
 export const openGuards = state => guards(state).filter(g => g.state === 'open');
 
+// the rule a tool-spam mail gives, by the top class (PLAN S2: file read and build / test are the measured habits; the rest one line each)
+const READ_RULE = "read by line range (the Read tool's offset / limit, or a sed line range), as sed -n '120,180p' file; never a whole file you already read - find the lines first (grep -n), then read those";
+const LOG_RULE = 'log to a file (cmd > <temp>/x.log 2>&1) and print the tail or the failures (tail -n 40, or grep the failing lines), never the whole log';
+const SPAM_RULES = { 'file read': READ_RULE, Read: READ_RULE, build: LOG_RULE, 'test runner': LOG_RULE,
+  search: 'narrow each search: a path or a glob, the file names first (grep -l, files_with_matches), then a line limit (-m N, head_limit)',
+  git: 'ask git for the short form first (--stat, --name-only, a path, log -n N --oneline), then the one diff you need',
+  norn: 'ask Norn for the one record or section you need (an id, a filter), not a whole listing' };
+const OTHER_RULE = 'print only what you need: cut long output with head / tail or a filter, or write it to a file and read the part you need';
+/** a tool-spam GRD -> the mail to its run (subject <= 120, body well under the 2 KB mail limit); f.top: the flag's top class */
+export const spamMail = (id, f) => ({ subject: `${id} tool-spam: ${f.top} output fills your context`.slice(0, 120),
+  body: `Norn's usage guard raised ${id} on this run: ${f.why}.\nThe rule for ${f.top} output: ${Object.hasOwn(SPAM_RULES, f.top) ? SPAM_RULES[f.top] : OTHER_RULE}.\n`
+    + `Go on with your work - this mail is the rule, not a stop. The check-in rules ${id} (let it run, mail it, stop it).` });
+// the mail of a new tool-spam GRD -> { mail } | { mail_error } (a refused mail leaves the alarm to the check-in)
+function mailSpam(state, id, run, f) {
+  try { return { mail: sendMail(state, { by: 'tick', to: run, ...spamMail(id, f) }).id }; }
+  catch (e) { if (!(e instanceof RecordError)) throw e; return { mail_error: e.message }; }
+}
+
 /**
  * The watch (the tick runs it before its status): guardScan + one GRD record per (run, class) ever + close the alarms of ended runs.
- * -> { scan, raised [{ id, run, cls, why }], closed [ids] }
+ * A new tool-spam GRD also mails its run its rule (policy guard.mail_tool_spam): sent right after the create, which happens once per
+ * (run, class), so never twice for one GRD (a crash between the two loses the mail, never repeats it).
+ * -> { scan, raised [{ id, run, cls, why, mail? }], closed [ids] }
  */
 export function guardWatch(state, p = {}, o = {}) {
   const s = guardScan(state, p, o), have = new Set(guards(state).map(g => `${g.data?.run}|${g.data?.cls}`)), raised = [], closed = [];
@@ -130,7 +156,7 @@ export function guardWatch(state, p = {}, o = {}) {
     if (have.has(`${r.id}|${f.cls}`)) continue;
     const ev = record(state, { kind: 'guard', ev: 'create', by, data: { run: r.id, cls: f.cls, why: f.why, lane: r.lane ?? undefined,
       cache_read: r.cache_read, turns: r.turns, ctx: r.ctx, ratio: r.ratio === null ? undefined : Number(r.ratio.toFixed(2)) } });
-    raised.push({ id: ev.id, run: r.id, cls: f.cls, why: f.why, lane: r.lane });
+    raised.push({ id: ev.id, run: r.id, cls: f.cls, why: f.why, lane: r.lane, ...(f.cls === 'tool-spam' && s.policy.mail_tool_spam ? mailSpam(state, ev.id, r.id, f) : {}) });
   }
   const items = loadState(state).items;
   for (const g of guards(state)) {
