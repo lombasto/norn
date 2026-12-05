@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { PARSE } from './tools.mjs';
 import { LINTERS, packOf, masked, commentsIn } from './lang/index.mjs';
 import { readSignals } from '../codesignals.mjs';
+import { placeOf } from '../advisory.mjs';
 import { graphAt, symbols, defsByHash, references, callers } from '../codegraph.mjs';
 import { CODE, classify, exportsOf, helpers, isJs, isReason, lineAt, lineText, norm, usesOf } from './scan.mjs';
 
@@ -135,6 +136,8 @@ function graphFiles(ctx, side, files) {
 }
 
 // ---------- dup (K9): a new one-statement helper whose body another module of the same group already has ----------
+// places (doc-findings-view S6): the helper, then every copy the message counts (the fingerprint stays rule + file + snippet)
+const copyPlaces = (file, line, others) => [placeOf(file, line), ...others.map(o => placeOf(o.file, o.line))];
 // py / rs / ts: a function or method of at most max_lines lines and min_tokens leaf tokens whose normalised body hash (the graph's
 // Def.hash: comments, layout and its own name left out) a definition of another file of the group has; the pool is read only for a candidate
 export function dup(rule, ctx) {
@@ -144,10 +147,10 @@ export function dup(rule, ctx) {
     const mine = sideFiles(rule, ctx, side, e => inRoots(e.path) && !viaGraph(e.path));
     if (!mine.length) return [];
     const pool = ctx.tree(side).filter(f => inRoots(f) && !viaGraph(f) && ctx.inFiles(rule, f)), texts = ctx.texts(side, pool), bodies = new Map();
-    pool.forEach((f, k) => { for (const h of helpers(texts[k] || '')) if (h.body.length >= min) (bodies.get(h.body) || bodies.set(h.body, []).get(h.body)).push({ file: f, name: h.name }); });
+    pool.forEach((f, k) => { for (const h of helpers(texts[k] || '')) if (h.body.length >= min) (bodies.get(h.body) || bodies.set(h.body, []).get(h.body)).push({ file: f, name: h.name, line: h.line }); });
     return mine.flatMap(({ e, file, text }) => helpers(text).filter(h => h.body.length >= min).flatMap(h => {
       const others = (bodies.get(h.body) || []).filter(o => o.file !== file && group(o.file) === group(file));
-      return others.length ? [{ file: e.path, line: h.line, value: others.length, snippet: `${h.name} = ${h.body}`,
+      return others.length ? [{ file: e.path, line: h.line, value: others.length, snippet: `${h.name} = ${h.body}`, places: copyPlaces(e.path, h.line, others),
         msg: `${h.name} is a copy of ${others[0].name} in ${others[0].file}${others.length > 1 ? ` (+${others.length - 1} more)` : ''}: import that one` }] : [];
     }));
   });
@@ -161,10 +164,10 @@ export function dup(rule, ctx) {
     const groups = new Set(cands.map(c => group(c.file))), inPool = f => inRoots(f) && viaGraph(f) && ctx.inFiles(rule, f) && groups.has(group(f));
     const r = sure(defsByHash({ state: ctx.state || null, repo: ctx.repo, hashes: [...new Set(cands.map(c => c.d.hash))], at: atOf(ctx, side) }));
     if (r.truncated) throw new Error(`code graph: defsByHash cut ${r.truncated} definitions`);
-    const bodies = new Map(Object.entries(r.defs).map(([h, ds]) => [h, ds.filter(d => inPool(d.file)).map(d => ({ file: d.file, name: d.name }))]));
+    const bodies = new Map(Object.entries(r.defs).map(([h, ds]) => [h, ds.filter(d => inPool(d.file)).map(d => ({ file: d.file, name: d.name, line: d.line }))]));
     return cands.flatMap(({ e, file, text, d }) => {
       const others = (bodies.get(d.hash) || []).filter(o => o.file !== file && group(o.file) === group(file));
-      return others.length ? [{ file: e.path, line: d.line, value: others.length, snippet: `${d.name}: ${norm(lineText(text, d.line))}`, ...shadowOf(rule, e.path),
+      return others.length ? [{ file: e.path, line: d.line, value: others.length, snippet: `${d.name}: ${norm(lineText(text, d.line))}`, ...shadowOf(rule, e.path), places: copyPlaces(e.path, d.line, others),
         msg: `${d.name} is a copy of ${others[0].name} in ${others[0].file}${others.length > 1 ? ` (+${others.length - 1} more)` : ''}: import that one` }] : [];
     });
   };
@@ -330,7 +333,7 @@ export function companion(rule, ctx) {
   const head = ctx.entries.filter(e => e.status !== 'D' && ctx.inFiles(rule, e.path)).flatMap(e => {
     const x = s.files[e.path] ?? (e.old && s.files[e.old]);   // a moved file: the signals know it by its base path
     return (x?.partners || []).filter(p => p.shared >= rule.min_shared && p.share >= rule.min_share && !inDiff.has(p.file) && atHead.has(p.file) && !ctx.match(rule.partners_exclude, p.file))
-      .map(p => ({ file: e.path, line: 0, value: p.share, snippet: `companion ${p.file}`,
+      .map(p => ({ file: e.path, line: 0, value: p.share, snippet: `companion ${p.file}`, places: [placeOf(e.path), placeOf(p.file)],
         msg: `${e.path} usually changes with ${p.file} (${p.shared} of ${x.landings} landings); ${p.file} is not in this branch (${s.basis} from git at ${s.sha})` }));
   });
   return { head, base: [] };
