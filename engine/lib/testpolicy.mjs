@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { classify } from './testcmd.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
-import { isBrowserTest, importsOf, pickTests, readsOf, readsMatch } from './cisuite.mjs';
+import { isBrowserTest, directOf, pickTests, readsOf, readsMatch } from './cisuite.mjs';
 import { workInit, onWork } from './progress.mjs';
 import { TIMES_FILE, IMPACT_FILE } from './testtimes.mjs';
 import { fwd } from './config.mjs';
@@ -126,7 +126,8 @@ export function readTestRun(file, budgetMs, { run = null, state = null } = {}) {
 const stem = f => (/\.m?js$/.test(f) && !f.startsWith('tests/') ? f.split('/').pop().replace(/\.m?js$/, '') : null);
 /**
  * mode light: the test files that DIRECTLY cover the changed files - every changed test file, then per changed source module `per` (1)
- * of: its own test (<stem>.test.mjs), the tests named after it (<stem>-*.test.mjs), the tests that import it directly (when an impact
+ * of: its own test (<stem>.test.mjs), the tests named after it (<stem>-*.test.mjs), the tests that import it directly, or import the
+ * module whose `// loads:` header matches it (cisuite directOf; the changed files are listing enough for one level) (when an impact
  * map from `norn tests index` exists, only those its coverage confirms); fastest first by `ms` (file -> its median ms, times.json). A
  * module none of them reaches is named in `none` (left to CI). Besides: every test whose `// reads:` header matches a changed file, and
  * every test impact.recorded names for a changed file. mode changed: ci-suite's pick (cisuite.mjs pickTests, importers and recorded
@@ -142,7 +143,7 @@ export function pickRun({ mode, changed, tests, read, impact = null, ms = {}, pe
     const s = stem(f);
     if (!s) continue;
     const name = t => t.split('/').pop(), own = all.filter(t => name(t) === `${s}.test.mjs`), named = all.filter(t => name(t).startsWith(`${s}-`)).sort(fast);
-    const cov = impact?.sources?.[f], imp = all.filter(t => !own.includes(t) && !named.includes(t) && (!cov || cov.includes(t)) && importsOf(t, src(t) ?? '').includes(f)).sort(fast);
+    const cov = impact?.sources?.[f], imp = all.filter(t => !own.includes(t) && !named.includes(t) && (!cov || cov.includes(t)) && directOf(t, src(t) ?? '', src, () => ch).includes(f)).sort(fast);
     const pick = [...own, ...named, ...imp].slice(0, per);
     if (!pick.length) none.push(f);
     for (const t of pick) run.add(t);

@@ -2,7 +2,8 @@
 // declares the code it drives with a `// reads:` header (engine/lib/cisuite.mjs readsOf), or no pick sees a change of it (PR #332).
 // The guard: (a) every header glob matches a tracked file, (b) no header names a hub (one hub would put every such test into every
 // worker pick), (c) every process-starting test has a header, reaches the entry it starts through its own imports, or is on UNDECIDED
-// with its reason, (d) UNDECIDED only shrinks: no entry names a file that now has a header or is gone. Pure: reads the tracked files.
+// with its reason, (d) UNDECIDED only shrinks: no entry names a file that now has a header or is gone, (e) every `// loads:` glob of a
+// module (a folder loader, PLAN-W9 3.2) matches a tracked file. Pure: reads the tracked files.
 // reads: tests/*.test.mjs, tests/e2e/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readsOf, importsOf } from '../engine/lib/cisuite.mjs';
+import { readsOf, loadsOf, importsOf } from '../engine/lib/cisuite.mjs';
 import { globToRe } from '../engine/lib/dlvgit.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -28,7 +29,7 @@ const ABSENT = new Set(['tests/slop-pr.test.mjs: .github/workflows/slop.yml']);
 const ENTRIES = ['engine/bin/norn.mjs', 'engine/dash/server.mjs'];
 // a heuristic (state/norn/notes/pr-pick/cli-tests.mjs): the file names an entry and something that starts a process
 const SPAWNS = /spawn|execFile|fork\(|exec\(|startServer|helpers\/(cli|dash-fixture|norn)/;
-const mods = new Map(), imps = f => { if (!mods.has(f)) { const x = read(f); mods.set(f, x == null ? [] : importsOf(f, x)); } return mods.get(f); };
+const mods = new Map(), imps = f => { if (!mods.has(f)) { const x = read(f); mods.set(f, x == null ? [] : importsOf(f, x, () => tracked)); } return mods.get(f); };
 const reach = t => { const seen = new Set(), todo = imps(t).slice(); while (todo.length) { const f = todo.pop(); if (!seen.has(f)) { seen.add(f); todo.push(...imps(f)); } } return seen; };
 
 // the process-starting tests with no header: "reached by stem / graph" = another pick rule sees what its commands run (the stem rule or
@@ -130,6 +131,14 @@ const UNDECIDED = new Map([
 test('every `// reads:` glob of a test file matches a tracked file (no dead glob)', () => {
   const dead = tests.flatMap(t => readsOf(read(t)).filter(g => !tracked.some(f => globToRe(g).test(f))).map(g => `${t}: ${g}`)).filter(d => !ABSENT.has(d));
   assert.deepEqual(dead, []);
+});
+
+// W9A (PLAN-W9 3.2): a loader's `// loads:` glob that matches nothing makes its folder's modules invisible to every pick and key, silently
+const deadLoads = (mods, rd) => mods.flatMap(m => loadsOf(rd(m)).filter(g => !tracked.some(f => globToRe(g).test(f))).map(g => `${m}: ${g}`));
+test('every `// loads:` glob of a module matches a tracked file (no dead glob); the fixtures\' globs are relative to their own folder', () => {
+  assert.deepEqual(deadLoads(tracked.filter(f => /\.[cm]?js$/.test(f) && !f.startsWith('tests/fixtures/')), read), []);
+  const fake = { 'engine/x.mjs': '// loads: engine/nowhere/*.mjs\n', 'engine/y.mjs': '// loads: engine/lib/cisuite.mjs\n' };
+  assert.deepEqual(deadLoads(Object.keys(fake), f => fake[f]), ['engine/x.mjs: engine/nowhere/*.mjs'], 'the check sees a dead glob');
 });
 
 test('no `// reads:` header names a hub (DEC-a-803 rule 4)', () => {

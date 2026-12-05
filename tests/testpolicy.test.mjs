@@ -176,6 +176,18 @@ test('pickRun: light = the changed tests plus ONE direct test per changed module
   assert.deepEqual(ch.none, []);
 });
 
+// W9A (PLAN-W9 3.2): a test that imports a loader directly covers the modules its `// loads:` header names, at the same one level
+test('pickRun: light and changed pick the test that imports a loader for a change of a module its // loads: header matches', () => {
+  const src = {
+    'engine/dash/server.mjs': "// the dashboard\n// loads: engine/dash/routes/*.mjs\nimport fs from 'node:fs';",
+    'tests/dash.test.mjs': "import { createDashboard } from '../engine/dash/server.mjs';",
+    'tests/other.test.mjs': "import test from 'node:test';",
+  };
+  const tests = ['tests/dash.test.mjs', 'tests/other.test.mjs'], read = f => src[f] ?? null;
+  for (const mode of ['light', 'changed']) assert.deepEqual(pickRun({ mode, changed: ['engine/dash/routes/lanes.mjs'], tests, read }), { run: ['tests/dash.test.mjs'], none: [], left: [] }, mode);
+  assert.deepEqual(pickRun({ mode: 'light', changed: ['engine/dash/lanes.mjs'], tests, read }).none, ['engine/dash/lanes.mjs'], 'a file the glob does not match');
+});
+
 // task-NORN-TEST-READS (DEC-a-648): a test's `// reads:` header picks it when a file it declares changed, in both modes
 test('pickRun: a test whose // reads: header matches a changed file runs (light: besides the per pick; changed: a close pick); a header-only file is not in none', () => {
   const src = {
