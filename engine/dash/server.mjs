@@ -29,7 +29,7 @@ import { possibleAnswers } from '../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../lib/qthread.mjs';
 import { ADAPTERS, harnessOf } from '../lib/harness/index.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
-import { hbPath, hbLate, stopRunAsync, parseIntent, intentWords, requeueRun, queueOf, sweptCpu, loadPath, STALE_MS, noteCpuA, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
+import { hbPath, hbLate, stopRunAsync, parseIntent, intentWords, requeueRunAsync, queueOf, sweptCpu, loadPath, STALE_MS, noteCpuA, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
 import { isLandingStage } from '../lib/usageguard.mjs';
 import { SHARE_KEY, RESERVE, CEILING, shareOf } from '../lib/share.mjs';
 import { runSpeedA, isWorker, speedWords } from '../lib/speed.mjs';
@@ -1834,7 +1834,7 @@ export function createDashboard(o) {
       if (r?.state !== 'queued') throw fail(409, `${u.run} is ${r?.state ?? 'gone'}: Undo withdraws only a queued run`);
       await stopRunAsync({ state: p.state, locksDir: o.locksDir ?? path.join(path.dirname(path.resolve(p.state)), 'locks'), run: u.run, by: 'dashboard', intent: { kind: 'withdrawn' }, why });
     } else if (u.verb === 'requeue' && RUN_ID_RE.test(u.run) && RUN_ID_RE.test(u.from)) {
-      try { requeueRun({ state: p.state, run: u.run, after: runOf(u.from)?.data.after ?? [], by: 'dashboard', why }); } catch (e) { throw fail(e.code === 3 ? 409 : 400, e.message); }
+      try { await requeueRunAsync({ state: p.state, run: u.run, after: runOf(u.from)?.data.after ?? [], by: 'dashboard', why }); } catch (e) { throw fail(e.code === 3 ? 409 : 400, e.message); }
     } else throw fail(400, `no undo verb ${u.verb}`);
     await viewsA(p);
     chatOf(p).note('undone', { line, verb: u.verb, by: 'owner' });
@@ -2331,7 +2331,7 @@ data: ${JSON.stringify(l)}
       const r = st(p).items[String(data.run)];
       if (!r || r.kind !== 'run' || r.state !== 'queued') throw fail(409, 'Run is not queued any more. Refresh.');
       let out;
-      try { out = requeueRun({ state: p.state, run: r.id, by: 'dashboard', why: `priority ${data.priority} set on the dashboard`, priority: data.priority }); } catch (e) { throw fail(e.code === 3 ? 409 : 400, e.message); }
+      try { out = await requeueRunAsync({ state: p.state, run: r.id, by: 'dashboard', why: `priority ${data.priority} set on the dashboard`, priority: data.priority }); } catch (e) { throw fail(e.code === 3 ? 409 : 400, e.message); }
       await viewsA(p);
       if (plans.has(p.name)) plans.get(p.name).at = 0;   // the next Plan read asks again
       return { ok: true, ...out };

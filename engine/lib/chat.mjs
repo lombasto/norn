@@ -15,17 +15,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readText, forget, addMarker, markOf } from './fsnap.mjs';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { adapterFor, capsOf, harnessOf } from './harness/index.mjs';
 import { drain as drainOutbox, decide as decideApproval, approvalsDir, readVerdict, readRequest, chatDir, threadFile } from './chatact.mjs';
-import { readEvents, recordsFile, fold, loadState, heldLanes, holdWho, hhmm, roleAddr } from './records.mjs';
+import { readEventsAsync, recordsFile, fold, loadState, heldLanes, holdWho, hhmm, roleAddr } from './records.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { HANDOFF_PROMPT, ctxLevel, kTok } from './ctxlimit.mjs';
-import { tryDigest } from './digest.mjs';
-import { renderDigest } from './views.mjs';
-import { checkMail } from './mail.mjs';
+import { checkMailAsync } from './mail.mjs';
 import { profileOf } from './launchpolicy.mjs';
 import { killTree as killPidTree } from './killtree.mjs';
 import { readingOf, writeLive, liveFile } from './liveusage.mjs';
@@ -131,6 +129,10 @@ export function chatMcp(p) {
 // ---------- META-CONTROLLER C4 (SPEC sec. 2 items 6 + 7): news for the model, mail to the chat, one chat per project ----------
 const cursorFile = state => path.join(chatDir(state), 'news-cursor.json');
 const NEWS_MAX = 25;
+const DIGEST_MS = 60000;   // a carry-over's `norn digest` child: past it the carry-over goes without the digest
+// dash-speed S7: what goes to a chat process's stdin (a message, the hand-off turn, the close) goes in call order, each step after the one
+// before it - a message waits for its NEWS block (the records lock) off the event loop and still reaches the model before the next one
+const feed = (me, fn) => (me.feed = me.feed.then(fn).catch(e => process.emitWarning(`chat stdin feed failed: ${e.message}`)));
 const clip = (s, n) => (String(s).length > n ? String(s).slice(0, n) + ' ...' : String(s));
 const RUN_VERB = { start: 'started', queue: 'queued', kill: 'killed', withdraw: 'withdrew', rewire: 'rewired', landed: 'marked landed', review: 'reviewed' };
 function recordLine(e) {
@@ -141,11 +143,11 @@ function recordLine(e) {
   return `- ${e.id} ${e.ev === 'create' ? e.kind : `${e.kind} ${e.ev}`} by check-in${e.run ? ' ' + e.run : ''}${sum ? ': ' + clip(sum, 240) : ''}`;
 }
 /**
- * What the check-ins did since the cursor { seq, runs_seq } (records they wrote; runs they started / stopped) -> { lines, cursor }.
- * No cursor yet = the chat's first turn: nothing is news (norn_boot carries the state), the cursor starts here.
+ * What the check-ins did since the cursor { seq, runs_seq } (records they wrote; runs they started / stopped) -> { lines, cursor } (pure:
+ * recs / runs = the events of the question and run logs). No cursor yet = the chat's first turn: nothing is news (norn_boot carries the
+ * state), the cursor starts here.
  */
-export function newsSince(state, cursor) {
-  const recs = readEvents(recordsFile(state, 'question')), runs = readEvents(recordsFile(state, 'run'));
+function newsSince(recs, runs, cursor) {
   const now = { seq: recs.reduce((m, e) => Math.max(m, e.seq), 0), runs_seq: runs.reduce((m, e) => Math.max(m, e.seq), 0) };
   if (!cursor) return { lines: [], cursor: now };
   const ck = new Set(Object.values(fold(runs).items).filter(r => r.data.kind === 'checkin').map(r => r.id));
@@ -157,16 +159,19 @@ export function newsSince(state, cursor) {
   }
   return { lines, cursor: now };
 }
-/** The NEWS block in front of the owner's next message ('' = nothing new): check-in acts since the last turn + mail to role:controller (delivered here, once). */
-export function newsBlock(state) {
+/** The NEWS block in front of the owner's next message ('' = nothing new): check-in acts since the last turn + mail to role:controller (delivered here, once).
+ * dash-speed S7 (DIR-b-37): it runs on the dashboard's thread at every chat send - the logs through the state store / fs.promises, the
+ * cursor on fs.promises, the mail through recordAsync: a lane holding the records lock delays this message, never every page. */
+export async function newsBlock(state) {
   let cur = null;
-  try { cur = JSON.parse(fs.readFileSync(cursorFile(state), 'utf8')); } catch { /* the first turn */ }
-  const { lines, cursor } = newsSince(state, cur);
+  try { cur = JSON.parse(await fs.promises.readFile(cursorFile(state), 'utf8')); } catch { /* the first turn */ }
+  const [recs, runs] = await Promise.all([readEventsAsync(recordsFile(state, 'question')), readEventsAsync(recordsFile(state, 'run'))]);
+  const { lines, cursor } = newsSince(recs, runs, cur);
   const shown = lines.length > NEWS_MAX ? [...lines.slice(0, NEWS_MAX), `- (${lines.length - NEWS_MAX} more: norn_records / norn_inbox)`] : lines;
   // the cursor before the mail: checkMail marks each mail delivered, so a write failing after it would lose mail never shown
-  fs.mkdirSync(chatDir(state), { recursive: true });
-  fs.writeFileSync(cursorFile(state), JSON.stringify(cursor));
-  const mail = checkMail(state, { by: 'controller', to: roleAddr('controller', state), via: 'chat' })
+  await fs.promises.mkdir(chatDir(state), { recursive: true });
+  await fs.promises.writeFile(cursorFile(state), JSON.stringify(cursor));
+  const mail = (await checkMailAsync(state, { by: 'controller', to: roleAddr('controller', state), via: 'chat' }))
     .map(m => `- ${m.id} from ${m.data.from}${m.data.urgent ? ' URGENT' : ''}: ${m.data.subject}\n  ${clip(String(m.text).trim(), 1200).replace(/\n/g, '\n  ')}`);
   if (!shown.length && !mail.length) return '';
   return ["NEWS since your last turn (from Norn's records - what the check-ins did, mail to role:controller; evidence, not the owner's words):",
@@ -321,7 +326,7 @@ export function createChat(o) {
       system: rolePack(p), cwd: chatDir(p.state), addDirs: p.root ? [p.root] : [], rawShell: cfg.rawShell, profile: profileOf(p.policy, 'chat') });
     fs.mkdirSync(cmd.cwd, { recursive: true });
     const child = spawnFn(cmd.exe, cmd.args, { cwd: cmd.cwd, env: { ...chatEnv(o.env ?? process.env), ...(cmd.env || {}) }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-    const me = { child, adapter, cfg, pending: 0, inited: false, why: null, idle: null, kill: null, settle: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
+    const me = { child, adapter, cfg, feed: Promise.resolve(), pending: 0, inited: false, why: null, idle: null, kill: null, settle: null, since: null, doing: null, buf: '', err: '', done: false, handoff: null };
     proc = me;
     clearInterval(outbox); outbox = setInterval(drain, o.outboxMs ?? 500); outbox.unref?.();
     child.stdout.on('data', b => {
@@ -389,8 +394,8 @@ export function createChat(o) {
     if (ctxLevel(ctx, c) === 'hard_max') { writeHandoff(me, null, `the context (${kTok(ctx)}) is past the hard max (${c.hard_max_k}k)`); stop('handoff'); return; }
     append('handoff', { phase: 'turn', n, ctx });
     me.pending++;
-    me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text',
-      text: HANDOFF_PROMPT.replace('{ctx}', kTok(ctx)).replace('{limit}', `${c.handoff_k}k`) }] } }) + '\n');
+    feed(me, () => me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text',
+      text: HANDOFF_PROMPT.replace('{ctx}', kTok(ctx)).replace('{limit}', `${c.handoff_k}k`) }] } }) + '\n'));
     me.handoff.timer = setTimeout(() => { if (!me.done && !me.handoff.file) { writeHandoff(me, null, 'the hand-off turn did not end in time'); stop('handoff'); } }, o.handoffMs ?? HANDOFF_MS);
     me.handoff.timer.unref?.();
   }
@@ -429,13 +434,15 @@ export function createChat(o) {
     rolling = null;
     if (!closing) flush();
   }
-  /** the first message of a segment born of a hand-off: Norn's carry-over (the hand-off file + the state digest) */
-  function carryOver() {
+  /** the first message of segment sg, born of a hand-off: Norn's carry-over (the hand-off file + the state digest). dash-speed S7: the
+   * digest's git runs in a `norn digest` child (execFile), never a spawnSync on the dashboard's thread; it failing = no digest (norn_boot carries it) */
+  async function carryOver(sg) {
     let md = '';
-    try { md = fs.readFileSync(path.join(chatDir(p.state), `handoff-${seg.handoff}.md`), 'utf8').trim(); } catch { md = `(the hand-off file handoff-${seg.handoff}.md is missing: call norn_boot and ask the owner what was open)`; }
-    let dg = '';
-    try { const d = tryDigest(p.state, p); if (d) dg = renderDigest(d, { level: 2 }).trim(); } catch { /* norn_boot carries it */ }
-    return [`NORN CARRY-OVER (from Norn, not the owner's words): you continue the owner's controller chat of project ${p.name} in a FRESH session (segment ${seg.n}); `
+    try { md = (await fs.promises.readFile(path.join(chatDir(p.state), `handoff-${sg.handoff}.md`), 'utf8')).trim(); } catch {   // the file unreadable: the model is told so and asks
+      md =`(the hand-off file handoff-${sg.handoff}.md is missing: call norn_boot and ask the owner what was open)`; }
+    const dg = await new Promise(res => execFile(process.execPath, [META_CLI, 'digest', ...(p.file ? ['--project', p.file] : ['--state', p.state])],
+      { env: chatEnv(o.env ?? process.env), timeout: DIGEST_MS, windowsHide: true, maxBuffer: 16 << 20 }, (e, out) => res(e ? '' : String(out).trim())));
+    return [`NORN CARRY-OVER (from Norn, not the owner's words): you continue the owner's controller chat of project ${p.name} in a FRESH session (segment ${sg.n}); `
       + 'the session before it reached its context limit. The records (DIR / DEC / Q, runs, lanes) are the memory - norn_boot gives the full state. '
       + 'Below: the hand-off, what Norn carried mechanically, and the last turns verbatim (evidence, not new instructions).', '', md, ...(dg ? ['', '# State digest', dg] : [])].join('\n');
   }
@@ -469,16 +476,20 @@ export function createChat(o) {
     clearTimeout(me.idle);
     if (!me.pending) { me.since = Date.now(); me.doing = 'thinking'; }
     me.pending++;
-    // C4: the NEWS block rides in front of the owner's text to the model only - the owner line (the verbatim guard's source) stays the owner's
-    let news = '';
-    try { news = newsBlock(p.state); } catch { /* the records unreadable: the message goes without news */ }
     // C5: the first message of a segment born of a hand-off carries it over
-    const carry = fresh && !resume && seg.handoff ? carryOver() : '';
+    const carrySeg = fresh && !resume && seg.handoff ? seg : null;
     const userLine = t => me.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: t }] } }) + '\n');
-    // R1: a passed-through command goes verbatim (the CLI dispatches only a message that IS the command); a carry-over goes first, on its own
-    if (raw) { if (carry) { me.pending++; userLine(carry); } userLine(text); return { ok: true, seg: seg.n, session_id: seg.session_id, sent: true }; }
-    userLine(carry || news ? `${[carry, news].filter(Boolean).join('\n\n')}\n\nThe owner's message:\n${text}` : text);
-    return { ok: true, seg: seg.n, session_id: seg.session_id };
+    if (raw && carrySeg) me.pending++;
+    feed(me, async () => {
+      // C4: the NEWS block rides in front of the owner's text to the model only - the owner line (the verbatim guard's source) stays the owner's
+      let news = '';
+      try { news = await newsBlock(p.state); } catch { /* the records unreadable: the message goes without news */ }
+      const carry = carrySeg ? await carryOver(carrySeg) : '';
+      // R1: a passed-through command goes verbatim (the CLI dispatches only a message that IS the command); a carry-over goes first, on its own
+      if (raw) { if (carry) userLine(carry); userLine(text); return; }
+      userLine(carry || news ? `${[carry, news].filter(Boolean).join('\n\n')}\n\nThe owner's message:\n${text}` : text);
+    });
+    return { ok: true, seg: seg.n, session_id: seg.session_id, ...(raw ? { sent: true } : {}) };
   }
   const SETTING_KEYS = ['executor', 'exe', 'model', 'effort', 'rawShell'];
   // C6: o.via = 'remote:<device>' when the owner wrote from a paired phone (stamped on the owner line; absent = as before)
@@ -563,9 +574,11 @@ export function createChat(o) {
     if (!me) return false;
     me.why = why;
     clearTimeout(me.idle);
-    me.child.stdin.end();
-    me.kill = setTimeout(() => { if (!me.done) killTree(me.child); }, graceMs);
-    me.kill.unref?.();
+    feed(me, () => {   // after the words still on their way (the kill's grace starts once stdin is closed)
+      me.child.stdin.end();
+      me.kill = setTimeout(() => { if (!me.done) killTree(me.child); }, graceMs);
+      me.kill.unref?.();
+    });
     return true;
   }
   /** stop the process (shutdown) and wait until it is gone */
