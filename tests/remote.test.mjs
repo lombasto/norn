@@ -257,29 +257,32 @@ test('ntfy notices carry a "view" link to the remote URL when remote is on; off 
 });
 
 // ---------- remote-header S1: the reach sample (PLAN section 1) - a FAKE tailscale that logs its calls, no network: the probe is injected ----------
-function fakeTs({ serve = null, sleepMs = 0 } = {}) {
-  const t = mkTmp('meta-reach-'), log = path.join(t, 'ts.log'), fake = path.join(t, 'tailscale.mjs');
+// gated: each call waits for open() - the sample cannot end before the test says so, whatever the runner's load
+function fakeTs({ serve = null, sleepMs = 0, gated = false } = {}) {
+  const t = mkTmp('meta-reach-'), log = path.join(t, 'ts.log'), fake = path.join(t, 'tailscale.mjs'), gate = path.join(t, 'open');
   const status = { Version: '1.104.7-t1', BackendState: 'Running', Self: { DNSName: `${HOST}.`, UserID: 7 }, User: { 7: { LoginName: LOGIN } },
     Peer: { a: { DNSName: 'iphone-15-pro-max.tail1234.ts.net.', HostName: 'localhost', OS: 'iOS', Online: false, LastSeen: new Date(Date.now() - 864e6).toISOString(), UserID: 7 } } };
   fs.writeFileSync(fake, `import fs from 'node:fs';
 const a = process.argv.slice(2); fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
 await new Promise(r => setTimeout(r, ${sleepMs}));
-if (a[0] === 'status' && a[1] === '--json') { console.log(${JSON.stringify(JSON.stringify(status))}); process.exit(0); }
+${gated ? `while (!fs.existsSync(${JSON.stringify(gate)})) await new Promise(r => setTimeout(r, 20));
+` : ''}if (a[0] === 'status' && a[1] === '--json') { console.log(${JSON.stringify(JSON.stringify(status))}); process.exit(0); }
 if (a[0] === 'serve' && a[1] === 'status' && a[2] === '--json') { console.log(${JSON.stringify(JSON.stringify(serve ?? {}))}); process.exit(0); }
 process.exit(3);\n`);
   const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
-  return { env: { ...process.env, META_TAILSCALE: fake }, calls };
+  return { env: { ...process.env, META_TAILSCALE: fake }, calls, open: () => fs.writeFileSync(gate, '') };
 }
 const SERVED = { TCP: { 443: { HTTPS: true } }, Web: { [`${HOST}:443`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:8737' } } } } };
 const reachMachine = remote => ({ home: '/h', dash: { port: 8737, bind: '127.0.0.1', ...(remote ? { remote } : {}) } });
 const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out'); await new Promise(r => setTimeout(r, 50)); } };
 
 test('reach sample: 20 strip requests make one sample (two tailscale calls, one probe); the strip carries the state, /api/remote?fresh=1 the chain and devices', async () => {
-  const ts = fakeTs({ serve: SERVED }), probes = [];
+  const ts = fakeTs({ serve: SERVED, gated: true }), probes = [];   // gated: 20 answers on a loaded runner outlasted an ungated sample (CI 47496316625)
   const f = await fixture({ dash: { machine: reachMachine(REMOTE), env: ts.env, reachProbe: async url => { probes.push(url); return { ok: true, ms: 7 }; } } });
   try {
     const first = await Promise.all(Array.from({ length: 20 }, () => f.get('/api/strip?project=kestrel')));
     assert.ok(first.every(r => r.status === 200 && r.data.reach === null), 'the first answers do not wait: no sample yet');
+    ts.open();
     const s = await until(async () => (await f.get('/api/strip?project=kestrel')).data.reach);
     assert.deepEqual(Object.keys(s).sort(), ['at', 'state', 'tone', 'words']);
     assert.equal(s.state, 'no-device'); assert.equal(s.tone, 'warn'); assert.equal(s.words, 'Phone access: on, no device paired');
