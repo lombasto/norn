@@ -153,6 +153,26 @@ test('safe pause refuses a helper, a check-in and an ended run; a run asked to p
   assert.throws(() => pauseRun(d.state, { run: r.run, by: 'owner' }), /not running/);
 });
 
+// lane-state S4b (RM-a-134): the pause order's record says what the pause waits for. Norn records and says it (lanestate.mjs); it resumes
+// nothing by itself, so a pause with nothing named waits for a hand - what happens, not a guess
+test('the pause record carries its intent: until resumed by hand when nothing is named, else what --until names; a bad --until is refused before any mail', () => {
+  const d = sandbox(), work = lane => record(d.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane, worktree: d.wtOf(lane), brief: 'b' } }).id;
+  const [a, b, c, e] = ['a', 'b', 'c', 'e'].map(work), intent = id => d.item(id).history.find(h => h.ev === 'pause')?.data.intent, mails = () => Object.keys(loadMail(d.state)).length;
+  pauseRun(d.state, { run: a, by: 'owner', why: 'usage' });
+  assert.deepEqual(intent(a), { kind: 'paused', hand: true });
+  pauseRun(d.state, { run: b, by: 'controller', why: 'the audit goes first', until: { run: a } });
+  assert.deepEqual(intent(b), { kind: 'paused', run: a });
+  assert.throws(() => pauseRun(d.state, { run: c, by: 'owner', until: { lane: 'a' } }), x => x instanceof PauseError && /^paused names one of run \| q \| pr \| at \| hand, not /.test(x.message), 'a pause waits for a run, a question, a PR, a time or a hand - never a lane');
+  assert.equal(mails(), 2, 'refused before its order was mailed'); assert.ok(!d.item(c).pause);
+  // norn pause --until: typed as norn stop --intent types the object of paused-until; one order, every run of it waits for the same
+  const cli = (...x) => { const r = spawnSync(process.execPath, [NORN, 'pause', ...x, '--as', 'controller', '--state', d.state], { encoding: 'utf8', windowsHide: true }); return { code: r.status, out: r.stdout, err: r.stderr }; };
+  const bad = cli(c, '--until', 'tomorrow');
+  assert.equal(bad.code, 2, bad.out); assert.match(bad.err, /paused names one of run \| q \| pr \| at \| hand/); assert.equal(mails(), 2, 'no order sent'); assert.ok(!d.item(c).pause);
+  const ok = cli(c, e, '--until', 'PR #12', '--why', 'the rename lands first');
+  assert.equal(ok.code, 0, ok.err); assert.match(ok.out, new RegExp(`PAUSE ${c}: order MAIL-\\S+ sent`)); assert.equal(mails(), 4);
+  assert.deepEqual([intent(c), intent(e)], [{ kind: 'paused', pr: 12 }, { kind: 'paused', pr: 12 }]);
+});
+
 // ---------- (3) pause half, (4) resume all ----------
 test('pause half: newest first, never a MERGE, never a run within near_end of its end estimate, never one asked already', () => {
   const d = sandbox(), now = Date.now();

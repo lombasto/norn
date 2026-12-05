@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseCodexLog, buildCommand, acquireLock, lockPath, sweepLost, startRun, queueRun, stopRun, RunRefused, hbPath, fillQueue } from '../engine/lib/runs.mjs';
+import { parseCodexLog, buildCommand, acquireLock, lockPath, sweepLost, startRun, queueRun, stopRun, RunRefused, RunError, hbPath, fillQueue, parseIntent, stopIntent, intentWords, STOP_INTENTS, INTENT_USAGE } from '../engine/lib/runs.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { resolveShim } from '../engine/lib/paths.mjs';
 import { GROK } from './helpers/command-matrix.mjs';
@@ -224,7 +224,8 @@ test('stopRun right after startRun (before the first heartbeat) still kills the 
   const pids = path.join(d.t, 'pids.json');
   const r = startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'x', worktree: d.wt, notes: d.notes, hbMs: 150, tick: null,
     policy: { auto_resume_max: 0 }, budget: {}, brief: d.brief(`mode: sleep\nuntil: ${path.join(d.t, 'never')}\npids: ${pids}\n`) });
-  const ev = stopRun({ state: d.state, locksDir: d.locks, run: r.run, by: 'owner', intent: { kind: 'withdrawn' } });
+  const ev = stopRun({ state: d.state, locksDir: d.locks, run: r.run, by: 'owner', intent: { kind: 'paused', q: 'Q-3' }, why: 'the layout is asked' });
+  assert.deepEqual([ev.ev, ev.data.intent, ev.data.why], ['kill', { kind: 'paused', q: 'Q-3' }, 'the layout is asked'], 'the kill keeps what is meant by it beside the free why (lane-state S4b)');
   assert.equal(ev.data.supervisor_pid, r.pid, 'the kill knows the supervisor the launcher spawned');
   await waitFor(() => !alive(r.pid), 60000);   // hang guard only: the supervisor dies at once once it is named
   const p = fs.existsSync(pids) ? JSON.parse(fs.readFileSync(pids, 'utf8')) : null;
@@ -282,6 +283,30 @@ test('norn hook session: SessionStart -> RUN interactive with session id + trans
 test('stopRun refuses a run that is not running and an unknown id', () => {
   const d = sandbox();
   assert.throws(() => stopRun({ state: d.state, locksDir: d.locks, run: 'RUN-9', by: 'controller', intent: { kind: 'withdrawn' } }), /does not exist/);
+});
+
+// lane-state S4b (RM-a-134): what is meant by a stop, as typed (norn stop --intent, the dashboard's Stop, norn_stop) and as the object a
+// writer hands in - one of five kinds, each with exactly the one object it takes. Anything else is refused with the forms, never guessed
+test('a stop\'s intent: each typed form parses to { kind, its object } and reads in words; no intent, an unknown kind, a missing, wrong or second object are refused', () => {
+  const typed = [['superseded-by RUN-9', { kind: 'superseded', run: 'RUN-9' }, 'superseded by RUN-9'], ['paused-until RUN-b-7', { kind: 'paused', run: 'RUN-b-7' }, 'paused until RUN-b-7 ends'],
+    ['paused-until Q-3', { kind: 'paused', q: 'Q-3' }, 'paused until Q-3 is answered'], ['paused-until PR #12', { kind: 'paused', pr: 12 }, 'paused until PR #12 merges'], ['paused-until #12', { kind: 'paused', pr: 12 }, 'paused until PR #12 merges'],
+    ['paused-until 2026-12-05T08:00Z', { kind: 'paused', at: '2026-12-05T08:00:00.000Z' }, 'paused until 5 Dec 08:00Z'], ['paused-until hand', { kind: 'paused', hand: true }, 'paused until resumed by hand'],
+    ['blocked-on RUN-7', { kind: 'blocked', run: 'RUN-7' }, 'blocked on RUN-7'], ['blocked-on Q-b-3', { kind: 'blocked', q: 'Q-b-3' }, 'blocked on Q-b-3'], ['blocked-on lane b/botnav', { kind: 'blocked', lane: 'b/botnav' }, 'blocked on lane b/botnav'],
+    ['  withdrawn ', { kind: 'withdrawn' }, 'withdrawn for good'], ['discarded-by DEC-12', { kind: 'discarded', ruling: 'DEC-12' }, 'discarded by DEC-12'], ['discarded-by DIR-b-4', { kind: 'discarded', ruling: 'DIR-b-4' }, 'discarded by DIR-b-4']];
+  for (const [text, want, words] of typed) { const i = parseIntent(text); assert.deepEqual(i, want, text); assert.equal(intentWords(i), words, text); assert.equal(stopIntent(want), want, 'the object form passes the same check'); }
+  assert.deepEqual([...new Set(typed.map(t => t[1].kind))].sort(), Object.keys(STOP_INTENTS).sort(), 'every kind has a typed form');
+  assert.deepEqual([...new Set(typed.flatMap(t => Object.keys(t[1]).filter(k => k !== 'kind')))].sort(), [...new Set(Object.values(STOP_INTENTS).flat())].sort(), 'and every object a kind takes');
+  assert.equal(intentWords({ kind: 'paused', run: 'RUN-7' }, ' (audit)'), 'paused until RUN-7 (audit) ends', 'the tag: what the reader knows of the object');
+  // no intent, the old free-text reason, a word that is no kind
+  for (const none of [undefined, '', 'killed', 'the audit goes first']) assert.throws(() => parseIntent(none), e => e instanceof RunError && e.message === `a stop says what is meant by it - one of: ${INTENT_USAGE}`, String(none));
+  // a kind with no object, the wrong one, or more than the one it takes: the refusal names what it takes and what it got
+  const ONE = { superseded: 'names one of run', paused: 'names one of run | q | pr | at | hand', blocked: 'names one of run | q | lane', withdrawn: 'names nothing', discarded: 'names one of ruling' };
+  for (const text of ['superseded-by', 'superseded-by Q-1', 'superseded-by RUN-1 RUN-2', 'paused-until', 'paused-until lane x', 'paused-until tomorrow', 'paused-until 2026-13-45', 'blocked-on hand', 'blocked-on PR #3', 'withdrawn RUN-1', 'discarded-by RUN-1', 'discarded-by']) {
+    const kind = text.split('-')[0].split(' ')[0];
+    assert.throws(() => parseIntent(text), e => e instanceof RunError && e.message.startsWith(`${kind} ${ONE[kind]}, not {`) && e.message.endsWith(INTENT_USAGE), text);
+  }
+  for (const bad of [null, {}, { kind: 'killed' }, { kind: 'paused' }, { kind: 'paused', hand: false }, { kind: 'paused', pr: 0 }, { kind: 'paused', run: 'RUN-1', q: 'Q-1' }, { kind: 'blocked', lane: 'a b' }, { kind: 'superseded', run: 'RUN-x' }, { kind: 'withdrawn', run: 'RUN-1' }])
+    assert.throws(() => stopIntent(bad), /a stop says what is meant by it/, JSON.stringify(bad));
 });
 
 // S10: Windows npm .cmd shims (codex.cmd) must spawn without a shell (Node >= 18.20.2 refuses .cmd/.bat: EINVAL, CVE-2024-27980)
