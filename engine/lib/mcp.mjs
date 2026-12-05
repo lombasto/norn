@@ -82,7 +82,7 @@ const S = { str: (description, extra = {}) => ({ type: 'string', ...(description
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
 const tail = (file, n) => { if (!n || !file) return ''; try { return fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split('\n').filter((l, i, a) => i < a.length - 1 || l).slice(-n).join('\n'); } catch { return ''; } };
-const title = i => i.data.title ?? i.data.question ?? i.data.text ?? i.data.lane ?? i.data.name ?? i.data.kind ?? '';
+export const title = i => i.data.title ?? i.data.question ?? i.data.text ?? i.data.lane ?? i.data.name ?? i.data.kind ?? '';
 const lastSeq = i => i.history.at(-1)?.seq ?? 0;
 const KIND_ORDER = ['question', 'decision', 'directive', 'lane', 'run'];
 // the one record order (norn rec list too): by kind, then lanes by name and the rest by number
