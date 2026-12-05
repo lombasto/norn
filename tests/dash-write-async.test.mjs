@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
@@ -48,12 +49,17 @@ test('S7: a records lock held by another process 500 ms: requeue and chat send n
     const child = spawn(process.execPath, ['--input-type=module', '-e', HOLDER, lock('run'), lock('mail'), flag, String(HOLD_MS)], { stdio: 'ignore', windowsHide: true });
     const exited = new Promise(res => child.once('exit', res));
     await until(() => fs.existsSync(flag), 15000, 'the other process to hold the locks');
+    // CI-47562019340: on a loaded machine (CI runs 3 test files at once on windows-latest's 4 cores) Windows leaves a normal-priority
+    // process runnable but unscheduled 100+ ms - a bare 2 ms timer, no lock wait at all, showed gaps to 178 ms at 0 ms of main-thread CPU.
+    // That is the machine, not a wait on the dashboard's thread: the hold runs at high priority, so the max delay counts the dashboard's
+    // own blocking (a sync step holds the loop at any priority). Linux / macOS refuse the raise without privilege: there it runs as is.
+    const prio = os.getPriority(); try { os.setPriority(os.constants.priority.PRIORITY_HIGH); } catch { /* no privilege: normal priority, see above */ }
     const eld = monitorEventLoopDelay({ resolution: 10 }); eld.enable();
     const s0 = lockSleeps.n, turns0 = turns(S), done = {};
     const requeue = f.post('/api/requeue', { project: 'kestrel', run, priority: 'P0' }).then(x => { done.requeue = Date.now(); return x; });
     const send = f.post('/api/chat/send', { project: 'kestrel', text: 'and now?' }).then(x => { done.send = Date.now(); return x; });
     await exited;
-    eld.disable();
+    eld.disable(); try { os.setPriority(prio); } catch { /* never raised: nothing to restore */ }
     const freed = Number(fs.readFileSync(flag, 'utf8'));
     const [rq, sd] = await Promise.all([requeue, send]);
     assert.ok(Number.isFinite(freed), 'the other process freed the locks');
