@@ -31,7 +31,7 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
   const dlvs = Object.values(fold(readEvents(recordsFile(state, 'deliverable'))).items).filter(d => d.kind === 'deliverable');
   const byLane = {}, holds = (() => { try { return loadShared(state, 'lane').items; } catch { return {}; } })();
   for (const r of Object.values(st.items)) if (r.kind === 'run' && r.data?.lane && isWork(r.data)) (byLane[r.data.lane] ??= []).push(r);
-  const paths = {}, out = [];
+  const paths = {}, out = [], decisions = Object.values(st.items).filter(i => i.kind === 'decision');
   for (const l of Object.values(st.items)) {
     if (l.kind !== 'lane') continue;
     const name = laneName(l.id, state), runs = (byLane[name] || []).sort((a, b) => runNum(a.id) - runNum(b.id));
@@ -57,8 +57,9 @@ export function tickPaths(state, { project: p = {}, now = Date.now(), git = make
     // DEC-99: a held lane's branch is the holder's to gate and merge: no push, no MERGE staged under it
     const h = holdOf(holds[l.id], now);
     if (h) { set({ state: 'held', why: `lane ${name} is held by ${holdWho(h)} until ${hhmm(h.until)}: no push, no merge step` }); found('held'); continue; }
-    // Sappers fault 7: only a DONE run's own commits take the path to main - a later STOPPED run's commits under a no-commit DONE are not pushed nor staged
-    const landable = landableRun(work);
+    // Sappers fault 7: only a DONE run's work takes the path to main - a later STOPPED run's commits under a no-commit DONE started elsewhere are not
+    // pushed nor staged; a close-out started at them, or a ruling counting them done, makes them its work (landableRun)
+    const landable = landableRun(work, decisions);
     if (landable.why) { set({ state: 'stuck', why: `not landable: ${landable.why}` }); found('stuck'); continue; }
     const dirty = wt ? String(git(wt, ['status', '--porcelain'], { allowFail: true }) ?? '').split('\n').filter(s => s.trim()).length : 0;
     const risk = dirty ? `${dirty} uncommitted file(s) in ${wt}` : null;
