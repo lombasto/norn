@@ -60,7 +60,7 @@ test('reachOf: the devices - allowed logins only, no tagged node, the name from 
   const peers = { a: peer('iphone-15-pro-max'), b: peer('ipad', { Online: false, LastSeen: '2026-12-05T09:00:00Z', OS: 'iOS' }), c: peer('build-box', { Tags: ['tag:ci'] }),
     d: peer('their-phone', { UserID: 9 }), e: peer('old-laptop', { Online: false, LastSeen: '2026-11-01T00:00:00Z', KeyExpiry: '2026-11-30T00:00:00Z', OS: 'windows' }) };
   const r = reachOf(facts({ status: statusOf(status({}, peers)) }));
-  assert.deepEqual(r.devices.map(d => d.name).sort(), ['iphone-15-pro-max', 'ipad', 'old-laptop'], 'tagged and another user\'s peers are left out');
+  assert.deepEqual(r.devices.map(d => d.name).sort(), ['ipad', 'iphone-15-pro-max', 'old-laptop'], 'tagged and another user\'s peers are left out');
   const by = Object.fromEntries(r.devices.map(d => [d.name, d]));
   assert.equal(by['iphone-15-pro-max'].seen, 'online'); assert.equal(by.ipad.seen, 'last seen 3 h ago'); assert.equal(by['old-laptop'].expired, true); assert.equal(by.ipad.expired, false);
   assert.equal(r.state, 'ok');
