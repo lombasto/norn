@@ -137,18 +137,19 @@ export const homeWords = b => `${b.name}: ${b.running} running, ${b.queued} queu
 const SHOWN = 2;   // the lines the closed box draws; the rest is "+n more"
 /** the synced sessions (DIR-a-105, mock D): the sign (sync mark + "Synced sessions", the count, "+n more" - amber with "n stale" when a hidden
  *  home is stale), then a line for each of the two first homes (homesOf's rank): mark, name, the busiest project's n/max and slots, the
- *  project and its lane, the age of the numbers. No other home: nothing. Below 1280 px the CSS folds it to the sign and the count. */
+ *  project and its lane, the age of the numbers. No other home: nothing. Below 1280 px the CSS folds it to the sync mark and the count
+ *  (amber when a home is stale; the area's tooltip names every home). */
 export function syncedArea(h) {
   const bs = homesOf(h); if (!bs.length) return '';
-  const hid = bs.slice(SHOWN), late = hid.filter(b => b.stale).length;
+  const hid = bs.slice(SHOWN), late = hid.filter(b => b.stale).length, words = bs.map(homeWords);
   const more = hid.length ? `<span class="wsmore${late ? ' wold' : ''}" title="${esc(hid.map(homeWords).join('\n'))}">+${hid.length} more${late ? ` · ${late} stale` : ''}</span>` : '';
   const line = b => { const t = b.top, l = b.lane;
     return `<div class="wsh${b.stale ? ' stale' : ''}" data-home="${esc(b.home)}" title="${esc(homeWords(b))}">${runMk(b.running)}<b class="wsn">${esc(cut(b.name))}</b>`
       + `<span class="wn">${nb(t ? nMax(t.n, t.max) : '0')}${t ? cells(t.n, t.max ?? t.n) : ''}</span>`
       + `<span class="wsp">${t ? `<span class="mute">${esc(t.project)}</span> ${l ? esc(laneW(b, l)) : '<span class="mute">idle</span>'}` : '<span class="mute">no synced project</span>'}</span>`
       + `${ageCell(b)}${b.stale ? '<span class="wtag">stale</span>' : ''}</div>`; };
-  const aria = `Synced sessions, ${bs.length} other ${bs.length === 1 ? 'home' : 'homes'}: ${bs.map(homeWords).join('; ')}`;
-  return `<div class="wsync${bs.length === 1 ? ' one' : ''}" role="group" aria-label="${esc(aria)}"><div class="wsign"><span class="wsyn" aria-hidden="true">⇄</span><span>Synced sessions</span><b class="mono wsc">${bs.length}</b>${more}</div>`
+  const aria = `Synced sessions, ${bs.length} other ${bs.length === 1 ? 'home' : 'homes'}: ${words.join('; ')}`;
+  return `<div class="wsync${bs.length === 1 ? ' one' : ''}" role="group" aria-label="${esc(aria)}" title="${esc(['Synced sessions', ...words].join('\n'))}"><div class="wsign"><span class="wsyn" aria-hidden="true">⇄</span><span class="wsw">Synced sessions</span><b class="mono wsc${bs.some(b => b.stale) ? ' late' : ''}">${bs.length}</b>${more}</div>`
     + `${bs.slice(0, SHOWN).map(line).join('')}</div>`;
 }
 const rowOf = (h, name) => h?.norn?.projects?.find(r => r.project === name) ?? null;

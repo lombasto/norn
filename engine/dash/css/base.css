@@ -24,7 +24,7 @@ header button{white-space:nowrap}
 header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 /* below 1280 px the Workers box drops merge and Codex from its closed lines (the list keeps them); from 1100 px the Check-ins status
    gives up width (…); below it the header wraps the Check-ins box to a second row rather than scroll sideways (its buttons never wrap) */
-@media (max-width:1279px){.wkbox .px{display:none}.wsync .wsh{display:none}.wsync.one .wsc{display:inline}}@media (max-width:1099px){header{flex-wrap:wrap}}
+@media (max-width:1279px){.wkbox .px{display:none}}@media (max-width:1099px){header{flex-wrap:wrap}}
 /* the Check-ins box stays one line: its buttons never wrap; short of room its status loses its tail to … (the full text in its title) */
 .ckbox{display:flex;align-items:center;gap:8px;margin:-6px 0 0;padding:0 8px 4px;border:1px solid var(--line);border-radius:6px;flex:0 1 auto;min-width:0}
 .ckbox legend{font-size:11px;color:var(--mute);padding:0 4px}.ckbox button{white-space:nowrap;flex:none}
@@ -50,14 +50,17 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .wmk.parked{width:9px;height:10px;border-left:3px solid var(--warn);border-right:3px solid var(--warn)}
 .wtag{font:600 10.5px/1 system-ui,sans-serif;padding:2px 4px;border:1px solid var(--warn);color:var(--warn);flex:none}
 /* header-agents S8 (mock D): the synced sessions, a section of the box beside this home's rows (never under them: the header keeps its
-   height) - its own sign, a dashed divider, a darker ground; one line per shown home. Below 1280 px only the sign and the count */
+   height) - its own sign, a dashed divider, a darker ground; one line per shown home. Below 1280 px it folds to the sync mark and the
+   count (amber when a home is stale) on the box's top edge, opposite the legend: at 1100 px the header has no width to spare */
 .wkg{flex:none}
 .wsync{display:flex;flex-direction:column;justify-content:center;gap:1px;min-width:0;margin:0 -6px -5px 8px;padding:0 8px 3px;border-left:1px dashed var(--field-line);background:var(--bg);border-radius:0 0 5px 0;font-size:11.5px;line-height:18px;white-space:nowrap;cursor:default}
 .wsign{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--mute)}.wsyn{color:var(--accent);font-size:12px;line-height:1}.wsign b{color:var(--ink)}
 .wsync.one .wsc{display:none}.wsmore{margin-left:auto;padding-left:6px}
 .wsh{display:flex;align-items:center;gap:6px;min-width:0}.wsh .wsn{font-weight:700}.wsp{min-width:0;max-width:18em;overflow:hidden;text-overflow:ellipsis}
-.wsyncl{border-top:1px dashed var(--field-line);background:var(--bg)}.wsyncl .wsign{padding:4px 12px 0}.wsyncl .lr.wsj{min-height:24px;font-size:12px}.wsyncl .lr.wsj .nm{font-weight:500;font-size:12px}
+.wsyncl{border-top:1px dashed var(--field-line);background:var(--bg)}.wsyncl .wsign{padding:4px 12px 0}.wsyncl .lr.wsj{min-height:24px;font-size:12px}.wsyncl .lr.wsj .nm{font-weight:500;font-size:12px;flex:none}
 .wsyncl .who>.mute{overflow:hidden;text-overflow:ellipsis}
+@media (max-width:1279px){.wsync{position:absolute;top:-17px;right:10px;margin:0;padding:0 5px;border:0;border-radius:0;background:var(--panel);line-height:16px}
+ .wsync .wsh,.wsync .wsw,.wsmore{display:none}.wsync.one .wsc{display:inline}.wsc.late{color:var(--warn)}}
 /* the open list: our own listbox. The head, Total, home b and the foot stay put; past 8 projects the project rows scroll inside */
 .wklist{position:absolute;left:-1px;top:100%;margin-top:6px;z-index:5;width:max(100%,540px);background:var(--panel);border:1px solid var(--line);box-shadow:0 6px 18px var(--shadow);font-size:12.5px;white-space:nowrap}
 .lr{display:grid;grid-template-columns:16px minmax(0,1fr) 112px 46px 46px;align-items:center;gap:0 8px;padding:0 12px;min-height:30px}

@@ -197,7 +197,7 @@ test('390 px and between: the phone block gives the box its own full-width row, 
   assert.match(phone, /\.lr\{[^}]*min-height:44px\}/);
   assert.match(phone, /\.lr\.fix:not\(\.info\) \.who>\.mute\{display:none\}/, 'Total keeps its name, not "all n projects"');
   // between phone and 1440: merge and Codex leave the closed lines below 1280 px; below 1100 px the header wraps rather than scroll sideways
-  assert.match(css, /@media \(max-width:1279px\)\{\.wkbox \.px\{display:none\}[^}]*\}[^}]*\}\}@media \(max-width:1099px\)\{header\{flex-wrap:wrap\}\}/);
+  assert.match(css, /@media \(max-width:1279px\)\{\.wkbox \.px\{display:none\}\}@media \(max-width:1099px\)\{header\{flex-wrap:wrap\}\}/);
   assert.match(css, /\.ckbox button\{white-space:nowrap;flex:none\}/); assert.match(css, /#status\{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis/);
   assert.match(workersBox(H, { project: 'prism', order: ORDER }), /<span class="wst px"><span class="mute">merge<\/span>/, 'merge and Codex carry .px');
   assert.doesNotMatch(css, /#pool|\.pool\b|\.psep|#project\b/, 'the picker and the pool line are gone');
@@ -216,7 +216,7 @@ const B1 = away('b', 'laptop', [pj('kestrel', 0, 4), pj('norn', 1, 2, [lane('b/c
 
 test('S8 one other home: the sign, its line - n/max of its busiest project, the project and its lane, the age; the left row is this home\'s name', () => {
   const h = hc(THREE, { homes: [B1], me: { home: 'a', name: 'desk' } }), html = workersBox(h, { project: 'prism', order: ORDER }), s = syncedOf(html);
-  assert.match(s, /^<div class="wsync one" role="group" aria-label="Synced sessions, 1 other home: laptop: 1 running, 1 queued; kestrel 0\/4; norn 1\/2: code-use S7, ui-pass S2 \(queued\); as of 4m ago">/);
+  assert.match(s, /^<div class="wsync one" role="group" aria-label="Synced sessions, 1 other home: laptop: 1 running, 1 queued; kestrel 0\/4; norn 1\/2: code-use S7, ui-pass S2 \(queued\); as of 4m ago" title="Synced sessions\nlaptop: 1 running/);
   assert.match(text(s.match(/<div class="wsign">[\s\S]*?<\/div>/)[0]), /^⇄ Synced sessions 1$/);
   assert.deepEqual(lines(html), [['b', 'laptop 1/2 norn code-use S7 4m']]);
   assert.equal((s.match(/<i( class="use")?><\/i>/g) || []).length, 2, 'one cell per slot of its max');
@@ -248,6 +248,8 @@ test('S8 two and three other homes: the busiest first, then stale, then idle; th
   const hidStale = syncedArea(hc(THREE, { homes: [idle, busy, one, late] }));
   assert.deepEqual(lines(hidStale).map(([h]) => h), ['d', 'b']);
   assert.match(hidStale, /<span class="wsmore wold" title="[^"]*">\+2 more · 1 stale<\/span>/, 'a hidden home is stale: amber, said');
+  assert.match(hidStale, /<b class="mono wsc late">4<\/b>/, 'the fold\'s count: amber when a home is stale'); assert.match(two, /<b class="mono wsc">2<\/b>/);
+  assert.match(three, /title="Synced sessions\ntower: 3 running/, 'the area\'s tooltip names every home (the fold shows only the count)');
   const shownStale = syncedArea(hc(THREE, { homes: [late, idle] }));
   assert.deepEqual(lines(shownStale), [['e', 'old 0/4 norn idle 50m stale'], ['c', 'mini 0/4 norn idle 4m']], 'stale before idle; the stale line says so');
 });
@@ -258,9 +260,10 @@ test('S8 no other home: no synced area, the left row stays Total', () => {
   assert.match(text(html.match(/<div class="wktot"[\s\S]*?<\/div>/)[0]), /^Total /);
 });
 
-test('S8 CSS: the area folds to the sign and the count below 1280 px, leaves the closed box on a phone; palette variables only', () => {
-  const css = dashCss();
-  assert.match(css, /@media \(max-width:1279px\)\{\.wkbox \.px\{display:none\}\.wsync \.wsh\{display:none\}\.wsync\.one \.wsc\{display:inline\}\}/);
+test('S8 CSS: below 1280 px the area folds to the sync mark and the count on the box\'s top edge (after the base rules, so they lose), leaves the closed box on a phone; palette variables only', () => {
+  const css = dashCss(), fold = css.indexOf('@media (max-width:1279px){.wsync{position:absolute;');
+  assert.ok(fold > css.indexOf('.wsync.one .wsc{display:none}'), 'the fold comes after the rules it overrides');
+  assert.match(css.slice(fold), /^@media \(max-width:1279px\)\{\.wsync\{position:absolute;top:-17px;[^}]*\}\s*\.wsync \.wsh,\.wsync \.wsw,\.wsmore\{display:none\}\.wsync\.one \.wsc\{display:inline\}\.wsc\.late\{color:var\(--warn\)\}\}/);
   assert.match(css, /\.wkbox \.wsync\{display:none\}/);
   assert.doesNotMatch(css, /\.whb\{/, 'the old home chip\'s rule is gone');
   const mine = css.match(/\.wsync\{[^}]*\}|\.wsyncl\{[^}]*\}/g).join('');

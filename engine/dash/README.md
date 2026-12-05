@@ -53,7 +53,8 @@ unless `META_TAILSCALE` names a fake.
   then idle - with its mark, name, the n/max of its busiest project (that project's max there, else that home's machine cap; the bare
   count when it published no caps), the project and its lane at work (`idle` when none), the age of its numbers (amber with a `stale` tag
   when stale); the other homes are `+n more`, amber with `n stale` when a hidden one is stale. Then the totals line is named after this
-  home instead of `Total`. Below 1280 px the area folds to the sign and the count; on a phone it leaves the closed box. Open, one row
+  home instead of `Total`. Below 1280 px the area folds to the sync mark and the count (amber when a home is stale) on the box's top edge;
+  on a phone it leaves the closed box. Open, one row
   per project in the picker's order, Total, the synced sessions (every other home, a row each with a row per synced project under it:
   its n/max and its lanes at work, and what they cover), a foot line (`3 queued are held: hemline is paused · outside
   Norn: Claude 2, Codex 0 at 18:07`, or why the outside sessions are not known), `+ Add a project`, `Capacity settings`. Each
