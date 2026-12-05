@@ -15,8 +15,15 @@ export const isLandingStage = stage => isMergeStage(stage) || String(stage ?? ''
 // pr-fix-first (owner 12-03: "Can't our reserves merge workers get it fixed?"): a run of a lane whose open PR's checks failed fixes work
 // that is already on its way to main - the queue fill ranks it with the landing runs and lets it take a merge-reserve slot. The fill's
 // word only: no landing stage (it may hand off; no merge slot, prompt or headcount). d: run data { lane, stage, kind }; facts:
-// deliverables.mjs redPrLanes ({ red: { <lane>: { number, url } } })
+// prcache.mjs redPrLanes ({ red: { <lane>: { number, url } } })
 export const isPrFix = (d, facts) => d?.kind !== 'checkin' && !isLandingStage(d?.stage) && !!facts?.red?.[d?.lane];
+// work-order W6 (PLAN 5.3; evidence 4: on 5 Dec the fix of a red main waited 42 min behind a P1 merge, a land-first hold and an after: on
+// another lane's PR): a run fixes main by a fact, not by a stage name - main's CI is red (<state>/ci-main.json, prcache.mjs mainRed) and the
+// run is on THE fix lane (one lane for every red, lifecycle.mjs ciFixPlan). It sorts first (runs.mjs MAIN_FIX_KEY), takes a kept merge slot,
+// is never held for shared files, holds the work that shares its files (collide.mjs), and takes no after: on another lane's work (checkinguards.mjs).
+// Main green again: an ordinary run. d: run data or an intent { lane, kind, role }; facts: { main: the red run | null } (prcache.mjs fixFacts)
+export const CI_FIX_LANE = 'ci-fix';
+export const fixesMain = (d, facts) => !!facts?.main && d?.lane === CI_FIX_LANE && d?.kind !== 'checkin' && !d?.critique && !['helper', 'none', 'review'].includes(d?.role);
 // a run on the Claude account = one the Claude worker cap counts (executors.BUILTIN claude / fake); typed executors have their own
 export const onAccount = info => (info?.caps || []).includes('max_claude_workers');
 

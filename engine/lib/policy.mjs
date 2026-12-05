@@ -105,7 +105,7 @@ export const POLICY_DEFAULTS={
   sync:{lease_s:3600,renew_s:600,fence_s:3000,stale_grace_s:300,heartbeat_min:15,tick_fetch_min:2},   // HOME-MAIL S3: a home's receipt older than heartbeat_min is an alert; the tick fetches when its own poll is older than tick_fetch_min
   // MERGE-FIRST (merge-first lane): the queue fill keeps merge_reserve slots of each cap for a queued MERGE / resolve run (runs.mjs FILL_DEFAULTS);
   // more than backlog_max finished-not-landed deliverables tell the check-in to land work before it starts new lanes (digest row 0c).
-  // pr-fix-first: a run of a lane whose open PR's checks failed (the tick's PR answer, deliverables.mjs redPrLanes) is landing work for the
+  // pr-fix-first: a run of a lane whose open PR's checks failed (the tick's PR answer, prcache.mjs redPrLanes) is landing work for the
   // fill - it ranks with the merges and may take a kept slot (usageguard.mjs isPrFix); it is no merge for the merge slot or a hand-off
   fill:{merge_reserve:1},
   // orphan-loops S1: `norn wait` (wake.mjs) ends at cap_min whatever --timeout-min says; the tick stops a shell loop calling norn whose parent is gone (derelict.mjs orphanLoops)

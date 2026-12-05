@@ -104,6 +104,7 @@ const LITERAL = {
   'collide: territory (hard) (src/**) - waits for lane other': ['collide', /^waits for lane other: their work collides \(territory\)$/],
   'collide: exclusive - waits for lane other (a wait, ruled DEC-3)': ['collide', /^waits for lane other: their work collides \(exclusive\)$/],
   'collide: territory (soft) land-first: waits up to 30 min for DLV-5 of lane other (src/**)': ['collide', /^waits up to 30 min for lane other to land DLV-5 first/],
+  'collide: territory (covers) main first: waits for the main fix RUN-7 of lane ci-fix (COL-3)': ['collide', /^waits for lane ci-fix's fix of main \(RUN-7\) first: it changes the same files$/],
   'after (auto): dlv:DLV-5:merged - RUN-9 plans stage S2 after S1; lane other\'s S1 has not merged (queued)': ['order', /^waits for DLV-5 to merge first \(an automatic lane order: RUN-9 plans stage S2/],
   'after (auto): run:RUN-4:merged - the brief names engine/x.mjs (running)': ['order', /^waits for RUN-4 to merge first/],
   'ceiling: demo runs 2 Claude worker(s), max_claude_workers_project 2': ['ceiling', /^waits: demo already runs its most Claude workers \(2 of 2\)$/],
@@ -154,7 +155,7 @@ test('a term of a known kind in a form no pattern reads gets the kind\'s plain s
 
 test('no share / reserved / ceiling / claim / collide term returns its raw string', () => {
   const raw = Object.keys(LITERAL).filter(t => /^(share|reserved|ceiling|claim|collide):/.test(t));
-  assert.equal(raw.length, 7);
+  assert.equal(raw.length, 8);
   for (const t of raw) { const w = waitWords(t); assert.notEqual(w.text, t); assert.ok(!/^(share|reserved|ceiling|claim|collide):/.test(w.text), `${t} -> ${w.text}`); assert.notEqual(w.reason, t); }
 });
 

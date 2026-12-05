@@ -22,7 +22,7 @@ export const sortLanes = rows => rows.sort((a, b) => String(b.at ?? '').localeCo
  * The Lanes rows: one per lane record of the world (lanestate.mjs laneWorld, or the dashboard's worldOf; an archived lane only with
  * all), in sortLanes order. A row is the lane's identity { name, id, state (the record's), data, created }, its subject run (run =
  * st.run: who runs it, run_state, started, budget_min), its run strip (runs, runs_total, ask), priority and position (queueOf: its
- * place in the fill order while it is queued; redPrs: deliverables.mjs redPrLanes, the fill's order) and `st` = its laneState - the
+ * place in the fill order while it is queued; fixes: prcache.mjs fixFacts, the fill's order) and `st` = its laneState - the
  * state, reason, who, group, facts and acts every reader prints. line (stateLine) and said are joined here, because the browser
  * imports no engine/lib module. said = st.facts as the row prints them, one entry per fact in their order: { key, tone, words
  * (factWords: another run's fact leads with its run and stage), in_line (the reason already holds the fact's own words: the row does
@@ -30,10 +30,10 @@ export const sortLanes = rows => rows.sort((a, b) => String(b.at ?? '').localeCo
  * track's pips, the run before and the other fact lines are all read from it (S2b), never from a second reader.
  * pick (lane record, name) -> boolean: rows are built only for the lanes it takes (the strip: the lanes with a running run)
  */
-export function laneRows(world, { all = false, pick = null, redPrs = null } = {}) {
+export function laneRows(world, { all = false, pick = null, fixes = null } = {}) {
   const here = world.home?.id ?? null, items = Object.values(world.items), strips = stripsOf(items, world.now), asks = asksOf(items);
   const recs = new Map(items.filter(i => i.kind === 'lane').map(i => [laneNameIn(i.id, here), i]));
-  const pos = Object.fromEntries(queueOf(items, {}, redPrs).map(q => [q.id, q.position]));
+  const pos = Object.fromEntries(queueOf(items, {}, fixes).map(q => [q.id, q.position]));
   return sortLanes(lanesState(world, { all }).filter(st => !pick || pick(recs.get(st.lane), st.lane)).map(st => {
     const l = recs.get(st.lane), r = world.items[st.run] ?? null;
     // a lane parked on a question shows that question's bead while it is open, else its newest open question's

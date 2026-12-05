@@ -2,7 +2,7 @@
 // lane and item names, and their near-misses. No git: the judge is pure (the named test reads temp briefs through briefFacts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collisions, recommend, readScope, staleCaveats, dead, ahead, hitLines, UNREADABLE, ringsOf } from '../engine/lib/collide.mjs';
+import { collisions, recommend, readScope, staleCaveats, dead, ahead, hitLines, UNREADABLE, ringsOf, holdTerm, holdsOf } from '../engine/lib/collide.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseReady } from '../engine/lib/ready.mjs';
@@ -232,4 +232,34 @@ test('W2 ringsOf: a ring through a derived hold releases the first run in fill o
   assert.deepEqual(ringsOf(three, ['RUN-3', 'RUN-2', 'RUN-1']).release, [{ run: 'RUN-3', holders: ['a'], cycle: ['a', 'b', 'c'] }], 'a hand condition in the ring is never the one released');
   assert.deepEqual(ringsOf([e('RUN-1', 'a', 'b', true), e('RUN-2', 'b', 'a', true)], ['RUN-1', 'RUN-2']), { release: [], ruling: [{ run: 'RUN-1', cycle: ['a', 'b'] }, { run: 'RUN-2', cycle: ['a', 'b'] }] });
   assert.deepEqual(ringsOf([e('RUN-1', 'a', 'b'), e('RUN-2', 'b', 'c')], ['RUN-1', 'RUN-2']), { release: [], ruling: [] }, 'a chain is no ring');
+});
+
+// work-order W6: main fix first. The intents of 5 Dec 02:35Z (home b's records): the check-in queued RUN-b-1751 on lane ci-fix for the red
+// CI run 47466891083, with the Scope of its brief; usage-onereading had DONE work not merged (DLV-b-172) changing engine/dash/server.mjs, and
+// COL-b-346 held the fix land-first on it for 30 min. lane-state's S5 (queued later that hour) changes a file in the fix's Scope.
+const T6 = Date.parse('2026-12-05T02:39:10Z');
+const FIX_SCOPE = ['engine/dash/**', 'tests/run-progress-dash.test.mjs', 'tests/dash-budgets.test.mjs', 'tests/helpers/**', 'state/norn/notes/ci-fix/**'];
+const fix6 = (red = true) => I('ci-fix', { state: 'queued', run: 'RUN-b-1751', family: ['RUN-b-1751'], stage: 'CI-47466891083', since: Date.parse('2026-12-05T02:35:07Z'), place: 1, scope: FIX_SCOPE, ...(red ? { fixes_main: true } : {}) });
+const dlv172 = I('usage-onereading', { state: 'unlanded', dlv: 'DLV-b-172', since: Date.parse('2026-12-05T02:38:18Z'), touched: ['engine/dash/server.mjs', 'engine/lib/waitwords.mjs'] });
+const s5 = I('lane-state', { state: 'queued', run: 'RUN-b-1759', family: ['RUN-b-1759'], stage: 'S5', since: Date.parse('2026-12-05T03:18:31Z'), place: 2, touched: ['engine/dash/pages/lanes.mjs'] });
+const holdsOn = (me, all) => collisions(me, all, { now: T6 }).filter(h => h.verdict === 'hold');
+
+test('W6: the 02:35Z queue - main red: the fix is not held land-first (COL-b-346 was); main green: the same intents hold it as before', () => {
+  assert.deepEqual(holdsOn(fix6(), [fix6(), dlv172, s5]), [], 'main red: nothing holds the fix');
+  const was = holdsOn(fix6(false), [fix6(false), dlv172, s5]);
+  assert.deepEqual(was.map(h => [h.other, h.grade, h.land?.dlv]), [['usage-onereading', 'covers', 'DLV-b-172']], 'main green: an ordinary run, held land-first');
+  assert.equal(ahead(fix6(), dlv172), true, 'main red: the fix is ahead of unlanded work');
+  assert.equal(ahead(fix6(false), dlv172), false);
+});
+
+test('W6: a queued run that shares the fix\'s files waits for it, whatever policy.collide.kinds says; main green: a warn as today', () => {
+  const [h, ...more] = holdsOn(s5, [fix6(), s5]);
+  assert.equal(more.length, 0);
+  assert.deepEqual([h.other, h.kind, h.grade, h.main], ['ci-fix', 'territory', 'covers', 'RUN-b-1751']);
+  assert.match(holdTerm(h), /^collide: territory \(covers\) main first: waits for the main fix RUN-b-1751 of lane ci-fix$/);
+  assert.equal(holdsOf([h]).length, 1, 'a main hold is held without an automatic reaction switched on');
+  assert.deepEqual(holdsOn(s5, [fix6(false), s5]), [], 'main green: two queued runs on shared files only warn');
+  assert.deepEqual(holdsOn(I('lane-state', { state: 'running', touched: ['engine/dash/pages/lanes.mjs'] }), [fix6()]), [], 'a running run is never held');
+  const ex = I('moves', { state: 'running', exclusive: ['engine/dash/**'] });
+  assert.deepEqual(holdsOn(fix6(), [fix6(), ex]), [], 'an Exclusive: of running work does not hold the fix either');
 });

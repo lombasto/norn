@@ -8,7 +8,8 @@
 // worktrees); a live writer, not a queued run (the fill never starts a queued run on a worktree with a live writer); a MERGE stage
 // is the merge gate's (runs.mergeStageRefusal, DEC-5), not this one; owner-only = the owner_only flag (DIR-47: check-ins rule
 // classes i-v themselves - recorded check-ins rule class iii asks routinely - except an owner_only Q).
-import { isMergeStage } from './usageguard.mjs';
+// work-order W6: a third door, for every caller - a main fix (usageguard.mjs fixesMain) chained behind another lane's run or deliverable.
+import { isMergeStage, CI_FIX_LANE } from './usageguard.mjs';
 
 export const BUSY_EXIT = 6, OWNER_ONLY_EXIT = 2;   // guard B keeps NORN-WATCH S3's exit 2 (tests/owner-ask pin it)
 export const GUARD_WORDS = { busy: 'lane busy', 'owner-only': 'owner-only ask' };
@@ -39,4 +40,14 @@ export function busyRefusal(spec, runs) {
 export function ownerOnlyRefusal(q, actor) {
   if (!q || q.state !== 'open' || q.data?.owner_only !== true || actor !== 'checkin') return null;
   return `owner-only ask: ${q.id} is owner_only - only the owner answers it (a check-in never rules it; past 24 h re-send it: norn notify --class ask)`;
+}
+/** work-order W6. spec { lane, after: [{ kind, id, state }] } of a run that fixes a red main; laneOf: an after: condition -> the lane of the run
+ *  or deliverable it names (null: not a run or deliverable, or not known). -> the refusal words, or null. Its own lane's runs stay allowed
+ *  (lifecycle.mjs ciFixPlan: "queue it after" the live fix run); an unknown id is checkRefs' to refuse. */
+export function mainFixRefusal(spec, laneOf) {
+  const other = (spec.after || []).filter(a => ['run', 'dlv'].includes(a?.kind)).map(a => ({ a, lane: laneOf(a) })).filter(x => x.lane && x.lane !== spec.lane);
+  if (!other.length) return null;
+  const x = other[0];
+  return `main fix: a run on lane ${CI_FIX_LANE} while main's CI is red goes ahead of all other work - it waits for no other lane (after ${x.a.kind}:${x.a.id}:${x.a.state} is lane ${x.lane}'s).`
+    + ' Queue it without that --after; work that shares its files waits for it instead';
 }
