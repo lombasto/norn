@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { mkTmp } from './helpers/tmp.mjs';
 import { repoIndex, keyOf, runCached, cacheLog, caseLog, caseIds, freshPass } from '../engine/lib/testcache.mjs';
 import { readsOf, readsMatch } from '../engine/lib/cisuite.mjs';
@@ -252,4 +253,21 @@ test('recordedReads: the newest fresh pass per listed test file; stale, failed a
   put('f', { ok: true, at: at(60e3), file: 'tests/d.test.mjs' });
   assert.deepEqual(recordedReads(dir, ['tests/a.test.mjs', 'tests/b.test.mjs', 'tests/c.test.mjs', 'tests/d.test.mjs'], now), { 'tests/a.test.mjs': { key: 'b'.repeat(40), at: at(60e3), files: ['docs/p.md'] } });
   assert.deepEqual(recordedReads(path.join(dir, 'none'), ['tests/a.test.mjs'], now), {}, 'no cache folder: nothing');
+});
+
+// W9A (PLAN-W9 3.2): a folder-loaded module is in no import line, so without its loader's `// loads:` header a pass cached before a change
+// of it would be reused after (PR #332's fault). The fixture's loader says `// loads: lib/parts/*.mjs`; lib/parts/a.mjs imports lib/dep.mjs.
+test('// loads: the key of a test that imports a loader changes with a folder-loaded module and with what that module imports', () => {
+  const root = path.join(mkTmp('meta-tc-loads-'), 'repo'), put = (rel, t) => fs.appendFileSync(path.join(root, rel), t);
+  fs.cpSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'ci-suite-loads'), root, { recursive: true });
+  const k = () => keyOf('tests/uses.test.mjs', repoIndex(root)).key, other = () => keyOf('tests/other.test.mjs', repoIndex(root)).key;
+  const k0 = k(), o0 = other();
+  assert.equal(k(), k0, 'the key is stable');
+  put('lib/parts/a.mjs', '// changed\n'); const k1 = k();
+  assert.notEqual(k1, k0, 'a folder-loaded module changed');
+  put('lib/dep.mjs', '// changed\n'); const k2 = k();
+  assert.notEqual(k2, k1, 'a module the loaded one imports changed');
+  fs.writeFileSync(path.join(root, 'lib', 'parts', 'c.mjs'), 'export const part = 3;\n');
+  assert.notEqual(k(), k2, 'a module added to the folder');
+  assert.equal(other(), o0, 'a test that does not import the loader keeps its key');
 });
