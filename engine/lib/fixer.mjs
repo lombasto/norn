@@ -476,7 +476,7 @@ export function proposalCards(state) {
   return keptProposals(state).map(a => ({ at: a.at, ...proposalCard(a) })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 function keptProposals(state) {
-  let names = []; try { names = fs.readdirSync(proposalsDir(state)).filter(f => f.endsWith('.json')); } catch { return []; /* no proposal yet */ }
+  let names; try { names = fs.readdirSync(proposalsDir(state)).filter(f => f.endsWith('.json')); } catch { return []; /* no proposal yet */ }
   return names.map(n => readJsonS(path.join(proposalsDir(state), n))).filter(a => a?.state === 'card');
 }
 /** the kept proposal whose rule id is id (the card's buttons name it), or null */
