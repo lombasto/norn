@@ -111,10 +111,11 @@ export function showRules(rows, show) {
 }
 /** GET /api/docs?part=rules: { rules: [row] (each rule once; broken first, then unchecked, then most tokens per day; capped at RULES_CAP),
  *  n (the full count), counts: { <show>: n | null (not measured) } over every rule } */
+const brokenFirst = (a, b) => (b.breaks ?? 0) - (a.breaks ?? 0), uncheckedFirst = (a, b) => !!a.g?.on - !!b.g?.on, costlyFirst = (a, b) => (b.tokens_day ?? -1) - (a.tokens_day ?? -1);
+const ruleOrder = (a, b) => brokenFirst(a, b) || uncheckedFirst(a, b) || costlyFirst(a, b) || a.id.localeCompare(b.id);
 export function rulesPart(v, { cap = RULES_CAP } = {}) {
   const byId = new Map((v?.rows || []).map(r => [r.id, r])), seen = new Set();
-  const rows = live(v).filter(r => !seen.has(r.id) && seen.add(r.id)).map(r => ruleRow(r, byId))
-    .sort((a, b) => (b.breaks ?? 0) - (a.breaks ?? 0) || !!a.g?.on - !!b.g?.on || (b.tokens_day ?? -1) - (a.tokens_day ?? -1) || a.id.localeCompare(b.id));
+  const rows = live(v).filter(r => !seen.has(r.id) && seen.add(r.id)).map(r => ruleRow(r, byId)).sort(ruleOrder);
   const counts = Object.fromEntries(RULE_SHOW.map(([k]) => [k, k === 'broken' ? null : showRules(rows, k).length]));
   return { rules: rows.slice(0, cap), n: rows.length, counts };
 }
