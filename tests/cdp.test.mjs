@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { timed } from './helpers/race.mjs';
 import { BROWSERS } from '../engine/lib/shot.mjs';
+import { killTree } from '../engine/lib/killtree.mjs';
+import { openPage } from './helpers/cdp.mjs';
 
 after(cleanTmp);
 const HERE = path.dirname(fileURLToPath(import.meta.url)), FAKE = path.join(HERE, 'fixtures', 'fake-browser.mjs');
@@ -33,4 +35,37 @@ test('branches.test.mjs: the browser does not start - its browser test fails in 
   assert.notEqual(code, 'HUNG', `the file did not exit within 60 s of its browser failing to start:\n${out.slice(-3000)}`);
   assert.equal(code, 1, out.slice(-3000));
   assert.match(out, /no DevTools port from .*\(exit \d+\)/, 'the test failed on the launch, naming the exit');
+});
+
+// a browser that dies once its page is up closes the DevTools socket: a call still out was never answered and a later one went
+// nowhere (WebSocket.send drops a message on a closed socket) - either way the test's await never ended
+test('openPage: the browser dies with its page up - the next call fails at once naming the browser, it never waits', async () => {
+  const tmp = mkTmp('meta-cdp-'), logf = path.join(tmp, 'fake.log');
+  process.env.FAKE_BROWSER_LOG = logf;
+  let pg;
+  try { pg = await openPage([800, 600], { browser: { kind: 'chrome', exe: process.execPath, prefix: [FAKE] } }); } finally { delete process.env.FAKE_BROWSER_LOG; }
+  try {
+    assert.equal(await pg.ev('1'), 'eval@about:blank', 'the fake answers while it lives');
+    const { pid } = JSON.parse(fs.readFileSync(logf, 'utf8').split('\n')[0]);
+    killTree(pid, { killer: `cdp.test pid ${process.pid}`, reason: 'the fake browser dies with its page up' });
+    const r = await timed(pg.ev('1').then(v => ['answered', v], e => ['threw', e.message]), 10000, ['HUNG']);
+    assert.equal(r[0], 'threw', `a call to a dead browser: ${r.join(' ')}`);
+    assert.ok(r[1].includes(process.execPath) && /closed/.test(r[1]), r[1]);
+    const again = await timed(pg.ev('2').then(() => 'answered', e => e.message), 2000, 'HUNG');
+    assert.match(again, /closed/, 'a call after the close fails at once too');
+  } finally { await pg.close(); }
+});
+
+// a browser that took the WebSocket connection and then hung: no open, no error, no close of its own
+test('openPage: a DevTools WebSocket that never opens fails openPage in 10 s, the browser ended', async () => {
+  const tmp = mkTmp('meta-cdp-'), fake = path.join(tmp, 'mute-browser.mjs');
+  fs.writeFileSync(fake, `import fs from 'node:fs'; import path from 'node:path'; import http from 'node:http';
+const profile = process.argv.find(a => a.startsWith('--user-data-dir=')).slice(16), held = [];
+const srv = http.createServer((q, s) => s.end(JSON.stringify([{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:' + srv.address().port + '/devtools/page/P1' }])));
+srv.on('upgrade', (q, sock) => held.push(sock));
+srv.listen(0, '127.0.0.1', () => fs.writeFileSync(path.join(profile, 'DevToolsActivePort'), srv.address().port + '\\n/devtools/browser/mute\\n'));
+`);
+  const t0 = Date.now(), r = await timed(openPage([800, 600], { browser: { kind: 'chrome', exe: process.execPath, prefix: [fake] } }).then(p => { p.close(); return 'opened'; }, e => e.message), 20000, 'HUNG');
+  assert.match(r, /DevTools WebSocket of .* did not open in 10 s/, r);
+  assert.ok(Date.now() - t0 < 20000);
 });
