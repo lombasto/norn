@@ -243,6 +243,15 @@ test('H1 drift: a moved sentence is followed (no finding), an edited one is row-
   assert.ok(gone[0].places[0].line > 0, 'the row\'s line in register.json');
 });
 
+test('H1: a rule whose id became its row\'s id is not retired', () => {
+  const f = withRegister([], EXTRA);
+  view(f, { remember: true });
+  w(path.join(f.p.project_dir, 'rules', 'slop', 'register.json'), JSON.stringify({ sources: { repo: ['AGENTS.md'], project: [] }, prose: {}, rows: [ROWS[4]] }));
+  const L = view(f, { remember: true }).rules;
+  assert.ok(L.rules.some(r => r.id === 'D-uv' && r.state !== 'retired'));
+  assert.ok(!L.rules.some(r => r.state === 'retired' && r.text.includes('uv sync')), 'the R- id of the same line is not retired');
+});
+
 test('H1: a register of the old form is a finding naming norn migrate --register; the ledger still shows every rule unregistered', () => {
   const f = withRegister([{ id: 'D-old', source: 'AGENTS.md', text: 'Never run `uv sync` in the main tree.', class: 'mechanical', home: 'hook' }]), L = view(f).rules;
   const a = L.advisories.find(x => x.key === 'register-unreadable');

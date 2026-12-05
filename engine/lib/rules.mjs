@@ -367,8 +367,9 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
   const cards = repeats(corrections(items, rows, now)).map(c => repeatCard(c, rules, rc, p, items));
   // retired: in the last remembered scan, gone now (<state>/instructions/rules.json, a cache)
   const file = p.state ? path.join(p.state, 'instructions', 'rules.json') : null, last = file ? readJson(file) : null;
-  const ids = new Set(rules.map(r => r.id)), retired = { ...(last?.retired || {}) };
-  for (const [id, r] of Object.entries(last?.rules || {})) if (!ids.has(id) && !retired[id]) retired[id] = { ...r, retired_at: iso };
+  // a rule whose id changed (an R- hash that a register row now names) is the same text, not retired
+  const ids = new Set(rules.map(r => r.id)), texts = new Set(rules.map(r => r.text)), retired = { ...(last?.retired || {}) };
+  for (const [id, r] of Object.entries(last?.rules || {})) if (!ids.has(id) && !texts.has(r.text) && !retired[id]) retired[id] = { ...r, retired_at: iso };
   for (const id of ids) delete retired[id];
   for (const [id, r] of Object.entries(retired)) rules.push({ id, text: r.text, home: r.home, homes: [r.home], enforcement: r.enforcement || { kind: 'prose', target: null, path: null }, fired: null, repeats: 0, cluster: null, state: 'retired', retired_at: r.retired_at });
   if (remember && file) {
