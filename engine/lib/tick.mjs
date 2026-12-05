@@ -67,7 +67,7 @@ export const quietFlag = p => p.quiet_file || path.join(p.root || '', '.superpow
 export const LOCK_STALE_MIN = 50;   // checkin.ps1: a lock older than 50 min is taken over
 const META_CMD = path.join(ENGINE, 'bin', 'norn.mjs');
 const fwd = p => String(p).replace(/\\/g, '/');
-const tickLog = (state, msg) => { try { fs.appendFileSync(path.join(state, 'tick.log'), `${new Date().toISOString()} ${msg}\n`); } catch { /* log only */ } };
+export const tickLog = (state, msg) => { try { fs.appendFileSync(path.join(state, 'tick.log'), `${new Date().toISOString()} ${msg}\n`); } catch { /* log only */ } };
 // tick-speed S1: the tick's phase clock - lap(name) adds the wall ms since the last lap to name; tick() writes ONE tick.log line per tick
 // (`phases total=ms fill=ms ...`, a 0 ms phase left out) so the next slow phase is visible without a profiler
 export function phaseClock(now = () => performance.now()) {

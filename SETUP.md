@@ -196,8 +196,14 @@ More tasks: `node engine/bin/norn.mjs lane new docs --task "..." --project <proj
 node engine/bin/norn.mjs sched install
 ```
 
+It installs two tasks: the tick (every `interval_min` minutes of `local/machine.json`'s `scheduler`) and the beat (`norn beat`,
+every `beat_min` minutes of `local/budget.json`, default 1). Each beat asks origin for main's sha with one `git ls-remote`.
+Only when main moved does it fetch main, record the merged PRs and start the queued runs that waited for them. So work that
+waits on a merge starts about a minute after it, not at the next tick. `beat_min: 0` turns the beat off; run `sched install`
+again after changing it. `norn doctor` warns when the tick is installed and the beat is not.
+
 It refuses while a cap in `local/budget.json` is unset (one line says how to set them). `node engine/bin/norn.mjs sched show`
-prints the files it would install and `installed: yes|no`. `sched remove` takes it out
+prints the files it would install and `tick installed: yes|no`, `beat installed: yes|no`. `sched remove` takes both out
 again.
 
 ## 8. The dashboard

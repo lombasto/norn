@@ -1,21 +1,21 @@
 // systemd --user timer (D13, Linux; live-tested in WSL at S5). KillMode=process: the tick's detached supervisor outlives the unit.
-import { generic, tickArgv, realIo, readOwner } from './common.mjs';
+import { generic, jobArgv, realIo, readOwner } from './common.mjs';
 
 const dq = s => `"${String(s).replace(/(["\\])/g, '\\$1')}"`;
 export function plan(o) {
   const dir = `${o.home}/.config/systemd/user`, svc = `${dir}/${o.name}.service`, tmr = `${dir}/${o.name}.timer`;
   const service = `[Unit]
-Description=Norn tick (norn status + one check-in per project)
+Description=${o.job === 'beat' ? 'Norn beat (main moved: fetch, latch the merged PRs, fill)' : 'Norn tick (norn status + one check-in per project)'}
 
 [Service]
 Type=oneshot
 WorkingDirectory=${o.meta}
-ExecStart=${tickArgv(o).map(dq).join(' ')}
+ExecStart=${jobArgv(o).map(dq).join(' ')}
 KillMode=process
-TimeoutStartSec=55min
+TimeoutStartSec=${o.job === 'beat' ? 10 : 55}min
 `;
   const timer = `[Unit]
-Description=Norn tick every ${o.interval_min} min
+Description=Norn ${o.job === 'beat' ? 'beat' : 'tick'} every ${o.interval_min} min
 
 [Timer]
 OnBootSec=2min

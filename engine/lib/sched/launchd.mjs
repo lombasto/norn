@@ -1,6 +1,6 @@
 // macOS launchd LaunchAgent (D13): StartInterval; AbandonProcessGroup keeps the detached supervisor alive.
 // GOLDEN-FILE TESTED ONLY (no macOS machine) - to be labelled so in the README (S8).
-import { generic, tickArgv, realIo, readOwner } from './common.mjs';
+import { generic, jobArgv, realIo, readOwner } from './common.mjs';
 
 const x = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 export function plan(o) {
@@ -12,7 +12,7 @@ export function plan(o) {
   <key>Label</key><string>${x(o.name)}</string>
   <key>ProgramArguments</key>
   <array>
-${tickArgv(o).map(a => `    <string>${x(a)}</string>`).join('\n')}
+${jobArgv(o).map(a => `    <string>${x(a)}</string>`).join('\n')}
   </array>
   <key>WorkingDirectory</key><string>${x(o.meta)}</string>
   <key>StartInterval</key><integer>${o.interval_min * 60}</integer>
