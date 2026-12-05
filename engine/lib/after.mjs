@@ -53,30 +53,49 @@ export const condText = c => `${c.kind}:${c.id}:${c.state}`;
 /** META-GTP-DAG piece 3: the words `norn ready`, META-QUEUE.md and digest sec. 2 print for a row of the fill walk (runs.mjs readiness) */
 export const readyWords = r => (r.ready ? 'ready' : `blocked: ${r.terms.join('; ')}`);
 
-/** Every named record must exist in the state dir now (a typo would otherwise wait forever); throws AfterError. */
+/** Every named record must exist in the state dir now (a typo would otherwise wait forever), and a run condition other than ended must not
+ *  name a run withdrawn with nothing that continues it (after-chain S1: it could never be met - the dependant would only be held); throws
+ *  AfterError. */
 export function checkRefs(stateDir, after = [], inputs = []) {
   const items = loadState(stateDir).items;
   const dlv = fold(readEvents(recordsFile(stateDir, 'deliverable'))).items;
   for (const c of after) if (!(c.kind === 'dlv' ? dlv : items)[c.id]) throw new AfterError(`--after ${condText(c)}: ${c.id} does not exist in ${stateDir}`);
+  for (const c of after.filter(x => x.kind === 'run' && x.state !== 'ended')) {
+    const seen = new Set(), tip = follow(items, items[c.id], seen);
+    if (tip.state === 'withdrawn' && !successorOf(items, tip, seen)) throw new AfterError(`--after ${condText(c)}: ${c.id} ${tip.id === c.id ? '' : `(via ${tip.id}) `}was withdrawn`
+      + `${tip.withdraw?.why ? ` (${tip.withdraw.why})` : ''} and no run continues it: it can never be met - name the run that does the work`);
+  }
   for (const id of inputs) if (!dlv[id]) throw new AfterError(`--inputs ${id}: does not exist in ${stateDir}`);
 }
 
-// a run's successor through a HANDOFF auto-resume (resume.next) or a limit re-queue (requeue_of) / its fill (fill.next) / a check-in's
-// re-queue (withdraw.next, norn requeue - META-AUTONOMY R1)
+// after-chain S1 (MAIL-a-684: 17 Sappers runs queued for days behind a run whose work went on under another id): THE successor walk of a
+// run, every reader's (makeEval, plan.mjs). A live run or one that ended DONE is the end; else its forward link - its fill (fill.next),
+// its re-queue (withdraw.next, norn requeue), its resume (resume.next: a HANDOFF's auto-resume, a lost run's relaunch, a nudge) - else the
+// newest run that names it as the run it continues (BACK: runs.mjs CONTINUES as recorded - a hand resume with --parent after a refused
+// auto-resume, a limit re-queue, a fallback, a resume whose forward event was never written), followed to the end.
+const BACK = ['from_queue', 'resume_of', 'requeue_of', 'fallback_of', 'replaces', 'parent'];
+const LIVE = ['queued', 'running', 'claimed'];   // claimed: a node runs it (META-GTP-FED)
+// RUN-n -> the newest run naming it, built once per records map (a fold is a new object on every change; buildPlan follows every run of a
+// group): a helper / check-in naming it as parent is its work, not its continuation
+const BACK_IX = new WeakMap();
+function backIndex(runs) {
+  const ix = new Map(), put = (p, x) => { if (!ix.has(p) || idNum(x.id) > idNum(ix.get(p).id)) ix.set(p, x); };
+  for (const x of Object.values(runs).filter(x => x.kind === 'run' && x.data?.role !== 'helper' && x.data?.kind !== 'checkin')) new Set(BACK.map(k => x.data?.[k]).filter(p => p && p !== x.id)).forEach(p => put(p, x));
+  return ix;
+}
+const backOf = (runs, r) => { if (!BACK_IX.has(runs)) BACK_IX.set(runs, backIndex(runs)); return BACK_IX.get(runs).get(r.id) ?? null; };
 export function follow(runs, r, seen = new Set()) {
   if (!r || seen.has(r.id)) return r;
   seen.add(r.id);
+  if (LIVE.includes(r.state) || (r.state === 'exited' && r.end?.outcome === 'done')) return r;
+  let n = null;
   if (r.state === 'filled' && r.fill?.next) {
-    const n = runs[r.fill.next];   // META-GTP-FED: filled by a node's done claim = its run ended there with the claim's outcome + head
+    n = runs[r.fill.next];   // META-GTP-FED: filled by a node's done claim = its run ended there with the claim's outcome + head
     if (!n && r.fill.node) return { ...r, id: r.fill.next, state: 'exited', end: { outcome: r.fill.outcome ?? 'crash', head: r.fill.head }, node: r.fill.node };
-    return follow(runs, n, seen);
-  }
-  if (r.state === 'withdrawn' && r.withdraw?.next && runs[r.withdraw.next]) return follow(runs, runs[r.withdraw.next], seen);
-  if (r.state !== 'exited') return r;
-  const outcome = r.end?.outcome;
-  if (outcome === 'handoff' && r.resume?.next) return follow(runs, runs[r.resume.next], seen);
-  if (outcome === 'limit' || outcome === 'auth') { const q = Object.values(runs).find(x => x.data?.requeue_of === r.id); if (q) return follow(runs, q, seen); }
-  return r;
+  } else if (r.state === 'withdrawn' && r.withdraw?.next) n = runs[r.withdraw.next];
+  else if (r.resume?.next) n = runs[r.resume.next];
+  n ??= backOf(runs, r);
+  return n && !seen.has(n.id) ? follow(runs, n, seen) : r;
 }
 
 /**
@@ -91,7 +110,14 @@ export function makeEval(stateDir, { git = makeGit() } = {}) {
   const dlvs = () => (dlv ??= fold(readEvents(recordsFile(stateDir, 'deliverable'))).items);
   // META-GTP-DAG piece 1 + META-AUTONOMY R1: a DONE run is merged once its WORK is on the project's main (workOnMain: ancestry, else
   // patch-id equivalence - robust to a rebase / squash / merge-queue rebase), or its deliverable was superseded (the work landed another
-  // way). The repo = the run's DLV (its common dir: the worktree may be removed after the merge), else the worktree
+  // way). The repo = the run's DLV (its common dir: the worktree may be removed after the merge), else the worktree. after-chain S1: else
+  // its deliverable's own rule (dlvLanded: latched by its PR, landed by git or its history, its change on main as content) - a run is
+  // merged whenever its deliverable is, however the work got there (an outside merge, a merge that resolved a conflict)
+  const dlvLanded = d => {
+    const dd = d.data, gd = gitDirs(dd.repo || ''), br = r => (gd ? refSha(gd.common, r) : null);
+    const extra = `dlv ${d.id} ${lastEv(d, ['done'])?.data?.tip || dd.tip} ${br(`refs/heads/${dd.branch}`)} ${br(`refs/remotes/origin/${dd.branch}`)} ${d.history.length}`;
+    return ask(dd.repo || '', 'main', extra, () => dlvMerged(d, { git }).merged);   // DLV-MERGED-TRUTH: the one rule (dlvmerge.mjs)
+  };
   const merged = r => {
     const d = Object.values(dlvs()).find(x => x.data.run === r.id || x.history.some(h => h.ev === 'done' && h.data?.run === r.id));
     if (d?.state === 'superseded') return { met: true, gone: null };
@@ -101,7 +127,7 @@ export function makeEval(stateDir, { git = makeGit() } = {}) {
     const repo = [d?.data.repo, r.data.worktree].find(p => p && fs.existsSync(p));
     if (!repo) return { met: false, gone: `${r.id}: no repo to check (DLV / worktree gone)` };
     const main = d?.data.main || 'main';
-    return { met: ask(repo, main, `wom ${head}`, () => workOnMain(repo, head, main, { git })), gone: null };
+    return { met: ask(repo, main, `wom ${head}`, () => workOnMain(repo, head, main, { git })) || (!!d && dlvLanded(d)), gone: null };
   };
   return c => {
     if (c.kind === 'dlv') {
@@ -109,9 +135,7 @@ export function makeEval(stateDir, { git = makeGit() } = {}) {
       if (!d) return { met: false, gone: `${c.id} does not exist` };
       if (d.state === 'superseded') return { met: true, gone: null };
       if (d.state === 'dropped') return { met: false, gone: `${c.id} dropped` };
-      const dd = d.data, gd = gitDirs(dd.repo || ''), br = r => (gd ? refSha(gd.common, r) : null);
-      const extra = `dlv ${c.id} ${lastEv(d, ['done'])?.data?.tip || dd.tip} ${br(`refs/heads/${dd.branch}`)} ${br(`refs/remotes/origin/${dd.branch}`)} ${d.history.length}`;
-      return { met: ask(dd.repo || '', 'main', extra, () => dlvMerged(d, { git }).merged), gone: null };   // DLV-MERGED-TRUTH: the one rule (dlvmerge.mjs)
+      return { met: dlvLanded(d), gone: null };
     }
     const all = recs(), it = all[c.id];
     if (!it) return { met: false, gone: `${c.id} does not exist` };
@@ -126,7 +150,7 @@ export function makeEval(stateDir, { git = makeGit() } = {}) {
     // run (META-AUTONOMY R1: the run FAMILY - fills, resumes, re-queues, then the newest later run of the same lane + stage)
     const seen = new Set();
     let r = follow(all, it, seen);
-    const live = x => ['queued', 'running', 'claimed'].includes(x.state);   // claimed: a node runs it (META-GTP-FED)
+    const live = x => LIVE.includes(x.state);
     const landed = () => [...seen].some(id => all[id]?.landed);   // a check-in's ruling "counted merged" (norn runs landed)
     if (landed()) return { met: true, gone: null };
     if (live(r)) return { met: false, gone: null };
