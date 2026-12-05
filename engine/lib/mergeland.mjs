@@ -23,8 +23,7 @@ import { record, loadState, laneName, idNum as runNum } from './records.mjs';
 import { readSync, writeSync } from './claims.mjs';
 import { isWork } from './gate.mjs';
 import { isMergeRun } from './checkins.mjs';
-import { LIVE } from './lifecycle.mjs';
-import { pathLane } from './lanepaths.mjs';
+import { pathLane, pathRun } from './lanepaths.mjs';
 import { slopOn, autoMergeOn, checkWaitMin } from './policy.mjs';
 import { doorCheck, doorWhy, doorWarns } from './slop/door.mjs';
 import { noteMqWhy } from './mqwhy.mjs';
@@ -291,8 +290,8 @@ export function followerPrs(p, state, { git = makeGit(), gh, door, lane = null }
   const runs = Object.values(items).filter(r => r.kind === 'run' && r.data?.lane && isWork(r.data) && !isMergeRun(r.data)).sort((a, b) => runNum(a.id) - runNum(b.id));
   for (const l of Object.values(items)) {
     if (l.kind !== 'lane' || (lane && laneName(l.id, state) !== lane)) continue;
-    const name = laneName(l.id, state), mine = runs.filter(r => r.data.lane === name), r = mine.at(-1);
-    if (!r || mine.some(x => LIVE.includes(x.state)) || r.state !== 'exited' || r.end?.outcome !== 'done' || !pathLane(l, r)) continue;   // lanepaths.mjs: archived lanes
+    const name = laneName(l.id, state), r = pathRun(runs.filter(r => r.data.lane === name));
+    if (!r || r.state !== 'exited' || r.end?.outcome !== 'done' || !pathLane(l, r)) continue;   // lanepaths.mjs: archived lanes
     const branch = r.end?.branch || r.data.branch, wt = r.data.worktree && fs.existsSync(r.data.worktree) ? r.data.worktree : null;
     if (!branch || branch === main || !wt) continue;
     const tip = git(wt, ['rev-parse', 'HEAD'], { allowFail: true })?.trim(), was = memo[branch];
