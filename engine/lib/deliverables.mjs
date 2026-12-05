@@ -160,6 +160,14 @@ export function verdictHold(row, review = 'none') {
   return null;
 }
 export const verdictRow = it => ({ id: it.id, done_tip: doneTipOf(it), verdict: verdictOf(it) });
+/** RM-a-136: why a deliverable will not land at its current tip -> { kind: dropped | parked | refused, why[, tip] } | null. Dropped is
+ *  terminal, parked set aside by the owner, refused by a verdict at the tip its last DONE left (verdictOf: a refusal at an older tip
+ *  ended with the DONE that moved the branch, so it may land now). collide.mjs's land-first wait waits for none of them */
+export function wontLand(it) {
+  if (it.state === 'dropped' || it.state === 'parked') return { kind: it.state, why: lastEv(it, [it.state === 'dropped' ? 'drop' : 'park'])?.data?.why ?? null };
+  const v = verdictOf(it);
+  return v?.ev === 'refuse' ? { kind: 'refused', tip: v.tip, why: v.why } : null;
+}
 export function deliverablesView({ stateDir, project = {}, now = Date.now(), git = makeGit(), questions = null, refresh = false } = {}) {
   const t0 = Date.now();
   const cfg = deliverableConfig(project), stuckH = prStuckH(project.policy);

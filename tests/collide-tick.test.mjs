@@ -15,6 +15,7 @@ import { collidePass } from '../engine/lib/tick.mjs';
 import { casesOf, actionsOf, readCollide } from '../engine/lib/intents.mjs';
 import { collisions, holdsOf, holdTerm } from '../engine/lib/collide.mjs';
 import { digest } from '../engine/lib/digest.mjs';
+import { wontLand, doneTipOf } from '../engine/lib/deliverables.mjs';
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_TERMINAL_PROMPT: '0' };
 const git = (cwd, ...a) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...a], { cwd, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
@@ -93,6 +94,31 @@ test('land-first wait: a run whose Scope covers a DONE deliverable\'s files is h
   assert.equal(collisions(me, [board], { now: T, policy: { auto: { land_wait_min: 0 } } })[0].verdict, 'warn', 'switched off');
   assert.equal(collisions({ ...me, state: 'running' }, [board], { now: T })[0].verdict, 'warn', 'a running run is never held');
   assert.equal(collisions(me, [{ ...board, dlv: null }], { now: T })[0].verdict, 'warn', 'paused work with commits is no DONE deliverable');
+});
+
+// RM-a-136 (COL-1219, COL-1225): DLV-3 refused at its tip still held runs land-first for 45 min each
+const T0 = Date.UTC(2026, 11, 4, 12), BOARD = { lane: 'board', state: 'unlanded', since: T0 - 6e5, role: 'work', dlv: 'DLV-7', run: 'RUN-3', scope: null, exclusive: [], touched: ['ui/board.mjs'], items: [] };
+const KIT = { lane: 'ui-kit', state: 'queued', run: 'RUN-9', since: T0, role: 'work', scope: ['ui/**'], exclusive: [], touched: [], items: [] };
+const dlvRec = (state, ...evs) => ({ id: 'DLV-7', kind: 'deliverable', state, data: { tip: 'aaa1111' }, history: [{ ev: 'create', ts: '2026-12-04T10:00:00Z', data: { tip: 'aaa1111' } }, ...evs] });
+const verdictOn = rec => collisions(KIT, [{ ...BOARD, tip: doneTipOf(rec), wont_land: wontLand(rec) }], { now: T0 + 10 * 6e4 })[0].verdict;
+
+test('a deliverable refused at its current tip holds no run land-first; refused at an older tip it still does', () => {
+  const refuse = tip => ({ ev: 'refuse', by: 'controller', ts: '2026-12-04T11:00:00Z', data: { tip, why: 'breaks the board' } });
+  assert.equal(verdictOn(dlvRec('open')), 'hold', 'DONE and not merged: it may land, the run waits');
+  assert.deepEqual(wontLand(dlvRec('open', refuse('aaa1111'))), { kind: 'refused', tip: 'aaa1111', why: 'breaks the board' });
+  assert.equal(verdictOn(dlvRec('open', refuse('aaa1111'))), 'warn', 'refused at its tip: it will not land, so it is not waited for');
+  const moved = dlvRec('open', refuse('aaa1111'), { ev: 'done', ts: '2026-12-04T11:30:00Z', data: { tip: 'bbb2222' } });
+  assert.equal(wontLand(moved), null);
+  assert.equal(verdictOn(moved), 'hold', 'refused at an older tip: the branch moved, it may land now');
+});
+
+test('a run held land-first is released when that deliverable is parked', () => {
+  assert.equal(verdictOn(dlvRec('open')), 'hold');
+  const parked = dlvRec('parked', { ev: 'park', by: 'owner', ts: '2026-12-04T11:00:00Z', data: { why: 'after the release' } });
+  assert.deepEqual(wontLand(parked), { kind: 'parked', why: 'after the release' });
+  assert.equal(verdictOn(parked), 'warn', 'parked: the next judgment starts it with the warn');
+  const dropped = dlvRec('dropped', { ev: 'drop', by: 'owner', ts: '2026-12-04T11:00:00Z', data: { why: 'not wanted' } });
+  assert.equal(verdictOn(dropped), 'warn', 'dropped: the same');
 });
 
 test('digest: the collisions section lists the open row with SloppaChoppa\'s pick, and the row leaves when the other lane\'s work is merged', () => {
