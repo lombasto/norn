@@ -132,9 +132,10 @@ export function advise(classes, settings, o = {}) {
 export const decidedKeys = items => new Set(items.filter(i => i.kind === 'decision' && i.data?.advice).map(i => i.data.advice));
 
 export const adviceCacheFile = state => path.join(state, 'advice.json');
-/** Write the last computed advice beside the state (a cache for the digest line; never a record). */
-export function writeAdviceCache(state, a) {
-  try { fs.writeFileSync(adviceCacheFile(state), JSON.stringify({ at: a.at, cards: a.cards.map(({ key, check, title, severity }) => ({ key, check, title, severity })), stale: a.stale.length }) + '\n'); } catch { /* a cache */ }
+/** Write the last computed advice beside the state (a cache for the digest line; never a record). On fs.promises: the dashboard is its
+ *  only writer, and a sync write in its usage / guard GET blocked every request behind it (dash-speed S6) */
+export async function writeAdviceCache(state, a) {
+  try { await fs.promises.writeFile(adviceCacheFile(state), JSON.stringify({ at: a.at, cards: a.cards.map(({ key, check, title, severity }) => ({ key, check, title, severity })), stale: a.stale.length }) + '\n'); } catch { /* a cache */ }
 }
 /** The digest's ONE line from the cache, or null when no card is open and no source is stale. */
 export function adviceDigestRow(state) {

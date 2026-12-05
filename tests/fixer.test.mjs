@@ -94,21 +94,21 @@ import { record } from '../engine/lib/records.mjs';
 const tmp = p => mkTmp(p);
 const guardRow = (id, extra = {}) => ({ id, type: 'instructions', kind: 'drafts', batch: 'instr-c16|drafts', places: [{ file: 'C:/r/CLAUDE.md', line: 3 }], why: `why ${id}`, action: 'move it', ...extra });
 
-test('keepFindings: the rows of an active fixall directive, once; nothing for a directive without fixall', () => {
+test('keepFindings: the rows of an active fixall directive, once; nothing for a directive without fixall', async () => {
   const state = tmp('fixer-keep-'), w = world({ n: 3 });
   w.items['DIR-5'] = { id: 'DIR-5', kind: 'directive', state: 'active', data: { text: 'plain' } };
   const rows = [guardRow('I-c16-000'), guardRow('I-c16-001', { patch: '@@ -1 +1 @@\n-a\n+b' }), guardRow('I-c16-002', { patch: true }), guardRow('OTHER')];
-  assert.deepEqual(keepFindings(state, w.items, rows), ['DIR-9']);
+  assert.deepEqual(await keepFindings(state, w.items, rows), ['DIR-9']);
   const kept = JSON.parse(fs.readFileSync(findingsFile(state, 'DIR-9'), 'utf8')).rows;
   assert.deepEqual(kept.map(r => [r.id, r.key, r.places[0].line, r.patch ?? null]), [['I-c16-000', 'instr-c16|drafts', 3, null], ['I-c16-001', 'instr-c16|drafts', 3, '@@ -1 +1 @@\n-a\n+b'], ['I-c16-002', 'instr-c16|drafts', 3, null]]);
-  assert.deepEqual(keepFindings(state, w.items, rows), [], 'written once');
+  assert.deepEqual(await keepFindings(state, w.items, rows), [], 'written once');
 });
 
-test('tickFix: one detached `norn fix start DIR-n --queue` per directive with a next batch and a findings file; a start stamp stops a second', () => {
+test('tickFix: one detached `norn fix start DIR-n --queue` per directive with a next batch and a findings file; a start stamp stops a second', async () => {
   const state = tmp('fixer-tick-'), w = world({ n: 3 }), calls = [], spawnFn = (exe, args) => { calls.push(args); return { pid: 7 }; };
   const p = { name: 'kestrel', file: 'C:/x/kestrel.json' };
   assert.deepEqual(tickFix(p, state, { metaCmd: 'norn.mjs', items: w.items, spawnFn }), [], 'no findings file yet: nothing');
-  keepFindings(state, w.items, [guardRow('I-c16-000')]);
+  await keepFindings(state, w.items, [guardRow('I-c16-000')]);
   assert.equal(tickFix(p, state, { metaCmd: 'norn.mjs', items: w.items, spawnFn }).length, 1);
   assert.deepEqual(calls[0], ['norn.mjs', 'fix', 'start', 'DIR-9', '--queue', '--project', 'C:/x/kestrel.json', '--state', state]);
   assert.equal(tickFix(p, state, { metaCmd: 'norn.mjs', items: w.items, spawnFn }).length, 0, 'the stamp: no second spawn within 5 minutes');
@@ -117,10 +117,10 @@ test('tickFix: one detached `norn fix start DIR-n --queue` per directive with a 
   assert.equal(tickFix(p, tmp('fixer-tick2-'), { metaCmd: 'm', items: w1.items, spawnFn }).length, 0, 'the approved run ran: nothing more');
 });
 
-test('tickFix: another directive\'s fixer queued or running holds the lane: no doomed start (no orphan brief), a wait line; it starts once that run ended', () => {
+test('tickFix: another directive\'s fixer queued or running holds the lane: no doomed start (no orphan brief), a wait line; it starts once that run ended', async () => {
   const state = tmp('fixer-tick3-'), w = world({ n: 3 }), calls = [], spawnFn = (exe, args) => { calls.push(args); return { pid: 7 }; };
   const p = { name: 'kestrel', file: 'C:/x/kestrel.json' };
-  keepFindings(state, w.items, [guardRow('I-c16-000')]);
+  await keepFindings(state, w.items, [guardRow('I-c16-000')]);
   w.items['RUN-4'] = { id: 'RUN-4', kind: 'run', state: 'queued', created: '2026-11-17T06:00:00Z', data: { lane: 'fixall', stage: 'fixer', kind: 'audit', brief: '/s/fixer/DIR-8-x.brief.md' } };
   assert.deepEqual(tickFix(p, state, { metaCmd: 'm', items: w.items, spawnFn }), ['fix: DIR-9 waits: fixer RUN-4 is queued (one fixer run at a time)']);
   assert.equal(calls.length, 0, 'no spawn');

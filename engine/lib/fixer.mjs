@@ -245,21 +245,22 @@ export const fixerRows = (rows, ids) => {
   return rows.filter(r => want.has(r.id)).map(r => ({ id: r.id, key: r.batch ?? `${r.type}|${r.kind ?? 'drafts'}`, places: r.places,
     why: r.why ?? r.title ?? null, action: r.action ?? null, ...(typeof r.patch === 'string' ? { patch: r.patch } : {}) }));
 };
-/** write the findings file of directive id (keepFindings' file; a curation writes its one row at the Send: it is no guard row) */
-export function writeFindings(state, id, rows) {
+/** write the findings file of directive id (keepFindings' file; a curation writes its one row at the Send: it is no guard row). On
+ *  fs.promises: only the dashboard writes it (dash-speed S6: a sync write in the guard GET blocked every request behind it) */
+export async function writeFindings(state, id, rows) {
   const f = findingsFile(state, id);
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, JSON.stringify({ directive: id, at: new Date().toISOString(), rows }));
+  await fs.promises.mkdir(path.dirname(f), { recursive: true });
+  await fs.promises.writeFile(f, JSON.stringify({ directive: id, at: new Date().toISOString(), rows }));
   return f;
 }
-/** write the findings file of every active fixall directive that has none yet (the dash's guard view calls it); returns the ids written */
-export function keepFindings(state, items, rows) {
+/** write the findings file of every active fixall directive that has none yet (the dash's guard view calls it); -> the ids written */
+export async function keepFindings(state, items, rows) {
   const wrote = [];
   for (const d of Object.values(items).filter(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall && Array.isArray(i.data.findings))) {
-    if (fs.existsSync(findingsFile(state, d.id))) continue;
+    if (await fs.promises.access(findingsFile(state, d.id)).then(() => true, () => false)) continue;
     const x = fixerRows(rows, d.data.findings);
     if (!x.length) continue;
-    writeFindings(state, d.id, x);
+    await writeFindings(state, d.id, x);
     wrote.push(d.id);
   }
   return wrote;
