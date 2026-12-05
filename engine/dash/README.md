@@ -27,7 +27,20 @@ published caps, `unsynced` = the projects with no `home.json`, `outside` = the s
 `{ claude, codex, at }` or `{ unknown: '<why>', at }` (never a bare `null`). A number that is not known is `null` with its reason.
 It is the header's one source: the old `pool` and `running.share` fields are gone (header-agents S6).
 
+`/api/strip` also carries `reach`, phone access's state (`{ state, tone, words, at }`, remote-header S1): `engine/lib/reach.mjs`
+`reachOf` folds one sample - `tailscale status --json` and `tailscale serve status --json` (execFile, side by side), machine.json
+`dash.remote`, the paired devices and one self-probe of the address - into one of twelve states (off, Funnel on, not installed, not
+running, signed out, Serve off, Serve elsewhere, Norn refuses, no answer, no device paired, no device online, ok). A strip request that
+finds the sample older than 60 s starts the next in the background and answers with the last one: no page open, no `tailscale` call.
+`GET /api/remote` answers on or off (`{ on: false, reach }` off); `?fresh=1` waits for a fresh sample (8 s at most, one younger than
+5 s reused) and carries the chain (each link a tick or a cross with its fix) and the devices. Read-only; the sampler is off in a test
+unless `META_TAILSCALE` names a fake.
+
 ## What you see (from records, runs, heartbeats and transcripts - never from an LLM; re-renders on change via `/api/stream`, no timer)
+- Header: the phone-access icon right before the cog (`shell.mjs` `renderReach`: a phone with the state's dot - a disc, a
+  triangle or a square with !, none when off; its title the state's words); a tap opens `#reach-pop` (`renderReachPop`, drawing
+  `pages/settings.mjs` `reachPanel`): the state, the address, the chain with the fix on each cross, your devices (online or last seen),
+  Check again, Pair a device. At <= 700 px the header's gap is 6 px and the title gives up its tail, so the pair stays on the first row.
 - Header: the Workers box (`widgets.mjs` `workersBox` / `workersList` / `listKey`, drawn from `headcount`): its totals line
   (`Total`: workers in use of the machine cap with a slot meter, merge, Codex, queue, every project), the combobox row that is the
   project picker (the picked project's mark - running, idle or paused - its workers as n/max with one cell per slot, also `0/8`: its

@@ -10,6 +10,7 @@
 // #status-strip), PAGE_KEYS (add or narrow a page's keys here), routeTab.
 import { TABS } from './ui.mjs';
 import { esc, fin, int, pct, fmtTime, worstState, scopeWords } from './cells.mjs';
+import { reachPanel } from './pages/settings.mjs';
 
 // the bar's 4 pages, in order: [id, label, glyph]. Glyphs (the bar's, the cog's and the More sheet's) pass the blind-label test (a speech bubble, a list of rows, play, a tray,
 // ⋯ for More; a cog for Settings in the header), always beside the word; drawn as SVG in currentColor so both looks and grounds colour them
@@ -59,6 +60,15 @@ export function renderBar(tab, o = {}) {
 }
 /** the header's cog: a link to Settings (a plain click opens the overlay, index.html), current while Settings is open */
 export const renderCog = (tab, o = {}) => `<a href="${href(o.project, COG)}" id="tab-${COG}" class="cog" data-tab="${COG}" title="Settings" aria-label="Settings"${tab === COG ? ' aria-current="page"' : ''}>${G.settings}</a>`;
+/** remote-header S1 (PLAN section 2): the header's phone-access icon right before the cog - a phone outline with the state's dot at its top
+ *  right, each tone its own shape (ok a disc, warn a triangle, bad a square with !; off no dot, the phone muted), never colour alone; its
+ *  title and aria-label are the state's words. r = /api/strip .reach (reach.mjs reachOf), null until the first sample; o.open: #reach-pop shown */
+const RDOT = { ok: '<circle cx="12.5" cy="3.5" r="3.2"/>', warn: '<path d="M12.5 .2l3.5 6.3H9z"/>', bad: '<rect x="9.2" y=".2" width="6.6" height="6.6" rx="1"/><path d="M12.5 1.5v2.7M12.5 5.3v.1" class="rbang"/>' };
+const PHONE = '<rect x="3.2" y="1.5" width="8" height="13" rx="1.6" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M6.2 12.2h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>';
+export const renderReach = (r, o = {}) => { const words = r?.words ?? 'Phone access: not checked yet', tone = r?.tone ?? 'none';
+  return `<button type="button" id="reach" class="reach tone-${esc(tone)}" title="${esc(words)}" aria-label="${esc(words)}" aria-haspopup="dialog" aria-expanded="${!!o.open}" aria-controls="reach-pop">${svg(PHONE + (RDOT[tone] ? `<g class="rdot">${RDOT[tone]}</g>` : ''))}</button>`; };
+/** the panel #reach opens, under the header like #pause-pop (closed: hidden); o: { open, remote (/api/remote), fresh (a fresh check is on its way) } */
+export const renderReachPop = (r, o = {}) => `<div id="reach-pop" class="ppop rpop" role="dialog" aria-label="Phone access"${o.open ? '' : ' hidden'}>${o.fresh ? '<p class="small mute" role="status">Checking ...</p>' : ''}${reachPanel(r, o)}</div>`;
 /** norn-version S1: the header's last item, small and muted right of the cog: v<version> of the code the dashboard runs (v = /api/strip
  *  .version; null = not come yet), its sha and date in the title; `update` when the checkout's HEAD is newer (a restart runs it) */
 export const renderVersion = v => v?.version ? `<span id="nver" class="nver" title="norn ${esc(v.version)} (${v.sha ? `${esc(v.sha)}, ${esc(v.date)}` : 'no git'})">v${esc(v.version)}${v.update ? `<span class="nup" title="restart to run ${esc(v.update)}">update</span>` : ''}</span>` : '<span id="nver" class="nver" hidden></span>';

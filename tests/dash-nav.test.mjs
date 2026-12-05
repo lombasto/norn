@@ -14,6 +14,7 @@ import { BAR, MORE, COG, routeTab, renderBar, renderMore, renderStatus, renderCo
 import { fmtTime, fmtDate } from '../engine/dash/cells.mjs';
 import { workersBox } from '../engine/dash/widgets.mjs';
 import { agentOf, agentSessions } from '../engine/lib/agentprocs.mjs';
+import { reachOf } from '../engine/lib/reach.mjs';
 import { fixture, ENGINE } from './helpers/dash-fixture.mjs';
 import { openPage, skipWhy } from './helpers/cdp.mjs';
 
@@ -267,6 +268,43 @@ test('the browser: the header holds the pool, the check-ins box and the cog; the
         await pg.ev(`document.querySelector('#setview [data-act=settings-close]').click()`);
         assert.ok(await pg.until(`document.querySelector('#setview').hidden && document.body.dataset.ready === 'lanes' && /tab=lanes/.test(location.search)`, 60000), 'Close puts the page back');
         assert.ok(await pg.ev(`document.documentElement.scrollWidth <= innerWidth + 1`), `${size[0]}: no sideways scroll`);
+      } finally { await pg.close(); }
+    }
+  } finally { await f.done(); }
+});
+
+// remote-header S1 (PLAN section 2): the phone-access icon right before the cog. The design is wrong if at 390 px the pair cannot stay on
+// the first header row beside a three-digit needs count, or the 1440 px status loses "check-ins on". The strip and /api/remote answers are
+// rewritten in flight (123 need you; a reach of the ok state - the sampler is off in a test)
+function rewrite(f, re, fn) {
+  const srv = f.app.server, hs = srv.listeners('request');
+  srv.removeAllListeners('request');
+  srv.on('request', (req, res) => { if (re.test(req.url)) { const end = res.end.bind(res); res.end = b => end(JSON.stringify(fn(JSON.parse(b)))); } hs.forEach(h => h(req, res)); });
+}
+test('the browser: the phone-access icon and the cog share the first header row at 1440 and 390 px with 123 need you; no sideways scroll; the status keeps check-ins on; the panel opens inside the viewport, light and dark', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(), reach = reachOf({ remote: { enabled: true, trust: 'cloudflare-access', hosts: ['norn.example.com'] }, probe: { ok: true, ms: 9 }, paired: 0 });
+  rewrite(f, /^\/api\/(strip|remote)\b/, d => ('on' in d ? { ...d, reach } : { ...d, needs_you: 123, reach: { state: reach.state, tone: reach.tone, words: reach.words, at: reach.at } }));
+  const mid = el => `(r => r.top + r.height / 2)(document.querySelector('${el}').getBoundingClientRect())`;
+  try {
+    for (const theme of ['light', 'dark']) for (const size of [[1440, 900], [390, 844]]) {
+      const pg = await openPage(size), at = `${theme} ${size[0]}`;
+      try {
+        if (size[0] === 390) await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });   // a headless window is wider than 390
+        await pg.go(`${f.url}/?project=kestrel&tab=lanes&theme=${theme}`, 90000);
+        assert.ok(await pg.until(`document.querySelector('#reach')?.getAttribute('aria-label') === ${JSON.stringify(reach.words)}`, 30000), `${at}: the icon says the state`);
+        assert.ok(await pg.ev(`document.querySelector('#reach').nextElementSibling.nextElementSibling.id === 'tab-settings'`), `${at}: right before the cog (its panel between)`);
+        assert.ok(await pg.ev(`Math.abs(${mid('#reach')} - ${mid('#tab-settings')}) < 4 && document.querySelector('#tab-settings').getBoundingClientRect().left - document.querySelector('#reach').getBoundingClientRect().right <= 6`), `${at}: the pair on one row, 4 px apart`);
+        if (size[0] === 390) {
+          assert.ok(await pg.until(`document.querySelector('#needs-btn').textContent === '123 need you' && !document.querySelector('#needs-btn').hidden`), `${at}: 123 need you`);
+          assert.ok(await pg.ev(`Math.abs(${mid('#reach')} - ${mid('#needs-btn')}) < 4 && Math.abs(${mid('#reach')} - ${mid('header h1')}) < 4`), `${at}: the icon, the cog and 123 need you on the first header row`);
+          assert.ok(await pg.ev(`(r => r.width >= 44 && r.height >= 44)(document.querySelector('#reach').getBoundingClientRect())`), `${at}: a 44 px target`);
+        } else assert.ok(await pg.ev(`(s => s.textContent.includes('check-ins on') && s.scrollWidth <= s.clientWidth + 1)(document.querySelector('#status'))`), `${at}: the status shows whole, check-ins on in it`);
+        assert.ok(await pg.ev(`document.documentElement.scrollWidth <= innerWidth && (innerWidth > 400 || document.documentElement.scrollWidth === 390)`), `${at}: no sideways scroll`);
+        await pg.ev(`document.querySelector('#reach').click()`);
+        assert.ok(await pg.until(`!document.querySelector('#reach-pop').hidden && !!document.querySelector('#reach-pop .rchain') && document.querySelector('#reach').getAttribute('aria-expanded') === 'true'`, 30000), `${at}: a tap opens the panel with the chain`);
+        assert.ok(await pg.ev(`(r => r.left >= 0 && r.right <= innerWidth)(document.querySelector('#reach-pop').getBoundingClientRect()) && document.documentElement.scrollWidth <= innerWidth`), `${at}: the panel inside the viewport`);
+        await pg.ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+        assert.ok(await pg.until(`document.querySelector('#reach-pop').hidden && document.activeElement?.id === 'reach'`), `${at}: Escape closes it, focus back on the icon`);
       } finally { await pg.close(); }
     }
   } finally { await f.done(); }
