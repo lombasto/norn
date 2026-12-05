@@ -1394,7 +1394,7 @@ export function createDashboard(o) {
     const replays = await Promise.all(ps.map(p => readA(replayReportFile(p.state), null)));
     ps.forEach((p, i) => {
       try { parts[i].advice = parts[i].classes.error ? { error: parts[i].classes.error } : adviceFor(p, parts[i].classes, now); } catch (e) { parts[i].advice = { error: String(e.message).slice(0, 200) }; }
-      try { parts[i].replay = replays[i] === null ? null : JSON.parse(replays[i]); } catch { parts[i].replay = null; }
+      try { parts[i].replay = replays[i] === null ? null : JSON.parse(replays[i]); } catch { parts[i].replay = null; /* a report that is not JSON (half written, or hand-edited): the page shows no replay line until the next one */ }
     });
     if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = await spendOf(p); } catch (e) { parts[i].spend = { error: String(e.message).slice(0, 200) }; } }));   // gap #9
     const v = { parts, ms: Number(process.hrtime.bigint() - t0) / 1e6, account_refresh: { running: !!acct.running, started: acct.started, last: acct.last, cache: accountCacheFile } };
