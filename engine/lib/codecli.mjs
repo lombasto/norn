@@ -20,7 +20,7 @@
 // with policy.code.summary on, the tick writes one missing or week-old stale area at a time (tickSummary); part `map` carries the areas' cards.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { readJsonS } from './fsnap.mjs';
 import { atomicWrite, withDefaults } from './policy.mjs';
 import { projectHome } from './monorepo.mjs';
@@ -403,10 +403,17 @@ function foldersOf(files) {
   return [...m].sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
 /** a file's tokens as the Read tool hands it to an agent (tokens.mjs readTokens), from its blob at the index's sha: read when the drawer asks,
- *  as the card reads lines | null (no repo, or git cannot show it) */
+ *  as the card reads lines -> a promise of the count | null (no repo, or git cannot show it). dash-speed S6: an async `git show` (the sync
+ *  one held the dashboard's loop for the whole child), kept per (repo, sha, file): a blob at a sha never changes. The last TOK_KEEP asks */
+const tokAt = new Map(), TOK_KEEP = 200;
 function readTokensAt(p, sha, file) {
-  if (!p.root) return null;
-  try { return readTokens(execFileSync('git', ['-C', projectHome(p), 'show', `${sha}:./${file}`], { maxBuffer: 1 << 28, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })); } catch { return null; /* gone from git: no number */ }
+  if (!p.root) return Promise.resolve(null);
+  const repo = projectHome(p), k = `${repo}\0${sha}\0${file}`;
+  if (!tokAt.has(k)) {
+    tokAt.set(k, new Promise(ok => execFile('git', ['-C', repo, 'show', `${sha}:./${file}`], { encoding: 'buffer', maxBuffer: 1 << 28, windowsHide: true }, (e, out) => ok(e ? null : readTokens(out)))));   // gone from git: no number
+    if (tokAt.size > TOK_KEEP) tokAt.delete(tokAt.keys().next().value);
+  }
+  return tokAt.get(k);
 }
 /** p: { name, state, root, file (its project.json: the implementer's hand-off line) }; url: the request's URL (part, limit, sort, folder, file) -> the summary | a part ({ list: null } etc. while no index) */
 export async function codeAt(p, url) {
@@ -448,7 +455,7 @@ export async function codeAt(p, url) {
   }
   if (part === 'file') {
     const x = ix?.files.find(f => f.file === q('file')), time = q('file') ? await timeFile({ state: p.state, repo: p.root ? projectHome(p) : null, file: q('file') }) : null;   // the drawer's Time block
-    const sg = x && sig?.files[x.file], read = x && ix.tokens_v ? readTokensAt(p, ix.sha, x.file) : null, handoff = 1000 * ctxLimits(specPolicy({ ctx_from: p.file }), 'implementer').handoff_k;
+    const sg = x && sig?.files[x.file], read = x && ix.tokens_v ? await readTokensAt(p, ix.sha, x.file) : null, handoff = 1000 * ctxLimits(specPolicy({ ctx_from: p.file }), 'implementer').handoff_k;
     const meaning = x && p.root ? await meaningOf({ state: p.state, repo: projectHome(p), file: x.file, sha: ix.sha }) : null;   // the drawer's "What it is for"
     return { file: x ? { ...rowOf(x, sg), read_tokens: read, handoff, read_pct: read === null ? null : Math.round(100 * read / handoff), born: x.born, bytes: x.bytes, last: x.last, days: ix.weeks, signals: sig ? sig.sha : null, partners: sg ? sg.partners : null, fixes: sg?.fixes ?? null,
       fixes_na: sig && sig.fixes.status !== 'measured' ? sig.fixes.reason : null } : null, time, meaning };
