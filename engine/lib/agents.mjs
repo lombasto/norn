@@ -10,6 +10,7 @@ import { ctxView } from './ctxlimit.mjs';
 import { critiqueOfNode } from './critique.mjs';
 import { findRollout, findRolloutA } from './harness/codex.mjs';
 import { usageCtx as agyUsageCtx } from './harness/agy.mjs';
+import { runHarness } from './executors.mjs';
 import { statS, statA, readdirS, readdirA, readJsonS, readText, readTextA } from './fsnap.mjs';
 
 // the Runs page's window (owner 2026-11-19): ended runs stay in the tree for 2 h by default; the page widens it to 12 h, 24 h or
@@ -139,29 +140,25 @@ export function codexInfo(file, cache = new Map()) {
 
 /** Antigravity CLI stream-json file (spec.final) -> { model, ctx, peak, total, acts { tools, words, commits }, said }. */
 const aInit = () => ({ model: null, ctx: null, peak: null, total: null, tools: 0, words: 0, commits: 0, said: false });
+const agyTokens = u => ['input_tokens', 'output_tokens', 'cache_read_tokens', 'thinking_tokens'].reduce((a, k) => a + (Number(u?.[k]) || 0), 0);
+function onAgyStep(c, s) {
+  if (s.step_type === 'tool' && s.state !== 'DONE') {
+    c.tools++;
+    if (GIT_COMMIT.test(String(s.tool_info?.parameters?.CommandLine ?? s.tool_info?.parameters?.command ?? ''))) c.commits++;
+    return;
+  }
+  if (s.step_type !== 'agent_response') return;
+  if (typeof s.text_delta === 'string' && s.text_delta.trim()) c.words += s.text_delta.trim().split(/\s+/).filter(Boolean).length;
+  if (s.state !== 'DONE' || !s.usage) return;
+  c.said = true;
+  const ctx = agyUsageCtx(s.usage), stepTot = agyTokens(s.usage);
+  if (ctx > 0) { c.ctx = ctx; c.peak = Math.max(c.peak ?? 0, ctx); }
+  if (stepTot > 0) c.total = (c.total ?? 0) + stepTot;
+}
 function onAgyStream(c, j) {
   if (j.event === 'init' && j.init?.model) c.model = j.init.model;
-  else if (j.event === 'step_update' && j.step_update) {
-    const s = j.step_update;
-    if (s.step_type === 'tool' && s.state !== 'DONE') {
-      c.tools++;
-      if (GIT_COMMIT.test(String(s.tool_info?.parameters?.CommandLine ?? s.tool_info?.parameters?.command ?? ''))) c.commits++;
-    } else if (s.step_type === 'agent_response') {
-      if (typeof s.text_delta === 'string' && s.text_delta.trim()) c.words += s.text_delta.trim().split(/\s+/).filter(Boolean).length;
-      if (s.state === 'DONE' && s.usage) {
-        c.said = true;
-        const ctx = agyUsageCtx(s.usage);
-        if (ctx > 0) { c.ctx = ctx; c.peak = Math.max(c.peak ?? 0, ctx); }
-        const stepTot = (Number(s.usage.input_tokens) || 0) + (Number(s.usage.output_tokens) || 0) + (Number(s.usage.cache_read_tokens) || 0) + (Number(s.usage.thinking_tokens) || 0);
-        if (stepTot > 0) c.total = (c.total ?? 0) + stepTot;
-      }
-    }
-  } else if (j.event === 'result' && j.result?.usage) {
-    c.said = true;
-    const u = j.result.usage;
-    const tot = (Number(u.input_tokens) || 0) + (Number(u.output_tokens) || 0) + (Number(u.cache_read_tokens) || 0) + (Number(u.thinking_tokens) || 0);
-    if (tot > 0) c.total = tot;
-  }
+  else if (j.event === 'step_update' && j.step_update) onAgyStep(c, j.step_update);
+  else if (j.event === 'result' && j.result?.usage) { c.said = true; const tot = agyTokens(j.result.usage); if (tot > 0) c.total = tot; }
 }
 export function agyInfo(file, cache = new Map()) {
   const r = tail(file, cache, aInit, onAgyStream);
@@ -174,10 +171,10 @@ export function agyInfo(file, cache = new Map()) {
  * no session file (cli) has nothing to wait for: true. o: { projectsDir, codexDir, cache } (the tree's own tail cache).
  */
 export function runTalked(r, o = {}) {
-  const d = r?.data || {}, end = r?.end || {}, exe = d.executor || '', cache = o.cache || new Map();
-  if (exe.startsWith('codex')) { const b = d.log ? parseCodexLog(readText(d.log)) : {}, f = findRollout(o.codexDir, end.codex_session ?? b.session_id); return !!(f && codexInfo(f, cache)?.ts); }
-  if (d.kind === 'agy' || exe === 'agy') return !!(d.final && agyInfo(d.final, cache)?.said);
-  if (d.kind === 'cli') return true;
+  const d = r?.data || {}, end = r?.end || {}, cache = o.cache || new Map(), fam = runHarness(d);
+  if (fam === 'codex') { const b = d.log ? parseCodexLog(readText(d.log)) : {}, f = findRollout(o.codexDir, end.codex_session ?? b.session_id); return !!(f && codexInfo(f, cache)?.ts); }
+  if (fam === 'agy') return !!(d.final && agyInfo(d.final, cache)?.said);
+  if (fam === 'cli') return true;
   const f = end.transcript || d.transcript || findTranscript(o.projectsDir, d.session_id);
   return !!(f && transcriptInfo(f, cache)?.said);
 }
@@ -195,89 +192,77 @@ const inPart = (r, part, items) => { const p = r.data?.role === 'helper' && item
 export const stopOf = r => { const h = ended(r) ? [...(r.history || [])].reverse().find(x => x.ev === 'end' || x.ev === 'lost' || x.ev === 'kill') : null;
   return h ? { ev: h.ev, by: h.by ?? null, why: h.data?.why ?? null } : null; };
 
+async function primeOne(r, o, cache) {
+  const d = r.data || {}, end = r.end || {}, fam = runHarness(d);
+  if (fam === 'codex') {
+    const b = d.log ? parseCodexLog(await readTextA(d.log).catch(() => null)) : {};
+    const rollout = await findRolloutA(o.codexDir, end.codex_session ?? b.session_id);
+    if (rollout) await tailA(rollout, cache, cInit, onRollout);
+  } else if (fam === 'agy') {
+    if (d.final) await tailA(d.final, cache, aInit, onAgyStream);
+  } else if (fam !== 'cli') {
+    const file = end.transcript || d.transcript || await findTranscriptA(o.projectsDir, d.session_id);
+    if (!file || !await tailA(file, cache, tInit, onTranscript)) return;
+    const dir = subDir(file), names = subNames(await readdirA(dir));
+    await Promise.all(names.flatMap(n => [readTextA(path.join(dir, n.replace(/\.jsonl$/, '.meta.json'))).catch(() => null), tailA(path.join(dir, n), cache, tInit, onTranscript)]));
+  }
+}
+
 /**
  * META-DASH-ASYNC R1: every file agentsTree(runs, o) reads, read on fs.promises into the request snapshot (lib/fsnap.mjs) and the
  * transcript / rollout tails advanced in o.cache - the same file choices as agentsTree, so its sync reads are lookups after this.
  */
 export async function primeAgents(runs, o = {}) {
   const now = o.now ?? Date.now(), cache = o.cache || new Map();
-  const one = async r => {
-    const d = r.data || {}, end = r.end || {}, exe = d.executor || '';
-    if (exe.startsWith('codex')) {
-      const b = d.log ? parseCodexLog(await readTextA(d.log).catch(() => null)) : {};
-      const rollout = await findRolloutA(o.codexDir, end.codex_session ?? b.session_id);
-      if (rollout) await tailA(rollout, cache, cInit, onRollout);
-    } else if (d.kind === 'agy' || exe === 'agy') {
-      if (d.final) await tailA(d.final, cache, aInit, onAgyStream);
-    } else if (d.kind !== 'cli') {
-      const file = end.transcript || d.transcript || await findTranscriptA(o.projectsDir, d.session_id);
-      if (!file || !await tailA(file, cache, tInit, onTranscript)) return;
-      const dir = subDir(file), names = subNames(await readdirA(dir));
-      await Promise.all(names.flatMap(n => [readTextA(path.join(dir, n.replace(/\.jsonl$/, '.meta.json'))).catch(() => null), tailA(path.join(dir, n), cache, tInit, onTranscript)]));
-    }
-  };
   const items = Object.fromEntries([...runs].map(x => [x.id, x]));
-  await Promise.all([...runs].filter(x => x.kind === 'run' && shown(x, now, o.window) && inPart(x, o.part, items)).map(one));
+  await Promise.all([...runs].filter(x => x.kind === 'run' && shown(x, now, o.window) && inPart(x, o.part, items)).map(r => primeOne(r, o, cache)));
 }
-/**
- * Agents tree (design 6): one root per RUN (running, or ended within o.window ms, default 2 h) + one root per talk session.
- * o: { projectsDir, codexDir, cache (Map, kept by the server), now, window, part ('live' | 'history' | none: RUN_PARTS), policy (the project's: each run's context lines), sessions [{name, model, effort, alive, context}] }
- * Times: started = the start event, ended = endedAt (null while running), ran_min = start to end (start to now while running).
- * META-CTX-ENFORCE R1: ctx = the run's CURRENT context (its last request), ctx_peak beside it, ctx_limit / ctx_hard = its role's policy lines.
- * acts = { tools, words, commits } from a Claude transcript (the Runs table's counts); null for codex / cli runs (no transcript read here).
- */
-export function agentsTree(runs, o = {}) {
-  const now = o.now ?? Date.now(), cache = o.cache || new Map();
-  const roots = [], items = Object.fromEntries([...runs].map(x => [x.id, x]));
-  // the live hand-off state (handoffs.mjs handoffOf): o.wrote(id) = the run's result says HANDOFF; talked from the same tail cache
-  const ho = { now, wrote: o.wrote, talked: id => runTalked(items[id], { ...o, cache }) };
-  for (const r of [...runs].filter(x => x.kind === 'run').sort((a, b) => Number(a.id.slice(4)) - Number(b.id.slice(4)))) {
-    if (!shown(r, now, o.window) || !inPart(r, o.part, items)) continue;
-    const d = r.data || {}, end = r.end || {};
-    const node = { id: r.id, ...doerOf(r), agent: d.agent ?? null, priority: d.priority ?? null, kind: d.kind ?? null, executor: d.executor ?? null, lane: d.lane ?? null, stage: d.stage ?? null,
-      model: end.model ?? d.model ?? null, effort: end.effort ?? d.effort ?? null, state: r.state, outcome: end.outcome ?? null, stop: stopOf(r),
-      critique: d.class === 'planning' ? critiqueOfNode(runs, r.id) : null,   // META-DOD 3: the plan's review
-      dod_ready: d.dod_ready ?? null, dod: end.dod ? { ok: end.dod.ok, why: end.dod.why ?? null, tests: (end.dod.tests || []).map(({ name, code, counts, log, ms, suite }) => ({ name, code, counts, log, ms, suite })) } : null,   // META-DOD 1; ms + suite: the gate text (DOD-GATE-FAST)
-      started: r.created, ended: endedAt(r), ran_min: Math.max(0, Math.round(((ended(r) ? Date.parse(endedAt(r)) : now) - Date.parse(r.created)) / 60000)), budget_min: d.budget_min ?? null,
-      ctx: null, ctx_peak: null, ctx_limit: null, ctx_hard: null, cacheR: null, burn30: null, tokens: null, tokens_src: null, acts: null, children: [],
-      handoff: d.role === 'helper' ? null : handoffOf(r, items, ho) };
-    const exe = d.executor || '';
-    if (exe.startsWith('codex')) {
-      const b = d.log ? parseCodexLog(readText(d.log)) : {};
-      node.model = b.model ?? node.model; node.effort = b.effort ?? node.effort;
-      const rollout = findRollout(o.codexDir, end.codex_session ?? b.session_id);
-      const ci = rollout ? codexInfo(rollout, cache) : null;
-      if (ci && ci.total !== null) { node.tokens = ci.total; node.tokens_src = 'live'; node.ctx = ci.last; }
-      else if (Number.isInteger(end.tokens ?? b.tokens)) { node.tokens = end.tokens ?? b.tokens; node.tokens_src = 'end'; }
-    } else if (d.kind === 'agy' || exe === 'agy') {
-      const ai = d.final ? agyInfo(d.final, cache) : null;
-      if (ai) {
-        Object.assign(node, { ctx: ai.ctx, ctx_peak: ai.peak, acts: ai.acts, model: ai.model ?? node.model });
-        if (ai.total !== null) { node.tokens = ai.total; node.tokens_src = r.state === 'running' ? 'live' : 'end'; }
-      }
-      if (node.tokens === null && Number.isInteger(end.tokens)) { node.tokens = end.tokens; node.tokens_src = 'end'; }
-    } else if (d.kind === 'cli') {   // a cli executor's plain output carries no usage
-      node.tokens = '-';
-    } else {   // a check-in too: its end usage SUMS its requests (RUN-869: "1176k" for a 64k session) - the transcript has the truth
-      const file = end.transcript || d.transcript || findTranscript(o.projectsDir, d.session_id);
-      const t = file ? transcriptInfo(file, cache, { now }) : null;
-      if (t) {
-        Object.assign(node, { ctx: t.ctx, ctx_peak: t.peak, cacheR: t.cacheR, burn30: t.burn30, acts: t.acts, model: t.model ?? node.model, effort: t.effort ?? node.effort });
-        node.children = subagents(file, cache, { now });
-      }
-      // a claude-compatible provider bills its own account: no Claude-plan burn; tokens from the CLI final json (META-EXEC-S1)
-      if (d.kind === 'provider') {
-        node.burn30 = null; node.billing = exe; node.children = node.children.map(c => ({ ...c, burn30: null }));
-        const u = end.usage;
-        if (u) { node.tokens = ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].reduce((a, k) => a + (Number(u[k]) || 0), 0); node.tokens_src = 'end'; }
-      }
-    }
-    if (d.kind !== 'interactive' && d.kind !== 'cli') { const v = ctxView(d, o.policy); node.ctx_limit = v.ctx_limit; node.ctx_hard = v.ctx_hard; node.ctx_role = v.ctx_role; }
-    if (d.role === 'helper') Object.assign(node, { kind: 'helper', parent: d.parent ?? null, q: d.q ?? null, class: d.class ?? null });
-    if (node.tokens === null && end.usage) { node.tokens = ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].reduce((a, k) => a + (Number(end.usage[k]) || 0), 0); node.tokens_src = 'end'; }
-    roots.push(node);
+
+const sumEndUsage = u => ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'].reduce((a, k) => a + (Number(u[k]) || 0), 0);
+
+function baseNode(r, runs, items, ho, now) {
+  const d = r.data || {}, end = r.end || {}, endT = endedAt(r);
+  return { id: r.id, ...doerOf(r), agent: d.agent ?? null, priority: d.priority ?? null, kind: d.kind ?? null, executor: d.executor ?? null, lane: d.lane ?? null, stage: d.stage ?? null,
+    model: end.model ?? d.model ?? null, effort: end.effort ?? d.effort ?? null, state: r.state, outcome: end.outcome ?? null, stop: stopOf(r),
+    critique: d.class === 'planning' ? critiqueOfNode(runs, r.id) : null,
+    dod_ready: d.dod_ready ?? null, dod: end.dod ? { ok: end.dod.ok, why: end.dod.why ?? null, tests: (end.dod.tests || []).map(({ name, code, counts, log, ms, suite }) => ({ name, code, counts, log, ms, suite })) } : null,
+    started: r.created, ended: endT, ran_min: Math.max(0, Math.round(((ended(r) ? Date.parse(endT) : now) - Date.parse(r.created)) / 60000)), budget_min: d.budget_min ?? null,
+    ctx: null, ctx_peak: null, ctx_limit: null, ctx_hard: null, cacheR: null, burn30: null, tokens: null, tokens_src: null, acts: null, children: [],
+    handoff: d.role === 'helper' ? null : handoffOf(r, items, ho) };
+}
+
+function attachCodex(node, d, end, o, cache) {
+  const b = d.log ? parseCodexLog(readText(d.log)) : {};
+  node.model = b.model ?? node.model; node.effort = b.effort ?? node.effort;
+  const rollout = findRollout(o.codexDir, end.codex_session ?? b.session_id);
+  const ci = rollout ? codexInfo(rollout, cache) : null;
+  if (ci && ci.total !== null) { node.tokens = ci.total; node.tokens_src = 'live'; node.ctx = ci.last; }
+  else if (Number.isInteger(end.tokens ?? b.tokens)) { node.tokens = end.tokens ?? b.tokens; node.tokens_src = 'end'; }
+}
+
+function attachAgy(node, r, d, end, cache) {
+  const ai = d.final ? agyInfo(d.final, cache) : null;
+  if (ai) {
+    Object.assign(node, { ctx: ai.ctx, ctx_peak: ai.peak, acts: ai.acts, model: ai.model ?? node.model });
+    if (ai.total !== null) { node.tokens = ai.total; node.tokens_src = r.state === 'running' ? 'live' : 'end'; }
   }
-  // helpers (norn delegate) nest under their parent run; the parent carries its helper usage { n, running, tokens }
+  if (node.tokens === null && Number.isInteger(end.tokens)) { node.tokens = end.tokens; node.tokens_src = 'end'; }
+}
+
+function attachClaude(node, d, end, o, cache, now) {
+  const file = end.transcript || d.transcript || findTranscript(o.projectsDir, d.session_id);
+  const t = file ? transcriptInfo(file, cache, { now }) : null;
+  if (t) {
+    Object.assign(node, { ctx: t.ctx, ctx_peak: t.peak, cacheR: t.cacheR, burn30: t.burn30, acts: t.acts, model: t.model ?? node.model, effort: t.effort ?? node.effort });
+    node.children = subagents(file, cache, { now });
+  }
+  if (d.kind === 'provider') {
+    node.burn30 = null; node.billing = d.executor || ''; node.children = node.children.map(c => ({ ...c, burn30: null }));
+    if (end.usage) { node.tokens = sumEndUsage(end.usage); node.tokens_src = 'end'; }
+  }
+}
+
+function nestHelpers(roots) {
   const byId = new Map(roots.map(n => [n.id, n]));
   for (const n of [...roots]) {
     const p = n.kind === 'helper' && byId.get(n.parent);
@@ -287,6 +272,30 @@ export function agentsTree(runs, o = {}) {
     const h = p.helpers ??= { n: 0, running: 0, tokens: 0 };
     h.n++; if (n.state === 'running') h.running++; if (Number.isFinite(n.tokens)) h.tokens += n.tokens;
   }
+}
+
+/**
+ * Agents tree (design 6): one root per RUN (running, or ended within o.window ms, default 2 h) + one root per talk session.
+ * o: { projectsDir, codexDir, cache (Map, kept by the server), now, window, part ('live' | 'history' | none: RUN_PARTS), policy (the project's: each run's context lines), sessions [{name, model, effort, alive, context}] }
+ */
+export function agentsTree(runs, o = {}) {
+  const now = o.now ?? Date.now(), cache = o.cache || new Map();
+  const roots = [], items = Object.fromEntries([...runs].map(x => [x.id, x]));
+  const ho = { now, wrote: o.wrote, talked: id => runTalked(items[id], { ...o, cache }) };
+  for (const r of [...runs].filter(x => x.kind === 'run').sort((a, b) => Number(a.id.slice(4)) - Number(b.id.slice(4)))) {
+    if (!shown(r, now, o.window) || !inPart(r, o.part, items)) continue;
+    const d = r.data || {}, end = r.end || {}, fam = runHarness(d);
+    const node = baseNode(r, runs, items, ho, now);
+    if (fam === 'codex') attachCodex(node, d, end, o, cache);
+    else if (fam === 'agy') attachAgy(node, r, d, end, cache);
+    else if (fam === 'cli') node.tokens = '-';
+    else attachClaude(node, d, end, o, cache, now);
+    if (d.kind !== 'interactive' && fam !== 'cli') { const v = ctxView(d, o.policy); node.ctx_limit = v.ctx_limit; node.ctx_hard = v.ctx_hard; node.ctx_role = v.ctx_role; }
+    if (d.role === 'helper') Object.assign(node, { kind: 'helper', parent: d.parent ?? null, q: d.q ?? null, class: d.class ?? null });
+    if (node.tokens === null && end.usage) { node.tokens = sumEndUsage(end.usage); node.tokens_src = 'end'; }
+    roots.push(node);
+  }
+  nestHelpers(roots);
   for (const s of o.part === 'history' ? [] : o.sessions || []) roots.push({ id: `talk:${s.name}`, kind: 'talk', executor: 'claude', lane: null, model: s.model ?? null,
     effort: s.effort ?? null, state: s.alive ? 'alive' : 'stopped', started: s.created ?? null, ctx: s.context ?? null, children: [] });
   return roots;

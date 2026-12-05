@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { liveRunCost } from './livecost.mjs';
+import { runHarness } from './executors.mjs';
 
 const FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'presets', 'profiles', 'billing.json');
 const DATA = JSON.parse(fs.readFileSync(FILE, 'utf8').replace(/^﻿/, ''));
@@ -50,7 +51,7 @@ export const billingChoices = () => BILLING_MODES.map(m => ({ name: m.name, labe
 // thread's turn lines: the CLI's per-process running total_cost_usd taken as deltas, as chat.mjs chatCost). The daily cap counts all
 // three, so a long run cannot pass the cap unseen until it ends. Own-account executors (kind provider) and Codex are never counted.
 const cache = new Map();
-const notClaude = s => s.kind === 'provider' || s.kind === 'codex' || String(s.executor ?? '').startsWith('codex') || s.executor === 'grok' || s.executor === 'fake';
+const notClaude = s => s.kind === 'provider' || (s.executor ? runHarness(s) !== 'claude' : ['codex', 'agy', 'cli', 'fake'].includes(s.kind));
 function runLog(file) {
   let st; try { st = fs.statSync(file); } catch { return { rows: [], running: [] }; }
   const c = cache.get(file);
