@@ -137,7 +137,7 @@ test('every `// reads:` glob of a test file matches a tracked file (no dead glob
 const deadLoads = (mods, rd) => mods.flatMap(m => loadsOf(rd(m)).filter(g => !tracked.some(f => globToRe(g).test(f))).map(g => `${m}: ${g}`));
 test('every `// loads:` glob of a module matches a tracked file (no dead glob); the fixtures\' globs are relative to their own folder', () => {
   assert.deepEqual(deadLoads(tracked.filter(f => /\.[cm]?js$/.test(f) && !f.startsWith('tests/fixtures/')), read), []);
-  const fake = { 'engine/x.mjs': '// loads: engine/nowhere/*.mjs\n', 'engine/y.mjs': '// loads: engine/lib/folder.mjs\n' };
+  const fake = { 'engine/x.mjs': '// loads: engine/nowhere/*.mjs\n', 'engine/y.mjs': '// loads: engine/lib/cisuite.mjs\n' };
   assert.deepEqual(deadLoads(Object.keys(fake), f => fake[f]), ['engine/x.mjs: engine/nowhere/*.mjs'], 'the check sees a dead glob');
 });
 

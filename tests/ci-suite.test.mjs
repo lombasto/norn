@@ -337,7 +337,7 @@ test('// loads: a change of a folder-loaded module picks the test that imports i
   assert.deepEqual(pickTests(['lib/parts/gone.mjs'], tests, read, 20, null, { graph: true, files }).run, ['tests/uses.test.mjs'], 'a deleted part (in the diff, not listed) still picks');
   assert.deepEqual(pickTests(['lib/dep.mjs'], tests, read, 20, null, { graph: true, files }).run, ['tests/uses.test.mjs'], 'graph: the test -> loader -> a.mjs -> dep.mjs');
   assert.deepEqual(pickTests(['lib/dep.mjs'], tests, read, 20, null, { files }).run, [], 'one level stops at the loaded module');
-  assert.deepEqual(pickTests(['lib/other.mjs'], tests, read, 20, null, { graph: true, files }).run, [], 'a file the glob does not match picks nothing');
+  assert.deepEqual(pickTests(['lib/elsewhere.mjs'], tests, read, 20, null, { graph: true, files }).run, [], 'a file the glob does not match picks nothing');
 });
 
 test('ci-suite --changed BASE --max all: a change of a file only a folder-loaded module imports picks the loader\'s test (the PR job)', () => {
