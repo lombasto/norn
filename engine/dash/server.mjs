@@ -55,7 +55,7 @@ import { branchesFile, branchesView, prUrl, spawnRefresh, BRANCH_STATES } from '
 import { ctxView } from '../lib/ctxlimit.mjs';
 import { quietFlag, tickLockRule } from '../lib/tick.mjs';
 import { homeDir, realPath } from '../lib/config.mjs';
-import { executorExtra, capsOfRun } from '../lib/executors.mjs';
+import { executorExtra, capsOfRun, runHarness } from '../lib/executors.mjs';
 import { loadCatalogue, loadCatalogueA, coordinatorModels, isCoordinatorModel, LIVE_HARNESSES, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../lib/models.mjs';
 import { loginHolds, authFile } from '../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
@@ -787,7 +787,7 @@ export function createDashboard(o) {
   // /api/agents' time, a fifth of /api/lanes'. A found path is kept (a transcript never moves); a running run's miss is asked again at
   // most every 5 s, an ended run's never. txRun hands a run to those readers with the path as data.transcript, the field they read first.
   const txs = new Map();   // session id -> { file } | { at (the miss), final }
-  const txNeeds = r => r?.kind === 'run' && !!r.data?.session_id && !r.end?.transcript && !r.data.transcript && r.data.kind !== 'cli' && r.data.kind !== 'agy' && !String(r.data.executor ?? '').startsWith('codex');
+  const txNeeds = r => r?.kind === 'run' && !!r.data?.session_id && !r.end?.transcript && !r.data.transcript && !['cli', 'agy', 'codex'].includes(runHarness(r.data));
   const txFind = runs => Promise.all(runs.filter(txNeeds).map(async r => { const sid = r.data.session_id, c = txs.get(sid);
     if (c && (c.file || c.final || Date.now() - c.at < 5000)) return;
     const f = await findTranscriptA(projectsDir, sid); txs.set(sid, f ? { file: f } : { at: Date.now(), final: r.state !== 'running' }); }));
@@ -1157,7 +1157,7 @@ export function createDashboard(o) {
   const homeNamesOf = async () => { const cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null; if (!cfg) return {}; try { return JSON.parse(await readA(path.join(cfg.dir, 'home-names.json'), '{}')) || {}; } catch { return {}; } };
   async function statusStrip(ps) {
     const m = policyOf(ps[0]), live = ps.flatMap(p => runsOf(st(p)).filter(r => r.state === 'running').map(r => ({ ...r, project: p.name })));
-    const codexR = r => String(r.data.executor).startsWith('codex'), agyR = r => r.data.executor === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
+    const codexR = r => runHarness(r.data) === 'codex', agyR = r => runHarness(r.data) === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
     let needs = 0; for (const p of ps) needs += needsYou(await inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
@@ -1208,7 +1208,7 @@ export function createDashboard(o) {
     let needs = [], running = [], tree = [];
     for (const p of ps) { needs.push(...(await inbox(p)).filter(isNeed)); running.push(...rowsOf(p).filter(l => l.st.state === 'running')); tree.push(...await agents(p)); }
     const live = tree.filter(n => n.state === 'running');
-    const isCodex = n => String(n.executor).startsWith('codex'), isAgy = n => n.executor === 'agy', isClaude = n => !isCodex(n) && !isAgy(n) && (n.kind === 'worker' || n.kind === 'fake');
+    const isCodex = n => runHarness(n) === 'codex', isAgy = n => runHarness(n) === 'agy', isClaude = n => !isCodex(n) && !isAgy(n) && (n.kind === 'worker' || n.kind === 'fake');
     const codex = live.filter(isCodex).length, agy = live.filter(isAgy).length;
     // the Running table lists exactly the runs its header counts (VISUAL-B S1 bug 1): a counted run whose lane has no LANE record
     // (or whose lane row is not "running") gets a row from its agents-tree node; a LANE row keeps its fields
