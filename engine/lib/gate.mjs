@@ -20,6 +20,7 @@ import { loadMail, boxOf, stored, controllerMail, CHECKIN_TAKE_MIN } from './mai
 import { MACHINE_DEFAULTS } from './policy.mjs';
 import { findTranscript } from './harness/claude.mjs';
 import { unanswered, seenFresh } from './qthread.mjs';
+import { subFiles } from './agents.mjs';
 
 export const GATE_DEFAULTS = { checkin_gate: MACHINE_DEFAULTS.checkin_gate, checkin_max_quiet_min: MACHINE_DEFAULTS.checkin_max_quiet_min, checkin_quiet_max_min: MACHINE_DEFAULTS.checkin_quiet_max_min };
 export const gateFile = state => path.join(state, 'checkin-gate.json');
@@ -96,6 +97,8 @@ export function facts(recEvs, runEvs, { at, mult = 2, probes = [], dlvEvs = [], 
  * 94-101): a live run whose log, transcript and NOTES mtimes ALL stayed unchanged for `minutes` (project checkin.stall_idle_min)
  * is `idle:RUN-n`, a MAJOR wake once (the budget clock `stall:` cannot see a hung run inside its budget; it stays). Last progress
  * = the newest of the run's start and those mtimes (a missing file adds nothing); the files are stat'ed once per probe.
+ * The transcript = the main file AND its subagent files (agents.mjs subFiles): a run that waits on a foreground subagent writes
+ * nothing to its main transcript until the subagent ends (SUB1, DEC-b-305), so the subagents' writes are its progress.
  */
 export const STALL_IDLE_MIN = 30;
 export function idleProbe({ minutes = STALL_IDLE_MIN, projectsDir } = {}) {
@@ -103,8 +106,8 @@ export function idleProbe({ minutes = STALL_IDLE_MIN, projectsDir } = {}) {
   const mtime = f => { try { return f ? fs.statSync(f).mtimeMs : 0; } catch { return 0; } };
   const lastOf = r => {
     if (!last.has(r.id)) {
-      const d = r.data || {};
-      last.set(r.id, Math.max(Date.parse(r.created) || 0, mtime(d.log), mtime(d.notes), mtime(d.transcript || findTranscript(projectsDir, d.session_id))));
+      const d = r.data || {}, tr = d.transcript || findTranscript(projectsDir, d.session_id);
+      last.set(r.id, Math.max(Date.parse(r.created) || 0, mtime(d.log), mtime(d.notes), mtime(tr), ...(tr ? subFiles(tr).map(mtime) : [])));
     }
     return last.get(r.id);
   };
