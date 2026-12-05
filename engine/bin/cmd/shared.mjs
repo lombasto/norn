@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnOutside } from '../../lib/jobguard.mjs';
 import { spawn } from 'node:child_process';
 import { record, RecordError, loadState } from '../../lib/records.mjs';
-import { loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
+import { loadProject, loadMachine, metaRoot, fwd, pickProject, noProjectHint } from '../../lib/config.mjs';
 import { fillLogFile, RunRefused, RunError, normWt } from '../../lib/runs.mjs';
 import { projectStates } from '../../lib/runfacts.mjs';
 import { parseAfter, AfterError } from '../../lib/after.mjs';
@@ -18,6 +18,9 @@ import { priceBrief, priceLine } from '../../lib/readprice.mjs';
 import { normPath } from '../../lib/declinks.mjs';
 
 export const NORN_BIN = fileURLToPath(new URL('../norn.mjs', import.meta.url));
+
+// W9B: a COMMANDS entry of a command whose code reads its own name from argv[0] (run|stop, status|tick, setup|doctor ...)
+export const whole = (name, fn) => (a, e, o, r) => fn([name, ...a], e, o, r);
 
 export class Usage extends Error { constructor(msg, cmd) { super(msg); this.cmd = cmd; } }
 
@@ -38,30 +41,9 @@ export function warnViews(v, err) {
 
 export const readJsonFile = f => JSON.parse(fs.readFileSync(f, 'utf8'));
 
-// OOTB F-7: --project takes a project.json path or a registered NAME; none given (no --state / META_PROJECT / META_STATE either)
-// = the only registered project. -> the project.json path, or null
-export const registeredProjects = env => {
-  const root = metaRoot(env), mf = path.join(root, 'local', 'machine.json');
-  try { return fs.existsSync(mf) ? loadMachine(mf, { meta: root }).projects : []; } catch { return []; }   // a broken machine.json: paths only
-};
-
-export function pickProject(flags, env) {
-  // OOTB-R2 N-3: a file (a project.json) is a path; else a registered name wins over a same-named folder in the cwd
-  const isFile = v => { try { return fs.statSync(v).isFile(); } catch { return false; } };   // stat failed (missing path): treat v as a registered project name instead of a file path
-  const named = v => (isFile(v) ? v : registeredProjects(env).find(p => p.name === v)?.config ?? v);
-  if (flags.project) return named(flags.project);
-  if (flags.state) return null;
-  if (env.META_PROJECT) return named(env.META_PROJECT);
-  if (env.META_STATE) return null;
-  const reg = registeredProjects(env);
-  return reg.length === 1 ? reg[0].config : null;
-}
-
 // hand-landing G3: verbs that need a project (deliverables, mergeq) take --project / META_PROJECT as a name or a path, as rec does;
 // unlike where() none named is no project (never the only registered one: --state alone stays an error there)
 export const namedProject = (flags, env) => (flags.project || env.META_PROJECT ? pickProject({ project: flags.project || env.META_PROJECT }, env) : null);
-
-export const noProjectHint = env => { const n = registeredProjects(env).map(p => p.name); return n.length ? ` (registered: ${n.join(', ')})` : ' (none registered: norn project new --root <repo>)'; };
 
 // test-diet S1: `norn tests run` inside a run with no --project / --state: the run's own state and project (its spec's ctx_from, whose
 // policy.tests applies) - a worker on a machine with several projects registered names neither, and must not need to

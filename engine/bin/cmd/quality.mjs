@@ -4,7 +4,7 @@ import path from 'node:path';
 import { record, loadState, RecordError, RUN_ID_RE } from '../../lib/records.mjs';
 import { NID } from '../../lib/nid.mjs';
 import { storedFindings } from '../../lib/advisory.mjs';
-import { ConfigError, loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
+import { ConfigError, loadProject, loadMachine, metaRoot, fwd, pickProject } from '../../lib/config.mjs';
 import { measuredStanding, instructionsView, formatInstructions, formatSuggest, paragraphs, applySuggestion, discover } from '../../lib/instructions.mjs';
 import { auditScope, auditPrompt, auditStamp, writeStamp, auditsDir, auditsView, AUDIT_MODEL, AUDIT_EFFORT } from '../../lib/audit.mjs';
 import { FIX_LANE, fixBatch, fixPlan, fixerBrief, fixerPrompt, fixerDir, findingsFile, readRunBrief, fixerSigs, sigsFile } from '../../lib/fixer.mjs';
@@ -27,7 +27,7 @@ import { stageSizes, verdict, sizingThresholds } from '../../lib/sizing.mjs';
 import { usageWeek, formatUsageWeek, fileLine } from '../../lib/usageweek.mjs';
 import { speedReport, formatSpeed } from '../../lib/speed.mjs';
 import { fail } from '../../lib/clierr.mjs';
-import { shapeUsage, readJsonFile, pickProject, where, machineOf, projectsDirOf, cvOf, readPrice, handoffOf } from './shared.mjs';
+import { shapeUsage, readJsonFile, where, machineOf, projectsDirOf, cvOf, readPrice, handoffOf } from './shared.mjs';
 import { runSpec } from './run.mjs';
 
 // ---------- META-INSTRUCTIONS R1: norn instructions - every file that steers the agents, its load, ~tokens, cost today, hints ----------
@@ -596,3 +596,20 @@ export function cvCmd(argv, env, out, err) {
     throw e;
   }
 }
+
+// W9B (PLAN-W9 3.3): the commands of this module. norn.mjs loads the folder and merges every module's table, so a new command is one
+// entry here and no line of norn.mjs
+export const COMMANDS = {
+  instructions: { run: instructionsCmd, usage: INS_USAGE, help: [['Plan and land work', 100, 'norn instructions                every file that steers the agents: load, ~tokens, cost today, hints, the measured standing context\n                                   (turn 1 and start-up: turn 1 + the role\'s mandatory reads; called but dropped: what a profile drops that runs called)\n                                   (suggest: ranked tightening candidates; confirm <file>#<anchor>: "still true"; apply <S-id>: the owner\'s tap)']] },
+  critique: { run: critiqueCmd },
+  audit: { run: auditCmd, usage: AUDIT_USAGE },
+  fix: { run: fixCmd },
+  usage: { run: usageCmd, usage: USAGE_USAGE, help: [['Plan and land work', 110, 'norn usage                        where the week\'s tokens went: per lane + stage, top 5 spenders (--sources: what fills the contexts, the files read most)']] },
+  tokens: { run: tokensCmd, help: [['Plan and land work', 120, 'norn tokens check                 the token counter\'s error per model against the runs\' own counts; whether its weights hold']] },
+  speed: { run: speedCmd, help: [['Plan and land work', 140, 'norn speed                        worker speed: tok/s, model / tools / tests / idle per ended run, by workers running (the cap\'s data)']] },
+  guard: { run: guardCmd, usage: GUARD_USAGE, help: [['Plan and land work', 130, 'norn guard                        the usage guard: live runs vs their peers, open alarms (watch / rule / sources)']] },
+  models: { run: modelsCmd, usage: MODELS_USAGE, help: [['Machine', 50, 'norn models                      the models each harness offers this login, live (refresh: ask the CLIs now)']] },
+  context: { run: contextCmd, help: [['Machine', 60, 'norn context probe               what each launch switch takes off turn 1 on this Claude Code version (21 Haiku launches)']] },
+  size: { run: sizeCmd, usage: SIZE_USAGE, help: [['Plan and land work', 150, 'norn size                         the sessions of a lane stage: floor, first edit, peak against the marks they ran under, a verdict']] },
+  cv: { run: cvCmd, usage: CV_USAGE, help: [['Plan and land work', 200, 'norn cv                          per-executor / model track record']] },
+};

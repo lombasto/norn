@@ -15,7 +15,7 @@ const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engi
 const tmp = () => mkTmp('meta-cli-');
 const run = (state, role, ...args) => {
   const env = { ...process.env, META_STATE: state, META_ROLE: role };
-  delete env.META_RUN_ID; delete env.META_PROJECT;   // a run's META_PROJECT would win over META_STATE (norn.mjs:734)
+  delete env.META_RUN_ID; delete env.META_PROJECT;   // a run's META_PROJECT would win over META_STATE (config.mjs pickProject)
   const r = spawnSync(process.execPath, [META, ...args], { env, encoding: 'utf8' });
   return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
 };

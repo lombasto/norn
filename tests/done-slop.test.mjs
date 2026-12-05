@@ -13,7 +13,7 @@ import { slopResumes } from '../engine/lib/slop/daily.mjs';
 import { record } from '../engine/lib/records.mjs';
 import { slopChecks, slopHolds } from '../engine/lib/slop/host.mjs';
 import { binOf, sourceHash, CODE_STORE_SCHEMA } from '../engine/lib/rustbin.mjs';
-import { doneSlop } from '../engine/bin/norn.mjs';
+import { doneSlop } from '../engine/bin/cmd/run.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { noToolRules } from './helpers/slop.mjs';
 
