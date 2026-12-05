@@ -177,3 +177,14 @@ test('dueDeferrals: a deferral whose cited record is done or dropped is due; one
   const due = dueDeferrals(repo, 'main', loadRules().find(r => r.id === 'K22'), id => states[id] ?? null);
   assert.deepEqual(due.map(d => [d.file, d.line, d.ids]), [['src/a.mjs', 1, ['RM-12 is done']]]);
 });
+
+// W9B: a norn command is a key of a cmd module's COMMANDS at that side (the registry norn.mjs loads), not a quoted word of norn.mjs
+test('R2 reads the norn commands from the COMMANDS of engine/bin/cmd/*.mjs at each side; a quoted word in norn.mjs is no command', () => {
+  const r2 = loadRules().filter(r => r.id === 'R2'), cmd = keys => `const f = () => 0;\nexport const COMMANDS = {\n${keys.map(k => `  ${k}: { run: f },`).join('\n')}\n};\n`;
+  const bin = "// loads: engine/bin/cmd/*.mjs\nconst H = ['zap'];\n";
+  const base = { 'engine/bin/norn.mjs': bin, 'engine/bin/cmd/a.mjs': cmd(['run', "'merge-land'"]), 'docs/guide.md': '# Guide\n' };
+  const head = { 'engine/bin/cmd/b.mjs': cmd(['hello']), 'docs/guide.md': '# Guide\n\nRun `norn run`, `norn merge-land`, `norn hello`, `norn help`, `norn zap`.\n' };
+  const r = slopCheck({ repo: repoOf(base, head), base: 'main', head: 'HEAD', rules: r2 });
+  assert.deepEqual(r.ran, ['R2']);
+  assert.deepEqual(r.findings.filter(f => f.new).map(f => [f.file, f.snippet]), [['docs/guide.md', 'norn zap']]);
+});
