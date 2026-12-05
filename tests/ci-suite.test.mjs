@@ -329,7 +329,7 @@ test('ci-suite --changed BASE --max all: every importer runs and no "left" line;
 const FXL = path.join(REPO, 'tests', 'fixtures', 'ci-suite-loads');
 const tree = (root, rel = '') => fs.readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap(e => e.isDirectory() ? tree(root, `${rel}${e.name}/`) : [`${rel}${e.name}`]);
 test('// loads: a change of a folder-loaded module picks the test that imports its loader, at one level and through the graph; a change of what it imports, through the graph', () => {
-  const read = f => { try { return fs.readFileSync(path.join(FXL, f), 'utf8'); } catch { return null; } }, files = () => tree(FXL), tests = ['tests/other.test.mjs', 'tests/uses.test.mjs'];
+  const read = f => { try { return fs.readFileSync(path.join(FXL, f), 'utf8'); } catch { return null; /* gone (lib/parts/gone.mjs): pickTests reads it as a module with no imports */ } }, files = () => tree(FXL), tests = ['tests/other.test.mjs', 'tests/uses.test.mjs'];
   assert.deepEqual(importsOf('lib/loader.mjs', read('lib/loader.mjs'), files).sort(), ['lib/parts/_draft.mjs', 'lib/parts/a.mjs', 'lib/parts/b.mjs']);
   assert.deepEqual(importsOf('lib/loader.mjs', read('lib/loader.mjs')), [], 'no listing given: nothing to match');
   for (const opt of [{}, { graph: true }]) assert.deepEqual(pickTests(['lib/parts/a.mjs'], tests, read, 20, null, { ...opt, files }), { run: ['tests/uses.test.mjs'], left: [] }, JSON.stringify(opt));
