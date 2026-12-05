@@ -254,3 +254,16 @@ test('waitDevToolsPort: ERROR lines (crashpad noise every Linux runner prints) a
   assert.equal(await waitDevToolsPort({ browser, profile, child }), 4321);
   await gone;
 });
+
+// RM-a-110: Edge's Windows launcher hands off and exits 0, so an exit 0 is not a failure and the wait goes on to its limit - the error
+// then says the process exited 0 (a launcher whose browser never came up), never "no exit"
+test('waitDevToolsPort: a child that exits 0 at once and writes no port - fails at the limit naming exit 0, not "no exit"', async () => {
+  const profile = mkTmp('meta-shot-');
+  const browser = { kind: 'edge', exe: process.execPath, prefix: ['-e', 'process.exit(0)', '--'] };
+  const child = launchBrowser({ browser, profile, size: [800, 600], platform: process.platform });
+  await assert.rejects(waitDevToolsPort({ browser, profile, child, ms: 1500 }), e => {
+    assert.match(e.message, /^no DevTools port/);
+    assert.match(e.message, /\(exit 0, no port in 2 s\)/);
+    return true;
+  });
+});
