@@ -70,14 +70,14 @@ test('item 1: a stage queued again with no --model / --effort / --agent takes th
 test('item 1: a withdrawn queued run counts; given flags win (each part), and a --class takes its routing row, not the earlier run', () => {
   const d = sandbox();
   const first = d.id(d.queue(['--lane', 'v3d', '--stage', 'S4', '--model', 'm-fable', '--effort', 'high']).out);
-  assert.equal(d.norn(['stop', first, '--as', 'controller', '--why', 'DEC-73']).code, 0);
+  assert.equal(d.norn(['stop', first, '--as', 'controller', '--intent', 'withdrawn', '--why', 'DEC-73']).code, 0);
   const again = d.queue(['--lane', 'v3d', '--stage', 'S4']), a = d.data(d.id(again.out));
   assert.equal(a.model, 'm-fable'); assert.equal(a.effort, 'high'); assert.equal(a.model_from, first);
-  assert.equal(d.norn(['stop', d.id(again.out), '--as', 'controller', '--why', 'x']).code, 0);
+  assert.equal(d.norn(['stop', d.id(again.out), '--as', 'controller', '--intent', 'withdrawn', '--why', 'x']).code, 0);
   const given = d.queue(['--lane', 'v3d', '--stage', 'S4', '--model', 'm-new']), g = d.data(d.id(given.out));
   assert.equal(g.model, 'm-new', 'the flag wins'); assert.equal(g.effort, 'high', 'the part not given still comes from the earlier run');
   assert.match(given.out, new RegExp(`model: m-new high given \\(S4's earlier ${d.id(again.out)} ran m-fable high\\)`), 'a given model that differs from the stage\'s says so');
-  assert.equal(d.norn(['stop', d.id(given.out), '--as', 'controller', '--why', 'x']).code, 0);
+  assert.equal(d.norn(['stop', d.id(given.out), '--as', 'controller', '--intent', 'withdrawn', '--why', 'x']).code, 0);
   const cls = d.data(d.id(d.queue(['--lane', 'v3d', '--stage', 'S4', '--class', 'review']).out));
   assert.equal(cls.model_from, undefined, '--class names its own choice');
   assert.notEqual(cls.model, 'm-new');

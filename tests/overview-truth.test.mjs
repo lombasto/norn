@@ -82,14 +82,17 @@ test('run counts: queue bookkeeping apart, a hand-off chain is one piece of work
   assert.equal(withdrawClass({ history: [{ ev: 'withdraw', data: { why: 'mergeq lands DLV-3 mechanically' } }] }), 'landed another way');
 });
 
-test('every run withdraw records its why: a bare withdraw is refused; norn stop with no --why names the caller and the command', () => {
+test('every run withdraw records its why: a bare withdraw is refused; a stop with no intent is refused; a withdrawn stop with no --why records the intent in words', () => {
   const state = mkTmp('ot-wd-');
   const q = () => record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { lane: 'a', kind: 'fake', executor: 'fake', brief: 'b', worktree: 'w' } }, { views: false });
   const a = q(), b = q();
   assert.throws(() => record(state, { kind: 'run', ev: 'withdraw', id: a.id, by: 'owner', data: {} }, { views: false }), /why/);
-  stopRun({ state, locksDir: mkTmp('ot-locks-'), run: b.id, by: 'owner' });
+  const locksDir = mkTmp('ot-locks-');
+  assert.throws(() => stopRun({ state, locksDir, run: b.id, by: 'owner' }), /a stop says what is meant by it/);
+  assert.equal(loadState(state).items[b.id].state, 'queued', 'the refused stop left the run queued');
+  stopRun({ state, locksDir, run: b.id, by: 'owner', intent: { kind: 'withdrawn' } });
   const it = loadState(state).items[b.id];
-  assert.equal(it.state, 'withdrawn'); assert.equal(it.withdraw.why, `no reason given: owner ran norn stop ${b.id}`);
+  assert.equal(it.state, 'withdrawn'); assert.equal(it.withdraw.why, 'withdrawn for good'); assert.deepEqual(it.withdraw.intent, { kind: 'withdrawn' });
 });
 
 // ---------- (1) a landed deliverable withdraws only the questions it makes moot ----------

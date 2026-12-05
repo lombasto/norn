@@ -63,7 +63,7 @@ a second machine.
 | `norn dash` | the dashboard (`--background`: detached, no window; `restart`) |
 | `norn lane new <name> --task "<what to do>"` | a new lane: its worktree, branch and first brief |
 | `norn run --executor <name> --lane L --brief F` | start an agent in a lane (`--queue` / `--after` to queue it) |
-| `norn runs`, `norn stop RUN-n` | list the runs; stop one (a queued run is withdrawn) |
+| `norn runs`, `norn stop RUN-n --intent "<what is meant>"` | list the runs; stop one, saying what is meant (`withdrawn`, `paused-until ...`, `blocked-on ...`, `superseded-by RUN-m`, `discarded-by DEC-n`); a queued run is withdrawn |
 | `norn plan` | what starts next and when, what lands next, the usage forecast |
 | `norn tick` | one check-in now |
 | `norn pause`, `norn resume` | pause check-ins, the queue or everything, or one run (it hands off); resume it, or `--all` to release the pause |

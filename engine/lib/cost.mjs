@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { usageUsd } from './livecost.mjs';
+import { runHarness } from './executors.mjs';
 
 // Price ratios to one cache read (cache read 0.1x base input, 5-min cache write 1.25x, 1-h cache write 2x, output 5x input), the same for
 // every model: the relative token-type weights the class cost (classcost.mjs) and the replay test (outreplay.mjs) rank by. No %-of-week
@@ -71,33 +72,40 @@ export function usageOfRun(r, o = {}) {
   if (!live && memo) memo.set(mk, v);
   return v;
 }
-function measure(r, o, live) {
-  const d = r.data || {}, end = r.end || {}, exe = d.executor || '', cache = o.cache || new Map(), st = o.stats || {};
-  if (exe.startsWith('codex')) {
-    const fin = end.tokens ?? end.usage?.tokens;
-    if (!live && Number.isFinite(fin)) return { family: 'codex', src: 'end', tokens: null, total: fin };
-    const b = d.log ? parseCodexLog(readText(d.log)) : {};
-    const ro = findRollout(o.codexDir, end.codex_session ?? b.session_id), ci = ro ? codexInfo(ro, cache) : null;
-    if (ci && ci.total !== null) return { family: 'codex', src: live ? 'live' : 'transcript', tokens: null, total: ci.total };
-    return Number.isFinite(b.tokens) ? { family: 'codex', src: 'end', tokens: null, total: b.tokens } : NONE('codex');
-  }
-  if (d.kind === 'agy' || exe === 'agy') {
-    const u = end.usage;
-    const fin = end.tokens ?? (u ? ['input_tokens', 'output_tokens', 'cache_read_tokens', 'thinking_tokens'].reduce((a, k) => a + (Number(u[k]) || 0), 0) : null);
-    if (!live && Number.isFinite(fin) && fin > 0) return { family: 'agy', src: 'end', tokens: null, total: fin };
-    const ai = d.final ? agyInfo(d.final, cache) : null;
-    if (ai && ai.total !== null) return { family: 'agy', src: live ? 'live' : 'transcript', tokens: null, total: ai.total };
-    return Number.isFinite(fin) ? { family: 'agy', src: 'end', tokens: null, total: fin } : NONE('agy');
-  }
-  if (exe === 'grok') return NONE('grok');
-  const family = d.kind === 'provider' ? 'provider' : 'claude';
+function measureCodex(d, end, o, cache, live) {
+  const fin = end.tokens ?? end.usage?.tokens;
+  if (!live && Number.isFinite(fin)) return { family: 'codex', src: 'end', tokens: null, total: fin };
+  const b = d.log ? parseCodexLog(readText(d.log)) : {};
+  const ro = findRollout(o.codexDir, end.codex_session ?? b.session_id), ci = ro ? codexInfo(ro, cache) : null;
+  if (ci && ci.total !== null) return { family: 'codex', src: live ? 'live' : 'transcript', tokens: null, total: ci.total };
+  return Number.isFinite(b.tokens) ? { family: 'codex', src: 'end', tokens: null, total: b.tokens } : NONE('codex');
+}
+
+function measureAgy(d, end, cache, live) {
+  const u = end.usage;
+  const fin = end.tokens ?? (u ? ['input_tokens', 'output_tokens', 'cache_read_tokens', 'thinking_tokens'].reduce((a, k) => a + (Number(u[k]) || 0), 0) : null);
+  if (!live && Number.isFinite(fin) && fin > 0) return { family: 'agy', src: 'end', tokens: null, total: fin };
+  const ai = d.final ? agyInfo(d.final, cache) : null;
+  if (ai && ai.total !== null) return { family: 'agy', src: live ? 'live' : 'transcript', tokens: null, total: ai.total };
+  return Number.isFinite(fin) ? { family: 'agy', src: 'end', tokens: null, total: fin } : NONE('agy');
+}
+
+function measureClaude(r, d, end, o, cache, live) {
+  const family = d.kind === 'provider' ? 'provider' : 'claude', st = o.stats || {};
   // the end record keeps the CLI's summed usage and the model the run resolved to: priced at that model (its subagents' tokens too)
   if (!live && end.usage && 'cache_read_input_tokens' in end.usage) { const t = fromUsage(end.usage, end.model ?? d.model, { aggregate: true }); return { family, src: 'end', tokens: t, total: sum4(t) }; }
-  const file = runTranscript(r, o);
-  const tu = file ? transcriptUsage(file, cache) : null;
+  const file = runTranscript(r, o), tu = file ? transcriptUsage(file, cache) : null;
   if (!tu) return NONE(family);
   st.bytesRead = (st.bytesRead || 0) + tu.bytesRead;
   return { family, src: live ? 'live' : 'transcript', tokens: tu.tokens, total: sum4(tu.tokens) };
+}
+
+function measure(r, o, live) {
+  const d = r.data || {}, end = r.end || {}, cache = o.cache || new Map(), fam = runHarness(d);
+  if (fam === 'codex') return measureCodex(d, end, o, cache, live);
+  if (fam === 'agy') return measureAgy(d, end, cache, live);
+  if (d.executor === 'grok') return NONE('grok');
+  return measureClaude(r, d, end, o, cache, live);
 }
 
 const DAY = 86400000, WEEK = 7 * DAY;

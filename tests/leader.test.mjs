@@ -81,6 +81,7 @@ test('the old leader fences its MERGE run: unconfirmed past fence_s (offline), a
   assert.deepEqual([off.leader, off.fenced], [false, [r1]]);
   assert.equal(g.a.item(r1).state, 'lost');
   assert.match(g.a.item(r1).history.find(h => h.ev === 'lost').data.why, /^fenced: merge leader claim not confirmed for 3001 s/);
+  assert.deepEqual(g.a.item(r1).history.find(h => h.ev === 'lost').data.intent, { kind: 'withdrawn' }, 'a MERGE stopped with the merge leader is withdrawn for good: the home that leads lands the lane (lane-state S4b)');
   assert.deepEqual(g.a.killed, [434343, 424242]);
   assert.throws(() => g.a.door(T0 + 3002 * S), /MERGE: merge leader claim not confirmed for 3002 s \(fenced\)/);
   // b takes the stale leader over; a wakes with network, starts a MERGE meanwhile, and its renew finds the claim gone

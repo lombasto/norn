@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { discover, matches, instructionsView, sessionsOn, harnessRows } from '../engine/lib/instructions.mjs';
 import { staticChecks, CHECKS, memoryDir } from '../engine/lib/instrchecks.mjs';
-import { memoryOf, MEMORY_DEFAULT, memoryEnv } from '../engine/lib/launchpolicy.mjs';
+import { memoryOf, MEMORY_DEFAULT, memoryEnv, launchParts } from '../engine/lib/launchpolicy.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
 import { record } from '../engine/lib/records.mjs';
@@ -81,14 +81,21 @@ test('memory off per role: default per REPORT 5.5, a policy key overrides; a wor
   assert.equal(memoryOf({}, 'worker'), 'off');
   assert.equal(memoryOf({ launch: { memory: { worker: 'on' } } }, 'worker'), 'on');
   assert.equal(memoryOf({}, 'checkin'), 'on');
-  assert.deepEqual(memoryEnv({ A: '1' }, 'off'), { A: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' });
-  assert.deepEqual(memoryEnv({ A: '1' }, 'on'), { A: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: null }, 'on clears a switch inherited from the launching process');
+  assert.equal(memoryEnv({ A: '1' }, 'off').CLAUDE_CODE_DISABLE_AUTO_MEMORY, '1');
+  assert.equal(memoryEnv({ A: '1' }, 'on').CLAUDE_CODE_DISABLE_AUTO_MEMORY, null, 'on clears a switch inherited from the launching process');
+  assert.equal(memoryEnv({ A: '1' }, 'on').A, '1');
   const sp = { class: 'session', families: ['claude'], memory: true };
   assert.equal(matches(sp, { kind: 'worker', family: 'claude', executor: 'claude', memory: false }), false);
   assert.equal(matches(sp, { kind: 'checkin', family: 'claude', executor: 'claude', memory: true }), true);
   const { p, state } = fx({ claudeOnly: true });
   record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', memory: 'off' } });
   assert.equal(sessionsOn(state, p)[0].memory, false);
+});
+
+// MAIL-a-680: the headless CLI stopped a run's background subagent 10 min after its last turn and the run ended with no result
+test('the launch env waits on a background subagent with no ceiling, for every role (worker, merge, check-in: memoryEnv)', () => {
+  for (const mem of ['on', 'off']) assert.equal(memoryEnv({ A: '1' }, mem).CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS, '0', mem);
+  for (const lane of ['feat-x', 'merge-x']) assert.equal(launchParts({ project: {}, executor: 'claude', lane }).env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS, '0', lane);
 });
 
 test('memory checks 1-6: limit, encoding, long entries, pointers + names, frontmatter, a rule restated from a repo file', () => {

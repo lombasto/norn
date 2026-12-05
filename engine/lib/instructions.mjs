@@ -326,6 +326,7 @@ export const HINT_FIX = {
 export function knownCommands() {
   const src = readText(path.join(ENGINE, 'bin', 'norn.mjs')) || '';
   const set = new Set([...src.matchAll(/^ {2}(?:norn|meta) ([a-z][a-z-]*)\s/gm)].map(m => m[1]));
+  for (const m of src.matchAll(/^ {2}(?:'([a-z-]+)'|([a-z][a-z-]*)):\s*\(/gm)) set.add(m[1] || m[2]);
   for (const m of src.matchAll(/argv\[0\] === '([a-z-]+)'/g)) set.add(m[1]);
   for (const m of src.matchAll(/\[((?:'[a-z-]+',?\s*)+)\]\.includes\(argv\[0\]\)/g)) for (const n of m[1].matchAll(/'([a-z-]+)'/g)) set.add(n[1]);
   return set;

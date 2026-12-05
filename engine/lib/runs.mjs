@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runSteps, runStepsAsync } from './steps.mjs';
+import { NID } from './nid.mjs';
 import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, PRIORITIES, idNum } from './records.mjs';
 import { busyRefusal, BUSY_EXIT } from './checkinguards.mjs';
 import { BUILTIN, isApi, capDefault, capsOfRun, executorInfo, providerEnv } from './executors.mjs';
@@ -914,102 +915,80 @@ function collideTerm(spec, q, cache, now, order) {
   return j && { held: j.held.length ? j.held : null, j };
 }
 
-export function startRun(o) {
-  if (!o.fromQueue) heldRefusal(o.state, o.lane, o.caller);
-  const caller = o.caller;
-  o = limitFallback(mergeSpec(withFloor(landingPriority(checkPriority(noCaller(o))))), { now: o.now });
-  // lane-collide S1b: a resume of a run whose prompt the door built drops it, so the resume's own prompt is built again
-  if (o.resumeOf && o.collide_prompt) { const { collide_prompt: cp, promptText: pt, ...r } = o; o = pt === cp ? r : { ...r, promptText: pt }; }
-  duplicateCheck(o);
-  busyDoor({ ...o, caller });
-  if (o.after?.length && !o.fromQueue) {   // NORN-WATCH S4: a run with `after:` conditions always queues; fillPass starts it once all are met
-    const { queue: _q, ...rest } = o;
-    return { ...queueRun(rest), queued: true, why: 'waits for its after: conditions' };
-  }
-  // RM-37: while a pause holds starts (Hold the queue / Pause everything) new work and hand-off resumes wait queued, never refused;
-  // a resume (a continuation) goes ahead of new work, merges first (pausemode.mjs heldPriority). A check-in and a helper are not held here.
-  if (!o.fromQueue && o.kind !== 'checkin' && o.role !== 'helper') {
-    const ph = readPause(o.paused);
-    if (holdsStarts(ph)) { const { queue: _q, ...rest } = o; return { ...queueRun(o.resumeOf ? { ...rest, priority: heldPriority(rest) } : rest), queued: true, why: `held: ${ph.label} (${ph.file})` }; }
-  }
-  if (o.queue) {   // META-GT12: a full cap queues the run instead of refusing it (a held worktree still refuses: exit 3)
-    const { queue: _q, ...rest } = o;
-    // a rebase MERGE whose lane worktree is held waits queued; the fill starts it when the lock frees
-    const mh = heldTrees(rest, rest.staleMs ?? STALE_MS).find(h => !h.own);
-    if (mh) return { ...queueRun(rest), queued: true, why: heldWords(mh) };
-    const sf = slotsFull(rest, rest.staleMs ?? STALE_MS);   // GAP-6: every merge slot of the repo taken: it waits queued
-    if (sf) return { ...queueRun(rest), queued: true, why: sf };
-    const dw = dwarfWait(rest, rest.staleMs ?? STALE_MS);   // DWARVES 1.3 rule 1: the lane's pinned dwarf is busy
-    if (dw) return { ...queueRun(rest), queued: true, why: dw };
-    { const a = queuedAhead(rest); if (a.length) return { ...queueRun(rest), queued: true, why: aheadWords(a) }; }   // fair-slots item 4
-    // META-GTP-DAG piece 0 (norn RUN-36 started at RATE_OK=0): the immediate start obeys the fill's usage guard; refused = queued
-    const refused = limitRefusal(rest.state, rest, { now: rest.now }) || (onAccount(infoOf(rest)) ? usageRefusal(rest, rest.state) : null) || authGate(rest) || resourceGate(rest, rest.resources || sampleResources, inMergeSlot(rest, rest.staleMs ?? STALE_MS));   // + piece 5, META-AUTH
-    if (refused) return { ...queueRun(rest), queued: true, why: refused };
-    try { return startRun(rest); } catch (e) { if (!(e instanceof RunRefused) || e.code !== 4) throw e; return { ...queueRun(rest), queued: true, why: e.message }; }
-  }
-  // META-LIMIT-GATE: an executor out of quota dies in seconds (RUN-562) - refused like a full cap (exit 4), naming its reset and an open
-  // executor; a queued run was gated by the fill's walk (its clock), so a fill start is not checked twice
-  if (!o.fromQueue) { const lr = limitRefusal(o.state, o, { now: o.now }); if (lr) throw new RunRefused(lr, 4); }
-  if (!o.fromQueue) { const a = queuedAhead(o); if (a.length) throw new RunRefused(`${aheadWords(a)} (norn run --queue joins the queue)`, 4); }   // fair-slots item 4
-  if (!o.fromQueue && o.kind !== 'checkin' && o.role !== 'helper') {   // META-AUTH: while the login is down a launch dies in 0.1 s - it waits queued
+function queueImmediate(o) {
+  const { queue: _q, ...rest } = o, staleMs = rest.staleMs ?? STALE_MS;
+  const mh = heldTrees(rest, staleMs).find(h => !h.own);
+  if (mh) return { ...queueRun(rest), queued: true, why: heldWords(mh) };
+  const sf = slotsFull(rest, staleMs);
+  if (sf) return { ...queueRun(rest), queued: true, why: sf };
+  const dw = dwarfWait(rest, staleMs);
+  if (dw) return { ...queueRun(rest), queued: true, why: dw };
+  const ahead = queuedAhead(rest);
+  if (ahead.length) return { ...queueRun(rest), queued: true, why: aheadWords(ahead) };
+  const refused = limitRefusal(rest.state, rest, { now: rest.now }) || (onAccount(infoOf(rest)) ? usageRefusal(rest, rest.state) : null) || authGate(rest) || resourceGate(rest, rest.resources || sampleResources, inMergeSlot(rest, staleMs));
+  if (refused) return { ...queueRun(rest), queued: true, why: refused };
+  try { return startRun(rest); } catch (e) { if (!(e instanceof RunRefused) || e.code !== 4) throw e; return { ...queueRun(rest), queued: true, why: e.message }; }
+}
+
+function gateDirectStart(o) {
+  if (o.fromQueue) return null;
+  const lr = limitRefusal(o.state, o, { now: o.now });
+  if (lr) throw new RunRefused(lr, 4);
+  const ahead = queuedAhead(o);
+  if (ahead.length) throw new RunRefused(`${aheadWords(ahead)} (norn run --queue joins the queue)`, 4);
+  if (o.kind !== 'checkin' && o.role !== 'helper') {
     const a = authGate(o);
     if (a) return { ...queueRun(o), queued: true, why: a };
   }
-  const info = launchable(o);
-  const staleMs = o.staleMs ?? STALE_MS, hbMs = o.hbMs ?? HB_MS;
-  sweepLost(o.state, { staleMs, by: 'launcher' });
-  const mr = mergeStageRefusal(o, staleMs);
-  if (mr) throw new RunRefused(mr, 3);
-  // lane-collide S1b: the collision door, beside the claim (a held direct start waits queued; a fill's start that is held stays queued)
+  return null;
+}
+
+function applyCollideAndClaim(o) {
   const col = collideDoor(o);
   if (col?.held) {
     const q = queueRun(o), n = noteCollideHeld(o.state, q.run, col.j, { door: 'run' });
-    return { ...q, queued: true, why: n.why, collide: col.held.flatMap(h => hitLines(h, col.j.me)) };
+    return { queued: { ...q, queued: true, why: n.why, collide: col.held.flatMap(h => hitLines(h, col.j.me)) } };
   }
   if (col?.promptText) o = { ...o, promptText: col.promptText, collide_prompt: col.promptText };
-  // lane-collide S2b: a lane another was folded into tells its worker to read FOLDED-<lane>.md (and merge its branch) until a run here ends DONE
-  { const fl = collideExempt(o) ? [] : foldLines(o.state, o.lane); if (fl.length && (!o.promptText || o.promptText === o.collide_prompt)) { const pt = `${o.promptText ?? runPrompt(o)}\n\n${fl.join('\n')}`; o = { ...o, promptText: pt, collide_prompt: pt }; } }
-  let claim;   // RM-46 S2b: the work claim, last before the worktree lock; a direct dispatch it holds waits queued, a fill's stays queued
-  try { claim = claimDoor(o); } catch (e) {
+  const fl = collideExempt(o) ? [] : foldLines(o.state, o.lane);
+  if (fl.length && (!o.promptText || o.promptText === o.collide_prompt)) {
+    const pt = `${o.promptText ?? runPrompt(o)}\n\n${fl.join('\n')}`;
+    o = { ...o, promptText: pt, collide_prompt: pt };
+  }
+  try { return { o, col, claim: claimDoor(o) }; } catch (e) {
     if (!(e instanceof ClaimHeld) || o.fromQueue) throw e;
     const q = queueRun(o);
     noteClaimHold(o.state, q.run, e);
-    return { ...q, queued: true, why: e.message };
+    return { queued: { ...q, queued: true, why: e.message } };
   }
-  if (o.lock === false && o.kind !== 'checkin') helperLockCheck(o);
+}
+
+function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
   let lock = o.lock === false ? { file: null, files: [], refresh() {}, release() {} } : acquireTrees(o.locksDir, writeTrees(o), { run: 'pending', staleMs });
   try {
-    if (isMergeWtSpec(o) && o.lock !== false) lock = handleOf([...lock.hs, acquireSlot(o, { run: 'pending', staleMs })]);   // GAP-6: one merge slot of the repo
+    if (isMergeWtSpec(o) && o.lock !== false) lock = handleOf([...lock.hs, acquireSlot(o, { run: 'pending', staleMs })]);
     capCheck(o, staleMs);
     if (!o.fromQueue) shareCheck(o, staleMs);
-    if (isMergeWtSpec(o)) prepareMergeWt(o);   // GAP-6: its own merge worktree (kept on a resume), the leftovers swept
-    const base = path.join(o.state, 'logs', `${o.lane}-${stamp()}-${crypto.randomBytes(3).toString('hex')}`);
-    const log = base + '.log', final = base + (info.harness === 'agy' ? '.jsonl' : info.harness === 'codex' ? '.md' : '.json');
-    // META-GTP-MAIL piece 3: a nudge resumes the SAME session (claude --resume <sid> keeps its id unless --fork-session)
-    const session_id = o.resumeSid || (info.harness === 'claude' || info.harness === 'fake' ? crypto.randomUUID() : null);
+    if (isMergeWtSpec(o)) prepareMergeWt(o);
+    const ad = adapterFor(info.harness), base = path.join(o.state, 'logs', `${o.lane}-${stamp()}-${crypto.randomBytes(3).toString('hex')}`);
+    const log = base + '.log', final = base + ad.finalExt;
+    const session_id = o.resumeSid || (ad.needsSessionId ? crypto.randomUUID() : null);
     const resumes = o.resumes || 0;
-    const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];   // META-DOD 1: policy.dod.ready warn
-    // WORK-SIZING S1: the context marks the run starts under, on its record (enforcement still reads the live policy: ctxlimit.mjs)
-    const ctx_marks = info.harness === 'claude' || info.harness === 'fake' || info.harness === 'agy' ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
+    const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];
+    const ctx_marks = ad.hasCtxMarks ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
     const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
     const run = ev.id;
     lock.refresh({ run });
     fs.mkdirSync(path.join(o.state, 'hb'), { recursive: true });
     fs.mkdirSync(path.join(o.state, 'logs'), { recursive: true });
     writeAtomic(hbPath(o.state, run), { run, pid: null, supervisor_pid: null, ts: new Date().toISOString() });
-    const { atFill: _af, ...ro } = o;   // META-QUEUE-SPEC R1: at_fill belongs to this start record only (a resume of the spec is no fill)
-    const spec = { ...ro, run, log, final, session_id, resumes, hbMs, staleMs, lockFile: lock.file, lockFiles: lock.files, mail_hook: o.mail_hook ?? mailHookOf(o), scope: scopeOfLaunch(o),
-      ctx_from: policySource(o) };   // META-CTX-ENFORCE R1: the project.json whose CURRENT policy.context binds the run (ctxlimit.mjs)
+    const { atFill: _af, ...ro } = o;
+    const spec = { ...ro, run, log, final, session_id, resumes, hbMs, staleMs, lockFile: lock.file, lockFiles: lock.files, mail_hook: o.mail_hook ?? mailHookOf(o), scope: scopeOfLaunch(o), ctx_from: policySource(o) };
     const specFile = path.join(o.state, 'runs', run + '.spec.json');
     fs.mkdirSync(path.dirname(specFile), { recursive: true });
     fs.writeFileSync(specFile, JSON.stringify(spec, null, 1));
-    // hook-fast S1: norn-hook's inputs - the scope file of a guarded run, and the mail flag up once, so the first tool call delivers what
-    // waited for this run's mailbox before it started (lane mail sent between two runs of a lane, a nudge's resume)
     if (spec.scope) writeScopeFile(o.state, run, spec);
     if (spec.mail_hook) raiseFlag(o.state, run);
-    // NORN-WATCH S5: started from inside a reaped run's job (META_JOB) = break away, unless it is that run's own helper (dies with it).
-    // RM-48 S1 (DEC-1088): an independent run that cannot leave the job is refused, naming it - never started inside (nested, the
-    // job's reap or close would kill it with the run that happened to launch it)
     const job = !(o.role === 'helper' && o.parent && o.parent === process.env.META_RUN_ID) && process.env.META_JOB;
     const away = job ? spawnOutside(process.execPath, [SUPERVISOR, specFile], { cwd: o.worktree, strict: true }) : null;
     if (job && !away?.pid) {
@@ -1018,15 +997,37 @@ export function startRun(o) {
       fs.rmSync(hbPath(o.state, run), { force: true });
       throw new RunError(why);
     }
-    let pid = away?.pid;
-    if (!away) pid = startSupervisor(specFile, { cwd: o.worktree, boot: bootPath(log) });   // a breakaway start (jobguard.cs Spawn) hands on no output: no boot file
-    // the hb names the supervisor from its birth: a stop before its first beat (node start-up takes seconds on a loaded box) must
-    // still kill it - a nameless hb left it and its executor alive for ever (CIRED-60fa8b6 R2). Its own beat (with the executor
-    // pid) wins: the launcher writes only while the hb still names no supervisor.
+    const pid = away ? away.pid : startSupervisor(specFile, { cwd: o.worktree, boot: bootPath(log) });
     if (pid && !readJson(hbPath(o.state, run))?.supervisor_pid) writeAtomic(hbPath(o.state, run), { run, pid: null, supervisor_pid: pid, ts: new Date().toISOString() });
     lock.refresh({ pid });
     return { run, pid, log, final, session_id, ...(warnings.length ? { warnings } : {}), ...(o.limitFallback ? { fallback: o.limitFallback } : {}), ...(col?.lines?.length ? { collide: col.lines } : {}), spawned: away ? 'breakaway' : 'plain' };
   } catch (e) { lock.release(); throw e; }
+}
+
+export function startRun(o) {
+  if (!o.fromQueue) heldRefusal(o.state, o.lane, o.caller);
+  const caller = o.caller;
+  o = limitFallback(mergeSpec(withFloor(landingPriority(checkPriority(noCaller(o))))), { now: o.now });
+  if (o.resumeOf && o.collide_prompt) { const { collide_prompt: cp, promptText: pt, ...r } = o; o = pt === cp ? r : { ...r, promptText: pt }; }
+  duplicateCheck(o);
+  busyDoor({ ...o, caller });
+  if (o.after?.length && !o.fromQueue) { const { queue: _q, ...rest } = o; return { ...queueRun(rest), queued: true, why: 'waits for its after: conditions' }; }
+  if (!o.fromQueue && o.kind !== 'checkin' && o.role !== 'helper') {
+    const ph = readPause(o.paused);
+    if (holdsStarts(ph)) { const { queue: _q, ...rest } = o; return { ...queueRun(o.resumeOf ? { ...rest, priority: heldPriority(rest) } : rest), queued: true, why: `held: ${ph.label} (${ph.file})` }; }
+  }
+  if (o.queue) return queueImmediate(o);
+  const gated = gateDirectStart(o);
+  if (gated) return gated;
+  const info = launchable(o), staleMs = o.staleMs ?? STALE_MS, hbMs = o.hbMs ?? HB_MS;
+  sweepLost(o.state, { staleMs, by: 'launcher' });
+  const mr = mergeStageRefusal(o, staleMs);
+  if (mr) throw new RunRefused(mr, 3);
+  const cc = applyCollideAndClaim(o);
+  if (cc.queued) return cc.queued;
+  o = cc.o;
+  if (o.lock === false && o.kind !== 'checkin') helperLockCheck(o);
+  return spawnTrackedRun(o, info, cc.claim, cc.col, hbMs, staleMs);
 }
 
 // META-AUTONOMY R1 cause 3 (DEC-92 / 94: meta-adopt A1 queued twice from two worktrees; the per-worktree writer gate cannot see it): a
@@ -1232,7 +1233,8 @@ function atFill(spec) {
 }
 function fillPass(state, now, resources, authProbe) {
   const started = [];
-  const withdraw = (id, why) => tryRecord(state, { kind: 'run', ev: 'withdraw', id, by: 'launcher', data: { why } });
+  // S4b: the fill withdraws only an entry that can never start (its spec gone, its merge leader gone, a start error): for good
+  const withdraw = (id, why) => tryRecord(state, { kind: 'run', ev: 'withdraw', id, by: 'launcher', data: { intent: { kind: 'withdrawn' }, why } });
   // a hold is recorded once per why (and cleared once): the walk runs on every fill, the log grows only on a change
   const holds = new Map(runsOf(state).filter(r => r.state === 'queued' && r.hold).map(r => [r.id, r.hold]));
   const hold = (id, why) => {
@@ -1477,19 +1479,60 @@ export function classifyLimit(text, pats, now = new Date()) {
 const SYNC_IO = { record: (s, ev) => record(s, ev), kill: killTree, unlink: f => { try { fs.unlinkSync(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLock };
 const ASYNC_IO = { record: (s, ev) => recordAsync(s, ev), kill: killTreeAsync, unlink: async f => { try { await fs.promises.unlink(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLockAsync };
 
+// lane-state S4b (RM-a-134, the owner reading the runs list: "stopped ... doesnt tell us what the intent is with the lane - a permanent
+// stop or a temporary pause waiting on something?"): whoever stops a run says what is meant by it, on the event that stops it - a
+// kill, a withdraw, a pause, Norn's own `lost` - as data.intent, beside the free why. One of five kinds, each with its one object:
+//   superseded { run }                    other work replaces it
+//   paused { run | q | pr | at | hand }   until that run ends, that question is answered, that PR merges, that time, or resumed by hand
+//   blocked { run | q | lane }            on that run, that question, that lane
+//   withdrawn                             for good
+//   discarded { ruling }                  by that decision or directive
+// Norn records the intent and says it (lanestate.mjs); it does not act on the condition: nothing resumes by itself when it clears.
+// A death the sweep finds (a `lost` with a cause) is nobody's stop and has none; nor has a record older than this stage.
+export const STOP_INTENTS = { superseded: ['run'], paused: ['run', 'q', 'pr', 'at', 'hand'], blocked: ['run', 'q', 'lane'], withdrawn: [], discarded: ['ruling'] };
+export const INTENT_USAGE = 'superseded-by RUN-n | paused-until <RUN-n | Q-n | PR #n | an ISO time | hand> | blocked-on <RUN-n | Q-n | lane NAME> | withdrawn | discarded-by <DEC-n | DIR-n>';
+const isId = (p, v) => typeof v === 'string' && new RegExp(`^${NID(p)}$`).test(v), ISO_TIME = /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?$/;
+const INTENT_OBJECT = { run: v => isId('RUN', v), q: v => isId('Q', v), ruling: v => isId('(?:DEC|DIR)', v), pr: v => Number.isInteger(v) && v > 0,
+  at: v => typeof v === 'string' && ISO_TIME.test(v) && !Number.isNaN(Date.parse(v)), hand: v => v === true, lane: v => typeof v === 'string' && /^[\w./-]+$/.test(v) };
+const NO_INTENT = `a stop says what is meant by it - one of: ${INTENT_USAGE}`;
+/** an intent as a writer hands it in -> the same, checked: one of the five kinds with exactly the one object its kind takes */
+export function stopIntent(i) {
+  const takes = STOP_INTENTS[i?.kind], keys = Object.keys(i ?? {}).filter(k => k !== 'kind');
+  if (!takes) throw new RunError(NO_INTENT);
+  if (keys.length !== Math.min(takes.length, 1) || !keys.every(k => takes.includes(k) && INTENT_OBJECT[k](i[k]))) throw new RunError(`${i.kind} ${takes.length ? `names one of ${takes.join(' | ')}` : 'names nothing'}, not ${JSON.stringify(i)} - ${NO_INTENT}`);
+  return i;
+}
+/** the intent as typed (norn stop --intent, the dashboard's Stop, norn_stop: INTENT_USAGE) -> { kind, <its object> }, checked */
+export function parseIntent(text) {
+  const m = /^(superseded-by|paused-until|blocked-on|withdrawn|discarded-by)(?:\s+(\S.*))?$/.exec(String(text ?? '').trim()), v = m?.[2]?.trim(), kind = m?.[1].split('-')[0];
+  if (!m) throw new RunError(NO_INTENT);
+  const pr = /^(?:PR\s*)?#(\d+)$/i.exec(v ?? ''), lane = /^lane\s+(\S+)$/.exec(v ?? '');
+  // an object no rule knows is kept under `what`, so that the check names it in its refusal
+  const obj = v === undefined ? {} : kind === 'discarded' ? { ruling: v } : pr ? { pr: Number(pr[1]) } : lane ? { lane: lane[1] } : v === 'hand' ? { hand: true } : isId('RUN', v) ? { run: v } : isId('Q', v) ? { q: v }
+    : INTENT_OBJECT.at(v) ? { at: new Date(Date.parse(v)).toISOString() } : { what: v };
+  return stopIntent({ kind, ...obj });
+}
+const dayTime = t => `${new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} ${new Date(t).toISOString().slice(11, 16)}Z`;
+/** what a paused intent waits for, as what follows "until"; tag: what the reader knows of its object (" (audit)", ' "which layout?"') */
+export const untilWords = (i, tag = '') => (i.hand ? 'resumed by hand' : i.at ? dayTime(i.at) : i.pr != null ? `PR #${i.pr} merges` : i.q ? `${i.q}${tag} is answered` : `${i.run}${tag} ends`);
+/** an intent in words: "paused until RUN-7 (audit) ends", "blocked on lane y", "superseded by RUN-9", "withdrawn for good", "discarded by DEC-12" */
+export const intentWords = (i, tag = '') => (i.kind === 'paused' ? `paused until ${untilWords(i, tag)}` : i.kind === 'blocked' ? `blocked on ${i.lane ? `lane ${i.lane}` : `${i.run ?? i.q}${tag}`}`
+  : i.kind === 'superseded' ? `superseded by ${i.run}${tag}` : i.kind === 'discarded' ? `discarded by ${i.ruling}` : 'withdrawn for good');
+
 // Record the kill first (a supervisor still alive then fails its `end` and stops), then kill the tree, then free lock + heartbeat.
 export const stopRun = a => runSteps(stopSteps(a), SYNC_IO);
 /** stopRun for the dash server: the same steps, each write / kill awaited (META-DASH-ASYNC R1) */
 export const stopRunAsync = a => runStepsAsync(stopSteps(a), ASYNC_IO);
-function* stopSteps({ state, locksDir, run, by, why }) {
+function* stopSteps({ state, locksDir, run, by, intent, why }) {
+  stopIntent(intent);
   const cur = runsOf(state).find(x => x.id === run);
   // META-AUTONOMY R1: the check-in withdraws a QUEUED run (with its ruling as --why); a kill stays owner / controller
   if (by === 'checkin' && cur && cur.state !== 'queued') throw new RunRefused(`${run} is ${cur.state}: a check-in withdraws only a QUEUED run - a kill stays owner / controller`, 3);
   if (by === 'checkin' && !why) throw new RunError('a check-in withdraw needs --why (its ruling, e.g. DEC-n)');
-  // OVERVIEW-TRUTH (6a): a withdraw always carries a why - none given = the caller and the command, so the record says who dropped it
-  if (cur?.state === 'queued') return yield ['record', state, { kind: 'run', ev: 'withdraw', id: run, by, data: { why: why || `no reason given: ${by} ran norn stop ${run}` } }];
+  // OVERVIEW-TRUTH (6a): a withdraw always carries a why - with no free text beside the intent, the intent in words is the reason
+  if (cur?.state === 'queued') return yield ['record', state, { kind: 'run', ev: 'withdraw', id: run, by, data: { intent, why: why || intentWords(intent) } }];
   const hb = readJson(hbPath(state, run)) || {};
-  const ev = yield ['record', state, { kind: 'run', ev: 'kill', id: run, by, data: drop({ why, pid: hb.pid, supervisor_pid: hb.supervisor_pid }) }];
+  const ev = yield ['record', state, { kind: 'run', ev: 'kill', id: run, by, data: drop({ intent, why, pid: hb.pid, supervisor_pid: hb.supervisor_pid }) }];
   const rc = { state, killer: `norn stop by ${by} (pid ${process.pid})`, reason: `stop ${run}${why ? `: ${why}` : ''}` };
   yield ['kill', hb.supervisor_pid, rc];
   yield ['kill', hb.pid, rc];
@@ -1527,9 +1570,9 @@ export function requeueRun({ state, run, after, by, why, notBefore, priority }) 
   const { replaces: _r, ...keep } = spec;
   const nb = notBefore === undefined ? cur.data.not_before : notBefore === null ? undefined : new Date(Date.parse(notBefore)).toISOString();
   const next = queueRun({ ...keep, state, after, replaces: run, notBefore: nb, priority: priority ?? cur.data.priority ?? keep.priority }).run;
-  try { record(state, { kind: 'run', ev: 'withdraw', id: run, by, data: { why: String(why), next } }); } catch (e) {
+  try { record(state, { kind: 'run', ev: 'withdraw', id: run, by, data: { intent: { kind: 'superseded', run: next }, why: String(why), next } }); } catch (e) {
     if (!(e instanceof RecordError)) throw e;   // the fill started it meanwhile: undo the re-queue
-    record(state, { kind: 'run', ev: 'withdraw', id: next, by: 'launcher', data: { why: `re-queue of ${run} lost a race: ${e.message}` } });
+    record(state, { kind: 'run', ev: 'withdraw', id: next, by: 'launcher', data: { intent: { kind: 'withdrawn' }, why: `re-queue of ${run} lost a race: ${e.message}` } });
     throw new RunRefused(`${run}: ${e.message}`, 3);
   }
   const rewired = [];
@@ -1555,7 +1598,7 @@ function* orphanSteps(state, { by = 'launcher' } = {}) {
     const p = byId[it.data.parent];
     if (p?.state === 'running') continue;
     const hb = readJson(hbPath(state, it.id)) || {}, why = `parent ${it.data.parent} ${p?.state ?? 'missing'}`;
-    try { yield ['record', state, { kind: 'run', ev: 'lost', id: it.id, by, data: { why } }]; }
+    try { yield ['record', state, { kind: 'run', ev: 'lost', id: it.id, by, data: { intent: { kind: 'withdrawn' }, why } }]; }   // S4b: a helper ends with its parent, for good
     catch (e) { if (!raced(e)) throw e; continue; }
     const rc = { state, killer: `stopOrphans by ${by} (pid ${process.pid}${process.env.META_RUN_ID ? `, ${process.env.META_RUN_ID}` : ''})`, reason: `orphaned helper ${it.id}: ${why}` };
     yield ['kill', hb.supervisor_pid, rc];

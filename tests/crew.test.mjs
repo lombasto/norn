@@ -45,7 +45,7 @@ function sandbox() {
   d.sleep = (o = {}) => d.opts({ brief: d.brief('mode: sleep\n'), ...o });
   d.item = id => loadState(d.state).items[id];
   d.dwarves = () => crewState(crewEvents(d.state)).dwarves;
-  d.stop = id => stopRun({ state: d.state, locksDir: d.locks, run: id, by: 'owner', why: 'test over' });
+  d.stop = id => stopRun({ state: d.state, locksDir: d.locks, run: id, by: 'owner', intent: { kind: 'withdrawn' }, why: 'test over' });
   // queued first (a stop's fill would start them), then the running ones
   d.stopAll = () => { for (const s of ['queued', 'running']) for (const r of Object.values(loadState(d.state).items)) if (r.kind === 'run' && r.state === s) d.stop(r.id); };
   d.lane = name => record(d.state, { kind: 'lane', ev: 'create', by: 'owner', data: { name } });

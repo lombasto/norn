@@ -49,30 +49,34 @@ export function trackHold(state, rows, { now = Date.now() } = {}) {
   const h = wholeHold(rows), prev = readHold(state);
   if (!h) { if (prev) { try { fs.unlinkSync(file(state)); } catch { /* gone */ } } return null; }
   const same = prev?.term === h.term;
-  let billing = null;
-  try { billing = liveBudget(JSON.parse(fs.readFileSync(queueSpecPath(state, h.runs[0]), 'utf8'))).billing ?? null; } catch { /* no spec / budget unreadable: no billing words */ }
+  const billing = holdBudget(state, h.runs[0])?.billing ?? null;
   const rec = { ...h, since: same ? prev.since : new Date(now).toISOString(), billing, notified: same ? prev.notified ?? null : null };
   if (JSON.stringify(rec) !== JSON.stringify(prev)) write(state, rec);
   return rec;
+}
+
+/** the live budget a held run's guard read (its queue spec's budget file, never a copy) | null: no spec, or the budget unreadable */
+export function holdBudget(state, run) {
+  try { return liveBudget(JSON.parse(fs.readFileSync(queueSpecPath(state, run), 'utf8'))); } catch { return null; }   // no spec, or the budget file unreadable: the caller has no billing / reading words
 }
 
 const minsOf = (rec, now) => Math.max(0, Math.floor((now - Date.parse(rec.since)) / 60000));
 const what = rec => `${rec.runs.length} queued ${rec.scope === 'claude' ? 'Claude ' : ''}run${rec.runs.length === 1 ? '' : 's'}${rec.merges ? ` (${rec.merges} merge${rec.merges === 1 ? '' : 's'})` : ''}`;
 
 /** the needs-you item of a hold.json record once it is min minutes old, else null (the dashboard Inbox; the digest row) */
-export function holdItem(rec, { now = Date.now(), min = NOTICE_MIN, status = '', project = null } = {}) {
+export function holdItem(rec, { now = Date.now(), min = NOTICE_MIN, reading = null, project = null } = {}) {
   if (!rec?.term || !rec.since || !rec.runs?.length) return null;
   const minutes = minsOf(rec, now);
   if (minutes < min) return null;
   // the card's words (waitwords.mjs): short = the Lanes sentence, reason = the title's; command / file / resume only where the fix has one
-  const { code: _c, text: short, ...w } = waitWords(rec.term, { billing: rec.billing, status });
+  const { code: _c, text: short, ...w } = waitWords(rec.term, { billing: rec.billing, reading });
   return { type: 'hold', id: 'hold', project, term: rec.term, scope: rec.scope, runs: rec.runs, merges: rec.merges ?? 0, since: rec.since, minutes, created: rec.since,
     title: `All ${what(rec)} held since ${hhmm(rec.since)}: ${w.reason}`, short, ...w };
 }
 
 /** the owner notice of the episode, ONCE (hold.json notified): null before min minutes or when sent; the caller sends it (norn tick) */
-export function holdNoticeDue(state, { now = Date.now(), min = NOTICE_MIN, status = '', project = null } = {}) {
-  const rec = readHold(state), it = holdItem(rec, { now, min, status, project });
+export function holdNoticeDue(state, { now = Date.now(), min = NOTICE_MIN, reading = null, project = null } = {}) {
+  const rec = readHold(state), it = holdItem(rec, { now, min, reading, project });
   if (!it || rec.notified) return null;
   write(state, { ...rec, notified: new Date(now).toISOString() });
   return { title: `Norn${project ? ' ' + project : ''}: all queued work held ${Math.round(it.minutes / 6) / 10} h - ${it.reason}`,

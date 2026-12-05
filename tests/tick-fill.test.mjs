@@ -32,7 +32,7 @@ test('an exit tick while a long tick holds the tick lock starts the queued run i
   const holder = startRun(opts({ brief: brief('mode: sleep\nms: 60000\n', 'hold.md'), worktree: wt(1) })).run;
   const q = startRun(opts({ brief: brief('mode: done\n', 'b.md'), worktree: wt(2), queue: true })).run;
   assert.equal(item(q).state, 'queued', 'the slot is taken: the run waits');
-  stopRun({ state, locksDir: locks, run: holder, by: 'controller', why: 'test' });   // the slot is free; nobody filled it yet
+  stopRun({ state, locksDir: locks, run: holder, by: 'controller', intent: { kind: 'withdrawn' }, why: 'test' });   // the slot is free; nobody filled it yet
   // the long schedule tick: a live holder on this machine, taken 7 minutes ago (tick.log 2026-12-03 22:25Z)
   const lockF = path.join(state, 'tick.lock'), lockText = JSON.stringify({ pid: process.pid, host: os.hostname(), ts: new Date().toISOString(), start: 0, reason: 'schedule' });
   fs.writeFileSync(lockF, lockText); const at = new Date(Date.now() - 7 * 60000); fs.utimesSync(lockF, at, at);

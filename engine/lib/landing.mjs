@@ -146,7 +146,7 @@ async function landOne({ stateDir, project, locksDir, cfg, row: r, gate, base, q
   try {
     try { wlock = acquireLock(locksDir, wt, { run: tag }); } catch (e) { return { why: `${r.id}: merge worktree ${fwd(wt)}: ${e.message}`, skip: { kind: 'busy', why: `merge worktree ${fwd(wt)}: ${e.message}` } }; }
     // the queued MERGE of the lane would merge the same work: withdrawn (a failure below queues the MERGE again, with the failure)
-    for (const q of queuedMerges.filter(x => x.state === 'queued')) { try { record(stateDir, { kind: 'run', ev: 'withdraw', id: q.id, by: 'launcher', data: { why: `mergeq lands ${r.id} mechanically` } }); } catch { /* started or gone meanwhile */ } }
+    for (const q of queuedMerges.filter(x => x.state === 'queued')) { try { record(stateDir, { kind: 'run', ev: 'withdraw', id: q.id, by: 'launcher', data: { intent: { kind: 'withdrawn' }, why: `mergeq lands ${r.id} mechanically` } }); } catch { /* started or gone meanwhile */ } }
     removeMergeWorktree({ repo: cfg.repo, wt, git, waitMs: 1000 });
     ensureMergeWorktree({ repo: cfg.repo, wt, main: cfg.main, remote: cfg.remote, git });
     const msg = `merge: ${r.branch} (${r.lane}) [mergeq land ${r.id}]`;

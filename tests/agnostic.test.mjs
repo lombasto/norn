@@ -37,7 +37,7 @@ const TCLI = { type: 'cli', exe: process.execPath, model: 'm-1', effort: 'low', 
 
 // parents hold until stopped: stop whatever a failed test left running
 const held = [];
-after(() => { for (const h of held) { try { if (h.d.item(h.run)?.state === 'running') stopRun({ state: h.d.state, locksDir: h.d.locks, run: h.run, by: 'owner' }); } catch { /* ended meanwhile */ } } });
+after(() => { for (const h of held) { try { if (h.d.item(h.run)?.state === 'running') stopRun({ state: h.d.state, locksDir: h.d.locks, run: h.run, by: 'owner', intent: { kind: 'withdrawn' } }); } catch { /* ended meanwhile */ } } });
 function sandbox() {
   const t = mkTmp('meta-agn-');
   const d = { t, state: path.join(t, 'state', 'demo'), locks: path.join(t, 'state', 'locks'), wt: path.join(t, 'wt'), notes: path.join(t, 'NOTES.md') };
@@ -167,7 +167,7 @@ test('delegate --mode: a cli helper in a named write mode under its parent (no l
   await d.ended(r.run);
   assert.throws(() => delegateStart(d.opts({ env: { META_RUN_ID: p }, mode: 'sideways' })), x => x instanceof RunError && /no mode/.test(x.message));
   assert.throws(() => delegateStart(d.opts({ env: { META_RUN_ID: p }, executor: 'glm', mode: 'edit' })), x => x instanceof RunError && /only a cli executor has named modes/.test(x.message));
-  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner', intent: { kind: 'withdrawn' } });
 });
 
 // META-ONBOARD S6: the house rules a helper brief cites are the project's <project_dir>/rules/common-rules.txt, never an engine-root copy
@@ -184,7 +184,7 @@ test('delegate: house rules = <project_dir>/rules/common-rules.txt when it exist
   const r = delegateStart(d.opts({ env: { META_RUN_ID: p }, metaRoot: meta, project: { ...d.project, project_dir: pd.replace(/\\/g, '/') } }));
   assert.ok(fs.readFileSync(r.brief, 'utf8').includes(`House rules (for context only): ${pd.replace(/\\/g, '/')}/rules/common-rules.txt`));
   await d.ended(r.run);
-  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner', intent: { kind: 'withdrawn' } });
 });
 
 test('delegate with no RUN id (a Claude subagent of an interactive session): --worktree; read-only takes no lock, a write mode takes the worktree lock (3 if held)', async () => {
@@ -200,7 +200,7 @@ test('delegate with no RUN id (a Claude subagent of an interactive session): --w
   await d.ended(w.run);
   const p = d.parent();
   assert.throws(() => delegateStart(d.opts({ worktree: d.wt, mode: 'edit' })), x => x instanceof RunRefused && x.code === 3);
-  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner', intent: { kind: 'withdrawn' } });
 });
 
 // ---------- 6. round 2 (review RUN-1623): legacy grok caps, `norn migrate` of machine.json, wire_api ----------

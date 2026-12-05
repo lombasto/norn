@@ -66,12 +66,12 @@ test('exit watch: no result (still working) never arms it - nor a ## DONE line i
   const a = d.start(stub(null, { exit_after_s: 0.5 }));
   await sleep(3000);
   assert.equal(d.item(a).state, 'running', 'no result: keeps running');
-  stopRun({ state: d.state, locksDir: d.locks, run: a, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: a, by: 'owner', intent: { kind: 'withdrawn' } });
   const d2 = sandbox();
   const b = d2.start(stub(null, { exit_after_s: 0.5 }, '## DONE'));
   await sleep(3000);
   assert.equal(d2.item(b).state, 'running', 'a NOTES line does not arm the watch');
-  stopRun({ state: d2.state, locksDir: d2.locks, run: b, by: 'owner' });
+  stopRun({ state: d2.state, locksDir: d2.locks, run: b, by: 'owner', intent: { kind: 'withdrawn' } });
 });
 
 // META-GTP-CI-FILLWAKE F1: the idle measurement runs on the monotonic clock. A wall-clock step forward (preload tests/helpers/wall-step.mjs:

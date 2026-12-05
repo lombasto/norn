@@ -239,7 +239,7 @@ export function applyFold(state, { col, by, why, facts: f, now = new Date() }) {
   const moved = [], reason = `folded into ${K} (${col})`;
   for (const { r, spec } of specs) {
     const { replaces: _x, ...keep } = spec, next = queueRun({ ...keep, state, lane: K, worktree: f.keepWt, notes: f.keepNotes ?? keep.notes, replaces: r.id }).run;
-    record(state, { kind: 'run', ev: 'withdraw', id: r.id, by, data: { why: reason, next } });
+    record(state, { kind: 'run', ev: 'withdraw', id: r.id, by, data: { intent: { kind: 'superseded', run: next }, why: reason, next } });   // lane-state S4b: every stop says its intent
     moved.push({ from: r.id, to: next, stage: spec.stage ?? null });
   }
   // step 3: the items that link lane:B link lane:K too (lane:B and every record that names B stay)
@@ -270,7 +270,7 @@ export function undoFold(state, a, { col, by }) {
   const runs = runsOf(state);
   for (const m of a.moved || []) {
     if (runs[m.to]?.state !== 'queued') { out.push(`${m.to} (from ${m.from}) is ${runs[m.to]?.state ?? 'gone'} on lane ${a.into}: it stays`); continue; }
-    record(state, { kind: 'run', ev: 'withdraw', id: m.to, by, data: { why: `fold undone (${col})` } });
+    record(state, { kind: 'run', ev: 'withdraw', id: m.to, by, data: { intent: { kind: 'withdrawn' }, why: `fold undone (${col})` } });
     const { replaces: _x, ...spec } = JSON.parse(fs.readFileSync(queueSpecPath(state, m.from), 'utf8'));
     out.push(`${m.from} queued again on lane ${a.lane} as ${queueRun({ ...spec, state, replaces: m.to }).run}`);
   }

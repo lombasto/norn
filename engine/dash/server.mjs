@@ -28,7 +28,7 @@ import { possibleAnswers } from '../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../lib/qthread.mjs';
 import { ADAPTERS, harnessOf } from '../lib/harness/index.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
-import { hbPath, hbLate, stopRunAsync, requeueRun, queueOf, sweptCpu, loadPath, STALE_MS, noteCpu, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
+import { hbPath, hbLate, stopRunAsync, parseIntent, requeueRun, queueOf, sweptCpu, loadPath, STALE_MS, noteCpu, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
 import { isLandingStage } from '../lib/usageguard.mjs';
 import { SHARE_KEY, RESERVE, CEILING, shareOf } from '../lib/share.mjs';
 import { runSpeedA, isWorker, speedWords } from '../lib/speed.mjs';
@@ -55,7 +55,7 @@ import { branchesFile, branchesView, prUrl, spawnRefresh, BRANCH_STATES } from '
 import { ctxView } from '../lib/ctxlimit.mjs';
 import { quietFlag, tickLockRule } from '../lib/tick.mjs';
 import { homeDir, realPath } from '../lib/config.mjs';
-import { executorExtra, capsOfRun } from '../lib/executors.mjs';
+import { executorExtra, capsOfRun, runHarness } from '../lib/executors.mjs';
 import { loadCatalogue, loadCatalogueA, coordinatorModels, isCoordinatorModel, LIVE_HARNESSES, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../lib/models.mjs';
 import { loginHolds, authFile } from '../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
@@ -577,7 +577,7 @@ export function createDashboard(o) {
         out.push({ type: 'setup', id: P.id, project: p.name, title: `Review the draft setup (${P.undecided.length} part${P.undecided.length === 1 ? '' : 's'})`, created: P.created });
     }
     // one row while all queued work has waited on one machine-level hold past policy.holds.notice_min (gone with the tick's hold.json)
-    { const h = holdItem(await readHoldAsync(p.state), { min: noticeMin(policyOf(p).policy), status: await readA(path.join(p.state, 'STATUS.md')), project: p.name });
+    { const m = policyOf(p), h = holdItem(await readHoldAsync(p.state),{ min: noticeMin(m.policy), reading: readingOf(p, m), project: p.name });
       if (h) out.push(h); }
     out.push(...await speedRows(p), ...contextRows(p));
     // GAP-8 (handedits.mjs): a generated file edited by hand is no longer regenerated - one row each (take it back / keep mine)
@@ -787,7 +787,7 @@ export function createDashboard(o) {
   // /api/agents' time, a fifth of /api/lanes'. A found path is kept (a transcript never moves); a running run's miss is asked again at
   // most every 5 s, an ended run's never. txRun hands a run to those readers with the path as data.transcript, the field they read first.
   const txs = new Map();   // session id -> { file } | { at (the miss), final }
-  const txNeeds = r => r?.kind === 'run' && !!r.data?.session_id && !r.end?.transcript && !r.data.transcript && r.data.kind !== 'cli' && r.data.kind !== 'agy' && !String(r.data.executor ?? '').startsWith('codex');
+  const txNeeds = r => r?.kind === 'run' && !!r.data?.session_id && !r.end?.transcript && !r.data.transcript && !['cli', 'agy', 'codex'].includes(runHarness(r.data));
   const txFind = runs => Promise.all(runs.filter(txNeeds).map(async r => { const sid = r.data.session_id, c = txs.get(sid);
     if (c && (c.file || c.final || Date.now() - c.at < 5000)) return;
     const f = await findTranscriptA(projectsDir, sid); txs.set(sid, f ? { file: f } : { at: Date.now(), final: r.state !== 'running' }); }));
@@ -1157,7 +1157,7 @@ export function createDashboard(o) {
   const homeNamesOf = async () => { const cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null; if (!cfg) return {}; try { return JSON.parse(await readA(path.join(cfg.dir, 'home-names.json'), '{}')) || {}; } catch { return {}; } };
   async function statusStrip(ps) {
     const m = policyOf(ps[0]), live = ps.flatMap(p => runsOf(st(p)).filter(r => r.state === 'running').map(r => ({ ...r, project: p.name })));
-    const codexR = r => String(r.data.executor).startsWith('codex'), agyR = r => r.data.executor === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
+    const codexR = r => runHarness(r.data) === 'codex', agyR = r => runHarness(r.data) === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
     let needs = 0; for (const p of ps) needs += needsYou(await inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
@@ -1208,7 +1208,7 @@ export function createDashboard(o) {
     let needs = [], running = [], tree = [];
     for (const p of ps) { needs.push(...(await inbox(p)).filter(isNeed)); running.push(...rowsOf(p).filter(l => l.st.state === 'running')); tree.push(...await agents(p)); }
     const live = tree.filter(n => n.state === 'running');
-    const isCodex = n => String(n.executor).startsWith('codex'), isAgy = n => n.executor === 'agy', isClaude = n => !isCodex(n) && !isAgy(n) && (n.kind === 'worker' || n.kind === 'fake');
+    const isCodex = n => runHarness(n) === 'codex', isAgy = n => runHarness(n) === 'agy', isClaude = n => !isCodex(n) && !isAgy(n) && (n.kind === 'worker' || n.kind === 'fake');
     const codex = live.filter(isCodex).length, agy = live.filter(isAgy).length;
     // the Running table lists exactly the runs its header counts (VISUAL-B S1 bug 1): a counted run whose lane has no LANE record
     // (or whose lane row is not "running") gets a row from its agents-tree node; a LANE row keeps its fields
@@ -1752,7 +1752,7 @@ export function createDashboard(o) {
     else if (u.verb === 'stop' && RUN_ID_RE.test(u.run)) {
       const r = runOf(u.run);
       if (r?.state !== 'queued') throw fail(409, `${u.run} is ${r?.state ?? 'gone'}: Undo withdraws only a queued run`);
-      await stopRunAsync({ state: p.state, locksDir: o.locksDir ?? path.join(path.dirname(path.resolve(p.state)), 'locks'), run: u.run, by: 'dashboard', why });
+      await stopRunAsync({ state: p.state, locksDir: o.locksDir ?? path.join(path.dirname(path.resolve(p.state)), 'locks'), run: u.run, by: 'dashboard', intent: { kind: 'withdrawn' }, why });
     } else if (u.verb === 'requeue' && RUN_ID_RE.test(u.run) && RUN_ID_RE.test(u.from)) {
       try { requeueRun({ state: p.state, run: u.run, after: runOf(u.from)?.data.after ?? [], by: 'dashboard', why }); } catch (e) { throw fail(e.code === 3 ? 409 : 400, e.message); }
     } else throw fail(400, `no undo verb ${u.verb}`);
@@ -2258,9 +2258,10 @@ data: ${JSON.stringify(l)}
     }
     if (route === '/api/stop') {
       if (data.confirm !== true) throw fail(400, 'confirm must be true');
+      let intent; try { intent = parseIntent(String(data.intent ?? '')); } catch (e) { throw fail(400, e.message); }   // RM-a-134: a stop says what is meant by it
       const r = st(p).items[String(data.run)];
       if (!r || r.kind !== 'run' || r.state !== 'running') throw fail(409, 'Run is not running. Refresh.');
-      try { const ev = await stopRunAsync({ state: p.state, locksDir: o.locksDir ?? path.join(path.dirname(path.resolve(p.state)), 'locks'), run: r.id, by: 'dashboard', why: data.why ? line(data.why) : 'stopped from the dashboard' }); return { ok: true, seq: ev.seq }; }
+      try { const ev = await stopRunAsync({ state: p.state, locksDir: o.locksDir ?? path.join(path.dirname(path.resolve(p.state)), 'locks'), run: r.id, by: 'dashboard', intent, ...(data.why ? { why: line(data.why) } : {}) }); return { ok: true, seq: ev.seq }; }
       catch (e) { if (e instanceof RecordError) throw fail(409, e.message); throw e; }
     }
     if (route === '/api/settings') return saveSettings(p, data.changes, data.version, data.profile);

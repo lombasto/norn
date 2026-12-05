@@ -89,18 +89,20 @@ test('DEC-92: a second QUEUED / RUNNING run of the same lane + stage + round ref
   assert.ok(queueRun(d.opts({ lane: 'meta-x', stage: 'S1', round: 1, worktree: d.wt(8) })).run, `an ENDED run (${done}) does not block`);
 });
 
-test('DEC-92: the check-in withdraws a QUEUED duplicate itself (norn stop --as checkin --why); a RUNNING run stays owner / controller', () => {
+test('DEC-92: the check-in withdraws a QUEUED duplicate itself (norn stop --as checkin --intent --why); a RUNNING run stays owner / controller', () => {
   const d = sandbox();
   const dup = queueRun(d.opts({ lane: 'meta-adopt', stage: 'A1', round: 1 })).run;
-  const noWhy = d.cli(['stop', dup, '--as', 'checkin']);
+  const noIntent = d.cli(['stop', dup, '--as', 'checkin', '--why', 'DEC-92']);
+  assert.equal(noIntent.code, 2, 'refused without --intent'); assert.match(noIntent.err, /a stop says what is meant by it/);
+  const noWhy = d.cli(['stop', dup, '--as', 'checkin', '--intent', 'discarded-by DEC-92']);
   assert.equal(noWhy.code, 2, 'refused without --why');
   assert.equal(d.item(dup).state, 'queued');
-  const ok = d.cli(['stop', dup, '--as', 'checkin', '--why', 'DEC-92 duplicate of RUN-322']);
+  const ok = d.cli(['stop', dup, '--as', 'checkin', '--intent', 'discarded-by DEC-92', '--why', 'DEC-92 duplicate of RUN-322']);
   assert.equal(ok.code, 0, ok.err);
   assert.equal(d.item(dup).state, 'withdrawn');
   assert.equal(d.item(dup).history.at(-1).by, 'checkin');
   const live = d.ran({ lane: 'meta-adopt', stage: 'A2', outcome: null });
-  const kill = d.cli(['stop', live, '--as', 'checkin', '--why', 'DEC-92']);
+  const kill = d.cli(['stop', live, '--as', 'checkin', '--intent', 'discarded-by DEC-92', '--why', 'DEC-92']);
   assert.equal(kill.code, 3, 'never a RUNNING one: kills stay owner / controller');
   assert.match(kill.out, /owner|controller/);
   assert.equal(d.item(live).state, 'running');
@@ -226,7 +228,7 @@ test('DEC-337: norn requeue --not-before none | ISO on the command line (a stale
   const d = sandbox();
   const q = queueRun({ ...d.opts({ lane: 'meta-ci', stage: 'FIX' }), notBefore: '2026-11-18T14:02:00Z' }).run;
   assert.equal(d.cli(['requeue', q, '--after', 'none', '--not-before', 'soon', '--why', 'DEC-337', '--as', 'controller']).code, 2);
-  assert.equal(d.cli(['stop', q, '--not-before', 'none', '--why', 'x', '--as', 'controller']).code, 2, 'only requeue takes it');
+  assert.equal(d.cli(['stop', q, '--not-before', 'none', '--intent', 'withdrawn', '--why', 'x', '--as', 'controller']).code, 2, 'only requeue takes it');
   assert.equal(d.item(q).state, 'queued');
   const r = d.cli(['requeue', q, '--after', 'none', '--not-before', 'none', '--why', 'DEC-337', '--as', 'controller']);
   assert.equal(r.code, 0, r.err);
@@ -242,9 +244,9 @@ test('DEC-108: an obsolete limit re-queue is withdrawn by the check-in in the sa
   const d = sandbox();
   const r376 = d.ran({ lane: 'meta-gtp-ci', stage: 'CIRED', executor: 'codex-astra', outcome: 'limit' });
   const r381 = queueRun({ ...d.opts({ lane: 'meta-gtp-ci', stage: 'CIRED' }), requeueOf: r376, notBefore: '2026-11-15T23:01:00Z' }).run;
-  const r = d.cli(['stop', r381, '--as', 'checkin', '--why', 'DEC-108 obsolete: red fixed on Claude (RUN-239)']);
+  const r = d.cli(['stop', r381, '--as', 'checkin', '--intent', 'discarded-by DEC-108', '--why', 'DEC-108 obsolete: red fixed on Claude (RUN-239)']);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, new RegExp(`${r381} withdrawn`));
+  assert.match(r.out, new RegExp(`${r381} withdrawn: discarded by DEC-108`));
   assert.equal(d.item(r381).state, 'withdrawn');
 });
 

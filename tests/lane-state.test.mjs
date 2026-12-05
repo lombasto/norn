@@ -64,6 +64,7 @@ const done1 = b => { b.lane('x'); return b.run('x', 'done'); };
 // a run that exited on auth (class login | vendor) and the launcher's re-queue of it -> the queued run
 const authRequeue = (b, cls) => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.end(r1, 'auth', -0.5, { exit: 1, auth_class: cls }); return b.queue('x', { data: { requeue_of: r1 }, h: -0.4 }); };
 const row = (state, reason, who, run, stage, group, facts = [], acts = []) => ({ state, reason, who, run, stage, group, facts: facts.map(([key, of, words]) => ({ key, run: of, words })), acts });
+const DIRTY6 = '6 uncommitted files in wt/x (a.rs, b.rs, c.rs, ...) at the 17:00Z scan, no run uses it';
 const NO_GIT = 'not checked against git yet (no git facts read)', OFF = '2 commits not on main: no pull request, no run - open a pull request, or drop them';
 // the tick's rule (the rule fact lifecycle.mjs tickLanes acts on): a parked lane whose work is on main archives at the next tick, a done lane 7 days after its end
 const ARCHIVES = ['rule', null, 'the lane archives at the next tick'], IN7 = ['rule', null, 'the lane archives in 7 days (10 Dec)'];
@@ -77,6 +78,14 @@ const chain28 = b => { b.lane('x', { h: -12 }); b.run('x', 'stopped', { stage: '
   const r4 = b.run('x', null, { stage: 'S13', h: -8 }); b.lost(r4, `claim taken over on ${iso(-7.5)}`, -7.49); b.end(r4, 'crash', -7.1, { exit: null, outcome_source: 'sweep', why: 'lost: claim taken over' });
   const q = b.queue('x', { stage: 'S13', h: -7 }); b.queue('x', { stage: 'S5', h: -6 }); const r7 = b.run('x', null, { stage: 'S13', data: { from_queue: q }, h: -0.5 }); b.fill(q, r7, -0.5); b.live(r7, { hb_age_ms: 5000 }); };
 // scenario 29 (context-breakdown): the lane's first run ends handoff, its resume runs
+// S4b (CHECK-C2.md section 3): RUN-1 of lane x, started an hour ago and stopped by the controller half an hour ago with the intent
+// intentOf() builds (it may first make the run the intent names: other); scan = branches.json read at 17:48Z, after the stop
+const other = (b, stage) => { b.lane('y'); return b.run('y', null, { h: -0.8, ...(stage === 'audit' ? { stage: null, data: { kind: 'audit' } } : { stage }) }); };
+const kill1 = (b, intentOf, o = {}) => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.kill(r1, intentOf(), o); return r1; };
+const scan = (b, runs, wt = { path: 'wt/x', dirty: 0 }) => b.git(-0.2, Object.fromEntries(Object.entries(runs).map(([r, [own, on_main]]) => [r, { own, on_main, how: null, took: null, reachable: null }])), { worktrees: [wt] });
+const NOTHING = 'stopped before it did anything; nothing lost', DIRTY2 = 'it made no commit; 2 uncommitted files in wt/x (src/a.rs, src/b.rs) at the 17:48Z scan', DIRTY1 = 'it made no commit; 1 uncommitted file in wt/x (NOTES.md) at the 17:48Z scan';
+const sappers = (b, wt) => { b.lane('x'); const r1 = b.run('x', 'handoff', { stage: 'A1r', h: -3, end: -2 }), au = other(b, 'audit'), r3 = b.run('x', null, { stage: 'A1r', resume_of: r1, data: { resumes: 1 }, h: -1 });
+  b.resume(r1, r3, -1); b.kill(r3, { kind: 'paused', run: au }, { why: 'the Fable audit goes first', h: -0.995 }); scan(b, { [r1]: [3, 'no'], [r3]: [0, 'none'] }, wt); };
 const first29 = b => { b.lane('x', { h: -3 }); const r1 = b.run('x', 'handoff', { h: -2, end: -1.5 }); const r2 = b.run('x', null, { resume_of: r1, data: { resumes: 1 }, h: -1.4 }); b.resume(r1, r2, -1.4); b.live(r2, { hb_age_ms: 5000 }); };
 
 export const SCENARIOS = [
@@ -84,7 +93,7 @@ export const SCENARIOS = [
     row('held', 'Queued: RUN-2 (stage S2), waits for a free slot', 'Norn', 'RUN-2', 'S2', 'waiting', [['hold', 'RUN-2', 'waits for a free slot'], ['before', 'RUN-1', 'done, landed as PR #414']])],
   ['2 the same lane after RUN-2 is withdrawn (ci-fix today)', b => { const r2 = dec3(b); b.withdraw(r2, 'fixed by #424'); },
     row('idle', 'Awaiting queue assignment by the controller: stage S2; S1 landed as PR #414 (RUN-1)', 'the controller', 'RUN-1', 'S1', 'waiting',
-      [['progress', 'RUN-1', '3 of 3'], ['delivery', 'RUN-1', 'landed as PR #414'], ['withdrawn', 'RUN-2', 'fixed by #424']])],
+      [['progress', 'RUN-1', '3 of 3'], ['delivery', 'RUN-1', 'landed as PR #414'], ['withdrawn', 'RUN-2', 'for good - fixed by #424']])],
   ['3 another home\'s lane never run here', b => b.awayLane('x', 'a'),
     row('away', 'At home a: no run of it known here', 'home a', null, null, 'away'), 'a/x'],
   ['4 a rewritten branch: PR #9 merged after the done, git says no branch', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 9); b.merged(d, 9);
@@ -149,9 +158,8 @@ export const SCENARIOS = [
   ['20c a lane with no run for 8 h', b => b.lane('x', { h: -8.5 }),
     row('new', 'Idle: no run for 8 h - start it, park it or archive it', 'the controller', null, null, 'old')],
   ['21 landed, 6 uncommitted files in its worktree, no run uses it', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 3); b.merged(d, 3);
-    b.git(-1, { [r1]: { own: 1, on_main: 'yes', how: 'PR merged', took: { pr: 3 }, reachable: null } }, { worktrees: [{ path: 'wt/x', dirty: 6 }] }); },
-  row('off-main', 'S1 landed as PR #3 (RUN-1); 6 uncommitted files in wt/x, no run uses it', 'the controller', 'RUN-1', 'S1', 'stopped',
-    [['delivery', 'RUN-1', 'landed as PR #3'], ['work', 'RUN-1', '6 uncommitted files in wt/x, no run uses it']])],
+    b.git(-1, { [r1]: { own: 1, on_main: 'yes', how: 'PR merged', took: { pr: 3 }, reachable: null } }, { worktrees: [{ path: 'wt/x', dirty: 6, files: ['a.rs', 'b.rs', 'c.rs'] }] }); },
+  row('off-main', `S1 landed as PR #3 (RUN-1); ${DIRTY6}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['delivery', 'RUN-1', 'landed as PR #3'], ['work', 'RUN-1', DIRTY6]])],
   ['22 a brand-new lane\'s queued run, a 2-item brief, empty notes', b => { b.lane('x', { h: -1 }); b.brief('x-S1', ['one', 'two']); b.notes('x', '', -0.6); const r1 = b.queue('x', { brief: 'briefs/x-S1.md' }); b.walk(r1, true); },
     row('starting', 'Queued: RUN-1 (stage S1), starts at the next fill', 'Norn', 'RUN-1', 'S1', 'waiting')],
   // MAIL-b-388 (the owner, 3 Dec, solve-shack view3d-wgpu-plan): S1-S3 landed as PR #75; S4 ended DONE today, its branch held by the controller
@@ -181,7 +189,7 @@ export const SCENARIOS = [
   // F15, MAIL-b-406 (RUN-b-1438): the tick stopped it for its claim, the sweep wrote the end 23 min later as a crash
   ['27 a run Norn stopped: its claim taken over, the sweep\'s end says crash', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.lost(r1, `claim taken over on ${iso(-0.3)}`, -0.29);
     b.end(r1, 'crash', -0.01, { exit: null, outcome_source: 'sweep', why: `lost: claim taken over on ${iso(-0.3)}; supervisor and executor gone, no end record` }); },
-  { ...row('failed', 'RUN-1 stopped by Norn: claim taken over (17:42Z); nothing queued: the controller decides', 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]]), since: '2026-12-03T17:42:36Z' }],
+  { ...row('blocked', `RUN-1 stopped by Norn: blocked on lane x - claim taken over (17:42Z); ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', NO_GIT]]), since: '2026-12-03T17:42:36Z' }],
   // MAIL-b-407 (dash-speed), the run chain: two stages on one lane, a hand-off inside S5's second round, S13's queue entry filled
   // by its round 2. Its chain is checked on its own below (lane chain 28)
   ['28 two stages on one lane: S5 three rounds, S13 stopped by Norn and refilled', chain28,
@@ -220,10 +228,10 @@ export const SCENARIOS = [
     row('finished', 'Finished: RUN-1 landed as PR #408', 'Norn', 'RUN-1', null, 'today', [['delivery', 'RUN-1', 'landed as PR #408'], IN7], ['archive'])],
   // F8 (worker-mcp-servers): the owner withdrew the lane's only run
   ['39 a lane whose only run was withdrawn', b => { b.lane('x', { h: -3 }); const r1 = b.queue('x', { h: -2 }); b.withdraw(r1, 'the owner: not needed', -1); },
-    row('new', 'No run: RUN-1 withdrawn - the owner: not needed', 'the controller', null, null, 'waiting')],
+    row('new', 'No run: RUN-1 withdrawn: for good - the owner: not needed', 'the controller', null, null, 'waiting')],
   // F11: a hand-off's resume withdrawn before it started is bookkeeping, never the subject
   ['40 a hand-off whose queued resume was withdrawn', b => { b.lane('x'); const r1 = b.run('x', 'handoff', { h: -3 }); const r2 = b.queue('x', { data: { resume_of: r1, resumes: 1 }, h: -2 }); b.resume(r1, r2, -2); b.withdraw(r2, 'the stage is cut', -1); },
-    row('stopped', `RUN-1 handed off; ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT], ['withdrawn', 'RUN-2', 'the stage is cut']])],
+    row('stopped', `RUN-1 handed off; ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT], ['withdrawn', 'RUN-2', 'for good - the stage is cut']])],
   // F12 (PLAN 2.4 row 4): a login failure is yours, a vendor outage clears by itself
   ['41a a run that ended on a login failure', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.end(r1, 'auth', -0.5, { exit: 1, auth_class: 'login' }); },
     row('failed', 'RUN-1 failed: login needed - run `claude auth login`', 'you', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
@@ -302,16 +310,56 @@ export const SCENARIOS = [
   // R6 row 20: a why is one line of at most 100 characters
   ['49 a why of two lines and 130 characters', b => { b.lane('x'); b.run('x', 'stopped', { why: `${'tests red '.repeat(13)}\nand a second line` }); },
     row('stopped', `RUN-1 stopped: ${'tests red '.repeat(13).slice(0, 97)}...; ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
+  // ---- S4b (RM-a-134, the owner reading the runs list; CHECK-C2.md section 3): a stop says its intent - how the run ended, then what
+  // is meant by it, then the free why; superseded, withdrawn and discarded are not failed, paused and blocked wait for what clears them
+  ['50a stopped by the controller, superseded by a run of another lane; no scan has read it yet', b => kill1(b, () => ({ kind: 'superseded', run: other(b, 'S2') })),
+    row('idle', `Idle: RUN-1 stopped by the controller: superseded by RUN-2 (S2); ${NO_GIT}`, 'Norn (the next scan)', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', NO_GIT]])],
+  ['50b withdrawn for good before it did anything: no commit, a clean worktree, both read after its end', b => { const r1 = kill1(b, () => ({ kind: 'withdrawn' }), { why: 'the item is cut' }); scan(b, { [r1]: [0, 'none'] }); },
+    row('finished', `Finished: RUN-1 stopped by the controller: withdrawn for good - the item is cut; ${NOTHING}`, 'you', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', NOTHING]], ['archive'])],
+  ['50c discarded by a ruling, 2 commits off main: the commits still ask', b => { const r1 = kill1(b, () => ({ kind: 'discarded', ruling: 'DEC-b-12' })); scan(b, { [r1]: [2, 'no'] }); },
+    row('off-main', `RUN-1 stopped by the controller: discarded by DEC-b-12; ${OFF}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', OFF]], ['open-pr'])],
+  // paused until a run ends: Norn says it and who clears it, and says so once that run ended - it resumes nothing by itself (the brief's ruling)
+  ['51a paused until an audit on another lane ends: the audit still runs', b => kill1(b, () => ({ kind: 'paused', run: other(b, 'audit') }), { why: 'the audit goes first' }),
+    row('paused', `RUN-1 stopped by the controller: paused until RUN-2 (audit) ends - the audit goes first; ${NO_GIT}`, 'RUN-2', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', NO_GIT]])],
+  ['51b the same once the audit ended', b => { kill1(b, () => ({ kind: 'paused', run: other(b, 'audit') }), { why: 'the audit goes first' }); b.end('RUN-2', 'done', -0.2); },
+    row('stopped', `RUN-1 stopped by the controller: paused until RUN-2 (audit) ends - the audit goes first; RUN-2 ended 17:48Z (done); ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
+  ['52a blocked on a question of its lane that a check-in may rule', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.kill(r1, { kind: 'blocked', q: b.question('x', 'which of the two layouts?', -0.6) }); },
+    row('blocked', `RUN-1 stopped by the controller: blocked on Q-1 "which of the two layouts?"; ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'waiting',
+      [['work', 'RUN-1', NO_GIT], ['ask', null, 'the lane asks the controller Q-1 "which of the two layouts?"']], ['answer'])],
+  ['52b the same once the question is answered', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }), q = b.question('x', 'which of the two layouts?', -0.6); b.kill(r1, { kind: 'blocked', q }); b.answer(q, 'b', -0.2); },
+    row('stopped', `RUN-1 stopped by the controller: blocked on Q-1 "which of the two layouts?"; Q-1 is answered; ${NO_GIT}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
+  // a record older than this stage has no intent: it says so, and never a guessed one
+  ['53a a kill recorded with no intent', b => kill1(b, () => null, { why: 'wrong brief' }),
+    row('failed', 'RUN-1 stopped by the controller: wrong brief (no intent recorded); nothing queued: the controller decides', 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
+  ['53b a withdraw recorded with no intent', b => { b.lane('x', { h: -3 }); const r1 = b.queue('x', { h: -2 }); b.withdraw(r1, 'the owner: not needed', -1, null); },
+    row('new', 'No run: RUN-1 withdrawn: the owner: not needed (no intent recorded)', 'the controller', null, null, 'waiting')],
+  // "dirty" names the files and the scan that saw them (the page cannot ask git: 0 process starts)
+  ['54 withdrawn for good with no commit, 2 uncommitted files left in its worktree', b => { const r1 = kill1(b, () => ({ kind: 'withdrawn' })); scan(b, { [r1]: [0, 'none'] }, { path: 'wt/x', dirty: 2, files: ['src/a.rs', 'src/b.rs'] }); },
+    row('stopped', `RUN-1 stopped by the controller: withdrawn for good; ${DIRTY2}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', DIRTY2]])],
+  // the case behind RM-a-134 (Sappers RUN-1062 bots, RUN-1064 botnav, as the owner's mail tells it): the auto-resume of a hand-off, killed
+  // by the controller 18 s after its start because a Fable audit (RUN-1066) goes first. It made no commit - the work is the hand-off
+  // run's, on the lane's branch - yet the rows read "killed / waits-for-review" and "killed / dirty (1 uncommitted file)"
+  ['55a Sappers RUN-1062: an auto-resume stopped 18 s in until an audit ends, a clean worktree', b => sappers(b, { path: 'wt/x', dirty: 0 }),
+    row('paused', `RUN-3 stopped by the controller: paused until RUN-2 (audit) ends - the Fable audit goes first; ${NOTHING}`, 'RUN-2', 'RUN-3', 'A1r', 'waiting', [['work', 'RUN-3', NOTHING]])],
+  ['55b Sappers RUN-1064: the same with 1 uncommitted file at the scan', b => sappers(b, { path: 'wt/x', dirty: 1, files: ['NOTES.md'] }),
+    row('paused', `RUN-3 stopped by the controller: paused until RUN-2 (audit) ends - the Fable audit goes first; ${DIRTY1}`, 'RUN-2', 'RUN-3', 'A1r', 'waiting', [['work', 'RUN-3', DIRTY1]])],
+  // norn pause --until: the pause order's own intent, while the run still runs
+  ['56 a run paused until an audit ends, still running', b => { b.lane('x'); const r1 = b.run('x', null, { h: -0.4 }); b.pauseRun(r1, SLOT, -0.3, 'controller', { run: other(b, 'audit') }); b.live(r1, { hb_age_ms: 5000 }); },
+    row('running', `Paused by the controller until RUN-2 (audit) ends (then norn resume RUN-1): ${SLOT}; RUN-1 hands off, then resumes at the front`, 'nobody', 'RUN-1', 'S1', 'running')],
 ];
 
 // the plan's "never" column, as far as the reason, the facts and the acts can show it (the page's row joins in S2b)
+// S4b: a stop that says its intent is never a bare "killed", never "failed", and never says no intent was recorded
+const STOP_NEVER = [/killed/, /failed/, /no intent recorded/];
 const NEVER = { 1: [/stopped at/, /3 of 3/, /^(?!.*RUN-1).*(merged|PR #414)/], 2: [/queued/, /no runs/], 3: [/ready for archive/i, /finished/i, /archive/i, /waiting/i], 4: [/\blost\b/, /on no branch/],
   5: [/finished/i, /idle/i, /archive/i], '6a': [/off main/, /landed/, /archive/], '7a': [/shipped/], '7b': [/shipped/], 8: [/^Parked/], 9: [/shipped/, /RUN-2.*landed/], 10: [/^Parked/i], 11: [/^Queued/, /RUN-2.*\d of \d/],
   '12a': [/merged/, /approval/], '12b': [/merged/, /approval/], '13b': [/running/], '14a': [/exited/i], 15: [/Norn resumes/, /Parked/], 16: [/Waits for you/], 17: [/finished/i, /archive/i], 18: [/landed/, /finished/i],
   19: [/off main/], '20a': [/stopped/, /\d of \d/], '20b': [/stopped/, /\d of \d/], '20c': [/stopped/, /\d of \d/], 21: [/finished/i, /archive/i], 22: [/stopped at/, /\d of \d/],
-  '26a': [/\blost\b/, /no heartbeat/, /stopped/i], '26b': [/\blost\b/, /no heartbeat/, /stopped/i], '26c': [/\blost\b/, /no heartbeat/], 27: [/crash/, /\blost\b/, /ended without a result/], 28: [/RUN-5/], 32: [/#null/], 33: [/no pull request/, /open-pr/],
+  '26a': [/\blost\b/, /no heartbeat/, /stopped/i], '26b': [/\blost\b/, /no heartbeat/, /stopped/i], '26c': [/\blost\b/, /no heartbeat/], 27: [/crash/, /\blost\b/, /ended without a result/, /failed/], 28: [/RUN-5/], 32: [/#null/], 33: [/no pull request/, /open-pr/],
   34: [/RUN-1.*landed/], 36: [/next tick/], '37a': [/no run of it known here/], '37b': [/no run of it known here/], '38a': [/no stage/, /\(stage/], '38b': [/no stage/], 39: [/No run yet/, /^then /],
-  43: [/no run of it known here/, /At another home/], 44: [/Finished/, /archive/], '45a': [/Idle: no run/, /park it/, /Awaiting queue assignment/], '45b': [/Idle: no run/, /park it/, /Awaiting queue assignment/] };
+  43: [/no run of it known here/, /At another home/], 44: [/Finished/, /archive/], '45a': [/Idle: no run/, /park it/, /Awaiting queue assignment/], '45b': [/Idle: no run/, /park it/, /Awaiting queue assignment/],
+  '50a': STOP_NEVER, '50b': [...STOP_NEVER, /waits for/], '50c': STOP_NEVER, '51a': [...STOP_NEVER, /the controller decides/], '51b': STOP_NEVER, '52a': STOP_NEVER, '52b': STOP_NEVER, '53a': [/killed/, /paused|blocked|superseded|withdrawn|discarded/],
+  '53b': [/for good/], 54: STOP_NEVER, '55a': [...STOP_NEVER, /review/, /uncommitted/], '55b': [...STOP_NEVER, /review/, /dirty/] };
 function checkRow(st, want, name) {
   assert.deepEqual({ ...Object.fromEntries(Object.keys(want).map(k => [k, st[k]])), facts: st.facts.map(({ key, run, words }) => ({ key, run, words })) }, want);
   for (const f of st.facts) {
@@ -500,8 +548,11 @@ test('lane claim: a claim is released as landed exactly where the state is idle 
 const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the controller: unreviewed run', '7a parked, the controller: parked lane + unreviewed run', '7b parked, the controller: parked lane + unreviewed run',
   '9 off-main, the controller: unreviewed run', '10 failed, the controller: parked lane + unreviewed run', '14b failed, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
   '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '25 failed, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
-  '27 failed, the controller: unreviewed run', '28 failed, the controller: unreviewed run', '29 failed, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '44 parked, the check-in: parked lane', '45a parked, the check-in: parked lane', '45b parked, the check-in: parked lane',
-  '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run'];
+  '27 blocked, the controller: unreviewed run', '28 failed, the controller: unreviewed run', '29 failed, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '44 parked, the check-in: parked lane', '45a parked, the check-in: parked lane', '45b parked, the check-in: parked lane',
+  '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
+  // S4b: a stop that waits on a run (51a, 55) or is closed with nothing lost (50b) asks nothing; one whose condition came about, whose commits are off main or that has no intent does
+  '50c off-main, the controller: unreviewed run', '51b stopped, the controller: unreviewed run', '52a blocked, the controller: unreviewed run', '52b stopped, the controller: unreviewed run', '53a failed, the controller: unreviewed run',
+  '54 stopped, the controller: unreviewed run'];
 test('lane to-do: the controller\'s to-do names a lane\'s parked record and unreviewed runs exactly when its state says the controller or the check-in moves it next, an idle lane never (check 4)', () => {
   const MINE = ['the controller', 'the check-in'], seen = { asks: 0, quiet: 0, idle: 0 }, asked = [];
   for (const [name, build, , lane = 'x'] of SCENARIOS) {

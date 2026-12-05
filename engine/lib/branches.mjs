@@ -26,6 +26,10 @@ export const BRANCHES_TTL_MS = 10 * 60000;
 export const STALE_DAYS = 14;
 const DAY = 864e5;
 const lines = s => String(s ?? '').split(/\r?\n/).filter(Boolean);
+// lane-state S4b: "dirty" names what is uncommitted - the first few paths of `git status --porcelain` per dirty worktree (a rename by
+// its new name), each cut to 80 characters so that branches.json grows by a line per dirty worktree, never by a file list
+export const DIRTY_NAMES = 3;
+export const dirtyNames = st => st.slice(0, DIRTY_NAMES).map(l => l.replace(/^[ MADRCU?!T]{1,2} +/, '').split(' -> ').pop().replace(/^"|"$/g, '').slice(0, 80));
 export const branchesFile = state => path.join(state, 'branches.json');
 const NORN = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'norn.mjs');
 
@@ -91,7 +95,7 @@ function worktreeList(raw) {
 
 /**
  * scanBranches(repo, { main, remote, git, gh, memo, now, prTtlMs, progress }) -> facts { at, repo, main, main_sha, refs [{ name, local, remote,
- * ahead, behind, merged, how }], worktrees [{ path, branch, head, dirty, missing, primary }], prs [{ number, state, head, sha, url }] | null, github, ms, calls }.
+ * ahead, behind, merged, how }], worktrees [{ path, branch, head, dirty, files (the first DIRTY_NAMES names, only when dirty), missing, primary }], prs [{ number, state, head, sha, url }] | null, github, ms, calls }.
  * local / remote: { sha, last (ms), author, subject } | null. git / gh: (args, cwd) -> Promise<stdout | null>.
  * Merged, per distinct tip: an ancestor of main (ahead 0, from the one for-each-ref); else a merged PR whose head is this very tip; else
  * every commit's patch on main (`git cherry`: a rebased or cherry-picked branch); else, only merge commits ahead (cherry empty), merging it
@@ -163,9 +167,10 @@ export async function scanBranches(repo, { main = 'main', remote = 'origin', git
     w.missing = w.prunable || !(await fs.promises.access(w.path).then(() => true, () => false));
     const st = w.missing ? null : await G(['status', '--porcelain'], w.path);
     w.dirty = st === null ? null : lines(st).length;
+    if (w.dirty) w.files = dirtyNames(lines(st));
   });
   return { at: new Date(now).toISOString(), repo: fwd(repo), main, remote, main_sha: mainSha, refs,
-    worktrees: worktrees.map(w => ({ path: w.path, branch: w.branch, head: w.head, dirty: w.dirty, missing: w.missing, primary: pathKey(w.path) === pathKey(primary) })),
+    worktrees: worktrees.map(w => ({ path: w.path, branch: w.branch, head: w.head, dirty: w.dirty, ...(w.files ? { files: w.files } : {}), missing: w.missing, primary: pathKey(w.path) === pathKey(primary) })),
     prs: github ? memo.prs ?? null : null, github, ms: Date.now() - t0, calls };
 }
 

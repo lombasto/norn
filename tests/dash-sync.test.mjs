@@ -14,6 +14,7 @@ import { renderTab } from '../engine/dash/ui.mjs';
 import { syncLines } from '../engine/dash/pages/settings.mjs';
 import { conflictChips } from '../engine/dash/pages/lanes.mjs';
 import { homeOf, record } from '../engine/lib/records.mjs';
+import { loopOf } from '../engine/lib/sync.mjs';
 
 const URL_ = 'https://github.com/synthetic/ledger.git', TOPIC = 'synthetic-topic-4242';
 const fwdp = p => p.split(path.sep).join('/');
@@ -135,6 +136,19 @@ test('close() right after a bare Apply awaits the sync loop it started: no child
     fs.rmSync(A.root, { recursive: true });   // no force, no retry: a writer under the root fails here on Windows (ENOTEMPTY)
     assert.equal(fs.existsSync(A.root), false);
   } finally { undo(); if (fs.existsSync(A.root)) await A.done(); }
+});
+// the FSReqPromise the test above saw on ubuntu CI: a step's last log line (sync.log, appended async after the publish child ended) was still
+// in flight when stop() settled. A home() that throws logs one line every poll, no child or network needed
+test('the sync loop\'s stop() settles after its last sync.log append: no fs request left', { timeout: 30000 }, async () => {
+  const t = mkTmp('meta-dsync-log-', 'p1'), root = path.dirname(t), dir = path.join(path.dirname(root), 'ledger.git');
+  fs.mkdirSync(path.join(root, 'p2')); fs.mkdirSync(dir);
+  for (const [p, id] of [['p1', 'a'], ['p2', 'b']]) fs.writeFileSync(path.join(root, p, 'home.json'), JSON.stringify({ id }));   // two homes: home() throws
+  const L = loopOf({ dir, state_root: root, remote: URL_, machine_file: path.join(dir, 'no-machine.json') }, { cli: () => assert.fail('no home: no child') });
+  L.start(); await L.stop();
+  // the line is on disk when stop() settles: an append takes event-loop turns, so before the fix it never was here
+  assert.match(fs.readFileSync(path.join(dir, 'sync.log'), 'utf8'), /sync loop: the synced projects name several homes/);
+  await new Promise(t => setTimeout(t, 0));   // as the close() test: a turn later, nothing of the loop's still open
+  assert.deepEqual(holding(), [], 'stop() settled with these still open');
 });
 
 test('a bad home id or no remote is refused before any work', { timeout: 60000 }, async () => {
