@@ -5,7 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fixPlan, fixerBrief, fixerPrompt, fixResult, briefIds, briefRows, fixBatch, runsFor } from '../engine/lib/fixer.mjs';
+import { fixPlan, fixerBrief, fixerPrompt, fixResult, briefIds, briefRows, fixBatch, runsFor, keepFindings, findingsFile, tickFix, fixCards, verdictText, verdictIds,
+  hunkMisfit, curateRow, curateId, curateGuard, CURATE_RULINGS } from '../engine/lib/fixer.mjs';
 import { withDefaults } from '../engine/lib/policy.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -88,7 +89,6 @@ test('rec show: a long id list prints as its first ids + a count; --full prints 
 });
 
 // ---- the start by code: the findings file the dash keeps, the tick's spawn, `norn fix start`; the result card ----
-import { keepFindings, findingsFile, tickFix, fixCards, verdictText, verdictIds } from '../engine/lib/fixer.mjs';
 import { record } from '../engine/lib/records.mjs';
 
 const tmp = p => mkTmp(p);
@@ -218,7 +218,6 @@ test('the result card: one per ended fixer run without a verdict - files with th
 
 // R2 (controller ruling): "Apply all n" counts only hunks that apply to the file as it is now; one that does not shows "does not apply" with
 // its reason, is left out of n and of the verdict, and its finding stays open (the plan offers it to a later batch).
-import { hunkMisfit } from '../engine/lib/fixer.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 
 test('one hunk applies, one does not: the card counts 1, says why for the other, its finding stays open for a later batch', () => {
@@ -274,6 +273,83 @@ test('the brief quotes the exact lines now around each finding, its path relativ
   // the run's prompt is a pointer to the brief file, never the brief itself (a Windows command line holds ~32k chars)
   const pr = fixerPrompt('C:\\s\\fixer\\DIR-9-1.brief.md');
   assert.match(pr, /^Read C:\/s\/fixer\/DIR-9-1\.brief\.md /); assert.ok(pr.length < 400);
+});
+
+// doc-findings-view S5 (F2): an `also at:` place in a file comes with its lines now too (the edit of a rule said twice is at its OTHER
+// places), at most 3 of them; a record place is named, never quoted
+test('F2: every `also at:` file place quotes its lines now, capped at 3; the rest are named', () => {
+  const files = { 'C:/r/CLAUDE.md': 'a\nb\nrule one\nc\n', 'C:/r/RULES.md': 'x\ny\nz\nrule one again\nw\n' }, readFile = f => files[f.replace(/\\/g, '/')] ?? null;
+  const b = fixerBrief({ project: 'k', dir: 'DIR-9', dec: 'DEC-1', root: 'C:/r', readFile, rows: [{ id: 'I-1', why: 'said twice',
+    places: [{ file: 'C:/r/CLAUDE.md', line: 3 }, { file: 'C:/r/RULES.md', line: 4 }, { record: 'DIR-7' }, ...[1, 2, 3].map(n => ({ file: 'C:/r/CLAUDE.md', line: n }))] }] });
+  assert.match(b, /also at: RULES\.md:4, DIR-7, CLAUDE\.md:1, CLAUDE\.md:2, CLAUDE\.md:3/);
+  assert.match(b, /lines now at RULES\.md:4:\n {4}2\| y\n {4}3\| z\n {4}4\| rule one again\n {4}5\| w/, 'the other file\'s lines, numbered');
+  assert.match(b, /lines now at CLAUDE\.md:2:/); assert.doesNotMatch(b, /lines now at CLAUDE\.md:3:/, 'capped at 3 quoted places');
+  assert.match(b, /\(1 more place\(s\) not quoted: Read them in their files\)/);
+  assert.deepEqual(briefRows(b), [{ id: 'I-1', file: 'CLAUDE.md', line: 3 }], 'the first place is still the row');
+});
+
+// doc-findings-view S5 (PLAN 4 "Curation"): "Curate this file" = ONE curation row of one file down the Fix all path. Its brief holds the
+// section table (tokens, share, age, cold), every finding with all its places and their lines now, the owner's rulings (Q1 A, Q2 A+C,
+// Q3 A), and marks a keepIn section (hard stop / safety) never-move; a new file (a moved block's home) is a hunk that applies.
+import { sectionsOf, keepSection } from '../engine/lib/instructions.mjs';
+import { fixResultCard } from '../engine/dash/pages/slop.mjs';
+
+test('the curation brief of one file: the section table, every finding with all its places and lines now, the rulings, never-move sections', () => {
+  const text = ['# Repo', 'intro', '## Rules', 'never push main', 'run the tests', '## Hard stops', 'stop on a red build', '## State on 12 November 2026', ...Array.from({ length: 6 }, (_, i) => `- done ${i}`)].join('\n') + '\n';
+  const files = { 'C:/r/sub/CLAUDE.md': text, 'C:/r/RULES.md': 'a\nb\nnever push main\nc\n' }, readFile = f => files[f.replace(/\\/g, '/')] ?? null;
+  const f = { path: 'C:/r/sub/CLAUDE.md', text, lines: 14, tokens: 300, loads_day: 26, tokens_day: 7800, sections: sectionsOf(text),
+    measures: { days: 14, sections: [[1, 10, 3, null], [3, 30, 40, 0], [6, 20, 5, null], [8, 240, 22, 1]] },
+    findings: [{ id: 'I-twice', surface: 'same rule in 2 places', why: 'said twice', fix: { action: 'keep one home' }, places: [{ file: 'C:/r/sub/CLAUDE.md', line: 4 }, { file: 'C:/r/RULES.md', line: 3 }] },
+      { id: 'I-hist', why: 'history line', places: [{ file: 'C:/r/sub/CLAUDE.md', line: 9 }] }] };
+  const row = curateRow(f, { keep: (s, t) => keepSection(t, s) });   // the live wiring (server.mjs's curate branch)
+  assert.equal(row.id, curateId('C:\\r\\sub\\CLAUDE.md'), 'one id per file, whatever the slashes');
+  assert.deepEqual(row.places, [{ file: 'C:/r/sub/CLAUDE.md', line: null }]);
+  assert.deepEqual(row.curate.sections.map(s => [s.line, s.title, s.tokens, s.share, s.age, s.cold, !!s.keep]),
+    [[1, 'Repo', 10, 3, 3, null, false], [3, 'Rules', 30, 10, 40, 0, false], [6, 'Hard stops', 20, 7, 5, null, true], [8, 'State on 12 November 2026', 240, 80, 22, 1, false]]);
+  const b = fixerBrief({ project: 'k', dir: 'DIR-9', dec: 'DEC-1', root: 'C:/r', rows: [JSON.parse(JSON.stringify(row))], readFile });   // as the findings file keeps it
+  assert.deepEqual(briefIds(b), [row.id], 'ONE item: one run, one card');
+  assert.deepEqual(briefRows(b), [{ id: row.id, file: 'sub/CLAUDE.md', line: null }]);
+  assert.match(b, /READ-ONLY/); assert.match(b, /nothing lands before he taps Apply/);
+  for (const r of CURATE_RULINGS) assert.ok(b.includes(r), `the ruling: ${r.slice(0, 20)}`);
+  assert.match(b, /Q1 = A[^\n]*ONE diff/); assert.match(b, /Q2 = A \+ C[^\n]*on-demand file beside it[^\n]*nested CLAUDE\.md/); assert.match(b, /Q3 = A/);
+  assert.match(b, /- L8-14 "State on 12 November 2026" · 240 tokens · 80% · 22 d · cold · may move/);
+  assert.match(b, /- L3-5 "Rules" · 30 tokens · 10% · 40 d · warm · may move/);
+  assert.match(b, /- L6-7 "Hard stops" · 20 tokens · 7% · 5 d · not measurable · NEVER MOVE \(it is in a hard-stop \/ safety section \(Hard stops\)\): trim in place/);
+  assert.match(b, /- I-twice: said twice fix: keep one home\n {6}at: sub\/CLAUDE\.md:4, RULES\.md:3\n {6}lines now at sub\/CLAUDE\.md:4:\n[^]* {8}4\| never push main[^]*lines now at RULES\.md:3:\n[^]* {8}3\| never push main/);
+  assert.match(b, /- I-hist: history line\n {6}at: sub\/CLAUDE\.md:9\n {6}lines now at sub\/CLAUDE\.md:9:/);
+  assert.match(b, /may also create the one new home its move needs/);
+  // the run's answer: the file's whole change - a block removed with a pointer, its new home a new file - ONE card, both files applying
+  const notes = ['### `sub/CLAUDE.md:8` - medium - rewrite', '```diff', '--- a/sub/CLAUDE.md', '+++ b/sub/CLAUDE.md', '@@ -7,8 +7,3 @@', ' stop on a red build', '-## State on 12 November 2026',
+    ...Array.from({ length: 6 }, (_, i) => `-- done ${i}`), '+## State', '+See docs/state-2026-11-12.md (read it when you need the status).', '```',
+    '### `sub/docs/state-2026-11-12.md:1` - medium - rewrite', '```diff', '--- /dev/null', '+++ b/sub/docs/state-2026-11-12.md', '@@ -0,0 +1,2 @@', '+# State on 12 November 2026', '+- done 0', '```', '## Findings', `- ${row.id}: drafted`].join('\n');
+  const res = fixResult(notes, [row.id], { rows: briefRows(b), readFile: x => files[`C:/r/${x}`] ?? null });
+  assert.deepEqual(res.hunks.map(h => [h.file, h.applies, h.why]), [['sub/CLAUDE.md', true, null], ['sub/docs/state-2026-11-12.md', true, null]]);
+  assert.deepEqual([res.failed, res.open], [false, []]);
+  assert.match(hunkMisfit('--- /dev/null\n+++ b/x.md\n@@ -0,0 +1,1 @@\n+a\n', 'there'), /the file is there/, 'a new file never overwrites one');
+  assert.match(hunkMisfit('--- /dev/null\n+++ b/x.md\n@@ -0,0 +1,2 @@\n+a\n', null), /2 "\+" line\(s\)/);
+  // the result card says it is the curation of that file
+  const items = { 'DEC-1': { id: 'DEC-1', kind: 'decision', state: 'in-force', created: '1', data: { lane: 'fixall', findings: [row.id] } },
+    'DIR-9': { id: 'DIR-9', kind: 'directive', state: 'active', created: '2', data: { fixall: 'DEC-1', findings: [row.id] } },
+    'RUN-1': { id: 'RUN-1', kind: 'run', state: 'ended', created: '3', end: { outcome: 'done' }, data: { lane: 'fixall', brief: '/s/fixer/DIR-9-1.brief.md', notes: '/s/n.md' } } };
+  const [c] = fixCards(items, { readNotes: () => notes, readBrief: () => b, root: 'C:/r', readFile: x => files[x.replace(/\\/g, '/')] ?? null });
+  assert.deepEqual([c.curate, c.state, c.n, c.files.map(x => x.file)], ['sub/CLAUDE.md', 'ready', 2, ['sub/CLAUDE.md', 'sub/docs/state-2026-11-12.md']]);
+  // the card: "Curation of <file>", each file's whole change as ONE diff (two hunks of one file: one header), Apply all / Discard
+  const two = { ...c, n: 3, files: [{ ...c.files[0], hunks: [c.files[0].hunks[0], { ...c.files[0].hunks[0], id: 'h2', line: 1, patch: '--- a/sub/CLAUDE.md\n+++ b/sub/CLAUDE.md\n@@ -1,2 +1,2 @@\n-# Repo\n+# The repo\n intro\n' }], n: 2 }, c.files[1]] };
+  const html = fixResultCard(two, 'k');
+  assert.match(html, /<b>Curation of sub\/CLAUDE\.md<\/b> <span class="small mute">RUN-1 · DIR-9/);
+  const f0 = html.match(/<div class="fxfile" data-file="sub\/CLAUDE\.md"[^]*?<div class="fxfile"/)?.[0] ?? '';
+  assert.equal((f0.match(/class="[^"]*fxdiff/g) || []).length, 1, 'ONE diff for the file');
+  assert.match(f0, /the whole change: 2 hunks/); assert.equal((f0.match(/\+\+\+ b\/sub\/CLAUDE\.md/g) || []).length, 1, 'one header');
+  assert.match(f0, /@@ -7,8 \+7,3 @@[^]*@@ -1,2 \+1,2 @@/, 'both hunks in it');
+  assert.match(html, /data-act="fixresult" data-choice="apply"[^>]*>Apply all <span class="fx-kept">3<\/span>/); assert.match(html, /data-choice="discard"[^>]*>Discard</);
+  assert.match(fixResultCard({ ...c, curate: null }, 'k'), /<b>Fixer result RUN-1<\/b>/, 'a Fix all card keeps its title');
+});
+
+test('curateGuard: the owner\'s home files, Norn\'s prompts and role files need his own tap; a project file does not', () => {
+  assert.equal(curateGuard({ path: 'C:/r/CLAUDE.md' }), null);
+  assert.match(curateGuard({ machine_only: true }), /owner's own home file/);
+  assert.match(curateGuard({ norn_file: true }), /Norn's prompts/);
+  assert.match(curateGuard({ generated: true }), /role file/);
 });
 
 // ---- the dash: Send -> the findings file + "starting"; a fixer run's end -> ONE result card in the Inbox; Apply (a skipped file) = ONE

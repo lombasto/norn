@@ -5,6 +5,8 @@
 // version of the last review (stale: 409, nothing written), Undo the decision it names. Every answer repaints the dialog.
 // doc-fix: a Docs gutter popover's button sends that one finding to the fixer (POST /api/fixall { id, way? }: the Fix all sheet's
 // decision + directive); the popover then says what was sent - the fixer's card is where its change is applied.
+// doc-curate: the reader head's "Curate this file" sends the file's curation (POST /api/fixall { curate, tap? }: ONE decision + directive,
+// one read-only fixer run); tap only from a home file / Norn prompt / role file, whose button carries data-tap (doc-findings-view S5).
 import { ctxView } from './context.mjs';
 import { esc } from '../cells.mjs';
 const ticksOf = u => ({ profile: u.r.profile.next, drop: u.r.rows.filter(x => x.tick === 'dropped' && x.switch && !x.by).map(x => x.id) });
@@ -36,5 +38,9 @@ export const acts = {
   'doc-fix': (b, { S, post, err }) => { const box = b.closest('.dfix'); b.disabled = true;
     post('/api/fixall', { project: S.project, id: b.dataset.id, ...(b.dataset.way ? { way: b.dataset.way } : {}) })
       .then(r => { if (box) box.innerHTML = `<span class="chip ok">sent</span> <span class="small">${esc(r.id)} + ${esc(r.directive)}${r.again ? ' (sent already)' : ''}: the check-in starts the fixer; apply its change from the fixer's card in Slop</span>`; },
+        e => { b.disabled = false; err(e.message); }); },
+  'doc-curate': (b, { S, post, err }) => { b.disabled = true;
+    post('/api/fixall', { project: S.project, curate: b.dataset.file, ...(b.dataset.tap ? { tap: true } : {}) })
+      .then(r => { b.outerHTML = `<span class="chip ok">sent</span> <span class="small">${esc(r.id)} + ${esc(r.directive)}${r.again ? ' (sent already)' : ''}: one read-only fixer run; apply or discard its card in Slop</span>`; },
         e => { b.disabled = false; err(e.message); }); },
 };

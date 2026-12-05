@@ -13,7 +13,7 @@ import { loadProject } from '../engine/lib/config.mjs';
 import { record, recordsFile } from '../engine/lib/records.mjs';
 import { standingRuns } from '../engine/lib/standing.mjs';
 import { tokensOf, TOKEN_METHOD } from '../engine/lib/tokens.mjs';
-import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow } from '../engine/lib/instructions.mjs';
+import { discover, sessionsOn, dailyCost, lint, instructionsView, formatInstructions, knownCommands, suggest, formatMeasured, formatSuggest, TIGHTEN_FIX, sectionMeasures, namedPaths, fileLoads, measuredClass, coldWindow, keepSection, sectionsOf } from '../engine/lib/instructions.mjs';
 import { profileOf } from '../engine/lib/launchpolicy.mjs';
 import { renderTab, loadTab, TABS } from '../engine/dash/ui.mjs';
 import { MORE } from '../engine/dash/shell.mjs';
@@ -411,4 +411,13 @@ test('the load record (S4): a nested CLAUDE.md takes its class from context-brea
   assert.equal(vr.measures.days, 14); assert.equal(vr.measures.transcripts, 0);
   const rules = byName(v.rows, 'proj/rules/DECISION-RULES.md');
   assert.equal(rules.turn1, undefined); assert.equal(rules.tokens_day, Math.round(rules.standing_tokens * rules.loads_day), 'a check-in reads it: its class x the sessions');
+});
+
+// doc-findings-view S5 r2: keepSection = keepIn for one section of a file (the curation brief's NEVER MOVE mark): a hard-stop / safety
+// section or a section under one says why; a file that says it is read whole keeps every section.
+test('keepSection: a hard-stop or safety section never moves; a read-whole file keeps every section', () => {
+  const text = '# Repo\nintro\n## Hard stops\nstop on red\n### Push\nnever push main\n## State\n- done\n## Safety notes\nno rm -rf\n';
+  assert.deepEqual(sectionsOf(text).map(s => keepSection(text, s)), [null, 'it is in a hard-stop / safety section (Hard stops)', null, null, 'it is in a hard-stop / safety section (Safety notes)']);
+  const whole = '# Guide\nEvery worker reads this file whole.\n## State\n- done\n';
+  assert.deepEqual(sectionsOf(whole).map(s => keepSection(whole, s)), ['the file says it is read whole', 'the file says it is read whole']);
 });

@@ -838,6 +838,8 @@ function keepIn(text, p, whole) {
   const head = text.split(/\r?\n/).slice(0, p.line).reverse().find(l => /^#{1,6}\s/.test(l));
   return SAFETY.test(head ?? '') || SAFETY.test(p.head) ? `it is in a hard-stop / safety section${head ? ` (${head.replace(/^#+\s*/, '').trim().slice(0, 60)})` : ''}` : null;
 }
+/** keepIn for a section s ({ line } of sectionsOf, its heading line) of file text: the curation brief's NEVER MOVE mark (doc-findings-view S5) */
+export const keepSection = (text, s) => keepIn(text, { line: s.line, head: '' }, READ_WHOLE.test(text));
 const trimAction = why => `trim it in place: shorten the wording, keep it in this file (${why}: never move it out)`;
 
 /**
