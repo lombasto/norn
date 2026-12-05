@@ -699,24 +699,29 @@ test('lane routes: over a real server /api/lanes, /api/lane, the Runs lane cell,
     }
   } finally { await d.close(); }
 });
-test('the Runs row of a run stopped from outside says what is meant by its stop, as its lane line does - never a bare "killed" (S5; CHECK-C2 section 3 item 8)', async () => {
+test('the Runs row of a run stopped from outside says what is meant by its stop, as its lane line does - never a bare "killed" (S5; CHECK-C2 section 3 item 8; S7 26c)', async () => {
   // paused: RUN-1 killed by the controller until RUN-2 of lane y ends (scenario 51a); bare: a kill whose record holds no intent (53a: a
-  // record older than S4b); norn: Norn's own stop for the lane's claim, then the sweep's crash end (27)
+  // record older than S4b); norn: Norn's own stop for the lane's claim, then the sweep's crash end (27); held: RUN-1 paused by the
+  // controller, then recorded lost by the sweep before its hand-off was (26c, Q-b-127 a: the lane's words, chip paused, never "lost")
   const a = liveLane(); a.lane('x'); a.lane('y'); const a1 = a.run('x', 30), a2 = a.run('y', 20, 'S2'); a.beat(a2); a.ev('run', 'kill', { intent: { kind: 'paused', run: a2 }, why: 'the audit goes first' }, { id: a1, by: 'controller', min: 10 });
   const o = liveLane(); o.lane('x'); o.ev('run', 'kill', { why: 'wrong brief' }, { id: o.run('x', 30), by: 'controller', min: 10 });
   const n = liveLane(); n.lane('x'); const n1 = n.run('x', 30); n.ev('run', 'lost', { intent: { kind: 'blocked', lane: 'x' }, why: 'claim taken over' }, { id: n1, min: 10 });
   n.ev('run', 'end', { exit: null, outcome: 'crash', outcome_source: 'sweep', why: 'lost: claim taken over; supervisor and executor gone, no end record' }, { id: n1, min: 9 });
-  const d = await served({ paused: a.S, bare: o.S, norn: n.S });
+  const h = liveLane(); h.lane('x'); const h1 = h.run('x', 30); h.ev('run', 'pause', { mail: 'MAIL-1', intent: { kind: 'paused', hand: true }, why: SLOT }, { id: h1, by: 'controller', min: 10 });
+  h.ev('run', 'lost', { why: 'heartbeat 201 s old', cause: 'stale' }, { id: h1, min: 9 });
+  const d = await served({ paused: a.S, bare: o.S, norn: n.S, held: h.S });
   try {
-    // [the Runs row's words, the same intent in the lane's line]
+    // [the Runs row's words, the same intent in the lane's line, the row's chip]
     const WANT = { paused: ['stopped: paused until RUN-2 ends - the audit goes first · by controller', 'stopped by the controller: paused until RUN-2 (S2) ends - the audit goes first'],
-      bare: ['stopped: wrong brief (no intent recorded) · by controller', 'stopped by the controller: wrong brief (no intent recorded)'], norn: ['stopped: blocked on lane x - claim taken over', 'stopped by Norn: blocked on lane x - claim taken over'] };
-    for (const [p, [words, laneSays]] of Object.entries(WANT)) {
+      bare: ['stopped: wrong brief (no intent recorded) · by controller', 'stopped by the controller: wrong brief (no intent recorded)'], norn: ['stopped: blocked on lane x - claim taken over', 'stopped by Norn: blocked on lane x - claim taken over'],
+      held: [`paused by the controller: ${SLOT}`, 'paused by the controller', ['parked', 'paused']] };
+    for (const [p, [words, laneSays, ch = ['stopped', 'stopped']]] of Object.entries(WANT)) {
       const q = `project=${p}`, [agents, lanes] = await Promise.all([`/api/agents?${q}&window=24h`, `/api/lanes?${q}`].map(d.get)), node = agents.tree.find(x => x.id === 'RUN-1');
       assert.equal(node.stop.says, words.split(' · ')[0], `${p}: the run's node says its stop's intent`);
       assert.ok(lanes.lanes.find(l => l.name === 'x').st.reason.includes(laneSays), `${p}: the lane line says the same intent - ${lanes.lanes.find(l => l.name === 'x').st.reason}`);
       const html = runsPart({ tree: agents.tree, queue: agents.queue, window: agents.window }, { now: Date.now(), project: p }), tr = /<tr class="rrow[^"]*" id="node-RUN-1"[^]*?<!--\/row-->/.exec(html)[0];
-      assert.ok(tr.includes(`<td class="rstate" data-label="state">${chip('stopped', 'stopped')}</td>`), `${p}: the row's state chip says stopped`);
+      assert.ok(tr.includes(`<td class="rstate" data-label="state">${chip(...ch)}</td>`), `${p}: the row's state chip says ${ch[1]}`);
+      if (p === 'held') assert.ok(lanes.lanes.find(l => l.name === 'x').st.reason.includes(SLOT), 'held: the lane line names the same why');
       assert.ok(tr.includes(`<span>${esc(words)}</span>`), `${p}: the row says "${words}" - ${tr.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')}`);
       assert.doesNotMatch(tr.replace(/<[^>]+>/g, ' '), /killed|crash|\blost\b/i, `${p}: never a bare "killed", nor the sweep's word for a stop Norn made`);
     }

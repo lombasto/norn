@@ -254,6 +254,9 @@ const shortOf = w => `${w.what}${w.tail ? ` (${w.tail.replace(/^[;,] /, '')})` :
 // sweep found. pausedOf: the pause order of a run that handed off under it, or that was recorded lost before its hand-off was
 const stamp = why => String(why).replace(/(?: on)? (\d{4}-\d\d-\d\dT[\d:.]+Z)/g, (_, t) => ` (${hhmm(t)})`);
 const pausedOf = r => (r.pause && (r.state === 'lost' || (r.end?.outcome === 'handoff' && r.end.paused)) ? lastEv(r, ['pause']) : null);
+// the lane's own words of a paused run - "paused by the controller: why". Exported for the Runs row (S7, Q-b-127 a: server.mjs stopSaid),
+// so a paused run the sweep recorded lost says its pause there too, never "lost: heartbeat n s old"
+export const pauseSays = r => { const p = pausedOf(r); return p ? `paused by ${byWho(p.by)}: ${whyOf(p.data?.why)}` : null; };
 // a run's outcome as a word: a hand-off is said "handed off" (lane-words)
 const outcomeWord = r => (r.end?.outcome === 'handoff' ? 'handed off' : r.end?.outcome ?? r.state);
 // S4b: the event that stopped a run from outside, with who, why and the intent it carries (runs.mjs stopIntent): its kill, or Norn's
@@ -285,8 +288,8 @@ const wdSays = (we, s) => { const i = we?.data?.intent, why = whyOf(we?.data?.wh
 // (Norn does not), else resumed by hand as every pause is (pause.mjs)
 const pauseUntil = (pz, r, who, s) => { const i = pz.data?.intent; return i && !i.hand ? `${untilWords(i, refTag(i, s))} (then norn resume ${r.id})` : `${who === 'you' ? 'you resume' : 'resumed'} (norn resume ${r.id})`; };
 function endSays(r, s) {
-  const p = pausedOf(r), lost = lastEv(r, ['lost']), sv = stopOf(r);
-  if (p) return `paused by ${byWho(p.by)}: ${whyOf(p.data?.why)}`;
+  const p = pauseSays(r), lost = lastEv(r, ['lost']), sv = stopOf(r);
+  if (p) return p;
   if (sv) return stopSays(sv, s);
   if (r.state === 'killed') return 'stopped (no intent recorded)';   // a kill whose event the history no longer holds
   if (r.state === 'lost' || r.end?.outcome_source === 'sweep') return !lost?.data?.why ? 'lost: no heartbeat' : `lost: ${short(stamp(lost.data.why))}`;

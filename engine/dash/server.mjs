@@ -38,7 +38,7 @@ import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '.
 import { prFile, fixFacts, fixFiles } from '../lib/prcache.mjs';
 import { laneRows, sortLanes } from '../lib/lanes.mjs';
 import { handoffOf } from '../lib/handoffs.mjs';
-import { lanesState, stateLine, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy } from '../lib/lanestate.mjs';
+import { lanesState, stateLine, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../lib/lanestate.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../lib/purpose.mjs';
 import { laneIndex } from '../lib/laneindex.mjs';
 import { lanePolicy } from '../lib/lifecycle.mjs';
@@ -213,9 +213,12 @@ export function runningRows(live, rows) {
 /** lane-state S5 (CHECK-C2 section 3 item 8; the owner read the Runs list): a run stopped from outside - its kill, or Norn's own stop
  *  (lanestate.mjs stopOf: the event the lane line reads) - says what is meant by its stop, in the words of that event's intent
  *  (runs.mjs intentWords), then the free why: "stopped: paused until RUN-7 ends - the audit goes first". Never a bare "killed", which
- *  read as work discarded. A record older than S4b holds no intent and says so, never a guessed one. -> the run node's stop
- *  { ev, by, why, says } | null (it ended by itself, or died: agents.mjs stopOf has its end) */
+ *  read as work discarded. A record older than S4b holds no intent and says so, never a guessed one. A paused run the sweep recorded
+ *  lost says its pause in its lane's words (S7, Q-b-127 a: lanestate.mjs pauseSays), never "lost: heartbeat n s old". -> the run
+ *  node's stop { ev, by, why, says } | null (it ended by itself, or died: agents.mjs stopOf has its end) */
 export function stopSaid(r) {
+  const pz = r?.history && r.state === 'lost' ? pauseSays(r) : null, pe = pz ? r.history.findLast(h => h.ev === 'pause') : null;
+  if (pz) return { ev: 'pause', by: pe.by ?? null, why: pe.data?.why ?? null, says: pz };
   const ev = r?.history ? stoppedBy(r) : null, i = ev?.data?.intent, why = ev?.data?.why ?? null;
   return ev ? { ev: ev.ev, by: ev.by ?? null, why, says: i ? `stopped: ${intentWords(i)}${why && why !== intentWords(i) ? ` - ${why}` : ''}` : `stopped${why ? `: ${why}` : ''} (no intent recorded)` } : null;
 }
