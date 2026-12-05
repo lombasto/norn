@@ -21,6 +21,9 @@
 // rule and its STANDING kinds are dead; the Runs page's time is the run's own start to now, so the divider where a resumed session
 // began (pages/runs.mjs cutsOf, ageBar's cuts, the css class ab-cut) is dead; a run chain bead says link / of / round, so its `cont`
 // field is dead (the css class `cont` that joins a bead stays: the page sets it from link and of). The css files are read too.
+// S4b (RM-a-134): a stop says its intent, so the lane line can say what is meant by it. Every engine line that writes a run's kill,
+// withdraw, pause or lost carries `intent` - but the sweep's lost, which carries a `cause`: a death it found is nobody's stop. The
+// free-text-only stop is dead with its filler "no reason given: <by> ran norn stop RUN-n".
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -94,4 +97,15 @@ test('lane-state guard: no engine/lib module but lanestate.mjs grows a new lane*
     for (const m of x.src.matchAll(/^export\s+(?:async\s+)?(?:function\s*\*?\s*|const\s+|let\s+)(lane\w*)/gm)) if (!mine.includes(m[1])) extra.push(`${x.file}: ${m[1]}`);
   }
   assert.deepEqual(extra, [], 'a lane* export that says what state a lane is in belongs in lanestate.mjs; any other goes in LANE_EXPORTS');
+});
+
+// S4b: the writers of an event that stops a run, found by the event they write (a question's withdraw is another record). A new one
+// with no intent would read "stopped by x: why (no intent recorded)" on its lane from its first day
+test('lane-state guard: every engine write of a run\'s kill, withdraw, pause or lost carries its intent; the sweep\'s lost carries a cause instead', () => {
+  const STOP = /ev: '(?:kill|pause|lost)'|kind: 'run', ev: 'withdraw'/, writes = FILES.flatMap(x => x.src.split('\n').map((l, i) => ({ file: x.file, at: `${x.file}:${i + 1}`, l })).filter(w => STOP.test(w.l)));
+  const bare = writes.filter(w => !/\bintent\b/.test(w.l)), sweep = bare.filter(w => /\bcause\b/.test(w.l));
+  assert.deepEqual(bare.filter(w => !sweep.includes(w)).map(w => w.at), [], 'a stop says what is meant by it: give the write one of runs.mjs STOP_INTENTS (stopIntent checks it)');
+  assert.deepEqual(sweep.map(w => w.file), ['engine/lib/runs.mjs'], 'one write has no intent: the lost of a death the sweep found (runs.mjs sweepLost)');
+  for (const m of ['engine/lib/runs.mjs', 'engine/lib/pause.mjs', 'engine/lib/tick.mjs', 'engine/lib/landing.mjs', 'engine/lib/lifecycle.mjs']) assert.ok(writes.some(w => w.file === m && /\bintent\b/.test(w.l)), `the pattern still finds the write in ${m}`);
+  assert.deepEqual(FILES.filter(x => /no reason given:/.test(x.src)).map(x => x.file), [], 'the stop with no intent is refused, never filled in');
 });
