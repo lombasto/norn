@@ -25,9 +25,9 @@ import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseKnown, judge, suiteEnv, pickTests, isBrowserTest, timeRow, pulseLine, CENSUS_PRELOAD, censusEnv, censusCount } from '../lib/cisuite.mjs';
-import { procsNaming, leakText } from '../lib/testprocs.mjs';
+import { procsNaming, leakAfter } from '../lib/testprocs.mjs';
 import { killTree } from '../lib/killtree.mjs';
-import { listProcs, listProcsAsync } from '../lib/strays.mjs';
+import { listProcsAsync } from '../lib/strays.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
 import { holdJob } from '../lib/jobguard.mjs';
 import { parseShard, planShards, timesOf, joinShards, prShards } from '../lib/ciShards.mjs';
@@ -196,9 +196,8 @@ const runFile = (name, f, i) => new Promise(resolve => {
     const row = { ...timeRow(f, wall, lines ?? []), phase: name, ...(census ? censusCount(cd) : {}) };
     const fails = lines ? lines.filter(x => x.top == null)
       .map(x => ({ file: x.file ? fwd(path.relative(process.cwd(), x.file)) : f, name: x.name })) : hung ? [] : null;
-    const procs = listProcs(), left = procsNaming([ft], procs);
+    const { left, leak } = leakAfter(f, ft);
     for (const p of left) killTree(p.pid, { killer: `ci-suite pid ${process.pid}`, reason: `${f}: left alive after the file (its command line names ${fwd(ft)})` });
-    const leak = left.length ? { file: f, name: `left ${left.length} process(es) alive after the file: ${leakText(left, procs)}` } : null;
     resolve({ f, status, signal, fails, leak, hang, row });
   };
   child.on('close', end);
