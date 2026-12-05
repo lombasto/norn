@@ -101,7 +101,7 @@ import { paragraphs, sectionsOf, keepSection } from '../lib/instructions.mjs';
 import { enforceCardsAsync, HOOK_GUARANTORS } from '../lib/rules.mjs';
 import { auditsView, acceptText, auditFiles } from '../lib/audit.mjs';
 import { dupOf, dupMessage } from '../lib/dupdirs.mjs';
-import { keepFindings, writeFindings, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, DECLINE_LANE } from '../lib/fixer.mjs';
+import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, DECLINE_LANE } from '../lib/fixer.mjs';
 import { paraMarks } from '../lib/readev.mjs';
 import { testsView, testsFiles, suiteOf, testsPart, runtimePart, RUNTIME_DAYS } from '../lib/testscli.mjs';
 import { cacheLog, cacheDirOf } from '../lib/testcache.mjs';
@@ -2423,6 +2423,7 @@ data: ${JSON.stringify(l)}
       for (const id of x.ids) { if (len + id.length + 1 > 3900) break; ids.push(id); len += id.length + 1; }
       const text = `${head} ${ids.join(' ')}${ids.length < x.ids.length ? ` +${x.ids.length - ids.length} more (every id in ${r.id} and in this directive's findings)` : ''}`;
       const d = await rec(p, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text, via: 'dashboard', findings: x.ids, fixall: r.id } });
+      await writeFindings(p.state, d.id, fixerRows(g.rows, x.ids));   // the brief's rows kept before the answer: the guard GET's keepFindings writes them after its own answer, not awaited
       return { ok: true, id: r.id, directive: d.id, n: x.ids.length, again: false };
     }
     if (route === '/api/slop/rate') {   // RM-43: a thumb on a second-voice finding = one rating line (the last one counts); only a stored model finding

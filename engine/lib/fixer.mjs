@@ -246,11 +246,13 @@ export const fixerRows = (rows, ids) => {
     why: r.why ?? r.title ?? null, action: r.action ?? null, ...(typeof r.patch === 'string' ? { patch: r.patch } : {}) }));
 };
 /** write the findings file of directive id (keepFindings' file; a curation writes its one row at the Send: it is no guard row). On
- *  fs.promises: only the dashboard writes it (dash-speed S6: a sync write in the guard GET blocked every request behind it) */
+ *  fs.promises: only the dashboard writes it (dash-speed S6: a sync write in the guard GET blocked every request behind it). Written
+ *  to a temp name and renamed: the fixer's tick and a second writer (a GET's keepFindings) never see it half written */
 export async function writeFindings(state, id, rows) {
-  const f = findingsFile(state, id);
+  const f = findingsFile(state, id), tmp = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   await fs.promises.mkdir(path.dirname(f), { recursive: true });
-  await fs.promises.writeFile(f, JSON.stringify({ directive: id, at: new Date().toISOString(), rows }));
+  await fs.promises.writeFile(tmp, JSON.stringify({ directive: id, at: new Date().toISOString(), rows }));
+  await fs.promises.rename(tmp, f);
   return f;
 }
 /** write the findings file of every active fixall directive that has none yet (the dash's guard view calls it); -> the ids written */
