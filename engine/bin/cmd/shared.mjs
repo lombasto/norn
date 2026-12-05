@@ -19,6 +19,9 @@ import { normPath } from '../../lib/declinks.mjs';
 
 export const NORN_BIN = fileURLToPath(new URL('../norn.mjs', import.meta.url));
 
+// W9B: a COMMANDS entry of a command whose code reads its own name from argv[0] (run|stop, status|tick, setup|doctor ...)
+export const whole = (name, fn) => (a, e, o, r) => fn([name, ...a], e, o, r);
+
 export class Usage extends Error { constructor(msg, cmd) { super(msg); this.cmd = cmd; } }
 
 // inbox-thread S1b: a RecordError is a refusal by state, role, existence or the current options - no fault of the command line, so the

@@ -293,3 +293,9 @@ export function recCmd(argv, env, out, err) {
     throw e;
   }
 }
+
+// W9B (PLAN-W9 3.3): the commands of this module. norn.mjs loads the folder and merges every module's table, so a new command is one
+// entry here and no line of norn.mjs
+export const COMMANDS = {
+  rec: { run: recCmd, usage: ALL_USAGE, help: [['Every day', 90, 'norn rec                         questions, decisions, directives, lanes: the records']] },
+};

@@ -618,3 +618,18 @@ function pinTarget(state, lane) {
   if (!fs.existsSync(path.join(dir, 'records.jsonl'))) throw new RunError(`no project ${m[1]} on this machine (no state dir ${fwd(dir)})`);
   if (!loadState(dir).items['L:' + m[2]]) throw new RunError(`project ${m[1]} has no lane ${m[2]}`);
 }
+
+// W9B (PLAN-W9 3.3): the commands of this module. norn.mjs loads the folder and merges every module's table, so a new command is one
+// entry here and no line of norn.mjs
+export const COMMANDS = {
+  'merge-brief': { run: mergeBriefCmd, usage: MERGE_USAGE, help: [['Plumbing', 30, 'norn merge-brief                 write the brief of one staged merge']] },
+  'merge-land': { run: mergeLandCmd, usage: LAND_USAGE, help: [['Plumbing', 40, 'norn merge-land                  open the PR of a tested merge\'s lane branch(es) to main (never pushes main)']] },
+  delegate: { run: delegateCmd, usage: DELEGATE_USAGE, help: [['Inside a run', 10, 'norn delegate                    hand a side question to a helper run']] },
+  ask: { run: askCmd, usage: ASK_USAGE, help: [['Inside a run', 20, 'norn ask                         ask a run (or a cold helper) a question']] },
+  deliverables: { run: deliverablesCmd, usage: DLV_USAGE, help: [['Plan and land work', 180, 'norn deliverables                follow finished work to main and to an install']] },
+  lane: { run: laneCmd, usage: LANE_USAGE + '\n       ' + LANE_HOLD_USAGE, help: [['Plan and land work', 10, 'norn lane                        a new lane: its worktree / branch (--task: an owner directive + its first brief)']] },
+  mergeq: { run: mergeqCmd, usage: MQ_USAGE, help: [['Plan and land work', 190, 'norn mergeq                      the merge queue of finished branches']] },
+  ready: { run: readyCmd, usage: READY_USAGE, help: [['Plumbing', 10, 'norn ready                       what can start now']] },
+  plan: { run: planCmd, usage: PLAN_USAGE, help: [['Plan and land work', 90, 'norn plan                        what happens next, and when (up next, chains, landing, forecast)']] },
+  crew: { run: crewCmd, usage: CREW_USAGE, help: [['Plan and land work', 20, 'norn crew                        the dwarves who take the worker runs: list, pin to a lane, retire, recall']] },
+};

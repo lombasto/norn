@@ -10,11 +10,13 @@
 // { file, line, when } | null) }. The view adds per row (doc-findings-view S4): loads_day and
 // tokens_day (from context-breakdown's load record for a file the harness loads by itself: turn1 { loaded, runs, days }), class_from
 // (measured: a nested CLAUDE.md's share of runs) and measures { days, covered_days, transcripts, git, sections [[line, tokens, age, cold]] }.
+// loads: engine/bin/cmd/*.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { ADAPTERS, harnessOf } from './harness/index.mjs';
 import { genStates, frontmatter } from './setup.mjs';
 import { loadState } from './records.mjs';
@@ -347,14 +349,13 @@ export const HINT_FIX = {
   'stale-citation': { kind: 'drafts', title: 'Cites a revoked or superseded record' }, duplicate: { kind: 'drafts', title: 'The same paragraph twice' },
   'directive-clash': { kind: 'call', ways: ['Follow the newer directive', 'Keep this line'], title: 'Says the opposite of a newer directive' },
 };
-/** the top-level norn commands: the HELP list + the dispatch of engine/bin/norn.mjs */
+/** the top-level norn commands: the keys of every command module's COMMANDS (engine/bin/cmd/*.mjs, the table norn.mjs merges; W9B)
+ *  and `help`, the one name the help frame answers itself. Loaded with require so lint stays synchronous: an import would await norn.mjs's
+ *  folder load from inside it (quality.mjs imports this module). */
 export function knownCommands() {
-  const src = readText(path.join(ENGINE, 'bin', 'norn.mjs')) || '';
-  const set = new Set([...src.matchAll(/^ {2}(?:norn|meta) ([a-z][a-z-]*)\s/gm)].map(m => m[1]));
-  for (const m of src.matchAll(/^ {2}(?:'([a-z-]+)'|([a-z][a-z-]*)):\s*\(/gm)) set.add(m[1] || m[2]);
-  for (const m of src.matchAll(/argv\[0\] === '([a-z-]+)'/g)) set.add(m[1]);
-  for (const m of src.matchAll(/\[((?:'[a-z-]+',?\s*)+)\]\.includes\(argv\[0\]\)/g)) for (const n of m[1].matchAll(/'([a-z-]+)'/g)) set.add(n[1]);
-  return set;
+  const dir = path.join(ENGINE, 'bin', 'cmd'), req = createRequire(import.meta.url);
+  const names = fs.readdirSync(dir).filter(f => /^[a-z][a-z0-9-]*.mjs$/.test(f)).flatMap(f => Object.keys(req(path.join(dir, f)).COMMANDS ?? {}));
+  return new Set([...names, 'help']);
 }
 
 const NEG = /\b(never|no longer|don'?t|do not|stop|not|without|forbid(?:den)?|ban(?:ned)?|instead of)\b/i;

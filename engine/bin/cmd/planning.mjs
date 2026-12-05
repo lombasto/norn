@@ -592,3 +592,13 @@ export function roadCmd(argv, env, out, err) {
     throw e;
   }
 }
+
+// W9B (PLAN-W9 3.3): the commands of this module. norn.mjs loads the folder and merges every module's table, so a new command is one
+// entry here and no line of norn.mjs
+export const COMMANDS = {
+  stuck: { run: stuckCmd, usage: STUCK_USAGE, help: [['Plan and land work', 40, 'norn stuck                       stuck roadmap items: the flags, the approach-review brief, --replay']] },
+  collide: { run: collideCmd, usage: COLLIDE_USAGE, help: [['Plan and land work', 50, 'norn collide                     lane collisions: what a run would meet now, and SloppaChoppa\'s pick (plan)']] },
+  asks: { run: asksCmd, usage: ASKS_USAGE, help: [['Plan and land work', 70, 'norn asks                        post the rulings a lane\'s notes ask of the owner as Inbox questions (the run end does it by itself)']] },
+  proposal: { run: proposalCmd, usage: PROPOSAL_USAGE, help: [['Plan and land work', 60, 'norn proposal                    finished planner runs and their stages (the tick queues each in turn); rule one stage queue / later / drop']] },
+  road: { run: roadCmd, usage: ROAD_USAGE, help: [['Plan and land work', 30, 'norn road                        the roadmap: themes, items, derived status, audit']] },
+};
