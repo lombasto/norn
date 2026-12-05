@@ -140,9 +140,10 @@ export const ownRevs = (tip, ...not) => ['--no-merges', tip, '--not', ...not.fil
 export function countOf(wt, common, main, tip) {
   return memo(common, `own ${main} ${tip}`, () => { const o = gitOut(wt, ['rev-list', '--count', ...ownRevs(tip, main)]); return o === null ? undefined : Number(o) || 0; }) ?? 0;
 }
-/** is commit a an ancestor of commit b (memoized) */
+/** is commit a an ancestor of commit b (memoized). after-memo S1: only git's own yes (exit 0) / no (exit 1) is kept; any other end (a
+ * timeout, a sha this repo does not have yet: 128) reads false now and is asked again - memoized under two shas it would never be */
 export function isAncestorOf(wt, common, a, b) {
-  return memo(common, `anc ${a} ${b}`, () => boundedSync('git', ['-C', wt, 'merge-base', '--is-ancestor', a, b], { timeout: GIT_MS }).status === 0);
+  return memo(common, `anc ${a} ${b}`, () => { const s = boundedSync('git', ['-C', wt, 'merge-base', '--is-ancestor', a, b], { timeout: GIT_MS }).status; return s === 0 || s === 1 ? s === 0 : undefined; }) ?? false;
 }
 
 /**
