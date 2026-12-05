@@ -6,7 +6,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixPlan, fixerBrief, fixerPrompt, fixResult, briefIds, briefRows, fixBatch, runsFor, keepFindings, findingsFile, tickFix, fixCards, verdictText, verdictIds,
-  hunkMisfit, curateRow, curateId, curateGuard, CURATE_RULINGS } from '../engine/lib/fixer.mjs';
+  hunkMisfit, curateRow, curateId, curateGuard, CURATE_RULINGS, guarantorKind, guarantorBrief, guarantorAnswer, proposalCard, keepProposal, proposalCards, installGuarantor,
+  registerDraft, registerBrief, registerAnswer, applyRegisterDraft } from '../engine/lib/fixer.mjs';
+import { compileHookRule, hookRules, hookRulesDir } from '../engine/lib/scope.mjs';
+import { loadRegister } from '../engine/lib/slop/register.mjs';
 import { withDefaults } from '../engine/lib/policy.mjs';
 import { main } from '../engine/bin/norn.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -403,4 +406,128 @@ test('the dash: Send keeps the findings file; a fixer run\'s end is ONE Inbox ca
       assert.equal((await f.get('/api/guard?project=kestrel&part=summary')).data.sent[0].fixer.at, 'starting', 'the rest tap: the tick starts the next batch');
     }
   } finally { await f.done(); }
+});
+
+// ---------- doc-findings-view H6 (PLAN-HOMES s.7 row H6): proposals - the guarantor brief, the checked answer, the register draft ----------
+const STASH_ROW = { id: 'D-no-stash', source: 'CLAUDE.md', heading: 'Git', class: 'mechanical', text: 'Never use `git stash`: its list is shared by every worktree of this repo.' };
+const bashCall = command => ({ tool_name: 'Bash', tool_input: { command } });
+const STASH_RULE = { id: 'PH-no-stash', on: 'command', program: 'git', args: '(^|\\s)stash(\\s|$)', needles: ['stash'], rule: 'D-no-stash', say: 'git stash is refused (CLAUDE.md, Git): commit on your branch instead',
+  explain: 'every stash subcommand hits, its read-only list and show too: the sentence has no read-only exception',
+  fixture: { hit: [bashCall('git stash'), bashCall('bash -c "git stash push -m x"'), bashCall('git -C . stash list')], miss: [bashCall('git log --grep stash'), bashCall('git status')] } };
+const jsonAnswer = j => `Here it is.\n\n\`\`\`json\n${JSON.stringify(j, null, 2)}\n\`\`\`\n`;
+const skip = (o, k) => Object.fromEntries(Object.entries(o).filter(([x]) => x !== k));
+
+test('H6: the guarantor brief - read-only, Ready lines, the row, its breaks, the kind picked by code, the schema in the loader\'s own words, the fixture asked', () => {
+  const b = guarantorBrief({ project: 'kestrel', row: STASH_ROW, breaks: [{ run: 'RUN-7', at: '2026-12-01T10:00:00Z', tool: 'Bash', target: 'git stash list' }], floor: { model: 'claude-opus-5-5', effort: '' } });
+  for (const l of [/^Scope: none$/m, /^Tests: none$/m, /^Builds on: none$/m, /^Done: your FINAL message is the answer/m, /READ-ONLY: write no file/, /worker floor \(claude-opus-5-5 or a stronger Claude model\)/]) assert.match(b, l);
+  assert.match(b, /- id: D-no-stash\n {2}source: CLAUDE\.md \(heading "Git"\)\n {2}class: mechanical/);
+  assert.match(b, /RUN-7 2026-12-01T10:00: Bash `git stash list` \(refused\)/, 'its breaks are the fixture\'s real cases');
+  assert.match(b, /## The kind: a hook rule on a command \(on: command\)/, 'the kind is picked by code and stated');
+  for (const k of ['say', 'needles', 'fixture', 'program', 'explain']) {
+    let m = null; try { compileHookRule({ ...skip(STASH_RULE, k), mode: 'on' }, 'PH-no-stash'); } catch (e) { m = e.message; }
+    assert.ok(m && b.includes(m), `the schema line of ${k} is compileHookRule's own message: ${m}`);
+  }
+  assert.doesNotMatch(b, /- `mode`:/, 'no mode in the answer: Install sets it'); assert.match(b, /No `mode`: Install sets it/);
+  for (const l of [/bash -c/, /cmd \/c/, /env X=1/, /git -C <dir>/, /PowerShell/, /read-only form/, /<program> log --grep <word>/, /names the rule's home \(file and heading\)/, /No home path, user name or email/, /run the act the rule forbids "to see"/, /not checkable: <why>/]) assert.match(b, l);
+  assert.equal(guarantorKind('Run tests only through the test runner, never by hand.'), null, 'a behaviour names nothing a check matches: not checkable');
+  assert.equal(guarantorKind('No `pyautogui` import in the repository.'), 'slop');
+});
+
+test('H6: a draft whose fixture fails never becomes a card; a passing one is ONE card (Install on only for an exact-match hard stop, Q1)', () => {
+  const state = mkTmp('h6-prop-'), row = STASH_ROW;
+  const wrongHit = guarantorAnswer(jsonAnswer({ ...STASH_RULE, fixture: { ...STASH_RULE.fixture, hit: [...STASH_RULE.fixture.hit, bashCall('git status --short')] } }), { row });
+  assert.deepEqual([wrongHit.state, proposalCard(wrongHit), keepProposal(state, wrongHit)], ['failed', null, null], 'failed: no card, nothing kept');
+  assert.match(wrongHit.why, /^PH-no-stash: the fixture fails: hit .*git status --short.* does not hit/, 'installHookRule\'s message: the first wrong hit');
+  const wrongMiss = guarantorAnswer(jsonAnswer({ ...STASH_RULE, fixture: { ...STASH_RULE.fixture, miss: [bashCall('git stash show -p')] } }), { row });
+  assert.match(wrongMiss.why, /the fixture fails: miss .*git stash show -p.* hits/, 'then the first wrong miss');
+  assert.match(guarantorAnswer(jsonAnswer({ ...STASH_RULE, mode: 'on' }), { row }).why, /names a mode/);
+  assert.match(guarantorAnswer(jsonAnswer({ ...STASH_RULE, say: 'see C:/Users/someone/CLAUDE.md' }), { row }).why, /home path, user name or email/);
+  assert.match(guarantorAnswer(jsonAnswer(skip(STASH_RULE, 'needles')), { row }).why, /needles must be/);
+  assert.match(guarantorAnswer(jsonAnswer({ ...STASH_RULE, on: 'path', paths: ['x/**'] }), { row }).why, /the kind is command/);
+  assert.match(guarantorAnswer(jsonAnswer(STASH_RULE) + jsonAnswer(STASH_RULE), { row }).why, /not ONE fenced JSON block \(2\)/);
+  const nc = guarantorAnswer('not checkable: it is about what the program does at run time', { row: { ...row, text: 'The app never opens a window in tests.' } });
+  assert.deepEqual([nc.state, nc.why], ['not-checkable', 'it is about what the program does at run time']);
+  const ok = guarantorAnswer(jsonAnswer(STASH_RULE), { row });
+  assert.equal(ok.state, 'card', ok.why);
+  assert.deepEqual(proposalCard(ok).actions, ['watch', 'discard'], 'not a hard stop: it starts in watch');
+  assert.match(proposalCard(ok).fixture, /3 hit\(s\) hit, 2 miss\(es\) miss/);
+  const hard = guarantorAnswer(jsonAnswer(STASH_RULE), { row: { ...row, heading: 'Hard stops' } });
+  assert.deepEqual(proposalCard(hard).actions, ['watch', 'on', 'discard'], 'an exact-match hard stop may go on at once (Q1 = A)');
+  assert.ok(keepProposal(state, ok)); assert.deepEqual(proposalCards(state).map(c => [c.row, c.id]), [['D-no-stash', 'PH-no-stash']], 'ONE card');
+  // a slop rule: its fixture as the check runs it, then the replay of the last 50 merges; unreplayed it is no card
+  const srow = { id: 'D-no-pyautogui', source: 'CLAUDE.md', class: 'mechanical', text: 'No `pyautogui` import in the repository.' };
+  const P = { id: 'P-no-pyautogui', level: 'BLOCK', kind: 'pattern', title: 'pyautogui imported', patterns: ['^\\s*(?:import|from)\\s+pyautogui\\b'], rule: 'D-no-pyautogui',
+    explain: { what: 'a pyautogui import', why: 'CLAUDE.md: no pyautogui import', fix: 'drive the app through its test hooks' }, fixture: { hit: { head: { 'a.py': 'import pyautogui\n' } }, miss: { head: { 'a.py': '# pyautogui is not used\n' } } } };
+  assert.match(guarantorAnswer(jsonAnswer({ ...P, fixture: { ...P.fixture, miss: { head: { 'a.py': 'from pyautogui import x\n' } } } }), { row: srow, replay: () => [] }).why, /P-no-pyautogui: the fixture fails: miss a\.py finds line 1/);
+  assert.match(guarantorAnswer(jsonAnswer(P), { row: srow }).why, /no replay of the last 50 merges ran/);
+  const s = guarantorAnswer(jsonAnswer(P), { row: srow, replay: r => (assert.equal(r.id, 'P-no-pyautogui'), [{ old: ['a.py:1'] }, { old: [] }, { old: [] }]) });
+  assert.deepEqual([s.state, proposalCard(s).would, proposalCard(s).actions], ['card', 'would have stopped 1 of the last 3 merges', ['watch', 'discard']]);
+});
+
+test('H6: install writes the rule file and the row\'s link in the project folder, nothing in the repo', () => {
+  const proj = mkTmp('h6-proj-'), repo = mkTmp('h6-repo-'), regF = path.join(proj, 'rules', 'slop', 'register.json');
+  fs.writeFileSync(path.join(repo, 'CLAUDE.md'), '# Git\n\nNever use `git stash`: its list is shared by every worktree of this repo.\n');
+  fs.mkdirSync(path.dirname(regF), { recursive: true });
+  fs.writeFileSync(regF, JSON.stringify({ sources: { repo: ['CLAUDE.md'] }, rows: [{ id: 'D-no-stash', source: 'CLAUDE.md', text: STASH_ROW.text, class: 'mechanical' }] }));
+  const snap = d => fs.readdirSync(d, { recursive: true }).sort().map(f => [f, fs.statSync(path.join(d, f)).isFile() ? fs.readFileSync(path.join(d, f), 'utf8') : '/']);
+  const before = snap(repo), a = guarantorAnswer(jsonAnswer(STASH_RULE), { row: STASH_ROW });
+  assert.throws(() => installGuarantor(proj, a, { mode: 'on' }), /starts in watch: only an exact-match hard stop/);
+  assert.throws(() => installGuarantor(proj, wrongOf(a)), /the fixture fails/, 'Install checks again: a tampered proposal is refused');
+  const r = installGuarantor(proj, a, { mode: 'watch' });
+  assert.deepEqual([r.id, r.kind, r.mode], ['PH-no-stash', 'hook', 'watch']);
+  const rf = JSON.parse(fs.readFileSync(path.join(hookRulesDir(proj), 'PH-no-stash.json'), 'utf8'));
+  assert.deepEqual([rf.mode, rf.rule], ['watch', 'D-no-stash'], 'the rule file, in watch');
+  assert.deepEqual(hookRules(proj).map(x => [x.id, x.mode]), [['PH-no-stash', 'watch']], 'the hook loads it');
+  assert.deepEqual(loadRegister(proj).rows[0].guarantor, { kind: 'hook', ids: ['PH-no-stash'] }, 'the row\'s link');
+  assert.ok(r.written.every(f => f.startsWith(proj.split(path.sep).join('/'))), `every file written is in the project folder: ${r.written.join(', ')}`);
+  assert.deepEqual(snap(repo), before, 'nothing in the repo');
+  assert.throws(() => installGuarantor(proj, { ...a, row: { ...a.row, id: 'D-gone' } }), /no register row D-gone/);
+});
+function wrongOf(a) { return { ...a, rule: { ...a.rule, fixture: { ...a.rule.fixture, miss: [bashCall('git stash')] } } }; }
+
+test('H6: a home move names every file, a new one too; the card lists both', () => {
+  const root = mkTmp('h6-move-');
+  fs.writeFileSync(path.join(root, 'CLAUDE.md'), '# Rules\n\nKeep `engine/lib/x.mjs` pure.\n');
+  fs.mkdirSync(path.join(root, 'tests')); fs.writeFileSync(path.join(root, 'tests', 'CLAUDE.md'), '# Tests\n');
+  const row = (id, action) => ({ id, key: 'rule-home-folder', places: [{ file: path.join(root, 'CLAUDE.md'), line: 3 }], why: 'every path it names lies under engine/', action });
+  const b = fixerBrief({ project: 'kestrel', dir: 'DIR-9', dec: 'DEC-1', root, rows: [row('H5-a', 'move it to engine/CLAUDE.md'), row('H5-b', 'move it to tests/CLAUDE.md'), row('H5-c', 'move it to docs/agents/<topic>.md and leave one index line')] });
+  assert.match(b, /- id: H5-a\n {2}file: CLAUDE\.md:3[\s\S]*?move to: engine\/CLAUDE\.md \(a new file: create it with --- \/dev\/null/, 'the new home is named');
+  assert.match(b, /- id: H5-b[\s\S]*?move to: tests\/CLAUDE\.md \(it exists: add to it/);
+  assert.match(b, /- id: H5-c[\s\S]*?move to: docs\/agents\/<topic>\.md \(a new file: name it/);
+  assert.match(b, /a `file:`, an `also at:` or a `move to:` line names it/);
+  const notes = ['### `CLAUDE.md:3` - medium - rewrite', '```diff', '--- a/CLAUDE.md', '+++ b/CLAUDE.md', '@@ -1,3 +1,2 @@', ' # Rules', ' ', '-Keep `engine/lib/x.mjs` pure.', '```',
+    '### `engine/CLAUDE.md:1` - medium - rewrite', '```diff', '--- /dev/null', '+++ b/engine/CLAUDE.md', '@@ -0,0 +1,1 @@', '+Keep `engine/lib/x.mjs` pure.', '```', '## Findings', '- H5-a: drafted', '- H5-b: skipped: x', '- H5-c: skipped: y'].join('\n');
+  const res = fixResult(notes, ['H5-a', 'H5-b', 'H5-c'], { readFile: f => { try { return fs.readFileSync(path.join(root, f), 'utf8'); } catch { return null; } }, rows: briefRows(b) });
+  assert.deepEqual(res.hunks.map(h => [h.file, h.applies]), [['CLAUDE.md', true], ['engine/CLAUDE.md', true]], 'the card lists the old home and the new one');
+});
+
+test('H6: the register draft - found links by code, the rest briefed in batches per file, every quote checked, rows only added, ONE Apply in the project folder', () => {
+  const proj = mkTmp('h6-reg-'), repo = mkTmp('h6-regrepo-');
+  const claude = ['# Rules', '', 'Run tests only through `norn tests run`, never with node --test.', '', 'Never use `git stash` in any worktree.', '', 'This file was split on 3 December 2026.', '', '## Hard stops', '', 'Never edit the uplinkhub folder by hand.', ''].join('\n');
+  fs.writeFileSync(path.join(repo, 'CLAUDE.md'), claude);
+  const regF = path.join(proj, 'rules', 'slop', 'register.json'); fs.mkdirSync(path.dirname(regF), { recursive: true });
+  fs.writeFileSync(regF, JSON.stringify({ sources: { repo: ['CLAUDE.md'] }, rows: [{ id: 'D-never-use-git-stash', source: 'CLAUDE.md', text: 'Never use `git stash` in any worktree.', class: 'mechanical' }] }));
+  const known = { hook: ['H-tests-direct', 'PH-no-stash'], slop: ['K16'], test: [], ci: [] }, reg = loadRegister(proj);
+  const rules = [{ id: 'R-1', unregistered: true, home: { path: path.join(repo, 'CLAUDE.md'), line: 3 }, enforcement: { kind: 'hook', target: 'H-tests-direct' } }];
+  const d = registerDraft({ files: [{ source: 'CLAUDE.md', side: 'repo', text: claude }], reg, rules, known, batch: 1 });
+  assert.deepEqual(d.filled.map(w => [w.text.slice(0, 20), w.guarantor]), [['Run tests only throu', { kind: 'hook', ids: ['H-tests-direct'] }]], 'the found link is filled by code');
+  assert.deepEqual(d.items.map(x => [x.id, x.line, x.hard]), [['S-1', 7, false], ['S-2', 11, true]], 'the rest: uncovered sentences only (a covered one has its row)');
+  assert.equal(d.runs, 2, 'batches of policy.fixer.batch, per file');
+  const b = registerBrief({ project: 'kestrel', items: d.batches[1], known, taken: d.taken, run: 2, runs: d.runs });
+  assert.deepEqual(briefIds(b), ['S-2']);
+  for (const l of [/^Scope: none$/m, /^Tests: none$/m, /^Builds on: none$/m, /READ-ONLY/, /The draft is 2 run\(s\); the owner's Send approves all 2, never more/, /hard stop: always a rule/, /- hook: H-tests-direct, PH-no-stash/, /Never invent one/, /not one of: D-never-use-git-stash/, /file: CLAUDE\.md:11/, /never a file of the repo/]) assert.match(b, l);
+  const answer = ['- S-1: prose', '- S-2: prose'].join('\n');
+  const a = registerAnswer(answer, { items: d.items, filled: d.filled, taken: d.taken, texts: { 'CLAUDE.md': claude }, known });
+  assert.deepEqual(a.prose, { 'CLAUDE.md': ['This file was split on 3 December 2026.'] }, 'a dated note is prose');
+  assert.deepEqual(a.rows.map(w => [w.class, w.text.slice(0, 16)]), [['mechanical', 'Run tests only t'], ['unchecked', 'Never edit the u']], 'a hard stop answered prose stays a rule');
+  const bad = registerAnswer(['- S-1: rule D-never-use-git-stash proxy how: x', '- S-2: rule D-uplinkhub mechanical hook PH-made-up how: a hook'].join('\n'), { items: d.items, filled: [], taken: d.taken, texts: { 'CLAUDE.md': claude.replace('Never edit the uplinkhub', 'Do not edit the uplinkhub') }, known });
+  assert.deepEqual(bad.dropped.map(x => x.id + ': ' + x.why), ['S-1: the id D-never-use-git-stash is taken', 'S-2: the quote is not in CLAUDE.md now'], 'a taken id and a quote that is gone are dropped by name');
+  const inv = registerAnswer('- S-2: rule D-uplinkhub mechanical hook PH-made-up how: a hook', { items: d.items.slice(1), texts: { 'CLAUDE.md': claude }, known });
+  assert.deepEqual([inv.rows[0].guarantor, inv.dropped[0].why], [undefined, 'guarantor PH-made-up is not a listed id: the row keeps no guarantor'], 'an invented id is never a guarantor');
+  const before = fs.readFileSync(path.join(repo, 'CLAUDE.md'), 'utf8'), out = applyRegisterDraft(proj, a), after = loadRegister(proj);
+  assert.deepEqual([out.added, out.prose], [2, 1]);
+  assert.deepEqual(after.rows.map(w => w.id), ['D-never-use-git-stash', a.rows[0].id, a.rows[1].id], 'rows only added; the old row as it was');
+  assert.ok(a.rows.every(w => /^D-[\w-]+$/.test(w.id)));
+  assert.equal(fs.readFileSync(path.join(repo, 'CLAUDE.md'), 'utf8'), before, 'nothing in the repo');
+  assert.throws(() => applyRegisterDraft(proj, a), /has D-.* already: a draft only adds rows/);
 });
