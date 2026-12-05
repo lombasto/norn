@@ -151,7 +151,7 @@ test('ast-grep: K2 and K19 find their lines in Python, Rust and TypeScript (shad
 // Rust integration tests and an inline #[cfg(test)] module; a bare #[ignore] hits, a reasoned one passes (DEC-a-579 Q2 A)
 test('ast-grep S2: K11A, K21 and T3 find their lines in every language (shadow but JS); each miss finds none after the engine filters', () => {
   const want = { K11A: { 'src/a.mjs': [1, 3], 'src/a.py': [1, 9, 13], 'src/a.rs': [2, 3, 4], 'src/a.ts': [1, 3] },
-    K21: { 'engine/lib/a.mjs': [2, 3, 4, 4, 6, 8, 10, 11, 12, 12, 12, 13, 14], 'engine/lib/a.py': [3, 4, 5], 'engine/lib/a.rs': [1, 2, 3], 'engine/lib/a.ts': [1, 2] },
+    K21: { 'engine/lib/a.mjs': [2, 3, 4, 4, 6, 8, 10, 11, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19], 'engine/lib/a.py': [3, 4, 5], 'engine/lib/a.rs': [1, 2, 3], 'engine/lib/a.ts': [1, 2] },
     T3: { 'tests/a.test.mjs': [2, 3, 4, 5, 6], 'pkg/tests/unit/test_a.py': [6, 11, 17], 'pkg/test_b.py': [4], 'crates/core/tests/it.rs': [2], 'crates/core/src/lib.rs': [6], 'tests/a.test.ts': [2, 3, 4, 5] } };
   for (const rule of AST.filter(r => want[r.id])) {
     for (const which of ['hit', 'miss']) {
@@ -238,7 +238,12 @@ test('K21 JS: a copy, a reference and a destructuring of the environment are rea
     'const { META_DESTR_SWITCH, META_DESTR_PAIR: pair, META_DESTR_DEFAULT = \'1\' } = process.env; -> META_DESTR_DEFAULT',
     'export const d = env => { const { NORN_DESTR_UNLISTED } = env; return NORN_DESTR_UNLISTED; }; -> NORN_DESTR_UNLISTED',
     'const { META_ALIAS_DESTR } = e; -> META_ALIAS_DESTR',
-  ], 'today\'s four shapes and the three new ones; each token is held (no NORN_* row)');
+    'export const g = env => { const o = env; return o.META_ENV_REF; }; -> META_ENV_REF',
+    'export function h() { const pe = process.env; return () => pe.META_OUTER_SCOPE; } -> META_OUTER_SCOPE',
+    'export const xe = process.env; export const x = xe.META_EXPORTED_REF; -> META_EXPORTED_REF',
+    "let le = { ...process.env }; export const l = le['META_LET_COPY']; -> META_LET_COPY",
+    'export const dd = () => { const fe = process.env; const { META_FN_DESTR } = fe; return META_FN_DESTR; }; -> META_FN_DESTR',
+  ], 'today\'s four shapes and the three new ones, the alias in a function or an enclosing scope, exported, let; each token is held (no NORN_* row)');
   const miss = js('miss');
   for (const l of ['cfg.META_NOT_ENV', 'opts.MAX', "cfg['META_NOT_ENV_TOO']", 'K.NAME', '{ META_NOT_ENV_DESTR } = cfg', 'p.LENGTH', '{ NORN_LISTED } = process.env']) assert.ok(miss.some(x => x.includes(l)), `the miss reads ${l}`);
   assert.deepEqual(tokens('miss'), [], 'an object that is not the environment finds nothing; a listed NORN_* name destructured passes');

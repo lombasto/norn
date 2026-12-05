@@ -135,7 +135,7 @@
     "hit": {
       "base": {"engine/lib/a.mjs":"export const a = 1;\n","engine/lib/slop/env.md":"| name | what |\n| NORN_LISTED | x |\n"},
       "head": {
-        "engine/lib/a.mjs": "export const a = 1;\nexport const t = process.env.META_NEW_SWITCH;\nexport const u = env => env['NORN_UNLISTED'];\nexport const v = (env, cfg) => [env.META_ENV_SWITCH, cfg.env.META_MEMBER_SWITCH];\nconst base = { ...process.env, PATH: '' };\nexport const c = base.META_COPY_SWITCH;\nconst kept = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'PATH')) };\nexport const k = kept.META_KEPT_SWITCH;\nconst e = process.env;\nexport const r = e.META_REF_SWITCH;\nexport const q = e['META_REF_COMPUTED'];\nconst { META_DESTR_SWITCH, META_DESTR_PAIR: pair, META_DESTR_DEFAULT = '1' } = process.env;\nexport const d = env => { const { NORN_DESTR_UNLISTED } = env; return NORN_DESTR_UNLISTED; };\nconst { META_ALIAS_DESTR } = e;\n",
+        "engine/lib/a.mjs": "export const a = 1;\nexport const t = process.env.META_NEW_SWITCH;\nexport const u = env => env['NORN_UNLISTED'];\nexport const v = (env, cfg) => [env.META_ENV_SWITCH, cfg.env.META_MEMBER_SWITCH];\nconst base = { ...process.env, PATH: '' };\nexport const c = base.META_COPY_SWITCH;\nconst kept = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'PATH')) };\nexport const k = kept.META_KEPT_SWITCH;\nconst e = process.env;\nexport const r = e.META_REF_SWITCH;\nexport const q = e['META_REF_COMPUTED'];\nconst { META_DESTR_SWITCH, META_DESTR_PAIR: pair, META_DESTR_DEFAULT = '1' } = process.env;\nexport const d = env => { const { NORN_DESTR_UNLISTED } = env; return NORN_DESTR_UNLISTED; };\nconst { META_ALIAS_DESTR } = e;\nexport const g = env => { const o = env; return o.META_ENV_REF; };\nexport function h() { const pe = process.env; return () => pe.META_OUTER_SCOPE; }\nexport const xe = process.env; export const x = xe.META_EXPORTED_REF;\nlet le = { ...process.env }; export const l = le['META_LET_COPY'];\nexport const dd = () => { const fe = process.env; const { META_FN_DESTR } = fe; return META_FN_DESTR; };\n",
         "engine/lib/slop/env.md": "| name | what |\n| NORN_LISTED | x |\n",
         "engine/lib/a.py": "import os\n\nT = os.environ[\"META_PY_SWITCH\"]\nU = os.environ.get(\"NORN_PY_UNLISTED\")\nW = os.getenv(\"META_PY_OTHER\", \"0\")\n",
         "engine/lib/a.rs": "pub fn t() -> Option<String> { std::env::var(\"META_RS_SWITCH\").ok() }\npub fn u() -> Option<std::ffi::OsString> { std::env::var_os(\"NORN_RS_UNLISTED\") }\npub const B: Option<&str> = option_env!(\"META_RS_BUILD\");\n",
@@ -156,6 +156,11 @@
           {"file":"engine/lib/a.mjs","ruleId":"K21.js.2.JavaScript","line":12,"column":51,"endLine":12,"text":"META_DESTR_DEFAULT"},
           {"file":"engine/lib/a.mjs","ruleId":"K21.js.2.JavaScript","line":13,"column":35,"endLine":13,"text":"NORN_DESTR_UNLISTED"},
           {"file":"engine/lib/a.mjs","ruleId":"K21.js.2.JavaScript","line":14,"column":9,"endLine":14,"text":"META_ALIAS_DESTR"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.0.JavaScript","line":15,"column":49,"endLine":15,"text":"o.META_ENV_REF"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.0.JavaScript","line":16,"column":60,"endLine":16,"text":"pe.META_OUTER_SCOPE"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.0.JavaScript","line":17,"column":49,"endLine":17,"text":"xe.META_EXPORTED_REF"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.1.JavaScript","line":18,"column":47,"endLine":18,"text":"le['META_LET_COPY']"},
+          {"file":"engine/lib/a.mjs","ruleId":"K21.js.2.JavaScript","line":19,"column":59,"endLine":19,"text":"META_FN_DESTR"},
           {"file":"engine/lib/a.py","ruleId":"K21.py.0.Python","line":3,"column":16,"endLine":3,"text":"\"META_PY_SWITCH\""},
           {"file":"engine/lib/a.py","ruleId":"K21.py.0.Python","line":4,"column":20,"endLine":4,"text":"\"NORN_PY_UNLISTED\""},
           {"file":"engine/lib/a.py","ruleId":"K21.py.0.Python","line":5,"column":15,"endLine":5,"text":"\"META_PY_OTHER\""},
