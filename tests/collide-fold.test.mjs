@@ -17,6 +17,7 @@ import { foldPass } from '../engine/lib/lifecycle.mjs';
 import { startRun } from '../engine/lib/runs.mjs';
 import { settled } from './helpers/settled.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
+import { pauseFiles } from '../engine/lib/pausemode.mjs';
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_TERMINAL_PROMPT: '0' };
 const git = (cwd, ...a) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...a], { cwd, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
@@ -57,7 +58,7 @@ function fixture() {
     const brief = f.brief('runs', '# task web-runs RUNS - the runs page\nScope: web/pages/**\nTests: t\nDone: d\n');
     const ran = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'web-runs', stage: 'R1', worktree: wt, notes, brief } }).id;
     record(state, { kind: 'run', ev: 'end', id: ran, by: 'launcher', data: { outcome: 'done', exit: 0 } });
-    const spec = { executor: 'fake', lane: 'web-runs', stage: 'R2', worktree: wt, notes, brief, state, locksDir: path.join(t, 'state', 'locks') };
+    const spec = { executor: 'fake', lane: 'web-runs', stage: 'R2', worktree: wt, notes, brief, state, locksDir: path.join(t, 'state', 'locks'), paused: pauseFiles(state) };   // a dispatch's pause files (run.mjs), so f.hold holds it
     const queued = record(state, { kind: 'run', ev: 'queue', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'web-runs', stage: 'R2', worktree: wt, notes, brief } }).id;
     put(path.join(state, 'runs', `${queued}.queue.json`), JSON.stringify(spec, null, 1));
     record(state, { kind: 'lane', ev: 'create', id: laneId('web-runs', state), by: 'checkin', data: { name: 'web-runs' } });
@@ -67,6 +68,8 @@ function fixture() {
     a: { lane: 'web-nav' }, b: { lane: 'web-runs' }, files: [], files_n: 0, why: `synthetic ${kind}`, pair: pairKey('web-nav', 'web-runs'), ...extra } }).id;
   f.norn = (args, env = {}) => spawnSync(process.execPath, [NORN, 'collide', ...args, '--project', pf, '--state', state], { encoding: 'utf8', windowsHide: true,
     env: { ...ENV, META_ROOT: t, HOME: t, USERPROFILE: t, META_NO_TICK: '1', META_RUN_ID: '', META_ROLE: '', ...env } });
+  // W3: fold and undo start a detached `norn fill` (META_NO_TICK does not stop it): Hold the queue keeps a moved run queued, so the undo meets it unstarted
+  f.hold = () => put(path.join(state, 'PAUSED'), JSON.stringify({ mode: 'queue', by: 'owner', why: 'the moved run stays queued' }));
   f.acts = id => actionsOf(casesOf(state)[id]);
   f.items = () => loadState(state).items;
   f.lane$ = lane => f.items()[laneId(lane, state)];
@@ -88,7 +91,7 @@ test('foldedSources reads back every copied text exactly (CRLF, no final newline
 });
 
 test('fold (an empty lane, the check-in): FOLDED-<B>.md holds the brief and notes byte for byte, the sources, branch and worktree are untouched, the queued run moves, the links follow, the lane is archived, the kept lane\'s prompt names it; undo brings it back', () => {
-  const f = fixture(), nav = f.nav(), runs = f.runs();
+  const f = fixture(), nav = f.nav(), runs = f.runs(); f.hold();
   const th = record(f.state, { kind: 'item', ev: 'create', by: 'owner', data: { kind: 'theme', title: 'Web' } }).id;
   const it = record(f.state, { kind: 'item', ev: 'create', by: 'owner', data: { kind: 'item', title: 'the runs page', parent: th, links: ['lane:web-runs'] } }).id;
   const q = record(f.state, { kind: 'question', ev: 'create', by: 'checkin', data: { title: 'which order on the runs page?', lane: 'web-runs', body: 'b' } }).id;
@@ -129,7 +132,7 @@ test('fold (an empty lane, the check-in): FOLDED-<B>.md holds the brief and note
 });
 
 test('fold: a lane with commits is the controller\'s and is parked, not archived; the prompt line names its commits and ends once a run on the kept lane ended DONE', () => {
-  const f = fixture(), nav = f.nav();
+  const f = fixture(), nav = f.nav(); f.hold();   // a started moved run that ends DONE would end the prompt line before the test reads it
   f.runs({ 'web/pages/runs.mjs': 'new runs\n' });
   const col = f.case('item');
   refused(f.norn(['fold', col, '--into', 'web-nav', '--as', 'checkin', '--why', 'x']), /1 commit.*norn collide ask/);
@@ -145,7 +148,7 @@ test('fold: a lane with commits is the controller\'s and is parked, not archived
 });
 
 test('fold behind a live run: pending, the run is not stopped; --pause sends the pause order; the tick folds when the run ends; refused across homes, into an archived lane, for a lead of parts', () => {
-  const f = fixture(), nav = f.nav(), runs = f.runs();
+  const f = fixture(), nav = f.nav(), runs = f.runs(); f.hold();   // the --pause fold's detached fill can land after foldPass moved the run: held, it stays queued and web-nav archives
   const live = record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'web-runs', stage: 'R1b', worktree: runs.wt, notes: runs.notes, brief: runs.brief } }).id;
   const col = f.case('item');
   refused(f.norn(['fold', col, '--into', 'web-nav', '--as', 'checkin', '--why', 'x']), new RegExp(`live run ${live}`));
@@ -174,7 +177,7 @@ test('fold behind a live run: pending, the run is not stopped; --pause sends the
 });
 
 test('a run started on the kept lane after a fold has the fold line in its prompt; once it ended DONE the next one does not', async () => {
-  const f = fixture(), nav = f.nav(); f.runs();
+  const f = fixture(), nav = f.nav(); f.runs(); f.hold();
   const col = f.case('item');
   ok(f.norn(['fold', col, '--into', 'web-nav', '--as', 'checkin', '--why', 'one lane']));
   for (const q of f.onLane('web-nav', 'queued')) record(f.state, { kind: 'run', ev: 'withdraw', id: q.id, by: 'owner', data: { why: 'not this test' } });   // the moved run would go first
