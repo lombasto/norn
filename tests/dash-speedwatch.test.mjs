@@ -1,8 +1,8 @@
-// dash-speed S2 (PLAN.md section 4): the proof the watcher sees a slow loop. A fixture dashboard with the test-only o.testBlockMs route
-// blocks its own event loop with Atomics.wait; the test drives the evaluation clock (o.speedEvalMs 0, o.speedClock). A 300 ms block is a
-// loop breach at the next evaluation: in <meta>/local/dash-speed.jsonl (open), /api/strip's speed, the Inbox row and GET /api/speed. A
-// 90 ms block is not. Then 24 h under budget clears it, and a restarted dashboard reads an open breach back from the file. Open breaches
-// are one Inbox row the page draws (the badge once counted 19 rows the page never showed).
+// dash-speed S2 (PLAN.md section 4): the proof the watcher judges a slow loop. The test drives the evaluation clock (o.speedEvalMs 0,
+// o.speedClock) and feeds each evaluation the loop minute of the block it plants (evaluate(feed)): a 300 ms block is a loop breach at
+// the next evaluation: in <meta>/local/dash-speed.jsonl (open), /api/strip's speed, the Inbox row and GET /api/speed. A 90 ms block is
+// not. Then 24 h under budget clears it, and a restarted dashboard reads an open breach back from the file. Open breaches are one Inbox
+// row the page draws (the badge once counted 19 rows the page never showed). The ticker's count of a real block is the loop_over test's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,31 +21,20 @@ const loopBreach = vs => vs.filter(v => v.over && v.budget.startsWith('loop_'));
 
 test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not; 24 h under budget clears it', async () => {
   let t = Date.parse('2026-12-01T10:00:00Z');
-  const f = await fixture({ dash: { speedEvalMs: 0, speedClock: () => t, testBlockMs: 1000 } });
+  const f = await fixture({ dash: { speedEvalMs: 0, speedClock: () => t } });
   const file = path.join(f.root, 'local', 'dash-speed.jsonl'), rows = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
   try {
-    const sw = f.app.speed;
-    for (let i = 0; i < 4; i++) { assert.equal((await f.get('/api/test/block?ms=150')).status, 200); await new Promise(r => setTimeout(r, 50)); }   // a loaded runner's start-up stalls (over loop_over_ms, under loop_max_ms)
-    // the start-up minute (fixture writes, module loads: on a loaded runner several stalls over loop_over_ms) may open a breach; it leaves
-    // every loop window (loop_max_ms's 15 min, loop_over's loop_over_h) and any breach it opened clears (clear_h), so the evaluations below
-    // decide on the blocks this test plants and the rows after n0 are theirs
-    sw.evaluate(); t += Math.max(BUDGETS.alert.clear_h, BUDGETS.process.loop_over_h) * H + MIN;
-    sw.evaluate();                   // the histogram's first tick after a reset is not recorded: one quiet evaluation first
-    await sw.flushed(); const n0 = rows().length, mine = () => rows().slice(n0);
-    await new Promise(r => setTimeout(r, 50));
-    assert.equal((await f.get('/api/test/block?ms=90')).status, 200);
-    await new Promise(r => setTimeout(r, 50)); t += MIN;
-    assert.deepEqual(loopBreach(sw.evaluate()), [], '90 ms: no loop breach');
+    // a real block judged the loaded runner's own stalls too (CI 47563610500, Windows: a 90 ms block's window read max 284 ms and 4
+    // stalls over loop_over_ms, at least 3 of them not the block): the test feeds the block it plants, one late tick of its size
+    const sw = f.app.speed, block = ms => ({ count: 0, p99: 0, max: ms, over: ms > BUDGETS.process.loop_over_ms ? 1 : 0 });
+    sw.evaluate(block(0)); await sw.flushed(); const n0 = rows().length, mine = () => rows().slice(n0);   // the rows after n0 are this test's
+    t += MIN;
+    assert.deepEqual(loopBreach(sw.evaluate(block(90))), [], '90 ms: no loop breach');
     assert.equal((await f.get('/api/strip?project=kestrel')).data.speed.state, 'ok');
-    // the 90 ms block leaves loop_over's window (a starved runner can run it late past loop_over_ms), so the 300 ms evaluation decides
-    // on its own block; CI 47241142154's and 47351483105's loop_over 4 was the histogram estimate (the loop_over test below)
-    t += BUDGETS.process.loop_over_h * H;
 
-    assert.equal((await f.get('/api/test/block?ms=300')).status, 200);
-    await new Promise(r => setTimeout(r, 50)); t += MIN;
-    const b = loopBreach(sw.evaluate());
-    assert.deepEqual(b.map(v => v.budget), ['loop_max_ms'], JSON.stringify(b));
-    assert.ok(b[0].value >= 250, JSON.stringify(b));
+    t += MIN;
+    const b = loopBreach(sw.evaluate(block(300)));
+    assert.deepEqual(b.map(v => [v.budget, v.value]), [['loop_max_ms', 300]], JSON.stringify(b));
     const sp = (await f.get('/api/strip?project=kestrel')).data.speed;
     assert.deepEqual([sp.state, sp.worst.budget, sp.worst.limit, sp.worst.since], ['slow', 'loop_max_ms', 250, new Date(t).toISOString()]);
     const row = (await f.get('/api/inbox?project=kestrel')).data.items.find(i => i.type === 'speed');
@@ -56,7 +45,7 @@ test('a 300 ms loop block is a breach at the next evaluation, a 90 ms one is not
     assert.deepEqual(mine().map(r => [r.ev, r.budget]), [['open', 'loop_max_ms']]);
 
     // still each hour while over; clear after 24 h under budget (the block left the window at once, so it clears 24 h after its last over)
-    t += 25 * 60 * MIN; sw.evaluate(); await sw.flushed();
+    t += 25 * 60 * MIN; sw.evaluate(block(0)); await sw.flushed();
     assert.deepEqual(mine().map(r => r.ev), ['open', 'clear']);
     assert.equal((await f.get('/api/strip?project=kestrel')).data.speed.state, 'ok');
   } finally { await f.done(); }
@@ -69,14 +58,15 @@ test('loop_over counts each stall once: a 300 ms block and one 150 ms stall are 
   let t = Date.parse('2026-12-01T10:00:00Z');
   const sw = speedwatch({ file: null, evalMs: 0, clock: () => t }), sleep = ms => new Promise(r => setTimeout(r, ms));
   const block = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), over = () => sw.evaluate().find(v => v.budget === 'loop_over');
+  // each block follows an evaluation at once (the line below or the last block's), so a minute holds that block and the 20 ms its late
+  // tick needs, not the 20 ms sleeps between blocks where an idle runner once stalled on its own (3, not 2: RUN-b-1897)
+  const planted = async ms => { block(ms); await sleep(20); t += MIN; return over(); };
   try {
-    await sleep(50); sw.evaluate(); t += BUDGETS.process.loop_over_h * H + MIN;   // start-up stalls leave the window
-    for (const ms of [300, 150]) { await sleep(20); block(ms); }
-    await sleep(20); t += MIN;
-    { const v = over(); assert.deepEqual([v.value, v.over], [2, false], JSON.stringify(v)); }
-    for (const ms of [150, 150, 150]) { await sleep(20); block(ms); }
-    await sleep(20); t += MIN;
-    { const v = over(); assert.deepEqual([v.value, v.over], [5, true], JSON.stringify(v)); }
+    sw.evaluate(); t += BUDGETS.process.loop_over_h * H + MIN;   // start-up and the last test's teardown leave the window
+    await planted(300);
+    { const v = await planted(150); assert.deepEqual([v.value, v.over], [2, false], JSON.stringify(v)); }
+    for (const ms of [150, 150]) await planted(ms);
+    { const v = await planted(150); assert.deepEqual([v.value, v.over], [5, true], JSON.stringify(v)); }
   } finally { await sw.stop(); }
 });
 
