@@ -104,21 +104,26 @@ test('ci.yml: each Rust part is built once per job through ensurePart, and norn-
 });
 
 // ci-shards S1: the tests check is plan (the pick, sized), shard (1 or 3, each its share) and tests (the join): slop and smoke wait for nothing.
-test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --changed --max all (planned, sharded, joined) side by side on Linux; no full suite', () => {
+// pr-windows S1: windows runs the pick's Windows-sensitive share on windows-latest when it has one; tests joins it too.
+test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --changed --max all (planned, sharded, joined) side by side on Linux, the Windows-sensitive share on Windows; no full suite', () => {
   const t = WF('pr.yml');
   assert.ok(!t.includes('\t'), 'tabs in YAML');
   assert.deepEqual(block(t, 'on').map(l => l.trim()), ['pull_request:']);
   assert.deepEqual(block(t, 'permissions').map(l => l.trim()), ['contents: read']);
   assert.deepEqual(block(t, 'concurrency').map(l => l.trim()), ['group: pr-${{ github.ref }}', 'cancel-in-progress: true']);
   const jobs = block(t, 'jobs'), names = jobs.filter(l => /^ {2}\S/.test(l)).map(l => l.trim());
-  assert.deepEqual(names, ['slop:', 'smoke:', 'plan:', 'shard:', 'tests:']);
-  assert.deepEqual(jobs.map(l => l.trim()).filter(l => l.startsWith('needs:')), ['needs: plan', 'needs: [plan, shard]'], 'slop and smoke start at once; the shards wait for the plan, the join for them');
-  assert.equal(jobs.filter(l => l.trim() === 'runs-on: ubuntu-latest').length, 5);
+  assert.deepEqual(names, ['slop:', 'smoke:', 'plan:', 'shard:', 'windows:', 'tests:']);
+  assert.deepEqual(jobs.map(l => l.trim()).filter(l => l.startsWith('needs:')), ['needs: plan', 'needs: plan', 'needs: [plan, shard, windows]'], 'slop and smoke start at once; the shards wait for the plan, the join for them');
+  assert.equal(jobs.filter(l => l.trim() === 'runs-on: ubuntu-latest').length, 5); assert.equal(jobs.filter(l => l.trim() === 'runs-on: windows-latest').length, 1);
   const runs = jobs.map(l => l.trim()).filter(l => l.startsWith('run: '));
   assert.deepEqual(runs.filter(l => /norn\.mjs|ci-suite/.test(l)), ['run: node engine/bin/norn.mjs smoke',
     'run: node engine/bin/ci-suite.mjs --changed "${{ needs.plan.outputs.base }}" --max all --concurrency 4 --shard "${{ matrix.shard }}/${{ needs.plan.outputs.shards }}" --json "$RUNNER_TEMP/shard.json"',
-    'run: node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-*/shard.json" --shards "${{ needs.plan.outputs.shards }}"'], 'DEC-a-713: every importer of a changed file runs (no cap of 20)');
-  assert.ok(jobs.some(l => l.trim() === `node engine/bin/ci-suite.mjs --changed "$base" --max all --plan | tee /dev/stderr | grep -E '^(files|shards|matrix)=' >> "$GITHUB_OUTPUT"`), 'the plan: the same pick, sized');
+    'run: node engine/bin/ci-suite.mjs --changed "${{ needs.plan.outputs.base }}" --max all --windows --shard "${{ matrix.shard }}/${{ needs.plan.outputs.wshards }}" --json "$RUNNER_TEMP/shard.json"'],
+    'DEC-a-713: every importer of a changed file runs (no cap of 20)');
+  // the join: the ubuntu shards always, the windows shards when the plan started them; either red fails the check
+  assert.ok(jobs.some(l => l.trim() === 'node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/shard-*/shard.json" --shards "${{ needs.plan.outputs.shards }}" || ok=1'));
+  assert.ok(jobs.some(l => l.trim() === 'node engine/bin/ci-suite.mjs --join "$RUNNER_TEMP/shards/windows-*/shard.json" --shards "${{ needs.plan.outputs.wshards }}" || ok=1'));
+  assert.ok(jobs.some(l => l.trim() === `node engine/bin/ci-suite.mjs --changed "$base" --max all --plan | tee /dev/stderr | grep -E '^w?(files|shards|matrix)=' >> "$GITHUB_OUTPUT"`), 'the plan: the same pick, sized');
   const tj = jobs.slice(jobs.findIndex(l => l.trim() === 'shard:')).map(l => l.trim());
   assert.equal(tj.find(l => l.startsWith('timeout-minutes:')), 'timeout-minutes: 20', 'shard: room for a hub diff (nearly the whole suite)');
   // slop (d3afd1fe): a `run: |` block - the PR head's diff from its merge base with the target, --ci (no machine-only rules)
@@ -126,7 +131,7 @@ test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --cha
   assert.deepEqual(s.slice(at + 1, at + 7), ['env:', 'META_ROOT: ${{ runner.temp }}/norn', 'shell: bash', 'run: |', 'base=$(git merge-base "origin/${{ github.base_ref }}" HEAD)',
     'node engine/bin/norn.mjs slop check --ci --diff "$base..HEAD"']);
   assert.ok(jobs.some(l => l.trim() === 'ref: ${{ github.event.pull_request.head.sha }}'), 'slop checks out the PR head');
-  assert.equal(jobs.filter(l => l.trim() === 'fetch-depth: 0').length, 3, 'slop, plan and shard diff against the base: full history');
+  assert.equal(jobs.filter(l => l.trim() === 'fetch-depth: 0').length, 4, 'slop, plan, shard and windows diff against the base: full history');
   const code = t.split(/\r?\n/).filter(l => !l.trim().startsWith('#')).join('\n');
   assert.doesNotMatch(code, /retry|retries|continue-on-error/i, 'never retries');
 });
@@ -137,10 +142,11 @@ test('pr.yml: pull_request only; slop of the diff, norn smoke and ci-suite --cha
 // parts' sources (target/ left out), so a PR that does not touch Rust builds nothing.
 test('pr.yml: slop, smoke and the test shards build their Rust parts through ensurePart before their check, cached by the parts\' sources', () => {
   const lines = WF('pr.yml').split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith('#')).map(l => l.trim());
-  const job = n => { const i = lines.indexOf(`${n}:`), j = lines.findIndex((l, k) => k > i && /^(slop|smoke|plan|shard|tests):$/.test(l)); return lines.slice(i + 1, j < 0 ? undefined : j); };
+  const job = n => { const i = lines.indexOf(`${n}:`), j = lines.findIndex((l, k) => k > i && /^(slop|smoke|plan|shard|windows|tests):$/.test(l)); return lines.slice(i + 1, j < 0 ? undefined : j); };
   const key = parts => `key: rust-${parts.join('-')}-\${{ runner.os }}-\${{ runner.arch }}-\${{ hashFiles(${parts.map(p => `'engine/${p}-rs/**', '!engine/${p}-rs/target/**'`).join(', ')}) }}`;
   for (const [n, parts, check] of [['slop', ['code'], "- name: slop check of the PR's diff from its merge base"], ['smoke', ['hook', 'code', 'jobguard'], '- name: norn smoke'],
-    ['shard', ['hook', 'code', 'jobguard'], "- name: the tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)"]]) {
+    ['shard', ['hook', 'code', 'jobguard'], "- name: the tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)"],
+    ['windows', ['hook', 'code', 'jobguard'], "- name: the Windows-sensitive tests of the changed files, this shard's share (fails only on a red not in tests/KNOWN-REDS.txt)"]]) {
     const s = job(n), c = s.indexOf('path: .git/norn/rust/bin'), b = s.findIndex(l => l.startsWith("- name: Norn's Rust parts")), at = s.indexOf(check);
     assert.ok(c > 0 && s[c - 2] === '- uses: actions/cache@v4' && s[c + 1] === key(parts), `${n}: the store's bin/ cached by the parts' sources`);
     assert.ok(b > c && b < at, `${n}: the build step runs after the cache restore, before the check`);
