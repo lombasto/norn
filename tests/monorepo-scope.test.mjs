@@ -33,12 +33,12 @@ test('fixture: one repo, two sibling projects with their own CLAUDE.md, code, te
   assert.equal(projectHome(m.project()), m.home);
 });
 
-test('instructions scan (git ls-files path): the root -> apps -> apps/alpha chain every session, alpha nested on demand, beta never', () => {
+test('instructions scan (git ls-files path): the root every session, apps -> apps/alpha and alpha nested on-read, beta never', () => {
   const m = monorepo(), home = mkTmp('mono-home-');
   m.commit({ [`${SUB}/src/CLAUDE.md`]: '# alpha src\n', [`${OTHER}/src/CLAUDE.md`]: '# beta src\n' }, 'nested');
   const rows = discover(m.project(), { home, git: true }).filter(r => r.kind === 'repo');
   assert.deepEqual(Object.fromEntries(rows.map(r => [rel(m, r.path), r.load])),
-    { 'CLAUDE.md': 'session', 'apps/CLAUDE.md': 'session', [`${SUB}/CLAUDE.md`]: 'session', [`${SUB}/src/CLAUDE.md`]: 'on-demand' });
+    { 'CLAUDE.md': 'session', 'apps/CLAUDE.md': 'on-read', [`${SUB}/CLAUDE.md`]: 'on-read', [`${SUB}/src/CLAUDE.md`]: 'on-read' });
   // the Docs tab lists the scan's files (+ the project's own docs): nothing of beta
   const list = docsList({ v: { rows }, docs: [{ i: 0, tab: 'Guide', path: path.join(m.home, 'docs', 'GUIDE.md'), exists: true }] });
   const paths = list.groups.flatMap(g => g.rows.map(r => r.path));
