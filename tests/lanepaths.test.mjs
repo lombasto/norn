@@ -43,7 +43,7 @@ function rig() {
     return { wt, branch, head, run };
   };
   const project = { name: 'p', file: path.join(t, 'project.json'), root: repo, state, briefs_dir: path.join(t, 'briefs'), deliverables: { repo, main: 'main' } };
-  return { t, state, origin, repo, lane, project, onOrigin: b => { try { return g(origin, 'rev-parse', '--verify', '-q', `refs/heads/${b}`); } catch { return null; } } };
+  return { t, state, origin, repo, lane, project, onOrigin: b => { try { return g(origin, 'rev-parse', '--verify', '-q', `refs/heads/${b}`); } catch { return null; /* no such branch on origin: git exits 1 */ } } };
 }
 // the merge queue pass as the tick starts it (tickMergeq's spawn), recorded instead of started
 const spawns = () => { const calls = []; const fn = (exe, args) => { calls.push(args); return { pid: 4242 }; }; fn.calls = calls; return fn; };

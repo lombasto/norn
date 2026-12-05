@@ -14,7 +14,6 @@ import { openProjectPrs, prLine, LAND_EXIT, makeGh, holdAutoMerge, lastPrUrl, fo
 import { tickPaths } from '../../lib/lanepaths.mjs';
 import { waitedMergeCli } from '../../lib/tick.mjs';
 import { metaCli } from '../../lib/checkins.mjs';
-import { lanePathsFile } from '../../lib/lanestate.mjs';
 import { readJsonS } from '../../lib/fsnap.mjs';
 import { leaderWhy } from '../../lib/claims.mjs';
 import { fedOf } from '../../lib/claimsref.mjs';
@@ -25,7 +24,7 @@ import { loadDeliverables, deliverablesView, backfillPlan, applyBackfill, format
 import { doneTipOf, verdictOf } from '../../lib/dlvmerge.mjs';
 import { readPrs } from '../../lib/prcache.mjs';
 import { tickLanes, lanePolicy } from '../../lib/lifecycle.mjs';
-import { laneWorld, lanesState } from '../../lib/lanestate.mjs';
+import { laneWorld, lanesState, lanePathsFile } from '../../lib/lanestate.mjs';
 import { makeGit } from '../../lib/dlvgit.mjs';
 import { mergeQueue, formatMq, updatePass, mergeqRun, mqSummary, setBatching, tickMergeq, mergeqOn } from '../../lib/mergeq.mjs';
 import { ledgerConfig } from '../../lib/ledger.mjs';
