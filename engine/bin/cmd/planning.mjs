@@ -20,7 +20,7 @@ import { deliverableConfig } from '../../lib/deliverables.mjs';
 import { foldFacts, applyFold, undoFold } from '../../lib/lifecycle.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { PauseError, pauseRun } from '../../lib/pause.mjs';
-import { shapeUsage, where } from './shared.mjs';
+import { shapeUsage, where, fillIfQueued } from './shared.mjs';
 import { runCmd } from './run.mjs';
 
 export const STUCK_USAGE = 'norn stuck [--json] (the open flags) | brief RM-n [--out F] (the generated approach-review brief) | --replay [RM-n] (when each threshold would have fired, from this state)    [--project F | --state D]';
@@ -183,7 +183,9 @@ function collideCase(pos, flags, env, out) {
   if (!flags.as) throw new RunError(`${verb} needs --as checkin|controller|owner|dashboard`);
   if (!flags.why) throw new RunError(`${verb} needs --why`);
   const { project } = where(flags, env), pol = project?.policy?.collide, refuse = why => { if (why) throw new RunRefused(why, 3); };
-  if (verb === 'undo') return collideUndo(state, col, flags, pol, out);
+  // work-order W3: a remedy or an undo changes what the fill walk holds: it is judged now, so a released run starts with no tick
+  const filled = rc => { if (rc === 0) fillIfQueued(state, `collide-${verb}`, out); return rc; };
+  if (verb === 'undo') return filled(collideUndo(state, col, flags, pol, out));
   if (verb === 'allow') {
     if (!col && args.length !== 2) throw new RunError('allow needs COL-n or two lane names');
     const kinds = flags.kind ? [flags.kind] : col ? [col.data.kind] : [], pair = col ? col.data.pair ?? pairKey(col.data.a.lane, col.data.b.lane) : pairKey(args[0], args[1]);
@@ -195,15 +197,15 @@ function collideCase(pos, flags, env, out) {
       a: { lane: args[0] }, b: { lane: args[1] }, files: [], files_n: 0, why: flags.why, pair } }).id;
     const dec = need.some(([k, g]) => needsDecision('allow', k, g, pol)) ? remedyDecision(state, casesOf(state)[id], 'allow', flags) : null;
     caseAction(state, id, 'allow', { by: flags.as, auto: false, args: { pair, kinds, ...(dec ? { dec } : {}) }, why: flags.why });
-    out(`${id}: allow ${pair}${kinds.length ? ` for ${kinds.join(', ')}` : ' for every kind'} - a held run starts at the next fill${dec ? ` (${dec})` : ''}`);
-    return 0;
+    out(`${id}: allow ${pair}${kinds.length ? ` for ${kinds.join(', ')}` : ' for every kind'} - the pair is no longer held${dec ? ` (${dec})` : ''}`);
+    return filled(0);
   }
   // S2a (SPEC 4A.4): wait, narrow, part, ask - on an open case; the role is checked against policy.collide.apply_by before anything is read
   if (!col) throw new RunError(`${verb} needs COL-n`);
   if (col.state !== 'open') throw new RunRefused(`${col.id} is ${col.state}: its cause is gone`, 3);
   const d = col.data, A = d.a.lane, B = d.b.lane;
   if (verb === 'ask') return collideAsk(state, col, flags, pol, out);
-  if (verb === 'fold') return collideFold(state, col, flags, project, out);
+  if (verb === 'fold') return filled(collideFold(state, col, flags, project, out));
   refuse(applyRefusal(flags.as, verb, d.kind, d.grade, pol));
   const cfg = deliverableConfig(project || {}), g = gatherIntents({ state, repo: project?.root, main: cfg.main, remote: cfg.remote, now: Date.now(), home: homeOf(state)?.id ?? null });
   // work-order W1: a lane may hold several intents (one per run): a case side is its run's (a re-queue: its family's), a DONE side its
@@ -218,7 +220,7 @@ function collideCase(pos, flags, env, out) {
     const bb = b ?? { lane: B, state: 'new', since: Date.now() };
     refuse(!ahead(a, bb) && `lane ${A} (${a.state}) is not ahead of lane ${B} (${bb.state}): first come - a wait holds only the later side, never a running run`);
     act = { pair: pairKey(A, B), kinds: d.kind === 'any' ? [] : [d.kind], waiter: B, holder: A };
-    said = `wait - lane ${B} waits for lane ${A}'s work${a.dlv ? ` (${a.dlv})` : ''}: its queued run is held at the next fill, a new start is queued; the wait ends when that work merges`;
+    said = `wait - lane ${B} waits for lane ${A}'s work${a.dlv ? ` (${a.dlv})` : ''}: its queued run stays queued, a new start is queued; the wait ends when that work merges`;
   }
   if (verb === 'narrow') { act = narrowBrief(col, flags, { a, b, g, pol, refuse }); said = `narrow - ${fwd(act.brief)}: Scope ${act.scope.join(' ')} (left out: ${act.dropped.join(' ')}${act.dropped_n > act.dropped.length ? ' ...' : ''})`; }
   if (verb === 'part') {
@@ -233,7 +235,7 @@ function collideCase(pos, flags, env, out) {
   const dec = needsDecision(verb, d.kind, d.grade, pol) ? remedyDecision(state, col, verb, flags) : null;
   caseAction(state, col.id, verb, { by: flags.as, auto: false, args: { ...act, ...(dec ? { dec } : {}) }, why: flags.why });
   out(`${col.id}: ${said}${dec ? ` (${dec})` : ''}`);
-  return 0;
+  return filled(0);
 }
 
 // S2b (SPEC 4A.4 fold): keep one lane of the case, fold the other into it. Behind a live run on the folded lane the fold is pending (that run is
@@ -358,7 +360,7 @@ function collideUndo(state, col, flags, pol, out) {
   if (a.action === 'part' && a.args.linked && loadRoadmap(state).items[a.args.item]?.links.includes(`lane:${a.args.lane}`)) setLink(state, a.args.item, `lane:${a.args.lane}`, false, flags.as);
   if (a.action === 'ask' && a.args.q && loadState(state).items[a.args.q]?.state === 'open') record(state, { kind: 'question', ev: 'withdraw', id: a.args.q, by: flags.as, data: { why: flags.why } });
   undone();
-  out(`${col.id}: ${{ allow: `allow ${a.args?.pair} withdrawn - the judge holds the pair again from the next fill`, wait: `wait withdrawn - lane ${a.args.waiter} is no longer held for lane ${a.args.holder}`,
+  out(`${col.id}: ${{ allow: `allow ${a.args?.pair} withdrawn - the judge holds the pair again`, wait: `wait withdrawn - lane ${a.args.waiter} is no longer held for lane ${a.args.holder}`,
     narrow: `${fwd(a.args.brief)}: the old Scope line is back`, part: `lane ${a.args.lane} is no longer a part of lane ${a.args.of}'s item${a.args.linked ? ` (lane:${a.args.lane} unlinked from ${a.args.item})` : ''}`,
     ask: `the ask for ${a.args.want} is withdrawn${a.args.q ? ` (${a.args.q})` : ''}` }[a.action]}`);
   return 0;

@@ -39,7 +39,7 @@ import { voiceRoute } from '../../lib/slop/voice.mjs';
 import { scopeCheck, denyJson } from '../../lib/scope.mjs';
 import { PauseError, setPause, pauseRuns, pickHalf, nearEndMin, resumeRun, resumeAll, pausedHandoffs } from '../../lib/pause.mjs';
 import { PAUSE_MODES, pauseFiles, readPause } from '../../lib/pausemode.mjs';
-import { NORN_BIN, shapeUsage, readJsonFile, where, afterOf, callerPath, briefNotes, briefMergeWt, itemFit, linkItem, roadView, fillOutside, readPrice, handoffOf } from './shared.mjs';
+import { NORN_BIN, shapeUsage, readJsonFile, where, afterOf, callerPath, briefNotes, briefMergeWt, itemFit, linkItem, roadView, fillOutside, fillIfQueued, readPrice, handoffOf } from './shared.mjs';
 
 // ---------- S4: norn run / norn stop / norn hook session ----------
 export const RUN_USAGE = {
@@ -176,6 +176,7 @@ export function runCmd(argv, env, out, err) {
       // lane-state S4b: a stop says what is meant by it; none given = refused with the usage, as an unknown flag is (the caller below)
       const intent = parseIntent(flags.intent), ev = stopRun({ state, locksDir: locks, run: pos[0], by, intent, why: flags.why });
       out(`${pos[0]} ${ev.ev === 'withdraw' ? 'withdrawn' : 'killed'}: ${intentWords(intent)}`);
+      fillIfQueued(state, 'stop', out);   // work-order W3: the slot a kill frees, the run:X:ended a withdraw meets
       roadView(state, project, err);   // issue #87
       return 0;
     }

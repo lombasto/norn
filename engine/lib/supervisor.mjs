@@ -370,8 +370,10 @@ async function persistEnd(data, stopBeat, outcome) {
       try { fs.unlinkSync(hbPath(state, run)); } catch { /* gone */ }
       for (const lf of lockFiles) releaseLock(lf, run);
       dropMergeWt(outcome);
-      try { for (const f of fillAll(state)) logLine(fillWords(f, path.basename(state))); } catch (e2) { logLine(`queue fill failed: ${e2.message}`); }
     }
+    // work-order W3: killed by Norn, the stop frees the lock and the heartbeat, but the slot is free now too: a supervisor that outlived
+    // the kill fills (the dashboard's stop, a tree kill that missed it), as every other end does
+    try { for (const f of fillAll(state)) logLine(fillWords(f, path.basename(state))); } catch (e2) { logLine(`queue fill failed: ${e2.message}`); }
     await holdGone(job); process.exit(0);
     return false;
   }

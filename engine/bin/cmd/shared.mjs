@@ -4,9 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnOutside } from '../../lib/jobguard.mjs';
 import { spawn } from 'node:child_process';
-import { record, RecordError } from '../../lib/records.mjs';
+import { record, RecordError, loadState } from '../../lib/records.mjs';
 import { loadProject, loadMachine, metaRoot, fwd } from '../../lib/config.mjs';
 import { fillLogFile, RunRefused, RunError, normWt } from '../../lib/runs.mjs';
+import { projectStates } from '../../lib/runfacts.mjs';
 import { parseAfter, AfterError } from '../../lib/after.mjs';
 import { loadRoadmap, roadmapViewPath, refreshRoadView, laneFit } from '../../lib/roadmap.mjs';
 import { briefMarker } from '../../lib/mergebrief.mjs';
@@ -167,6 +168,15 @@ export function fillOutside(state, verb, out) {
     if (!pid) return;   // the 'error' event reports it
   }
   out(`fill requested: norn fill pid ${pid} (its starts: ${fillLogFile(path.resolve(state)).replace(/\\/g, '/')})`);
+}
+
+// work-order W3: a ruling that can make a queued run ready (a stop frees a slot, a collide remedy lifts a hold, a landed or dropped run, an
+// answer an after: names) asks for the fill itself: the run starts now, not at the next run end or tick (28 Nov - 5 Dec: 15 starts waited
+// for a hand `norn status`). Only while a run is queued (fillAll's projects; pick narrows the runs): a ruling with nothing waiting spawns no filler
+export function fillIfQueued(state, verb, out, pick = () => true) {
+  const items = s => { try { return Object.values(loadState(s).items); } catch { return []; /* a sibling state that does not read: its own events fill it */ } };
+  const waits = projectStates(state).some(s => items(s).some(r => r.kind === 'run' && r.state === 'queued' && pick(r)));
+  if (waits) fillOutside(state, verb, out);
 }
 
 export function h1Flags(argv, names) {
