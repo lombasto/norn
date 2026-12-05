@@ -67,7 +67,7 @@ test('no warmed S6 GET route makes a sync fs call or starts a sync child process
     ['/api/code?project=kestrel&part=file&file=lib%2Fx.mjs'], ['/api/lanes'], ['/api/agents'], ['/api/home?project=kestrel'], ['/api/overview'], ['/api/strip']];
   const out = [];
   try {   // the setup too: a throw in it still closes the dashboard (left open, it held the file to its 600 s cap)
-    record(f.pa.state, { kind: 'directive', ev: 'create', by: 'owner', data: { text: 'fix all', fixall: 'DEC-1', findings: ['S-census'] } });
+    record(f.pa.state, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'fix all', via: 'dashboard', fixall: 'DEC-1', findings: ['S-census'] } });
     const repo = f.pa.root, git = a => cp.execFileSync('git', ['-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8', windowsHide: true });
     fs.mkdirSync(path.join(repo, 'lib'), { recursive: true }); fs.writeFileSync(path.join(repo, 'lib', 'x.mjs'), 'export const x = 1;\n');
     for (const a of [['init', '-q'], ['add', '-A'], ['commit', '-qm', 'x']]) git(a);
