@@ -1,4 +1,4 @@
-// RM-39 on the dashboard: a run's progress line on its Runs row ("1 of 4 items done") and its lane's Lanes row (the state's count, the pace chip), and
+// RM-39 on the dashboard: a run's progress line on its Runs row ("0 of 3 items done") and its lane's Lanes row (the state's count, the pace chip), and
 // the lane overview card (objective, type, the stage's checklist, pace, why slow, alarms, last / next) on a Runs row's lane;
 // on Lanes the checklist is in the open row (the chevron opens it, Esc closes it), with no sideways scroll at 390 px. Sandbox only: the shared dash
 // fixture (temp dirs) and a private headless browser.
@@ -33,10 +33,11 @@ test('the API: a Lanes row and a Runs node carry the run\'s progress and the lan
     const id = genRun(f);
     const { data } = await f.get('/api/lanes?project=kestrel'), gen = data.lanes.find(l => l.name === 'gen');
     assert.equal(gen.run, id);
-    assert.deepEqual(gen.progress.items.map(x => x.state), ['done', 'todo', 'todo', 'todo']);
+    // the brief's items only: the NOTES "What was built" line is item 1's evidence (doing), not a tick; the mail is a slow reason, not an item
+    assert.deepEqual(gen.progress.items.map(x => x.state), ['doing', 'todo', 'todo']);
     assert.match(gen.progress.items[0].evidence, /^NOTES: "item 1: relief shading"/);
-    assert.equal(gen.progress.items[3].title.replace(/^MAIL-\d+: /, ''), 'Owner: add a scale bar');
-    assert.match(gen.progress.line, /^1 of 4 items done/);
+    assert.ok(gen.progress.slow.reasons.some(x => /^1 mail added scope \(MAIL-\d+\)$/.test(x)));
+    assert.match(gen.progress.line, /^0 of 3 items done/);
     assert.equal(gen.progress.pace.budget_min, 60);
     assert.equal(gen.card.lane, 'gen');
     assert.equal(gen.card.stage, `S1 · ${id}`);
@@ -48,14 +49,14 @@ test('the API: a Lanes row and a Runs node carry the run\'s progress and the lan
     const html = renderTab('lanes', data, { project: 'kestrel', now: Date.now() }), row = html.match(/id="lane-gen"[^]*?<\/article>/)[0];
     assert.match(row, /<div class="lprog small">[^]*?<span class="pline">0 of 3/, 'the closed row: the progress fact');
     assert.match(row, /<div class="lexp" id="lx-gen" hidden>/, 'the checklist waits in the open row');
-    assert.match(row, /<ol class="prog-items small"><li class="prog-done">.*Relief shading/);
+    assert.match(row, /<ol class="prog-items small"><li class="prog-doing">.*Relief shading/);
     assert.match(row, /<b>Pace<\/b> (on track|slow|stalled)/);
     const runs = await f.get('/api/agents?project=kestrel'), node = runs.data.tree.find(n => n.id === id);
-    assert.match(node.progress.line, /^1 of 4 items done/);
+    assert.match(node.progress.line, /^0 of 3 items done/);
     assert.equal(node.lane_card.lane, 'gen');
     const rhtml = renderTab('runs', { tree: runs.data.tree }, { project: 'kestrel', now: Date.now() }), rnode = rhtml.split('id="node-').find(x => x.startsWith(`${id}"`));
     assert.match(rnode, /<td class="rlane" data-label="lane"><span class="lhov"><a class="lanelink" data-act="rid" data-rid="L:gen"[^>]*>gen<\/a> · S1<div class="lcard" role="dialog"/);
-    assert.match(rnode, /<div class="rline small">1 of 4 items done/, 'the live row: the brief line');
+    assert.match(rnode, /<div class="rline small">0 of 3 items done/, 'the live row: the brief line');
     // worker-speed: a worker run with model requests shows its tok/s line; a live one its last 10 min
     const now = Date.now(), ts = s => new Date(now - s * 1000).toISOString(), sid = 'aaaaaaaa-2222-4333-8444-555555555555';
     const lines = [{ type: 'user', timestamp: ts(130), message: { role: 'user', content: 'go' } }, { type: 'api-request', id: 'r1', timestamp: ts(120) },

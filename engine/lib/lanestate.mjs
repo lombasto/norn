@@ -231,6 +231,10 @@ function whereOf(r, s) {
   if (wt && (wt.missing || wt.dirty === 0)) return git('nocommit', 'stopped before it did anything; nothing lost', { tone: 'green', nothing: true });
   if (wt?.dirty > 0) return git('nocommit', `it made no commit; ${dirtyWords(wt, r.data.worktree, at)}`, { tone: 'amber' });
   if (g.on_main === 'none') return git('nocommit', "it made no commit; waits for the controller's ruling");
+  // Q-b-126 (a, DEC-b-328): a stop whose intent is "discarded by DEC-n" is the drop ruling for the run's commits off main - the ruling
+  // already said it, a second `norn runs drop` would ask the same thing twice (row 50c)
+  const dis = ['no', 'gone'].includes(g.on_main) ? stopOf(r) : null;
+  if (dis?.data?.intent?.kind === 'discarded') return rec('dropped', `dropped - ${intentWords(dis.data.intent)} (${plural(own, 'commit')} off main${g.on_main === 'no' && branch ? `, kept on branch ${branch}` : ''})`, dis.ts, { tone: 'muted' });
   if (g.on_main === 'gone') return git('gone', `${plural(own, 'commit')} on no branch (reset or deleted)`, { tone: 'red' });
   if (g.on_main === 'no') return git('off', `${plural(own, 'commit')} not on main: no pull request, no run - open a pull request, or drop them`, { tone: 'red' });
   return git('unchecked', 'not checked against git yet (git could not tell)', { tone: 'amber' });
@@ -250,6 +254,9 @@ const shortOf = w => `${w.what}${w.tail ? ` (${w.tail.replace(/^[;,] /, '')})` :
 // sweep found. pausedOf: the pause order of a run that handed off under it, or that was recorded lost before its hand-off was
 const stamp = why => String(why).replace(/(?: on)? (\d{4}-\d\d-\d\dT[\d:.]+Z)/g, (_, t) => ` (${hhmm(t)})`);
 const pausedOf = r => (r.pause && (r.state === 'lost' || (r.end?.outcome === 'handoff' && r.end.paused)) ? lastEv(r, ['pause']) : null);
+// the lane's own words of a paused run - "paused by the controller: why". Exported for the Runs row (S7, Q-b-127 a: server.mjs stopSaid),
+// so a paused run the sweep recorded lost says its pause there too, never "lost: heartbeat n s old"
+export const pauseSays = r => { const p = pausedOf(r); return p ? `paused by ${byWho(p.by)}: ${whyOf(p.data?.why)}` : null; };
 // a run's outcome as a word: a hand-off is said "handed off" (lane-words)
 const outcomeWord = r => (r.end?.outcome === 'handoff' ? 'handed off' : r.end?.outcome ?? r.state);
 // S4b: the event that stopped a run from outside, with who, why and the intent it carries (runs.mjs stopIntent): its kill, or Norn's
@@ -281,8 +288,8 @@ const wdSays = (we, s) => { const i = we?.data?.intent, why = whyOf(we?.data?.wh
 // (Norn does not), else resumed by hand as every pause is (pause.mjs)
 const pauseUntil = (pz, r, who, s) => { const i = pz.data?.intent; return i && !i.hand ? `${untilWords(i, refTag(i, s))} (then norn resume ${r.id})` : `${who === 'you' ? 'you resume' : 'resumed'} (norn resume ${r.id})`; };
 function endSays(r, s) {
-  const p = pausedOf(r), lost = lastEv(r, ['lost']), sv = stopOf(r);
-  if (p) return `paused by ${byWho(p.by)}: ${whyOf(p.data?.why)}`;
+  const p = pauseSays(r), lost = lastEv(r, ['lost']), sv = stopOf(r);
+  if (p) return p;
   if (sv) return stopSays(sv, s);
   if (r.state === 'killed') return 'stopped (no intent recorded)';   // a kill whose event the history no longer holds
   if (r.state === 'lost' || r.end?.outcome_source === 'sweep') return !lost?.data?.why ? 'lost: no heartbeat' : `lost: ${short(stamp(lost.data.why))}`;
@@ -330,9 +337,11 @@ export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} with
  *  day still ahead (due). A finished lane with no rule fact waits for your Archive; the tick never archives on anything else */
 export const tickArchives = (st, now) => st.acts.includes('archive') && st.facts.some(f => f.key === 'rule' && !f.after && !(ts(f.due) > now));
 /** who moves the lane next, as words ('' = nobody: it runs; unknown: an answer not read yet decides it); a paused lane says who resumes it, a finished one Norn's rule archives says
- *  so; a run stopped until another run ends or a PR merges (S4b) waits for that - who is then the run or the PR */
+ *  so; a run stopped until another run ends or a PR merges (S4b) waits for that - who is then the run or the PR; a park Norn has (its
+ *  work on main, LANE-TRUTH) asks no one */
 const MOVES = { Norn: 'Norn resumes it by itself', 'Norn (the next scan)': 'Norn checks it at the next scan', you: 'you move it next' };
 export const whoWords = st => (['nobody', 'unknown'].includes(st.who) ? '' : /^(?:RUN-|PR #)/.test(st.who) ? `it waits for ${st.who}` : st.state === 'finished' && st.who === 'Norn' ? 'Norn archives it by itself'
+  : st.state === 'parked' && st.who === 'Norn' ? 'it asks no one'
   : st.state === 'paused' && st.who !== 'Norn' ? `${st.who} resume${st.who === 'you' ? '' : 's'} it` : MOVES[st.who] ?? `${st.who} moves it next`);
 /** a lane state as one line: the reason, then who moves it next - the Lanes row and STATUS.md print this (lane-words' line) */
 export const stateLine = st => { const w = whoWords(st); return w ? `${st.reason} - ${w}` : st.reason; };
@@ -472,7 +481,10 @@ function byPark(c) {
   if (pq?.state === 'open' && !pq.data?.owner_only) return c.out('parked', LANE_WORDS.set('Parked', who, `${pq.id} is ruled`, `"${pq.data.title}"`, 'then the next check-in applies it'), 'the controller', park.ts);
   if (pq?.state === 'open') return c.out('waits-you', `Waits for you: ${pq.id} "${pq.data.title}"; parked by ${who} until you answer, then the next check-in applies it`, 'you', park.ts);
   if (pq?.state === 'answered') return c.out('applying', `Your ruling is being applied: you chose ${pq.answer?.choice ?? pq.answer?.text ?? '?'} on ${pq.id}; parked by ${who} until the next check-in applies it`, 'the check-in', lastEv(pq, ['answer']).ts);
-  return c.out('parked', LANE_WORDS.set('Parked', who, null, whyOf(park.data?.why)), mover(who), park.ts);
+  // LANE-TRUTH (the owner, 20 November; Q-b-122 b, DEC-b-328): a lane its check-in or the controller parked whose work fact reads landed
+  // asks nothing - Norn has it, so no to-do lists its park (mcp.mjs controllerTodo asks only of the controller's and the check-in's)
+  const landed = ['the check-in', 'the controller'].includes(who) && c.facts.some(f => f.where === 'landed');
+  return c.out('parked', LANE_WORDS.set('Parked', who, null, whyOf(park.data?.why), landed ? 'its work is on main' : null), landed ? 'Norn' : mover(who), park.ts);
 }
 
 // the subject ended: where its work is decides, the records' rulings first (2.5). A park outranks landing, waits-you, stopped and
@@ -571,9 +583,11 @@ function settled(c, w, at, wr) {
   for (const x of work) if (x.id !== r.id && x.id !== wr.id) { const wx = whereOf(x, s); if (!SETTLED.includes(wx.where) && !wx.nothing) return idle(LANE_WORDS.idle(`${full}; ${x.id}${tag(x)} is not closed: ${wx.what}`)); }
   // finished. The rule fact is the tick's rule for work a deliverable landed (lifecycle.mjs tickLanes acts on it; C1 F7): a parked lane, or one
   // whose last run ended without DONE, archives at the next tick; a done lane ages out archive_days after its run's end - the fact says
-  // that day and carries it (due), and the answer changes when the day count drops. A dropped lane, one landed with no deliverable, or a
-  // policy with no archive days has no rule: it waits for your Archive
-  const aged = r.end?.outcome === 'done' && l?.state !== 'parked', due = ts(end) + s.archive_days * D, left = Math.ceil((due - now) / D), rule = w.by === 'dlv' && (!aged || s.archive_days > 0);
+  // that day and carries it (due), and the answer changes when the day count drops. A done run that made no commit ages out the same
+  // way (Q-b-128 a, DEC-b-328: nothing is left to land, as before S3a). A dropped lane, one landed with no deliverable, or a policy with
+  // no archive days has no rule: it waits for your Archive
+  const aged = r.end?.outcome === 'done' && l?.state !== 'parked', due = ts(end) + s.archive_days * D, left = Math.ceil((due - now) / D);
+  const rule = (w.by === 'dlv' || (w.where === 'none' && wr.end?.outcome === 'done')) && (!aged || s.archive_days > 0);
   // DEC-99 (Sappers RUN-87): a run that ended without DONE is the check-in's to review before the tick archives its lane - the archive
   // removes the worktree a resume of it needs. The rule fact says so (after), and the tick waits for the review
   const review = rule && r.end?.outcome !== 'done' && !r.review;

@@ -71,14 +71,14 @@ test('a stopped run with 2 of 5 done reads "stopped at 2 of 5 · 3 not stated"; 
 test('a stated "not done" beats a commit that matches the item', () => {
   const work = commit('1111111', 'feat(queue): the queue takes a lock before the fill');
   const plan = briefPlan(FIVE);
-  assert.equal(checklist({ plan, work }).at(0).state, 'done');   // the commit alone ticks it
+  assert.equal(checklist({ plan, work }).at(0).state, 'doing');   // the commit alone is evidence: doing, not done
   const its = checklist({ plan, work, notes: '## Checklist\n1. not done - the lock is S3\n' });
   assert.deepEqual([its[0].state, its[0].evidence], ['skipped', 'the lock is S3']);
 });
 
-test('a live run\'s line is what it was before this stage', () => {
-  const work = commit('1111111', 'feat(queue): the queue takes a lock before the fill');
-  assert.equal(prog(run('running'), { work, now: T0 + 10 * 60000 }).line, '1 of 5 items done');
+test('a live run\'s line counts the items its NOTES state done: a commit alone ticks none (Q-b-129 a)', () => {
+  const work = commit('1111111', 'feat(queue): the queue takes a lock before the fill'), p = prog(run('running'), { work, now: T0 + 10 * 60000 });
+  assert.deepEqual([p.line, p.items[0].state, p.items[0].evidence], ['0 of 5 items done', 'doing', 'commit 1111111 "feat(queue): the queue takes a lock before the fill"']);
   assert.equal(prog(run('running'), { brief: READ, now: T0 + 10 * 60000 }).line, 'no numbered items in the brief');
 });
 

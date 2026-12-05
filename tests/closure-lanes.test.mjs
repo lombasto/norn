@@ -1,6 +1,6 @@
 // run-closure S3 (SPEC 2.3), moved to the lane's one answer (lane-state S3a): a stopped lane by where its run's work is - a reviewed one
 // that left nothing off main is finished and waits for your Archive (no deliverable landed it, so no rule fact: the tick does not archive
-// it), an unreviewed one waits for the controller's ruling. The rest of these lanes are rows of tests/lane-state.test.mjs: 47c (reviewed,
+// it), an unreviewed one waits for the controller's ruling; a done one that made no commit ages out (S7). The rest of these lanes are rows of tests/lane-state.test.mjs: 47c (reviewed,
 // no commit), 6a (unreviewed, commits on main), 9 (commits off main), 48a / 49 (no git facts read); RM-b-87 S7's lane of another home,
 // never archived here, is 3 / 37a / 37b / 43 (no run known, landed there, a run queued there, its branch on main), and an empty lane of
 // this home 20a. Fixtures only.
@@ -20,6 +20,17 @@ test('a stopped, reviewed lane whose commits are on main is finished and waits f
   assert.deepEqual(said(st), { state: 'finished', reason: `Finished: S1 landed as ${M.slice(0, 8)} (RUN-1, stopped; DEC-7)`, who: 'you', group: 'today', acts: ['archive'],
     facts: [{ key: 'work', run: 'RUN-1', words: `landed as ${M.slice(0, 8)} (stopped; DEC-7)` }] });
   assert.equal(tickArchives(st, NOW), false, 'no rule fact: the owner archives it, never the tick');
+});
+
+// Q-b-128 (a, DEC-b-328): a done lane whose run made no commit ages out after policy.done_lanes.archive_days, as before S3a (live:
+// inbox-pictures, ask-options); nothing is left to land. A policy with no archive days leaves it to your Archive
+const noCommit = (h, policy) => laneFixture(b => { b.policy(policy); b.lane('x', { h: h - 1 }); const r1 = b.run('x', 'done', { h });
+  b.git(-0.1, { [r1]: { own: 0, on_main: 'none', how: null, took: null, reachable: true } }); b.stages('x', []); });
+test('a done lane whose run made no commit: Norn archives it after the policy\'s archive days, never before; no archive days = your Archive', () => {
+  const at = (h, days) => { const st = laneState(laneSnap(noCommit(h, { done_lanes: { archive_days: days } }).world, 'x')); return [st.state, st.who, st.facts.find(f => f.key === 'rule')?.words ?? null, tickArchives(st, NOW)]; };
+  assert.deepEqual(at(-2, 3), ['finished', 'Norn', 'the lane archives in 3 days (6 Dec)', false], 'ended 1.5 h ago: 3 days ahead');
+  assert.deepEqual(at(-100, 3), ['finished', 'Norn', 'the lane archives at the next tick', true], 'ended 4 days ago: due');
+  assert.deepEqual(at(-100, 0), ['finished', 'you', null, false], 'no archive days: no rule, your Archive');
 });
 
 test('the same lane unreviewed, its run made no commit: it waits for the controller\'s ruling, never archived', () => {

@@ -43,14 +43,14 @@ test('the transcript fold: commits (a quiet commit + git log, a test-then-commit
   assert.equal(testCounts('nothing'), null);
 });
 
-test('RUN-123 (session 1): 3 of 5 items done by commit evidence, MAIL-29 added scope, the runaway alarm in words with its ratio', () => {
+test('RUN-123 (session 1): 0 of 4 items done - its commits make items 1 to 3 doing with that evidence, MAIL-29 a slow reason and no item, the runaway alarm in words with its ratio', () => {
   const w = fold('run-123.jsonl');
   const p = runProgress(R123, { runs: { 'RUN-123': R123 }, brief: BRIEF, mails: [MAIL29], work: w, guard: [GRD9], cpu: 97, ctx: 197078, now: at(w) });
-  assert.deepEqual(p.items.map(x => x.state), ['done', 'done', 'done', 'todo', 'todo']);
+  assert.deepEqual(p.items.map(x => x.state), ['doing', 'doing', 'doing', 'todo']);   // no NOTES tick: a commit is evidence, not done
   assert.match(p.items[0].evidence, /^commit 336f6e8 /);
   assert.match(p.items[1].evidence, /^commit 79dc9ef /);
-  assert.equal(p.items[4].mail, 'MAIL-29');
-  assert.match(p.line, /^3 of 5 items done/);
+  assert.deepEqual([p.done, p.total], [0, 4]);
+  assert.match(p.line, /^0 of 4 items done/);
   assert.equal(p.pace.state, 'slow');   // 2 h 07 min of a 2 h budget
   assert.match(p.pace.words, /2 h 07 min of a 2 h 00 min budget/);
   assert.deepEqual(p.slow.repeats, { key: 'lane-purpose-dash.test.mjs', n: 5 });
@@ -63,16 +63,14 @@ test('RUN-123 (session 1): 3 of 5 items done by commit evidence, MAIL-29 added s
   assert.match(a.act[0], /nothing needed/);   // it was still committing / editing: nothing needed comes first
 });
 
-test('RUN-148 (session 2 after a hand-off): MAIL-29 done by the commit naming it, item 4 by a NOTES line; 2 sessions, 1 hand-off', () => {
+test('RUN-148 (session 2 after a hand-off): item 4 doing by a NOTES line, the commit naming MAIL-29 ticks no item; 2 sessions, 1 hand-off', () => {
   const r123 = { ...R123, state: 'exited', end: { outcome: 'handoff' }, history: [{ ev: 'end', ts: '2026-11-19T01:34:01Z' }] };
   // the next session names the one it resumes (data.resume_of); its notes were written since that chain started (notes_at)
   const r148 = run('RUN-148', { created: '2026-11-19T01:34:01Z', data: { resume_of: 'RUN-123' } }), w = fold('run-123.jsonl', 'run-148.jsonl');
   const p = runProgress(r148, { runs: { 'RUN-123': r123, 'RUN-148': r148 }, brief: BRIEF, notes: NOTES, notes_at: at(w), mails: [MAIL29], work: w, now: at(w) });
-  assert.equal(p.items[4].state, 'done');
-  assert.match(p.items[4].evidence, /^commit 7873296 "feat\(lanes\): laneType/);
-  assert.equal(p.items[3].state, 'done');
+  assert.deepEqual(p.items.map(x => x.state), ['doing', 'doing', 'doing', 'doing']);   // its NOTES state no item (no ## Checklist)
   assert.match(p.items[3].evidence, /^NOTES: "RM-30's shared renderer is not on main/);
-  assert.match(p.line, /^5 of 5 items done/);
+  assert.match(p.line, /^0 of 4 items done/);
   assert.equal(p.pace.sessions, 2);
   assert.equal(p.pace.handoffs, 1);
   assert.match(p.pace.words, /session 2 \(1 hand-off\)/);
@@ -88,7 +86,7 @@ const work = recs => { const w = workInit(); for (const j of recs.flat()) onWork
 const FIVE = '# task demo S1\n## Checklist\n1. **Queue lock**: the queue takes a lock\n2. **Retry backoff**: failed sends retry with backoff\n3. **Digest table**: the digest lists the queue\n'
   + '4. **Settings row**: a setting for the backoff\n5. **Docs**: the README says how\nTime budget 90 min\nDone: ## DONE\n';
 
-test('2 of 5 items done by commit evidence; editing a file named like item 3 = testing / doing item 3', () => {
+test('0 of 5 items done with two commits: they make items 1, 2 doing; editing a file named like item 3 = testing / doing item 3; a NOTES tick makes item 1 done', () => {
   const w = work([
     call(5, 6, 'Bash', { command: 'git commit -m "feat(queue): the queue takes a lock before the fill"' }, '[norn/demo 1111111] feat(queue): the queue takes a lock before the fill'),
     call(20, 21, 'Bash', { command: 'git commit -m "feat(send): failed sends retry with an exponential backoff"' }, '[norn/demo 2222222] feat(send): failed sends retry with an exponential backoff'),
@@ -98,8 +96,11 @@ test('2 of 5 items done by commit evidence; editing a file named like item 3 = t
   w.open.x = { name: 'Bash', ts: iso(34), cmd: 'node --test tests/digest-table.test.mjs', file: null };   // the test is running now
   const r = run('RUN-1', { created: iso(0), data: { lane: 'demo', stage: 'S1' } });
   const p = runProgress(r, { runs: { 'RUN-1': r }, brief: FIVE, work: w, now: T0 + 35 * 60000 });
-  assert.deepEqual(p.items.map(x => x.state), ['done', 'done', 'doing', 'todo', 'todo']);
-  assert.equal(p.line, '2 of 5 items done, testing item 3');
+  assert.deepEqual(p.items.map(x => x.state), ['doing', 'doing', 'doing', 'todo', 'todo']);
+  assert.match(p.items[0].evidence, /^commit 1111111 /);
+  assert.equal(p.line, '0 of 5 items done, testing item 3');
+  const t = runProgress(r, { runs: { 'RUN-1': r }, brief: FIVE, notes: '## Checklist\n1. done - the lock\n', notes_at: iso(30), work: w, now: T0 + 35 * 60000 });
+  assert.deepEqual([t.items[0].state, t.items[0].evidence, t.items[1].state, t.line], ['done', 'the lock', 'doing', '1 of 5 items done, testing item 3']);
   assert.equal(p.pace.state, 'on track');
   assert.equal(p.pace.budget_min, 90);
 });
@@ -184,7 +185,9 @@ test('doneLines: bullets under a "What was built" heading and lines with a done 
   assert.deepEqual(doneLines('# n\n## What was built\n- a\n- b\n## Findings\n- c\n- d is done\n## DONE\n'), ['- a', '- b', '- d is done']);
   const p = runProgress(run('RUN-5'), { brief: '# no list', now: Date.parse('2026-11-19T00:00:00Z') });
   assert.match(p.line, /^no numbered items in the brief/);
-  assert.deepEqual(checklist({ plan: briefPlan(FIVE), mails: [], notes: '- item 4 done' }).map(x => x.state), ['todo', 'todo', 'todo', 'done', 'todo']);
+  // a NOTES done line is evidence on an unstated item (doing); its stated tick alone makes it done
+  assert.deepEqual(checklist({ plan: briefPlan(FIVE), notes: '- item 4 done' }).map(x => x.state), ['todo', 'todo', 'todo', 'doing', 'todo']);
+  assert.deepEqual(checklist({ plan: briefPlan(FIVE), notes: '## Checklist\n4. done - the row\n' }).map(x => x.state), ['todo', 'todo', 'todo', 'done', 'todo']);
 });
 
 test('a records change (a new fold) re-derives the sessions and the estimate: the run index never outlives its fold', () => {
