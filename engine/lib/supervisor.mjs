@@ -310,6 +310,8 @@ ${tail(spec.final)}`, authPatterns(spec.executor, spec.provider || (spec.auth ? 
   // them"): the task names on the end, so the run and its lane say what was cut off
   const cutoff = cutoffOf(tail(spec.log));
   if (cutoff) data.cutoff = cutoff;
+  // MAIL-a-680: a run that ended its turn to wait on its own background subagent and was cut off there wrote no result: say why
+  if (cutoff && outcome === NO_RESULT) data.why = 'stopped waiting on a background subagent (the headless 10 min ceiling)';
   // NORN-WATCH S5 evidence: an exit no `norn stop` explains, the worktree's uncommitted state, the branch + head it ended on
   if ((code === 143 || signal === 'SIGTERM') && !killedByMeta()) data.external_term = true;
   if (spec.worktree && spec.role !== 'helper') Object.assign(data, gitEvidence(spec.worktree));
