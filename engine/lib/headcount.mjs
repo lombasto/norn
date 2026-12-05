@@ -32,8 +32,15 @@ export function kindOf(d) {
   return d.executor ? 'own' : null;
 }
 const queues = k => AGENT.includes(k);   // a queued check-in or chat is no queued agent
-// another home's published caps (homecaps.mjs effectiveCaps, the caller reads its copy) as the numbers the table needs, else null
-const capsOf = c => (c && typeof c === 'object' && !Array.isArray(c) ? { claude: cap(c.max_claude_workers), merge: cap(c.merge_workers), codex: cap(c.max_codex), at: time(c.at) } : null);
+// another home's published caps (homecaps.mjs effectiveCaps, one per synced project; the caller reads its copies) as the numbers the
+// table needs, else null: the machine caps are the newest file's (a budget changed since wrote that one last)
+const obj = c => c && typeof c === 'object' && !Array.isArray(c);
+const capsOf = c => (obj(c) ? { claude: cap(c.max_claude_workers), merge: cap(c.merge_workers), codex: cap(c.max_codex), at: time(c.at) } : null);
+const newest = by => (obj(by) ? Object.values(by).filter(obj).reduce((a, c) => (!a || Date.parse(c.at ?? '') > Date.parse(a.at ?? '') ? c : a), null) : null);
+// header-agents S8: a synced project's max there - its own ceiling, else that home's machine cap; no caps file for it = no max
+const maxOf = c => (obj(c) ? cap(c.ceiling) ?? cap(c.max_claude_workers) : null);
+const laneOf = r => ({ lane: r.data?.lane ?? null, stage: r.data?.stage ?? null, state: r.state, at: time(r.created) });
+const atWork = (a, b) => (a.state === b.state ? String(a.at).localeCompare(String(b.at)) : a.state === 'running' ? -1 : 1);
 // the outside sessions: a sample gives the two counts; without one the reason must be said ("not counted" with no reason is not
 // representable). A reason wins over an older sample: after a failed listing the last numbers are not passed off as now.
 function outsideOf(s) {
@@ -44,8 +51,8 @@ function outsideOf(s) {
 /**
  * { now, staleMs, budget, projects: [{ name, runs, beats: { id: ms | null }, share: { reserve, ceiling } | null, pause (its effective pause
  * mode: checkins | queue | all, or null; queue and all hold its queued runs), synced (it has a home.json) }], homes: [{ home, name, polled_at (its receipt's), heartbeat_min (the limit), projects
- * (the synced projects' names), runs (its copies, each with .project), caps }], sync: { fetched_at, fetch_error }, sessions: { sample
- * (agentprocs.mjs agentSessions), why, at } } -> { at, norn, homes, unsynced, outside } (plain JSON-safe data; inputs untouched).
+ * (the synced projects' names), runs (its copies, each with .project), caps ({ project: its caps.json copy }) }], sync: { fetched_at, fetch_error }, sessions: { sample
+ * (agentprocs.mjs agentSessions), why, at }, me: { home, name } (this home, when synced) } -> { at, me, norn, homes, unsynced, outside } (plain JSON-safe data; inputs untouched).
  * This home (DEC-a-747): a running run counts only with a fresh beat (no beat = its created time, as capacityOf). Another home: its
  * runs count by their recorded state, never a heartbeat (sync publishes none); the row's polled_at says how old the numbers are, and
  * stale = that heartbeat older than the limit, or the last fetch failed (an unknown heartbeat - an older Norn there - is not stale).
@@ -70,22 +77,25 @@ function countProject(p, { now, staleMs, total, own }) {
     reserve: p.share?.reserve ?? null, ceiling: p.share?.ceiling ?? null, checkin: by.checkin, chat: by.chat, helpers, models };
 }
 
-export function headcount({ now = Date.now(), staleMs, budget, projects = [], homes = [], sync, sessions } = {}) {
+export function headcount({ now = Date.now(), staleMs, budget, projects = [], homes = [], sync, sessions, me } = {}) {
   const total = zero(), own = new Map(Object.keys(budget ?? {}).filter(k => k.startsWith('max_') && !POOL_KEYS.has(k) && Number.isInteger(budget[k])).map(k => [k.slice(4), 0]));
   const rows = projects.map(p => countProject(p, { now, staleMs, total, own }));
   const sum = k => rows.reduce((a, r) => a + r[k], 0), fetched = { fetched_at: time(sync?.fetched_at), fetch_error: typeof sync?.fetch_error === 'string' && sync.fetch_error ? sync.fetch_error : null };
   const away = homes.map(h => {
-    const running = zero(), per = new Map((h.projects ?? []).map(n => [n, { project: n, running: zero(), queued: 0 }])); let queued = 0;
+    const caps = obj(h.caps) ? h.caps : {}, row = n => ({ project: n, running: zero(), queued: 0, max: maxOf(caps[n]), runs: [] });
+    const running = zero(), per = new Map((h.projects ?? []).map(n => [n, row(n)])); let queued = 0;
     for (const r of h.runs ?? []) {
       const k = kindOf(r.data); if (!queues(k) || (r.state !== 'running' && r.state !== 'queued')) continue;
-      const name = r.project ?? null; if (!per.has(name)) per.set(name, { project: name, running: zero(), queued: 0 });
-      if (r.state === 'queued') { queued++; per.get(name).queued++; } else { running[k]++; per.get(name).running[k]++; }
+      const name = r.project ?? null; if (!per.has(name)) per.set(name, row(name));
+      const p = per.get(name); p.runs.push(laneOf(r));
+      if (r.state === 'queued') { queued++; p.queued++; } else { running[k]++; p.running[k]++; }
     }
+    for (const p of per.values()) p.runs.sort(atWork);
     const polled = time(h.polled_at), late = polled !== null && Number.isFinite(h.heartbeat_min) && now - Date.parse(polled) > h.heartbeat_min * 60e3;
     return { home: h.home, name: h.name ?? null, running, queued, by_project: [...per.values()].sort((a, b) => String(a.project).localeCompare(String(b.project))),
-      polled_at: polled, ...fetched, stale: late || fetched.fetch_error !== null, caps: capsOf(h.caps) };
+      polled_at: polled, ...fetched, stale: late || fetched.fetch_error !== null, caps: capsOf(newest(h.caps)) };
   });
-  return { at: new Date(now).toISOString(),
+  return { at: new Date(now).toISOString(), me: me?.home ? { home: me.home, name: me.name ?? null } : null,
     norn: { workers: { n: total.workers, cap: cap(budget?.max_claude_workers) }, merge: { n: total.merge, cap: mergeWorkers(budget) }, codex: { n: total.codex, cap: cap(budget?.max_codex) },
       own: [...own].sort(([a], [b]) => a.localeCompare(b)).map(([name, n]) => ({ name, n, cap: cap(budget?.[capKey(name)]) })), queued: sum('queued'), held: sum('held'), projects: rows },
     homes: away, unsynced: projects.filter(p => !p.synced).map(p => p.name), outside: outsideOf(sessions) };
