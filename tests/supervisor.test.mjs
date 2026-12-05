@@ -169,7 +169,7 @@ process.exit(0);`;
 // The kid starts a detached grandchild, writes its pid to the file named by its argument, and lives on; both live KID_LIFE_MS by themselves
 const KID_LIFE_MS = 120000;
 const KID = `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(()=>{},${KID_LIFE_MS})'], { detached: true, stdio: 'ignore' }); require('fs').writeFileSync(process.argv[1], String(c.pid)); setTimeout(()=>{},${KID_LIFE_MS});`;
-const pidIn = f => { try { return Number(fs.readFileSync(f, 'utf8')) || 0; } catch { return 0; } };
+const pidIn = f => { try { return Number(fs.readFileSync(f, 'utf8')) || 0; } catch { return 0; /* not written yet: 0 = no pid, the caller waits or asserts on it */ } };
 // RM-a-116 (RUN-a-2741: ENOENT g.pid at a 1.5 s timeout): the timeout must fire after the kid has started the grandchild it tests, and a
 // node start is 0.1 s on one machine and seconds on a loaded one. So the same kid is started once unbounded, its start (the pid file
 // written) waited on while it lives, and the bounded call's timeout is 3x that start, never under 1.5 s. The bound itself (the call gives
@@ -391,7 +391,7 @@ test('a slow start-time probe: the supervisor beats before its probe ends - no l
   try { id = d.run('mode: done\n'); } finally { if (prev === undefined) delete process.env.META_TEST_PROBE_DELAY_MS; else process.env.META_TEST_PROBE_DELAY_MS = prev; }
   // the launcher writes the hb once with the supervisor's pid; every other write is the supervisor's own beat. A beat with no
   // supervisor_started came before the probe ended (a probe run sync before the first beat made every beat carry it)
-  const early = new Set(), hb = () => { try { return JSON.parse(fs.readFileSync(hbPath(d.state, id), 'utf8')); } catch { return null; } };
+  const early = new Set(), hb = () => { try { return JSON.parse(fs.readFileSync(hbPath(d.state, id), 'utf8')); } catch { return null; /* no hb (removed at the end) or a torn read: the next poll looks again */ } };
   await runWait(d.state, id, () => { const h = hb(); if (h?.supervisor_pid && h.supervisor_started === undefined) early.add(h.ts); return early.size >= 2; }, `${id}: a supervisor beat before its probe ended`);
   // the staleMs is under test: below the probe's 4.5 s, so a probe that stopped the beats would go stale
   const swept = [];
