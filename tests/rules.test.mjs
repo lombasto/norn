@@ -283,3 +283,22 @@ test('H4a: a row naming a project hook rule (PH-) reads enforced while its file 
   v = at();
   assert.deepEqual([v.r.state, v.r.register.ids, v.gone], ['prose', [{ id: 'PH-no-stash', on: false, gone: false }], []]);
 });
+
+test('H5 the breaks join: a hook rule\'s refusals in 30 days are its breaks (watch: would) with the last run; Docs > Rules counts it broken; a prose rule is not measured; a hard stop is marked', () => {
+  const row = { id: 'D-stash', source: 'AGENTS.md', text: 'Never use git stash in a run.', class: 'mechanical', guarantor: { kind: 'hook', ids: ['PH-no-stash'] } };
+  const f = withRegister([row], '- Never use git stash in a run.\n\n## Hard stops\n\n- Never delete the owner\'s state folder.\n');
+  const now = Date.now(), at = d => new Date(now - d * 864e5).toISOString();
+  w(path.join(f.state, 'scope', 'refusals.jsonl'), [{ at: at(1), run: 'RUN-b-2', rule: 'PH-no-stash', why: 'no git stash' }, { at: at(3), run: 'RUN-b-1', rule: 'PH-no-stash', why: 'no git stash' },
+    { at: at(2), run: 'RUN-b-3', rule: 'PH-no-stash', why: 'no git stash', watch: true }, { at: at(45), run: 'RUN-b-0', rule: 'PH-no-stash', why: 'old' }].map(x => JSON.stringify(x)).join('\n') + '\n');
+  const v = view(f), r = v.rules.rules.find(x => x.id === 'D-stash');
+  assert.deepEqual([r.breaks, r.would, r.last, r.broke], [2, 1, { run: 'RUN-b-2', at: at(1) }, ['RUN-b-2', 'RUN-b-1']]);
+  const prose = v.rules.rules.find(x => /trailers/.test(x.text));
+  assert.ok(!('breaks' in prose), 'a rule with no guarantor that leaves a record: not measured');
+  assert.equal(v.rules.rules.find(x => /state folder/.test(x.text)).hard, true, 'a rule under a Hard stops heading');
+  assert.ok(!v.rules.rules.find(x => /git stash/.test(x.text)).hard);
+  const P = rulesPart(v);
+  assert.equal(P.counts.broken, 1, 'counts.broken is measured now');
+  assert.equal(P.rules[0].id, 'D-stash', 'broken first');
+  assert.equal(P.rules[0].breaks, 2);
+  assert.ok(typeof v.rules.folders === 'object');
+});
