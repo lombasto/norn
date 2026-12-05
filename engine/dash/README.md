@@ -21,9 +21,12 @@ refreshes the strip only, a record refetches the open page only when the page re
 
 `/api/strip` also carries `headcount`, the one count of the agents at work (`engine/lib/headcount.mjs`, pure; the server reads what
 it counts over, `headcountOf`): `norn` = this home over every registered project, whatever the page shows (workers / merge / Codex
-n of cap, own-account executors, queued, held, one row per project with its pause mode or `null`), `homes` = each other home from its read-only run copy with
-its heartbeat (`polled_at`), the last fetch, `stale` (heartbeat older than `policy.sync.heartbeat_min`, or the fetch failed) and its
-published caps, `unsynced` = the projects with no `home.json`, `outside` = the sessions Norn did not start, as
+n of cap, own-account executors, queued, held, one row per project with its pause mode or `null`), `me` = this home's id and name (`null`
+when nothing is synced), `homes` = each other home from its read-only run copy with
+its heartbeat (`polled_at`), the last fetch, `stale` (heartbeat older than `policy.sync.heartbeat_min`, or the fetch failed), its
+machine caps (the newest of its published `caps.json`) and `by_project`: per synced project its running and queued counts, its `max`
+(that project's published ceiling, else that home's machine cap; `null` when it published no caps for it) and `runs`, its lanes at work
+(lane, stage, state, start; running first), `unsynced` = the projects with no `home.json`, `outside` = the sessions Norn did not start, as
 `{ claude, codex, at }` or `{ unknown: '<why>', at }` (never a bare `null`). A number that is not known is `null` with its reason.
 It is the header's one source: the old `pool` and `running.share` fields are gone (header-agents S6).
 
@@ -45,8 +48,14 @@ unless `META_TAILSCALE` names a fake.
   (`Total`: workers in use of the machine cap with a slot meter, merge, Codex, queue, every project), the combobox row that is the
   project picker (the picked project's mark - running, idle or paused - its workers as n/max with one cell per slot, also `0/8`: its
   own max, else the machine cap, with neither the bare count; the same on every row of the open list; `max` at its ceiling, merge, Codex, queue; or
-  `Total` = all projects) and home b as a chip on its top edge (the first other home by id); open, one row per project in the
-  picker's order, Total, one row per other home and what they cover, a foot line (`3 queued are held: hemline is paused · outside
+  `Total` = all projects). Beside them, when another home is synced, the synced sessions (`syncedArea`, header-agents S8): a sync mark
+  and `Synced sessions` (with the count), then a line for each of the two first homes - running first (the busiest first), then stale,
+  then idle - with its mark, name, the n/max of its busiest project (that project's max there, else that home's machine cap; the bare
+  count when it published no caps), the project and its lane at work (`idle` when none), the age of its numbers (amber with a `stale` tag
+  when stale); the other homes are `+n more`, amber with `n stale` when a hidden one is stale. Then the totals line is named after this
+  home instead of `Total`. Below 1280 px the area folds to the sign and the count; on a phone it leaves the closed box. Open, one row
+  per project in the picker's order, Total, the synced sessions (every other home, a row each with a row per synced project under it:
+  its n/max and its lanes at work, and what they cover), a foot line (`3 queued are held: hemline is paused · outside
   Norn: Claude 2, Codex 0 at 18:07`, or why the outside sessions are not known), `+ Add a project`, `Capacity settings`. Each
   project row's tooltip gives its split by kind and why its queue waits (held by a pause, at its max, the pool full, a reserve kept
   for another project; `widgets.mjs` `waitWhy`), Total's the whole computer with the own-account executors by name and cap; on a
