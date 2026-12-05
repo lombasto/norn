@@ -522,12 +522,18 @@ export const lockSleeps = { dash: false, n: 0 };
 // the host is ours and that pid runs no more (a dashboard restart left home.lock: every publish stalled 2 min on the age rule). A running
 // pid - even a reused one - waits for staleMs as before, so a live holder's lock is never broken early; another host / no pid: age only.
 const lockStart = Math.round(Date.now() - process.uptime() * 1000);
+// CI-47541145262: os.hostname() is a Winsock call on Windows (28 ms the first time, 0.3 ms after, 60x a kill(pid, 0)) and a lock wait
+// asked it twice per 25 ms retry: on a loaded windows-latest runner one call stalled the dashboard's loop 221 ms under a held records lock
+// (dash-write-async S7). Read once per process, at the first lock, so a CLI that takes none never pays it
+let hostOnce = null;
+const lockHost = () => (hostOnce ??= os.hostname());
 /** the lock record of this process (records locks; tick.lock adds its reason) */
-export const lockRecord = (extra = {}) => JSON.stringify({ pid: process.pid, ts: new Date().toISOString(), host: os.hostname(), start: lockStart, ...extra });
-/** the one dead-holder rule of every lock (records locks, tick.lock, the dash): the record's pid when its host is ours and that pid runs no more, else null */
+export const lockRecord = (extra = {}) => JSON.stringify({ pid: process.pid, ts: new Date().toISOString(), host: lockHost(), start: lockStart, ...extra });
+/** the one dead-holder rule of every lock (records locks, tick.lock, the dash): the record's pid when its host is ours and that pid runs no more, else null.
+ * Its one sync step per retry is kill(pid, 0): Node has no async form, and a probe process would cost far more (CI-47546298095: < 3 ms a 500 ms wait under load) */
 export const deadHolder = text => {
   let r; try { r = JSON.parse(text); } catch { return null; }   // being written / removed / not a record
-  return r?.host === os.hostname() && Number.isInteger(r.pid) && r.pid > 0 && !running(r.pid) ? r.pid : null;
+  return r?.host === lockHost() && Number.isInteger(r.pid) && r.pid > 0 && !running(r.pid) ? r.pid : null;
 };
 const lockBreakable = (text, staleMs) => {
   if (deadHolder(text) !== null) return true;
