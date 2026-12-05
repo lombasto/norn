@@ -218,7 +218,8 @@ test('W2: a ring through a ruled wait - the first run in fill order is released 
   assert.match(terms(b.run).join(), /land-first: waits up to 45 min for DLV-1 of lane alpha/, 'beta still waits for alpha: the order points one way');
   assert.deepEqual(Object.keys(readCollideHolds(f.state)), [b.run]);
   // undo: the ruled wait is back, and the walk does not release it again - the ring now goes through beta's run
-  const n = acts().indexOf(acts().find(x => x.action === 'ring')) + 1, u = f.norn('collide', 'undo', col, '--action', String(n), '--as', 'checkin', '--why', 'alpha must wait');
+  // findIndex on one read: actionsOf builds fresh objects per call, so an indexOf across two reads is -1 (`--action 0`)
+  const n = acts().findIndex(x => x.action === 'ring') + 1, u = f.norn('collide', 'undo', col, '--action', String(n), '--as', 'checkin', '--why', 'alpha must wait');
   assert.equal(u.status, 0, u.stdout + u.stderr);
   assert.match(u.stdout, new RegExp(`the ring release of ${a.run} is undone`));
   assert.deepEqual(fillQueue(f.state), []);
