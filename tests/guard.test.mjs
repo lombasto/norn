@@ -11,6 +11,7 @@ import { record, readEvents, recordsFile, fold } from '../engine/lib/records.mjs
 import { transcriptTrace, toolKey } from '../engine/lib/standing.mjs';
 import { contextSources, fileReads, guardScan, guardWatch, guardProbe, guardChips, GUARD_DEFAULTS } from '../engine/lib/guard.mjs';
 import { notify } from '../engine/lib/notify.mjs';
+import { loadMail } from '../engine/lib/mail.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { renderDigest } from '../engine/lib/views.mjs';
 import { main } from '../engine/bin/norn.mjs';
@@ -36,7 +37,7 @@ function runFile(pdir, sid, { n, ctx0 = 20000, grow = 500, tool = READ, result =
 
 test('trace + sources: each turn\'s context growth split into tool output by tool (test runners apart), the model\'s text and injected text; the share of cache reads each causes', () => {
   assert.equal(toolKey('Bash', { command: 'cd x && uv run --no-sync pytest tests/a.py -q' }), 'test runner');
-  assert.equal(toolKey('Bash', { command: 'git status' }), 'Bash');
+  assert.equal(toolKey('Bash', { command: 'git status' }), 'git');
   assert.equal(toolKey('mcp__norn__norn_status', {}), 'MCP');
   const dir = mkTmp('meta-guard-src-');
   const f = w(path.join(dir, 's.jsonl'), [
@@ -159,6 +160,32 @@ test('alarms are GRD records: raised once per run + class, a probe fact wakes th
   assert.equal(guardChips(st).has(ids.over), false);
   const j = JSON.parse(cli(['guard', '--json', '--state', st]).out);
   assert.ok(Array.isArray(j.open) && j.open.length === 2);
+});
+
+// usage-context S2: the tool-spam alarm reaches the run itself - one mail with the rule of its top class, the check-in still rules the GRD
+test('a new tool-spam alarm mails its run once, never twice for one GRD', () => {
+  const { st, pdir, ids, o } = fixture(), p = { name: 'x', policy: {} };
+  const SED = { name: 'Bash', input: { command: "sed -n '1,400p' src/big.rs" } };
+  runFile(pdir, 'sedspam', { n: 42, ctx0: 5000, grow: 2500, tool: SED, result: 10000 });
+  const sed = record(st, { kind: 'run', ev: 'start', by: 'launcher', data: { executor: 'claude', kind: 'worker', lane: 'reads', stage: 'S1', agent: 'kestrel-implementer', effort: 'high', session_id: 'sedspam' } }, { now: () => new Date('2026-11-13T09:59:00Z'), run: null }).id;
+  const mails = () => Object.values(loadMail(st)), to = run => mails().filter(m => m.data.to === run);
+  const a = guardWatch(st, p, o), spam = a.raised.find(x => x.run === ids.spam), reads = a.raised.find(x => x.run === sed);
+  assert.equal(spam.cls, 'tool-spam'); assert.equal(reads.cls, 'tool-spam');
+  assert.equal(to(ids.spam).length, 1); assert.equal(to(sed).length, 1);
+  assert.equal(mails().length, 2, 'the runaway and over-handoff alarms mail nobody: the check-in rules those');
+  const [ms, mr] = [to(ids.spam)[0], to(sed)[0]];
+  assert.match(ms.data.subject, new RegExp(`^${spam.id} tool-spam: test runner output`));
+  assert.match(ms.data.body, /log to a file[^\n]*tail[^\n]*failures/i, 'build / test: log to a file, print the tail or the failures');
+  assert.match(mr.data.subject, new RegExp(`^${reads.id} tool-spam: file read output`));
+  assert.match(mr.data.body, /by line range \(the Read tool's offset \/ limit, or a sed line range\)/); assert.match(mr.data.body, /never a whole file you already read/);
+  assert.equal(ms.data.from, 'role:tick'); assert.equal(spam.mail, ms.id);
+  assert.equal(guardWatch(st, p, o).raised.length, 0);
+  assert.equal(guardWatch(st, p, o).raised.length, 0);
+  assert.equal(to(ids.spam).length, 1, 'never twice for one GRD'); assert.equal(to(sed).length, 1);
+  assert.equal(fold(readEvents(recordsFile(st, 'guard'))).items[spam.id].state, 'open', 'the check-in still rules the GRD');
+  // policy guard.mail_tool_spam off: the alarm, no mail
+  const f = fixture(), q = guardWatch(f.st, { name: 'x', policy: { guard: { mail_tool_spam: false } } }, f.o);
+  assert.ok(q.raised.some(x => x.cls === 'tool-spam')); assert.equal(Object.values(loadMail(f.st)).length, 0);
 });
 
 test('notice class "usage": batched into the FYI digest by default (off for the phone), pushed only with policy guard.push', async () => {
