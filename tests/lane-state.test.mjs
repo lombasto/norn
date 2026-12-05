@@ -263,10 +263,11 @@ export const SCENARIOS = [
   ['43 another home\'s lane known only by its branch on main', b => { b.awayLane('x', 'a');
     b.git(-1, {}, { branches: [{ name: 'norn/a/x', local: null, remote: { sha: 'abc1234', last: NOW - 30 * H }, ahead: 0, behind: 3, merged: true, how: 'ancestor' }] }); },
     row('away', 'At home a: its branch norn/a/x is on main', 'home a', null, null, 'old'), 'a/x'],
-  // F16 (rate-override): the check-in reviewed the stopped run (git: its commits on main), then parked the lane - the park stands
+  // F16 (rate-override): the check-in reviewed the stopped run (git: its commits on main), then parked the lane - the park stands; its
+  // work landed, so Norn has it and it asks no one (LANE-TRUTH, Q-b-122 b)
   ['44 a lane parked after its stopped run was reviewed', b => { b.lane('x'); const r1 = b.run('x', 'stopped', { why: 'prerequisite missing', h: -2 });
     b.git(-1, { [r1]: { own: 164, on_main: 'yes', how: 'on main', took: null, reachable: true } }); b.review(r1, ['DEC-1'], -0.2); b.park('x', 'waits for lane-words S1 on main', { h: -0.1, by: 'checkin' }); b.stages('x', []); },
-    row('parked', 'Parked by the check-in, indefinitely: waits for lane-words S1 on main', 'the check-in', 'RUN-1', 'S1', 'parked', [['work', 'RUN-1', 'landed on main (stopped; DEC-1)']])],
+    row('parked', 'Parked by the check-in, indefinitely: waits for lane-words S1 on main; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['work', 'RUN-1', 'landed on main (stopped; DEC-1)']])],
   // F17 (speed-inbox): parked by the check-in with no run, before and after the idle rule's hour
   ['45a a parked lane with no run, 2 h after it was made', b => { b.lane('x', { h: -2 }); b.park('x', 'waits for dash-speed S13', { h: -1.9, by: 'checkin' }); b.stages('x', ['S13'], 'RM-b-82'); },
     row('parked', 'Parked by the check-in, indefinitely: waits for dash-speed S13', 'the check-in', null, null, 'parked')],
@@ -330,8 +331,9 @@ export const SCENARIOS = [
     row('idle', `Idle: RUN-1 stopped by the controller: superseded by RUN-2 (S2); ${NO_GIT}`, 'Norn (the next scan)', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', NO_GIT]])],
   ['50b withdrawn for good before it did anything: no commit, a clean worktree, both read after its end', b => { const r1 = kill1(b, () => ({ kind: 'withdrawn' }), { why: 'the item is cut' }); scan(b, { [r1]: [0, 'none'] }); },
     row('finished', `Finished: RUN-1 stopped by the controller: withdrawn for good - the item is cut; ${NOTHING}`, 'you', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', NOTHING]], ['archive'])],
-  ['50c discarded by a ruling, 2 commits off main: the commits still ask', b => { const r1 = kill1(b, () => ({ kind: 'discarded', ruling: 'DEC-b-12' })); scan(b, { [r1]: [2, 'no'] }); },
-    row('off-main', `RUN-1 stopped by the controller: discarded by DEC-b-12; ${OFF}`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', OFF]], ['open-pr'])],
+  // Q-b-126 (a): the discard's ruling is the drop ruling for the run's commits off main - nothing asks to open a PR or drop them
+  ['50c discarded by a ruling, 2 commits off main: the ruling drops them', b => { const r1 = kill1(b, () => ({ kind: 'discarded', ruling: 'DEC-b-12' })); scan(b, { [r1]: [2, 'no'] }); },
+    row('finished', 'Finished: dropped - discarded by DEC-b-12 (2 commits off main)', 'you', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'dropped - discarded by DEC-b-12 (2 commits off main)']], ['archive'])],
   // paused until a run ends: Norn says it and who clears it, and says so once that run ended - it resumes nothing by itself (the brief's ruling)
   ['51a paused until an audit on another lane ends: the audit still runs', b => kill1(b, () => ({ kind: 'paused', run: other(b, 'audit') }), { why: 'the audit goes first' }),
     row('paused', `RUN-1 stopped by the controller: paused until RUN-2 (audit) ends - the audit goes first; ${NO_GIT}`, 'RUN-2', 'RUN-1', 'S1', 'waiting', [['work', 'RUN-1', NO_GIT]])],
@@ -366,9 +368,12 @@ export const SCENARIOS = [
     row('waits-you', 'Waits for you: approve PR #12 (RUN-1, S1)', 'you', 'RUN-1', 'S1', 'needs', [['delivery', 'RUN-1', 'PR #12 open, awaits your approval']])],
   ['58 no run for 5 h in a project whose lanes idle after 4', b => { b.policy({ idle_lanes: { hours: 4 } }); b.lane('x', { h: -5.5 }); },
     row('new', 'Idle: no run for 5 h - start it, park it or archive it', 'the controller', null, null, 'old')],
-  // the pin rows: right today by CHECK-C3's probes, held from here (section 2, instances 12, 18 and 11)
+  // the pin rows: right today by CHECK-C3's probes, held from here (section 2, instances 12, 18 and 11). 59: a done lane that made no
+  // commit ages out after the policy's archive days, as before S3a (Q-b-128 a; inbox-pictures, ask-options)
   ['59 a DONE run with no commit, read by the scan after its end', b => { const r1 = done1(b); b.git(-5, { [r1]: { own: 0, on_main: 'none', how: null, took: null, reachable: true } }); b.stages('x', []); },
-    row('finished', 'Finished: S1 done (RUN-1), no commit', 'you', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'no commit']], ['archive'])],
+    row('finished', 'Finished: S1 done (RUN-1), no commit', 'Norn', 'RUN-1', 'S1', 'today', [['work', 'RUN-1', 'no commit'], IN7], ['archive'])],
+  ['59b the same 8 days after its end', b => { b.lane('x', { h: -200 }); const r1 = b.run('x', 'done', { h: -194 }); b.git(-5, { [r1]: { own: 0, on_main: 'none', how: null, took: null, reachable: true } }); b.stages('x', []); },
+    row('finished', 'Finished: S1 done (RUN-1), no commit', 'Norn', 'RUN-1', 'S1', 'old', [['work', 'RUN-1', 'no commit'], ARCHIVES], ['archive'])],
   ['60a a run the sweep recorded lost 20 min ago', b => { b.lane('x'); const r1 = b.run('x', null, { h: -1 }); b.lost(r1, 'heartbeat 201 s old', -1 / 3, 'stale'); },
     row('failed', `RUN-1 lost: heartbeat 201 s old; nothing queued: the controller decides`, 'the controller', 'RUN-1', 'S1', 'stopped', [['work', 'RUN-1', NO_GIT]])],
   ['60b the same 30 h ago', b => { b.lane('x', { h: -40 }); const r1 = b.run('x', null, { h: -31 }); b.lost(r1, 'heartbeat 201 s old', -30, 'stale'); },
@@ -376,6 +381,13 @@ export const SCENARIOS = [
   ['61 S1 landed, S2 stopped with no commit, not reviewed', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 5); b.merged(d, 5); const r2 = b.run('x', 'stopped', { stage: 'S2', why: 'tests red', h: -2 });
     b.git(-1, { [r2]: { own: 0, on_main: 'none', how: null, took: null, reachable: true } }); b.stages('x', []); },
     row('stopped', "RUN-2 stopped: tests red; it made no commit; waits for the controller's ruling", 'the controller', 'RUN-2', 'S2', 'stopped', [['work', 'RUN-2', "it made no commit; waits for the controller's ruling"], ['before', 'RUN-1', 'done, landed as PR #5']])],
+  // ---- S7 (DEC-b-328, the owner's answers of 5 December). LANE-TRUTH (Q-b-122 b, lane-truth rm29): a lane the check-in or the controller
+  // parked after its PR merged moves to Norn and asks nothing (only those two may park: records.mjs refuses the owner's role); its PR
+  // still open, the park is its parker's to lift (7a)
+  ['62a parked by the check-in after its PR merged', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 29); b.merged(d, 29, -1); b.park('x', 'r2 brief ready', { h: -0.5, by: 'checkin' }); b.stages('x', []); },
+    row('parked', 'Parked by the check-in, indefinitely: r2 brief ready; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'landed as PR #29']])],
+  ['62b the same parked by the controller', b => { const r1 = done1(b); const d = b.dlv('x', r1); b.pr(d, 29); b.merged(d, 29, -1); b.park('x', 'r2 brief ready', { h: -0.5 }); b.stages('x', []); },
+    row('parked', 'Parked by the controller, indefinitely: r2 brief ready; its work is on main', 'Norn', 'RUN-1', 'S1', 'parked', [['delivery', 'RUN-1', 'landed as PR #29']])],
 ];
 
 // the plan's "never" column, as far as the reason, the facts and the acts can show it (the page's row joins in S2b)
@@ -388,9 +400,9 @@ const NEVER = { 1: [/stopped at/, /3 of 3/, /^(?!.*RUN-1).*(merged|PR #414)/], 2
   '26a': [/\blost\b/, /no heartbeat/, /stopped/i], '26b': [/\blost\b/, /no heartbeat/, /stopped/i], '26c': [/\blost\b/, /no heartbeat/], 27: [/crash/, /\blost\b/, /ended without a result/, /failed/], 28: [/RUN-5/], 32: [/#null/], 33: [/no pull request/, /open-pr/],
   34: [/RUN-1.*landed/], 36: [/next tick/], '37a': [/no run of it known here/], '37b': [/no run of it known here/], '38a': [/no stage/, /\(stage/], '38b': [/no stage/], 39: [/No run yet/, /^then /],
   43: [/no run of it known here/, /At another home/], 44: [/Finished/, /archive/], '45a': [/Idle: no run/, /park it/, /Awaiting queue assignment/], '45b': [/Idle: no run/, /park it/, /Awaiting queue assignment/],
-  '50a': STOP_NEVER, '50b': [...STOP_NEVER, /waits for/], '50c': STOP_NEVER, '51a': [...STOP_NEVER, /the controller decides/], '51b': STOP_NEVER, '52a': STOP_NEVER, '52b': STOP_NEVER, '53a': [/killed/, /paused|blocked|superseded|withdrawn|discarded/],
+  '50a': STOP_NEVER, '50b': [...STOP_NEVER, /waits for/], '50c': [...STOP_NEVER, /open a pull request/, /open-pr/], '51a': [...STOP_NEVER, /the controller decides/], '51b': STOP_NEVER, '52a': STOP_NEVER, '52b': STOP_NEVER, '53a': [/killed/, /paused|blocked|superseded|withdrawn|discarded/],
   '53b': [/for good/], 54: STOP_NEVER, '55a': [...STOP_NEVER, /review/, /uncommitted/], '55b': [...STOP_NEVER, /review/, /dirty/],
-  57: [/Norn resumes/, /not read/], 58: [/No run yet/, /Awaiting/], 59: [/landed/], '60a': [/crash/, /^(?!.*heartbeat 201).*lost/], '60b': [/crash/], 61: [/Finished/, /landed as PR #5;/] };
+  57: [/Norn resumes/, /not read/], 58: [/No run yet/, /Awaiting/], 59: [/landed/], '59b': [/landed/], '62a': [/Norn resumes/, /moves it/], '62b': [/Norn resumes/, /moves it/], '60a': [/crash/, /^(?!.*heartbeat 201).*lost/], '60b': [/crash/], 61: [/Finished/, /landed as PR #5;/] };
 function checkRow(st, want, name) {
   assert.deepEqual({ ...Object.fromEntries(Object.keys(want).map(k => [k, st[k]])), facts: st.facts.map(({ key, run, words }) => ({ key, run, words })) }, want);
   for (const f of st.facts) {
@@ -571,18 +583,18 @@ test('lane claim: a claim is released as landed exactly where the state is idle 
 // the files the server reads (laneWorld) - says the controller or its check-in moves the lane next, and never while it is idle (its
 // work is on main and it waits for a next stage: nothing to rule on, no park to lift)
 // The scenarios that ask, written out and each read against PLAN 2.4's "who moves it next": a run that stopped, failed or left work
-// off main (the controller rules), a lane parked by the controller or the check-in (its parker lifts it; 44, 45: parked after its
-// work landed), a ruling the check-in applies (16), a hold or a pause the controller set (23, 26b, 26c). Never asked: a lane that runs,
-// is queued or lands by itself, one that waits for you (a question, your Archive), dropped work (19, 33: Finished), another home's
+// off main (the controller rules), a lane parked by the controller or the check-in (its parker lifts it; 45) - not once its work
+// landed (44, 62a: Norn has it, LANE-TRUTH), a ruling the check-in applies (16), a hold or a pause the controller set (23, 26b, 26c). Never asked: a lane that runs,
+// is queued or lands by itself, one that waits for you (a question, your Archive), dropped work (19, 33, 50c: Finished), another home's
 // lane. The states are read over the fixture's files at its own clock, as the server reads a state dir: the heartbeats are files (S6),
 // so a running run reads running there too. S6: a run the sweep recorded lost (60a, 60b) and a stop with no commit (61) ask
 const ASKS = ['5 off-main, the controller: unreviewed run', '6a stopped, the controller: unreviewed run', '7a parked, the controller: parked lane + unreviewed run', '7b parked, the controller: parked lane + unreviewed run',
   '9 off-main, the controller: unreviewed run', '16 applying, the check-in: parked lane + unreviewed run',
   '18 off-main, the controller: unreviewed run', '21 off-main, the controller: unreviewed run', '23 landing, the controller: unreviewed run', '26b paused, the controller: unreviewed run', '26c paused, the controller: unreviewed run',
-  '27 blocked, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '44 parked, the check-in: parked lane', '45a parked, the check-in: parked lane', '45b parked, the check-in: parked lane',
+  '27 blocked, the controller: unreviewed run', '40 stopped, the controller: unreviewed run', '45a parked, the check-in: parked lane', '45b parked, the check-in: parked lane',
   '48a stopped, the controller: unreviewed run', '48d parked, the controller: parked lane + unreviewed run', '49 stopped, the controller: unreviewed run',
   // S4b: a stop that waits on a run (51a, 55) or is closed with nothing lost (50b) asks nothing; one whose condition came about, whose commits are off main or that has no intent does
-  '50c off-main, the controller: unreviewed run', '51b stopped, the controller: unreviewed run', '52a blocked, the controller: unreviewed run', '52b stopped, the controller: unreviewed run', '53a failed, the controller: unreviewed run',
+  '51b stopped, the controller: unreviewed run', '52a blocked, the controller: unreviewed run', '52b stopped, the controller: unreviewed run', '53a failed, the controller: unreviewed run',
   '54 stopped, the controller: unreviewed run', '60a failed, the controller: unreviewed run', '60b failed, the controller: unreviewed run', '61 stopped, the controller: unreviewed run'];
 test('lane to-do: the controller\'s to-do names a lane\'s parked record and unreviewed runs exactly when its state says the controller or the check-in moves it next, an idle lane never (check 4)', () => {
   const MINE = ['the controller', 'the check-in'], seen = { asks: 0, quiet: 0, idle: 0 }, asked = [];
