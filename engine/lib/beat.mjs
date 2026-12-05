@@ -15,8 +15,7 @@ import { pauseFiles, readPause, stopsTick } from './pausemode.mjs';
 import { tickLog } from './tick.mjs';
 
 export const beatFile = state => path.join(state, 'beat.json');
-// no beat.json yet (the first beat) or a torn one: an empty record, so this beat reads main as moved and writes a whole file
-export const readBeat = state => { try { return JSON.parse(fs.readFileSync(beatFile(state), 'utf8')); } catch { return {}; } };
+export const readBeat = state => { try { return JSON.parse(fs.readFileSync(beatFile(state), 'utf8')); } catch { return {}; /* no beat.json yet (the first beat) or a torn one: this beat reads main as moved and writes a whole file */ } };
 const writeBeat = (state, b) => { const f = beatFile(state), tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(b)); fs.renameSync(tmp, f); };
 const short = s => (s ? s.slice(0, 9) : '-');
 // the beat's own git: stdout, or null when git failed (offline, no origin) - a failed probe is a quiet beat, the tick still runs
