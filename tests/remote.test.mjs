@@ -217,7 +217,7 @@ test('remote off = today\'s behaviour bit for bit (no dash.remote vs enabled: fa
     for (const k of ['remote host', 'remote host /', 'remote host + port', 'evil host']) assert.deepEqual(st[k], [403, JSON.stringify({ error: 'Use the 127.0.0.1 dashboard address' }), false], k);
     assert.equal(st['local + proxy headers'][0], 200, 'today ignores proxy / identity headers on the local address');
     assert.deepEqual(st['local + evil origin'], [403, JSON.stringify({ error: 'Cross-origin request refused' }), false]);
-    assert.deepEqual(st['GET /api/remote'], [404, JSON.stringify({ error: 'Not found' }), false]);
+    assert.deepEqual(st['GET /api/remote'], [200, JSON.stringify({ on: false, reach: null }), false], 'remote-header S1: it answers off too (no sample in a test without a fake tailscale)');
     assert.deepEqual(st['POST /api/remote/pair'], [404, JSON.stringify({ error: 'Not found' }), false]);
     assert.deepEqual(st['POST /api/remote/claim, no token'], [403, JSON.stringify({ error: 'Use the 127.0.0.1 dashboard address' }), false]);
     assert.deepEqual(st['POST /api/remote/claim local'], [404, JSON.stringify({ error: 'Not found' }), false]);
@@ -254,6 +254,66 @@ test('ntfy notices carry a "view" link to the remote URL when remote is on; off 
   await notify({ title: 'T', body: 'B', cls: 'ask', file: png, machine: { notify: n, dash: { port: 1, bind: '127.0.0.1', remote: REMOTE } }, state: s, transport: t });
   const q = new URL(got[3]).searchParams;
   assert.equal(q.get('click'), `https://${HOST}/`); assert.equal(q.get('actions'), `view, Open Norn, https://${HOST}/`);
+});
+
+// ---------- remote-header S1: the reach sample (PLAN section 1) - a FAKE tailscale that logs its calls, no network: the probe is injected ----------
+function fakeTs({ serve = null, sleepMs = 0 } = {}) {
+  const t = mkTmp('meta-reach-'), log = path.join(t, 'ts.log'), fake = path.join(t, 'tailscale.mjs');
+  const status = { Version: '1.104.7-t1', BackendState: 'Running', Self: { DNSName: `${HOST}.`, UserID: 7 }, User: { 7: { LoginName: LOGIN } },
+    Peer: { a: { DNSName: 'iphone-15-pro-max.tail1234.ts.net.', HostName: 'localhost', OS: 'iOS', Online: false, LastSeen: new Date(Date.now() - 864e6).toISOString(), UserID: 7 } } };
+  fs.writeFileSync(fake, `import fs from 'node:fs';
+const a = process.argv.slice(2); fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
+await new Promise(r => setTimeout(r, ${sleepMs}));
+if (a[0] === 'status' && a[1] === '--json') { console.log(${JSON.stringify(JSON.stringify(status))}); process.exit(0); }
+if (a[0] === 'serve' && a[1] === 'status' && a[2] === '--json') { console.log(${JSON.stringify(JSON.stringify(serve ?? {}))}); process.exit(0); }
+process.exit(3);\n`);
+  const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
+  return { env: { ...process.env, META_TAILSCALE: fake }, calls };
+}
+const SERVED = { TCP: { 443: { HTTPS: true } }, Web: { [`${HOST}:443`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:8737' } } } } };
+const reachMachine = remote => ({ home: '/h', dash: { port: 8737, bind: '127.0.0.1', ...(remote ? { remote } : {}) } });
+const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out'); await new Promise(r => setTimeout(r, 50)); } };
+
+test('reach sample: 20 strip requests make one sample (two tailscale calls, one probe); the strip carries the state, /api/remote?fresh=1 the chain and devices', async () => {
+  const ts = fakeTs({ serve: SERVED }), probes = [];
+  const f = await fixture({ dash: { machine: reachMachine(REMOTE), env: ts.env, reachProbe: async url => { probes.push(url); return { ok: true, ms: 7 }; } } });
+  try {
+    const first = await Promise.all(Array.from({ length: 20 }, () => f.get('/api/strip?project=kestrel')));
+    assert.ok(first.every(r => r.status === 200 && r.data.reach === null), 'the first answers do not wait: no sample yet');
+    const s = await until(async () => (await f.get('/api/strip?project=kestrel')).data.reach);
+    assert.deepEqual(Object.keys(s).sort(), ['at', 'state', 'tone', 'words']);
+    assert.equal(s.state, 'no-device'); assert.equal(s.tone, 'warn'); assert.equal(s.words, 'Phone access: on, no device paired');
+    for (let i = 0; i < 5; i++) await f.get('/api/strip?project=kestrel');
+    assert.equal(ts.calls().length, 2, 'one sample a minute: status + serve status, no more'); assert.deepEqual(ts.calls().map(c => c.join(' ')).sort(), ['serve status --json', 'status --json']);
+    assert.deepEqual(probes, [`https://${HOST}/`], 'one self-probe');
+    const r = (await f.get('/api/remote?fresh=1')).data;
+    assert.equal(r.on, true); assert.equal(r.reach.state, 'no-device'); assert.equal(ts.calls().length, 2, 'a sample younger than 5 s is reused');
+    assert.ok(r.reach.chain.every(c => c.ok === true)); assert.equal(r.reach.devices[0].name, 'iphone-15-pro-max'); assert.match(r.reach.devices[0].seen, /^last seen 10 d ago$/);
+  } finally { await f.done(); }
+});
+
+test('reach sample: a strip answer never waits for a sample (the fake takes 3 s); /api/remote?fresh=1 does', async () => {
+  const ts = fakeTs({ serve: SERVED, sleepMs: 3000 });
+  const f = await fixture({ dash: { machine: reachMachine(REMOTE), env: ts.env, reachProbe: async () => ({ ok: true, ms: 7 }) } });
+  try {
+    const t = Date.now(), a = await f.get('/api/strip?project=kestrel'), b = await f.get('/api/strip?project=kestrel');
+    assert.equal(a.data.reach, null); assert.equal(b.data.reach, null); assert.ok(Date.now() - t < 2500, `two strips in ${Date.now() - t} ms`);
+    const r = (await f.get('/api/remote?fresh=1')).data;
+    assert.equal(r.reach?.state, 'no-device', 'fresh waits for the sample in flight'); assert.ok(Date.now() - t >= 2500);
+    assert.equal(ts.calls().length, 2, 'the fresh request joined the running sample');
+  } finally { await f.done(); }
+});
+
+test('reach sample: /api/remote while phone access is off - on false, the state off (Serve off) or Norn refuses (Serve on); no tailscale without a fake', async () => {
+  for (const [serve, want] of [[{}, 'off'], [SERVED, 'norn-refuses']]) {
+    const ts = fakeTs({ serve }), f = await fixture({ dash: { machine: reachMachine(null), env: ts.env, reachProbe: async () => assert.fail('no probe while Norn refuses') } });
+    try {
+      const r = (await f.get('/api/remote?fresh=1')).data;
+      assert.equal(r.on, false); assert.equal(r.reach.state, want); assert.equal(r.devices, undefined, 'off: no pairing data');
+    } finally { await f.done(); }
+  }
+  const g = await fixture({ dash: { machine: reachMachine(REMOTE) } });   // the test owner, no META_TAILSCALE: the sampler is off
+  try { assert.deepEqual((await g.get('/api/remote?fresh=1')).data.reach, null); assert.equal((await g.get('/api/strip?project=kestrel')).data.reach, null); } finally { await g.done(); }
 });
 
 // ---------- norn remote setup / off + doctor rows (CLI, sandbox META_ROOT, a fake tailscale) ----------

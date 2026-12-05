@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFile } from 'node:child_process';
 import { which } from './paths.mjs';
 import { updateMachine } from './config.mjs';
 
@@ -139,6 +139,12 @@ export function runTailscale(exe, args, env = process.env) {
   const [cmd, argv] = /\.m?js$/.test(exe) ? [process.execPath, [exe, ...args]] : [exe, args];
   const r = spawnSync(cmd, argv, { encoding: 'utf8', timeout: 30000, windowsHide: true, env });
   return { status: r.status, out: r.stdout ?? '', err: r.stderr ?? (r.error?.message ?? '') };
+}
+/** remote-header S1: the dashboard's runner - execFile, never blocking the event loop (`status --json` took 0.9 s, `serve status --json`
+ *  3.0 s on the owner's PC). -> Promise<{ status, out, err }>, never rejects; o.kids: the dashboard's child set (its close kills them) */
+export function tailscaleA(exe, args, { env = process.env, timeout = 8000, kids } = {}) {
+  const [cmd, argv] = /.m?js$/.test(exe) ? [process.execPath, [exe, ...args]] : [exe, args];
+  return new Promise(res => { const c = execFile(cmd, argv, { encoding: 'utf8', timeout, windowsHide: true, env }, (e, out, err) => { kids?.delete(c); res({ status: e ? (typeof e.code === 'number' ? e.code : 1) : 0, out: out ?? '', err: err || (e?.message ?? '') }); }); kids?.add(c); });
 }
 /** read-only facts: { version, host, login, running } (`tailscale version`, `tailscale status --json`) */
 export function tailscaleFacts(exe, env) {

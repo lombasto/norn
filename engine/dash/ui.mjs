@@ -111,9 +111,9 @@ export async function loadTab(tab, project, get, ctx = {}) {
     return { ...v, ...(have || {}), parts_loading: need && !have };
   }
   if (tab === 'ledger') return get(`/api/ledger?${q}${ctx.ledgerN ? `&count=${ctx.ledgerN}` : ''}`);
-  if (tab === 'settings') {   // C6: /api/remote exists only while dash.remote is on (404 = off)
-    const [d, remote, guard] = await Promise.all([get(`/api/settings?${q}`), get('/api/remote').catch(() => null), guardGet(get, q, all)]);
-    return { ...d, remote: remote?.on === true ? remote : null, guard };
+  if (tab === 'settings') {   // C6: /api/remote answers on or off (remote-header S1); the pane reads `on`
+    const [d, remote, guard] = await Promise.all([get(`/api/settings?${q}`), get('/api/remote'), guardGet(get, q, all)]);
+    return { ...d, remote: remote.on ? remote : null, guard };
   }
   // Spend carries the forecast: /api/plan's forecast per project, beside the usage parts; sub = the open drawer view
   if (tab === 'spend') { const [u, pl] = await Promise.all([get(`/api/usage?${q}`), get(`/api/plan?${q}`).catch(() => null)]); return { ...u, forecasts: Object.fromEntries((pl?.parts || []).map(p => [p.project, p.forecast])), sub: ctx.sub ?? null }; }
