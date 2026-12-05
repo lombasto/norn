@@ -2,6 +2,7 @@
 // with a lane worktree inside its state and one beside it (<old>-side), a second project repo whose lane worktree lies in the install,
 // machine.json / manifest / dash.json / records / a brief / project.json / launchers / a generated agent file naming the old root, Claude
 // Code memory folders and a shell profile. The scheduler is a fake io and the doctor a stub: nothing touches the live machine.
+// reads: engine/lib/relocate.mjs, engine/lib/setup.mjs, engine/lib/sched/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,6 +16,8 @@ import { record } from '../engine/lib/records.mjs';
 
 const fwd = p => p.split(path.sep).join('/');
 const WIN = process.platform === 'win32';
+// a path as this OS's tools render it: Windows writes C:\a\b into packs and .cmd launchers; elsewhere a backslash is no separator
+const nat = p => (WIN ? p.replace(/\//g, '\\') : p);
 const sha = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 const git = (dir, ...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 const write = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); };
@@ -47,14 +50,14 @@ function install() {
   json(`${d.old}/local/dash.json`, { pid: 2 ** 31 - 2, port: 8737, bind: '127.0.0.1', root: d.old, started: '2026-12-01T00:00:00Z' });
   // a generated agent file outside the install and a pack inside it, both rendered with the old root; the manifest records their sha
   const src = `${d.home}/.norn/projects/kestrel/agents/kestrel-a.md`, agent = `${d.cfg}/agents/kestrel-a.md`, pack = `${d.old}/state/kestrel/packs/kestrel-a.codex.md`;
-  write(src, 'read ${norn}/README.md\n'); write(agent, `read ${d.old}/README.md\n`); write(pack, `read ${d.old.replace(/\//g, '\\')}\\README.md\n`);
+  write(src, 'read ${norn}/README.md\n'); write(agent, `read ${d.old}/README.md\n`); write(pack, `read ${nat(`${d.old}/README.md`)}\n`);
   json(`${d.old}/local/install-manifest.json`, { schema: 1, entries: [
     { project: 'kestrel', projects: ['kestrel'], kind: 'agent', source: src, target: agent, sha256: sha(agent), source_sha256: sha(src) },
     { project: 'kestrel', projects: ['kestrel'], kind: 'pack', source: src, target: pack, sha256: sha(pack), source_sha256: sha(src) }] });
   for (const n of ['kestrel', 'beta']) record(`${d.old}/state/${n}`, { kind: 'lane', ev: 'create', by: 'controller', data: { name: n === 'beta' ? 'b1' : 'inner', worktree: n === 'beta' ? d.b1 : d.inner } }, { views: false });
   write(`${d.old}/state/kestrel/briefs/inner.md`, `Your worktree is ${d.inner}. Side work: ${d.side}.\n`);
   write(`${d.home}/.local/bin/norn`, `#!/bin/sh\nexec "${fwd(process.execPath)}" "${d.old}/engine/bin/norn.mjs" "$@"\n`);
-  write(`${d.home}/.local/bin/norn.cmd`, `@"${process.execPath}" "${d.old.replace(/\//g, '\\')}\\engine\\bin\\norn.mjs" %*\r\n`);
+  write(`${d.home}/.local/bin/norn.cmd`, `@"${process.execPath}" "${nat(`${d.old}/engine/bin/norn.mjs`)}" %*\r\n`);
   write(`${d.home}/.bashrc`, `alias norn='node ${d.old}/engine/bin/norn.mjs'\n`);
   for (const p of [d.old, d.inner, d.side]) fs.mkdirSync(`${d.cfg}/projects/${mangle(p)}`, { recursive: true });
   d.env = { ...process.env, META_ROOT: d.old, PATH: process.env.PATH };
