@@ -112,8 +112,9 @@ export function renderStatus(s, ctx = {}) {
 // ---- keyed refetch (SPEC 4.1 item 2, concepts/AUDIT.md A-02): the state stream's events as keys - 'strip' (the status strip), a
 // records file name (records, runs, deliverables ...), 'derived' (a watched non-record file or server cache), 'state' (the
 // pause / quiet / tick flags), 'all' (a reset or a reconnect: anything may have changed). A page refetches only for its own keys.
+// Lanes and Runs: 'mail' too - a mail to a lane is an item of its running run's checklist (progress.mjs runProgress) (CI-47466891083)
 export const PAGE_KEYS = {
-  lanes: ['records', 'runs', 'deliverables', 'derived'], runs: ['runs', 'records', 'derived'], inbox: ['records', 'runs', 'deliverables', 'derived', 'state'],
+  lanes: ['records', 'runs', 'deliverables', 'derived', 'mail'], runs: ['runs', 'records', 'derived', 'mail'], inbox: ['records', 'runs', 'deliverables', 'derived', 'state'],
   controller: ['records', 'runs', 'state'], spend: ['records', 'runs', 'derived'], slop: ['derived'], tests: ['runs', 'derived'], code: ['derived'], context: ['derived'],
   records: ['records'], ledger: ['derived'], docs: ['derived'], roadmap: ['records', 'runs', 'deliverables'],
   settings: ['derived', 'state'], adopt: ['records', 'derived'],
