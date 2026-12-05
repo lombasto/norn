@@ -18,7 +18,7 @@ import { slopHolds, slopChecks } from '../../lib/slop/host.mjs';
 import { writeWaiverFile, WAIVER_FILE } from '../../lib/slop/waivers.mjs';
 import { dupOf, dupMessage } from '../../lib/dupdirs.mjs';
 import { sourceQuestion, SourceError, sourceOf, openFromSource } from '../../lib/qsource.mjs';
-import { Usage, shapeUsage, csv, repoCsv, drop, warnViews, pickProject, noProjectHint, openItem, linkItem, machineOf, cvOf } from './shared.mjs';
+import { Usage, shapeUsage, csv, repoCsv, drop, warnViews, pickProject, noProjectHint, openItem, linkItem, machineOf, cvOf, fillIfQueued } from './shared.mjs';
 
 const USAGE = {
   'add question': 'norn rec add question --lane L --title T [--body TEXT | --body-file F] [--from-source "<file>#<section>"] [--option "key|text|cost"]... [--recommend "key|why"] [--class i..v] [--blocks a,b] [--source S] [--owner-only] [--new]    (list every real alternative - 3-4 where they exist; never trim to two, never pad with a fake one. --from-source copies every alternative the section lists, verbatim, and records the file + section; an --option next to it is marked "added by <you>". exit 3 = the lane has an open question from the same file + section: supersede that one, or --new to post it anyway)',
@@ -161,6 +161,10 @@ const isOpen = i => (i.kind === 'question' && ['open', 'answered'].includes(i.st
 
 // NORN-WATCH S3: one chat reply -> named Q answers. One answer event per Q (all-or-nothing), mapped_from = the shared owner text,
 // echoed back so the owner sees what was recorded (undo = norn rec reopen Q-n, then a fresh answer).
+// work-order W3: an event on a record a queued run's after: names (an answer, an apply, a done, a withdraw) is judged by a fill now: met,
+// the run starts; gone, it is held as needs a ruling - not at the next run end or tick
+const fillWaiters = (state, ids, out) => fillIfQueued(state, 'rec', out, r => (r.data.after || []).some(c => ids.includes(c.id)));
+
 function answerEach(state, f, pos, by, vpaths, out, err) {
   if (pos.length) throw new Usage('--each replaces the Q-n argument', 'answer');
   if (f.choice !== undefined) throw new Usage('--each carries the choices (Q-n=key); drop --choice', 'answer');
@@ -181,6 +185,7 @@ function answerEach(state, f, pos, by, vpaths, out, err) {
     { views: vpaths, onViews: v => { views = v; } });
   const opt = (id, key) => items[id].data.options?.find(o => o.key === key)?.text;
   out('Recorded: ' + pairs.map(([id, key]) => `${id} ${items[id].data.title} = ${key}${opt(id, key) ? ` (${opt(id, key)})` : ''}`).join('; ') + ". Say 'no' to undo.");
+  fillWaiters(state, pairs.map(p => p[0]), out);
   warnViews(views, err);
   return 0;
 }
@@ -277,6 +282,7 @@ export function recCmd(argv, env, out, err) {
     if (ev.kind === 'waiver') publishWaiver(state, project, e.id, err);
     out(cmd.startsWith('add ') ? e.id : `${e.id} ${(ev.kind === 'waiver' ? loadShared(state, 'waiver') : loadState(state)).items[e.id].state}`);   // a waiver is a shared kind, not in loadState
     if (cmd === 'add decision' && ev.data.answers && ev.data.owner_words) out(`${ev.data.answers} ${loadState(state).items[ev.data.answers]?.state}`);   // META-Q-RECONCILE R1
+    fillWaiters(state, [e.id, ev.data.answers].filter(Boolean), out);
     warnViews(views, err);
     if (cmd === 'add decision' || cmd === 'add directive') { const w = pathsWarning(e.id, ev.data, project?.root ? projectHome(project) : process.cwd()); if (w) err(w); }   // RM-a-58: names files, states none
     return 0;

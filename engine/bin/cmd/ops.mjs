@@ -28,7 +28,7 @@ import { ledgerConfig } from '../../lib/ledger.mjs';
 import { shot, parseShotArgs, ShotError, SHOT_USAGE } from '../../lib/shot.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { BILLING_MODES, BILLING_NAMES, billingChanges, billingLine, isApi, usdCap } from '../../lib/billing.mjs';
-import { Usage, shapeUsage, csv, pickProject, where, roadView, machineOf, projectsDirOf, spendSources, fillOutside, h1Flags } from './shared.mjs';
+import { Usage, shapeUsage, csv, pickProject, where, roadView, machineOf, projectsDirOf, spendSources, fillOutside, fillIfQueued, h1Flags } from './shared.mjs';
 
 // ---------- S5: norn status / norn tick / norn runs / norn sched ----------
 export const S5_USAGE = {
@@ -220,6 +220,7 @@ export function s5Cmd(argv, env, out, err) {
       if (!flags.why) throw new RunError('runs landed needs --why (the ruling, e.g. DEC-n)');
       record(state, { kind: 'run', ev: 'landed', id: pos[1], by, data: { why: flags.why, ...(flags.sha ? { sha: flags.sha } : {}) } });
       out(`${pos[1]} landed (${flags.why})`);
+      fillIfQueued(state, 'landed', out);   // work-order W3: the run:X:merged (or a successor's run:Y:done) the ruling meets starts its waiter now
       return 0;
     }
     if (pos[0] === 'drop') {   // run-closure S3: a ruling 'the work of this ended run is given up' (closure.mjs: dropped); nothing is deleted

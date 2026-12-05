@@ -8,14 +8,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
+import { settled } from './helpers/settled.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
-import { startRun } from '../engine/lib/runs.mjs';
+import { startRun, queueSpecPath } from '../engine/lib/runs.mjs';
 import { casesOf, actionsOf, rulingsOf, gatherIntents } from '../engine/lib/intents.mjs';
 import { narrowScope, applyRefusal, menuOf, collisions, holdsOf, pairKey } from '../engine/lib/collide.mjs';
 import { loadRoadmap } from '../engine/lib/roadmap.mjs';
 
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_TERMINAL_PROMPT: '0' };
 const git = (cwd, ...a) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...a], { cwd, env: ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function waitFor(fn, ms = 30000) { const t0 = performance.now(); for (;;) { const v = fn(); if (v) return v; if (performance.now() - t0 > ms) throw new Error('timeout waiting'); await sleep(50); } }
 const put = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); };
 const fwd = p => p.split(path.sep).join('/');
 const NORN = path.join(import.meta.dirname, '..', 'engine', 'bin', 'norn.mjs');
@@ -46,14 +49,16 @@ function fixture(collide = {}) {
     record(state, { kind: 'run', ev: 'end', id: run, by: 'launcher', data: { outcome: 'done', exit: 0 } });
     return record(state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: fwd(home), branch: 'norn/web-nav', tip: git(home, 'rev-parse', 'norn/web-nav'), lane: 'web-nav', run, delivers: 'web-nav', source: 'run', done_utc: new Date().toISOString() } }).id;
   };
-  /** lane web-runs' queued run from brief text */
+  /** lane web-runs' queued run from brief text; a remedy asks for a fill (work-order W3): its queue spec and a far not_before keep it queued there */
   f.queued = (text, ev = 'queue') => { const brief = f.brief('runs', text), wt = f.lane('web-runs');
-    return { brief, run: record(state, { kind: 'run', ev, by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'web-runs', stage: 'RUNS', worktree: wt, brief } }).id, wt }; };
+    const run = record(state, { kind: 'run', ev, by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'web-runs', stage: 'RUNS', worktree: wt, brief, not_before: '2099-01-01T00:00:00Z' } }).id;
+    put(queueSpecPath(state, run), '{}');
+    return { brief, run, wt }; };
   /** a case between web-nav (A, ahead) and web-runs (B) */
   f.case = (kind, grade = null, a = 'web-nav', b = 'web-runs', extra = {}) => record(state, { kind: 'collision', ev: 'open', by: 'launcher', data: { key: `${kind}:${a}+${b}`, kind, grade, verdict: 'warn', door: 'run',
     a: { lane: a }, b: { lane: b }, files: [], files_n: 0, why: `synthetic ${kind}`, pair: pairKey(a, b), ...extra } }).id;
   f.norn = (args, env = {}) => spawnSync(process.execPath, [NORN, 'collide', ...args, '--project', pf, '--state', state], { encoding: 'utf8', windowsHide: true,
-    env: { ...ENV, META_ROOT: t, HOME: t, USERPROFILE: t, META_NO_TICK: '1', META_RUN_ID: '', META_ROLE: '', ...env } });
+    env: { ...ENV, META_ROOT: t, HOME: t, USERPROFILE: t, META_NO_TICK: '1', META_RUN_ID: '', META_ROLE: '', META_FILL_SAMPLE: '{"free_gb":64,"cpu_pct":0}', ...env } });
   f.acts = id => actionsOf(casesOf(state)[id]);
   f.judge = lane => { const g = gatherIntents({ state, repo: home }), me = g.intents.find(x => x.lane === lane) ?? { lane, state: 'new', since: Date.now(), items: [], scope: ['web/**'], exclusive: [], touched: [] };
     return collisions(me, g.intents, { policy: { auto: { land_wait_min: 0 }, ...collide }, tracked: g.tracked, rulings: rulingsOf(casesOf(state)) }); };
@@ -84,7 +89,7 @@ test('applyRefusal: the 4A.3 cells per role; apply_by lowers a controller cell, 
   assert.deepEqual(menuOf('item', null), ['part', 'fold', 'wait', 'allow']);
 });
 
-test('wait: the pair ruling holds the later lane (a new start is queued) and refuses when A is not ahead; undo withdraws it', () => {
+test('wait: the pair ruling holds the later lane (a new start is queued) and refuses when A is not ahead; undo withdraws it', async () => {
   const f = fixture();
   f.nav();
   const col = f.case('territory', 'covers');
@@ -97,11 +102,13 @@ test('wait: the pair ruling holds the later lane (a new start is queued) and ref
   assert.equal(r.queued, true, 'the next start on the lane is queued');
   assert.match(r.why, /collide: territory \(covers\).*waits for lane web-nav/);
   assert.equal(holdsOf(f.judge('web-runs')).length, 1, 'the queued run stays held at the fill');
+  const back = f.case('territory', 'covers', 'web-runs', 'web-nav');
+  refused(f.norn(['wait', back, '--as', 'checkin', '--why', 'x']), /not ahead of lane web-nav/);
   ok(f.norn(['undo', col, '--as', 'checkin', '--why', 'not needed']), /wait withdrawn/);
   assert.equal(rulingsOf(casesOf(f.state))[pairKey('web-nav', 'web-runs')], undefined);
   assert.deepEqual(holdsOf(f.judge('web-runs')), []);
-  const back = f.case('territory', 'covers', 'web-runs', 'web-nav');
-  refused(f.norn(['wait', back, '--as', 'checkin', '--why', 'x']), /not ahead of lane web-nav/);
+  const next = await waitFor(() => loadState(f.state).items[r.run].fill?.next);   // work-order W3: the undo's own fill starts the released run
+  await waitFor(() => settled(loadState(f.state).items[next]));
 });
 
 test('narrow: the Scope line is rewritten with the Narrowed line, the old bytes come back on undo; refused for a running run, a Done line naming a dropped file, a check-in on exclusive', () => {
