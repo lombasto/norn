@@ -175,8 +175,11 @@ export function mcpDefs(names, { claudeDir, worktree } = {}) {
 export const MEMORY_DEFAULT = { worker: 'off', merge: 'off', checkin: 'on', chat: 'on' };
 export const memoryOf = (policy, role) => (policy?.launch?.memory?.[role] ?? MEMORY_DEFAULT[role] ?? 'on') === 'off' ? 'off' : 'on';
 /** the launch env with auto memory off (Claude Code's documented switch); on = the switch deleted (null: supervisor.mjs) - a launch from
- *  a memory-off session inherits it otherwise (META-QUEUE-SPEC R1, live: an "on" run under a worker loaded 0 memory tokens) */
-export const memoryEnv = (env, mem) => ({ ...(env || {}), CLAUDE_CODE_DISABLE_AUTO_MEMORY: mem === 'off' ? '1' : null });
+ *  a memory-off session inherits it otherwise (META-QUEUE-SPEC R1, live: an "on" run under a worker loaded 0 memory tokens).
+ *  MAIL-a-680: the headless CLI stops a run's background subagents 10 min after its last turn and exits with no result, losing the
+ *  subagent's work; 0 = wait as long as they run (the run's time limit and Norn's context guard still bound it). Every role's launch
+ *  env passes here (launchParts: worker + merge; tick.mjs: the check-in); another executor ignores a CLAUDE_CODE_ key. */
+export const memoryEnv = (env, mem) => ({ ...(env || {}), CLAUDE_CODE_DISABLE_AUTO_MEMORY: mem === 'off' ? '1' : null, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '0' });
 /** the role of a run spec / launch: checkin | merge | worker */
 export const roleOfSpec = o => (o.kind === 'checkin' ? 'checkin' : /merge|door/i.test(String(o.lane || '')) ? 'merge' : 'worker');
 
