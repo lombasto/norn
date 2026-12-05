@@ -44,8 +44,9 @@ const ls = d => { try { return fs.readdirSync(d, { withFileTypes: true }); } cat
 // its old head after the ref had moved and every later publish was refused (home b, 4 Dec 2026)
 const writeAtomic = (f, b) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, b); renameRetry(tmp, f); };
 const logTo = (cfg, s) => { try { fs.appendFileSync(path.join(cfg.dir, 'sync.log'), `${new Date().toISOString()} ${s}\n`); } catch { /* no dir */ } };
-// the loop's sync.log in a long-lived process (the dashboard): appended async, in order, so a poll's log never blocks its event loop (CI-46607474419)
-const logAsync = cfg => { let q = Promise.resolve(); return s => { const l = `${new Date().toISOString()} ${s}\n`; q = q.then(() => fs.promises.appendFile(path.join(cfg.dir, 'sync.log'), l)).catch(() => { /* no dir */ }); }; };
+// the loop's sync.log in a long-lived process (the dashboard): appended async, in order, so a poll's log never blocks its event loop (CI-46607474419).
+// idle() settles once the queued lines are written: the loop's stop() awaits it, or a closing dashboard returned with an append in flight
+const logAsync = cfg => { let q = Promise.resolve(); return Object.assign(s => { const l = `${new Date().toISOString()} ${s}\n`; q = q.then(() => fs.promises.appendFile(path.join(cfg.dir, 'sync.log'), l)).catch(() => { /* no dir */ }); }, { idle: () => q }); };
 // <ledger>/home-manifest.json { head, pushed, files: { rel: "size:mtime" } } (a no-op pass spawns no git); home-stopped.txt = why
 // publishing stopped (remove it once the id is unique); sync-fetch.json { fetched_at, fetch_error, failed_at, gone } (the fetch's own file);
 // home-names.json { id: name } (the claims ref's home names after each fetch and rename: a page read never spawns git)
@@ -577,16 +578,19 @@ const gitA = async (cfg, args) => {
 };
 
 /** the real loop of a ledger config: the dashboard passes its CLI runner (cli), `norn sync watch` the default one and ref-ed timers (they keep
- * its process alive); log defaults to sync.log, appended async */
+ * its process alive); log defaults to sync.log, appended async; stop() settles once the running step and its last log line are done */
 export function loopOf(cfg, { cli = norn, log = logAsync(cfg), transport, timers } = {}) {
   const mf = ['--machine', cfg.machine_file], d = doorbellOf(cfg);
-  return syncLoop({
+  const loop = syncLoop({
     home: () => { try { return homeIdOf(cfg); } catch (e) { log(`sync loop: ${e.message}`); return null; } },
     lsRemote: async () => parseHeads(await gitA(cfg, ['ls-remote', cfg.remote, ...HEADS])),
     known: async () => { try { return asRemote(parseHeads(await gitA(cfg, ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/sync/home/', SYNC_CLAIMS]))); } catch { return {}; } },
     publish: async () => { if (!publishDue(cfg)) return; const r = await cli(['sync', 'publish', ...mf]); log(`sync loop: publish: ${lastLine(r)}`); },
     pass: async why => { const r = await cli(['sync', 'fetch', ...mf]); log(`sync loop: pass (${why}): ${lastLine(r)}`); return r.code === 0; },
     doorbell: d ? { open: signal => doorbellStream(d, { signal, ...(transport ? { transport } : {}) }) } : null, log, ...(timers ? { timers } : {}) });
+  // a step's last line (a publish's result, logged once its child ended) is appended after the step settles: the dashboard's close()
+  // returned with that append in flight (ubuntu CI: an FSReqPromise open). A caller's own log (norn sync watch: stdout) has none
+  return { ...loop, stop: () => loop.stop().then(() => log.idle?.()) };
 }
 
 // ---------- S6b: norn sync join (SPEC 8 S6b, sec. 6, sec. 7) ----------
