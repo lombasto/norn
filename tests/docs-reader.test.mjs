@@ -30,7 +30,7 @@ test('the list: project docs + every scanned file, grouped by who loads it, each
   const l = docsList({ v: view(), docs: DOCS });
   assert.equal(l.files, 55 + 2, 'every scanned file + the project docs the scan does not list (PLAN.md shows once)');
   assert.deepEqual(l.groups.map(g => g.id), ['session', 'checkin', 'chat', 'role', 'on-demand', 'memory', 'skills', 'source', 'project']);
-  assert.deepEqual(l.groups.map(g => g.label), DOC_GROUPS.map(x => x[1]));
+  assert.deepEqual(l.groups.map(g => g.label), DOC_GROUPS.filter(([k]) => k !== 'on-read').map(x => x[1]), 'every group but in-a-folder (no nested file here), in order');
   const g = id => l.groups.find(x => x.id === id);
   assert.deepEqual(g('session').rows.map(r => [r.key, r.findings, r.note]), [['s1', 2, ''], ['s2', 0, 'user, codex']]);
   assert.equal(g('role').rows[0].note, 'role implementer');

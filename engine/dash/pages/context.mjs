@@ -12,8 +12,8 @@ import { SEV_CHIP, baseName, auditCard, enforceCard } from '../cards.mjs';
 
 // META-INSTRUCTIONS R1: every file that steers the agents - load class, ~size, what it cost today, drift, read-only hints; a row
 // opens the file rendered.
-export const INS_LOAD = { session: 'every session', checkin: 'check-ins', chat: 'chat', role: 'role', 'on-demand': 'on demand', source: 'source' };
-export const INS_CHIP = { session: 'warn', checkin: 'claude', chat: 'claude', role: 'prov', 'on-demand': 'idle', source: 'idle' };
+export const INS_LOAD = { session: 'every session', checkin: 'check-ins', chat: 'chat', role: 'role', 'on-read': 'in a folder', 'on-demand': 'on demand', source: 'source' };
+export const INS_CHIP = { session: 'warn', checkin: 'claude', chat: 'claude', role: 'prov', 'on-read': 'claude', 'on-demand': 'idle', source: 'idle' };
 const DRIFT_CHIP = { ok: 'ok', missing: 'bad', drift: 'bad', unmanaged: 'bad', stale: 'warn', adoptable: 'idle', same: 'idle' };
 export const tk = n => (!fin(n) ? '-' : n >= 1000 ? `~${(n / 1000).toFixed(1)}k` : `~${n}`);
 // META-UX-BUILD S1: a rebuild in the worker (or the first scan) shows a chip, never a blank page; a part not here yet says so
@@ -40,11 +40,12 @@ export function context(d, ctx) {
 }
 // Per file (UI redesign 2026-11-20: Files and the file map are ONE view): the files to look at first, then one card - the map's groups
 // as filter chips, the chosen group's blocks (each named, sized by tokens x loads per day; a tap opens the file in Docs) and the same
-// files in the table under them. The skills list and the MCP servers join "always loaded" as measured rows: no file, so no link.
+// files in the table under them. The skills list and the MCP servers join "every run" as measured rows: no file, so no link.
 // The chosen group lives here (one per page): pages/context-acts.mjs flips it, a stream repaint keeps it.
 export const ctxView = { show: 'all' };
-export const FILE_SHOWS = [['session', 'always loaded'], ['role', 'per role'], ['on-demand', 'on demand'], ['top', 'most tokens per day'], ['all', 'all']];
-const SHOW_LOADS = { session: ['session'], role: ['checkin', 'chat', 'role'], 'on-demand': ['on-demand'] };
+// the three homes of PLAN-HOMES s.2 (every run, in a folder, on demand) name the groups; per role sits between the first two
+export const FILE_SHOWS = [['session', 'every run'], ['role', 'per role'], ['on-read', 'in a folder'], ['on-demand', 'on demand'], ['top', 'most tokens per day'], ['all', 'all']];
+const SHOW_LOADS = { session: ['session'], role: ['checkin', 'chat', 'role'], 'on-read': ['on-read'], 'on-demand': ['on-demand'] };
 const MAP_STATE = { fresh: 'fresh', stale: 'stale paragraphs', conflict: 'conflict (two files say it)', 'generated-stale': 'generated, out of sync' };
 const TOP_N = 10;
 const stOf = r => (MAP_STATE[r.map_state] ? r.map_state : 'fresh');
@@ -66,7 +67,7 @@ function ctxFile(d, now) {
   const show = FILE_SHOWS.some(([k]) => k === ctxView.show) ? ctxView.show : 'all', all = filesOf(d.rows, 'all'), xs = filesOf(d.rows, show), shown = xs.slice(0, d.limit || SUB_CAP);
   const worst = worstFiles(all), hot = new Set(worst.map(x => x.r.id)), meas = show === 'session' || show === 'all' ? measuredRows(d.measured) : [];
   const chips = filterChips('Files', FILE_SHOWS.map(([k, text]) => ({ act: 'ctx-show', data: { show: k }, text, n: filesOf(d.rows, k).length + (k === 'session' || k === 'all' ? measuredRows(d.measured).length : 0), on: k === show })), 'ctxshow');
-  const map = show === 'all' ? [['always loaded', 'session'], ['per role', 'role'], ['on demand', 'on-demand']].map(([n, k]) => fmGroup(n, filesOf(d.rows, k))).join('') : fmGroup('', xs);
+  const map = show === 'all' ? [['every run', 'session'], ['per role', 'role'], ['in a folder', 'on-read'], ['on demand', 'on-demand']].map(([n, k]) => fmGroup(n, filesOf(d.rows, k))).join('') : fmGroup('', xs);
   const mblk = meas.length ? `<div class="fmgroup"><div class="small"><b>measured</b> <span class="mute">skills and MCP servers, per session</span></div><div class="fmblocks">${meas.map(m => `<span class="fmblk st-measured" style="flex-basis:${(100 * m.tokens / meas.reduce((n, x) => n + x.tokens, 0)).toFixed(2)}%" title="${esc(`${m.name} · ${tk(m.tokens)} tokens per session · ${m.roles.map(r => MEASURED_ROLES[r] ?? r).join(', ')}`)}">${esc(m.name)}</span>`).join('')}</div></div>` : '';
   const n = k => (d.rows || []).filter(r => r.exists && r.load !== 'source' && stOf(r) === k).length;
   const legend = `<div class="stklegend small">${Object.entries(MAP_STATE).map(([k, w]) => `<span><i class="stkdot st-${k}"></i>${esc(w)} <b>${int(n(k))}</b></span>`).join('')}</div>`;
