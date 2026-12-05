@@ -129,7 +129,7 @@ export function writeScopeFile(state, run, spec) {
   let ms, needles;
   try { ms = brief ? String(Math.floor(fs.statSync(brief).mtimeMs)) : null; } catch { ms = null; }
   // a rule file that does not load: no needle list, so norn-hook hands every call to Node, whose scopeCheck refuses naming the file
-  try { needles = [...new Set(hookRules(projectDirOf(spec)).flatMap(r => r.needles.map(n => n.toLowerCase())))]; } catch { needles = null; }
+  try { needles = [...new Set(hookRules(projectDirOf(spec)).flatMap(r => r.needles.map(n => n.toLowerCase())))]; } catch { needles = null; /* see above: every call goes to Node */ }
   fs.writeFileSync(scopeFile(state, run), JSON.stringify({ worktree: c.worktree, free: c.free, scope: c.scope.map(x => fold(fwd(x).replace(/^\.\//, '').replace(/\/+$/, ''))), brief, brief_ms: ms,
     tests_free: testsFree(testsPolicy(spec.ctx_from ? specPolicy(spec) : null)), needles }));
 }
@@ -347,7 +347,7 @@ export function commandsOf(cmd, depth = 0) {
 const strsOf = v => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(strsOf) : []);
 const strList = a => Array.isArray(a) && a.length > 0 && a.every(x => typeof x === 'string' && x !== '');
 // a pattern that does not compile is a schema fault: ruleProblem names it, and the file fails closed
-const reOk = s => { try { new RegExp(s); return typeof s === 'string'; } catch { return false; } };
+const reOk = s => { try { new RegExp(s); return typeof s === 'string'; } catch { return false; /* named by ruleProblem */ } };
 function ruleProblem(j, id) {
   if (!j || typeof j !== 'object' || Array.isArray(j)) return 'not a JSON object';
   if (j.id !== id) return `id ${JSON.stringify(j.id)} is not its file name ${id}`;

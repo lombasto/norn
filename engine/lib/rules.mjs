@@ -236,7 +236,7 @@ function guarantorOf(g, { p, files, slop }) {
   const tracked = new Set(files);
   let own = null;
   // a rule file that does not load: its rules read off, not gone (the scope hook refuses naming the file; the ledger still shows)
-  const ph = () => { if (!own) { try { own = new Map(hookRules(p.project_dir).map(r => [r.id, r])); } catch { own = 'bad'; } } return own; };
+  const ph = () => { if (!own) { try { own = new Map(hookRules(p.project_dir).map(r => [r.id, r])); } catch { own = 'bad'; /* see above: off, not gone */ } } return own; };
   const ids = g.ids.map(id => {
     if (g.kind === 'slop') { const r = slop.on.get(id); return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id) }; }
     if (g.kind === 'hook' && /^PH-/.test(id)) {
