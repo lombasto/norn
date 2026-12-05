@@ -2,11 +2,12 @@
 // Owner: "i really can't see how far along in its own task it is, or why it is taking so long / runaway".
 // Pure (no fs, no DOM): the caller hands in the brief and notes text, the lane's mails, the run records, the guard chips, a CPU sample
 // and the transcript fold (workInit / onWork: the dash tails it with agents.mjs tailA, so only appended lines are parsed again).
-//   checklist  a running run's: the brief's first numbered list (its items 1..N) + the mails sent to the lane after the run's first
-//              session started. An ended run's count is its record's (end.checklist: what `norn done` counted in its notes at its
-//              end), never the notes as they read today; a queued run has none (lane-state S4a, PLAN 2.3 rules 3 to 5);
-//              done = a commit whose subject names it (its words, "item N" or the mail id), a NOTES line that says it is done, or a
-//              passing test file named like it; doing = the files edited in the last STALE_MIN minutes are named like it
+//   checklist  a running run's: the items of the brief's "## Checklist" list (a mail to the lane is a slow reason, never an item).
+//              done / skipped = the run's NOTES state it ("N. done - ..." / "N. not done - ..."), so the live count is checklistCounts,
+//              the one rule `norn done` and the lane state count by (Q-b-129 a); doing = evidence on an unstated item: a commit whose
+//              subject names it (its words or "item N"), a NOTES line that says it is done, a passing test file or a file edited in the
+//              last STALE_MIN minutes named like it. An ended run's count is its record's (end.checklist: what `norn done` counted in
+//              its notes at its end), never the notes as they read today; a queued run has none (lane-state S4a, PLAN 2.3 rules 3 to 5)
 //   pace       elapsed (the run's own chain: the sessions it resumes, each from its start to its end - never a queue entry's wait or
 //              an earlier round of its stage, lane-state S4a) vs the brief's time budget and vs the median of similar ended runs (the
 //              lane's own first, else the same agent's); stalled = no commit, edit or test change for stall_min minutes AND no test
@@ -39,11 +40,11 @@ const stems = s => [...new Set(String(s ?? '').replace(/([a-z])([A-Z])/g, '$1 $2
   .filter(w => w.length >= 3 && !STOP.has(w)).map(stem))];
 const hits = (a, b) => { const B = new Set(b); return a.filter(x => B.has(x)).length; };
 /**
- * the items a piece of evidence (a commit subject, a NOTES line) names: "item N" / "items 2 and 3", a mail id, else by words - every
- * item whose text shares 3+ stems with it and is within one of the best match (one commit often finishes two items)
+ * the items a piece of evidence (a commit subject, a NOTES line) names: "item N" / "items 2 and 3", else by words - every item whose
+ * text shares 3+ stems with it and is within one of the best match (one commit often works on two items)
  */
 function named(s, its) {
-  const t = String(s ?? ''), byNo = its.filter(it => it.mail ? t.includes(it.mail) : new RegExp(`\\bitems?\\s+(?:\\d+\\s*(?:,|and|&)\\s*)*${it.n}\\b`, 'i').test(t));
+  const t = String(s ?? ''), byNo = its.filter(it => new RegExp(`\\bitems?\\s+(?:\\d+\\s*(?:,|and|&)\\s*)*${it.n}\\b`, 'i').test(t));
   if (byNo.length) return byNo;
   const w = stems(t), h = its.map(it => hits(w, it.words)), best = Math.max(0, ...h);
   return best < 3 ? [] : its.filter((_, i) => h[i] >= best - 1 && h[i] >= 3);
@@ -170,23 +171,22 @@ export function checklistCounts(brief, notes, stage = null) {
   return items.length ? { done: of('done'), total: items.length, not_done: of('skipped'), not_stated: items.filter(it => !ticks.has(it.n)).length } : null;
 }
 /**
- * checklist({ plan, mails, work, notes, stage, now }) -> [{ n, title, mail?, state: done | doing | todo | skipped, evidence, stated? }]. mails: the
- * lane's mail records sent after the stage's first session started (a mail added scope). notes: the run's NOTES text; its stated lines
- * (statedTicks, of the run's stage) win, the commit / NOTES / test evidence ticks the items with none.
+ * checklist({ plan, work, notes, stage, now }) -> [{ n, title, state: done | doing | todo | skipped, evidence, stated? }]: the brief's
+ * items. notes: the run's NOTES text; its stated lines (statedTicks, of the run's stage) alone make an item done or skipped (Q-b-129 a:
+ * the count is checklistCounts'); the commit / NOTES / test / edit evidence makes an unstated item doing, with that evidence.
  */
-export function checklist({ plan, mails = [], work = workInit(), notes = '', stage = null, now = Date.now() } = {}) {
-  const its = [...(plan?.items || []).map(x => ({ n: x.n, title: x.title, words: stems(x.text), tw: stems(x.title) })),
-    ...mails.map((m, i) => ({ n: (plan?.items?.length || 0) + i + 1, mail: m.id, title: `${m.id}: ${m.data?.subject ?? ''}`, words: stems(m.data?.subject), tw: stems(m.data?.subject) }))];
+export function checklist({ plan, work = workInit(), notes = '', stage = null, now = Date.now() } = {}) {
+  const its = (plan?.items || []).map(x => ({ n: x.n, title: x.title, words: stems(x.text), tw: stems(x.title) }));
   const { ticks, rest } = statedTicks(notes, stage), ev = new Map([...ticks].filter(([n]) => its.some(it => it.n === n))), put = (it, e) => { if (!ev.has(it.n)) ev.set(it.n, e); };
-  for (const c of work.commits) for (const it of named(c.subject, its)) put(it, ['done', `commit ${c.sha.slice(0, 7)} "${c.subject.slice(0, 70)}"`]);
-  for (const l of doneLines(rest)) for (const it of named(l, its)) put(it, ['done', `NOTES: "${l.replace(/^[-*]\s+/, '').slice(0, 70)}"`]);
+  for (const c of work.commits) for (const it of named(c.subject, its)) put(it, ['doing', `commit ${c.sha.slice(0, 7)} "${c.subject.slice(0, 70)}"`]);
+  for (const l of doneLines(rest)) for (const it of named(l, its)) put(it, ['doing', `NOTES: "${l.replace(/^[-*]\s+/, '').slice(0, 70)}"`]);
   for (const x of work.calls) if (x.kind === 'test' && x.ok && x.counts && x.counts.fail === 0 && x.counts.pass > 0)
-    for (const f of x.files) { const it = fileItem(f, its); if (it) put(it, ['done', `passing ${f}`]); }
+    for (const f of x.files) { const it = fileItem(f, its); if (it) put(it, ['doing', `passing ${f}`]); }
   const edits = work.calls.filter(x => x.kind === 'edit' && x.ok && Date.parse(x.end) >= now - STALE_MIN * 60000).reverse();
   for (const x of edits) for (const it of x.files.map(f => fileItem(f, its)).filter(Boolean)) put(it, ['doing', `editing ${base(x.files[0])} ${fmtMin(mins(now - Date.parse(x.end)))} ago`]);
   return its.map(it => { const [state, evidence] = ev.get(it.n) ?? ['todo', null]; return out(it, state, evidence, ticks.has(it.n)); });
 }
-const out = (it, state, evidence, stated) => ({ n: it.n, title: it.title, ...(it.mail ? { mail: it.mail } : {}), state, evidence, ...(stated ? { stated: true } : {}) });
+const out = (it, state, evidence, stated) => ({ n: it.n, title: it.title, state, evidence, ...(stated ? { stated: true } : {}) });
 
 /** what the run is doing now: its newest call (the open one if it has one) -> 'testing' | 'editing' | 'committing' | null, + its files */
 function nowDoing(work, now) {
@@ -345,16 +345,17 @@ export function runProgress(run, { runs = {}, brief = null, notes = null, notes_
   const sess = sessionsOf(run, runs), first = sess[0], live = run.state === 'running', waits = NEVER_RAN.includes(run.state);
   const { mine, waiting, live: subLive } = ownSubs(run, work, subs), works = [work, ...mine.map(s => s.work)], deleg = waiting.length > 0;
   const subLast = subLive.map(s => s.last).filter(Boolean).sort().at(-1) ?? null;
-  // a check-in has no brief Scope: a mail to its lane adds no item
+  // a mail to the lane since the chain started is a slow reason (scope it added), never an item; a check-in has no brief Scope: none
   const plan = briefPlan(brief), added = run.data?.kind === 'checkin' ? [] : mails.filter(m => Date.parse(m.created) >= Date.parse(first.created)).sort((a, b) => num(a.id) - num(b.id));
   const end = live ? now : Date.parse(endOf(run) ?? '') || now, at = typeof notes_at === 'string' ? Date.parse(notes_at) : notes_at;
   const own = live && Number.isFinite(at) && at >= Date.parse(first.created) ? notes : '', rec = live || waits ? null : run.end?.checklist ?? null;
   // an ended run's items are the stated lines of its stage's notes section, shown only while they still count as its record does (a
   // later round writes a new section under the same stage); no evidence guess is added after the end
   const stated = rec ? checklist({ plan, notes, stage: run.data?.stage, now: end }) : [], agrees = stated.length === rec?.total && stated.filter(x => x.state === 'done').length === rec.done && stated.filter(x => !x.stated).length === rec.not_stated;
-  const items = live ? checklist({ plan, mails: added, work, notes: own, stage: run.data?.stage, now: end }) : agrees ? stated : [];
-  const done = rec ? rec.done : items.filter(x => x.state === 'done').length, skipped = rec ? rec.not_done : items.filter(x => x.state === 'skipped').length;
-  const unstated = rec ? rec.not_stated : items.filter(x => !x.stated).length, n = rec ? rec.total : items.length;
+  const items = live ? checklist({ plan, work, notes: own, stage: run.data?.stage, now: end }) : agrees ? stated : [];
+  // the count: an ended run's record, a live run's stated ticks in its own notes (checklistCounts, the rule `norn done` writes the record by)
+  const cnt = rec ?? (live ? checklistCounts(brief, own, run.data?.stage) : null);
+  const done = cnt?.done ?? 0, skipped = cnt?.not_done ?? 0, unstated = cnt?.not_stated ?? 0, n = cnt?.total ?? 0;
   const doing = live ? nowDoing(work, now) : null;
   const tw = items.map(it => ({ ...it, tw: stems(it.title) })), which = doing && doing.files.map(f => fileItem(f, tw)).find(it => it && it.state !== 'done');
   // an ended run's line (run-closure S2) is what the worker stated at its end, from its record: never a guessed part count, never
