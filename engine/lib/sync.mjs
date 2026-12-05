@@ -494,12 +494,13 @@ export function watchDoorbell({ open, home, onRing, timers = TIMERS, backoff_s =
 
 /**
  * syncLoop({ home() -> id | null (null = sync off: nothing polled), lsRemote() -> { ref: sha }, known() -> the fetched heads (remote names),
- * pass(why) -> ok, publish?(), doorbell?: { open(signal) }, timers, poll_s, log }) -> { start(), stop(), request(why) }.
+ * pass(why) -> ok, publish?(), doorbell?: { open(signal) }, timers, poll_s, log }) -> { start(), stop() -> settles once the running step ends,
+ * request(why) }.
  * Each poll: publish (when due), then ls-remote vs the fetched heads; a move is one pass. No state is kept between polls: a failed pass
  * leaves the fetched heads behind, so the next poll retries it.
  */
 export function syncLoop({ home, lsRemote, known, pass, publish = null, doorbell = null, timers = TIMERS, poll_s = LOOP.poll_s, log = () => {} }) {
-  let timer = null, stopped = false, busy = null, again = null, bell = null;
+  let timer = null, stopped = false, busy = null, again = null, bell = null, polling = null;
   function request(why) {
     if (busy) { again = why; return busy; }
     busy = (async () => {
@@ -524,15 +525,18 @@ export function syncLoop({ home, lsRemote, known, pass, publish = null, doorbell
       const moved = movedHeads(had, now, id);
       if (moved.length && !stopped) await request(`moved: ${moved.join(' ')}`);
     } catch (e) { if (!stopped) log(`sync loop: poll failed (the next poll retries): ${e.message}`); }
-    finally { if (!stopped) timer = timers.setTimeout(poll, poll_s * 1000); }
+    finally { if (!stopped) timer = timers.setTimeout(step, poll_s * 1000); }
   }
+  const step = () => (polling = poll().finally(() => { polling = null; }));
   return {
     request,
     start() {
       if (doorbell) bell = watchDoorbell({ ...doorbell, home, onRing: r => { request(`ring ${r.h} ${r.sha.slice(0, 10)}`); }, timers, log });
-      return poll();
+      return step();
     },
-    stop() { stopped = true; if (timer) timers.clearTimeout(timer); timer = null; bell?.stop(); },
+    // CI-47386958707: a closing dashboard awaits this - the publish / pass child it is running writes <root>/ledger.git, and an rmSync of
+    // the root under it failed ENOTEMPTY on Windows. No step starts after the flag
+    stop() { stopped = true; if (timer) timers.clearTimeout(timer); timer = null; bell?.stop(); return Promise.allSettled([polling, busy]).then(() => {}); },
   };
 }
 

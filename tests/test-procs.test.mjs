@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { suiteEnv } from '../engine/lib/cisuite.mjs';
-import { procsNaming, leakText, doomed } from '../engine/lib/testprocs.mjs';
+import { procsNaming, aliveNaming, leakText, doomed } from '../engine/lib/testprocs.mjs';
 import { killTree } from '../engine/lib/killtree.mjs';
 import { listProcs } from '../engine/lib/strays.mjs';
 import { mkTmp, orphanHolds } from './helpers/tmp.mjs';
@@ -23,7 +23,7 @@ test('a test that holds a supervisor + fake executor and has no teardown of its 
   try {
     const r = spawnSync(process.execPath, ['--test', 'tests/fixtures/test-procs/no-teardown.test.mjs'], { cwd: REPO, encoding: 'utf8', env: tempEnv(dir) });
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    left = procsNaming([dir]);
+    left = aliveNaming([dir]);
     assert.deepEqual(left, [], `still alive after the file ended:\n${show(left)}\nthe file's exit reap: ${reapsIn(dir)}`);
   } finally { for (const p of left) killTree(p.pid); }
 });
@@ -68,6 +68,16 @@ test('doomed: on Linux a process gone, a zombie, exiting or with SIGKILL pending
   assert.equal(at(proc(stat('S', 4194304), status('0000000000004000', '0000000000000000'))), false, 'a live process (SIGTERM pending is not a kill)');
   assert.equal(at(proc(stat('T', 4194304), quiet)), false, 'a stopped process is alive');
   assert.equal(at(proc(null), 'darwin'), false, 'no /proc to judge by: alive');
+});
+
+// CI 47440571180 (ubuntu): the file's exit reap killed the supervisor and judged it doomed (left []), but this file's own check listed it
+// once more right after, mid-exit (parent 1, its command line still readable): the check after a file judges "alive" as the reap does.
+test('aliveNaming: what names a dir less what the kernel already doomed (a SIGKILLed supervisor mid-exit); no /proc: all of it', () => {
+  const procs = [{ pid: 7, cmd: 'node supervisor.mjs /t/meta-x/RUN-1.spec.json' }, { pid: 8, cmd: 'node fake.mjs --brief /t/meta-x/parent.md' }, { pid: 9, cmd: 'node x.mjs /t/meta-y' }];
+  const sigPnd = pid => (pid === 7 ? '0000000000000100' : '0000000000000000');
+  const read = f => { const pid = Number(f.split('/')[2]); return f.endsWith('/stat') ? `${pid} (node) T 1 ${pid} ${pid} 0 -1 4194304 0 0 0 0` : `Name:\tnode\nSigPnd:\t${sigPnd(pid)}\nShdPnd:\t0000000000000000\n`; };
+  assert.deepEqual(aliveNaming(['/t/meta-x'], procs, { platform: 'linux', read }).map(p => p.pid), [8]);
+  assert.deepEqual(aliveNaming(['/t/meta-x'], procs, { platform: 'darwin', read }).map(p => p.pid), [7, 8]);
 });
 
 // the hard check: ci-suite runs each file with its own temp dir; a process still naming it after the file is a red no KNOWN-REDS
