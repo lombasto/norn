@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { suiteEnv } from '../engine/lib/cisuite.mjs';
-import { procsNaming, aliveNaming, leakText, doomed } from '../engine/lib/testprocs.mjs';
+import { procsNaming, aliveNaming, leakText, doomed, leakAfter } from '../engine/lib/testprocs.mjs';
 import { killTree } from '../engine/lib/killtree.mjs';
 import { listProcs } from '../engine/lib/strays.mjs';
 import { mkTmp, orphanHolds } from './helpers/tmp.mjs';
@@ -78,6 +78,19 @@ test('aliveNaming: what names a dir less what the kernel already doomed (a SIGKI
   const read = f => { const pid = Number(f.split('/')[2]); return f.endsWith('/stat') ? `${pid} (node) T 1 ${pid} ${pid} 0 -1 4194304 0 0 0 0` : `Name:\tnode\nSigPnd:\t${sigPnd(pid)}\nShdPnd:\t0000000000000000\n`; };
   assert.deepEqual(aliveNaming(['/t/meta-x'], procs, { platform: 'linux', read }).map(p => p.pid), [8]);
   assert.deepEqual(aliveNaming(['/t/meta-x'], procs, { platform: 'darwin', read }).map(p => p.pid), [7, 8]);
+});
+
+// MAIL-b-539: ci-suite's own check after a file listed a process its kill had doomed and called it a LEAK RED; it judges as aliveNaming
+test('leakAfter (ci-suite after a file): a process the kernel is already killing is no LEAK; a live one is, named', () => {
+  const ft = '/t/ci-suite-x/parallel-2', procs = [{ pid: 7, ppid: 1, cmd: `node child.mjs ${ft}/a` }, { pid: 8, ppid: 1, cmd: `node other.mjs ${ft}/b` }];
+  const stat = (pid, st) => `${pid} (node) ${st} 1 ${pid} ${pid} 0 -1 4194304 0 0 0 0`, sig = '\nSigPnd:\t0000000000000000\nShdPnd:\t0000000000000000\n';
+  const zombie7 = f => { const pid = Number(f.split('/')[2]); return f.endsWith('/stat') ? stat(pid, pid === 7 ? 'Z' : 'S') : `Name:\tnode${sig}`; };
+  const one = leakAfter('tests/a.test.mjs', ft, procs.slice(0, 1), { platform: 'linux', read: zombie7 });
+  assert.deepEqual(one, { left: [], leak: null }, 'a dying process is not left alive');
+  const two = leakAfter('tests/a.test.mjs', ft, procs, { platform: 'linux', read: zombie7 });
+  assert.deepEqual(two.left.map(p => p.pid), [8]);
+  assert.equal(two.leak.file, 'tests/a.test.mjs');
+  assert.match(two.leak.name, /^left 1 process\(es\) alive after the file: pid 8 \(node other\.mjs/);
 });
 
 // the hard check: ci-suite runs each file with its own temp dir; a process still naming it after the file is a red no KNOWN-REDS
