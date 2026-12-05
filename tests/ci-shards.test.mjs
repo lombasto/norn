@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseShard, planShards, timesOf, joinShards, prShards, PR_SHARD_FILES } from '../engine/lib/ciShards.mjs';
+import { parseShard, planShards, timesOf, joinShards, prShards, PR_SHARD_FILES, WINDOWS_TESTS, windowsTests, winShards, WIN_SHARD_FILES } from '../engine/lib/ciShards.mjs';
 import { parseKnown } from '../engine/lib/cisuite.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -53,6 +53,17 @@ test('planShards: N larger than the files - the extra shards are empty, none get
 
 test('prShards: a pull request pick over PR_SHARD_FILES runs in 3 shards; a small one in one job', () => {
   assert.equal(prShards(0), 1); assert.equal(prShards(PR_SHARD_FILES), 1); assert.equal(prShards(PR_SHARD_FILES + 1), 3); assert.equal(prShards(380), 3);
+});
+
+test('windowsTests / winShards: the Windows-sensitive share of a pick, in its order; none -> no Windows job, over WIN_SHARD_FILES -> 2', () => {
+  const pick = ['tests/a.test.mjs', 'tests/feed-sse.test.mjs', 'tests/b.test.mjs', 'tests/dash-write-async.test.mjs'];
+  assert.deepEqual(windowsTests(pick), ['tests/feed-sse.test.mjs', 'tests/dash-write-async.test.mjs']);
+  assert.deepEqual(windowsTests(['tests/a.test.mjs']), []);
+  assert.equal(winShards(0), 0); assert.equal(winShards(1), 1); assert.equal(winShards(WIN_SHARD_FILES), 1); assert.equal(winShards(WIN_SHARD_FILES + 1), 2);
+});
+
+test('WINDOWS_TESTS: every entry is a test file that exists (a rename or delete must update the list)', () => {
+  for (const f of WINDOWS_TESTS) assert.ok(/^tests\/[\w-]+\.test\.mjs$/.test(f) && fs.existsSync(path.join(REPO, f)), f);
 });
 
 const rep = (k, n, files, picked, x = {}) => ({ shard: { k, n }, picked, files: files.map(file => ({ file, wall_ms: 1 })), exit: 0, wall_ms: k * 1000, fails: [], leaks: [], hangs: [], quiet: [], ...x });
@@ -125,7 +136,19 @@ test('ci-suite --changed BASE --plan: prints files=, shards=, matrix= for GITHUB
   assert.match(run().stdout, /^files=0\nshards=1\nmatrix=\[1\]$/m);
   g('switch', '-q', '-c', 'pr'); fs.appendFileSync(path.join(t, 'tests', 'a.test.mjs'), '// x\n'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'pr');
   const r = run();
-  assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /^files=1\nshards=1\nmatrix=\[1\]$/m); assert.doesNotMatch(r.stdout, /phase/);
+  assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /^files=1\nshards=1\nmatrix=\[1\]\nwfiles=0\nwshards=0\nwmatrix=\[\]$/m); assert.doesNotMatch(r.stdout, /phase/);
+  // pr-windows S1: a Windows-sensitive file in the pick -> one windows shard, and --windows runs that file alone
+  fs.writeFileSync(path.join(t, 'tests', 'feed-sse.test.mjs'), "import test from 'node:test';\ntest('w', () => {});\n");
+  g('add', '-A'); g('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'w');
+  const w = run();
+  assert.equal(w.status, 0, w.stdout + w.stderr); assert.match(w.stdout, /^files=2\nshards=1\nmatrix=\[1\]\nwfiles=1\nwshards=1\nwmatrix=\[1\]$/m);
+  assert.match(w.stdout, /1 Windows-sensitive file\(s\) picked: tests\/feed-sse\.test\.mjs/);
+  const rj = path.join(t, 'w.json'), ws = spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--max', 'all', '--windows', '--shard', '1/1', '--json', rj], { cwd: t, encoding: 'utf8', windowsHide: true });
+  assert.equal(ws.status, 0, ws.stdout + ws.stderr);
+  assert.deepEqual([...ws.stdout.matchAll(/ci-suite: start (\S+)/g)].map(m => m[1]), ['tests/feed-sse.test.mjs']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(rj, 'utf8')).picked, ['tests/feed-sse.test.mjs']);
+  const both = spawnSync(process.execPath, [CI, '--known', 'known.txt', '--changed', 'main', '--plan', '--windows'], { cwd: t, encoding: 'utf8', windowsHide: true });
+  assert.equal(both.status, 2); assert.match(both.stderr, /--plan prints the Windows share itself/);
 });
 
 test('ci.yml / pr.yml: the shard counts the join expects are the matrix sizes; the join is the job that gates', () => {
@@ -137,4 +160,9 @@ test('ci.yml / pr.yml: the shard counts the join expects are the matrix sizes; t
   }
   assert.ok(pr.includes('--shard "${{ matrix.shard }}/${{ needs.plan.outputs.shards }}"') && pr.includes('shard: ${{ fromJSON(needs.plan.outputs.matrix) }}'));
   assert.ok(pr.includes('--join "$RUNNER_TEMP/shards/shard-*/shard.json" --shards "${{ needs.plan.outputs.shards }}"'));
+  // pr-windows S1: the windows job runs only with a Windows-sensitive pick, shards by wshards, and `tests` waits for it and joins its reports
+  assert.ok(pr.includes("if: needs.plan.outputs.wshards != '0'") && pr.includes('shard: ${{ fromJSON(needs.plan.outputs.wmatrix) }}') && pr.includes('runs-on: windows-latest'));
+  assert.ok(pr.includes('--windows --shard "${{ matrix.shard }}/${{ needs.plan.outputs.wshards }}"') && pr.includes('name: windows-${{ matrix.shard }}'));
+  assert.ok(pr.includes('needs: [plan, shard, windows]') && pr.includes('--join "$RUNNER_TEMP/shards/windows-*/shard.json" --shards "${{ needs.plan.outputs.wshards }}"'));
+  assert.ok(pr.includes("grep -E '^w?(files|shards|matrix)='"));
 });

@@ -61,6 +61,8 @@ export const DOCS_SUBS = [['files', 'Files'], ['rules', 'Rules'], ['guarantors',
 export const RULE_SHOW = [['all', 'all'], ['unchecked', 'unchecked'], ['broken', 'broken lately'], ['costly', 'costly'], ['cold', 'cold']];
 export const RULES_CAP = 300, COSTLY_N = 20, BACKS_CAP = 20;
 const live = v => (v?.rules?.rules || []).filter(r => r.state !== 'retired');
+// broken is measured once any rule carries the breaks join's number (a hook or slop guarantor leaves a record); none: null, not 0
+const brokenOf = (rs, n) => (rs.some(r => Number.isFinite(r.breaks)) ? n : null);
 /** row id -> the live rules with a home in it */
 export function rulesPerRow(v) {
   const n = new Map();
@@ -68,12 +70,13 @@ export function rulesPerRow(v) {
   return n;
 }
 const tokensOf = t => Math.ceil(String(t ?? '').length / 4);
-/** the summary numbers of the page: tokens every run loads, rules, rules with no guarantor that is on, rules broken in 30 days (null: H5) */
+/** the summary numbers of the page: tokens every run loads, rules, rules with no guarantor that is on, rules broken in 30 days (the ledger's
+ *  breaks join; null while no rule's guarantor leaves a record) */
 export function docsSummary(v) {
   if (!v) return null;
   const rs = live(v);
   return { every_run: (v.rows || []).filter(r => r.load === 'session' && r.exists).reduce((n, r) => n + (r.standing_tokens ?? r.tokens ?? 0), 0), rules: rs.length,
-    unchecked: rs.filter(r => !r.register?.on).length, broken: null };
+    unchecked: rs.filter(r => !r.register?.on).length, broken: brokenOf(rs, rs.filter(r => r.breaks > 0).length) };
 }
 // how a rule reaches a run, in words, from its home file's load class (an in-a-folder file: its folder and, once measured, K of N runs)
 const DELIVER = { session: 'every run', 'on-demand': 'on demand: may not be read', checkin: 'every check-in', chat: 'the chat', source: 'not loaded: it generates a file' };
@@ -90,17 +93,17 @@ function coldOf(h, row) {
 }
 const baseOf = p => String(p ?? '').replace(/\\/g, '/').split('/').at(-1);
 /** one ledger rule -> its Rules row (compact: 300 of them stay under the `other` budget's 100 kB, so a field at its default is left out -
- * g / found / tokens_day / cold / breaks null, said 0, homes 1; breaks stays out until H5 measures it) */
+ * g / found / tokens_day / cold null, breaks 0 or not measured, said 0, homes 1) */
 function ruleRow(r, byId) {
   const h = r.home || {}, row = h.row ? byId.get(h.row) : null, rec = String(h.path ?? '').startsWith('records:'), e = r.enforcement || {};
   const t = String(r.text ?? ''), reg = r.register, homes = (r.homes || []).length || 1, cold = coldOf(h, row);
   return { id: r.id, text: t.length > 160 ? t.slice(0, 157) + '...' : t, home: { key: h.row ?? (h.path && !rec ? `path:${h.path}` : null), name: rec ? h.path.slice(8) : baseOf(h.path), line: h.line ?? null },
     deliver: deliverOf(h, row), ...(reg?.guarantor?.kind ? { g: { kind: reg.guarantor.kind, ids: (reg.ids || []).map(i => i.id), on: !!reg.on } } : {}),
     ...(!reg && e.kind && e.kind !== 'prose' ? { found: `${e.kind}${e.target ? ` ${String(e.target).slice(0, 60)}` : ''}` } : {}),
-    ...(row && Number.isFinite(row.loads_day) ? { tokens_day: Math.round(tokensOf(r.text) * row.loads_day) } : {}), ...(homes > 1 ? { homes } : {}), ...(r.repeats ? { said: r.repeats } : {}), ...(cold === null ? {} : { cold }) };
+    ...(row && Number.isFinite(row.loads_day) ? { tokens_day: Math.round(tokensOf(r.text) * row.loads_day) } : {}), ...(homes > 1 ? { homes } : {}), ...(r.repeats ? { said: r.repeats } : {}), ...(cold === null ? {} : { cold }), ...(r.breaks > 0 ? { breaks: r.breaks } : {}) };
 }
 const costlyIds = rs => new Set(rs.filter(r => r.tokens_day > 0).sort((a, b) => b.tokens_day - a.tokens_day).slice(0, COSTLY_N).map(r => r.id));
-/** the rows of one filter chip: unchecked (no guarantor that is on), broken lately (H5: none until measured), costly (the COSTLY_N most tokens
+/** the rows of one filter chip: unchecked (no guarantor that is on), broken lately (a break in 30 days, the ledger's breaks join), costly (the COSTLY_N most tokens
  * per day), cold (its section cold); all = every row */
 export function showRules(rows, show) {
   if (show === 'unchecked') return rows.filter(r => !r.g?.on);
@@ -116,7 +119,7 @@ const ruleOrder = (a, b) => brokenFirst(a, b) || uncheckedFirst(a, b) || costlyF
 export function rulesPart(v, { cap = RULES_CAP } = {}) {
   const byId = new Map((v?.rows || []).map(r => [r.id, r])), seen = new Set();
   const rows = live(v).filter(r => !seen.has(r.id) && seen.add(r.id)).map(r => ruleRow(r, byId)).sort(ruleOrder);
-  const counts = Object.fromEntries(RULE_SHOW.map(([k]) => [k, k === 'broken' ? null : showRules(rows, k).length]));
+  const counts = Object.fromEntries(RULE_SHOW.map(([k]) => [k, k === 'broken' ? brokenOf(live(v), showRules(rows, k).length) : showRules(rows, k).length]));
   return { rules: rows.slice(0, cap), n: rows.length, counts };
 }
 // a guarantor's kind -> what it stops and who it binds (PLAN-HOMES s.4); a hook's own words come from lib/scope.mjs HOOK_RULES or a PH- rule file's explain (o.what)

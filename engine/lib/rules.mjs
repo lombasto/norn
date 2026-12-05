@@ -13,6 +13,9 @@
 // found enforcement shown as found, not registered). The register's drift is advisory records with places: rule-unregistered (a
 // sentence of a source with no row), row-rotten (the quote is gone; an edited sentence carries its drafted new quote), guarantor-gone
 // (an id that resolves to nothing), guarantor-found (the scan finds an enforcement the row does not name). Pure text / file reads.
+// doc-findings-view H5 (PLAN-HOMES s.5): the breaks join - each rule whose guarantor leaves a record gets its breaks in 30 days and the
+// last run (slop/homes.mjs joinBreaks over the scope refusals and the stored slop checks), hard (its home line sits in a hard-stop / safety
+// section: it never moves), and the ledger's folders (the files tracked under each folder a rule's paths share) for homes.mjs recommend.
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -24,7 +27,9 @@ import { readText, readTextA } from './fsnap.mjs';
 import { dupMatch } from './dupdirs.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered } from './slop/register.mjs';
 import { effectiveRules, loadRules } from './slop/check.mjs';
-import { HOOK_RULES, hookRules, scopeOn, hookRulesDir, compileHookRule } from './scope.mjs';
+import { HOOK_RULES, hookRules, scopeOn, hookRulesDir, compileHookRule, refusals } from './scope.mjs';
+import { slopChecks } from './slop/host.mjs';
+import { joinBreaks, HARD_RE, namedOf, folderOf } from './slop/homes.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
 const lc = p => (process.platform === 'win32' ? fwd(p).toLowerCase() : fwd(p));
@@ -305,7 +310,7 @@ const proseFor = (R, l) => !!R?.reg && Object.entries(R.reg.prose).some(([src, q
 
 // ---------- the ledger ----------
 /**
- * rows (instructions discover, with ids) -> { rules, counts, advisories, cards }. o: { project, items, hints (lint: missing-path /
+ * rows (instructions discover, with ids) -> { rules, counts, advisories, cards, folders (H5: { F: files tracked under F }) }. o: { project, items, hints (lint: missing-path /
  * unknown-command), home, files (git ls-files of the repo, relative), remember (store the ids for "retired"), now, tracked (a path ->
  * was it ever in git history; default onceTracked) }
  */
@@ -371,6 +376,12 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
     if (!R.rows.some(x => x.moved && x.src === src && covers(x.w.text, s.text))) adv.push(advisory({ phase: 'P3', check: 'H1', key: 'rule-unregistered', severity: 'low', surface: 'rule', subject: `${src} ${s.text.slice(0, 200)}`,
       places: [placeOf(abs, s.line)], why: `a sentence of ${src} no register row covers: "${s.text.slice(0, 160)}"`, source: REG_SOURCE,
       fix: { tier: 'card', action: 'add a row (its class and guarantor), or quote it in the prose list if it states no rule', kind: 'call', ways: ['Add a row', 'It is prose'] } }));
+  // H5: the breaks join, a hard stop's mark (the heading above its home line), the folders the rules' paths share
+  joinBreaks(rules, { refusals: p.state ? refusals(p.state) : [], checks: p.state ? slopChecks(p.state) : [], now }).forEach((r, i) => { rules[i] = r; });
+  const heads = new Map(), headOf = h => { const k = lc(h.path); if (!heads.has(k)) heads.set(k, (readText(h.path) ?? '').split(/\r?\n/)); return heads.get(k).slice(0, h.line).reverse().find(l => /^#{1,6}\s/.test(l)) ?? ''; };
+  for (const r of rules) if (r.home?.line && !String(r.home.path).startsWith('records:') && HARD_RE.test(headOf(r.home))) r.hard = true;
+  const folders = {};
+  for (const r of rules) { const n = namedOf(r.text), f = n.paths.length && !n.commands.length ? folderOf(n.paths) : ''; if (f && !(f in folders)) folders[f] = files.filter(x => lc(x).startsWith(lc(f) + '/')).length; }
   // hole 4: a rule line pointing at a path / command that is gone (the lint's hints, on rule lines only). "Gone" = git history says the
   // path was tracked once and is deleted now; a path git never had (a runtime flag file, a typo) is its own, lower kind.
   const at = new Map(lines.filter(l => l.line).map(l => [`${lc(l.path)}:${l.line}`, l]));
@@ -403,7 +414,7 @@ export function ruleLedger(rows, { project: p = {}, items = {}, hints = [], home
     try { fs.mkdirSync(path.dirname(file), { recursive: true }); const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify({ at: iso, rules: keep, retired, cards })); fs.renameSync(tmp, file); } catch { /* a read-only state: the ledger still shows, retired waits for a writable scan */ }
   }
   const counts = Object.fromEntries(STATES.map(s => [s, rules.filter(r => r.state === s).length]));
-  return { rules, counts, advisories: adv, cards };
+  return { rules, counts, advisories: adv, cards, folders };
 }
 /**
  * the directive that asked for a card (its approval) -> { id, state, at } or null. A card's id is a hash of its cluster's first

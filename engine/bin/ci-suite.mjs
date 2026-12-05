@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Run the node suite and fail only on a red NOT listed in tests/KNOWN-REDS.txt.
 // usage: node engine/bin/ci-suite.mjs [--known F] [--concurrency N] [--file-cap S] [--pulse S] [--gate-wait MIN]
-//   [--changed BASE [--max N|all] [--plan]] [--shard K/N [--times F]] [--json F [--census]] [glob ...]
+//   [--changed BASE [--max N|all] [--plan]] [--windows] [--shard K/N [--times F]] [--json F [--census]] [glob ...]
 //   (default: tests/KNOWN-REDS.txt, 3, FILE_CAP_S, PULSE_S, GATE_WAIT_MIN, "tests/*.test.mjs", --max 20, tests/ci-times/<platform>.json).
 //        node engine/bin/ci-suite.mjs --join GLOB --shards N [--known F] [--json F]
 //   --pulse S prints a pulse line every S seconds while files run (lib/cisuite.mjs pulseLine: the running files, memory, the processes).
@@ -15,7 +15,8 @@
 //   ci-times artifact); its --json report adds the shard, the files picked and its reds. --join GLOB reads every shard report GLOB matches and fails
 //   when a shard is missing or a picked file ran in no shard or in two, then judges all their reds at once (ciShards joinShards); its
 //   --json writes the shards' time rows as one file (the ci-times-<os> artifact). --plan prints the pick's files=, shards=, matrix= lines
-//   (GITHUB_OUTPUT: pr.yml shards a large pick, ciShards prShards) and runs nothing.
+//   and its Windows-sensitive share's wfiles=, wshards=, wmatrix= (GITHUB_OUTPUT: pr.yml shards a large pick, ciShards prShards; wshards=0
+//   starts no Windows job) and runs nothing. --windows keeps only the Windows-sensitive files (ciShards WINDOWS_TESTS: pr.yml's windows job).
 // The suite is one `node --test` per matched file, N at a time, plus a reporter that writes the reds; smoke.test.mjs
 // then runs alone (DEC-78). CI and the merge lanes call this script: it is the one home of the suite command.
 // exit 0 = no new red, 1 = a new red, a file that left a process alive or one past the wall cap (named on stdout), 2 = usage / the suite produced no result.
@@ -30,7 +31,7 @@ import { killTree } from '../lib/killtree.mjs';
 import { listProcsAsync } from '../lib/strays.mjs';
 import { acquireGate, GATE_WAIT_MIN } from '../lib/gatelock.mjs';
 import { holdJob } from '../lib/jobguard.mjs';
-import { parseShard, planShards, timesOf, joinShards, prShards } from '../lib/ciShards.mjs';
+import { parseShard, planShards, timesOf, joinShards, prShards, windowsTests, winShards } from '../lib/ciShards.mjs';
 
 const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib');
 const REPORTER = pathToFileURL(path.join(LIB, 'ci-reporter.mjs')).href;
@@ -42,7 +43,7 @@ const FILE_CAP_S = 600;
 // CI 47077236880: a runner lost mid-suite keeps no log but what streamed live: a pulse a minute names what ran when it went
 const PULSE_S = 60;
 let known = 'tests/KNOWN-REDS.txt', conc = '3', capS = FILE_CAP_S, pulseS = PULSE_S, gateWait = GATE_WAIT_MIN, changed = null, max = null, json = null, census = false;
-let shardArg = null, times = `tests/ci-times/${process.platform}.json`, plan = false, joinGlob = null, shardsN = null;
+let shardArg = null, times = `tests/ci-times/${process.platform}.json`, plan = false, joinGlob = null, shardsN = null, windows = false;
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--known') known = argv[++i];
   else if (argv[i] === '--gate-wait') gateWait = Number(argv[++i]);
@@ -54,6 +55,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (argv[i] === '--shard') shardArg = argv[++i] ?? '';
   else if (argv[i] === '--times') times = argv[++i];
   else if (argv[i] === '--plan') plan = true;
+  else if (argv[i] === '--windows') windows = true;
   else if (argv[i] === '--join') joinGlob = argv[++i];
   else if (argv[i] === '--shards') shardsN = Number(argv[++i]);
   else if (argv[i] === '--file-cap') capS = Number(argv[++i]);
@@ -74,6 +76,7 @@ const shard = shardArg == null ? null : parseShard(shardArg);
 if (shardArg != null && !shard) { console.error(`ci-suite: --shard needs K/N with 1 <= K <= N, got "${shardArg}"`); process.exit(2); }
 if (plan && !changed) { console.error('ci-suite: --plan needs --changed BASE'); process.exit(2); }
 if (plan && shard) { console.error('ci-suite: --plan plans the shards, --shard runs one: not both'); process.exit(2); }
+if (plan && windows) { console.error('ci-suite: --plan prints the Windows share itself (wfiles=): not with --windows'); process.exit(2); }
 if (!times || times.startsWith('--')) { console.error('ci-suite: --times needs a file'); process.exit(2); }
 if ((joinGlob == null) !== (shardsN == null)) { console.error('ci-suite: --join GLOB and --shards N go together'); process.exit(2); }
 if (joinGlob != null && (!joinGlob || joinGlob.startsWith('--') || !(Number.isInteger(shardsN) && shardsN >= 1))) { console.error('ci-suite: --join needs a glob of the shard reports and --shards a number >= 1'); process.exit(2); }
@@ -128,12 +131,24 @@ if (changed) {
   const graph = max === Infinity, p = pickTests(paths, files, read, max ?? 20, null, { graph, files: listing });
   console.log(`ci-suite: ${paths.length} file(s) changed since ${changed}: ${p.run.length} test file(s) picked${graph ? ' (whole import graph)' : ''}`);
   if (p.left.length) console.log(`ci-suite: ${p.left.length} more import a changed file, left to the full suite after the merge: ${p.left.join(' ')}`);
-  if (!p.run.length) { console.log('ci-suite: no test file to run'); if (plan) console.log('files=0\nshards=1\nmatrix=[1]'); report({ picked: [] }); process.exit(0); }
+  if (!p.run.length) { console.log('ci-suite: no test file to run'); if (plan) planLines([]); report({ picked: [] }); process.exit(0); }
   files = p.run;
 }
+// ci-shards S1 / pr-windows S1: pr.yml's plan job reads these lines into its outputs; the shards it starts pick the same files from the
+// same base sha. An empty pick still runs one ubuntu shard (its report says so); a pick with no Windows-sensitive file starts no windows job.
+function planLines(files) {
+  const n = prShards(files.length), w = windowsTests(files), wn = winShards(w.length), ks = k => `[${Array.from({ length: k }, (_, i) => i + 1)}]`;
+  if (w.length) console.log(`ci-suite: ${w.length} Windows-sensitive file(s) picked: ${w.join(' ')}`);
+  console.log(`files=${files.length}\nshards=${n}\nmatrix=${ks(n)}\nwfiles=${w.length}\nwshards=${wn}\nwmatrix=${ks(wn)}`);
+}
+if (plan) { planLines(files); process.exit(0); }
+// pr-windows S1: the windows job's share, the picked files main's Windows shards have turned red on alone (ciShards WINDOWS_TESTS)
+if (windows) {
+  files = windowsTests(files);
+  console.log(`ci-suite: ${files.length} Windows-sensitive test file(s) of the pick`);
+  if (!files.length) { report({ picked: [] }); process.exit(0); }
+}
 const picked = files;
-// ci-shards S1: pr.yml's plan job reads these lines into its outputs; the shards it starts pick the same files from the same base sha
-if (plan) { const n = prShards(files.length); console.log(`files=${files.length}\nshards=${n}\nmatrix=[${Array.from({ length: n }, (_, i) => i + 1)}]`); process.exit(0); }
 if (shard) {
   // the times of a main run on this OS: a file not in the table (or no table) weighs the mean, so a stale table skews the balance, never the set
   let t = {};
