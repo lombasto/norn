@@ -5,6 +5,8 @@
 // a rebased landing or a deleted branch never turns merged work back into DONE; what cannot be decided asks the owner for one ruling.
 // A deliverable comes from a run's end (onRunDone: the run ended DONE with commits off main) or, for a lane committed by hand that no
 // run delivered, from the merge step (handDeliverable, called by norn merge-land): work landed another way gets its record at the merge.
+// work-order W7: land in order - a DONE tip is merged in memory against the DONE work of other lanes not merged (landCheck); a conflict
+// makes the deliverable land after that work (an automatic after in its done record, liveAfters / afterHold: the merge queue skips it).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fold, readEvents, recordsFile, loadState, loadShared, record, idNum } from './records.mjs';
@@ -17,6 +19,7 @@ import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
 import { queueOf } from './runs.mjs';
 import { prFile, readPrs, checksWord, fixFacts } from './prcache.mjs';
 import { readJsonS } from './fsnap.mjs';
+import { lines } from './gitfacts.mjs';
 import { testsFor, classify, IMPACT_FILE } from './testtimes.mjs';
 
 export const DEFAULTS = { main: 'main', remote: 'origin', branches: ['feat/*', 'fix/*'], native: null, receipts: [],
@@ -202,14 +205,14 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
       delivers: deliversOf(it) ?? g.subject ?? '', subject: g.subject ?? null, tip: g.tip, done_tip: tipAtDone, verdict, branch_exists: g.exists ?? null, done_utc: doneUtc, days, behind: g.behind, ahead: g.ahead,
       native: g.native, native_files: g.native_files, pr, prs: prsOf(it, state === 'merged' || state === 'installed' || !!superseded, prCache, tries), merges: mergeTimes(it), park, asked, due, rehearsal, resolve, ...(superseded ? { superseded } : {}), ...(dropped ? { dropped } : {}),
       merged_how: m?.how ?? null, merge_commit: m?.merge_commit ?? null, merged_at: m?.merged_at ?? null, merge_pr: m?.pr ?? null, merge_latched: !!m?.latched,
-      unknown_why: j.unknown, ruling: rulingOf(it.id), ...(reverted ? { reverted } : {}) };
+      unknown_why: j.unknown, ruling: rulingOf(it.id), after: afterOf(it), ...(reverted ? { reverted } : {}) };
     };
   });
   for (const sc of scanner.scans()) if (sc.s && sc.want.length) sc.s.rehearseMany(sc.want);
   const st = (() => { try { return loadState(stateDir); } catch { return { items: {} }; } })(), queue = queueOf(Object.values(st.items), {}, fixFacts(stateDir));   // an unreadable state: no runs, so no queue positions in the why words (the deliverables still list)
   const readNotes = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
   const mq = loadMqWhy(stateDir), fill = loadFillWhy(stateDir);   // land-push: the merge queue's skip of each branch; merge-slot: why each queued merge waits
-  const rows = later.map(f => f()).map(r => ({ ...r, state_word: stateWord(r), why_not: whyNotMerged(r, { items: st.items, queue, readNotes, mq, fill }) }));
+  const rows = liveAfters(later.map(f => f())).map(r => ({ ...r, state_word: stateWord(r), why_not: whyNotMerged(r, { items: st.items, queue, readNotes, mq, fill }) }));
   scanner.finish();
   writeCache(stateDir, cache, before);
   rows.sort((a, b) => b.days - a.days);
@@ -386,13 +389,60 @@ export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
   // lane-state S4a (header-agents): a lane's branch keeps one deliverable across its stages, so each `done` carries its own stage's title
   // (its brief's heading) and the landing PR is titled by the newest (deliversOf) - never by the stage that created the record
   const delivers = heading(r.data.brief) || heading(r.data.notes) || info.branch;
-  if (ex) return record(stateDir, { kind: 'deliverable', ev: 'done', id: ex.id, by: 'launcher', data: { run: r.id, tip: info.tip, done_utc, delivers } }, opts);
-  return record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data: dlvData({ ...info, lane: r.data.lane, run: r.id, delivers, done_utc, source: 'run' }) }, opts);
+  const after = landAfter(stateDir, r.data.lane, r.data.worktree, info.tip, git);
+  if (ex) return record(stateDir, { kind: 'deliverable', ev: 'done', id: ex.id, by: 'launcher', data: { run: r.id, tip: info.tip, done_utc, delivers, after } }, opts);
+  return record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data: dlvData({ ...info, lane: r.data.lane, run: r.id, delivers, done_utc, source: 'run', after }) }, opts);
 }
 /** what a deliverable delivers now: the title its newest `done` carries (that stage's brief heading), else the one it was created with | null */
 export const deliversOf = it => it?.history?.findLast(h => h.ev === 'done' && h.data?.delivers)?.data.delivers ?? it?.data?.delivers ?? null;
 /** The data of a new deliverable (ev create), the one builder of onRunDone and handDeliverable: empty fields are left out. */
-const dlvData = ({ repo, branch, tip, lane, run, delivers, done_utc, source }) => Object.fromEntries(Object.entries({ repo, branch, tip, lane, run, delivers, done_utc, source }).filter(([, v]) => v));
+const dlvData = ({ repo, branch, tip, lane, run, delivers, done_utc, source, after }) => Object.fromEntries(Object.entries({ repo, branch, tip, lane, run, delivers, done_utc, source, after }).filter(([, v]) => v));
+
+// ---------- work-order W7 (PLAN 5.4 item 1): land in order ----------
+// 39 of 171 territory cases of the week of 28 Nov closed `merge: conflict`: two branches on one file raced to main and the second met
+// the first at its landing, after both workers had gone (a resolve run, or a hand merge). Now a DONE tip is merged in memory (git
+// merge-tree, no checkout) against main and against the DONE work of other lanes not merged yet. Main: the worker merges it itself at
+// `norn done` (dod.mjs landGate). Work ahead: the deliverable lands after it, so the second merge meets the first on main, in order.
+const trackRef = (main = DEFAULTS.main, remote = DEFAULTS.remote) => `refs/remotes/${remote}/${main}`;
+/** the automatic after a deliverable's last DONE recorded: [{ dlv, lane, files }] (what it lands after while that work is not merged) */
+export const afterOf = it => lastEv(it, ['done', 'create'])?.data?.after ?? [];
+/** the DONE work of other lanes not merged that a DONE of `lane` now lands after -> [{ dlv, lane, tip }]: open (a parked, dropped or
+ *  superseded one lands nothing soon), no merge latched since its last DONE, its tip not on main, not refused at its tip, and not itself
+ *  after this lane (one order: a later round of the earlier lane never waits for the lane that waits for it) */
+export function aheadOf(stateDir, lane, { items = loadDeliverables(stateDir), cwd = null, git = makeGit(), ref = trackRef() } = {}) {
+  return Object.values(items).filter(it => it.state === 'open' && it.data?.lane && it.data.lane !== lane && lastEv(it, ['merged', 'done'])?.ev !== 'merged'
+    && verdictOf(it)?.ev !== 'refuse' && !afterOf(it).some(a => a.lane === lane)).map(it => ({ dlv: it.id, lane: it.data.lane, tip: doneTipOf(it) }))
+    .filter(o => o.tip && !(cwd && isAncestor(cwd, o.tip, ref, git)));
+}
+/** a tip merged in memory against main and against each piece of work ahead -> { main: [files] (its conflicts; [] clean; null: git gave no
+ *  answer), after: [{ dlv, lane, files }] }. Only work that shares a changed file is merged, and its conflict counts on the files both sides
+ *  changed since main: a file only main changed is main's conflict (the worker's to merge), not a reason to wait for the other lane */
+export function landCheck(cwd, tip, { git = makeGit(), ref = trackRef(), ahead = [] } = {}) {
+  const merge = (a, b) => { const r = git(cwd, ['merge-tree', '--write-tree', '--name-only', '--no-messages', a, b], { status: true, allowFail: true }); return r?.code === 0 ? [] : r?.code === 1 ? [...new Set(lines(r.out).slice(1))] : null; };
+  const own = t => new Set(lines(git(cwd, ['diff', '--name-only', '--no-renames', `${ref}...${t}`], { allowFail: true })));
+  const mine = own(tip), after = [];
+  for (const o of ahead) {
+    const theirs = own(o.tip), shared = [...mine].filter(f => theirs.has(f));
+    const files = shared.length ? (merge(tip, o.tip) || []).filter(f => mine.has(f) && theirs.has(f)) : [];
+    if (files.length) after.push({ dlv: o.dlv, lane: o.lane, files: files.sort() });
+  }
+  return { main: merge(ref, tip), after };
+}
+/** onRunDone's automatic after of a lane's new DONE tip | undefined (none, or git could not tell: a deliverable is never lost to this check) */
+function landAfter(stateDir, lane, cwd, tip, git) {
+  try { const a = landCheck(cwd, tip, { git, ahead: aheadOf(stateDir, lane, { cwd, git }) }).after; return a.length ? a : undefined; }
+  catch { return undefined; /* git failed (a worktree gone, a bad ref): the deliverable is recorded with no after and lands as before W7 */ }
+}
+/** the view rows with each automatic after cut to the work it still waits for -> rows: the earlier row still open and DONE (not merged,
+ *  parked, dropped, superseded or refused). Level-triggered like a queued run's after: (after.mjs): the earlier work dropped or merged, the
+ *  after goes with no record. Two rows that name each other (DONE rounds that each found the other ahead) hold neither: never two stuck */
+export function liveAfters(rows) {
+  const by = new Map(rows.map(r => [r.id, r]));
+  const holds = (r, a) => { const o = by.get(a.dlv); return !!o && o.record_state === 'open' && o.state === 'done' && !o.superseded && !o.dropped && o.verdict?.ev !== 'refuse' && !(o.after || []).some(x => x.dlv === r.id); };
+  return rows.map(r => ({ ...r, after: (r.after || []).filter(a => holds(r, a)) }));
+}
+/** what an automatic after keeps off main -> { kind: 'after', why } | null (a view row cut by liveAfters) */
+export const afterHold = row => row?.after?.length ? { kind: 'after', why: `lands after ${row.after.map(a => `${a.dlv} (lane ${a.lane}): ${a.files.slice(0, 4).join(', ')}${a.files.length > 4 ? ` (+${a.files.length - 4})` : ''}`).join('; ')} - their tips conflict (git merge-tree): the automatic after of its DONE` } : null;
 /**
  * hand-landed S1 (DIR-b-35): norn merge-land, for a lane branch with no live deliverable - a lane committed by hand, which no run's end
  * delivered. When a lane record of this home names the branch, create its deliverable (source hand, no run) so the lane's row says what

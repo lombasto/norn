@@ -98,7 +98,7 @@ import { isNeed, needsYou } from './terms.mjs';
 import { docsList as docsListOf, docKey, fileLines, rulesPart, guarantorsPart } from './docparts.mjs';
 import { pathsIn } from './prose.mjs';
 import { paragraphs, sectionsOf, keepSection } from '../lib/instructions.mjs';
-import { enforceCardsAsync, HOOK_GUARANTORS } from '../lib/rules.mjs';
+import { enforceCardsAsync } from '../lib/rules.mjs';
 import { auditsView, acceptText, auditFiles } from '../lib/audit.mjs';
 import { dupOf, dupMessage } from '../lib/dupdirs.mjs';
 import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, DECLINE_LANE } from '../lib/fixer.mjs';
@@ -122,7 +122,7 @@ import { slopHolds, unwaived, slopFiles, slopDir, meterSeries, waiverCmd, voiceF
 import { meterDelta, loadMeter } from '../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules } from '../lib/slop/check.mjs';
 import { lintersFiles } from '../lib/slop/linters.mjs';
-import { refusals, withRefusals, REFUSAL_DAYS, refusalsFile } from '../lib/scope.mjs';
+import { refusals, withRefusals, REFUSAL_DAYS, refusalsFile, HOOK_RULES } from '../lib/scope.mjs';
 import { recordWeights } from '../lib/recordweight.mjs';
 import { pickHalf, nearEndMin, pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
@@ -1490,7 +1490,7 @@ export function createDashboard(o) {
     const inside = (dir, f) => { const r = path.relative(dir, f); return !!r && !r.startsWith('..') && !path.isAbsolute(r) ? f : null; };
     return b ? inside(briefsDirOf(p), path.join(briefsDirOf(p), b[1])) : d && p.root ? inside(path.resolve(p.root), path.resolve(p.root, d[1])) : null;
   }
-  const HOOK_WHAT = Object.fromEntries(Object.entries(HOOK_GUARANTORS).map(([id, h]) => [id, h.what]));
+  const HOOK_WHAT = Object.fromEntries(Object.entries(HOOK_RULES).map(([id, h]) => [id, h.what]));
   function docsAt(p, url) {
     const c = insCache(p), name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
     if (name === null) return { project: p.name, ...docsListOf({ v: c.v, docs: docsList(p), limit: Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP }),

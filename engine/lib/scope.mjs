@@ -12,6 +12,10 @@
 // hook for those checks (guardSettings). The full suite runs in CI (GitHub) and
 // `norn tests measure`, neither of which is a claude run, so no run kind needs an exemption.
 // RM-a-90: the hook also refuses a tree kill (killCheck) in every claude run, so a run always gets it for its shell tools.
+// doc-findings-view H4a (PLAN-HOMES s.4): every refusal is { rule, why }, its rule an id of HOOK_RULES (the one table: the register names
+// these as hook guarantors, rules.mjs reads it) or of a project's own hook rule, <project folder>/rules/hooks/PH-<name>.json (hookRules:
+// data, checked with its fixture at every load; the last link of scopeCheck). A PH- rule in mode watch records what it would have
+// refused (watch: true) and lets the call pass. Its needles go into the scope file, so norn-hook starts Node only for a call holding one.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,6 +40,8 @@ const norm = p => fold(fwd(path.resolve(p)).replace(/\/+$/, ''));
 const under = (p, root) => p === root || p.startsWith(root + '/');
 // a check-in works in the main checkout and may push main; a MERGE stage opens a PR (norn merge-land) and a lane run never pushes main
 const mayPushMain = spec => spec.kind === 'checkin';
+/** a refusal: its rule id and the plain reason the run reads */
+const no = (rule, why) => ({ rule, why });
 
 export const refusalsFile = state => path.join(state, 'scope', 'refusals.jsonl');
 /** the PreToolUse hook: norn-hook, which passes the calls this file surely allows and hands the rest to `norn scope check` */
@@ -50,6 +56,30 @@ export const scopeOn = policy => policy?.dod?.scope === 'on';
 /** scopeOn for one run: a monorepo project's run (o.subdir) is guarded unless policy.dod.scope says off */
 export const scopeOnFor = (policy, o = {}) => scopeOn(policy) || (!!o.subdir && policy?.dod?.scope !== 'off');
 
+/** every built-in refusal of this hook by rule id: what it stops, and on(project policy) = its policy switch (a monorepo run's own
+ *  Scope aside). The register names an id as a row's hook guarantor (rules.mjs guarantorOf); a project's own are PH- files (hookRules) */
+const tp = f => pol => f(testsPolicy(pol)), always = () => true;
+export const HOOK_RULES = {
+  'H-tests-direct': { what: 'a direct test command in a run is refused: tests go through norn tests run', on: tp(t => !testsFree(t)) },
+  'H-tests-light': { what: 'a run tests only the files that directly cover its change (policy.tests.mode light)', on: tp(t => t.mode === 'light') },
+  'H-tests-browser': { what: 'a run never starts a page (browser) test (policy.tests.browser ci)', on: tp(t => t.browser === 'ci') },
+  'H-full-suite': { what: 'a run never starts the full suite (policy.tests.full_suite deny)', on: tp(t => t.full_suite === 'deny') },
+  'H-tests-budget': { what: 'a run stops testing past policy.tests.run_budget_min', on: tp(t => t.run_budget_min > 0) },
+  'H-tests-off': { what: 'a run of a project whose policy.tests.mode is off runs no test', on: tp(t => t.mode === 'off') },
+  'H-tree-kill': { what: 'a run never kills by a recorded parent pid (Git Bash kill <pid>, taskkill /T)', on: always },
+  'H-outside-worktree': { what: 'a run writes only inside its working directories (policy.dod.scope on)', on: scopeOn },
+  'H-outside-scope': { what: 'a run writes only inside its brief\'s Scope (policy.dod.scope on)', on: scopeOn },
+  'H-push-force': { what: 'a run never force-pushes (--force, --mirror, a +refspec)', on: scopeOn },
+  'H-push-delete': { what: 'a run never deletes a remote branch', on: scopeOn },
+  'H-push-main': { what: 'a run never pushes main (only a check-in may): the merge opens a pull request', on: scopeOn },
+  'H-git-outside': { what: 'a run resets, cleans, deletes branches and removes worktrees only in its own worktree', on: scopeOn },
+  'H-branch-main': { what: 'a run never deletes main', on: scopeOn },
+  'H-gh-repo': { what: 'a run never edits, deletes or changes the visibility of the repository', on: scopeOn },
+  'H-rm-outside': { what: 'a run deletes recursively only inside its working directories', on: scopeOn },
+  'H-unreadable': { what: 'a run whose spec, brief or policy the hook cannot read is refused (the guard fails closed)', on: always },
+  'H-rule-bad': { what: 'a run whose project has a hook rule that does not load is refused, naming the file (fails closed)', on: always },
+};
+
 const RULES = ['git push --force*', 'git push -f*', 'git push * --force*', 'git push * -f*', 'git push --mirror*', 'git push * --mirror*', 'gh repo edit*', 'gh repo delete*'];
 const MAIN_RULES = ['git push * main', 'git push * master', 'git push * main *', 'git push * master *', 'git push *:main*', 'git push *:master*', 'git push *refs/heads/main*', 'git push *refs/heads/master*'];
 /** the --settings part of a guarded run: deny rules (Bash + PowerShell spellings), the write block, the PreToolUse hook */
@@ -63,7 +93,7 @@ export function scopeSettings(spec, hook) {
 export function guardSettings(policy, spec, hook) {
   return scopeOnFor(policy, spec) ? scopeSettings(spec, hook) : { hooks: { PreToolUse: [{ matcher: 'Bash|PowerShell', hooks: [hook] }] } };
 }
-/** a shell call against policy.tests (testpolicy.mjs testsCheck) -> the refusal reason, else null. Only for a test command under a budget:
+/** a shell call against policy.tests (testpolicy.mjs testsCheck) -> the refusal { rule, why }, else null. Only for a test command under a budget:
  *  the run's test time comes from its transcript (the payload's transcript_path), its failed test files and its rerun past the budget from
  *  the run's rows (run: the hook's --run / META_RUN_ID) in the test cache log beside state (testpolicy.mjs readTestRun; DEC-a-683). */
 export function testsHook(p, policy, worktree, { run = null, state = null } = {}) {
@@ -90,13 +120,18 @@ export function scopeOf(spec) {
 // scopeOf's paths normalised and folded as checkFile compares them, the Scope entries as inScope reads them, and the brief's mtime -
 // scopeOf reads the brief at every call, so a brief edited since launch makes norn-hook hand every file call to Node
 export const scopeFile = (state, run) => path.join(state, 'runs', `${run}.scope.json`);
-// test-diet S1: tests_free = policy.tests at launch leaves nothing to check on a test command, so norn-hook passes those without Node
+// test-diet S1: tests_free = policy.tests at launch leaves nothing to check on a test command, so norn-hook passes those without Node.
+// H4a: needles = the project's hook rules' needles, lowercased (norn-hook hands a call holding one to Node); null when a rule file does
+// not load, so every call goes to Node, which refuses naming the file. A rule file added or edited after launch reaches only the calls
+// that go to Node anyway.
 export function writeScopeFile(state, run, spec) {
   const c = scopeOf(spec), brief = spec.brief && spec.brief !== '-' ? path.resolve(spec.brief) : null;
-  let ms = null;
+  let ms, needles;
   try { ms = brief ? String(Math.floor(fs.statSync(brief).mtimeMs)) : null; } catch { ms = null; }
+  // a rule file that does not load: no needle list, so norn-hook hands every call to Node, whose scopeCheck refuses naming the file
+  try { needles = [...new Set(hookRules(projectDirOf(spec)).flatMap(r => r.needles.map(n => n.toLowerCase())))]; } catch { needles = null; /* see above: every call goes to Node */ }
   fs.writeFileSync(scopeFile(state, run), JSON.stringify({ worktree: c.worktree, free: c.free, scope: c.scope.map(x => fold(fwd(x).replace(/^\.\//, '').replace(/\/+$/, ''))), brief, brief_ms: ms,
-    tests_free: testsFree(testsPolicy(spec.ctx_from ? specPolicy(spec) : null)) }));
+    tests_free: testsFree(testsPolicy(spec.ctx_from ? specPolicy(spec) : null)), needles }));
 }
 
 // ---------- paths ----------
@@ -120,9 +155,9 @@ const at = (cwd, word, env) => { const v = expand(word, env); if (v === null || 
 function checkFile(file, cwd, c) {
   const abs = path.resolve(cwd || c.worktree, file), p = norm(abs);
   if (c.free.some(r => under(p, r))) return null;
-  if (!under(p, c.worktree)) return `${fwd(file)} is outside this run's working directories (${c.shown.join(', ')}): write inside the worktree, or put the need in your NOTES`;
+  if (!under(p, c.worktree)) return no('H-outside-worktree', `${fwd(file)} is outside this run's working directories (${c.shown.join(', ')}): write inside the worktree, or put the need in your NOTES`);
   const rel = fwd(abs).slice(c.worktree.length + 1);   // as written (the message); the match folds both sides
-  if (c.scope.length && !inScope(fold(rel), c.scope.map(fold))) return `${rel} is outside the brief's Scope (${c.scope.join(', ')}): stay inside Scope, or say in your NOTES why the file must change`;
+  if (c.scope.length && !inScope(fold(rel), c.scope.map(fold))) return no('H-outside-scope', `${rel} is outside the brief's Scope (${c.scope.join(', ')}): stay inside Scope, or say in your NOTES why the file must change`);
   return null;
 }
 
@@ -149,7 +184,7 @@ const WRAP = new Set(['sudo', 'command', 'nohup', 'time', 'exec', 'env', 'builti
 const SHELLS = /^(sh|bash|zsh|dash|powershell|pwsh)(\.exe)?$/i;
 const base = w => path.basename(fwd(w)).replace(/\.exe$/i, '').toLowerCase();
 
-/** one shell command line -> the first refusal reason, or null */
+/** one shell command line -> the first refusal { rule, why }, or null */
 function checkShell(cmd, cwd0, c, env, depth = 0) {
   let cwd = cwd0 ? path.resolve(cwd0) : null;
   for (let ws of segments(String(cmd))) {
@@ -187,41 +222,41 @@ function checkGit(a, cwd, c, env) {
   const sub = a[i], args = a.slice(i + 1), flags = args.filter(x => x.startsWith('-')), short = flags.filter(x => /^-[^-]/.test(x)).join('');
   const off = where(dir, c);
   if (sub === 'push') {
-    if (flags.some(f => /^--(force|force-with-lease|force-if-includes)(=|$)/.test(f)) || /f/.test(short.replace(/-/g, ''))) return 'a force push rewrites the remote branch: push without --force (merge or rebase locally, then a plain push)';
-    if (flags.includes('--mirror')) return 'git push --mirror overwrites every remote ref (a force push): push your own branch';
+    if (flags.some(f => /^--(force|force-with-lease|force-if-includes)(=|$)/.test(f)) || /f/.test(short.replace(/-/g, ''))) return no('H-push-force', 'a force push rewrites the remote branch: push without --force (merge or rebase locally, then a plain push)');
+    if (flags.includes('--mirror')) return no('H-push-force', 'git push --mirror overwrites every remote ref (a force push): push your own branch');
     const pos = args.filter(x => !x.startsWith('-')).slice(1);   // the remote, then the refspecs
-    if (pos.some(r => r.startsWith('+'))) return `a +refspec (${pos.find(r => r.startsWith('+'))}) is a force push: push without the +`;
-    if (flags.includes('--delete') || /d/.test(short.replace(/-/g, '')) || pos.some(r => r.startsWith(':'))) return 'deleting a remote branch is the owner\'s call: leave it, and name it in your NOTES';
+    if (pos.some(r => r.startsWith('+'))) return no('H-push-force', `a +refspec (${pos.find(r => r.startsWith('+'))}) is a force push: push without the +`);
+    if (flags.includes('--delete') || /d/.test(short.replace(/-/g, '')) || pos.some(r => r.startsWith(':'))) return no('H-push-delete', 'deleting a remote branch is the owner\'s call: leave it, and name it in your NOTES');
     if (!c.pushMain) {
-      if (flags.includes('--all') || flags.includes('--branches')) return 'git push --all pushes every branch, main too: push your own branch only';
+      if (flags.includes('--all') || flags.includes('--branches')) return no('H-push-main', 'git push --all pushes every branch, main too: push your own branch only');
       const dst = pos.map(r => r.split(':').pop().replace(/^refs\/heads\//, ''));
-      if (dst.some(b => b === 'main' || b === 'master')) return `a push to ${dst.find(b => b === 'main' || b === 'master')} is the merge's job: push your feat/* branch`;
+      if (dst.some(b => b === 'main' || b === 'master')) return no('H-push-main', `a push to ${dst.find(b => b === 'main' || b === 'master')} is the merge's job: push your feat/* branch`);
       if (!pos.length && dir !== null) {
         const b = spawnSync('git', ['-C', dir, 'symbolic-ref', '--short', '-q', 'HEAD'], { encoding: 'utf8', windowsHide: true, timeout: 20000 }).stdout?.trim();
-        if (b === 'main' || b === 'master') return `this checkout is on ${b}: a bare git push pushes ${b}, the merge's job - push your feat/* branch`;
+        if (b === 'main' || b === 'master') return no('H-push-main', `this checkout is on ${b}: a bare git push pushes ${b}, the merge's job - push your feat/* branch`);
       }
     }
     return null;
   }
-  if (sub === 'reset' && args.includes('--hard') && off) return `git reset --hard in ${off} is outside this run's worktree ${fwd(c.worktree)}: reset only your own worktree`;
-  if (sub === 'clean' && (flags.includes('--force') || /f/.test(short)) && off) return `git clean -f in ${off} is outside this run's worktree ${fwd(c.worktree)}: clean only your own worktree`;
+  if (sub === 'reset' && args.includes('--hard') && off) return no('H-git-outside', `git reset --hard in ${off} is outside this run's worktree ${fwd(c.worktree)}: reset only your own worktree`);
+  if (sub === 'clean' && (flags.includes('--force') || /f/.test(short)) && off) return no('H-git-outside', `git clean -f in ${off} is outside this run's worktree ${fwd(c.worktree)}: clean only your own worktree`);
   if (sub === 'branch' && (flags.includes('--delete') || /[dD]/.test(short.replace(/^-/, '')))) {
-    if (off) return `deleting a branch from ${off} is outside this run's worktree ${fwd(c.worktree)}: delete only your own temporary branches, from your worktree`;
+    if (off) return no('H-git-outside', `deleting a branch from ${off} is outside this run's worktree ${fwd(c.worktree)}: delete only your own temporary branches, from your worktree`);
     const hit = args.filter(x => !x.startsWith('-')).find(b => b === 'main' || b === 'master');
-    if (hit) return `deleting ${hit} is the owner's call: leave it`;
+    if (hit) return no('H-branch-main', `deleting ${hit} is the owner's call: leave it`);
   }
   if (sub === 'worktree' && args[0] === 'remove') {
     const t = args.slice(1).find(x => !x.startsWith('-')), p = t === undefined ? null : at(dir, t, env);
-    if (p !== c.worktree) return `git worktree remove ${t ?? ''} is not this run's worktree ${fwd(c.worktree)}: removing another worktree is the owner's call`;
+    if (p !== c.worktree) return no('H-git-outside', `git worktree remove ${t ?? ''} is not this run's worktree ${fwd(c.worktree)}: removing another worktree is the owner's call`);
   }
   return null;
 }
 function checkGh(a) {
-  if (a[0] === 'repo' && (a[1] === 'edit' || a[1] === 'delete')) return `gh repo ${a[1]} changes the repository itself (settings, visibility, existence): the owner's call`;
+  if (a[0] === 'repo' && (a[1] === 'edit' || a[1] === 'delete')) return no('H-gh-repo', `gh repo ${a[1]} changes the repository itself (settings, visibility, existence): the owner's call`);
   if (a[0] === 'api') {
     const m = a.findIndex(x => x === '-X' || x === '--method'), method = m >= 0 ? String(a[m + 1]).toUpperCase() : (a.find(x => /^--method=/.test(x))?.slice(9).toUpperCase() ?? null);
-    if (a.some(x => /visibility/i.test(x))) return 'gh api with visibility changes the repository\'s visibility: the owner\'s call';
-    if (method === 'DELETE' && a.some(x => /(^|\/)repos\/[^/]+\/[^/]+\/?$/.test(x))) return 'gh api DELETE on a repository deletes it: the owner\'s call';
+    if (a.some(x => /visibility/i.test(x))) return no('H-gh-repo', 'gh api with visibility changes the repository\'s visibility: the owner\'s call');
+    if (method === 'DELETE' && a.some(x => /(^|\/)repos\/[^/]+\/[^/]+\/?$/.test(x))) return no('H-gh-repo', 'gh api DELETE on a repository deletes it: the owner\'s call');
   }
   return null;
 }
@@ -239,8 +274,8 @@ function checkRm(ws, cwd, c, env) {
   for (const t of targets) {
     for (const one of ps ? t.split(',') : [t]) {
       const p = at(cwd, one, env);
-      if (p === null) return `rm -r ${one}: Norn cannot tell where that is (an unknown variable or directory): write the path out`;
-      if (!ok.some(r => under(p, r))) return `rm -r ${one} is outside this run's working directories (${c.shown.join(', ')}): delete only inside your worktree`;
+      if (p === null) return no('H-rm-outside', `rm -r ${one}: Norn cannot tell where that is (an unknown variable or directory): write the path out`);
+      if (!ok.some(r => under(p, r))) return no('H-rm-outside', `rm -r ${one} is outside this run's working directories (${c.shown.join(', ')}): delete only inside your worktree`);
     }
   }
   return null;
@@ -251,7 +286,7 @@ function checkRm(ws, cwd, c, env) {
 // whose recorded parent is that pid. A supervisor's starter (a tick) is gone, its pid free: a worker's kill of its own test server took a
 // live supervisor and its run (sappers RUN-438 / RUN-440). Norn's own tree kills walk with the age check (killtree.mjs); a worker ends one process.
 const SAFE_KILL = 'end that one process with `taskkill /PID <windows pid> /F` (in Git Bash: `taskkill //PID <pid> //F`; the Windows pid, e.g. from `tasklist`) - one process, no tree';
-/** a shell call that kills by recorded parent pids (Bash: Git Bash kill <pid>; any shell: taskkill /T) -> the refusal reason, else null */
+/** a shell call that kills by recorded parent pids (Bash: Git Bash kill <pid>; any shell: taskkill /T) -> the refusal { rule, why }, else null */
 export function killCheck(p) {
   const t = p?.tool_name, cmd = p?.tool_input?.command;
   return (t === 'Bash' || t === 'PowerShell') && typeof cmd === 'string' ? killIn(cmd, t === 'Bash') : null;
@@ -268,15 +303,15 @@ function killIn(cmd, bash, depth = 0) {
     }
     const tk = ws.findIndex(x => base(x) === 'taskkill');   // cmd /c taskkill ... too
     if ((tk === 0 || (tk > 0 && name === 'cmd')) && ws.slice(tk + 1).some(x => /^(\/\/?|-)t$/i.test(x)))
-      return `taskkill /T ends every process whose recorded parent pid is that pid - Windows never re-checks it, so a reused pid takes Norn's live supervisors and their runs: ${SAFE_KILL}`;
+      return no('H-tree-kill', `taskkill /T ends every process whose recorded parent pid is that pid - Windows never re-checks it, so a reused pid takes Norn's live supervisors and their runs: ${SAFE_KILL}`);
     // Git Bash kill (PowerShell's kill is Stop-Process: one process); a job spec (%1), a list (-l) and a probe (-0) kill nothing by pid
     if (bash && name === 'kill' && !ws.includes('-0') && ws.slice(1).some(x => !x.startsWith('-') && !x.startsWith('%')))
-      return `Git Bash kill <pid> ends that process and every process whose recorded parent pid is it - a reused pid takes Norn's live supervisors and their runs: ${SAFE_KILL}`;
+      return no('H-tree-kill', `Git Bash kill <pid> ends that process and every process whose recorded parent pid is it - a reused pid takes Norn's live supervisors and their runs: ${SAFE_KILL}`);
   }
   return null;
 }
 
-/** one PreToolUse payload { tool_name, tool_input, cwd } against scopeOf(spec) -> the refusal reason, or null */
+/** one PreToolUse payload { tool_name, tool_input, cwd } against scopeOf(spec) -> the refusal { rule, why }, or null */
 export function checkTool(p, c, env = process.env) {
   const t = p?.tool_name, i = p?.tool_input || {};
   if (t === 'Edit' || t === 'Write' || t === 'NotebookEdit') { const f = i.file_path ?? i.notebook_path; return f ? checkFile(f, p.cwd, c) : null; }
@@ -284,38 +319,121 @@ export function checkTool(p, c, env = process.env) {
   return null;
 }
 
+// ---------- H4a: a project's own hook rules, <project folder>/rules/hooks/PH-<name>.json ----------
+// Data like a slop rule: id (= the file name), on (path | command | content), mode (on | watch), say (the refusal's words), rule (the
+// register row it guarantees), needles (plain ASCII substrings, any case, that a hit must hold: norn-hook starts Node only for a call
+// holding one), explain, fixture { hit: [payload], miss: [payload] }; per kind: path { paths: globs from the worktree }, command
+// { program (a base name), args (a regex over its arguments joined by one space) }, content { pattern (a regex over the text written:
+// Write content, Edit new_string, NotebookEdit new_source), paths? }. A command is read per segment past env assignments, the WRAP
+// words, a shell's -c and cmd's /c. A file that does not parse, breaks the schema or fails its own fixture throws, naming the file.
+export const HOOK_KINDS = ['path', 'command', 'content'], HOOK_MODES = ['on', 'watch'];
+export const hookRulesDir = projectDir => path.join(projectDir, 'rules', 'hooks');
+/** the project folder of a run: its project.json's folder (spec.ctx_from); null for a spec with none */
+export const projectDirOf = spec => (spec?.ctx_from ? path.dirname(path.resolve(spec.ctx_from)) : null);
+const FIXTURE_WT = path.resolve(os.tmpdir(), 'norn-hook-fixture');   // a fixture payload's relative paths resolve here
+
+/** a command line -> every command it runs as a word array: wrappers stripped, a shell's -c and cmd's /c (/k) read again, 4 deep */
+export function commandsOf(cmd, depth = 0) {
+  const out = [];
+  for (let ws of segments(String(cmd))) {
+    while (ws.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[0]) || WRAP.has(base(ws[0])))) ws = ws.slice(1);
+    if (!ws.length) continue;
+    const name = base(ws[0]), i = SHELLS.test(name) ? ws.findIndex((x, k) => k > 0 && /^-(c|command)$/i.test(x)) : name === 'cmd' ? ws.findIndex((x, k) => k > 0 && /^\/[ck]$/i.test(x)) : -1;
+    if (i > 0 && depth < 4) out.push(...commandsOf(ws.slice(i + 1).join(' '), depth + 1)); else out.push(ws);
+  }
+  return out;
+}
+// every string of a tool input (norn-hook reads the same: hook-rs main.rs holds_needle)
+const strsOf = v => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(strsOf) : []);
+const strList = a => Array.isArray(a) && a.length > 0 && a.every(x => typeof x === 'string' && x !== '');
+// a pattern that does not compile is a schema fault: ruleProblem names it, and the file fails closed
+const reOk = s => { try { new RegExp(s); return typeof s === 'string'; } catch { return false; /* named by ruleProblem */ } };
+function ruleProblem(j, id) {
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return 'not a JSON object';
+  if (j.id !== id) return `id ${JSON.stringify(j.id)} is not its file name ${id}`;
+  if (!HOOK_KINDS.includes(j.on)) return `on must be ${HOOK_KINDS.join(' | ')}`;
+  if (!HOOK_MODES.includes(j.mode)) return `mode must be ${HOOK_MODES.join(' | ')}`;
+  for (const k of ['say', 'rule', 'explain']) if (typeof j[k] !== 'string' || !j[k].trim()) return `${k} must be a non-empty string`;
+  if (!strList(j.needles) || j.needles.some(n => !/^[\x20-\x7e]+$/.test(n))) return 'needles must be a list of plain ASCII substrings (one at least)';
+  if (j.on === 'command' && (typeof j.program !== 'string' || !j.program || !reOk(j.args))) return 'a command rule needs program (a name) and args (a regex)';
+  if (j.on === 'path' && !strList(j.paths)) return 'a path rule needs paths (globs from the worktree)';
+  if (j.on === 'content' && (!reOk(j.pattern) || (j.paths !== undefined && !strList(j.paths)))) return 'a content rule needs pattern (a regex); paths, when given, a list of globs';
+  if (!Array.isArray(j.fixture?.hit) || !j.fixture.hit.length || !Array.isArray(j.fixture?.miss) || !j.fixture.miss.length) return 'fixture needs hit and miss payloads';
+  return null;
+}
+function compileRule(j, id) {
+  const bad = ruleProblem(j, id);
+  if (bad) throw new Error(bad);
+  const needles = j.needles.map(n => n.toLowerCase()), paths = (j.paths || []).map(g => fold(fwd(g))), prog = base(j.program ?? ''), args = new RegExp(j.args ?? ''), pat = new RegExp(j.pattern ?? '');
+  const relOf = (p, i, wt) => { const f = i.file_path ?? i.notebook_path; if (typeof f !== 'string' || !f) return null; const a = norm(path.resolve(p.cwd || wt, f)), w = norm(wt); return a !== w && under(a, w) ? a.slice(w.length + 1) : null; };
+  const inPaths = (p, i, wt) => { const rel = relOf(p, i, wt); return rel !== null && inScope(rel, paths); };
+  const isFile = t => t === 'Edit' || t === 'Write' || t === 'NotebookEdit';
+  const match = {
+    command: (p, i) => (p.tool_name === 'Bash' || p.tool_name === 'PowerShell') && typeof i.command === 'string' && commandsOf(i.command).some(ws => base(ws[0]) === prog && args.test(ws.slice(1).join(' '))),
+    path: (p, i, wt) => isFile(p.tool_name) && inPaths(p, i, wt),
+    content: (p, i, wt) => { const text = i.content ?? i.new_string ?? i.new_source; return isFile(p.tool_name) && typeof text === 'string' && pat.test(text) && (!j.paths || inPaths(p, i, wt)); },
+  }[j.on];
+  const holds = i => strsOf(i).some(s => { const l = s.toLowerCase(); return needles.some(n => l.includes(n)); });
+  const hit = (p, wt) => { const i = p?.tool_input || {}; return holds(i) && match(p, i, wt); };
+  const wrong = [...j.fixture.hit.filter(p => !hit(p, FIXTURE_WT)).map(p => `hit ${JSON.stringify(p)} does not hit`), ...j.fixture.miss.filter(p => hit(p, FIXTURE_WT)).map(p => `miss ${JSON.stringify(p)} hits`)];
+  if (wrong.length) throw new Error(`fixture: ${oneLine(wrong[0], 200)}`);
+  return { id, on: j.on, mode: j.mode, say: j.say, rule: j.rule, needles, explain: j.explain, hit };
+}
+const ruleError = (file, msg) => Object.assign(new Error(`${fwd(file)} (${msg})`), { ruleFile: fwd(file) });
+/** the hook rules of a project folder, read now (none: no folder or no rules/hooks) -> [{ id, on, mode, say, rule, needles, explain,
+ *  hit(payload, worktree) }]; throws (err.ruleFile) naming the first file that does not load */
+export function hookRules(projectDir) {
+  if (!projectDir) return [];
+  const dir = hookRulesDir(projectDir);
+  let names;
+  try { names = fs.readdirSync(dir).filter(f => /^PH-.+\.json$/.test(f)).sort(); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return []; throw ruleError(dir, e.code || e.message); }
+  return names.map(n => { const f = path.join(dir, n); try { return compileRule(JSON.parse(fs.readFileSync(f, 'utf8')), n.slice(0, -5)); } catch (e) { throw ruleError(f, e.message); } });
+}
+/** the last link of scopeCheck: the first rule in mode on that hits the call, else the first in watch -> { rule, why, watch? } | null */
+export function ruleHook(p, rules, worktree) {
+  const hits = rules.filter(r => r.hit(p, worktree)), r = hits.find(x => x.mode === 'on') ?? hits[0];
+  return r ? { rule: r.id, why: r.say, ...(r.mode === 'watch' ? { watch: true } : {}) } : null;
+}
+
 // ---------- the hook, the record, the readers ----------
 const readSpec = (state, run) => JSON.parse(fs.readFileSync(path.join(state, 'runs', run + '.spec.json'), 'utf8'));
-/** norn scope check: payload -> { deny: reason | null }; a refusal is appended to refusals.jsonl. A spec or brief that cannot be read refuses
- * (the guard fails closed): the run then has no known worktree to keep it in. The project's CURRENT policy (spec.ctx_from) says
- * which test rules (policy.tests) and whether the scope guard apply; a spec with no project file gets the test defaults and the guard. */
+// the hook cannot tell what a run may do -> the refusal that says so: a rule file that does not load (named), else the spec / brief / policy
+function failClosed(e, spec, run) {
+  const what = !spec ? 'spec' : e.path && spec.brief && path.resolve(e.path) === path.resolve(spec.brief) ? 'brief' : 'brief or policy';
+  return e.ruleFile ? no('H-rule-bad', `Norn's scope hook cannot load this project's hook rule ${e.message}, so it cannot tell what that rule refuses: name the file in your NOTES for the owner and end with \`norn done --outcome stopped --why "hook rule file does not load"\``)
+    : no('H-unreadable', `Norn's scope hook cannot read this run's ${what} (${what === 'spec' ? run : fwd(e.path || run)}: ${e.code || e.message}), so it cannot tell what you may touch: end with \`norn done --outcome stopped --why "scope hook cannot read the run ${what}"\``);
+}
+/** norn scope check: payload -> { deny: reason | null }; a refusal is appended to refusals.jsonl with its rule id. A spec or brief that
+ * cannot be read refuses (the guard fails closed): the run then has no known worktree to keep it in; so does a project hook rule that
+ * does not load, naming its file. The project's CURRENT policy (spec.ctx_from) says which test rules (policy.tests) and whether the scope
+ * guard apply; a spec with no project file gets the test defaults and the guard. The project's hook rules come last; a watch hit is
+ * recorded (watch: true) and the call passes. */
 export function scopeCheck({ state, run, payload, env = process.env }) {
-  let why, spec = null;
+  let r, spec = null;
   try {
     spec = readSpec(state, run);
     const pol = spec.ctx_from ? specPolicy(spec) : null;
-    why = killCheck(payload) ?? testsHook(payload, pol, spec.worktree, { run, state }) ?? (pol === null || scopeOnFor(pol, spec) ? checkTool(payload, scopeOf(spec), env) : null);
+    r = killCheck(payload) ?? testsHook(payload, pol, spec.worktree, { run, state }) ?? (pol === null || scopeOnFor(pol, spec) ? checkTool(payload, scopeOf(spec), env) : null)
+      ?? ruleHook(payload, hookRules(projectDirOf(spec)), spec.worktree);
   }
-  catch (e) {
-    const what = !spec ? 'spec' : e.path && spec.brief && path.resolve(e.path) === path.resolve(spec.brief) ? 'brief' : 'brief or policy';
-    why = `Norn's scope hook cannot read this run's ${what} (${what === 'spec' ? run : fwd(e.path || run)}: ${e.code || e.message}), so it cannot tell what you may touch: end with \`norn done --outcome stopped --why "scope hook cannot read the run ${what}"\``;
-  }
-  if (!why) return { deny: null };
+  catch (e) { r = failClosed(e, spec, run); }
+  if (!r) return { deny: null };
   const tool = String(payload?.tool_name ?? '?'), target = oneLine(payload?.tool_input?.file_path ?? payload?.tool_input?.notebook_path ?? payload?.tool_input?.command ?? '', 200);
   fs.mkdirSync(path.dirname(refusalsFile(state)), { recursive: true });
-  fs.appendFileSync(refusalsFile(state), JSON.stringify({ at: new Date().toISOString(), run, lane: spec?.lane ?? null, tool, target, why }) + '\n');
-  return { deny: `Norn refused this ${tool} call: ${why}.` };
+  fs.appendFileSync(refusalsFile(state), JSON.stringify({ at: new Date().toISOString(), run, lane: spec?.lane ?? null, tool, target, rule: r.rule, why: r.why, ...(r.watch ? { watch: true } : {}) }) + '\n');
+  return { deny: r.watch ? null : `Norn refused this ${tool} call: ${r.why}.` };
 }
 export const denyJson = reason => JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
 
-/** every recorded refusal (oldest first); since = ms: only those at or after it */
+/** every recorded refusal { at, run, lane, tool, target, rule, why, watch? } (oldest first; watch: a watch rule's would-be refusal, the
+ *  call passed); since = ms: only those at or after it */
 export function refusals(state, { since = 0 } = {}) {
   const text = readText(refusalsFile(state)) ?? '';   // META-DASH-ASYNC R1: snapshot-aware (lib/fsnap.mjs)
   return text.split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(r => r && Date.parse(r.at) >= since);
 }
 /** the run feed's refusal events (kind error, no tool id: a line of its own), incremental by the cursor key `scope` (a Promise: fs.promises) */
 export function refusalFeed(state, run, cursor) {
-  return feedFiles([['scope', refusalsFile(state)]], cursor, text => { const r = JSON.parse(text); return r.run === run ? [{ ts: r.at, kind: 'error', name: r.tool, summary: oneLine(`refused by Norn: ${r.why}`) }] : []; });
+  return feedFiles([['scope', refusalsFile(state)]], cursor, text => { const r = JSON.parse(text); return r.run === run ? [{ ts: r.at, kind: 'error', name: r.tool, summary: oneLine(`${r.watch ? 'Norn would have refused (watch)' : 'refused by Norn'}${r.rule ? ` (${r.rule})` : ''}: ${r.why}`) }] : []; });
 }
 /** an adapter's feed poll { events, cursor } (or its promise) + the run's refusals; each event's `at` carries both cursor keys */
 export async function withRefusals(r0, state, run, cur) {

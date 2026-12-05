@@ -77,7 +77,7 @@ test('a closed case carries every field of 4A.6: the hold, the conflict path, th
   for (const k of ['at', 'action', 'by', 'auto', 'args', 'before', 'dec', 'as_recommended']) assert.ok(k in v.actions[0], `an action carries ${k}`);
   for (const k of ['home', 'lane', 'run', 'state', 'branch', 'tip']) assert.ok(k in v.a && k in v.b, `a side carries ${k}`);
   const o = v.outcome;
-  assert.deepEqual(Object.keys(o).sort(), ['cause', 'closed_at', 'duplicate_min', 'duplicate_tokens', 'held_min', 'merge', 'port_commits', 'real', 'resolve_min', 'resolve_runs', 'resolve_tokens',
+  assert.deepEqual(Object.keys(o).sort(), ['absorbed', 'cause', 'closed_at', 'duplicate_min', 'duplicate_tokens', 'held_min', 'merge', 'port_commits', 'real', 'resolve_min', 'resolve_runs', 'resolve_tokens',
     'scope_refusals', 'shared_files_at_merge'].sort());
   assert.equal(o.cause, 'merged');
   assert.equal(o.merge, 'conflict', 'the later side took the conflict path');
@@ -87,6 +87,7 @@ test('a closed case carries every field of 4A.6: the hold, the conflict path, th
   assert.equal(o.duplicate_min, 0); assert.equal(o.duplicate_tokens, 0); assert.equal(o.scope_refusals, 0);
   assert.ok(Number.isFinite(o.held_min) && o.held_min >= 0);
   assert.equal(o.real, 'yes', 'an automatic hold on two sides that shared a changed file was real');
+  assert.deepEqual(o.absorbed, { by: v.b.lane, of: v.a.lane, how: 'resolve' }, 'work-order W7: the side that landed last absorbed the other, by its resolve run');
   assert.deepEqual(outcomePass(r.state, r.p, { now: Date.now() + 200e3 }), [], 'written once');
 });
 

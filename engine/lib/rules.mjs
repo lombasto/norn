@@ -24,7 +24,7 @@ import { readText, readTextA } from './fsnap.mjs';
 import { dupMatch } from './dupdirs.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered } from './slop/register.mjs';
 import { effectiveRules, loadRules } from './slop/check.mjs';
-import { testsPolicy, testsFree } from './testpolicy.mjs';
+import { HOOK_RULES, hookRules, scopeOn } from './scope.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
 const lc = p => (process.platform === 'win32' ? fwd(p).toLowerCase() : fwd(p));
@@ -227,22 +227,23 @@ export function onceTracked(abs) {
 }
 
 // ---------- the register (H1) ----------
-// The scope hook's refusals today, by guarantor id, each on by its policy switch (H4 moves them into scope.mjs as rule ids)
-export const HOOK_GUARANTORS = {
-  'H-tests-direct': { what: 'a direct test command in a run is refused: tests go through norn tests run', on: t => !testsFree(t) },
-  'H-tests-light': { what: 'a run tests only the files that directly cover its change (policy.tests.mode light)', on: t => t.mode === 'light' },
-  'H-tests-browser': { what: 'a run never starts a page (browser) test (policy.tests.browser ci)', on: t => t.browser === 'ci' },
-  'H-full-suite': { what: 'a run never starts the full suite (policy.tests.full_suite deny)', on: t => t.full_suite === 'deny' },
-  'H-tests-budget': { what: 'a run stops testing past policy.tests.run_budget_min', on: t => t.run_budget_min > 0 },
-};
-/** a row's guarantor -> { on, ids: [{ id, on, gone }], path } read from each guarantor's own switch: a slop rule enabled and not shadow,
- * a hook id on by its policy, a test or CI file tracked in the repo. No guarantor or no ids: off */
+/** a row's guarantor -> { on, ids: [{ id, on, gone, mode? }], path } read from each guarantor's own switch: a slop rule enabled and not
+ * shadow, a built-in hook rule (scope.mjs HOOK_RULES) on by its policy, a project hook rule (PH-, scope.mjs hookRules) by its mode (watch =
+ * off; a path or content one also needs policy.dod.scope on: only then does the hook see Edit / Write), a test or CI file tracked in the
+ * repo. No guarantor or no ids: off. A hook rule file that does not load: off, not gone (the scope hook refuses naming it) */
 function guarantorOf(g, { p, files, slop }) {
   if (!g?.ids.length) return { on: false, ids: [], path: null };
-  const tracked = new Set(files), t = testsPolicy(p.policy);
+  const tracked = new Set(files);
+  let own = null;
+  // a rule file that does not load: its rules read off, not gone (the scope hook refuses naming the file; the ledger still shows)
+  const ph = () => { if (!own) { try { own = new Map(hookRules(p.project_dir).map(r => [r.id, r])); } catch { own = 'bad'; /* see above: off, not gone */ } } return own; };
   const ids = g.ids.map(id => {
     if (g.kind === 'slop') { const r = slop.on.get(id); return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id) }; }
-    if (g.kind === 'hook') { const h = HOOK_GUARANTORS[id]; return { id, on: !!h && h.on(t), gone: !h }; }
+    if (g.kind === 'hook' && /^PH-/.test(id)) {
+      const m = ph(), r = m === 'bad' ? null : m.get(id);
+      return r ? { id, on: r.mode === 'on' && (r.on === 'command' || scopeOn(p.policy)), gone: false, mode: r.mode } : { id, on: false, gone: m !== 'bad' };
+    }
+    if (g.kind === 'hook') { const h = HOOK_RULES[id]; return { id, on: !!h && h.on(p.policy), gone: !h }; }
     return { id, on: tracked.has(id), gone: !tracked.has(id) };
   });
   const f = g.kind === 'test' || g.kind === 'ci' ? g.ids.find(x => tracked.has(x)) : null;

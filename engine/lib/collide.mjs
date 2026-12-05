@@ -15,6 +15,7 @@
 // only on a proven conflict, and ringsOf finds the cycles left in the holds the walk wrote (runs.mjs releases the first run of one: `ring`).
 // work-order W6: an intent that fixes a red main (fixes_main, usageguard.mjs fixesMain) is ahead of every other: it is never held for
 // shared files or land-first, and a start or queued run whose territory meets it waits for it (a `main` hold, no clock: main green ends it).
+// work-order W7: absorbedOf - a closed case records which side absorbed the other (the one that landed last) and how.
 import { globsIntersect, inScope } from './ready.mjs';
 import { follow, successorOf } from './after.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
@@ -476,6 +477,17 @@ export function realOf(c, f = {}) {
   if (acts.some(a => a.action === 'allow')) return 'no';
   if (acts.some(a => a.auto)) return f.shared_files_at_merge?.length || f.base_first ? 'yes' : 'no';
   return 'unruled';
+}
+/** work-order W7: which side of a closed case absorbed the other -> { by, of (lanes), how: fold | resolve | port | landing | clean } | null.
+ *  The side that landed last met the other's work on main and took it in: by a resolve run, by its own worker's merge of main (port: a
+ *  "merge main into" commit on a shared file, what `norn done` now asks for), by its landing run's merge (a conflict, no resolve run) or by
+ *  git alone (clean). A fold: the kept lane absorbed the folded one. One side never landed: nothing was absorbed. The share of port among
+ *  the conflicts is what land in order should raise. a, b: { lane, merged_at (ms) | null }; ports: { lane: port commits on shared files } */
+export function absorbedOf({ a, b, merge = 'none', resolve_runs = 0, ports = {}, folded = null }) {
+  if (folded) { const k = [a, b].find(s => s?.lane && s.lane !== folded); return k ? { by: k.lane, of: folded, how: 'fold' } : null; }
+  if (a?.merged_at == null || b?.merged_at == null) return null;
+  const [first, last] = a.merged_at > b.merged_at ? [b, a] : [a, b];
+  return { by: last.lane, of: first.lane, how: resolve_runs ? 'resolve' : ports[last.lane] ? 'port' : merge === 'conflict' ? 'landing' : 'clean' };
 }
 /** demotedClasses(acts, policy) -> [{ cls: 'kind:action', undone, of }] - the automatic classes with policy.collide.demote.undone (2) undone
  *  among their last demote.of (10) automatic actions (SPEC 4A.6 demotion): back to a card. acts: [{ kind, action, auto, undone, at }] */
