@@ -156,7 +156,11 @@ and the project's `project.json` and regenerates the marked policy lines (`<!-- 
 `/log?run=RUN-n` (last 200 lines of that run's log), `/api/feed?run=RUN-n` (SSE live feed of one run), `/api/stream` (SSE state stream: record appends, flag flips, heartbeat pulse, derived changes - the page re-renders from it).
 `/api/timing`: the server's own timings - requests slower than 1 s and event-loop stalls over 250 ms (with the requests that ran in
 the stall), the last 100 of each; also appended to `local/dash-timing-<port>.jsonl` (one file per port). Every answer carries `Server-Timing` (`app` = ms in
-the server, `prime` = the snapshot read of a GET), shown in the browser's network panel. A GET reads one records fold per project (cached until a records file changes) and, beside it, that fold's lane index (`engine/lib/laneindex.mjs`), so the Lanes rows look up each lane's runs and questions instead of scanning every record per lane.
+the server, `prime` = the snapshot read of a GET), shown in the browser's network panel. Route modules (PLAN-W9 3.4): a page's routes
+live in `engine/dash/routes/<page>.mjs`, loaded by folder (`server.mjs` names none). Its default export takes the core's context `cx`
+and returns `{ routes: { 'METHOD /api/path': q => body }, refresh(p), polled(p), sig(p), share }`; a `path/*` key gets the rest of
+the path as `q.rest`, a POST runs serially as every POST, another page's share is `cx.use(name)`. A key in two modules or a use of a
+name no module has stops the start. Moved so far: `routes/roadmap.mjs` (`/api/roadmap`, `POST /api/roadmap/<op>`). A GET reads one records fold per project (cached until a records file changes) and, beside it, that fold's lane index (`engine/lib/laneindex.mjs`), so the Lanes rows look up each lane's runs and questions instead of scanning every record per lane.
 
 ## Look
 Norn (default; `engine/dash/norn/`: pixel kit, 9-slice panels, palette lock to `palette.hex`, integer art scale, state tokens and art behind one asset map `norn/assets.mjs`, drop-in folder `norn/art/`) or classic: Settings > Look, `?look=classic`, remembered per browser.
