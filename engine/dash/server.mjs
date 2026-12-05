@@ -28,7 +28,7 @@ import { possibleAnswers } from '../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../lib/qthread.mjs';
 import { ADAPTERS, harnessOf } from '../lib/harness/index.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
-import { hbPath, hbLate, stopRunAsync, parseIntent, requeueRun, queueOf, sweptCpu, loadPath, STALE_MS, noteCpu, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
+import { hbPath, hbLate, stopRunAsync, parseIntent, intentWords, requeueRun, queueOf, sweptCpu, loadPath, STALE_MS, noteCpu, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
 import { isLandingStage } from '../lib/usageguard.mjs';
 import { SHARE_KEY, RESERVE, CEILING, shareOf } from '../lib/share.mjs';
 import { runSpeedA, isWorker, speedWords } from '../lib/speed.mjs';
@@ -36,7 +36,7 @@ import { mergeBacklog, backlogMax, loadDeliverables } from '../lib/deliverables.
 import { prFile, redPrLanes } from '../lib/prcache.mjs';
 import { laneRows, sortLanes } from '../lib/lanes.mjs';
 import { handoffOf } from '../lib/handoffs.mjs';
-import { laneSnap, laneState, lanesState, stateLine, roadmapLeft, laneRulesFile, lanePathsFile } from '../lib/lanestate.mjs';
+import { lanesState, stateLine, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy } from '../lib/lanestate.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../lib/purpose.mjs';
 import { laneIndex } from '../lib/laneindex.mjs';
 import { lanePolicy } from '../lib/lifecycle.mjs';
@@ -183,6 +183,39 @@ function nativePlatform() {
     // Rehearse first (free): the lane's brief on the fake executor, detached (its run shows on Runs / Lanes)
     rehearse: async (p, lane, brief) => { const c = spawn(process.execPath, [META_CLI, 'run', '--executor', 'fake', '--lane', lane, '--brief', brief, '--project', p.file, '--state', p.state], { detached: true, stdio: 'ignore', windowsHide: true }); c.unref(); return { pid: c.pid }; },
   };
+}
+
+// lane-state S5 (PLAN section 4, check 5): what the dashboard's other surfaces say of a lane - the Runs page's lane cell, /api/overview's
+// Running table, the strip's counts - each from the lane's row (lanes.mjs laneRows: st = lanestate.mjs's one answer, line = its one
+// line) and nothing else. A surface that worked a lane's state out by itself was the fault: one lane read "lost" on Lanes, "Running"
+// on the Overview and "parked" on the strip. Module level and pure, so the scenario table (tests/lane-state.test.mjs) asks each of
+// them of every lane it builds.
+const factOf = (l, ...keys) => (l.said || []).find(f => keys.includes(f.key))?.words ?? null;
+/** RM-39 item 5: the lane overview card's data (one shape on Lanes and on the Runs page's Lane cell): why it exists, its type and
+ *  output (RM-34), what it is doing (state = the lane's state id, line = its one line as its row says it), the current stage and its
+ *  run's progress, pace, why slow and alarms (pg), and the stage before and what comes next as the state has them: its `before` fact,
+ *  and the run queued beside the subject's or Norn's rule (l = a laneRows row). No second reading of the lane's runs */
+export const cardOf = (l, pg) => ({ lane: l.name, objective: l.driver?.objective ?? null, source: l.driver?.sources?.[0] ?? null, finding: l.driver?.finding ?? null,
+  type: l.lane_type?.type ?? null, output: l.output?.text ?? null, state: l.st.state, line: l.line, stage: pg ? [l.stage ?? null, pg.run].filter(Boolean).join(' · ') : null, progress: pg ?? null,
+  last: factOf(l, 'before'), next: factOf(l, 'queued', 'rule') });
+/** the strip's lane counts (sts = lanesState rows): the lanes that run and the lanes that are parked, as the Lanes page groups them -
+ *  a lane whose record says parked while a run runs on it, or whose work landed since, is not parked there and not counted here */
+export const laneCounts = sts => ({ running: sts.filter(s => s.state === 'running').length, parked: sts.filter(s => s.group === 'parked').length });
+/** /api/overview's Running table: one row per live run its header counts (live = their agents-tree nodes), each with its lane's row
+ *  (rows = laneRows rows with their project) - the lane's own state and line, so a lane whose running run is lost reads so here as
+ *  on Lanes. A run whose lane has no row (no LANE record, no lane) is a bare run row: it says no lane state */
+export function runningRows(live, rows) {
+  const by = new Map(rows.map(l => [`${l.project}|${l.name}`, l]));
+  return live.map(n => ({ ...(by.get(`${n.project}|${n.lane}`) ?? { name: n.lane ?? n.id, id: null, state: null, data: {} }), run: n.id, dwarf: n.dwarf ?? null, kind_word: n.kind_word ?? null, executor: n.executor ?? null, run_state: 'running', project: n.project }));
+}
+/** lane-state S5 (CHECK-C2 section 3 item 8; the owner read the Runs list): a run stopped from outside - its kill, or Norn's own stop
+ *  (lanestate.mjs stopOf: the event the lane line reads) - says what is meant by its stop, in the words of that event's intent
+ *  (runs.mjs intentWords), then the free why: "stopped: paused until RUN-7 ends - the audit goes first". Never a bare "killed", which
+ *  read as work discarded. A record older than S4b holds no intent and says so, never a guessed one. -> the run node's stop
+ *  { ev, by, why, says } | null (it ended by itself, or died: agents.mjs stopOf has its end) */
+export function stopSaid(r) {
+  const ev = r?.history ? stoppedBy(r) : null, i = ev?.data?.intent, why = ev?.data?.why ?? null;
+  return ev ? { ev: ev.ev, by: ev.by ?? null, why, says: i ? `stopped: ${intentWords(i)}${why && why !== intentWords(i) ? ` - ${why}` : ''}` : `stopped${why ? `: ${why}` : ''} (no intent recorded)` } : null;
 }
 
 /**
@@ -817,14 +850,6 @@ export function createDashboard(o) {
     }
     return out;
   }
-  // RM-39 item 5: the lane overview card's data (one shape on Lanes and on the Runs page's Lane cell): why it exists, its type and
-  // output (RM-34), the current stage and its run's progress, pace, why slow and alarms, and - lane-state S2b - the stage before and
-  // what comes next as the lane's state has them: its `before` fact, and the run queued beside the subject's or Norn's rule, in
-  // the words the row says (l = a laneRows row: said). No second reading of the lane's runs
-  const factOf = (l, ...keys) => (l.said || []).find(f => keys.includes(f.key))?.words ?? null;
-  const cardOf = (l, pg) => ({ lane: l.name, objective: l.driver?.objective ?? null, source: l.driver?.sources?.[0] ?? null, finding: l.driver?.finding ?? null,
-    type: l.lane_type?.type ?? null, output: l.output?.text ?? null, stage: pg ? [l.stage ?? null, pg.run].filter(Boolean).join(' · ') : null, progress: pg ?? null,
-    last: factOf(l, 'before'), next: factOf(l, 'queued', 'rule') });
   // lane-state S2b: only a running subject run has progress of its own on the row (runProgress: its pace, what it is doing, why slow).
   // An ended or queued run's count is the state's progress fact, and where the lane's work is its work and delivery facts (row.said):
   // no closure and no ended run's line ("stopped at 3 of 3") of another reader beside the state
@@ -842,7 +867,7 @@ export function createDashboard(o) {
   async function laneDetail(p, lane) {
     const items = st(p).items;
     if (!items[laneId(lane, p.state)]) throw fail(404, `No lane ${lane}`);
-    const s = laneState(laneSnap(worldOf(p), lane)), dir = notesDirOf(p.state, lane, items), runs = laneRuns(lane, items), r = items[s.run] ?? null, o = outcomeOf(r);
+    const s = lanesState(worldOf(p), { all: true }).find(x => x.lane === lane), dir = notesDirOf(p.state, lane, items), runs = laneRuns(lane, items), r = items[s.run] ?? null, o = outcomeOf(r);
     const notesFile = [path.join(dir, 'NOTES.md'), r?.data.notes].filter(Boolean);
     await Promise.all([primeProposals(items), prime({ files: notesFile })]);
     const R = loadRoadmap(p.state), files = await walkOutputs(dir), dl = deliverablesOf(p).rows || [], prop = proposalsOf(items, R, { all: true }).find(x => x.lane === lane) ?? null;
@@ -875,7 +900,7 @@ export function createDashboard(o) {
     const now = Date.now(), away = (homes ? await copyItemsAsync(p.state, 'run') : []).filter(r => (r.state === 'running' || r.state === 'queued' ? part !== 'history' : part !== 'live' && (!win || now - Date.parse(r.updated) <= win)))
       .map(r => ({ id: r.id, ...doerOf(r), kind: r.data.kind ?? 'worker', role: r.data.role ?? null, executor: r.data.executor ?? null, model: r.data.model ?? null, effort: r.data.effort ?? null,
         lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.state === 'exited' ? r.history.findLast(h => h.ev === 'end')?.data?.outcome ?? null : null,
-        started: r.created, ended: r.state === 'running' || r.state === 'queued' ? null : r.updated, project: p.name, home: r.home, readonly: true, children: [] }));
+        ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), started: r.created, ended: r.state === 'running' || r.state === 'queued' ? null : r.updated, project: p.name, home: r.home, readonly: true, children: [] }));
     // worker-speed: a worker run's tok/s and wall split (a live one: its last 10 min) - the same transcript tail, its own cache key
     const sp = new Map(await Promise.all(tree.filter(n => isWorker(byId.get(n.id))).map(async n => [n.id, await runSpeedA(byId.get(n.id), { projectsDir, cache, now })])));
     const speedOf = id => { const s = sp.get(id), w = s?.last10 ?? s; return s?.requests ? { line: speedWords(w), rolling: !!s.last10, tok_s: w.tok_s, pct: w.pct } : null; };
@@ -884,7 +909,7 @@ export function createDashboard(o) {
     const cx = cl ?? await closureCtx(p), acts = new Map(lanesState(worldOf(p)).map(x => [x.lane, x.acts])), closureOf = n => { const r = byId.get(n.id), c = isWorker(r) ? runClosure(r, cx) : null;
       return c ? { closure: c, ...(acts.get(r.data?.lane)?.length ? { lane_acts: acts.get(r.data.lane) } : {}) } : {}; };
     return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id)), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id);
-      return { ...n, project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
+      return { ...n, ...(stopSaid(byId.get(n.id)) ? { stop: stopSaid(byId.get(n.id)) } : {}), project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
         ...(l ? { lane_card: cardOf({ ...l, stage: n.stage }, g) } : {}), ...closureOf(n) }; }), ...away];
   }
   // the Ledger tab (LEDGER-UX R1): `count` lines (default 100, max 2000) ending `offset` lines before the end ("show older" pages);
@@ -1015,7 +1040,7 @@ export function createDashboard(o) {
   const LOOK = ['dirty', 'lost', 'off-main'], LOOK_MAX = 50;
   const lookRuns = (p, cx, seen) => runsOf(st(p)).filter(r => isWorker(r) && !seen.has(r.id)).map(r => [r, runClosure(r, cx)]).filter(([, c]) => c && LOOK.includes(c.state))
     .map(([r, c]) => ({ id: r.id, ...doerOf(r), agent: r.data.agent ?? null, priority: r.data.priority ?? null, kind: r.data.kind ?? 'worker', executor: r.data.executor ?? null, model: r.end?.model ?? r.data.model ?? null,
-      effort: r.end?.effort ?? r.data.effort ?? null, lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.end?.outcome ?? null, stop: stopOf(r), started: r.created, ended: endedAt(r),
+      effort: r.end?.effort ?? r.data.effort ?? null, lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.end?.outcome ?? null, stop: stopSaid(r) ?? stopOf(r), started: r.created, ended: endedAt(r),
       project: p.name, children: [], closure: c, look: true }));
   async function branchesOf(p) {
     const { view: v } = await closureCtx(p);
@@ -1126,15 +1151,16 @@ export function createDashboard(o) {
   }
   // RM-18 S2: the Overview strip, one count set per Norn. Urd = what landed (a MERGE run that ended done, or a run ruled landed: norn
   // runs landed), Verdandi = what runs and what is parked, Skuld = open questions, queued runs, the next check-in (the last check-in's
-  // start + the cadence; null = not known)
-  function stripOf(ps, running, m) {
+  // start + the cadence; null = not known). lane-state S5: running and parked are counted from the lanes' states (laneCounts over
+  // lanesState, the kept answer the Lanes rows read: no row is built), on /api/strip and /api/overview alike - the lane records' own
+  // "parked" counted a lane that runs or has landed since, and the Overview counted its table's runs where the strip counted lanes
+  function stripOf(ps, m) {
     const day = new Date(); day.setHours(0, 0, 0, 0);
     const evTs = (i, ev) => [...i.history].reverse().find(h => h.ev === ev)?.ts ?? null;
-    const landed = [], n = { parked: 0, questions: 0, queued: 0 };
+    const landed = [], n = { ...laneCounts(ps.flatMap(p => lanesState(worldOf(p)))), questions: 0, queued: 0 };
     let ck = null;
     for (const p of ps) for (const i of Object.values(st(p).items)) {
       if (i.kind === 'question' && i.state === 'open') n.questions++;
-      else if (i.kind === 'lane' && i.state === 'parked') n.parked++;
       else if (i.kind === 'run') {
         if (i.data.kind === 'checkin') { const t = evTs(i, 'start'); if (t && (!ck || t > ck)) ck = t; continue; }
         if (i.state === 'queued' && i.data.role !== 'helper') n.queued++;
@@ -1144,7 +1170,7 @@ export function createDashboard(o) {
     }
     landed.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
     const every = m.policy?.cadence?.checkin_interval_min ?? null;
-    return { landed_today: landed.filter(l => Date.parse(l.ts) >= day.getTime()).length, last_landed: landed[0] ?? null, running: running.length, ...n,
+    return { landed_today: landed.filter(l => Date.parse(l.ts) >= day.getTime()).length, last_landed: landed[0] ?? null, ...n,
       checkin: { every_min: every, next: Number.isFinite(every) && ck ? new Date(Date.parse(ck) + every * 60000).toISOString() : null } };
   }
   // NORN-UI-NAV: the shell's status strip (GET /api/strip) - light: running runs counted from the run records (never agents(), the
@@ -1161,15 +1187,13 @@ export function createDashboard(o) {
     let needs = 0; for (const p of ps) needs += needsYou(await inbox(p));
     const meterP = ps.length === 1 && m.policy?.slop?.enabled ? ps[0] : null;
     if (meterP) await prime({ files: [path.join(slopDir(meterP.state), 'series.json')] });
-    // dash-speed S13: only the lanes with a running run are built (every row of the project was 130 ms of each /api/strip); a lane
-    // whose running run is lost (no heartbeat) reads failed and is not counted
-    const lanesRunning = ps.flatMap(p => { const on = new Set(runsOf(st(p)).filter(r => r.state === 'running' && r.data?.lane).map(r => r.data.lane)); return on.size ? rowsOf(p, { pick: (_l, name) => on.has(name) }).filter(l => l.st.state === 'running') : []; });
+    const strip = stripOf(ps, m);   // its lane counts build no row (dash-speed S13: every row of the project was 130 ms of each /api/strip)
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needs,
       running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null }, agy: { n: live.filter(agyR).length, cap: m.max_agy ?? null } },
       home_names: await homeNamesOf(),
       model_aliases: (await catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
       headcount: await headcountOf(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
-      usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: stripOf(ps, lanesRunning, m).checkin, strip: stripOf(ps, lanesRunning, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
+      usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: strip.checkin, strip, ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
       setup: ps.length === 1 ? setupOf(ps[0]) : null, slop: meterP ? meterView(meterP, { full: false }) : null, speed: (await speed.ready, speed.strip()), version: ver };
@@ -1205,16 +1229,15 @@ export function createDashboard(o) {
   }
   async function overview(ps) {
     const m = policyOf(ps[0]);
-    let needs = [], running = [], tree = [];
-    for (const p of ps) { needs.push(...(await inbox(p)).filter(isNeed)); running.push(...rowsOf(p).filter(l => l.st.state === 'running')); tree.push(...await agents(p)); }
+    const needs = [], tree = [];
+    for (const p of ps) { needs.push(...(await inbox(p)).filter(isNeed)); tree.push(...await agents(p)); }
     const live = tree.filter(n => n.state === 'running');
     const isCodex = n => runHarness(n) === 'codex', isAgy = n => runHarness(n) === 'agy', isClaude = n => !isCodex(n) && !isAgy(n) && (n.kind === 'worker' || n.kind === 'fake');
     const codex = live.filter(isCodex).length, agy = live.filter(isAgy).length;
-    // the Running table lists exactly the runs its header counts (VISUAL-B S1 bug 1): a counted run whose lane has no LANE record
-    // (or whose lane row is not "running") gets a row from its agents-tree node; a LANE row keeps its fields
-    const laneRow = new Map(running.map(l => [`${l.project}|${l.run}`, l]));
-    running = live.filter(n => isCodex(n) || isAgy(n) || isClaude(n)).map(n => laneRow.get(`${n.project}|${n.id}`)
-      ?? { name: n.lane ?? n.id, id: null, state: null, data: {}, run: n.id, dwarf: n.dwarf ?? null, kind_word: n.kind_word ?? null, executor: n.executor ?? null, run_state: 'running', line: 'Running', project: n.project });
+    // the Running table lists exactly the runs its header counts (VISUAL-B S1 bug 1), each with its lane's row (runningRows: the lane's
+    // own state and line, whatever it is - this route wrote "Running" on the row of a lane whose run Lanes called lost)
+    const counted = live.filter(n => isCodex(n) || isAgy(n) || isClaude(n)), on = new Set(counted.map(n => `${n.project}|${n.lane}`));
+    const running = runningRows(counted, ps.flatMap(p => rowsOf(p, { pick: (_l, name) => on.has(`${p.name}|${name}`) })));
     // burn30 = cache tokens of the last 30 min with no model or token split: no list price, so no %/h (usage-priced S1; priced burn: S2)
     const burners = tree.flatMap(n => [n, ...(n.children || [])]).filter(n => n.burn30 > 0)
       .map(n => ({ id: n.id, project: n.project, lane: n.lane ?? null, burn30: n.burn30 }))
@@ -1222,7 +1245,7 @@ export function createDashboard(o) {
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needsYou(needs), needs,
       running: { ...claudePool(live.filter(isClaude).map(n => n.stage), m), codex: { n: codex, cap: m.max_codex ?? null }, agy: { n: agy, cap: m.max_agy ?? null }, lanes: running },
       burn: { usage: usage(ps[0], m, await spendDayOf(ps[0], m)), top: burners, executors: providerUsage(ps) },
-      strip: stripOf(ps, running, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
+      strip: stripOf(ps, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
       // META-OOTB F-1: a project with no records yet gets the first-task box (+ the caps in force; null = unset = no limit)
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,

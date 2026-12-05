@@ -77,11 +77,28 @@ test("end-record fields: claude usage + cost_usd + the resolved model when the f
   assert.deepEqual(adapterFor('codex').endData({ final, log }), { tokens: 77, usage: { tokens: 77 }, model: 'gpt-6-astra', effort: 'xhigh', codex_session: 'q9' });
   assert.deepEqual(adapterFor('cli').endData({ final, log }), {});
   assert.deepEqual(adapterFor('claude').endData({ final: path.join(d, 'missing'), log }), { usage: null });
-  // settings-models S6: the id the run resolved to (modelUsage's first key), kept on the end record
+  // settings-models S6: the id the run resolved to, kept on the end record (no costUSD anywhere: the first key)
   fs.writeFileSync(final, JSON.stringify({ usage: { input_tokens: 1 }, modelUsage: { 'claude-fable-5-2[1m]': { inputTokens: 1 }, 'claude-haiku-5': { inputTokens: 2 } } }));
-  assert.deepEqual(adapterFor('claude').endData({ final, log }), { usage: { input_tokens: 1 }, model: 'claude-fable-5-2[1m]' });
+  const row = input => ({ usd: 0, input, cache_read: 0, cache_create: 0, output: 0, thinking: 0 });
+  assert.deepEqual(adapterFor('claude').endData({ final, log }), { usage: { input_tokens: 1 }, model: 'claude-fable-5-2[1m]', models: { 'claude-fable-5-2[1m]': row(1), 'claude-haiku-5': row(2) } });
   fs.writeFileSync(final, JSON.stringify({ usage: null, modelUsage: {} }));
   assert.deepEqual(adapterFor('claude').endData({ final, log }), { usage: null }, 'an empty modelUsage names no model');
+});
+
+// usage-context S7a: the run's main model is the modelUsage entry with the largest $ (not the first key); end.models keeps every
+// model's row, keyed by its canonicalModel. parse reads the same rule (one function)
+test('a final whose modelUsage lists Haiku first and Opus with the larger $ records model claude-opus-5-5 and both rows', () => {
+  const d = tmp(), final = path.join(d, 'f.json'), log = path.join(d, 'l.log');
+  const mu = { 'claude-haiku-5-5': { inputTokens: 5, outputTokens: 40, cacheReadInputTokens: 900, cacheCreationInputTokens: 70, thinkingTokens: 12, costUSD: 0.01, canonicalModel: 'claude-haiku-5-5' },
+    'claude-opus-5-5': { inputTokens: 8, outputTokens: 300, cacheReadInputTokens: 50000, cacheCreationInputTokens: 4000, thinkingTokens: 120, costUSD: 1.25, canonicalModel: 'claude-opus-5-5' } };
+  fs.writeFileSync(final, JSON.stringify({ session_id: 's', total_cost_usd: 1.26, usage: { input_tokens: 13 }, modelUsage: mu }));
+  assert.deepEqual(adapterFor('claude').endData({ final, log }), { usage: { input_tokens: 13 }, cost_usd: 1.26, model: 'claude-opus-5-5', models: {
+    'claude-haiku-5-5': { usd: 0.01, input: 5, cache_read: 900, cache_create: 70, output: 40, thinking: 12 },
+    'claude-opus-5-5': { usd: 1.25, input: 8, cache_read: 50000, cache_create: 4000, output: 300, thinking: 120 } } });
+  assert.equal(adapterFor('claude').parse(fs.readFileSync(final, 'utf8')).model, 'claude-opus-5-5', 'parse names the same main model');
+  // two keys of one canonical model (a window alias) add up in one row; the main model stays the key the run resolved to
+  fs.writeFileSync(final, JSON.stringify({ usage: null, modelUsage: { 'claude-fable-5-2[1m]': { inputTokens: 1, costUSD: 2, canonicalModel: 'claude-fable-5-2' }, 'claude-fable-5-2': { inputTokens: 3, costUSD: 1, canonicalModel: 'claude-fable-5-2' } } }));
+  assert.deepEqual(adapterFor('claude').endData({ final, log }), { usage: null, model: 'claude-fable-5-2[1m]', models: { 'claude-fable-5-2': { usd: 3, input: 4, cache_read: 0, cache_create: 0, output: 0, thinking: 0 } } });
 });
 
 test('detect: exe + version from the machine, null when the family has no exe', () => {

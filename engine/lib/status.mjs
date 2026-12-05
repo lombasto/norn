@@ -200,7 +200,9 @@ function runLine(r, lastCk, rel) {
  * o: { state, project, providers? {name: claude-compatible entry}, budget, now?, projectsDir, usageJson {checkin: [globs], chat: [globs]}, cacheFile?, paused? [files], staleMs?,
  *      roadmap? (the derived roadmap items, roadItems: [] none; null / absent = lanestate.mjs laneWorld's own read, not read when the
  *      roadmap has items - a lane line never says finished then),
- *      ci? {repo, workflow?, branch?, gh?, cacheFile?, now?} (project.json `ci`; prints the `CI <branch>:` line) }
+ *      ci? {repo, workflow?, branch?, gh?, cacheFile?, now?} (project.json `ci`; prints the `CI <branch>:` line),
+ *      sweep? (runs.mjs sweepLost's machine readers: boot, gone, load; absent = this machine's - a fixture at a fixed clock hands its own, or a
+ *      CI runner booted minutes ago records every running run of the fixture lost to a reboot) }
  * returns { text, rate, rateOk, weekly, alive, codex }
  */
 function steeringLines(B, pz, dirs, state, now) {
@@ -282,7 +284,7 @@ export function buildStatus(o) {
   const B = o.budget || {}, now = o.now || new Date(), staleMs = o.staleMs ?? STALE_MS;
   const paused = o.paused || pauseFiles(o.state), lastTickF = path.join(o.state, 'last-tick.txt');
   const lastCk = fs.existsSync(lastTickF) ? new Date(fs.readFileSync(lastTickF, 'utf8').trim()) : new Date(now.getTime() - 12 * 3600000);
-  sweepLost(o.state, { staleMs, by: 'status' });
+  sweepLost(o.state, { staleMs, by: 'status', ...o.sweep });
   const st = loadState(o.state), items = Object.values(st.items), dirs = items.filter(i => i.kind === 'directive' && i.state === 'active');
   const pz = readPause(paused);
   const L = [`# META STATUS ${utcMin(now)} (local ${DAYS[now.getDay()]} ${pad(now.getHours())}:${pad(now.getMinutes())})`, ''];

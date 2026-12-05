@@ -17,23 +17,36 @@
 // where its state is idle or finished on a landing of its subject run - the list is written out, each verdict read - and the
 // controller's to-do (mcp.mjs controllerTodo over todoLanes) lists the lane's parked record and its unreviewed runs exactly when the
 // state says the controller or its check-in moves the lane next and the lane is not idle.
+// Check 5 (S5), on every scenario: the other surfaces say that one state and one reason and nothing of their own - the Runs page's
+// lane cell (the card of the lane's row), /api/overview's Running table, the strip's counts (the builders the routes call:
+// dash/server.mjs cardOf, runningRows, laneCounts), STATUS.md's lane line and the digest's lane row over the fixture's own state dir.
+// The routes themselves (/api/lanes, /api/lane, /api/agents, /api/overview, /api/strip) are asked of three lanes over one real
+// server; a server per scenario would cost the file a minute. And the Runs row of a run stopped from outside says the intent of its
+// stop as its lane line does, never a bare "killed" (CHECK-C2 section 3 item 8).
 // reads: engine/lib/result.mjs, engine/lib/progress.mjs, engine/lib/deliverables.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { laneFixture, NOW, H, iso } from './helpers/lane-fixture.mjs';
 import { laneSnap, laneState, lanesState, laneWorld, factWords, roadmapLeft, stateLine, tickArchives, archiveHeld } from '../engine/lib/lanestate.mjs';
-import { tickLanes } from '../engine/lib/lifecycle.mjs';
+import { tickLanes, lanePolicy } from '../engine/lib/lifecycle.mjs';
 import { claimFree } from '../engine/lib/tick.mjs';
 import { controllerTodo, todoLanes } from '../engine/lib/mcp.mjs';
-import { copyFile, loadState, laneName } from '../engine/lib/records.mjs';
+import { copyFile, loadState, laneName, record } from '../engine/lib/records.mjs';
 import { refreshBranches } from '../engine/lib/branches.mjs';
 import { isMergeStage } from '../engine/lib/usageguard.mjs';
 import { laneRows } from '../engine/lib/lanes.mjs';
 import { lanes as lanesPart } from '../engine/dash/pages/lanes.mjs';
-import { esc } from '../engine/dash/cells.mjs';
+import { esc, chip, laneCard } from '../engine/dash/cells.mjs';
+import { runs as runsPart } from '../engine/dash/pages/runs.mjs';
+import * as dash from '../engine/dash/server.mjs';
+import { buildStatus } from '../engine/lib/status.mjs';
+import { digest } from '../engine/lib/digest.mjs';
+import { loadProject } from '../engine/lib/config.mjs';
+import { projectFile } from './helpers/dash-fixture.mjs';
 import { readResult } from '../engine/lib/result.mjs';
 import { runProgress } from '../engine/lib/progress.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
@@ -570,6 +583,104 @@ test('lane to-do: the controller\'s to-do names a lane\'s parked record and unre
   }
   assert.deepEqual(asked, ASKS);
   assert.ok(seen.asks > 10 && seen.quiet > 10 && seen.idle > 0, `every verdict is met: ${JSON.stringify(seen)}`);
+});
+
+// Check 5 (S5): one state and one reason per lane on every surface. A real server over one lane had its Lanes row say "lost",
+// /api/overview's row "Running" and the strip count it "parked": each had its own rule. Here every scenario's lane is asked of the
+// builders the dashboard's routes call - the Runs page's lane cell is the card of the lane's row and prints its one line; the
+// Overview's Running table gives a live run its lane's row, whatever the lane's state; the strip counts the lane as running or parked
+// exactly where the table's row puts it - and of the two readers of a state dir: STATUS.md's lane line is the state's line over the
+// fixture's files at its clock (another home's lane and an archived one have none), and the digest's lane row (the check-in's "act
+// this pass") is that state and that line exactly when the controller moves a stopped, failed, off-main or idle-by-rule lane next.
+// What only memory holds (the PR rows, the fill walk, live evidence, the Inbox) is not in a state dir: the two say "not read" there
+const ACT_STATES = ['stopped', 'failed', 'off-main'], noGit = () => null, crlf = /\r?\n/;
+for (const [name, build, want, lane = 'x'] of SCENARIOS) test(`lane surfaces ${name}: the Runs lane cell, the Overview's row, the strip, STATUS.md and the digest say the lane's one state (check 5)`, () => {
+  const fx = laneFixture(build), st = laneState(laneSnap(fx.world, lane)), line = stateLine(st), rows = laneRows(fx.world, { all: true }).map(l => ({ ...l, project: 'p' })), row = rows.find(l => l.name === lane);
+  const card = dash.cardOf(row, null);
+  assert.deepEqual([card.state, card.line], [st.state, line], 'the lane card carries the state id and the one line of the row');
+  assert.ok(laneCard(card, 'x').includes(`<div class="small lc-line">${esc(line)}</div>`), 'and the Runs page\'s lane cell prints that line');
+  const [over] = dash.runningRows([{ id: 'RUN-99', lane, project: 'p', executor: 'claude' }], rows);
+  assert.deepEqual([over.name, over.run, over.run_state, over.st.state, over.st.reason, over.line], [lane, 'RUN-99', 'running', st.state, st.reason, line], 'the Overview\'s row of a live run is its lane\'s row: no state of its own');
+  assert.deepEqual(dash.laneCounts(lanesState(fx.world, { all: true }).filter(s => s.lane === lane)), { running: +(want.state === 'running'), parked: +(want.group === 'parked') }, 'the strip counts the lane where the table\'s row puts it');
+  // the state dir's two readers, over the files at the fixture's clock (no sweep: a silent run stays the record's; the boot is before every
+  // run - a CI runner boots minutes before the job, after the fixture's 3 December runs)
+  const fst = lanesState(laneWorld(fx.state, { now: NOW, policy: lanePolicy() }), { all: true }).find(s => s.lane === lane), items = loadState(fx.state).items;
+  const text = buildStatus({ state: fx.state, project: 'p', budget: {}, now: new Date(NOW), staleMs: 1e15, sweep: { boot: () => 0 }, projectsDir: path.join(fx.state, 'no-projects'), usageJson: {}, cacheFile: path.join(fx.state, 'usage-cache.json') }).text.split(crlf);
+  const at = text.findIndex(l => l.startsWith('## Lanes')), mine = text.slice(at + 1, text.indexOf('', at)).filter(l => l.startsWith(`- ${lane}: `));
+  assert.deepEqual(mine, fst && fst.state !== 'archived' ? [`- ${lane}: ${stateLine(fst)}`] : [], 'STATUS.md says the state\'s line and no other');
+  const asked = !!fst && fst.who === 'the controller' && (ACT_STATES.includes(fst.state) || (fst.state === 'new' && fst.group === 'old'));
+  const dg = (digest(fx.state, {}, { now: NOW, git: noGit }).sections.lanes || []).filter(r => items[r.id]?.kind === 'lane' && r.lane === lane && r.rule !== 'at-risk');
+  assert.deepEqual(dg.map(r => [r.rule, r.why]), asked ? [[fst.state, stateLine(fst)]] : [], 'the digest\'s lane row is that state and that line');
+});
+test('the Overview\'s row of a live run whose lane has no row says no lane state (check 5; scenario 31)', () => {
+  const { world } = built(1), rows = laneRows(world).map(l => ({ ...l, project: 'p' }));
+  const [bare, other] = dash.runningRows([{ id: 'RUN-7', lane: 'no-such-lane', project: 'p', dwarf: 'd', kind_word: 'worker', executor: 'codex-sol' }, { id: 'RUN-8', lane: 'x', project: 'q' }], rows);
+  assert.deepEqual(bare, { name: 'no-such-lane', id: null, state: null, data: {}, run: 'RUN-7', dwarf: 'd', kind_word: 'worker', executor: 'codex-sol', run_state: 'running', project: 'p' });
+  assert.ok(!('st' in other) && !('line' in other), 'another project\'s lane of the same name is not this run\'s lane');
+});
+
+// The routes themselves, over one real server (dash/server.mjs createDashboard) and state dirs written at today's clock by the records'
+// own writer: the routes read the real clock, and a fixture's runs of 3 December are out of every window of the Runs page.
+// liveLane() -> { S, lane, park, run (started min minutes ago), beat (a heartbeat now), ev }
+function liveLane() {
+  const S = mkTmp('lane-s5-', 'norn'), ev = (kind, e, data, { id, by = 'launcher', min = 0 } = {}) => record(S, { kind, ev: e, ...(id ? { id } : {}), by, data }, { views: false, now: () => new Date(Date.now() - min * 60e3) }).id;
+  return { S, ev, lane: n => ev('lane', 'create', { name: n }, { id: `L:${n}`, by: 'controller', min: 120 }), park: (n, why) => ev('lane', 'park', { why }, { id: `L:${n}`, by: 'controller', min: 100 }),
+    run: (lane, min, stage = 'S1') => ev('run', 'start', { kind: 'worker', executor: 'claude', model: 'opus', effort: 'high', lane, stage, worktree: `wt/${lane}` }, { min }),
+    beat: r => { fs.mkdirSync(path.join(S, 'hb'), { recursive: true }); fs.writeFileSync(path.join(S, 'hb', `${r}.hb`), '{}'); } };
+}
+// dirs: { project name: its state dir } -> { get (a route's JSON), close }
+async function served(dirs) {
+  const root = mkTmp('lane-s5-dash-'), budgetFile = path.join(root, 'budget.json'); fs.writeFileSync(budgetFile, '{"max_claude_workers":3}\n');
+  const projects = Object.entries(dirs).map(([n, state]) => ({ ...loadProject(projectFile(root, n), { home: root, meta: root }), state }));
+  const app = dash.createDashboard({ projects, machine: { home: root }, budgetFile, projectsDir: path.join(root, 'claude-projects'), codexDir: path.join(root, 'codex-sessions') });
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${app.server.address().port}`;
+  const get = r => new Promise((res, rej) => { http.get(url + r, { agent: false }, x => { let s = ''; x.setEncoding('utf8'); x.on('data', c => { s += c; }); x.on('end', () => { try { res(JSON.parse(s)); } catch { rej(new Error(`${r}: ${s.slice(0, 200)}`)); } }); }).on('error', rej); });
+  return { get, close: async () => { await app.feeds.close(); await app.close(); } };
+}
+test('lane routes: over a real server /api/lanes, /api/lane, the Runs lane cell, /api/overview and /api/strip say one state and one reason of a lane (check 5)', async () => {
+  // the lane record says parked and a run runs on it (scenario 10): with a heartbeat now, and silent for an hour (13b); a parked lane with no run (45)
+  const mk = (min, beat) => { const b = liveLane(); b.lane('x'); b.park('x', 'wait for the design'); const r = b.run('x', min, 'S2'); if (beat) b.beat(r); return b.S; };
+  const quiet = liveLane(); quiet.lane('x'); quiet.park('x', 'wait for the design');
+  const d = await served({ runs: mk(5, true), silent: mk(60, false), parked: quiet.S });
+  try {
+    const WANT = { runs: ['running', { running: 1, parked: 0 }], silent: ['failed', { running: 0, parked: 0 }], parked: ['parked', { running: 0, parked: 1 }] }, flat = s => s.replace(/\d+ min/, 'n min');
+    for (const [p, [state, counts]] of Object.entries(WANT)) {
+      const q = `project=${p}`, [lanes, lane, agents, over, strip] = await Promise.all([`/api/lanes?${q}`, `/api/lane?${q}&lane=x`, `/api/agents?${q}&window=24h`, `/api/overview?${q}`, `/api/strip?${q}`].map(d.get));
+      const row = lanes.lanes.find(l => l.name === 'x'), one = [row.st.state, flat(row.st.reason), flat(row.line)];
+      assert.equal(row.st.state, state, `${p}: the Lanes row - ${row.line}`);
+      assert.deepEqual([lane.st.state, flat(lane.st.reason), flat(lane.line)], one, `${p}: /api/lane`);
+      const nodes = agents.tree.filter(n => n.lane === 'x'), on = nodes.filter(n => n.state === 'running'), listed = over.running.lanes.filter(l => l.name === 'x');
+      assert.equal(nodes.length, p === 'parked' ? 0 : 1, `${p}: the lane's run is on the Runs page`);
+      for (const n of nodes) assert.deepEqual([n.lane_card.state, flat(n.lane_card.line)], [one[0], one[2]], `${p}: the Runs page's lane cell of ${n.id}`);
+      assert.equal(listed.length, on.length, `${p}: /api/overview lists the lane's live run`);
+      for (const l of listed) assert.deepEqual([l.st.state, flat(l.st.reason), flat(l.line)], one, `${p}: /api/overview's row`);
+      for (const [route, s] of [['/api/strip', strip.strip], ['/api/overview', over.strip]]) assert.deepEqual({ running: s.running, parked: s.parked }, counts, `${p}: ${route} counts the lane as the Lanes page groups it (${row.st.group})`);
+    }
+  } finally { await d.close(); }
+});
+test('the Runs row of a run stopped from outside says what is meant by its stop, as its lane line does - never a bare "killed" (S5; CHECK-C2 section 3 item 8)', async () => {
+  // paused: RUN-1 killed by the controller until RUN-2 of lane y ends (scenario 51a); bare: a kill whose record holds no intent (53a: a
+  // record older than S4b); norn: Norn's own stop for the lane's claim, then the sweep's crash end (27)
+  const a = liveLane(); a.lane('x'); a.lane('y'); const a1 = a.run('x', 30), a2 = a.run('y', 20, 'S2'); a.beat(a2); a.ev('run', 'kill', { intent: { kind: 'paused', run: a2 }, why: 'the audit goes first' }, { id: a1, by: 'controller', min: 10 });
+  const o = liveLane(); o.lane('x'); o.ev('run', 'kill', { why: 'wrong brief' }, { id: o.run('x', 30), by: 'controller', min: 10 });
+  const n = liveLane(); n.lane('x'); const n1 = n.run('x', 30); n.ev('run', 'lost', { intent: { kind: 'blocked', lane: 'x' }, why: 'claim taken over' }, { id: n1, min: 10 });
+  n.ev('run', 'end', { exit: null, outcome: 'crash', outcome_source: 'sweep', why: 'lost: claim taken over; supervisor and executor gone, no end record' }, { id: n1, min: 9 });
+  const d = await served({ paused: a.S, bare: o.S, norn: n.S });
+  try {
+    // [the Runs row's words, the same intent in the lane's line]
+    const WANT = { paused: ['stopped: paused until RUN-2 ends - the audit goes first · by controller', 'stopped by the controller: paused until RUN-2 (S2) ends - the audit goes first'],
+      bare: ['stopped: wrong brief (no intent recorded) · by controller', 'stopped by the controller: wrong brief (no intent recorded)'], norn: ['stopped: blocked on lane x - claim taken over', 'stopped by Norn: blocked on lane x - claim taken over'] };
+    for (const [p, [words, laneSays]] of Object.entries(WANT)) {
+      const q = `project=${p}`, [agents, lanes] = await Promise.all([`/api/agents?${q}&window=24h`, `/api/lanes?${q}`].map(d.get)), node = agents.tree.find(x => x.id === 'RUN-1');
+      assert.equal(node.stop.says, words.split(' · ')[0], `${p}: the run's node says its stop's intent`);
+      assert.ok(lanes.lanes.find(l => l.name === 'x').st.reason.includes(laneSays), `${p}: the lane line says the same intent - ${lanes.lanes.find(l => l.name === 'x').st.reason}`);
+      const html = runsPart({ tree: agents.tree, queue: agents.queue, window: agents.window }, { now: Date.now(), project: p }), tr = /<tr class="rrow[^"]*" id="node-RUN-1"[^]*?<!--\/row-->/.exec(html)[0];
+      assert.ok(tr.includes(`<td class="rstate" data-label="state">${chip('stopped', 'stopped')}</td>`), `${p}: the row's state chip says stopped`);
+      assert.ok(tr.includes(`<span>${esc(words)}</span>`), `${p}: the row says "${words}" - ${tr.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')}`);
+      assert.doesNotMatch(tr.replace(/<[^>]+>/g, ' '), /killed|crash|\blost\b/i, `${p}: never a bare "killed", nor the sweep's word for a stop Norn made`);
+    }
+  } finally { await d.close(); }
 });
 
 // the archive guard's answer (records.mjs archiveGuard asks archiveHeld before every lane archive the owner did not override). The fold

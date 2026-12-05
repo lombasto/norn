@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { record, loadState, RecordError } from '../../lib/records.mjs';
-import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, migratePlaces, migrateBudgetPriced, migrateRegister } from '../../lib/migrate.mjs';
+import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, planRunModels, splitOff, migratePlaces, migrateBudgetPriced, migrateRegister } from '../../lib/migrate.mjs';
 import { mainTip } from '../../lib/slop/runend.mjs';
 import { followRegister } from '../../lib/slop/daily.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../../lib/setup.mjs';
@@ -21,14 +21,14 @@ import { fail } from '../../lib/clierr.mjs';
 import { NORN_BIN, Usage, shapeUsage, registeredProjects, pickProject, noProjectHint, where, machineOf, spendSources, h1Flags } from './shared.mjs';
 import { runSpec } from './run.mjs';
 
-export const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]\n       norn migrate --budget-priced [--budget F] [--machine F] [--dry-run]    (usage-priced S1: the budget\'s cache-read calibration cacheR_per_pct -> usd_per_pct, list-price $ per 1 %: the stored ratio x the $ per cache read of its reading\'s week; the tick runs it once too)\n       norn migrate --register [--project P] [--dry-run]    (doc-findings-view H1: the rule register\'s rows from home + checks to guarantor { kind, ids }; a second run changes nothing)';
+export const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --run-models [--state D] [--dry-run]    (usage-context S7a: end.models, the per-model split, + the largest-$ main model on each ended run that has none, from its final JSON; counts the runs whose split is off total_cost_usd by > 0.5 %)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]\n       norn migrate --budget-priced [--budget F] [--machine F] [--dry-run]    (usage-priced S1: the budget\'s cache-read calibration cacheR_per_pct -> usd_per_pct, list-price $ per 1 %: the stored ratio x the $ per cache read of its reading\'s week; the tick runs it once too)\n       norn migrate --register [--project P] [--dry-run]    (doc-findings-view H1: the rule register\'s rows from home + checks to guarantor { kind, ids }; a second run changes nothing)';
 
 export function migrateCmd(argv, env, out, err) {
   const f = {};
   try {
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i], name = a.replace(/^--/, '');
-      if (name === 'dry-run' || name === 'run-base' || name === 'places' || name === 'budget-priced' || name === 'register') { f[name] = true; continue; }
+      if (name === 'dry-run' || name === 'run-base' || name === 'run-models' || name === 'places' || name === 'budget-priced' || name === 'register') { f[name] = true; continue; }
       if (!a.startsWith('--') || !['src', 'decisions', 'state', 'budget-out', 'project-out', 'project', 'now', 'machine', 'budget'].includes(name)) throw new MigrationError(`unknown argument ${a}`);
       if (i + 1 >= argv.length) throw new MigrationError(`${a} needs a value`);
       f[name] = argv[++i];
@@ -61,6 +61,16 @@ export function migrateCmd(argv, env, out, err) {
       const plan = planRunBase(loadState(state).items, { now });
       for (const x of plan) { if (!f['dry-run']) record(state, { kind: 'run', ev: 'base', id: x.id, by: 'migration', data: { base: x.base } }); out(`${x.id} base ${x.base.slice(0, 12)}${f['dry-run'] ? ' (dry run)' : ''}`); }
       out(`run-base: ${plan.length} run${plan.length === 1 ? '' : 's'}${f['dry-run'] ? ' would get' : ' got'} a start commit`);
+      return 0;
+    }
+    if (f['run-models']) {   // usage-context S7a: the per-model split of the ended runs, from their final JSONs (--dry-run: the kill count, nothing written)
+      const other = Object.keys(f).filter(k => !['run-models', 'dry-run', 'state'].includes(k));
+      if (other.length) throw new MigrationError(`--${other[0]} is not a --run-models flag`);
+      const state = f.state || env.META_STATE;
+      if (!state) throw new MigrationError('no state dir: pass --state <dir> or set META_STATE');
+      const plan = planRunModels(loadState(state).items), dry = f['dry-run'] ? ' (dry run)' : '', off = plan.filter(splitOff), priced = plan.filter(x => x.total !== null);
+      for (const x of plan) { if (!f['dry-run']) record(state, { kind: 'run', ev: 'models', id: x.id, by: 'migration', data: { models: x.models, model: x.model } }); out(`${x.id} model ${x.model}, ${Object.keys(x.models).length} models, $${x.usd.toFixed(2)}${splitOff(x) ? ` (total_cost_usd $${x.total.toFixed(2)})` : ''}${dry}`); }
+      out(`run-models: ${plan.length} run${plan.length === 1 ? '' : 's'}${f['dry-run'] ? ' would get' : ' got'} models; ${off.length} of ${priced.length} off its total_cost_usd by > 0.5 %`);
       return 0;
     }
     if (f['budget-priced']) {   // usage-priced S1: local/budget.json off the cache-read calibration (the tick runs it once too)
