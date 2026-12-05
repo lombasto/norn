@@ -15,7 +15,7 @@ const KB = 1024;
 
 // a scan of n rules over 7 files: every run, a folder (two of them), on demand, a role; long paths and long texts (the heavy case)
 function scan(n = 300, o = {}) {
-  const base = 'C:/Users/someone/Documents/Github/a-rather-long-project-name/packages/inner-folder';
+  const base = 'C:/code/workspace/projects/github/a-rather-long-project-name/packages/inner-folder';
   const rows = [
     { id: 'r-root', name: 'CLAUDE.md', path: `${base}/CLAUDE.md`, load: 'session', kind: 'repo', exists: true, tokens: 2400, standing_tokens: 2400, loads_day: 10, changed: '2026-12-01T00:00:00Z',
       measures: { days: 30, sections: [[1, 400, 2, 0], [40, 300, 3, 1]] } },
