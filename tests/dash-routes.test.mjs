@@ -1,0 +1,110 @@
+// W9D1 (PLAN-W9 3.4, stage D1): a dashboard route registers by being a module of engine/dash/routes/: its table of `METHOD path` keys,
+// its refresher step, its share for other pages (cx.use). Roadmap is the first module. The rows: its routes are answered from the module
+// and server.mjs names neither; a key in two modules or a use of a name no module has stops createDashboard; the context's project
+// list is live after a project is added; the refresher still rebuilds the tree after an item append; close leaves no child behind
+// (the fixture's folder is removed); no route module imports server.mjs or another route module. Temp dirs only.
+// reads: engine/dash/routes/*.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createDashboard } from '../engine/dash/server.mjs';
+import { loadFolder } from '../engine/lib/folder.mjs';
+import { loadsOf } from '../engine/lib/cisuite.mjs';
+import { record } from '../engine/lib/records.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
+import { mkTmp } from './helpers/tmp.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url)), DASH = path.join(HERE, '..', 'engine', 'dash'), ROUTES_DIR = path.join(DASH, 'routes');
+const SERVER = fs.readFileSync(path.join(DASH, 'server.mjs'), 'utf8');
+const ROUTES = await loadFolder(pathToFileURL(ROUTES_DIR + path.sep));
+/** a temp folder of route modules (name -> source), loaded as the server loads its own */
+const extra = async mods => { const d = mkTmp('dash-routes-'); for (const [n, src] of Object.entries(mods)) fs.writeFileSync(path.join(d, n + '.mjs'), src); return loadFolder(pathToFileURL(d + path.sep)); };
+const until = async (fn, ms, what) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`not within ${ms} ms: ${what}`); await new Promise(r => setTimeout(r, 250)); } };
+const fwdp = p => p.replace(/\\/g, '/');
+
+test('server.mjs loads routes/ and names no roadmap route; roadmap.mjs carries both keys', () => {
+  assert.deepEqual(loadsOf(SERVER), ['engine/dash/routes/*.mjs'], 'the pick sees a change of a route module (PLAN-W9 3.2)');
+  assert.ok(!SERVER.includes('/api/roadmap'), 'the roadmap literals are gone from the GET and POST chains');
+  const rm = ROUTES.find(m => m.name === 'roadmap');
+  assert.ok(rm, 'routes/roadmap.mjs is loaded');
+  const built = rm.mod.default({ projects: [], use: () => ({}) });
+  assert.deepEqual(Object.keys(built.routes).sort(), ['GET /api/roadmap', 'POST /api/roadmap/*']);
+});
+
+test('no route module imports server.mjs or another route module (pages share through cx.use)', () => {
+  for (const f of fs.readdirSync(ROUTES_DIR).filter(x => x.endsWith('.mjs'))) {
+    const text = fs.readFileSync(path.join(ROUTES_DIR, f), 'utf8'), specs = [...text.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)].map(m => m[1]);
+    for (const s of specs.filter(x => x.startsWith('.'))) {
+      const to = path.resolve(ROUTES_DIR, s);
+      assert.notEqual(to, path.join(DASH, 'server.mjs'), `${f} imports server.mjs`);
+      assert.notEqual(path.dirname(to), ROUTES_DIR, `${f} imports the route module ${s}`);
+    }
+  }
+});
+
+test('a key in two modules stops createDashboard naming both files; so does cx.use of a name no module has', async () => {
+  const meta = mkTmp('dash-routes-meta-');
+  const dup = await extra({ dup: "export default () => ({ routes: { 'GET /api/roadmap': () => ({}) } });\n" });
+  assert.throws(() => createDashboard({ metaRoot: meta, routes: [...ROUTES, ...dup] }), e => /GET \/api\/roadmap/.test(e.message) && /roadmap\.mjs/.test(e.message) && /dup\.mjs/.test(e.message));
+  const lost = await extra({ lost: "export default cx => { cx.use('nope'); return {}; };\n" });
+  assert.throws(() => createDashboard({ metaRoot: meta, routes: [...ROUTES, ...lost] }), /nope/);
+});
+
+test('the route is the module\'s: without routes/roadmap.mjs both roadmap routes are 404; with it, 200', { timeout: 120000 }, async () => {
+  const bare = await fixture({ dash: { routes: ROUTES.filter(m => m.name !== 'roadmap') } });
+  try {
+    assert.equal((await bare.get('/api/roadmap?project=kestrel')).status, 404);
+    assert.equal((await bare.post('/api/roadmap/add', { project: 'kestrel', title: 'x', kind: 'theme' })).status, 404);
+  } finally { await bare.done(); }
+  const f = await fixture();
+  try {
+    const r = await f.post('/api/roadmap/add', { project: 'kestrel', title: 'From the module', kind: 'theme' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.ok(r.data.tree.themes.some(t => t.title === 'From the module'), 'the reply carries the rebuilt tree');
+    assert.ok((await f.get('/api/roadmap?project=kestrel')).data.themes.some(t => t.title === 'From the module'));
+    assert.equal((await f.post('/api/roadmap/zap', { project: 'kestrel' })).status, 404, 'an op the module does not know');
+  } finally { await f.done(); }
+});
+
+test('after a project is added the context sees it (a getter, not a copy) and the moved route answers for it', { timeout: 120000 }, async () => {
+  const f = await fixture(), mf = path.join(f.root, 'local', 'machine.json');
+  const put = names => fs.writeFileSync(mf, JSON.stringify({ schema: 1, home: fwdp(f.root), claude: { exe: 'claude', config_dir: fwdp(path.join(f.root, 'cfg')), projects_dir: fwdp(path.join(f.root, 'claude-projects')) }, node: 'node',
+    scheduler: { kind: 'cron', name: 'norn', interval_min: 30 }, dash: { port: 0, bind: '127.0.0.1' }, projects: names.map(n => ({ name: n, config: fwdp((n === 'kestrel' ? f.pa : f.pb).file) })) }, null, 2) + '\n');
+  put(['kestrel']);
+  const probe = await extra({ probe: "export default cx => ({ routes: { 'GET /api/probe': () => ({ names: cx.projects.map(p => p.name) }) } });\n" });
+  const app = createDashboard({ projects: [f.pa], machine: { home: f.root }, metaRoot: f.root, budgetFile: f.budgetFile, platform: { tick: async () => ({ pid: 1 }), setInterval: async () => ({ ok: true }) },
+    projectsDir: path.join(f.root, 'claude-projects'), codexDir: path.join(f.root, 'codex-sessions'), artDir: path.join(f.root, 'art'), routes: [...ROUTES, ...probe] });
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${app.server.address().port}`, get = async r => { const x = await fetch(url + r); return { status: x.status, data: await x.json() }; };
+  try {
+    assert.deepEqual((await get('/api/probe')).data.names, ['kestrel']);
+    await new Promise(r => setTimeout(r, 20)); put(['kestrel', 'other']);   // Add a project: machine.json names one more
+    await get('/api/projects');
+    assert.deepEqual((await get('/api/probe')).data.names, ['kestrel', 'other'], 'cx.projects follows reloadProjects');
+    const r = await get('/api/roadmap?project=other');
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.project, 'other');
+  } finally { await app.feeds.close(); await app.close(); await f.done(); }
+});
+
+test('the refresher still rebuilds the roadmap after an item append (no roadmap GET asks for it)', { timeout: 120000 }, async () => {
+  const look = await extra({ look: "export default cx => ({ routes: { 'GET /api/look': ({ url }) => ({ titles: (cx.use('roadmap').treeOf(cx.pick(url)[0])?.themes ?? []).map(t => t.title) }) } });\n" });
+  const f = await fixture({ dash: { routes: [...ROUTES, ...look] } });
+  try {
+    await f.get('/api/roadmap?project=kestrel');   // the first tree
+    assert.deepEqual((await f.get('/api/look?project=kestrel')).data.titles, []);
+    record(f.pa.state, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'Appended', kind: 'theme' } }, { views: false });
+    await until(async () => (await f.get('/api/look?project=kestrel')).data.titles.includes('Appended'), 60000, 'the appended theme in the shared tree');
+  } finally { await f.done(); }
+});
+
+test('close leaves no child of a roadmap build: the fixture\'s folder is removed right after an append', { timeout: 120000 }, async () => {
+  const f = await fixture();
+  await f.get('/api/roadmap?project=kestrel');
+  record(f.pa.state, { kind: 'item', ev: 'create', by: 'controller', data: { title: 'In flight', kind: 'theme' } }, { views: false });
+  await new Promise(r => setTimeout(r, 1200));   // the store's poll saw it: a `road show` child is building
+  await f.done();
+  assert.equal(fs.existsSync(f.root), false);
+});
