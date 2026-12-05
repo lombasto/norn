@@ -251,8 +251,9 @@ const pausedOf = r => (r.pause && (r.state === 'lost' || (r.end?.outcome === 'ha
 // a run's outcome as a word: a hand-off is said "handed off" (lane-words)
 const outcomeWord = r => (r.end?.outcome === 'handoff' ? 'handed off' : r.end?.outcome ?? r.state);
 // S4b: the event that stopped a run from outside, with who, why and the intent it carries (runs.mjs stopIntent): its kill, or Norn's
-// own `lost` - the one with no cause. null = it ended by itself, or died (a `lost` with a cause is nobody's stop)
-const stopOf = r => (r.state === 'killed' ? lastEv(r, ['kill']) : r.state === 'lost' || r.end?.outcome_source === 'sweep' ? [lastEv(r, ['lost'])].find(l => l?.data?.why && !l.data.cause) ?? null : null);
+// own `lost` - the one with no cause. null = it ended by itself, or died (a `lost` with a cause is nobody's stop). Exported for the
+// Runs row (S5: dash/server.mjs stopSaid), which says the intent of the same event: one rule for "was this run stopped from outside"
+export const stopOf = r => (r.state === 'killed' ? lastEv(r, ['kill']) : r.state === 'lost' || r.end?.outcome_source === 'sweep' ? [lastEv(r, ['lost'])].find(l => l?.data?.why && !l.data.cause) ?? null : null);
 // what an intent names, as the reader knows it: the run with its stage (an audit has none: its kind), the question with its title
 const refTag = (i, s) => { const x = s.refs?.[i.run ?? i.q]; return !x ? '' : i.run ? ` (${x.data?.stage ?? x.data?.kind ?? 'run'})` : ` "${x.data?.title ?? ''}"`; };
 const intentSays = (i, s) => intentWords(i, refTag(i, s));

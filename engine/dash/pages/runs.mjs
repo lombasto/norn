@@ -79,9 +79,11 @@ const queueNode = q => ({ id: q.id, dwarf: q.dwarf ?? null, agent: q.agent ?? nu
 // A-05c: one shape, one meaning - "on track" is a word on a neutral chip, never the done check; testing reads as work in progress
 const PACE = { stalled: 'bad', slow: 'warn', testing: 'running', 'on track': 'idle' };
 const paceChip = n => paceOf(n) ? chip(PACE[paceOf(n)] ?? 'idle', paceOf(n)) : '';
-/** an ended run's outcome chip: lost / killed by its state, else its end outcome */
+/** an ended run's outcome chip: lost by its state, else its end outcome. A run stopped from outside (its kill, Norn's own stop: n.stop.says,
+ *  server.mjs stopSaid) reads "stopped" and its line says what is meant by the stop, as its lane's line does - never a bare "killed",
+ *  which the owner read as work discarded (lane-state S5, RM-a-134) */
 const OUTCOME = { done: ['done', 'done'], handoff: ['handoff', 'hand-off'], stopped: ['stopped', 'stopped'], 'no-result': ['no-result', 'no result'], crash: ['bad', 'crash'], limit: ['bad', 'limit'], auth: ['bad', 'auth'] };
-const outcomeOf = n => n.state === 'lost' ? ['lost', 'lost'] : n.state === 'killed' ? ['bad', 'killed'] : OUTCOME[n.outcome] ?? ['idle', n.outcome ?? n.state ?? 'ended'];
+const outcomeOf = n => n.stop?.says || n.state === 'killed' ? OUTCOME.stopped : n.state === 'lost' ? ['lost', 'lost'] : OUTCOME[n.outcome] ?? ['idle', n.outcome ?? n.state ?? 'ended'];
 const stateChip = n => { const s = runStateOf(n); return s === 'running' ? chip('running', 'running') : s === 'queued' ? chip('idle', 'queued') : chip(...outcomeOf(n)); };
 // the minutes a run ran and its budget, in words: "1 h 40 / 1 h 30". A run's age is its own (lane-state S4a, PLAN 2.3 rule 6): its own
 // start to now, or to its end - never the pace's count, which sums the sessions its chain resumed (the hover says the hand-offs)
@@ -109,8 +111,10 @@ function items(n) {
   if (s === 'running') return count(n) || (runKindOf(n) === 'worker' ? '<span class="ritems small mute">no checklist</span>' : '');
   return s === 'queued' ? '' : `${n.dod_ready || n.dod ? dodChips(n.dod_ready, n.dod) : ''}${count(n)}`;
 }
-// why it ended, in words: a lost heartbeat, who stopped it and why (the launcher is the default: not named), a hand-off and what came next
-const stopWords = s => !s ? '' : s.ev === 'lost' ? `lost: ${s.why ?? 'no heartbeat'}` : [s.why, s.by && s.by !== 'launcher' ? `by ${s.by}` : null].filter(Boolean).join(' · ');
+// why it ended, in words: what a stop from outside means ("stopped: paused until RUN-7 ends - the audit goes first"; with no intent on
+// its record "(no intent recorded)"), a lost heartbeat, else its own why; then who (the launcher is the default: not named). A
+// hand-off and what came next follow
+const stopWords = s => !s ? '' : s.ev === 'lost' && !s.says ? `lost: ${s.why ?? 'no heartbeat'}` : [s.says ?? s.why, s.by && s.by !== 'launcher' ? `by ${s.by}` : null].filter(Boolean).join(' · ');
 const whyEnded = n => [stopWords(n.stop) && `<span>${esc(stopWords(n.stop))}</span>`, n.handoff ? hoChip(n.handoff, n.id) : ''].filter(Boolean).join(' ');
 // run-closure S4: an ended worker's closure line (closure.mjs): why it ended · reviewed by which refs (or "waits for review") · what followed
 const reviewWords = c => c.reviewed.kind !== 'none' ? `reviewed ${[...(c.reviewed.refs.length ? c.reviewed.refs : [c.reviewed.by])].filter(Boolean).join(', ')}`.trim() : c.state === 'waits-for-review' ? 'waits for review' : '';
