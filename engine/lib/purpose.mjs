@@ -68,8 +68,8 @@ export function laneDriver(name, { items = {}, roadmap = { items: {} }, briefTit
 }
 
 // MAIL-29 (owner: "nothing in the lanes tab shows what type of lane it is"): the lane's TYPE and where its OUTPUT goes, derived.
-// The type is the CURRENT stage's (a lane planned, then built, reads build once S1 starts); a landing run (MERGE) is shown beside the
-// type as what the lane is doing now, never as its type. The signals, first one that answers wins (it is the chip's tooltip):
+// The type is the CURRENT stage's (a lane planned, then built, reads build once S1 starts); a landing run (MERGE) is never its type:
+// what the lane does now is its state line's (lanestate.mjs; lane-state S6 deleted the chip that said it a second time). The signals, first one that answers wins (it is the chip's tooltip):
 //   1. the current run: a check-in; agent planner or a plan / guide / design stage = design; a red-main stage or a ci-fix lane = CI fix
 //   2. the words of the current run's brief heading (a brief naming bugs = bug fix; refactor, docs, audit)
 //   3. the words of the roadmap items driving the lane, then of their theme
@@ -85,12 +85,10 @@ export const ccType = s => String(s ?? '').match(/^(\w+)(\([^)]*\))?!?:/)?.[1]?.
 const themeOf = (it, roadmap) => { let n = it; for (let i = 0; n?.parent && i < 9; i++) n = roadmap.items?.[n.parent]; return n && n !== it && n.kind === 'theme' ? n : null; };
 
 /**
- * laneType(name, { items, roadmap, briefTitle, commits, ix }) -> { type (one of LANE_TYPES) | null, signal (the words that decided it),
- * now: the stage of a landing run in flight (MERGE) | null }. commits = the conventional-commit subjects of the lane's branch tips; ix as laneDriver's.
+ * laneType(name, { items, roadmap, briefTitle, commits, ix }) -> { type (one of LANE_TYPES) | null, signal (the words that decided it) }. commits = the conventional-commit subjects of the lane's branch tips; ix as laneDriver's.
  */
 export function laneType(name, { items = {}, roadmap = { items: {} }, briefTitle = () => null, commits = [], ix = laneIndex(items) } = {}) {
-  const runs = ix.runs(name), last = runs[0]?.data, cur = runs.find(r => !landing(r.data)), d = cur?.data ?? {};
-  const now = last && landing(last) && ['queued', 'running'].includes(runs[0].state) ? last.stage : null, is = (type, signal) => ({ type, signal, now });
+  const runs = ix.runs(name), last = runs[0]?.data, cur = runs.find(r => !landing(r.data)), d = cur?.data ?? {}, is = (type, signal) => ({ type, signal });
   if (name === 'checkin' || last?.kind === 'checkin') return is('check-in', `${runs[0]?.id ?? name}: a check-in`);
   if (d.agent === 'planner') return is('design', `${cur.id}: agent planner`);
   if (/^(plan|guide|design)$/i.test(d.stage ?? '')) return is('design', `${cur.id}: stage ${d.stage}`);

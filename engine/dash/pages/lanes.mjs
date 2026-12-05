@@ -42,9 +42,8 @@ export const laneSrcLink = s => s.doc ? `<button class="lnk lane-src" data-go="d
 export const laneWhy = d => !d ? '' : !d.sources.length ? `<div class="lane-why">${chip('warn', d.finding)}</div>`
   : `<details class="lane-why"><summary title="${esc(d.objective)}">${esc(d.objective)}</summary><ul class="small">${d.sources.map(s => `<li>${laneSrcLink(s)} ${esc(s.title)}</li>`).join('')}</ul></details>
     <div class="lane-srcs small">${d.sources.map(laneSrcLink).join(' ')}</div>`;
-// MAIL-29: a landing run in flight - in the open row; where the output goes (laneOutput: a PR to the repo, or the notes) is the
-// story's Landed line when the lane's state has no delivery fact (ui-pass S4: a deliverable's PR is said once, by its track)
-export const laneKind = l => (l.lane_type?.now ? `<div class="lane-kind small">${chip('running', l.lane_type.now)}</div>` : '');
+// where the output goes (laneOutput: a PR to the repo, or the notes) is the story's Landed line when the lane's state has no delivery
+// fact (ui-pass S4: a deliverable's PR is said once, by its track). A merge queued or running is the state line's (lane-state S6)
 const laneOut = o => (!o ? '' : o.href ? `<a class="lane-out" href="${esc(o.href)}" target="_blank" rel="noopener">${esc(o.text)}</a>` : `<span class="lane-out">${esc(o.text)}</span>`);
 export const laneAge = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`; };
 
@@ -197,7 +196,7 @@ function expand(l, ctx, open) {
   const facts = [`<span class="mono">${esc(l.id)}</span>`, l.run ? `<span class="mono">${esc(l.run)}</span>${runWho(l.dwarf, l.kind_word)}` : '', ex, `<span class="mute">${esc(l.st.reason)}</span>`].filter(Boolean).join(' · ');
   return `<div class="lexp" id="lx-${esc(l.name)}"${open ? '' : ' hidden'}>${story(l, ctx)}${feedSlot(l, ctx, open)}
     <div class="lexp-cols"><div>${line ? `<div class="small"><b>${esc(l.st.stage ?? 'Brief')}</b>: ${esc(line)}</div>` : ''}${g ? progDetail(g) : l.run_state === 'running' ? '<p class="small mute">No brief checklist for this run.</p>' : ''}</div>
-    <div>${laneWhy(l.driver)}${laneKind(l)}${overlapChips(l.overlap)}${pathChips(l)}<div class="small lfacts">${facts}</div>${l.st.group !== 'archived' ? `<div class="rowacts">${btn('archive', l, 'Archive', 'ghost')}</div>` : ''}</div></div>
+    <div>${laneWhy(l.driver)}${overlapChips(l.overlap)}${pathChips(l)}<div class="small lfacts">${facts}</div>${l.st.group !== 'archived' ? `<div class="rowacts">${btn('archive', l, 'Archive', 'ghost')}</div>` : ''}</div></div>
     ${ctx.laneDetail === k && ctx.laneDet && !ctx.laneDet.error ? laneDetail(ctx.laneDet, ctx, ctx.laneFile) : ''}</div>`;
 }
 // owner 2026-11-23: who runs the lane - its latest run's dwarf (or kind word) · the agent file · the executor and model (Claude too)
