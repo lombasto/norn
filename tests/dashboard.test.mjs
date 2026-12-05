@@ -48,10 +48,12 @@ test('HTTP actions are authenticated, bounded and conflict-aware; buttons go thr
     const held = await f.post('/api/lane/archive', { lane: 'seabed' });
     assert.deepEqual([held.status, held.data.error], [409, 'L:seabed cannot be archived: RUN-1: not checked against git yet (no git facts read) - land that work or rule it dropped first (norn runs drop / norn branches drop), or archive it as the owner with an override (data.override: the why)']);
     assert.equal((await f.post('/api/lane/archive', { lane: 'seabed', override: 'red test, not worth landing' })).status, 200);
-    assert.equal((await f.post('/api/stop', { run: 'RUN-2' })).status, 400, 'confirm required');
-    assert.equal((await f.post('/api/stop', { run: 'RUN-2', confirm: true })).status, 200);
+    assert.equal((await f.post('/api/stop', { run: 'RUN-2', intent: 'withdrawn' })).status, 400, 'confirm required');
+    const bare = await f.post('/api/stop', { run: 'RUN-2', confirm: true });
+    assert.equal(bare.status, 400, 'a stop says what is meant by it (RM-a-134)'); assert.match(bare.data.error, /a stop says what is meant by it/);
+    assert.equal((await f.post('/api/stop', { run: 'RUN-2', confirm: true, intent: 'withdrawn' })).status, 200);
     assert.equal(loadState(f.pa.state).items['RUN-2'].state, 'killed');
-    assert.equal((await f.post('/api/stop', { run: 'RUN-2', confirm: true })).status, 409);
+    assert.equal((await f.post('/api/stop', { run: 'RUN-2', confirm: true, intent: 'withdrawn' })).status, 409);
     assert.equal((await f.post('/api/pause', { mode: 'checkins' }, { origin: 'https://evil.example' })).status, 403);
     assert.equal((await f.post('/api/pause', { mode: 'checkins' }, { 'x-dash-token': 'wrong' })).status, 403);
     assert.equal((await f.post('/api/pause', { mode: 'checkins' }, { 'sec-fetch-site': 'cross-site' })).status, 403);

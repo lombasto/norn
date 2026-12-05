@@ -123,7 +123,7 @@ test('safe pause: the urgent order reaches the worker, it hands off, the hand-of
   assert.equal(readiness(d.state)[0].id, x.next, 'at the front, before the older queued run');
   assert.throws(() => resumeRun(d.state, { run: r.run, by: 'owner' }), /resumed already/);
   assert.equal(d.item(r.run).resume.next, x.next);
-  stopRun({ state: d.state, locksDir: d.locks, run: x.next, by: 'owner', why: 'test end' });
+  stopRun({ state: d.state, locksDir: d.locks, run: x.next, by: 'owner', intent: { kind: 'withdrawn' }, why: 'test end' });
 });
 
 test('the pause order: a work run hands off with a Read-next list; a landing run (MERGE, resolve) ends stopped, never hands off', () => {
@@ -149,7 +149,7 @@ test('safe pause refuses a helper, a check-in and an ended run; a run asked to p
   assert.match(n.title, /demo: 1 run not at a clean point/); assert.match(n.body, new RegExp(`${r.run} \\(slow\\).*does not kill it`));
   assert.equal(lateNotice(d.state, { min: 20, now: later + 60000 }), null, 'once per run');
   assert.equal(d.item(r.run).state, 'running');
-  stopRun({ state: d.state, locksDir: d.locks, run: r.run, by: 'owner', why: 'test end' });
+  stopRun({ state: d.state, locksDir: d.locks, run: r.run, by: 'owner', intent: { kind: 'withdrawn' }, why: 'test end' });
   assert.throws(() => pauseRun(d.state, { run: r.run, by: 'owner' }), /not running/);
 });
 

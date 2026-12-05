@@ -108,7 +108,7 @@ test('remove: unknown name = exit 2; a running run of the project = exit 3 namin
     const before = JSON.stringify(sb.machine());
     assert.throws(() => projectRemove(sb.opts({ name: 'alpha', io: fakeSched(true).io })), e => e.code === 3 && e.message.includes(id));
     assert.equal(JSON.stringify(sb.machine()), before);
-  } finally { sb.run('stop', id, '--as', 'owner', '--project', f); }
+  } finally { sb.run('stop', id, '--as', 'owner', '--intent', 'withdrawn', '--project', f); }
 });
 
 test('remove: the scheduler goes only with the last project AND only when installed', () => {

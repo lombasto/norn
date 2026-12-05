@@ -203,14 +203,17 @@ test('norn run CLI: second writer on the same worktree exits 3; worker cap exits
   const p = await waitFor(() => fs.existsSync(pids) && JSON.parse(fs.readFileSync(pids, 'utf8')));
   const hb = JSON.parse(fs.readFileSync(hbPath(d.state, id), 'utf8'));
   assert.ok(alive(hb.supervisor_pid) && alive(p.pid) && alive(p.grandchild));
-  const s = cli('stop', id, '--as', 'controller', '--state', d.state, '--locks', d.locks);
-  assert.equal(s.code, 0, s.err);
+  const bare = cli('stop', id, '--as', 'controller', '--state', d.state, '--locks', d.locks, '--why', 'x');
+  assert.equal(bare.code, 2, 'a stop with no --intent is refused'); assert.match(bare.err, /a stop says what is meant by it/); assert.match(bare.err, /norn stop RUN-n/);
+  assert.equal(d.item(id).state, 'running', 'the refused stop left the run alone');
+  const s = cli('stop', id, '--as', 'controller', '--state', d.state, '--locks', d.locks, '--intent', 'withdrawn');
+  assert.equal(s.code, 0, s.err); assert.match(s.out, new RegExp(`${id} killed: withdrawn for good`));
   assert.equal(d.item(id).state, 'killed');
   await waitFor(() => !alive(hb.supervisor_pid) && !alive(p.pid) && !alive(p.grandchild), 10000);
   assert.ok(!fs.existsSync(lockPath(d.locks, d.wt)));
   await sleep(400);
   assert.equal(d.item(id).state, 'killed');
-  assert.equal(cli('stop', id, '--as', 'controller', '--state', d.state, '--locks', d.locks).code, 2);
+  assert.equal(cli('stop', id, '--as', 'controller', '--state', d.state, '--locks', d.locks, '--intent', 'withdrawn').code, 2);
 });
 
 // CIRED-60fa8b6 R2: a stop that lands before the supervisor's first heartbeat found supervisor_pid null in the hb, killed nothing,
@@ -221,7 +224,7 @@ test('stopRun right after startRun (before the first heartbeat) still kills the 
   const pids = path.join(d.t, 'pids.json');
   const r = startRun({ state: d.state, locksDir: d.locks, executor: 'fake', lane: 'x', worktree: d.wt, notes: d.notes, hbMs: 150, tick: null,
     policy: { auto_resume_max: 0 }, budget: {}, brief: d.brief(`mode: sleep\nuntil: ${path.join(d.t, 'never')}\npids: ${pids}\n`) });
-  const ev = stopRun({ state: d.state, locksDir: d.locks, run: r.run, by: 'owner' });
+  const ev = stopRun({ state: d.state, locksDir: d.locks, run: r.run, by: 'owner', intent: { kind: 'withdrawn' } });
   assert.equal(ev.data.supervisor_pid, r.pid, 'the kill knows the supervisor the launcher spawned');
   await waitFor(() => !alive(r.pid), 60000);   // hang guard only: the supervisor dies at once once it is named
   const p = fs.existsSync(pids) ? JSON.parse(fs.readFileSync(pids, 'utf8')) : null;
@@ -240,7 +243,7 @@ test('a stop that read the hb before the first beat still kills an executor the 
   await waitFor(() => fs.existsSync(pids));   // the executor is up: the supervisor's post-spawn beat (sync, right after spawn) is done
   const p = JSON.parse(fs.readFileSync(pids, 'utf8'));
   fs.writeFileSync(hbPath(d.state, r.run), JSON.stringify({ run: r.run, pid: null, supervisor_pid: r.pid, ts: new Date().toISOString() }));
-  stopRun({ state: d.state, locksDir: d.locks, run: r.run, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: r.run, by: 'owner', intent: { kind: 'withdrawn' } });
   await waitFor(() => !alive(r.pid) && !alive(p.pid) && !alive(p.grandchild), 10000);
   assert.equal(d.item(r.run).state, 'killed');
 });
@@ -278,7 +281,7 @@ test('norn hook session: SessionStart -> RUN interactive with session id + trans
 
 test('stopRun refuses a run that is not running and an unknown id', () => {
   const d = sandbox();
-  assert.throws(() => stopRun({ state: d.state, locksDir: d.locks, run: 'RUN-9', by: 'controller' }), /does not exist/);
+  assert.throws(() => stopRun({ state: d.state, locksDir: d.locks, run: 'RUN-9', by: 'controller', intent: { kind: 'withdrawn' } }), /does not exist/);
 });
 
 // S10: Windows npm .cmd shims (codex.cmd) must spawn without a shell (Node >= 18.20.2 refuses .cmd/.bat: EINVAL, CVE-2024-27980)

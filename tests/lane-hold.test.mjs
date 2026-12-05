@@ -76,7 +76,7 @@ test('C4 hold: a check-in run act on a held lane - withdraw / requeue / norn run
   claim(s, { now: Date.now() });
   refusedHeld(() => record(s, { kind: 'run', ev: 'withdraw', id: q.id, by: 'checkin', data: { why: 'DEC-1' } }, { views: false }));
   const lines = [], errs = [], env = { META_ROLE: 'checkin' };
-  const code = main(['stop', q.id, '--why', 'DEC-1', '--state', s], env, x => lines.push(x), x => errs.push(x));
+  const code = main(['stop', q.id, '--intent', 'withdrawn', '--why', 'DEC-1', '--state', s], env, x => lines.push(x), x => errs.push(x));
   assert.equal(code, 5, errs.join('\n'));
   assert.match(errs.join('\n'), /held by the controller chat/);
   const wt = mkTmp('meta-c4-wt-'), brief = path.join(wt, 'b.md'); fs.writeFileSync(brief, 'b');

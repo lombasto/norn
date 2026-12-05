@@ -38,7 +38,7 @@ test('C3 role and tier table: profile chat = controller tools + norn_show, norn_
     [0, 'norn_boot', { role: 'controller' }], [0, 'norn_status', {}], [0, 'norn_inbox', {}], [0, 'norn_records', {}], [0, 'norn_run_show', { run: 'RUN-1' }],
     [0, 'norn_status', { view: 'ledger' }], [0, 'norn_show', { path: '/x.png' }], [0, 'norn_settings', { get: ['a'] }], [0, 'norn_settings', { set: { key: 'a', value: 1 }, dry_run: true }],
     [0, ...cli(['rec', 'list'])], [0, ...cli(['mergeq', '--json'])], [0, ...cli(['deliverables', '--due'])],
-    [1, 'norn_run', { lane: 'x', brief: 'b' }], [1, 'norn_stop', { run: 'RUN-1', why: 'w' }], [1, 'norn_decision_add', {}], [1, 'norn_question_add', {}],
+    [1, 'norn_run', { lane: 'x', brief: 'b' }], [1, 'norn_stop', { run: 'RUN-1', intent: 'withdrawn', why: 'w' }], [1, 'norn_decision_add', {}], [1, 'norn_question_add', {}],
     [1, 'norn_record_event', {}], [1, 'norn_answer', {}], [1, 'norn_directive', {}], [1, 'norn_tick', {}], [1, 'norn_run_show', { run: 'RUN-1', ask: 'why?' }],
     [1, ...cli(['run', '--queue', '--lane', 'x'])], [1, ...cli(['requeue', 'RUN-1', '--after', 'none', '--why', 'w'])], [1, ...cli(['mail', 'send', '--to', 'role:checkin'])],
     [1, ...cli(['notify', '--title', 't'])], [1, ...cli(['lane', 'new', 'x'])], [1, ...cli(['rec', 'add', 'decision'])], [1, ...cli(['mergeq', '--update'])],

@@ -21,7 +21,7 @@ const META = path.join(HERE, '..', 'engine', 'bin', 'norn.mjs');
 
 // parents hold until stopped: stop whatever a failed test left running
 const held = [];
-after(() => { for (const h of held) { try { if (h.d.item(h.run)?.state === 'running') stopRun({ state: h.d.state, locksDir: h.d.locks, run: h.run, by: 'owner' }); } catch { /* ended meanwhile */ } } });
+after(() => { for (const h of held) { try { if (h.d.item(h.run)?.state === 'running') stopRun({ state: h.d.state, locksDir: h.d.locks, run: h.run, by: 'owner', intent: { kind: 'withdrawn' } }); } catch { /* ended meanwhile */ } } });
 function sandbox() {
   const t = mkTmp('meta-dlg-');
   const d = { t, state: path.join(t, 'state', 'demo'), locks: path.join(t, 'state', 'locks'), wt: path.join(t, 'wt'), notes: path.join(t, 'NOTES.md') };
@@ -91,7 +91,7 @@ test('lock check: lock:false is refused (exit 3) unless a read-only helper whose
   assert.throws(() => startRun({ ...o, role: 'helper', readonly: false, parent: p }), e => e instanceof RunRefused && e.code === 3);
   const r = startRun({ ...o, role: 'helper', readonly: true, parent: p });
   assert.equal((await d.ended(r.run)).end.outcome, 'done');
-  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner', intent: { kind: 'withdrawn' } });
 });
 
 // ---------- delegate start ----------
@@ -111,7 +111,7 @@ test('delegate: parent auto-filled from META_RUN_ID; RUN row role helper + class
   assert.equal(e.end.outcome, 'done');
   assert.match(fs.readFileSync(r.out, 'utf8'), /work: done/);
   assert.equal(d.item(p).state, 'running');
-  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner', intent: { kind: 'withdrawn' } });
 });
 
 test('delegate refusals: no parent (2); depth 1 via META_PARENT_RUN or a parent that is itself a helper (4); parent not running (4); claude executors (2)', async () => {
@@ -124,7 +124,7 @@ test('delegate refusals: no parent (2); depth 1 via META_PARENT_RUN or a parent 
   for (const x of ['claude', 'kestrel-implementer', 'codex-astra'])
     assert.throws(() => delegateStart(d.opts({ env: { META_RUN_ID: p }, executor: x })), e => e instanceof RunError && e.code === 2, x);
   await d.ended(h.run);
-  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner', intent: { kind: 'withdrawn' } });
   assert.throws(() => delegateStart(d.opts({ env: { META_RUN_ID: p } })), e => e instanceof RunRefused && e.code === 4 && /not running/.test(e.message));
 });
 
@@ -143,7 +143,7 @@ test('delegate per-parent cap: policy.delegate.max_per_parent running helpers, t
   delegateStart(d.opts({ env: { META_RUN_ID: p }, project, q }));
   delegateStart(d.opts({ env: { META_RUN_ID: p }, project, q }));
   assert.throws(() => delegateStart(d.opts({ env: { META_RUN_ID: p }, project, q })), e => e instanceof RunRefused && e.code === 4 && /do it yourself/.test(e.message));
-  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner', intent: { kind: 'withdrawn' } });
 });
 
 test('executor pick: allowed for the class, enabled, key set (API types), grok on (its entry enabled); claude-pool executors never', () => {
@@ -175,7 +175,7 @@ test('delegate wait: exit 5 while a helper runs, 0 once all ended; prints outcom
   assert.match(txt, new RegExp(`${fast.run} exited done`)); assert.match(txt, /work: done/); assert.ok(txt.includes(fast.out.replace(/\\/g, '/')));
   assert.ok(w2.lines.length <= 60);
   assert.throws(() => delegateWait({ state: d.state, runs: ['RUN-999'], maxS: 1 }), e => e instanceof RunError && e.code === 2);
-  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner', intent: { kind: 'withdrawn' } });
 });
 
 test('delegate wait: the maxS deadline ignores a wall-clock step forward or backward mid-wait (CLOCK-1, CI 43110056439)', async () => {
@@ -199,7 +199,7 @@ test('delegate wait: the maxS deadline ignores a wall-clock step forward or back
   assert.equal(back.code, 5); assert.ok(back.ms < 1500, `backward step held the wait ${back.ms.toFixed(0)} ms, not ~300`);
   fs.writeFileSync(release, '');
   await d.ended(slow.run); await d.ended(short.run);
-  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner', intent: { kind: 'withdrawn' } });
 });
 
 test('children stopped with the parent: a parent that ends or is killed takes its running helpers down (lost, why names the parent)', async () => {
@@ -212,7 +212,7 @@ test('children stopped with the parent: a parent that ends or is killed takes it
   assert.equal(e.state, 'lost'); assert.match(e.history.at(-1).data.why, new RegExp(`parent ${p}`));
   const p2 = d.parent();
   const h2 = delegateStart(d.opts({ env: { META_RUN_ID: p2 }, q: 'mode: sleep\nms: 30000' }));
-  stopRun({ state: d.state, locksDir: d.locks, run: p2, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: p2, by: 'owner', intent: { kind: 'withdrawn' } });
   assert.equal((await d.ended(h2.run)).state, 'lost');
 });
 
@@ -251,5 +251,5 @@ test('norn delegate CLI: ask blocks and prints the answer (exit 0); start prints
   const h = spawnSync(process.execPath, [META, 'delegate', 'ask', '--executor', 'fake', '--q', 'x', '--state', d.state, '--locks', d.locks], { env: { ...env, META_PARENT_RUN: p }, encoding: 'utf8' });
   assert.equal(h.status, 4); assert.match(h.stdout, /depth/);
   assert.equal(run('nope').status, 2);
-  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner' });
+  stopRun({ state: d.state, locksDir: d.locks, run: p, by: 'owner', intent: { kind: 'withdrawn' } });
 });
