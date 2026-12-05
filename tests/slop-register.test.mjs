@@ -1,5 +1,6 @@
 // SloppaChoppa 2 S7 (SPEC 4.5): the rule register - its loader, the rule sentences of a rule file, the drift numbers in the daily report,
 // K26 (a new rule sentence with no row, on a diff) and the deferrals that came due (4.7). Synthetic temp repos and project folders.
+// reads: engine/lib/slop/rules/K22.json, engine/lib/slop/rules/K26.json, engine/lib/slop/rules/R2.json
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
