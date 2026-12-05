@@ -25,9 +25,10 @@ test('busy: the picked project at work - harness-agnostic workers with cells, me
   const html = workersBox(H, { project: 'prism', order: ORDER }), r = rowOf(html);
   assert.match(html, /<fieldset class="wkbox" id="workers"><legend>Workers<\/legend>/);
   assert.match(r, /class="wmk running"/);
-  assert.equal((r.match(/<i class="use"><\/i>/g) || []).length, 6, 'one filled cell per active worker across harnesses');
+  assert.equal((r.match(/<i class="use claude"><\/i>/g) || []).length, 5, 'five Claude-colored slots');
+  assert.equal((r.match(/<i class="use codex"><\/i>/g) || []).length, 1, 'one Codex-colored slot');
   assert.match(text(r), /prism 6\/9 merge 1 queue 2/, 'combined workers over combined caps (no hardcoded Codex column)');
-  assert.equal((r.match(/<i( class="use")?><\/i>/g) || []).length, 9, 'one cell per slot');
+  assert.equal((r.match(/<i(?: class="use [a-z]+")?><\/i>/g) || []).length, 9, 'one cell per slot');
   assert.doesNotMatch(r, /wtag/, 'neither paused nor at its max');
   const tot = html.match(/<div class="wktot"[\s\S]*?<\/div>/)[0];
   assert.match(text(tot), /^Total 8\/9 merge 1\/2 queue 6$/);
@@ -62,7 +63,7 @@ test('at its max with home b stale: workers as n/max in the warn colour, a max t
 // header-agents S7 (RM-a-100 stage 1): every project row reads n/max with one cell per slot - max = the project's own max (ceiling), else
 // the machine cap; with neither the bare count. Also at 0 (0/8). The max tag only at the max; the aria words and the tooltips the same numbers.
 test('n/max on every row: 0 workers reads 0/max; no project max = the machine cap; no cap at all = the bare count; one cell per slot', () => {
-  const cellsOf = s => [(s.match(/<i( class="use")?><\/i>/g) || []).length, (s.match(/<i class="use"><\/i>/g) || []).length];
+  const cellsOf = s => [(s.match(/<i(?: class="use [a-z]+")?><\/i>/g) || []).length, (s.match(/<i class="use [a-z]+"><\/i>/g) || []).length];
   const h = hc([row('prism'), row('kestrel', { workers: 1, ceiling: 3 }), row('sappers', { workers: 3 })]), order = ['prism', 'kestrel', 'sappers'];
   // the closed box's picked row
   const zero = rowOf(workersBox(h, { project: 'prism', order }));

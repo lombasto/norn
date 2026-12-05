@@ -43,7 +43,7 @@ header>#orc,header>#orc[hidden]+#ckbox{margin-left:auto}
 .chev{display:inline-block;width:7px;height:7px;border-right:2px solid var(--ink);border-bottom:2px solid var(--ink);transform:translateY(-2px) rotate(45deg);justify-self:end;margin-left:2px}
 .wkrow[aria-expanded=true] .chev{transform:translateY(2px) rotate(225deg)}
 /* the slot meter (one cell per slot: filled = in use) and the marks; norn.css swaps the marks for the owner's state tokens */
-.wsl{display:inline-flex;gap:2px}.wsl i{width:5px;height:11px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--field-line)}.wsl i.use{background:var(--accent);box-shadow:none}
+.wsl{display:inline-flex;gap:2px}.wsl i{width:5px;height:11px;background:var(--bg);box-shadow:inset 0 0 0 1px var(--field-line)}.wsl i.use{background:var(--run);box-shadow:none}.wsl i.use.claude{background:var(--run)}.wsl i.use.codex{background:var(--codex)}.wsl i.use.agy{background:var(--agy)}.wsl i.use.prov{background:var(--warn)}
 .wmk{display:inline-block;flex:none}
 .wmk.running{width:0;height:0;border-left:8px solid var(--accent);border-top:5px solid transparent;border-bottom:5px solid transparent}
 .wmk.idle{width:10px;height:10px;border:2px solid var(--mute);border-radius:50%}
