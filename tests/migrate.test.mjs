@@ -153,9 +153,8 @@ test('the migration adds models to an ended run once, never twice', () => {
   const before = fs.readFileSync(recordsFile(s, 'run'), 'utf8');
   const dry = cli('--dry-run');
   assert.equal(dry.status, 0, dry.stderr);
-  assert.ok(dry.stdout.split('
-').includes(`${ended} models claude-opus-5-5 2 models $1.26 (dry run)`), dry.stdout);
-  assert.match(dry.stdout, /run-models: 1 run would get models; 0 of 1 off its total_cost_usd by > 0.5 %/);
+  assert.ok(dry.stdout.split(/\r?\n/).includes(`${ended} model claude-opus-5-5, 2 models, $1.26 (dry run)`), dry.stdout);
+  assert.match(dry.stdout, /run-models: 1 run would get models; 0 of 1 off its total_cost_usd by > 0\.5 %/);
   assert.equal(fs.readFileSync(recordsFile(s, 'run'), 'utf8'), before, 'a dry run writes nothing');
   const real = cli();
   assert.equal(real.status, 0, real.stderr); assert.match(real.stdout, /run-models: 1 run got models/);

@@ -8,6 +8,7 @@ import { record, loadState, recordsFile } from './records.mjs';
 import { writeViews } from './views.mjs';
 import { placeOf } from './advisory.mjs';
 import { readingWindow } from './status.mjs';
+import { modelSplit } from './harness/claude.mjs';
 
 export class MigrationError extends Error { constructor(msg) { super(msg); this.code = 2; } }
 const fail = msg => { throw new MigrationError(msg); };
@@ -368,6 +369,23 @@ export function planRunBase(items, { now = Date.now(), days = RUN_BASE_DAYS } = 
   return Object.values(items || {}).filter(r => r.kind === 'run' && r.end?.head && !r.data?.base && r.end?.dod?.base && now - Date.parse([...(r.history || [])].reverse().find(h => h.ev === 'end')?.ts ?? '') < days * 864e5)
     .map(r => ({ id: r.id, base: r.end.dod.base }));
 }
+
+// ---------- usage-context S7a: the per-model split of the ended runs (norn migrate --run-models) ----------
+// A run ended before its end record kept `models` gets them from its final JSON (data.final), by the rule a run ending now records them
+// (harness/claude.mjs modelSplit; model = the largest $, so a Haiku-first final names its main model right). No final, or one that
+// names no model (a codex .md, a crash before the result) = none. A run that has models is left: a second pass finds nothing.
+// Returns [{ id, model, models, usd (the rows' sum), total (the final's total_cost_usd or null) }]; read: the file reader (tests).
+export const SPLIT_TOLERANCE = 0.005;   // the PLAN's kill: rows off total_cost_usd by more than 0.5 % mean modelUsage is no full split
+export function planRunModels(items, { read = f => fs.readFileSync(f, 'utf8') } = {}) {
+  return Object.values(items || {}).filter(r => r.kind === 'run' && r.end && !r.end.models && r.data?.final).flatMap(r => {
+    let j; try { j = JSON.parse(noBom(read(r.data.final))); } catch { return []; }
+    const { model, models } = modelSplit(j);
+    if (!models) return [];
+    const usd = Number(Object.values(models).reduce((s, m) => s + m.usd, 0).toFixed(6));
+    return [{ id: r.id, model, models, usd, total: Number.isFinite(j.total_cost_usd) ? j.total_cost_usd : null }];
+  });
+}
+export const splitOff = x => x.total !== null && Math.abs(x.usd - x.total) > SPLIT_TOLERANCE * Math.abs(x.total);
 
 // ---------- doc-findings-view S2: every stored finding to `places` (norn migrate --places) ----------
 // The old form named one path + line, a conflict's other side (`other`) and a copy's file in `items[].path`. The stores that keep findings
