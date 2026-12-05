@@ -315,6 +315,8 @@ function buildEndData(code, signal, error, cls) {
   if (error) data.error = error;
   const cutoff = cutoffOf(tail(spec.log));
   if (cutoff) data.cutoff = cutoff;
+  // MAIL-a-680: a run that ended its turn to wait on its own background subagent and was cut off there wrote no result: say why
+  if (cutoff && outcome === NO_RESULT) data.why = 'stopped waiting on a background subagent (the headless 10 min ceiling)';
   if ((code === 143 || signal === 'SIGTERM') && !killedByMeta()) data.external_term = true;
   if (spec.worktree && spec.role !== 'helper') Object.assign(data, gitEvidence(spec.worktree));
   const reapRc = { state, killer: `${run} supervisor ${process.pid}`, reason: `reap: ${run} ended` };
