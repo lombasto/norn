@@ -19,6 +19,8 @@ import { measureRun, roleOfRun, familyOf, runTranscript, scan, transcriptTrace }
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { ctxRole, ctxLimits } from './ctxlimit.mjs';
 import { TOKEN_METHOD } from './tokens.mjs';
+import { pctOf } from './progress.mjs';
+import { says as plural } from './collide.mjs';
 
 export const GUARD_DEFAULTS = POLICY_DEFAULTS.guard;   // policy.guard (policy.mjs: the defaults + settings rows)
 export const GUARD_ACTIONS = ['let-run', 'mail', 'stop'];
@@ -101,10 +103,9 @@ function stagePeers(r, ended, o, cache, memo) {
   return { group: g, n: shares.length, median_share: r3(median(shares)) };
 }
 const verdictOf = (share, peers, G) => !peers || peers.n < G.min_peers ? null : share <= peers.median_share + PEER_MARGIN ? 'expected for this stage' : 'above its peers';
-const pctS = x => `${Math.round(x * 100)} %`;
 /** the fixes a tool-spam breakdown calls for, from its commands, files and largest results (the class rule where no command says more); <= 5 */
 export function spamFixes(d, G = GUARD_DEFAULTS) {
-  const out = [], of = x => `${plural(x.calls, 'call')}, ${pctS(x.share ?? 0)} of the cache reads`;
+  const out = [], of = x => `${plural(x.calls, 'call')}, ${pctOf(x.share ?? 0)} of the cache reads`;
   for (const c of (d.commands || []).slice(0, 3)) {
     if (!(c.share >= 0.05)) continue;
     const cut = / \| \S+$/.test(c.cmd), rule = c.key === 'test runner' || c.key === 'build' ? (cut ? 'already cut: run fewer test files, or only the failing test' : LOG_RULE)
@@ -112,12 +113,11 @@ export function spamFixes(d, G = GUARD_DEFAULTS) {
     out.push(`${c.cmd} (${of(c)}): ${rule}`);
   }
   for (const f of (d.files || []).filter(x => x.share >= 0.05 && (x.reads > 1 || x.whole)).slice(0, 2))
-    out.push(`${f.file} read ${plural(f.reads, 'time')} (${f.whole} whole, ${pctS(f.share)} of the cache reads): ${READ_RULE}`);
+    out.push(`${f.file} read ${plural(f.reads, 'time')} (${f.whole} whole, ${pctOf(f.share)} of the cache reads): ${READ_RULE}`);
   const b = (d.largest || [])[0];
   if (b && b.tokens >= G.tool_result_k * 1000) out.push(`call ${b.at}: one ${b.tool} result ~${Math.round(b.tokens / 1000)}k tokens${b.what ? ` (${b.what})` : ''}: cut it where it is printed (a line range, a tail, a narrower pattern)`);
   return out.slice(0, 5);
 }
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /**
  * Read-only: every live Claude run of project p with its numbers, its peers and its flags.

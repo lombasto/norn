@@ -269,12 +269,11 @@ const ACT = { 'let-run': 'nothing needed - let it run', mail: 'mail it (norn mai
 // crossed and what it is compared with; null when the alarm kept no detail: nothing is made up), fine (why it may be fine), fixes (the
 // changes its own numbers call for; tool-spam), act (the owner's moves, the suggested one first)
 const movingWords = m => `it is still moving: a commit, an edit or a changed test result in the last ${m} min`;
-const pctW = x => `${Math.round(x * 100)} %`;
 function spamAgainst(d) {
   if (!d) return null;
   const line = `the alarm line: tool output over ${d.limit_pct} % of the cache reads, or one result over ${d.result_k}k tokens`, p = d.peers;
   if (!p) return line;
-  return `${line}; ${p.n && Number.isFinite(p.median_share) ? `its stage peers (${p.n} ended ${p.group} runs) spend a median ${pctW(p.median_share)} on tool output${d.verdict ? `: ${d.verdict}` : ''}` : `no ended ${p.group} runs with a transcript to compare with`}`;
+  return `${line}; ${p.n && Number.isFinite(p.median_share) ? `its stage peers (${p.n} ended ${p.group} runs) spend a median ${pctOf(p.median_share)} on tool output${d.verdict ? `: ${d.verdict}` : ''}` : `no ended ${p.group} runs with a transcript to compare with`}`;
 }
 /**
  * alarmWords(chip, { test_share, ctx, moving, stall_min }) -> { cls, words, numbers, against, fine, fixes, act: [the owner's moves, the suggested one
@@ -290,7 +289,7 @@ export function alarmWords(g, { test_share = null, ctx = null, moving = false, s
     return { ...base, words: `uses ${Number.isFinite(ratio) ? ratio.toFixed(1) + 'x' : 'far more than'} the tokens of similar runs${cause}`,
       numbers: `${cr ? cr[1] : M(g.cache_read)} cache reads vs a median ${med ? `${med[1]} of ${med[2]} ended runs` : 'of its peers'} of the same kind, agent and effort (usage guard: runaway)`,
       against: p ? `the alarm line: ${d.k}x the median of ${p.n} ended runs of the same kind, agent and effort (${p.key}): ${M(p.median_cr)} cache reads, ${p.median_turns ?? '-'} turns; above a ${d.floor_m}M floor` : null,
-      fine: [moving ? movingWords(stall_min) : null, test_share !== null && test_share >= 0.2 ? `${pctW(test_share)} of the last hour in test runs: each call while it waits re-reads the context, which is no new work` : null,
+      fine: [moving ? movingWords(stall_min) : null, test_share !== null && test_share >= 0.2 ? `${pctOf(test_share)} of the last hour in test runs: each call while it waits re-reads the context, which is no new work` : null,
         c && c >= 100000 ? `a ${M(c)} context makes every call cost more; a hand-off resets it` : null, 'a brief bigger than its peers\' work costs more than their median'].filter(Boolean).join('; '),
       act: moving ? [ACT['let-run'], ACT.mail, ACT.stop] : [ACT.mail, ACT.stop, ACT['let-run']] };
   }
