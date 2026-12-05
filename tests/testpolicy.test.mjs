@@ -12,6 +12,8 @@ import { cacheDirOf, logFile } from '../engine/lib/testcache.mjs';
 
 const DEF = { mode: 'light', run_budget_min: 3, browser: 'ci', full_suite: 'deny' };
 const FREE = { mode: 'changed', run_budget_min: 0, browser: 'allow', full_suite: 'allow' };
+// a refusal is { rule, why } (H4a): most cases read its words
+const whyOf = (...a) => testsCheck(...a)?.why ?? null;
 
 test('testsPolicy: the defaults fill a missing policy, a bad value gets its default, a good one stays; testsFree only when nothing is checked', () => {
   assert.deepEqual(testsPolicy(undefined), DEF);
@@ -37,7 +39,10 @@ test('fullSuiteDeny: names norn tests run --changed for node, the pytest command
 
 test('testsCheck: the full suite, mode off, the budget, a browser file and a direct node run are refused with the command that works; the rest passes', () => {
   const read = f => /page\.test/.test(f) ? "import { skipWhy } from './helpers/cdp.mjs';" : 'plain';
-  const chk = (cmd, t = DEF, o = {}) => testsCheck(cmd, t, { read, ...o });
+  const chk = (cmd, t = DEF, o = {}) => whyOf(cmd, t, { read, ...o }), rule = (cmd, t = DEF, o = {}) => testsCheck(cmd, t, { read, ...o })?.rule ?? null;
+  // H4a: each refusal names its scope.mjs HOOK_RULES id
+  assert.deepEqual([rule('node engine/bin/ci-suite.mjs'), rule('norn tests run --changed', { ...DEF, mode: 'off' }), rule('norn tests run tests/a.test.mjs', DEF, { testMs: 180000 }),
+    rule('node --test tests/page.test.mjs'), rule('node --test tests/a.test.mjs'), rule('git status')], ['H-full-suite', 'H-tests-off', 'H-tests-budget', 'H-tests-browser', 'H-tests-direct', null]);
   // not a test command: never refused, whatever the policy
   for (const t of [DEF, { ...DEF, mode: 'off' }]) assert.equal(chk('git status', t, { testMs: 1e9 }), null);
   // the full suite: refused under deny (every mode), allowed under allow (then the other rules apply)
@@ -67,14 +72,14 @@ test('testsCheck: the full suite, mode off, the budget, a browser file and a dir
 
 test('testsCheck (DEC-a-651 Q4): past the budget ONE rerun of files that failed earlier passes; a second one, or a file that did not fail, is refused; under budget nothing changes', () => {
   const past = { testMs: 200000, failed: ['slop.test.mjs'] };
-  assert.equal(testsCheck('norn tests run tests/slop.test.mjs', DEF, { ...past, reruns: 0 }), null, 'the rerun of the failed file');
-  assert.match(testsCheck('norn tests run tests/slop.test.mjs', DEF, { ...past, reruns: 1 }), /past its budget.*one rerun of a file that failed earlier in this run is spent/);
-  assert.match(testsCheck('norn tests run tests/a.test.mjs', DEF, past), /past its budget.*only ONE rerun of files that failed earlier in this run passes: `norn tests run slop\.test\.mjs`/);
-  assert.match(testsCheck('norn tests run tests/slop.test.mjs tests/a.test.mjs', DEF, past), /past its budget/, 'every file must have failed');
-  assert.match(testsCheck('norn tests run --changed', DEF, past), /past its budget/, 'no named files: no rerun');
-  assert.doesNotMatch(testsCheck('norn tests run tests/a.test.mjs', DEF, { testMs: 200000 }), /rerun/, 'nothing failed: the plain deny');
-  assert.equal(testsCheck('norn tests run tests/a.test.mjs', DEF, { testMs: 1000, failed: [], reruns: 5 }), null, 'under budget: as before');
-  assert.match(testsCheck('node engine/bin/ci-suite.mjs', DEF, { ...past, failed: [] }), /full test suite/, 'the full-suite rule is untouched');
+  assert.equal(whyOf('norn tests run tests/slop.test.mjs', DEF, { ...past, reruns: 0 }), null, 'the rerun of the failed file');
+  assert.match(whyOf('norn tests run tests/slop.test.mjs', DEF, { ...past, reruns: 1 }), /past its budget.*one rerun of a file that failed earlier in this run is spent/);
+  assert.match(whyOf('norn tests run tests/a.test.mjs', DEF, past), /past its budget.*only ONE rerun of files that failed earlier in this run passes: `norn tests run slop\.test\.mjs`/);
+  assert.match(whyOf('norn tests run tests/slop.test.mjs tests/a.test.mjs', DEF, past), /past its budget/, 'every file must have failed');
+  assert.match(whyOf('norn tests run --changed', DEF, past), /past its budget/, 'no named files: no rerun');
+  assert.doesNotMatch(whyOf('norn tests run tests/a.test.mjs', DEF, { testMs: 200000 }), /rerun/, 'nothing failed: the plain deny');
+  assert.equal(whyOf('norn tests run tests/a.test.mjs', DEF, { testMs: 1000, failed: [], reruns: 5 }), null, 'under budget: as before');
+  assert.match(whyOf('node engine/bin/ci-suite.mjs', DEF, { ...past, failed: [] }), /full test suite/, 'the full-suite rule is untouched');
 });
 
 test('testRunOf (DEC-a-683): the failed files and the rerun past the budget come from this run\'s test cache log rows, never the output (a pipe may cut the result lines)', () => {
@@ -84,7 +89,7 @@ test('testRunOf (DEC-a-683): the failed files and the rerun past the budget come
   // RUN-b-955: the FAIL line came before the failure details, `| tail -30` cut it; the log rows were written whatever the pipe kept
   const lines = [use('a', t('00:00'), 'norn tests run tests/x.test.mjs tests/b.test.mjs 2>&1 | tail -30'), res('a', t('03:10'), '    at TestContext.<anonymous>\ntests run: 2 file(s): 2 ran, 0 reused, 1 red', true)];
   const rows = [row('01:00', 'tests/x.test.mjs', false), row('03:05', 'tests/b.test.mjs', true)];
-  const of = (rs, run = 'RUN-7') => testRunOf(lines.join('\n'), B, { run, rows: rs }), chk = (cmd, o) => testsCheck(cmd, DEF, { testMs: o.ms, failed: o.failed, reruns: o.reruns });
+  const of = (rs, run = 'RUN-7') => testRunOf(lines.join('\n'), B, { run, rows: rs }), chk = (cmd, o) => whyOf(cmd, DEF, { testMs: o.ms, failed: o.failed, reruns: o.reruns });
   assert.deepEqual(of(rows), { ms: 190000, failed: ['x.test.mjs'], reruns: 0 }, 'the rows the budget-crossing command wrote itself are no rerun');
   assert.equal(chk('norn tests run tests/x.test.mjs', of(rows)), null, 'the one rerun of the failed file passes');
   assert.match(chk('norn tests run tests/b.test.mjs', of(rows)), /only ONE rerun of files that failed earlier in this run passes: `norn tests run x\.test\.mjs`/);
@@ -127,9 +132,9 @@ test('testsCheck: the browser check reads the named file relative to cwd (its de
   fs.mkdirSync(path.join(d, 'tests'), { recursive: true });
   fs.writeFileSync(path.join(d, 'tests', 'p.test.mjs'), "import { cdp } from './helpers/cdp.mjs';\n");
   fs.writeFileSync(path.join(d, 'tests', 'q.test.mjs'), "import test from 'node:test';\n");
-  assert.match(testsCheck('node --test tests/p.test.mjs', DEF, { cwd: d }), /holds browser/);
-  assert.match(testsCheck('node --test tests/q.test.mjs', DEF, { cwd: d }), /^in a run node tests go through Norn/);
-  assert.match(testsCheck('node --test tests/missing.test.mjs', DEF, { cwd: d }), /^in a run node tests go through Norn/, 'an unreadable file is not a browser test');
+  assert.match(whyOf('node --test tests/p.test.mjs', DEF, { cwd: d }), /holds browser/);
+  assert.match(whyOf('node --test tests/q.test.mjs', DEF, { cwd: d }), /^in a run node tests go through Norn/);
+  assert.match(whyOf('node --test tests/missing.test.mjs', DEF, { cwd: d }), /^in a run node tests go through Norn/, 'an unreadable file is not a browser test');
 });
 
 test('testMsOf: the union of the finished test calls of a transcript (overlaps once, open and non-test calls not at all)', () => {
