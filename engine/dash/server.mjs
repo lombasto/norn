@@ -1233,30 +1233,32 @@ export function createDashboard(o) {
   // header-agents S2 (SPEC-header-agents section 9): /api/strip's `headcount` - headcount.mjs counts, this reads what it counts over, on
   // fs.promises only (a GET never reads sync): every registered project's runs with their heartbeat times, share and pause (never the
   // page's projects), each other home's run copy of every synced project with its receipt (seen.json polled_at, the newest over the
-  // projects) and its published caps (caps.json, the newest), the last fetch (the ledger dir's sync-fetch.json), the process sample.
+  // projects) and its published caps (caps.json, one per synced project: S8's per-project max), the last fetch (the ledger dir's
+// sync-fetch.json), the process sample, and this home's id and name (the Workers box names its own row with it).
   async function headcountOf() {
     const js = async f => { try { const x = JSON.parse(await readA(f, 'null')); return x && typeof x === 'object' ? x : null; } catch { return null; } };
-    const budget = (await js(o.budgetFile)) ?? {}, cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null, names = await homeNamesOf(), away = new Map();
+    const budget = (await js(o.budgetFile)) ?? {}, cfg = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null, names = await homeNamesOf(), away = new Map(); let self = null;
     const newer = (a, b) => (!a || Date.parse(b ?? '') > Date.parse(a) ? b ?? a : a);
     const rows = await Promise.all(projects.map(async p => {
       const rs = runsOf(await stAsync(p)), sh = shareOf(budget, p.name), synced = (await readA(path.join(p.state, 'home.json'), null)) !== null;
       const beats = Object.fromEntries(await Promise.all(rs.filter(r => r.state === 'running').map(async r => [r.id, (await statA(hbPath(p.state, r.id)))?.mtimeMs ?? null])));
       const pauses = await Promise.all(pausedFiles(p).map(async f => [f, await readA(f, null)])), pz = pauses.find(([, raw]) => raw !== null);
       if (synced) {
-        const me = homeIdOf(p.state)?.id, limit = alertLimits(policyOf(p).policy).heartbeat_min, copies = await copyItemsAsync(p.state, 'run');
+        const me = homeIdOf(p.state)?.id; if (me && !self) self = { home: me, name: names[me] ?? null };
+        const limit = alertLimits(policyOf(p).policy).heartbeat_min, copies = await copyItemsAsync(p.state, 'run');
         for (const d of await fs.promises.readdir(path.join(p.state, 'homes'), { withFileTypes: true }).catch(() => [])) {
           if (!d.isDirectory() || !HOME_RE.test(d.name) || d.name === me) continue;
           const [seen, caps] = await Promise.all(['seen.json', CAPS_FILE].map(x => js(path.join(p.state, 'homes', d.name, x))));
-          const h = away.get(d.name) ?? away.set(d.name, { home: d.name, name: names[d.name] ?? null, polled_at: null, heartbeat_min: limit, projects: [], runs: [], caps: null }).get(d.name);
+          const h = away.get(d.name) ?? away.set(d.name, { home: d.name, name: names[d.name] ?? null, polled_at: null, heartbeat_min: limit, projects: [], runs: [], caps: {} }).get(d.name);
           h.polled_at = newer(h.polled_at, typeof seen?.polled_at === 'string' ? seen.polled_at : null); h.heartbeat_min = Math.min(h.heartbeat_min, limit);
-          if (caps && (!h.caps || Date.parse(caps.at ?? '') > Date.parse(h.caps.at ?? ''))) h.caps = caps;
+          if (caps) h.caps[p.name] = caps;
           h.projects.push(p.name); h.runs.push(...copies.filter(r => r.home === d.name).map(r => ({ ...r, project: p.name })));
         }
       }
       return { name: p.name, runs: rs, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, pause: pz ? parsePause(pz[1], pz[0]).mode : null, synced };
     }));
     return countHeads({ now: Date.now(), staleMs: STALE_MS, budget, projects: rows.sort((a, b) => a.name.localeCompare(b.name)), homes: [...away.values()].sort((a, b) => a.home.localeCompare(b.home)),
-      sync: cfg ? await js(path.join(cfg.dir, 'sync-fetch.json')) : null, sessions: agentsState() });
+      sync: cfg ? await js(path.join(cfg.dir, 'sync-fetch.json')) : null, sessions: agentsState(), me: self });
   }
   async function overview(ps) {
     const m = policyOf(ps[0]);

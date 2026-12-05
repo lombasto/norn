@@ -21,7 +21,7 @@ const hc = (projects, x = {}) => {
 const BUSY = [row('hemline', { pause: 'queue', queued: 3, held: 3 }), row('prism', { workers: 2, ceiling: 2, merge: 1, codex: 1, helpers: 2, chat: 1, queued: 4 }), row('sappers', { workers: 3 })];
 const ORDER = BUSY.map(r => r.project);
 const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-const optOf = (html, name) => html.match(new RegExp(`<div class="lr[^"]*" role="option"[^>]*data-pick="${name}"[\\s\\S]*?(?=<div class="lr|</div><div class="wnote|</div><div class="wsum)`))[0];
+const optOf = (html, name) => html.match(new RegExp(`<div class="lr[^"]*" role="option"[^>]*data-pick="${name}"[\\s\\S]*?(?=<div class="lr|</div><div class="wnote|</div><div class="wsyncl|</div><div class="wsum)`))[0];
 const hhmm = at => { const d = new Date(at); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 test('the reasons, in the fill\'s order: held by a pause, at its max, the pool full, a reserve kept for another; none = no reason', () => {
@@ -88,11 +88,11 @@ test('the foot line: held runs and the outside sessions, or why they are not kno
   assert.match(mine, /var\(--mute\)/); assert.doesNotMatch(mine, /#[0-9a-f]{3,6}\b|rgba?\(/i, 'palette variables only');
 });
 
-test('more than one other home: one row per home in the home section, the first by id on the box\'s edge', () => {
+test('more than one other home: one row per home in the synced sessions, the busiest first, in the list and in the box', () => {
   const homes = [home('b', { name: 'laptop' }), home('c', { name: 'tower', running: { ...ZERO, workers: 3 }, stale: true, polled_at: ago(50) })];
   const h = hc(BUSY, { homes }), list = workersList(h, { order: ORDER }), box = workersBox(h, { project: 'prism', order: ORDER });
-  assert.deepEqual([...list.matchAll(/<div class="lr fix info"[^>]*><span>[\s\S]*?<span class="nm">([^<]+)<\/span>/g)].map(m => m[1]), ['laptop', 'tower']);
-  assert.match(text(list), /tower 50m ago 3 0 0 Tower has not published for 50 min: the last known numbers\. Its work on every project\./);
-  assert.match(box, /class="whb" title="laptop \(the other computer\)[\s\S]*?<span class="mute">\+1<\/span>/, 'the chip: the first home by id, +1 more');
-  assert.doesNotMatch(box, /class="whb"[^>]*title="tower/);
+  assert.deepEqual([...list.matchAll(/<div class="lr fix info wsh"[^>]*><span>[\s\S]*?<span class="nm">([^<]+)<\/span>/g)].map(m => m[1]), ['tower', 'laptop']);
+  assert.match(text(list), /tower 50m ago stale 3 0 0 Tower has not published for 50 min: the last known numbers\. laptop 2m ago 1 0 0 Its work on every project\./);
+  assert.deepEqual([...box.matchAll(/<div class="wsh[^"]*" data-home="(\w+)"/g)].map(m => m[1]), ['c', 'b'], 'the box: both homes, the busiest first');
+  assert.doesNotMatch(box, /more</, 'two homes: none hidden');
 });
