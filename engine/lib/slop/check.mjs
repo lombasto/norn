@@ -19,6 +19,8 @@ import { graphAt, cycles, ALL_KINDS, LOAD_KINDS } from '../codegraph.mjs';
 import { readText, readdirS, existsS, prime } from '../fsnap.mjs';
 import { waiverFile } from './waivers.mjs';
 import { placeOf } from '../advisory.mjs';
+import { compileHookRule, hookRulesDir } from '../scope.mjs';
+import { atomicWrite } from '../policy.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const RULES_DIR = path.join(HERE, 'rules');
@@ -74,6 +76,20 @@ const readRule = file => { const r = checkRule(JSON.parse(readText(file)), path.
 const jsonNames = (dir, re = /\.json$/) => readdirS(dir).map(d => d.name).filter(f => re.test(f)).sort();
 export function loadRules(dir = RULES_DIR) {
   return jsonNames(dir).map(f => readRule(path.join(dir, f)));
+}
+// doc-findings-view H4b (PLAN-HOMES s.4 "How a guarantor is proposed"): the install step of a project hook rule. The rule file is checked
+// as the scope hook loads it (scope.mjs compileHookRule: the schema, then its own fixture - hit hits, miss misses) and refused naming the
+// first wrong payload; only a rule that passes is written, to <project folder>/rules/hooks/<id>.json, in mode o.mode (Install off = watch,
+// Install on) or its own. The register row's link and the decision are the caller's.
+/** projectDir, rule (the PH- JSON), o: { mode? } -> { id, file, mode }; throws naming the rule and its first fault */
+export function installHookRule(projectDir, rule, { mode = rule?.mode } = {}) {
+  const id = String(rule?.id ?? '');
+  if (!/^PH-[\w-]+$/.test(id)) throw new Error(`a hook rule's id must be PH-<name> (letters, digits, - and _): got ${JSON.stringify(rule?.id)}`);
+  const j = { ...rule, mode };
+  try { compileHookRule(j, id); } catch (e) { throw new Error(e.fixture ? `${id}: the fixture fails: ${e.fixture}` : `${id}: ${e.message}`); }
+  const file = path.join(hookRulesDir(projectDir), `${id}.json`);
+  fs.mkdirSync(path.dirname(file), { recursive: true }); atomicWrite(file, JSON.stringify(j, null, 2) + '\n');
+  return { id, file: file.split(path.sep).join('/'), mode };
 }
 /** read every rule file effectiveRules / explainOf will read into the request snapshot, on fs.promises (the dash Guard) */
 export async function primeRules(projectDir = null, dir = RULES_DIR) {
