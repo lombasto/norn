@@ -40,31 +40,53 @@ function touch(s, p, how, ts) {
   f[how]++; f.last = ts ?? f.last;
   return f;
 }
+const TOOL_KIND = {
+  Read: 'read', read_file: 'read', view_file: 'read',
+  Edit: 'edit', MultiEdit: 'edit', edit_file: 'edit', replace_file_content: 'edit', multi_replace_file_content: 'edit',
+  Write: 'write', write_file: 'write', write_to_file: 'write',
+  Bash: 'shell', PowerShell: 'shell', run_command: 'shell',
+  WebSearch: 'websearch', search_web: 'websearch',
+};
+const toolPath = inp => inp.file_path ?? inp.Path ?? inp.AbsolutePath ?? inp.TargetFile;
+const toolLines = inp => {
+  const from = inp.offset ?? inp.StartLine;
+  const n = inp.limit ?? (Number.isFinite(inp.EndLine) && Number.isFinite(inp.StartLine) ? inp.EndLine - inp.StartLine + 1 : undefined);
+  return [from, n];
+};
+
+function finishFile(s, kind, inp, text, ts) {
+  const fp = toolPath(inp);
+  if (!fp) return;
+  if (kind === 'read') { touch(s, fp, 'reads', ts); return; }
+  const isWrite = kind === 'write';
+  const known = s.files.has(fwd(fp).toLowerCase()), f = touch(s, fp, isWrite ? 'writes' : 'edits', ts);
+  if (isWrite && (/^File created/i.test(text) || (!known && !/updated/i.test(text)))) f.created = true;
+  f.diffs.push(isWrite
+    ? { ts, old: '', new: inp.content ?? inp.Content ?? inp.CodeContent ?? '', lines: inp.content_lines ?? null, write: true }
+    : { ts, old: inp.old_string ?? inp.Target ?? inp.TargetContent ?? '', new: inp.new_string ?? inp.Replacement ?? inp.ReplacementContent ?? '', all: !!inp.replace_all });
+  if (f.diffs.length > MAX_DIFFS) f.diffs.shift();
+}
+
+function finishShell(s, call, res, text, ok, ts) {
+  const inp = call.input, cmd = String(inp.command ?? inp.CommandLine ?? ''), sh = shell(cmd);
+  const bg = /running in background with ID|moved to the background/i.test(text) || inp.run_in_background === true;
+  const exit = text.match(/^Exit code (\d+)/m);
+  s.cmds.push({ id: call.id, cmd: cut(stripCd(cmd), 400), desc: inp.description ?? inp.toolSummary ?? null, kind: sh.kind, ts: call.ts, end: res.ts ?? null, secs: secsOf(call.ts, res.ts),
+    outcome: bg ? 'background' : ok ? 'ok' : 'error', exit: exit ? Number(exit[1]) : null, tests: sh.kind === 'test' && !bg ? parseTests(text) : null });
+  if (s.cmds.length > MAX_CMDS) s.cmds.shift();
+  if (!ok || bg) return;
+  if (sh.kind === 'read') touch(s, sh.file, 'reads', ts);
+  if (sh.kind !== 'commit') return;
+  const made = [...text.matchAll(/^\[([^\]\s]+)(?: \([^)]*\))? ([0-9a-f]{7,40})\] (.+)$/gm)].map(m => ({ branch: m[1], sha: m[2], subject: m[3].trim(), ts }));
+  if (made.length) s.commits.push(...made);
+  else if (sh.msg && !/nothing to commit|no changes added/i.test(text)) s.commits.push({ branch: null, sha: null, subject: sh.msg, ts });
+  if (s.commits.length > MAX_COMMITS) s.commits.splice(0, s.commits.length - MAX_COMMITS);
+}
+
 function finish(s, call, res) {
-  const ok = res.kind !== 'error', inp = call.input, text = String(res.text ?? res.summary ?? ''), ts = res.ts ?? call.ts;
-  const name = call.name, fp = inp.file_path ?? inp.Path ?? inp.AbsolutePath ?? inp.TargetFile;
-  if ((name === 'Read' || name === 'read_file' || name === 'view_file') && ok && fp) touch(s, fp, 'reads', ts);
-  else if ((name === 'Edit' || name === 'Write' || name === 'edit_file' || name === 'replace_file_content' || name === 'multi_replace_file_content' || name === 'write_file' || name === 'write_to_file') && ok && fp) {
-    const isWrite = name === 'Write' || name === 'write_file' || name === 'write_to_file';
-    const known = s.files.has(fwd(fp).toLowerCase()), f = touch(s, fp, isWrite ? 'writes' : 'edits', ts);
-    if (isWrite && (/^File created/i.test(text) || (!known && !/updated/i.test(text)))) f.created = true;
-    f.diffs.push(!isWrite ? { ts, old: inp.old_string ?? inp.Target ?? inp.TargetContent ?? '', new: inp.new_string ?? inp.Replacement ?? inp.ReplacementContent ?? '', all: !!inp.replace_all }
-      : { ts, old: '', new: inp.content ?? inp.Content ?? inp.CodeContent ?? '', lines: inp.content_lines ?? null, write: true });
-    if (f.diffs.length > MAX_DIFFS) f.diffs.shift();
-  } else if (name === 'Bash' || name === 'PowerShell' || name === 'run_command') {
-    const cmd = String(inp.command ?? inp.CommandLine ?? ''), sh = shell(cmd), bg = /running in background with ID|moved to the background/i.test(text) || inp.run_in_background === true;
-    const exit = text.match(/^Exit code (\d+)/m);
-    s.cmds.push({ id: call.id, cmd: cut(stripCd(cmd), 400), desc: inp.description ?? inp.toolSummary ?? null, kind: sh.kind, ts: call.ts, end: res.ts ?? null, secs: secsOf(call.ts, res.ts),
-      outcome: bg ? 'background' : ok ? 'ok' : 'error', exit: exit ? Number(exit[1]) : null, tests: sh.kind === 'test' && !bg ? parseTests(text) : null });
-    if (s.cmds.length > MAX_CMDS) s.cmds.shift();
-    if (sh.kind === 'read' && ok && !bg) touch(s, sh.file, 'reads', ts);
-    if (sh.kind === 'commit' && ok && !bg) {
-      const made = [...text.matchAll(/^\[([^\]\s]+)(?: \([^)]*\))? ([0-9a-f]{7,40})\] (.+)$/gm)].map(m => ({ branch: m[1], sha: m[2], subject: m[3].trim(), ts }));
-      if (made.length) s.commits.push(...made);
-      else if (sh.msg && !/nothing to commit|no changes added/i.test(text)) s.commits.push({ branch: null, sha: null, subject: sh.msg, ts });
-      if (s.commits.length > MAX_COMMITS) s.commits.splice(0, s.commits.length - MAX_COMMITS);
-    }
-  }
+  const ok = res.kind !== 'error', kind = TOOL_KIND[call.name], text = String(res.text ?? res.summary ?? ''), ts = res.ts ?? call.ts;
+  if (kind === 'shell') finishShell(s, call, res, text, ok, ts);
+  else if (ok && (kind === 'read' || kind === 'edit' || kind === 'write')) finishFile(s, kind, call.input, text, ts);
 }
 
 // a shell line without its `cd <dir> &&` / env / timeout prefixes - what the worker actually ran
@@ -136,34 +158,39 @@ export function relPath(p, root) {
   return r && a.toLowerCase().startsWith(r.toLowerCase() + '/') ? a.slice(r.length + 1) : a;
 }
 const linesOf = (from, n) => (Number.isFinite(from) || Number.isFinite(n) ? `, lines ${from ?? 1}-${(from ?? 1) + (n ?? 2000) - 1}` : '');
+function shellSentence(cmd, rel, q) {
+  const c = String(cmd ?? ''), sh = shell(c), short = cut(line1(stripCd(c)), 100);
+  if (sh.kind === 'test') return `Running tests: ${short}`;
+  if (sh.kind === 'commit') return `Committing${sh.msg ? `: ${cut(sh.msg, 100)}` : ''}`;
+  if (sh.kind === 'read') return `Reading ${rel(sh.file)}${sh.from ? `, lines ${sh.from}-${sh.to}` : ''}`;
+  if (sh.kind === 'search') return `Searching ${sh.path ? rel(sh.path) : 'the worktree'} for ${q(sh.pattern)}`;
+  if (sh.kind === 'git') return `Running git ${sh.sub}: ${short}`;
+  return `Running ${short}`;
+}
+
+const TOOL_SAY = {
+  NotebookEdit: (i, rel) => `Editing ${rel(i.notebook_path ?? i.file_path)}`,
+  Grep: (i, rel, q) => `Searching ${i.path ? rel(i.path) : 'the worktree'} for ${q(i.pattern)}${i.glob ? ` in ${i.glob}` : ''}`,
+  Glob: (i, rel) => `Looking for files ${i.pattern ?? ''}${i.path ? ` in ${rel(i.path)}` : ''}`,
+  TodoWrite: () => 'Updating its plan',
+  Agent: i => `Delegating: ${line1(i.description ?? i.prompt)}`,
+  Task: i => `Delegating: ${line1(i.description ?? i.prompt)}`,
+  Monitor: (i, _r, _q, call) => `Watching: ${line1(i.description ?? i.command ?? call.summary)}`,
+  TaskStop: () => 'Stopping a background job',
+  ToolSearch: () => 'Loading tool definitions',
+  WebFetch: i => `Reading ${i.url ?? 'a web page'}`,
+};
+
 /** The open tool call as one plain sentence ("Reading engine/lib/views.mjs, lines 100-150"). */
 export function sentence(call, root) {
-  const i = call.input || {}, rel = p => relPath(p, root), q = s => `'${cut(s, 60)}'`;
-  switch (call.name) {
-    case 'Read': case 'read_file': case 'view_file': return `Reading ${rel(i.file_path ?? i.Path ?? i.AbsolutePath)}${linesOf(i.offset ?? i.StartLine, i.limit ?? (Number.isFinite(i.EndLine) && Number.isFinite(i.StartLine) ? i.EndLine - i.StartLine + 1 : undefined))}`;
-    case 'Edit': case 'MultiEdit': case 'edit_file': case 'replace_file_content': case 'multi_replace_file_content': return `Editing ${rel(i.file_path ?? i.Path ?? i.TargetFile)}`;
-    case 'Write': case 'write_file': case 'write_to_file': return `Writing ${rel(i.file_path ?? i.Path ?? i.TargetFile)}`;
-    case 'NotebookEdit': return `Editing ${rel(i.notebook_path ?? i.file_path)}`;
-    case 'Grep': return `Searching ${i.path ? rel(i.path) : 'the worktree'} for ${q(i.pattern)}${i.glob ? ` in ${i.glob}` : ''}`;
-    case 'Glob': return `Looking for files ${i.pattern ?? ''}${i.path ? ` in ${rel(i.path)}` : ''}`;
-    case 'TodoWrite': return 'Updating its plan';
-    case 'Agent': case 'Task': return `Delegating: ${line1(i.description ?? i.prompt)}`;
-    case 'Monitor': return `Watching: ${line1(i.description ?? i.command ?? call.summary)}`;
-    case 'TaskStop': return 'Stopping a background job';
-    case 'ToolSearch': return 'Loading tool definitions';
-    case 'WebFetch': return `Reading ${i.url ?? 'a web page'}`;
-    case 'WebSearch': case 'search_web': return `Searching the web for ${q(i.query)}`;
-    case 'Bash': case 'PowerShell': case 'run_command': {
-      const c = String(i.command ?? i.CommandLine ?? ''), sh = shell(c), short = cut(line1(stripCd(c)), 100);
-      if (sh.kind === 'test') return `Running tests: ${short}`;
-      if (sh.kind === 'commit') return `Committing${sh.msg ? `: ${cut(sh.msg, 100)}` : ''}`;
-      if (sh.kind === 'read') return `Reading ${rel(sh.file)}${sh.from ? `, lines ${sh.from}-${sh.to}` : ''}`;
-      if (sh.kind === 'search') return `Searching ${sh.path ? rel(sh.path) : 'the worktree'} for ${q(sh.pattern)}`;
-      if (sh.kind === 'git') return `Running git ${sh.sub}: ${short}`;
-      return `Running ${short}`;
-    }
-    default: return `${call.name}${call.summary ? `: ${call.summary}` : ''}`;
-  }
+  const i = call.input || {}, rel = p => relPath(p, root), q = s => `'${cut(s, 60)}'`, kind = TOOL_KIND[call.name];
+  if (kind === 'read') return `Reading ${rel(toolPath(i))}${linesOf(...toolLines(i))}`;
+  if (kind === 'edit') return `Editing ${rel(toolPath(i))}`;
+  if (kind === 'write') return `Writing ${rel(toolPath(i))}`;
+  if (kind === 'shell') return shellSentence(i.command ?? i.CommandLine, rel, q);
+  if (kind === 'websearch') return `Searching the web for ${q(i.query)}`;
+  if (TOOL_SAY[call.name]) return TOOL_SAY[call.name](i, rel, q, call);
+  return `${call.name}${call.summary ? `: ${call.summary}` : ''}`;
 }
 
 // ---- the plan without a todo list: the brief's numbered items, done when the NOTES or a commit name them ----

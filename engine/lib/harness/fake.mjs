@@ -27,8 +27,9 @@ const chatCommand = o => {
 };
 
 export default {
-  family: 'fake', caps, command, probe: command,
-  parse: claude.parse, endData: claude.endData, chatCommand, chatEvents: claude.chatEvents,
+  family: 'fake', vendor: 'Anthropic', finalExt: '.json', needsSessionId: true, hasCtxMarks: true,
+  caps, command, probe: command,
+  parse: claude.parse, finalText: claude.finalText, endData: claude.endData, chatCommand, chatEvents: claude.chatEvents,
   feed: (run, cursor, env) => logFeed([['log', run.data?.log]], cursor, env),   // its log lines (tests append fixture lines)
   detect: () => ({ exe: process.execPath, version: 'fake' }),
   headless: claude.headless,
