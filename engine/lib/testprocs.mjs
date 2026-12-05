@@ -49,3 +49,10 @@ export function leakText(left, procs = listProcs()) {
     return `pid ${p.pid} (${p.cmd}) [parent ${p.ppid ?? '?'} ${alive ? 'alive' : 'gone'}, created ${iso(p.created)}]`;
   }).join('; ');
 }
+
+// MAIL-b-539: ci-suite's check after a file judged by procsNaming alone, so a process its kill had doomed could still read as a LEAK RED
+/** ci-suite after test file f (its temp dir ft): what still names ft alive (aliveNaming) and its LEAK entry (null: none) -> { left, leak } */
+export function leakAfter(f, ft, procs = listProcs(), opts) {
+  const left = aliveNaming([ft], procs, opts);
+  return { left, leak: left.length ? { file: f, name: `left ${left.length} process(es) alive after the file: ${leakText(left, procs)}` } : null };
+}
