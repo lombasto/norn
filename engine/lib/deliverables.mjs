@@ -337,15 +337,29 @@ export function formatBackfill(plan) {
 // land is the work of the lane's newest COMMITTING run, and only when that run ended DONE with its Done check not red (a red one ends
 // STOPPED; policy.dod.ready off runs none). A run commits when its end.head differs from the head before its resume chain (resume_of:
 // a hand-off and its resume are one piece of work) - the end.head of the lane's last earlier run. Commits past the tip by no run (the
-// merge queue's main syncs) are not a run's. runs: the lane's work runs (no MERGE / resolve) -> { run, tip } | { why }
-export function landableRun(runs) {
+// merge queue's main syncs) are not a run's.
+// landable S1 (RM-a-86, RM-a-115): a stopped committing run's tip was stuck even after the work was finished by the book - lane-words' no-commit
+// DONE close-out started at that tip, and DEC-a-778 counted inbox-live's stopped S3 done at its tip (home a worked round it, DEC-a-787). So the
+// tip also lands (1) with a later DONE run of the lane (Done check not red) whose start head (data.base) IS the tip: it began from that work
+// and closed it out, so it is the deliverable's run - a DONE run started elsewhere (a commit came after it) or with no recorded start changes
+// nothing; (2) on a ruling: an in-force decision that the committing run's review cites and whose choice counts that tip done ("done at <sha>":
+// the decision has no structured verdict field, the sha pins the ruling to the tip it saw). runs: the lane's work runs (no MERGE / resolve),
+// decisions: the decision records -> { run, tip, ruling? } | { why }
+const doneRun = r => r.end?.outcome === 'done' && r.end.dod?.ok !== false;
+const rulesDoneAt = (d, tip) => [...String(d.data?.choice ?? '').matchAll(/(?<!\bnot )\bdone at ([0-9a-f]{7,40})\b/gi)].some(m => tip.startsWith(m[1].toLowerCase()));
+export function landableRun(runs, decisions = []) {
   const ended = runs.filter(r => r.end?.head).sort((a, b) => idNum(a.id) - idNum(b.id)), byId = Object.fromEntries(runs.map(r => [r.id, r]));
   const root = r => { let x = r; for (let i = 0; i < 50 && byId[x.data?.resume_of]; i++) x = byId[x.data.resume_of]; return x; };
   const headBefore = r => ended.filter(x => idNum(x.id) < idNum(r.id)).at(-1)?.end.head ?? null;
   const last = ended.findLast(r => r.end.head !== headBefore(root(r)));
   if (!last) return { why: 'no run of the lane committed' };
-  if (last.end.outcome !== 'done' || last.end.dod?.ok === false) return { why: `its commits at ${last.end.head.slice(0, 7)} are ${last.id}'s, which ended ${last.end.outcome ?? last.state}${last.end.dod?.ok === false ? ' with its Done check red' : ''}: no later run ended DONE with commits of its own` };
-  return { run: last, tip: last.end.head };
+  const tip = last.end.head;
+  if (doneRun(last)) return { run: last, tip };
+  const closer = ended.find(r => idNum(r.id) > idNum(last.id) && doneRun(r) && r.data?.base === tip);
+  if (closer) return { run: closer, tip };
+  const ruling = decisions.find(d => d.kind === 'decision' && d.state === 'in-force' && (last.review?.refs || []).includes(d.id) && rulesDoneAt(d, tip));
+  if (ruling) return { run: last, tip, ruling: ruling.id };
+  return { why: `its commits at ${tip.slice(0, 7)} are ${last.id}'s, which ended ${last.end.outcome ?? last.state}${last.end.dod?.ok === false ? ' with its Done check red' : ''}: no later DONE run started at that tip, no ruling counts it done` };
 }
 
 // main = DEFAULTS.main, the name judge uses when it has no project (onRunDone gets none); a repo without either ref creates the deliverable as before.
