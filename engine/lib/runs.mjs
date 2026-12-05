@@ -1327,13 +1327,24 @@ export function sampleResources({ ms = 1000, src = 'fill' } = {}) {   // src: wh
 // newer half. A failed write never fails the caller.
 const CPU_LOG_MAX = 1 << 20;
 export const cpuLogFile = (meta = metaRoot()) => path.join(meta, 'local', 'cpu.jsonl');
+const cpuLine = (pct, src, now) => JSON.stringify({ ts: new Date(now).toISOString(), cpu: Math.round(pct * 10) / 10, src }) + '\n';
+const cpuHalf = t => t.slice(t.indexOf('\n', t.length >> 1) + 1);   // the newer half, from a line start
 export function noteCpu(pct, src, { file = cpuLogFile(), now = Date.now() } = {}) {
   if (!Number.isFinite(pct)) return;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, JSON.stringify({ ts: new Date(now).toISOString(), cpu: Math.round(pct * 10) / 10, src }) + '\n');
-    if (fs.statSync(file).size > CPU_LOG_MAX) { const t = fs.readFileSync(file, 'utf8'); fs.writeFileSync(file, t.slice(t.indexOf('\n', t.length >> 1) + 1)); }
-  } catch { /* a sample log never fails a fill or a page */ }
+    fs.appendFileSync(file, cpuLine(pct, src, now));
+    if (fs.statSync(file).size > CPU_LOG_MAX) fs.writeFileSync(file, cpuHalf(fs.readFileSync(file, 'utf8')));
+  } catch { /* a sample log never fails a fill */ }
+}
+/** noteCpu on fs.promises: the dashboard's sampler (dash-speed S6: its sync append and trim blocked every request queued behind them) */
+export async function noteCpuA(pct, src, { file = cpuLogFile(), now = Date.now() } = {}) {
+  if (!Number.isFinite(pct)) return;
+  try {
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    await fs.promises.appendFile(file, cpuLine(pct, src, now));
+    if ((await fs.promises.stat(file)).size > CPU_LOG_MAX) await fs.promises.writeFile(file, cpuHalf(await fs.promises.readFile(file, 'utf8')));
+  } catch { /* a sample log never fails a page */ }
 }
 /** the samples in [from, to] (ms): [{ t, cpu, src }] */
 export function readCpu({ file = cpuLogFile(), from = -Infinity, to = Infinity } = {}) {

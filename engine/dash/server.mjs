@@ -29,7 +29,7 @@ import { possibleAnswers } from '../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../lib/qthread.mjs';
 import { ADAPTERS, harnessOf } from '../lib/harness/index.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
-import { hbPath, hbLate, stopRunAsync, parseIntent, intentWords, requeueRun, queueOf, sweptCpu, loadPath, STALE_MS, noteCpu, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
+import { hbPath, hbLate, stopRunAsync, parseIntent, intentWords, requeueRun, queueOf, sweptCpu, loadPath, STALE_MS, noteCpuA, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
 import { isLandingStage } from '../lib/usageguard.mjs';
 import { SHARE_KEY, RESERVE, CEILING, shareOf } from '../lib/share.mjs';
 import { runSpeedA, isWorker, speedWords } from '../lib/speed.mjs';
@@ -783,16 +783,17 @@ export function createDashboard(o) {
   }
   // RM-39: each run's progress against its brief, pace, why slow and alarms in words (progress.mjs). The files are read on
   // fs.promises first (the brief, NOTES, every session's transcript - tailed into the shared cache under its own key), then the
-  // derivation runs on what was read. CPU = the os.cpus() deltas between two reads of the dash (no timer, no wait; null at first),
-  // sampled at most every 15 s: os.cpus() costs real time on a loaded Windows box (a browser test saw 2 s of it in 23 s, unthrottled)
+  // derivation runs on what was read. CPU = the os.cpus() deltas between two samples, null before the second. dash-speed S6: a timer
+  // samples every o.cpuMs (15 s) and appends to cpu.jsonl on fs.promises; a GET only reads cpuPct. Sampled inside the GET, the sample
+  // and its sync append + trim ran in every lanes / agents / home / overview answer once per 15 s. Not more often: os.cpus() costs
+  // real time on a loaded Windows box (a browser test saw 2 s of it in 23 s, unthrottled)
   let cpuPrev = null, cpuPct = null;
-  const cpuNow = () => {
-    if (cpuPrev && Date.now() - cpuPrev.at < 15000) return cpuPct;
-    const t = os.cpus().reduce((s, c) => { const x = c.times; s.idle += x.idle; s.all += x.user + x.nice + x.sys + x.idle + x.irq; return s; }, { idle: 0, all: 0, at: Date.now() });
-    if (cpuPrev && t.all > cpuPrev.all) { cpuPct = 100 * (1 - (t.idle - cpuPrev.idle) / (t.all - cpuPrev.all)); if (metaRootDir) noteCpu(cpuPct, 'dash', { file: cpuLogFile(metaRootDir) }); }
+  const cpuSample = () => {
+    const t = os.cpus().reduce((s, c) => { const x = c.times; s.idle += x.idle; s.all += x.user + x.nice + x.sys + x.idle + x.irq; return s; }, { idle: 0, all: 0 });
+    if (cpuPrev && t.all > cpuPrev.all) { cpuPct = 100 * (1 - (t.idle - cpuPrev.idle) / (t.all - cpuPrev.all)); if (metaRootDir) track(noteCpuA(cpuPct, 'dash', { file: cpuLogFile(metaRootDir) })); }   // close() awaits it
     cpuPrev = t;
-    return cpuPct;
   };
+  cpuSample(); const cpuTimer = setInterval(cpuSample, o.cpuMs ?? 15000); cpuTimer.unref?.();
   // a run that reads "stalled" may be in one long background test: its live child processes say so (progress.mjs testRunning). The
   // listing costs seconds on Windows, so it is never awaited: a stalled run starts a refresh (at most every 30 s) and the next read
   // of the dash uses it (null at first, like the CPU sample)
@@ -868,7 +869,7 @@ export function createDashboard(o) {
     const subs = new Map(await Promise.all(rs.filter(r => r.state === 'running' && files.has(r.id)).map(async r => [r.id, await subWorkA(files.get(r.id), cache)])));
     let mails = [];
     try { mails = Object.values(loadMail(p.state)); } catch { mails = []; }
-    const gc = guardChips(p.state), cpu = cpuNow(), out = new Map();
+    const gc = guardChips(p.state), cpu = cpuPct, out = new Map();
     for (const r of rs) {
       const work = mergeWork(sess.get(r.id).map(x => files.has(x.id) ? cache.get(PKEY + files.get(x.id)) : null));
       // notes_at: the notes speak for a running run only when written since it started (progress.mjs runProgress, lane-state S4a)
@@ -1357,7 +1358,7 @@ export function createDashboard(o) {
   const adviceMemo = new Map(), ADVICE_TTL_MS = 300000;
   function adviceFor(p, classes, now = Date.now()) {
     const a = advise(classes, policyOf(p), { project: p.name, now, data: adviceData ?? undefined, decided: decidedKeys(Object.values(st(p).items)) });
-    writeAdviceCache(p.state, a);
+    track(writeAdviceCache(p.state, a));   // the digest's cache, on fs.promises: close() awaits it
     adviceMemo.set(p.name, { at: Date.now(), a });
     return a;
   }
@@ -1582,7 +1583,7 @@ export function createDashboard(o) {
   function fixSent(p, rows) {
     const live = Object.values(st(p).items).filter(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall && Array.isArray(i.data.findings));
     if (!live.length) return { rows, sent: [], cards: [] };
-    try { keepFindings(p.state, st(p).items, rows); } catch { /* read-only state: the fixer waits for the next draw */ }   // S7: the rows `norn fix start` briefs
+    track(keepFindings(p.state, st(p).items, rows)).catch(() => { /* read-only state: the fixer waits for the next draw */ });   // S7: the rows `norn fix start` briefs, on fs.promises (not awaited: the answer needs none of it)
     const items = st(p).items, batch = fixBatch(policyOf(p).policy), cards = fixCards(items, { batch, root: p.root });
     const by = new Map();
     for (const d of live) for (const id of d.data.findings) if (!by.has(id)) by.set(id, d.data.fixall);
@@ -2397,7 +2398,7 @@ data: ${JSON.stringify(l)}
         choice: `send the fixer: curate this file${own ? ` (${own}: tapped)` : ''}`, why: `The owner's tap on "Curate this file" approves ONE fixer run: ${u.line}. It drafts the file's whole change by the rulings (DEC-b-226 Q1 A, Q-b-111 Q2 A+C, Q3 A) and edits nothing; it lands only on Apply on its one result card.`,
         findings: [row.id], curate: name, usage: u.line, runs: 1, batch: u.batch, ...(own ? { tap: own } : {}) } });
       const d = await rec(p, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: `Curate ${name} (${r.id}): the engine starts ONE read-only fixer run by code ${u.run}; it drafts the file's whole change (its ${cf} finding(s), its section table, the owner's rulings) and edits nothing; the owner applies it on one result card. A check-in never reads this id: ${row.id}`.slice(0, 4000), via: 'dashboard', findings: [row.id], fixall: r.id } });
-      writeFindings(p.state, d.id, [row]);   // the curation row is no guard row: keepFindings would never write it
+      await writeFindings(p.state, d.id, [row]);   // the curation row is no guard row: keepFindings would never write it
       return { ok: true, id: r.id, directive: d.id, n: 1, again: false };
     }
     if (route === '/api/fixall') {   // META-UX-BUILD S6 (REPORT s.3 step 2, DIR-65 Q2 A): Send the fixer = ONE decision + ONE directive (the audit card's path) with the ids
@@ -2728,7 +2729,7 @@ data: ${JSON.stringify(l)}
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => kid(process.execPath, [META_CLI, ...args], { env: cliEnv, timeout: 120000 }).then(out => ({ code: 0, out, err: '' }), e => ({ code: 1, out: '', err: e.message })) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); feeds.close(); streams.close();
+  const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); clearInterval(cpuTimer); feeds.close(); streams.close();
     while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's rmAppended): none past closing
     await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
     await speed.stop(); await timing.writes;
