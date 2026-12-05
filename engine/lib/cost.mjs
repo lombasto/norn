@@ -3,9 +3,9 @@
 // usage (claude -p json, = its transcript sum), a running / killed / lost one its transcript (+ subagents), tailed incrementally.
 // Codex: totals only (rollout token_count live, end.tokens at the end) - its own plan, no Claude %. Providers bill their own
 // account. Node built-ins only; the transcript tail is the Runs page's (agents.mjs), the file finders the harness adapters'.
-import { tail, codexInfo, agyInfo, subFiles } from './agents.mjs';
+import { tail, codexInfo, codexInfoA, agyInfo, subFiles } from './agents.mjs';
 import { runTranscript } from './standing.mjs';
-import { findRollout } from './harness/codex.mjs';
+import { findRollout, findRolloutA } from './harness/codex.mjs';
 import { parseCodexLog } from './runs.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -61,24 +61,52 @@ export function transcriptUsage(file, cache = new Map()) {
 const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 const NONE = family => ({ family, src: null, tokens: null, total: null });
 
+const PRIMED_KEY = '\u0000codex-live:';   // a live codex run's measure, primed by primeUsage into the same shared cache
 /**
  * Usage of one run (a records fold item). o: { projectsDir, codexDir, cache (tail Map), memo (Map: ended runs, never re-read), stats }
- * -> { family: claude | codex | provider | grok, src: end | live | transcript | null, tokens (Claude / provider types) | null, total }
+ * -> { family: claude | codex | provider | grok, src: end | live | transcript | null, tokens (Claude / provider types) | null, total }.
+ * A live codex run primed in o.cache (primeUsage) answers its primed measure: no read here
  */
 export function usageOfRun(r, o = {}) {
   const live = r.state === 'running', memo = o.memo, mk = r.id + '@' + r.updated;
   if (!live && memo?.has(mk)) return memo.get(mk);
+  const pr = live ? o.cache?.get(PRIMED_KEY + r.id) : null;
+  if (pr?.mk === mk) return pr.v;
   const v = measure(r, o, live);
   if (!live && memo) memo.set(mk, v);
   return v;
 }
+const codexFin = end => end.tokens ?? end.usage?.tokens;
+// the measure from the log's facts (b) and the rollout's tail (ci): the rollout's running total, else the log's
+const codexTotal = (b, ci, live) => (ci && ci.total !== null ? { family: 'codex', src: live ? 'live' : 'transcript', tokens: null, total: ci.total }
+  : Number.isFinite(b.tokens) ? { family: 'codex', src: 'end', tokens: null, total: b.tokens } : NONE('codex'));
 function measureCodex(d, end, o, cache, live) {
-  const fin = end.tokens ?? end.usage?.tokens;
+  const fin = codexFin(end);
   if (!live && Number.isFinite(fin)) return { family: 'codex', src: 'end', tokens: null, total: fin };
   const b = d.log ? parseCodexLog(readText(d.log)) : {};
   const ro = findRollout(o.codexDir, end.codex_session ?? b.session_id), ci = ro ? codexInfo(ro, cache) : null;
-  if (ci && ci.total !== null) return { family: 'codex', src: live ? 'live' : 'transcript', tokens: null, total: ci.total };
-  return Number.isFinite(b.tokens) ? { family: 'codex', src: 'end', tokens: null, total: b.tokens } : NONE('codex');
+  return codexTotal(b, ci, live);
+}
+// a session's rollout file, once found (it never moves): the dashboard's primes walk the sessions tree once per session, not per GET
+const ROLLOUTS = new Map();
+async function measureCodexA(d, end, o, cache, live) {
+  const b = d.log ? parseCodexLog(await fs.promises.readFile(d.log, 'utf8').catch(() => null)) : {}, sid = end.codex_session ?? b.session_id, rk = `${o.codexDir}\0${sid}`;
+  const ro = ROLLOUTS.get(rk) ?? await findRolloutA(o.codexDir, sid);
+  if (ro) ROLLOUTS.set(rk, ro);
+  return codexTotal(b, ro ? await codexInfoA(ro, cache) : null, live);
+}
+/** dash-speed S6: the codex runs' measures read on fs.promises before a GET's sync roll-ups (costRollup, usageWeek, classCost) run. An
+ *  ended run's goes to o.memo (what usageOfRun would keep), a live run's into o.cache under PRIMED_KEY (usageOfRun answers it while the
+ *  run's record is unchanged). So a caller that shares o.cache primes before each roll-up: the primed measure is as fresh as its prime */
+export async function primeUsage(runs, o = {}) {
+  const cache = o.cache || new Map();
+  await Promise.all(runs.filter(r => runHarness(r.data || {}) === 'codex').map(async r => {
+    const live = r.state === 'running', mk = r.id + '@' + r.updated, end = r.end || {};
+    if (!live) cache.delete(PRIMED_KEY + r.id);   // an ended run is measured from its end (or memo): its live entry goes
+    if (!live && (o.memo?.has(mk) || Number.isFinite(codexFin(end)))) return;
+    const v = await measureCodexA(r.data || {}, end, o, cache, live);
+    if (live) cache.set(PRIMED_KEY + r.id, { mk, v }); else o.memo?.set(mk, v);
+  }));
 }
 
 function measureAgy(d, end, cache, live) {
