@@ -307,8 +307,8 @@ export const readingStamp = B => JSON.stringify(READING_KEYS.map(k => B?.[k] ?? 
 /** the account's reading under budget B: { at, weekly, rate, cap, rateOK, models [{ family, label, state, reading, rated, calib_pct, calib_at }],
  * uncalibrated, next } | null (none, or counted under other budget usage keys). text: the file's text when the caller read it already (the dashboard's snapshot) */
 export function usageReading(stateRoot, B, text) {
-  let r = null;
-  try { r = JSON.parse(text ?? fs.readFileSync(readingFile(stateRoot), 'utf8')); } catch { return null; }
+  let r;
+  try { r = JSON.parse(text ?? fs.readFileSync(readingFile(stateRoot), 'utf8')); } catch { return null; }   // no reading yet or torn mid-write: unknown until the next tick writes one
   return r && r.v === 1 && r.stamp === readingStamp(B) ? r : null;
 }
 // the newest count wins: a tick that started before another's write never puts its older count back
