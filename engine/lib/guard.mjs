@@ -133,10 +133,15 @@ const SPAM_RULES = { 'file read': READ_RULE, Read: READ_RULE, build: LOG_RULE, '
   git: 'ask git for the short form first (--stat, --name-only, a path, log -n N --oneline), then the one diff you need',
   norn: 'ask Norn for the one record or section you need (an id, a filter), not a whole listing' };
 const OTHER_RULE = 'print only what you need: cut long output with head / tail or a filter, or write it to a file and read the part you need';
-/** a tool-spam GRD -> the mail to its run (subject <= 120, body well under the 2 KB mail limit) */
-export const spamMail = (id, f) => ({ subject: `${id} tool-spam: ${f.top ?? 'tool'} output fills your context`.slice(0, 120),
-  body: `Norn's usage guard raised ${id} on this run: ${f.why}.\nThe rule for ${f.top ?? 'tool'} output: ${SPAM_RULES[f.top] ?? OTHER_RULE}.\n`
-    + `Keep working - this mail is the rule, not a stop. The check-in still rules ${id} (let it run, mail it, stop it).` });
+/** a tool-spam GRD -> the mail to its run (subject <= 120, body well under the 2 KB mail limit); f.top: the flag's top class */
+export const spamMail = (id, f) => ({ subject: `${id} tool-spam: ${f.top} output fills your context`.slice(0, 120),
+  body: `Norn's usage guard raised ${id} on this run: ${f.why}.\nThe rule for ${f.top} output: ${Object.hasOwn(SPAM_RULES, f.top) ? SPAM_RULES[f.top] : OTHER_RULE}.\n`
+    + `Keep working - this mail is the rule, not a stop. The check-in rules ${id} (let it run, mail it, stop it).` });
+// the mail of a new tool-spam GRD -> { mail } | { mail_error } (a refused mail leaves the alarm to the check-in)
+function mailSpam(state, id, run, f) {
+  try { return { mail: sendMail(state, { by: 'tick', to: run, ...spamMail(id, f) }).id }; }
+  catch (e) { if (!(e instanceof RecordError)) throw e; return { mail_error: e.message }; }
+}
 
 /**
  * The watch (the tick runs it before its status): guardScan + one GRD record per (run, class) ever + close the alarms of ended runs.
@@ -151,12 +156,7 @@ export function guardWatch(state, p = {}, o = {}) {
     if (have.has(`${r.id}|${f.cls}`)) continue;
     const ev = record(state, { kind: 'guard', ev: 'create', by, data: { run: r.id, cls: f.cls, why: f.why, lane: r.lane ?? undefined,
       cache_read: r.cache_read, turns: r.turns, ctx: r.ctx, ratio: r.ratio === null ? undefined : Number(r.ratio.toFixed(2)) } });
-    const x = { id: ev.id, run: r.id, cls: f.cls, why: f.why, lane: r.lane };
-    if (f.cls === 'tool-spam' && s.policy.mail_tool_spam) {
-      try { x.mail = sendMail(state, { by: 'tick', to: r.id, ...spamMail(ev.id, f) }).id; }
-      catch (e) { if (!(e instanceof RecordError)) throw e; x.mail_error = e.message; }   // a refused mail leaves the alarm to the check-in
-    }
-    raised.push(x);
+    raised.push({ id: ev.id, run: r.id, cls: f.cls, why: f.why, lane: r.lane, ...(f.cls === 'tool-spam' && s.policy.mail_tool_spam ? mailSpam(state, ev.id, r.id, f) : {}) });
   }
   const items = loadState(state).items;
   for (const g of guards(state)) {

@@ -199,16 +199,22 @@ const FILE_READ = /^(cat|type|get-content|gc|sed|head|tail|less|more|nl|bat)$/;
 const SEARCH = /^(grep|egrep|fgrep|rg|ag|ack|select-string|sls|findstr|find|fd)$/;
 // build: compilers and build tools; cargo test is caught before by isTest, so any other cargo is a build; npm-likes only install / build
 const BUILD = /^(cargo|make|cmake|ninja|msbuild|gradle|gradlew|mvn|tsc|rustc|gcc|g\+\+|clang|javac|webpack|esbuild|rollup)$/;
-function stageClass(ws, first, depth) {
+const BUILD_SUB = { vite: /^build$/, dotnet: /^(build|publish|restore|pack)$/, go: /^(build|vet|install|generate)$/, npm: /^(install|i|ci|add|build)$/ };
+const isBuild = (name, a, sub = '') => BUILD.test(name) || BUILD_SUB[name]?.test(sub) || (/^(yarn|pnpm|bun)$/.test(name) && BUILD_SUB.npm.test(sub))
+  || (/^(npm|yarn|pnpm|bun)$/.test(name) && sub === 'run' && /build|compile|bundle|typecheck|lint/.test(a[a.indexOf('run') + 1] ?? ''));
+/** a stage's words -> the index of its command: VAR=x, $x = (PowerShell), wrappers and `timeout [flags] N` in front dropped */
+function cmdStart(ws) {
   let i = 0;
-  for (let prev = -1; prev !== i;) {   // drop VAR=x, $x = (PowerShell), wrappers and `timeout [flags] N` in front of the command
+  for (let prev = -1; prev !== i;) {
     prev = i;
     while (i < ws.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(ws[i]) || CMD_WRAP.test(cmdBase(ws[i])))) i++;
     if (/^\$[\w:]+$/.test(ws[i] ?? '') && ws[i + 1] === '=') i += 2;
     if (cmdBase(ws[i]) === 'timeout') { i++; while (i < ws.length && ws[i].startsWith('-')) i++; if (/^\d+(\.\d+)?[smhd]?$/.test(ws[i] ?? '')) i++; }
   }
-  const name = cmdBase(ws[i]), a = ws.slice(i + 1), sub = a.find(x => !x.startsWith('-'));
-  if (!name) return 'other';
+  return i;
+}
+function stageClass(ws, first, depth) {
+  const i = cmdStart(ws), name = cmdBase(ws[i]), a = ws.slice(i + 1), sub = a.find(x => !x.startsWith('-'));
   if (/^(sh|bash|zsh|dash|powershell|pwsh)$/.test(name) && depth < 4) { const k = a.findIndex(x => /^-(c|command)$/i.test(x)); return k >= 0 && a[k + 1] !== undefined ? shellClass(a.slice(k + 1).join(' '), depth + 1) : 'other'; }
   if (SEARCH.test(name)) return 'search';
   if (!first) return 'other';
@@ -216,19 +222,13 @@ function stageClass(ws, first, depth) {
   if (name === 'git') return a.filter((x, k) => !x.startsWith('-') && !/^-[Cc]$/.test(a[k - 1] ?? ''))[0] === 'grep' ? 'search' : 'git';
   if (name === 'gh') return 'git';
   if (/^(norn|meta)$/.test(name) || (name === 'node' && /(^|[\\/])(norn|meta)\.mjs$/.test(sub ?? ''))) return 'norn';
-  if (BUILD.test(name) || (name === 'vite' && sub === 'build') || (name === 'dotnet' && /^(build|publish|restore|pack)$/.test(sub ?? '')) || (name === 'go' && /^(build|vet|install|generate)$/.test(sub ?? ''))
-    || (/^(npm|yarn|pnpm|bun)$/.test(name) && (/^(install|i|ci|add|build)$/.test(sub ?? '') || (sub === 'run' && /build|compile|bundle|typecheck|lint/.test(a[a.indexOf('run') + 1] ?? ''))))) return 'build';
-  return 'other';
+  return isBuild(name, a, sub) ? 'build' : 'other';
 }
 /** a shell command that runs no tests -> 'file read' | 'search' | 'build' | 'git' | 'norn' | 'other' (the bulkiest kind of its statements;
  *  a pipeline is its first stage's kind, or a search later in it: gci -r | sls x) */
 export function shellClass(cmd, depth = 0) {
-  let best = 'other';
-  for (const st of pipelines(cmd)) {
-    const c0 = stageClass(st[0], true, depth), c = c0 !== 'other' ? c0 : st.slice(1).some(ws => stageClass(ws, false, depth) === 'search') ? 'search' : 'other';
-    if (SHELL_RANK.indexOf(c) < SHELL_RANK.indexOf(best)) best = c;
-  }
-  return best;
+  const pipeClass = st => { const c0 = stageClass(st[0], true, depth); return c0 !== 'other' || !st.slice(1).some(ws => stageClass(ws, false, depth) === 'search') ? c0 : 'search'; };
+  return SHELL_RANK[Math.min(SHELL_RANK.length - 1, ...pipelines(cmd).map(st => SHELL_RANK.indexOf(pipeClass(st))))];
 }
 /** a tool use -> its producer key: Bash / PowerShell = 'test runner' (isTest) or its shellClass; mcp__* = 'MCP'; else the tool name */
 export function toolKey(name, input) {
