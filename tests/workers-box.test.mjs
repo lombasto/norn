@@ -25,9 +25,10 @@ test('busy: the picked project at work - harness-agnostic workers with cells, me
   const html = workersBox(H, { project: 'prism', order: ORDER }), r = rowOf(html);
   assert.match(html, /<fieldset class="wkbox" id="workers"><legend>Workers<\/legend>/);
   assert.match(r, /class="wmk running"/);
-  assert.equal((r.match(/<i class="use"><\/i>/g) || []).length, 6, 'one filled cell per active worker across harnesses');
+  assert.equal((r.match(/<i class="use claude"><\/i>/g) || []).length, 5, 'five Claude-colored slots');
+  assert.equal((r.match(/<i class="use codex"><\/i>/g) || []).length, 1, 'one Codex-colored slot');
   assert.match(text(r), /prism 6\/9 merge 1 queue 2/, 'combined workers over combined caps (no hardcoded Codex column)');
-  assert.equal((r.match(/<i( class="use")?><\/i>/g) || []).length, 9, 'one cell per slot');
+  assert.equal((r.match(/<i(?: class="use [a-z]+")?><\/i>/g) || []).length, 9, 'one cell per slot');
   assert.doesNotMatch(r, /wtag/, 'neither paused nor at its max');
   const tot = html.match(/<div class="wktot"[\s\S]*?<\/div>/)[0];
   assert.match(text(tot), /^Total 8\/9 merge 1\/2 queue 6$/);
@@ -40,7 +41,7 @@ test('busy: the picked project at work - harness-agnostic workers with cells, me
 test('idle: a project with nothing running reads idle, no cell used, its numbers 0', () => {
   const h = hc([row('prism'), row('kestrel', { workers: 1 })]), r = rowOf(workersBox(h, { project: 'prism', order: ['prism', 'kestrel'] }));
   assert.match(r, /class="wmk idle"/); assert.doesNotMatch(r, /wmk (running|parked)/);
-  assert.doesNotMatch(r, /class="use"/);
+  assert.doesNotMatch(r, /class="use\b/);
   assert.match(text(r), /prism 0\/9 merge 0 queue 0/);
 });
 
@@ -61,7 +62,7 @@ test('at its max with home b stale: workers as n/max in the warn colour, a max t
 // header-agents S7 (RM-a-100 stage 1): every project row reads n/max with one cell per slot - max = the project's own max (ceiling), else
 // the machine cap; with neither the bare count. Also at 0 (0/8). The max tag only at the max; the aria words and the tooltips the same numbers.
 test('n/max on every row: 0 workers reads 0/max; no project max = the machine cap; no cap at all = the bare count; one cell per slot', () => {
-  const cellsOf = s => [(s.match(/<i( class="use")?><\/i>/g) || []).length, (s.match(/<i class="use"><\/i>/g) || []).length];
+  const cellsOf = s => [(s.match(/<i(?: class="use [a-z]+")?><\/i>/g) || []).length, (s.match(/<i class="use [a-z]+"><\/i>/g) || []).length];
   const h = hc([row('prism'), row('kestrel', { workers: 1, ceiling: 3 }), row('sappers', { workers: 3 })]), order = ['prism', 'kestrel', 'sappers'];
   // the closed box's picked row
   const zero = rowOf(workersBox(h, { project: 'prism', order }));
@@ -219,7 +220,8 @@ test('S8 one other home: the sign, its line - n/max of its busiest project, the 
   assert.match(s, /^<div class="wsync one" role="group" aria-label="Synced sessions, 1 other home: laptop: 1 running, 1 queued; kestrel 0\/4; norn 1\/2: code-use S7, ui-pass S2 \(queued\); as of 4m ago" title="Synced sessions\nlaptop: 1 running/);
   assert.match(text(s.match(/<div class="wsign">[\s\S]*?<\/div>/)[0]), /^⇄ Synced sessions 1$/);
   assert.deepEqual(lines(html), [['b', 'laptop 1/2 norn code-use S7 4m']]);
-  assert.equal((s.match(/<i( class="use")?><\/i>/g) || []).length, 2, 'one cell per slot of its max');
+  assert.equal((s.match(/<i(?: class="use [a-z]+")?><\/i>/g) || []).length, 2, 'one cell per slot of its max');
+  assert.equal((s.match(/<i class="use claude"><\/i>/g) || []).length, 1, 'its one worker in the Claude colour');
   assert.ok(html.indexOf('class="wsync') > html.indexOf('id="wk-row"'), 'beside the rows, after the combobox');
   assert.match(text(html.match(/<div class="wktot"[\s\S]*?<\/div>/)[0]), /^desk /, 'the left top row: this home\'s own name under the legend Workers');
   assert.match(text(workersBox(hc(THREE, { homes: [B1], me: { home: 'a', name: null } }), { project: 'prism', order: ORDER }).match(/<div class="wktot"[\s\S]*?<\/div>/)[0]), /^Home a /);
