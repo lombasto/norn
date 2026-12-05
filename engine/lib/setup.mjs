@@ -529,56 +529,7 @@ export function schedChoice({ old, meta, adapter, io = schedIo, node, home }) {
   return { name, notes };
 }
 
-export function setup({ force = false, nonInteractive = false, projects = [], askProjects = true, noScheduler = false, profile, cost, notify, ntfyServer: server, noTestPing = false, ask, env = process.env, out, err }) {
-  const meta = metaRoot(env), home = os.homedir();
-  const prof = choose({ profile, cost }), chosen = profile !== undefined || cost !== undefined;   // F-6: refused before anything is written
-  const d = discover({ env, home });
-  out(`node: ${d.node.exe} (${d.node.version})`);
-  out(`git: ${d.git ? d.git.exe : 'NOT FOUND'}`);
-  out(`claude: ${d.claude ? `${d.claude.exe} (${d.claude.version ?? 'version unknown'}), config ${d.claude.config_dir}` : 'NOT FOUND'}`);
-  out(`codex: ${d.codex ? d.codex.exe : 'not found (optional, disabled)'}`);
-  out(`agy: ${d.agy ? `${d.agy.exe} (${d.agy.version ?? 'version unknown'})` : 'not found (optional, disabled)'}`);
-  if (d.problems.length) { for (const x of d.problems) { err('error: ' + x.msg); err('  ' + hint(x.tool)); } err('setup: nothing written'); return 1; }
-  // Norn's Rust parts (rustbin.mjs): norn-hook (every claude run's hooks) and norn-code (the code graph), each built here with --locked
-  // when missing or stale; no build = no setup
-  for (const p of Object.keys(RUST_PARTS)) {
-    const b = ensurePart(p, { err });
-    if (!b.ok) { err('error: ' + b.why); err('setup: nothing written'); return 1; }
-    out(`${RUST_PARTS[p].bin}: ${fwd(binOf(p))}${b.built ? ' (built)' : ''}`);
-  }
-
-  // issue #104: the stored file as it is, valid or not (a key the schema does not know must not reset projects, dash, notify)
-  let old = null; try { if (exists(machineFile(meta))) old = JSON.parse(fs.readFileSync(machineFile(meta), 'utf8').replace(/^\uFEFF/, '')); } catch { /* unreadable: the write below refuses */ }
-  // META-NOTIFY-SETUP R1: decided before anything is written (a bad --notify writes nothing); no flag keeps an existing block as is
-  const interactive = !nonInteractive && (!!process.stdin.isTTY || env.META_INTERACTIVE === '1');
-  const nr = notifyChoice({ old: old?.notify, choice: notify, server, interactive, ask, out });
-  // OOTB F-4: the task name of THIS install (a recorded name stays unless another install owns its task); --no-scheduler asks no OS
-  let sc = { name: liveName(old?.scheduler?.name, meta), notes: [] };
-  if (!noScheduler) {
-    try { sc = schedChoice({ old: old?.scheduler, meta, adapter: schedAdapter(d.scheduler.kind), node: d.node.exe, home: fwd(home) }); }
-    catch (e) { sc.notes.push(`scheduler: ${e.message}`); }
-  }
-  const m = {
-    schema: 1, home: fwd(home), claude: d.claude, git: d.git, codex: d.codex, ...(d.agy ? { agy: d.agy } : {}), node: d.node.exe,
-    scheduler: { ...d.scheduler, name: sc.name, interval_min: old?.scheduler?.interval_min ?? (chosen ? prof.scheduler.interval_min : d.scheduler.interval_min) },
-    dash: old?.dash ?? { port: 8737, bind: '127.0.0.1' }, projects_home: old?.projects_home ?? '${home}/.norn/projects', projects: old?.projects ?? [],
-    ...(nr.block ? { notify: nr.block } : {}),   // H4: the owner's opt-in backend survives a re-setup (nr.kept)
-  };
-  const errs = validate(MACHINE_SCHEMA, m);
-  if (errs.length) throw new ConfigError('machine.json: ' + errs.join('; '));
-  // issue #104: setup writes only the keys of m; every other key (ledger, usage, fed, unknown) is kept by updateMachine, and so is an unknown
-  // key nested in a block setup owns (discovered values win). Dropped on purpose: codex when not found (null), notify when turned off / not
-  // now (nr.block undefined), and a notify block replaced whole (an old topic never leaks into a new backend).
-  const nested = (o, n) => (o && n && typeof o === 'object' && typeof n === 'object' && !Array.isArray(n) ? { ...o, ...n } : n);
-  const own = raw => ({ ...m, ...Object.fromEntries(['claude', 'git', 'codex', 'agy', 'scheduler', 'dash'].map(k => [k, nested(raw[k], m[k])])), notify: nr.block });
-  // META-ONBOARD S1: the write is verified by reading it back from the path reported; anything else is a loud failure, never a 0
-  const mf = machineFile(meta);
-  try { const w = updateMachine(mf, own); if (JSON.stringify(JSON.parse(fs.readFileSync(mf, 'utf8'))) !== JSON.stringify(w)) throw new Error('read back differs'); }
-  catch (e) { err(`error: could not write ${fwd(mf)}: ${e.code || e.message}`); err('setup: machine.json not written'); return 1; }
-  out(`wrote ${fwd(mf)}`);
-  notifyFinish(nr, { meta, env, interactive, ask, out, noPing: noTestPing });
-  // META-OOTB F-3 / F-6: caps before the scheduler - a machine with no budget gets the profile's caps (default try-it); an existing
-  // budget.json is touched only when the human names --profile / --cost (the profile keys merged in, a .pre-profile backup kept)
+function applyBudgetProfile(meta, prof, cost, chosen, out) {
   const bf = path.join(meta, 'local', 'budget.json'), { cur, next } = profileCaps(meta, prof, cost), named = `profile ${prof.name}, cost ${cost ?? 'balanced'}`;
   let applied = true;
   if (!exists(bf)) {
@@ -597,8 +548,10 @@ export function setup({ force = false, nonInteractive = false, projects = [], as
   }
   if (applied) out(prof.scheduler.on ? `profile ${prof.name}: check-ins every ${prof.scheduler.interval_min} min - install the scheduler with: norn sched install`
     : `profile ${prof.name}: no scheduled check-ins - run \`norn tick\` by hand (norn sched install later runs them unattended)`);
+}
 
-  if (!nonInteractive && askProjects && process.stdin.isTTY) {   // META-ADOPT A5: init adds its repo itself
+function registerProjects(m, projects, { nonInteractive, askProjects, meta, env, out, err }) {
+  if (!nonInteractive && askProjects && process.stdin.isTTY) {
     for (;;) { out('project.json to add (blank = done):'); const l = readLineSync(); if (!l || !l.trim()) break; projects.push(l.trim()); }
   }
   let rc = 0;
@@ -606,13 +559,55 @@ export function setup({ force = false, nonInteractive = false, projects = [], as
   for (const f of projects) {
     try { if (projectAdd(f, { env, out, err })) rc = 1; added.add(key(f)); } catch (e) { err('error: ' + e.message); rc = Math.max(rc, e.code || 1); }
   }
-  // re-install the projects registered before (idempotent; picks up changed sources)
   for (const pr of m.projects) {
     const f = expandNorn(pr.config, meta);
     if (added.has(key(f))) continue;
     try { if (installProject(loadProject(f, { home: m.home, meta }), m, { meta, out }).map(x => err('error: ' + x)).length) rc = 1; }
     catch (e) { err(`error: ${pr.name}: ${e.message}`); rc = 1; }
   }
+  return rc;
+}
+
+export function setup({ force = false, nonInteractive = false, projects = [], askProjects = true, noScheduler = false, profile, cost, notify, ntfyServer: server, noTestPing = false, ask, env = process.env, out, err }) {
+  const meta = metaRoot(env), home = os.homedir();
+  const prof = choose({ profile, cost }), chosen = profile !== undefined || cost !== undefined;
+  const d = discover({ env, home });
+  out(`node: ${d.node.exe} (${d.node.version})`);
+  out(`git: ${d.git ? d.git.exe : 'NOT FOUND'}`);
+  out(`claude: ${d.claude ? `${d.claude.exe} (${d.claude.version ?? 'version unknown'}), config ${d.claude.config_dir}` : 'NOT FOUND'}`);
+  out(`codex: ${d.codex ? d.codex.exe : 'not found (optional, disabled)'}`);
+  out(`agy: ${d.agy ? `${d.agy.exe} (${d.agy.version ?? 'version unknown'})` : 'not found (optional, disabled)'}`);
+  if (d.problems.length) { for (const x of d.problems) { err('error: ' + x.msg); err('  ' + hint(x.tool)); } err('setup: nothing written'); return 1; }
+  for (const p of Object.keys(RUST_PARTS)) {
+    const b = ensurePart(p, { err });
+    if (!b.ok) { err('error: ' + b.why); err('setup: nothing written'); return 1; }
+    out(`${RUST_PARTS[p].bin}: ${fwd(binOf(p))}${b.built ? ' (built)' : ''}`);
+  }
+  let old = null; try { if (exists(machineFile(meta))) old = JSON.parse(fs.readFileSync(machineFile(meta), 'utf8').replace(/^\uFEFF/, '')); } catch { /* unreadable: the write below refuses */ }
+  const interactive = !nonInteractive && (!!process.stdin.isTTY || env.META_INTERACTIVE === '1');
+  const nr = notifyChoice({ old: old?.notify, choice: notify, server, interactive, ask, out });
+  let sc = { name: liveName(old?.scheduler?.name, meta), notes: [] };
+  if (!noScheduler) {
+    try { sc = schedChoice({ old: old?.scheduler, meta, adapter: schedAdapter(d.scheduler.kind), node: d.node.exe, home: fwd(home) }); }
+    catch (e) { sc.notes.push(`scheduler: ${e.message}`); }
+  }
+  const m = {
+    schema: 1, home: fwd(home), claude: d.claude, git: d.git, codex: d.codex, ...(d.agy ? { agy: d.agy } : {}), node: d.node.exe,
+    scheduler: { ...d.scheduler, name: sc.name, interval_min: old?.scheduler?.interval_min ?? (chosen ? prof.scheduler.interval_min : d.scheduler.interval_min) },
+    dash: old?.dash ?? { port: 8737, bind: '127.0.0.1' }, projects_home: old?.projects_home ?? '${home}/.norn/projects', projects: old?.projects ?? [],
+    ...(nr.block ? { notify: nr.block } : {}),
+  };
+  const errs = validate(MACHINE_SCHEMA, m);
+  if (errs.length) throw new ConfigError('machine.json: ' + errs.join('; '));
+  const nested = (o, n) => (o && n && typeof o === 'object' && typeof n === 'object' && !Array.isArray(n) ? { ...o, ...n } : n);
+  const own = raw => ({ ...m, ...Object.fromEntries(['claude', 'git', 'codex', 'agy', 'scheduler', 'dash'].map(k => [k, nested(raw[k], m[k])])), notify: nr.block });
+  const mf = machineFile(meta);
+  try { const w = updateMachine(mf, own); if (JSON.stringify(JSON.parse(fs.readFileSync(mf, 'utf8'))) !== JSON.stringify(w)) throw new Error('read back differs'); }
+  catch (e) { err(`error: could not write ${fwd(mf)}: ${e.code || e.message}`); err('setup: machine.json not written'); return 1; }
+  out(`wrote ${fwd(mf)}`);
+  notifyFinish(nr, { meta, env, interactive, ask, out, noPing: noTestPing });
+  applyBudgetProfile(meta, prof, cost, chosen, out);
+  const rc = registerProjects(m, projects, { nonInteractive, askProjects, meta, env, out, err });
   installShim({ home, env, force, out });
   for (const n of sc.notes) out('note: ' + n);
   out(noScheduler ? 'scheduler: skipped (--no-scheduler)' : `scheduler: ${m.scheduler.kind} '${m.scheduler.name}' every ${m.scheduler.interval_min} min - install it with: norn sched install`);
@@ -628,13 +623,29 @@ export function windowedSchedLines({ machine, meta, io = schedIo }) {
   return a.windowed(o, io) ? [`scheduler: task '${sc.name}' still starts the tick through powershell.exe, which opens an empty Terminal window each tick - run: norn sched install`] : [];
 }
 
-export function doctor({ env = process.env, out }) {
-  const meta = metaRoot(env), problems = [];
-  const bad = s => { problems.push(s); out('PROBLEM ' + s); };
-  if (!exists(machineFile(meta))) { out('no machine.json: run norn setup'); return 1; }
-  let m;
-  try { m = loadMachine(machineFile(meta), { meta }); } catch (e) { bad(e.message); out(`doctor: ${problems.length} problem(s)`); return 1; }
-  // META-ONBOARD S2: a missing required tool = PROBLEM + this OS's install line; a missing optional one = a note (never a non-zero exit)
+function doctorCliVersion(name, exe, out, bad) {
+  if (!exe || !exists(exe)) return;
+  try {
+    const sp = resolveShim(exe, ['--version']), r = spawnSync(sp.exe, sp.args, { encoding: 'utf8', timeout: 30000, windowsHide: true });
+    const cmd = [sp.exe, ...sp.args.slice(0, -1)].map(fwd).join(' ');
+    if (r.status === 0) out(`ok ${name} command ${cmd} (${(r.stdout || '').trim().split(/\r?\n/)[0]})`);
+    else bad(`${name}: ${cmd} --version failed (exit ${r.status}${r.error ? ' ' + r.error.message : ''})`);
+  } catch (e) { bad(`${name}: ${e.message}`); }
+}
+
+function doctorClaudeAuth(exe, env, out, bad) {
+  if (!exe || !exists(exe)) return;
+  let a = null, why = null;
+  try {
+    const sp = resolveShim(exe, ['auth', 'status', '--json']), r = spawnSync(sp.exe, sp.args, { encoding: 'utf8', timeout: 20000, windowsHide: true, env });
+    try { a = JSON.parse(r.stdout || ''); } catch { why = r.error ? r.error.code || r.error.message : `exit ${r.status}, no status answer`; }
+  } catch (e) { why = e.message; }
+  if (a?.loggedIn === true) out(`ok claude auth: logged in (${String(a.authMethod || 'unknown method').replace(/[^\w .-]/g, '')})`);
+  else if (a?.loggedIn === false) bad('claude: not logged in - run: claude auth login');
+  else out(`note claude auth: not checked (${why || 'no status answer'})`);
+}
+
+function doctorTools(m, meta, env, out, bad) {
   if (!nodeOk(process.versions.node)) { bad(`node ${process.versions.node} < 22 (required)`); out('  ' + hint('node')); }
   for (const [k, exe] of [['node', m.node], ['git', m.git?.exe], ['claude', m.claude.exe], ['codex', m.codex?.exe], ['agy', m.agy?.exe]]) {
     if (!exe) continue;
@@ -642,100 +653,64 @@ export function doctor({ env = process.env, out }) {
   }
   if (!m.codex?.exe) out(`note codex not found (optional) - ${hint('codex')}`);
   if (!m.agy?.exe) out(`note agy not found (optional) - ${hint('agy')}`);
-  for (const p of Object.keys(RUST_PARTS)) {   // every claude run's hooks and the code graph are these binaries
+  for (const p of Object.keys(RUST_PARTS)) {
     const pp = partProblem(p);
     if (pp) { bad(pp); out(`  build: ${buildOf(p)} (norn setup does it)`); } else out(`ok ${RUST_PARTS[p].bin} ${fwd(binOf(p))}`);
   }
   if (!which('gh', { env })) out(`note gh not found (optional) - ${hint('gh')}`);
-  // META-NOTIFY-SETUP R1: notifications off = a hint, never a problem; on = the backend (+ the ntfy server; the topic is never shown)
   const nb = m.notify;
   if (!nb || nb.backend === 'none') out('note ' + NOTIFY_OFF);
   else if (nb.backend === 'ntfy') {
     let srv = null; try { srv = ntfyServer(nb.server).replace(/\/$/, ''); } catch (e) { bad(`notify: ${e.message}`); }
     if (srv) { if (nb.topic) out(`ok notifications: ntfy (${srv}, topic set)`); else bad('notify: ntfy needs a topic (norn setup --notify ntfy makes one)'); }
   } else out(`ok notifications: ${nb.backend}`);
-  // META-CONTROLLER C6: remote access off = a note; on = what answers (trust, hosts, logins, paired devices) + tailscale found (never serve)
   for (const [k, t] of remoteDoctor({ machine: m, meta, env })) { if (k === 'PROBLEM') bad(t); else out(`${k} ${t}`); }
-  // the command the supervisor really spawns for Codex (npm .cmd shim -> node + JS entry, S10) + a --version through it
-  if (m.codex?.exe && exists(m.codex.exe)) {
-    try {
-      const sp = resolveShim(m.codex.exe, ['--version']);
-      const r = spawnSync(sp.exe, sp.args, { encoding: 'utf8', timeout: 30000, windowsHide: true });
-      const cmd = [sp.exe, ...sp.args.slice(0, -1)].map(fwd).join(' ');
-      if (r.status === 0) out(`ok codex command ${cmd} (${(r.stdout || '').trim().split(/\r?\n/)[0]})`);
-      else bad(`codex: ${cmd} --version failed (exit ${r.status}${r.error ? ' ' + r.error.message : ''})`);
-    } catch (e) { bad(`codex: ${e.message}`); }
-  }
-  if (m.agy?.exe && exists(m.agy.exe)) {
-    try {
-      const sp = resolveShim(m.agy.exe, ['--version']);
-      const r = spawnSync(sp.exe, sp.args, { encoding: 'utf8', timeout: 30000, windowsHide: true });
-      const cmd = [sp.exe, ...sp.args.slice(0, -1)].map(fwd).join(' ');
-      if (r.status === 0) out(`ok agy command ${cmd} (${(r.stdout || '').trim().split(/\r?\n/)[0]})`);
-      else bad(`agy: ${cmd} --version failed (exit ${r.status}${r.error ? ' ' + r.error.message : ''})`);
-    } catch (e) { bad(`agy: ${e.message}`); }
-  }
-  // OOTB F-14: one cheap auth probe of the found claude (`claude auth status --json`, local, no turn): logged in or not + the method
-  // only - never the account fields; no answer (an old claude, offline, a hang) = a note, never a problem
-  if (m.claude?.exe && exists(m.claude.exe)) {
-    let a = null, why = null;
-    try {
-      const sp = resolveShim(m.claude.exe, ['auth', 'status', '--json']);
-      const r = spawnSync(sp.exe, sp.args, { encoding: 'utf8', timeout: 20000, windowsHide: true, env });
-      try { a = JSON.parse(r.stdout || ''); } catch { why = r.error ? r.error.code || r.error.message : `exit ${r.status}, no status answer`; }
-    } catch (e) { why = e.message; }
-    if (a?.loggedIn === true) out(`ok claude auth: logged in (${String(a.authMethod || 'unknown method').replace(/[^\w .-]/g, '')})`);
-    else if (a?.loggedIn === false) bad('claude: not logged in - run: claude auth login');
-    else out(`note claude auth: not checked (${why || 'no status answer'})`);
-  }
-  const states = [];
-  for (const pr of m.projects) {
-    let p;
-    try { p = loadProject(pr.config, { home: m.home, meta }); } catch (e) { bad(`${pr.name}: ${e.message}`); continue; }
-    if (p.state) states.push(p.state);
-    const need = [['root', p.root], ...(p.rules_read_whole || []).map(r => ['rules_read_whole', r]), ['checkin_extra', p.checkin_extra],
-      ['install.agents', p.install?.agents], ['install.skills', p.install?.skills]].filter(([, v]) => v);
-    let okp = true;
-    for (const [k, v] of need) if (!exists(v)) { bad(`${p.name}: ${k} ${v} does not exist`); okp = false; }
-    if (okp) out(`ok project ${p.name} (${pr.config})`);
-    // configured typed executors: a cli entry's exe (from the data); an API entry's endpoint, model and whether its key env var
-    // is set (never its value)
-    for (const [n, x] of Object.entries(providersOf(p))) {
-      if (isCli(x)) {
-        const line = `${p.name}: executor ${n} (cli ${x.exe} model ${x.model}${x.enabled === false ? ', disabled' : ''})`;
-        if (x.enabled !== false && !exists(x.exe)) bad(`${line}: exe does not exist`); else out('ok ' + line);
-        continue;
-      }
-      const line = `${p.name}: executor ${n} (${x.type} ${x.base_url} model ${x.model}${x.enabled === false ? ', disabled' : ''}) key env ${x.api_key_env} ${keySet(x, env) ? 'set' : 'NOT set'}`;
-      if (x.enabled !== false && !keySet(x, env)) bad(line); else out('ok ' + line);
+  doctorCliVersion('codex', m.codex?.exe, out, bad);
+  doctorCliVersion('agy', m.agy?.exe, out, bad);
+  doctorClaudeAuth(m.claude?.exe, env, out, bad);
+}
+
+function doctorProject(pr, m, meta, env, out, bad) {
+  let p;
+  try { p = loadProject(pr.config, { home: m.home, meta }); } catch (e) { bad(`${pr.name}: ${e.message}`); return null; }
+  const need = [['root', p.root], ...(p.rules_read_whole || []).map(r => ['rules_read_whole', r]), ['checkin_extra', p.checkin_extra],
+    ['install.agents', p.install?.agents], ['install.skills', p.install?.skills]].filter(([, v]) => v);
+  let okp = true;
+  for (const [k, v] of need) if (!exists(v)) { bad(`${p.name}: ${k} ${v} does not exist`); okp = false; }
+  if (okp) out(`ok project ${p.name} (${pr.config})`);
+  for (const [n, x] of Object.entries(providersOf(p))) {
+    if (isCli(x)) {
+      const line = `${p.name}: executor ${n} (cli ${x.exe} model ${x.model}${x.enabled === false ? ', disabled' : ''})`;
+      if (x.enabled !== false && !exists(x.exe)) bad(`${line}: exe does not exist`); else out('ok ' + line);
+      continue;
     }
-    // META-STANDING-CONTEXT R1 + S1: what a lean launch profile drops that a role's agent files / rules / briefs name, and what it drops
-    // that the role's runs called (called but dropped, from the transcripts) - a warning: opt-in
-    for (const l of profileDoctorLines(p, { home: m.home, claudeDir: m.claude?.config_dir, projectsDir: m.claude?.projects_dir })) out('warn launch profile: ' + l);
-    for (const l of checkinDoctorLines(p)) out(`${l.level} ${l.text}`);   // META-CHECKIN-DIET R1
-    // context-breakdown S7 (PLAN 5): one line per flagged role, from the Context view the dashboard keeps (no view: none; never a scan here)
-    let cv = null; try { cv = JSON.parse(fs.readFileSync(insViewFile(p.state), 'utf8')).v?.measured; } catch { /* no view kept yet */ }
-    for (const l of flagLines(cv?.flags)) out(`warn context: ${p.name}: ${l} (Context tab; norn context use)`);
+    const line = `${p.name}: executor ${n} (${x.type} ${x.base_url} model ${x.model}${x.enabled === false ? ', disabled' : ''}) key env ${x.api_key_env} ${keySet(x, env) ? 'set' : 'NOT set'}`;
+    if (x.enabled !== false && !keySet(x, env)) bad(line); else out('ok ' + line);
   }
-  // NORN-WATCH S5: what ended runs left running (a warning, not a problem: it names them, the owner / Norn stops them)
-  const procs = listProcs();
-  const facts = states.length ? runFacts(states) : { live: new Set(), ended: [] };
+  for (const l of profileDoctorLines(p, { home: m.home, claudeDir: m.claude?.config_dir, projectsDir: m.claude?.projects_dir })) out('warn launch profile: ' + l);
+  for (const l of checkinDoctorLines(p)) out(`${l.level} ${l.text}`);
+  let cv = null; try { cv = JSON.parse(fs.readFileSync(insViewFile(p.state), 'utf8')).v?.measured; } catch { /* no view kept yet */ }
+  for (const l of flagLines(cv?.flags)) out(`warn context: ${p.name}: ${l} (Context tab; norn context use)`);
+  return p.state || null;
+}
+
+function doctorRuntime(m, meta, states, out, bad) {
+  const procs = listProcs(), facts = states.length ? runFacts(states) : { live: new Set(), ended: [] };
   if (states.length) for (const s of strays(procs, facts)) out('warn ' + strayLine(s));
-  const loops = orphanLoops(procs, facts), looping = new Set(loops.map(l => l.pid));   // orphan-loops S1: norn-calling shell loops left behind
+  const loops = orphanLoops(procs, facts), looping = new Set(loops.map(l => l.pid));
   for (const l of loops) out('warn ' + orphanLoopLine(l));
-  for (const d of derelicts(procs, facts)) if (!looping.has(d.pid)) out('warn ' + derelictLine(d));   // proc-hygiene (5): watchers, git, scans, hooks left behind
+  for (const d of derelicts(procs, facts)) if (!looping.has(d.pid)) out('warn ' + derelictLine(d));
   if (m.scheduler?.name) for (const l of windowedSchedLines({ machine: m, meta })) out('warn ' + l);
-  // META-AUTH-VENDOR: an open auth episode (per state home): a login one is a problem (log in), a vendor one a note (no login needed)
   for (const s of [...new Map(states.map(x => [path.dirname(path.resolve(x)), x])).values()])
     for (const l of authDoctorLines(s)) (l.level === 'bad' ? bad : x => out(`note ${x}`))(l.text);
-  // settings-models S4: the live model lists, refreshed now per state home (no prompt, no plan usage); a failed source is a note, never a problem
   for (const h of [...new Set(states.map(x => path.dirname(path.resolve(x))))]) {
     try { for (const l of sourceLines(refreshCatalogue(h, { machine: m }))) out(`${/refresh failed/.test(l) ? 'note' : 'ok'} ${l}`); } catch (e) { out(`note models refresh: ${e.message}`); }
   }
-  // META-LIMIT-GATE: an executor family out of quota (a note: it opens by itself at the reset; norn run refuses it until then)
   for (const s of states) for (const l of limitLines(s)) out(`note ${path.basename(path.resolve(s))}: ${l}`);
-  // META-DASH-LIVE: the live dashboard on its configured port / not running / another port + stray `norn dash` processes
   for (const r of dashRows({ rec: readDash(meta), port: m.dash?.port ?? 8737, procs })) out(r);
+}
+
+function doctorManifest(meta, bad) {
   for (const e of readManifest(meta).entries) {
     const src = expandNorn(e.source, meta);
     if (!exists(e.target)) { bad(`${e.target}: missing (installed from ${e.source}; run norn project add)`); continue; }
@@ -743,6 +718,18 @@ export function doctor({ env = process.env, out }) {
     if (!exists(src)) bad(`${e.target}: source ${e.source} is gone`);
     else if (sha(src) !== (e.source_sha256 ?? e.sha256)) bad(`${e.target}: stale (source changed since install; run norn project add)`);
   }
+}
+
+export function doctor({ env = process.env, out }) {
+  const meta = metaRoot(env), problems = [];
+  const bad = s => { problems.push(s); out('PROBLEM ' + s); };
+  if (!exists(machineFile(meta))) { out('no machine.json: run norn setup'); return 1; }
+  let m;
+  try { m = loadMachine(machineFile(meta), { meta }); } catch (e) { bad(e.message); out(`doctor: ${problems.length} problem(s)`); return 1; }
+  doctorTools(m, meta, env, out, bad);
+  const states = m.projects.map(pr => doctorProject(pr, m, meta, env, out, bad)).filter(Boolean);
+  doctorRuntime(m, meta, states, out, bad);
+  doctorManifest(meta, bad);
   out(problems.length ? `doctor: ${problems.length} problem(s)` : 'doctor: ok');
   return problems.length ? 1 : 0;
 }

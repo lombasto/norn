@@ -51,27 +51,18 @@ export function which(name, { platform = process.platform, env = process.env, fs
 
 const SCHED = { win32: 'windows-task', darwin: 'launchd', linux: 'systemd' };
 
-export function discover({ platform = process.platform, env = process.env, home, fs: vfs = realFs, execPath = process.execPath,
-  nodeVersion = process.versions.node, probe = probeVersion } = {}) {
-  const p = P(platform), W = win(platform), exe = n => (W ? n + '.exe' : n);
-  const ctx = { platform, env, fs: vfs };
-  const problems = [];
-  if (Number(nodeVersion.split('.')[0]) < 22) problems.push({ tool: 'node', msg: `node ${nodeVersion} < 22 (required)` });
-
-  const gitExe = which('git', ctx);
-  if (!gitExe) problems.push({ tool: 'git', msg: 'git not found (required: PATH)' });
-
+function discoverClaude(p, W, env, home, ctx, vfs, probe, problems) {
   const npmPrefix = env.NPM_CONFIG_PREFIX || env.npm_config_prefix;
   const npmBins = W ? [npmPrefix || (env.APPDATA && p.join(env.APPDATA, 'npm'))].filter(Boolean).flatMap(d => [p.join(d, 'claude.cmd'), p.join(d, 'claude.exe')])
     : (npmPrefix ? [npmPrefix] : ['/usr/local', p.join(home, '.npm-global')]).map(d => p.join(d, 'bin', 'claude'));
-  const claudeExe = which('claude', ctx) || first([p.join(home, '.local', 'bin', exe('claude')), ...npmBins], vfs);
+  const claudeExe = which('claude', ctx) || first([p.join(home, '.local', 'bin', W ? 'claude.exe' : 'claude'), ...npmBins], vfs);
   const configDir = fwd(env.CLAUDE_CONFIG_DIR || p.join(home, '.claude'));
-  let claude = null;
-  if (claudeExe) {
-    const v = probe(claudeExe);
-    claude = { exe: claudeExe, version: v?.match(/\d+\.\d+\.\d+/)?.[0] ?? null, config_dir: configDir, projects_dir: configDir + '/projects' };
-  } else problems.push({ tool: 'claude', msg: 'claude not found (required: PATH, ~/.local/bin, npm global prefix)' });
+  if (!claudeExe) { problems.push({ tool: 'claude', msg: 'claude not found (required: PATH, ~/.local/bin, npm global prefix)' }); return null; }
+  const v = probe(claudeExe);
+  return { exe: claudeExe, version: v?.match(/\d+\.\d+\.\d+/)?.[0] ?? null, config_dir: configDir, projects_dir: configDir + '/projects' };
+}
 
+function discoverCodex(p, W, env, ctx, vfs) {
   let codexExe = which('codex', ctx);
   if (!codexExe && W && env.LOCALAPPDATA) {
     const bin = p.join(env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin');
@@ -79,21 +70,30 @@ export function discover({ platform = process.platform, env = process.env, home,
       .sort((a, b) => vfs.mtimeMs(b) - vfs.mtimeMs(a) || b.localeCompare(a)); // newest install first
     codexExe = c[0] ? fwd(c[0]) : null;
   }
+  return codexExe && { exe: codexExe, optional: true };
+}
 
-  const agyFallbacks = W
+function discoverAgy(p, W, env, home, ctx, vfs, probe) {
+  const cands = W
     ? [env.LOCALAPPDATA && p.join(env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe'), p.join(home, '.local', 'bin', 'agy.exe')].filter(Boolean)
     : [p.join(home, '.local', 'bin', 'agy')];
-  const agyExe = which('agy', ctx) || first(agyFallbacks, vfs);
-  let agy = null;
-  if (agyExe) {
-    const v = probe(agyExe);
-    agy = { exe: agyExe, version: v?.match(/\d+\.\d+\.\d+/)?.[0] ?? null, config_dir: fwd(p.join(home, '.gemini', 'antigravity-cli')), optional: true };
-  }
+  const agyExe = which('agy', ctx) || first(cands, vfs);
+  if (!agyExe) return null;
+  const v = probe(agyExe);
+  return { exe: agyExe, version: v?.match(/\d+\.\d+\.\d+/)?.[0] ?? null, config_dir: fwd(p.join(home, '.gemini', 'antigravity-cli')), optional: true };
+}
 
+export function discover({ platform = process.platform, env = process.env, home, fs: vfs = realFs, execPath = process.execPath,
+  nodeVersion = process.versions.node, probe = probeVersion } = {}) {
+  const p = P(platform), W = win(platform), ctx = { platform, env, fs: vfs }, problems = [];
+  if (Number(nodeVersion.split('.')[0]) < 22) problems.push({ tool: 'node', msg: `node ${nodeVersion} < 22 (required)` });
+  const gitExe = which('git', ctx);
+  if (!gitExe) problems.push({ tool: 'git', msg: 'git not found (required: PATH)' });
+  const claude = discoverClaude(p, W, env, home, ctx, vfs, probe, problems);
+  const codex = discoverCodex(p, W, env, ctx, vfs);
+  const agy = discoverAgy(p, W, env, home, ctx, vfs, probe);
   return {
-    node: { exe: fwd(execPath), version: nodeVersion }, git: gitExe && { exe: gitExe }, claude,
-    codex: codexExe && { exe: codexExe, optional: true },
-    agy,
+    node: { exe: fwd(execPath), version: nodeVersion }, git: gitExe && { exe: gitExe }, claude, codex, agy,
     scheduler: { kind: SCHED[platform] || 'cron', name: 'norn-tick', interval_min: 15 }, problems,
   };
 }

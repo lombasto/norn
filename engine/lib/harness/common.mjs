@@ -56,6 +56,7 @@ export const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch 
 /** One JSON line -> its object, else null (blank, malformed, a scalar). */
 export const jsonObject = line => { try { const j = JSON.parse(line); return j && typeof j === 'object' ? j : null; } catch { return null; } };
 export const EMPTY = () => ({ session_id: null, model: null, is_error: null, usage: null, cost_usd: null });
+export const plainText = raw => String(raw ?? '');
 
 /** { exe, version } | null - the version is the first line of `<exe> --version` (null when it does not answer in 15 s). */
 export function detectExe(exe) {

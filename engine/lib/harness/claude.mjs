@@ -273,8 +273,12 @@ export const instructions = { family: 'claude', label: 'Claude Code', repo: ['CL
   user: ['${claude_config}/CLAUDE.md'], imports: true, agents: '.claude/agents', skills: '.claude/skills',
   verified: { version: '2.1.314', date: '2026-11-14', source: 'code.claude.com/docs memory (META-PRACTICE-P1 check 23: re-check on a CLI update)' } };
 
+export const finalText = raw => { try { const j = JSON.parse(raw); return j && typeof j === 'object' ? String(j.result ?? '') : null; } catch { return null; } };
+const mcpInstall = ({ name, scope, setup, command: cmd, args }) => [['claude', 'mcp', 'add', '--scope', scope || (setup ? 'user' : 'local'), name, '--', cmd, ...args]];
+
 export default {
-  family: 'claude', caps, instructions, mailHook: true, command, profileArgs, profileSettings, probe, models, parseModels, parse, endData, feed, chatCommand, chatEvents,
+  family: 'claude', vendor: 'Anthropic', finalExt: '.json', needsSessionId: true, hasCtxMarks: true,
+  caps, instructions, mailHook: true, command, profileArgs, profileSettings, probe, models, parseModels, parse, finalText, endData, feed, chatCommand, chatEvents, mcpInstall,
   detect: machine => detectExe(machine?.claude?.exe),
   headless: HEADLESS_CORE + HEADLESS_HOOK_MAIL + ' Tools: Claude Code tools; Bash is Git Bash (POSIX). Never end a turn waiting for a background job (it dies with you).',
 };

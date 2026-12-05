@@ -8,6 +8,7 @@ import { PROFILES } from './mcp.mjs';
 import { which, resolveShim } from './paths.mjs';
 import { isCli } from './executors.mjs';
 import { mcpAddCommand } from './harness/cli.mjs';
+import { ADAPTERS } from './harness/index.mjs';
 
 const SERVER_NAME = 'norn';
 // META-ADOPT A4: the machine-scoped setup server sits beside a project's "norn" server, under its own name
@@ -45,11 +46,7 @@ export function installPlan(o) {
   if (setup && (o.project || o.state)) throw new Error('profile setup is machine-scoped: no --project / --state');
   if (!setup && !o.project && !o.state) throw new Error('--project <project.json> or --state <dir> is required');
   const [command, ...args] = serverArgs(o);
-  if (o.family === 'claude') {
-    const scope = o.scope || (setup ? 'user' : 'local');
-    return { family: o.family, name, commands: [['claude', 'mcp', 'add', '--scope', scope, name, '--', command, ...args]], files: [] };
-  }
-  if (o.family === 'agy') return { family: o.family, name, commands: [['agy', 'mcp', 'add', name, '--', command, ...args]], files: [] };
+  if (ADAPTERS[o.family]?.mcpInstall) return { family: o.family, name, commands: ADAPTERS[o.family].mcpInstall({ name, scope: o.scope, setup, command, args }), files: [] };
   if (cli) return { family: o.family, name, commands: [mcpAddCommand(cli, { name, scope: o.scope, command, args })], files: [] };
   if (o.family === 'codex') {
     const file = o.codexConfig || path.join(o.home, '.codex', 'config.toml');

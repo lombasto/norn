@@ -5,7 +5,7 @@
 // Output is plain text: no usage, no tool echo; the feed is the log + final text.
 // exit_after_s (optional): the run goes through the EXIT WATCH (engine/bin/exit-watch.mjs) - a CLI that finished (it wrote its
 // result: norn done) but stays alive with no output for that long has its process tree ended (grok RUN-1616 sat idle 51 min after DONE).
-import { EMPTY, detectExe, HEADLESS_CORE, HEADLESS_MAIL, logFeed } from './common.mjs';
+import { EMPTY, detectExe, HEADLESS_CORE, HEADLESS_MAIL, logFeed, plainText } from './common.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliMode } from '../executors.mjs';
@@ -56,8 +56,10 @@ export function mcpAddCommand(entry, { name, scope, command: cmd, args = [] }) {
 export const instructions = { 'gemini-cli': { family: 'gemini', label: 'Gemini CLI', repo: ['GEMINI.md'], user: ['${home}/.gemini/GEMINI.md'], imports: true } };
 
 export default {
-  family: 'cli', caps, instructions, command, profileArgs: () => [], profileGap: "no lean launch flags for cli presets (each CLI has its own config): a profile is ignored (today's launch), with the role's items (tools_off, agent_types_off, skills_off, plugins, agents), claude_md_excludes and what a lane or a brief's Needs: adds", probe, feed,
+  family: 'cli', vendor: null, finalExt: '.json', needsSessionId: false, hasCtxMarks: false,
+  caps, instructions, command, profileArgs: () => [], profileGap: "no lean launch flags for cli presets (each CLI has its own config): a profile is ignored (today's launch), with the role's items (tools_off, agent_types_off, skills_off, plugins, agents), claude_md_excludes and what a lane or a brief's Needs: adds", probe, feed,
   parse: () => EMPTY(),          // plain output: no usage
+  finalText: plainText,
   endData: () => ({}),
   detect: entry => detectExe(entry?.exe),
   headless: HEADLESS_CORE + ' Use only the tools you are given.' + HEADLESS_MAIL,
