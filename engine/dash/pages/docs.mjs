@@ -18,12 +18,13 @@ function docsNumbers(s) {
   return [{ n: tk(s.every_run), label: 'tokens in every run' }, { n: int(s.rules), label: 'rules' }, { n: int(s.unchecked), label: 'rules with no guarantor', cls: s.unchecked ? 'warn' : '' },
     { n: s.broken === null || s.broken === undefined ? NOT_MEASURED : int(s.broken), label: 'rules broken in 30 days' }];
 }
+const docsWait = d => (d.pending ? `<div class="small" id="docs-pending" style="margin:0 0 6px">${chip('run', 'refreshing')} <span class="mute">the first scan of the instruction files is running: they join this list when it lands</span></div>`
+  : d.error ? `<div class="small" style="margin:0 0 6px">${chip('bad', 'scan failed')} <span class="mute">${esc(d.error)}</span></div>` : '');
+const viewCount = (d, k) => (k === 'files' ? d.files : k === 'rules' ? d.summary?.rules : undefined);
 export function docs(d, ctx) {
   const now = ctx.now ?? Date.now(), sub = DOCS_SUBS.some(([k]) => k === d.sub) ? d.sub : 'files';
-  const wait = d.pending ? `<div class="small" id="docs-pending" style="margin:0 0 6px">${chip('run', 'refreshing')} <span class="mute">the first scan of the instruction files is running: they join this list when it lands</span></div>`
-    : d.error ? `<div class="small" style="margin:0 0 6px">${chip('bad', 'scan failed')} <span class="mute">${esc(d.error)}</span></div>` : '';
   const body = sub === 'rules' ? docsRules(d, ctx.docShow) : sub === 'guarantors' ? docsGuarantors(d) : docsFiles(d, { ...ctx, now });
-  return subviewPage('docs', { title: 'Docs', lead: wait, numbers: docsNumbers(d.summary), views: DOCS_SUBS.map(([k, label]) => [k, label, k === 'files' ? d.files : k === 'rules' ? d.summary?.rules : undefined]), active: sub, body });
+  return subviewPage('docs', { title: 'Docs', lead: docsWait(d), numbers: docsNumbers(d.summary), views: DOCS_SUBS.map(([k, label]) => [k, label, viewCount(d, k)]), active: sub, body });
 }
 // Files: the tree by home - a group per home, an in-a-folder file under its folder's line (one indent level); a row shows tokens, age, its
 // rules and its findings; a note its index line's "when"

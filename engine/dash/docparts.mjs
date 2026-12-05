@@ -19,6 +19,11 @@ export function groupOf(r) {
   if (r.kind === 'skill' || r.kind === 'skill-source') return 'skills';
   return DOC_GROUPS.some(([k]) => k === r.load) ? r.load : 'on-demand';
 }
+// H3: a list row - its age (days since its last change), its rules (the ledger's homes in it); an in-a-folder file its folder, a note its
+// index line's "when", a memory topic how many index lines link it
+const ageOf = (r, now) => (r.changed ? Math.max(0, Math.floor((now - Date.parse(r.changed)) / 86400000)) : null);
+const fileRow = (r, { now, rules, linked }) => ({ key: r.id, name: r.name, note: note(r), path: r.path, tokens: r.tokens ?? null, findings: r.findings || 0, exists: !!r.exists, age_days: ageOf(r, now), rules,
+  ...(r.load === 'on-read' ? { folder: fwd(r.folder ?? '').replace(/\/$/, '') || '.' } : {}), ...(r.index?.when ? { when: r.index.when.slice(0, 120) } : {}), ...(r.kind === 'memory-topic' ? { linked: linked.get(r.id) ?? 0 } : {}) });
 const note = r => [r.where === 'home' ? 'user' : '', r.role ? `role ${r.role}` : '', (r.harness || []).length === 1 && r.harness[0] !== 'claude' ? r.harness[0] : ''].filter(Boolean).join(', ');
 
 /**
@@ -32,11 +37,7 @@ export function docsList({ v = null, docs = [], limit = SUB_CAP, now = Date.now(
   for (const f of v?.findings || []) for (const p of new Set(f.places.filter(x => x.file).map(x => fwd(x.file)))) perPath.set(p, (perPath.get(p) || 0) + 1);
   const linked = new Map((v?.memory_map?.topics || []).map(t => [t.id, t.linked]));
   const all = new Map(DOC_GROUPS.map(([k]) => [k, []])), nRules = rulesPerRow(v);
-  // H3: a row's age (days since its last change), its rules (the ledger's homes in it); an in-a-folder file its folder, a note its index line's "when"
-  const age = r => (r.changed ? Math.max(0, Math.floor((now - Date.parse(r.changed)) / 86400000)) : null);
-  for (const r of v?.rows || []) all.get(groupOf(r)).push({ key: r.id, name: r.name, note: note(r), path: r.path, tokens: r.tokens ?? null, findings: r.findings || 0, exists: !!r.exists,
-    age_days: age(r), rules: nRules.get(r.id) || 0, ...(r.load === 'on-read' ? { folder: fwd(r.folder ?? '').replace(/\/$/, '') || '.' } : {}), ...(r.index?.when ? { when: r.index.when.slice(0, 120) } : {}),
-    ...(r.kind === 'memory-topic' ? { linked: linked.get(r.id) ?? 0 } : {}) });
+  for (const r of v?.rows || []) all.get(groupOf(r)).push(fileRow(r, { now, rules: nRules.get(r.id) || 0, linked }));
   for (const d of docs) if (!scanned.has(fwd(d.path))) all.get('project').push({ key: docKey(d.i), name: d.tab, note: '', path: d.path, tokens: null, findings: perPath.get(fwd(d.path)) || 0, exists: !!d.exists, age_days: null, rules: 0 });
   const mem = all.get('memory'); mem.sort((a, b) => (a.linked === undefined ? -1 : b.linked === undefined ? 1 : 0));   // the index first
   all.get('on-read').sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));   // under their folder, one indent level (the page heads each folder once)
