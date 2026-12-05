@@ -172,7 +172,7 @@ export function deliverablesView({ stateDir, project = {}, now = Date.now(), git
     const target = d.target || (sameRepo(d.repo, cfg.repo) ? cfg.target : 'main');
     const sc = scanner.get(d.repo);
     const j = judge(it, sc, { cfg, git, refresh }), g = j.g, m = j.merge;   // DLV-MERGED-TRUTH: the one rule
-    if (g.tip) sc.tips.push(g.tip);
+    sc.tips.push(...[g.tip, tipAtDone].filter(Boolean));   // road-hang S1: the DONE tip too - its ownsWork answers stay cached
     const state = m ? (j.installed && target === 'install' ? 'installed' : 'merged') : j.unknown ? 'unknown' : 'done';
     const reverted = revertOf(it);   // road-hardening S1: merged, then reverted on main - state done (judge)
     const at_target = target === 'main' ? state === 'merged' || state === 'installed' : state === 'installed';

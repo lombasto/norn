@@ -120,13 +120,15 @@ export function scanRepo(repo, { main = 'main', remote = 'origin', cache = {}, g
     }
   };
   const isGone = tip => gone.has(tip);
-  const onBase = (tip, base) => {
-    if (!tip || !base || gone.has(tip)) return false;
-    if (allShas.includes(tip)) return mergedSet(base).on.includes(tip);
-    const k = `${tip}:${base}`;   // a tip that is no ref any more (branch deleted): one is-ancestor, cached; a failure (no exit 0 / 1) is asked again
+  // one is-ancestor of two commit ids, cached (a fact that never changes); a gone side is no ancestry; a failure (no exit 0 / 1) is asked again
+  const pair = (tip, base) => {
+    if (!tip || !base || gone.has(tip) || gone.has(base)) return false;
+    const k = `${tip}:${base}`;
     if (!(k in c.anc)) { const r = git(repo, ['merge-base', '--is-ancestor', tip, base], { status: true, allowFail: true }); if (r?.code !== 0 && r?.code !== 1) return false; c.anc[k] = r.code === 0; }
     return c.anc[k];
   };
+  // a ref's tip against a base: the batched merged set of that base; a tip that is no ref any more (branch deleted): pair
+  const onBase = (tip, base) => (tip && base && allShas.includes(tip) && !gone.has(tip) ? mergedSet(base).on.includes(tip) : pair(tip, base));
   // receipts carry short ids: resolve once (immutable), cache; exit 1 = no such commit, any other failure is no answer and asked again
   const full = id => {
     if (!id) return null;
@@ -148,8 +150,10 @@ export function scanRepo(repo, { main = 'main', remote = 'origin', cache = {}, g
   // this deliverable's when it holds that work (it IS the tip, or the tip is its ancestor: later commits), or when it was rewritten after
   // the DONE (diverged from the tip and committed after the DONE time: a hand landing rebases with edits and pushes). Any other ref is a
   // stale copy of older work - an ancestor of the tip, or a diverged commit older than the DONE (an earlier round of a reused name,
-  // squashed onto main: its patches would read the new work merged) - and the tip is the DONE tip itself
-  const ownsWork = (r, doneTip, doneMs) => r.sha === doneTip || onBase(doneTip, r.sha) || (r.date > doneMs && !onBase(r.sha, doneTip));
+  // squashed onto main: its patches would read the new work merged) - and the tip is the DONE tip itself.
+  // road-hang S1: asked as pairs (never a merged set of the ref or the DONE tip: one for-each-ref per base, re-run whenever any ref
+  // moves), kept by pruneCache while both ids are live: every road / deliverables read re-asked them, ~0.5 s of git each
+  const ownsWork = (r, doneTip, doneMs) => r.sha === doneTip || pair(doneTip, r.sha) || (r.date > doneMs && !pair(r.sha, doneTip));
   const holding = (branch, doneTip, doneMs) => [refs.get(`refs/remotes/${remote}/${branch}`), refs.get('refs/heads/' + branch)].find(r => r && ownsWork(r, doneTip, doneMs)) || null;
   const info = (branch, fallbackTip = null, doneMs = NaN) => {
     const named = refs.get(`refs/remotes/${remote}/${branch}`) || refs.get('refs/heads/' + branch) || null, ren = named ? null : renamed(branch);
@@ -233,7 +237,7 @@ export function pruneCache(c, { mainSha, keepBases = [], tips = [] }) {
   for (const k of Object.keys(c.equivMain || {})) if (!live.has(k)) delete c.equivMain[k];   // contentOnMain answers against main, per tip
   for (const k of Object.keys(c.native || {})) if (!live.has(k)) delete c.native[k];
   for (const k of Object.keys(c.hist || {})) if (!live.has(k.split(':')[0])) delete c.hist[k];   // workOnMain answers against deliverables.history lines
-  for (const k of Object.keys(c.anc || {})) if (!keep.has(k.split(':')[1])) delete c.anc[k];
+  for (const k of Object.keys(c.anc || {})) { const [t, b] = k.split(':'); if (!keep.has(b) && !(live.has(t) && live.has(b))) delete c.anc[k]; }   // road-hang S1: + ownsWork's pairs (a DONE tip and a ref)
   for (const k of Object.keys(c.equiv || {})) if (!keep.has(k.split(':')[1]) || !live.has(k.split(':')[0])) delete c.equiv[k];   // contentOnMain answers
   return c;
 }
