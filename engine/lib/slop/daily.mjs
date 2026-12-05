@@ -102,7 +102,8 @@ export function registerTexts(reg, { repo, projectDir, tip }) {
 export function followRegister({ repo, projectDir, tip, dryRun = false }) {
   const reg = loadRegister(projectDir);
   if (!reg) return { moves: [], texts: {}, reg: null };
-  const texts = registerTexts(reg, { repo, projectDir, tip }), moves = follow(reg, texts);
+  // no main tip: the repo sources hold no text, so every repo row would look moved to a project file with the same sentence
+  const texts = registerTexts(reg, { repo, projectDir, tip }), moves = tip ? follow(reg, texts) : [];
   if (!dryRun) applyFollow(projectDir, moves);
   const to = new Map(moves.map(m => [m.id, m.to]));
   return { moves, texts, reg: { ...reg, rows: reg.rows.map(w => (to.has(w.id) ? { ...w, source: to.get(w.id) } : w)) } };
