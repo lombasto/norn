@@ -73,6 +73,16 @@ test('RM-a-90: an external exit 143 resumes the run within policy.auto_resume_ma
   assert.match(res2?.data.refused ?? '', /cap 1\/1/, 'the limit holds');
 });
 
+// MAIL-a-680: a coordinator waited on its background subagent; the headless CLI stopped it 10 min after the last turn and exited 0
+test('a no-result run whose log has the CLI\'s "Background tasks still running ... stopping them" line says so in its why', async () => {
+  const d = sandbox();
+  const say = 'Background tasks still running 10m after the last turn (subagent "Measure"); stopping them. Set CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 to wait indefinitely.';
+  const e = (await d.end(d.run(`mode: no-result\nsay: ${say}\n`))).data;
+  assert.equal(e.outcome, 'no-result'); assert.match(e.why ?? '', /stopped waiting on a background subagent/); assert.deepEqual(e.cutoff, ['Measure']);
+  const plain = (await d.end(d.run('mode: no-result\n'))).data;
+  assert.equal(plain.outcome, 'no-result'); assert.equal(plain.why, undefined, 'no line, no why');
+});
+
 test('S5 end evidence: a worktree git cannot read = no dirty / branch / head fields, the end is still recorded', async () => {
   const d = sandbox();   // d.wt is a plain folder (git fails there, or finds no repo)
   const e = (await d.end(d.run('mode: done\n'))).data;
