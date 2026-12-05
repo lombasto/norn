@@ -4,6 +4,7 @@
 // no uncommitted / untracked files, every changed path inside Scope (+ the NOTES file and its shots), the brief's Tests and the
 // project's fast gate (merge.gate) run by Norn with exit code, counts and log path. The run's DONE counts only on Norn's own green
 // record (the supervisor); a fail resumes the worker once with this evidence (as the slop check does), a second fail is STOPPED.
+// work-order W7: landGate - at "norn done" the tip is merged in memory against main (fetched) and the DONE work of other lanes ahead.
 import fs from 'node:fs';
 import path from 'node:path';
 import { gitRun } from './slop/check.mjs';
@@ -18,6 +19,9 @@ import { pickGraph } from './testimpact.mjs';
 import { IMPACT_FILE, pythonOf } from './testtimes.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { ensureParts, partsOf } from './rustbin.mjs';
+import { makeGit } from './dlvgit.mjs';
+import { DEFAULTS, aheadOf, landCheck } from './deliverables.mjs';
+import { resultDir } from './result.mjs';
 
 // The paths CI's ci.yml ignores (its push paths-ignore; tests/dod.test.mjs pins the lists equal): a change only here is docs.
 export const DOCS_ONLY = ['**/*.md', 'docs/**', '**/docs/**', '**/*.png', '**/*.html'];
@@ -198,6 +202,32 @@ export async function doneCheck({ worktree, dod, logDir, run, locksDir, state = 
   out.ok = !why.length;
   out.why = why.length ? why.join('; ') : null;
   return out;
+}
+
+// ---------- work-order W7 (PLAN 5.4 item 1): land in order, at `norn done` ----------
+// A conflict with main used to be met at the landing, after the worker had gone: a resolve run read the branch cold, or the owner merged
+// by hand. The worker that wrote the branch merges main best, while it has the context, so a DONE whose tip conflicts with main is
+// refused - once: the second `norn done` passes (the marker in its result folder), so a worker that cannot merge is never trapped and
+// the landing meets the conflict as before. A conflict with DONE work of another lane only gets a line: the deliverable lands after
+// it (deliverables.mjs onRunDone records the automatic after). Any git failure refuses nothing.
+const LAND_MARK = 'main-conflict.json';
+/** landGate(spec, run, state, out, { git, fetch }) -> true = the DONE is refused (the files and what to do are printed) */
+export function landGate(spec, run, state, out, { git = makeGit(), fetch = true } = {}) {
+  const wt = spec.worktree;
+  if (!wt || spec.readonly || spec.role === 'helper' || spec.kind === 'checkin' || !fs.existsSync(wt)) return false;
+  const { main, remote } = DEFAULTS, ref = `refs/remotes/${remote}/${main}`, mark = path.join(resultDir(state, run), LAND_MARK);
+  let tip, c;
+  try {
+    if (fetch) git(wt, ['fetch', '-q', remote, main], { allowFail: true });   // main as it is now; offline: as last fetched
+    tip = git(wt, ['rev-parse', 'HEAD']).trim();
+    c = landCheck(wt, tip, { git, ref, ahead: aheadOf(state, spec.lane, { cwd: wt, git, ref }) });
+  } catch { return false; /* git could not answer (no HEAD, a broken worktree): the DONE goes on unchecked, the landing still meets a conflict */ }
+  for (const a of c.after) out(`${run}: your tip conflicts with ${a.dlv} (lane ${a.lane}, DONE, not merged) in ${a.files.join(', ')}: it lands after ${a.dlv} (automatic after). Do not merge that branch into yours; once it lands, main brings its change.`);
+  if (!c.main?.length || fs.existsSync(mark)) return false;
+  fs.mkdirSync(path.dirname(mark), { recursive: true });
+  fs.writeFileSync(mark, JSON.stringify({ at: new Date().toISOString(), tip, files: c.main }) + '\n');
+  out(`${run} DONE refused (once): your tip ${tip.slice(0, 7)} conflicts with ${remote}/${main} in ${c.main.join(', ')}. No result written. merge ${remote}/${main}, then done: "git merge ${remote}/${main}", resolve, test, commit, "norn done" (a second "norn done" is not refused).`);
+  return true;
 }
 
 /** the run's start HEAD when it lies on the lane line (base, the merge base if any, is its ancestor; it is HEAD's), else null */

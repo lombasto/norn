@@ -6,7 +6,7 @@ import { NID } from '../../lib/nid.mjs';
 import { ConfigError, loadMachine, metaRoot, expandLate, fwd } from '../../lib/config.mjs';
 import { resultDir, writeResult, ResultError } from '../../lib/result.mjs';
 import os from 'node:os';
-import { readyGate } from '../../lib/dod.mjs';
+import { readyGate, landGate } from '../../lib/dod.mjs';
 import { critiqueHolds } from '../../lib/critique.mjs';
 import { startRun, stopRun, parseIntent, intentWords, INTENT_USAGE, requeueRun, stageChoice, fillWords, FILL_DEFAULTS, RunRefused, RunError } from '../../lib/runs.mjs';
 import { parseInputs } from '../../lib/after.mjs';
@@ -301,6 +301,7 @@ export async function doneCmd(argv, env, out, err) {
     if (flags['handoff-file'] !== undefined) { try { handoff = fs.readFileSync(flags['handoff-file'], 'utf8'); } catch (e) { throw new RunError(`--handoff-file ${flags['handoff-file']}: ${e.code || e.message}`); } }
     const spec = readJsonFile(specFile), stated = { brief: fileText(spec.brief), notes: fileText(spec.notes) };
     if ((flags.outcome ?? 'done') === 'done' && doneChecklist(spec, stated, run, out)) return 5;
+    if ((flags.outcome ?? 'done') === 'done' && landGate(spec, run, state, out)) return 6;   // work-order W7: a tip that conflicts with main merges it first (once)
     // SloppaChoppa 2 S2: a DONE is checked in the worker's own session (a fix costs it a few turns; a resume round costs a new process);
     // open BLOCK findings refuse it: the list, no result, exit 4. stopped and handoff are never refused (the run end checks them).
     if ((flags.outcome ?? 'done') === 'done' && await doneSlop(state, run, out, err)) return 4;

@@ -7,9 +7,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { readyGate, testCounts, doneCheck, dodPrompt, DOCS_ONLY } from '../engine/lib/dod.mjs';
+import { onRunDone, deliverablesView, afterHold, liveAfters } from '../engine/lib/deliverables.mjs';
+import { doneCmd } from '../engine/bin/cmd/run.mjs';
 import { parseReady, inScope } from '../engine/lib/ready.mjs';
 import { SETTINGS, sectionOf, withDefaults } from '../engine/lib/policy.mjs';
-import { loadState } from '../engine/lib/records.mjs';
+import { loadState, record } from '../engine/lib/records.mjs';
 import { agentsTree } from '../engine/lib/agents.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { settled } from './helpers/settled.mjs';
@@ -300,4 +302,89 @@ test('Agents shows Ready and Done with the evidence', () => {
   const one = renderTab('runs', { tree }, { now, projects: [], run: 'RUN-1' }), two = renderTab('runs', { tree }, { now, projects: [], run: 'RUN-2' });
   assert.match(one, /Ready ✓/); assert.match(one, /Done ✓/); assert.match(two, /Ready ✗/); assert.match(two, /Done ✗/);
   assert.match(one, /tests exit 0, 3 pass 0 fail/); assert.match(two, /1 uncommitted \/ untracked file/); assert.match(two, /lacks Tests:/);
+});
+
+// ---------- work-order W7 (PLAN 5.4 item 1): land in order ----------
+const SHARED_F = 'src/shared.mjs', T7 = Date.UTC(2026, 11, 5, 12);
+const put = (cwd, file, text) => { fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true }); fs.writeFileSync(path.join(cwd, file), text); };
+/** a commit that replaces `from` with `to` in `file` -> the new tip */
+const change = (cwd, file, from, to) => { const p = path.join(cwd, file); fs.writeFileSync(p, fs.readFileSync(p, 'utf8').split(from).join(to)); git(cwd, 'commit', '-qam', `edit ${file}`); return git(cwd, 'rev-parse', 'HEAD'); };
+/** an origin, its clone on main (pushed) and a worktree on branch norn/<l>/w per lane */
+function landRepo(root, lanes) {
+  const origin = path.join(root, 'origin.git'), repo = path.join(root, 'repo'), wt = {};
+  git(root, 'init', '-q', '--bare', '-b', 'main', origin);
+  fs.mkdirSync(repo); git(repo, 'init', '-q', '-b', 'main'); git(repo, 'config', 'user.email', 't@t'); git(repo, 'config', 'user.name', 't');
+  put(repo, SHARED_F, 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n'); put(repo, 'src/other.mjs', 'o\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'base');
+  git(repo, 'remote', 'add', 'origin', origin); git(repo, 'push', '-q', '-u', 'origin', 'main');
+  for (const l of lanes) { wt[l] = path.join(root, `wt-${l}`); git(repo, 'worktree', 'add', '-q', '-b', `norn/${l}/w`, wt[l]); }
+  return { origin, repo, wt };
+}
+/** `norn done` of a run whose spec names this worktree and lane -> { code, text } */
+async function normDone(state, run, lane, worktree) {
+  const f = path.join(state, 'runs', `${run}.spec.json`), o = [];
+  if (!fs.existsSync(f)) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ worktree, lane, policy: { slop: { enabled: false } } })); }
+  const code = await doneCmd(['--run', run, '--state', state], {}, l => o.push(l), l => o.push(l));
+  return { code, text: o.join('\n') };
+}
+/** a lane's run that ended DONE in its worktree, `min` minutes before T7 -> its run id */
+const runEnded = (state, lane, worktree, min) => {
+  const s = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'codex-sol', lane, worktree } }, { now: () => new Date(T7 - (min + 1) * 6e4), views: false });
+  record(state, { kind: 'run', ev: 'end', id: s.id, by: 'launcher', data: { exit: 0, outcome: 'done' } }, { now: () => new Date(T7 - min * 6e4), views: false });
+  return s.id;
+};
+
+test('W7 norn done: a tip that conflicts with main (fetched) is refused once with the files and "merge origin/main, then done"; a clean tip is not', async () => {
+  const t = mkTmp('meta-dod-land-'), { origin, wt } = landRepo(t, ['b', 'c']), state = path.join(t, 'state'), other = path.join(t, 'other');
+  git(t, 'clone', '-q', origin, other); git(other, 'config', 'user.email', 't@t'); git(other, 'config', 'user.name', 't');
+  change(other, SHARED_F, 'one', 'one (main)'); git(other, 'push', '-q', 'origin', 'main');   // main moves where the lanes have not fetched it
+  change(wt.b, SHARED_F, 'one', 'one (b)'); change(wt.c, 'src/other.mjs', 'o', 'o (c)');
+  const first = await normDone(state, 'RUN-1', 'b', wt.b);
+  assert.equal(first.code, 6, first.text);
+  assert.match(first.text, /RUN-1 DONE refused \(once\): .*src\/shared\.mjs/);
+  assert.match(first.text, /merge origin\/main, then done/);
+  assert.ok(!fs.existsSync(path.join(state, 'results', 'RUN-1', 'result.json')), 'no result written');
+  const second = await normDone(state, 'RUN-1', 'b', wt.b);
+  assert.equal(second.code, 0, `refused once only: ${second.text}`);
+  assert.ok(fs.existsSync(path.join(state, 'results', 'RUN-1', 'result.json')));
+  const clean = await normDone(state, 'RUN-2', 'c', wt.c);
+  assert.equal(clean.code, 0, clean.text);
+  assert.doesNotMatch(clean.text, /refused|lands after/);
+});
+
+test('W7 land in order: a tip that conflicts with DONE work ahead gains the automatic after, the worker\'s line names the files; a clean pair: nothing', async () => {
+  const t = mkTmp('meta-dod-after-'), { repo, wt } = landRepo(t, ['a', 'b', 'c']), state = path.join(t, 'state');
+  change(wt.a, SHARED_F, 'three', 'three (a)'); change(wt.b, SHARED_F, 'three', 'three (b)');
+  change(wt.c, SHARED_F, 'seven', 'seven (c)');   // c shares the file with both, and merges clean with each
+  const da = onRunDone(state, runEnded(state, 'a', wt.a, 30), { now: () => new Date(T7 - 30 * 6e4) });
+  assert.equal(da.id, 'DLV-1'); assert.equal(da.data.after, undefined, 'nothing ahead of the first');
+  const told = await normDone(state, 'RUN-9', 'b', wt.b);
+  assert.equal(told.code, 0, told.text);
+  assert.match(told.text, /RUN-9: your tip conflicts with DLV-1 \(lane a, DONE, not merged\) in src\/shared\.mjs: it lands after DLV-1 \(automatic after\)/);
+  const db = onRunDone(state, runEnded(state, 'b', wt.b, 20), { now: () => new Date(T7 - 20 * 6e4) });
+  assert.deepEqual(db.data.after, [{ dlv: 'DLV-1', lane: 'a', files: [SHARED_F] }]);
+  const dc = onRunDone(state, runEnded(state, 'c', wt.c, 10), { now: () => new Date(T7 - 10 * 6e4) });
+  assert.equal(dc.data.after, undefined, 'a clean pair: no after');
+  const rows = () => Object.fromEntries(deliverablesView({ stateDir: state, project: { root: repo }, now: T7 }).rows.map(r => [r.id, r]));
+  const v = rows();
+  assert.deepEqual(v['DLV-2'].after, [{ dlv: 'DLV-1', lane: 'a', files: [SHARED_F] }]);
+  assert.equal(afterHold(v['DLV-2']).kind, 'after');
+  assert.match(afterHold(v['DLV-2']).why, /lands after DLV-1 \(lane a\): src\/shared\.mjs/);
+  assert.equal(afterHold(v['DLV-1']), null); assert.equal(afterHold(v['DLV-3']), null);
+});
+
+test('W7 land in order: the earlier work dropped or merged, the after goes; two that name each other hold neither (no ring)', () => {
+  const t = mkTmp('meta-dod-after-go-'), { repo, wt } = landRepo(t, ['a', 'b', 'd', 'e']), state = path.join(t, 'state');
+  change(wt.a, SHARED_F, 'three', 'three (a)'); change(wt.b, SHARED_F, 'three', 'three (b)'); change(wt.d, SHARED_F, 'five', 'five (d)'); change(wt.e, SHARED_F, 'five', 'five (e)');
+  onRunDone(state, runEnded(state, 'a', wt.a, 40), { now: () => new Date(T7 - 40 * 6e4) });
+  onRunDone(state, runEnded(state, 'd', wt.d, 35), { now: () => new Date(T7 - 35 * 6e4) });
+  const db = onRunDone(state, runEnded(state, 'b', wt.b, 30), { now: () => new Date(T7 - 30 * 6e4) }), de = onRunDone(state, runEnded(state, 'e', wt.e, 25), { now: () => new Date(T7 - 25 * 6e4) });
+  assert.deepEqual([db.data.after?.map(x => x.dlv), de.data.after?.map(x => x.dlv)], [['DLV-1'], ['DLV-2']]);
+  record(state, { kind: 'deliverable', ev: 'drop', id: 'DLV-1', by: 'owner', data: { why: 'not wanted' } }, { now: () => new Date(T7), views: false });
+  record(state, { kind: 'deliverable', ev: 'merged', id: 'DLV-2', by: 'owner', data: { how: 'ruling', why: 'landed by hand' } }, { now: () => new Date(T7), views: false });
+  const v = Object.fromEntries(deliverablesView({ stateDir: state, project: { root: repo }, now: T7 }).rows.map(r => [r.id, r]));
+  assert.deepEqual([v['DLV-3'].after, afterHold(v['DLV-3'])], [[], null], 'DLV-1 dropped: the after goes');
+  assert.deepEqual([v['DLV-4'].after, afterHold(v['DLV-4'])], [[], null], 'DLV-2 merged: the after goes');
+  // a ring (two DONE rounds that each found the other ahead) holds neither: one order or none, never two branches stuck
+  const ring = [{ id: 'DLV-8', lane: 'x', record_state: 'open', state: 'done', after: [{ dlv: 'DLV-9', lane: 'y', files: [SHARED_F] }] }, { id: 'DLV-9', lane: 'y', record_state: 'open', state: 'done', after: [{ dlv: 'DLV-8', lane: 'x', files: [SHARED_F] }] }];
+  assert.deepEqual(liveAfters(ring).map(r => r.after), [[], []]);
 });
