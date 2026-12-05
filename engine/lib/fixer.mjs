@@ -473,14 +473,20 @@ export function keepProposal(state, a) {
 }
 /** the kept proposals with their card words, newest first */
 export function proposalCards(state) {
-  let names = []; try { names = fs.readdirSync(proposalsDir(state)).filter(f => f.endsWith('.json')); } catch { return []; /* no proposal yet */ }
-  return names.map(n => readJsonS(path.join(proposalsDir(state), n))).filter(a => a?.state === 'card').map(a => ({ at: a.at, ...proposalCard(a) })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return keptProposals(state).map(a => ({ at: a.at, ...proposalCard(a) })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
+function keptProposals(state) {
+  let names = []; try { names = fs.readdirSync(proposalsDir(state)).filter(f => f.endsWith('.json')); } catch { return []; /* no proposal yet */ }
+  return names.map(n => readJsonS(path.join(proposalsDir(state), n))).filter(a => a?.state === 'card');
+}
+/** the kept proposal whose rule id is id (the card's buttons name it), or null */
+export const guarantorProposal = (state, id) => keptProposals(state).find(a => a.rule?.id === id) ?? null;
 
 const regText = projectDir => readOrNull(registerFile(projectDir));
 /** Install: the rule file (checked again as the loader checks it) and the row's link in register.json, both in the project folder; nothing
- *  in the repo. mode watch | on (on only where the proposal allows it: Q1). -> { id, kind, mode, written: [files] }; throws naming why */
-export function installGuarantor(projectDir, a, { mode = 'watch' } = {}) {
+ *  in the repo. mode watch | on (on only where the proposal allows it: Q1). -> { id, kind, mode, written: [files] }; throws naming why.
+ *  dry: every check, nothing written (the route writes its decision between the two) -> null */
+export function installGuarantor(projectDir, a, { mode = 'watch', dry = false } = {}) {
   if (a?.state !== 'card') throw new Error('only a checked proposal installs');
   if (!['watch', 'on'].includes(mode)) throw new Error('mode is watch (Install off) or on');
   if (mode === 'on' && !a.on_ok) throw new Error(`${a.rule.id} starts in watch: only an exact-match hard stop is installed on at once (PLAN-HOMES Q1 = A)`);
@@ -490,6 +496,7 @@ export function installGuarantor(projectDir, a, { mode = 'watch' } = {}) {
   if (w.guarantor && w.guarantor.kind !== gk) throw new Error(`${w.id}'s guarantor is ${w.guarantor.kind} (${w.guarantor.ids.join(', ')}): a row has one kind; change it by hand`);
   const fault = guarantorFault(a.rule, { row: w, kind: a.kind });
   if (fault) throw new Error(`${a.rule.id}: ${fault}`);
+  if (dry) return null;
   const written = [];
   if (gk === 'hook') written.push(installHookRule(projectDir, a.rule, { mode }).file);
   else {
@@ -596,12 +603,13 @@ export function registerDraftCard(state) {
   return d?.rows ? { at: d.at, rows: d.rows.length, prose: Object.values(d.prose || {}).flat().length, dropped: d.dropped || [], sample: d.rows.slice(0, 5).map(w => ({ id: w.id, source: w.source, class: w.class, guarantor: w.guarantor ?? null, text: oneLine(w.text).slice(0, 160) })) } : null;
 }
 /** Apply: the draft's rows and prose ADDED to <project folder>/rules/slop/register.json (sources grow by the files the rows name; an existing
- *  row is never rewritten; an id already there refuses the whole Apply), checked by loadRegister before it stands -> { added, prose, file } */
-export function applyRegisterDraft(projectDir, d) {
+ *  row is never rewritten; an id already there refuses the whole Apply), checked by loadRegister before it stands; dry: the clash check alone (-> null) -> { added, prose, file } */
+export function applyRegisterDraft(projectDir, d, { dry = false } = {}) {
   const f = registerFile(projectDir), was = readOrNull(f), reg = was === null ? { sources: { repo: [], project: [] }, prose: {}, rows: [] } : JSON.parse(was);
   reg.sources ||= {}; reg.sources.repo ||= []; reg.sources.project ||= []; reg.prose ||= {}; reg.rows ||= [];
   const have = new Set(reg.rows.map(w => w.id)), clash = d.rows.filter(w => have.has(w.id)).map(w => w.id);
   if (clash.length) throw new Error(`the register has ${clash.join(', ')} already: a draft only adds rows; draft again`);
+  if (dry) return null;
   const src = (s, side) => { const l = reg.sources[side === 'project' ? 'project' : 'repo']; if (![...reg.sources.repo, ...reg.sources.project].includes(s)) l.push(s); };
   for (const w of d.rows) { src(w.source, w.side); const { side, ...row } = w; reg.rows.push(row); }
   let n = 0;
