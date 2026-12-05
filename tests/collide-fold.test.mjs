@@ -132,7 +132,7 @@ test('fold (an empty lane, the check-in): FOLDED-<B>.md holds the brief and note
 });
 
 test('fold: a lane with commits is the controller\'s and is parked, not archived; the prompt line names its commits and ends once a run on the kept lane ended DONE', () => {
-  const f = fixture(), nav = f.nav();
+  const f = fixture(), nav = f.nav(); f.hold();   // a started moved run that ends DONE would end the prompt line before the test reads it
   f.runs({ 'web/pages/runs.mjs': 'new runs\n' });
   const col = f.case('item');
   refused(f.norn(['fold', col, '--into', 'web-nav', '--as', 'checkin', '--why', 'x']), /1 commit.*norn collide ask/);
@@ -148,7 +148,7 @@ test('fold: a lane with commits is the controller\'s and is parked, not archived
 });
 
 test('fold behind a live run: pending, the run is not stopped; --pause sends the pause order; the tick folds when the run ends; refused across homes, into an archived lane, for a lead of parts', () => {
-  const f = fixture(), nav = f.nav(), runs = f.runs();
+  const f = fixture(), nav = f.nav(), runs = f.runs(); f.hold();   // the --pause fold's detached fill can land after foldPass moved the run: held, it stays queued and web-nav archives
   const live = record(f.state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'fake', lane: 'web-runs', stage: 'R1b', worktree: runs.wt, notes: runs.notes, brief: runs.brief } }).id;
   const col = f.case('item');
   refused(f.norn(['fold', col, '--into', 'web-nav', '--as', 'checkin', '--why', 'x']), new RegExp(`live run ${live}`));
