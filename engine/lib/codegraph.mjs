@@ -47,12 +47,11 @@ function codeOut(args, r) {
   if (j && (r.status === 0 || j.ok === false)) return j;
   return no(`norn-code ${args[0]} failed (${r.error?.code || `exit ${r.status}`}): ${String(r.stderr || '').trim().split('\n').slice(-2).join(' ') || 'printed no JSON'}`);
 }
-const GIT_O = { encoding: 'utf8', windowsHide: true, timeout: 60000 };
 // every read and process start of the graph's readers is a step [op, ...args] its body yields (locate, graphBody, query: generators), and
 // a driver runs it: drive on the sync calls (the CLI, the slop check, the code index), driveA on fs.promises / async child processes
 // (graphAtA, symbolsA: the dashboard's GET, through codemeaning.mjs, blocks no event loop). One body, so the two forms cannot drift
 const IO = {
-  git: (dir, args) => { const r = spawnSync('git', ['-C', dir, ...args], GIT_O); return r.status === 0 ? r.stdout.trim() : null; },
+  git: (dir, args) => { const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000 }); return r.status === 0 ? r.stdout.trim() : null; },
   code: (args, lines) => codeOut(args, spawnSync(binOf('code'), args, { encoding: 'utf8', windowsHide: true, timeout: LIMITS.index_ms, maxBuffer: 1 << 30, ...(lines ? { input: lines.join('\n') } : {}) })),
   exists: f => fs.existsSync(f),
   json: f => readJsonS(f),
@@ -60,7 +59,7 @@ const IO = {
   mtime: f => fs.statSync(f).mtimeMs,
 };
 const IO_A = {
-  git: (dir, args) => new Promise(ok => execFile('git', ['-C', dir, ...args], GIT_O, (e, out) => ok(e ? null : out.trim()))),
+  git: (dir, args) => new Promise(ok => execFile('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000 }, (e, out) => ok(e ? null : out.trim()))),
   code: (args, lines) => new Promise(ok => {   // spawn, not execFile: the batch verbs read their files / hashes on stdin
     const c = spawn(binOf('code'), args, { windowsHide: true, timeout: LIMITS.index_ms }), out = [], err = [];
     let error = null;
