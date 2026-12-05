@@ -1,5 +1,5 @@
 // META-PRACTICE-P1: the free static checks over the instruction files (REPORT meta-practice sec. 3.2, checks 1-19 + 21-23; check 20
-// is P5). Pure text / file / git reads - never a model call. Each finding is ONE advisory record (advisory.mjs, META-TEND DEC-278):
+// is P5; 24-28 are the home checks of doc-findings-view PLAN-HOMES s.5 row 3, each title led by the plan's name). Pure text / file / git reads - never a model call. Each finding is ONE advisory record (advisory.mjs, META-TEND DEC-278):
 // key instr-c<check>, severity high | medium | low | count, surface = the check's title, why = the finding, fix.action = the one-line
 // fix, row = the Instructions row id, other (check 6: the repo file the memory line restates - the second side of the conflict); its
 // id is stable across scans (the subject = the finding with its numbers masked), so "fixed since the last scan" diffs ids.
@@ -34,6 +34,9 @@ export const CHECKS = {
   17: { family: 'prose', title: 'names a closed lane', fix: { kind: 'call', ways: ['Delete the line', 'Move it to the lane notes'] } }, 18: { family: 'prose', title: 'retired or non-policy model name', fix: { kind: 'drafts' } },
   19: { family: 'prose', title: '"never" with no named enforcement (a count)', fix: { kind: 'call', ways: ['Bind it with a hook or gate', 'Accept it as prose'] } }, 21: { family: 'agents', title: 'agent model / effort vs policy; descriptions size', fix: { kind: 'call', ways: ['Let policy pick', 'Align the agent file'] } },
   22: { family: 'hooks', title: 'hooks: events, scripts, deterministic', fix: { kind: 'call', ways: ['Fix the hook', 'Delete the hook'] }, info: 'count' }, 23: { family: 'harness', title: 'harness rules carry a version', fix: { kind: 'drafts' } },
+  24: { family: 'homes', title: 'rule-in-note: a must / never sentence in a note', fix: { kind: 'drafts' } }, 25: { family: 'homes', title: 'note-no-index: a note no index line names', fix: { kind: 'drafts' } },
+  26: { family: 'homes', title: 'note-imported: a note pulled in by @', fix: { kind: 'drafts' } }, 27: { family: 'homes', title: 'nested-misplaced: a nested rule naming only paths outside its folder', fix: { kind: 'drafts' } },
+  28: { family: 'homes', title: 'nested-not-delivered: runs in a folder its CLAUDE.md did not reach', fix: { kind: 'drafts' }, info: 'count' },
 };
 
 // ---------- the auto-memory folder (Claude Code: <config>/projects/<the repo's main root, non-alphanumerics -> '-'>/memory) ----------
@@ -92,6 +95,7 @@ export function importRefs(text, file, home) {
 }
 const always = r => r.loads?.some(s => ['session', 'checkin', 'chat'].includes(s.class) && s.part !== 'description');
 const words = s => String(s).toLowerCase().match(/[a-z0-9]+/g) || [];
+const RULE_RE = /\b(?:must|never)\b/i;   // a rule sentence, as the rule ledger reads one (rules.mjs)
 const SHINGLE = 7;
 const MOJIBAKE = /â€|Ã[\u0080-¿]|Â[ -¿]|�/;
 const DATED = [[/\bthink (?:step[- ]by[- ]step|harder|deeply)\b/i, 'think step by step / harder'], [/\bdouble[- ]check\b/i, 'double-check'], [/\bbe thorough\b/i, 'be thorough'],
@@ -235,6 +239,25 @@ export function staticChecks(rows, { project: p = {}, home = '', items = {}, har
     const hm = `${hist.length} history line(s) in an always-loaded file (dates, run ids, "was X", "no longer")`, nm = `${never.length} "never" line(s) name no hook, deny rule, test or gate`;
     if (hist.length) add(16, 'medium', r, hist[0], hm, 'move the history to a dated note; keep one rule line', { lines: hist, said: `${hm}: l.${hist.slice(0, 8).join(', ')}${hist.length > 8 ? ', ...' : ''}` });
     if (never.length) add(19, 'info', r, never[0], nm, 'bind the rule with a hook / deny rule / gate, or accept it as prose', { lines: never, said: `${nm}: l.${never.slice(0, 8).join(', ')}` });
+  }
+  // ---- 24-28: the homes (PLAN-HOMES s.2: a note is read on demand by its index line; a nested file reaches only runs that read in its folder) ----
+  for (const r of hand.filter(x => x.kind === 'note')) {
+    const imp = r.loads.find(s => s.via);
+    if (imp) { const ref = importRefs(readText(imp.via) || '', imp.via, home).find(x => lc(x.abs) === lc(r.path));
+      add(26, 'medium', byPath.get(lc(imp.via)) || imp.via, ref?.line ?? 1, `imports the note ${r.name} with @: it loads at the start of every run, so it is no note`, 'drop the import; leave one index line (the note path in backticks, then when to read it)', { also: [r.path] }); }
+    else if (!r.index) add(25, 'medium', r, 1, `no index line names ${r.name}: no run knows when to read it`, 'add one list item to the root CLAUDE.md / AGENTS.md: the note path in backticks, then when to read it');
+    for (const { n, text: l } of proseLines(T(r))) if (!/^\s*#/.test(l) && RULE_RE.test(l)) add(24, 'medium', r, n, `a must / never sentence in a note: a run that never opens ${r.name} never sees it`, 'move the rule up into CLAUDE.md (or the nested file of the folder it is about); keep the note for background');
+  }
+  for (const r of hand.filter(x => x.kind === 'repo' && x.folder && root)) {
+    const F = r.folder, isIn = t => t.startsWith(F + '/') || (!t.startsWith('..') && isFile(path.join(root, F, t)));
+    for (const { n, text: l } of proseLines(T(r))) {
+      if (/^\s*#/.test(l) || !RULE_RE.test(l)) continue;
+      const ps = [...l.matchAll(/`([^`\s]+)`/g)].map(m => m[1].replace(/\\/g, '/').replace(/[.,:;)]+$/, '')).filter(t => t.includes('/') && !/[*?<>{}$]/.test(t) && !/^[a-z]+:\/\//i.test(t));
+      const out2 = ps.filter(t => !isIn(t) && isFile(path.join(root, t)));
+      if (out2.length && !ps.some(isIn)) add(27, 'medium', r, n, `a rule in ${F}/ that names only paths outside it (${out2.join(', ')}): a run working on them never gets it`, 'move it to the CLAUDE.md of the folder it names, or to the root file', { also: out2.map(t => path.join(root, t)) });
+    }
+    // context-breakdown's per-run record holds turn 1 only: which runs changed files in F and whether F's file reached them is not recorded
+    add(28, 'info', r, 1, `not measured: the load record holds turn 1 only, so the runs that changed files in ${F}/ without ${r.name} reaching them are unknown`, `name ${F}/${r.name} in the briefs whose Scope is ${F}/`);
   }
   // ---- 21: agents ----
   const agents = rows.filter(r => r.kind === 'agent' && r.exists !== false);
