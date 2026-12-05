@@ -32,7 +32,7 @@
 .rage-bar{display:flex;align-items:center;gap:8px}.atrack{position:relative;display:inline-block;width:120px;flex:none}
 .abar{position:relative;display:block;height:8px;background:var(--bar);border-radius:2px}
 .abar>i{position:absolute;inset:0 auto 0 0;max-width:100%;background:var(--mute);border-radius:2px 0 0 2px}.abar.over>i{background:var(--warn)}.abar.stop>i{background:var(--bad)}
-.abar>u.ab-1x{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--ink)}.abar>b.ab-cut{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--panel)}
+.abar>u.ab-1x{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--ink)}
 .abar.wide{width:100%;max-width:520px;height:10px}.rd-tline>.abar.wide{flex:1 1 200px}
 .aaxis{position:relative;display:block;height:14px;margin-top:2px;border-top:1px solid var(--line);font-size:10px;font-weight:400;color:var(--mute)}
 .aaxis>span{position:absolute;top:1px;transform:translateX(-50%);white-space:nowrap}.aaxis>span:first-child{transform:none}.aaxis>span:last-child{transform:translateX(-100%)}

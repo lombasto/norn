@@ -234,12 +234,16 @@ function endSays(r) {
 const follow = r => (r.resume?.next ? `requeued as ${r.resume.next}` : 'nothing queued: the controller decides');
 const endWord = r => (r.end?.outcome === 'done' ? 'done,' : `${endSays(r)};`);
 
-// 2.3 rule 3: the notes speak for run x only when written at or after x started and, once it ended, by the time it ended (a later
-// stage's lines in the lane's one notes file are not x's); the count is the brief's items the notes state done. Never for a queued run
+// 2.3 rules 3 to 5 (S4a): a run's progress is its own. An ended run's is its record's - the count `norn done` wrote into its result and
+// its end keeps (end.checklist); one that ended with none has no progress fact, the notes are never asked for it (the lane's stages
+// share the file: the 3 December row). A running run's is the brief's items its notes state done, only when the notes were written
+// at or after it started. Never for a queued run: it has not started
 function progressOf(c, x) {
+  if (!LIVE.includes(x.state)) { const k = x.end?.checklist; if (k?.total) c.F('progress', x, lastEv(x, ['end'])?.ts ?? x.updated, 'records', `${k.done} of ${k.total}`); return; }
+  if (x.state !== 'running') return;
   const find = (map, rel) => { const k = key(rel); return Object.entries(map).find(([p]) => key(p) === k || key(p).endsWith(`/${k}`))?.[1] ?? null; };
-  const n = find(c.s.notes, x.data?.notes ?? `notes/${c.s.lane}/NOTES.md`), b = x.data?.brief ? find(c.s.briefs, x.data.brief) : null, at = ts(n?.mtime);
-  if (!n || b == null || at < ts(lastEv(x, ['start'])?.ts ?? x.created) || (!LIVE.includes(x.state) && at > ts(endOf(x)) + 5 * MIN)) return;
+  const n = find(c.s.notes, x.data?.notes ?? `notes/${c.s.lane}/NOTES.md`), b = x.data?.brief ? find(c.s.briefs, x.data.brief) : null;
+  if (!n || b == null || ts(n.mtime) < ts(lastEv(x, ['start'])?.ts ?? x.created)) return;
   const items = briefPlan(b).items, { ticks } = statedTicks(n.text, x.data?.stage);
   if (items.length) c.F('progress', x, n.mtime, 'notes', `${items.filter(i => ticks.get(i.n)?.[0] === 'done').length} of ${items.length}`);
 }
@@ -276,7 +280,8 @@ export const stateLine = st => { const w = whoWords(st); return w ? `${st.reason
 
 /** snap (laneSnap) -> { lane, home, state, reason, who, run, stage, group, since, as_of, facts[], acts[], valid_until }: the table of
  *  PLAN 2.4, first match wins. facts: { key, run, stage, at, src, words, tone } (2.3; a rule fact with a date also carries due, the
- *  moment the tick acts; a delivery fact track { step, pr, url, install }: where it is on the PR track); as_of: the oldest source time the
+ *  moment the tick acts; a work or delivery fact where (whereOf's: landed, off, ... - what a reader asks, never the words; tick.mjs
+ *  claimFree) and a delivery fact track { step, pr, url, install }: where it is on the PR track); as_of: the oldest source time the
  *  state rests on; acts: archive | answer | open-pr | resume; valid_until:
  *  the next moment a time rule can change the answer | null */
 export function laneState(s) {
@@ -375,7 +380,7 @@ function queued(c) {
   if (build?.end?.outcome === 'done') {
     const w = whereOf(build, s);
     progressOf(c, build);
-    if (w.where !== 'unchecked') c.F(w.key, build, w.at, w.src, shortOf(w), w.tone ?? null, w.track ? { track: w.track } : null);
+    if (w.where !== 'unchecked') c.F(w.key, build, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}) });
     return c.out('landing', `${build.id} done${tag(build)}; its merge ${r.id} is ${claimed ? 'starting' : 'queued'}`, 'Norn', at);
   }
   // a run the fill claimed is on its way to its start: never held, whatever the walk's last row said of it
@@ -420,7 +425,7 @@ function ended(c) {
   const said = x => (x.end?.outcome === 'done' ? `${x.id} done${tag(x)}` : `${x.id} ${endSays(x)}`), head = wr === r ? said(r) : `${said(wr)}; its merge ${r.id} ${done ? 'done' : endSays(r)}`;
   const pq = parkQ(c);
   progressOf(c, wr);
-  c.F(w.key, wr, w.at, w.src, shortOf(w), w.tone ?? null, w.track ? { track: w.track } : null);
+  c.F(w.key, wr, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}) });
   c.read(w.at, w.src);
   if (['open', 'answered'].includes(pq?.state)) return byPark(c);
   // a park set after the work reached main stands (C1 round 2 F16, rate-override: reviewed, then parked to wait for lane-words); a

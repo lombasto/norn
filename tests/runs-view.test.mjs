@@ -264,24 +264,25 @@ test('the Runs table: one row per run by attention (live, queued, ended), the st
   assert.deepEqual([...look.matchAll(/id="node-([^"]+)"/g)].map(x => x[1]), ['RUN-3', 'RUN-2'], 'need a look alone: the stalled and the slow run');
 });
 
-test('the age bar: one bar per run on a shared hour axis - track = 2x the budget, a tick at 1x, the fill, over / stop past 1x / near 2x, a hand-off divider, the status on hover; no budget = plain text', () => {
+test('the age bar: one bar per run on a shared hour axis - track = 2x the budget, a tick at 1x, the fill, over / stop past 1x / near 2x, the run\'s own time (never its chain\'s), the status on hover; no budget = plain text', () => {
+  // RUN-2 resumed a hand-off: its chain ran 160 min (the pace's count), this session 100 - the bar is the run's own 100 (lane-state S4a)
   const d = listFixture(), p2 = d.tree[1].progress, p3 = d.tree[2].progress;
-  d.tree[1] = { ...d.tree[1], started: ago(60), progress: { ...p2, pace: { ...p2.pace, handoffs: 1, sessions: 2 } } };
-  d.tree[2] = { ...d.tree[2], progress: { ...p3, pace: { ...p3.pace, elapsed_min: 110, budget_min: 60 } } };
+  d.tree[1] = { ...d.tree[1], progress: { ...p2, pace: { ...p2.pace, elapsed_min: 160, handoffs: 1, sessions: 2 } } };
+  d.tree[2] = { ...d.tree[2], started: ago(110), progress: { ...p3, pace: { ...p3.pace, elapsed_min: 110, budget_min: 60 } } };
   d.tree[3] = { ...d.tree[3], progress: { ...d.tree[3].progress, pace: null } };
   const html = renderTab('runs', d, { now: NOW, projects: [], runsView: runsViewOf(new URLSearchParams()) });
   const age = id => rowOf(html, id).match(/<td class="rage"[^]*?<\/td>/)?.[0] ?? '';
   const slow = age('RUN-2');
   assert.equal((slow.match(/class="abar/g) || []).length, 1, 'one bar per run');
   assert.match(slow, /class="abar over" [^>]*style="width:100\.0%"/, 'past 1x: over (amber); its track = 2x 90 min = the widest, the whole axis');
-  assert.match(slow, /<i style="width:55\.6%"><\/i>/, 'the fill: 100 of 180 min');
+  assert.match(slow, /<i style="width:55\.6%"><\/i>/, 'the fill: its own 100 of 180 min, not the chain\'s 160');
   assert.match(slow, /<u class="ab-1x" style="left:50%"><\/u>/, 'the 1x tick: the budget');
-  assert.match(slow, /<b class="ab-cut" style="left:22\.2%"><\/b>/, 'the hand-off divider: this session started at 40 min of the chain');
   assert.match(slow, /title="running \(slow\) - 1 h 40 of 1 h 30 - 1 hand-off - 2 of 4 items done, editing item 3"/, 'the hover text: state, time, hand-offs, status line');
   assert.match(slow, /<span class="rtime short mute">1h40 \/ 1h30<\/span>/, 'the short text at the right (a phone has no hover)');
   const stalled = age('RUN-3');
-  assert.match(stalled, /class="abar over stop" [^>]*style="width:66\.7%"/, '110 of a 60 min budget: near the 2x stop line (red); a 2 h track on the 3 h axis');
-  assert.doesNotMatch(stalled, /ab-cut/, 'no hand-off: no divider');
+  assert.match(stalled, /class="abar over stop" [^>]*style="width:66\.7%"><i style="width:91\.7%">/, '110 of a 60 min budget: near the 2x stop line (red); a 2 h track on the 3 h axis');
+  assert.match(stalled, /title="running \(stalled\) - 1 h 50 of 1 h 00 - 2 of 4 items done, editing item 3"/, 'no hand-off: none in the hover');
+  assert.doesNotMatch(html, /ab-cut/, 'no divider in any bar: a hand-off is said in the hover');
   const plain = age('RUN-4');
   assert.doesNotMatch(plain, /abar/, 'no budget: no bar');
   assert.match(plain, /<span class="rtime">10 min<\/span>/, 'no budget: the plain run time');

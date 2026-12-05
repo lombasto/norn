@@ -255,13 +255,13 @@ export const fmtShort = m => { if (!fin(m)) return '-'; m = Math.max(0, Math.rou
 const pc = (x, top) => (100 * Math.max(0, Math.min(x, top)) / top).toFixed(1);
 /**
  * A run's age as one bar (owner 11-24): the track is 2x the budget (the stop line), a tick at 1x; the fill is the time ran (amber past
- * 1x, red from 1.75x); cuts = the minutes where a resumed session began (a thin divider each). top = the shared axis's end (the track's
+ * 1x, red from 1.75x). top = the shared axis's end (the track's
  * width on it); tip = the status, on hover and for a screen reader. No ran or no budget: ''.
  */
-export function ageBar({ ran, budget, top = null, cuts = [], tip = '', cls = '' }) {
+export function ageBar({ ran, budget, top = null, tip = '', cls = '' }) {
   if (!fin(ran) || !fin(budget) || budget <= 0) return '';
   const end = 2 * budget, r = ran / budget, k = `abar${r > 1 ? ' over' : ''}${r >= 1.75 ? ' stop' : ''}${cls ? ` ${cls}` : ''}`;
-  return `<span class="${esc(k)}" role="img" aria-label="${esc(tip)}" title="${esc(tip)}" style="width:${pc(end, fin(top) && top >= end ? top : end)}%"><i style="width:${pc(ran, end)}%"></i>${cuts.filter(c => fin(c) && c > 0 && c < Math.min(ran, end)).map(c => `<b class="ab-cut" style="left:${pc(c, end)}%"></b>`).join('')}<u class="ab-1x" style="left:50%"></u></span>`;
+  return `<span class="${esc(k)}" role="img" aria-label="${esc(tip)}" title="${esc(tip)}" style="width:${pc(end, fin(top) && top >= end ? top : end)}%"><i style="width:${pc(ran, end)}%"></i><u class="ab-1x" style="left:50%"></u></span>`;
 }
 const AX_STEPS = [5, 10, 15, 30, 60, 120, 180, 240, 360, 480, 720, 1440];
 /** the shared time axis above a column of age bars, 0..top minutes: at most 5 round labels (minutes, then hours) */

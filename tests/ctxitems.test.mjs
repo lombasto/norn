@@ -311,12 +311,21 @@ test('flags: "loaded, never called" fires at 2,000 tokens per run or 10 % of tur
 test('flags: "asked for, not there" - a main-chain call for a name the run did not load; a file from a folder above; the worst first', () => {
   const runs = flagRuns(3, { calls: { tools: { Bash: 1, WebFetch: 2 }, skills: { ghost: 1 }, subagents: { '(none)': 1, Explore: 1 } } });
   runs.push(...flagRuns(1, { method: 'attachments', calls: { tools: { Ghost: 1 } } }).map(r => ({ ...r, id: 'old' })));
+  // the Agent tool loaded, called with subagent_type fork: the tool's own fork of the calling session, never in the agent list
+  runs.push(...flagRuns(1, { items: [...LEAN, item('tool', 'Agent', 5000, 'built-in', 'agents')], calls: { tools: { Agent: 1 }, subagents: { fork: 1 } } }).map(r => ({ ...r, id: 'fk' })));
+  // a set that did not measure the list: the Agent tool loaded but no agent type item, the Skill tool loaded but no skill item
+  runs.push(...flagRuns(1, { items: [...LEAN.filter(x => x.kind !== 'agent type'), item('tool', 'Agent', 5000, 'built-in', 'agents')], calls: { tools: { Agent: 1 }, subagents: { 'general-purpose': 2 } } }).map(r => ({ ...r, id: 'na' })));
+  runs.push(...flagRuns(1, { items: LEAN.filter(x => x.kind !== 'skill'), calls: { tools: { Skill: 1 }, skills: { 'wren-notes': 1 } } }).map(r => ({ ...r, id: 'ns' })));
   const it = roleItems(runs, { days: 14 });
+  assert.ok(!it.asked.some(a => a.name === 'fork'), 'an agent call of type fork is not judged');
+  assert.ok(!it.asked.some(a => a.name === 'general-purpose' || a.name === 'wren-notes'), 'a run whose set holds no agent list / no skill list did not measure it: its calls are not judged');
   assert.deepEqual(it.asked, [{ what: 'tool', name: 'WebFetch', runs: 3, calls: 6, newest: runs[2].created }, { what: 'skill', name: 'ghost', runs: 3, calls: 3, newest: runs[2].created }],
     'Explore was loaded; an agent call with no type is the default one; a tool on a set without the request shape is not judged');
   const above = [...LEAN.filter(x => x.kind !== 'instruction file'), item('instruction file', 'C:/w/repo/CLAUDE.md', 2000, 'folder above: C:/w/repo', 'claude_md')];
   const f = flagsOf('worker', roleItems([...flagRuns(2, { items: above }), ...runs], { days: 14 }));
   assert.deepEqual(f.map(x => [x.kind, x.name]), [['dropped', 'WebFetch'], ['dropped', 'ghost'], ['above', 'C:/w/repo/CLAUDE.md']], 'under 20 runs: no never-called flag');
+  assert.ok(!f.some(x => x.kind === 'dropped' && x.name === 'fork'), 'no dropped flag for fork');
+  assert.ok(!f.some(x => x.kind === 'dropped' && (x.name === 'general-purpose' || x.name === 'wren-notes')), 'no dropped flag for a list the run did not measure');
   assert.equal(f[0].words, 'worker runs called tool WebFetch that was not loaded (3 runs, 6 calls)');
   assert.ok(!JSON.stringify(f).includes('uuu'), 'names and sizes only');
   // norn doctor: one line per flagged role, its worst flag first

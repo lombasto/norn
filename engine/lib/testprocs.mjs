@@ -32,6 +32,10 @@ export function doomed(pid, { platform = process.platform, read = f => fs.readFi
   if (/^[ZX]/.test(f[0]) || (Number(f[6]) & PF_EXITING)) return true;
   return [...status.matchAll(/^(?:SigPnd|ShdPnd):\s*([0-9a-f]+)/gim)].some(m => (BigInt(`0x${m[1]}`) & SIGKILL_BIT) !== 0n);
 }
+// CI 47440571180: the reap judged its killed supervisor doomed, and the check after the file listed it again mid-exit (parent 1, its
+// command line still readable) and called it alive. Every "left alive after" check is this one judgement, never procsNaming alone.
+/** procsNaming(dirs, procs) less what the kernel already doomed; opts: doomed()'s { platform, read } */
+export const aliveNaming = (dirs, procs = listProcs(), opts) => procsNaming(dirs, procs).filter(p => !doomed(p.pid, opts));
 
 // CI-RED-7D65D2D (DEC-383): a LEAK RED names the cause, not a bare pid - each leftover's parent pid, whether that parent is alive in
 // the same listing (a pid reused by a process born after the child does not count) and the leftover's creation time.
@@ -44,4 +48,11 @@ export function leakText(left, procs = listProcs()) {
     const alive = !!par && !(Number.isFinite(par.created) && Number.isFinite(p.created) && par.created > p.created);
     return `pid ${p.pid} (${p.cmd}) [parent ${p.ppid ?? '?'} ${alive ? 'alive' : 'gone'}, created ${iso(p.created)}]`;
   }).join('; ');
+}
+
+// MAIL-b-539: ci-suite's check after a file judged by procsNaming alone, so a process its kill had doomed could still read as a LEAK RED
+/** ci-suite after test file f (its temp dir ft): what still names ft alive (aliveNaming) and its LEAK entry (null: none) -> { left, leak } */
+export function leakAfter(f, ft, procs = listProcs(), opts) {
+  const left = aliveNaming([ft], procs, opts);
+  return { left, leak: left.length ? { file: f, name: `left ${left.length} process(es) alive after the file: ${leakText(left, procs)}` } : null };
 }

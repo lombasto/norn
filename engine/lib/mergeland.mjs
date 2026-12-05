@@ -4,8 +4,8 @@
 // and records the PR on the branch's deliverable (a `pr` event; hand-landed S1: a lane committed by hand gets its deliverable here first). pr-ask S4 (DEC-a-706): it then asks GitHub to merge the PR once
 // every required check of its head passed - Norn waits for them itself (land-waits-for-checks: autoMerge) - (auto-merge, policy.pr.auto_merge;
 // never a draft) - with it off or refused the owner merges it; nobody merges or pushes main by hand.
-// Repo = the owner/name of the remote's URL, base = project deliverables.main, title = the deliverable's `delivers` line (the lane
-// brief's heading), else the branch: project data, nothing chosen here. RM-44 D1: a branch whose pushed head has open slop BLOCK
+// Repo = the owner/name of the remote's URL, base = project deliverables.main, title = what the deliverable delivers now (deliversOf: the heading
+// of the brief of the stage that last ended DONE on the branch - a reused lane's second PR is titled by its own stage), else the branch: project data, nothing chosen here. RM-44 D1: a branch whose pushed head has open slop BLOCK
 // findings (its stored check, or the check run now) gets no PR; RM-44 B: an opened PR's body carries that check's WARN list, and
 // SloppaChoppa 2 S4 (SPEC 4.1 a) the branch's size line (net lines by area from its merge base with main, tests apart), and RM-a-68 its
 // one-line risk rank (coderisk.mjs: where it stands against the last 100 landings).
@@ -17,7 +17,7 @@ import { makeGit } from './dlvgit.mjs';
 import { ownRevs } from './gitfacts.mjs';
 import { mergeConfig } from './mergecfg.mjs';
 import { readPrs } from './prcache.mjs';
-import { loadDeliverables, readAutoTries, noteAutoTry, handDeliverable, verdictHold, verdictRow } from './deliverables.mjs';
+import { loadDeliverables, readAutoTries, noteAutoTry, handDeliverable, verdictHold, verdictRow, deliversOf } from './deliverables.mjs';
 import { sameRepo } from './dlvmerge.mjs';
 import { record, loadState, laneName, idNum as runNum } from './records.mjs';
 import { readSync, writeSync } from './claims.mjs';
@@ -201,7 +201,7 @@ export function openPrs(o) {
     // hand-landed S1 (DIR-b-35): a lane committed by hand had no run's end to create its deliverable: it gets it here, before its PR is recorded
     if (!dlv && stateDir) dlv = handDeliverable(stateDir, { repo, branch, tip, title: pr?.title || null, ...(briefsDir ? { briefsDir } : {}) });
     if (!pr) {
-      const title = dlv?.data.delivers || branch;
+      const title = deliversOf(dlv) || branch;
       const body = [`Lane branch \`${branch}\`${dlv ? ` (${dlv.id}${dlv.data.lane ? `, lane ${dlv.data.lane}` : ''})` : ''}.`,
         `Norn tested it merged on ${main}: merge ${s7(head)}${run ? `, run ${run}` : ''}.`, ahead ? `The branch is ${ahead} commit(s) past that merge: merges of ${main} only.` : '', slop].filter(Boolean).join('\n\n');
       const bf = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'norn-pr-')), 'body.md');

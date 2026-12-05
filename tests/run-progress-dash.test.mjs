@@ -13,7 +13,8 @@ import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const BRIEF = '# task gen S1 (relief) - relief maps\n## Checklist\n1. **Relief shading**: shade the relief\n2. **Contour labels**: label the contours\n3. **Legend box**: a legend\nTime budget 60 min\nDone: ## DONE\n';
 // lane gen: a running S1 worker with a brief (3 items), NOTES naming item 1 done, and a mail to the lane sent after it started. The NOTES
-// are written after the start, as a worker writes them: the lane's state reads notes older than the run as another run's (lanestate.mjs progressOf)
+// are written after the start, as a worker writes them: the lane's state and the run's progress read notes older than the run as another run's
+// (lanestate.mjs progressOf; progress.mjs runProgress, which server.mjs hands the file's mtime as notes_at)
 function genRun(f) {
   const S = f.pa.state, briefs = path.join(S, 'briefs'), notes = path.join(S, 'notes', 'gen');
   fs.mkdirSync(briefs, { recursive: true }); fs.mkdirSync(notes, { recursive: true });
@@ -134,9 +135,12 @@ test('the browser: the chevron opens the lane in place (the checklist), Esc clos
 test('issue #153: a check-in after older ones is its own session, not stalled while live, and once exited never renders stalled', { timeout: 120000 }, async () => {
   const f = await fixture();
   try {
-    const S = f.pa.state, brief = path.join(S, 'briefs', 'checkin-brief.md'), now = Date.now(), ago = m => ({ now: () => new Date(now - m * 60000) });
+    const S = f.pa.state, brief = path.join(S, 'briefs', 'checkin-brief.md'), notes = path.join(S, 'notes', 'checkin', 'NOTES.md'), now = Date.now(), ago = m => ({ now: () => new Date(now - m * 60000) });
     fs.mkdirSync(path.dirname(brief), { recursive: true }); fs.writeFileSync(brief, BRIEF);
-    const ck = { kind: 'checkin', executor: 'claude', lane: 'checkin', agent: 'checkin', brief };
+    // the lane's one notes file, last written 5 min ago by an earlier check-in: it states every item, but not for the live one (lane-state S4a)
+    fs.mkdirSync(path.dirname(notes), { recursive: true }); fs.writeFileSync(notes, '# checkin\n## Checklist\n1. done - shaded\n2. done - labelled\n3. done - a legend\n');
+    fs.utimesSync(notes, (now - 5 * 60000) / 1000, (now - 5 * 60000) / 1000);
+    const ck = { kind: 'checkin', executor: 'claude', lane: 'checkin', agent: 'checkin', brief, notes };
     const old = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: ck }, ago(180)).id;
     record(S, { kind: 'run', ev: 'end', id: old, by: 'launcher', data: { exit: 0, outcome: 'done' } }, ago(179));
     record(S, { kind: 'mail', ev: 'create', by: 'controller', data: { from: 'role:controller', to: 'lane:checkin', subject: 'Owner: an old note', body: 'old' } }, ago(170));
@@ -144,10 +148,13 @@ test('issue #153: a check-in after older ones is its own session, not stalled wh
     const live = (await f.get('/api/agents?project=kestrel')).data.tree.find(n => n.id === id);
     assert.notEqual(live.progress.pace.state, 'stalled');
     assert.deepEqual([live.progress.pace.sessions, live.progress.pace.elapsed_min], [1, 1]);
+    assert.equal(live.progress.line, '0 of 3 items done', 'notes written before it started say nothing for it');
     assert.ok(!live.progress.slow.reasons.some(x => /mail/.test(x)), 'no mail added scope to a check-in');
     record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done' } });
     const tree = (await f.get('/api/agents?project=kestrel')).data.tree, node = tree.find(n => n.id === id);
     assert.notEqual(node.progress?.pace?.state, 'stalled');
+    // ended with no count in its record (it ran no `norn done`): no line and no item, whatever the notes say today
+    assert.deepEqual([node.progress.line, node.progress.items], ['', []]);
     assert.doesNotMatch(renderTab('runs', { tree }, { project: 'kestrel', now: Date.now() }).split('id="node-').find(x => x.startsWith(`${id}"`)) ?? '', /stalled/);
   } finally { await f.done(); }
 });

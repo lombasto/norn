@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState, RecordError } from '../engine/lib/records.mjs';
 import { scanRepo, globToRe, makeGit } from '../engine/lib/dlvgit.mjs';
-import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged } from '../engine/lib/deliverables.mjs';
+import { deliverablesView, loadDeliverables, lastInstall, deliverableConfig, formatDeliverable, latchMerged, backfillPlan, applyBackfill, formatBackfill, onRunDone, deliversOf, askDeliverable, closeLandedQuestions } from '../engine/lib/deliverables.mjs';
 import '../engine/lib/lanestate.mjs';   // the lane archive guard asks it (records.mjs archiveReads: registered when it loads)
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { fromTemplate } from './helpers/git-template.mjs';
@@ -228,7 +228,6 @@ test('git cost: a cold scan of N unmerged branches is ONE git call; behind / ahe
 });
 
 // ---------- backfill (DELIVERABLES-SPEC 2): dry run first, a printed table; --apply writes; never touches a branch ----------
-import { backfillPlan, applyBackfill, formatBackfill, onRunDone } from '../engine/lib/deliverables.mjs';
 
 function runDone(state, data, h = -30) {
   const s = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'codex-sol', ...data } }, { now: () => at(h - 1), views: false });
@@ -291,10 +290,21 @@ test('the launcher records a deliverable at a DONE exit: one per repo + branch, 
   const f = backfillFixture();
   const r1 = onRunDone(f.state, f.run, { now: () => at(-30) });
   assert.equal(r1.id, 'DLV-1');
-  const r2 = runDone(f.state, { lane: 'a', worktree: f.wt, brief: 'x.md' }, -2);
-  assert.equal(onRunDone(f.state, r2, { now: () => at(-2) }).ev, 'done');
+  // lane-state S4a: a second stage on the same lane branch appends a `done` that carries its own brief's heading; the row reads the newest
+  const brief2 = path.join(tmp('brief'), 'brief-a2.md'); fs.writeFileSync(brief2, '# task A-2 - the second stage\nbody\n');
+  const r2 = runDone(f.state, { lane: 'a', worktree: f.wt, brief: brief2 }, -2), d2 = onRunDone(f.state, r2, { now: () => at(-2) });
+  assert.equal(d2.ev, 'done'); assert.equal(d2.data.delivers, 'task A-2 - the second stage');
+  const dlv = loadDeliverables(f.state)[r1.id];
+  assert.equal(dlv.data.delivers, 'task A-1 - the native a layer', 'the create keeps the first stage\'s title');
+  assert.equal(deliversOf(dlv), 'task A-2 - the second stage');
   const row = deliverablesView({ stateDir: f.state, project: f.p, now: NOW }).rows[0];
-  assert.equal(row.run, r2); assert.equal(row.days, 0.1); assert.equal(row.lane, 'a');
+  assert.equal(row.run, r2); assert.equal(row.days, 0.1); assert.equal(row.lane, 'a'); assert.equal(row.delivers, 'task A-2 - the second stage');
+  // a hand-recorded `done` with no title: the newest that has one still names it
+  record(f.state, { kind: 'deliverable', ev: 'done', id: r1.id, by: 'launcher', data: { run: r2 } }, { now: () => at(-1), views: false });
+  assert.equal(deliversOf(loadDeliverables(f.state)[r1.id]), 'task A-2 - the second stage');
+  // no `done` that carries a title (a hand-built record): the create's title
+  const old = { data: { delivers: 'task A-1' }, history: [{ ev: 'create', data: { delivers: 'task A-1' } }, { ev: 'done', data: { run: 'RUN-9' } }] };
+  assert.equal(deliversOf(old), 'task A-1'); assert.equal(deliversOf({ data: {}, history: [] }), null);
   assert.equal(onRunDone(f.state, runDone(f.state, { lane: 'm', worktree: f.repo, brief: 'x.md' }), {}), null, 'main checkout: no deliverable');
   assert.equal(onRunDone(f.state, runDone(f.state, { lane: 'a', worktree: f.wt, brief: 'x.md', role: 'helper', parent: f.run }), {}), null, 'helper: none');
   assert.equal(onRunDone(f.state, runDone(f.state, { lane: 'a', worktree: path.join(f.wt, 'gone'), brief: 'x.md' }), {}), null, 'no git worktree: none');
@@ -403,7 +413,6 @@ test('backfill --only: the named branches are created whatever their evidence (p
 });
 
 // ---------- check-in rule (DELIVERABLES-SPEC 4): DONE > 24 h and not MERGED = ONE question per deliverable, never one per tick ----------
-import { askDeliverable, closeLandedQuestions } from '../engine/lib/deliverables.mjs';
 
 test('a merge / batch / park question is withdrawn once its deliverable lands; an open one stays; a dry pass writes nothing', () => {
   const { repo, a, b } = fixture();

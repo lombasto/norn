@@ -1,6 +1,6 @@
 // Truthful lanes (META-GENERAL-DESIGN 5, 12-S6): the lane list is LANE records only (no folder scan). What a lane is doing, why and
 // who moves it next is lanestate.mjs's one answer (RM-a-87); this module builds the Lanes rows around it (laneRows: the lane's
-// identity, its run strip, priority and place in the fill order, `st` and what the row says of its facts) and keeps the run strip
+// identity, its run chain, priority and place in the fill order, `st` and what the row says of its facts) and keeps the run chain
 // helpers (stripsOf, sortLanes). Pure over the caller's world.
 import { queueOf, DEFAULT_PRIORITY } from './runs.mjs';
 import { doerOf } from './crew.mjs';
@@ -47,18 +47,30 @@ export function laneRows(world, { all = false, pick = null, redPrs = null } = {}
 }
 
 // ---------- the attention board: the Map's lane band folded into each row ----------
-// The run strip: a lane's runs oldest first (the way mapGraph folds lanesOf + resume_of + helpersOf), bookkeeping runs left out; a bead
-// joins its predecessor (cont) when it is that run's hand-off resume - a gap is a fresh start; by = the run (a check-in) that started
-// or queued it. The row keeps the last STRIP.
+// The run chain (S4a, C1 8.4): a lane's runs by stage - each stage's runs oldest first, the stages in the order of their newest run, so
+// the lane's newest run ends the chain - bookkeeping left out (a queue entry filled into a run is no bead: the run is). In id order
+// alone a second stage's round sat between the first stage's runs and every link read "fresh start" (dash-speed). A bead says what it
+// continues: link 'handoff' = it is the next session of the run that handed off (of: data.resume_of, a run of the chain that ended
+// handoff), 'round' = a later round of its stage (round n, of = the stage's first run), null = no run before it on its stage - a
+// fresh start; a check-in or an audit continues nothing (its standing lane has one stage). round = which round of its stage it is in
+// (a hand-off stays in its round). min = the minutes it ran, null for a queued run: it has not started (PLAN 2.3 rule 6). by = the
+// run (a check-in) that started or queued it. The row keeps the last STRIP.
 export const STRIP = 6;
+const STANDING = ['checkin', 'audit'], QUEUED = ['queued', 'claimed'];
 function stripsOf(items, now) {
   const helpers = {}, by = {};
   for (const r of items) if (r.kind === 'run') { if (r.data?.role === 'helper') helpers[r.data.parent] = (helpers[r.data.parent] ?? 0) + 1;
     else if (r.data?.lane && !BOOKKEEPING.includes(r.state)) (by[r.data.lane] ??= []).push(r); }
-  return Object.fromEntries(Object.entries(by).map(([lane, rs]) => [lane, rs.sort((a, b) => runNum(a.id) - runNum(b.id)).map((r, i) => {
-    const [cls, word] = ['queued', 'claimed'].includes(r.state) ? ['idle', 'queued'] : runWord(r), e = r.history.findLast(h => h.ev === 'end')?.ts;
-    return { id: r.id, ...doerOf(r), cls, word, min: Math.max(0, Math.round(((e ? Date.parse(e) : now) - Date.parse(r.created)) / 60000)),
-      cont: !!r.data.resume_of && r.data.resume_of === rs[i - 1]?.id, helpers: helpers[r.id] ?? 0, by: r.history.find(h => h.ev === 'start' || h.ev === 'queue')?.run ?? null }; })]));
+  return Object.fromEntries(Object.entries(by).map(([lane, rs]) => {
+    const stages = new Map(), ids = new Map(rs.map(r => [r.id, r]));
+    for (const r of rs.sort((a, b) => runNum(a.id) - runNum(b.id))) { const k = r.data.stage ?? ''; (stages.get(k) ?? stages.set(k, []).get(k)).push(r); }
+    return [lane, [...stages.values()].sort((a, b) => runNum(a.at(-1).id) - runNum(b.at(-1).id)).flatMap(st => { let rounds = 0; const round = new Map();
+      return st.map((r, i) => {
+        const [cls, word] = QUEUED.includes(r.state) ? ['idle', 'queued'] : runWord(r), e = r.history.findLast(h => h.ev === 'end')?.ts, p = ids.get(r.data.resume_of);
+        const link = !i || STANDING.includes(r.data.kind) ? null : p?.end?.outcome === 'handoff' ? 'handoff' : 'round';
+        round.set(r.id, link === 'handoff' ? round.get(p.id) ?? rounds : ++rounds);
+        return { id: r.id, ...doerOf(r), cls, word, stage: r.data.stage ?? null, min: QUEUED.includes(r.state) ? null : Math.max(0, Math.round(((e ? Date.parse(e) : now) - Date.parse(r.created)) / 60000)),
+          link, of: link === 'handoff' ? p.id : link ? st[0].id : null, round: round.get(r.id), helpers: helpers[r.id] ?? 0, by: r.history.find(h => h.ev === 'start' || h.ev === 'queue')?.run ?? null }; }); })]; }));
 }
 // a lane's open question (the strip's "!" bead): the newest open question that names the lane
 const asksOf = items => { const o = {}; for (const q of items) if (q.kind === 'question' && q.state === 'open' && q.data?.lane && (!o[q.data.lane] || runNum(q.id) > runNum(o[q.data.lane]))) o[q.data.lane] = q.id; return o; };

@@ -1,6 +1,6 @@
 // NORN-UI-SYNC: Settings > Sync on the dash fixture - the state block, the ledger form (the doorbell topic is write-only: never echoed),
-// the guided set up / join through the server (POST /api/sync/plan | apply, the library's syncJoin in-process via o.syncWork with a fake
-// gh), reconcile from the page, and the cross-home conflict chip on a Lanes row. Temp bare repos: one origin, one ledger remote reached under a
+// the guided set up / join through the server (POST /api/sync/plan | apply, the library's syncJoin in a worker thread via o.syncWork with a
+// fake gh), reconcile from the page, and the cross-home conflict chip on a Lanes row. Temp bare repos: one origin, one ledger remote reached under a
 // GitHub-shaped URL through git's url.<base>.insteadOf (env); two dashboards = two machines. Synthetic names only; no network, no sleeps.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,8 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fixture } from './helpers/dash-fixture.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
-import { syncOp } from '../engine/dash/syncwork.mjs';
-import { snap } from '../engine/lib/fsnap.mjs';
+import { syncWorker } from './helpers/sync-worker.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { syncLines } from '../engine/dash/pages/settings.mjs';
 import { conflictChips } from '../engine/dash/pages/lanes.mjs';
@@ -37,9 +36,9 @@ function remotes() {
   git(seed, 'add', '.'); git(seed, ...ident, 'commit', '-qm', 'init'); git(seed, 'remote', 'add', 'origin', origin); git(seed, 'push', '-q', 'origin', 'main');
   return { origin, ledgerRemote };
 }
-/** one machine = one dash fixture (syncOp in-process outside the request's file snapshot, as in its worker thread): kestrel's repo a clone of origin, machine.json with a ledger block (no remote), the fake gh's answer in g */
+/** one machine = one dash fixture (syncOp in a worker thread as the server runs it, tests/helpers/sync-worker.mjs): kestrel's repo a clone of origin, machine.json with a ledger block (no remote), the fake gh's answer in g */
 async function machine(w, g, extra = {}) {
-  const f = await fixture({ dash: { syncWork: (op, a) => snap.exit(() => syncOp(op, { ...a, gh: args => (args[1] === 'repos/synthetic/ledger' ? (g.priv === null ? null : `${g.priv}\n`) : args[1] === 'user' ? 'joiner-login\n' : null), openPr: () => false, ledgerOpts: { push: false, gc: false } })) }, ...extra });
+  const f = await fixture({ dash: { syncWork: syncWorker(g) }, ...extra });
   const repo = f.pa.root;
   record(f.pa.state, { kind: 'run', ev: 'end', id: 'RUN-2', by: 'launcher', data: { exit: 0, outcome: 'done' } });   // the fixture's running run: a cut refuses one
   git(repo, 'init', '-q', '-b', 'main'); git(repo, 'remote', 'add', 'origin', w.origin); git(repo, 'fetch', '-q', 'origin'); git(repo, 'reset', '-q', 'origin/main');
@@ -73,7 +72,8 @@ test('Settings > Sync: solo state, the ledger form saves the remote and a write-
 });
 
 test('set up from the page: a public ledger is refused; Check is the dry run; Apply pauses, cuts the first home, publishes and resumes', { timeout: 180000 }, async () => {
-  const w = remotes(), g = { priv: false }, A = await machine(w, g), undo = viaGithub(w.ledgerRemote);
+  // the URL mapped before A boots: its sync loop's publish child (started by the Apply, awaited by close) gets it too, never the network
+  const w = remotes(), g = { priv: false }, undo = viaGithub(w.ledgerRemote), A = await machine(w, g);
   try {
     const body = { project: 'kestrel', home: 'a', remote: URL_, topic: TOPIC, bare: true };
     const pub = await A.post('/api/sync/plan', body);
@@ -102,7 +102,7 @@ test('set up from the page: a public ledger is refused; Check is the dry run; Ap
       const taken = await B.post('/api/sync/plan', { ...jb, home: 'a' });
       assert.equal(taken.data.ok, false); assert.match(taken.data.refused.join('\n'), /home id a is taken/);
       const j = await B.post('/api/sync/apply', jb);
-      assert.equal(j.data.ok, true, j.data.lines.join('\n'));
+      assert.equal(j.data.ok, true, JSON.stringify(j));   // a 500 has no lines: its error is the message
       assert.equal(homeOf(B.pa.state).id, 'b');
       const mf = fs.readFileSync(B.mf, 'utf8'), again = await B.post('/api/sync/apply', jb);
       assert.equal(again.data.ok, true); assert.equal(again.data.noop, true, again.data.lines.join('\n'));
@@ -116,6 +116,25 @@ test('set up from the page: a public ledger is refused; Check is the dry run; Ap
       assert.equal((await B.post('/api/sync/ledger', { project: 'kestrel', version: v, remote: 'https://github.com/synthetic/other.git' })).status, 409);
     } finally { await B.done(); }
   } finally { undo(); await A.done(); }
+});
+
+// CI-47386958707 (Windows): a successful Apply starts the sync loop at once, its first step a `norn sync publish` child writing <root>/ledger.git;
+// close() only flagged the loop, and the fixture's rmSync of the root failed ENOTEMPTY under that child. Here close() must leave no child and
+// no fs request. Off the network: the GitHub-shaped URL is mapped before the dashboard boots (its CLI children get that env), no doorbell topic
+const holding = () => process.getActiveResourcesInfo().filter(r => /^(ProcessWrap|FSReq|FileHandle)/.test(r));
+test('close() right after a bare Apply awaits the sync loop it started: no child left, rmSync deletes the root', { timeout: 120000 }, async () => {
+  const w = remotes(), undo = viaGithub(w.ledgerRemote), A = await machine(w, { priv: true });
+  try {
+    const body = { project: 'kestrel', home: 'a', remote: URL_, bare: true };
+    assert.equal((await A.post('/api/sync/plan', body)).data.ok, true);   // the dry run first, as the page does
+    const r = await A.post('/api/sync/apply', body);
+    assert.equal(r.data.ok, true, JSON.stringify(r));
+    await A.app.feeds.close(); await A.app.close();
+    await new Promise(t => setTimeout(t, 0));   // an exited child's handle is released in the loop's close phase, after this turn
+    assert.deepEqual(holding(), [], 'close() returned with these still open');
+    fs.rmSync(A.root, { recursive: true });   // no force, no retry: a writer under the root fails here on Windows (ENOTEMPTY)
+    assert.equal(fs.existsSync(A.root), false);
+  } finally { undo(); if (fs.existsSync(A.root)) await A.done(); }
 });
 
 test('a bad home id or no remote is refused before any work', { timeout: 60000 }, async () => {

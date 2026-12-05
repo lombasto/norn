@@ -280,12 +280,12 @@ function stopForClaim(state, run, why, kill) {
   return true;
 }
 /** may the claim on a lane with no live run be released as landed: its state (lanestate.mjs laneState) is idle or finished and the work
- *  fact of its subject run says landed - a merged deliverable, a landed ruling, its commits on main by a scan read after its end
+ *  fact of its subject run is landed (the fact's `where`, never its words: C2 4.5) - a merged deliverable, a landed ruling, its commits on main by a scan read after its end
  *  -> the landing in words ("RUN-3 (S1) landed as PR #5") | null. The subject is the lane's newest work run (PLAN 2.2), so an older
  *  stage's landing never frees a lane whose next stage has run (claim-orphan, 2 Dec: released on an old PR). Work dropped, a run with
  *  no commit and work no scan has read are no landing: the lease decides those */
 export function claimFree(st) {
-  const f = ['idle', 'finished'].includes(st.state) ? st.facts.find(x => ['work', 'delivery'].includes(x.key) && x.run && x.tone === 'green' && x.words.startsWith('landed ')) : null;
+  const f = ['idle', 'finished'].includes(st.state) ? st.facts.find(x => ['work', 'delivery'].includes(x.key) && x.run && x.where === 'landed') : null;
   return f ? `${f.run}${f.stage ? ` (${f.stage})` : ''} ${f.words}` : null;
 }
 /** claimsPass(state, { ledger, policy, now, kill, mergeq }) -> null (not synced) | { renewed, fenced, taken, released, stale, offline?,

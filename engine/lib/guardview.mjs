@@ -39,9 +39,12 @@ export function insType(a) {
   return CHECKS[a.check]?.family === 'memory' ? 'memory' : 'instructions';
 }
 
+/** a SloppaChoppa finding's places: the ones it carries (doc-findings-view S6), else its one file and line (a finding that names no other) */
+const codePlaces = f => f.places ?? (f.file ? [placeOf(f.file, f.line)] : []);
+
 /**
  * guardRows({ ins, tests, advice, holds, docs }) -> rows [{ id, type, severity, surface, places, why, source, action, go }] (places: advisory.mjs's,
- * the first is where the fix goes; a code or voice finding has one, a model card or a refusal none)
+ * the first is where the fix goes; a code or voice finding has its own and every other it names (K9's copies, K10's cycle, K27's partner), a model card or a refusal none)
  * ins = instructionsView (findings + rules.advisories), tests = testsView, advice = adviceOf (cards), holds = [{ branch, run, lane,
  * blocks }] (slop holds with their OPEN blocks), voice = [{ branch, run, findings }] (host.mjs voiceFindings: the unrated model findings), refusals = scope.mjs refusals (META-DOD 2), docs = the project's docs list [{ i, path }]. go = where it is fixed: { tab, ins?,
  * line?, doc?, jump? }. A finding on a file the Docs tab lists is a docs row (fixed there).
@@ -84,11 +87,11 @@ export function guardRows({ ins = null, tests = null, advice = null, holds = [],
     out.push({ id: 'M-' + c.key, type: 'models', severity: c.severity, surface: `class ${c.id}`, places: [], why: c.title, source: c.source?.ref ?? c.source ?? null,
       action: c.fix ?? null, cls: c.id, ...fixOf('model-advice', ADVICE_FIX, 'Model advice for a class of work'), go: { tab: 'spend', sub: 'advice' } });
   for (const h of holds) for (const b of h.blocks || [])
-    out.push({ id: 'S-' + b.fp, type: 'code', severity: 'high', surface: `branch ${h.branch}`, places: b.file ? [placeOf(b.file, b.line)] : [], why: `${b.rule}: ${b.msg}`,
+    out.push({ id: 'S-' + b.fp, type: 'code', severity: 'high', surface: `branch ${h.branch}`, places: codePlaces(b), why: `${b.rule}: ${b.msg}`,
       source: 'SloppaChoppa (norn slop check)', action: 'fix it on the branch, or waive it (norn rec add waiver)', run: h.run ?? null, rule: b.rule, msg: b.msg, branch: h.branch, ...fixOf('slop-block', SLOP_FIX, SLOP_FIX.title),
       go: { tab: 'slop', jump: 'slop-S-' + b.fp } });   // its own Slop row (an ended run is on no live Runs view)
   for (const v of voice) for (const f of v.findings || [])
-    out.push({ id: 'V-' + f.fp, type: 'code', severity: 'low', surface: `branch ${v.branch} · second voice`, places: f.file ? [placeOf(f.file, f.line)] : [], why: `${f.rule}: ${f.msg}`, quote: f.snippet,
+    out.push({ id: 'V-' + f.fp, type: 'code', severity: 'low', surface: `branch ${v.branch} · second voice`, places: codePlaces(f), why: `${f.rule}: ${f.msg}`, quote: f.snippet,
       source: 'SloppaChoppa second voice (shadow: recorded, never holds)', action: 'rate it: right or wrong', run: v.run ?? null, rate: { fp: f.fp, rule: f.rule },
       ...fixOf('slop-voice', VOICE_FIX, VOICE_FIX.title), go: { tab: 'slop', jump: 'slop-V-' + f.fp } });
   // META-DOD 2: a call Norn's scope hook refused (scope.mjs refusals: the run, its tool, the target, the plain reason)

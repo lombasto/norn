@@ -36,7 +36,7 @@ test('lane-live-work C: the PR track follows current work, leaving an older deli
   assert.match(lanes({ lanes: [{ ...by('q'), project: 'p' }] }, { now: Date.now(), laneShow: LANE_SHOW.map(g => g[0]), laneOpen: new Set() }), /<span class="ltrack none"><\/span>/, 'the page draws no track for it');
 });
 
-test('the run strip: oldest left, at most 6, joined on a hand-off chain, a gap on a fresh start, helpers counted, the open question', () => {
+test('the run strip: oldest left, at most 6, each bead says what it continues (a round of its stage, a hand-off resume), helpers counted, the open question', () => {
   const s = mkTmp('lanes-board-');
   record(s, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'reef' } });
   const ids = [];
@@ -47,7 +47,10 @@ test('the run strip: oldest left, at most 6, joined on a hand-off chain, a gap o
   const q = record(s, { kind: 'question', ev: 'create', by: 'controller', data: { lane: 'reef', title: 'which tile?' } }).id;
   const l = rowsOf(s).find(x => x.name === 'reef');
   assert.deepEqual(l.runs.map(r => r.id), ids.slice(-6), 'the last 6 runs, oldest first');
-  assert.deepEqual(l.runs.map(r => r.cont), [false, false, false, false, false, true], 'only the resume joins its predecessor');
+  // what each bead continues (S4a): one stage, so every run after the first is a later round of it, the resume the next session of
+  // the run that handed off - in the same round
+  assert.deepEqual(l.runs.map(r => [r.stage, r.link, r.of, r.round]), [...[2, 3, 4, 5, 6].map(n => [null, 'round', ids[0], n]), [null, 'handoff', a, 6]], 'rounds of the stage, then the hand-off resume');
+  assert.ok(l.runs.every(r => !('cont' in r)), 'no cont field: the page joins a bead from link and of');
   assert.equal(l.runs.at(-1).helpers, 2, 'the running bead counts its helpers');
   assert.equal(l.runs.at(-1).cls, 'running'); assert.equal(l.runs[0].cls, 'stopped');
   assert.ok(l.runs.every(r => Number.isInteger(r.min) && r.min >= 0), 'each bead has its minutes');
