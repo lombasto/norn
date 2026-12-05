@@ -48,7 +48,6 @@ const SENT = {
   ok: 'Phone access works: open the address on your phone.',
 };
 const TONE = { off: 'none', funnel: 'bad', ok: 'ok' };
-export const REACH_STATES = Object.keys(SENT);
 
 /**
  * The fold. f = { remote (machine.json dash.remote, raw), port, exe (the tailscale CLI or null), status (statusOf), serve (serveOf),
