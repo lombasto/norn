@@ -415,8 +415,11 @@ test('a dashboard restart ends although the open page\'s stream is still joining
   let got = '', restarted = null; s.setEncoding('utf8'); s.on('data', d => { got += d; }); s.on('error', () => {});
   try {
     await new Promise((r, j) => { s.once('connect', r); s.once('error', j); });
+    // the join's call, not a count of loop turns: on loaded ubuntu CI 2000 setImmediate turns ended before the request reached it ([0, 0]).
+    // The seat is taken before join's first await, its hub's stats are still out: the close below begins while the hub opens
+    const { streams } = f.app, join = streams.join, seated = new Promise(r => { streams.join = (...a) => { const p = join(...a); r(); return p; }; });
     s.write(`GET /api/stream?project=kestrel HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`);
-    const { streams } = f.app; for (let i = 0; i < 2000 && !streams.clients(); i++) await new Promise(r => setImmediate(r));
+    await seated;
     assert.deepEqual([streams.clients(), streams.hubs()], [1, 0], 'the stream holds its seat while its hub is still opening');
     restarted = f.restart().then(() => 'restarted');
     assert.equal(await restarted, 'restarted');
