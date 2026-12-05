@@ -23,7 +23,7 @@ const HOLDER = `import fs from 'node:fs'; import { withLock } from ${JSON.string
 const [a, b, flag, ms] = process.argv.slice(1);
 withLock(a, () => withLock(b, () => { fs.writeFileSync(flag, 'held'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(ms)); }));
 fs.writeFileSync(flag, String(Date.now()));`;
-const toFake = (exe, args, opts) => { const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], opts); };
+const toFake = (exe, args, opts) => { const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], { ...opts, windowsHide: true }); };
 const until = async (fn, ms = 15000, what = 'a condition') => { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}`); await new Promise(r => setTimeout(r, 10)); } };
 const turns = S => readThread(S).items.filter(l => l.kind === 'turn').length;
 
