@@ -1,5 +1,6 @@
-// A monorepo project (subdir): the steering-file scan keeps to its own folder - the files from the repo root down to the subdir load
-// every session (its runs work there), files nested under it load on demand, and the repo's other folders (other projects) are left
+// A monorepo project (subdir): the steering-file scan keeps to its own folder - the repo root's file loads every session, every nested
+// file (the folders down to the subdir, the project's own file, files under it) is on-read with its folder (doc-findings-view H2:
+// delivered when a run reads there, its share of runs measured, not assumed), and the repo's other folders (other projects) are left
 // out (their CLAUDE.md was scanned, flagged and sent to the fixer as this project's). Norn's own prompts are marked as Norn's.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,13 +13,13 @@ import { guardRows } from '../engine/lib/guardview.mjs';
 after(cleanTmp);
 const put = (f, t = '# x\n') => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
 
-test('subdir project: root + the folders down to the subdir every session, nested on demand, other folders left out', () => {
+test('subdir project: the root every session, the folders down to the subdir and under it on-read with their folder, other folders left out', () => {
   const root = mkTmp('mono-'), state = mkTmp('mono-state-'), home = mkTmp('mono-home-');
   for (const f of ['CLAUDE.md', 'apps/CLAUDE.md', 'apps/shack/CLAUDE.md', 'apps/shack/ui/CLAUDE.md', 'apps/other/CLAUDE.md', 'tools/CLAUDE.md']) put(path.join(root, f));
   const rel = r => path.relative(root, r.path).replace(/\\/g, '/');
   const rows = discover({ name: 'shack', root, subdir: 'apps/shack', state }, { home, git: false }).filter(r => r.kind === 'repo');
-  const by = Object.fromEntries(rows.map(r => [rel(r), r.load]));
-  assert.deepEqual(by, { 'CLAUDE.md': 'session', 'apps/CLAUDE.md': 'session', 'apps/shack/CLAUDE.md': 'session', 'apps/shack/ui/CLAUDE.md': 'on-demand' });
+  const by = Object.fromEntries(rows.map(r => [rel(r), [r.load, r.folder ?? null]]));
+  assert.deepEqual(by, { 'CLAUDE.md': ['session', null], 'apps/CLAUDE.md': ['on-read', 'apps'], 'apps/shack/CLAUDE.md': ['on-read', 'apps/shack'], 'apps/shack/ui/CLAUDE.md': ['on-read', 'apps/shack/ui'] });
   // without a subdir the whole repo is the project, as before
   const all = discover({ name: 'mono', root, state }, { home, git: false }).filter(r => r.kind === 'repo').map(rel).sort();
   assert.deepEqual(all, ['CLAUDE.md', 'apps/CLAUDE.md', 'apps/other/CLAUDE.md', 'apps/shack/CLAUDE.md', 'apps/shack/ui/CLAUDE.md', 'tools/CLAUDE.md']);

@@ -71,7 +71,7 @@ export function fileAdvice(r) {
   const out = [], st = r.standing_tokens ?? r.tokens ?? 0;
   if (!r.exists && !r.generated) out.push({ sev: 'bad', text: 'listed as loaded, but the file is missing: restore it or drop the reference' });
   if (r.generated && ['drift', 'missing', 'unmanaged'].includes(r.drift)) out.push({ sev: 'bad', text: 'a generated copy out of sync with its source: regenerate it' });
-  if (r.load === 'session' && st > FILE_BUDGET) out.push({ sev: 'warn', text: `every session loads it at ${tk(st)} tokens (budget ${tk(FILE_BUDGET).slice(1)}): move detail that only some tasks need into an on-demand doc or a skill` });
+  if (r.load === 'session' && st > FILE_BUDGET) out.push({ sev: 'warn', text: `every session loads it at ${tk(st)} tokens (budget ${tk(FILE_BUDGET).slice(1)}): move detail that only some tasks need into a note (docs/agents, one index line) or the CLAUDE.md of the folder it is about` });
   if (r.map_state === 'conflict') out.push({ sev: 'warn', text: 'says something another loaded file also says: keep it in one place' });
   if (r.stale) out.push({ sev: 'warn', text: `${r.stale} paragraph${r.stale > 1 ? 's' : ''} no run has read lately: delete or confirm ${r.stale > 1 ? 'them' : 'it'}`, go: 'slop', finding: r.slop?.stale });
   if (r.findings) out.push({ sev: 'warn', text: `${r.findings} finding${r.findings > 1 ? 's' : ''} from the checks`, go: 'slop', finding: r.slop?.finding });

@@ -4,9 +4,9 @@
 // The list and the findings come from the ONE instruction scan (server insCache); nothing here reads a file. Pure: the browser loads it.
 import { capList, SUB_CAP } from './subviews.mjs';
 
-/** [id, label] in the order the list shows them: who loads the file */
-export const DOC_GROUPS = [['session', 'Loaded every session'], ['checkin', 'Check-ins read'], ['chat', 'The chat reads'], ['role', 'Roles load'],
-  ['on-demand', 'Read on demand'], ['memory', 'Memory · the index and its topic files'], ['skills', 'Skills'], ['source', 'Sources (they generate files above)'],
+/** [id, label] in the order the list shows them: who loads the file; session, on-read and on-demand are the three homes (PLAN-HOMES s.2) */
+export const DOC_GROUPS = [['session', 'Every run loads'], ['checkin', 'Check-ins read'], ['chat', 'The chat reads'], ['role', 'Roles load'],
+  ['on-read', 'In a folder: a run gets it when it reads there'], ['on-demand', 'On demand: notes and files a run opens'], ['memory', 'Memory · the index and its topic files'], ['skills', 'Skills'], ['source', 'Sources (they generate files above)'],
   ['project', 'Project docs']];
 const fwd = s => String(s ?? '').replace(/\\/g, '/').toLowerCase();
 /** a project doc's key (its index in project.json "docs"); a scan file's key is its row id */
