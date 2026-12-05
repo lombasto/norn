@@ -133,6 +133,34 @@ test('Guarantors: every check once with the rules it backs, what it stops, who i
   assert.match(html, /id="dguar-hook-H-no-stash">[^]*git stash is refused[^]*Norn&#39;s claude write runs[^]*>on<[^]*D-rule-0/);
 });
 
+// H4b: the state cell (on / watch / off / gone, from guarantorOf's ids: mode on a PH- id), a PH- row's words from its file's explain (the
+// server passes them in `what`), "would have stopped N in 30 days" from the watch refusals of that rule, and the switch on a hook row
+test('Guarantors: a state cell per check, a PH- row\'s explain words, its watch count, and the switch on a hook row', () => {
+  const reg = (id, x) => ({ class: 'mechanical', guarantor: { kind: 'hook', ids: [id] }, how: null, on: !!x.on, ids: [{ id, gone: false, ...x }] });
+  const home = { path: 'C:/p/CLAUDE.md', line: 3, row: 'r-root', kind: 'repo' };
+  const rule = (id, g) => ({ id, text: `rule ${id}`, home, homes: [home], enforcement: { kind: 'hook', target: g.guarantor.ids[0], path: null, guarantor: true }, fired: null, repeats: 0, cluster: null, state: g.on ? 'enforced' : 'prose', register: g });
+  const v = { rows: [], findings: [], rules: { advisories: [], cards: [], rules: [
+    rule('D-no-stash', reg('PH-no-stash', { on: false, mode: 'watch' })), rule('D-own', reg('PH-own', { on: true, mode: 'on' })), rule('D-browser', reg('H-tests-browser', { on: true })),
+    rule('D-scope', reg('H-push-main', { on: false })), rule('D-lost', reg('PH-lost', { on: false, gone: true })),
+    { id: 'D-k', text: 'k', home, homes: [home], enforcement: { kind: 'slop', target: 'K2', path: null, guarantor: true }, fired: null, repeats: 0, cluster: null, state: 'enforced', register: { class: 'mechanical', guarantor: { kind: 'slop', ids: ['K2'] }, how: null, on: true, ids: [{ id: 'K2', on: true, gone: false }] } }] } };
+  const G = guarantorsPart(v, { what: { 'PH-no-stash': 'git stash is refused: its list is shared by every worktree' }, watched: { 'PH-no-stash': 3 } }).guarantors, by = id => G.find(g => g.id === id);
+  assert.deepEqual(Object.fromEntries(G.map(g => [g.id, g.state])), { 'PH-no-stash': 'watch', 'PH-own': 'on', 'H-tests-browser': 'on', 'H-push-main': 'off', 'PH-lost': 'gone', K2: 'on' });
+  assert.equal(by('PH-no-stash').what, 'git stash is refused: its list is shared by every worktree'); assert.equal(by('PH-no-stash').watched, 3);
+  assert.equal(by('PH-own').watched, 0, 'a hook row with no watch refusal: 0'); assert.equal(by('K2').watched, null, 'a slop row: not this record');
+  const html = renderTab('docs', { ...docsList({ v }), sub: 'guarantors', guarantors: G }, {});
+  const row = id => html.match(new RegExp(`<tr class="dguar" id="dguar-[a-z]+-${id}">[^]*?</tr>`))[0];
+  assert.match(row('PH-no-stash'), /data-k="state"><span class="chip [a-z]+">watch</);
+  assert.match(row('PH-no-stash'), /git stash is refused: its list is shared by every worktree/);
+  assert.match(row('PH-no-stash'), /would have stopped 3 in 30 days/);
+  assert.match(row('PH-lost'), /data-k="state"><span class="chip [a-z]+">gone</);
+  assert.match(row('H-push-main'), /data-k="state"><span class="chip [a-z]+">off</);
+  // the switch: a PH- row on <-> watch, a built-in one on <-> off; a gone one and a slop one have none here
+  assert.match(row('PH-no-stash'), /data-act="guarantor-switch" data-id="PH-no-stash" data-from="watch" data-to="on"/);
+  assert.match(row('PH-own'), /data-act="guarantor-switch" data-id="PH-own" data-from="on" data-to="watch"/);
+  assert.match(row('H-tests-browser'), /data-act="guarantor-switch" data-id="H-tests-browser" data-from="on" data-to="off"/);
+  assert.doesNotMatch(row('PH-lost'), /guarantor-switch/); assert.doesNotMatch(row('K2'), /guarantor-switch/);
+});
+
 test('both parts under the `other` budget (100 kB) on a 300-rule fixture, with the full count', () => {
   const v = scan(300), P = rulesPart(v), G = guarantorsPart(v);
   assert.equal(P.n, 300); assert.equal(P.rules.length, 300);
