@@ -3,7 +3,7 @@
 // default priority. A P1 merge, a P1 and a P2 build started over it; it started at 03:17Z. Replayed here: with main red (the cache file
 // ci-main.json, as ciwatch.mjs writes it) the fix is first in the fill order and ready once its own lane's run ended, the door refuses the
 // after: on another lane's work, and `norn plan` marks it [fixes main]; with main green it is an ordinary run.
-// reads: engine/lib/runs.mjs, engine/lib/usageguard.mjs, engine/lib/checkinguards.mjs, engine/lib/prcache.mjs, engine/lib/plan.mjs
+// reads: engine/lib/usageguard.mjs, engine/lib/checkinguards.mjs, engine/lib/prcache.mjs, engine/lib/plan.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
