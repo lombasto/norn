@@ -349,9 +349,11 @@ export function roleItems(runs, { days = 7 } = {}) {
 
 // ---------- S7 (PLAN 4.5): "asked for, not there" - a call for a name the run's first request did not carry ----------
 // Judged on the MAIN chain's calls (standing.mjs useOf calls: tools, skills, subagents): a subagent loads its own tools (web-fetch's WebFetch
-// is not the run's). A tool only on a run whose set has the request shape (an older CLI's set holds the tool schemas as one row); a skill
-// and an agent type always (their lists are attachments). An MCP tool (by its server) and a ToolSearch select: are not judged here, nor an
-// agent call of type fork (the Agent tool's own fork of the calling session: never in the agent list).
+// is not the run's). A name is judged only against a list the run's set carries: a tool only on a set with the request shape (an older CLI's
+// set holds the tool schemas as one row), a skill only on a set with at least one skill item, an agent type only on a set with at least one
+// agent type item (a set without the list did not measure it, e.g. it was not in the run's head: every call would read as "not loaded").
+// An MCP tool (by its server) and a ToolSearch select: are not judged here, nor an agent call of type fork (the Agent tool's own fork of the
+// calling session: never in the agent list).
 const ASK = [['tools', 'tool'], ['skills', 'skill'], ['subagents', 'agent type']];
 const FORK = 'fork';   // the Agent tool's built-in subagent_type that forks the calling session: never in the agent list, so never "loaded"
 /** the ended runs with their items -> [{ what, name, runs, calls, newest }]: each name a run's main chain called and its first request did not carry, most runs first */
@@ -359,9 +361,10 @@ function askedOf(rs, toks) {
   const by = new Map();
   for (const r of rs) {
     if (!r.used || !r.calls) continue;
-    const held = new Set(toks.get(r).map(x => (x.kind === 'tool' ? x.name.replace(/^tool /, '') : x.name))), request = r.items?.method === 'request';
-    for (const [k, what] of ASK) for (const [name, c] of Object.entries(r.calls[k] || {})) {
-      if (held.has(name) || (k === 'tools' && !request) || name === '(none)' || (k === 'subagents' && name === FORK)) continue;
+    const xs = toks.get(r), held = new Set(xs.map(x => (x.kind === 'tool' ? x.name.replace(/^tool /, '') : x.name)));
+    const measured = { tools: r.items?.method === 'request', skills: xs.some(x => x.kind === 'skill'), subagents: xs.some(x => x.kind === 'agent type') };
+    for (const [k, what] of ASK) if (measured[k]) for (const [name, c] of Object.entries(r.calls[k] || {})) {
+      if (held.has(name) || name === '(none)' || (k === 'subagents' && name === FORK)) continue;
       const key = what + '\u0000' + name, a = by.get(key) ?? by.set(key, { what, name, runs: 0, calls: 0, newest: null }).get(key);
       a.runs++; a.calls += c; if (String(r.created) > String(a.newest ?? '')) a.newest = r.created;
     }
