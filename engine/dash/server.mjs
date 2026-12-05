@@ -211,9 +211,10 @@ export function runningRows(live, rows) {
   const by = new Map(rows.map(l => [`${l.project}|${l.name}`, l]));
   return live.map(n => ({ ...(by.get(`${n.project}|${n.lane}`) ?? { name: n.lane ?? n.id, id: null, state: null, data: {} }), run: n.id, dwarf: n.dwarf ?? null, kind_word: n.kind_word ?? null, executor: n.executor ?? null, run_state: 'running', project: n.project }));
 }
-// a lost run's pause, as stopSaid's stop: its pause event with the lane's words of it | null (not lost, or no pause order)
+// a lost run's pause, as stopSaid's stop: its pause event with the lane's words of it | null (not lost, or no pause order). ev is the
+// event's own (pe.ev), never a literal: the lane-state guard reads a literal pause event as a write that must carry its intent
 const pauseSaid = r => { const says = r?.history && r.state === 'lost' ? pauseSays(r) : null, pe = says ? r.history.findLast(h => h.ev === 'pause') : null;
-  return says ? { ev: 'pause', by: pe.by ?? null, why: pe.data?.why ?? null, says } : null; };
+  return says ? { ev: pe.ev, by: pe.by ?? null, why: pe.data?.why ?? null, says } : null; };
 /** lane-state S5 (CHECK-C2 section 3 item 8; the owner read the Runs list): a run stopped from outside - its kill, or Norn's own stop
  *  (lanestate.mjs stopOf: the event the lane line reads) - says what is meant by its stop, in the words of that event's intent
  *  (runs.mjs intentWords), then the free why: "stopped: paused until RUN-7 ends - the audit goes first". Never a bare "killed", which
