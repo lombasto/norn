@@ -112,7 +112,10 @@ test('each filter chip: all, unchecked, broken lately (not measured), costly, co
   for (const [k] of RULE_SHOW) assert.match(page(k), new RegExp(`data-act="docs-show" data-show="${k}" aria-pressed="true"`), `${k} is on`);
   assert.equal((page('unchecked').match(/<tr class="drule"/g) || []).length, P.counts.unchecked);
   assert.equal((page('cold').match(/<tr class="drule"/g) || []).length, P.counts.cold);
-  assert.match(page('broken'), /id="docs-rules-empty">not measured: the breaks join \(H5\) is not built yet/);
+  assert.match(page('broken'), /id="docs-rules-empty">not measured: no rule has a hook or slop guarantor that leaves a record</, 'counts.broken null: not measured, said why');
+  const none = renderTab('docs', { ...docsList({ v }), sub: 'rules', rules: { ...P, counts: { ...P.counts, broken: 0 } } }, { docShow: 'broken' });
+  assert.match(none, /id="docs-rules-empty">no rule broke in 30 days</, 'counts.broken 0: measured, none broke');
+  assert.doesNotMatch(none + page('broken'), /not built yet/);
   assert.match(page('all'), /data-show="broken" aria-pressed="false" title="not measured"/);
   assert.match(page('bogus'), /data-show="all" aria-pressed="true"/, 'an unknown filter is all');
   const idx = fs.readFileSync(path.join(ROOT, 'engine/dash/index.html'), 'utf8');
