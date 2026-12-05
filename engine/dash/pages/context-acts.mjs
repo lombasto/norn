@@ -9,6 +9,9 @@
 // decision + directive); the popover then says what was sent - the fixer's card is where its change is applied.
 // doc-curate: the reader head's "Curate this file" sends the file's curation (POST /api/fixall { curate, tap? }: ONE decision + directive,
 // one read-only fixer run); tap only from a home file / Norn prompt / role file, whose button carries data-tap (doc-findings-view S5).
+// guarantor-switch: Docs > Guarantors' switch asks the owner's why (none: nothing sent), then POST /api/guarantor { id, from, to, why }
+// (one file + one decision; a stale from is 409, a refusal shown by its message); on 200 the Docs part is dropped so the view is fetched
+// again with the new state (the server asks its scan again too).
 import { ctxView } from './context.mjs';
 import { esc } from '../cells.mjs';
 const ticksOf = u => ({ profile: u.r.ticks.profile, drop: [...u.r.ticks.drop] });
@@ -45,4 +48,8 @@ export const acts = {
     post('/api/fixall', { project: S.project, curate: b.dataset.file, ...(b.dataset.tap ? { tap: true } : {}) })
       .then(r => { b.outerHTML = `<span class="chip ok">sent</span> <span class="small">${esc(r.id)} + ${esc(r.directive)}${r.again ? ' (sent already)' : ''}: one read-only fixer run; apply or discard its card in Slop</span>`; },
         e => { b.disabled = false; err(e.message); }); },
+  'guarantor-switch': (b, { S, post, err, render }) => { const { id, from, to } = b.dataset;
+    const why = prompt(`Switch ${id} ${from} -> ${to}: your reason (it goes in the decision)`)?.trim(); if (!why) return;
+    b.disabled = true;
+    return post('/api/guarantor', { project: S.project, id, from, to, why }).then(() => { delete S.parts.docs; render(); }, e => { b.disabled = false; err(e.message); }); },
 };
