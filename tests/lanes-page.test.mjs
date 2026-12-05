@@ -86,14 +86,20 @@ test('a corrupt roadmap is an error on the Lanes page and a lane\'s page, never 
   } finally { await f.done(); }
 });
 
-test('the run strip: oldest left, a hand-off bead joined, a fresh start apart, helpers on the running bead, "!" for an open question, "+n" older; no legend footer (owner 2026-11-20): the words are in the bead titles and the ? popover', () => {
-  const l = { name: 'reef', ask: 'Q-9', runs_total: 5, runs: [{ id: 'RUN-1', cls: 'stopped', word: 'STOPPED', min: 3, cont: false, helpers: 0 },
-    { id: 'RUN-2', cls: 'handoff', word: 'HANDOFF', min: 40, cont: false, helpers: 0 }, { id: 'RUN-3', cls: 'running', word: 'running', min: 12, cont: true, helpers: 2 }] };
+test('the run strip: by stage oldest left, the hand-off resume joined to the run it continues, a round or a fresh start apart, helpers on the running bead, "!" for an open question, "+n" more; no legend footer (owner 2026-11-20): the words are in the bead titles and the ? popover', () => {
+  // beads as lanes.mjs stripsOf builds them (S4a): stage, link ('handoff' | 'round' | null), of, round, min (null while queued)
+  const l = { name: 'reef', ask: 'Q-9', runs_total: 6, runs: [{ id: 'RUN-1', stage: 'S1', cls: 'stopped', word: 'STOPPED', min: 3, link: null, of: null, round: 1, helpers: 0 },
+    { id: 'RUN-2', stage: 'S1', cls: 'handoff', word: 'HANDOFF', min: 40, link: 'round', of: 'RUN-1', round: 2, helpers: 0 }, { id: 'RUN-3', stage: 'S1', cls: 'running', word: 'running', min: 12, link: 'handoff', of: 'RUN-2', round: 2, helpers: 2 },
+    { id: 'RUN-5', stage: 'S2', cls: 'idle', word: 'queued', min: null, link: null, of: null, round: 1, helpers: 0 }] };
   const s = strip(l), beads = [...s.matchAll(/<li class="bd t-(\w+)( cont)?( ask)?"/g)].map(m => m[1] + (m[2] ? '+' : '') + (m[3] ? '?' : ''));
-  assert.deepEqual(beads, ['stopped', 'handoff', 'running+', 'needs?'], 'oldest left; only the resume joins; the question last');
-  assert.match(s, /<li class="bmore small mute" title="2 older runs">\+2<\/li>/);
-  assert.match(s, /RUN-3: running, 12 min, resumes the run before, 2 helpers<\/span>[^]*?<b class="hc">2<\/b>/, 'the helper count on the running bead, said in words too');
-  assert.match(s, /^<ol class="lstrip" aria-label="Runs of reef, oldest first">/);
+  assert.deepEqual(beads, ['stopped', 'handoff', 'running+', 'idle', 'needs?'], 'by stage, oldest left; only the hand-off resume joins; the question last');
+  assert.match(s, /<li class="bmore small mute" title="2 more runs before these">\+2<\/li>/);
+  assert.match(s, /title="RUN-2 \(S1\): HANDOFF, 40 min, round 2 of RUN-1"/, 'a later round of its stage, in words');
+  assert.match(s, /RUN-3 \(S1\): running, 12 min, the next session of RUN-2, 2 helpers<\/span>[^]*?<b class="hc">2<\/b>/, 'the helper count on the running bead, said in words too');
+  assert.match(s, /title="RUN-5 \(S2\): queued"/, 'a queued run has not run: no minutes, and a fresh start says nothing');
+  assert.match(s, /^<ol class="lstrip" aria-label="Runs of reef, by stage, oldest first">/);
+  const cut = strip({ name: 'x', runs: [{ id: 'RUN-6', cls: 'stopped', word: 'STOPPED', min: 2, link: null, of: null, round: 1 }, { id: 'RUN-8', cls: 'running', word: 'running', min: 1, link: 'handoff', of: 'RUN-7', round: 2 }] });
+  assert.doesNotMatch(cut, / cont"/, 'a resume joins only the run it continues, not whichever bead sits before it');
   assert.match(strip({ name: 'x', runs: [] }), /no runs/);
   const h = page(), help = h.slice(h.indexOf('class="lhelp'), h.indexOf('</details>', h.indexOf('class="lhelp')));
   assert.ok(!h.includes('class="llegend'), 'no legend footer');
@@ -243,7 +249,8 @@ test('S3 the browser: ?tab=lanes&lane= opens that row in view and a reload keeps
 const STORY = ['Asked', 'Ran', 'Cost', 'Landed', 'Decided', 'Open'];
 const READER = lane('pytest-reader', 'today', { run: 'RUN-140', ask: 'Q-81', usd: { total: 4.38, live: 0, runs: 4 },
   driver: { objective: 'Read pytest output', sources: [{ kind: 'brief', id: 'task-reader-brief', title: 'Read pytest output into the run record', doc: 'brief:task-reader-brief', href: '?tab=docs' }] },
-  runs: [{ id: 'RUN-137', cls: 'handoff', word: 'HANDOFF', min: 40 }, { id: 'RUN-138', cls: 'done', word: 'DONE', min: 30, cont: true }, { id: 'RUN-139', cls: 'done', word: 'DONE', min: 5 }, { id: 'RUN-140', cls: 'done', word: 'DONE', min: 4 }],
+  runs: [{ id: 'RUN-137', stage: 'S1', cls: 'handoff', word: 'HANDOFF', min: 40, link: null, of: null, round: 1 }, { id: 'RUN-138', stage: 'S1', cls: 'done', word: 'DONE', min: 30, link: 'handoff', of: 'RUN-137', round: 1 },
+    { id: 'RUN-139', stage: 'S1', cls: 'done', word: 'DONE', min: 5, link: 'round', of: 'RUN-137', round: 2 }, { id: 'RUN-140', stage: 'S1', cls: 'done', word: 'DONE', min: 4, link: 'round', of: 'RUN-137', round: 3 }],
   said: [dlvFact('merged', 350, 'green', 'landed as PR #350')] });
 const READER_DET = { project: 'k', lane: 'pytest-reader', dir: '/s/notes/pytest-reader', findings: { text: 'The reader parses **every** pytest line.' }, outputs: [], written: [],
   plan: { run: 'RUN-136', title: 'Decide: pytest-reader plan', open: 1, stages: [{ key: 'S2', title: 'xdist', where: 'waiting for your pick' }] },
@@ -264,6 +271,9 @@ test('S4 the open row: one block, one line each for Asked · Ran · Cost · Land
   assert.match(lineOf(x, 'Asked'), /data-go="docs" data-goins="brief:task-reader-brief"[^>]*>brief<\/button> Read pytest output into the run record/, 'Asked: the brief link and its first line');
   const ran = lineOf(x, 'Ran');
   assert.deepEqual([...ran.matchAll(/<b>(RUN-\d+)<\/b>/g)].map(m => m[1]), ['RUN-137', 'RUN-138', 'RUN-139', 'RUN-140'], 'Ran: the flow of runs');
+  assert.deepEqual([...ran.matchAll(/<span class="fl-j( cont)?" title="([^"]+)">([^<]+)<\/span>/g)].map(m => `${m[3]}|${m[2]}${m[1] ? '|cont' : ''}`), ['· fresh start|a fresh start: no run before it on this stage',
+    '⇢ hand-off|the next session of RUN-137|cont', '· round 2 of RUN-137|round 2 of RUN-137', '· round 3 of RUN-137|round 3 of RUN-137'], 'before each run what it continues (S4a): the fresh start, the hand-off, the rounds of its stage');
+  assert.match(ran, /^<div class="lflow" aria-label="Lane flow, stage S1"><b class="small mute">S1<\/b>/, 'one line per stage, named');
   assert.doesNotMatch(ran, /ltrack|Q-81/, 'the flow no longer carries the PR track or the open question');
   assert.match(lineOf(x, 'Cost'), /<span class="mono lane-usd"[^>]*>\$4\.38 to date, all runs<\/span>/, 'Cost: the $ to date');
   const landed = lineOf(x, 'Landed');

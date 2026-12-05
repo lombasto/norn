@@ -64,6 +64,24 @@ test('makeResult / readResult: outcomes, the why of a stop, the text of a hand-o
   assert.deepEqual(readResult(dir, { run: 'RUN-4' }), { error: 'not JSON' });
 });
 
+// lane-state S4a: the result keeps the run's checklist count (the end record takes it from there), so an ended run's progress is its own
+test('makeResult / readResult: the checklist count is kept whole, a bad one is refused, none = no key; readResult drops a malformed one', () => {
+  const c = { done: 2, total: 3, not_done: 1, not_stated: 0 };
+  assert.deepEqual(makeResult({ run: 'RUN-3', at: 'T', checklist: c }).record, { v: 1, run: 'RUN-3', outcome: 'done', checklist: c, at: 'T' });
+  assert.deepEqual(makeResult({ run: 'RUN-3', outcome: 'stopped', why: 'x', at: 'T', checklist: { done: 0, total: 3, not_done: 0, not_stated: 3 } }).record.checklist, { done: 0, total: 3, not_done: 0, not_stated: 3 }, 'any outcome');
+  assert.deepEqual(makeResult({ run: 'RUN-3', at: 'T', checklist: { ...c, extra: 1 } }).record.checklist, c, 'the four numbers only');
+  for (const bad of [{ ...c, not_done: 0 }, { done: -1, total: 1, not_done: 1, not_stated: 1 }, { done: 1.5, total: 3, not_done: 1.5, not_stated: 0 }, { done: 0, total: 0, not_done: 0, not_stated: 0 }, { done: 2, total: 3, not_done: 1 }, 'x'])
+    assert.throws(() => makeResult({ run: 'RUN-3', checklist: bad }), err => err instanceof ResultError && /whole numbers that add up to total/.test(err.message), JSON.stringify(bad));
+  for (const none of [undefined, null]) assert.equal('checklist' in makeResult({ run: 'RUN-3', at: 'T', checklist: none }).record, false, 'none given: no key');
+  const dir = resultDir(mkTmp('meta-run-result-'), 'RUN-4'), file = path.join(dir, 'result.json');
+  writeResult(dir, { run: 'RUN-4', checklist: c });
+  const at = JSON.parse(fs.readFileSync(file, 'utf8')).at;
+  assert.deepEqual(readResult(dir, { run: 'RUN-4' }), { outcome: 'done', checklist: c, at });
+  // a hand-written result.json with a count that does not add up: the count is dropped (countsOf -> null), the outcome still reads
+  fs.writeFileSync(file, JSON.stringify({ v: 1, run: 'RUN-4', outcome: 'done', checklist: { done: 3, total: 3, not_done: 1, not_stated: 0 }, at }));
+  assert.deepEqual(readResult(dir, { run: 'RUN-4' }), { outcome: 'done', at });
+});
+
 test('norn done: inside a run it writes META_RESULT_DIR; a hand-off from a file; a run ends itself only; a typo run / no state refuses (exit 2)', () => {
   const t = mkTmp('meta-run-result-'), state = path.join(t, 'state');
   fs.mkdirSync(path.join(state, 'runs'), { recursive: true });
@@ -112,6 +130,17 @@ test('the result is the outcome: a run that ends through the real norn done CLI 
   assert.equal(end.outcome_source, 'result');
   assert.equal(end.result, resultDir(d.state, id).split(path.sep).join('/'));
   assert.equal(end.marker_line, undefined, 'no marker line any more');
+});
+
+// lane-state S4a: `norn done` counts the brief's checklist against the run's notes and the supervisor's end record keeps that count
+// (the fake's own NOTES block comes after the checklist section: it states nothing)
+test('the end record keeps the checklist count the real norn done wrote into the result', async () => {
+  const d = sandbox('mode: done\ndone_via: cli\n## Checklist\n1. **A**: the first\n2. **B**: the second\n', { notes: '# log\n## Checklist\n1. done - a.mjs\n2. not done - moved to S2\n' });
+  const { id, end } = await d.end();
+  assert.equal(end.outcome, 'done'); assert.equal(end.outcome_source, 'result');
+  const c = { done: 1, total: 2, not_done: 1, not_stated: 0 };
+  assert.deepEqual(readResult(resultDir(d.state, id), { run: id }).checklist, c);
+  assert.deepEqual(end.checklist, c);
 });
 
 test('a stop carries its why; NOTES saying "## DONE" change nothing', async () => {

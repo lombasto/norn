@@ -805,7 +805,8 @@ export function createDashboard(o) {
     const gc = guardChips(p.state), cpu = cpuNow(), out = new Map();
     for (const r of rs) {
       const work = mergeWork(sess.get(r.id).map(x => files.has(x.id) ? cache.get(PKEY + files.get(x.id)) : null));
-      const o = { runs: items, brief: readText(r.data.brief), notes: r.data.notes ? readText(r.data.notes) : null, work, cpu, ctx: ctxOf(r.id),
+      // notes_at: the notes speak for a running run only when written since it started (progress.mjs runProgress, lane-state S4a)
+      const o = { runs: items, brief: readText(r.data.brief), notes: r.data.notes ? readText(r.data.notes) : null, notes_at: r.data.notes ? statS(r.data.notes)?.mtimeMs ?? null : null, work, cpu, ctx: ctxOf(r.id),
         mails: mails.filter(m => m.data?.to === `lane:${r.data.lane}`), guard: gc.get(r.id) || [] };
       let g = runProgress(r, o);
       if (g.pace.state === 'stalled') {   // the run's pid (its heartbeat) + the process sample: a background test is activity

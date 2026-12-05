@@ -108,7 +108,9 @@ async function apiFixture() {
   const id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen', model: 'claude-opus-5-5', session_id: SID } }).id;
   fs.writeFileSync(path.join(S, 'hb', `${id}.hb`), '{}');
   fs.mkdirSync(path.join(S, 'chat'), { recursive: true });
-  fs.writeFileSync(path.join(S, 'chat', 'thread.jsonl'), [{ kind: 'start' }, { kind: 'turn', cost_usd: 0.4 }].map(l => JSON.stringify({ ts: iso(now - 60e3), seg: 1, ...l })).join('\n') + '\n');
+  // the chat turn a minute back, but never before local midnight: Spend's "today" starts there, and a run in the first minute of the day (CI at 00:00 UTC) put it in yesterday
+  const chatAt = Math.max(now - 60e3, new Date(now).setHours(0, 0, 0, 0));
+  fs.writeFileSync(path.join(S, 'chat', 'thread.jsonl'), [{ kind: 'start' }, { kind: 'turn', cost_usd: 0.4 }].map(l => JSON.stringify({ ts: iso(chatAt), seg: 1, ...l })).join('\n') + '\n');
   const g = (await f.get('/api/settings?project=kestrel')).data;
   const r = await f.post('/api/settings', { project: 'kestrel', version: g.version, changes: { billing: 'api', api_usd_per_day: 20 } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
