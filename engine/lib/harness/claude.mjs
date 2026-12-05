@@ -113,24 +113,41 @@ export function parseModels(text) {
 }
 
 const num = v => (Number.isFinite(v) ? v : null);
+const n0 = v => (Number.isFinite(v) ? v : 0);
+/**
+ * usage-context S7a: a final's modelUsage -> { model, models }. model = the key the run resolved to whose costUSD is largest (a Haiku
+ * helper listed first named the wrong main model on 5 of 430 runs; no $ anywhere = the first key). models = one row per canonicalModel
+ * { usd, input, cache_read, cache_create, output, thinking } (two keys of one model, a window alias, add up). parse and endData both read it.
+ */
+export function modelSplit(j) {
+  const mu = Object.entries(j?.modelUsage || {}).filter(([, u]) => u && typeof u === 'object');
+  if (!mu.length) return { model: null, models: null };
+  const models = {};
+  for (const [k, u] of mu) {
+    const r = models[u.canonicalModel || k] ??= { usd: 0, input: 0, cache_read: 0, cache_create: 0, output: 0, thinking: 0 };
+    r.usd += n0(u.costUSD); r.input += n0(u.inputTokens); r.cache_read += n0(u.cacheReadInputTokens); r.cache_create += n0(u.cacheCreationInputTokens); r.output += n0(u.outputTokens); r.thinking += n0(u.thinkingTokens);
+  }
+  return { model: mu.reduce((a, b) => (n0(b[1].costUSD) > n0(a[1].costUSD) ? b : a))[0], models };
+}
 /** normalized: { session_id, model, is_error, usage { input, cache_read, cache_write, output }, cost_usd } */
 function parse(text) {
   let j;
   try { j = JSON.parse(text); } catch { return EMPTY(); }
   if (!j || typeof j !== 'object') return EMPTY();
   const u = j.usage;
-  return { session_id: j.session_id ?? null, model: Object.keys(j.modelUsage || {})[0] ?? null, is_error: j.is_error ?? null,
+  return { session_id: j.session_id ?? null, model: modelSplit(j).model, is_error: j.is_error ?? null,
     usage: u ? { input: num(u.input_tokens), cache_read: num(u.cache_read_input_tokens), cache_write: num(u.cache_creation_input_tokens), output: num(u.output_tokens) } : null,
     cost_usd: j.total_cost_usd ?? null };
 }
 
 /**
  * the run `end` record fields: the raw claude usage (not parse's normalised one: the records keep what claude wrote) + cost_usd when
- * known + settings-models S6: model = the id the run resolved to (modelUsage's first key, as parse reads it) when the final names one
+ * known + settings-models S6: model = the id the run resolved to when the final names one + usage-context S7a: models, the per-model
+ * split (modelSplit, the rule parse reads too)
  */
 function endData({ final }) {
-  const j = jsonObject(readText(final)), model = Object.keys(j?.modelUsage || {})[0];
-  return { usage: j?.usage ?? null, ...(j?.total_cost_usd != null ? { cost_usd: j.total_cost_usd } : {}), ...(model ? { model } : {}) };
+  const j = jsonObject(readText(final)), { model, models } = modelSplit(j);
+  return { usage: j?.usage ?? null, ...(j?.total_cost_usd != null ? { cost_usd: j.total_cost_usd } : {}), ...(model ? { model, models } : {}) };
 }
 
 /** projects_dir/<any>/<sid>.jsonl (D8) or null. */
