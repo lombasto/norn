@@ -19,7 +19,7 @@ import { mkTmp } from './helpers/tmp.mjs';
 
 const T0 = Date.parse('2026-12-05T10:00:00Z'), H = 3600e3;
 const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_NOSYSTEM: '1' };
-const g = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const g = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 const rec = (state, ev, ms) => record(state, ev, { views: false, ...(ms ? { now: () => new Date(ms) } : {}) });
 // git as the tick runs it, with origin named as a GitHub repo (openPrs asks for a slug; the bare origin is the real remote)
 const ghGit = () => makeGit((cwd, args) => (args[0] === 'remote' && args[1] === 'get-url' ? 'https://github.com/o/r.git\n' : g(cwd, ...args) + '\n'));
