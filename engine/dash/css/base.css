@@ -524,3 +524,5 @@ details.ck .ck-full{text-align:left;margin:6px 0 2px;padding:8px 10px;border:1px
  .scr{max-height:none;flex:1 1 auto;min-height:88px}.lr.fix:not(.info) .who>.mute{display:none}.wnote{padding-left:32px}.wfoot .lr{min-height:44px}
  .wklist .grip{display:block;width:40px;height:4px;margin:8px auto 2px;background:var(--line)}
  .lr .wwhy{display:block;grid-column:2/-1;padding:0 0 6px;font-size:12px;color:var(--mute);white-space:normal;overflow-wrap:anywhere}}
+/* runs-look S1 (DIR-a-112): a Runs row's second status ("need a look") on its own line under the primary chip */
+.runtab .rstate .rlook{display:table;margin-top:4px}

@@ -40,9 +40,13 @@ export function runTimes(n, now) {
 const paceOf = n => n.progress?.pace?.state ?? null;
 const URGENT = { stalled: 0, slow: 1 };
 // run-closure S4 (SPEC 2.3): an ended run whose work is dirty, lost or off main needs a look too (the server lists it past the window)
-const LOOK = ['dirty', 'lost', 'off-main'];
-/** the state chip a root counts under: look = running and stalled, slow or alarmed, or ended with its work in a LOOK closure; else its runStateOf */
-export const runShowOf = n => (runStateOf(n) === 'running' && (URGENT[paceOf(n)] != null || (n.progress?.alarms || []).length)) || LOOK.includes(n.closure?.state) ? 'look' : runStateOf(n);
+const LOOK = ['dirty', 'lost', 'off-main'], LOOK_WORD = { dirty: 'dirty work', lost: 'lost work', 'off-main': 'work off main' };
+/** why a root needs a look, in short words: a live run's stalled / slow pace and its alarms' classes; an ended run's LOOK closure. [] = none */
+export const lookOf = n => runStateOf(n) === 'running' ? [URGENT[paceOf(n)] != null ? paceOf(n) : null, ...(n.progress?.alarms || []).map(a => a.cls)].filter(Boolean)
+  : LOOK.includes(n.closure?.state) ? [LOOK_WORD[n.closure.state]] : [];
+/** runs-look S1 (DIR-a-112): every status a root carries, the primary (its runStateOf) first, then 'look' when it needs one: a running run
+ *  that needs a look is both, and counts under (and matches) both state chips */
+export const runShowsOf = n => [runStateOf(n), ...(lookOf(n).length ? ['look'] : [])];
 /** the order: live (stalled, slow, the rest; newest start first in each), then queued (longest waiting first: the fill order), then ended (latest end first) */
 export function runsOrder(roots) {
   const g = n => ({ running: 0, queued: 1 })[runStateOf(n)] ?? 2, t = x => isoMs(x) ?? 0, u = n => g(n) === 0 ? URGENT[paceOf(n)] ?? 2 : 0;
@@ -71,7 +75,7 @@ export function runsViewQs(v) {
   return p.map(([k, x]) => `&${k}=${encodeURIComponent(x)}`).join('');
 }
 /** the roots the view shows (children travel with their root) */
-export const runsFilter = (roots, v) => roots.filter(n => v.state.has(runShowOf(n)) && v.kind.has(runKindOf(n)) && (!v.proj.size || v.proj.has(n.project))
+export const runsFilter = (roots, v) => roots.filter(n => runShowsOf(n).some(s => v.state.has(s)) &&v.kind.has(runKindOf(n)) && (!v.proj.size || v.proj.has(n.project))
   && (!v.lane || String(n.lane ?? '').toLowerCase().includes(v.lane.toLowerCase())));
 const queueNode = q => ({ id: q.id, dwarf: q.dwarf ?? null, agent: q.agent ?? null, priority: q.priority ?? null, kind: q.kind, role: q.role, state: 'queued', lane: q.lane, stage: q.stage, executor: q.executor, model: q.model, effort: q.effort, queued: q.queued, project: q.project, children: [] });
 
@@ -89,6 +93,8 @@ const SUB = { running: 'running', finished: 'ok', ended: 'idle' };
 const OUTCOME = { done: ['done', 'done'], handoff: ['handoff', 'hand-off'], stopped: ['stopped', 'stopped'], 'no-result': ['no-result', 'no result'], crash: ['bad', 'crash'], limit: ['bad', 'limit'], auth: ['bad', 'auth'] };
 const outcomeOf = n => n.stop?.says || n.state === 'killed' ? OUTCOME.stopped : n.state === 'lost' ? ['lost', 'lost'] : OUTCOME[n.outcome] ?? ['idle', n.outcome ?? n.state ?? 'ended'];
 const stateChip = n => { const s = runStateOf(n); return s === 'running' ? chip('running', 'running') : s === 'queued' ? chip('idle', 'queued') : chip(...outcomeOf(n)); };
+// the row's state cell: the primary chip, then "need a look" beneath it (its reasons on hover; the drawer's Summary says each in full)
+const lookChip = n => lookOf(n).length ? `<span class="chip warn rlook" title="${esc(`needs a look: ${lookOf(n).join(', ')}`)}">need a look</span>` : '';
 // the minutes a run ran and its budget, in words: "1 h 40 / 1 h 30". A run's age is its own (lane-state S4a, PLAN 2.3 rule 6): its own
 // start to now, or to its end - never the pace's count, which sums the sessions its chain resumed (the hover says the hand-offs)
 const ranMin = (n, now) => runTimes(n, now).ran_min;
@@ -172,7 +178,7 @@ function row(n, d, ctx, sel) {
   const s = runStateOf(n), band = s === 'running' ? 'live' : s === 'queued' ? 'queued' : 'ended';
   const at = feedable(n) ? ` data-act="run-open" data-run="${esc(n.id)}" data-project="${esc(n.project)}" tabindex="0" title="Open ${esc(n.id)}"` : '';
   return `<tr class="rrow ${band}${sel ? ' sel' : ''}" id="node-${esc(n.id)}"${at}${sel ? ' aria-current="true"' : ''}>
-    <td class="rstate" data-label="state">${stateChip(n)}</td>
+    <td class="rstate" data-label="state">${stateChip(n)}${lookChip(n)}</td>
     <td class="rwho" data-label="run">${projTag(ctx, n.project)}<span class="id">${esc(n.id)}</span>${feedCue(n)} ${homeChip(n)}${guardChips(n, d, false)}${kids(n) ? `<div>${kids(n)}</div>` : ''}</td>
     ${agentCell(n)}${prioCell(n, d)}<td class="rlane" data-label="lane">${laneCard(n.lane_card, runLane(n))}</td>${aheadTd(n)}${workTd(n)}
     <td class="rmodel small" data-label="model">${exChip(n.executor, n.model, n.effort)}</td>
@@ -278,11 +284,12 @@ export function runs(d, ctx) {
   // the age column's one shared axis: 0 .. the widest track (2x the largest budget shown); every bar is drawn on its scale
   const ageTop = Math.max(0, ...shown.map(n => 2 * (budgetOf(n) ?? 0))) || null, rctx = { ...ctx, ageTop };
   const rows = shown.map(n => (fold && cks.includes(n) ? (n === cks[0] ? checkinFold(cks, rctx) : '') : row(n, d, rctx, n.id === pick))).join('');
-  // the one filter row: the state chips (with their counts), the kinds, the window, the projects (when the tree spans more than one), the lane box
-  const chips = (group, l, of) => filterChips(group, l.map(([k, t]) => ({ act: 'runs-show', data: { group, show: k }, text: t, n: all.filter(n => of(n) === k).length, on: v[group].has(k) })));
+  // the one filter row: the state chips (with their counts: a run counts under each status it carries), the kinds, the window, the
+  // projects (when the tree spans more than one), the lane box
+  const chips = (group, l, of) => filterChips(group, l.map(([k, t]) => ({ act: 'runs-show', data: { group, show: k }, text: t, n: all.filter(n => [of(n)].flat().includes(k)).length, on: v[group].has(k) })));
   const projs = [...new Set(all.map(n => n.project).filter(Boolean))].sort();
   const help = `<details class="lhelp"><summary aria-label="About this table">?</summary><div class="small">Live runs first (stalled, then slow, then on track), then the queue in fill order, then the runs that ended in the last ${esc(win)}. A row opens the run on its summary (Activity, Feed and Facts on the drawer's head). Tools / words / commits count the run's tool calls, the words it wrote and its git commits (Claude and Antigravity runs); a count opens the feed of that kind.${d.counts ? `<p id="runs-counts">${esc(d.counts.scope)}: ${esc(d.counts.text)}</p>` : ''}</div></details>`;
-  const bar = `<div class="filters runs-filters">${chips('state', RUNS_STATES, runShowOf)}${chips('kind', RUNS_KINDS, runKindOf)}
+  const bar = `<div class="filters runs-filters">${chips('state', RUNS_STATES, runShowsOf)}${chips('kind', RUNS_KINDS, runKindOf)}
     ${filterChips('window', RUNS_WINDOWS.map(([k, t]) => ({ act: 'runs-window', data: { window: k }, text: t, on: k === v.window, title: `ended runs from the last ${t}` })))}
     ${projs.length > 1 ? chips('proj', projs.map(p => [p, p]), n => n.project) : ''}<input type="search" data-runs-lane aria-label="Filter by lane" placeholder="lane" value="${esc(v.lane)}">${help}</div>`;
   const msg = t => `<tr class="rnone"><td colspan="${COLS.length}" class="small mute">${esc(t)}</td></tr>`;
