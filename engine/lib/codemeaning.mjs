@@ -2,11 +2,12 @@
 // (headerOf, pure: the first comment block after a shebang), shown with its exact lines so a reader can check it, next to what the file
 // owns (its exported top-level names, the code graph's symbols) and what calls into it (its direct importers counted per map area,
 // codemapgraph.mjs areaOf). Nothing is stored: the text is read from the blob at the asked sha each time (the drawer: the index's sha).
-// The graph is read with noIndex (a request path never starts norn-code's indexing); no graph: owns and called_by are null, with why.
+// The graph is read with noIndex (a request path never starts norn-code's indexing), through the async readers (graphAtA, symbolsA: the
+// drawer's GET makes no sync read or process start); no graph: owns and called_by are null, with why.
 // `norn code meaning <file> [--json]` prints the same.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { graphAt, symbols, dependents, FAN_KINDS } from './codegraph.mjs';
+import { graphAtA, symbolsA, dependents, FAN_KINDS } from './codegraph.mjs';
 import { areaOf } from './codemapgraph.mjs';
 import { projectHome } from './monorepo.mjs';
 
@@ -62,18 +63,18 @@ const ownsOf = defs => { const names = topNames(defs); return names.length > MEA
 
 /** what `file` (project-relative) is for at `sha` -> { file, header: { from, to, text } | null, source: '<file>:<from>-<to>' | null,
  *  owns: [name] | null, called_by: [{ area, files }] | null (most files first), graph_why: null | why owns / called_by are null }.
- *  read: the graph's readers (tests hand in their own) */
-export async function meaningOf({ state, repo, file, sha, read = { graphAt, symbols } }) {
+ *  read: the graph's readers, each answering a value or its promise (tests hand in their own) */
+export async function meaningOf({ state, repo, file, sha, read = { graphAt: graphAtA, symbols: symbolsA } }) {
   const header = headerOf(await blobAt(repo, sha, file), langOf(file)), base = { file, header, source: header ? `${file}:${header.from}-${header.to}` : null };
   const none = why => ({ ...base, owns: null, called_by: null, graph_why: why });
-  const g = repo ? read.graphAt({ state, repo, at: sha, noIndex: true }) : { ok: false, why: 'no repo folder' };
+  const g = repo ? await read.graphAt({ state, repo, at: sha, noIndex: true }) : { ok: false, why: 'no repo folder' };
   if (!g.ok) return none(g.why);
   const pre = g.prefix || '', gf = pre + file;
   if (!g.files.has(gf)) return none(`${file} is not in the code graph at ${String(g.stamp.commit).slice(0, 12)}`);
   const by = new Map();
   for (const r of dependents(g, gf, { depth: 1, kinds: FAN_KINDS }).rows) if (r.file.startsWith(pre)) { const a = areaOf(r.file.slice(pre.length)); by.set(a, (by.get(a) ?? 0) + 1); }
   const called_by = [...by].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, MEANING.areas).map(([area, files]) => ({ area, files }));
-  const s = read.symbols({ state, repo, file: gf, at: g.stamp.commit });
+  const s = await read.symbols({ state, repo, file: gf, at: g.stamp.commit });
   return { ...base, owns: s.ok === false ? null : ownsOf(s.defs), called_by, graph_why: s.ok === false ? s.why : null };
 }
 

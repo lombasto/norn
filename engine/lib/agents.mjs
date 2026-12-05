@@ -138,10 +138,10 @@ function onRollout(c, j) {
   c.window = info.model_context_window ?? c.window;
   c.ts = j.timestamp ?? c.ts;
 }
-export function codexInfo(file, cache = new Map()) {
-  const r = tail(file, cache, cInit, onRollout);
-  return r ? { total: r.c.total, last: r.c.last, window: r.c.window, ts: r.c.ts } : null;
-}
+const codexOf = r => (r ? { total: r.c.total, last: r.c.last, window: r.c.window, ts: r.c.ts } : null);
+export const codexInfo = (file, cache = new Map()) => codexOf(tail(file, cache, cInit, onRollout));
+/** codexInfo on fs.promises (tailA: the same cache and parse) */
+export const codexInfoA = async (file, cache = new Map()) => codexOf(await tailA(file, cache, cInit, onRollout));
 
 /** Antigravity CLI stream-json file (spec.final) -> { model, ctx, peak, total, acts { tools, words, commits }, said }. */
 const aInit = () => ({ model: null, ctx: null, peak: null, total: null, tools: 0, words: 0, commits: 0, said: false });

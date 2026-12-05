@@ -29,7 +29,7 @@ import { possibleAnswers } from '../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../lib/qthread.mjs';
 import { ADAPTERS, harnessOf } from '../lib/harness/index.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
-import { hbPath, hbLate, stopRunAsync, parseIntent, intentWords, requeueRun, queueOf, sweptCpu, loadPath, STALE_MS, noteCpu, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
+import { hbPath, hbLate, stopRunAsync, parseIntent, intentWords, requeueRun, queueOf, sweptCpu, loadPath, STALE_MS, noteCpuA, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
 import { isLandingStage } from '../lib/usageguard.mjs';
 import { SHARE_KEY, RESERVE, CEILING, shareOf } from '../lib/share.mjs';
 import { runSpeedA, isWorker, speedWords } from '../lib/speed.mjs';
@@ -75,7 +75,7 @@ import { dwarfOf, doerOf, lanePinsAsync } from '../lib/crew.mjs';
 import { readHoldAsync, holdItem, noticeMin } from '../lib/holds.mjs';
 import { handEdits, takeBack, keepEdit, handEditDiff } from '../lib/handedits.mjs';
 import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notifyTransport } from '../lib/notify.mjs';
-import { costRollup, accountUsage, weekStart, nextReset, parseReset } from '../lib/cost.mjs';
+import { costRollup, primeUsage, accountUsage, weekStart, nextReset, parseReset } from '../lib/cost.mjs';
 import { Worker } from 'node:worker_threads';
 import { speedwatch, routeKey, countsOf } from './speedwatch.mjs';
 import { snap, key as snapKey, newSnap, readText, readTextA, existsA, existsS, statS, statA, readdirA, prime, forget, readJsonS } from '../lib/fsnap.mjs';
@@ -101,7 +101,7 @@ import { paragraphs, sectionsOf, keepSection } from '../lib/instructions.mjs';
 import { enforceCardsAsync } from '../lib/rules.mjs';
 import { auditsView, acceptText, auditFiles } from '../lib/audit.mjs';
 import { dupOf, dupMessage } from '../lib/dupdirs.mjs';
-import { keepFindings, writeFindings, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, DECLINE_LANE } from '../lib/fixer.mjs';
+import { keepFindings, writeFindings, fixerRows, curateRow, curateGuard, fixPlan, fixBatch, runsFor, fixCards, verdictText, verdictIds, readRunBrief, FIX_LANE, markDeclines, DECLINE_LANE } from '../lib/fixer.mjs';
 import { paraMarks } from '../lib/readev.mjs';
 import { testsView, testsFiles, suiteOf, testsPart, runtimePart, RUNTIME_DAYS } from '../lib/testscli.mjs';
 import { cacheLog, cacheDirOf } from '../lib/testcache.mjs';
@@ -783,16 +783,17 @@ export function createDashboard(o) {
   }
   // RM-39: each run's progress against its brief, pace, why slow and alarms in words (progress.mjs). The files are read on
   // fs.promises first (the brief, NOTES, every session's transcript - tailed into the shared cache under its own key), then the
-  // derivation runs on what was read. CPU = the os.cpus() deltas between two reads of the dash (no timer, no wait; null at first),
-  // sampled at most every 15 s: os.cpus() costs real time on a loaded Windows box (a browser test saw 2 s of it in 23 s, unthrottled)
+  // derivation runs on what was read. CPU = the os.cpus() deltas between two samples, null before the second. dash-speed S6: a timer
+  // samples every o.cpuMs (15 s) and appends to cpu.jsonl on fs.promises; a GET only reads cpuPct. Sampled inside the GET, the sample
+  // and its sync append + trim ran in every lanes / agents / home / overview answer once per 15 s. Not more often: os.cpus() costs
+  // real time on a loaded Windows box (a browser test saw 2 s of it in 23 s, unthrottled)
   let cpuPrev = null, cpuPct = null;
-  const cpuNow = () => {
-    if (cpuPrev && Date.now() - cpuPrev.at < 15000) return cpuPct;
-    const t = os.cpus().reduce((s, c) => { const x = c.times; s.idle += x.idle; s.all += x.user + x.nice + x.sys + x.idle + x.irq; return s; }, { idle: 0, all: 0, at: Date.now() });
-    if (cpuPrev && t.all > cpuPrev.all) { cpuPct = 100 * (1 - (t.idle - cpuPrev.idle) / (t.all - cpuPrev.all)); if (metaRootDir) noteCpu(cpuPct, 'dash', { file: cpuLogFile(metaRootDir) }); }
+  const cpuSample = () => {
+    const t = os.cpus().reduce((s, c) => { const x = c.times; s.idle += x.idle; s.all += x.user + x.nice + x.sys + x.idle + x.irq; return s; }, { idle: 0, all: 0 });
+    if (cpuPrev && t.all > cpuPrev.all) { cpuPct = 100 * (1 - (t.idle - cpuPrev.idle) / (t.all - cpuPrev.all)); if (metaRootDir) track(noteCpuA(cpuPct, 'dash', { file: cpuLogFile(metaRootDir) })); }   // close() awaits it
     cpuPrev = t;
-    return cpuPct;
   };
+  cpuSample(); const cpuTimer = setInterval(cpuSample, o.cpuMs ?? 15000); cpuTimer.unref?.();
   // a run that reads "stalled" may be in one long background test: its live child processes say so (progress.mjs testRunning). The
   // listing costs seconds on Windows, so it is never awaited: a stalled run starts a refresh (at most every 30 s) and the next read
   // of the dash uses it (null at first, like the CPU sample)
@@ -868,7 +869,7 @@ export function createDashboard(o) {
     const subs = new Map(await Promise.all(rs.filter(r => r.state === 'running' && files.has(r.id)).map(async r => [r.id, await subWorkA(files.get(r.id), cache)])));
     let mails = [];
     try { mails = Object.values(loadMail(p.state)); } catch { mails = []; }
-    const gc = guardChips(p.state), cpu = cpuNow(), out = new Map();
+    const gc = guardChips(p.state), cpu = cpuPct, out = new Map();
     for (const r of rs) {
       const work = mergeWork(sess.get(r.id).map(x => files.has(x.id) ? cache.get(PKEY + files.get(x.id)) : null));
       // notes_at: the notes speak for a running run only when written since it started (progress.mjs runProgress, lane-state S4a)
@@ -1346,7 +1347,10 @@ export function createDashboard(o) {
     if (!acct.running && age > ACCOUNT_REFRESH_MS && o.accountRefresh !== false) accountRefresh();
   }
   const dlvFacts = p => (deliverablesOf(p).rows || []).map(r => ({ id: r.id, runs: [r.run, ...(r.runs || [])].filter(Boolean), merged_at: ['merged', 'installed'].includes(r.state) ? 'merged' : null }));
-  function classesFor(p, now, since) {
+  // dash-speed S6: the codex runs' measures on fs.promises (the log, the rollout walk, its tail) before a sync roll-up reads them. Every
+  // reader of costTail (usageView, classesFor's callers) primes first: a live run's primed measure is as fresh as the last prime
+  const primeCost = ps => primeUsage(ps.flatMap(p => runsOf(stCached(p))), { codexDir, cache: costTail, memo: costMemo });
+  function classesFor(p, now, since) {   // its caller primes (primeCost)
     const pol = policyOf(p).policy;
     return classCost([{ project: p.name, items: runsOf(stCached(p)), dlvs: dlvFacts(p), policy: { executors: pol.executors, critical_lanes: pol.critical_lanes } }],
       { now, since: since ?? now - 7 * 86400000, projectsDir, codexDir, cache: costTail, memo: costMemo });
@@ -1356,8 +1360,8 @@ export function createDashboard(o) {
   // for the digest line. Never writes a policy: POST /api/advice does, on a tap.
   const adviceMemo = new Map(), ADVICE_TTL_MS = 300000;
   function adviceFor(p, classes, now = Date.now()) {
-    const a = advise(classes, policyOf(p), { project: p.name, now, data: adviceData ?? undefined, decided: decidedKeys(Object.values(st(p).items)) });
-    writeAdviceCache(p.state, a);
+    const a = advise(classes, policyOf(p), { project: p.name, now, data: adviceData, decided: decidedKeys(Object.values(st(p).items)) });
+    track(writeAdviceCache(p.state, a));   // the digest's cache, on fs.promises: close() awaits it
     adviceMemo.set(p.name, { at: Date.now(), a });
     return a;
   }
@@ -1366,6 +1370,7 @@ export function createDashboard(o) {
     if (!fresh && hit && Date.now() - hit.at < ADVICE_TTL_MS) return hit.a;
     await Promise.all([stAsync(p), readA(p.file), o.budgetFile ? readA(o.budgetFile, '{}') : null]);
     adviceData ??= await loadAdviceDataAsync();
+    await primeCost([p]);
     const now = Date.now(), resetMs = Date.parse(parseReset(policyOf(p).reset) ?? '');
     return adviceFor(p, classesFor(p, now, Number.isFinite(resetMs) ? weekStart(resetMs, now) : null), now);
   }
@@ -1379,6 +1384,7 @@ export function createDashboard(o) {
     const now = Date.now(), resetMs = Date.parse(resetAt ?? ''), since = Number.isFinite(resetMs) ? weekStart(resetMs, now) : null;
     const account = since === null || !acct.data ? null : accountUsage('claude', { ...acct.data, since, now });   // provider of the runs headline: Claude
     accountKick();
+    await primeCost(ps);
     const parts = ps.map(p => costRollup(runsOf(stCached(p)), { project: p.name, now, days, resetAt, usdPerPct: perPct, projectsDir, codexDir, cache: costTail, memo: costMemo, account }));
     // META-GUARD R1 item 2: where the week's tokens went (outcomes, merged = the cached deliverables rows, top 5 spenders)
     ps.forEach((p, i) => { try {
@@ -1388,9 +1394,12 @@ export function createDashboard(o) {
     // META-TEND P2: what each kind of work costs - per completed stage by class x executor x model x effort, same window; the Fable count
     ps.forEach((p, i) => { try { parts[i].classes = classesFor(p, now, since); } catch (e) { parts[i].classes = { error: String(e.message).slice(0, 200) }; } });
     // META-TEND P4: the advice cards over that table (the Inbox shows the same cards) + the replay test report, when one was written
+    // (dash-speed S6: the advice table and the report on fs.promises)
+    adviceData ??= await loadAdviceDataAsync();
+    const replays = await Promise.all(ps.map(p => readA(replayReportFile(p.state), null)));
     ps.forEach((p, i) => {
       try { parts[i].advice = parts[i].classes.error ? { error: parts[i].classes.error } : adviceFor(p, parts[i].classes, now); } catch (e) { parts[i].advice = { error: String(e.message).slice(0, 200) }; }
-      try { parts[i].replay = JSON.parse(fs.readFileSync(replayReportFile(p.state), 'utf8')); } catch { parts[i].replay = null; }
+      try { parts[i].replay = replays[i] === null ? null : JSON.parse(replays[i]); } catch { parts[i].replay = null; /* a report that is not JSON (half written, or hand-edited): the page shows no replay line until the next one */ }
     });
     if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = await spendOf(p); } catch (e) { parts[i].spend = { error: String(e.message).slice(0, 200) }; } }));   // gap #9
     const v = { parts, ms: Number(process.hrtime.bigint() - t0) / 1e6, account_refresh: { running: !!acct.running, started: acct.started, last: acct.last, cache: accountCacheFile } };
@@ -1582,7 +1591,7 @@ export function createDashboard(o) {
   function fixSent(p, rows) {
     const live = Object.values(st(p).items).filter(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall && Array.isArray(i.data.findings));
     if (!live.length) return { rows, sent: [], cards: [] };
-    try { keepFindings(p.state, st(p).items, rows); } catch { /* read-only state: the fixer waits for the next draw */ }   // S7: the rows `norn fix start` briefs
+    track(keepFindings(p.state, st(p).items, rows)).catch(() => { /* read-only state: the fixer waits for the next draw */ });   // S7: the rows `norn fix start` briefs, on fs.promises (not awaited: the answer needs none of it)
     const items = st(p).items, batch = fixBatch(policyOf(p).policy), cards = fixCards(items, { batch, root: p.root });
     const by = new Map();
     for (const d of live) for (const id of d.data.findings) if (!by.has(id)) by.set(id, d.data.fixall);
@@ -1600,7 +1609,7 @@ export function createDashboard(o) {
   async function guardAt(p, url) {
     const g = await guardOf(p), name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
     if (name === null) return chipView(g);   // S5: the header + chips: no hint / tighten rows, no patch text
-    if (name === 'sheet') return { sheet: { ...fixSheet(g), usage: fixUsage(p) } };   // S6: the Fix all sheet
+    if (name === 'sheet') return { sheet: { ...fixSheet(g), usage: await fixUsage(p) } };   // S6: the Fix all sheet
     return name === 'summary' ? guardSummary(g) : guardPart(g, name, Number.isInteger(lim) && lim > 0 ? lim : SUB_CAP, url.searchParams.get('batch'), url.searchParams.get('finding'));
   }
   // TESTS-RUNTIME: the Tests tab = a summary (testsView + the open Inbox questions the test machinery raised: data.area 'tests') and the
@@ -1668,7 +1677,8 @@ export function createDashboard(o) {
     return { file, ...await (commit === null ? fileHistory(repo, file) : fileCommit(repo, file, commit)) };
   }
   // the usage a Send approves: one docs-class run as Settings routes it today, at the class's measured median cache reads (7 days)
-  function fixUsage(p) {
+  async function fixUsage(p) {
+    await primeCost([p]);
     const e = policyOf(p).policy.executors?.docs ?? {}, who = [e.executor, [e.model, e.effort].filter(Boolean).join(' ')].filter(Boolean).join(', ');
     const c = classesFor(p, Date.now()).byClass.filter(x => x.project === p.name && x.class === 'docs').sort((a, b) => b.measured - a.measured)[0];
     const med = c?.measured ? c.cache_read.median : null;
@@ -2352,7 +2362,7 @@ data: ${JSON.stringify(l)}
     if (route === '/api/fixall' && data.rest) {   // S7: "n left: send the fixer for the rest (m runs)" = ONE decision (lane fixall, rest_of) approving m more runs
       const items = st(p).items, d = items[String(data.rest)];
       if (!d || d.kind !== 'directive' || !d.data?.fixall || d.state !== 'active') throw fail(409, 'That Fix all is closed. Reload.');
-      const u = fixUsage(p), pl = fixPlan(d, items, { batch: u.batch, readBrief: readRunBrief });
+      const u = await fixUsage(p), pl = fixPlan(d, items, { batch: u.batch, readBrief: readRunBrief });
       if (pl.live || pl.next || !pl.left.length) throw fail(409, pl.live ? `The fixer run ${pl.live} is still on it.` : pl.next ? 'The approved runs are not all done yet.' : 'Nothing is left.');
       const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: FIX_LANE, rest_of: d.id, runs: pl.more, question: `Fix all ${d.id}: ${pl.left.length} finding(s) left`,
         choice: `send the fixer for the rest (${pl.more} run${pl.more === 1 ? '' : 's'})`, why: `The owner's tap approves ${pl.more} more fixer run(s): ${u.line}. Each drafts at most ${u.batch} findings; nothing lands before Apply.` } });
@@ -2392,12 +2402,12 @@ data: ${JSON.stringify(l)}
       const row = curateRow(f, { keep: (s, text) => keepSection(text, s) }), items = Object.values(st(p).items);
       const wasDir = items.find(i => i.kind === 'directive' && i.state === 'active' && i.data?.fixall && (i.data.findings || []).includes(row.id));
       if (wasDir) return { ok: true, id: wasDir.data.fixall, directive: wasDir.id, n: 1, again: true };
-      const u = fixUsage(p), name = String(f.path).split('\\').join('/'), cf = row.curate.findings.length;
+      const u = await fixUsage(p), name = String(f.path).split('\\').join('/'), cf = row.curate.findings.length;
       const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: FIX_LANE, question: `Curate ${name} on ${p.name}: ${row.curate.sections.length} section(s), ${cf} finding(s)`,
         choice: `send the fixer: curate this file${own ? ` (${own}: tapped)` : ''}`, why: `The owner's tap on "Curate this file" approves ONE fixer run: ${u.line}. It drafts the file's whole change by the rulings (DEC-b-226 Q1 A, Q-b-111 Q2 A+C, Q3 A) and edits nothing; it lands only on Apply on its one result card.`,
         findings: [row.id], curate: name, usage: u.line, runs: 1, batch: u.batch, ...(own ? { tap: own } : {}) } });
       const d = await rec(p, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: `Curate ${name} (${r.id}): the engine starts ONE read-only fixer run by code ${u.run}; it drafts the file's whole change (its ${cf} finding(s), its section table, the owner's rulings) and edits nothing; the owner applies it on one result card. A check-in never reads this id: ${row.id}`.slice(0, 4000), via: 'dashboard', findings: [row.id], fixall: r.id } });
-      writeFindings(p.state, d.id, [row]);   // the curation row is no guard row: keepFindings would never write it
+      await writeFindings(p.state, d.id, [row]);   // the curation row is no guard row: keepFindings would never write it
       return { ok: true, id: r.id, directive: d.id, n: 1, again: false };
     }
     if (route === '/api/fixall') {   // META-UX-BUILD S6 (REPORT s.3 step 2, DIR-65 Q2 A): Send the fixer = ONE decision + ONE directive (the audit card's path) with the ids
@@ -2410,7 +2420,7 @@ data: ${JSON.stringify(l)}
       const was = items.find(i => i.kind === 'decision' && i.state === 'in-force' && i.data.lane === 'fixall' && i.data.set === x.set);
       const wasDir = was && items.find(i => i.kind === 'directive' && i.state === 'active' && i.data.fixall === was.id);
       if (wasDir) return { ok: true, id: was.id, directive: wasDir.id, n: x.ids.length, again: true };
-      const u = fixUsage(p), ways = x.picks.map(q => `${q.key}: ${q.way} (${q.ids.length})`).join('; ');
+      const u = await fixUsage(p), ways = x.picks.map(q => `${q.key}: ${q.way} (${q.ids.length})`).join('; ');
       const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'fixall', question: `Fix all on ${p.name}: ${x.ids.length} finding(s) in ${x.batches} batch(es)`,
         choice: `send the fixer${ways ? ` - your call: ${ways}` : ''}`, why: `The owner's tap on the Fix all sheet approves ${runsFor(x.ids.length, u.batch)} fixer run(s) of at most ${u.batch} findings: ${u.line}. It drafts every change and edits nothing; a change lands only on Apply on its one result card (DIR-65 Q2 A).`,
         findings: x.ids, picks: x.picks.map(q => ({ key: q.key, way: q.way, n: q.ids.length })), usage: u.line, set: x.set, runs: runsFor(x.ids.length, u.batch), batch: u.batch } });
@@ -2419,6 +2429,7 @@ data: ${JSON.stringify(l)}
       for (const id of x.ids) { if (len + id.length + 1 > 3900) break; ids.push(id); len += id.length + 1; }
       const text = `${head} ${ids.join(' ')}${ids.length < x.ids.length ? ` +${x.ids.length - ids.length} more (every id in ${r.id} and in this directive's findings)` : ''}`;
       const d = await rec(p, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text, via: 'dashboard', findings: x.ids, fixall: r.id } });
+      await writeFindings(p.state, d.id, fixerRows(g.rows, x.ids));   // the brief's rows kept before the answer: the guard GET's keepFindings writes them after its own answer, not awaited
       return { ok: true, id: r.id, directive: d.id, n: x.ids.length, again: false };
     }
     if (route === '/api/slop/rate') {   // RM-43: a thumb on a second-voice finding = one rating line (the last one counts); only a stored model finding
@@ -2728,7 +2739,7 @@ data: ${JSON.stringify(l)}
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => kid(process.execPath, [META_CLI, ...args], { env: cliEnv, timeout: 120000 }).then(out => ({ code: 0, out, err: '' }), e => ({ code: 1, out: '', err: e.message })) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); feeds.close(); streams.close();
+  const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); clearInterval(cpuTimer); feeds.close(); streams.close();
     while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's rmAppended): none past closing
     await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
     await speed.stop(); await timing.writes;

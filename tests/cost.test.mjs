@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fromUsage, transcriptUsage, usageOfRun, costRollup, runsTotal, weekStart, WEIGHTS } from '../engine/lib/cost.mjs';
+import { fromUsage, transcriptUsage, usageOfRun, primeUsage, costRollup, runsTotal, weekStart, WEIGHTS } from '../engine/lib/cost.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
 const tmp = () => mkTmp('meta-cost-');
@@ -86,6 +86,27 @@ test('usageOfRun: Claude ended = final usage, running = live transcript; Codex t
     assert.deepEqual(usageOfRun(run('RUN-6', 2, { kind: 'worker', executor: 'grok', lane: 'r' }, { outcome: 'done' }), o), { family: 'grok', src: null, tokens: null, total: null });
     assert.deepEqual(usageOfRun(run('RUN-7', 2, { kind: 'worker', executor: 'claude', lane: 'r', session_id: 'nope' }, { outcome: 'done' }), o),
       { family: 'claude', src: null, tokens: null, total: null });
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+// dash-speed S6: primeUsage reads a codex run's rollout on fs.promises; usageOfRun then answers the primed measure with no read (the
+// rollout grown after the prime is not seen until the next prime), and an ended run's goes to the memo
+test('primeUsage: a live codex run answers its primed measure, read again only by the next prime; an ended one is memoised', async () => {
+  const d = tmp();
+  try {
+    const cx = path.join(d, 'codex'), day = path.join(cx, '2026', '11', '08'), ro = path.join(day, 'rollout-2026-11-08T10-00-00-cx-sid.jsonl');
+    const tc = n => JSON.stringify({ type: 'event_msg', timestamp: '2026-11-08T10:00:01Z', payload: { type: 'token_count', info: { total_token_usage: { total_tokens: n } } } }) + '\n';
+    fs.mkdirSync(day, { recursive: true }); fs.writeFileSync(ro, tc(900));
+    const o = { projectsDir: path.join(d, 'projects'), codexDir: cx, cache: new Map(), memo: new Map() };
+    const live = run('RUN-C1', 1, { kind: 'codex', executor: 'codex-sol', lane: 'r' }), ended = run('RUN-C2', 2, { kind: 'codex', executor: 'codex-sol', lane: 'r' }, { codex_session: 'cx-sid' });
+    live.end = { codex_session: 'cx-sid' };
+    await primeUsage([live, ended], o);
+    fs.appendFileSync(ro, tc(1500));
+    assert.deepEqual(usageOfRun(live, o), { family: 'codex', src: 'live', tokens: null, total: 900 }, 'the primed measure: the growth is not read');
+    assert.equal(o.memo.get(`RUN-C2@${ended.updated}`).total, 900, 'an ended run: measured once, into the memo');
+    await primeUsage([live], o);
+    assert.equal(usageOfRun(live, o).total, 1500, 'the next prime reads the growth');
+    assert.equal(usageOfRun({ ...live, updated: 'later' }, o).total, 1500, 'a changed record: measured again (sync), not the primed entry');
   } finally { fs.rmSync(d, { recursive: true, force: true }); }
 });
 

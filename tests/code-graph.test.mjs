@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { mkTmp } from './helpers/tmp.mjs';
 import { ensurePart } from '../engine/lib/rustbin.mjs';
-import { graphAt, dependencies, dependents, cycles, reach, fans, excluded, symbols, defsByHash, references, callers, ALL_KINDS, CALL_HOWS, TRUST } from '../engine/lib/codegraph.mjs';
+import { graphAt, graphAtA, symbolsA, dependencies, dependents, cycles, reach, fans, excluded, symbols, defsByHash, references, callers, ALL_KINDS, CALL_HOWS, TRUST } from '../engine/lib/codegraph.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
 
 const FIX = path.join(import.meta.dirname, 'fixtures', 'code-graph');
@@ -87,7 +87,7 @@ test('fans: distinct importers and imports per file (package-init left out); exc
   assert.equal(excluded(gj, 'src/vendored.js'), 'linguist-vendored'); assert.equal(excluded(gj, 'src/a.mjs'), null);
 });
 
-test('n/a answers: unknown file, unknown rev, no repo; --no-index on an unindexed commit answers the store\'s newest with exact false', () => {
+test('n/a answers: unknown file, unknown rev, no repo; --no-index on an unindexed commit answers the store\'s newest with exact false', async () => {
   const r = repoOf('js'), g = graphAt({ state: r.state, repo: r.repo });
   assert.equal(dependencies(g, 'src/nope.mjs').ok, false); assert.match(reach(g, ['nope']).why, /unknown file nope/);
   assert.match(graphAt({ state: r.state, repo: r.repo, at: 'no-such-rev' }).why, /unknown rev no-such-rev/);
@@ -95,8 +95,13 @@ test('n/a answers: unknown file, unknown rev, no repo; --no-index on an unindexe
   fs.appendFileSync(path.join(r.repo, 'src', 'a.mjs'), '\n// more\n'); git(r.repo, 'commit', '-qam', 'two');
   const old = graphAt({ state: r.state, repo: r.repo, noIndex: true });
   assert.equal(old.ok, true, old.why); assert.equal(old.stamp.exact, false); assert.equal(old.stamp.commit, git(r.repo, 'rev-parse', 'HEAD~1'));
+  // dash-speed S6: graphAtA (the dashboard's form: fs.promises, async git) answers what graphAt does, from the same body
+  const oldA = await graphAtA({ state: r.state, repo: r.repo, noIndex: true }), noAge = g => ({ ...g, stamp: { ...g.stamp, age_s: 0 } });
+  assert.deepEqual(noAge(oldA), noAge(old));
+  assert.match((await graphAtA({ state: r.state, repo: r.repo, at: 'no-such-rev' })).why, /unknown rev no-such-rev/);
   const fresh = repoOf('js');
   assert.match(graphAt({ state: fresh.state, repo: fresh.repo, noIndex: true }).why, /not indexed/);
+  assert.match((await graphAtA({ state: fresh.state, repo: fresh.repo, noIndex: true })).why, /not indexed/);
 });
 
 test('norn code graph: exit 0 with the --json shapes, 2 on usage, 3 n/a with { ok: false, why }', () => {
@@ -116,8 +121,11 @@ test('norn code graph: exit 0 with the --json shapes, 2 on usage, 3 n/a with { o
   assert.equal(run(['deps', 'src/main.mjs', '--kinds', 'bogus', ...at], r.state).code, 2);
 });
 
-test('symbols / references (S2): the stamp and the defs of a file; refs through the name index, unique when one def has the name; n/a', () => {
+test('symbols / references (S2): the stamp and the defs of a file; refs through the name index, unique when one def has the name; n/a', async () => {
   const r = repoOf('py'), s = symbols({ state: r.state, repo: r.repo, file: 'src/fx/models.py' });
+  assert.deepEqual({ ...await symbolsA({ state: r.state, repo: r.repo, file: 'src/fx/models.py' }), stamp: s.stamp }, s, 'symbolsA: the same answer through an async norn-code run');
+  const batch = await symbolsA({ state: r.state, repo: r.repo, files: ['src/fx/models.py'] });
+  assert.deepEqual(batch.files['src/fx/models.py'].defs, s.defs, 'symbolsA: the batch on stdin');
   assert.equal(s.stamp.commit, git(r.repo, 'rev-parse', 'HEAD')); assert.equal(s.stamp.exact, true); assert.equal(s.file, 'src/fx/models.py');
   assert.deepEqual(s.defs.map(d => [d.qual, d.kind, d.line, d.end_line, d.exported]), [['fx.models.Model', 'class', 1, 1, true]]);
   const x = references({ state: r.state, repo: r.repo, name: 'Model' });

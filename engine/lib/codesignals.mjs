@@ -159,3 +159,9 @@ export function readSignals(state) {
   try { s = fs.readFileSync(fileOf(state), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
   return JSON.parse(s);
 }
+/** readSignals on fs.promises (the dashboard's Code GETs) */
+export async function readSignalsA(state) {
+  let s;
+  try { s = await fs.promises.readFile(fileOf(state), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+  return JSON.parse(s);
+}

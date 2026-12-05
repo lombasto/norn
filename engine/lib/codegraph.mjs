@@ -2,11 +2,11 @@
 // (engine/code-rs, rustbin.mjs part `code`) wrote for a commit's tree under <state>/code/graph/, indexing that commit first when the
 // store does not hold it, so every answer is for the commit asked and carries a stamp saying which one. The other functions are pure
 // over a Graph: dependencies / dependents (walks), cycles (Tarjan), reach (multi-source walk), fans (distinct fan-in / fan-out) and
-// excluded. Nothing throws for a graph that cannot be had: { ok: false, why } instead, never a partial or guessed answer. Paths are
+// excluded. graphAtA / symbolsA answer the same on fs.promises and async child processes (a dashboard GET). Nothing throws for a graph that cannot be had: { ok: false, why } instead, never a partial or guessed answer. Paths are
 // relative to the REPO root (git ls-tree --full-tree); a project in a subfolder of a monorepo maps its own paths with Graph.prefix.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn, execFile } from 'node:child_process';
 import { fwd } from './config.mjs';
 import { readJsonS } from './fsnap.mjs';
 import { globToRe } from './dlvgit.mjs';
@@ -40,47 +40,71 @@ export const LIMITS = { rows: 500, index_ms: 120000 };
 const TS = /\.(?:ts|tsx|mts|cts)$/i, LANG = { py: 'python', rs: 'rust' };
 const EXCLUDED = w => (/^(?:path segment|linguist-vendored)/.test(w) ? 'vendored' : /^(?:linguist-generated|generated header)/.test(w) ? 'generated' : 'config');
 const no = why => ({ ok: false, why });
-const git = (dir, args) => { const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000 }); return r.status === 0 ? r.stdout.trim() : null; };
 const treeFile = (store, tree) => path.join(store, 'trees', `v${STORE_SCHEMA}`, `${tree}.json`);
-/** the state folder norn-code writes <state>/code/graph under: the one given, else <git common dir>/norn (null: not a git work tree) */
-const stateOf = ({ state, repo }) => { if (state) return state; const common = git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']); return common && path.join(common, 'norn'); };
-const headOf = store => { try { return fs.readFileSync(path.join(store, 'HEAD'), 'utf8').trim(); } catch { return null; } };
-
-/** norn-code <args> [stdin lines] -> its JSON line | { ok: false, why } (its own why when it printed one: an unknown file, a name no def has) */
-function code(args, lines = null) {
-  const r = spawnSync(binOf('code'), args, { encoding: 'utf8', windowsHide: true, timeout: LIMITS.index_ms, maxBuffer: 1 << 30, ...(lines ? { input: lines.join('\n') } : {}) });
+/** a norn-code run's { status, stdout, stderr, error } -> its JSON line | { ok: false, why } (its own why when it printed one: an unknown file, a name no def has) */
+function codeOut(args, r) {
   let j = null; try { j = JSON.parse(r.stdout); } catch { /* no JSON: said below */ }
   if (j && (r.status === 0 || j.ok === false)) return j;
   return no(`norn-code ${args[0]} failed (${r.error?.code || `exit ${r.status}`}): ${String(r.stderr || '').trim().split('\n').slice(-2).join(' ') || 'printed no JSON'}`);
 }
-const index = args => code(['index', ...args]);
+// every read and process start of the graph's readers is a step [op, ...args] its body yields (locate, graphBody, query: generators), and
+// a driver runs it: drive on the sync calls (the CLI, the slop check, the code index), driveA on fs.promises / async child processes
+// (graphAtA, symbolsA: the dashboard's GET, through codemeaning.mjs, blocks no event loop). One body, so the two forms cannot drift
+const IO = {
+  git: (dir, args) => { const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000 }); return r.status === 0 ? r.stdout.trim() : null; },
+  code: (args, lines) => codeOut(args, spawnSync(binOf('code'), args, { encoding: 'utf8', windowsHide: true, timeout: LIMITS.index_ms, maxBuffer: 1 << 30, ...(lines ? { input: lines.join('\n') } : {}) })),
+  exists: f => fs.existsSync(f),
+  json: f => readJsonS(f),
+  text: f => { try { return fs.readFileSync(f, 'utf8').trim(); } catch { return null; /* no HEAD file: the store was never written - the caller says "not indexed" */ } },
+  mtime: f => fs.statSync(f).mtimeMs,
+};
+const IO_A = {
+  git: (dir, args) => new Promise(ok => execFile('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true, timeout: 60000 }, (e, out) => ok(e ? null : out.trim()))),
+  code: (args, lines) => new Promise(ok => {   // spawn, not execFile: the batch verbs read their files / hashes on stdin
+    const c = spawn(binOf('code'), args, { windowsHide: true, timeout: LIMITS.index_ms }), out = [], err = [];
+    let error = null;
+    c.stdout.on('data', b => out.push(b)); c.stderr.on('data', b => err.push(b)); c.stdin.on('error', () => { /* it exited before reading: its status says why */ });
+    c.on('error', e => { error = e; });
+    c.on('close', (status, sig) => ok(codeOut(args, { status, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8'), error: error ?? (sig ? { code: sig === 'SIGTERM' ? 'ETIMEDOUT' : sig } : null) })));
+    c.stdin.end(lines ? lines.join('\n') : '');
+  }),
+  exists: f => fs.promises.access(f).then(() => true, () => false),
+  json: f => fs.promises.readFile(f, 'utf8').then(JSON.parse).catch(() => null),
+  text: f => fs.promises.readFile(f, 'utf8').then(t => t.trim(), () => null),
+  mtime: async f => (await fs.promises.stat(f)).mtimeMs,
+};
+const drive = g => { let r = g.next(); while (!r.done) { const [op, ...a] = r.value; r = g.next(IO[op](...a)); } return r.value; };
+const driveA = async g => { let r = g.next(); while (!r.done) { const [op, ...a] = r.value; r = g.next(await IO_A[op](...a)); } return r.value; };
+/** the state folder norn-code writes <state>/code/graph under: the one given, else <git common dir>/norn (null: not a git work tree) */
+const stateOf = ({ state, repo }) => { if (state) return state; const common = IO.git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']); return common && path.join(common, 'norn'); };
+const headFile = store => path.join(store, 'HEAD');
 // a git or norn-code start costs ~250-330 ms on Windows and a slop check asks several queries of one repo (HP1: symbols per side, then
 // callers walks), so the answers that cannot change are kept per process: a folder's root, prefix and common dir; a full commit id's
 // tree (a ref like HEAD is asked each time: it moves); norn-code's version check once it passed (a failing one is asked again)
 const WHERE = new Map(), TREES = new Map(), SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 let codeFine = false;
-const whereOf = repo => {
+function* whereOf(repo) {
   if (WHERE.has(repo)) return WHERE.get(repo);
-  const out = git(repo, ['rev-parse', '--show-toplevel', '--show-prefix', '--path-format=absolute', '--git-common-dir']), [root, prefix, common] = out === null ? [] : out.split('\n');
+  const out = yield ['git', repo, ['rev-parse', '--show-toplevel', '--show-prefix', '--path-format=absolute', '--git-common-dir']], [root, prefix, common] = out === null ? [] : out.split('\n');
   const w = root ? { root, prefix: prefix ?? '', common } : null;
   if (w) WHERE.set(repo, w);
   return w;
-};
-const commitOf = (root, at) => {
+}
+function* commitOf(root, at) {
   const k = `${root}\0${at}`; if (TREES.has(k)) return TREES.get(k);
-  const out = git(root, ['rev-parse', `${at}^{commit}`, `${at}^{tree}`]), [commit, tree] = out === null ? [] : out.split('\n'), c = commit ? { commit, tree } : null;
+  const out = yield ['git', root, ['rev-parse', `${at}^{commit}`, `${at}^{tree}`]], [commit, tree] = out === null ? [] : out.split('\n'), c = commit ? { commit, tree } : null;
   if (c && SHA.test(at)) TREES.set(k, c);
   return c;
-};
+}
 const codeProblem = () => { if (codeFine) return null; const bad = partProblem('code'); codeFine = !bad; return bad; };
 /** the repo root, its prefix, the store and the asked commit -> { root, prefix, st, store, commit, tree, stamp(c, t, ms, extra) } | { ok: false, why } */
-function locate({ state, repo, at, worktree, noIndex }) {
+function* locate({ state, repo, at, worktree, noIndex }) {
   if (!repo) return no('no repo folder given');
-  const w = whereOf(repo);
+  const w = yield* whereOf(repo);
   if (!w) return no(`not a git work tree: ${repo}`);
   const { root, prefix } = w, st = state || path.join(w.common, 'norn'), store = path.join(st, 'code', 'graph');
   if (worktree && at !== 'HEAD') return no('--worktree resolves uncommitted work over HEAD: no other rev');
-  const { commit, tree } = commitOf(root, at) || {};
+  const { commit, tree } = (yield* commitOf(root, at)) || {};
   if (!commit) return no(`unknown rev ${at} in ${root}`);
   const bad = noIndex && !worktree ? null : codeProblem();
   if (bad) return no(`${bad}: run norn setup (${buildOf('code')})`);
@@ -104,59 +128,65 @@ function graphOf(snap, stamp, root, prefix, indexed) {
  * HEAD (stamp.dirty: the changed files). noIndex: never index; the asked commit's snapshot, else the store's newest (stamp.exact false).
  * Graph.indexed: what the norn-code run this call made did ({ parsed, reused, ms }), null when the store already held the snapshot.
  */
-export function graphAt({ state = null, repo, at = 'HEAD', worktree = false, noIndex = false } = {}) {
-  const w = locate({ state, repo, at, worktree, noIndex });
+export const graphAt = (o = {}) => drive(graphBody(o));
+/** graphAt on fs.promises and async child processes (the dashboard's GET) */
+export const graphAtA = (o = {}) => driveA(graphBody(o));
+function* graphBody({ state = null, repo, at = 'HEAD', worktree = false, noIndex = false }) {
+  const w = yield* locate({ state, repo, at, worktree, noIndex });
   if (!w.ok) return w;
   const { root, prefix, st, store, commit, tree, stamp } = w;
   const ran = r => ({ parsed: r.parsed, reused: r.reused ?? null, ms: r.ms });
   if (worktree) {
-    const r = index(['--repo', root, '--state', st, '--worktree']);
+    const r = yield ['code', ['index', '--repo', root, '--state', st, '--worktree']];
     return r.ok ? graphOf(r.snapshot, stamp(commit, tree, Date.now(), { dirty: r.changed }), root, prefix, ran(r)) : r;
   }
   let f = treeFile(store, tree), indexed = null;
-  if (!fs.existsSync(f)) {
+  if (!(yield ['exists', f])) {
     if (noIndex) {   // the store's newest snapshot, said to be another commit's
-      const head = headOf(store);
-      const row = head && (readJsonS(path.join(store, 'commits.json')) || []).find(e => e.commit === head);
-      if (!row || !fs.existsSync(treeFile(store, row.tree))) return no(`commit ${commit.slice(0, 12)} is not indexed and the store holds no other (--no-index): run norn code graph index`);
+      const head = yield ['text', headFile(store)];
+      const row = head && ((yield ['json', path.join(store, 'commits.json')]) || []).find(e => e.commit === head);
+      if (!row || !(yield ['exists', treeFile(store, row.tree)])) return no(`commit ${commit.slice(0, 12)} is not indexed and the store holds no other (--no-index): run norn code graph index`);
       f = treeFile(store, row.tree);
-      const snap = readJsonS(f);
-      return snap ? graphOf(snap, stamp(row.commit, row.tree, fs.statSync(f).mtimeMs), root, prefix, null) : no(`unreadable snapshot ${f}`);
+      const snap = yield ['json', f];
+      return snap ? graphOf(snap, stamp(row.commit, row.tree, (yield ['mtime', f])), root, prefix, null) : no(`unreadable snapshot ${f}`);
     }
-    const r = index(['--repo', root, '--state', st, ...(at === 'HEAD' ? [] : ['--at', commit])]);
+    const r = yield ['code', ['index', '--repo', root, '--state', st, ...(at === 'HEAD' ? [] : ['--at', commit])]];
     if (!r.ok) return r;
     indexed = ran(r);
   }
-  const snap = readJsonS(f);
+  const snap = yield ['json', f];
   if (!snap || snap.schema !== STORE_SCHEMA) return no(`unreadable snapshot ${f}`);
-  return graphOf(snap, stamp(commit, tree, fs.statSync(f).mtimeMs), root, prefix, indexed);
+  return graphOf(snap, stamp(commit, tree, (yield ['mtime', f])), root, prefix, indexed);
 }
 
 /** norn-code query <verb> <flag> [target] over the asked commit (indexed first when the store lacks it); lines: its stdin (a batch's
  *  files or hashes) -> { stamp, ...its answer } | { ok: false, why } */
-function query(q, { state = null, repo, at = 'HEAD', worktree = false }, extra = [], lines = null) {
-  const w = locate({ state, repo, at, worktree, noIndex: false });
+function* query(q, { state = null, repo, at = 'HEAD', worktree = false }, extra = [], lines = null) {
+  const w = yield* locate({ state, repo, at, worktree, noIndex: false });
   if (!w.ok) return w;
-  const r = code(['query', ...q, ...extra, '--repo', w.root, '--state', w.st, ...(worktree ? ['--worktree'] : at === 'HEAD' ? [] : ['--at', w.commit])], lines);
+  const r = yield ['code', ['query', ...q, ...extra, '--repo', w.root, '--state', w.st, ...(worktree ? ['--worktree'] : at === 'HEAD' ? [] : ['--at', w.commit])], lines];
   if (!r.ok) return r;
   const { ok, commit, tree, worktree: _w, changed, ...answer } = r;
-  return { stamp: w.stamp(commit, tree, worktree ? Date.now() : fs.statSync(treeFile(w.store, tree)).mtimeMs, worktree ? { dirty: changed } : {}), ...answer };
+  return { stamp: w.stamp(commit, tree, worktree ? Date.now() : (yield ['mtime', treeFile(w.store, tree)]), worktree ? { dirty: changed } : {}), ...answer };
 }
 /** the definitions of `file` (repo-root-relative) at `at`, in source order -> { stamp, file, defs: Def[] } | { ok: false, why }; with
  *  `files` instead, many files in ONE norn-code run -> { stamp, files: { [file]: { defs: Def[] } | { ok: false, why } } } (one file's n/a
  *  is its own row, the others still answered) */
-export function symbols({ state = null, repo, file, files, at = 'HEAD', worktree = false } = {}) {
+export const symbols = (o = {}) => drive(symbolsBody(o));
+/** symbols on fs.promises and an async norn-code run (the dashboard's GET) */
+export const symbolsA = (o = {}) => driveA(symbolsBody(o));
+function* symbolsBody({ state = null, repo, file, files, at = 'HEAD', worktree = false }) {
   const o = { state, repo, at, worktree };
   if (file && files) return no('give file or files, not both');
-  if (files) return files.length ? query(['symbols', '--stdin'], o, [], files) : no('no files given');
-  return file ? query(['symbols', '--file', file], o) : no('no file given');
+  if (files) return files.length ? yield* query(['symbols', '--stdin'], o, [], files) : no('no files given');
+  return file ? yield* query(['symbols', '--file', file], o) : no('no file given');
 }
 /** the definitions of the tree's first-party sources whose normalised body hash (Def.hash) is one of `hashes`, in one norn-code run ->
  *  { stamp, defs: { [hash]: Def[] }, truncated } | { ok: false, why }: every asked hash a key ([] when no definition has it), each list
  *  in file then source order and capped at LIMITS.rows (the cut ones counted in `truncated`, over all hashes) */
 export function defsByHash({ state = null, repo, hashes, at = 'HEAD', worktree = false } = {}) {
   if (!hashes?.length) return no('no hashes given');
-  const r = query(['hash', '--stdin'], { state, repo, at, worktree }, [], hashes);
+  const r = drive(query(['hash', '--stdin'], { state, repo, at, worktree }, [], hashes));
   if (r.ok === false) return r;
   const defs = Object.fromEntries(Object.entries(r.defs).map(([h, ds]) => [h, ds.slice(0, LIMITS.rows)]));
   return { stamp: r.stamp, defs, truncated: Object.values(r.defs).reduce((n, ds) => n + Math.max(0, ds.length - LIMITS.rows), 0) };
@@ -165,7 +195,7 @@ export function defsByHash({ state = null, repo, hashes, at = 'HEAD', worktree =
  *  { stamp, name, defs: Def[], rows: Ref[], truncated } | { ok: false, why } (a name no definition has is n/a) */
 export function references({ state = null, repo, name, at = 'HEAD', worktree = false } = {}) {
   if (!name) return no('no name given');
-  const r = query(['refs', '--name', name], { state, repo, at, worktree });
+  const r = drive(query(['refs', '--name', name], { state, repo, at, worktree }));
   return r.ok === false ? r : { stamp: r.stamp, name: r.name, defs: r.defs, ...capped(r.refs) };
 }
 
@@ -175,7 +205,7 @@ const langOf = f => (TS.test(f) ? 'typescript' : LANG[path.extname(f).slice(1)] 
  *  listed under every candidate, with its count and list; no candidate is ever picked for it */
 export function callers({ state = null, repo, symbol, depth = 1, at = 'HEAD', worktree = false } = {}) {
   if (!symbol) return no('no symbol given');
-  const r = query(['callers', '--symbol', symbol], { state, repo, at, worktree }, depth > 1 ? ['--depth', String(depth)] : []);
+  const r = drive(query(['callers', '--symbol', symbol], { state, repo, at, worktree }, depth > 1 ? ['--depth', String(depth)] : []));
   if (r.ok === false) return r;
   const rows = r.callers.map(c => ({ ...c, trust: TRUST[`${langOf(c.file)}/call/${c.how}`] }));
   return { stamp: r.stamp, symbol: r.symbol, ...capped(rows) };
@@ -262,7 +292,7 @@ export const excluded = (g, file) => g.files.get(file)?.why ?? null;
 export function graphStatus({ state = null, repo } = {}) {
   const st = stateOf({ state, repo }), store = st && path.join(st, 'code', 'graph');
   if (!store) return no(`not a git work tree: ${repo}`);
-  const bad = partProblem('code'), head = headOf(store);
+  const bad = partProblem('code'), head = IO.text(headFile(store));
   return { built: !bad, binary: fwd(binOf('code')), ...(bad ? { why: bad } : {}), store_schema: STORE_SCHEMA, store: fwd(store), head,
     indexed: (readJsonS(path.join(store, 'commits.json')) || []).slice(0, 5).map(e => ({ ...e, indexed_at: new Date(e.indexed_at * 1000).toISOString() })) };
 }

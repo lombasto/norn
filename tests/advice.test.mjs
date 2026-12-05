@@ -81,7 +81,7 @@ test('effort spread > 1.5x with no better done rate -> the cheaper effort; a dea
   assert.equal(advise({ rows: rs(1) }, S(pol), { project: 'p', data: DATA, now: NOW }).cards.filter(x => x.check === 'effort-spread').length, 0);
 });
 
-test('a decided card (decision record data.advice = key) is hidden; the digest line reads the cache, none when nothing is open', () => {
+test('a decided card (decision record data.advice = key) is hidden; the digest line reads the cache, none when nothing is open', async () => {
   const cls = { rows: [row({ class: 'checkin_major', model: 'fable', effort: 'high' })] };
   const a = advise(cls, S({}, { checkin_model: 'fable' }), { project: 'p', data: DATA, now: NOW });
   const key = a.cards[0].key;
@@ -90,9 +90,9 @@ test('a decided card (decision record data.advice = key) is hidden; the digest l
   assert.equal(b.decided, 1);
   const st = mkTmp('advice-');
   assert.equal(adviceDigestRow(st), null);
-  writeAdviceCache(st, a);
+  await writeAdviceCache(st, a);
   assert.match(adviceDigestRow(st).line, /^advice: \d+ open on the Spend page \(first: /);
-  writeAdviceCache(st, advise({ rows: [] }, S({ executors: { planning: { executor: 'planner', model: 'claude-opus-5-5', effort: 'high' } } }), { project: 'p', data: DATA, now: NOW }));
+  await writeAdviceCache(st, advise({ rows: [] }, S({ executors: { planning: { executor: 'planner', model: 'claude-opus-5-5', effort: 'high' } } }), { project: 'p', data: DATA, now: NOW }));
   assert.equal(adviceDigestRow(st), null);
   assert.ok(fs.existsSync(path.join(st, 'advice.json')));
 });
@@ -102,7 +102,7 @@ test('the digest carries the advice line as ONE row (section 10) only while a ca
   const { renderDigest } = await import('../engine/lib/views.mjs');
   const st = mkTmp('advice-dg-'), now = NOW;
   assert.equal(digest(st, { name: 'kestrel' }, { now, dlv: [] }).sections.advice, undefined);
-  writeAdviceCache(st, advise({ rows: [row({ class: 'checkin_major', model: 'fable', effort: 'high' })] }, S({}, { checkin_model: 'fable' }), { project: 'p', data: DATA, now }));
+  await writeAdviceCache(st, advise({ rows: [row({ class: 'checkin_major', model: 'fable', effort: 'high' })] }, S({}, { checkin_model: 'fable' }), { project: 'p', data: DATA, now }));
   const d = digest(st, { name: 'kestrel' }, { now, dlv: [] });
   assert.equal(d.sections.advice.length, 1);
   assert.match(d.sections.advice[0].line, /^advice: \d+ open on the Spend page/);

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { fixture, homeShipped } from './helpers/dash-fixture.mjs';
+import { fixture, homeShipped, SID } from './helpers/dash-fixture.mjs';
 import { record } from '../engine/lib/records.mjs';
 
 const SYNC = ['readFileSync', 'statSync', 'lstatSync', 'existsSync', 'readdirSync', 'openSync', 'readSync', 'fstatSync', 'closeSync',
@@ -52,6 +52,38 @@ test('no warmed GET route makes a sync fs call', async () => {
       let st; try { st = (await fetch(f.url + r)).status; } finally { c.undo(); }
       const n = [...c.seen.values()].reduce((a, b) => a + b, 0);
       if (over(r, c.seen).length) out.push(`${r} (${st}): ${n} sync calls (allowed: ${JSON.stringify(NOW[r.split('?')[0]] ?? {})})\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
+    }
+  } finally { await f.done(); }
+  assert.equal(out.length, 0, out.join('\n'));
+});
+
+// dash-speed S6 (PLAN.md 2.6, the rows marked S6): the GET paths that wrote sync, read a whole file sync or ran git sync, each with
+// what makes it run on a warmed ask: a Fix all directive (keepFindings), a transcript grown since the warm-up (the cost tail), a
+// usage window not asked before (usageView's cache key: adviceFor), a code index with token counts over a git repo (git show).
+// The CPU sample runs on its own timer (o.cpuMs, short here: its writes land inside the counted asks)
+test('no warmed S6 GET route makes a sync fs call or starts a sync child process', async () => {
+  const f = await fixture({ dash: { cpuMs: 20 } });
+  const routes = [['/api/usage?days=7', '/api/usage?days=8'], ['/api/guard?project=kestrel'], ['/api/guard?project=kestrel&part=sheet'],
+    ['/api/code?project=kestrel&part=file&file=lib%2Fx.mjs'], ['/api/lanes'], ['/api/agents'], ['/api/home?project=kestrel'], ['/api/overview'], ['/api/strip']];
+  const out = [];
+  try {   // the setup too: a throw in it still closes the dashboard (left open, it held the file to its 600 s cap)
+    record(f.pa.state, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'fix all', via: 'dashboard', fixall: 'DEC-1', findings: ['S-census'] } });
+    const repo = f.pa.root, git = a => cp.execFileSync('git', ['-C', repo, '-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8', windowsHide: true });
+    fs.mkdirSync(path.join(repo, 'lib'), { recursive: true }); fs.writeFileSync(path.join(repo, 'lib', 'x.mjs'), 'export const x = 1;\n');
+    for (const a of [['init', '-q'], ['add', '-A'], ['commit', '-qm', 'x']]) git(a);
+    const sha = git(['rev-parse', '--short=12', 'HEAD']).trim();
+    fs.mkdirSync(path.join(f.pa.state, 'code'), { recursive: true });
+    fs.writeFileSync(path.join(f.pa.state, 'code', 'index.json'), JSON.stringify({ at: new Date().toISOString(), sha, tokens_v: 1, weeks: ['2026-11-30'],
+      files: [{ file: 'lib/x.mjs', lines: 1, tokens: 8, growth: [1], lang: 'javascript', churn_90d: 0, importance: 1 }] }));
+    const tx = path.join(f.root, 'claude-projects', 'C--fx-wt', `${SID}.jsonl`), line = fs.readFileSync(tx, 'utf8').split('\n').find(l => /"type":"assistant"/.test(l) && /"usage"/.test(l));
+    const grow = n => fs.appendFileSync(tx, line.replace(/"id":"[^"]*"/, `"id":"msg_census_${n}"`) + '\n');   // one more assistant turn (its own message id)
+    for (const [i, [w, r = w]] of routes.entries()) {
+      await fetch(f.url + w).then(x => x.text());   // warm: module loads, first folds, the first git show
+      grow(i); await new Promise(ok => setTimeout(ok, 50));   // the transcript grows; a CPU sample is due
+      const c = census();
+      let st; try { st = (await fetch(f.url + r)).status; } finally { c.undo(); }
+      const n = [...c.seen.values()].reduce((a, b) => a + b, 0);
+      if (n || st !== 200) out.push(`${r} (${st}): ${n} sync calls\n    ` + [...c.seen].map(([k, v]) => `${v}x ${k}`).join('\n    '));
     }
   } finally { await f.done(); }
   assert.equal(out.length, 0, out.join('\n'));
