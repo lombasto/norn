@@ -45,8 +45,20 @@ test('Keep what the runs used: nothing a run called is dropped (PowerShell: 1 ca
   const L = r.next.launch;
   assert.equal(L.roles.worker, 'lean'); assert.deepEqual(L.memory, { worker: 'off' }, 'the keys it does not change stay');
   assert.deepEqual(L.items.worker, { agent_types_off: ['web-fetch'], skills_off: ['deep-research'] }, 'only the switches a line of policy needs (lean drops the user setup itself)');
-  assert.deepEqual(L.claude_md_excludes, ['C:/w/Documents/Github/CLAUDE.md']);
+  // Claude Code loads the AGENTS.md beside an excluded CLAUDE.md in its place: one exclude writes both names of that folder
+  const MD = 'C:/w/Documents/Github/CLAUDE.md', AG = 'C:/w/Documents/Github/AGENTS.md', EXL = 'policy.launch.claude_md_excludes';
+  assert.deepEqual(L.claude_md_excludes, [MD, AG]);
+  const exLine = r.lines.find(l => l.key === EXL); assert.ok(exLine && exLine.text.includes(MD) && exLine.text.includes(AG), `the change names both: ${exLine?.text}`);
   assert.deepEqual(r.next.lanes, {}, 'the rest of the policy is untouched');
+  // the saved policy, reviewed with the file kept: both go again
+  const kept = setupOf({ part: part(), cells: CELLS, policy: r.next, role: 'worker', ticks: { ...k, drop: k.drop.filter(d => d !== `instruction file:${MD}`) } });
+  assert.equal(kept.next.launch.claude_md_excludes, undefined, 'ticked back on: neither name stays excluded');
+  assert.ok(kept.lines.find(l => l.key === EXL)?.text.includes(AG), 'the change names the sibling it removes');
+  // a policy that holds both already: the file counts as off, and keeping it dropped is no change, no line
+  const both = { ...POL, launch: { ...POL.launch, claude_md_excludes: [AG, MD] } };
+  assert.ok(ticksNow({ items: ITEMS, policy: both, role: 'worker' }).drop.includes(`instruction file:${MD}`));
+  const again = setupOf({ part: part(), cells: CELLS, policy: both, role: 'worker', ticks: k });
+  assert.deepEqual(again.next.launch.claude_md_excludes, [AG, MD], 'the list keeps its order'); assert.ok(!again.lines.some(l => l.key === EXL), 'no line for the excludes');
 });
 
 test('Keep what the runs used: a called item lean would drop keeps the role on full, named; the drops are switched one by one', () => {

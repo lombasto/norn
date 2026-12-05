@@ -32,6 +32,10 @@ export const itemId = x => `${x.kind}:${x.name}`;
 const uniq = a => [...new Set(a)];
 const sorted = a => uniq(a).sort();
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+// the paths one exclude writes: the file and the other instruction-file name beside it, as Claude Code loads the AGENTS.md beside an
+// excluded CLAUDE.md in its place (measured on 2.1.337); the path's own separators kept, its own path first
+const SIBLING = { 'claude.md': 'AGENTS.md', 'agents.md': 'CLAUDE.md' };
+const excludePaths = p => { const m = /^(.*[\\/])?([^\\/]+)$/.exec(String(p)), sib = m && SIBLING[m[2].toLowerCase()]; return sib ? [p, `${m[1] || ''}${sib}`] : [p]; };
 
 /**
  * an item -> { key, value } (its switch: an off-list of items.<role>, skills false, plugins, claude_md_excludes) | { why } (no switch of its
@@ -90,7 +94,7 @@ export function ticksNow({ items, policy, role }) {
 /**
  * "Keep what the runs used" (PLAN 4.3.3): lean, unless lean would drop an item a run called (then full, and the items named); every item
  * any run of the role called in the window stays; every other item with a switch and at least SMALL tokens goes; an instruction file from
- * another project's folder is excluded. Under MIN_RUNS ended runs: { none } and the count, no ticks.
+ * another project's folder is excluded, with the other instruction-file name beside it (excludePaths). Under MIN_RUNS ended runs: { none } and the count, no ticks.
  */
 export function keepUsed({ part, policy, role }) {
   const runs = part?.use?.runs ?? 0;
@@ -125,7 +129,7 @@ function applyTicks(policy, role, rows, ticks, lean) {
     if (!s.key) continue;
     if (s.key === 'plugins') { const kept = new Set(plugins || []); if (on(x)) kept.add(x.name); else kept.delete(x.name); plugins = [...kept]; continue; }
     if (s.key === 'skills') { skills = on(x) ? undefined : false; continue; }
-    if (s.key === 'claude_md_excludes') { const i = ex.indexOf(s.value); if (on(x) && i >= 0) ex.splice(i, 1); else if (!on(x) && i < 0) ex.push(s.value); continue; }
+    if (s.key === 'claude_md_excludes') { for (const p of excludePaths(s.value)) { const i = ex.indexOf(p); if (on(x) && i >= 0) ex.splice(i, 1); else if (!on(x) && i < 0) ex.push(p); } continue; }
     if (lean && x.kind === 'tool' && leanTools(policy).includes(s.value)) continue;   // lean's own drop: not an item line
     const l = lists[s.key], i = l.indexOf(s.value); if (on(x) && i >= 0) l.splice(i, 1); else if (!on(x) && i < 0) l.push(s.value);
   }
