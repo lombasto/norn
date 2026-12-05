@@ -529,7 +529,8 @@ let hostOnce = null;
 const lockHost = () => (hostOnce ??= os.hostname());
 /** the lock record of this process (records locks; tick.lock adds its reason) */
 export const lockRecord = (extra = {}) => JSON.stringify({ pid: process.pid, ts: new Date().toISOString(), host: lockHost(), start: lockStart, ...extra });
-/** the one dead-holder rule of every lock (records locks, tick.lock, the dash): the record's pid when its host is ours and that pid runs no more, else null */
+/** the one dead-holder rule of every lock (records locks, tick.lock, the dash): the record's pid when its host is ours and that pid runs no more, else null.
+ * Its one sync step per retry is kill(pid, 0): Node has no async form, and a probe process would cost far more (CI-47546298095: < 3 ms a 500 ms wait under load) */
 export const deadHolder = text => {
   let r; try { r = JSON.parse(text); } catch { return null; }   // being written / removed / not a record
   return r?.host === lockHost() && Number.isInteger(r.pid) && r.pid > 0 && !running(r.pid) ? r.pid : null;
