@@ -2,6 +2,7 @@
 // starts with no tick and no hand `norn status` (fill.log, 28 Nov - 5 Dec: 15 starts by a hand status). Rows: `norn stop` of a running
 // run, `rec answer` on a Q a queued run's after: names (none: no fill), `runs landed`, and a run Norn killed whose supervisor outlives the
 // kill fills at its end. `collide allow` is in collide-door.test.mjs (its git fixture). Temp dirs only; the fake executor stands in for claude.
+// reads: engine/bin/cmd/run.mjs, engine/bin/cmd/rec.mjs, engine/bin/cmd/ops.mjs, engine/bin/cmd/shared.mjs, engine/lib/supervisor.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
