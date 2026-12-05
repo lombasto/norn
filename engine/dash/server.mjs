@@ -577,7 +577,7 @@ export function createDashboard(o) {
         out.push({ type: 'setup', id: P.id, project: p.name, title: `Review the draft setup (${P.undecided.length} part${P.undecided.length === 1 ? '' : 's'})`, created: P.created });
     }
     // one row while all queued work has waited on one machine-level hold past policy.holds.notice_min (gone with the tick's hold.json)
-    { const h = holdItem(await readHoldAsync(p.state), { min: noticeMin(policyOf(p).policy), status: await readA(path.join(p.state, 'STATUS.md')), project: p.name });
+    { const m = policyOf(p), h = holdItem(await readHoldAsync(p.state),{ min: noticeMin(m.policy), reading: readingOf(p, m), project: p.name });
       if (h) out.push(h); }
     out.push(...await speedRows(p), ...contextRows(p));
     // GAP-8 (handedits.mjs): a generated file edited by hand is no longer regenerated - one row each (take it back / keep mine)

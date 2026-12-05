@@ -43,7 +43,7 @@ test('waitWords: the reason and the exact fix, in the billing mode in force', ()
   const plan = waitWords(W, { billing: 'max-5x' });
   assert.match(plan.fix, /^run norn calib --pct N/); assert.match(plan.reason, /billing: /);
   assert.match(waitWords('usage: RATE_OK=0').clears, /trailing 2 h rate/);
-  assert.match(waitWords('usage: weekly 96.0 % >= guard 95 %', { status: '- reset 2026-11-20T08:00Z\n' }).clears, /weekly reset \(2026-11-20 08:00Z\)/);
+  assert.match(waitWords('usage: weekly 96.0 % >= guard 95 %', { reading: { next: '2026-11-20T08:00:00.000Z', models: [] } }).clears, /weekly reset \(2026-11-20 08:00Z\)/);
   assert.match(waitWords('usage: api spend $12.00 in 24 h >= cap $10.00').reason, /\$10.00 daily cap/);
   const p = waitWords('PAUSED all (C:/s/PAUSED)');
   assert.equal(p.file, 'C:/s/PAUSED'); assert.equal(p.resume, true); assert.match(p.fix, /norn resume --all/); assert.match(p.reason, /Pause everything/);

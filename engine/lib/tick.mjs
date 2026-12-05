@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { startRun, liveRuns, stopOrphans, fillAll, fillWords, readiness, sweepLost, relaunchLost, endLost, lostNotice, STALE_MS, hbPath, touchedOf, readCollideHolds, fillOrder } from './runs.mjs';
 import { killTree } from './killtree.mjs';
 import { trackHold, holdNoticeDue, noticeMin } from './holds.mjs';
-import { writeStatus } from './status.mjs';
+import { writeStatus, usageReading } from './status.mjs';
 import { tryDigest } from './digest.mjs';
 import { providersOf, executorInfo } from './executors.mjs';
 import { authRefusal, authNoticeDue, loginHolds } from './authguard.mjs';
@@ -227,8 +227,8 @@ export function tick(o) {
     } catch { /* a notice never fails the tick */ }
     // GAP-1 (holds.mjs): the one owner notice of a hold of ALL queued work past policy.holds.notice_min (the caller sends it, class alert)
     try {
-      let status = ''; try { status = fs.readFileSync(path.join(o.project.state, 'STATUS.md'), 'utf8'); } catch { /* no words for the reset */ }
-      const h = holdNoticeDue(o.project.state, { min: noticeMin(o.project.policy), status, project: o.project.name });
+      const reading = usageReading(path.dirname(path.resolve(o.project.state)), o.budget || {});   // the account's one reading: its reset, its model calibrations
+      const h = holdNoticeDue(o.project.state, { min: noticeMin(o.project.policy), reading, project: o.project.name });
       if (h) r = { ...r, hold_notice: h };
     } catch { /* a notice never fails the tick */ }
     // RM-37: the one owner notice of a run asked to pause that has not reached a clean point within policy.pause.clean_min (never killed)
