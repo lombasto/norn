@@ -40,7 +40,7 @@ export function loadRegister(projectDir) {
 export const sourceFiles = (reg, { repo = [], project = [] }) => ({ repo: repo.filter(f => matchAny(reg.sources.repo, f)), project: project.filter(f => matchAny(reg.sources.project, f)) });
 /** the files under a folder, '/'-separated from it (the project sources; a project folder is small) */
 export function filesUnder(dir) {
-  const out = [], walk = rel => { let es = []; try { es = fs.readdirSync(path.join(dir, rel), { withFileTypes: true }); } catch { return; } for (const e of es) { const r = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) { if (e.name !== '.git' && e.name !== 'node_modules') walk(r); } else out.push(r); } };
+  const out = [], walk = rel => { let es; try { es = fs.readdirSync(path.join(dir, rel), { withFileTypes: true }); } catch { /* a folder that cannot be read (absent project folder, removed mid-walk) adds no files: its sources are simply not there */ return; } for (const e of es) { const r = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) { if (e.name !== '.git' && e.name !== 'node_modules') walk(r); } else out.push(r); } };
   walk('');
   return out;
 }
