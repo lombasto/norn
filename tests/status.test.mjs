@@ -452,7 +452,7 @@ test("status: ## Lanes says per open lane whether it runs, why not, and who move
   const lines = text({ roadmap: [] }).split('\r\n'), at = lines.indexOf('## Lanes (is it running; if not, why, and who moves it next)');
   assert.ok(at > 0, 'the section is there');
   assert.deepEqual(lines.slice(at + 1, at + 4).sort(), [
-    `- done: Finished: S1 done (${d}), no commit - you move it next`,
+    `- done: Finished: S1 done (${d}), no commit - Norn archives it by itself`,   // DEC-b-328: a done run with no commit ages out
     `- held: Queued: ${q} (stage S2), held by the usage rate cap - Norn resumes it by itself`,
     `- stop: ${s} stopped: budget review; it made no commit; waits for the controller's ruling - the controller moves it next`]);
   assert.equal(lines[at + 4], '', 'the archived lane has no line');

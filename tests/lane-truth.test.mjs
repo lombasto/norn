@@ -41,16 +41,16 @@ const todo = (state, id) => controllerTodo(loadState(state).items[id], todoLanes
 // branches.json in the scan's shape (branches.mjs scanRuns; tests/helpers/lane-fixture.mjs b.git): finished needs it read after the run's end
 const scan = (state, h, runs = {}, worktrees = []) => fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: new Date(NOW + h * H).toISOString(), runs, refs: [], worktrees }));
 
-test('rm29: a parked lane whose PR merged reads Parked with its landing; the check-in moves it next, so norn_inbox lists it; the tick leaves it', () => {
+test('rm29: a parked lane whose PR merged reads Parked with its landing and asks nothing - Norn has it (LANE-TRUTH, Q-b-122 b); the tick leaves it', () => {
   const state = mkTmp('lt-rm29-');
   lane(state, 'rm29'); const r = run(state, 'rm29', -25, 'done');
   const d = dlv(state, 'rm29', { run: r }); prEv(state, d, 29); mergedEv(state, d, 29, -6);
   park(state, 'rm29', 'DEC-b-31 ruled RUN-b-418; r2 brief ready - start it when merge backlog row 0c clears');
   assert.deepEqual(factOf(state, 'rm29', 'delivery'), ['landed as PR #29', 'green'], 'its work is on main');
   // a park set after the work reached main stands (PLAN scenario 44, C1 F16): the lane reads Parked by its parker, no archive act - the
-  // tick archives it no more; its work is on main, so the check-in's own archive passes the guard
-  assert.deepEqual(stateOf(state, 'rm29'), ['parked', 'Parked by the check-in, indefinitely: DEC-b-31 ruled RUN-b-418; r2 brief ready - start it when merge backlog row 0c clears', 'the check-in', []]);
-  assert.equal(todo(state, 'L:rm29'), 'parked lane', 'S3b: the lane\'s state says the check-in moves it next, so it is the controller\'s to-do (the lane hooks said nothing: its PR merged)');
+  // tick archives it no more; its work is on main, so Norn has it (who) and the check-in's own archive passes the guard
+  assert.deepEqual(stateOf(state, 'rm29'), ['parked', 'Parked by the check-in, indefinitely: DEC-b-31 ruled RUN-b-418; r2 brief ready - start it when merge backlog row 0c clears; its work is on main', 'Norn', []]);
+  assert.equal(todo(state, 'L:rm29'), null, 'LANE-TRUTH (20 November): a parked lane whose PR merged asks nothing - norn_inbox lists no park of it');
   assert.equal(controllerTodo(loadState(state).items['L:rm29']), 'parked lane', 'without the lanes\' states: as before');
   assert.deepEqual(tickLanes(state, { now: NOW, git: noGit }), []); assert.equal(loadState(state).items['L:rm29'].state, 'parked');
   rec(state, { kind: 'lane', ev: 'archive', id: 'L:rm29', by: 'checkin', data: { why: 'its work is on main' } }, -1);
@@ -124,18 +124,20 @@ test('a deliverable copy: another home\'s merged DLV is merged and at its target
   assert.equal(mergeBacklog([m]).n, 0, 'a merged copy is not in the done-not-merged count');
 });
 
-// S3b: a parked lane is the to-do of whoever its state says moves it next - its parker, the check-in - whatever its work: shipped, no
-// branch left, nothing off main or unlanded (the lane hooks asked nothing of the first three once the scan had read their branches)
-test('needs you: a parked lane with shipped work, no branch left, nothing off main or unlanded work is the check-in\'s, so each asks; the scan changes none', () => {
+// LANE-TRUTH (Q-b-122 b, DEC-b-328): a parked lane whose delivery fact reads landed moves to Norn and asks nothing; any other park of the
+// check-in is the check-in's to lift, so it asks. A lane with no run and no deliverable has no delivery fact, whatever the scan says of
+// its branches: the lane hooks of 20 November asked nothing of no-branch and on-main once the scan had read them, the owner's answer
+// names the delivery fact
+test('needs you: a parked lane with shipped work asks nothing; no branch left, nothing off main or unlanded work is the check-in\'s, so each asks', () => {
   const state = mkTmp('lt-needs-'), names = ['shipped-one', 'no-branch', 'on-main', 'has-branch'];
   for (const n of names) { lane(state, n); park(state, n, 'deferred'); }
-  const d = dlv(state, 'shipped-one'); mergedEv(state, d, 30); dlv(state, 'has-branch');
-  const ask = n => [stateOf(state, n)[2], todo(state, `L:${n}`)], each = names.map(() => ['the check-in', 'parked lane']);
-  assert.deepEqual(names.map(ask), each, 'no branch scan yet: each is Parked by the check-in (was: [false, true, true, true] by the lane hooks)');
+  const d = dlv(state, 'shipped-one', { run: run(state, 'shipped-one', -25, 'done') }); mergedEv(state, d, 30); dlv(state, 'has-branch');
+  const ask = n => [stateOf(state, n)[2], todo(state, `L:${n}`)], each = [['Norn', null], ...names.slice(1).map(() => ['the check-in', 'parked lane'])];
+  assert.deepEqual(names.map(ask), each, 'no branch scan yet: the shipped lane asks nothing, as on 20 November ([false, true, true, true])');
   fs.writeFileSync(path.join(state, 'branches.json'), JSON.stringify({ at: new Date(NOW).toISOString(), refs: [{ name: 'norn/has-branch', merged: false }, { name: 'norn/on-main', merged: true }] }));
-  assert.deepEqual(names.map(ask), each, 'the scan read: still Parked by the check-in (was: [false, false, false, true] by the lane hooks)');
+  assert.deepEqual(names.map(ask), each, 'the scan read: a branch is no delivery fact - no-branch and on-main still ask');
   const items = Object.values(loadState(state).items), sts = todoLanes(state, { now: NOW });
-  assert.equal(items.filter(i => controllerTodo(i, sts, state)).length, 4, 'norn_inbox counts the four parks (was 1)');
+  assert.equal(items.filter(i => controllerTodo(i, sts, state)).length, 3, 'norn_inbox counts the three parks whose work did not land (20 November: 1)');
 });
 
 // ---------- the git fixtures ----------
