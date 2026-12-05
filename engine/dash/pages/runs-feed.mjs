@@ -3,15 +3,24 @@
 // stream, the activity view and the event list outlive every re-render (a drawer view switch too: Activity and Feed show parts of
 // this one section, runs.css). The slot's data-kind / data-seed: a new seed presses that kind alone, on the open stream. createFeed(c): c = { onFollow(project, run) } (a live run
 // that hands off: open the next run); returns { F, mountFeed, stopFeed }. ui-pass S5: an open Lanes row has the slot too (pages/lanes.mjs
-// feedSlot): one #main, so one slot and one stream; opening another row, or the Runs drawer, moves the section there.
-import { esc, renderFeedHead, renderFeedEvent, renderActivity } from '../cells.mjs';
+// feedSlot): one #main, so one slot and one stream; opening another row, or the Runs drawer, moves the section there. F.sub: the shown
+// subagent's feed (null = the main runner), picked in #feed-subs from the head's subagents; the same stream code serves both.
+import { esc, fmtMin, renderFeedHead, renderFeedEvent, renderActivity } from '../cells.mjs';
 import { activityInit, activityAdd, activityView, fmtDur } from '../activity.mjs';
 import { hoChip } from '../widgets.mjs';
 import { runView } from './runs.mjs';
 // the kind filters of the event list (in place of "All events"): each button shows its kinds; none pressed = the list folds away
 export const FEED_KINDS = [['tools', 'tools', ['tool', 'error']], ['words', 'words', ['text', 'step']], ['commits', 'commits', ['marker']]];
+// the feed's stream: the main runner's, or (sub) one of its subagents' through the same route and event kinds
+export const feedUrl = (project, run, sub = null) => `/api/feed?project=${encodeURIComponent(project)}&run=${encodeURIComponent(run)}&full=1${sub ? `&sub=${encodeURIComponent(sub)}` : ''}`;
+// the subagent bar: "main" and one button per subagent of the head (name, description cut, state, last output), the shown one pressed;
+// two lines in a button keep each one narrow, so the wrapping chip row never scrolls sideways on a phone. '' with no subagents
+const cut = (s, n = 40) => s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s;
+const agoWords = iso => { const t = Date.parse(iso ?? ''); return Number.isFinite(t) ? `${fmtMin((Date.now() - t) / 60000)} ago` : 'no output yet'; };
+export const feedSubs = (subs, sub) => !subs?.length ? '' : `<span class="fchips small" role="group" aria-label="Whose feed">${[{ id: '', name: 'main' }, ...subs].map(a => `<button class="hf" data-feed-sub="${esc(a.id)}" aria-pressed="${(a.id || null) === (sub ?? null)}"${a.description ? ` title="${esc(a.description)}"` : ''}><b>${esc(a.name)}</b>${a.id ? ` · ${esc(a.state)} · ${esc(agoWords(a.last))}${a.description ? `<br><span class="mute">${esc(cut(a.description))}</span>` : ''}` : ''}</button>`).join('')}</span>`;
 const FEED_HTML = `<h3>Live feed<span class="spacer"></span>
     <label class="small"><input type="checkbox" id="feed-follow" checked> follow</label></h3>
+  <div id="feed-subs" hidden></div>
   <div id="feed-head"></div>
   <div id="feed-now" class="small"></div>
   <div id="feed-status" class="small mute"></div>
@@ -24,7 +33,7 @@ export function createFeed({ onFollow = () => {} } = {}) {
 // one EventSource for the shown run (the server keeps one tailer per run, at most 4 feeds). F.act = the activity fold of every event
 // of the run (full=1: the whole run, not the last 256 KB), painted at most every 300 ms; the Now duration ticks each second while the
 // feed is on screen; <details data-k> keep their open state across paints (closed until the owner opens one: F.keep is the seed)
-const F = { es: null, run: null, project: null, seed: null, tools: new Map(), act: null, actT: null, tick: null, keep: new Map(), n: 0, scroll: false };
+const F = { es: null, run: null, project: null, sub: null, subsKey: '', seed: null, tools: new Map(), act: null, actT: null, tick: null, keep: new Map(), n: 0, scroll: false };
 function paintAct() {
   F.actT = null; if (!F.act || !F.run) return;
   const h = F.head || {}, act = $('#feed-act'), ended = !!F.ended || (h.state && h.state !== 'running');
@@ -42,9 +51,13 @@ function kinds(on) {
   box.querySelectorAll('[data-feed-kind]').forEach(b => b.setAttribute('aria-pressed', String(on.includes(b.dataset.feedKind))));
   $('#feed-list').dataset.show = on.join(' '); $('#feed-list').hidden = !on.length;
 }
-box.addEventListener('click', e => { const b = e.target.closest('[data-feed-kind]'); if (!b) return;
+// a subagent button reopens the stream on that feed (the same run), keeping the kinds pressed; openFeed's stopFeed takes the section
+// out of the page, so a mark holds its place
+box.addEventListener('click', e => { const a = e.target.closest('[data-feed-sub]'); if (a) { const on = [...box.querySelectorAll('[data-feed-kind]')].filter(x => x.getAttribute('aria-pressed') === 'true').map(x => x.dataset.feedKind), mark = document.createComment('');
+  box.before(mark); openFeed(F.project, F.run, 'tools', F.seed, a.dataset.feedSub || null); kinds(on); mark.replaceWith(box); return; }
+  const b = e.target.closest('[data-feed-kind]'); if (!b) return;
   kinds([...box.querySelectorAll('[data-feed-kind]')].filter(x => (x === b) !== (x.getAttribute('aria-pressed') === 'true')).map(x => x.dataset.feedKind)); });
-function stopFeed() { if (F.es) F.es.close(); F.es = null; F.run = null; F.project = null; F.tools.clear(); F.act = null; clearTimeout(F.actT); F.actT = null; clearTimeout(F.tick); F.tick = null; box.remove(); }
+function stopFeed() { if (F.es) F.es.close(); F.es = null; F.run = null; F.project = null; F.sub = null; F.subsKey = ''; F.tools.clear(); F.act = null; clearTimeout(F.actT); F.actT = null; clearTimeout(F.tick); F.tick = null; box.remove(); }
 function addEv(e) {
   const list = $('#feed-list');
   if (F.act) { activityAdd(F.act, e); F.n++; actSoon(); }
@@ -67,6 +80,10 @@ function addEv(e) {
 function feedHead(h) {
   if (F.live0 === undefined) F.live0 = h.state === 'running';
   F.head = h; $('#feed-head').innerHTML = renderFeedHead(h); actSoon();
+  // the subagent bar: a working subagent's head comes every 2 s (its last write moves), so the bar repaints only when what it shows
+  // changed - the list, a state, the minutes since a last output, the shown feed - and a button is never swapped under a click
+  const subs = h.subagents, key = JSON.stringify([F.sub, subs.map(a => [a.id, a.name, a.description, a.state, agoWords(a.last)])]);
+  if (key !== F.subsKey) { F.subsKey = key; $('#feed-subs').innerHTML = feedSubs(subs, F.sub); $('#feed-subs').hidden = !subs.length; }
   const ho = h.handoff, now = ho && (ho.phase === 'pending' || ho.run !== h.run) ? hoChip(ho, h.run) : '';
   if (now !== (F.hoNow || '')) { F.hoNow = now; if (now) $('#feed-now').innerHTML = `<b>now</b> ${now}`; }
 }
@@ -85,19 +102,21 @@ function feedEnded(project, run, tries = 0) {
     es.addEventListener('end', () => { es.close(); feedEnded(project, run, tries + 1); });
     es.onerror = () => { es.close(); feedEnded(project, run, tries + 1); }; }, 3000);
 }
-function openFeed(project, run, kind, seed) {
-  stopFeed(); F.head = null; F.hoNow = ''; F.live0 = undefined; F.run = run; F.project = project; F.act = activityInit(); F.ended = false; F.n = 0; F.keep.clear();
+// kind: the kind pressed at the start; sub: a subagent's feed of the run (null = the main runner's)
+function openFeed(project, run, kind, seed, sub = null) {
+  stopFeed(); F.sub = sub; F.head = null; F.hoNow = ''; F.live0 = undefined; F.run = run; F.project = project; F.act = activityInit(); F.ended = false; F.n = 0; F.keep.clear();
   $('#feed-head').innerHTML = `<span class="id">${esc(run)}</span>`; $('#feed-list').innerHTML = ''; $('#feed-now').textContent = ''; $('#feed-act').innerHTML = '';
   $('#feed-status').textContent = 'connecting ...'; kinds([kind]); F.seed = seed; F.tick = setTimeout(tickDur, 1000);
-  const es = F.es = new EventSource(`/api/feed?project=${encodeURIComponent(project)}&run=${encodeURIComponent(run)}&full=1`);
+  const es = F.es = new EventSource(feedUrl(project, run, sub));
   es.onopen = () => { $('#feed-status').textContent = 'live · the server polls the run files every 2 s'; };
   es.addEventListener('head', m => feedHead(JSON.parse(m.data)));
   es.addEventListener('ev', m => addEv(JSON.parse(m.data)));
-  es.addEventListener('end', () => { es.close(); F.ended = true; actSoon(); feedEnded(project, run); });
+  // a subagent's feed that ends just stays: the hand-off follow is the main runner's
+  es.addEventListener('end', () => { es.close(); F.ended = true; actSoon(); if (sub) $('#feed-status').textContent = 'subagent ended · feed closed'; else feedEnded(project, run); });
   es.onerror = () => { if (F.es !== es) return; $('#feed-status').textContent = es.readyState === EventSource.CLOSED ? 'feed refused or gone (at most 4 live feeds)' : 'reconnecting ...'; };
 }
-/** after a paint: the document's slot takes the feed (a new run / project opens its stream; a new seed on the same run presses its
- * kind alone, no reconnect); no slot = the feed stops (no drawer: its view is forgotten too) */
+/** after a paint: the document's slot takes the feed (a new run / project opens its main stream; a new seed on the same run presses its
+ * kind alone, no reconnect; the slot does not name a subagent, so the open one stays); no slot = the feed stops (no drawer: its view is forgotten too) */
 function mountFeed() {
   const slot = document.getElementById('run-feed-slot');
   if (!slot) { if (F.run) stopFeed(); if (!document.getElementById('run-doc')) runView.run = null; return; }
