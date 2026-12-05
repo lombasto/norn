@@ -344,7 +344,9 @@ function collideUndo(state, col, flags, pol, out) {
   }
   if (a.action === 'ring') {   // work-order W2: the ring release undone puts the wait back; the walk never releases that wait again
     const r = applyRefusal(flags.as, 'wait', col.data.kind, col.data.grade, pol); if (r) throw new RunRefused(r, 3);
-    undone();
+    // one release is a ring action on each case of the run's holds on that lane (runs.mjs ringCheck): a live one left on another case frees it still
+    const same = Object.values(casesOf(state)).flatMap(c => actionsOf(c).filter(x => x.action === 'ring' && !x.undone && x.args?.run === a.args.run && x.args?.lane === a.args.lane).map(x => [c.id, x.i]));
+    for (const [id, i] of same) record(state, { kind: 'collision', ev: 'undo', id, by: flags.as, data: { action: i, why: flags.why } });
     out(`${col.id}: the ring release of ${a.args.run} is undone - it waits for lane ${a.args.lane} again from the next fill`);
     return 0;
   }
