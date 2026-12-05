@@ -229,11 +229,11 @@ test('endpoints: POST /api/chat/send starts the chat lazily (token-guarded); GET
   } finally { await f.done(); }
 });
 
-test('B-17: a news cursor that cannot be written loses no mail to role:controller: the mail stays queued for the next turn', () => {
+test('B-17: a news cursor that cannot be written loses no mail to role:controller: the mail stays queued for the next turn', async () => {
   const state = mkTmp('chat-news-');
   sendMail(state, { by: 'checkin', run: 'RUN-1', to: 'role:controller', subject: 'kept', body: 'shown once the cursor writes' });
   fs.mkdirSync(path.join(state, 'chat', 'news-cursor.json'), { recursive: true });   // a directory: the cursor write fails
-  assert.throws(() => newsBlock(state), /EISDIR|EPERM/);
+  await assert.rejects(newsBlock(state), /EISDIR|EPERM/);
   fs.rmSync(path.join(state, 'chat', 'news-cursor.json'), { recursive: true });
-  assert.match(newsBlock(state), /MAIL-\d+ from role:checkin: kept/);
+  assert.match(await newsBlock(state), /MAIL-\d+ from role:checkin: kept/);
 });

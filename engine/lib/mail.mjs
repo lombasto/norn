@@ -6,7 +6,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
-import { record, readEvents, recordsFile, fold, loadShared, RecordError, mailboxOf, homeOf, roleAddr, idNum as num, MAIL_BODY_MAX, homeOfId } from './records.mjs';
+import { runSteps, runStepsAsync } from './steps.mjs';
+import { record, recordAsync, readEvents, recordsFile, fold, loadShared, RecordError, mailboxOf, homeOf, roleAddr, idNum as num, MAIL_BODY_MAX, homeOfId } from './records.mjs';
 import { hookEntry } from './rustbin.mjs';
 import { readJsonS } from './fsnap.mjs';
 const fwd = p => String(p).replace(/\\/g, '/');
@@ -110,12 +111,15 @@ const bodyOf = m => {
  * delivered there. Returns the mails this call delivered, with their text. before (ms, HOME-MAIL S2): only mail created before it (a
  * check-in's take of controller mail); got.left = the queued mail of the box it left, { id, age_min } at now.
  */
-export function checkMail(state, { by, run = null, to, via, before = Infinity, now = Date.now() }) {
+export function checkMail(state, o) { return runSteps(checkSteps(state, o), { record }); }
+/** dash-speed S7: checkMail for the dashboard's chat send - each deliver through recordAsync (a busy records lock waits on a timer) */
+export const checkMailAsync = (state, o) => runStepsAsync(checkSteps(state, o), { record: recordAsync });
+function* checkSteps(state, { by, run = null, to, via, before = Infinity, now = Date.now() }) {
   const box = boxOf(state, { run, to });
   const got = [], queued = Object.values(loadMail(state)).filter(x => x.state === 'queued' && box.has(stored(state, x))).sort(byId);
   got.left = queued.filter(m => !(Date.parse(m.created) < before)).map(m => ({ id: m.id, age_min: ageMin(m, now) }));
   for (const m of queued.filter(x => Date.parse(x.created) < before)) {
-    try { record(state, { kind: 'mail', ev: 'deliver', id: m.id, by, data: drop({ run, via }) }, { run }); }
+    try { yield ['record', state, { kind: 'mail', ev: 'deliver', id: m.id, by, data: drop({ run, via }) }, { run }]; }
     catch (e) {
       if (e instanceof RecordError && e.code === 2 && loadMail(state)[m.id]?.state !== 'queued') continue;   // taken by another reader
       throw e;
