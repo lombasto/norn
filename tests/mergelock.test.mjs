@@ -108,7 +108,7 @@ test('a killed MERGE run frees its slot (norn stop); a lost one (no heartbeat) g
   const d = sandbox();
   const a = startRun(d.opts('a', d.wtA, d.staged('a', d.wtA, path.join(d.t, 'never'))));
   assert.equal(d.slot()?.run, a.run);
-  stopRun({ state: d.state, locksDir: d.locks, run: a.run, by: 'controller', why: 'test' });
+  stopRun({ state: d.state, locksDir: d.locks, run: a.run, by: 'controller', intent: { kind: 'withdrawn' }, why: 'test' });
   assert.equal(d.slot(), null, 'norn stop frees the merge slot too');
   assert.equal(fs.existsSync(lockPath(d.locks, mergeWtPath(d.state, 'a', 'abcdef1'))), false);
   // a lost run: its slot lock stays but its ts goes stale (no supervisor refresh) - the next MERGE breaks it

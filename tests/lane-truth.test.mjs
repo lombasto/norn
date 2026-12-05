@@ -167,7 +167,7 @@ for (const work of ['commit', 'dirty', 'clean', 'branch-only']) test(`lane-live-
   const s = run(state, 'next', -2, 'stopped', work === 'branch-only' ? {} : { worktree: repo });
   rec(state, { kind: 'run', ev: 'review', id: s, by: 'checkin', data: { refs: ['DEC-99'] } }, -1);   // DEC-99: reviewed with a ruling, so only its work holds the lane
   const off = ['commit', 'branch-only'].includes(work);
-  scan(state, -1.2, { [s]: off ? { own: 1, on_main: 'no', how: null, took: null, reachable: true } : { own: 0, on_main: 'none', how: null, took: null, reachable: null } }, work === 'branch-only' ? [] : [{ path: repo, dirty: work === 'dirty' ? 1 : 0 }]);
+  scan(state, -1.2, { [s]: off ? { own: 1, on_main: 'no', how: null, took: null, reachable: true } : { own: 0, on_main: 'none', how: null, took: null, reachable: null } }, work === 'branch-only' ? [] : [{ path: repo, dirty: work === 'dirty' ? 1 : 0, ...(work === 'dirty' ? { files: ['wip'] } : {}) }]);
   const out = tickLanes(state, { now: NOW, project: project(repo) });
   assert.deepEqual(out, [], 'the tick archives none: the stopped run\'s work has no deliverable');
   // the claim release reads the same answer (tick.mjs claimFree): the older landing (PR #51) is the run before, so it frees nothing
@@ -177,7 +177,7 @@ for (const work of ['commit', 'dirty', 'clean', 'branch-only']) test(`lane-live-
     rec(state, { kind: 'lane', ev: 'archive', id: 'L:next', by: 'checkin', data: { why: 'nothing left' } }, -0.5);
     assert.equal(loadState(state).items['L:next'].state, 'archived');
   } else {
-    const why = off ? `${s} stopped: reds; ${OFF1}` : `${s} made no commit (stopped; DEC-99); 1 uncommitted file in ${repo}, no run uses it`;
+    const why = off ? `${s} stopped: reds; ${OFF1}` : `${s} made no commit (stopped; DEC-99); 1 uncommitted file in ${repo} (wip) at the 16:48Z scan, no run uses it`;   // lane-state S4b: the file named, and the scan that saw it
     assert.deepEqual(stateOf(state, 'next'), ['off-main', why, 'the controller', off ? ['open-pr'] : []], 'A1: work main lacks is the lane\'s state, said');
     assert.throws(() => rec(state, { kind: 'lane', ev: 'archive', id: 'L:next', by: 'checkin', data: { why: 'x' } }, -0.5),
       e => e.message === `L:next cannot be archived: ${why} - land that work or rule it dropped first (norn runs drop / norn branches drop), or archive it as the owner with an override (data.override: the why)` || assert.fail(e.message));

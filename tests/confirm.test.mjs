@@ -44,6 +44,7 @@ test('the new confirmations (owner Q-b-82): Run tick now and Slop Discard ask fi
   const h = src('index.html');
   assert.match(h, /\$\('#tick'\)\.onclick = \(\) => \{ if \(!confirmAct\(\{ does: [^\n]*check-in/, 'Run tick now asks first: it starts paid work');
   assert.match(h, /d\.act === 'fixresult' && \(d\.declined === '1' \|\| confirmAct\(\{ does: d\.choice === 'discard'/, 'Discard asks first as Apply does; Close on a declined card (nothing left to throw away) does not');
+  assert.match(h, /d\.act === 'stop'\) \{ const t = prompt\(`Stop \$\{d\.run\} now: it ends where it is\. What is meant by it\?/, 'Stop asks what is meant (RM-a-134), not a yes / no');
 });
 
 test('act() shows one result line and the clicked control names it', () => {

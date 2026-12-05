@@ -113,6 +113,7 @@ test('fence: an unconfirmed claim stops its live run at fence_s (own clock); a r
   assert.deepEqual(r.fenced, [run]);
   assert.equal(g.a.item(run).state, 'lost');
   assert.match(g.a.item(run).history.find(h => h.ev === 'lost').data.why, /^fenced: claim not confirmed for 3001 s/);
+  assert.deepEqual(g.a.item(run).history.find(h => h.ev === 'lost').data.intent, { kind: 'blocked', lane: 'x' }, 'Norn\'s stop says what is meant by it: blocked on its lane (lane-state S4b)');
   assert.deepEqual(killed, [434343, 424242], 'the supervisor and the executor');
   assert.match(readSync(g.a.state, 'rows').events.at(-1).why, /fenced/);
   // a machine waking from sleep WITH network: the same pass renews first, so it is not fenced
@@ -148,6 +149,7 @@ test('stale shows only after lease_s + grace observed; take works only when stal
   assert.deepEqual(h.taken, [c.key]);
   assert.equal(g.a.item(run).state, 'lost');
   assert.match(g.a.item(run).history.find(x => x.ev === 'lost').data.why, /^claim taken over on /);
+  assert.deepEqual(g.a.item(run).history.find(x => x.ev === 'lost').data.intent, { kind: 'blocked', lane: 'x' });
   assert.equal(readSync(g.a.state, 'own')[c.key], undefined);
   assert.equal(tryDigest(g.a.state, {}).sections.claims.find(r => r.kind === 'taken').id, c.key);
 });

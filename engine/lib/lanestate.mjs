@@ -12,13 +12,16 @@
 // S2b: the row's fact cells are these facts and nothing else - the work fact's tone is its mark (green: on main, blue: on its way,
 // red: off main or lost, amber: not checked or uncommitted, muted: dropped), the delivery fact carries the PR track's step.
 //   stateLine(state)           -> the reason and who moves it next, one line: what the Lanes row and STATUS.md print
+// S4b (RM-a-134): a run stopped from outside says how it ended, then what its stopper meant by it (the intent on its kill, pause or
+// Norn's lost: runs.mjs stopIntent), then the free why. paused and blocked wait for what clears them; superseded, withdrawn and
+// discarded are no failure; no intent recorded is said, never guessed. Norn says the condition and does not act on it.
 // S2a: lane-words' rules (PR #407) live here - the fill walk's hold, the rulings, the questions, the words - and lanes.mjs laneRows
 // carries the answer to the Lanes row; no other module says what state a lane is in (tests/lane-state-guard.test.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
 import { isMergeStage } from './usageguard.mjs';
 import { firstReason } from './waitwords.mjs';
-import { STALE_MS, hbPath } from './runs.mjs';
+import { STALE_MS, hbPath, intentWords, untilWords } from './runs.mjs';
 import { says as plural } from './collide.mjs';
 import { handoffOf } from './handoffs.mjs';
 import { loginCommand } from './authguard.mjs';
@@ -68,7 +71,7 @@ export const LANE_WORDS = {
   idle: what => `Idle: ${what}`,
   finished: what => `Finished: ${what}`,
   group: { archived: 'archived', away: 'away', running: 'running', failed: 'stopped', paused: 'waiting', landing: 'land', held: 'waiting', starting: 'waiting',
-    'waits-you': 'needs', applying: 'parked', parked: 'parked', stopped: 'stopped', 'off-main': 'stopped', idle: 'waiting', finished: 'today', new: 'waiting' },
+    'waits-you': 'needs', applying: 'parked', parked: 'parked', blocked: 'waiting', stopped: 'stopped', 'off-main': 'stopped', idle: 'waiting', finished: 'today', new: 'waiting' },
 };
 // a run is named with its stage when it has one; one with none by its id alone - no bracket, no "stage" word (C1 F3: "(stage no stage)")
 const tag = (r, pre = '') => (r?.data?.stage ? ` (${pre}${r.data.stage})` : '');
@@ -120,6 +123,12 @@ function indexOf(world) {
   return ix;
 }
 
+// the PR an intent names, by the records: merged (and not reverted since) when a deliverable's `merged` carries its number
+const prOf = (world, n) => {
+  const d = Object.values(world.dlvs || {}).find(x => x.history?.some(h => (h.ev === 'pr' && h.data?.number === n) || (h.ev === 'merged' && h.data?.pr === n)));
+  const m = d ? lastEv(d, ['merged']) : null, rv = d ? lastEv(d, ['revert']) : null;
+  return { merged: m?.data?.pr === n && !(rv && ts(rv.ts) > ts(m.ts)) ? m.ts : null };
+};
 /** world (PLAN 2.1), lane name -> the one lane's slice: its record, runs oldest first, deliverables, the git / queue / live facts of its
  *  runs, the PR rows of its deliverables, its questions, another home's copies of its runs and deliverables (away), the tick's archive
  *  days (world.policy: lifecycle.mjs lanePolicy; its default when the caller names none); a source the caller did not read stays null.
@@ -130,7 +139,15 @@ export function laneSnap(world, lane, ix = indexOf(world)) {
   const wts = [...new Set(runs.map(r => key(r.data?.worktree)).filter(Boolean))].map(k => ix.wts.get(k)).filter(Boolean), home = record ? homeOfId(record.id, here) : here, away = ix.away.get(lane) ?? null;
   // the scan's rows of the lane's branches, by every name it may have (another home's lane: norn/a/x)
   const branches = laneBranchNames(record ? laneNameIn(record.id, home) : lane, { home, lane: record, dlvs: [...dlvs, ...(away?.dlvs ?? [])] }).map(b => ix.refs.get(b)).filter(Boolean);
-  return { now: world.now, lane, here, home, record, runs, dlvs, cited: ix.cited,
+  // S4b: what the stops of the lane's runs name - the run or the question an intent waits for or was replaced by, wherever in the world
+  // it lives (an audit on another lane), and a PR by the deliverable that carries its number: { merged: when | null }
+  const refs = {};
+  for (const r of runs) for (const h of r.history ?? []) {
+    const i = h.data?.intent;
+    for (const id of [i?.run, i?.q]) if (id && world.items?.[id]) refs[id] = world.items[id];
+    if (i?.pr != null) refs[`PR #${i.pr}`] = prOf(world, i.pr);
+  }
+  return { now: world.now, lane, here, home, record, runs, dlvs, cited: ix.cited, refs,
     maker: record?.run ? world.items[record.run] ?? null : null, questions: ix.qs.get(lane) ?? [],
     git: world.git ? { at: world.git.at, runs: pick(world.git.runs, ids), worktrees: wts, branches } : null,
     queue: world.queue ? { at: world.queue.at, rows: pick(world.queue.rows, ids) } : null,
@@ -204,11 +221,21 @@ function whereOf(r, s) {
   const took = g.took?.sha ? String(g.took.sha).slice(0, 8) : g.took?.pr != null ? `PR #${g.took.pr}` : null;
   if (g.on_main === 'yes') return git('landed', took ? `landed as ${took}` : 'landed on main', { tone: 'green', since: lastEv(r, ['review'])?.ts ?? end, tail: done ? (ruling ? `; ${ruling}` : '') : how });
   // a run that ended without DONE before it made a commit is closed once ruled: nothing of it is off main (rate-override, RUN-b-1505)
-  if (g.on_main === 'none') return done ? git('none', 'no commit', { tone: 'green' }) : ruled ? git('none', 'made no commit', { tone: 'green', since: lastEv(r, ['review'])?.ts ?? end, tail: how, ruled: true }) : git('nocommit', "it made no commit; waits for the controller's ruling");
+  if (g.on_main === 'none' && (done || ruled)) return done ? git('none', 'no commit', { tone: 'green' }) : git('none', 'made no commit', { tone: 'green', since: lastEv(r, ['review'])?.ts ?? end, tail: how, ruled: true });
+  // S4b: a run stopped from outside before it made a commit. "killed" alone read as work at risk (Sappers RUN-1062: killed 18 s in).
+  // Its worktree, read by the same scan after its end, says what is left: clean or gone = nothing lost (nothing: no commit and no
+  // file is positive evidence); uncommitted files are named, with the scan's time. A worktree the scan has no row for says neither
+  const wt = g.on_main === 'none' && stopOf(r) ? s.git.worktrees.find(x => key(x.path) === key(r.data?.worktree)) : null;
+  if (wt && (wt.missing || wt.dirty === 0)) return git('nocommit', 'stopped before it did anything; nothing lost', { tone: 'green', nothing: true });
+  if (wt?.dirty > 0) return git('nocommit', `it made no commit; ${dirtyWords(wt, r.data.worktree, at)}`, { tone: 'amber' });
+  if (g.on_main === 'none') return git('nocommit', "it made no commit; waits for the controller's ruling");
   if (g.on_main === 'gone') return git('gone', `${plural(own, 'commit')} on no branch (reset or deleted)`, { tone: 'red' });
   if (g.on_main === 'no') return git('off', `${plural(own, 'commit')} not on main: no pull request, no run - open a pull request, or drop them`, { tone: 'red' });
   return git('unchecked', 'not checked against git yet (git could not tell)', { tone: 'amber' });
 }
+// S4b: "dirty" names the files and the scan that saw them - the scan keeps the first names per worktree (branches.mjs DIRTY_NAMES),
+// and a page cannot ask git itself (0 process starts), so the words carry the time of what they know
+const dirtyWords = (wt, name, at) => `${plural(wt.dirty, 'uncommitted file')} in ${name}${wt.files?.length ? ` (${wt.files.join(', ')}${wt.dirty > wt.files.length ? ', ...' : ''})` : ''} at the ${hhmm(at)} scan`;
 /** 2.5 rules 3 and 4 alone: where a run's work is by the records (a ruling on the run, the deliverable that answers for it), no scan
  *  asked - lanepaths.mjs tickPaths reads it for the work it must never push (where: dropped) */
 export const workByRecords = (r, dlvs) => whereOf(r, { dlvs, git: null, dlv_rows: null });
@@ -223,16 +250,44 @@ const stamp = why => String(why).replace(/(?: on)? (\d{4}-\d\d-\d\dT[\d:.]+Z)/g,
 const pausedOf = r => (r.pause && (r.state === 'lost' || (r.end?.outcome === 'handoff' && r.end.paused)) ? lastEv(r, ['pause']) : null);
 // a run's outcome as a word: a hand-off is said "handed off" (lane-words)
 const outcomeWord = r => (r.end?.outcome === 'handoff' ? 'handed off' : r.end?.outcome ?? r.state);
-function endSays(r) {
-  const p = pausedOf(r), lost = lastEv(r, ['lost']), kill = lastEv(r, ['kill']);
+// S4b: the event that stopped a run from outside, with who, why and the intent it carries (runs.mjs stopIntent): its kill, or Norn's
+// own `lost` - the one with no cause. null = it ended by itself, or died (a `lost` with a cause is nobody's stop)
+const stopOf = r => (r.state === 'killed' ? lastEv(r, ['kill']) : r.state === 'lost' || r.end?.outcome_source === 'sweep' ? [lastEv(r, ['lost'])].find(l => l?.data?.why && !l.data.cause) ?? null : null);
+// what an intent names, as the reader knows it: the run with its stage (an audit has none: its kind), the question with its title
+const refTag = (i, s) => { const x = s.refs?.[i.run ?? i.q]; return !x ? '' : i.run ? ` (${x.data?.stage ?? x.data?.kind ?? 'run'})` : ` "${x.data?.title ?? ''}"`; };
+const intentSays = (i, s) => intentWords(i, refTag(i, s));
+// has what a paused or blocked run waits for come about, by the records - that run ended, that question is answered, that PR merged,
+// that time passed -> the words of it | null (still waiting; "by hand" and a lane's claim are nothing a record shows)
+function metOf(i, s) {
+  const x = s.refs?.[i.run ?? i.q ?? `PR #${i.pr}`];
+  if (i.run) return x && !LIVE.includes(x.state) ? `${x.id} ended ${hhmm(endOf(x))} (${x.end?.outcome ?? (x.state === 'killed' ? 'stopped' : x.state)})` : null;
+  if (i.q) return x && x.state !== 'open' ? `${x.id} is ${x.state}` : null;
+  if (i.pr != null) return x?.merged ? `PR #${i.pr} merged ${hhmm(x.merged)}` : null;
+  return i.at && ts(i.at) <= s.now ? 'that time has passed' : null;
+}
+// how a run was stopped from outside: who, then what is meant by it, then the free why - "stopped by the controller: paused until
+// RUN-7 (audit) ends - the audit goes first". Never a bare "killed": to the owner it read as work discarded. A record older than S4b
+// has no intent and says so, never a guessed one
+function stopSays(ev, s) {
+  const i = ev.data?.intent, why = ev.data?.why ? short(stamp(ev.data.why)) : null, who = `stopped by ${mover(byWho(ev.by))}`;
+  return i ? `${who}: ${intentSays(i, s)}${why && why !== intentWords(i) ? ` - ${why}` : ''}` : `${who}${why ? `: ${why}` : ''} (no intent recorded)`;
+}
+// a withdrawn queue entry's intent and why, as what follows "RUN-n withdrawn:" - "for good - fixed by #424", "superseded by RUN-9 (S2)"
+const wdSays = (we, s) => { const i = we?.data?.intent, why = whyOf(we?.data?.why); return i ? `${intentSays(i, s).replace(/^withdrawn /, '')}${why === intentWords(i) ? '' : ` - ${why}`}` : `${why} (no intent recorded)`; };
+// what a pause order waits for, as LANE_WORDS.set's "until": the condition its pauser named and the command that resumes it then
+// (Norn does not), else resumed by hand as every pause is (pause.mjs)
+const pauseUntil = (pz, r, who, s) => { const i = pz.data?.intent; return i && !i.hand ? `${untilWords(i, refTag(i, s))} (then norn resume ${r.id})` : `${who === 'you' ? 'you resume' : 'resumed'} (norn resume ${r.id})`; };
+function endSays(r, s) {
+  const p = pausedOf(r), lost = lastEv(r, ['lost']), sv = stopOf(r);
   if (p) return `paused by ${byWho(p.by)}: ${whyOf(p.data?.why)}`;
-  if (r.state === 'killed') return `killed${kill?.by ? ` by ${byWho(kill.by)}` : ''}${kill?.data?.why ? ` - ${short(kill.data.why)}` : ''}`;
-  if (r.state === 'lost' || r.end?.outcome_source === 'sweep') return !lost?.data?.why ? 'lost: no heartbeat' : `${lost.data.cause ? 'lost' : 'stopped by Norn'}: ${short(stamp(lost.data.why))}`;
+  if (sv) return stopSays(sv, s);
+  if (r.state === 'killed') return 'stopped (no intent recorded)';   // a kill whose event the history no longer holds
+  if (r.state === 'lost' || r.end?.outcome_source === 'sweep') return !lost?.data?.why ? 'lost: no heartbeat' : `lost: ${short(stamp(lost.data.why))}`;
   return `${outcomeWord(r)}${r.end?.why ? `: ${short(r.end.why)}` : ''}`;
 }
 // what follows a run that was stopped, from its record: its requeue, or nothing
 const follow = r => (r.resume?.next ? `requeued as ${r.resume.next}` : 'nothing queued: the controller decides');
-const endWord = r => (r.end?.outcome === 'done' ? 'done,' : `${endSays(r)};`);
+const endWord = (r, s) => (r.end?.outcome === 'done' ? 'done,' : `${endSays(r, s)};`);
 
 // 2.3 rules 3 to 5 (S4a): a run's progress is its own. An ended run's is its record's - the count `norn done` wrote into its result and
 // its end keeps (end.checklist); one that ended with none has no progress fact, the notes are never asked for it (the lane's stages
@@ -254,10 +309,10 @@ function progressOf(c, x) {
 // or its work is the state (2.5 rule 2; who and how long, DEC-b-224 (3)), the lane's open questions
 function beside(c) {
   const { s, r, work, build, park } = c, wd = r ? s.runs.findLast(x => x.state === 'withdrawn' && idNum(x.id) > idNum(r.id)) : null, we = wd ? lastEv(wd, ['withdraw']) : null;
-  if (wd) c.F('withdrawn', wd, we?.ts ?? wd.updated, 'records', whyOf(we?.data?.why), 'muted');
+  if (wd) c.F('withdrawn', wd, we?.ts ?? wd.updated, 'records', wdSays(we, s), 'muted');
   for (const x of work) if (r && x.id !== r.id && QUEUED.includes(x.state)) c.F('queued', x, x.created, 'records', `since ${hhmm(x.created)}`, 'muted');
   const bf = r ? work.findLast(x => x.id !== r.id && x.id !== build?.id && !LIVE.includes(x.state) && x.data?.stage !== r.data?.stage) : null;
-  if (bf) { const w = whereOf(bf, s); c.F('before', bf, w.at, w.src, `${endWord(bf)} ${shortOf(w)}`, 'muted'); }
+  if (bf) { const w = whereOf(bf, s); c.F('before', bf, w.at, w.src, `${endWord(bf, s)} ${shortOf(w)}`, 'muted'); }
   if (park && !c.parkSaid) c.F('record', null, park.ts, 'records', `the lane record says ${LANE_WORDS.set('parked', byWho(park.by), null, whyOf(park.data?.why))}`, 'muted');
   // only a question marked owner_only is yours alone: a check-in rules any other (DIR-47), so it asks the controller
   for (const q of s.questions) if (q.state === 'open') c.F('ask', null, q.created, 'records', `the lane asks ${q.data?.owner_only ? 'you' : 'the controller'} ${q.id} "${q.data?.title ?? ''}"`);
@@ -271,15 +326,16 @@ export const factWords = (f, st) => (f.key === 'withdrawn' ? `then ${f.run} with
  *  read after its run's end, or a check-in's orphan) and a rule fact says Norn does - with no condition left (after: a review) and no
  *  day still ahead (due). A finished lane with no rule fact waits for your Archive; the tick never archives on anything else */
 export const tickArchives = (st, now) => st.acts.includes('archive') && st.facts.some(f => f.key === 'rule' && !f.after && !(ts(f.due) > now));
-/** who moves the lane next, as words ('' = nobody: it runs); a paused lane says who resumes it, a finished one Norn's rule archives says so */
+/** who moves the lane next, as words ('' = nobody: it runs); a paused lane says who resumes it, a finished one Norn's rule archives says
+ *  so; a run stopped until another run ends or a PR merges (S4b) waits for that - who is then the run or the PR */
 const MOVES = { Norn: 'Norn resumes it by itself', 'Norn (the next scan)': 'Norn checks it at the next scan', you: 'you move it next' };
-export const whoWords = st => (st.who === 'nobody' ? '' : st.state === 'finished' && st.who === 'Norn' ? 'Norn archives it by itself'
+export const whoWords = st => (st.who === 'nobody' ? '' : /^(?:RUN-|PR #)/.test(st.who) ? `it waits for ${st.who}` : st.state === 'finished' && st.who === 'Norn' ? 'Norn archives it by itself'
   : st.state === 'paused' && st.who !== 'Norn' ? `${st.who} resume${st.who === 'you' ? '' : 's'} it` : MOVES[st.who] ?? `${st.who} moves it next`);
 /** a lane state as one line: the reason, then who moves it next - the Lanes row and STATUS.md print this (lane-words' line) */
 export const stateLine = st => { const w = whoWords(st); return w ? `${st.reason} - ${w}` : st.reason; };
 
 /** snap (laneSnap) -> { lane, home, state, reason, who, run, stage, group, since, as_of, facts[], acts[], valid_until }: the table of
- *  PLAN 2.4, first match wins. facts: { key, run, stage, at, src, words, tone } (2.3; a rule fact with a date also carries due, the
+ *  PLAN 2.4, first match wins (S4b adds state blocked beside paused: a run stopped to wait, group Waiting). facts: { key, run, stage, at, src, words, tone } (2.3; a rule fact with a date also carries due, the
  *  moment the tick acts; a work or delivery fact where (whereOf's: landed, off, ... - what a reader asks, never the words; tick.mjs
  *  claimFree) and a delivery fact track { step, pr, url, install }: where it is on the PR track); as_of: the oldest source time the
  *  state rests on; acts: archive | answer | open-pr | resume; valid_until:
@@ -331,7 +387,7 @@ function noRun(c) {
     c.acts.push('archive');
     return c.out('new', 'No run: its check-in dispatched nothing - archives at the next tick', 'Norn', l.created);
   }
-  const gone = wd ? `${wd.id} withdrawn - ${whyOf(we?.data?.why)}` : null, next = nextKnown(s);
+  const gone = wd ? `${wd.id} withdrawn: ${wdSays(we, s)}` : null, next = nextKnown(s);
   // the words count whole hours: the answer changes at the rule's hour, then once an hour
   // policy.idle_lanes.hours (lifecycle.mjs lanePolicy): the hours a lane may sit with no run before the controller is asked
   c.until.push(ts(from) + Math.max(s.idle_h, Math.floor(age / H) + 1) * H);
@@ -356,7 +412,7 @@ function running(c) {
   // a run asked to pause (pause.mjs: it hands off at a clean point, and that hand-off is never auto-resumed) says who, how long, why and
   // what follows (DEC-b-224 (3), C1 F9) - also once its beat goes quiet over the hand-off: the sweep's `lost` is the record's word, not ours
   if (pz) { const who = byWho(pz.by);
-    return c.out('running', LANE_WORDS.set('Paused', who, `${who === 'you' ? 'you resume' : 'resumed'} (norn resume ${r.id})`, whyOf(pz.data?.why), `${r.id} hands off, then resumes at the front`), 'nobody', since); }
+    return c.out('running', LANE_WORDS.set('Paused', who, pauseUntil(pz, r, who, s), whyOf(pz.data?.why), `${r.id} hands off, then resumes at the front`), 'nobody', since); }
   const late = lv.late ? ` - heartbeat late (${Math.round(age / 1000)} s, ${lv.late.cpu != null ? `CPU ${lv.late.cpu} %` : `output ${Math.round(lv.late.output_age / 1000)} s ago`})` : '';
   const ho = handoffOf(r, byId, { talked: () => lv.talked ?? true, now });
   return c.out('running', ho?.step === 'starting' ? `Hand-off in progress - session ${ho.session} starting${late}` : `${r.id} running${r.data?.stage ? ` stage ${r.data.stage}` : ''} (${whoRan(r)})${late}`, 'nobody', since);
@@ -422,8 +478,9 @@ function byPark(c) {
 // read "no pull request" over the deliverable of RUN-b-1203, PR #363, ruled dropped)
 function ended(c) {
   const { s, l, r, now, park } = c, o = r.end?.outcome ?? null, done = o === 'done', wr = c.build ?? r, w = whereOf(wr, s), at = w.since ?? r.updated;
-  const said = x => (x.end?.outcome === 'done' ? `${x.id} done${tag(x)}` : `${x.id} ${endSays(x)}`), head = wr === r ? said(r) : `${said(wr)}; its merge ${r.id} ${done ? 'done' : endSays(r)}`;
-  const pq = parkQ(c);
+  const said = x => (x.end?.outcome === 'done' ? `${x.id} done${tag(x)}` : `${x.id} ${endSays(x, s)}`), head = wr === r ? said(r) : `${said(wr)}; its merge ${r.id} ${done ? 'done' : endSays(r, s)}`;
+  // S4b: the intent of whoever stopped it from outside - waits: paused or blocked; closes: superseded, withdrawn or discarded
+  const pq = parkQ(c), sv = stopOf(r), it = sv?.data?.intent ?? null, waits = ['paused', 'blocked'].includes(it?.kind), closes = !!it && !waits;
   progressOf(c, wr);
   c.F(w.key, wr, w.at, w.src, shortOf(w), w.tone ?? null, { where: w.where, ...(w.track ? { track: w.track } : {}) });
   c.read(w.at, w.src);
@@ -440,14 +497,18 @@ function ended(c) {
   if (pz) {
     const by = byWho(pz.by), lost = r.state === 'lost' ? lastEv(r, ['lost']) : null, file = String(r.end?.handoff ?? '').split(/[\\/]/).pop();
     c.acts.push('resume');
-    return c.out('paused', LANE_WORDS.set(`${r.id} paused`, by, lost ? null : `${by === 'you' ? 'you resume' : 'resumed'} (norn resume ${r.id})`, whyOf(pz.data?.why),
+    return c.out('paused', LANE_WORDS.set(`${r.id} paused`, by, lost ? null : pauseUntil(pz, r, by, s), whyOf(pz.data?.why),
       lost ? `its hand-off was not recorded (its heartbeat stopped at ${hhmm(lost.ts)}); ${follow(r)}` : `nothing queued: it resumes${file ? ` from ${file}` : ''} at the front`), lost ? 'the controller' : mover(by), at);
   }
-  // stopped from outside: the record's own reason and what follows (C1 F15) - never "crash" for a run Norn stopped
-  if (['lost', 'killed'].includes(r.state) || r.end?.outcome_source === 'sweep') return c.out('failed', `${r.id} ${r.state === 'killed' ? 'failed: ' : ''}${endSays(r)}; ${follow(r)}`, 'the controller', at);
+  // stopped from outside: the record's own reason and what follows (C1 F15) - never "crash" for a run Norn stopped. S4b: the state
+  // follows the intent. paused and blocked wait for what clears them (waiting). superseded, withdrawn and discarded are no failure and
+  // the stop asks nothing: where the run's work is decides below, as for a run that ended by itself. No intent - a record older than
+  // S4b, or a death the sweep found - is failed, and the controller decides
+  if (waits) return waiting(c, sv, it, w, at);
+  if (!closes && (['lost', 'killed'].includes(r.state) || r.end?.outcome_source === 'sweep')) return c.out('failed', `${r.id} ${endSays(r, s)}${w.nothing ? `; ${w.what}` : ''}; ${follow(r)}`, 'the controller', at);
   // PLAN 2.4 row 4 (C1 F12): a login only you can renew; a vendor outage clears by itself (authguard.mjs: the held runs resume)
   if (o === 'auth') return r.end.auth_class === 'vendor' ? c.out('failed', `${r.id} failed: a vendor outage, no login needed`, 'Norn', at) : c.out('failed', `${r.id} failed: login needed - run \`${loginCommand(r.data?.executor)}\``, 'you', at);
-  if (red || !['done', 'stopped', 'handoff'].includes(o)) return c.out('failed', `${r.id} failed: ${red ? short(r.end.why ?? 'its Done check is red') : `ended without a result (${o ?? 'no outcome'})`}`, 'the controller', at);
+  if (!closes && (red || !['done', 'stopped', 'handoff'].includes(o))) return c.out('failed', `${r.id} failed: ${red ? short(r.end.why ?? 'its Done check is red') : `ended without a result (${o ?? 'no outcome'})`}`, 'the controller', at);
   if (done && w.where === 'pr') return w.need === 'approve' ? c.out('waits-you', `Waits for you: approve PR #${w.pr} (${wr.id}${wr.data?.stage ? `, ${wr.data.stage}` : ''})`, 'you', at) : c.out('landing', `${head}: ${w.what}`, 'Norn', at);
   // a lane held (norn lane claim) for a check: its holder moves it next (MAIL-b-388, solve-shack view3d-wgpu-plan S4)
   const hold = holdOf(l, now);
@@ -461,19 +522,34 @@ function ended(c) {
   if (w.where === 'reverted') return c.out('off-main', `${head}: ${w.what}`, 'the controller', at, 'land');
   if (w.where === 'off') c.acts.push('open-pr');
   if (['off', 'gone'].includes(w.where)) return c.out('off-main', `${head}; ${w.what}`, 'the controller', at, done ? 'land' : 'stopped');
-  if (done && w.where === 'unchecked') return c.out('idle', LANE_WORDS.idle(`${did(wr, 'done')}; ${w.what}`), 'Norn (the next scan)', at);
+  // not read by a scan yet: "not checked", never "nothing lost" (2.5 rule 8) - also of a run stopped for good
+  if ((done || closes) && w.where === 'unchecked') return c.out('idle', LANE_WORDS.idle(`${done ? did(wr, 'done') : head}; ${w.what}`), 'Norn (the next scan)', at);
+  // S4b: stopped for good before it did anything - no commit and a clean worktree, both read after its end: nothing is off main
+  if (closes && w.nothing) return settled(c, w, at, wr);
   if (o === 'handoff' && !r.resume) c.acts.push('resume');
   return c.out('stopped', `${head}; ${w.what}`, 'the controller', at);
+}
+
+// S4b: a run stopped to wait - paused until, or blocked on, what its stopper named. While the records do not show that it came about,
+// the lane waits (Waiting) and who clears it is named: the run it waits for, the PR, whoever answers the question (you only when it is
+// owner_only), else its stopper - a time, "by hand" and a lane's claim are nothing a record shows (Norn's own stop: the controller).
+// Once the records show it the line says so and the lane is its stopper's to move, in Stopped: Norn says the condition, it does not
+// act on it (the owner's ruling for this stage: words only)
+function waiting(c, sv, it, w, at) {
+  const { s, r } = c, own = `${r.id} ${endSays(r, s)}`, met = metOf(it, s), by = mover(byWho(sv.by)), mine = by === 'Norn' ? 'the controller' : by, q = it.q ? s.refs[it.q] : null;
+  if (it.at && !met) c.until.push(ts(it.at));
+  if (met) return c.out('stopped', `${own}; ${met}; ${w.what}`, mine, at);
+  return c.out(it.kind, `${own}; ${w.what}`, it.run ?? (it.pr != null ? `PR #${it.pr}` : q ? (q.data?.owner_only ? 'you' : 'the controller') : mine), at);
 }
 
 // the subject's work is on main, ruled dropped, or it made no commit: idle or finished. 2.5 rule 8, unknown never upgrades: finished
 // needs evidence for every piece - no uncommitted file (git read after the end), the roadmap read and no stage left, nothing live, every
 // other ended run of `work` closed or dropped by the same rules - and the first piece missing is named, the lane staying idle
 function settled(c, w, at, wr) {
-  const { s, l, r, now, work } = c, full = fullOf(wr, w), wt = r.data?.worktree, end = endOf(r), scanned = !!s.git && ts(s.git.at) >= ts(end);
+  const { s, l, r, now, work } = c, full = w.nothing ? `${wr.id} ${endSays(wr, s)}; ${w.what}` : fullOf(wr, w), wt = r.data?.worktree, end = endOf(r), scanned = !!s.git && ts(s.git.at) >= ts(end);
   const dirty = scanned ? s.git.worktrees.find(x => key(x.path) === key(wt) && x.dirty > 0) : null, idle = (what, who = 'the controller') => c.out('idle', what, who, at);
   if (dirty && !s.runs.some(x => LIVE.includes(x.state) && x.data?.worktree === wt)) {
-    const words = `${plural(dirty.dirty, 'uncommitted file')} in ${wt}, no run uses it`;
+    const words = `${dirtyWords(dirty, wt, s.git.at)}, no run uses it`;
     c.F('work', r, s.git.at, 'git', words, 'amber');
     c.read(s.git.at, 'git');
     return c.out('off-main', `${full}; ${words}`, 'the controller', at, 'stopped');
@@ -487,7 +563,8 @@ function settled(c, w, at, wr) {
   c.read(s.git.at, 'git');
   const live = s.runs.find(x => LIVE.includes(x.state));
   if (live) return idle(LANE_WORDS.idle(`${full}; ${live.id} (${live.data?.role ?? live.data?.kind ?? 'run'}) is ${live.state}`), 'nobody');
-  for (const x of work) if (x.id !== r.id && x.id !== wr.id) { const wx = whereOf(x, s); if (!SETTLED.includes(wx.where)) return idle(LANE_WORDS.idle(`${full}; ${x.id}${tag(x)} is not closed: ${wx.what}`)); }
+  // an older run stopped before it did anything left nothing off main: it is closed (S4b)
+  for (const x of work) if (x.id !== r.id && x.id !== wr.id) { const wx = whereOf(x, s); if (!SETTLED.includes(wx.where) && !wx.nothing) return idle(LANE_WORDS.idle(`${full}; ${x.id}${tag(x)} is not closed: ${wx.what}`)); }
   // finished. The rule fact is the tick's rule for work a deliverable landed (lifecycle.mjs tickLanes acts on it; C1 F7): a parked lane, or one
   // whose last run ended without DONE, archives at the next tick; a done lane ages out archive_days after its run's end - the fact says
   // that day and carries it (due), and the answer changes when the day count drops. A dropped lane, one landed with no deliverable, or a

@@ -207,7 +207,7 @@ test('lane-live-work A: only the clean landed lane can be archived; a dirty lane
   }
   const now = T0 + 2 * H; await realScan(state, repo, now);   // the worktrees read after the runs' end
   assert.deepEqual(said(lane1(state, 'clean', now)), ['finished', `Finished: FIX landed on main (${ids.clean}; ruled: DEC-2)`, 'you', ['archive']]);
-  const held = `FIX landed on main (${ids.dirty}; ruled: DEC-2); 1 uncommitted file in ${dirty}, no run uses it`;
+  const held = `FIX landed on main (${ids.dirty}; ruled: DEC-2); 1 uncommitted file in ${dirty} (wip.txt) at the 12:00Z scan, no run uses it`;   // lane-state S4b: the file the real scan named, and its time
   assert.deepEqual(said(lane1(state, 'dirty', now)), ['off-main', held, 'the controller', []]);
   assert.deepEqual(tickLanes(state, { now, project: { root: repo } }), [], 'a ruling with no deliverable: no rule fact, the tick archives neither');
   // RM-b-87 S9: the tick's own probe still names the dirty lane's work at risk (lane-rules.json, the claim release's reader)

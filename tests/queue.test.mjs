@@ -139,8 +139,8 @@ test('norn run --queue: cap full -> QUEUED (exit 0), runs shows it, the exit of 
   const ls = cli('runs', '--state', d.state);
   assert.match(ls.out, new RegExp(`${qid}  queued  #1 `));
   assert.match(ls.out, new RegExp(`${wid}  queued  #2 `));
-  const s = cli('stop', wid, '--as', 'controller', '--state', d.state, '--locks', d.locks, '--why', 'not needed');
-  assert.equal(s.code, 0, s.err); assert.match(s.out, new RegExp(`${wid} withdrawn`));
+  const s = cli('stop', wid, '--as', 'controller', '--state', d.state, '--locks', d.locks, '--intent', 'withdrawn', '--why', 'not needed');
+  assert.equal(s.code, 0, s.err); assert.match(s.out, new RegExp(`${wid} withdrawn: withdrawn for good`));
   assert.equal(d.item(wid).state, 'withdrawn'); assert.equal(d.item(wid).withdraw.why, 'not needed');
   fs.writeFileSync(release, '');
   assert.equal((await d.ended(holder)).end.outcome, 'done');
@@ -157,7 +157,7 @@ test('norn status fills a slot a kill freed', async () => {
   const r = startRun(d.opts({ brief: d.brief('mode: done\n'), worktree: d.wt(2), queue: true }));
   assert.ok(r.queued, 'cap full: queued');
   const q = r.run;
-  stopRun({ state: d.state, locksDir: d.locks, run: holder, by: 'controller', why: 'test' });   // a kill fills nothing by itself
+  stopRun({ state: d.state, locksDir: d.locks, run: holder, by: 'controller', intent: { kind: 'withdrawn' }, why: 'test' });   // a kill fills nothing by itself
   assert.equal(d.item(q).state, 'queued');
   // scratch machine (none) + scratch Claude config dir: status reads no live usage
   const env = { ...process.env, META_HB_MS: '150', META_NO_TICK: '1', CLAUDE_CONFIG_DIR: d.t };
@@ -177,7 +177,7 @@ test('the tick fills a slot a kill freed before its gate (tick.log names the fil
   const d = sandbox();
   const holder = startRun(d.opts({ brief: d.brief('mode: sleep\nms: 60000\n', 'hold.md') })).run;
   const q = startRun(d.opts({ brief: d.brief('mode: done\n'), worktree: d.wt(2), queue: true })).run;
-  stopRun({ state: d.state, locksDir: d.locks, run: holder, by: 'controller', why: 'test' });
+  stopRun({ state: d.state, locksDir: d.locks, run: holder, by: 'controller', intent: { kind: 'withdrawn' }, why: 'test' });
   const root = d.wt('root');
   const project = { name: 'demo', root, state: d.state, ledger: path.join(d.t, 'progress.md'), briefs_dir: d.t, checkin: { cwd: root } };
   const fixture = JSON.parse(fs.readFileSync(path.join(HERE, 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^﻿/, ''));

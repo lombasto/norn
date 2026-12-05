@@ -316,7 +316,7 @@ test('the run drawer: none without &run=; the picked run with Close, Stop and Pa
   assert.match(gone, /id="run-doc"[^]*data-act="runs-close"[^]*RUN-999 is not in this window/, 'a run outside the window says so, and closes');
 });
 
-test('the browser: a row opens the run drawer at its URL (reload, Back), Esc and Close shut it, Stop posts with confirm, the live rows paint with part=history held back; 390 px: no sideways scroll', { skip: skipWhy, timeout: 240000 }, async () => {
+test('the browser: a row opens the run drawer at its URL (reload, Back), Esc and Close shut it, Stop asks what is meant and posts it, the live rows paint with part=history held back; 390 px: no sideways scroll', { skip: skipWhy, timeout: 240000 }, async () => {
   const f = await fixture(), pg = await openPage([1440, 900]);
   try {
     await pg.send('Fetch.enable', { patterns: [{ urlPattern: '*part=history*' }] });   // the history part never answers: the live rows must not wait for it
@@ -335,10 +335,10 @@ test('the browser: a row opens the run drawer at its URL (reload, Back), Esc and
     assert.equal(await pg.ev(`document.activeElement?.id || document.activeElement?.outerHTML?.slice(0, 120)`), 'node-RUN-2', 'the focus back on the row');
     await pg.ev(`document.querySelector('#node-RUN-2').click()`);
     assert.ok(await pg.until(`document.querySelector('#run-doc')?.dataset.run === 'RUN-2' && /run=RUN-2/.test(location.search)`, 30000), 'a click opens the drawer at the run URL');
-    await pg.ev(`(() => { window.__posts = []; const f0 = window.fetch; window.fetch = (u, o) => { if (o?.method === 'POST') window.__posts.push([String(u), o.body]); return f0(u, o); }; window.confirm = () => true; })()`);
+    await pg.ev(`(() => { window.__posts = []; const f0 = window.fetch; window.fetch = (u, o) => { if (o?.method === 'POST') window.__posts.push([String(u), o.body]); return f0(u, o); }; window.prompt = () => ' paused-until hand '; })()`);
     await pg.ev(`document.querySelector('#run-doc [data-act=stop]').click()`);
     assert.ok(await pg.until(`window.__posts.some(([u]) => u.includes('/api/stop'))`, 10000), 'Stop posts /api/stop');
-    assert.deepEqual(JSON.parse(await pg.ev(`window.__posts.find(([u]) => u.includes('/api/stop'))[1]`)), { project: 'kestrel', run: 'RUN-2', confirm: true });
+    assert.deepEqual(JSON.parse(await pg.ev(`window.__posts.find(([u]) => u.includes('/api/stop'))[1]`)), { project: 'kestrel', run: 'RUN-2', confirm: true, intent: 'paused-until hand' });
     await pg.go(`${f.url}/?project=kestrel&tab=runs&window=12h`, 60000);
     assert.ok(await pg.until(`!!document.querySelector('#node-RUN-1')`, 60000), 'the ended run in the table');
     await pg.ev(`document.querySelector('#node-RUN-1').click()`);

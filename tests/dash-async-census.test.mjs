@@ -130,7 +130,7 @@ test('no warmed POST write route makes a sync fs write or a sync child process',
     ['/api/chat/pick', warm => ({ project: 'kestrel', model: warm ? 'claude-sonnet-5-5' : null })],
     ['/api/roadmap/add', warm => ({ project: 'kestrel', title: warm ? 'census theme' : 'census theme 2', kind: 'theme' })],
     // step 3: a stop of a running run (record, kill, heartbeat + lock freed) and the first-task lane (git worktree, LANE + DIR, brief)
-    ['/api/stop', warm => ({ project: 'kestrel', run: runs[warm ? 0 : 1], confirm: true })],
+    ['/api/stop', warm => ({ project: 'kestrel', run: runs[warm ? 0 : 1], confirm: true, intent: 'withdrawn' })],
     ['/api/first-task', warm => ({ project: 'kestrel', lane: warm ? 'census-a' : 'census-b', text: 'census task' })],
     // resume 4 step 2: the adopt review of the fixture repo (a facts-only draft; a tap decides the parts it needs before it is counted)
     ['/api/adopt/decide', async () => decideBody((await adopt()).parts.find(y => y.status === 'to review' && !y.pick).id)],

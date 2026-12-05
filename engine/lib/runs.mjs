@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { runSteps, runStepsAsync } from './steps.mjs';
+import { NID } from './nid.mjs';
 import { record, recordAsync, readEvents, fold, recordsFile, RecordError, holdOf, holdMessage, HELD_EXIT, noteRefusal, laneId, homeOf, loadShared, PRIORITIES, idNum } from './records.mjs';
 import { busyRefusal, BUSY_EXIT } from './checkinguards.mjs';
 import { BUILTIN, isApi, capDefault, capsOfRun, executorInfo, providerEnv } from './executors.mjs';
@@ -1232,7 +1233,8 @@ function atFill(spec) {
 }
 function fillPass(state, now, resources, authProbe) {
   const started = [];
-  const withdraw = (id, why) => tryRecord(state, { kind: 'run', ev: 'withdraw', id, by: 'launcher', data: { why } });
+  // S4b: the fill withdraws only an entry that can never start (its spec gone, its merge leader gone, a start error): for good
+  const withdraw = (id, why) => tryRecord(state, { kind: 'run', ev: 'withdraw', id, by: 'launcher', data: { intent: { kind: 'withdrawn' }, why } });
   // a hold is recorded once per why (and cleared once): the walk runs on every fill, the log grows only on a change
   const holds = new Map(runsOf(state).filter(r => r.state === 'queued' && r.hold).map(r => [r.id, r.hold]));
   const hold = (id, why) => {
@@ -1477,19 +1479,60 @@ export function classifyLimit(text, pats, now = new Date()) {
 const SYNC_IO = { record: (s, ev) => record(s, ev), kill: killTree, unlink: f => { try { fs.unlinkSync(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLock };
 const ASYNC_IO = { record: (s, ev) => recordAsync(s, ev), kill: killTreeAsync, unlink: async f => { try { await fs.promises.unlink(f); } catch { /* already gone: the stop goes on to the lock */ } }, release: releaseLockAsync };
 
+// lane-state S4b (RM-a-134, the owner reading the runs list: "stopped ... doesnt tell us what the intent is with the lane - a permanent
+// stop or a temporary pause waiting on something?"): whoever stops a run says what is meant by it, on the event that stops it - a
+// kill, a withdraw, a pause, Norn's own `lost` - as data.intent, beside the free why. One of five kinds, each with its one object:
+//   superseded { run }                    other work replaces it
+//   paused { run | q | pr | at | hand }   until that run ends, that question is answered, that PR merges, that time, or resumed by hand
+//   blocked { run | q | lane }            on that run, that question, that lane
+//   withdrawn                             for good
+//   discarded { ruling }                  by that decision or directive
+// Norn records the intent and says it (lanestate.mjs); it does not act on the condition: nothing resumes by itself when it clears.
+// A death the sweep finds (a `lost` with a cause) is nobody's stop and has none; nor has a record older than this stage.
+export const STOP_INTENTS = { superseded: ['run'], paused: ['run', 'q', 'pr', 'at', 'hand'], blocked: ['run', 'q', 'lane'], withdrawn: [], discarded: ['ruling'] };
+export const INTENT_USAGE = 'superseded-by RUN-n | paused-until <RUN-n | Q-n | PR #n | an ISO time | hand> | blocked-on <RUN-n | Q-n | lane NAME> | withdrawn | discarded-by <DEC-n | DIR-n>';
+const isId = (p, v) => typeof v === 'string' && new RegExp(`^${NID(p)}$`).test(v), ISO_TIME = /^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?$/;
+const INTENT_OBJECT = { run: v => isId('RUN', v), q: v => isId('Q', v), ruling: v => isId('(?:DEC|DIR)', v), pr: v => Number.isInteger(v) && v > 0,
+  at: v => typeof v === 'string' && ISO_TIME.test(v) && !Number.isNaN(Date.parse(v)), hand: v => v === true, lane: v => typeof v === 'string' && /^[\w./-]+$/.test(v) };
+const NO_INTENT = `a stop says what is meant by it - one of: ${INTENT_USAGE}`;
+/** an intent as a writer hands it in -> the same, checked: one of the five kinds with exactly the one object its kind takes */
+export function stopIntent(i) {
+  const takes = STOP_INTENTS[i?.kind], keys = Object.keys(i ?? {}).filter(k => k !== 'kind');
+  if (!takes) throw new RunError(NO_INTENT);
+  if (keys.length !== Math.min(takes.length, 1) || !keys.every(k => takes.includes(k) && INTENT_OBJECT[k](i[k]))) throw new RunError(`${i.kind} ${takes.length ? `names one of ${takes.join(' | ')}` : 'names nothing'}, not ${JSON.stringify(i)} - ${NO_INTENT}`);
+  return i;
+}
+/** the intent as typed (norn stop --intent, the dashboard's Stop, norn_stop: INTENT_USAGE) -> { kind, <its object> }, checked */
+export function parseIntent(text) {
+  const m = /^(superseded-by|paused-until|blocked-on|withdrawn|discarded-by)(?:\s+(\S.*))?$/.exec(String(text ?? '').trim()), v = m?.[2]?.trim(), kind = m?.[1].split('-')[0];
+  if (!m) throw new RunError(NO_INTENT);
+  const pr = /^(?:PR\s*)?#(\d+)$/i.exec(v ?? ''), lane = /^lane\s+(\S+)$/.exec(v ?? '');
+  // an object no rule knows is kept under `what`, so that the check names it in its refusal
+  const obj = v === undefined ? {} : kind === 'discarded' ? { ruling: v } : pr ? { pr: Number(pr[1]) } : lane ? { lane: lane[1] } : v === 'hand' ? { hand: true } : isId('RUN', v) ? { run: v } : isId('Q', v) ? { q: v }
+    : INTENT_OBJECT.at(v) ? { at: new Date(Date.parse(v)).toISOString() } : { what: v };
+  return stopIntent({ kind, ...obj });
+}
+const dayTime = t => `${new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} ${new Date(t).toISOString().slice(11, 16)}Z`;
+/** what a paused intent waits for, as what follows "until"; tag: what the reader knows of its object (" (audit)", ' "which layout?"') */
+export const untilWords = (i, tag = '') => (i.hand ? 'resumed by hand' : i.at ? dayTime(i.at) : i.pr != null ? `PR #${i.pr} merges` : i.q ? `${i.q}${tag} is answered` : `${i.run}${tag} ends`);
+/** an intent in words: "paused until RUN-7 (audit) ends", "blocked on lane y", "superseded by RUN-9", "withdrawn for good", "discarded by DEC-12" */
+export const intentWords = (i, tag = '') => (i.kind === 'paused' ? `paused until ${untilWords(i, tag)}` : i.kind === 'blocked' ? `blocked on ${i.lane ? `lane ${i.lane}` : `${i.run ?? i.q}${tag}`}`
+  : i.kind === 'superseded' ? `superseded by ${i.run}${tag}` : i.kind === 'discarded' ? `discarded by ${i.ruling}` : 'withdrawn for good');
+
 // Record the kill first (a supervisor still alive then fails its `end` and stops), then kill the tree, then free lock + heartbeat.
 export const stopRun = a => runSteps(stopSteps(a), SYNC_IO);
 /** stopRun for the dash server: the same steps, each write / kill awaited (META-DASH-ASYNC R1) */
 export const stopRunAsync = a => runStepsAsync(stopSteps(a), ASYNC_IO);
-function* stopSteps({ state, locksDir, run, by, why }) {
+function* stopSteps({ state, locksDir, run, by, intent, why }) {
+  stopIntent(intent);
   const cur = runsOf(state).find(x => x.id === run);
   // META-AUTONOMY R1: the check-in withdraws a QUEUED run (with its ruling as --why); a kill stays owner / controller
   if (by === 'checkin' && cur && cur.state !== 'queued') throw new RunRefused(`${run} is ${cur.state}: a check-in withdraws only a QUEUED run - a kill stays owner / controller`, 3);
   if (by === 'checkin' && !why) throw new RunError('a check-in withdraw needs --why (its ruling, e.g. DEC-n)');
-  // OVERVIEW-TRUTH (6a): a withdraw always carries a why - none given = the caller and the command, so the record says who dropped it
-  if (cur?.state === 'queued') return yield ['record', state, { kind: 'run', ev: 'withdraw', id: run, by, data: { why: why || `no reason given: ${by} ran norn stop ${run}` } }];
+  // OVERVIEW-TRUTH (6a): a withdraw always carries a why - with no free text beside the intent, the intent in words is the reason
+  if (cur?.state === 'queued') return yield ['record', state, { kind: 'run', ev: 'withdraw', id: run, by, data: { intent, why: why || intentWords(intent) } }];
   const hb = readJson(hbPath(state, run)) || {};
-  const ev = yield ['record', state, { kind: 'run', ev: 'kill', id: run, by, data: drop({ why, pid: hb.pid, supervisor_pid: hb.supervisor_pid }) }];
+  const ev = yield ['record', state, { kind: 'run', ev: 'kill', id: run, by, data: drop({ intent, why, pid: hb.pid, supervisor_pid: hb.supervisor_pid }) }];
   const rc = { state, killer: `norn stop by ${by} (pid ${process.pid})`, reason: `stop ${run}${why ? `: ${why}` : ''}` };
   yield ['kill', hb.supervisor_pid, rc];
   yield ['kill', hb.pid, rc];
@@ -1527,9 +1570,9 @@ export function requeueRun({ state, run, after, by, why, notBefore, priority }) 
   const { replaces: _r, ...keep } = spec;
   const nb = notBefore === undefined ? cur.data.not_before : notBefore === null ? undefined : new Date(Date.parse(notBefore)).toISOString();
   const next = queueRun({ ...keep, state, after, replaces: run, notBefore: nb, priority: priority ?? cur.data.priority ?? keep.priority }).run;
-  try { record(state, { kind: 'run', ev: 'withdraw', id: run, by, data: { why: String(why), next } }); } catch (e) {
+  try { record(state, { kind: 'run', ev: 'withdraw', id: run, by, data: { intent: { kind: 'superseded', run: next }, why: String(why), next } }); } catch (e) {
     if (!(e instanceof RecordError)) throw e;   // the fill started it meanwhile: undo the re-queue
-    record(state, { kind: 'run', ev: 'withdraw', id: next, by: 'launcher', data: { why: `re-queue of ${run} lost a race: ${e.message}` } });
+    record(state, { kind: 'run', ev: 'withdraw', id: next, by: 'launcher', data: { intent: { kind: 'withdrawn' }, why: `re-queue of ${run} lost a race: ${e.message}` } });
     throw new RunRefused(`${run}: ${e.message}`, 3);
   }
   const rewired = [];
@@ -1555,7 +1598,7 @@ function* orphanSteps(state, { by = 'launcher' } = {}) {
     const p = byId[it.data.parent];
     if (p?.state === 'running') continue;
     const hb = readJson(hbPath(state, it.id)) || {}, why = `parent ${it.data.parent} ${p?.state ?? 'missing'}`;
-    try { yield ['record', state, { kind: 'run', ev: 'lost', id: it.id, by, data: { why } }]; }
+    try { yield ['record', state, { kind: 'run', ev: 'lost', id: it.id, by, data: { intent: { kind: 'withdrawn' }, why } }]; }   // S4b: a helper ends with its parent, for good
     catch (e) { if (!raced(e)) throw e; continue; }
     const rc = { state, killer: `stopOrphans by ${by} (pid ${process.pid}${process.env.META_RUN_ID ? `, ${process.env.META_RUN_ID}` : ''})`, reason: `orphaned helper ${it.id}: ${why}` };
     yield ['kill', hb.supervisor_pid, rc];

@@ -111,8 +111,8 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   `META claim list` - another home's run on its `<home>/ci-fix` lane with this red's stage (`CI-<run id>`; queued, running or ended) or its
   `ci-fix` claim = that home owns this red: queue nothing, say so in the ledger line. None: queue yours, then mail each other home's
   controller (`META mail send --to role:controller@<home>`, subject naming the stage and your RUN id). Two homes queued the same red:
-  the earlier `created` owns it; the later home withdraws its own while still queued (`META stop RUN-n --why "duplicate of
-  RUN-<home>-n (DEC-a-673)"`); one already started is left to end.
+  the earlier `created` owns it; the later home withdraws its own while still queued (`META stop RUN-n --intent
+  "superseded-by RUN-<home>-n" --why "duplicate (DEC-a-673)"`); one already started is left to end.
 
 ## 2e. Roadmap (status is derived from the records, never typed; skip while the project has no roadmap: `META road list` empty)
 - A new owner directive lands on the roadmap the SAME tick: `META road add --from DIR-n --theme RM-n` (a new item) or
@@ -129,7 +129,8 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
     `META runs landed RUN-n --why "DEC-n <sha>"` on that upstream run;
   - it needs other conditions: `META requeue RUN-n --after "<conditions>|none" --why DEC-n` (same args, the old run withdrawn,
     every queued run waiting on it rewired onto the new one - one verb, never stop + a hand re-queue of the chain);
-  - it is obsolete or a duplicate: `META stop RUN-n --why DEC-n` (a QUEUED run only).
+  - it is obsolete: `META stop RUN-n --intent "discarded-by DEC-n" --why W`; a duplicate: `META stop RUN-n --intent "superseded-by RUN-m"
+    --why DEC-n` (RUN-m owns the work; a QUEUED run only).
   - a stage withdrawn and queued again keeps its model: `META requeue` while queued; else `META run` with the earlier run's `--model` / `--effort`, never your own.
 - `META run` refuses (exit 3) a second queued / running run of the same lane + stage + round; resume one with `--parent RUN-n`.
 - A RUNNING run is never yours to stop (a kill stays owner / controller): rule it, and record an owner question if it must die.

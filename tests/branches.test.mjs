@@ -9,7 +9,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { branchState, branchesView, scanBranches, refreshBranches, readBranches, deleteBranch, restoreBranch, removeWorktree, restoreWorktree, adoptBranch,
-  branchSlug, BRANCH_STATES, BranchActError, gitA } from '../engine/lib/branches.mjs';
+  branchSlug, BRANCH_STATES, BranchActError, gitA, dirtyNames, DIRTY_NAMES } from '../engine/lib/branches.mjs';
 import { loadDeliverables } from '../engine/lib/deliverables.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
@@ -119,6 +119,20 @@ test('scan + view: ancestor and rebased branches read merged, a deliverable on a
   // the lane's run ends: its row is no longer in progress; lost when the run is lost
   const v2 = branchesView({ facts: readBranches(f.state), items: loadState(f.state).items, live: new Set(), dlvs: dlvsOf(f), project: 'p', now: Date.now() });
   assert.equal(v2.rows.find(r => r.name === 'norn/open').state, 'lost', 'RUN-1 says running with no heartbeat: lost');
+  // lane-state S4b: a dirty worktree names its first uncommitted files (DIRTY_NAMES of them, a changed file before the new ones as git
+  // lists them); a clean one carries a count of 0 and no list
+  assert.ok(c.worktrees.every(w => w.dirty === 0 && !('files' in w)), 'clean: no names');
+  fs.writeFileSync(path.join(f.open, 'd.txt'), 'changed\n'); for (const n of ['w1.txt', 'w2.txt', 'w3.txt']) fs.writeFileSync(path.join(f.open, n), 'x');
+  const dirty = (await scanBranches(f.repo, { gh: null, memo: readBranches(f.state).memo })).worktrees.filter(w => w.dirty);
+  assert.deepEqual(dirty.map(w => [w.dirty, w.files]), [[4, ['d.txt', 'w1.txt', 'w2.txt']]], 'the lane worktree alone: 4 files, the first 3 named');
+});
+
+// lane-state S4b (CHECK-C2.md section 3, item 5): "dirty" names what is uncommitted and branches.json stays small - a line per dirty worktree
+test('dirtyNames: the first DIRTY_NAMES paths of a status list - the status letters and the quotes off, a rename by its new name, each cut to 80 characters', () => {
+  assert.equal(DIRTY_NAMES, 3);
+  assert.deepEqual(dirtyNames([' M src/a.rs', '?? notes/new.md', 'R  old.rs -> src/new.rs', 'A  d.rs']), ['src/a.rs', 'notes/new.md', 'src/new.rs']);
+  assert.deepEqual(dirtyNames(['M  src/a.rs', '?? "sp ace.txt"']), ['src/a.rs', 'sp ace.txt'], 'a first line with its leading blank trimmed; a quoted path');
+  assert.deepEqual(dirtyNames([`?? ${'d/'.repeat(60)}f.txt`]).map(n => n.length), [80]); assert.deepEqual(dirtyNames([]), []);
 });
 
 // slop C2: on home b a lane is L:b/rm7 and its runs say lane rm7, RUN-b-n - the row finds its LANE record and its newest run by number
