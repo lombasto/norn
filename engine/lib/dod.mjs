@@ -221,7 +221,7 @@ export function landGate(spec, run, state, out, { git = makeGit(), fetch = true 
     if (fetch) git(wt, ['fetch', '-q', remote, main], { allowFail: true });   // main as it is now; offline: as last fetched
     tip = git(wt, ['rev-parse', 'HEAD']).trim();
     c = landCheck(wt, tip, { git, ref, ahead: aheadOf(state, spec.lane, { cwd: wt, git, ref }) });
-  } catch { return false; }
+  } catch { return false; /* git could not answer (no HEAD, a broken worktree): the DONE goes on unchecked, the landing still meets a conflict */ }
   for (const a of c.after) out(`${run}: your tip conflicts with ${a.dlv} (lane ${a.lane}, DONE, not merged) in ${a.files.join(', ')}: it lands after ${a.dlv} (automatic after). Do not merge that branch into yours; once it lands, main brings its change.`);
   if (!c.main?.length || fs.existsSync(mark)) return false;
   fs.mkdirSync(path.dirname(mark), { recursive: true });

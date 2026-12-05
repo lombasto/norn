@@ -19,6 +19,7 @@ import { loadMqWhy, loadFillWhy } from './mqwhy.mjs';
 import { queueOf } from './runs.mjs';
 import { prFile, readPrs, checksWord, fixFacts } from './prcache.mjs';
 import { readJsonS } from './fsnap.mjs';
+import { lines } from './gitfacts.mjs';
 import { testsFor, classify, IMPACT_FILE } from './testtimes.mjs';
 
 export const DEFAULTS = { main: 'main', remote: 'origin', branches: ['feat/*', 'fix/*'], native: null, receipts: [],
@@ -389,7 +390,7 @@ export function onRunDone(stateDir, runId, { now, git = makeGit() } = {}) {
   // (its brief's heading) and the landing PR is titled by the newest (deliversOf) - never by the stage that created the record
   const delivers = heading(r.data.brief) || heading(r.data.notes) || info.branch;
   const after = landAfter(stateDir, r.data.lane, r.data.worktree, info.tip, git);
-  if (ex) return record(stateDir, { kind: 'deliverable', ev: 'done', id: ex.id, by: 'launcher', data: { run: r.id, tip: info.tip, done_utc, delivers, ...(after ? { after } : {}) } }, opts);
+  if (ex) return record(stateDir, { kind: 'deliverable', ev: 'done', id: ex.id, by: 'launcher', data: { run: r.id, tip: info.tip, done_utc, delivers, after } }, opts);
   return record(stateDir, { kind: 'deliverable', ev: 'create', by: 'launcher', data: dlvData({ ...info, lane: r.data.lane, run: r.id, delivers, done_utc, source: 'run', after }) }, opts);
 }
 /** what a deliverable delivers now: the title its newest `done` carries (that stage's brief heading), else the one it was created with | null */
@@ -402,7 +403,6 @@ const dlvData = ({ repo, branch, tip, lane, run, delivers, done_utc, source, aft
 // the first at its landing, after both workers had gone (a resolve run, or a hand merge). Now a DONE tip is merged in memory (git
 // merge-tree, no checkout) against main and against the DONE work of other lanes not merged yet. Main: the worker merges it itself at
 // `norn done` (dod.mjs landGate). Work ahead: the deliverable lands after it, so the second merge meets the first on main, in order.
-const lines = s => String(s ?? '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
 const trackRef = (main = DEFAULTS.main, remote = DEFAULTS.remote) => `refs/remotes/${remote}/${main}`;
 /** the automatic after a deliverable's last DONE recorded: [{ dlv, lane, files }] (what it lands after while that work is not merged) */
 export const afterOf = it => lastEv(it, ['done', 'create'])?.data?.after ?? [];
@@ -430,7 +430,8 @@ export function landCheck(cwd, tip, { git = makeGit(), ref = trackRef(), ahead =
 }
 /** onRunDone's automatic after of a lane's new DONE tip | undefined (none, or git could not tell: a deliverable is never lost to this check) */
 function landAfter(stateDir, lane, cwd, tip, git) {
-  try { const a = landCheck(cwd, tip, { git, ahead: aheadOf(stateDir, lane, { cwd, git }) }).after; return a.length ? a : undefined; } catch { return undefined; }
+  try { const a = landCheck(cwd, tip, { git, ahead: aheadOf(stateDir, lane, { cwd, git }) }).after; return a.length ? a : undefined; }
+  catch { return undefined; /* git failed (a worktree gone, a bad ref): the deliverable is recorded with no after and lands as before W7 */ }
 }
 /** the view rows with each automatic after cut to the work it still waits for -> rows: the earlier row still open and DONE (not merged,
  *  parked, dropped, superseded or refused). Level-triggered like a queued run's after: (after.mjs): the earlier work dropped or merged, the
