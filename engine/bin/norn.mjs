@@ -18,7 +18,7 @@ import { writeViews, writeQueueView, sha } from '../lib/views.mjs';
 import { countProcess, countServer, kindOf } from '../lib/codeuse.mjs';
 import { timeServer, timeProcess } from '../lib/codetime.mjs';
 import { sessionProcess, inSession } from '../lib/codetimerun.mjs';
-import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, migratePlaces, migrateBudgetPriced, CACHE_READ_CALIB } from '../lib/migrate.mjs';
+import { readSources, runMigration, migrateMachine, MigrationError, planRunBase, migratePlaces, migrateBudgetPriced, migrateRegister, CACHE_READ_CALIB } from '../lib/migrate.mjs';
 import { storedFindings } from '../lib/advisory.mjs';
 import { setup, doctor, projectAdd, projectNew, projectList, projectRemove, gen, SetupError, readLineSync } from '../lib/setup.mjs';
 import { ConfigError, loadProject, loadMachine, metaRoot, expandLate, MOVED_SLOTS, updateMachine } from '../lib/config.mjs';
@@ -117,7 +117,8 @@ import { normPath, pathsWarning } from '../lib/declinks.mjs';
 import { findingLine, slopHolds, slopChecks } from '../lib/slop/host.mjs';
 import { writeWaiverFile, WAIVER_FILE } from '../lib/slop/waivers.mjs';
 import { doorCheck, doorWhy } from '../lib/slop/door.mjs';
-import { endCheck, slopPrompt, projectSlop } from '../lib/slop/runend.mjs';
+import { endCheck, slopPrompt, projectSlop, mainTip } from '../lib/slop/runend.mjs';
+import { followRegister } from '../lib/slop/daily.mjs';
 import { RUST_PARTS, ensureParts, partsOf, graphReads } from '../lib/rustbin.mjs';
 import { voiceRoute } from '../lib/slop/voice.mjs';
 import { scopeCheck, denyJson } from '../lib/scope.mjs';
@@ -301,13 +302,13 @@ function answerEach(state, f, pos, by, vpaths, out, err) {
   return 0;
 }
 
-const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]\n       norn migrate --budget-priced [--budget F] [--machine F] [--dry-run]    (usage-priced S1: the budget\'s cache-read calibration cacheR_per_pct -> usd_per_pct, list-price $ per 1 %: the stored ratio x the $ per cache read of its reading\'s week; the tick runs it once too)';
+const MIGRATE_USAGE = 'usage: norn migrate [--machine F] [--dry-run]    (local/machine.json -> the current shape)\n       norn migrate --places [--state D] [--dry-run]    (doc-findings-view S2: every stored finding names its places - instructions/rules.json cards, tests/advisories.json, the active fixer/<DIR>.findings.json; deletes the cache instructions-view.json)\n       norn migrate --run-base [--state D] [--now UTC] [--dry-run]    (run-closure: data.base on the ended runs of the last 30 days that recorded a Done-check base; never inferred)\n       norn migrate --src <old meta controller dir> [--decisions DECISIONS-LOG.md] --state <empty dir> [--budget-out F] [--project-out F] [--project NAME] [--now UTC] [--dry-run]\n       norn migrate --budget-priced [--budget F] [--machine F] [--dry-run]    (usage-priced S1: the budget\'s cache-read calibration cacheR_per_pct -> usd_per_pct, list-price $ per 1 %: the stored ratio x the $ per cache read of its reading\'s week; the tick runs it once too)\n       norn migrate --register [--project P] [--dry-run]    (doc-findings-view H1: the rule register\'s rows from home + checks to guarantor { kind, ids }; a second run changes nothing)';
 function migrateCmd(argv, env, out, err) {
   const f = {};
   try {
     for (let i = 0; i < argv.length; i++) {
       const a = argv[i], name = a.replace(/^--/, '');
-      if (name === 'dry-run' || name === 'run-base' || name === 'places' || name === 'budget-priced') { f[name] = true; continue; }
+      if (name === 'dry-run' || name === 'run-base' || name === 'places' || name === 'budget-priced' || name === 'register') { f[name] = true; continue; }
       if (!a.startsWith('--') || !['src', 'decisions', 'state', 'budget-out', 'project-out', 'project', 'now', 'machine', 'budget'].includes(name)) throw new MigrationError(`unknown argument ${a}`);
       if (i + 1 >= argv.length) throw new MigrationError(`${a} needs a value`);
       f[name] = argv[++i];
@@ -320,6 +321,15 @@ function migrateCmd(argv, env, out, err) {
       const res = migratePlaces(state, { dryRun: !!f['dry-run'] }), dry = f['dry-run'] ? ' (dry run)' : '';
       for (const x of res) out(`${fwd(x.file)}: ${x.deleted ? 'deleted (the next scan writes it)' : `${x.changed} finding${x.changed === 1 ? '' : 's'} ${f['dry-run'] ? 'to rewrite' : 'rewritten'}`}${dry}`);
       out(`places: ${res.reduce((n, x) => n + x.changed, 0)} finding(s) of the old form${f['dry-run'] ? ' would be' : ''} rewritten${dry}`);
+      return 0;
+    }
+    if (f.register) {   // doc-findings-view H1: the project's register.json to guarantor (the loader refuses the old form, naming this)
+      const other = Object.keys(f).filter(k => !['register', 'dry-run', 'project'].includes(k));
+      if (other.length) throw new MigrationError(`--${other[0]} is not a --register flag`);
+      const pf = pickProject({ project: f.project }, env);
+      if (!pf) throw new MigrationError(`no project: pass --project <name | project.json>${noProjectHint(env)}`);
+      const p = loadProject(pf), res = migrateRegister(p.project_dir, { dryRun: !!f['dry-run'] }), dry = f['dry-run'] ? ' (dry run)' : '';
+      out(`${fwd(res.file)}: ${res.rows} row${res.rows === 1 ? '' : 's'}, ${res.changed} ${f['dry-run'] ? 'to migrate' : 'migrated'}${res.changed && !f['dry-run'] ? ' (old file: register.json.pre-migrate)' : ''}${dry}`);
       return 0;
     }
     if (f['run-base']) {   // run-closure S3 (S1's planRunBase): the start commit of the ended runs of the last 30 days, from a recorded Done-check base only
@@ -357,7 +367,7 @@ function migrateCmd(argv, env, out, err) {
     out(res.table.trimEnd());
     return 0;
   } catch (e) {
-    if (e instanceof MigrationError || (e instanceof RecordError && e.code === 2) || e.code === 'ENOENT') return fail(err, e.message, shapeUsage(e, MIGRATE_USAGE));
+    if (e instanceof MigrationError || e instanceof ConfigError || (e instanceof RecordError && e.code === 2) || e.code === 'ENOENT') return fail(err, e.message, shapeUsage(e, MIGRATE_USAGE));
     if (e instanceof RecordError) { err('error: ' + e.message); return e.code; }
     throw e;
   }
@@ -1691,11 +1701,12 @@ Plumbing:
   norn claim                       the multi-home work claims (list, allow a pair, release, take over a stale one)
   norn sync                        the multi-home sync (status, publish home/<id>, fetch the other homes' copies)
   norn migrate                     bring local/machine.json (or an old meta dir) to the current shape
+  norn register follow             the rule register follows a rule sentence that moved to another file
   norn hook                        the Claude Code session hook
   norn scope                       the PreToolUse hook: what a run may touch
   norn eval                        replay check-ins against a copy of a state dir`;
 function usageOf(c) {
-  const u = { rec: ALL_USAGE, migrate: MIGRATE_USAGE, ...SETUP_USAGE, ...RUN_USAGE, ...S5_USAGE, dash: DASH_USAGE, smoke: 'norn smoke [--keep] [--update-goldens]',
+  const u = { rec: ALL_USAGE, migrate: MIGRATE_USAGE, register: REGISTER_USAGE, ...SETUP_USAGE, ...RUN_USAGE, ...S5_USAGE, dash: DASH_USAGE, smoke: 'norn smoke [--keep] [--update-goldens]',
     calib: CALIB_USAGE, billing: BILLING_USAGE, notify: NOTIFY_USAGE, 'merge-brief': MERGE_USAGE, 'merge-land': LAND_USAGE, ...H1_USAGE, executors: EXECUTORS_USAGE, delegate: DELEGATE_USAGE, ask: ASK_USAGE,
     eval: EVAL_USAGE, deliverables: DLV_USAGE, ready: READY_USAGE, plan: PLAN_USAGE, instructions: INS_USAGE, audit: AUDIT_USAGE, mergeq: MQ_USAGE, crew: CREW_USAGE, road: ROAD_USAGE, stuck: STUCK_USAGE, collide: COLLIDE_USAGE, proposal: PROPOSAL_USAGE, asks: ASKS_USAGE, pause: PAUSE_USAGE, resume: RESUME_USAGE, adopt: ADOPT_USAGE, init: INIT_USAGE, cv: CV_USAGE, guard: GUARD_USAGE, size: SIZE_USAGE, models: MODELS_USAGE, usage: USAGE_USAGE, mail: MAIL_USAGE, wait: WAIT_USAGE, scope: SCOPE_USAGE,
     claim: CLAIM_USAGE, sync: SYNC_USAGE, done: DONE_USAGE, ledger: LEDGER_USAGE, remote: REMOTE_USAGE, lane: LANE_USAGE + '\n       ' + LANE_HOLD_USAGE, shot: SHOT_USAGE }[c];
@@ -1741,6 +1752,7 @@ export function main(argv, env = process.env, out = s => process.stdout.write(s 
   if (['run', 'stop', 'requeue', 'hook'].includes(argv[0])) return runCmd(argv, env, out, err);
   if (['status', 'fill', 'tick', 'runs', 'sched', 'digest', 'overlap', 'branches'].includes(argv[0])) return s5Cmd(argv, env, out, err);
   if (argv[0] === 'migrate') return migrateCmd(argv.slice(1), env, out, err);
+  if (argv[0] === 'register') return registerCmd(argv.slice(1), env, out, err);
   if (['setup', 'doctor', 'project', 'gen'].includes(argv[0])) return setupCmd(argv, env, out, err);
   if (argv[0] === 'dash') return dashCmd(argv.slice(1), env, out, err);
   if (argv[0] === 'remote') return remoteCmd(argv.slice(1), env, out, err);
@@ -3876,6 +3888,32 @@ async function ringCli(cfg, out) {
 
 // ---------- GTP-LEDGER: norn ledger status | log [-n N] | restore --at <sha> --to <scratch dir> (read-only on live state) ----------
 const LEDGER_USAGE = 'norn ledger status | log [-n N] | restore --at <sha> --to <scratch dir>  [--machine F]    (the git-backed Norn ledger; machine.json ledger slot)';
+// ---------- doc-findings-view H1: norn register follow (PLAN-HOMES s.2 step 3) ----------
+const REGISTER_USAGE = 'norn register follow [--project P] [--dry-run]    (a rule sentence that moved to another source file, same words: its row\'s source is rewritten in rules/slop/register.json; an edited sentence is a finding of the daily report, never followed)';
+function registerCmd(argv, env, out, err) {
+  const [sub, ...rest] = argv, f = {};
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--dry-run') { f.dry = true; continue; }
+    if (rest[i] !== '--project' || rest[i + 1] === undefined) return fail(err, `unexpected ${rest[i]}`, REGISTER_USAGE);
+    f.project = rest[++i];
+  }
+  if (sub !== 'follow') return fail(err, sub ? `unknown register subcommand ${sub}` : 'missing subcommand', REGISTER_USAGE);
+  try {
+    const pf = pickProject({ project: f.project }, env);
+    if (!pf) return fail(err, `no project: pass --project <name | project.json>${noProjectHint(env)}`, REGISTER_USAGE);
+    const p = loadProject(pf), tip = mainTip(p.root, { main: p.deliverables?.main, remote: p.deliverables?.remote });
+    if (!tip) { err(`error: no main tip in ${fwd(p.root)}: the repo sources are read at main`); return 1; }
+    const { moves, reg } = followRegister({ repo: p.root, projectDir: p.project_dir, tip, dryRun: !!f.dry });
+    if (!reg) { out(`no register (${fwd(p.project_dir)}/rules/slop/register.json)`); return 0; }
+    for (const m of moves) out(`${m.id}: ${m.from} -> ${m.to}:${m.line}${f.dry ? ' (dry run)' : ''}`);
+    out(`register: ${moves.length} row${moves.length === 1 ? '' : 's'} ${f.dry ? 'would be followed' : 'followed'}`);
+    return 0;
+  } catch (e) {
+    err('error: ' + e.message);
+    return e instanceof ConfigError ? 2 : 1;
+  }
+}
+
 function ledgerCmd(argv, env, out, err) {
   const [sub, ...rest] = argv, f = {};
   for (let i = 0; i < rest.length; i++) {

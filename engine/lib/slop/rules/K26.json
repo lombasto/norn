@@ -6,7 +6,7 @@
   "explain": {
     "what": "A rule file (CLAUDE.md, AGENTS.md or a source of the project's rule register) gained a sentence that no row of the register covers.",
     "why": "A rule nobody checks drifts: it is read, then forgotten. A row names its check, or says out loud that nothing checks it (SPEC 4.5).",
-    "fix": "Add a row to <project folder>/rules/slop/register.json: the quoted sentence, its class (mechanical, proxy, voice, unchecked), its home and checks. A sentence that states no rule goes in the register's prose list."
+    "fix": "Add a row to <project folder>/rules/slop/register.json: the quoted sentence, its class (mechanical, proxy, voice, unchecked) and its guarantor ({ kind: slop | hook | test | ci, ids }: the check that stops a breach). A sentence that states no rule goes in the register's prose list."
   },
   "files": ["**/CLAUDE.md", "**/AGENTS.md"],
   "fixture": {

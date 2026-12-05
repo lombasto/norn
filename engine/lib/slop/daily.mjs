@@ -17,7 +17,7 @@ import { landedUnchecked, landedWords } from './landed.mjs';
 import { mainTip, projectSlop } from './runend.mjs';
 import { readEvents, recordsFile } from '../records.mjs';
 import { meterOf, meterInput, meterPoint, meterDelta, loadMeter } from './meter.mjs';
-import { loadRegister, drift, renderDrift } from './register.mjs';
+import { loadRegister, drift, renderDrift, follow, applyFollow, sourceFiles, filesUnder } from './register.mjs';
 import { gitRun, blobs, patterns, matchAny } from './check.mjs';
 import { landingPoints, growthOf, renderGrowth, hotspots, fanList } from './measure.mjs';
 import { runTool } from './tools.mjs';
@@ -90,16 +90,32 @@ export function dueDeferrals(repo, ref, rule, resolve) {
   });
 }
 
+/** H1: the texts of the register's sources: the repo globs over the files at main's tip (no tip: none), the project globs over the
+ * project folder -> { source: text } */
+export function registerTexts(reg, { repo, projectDir, tip }) {
+  const at = tip ? gitRun(repo, ['ls-tree', '-r', '--name-only', tip]).split('\n').filter(Boolean) : [], fs_ = sourceFiles(reg, { repo: at, project: filesUnder(projectDir) });
+  const rt = tip ? blobs(repo, fs_.repo.map(p => `${tip}:${p}`)) : [];
+  return { ...Object.fromEntries(fs_.repo.map((p, i) => [p, rt[i] ?? null])), ...Object.fromEntries(fs_.project.map(p => [p, readText(path.join(projectDir, p))])) };
+}
+/** H1 (PLAN-HOMES s.2 step 3): a moved sentence is followed by code: each row whose quote moved to another source gets that source,
+ * written into register.json (dryRun: only listed) -> { moves, texts, reg } (reg: the register after the moves) */
+export function followRegister({ repo, projectDir, tip, dryRun = false }) {
+  const reg = loadRegister(projectDir);
+  if (!reg) return { moves: [], texts: {}, reg: null };
+  const texts = registerTexts(reg, { repo, projectDir, tip }), moves = follow(reg, texts);
+  if (!dryRun) applyFollow(projectDir, moves);
+  const to = new Map(moves.map(m => [m.id, m.to]));
+  return { moves, texts, reg: { ...reg, rows: reg.rows.map(w => (to.has(w.id) ? { ...w, source: to.get(w.id) } : w)) } };
+}
 /** S7 (SPEC 4.5, 4.7): the register's drift at main's tip (repo sources from git, project sources from the folder) over the week's stored
- * checks, and the deferrals that came due -> drift's result + due, or { error } (no register yet, or one that could not be read) */
+ * checks, after following the moved sentences, and the deferrals that came due -> drift's result + followed + due, or { error } (no
+ * register yet, or one that could not be read) */
 export function registerDrift({ repo, state, projectDir, tip, now = Date.now() }) {
   try {
-    const reg = loadRegister(projectDir);
-    if (!reg) return { error: 'no register (rules/slop/register.json in the project folder)' };
-    const rt = tip ? blobs(repo, reg.sources.repo.map(p => `${tip}:${p}`)) : [];
-    const texts = { ...Object.fromEntries(reg.sources.repo.map((p, i) => [p, rt[i] ?? null])), ...Object.fromEntries(reg.sources.project.map(p => [p, readText(path.join(projectDir, p))])) };
+    if (!loadRegister(projectDir)) return { error: 'no register (rules/slop/register.json in the project folder)' };
+    const { moves, texts, reg } = followRegister({ repo, projectDir, tip });
     const ps = projectSlop({ state, projectDir }), week = slopChecks(state).filter(c => Date.parse(c.at) > now - 7 * 864e5);
-    return { ...drift(reg, texts, week), due: tip ? dueDeferrals(repo, tip, ps.rules.find(r => r.id === 'K22'), ps.resolve) : [] };
+    return { ...drift(reg, texts, week), followed: moves, due: tip ? dueDeferrals(repo, tip, ps.rules.find(r => r.id === 'K22'), ps.resolve) : [] };
   } catch (e) { return { error: `could not run: ${String(e.message).split('\n')[0].slice(0, 300)}` }; }
 }
 
