@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { parseAudit } from './audit.mjs';
-import { readJsonS } from './fsnap.mjs';
+import { readJsonS, readText as snapText } from './fsnap.mjs';
 import { compileHookRule } from './scope.mjs';
 import { atomicWrite } from './policy.mjs';
 import { floorText, claudeRank, raiseToFloor } from './floor.mjs';
@@ -283,7 +283,8 @@ export async function keepFindings(state, items, rows) {
   }
   return wrote;
 }
-const readText = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+// snapshot-aware (lib/fsnap.mjs): the Guard's GET primes each fixer run's brief and notes, so its cards and declines read no file sync
+const readText = f => { try { return snapText(f) ?? ''; } catch { return ''; } };
 export const readRunBrief = r => readText(r?.data?.brief);
 
 // a spawn stamp (5 min): two ticks do not spawn the same command twice before its run is recorded / its check has run -> true = spawn now
