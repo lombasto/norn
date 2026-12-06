@@ -80,12 +80,15 @@ unless `META_TAILSCALE` names a fake.
 - Roadmap (`norn road`): themes and items with a status derived from the linked lanes, runs and records (never typed); a tree
   or a board, filters, and the unplaced work that has no item yet.
 - Lanes: the attention board (stage LANES), one list grouped by what the owner must do: Needs you (an Inbox row names the lane),
-  Running, Stopped, Waiting, To land; At another home (another home's lanes with no run here and not on main: they run there; on main they read shipped, under Old), Parked and Done
+  Running, Stopped, Waiting (queued lanes in fill order), Planned (roadmap items, not lanes: below), To land; At another home (another home's lanes with no run here and not on main: they run there; on main they read shipped, under Old), Parked and Done
   today folded; Old and Archived as links with counts. The group buttons are the filter (`&show=`), a type filter beside them. A row: the state tile, name + type, the now line, progress and pace (the elapsed-vs-budget
   bar is a CSS animation, no timer), the run strip (the retired Map's lane band as beads, by stage, each stage oldest first: a hand-off's next session joined, helpers, the open question),
   the PR track (done -> PR -> merged -> installed) and at most 3 actions. The chevron opens the lane in place (its run chain, one line per stage, each run
   marked hand-off, round n or fresh start; the brief checklist, why slow, the goal and its links); Esc closes it. No strip legend: the words are in the bead titles and the ? popover. Under 700 px a row is a card.
   A new project's first task and setup gaps on top.
+  Planned (lanes-planned S3) = roadmap items with work left and no run queued or running, in the roadmap's order (horizon now, next, none,
+  later): horizon now drawn, the others folded one line each with its count; a row is the item's chip (opens it in the Roadmap), its title,
+  its lanes as `L:` chips, its next stage and why it has not started. No strip, track or action: it is not a lane yet.
 - Runs: every running, queued and recent run as a tree (main session + subagents, Codex runs), tokens and context from the transcripts.
   Running first (newest start first), then queued, then ended (latest end first). Columns `ran` (start to end, or to now while it
   runs; `queued for` on a queued run) and `ended` (how long ago). Chips filter by state (running / queued / finished / failed),
@@ -153,6 +156,10 @@ and the project's `project.json` and regenerates the marked policy lines (`<!-- 
 
 ## API (GET, `?project=<name>`; overview / inbox / lanes / agents also take `all`)
 `/api/overview`, `/api/inbox`, `/api/lanes`, `/api/agents` (`&window=2h|12h|24h|today`: ended runs kept; default 2h), `/api/records`, `/api/docs`, `/api/ledger`, `/api/settings`, `/api/tests`, `/api/code`, `/api/source?file=` (a repo file's text),
+`/api/lanes` answers `{ lanes, planned, backlog, archived_n }` (`&archived=1`: `{ lanes }`, the archived rows alone). `planned` = the Planned group's rows (`engine/lib/planned.mjs`
+`plannedRows` over the roadmap tree the dashboard holds, each with its `project`): `{ item, title, parent, horizon, rev, status, stage, left,
+lanes: [{ lane, group }], reason, startable, place, next, project }`; `null` until a shown project's first tree is built (the page says the
+roadmap is not read yet), a project whose tree is not in adds no row.
 `/log?run=RUN-n` (last 200 lines of that run's log), `/api/feed?run=RUN-n` (SSE live feed of one run), `/api/stream` (SSE state stream: record appends, flag flips, heartbeat pulse, derived changes - the page re-renders from it).
 `/api/timing`: the server's own timings - requests slower than 1 s and event-loop stalls over 250 ms (with the requests that ran in
 the stall), the last 100 of each; also appended to `local/dash-timing-<port>.jsonl` (one file per port). Every answer carries `Server-Timing` (`app` = ms in
