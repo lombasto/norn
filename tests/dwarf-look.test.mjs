@@ -1,6 +1,8 @@
 // DWARVES S3 (DWARVES.md 3.4): the look - one stored config of option ids (crew.mjs LOOK_LAYERS, rolled from FNV-1a of `id#roll` into
 // mulberry32), drawn as the 16 x 16 icon and the full figure (engine/dash/norn/dwarf.mjs) from the 32-colour palette only; the hire
 // rule over a 12-dwarf crew; `norn crew look` re-roll / pick / back, each a `look` event with the full config and the one it replaced.
+// reads: engine/bin/cmd/lanes.mjs
+// reads: engine/lib/crew.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
