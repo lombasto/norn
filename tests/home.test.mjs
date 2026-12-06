@@ -114,13 +114,13 @@ test('readable-text S5: a controller message draws its list, table and fenced co
   const ev = [{ key: 'c1', ts: T(1), cat: 'chat', kind: 'you', text: 'stop RUN-399\nre-queue it' },
     { key: 'c2', ts: T(2), cat: 'chat', kind: 'controller', images: [], text: 'Done:\n\n- RUN-b-705 DONE\n- `fed.mjs` meter 26.0 -> 26.3\n\n| lane | state |\n|---|---|\n| ci-fix | red |\n\n```\nnorn tests run tests/x.test.mjs\n```' },
     { key: 'r1', ts: T(3), cat: 'run', kind: 'run-end', run: 'RUN-9', outcome: 'stopped', why: 'red at tests/x.test.mjs:82 (2 !== 1); b/ci-fix owns it', images: [] }];
-  const html = renderThread(ev, PCX), li = k => html.match(new RegExp(`<li class="ev ev-${k}[\\s\\S]*?</li>`))[0];
+  const html = renderThread(ev, PCX), li = k => html.split('<li class="ev ').find(x => new RegExp(`^ev-${k}[ "]`).test(x));   // a card holds lists of its own: cut at the next card
   assert.match(li('you'), /<div class="bubble txt"><div class="prose"><p>stop <a class="rid r-run"[^>]*data-rid="RUN-399"[^>]*>RUN-399<\/a><br>re-queue it<\/p>/);
   const c = li('controller');
   assert.match(c, /<div class="msg txt"><div class="prose">/); assert.match(c, /<ul>\s*<li>/); assert.match(c, /<table>[\s\S]*<td>[\s\S]*ci-fix/); assert.match(c, /<pre class="code"><code[^>]*>norn tests run/);
   assert.match(c, /data-rid="RUN-b-705"[^>]*>RUN-b-705<\/a> <span class="chip done">DONE<\/span>/); assert.match(c, /class="pba"/);
   const w = li('run-end').match(/<div class="txt">([\s\S]*?)<\/div>/)[1];
-  assert.match(w, /^<span class="prose pinline">/); assert.match(w, /data-line="82"/); assert.match(w, /title="lane ci-fix of home b"/); assert.match(w, /2 !== 1|2 <span[^>]*>!==/);
+  assert.match(w, /^<span class="prose pinline">/); assert.match(w, /data-line="82"/); assert.match(w, /title="lane ci-fix of home b"/); assert.match(w, /<span class="pop pmono">!==<\/span>/);
 });
 
 const HOME = {
