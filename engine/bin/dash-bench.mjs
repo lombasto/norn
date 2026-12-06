@@ -39,7 +39,7 @@ async function serve(dir, low) {
   return { port, stop: () => new Promise(r => { c.once('exit', r); c.stdin.end(); setTimeout(() => c.kill(), 15000).unref(); }) };
 }
 // rows per answer: the longest array at its top level (lanes, runs, decisions...)
-const rowsOf = body => { try { const j = JSON.parse(body); return Math.max(0, ...Object.values(j).filter(Array.isArray).map(a => a.length)); } catch { return null; } };
+const rowsOf = body => { try { const j = JSON.parse(body); return Math.max(0, ...Object.values(j).filter(Array.isArray).map(a => a.length)); } catch { return null; /* not JSON: no row count, the row says null */ } };
 /** time each route of rs on the dashboard of dir: a warm-up GET each, a pause for the boot refresher, then 5 GETs each; the counts are
  *  the watcher's own (GET /api/speed, warm-ups left out) -> [{ route, median_ms, kb, starts, log_reads, rows }] */
 async function bench(dir, rs, low) {
@@ -69,8 +69,8 @@ function copyState(meta, to) {
   fs.mkdirSync(path.join(to, 'local'), { recursive: true }); for (const f of ['budget.json']) if (fs.existsSync(path.join(meta, 'local', f))) fs.copyFileSync(path.join(meta, 'local', f), path.join(to, 'local', f));
   return ps;
 }
-const dirs = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory()).length; } catch { return 0; } };
-const logMb = d => { try { return Math.round(fs.readdirSync(d).filter(f => f.endsWith('.jsonl')).reduce((a, f) => a + fs.statSync(path.join(d, f)).size, 0) / 104857.6) / 10; } catch { return 0; } };
+const dirs = d => { try { return fs.readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory()).length; } catch { return 0; /* no such folder (no worktree yet, no transcripts): 0 of them */ } };
+const logMb = d => { try { return Math.round(fs.readdirSync(d).filter(f => f.endsWith('.jsonl')).reduce((a, f) => a + fs.statSync(path.join(d, f)).size, 0) / 104857.6) / 10; } catch { return 0; /* the state folder went: no log bytes counted */ } };
 
 async function main() {
   const meta = arg('--meta') ?? metaRoot(), seed = Number(arg('--seed') ?? 1), scale = Number(arg('--scale') ?? 1), low = flag('--low'), at = new Date().toISOString();
@@ -90,7 +90,7 @@ async function main() {
       }
     }
     fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, rows.map(r => JSON.stringify(r) + '\n').join(''));
-    const all = fs.readFileSync(file, 'utf8').split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } }), decayed = decayOf(all, { time: !flag('--counts') });
+    const all = fs.readFileSync(file, 'utf8').split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; /* a torn line (a crash mid-append): the rows around it stand */ } }), decayed = decayOf(all, { time: !flag('--counts') });
     for (const r of rows.filter(x => x.kind !== 'growth')) console.log(`${r.kind.padEnd(7)} ${(r.project ?? '').padEnd(10)} ${r.route.padEnd(13)} ${String(r.median_ms).padStart(8)} ms ${String(r.kb).padStart(8)} KB  starts ${r.starts}  log reads ${r.log_reads}  rows ${r.rows}`);
     for (const r of rows.filter(x => x.kind === 'growth')) console.log(`growth  ${r.project}: ${r.lanes} lanes, ${r.runs} runs, ${r.worktrees} worktrees, ${r.transcripts} transcript folders, ${r.log_mb} MB of logs`);
     console.log(decayed.length ? decayed.map(d => `DECAY ${d.route}: ${d.why}`).join('\n') : `no decay (budgets.json decay: ${BUDGETS.decay.pct} % over ${BUDGETS.decay.days} days)`);

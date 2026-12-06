@@ -226,7 +226,7 @@ export function speedwatch(o = {}) {
   const bench = o.file ? benchFile(path.dirname(path.dirname(o.file))) : null; let benchSize = -1, benchRows = [], decayed = [];
   async function decay() {
     if (!bench) return [];
-    try { const st = await fs.promises.stat(bench); if (st.size !== benchSize) { benchSize = st.size; benchRows = (await fs.promises.readFile(bench, 'utf8')).split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } }); } }
+    try { const st = await fs.promises.stat(bench); if (st.size !== benchSize) { benchSize = st.size; benchRows = (await fs.promises.readFile(bench, 'utf8')).split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; /* a torn line: the rows around it stand */ } }); } }
     catch { benchSize = -1; benchRows = []; }   // no bench yet (or the file went): no verdict
     const t = now(); decayed = decayOf(benchRows).filter(d => t - Date.parse(d.run) < B.decay.fresh_h * H);
     for (const d of decayed) event(`decay ${d.route}`, { route: d.route, value: d.value, limit: d.limit, unit: d.unit, why: d.why, run: d.run });
