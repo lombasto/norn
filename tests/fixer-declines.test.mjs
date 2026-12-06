@@ -70,7 +70,9 @@ test('the same finding is not offered again: the row says "declined by RUN-n: <r
   assert.deepEqual(fixPlan(w.items['DIR-11'], w.items, { readBrief: r => fs.readFileSync(r.data.brief, 'utf8') }).left, []);
   // the page: the reason and the owner's two answers on the row
   const page = renderTab('slop', { ...guardSummary(g), limit: 40, sub: 'fix', fix: { batches: [{ key: 'tighten-large|drafts', kind: 'drafts', title: 'Tighten: a large block', severity: 'low', n: 2, rows }], nb: 1, n: 2, open: 'tighten-large|drafts' }, parts_loading: false }, { project: 'solve-shack' });
-  assert.match(page, /declined by RUN-180: the brief forbids the new file the move needs/);
+  // readable-text S6: the run is a record chip and the reason goes through the inline renderer (a file name in it is a path chip)
+  assert.match(page, /declined by <a class="rid r-run"[^>]*data-rid="RUN-180"[^>]*>RUN-180<\/a>: <span class="prose pinline">the brief forbids the new file the move needs<\/span>/);
+  assert.match(page, /declined by <a [^>]*>RUN-180<\/a>: <span class="prose pinline">moving the hard stops out of <span class="ppath" data-path="RULES\.md"[^]*?<\/span> is unsafe: every worker reads it whole<\/span>/);
   assert.match(page, /data-act="fixdecline" data-verdict="accept" data-id="T-S-cebedfcb"/);
   assert.match(page, /data-act="fixdecline" data-verdict="rescope" data-id="T-S-cebedfcb"/);
   // the file changes: the decline lapses, the finding is offered again
