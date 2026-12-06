@@ -18,7 +18,7 @@ const LIVE = ['queued', 'claimed', 'running'];
  *  it is judged under; a waive drops the breach (it opens again at until, if still over). A torn line (a crash mid-append) is skipped */
 export function foldSpeed(text) {
   const open = new Map(), waived = new Map();
-  for (const l of String(text).split('\n')) { let r; try { r = JSON.parse(l); } catch { continue; }
+  for (const l of String(text).split('\n')) { let r; try { r = JSON.parse(l); } catch { continue; /* a torn line (a crash mid-append) or the empty last one: the rows around it stand */ }
     const at = Date.parse(r.at), b = open.get(r.budget);
     if (r.ev === 'open') open.set(r.budget, { ...r, worst: r.value, under_since: null, last_still: at, last_over: at });
     else if (r.ev === 'still' && b) Object.assign(b, { value: r.value, worst: Math.max(b.worst, r.value, r.worst || 0), under_since: r.under_since ? Date.parse(r.under_since) : null, last_still: at, last_over: r.under_since ? b.last_over : at });
@@ -28,7 +28,7 @@ export function foldSpeed(text) {
 }
 /** the digest's read: the open breaches of the log, worst first (none when the file is missing). -> [{ budget, route, value, worst, limit, unit, since }] */
 export function openBreaches(file) {
-  let t; try { t = fs.readFileSync(file, 'utf8'); } catch { return []; }
+  let t; try { t = fs.readFileSync(file, 'utf8'); } catch { return []; /* no breach log (no dashboard ran here yet) or unreadable: the digest lists none, the page still shows them */ }
   const ratio = b => (b.limit ? b.worst / b.limit : 0);
   return [...foldSpeed(t).open.values()].sort((a, b) => ratio(b) - ratio(a)).map(b => ({ budget: b.budget, route: b.route ?? null, value: b.value, worst: b.worst, limit: b.limit, unit: b.unit, since: b.since }));
 }
