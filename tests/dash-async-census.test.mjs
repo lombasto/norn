@@ -36,7 +36,7 @@ function census(only = null) {
   return { seen, undo: () => { for (const k of SYNC) fs[k] = orig[k]; for (const k of CP_SYNC) cp[k] = orig[k]; fs.realpathSync = rp; syncBuiltinESMExports(); } };
 }
 /** the dashboard's chat process: the fake chat CLI (bin/fake-chat.mjs) on the session the chat names */
-const fakeChat = (exe, args, opts) => { const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return cp.spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], opts); };
+const fakeChat = (exe, args, opts) => { const i = args.findIndex(a => a === '--session-id' || a === '--resume'); return cp.spawn(process.execPath, [FAKE_CHAT, ...args.slice(i, i + 2)], { ...opts, windowsHide: true }); };
 /** the calls of one census over the route's `now` allowance */
 const over = (r, seen) => { const left = { ...NOW[r.split('?')[0]] }; return [...seen].filter(([k, v]) => { const fn = k.split(' ')[0]; if (!(fn in left)) return true; left[fn] -= v; return left[fn] < 0; }); };
 
