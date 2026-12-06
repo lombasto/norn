@@ -4,7 +4,8 @@
 // list is live after a project is added; the refresher still rebuilds the tree after an item append; close leaves no child behind
 // (the fixture's folder is removed); no route module imports server.mjs or another route module. W9D2: the Runs page is the second
 // module: its keys, none of their literals nor the first helper of its stretches left in server.mjs, no REST entry for it, a page with a
-// module and a REST entry stops the start, the census counts its GETs. Temp dirs only.
+// module and a REST entry stops the start, the census counts its GETs. W9D3: Lanes is the third, with its module-level views (cardOf,
+// laneCounts, runningRows, stopSaid) exported from it alone; every cx.use names a module or a REST entry. Temp dirs only.
 // reads: engine/dash/routes/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -66,6 +67,33 @@ test('the census counts every GET of the Runs page (the event stream aside)', ()
   const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
   assert.ok(ROUTES.some(m => m.name === 'runs'), 'routes/runs.mjs is loaded');
   for (const k of RUNS_KEYS.filter(x => x.startsWith('GET ') && x !== 'GET /api/feed')) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
+});
+
+// W9D3: the Lanes page's keys (its rows, a lane's details, the Branches and Deliverables sub-views, the plan, a stale claim's take over)
+const LANES_KEYS = ['GET /api/branches', 'GET /api/deliverables', 'GET /api/lane', 'GET /api/lanes', 'GET /api/plan', 'POST /api/branches/act', 'POST /api/branches/refresh', 'POST /api/claim/take', 'POST /api/lane/archive'];
+test('the Lanes page is routes/lanes.mjs: its keys there, their literals, its stretches and its module-level views gone from server.mjs, no REST entry', () => {
+  const lanes = ROUTES.find(m => m.name === 'lanes');
+  assert.ok(lanes, 'routes/lanes.mjs is loaded');
+  assert.deepEqual(Object.keys(lanes.mod.default({ o: {}, projects: [], use: () => ({}) }).routes).sort(), LANES_KEYS);
+  for (const k of LANES_KEYS) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
+  for (const n of ['keepW', 'briefsDirOf', 'progressOf', 'branchesOf'])   // regions.mjs MARKS of the lanes stretches
+    assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
+  for (const n of ['cardOf', 'laneCounts', 'runningRows', 'stopSaid']) {   // lane-state S5's pure views: one home, imported from it (no re-export)
+    assert.ok(!new RegExp(`\\b(?:function|const) ${n}\\b`).test(SERVER), `server.mjs still declares ${n}`);
+    assert.equal(typeof lanes.mod[n], 'function', `routes/lanes.mjs exports ${n}`);
+  }
+  assert.ok(!REST_KEYS.includes('lanes'), 'lanes has a module: no REST entry');
+});
+
+test('every cx.use of a route module names a module or a REST entry (a page not moved yet)', () => {
+  for (const m of ROUTES) for (const [, n] of fs.readFileSync(m.file, 'utf8').matchAll(/cx\.use\('(\w+)'\)/g))
+    assert.ok(ROUTES.some(x => x.name === n) || REST_KEYS.includes(n), `${path.basename(m.file)} uses ${n}: no module, no REST entry`);
+});
+
+test('the census counts every GET of the Lanes page', () => {
+  const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
+  assert.ok(ROUTES.some(m => m.name === 'lanes'), 'routes/lanes.mjs is loaded');
+  for (const k of LANES_KEYS.filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
 test('a key in two modules stops createDashboard naming both files; so does cx.use of a name no module has', async () => {
