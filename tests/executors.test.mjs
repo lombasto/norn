@@ -171,7 +171,7 @@ test('norn executors --caps: a model out of quota is listed as STATUS words it (
   fs.writeFileSync(f, JSON.stringify(proj({}, { root: t.replace(/\\/g, '/') })));
   const s = record(state, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', model: 'fable', lane: 'x' } });
   record(state, { kind: 'run', ev: 'end', id: s.id, by: 'launcher', data: { exit: 1, outcome: 'limit', reset, limit_line: "You've hit your Fable limit", limit_model: 'fable' } });
-  const x = spawnSync(process.execPath, [META, 'executors', '--caps', '--project', f], { env: { ...process.env, META_ROOT: t }, encoding: 'utf8' });
+  const x = spawnSync(process.execPath, [META, 'executors', '--caps', '--project', f], { env: { ...process.env, META_ROOT: t }, encoding: 'utf8', windowsHide: true });
   assert.equal(x.status, 0, x.stderr);
   assert.ok(x.stdout.split(/\r?\n/).includes(`Fable out of quota until ${reset} (${s.id}) - work routed to it goes to opus-xhigh`), x.stdout);
   assert.doesNotMatch(x.stdout, /^claude: out of quota/m, 'the claude family is open');
