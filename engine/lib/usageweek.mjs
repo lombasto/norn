@@ -6,9 +6,14 @@
 // each row names the catalogue families its runs ran on; the caller's readings (calib.readingsNow) ride along. usage-context S7c: one fact
 // per run (its runKey: model version, window, effort - models.mjs) summed by ONE cell sum (cellSum) into the lane / stage rows, the key rows
 // (norn usage --by model) and the cross block (a lane / agent that ran on 2+ keys), so the key rows cannot drift from the lane totals.
+// usage-speed S1: usagePool, the dashboard's worker thread for the Spend page's roll-ups (at the end of this file).
 import fs from 'node:fs';
+import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import { usageOfRun, weekStart, parseReset } from './cost.mjs';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { usageOfRun, weekStart, parseReset, costRollup, primeUsage } from './cost.mjs';
+import { classCost } from './classcost.mjs';
+import { openStore, ctxStoreDir } from './ctxitems.mjs';
 import { measureRun, runTranscript, transcriptTrace } from './standing.mjs';
 import { contextSources, fileReads, FILES_METHOD, M } from './guard.mjs';
 import { fwd } from './config.mjs';
@@ -80,10 +85,17 @@ export function cellSum(facts, keyOf) {
       per_merged: n ? { cache_read: c.tokens.cache_read / n, output: c.tokens.output / n, pct: c.pct === null ? null : c.pct / n, usd: c.usd / n } : null };
   });
 }
+// usage-speed S1: an ended run's transcript search, once - a run with none (pruned, never written) stat'ed every folder of the projects dir
+// at each sum: 260 ms of a warm 350 ms dashboard ask
+function txOf(r, x) {
+  const k = '\u0000tx:' + r.id + '@' + r.updated, ended = r.state !== 'running';
+  if (ended && x.cache.has(k)) return x.cache.get(k);
+  const f = runTranscript(r, x.so); if (ended) x.cache.set(k, f); return f;
+}
 // one run's fact (cellSum's input): its usage, its key, its turns, the effort its transcript ran at. x: { p, ro, so (measureRun's o), merged, cat, perPct, cache }
 function factOf(r, x) {
   const d = r.data || {}, u = usageOfRun(r, x.ro), m = u.tokens ? measureRun(r, x.so) : null;
-  const key = runKey(r, { cat: x.cat, ran: m?.transcript ? m.model : null }), tf = u.family === 'claude' && d.effort ? m?.transcript ?? runTranscript(r, x.so) : null;
+  const key = runKey(r, { cat: x.cat, ran: m?.transcript ? m.model : null }), tf = u.family === 'claude' && d.effort ? m?.transcript ?? txOf(r, x) : null;
   return { r, project: x.p.project, lane: d.lane ?? '-', stage: d.stage ?? '-', agent: d.agent || d.kind || '-', family: key.family, key, state: r.state,
     outcome: r.state === 'exited' ? r.end?.outcome : null, tokens: u.tokens ? Object.fromEntries(Object.keys(zero()).map(k => [k, u.tokens[k]])) : null, usd: u.tokens?.usd ?? 0,
     pct: u.tokens && u.family === 'claude' && x.perPct ? u.tokens.usd / x.perPct : null, other_tokens: !u.tokens && Number.isFinite(u.total) ? u.total : 0,
@@ -127,7 +139,8 @@ const byPlan = (a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.usd - a.usd;
 
 /**
  * parts: [{ project, items (fold items), dlvs: [{ id, runs, merged_at }] }]; o: { now, week (bool: the plan's weekly window from
- * resetAt), resetAt, usdPerPct, projectsDir, codexDir, cache, memo, sources (bool: read every run's transcript for its producers),
+ * resetAt), resetAt, usdPerPct, projectsDir, codexDir, cache, memo, store (ctxitems openStore: an ended run on record is not read again),
+ * sources (bool: read every run's transcript for its producers),
  * readings (calib.readingsNow: the account's weekly + model readings, printed under the header; none = no line) }
  * -> { since, days, window, rows (per project / lane / stage; model: its runs' families joined by +, '-' none known), models (per runKey:
  * key { model, family, label, window, effort }), cross ([{ project, lane, agent, cells (per key, with usd_per_turn, turns_per_piece) }]),
@@ -145,7 +158,7 @@ export function usageWeek(parts, o = {}) {
     const ro = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo, project: p.project };
     const merged = new Map();
     for (const d of p.dlvs || []) if (d.merged_at) for (const id of d.runs || []) merged.set(id, d.id);
-    const x = { p, ro, so: { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo: smemo, project: p }, merged, cat, perPct, cache };
+    const x = { p, ro, so: { projectsDir: o.projectsDir, codexDir: o.codexDir, cache, memo: smemo, project: p, store: o.store }, merged, cat, perPct, cache };
     for (const r of runs) {
       const fact = factOf(r, x);
       facts.push(fact);
@@ -224,4 +237,43 @@ export function formatUsageWeek(u, { by = 'lane' } = {}) {
   L.push('', 'Tokens by type are never added up: each type has its own list price per model (engine/presets/prices/claude.json). ~plan = a run\'s list-price $ / the usage calibration (usd_per_pct).');
   if (by === 'model') L.push('A key = the model version a run ran on (its end record), the window it asked for (1M) and the effort it asked for. Thinking is part of output, priced as output, shown apart. $/done = all the key\'s runs\' $ over its done runs.');
   return L.join('\n');
+}
+
+// ---------- usage-speed S1 (RM-b-82): the Spend page's roll-ups off the dashboard's event loop ----------
+// GET /api/usage summed the window's transcripts sync in the request: 10-17 s on the first ask after a dashboard start, the loop blocked
+// all that time (state/norn/notes/usage-speed/NOTES.md). The dashboard keeps ONE long-lived worker thread: the transcript tails (cache)
+// and the ended runs' measures (memo, smemo) live in it across asks, so the first ask (the refresher's, at boot) pays the reads on this
+// thread and every later one only the new and the live runs'. One ask = one project: its state, its run items, its deliverable facts,
+// its policy. An ended run the project's context-items store holds (the Context page's scan measured it) is not read at all: read only
+// here, its writer has the inventory of the items' sources that this thread has not; re-read when its runs file changed size.
+function storeOf(state, m) {
+  let n = -1; try { n = fs.statSync(path.join(ctxStoreDir(state), 'runs.jsonl')).size; } catch { /* no store yet: every run is measured here */ }
+  let x = m.stores.get(state); if (!x || x.n !== n) m.stores.set(state, x = { n, s: { runs: openStore(state).runs, set: () => null, put: () => {} } });
+  return x.s;
+}
+async function spendFigures({ project, state, items, dlvs, policy }, o, m) {
+  const uo = { projectsDir: o.projectsDir, codexDir: o.codexDir, cache: m.cache, memo: m.memo }, err = e => ({ error: String(e.message).slice(0, 200) });
+  await primeUsage(items, uo);
+  const r = costRollup(items, { ...uo, project, now: o.now, days: o.days, resetAt: o.resetAt, usdPerPct: o.usdPerPct, account: o.account });
+  try { r.week = usageWeek([{ project, items, dlvs }], { ...uo, now: o.now, week: !!o.resetAt, resetAt: o.resetAt, usdPerPct: o.usdPerPct, smemo: m.smemo, store: storeOf(state, m) }); } catch (e) { r.week = err(e); }
+  try { r.classes = classCost([{ project, items, dlvs, policy }], { ...uo, now: o.now, since: o.since ?? o.now - 7 * DAY }); } catch (e) { r.classes = err(e); }
+  return r;
+}
+if (!isMainThread && workerData?.usagePool) {
+  const m = { cache: new Map(), memo: new Map(), smemo: new Map(), stores: new Map() };
+  parentPort.on('message', ({ id, part, o }) => spendFigures(part, o, m).then(v => parentPort.postMessage({ id, ok: true, v }), e => parentPort.postMessage({ id, ok: false, error: String(e?.stack || e) })));
+}
+/** the dashboard's handle on the worker: ask(part, o) -> costRollup's answer + week (usageWeek) + classes (classCost); o: { now, days,
+ *  resetAt, usdPerPct, since, account, projectsDir, codexDir }. Started on the first ask; a worker that dies fails its open asks and the
+ *  next ask starts another (its memos lost: one slow ask) */
+export function usagePool() {
+  let w = null, n = 0, shut = false;   // shut: closed - a late ask (a boot step that resolved after close) starts no worker over a removed state
+  const asks = new Map(), drop = (x, e) => { if (w && w !== x) return; w = null; for (const a of asks.values()) a.rej(e); asks.clear(); };
+  const start = () => { const x = new Worker(new URL(import.meta.url), { workerData: { usagePool: true } });
+    x.unref(); x.on('message', ({ id, ok, v, error }) => { const a = asks.get(id); asks.delete(id); if (a) (ok ? a.res(v) : a.rej(new Error(error))); });
+    x.on('error', e => drop(x, e)); x.on('exit', c => drop(x, new Error(`the usage worker exited ${c}`))); return x; };
+  return {
+    ask: (part, o) => new Promise((res, rej) => { if (shut) return rej(new Error('the dashboard is closing')); const id = ++n; asks.set(id, { res, rej }); (w ??= start()).postMessage({ id, part, o }); }),
+    close: () => { const x = w; w = null; shut = true; return x ? x.terminate().catch(() => { /* a worker already gone: nothing left to end */ }) : null; },
+  };
 }
