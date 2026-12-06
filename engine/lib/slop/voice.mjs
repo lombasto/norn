@@ -47,15 +47,25 @@ export function parseHunks(diff) {
 export const briefLines = text => String(text || '').split(/\r?\n/).filter(l => /^\s*(?:Scope|Tests|Done):/.test(l) || /^\s*\d+[.)]\s/.test(l));
 
 /**
- * The ranked, capped input of one read (sec. 5): hunks with a rule hit first, then code, then tests, then the rest, up to the diff cap;
- * a file none of whose hunks fit is listed by name. rules: the asked model rules; hits: the check's new findings so far.
+ * no-shim S1 (RM-38): a model rule's `leads` (rule data: regexes on one added line, M2's shim-like shapes) mark the added code lines
+ * worth reading first - tests and docs are never a lead. A lead orders the input and a short day's reads (voiceGate); it is never a
+ * finding: only the model makes one. -> [{ rule, file, line, text }]
+ */
+export function leadLines(hunks, rules, match) {
+  const res = rules.flatMap(r => (r.leads || []).map(s => ({ rule: r.id, re: new RegExp(s) })));
+  return hunks.filter(h => !match(TESTS, h.file) && !match(DOCS, h.file)).flatMap(h => h.added.flatMap(a => res.filter(x => x.re.test(a.text)).slice(0, 1).map(x => ({ rule: x.rule, file: h.file, line: a.line, text: a.text }))));
+}
+
+/**
+ * The ranked, capped input of one read (sec. 5): hunks with a rule hit or a lead (leadLines) first, then code, then tests, then the
+ * rest, up to the diff cap; a file none of whose hunks fit is listed by name. rules: the asked model rules; hits: the check's new findings so far.
  * withheld: the files with a hunk the secrets rule held back (withhold), each named on a line of its own, never its text.
  * -> { prompt, shown (files shown), listed (files only named) }
  */
 export function voicePrompt({ rules, hunks, hits = [], brief = '', context = [], match, withheld = [] }) {
   const want = new Set(rules.flatMap(r => r.hits || []));
   const mine = hits.filter(h => want.has(h.rule));
-  const hit = h => mine.some(f => f.file === h.file && h.added.some(a => a.line === f.line));
+  const leads = leadLines(hunks, rules, match), hit = h => [...mine, ...leads].some(f => f.file === h.file && h.added.some(a => a.line === f.line));
   const rank = h => (hit(h) ? 0 : match(TESTS, h.file) ? 2 : match(DOCS, h.file) ? 3 : 1);
   const order = hunks.map((h, i) => ({ h, i, r: rank(h) })).sort((a, b) => a.r - b.r || a.i - b.i);
   let left = bytes(VOICE.diff_tokens);
@@ -197,15 +207,17 @@ const DAY_MS = 864e5;
  * today, this one included = ceil(run-end checks a day over the last history_days days x the share of the UTC day left), at least 1.
  * left >= expected: read. Fewer: read only a diff whose risk percentile (coderisk.mjs) is at least the bar 100 x (1 - left / expected),
  * so the reads go to the riskiest share of the expected diffs. A rank n/a reads in arrival order (the cap alone decides, as before).
- * -> { read, why, left, expected, bar }
+ * lead: the diff's first lead (leadLines; no-shim S1, Q-b-150): a short day spends its reads on a shim-like diff first, under the bar
+ * too - never over the cap. -> { read, why, left, expected, bar }
  */
-export function voiceGate({ risk, cap, used = 0, checks = [], now = Date.now() }) {
+export function voiceGate({ risk, cap, used = 0, checks = [], now = Date.now(), lead = null }) {
   const left = cap == null ? Infinity : cap - used, day0 = Math.floor(now / DAY_MS) * DAY_MS, from = day0 - VOICE_GATE.history_days * DAY_MS;
   const past = checks.filter(c => c.run && Date.parse(c.at) >= from && Date.parse(c.at) < day0).length;
   const expected = Math.max(1, Math.ceil(past / VOICE_GATE.history_days * (day0 + DAY_MS - now) / DAY_MS)), x = { left, expected, bar: null };
   if (left <= 0) return { ...x, read: true, why: `daily cap ${cap} reached` };   // the cap's own refusal (makeTool) says it
   if (left >= expected) return { ...x, read: true, why: `${left} reads left, ~${expected} diffs expected today: read` };
   const bar = Math.round(100 * (1 - left / expected)), tail = `${left} reads left, ~${expected} diffs expected today`;
+  if (lead) return { ...x, bar, read: true, why: `${tail}; a shim-like line (${lead.file}:${lead.line}), ${lead.rule} reads it first: read` };
   if (risk?.pct == null) return { ...x, bar, read: true, why: `${tail}; ${risk?.line ?? 'risk rank n/a'}: read in arrival order` };
   return risk.pct >= bar ? { ...x, bar, read: true, why: `${tail}; ${risk.line}, at or over the bar ${bar} %: read` }
     : { ...x, bar, read: false, why: `skipped by the risk rank: ${risk.line}, under the bar ${bar} % (${tail})` };
