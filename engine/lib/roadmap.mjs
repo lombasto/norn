@@ -11,7 +11,7 @@ import { scanRepo, makeGit } from './dlvgit.mjs';
 import { landedOf, lastEv, revertOf } from './dlvmerge.mjs';
 import { gitDirs, refSha, memo } from './gitfacts.mjs';
 import { writeGuarded, writeGuardedAsync } from './views.mjs';
-import { stuckOf, stuckPolicy, mergesOf, stuckWords } from './stuck.mjs';
+import { stuckOf, stuckPolicy, mergesOf, stuckWords, madeCommit } from './stuck.mjs';
 import { POLICY_DEFAULTS } from './policy.mjs';
 
 // the `road show` line of a look item, or null (here, not in look.mjs: look reads roadmap links, so roadmap may not import look - K10)
@@ -113,8 +113,7 @@ const spanOf = r => { const h = r.history || [], s = h.find(x => x.ev === 'start
 // merged after it ended (a lane carries stages one after another: an EARLIER merge says nothing of a later stage). ts = the merge
 // (the head's: just after the end, its time unknown) for the stuck fold. Round 2: only a stage that BUILT something may land (built:
 // one of its runs ended on a head other than the base it started on). A run with no commit ends where it started - on main when its
-// worktree sat there - so without that a stopped plan, a limit or a no-result would read done. Unknown base / head = not proven. -> { after, how, ts } | null
-const madeCommit = r => { const b = r.data?.base, h = r.end?.head; return !!(b && h) && !(b.startsWith(h) || h.startsWith(b)); };
+// worktree sat there - so without that a stopped plan, a limit or a no-result would read done. Unknown base / head = not proven (stuck.mjs madeCommit). -> { after, how, ts } | null
 const landedRun = (r, built, branches, W) => {
   if (!built || r.state !== 'exited' || r.end?.outcome === 'done') return null;
   const end = runTs(r), after = runWord(r);
@@ -149,7 +148,8 @@ export function worldOf({ now = Date.now(), items = {}, dlv = [], branches = {},
 // row's merge, its merged PR's, else the supersede)
 const mainTsOf = d => Date.parse(d.merged_at || (d.prs || []).find(p => p.merged_at)?.merged_at || d.superseded?.at || '') || null;
 
-/** the runs, DLVs and branches an item's links reach (a lane brings its runs + DLVs) */
+/** the runs, DLVs and branches an item's links reach (a lane brings its runs + DLVs), its landed stages (last run id -> landedRun) and its merges:
+ * mergesOf + every landed stage (a merge of the episode, as a branch on main: DEC-a-808). S3a F2: one list, read by derive and norn stuck --replay */
 export function reach(node, W) {
   const L = linksOf(node.links);
   const runIds = new Set(L.run);
@@ -172,7 +172,10 @@ export function reach(node, W) {
     const onMain = state === 'merged' || state === 'installed';
     br.set(b, { name: b, dlv: null, state, on_main: onMain, at_target: W.hasInstall ? state === 'installed' : onMain, days: null, ts: g?.ref_date ?? null, merges: [] });
   }
-  return { L, runs, branches: [...br.values()] };
+  const branches = [...br.values()], last = new Map();
+  for (const r of runs.filter(r => !QUEUED.includes(r.state)).sort((a, b) => runTs(a) - runTs(b))) { const k = `${r.data?.lane || ''}/${r.data?.stage || '(run)'}`; last.set(k, { r, built: last.get(k)?.built || madeCommit(r) }); }
+  const landed = new Map([...last.values()].map(({ r, built }) => [r.id, landedRun(r, built, branches, W)]).filter(x => x[1]));
+  return { L, runs, branches, landed, merges: [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts)] };
 }
 
 /**
@@ -182,17 +185,17 @@ export function reach(node, W) {
  * stage no run carried (DEC-a-790), started or not - its why adds the branches on main. Pure.
  */
 export function derive(node, W) {
-  const { L, runs, branches } = reach(node, W), now = W.now;
+  const { L, runs, branches, landed, merges } = reach(node, W), now = W.now;
   const live = runs.filter(r => r.state === 'running'), queued = runs.filter(r => QUEUED.includes(r.state)), started = runs.filter(r => !QUEUED.includes(r.state));
   const last = started.reduce((m, r) => Math.max(m, runTs(r)), 0) || null;
   const sm = new Map();
   for (const r of [...started].sort((a, b) => runTs(a) - runTs(b))) {
     const key = r.data?.stage || '(run)', k = `${r.data?.lane || ''}/${key}`;
     const s = sm.get(k) || { key, lane: r.data?.lane ?? null, runs: 0 };
-    s.runs++; s.state = runWord(r); s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s); s.last = r; s.built ||= madeCommit(r);
+    s.runs++; s.state = runWord(r); s.run = r.id; s.ts = new Date(runTs(r)).toISOString(); sm.set(k, s);
   }
-  const ran = [...sm.values()], landed = new Map();
-  for (const s of ran) { const l = landedRun(s.last, s.built, branches, W); if (l) { s.state = 'done'; s.landed = l; landed.set(s.run, l); } delete s.last; delete s.built; }
+  const ran = [...sm.values()];
+  for (const s of ran) { const l = landed.get(s.run); if (l) { s.state = 'done'; s.landed = l; } }
   const word = r => (landed.has(r.id) ? 'done' : runWord(r));
   const planned = (node.stages || []).filter(n => !ran.some(s => firstWord(s.key) === firstWord(n))).map(key => ({ key, lane: null, runs: 0, state: 'planned' }));
   const stages = [...ran, ...planned];
@@ -240,9 +243,8 @@ export function derive(node, W) {
   const evidence = !!(row === 1 || live.length || queued.length || B.length || started.length || shaOk.length || qOpen.length || parked.length);
   const lastEvidence = Math.max(last || 0, ...B.map(b => b.ts || 0)) || null;
   const spans = started.map(spanOf).sort((a, b) => Date.parse(a.from) - Date.parse(b.from));
-  // META-CATCH S1: the stuck fold (runs / days / stopped in a row since the last merge; stuck.mjs); a past item never flags
-  // a landed stage is a merge of the episode (as a branch on main, DEC-a-808): its stopped run no longer counts in a row
-  const stuck = stuckOf(runs, [...mergesOf(runs, branches), ...[...landed.values()].map(l => l.ts)], W.stuck || stuckPolicy(), now, { past: PHASE[status] === 'past' });
+  // META-CATCH S1: the stuck fold (runs / days / stopped in a row since the last merge; stuck.mjs) over reach's merges; a past item never flags
+  const stuck = stuckOf(runs, merges, W.stuck || stuckPolicy(), now, { past: PHASE[status] === 'past' });
   return { row, status, phase: PHASE[status], why, evidence, live: live.map(r => r.id), queued: queued.map(r => r.id), stages, branches, spans, first: spans[0]?.from ?? null,
     progress: { done: stages.filter(s => s.state === 'done').length + B.filter(b => b.at_target).length, total: stages.length + B.length },
     last: last ? new Date(last).toISOString() : null, last_evidence: lastEvidence ? new Date(lastEvidence).toISOString() : null, stuck };
