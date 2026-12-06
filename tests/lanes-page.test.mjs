@@ -144,7 +144,7 @@ test('L1-L4 the priority chip on every lane with a run, the select only while li
   assert.match(art('queued'), /<select class="pl-prio" data-act="prio" data-project="k" data-run="RUN-9"/, 'L2 a queued run: the select');
   assert.match(art('plain'), /<span class="chip idle prio dflt"[^>]*>P2<\/span>/, 'L3 no priority: P2, the default');
   assert.doesNotMatch(art('never'), /class="chip idle prio/, 'no run: no priority');
-  assert.match(art('ended'), /<div class="lwho small"> <b class="aname" data-dwarf="brokk">Brokk<\/b> · <span class="mono">kestrel-implementer<\/span> · <span class="chip claude">claude opus-5-5 · medium<\/span><\/div>/, 'L4 dwarf · agent · executor + model, Claude shown');
+  assert.match(art('ended'), /<div class="lwho small"> <a class="aname" href="\?tab=dwarves&amp;dwarf=brokk" data-dwarf="brokk">Brokk<\/a> · <span class="mono">kestrel-implementer<\/span> · <span class="chip claude">claude opus-5-5 · medium<\/span><\/div>/, 'L4 dwarf · agent · executor + model, Claude shown');
   assert.match(art('plain'), /<div class="lwho small"> <span class="mute">check-in<\/span>/, 'no dwarf: the kind word');
   assert.doesNotMatch(art('never'), /class="lwho/, 'nobody ran it: no who line');
 });

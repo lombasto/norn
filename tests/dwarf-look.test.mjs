@@ -126,8 +126,8 @@ test('norn crew look: re-roll increments roll, pick sets one layer, back returns
 // dwarfOf), cells.mjs dwarfName draws it on a tile before the name; the browser loads it through files.mjs's NORN list
 test('dwarfName draws the stored look on a tile before the name, aria-hidden; no look, no icon - the name as before', () => {
   const look = rollLook('brakdun', 0), html = dwarfName({ id: 'brakdun', name: 'Brakdun <Stonebeard>', look });
-  assert.equal(html, ` <b class="aname" data-dwarf="brakdun"><span class="dwarf-tile" aria-hidden="true">${iconSvg(look)}</span>Brakdun &lt;Stonebeard&gt;</b>`);
-  assert.equal(dwarfName({ id: 'dori', name: 'Dori' }), ' <b class="aname" data-dwarf="dori">Dori</b>', 'another home\'s run: no look, no tile');
+  assert.equal(html, ` <a class="aname" href="?tab=dwarves&amp;dwarf=brakdun" data-dwarf="brakdun"><span class="dwarf-tile" aria-hidden="true">${iconSvg(look)}</span>Brakdun &lt;Stonebeard&gt;</a>`);
+  assert.equal(dwarfName({ id: 'dori', name: 'Dori' }), ' <a class="aname" href="?tab=dwarves&amp;dwarf=dori" data-dwarf="dori">Dori</a>', 'another home\'s run: no look, no tile');
   assert.equal(runWho({ id: 'brakdun', name: 'B', look }), dwarfName({ id: 'brakdun', name: 'B', look }), 'runWho draws it too');
   assert.equal(dwarfName(null), '');
 });
