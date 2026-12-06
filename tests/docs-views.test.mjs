@@ -164,11 +164,14 @@ test('Guarantors: a state cell per check, a PH- row\'s explain words, its watch 
   assert.match(row('PH-no-stash'), /would have stopped 3 in 30 days/);
   assert.match(row('PH-lost'), /data-k="state"><span class="chip [a-z]+">gone</);
   assert.match(row('H-push-main'), /data-k="state"><span class="chip [a-z]+">off</);
-  // the switch: a PH- row on <-> watch, a built-in one on <-> off; a gone one and a slop one have none here
+  // the switch: a PH- row on <-> watch, a built-in one on <-> off, a slop rule on <-> watch (slop-rules-ui S2: the same act, the route's slop branch); a gone one none
   assert.match(row('PH-no-stash'), /data-act="guarantor-switch" data-id="PH-no-stash" data-from="watch" data-to="on"/);
   assert.match(row('PH-own'), /data-act="guarantor-switch" data-id="PH-own" data-from="on" data-to="watch"/);
   assert.match(row('H-tests-browser'), /data-act="guarantor-switch" data-id="H-tests-browser" data-from="on" data-to="off"/);
-  assert.doesNotMatch(row('PH-lost'), /guarantor-switch/); assert.doesNotMatch(row('K2'), /guarantor-switch/);
+  assert.doesNotMatch(row('PH-lost'), /guarantor-switch/);
+  assert.match(row('K2'), /data-act="guarantor-switch" data-id="K2" data-from="on" data-to="watch"/);
+  const w = guarantorsPart({ rows: [], findings: [], rules: { advisories: [], cards: [], rules: [{ ...v.rules.rules.at(-1), register: { class: 'mechanical', guarantor: { kind: 'slop', ids: ['K2'] }, how: null, on: false, ids: [{ id: 'K2', on: false, gone: false, mode: 'watch' }] } }] } }).guarantors[0];
+  assert.deepEqual([w.state, w.to], ['watch', 'on'], 'a slop rule in watch (shadow) reads watch and switches on');
 });
 
 test('both parts under the `other` budget (100 kB) on a 300-rule fixture, with the full count', () => {
