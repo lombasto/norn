@@ -1,0 +1,74 @@
+// lanes-planned S1 (RM-a-96, notes/lanes-planned/PLAN.md 5.1 and section 6 S1): plannedRows, the planned work as rows - one per open
+// roadmap item with work left and no run queued or running, in horizon then roadmap order, each with its lanes' groups and why it has
+// not started. The items are in the shape roadmap.mjs derive gives (itemsOf(buildTree)), the lanes in lanesState's; nothing is read.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { plannedRows, nextStage } from '../engine/lib/planned.mjs';
+import { roadmapLeft } from '../engine/lib/lanestate.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const plan = key => ({ key, lane: null, runs: 0, state: 'planned' }), ran = (key, lane, state = 'done') => ({ key, lane, runs: 1, state, run: 'RUN-1' });
+const item = (id, o = {}) => ({ id, title: `title of ${id}`, parent: 'RM-T', horizon: null, rev: 7, status: 'planned', why: '', links: [], stages: [], live: [], queued: [], ...o });
+
+test('an open item with a planned stage and no run: one row, its next stage the first word of the first planned stage, with the count left', () => {
+  const rows = plannedRows([item('RM-1', { horizon: 'now', stages: [ran('S1', 'x'), plan('S2 wire the reader'), plan('S3b the page')], status: 'building' })]);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0], { item: 'RM-1', title: 'title of RM-1', parent: 'RM-T', horizon: 'now', rev: 7, status: 'building', stage: 'S2', left: 2, lanes: [], reason: 'no lane yet', startable: true, place: 1, next: true });
+  assert.deepEqual(nextStage({ stages: [plan('  PLAN  the plan ')] }), { key: 'PLAN', left: 1 });
+});
+
+test('an item with no stage, planned or an idea: one row, stage null; with no stage and another status: none', () => {
+  const rows = plannedRows([item('RM-1', { horizon: 'next' }), item('RM-2', { status: 'idea' }), item('RM-3', { status: 'built' }), item('RM-4', { status: 'building' })]);
+  assert.deepEqual(rows.map(r => [r.item, r.stage, r.left]), [['RM-1', null, 0], ['RM-2', null, 0]]);
+});
+
+test('an item with a queued or live run, or shipped or dropped: no row (a queued or running item is its lane\'s row)', () => {
+  const st = [plan('S2')];
+  const rows = plannedRows([item('RM-1', { status: 'queued', queued: ['RUN-2'], stages: st }), item('RM-2', { status: 'building', live: ['RUN-3'], stages: st }),
+    item('RM-3', { status: 'building', queued: ['RUN-4'], stages: [ran('S1', 'x'), ...st] }), item('RM-4', { status: 'shipped', stages: st }), item('RM-5', { status: 'dropped', stages: st }),
+    item('RM-6', { status: 'dropped' }), item('RM-7', { stages: st })]);
+  assert.deepEqual(rows.map(r => r.item), ['RM-7']);
+});
+
+test('status waiting: the reason names the open question or the parked lane, and the row is not startable; next is the first startable row', () => {
+  const rows = plannedRows([item('RM-1', { horizon: 'now', status: 'waiting', why: 'open Q-b-9', stages: [plan('S1')] }),
+    item('RM-2', { horizon: 'now', status: 'waiting', why: 'x parked: tests red', links: ['lane:x'], stages: [plan('S2')] }), item('RM-3', { horizon: 'now', stages: [plan('S1')] })],
+    { lanes: [{ lane: 'x', state: 'parked', group: 'parked' }] });
+  assert.deepEqual(rows.map(r => [r.item, r.reason, r.startable, r.next]), [['RM-1', 'waits: open Q-b-9', false, false], ['RM-2', 'waits: x parked: tests red', false, false], ['RM-3', 'no lane yet', true, true]]);
+  assert.deepEqual(plannedRows([item('RM-1', { status: 'waiting', why: 'open Q-1', stages: [plan('S1')] })]).map(r => r.next), [false], 'no startable row: none is next');
+});
+
+test('each lane link carries its lane\'s group, archived, or no record; the reason names a lane with a live record first, under this home\'s name', () => {
+  const lanes = [{ lane: 'x', state: 'idle', group: 'waiting' }, { lane: 'y', state: 'archived', group: 'archived' }, { lane: 'a/z', state: 'away', group: 'away' }];
+  const rows = plannedRows([item('RM-1', { links: ['lane:b/y', 'lane:x', 'doc:d', 'run:RUN-1'] }), item('RM-2', { links: ['lane:y', 'lane:gone'] }), item('RM-3', { links: ['lane:gone'] }),
+    item('RM-4', { links: ['lane:a/z'] })], { lanes, here: 'b' });
+  assert.deepEqual(rows.map(r => [r.lanes, r.reason]), [
+    [[{ lane: 'y', group: 'archived' }, { lane: 'x', group: 'waiting' }], 'lane x is idle'],
+    [[{ lane: 'y', group: 'archived' }, { lane: 'gone', group: 'no record' }], 'lane y is archived'],
+    [[{ lane: 'gone', group: 'no record' }], 'lane gone has no record'],
+    [[{ lane: 'a/z', group: 'away' }], 'lane a/z is away']]);
+});
+
+test('order: horizon now, next, none, later, then the input order; place from 1', () => {
+  const hz = ['later', null, 'next', 'now', 'next', 'soon', 'now', null];
+  const rows = plannedRows(hz.map((h, n) => item(`RM-${n}`, { horizon: h })));
+  assert.deepEqual(rows.map(r => [r.place, r.item, r.horizon]), [[1, 'RM-3', 'now'], [2, 'RM-6', 'now'], [3, 'RM-2', 'next'], [4, 'RM-4', 'next'], [5, 'RM-1', null], [6, 'RM-5', 'soon'], [7, 'RM-7', null], [8, 'RM-0', 'later']]);
+  assert.deepEqual(rows.map(r => r.next), [true, false, false, false, false, false, false, false]);
+  assert.deepEqual([plannedRows(null), plannedRows([])], [[], []]);
+});
+
+test('the module reads no file and no clock: it imports only the records\' lane name and asks no fs, process or Date', () => {
+  const src = fs.readFileSync(path.join(HERE, '..', 'engine', 'lib', 'planned.mjs'), 'utf8');
+  assert.deepEqual([...src.matchAll(/^import .* from '([^']+)';$/gm)].map(m => m[1]), ['./records.mjs']);
+  assert.match(src, /^import \{ laneNameIn \} from/m);
+  assert.doesNotMatch(src.replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, ''), /\bDate\b|performance\.|process\.|\bfs\b|readFile|statSync/);
+});
+
+test('roadmapLeft names the stage plannedRows names: one rule for the lane\'s "Awaiting queue assignment" and the Planned row', () => {
+  const items = [item('RM-1', { status: 'building', links: ['lane:x', 'lane:w'], stages: [ran('S1 the reader', 'x'), plan('S2a the board'), plan('S2b the page')] }), item('RM-2', { links: ['lane:v'] })];
+  assert.deepEqual(roadmapLeft(items, 'b'), { x: [{ item: 'RM-1', stage: 'S2a' }], w: [{ item: 'RM-1', stage: 'S2a' }], v: [{ item: 'RM-2', stage: null }] });
+  assert.deepEqual(plannedRows(items).map(r => [r.item, r.stage]), [['RM-1', 'S2a'], ['RM-2', null]]);
+});
