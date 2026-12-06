@@ -159,7 +159,7 @@ test('the page: the now line prints row.line, the run before under it only when 
   const plain = ROW('b', { group: 'waiting', state: 'held', run: 'RUN-3', reason: 'Queued: RUN-3 (stage S2), waits for a free slot' }, { line: 'Queued: RUN-3 (stage S2), waits for a free slot - Norn resumes it by itself' });
   const h = lanes({ lanes: [late, plain] }, ctx()), a = rowHtml(h, 'a'), b = rowHtml(h, 'b');
   // readable-text S4: the line's body is the inline renderer's (its marks: the S4 row below); its words and its title as written
-  const words = h => h.replace(/<[^>]+>/g, '').replace(/ /g, ' ');
+  const words = h => h.replace(/<[^>]+>/g, '').replace(/\u00a0/g, ' ');
   assert.match(a, /<div class="lnow small" title="Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it"><span class="prose pinline">[^]*?<\/span><\/div><div class="lfact small mute" data-fact="before">RUN-1 \(S1\): done, landed as PR #8<\/div>/);
   assert.match(words(a), /Running claude for 30 min - heartbeat late \(12 min\) - Norn watches it/);
   assert.match(a, /aria-label="Running, heartbeat late"/);
