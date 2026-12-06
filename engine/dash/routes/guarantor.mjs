@@ -1,5 +1,5 @@
 // Docs > Guarantors' switch (doc-findings-view H4b, H6; W9D10 moved it off server.mjs): POST /api/guarantor switches one hook
-// guarantor, installs or discards a proposed one, or applies the register draft - each a decision first, then the one file it names.
+// guarantor or slop rule (slop-rules-ui S2: Slop > Rules sends it too), installs or discards a proposed one, or applies the register draft - each a decision first, then the one file it names.
 // It waits in the serial queue as every POST that writes. The Settings save is cx.use('settings').saveSettings; the stored scan is asked
 // again through cx.use('context').ins, so the Guarantors view shows the new state on its next read.
 import fs from 'node:fs';
@@ -12,6 +12,8 @@ import { guarantorProposal, installGuarantor, dropProposal, registerDraftFile, a
 export default cx => {
   const { fail } = cx;
   const rescan = p => { const c = cx.use('context').ins.get(p.name); if (c) c.at = 0; };
+  // slop-rules-ui S2: a slop rule rides the same switch ({ id, from, to, was (the level shown), level, exclude, why }): rules.mjs routes it
+  // to check.mjs overridePlan, the decision is lane slop-rules with data.slop_rule (before and after: the whole overrides.json text)
   // H4b (PLAN-HOMES s.4 "The switch", DEC-b-228): one hook guarantor switched by the owner (this page's token; records.mjs refuses a
   // decision that switches one off from any other role). { id, from (the state the page showed: stale = 409), to, why }. The decision
   // first (the rule, from, to, the why), then ONE file: a PH- rule's own (its mode), or project.json through the Settings save (a
@@ -22,10 +24,11 @@ export default cx => {
     if (data.from === 'drafted' && id === 'register') return registerApply(p, data.to, why);
     if (!id || !['on', 'watch', 'off'].includes(data.to)) throw fail(400, 'id and to (on | watch | off) are required');
     if (!why) throw fail(400, `why is required: the decision that switches ${id} keeps your reason`);
-    let s; try { s = guarantorSwitch({ ...p, policy: cx.settingsState(p).proj.policy ?? {} }, id, data.to, { from: data.from }); } catch (e) { throw fail(e.stale ? 409 : 400, e.message); }
-    const d = await cx.rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'guarantors', question: `guarantor ${id}`, choice: `${s.from} -> ${s.to}`, why: why.slice(0, 600), guarantor: { id, from: s.from, to: s.to } } });
+    let s; try { s = guarantorSwitch({ ...p, policy: cx.settingsState(p).proj.policy ?? {} }, id, data.to, { from: data.from, was: data.was, level: data.level, exclude: data.exclude }); } catch (e) { throw fail(e.stale ? 409 : 400, e.message); }
+    const d = await cx.rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: s.slop ? { lane: 'slop-rules', question: `slop rule ${id}`, choice: s.choice, why: why.slice(0, 600), slop_rule: s.slop }
+      : { lane: 'guarantors', question: `guarantor ${id}`, choice: `${s.from} -> ${s.to}`, why: why.slice(0, 600), guarantor: { id, from: s.from, to: s.to } } });
     let written;
-    if (s.file) { await atomicA(s.file, s.text); written = [s.file.split(path.sep).join('/')]; }
+    if (s.file) { await fs.promises.mkdir(path.dirname(s.file), { recursive: true }); await atomicA(s.file, s.text); written = [s.file.split(path.sep).join('/')]; }
     else written = (await cx.use('settings').saveSettings(p, { [s.key]: s.value }, cx.settingsState(p).version)).written.map(x => x.split(path.sep).join('/'));
     rescan(p);
     return { ok: true, id, decision: d.id, state: s.to, written };

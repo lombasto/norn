@@ -128,9 +128,10 @@ const G_WHAT = { hook: 'the scope hook refuses the act and tells the run why', s
 const G_BINDS = { hook: "Norn's claude write runs", slop: "Norn's lanes (a hand-made PR where the repo runs norn slop check --ci)", test: 'everyone, after a push', ci: 'everyone, after a push' };
 /** H4b: a check's state from its register ids (rules.mjs guarantorOf): gone, watch (a PH- rule in mode watch: off, still recording), on, off */
 export const guarantorState = x => (x.gone ? 'gone' : x.mode === 'watch' ? 'watch' : x.on ? 'on' : 'off');
-// the switch a hook row offers (POST /api/guarantor): a PH- rule on <-> watch, a built-in one on <-> off; none for a gone one or a built-in
-// id with no switch of its own (o.fixed: the server's list from scope.mjs HOOK_RULES)
-const switchTo = (x, fixed) => (x.kind !== 'hook' || x.state === 'gone' || x.unexplained || fixed.includes(x.id) ? null : /^PH-/.test(x.id) ? (x.state === 'watch' ? 'on' : 'watch') : x.state === 'on' ? 'off' : 'on');
+// the switch a row offers (POST /api/guarantor): a PH- rule on <-> watch, a built-in hook on <-> off, a slop rule on <-> watch (slop-rules-ui
+// S2: shadow keeps it reporting; off and a level are Slop > Rules'); none for a gone one or a hook id with no switch of its own (o.fixed:
+// the server's list from scope.mjs HOOK_RULES)
+const switchTo = (x, fixed) => (!['hook', 'slop'].includes(x.kind) || x.state === 'gone' || x.unexplained || fixed.includes(x.id) ? null : x.kind === 'slop' ? (x.state === 'on' ? 'watch' : 'on') : /^PH-/.test(x.id) ? (x.state === 'watch' ? 'on' : 'watch') : x.state === 'on' ? 'off' : 'on');
 // one register id of a rule onto its check's row: on / gone if any id says so, a PH- id's mode, the rule among those it backs
 const backs = (x, i, rule) => { x.on ||= !!i.on; x.gone ||= !!i.gone; if (i.mode) x.mode = i.mode; x.n++; if (x.rules.length < BACKS_CAP) x.rules.push(rule); };
 /** GET /api/docs?part=guarantors: { guarantors: [{ kind, id, what, binds, on, gone, mode?, state (guarantorState), to (the switch: null =
