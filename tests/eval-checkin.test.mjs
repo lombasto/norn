@@ -8,6 +8,7 @@ import path from 'node:path';
 import { mkTmp } from './helpers/tmp.mjs';
 import { frozenContext, isActionCall, baselineActions, parseActions, scoreTick, tickContext, sampleTicks, evalPrompt,
   replayTick, findBudget, summarize, ANSWER_FORM } from '../engine/lib/eval/checkin.mjs';
+import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
 
 const J = o => JSON.stringify(o);
 const tu = (id, name, input) => J({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
@@ -240,11 +241,12 @@ test('CHECKIN.md 2 rules each pending dwarf lesson of the run: accept / promote 
 
 // readable-text S9 (notes/readable-text/PLAN.md 5, DEC-b-392): the writers get one rule, the same sentence in the check-in, the controller
 // and the headless worker prompt, so a long record text arrives as a lead and a list; read by every run, so all three cost <= 60 words
-test('the writers\' rule: CHECKIN.md, CONTROLLER.md and HEADLESS.txt carry one sentence for texts over 400 characters, <= 60 words in all', () => {
-  const flat = f => fs.readFileSync(new URL(`../engine/prompts/${f}`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
+// S9b (DEC-b-399): the worker's copy is HEADLESS_CORE, the line every harness hands its worker (HEADLESS.txt is read by no live worker)
+test('the writers\' rule: CHECKIN.md, CONTROLLER.md and HEADLESS_CORE carry one sentence for texts over 400 characters, <= 60 words in all', () => {
+  const flat = f => (f === 'HEADLESS_CORE' ? HEADLESS_CORE : fs.readFileSync(new URL(`../engine/prompts/${f}`, import.meta.url), 'utf8')).replace(/\s+/g, ' ');
   const words = s => s.split(' ').filter(Boolean).length;
   let all = 0;
-  for (const f of ['CHECKIN.md', 'CONTROLLER.md', 'HEADLESS.txt']) {
+  for (const f of ['CHECKIN.md', 'CONTROLLER.md', 'HEADLESS_CORE']) {
     const m = flat(f).match(/[^.:]*\b400 characters\b[^.]*\./g) || [];
     assert.equal(m.length, 1, `${f}: one sentence names the 400 characters`);
     assert.match(m[0], /lead sentence/, f);
