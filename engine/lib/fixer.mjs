@@ -385,6 +385,18 @@ export function slopBreaks(checks, ids, since) {
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 const isHard = row => !!row.hard || HARD_RE.test(String(row.text ?? '')) || HARD_RE.test(String(row.heading ?? ''));
+// the breaks part of the brief: null = not measured (no guarantor id leaves a record), which is not "none recorded"
+const breakLines = breaks => [`## Its breaks in the last 30 days (${breaks ? breaks.length : 'not measured'})${breaks?.length ? ': real cases, use them in the fixture' : ''}`,
+  ...(!breaks ? ['  - not measured: the row has no hook or slop guarantor yet, so no record speaks for it (none found is not none broken)'] : breaks.length ? breaks.slice(0, 12).map(breakLine) : ['  - none recorded'])];
+// a hook's fixture lines and a slop rule's differ: a slop rule has no command, no read-only form and no `say` (a kind of none gets both, labelled by the schema)
+const HOOK_FIXTURE = ['- hits in every wrapped form a run uses: `bash -c "<the command>"`, `cmd /c <the command>`, `env X=1 <the command>`, `git -C <dir> ...` for a git command, the same as a PowerShell call (tool_name PowerShell); each hit holds a needle.',
+  '- misses that are NEAR: the read-only form of the same command, and the word inside another command (e.g. `<program> log --grep <word>`), so the rule refuses only what the sentence forbids.',
+  '- say in `explain`, per subcommand or form, whether its read-only form hits and why (a read-only form that hits is the owner\'s call, not a surprise).',
+  '- `say` names the rule\'s home (file and heading) and what to do instead.'];
+const SLOP_FIXTURE = ['- a hit: a file whose text breaks the rule; a miss: the nearest text that does not.',
+  '- a pattern runs over the whole file text with flag g only: `^` is the file\'s start and `$` its end, never a line\'s. Norn checks every hit with a line put before its text, so a pattern that needs `^` fails its fixture; to start at a line, use `(?<=^|\\n)` (in the JSON string: `(?<=^|\\\\n)`).',
+  '- `files` and `exclude` do not apply to the fixture: a near miss is a near text, never a file the rule skips.',
+  '- `explain.why` names the rule\'s home (file and heading); a slop rule has no `say`.'];
 
 /** the generated brief of ONE guarantor proposal: row { id, source, text, class, heading?, hard? }, places [{ file, line }], breaks of 30 days
  *  [{ run, at, tool, target, watch?, found? }] (null: not measured, the row has no guarantor that leaves a record), floor (floor.mjs floorOf)
@@ -396,23 +408,13 @@ export function guarantorBrief({ project, row, places = [], breaks = null, root 
     `You are READ-ONLY: write no file, edit nothing, commit nothing. This run is held to the worker floor (${floorText(floor)}) whatever model launched it; it proposes ONE rule. Norn checks your answer by code before the owner sees it: a draft whose fixture fails is dropped, never shown.`, '',
     '## The rule', `- id: ${row.id}`, `  source: ${row.source}${row.heading ? ` (heading "${row.heading}")` : ''}`, `  class: ${row.class ?? 'unchecked'}${isHard(row) ? ' · a hard stop' : ''}`, `  quote: "${oneLine(row.text).slice(0, 400)}"`,
     places.length ? `  places: ${places.map(p => placeAt(root, p)).join(', ')}` : null, ...placesNow(root, places, read),
-    '', `## Its breaks in the last 30 days (${breaks ? breaks.length : 'not measured'})${breaks?.length ? ': real cases, use them in the fixture' : ''}`,
-    ...(!breaks ? ['  - not measured: the row has no hook or slop guarantor yet, so no record speaks for it (none found is not none broken)'] : breaks.length ? breaks.slice(0, 12).map(breakLine) : ['  - none recorded']),
+    '', ...breakLines(breaks),
     '', `## The kind: ${kind ? KIND_WORDS[kind] : 'none: the rule names no command, path or text a check can match'}`,
     kind ? `Norn picked it from the rule's text (what it names in backticks); propose this kind. If this kind cannot express the rule, answer "not checkable: <the kind that could>". If the rule is about what a program does at run time (opens a window, reads a real folder), answer "not checkable: <why>": that becomes a test brief, never a rule file.` : 'Answer "not checkable: <why>" unless the rule plainly names a command, a path or a text after all; then propose the kind that matches it.',
     '', '## The schema (in the words of the check that loads it)', ...(hook ? hookSchema(kind) : kind ? slopSchema() : [...hookSchema('command'), ...slopSchema()]),
     `- \`rule\`: "${row.id}" (this row). No \`mode\`: Install sets it (off = watch, or on).`,
     hook ? '- a payload is the hook\'s own input: { "tool_name": "Bash" | "PowerShell" | "Edit" | "Write" | "NotebookEdit", "tool_input": { "command": "..." } or { "file_path": "...", "content": "..." } }; relative paths are read from the worktree.' : null,
-    '', '## The fixture',
-    // a hook's lines and a slop rule's differ: a slop rule has no command, no read-only form and no `say` (a kind of none gets both, labelled by the schema above)
-    ...(hook || !kind ? ['- hits in every wrapped form a run uses: `bash -c "<the command>"`, `cmd /c <the command>`, `env X=1 <the command>`, `git -C <dir> ...` for a git command, the same as a PowerShell call (tool_name PowerShell); each hit holds a needle.',
-      '- misses that are NEAR: the read-only form of the same command, and the word inside another command (e.g. `<program> log --grep <word>`), so the rule refuses only what the sentence forbids.',
-      '- say in `explain`, per subcommand or form, whether its read-only form hits and why (a read-only form that hits is the owner\'s call, not a surprise).',
-      '- `say` names the rule\'s home (file and heading) and what to do instead.'] : []),
-    ...(!hook ? ['- a hit: a file whose text breaks the rule; a miss: the nearest text that does not.',
-      '- a pattern runs over the whole file text with flag g only: `^` is the file\'s start and `$` its end, never a line\'s. Norn checks every hit with a line put before its text, so a pattern that needs `^` fails its fixture; to start at a line, use `(?<=^|\\n)` (in the JSON string: `(?<=^|\\\\n)`).',
-      '- `files` and `exclude` do not apply to the fixture: a near miss is a near text, never a file the rule skips.',
-      '- `explain.why` names the rule\'s home (file and heading); a slop rule has no `say`.'] : []),
+    '', '## The fixture', ...(hook || !kind ? HOOK_FIXTURE : []), ...(!hook ? SLOP_FIXTURE : []),
     '- No home path, user name or email anywhere in the answer, and no URL.',
     '', '## Do not', '- write any file, or run the act the rule forbids "to see": this brief holds the rule\'s words, so a real try goes through the hook and is refused and recorded as a break.',
     '- widen past the rule\'s sentence; name a mode; propose a second rule.',
@@ -428,7 +430,7 @@ function slopFault(rule) {
 // a slop pattern rule's fixture, run as the check runs it (check.mjs patterns): every hit file finds, no miss file does. A hit's text goes
 // in after a line of its own, as forbidden text sits in a real file: patterns() runs over the whole text with flag g only, so a ^ pattern
 // that finds only the file's first line fails here instead of passing and then never firing (H6-CHECK B7)
-const HIT_LEAD = 'norn fixture: a line before the hit\n';
+const HIT_LEAD = 'the line before the hit text\n';
 function slopFixture(rule) {
   const finds = side => Object.entries(rule.fixture?.[side]?.head || {}).map(([f, t]) => [f, patterns({ title: rule.title, ...rule }, (side === 'hit' ? HIT_LEAD : '') + (Array.isArray(t) ? t.join('') : String(t)), f, {})]);
   const hit = finds('hit'), miss = finds('miss'), h = hit.find(([, x]) => !x.length), m = miss.find(([, x]) => x.length);
