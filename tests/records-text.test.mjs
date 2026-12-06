@@ -17,6 +17,8 @@ const rec = (id, kind, state, data, o = {}) => ({ id, kind, state, data, by: 'co
 // a list row as routes/records.mjs writes it: the title, the data keys the row reads, the weight's counts (a zero left out)
 const R = (o = {}) => ({ cited: 6, edits: 1, age_days: 19, stood_days: 19, ...o });
 const row0 = (id, kind, state, title, data = {}, o = {}) => ({ id, kind, state, by: 'controller', created: '2026-01-01T03:04Z', title, data, weight: R(), ...o });
+// the answer's counts as the route writes them over all rows (records-speed S1): a chip's passes every filter but its own, shown = a table's
+const C = (dir, dec, force, ended, lane = {}, shown = { directive: dir, decision: dec }) => ({ kind: { directive: dir, decision: dec }, group: { force, ended }, lane, shown });
 
 test('recordMarkdown: meta / quote / head + clause lines / list, as markdown for the prose renderer', () => {
   const m = recordMarkdown("Owner 01-02 ~03:04Z: 'yes' -> DIR-4 at 53a3f65; why: because; (1) DEC-5 (2) see docs/plan.md");
@@ -26,7 +28,7 @@ test('recordMarkdown: meta / quote / head + clause lines / list, as markdown for
 
 test('XSS: hostile directive text and decision fields render escaped in the Records tab and its drawer', () => {
   const bad = `Owner 01-02 (<img src=x onerror=alert(1)>): '<script>alert(2)</script>' -> <b>x</b>; (1) <i>y</i> (2) \`</code><svg>\``;
-  const d = { project: 'demo', directives: [row0('DIR-1', 'directive', 'active', bad, { via: '<em>chat</em>' })], decisions: [row0('DEC-1', 'decision', 'in-force', bad, { lane: '<s>l</s>' }, { by: 'controller<u>' })] };
+  const d = { project: 'demo', directives: [row0('DIR-1', 'directive', 'active', bad, { via: '<em>chat</em>' })], decisions: [row0('DEC-1', 'decision', 'in-force', bad, { lane: '<s>l</s>' }, { by: 'controller<u>' })], size: 40, counts: C(1, 1, 2, 0, { '<s>l</s>': 1 }) };
   const full = rec('DEC-1', 'decision', 'in-force', { question: bad, choice: bad, why: bad, lane: '<s>l</s>', source: '<a>' }, { by: 'controller<u>' });
   const html = renderTab('records', d, { project: 'demo', now: NOW }) + renderRecord(full, d, { now: NOW });
   assert.ok(!/<(?:img|script|svg|u|s|i)[ >]|<em>chat/i.test(html), html);   // prose itself writes <em> / <strong>
@@ -35,7 +37,7 @@ test('XSS: hostile directive text and decision fields render escaped in the Reco
 
 test('Records: one chip row Directives / Decisions, state / age / lane filters, the title through the prose renderer, a weight per row', () => {
   const d = { project: 'demo', directives: [row0('DIR-7', 'directive', 'active', 'Owner 01-02 ~03:04Z: clause 0 with words; clause 1 per DIR-8', { via: 'chat' }), row0('DIR-8', 'directive', 'done', 'short one', { via: 'chat' }, { weight: R({ age_days: 2, stood_days: 1 }) })],
-    decisions: [row0('DEC-9', 'decision', 'in-force', 'Q text; with arrow (1) a (2) b', { lane: 'alpha' }, { weight: R({ conflicts: 1, violations: 1 }) })] };
+    decisions: [row0('DEC-9', 'decision', 'in-force', 'Q text; with arrow (1) a (2) b', { lane: 'alpha' }, { weight: R({ conflicts: 1, violations: 1 }) })], size: 40, counts: C(2, 1, 2, 1, { alpha: 1 }) };
   const html = renderTab('records', d, { project: 'demo', now: NOW });
   const row = id => html.match(new RegExp(`<tr id="rec-${id}"[\\s\\S]*?</tr>`))[0];
   assert.match(html, /class="fchips" role="group" aria-label="Show"><button class="hf" data-act="rec-kind" data-show="directive" aria-pressed="true">Directives <b>2<\/b><\/button><button class="hf" data-act="rec-kind" data-show="decision" aria-pressed="true">Decisions <b>1<\/b>/);
@@ -47,12 +49,20 @@ test('Records: one chip row Directives / Decisions, state / age / lane filters, 
   assert.match(row('DEC-9'), /1 conflict/); assert.match(row('DEC-9'), /1 violation recorded/);
   assert.match(row('DEC-9'), /<ol class="ppts"><li>\(1\) a<\/li><li>\(2\) b<\/li><\/ol>/); assert.match(row('DEC-9'), /lane alpha/); assert.doesNotMatch(row('DIR-8'), /conflict|violation|supersedes/, 'a zero count is no bit');
   assert.doesNotMatch(html, /\d+ decisions · \d+ directives/, 'no counter row: the counts live on the chips');
-  // the filters
+  assert.doesNotMatch(html, /data-act="sub-more"/, 'every row of the view is loaded: no Show older');
+  // the view (records-speed S1: the server filters the rows, records-speed.test.mjs / dash-records-rows.test.mjs): the page presses its chips,
+  // drops a table whose kind is off and offers the next page while the view holds more rows than are loaded
   const only = v => renderTab('records', d, { project: 'demo', now: NOW, recView: { ...recView, ...v } });
-  assert.doesNotMatch(only({ kinds: new Set(['decision']) }), /id="rec-DIR-7"/, 'Directives off hides them');
-  const forced = only({ states: new Set(['force']) }); assert.match(forced, /id="rec-DIR-7"/); assert.doesNotMatch(forced, /id="rec-DIR-8"/);
-  const young = only({ age: '7' }); assert.match(young, /id="rec-DIR-8"/); assert.doesNotMatch(young, /id="rec-DIR-7"/);
-  const lane = only({ lane: 'alpha' }); assert.match(lane, /id="rec-DEC-9"/); assert.doesNotMatch(lane, /id="rec-DIR-7"/);
+  const decs = only({ kinds: new Set(['decision']) });
+  assert.match(decs, /data-show="directive" aria-pressed="false">Directives <b>2<\/b>/); assert.match(decs, /data-show="decision" aria-pressed="true">/);
+  assert.doesNotMatch(decs, /id="rec-directives"|id="rec-DIR-7"/, 'Directives off: no Directives table'); assert.match(decs, /id="rec-decisions"/);
+  assert.match(only({ kinds: new Set() }), /Pick Directives or Decisions above\./, 'both kinds off: no table, a hint');
+  const forced = only({ states: new Set(['force']) }); assert.match(forced, /data-show="force" aria-pressed="true"/); assert.match(forced, /data-show="ended" aria-pressed="false">Ended <b>1<\/b>/);
+  const young = only({ age: '7' }); assert.match(young, /data-act="rec-age" data-show="7" aria-pressed="true"/); assert.match(young, /data-act="rec-age" data-show="" aria-pressed="false"/);
+  const lane = only({ lane: 'alpha' }); assert.match(lane, /lane: <b>alpha<\/b>/); assert.match(lane, /data-act="rec-lane" data-show="alpha" aria-pressed="true">alpha <b>1<\/b>/);
+  const older = renderTab('records', { ...d, counts: C(45, 1, 45, 1, { alpha: 1 }) }, { project: 'demo', now: NOW });
+  assert.match(older, /<h3>Directives <b>45<\/b><\/h3>/, 'a table counts the view, not the loaded rows'); assert.match(older, /data-act="sub-more">Show older \(40 more of 43\)/, 'one page (size) more');
+  assert.equal(older.match(/data-act="sub-more"/g).length, 1, 'only the table with more rows than loaded');
 });
 
 test('the record drawer: the numbers, who cites it (links where each lives), the conflicts, violations as recorded, history', () => {
