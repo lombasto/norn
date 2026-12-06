@@ -8,10 +8,10 @@ import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { billingOf, spendBreakdown } from '../../lib/billing.mjs';
 import { snap, key as snapKey, readdirA } from '../../lib/fsnap.mjs';
-import { costRollup, primeUsage, accountUsage, weekStart, parseReset } from '../../lib/cost.mjs';
+import { primeUsage, accountUsage, weekStart, parseReset } from '../../lib/cost.mjs';
 import { classCost } from '../../lib/classcost.mjs';
 import { advise, decidedKeys, writeAdviceCache, loadAdviceDataAsync } from '../../lib/advice.mjs';
-import { usageWeek } from '../../lib/usageweek.mjs';
+import { usagePool } from '../../lib/usageweek.mjs';
 import { replayReportFile } from '../../lib/eval/report.mjs';
 
 export default cx => {
@@ -41,9 +41,9 @@ export default cx => {
     if (!c.at || now - c.at < (now - c.want > 60000 ? 60000 : same ? (o.spendMs ?? 15000) : (o.spendStaleMs ?? 5000))) continue;
     await spendStep(c).catch(() => { /* the last figures stand (a log torn mid-append): asked again at its next turn, and the refresher's other steps still run */ }); } }
   const spendOf = p => spendCached('lanes|' + p.state, () => spendBreakdown(path.dirname(p.state), { projectsDir, projects: [path.basename(p.state)] })[0] ?? { project: p.name, chats: { today: 0, week: 0 }, lanes: [] });
-  // cost per lane (META-OPS-R1 #7): the roll-up of engine/lib/cost.mjs, cached one UI tick; ended runs memoized (never re-read),
-  // running transcripts / rollouts tailed from their last byte offset; the fold is the cached one (re-read on a records change)
-  const costTail = new Map(), costMemo = new Map(), costViews = new Map(), weekMemo = new Map(), USAGE_TICK_MS = 15000;
+  // the class table of adviceOf (POST /api/advice): ended runs memoized (never re-read), running transcripts / rollouts tailed from their
+  // last byte offset. GET /api/usage sums in the usage worker (usagePool, below), kept one UI tick
+  const costTail = new Map(), costMemo = new Map(), USAGE_TICK_MS = 15000;
   // account usage: the Claude transcripts root scanned by a background worker (account-refresh.mjs) into a
   // state-dir cache file and hands back its window entries; a view only sums those (never scans or parses the cache inline) and
   // starts a refresh when they are older than ACCOUNT_REFRESH_MS. The first scan reads the whole root (minutes); later ones
@@ -98,36 +98,67 @@ export default cx => {
     return adviceFor(p, classesFor(p, now, Number.isFinite(resetMs) ? weekStart(resetMs, now) : null), now);
   }
   let adviceData = null;   // the shipped advice table (presets/advice/models.json): read once, on fs.promises
-  async function usageView(ps, url) {
-    const days = Math.min(30, Math.max(1, Math.round(Number(url.searchParams.get('days')) || 7)));
-    const key = ps.map(p => p.name).join(',') + '|' + days, hit = costViews.get(key);
-    if (hit && Date.now() - hit.at < USAGE_TICK_MS) return { ...hit.v, cached: true };
-    // the headline window is the current weekly window: the budget's one reset key (local/budget.json reset) -> now (META-OPS-R2)
-    const t0 = process.hrtime.bigint(), B = policyOf(ps[0]), perPct = B.usd_per_pct ?? null, resetAt = parseReset(B.reset);
-    const now = Date.now(), resetMs = Date.parse(resetAt ?? ''), since = Number.isFinite(resetMs) ? weekStart(resetMs, now) : null;
-    const account = since === null || !acct.data ? null : accountUsage('claude', { ...acct.data, since, now });   // provider of the runs headline: Claude
-    accountKick();
-    await primeCost(ps);
-    const parts = ps.map(p => costRollup(runsOf(stCached(p)), { project: p.name, now, days, resetAt, usdPerPct: perPct, projectsDir, codexDir, cache: costTail, memo: costMemo, account }));
-    // META-GUARD R1 item 2: where the week's tokens went (outcomes, merged = the cached deliverables rows, top 5 spenders)
-    ps.forEach((p, i) => { try {
-      const dl = dlvFacts(p);
-      parts[i].week = usageWeek([{ project: p.name, items: runsOf(stCached(p)), dlvs: dl }], { now, week: !!resetAt, resetAt, usdPerPct: perPct, projectsDir, codexDir, cache: costTail, memo: costMemo, smemo: weekMemo });
-    } catch (e) { parts[i].week = { error: String(e.message).slice(0, 200) }; } });
-    // META-TEND P2: what each kind of work costs - per completed stage by class x executor x model x effort, same window; the Fable count
-    ps.forEach((p, i) => { try { parts[i].classes = classesFor(p, now, since); } catch (e) { parts[i].classes = { error: String(e.message).slice(0, 200) }; } });
-    // META-TEND P4: the advice cards over that table (the Inbox shows the same cards) + the replay test report, when one was written
-    // (dash-speed S6: the advice table and the report on fs.promises)
+  // usage-speed S1 (RM-b-82): the roll-ups (costRollup, usageWeek, classCost) run in the usage worker (usageweek.mjs usagePool), which
+  // keeps the transcript tails and the ended runs' measures, so a request reads no transcript and no log: it was 10-17 s and every
+  // window transcript read sync on the first ask after a start. One project's figures are kept per window (project|days) with the fold
+  // they were summed from: an append folds a new object, and a fold that is not the kept one is waited for (a new run is never answered
+  // stale); the same fold past one tick (the live runs' tokens grow) is answered and summed again behind it. The refresher asks each
+  // project's 7-day window at boot (refresh), so the first page ask finds it kept and the worker warm.
+  const pool = usagePool(), kept = new Map(), asked = new Set(), DEF_DAYS = 7;   // project|days -> { fold, sig, dl, at, v, run (the ask in flight) }
+  const err = e => ({ error: String(e.message).slice(0, 200) }), pick = (x, ks) => Object.fromEntries(ks.filter(k => k in x).map(k => [k, x[k]]));
+  // only what pages/spend.mjs shows (each field checked against it, state/norn/notes/usage-speed/NOTES.md lists the kept ones): the cost
+  // rows summed over stage (the page groups them by lane, agent CLI and day), the week's lane / stage rows, its top 5 and its counts
+  // line; the cross table, the key rows, the model and $ per row were 60 % of the answer and shown nowhere
+  const ROW = ['runs', 'running', 'tokens', 'cache_read', 'cache_create', 'input', 'output', 'pct'];
+  function costRows(rows) { const m = new Map();
+    for (const r of rows) { const k = [r.day, r.lane, r.executor, r.family].join('|'), g = m.get(k);
+      if (!g) m.set(k, { ...pick(r, ['day', 'lane', 'executor', 'family']), ...pick(r, ROW) }); else for (const f of ROW) g[f] = g[f] === null && r[f] === null ? null : (g[f] ?? 0) + (r[f] ?? 0); }
+    return [...m.values()]; }
+  const weekOf = w => (w.error ? w : { window: w.window, totals: pick(w.totals, ['runs', 'pct', 'merged']), counts: { text: w.counts.text },
+    rows: w.rows.map(r => ({ ...pick(r, ['lane', 'stage', 'runs', 'running', 'pct', 'merged']), tokens: pick(r.tokens, ['input', 'cache_create', 'cache_read', 'output']),
+      outcomes: pick(r.outcomes, ['done', 'stopped', 'handoff']), per_merged: r.per_merged && pick(r.per_merged, ['cache_read', 'output', 'pct']) })),
+    top: w.top.map(t => pick(t, ['id', 'lane', 'stage', 'state', 'outcome', 'pct', 'cache_read', 'why'])) });
+  const ENDED = ['done', 'stages', 'stop_rate', 'merged_rate', 'cost_per_done', 'label', 'src'];
+  const classesOf = c => (c.error ? c : { open: c.open, inferred_runs: c.inferred_runs, fable: pick(c.fable, ['count', 'runs']),
+    byClass: c.byClass.map(r => pick(r, [...ENDED, 'class', 'runs_per_done'])), byClassModel: c.byClassModel.map(r => pick(r, [...ENDED, 'model'])),
+    rows: c.rows.map(r => ({ ...pick(r, ['label', 'src', 'executor', 'model', 'effort', 'stages', 'runs', 'done_rate', 'stop_rate', 'merged_rate', 'cost_per_done', 'basis']),
+      cache_read: pick(r.cache_read, ['median', 'p90']), output: pick(r.output, ['median']) })) });
+  // one project's figures from the worker, then its advice cards over the class table (the advice cache file written as before)
+  async function figures(p, days, fold) {
+    await Promise.all([readA(p.file), o.budgetFile ? readA(o.budgetFile, '{}') : null]);   // the settings policyOf reads: a refresher's snapshot is not primed
     adviceData ??= await loadAdviceDataAsync();
-    const replays = await Promise.all(ps.map(p => readA(replayReportFile(p.state), null)));
-    ps.forEach((p, i) => {
-      try { parts[i].advice = parts[i].classes.error ? { error: parts[i].classes.error } : adviceFor(p, parts[i].classes, now); } catch (e) { parts[i].advice = { error: String(e.message).slice(0, 200) }; }
-      try { parts[i].replay = replays[i] === null ? null : JSON.parse(replays[i]); } catch { parts[i].replay = null; /* a report that is not JSON (half written, or hand-edited): the page shows no replay line until the next one */ }
-    });
-    if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = await spendOf(p); } catch (e) { parts[i].spend = { error: String(e.message).slice(0, 200) }; } }));   // gap #9
-    const v = { parts, ms: Number(process.hrtime.bigint() - t0) / 1e6, account_refresh: { running: !!acct.running, started: acct.started, last: acct.last, cache: accountCacheFile } };
-    costViews.set(key, { at: Date.now(), v });
-    return { ...v, cached: false };
+    const B = policyOf(p), resetAt = parseReset(B.reset), now = Date.now(), resetMs = Date.parse(resetAt ?? ''), since = Number.isFinite(resetMs) ? weekStart(resetMs, now) : null;
+    const account = since === null || !acct.data ? null : accountUsage('claude', { ...acct.data, since, now });   // provider of the runs headline: Claude
+    const r = await pool.ask({ project: p.name, state: p.state, items: runsOf(fold), dlvs: dlvFacts(p), policy: pick(B.policy, ['executors', 'critical_lanes']) },
+      { now, days, resetAt, usdPerPct: B.usd_per_pct ?? null, since, account, projectsDir, codexDir });
+    let advice; try { advice = r.classes.error ? { error: r.classes.error } : adviceFor(p, r.classes, now); } catch (e) { advice = err(e); }
+    const { now: _n, rows, week, classes, ...rest } = r;
+    return { ...rest, now: new Date(now).toISOString(), rows: costRows(rows), week: weekOf(week), classes: classesOf(classes), advice };
+  }
+  // the deliverables rows the merged counts came from (null: not read yet) and the account entries: a change of either, or a tick, is summed
+  // again behind the kept answer (the fold alone decides a wait)
+  const dlOf = p => { const d = cx.use('lanes').deliverablesOf(p); return d.pending ? null : d.rows; };
+  /** one project's kept figures: { v, cached } - waits only for a fold it has not summed */
+  async function usagePart(p, days) {
+    const k = p.name + '|' + days, fold = stCached(p), c = kept.get(k);
+    if (c?.fold === fold && c.v) {
+      if (!c.run && (c.sig !== (acct.sig ?? '-') || c.dl !== dlOf(p) || Date.now() - c.at >= USAGE_TICK_MS)) usageAsk(k, p, days, fold, c.v).catch(() => { /* the kept figures stand: asked again at the next view */ });
+      return { v: c.v, cached: true };
+    }
+    return { v: await (c?.fold === fold && c.run ? c.run : usageAsk(k, p, days, fold, null)), cached: false };
+  }
+  function usageAsk(k, p, days, fold, v) {
+    const c = { fold, sig: acct.sig ?? '-', dl: dlOf(p), at: 0, v, run: null };
+    c.run = figures(p, days, fold).then(x => { Object.assign(c, { v: x, at: Date.now(), run: null }); return x; }, e => { if (kept.get(k) === c) kept.delete(k); throw e; });
+    kept.set(k, c); return c.run;
+  }
+  async function usageView(ps, url) {
+    const t0 = process.hrtime.bigint(), days = Math.min(30, Math.max(1, Math.round(Number(url.searchParams.get('days')) || DEF_DAYS)));
+    accountKick(); const refresh = { running: !!acct.running, last: acct.last };   // as the ask found it: a refresh that lands while the figures are summed shows at the next
+    const got = await Promise.all(ps.map(p => usagePart(p, days))), replays = await Promise.all(ps.map(p => readA(replayReportFile(p.state), null)));
+    const parts = got.map(({ v }, i) => { let replay = null; try { replay = replays[i] === null ? null : JSON.parse(replays[i]); } catch { /* a report that is not JSON (half written, or hand-edited): the page shows no replay line until the next one */ } return { ...v, replay }; });
+    if (apiOn(ps)) await Promise.all(ps.map(async (p, i) => { try { parts[i].spend = pick(await spendOf(p), ['project', 'chats', 'lanes']); parts[i].spend.lanes = parts[i].spend.lanes.map(g => pick(g, ['lane', 'today', 'week', 'live'])); } catch (e) { parts[i].spend = err(e); } }));   // gap #9
+    return { parts, ms: Number(process.hrtime.bigint() - t0) / 1e6, cached: got.every(x => x.cached), account_refresh: refresh };
   }
   return {
     routes: {
@@ -140,12 +171,16 @@ export default cx => {
         const r = await rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'advice', question: `${c.title} (${c.check})`, advice: c.key,
           choice: data.verdict === 'apply' ? `applied: ${Object.entries(c.change).map(([k, v]) => `${k} = ${v}`).join(', ')}` : 'kept the setting as it is',
           why: `${c.text} Source: ${c.source?.ref ?? '-'} read ${c.source?.read ?? '-'}. ${c.trial}.` } });
-        adviceMemo.delete(p.name); costViews.clear();
+        adviceMemo.delete(p.name); kept.clear();
         return { ...r, settings: saved };
       },
     },
     sig: () => acct.sig ?? '-',   // the account entries' content hash: a landed refresh that changed them is the stream's `derived` event
-    close: () => acct.worker?.terminate().catch(() => {}),   // its state-dir cache file: a caller that removes the state after close never races it
+    // usage-speed S1: the boot's ask, once per project, and the API-billing spend its page shows (a key's first ask waits for its sum)
+    refresh: p => { if (asked.has(p.name)) return; asked.add(p.name); cx.pollStore(p).then(() => stAsync(p)).then(() => usagePart(p, DEF_DAYS)).then(() => apiOn([p]) && spendOf(p)).catch(() => { /* the page's first ask sums it again */ }); },   // the fold of the polled store, read as a
+    // request reads it (stAsync: into the refresher's snapshot; loadState there read home.json and the logs sync, inside a page's GET), and
+    // after the figures: the settings apiOn reads are primed
+    close: () => Promise.all([acct.worker?.terminate().catch(() => {}), pool.close()]),   // its state-dir cache file: a caller that removes the state after close never races it
     share: { apiOn, spendOf, spendCached, refreshSpend, accountRefresh, accountKick, adviceOf, classesFor, primeCost },
   };
 };
