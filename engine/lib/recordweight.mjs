@@ -20,6 +20,9 @@ function tokens(cache, i) {
   if (!c || c.k !== k) { c = { k, ids: idsIn(textOf(i)) }; cache.set(i.id, c); }
   return c;
 }
+// an active directive's tokens for dupPairs, kept beside its ids; keep() drops the records no longer in the fold
+const dupTokens = cache => i => { const c = tokens(cache, i); return (c.dup ??= tokensOf(i.data.text)); };
+const keep = (cache, all) => { const live = new Set(all.map(i => i.id)); for (const id of cache.keys()) if (!live.has(id)) cache.delete(id); };
 
 /**
  * recordWeights(items, { ledger: [line], notes: [{ run, lane, path, text }], refusals: [{ run, rule, why, at, tool, target, watch? }], now, cache })
@@ -29,8 +32,8 @@ function tokens(cache, i) {
  * age_days, stood_days, violations: [{ source, run?, why, at? }] } }
  */
 export function recordWeights(items, { ledger = [], notes = [], refusals = [], now = Date.now(), cache = new Map() } = {}) {
-  const all = Object.values(items || {}), out = {}, live = new Set(all.map(i => i.id));
-  for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
+  const all = Object.values(items || {}), out = {};
+  keep(cache, all);
   const targets = all.filter(i => i.kind === 'directive' || i.kind === 'decision');
   for (const t of targets) out[t.id] = { cited: { records: 0, runs: 0, notes: 0, ledger: 0, total: 0 }, by: { runs: new Set(), lanes: new Set(), records: new Set(), notes: new Set() },
     edits: (t.history || []).filter(h => h.ev !== 'create').length, supersedes: [], superseded_by: t.superseded_by ?? null, conflicts: [], violations: [],
@@ -49,7 +52,7 @@ export function recordWeights(items, { ledger = [], notes = [], refusals = [], n
   for (const n of notes) for (const id of idsIn(n.text)) hit(id, w => { w.cited.notes++; w.by.notes.add(n.path); if (n.run) w.by.runs.add(n.run); if (n.lane) w.by.lanes.add(n.lane); });
   for (const l of ledger) for (const id of idsIn(l)) hit(id, w => { w.cited.ledger++; });
   for (const r of refusals) for (const id of idsIn(r.why)) hit(id, w => { w.violations.push({ source: 'scope hook', run: r.run ?? null, rule: r.rule ?? null, why: r.why, at: r.at ?? null, ...(r.watch ? { watch: true } : {}) }); if (r.run) w.by.runs.add(r.run); });
-  for (const p of dupPairs(items, i => { const c = tokens(cache, i); return (c.dup ??= tokensOf(i.data.text)); })) { hit(p.older, w => w.conflicts.push({ id: p.newer, why: `possible duplicate: ${p.why}` })); hit(p.newer, w => w.conflicts.push({ id: p.older, why: `possible duplicate: ${p.why}` })); }
+  for (const p of dupPairs(items, dupTokens(cache))) { hit(p.older, w => w.conflicts.push({ id: p.newer, why: `possible duplicate: ${p.why}` })); hit(p.newer, w => w.conflicts.push({ id: p.older, why: `possible duplicate: ${p.why}` })); }
   for (const t of targets) for (const h of (t.history || []).filter(x => x.ev === 'overrule')) out[t.id].conflicts.push({ id: h.by ?? 'owner', why: `overruled${h.data?.why ? `: ${h.data.why}` : ''}` });
   for (const w of Object.values(out)) {
     w.cited.total = w.cited.records + w.cited.runs + w.cited.notes + w.cited.ledger;
