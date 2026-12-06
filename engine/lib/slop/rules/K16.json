@@ -19,7 +19,7 @@
     {"re":"\\bfall(?:s|ing)?[- ]?back\\s+to\\s+(?:the\\s+|an?\\s+|its\\s+)?(?:old|stored|legacy|previous|deprecated|former|pre-\\w+)\\b","flags":"i","msg":"a fallback to an old form"},
     {"re":"\\b(?:kept|keep|keeps)\\s+(?:alive\\s+)?for\\s+(?:old|legacy|existing)\\s+\\w+|\\bfor\\s+(?:old|legacy)\\s+(?:links|urls|bookmarks|callers|clients|configs|scripts)\\b","flags":"i","msg":"an old form kept for old users"},
     {"re":"\\b(?:its|the|an?|their)\\s+(?:old|former)\\s+(?:name|id|tab|flag|key|command|url|link|alias)s?\\b|\\bold name:|\\bpre-rename\\b","flags":"i","msg":"an old name still honoured"},
-    {"re":"\\b(?:keeps?|kept)\\s+(?:on\\s+)?(?:resolving|working)\\b|\\bstill\\s+(?:accepted|parsed|honou?red|resolves|resolved)\\b","flags":"i","msg":"an old form that still works"},
+    {"re":"\\b(?:keeps?|kept)\\s+(?:on\\s+)?resolving\\b|\\bstill\\s+(?:accepted|parsed|honou?red|resolves|resolved)\\b","flags":"i","msg":"an old form that still works"},
     {"re":"\\bcompat(?:ibility)?\\s+(?:paths?|shims?|layers?|aliases|maps?|redirects?)\\b|\\bcompat\\.json\\b","flags":"i","msg":"a compatibility layer"},
     {"re":"\\bdeprecated\\b","flags":"i","msg":"a deprecated form still accepted"}
   ],
@@ -32,7 +32,7 @@
     "miss": {
       "base": {"src/nav.mjs":"export const TABS = [['runs', 'Runs']];\n"},
       "head": {
-        "src/nav.mjs": "export const TABS = [['runs', 'Runs'], ['checkins', 'Check-ins per day'], ['types', 'Per type']];\n// no model named: fall back to the default model\nexport const model = m => m ?? 'opus';\nexport const fallback = x => x || 'none';\nconst oldest = a => a[0];\nexport const first = a => oldest(a);\n",
+        "src/nav.mjs": "export const TABS = [['runs', 'Runs'], ['checkins', 'Check-ins per day'], ['types', 'Per type']];\n// no model named: fall back to the default model\nexport const model = m => m ?? 'opus';\nexport const fallback = x => x || 'none';\nconst oldest = a => a[0];\nexport const first = a => oldest(a);\nexport const MAIL = 'Keep working - this mail is the rule, not a stop';\n",
         "tests/nav.test.mjs": "// the old name still resolves: a test fixture line, never scanned\n"
       }
     }
