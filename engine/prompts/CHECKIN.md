@@ -168,6 +168,8 @@ Controller hand-off: start no new step past ~270k; hand off at ~300k; never past
   or directive hold; cite it), or park the lane with a why. Never leave one unruled.
 - For each, this pass: write the stage's brief from the item's note and stage line (sec. 3: Ready lines, stop rule, time budget),
   and launch it with `--item RM-n` - started when a slot is free, else `--queue` (it waits its turn; queued work is never lost).
+  The launcher holds the order: an item's first run past place 3 of `META road next` is refused without `--why W` (the directive or
+  reason that puts it first), and the why is kept on its link.
   A directive that names no item gets one first (sec. 2e).
 - Before any launch: `META collide plan` first (sec. 3, its first line).
 - Ledger: `dispatched: <lane/stage> -> <executor>` or `queued: <lane/stage> (<why>)` for each; "none" only when both lists are empty.
