@@ -24,7 +24,7 @@ const free = fn => Object.assign(fn, { free: true });   // the core runs it outs
 
 export default cx => {
   const { o, fail, one, st, runsOf, rec, viewsA, policyOf, pauseOfP, hoOf, tail, iso, machine, platform, projectOf, cliEnv, STREAM_MAX } = cx;
-  let checkinStarting = false;   // a check-in tap or replyNow (inbox) started one: no second for 5 s (its tick.lock comes later)
+  let checkinStarting = false;   // a check-in tap or replyNow (inbox) started one: no second for 5 s (the tick.lock shows only once the tick runs)
   // ---------- the controller chat: one thread per project (engine/lib/chat.mjs); the process is started by the first message and
   // stopped when idle. Harness, model, effort, idle minutes, raw shell and the hand-off thresholds (policy.context.controller) are
   // the Settings rows, read LIVE by the chat (chatConfig): a Settings save needs no dashboard restart.
@@ -99,7 +99,7 @@ export default cx => {
     const events = homeEvents({ thread: lines, runs, dwarf: dwarfOf, items: Object.values(s.items), ledger: p.ledger ? (await tail(p.ledger, 400)).map(parseLedgerLine) : [], needs });
     const m = policyOf(p), usageLine = [...lines].reverse().find(l => l.kind === 'usage' && (!seg || l.seg === seg.n));
     // C5: model / effort / raw shell as the NEXT start will use them (Settings, live); the context meter amber past no_new_step_k; the cost line
-    const live = (() => { try { return chatConfig(p); } catch { return null; } })(), cc = m.policy?.context?.controller ?? {}, day = new Date(); day.setHours(0, 0, 0, 0);
+    const live = (() => { try { return chatConfig(p); } catch { return null; /* a bad Settings value: the status shows the segment's and the budget's model */ } })(), cc = m.policy?.context?.controller ?? {}, day = new Date(); day.setHours(0, 0, 0, 0);
     // META-CHAT-CONTROLS R1: the chat's pick (picker, /model, /effort) over the Settings rows; both shown; the session's own commands for the "/" menu
     const pick = chatPick(lines), dm = live?.model ?? seg?.model ?? m.checkin_model ?? null, de = live?.effort ?? seg?.effort ?? m.checkin_effort ?? null;
     const status = { ...chatStatus(p), executor: live?.executor ?? seg?.executor ?? m.chat_executor ?? 'claude', model: pick?.model ?? dm,
@@ -160,7 +160,7 @@ export default cx => {
 event: line
 data: ${JSON.stringify(l)}
 
-`); } catch { /* gone */ } };
+`); } catch { /* the page went away: its close handler unsubscribes, nothing more is written */ } };
     t.items.forEach((l, k) => write(l, from + k));
     for (const [l, i] of early) if (i >= t.count && i >= from) write(l, i);
     send = write;

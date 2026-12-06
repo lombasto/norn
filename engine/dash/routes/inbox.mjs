@@ -154,7 +154,7 @@ export default cx => {
     const ck = cx.use('controller');   // its share's getter / setter: the one flag /api/checkin reads too
     if (cx.use('runs').lockFresh(p) || ck.checkinStarting) return 'next';
     ck.checkinStarting = true;
-    try { await platform.tick(p); return 'started'; } catch { return 'next'; } finally { const t = setTimeout(() => { ck.checkinStarting = false; }, 5000); t.unref(); }
+    try { await platform.tick(p); return 'started'; } catch { return 'next'; /* the tick did not start: the next scheduled check-in replies */ } finally { const t = setTimeout(() => { ck.checkinStarting = false; }, 5000); t.unref(); }
   }
   return {
     routes: {
