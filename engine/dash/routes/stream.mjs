@@ -1,0 +1,41 @@
+// The state stream (GET /api/stream; W9D10 moved it off server.mjs): record appends and flag flips pushed to the page, so it never polls.
+// The hub (stream.mjs) is this module's: the core's parity check resets a project through cx.use('stream').streams, close() ends it
+// through the close hook. Each source reads the core's store (cx.pollStore), every module's polled step and sig part (cx.hooks).
+import path from 'node:path';
+import { createStreams } from '../stream.mjs';
+import { decodeCursor } from '../feed.mjs';
+import { snap, newSnap, existsA } from '../../lib/fsnap.mjs';
+import { quietFlag } from '../../lib/tick.mjs';
+import { readingFile } from '../../lib/status.mjs';
+import { branchesFile } from '../../lib/branches.mjs';
+
+export default cx => {
+  const { o, fail, pick, track, statSig, STREAM_MAX, RECORD_FILES } = cx;
+  const streams = createStreams({ pollMs: o.streamPollMs ?? 1000, pulseMs: o.streamPulseMs ?? 15000, deriveMs: o.deliverablesTtlMs ?? 60000, lingerMs: o.streamLingerMs ?? 10000, max: STREAM_MAX, boot: cx.boot });
+  // META-DASH-ASYNC R1: the hub polls on its own timers, which inherit the opening request's snapshot (AsyncLocalStorage) - each call
+  // runs in a fresh one (a stale snapshot would hide every flip); the kick primes its project first (its derivations then read memory)
+  const fresh = fn => snap.run(newSnap(), fn);
+  // dash-speed S5: poll = the hub's 1 s poll drives the project's store (the store's own timer then skips it); size = the store's stat
+  const streamSource = p => ({ project: p.name, hbDir: path.join(p.state, 'hb'), poll: async () => { const s = await cx.pollStore(p); cx.hooks('polled', p); return f => s.entry(f)?.size ?? 0; },
+    files: Object.fromEntries(RECORD_FILES.map(f => [f, path.join(p.state, f + '.jsonl')])),
+    flags: () => fresh(async () => { const [a, b, quiet, tick_locked] = await Promise.all([...cx.pausedFiles(p).map(existsA), existsA(quietFlag(p)), cx.use('runs').lockFreshA(p)]); return { paused: a || b, quiet, tick_locked }; }),
+    // what the tabs show besides records: the ledger, the account usage reading (burn), live usage, the docs, the branch scan (a landed Scan now /
+    // tick refresh repaints the Branches view), and the async caches (git-derived deliverables, account usage) - one stat per file +
+    // two timestamps per poll; kick() keeps the caches fresh while watched
+    sig: () => fresh(async () => (await Promise.all([p.ledger, readingFile(path.dirname(path.resolve(p.state))), o.liveUsage, branchesFile(p.state), ...(p.docs || []).map(d => d.path)].map(f => (f ? statSig(f) : '-'))))
+      .concat(cx.hooks('sig', p)).join('|')),   // cache CONTENT hashes: an unchanged refresh is no event
+    // DEC-341: a new instruction view / the end of a rebuild a page shows as "refreshing" goes out at once, outside the pulse window
+    // (bounded: one change per rebuild, a rebuild at most one per insTtlMs)
+    urgent: () => cx.use('context').insSig(p.name),
+    // CI-47601162502: a kick is a read under the state dir (tracked: close() awaits it), and one whose prime outlasts the start of close()
+    // kicks no account worker - the close hooks already ended the running one, a new one wrote state/<p>/account-usage.json under the caller's rmSync
+    kick: () => track(fresh(async () => { await cx.primeFor([p]); if (!cx.closing) cx.use('spend').accountKick(); })).catch(() => { /* the next kick retries */ }) });   // the children: the refresher's
+  return {
+    routes: {
+      'GET /api/stream': async ({ req, res, url }) => { const ps = pick(url, { all: true }), from = decodeCursor(req.headers['last-event-id'] ?? '');
+        if (!(await streams.join(ps.map(p => p.name).join('|'), ps.map(streamSource), res, from))) throw fail(429, `Too many dashboard tabs open (max ${STREAM_MAX})`); },
+    },
+    share: { streams },
+    close: () => { streams.close(); },
+  };
+};

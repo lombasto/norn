@@ -273,7 +273,7 @@ test('server.mjs has no route === test for an /api path outside the gate, no RES
   for (const k of ['GET /', 'GET /api/token', 'GET /ui.mjs', 'GET /pages/*', 'GET /css/*', 'GET /vendor/*', 'GET /norn/*', 'GET /lib/nid.mjs']) assert.ok(fk.includes(k), `routes/files.mjs answers ${k}`);
   assert.equal(typeof built.remote.share?.reachStrip, 'function', 'the strip reads phone access through cx.use(\'remote\').reachStrip');
   for (const n of ['switchGuarantor', 'proposalAct', 'registerApply', 'reachTake', 'reachStrip', 'remoteView', 'openStream', 'streamSource']) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
-  for (const n of ['NO_STATE', 'PAGES', 'SHEETS', 'VENDOR', 'NORN', 'ART', 'createStreams']) assert.ok(!new RegExp(`\\b${n}\\b`).test(SERVER), `server.mjs still names ${n}`);
+  for (const n of ['NO_STATE', 'PAGES', 'SHEETS', 'VENDOR', 'NORN', 'ART', 'createStreams']) assert.ok(!new RegExp(`\\b${n}\\b(?!-)`).test(SERVER), `server.mjs still names ${n}`);   // (?!-): a tag such as NORN-UI-SYNC is no name
   assert.ok(SERVER.split('\n').length < 500, `server.mjs is ${SERVER.split('\n').length} lines (under 500 asked)`);
 });
 
