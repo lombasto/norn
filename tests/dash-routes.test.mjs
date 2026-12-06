@@ -9,7 +9,9 @@
 // hand-edit card's two routes) and Records are the fourth and fifth: replyNow off the core, checkinStarting read through cx. W9D5: the
 // shell (strip, Overview, project list) and Spend (usage, the account worker, advice) are the sixth and seventh. W9D6: Context (the
 // instruction scan cache and its workers, the setup review) and Docs (the one reader) are the eighth and ninth. W9D7: Slop (the Guard,
-// the meter the strip shows, the fixer's POSTs), Tests and Code (the code viewer, Code > Map) are the tenth to twelfth. Temp dirs only.
+// the meter the strip shows, the fixer's POSTs), Tests and Code (the code viewer, Code > Map) are the tenth to twelfth. W9D8: the
+// controller (the chat, its event stream and close, the Home view, the thread's images, the check-in) and adopt (Add a project) are the
+// thirteenth and fourteenth: their POSTs outside the serial queue say `free`, the repo list `stateless`. Temp dirs only.
 // reads: engine/dash/routes/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -112,7 +114,7 @@ test('the Inbox and Records pages are routes/inbox.mjs and routes/records.mjs: t
     for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
     assert.ok(!REST_KEYS.includes(name), `${name} has a module: no REST entry`);
   }
-  assert.match(SERVER, /^ {4}get checkinStarting\(\) \{/m, 'the core keeps the check-in flag (/api/checkin is still its) and hands it through cx');
+  assert.ok(!/\bcheckinStarting\b/.test(SERVER), 'the check-in flag is the controller\'s (W9D8: /api/checkin moved there); the Inbox reads it through cx.use');
 });
 
 test('the census counts every GET of the Inbox and Records pages (the hand-edit diff aside: it needs a hand-edited file)', () => {
@@ -188,6 +190,52 @@ test('the census counts every GET of the Slop, Tests and Code pages (the source 
   const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
   assert.ok(['slop', 'tests', 'code'].every(n => ROUTES.some(m => m.name === n)), 'routes/slop.mjs, routes/tests.mjs and routes/code.mjs are loaded');
   for (const k of [...SLOP_KEYS, ...TESTS_KEYS, ...CODE_KEYS].filter(x => x.startsWith('GET /api/') && !x.startsWith('GET /api/source'))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
+});
+
+// W9D8: the controller (the Home view, a thread image, the chat's event stream and its five POSTs, the check-in) and adopt (the Add a
+// project page: the repos near, a scan, project new, the proposal's steps under /api/adopt/)
+const CONTROLLER_KEYS = ['GET /api/chat', 'GET /api/file', 'GET /api/home', 'POST /api/chat/approve', 'POST /api/chat/default', 'POST /api/chat/pick', 'POST /api/chat/send', 'POST /api/chat/undo', 'POST /api/checkin'];
+const ADOPT_KEYS = ['GET /api/adopt', 'GET /api/adopt/repos', 'POST /api/adopt/*', 'POST /api/adopt/scan', 'POST /api/project/new'];
+const FREE = ['POST /api/chat/approve', 'POST /api/chat/default', 'POST /api/chat/pick', 'POST /api/chat/send', 'POST /api/chat/undo', 'POST /api/checkin', 'POST /api/adopt/scan'];
+test('the controller and Add a project are routes/controller.mjs and routes/adopt.mjs: their keys there, their literals and stretches gone from server.mjs, no REST entry', () => {
+  const built = {};
+  for (const [name, keys, firsts] of [['controller', CONTROLLER_KEYS, ['chatModel', 'homeOf', 'fileOf', 'openChat']], ['adopt', ADOPT_KEYS, ['keyOf', 'scanRoot', 'adoptView', 'adoptPost']]]) {   // regions.mjs MARKS of their stretches
+    const m = ROUTES.find(x => x.name === name);
+    assert.ok(m, `routes/${name}.mjs is loaded`);
+    const b = built[name] = m.mod.default({ o: {}, projects: [], use: () => ({}) });
+    assert.deepEqual(Object.keys(b.routes).sort(), keys);
+    for (const k of keys) assert.ok(!SERVER.includes(`'${k.split(' ')[1].replace(/\*$/, '')}`), `server.mjs still names ${k}`);
+    for (const n of firsts) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
+    assert.ok(!REST_KEYS.includes(name), `${name} has a module: no REST entry`);
+  }
+  const all = { ...built.controller.routes, ...built.adopt.routes };
+  for (const k of Object.keys(all).filter(x => x.startsWith('POST '))) assert.equal(all[k].free === true, FREE.includes(k), `${k} ${FREE.includes(k) ? 'runs outside' : 'waits in'} the serial queue, as it did`);
+  assert.equal(all['GET /api/adopt/repos'].stateless, true, 'the repo list reads no project state: the core primes no snapshot for it');
+  assert.ok(!/adopt|chat\b/.test(/^const NO_STATE = .*$/m.exec(SERVER)?.[0] ?? ''), 'NO_STATE names no route of a module (the route says stateless)');
+  assert.equal(typeof built.adopt.share?.factsKnown, 'function', 'the setup review asks cx.use(\'adopt\').factsKnown');
+  assert.equal(built.controller.share?.IMAGE?.png, 'image/png', 'Docs asks cx.use(\'controller\').IMAGE');
+  assert.equal(built.controller.share?.checkinStarting, false, 'the Inbox reads and sets the check-in flag through cx.use(\'controller\')');
+  for (const n of ['factsKnown', 'IMAGE', 'chats', 'chatStreams', 'scans']) assert.ok(!new RegExp(`\\b${n}\\b`).test(SERVER), `server.mjs still names ${n}`);
+  assert.deepEqual(REST_KEYS, ['settings'], 'REST holds only the Settings page (D9 moves it)');
+});
+
+test('the census counts every GET of the controller and Add a project (the chat\'s stream and the image are its stream / file rows)', () => {
+  const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
+  assert.ok(['controller', 'adopt'].every(n => ROUTES.some(m => m.name === n)), 'routes/controller.mjs and routes/adopt.mjs are loaded');
+  for (const k of [...CONTROLLER_KEYS, ...ADOPT_KEYS].filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
+});
+
+test('close ends the chat\'s event stream: the fixture\'s folder is removed with a live chat stream open', { timeout: 120000 }, async () => {
+  const f = await fixture(), tf = path.join(f.pa.state, 'chat', 'thread.jsonl');
+  fs.mkdirSync(path.dirname(tf), { recursive: true }); fs.writeFileSync(tf, JSON.stringify({ kind: 'note', text: 'one line to replay' }) + '\n');
+  const x = await fetch(f.url + '/api/chat?project=kestrel&live=1');
+  assert.equal(x.status, 200);
+  const rd = x.body.getReader();
+  assert.match(new TextDecoder().decode((await rd.read()).value), /one line to replay/, 'the replay came');
+  const ended = (async () => { try { for (;;) if ((await rd.read()).done) return true; } catch { return true; /* the connection was cut at close: ended too */ } })();
+  await f.done();
+  assert.equal(await Promise.race([ended, new Promise(r => setTimeout(() => r(false), 5000))]), true, 'the stream ended at close');
+  assert.equal(fs.existsSync(f.root), false);
 });
 
 test('a key in two modules stops createDashboard naming both files; so does cx.use of a name no module has', async () => {

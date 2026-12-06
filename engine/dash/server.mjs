@@ -13,19 +13,17 @@ import { spawn, execFile } from 'node:child_process';
 import { decodeCursor } from './feed.mjs';
 import { createStreams } from './stream.mjs';
 import { createStore, digestOf } from '../lib/livestate.mjs';
-import { createChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../lib/chat.mjs';
-import { ActError, showRoots, outboxDir, threadFile } from '../lib/chatact.mjs';
 import { genWhyNot } from '../lib/setup.mjs';
 import { profileChoices, profileChanges, getProfile, loadProfiles, COSTS } from '../lib/profiles.mjs';
 import { billingChoices } from '../lib/billing.mjs';
 import { floorOf } from '../lib/floor.mjs';
 import { settingsView, applySettings, generatedLines, rewriteMarked, withDefaults, merged, split, SECTIONS, writeBudgetAsync, atomicWriteAsync as atomicA, onlyChanged, floorChanges, checkinBelowFloor, retiredExecutors, capOfExecutor, getPath, WORK_CLASSES } from '../lib/policy.mjs';
 import { classOfRun } from '../lib/workclass.mjs';
-import { recordAsync, loadState, loadStateAsync, recordsFile, readEvents, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneId, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile, RUN_ID_RE } from '../lib/records.mjs';
+import { recordAsync, loadState, loadStateAsync, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN, findTailscale, tailscaleA } from '../lib/remote.mjs';
 import { reachOf, statusOf, serveOf } from '../lib/reach.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
-import { hbPath, stopRunAsync, requeueRunAsync, loadPath, STALE_MS } from '../lib/runs.mjs';
+import { hbPath, loadPath, STALE_MS } from '../lib/runs.mjs';
 import { SHARE_KEY, RESERVE, shareOf } from '../lib/share.mjs';
 import { AUTO_FILE } from '../lib/deliverables.mjs';
 import { fixFiles } from '../lib/prcache.mjs';
@@ -37,30 +35,22 @@ import { primeAgents, runTalked } from '../lib/agents.mjs';
 import { testOwner } from '../lib/derelict.mjs';
 import { branchesFile } from '../lib/branches.mjs';
 import { quietFlag } from '../lib/tick.mjs';
-import { homeDir, realPath } from '../lib/config.mjs';
+import { homeDir } from '../lib/config.mjs';
 import { executorExtra, capsOfRun } from '../lib/executors.mjs';
-import { loadCatalogue, loadCatalogueA, coordinatorModels, isCoordinatorModel, LIVE_HARNESSES, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../lib/models.mjs';
+import { loadCatalogue, loadCatalogueA, LIVE_HARNESSES, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../lib/models.mjs';
 import { authFile } from '../lib/authguard.mjs';
 import { cacheFile as vendorCacheFile } from '../lib/vendorstatus.mjs';
-import { limitLines } from '../lib/limitgate.mjs';
-import { LaneError } from '../lib/lanenew.mjs';
-import { proposalOf, addRuleAsync, adoptDecideAsync, adoptApplyAsync, adoptCloseAsync, AdoptError, interviewOf, readExecutor, consentLine, ANSWER_KEYS, laneNameOf } from '../lib/adopt.mjs';
-import { lanePaths } from '../lib/lanenew.mjs';
 import { loadMachine, loadProject, ConfigError } from '../lib/config.mjs';
 const FIRST_LANE = 'first';   // META-OOTB F-1: the lane the first-task box opens
-import { dwarfOf, doerOf } from '../lib/crew.mjs';
 import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notifyTransport } from '../lib/notify.mjs';
 import { Worker } from 'node:worker_threads';
 import { speedwatch, routeKey, countsOf } from './speedwatch.mjs';
-import { snap, newSnap, readText, readTextA, existsA, existsS, statS, statA, readdirA, prime, forget, readJsonS } from '../lib/fsnap.mjs';
+import { snap, newSnap, readText, readTextA, existsA, statS, statA, readdirA, prime, readJsonS } from '../lib/fsnap.mjs';
 import { ART_FILES } from './norn/assets.mjs';
 import { loadFolder } from '../lib/folder.mjs';
-import { homeEvents } from './home.mjs';
-import { parseLedgerLine } from './ledger.mjs';
 import { ledgerConfig } from '../lib/ledger.mjs';
 import { loopOf, renameHome } from '../lib/sync.mjs';
 import { isStale, leaderKey } from '../lib/claims.mjs';
-import { isNeed, needsYou } from './terms.mjs';
 import { guarantorSwitch } from '../lib/rules.mjs';
 import { auditFiles } from '../lib/audit.mjs';
 import { guarantorProposal, installGuarantor, dropProposal, registerDraftFile, applyRegisterDraft } from '../lib/fixer.mjs';
@@ -72,7 +62,7 @@ import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
 
 const DASH = path.dirname(fileURLToPath(import.meta.url));
 const META_CLI = path.join(DASH, '..', 'bin', 'norn.mjs');
-const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+const STREAM_MAX = 16;   // the open event streams of one kind (state, chat) a dashboard holds
 const VENDOR = ['marked.esm.js', 'purify.es.mjs', 'highlight.min.js', 'silkscreen-latin-400-normal.woff2', 'silkscreen-latin-700-normal.woff2'];
 // the Norn look (META-VISUAL-B): its modules + stylesheet, served from norn/ by allowlist; art files only by the asset map
 const NORN = ['palette.mjs', 'pixel.mjs', 'assets.mjs', 'motion.mjs', 'look.mjs', 'norn.css',
@@ -116,7 +106,7 @@ const line = s => String(s).replace(/[\r\n\u0000-\u001f]+/g, ' ').trim();
 const read = (p, fallback = '') => { const t = readText(p); return t === null ? fallback : t; };
 /** the async read: missing -> fallback; the text lands in the request's snapshot (a second read() of it is a lookup) */
 const readA = async (p, fallback = '') => { const t = await readTextA(p); return t === null ? fallback : t; };
-const NO_STATE = /^\/api\/(remote|adopt\/repos|timing|speed|test\/block|token)$/;   // GET routes that read no project state: no snapshot to prime
+const NO_STATE = /^\/api\/(remote|timing|speed|test\/block|token)$/;   // the core's GET routes that read no project state: no snapshot to prime (a module's says stateless)
 async function tail(p, count) {
   const text = await readA(p, null);
   if (text === null) return [];
@@ -172,7 +162,7 @@ export function createDashboard(o) {
   const remote = metaRootDir ? remoteOf(machine) : null, pairing = remote ? createPairing({ file: devicesFile(metaRootDir) }) : null;
   const postsPerMin = o.remotePostsPerMin ?? POSTS_PER_MIN, writes = new Map();
   const cache = new Map();
-  let mutation = Promise.resolve(), checkinStarting = false;
+  let mutation = Promise.resolve();
   const serial = fn => { const next = mutation.then(fn); mutation = next.catch(() => {}); return next; };
   const firstP = () => projects[0] ?? null;
   const noProject = () => fail(409, 'No project yet: Add a project first (the dashboard opens on it; or norn project new --root <repo>)');
@@ -264,9 +254,8 @@ export function createDashboard(o) {
     get projects() { return projects; }, projectOf: d => projectOf(d), stCached: p => stCached(p), policyOf: p => policyOf(p), cliFail: r => cliFail(r),
     firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), perChange, fwdP: r => fwdP(r), get speed() { return speed; }, get ver() { return ver; },
     machine, home, read, reloadProjects, reloadProjectsA, catalogueOf: p => catalogueOf(p), pauseView: ps => pauseView(ps), reachStrip: () => reachStrip(), settingsState: p => settingsState(p),
-    capsRec: i => capsRec(i), profileFor: (p, s) => profileFor(p, s), profileNow: (p, s) => profileNow(p, s), decNum: i => decNum(i), factsKnown: p => factsKnown(p),   // context's setup gaps
-    get IMAGE() { return IMAGE; }, get closing() { return closing; },   // Docs' image check; the scan starts no worker once closing
-    get checkinStarting() { return checkinStarting; }, set checkinStarting(v) { checkinStarting = v; },   // replyNow (inbox) and /api/checkin share the flag
+    capsRec: i => capsRec(i), profileFor: (p, s) => profileFor(p, s), profileNow: (p, s) => profileNow(p, s), decNum: i => decNum(i),
+    get closing() { return closing; }, cliEnv, hoOf, plain, STREAM_MAX,   // the scan starts no worker once closing; the chat's env, hand-offs and stream cap
     asRefresher: fn => asRefresher(fn), rmSig: p => rmSig(p), gitSig: p => gitSig(p) };
   // the pages not moved yet (PLAN-W9 3.4, open decision 1): what a module takes of them, built at its cx.use (a name declared further
   // down is in place by then); the stage that moves a page deletes its entry, D10 the table
@@ -663,7 +652,7 @@ export function createDashboard(o) {
   const refresher = setInterval(refreshIn, o.refreshMs ?? 1000); refresher.unref?.();
   setImmediate(refreshIn);   // the boot run
   // ---------- state stream: record appends + flags pushed to the page, so it never polls ----------
-  const STREAM_MAX = 16, streams = createStreams({ pollMs: o.streamPollMs ?? 1000, pulseMs: o.streamPulseMs ?? 15000, deriveMs: o.deliverablesTtlMs ?? 60000, lingerMs: o.streamLingerMs ?? 10000, max: STREAM_MAX, boot });
+  const streams = createStreams({ pollMs: o.streamPollMs ?? 1000, pulseMs: o.streamPulseMs ?? 15000, deriveMs: o.deliverablesTtlMs ?? 60000, lingerMs: o.streamLingerMs ?? 10000, max: STREAM_MAX, boot });
   // META-DASH-ASYNC R1: the hub polls on its own timers, which inherit the opening request's snapshot (AsyncLocalStorage) - each call
   // runs in a fresh one (a stale snapshot would hide every flip); the kick primes its project first (its derivations then read memory)
   const fresh = fn => snap.run(newSnap(), fn);
@@ -687,147 +676,6 @@ export function createDashboard(o) {
     if (!(await streams.join(ps.map(p => p.name).join('|'), ps.map(streamSource), res, from))) throw fail(429, `Too many dashboard tabs open (max ${STREAM_MAX})`);
   }
 
-  // ---------- the controller chat: one thread per project (engine/lib/chat.mjs); the process is started by the first message and
-  // stopped when idle. Harness, model, effort, idle minutes, raw shell and the hand-off thresholds (policy.context.controller) are
-  // the Settings rows, read LIVE by the chat (chatConfig): a Settings save needs no dashboard restart.
-  function chatModel(p) {
-    const b = policyOf(p);
-    if (!isCoordinatorModel(loadCatalogue(), b.checkin_model) || !EFFORTS.includes(b.checkin_effort)) throw fail(400, 'Invalid check-in model or effort in the machine budget');
-    if (b.chat_executor !== 'claude') throw fail(400, `chat_executor ${b.chat_executor} is not wired yet (only claude; H5) - set it back to claude`);
-    return b;
-  }
-  const chats = new Map(), chatStreams = new Set();
-  function chatConfig(p) {
-    const b = chatModel(p), model = b.chat_model || b.checkin_model, effort = b.chat_effort || b.checkin_effort, cat = loadCatalogue();
-    if (!isCoordinatorModel(cat, model) || !EFFORTS.includes(effort)) throw fail(400, 'Invalid chat model or effort in the machine budget');
-    return { executor: b.chat_executor, exe: machine.claude?.exe ?? 'claude', model, effort,
-      idleMs: o.chatIdleMs ?? (Number.isInteger(b.chat_idle_min) && b.chat_idle_min > 0 ? b.chat_idle_min * 60000 : undefined),
-      rawShell: ['off', 'ask', 'on'].includes(b.chat_raw_shell) ? b.chat_raw_shell : 'off', context: { ...CONTEXT_DEFAULT, ...(b.policy?.context?.controller || {}) },
-      // what the picker / /model / /effort may choose (the Settings rows' own lists: the coordinator models, and the catalogue's Claude
-      // aliases that name one, so /model fable cannot reach a model the row does not offer), the usage estimate for /cost
-      choices: { models: coordinatorModels(cat), efforts: EFFORTS, alias: Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) }, perPct: b.usd_per_pct || null };
-  }
-  function chatOf(p) {
-    let c = chats.get(p.name);
-    if (!c) {
-      chatConfig(p);   // a bad Settings value is a 400 before any chat exists
-      c = createChat({ project: p, config: () => chatConfig(p), spawnFn: o.chatSpawnFn, env: cliEnv });
-      chats.set(p.name, c);
-    }
-    return c;
-  }
-  // C3: the chat profile's outbox (cards, timeouts, shown files) reaches the thread on every read too - also while no process runs
-  function drainChat(p, any = true) { try { const c = chatOf(p); if (any) c.drain(); } catch (e) { if (!e.status) throw e; /* no chat-capable executor: nothing to drain into */ } }
-  // META-DASH-ASYNC R1: a GET's drain - the outbox is listed on fs.promises; only events waiting there run the (sync, writing) drain;
-  // the thread is read into the request snapshot first (readThread is a lookup after this; S13: a chat made by this GET read it sync
-  // for its pick) and again after a drain that wrote to it
-  async function drainChatA(p) {
-    const any = (await readdirA(outboxDir(p.state))).some(e => e.name.endsWith('.json'));
-    await readTextA(threadFile(p.state));
-    drainChat(p, any); if (any) { forget(threadFile(p.state)); await readTextA(threadFile(p.state)); }
-  }
-  const actFail = e => (e instanceof ActError ? fail(e.status, e.message) : e);
-  // POST /api/chat/undo: the Undo of a done card - the verb the card names, written by the dashboard for the owner (no model)
-  async function chatUndo(p, line) {
-    if (!Number.isInteger(line) || line < 0) throw fail(400, 'line must be the thread line of a done card');
-    const items = readThread(p.state).items, l = items[line], u = l?.undo;
-    if (l?.kind !== 'done' || !u) throw fail(400, `thread line ${line} is not a done card with an Undo`);
-    if (items.some(x => x.kind === 'undone' && x.line === line)) throw fail(409, 'Undone already');
-    const why = `undo from the chat (thread line ${line})`, runOf = id => runsOf(st(p)).find(r => r.id === id);
-    if (u.verb === 'revoke' && /^DIR-(?:[a-z][a-z0-9]{0,15}-)?\d+$/.test(u.id)) await rec(p, { kind: 'directive', ev: 'revoke', id: u.id, by: 'dashboard', data: {} });
-    else if (u.verb === 'stop' && RUN_ID_RE.test(u.run)) {
-      const r = runOf(u.run);
-      if (r?.state !== 'queued') throw fail(409, `${u.run} is ${r?.state ?? 'gone'}: Undo withdraws only a queued run`);
-      await stopRunAsync({ state: p.state, locksDir: o.locksDir ?? path.join(path.dirname(path.resolve(p.state)), 'locks'), run: u.run, by: 'dashboard', intent: { kind: 'withdrawn' }, why });
-    } else if (u.verb === 'requeue' && RUN_ID_RE.test(u.run) && RUN_ID_RE.test(u.from)) {
-      try { await requeueRunAsync({ state: p.state, run: u.run, after: runOf(u.from)?.data.after ?? [], by: 'dashboard', why }); } catch (e) { throw fail(e.code === 3 ? 409 : 400, e.message); }
-    } else throw fail(400, `no undo verb ${u.verb}`);
-    await viewsA(p);
-    chatOf(p).note('undone', { line, verb: u.verb, by: 'owner' });
-    return { ok: true, line, verb: u.verb };
-  }
-  function chatStatus(p) {
-    const c = chats.get(p.name);
-    if (c) return c.status();
-    const t = threadState(readThread(p.state).items);
-    return { running: false, busy: false, segment: t.seg?.n ?? null, session_id: t.seg?.session_id ?? null };
-  }
-  // ---------- META-CONTROLLER C2: the Home tab (Look 3) = the thread + its side columns; reading it starts no chat process ----------
-  async function homeOf(p) {
-    await drainChatA(p);
-    const s = st(p), runs = runsOf(s), lines = readThread(p.state).items, seg = threadState(lines).seg;
-    // a card with no created time sits in the thread at its record's last event
-    const needs = (await cx.use('inbox').inbox(p)).filter(isNeed).map(n => (n.created ? n : { ...n, created: s.items[n.id]?.updated ?? null }));
-    const events = homeEvents({ thread: lines, runs, dwarf: dwarfOf, items: Object.values(s.items), ledger: p.ledger ? (await tail(p.ledger, 400)).map(parseLedgerLine) : [], needs });
-    const m = policyOf(p), usageLine = [...lines].reverse().find(l => l.kind === 'usage' && (!seg || l.seg === seg.n));
-    // C5: model / effort / raw shell as the NEXT start will use them (Settings, live); the context meter amber past no_new_step_k; the cost line
-    const live = (() => { try { return chatConfig(p); } catch { return null; } })(), cc = m.policy?.context?.controller ?? {}, day = new Date(); day.setHours(0, 0, 0, 0);
-    // META-CHAT-CONTROLS R1: the chat's pick (picker, /model, /effort) over the Settings rows; both shown; the session's own commands for the "/" menu
-    const pick = chatPick(lines), dm = live?.model ?? seg?.model ?? m.checkin_model ?? null, de = live?.effort ?? seg?.effort ?? m.checkin_effort ?? null;
-    const status = { ...chatStatus(p), executor: live?.executor ?? seg?.executor ?? m.chat_executor ?? 'claude', model: pick?.model ?? dm,
-      effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live?.choices ?? null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
-      ctx: usageLine?.ctx ?? null, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
-      cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
-    const nodes = new Map((await cx.use('runs').agents(p)).map(n => [n.id, n])), today = new Date().toDateString(), byNew = (a, b) => String(b.created).localeCompare(String(a.created));
-    // + a run that just ended HANDOFF and waits for its resume verdict (handoffOf step 'ending'): the lane is not idle, it hands off
-    const now = runs.filter(r => (['running', 'queued', 'claimed'].includes(r.state) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')
-      .map(r => { const n = nodes.get(r.id) ?? {}; return { run: r.id, lane: r.data.lane ?? null, ...doerOf(r), state: r.state, ran_min: n.ran_min ?? null, ctx: n.ctx ?? null, handoff: n.handoff ?? hoOf(p, r) }; })
-      .sort((a, b) => (a.state === 'running' ? 0 : 1) - (b.state === 'running' ? 0 : 1));
-    const { usage, spendDayOf } = cx.use('shell'), u = usage(p, m, await spendDayOf(p, m)), items = Object.values(s.items);
-    const side = { now, usage: { used: u.weeklyUsed ?? null, stop: u.weeklyStopPct ?? null }, interval_min: m.policy?.cadence?.checkin_interval_min ?? null,
-      checkins_paused: stopsCheckins(pauseOfP(p)), limits: limitLines(p.state),   // RM-37: Pause check-ins / Pause everything   // META-LIMIT-GATE: executors out of quota
-      waiting: needs.map(n => ({ id: n.id, type: n.type, title: n.title ?? n.id, created: n.created ?? null })),
-      ruled: items.filter(i => i.kind === 'decision' && new Date(i.created).toDateString() === today).sort(byNew).slice(0, 6)
-        .map(d => ({ id: d.id, text: d.data.question ? `${d.data.question}: ${d.data.choice ?? ''}` : d.data.choice ?? d.data.text ?? '', created: d.created, state: d.state })),
-      orders: items.filter(i => i.kind === 'directive' && i.state === 'active').sort(byNew).slice(0, 8).map(d => ({ id: d.id, text: d.data.text ?? '', created: d.created })) };
-    return { project: p.name, now: iso(), events, needs_you: needsYou(needs), approvals: events.filter(e => e.kind === 'approval' && e.state === 'pending').length, status, side };
-  }
-  // GET /api/file?project=&path=: an image the thread shows inline, served only from the allow-listed roots - the project root, its
-  // state dir, and the worktree + NOTES folder of each of its runs (shots live beside the work that made them). Real paths are compared
-  // (no .. or link escapes); anything else is refused.
-  const IMAGE = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
-  const realOf = f => fs.promises.realpath(path.resolve(f)).catch(() => null);   // META-DASH-ASYNC R1: libuv realpath (= realpathSync.native) on the threadpool
-  // C3: the same roots norn_show may show (chatact.showRoots: + the briefs dir and lane worktrees / NOTES folders)
-  const fileRoots = p => showRoots(p.state, p);
-  async function fileOf(p, url) {
-    const raw = url.searchParams.get('path');
-    if (!raw) throw fail(400, 'path is required');
-    if (!path.isAbsolute(raw) || /^[\\/]{2}/.test(raw)) throw fail(400, 'path must be an absolute local path');
-    const real = await realOf(raw), f = real ?? realPath(raw);   // a missing file: its real folder + name (an 8.3 short spelling is judged, 404, not refused)
-    const inside = r => { const rel = path.relative(r, f); return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel); };
-    if (!fileRoots(p).some(inside)) throw fail(403, 'Outside the allowed roots (the project root, its state, its runs\' worktrees and NOTES folders)');
-    const type = IMAGE[path.extname(f).slice(1).toLowerCase()];
-    if (!type) throw fail(415, 'Only images (png, jpg, webp, gif)');
-    const stat = real ? await fs.promises.stat(real).catch(() => null) : null;
-    if (!stat?.isFile()) throw fail(404, 'File not found');
-    if (stat.size > 32 * 1024 * 1024) throw fail(413, 'Image larger than 32 MB');
-    return { type, data: await fs.promises.readFile(real) };
-  }
-
-  // GET /api/chat?live=1: Server-Sent Events, one `line` event per thread line (id = its line number) from `from` / Last-Event-ID + 1,
-  // then each line as it is appended
-  // META-DASH-ASYNC R1: the thread is read on fs.promises, so the replay and the subscription are no longer one tick - it subscribes
-  // first (lines appended meanwhile wait), reads, replays, then sends the waiting lines past the replay (by line number: no repeat, no gap)
-  async function openChat(p, res, from) {
-    if (chatStreams.size >= STREAM_MAX) throw fail(429, `Too many chat streams open (max ${STREAM_MAX})`);
-    const c = chatOf(p), early = [];
-    let send = (l, i) => early.push([l, i]);
-    const off = c.subscribe((l, i) => send(l, i));
-    chatStreams.add(res);
-    res.on('close', () => { off(); chatStreams.delete(res); });
-    let t;
-    try { forget(threadFile(p.state)); await readTextA(threadFile(p.state)); t = readThread(p.state, from); } catch (e) { off(); chatStreams.delete(res); throw e; }
-    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
-    const write = (l, i) => { try { res.write(`id: ${i}
-event: line
-data: ${JSON.stringify(l)}
-
-`); } catch { /* gone */ } };
-    t.items.forEach((l, k) => write(l, from + k));
-    for (const [l, i] of early) if (i >= t.count && i >= from) write(l, i);
-    send = write;
-  }
-
   async function body(req) {
     if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? '')) throw fail(415, 'Use application/json');
     const chunks = []; let size = 0;
@@ -838,13 +686,7 @@ data: ${JSON.stringify(l)}
   const projectOf = data => { if (!projects.length) throw noProject(); const p = projects.find(x => x.name === (data.project ?? firstP().name)); if (!p) throw fail(404, `Unknown project ${data.project}`); return p; };
   // META-DASH-ASYNC R1 (option a): a POST's record write + its views on fs.promises (recordAsync / writeViewsAsync)
   const rec = async (p, ev) => { try { const r = await recordAsync(p.state, ev); await viewsA(p); return { ok: true, id: r.id, seq: r.seq }; } catch (e) { if (e instanceof RecordError) throw fail(409, e.message); throw e; } };
-  // ---------- META-ADOPT A3 (SPEC meta-adopt sec. 5): the dashboard front end of `norn adopt` ----------
-  // Every route is a thin call into what the CLI uses: the slow or git-heavy verbs (scan, project new, draft) run the CLI itself as a
-  // child (the server never blocks on a 3 s scan), decide / apply / close call engine/lib/adopt.mjs in-process. Writes carry the page
-  // token and are recorded by role dashboard; a decide names the part sha the page saw (stale = 409, nothing written).
-  const keyOf = r => path.resolve(String(r)).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   const fwdP = r => String(r).replace(/\\/g, '/');
-  const projectAt = root => projects.find(p => p.root && keyOf(p.root) === keyOf(root))?.name ?? null;
   // dash-speed S5: a child CLI's appends are not this process's writes (no dirty mark): the stores poll once it exits, so the route
   // reads them at once (an adopt draft, then a close that reads the new proposal)
   function metaCli(args, { timeout = 120000, env = null } = {}) {
@@ -859,163 +701,9 @@ data: ${JSON.stringify(l)}
     const msg = (/^REFUSED: (.*)$/m.exec(r.out)?.[1]) || (/^error: (.*)$/m.exec(r.err)?.[1]) || (r.err || r.out).trim().split(/\r?\n/)[0] || `exit ${r.code}`;
     return fail(r.code === 4 || /already registered|exists: never|is open|is applied|is closed|no proposal|one open proposal/.test(msg) ? 409 : r.code === 2 ? 400 : 500, msg);
   };
-  const scans = new Map();   // repo root -> { at, facts } (+ busy while a scan runs): one scan per root at a time, kept 10 min
-  async function scanRoot(root, { fresh = false } = {}) {
-    const k = keyOf(root), c = scans.get(k);
-    if (c?.busy) return c.busy;
-    if (c?.facts && !fresh && Date.now() - c.at < 600000) return c.facts;
-    const busy = metaCli(['adopt', 'scan', '--root', root, '--json']).then(r => {
-      if (r.code) { scans.delete(k); throw cliFail(r); }
-      const facts = JSON.parse(r.out); scans.set(k, { at: Date.now(), facts }); return facts;
-    });
-    scans.set(k, { ...(c || {}), busy });
-    return busy;
-  }
-  /** what the latest proposal saw, else a scan already cached; never a new scan (the Overview asks every poll) */
-  function factsKnown(p) {
-    const P = existsS(p.state) ? proposalOf(p.state) : null;
-    if (P?.facts_file) { try { return JSON.parse(read(path.join(p.state, P.facts_file))); } catch { /* moved: the cache */ } }
-    return (p.root && scans.get(keyOf(p.root))?.facts) || null;
-  }
-  /** "Set it": merge.gate.cmd into project.json on the Settings write path (the version the page saw, one atomic write) */
-  async function saveGate(p, cmd, version) {
-    const s = settingsState(p);
-    if (version !== s.version) throw fail(409, 'Settings changed elsewhere. Reload and set the gate again.');
-    const merge = s.proj.merge || {};
-    await atomicA(p.file, JSON.stringify({ ...s.proj, merge: { ...merge, gate: { ...(merge.gate || {}), cmd } } }, null, 2) + '\n');
-    reloadProjects(true);
-    return { ok: true, gate: cmd, written: [p.file] };
-  }
-  async function adoptView(p) {
-    const P = existsS(p.state) ? proposalOf(p.state) : null;
-    let facts = factsKnown(p), scanError = null;
-    if (!facts && p.root) { try { facts = await scanRoot(p.root); } catch (e) { scanError = e.message; } }
-    const pick = readExecutor(p), consent = { ...pick, cap_min: 15 };
-    consent.line = consentLine({ executor: pick.executor, model: pick.model, provider: p.executors?.[pick.executor]?.base_url ? p.executors[pick.executor] : undefined }).replace(/\. Choose --read.*$/, '');
-    let rd = null;
-    if (P) {
-      const s = st(p), runs = runsOf(s).filter(r => r.data.lane === 'adopt' && String(r.data.q ?? '').startsWith(P.id + ' read '))
-        .sort((a, b) => Number(a.id.split('-').pop()) - Number(b.id.split('-').pop()));
-      const r = runs.at(-1), hist = readEvents(recordsFile(p.state, 'proposal')).filter(e => e.id === P.id);
-      if (r) rd = { id: r.id, dwarf: dwarfOf(r), state: r.state, executor: r.data.executor ?? null, model: r.data.model ?? null, started: r.created,
-        attempt: runs.length, ingested: hist.some(h => h.ev === 'draft' && h.data?.run === r.id) };
-    }
-    let lane = null;
-    const fp = P?.parts.find(x => x.id === 'first'), fl = fp?.applied && fp.lines.find(l => !l.already && !(fp.decision?.off || []).includes(l.id));
-    if (fl) { try { const name = laneNameOf(fl.text), at = lanePaths(p, name); lane = { name, task: fl.text, worktree: fwdP(at.worktree), branch: at.branch, brief: fwdP(at.brief), exists: !!st(p).items[laneId(name, p.state)] }; } catch { /* no lane paths */ } }
-    return { project: p.name, title: p.title ?? p.name, root: p.root ?? null, facts, scan_error: scanError, interview: facts ? interviewOf(facts) : [], consent,
-      setup: cx.use('context').setupOf(p), proposal: P, read: rd, lane, answer_keys: ANSWER_KEYS };
-  }
-  /** the git repos beside the registered projects (a browser cannot hand a folder path to a local server); none yet: the home's code folders */
-  async function reposNear() {   // META-DASH-ASYNC R1: listed on fs.promises
-    const roots = projects.map(p => p.root).filter(Boolean);
-    const dirs = roots.length ? [...new Set(roots.map(r => path.dirname(path.resolve(r))))]
-      : [home, ...['dev', 'code', 'src', 'projects', 'repos', 'git', 'source/repos'].map(d => path.join(home, d))];
-    const out = [];
-    for (const d of dirs) {
-      const ents = (await readdirA(d)).filter(e => e.isDirectory() && !e.name.startsWith('.'));
-      const git = await Promise.all(ents.map(e => existsA(path.join(d, e.name, '.git'))));
-      for (const [i, e] of ents.entries()) {
-        const r = path.join(d, e.name);
-        if (git[i]) out.push({ name: e.name, path: fwdP(r), registered: projectAt(r), note: `in ${fwdP(d)}` });
-      }
-    }
-    return out.sort((a, b) => (a.registered ? 1 : 0) - (b.registered ? 1 : 0) || a.name.localeCompare(b.name)).slice(0, 40);
-  }
-  const answersOf = v => {
-    if (v === undefined) return {};
-    if (!plain(v)) throw fail(400, 'answers must be an object');
-    const a = {};
-    for (const [k, x] of Object.entries(v)) {
-      if (!ANSWER_KEYS.includes(k)) throw fail(400, `unknown answer ${k} (answers: ${ANSWER_KEYS.join(', ')})`);
-      if (typeof x !== 'string') throw fail(400, `answer ${k} must be text`);
-      if (line(x)) a[k] = line(x).slice(0, 1000);
-    }
-    return a;
-  };
-  const strList = (v, name) => { if (v === undefined) return []; if (!Array.isArray(v) || v.some(x => typeof x !== 'string')) throw fail(400, `${name} must be a list of line ids`); return v; };
-  const adoptCall = fn => {
-    const map = e => {
-      if (e instanceof AdoptError) return fail(/is (applied|closed)|no proposal yet/.test(e.message) ? 409 : 400, e.message);
-      if (e instanceof RecordError) return fail(e.code === 2 ? 400 : 409, e.message);
-      if (e instanceof LaneError) return fail(e.code === 1 ? 500 : 400, e.message);
-      return e;
-    };
-    try { const r = fn(); return r && typeof r.then === 'function' ? r.catch(e => { throw map(e); }) : r; } catch (e) { throw map(e); }
-  };
-  async function adoptPost(route, data) {
-    if (route === '/api/project/new') {
-      if (!o.metaRoot) throw fail(409, 'this dashboard was started with explicit --project files: add a project with norn project new --root <repo>');
-      const root = str(data.root, 'root', 1000);
-      const r = await metaCli(['project', 'new', '--root', root, '--non-interactive', ...(data.name ? ['--name', str(data.name, 'name', 80)] : [])]);
-      if (r.code) throw cliFail(r);
-      reloadProjects(true);
-      const name = projectAt(root);
-      if (!name) throw fail(500, `project new wrote no registered project for ${fwdP(root)}: ${r.out.trim().split(/\r?\n/).at(-1)}`);
-      return { ok: true, project: name, out: r.out.trim().split(/\r?\n/) };
-    }
-    const p = projectOf(data);
-    if (route === '/api/adopt/draft') {
-      if (typeof data.read !== 'boolean') throw fail(400, 'read must be true (one read-only agent run, its cost stated) or false (the free facts-only draft)');
-      const answers = answersOf(data.answers), args = ['adopt', 'draft', '--project', p.file, '--state', p.state, '--as', 'dashboard',
-        ...Object.entries(answers).flatMap(([k, v]) => ['--answer', `${k}=${v}`])];
-      if (data.read) {
-        if (data.executor !== undefined && !/^[a-z0-9][a-z0-9_.-]*$/i.test(String(data.executor))) throw fail(400, 'executor: a configured executor name');
-        const r = await metaCli([...args, '--read', ...(data.executor ? ['--executor', String(data.executor)] : [])]);
-        if (r.code) throw cliFail(r);
-        const m = /^(ADP-[\w-]+) read (RUN-[\w-]+) started/m.exec(r.out);
-        if (!m) throw fail(500, 'the read did not report its run: ' + r.out.trim());
-        return { ok: true, id: m[1], run: m[2] };
-      }
-      const r = await metaCli([...args, '--no-read']);
-      if (r.code) throw cliFail(r);
-      const m = /^(ADP-[\w-]+) (opened|re-drafted)/m.exec(r.out);
-      return { ok: true, id: m?.[1] ?? proposalOf(p.state)?.id ?? null, created: m?.[2] === 'opened' };
-    }
-    if (route === '/api/adopt/decide') {
-      if (!['approve', 'skip'].includes(data.verdict)) throw fail(400, 'verdict must be approve or skip');
-      if (typeof data.sha !== 'string' || !data.sha) throw fail(400, 'sha is required: the part sha the page saw');
-      const P = proposalOf(p.state);
-      if (!P || P.state !== 'open') throw fail(409, P ? `${P.id} is ${P.state}: start a new draft` : 'no proposal yet: draft one first');
-      const x = P.parts.find(y => y.id === data.part);
-      if (!x) throw fail(400, `${P.id} has no part ${data.part} (${P.parts.map(y => y.id).join(' | ')})`);
-      if (x.sha !== data.sha) throw fail(409, `${P.id} ${x.id} changed since the page drew it (a new draft). Reload and review it again.`);
-      const pick = data.pick === undefined ? undefined : String(data.pick);
-      const r = await adoptCall(() => adoptDecideAsync(p.state, { part: x.id, verdict: data.verdict, off: strList(data.off, 'off'), on: strList(data.on, 'on'), ...(pick !== undefined ? { pick } : {}), ...(data.edits !== undefined ? { edits: data.edits } : {}), by: 'dashboard' }));
-      return { ok: true, ...r, proposal: proposalOf(p.state) };
-    }
-    if (route === '/api/adopt/apply') {
-      const r = await adoptCall(() => adoptApplyAsync(p.state, { project: p, by: 'dashboard', metaRoot: metaRootDir }));
-      reloadProjects(true); await viewsA(p);
-      return { ok: true, ...r, proposal: proposalOf(p.state) };
-    }
-    if (route === '/api/adopt/close') {
-      const r = await adoptCall(() => adoptCloseAsync(p.state, { why: str(data.why ?? 'not now', 'why', 400), by: 'dashboard' }));
-      return { ok: true, ...r };
-    }
-    if (route === '/api/adopt/rule') {   // "Write one rule": RULES.md beside project.json + rules_read_whole (never the repo)
-      const r = await adoptCall(() => addRuleAsync(p, str(data.text, 'Rule', 400)));
-      reloadProjects(true);
-      return { ok: true, ...r };
-    }
-    if (route === '/api/adopt/caps') {   // "Keep the starter caps": a choice, recorded like a profile pick (the scheduler stays off)
-      return rec(p, { kind: 'decision', ev: 'create', by: 'dashboard', data: { lane: 'adopt', question: 'caps profile', choice: 'the starter caps (kept)', why: 'kept from the dashboard' } });
-    }
-    if (route === '/api/adopt/gate') {   // the Overview merge gate step's one click: the proposed command -> merge.gate.cmd
-      if (typeof data.version !== 'string' || !data.version) throw fail(400, 'version is required: the settings version the page saw');
-      return saveGate(p, str(data.cmd, 'cmd', 1000), data.version);
-    }
-    if (route === '/api/adopt/rehearse') {   // the first lane on the fake executor: spends nothing, shows the whole path
-      const name = String(data.lane ?? ''), at = adoptCall(() => lanePaths(p, name));
-      if (!st(p).items[laneId(name, p.state)]) throw fail(404, `lane ${name} does not exist`);
-      return { ok: true, ...(await platform.rehearse(p, name, at.brief)) };
-    }
-    throw fail(404, 'Not found');
-  }
 
   async function post(route, data) {
     const hit = routeOf('POST', route); if (hit) return hit.run({ data, rest: hit.rest });   // W9D1: a route module's POST (serial, as every POST here)
-    if (route === '/api/project/new' || route.startsWith('/api/adopt/')) return adoptPost(route, data);
     const p = projectOf(data);
     if (route.startsWith('/api/sync/')) {   // NORN-UI-SYNC: Settings > Sync
       if (!['/api/sync/plan', '/api/sync/apply', '/api/sync/ledger', '/api/sync/reconcile', '/api/sync/name'].includes(route)) throw fail(404, 'Not found');
@@ -1194,13 +882,14 @@ data: ${JSON.stringify(l)}
         who.device = dev; pairing.touch(dev.id); store.via = `remote:${dev.id}`;
       }
       if (req.method === 'GET') {
-        if (route.startsWith('/api/') && !NO_STATE.test(route)) {   // the snapshot of the projects this GET reads (fs.promises, concurrently)
-          const want = url.searchParams.get('project') ?? firstP()?.name, t = performance.now(), every = routeOf('GET', route)?.run.every;   // a route that reads every project says so
+        const hit = routeOf('GET', route);   // W9D8: one that reads no project state says stateless (no snapshot); one that sends a type its own uses q.send
+        if (route.startsWith('/api/') && !NO_STATE.test(route) && !hit?.run.stateless) {   // the snapshot of the projects this GET reads (fs.promises, concurrently)
+          const want = url.searchParams.get('project') ?? firstP()?.name, t = performance.now(), every = hit?.run.every;   // a route that reads every project says so
           await primeFor(every || want === 'all' ? projects : projects.filter(x => x.name === want));
           tr.prime = performance.now() - t;
         }
         // W9D1: a route module's GET; one that answered itself (W9D2: the live feed's event stream on q.res) is not sent again
-        const hit = routeOf('GET', route); if (hit) { const v = await hit.run({ url, rest: hit.rest, req, res }); return res.headersSent ? undefined : send(200, v); }
+        if (hit) { const v = await hit.run({ url, rest: hit.rest, req, res, send }); return res.headersSent ? undefined : send(200, v); }
         if (route === '/api/speed') { await speed.ready; return send(200, speed.view()); }   // every budget with its value, the open breaches
         if (route === '/api/test/block' && o.testBlockMs) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(Number(url.searchParams.get('ms')) || 0, o.testBlockMs)); return send(200, { ok: true }); }   // test only: a loop block
         if (route === '/api/timing') return send(200, { slow: timing.slow, stalls: timing.stalls, slow_ms: o.slowMs ?? 1000, stall_ms: o.stallMs ?? 250, file: timingFile(), file_lost: timing.lost, file_error: timing.error });
@@ -1221,19 +910,9 @@ data: ${JSON.stringify(l)}
         if (route === '/norn/assets.json') { const has = await Promise.all(ART_FILES.map(f => existsA(path.join(ART, f)))); return send(200, { present: ART_FILES.filter((f, i) => has[i]).map(f => f.replace(/\.png$/, '')) }); }
         const am = route.match(/^\/norn\/art\/([a-z0-9-]+\.png)$/);   // the owner's art pick, by the asset map's file names only
         if (am && ART_FILES.includes(am[1]) && await existsA(path.join(ART, am[1]))) return send(200, await fs.promises.readFile(path.join(ART, am[1])), 'image/png');
-        if (route === '/api/adopt/repos') return send(200, { repos: await reposNear() });
-        if (route === '/api/adopt') return send(200, await adoptView(one(url)));
         if (route === '/api/ledger') return send(200, await ledgerPage(one(url), url));
         if (route === '/api/settings') { const p = one(url); await catalogueOf(p); const info = settingsInfo(p); return send(200, { ...info, sync: await syncInfo(p), capacity: await capacityOf(), routing_runs: await routingRuns(p, info), routing_peers: await routingPeers(p) }); }
         if (route === '/api/stream') return await openStream(req, res, url);
-        if (route === '/api/home') return send(200, await homeOf(one(url)));
-        if (route === '/api/file') { const r = await fileOf(one(url), url); return send(200, r.data, r.type); }
-        if (route === '/api/chat') {
-          const p = one(url), last = req.headers['last-event-id'];
-          await drainChatA(p);
-          const from = Math.max(0, (last ? Number(last) + 1 : Number(url.searchParams.get('from'))) || 0);
-          return await openChat(p, res, from);
-        }
         throw fail(404, 'Not found');
       }
       if (req.method !== 'POST') throw fail(405, 'Method not allowed');
@@ -1247,47 +926,13 @@ data: ${JSON.stringify(l)}
       const data = await body(req);
       if (remote && route === '/api/remote/pair') { if (who.remote) throw fail(403, 'A pairing code is made on the desktop only'); return send(200, pairing.open()); }
       if (remote && route === '/api/remote/revoke') { if (typeof data.id !== 'string' || !pairing.revoke(data.id)) throw fail(404, 'No such device'); return send(200, { ok: true }); }
-      // META-DASH-ASYNC R1: a chat POST answers once its thread lines are on disk (the thread's write queue, lib/chat.mjs)
-      const sendT = async v => { await threadFlushed(projectOf(data).state); send(200, v); };
-      if (route === '/api/chat/approve') {   // C3: an approval card's button (Approve once / Deny), as the owner - no model in between
-        if (typeof data.id !== 'string' || !['approve', 'deny'].includes(data.verdict)) throw fail(400, 'id and verdict (approve | deny) are required');
-        try { return sendT({ ok: true, ...chatOf(projectOf(data)).decide(data.id, data.verdict, { via: store?.via }) }); } catch (e) { throw actFail(e); }
-      }
-      if (route === '/api/chat/undo') return sendT(await chatUndo(projectOf(data), data.line));
-      // META-CHAT-CONTROLS R1: the picker - this chat's model / effort from the next turn (null = back to the Settings row) ...
-      if (route === '/api/chat/pick') {
-        const v = {}; for (const k of ['model', 'effort']) if (data[k] !== undefined) { if (data[k] !== null && typeof data[k] !== 'string') throw fail(400, `${k} must be a string or null`); v[k] = data[k]; }
-        try { return sendT({ ok: true, status: chatOf(projectOf(data)).pick(v) }); } catch (e) { if (e.status) throw fail(e.status, e.message); throw e; }
-      }
-      // ... and "make this the default": the pick becomes the Settings rows chat_model / chat_effort (one source of truth), the pick is cleared
-      if (route === '/api/chat/default') {
-        const p = projectOf(data), c = chatOf(p), st0 = c.status();
-        const r = await saveSettings(p, { chat_model: st0.model, chat_effort: st0.effort }, settingsState(p).version);
-        return sendT({ ...r, status: c.pick({ model: null, effort: null }) });
-      }
-      if (route === '/api/chat/send') {
-        if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 8000) throw fail(400, 'text is required (maximum 8000 characters)');
-        return sendT(chatOf(projectOf(data)).send(data.text, { via: store?.via }));
-      }
-      if (route === '/api/adopt/scan') {   // META-ADOPT A3: the free look (writes nothing): facts + the interview + the project it already is
-        const root = str(data.root, 'root', 1000);
-        const facts = await scanRoot(root, { fresh: true });
-        const pick = readExecutor(null);
-        return send(200, { facts, interview: interviewOf(facts), registered: projectAt(facts.root ?? root),
-          consent: { ...pick, cap_min: 15, line: consentLine(pick).replace(/. Choose --read.*$/, '') } });
-      }
+      // W9D8: a module's POST that says free (chat, check-in, adopt scan) runs outside the serial queue, as before; via = the paired device
+      const hit = routeOf('POST', route); if (hit?.run.free) return send(200, await hit.run({ data, rest: hit.rest, via: store?.via }));
       if (route === '/api/notify-test') {
         const p = projectOf(data), n = machine.notify;
         if (!n || n.backend === 'none') throw fail(409, 'Notifications are off on this machine: turn them on with norn setup --notify ntfy');
         try { return send(200, await sendNotice({ title: 'Norn test ping', body: `A test from the dashboard (${p.name}).`, machine, state: p.state, transport: o.notifyTransport ?? notifyTransport })); }
         catch (e) { throw fail(e.code === 2 ? 409 : 502, e.message); }
-      }
-      if (route === '/api/checkin') {
-        const p = projectOf(data);
-        if (stopsCheckins(pauseOfP(p))) throw fail(409, 'Check-ins are paused. Resume them first.');
-        if (cx.use('runs').lockFresh(p) || checkinStarting) throw fail(409, 'A check-in is already running or starting.');
-        checkinStarting = true;
-        try { return send(200, await platform.tick(p)); } finally { const t = setTimeout(() => { checkinStarting = false; }, 5000); t.unref(); }
       }
       const result = await serial(async () => {
         const r = await post(route, data);
@@ -1315,8 +960,7 @@ data: ${JSON.stringify(l)}
     while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's roadmap rebuild): none past closing
     await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
     await speed.stop(); await timing.writes;
-    for (const r of chatStreams) r.end();
-    await Promise.all([...chats.values()].map(c => c.close())); await Promise.all(ended);   // the modules' workers (spend's account refresh, context's instruction scans)
+    await Promise.all(ended);   // the modules' workers and streams (spend's account refresh, context's instruction-scan workers, the controller's chat processes and streams)
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
   return { server, token, boot, feeds: cx.use('runs').feeds, streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => cx.use('spend').accountRefresh() };
 }
