@@ -274,6 +274,6 @@ export function usagePool() {
     x.on('error', e => drop(x, e)); x.on('exit', c => drop(x, new Error(`the usage worker exited ${c}`))); return x; };
   return {
     ask: (part, o) => new Promise((res, rej) => { const id = ++n; asks.set(id, { res, rej }); (w ??= start()).postMessage({ id, part, o }); }),
-    close: () => { const x = w; w = null; return x ? x.terminate().catch(() => {}) : null; },
+    close: () => { const x = w; w = null; return x ? x.terminate().catch(() => { /* a worker already gone: nothing left to end */ }) : null; },
   };
 }
