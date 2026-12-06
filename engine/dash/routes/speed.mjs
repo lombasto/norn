@@ -23,6 +23,9 @@ export default cx => {
   let routeTexts = null;
   const routeFiles = async () => (routeTexts ??= new Map(await Promise.all((await fs.promises.readdir(ROUTES_DIR)).filter(f => f.endsWith('.mjs'))
     .map(async f => [`engine/dash/routes/${f}`, await fs.promises.readFile(path.join(ROUTES_DIR, f), 'utf8')]))));
+  // only the machine's own dashboard queues (server.mjs registers it: o.metaRoot, not registered: false); a second one over the same
+  // state (dash-prof, the bench's, a test's without a CLI of its own) never does: two would race to queue, a test would start a real CLI
+  const queueCli = o.speedFixCli ?? (o.metaRoot && o.registered !== false ? metaCli : null);
   let asking = false;   // a queue in flight (its run is not recorded yet): a second tap or refresher turn waits for it
   const refused = new Map();   // stage -> the CLI's refusal: the auto-queue does not ask again; the owner's tap does
   /** the urge's view for project p: the open breaches worst first, the one a lane would fix (the worst that names a cause) and why none
@@ -39,9 +42,10 @@ export default cx => {
     if (f.live) throw fail(409, `${SPEED_FIX_LANE} ${f.live.id} is ${f.live.state}: one fix lane at a time`);
     if (!f.target) throw fail(409, f.why);
     if (asking) throw fail(409, 'a speed-fix lane is being queued: one fix lane at a time');
+    if (!queueCli) throw fail(409, "this dashboard is not the machine's own (norn dash): it queues no lane");
     asking = true;
     try {
-      const { breach: b, cause, stage } = f.target, cli = o.speedFixCli ?? metaCli, loc = ['--project', p.file, '--state', p.state];
+      const { breach: b, cause, stage } = f.target, cli = queueCli, loc = ['--project', p.file, '--state', p.state];
       const notes = p.lane_defaults?.notes ? path.resolve(expandLate(p.lane_defaults.notes, { lane: SPEED_FIX_LANE })).replace(/\\/g, '/') : null;
       const brief = path.join(path.resolve(p.briefs_dir || path.join(p.state, 'briefs')), `${SPEED_FIX_LANE}-${stage}-brief.md`);
       const others = cx.speed.breaches().filter(x => x.budget !== b.budget).map(breachWords);
@@ -58,7 +62,7 @@ export default cx => {
   }
   // the refresher's step: the auto-queue (AUTO_QUEUE), on the first project, for a breach whose stage was never queued nor refused
   async function urge(p) {
-    if (!AUTO_QUEUE || asking || p !== firstP() || !cx.speed.breaches().length) return;
+    if (!AUTO_QUEUE || !queueCli || asking || p !== firstP() || !cx.speed.breaches().length) return;
     const f = await fixOf(p);
     if (f.live || !f.target || f.runs.stages.has(f.target.stage) || refused.has(f.target.stage)) return;
     await queue(p, f).catch(() => { /* refused: kept in `refused`, the Inbox row and GET /api/speed say it */ });
