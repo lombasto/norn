@@ -17,6 +17,8 @@
 // perf-decay D5: what the owner feels is judged. The page posts each tab switch's click-to-paint (POST /api/speed/paint); paint() keeps
 // it in memory per tab, and `paint <tab>` is judged over the window like a route's p95 (budgets.json paint): 1 Dec's 5-10 s switches
 // would have opened it in their first quarter of an hour, where the GET budgets saw only the data's arrival.
+// perf-decay D2: the urge. The watcher keeps its own stalls (what a loop breach names as its cause), shares the census and them through
+// causes(), and waive() drops a breach until `until` (the Inbox's "Waive 7 days", routes/speed.mjs, which also queues the speed-fix lane).
 // dash-speed S11c (PLAN-S11.md 4): a 304 (server.mjs send: the page holds the body) is judged like a 200 for ms, starts and log reads;
 // the kb row reads the last full body; GET /api/speed lists each route's answers in the window (n, n_304).
 import fs from 'node:fs';
