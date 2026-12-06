@@ -552,7 +552,7 @@ function h6world({ budget = { max_claude_workers: 0 }, guarantor = null, claude 
   }
   fs.writeFileSync(registerFile(pdir), JSON.stringify({ sources: { repo: ['CLAUDE.md'] }, rows: [{ id: H6B_ROW, source: 'CLAUDE.md', text: 'Never use `git stash` in any worktree.', class: 'mechanical', ...(guarantor ? { guarantor } : {}) }] }));
   const o = [], e = [], run = argv => main([...argv, '--project', pf, '--state', state, '--budget', bf], { META_ROOT: root, META_ROLE: 'owner', META_NO_TICK: '1' }, s => o.push(s), s => e.push(s));
-  const files = re => { try { return fs.readdirSync(path.join(state, 'fixer')).filter(f => re.test(f)).sort().map(f => path.join(state, 'fixer', f)); } catch { return []; } };
+  const files = re => { try { return fs.readdirSync(path.join(state, 'fixer')).filter(f => re.test(f)).sort().map(f => path.join(state, 'fixer', f)); } catch { return []; /* no fixer folder yet: nothing launched, no file */ } };
   const queued = () => Object.values(loadState(state).items).filter(i => i.kind === 'run' && i.state === 'queued');
   // the queue fills a queued run as a new run with the same brief; here the queued one is withdrawn and its run recorded started + ended
   const end = (brief, answer) => {

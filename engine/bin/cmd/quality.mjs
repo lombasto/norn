@@ -13,7 +13,7 @@ import { loadRegister, registerFile, sourceFiles, filesUnder } from '../../lib/s
 import { guarantorKind } from '../../lib/slop/homes.mjs';
 import { effectiveRules, replay } from '../../lib/slop/check.mjs';
 import { floorOf } from '../../lib/floor.mjs';
-import { readJsonS } from '../../lib/fsnap.mjs';
+import { readJsonS, readText } from '../../lib/fsnap.mjs';
 import { spawnSync } from 'node:child_process';
 import { openCards } from '../../lib/rules.mjs';
 import os from 'node:os';
@@ -188,13 +188,15 @@ function launchFlags(argv) {
   }
   return { flags, pos };
 }
+// a launch command's own errors are usage errors (exit 2 with its usage); anything else is a bug and throws
+const launchFail = (e, err, usage) => { if ([RunError, ConfigError, RecordError, RunRefused].some(E => e instanceof E)) return fail(err, e.message, shapeUsage(e, usage)); throw e; };
 
 export function fixCmd(argv, env, out, err) {
   try {
     const { flags, pos } = launchFlags(argv), [verb, id, extra] = pos;
     if (!['start', 'keep'].includes(verb) || !id || extra) throw new RunError('start DIR-n | keep RUN-n');
     const w = where(flags, env), { project, state } = w;
-    if (verb === 'keep') return keepRun(w, flags, env, id, out);
+    if (verb === 'keep') return keepRun({ w, flags, env, out }, id);
     if (!project) throw new RunError('norn fix needs --project (the files the findings name are in its repo)');
     const items = loadState(state).items, d = items[id];
     if (!d || d.kind !== 'directive' || !d.data?.fixall) throw new RunError(`${id} is not a Fix all directive`);
@@ -219,10 +221,7 @@ export function fixCmd(argv, env, out, err) {
     const msg = { run: r.run, queued: !!r.queued, directive: id, batch: rows.length, left: plan.left.length - rows.length, brief: brief.replace(/\\/g, '/') };
     out(flags.json ? JSON.stringify(msg) : `${r.queued ? 'QUEUED' : 'STARTED'} ${r.run} fixer of ${id}: ${rows.length} finding(s), read-only, docs class (${[o.executor, o.agent, o.model, o.effort].filter(Boolean).join(' ')}); ${msg.left} left after it; answer -> ${notes.replace(/\\/g, '/')}`);
     return 0;
-  } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) return fail(err, e.message, shapeUsage(e, FIX_USAGE));
-    throw e;
-  }
+  } catch (e) { return launchFail(e, err, FIX_USAGE); }
 }
 
 // ---------- doc-findings-view H6b (PLAN-HOMES s.4 "How a guarantor is proposed", s.2 "Who creates rows"): the launcher ----------
@@ -234,7 +233,6 @@ export function fixCmd(argv, env, out, err) {
 const DAY = 864e5, stampNow = () => new Date().toISOString().replace(/[-:.]/g, '').replace(/Z$/, '');
 const pickWords = o => [o.executor, o.agent, o.model, o.effort].filter(Boolean).join(' ');
 const budgetOf = (flags, env) => { const bf = flags.budget || path.join(metaRoot(env), 'local', 'budget.json'); return fs.existsSync(bf) ? readJsonFile(bf) : {}; };
-const readOr = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 // the repo's files are its tracked ones (a register source is a file of the repo, never a build output)
 function gitFiles(root) {
   const r = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20 });
@@ -263,20 +261,17 @@ const started = (r, what, o, notes) => `${r.queued ? 'QUEUED' : 'STARTED'} ${r.r
 export function registerRunCmd(argv, env, out, err) {
   try {
     const { flags, pos } = launchFlags(argv), [verb, id, extra] = pos;
-    if (!(verb === 'draft' && !id) && !(verb === 'propose' && id && !extra)) throw new RunError('propose <row> | draft');
+    if (!{ draft: !id, propose: !!id && !extra }[verb]) throw new RunError('propose <row> | draft');
     const w = where(flags, env);
     if (!w.project) throw new RunError(`norn register ${verb} needs --project (the register and its sources are the project's)`);
-    return verb === 'draft' ? draftStart(w, flags, env, out) : proposeStart(w, flags, env, id, out);
-  } catch (e) {
-    if (e instanceof RunError || e instanceof ConfigError || e instanceof RecordError || e instanceof RunRefused) return fail(err, e.message, shapeUsage(e, 'norn register propose <row> | draft [--queue] [--json] [--project P | --state D] [--machine F] [--budget F] [--as role]'));
-    throw e;
-  }
+    return verb === 'draft' ? draftStart({ w, flags, env, out }) : proposeStart({ w, flags, env, out }, id);
+  } catch (e) { return launchFail(e, err, 'norn register propose <row> | draft [--queue] [--json] [--project P | --state D] [--machine F] [--budget F] [--as role]'); }
 }
-function proposeStart(w, flags, env, id, out) {
+function proposeStart({ w, flags, env, out }, id) {
   const { project, state } = w, reg = loadRegister(project.project_dir), row = reg?.rows.find(x => x.id === id);
   if (!row) throw new RunError(`no register row ${id} in ${fwd(registerFile(project.project_dir))}${reg ? '' : ': draft the register first (norn register draft)'}`);
   refuseHeld(state, PROPOSE_STAGE, `proposal of ${id}`);
-  const root = sideRoot(project, sourceFiles(reg, { repo: [row.source] }).repo.length ? 'repo' : 'project'), file = path.join(root, row.source), input = proposalInput(row, file, readOr(file));
+  const root = sideRoot(project, sourceFiles(reg, { repo: [row.source] }).repo.length ? 'repo' : 'project'), file = path.join(root, row.source), input = proposalInput(row, file, readText(file));
   const ids = row.guarantor?.ids || [], breaks = refusals(state, { since: Date.now() - 30 * DAY }).filter(x => ids.includes(x.rule)).map(x => ({ run: x.run, at: x.at, tool: x.tool, target: x.target, watch: !!x.watch }));
   const floor = floorOf(budgetOf(flags, env)), kind = guarantorKind(row.text);
   const text = guarantorBrief({ project: project.name, row: input.row, places: input.places, breaks, root: project.root, floor });
@@ -285,21 +280,22 @@ function proposeStart(w, flags, env, id, out) {
   out(flags.json ? JSON.stringify({ run: r.run, queued: !!r.queued, row: id, kind, brief: fwd(brief) }) : started(r, `guarantor proposal of ${id}: ${kind ? KIND_WORDS[kind] : 'no kind (the rule names nothing a check can match: the run may answer not checkable)'}`, o, notes));
   return 0;
 }
-function draftStart(w, flags, env, out) {
+function draftStart(c) {
+  const { w, flags, env, out } = c;
   const { project, state } = w, pdir = project.project_dir, reg = loadRegister(pdir);
   refuseHeld(state, REGISTER_STAGE, 'register draft');
   // the register's sources; a project with no register yet drafts from its root steering files (Apply adds them as its sources)
   const tracked = gitFiles(project.root), src = reg ? sourceFiles(reg, { repo: tracked, project: filesUnder(pdir) }) : { repo: tracked.filter(f => /^(?:CLAUDE|AGENTS)\.md$/.test(f)), project: [] };
-  const files = ['repo', 'project'].flatMap(side => src[side].map(source => ({ source, side, text: readOr(path.join(sideRoot(project, side), source)) ?? '' })));
+  const files = ['repo', 'project'].flatMap(side => src[side].map(source => ({ source, side, text: readText(path.join(sideRoot(project, side), source)) ?? '' })));
   const floor = floorOf(budgetOf(flags, env)), known = knownIds(pdir, tracked), batch = fixBatch(withDefaults({ policy: project.policy }).policy);
   const draft = registerDraft({ files, reg, rules: ledgerRules(state), known, batch });
   if (!draft.filled.length && !draft.items.length) { out(`register draft of ${project.name}: nothing to draft (every sentence of ${files.length} source file(s) has its row or is prose)`); return 0; }
   const f = path.join(fixerDir(state), `register-${stampNow()}.draft.json`), d = { project: project.name, floor, known, draft, answers: {} };
-  if (!draft.runs) { const { kept } = keepRegisterRun(state, d, null, '', { readSource: (s, side) => readOr(path.join(sideRoot(project, side), s)) }); out(draftChecked(kept)); return 0; }
-  return draftBatch(w, flags, env, f, d, 0, out);
+  if (!draft.runs) { const { kept } = keepRegisterRun(state, d, null, '', { readSource: (s, side) => readText(path.join(sideRoot(project, side), s)) }); out(draftChecked(kept)); return 0; }
+  return draftBatch(c, f, d, 0);
 }
 /** start batch k of a register draft (its draft file saved first: the run's end reads it) */
-function draftBatch(w, flags, env, f, d, k, out) {
+function draftBatch({ w, flags, env, out }, f, d, k) {
   const items = d.draft.batches[k], brief = f.replace(/\.draft\.json$/, `-${k + 1}.brief.md`);
   const text = registerBrief({ project: d.project, items, known: d.known, taken: d.draft.taken, run: k + 1, runs: d.draft.runs, floor: d.floor });
   fs.mkdirSync(path.dirname(f), { recursive: true }); atomicWrite(f, JSON.stringify(d) + '\n');
@@ -310,14 +306,15 @@ function draftBatch(w, flags, env, f, d, k, out) {
 const draftChecked = k => `register draft checked: ${k.rows.length} row(s), ${Object.values(k.prose).flat().length} prose, ${k.dropped.length} dropped: ONE card on Docs > Rules${k.dropped.length ? ` (dropped: ${k.dropped.slice(0, 5).map(x => `${x.id} ${x.why}`).join('; ')})` : ''}`;
 /** `norn fix keep RUN-n`: the end of a proposal / register run - its answer checked by code (fixer.mjs keepProposalRun / keepRegisterRun),
  *  ONE card kept or none, the register draft's next batch started; the job file records the check, so a second keep changes nothing */
-function keepRun(w, flags, env, id, out) {
+function keepRun(c, id) {
+  const { w, out } = c;
   const { project, state } = w, r = loadState(state).items[id];
   if (r?.kind !== 'run' || r.data?.lane !== FIX_LANE || ![PROPOSE_STAGE, REGISTER_STAGE].includes(r.data.stage)) throw new RunError(`${id} is not a guarantor proposal or register draft run`);
   if (!r.end) throw new RunError(`${id} is ${r.state}: its end runs norn fix keep`);
   const jf = jobFile(r.data.brief), job = readJsonS(jf);
   if (!job) throw new RunError(`${id}: no job file beside its brief (${fwd(jf)})`);
   if (job.checked) { out(`${id}: already checked (${job.checked.at}: ${job.checked.state})`); return 0; }
-  const answer = readOr(r.data.notes) ?? '', mark = (s, why = null) => atomicWrite(jf, JSON.stringify({ ...job, checked: { at: new Date().toISOString(), state: s, ...(why ? { why } : {}) } }) + '\n');
+  const answer = (r.data.notes && readText(r.data.notes)) ?? '', mark = (s, why = null) => atomicWrite(jf, JSON.stringify({ ...job, checked: { at: new Date().toISOString(), state: s, ...(why ? { why } : {}) } }) + '\n');
   if (job.kind === 'guarantor') {
     // a slop rule is replayed over the last 50 merges of the repo, as the check runs it (check.mjs replay: its new findings per merge)
     const a = keepProposalRun(state, job, answer, { replay: rule => replay({ repo: project.root, old: rule.id, as: [], rules: [rule] }) });
@@ -327,10 +324,10 @@ function keepRun(w, flags, env, id, out) {
   } else {
     const d = readJsonS(job.draft);
     if (!d?.draft) throw new RunError(`${id}: its register draft ${job.draft} is gone`);
-    const { next, kept } = keepRegisterRun(state, d, job.batch, answer, { readSource: (s, side) => readOr(path.join(sideRoot(project, side), s)) });
+    const { next, kept } = keepRegisterRun(state, d, job.batch, answer, { readSource: (s, side) => readText(path.join(sideRoot(project, side), s)) });
     atomicWrite(job.draft, JSON.stringify(d) + '\n'); mark(kept ? 'card' : 'answered');
     out(`${id}: register draft run ${job.batch + 1} of ${d.draft.runs} answered`);
-    if (next !== null) draftBatch(w, { ...flags, queue: true }, env, job.draft, d, next, out); else out(draftChecked(kept));   // the next batch on the queue path, as the tick starts a fixer
+    if (next !== null) draftBatch({ ...c, flags: { ...c.flags, queue: true } }, job.draft, d, next); else out(draftChecked(kept));   // the next batch on the queue path, as the tick starts a fixer
   }
   fs.rmSync(keepStamp(state, id), { force: true });
   return 0;
