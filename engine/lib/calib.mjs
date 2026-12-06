@@ -24,7 +24,11 @@ export function calibFamily(value) {
  * rate, the estimate now], calib (the CALIB.txt words after "CALIBRATION n at: ") } | throws CalibError (an unknown family; a weekly
  * reading >= 10 % with no reset or no priced spend to derive from) */
 export function calibChanges(o, { pct, at, model, src = 'owner reports', now = Date.now() }) {
-  if (model) return modelChanges(o, { pct, at, family: calibFamily(model), src, now });
+  return model ? modelChanges(o, { pct, at, family: calibFamily(model), src, now }) : weeklyChanges(o, { pct, at, src, now });
+}
+
+// the weekly reading (usage-priced S1): calib_time_utc + calib_pct, usd_per_pct re-derived at >= 10 %, the weekly estimate after it
+function weeklyChanges(o, { pct, at, src, now }) {
   const B = o.budget || {}, changes = { calib_time_utc: at, calib_pct: pct }, old = B.usd_per_pct;
   const d = pct >= 10 ? perPctFrom(o, B, Date.parse(at), pct) : null;   // the same priced spend the status sums, over [week start, the reading)
   if (d?.error) throw new CalibError(d.error);

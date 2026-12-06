@@ -110,11 +110,10 @@ const pc = x => (x === null || x === undefined ? '-' : '~' + (x < 1 ? x.toFixed(
 /** one row of the files read: file, reads (whole), runs, tokens written, cache reads caused (norn usage --sources, norn guard sources) */
 export const fileLine = (z, pre = '') => `- ${pre}${z.file}: ${z.reads} read${z.reads === 1 ? '' : 's'} (${z.whole} whole)${z.runs ? ` in ${z.runs} run${z.runs === 1 ? '' : 's'}` : ''}, `
   + `~${M(z.tokens)} tokens written -> ${M(z.reread)} cache reads (${pc(z.share === null ? null : z.share * 100)} of the ${z.runs ? 'window' : 'run'}'s)`;
-const fam = f => f.charAt(0).toUpperCase() + f.slice(1);
-// the Readings line (PLAN-S2 4.4): the weekly estimate, each calibrated family (no rate yet: the per cent as calibrated), the rest not calibrated
+// the Readings line (PLAN-S2 4.4): the weekly estimate, each calibrated family (no rate yet: the per cent as calibrated), the rest not calibrated (as STATUS lists them)
 const readingsLine = r => 'Readings: ' + [r.weekly === null ? 'weekly not calibrated' : `weekly ~${r.weekly.toFixed(1)} %`,
   ...r.models.map(x => (x.rated ? `${x.label} ~${x.reading.toFixed(1)} %` : `${x.label} ${x.reading} % as calibrated (no rate yet)`)),
-  ...(r.uncalibrated.length ? [`${r.uncalibrated.map(fam).join(', ')} not calibrated`] : [])].join(' · ');
+  ...(r.uncalibrated.length ? [`not calibrated: ${r.uncalibrated.join(', ')}`] : [])].join(' · ');
 /** text for `norn usage` */
 export function formatUsageWeek(u) {
   const L = [`Where the tokens went: ${u.window === 'week' ? 'this plan week' : 'last 7 days'} since ${u.since.slice(0, 16)}Z (${u.days} d) - ${u.totals.runs} runs, ~plan ${pc(u.totals.pct)}, ${u.totals.merged} merged`];

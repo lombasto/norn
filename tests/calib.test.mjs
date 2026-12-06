@@ -24,7 +24,7 @@ function fixture(recs, budget) {
   fs.writeFileSync(bf, JSON.stringify(budget, null, 2));
   const calib = (...a) => {
     const env = { ...process.env, META_ROOT: root, CLAUDE_CONFIG_DIR: cfg }; delete env.META_RUN_ID; delete env.META_PROJECT; delete env.META_STATE;
-    const r = spawnSync(process.execPath, [META, 'calib', ...a, '--budget', bf, '--machine', path.join(t, 'none.json')], { env, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [META, 'calib', ...a, '--budget', bf, '--machine', path.join(t, 'none.json')], { env, encoding: 'utf8', windowsHide: true });
     return { code: r.status, out: r.stdout.trim(), err: r.stderr.trim() };
   };
   return { t, root, bf, calib, calibTxt: () => fs.readFileSync(path.join(root, 'usage', 'CALIB.txt'), 'utf8').trimEnd().split('\n').at(-1) };

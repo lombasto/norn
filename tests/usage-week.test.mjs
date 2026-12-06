@@ -128,13 +128,13 @@ test('model column: a row names the families of its runs, a top spender its own;
   assert.deepEqual(Object.fromEntries(u.top.map(t => [t.id, t.model])), { [ids.f]: 'fable', [ids.o]: 'opus', [ids.n]: null });
   assert.deepEqual(u.readings, readings, 'the readings ride in the result (--json)');
   const L = formatUsageWeek(u).split('\n');
-  assert.equal(L[1], 'Readings: weekly ~78.0 % · Fable ~83.0 % · Opus 8 % as calibrated (no rate yet) · Haiku, Sonnet not calibrated');
+  assert.equal(L[1], 'Readings: weekly ~78.0 % · Fable ~83.0 % · Opus 8 % as calibrated (no rate yet) · not calibrated: haiku, sonnet');
   assert.match(L.find(l => l.startsWith('lane')), /^lane\s+stage\s+model\s+runs/);
   assert.match(L.find(l => l.startsWith('water')), /^water\s+S1\s+fable\+opus\s+2\s/);
   assert.match(L.find(l => l.startsWith(`- ${ids.f} `)), new RegExp(`^- ${ids.f} water S1 fable done:`));
   assert.ok(!formatUsageWeek(usageWeek([part], { now: NOW })).includes('Readings:'), 'no readings given (API billing, the dash): no line');
   assert.equal(formatUsageWeek(usageWeek([part], { now: NOW, readings: { weekly: null, models: [], uncalibrated: ['haiku', 'sonnet', 'opus', 'fable'] } })).split('\n')[1],
-    'Readings: weekly not calibrated · Haiku, Sonnet, Opus, Fable not calibrated');
+    'Readings: weekly not calibrated · not calibrated: haiku, sonnet, opus, fable');
 });
 
 test('norn usage --week: the Readings line from the budget (weekly estimate + model readings), read on a temp root', () => {
@@ -145,5 +145,5 @@ test('norn usage --week: the Readings line from the budget (weekly estimate + mo
   const o = [], e = [];
   const code = main(['usage', '--week', '--state', st, '--now', new Date(NOW).toISOString()], { ...process.env, META_ROOT: root, CLAUDE_CONFIG_DIR: cfg }, s => o.push(s), s => e.push(s));
   assert.equal(code, 0, e.join('\n'));
-  assert.equal(o.join('\n').split('\n')[1], 'Readings: weekly ~30.0 % · Fable 8 % as calibrated (no rate yet) · Haiku, Sonnet, Opus not calibrated');
+  assert.equal(o.join('\n').split('\n')[1], 'Readings: weekly ~30.0 % · Fable 8 % as calibrated (no rate yet) · not calibrated: haiku, sonnet, opus');
 });
