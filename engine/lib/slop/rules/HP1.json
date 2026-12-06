@@ -2,11 +2,11 @@
   "id": "HP1",
   "level": "WARN",
   "kind": "hotpath",
-  "title": "a dashboard request handler newly reaches a process start",
+  "title": "a dashboard request handler newly reaches a process start or reads the whole event log",
   "explain": {
-    "what": "A dashboard request handler reaches a process start (spawn, spawnSync, execFile, execFileSync, execSync, fork) through a chain of calls from `serve` in engine/dash/server.mjs that the merge base did not have, with a call site on a line the branch adds.",
-    "why": "Each start costs about 200 ms on Windows and blocks or delays every other request. Whole event-log reads (readEvents, loadState) are not covered: their callers outrun the graph reader's row cap. The runtime counters against engine/dash/budgets.json are the proof; this rule warns early.",
-    "fix": "Move it to a refresher on a timer and read its cached result, or waive the finding with the reason. Check by hand what the graph cannot see: a call through a value (`ps.map(closureCtx)`), an `ambiguous` or `method-unique` site, a dynamic import(), a `realpath` run in a loop."
+    "what": "A dashboard request handler reaches a process start (spawn, spawnSync, execFile, execFileSync, execSync, fork) through a chain of calls the merge base did not have, with a call site on a line the branch adds; or a GET entry newly reads the whole event log (readEvents, loadState, loadShared, copyItems, a readFileSync of a .jsonl), written in it or one call below it. The handlers: serve in engine/dash/server.mjs and every GET entry of a route module's table (engine/dash/routes/*.mjs, 'GET /api/x': fn).",
+    "why": "Each start costs about 200 ms on Windows and blocks or delays every other request; a whole-log read grows with the log. A log read is judged in the route and one call below it only, from the text: a deeper walk is cut by the graph reader's row cap. The runtime counters against engine/dash/budgets.json are the proof; this rule warns early.",
+    "fix": "Move it to a refresher on a timer and read its cached result (a route module's refresh step), or waive the finding with the reason. Check by hand what the rule cannot see: a call through a value from serve or a helper (`ps.map(closureCtx)`), an `ambiguous` or `method-unique` site, a dynamic import(), a `realpath` run in a loop, a log read two calls below a route, a route table whose keys are built (`GET /${f}`)."
   },
   "files": [
     "engine/**/*.mjs"
@@ -23,24 +23,32 @@
     "fork"
   ],
   "handlers": [
-    "engine/dash/server.mjs:serve"
+    "engine/dash/server.mjs:serve",
+    "engine/dash/routes/*.mjs:GET"
+  ],
+  "reads": [
+    "readEvents",
+    "loadState",
+    "loadShared",
+    "copyItems",
+    "readFileSync(?=\\s*\\([^)\\n]*\\.jsonl)"
   ],
   "depth": 6,
   "fixture": {
     "hit": {
       "base": {
-        "engine/dash/server.mjs": "// a dashboard server (fixture)\nimport http from 'node:http';\nimport { spawnSync } from 'node:child_process';\nexport function createDashboard() {\n  const serve = async (req, res) => {\n    if (req.method === 'GET') { res.end('ok'); return; }\n    res.end('no');\n  };\n  return http.createServer(serve);\n}\n"
+        "engine/dash/routes/x.mjs": "// a route module (fixture)\nimport { spawnSync } from 'node:child_process';\nexport default cx => {\n  const helper = () => spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).stdout.trim();\n  let head = '';\n  return {\n    routes: {\n      'GET /api/x': () => ({ head }),\n      'POST /api/x': ({ data }) => ({ ok: !!data }),\n    },\n    refresh: () => { head = 'x'; },\n  };\n};\n"
       },
       "head": {
-        "engine/dash/server.mjs": "// a dashboard server (fixture)\nimport http from 'node:http';\nimport { spawnSync } from 'node:child_process';\nexport function createDashboard() {\n  const gitHead = () => spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();\n  const serve = async (req, res) => {\n    if (req.method === 'GET') { res.end(gitHead()); return; }\n    res.end('no');\n  };\n  return http.createServer(serve);\n}\n"
+        "engine/dash/routes/x.mjs": "// a route module (fixture)\nimport { spawnSync } from 'node:child_process';\nexport default cx => {\n  const helper = () => spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).stdout.trim();\n  let head = '';\n  return {\n    routes: {\n      'GET /api/x': () => ({ head: helper() }),\n      'POST /api/x': ({ data }) => ({ ok: !!data }),\n    },\n    refresh: () => { head = 'x'; },\n  };\n};\n"
       }
     },
     "miss": {
       "base": {
-        "engine/dash/server.mjs": "// a dashboard server (fixture)\nimport http from 'node:http';\nimport { spawnSync } from 'node:child_process';\nexport function createDashboard() {\n  const gitHead = () => spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();\n  const serve = async (req, res) => {\n    if (req.method === 'GET') { res.end(gitHead()); return; }\n    res.end('no');\n  };\n  return http.createServer(serve);\n}\n"
+        "engine/dash/routes/x.mjs": "// a route module (fixture)\nimport { spawnSync } from 'node:child_process';\nexport default cx => {\n  const helper = () => spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).stdout.trim();\n  let head = '';\n  return {\n    routes: {\n      'GET /api/x': () => ({ head }),\n      'POST /api/x': ({ data }) => ({ ok: !!data }),\n    },\n    refresh: () => { head = 'x'; },\n  };\n};\n"
       },
       "head": {
-        "engine/dash/server.mjs": "// a dashboard server (fixture)\nimport http from 'node:http';\nimport { spawnSync } from 'node:child_process';\nexport function createDashboard() {\n  const gitHead = () => spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();\n  const branchOf = () => spawnSync('git', ['branch', '--show-current'], { encoding: 'utf8' }).stdout.trim();\n  let branch = '';\n  setInterval(() => { branch = branchOf(); }, 60000);\n  const serve = async (req, res) => {\n    if (req.method === 'GET') {\n      res.setHeader('x-branch', branch);\n      res.end(gitHead());\n      return;\n    }\n    res.end('no');\n  };\n  return http.createServer(serve);\n}\n"
+        "engine/dash/routes/x.mjs": "// a route module (fixture)\nimport { spawnSync } from 'node:child_process';\nexport default cx => {\n  const helper = () => spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).stdout.trim();\n  let head = '';\n  return {\n    routes: {\n      'GET /api/x': () => ({ head }),\n      'POST /api/x': ({ data }) => ({ ok: !!data }),\n    },\n    refresh: () => { head = helper(); },\n  };\n};\n"
       }
     }
   }
