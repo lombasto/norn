@@ -1,0 +1,215 @@
+// The controller's routes (PLAN-W9 3.4, stage D8): the Home view (GET /api/home: the thread, its events and side columns), an image the
+// thread shows (GET /api/file, sent through q.send with its type), the chat - one thread per project, its process started by the first
+// message and stopped when idle - with its event stream (GET /api/chat?live=1, answered here on res) and its POSTs (approve, undo, pick,
+// default, send), and the check-in tap (POST /api/checkin) with the flag the Inbox's replyNow shares. The chat and check-in POSTs say
+// `free`: they ran outside the serial POST queue and still do. The close hook ends the chat streams and the chats. server.mjs loads it
+// with every module of the folder. It imports neither server.mjs nor another route module.
+import fs from 'node:fs';
+import path from 'node:path';
+import { createChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
+import { ActError, showRoots, outboxDir, threadFile } from '../../lib/chatact.mjs';
+import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../../lib/models.mjs';
+import { RUN_ID_RE } from '../../lib/records.mjs';
+import { stopRunAsync, requeueRunAsync } from '../../lib/runs.mjs';
+import { realPath } from '../../lib/config.mjs';
+import { dwarfOf, doerOf } from '../../lib/crew.mjs';
+import { limitLines } from '../../lib/limitgate.mjs';
+import { stopsCheckins } from '../../lib/pausemode.mjs';
+import { readTextA, readdirA, forget } from '../../lib/fsnap.mjs';
+import { homeEvents } from '../home.mjs';
+import { parseLedgerLine } from '../ledger.mjs';
+import { isNeed, needsYou } from '../terms.mjs';
+const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+const free = fn => Object.assign(fn, { free: true });   // the core runs it outside the serial POST queue: a chat turn waits on no other write
+
+export default cx => {
+  const { o, fail, one, st, runsOf, rec, viewsA, policyOf, pauseOfP, hoOf, tail, iso, machine, platform, projectOf, cliEnv, STREAM_MAX } = cx;
+  let checkinStarting = false;   // a check-in tap or replyNow (inbox) started one: no second for 5 s (its tick.lock comes later)
+  // ---------- the controller chat: one thread per project (engine/lib/chat.mjs); the process is started by the first message and
+  // stopped when idle. Harness, model, effort, idle minutes, raw shell and the hand-off thresholds (policy.context.controller) are
+  // the Settings rows, read LIVE by the chat (chatConfig): a Settings save needs no dashboard restart.
+  function chatModel(p) {
+    const b = policyOf(p);
+    if (!isCoordinatorModel(loadCatalogue(), b.checkin_model) || !EFFORTS.includes(b.checkin_effort)) throw fail(400, 'Invalid check-in model or effort in the machine budget');
+    if (b.chat_executor !== 'claude') throw fail(400, `chat_executor ${b.chat_executor} is not wired yet (only claude; H5) - set it back to claude`);
+    return b;
+  }
+  const chats = new Map(), chatStreams = new Set();
+  function chatConfig(p) {
+    const b = chatModel(p), model = b.chat_model || b.checkin_model, effort = b.chat_effort || b.checkin_effort, cat = loadCatalogue();
+    if (!isCoordinatorModel(cat, model) || !EFFORTS.includes(effort)) throw fail(400, 'Invalid chat model or effort in the machine budget');
+    return { executor: b.chat_executor, exe: machine.claude?.exe ?? 'claude', model, effort,
+      idleMs: o.chatIdleMs ?? (Number.isInteger(b.chat_idle_min) && b.chat_idle_min > 0 ? b.chat_idle_min * 60000 : undefined),
+      rawShell: ['off', 'ask', 'on'].includes(b.chat_raw_shell) ? b.chat_raw_shell : 'off', context: { ...CONTEXT_DEFAULT, ...(b.policy?.context?.controller || {}) },
+      // what the picker / /model / /effort may choose (the Settings rows' own lists: the coordinator models, and the catalogue's Claude
+      // aliases that name one, so /model fable cannot reach a model the row does not offer), the usage estimate for /cost
+      choices: { models: coordinatorModels(cat), efforts: EFFORTS, alias: Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) }, perPct: b.usd_per_pct || null };
+  }
+  function chatOf(p) {
+    let c = chats.get(p.name);
+    if (!c) {
+      chatConfig(p);   // a bad Settings value is a 400 before any chat exists
+      c = createChat({ project: p, config: () => chatConfig(p), spawnFn: o.chatSpawnFn, env: cliEnv });
+      chats.set(p.name, c);
+    }
+    return c;
+  }
+  // C3: the chat profile's outbox (cards, timeouts, shown files) reaches the thread on every read too - also while no process runs
+  function drainChat(p, any = true) { try { const c = chatOf(p); if (any) c.drain(); } catch (e) { if (!e.status) throw e; /* no chat-capable executor: nothing to drain into */ } }
+  // META-DASH-ASYNC R1: a GET's drain - the outbox is listed on fs.promises; only events waiting there run the (sync, writing) drain;
+  // the thread is read into the request snapshot first (readThread is a lookup after this; S13: a chat made by this GET read it sync
+  // for its pick) and again after a drain that wrote to it
+  async function drainChatA(p) {
+    const any = (await readdirA(outboxDir(p.state))).some(e => e.name.endsWith('.json'));
+    await readTextA(threadFile(p.state));
+    drainChat(p, any); if (any) { forget(threadFile(p.state)); await readTextA(threadFile(p.state)); }
+  }
+  const actFail = e => (e instanceof ActError ? fail(e.status, e.message) : e);
+  // POST /api/chat/undo: the Undo of a done card - the verb the card names, written by the dashboard for the owner (no model)
+  async function chatUndo(p, line) {
+    if (!Number.isInteger(line) || line < 0) throw fail(400, 'line must be the thread line of a done card');
+    const items = readThread(p.state).items, l = items[line], u = l?.undo;
+    if (l?.kind !== 'done' || !u) throw fail(400, `thread line ${line} is not a done card with an Undo`);
+    if (items.some(x => x.kind === 'undone' && x.line === line)) throw fail(409, 'Undone already');
+    const why = `undo from the chat (thread line ${line})`, runOf = id => runsOf(st(p)).find(r => r.id === id);
+    if (u.verb === 'revoke' && /^DIR-(?:[a-z][a-z0-9]{0,15}-)?\d+$/.test(u.id)) await rec(p, { kind: 'directive', ev: 'revoke', id: u.id, by: 'dashboard', data: {} });
+    else if (u.verb === 'stop' && RUN_ID_RE.test(u.run)) {
+      const r = runOf(u.run);
+      if (r?.state !== 'queued') throw fail(409, `${u.run} is ${r?.state ?? 'gone'}: Undo withdraws only a queued run`);
+      await stopRunAsync({ state: p.state, locksDir: o.locksDir ?? path.join(path.dirname(path.resolve(p.state)), 'locks'), run: u.run, by: 'dashboard', intent: { kind: 'withdrawn' }, why });
+    } else if (u.verb === 'requeue' && RUN_ID_RE.test(u.run) && RUN_ID_RE.test(u.from)) {
+      try { await requeueRunAsync({ state: p.state, run: u.run, after: runOf(u.from)?.data.after ?? [], by: 'dashboard', why }); } catch (e) { throw fail(e.code === 3 ? 409 : 400, e.message); }
+    } else throw fail(400, `no undo verb ${u.verb}`);
+    await viewsA(p);
+    chatOf(p).note('undone', { line, verb: u.verb, by: 'owner' });
+    return { ok: true, line, verb: u.verb };
+  }
+  function chatStatus(p) {
+    const c = chats.get(p.name);
+    if (c) return c.status();
+    const t = threadState(readThread(p.state).items);
+    return { running: false, busy: false, segment: t.seg?.n ?? null, session_id: t.seg?.session_id ?? null };
+  }
+  // ---------- META-CONTROLLER C2: the Home tab (Look 3) = the thread + its side columns; reading it starts no chat process ----------
+  async function homeOf(p) {
+    await drainChatA(p);
+    const s = st(p), runs = runsOf(s), lines = readThread(p.state).items, seg = threadState(lines).seg;
+    // a card with no created time sits in the thread at its record's last event
+    const needs = (await cx.use('inbox').inbox(p)).filter(isNeed).map(n => (n.created ? n : { ...n, created: s.items[n.id]?.updated ?? null }));
+    const events = homeEvents({ thread: lines, runs, dwarf: dwarfOf, items: Object.values(s.items), ledger: p.ledger ? (await tail(p.ledger, 400)).map(parseLedgerLine) : [], needs });
+    const m = policyOf(p), usageLine = [...lines].reverse().find(l => l.kind === 'usage' && (!seg || l.seg === seg.n));
+    // C5: model / effort / raw shell as the NEXT start will use them (Settings, live); the context meter amber past no_new_step_k; the cost line
+    const live = (() => { try { return chatConfig(p); } catch { return null; } })(), cc = m.policy?.context?.controller ?? {}, day = new Date(); day.setHours(0, 0, 0, 0);
+    // META-CHAT-CONTROLS R1: the chat's pick (picker, /model, /effort) over the Settings rows; both shown; the session's own commands for the "/" menu
+    const pick = chatPick(lines), dm = live?.model ?? seg?.model ?? m.checkin_model ?? null, de = live?.effort ?? seg?.effort ?? m.checkin_effort ?? null;
+    const status = { ...chatStatus(p), executor: live?.executor ?? seg?.executor ?? m.chat_executor ?? 'claude', model: pick?.model ?? dm,
+      effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live?.choices ?? null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
+      ctx: usageLine?.ctx ?? null, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
+      cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
+    const nodes = new Map((await cx.use('runs').agents(p)).map(n => [n.id, n])), today = new Date().toDateString(), byNew = (a, b) => String(b.created).localeCompare(String(a.created));
+    // + a run that just ended HANDOFF and waits for its resume verdict (handoffOf step 'ending'): the lane is not idle, it hands off
+    const now = runs.filter(r => (['running', 'queued', 'claimed'].includes(r.state) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')
+      .map(r => { const n = nodes.get(r.id) ?? {}; return { run: r.id, lane: r.data.lane ?? null, ...doerOf(r), state: r.state, ran_min: n.ran_min ?? null, ctx: n.ctx ?? null, handoff: n.handoff ?? hoOf(p, r) }; })
+      .sort((a, b) => (a.state === 'running' ? 0 : 1) - (b.state === 'running' ? 0 : 1));
+    const { usage, spendDayOf } = cx.use('shell'), u = usage(p, m, await spendDayOf(p, m)), items = Object.values(s.items);
+    const side = { now, usage: { used: u.weeklyUsed ?? null, stop: u.weeklyStopPct ?? null }, interval_min: m.policy?.cadence?.checkin_interval_min ?? null,
+      checkins_paused: stopsCheckins(pauseOfP(p)), limits: limitLines(p.state),   // RM-37: Pause check-ins / Pause everything   // META-LIMIT-GATE: executors out of quota
+      waiting: needs.map(n => ({ id: n.id, type: n.type, title: n.title ?? n.id, created: n.created ?? null })),
+      ruled: items.filter(i => i.kind === 'decision' && new Date(i.created).toDateString() === today).sort(byNew).slice(0, 6)
+        .map(d => ({ id: d.id, text: d.data.question ? `${d.data.question}: ${d.data.choice ?? ''}` : d.data.choice ?? d.data.text ?? '', created: d.created, state: d.state })),
+      orders: items.filter(i => i.kind === 'directive' && i.state === 'active').sort(byNew).slice(0, 8).map(d => ({ id: d.id, text: d.data.text ?? '', created: d.created })) };
+    return { project: p.name, now: iso(), events, needs_you: needsYou(needs), approvals: events.filter(e => e.kind === 'approval' && e.state === 'pending').length, status, side };
+  }
+  // GET /api/file?project=&path=: an image the thread shows inline, served only from the allow-listed roots - the project root, its
+  // state dir, and the worktree + NOTES folder of each of its runs (shots live beside the work that made them). Real paths are compared
+  // (no .. or link escapes); anything else is refused.
+  const IMAGE = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+  const realOf = f => fs.promises.realpath(path.resolve(f)).catch(() => null);   // META-DASH-ASYNC R1: libuv realpath (= realpathSync.native) on the threadpool
+  // C3: the same roots norn_show may show (chatact.showRoots: + the briefs dir and lane worktrees / NOTES folders)
+  const fileRoots = p => showRoots(p.state, p);
+  async function fileOf(p, url) {
+    const raw = url.searchParams.get('path');
+    if (!raw) throw fail(400, 'path is required');
+    if (!path.isAbsolute(raw) || /^[\\/]{2}/.test(raw)) throw fail(400, 'path must be an absolute local path');
+    const real = await realOf(raw), f = real ?? realPath(raw);   // a missing file: its real folder + name (an 8.3 short spelling is judged, 404, not refused)
+    const inside = r => { const rel = path.relative(r, f); return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel); };
+    if (!fileRoots(p).some(inside)) throw fail(403, 'Outside the allowed roots (the project root, its state, its runs\' worktrees and NOTES folders)');
+    const type = IMAGE[path.extname(f).slice(1).toLowerCase()];
+    if (!type) throw fail(415, 'Only images (png, jpg, webp, gif)');
+    const stat = real ? await fs.promises.stat(real).catch(() => null) : null;
+    if (!stat?.isFile()) throw fail(404, 'File not found');
+    if (stat.size > 32 * 1024 * 1024) throw fail(413, 'Image larger than 32 MB');
+    return { type, data: await fs.promises.readFile(real) };
+  }
+
+  // GET /api/chat?live=1: Server-Sent Events, one `line` event per thread line (id = its line number) from `from` / Last-Event-ID + 1,
+  // then each line as it is appended
+  // META-DASH-ASYNC R1: the thread is read on fs.promises, so the replay and the subscription are no longer one tick - it subscribes
+  // first (lines appended meanwhile wait), reads, replays, then sends the waiting lines past the replay (by line number: no repeat, no gap)
+  async function openChat(p, res, from) {
+    if (chatStreams.size >= STREAM_MAX) throw fail(429, `Too many chat streams open (max ${STREAM_MAX})`);
+    const c = chatOf(p), early = [];
+    let send = (l, i) => early.push([l, i]);
+    const off = c.subscribe((l, i) => send(l, i));
+    chatStreams.add(res);
+    res.on('close', () => { off(); chatStreams.delete(res); });
+    let t;
+    try { forget(threadFile(p.state)); await readTextA(threadFile(p.state)); t = readThread(p.state, from); } catch (e) { off(); chatStreams.delete(res); throw e; }
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' });
+    const write = (l, i) => { try { res.write(`id: ${i}
+event: line
+data: ${JSON.stringify(l)}
+
+`); } catch { /* gone */ } };
+    t.items.forEach((l, k) => write(l, from + k));
+    for (const [l, i] of early) if (i >= t.count && i >= from) write(l, i);
+    send = write;
+  }
+  // META-DASH-ASYNC R1: a chat POST answers once its thread lines are on disk (the thread's write queue, lib/chat.mjs)
+  const flushed = data => async v => { await threadFlushed(projectOf(data).state); return v; };
+  return {
+    routes: {
+      'GET /api/home': ({ url }) => homeOf(one(url)),
+      'GET /api/file': async ({ url, send }) => { const r = await fileOf(one(url), url); send(200, r.data, r.type); },
+      'GET /api/chat': async ({ url, req, res }) => {
+        const p = one(url), last = req.headers['last-event-id'];
+        await drainChatA(p);
+        const from = Math.max(0, (last ? Number(last) + 1 : Number(url.searchParams.get('from'))) || 0);
+        await openChat(p, res, from);
+      },
+      'POST /api/chat/approve': free(({ data, via }) => {   // C3: an approval card's button (Approve once / Deny), as the owner - no model in between
+        const sendT = flushed(data);
+        if (typeof data.id !== 'string' || !['approve', 'deny'].includes(data.verdict)) throw fail(400, 'id and verdict (approve | deny) are required');
+        try { return sendT({ ok: true, ...chatOf(projectOf(data)).decide(data.id, data.verdict, { via }) }); } catch (e) { throw actFail(e); }
+      }),
+      'POST /api/chat/undo': free(async ({ data }) => flushed(data)(await chatUndo(projectOf(data), data.line))),
+      // META-CHAT-CONTROLS R1: the picker - this chat's model / effort from the next turn (null = back to the Settings row) ...
+      'POST /api/chat/pick': free(({ data }) => {
+        const sendT = flushed(data);
+        const v = {}; for (const k of ['model', 'effort']) if (data[k] !== undefined) { if (data[k] !== null && typeof data[k] !== 'string') throw fail(400, `${k} must be a string or null`); v[k] = data[k]; }
+        try { return sendT({ ok: true, status: chatOf(projectOf(data)).pick(v) }); } catch (e) { if (e.status) throw fail(e.status, e.message); throw e; }
+      }),
+      // ... and "make this the default": the pick becomes the Settings rows chat_model / chat_effort (one source of truth), the pick is cleared
+      'POST /api/chat/default': free(async ({ data }) => {
+        const sendT = flushed(data);
+        const p = projectOf(data), c = chatOf(p), st0 = c.status();
+        const r = await cx.use('settings').saveSettings(p, { chat_model: st0.model, chat_effort: st0.effort }, cx.settingsState(p).version);
+        return sendT({ ...r, status: c.pick({ model: null, effort: null }) });
+      }),
+      'POST /api/chat/send': free(({ data, via }) => {
+        const sendT = flushed(data);
+        if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 8000) throw fail(400, 'text is required (maximum 8000 characters)');
+        return sendT(chatOf(projectOf(data)).send(data.text, { via }));
+      }),
+      'POST /api/checkin': free(async ({ data }) => {
+        const p = projectOf(data);
+        if (stopsCheckins(pauseOfP(p))) throw fail(409, 'Check-ins are paused. Resume them first.');
+        if (cx.use('runs').lockFresh(p) || checkinStarting) throw fail(409, 'A check-in is already running or starting.');
+        checkinStarting = true;
+        try { return await platform.tick(p); } finally { const t = setTimeout(() => { checkinStarting = false; }, 5000); t.unref(); }
+      }),
+    },
+    close: () => { for (const r of chatStreams) r.end(); return Promise.all([...chats.values()].map(c => c.close())); },
+    share: { IMAGE, get checkinStarting() { return checkinStarting; }, set checkinStarting(v) { checkinStarting = v; } },   // Docs' image check; replyNow (inbox)
+  };
+};

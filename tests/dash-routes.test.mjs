@@ -232,7 +232,7 @@ test('close ends the chat\'s event stream: the fixture\'s folder is removed with
   assert.equal(x.status, 200);
   const rd = x.body.getReader();
   assert.match(new TextDecoder().decode((await rd.read()).value), /one line to replay/, 'the replay came');
-  const ended = (async () => { try { for (;;) if ((await rd.read()).done) return true; } catch { return true; } })();
+  const ended = (async () => { try { for (;;) if ((await rd.read()).done) return true; } catch { return true; /* the connection was cut at close: ended too */ } })();
   await f.done();
   assert.equal(await Promise.race([ended, new Promise(r => setTimeout(() => r(false), 5000))]), true, 'the stream ended at close');
   assert.equal(fs.existsSync(f.root), false);
