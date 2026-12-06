@@ -145,12 +145,21 @@ const laneRes = (lanes = [], homes = []) => {
   const named = [...new Set(lanes.filter(l => /^[A-Za-z0-9][\w.-]*$/.test(String(l))))].sort((a, b) => b.length - a.length), hs = homes.filter(h => /^[a-z][a-z0-9]{0,15}$/.test(String(h)));
   const odd = named.filter(l => /[-_.\d]/.test(l)), plain = named.filter(l => !/[-_.\d]/.test(l)), hq = hs.map(q).join('|');
   return { odd: odd.length ? `(?<![\\w.:/\\\\-])(?:${odd.map(q).join('|')})(?![\\w-]|\\.\\w)` : null, plain: plain.length ? `(?<=\\blanes? )(?:${plain.map(q).join('|')})\\b` : null,
-    home: hs.length && named.length ? `(?<![\\w.:/\\\\-])(?<hh>${hq})\\/(?<hn>${named.map(q).join('|')})(?![\\w/\\\\-]|\\.\\w)` : null,   // b/ci-fix: home b's lane ci-fix
+    home: hs.length && named.length ? `(?<![\\w.:/\\\\-])(?<hh>${hq})\\/(?<hn>[A-Za-z0-9][\\w.-]*[A-Za-z0-9])(?![\\w/\\\\-]|\\.\\w)` : null,   // b/ci-fix: home b's lane ci-fix, when ci-fix is known (re.lanes:
+    // the lane names listed a second time made the grammar too big to run fast)
     who: hs.length ? `\\b[Hh]ome (?<wh2>${hq})\\b(?![-/])` : null };
 };
 // one pass, leftmost match wins: an id range, ids (+ a run's outcome), CI-n, L:lane, PR #n, git word + sha, before -> after, a
 // comparison, range, a power, value, a home's lane, a bare known lane, an agent, x between numbers, operators, a word arrow
+// built once per set of lanes and homes: a page renders hundreds of texts with the same keys, and compiling the grammar cost more
+// than matching it (matchAll copies the regex, so one shared instance is safe)
+let reKey = null, reLast = null;
 function inlineRe(ctx) {
+  const key = `${(ctx.lanes || []).join('\n')}\n|${(ctx.homes || []).join('\n')}`;
+  if (key !== reKey) { reKey = key; reLast = buildRe(ctx); }
+  return reLast;
+}
+function buildRe(ctx) {
   const L = laneRes(ctx.lanes, ctx.homes);
   const alts = [
     String.raw`(?<idr>\b(?<id1>${IDS})(?<isep>\.\.|\/)(?<idm>\d+)\b)`,
@@ -170,7 +179,7 @@ function inlineRe(ctx) {
     String.raw`(?<op>!==|===|>=|<=|!=)`,
     String.raw`(?<=\S\s)(?<warr>->)(?=\s\S)`,
   ].filter(Boolean);
-  return new RegExp(alts.join('|'), 'g');
+  return Object.assign(new RegExp(alts.join('|'), 'g'), { lanes: new Set(ctx.lanes || []) });
 }
 function inline(text, ctx, re) {
   let out = '', i = 0;
@@ -183,7 +192,7 @@ function inline(text, ctx, re) {
       : g.a ? `<span class="pba" title="before → after">${val(g.a)}<span class="parr">→</span>${val(g.b)}</span>`
       : g.ca ? `<span class="pv pcmp">${val(g.ca)}${opHtml(g.cop)}${val(g.cb)}</span>`
       : g.range ? val(g.range.replace(/\s?[-–]\s?/, '–'), 'pv prange') : g.pw ? `<span class="ppow">${powHtml(g.pw)}</span>` : g.v ? val(g.v)
-      : g.hl ? idChip(`L:${g.hh}/${g.hn}`, ctx, g.hl, `lane ${g.hn} of home ${g.hh}`)
+      : g.hl ? (re.lanes.has(g.hn) ? idChip(`L:${g.hh}/${g.hn}`, ctx, g.hl, `lane ${g.hn} of home ${g.hh}`) : esc(g.hl))
       : g.bl || g.pl ? idChip(`L:${g.bl || g.pl}`, ctx, g.bl || g.pl)
       : g.who ? `<span class="pwho" title="${esc(g.wr ? `the ${g.wr} role${g.wh ? ` of home ${g.wh}` : ''}` : `home ${g.wh2}`)}">${esc(g.who)}</span>`
       : g.times ? '<span class="pop">×</span>' : g.op ? opHtml(g.op) : g.warr ? '<span class="parr">→</span>' : esc(m[0]);
