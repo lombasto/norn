@@ -483,7 +483,7 @@ function gitEvidence(wt) {
 }
 
 // DWARVES S2: this run's start record (its base, its start time); a record that does not read = none
-const startRec = () => { try { return loadState(state).items[run] ?? null; } catch { return null; } };
+const startRec = () => { try { return loadState(state).items[run] ?? null; } catch { return null; /* runs.jsonl unread: the end goes on without diff / slop */ } };
 // R4: the run's own diff, `git diff --shortstat <base>..HEAD` (5 s) -> { files, added, removed }; no base, or git failed = null
 function runDiff(wt) {
   const base = startRec()?.data.base;

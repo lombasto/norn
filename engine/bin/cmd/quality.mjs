@@ -280,6 +280,13 @@ function idleCmd(flags, env, out, err) {
 // ---------- DWARVES S2: norn runstats - per ended worker run its box-score facts, per group the 2.4 index (runstats.mjs) ----------
 export const RUNSTATS_USAGE = 'usage: norn runstats [--json] [--project P | --state D] [--since YYYY-MM-DD | Nd] [--by lane|config|dwarf] [--machine F]    (read-only: one row per ended worker run, one index row per group (default dwarf) against the crew\'s runs like its own; a field a run lacks reads "not recorded", never 0; no --project / --state = every project in machine.json)';
 const RUNSTATS_FLAGS = ['json!', 'project', 'state', 'since', 'by', 'machine'];
+// --since YYYY-MM-DD | Nd -> ms (none = every run)
+function sinceOf(v) {
+  if (v === undefined) return 0;
+  const d = /^(\d+)d$/.exec(v), ms = d ? Date.now() - Number(d[1]) * 86400e3 : /^\d{4}-\d{2}-\d{2}/.test(v) ? Date.parse(v) : NaN;
+  if (!Number.isFinite(ms)) throw new RunError(`--since must be YYYY-MM-DD or Nd, e.g. 30d (got ${v})`);
+  return ms;
+}
 export function runstatsCmd(argv, env, out, err) {
   try {
     const flags = {};
@@ -292,12 +299,7 @@ export function runstatsCmd(argv, env, out, err) {
     }
     const by = flags.by ?? 'dwarf';
     if (!RS_BY.includes(by)) throw new RunError(`--by must be ${RS_BY.join(' | ')} (got ${flags.by})`);
-    let since = 0;
-    if (flags.since !== undefined) {
-      const d = /^(\d+)d$/.exec(flags.since);
-      since = d ? Date.now() - Number(d[1]) * 86400e3 : /^\d{4}-\d{2}-\d{2}/.test(flags.since) ? Date.parse(flags.since) : NaN;
-      if (!Number.isFinite(since)) throw new RunError(`--since must be YYYY-MM-DD or Nd, e.g. 30d (got ${flags.since})`);
-    }
+    const since = sinceOf(flags.since);
     const m = machineOf(flags, env);
     const targets = flags.project || flags.state || !m.machine?.projects?.length ? [where(flags, env)]
       : m.machine.projects.map(p => { const project = loadProject(p.config, { meta: m.root }); return { project, state: project.state }; });

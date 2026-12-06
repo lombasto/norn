@@ -691,8 +691,9 @@ export function notesWarnings(o) {
 const startBase = o => (o.worktree && headOf(o.worktree)?.sha) || undefined;
 // DWARVES S2 R3 / R9: a worker run's brief size, the tracked files its Scope holds at start (one `git ls-files`, 5 s) and the done run
 // it redoes (none on a resume). A brief or a git that does not read leaves its field out: never the launch
-function boxFacts(o) {
+function boxFacts(o, info) {
   const out = {};
+  if (!takesDwarf({ ...o, kind: o.kind || info.kind })) return out;
   let text = null;
   try { text = fs.readFileSync(o.brief, 'utf8'); } catch { /* no brief_stats */ }
   if (text !== null) {
@@ -1017,7 +1018,7 @@ function spawnTrackedRun(o, info, claim, col, hbMs, staleMs) {
     const resumes = o.resumes || 0;
     const warnings = [...notesWarnings(o), ...floorNotice(o), ...offerNotice(o), ...limitNotice(o), ...fableNotice(o), ...(o.dod?.mode === 'warn' && !o.dod.ok && !o.resumeOf ? [o.dod.why] : [])];
     const ctx_marks = ad.hasCtxMarks ? { ...ctxLimits(specPolicy({ ctx_from: policySource(o) }), ctxRole(o)), src: 'role' } : undefined;
-    const facts = takesDwarf({ ...o, kind: o.kind || info.kind }) ? boxFacts(o) : {};
+    const facts = boxFacts(o, info);
     const ev = withDwarf(o, info, staleMs, dw => record(o.state, { kind: 'run', ev: 'start', by: 'launcher', data: drop({ ...startFields(o, info), base: startBase(o), ...facts, ...dw, launcher: launcherOf(), log, final, session_id, ...runTail(o), ctx_marks, warnings: warnings.length ? warnings : undefined, claim: claim ?? undefined, collide: col?.stamp?.length ? col.stamp : undefined }) }));
     const run = ev.id;
     lock.refresh({ run });
