@@ -5,11 +5,12 @@
 // and `norn run` refuses a further round on the item until an approach review is recorded (a decision with approach_review =
 // RM-n, newer than the flag, by the owner or by a run of another executor / model than the stuck rounds). A merge resets it.
 // The fold is pure (derive calls it); stuck.json keeps the tick's flags for the run refusal and the one-notice rule.
+// The item carries its earlier approach reviews (RM-37 S3b): the tree, road show, the next review's brief in full, the notice and the wake.
 import fs from 'node:fs';
 import path from 'node:path';
 import { POLICY_DEFAULTS } from './policy.mjs';
 import { isMergeRun } from './checkins.mjs';
-import { loadState, authorOf, REVIEW_STAGE } from './records.mjs';
+import { loadState, authorOf, REVIEW_STAGE, dayOf } from './records.mjs';
 
 const DAY = 864e5;
 const OWNER = ['owner', 'dashboard'];
@@ -85,9 +86,28 @@ export const mergesOf = (runs, branches) => [...branches.flatMap(b => b.merges.l
 export const stuckWords = s => `${s.runs} runs, ${s.days} days, ${s.stopped_row} stopped in a row`;
 const reasonLines = s => s.reasons.map(x => `  ${x.run} (${x.ts.slice(0, 16)}Z): ${x.why || '(no why)'}`);
 
+// S3b (RM-37, DEC-b-394 'carry'): the item carries its approach reviews; nothing new is recorded. One fold per world (worldOf), not
+// one per item: item id -> [{ id, ts, by, verdict }] oldest first, verdict = the choice's first word when it is keep or change, else
+// other. A later "data" ruling (S3c) hangs its causes on these same rows.
+const VERDICTS = ['keep', 'change'];
+const verdictOf = choice => (w => (VERDICTS.includes(w) ? w : 'other'))(String(choice ?? '').trim().split(/[^a-z]/i)[0].toLowerCase());
+export function reviewsOf(items) {
+  const by = {};
+  for (const d of Object.values(items)) if (d.kind === 'decision' && d.data?.approach_review)
+    (by[d.data.approach_review] ||= []).push({ id: d.id, ts: d.created, by: authorOf(d), verdict: verdictOf(d.data.choice) });
+  for (const xs of Object.values(by)) xs.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts) || a.id.localeCompare(b.id));
+  return by;
+}
+/** one review in a line: `DEC-b-56 keep 24 Nov` (road show, the notice, the wake) */
+export const reviewWords = r => `${r.id} ${r.verdict} ${dayOf(r.ts)}`;
+// the brief's earlier reviews: each in full as recorded (a reviewer rules on the causes they named, so nothing is shortened)
+const earlierLines = ds => ds.flatMap(d => [`${d.id}, ${String(d.created).slice(0, 16).replace('T', ' ')}Z, by ${authorOf(d)}${d.run ? ` (${d.run})` : ''}`,
+  `Choice: ${d.data?.choice ?? ''}`, `Why: ${d.data?.why ?? ''}`, '']);
+
 // ---------- the tick: stuck.json, the one notice per flag, the gate fact ----------
 export const stuckFile = state => path.join(state, 'stuck.json');
 export const readStuck = state => { try { return JSON.parse(fs.readFileSync(stuckFile(state), 'utf8')); } catch { return {}; } };
+const reviewedClause = x => (x.review ? `; reviewed before: ${x.review}` : '');
 
 /** tree items -> the flags now (stuck.json rewritten; a cleared flag leaves) + one notice per NEW flag [{ title, body }] */
 export function stuckSweep(state, items, { project = null } = {}) {
@@ -96,12 +116,13 @@ export function stuckSweep(state, items, { project = null } = {}) {
     const s = n.stuck;
     if (!s?.flag) continue;
     const lanes = (n.links || []).filter(t => t.startsWith('lane:')).map(t => t.slice(5));
-    next[n.id] = { ts: s.flag.ts, why: s.flag.why, title: n.title, lanes, reasons: s.reasons, rounds: s.rounds, words: stuckWords(s),
+    const rv = (n.reviews || []).filter(r => Date.parse(r.ts) < Date.parse(s.flag.ts)).at(-1);   // S3b: reviewed before this flag
+    next[n.id] = { ts: s.flag.ts, why: s.flag.why, title: n.title, lanes, reasons: s.reasons, rounds: s.rounds, words: stuckWords(s), ...(rv ? { review: reviewWords(rv) } : {}),
       noticed: prev[n.id]?.ts === s.flag.ts ? prev[n.id].noticed : null };
     if (!next[n.id].noticed) {
       next[n.id].noticed = new Date().toISOString();
       notices.push({ title: `Norn${project ? ' ' + project : ''}: ${n.id} stuck - ${s.flag.why.join(', ')}`,
-        body: `${n.id} ${n.title}: ${stuckWords(s)}. Further rounds are refused until an approach review (norn stuck brief ${n.id}). Last stops:\n${reasonLines(s).join('\n')}` });
+        body: `${n.id} ${n.title}: ${stuckWords(s)}${reviewedClause(next[n.id])}. Further rounds are refused until an approach review (norn stuck brief ${n.id}). Last stops:\n${reasonLines(s).join('\n')}` });
     }
   }
   if (JSON.stringify(prev) !== JSON.stringify(next)) fs.writeFileSync(stuckFile(state), JSON.stringify(next, null, 1) + '\n');
@@ -127,7 +148,7 @@ export const stuckProbe = state => () => flagsOpen(state).map(x => 'stuck:' + x.
 
 /** the wake text's extra lines: per open flag, the last three stop reasons side by side */
 export const stuckWake = (state, why) => flagsOpen(state).filter(x => String(why).includes('stuck:' + x.id))
-  .map(x => `\n${x.id} stuck (${x.why.join(', ')}; ${x.words}); last stops:\n${reasonLines(x).join('\n')}`).join('');
+  .map(x => `\n${x.id} stuck (${x.why.join(', ')}; ${x.words}${reviewedClause(x)}); last stops:\n${reasonLines(x).join('\n')}`).join('');
 
 /** norn run: the refusal of a further round on a stuck item (lane linked to it, or --item); null = go. The review run itself
  * (stage APPROACH-REVIEW on another executor / model than the stuck rounds) is the way out, so it goes. */
@@ -138,15 +159,17 @@ export function stuckRefusal(state, { lane, item, stage, executor, model } = {})
     + `norn rec add decision ... --approach-review ${hit.id} (by the owner, or a run of another executor / model than the stuck rounds)` : null;
 }
 
-/** the generated approach-review brief: the episode's first diagnosis (the first ended round since the last merge) + the stop reasons + the questions */
-export function reviewBrief(id, node, runs) {
+/** the generated approach-review brief: the episode's first diagnosis (the first ended round since the last merge) + the item's earlier
+ * reviews (reviews: its approach-review decisions, oldest first; S3b) + the stop reasons + the questions */
+export function reviewBrief(id, node, runs, reviews = []) {
   const s = node.stuck, since = ms(s.last_merge) ?? -Infinity, first = runs.filter(r => isRound(r) && r.state === 'exited' && startOf(r) >= since).sort((a, b) => startOf(a) - startOf(b))[0];
   const diag = first ? `${first.id} (${first.data?.stage || 'run'}, ${first.end?.outcome}): ${first.end?.summary || first.end?.why || '(no summary)'}${first.data?.notes ? `\nIts notes: ${first.data.notes}` : ''}` : '(no ended run)';
   return [`# ${id} approach review (generated by norn stuck brief)`, '',
     `${id} ${node.title} is stuck: ${(s.flag?.why || []).join(', ') || 'no flag now'}; ${stuckWords(s)}; last merge ${s.last_merge || 'never'}.`, '',
-    '## The first diagnosis', diag, '', '## The last stop reasons', ...reasonLines(s), '',
+    '## The first diagnosis', diag, '', ...(reviews.length ? ['## Earlier reviews', ...earlierLines(reviews)] : []), '## The last stop reasons', ...reasonLines(s), '',
     '## Answer', '1. Is the approach wrong? Say what the rounds kept trying and why it did not converge.',
-    '2. Which diagnosed cause is still open? Name each cause of the first diagnosis and whether a later round removed, kept or never touched it.',
+    reviews.length ? '2. For each cause an earlier review named: removed, kept or never touched? Then the new ones.'
+      : '2. Which diagnosed cause is still open? Name each cause of the first diagnosis and whether a later round removed, kept or never touched it.',
     '3. If many hand-offs fell on one problem, say whether one large-context run should hold it.', '',
     `Record the answer: norn rec add decision --lane <lane> --question "${id} approach review" --choice "<keep | change: ...>" --why "<...>" --approach-review ${id}`,
     `As this review run (role worker, stage ${REVIEW_STAGE}) you may record exactly this one decision yourself; the owner may record it too.`,
