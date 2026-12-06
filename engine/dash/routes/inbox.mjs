@@ -94,7 +94,8 @@ export default cx => {
     const e = kept.get(id), all = [...new Set([...files, ...(e?.more ?? [])])], k = `${key}\n${(await Promise.all(all.map(cx.statSig))).join('|')}`;
     if (e?.k === k) return e.v;
     const texts = new Map(await Promise.all(all.map(async f => [f, await fs.promises.readFile(f, 'utf8').then(t => t.replace(/^\uFEFF/, ''), () => null)]))), seen = new Set();
-    const v = build(f => { seen.add(f); if (texts.has(f)) return texts.get(f); try { return fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''); } catch { return null; } });
+    const v = build(f => { seen.add(f); if (texts.has(f)) return texts.get(f);
+      try { return fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''); } catch { return null; /* missing or unreadable: the card says the file is not there (fixer.mjs hunkMisfit), as before */ } });
     kept.set(id, { k, v, more: [...seen].filter(f => !files.includes(f)) });
     return v;
   }
