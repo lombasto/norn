@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SUB_CAP, capList, pickSub, subviewPage } from '../engine/dash/subviews.mjs';
-import { GUARD_SUBS, guardSummary, guardPart, BATCH_ROWS, structureOf } from '../engine/dash/guardparts.mjs';
+import { GUARD_SUBS, guardSummary, guardPart, guardHead, HEAD_WHY, BATCH_ROWS, structureOf } from '../engine/dash/guardparts.mjs';
 import { renderTab, loadTab, loadParts, partsKey } from '../engine/dash/ui.mjs';
 import { goAttrs } from '../engine/dash/cells.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
@@ -188,7 +188,7 @@ test('Per type: the closed store (lib/slophist.mjs) adds closed and 7-day counts
   assert.equal(guardPart({ ...g, hist }, 'types').types.hist, hist, 'the part carries it');
 });
 
-test('GET /api/guard?part=: the summary + one part; no part = the full view the chips on other tabs read', { timeout: 180000 }, async () => {
+test('GET /api/guard?part=: the summary + one part; header = the rows the header and the chips on other tabs read', { timeout: 180000 }, async () => {
   const f = await fixture();
   try {
     let s = (await f.get('/api/guard?project=kestrel&part=summary')).data;
@@ -197,8 +197,24 @@ test('GET /api/guard?part=: the summary + one part; no part = the full view the 
     const fix = (await f.get('/api/guard?project=kestrel&part=fix&limit=2')).data.fix;
     assert.ok(fix.batches.length <= 2 && fix.n === s.total && Number.isInteger(fix.nb), JSON.stringify(fix).slice(0, 200));
     assert.equal((await f.get('/api/guard?project=kestrel&part=nope')).status, 400);
-    assert.ok(Array.isArray((await f.get('/api/guard?project=kestrel')).data.rows), 'the full view stays for the chips');
+    const h = (await f.get('/api/guard?project=kestrel&part=header')).data;
+    assert.deepEqual([h.total, h.slop, h.pending, h.rows.length > 0], [s.total, true, false, true], 'the counts the header reads, beside its rows');
   } finally { await f.done(); }
+});
+
+// guard-speed S2: the header part keeps what the header, Runs and Settings read of a row and nothing else
+test('guardHead: no hint / tighten row; each row only the fields its readers use, the why cut; go and first_seen on the top and warn rows', () => {
+  const long = 'w'.repeat(400), row = (id, severity, x = {}) => ({ id, type: 'code', severity, new: true, first_seen: '2026-12-01T00:00:00Z', why: long, go: { tab: 'slop', jump: 'slop-' + id },
+    quote: 'q'.repeat(300), source: 's', places: [{ file: 'a.mjs', line: 1 }], action: 'rate it', rate: { fp: id }, ...x });
+  const g = { project: 'kestrel', pending: false, slop: true, voice: { popups: 'on', daily_cap: 3 }, total: 5,
+    rows: [row('V-1', 'low', { run: 'RUN-1' }), row('S-1', 'high', { run: 'RUN-2' }), row('M-x', 'medium', { type: 'models', cls: 'chores' }), row('V-2', 'low'), row('H-1', 'low'), row('T-S-1', 'low', { patch: '@@' })] };
+  const h = guardHead(g);
+  assert.deepEqual([h.project, h.pending, h.slop, h.voice, h.total], ['kestrel', false, true, g.voice, 5]);
+  assert.deepEqual(h.rows.map(r => r.id), ['V-1', 'S-1', 'M-x', 'V-2'], 'the hints and the tightening candidates stay on Slop');
+  assert.deepEqual(Object.keys(h.rows[0]).sort(), ['first_seen', 'go', 'id', 'new', 'run', 'severity', 'type', 'why'], 'the top row: his best action');
+  assert.deepEqual(Object.keys(h.rows[2]).sort(), ['cls', 'first_seen', 'go', 'id', 'new', 'severity', 'type', 'why'], 'a warn row: the badge, a pop-up; a class: the Settings chip');
+  assert.deepEqual(Object.keys(h.rows[3]).sort(), ['id', 'new', 'severity', 'type', 'why'], 'a low row past the top: its chip and its count');
+  assert.ok(h.rows.every(r => r.why.length === HEAD_WHY && r.why.endsWith('…')));
 });
 
 // RM-18 S1 moved `const nav` into paintNav() and left render()'s scroll-into-view on the bare name: the FIRST visit to each tab threw

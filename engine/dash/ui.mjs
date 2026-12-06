@@ -45,8 +45,10 @@ export function healthStates({ usage = null, rows = null } = {}) {
 }
 
 // ---------- data: one loader per tab over the S6 endpoints; get(path) -> JSON (throws on non-200) ----------
-// META-TEND P6: the Guard rows for the chips in place (one project; a missing / failing /api/guard never breaks the tab)
-const guardGet = (get, q, all) => (all ? Promise.resolve(null) : Promise.resolve().then(() => get(`/api/guard?${q}`)).catch(() => null));
+// META-TEND P6: the Guard rows for the chips in place (one project; a missing / failing /api/guard never breaks the tab). guard-speed S2:
+// the header part (guardparts.mjs guardHead), the same URL as the page header's (index.html guardHeader), so one answer serves both
+export const guardHeadUrl = q => `/api/guard?${q}&part=header`;
+const guardGet = (get, q, all) => (all ? Promise.resolve(null) : Promise.resolve().then(() => get(guardHeadUrl(q))).catch(() => null));
 // META-UX-BUILD S1 + S2: the ONE part loader. Instructions: its 5 parts of one view (project + its scan time), fetched in parallel after
 // the summary paints. A sub-view tab (subviews.mjs): the chosen sub-view's part of one view (project + sig + sub + limit).
 // META-UX-BUILD S3: Docs - the open file is its one part (&file=<key>) of one list (project + sig).

@@ -27,7 +27,7 @@ import { lintersFiles } from '../../lib/slop/linters.mjs';
 import { storeView, primeStore, foundPlan, acceptPlan, undoPlan, noteWritten } from '../../lib/slop/rulestore.mjs';
 import { atomicWriteAsync } from '../../lib/policy.mjs';
 import { REFUSAL_DAYS } from '../../lib/scope.mjs';
-import { guardSummary, guardPart, chipView, fixSheet, fixPick, fixOne, structureOf } from '../guardparts.mjs';
+import { guardSummary, guardPart, guardHead, chipView, fixSheet, fixPick, fixOne, structureOf } from '../guardparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
 export default cx => {
@@ -109,10 +109,12 @@ export default cx => {
     }).filter(x => x.open > 0 || ['card', 'failed', 'declined'].includes(x.fixer.at));
     return { rows: out, sent, cards };
   }
-  // META-UX-BUILD S2: ?part=summary (no list) or one sub-view's part (&limit= rows, SUB_CAP by default); no part = the full view (chips)
+  // META-UX-BUILD S2: ?part=summary (no list) or one sub-view's part (&limit= rows, SUB_CAP by default); header = the header's and the chips' rows
+  // (guard-speed S2); no part = the full view
   async function guardAt(p, url) {
     const g = await guardOf(p), name = url.searchParams.get('part'), lim = Number(url.searchParams.get('limit'));
     if (name === null) return chipView(g);
+    if (name === 'header') return guardHead(g);
     if (name === 'rules') Object.assign(g, await ruleRows(p, g.precision));   // S5: the header + chips: no hint / tighten rows, no patch text
     if (name === 'age') try { g.structure = structureOf(slopSeries(p.state).days); } catch (e) { g.structure = { error: String(e.message).slice(0, 200) }; }   // RM-42 S2: series.json (primed with the slop files); a torn file is said in the chart's place
     if (name === 'sheet') return { sheet: { ...fixSheet(g), usage: await fixUsage(p) } };   // S6: the Fix all sheet

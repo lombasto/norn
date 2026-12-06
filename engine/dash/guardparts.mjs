@@ -1,6 +1,7 @@
 // META-UX-BUILD S2: the Guard page in parts (the sub-view pattern, subviews.mjs). The first answer (`?part=summary`) carries no list:
 // the counts, the top row (SloppaChoppa's line), the type labels and a sig of the view (parts of the same sig are reused). Each
-// sub-view is one part, its list capped (`&limit=`) with its full count. No `part` = the full view (the chips on other tabs).
+// sub-view is one part, its list capped (`&limit=`) with its full count. `header` = the header and the chips on other tabs (guardHead).
+// No `part` = the full view (chipView; no page reads it since guard-speed S2).
 // Pure, no I/O: the server cuts the parts from guardOf; the browser reads GUARD_SUBS.
 // META-UX-BUILD S5 (REPORT s.2-3): Slop - To fix is ONE list in batches: rows grouped by check + kind of fix (the kind each check
 // declares, guardview.mjs), the kinds in the order ready, to draft, your call, only counts; a batch shows its first BATCH_ROWS rows and
@@ -44,9 +45,18 @@ export function batchesOf(rows) {
 }
 const kindsOf = rows => Object.fromEntries(KIND_ORDER.map(k => [k, rows.filter(r => (r.kind ?? 'drafts') === k).length]));
 
-/** META-UX-BUILD S5: the full view the header and the chips on every tab read - without the lint's hints and the tightening candidates
+/** META-UX-BUILD S5: the full view (no `part`) - without the lint's hints and the tightening candidates
  * (H- / T- rows: low, never warn, no chip; on a big project most of the rows) and without patch text; the counts stay whole */
 export const chipView = g => ({ ...g, rows: (g.rows || []).filter(r => !/^[HT]-/.test(r.id)).map(r => capPlaces(typeof r.patch === 'string' ? { ...r, patch: true } : r)) });
+
+/** guard-speed S2 (RM-b-82): the header part (`?part=header`) the header (badge, his line, pop-ups, Health), Runs and Settings (the chips
+ * in place) read - the chip view's rows with only the fields those read (norn/orc.mjs, cells.mjs guardChip, ui.mjs healthStates), the
+ * why cut to HEAD_WHY. A second-voice row's quote, source, places and fix words were most of the 185 KB full view (125 such rows on norn).
+ * go and first_seen only where read: the top row (his one best action) and the warn-level rows (the badge, a pop-up) */
+export const HEAD_WHY = 160;
+const headRow = ({ id, type, severity, new: fresh, first_seen, why, go, run, cls }, i) => ({ id, type, severity, new: !!fresh, ...(i === 0 || WARN(severity) ? { first_seen, go } : {}),
+  why: typeof why === 'string' && why.length > HEAD_WHY ? why.slice(0, HEAD_WHY - 1) + '…' : why, ...(run ? { run } : {}), ...(cls ? { cls } : {}) });
+export const guardHead = g => ({ project: g.project, pending: g.pending, slop: g.slop, voice: g.voice, total: g.total, rows: (g.rows || []).filter(r => !/^[HT]-/.test(r.id)).map(headRow) });
 
 // RM-42 S2: By age's second chart - the structure series the daily stores per day (series.json days[d].structure, lib/slop/measure.mjs
 // structurePoint): functions over any cap and over each cap, one line each, and the last day's numbers. The caps are named in the labels
