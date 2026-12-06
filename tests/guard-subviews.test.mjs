@@ -243,6 +243,31 @@ test('the chosen sub-view lives in the URL: a shared link lands on it, a tap pus
   } finally { await pg?.close(); await f.done(); }
 });
 
+// guard-speed S1 (RM-b-82): the Guard's logs are followed in memory (lib/slop/store.mjs), never re-read per answer - and never stale: an
+// append, a bad line, a rewrite (bigger than before: only its head tells) and a removal are each in the very next answer
+test('the Guard answer right after a write to its logs shows it: a check, a rating, a refusal, a rewrite, a removal', async () => {
+  const f = await fixture(), S = f.pa.state, at = new Date().toISOString();
+  const [chk, rat, ref] = [['slop', 'checks.jsonl'], ['slop', 'ratings.jsonl'], ['scope', 'refusals.jsonl']].map(x => path.join(S, ...x));
+  const add = (file, row) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, (typeof row === 'string' ? row : JSON.stringify(row)) + '\n'); };
+  const refusal = target => JSON.stringify({ at, run: 'RUN-2', lane: 'render', tool: 'Edit', target, why: 'outside Scope (DIR-1)' });
+  const ids = async () => (await f.get('/api/guard?project=kestrel')).data.rows.map(r => r.id);
+  try {
+    const was = new Set(await ids()), refused = async () => (await ids()).filter(x => x.startsWith('R-') && !was.has(x));
+    add(chk, { branch: 'norn/b-1', base: 'a', head: 'h1', hash: 'x', at, findings: [{ rule: 'M1', fp: 'fp1', file: 'a.mjs', line: 1, msg: 'm', voice: true }] });
+    assert.ok((await ids()).includes('V-fp1'), 'a check appended: its model finding is a row');
+    add(rat, { fp: 'fp1', rule: 'M1', up: true, by: 'census', at });
+    assert.ok(!(await ids()).includes('V-fp1'), 'a rating appended: the rated finding goes');
+    add(ref, '{ torn'); add(ref, refusal('a.mjs'));
+    const one = await refused();
+    assert.equal(one.length, 1, 'a refusal appended after a bad line: its row');
+    fs.writeFileSync(ref, refusal('b.mjs') + '\n' + refusal('c.mjs') + '\n');
+    const two = await refused();
+    assert.equal(two.length, 2, 'rewritten: its two rows'); assert.ok(!two.includes(one[0]), 'the row of the line rewritten away goes');
+    fs.rmSync(ref);
+    assert.deepEqual(await refused(), [], 'removed: no refusal row');
+  } finally { await f.done(); }
+});
+
 test('L-19: a corrupt seen.json or closed.json throws and is not written back; a missing one starts empty', async () => {
   const state = mkTmp('meta-l19-'), seen = path.join(state, 'advisory', 'seen.json'), closed = histFile(state);
   const list = [{ id: 'A-1', type: 'rules' }];
