@@ -2,8 +2,9 @@
 // default export once per dashboard with the core's context cx; the module returns its route table, its refresher step, its step after a
 // store poll, its part of the state stream's sig, and its share (the tree other pages read: cx.use('roadmap').treeOf). It imports neither
 // server.mjs nor another route module: what another page has comes through cx.use, so no import ring forms.
-import { loadRoadmap, checkLinks, linkForm, refTerm, writeRoadmapViewAsync, roadmapViewPath, RoadmapError } from '../../lib/roadmap.mjs';
+import { loadRoadmap, linkForm, refTerm, writeRoadmapViewAsync, roadmapViewPath, RoadmapError } from '../../lib/roadmap.mjs';
 import { recordAsync, RecordError, homeOf as homeIdOf } from '../../lib/records.mjs';
+import { syncWork } from '../syncwork.mjs';
 
 export default cx => {
   // cx.projects is read through its getter, never copied: reloadProjects replaces the list (Add a project)
@@ -81,8 +82,9 @@ export default cx => {
       if (op === 'reopen') ev = { data: { why: data.why } };
       ev.ev = op;
     }
-    // ROAD-LINK-FORM: a link / add stores the form checkLinks returns (this home's lanes bare on its own items, another home's prefixed)
-    try { const st = checkLinks(p.state, links, { project: p, item: op === 'add' ? null : id }); if (op === 'add' || op === 'link') ev.data.links = st; } catch (e) { if (e instanceof RoadmapError) throw fail(400, e.message); throw e; }
+    // ROAD-LINK-FORM: a link / add stores the form checkLinks returns (this home's lanes bare on its own items, another home's prefixed).
+    // dash-speed S8b2: the check asks the project's repo (a branch / sha link): it runs in syncWork's worker, never on this thread
+    try { const st = links.length ? await (o.syncWork ?? syncWork)('links', { stateDir: p.state, links, project: p, item: op === 'add' ? null : id }) : []; if (op === 'add' || op === 'link') ev.data.links = st; } catch (e) { if (e instanceof RoadmapError) throw fail(400, e.message); throw e; }
     let r;
     try { r = await recordAsync(p.state, { kind: 'item', id, by: 'dashboard', ...ev }, { views: false }); }
     catch (e) { if (e instanceof RecordError) throw fail(e.code === 2 ? 400 : 409, e.message); throw e; }
