@@ -80,11 +80,11 @@ test('no answer goes stale after a write: a claim renewed, a claim gone, a home\
     assert.ok(lanes.includes('fresh') && !lanes.includes('slop'), `the claims at the new tip: ${lanes.join(' ')}`);
     homeAt(L, 'b', 'b2');
     const d2 = (await f.get(U)).data, b2 = d2.homes.rows.find(r => r.home === 'b').head;
-    assert.notEqual(b2, b0, 'b\'s new head'); assert.equal(b2, git(L, ['rev-parse', 'refs/sync/home/b']));
+    assert.notEqual(b2, b0, 'b\'s new head'); assert.equal(b2, git(L, ['rev-parse', `refs/sync/home/${'b'}`]));
     git(L, ['pack-refs', '--all']);   // a pack moves every loose ref into packed-refs: the same answer
     assert.deepEqual((await f.get(U)).data.claims, d2.claims);
     homeAt(L, 'c', 'c2');   // a loose ref over a packed one
-    assert.equal((await f.get(U)).data.homes.rows.find(r => r.home === 'c').head, git(L, ['rev-parse', 'refs/sync/home/c']));
+    assert.equal((await f.get(U)).data.homes.rows.find(r => r.home === 'c').head, git(L, ['rev-parse', `refs/sync/home/${'c'}`]));
     fs.appendFileSync(path.join(f.pa.root, 'progress.md'), '- minor 2026-12-06T23:00Z: the line just written\n');
     const d3 = (await f.get(U)).data;
     assert.deepEqual([d3.total, d3.ledger.at(-1)], [852, '- minor 2026-12-06T23:00Z: the line just written']);
