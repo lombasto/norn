@@ -17,7 +17,9 @@ import { scanAsks } from '../../lib/runasks.mjs';
 import { importLegacy, renderImport } from '../../lib/adopt.mjs';
 import { runsTotal } from '../../lib/cost.mjs';
 import { deliverableConfig } from '../../lib/deliverables.mjs';
-import { foldFacts, applyFold, undoFold } from '../../lib/lifecycle.mjs';
+import { foldFacts, applyFold, undoFold, lanePolicy } from '../../lib/lifecycle.mjs';
+import { lanesState, laneWorld, roadmapLeft } from '../../lib/lanestate.mjs';
+import { plannedRows } from '../../lib/planned.mjs';
 import { fail } from '../../lib/clierr.mjs';
 import { PauseError, pauseRun } from '../../lib/pause.mjs';
 import { shapeUsage, where, fillIfQueued } from './shared.mjs';
@@ -457,7 +459,7 @@ export function proposalCmd(argv, env, out, err) {
   }
 }
 
-export const ROAD_USAGE = 'norn road show [RM-n] [--json] | list [--json] | audit [--json] (exit 1 while Unplaced is not empty) | add --title T (--theme RM-n | --kind theme) [--from DIR-n] [--after RM-n | --first] '
+export const ROAD_USAGE = 'norn road show [RM-n] [--json] | list [--json] | next [--json] (the planned work in start order, the first startable marked) | audit [--json] (exit 1 while Unplaced is not empty) | add --title T (--theme RM-n | --kind theme) [--from DIR-n] [--after RM-n | --first] '
   + '[--horizon now|next|later] [--note N] [--links kind:id,..] [--stages "S1 a;S2 b"] | edit RM-n [--title T] [--note N] [--horizon now|next|later|none] [--stages "a;b"] [--caveat C|none] [--proof look|none] [--views "a,b"] '
   + '| verdict RM-n pass|fail --image <sheet> (a look item: the picture verdict the merge queue waits for) | move RM-n [--theme RM-n] [--after RM-n | --first] [--ref DEC-n|DIR-n] | link RM-n kind:id.. | unlink RM-n kind:id.. | drop RM-n --why W --ref DEC-n|DIR-n | reopen RM-n --why W '
   + '| apply plan.json | import --legacy FILE [--sections 1,2,..|title,..] [--out plan.json] [--json] (a dry run: the plan of a hand-kept catalogue for review; exit 1 = no row placed)    [--project F | --state D] [--as role]    (links: dir: dec: q: lane: run: dlv: ep: branch: sha: doc:)';
@@ -492,6 +494,21 @@ export function roadCmd(argv, env, out, err) {
       if (flags.out) fs.writeFileSync(flags.out, JSON.stringify(plan, null, 1) + '\n');
       out(flags.json ? JSON.stringify(plan, null, 1) : renderImport(plan) + (flags.out ? `\n\nplan: ${flags.out} - review it, then: norn road apply ${flags.out} --as migration` : ''));
       return plan.count ? 0 : 1;
+    }
+    // lanes-planned S5 (notes/lanes-planned/PLAN.md 5.3): the one start order, read where a check-in reads it (CHECKIN.md 2i): the rows
+    // of plannedRows (engine/lib/planned.mjs), the one rule every reader of the planned work shares, so none disagrees on what starts first
+    if (sub === 'next') {
+      if (id) throw new RunError(`unexpected ${id}`);
+      if (!Object.keys(loadRoadmap(state).items).length) { out(flags.json ? '[]' : 'no roadmap: nothing planned (norn road add starts one)'); return 0; }
+      const xs = itemsOf(tree()), here = homeOf(state)?.id ?? null;
+      const lanes = lanesState(laneWorld(state, { policy: lanePolicy(P.policy), roadmap: roadmapLeft(xs, here) }), { all: true });
+      const rows = plannedRows(xs, { lanes, here });
+      if (flags.json) { out(JSON.stringify(rows, null, 1)); return 0; }
+      if (!rows.length) { out('no planned work: every open item with work left is queued or running'); return 0; }
+      const cells = rows.map(r => [`${r.next ? '>' : ' '} ${r.place}`, r.horizon ?? 'none', r.item, r.stage ? `${r.stage} (${r.left} left)` : '-', r.reason]);
+      const w = cells[0].map((_, k) => Math.max(...cells.map(c => c[k].length)));
+      rows.forEach((r, n) => out([...cells[n].map((c, k) => c.padEnd(w[k])), r.title].join('  ')));
+      return 0;
     }
     if (['show', 'list', 'audit'].includes(sub)) {
       if (sub !== 'show' && id) throw new RunError(`unexpected ${id}`);

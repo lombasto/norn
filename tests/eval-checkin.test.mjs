@@ -190,7 +190,7 @@ test('norn eval checkin: refuses a live state, replays a state copy through a fa
 test('eval: new DIR -> roadmap item the same tick (road writes are actions, the baseline records them, a miss is a duty item)', () => {
   for (const c of ['node norn.mjs road add --from DIR-5 --theme RM-1', 'norn road link RM-2 dir:DIR-5', 'norn road move RM-2 --first --ref DEC-1'])
     assert.ok(isActionCall('Bash', { command: c }), c);
-  for (const c of ['norn road audit', 'node norn.mjs road show RM-2', 'norn road list --json']) assert.equal(isActionCall('Bash', { command: c }), null, c);
+  for (const c of ['norn road audit', 'node norn.mjs road show RM-2', 'norn road list --json', 'norn road next', 'node norn.mjs road next --json']) assert.equal(isActionCall('Bash', { command: c }), null, c);
   const at = '2026-11-08T10:00:00Z', early = '2026-11-08T09:00:00Z';
   const recs = [
     ev(10, 'item', 'create', 'RM-1', null, { title: 'Core', kind: 'theme' }, 'controller', early),
@@ -217,4 +217,12 @@ test('eval: new DIR -> roadmap item the same tick (road writes are actions, the 
 test('findBudget ends when the brace scan reaches the first character (a result that starts with "{" and holds no budget object)', () => {
   assert.equal(findBudget({ steps: [{ result: '{"note": "max_codex"' }] }), null);
   assert.equal(findBudget({ steps: [{ result: '{"x": 1} then "max_codex" without an object' }, { result: 'budget {"max_codex": 5}' }] }).max_codex, 5);
+});
+
+// lanes-planned S5 (notes/lanes-planned/PLAN.md 5.3): new work from the roadmap starts in the one order `norn road next` prints (a read,
+// not an action), so the check-in's 2i reads it there and no longer in `norn road list`, which has no order
+test('CHECKIN.md 2i reads the start order from norn road next, not norn road list', () => {
+  const md = fs.readFileSync(new URL('../engine/prompts/CHECKIN.md', import.meta.url), 'utf8'), s = md.slice(md.indexOf('## 2i.'), md.indexOf('\n## ', md.indexOf('## 2i.') + 1));
+  assert.match(s, /`META road next`/);
+  assert.doesNotMatch(s, /road list/);
 });
