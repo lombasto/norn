@@ -151,10 +151,9 @@ export default cx => {
   // INBOX-REPLIES: start the check-in that replies in a Q's thread now; a running one (or a pause) leaves it to the next tick
   async function replyNow(p) {
     if (pausedFiles(p).some(existsS)) return 'paused';
-    const ck = cx.use('controller');   // its share's getter / setter: the one flag /api/checkin reads too
-    if (cx.use('runs').lockFresh(p) || ck.checkinStarting) return 'next';
-    ck.checkinStarting = true;
-    try { await platform.tick(p); return 'started'; } catch { return 'next'; /* the tick did not start: the next scheduled check-in replies */ } finally { const t = setTimeout(() => { ck.checkinStarting = false; }, 5000); t.unref(); }
+    if (cx.use('runs').lockFresh(p) || cx.use('controller').checkinStarting) return 'next';
+    cx.use('controller').checkinStarting = true;   // its share's setter: the one flag /api/checkin reads too
+    try { await platform.tick(p); return 'started'; } catch { return 'next'; /* the tick did not start: the next scheduled check-in replies */ } finally { const t = setTimeout(() => { cx.use('controller').checkinStarting = false; }, 5000); t.unref(); }
   }
   return {
     routes: {

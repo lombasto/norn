@@ -1,8 +1,6 @@
-// The Add a project page's routes (PLAN-W9 3.4, stage D8): the dashboard front end of `norn adopt` - the git repos near the registered
-// projects (GET /api/adopt/repos, stateless: no project state, no snapshot primed), the free scan (POST /api/adopt/scan, `free`: outside
-// the serial POST queue, as before), project new, the proposal view (GET /api/adopt) and its steps (POST /api/adopt/*: draft, decide,
-// apply, close, rule, caps, gate, rehearse). The scan cache is kept here; the Context page's setup review reads what the latest proposal
-// or scan saw through cx.use('adopt').factsKnown. server.mjs loads it with every module of the folder. It imports neither server.mjs nor
+// The Add a project page's routes (PLAN-W9 3.4, stage D8): the repos near (stateless: no snapshot primed), the free scan (outside the
+// serial POST queue, as before), project new, the proposal and its steps (POST /api/adopt/*), and the scan cache the Context page's setup
+// review reads through cx.use('adopt').factsKnown. server.mjs loads it with every module of the folder; it imports neither server.mjs nor
 // another route module.
 import path from 'node:path';
 import { proposalOf, addRuleAsync, adoptDecideAsync, adoptApplyAsync, adoptCloseAsync, AdoptError, interviewOf, readExecutor, consentLine, ANSWER_KEYS, laneNameOf } from '../../lib/adopt.mjs';

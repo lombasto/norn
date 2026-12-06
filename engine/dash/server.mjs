@@ -255,8 +255,7 @@ export function createDashboard(o) {
     firstP, laneFrom, platform, str, tail, FIRST_LANE, pausedFiles: p => pausedFiles(p), refusedOf: p => refusedOf(p), perChange, fwdP: r => fwdP(r), get speed() { return speed; }, get ver() { return ver; },
     machine, home, read, reloadProjects, reloadProjectsA, catalogueOf: p => catalogueOf(p), pauseView: ps => pauseView(ps), reachStrip: () => reachStrip(), settingsState: p => settingsState(p),
     capsRec: i => capsRec(i), profileFor: (p, s) => profileFor(p, s), profileNow: (p, s) => profileNow(p, s), decNum: i => decNum(i),
-    get closing() { return closing; },   // the scan starts no worker once closing
-    cliEnv, hoOf, plain, STREAM_MAX,   // the chat's env, its run rows' hand-off state and stream cap; adopt's answers check
+    get closing() { return closing; }, cliEnv, hoOf, plain, STREAM_MAX,   // the scan starts no worker once closing; the chat's env, hand-offs and stream cap
     asRefresher: fn => asRefresher(fn), rmSig: p => rmSig(p), gitSig: p => gitSig(p) };
   // the pages not moved yet (PLAN-W9 3.4, open decision 1): what a module takes of them, built at its cx.use (a name declared further
   // down is in place by then); the stage that moves a page deletes its entry, D10 the table
@@ -687,7 +686,6 @@ export function createDashboard(o) {
   const projectOf = data => { if (!projects.length) throw noProject(); const p = projects.find(x => x.name === (data.project ?? firstP().name)); if (!p) throw fail(404, `Unknown project ${data.project}`); return p; };
   // META-DASH-ASYNC R1 (option a): a POST's record write + its views on fs.promises (recordAsync / writeViewsAsync)
   const rec = async (p, ev) => { try { const r = await recordAsync(p.state, ev); await viewsA(p); return { ok: true, id: r.id, seq: r.seq }; } catch (e) { if (e instanceof RecordError) throw fail(409, e.message); throw e; } };
-  // a path as the pages and the CLI arguments show it (forward slashes)
   const fwdP = r => String(r).replace(/\\/g, '/');
   // dash-speed S5: a child CLI's appends are not this process's writes (no dirty mark): the stores poll once it exits, so the route
   // reads them at once (an adopt draft, then a close that reads the new proposal)
@@ -884,13 +882,13 @@ export function createDashboard(o) {
         who.device = dev; pairing.touch(dev.id); store.via = `remote:${dev.id}`;
       }
       if (req.method === 'GET') {
-        const hit = routeOf('GET', route);   // W9D1: a route module's GET (W9D8: one that reads no project state says stateless: no snapshot)
+        const hit = routeOf('GET', route);   // W9D8: one that reads no project state says stateless (no snapshot); one that sends a type its own uses q.send
         if (route.startsWith('/api/') && !NO_STATE.test(route) && !hit?.run.stateless) {   // the snapshot of the projects this GET reads (fs.promises, concurrently)
           const want = url.searchParams.get('project') ?? firstP()?.name, t = performance.now(), every = hit?.run.every;   // a route that reads every project says so
           await primeFor(every || want === 'all' ? projects : projects.filter(x => x.name === want));
           tr.prime = performance.now() - t;
         }
-        // one that answered itself (W9D2: the live feed's event stream on q.res; W9D8: a thread image through q.send, its own type) is not sent again
+        // W9D1: a route module's GET; one that answered itself (W9D2: the live feed's event stream on q.res) is not sent again
         if (hit) { const v = await hit.run({ url, rest: hit.rest, req, res, send }); return res.headersSent ? undefined : send(200, v); }
         if (route === '/api/speed') { await speed.ready; return send(200, speed.view()); }   // every budget with its value, the open breaches
         if (route === '/api/test/block' && o.testBlockMs) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(Number(url.searchParams.get('ms')) || 0, o.testBlockMs)); return send(200, { ok: true }); }   // test only: a loop block
@@ -928,8 +926,7 @@ export function createDashboard(o) {
       const data = await body(req);
       if (remote && route === '/api/remote/pair') { if (who.remote) throw fail(403, 'A pairing code is made on the desktop only'); return send(200, pairing.open()); }
       if (remote && route === '/api/remote/revoke') { if (typeof data.id !== 'string' || !pairing.revoke(data.id)) throw fail(404, 'No such device'); return send(200, { ok: true }); }
-      // W9D8: a route module's POST that says free (the chat's, the check-in, the adopt scan) runs outside the serial queue, as it did; via:
-      // the paired device a chat send or approval is stamped with
+      // W9D8: a module's POST that says free (chat, check-in, adopt scan) runs outside the serial queue, as before; via = the paired device
       const hit = routeOf('POST', route); if (hit?.run.free) return send(200, await hit.run({ data, rest: hit.rest, via: store?.via }));
       if (route === '/api/notify-test') {
         const p = projectOf(data), n = machine.notify;

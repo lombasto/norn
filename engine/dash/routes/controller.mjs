@@ -1,9 +1,7 @@
-// The controller's routes (PLAN-W9 3.4, stage D8): the Home view (GET /api/home: the thread, its events and side columns), an image the
-// thread shows (GET /api/file, sent through q.send with its type), the chat - one thread per project, its process started by the first
-// message and stopped when idle - with its event stream (GET /api/chat?live=1, answered here on res) and its POSTs (approve, undo, pick,
-// default, send), and the check-in tap (POST /api/checkin) with the flag the Inbox's replyNow shares. The chat and check-in POSTs say
-// `free`: they ran outside the serial POST queue and still do. The close hook ends the chat streams and the chats. server.mjs loads it
-// with every module of the folder. It imports neither server.mjs nor another route module.
+// The controller's routes (PLAN-W9 3.4, stage D8): the Home view, a thread image (GET /api/file, sent through q.send with its type), the
+// chat with its event stream (answered here on res) and POSTs, the check-in tap and the flag the Inbox's replyNow shares. The chat and
+// check-in POSTs say `free` (outside the serial POST queue, as before); the close hook ends the chat streams and processes. server.mjs
+// loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
@@ -166,7 +164,7 @@ data: ${JSON.stringify(l)}
     send = write;
   }
   // META-DASH-ASYNC R1: a chat POST answers once its thread lines are on disk (the thread's write queue, lib/chat.mjs)
-  const flushed = data => async v => { await threadFlushed(projectOf(data).state); return v; };
+  const chatPost = fn => free(q => fn(q, async v => { await threadFlushed(projectOf(q.data).state); return v; }));   // fn's sendT waits for them
   return {
     routes: {
       'GET /api/home': ({ url }) => homeOf(one(url)),
@@ -177,27 +175,23 @@ data: ${JSON.stringify(l)}
         const from = Math.max(0, (last ? Number(last) + 1 : Number(url.searchParams.get('from'))) || 0);
         await openChat(p, res, from);
       },
-      'POST /api/chat/approve': free(({ data, via }) => {   // C3: an approval card's button (Approve once / Deny), as the owner - no model in between
-        const sendT = flushed(data);
+      'POST /api/chat/approve': chatPost(({ data, via }, sendT) => {   // C3: an approval card's button (Approve once / Deny), as the owner - no model in between
         if (typeof data.id !== 'string' || !['approve', 'deny'].includes(data.verdict)) throw fail(400, 'id and verdict (approve | deny) are required');
         try { return sendT({ ok: true, ...chatOf(projectOf(data)).decide(data.id, data.verdict, { via }) }); } catch (e) { throw actFail(e); }
       }),
-      'POST /api/chat/undo': free(async ({ data }) => flushed(data)(await chatUndo(projectOf(data), data.line))),
+      'POST /api/chat/undo': chatPost(async ({ data }, sendT) => sendT(await chatUndo(projectOf(data), data.line))),
       // META-CHAT-CONTROLS R1: the picker - this chat's model / effort from the next turn (null = back to the Settings row) ...
-      'POST /api/chat/pick': free(({ data }) => {
-        const sendT = flushed(data);
+      'POST /api/chat/pick': chatPost(({ data }, sendT) => {
         const v = {}; for (const k of ['model', 'effort']) if (data[k] !== undefined) { if (data[k] !== null && typeof data[k] !== 'string') throw fail(400, `${k} must be a string or null`); v[k] = data[k]; }
         try { return sendT({ ok: true, status: chatOf(projectOf(data)).pick(v) }); } catch (e) { if (e.status) throw fail(e.status, e.message); throw e; }
       }),
       // ... and "make this the default": the pick becomes the Settings rows chat_model / chat_effort (one source of truth), the pick is cleared
-      'POST /api/chat/default': free(async ({ data }) => {
-        const sendT = flushed(data);
+      'POST /api/chat/default': chatPost(async ({ data }, sendT) => {
         const p = projectOf(data), c = chatOf(p), st0 = c.status();
         const r = await cx.use('settings').saveSettings(p, { chat_model: st0.model, chat_effort: st0.effort }, cx.settingsState(p).version);
         return sendT({ ...r, status: c.pick({ model: null, effort: null }) });
       }),
-      'POST /api/chat/send': free(({ data, via }) => {
-        const sendT = flushed(data);
+      'POST /api/chat/send': chatPost(({ data, via }, sendT) => {
         if (typeof data.text !== 'string' || !data.text.trim() || data.text.length > 8000) throw fail(400, 'text is required (maximum 8000 characters)');
         return sendT(chatOf(projectOf(data)).send(data.text, { via }));
       }),
