@@ -109,7 +109,12 @@ const distinct = (a, b) => ICON_LAYERS.filter(l => a[l] !== b[l]).length >= 3 &&
 export function hireLook(id, others = []) {
   for (let roll = 0; ; roll++) { const config = rollLook(id, roll); if (roll >= 200 || others.every(o => distinct(config, o))) return { roll, config }; }
 }
-const lookWrong = c => Object.entries(LOOK_LAYERS).find(([l, o]) => !o.includes(c?.[l]))?.[0];
+// a look event's refusal: every layer one of its option ids, the roll a whole number
+function checkLook({ roll, config }) {
+  const l = Object.keys(LOOK_LAYERS).find(k => !LOOK_LAYERS[k].includes(config?.[k]));
+  if (l) throw new CrewError(`a look needs every layer: ${l} is ${JSON.stringify(config?.[l] ?? null)} (${LOOK_LAYERS[l].join(' | ')})`);
+  if (!Number.isInteger(roll) || roll < 0) throw new CrewError(`a look's roll is a whole number (got ${JSON.stringify(roll ?? null)})`);
+}
 
 // the dwarf state machine for records.mjs fold (no prefix, no counter: a dwarf's id is the slug of the name it was hired with)
 export const CREW_KINDS = { dwarf: { events: {
@@ -218,11 +223,7 @@ function checkEvent(st, { ev, id, data }) {
     if (other) throw new CrewError(`${data.lane} is already pinned to ${other.name}${other.id === id ? '' : ` - unpin ${other.id} first`}`);
   }
   if (ev === 'retire' && !String(data.why || '').trim()) throw new CrewError('retire needs --why');
-  if (ev === 'look') {
-    const l = lookWrong(data.config);
-    if (l) throw new CrewError(`a look needs every layer: ${l} is ${JSON.stringify(data.config?.[l] ?? null)} (${LOOK_LAYERS[l].join(' | ')})`);
-    if (!Number.isInteger(data.roll) || data.roll < 0) throw new CrewError(`a look's roll is a whole number (got ${JSON.stringify(data.roll ?? null)})`);
-  }
+  if (ev === 'look') checkLook(data);
 }
 /**
  * Run fn({ state, hire(by), check(ev, id, data), act(ev, id, by, data) }) under the crew lock (check: act's refusal, nothing written); its
