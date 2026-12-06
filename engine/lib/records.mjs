@@ -963,6 +963,7 @@ export function holdOf(lane, now = Date.now()) {
 export const heldLanes = (items, now = Date.now()) => Object.values(items).map(i => holdOf(i, now)).filter(Boolean).sort((a, b) => a.lane.localeCompare(b.lane));
 export const holdWho = h => (h.holder === 'chat' ? 'the controller chat' : h.holder === 'controller' ? `the controller${h.via ? ` (${h.via})` : ''}` : h.holder === 'owner' ? 'the owner' : h.holder);
 export const hhmm = t => new Date(Date.parse(t)).toISOString().slice(11, 16) + 'Z';
+export const dayOf = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });   // 23 Nov
 export const holdMessage = h => `${h.id} is held by ${holdWho(h)} until ${hhmm(h.until)}${h.why ? ` (${h.why})` : ''} - a check-in skips a held lane `
   + '(exit 5) and leaves it to the holder; to reach the holder: norn mail send --to role:controller';
 /** held-reply S1 (DIR-b-39): the live hold on a record's lane (its data.lane as typed: this home's x, another's b/x) | null.
