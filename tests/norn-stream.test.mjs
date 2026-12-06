@@ -156,6 +156,30 @@ test('stream: a change the tabs show that is not a record (ledger, the account u
   } finally { c.close(); await f.done(); }
 });
 
+// dash-speed S11b: a row's days is a clock word (0.1-day steps), not news - the dlv signature leaves it out (plus the hour), so the
+// refresh after the clock moved it sends nothing; the page shows the new age on its next fetch for any other reason
+test('stream (S11b): a deliverables refresh that moves only a row\'s days sends no derived event', async () => {
+  const f = await fixture({ dash: { ...DASH, deliverablesTtlMs: 100 } });
+  const DAY = 864e5, flip = Date.now() + 10000, hour = () => Math.floor(Date.now() / 3600e3);   // toFixed(1) reads 0.0 until flip, 0.1 after
+  record(f.pa.state, { kind: 'deliverable', ev: 'create', by: 'launcher', data: { repo: 'owner/demo', branch: 'norn/age', lane: 'age', delivers: 'age', done_utc: new Date(flip - DAY / 20).toISOString() } }, { views: false });
+  const days = async () => (await f.get('/api/deliverables?project=kestrel')).data.rows.find(r => r.branch === 'norn/age')?.days;
+  let c;
+  try {
+    await booted(f);
+    while (await days() === undefined) await settle(50);
+    assert.equal(await days(), 0, 'the row came in before its days moved');
+    await settle(500);   // the append's own changes (the roadmap's rebuild behind it) land before the stream opens
+    c = sse(`${f.url}/api/stream?project=kestrel`);
+    await c.wait(x => x.events.some(e => e.event === 'hello'));
+    const h0 = hour();
+    while (await days() !== 0.1) { assert.ok(Date.now() < flip + 15000, 'the refresh never showed the row\'s days move'); await settle(100); }
+    await settle(400);   // the stream's poll after that refresh
+    if (hour() !== h0) return;   // the hour turned inside the window: the signature changes on purpose
+    // the dlv part only: the account usage's first reading (its worker, from boot) may land in the window on its own
+    assert.deepEqual(c.events.filter(e => e.event === 'derived' && e.json.parts.includes('dlv')).map(e => e.json.parts), [], 'only days moved -> no derived dlv');
+  } finally { c?.close(); await f.done(); }
+});
+
 test('stream (META-ROADMAP S2): a roadmap append arrives as a rec event (file roadmap) and /api/roadmap shows it on the refetch, within ~1 s', async () => {
   const f = await fixture({ dash: DASH });
   const c = sse(`${f.url}/api/stream?project=kestrel`);
