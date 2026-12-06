@@ -42,7 +42,8 @@ import { laneRows } from '../engine/lib/lanes.mjs';
 import { lanes as lanesPart } from '../engine/dash/pages/lanes.mjs';
 import { esc, chip, laneCard } from '../engine/dash/cells.mjs';
 import { runs as runsPart } from '../engine/dash/pages/runs.mjs';
-import * as dash from '../engine/dash/server.mjs';
+import * as dash from '../engine/dash/routes/lanes.mjs';
+import { createDashboard } from '../engine/dash/server.mjs';
 import { buildStatus } from '../engine/lib/status.mjs';
 import { digest } from '../engine/lib/digest.mjs';
 import { loadProject } from '../engine/lib/config.mjs';
@@ -672,7 +673,7 @@ function liveLane() {
 async function served(dirs) {
   const root = mkTmp('lane-s5-dash-'), budgetFile = path.join(root, 'budget.json'); fs.writeFileSync(budgetFile, '{"max_claude_workers":3}\n');
   const projects = Object.entries(dirs).map(([n, state]) => ({ ...loadProject(projectFile(root, n), { home: root, meta: root }), state }));
-  const app = dash.createDashboard({ projects, machine: { home: root }, budgetFile, projectsDir: path.join(root, 'claude-projects'), codexDir: path.join(root, 'codex-sessions') });
+  const app = createDashboard({ projects, machine: { home: root }, budgetFile, projectsDir: path.join(root, 'claude-projects'), codexDir: path.join(root, 'codex-sessions') });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${app.server.address().port}`;
   const get = r => new Promise((res, rej) => { http.get(url + r, { agent: false }, x => { let s = ''; x.setEncoding('utf8'); x.on('data', c => { s += c; }); x.on('end', () => { try { res(JSON.parse(s)); } catch { rej(new Error(`${r}: ${s.slice(0, 200)}`)); } }); }).on('error', rej); });
