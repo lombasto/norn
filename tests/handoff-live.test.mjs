@@ -103,7 +103,7 @@ test('dashboard: every page that shows the run or its lane carries the hand-off 
     assert.doesNotMatch(old, /class="ho /, 'said once: no chip beside "resumed by" (the chip is on the live run)');
     const lanes = await loadTab('lanes', 'kestrel', ui);
     assert.deepEqual([lanes.lanes.find(l => l.name === 'relay')?.st.run, lanes.lanes.find(l => l.name === 'relay')?.st.reason], [b, 'Hand-off in progress - session 2 starting']);
-    assert.match(renderTab('lanes', lanes, ctx), /id="lane-relay"[^]*?class="lnow small"[^>]*>Hand-off in progress - session 2 starting</, 'the Lanes row says it in its now line');
+    assert.match(renderTab('lanes', lanes, ctx), /id="lane-relay"[^]*?class="lnow small" title="Hand-off in progress - session 2 starting"><span class="prose pinline">Hand-off in progress - session 2 starting</, 'the Lanes row says it in its now line');
     const home = await loadTab('controller', 'kestrel', ui);
     assert.equal(home.side.now.find(n => n.run === b)?.handoff?.step, 'starting');
     assert.match(renderTab('controller', home, ctx), /class="hrow ho-row"><span class="ho pending"/);

@@ -124,7 +124,7 @@ test('guardHistory: recorded check-in moves through the guards as the door met t
 test('dash: the Usage replay card shows before / after with refused as its own colour; the Runs drawer shows a refused move in its facts', async () => {
   const { fixture } = await import('./helpers/dash-fixture.mjs');
   const { replayReportFile } = await import('../engine/lib/eval/report.mjs');
-  const { renderTab } = await import('../engine/dash/ui.mjs');
+  const { renderTab } = await import('../engine/dash/ui.mjs'), { proseLine } = await import('../engine/dash/prose.mjs');
   const f = await fixture();
   try {
     const arm = 'claude:claude-opus-5-5:low', t = (o = {}) => ({ arm, ticks: 2, agree: 1, harmless: 0, refused: 0, recoverable: 0, harmful: 0, errors: 0, tokens: 1000, cost_usd: 0, ...o });
@@ -141,6 +141,9 @@ test('dash: the Usage replay card shows before / after with refused as its own c
     const a = (await f.get('/api/agents?project=kestrel')).data;
     assert.deepEqual(a.tree.find(n => n.id === ck).refused.map(x => [x.words, x.lane, x.stage]), [['lane busy', 'river', 'S2']]);
     const doc = renderTab('runs', a, { project: 'kestrel', now: Date.now(), run: ck });
-    assert.match(doc, new RegExp(`id="node-${ck}"[^]*<article class="rdoc drawer" id="run-doc" data-run="${ck}"[^]*<span class="mute">refused</span><span><div><span class="chip refused">refused: lane busy</span> <span class="mute">[^<]* - lane busy: worktree C:/w has live run RUN-1 \\(river S1\\)</span>`));
+    const head = new RegExp(`id="node-${ck}"[^]*<article class="rdoc drawer" id="run-doc" data-run="${ck}"[^]*<span class="mute">refused</span><span><div><span class="chip refused">refused: lane busy</span> <span class="mute">[^<]* - `).exec(doc);
+    assert.ok(head, 'the drawer\'s facts hold the refused move');
+    // readable-text S4: the refusal's why is printed through the one renderer (its path and its run marked), in its own words
+    assert.ok(doc.slice(head.index + head[0].length).startsWith(`${proseLine('lane busy: worktree C:/w has live run RUN-1 (river S1)', { project: 'kestrel' })}</span></div>`), 'the refused move says its why');
   } finally { await f.done(); }
 });

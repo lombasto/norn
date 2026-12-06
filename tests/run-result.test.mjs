@@ -7,10 +7,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { loadState } from '../engine/lib/records.mjs';
+import { loadState, record } from '../engine/lib/records.mjs';
 import { makeResult, readResult, writeResult, resultDir, ResultError } from '../engine/lib/result.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 import { runEnded } from './helpers/wait.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
 
 const META = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'bin', 'norn.mjs');
 // META_FILL_SAMPLE: the fill's resource gate is not under test. A busy windows runner (CPU > 90 %) held the hand-off's resume queued
@@ -179,4 +180,19 @@ test('a crash is its exit (source exit), whatever result it wrote', async () => 
   const { end } = await sandbox('mode: crash\n').end();
   assert.equal(end.outcome, 'crash');
   assert.equal(end.outcome_source, 'exit');
+});
+
+// readable-text S4 (PLAN section 5, RM-b-30): the run's own summary line (norn done --summary, kept on its end) reaches the run document: the
+// Runs page's answer carries it on an ended run's node (once only a lane's Details read it); a running run has none
+test('readable-text S4: /api/agents carries an ended run\'s own summary; a running run has none', { timeout: 120000 }, async () => {
+  const f = await fixture();
+  try {
+    const S = f.pa.state, id = record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'worker', executor: 'claude', lane: 'gen' } }).id, sum = 'RM-b-9 contract: K16 31->0; pushed bc77b18';
+    record(S, { kind: 'run', ev: 'end', id, by: 'launcher', data: { exit: 0, outcome: 'done', summary: sum } });
+    const { status, data } = await f.get('/api/agents?project=kestrel&part=history');
+    assert.equal(status, 200);
+    assert.equal(data.tree.find(n => n.id === id)?.summary, sum, 'the ended run: its summary');
+    const live = (await f.get('/api/agents?project=kestrel&part=live')).data.tree.filter(n => n.state === 'running' && !n.readonly);
+    assert.ok(live.length && live.every(n => !('summary' in n)), 'a running run: no summary key');
+  } finally { await f.done(); }
 });
