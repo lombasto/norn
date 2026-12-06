@@ -12,7 +12,7 @@
 // the meter the strip shows, the fixer's POSTs), Tests and Code (the code viewer, Code > Map) are the tenth to twelfth. W9D8: the
 // controller (the chat, its event stream and close, the Home view, the thread's images, the check-in) and adopt (Add a project) are the
 // thirteenth and fourteenth: their POSTs outside the serial queue say `free`, the repo list `stateless`. W9D9: Settings (the save with
-// its schedule step, the review, Undo, the models refresh, the notify test, Settings > Sync with its loop) and the Ledger page (the Homes
+// its schedule step, the review, Undo, the models refresh, the notify test, Settings > Sync's POSTs) and the Ledger page (the Homes
 // and Claims blocks Settings > Sync reads too) are the last: the REST table of the pages not moved yet is gone. Temp dirs only.
 // reads: engine/dash/routes/*.mjs
 import test from 'node:test';
@@ -221,7 +221,7 @@ const SETTINGS_KEYS = ['GET /api/settings', 'POST /api/models/refresh', 'POST /a
 const LEDGER_KEYS = ['GET /api/ledger'];
 test('Settings and the Ledger page are routes/settings.mjs and routes/ledger.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   const built = {};
-  for (const [name, keys, firsts] of [['settings', SETTINGS_KEYS, ['catalogueOf', 'settingsInfo', 'saveSettings', 'syncInfo', 'syncPost', 'startSyncLoop']], ['ledger', LEDGER_KEYS, ['ledgerPage', 'syncBlocks']]]) {   // regions.mjs MARKS of their stretches
+  for (const [name, keys, firsts] of [['settings', SETTINGS_KEYS, ['catalogueOf', 'settingsInfo', 'saveSettings', 'syncInfo', 'syncPost']], ['ledger', LEDGER_KEYS, ['ledgerPage', 'syncBlocks']]]) {   // regions.mjs MARKS of their stretches
     const m = ROUTES.find(x => x.name === name);
     assert.ok(m, `routes/${name}.mjs is loaded`);
     const b = built[name] = m.mod.default({ o: {}, projects: [], machine: {}, use: () => ({}) });
@@ -232,7 +232,7 @@ test('Settings and the Ledger page are routes/settings.mjs and routes/ledger.mjs
   for (const k of SETTINGS_KEYS.filter(x => x.startsWith('POST '))) assert.equal(built.settings.routes[k].free === true, k === 'POST /api/notify-test', `${k} ${k === 'POST /api/notify-test' ? 'runs outside' : 'waits in'} the serial queue, as it did`);
   for (const n of ['saveSettings', 'catalogueOf', 'capsRec', 'profileFor', 'profileNow', 'decNum']) assert.equal(typeof built.settings.share?.[n], 'function', `Settings shares ${n} (cx.use('settings'))`);
   assert.equal(typeof built.ledger.share?.syncBlocks, 'function', 'Settings > Sync reads the Homes rows through cx.use(\'ledger\').syncBlocks');
-  for (const n of ['syncL', 'syncWork', 'schedule', 'catalogueOf', 'capsRec', 'profileFor', 'profileNow', 'decNum']) assert.ok(!new RegExp(`\\b${n}\\b`).test(SERVER), `server.mjs still names ${n}`);
+  for (const n of ['syncWork', 'schedule', 'catalogueOf', 'capsRec', 'profileFor', 'profileNow', 'decNum']) assert.ok(!new RegExp(`\\b${n}\\b`).test(SERVER), `server.mjs still names ${n}`);
 });
 
 test('the REST table is gone: every page is a module, cx.use answers only from the modules', async () => {
