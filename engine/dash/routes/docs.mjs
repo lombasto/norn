@@ -1,20 +1,23 @@
 // The Docs page's routes (PLAN-W9 3.4, stage D6): the one reader (GET /api/docs: the list, one file, Docs > Rules, Docs > Guarantors),
 // cut from the Context module's instruction scan (cx.use('context'): never scanned in a request) and the project's docs. The project's
 // doc list (docsList) and the path key both the Guard and the Inbox match files by (fwdLow) are written here; the Guard's Curate reads
-// a file through docFile. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
+// a file through docFile. H6c: POST /api/docs/propose, Docs > Rules' "Propose a guarantor" (one read-only run through the CLI), and each row's
+// proposal on the Rules part. server.mjs loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import path from 'node:path';
-import { existsS, readText, statS, prime } from '../../lib/fsnap.mjs';
+import { existsS, readText, readJsonS, readdirA, statS, prime } from '../../lib/fsnap.mjs';
 import { placeFiles } from '../../lib/advisory.mjs';
 import { REFUSAL_DAYS, HOOK_RULES, hookRules } from '../../lib/scope.mjs';
-import { registerDraftCard, proposalCards } from '../../lib/fixer.mjs';
+import { registerDraftCard, registerDraftFile, proposalCards, proposalsDir, jobFile, FIX_LANE, PROPOSE_STAGE } from '../../lib/fixer.mjs';
+import { duplicateIn } from '../../lib/runs.mjs';
+import { loadRegister } from '../../lib/slop/register.mjs';
 import { showRoots, insideRoots } from '../../lib/chatact.mjs';
 import { paragraphs, sectionsOf } from '../../lib/instructions.mjs';
 import { paraMarks } from '../../lib/readev.mjs';
-import { docsList as docsListOf, fileLines, rulesPart, guarantorsPart } from '../docparts.mjs';
+import { docsList as docsListOf, fileLines, rulesPart, guarantorsPart, proposeStates } from '../docparts.mjs';
 import { SUB_CAP } from '../subviews.mjs';
 
 export default cx => {
-  const { fail, one, read, refusedOf } = cx;
+  const { o, fail, one, read, refusedOf, st, runsOf, metaCli, cliFail, machineFile } = cx;
   const docsList = p => (p.docs || []).map((d, i) => ({ i, tab: d.tab, path: d.path, exists: existsS(d.path) }));
   function insFile(p, id) {
     const c = cx.use('context').insCache(p);
@@ -55,10 +58,40 @@ export default cx => {
       pending: !c.v && !c.error, refreshing: c.busy, error: c.v ? null : c.error, sig: cx.use('context').insSig(p.name) };
     // doc-findings-view H3: Docs > Rules and Docs > Guarantors, cut from the same stored scan (pending: null until it lands)
     // H6: the register draft's card rides on Rules, the guarantor proposals' cards on Guarantors (fixer.mjs keeps them in the state folder)
-    if (name === 'rules') return { rules: c.v ? rulesPart(c.v) : null, draft: registerDraftCard(p.state) };
+    if (name === 'rules') { const proposals = await proposalsAt(p); return { rules: c.v ? rulesPart(c.v) : null, draft: registerDraftCard(p.state), proposals }; }   // H6c: + each row's proposal
     if (name === 'guarantors') return { guarantors: c.v ? await guarantorsAt(p, c.v) : null, proposals: proposalCards(p.state) };
     if (name !== 'file') throw fail(400, `unknown part ${name} (file, rules, guarantors, or none for the list)`);
     return { doc: docFile(p, c, String(url.searchParams.get('file') ?? '')) };   // the page merges it as d.doc (d.file = its key)
+  }
+  // H6c: each register row's guarantor proposal (docparts proposeStates) from the propose runs of the state, their job files beside their
+  // briefs and the kept proposals - every file read on fs.promises first (prime), so the GET makes no sync read and starts no process
+  const proposeRuns = p => runsOf(st(p)).filter(r => r.data?.lane === FIX_LANE && r.data.stage === PROPOSE_STAGE && r.data.brief);
+  async function proposalsAt(p) {
+    const runs = proposeRuns(p), dir = proposalsDir(p.state), kept = (await readdirA(dir)).filter(e => e.name.endsWith('.json')).map(e => path.join(dir, e.name));
+    await prime({ files: [registerDraftFile(p.state), ...kept, ...runs.map(r => jobFile(r.data.brief))] });
+    return proposeStates(runs.map(r => ({ id: r.id, state: r.state, end: !!r.end, at: r.created, job: readJsonS(jobFile(r.data.brief)) })), kept.map(readJsonS));
+  }
+  // H6c (PLAN-HOMES s.4 "How a guarantor is proposed"): "Propose a guarantor" on a register row with no guarantor = `norn register propose
+  // <row> --queue`: the CLI writes the brief and its job file and starts or queues ONE read-only run (detached: its end is the tick's
+  // `norn fix keep`, which keeps the card on Guarantors). Free (outside the serial queue: the CLI child waits on no write of this server, as
+  // the adopt scan); one at a time as the CLI's own refuseHeld - the state's in-flight propose run, and `asking` for a second tap while the
+  // first CLI still runs (its run is not recorded yet). o.proposeCli: a test's CLI (the real one would start a real run).
+  const asking = new Set();
+  async function propose(p, data) {
+    const id = String(data.row ?? '');
+    let reg; try { reg = loadRegister(p.project_dir); } catch (e) { throw fail(409, e.message); }
+    const row = reg?.rows.find(x => x.id === id);
+    if (!row) throw fail(404, `no register row ${id || '(none named)'}: reload the Rules view`);
+    if (row.guarantor?.kind) throw fail(409, `${id} has a guarantor (${row.guarantor.kind} ${(row.guarantor.ids || []).join(', ')}): Docs > Guarantors shows it`);
+    const held = duplicateIn(proposeRuns(p), { lane: FIX_LANE, stage: PROPOSE_STAGE, kind: 'audit' });
+    if (held || asking.has(p.name)) throw fail(409, held ? `proposal run ${held.id} is ${held.state}: one proposal at a time, start this one after it` : 'a proposal run is starting: one proposal at a time');
+    asking.add(p.name);
+    try {
+      const r = await (o.proposeCli ?? metaCli)(['register', 'propose', id, '--queue', '--json', '--project', p.file, '--state', p.state, ...(machineFile ? ['--machine', machineFile] : []), ...(o.budgetFile ? ['--budget', o.budgetFile] : []), '--as', 'dashboard']);
+      if (r.code) throw cliFail(r);
+      let j; try { j = JSON.parse(r.out.trim().split(/\r?\n/).at(-1)); } catch { throw fail(502, `norn register propose gave no JSON line: ${r.out.slice(0, 200)}`); }
+      return { ok: true, row: id, run: j.run, queued: !!j.queued, kind: j.kind ?? null };
+    } finally { asking.delete(p.name); }
   }
   // RM-36: a file a run touched (the feed's activity view) opens in the reader by its path - inside the roots GET /api/file allows
   // (the project root, its state, its runs' worktrees and NOTES folders); a source file is shown as one code block
@@ -94,6 +127,7 @@ export default cx => {
   }
   return {
     routes: {
+      'POST /api/docs/propose': Object.assign(({ data }) => propose(cx.projectOf(data), data), { free: true }),   // H6c
       'GET /api/docs': async ({ url }) => { const p = one(url), kp = docKeyPath(p, url.searchParams.get('file') ?? ''); if (kp) await prime({ files: [kp] }); return docsAt(p, url); },   // META-UX-BUILD S3
     },
     share: { docsList, fwdLow, docFile },

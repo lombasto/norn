@@ -167,7 +167,7 @@ share is `cx.use(name)`. A key in two modules or a use of a name no module has s
 - `routes/runs.mjs`: `/api/agents` (`&window=2h|12h|24h|today`: ended runs kept; default 2h), `/api/feed?run=RUN-n` (SSE live feed of one run)
 - `routes/controller.mjs`: `/api/home`, `/api/chat`, `/api/file`; `routes/adopt.mjs`: `/api/adopt`, `/api/adopt/repos`
 - `routes/spend.mjs`: `/api/usage`; `routes/slop.mjs`: `/api/guard`; `routes/tests.mjs`: `/api/tests`; `routes/code.mjs`: `/api/code`, `/api/source?file=` (a repo file's text), `/api/source/history`, `/api/source/blame`, `/code-map/`
-- `routes/context.mjs`: `/api/instructions`; `routes/docs.mjs`: `/api/docs`; `routes/ledger.mjs`: `/api/ledger`; `routes/settings.mjs`: `/api/settings`
+- `routes/context.mjs`: `/api/instructions`; `routes/docs.mjs`: `/api/docs` (and `POST /api/docs/propose`, free: Docs > Rules' "Propose a guarantor"); `routes/ledger.mjs`: `/api/ledger`; `routes/settings.mjs`: `/api/settings`
 - `routes/stream.mjs`: `/api/stream` (SSE state stream: record appends, flag flips, heartbeat pulse, derived changes - the page re-renders from it)
 - `routes/remote.mjs`: `/api/remote` (and the desktop's `POST /api/remote/pair`, `/revoke`); `routes/guarantor.mjs`: `POST /api/guarantor`
 - `routes/speed.mjs`: `/api/speed`, `/api/timing`, `/api/test/block` (test only); `routes/files.mjs`: `/` (the page), `/api/token`, the
