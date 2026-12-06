@@ -12,6 +12,8 @@
 // over it (its own code blocked the loop); a late tick with almost none is the machine's other work starving it: `starved` in GET
 // /api/speed, no breach (Q-b-156, DEC-b-356). A stall row names the refresher step in flight beside the requests. A breach clears
 // after clear_h of windows that judged it under (a route nobody asks is not under), and an open row carries its value now and its worst.
+// perf-decay D3: decay is measured. The daily bench (engine/bin/dash-bench.mjs) appends its rows to dash-bench.jsonl beside the breach
+// log; decay() reads them and opens `decay <route>` (an event breach) for a route over its own 7-day median or its budget (decayOf).
 import fs from 'node:fs';
 import path from 'node:path';
 import dc from 'node:diagnostics_channel';
@@ -19,6 +21,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { snap } from '../lib/fsnap.mjs';
 import { lockSleeps } from '../lib/records.mjs';
+import { benchFile, median } from '../lib/dashbench.mjs';
 
 /** the one budget file: the tests, the watcher and GET /api/speed read it */
 export const BUDGETS = JSON.parse(fs.readFileSync(new URL('./budgets.json', import.meta.url), 'utf8'));
@@ -57,6 +60,31 @@ const top = (xs, k, n = 10) => { const m = new Map(); for (const x of xs) m.set(
 const pct = (xs, q) => { if (!xs.length) return null; const a = [...xs].sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.ceil(q * a.length) - 1)]; };
 const r1 = v => (v === null || v === undefined ? null : Math.round(v * 10) / 10);
 
+// perf-decay D3: the daily bench's verdict (lib/dashbench.mjs writes the rows)
+const budgetOf = (B, route, k) => B.routes[route]?.now?.[k] ?? B.routes[route]?.[k];
+/** judge the latest fixture run of rows against each route's own history: the median of its daily medians over the decay.days before
+ *  (one per day: a hand run beside the night's is one day), judged once min_days of them exist. A route decays when its median or KB is
+ *  decay.pct over that, or a count, its KB or its median (against the live p95 budget) crosses its budget: over now, within in the
+ *  window. A route over its budget all week is not decay: the large fixture is over on KB from its first night (lanes 691 KB, budget
+ *  200), and a breach that never clears is the always-on alert D1 ended; the live watcher judges the absolute budgets. time false
+ *  (GitHub's nightly: a hosted runner is too noisy for a 25 % rule): counts and KB only. -> [{ route, value, limit, unit, why, run }] */
+export function decayOf(rows, { budgets: B = BUDGETS, time = true } = {}) {
+  const fx = rows.filter(x => x.kind === 'fixture'), run = fx.reduce((a, x) => (x.run > a ? x.run : a), ''), D = B.decay, out = [];
+  if (!run) return out;
+  const t = Date.parse(run), day = y => y.run.slice(0, 10);
+  for (const x of fx.filter(y => y.run === run)) {
+    const by = new Map(); for (const y of fx) if (y.route === x.route && y.scale === x.scale && y.run < run && Date.parse(y.run) >= t - D.days * 864e5) (by.get(day(y)) ?? by.set(day(y), []).get(day(y))).push(y);
+    if (by.size < D.min_days) continue;
+    const hits = [], base = k => median([...by.values()].map(ys => median(ys.map(y => y[k]))));
+    for (const [k, unit] of [['starts', 'n'], ['log_reads', 'n'], ['kb', 'KB'], ...(time ? [['median_ms', 'ms']] : [])]) {
+      const l = budgetOf(B, x.route, k === 'median_ms' ? 'p95_ms' : k), b = base(k), grow = Math.round(b * (1 + D.pct / 100) * 10) / 10, u = unit === 'n' ? '' : ` ${unit}`;
+      if (l !== undefined && x[k] > l && b <= l) hits.push({ value: x[k], limit: l, unit, why: `${x.route} ${k} ${x[k]}${u} over its budget ${l}${u} (its ${D.days}-day median ${b}${u} was within)` });
+      else if (unit !== 'n' && b > 0 && x[k] > grow) hits.push({ value: x[k], limit: grow, unit, why: `${x.route} ${k === 'kb' ? 'KB' : 'median'} ${x[k]}${u}, more than ${D.pct} % over its ${D.days}-day median ${b}${u}` });
+    }
+    if (hits.length) out.push({ route: x.route, run, ...hits[0], why: hits.map(h => h.why).join('; ') });   // one breach a route: the first rule over names its value
+  }
+  return out;
+}
 /** the watcher. o: { file (the breach log, null = memory only), clock (ms, the test's), evalMs (0 = the caller evaluates),
  *  tickClock (the ticker's performance.now, the test's: it plants a stall of a known size where a loaded runner adds its own), cpuClock
  *  (this process's CPU ms, the test's: it plants whether a stall used CPU), memory (process.memoryUsage, the test's), stallMs, onStall(row), inFlight() (timing.recent: { url, t0, t1 }), rssMb() (the machine setting dash_memory_mb, read each minute; else budgets.json) } */
@@ -193,7 +221,18 @@ export function speedwatch(o = {}) {
       if (c.starts.length || c.log_reads.length || c.sync_reads.length) out[key] = { answers: xs.length, ...c }; }
     return out;
   }
-  const timer = o.evalMs === 0 ? null : setInterval(evaluate, o.evalMs ?? MIN); timer?.unref();
+  // D3: the bench's rows (<meta>/local/dash-bench.jsonl, beside the breach log), re-read when their size changes. While the latest run is
+  // younger than decay.fresh_h each decayed route is an event: each call keeps it open, evaluate() clears it clear_h after the last
+  const bench = o.file ? benchFile(path.dirname(path.dirname(o.file))) : null; let benchSize = -1, benchRows = [], decayed = [];
+  async function decay() {
+    if (!bench) return [];
+    try { const st = await fs.promises.stat(bench); if (st.size !== benchSize) { benchSize = st.size; benchRows = (await fs.promises.readFile(bench, 'utf8')).split('\n').flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; /* a torn line: the rows around it stand */ } }); } }
+    catch { benchSize = -1; benchRows = []; }   // no bench yet (or the file went): no verdict
+    const t = now(); decayed = decayOf(benchRows).filter(d => t - Date.parse(d.run) < B.decay.fresh_h * H);
+    for (const d of decayed) event(`decay ${d.route}`, { route: d.route, value: d.value, limit: d.limit, unit: d.unit, why: d.why, run: d.run });
+    return decayed;
+  }
+  const timer = o.evalMs === 0 ? null : setInterval(() => decay().catch(() => []).then(() => evaluate()), o.evalMs ?? MIN); timer?.unref();
   const breaches = () => [...open.values()].map(({ last_still: _s, last_over: _o, ev: _e, at: _a, ...b }) => ({ ...b, under_since: b.under_since ? new Date(b.under_since).toISOString() : null }));
   /** the starved late ticks over loop_over_h: no breach, so a busy machine is seen without reading as Norn's own slowness */
   const starvedView = t => { const ls = loop.filter(x => x.at > t - B.process.loop_over_h * H); return { n: ls.reduce((a, x) => a + x.starved, 0), max_ms: ls.length ? r1(Math.max(...ls.map(x => x.starved_max))) : null, h: B.process.loop_over_h }; };
@@ -203,7 +242,7 @@ export function speedwatch(o = {}) {
     const worst = bs.sort((a, b) => ratio(b) - ratio(a))[0];
     return { state: bs.length ? 'slow' : 'ok', worst: worst ? { budget: worst.budget, route: worst.route, value: worst.value, worst: worst.worst, limit: worst.limit, unit: worst.unit, since: worst.since } : null };
   }
-  return { ready, check, step, answer, evaluate, event, strip, breaches, flushed: () => writes,
-    view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, file_error: readError, window_min: B.alert.window_min, budgets: values(now()), starved: starvedView(now()), census: census(now()), open: breaches() }),
+  return { ready, check, step, answer, evaluate, event, decay, strip, breaches, flushed: () => writes,
+    view: () => ({ ...strip(), evaluated_at: evaluated, file: o.file ?? null, file_lost: lost, file_error: readError, window_min: B.alert.window_min, budgets: values(now()), starved: starvedView(now()), census: census(now()), decay: decayed, open: breaches() }),
     stop: async () => { if (timer) clearInterval(timer); h.disable(); clearInterval(ticker); dc.unsubscribe('child_process', onSpawn); unpatchSync(); await writes; } };
 }
