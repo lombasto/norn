@@ -2,8 +2,7 @@
 // (K4), refs (R2), the dependency lock of `imports` (K20), companion (K27), hotpath (HP1), growth (G1-G3) - the ONE lint run per tool behind the
 // kind lint, and the ONE ast-grep scan behind the kind ast (slop-langs SPEC 3.4). Each is
 // (rule, ctx) -> { head: [finding], base: [finding] | null } as check.mjs's DETECT table; ctx carries git, the texts, the trees
-// and the file filter, so this module imports nothing of check.mjs (measure.mjs and loc.mjs do, for git: growth calls them at check
-// time only, so the cycle never reads a binding before check.mjs has run).
+// and the file filter, so this module imports nothing of check.mjs (growth reads the measure through fnmeasure.mjs, pure on texts).
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { PARSE } from './tools.mjs';
@@ -12,9 +11,8 @@ import { readSignals } from '../codesignals.mjs';
 import { placeOf } from '../advisory.mjs';
 import { graphAt, symbols, defsByHash, references, callers } from '../codegraph.mjs';
 import { CODE, classify, exportsOf, helpers, isJs, isReason, lineAt, lineText, norm, usesOf } from './scan.mjs';
-import { measured, pairDiff, codeLines, CAPS } from './measure.mjs';
+import { measured, pairDiff, codeLines } from './fnmeasure.mjs';
 import { classOf } from './classes.mjs';
-import { areaOf, num } from './loc.mjs';
 
 const SIDE_KEY = { head: 'path', base: 'old' };
 /** the diff's entries a rule reads on one side: [{ e, file (that side's path), text }] */
@@ -521,7 +519,7 @@ export function hotpath(rule, ctx) {
 // is three narrow rules, each a number the branch makes, so they are stored, counted, waivable and replayed like every other rule.
 // `measure` picks the number (function | file | branch), `threshold` (and the file cap's `grew`) are the params a project may patch.
 // A finding is new by its own diff (base null): born or crossing is a change of this branch, never a count a base can share.
-const sign = n => `${n >= 0 ? '+' : ''}${num(n)}`;
+const N = new Intl.NumberFormat('en-US');
 const textLines = t => (t ? t.split('\n').length - (t.endsWith('\n') ? 1 : 0) : 0);   // git numstat's count, so G3 says the size line's number
 const codeEntry = (rule, ctx, e) => e.status !== 'D' && classOf(e.path) === 'code' && ctx.inFiles(rule, e.path);
 const GROWTH = {
@@ -536,21 +534,19 @@ const GROWTH = {
       if (f.complexity < T || (b && b.complexity >= T)) return [];
       const ex = f.extract && f.extract[1] > f.extract[0] ? `; extract lines ${f.extract[0]}-${f.extract[1]} (its largest nested block)` : '';
       // the fingerprint names the function, not its numbers or its line (a waiver outlives an edit of its body); an unnamed one by its first line
-      return [{ file: x.file, line: f.line, msg: `function ${f.name} (${x.file}:${f.line}): complexity ${b ? b.complexity : 'new'} -> ${f.complexity} (${rule.id} at ${T}; the cap is ${CAPS.complexity})${ex}`,
+      return [{ file: x.file, line: f.line, msg: `function ${f.name} (${x.file}:${f.line}): complexity ${b ? b.complexity : 'new'} -> ${f.complexity} (${rule.id} at ${T})${ex}`,
         snippet: f.name === '(anonymous)' ? `function (anonymous) ${norm(lineText(x.head.text, f.line))}` : `function ${f.name}` }];
     }));
   },
   // G2: a code file that crosses the cap, or grows by more than `grew` while over it (a file already over that grows a little is the series')
   file: (rule, ctx) => ctx.entries.filter(e => codeEntry(rule, ctx, e)).flatMap(e => {
     const bl = codeLines(ctx.text('base', e.old)), hl = codeLines(ctx.text('head', e.path)), T = rule.threshold;
-    return hl > T && (bl <= T || hl - bl > rule.grew) ? [{ file: e.path, line: 0, msg: `file ${e.path}: ${num(bl)} -> ${num(hl)} code lines (${bl <= T ? 'crossed' : `grew by more than ${rule.grew} over`} the cap of ${num(T)}): split it`, snippet: 'file over the cap' }] : [];
+    return hl > T && (bl <= T || hl - bl > rule.grew) ? [{ file: e.path, line: 0, msg: `file ${e.path}: ${N.format(bl)} -> ${N.format(hl)} code lines (${bl <= T ? 'crossed' : `grew by more than ${rule.grew} over`} the cap of ${N.format(T)}): split it`, snippet: 'file over the cap' }] : [];
   }),
   // G3: the branch's net code lines (the size line's code number) past the threshold: one finding of the branch, file '*'
   branch: (rule, ctx) => {
-    const by = {};
-    for (const e of ctx.entries) if (classOf(e.path) === 'code' && ctx.inFiles(rule, e.path)) { const a = areaOf(e.path); by[a] = (by[a] || 0) + textLines(e.status === 'D' ? null : ctx.text('head', e.path)) - textLines(ctx.text('base', e.old)); }
-    const net = Object.values(by).reduce((s, n) => s + n, 0), top = Object.entries(by).filter(([, n]) => n > 0).sort((x, y) => y[1] - x[1]).slice(0, 3);
-    return net > rule.threshold ? [{ file: '*', line: 0, msg: `the branch adds code ${sign(net)} net lines (past ${num(rule.threshold)})${top.length ? `, most in ${top.map(([a, n]) => `${a} ${sign(n)}`).join(', ')}` : ''}`, snippet: 'branch net code lines' }] : [];
+    const net = ctx.entries.filter(e => classOf(e.path) === 'code' && ctx.inFiles(rule, e.path)).reduce((s, e) => s + textLines(e.status === 'D' ? null : ctx.text('head', e.path)) - textLines(ctx.text('base', e.old)), 0);
+    return net > rule.threshold ? [{ file: '*', line: 0, msg: `the branch adds code +${N.format(net)} net lines (past ${N.format(rule.threshold)}): the size line names its areas`, snippet: 'branch net code lines' }] : [];
   },
 };
 export const GROWTH_MEASURES = Object.keys(GROWTH);

@@ -10,13 +10,14 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRules, slopCheck, ruleTable, overridePlan, explainOf, KIND_PARAMS } from '../engine/lib/slop/check.mjs';
 import * as measure from '../engine/lib/slop/measure.mjs';
+import { MEASURE_RUN } from '../engine/lib/slop/fnmeasure.mjs';
 import { slopCmd } from '../engine/lib/slop/cli.mjs';
 import { hostWrite, slopChecks } from '../engine/lib/slop/host.mjs';
 import { covers } from '../engine/lib/slop/waivers.mjs';
 import { noToolRules } from './helpers/slop.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
-const { MEASURE_RUN, sizeLine } = measure;
+const { sizeLine } = measure;
 const G = Object.fromEntries(loadRules().filter(r => /^G[123]$/.test(r.id)).map(r => [r.id, r]));
 const git = (cwd, ...a) => { const r = spawnSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }); if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 const put = (dir, files) => { for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), t); } };

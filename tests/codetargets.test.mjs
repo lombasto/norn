@@ -10,7 +10,8 @@ import { mkTmp, cleanTmp } from './helpers/tmp.mjs';
 import { refactorTargets, targetLines, groupsOf, newFile, readTargets, writeTargets, pageTargets, TARGET_LIMITS } from '../engine/lib/codetargets.mjs';
 import { codeCmd } from '../engine/lib/codecli.mjs';
 import { parseReady } from '../engine/lib/ready.mjs';
-import { MEASURE_RUN, FILE_CAP } from '../engine/lib/slop/measure.mjs';
+import { FILE_CAP } from '../engine/lib/slop/measure.mjs';
+import { MEASURE_RUN } from '../engine/lib/slop/fnmeasure.mjs';
 
 test.after(cleanTmp);
 const SHA = 'a'.repeat(40);
