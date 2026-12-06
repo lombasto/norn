@@ -13,6 +13,7 @@ test('each kind of name opens its page', () => {
   assert.deepEqual(parseGoto('L:ui-pass'), { tab: 'lanes', find: 'ui-pass' });
   assert.deepEqual(parseGoto('ui-pass'), { tab: 'lanes', find: 'ui-pass' }, 'a bare lane name');
   assert.deepEqual(parseGoto('Q-b-80'), { tab: 'inbox', find: 'Q-b-80' });
+  assert.deepEqual(parseGoto('MAIL-b-9'), { tab: 'inbox', mail: 'MAIL-b-9' }, 'a mail: the Inbox opens it (pages/inbox-acts.mjs mailGo)');
   assert.deepEqual(parseGoto('DEC-a-824'), { tab: 'records', find: 'DEC-a-824' });
   assert.deepEqual(parseGoto('DIR-12'), { tab: 'records', find: 'DIR-12' });
   assert.deepEqual(parseGoto('RM-b-38'), { tab: 'roadmap', rm: 'RM-b-38' });
@@ -25,7 +26,7 @@ test('each kind of name opens its page', () => {
 });
 
 test('a name no page shows, or nothing typed, opens nothing', () => {
-  assert.equal(parseGoto('WVR-a-3'), null); assert.equal(parseGoto('MAIL-b-9'), null);
+  assert.equal(parseGoto('WVR-a-3'), null);
   assert.equal(parseGoto(''), null); assert.equal(parseGoto('   '), null); assert.equal(parseGoto(undefined), null);
 });
 

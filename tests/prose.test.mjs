@@ -49,7 +49,7 @@ test('every reference kind goes where the dashboard shows it; PR and commit link
   for (const [id, k] of [['Q-4', 'q'], ['DEC-2', 'dec'], ['DIR-22', 'dir'], ['RM-30', 'rm'], ['RUN-9', 'run'], ['L:perf-audit', 'l']]) assert.match(h, new RegExp(`<a class="rid r-${k}" href="#" data-rid="${id}"`), id);
   assert.match(h, /<a class="rid r-dlv" href="#" data-dlv="DLV-3" data-project="solve-shack">/, 'a deliverable opens its drawer');
   assert.match(h, /<span class="rid r-wvr" title="norn rec show WVR-1">WVR-1<\/span>/, 'no page lists waivers: a chip, not a link');
-  assert.match(h, /<span class="rid r-mail"[^>]*>MAIL-14<\/span>/);
+  assert.match(h, /<button type="button" class="rid r-mail" data-act="open-mail" data-mail="MAIL-14" data-project="solve-shack" title="MAIL-14: open it in the Inbox">MAIL-14<\/button>/, 'a mail opens in the Inbox (readable-text S8)');
   assert.match(h, /<a class="rid r-pr" href="https:\/\/github.com\/acme\/solve\/pull\/17" target="_blank" rel="noopener noreferrer">PR #17<\/a>/);
   assert.match(h, /commit <a class="rid r-sha" href="https:\/\/github.com\/acme\/solve\/commit\/1a2b3c4d5e"[^>]*>1a2b3c4<\/a>/);
   assert.match(h, /href="https:\/\/github.com\/acme\/solve\/commit\/c863183ab"/, 'a sha alone in backticks');
@@ -212,6 +212,17 @@ test('S6: idChip is the page\'s id chip - a jump, a DLV drawer, a titled WVR; it
   assert.equal(proseLine('lane ci-fix ran RUN-b-9: 31->0', pageProse(ctx)), renderProse('lane ci-fix ran RUN-b-9: 31->0', { ...pageProse(ctx), inline: true }));
   assert.match(proseLine('see DEC-2', pageProse(ctx)), /^<span class="prose pinline san">see <a class="rid r-dec" href="#" data-rid="DEC-2" data-project="norn">DEC-2<\/a><\/span>$/);
   assert.equal(proseLine('', pageProse(ctx)), '');
+});
+
+// readable-text S8 (DEC-b-391, Q-b-146 'inbox'): a mail has a page - the Inbox's Mail group. A MAIL chip is a button that opens it there
+// (pages/inbox-acts.mjs open-mail); WVR keeps its command title, as no page lists waivers
+test('S8: a MAIL chip opens the mail in the Inbox, in its project; a label is escaped; WVR still names its command', () => {
+  assert.equal(idChip('MAIL-b-9', { project: 'p' }), '<button type="button" class="rid r-mail" data-act="open-mail" data-mail="MAIL-b-9" data-project="p" title="MAIL-b-9: open it in the Inbox">MAIL-b-9</button>');
+  assert.equal(idChip('MAIL-3', {}, { label: '<3>' }), '<button type="button" class="rid r-mail" data-act="open-mail" data-mail="MAIL-3" title="MAIL-3: open it in the Inbox">&lt;3&gt;</button>', 'no project: no data-project');
+  assert.match(renderProse('as MAIL-b-635 said', { project: 'p', inline: true }), /as <button type="button" class="rid r-mail" data-act="open-mail" data-mail="MAIL-b-635" data-project="p"/);
+  assert.match(renderProse('MAIL-b-1..3', { project: 'p' }), /data-mail="MAIL-b-1"[^]*\.\.<button[^>]*data-mail="MAIL-b-3"[^>]*>3<\/button>/, 'a range: its two ends, each a chip that opens');
+  assert.doesNotMatch(renderProse('MAIL-b-9', {}), /norn rec show MAIL/, 'the "no page shows it" title is gone for MAIL');
+  assert.equal(idChip('WVR-2', {}), '<span class="rid r-wvr" title="norn rec show WVR-2">WVR-2</span>');
 });
 
 test('S6: no page file of this stage builds an id chip itself - each imports idChip from prose.mjs', () => {

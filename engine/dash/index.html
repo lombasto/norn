@@ -78,7 +78,7 @@ import { runsViewOf, runsViewQs } from '/pages/runs.mjs';
 import { acts as laneActs, laneEsc, placeOf, placeQs, placeEl, laneAt, planHz } from '/pages/lanes-acts.mjs';
 import { acts as runActs, runsClose } from '/pages/runs-acts.mjs';
 import { acts as contextActs } from '/pages/context-acts.mjs';
-import { acts as inboxActs, answerPaint, liveTick, pickClick, pickKey, pickKeep, pickFocus, sentState, proseFit, proseLinks, proseKeys } from '/pages/inbox-acts.mjs';
+import { acts as inboxActs, answerPaint, liveTick, pickClick, pickKey, pickKeep, pickFocus, sentState, proseFit, proseLinks, proseKeys, mailGo } from '/pages/inbox-acts.mjs';
 import { acts as ledgerActs } from '/pages/ledger-acts.mjs';
 import { acts as spendActs } from '/pages/spend-acts.mjs';
 import { acts as slopActs } from '/pages/slop-acts.mjs';
@@ -816,13 +816,14 @@ function ridGo(id, project = null) { const k = id.split(/[-:]/)[0];
 /** ui-pass S3: the page's place (lanes-acts.mjs placeOf); a new one is applied once after the next paint (S.placeGo); a record is also the filter */
 function placeSet(at) { S.place = at; S.placeGo = !!at; if (at?.tab === 'records') S.find = at.id; }
 // ui-pass S2: the go-to box (shell.mjs) - Enter parses the text (goto.mjs) and sends it through the jumps above: a run to its feed, a DLV
-// to its drawer, a file to Code, every other name through the id chip's ridGo. A name no page shows stays in the box as "not found: <text>"
+// to its drawer, a file to Code, a MAIL to the Inbox with Mail on (the MAIL chip's mailGo, readable-text S8b), every other name through the id chip's ridGo. A name no page shows stays in the box as "not found: <text>"
 function gotoOpen(text) {
   const g = parseGoto(text); S.gotoMiss = g || !String(text).trim() ? null : String(text).trim(); if (!g) { paintNav(); return; }
   if (S.moreOpen) moreShow(false, false); for (const i of document.querySelectorAll('[data-goto] input')) i.value = '';
   if (g.run) { feedGo(S.project, g.run); return; }
   if (g.dlv) { paintNav(); openDlv(null, g.dlv); return; }
   if (g.file) { S.tab = 'code'; S.codeFile = g.file; S.sub = null; history.pushState(null, '', tabUrl()); render(); return; }
+  if (g.mail) { mailGo(C, g.mail, null); return; }
   ridGo(g.rm ?? (g.tab === 'lanes' ? 'L:' + g.find : g.find));
 }
 document.addEventListener('submit', e => { const f = e.target.closest('[data-goto]'); if (f) { e.preventDefault(); gotoOpen(f.querySelector('input').value); } });
