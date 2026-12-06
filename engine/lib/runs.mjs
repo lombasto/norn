@@ -45,7 +45,7 @@ import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, ring
 import { collisions, collidePolicy, holdsOf, holdTerm, workerLine, hitLines, caseKey, otherOf, ringsOf, ringWhy } from './collide.mjs';
 import { prompt as basePrompt } from './harness/common.mjs';
 export { touchedOf };   // the tick renews claims with it; intents.mjs gathers every git fact of open work
-import { syncPolicy, POLICY_DEFAULTS, MACHINE_DEFAULTS } from './policy.mjs';
+import { syncPolicy, reservedHelpOn, POLICY_DEFAULTS, MACHINE_DEFAULTS } from './policy.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -534,13 +534,13 @@ export function dwarfWait(o, staleMs = STALE_MS) {
 }
 // the dwarf is picked (or hired) under the crew lock and the start event written inside it, so two launches never take one dwarf; the
 // event carries its id and its name then (dwarf_name: what the other homes show, records.mjs copyItems); a busy pinned dwarf refuses
-// (exit 3: a --queue start and the fill wait on it), and so does an unreadable store
+// (exit 3: a --queue start and the fill wait on it), and so does an unreadable store; help: the project's CURRENT policy.crew.reserved_help
 function withDwarf(o, info, staleMs, write) {
   if (!takesDwarf({ ...o, kind: o.kind || info.kind })) return write({});
   try {
     return withCrew(o.state, c => {
       const { busy, past } = crewLoad(o.state, staleMs);
-      const p = pickDwarf(c.state, { project: projectOf(o.state), lane: o.lane }, busy, past);
+      const p = pickDwarf(c.state, { project: projectOf(o.state), lane: o.lane }, busy, past, { help: reservedHelpOn(specPolicy({ ctx_from: policySource(o) })) });
       if (p.wait) throw new RunRefused(p.wait, 3);
       const id = p.dwarf ?? c.hire();
       return write({ dwarf: id, dwarf_name: c.state.dwarves[id].name });
