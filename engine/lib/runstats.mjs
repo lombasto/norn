@@ -1,0 +1,147 @@
+// DWARVES S2 (DWARVES.md 2.4, the box score): `norn runstats` - one row per ended worker run and one index row per group (lane, config
+// or dwarf). A pure fold over the run records, the scope refusals (scope/refusals.jsonl) and the questions (ask.run); the CLI reads them.
+// A field a run does not carry is "not recorded", never 0: a stat leaves those runs out, and the view says how many lack each field.
+//   Stratum: role x model / effort x class x brief size x files in scope x attempt. A run's expected value is the mean of the crew's runs
+//   in its stratum with the group's own runs left out; under 8 such runs the last key goes (attempt, scope, size, class, then config and
+//   role) until 8 remain. Index = 100 (O + a) / (E + a), inverted for bad counts so above 100 is better; a = 5 runs at the crew's rate.
+//   Range from O +- 1.96 sqrt(O) (Poisson); "better" / "worse" only when it leaves out 100. Gates: 10 recorded runs (per-line stats:
+//   2,000 changed lines; reds: 10 landings). Tokens and $ compare with the stratum median, winsorized at the crew's p95.
+//   Reds and redo links are S2-era facts: a run whose start has no brief_stats predates them and reads "not recorded" for both.
+import { takesDwarf } from './runs.mjs';
+
+export const RS = { a: 5, min: 8, runs: 10, lines: 2000, z: 1.96 };
+export const RS_BY = ['lane', 'config', 'dwarf'];
+const ENDED = ['exited', 'killed', 'lost'];
+const n0 = v => Number(v) || 0;
+const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0);
+const median = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
+const p95 = xs => { if (!xs.length) return Infinity; const s = [...xs].sort((a, b) => a - b); return s[Math.ceil(0.95 * s.length) - 1]; };
+const tokensOf = e => (e?.usage ? ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens'].reduce((a, k) => a + n0(e.usage[k]), 0)
+  : typeof e?.tokens === 'number' ? e.tokens : null);
+const configOf = d => `${d.model || '-'}/${d.effort || '-'}${d.memory === 'off' ? ' memory off' : ''}`;
+const minutesOf = r => { const h = (r.history || []).findLast(x => ['end', 'kill', 'lost'].includes(x.ev)); const m = h ? (Date.parse(h.ts) - Date.parse(r.created)) / 60e3 : NaN; return Number.isFinite(m) ? Math.round(m) : null; };
+const key = (project, id) => `${project ?? ''}|${id}`;
+
+/**
+ * The rows. src: { runs (folded run items, each with .project), refusals ([{ run, project, watch? }]), questions (folded question
+ * items with .project), merged ([{ project, run }]: the runs whose deliverable merged) }; since: ms (runs started before it are left out)
+ * -> [{ id, project, lane, stage, dwarf, role, config, model, effort, class, brief_stats, attempt, outcome, landed, tokens, usd, diff,
+ *    slop, refusals, reds, redo_of, redo_by, questions, minutes, ctx_peak }] (null = not recorded)
+ */
+export function runRows({ runs, refusals = [], questions = [], merged = [] }, { since = 0 } = {}) {
+  const count = keys => keys.reduce((m, k) => m.set(k, (m.get(k) || 0) + 1), new Map());
+  const refs = refusals.filter(r => r.run && !r.watch), asks = questions.filter(q => q.data?.ask?.run);
+  const ref = count(refs.map(r => key(r.project, r.run))), asked = count(asks.map(q => key(q.project, q.data.ask.run)));
+  // a project's first refusal line / first question with ask.run: a run started before it predates the writer (null, not 0)
+  const first = (xs, at) => xs.reduce((m, x) => (m.has(x.project) && m.get(x.project) <= at(x) ? m : m.set(x.project, at(x))), new Map());
+  const refFrom = first(refs, r => r.at), askFrom = first(asks, q => q.created);
+  const since_ = (m, r) => m.has(r.project) && r.created >= m.get(r.project);
+  const redoBy = new Map(), landed = new Set(merged.map(m => key(m.project, m.run)));
+  for (const r of runs) if (r.data?.redo_of) { const k = key(r.project, r.data.redo_of); redoBy.set(k, [...(redoBy.get(k) || []), r.id]); }
+  return runs.filter(r => r.kind === 'run' && ENDED.includes(r.state) && takesDwarf(r.data) && !(Date.parse(r.created) < since)).map(r => {
+    const d = r.data, e = r.end || {}, k = key(r.project, r.id), s2 = !!d.brief_stats;
+    return { id: r.id, project: r.project ?? null, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf_name ?? d.dwarf ?? null, role: d.role ?? null,
+      config: configOf(d), model: d.model ?? null, effort: d.effort ?? null, class: d.class ?? null, brief_stats: d.brief_stats ?? null,
+      attempt: d.resume_of || d.resumes ? 'resume' : 'first', outcome: r.state === 'exited' ? e.outcome ?? null : r.state, landed: !!r.landed || landed.has(k),
+      tokens: tokensOf(e), usd: typeof e.cost_usd === 'number' ? e.cost_usd : null, diff: e.diff ?? null, slop: e.slop ?? null,
+      refusals: since_(refFrom, r) ? ref.get(k) || 0 : null, reds: s2 ? (r.history || []).filter(h => h.ev === 'red').length : null, redo_of: s2 ? d.redo_of ?? null : null,
+      redo_by: redoBy.get(k) || [], questions: since_(askFrom, r) ? asked.get(k) || 0 : null, minutes: minutesOf(r), ctx_peak: e.ctx?.peak ?? null };
+  });
+}
+
+/** the fields a row may lack -> { field: runs that lack it } */
+export const MISSING = ['dwarf', 'role', 'brief_stats', 'diff', 'slop', 'refusals', 'reds', 'questions', 'tokens', 'usd', 'minutes', 'ctx_peak'];
+export const missingOf = rows => Object.fromEntries(MISSING.map(f => [f, rows.filter(r => r[f] === null).length]));
+
+// the stratum keys, most general first: a fallback drops them from the end
+const sizeBin = b => (!b ? '?' : b.bytes < 1536 ? '<1.5kB' : b.bytes <= 4096 ? '1.5-4kB' : '>4kB');
+const scopeBin = b => (!Number.isFinite(b?.scope_files) ? '?' : b.scope_files <= 3 ? '1-3' : b.scope_files <= 10 ? '4-10' : '>10');
+export const STRATUM = [['role', r => r.role ?? '?'], ['config', r => r.config], ['class', r => r.class ?? '?'], ['size', r => sizeBin(r.brief_stats)],
+  ['scope', r => scopeBin(r.brief_stats)], ['attempt', r => r.attempt]];
+/** every row's stratum prefix at each depth (0 = the whole crew .. all keys) -> Map row -> [prefix]; keys: STRATUM less the grouping's own
+ *  key (--by config compares configs: a stratum keyed on config would hold none of the crew) */
+export function prefixTable(rows, keys = STRATUM) {
+  return new Map(rows.map(r => { const ks = keys.map(([, f]) => f(r)); return [r, ks.map((_, d) => ks.slice(0, d).join('|')).concat(ks.join('|'))]; }));
+}
+
+// the + stats (2.4): good counts score O over E, bad ones E over O; exp = a run's exposure (changed lines for a per-line stat)
+const lines = r => n0(r.diff?.added) + n0(r.diff?.removed);
+export const STATS = [
+  { key: 'done', label: 'DONE+', good: true, val: r => (r.outcome === null ? null : +(r.outcome === 'done')) },
+  { key: 'handoff', label: 'HO+', val: r => (r.outcome === null ? null : +(r.outcome === 'handoff')) },
+  { key: 'err', label: 'ERR+', val: r => (r.slop && r.diff ? n0(r.slop.block) + n0(r.slop.warn) : null), exp: lines, gate: 'lines' },
+  { key: 'scope', label: 'SCOPE+', val: r => r.refusals },
+  { key: 'red', label: 'RED+', val: r => r.reds, gate: 'landed' },
+  { key: 'tokens', label: 'TOK+', val: r => r.tokens, median: true },
+  { key: 'usd', label: '$+', val: r => r.usd, median: true },
+];
+
+/**
+ * One + stat of one group: rows = every row, own = the group's test. -> { O, E, a, index, range: [lo, hi], verdict: better | worse |
+ * level | null, shown, too_few?: [have, need], runs, fallback (own runs whose stratum dropped a key), missing }
+ */
+export function statIndex(s, rows, own, pre = prefixTable(rows)) {
+  const rec = rows.filter(r => s.val(r) !== null), mine = rec.filter(own), pool = rec.filter(r => !own(r)), exp = s.exp || (() => 1);
+  const cap = s.median ? p95(rec.map(s.val)) : Infinity, v = r => Math.min(s.val(r), cap);
+  const top = pre.get(rows[0])?.length - 1 || 0, byDepth = Array.from({ length: top + 1 }, (_, i) => top - i), buckets = new Map();
+  for (const x of pool) pre.get(x).forEach((p, d) => { const k = `${d}#${p}`; if (!buckets.has(k)) buckets.set(k, []); buckets.get(k).push(x); });
+  let O = 0, E = 0, fallback = 0;
+  for (const r of mine) {
+    let st = [], depth = 0;
+    for (depth of byDepth) { st = buckets.get(`${depth}#${pre.get(r)[depth]}`) || []; if (st.length >= RS.min) break; }
+    if (depth < top) fallback++;
+    O += v(r);
+    if (!st.length) continue;
+    const se = sum(st, exp);
+    E += s.median ? median(st.map(v)) * exp(r) : se ? (sum(st, v) / se) * exp(r) : 0;
+  }
+  const a = pool.length ? RS.a * (s.median ? median(pool.map(v)) : sum(pool, v) / pool.length) : null;
+  const idx = o => { if (a === null) return null; const [n, d] = s.good ? [o + a, E + a] : [E + a, o + a]; return d ? (100 * n) / d : n ? null : 100; };
+  // a count's range is Poisson, O +- 1.96 sqrt(O) (O = 0 spreads as 1: no count is sure from none); a median stat's (tokens, $) is the
+  // spread of the group's own runs, 1.96 x their sd x sqrt(n): a Poisson range on a token sum would have no width
+  const own_ = mine.map(v), mu = own_.length ? sum(own_, x => x) / own_.length : 0;
+  const sd = RS.z * (s.median ? Math.sqrt(sum(own_, x => (x - mu) ** 2) / Math.max(1, own_.length - 1) * own_.length) : Math.sqrt(Math.max(O, 1)));
+  const ends = [idx(Math.max(0, O - sd)), idx(O + sd)];
+  const range = ends.includes(null) ? null : [Math.min(...ends), Math.max(...ends)];
+  const have = s.gate === 'lines' ? sum(mine, exp) : s.gate === 'landed' ? mine.filter(r => r.landed).length : mine.length;
+  const need = s.gate === 'lines' ? RS.lines : RS.runs, shown = have >= need && idx(O) !== null;
+  return { O, E, a, index: idx(O), range, verdict: !shown || !range ? null : range[0] > 100 ? 'better' : range[1] < 100 ? 'worse' : 'level',
+    shown, ...(have < need ? { too_few: [have, need] } : {}), runs: mine.length, fallback, missing: rows.filter(own).length - mine.length };
+}
+
+const groupOf = by => r => (by === 'lane' ? `${r.project ?? '-'}/${r.lane ?? '-'}` : by === 'config' ? r.config : r.dwarf ?? '(no dwarf)');
+/** the group rows: { by, groups: [{ group, G, avg, rw, q, crash, stopped, lost, stats: { key: statIndex } }] } */
+export function groupStats(rows, by = 'dwarf') {
+  if (!RS_BY.includes(by)) throw new Error(`--by must be ${RS_BY.join(' | ')} (got ${by})`);
+  const g = groupOf(by), names = [...new Set(rows.map(g))].sort(), pre = prefixTable(rows, STRATUM.filter(([k]) => k !== by));
+  return { by, groups: names.map(name => {
+    const own = r => g(r) === name, mine = rows.filter(own), out = o => mine.filter(r => r.outcome === o).length;
+    return { group: name, G: mine.length, avg: mine.length ? mine.filter(r => r.landed).length / mine.length : null, rw: mine.filter(r => r.redo_by.length).length,
+      q: sum(mine, r => r.questions ?? 0), crash: out('crash'), stopped: out('stopped'), lost: out('lost'),
+      stats: Object.fromEntries(STATS.map(s => [s.key, statIndex(s, rows, own, pre)])) };
+  }) };
+}
+
+/** the whole view: { rows, missing, by, groups } */
+export const runStats = (src, { by = 'dwarf', since = 0 } = {}) => { const rows = runRows(src, { since }); return { rows, missing: missingOf(rows), ...groupStats(rows, by) }; };
+
+// ---------- text ----------
+const q = v => (v === null || v === undefined ? '?' : v);
+const kTok = n => (n === null ? '?' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}k`);
+const briefWords = b => (!b ? 'brief ?' : `brief ${(b.bytes / 1024).toFixed(1)}kB ${b.items} item(s) ${b.scope_globs} glob(s) ${q(b.scope_files)} file(s)${b.tests ? ' tests' : ''}`);
+const rowLine = r => [r.id, r.project ?? '-', `${r.lane ?? '-'}${r.stage ? '/' + r.stage : ''}`, r.dwarf ?? '?', r.role ?? '?', r.config, r.class ?? '?', r.attempt,
+  r.outcome ?? '?', r.landed ? 'landed' : '-', `tok ${kTok(r.tokens)}`, `$${r.usd === null ? '?' : r.usd.toFixed(2)}`,
+  `diff ${r.diff ? `${r.diff.files}f +${r.diff.added}/-${r.diff.removed}` : '?'}`, `slop ${r.slop ? `${r.slop.block}/${r.slop.warn}/${r.slop.info}` : '?'}`,
+  `refused ${q(r.refusals)}`, `reds ${q(r.reds)}`, `redo_by ${r.redo_by.join(',') || '-'}`, `q ${q(r.questions)}`, `${q(r.minutes)}m`,
+  `ctx ${kTok(r.ctx_peak)}`, briefWords(r.brief_stats)].join('  ');
+const cell = x => (!x.runs ? 'not recorded' : x.index === null ? 'no crew runs' : x.too_few ? `too few (${Math.round(x.too_few[0])} of ${x.too_few[1]})` : `${Math.round(x.index)} (${x.range.map(Math.round).join('-')})${x.verdict === 'level' ? '' : ' ' + x.verdict}`);
+/** the text of runStats */
+export function formatRunStats(v) {
+  const n = v.rows.length, lack = Object.entries(v.missing).filter(([, k]) => k).map(([f, k]) => `${f} ${k}`);
+  return [`${n} ended worker run(s)`, ...v.rows.map(rowLine), '',
+    `not recorded (of ${n} runs; each stat leaves these runs out): ${lack.join(', ') || 'none'}`, '',
+    `by ${v.by}:`,
+    ...v.groups.flatMap(g => [`${g.group}: ${g.G} run(s), AVG ${g.avg === null ? '-' : g.avg.toFixed(3).replace(/^0/, '')}, RW ${g.rw}, Q ${g.q}, crash ${g.crash}, stopped ${g.stopped}, lost ${g.lost}`,
+      '  ' + STATS.map(s => `${s.label} ${cell(g.stats[s.key])}`).join('   ')]),
+    '', `Each + number compares the group with what the crew does on runs like its own: same role and model / effort, class, brief size, files in scope, first run or a resume (with under ${RS.min} such runs the last of these keys goes). 100 is the crew; above 100 is better. A number shows from ${RS.runs} runs (per-line ERR+: ${RS.lines.toLocaleString('en')} changed lines; RED+: ${RS.runs} landings); the range in brackets is how sure it is, and "better" / "worse" shows only when it leaves out 100.`].join('\n');
+}
