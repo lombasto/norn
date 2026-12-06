@@ -58,9 +58,11 @@ function takeQuote(s) {
 // from 1 or a; the style whose first marker comes first wins, fewer than two markers are no points ("answered (b)" alone). Pieces as written
 // (only trimmed), each item with its marker in front: the renderer draws them and a copy reads the words in their order
 const STYLES = [[/^\((\d{1,2})\)\s/, k => String(k + 1)], [/^(\d{1,2})\)\s/, k => String(k + 1)], [/^\(([a-z])\)\s/, k => String.fromCharCode(97 + k)]];
+const ANY_MARK = /(?:^|[\s:;,.])(?:\((?:1|a)\)|1\))\s/;   // a first point: no "(1)", "1)" or "(a)" - no points
 /** text -> { pre: the text before the first marker, items: [ "(1) text" ] } (items [] when there are no points) */
 export function splitPoints(text) {
   const s = String(text ?? ''), at = STYLES.map(() => []); let depth = 0, code = false;
+  if (!ANY_MARK.test(s)) return { pre: s, items: [] };   // most texts hold no marker: no walk (the renderer asks for every paragraph)
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (c === '`') { code = !code; continue; }

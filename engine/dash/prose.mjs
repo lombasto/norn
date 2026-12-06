@@ -242,11 +242,15 @@ function ciChip(n, label, ctx) { const u = gh(ctx, `actions/runs/${n}`); return 
 // ---- a wall broken where its writer broke it (S3): display only - a copy of the drawn text reads the words as written, in order
 const WALL = 400;   // a paragraph longer than this, in source characters, is drawn a clause to a line (75 % of directives are such walls)
 const LAB = String.raw`[A-Z][A-Za-z-]*(?: [A-Za-z][A-Za-z-]*){0,2}:(?=\s|$)`;   // Fix:, Open:, Next:, Source:, Seen on solve-shack:; no digit (DEC-b-1:, a date)
-const LAB_MID = new RegExp(String.raw`(?<=[.!?]\s+)${LAB}`, 'g');   // after a sentence's end
-const LAB_LINE = new RegExp(String.raw`(?<=^\s*(?:(?:\((?:\d{1,2}|[a-z])\)|\d{1,2}\))\s+)?)${LAB}|${LAB_MID.source}`, 'g');   // a line's start, past its point marker
+const LAB_MID = new RegExp(String.raw`([.!?]\s+)(${LAB})`, 'g');   // after a sentence's end (a forward match, not a lookbehind tried at every place)
+const LAB_LINE = new RegExp(String.raw`^(\s*(?:(?:\((?:\d{1,2}|[a-z])\)|\d{1,2}\))\s+)?)(${LAB})`);   // a line's start, past its point marker
 function labelled(text, line, ctx, re) {
+  if (!text.includes(':')) return inline(text, ctx, re);
   let out = '', i = 0;
-  for (const m of text.matchAll(line ? LAB_LINE : LAB_MID)) { out += inline(text.slice(i, m.index), ctx, re) + `<b class="plab">${esc(m[0])}</b>`; i = m.index + m[0].length; }
+  for (const m of [...(line ? [text.match(LAB_LINE)].filter(Boolean) : []), ...text.matchAll(LAB_MID)]) {
+    const at = m.index + m[1].length; if (at < i) continue;
+    out += inline(text.slice(i, at), ctx, re) + `<b class="plab">${esc(m[2])}</b>`; i = at + m[2].length;
+  }
   return out + inline(text.slice(i), ctx, re);
 }
 const unesc = s => s.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#x27': "'" }[e]));
