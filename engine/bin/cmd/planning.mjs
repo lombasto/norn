@@ -51,7 +51,8 @@ export function stuckCmd(argv, env, out, err) {
       if (!pos[1]) throw new RunError('brief needs RM-n');
       const n = findNode(buildTree({ stateDir: state, project: P }), pos[1]);
       if (!n || n.kind !== 'item') throw new RunError(`${pos[1]} is not a roadmap item`);
-      const text = reviewBrief(pos[1], n, reach(R.items[pos[1]], world({ stateDir: state, project: P })).runs);
+      const W = world({ stateDir: state, project: P });   // S3b: the item's earlier reviews in full, from the records the tree folded them from
+      const text = reviewBrief(pos[1], n, reach(R.items[pos[1]], W).runs, (n.reviews || []).map(r => W.items[r.id]).filter(Boolean));
       if (flags.out) { fs.writeFileSync(flags.out, text + '\n'); out(`wrote ${flags.out}`); } else out(text);
       return 0;
     }
