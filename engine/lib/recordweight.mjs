@@ -3,7 +3,7 @@
 // (a possible duplicate directive, an owner overrule), its age and how long it stood in force, and its recorded violations (only
 // what a guard or Norn's scope hook wrote down, citing it - nothing is guessed). Pure over the folded items and the texts the caller
 // read (the dash reads the ledger, the notes and the refusals on fs.promises). Node built-ins only.
-import { dupPairs } from './dupdirs.mjs';
+import { dupPairs, tokensOf } from './dupdirs.mjs';
 import { NID } from './nid.mjs';
 
 const ID = new RegExp(`\\b(?:${NID('DIR')}|${NID('DEC')})\\b`, 'g');   // DIR-a-5 too: a home's ids (NID)
@@ -12,15 +12,25 @@ const IN_FORCE = ['active', 'in-force'];
 const idsIn = t => [...new Set(String(t ?? '').match(ID) || [])];
 // the text of a record: its data and its history events' data (ids, prose, reasons), never its own id field
 const textOf = i => JSON.stringify([i.data ?? null, (i.history || []).map(h => h.data ?? null), i.end ?? null, i.park ?? null]);
+// a record's tokens (the ids its text names; an active directive's words for dupPairs) by its version: updated + its event count (two events
+// in one second share an updated). The dash asks every GET: re-tokenising every record each time was most of GET /api/records (S10a).
+function tokens(cache, i) {
+  const k = `${i.updated ?? ''}|${(i.history || []).length}`;
+  let c = cache.get(i.id);
+  if (!c || c.k !== k) { c = { k, ids: idsIn(textOf(i)) }; cache.set(i.id, c); }
+  return c;
+}
 
 /**
- * recordWeights(items, { ledger: [line], notes: [{ run, lane, path, text }], refusals: [{ run, rule, why, at, tool, target, watch? }], now })
- * items = the folded records ({ id: item } or a list, every kind). -> { <DIR|DEC id>: { cited: { records, runs, notes, ledger, total },
+ * recordWeights(items, { ledger: [line], notes: [{ run, lane, path, text }], refusals: [{ run, rule, why, at, tool, target, watch? }], now, cache })
+ * items = the folded records ({ id: item } or a list, every kind); cache = a Map the caller keeps per project (each record's tokens by
+ * version; a record gone from items leaves it). -> { <DIR|DEC id>: { cited: { records, runs, notes, ledger, total },
  * by: { runs: [id], lanes: [name], records: [id], notes: [path] }, edits, supersedes: [id], superseded_by, conflicts: [{ id, why }],
  * age_days, stood_days, violations: [{ source, run?, why, at? }] } }
  */
-export function recordWeights(items, { ledger = [], notes = [], refusals = [], now = Date.now() } = {}) {
-  const all = Object.values(items || {}), out = {};
+export function recordWeights(items, { ledger = [], notes = [], refusals = [], now = Date.now(), cache = new Map() } = {}) {
+  const all = Object.values(items || {}), out = {}, live = new Set(all.map(i => i.id));
+  for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
   const targets = all.filter(i => i.kind === 'directive' || i.kind === 'decision');
   for (const t of targets) out[t.id] = { cited: { records: 0, runs: 0, notes: 0, ledger: 0, total: 0 }, by: { runs: new Set(), lanes: new Set(), records: new Set(), notes: new Set() },
     edits: (t.history || []).filter(h => h.ev !== 'create').length, supersedes: [], superseded_by: t.superseded_by ?? null, conflicts: [], violations: [],
@@ -28,7 +38,7 @@ export function recordWeights(items, { ledger = [], notes = [], refusals = [], n
   const hit = (id, f) => { const w = out[id]; if (w) f(w); };
   for (const i of all) {
     const lane = i.kind === 'lane' ? String(i.id).replace(/^L:/, '') : i.data?.lane ?? null;
-    for (const id of idsIn(textOf(i))) if (id !== i.id) hit(id, w => {
+    for (const id of tokens(cache, i).ids) if (id !== i.id) hit(id, w => {
       if (i.kind === 'run') { w.cited.runs++; w.by.runs.add(i.id); } else { w.cited.records++; w.by.records.add(i.id); }
       if (lane) w.by.lanes.add(lane);
       // a guard record that cites the id is a violation a check wrote down (META-GUARD); the rest are citations only
@@ -39,7 +49,7 @@ export function recordWeights(items, { ledger = [], notes = [], refusals = [], n
   for (const n of notes) for (const id of idsIn(n.text)) hit(id, w => { w.cited.notes++; w.by.notes.add(n.path); if (n.run) w.by.runs.add(n.run); if (n.lane) w.by.lanes.add(n.lane); });
   for (const l of ledger) for (const id of idsIn(l)) hit(id, w => { w.cited.ledger++; });
   for (const r of refusals) for (const id of idsIn(r.why)) hit(id, w => { w.violations.push({ source: 'scope hook', run: r.run ?? null, rule: r.rule ?? null, why: r.why, at: r.at ?? null, ...(r.watch ? { watch: true } : {}) }); if (r.run) w.by.runs.add(r.run); });
-  for (const p of dupPairs(items)) { hit(p.older, w => w.conflicts.push({ id: p.newer, why: `possible duplicate: ${p.why}` })); hit(p.newer, w => w.conflicts.push({ id: p.older, why: `possible duplicate: ${p.why}` })); }
+  for (const p of dupPairs(items, i => { const c = tokens(cache, i); return (c.dup ??= tokensOf(i.data.text)); })) { hit(p.older, w => w.conflicts.push({ id: p.newer, why: `possible duplicate: ${p.why}` })); hit(p.newer, w => w.conflicts.push({ id: p.older, why: `possible duplicate: ${p.why}` })); }
   for (const t of targets) for (const h of (t.history || []).filter(x => x.ev === 'overrule')) out[t.id].conflicts.push({ id: h.by ?? 'owner', why: `overruled${h.data?.why ? `: ${h.data.why}` : ''}` });
   for (const w of Object.values(out)) {
     w.cited.total = w.cited.records + w.cited.runs + w.cited.notes + w.cited.ledger;
