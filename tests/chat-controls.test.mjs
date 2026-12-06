@@ -42,7 +42,7 @@ const lines = p => readThread(p.state).items;
 const said = p => lines(p).filter(l => l.kind === 'norn').map(l => l.text);
 
 test('R1 /model and /effort: a pick line, the next turn runs with it (same session, resumed), status shows pick + Settings default; default clears it', async () => {
-  const p = proj(), chat = fakeChat(p);
+  const p = proj(), chat = await fakeChat(p);
   try {
     let t = turnEnd(chat); chat.send('hello'); await t;
     const r = chat.send('/model s');
@@ -68,7 +68,7 @@ test('R1 /model and /effort: a pick line, the next turn runs with it (same sessi
 
 test('a message folded into a running turn (one result for two sends) does not stall the chat: a Settings change still restarts it and the next message is answered', async () => {
   let shell = 'off';
-  const p = proj(), chat = fakeChat(p, { config: () => ({ rawShell: shell }), settleMs: 300 });
+  const p = proj(), chat = await fakeChat(p, { config: () => ({ rawShell: shell }), settleMs: 300 });
   try {
     let t = turnEnd(chat); chat.send('!slow 400'); chat.send('!fold');
     assert.equal(chat.status().busy, true); assert.ok(Number.isFinite(chat.status().since), 'the state line has its clock');
@@ -84,7 +84,7 @@ test('a message folded into a running turn (one result for two sends) does not s
 });
 
 test('R1 /clear = a new segment (fresh session, the records stay); /compact = the Norn hand-off; /cost and /help answer from Norn without a model turn', async () => {
-  const p = proj(), chat = fakeChat(p);
+  const p = proj(), chat = await fakeChat(p);
   try {
     let t = turnEnd(chat); chat.send('hello'); await t;
     const done = next(chat, l => l.kind === 'handoff' && l.phase === 'done');
@@ -108,7 +108,7 @@ test('R1 /clear = a new segment (fresh session, the records stay); /compact = th
 });
 
 test('R1 pass-through: a command the session lists (its init slash_commands) goes to the CLI verbatim; one it does not is refused in plain words, never sent', async () => {
-  const p = proj(), chat = fakeChat(p);
+  const p = proj(), chat = await fakeChat(p);
   try {
     chat.send('/norn-ping');
     assert.match(said(p).at(-1), /not known yet.*starts/, 'before the first session Norn cannot know the commands: says so, sends nothing');

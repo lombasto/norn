@@ -67,7 +67,7 @@ const chatOn = (root, extra = {}) => {
 const turn = chat => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('no turn')), 15000); const off = chat.subscribe(l => { if (l.kind === 'turn') { clearTimeout(t); off(); res(l); } }); });
 
 test('chat: a stream that carries the rate_limit_event leaves <META_ROOT>/local/live-usage.json at 52 % and fresh', async () => {
-  const root = mkTmp('liveusage-meta-'), chat = chatOn(root), t0 = Date.now();
+  const root = mkTmp('liveusage-meta-'), chat = await chatOn(root), t0 = Date.now();
   try {
     const t = turn(chat); chat.send('hi'); await t;
     const got = JSON.parse(fs.readFileSync(path.join(root, 'local', 'live-usage.json'), 'utf8'));
@@ -78,7 +78,7 @@ test('chat: a stream that carries the rate_limit_event leaves <META_ROOT>/local/
 });
 
 test('chat: a turn with no rate_limit_event writes nothing and removes nothing', async () => {
-  const root = mkTmp('liveusage-meta-'), chat = chatOn(root, { NO_RATE: '1' }), f = liveFile(root);
+  const root = mkTmp('liveusage-meta-'), chat = await chatOn(root, { NO_RATE: '1' }), f = liveFile(root);
   fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, '{"seven_day_pct":40,"at_utc":"2026-01-01T00:00:00.000Z"}');
   try {
     const t = turn(chat); chat.send('hi'); await t;
