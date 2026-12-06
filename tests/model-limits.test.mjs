@@ -1,17 +1,19 @@
 // model-limits S1 (RM-a-79, DEC-a-739): a usage limit whose text names a model (the Sappers line, RUN-118 / RUN-119) closes that model
-// only: another model of the family runs on, the check-in (a spec with no model to resolve) runs on, and work routed to the closed model
+// only: another model of the family runs on, the check-in runs on (stage 1b: the tick passes its own model), and work routed to the closed model
 // takes policy.fallbacks.fable_unavailable (or waits). A limit that names no model closes the whole family as before. Temp dirs only;
 // the fake executor stands in for every agent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startRun, queueRun, readiness, classifyLimit, RunRefused } from '../engine/lib/runs.mjs';
 import { limitPatterns } from '../engine/lib/executors.mjs';
 import { limitRefusal, openLimits, limitLines, limitModelOf, limitFallback } from '../engine/lib/limitgate.mjs';
 import { record, loadState } from '../engine/lib/records.mjs';
 import { usageRefusal, modelHold } from '../engine/lib/usageguard.mjs';
 import { waitWords } from '../engine/lib/waitwords.mjs';
+import { tick, policyLine } from '../engine/lib/tick.mjs';
 import { settled } from './helpers/settled.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
 
@@ -253,4 +255,34 @@ test('model guard: a model nobody calibrated is never held by a reading; calibra
   assert.equal(usageRefusal(gone({ model: 'fable' }), d.state), 'Fable unknown');
   assert.deepEqual(modelHold(gone({ model: 'fable' }), d.state), { model: 'fable', label: 'Fable', unknown: true });
   assert.equal(usageRefusal(gone({ model: 'opus' }), d.state), null, 'another model runs on');
+});
+
+// ---------- 6. stage 1b (S2d): the check-in's own model at the gate, the POLICY line ----------
+test('model limits: the tick passes the check-in its own model: Fable closed, a check-in on Opus runs, one on Fable holds', async () => {
+  const fixture = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'status', 'BUDGET.json'), 'utf8').replace(/^\uFEFF/, ''));
+  const tickOf = checkin_model => {
+    const d = sandbox(), root = d.wt('root');
+    d.end('fake', 'fable', 'limit', { limitModel: 'fable', reset: new Date(Date.now() + 3600e3).toISOString() });   // dry: the fake executor runs the check-in
+    const project = { name: 'demo', root, state: d.state, ledger: path.join(d.t, 'progress.md'), briefs_dir: d.t, checkin: { cwd: root } };
+    const r = tick({ project, machine: { claude: { exe: 'x', projects_dir: path.join(d.t, 'none') } }, budget: { ...fixture, max_claude_workers: 1, calib_time_utc: new Date().toISOString(), checkin_model },
+      budgetFile: path.join(d.t, 'budget.json'), reason: 'test', dry: true, hbMs: 150, staleMs: 3000, fakeMs: 200 });
+    return { d, r, ck: Object.values(loadState(d.state).items).find(i => i.kind === 'run' && i.data.kind === 'checkin') };
+  };
+  const opus = tickOf('claude-opus-5-5');
+  assert.equal(opus.r.code, 0, opus.r.msg);
+  assert.ok(opus.ck, `the check-in on Opus runs: ${opus.r.msg}`);
+  assert.equal(opus.ck.data.model, 'claude-opus-5-5');
+  const fable = tickOf('claude-fable-5-2');
+  assert.match(fable.r.msg, /skip: limit: Fable out of quota until/);
+  assert.equal(fable.ck, undefined, 'no check-in on the closed model');
+  await opus.d.ended(opus.ck.id);
+});
+
+test('model guard: the POLICY line names each calibrated model beside the weekly guard; unchanged with none', () => {
+  const B = { max_claude_workers: 2, weekly_stop_pct: 95 };
+  assert.match(policyLine(B), /; weekly guard 95 %\.$/);
+  assert.match(policyLine({ ...B, model_calib: { fable: { pct: 50, time_utc: '2026-11-30T09:00:00Z' } } }), /; weekly guard 95 % \(also each calibrated model: Fable\)\.$/);
+  assert.match(policyLine({ ...B, model_calib: { opus: { pct: 20, time_utc: '2026-11-30T09:00Z' }, fable: { pct: 50, time_utc: '2026-11-30T09:00:00Z' } } }), /weekly guard 95 % \(also each calibrated model: Opus, Fable\)\./);
+  assert.match(policyLine({ ...B, model_calib: { fable: { pct: 50 } } }), /; weekly guard 95 %\.$/, 'no calibration time: not calibrated (STATUS lists none)');
+  assert.doesNotMatch(policyLine({ ...B, billing: 'api', model_calib: { fable: { pct: 50, time_utc: '2026-11-30T09:00:00Z' } } }), /calibrated model/, 'API billing: no weekly guard');
 });
