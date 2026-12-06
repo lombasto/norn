@@ -93,7 +93,8 @@ test('each tab has a data endpoint from records / runs / transcripts', async () 
     assert.equal(o.needs_you, 1); assert.equal(o.running.codex.n, 1); assert.equal(o.running.codex.cap, 5);
     assert.equal(o.usage.source, 'live'); assert.equal(o.usage.weeklyUsed, 96); assert.equal(o.usage.guard, 'STOP'); assert.equal(o.usage.estimate.weekly, 60);
     const r = (await f.get('/api/records')).data;
-    assert.equal(r.decisions[0].id, 'DEC-1'); assert.equal(r.directives[0].history.length, 1);
+    assert.equal(r.decisions[0].id, 'DEC-1'); assert.equal(r.directives[0].history, undefined, 'a row is the list part');
+    assert.equal((await f.get(`/api/record?id=${r.directives[0].id}`)).data.record.history.length, 1, 'the drawer GET has the history');
     assert.equal((await f.get('/api/records?kind=directive')).data.decisions.length, 0);
     const docs = (await f.get('/api/docs')).data.groups.find(g => g.id === 'project').rows;   // META-UX-BUILD S3: the grouped list
     assert.deepEqual(docs.map(d => [d.name, d.exists]), [['Plan', true], ['Missing', false]]);

@@ -161,7 +161,7 @@ test('the Records page counts a run note citing a home-prefixed directive (DIR-b
     const notes = path.join(f.root, 'S4-NOTES.md');
     fs.writeFileSync(notes, `Per ${dir}.\n`);
     record(S, { kind: 'run', ev: 'start', by: 'launcher', data: { kind: 'fake', executor: 'fake', lane: 'gen', notes } }, { views: false });
-    const w = (await f.get('/api/records?project=kestrel')).data.directives.find(x => x.id === dir)?.weight;
+    const w = (await f.get(`/api/record?project=kestrel&id=${dir}`)).data.record?.weight;   // the drawer's GET: a Records row carries only the counts
     assert.equal(w?.cited.notes, 1, JSON.stringify(w));
   } finally { await f.done(); }
 });

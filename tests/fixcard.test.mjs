@@ -65,7 +65,7 @@ test('phone: the card in the Inbox, no sideways scroll, Apply and Discard reacha
     const sent = await f.post('/api/fixall', { project: 'kestrel', sig: sh.sig, keys, picks: {} });
     assert.equal(sent.status, 200, JSON.stringify(sent.data));
     const state = f.pa.state, fx = path.join(state, 'fixer'), brief = path.join(fx, `${sent.data.directive}-1.brief.md`), notes = path.join(fx, `${sent.data.directive}-1.md`);
-    const ids = (await f.get('/api/records?project=kestrel')).data.directives.find(x => x.id === sent.data.directive).data.findings;
+    const ids = (await f.get(`/api/record?project=kestrel&id=${sent.data.directive}`)).data.record.data.findings;
     fs.mkdirSync(fx, { recursive: true });
     fs.writeFileSync(brief, `- id: ${ids[0]}\n`);
     const long = 'a long rule line that would push a narrow screen sideways if the diff did not wrap '.repeat(3);
