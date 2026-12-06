@@ -1,7 +1,8 @@
 // The Records page's routes (PLAN-W9 3.4, stage D4): every directive and decision with its weight (GET /api/records: recordweight.mjs
 // over the ledger, the runs' notes and the scope refusals), a directive's revoke and a decision's overrule (its rows' two buttons). The
 // refusals are the core's (refusedOf: the Guard and Docs read them too, kept per change of the file). server.mjs loads it with every
-// module of the folder. It imports neither server.mjs nor another route module: the prose renderer's keys are the Inbox's (cx.use).
+// module of the folder. It imports neither server.mjs nor another route module. The prose renderer's keys are no part of the answer: the page
+// reads them as ctx.prose (GET /api/prose, readable-text S7).
 import { NID } from '../../lib/nid.mjs';
 import { statA } from '../../lib/fsnap.mjs';
 import { recordWeights } from '../../lib/recordweight.mjs';
@@ -24,8 +25,7 @@ export default cx => {
     const W = recordWeights(S.items, { ledger, notes, refusals: refused });
     const items = all.filter(i => kinds.includes(i.kind) && (!k || i.kind === k) && (!s || i.state === s))
       .map(i => ({ id: i.id, kind: i.kind, state: i.state, by: i.by, created: i.created, updated: i.updated, data: i.data, history: i.history, superseded_by: i.superseded_by ?? null, weight: W[i.id], ...foreign(p, S, i.id) }));
-    const prose = await cx.use('inbox').proseOf(p, items.map(i => ({ body: [i.data.text, i.data.question, i.data.choice, i.data.why].filter(Boolean).join('\n') })));
-    return { project: p.name, decisions: items.filter(i => i.kind === 'decision'), directives: items.filter(i => i.kind === 'directive'), prose };
+    return { project: p.name, decisions: items.filter(i => i.kind === 'decision'), directives: items.filter(i => i.kind === 'directive') };
   }
   return {
     routes: {

@@ -4,7 +4,7 @@
 // (a hold, a login, a hand-edited file, a drafted setup, an audit hunk, a fixer result, a correction to enforce). Lanes shows finished,
 // parked and unreviewed work; a lane's plan goes ahead inside its lane (no Decisions queue). One filter-chip row picks the groups
 // (Questions, Cards, Resolved); every text goes through the one prose renderer (prose.mjs). ui.mjs keeps the dispatch line.
-import { renderProse } from '../prose.mjs';
+import { renderProse, pageProse } from '../prose.mjs';
 import { esc, int, fmtMin, plural, chip, projTag, homeChip, pendingChips, fmtTime, filterChips, minsSince, art } from '../cells.mjs';
 import { holdRow, loginRow, editRow, setupRow, auditCard, enforceCard } from '../cards.mjs';
 import { fxSection } from './slop.mjs';
@@ -20,8 +20,9 @@ const speedRow = (i, ctx) => `<div class="item" id="inbox-speed">${chip('warn', 
 const contextRow = (i, ctx) => `<div class="item" id="inbox-context-${esc(i.project)}">${chip(i.kind === 'dropped' ? 'bad' : 'warn', 'context')}<div style="flex:1;min-width:0"><b>${esc(i.title)}</b><div class="small mute">${projTag(ctx, i.project)}what its sessions load and never call (Context); nothing to answer · <button class="lnk" data-go="context">Open Context</button>${i.others?.length ? `<details><summary>the other ${int(i.others.length)}</summary>${i.others.map(o => `<div>${esc(o)}</div>`).join('')}</details>` : ''}</div></div></div>`;
 export const inboxView = { show: new Set(['questions', 'cards']) };
 
-// RM-30 S1: the Inbox's text goes through the one prose renderer (prose.mjs) with its project's lanes / repo / Docs keys (/api/inbox prose)
-const proseCx = (d, ctx, project, key) => ({ ...(d.prose?.[project] || {}), project, sanitize: ctx.sanitize, ...(key ? { clamp: true, key } : {}) });
+// RM-30 S1: the Inbox's text goes through the one prose renderer (prose.mjs) with its project's keys; readable-text S7: the page's keys
+// (ctx.prose, GET /api/prose), as every page - /api/inbox carries none
+const proseCx = (ctx, project, key) => ({ ...pageProse(ctx, project), ...(key ? { clamp: true, key } : {}) });
 const line = (t, px) => renderProse(t ?? '', { ...px, inline: true });
 // an option = a small card: its key, its text, its cost; the recommended one is marked and carries its why.
 // inbox-live S3 (owner: "click to select the card itself"): pick = the question can still be answered here, so the card is a radio of
@@ -62,11 +63,11 @@ function qThread(q, now, px, stale) {
 // a card is selected, pickPaint writes its key into it - or words to the controller); ask-options S2: a question with no options says
 // so in their place (with its source), so "no choices were given" is not read as "the choices failed to load"
 function question(q, d, ctx) {
-  if (q.resolved) return closedQ(q, d, ctx);
-  const rk =q.recommend ? q.recommend.key ?? q.recommend.k : null, opts = q.options || [], px = proseCx(d, ctx, q.project);
+  if (q.resolved) return closedQ(q, ctx);
+  const rk =q.recommend ? q.recommend.key ?? q.recommend.k : null, opts = q.options || [], px = proseCx(ctx, q.project);
   const answered = (q.pending || []).some(e => e.ev === 'answer');   // RM-46 S3: answered here, its home relays it - no second answer (SPEC 3.8)
   return `<article class="q openq" id="q-${esc(q.id)}"><div class="qhead">${chip('open', q.id + ' open')}${homeChip(q)}${pendingChips(q)}<b class="qtitle">${line(q.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, q.project)}${esc(q.lane ?? '-')} · ${fmtMin(minsSince(q.created, ctx.now))} ago${q.class ? ` · class ${esc(q.class)}` : ''}</span></div>
-    ${q.body ? `<div class="qbody">${renderProse(q.body, proseCx(d, ctx, q.project, `${q.project}:${q.id}`))}</div>` : ''}
+    ${q.body ? `<div class="qbody">${renderProse(q.body, proseCx(ctx, q.project, `${q.project}:${q.id}`))}</div>` : ''}
     ${opts.length ? `${optsHead(q)}<div class="opts"${answered ? '' : ` role="radiogroup" aria-label="Options of ${esc(q.id)}" data-id="${esc(q.id)}"`}>${opts.map((o, i) => optCard(o, rk, q, px, !answered, i)).join('')}</div>` : optsHead(q, 'No options were given: write your answer below.')}
     ${rk && !opts.some(o => (o.key ?? o.k) === rk) ? `<div class="small owhy"><b>Recommendation (${esc(rk)}${recFrom(q.recommend) ? `, ${esc(recFrom(q.recommend))}` : ''}):</b> ${line(q.recommend.why, px)}</div>` : ''}
     ${qThread(q, ctx.now ?? Date.now(), px, d.stale_ms)}
@@ -80,21 +81,21 @@ const ansLine = (r, px) => (r.answer ? `<p class="small qans">${r.answer.choice 
 // inbox-thread S7 (the kept closed thread): a question closed after the owner wrote in it, whose closing reply he has not seen, stays
 // among the questions - resolved, its answer, its thread with that reply marked, and ONE act: "Got it" (his seen on the reply; then it
 // goes to Resolved). No options to pick and no answer box: the question is closed.
-function closedQ(q, d, ctx) {
-  const px = proseCx(d, ctx, q.project);
+function closedQ(q, ctx) {
+  const px = proseCx(ctx, q.project);
   return `<article class="q openq qheld" id="q-${esc(q.id)}"><div class="qhead">${chip(q.state, `${q.id} resolved`)}${homeChip(q)}${pendingChips(q)}<b class="qtitle">${line(q.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, q.project)}${esc(q.lane ?? '-')} · ${fmtTime(q.updated, ctx.now)}</span></div>
     ${q.origin || q.options.length ? optsHead(q) : ''}${ansLine(q, px)}${qThread({ ...q, waiting: 0, proposal: null }, ctx.now ?? Date.now(), px)}
     <div class="qanswer"><span class="small mute">Closed with a reply to you.</span> <button class="primary" data-act="got-it" data-project="${esc(q.project)}" data-id="${esc(q.id)}" data-seen="${esc(q.closing.seq)}">Got it</button></div></article>`;
 }
 // a resolved (answered / applied) question, newest first, its thread kept
-function resolved(r, d, ctx) {
-  const px = proseCx(d, ctx, r.project);
+function resolved(r, ctx) {
+  const px = proseCx(ctx, r.project);
   return `<article class="q" id="qr-${esc(r.id)}"><div class="qhead">${chip(r.state, `${r.id} ${r.state}`)}<b class="qtitle">${line(r.title, px)}</b><span class="spacer"></span><span class="small mute">${projTag(ctx, r.project)}${esc(r.lane ?? '-')} · ${fmtTime(r.updated, ctx.now)}</span></div>
     ${r.origin || r.options.length ? optsHead(r) : ''}${ansLine(r, px)}${(r.thread || []).some(x => x.ev !== 'answer') ? qThread({ ...r, waiting: 0, proposal: null }, ctx.now, px) : ''}</article>`;
 }
 // the owner cards: the machine rows (hold, login, hand edit, setup) in one card, then the audit hunks, fixer results and enforce cards
-function cards(items, d, ctx) {
-  const of = t => items.filter(i => i.type === t), px = i => proseCx(d, ctx, i.project);
+function cards(items, ctx) {
+  const of = t => items.filter(i => i.type === t), px = i => proseCx(ctx, i.project);
   const rows = [...of('hold').map(i => holdRow(i, ctx)), ...of('login').map(i => loginRow(i, ctx)), ...of('handedit').map(i => editRow(i, ctx, px(i))), ...of('setup').map(i => setupRow(i, ctx)), ...of('speed').map(i => speedRow(i, ctx)), ...of('context').map(i => contextRow(i, ctx))].join('');
   const aud = of('audit'), enf = of('enforce');
   return (rows ? `<section class="card needs" id="inbox-machine">${rows}</section>` : '')
@@ -113,7 +114,7 @@ export function inbox(d, ctx) {
   const n = { questions: qs.length, cards: cs.length, resolved: rs.length };
   const chips = filterChips('Show in the Inbox', INBOX_SHOW.map(([k, t]) => ({ act: 'inbox-show', data: { show: k }, text: t, n: n[k], on: show.has(k) })));
   const clear = !qs.length && !cs.length ? `<div class="card" id="inbox-clear">${art(ctx, 'empty-no-questions', 'empty')}${chip('ok', 'all clear')} <span>Nothing needs you.</span></div>` : '';
-  const body = [show.has('questions') ? qs.map(q => question(q, d, ctx)).join('') : '', show.has('cards') ? cards(cs, d, ctx) : '',
-    show.has('resolved') && rs.length ? `<section id="inbox-resolved">${rs.map(r => resolved(r, d, ctx)).join('')}</section>` : ''].join('');
+  const body = [show.has('questions') ? qs.map(q => question(q, d, ctx)).join('') : '', show.has('cards') ? cards(cs, ctx) : '',
+    show.has('resolved') && rs.length ? `<section id="inbox-resolved">${rs.map(r => resolved(r, ctx)).join('')}</section>` : ''].join('');
   return `<div class="phead pagehead" id="inbox-needs"><h2 class="ptitle">Inbox</h2>${chips}${HELP}</div>${clear}${body}`;
 }
