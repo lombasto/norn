@@ -318,7 +318,20 @@ export function tickFix(p, state, { metaCmd, spawnFn, items, now = Date.now() } 
 
 /** the result cards of a project: ONE per ended fixer run with no verdict yet. { run, directive, dec, curate (the curated file, S5, or null), notes, state ready|failed|declined, files
  *  [{ file, hunks [{ id, line, patch }] }], n (hunks), status (drafted / skipped / missing per id), ids, left, more (the rest: runs) } */
-export const fixCardsBuilds = { n: 0 };   // dash-speed S11f: counted (inbox-speed.test: a repeat GET builds none)
+// dash-speed S11f (RM-b-82): what the result cards read of the records and the fixer's files, once per fold (a write folds a new items
+// object, so the WeakMap never answers from before it): files (each fixer run's brief, sigs and notes: the dash's GET primes them) and
+// key (the Fix all directives and every item on a fixall lane - the plan, the runs, the verdicts - by version), so the dash walks every
+// item once per fold and the Inbox keeps its cards while the key and the files' stats stay. fixCardsBuilds counts the builds
+// (inbox-speed.test: a repeat GET makes none).
+export const fixCardsBuilds = { n: 0 };
+const inputs = new WeakMap();
+export function fixInputs(items) {
+  let x = inputs.get(items); if (x) return x;
+  const its = Object.values(items).filter(i => (i.kind === 'directive' && i.data?.fixall) || String(i.data?.lane ?? '').startsWith(FIX_LANE));
+  inputs.set(items, x = { files: its.filter(i => i.kind === 'run' && i.data.lane === FIX_LANE && i.data.brief).flatMap(r => [r.data.brief, sigsFile(r.data.brief), ...(r.data.notes ? [r.data.notes] : [])]),
+    key: its.map(i => `${i.id} ${i.state} ${i.updated} ${i.history?.length}`).join('|') });
+  return x;
+}
 export function fixCards(items, { batch = 40, readNotes = readText, readBrief = readRunBrief, root = '', readFile = readOrNull } = {}) {
   fixCardsBuilds.n++;
   const out = [], all = Object.values(items);
