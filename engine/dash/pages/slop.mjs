@@ -139,6 +139,17 @@ function slopTypes(P, total, fresh) {
   return `<section class="card" id="slop-count-types"><h2>Open per type <span class="mute small">${plural(total, 'open finding')} · ${fresh} new at warn level</span></h2>${sum}${bars(P.rows.map(t => ({ label: t.label, value: t.open, cls: t.warn ? 'hot' : '',
     note: `${t.warn ? chip('warn', `${t.warn} warn`) : chip('ok', 'no warning')}${t.new ? ' ' + chip('needs', `${t.new} new`) : ''}${past(t)} <button class="lnk" ${goAttrs({ tab: t.tab })}>fix in ${esc(G_TAB[t.tab] ?? t.tab)}</button>` })), { id: 'slop-types', fmt: n => `${n} open` })}</section>`;
 }
+// RM-42 S2: By age's structure chart (guardparts.mjs structureOf: the daily's series) - functions over a cap per day, one line per cap,
+// and the last day's numbers under it. It shows numbers only: nothing holds a merge by them.
+const STRUCT_HELP = '<details class="lhelp" id="slop-structure-help"><summary aria-label="About this chart">?</summary><div class="small">Once a day the daily report measures every JavaScript code file: the functions over a cap (complexity 20, lines 80 of its own code, depth 4, params 6), their summed excess over the caps and the files over 1,500 code lines. A day it missed is filled from git. Numbers only: nothing holds a merge by them.</div></details>';
+function structureCard(S) {
+  const head = sub => `<h2>Structure over time <span class="mute small">${sub}</span> ${STRUCT_HELP}</h2>`;
+  if (!S || S.error) return `<section class="card" id="slop-structure-card">${head('')}<p class="small mute">${S ? `The series could not be read: ${esc(S.error)}` : 'No point yet: the next daily report stores one.'}</p></section>`;
+  const l = S.last, files = l.files_over.length ? l.files_over.map(f => `<span class="mono">${esc(shortPath(f.file))}</span> ${int(f.lines)}`).join(', ') : 'none';
+  return `<section class="card" id="slop-structure-card">${head(`functions over a cap, per day · since ${esc(S.days[0])}`)}
+    ${S.days.length > 1 ? lines(S.series, { days: S.days, id: 'slop-structure', title: 'functions over a cap, per day', unit: 'functions' }) : ''}
+    <p class="small sstruct" id="slop-structure-now">${esc(l.day)}: ${int(l.over_any)} of ${int(l.functions)} functions over a cap · summed excess ${int(l.excess)} · files over 1,500 code lines: ${files}${l.tests_per_code === null ? '' : ` · test lines per code line ${esc(l.tests_per_code.toFixed(2))}`}</p></section>`;
+}
 const AGE_HELP = '<details class="lhelp" id="slop-trend-help"><summary aria-label="About this chart">?</summary><div class="small">Each line climbs on the day a finding still open today was first seen. Fixed findings are not in it, so it is not the open count over time: a flat line means nothing still open is that old.</div></details>';
 // slop-rules-ui S1 (RM-39): the rule table - every rule of the project, an off one too: its level built-in / here / on the PR job (a patch
 // or a P- rule holds on this machine only), what overrides.json changes, its new findings in 30 days and the waivers in force. A model
@@ -212,7 +223,7 @@ export function slopPage(d, ctx) {
     <div class="small">${chip(P.ledger.prose ? 'warn' : 'ok', `${P.ledger.prose ?? 0} prose only`)} rules that no hook, test or gate enforces · <button class="lnk" id="slop-docs-rules" ${goAttrs({ tab: 'docs', sub: 'rules' })}>every rule (Docs › Rules)</button> · <button class="lnk" ${goAttrs({ tab: 'context', sub: 'checks' })}>the file checks, audits and said-again cards (Context › checks)</button></div>` : '<p class="small mute">The rule ledger is not scanned yet.</p>'}
     ${rulesTable(P.table)}<h3>Open rule findings <span class="mute small">${int(P.n)}</span></h3><ol class="glist" id="slop-rule-rows">${P.rows.map(r => guardRow(r, labels, px)).join('') || `<li class="mute">${chip('ok', 'all clear')} no rule finding open</li>`}</ol>${subMore(P.rows.length, P.n)}</section>${lintersCard(P.linters, px)}`
     : `<section class="card" id="slop-trend-card"><h2>Open findings by age <span class="mute small">the findings open now, per type, counted from the day each was first seen · last ${int(P.trend?.days?.length ?? 30)} days</span> ${AGE_HELP}</h2>
-    ${P.trend?.series?.length ? lines(P.trend.series, { days: P.trend.days, id: 'slop-trend', title: 'findings open now, by the day first seen', unit: 'findings' }) : '<p class="small mute">No open finding.</p>'}</section>`;
+    ${P.trend?.series?.length ? lines(P.trend.series, { days: P.trend.days, id: 'slop-trend', title: 'findings open now, by the day first seen', unit: 'findings' }) : '<p class="small mute">No open finding.</p>'}</section>${structureCard(P.structure)}`;
   if (d.sheet) return fixAll(d.sheet, d.sheet_sent, d.sheet_sel);
   const act = fixBtn || sentLine ? `<div class="slop-act" id="slop-act">${fixBtn}${sentLine}</div>` : '';
   return subviewPage('slop', { title: 'Slop', lead: `${meterGauge(d.meter)}${(d.errors || []).length ? `<div class="small mute" id="slop-errors">${d.errors.map(esc).join(' · ')}</div>` : ''}${act}${cards}`, views: GUARD_SUBS.map(([k, label]) => [k, label, d.counts?.[k]]), active: d.sub, body, loading: d.parts_loading || !P });

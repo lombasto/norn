@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { functionsOf, ratchets, measureDiff, sizeLine, sizeOfNumstat, landingPoints, topMerges, hotspots, fanList, growthOf, renderGrowth, measureReplay, CAPS, MEASURE_RUN } from '../engine/lib/slop/measure.mjs';
+import { functionsOf, ratchets, measureDiff, sizeLine, sizeOfNumstat, landingPoints, topMerges, hotspots, fanList, growthOf, renderGrowth, measureReplay, treeNumbers, CAPS, MEASURE_RUN } from '../engine/lib/slop/measure.mjs';
 import { graphAt, cycles } from '../engine/lib/codegraph.mjs';
 import { hostWrite, slopSeries, slopLandings } from '../engine/lib/slop/host.mjs';
-import { renderDaily } from '../engine/lib/slop/daily.mjs';
+import { renderDaily, dailyReport } from '../engine/lib/slop/daily.mjs';
+import { NO_TOOL } from './helpers/slop.mjs';
 import { openPrs } from '../engine/lib/mergeland.mjs';
 import { makeGit } from '../engine/lib/dlvgit.mjs';
 import { mkTmp } from './helpers/tmp.mjs';
@@ -169,7 +170,7 @@ test('measureDiff: the ratchets over the touched JS files of both sides (renames
   assert.equal(bad.error, 'no eslint'); assert.deepEqual(bad.ratchets, []); assert.equal(bad.size.code, 0);
 });
 
-test('landing points: one per first-parent landing { sha, branch, item, code_net, tests_net, over_cap }; the week\'s top five merges by code growth', () => {
+test('landing points: one per first-parent landing { sha, branch, item, code_net, tests_net, moves }; the week\'s top five merges by code growth', () => {
   const dir = repo();
   commit(dir, { 'a.mjs': lines(2) }, 'base');
   const grow = [30, 5, 50, 10, 40, 20];
@@ -180,10 +181,55 @@ test('landing points: one per first-parent landing { sha, branch, item, code_net
   const pts = landingPoints(dir, 'main', '2000-01-01', { tool: fakeEslint, items: { 'norn/a/l2': 'DLV-9' } });
   assert.equal(pts.length, 7, 'six merges and the base commit');
   const l2 = pts.find(p => p.branch === 'norn/a/l2');
-  assert.deepEqual({ ...l2, sha: 0, day: 0 }, { sha: 0, day: 0, branch: 'norn/a/l2', item: 'DLV-9', subject: 'Merge pull request #3 from someone/norn/a/l2', code_net: 50, tests_net: 2, over_cap: 0 });
+  assert.deepEqual({ ...l2, sha: 0, day: 0 }, { sha: 0, day: 0, branch: 'norn/a/l2', item: 'DLV-9', subject: 'Merge pull request #3 from someone/norn/a/l2', code_net: 50, tests_net: 2, moves: { new: 0, crossed: 0, grew: 0, file: 0, added: [] } });
   assert.deepEqual(topMerges(pts).map(p => [p.branch, p.code_net]), [['norn/a/l2', 50], ['norn/a/l4', 40], ['norn/a/l0', 30], ['norn/a/l5', 20], ['norn/a/l3', 10]]);
   const known = new Set(pts.slice(2).map(p => p.sha));
   assert.equal(landingPoints(dir, 'main', '2000-01-01', { tool: fakeEslint, skip: known }).length, 2, 'a stored point is not measured again');
+});
+
+test('RM-42 S2 row 2: a landing that adds one function over a cap and grows one giant says new 1, grew 1 (the excess line is no move)', () => {
+  const dir = repo(), land = (b, files, n) => { git(dir, 'checkout', '-q', '-b', b, 'main'); commit(dir, files, b); git(dir, 'checkout', '-q', 'main'); git(dir, 'merge', '-q', '--no-ff', '-m', `Merge pull request #${n} from someone/${b}`, b); };
+  commit(dir, { 'engine/a.mjs': fn('giant', { c: 40 }) + fn('low', { c: 19 }) }, 'base');
+  land('norn/a/s2', { 'engine/a.mjs': fn('giant', { c: 43 }) + fn('low', { c: 19 }), 'engine/b.mjs': fn('born', { c: 31 }) }, 9);
+  land('norn/a/s3', { 'engine/a.mjs': fn('giant', { c: 43 }) + fn('low', { c: 22 }) }, 10);
+  const by = Object.fromEntries(landingPoints(dir, 'main', '2000-01-01', { tool: fakeEslint }).map(p => [p.branch, p]));
+  assert.deepEqual(by['norn/a/s2'].moves, { new: 1, crossed: 0, grew: 1, file: 0, added: ['engine/b.mjs born'] });
+  assert.deepEqual(by['norn/a/s3'].moves, { new: 0, crossed: 1, grew: 0, file: 0, added: ['engine/a.mjs low'] }, '19 -> 22 crossed the cap');
+  assert.equal(by['norn/a/s2'].over_cap, undefined, 'the one count is gone');
+});
+
+// one commit at a time and day (the daily's loc series cuts days by the committer date)
+const commitAt = (dir, iso, files, msg) => { put(dir, files); git(dir, 'add', '-A'); const r = spawnSync('git', ['commit', '-q', '-m', msg], { cwd: dir, encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_AUTHOR_DATE: iso, GIT_COMMITTER_DATE: iso } }); assert.equal(r.status, 0, r.stderr); return git(dir, 'rev-parse', 'HEAD'); };
+
+test('RM-42 S2 rows 1, 4, 6: the daily stores the day\'s structure numbers from ONE measure pass over the tree, fills a missed day from git, and its Structure section names the top function and file', () => {
+  const state = mkTmp('meta-slop-struct-'), dir = path.join(path.dirname(path.dirname(state)), 'repo');
+  fs.mkdirSync(dir); git(dir, 'init', '-q', '-b', 'main'); git(dir, 'config', 'user.email', 't@t'); git(dir, 'config', 'user.name', 't'); git(dir, 'config', 'core.autocrlf', 'false');
+  commitAt(dir, '2026-11-07T10:00:00Z', { 'engine/a.mjs': fn('big', { c: 25 }) }, 'day one');
+  commitAt(dir, '2026-11-08T10:00:00Z', { 'engine/a.mjs': fn('big', { c: 27 }), 'engine/b.mjs': fn('fresh', { c: 31 }) + fn('ok'), 'tests/b.test.mjs': lines(4, 't') }, 'day two');
+  let passes = [];
+  const tool = (run, side, o) => (run.id === MEASURE_RUN.id ? (passes.push(side), fakeEslint(run, side, o)) : NO_TOOL(run));
+  dailyReport({ repo: dir, state, now: Date.parse('2026-11-08T20:00:00Z'), tool });
+  const days = slopSeries(state).days, pick = s => s && { functions: s.functions, over_any: s.over_any, complexity: s.over.complexity, excess: s.excess, files_over: s.files_over.length };
+  assert.deepEqual(pick(days['2026-11-08'].structure), { functions: 3, over_any: 2, complexity: 2, excess: 18, files_over: 0 }, 'the day\'s point holds the counts (27 and 31 over 20)');
+  assert.equal(days['2026-11-08'].structure.tests_per_code, 0.44, '4 test lines per 9 code lines');
+  assert.deepEqual([pick(days['2026-11-07'].structure), days['2026-11-07'].filled], [{ functions: 1, over_any: 1, complexity: 1, excess: 5, files_over: 0 }, true], 'the day the daily missed is filled from git');
+  assert.equal(passes.filter(s => s === 'tree').length, 2, 'one pass per day measured: today and the missed day');
+  passes = [];
+  const { file } = dailyReport({ repo: dir, state, now: Date.parse('2026-11-09T20:00:00Z'), tool });
+  assert.deepEqual(passes, ['tree'], 'nothing missed, every landing stored: ONE measure pass over the tree, the hotspots make none of their own');
+  const md = fs.readFileSync(file, 'utf8');
+  assert.match(md, /## Hotspots[^]*1\. `engine\/a\.mjs` 54 = 2 commits x complexity 27/, 'the hotspots read the tree pass');
+  assert.match(md, /## Structure: [^]*\| over a cap \(any\) \| 2 \| \+1 \|[^]*\| summed excess over the caps \| 18 \| \+13 \|/, 'the numbers with their change against the week\'s first day');
+  assert.match(md, /most excess over the caps:\n\n1\. `engine\/b\.mjs:1` fresh 11\n2\. `engine\/a\.mjs:1` big 7\n/, 'the top function');
+  assert.match(md, /The five files with the most excess:\n\n1\. `engine\/b\.mjs` 11\n/, 'the top file');
+  assert.match(md, /Merges in 7 d that added a function over a cap: 1\n\n- `[0-9a-f]{7}` day two: 1 new over a cap, 1 over a cap grew \(`engine\/b\.mjs fresh`\)/);
+});
+
+test('RM-42 S2 row 3: no engine code reads the old one-count field of a landing point', () => {
+  const root = path.resolve(import.meta.dirname, '..', 'engine'), hits = [];
+  const walk = d => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.(mjs|js|json)$/.test(e.name) && fs.readFileSync(f, 'utf8').includes('over' + '_cap')) hits.push(path.relative(root, f)); } };
+  walk(root);
+  assert.deepEqual(hits, []);
 });
 
 test('host: landing points are stored once per sha; a missed daily day is filled from git, never over a real point', () => {
@@ -193,6 +239,10 @@ test('host: landing points are stored once per sha; a missed daily day is filled
   assert.deepEqual(slopLandings(state).map(p => p.sha), ['a1', 'b2', 'c3']);
   hostWrite(state, { type: 'daily', day: '2026-11-03', report: '#\n', line: 'l', point: { loc: { totals: { code: 9 } }, sweep: {} }, fill: { '2026-11-01': { loc: { totals: { code: 7 } }, filled: true }, '2026-11-03': { loc: { totals: { code: 1 } }, filled: true } } });
   assert.deepEqual(Object.entries(slopSeries(state).days).map(([d, p]) => [d, p.loc.totals.code, !!p.filled]).sort(), [['2026-11-01', 7, true], ['2026-11-03', 9, false]]);
+  hostWrite(state, { type: 'daily', day: '2026-11-04', report: '#\n', line: 'l', point: { loc: { totals: { code: 10 } }, sweep: {} }, fill: { '2026-11-03': { loc: { totals: { code: 1 } }, filled: true, structure: { over_any: 4 } } } });
+  assert.deepEqual(slopSeries(state).days['2026-11-03'], { loc: { totals: { code: 9 } }, sweep: {}, structure: { over_any: 4 } }, 'RM-42 S2: a day with no structure gets one from git; its own point stays (not marked filled)');
+  hostWrite(state, { type: 'landings', rebuild: true, points: [{ sha: 'b2', moves: { new: 1 } }, { sha: 'c3', moves: null }] });
+  assert.deepEqual(slopLandings(state), [{ sha: 'b2', moves: { new: 1 } }, { sha: 'c3', moves: null }], 'rebuild: the file is the points measured again from git');
 });
 
 test('hotspots: commits in 30 days times the file\'s complexity sum, top five; graph: fan-in and fan-out over the tree, cycles as before', () => {
@@ -200,7 +250,7 @@ test('hotspots: commits in 30 days times the file\'s complexity sum, top five; g
   commit(dir, { 'engine/a.mjs': fn('fa', { c: 10 }) + fn('fb', { c: 5 }), 'engine/b.mjs': fn('fc', { c: 40 }), 'engine/c.mjs': fn('fd', { c: 2 }), 'README.md': 'r\n' }, 'one');
   for (let k = 0; k < 3; k++) commit(dir, { 'engine/a.mjs': fn('fa', { c: 10 }) + fn('fb', { c: 5 }) + `// ${k}\n` }, `a${k}`);
   commit(dir, { 'engine/c.mjs': fn('fd', { c: 2 }) + '// c\n', 'README.md': 'r2\n' }, 'c');
-  const hs = hotspots(dir, 'main', { tool: fakeEslint, now: Date.now() });
+  const hs = hotspots(dir, 'main', { complexity: treeNumbers(dir, 'main', { tool: fakeEslint }).complexity, now: Date.now() });
   assert.deepEqual(hs.map(h => [h.file, h.commits, h.complexity, h.score]), [['engine/a.mjs', 4, 15, 60], ['engine/b.mjs', 1, 40, 40], ['engine/c.mjs', 2, 2, 4]]);
   const state = mkTmp('fan-state-');
   assert.deepEqual(fanList(dir, 'main', { state }).in, [], 'no imports in that tree: no fan rows');
@@ -216,12 +266,13 @@ test('the daily report names the five merges that grew the code most this week, 
   const day = '2026-11-08', then = { day: '2026-11-01', totals: { code: 100, tests: 0, docs: 0, config: 0 }, areas: { 'engine/lib': { code: 80 }, 'engine/dash': { code: 20 } } };
   const loc = { ref: 'main', head: 'abcdef0123', totals: { code: 160, tests: 0, docs: 0, config: 0 }, apart: { generated: 0, vendored: 0, fixtures: 0 },
     areas: { 'engine/lib': { code: 125 }, 'engine/dash': { code: 35 } }, languages: {}, series: [then, ...Array.from({ length: 7 }, (_, i) => ({ ...then, day: `2026-11-0${i + 2}` }))], landings: [] };
-  const merges = Array.from({ length: 6 }, (_, k) => ({ sha: `${k}`.repeat(8), day: '2026-11-05', branch: `norn/a/l${k}`, item: null, subject: `Merge pull request #${k}`, code_net: 10 * k, tests_net: k, over_cap: k % 2 }));
+  const merges = Array.from({ length: 6 }, (_, k) => ({ sha: `${k}`.repeat(8), day: '2026-11-05', branch: `norn/a/l${k}`, item: null, subject: `Merge pull request #${k}`, code_net: 10 * k, tests_net: k, moves: k % 2 ? { new: 1, crossed: 0, grew: 2, file: 0, added: ['engine/x.mjs f'] } : null }));
   const growth = growthOf({ loc, points: merges, hotspots: [{ file: 'engine/a.mjs', commits: 4, complexity: 15, score: 60 }], fan: { in: [{ file: 'engine/c.mjs', in: 3, out: 1 }], out: [{ file: 'engine/a.mjs', in: 1, out: 16 }] } });
   const md = renderGrowth(growth).join('\n');
   assert.match(md, /## Growth: the five merges that grew the code most in 7 d/);
   assert.deepEqual([...md.matchAll(/^\d\. `([0-9]{7})` (norn\/a\/l\d) code \+(\d+)/gm)].map(m => [m[2], Number(m[3])]), [['norn/a/l5', 50], ['norn/a/l4', 40], ['norn/a/l3', 30], ['norn/a/l2', 20], ['norn/a/l1', 10]]);
   assert.match(md, /\| engine\/lib \| 125 \| \+45 \(\+56\.3 %\) \| 75 % \|/, 'the area share: 45 of the week\'s 60 lines');
+  assert.match(md, /norn\/a\/l5 code \+50, tests \+5, 1 new over a cap, 2 over a cap grew:/, 'a merge says its moves by kind');
   assert.match(md, /## Hotspots[\s\S]*1\. `engine\/a\.mjs` 60 = 4 commits x complexity 15/);
   assert.match(md, /fan-out[\s\S]*`engine\/a\.mjs` imports 16 \(over 15\)/);
   const sw = { real: [], empty: [], dead: [], at_risk: [], remote_merged: [], unrelated: [] };
