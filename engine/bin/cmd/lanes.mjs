@@ -548,19 +548,24 @@ export function planCmd(argv, env, out, err) {
 export const CREW_USAGE = "norn crew list [--json] | show <id> [--json] | pin <id> --lane <project>/<lane> [--why W] | unpin <id> [--why W] | retire <id> --why W | recall <id> [--why W] | look <id> --reroll | --pick <layer>=<option> | --back [--why W] | fork <id> [--why W] | reset <id> [--why W] | restore <id> [--why W]    [--project F | --state D] [--as role]    (the dwarves who take the worker runs, machine-wide; a pinned dwarf takes only its lanes' runs; a look is the icon and figure's config; fork hires an apprentice with a copy of the memory, reset archives the memory as one snapshot, restore brings it back)";
 
 const CREW_FLAGS = ['project', 'state', 'as', 'lane', 'why', 'pick', 'json!', 'reroll!', 'back!'];
+// the crew and dwarf commands' arguments: --flag <value>, a switch (name!) alone, the rest positional -> { flags, pos }
+function crewArgs(argv, known) {
+  const flags = {}, pos = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) { pos.push(a); continue; }
+    const k = known.find(x => x.replace(/!$/, '') === a.slice(2));
+    if (!k) throw new RunError(`unknown flag ${a}`);
+    if (k.endsWith('!')) { flags[a.slice(2)] = true; continue; }
+    if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+    flags[a.slice(2)] = argv[++i];
+  }
+  return { flags, pos };
+}
 
 export function crewCmd(argv, env, out, err) {
   try {
-    const flags = {}, pos = [];
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
-      if (!a.startsWith('--')) { pos.push(a); continue; }
-      const k = CREW_FLAGS.find(x => x.replace(/!$/, '') === a.slice(2));
-      if (!k) throw new RunError(`unknown flag ${a}`);
-      if (k.endsWith('!')) { flags[a.slice(2)] = true; continue; }
-      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
-      flags[a.slice(2)] = argv[++i];
-    }
+    const { flags, pos } = crewArgs(argv, CREW_FLAGS);
     const { state } = where(flags, env);
     const [sub, id, ...more] = pos;
     if (more.length) throw new RunError(`unexpected ${more[0]}`);
@@ -632,16 +637,7 @@ const DWARF_FLAGS = ['project', 'state', 'as', 'where', 'why', 'doc', 'run', 'js
 
 export function dwarfCmd(argv, env, out, err) {
   try {
-    const flags = {}, pos = [];
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
-      if (!a.startsWith('--')) { pos.push(a); continue; }
-      const k = DWARF_FLAGS.find(x => x.replace(/!$/, '') === a.slice(2));
-      if (!k) throw new RunError(`unknown flag ${a}`);
-      if (k.endsWith('!')) { flags[a.slice(2)] = true; continue; }
-      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
-      flags[a.slice(2)] = argv[++i];
-    }
+    const { flags, pos } = crewArgs(argv, DWARF_FLAGS);
     const [sub, ...rest] = pos;
     if (sub !== 'lesson') throw new RunError(sub ? `unknown subcommand ${sub}` : 'missing subcommand');
     const { state } = where(flags, env);
