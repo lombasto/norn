@@ -142,17 +142,21 @@ function slopTypes(P, total, fresh) {
 const AGE_HELP = '<details class="lhelp" id="slop-trend-help"><summary aria-label="About this chart">?</summary><div class="small">Each line climbs on the day a finding still open today was first seen. Fixed findings are not in it, so it is not the open count over time: a flat line means nothing still open is that old.</div></details>';
 // slop-rules-ui S1 (RM-39): the rule table - every rule of the project, an off one too: its level built-in / here / on the PR job (a patch
 // or a P- rule holds on this machine only), what overrides.json changes, its new findings in 30 days and the waivers in force. A model
-// row carries the second voice's precision from the thumbs (RM-43: it was a card of its own); the promotion line is for the owner or the
-// controller to record. Read-only: nothing here writes a rule.
+// row carries the second voice's precision from the thumbs (RM-43: it was a card of its own). S2: each row's Change is the switch (data-act
+// slop-rule: POST /api/guarantor with the owner's why) - on / watch / off and the level; the server writes one decision, then overrides.json.
 const VOICE_SUGGEST = { BLOCK: ['ok', 'may go to BLOCK'], TREND: ['warn', 'drop to TREND'] };
-const RULES_HELP = '<details class="lhelp" id="slop-rules-help"><summary aria-label="About the rule table">?</summary><div class="small">Every rule of this project, an off one too. Here means this machine: a patch (rules/slop/overrides.json) and a project rule (P-) hold only here; the PR job runs the built-in files, another home its own copy. The precision of a model rule comes from your thumbs: at 90 % over 20 rated it may go to BLOCK; under 50 % it drops to TREND.</div></details>';
+const RULES_HELP = '<details class="lhelp" id="slop-rules-help"><summary aria-label="About the rule table">?</summary><div class="small">Every rule of this project, an off one too. Change sets a rule here: on, watch (it reports, never holds) or off, and its level; each change asks your reason and is a decision. Here means this machine: a change and a project rule (P-) hold only here; the PR job runs the built-in files, another home its own copy. The precision of a model rule comes from your thumbs: at 90 % over 20 rated it may go to BLOCK; under 50 % it drops to TREND.</div></details>';
 const RULE_STATE = { on: 'ok', watch: 'idle', off: 'parked' };
+const RULE_LEVELS = ['BLOCK', 'WARN', 'TREND', 'LIST'];   // lib/slop/check.mjs LEVELS (a page module loads no node code)
+// a row's Change: the other two states, then the other levels (its state kept); data-from / data-was are what the row shows (stale: 409)
+const ruleSet = r => { const btn = (to, label, level) => `<button class="lnk small" data-act="slop-rule" data-id="${esc(r.id)}" data-from="${esc(r.state)}" data-was="${esc(r.level)}" data-to="${esc(to)}"${level ? ` data-level="${esc(level)}"` : ''}>${esc(label)}</button>`;
+  return `<details class="srule-set small"><summary>Change</summary>${['on', 'watch', 'off'].filter(s => s !== r.state).map(s => btn(s, s === 'on' ? 'switch on' : s === 'watch' ? 'watch only' : 'switch off')).join(' ')} · ${RULE_LEVELS.filter(l => l !== r.level).map(l => btn(r.state, l, l)).join(' ')}</details>`; };
 const thumbs = p => (p.precision === null ? '<span class="mute">none rated</span>' : `${int(Math.round(p.precision * 100))} % <span class="mute small">(${int(p.up)} of ${int(p.rated)})</span>${p.suggest ? ' ' + chip(...VOICE_SUGGEST[p.suggest]) : ''}`);
 function rulesTable(rows = []) {
   if (!rows.length) return '';
   const own = rows.filter(r => r.source === 'project').length, patched = rows.filter(r => r.patch.length).length;
   const row = r => `<tr id="slop-rule-${esc(r.id)}"${r.patch.length ? ' class="patched"' : ''}><td><b class="mono">${esc(r.id)}</b> ${esc(r.title)} <span class="small mute">${esc(r.kind)} · ${esc(r.source)}</span></td>
-    <td>${chip(RULE_STATE[r.state], r.state === 'off' ? 'off' : r.state === 'watch' ? `${r.level} watch` : r.level)} <span class="small">${esc(r.levels)}</span>${r.patch.length ? ' ' + chip('warn', `patch: ${r.patch.join(', ')}`) : ''}</td>
+    <td>${chip(RULE_STATE[r.state], r.state === 'off' ? 'off' : r.state === 'watch' ? `${r.level} watch` : r.level)} <span class="small">${esc(r.levels)}</span>${r.patch.length ? ' ' + chip('warn', `patch: ${r.patch.join(', ')}`) : ''}${ruleSet(r)}</td>
     <td class="small">${int(r.found)} new in 30 d${r.waivers ? ` · ${plural(r.waivers, 'waiver')}` : ''}${r.precision ? ` · ${thumbs(r.precision)}` : ''}</td></tr>`;
   return `<h3>The rules <span class="mute small">${plural(rows.length, 'rule')} · ${int(rows.length - own)} built-in, ${int(own)} project · ${int(patched)} patched</span> ${RULES_HELP}</h3><div class="tablecard"><table id="slop-ruletable" class="srules"><thead><tr><th>Rule</th><th>Level</th><th>30 days</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>`;
 }

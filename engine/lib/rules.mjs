@@ -26,7 +26,7 @@ import { generatedLines, withDefaults } from './policy.mjs';
 import { readText, readTextA } from './fsnap.mjs';
 import { dupMatch } from './dupdirs.mjs';
 import { loadRegister, registerFile, sourceFiles, filesUnder, sentences, covers, rowLine, follow, draftQuote, uncovered } from './slop/register.mjs';
-import { effectiveRules, loadRules } from './slop/check.mjs';
+import { effectiveRules, loadRules, overridePlan } from './slop/check.mjs';
 import { HOOK_RULES, hookRules, scopeOn, hookRulesDir, compileHookRule, refusals } from './scope.mjs';
 import { slopChecks } from './slop/host.mjs';
 import { joinBreaks, HARD_RE, namedOf, folderOf } from './slop/homes.mjs';
@@ -243,7 +243,7 @@ function guarantorOf(g, { p, files, slop }) {
   // a rule file that does not load: its rules read off, not gone (the scope hook refuses naming the file; the ledger still shows)
   const ph = () => { if (!own) { try { own = new Map(hookRules(p.project_dir).map(r => [r.id, r])); } catch { own = 'bad'; /* see above: off, not gone */ } } return own; };
   const ids = g.ids.map(id => {
-    if (g.kind === 'slop') { const r = slop.on.get(id); return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id) }; }
+    if (g.kind === 'slop') { const r = slop.on.get(id); return { id, on: !!r && !r.shadow, gone: !r && !slop.known.has(id), ...(r?.shadow ? { mode: 'watch' } : {}) }; }   // a shadow rule reports, never holds: watch
     if (g.kind === 'hook' && /^PH-/.test(id)) {
       const m = ph(), r = m === 'bad' ? null : m.get(id);
       return r ? { id, on: r.mode === 'on' && (r.on === 'command' || scopeOn(p.policy)), gone: false, mode: r.mode } : { id, on: false, gone: m !== 'bad' };
@@ -262,7 +262,7 @@ function guarantorOf(g, { p, files, slop }) {
  *  not take, a rule file that does not load; err.stale: o.from (the state the page showed) is not the state now, or it is in `to` already.
  *  The caller writes the decision first, then the one file */
 const stale = (id, now, from, to) => { if (from !== undefined && from !== now) throw Object.assign(new Error(`${id} is ${now} now, not ${from}: reload the Guarantors view`), { stale: true }); if (now === to) throw Object.assign(new Error(`${id} is ${to} already`), { stale: true }); };
-export function guarantorSwitch(p, id, to, { from } = {}) {
+export function guarantorSwitch(p, id, to, { from, was, level, exclude } = {}) {
   if (/^PH-[\w-]+$/.test(id)) {
     const f = path.join(hookRulesDir(p.project_dir), `${id}.json`), t = readText(f);
     if (t === null) throw new Error(`no hook guarantor ${id}: no rule file ${fwd(f)}`);
@@ -272,12 +272,22 @@ export function guarantorSwitch(p, id, to, { from } = {}) {
     return { id, from: j.mode, to, file: f, text: JSON.stringify({ ...j, mode: to }, null, 2) + '\n' };
   }
   const h = Object.hasOwn(HOOK_RULES, id) ? HOOK_RULES[id] : null;
+  if (!h && !/^H-/.test(id)) return slopSwitch(p, id, to, { from, was, level, exclude });
   if (!h) throw new Error(`no hook guarantor ${id}: a built-in id of scope.mjs HOOK_RULES or a project rule file PH-<name>.json`);
   if (!h.policy) throw new Error(`${id} has no switch of its own: ${id === 'H-tests-direct' ? 'it reads every policy.tests row (Settings)' : 'it is always on (the guard fails closed without it)'}`);
   if (to !== 'on' && to !== 'off') throw new Error(`${id} is a built-in hook rule: it switches on or off (its policy ${h.policy.key})`);
   const now = h.on(p.policy) ? 'on' : 'off';
   stale(id, now, from, to);
   return { id, from: now, to, key: h.policy.key, value: h.policy[to] };
+}
+// slop-rules-ui S2 (RM-39): a slop rule on the same switch - on / watch (shadow) / off, a level, its exclude - written by check.mjs
+// overridePlan, the one writer of overrides.json. o.from / o.was: the state and level the page showed (stale = 409). The decision it takes
+// is records.mjs's data.slop_rule (only the owner or the controller loosens one); { slop } holds it, the caller writes it first
+const slopWord = s => (s.state === 'off' ? 'off' : s.state === 'watch' ? `${s.level} watch` : s.level);
+function slopSwitch(p, id, to, { from, was, level, exclude }) {
+  const s = overridePlan(p.project_dir, id, { state: to, ...(level !== undefined ? { level } : {}), ...(exclude !== undefined ? { params: { exclude } } : {}) }, { seen: { ...(from !== undefined ? { state: from } : {}), ...(was !== undefined ? { level: was } : {}) } });
+  if (s.same) throw Object.assign(new Error(`${id} is ${s.to.state} ${s.to.level} already`), { stale: true });
+  return { id, from: s.from.state, to: s.to.state, file: s.file, text: s.after, choice: `${slopWord(s.from)} -> ${slopWord(s.to)}`, slop: { id, from: s.from, to: s.to, before: s.before, after: s.after } };
 }
 /** the slop rules of a project: on (enabled, by id) and known (every id, a disabled one too) */
 function slopRules(projectDir) {

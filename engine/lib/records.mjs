@@ -618,6 +618,25 @@ function guarantorSwitchData(g, by) {
   str(g.id, 'guarantor.id', { max: 80 }); oneOf(g.from, 'guarantor.from', GUARANTOR_STATES); oneOf(g.to, 'guarantor.to', GUARANTOR_STATES);
   if (g.to !== 'on' && !OWNER.includes(by)) fail(`only the owner switches a guarantor off (DEC-b-228): ${by} may not switch ${g.id} to ${g.to}; the owner does it on the dashboard (Docs > Guarantors)`);
 }
+// slop-rules-ui S2 (RM-39): a decision that changes a slop rule's patch (POST /api/guarantor, `norn slop rule`: check.mjs overridePlan)
+// names it: { id, from, to: { state, level, exclude (the patch's list, null = the rule file's own) }, before, after (overrides.json's whole
+// text) }. Only the owner or the controller loosens one - off, watch, a lower level, a new exclude: a run cannot loosen its own gate
+const SLOP_LEVELS = ['BLOCK', 'WARN', 'TREND', 'LIST'];   // check.mjs LEVELS, strictest first (records.mjs loads no slop code)
+const SLOP_LOOSEN = ['owner', 'dashboard', 'controller'];
+function slopRuleData(g, by) {
+  if (!g || typeof g !== 'object') bad('slop_rule must be { id, from, to, before, after }');
+  str(g.id, 'slop_rule.id', { max: 80 });
+  for (const k of ['from', 'to']) {
+    const s = g[k]; if (!s || typeof s !== 'object') bad(`slop_rule.${k} must be { state, level, exclude }`);
+    oneOf(s.state, `slop_rule.${k}.state`, GUARANTOR_STATES); oneOf(s.level, `slop_rule.${k}.level`, SLOP_LEVELS);
+    if (s.exclude !== null && !(Array.isArray(s.exclude) && s.exclude.every(x => typeof x === 'string'))) bad(`slop_rule.${k}.exclude must be a list of globs or null`);
+  }
+  if (g.before !== null) str(g.before, 'slop_rule.before', { max: 20000 });
+  str(g.after, 'slop_rule.after', { max: 20000 });
+  const { from: a, to: b } = g, wider = b.exclude !== null && (a.exclude === null || b.exclude.some(x => !a.exclude.includes(x)));
+  const looser = (b.state === 'off' && a.state !== 'off') || (b.state === 'watch' && a.state === 'on') || SLOP_LEVELS.indexOf(b.level) > SLOP_LEVELS.indexOf(a.level) || wider;
+  if (looser && !SLOP_LOOSEN.includes(by)) fail(`only the owner or the controller loosens a slop rule: ${by} may not take ${g.id} from ${a.state} ${a.level} to ${b.state} ${b.level}${wider ? ` with exclude ${b.exclude.join(', ')}` : ''}; the owner does it on the dashboard (Slop > Rules)`);
+}
 // `via` of an owner act: dashboard | talk | chat | cli (the owner's own terminal: norn lane new --task, META-OOTB F-1), or chat:<client> stamped by the meta MCP server from its launch args (H1).
 export const VIA_CLIENT_RE = /^chat:[a-z0-9][a-z0-9._-]{0,30}$/;
 const via = (v, allowed) => { if (!(typeof v === 'string' && VIA_CLIENT_RE.test(v))) oneOf(v, 'via', allowed); };
@@ -732,6 +751,7 @@ function validateData(kind, ev, d, target, st, by, home = null) {
       if (d.not_an_answer && d.answers) bad('--answers and --not-an-answer exclude each other');
       if (d.approach_review !== undefined && !/^RM-\S+$/.test(d.approach_review)) bad('approach_review must name a roadmap item (RM-n)');   // META-CATCH S1 (stuck.mjs)
       if (d.guarantor !== undefined) guarantorSwitchData(d.guarantor, by);
+      if (d.slop_rule !== undefined) slopRuleData(d.slop_rule, by);
     }
     if (ev === 'notanswer') {
       if (kindOfId(d.q) !== 'question' || st.items[d.q]?.kind !== 'question') fail(`q must name an existing Q-n (got ${JSON.stringify(d.q)})`);
