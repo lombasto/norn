@@ -220,7 +220,7 @@ test('S8: a MAIL chip opens the mail in the Inbox, in its project; a label is es
   assert.equal(idChip('MAIL-b-9', { project: 'p' }), '<button type="button" class="rid r-mail" data-act="open-mail" data-mail="MAIL-b-9" data-project="p" title="MAIL-b-9: open it in the Inbox">MAIL-b-9</button>');
   assert.equal(idChip('MAIL-3', {}, { label: '<3>' }), '<button type="button" class="rid r-mail" data-act="open-mail" data-mail="MAIL-3" title="MAIL-3: open it in the Inbox">&lt;3&gt;</button>', 'no project: no data-project');
   assert.match(renderProse('as MAIL-b-635 said', { project: 'p', inline: true }), /as <button type="button" class="rid r-mail" data-act="open-mail" data-mail="MAIL-b-635" data-project="p"/);
-  assert.match(renderProse('MAIL-b-1..3', { project: 'p' }), /data-mail="MAIL-b-1"[^]*data-mail="MAIL-b-2"[^]*data-mail="MAIL-b-3"/, 'a range: a chip each');
+  assert.match(renderProse('MAIL-b-1..3', { project: 'p' }), /data-mail="MAIL-b-1"[^]*\.\.<button[^>]*data-mail="MAIL-b-3"[^>]*>3<\/button>/, 'a range: its two ends, each a chip that opens');
   assert.doesNotMatch(renderProse('MAIL-b-9', {}), /norn rec show MAIL/, 'the "no page shows it" title is gone for MAIL');
   assert.equal(idChip('WVR-2', {}), '<span class="rid r-wvr" title="norn rec show WVR-2">WVR-2</span>');
 });

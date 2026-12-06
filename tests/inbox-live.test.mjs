@@ -559,7 +559,7 @@ test('readable-text S8: the Inbox has a fourth chip, Mail, off by default with i
   assert.equal((off.match(/data-act="inbox-show"/g) || []).length, 4, 'Questions, Cards, Resolved, Mail');
   assert.match(chipOf(off), /aria-pressed="false"/, 'off by default'); assert.match(chipOf(off), /Mail/); assert.match(chipOf(off), />7</, 'its count, from /api/inbox');
   assert.doesNotMatch(off, /id="inbox-mail"/, 'off: no group');
-  const ctx = { now, projects: [], project: 'p', inboxShow: new Set(['mail']), inboxMail: { project: 'p', mails: MAILS, n: 2, limit: 50 }, prose: { p: { lanes: ['ci-fix'], homes: ['b'] } } };
+  const ctx = { now, projects: [], project: 'p', inboxShow: new Set(['mail']), inboxMail: { project: 'p', mails: MAILS, n: 2, limit: 50, max: 500, at: '2026-12-06T11:59:00Z' }, prose: { p: { lanes: ['ci-fix'], homes: ['b'] } } };
   const on = inbox({ items: [q], mail_n: 2 }, ctx), sec = on.slice(on.indexOf('<section id="inbox-mail"'));
   assert.match(chipOf(on), /aria-pressed="true"/);
   assert.ok(on.includes('<section id="inbox-mail"') && !on.includes('id="q-Q-1"'), 'only the groups shown: Mail, no questions');
@@ -572,8 +572,10 @@ test('readable-text S8: the Inbox has a fourth chip, Mail, off by default with i
   assert.match(m9, /<span class="pop pmono">!==<\/span>/, 'the strict operator as written');
   assert.match(sec, /take &lt;it&gt;/, 'a subject is escaped'); assert.match(sec, /class="chip done">acked</);
   assert.doesNotMatch(sec, /<textarea|data-act="answer|data-act="got-it"|data-act="rule"/, 'read-only: no answer box, no answer button');
-  const busy = inbox({ items: [], mail_n: 2 }, { ...ctx, inboxMail: null });
-  assert.match(busy, /<section id="inbox-mail"[^>]*>[^]*loading/, 'on, not loaded yet: it says so');
+  assert.match(sec, /2 mails, newest first · read [^<]+ · <button type="button" class="lnk" data-act="inbox-mail-read">Read again<\/button>/, 'when it was read, and a read again');
+  const busy = inbox({ items: [], mail_n: 2 }, { ...ctx, inboxMail: { project: 'p', loading: true } });
+  assert.match(busy, /<section id="inbox-mail" aria-busy="true"><p class="small mute">loading the mail/, 'on, being read: it says so');
+  for (const v of [null, { ...ctx.inboxMail, project: 'other' }]) assert.match(inbox({ items: [] }, { ...ctx, inboxMail: v }), /<section id="inbox-mail"><button type="button" data-act="inbox-mail-read">Show the mail<\/button>/, 'not read, or read for another project: one button reads it - never a "loading" that stays');
   const more = inbox({ items: [], mail_n: 120 }, { ...ctx, inboxMail: { project: 'p', mails: MAILS, n: 120, limit: 50 } });
   assert.match(more, /data-act="inbox-mail-more"[^>]*>[^<]*118 older/, 'past the limit: the older ones on a tap');
 });
