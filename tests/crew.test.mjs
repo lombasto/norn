@@ -140,11 +140,11 @@ test('who takes a run: an active free dwarf, else a hire; a busy pinned dwarf wa
   assert.equal(crew([['hire', 'old']]).dwarves.old.named, false);
 });
 
-test('the pin is hard: the pinned dwarf takes its lane\'s run, waits when busy, and takes no other lane\'s run', () => {
+test('the pin: the pinned dwarf takes its lane\'s run and waits when busy; with reserved_help off it takes no other lane\'s run', () => {
   const st = crew([...hireAll(['brak', 'dun']), ['pin', 'dun', { lane: 'p/a' }]]);
   assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'a' }, {}), { dwarf: 'dun' });
   assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'a' }, { dun: 'RUN-7' }), { wait: 'dwarf: Dun Testbeard is busy on RUN-7' });
-  assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'b' }, { brak: 'RUN-8' }), { hire: true }, 'a pinned dwarf is never free for another lane');
+  assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'b' }, { brak: 'RUN-8' }, [], { help: false }), { hire: true }, 'help off: a pinned dwarf is never free for another lane');
   assert.equal(waitWords('dwarf: Dun Testbeard is busy on RUN-7').text, 'waits for Dun Testbeard, its pinned dwarf (busy on RUN-7)');
   assert.equal(waitWords('dwarf: Dun Testbeard is busy on RUN-b-7').text, 'waits for Dun Testbeard, its pinned dwarf (busy on RUN-b-7)', 'the id of a home run too');
 });
@@ -161,6 +161,22 @@ test('no pin: the dwarf who last worked the lane, then the most runs in the proj
   assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'new' }, {}, past), { dwarf: 'brak' }, 'most runs in the project');
   assert.deepEqual(pickDwarf(st, { project: 'r', lane: 'new' }, {}, past), { dwarf: 'gor' }, 'longest idle');
   assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'a' }, { dun: 'RUN-3' }, past), { dwarf: 'brak' }, 'the lane\'s last dwarf is busy: the next rule');
+});
+
+// S1b (owner Q-b-25, softhelp): policy.crew.reserved_help - an idle reserved (pinned) dwarf takes a run of an unreserved lane when no
+// unpinned dwarf is free; never a run of another reserved lane, whose own dwarf takes it or it waits
+test('reserved_help: an idle pinned dwarf helps an unreserved lane only when no unpinned dwarf is free; off = never', () => {
+  const st = crew([...hireAll(['brak', 'dun', 'gor', 'kel']), ['pin', 'dun', { lane: 'p/a' }], ['pin', 'gor', { lane: 'p/c' }], ['pin', 'kel', { lane: 'p/d' }]]);
+  const on = { help: true }, off = { help: false };
+  assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'b' }, {}, [], on), { dwarf: 'brak' }, 'an unpinned free dwarf goes first');
+  assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'b' }, { brak: 'RUN-1', gor: 'RUN-2', kel: 'RUN-4' }, [], on), { dwarf: 'dun' }, 'the idle pinned dwarf helps');
+  assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'b' }, { brak: 'RUN-1', gor: 'RUN-2', kel: 'RUN-4' }, [], off), { hire: true }, 'help off: today\'s rule');
+  assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'b' }, { brak: 'RUN-1', dun: 'RUN-3', gor: 'RUN-2', kel: 'RUN-4' }, [], on), { hire: true }, 'a pinned dwarf with a running run is not picked');
+  assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'c' }, { brak: 'RUN-1', gor: 'RUN-2' }, [], on), { wait: 'dwarf: Gor Testbeard is busy on RUN-2' }, 'another reserved lane: its own dwarf or a wait, never a helper');
+  const past = [{ dwarf: 'kel', project: 'p', lane: 'b', at: '2026-11-19T01:00:00Z' }, { dwarf: 'dun', project: 'p', lane: 'x', at: '2026-11-19T02:00:00Z' },
+    { dwarf: 'dun', project: 'p', lane: 'y', at: '2026-11-19T03:00:00Z' }];
+  assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'b' }, { brak: 'RUN-1' }, past, on), { dwarf: 'kel' }, 'among the helpers the lane\'s last dwarf is still preferred');
+  assert.deepEqual(pickDwarf(st, { project: 'p', lane: 'b' }, {}, past, on), { dwarf: 'brak' }, 'a free unpinned dwarf beats a pinned one that last worked the lane');
 });
 
 test('a worker run\'s start event carries its dwarf and the dwarf\'s name; check-in, audit, helper and MERGE runs take none', async () => {
