@@ -30,7 +30,7 @@ import { tickFix } from './fixer.mjs';
 import { closeLandedQuestions, askPrQuestions, latchMerged, deliverableConfig } from './deliverables.mjs';
 import { sweepAsks, applyRulings } from './runasks.mjs';
 import { tickSlop } from './slop/daily.mjs';
-import { refreshDue, notOfferedNow } from './models.mjs';
+import { refreshDue, notOfferedNow, BUILT_IN } from './models.mjs';
 import { tickTests } from './testscli.mjs';
 import { tickCode } from './codecli.mjs';
 import { tickBranches } from './branches.mjs';
@@ -90,10 +90,14 @@ export function tickModels(p, state, { metaCmd = META_CMD, spawnFn, now = Date.n
   return `models refresh: started pid ${r?.pid ?? '?'}`;
 }
 
+// model-limits S2d (PLAN-S2 4.3): the weekly guard also holds each calibrated catalogue family (model_calib.<family> pct + time_utc, the
+// rule STATUS lists a reading by), named as STATUS names it (fable -> Fable); none calibrated = the line as before
+const calibratedText = B => { const m = BUILT_IN.families.filter(f => Number.isFinite(B.model_calib?.[f]?.pct) && Number.isFinite(Date.parse(B.model_calib[f].time_utc ?? '')));
+  return m.length ? ` (also each calibrated model: ${m.map(f => f.charAt(0).toUpperCase() + f.slice(1)).join(', ')})` : ''; };
 export function policyLine(B = {}) {
   const astra = B.max_astra ?? B.max_codex, sol = B.max_sol ?? B.max_codex;
   return `POLICY (from the machine budget): caps ${capText(B.max_claude_workers)} Claude / ${capText(B.max_codex)} Codex (${capText(astra)} codex-astra, ${capText(sol)} codex-sol), `
-    + `1 writer per worktree; usage rate cap ${capText(B.usage_rate_cap_pct_per_h)} %/h${isApi(B) ? `; API billing: no weekly limit${usdCap(B) === null ? '' : `, daily cap $${usdCap(B)}`}` : B.weekly_stop_pct !== undefined ? `; weekly guard ${B.weekly_stop_pct} %` : ''}.`
+    + `1 writer per worktree; usage rate cap ${capText(B.usage_rate_cap_pct_per_h)} %/h${isApi(B) ? `; API billing: no weekly limit${usdCap(B) === null ? '' : `, daily cap $${usdCap(B)}`}` : B.weekly_stop_pct !== undefined ? `; weekly guard ${B.weekly_stop_pct} %${calibratedText(B)}` : ''}.`
     + (floorOf(B) ? ` WORKER MINIMUM: every worker run (merges and helpers too) uses ${floorText(floorOf(B))}; never pass a lower --model / --effort (the launcher raises it anyway).` : '');
 }
 
@@ -711,8 +715,8 @@ function tickPass(o, g = {}) {
     // META-AUTH: while the login is down a check-in dies in 0.1 s - it holds like a dispatch (a passing probe makes it the canary)
     const ah = authRefusal(state, executorInfo(executor)?.harness ?? executor, { spec: { executor, exe: cx.exe } });
     if (ah) { noteSkip(state, ah); tickLog(state, `${tag}: skip: ${ah}`); return { code: 0, msg: `${tag}: ${s.line}; skip: ${ah}` }; }
-    // META-LIMIT-GATE: a check-in executor out of quota holds like a login outage (until its reset)
-    const lh = limitRefusal(state, { executor });
+    // META-LIMIT-GATE: a check-in executor out of quota holds like a login outage (until its reset), or its own model does (stage 1b)
+    const lh = limitRefusal(state, { executor, model });
     if (lh) { noteSkip(state, lh); tickLog(state, `${tag}: skip: ${lh}`); return { code: 0, msg: `${tag}: ${s.line}; skip: ${lh}` }; }
     const r = startRun({
       state, locksDir: path.join(path.dirname(path.resolve(state)), 'locks'), executor, kind: 'checkin', lock: false, lane: 'checkin', project: p.name, tickClass: minor ? 'minor' : 'major',

@@ -11,7 +11,7 @@ import { RunRefused, RunError } from '../../lib/runs.mjs';
 import { RoadmapError } from '../../lib/roadmap.mjs';
 import { scan, adoptStart, adoptDecide, adoptApply, adoptClose, proposalOf, renderProposal, AdoptError, interviewOf, laneNameOf, readExecutor, readStart, readWait, consentLine, ANSWER_KEYS } from '../../lib/adopt.mjs';
 import { capsMatrix, formatCapsMatrix } from '../../lib/harness/index.mjs';
-import { openLimits, limitKey } from '../../lib/limitgate.mjs';
+import { openLimits, limitKey, limitLines } from '../../lib/limitgate.mjs';
 import { runProbe } from '../../lib/probe.mjs';
 import { serve, refusal } from '../../lib/mcp.mjs';
 import { installPlan, applyPlan, FAMILIES } from '../../lib/harness.mjs';
@@ -267,12 +267,15 @@ export function executorsCmd(argv, env, out, err) {
     const project = pf ? loadProject(pf) : null;
     const rows = capsMatrix({ project, env });
     // META-LIMIT-GATE: an executor out of quota (the project's run records) shows its reset; norn run refuses it until that reset
-    const lim = project?.state && fs.existsSync(project.state) ? openLimits(project.state) : {};
+    const now = Date.now(), lim = project?.state && fs.existsSync(project.state) ? openLimits(project.state, { now }) : {};
     for (const r of rows) { const l = lim[limitKey(r.name)]; if (l) r.out_of_quota_until = l.reset; }
     if (f.json) out(JSON.stringify(rows, null, 1));
     else {
       for (const l of formatCapsMatrix(rows)) out(l);
       for (const r of rows) if (r.out_of_quota_until) out(`${r.name}: out of quota until ${r.out_of_quota_until} (${lim[limitKey(r.name)].run}) - norn run refuses it (exit 4) until reset`);
+      // model-limits stage 1b: then each model entry (key `<family>:<model>`) in STATUS's words; limitLines walks the same entries in order
+      const lines = Object.keys(lim).length ? limitLines(project.state, { now }) : [];
+      Object.keys(lim).forEach((k, i) => k.includes(':') && out(lines[i]));
     }
     return 0;
   } catch (e) {
