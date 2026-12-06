@@ -4,9 +4,9 @@
   "kind": "hotpath",
   "title": "a dashboard request handler newly reaches a process start or reads the whole event log",
   "explain": {
-    "what": "A dashboard request handler reaches a process start (spawn, spawnSync, execFile, execFileSync, execSync, fork) through a chain of calls the merge base did not have, with a call site on a line the branch adds; or a GET entry newly reads the whole event log (readEvents, loadState, loadShared, copyItems, a readFileSync of a .jsonl), written in it or one call below it. The handlers: serve in engine/dash/server.mjs and every GET entry of a route module's table (engine/dash/routes/*.mjs, 'GET /api/x': fn).",
-    "why": "Each start costs about 200 ms on Windows and blocks or delays every other request; a whole-log read grows with the log. A log read is judged in the route and one call below it only, from the text: a deeper walk is cut by the graph reader's row cap. The runtime counters against engine/dash/budgets.json are the proof; this rule warns early.",
-    "fix": "Move it to a refresher on a timer and read its cached result (a route module's refresh step), or waive the finding with the reason. Check by hand what the rule cannot see: a call through a value from serve or a helper (`ps.map(closureCtx)`), an `ambiguous` or `method-unique` site, a dynamic import(), a `realpath` run in a loop, a log read two calls below a route, a route table whose keys are built (`GET /${f}`)."
+    "what": "A dashboard request handler reaches a process start through a call chain the merge base did not have, or reads the whole event log in the handler or one call below. Handlers: serve in engine/dash/server.mjs and every GET entry of a route module's table (engine/dash/routes/*.mjs).",
+    "why": "Each start costs about 200 ms on Windows and blocks or delays every other request; a whole-log read grows with the log. Log reads are judged in the route and one call below only. The runtime counters in engine/dash/budgets.json are the proof; this rule warns early.",
+    "fix": "Move it to a refresher on a timer and read its cached result, or waive it with the reason. Check by hand what it cannot see: a call through a value, an `ambiguous` or `method-unique` site, a dynamic import(), a `realpath` in a loop, a deeper log read, a built route key."
   },
   "files": [
     "engine/**/*.mjs"
