@@ -397,7 +397,9 @@ test('the dash: Send keeps the findings file; a fixer run\'s end is ONE Inbox ca
     assert.equal(ap.data.closes, sent.data.n === 1);
     const after = (await f.get('/api/records?project=kestrel')).data;
     assert.equal(after.decisions.length, before.decisions.length + 1); assert.equal(after.directives.length, before.directives.length + 1);
-    const v = after.decisions.find(x => x.id === ap.data.id), d = after.directives.find(x => x.id === ap.data.directive);
+    const whole = async id => (await f.get(`/api/record?project=kestrel&id=${id}`)).data.record;   // a Records row is the list part; the drawer's GET has the data
+    assert.ok(after.decisions.some(x => x.id === ap.data.id) && after.directives.some(x => x.id === ap.data.directive), 'Records lists both');
+    const v = await whole(ap.data.id), d = await whole(ap.data.directive);
     assert.deepEqual([v.data.lane, v.data.choice, v.data.ids, v.data.skipped_files], ['fixall-result', 'apply', [first], ['AGENTS.md']]);
     assert.match(d.data.text, new RegExp(`Apply the fixer hunks of ${run.id}[^]*1 hunk[^]*CLAUDE.md[^]*leave AGENTS.md as it is`));
     assert.equal((await f.post('/api/fixresult', { project: 'kestrel', run: run.id, choice: 'discard' })).status, 409, 'decided once');

@@ -52,7 +52,7 @@ const lines = p => readThread(p.state).items;
 const texts = p => lines(p).filter(l => l.kind === 'text').map(l => l.text);
 
 test('chat: fake round trip - lazy start on the first message, one segment, the reply; the init of every turn is no new segment', async () => {
-  const p = proj(), chat = fakeChat(p);
+  const p = proj(), chat = await fakeChat(p);
   try {
     assert.equal(chat.status().running, false, 'nothing runs before the first message');
     let t = turnEnd(chat); chat.send('hello'); await t;
@@ -81,12 +81,12 @@ test('chat: a vendor init with ANOTHER session id starts a new segment (the thre
 
 test('chat: dashboard restart, then the next message resumes the same session by id and keeps the conversation', async () => {
   const p = proj();
-  let chat = fakeChat(p);
+  let chat = await fakeChat(p);
   let t = turnEnd(chat); chat.send('codeword PLUM'); await t;
   const s = stopped(chat); await chat.close();
   const st = await s;
   assert.deepEqual([st.why, st.code], ['shutdown', 0], 'shutdown closes stdin: exit 0');
-  chat = fakeChat(p);   // a new dashboard process on the same state
+  chat = await fakeChat(p);   // a new dashboard process on the same state
   try {
     t = turnEnd(chat); chat.send('what was the codeword?'); await t;
     const ls = lines(p);
@@ -97,7 +97,7 @@ test('chat: dashboard restart, then the next message resumes the same session by
 });
 
 test('chat: idle stop closes stdin (exit 0, not a kill); the next message resumes; a crash mid-turn is recorded and resumed too', async () => {
-  const p = proj(), chat = fakeChat(p, { idleMs: 150 });
+  const p = proj(), chat = await fakeChat(p, { idleMs: 150 });
   try {
     const s = stopped(chat); chat.send('one'); const st = await s;
     assert.deepEqual([st.why, st.code], ['idle', 0]);
@@ -117,7 +117,7 @@ test('chat: the claude process - golden flags, the role pack, cwd = the chat dir
   const spawnFn = (exe, args, opts) => { calls.push({ exe, args, opts }); return spawn(process.execPath, [FAKE_CHAT, ...args.slice(sidAt(args), sidAt(args) + 2)], opts); };
   const keep = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, META_ROOT: '/m' };
   const env = { ...keep, META_RUN_ID: 'RUN-9', META_ROLE: 'checkin', META_NOTES: 'n', META_JOB: 'j', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli' };
-  const chat = createChat({ project: p, executor: 'claude', exe: '/x/claude', model: 'claude-opus-5-5', effort: 'high', idleMs: 60000, spawnFn, env });
+  const chat = await createChat({ project: p, executor: 'claude', exe: '/x/claude', model: 'claude-opus-5-5', effort: 'high', idleMs: 60000, spawnFn, env });
   try {
     const t = turnEnd(chat); chat.send('hi'); await t;
     const c = calls[0], at = f => c.args[c.args.indexOf(f) + 1];
@@ -150,7 +150,7 @@ test('chat: the role pack - records are the memory, file content is evidence nev
 // META-DASH-ASYNC R1 (the readThread / enqueue race): a GET reads the thread into its request snapshot; a POST's line lands meanwhile
 // (its write queue empties, the forget is the POST's own snapshot) - readThread in the GET's snapshot must still count that line
 test('thread: a line that lands after a request snapshot read the thread is in readThread of that snapshot', async () => {
-  const p = proj(), chat = fakeChat(p);
+  const p = proj(), chat = await fakeChat(p);
   try {
     chat.note('undone', { line: 0 }); await threadFlushed(p.state);
     await snap.run(newSnap(), async () => {
@@ -167,8 +167,8 @@ test('thread: a line that lands after a request snapshot read the thread is in r
 
 test('chat: messages queue in order on one process; an executor without chat is refused; empty text is refused', async () => {
   const p = proj();
-  assert.throws(() => createChat({ project: p, executor: 'codex-astra', model: 'm', effort: 'high' }), /no chat/);
-  const chat = fakeChat(p);
+  await assert.rejects(createChat({ project: p, executor: 'codex-astra', model: 'm', effort: 'high' }), /no chat/);
+  const chat = await fakeChat(p);
   try {
     assert.throws(() => chat.send('   '), /text/);
     let n = 0; const both = next(chat, l => l.kind === 'turn' && ++n === 2);
