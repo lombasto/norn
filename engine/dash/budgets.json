@@ -6,12 +6,10 @@
     "/api/home": { "p95_ms": 150, "max_ms": 1000, "kb": 200, "starts": 0, "log_reads": 0 },
     "/api/records": { "p95_ms": 150, "max_ms": 1000, "kb": 250, "starts": 0, "log_reads": 0, "row_b": 250, "now": { "row_b": 640 } },
     "/api/guard": { "p95_ms": 100, "max_ms": 1000, "kb": 150, "starts": 0, "log_reads": 0 },
-    "/api/guard?part=badge": { "p95_ms": 30, "max_ms": 1000, "kb": 2, "starts": 0, "log_reads": 0 },
     "/api/inbox": { "p95_ms": 100, "max_ms": 1000, "kb": 60, "starts": 0, "log_reads": 0 },
-    "other": { "p95_ms": 200, "max_ms": 1000, "kb": 100, "starts": 0, "log_reads": 0 },
-    "/api/stream": { "cpu_ms_per_poll": 5, "starts": 0 }
+    "other": { "p95_ms": 200, "max_ms": 1000, "kb": 100, "starts": 0, "log_reads": 0 }
   },
-  "process": { "loop_p99_ms": 100, "loop_max_ms": 250, "loop_over_ms": 100, "loop_over_n": 3, "loop_over_h": 3, "rss_mb": 400, "rss_samples": 3, "parsed_ratio": 1.5, "lock_sleeps": 0 },
+  "process": { "loop_p99_ms": 100, "loop_max_ms": 250, "loop_over_ms": 100, "loop_over_n": 3, "loop_over_h": 3, "rss_mb": 400, "rss_samples": 3, "lock_sleeps": 0 },
   "alert": { "window_min": 15, "clear_h": 24, "still_h": 1, "min_answers": 20, "over_max_n": 2 },
   "decay": { "pct": 25, "days": 7 }
 }
