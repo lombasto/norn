@@ -208,7 +208,7 @@ async function takeLease(p) {
 }
 async function dropLease(p) {
   leased.delete(leaseKey(p.state));
-  try { if (JSON.parse(await fs.promises.readFile(leaseFile(p.state), 'utf8')).pid === process.pid) await fs.promises.unlink(leaseFile(p.state)); } catch { /* gone */ }
+  try { if (JSON.parse(await fs.promises.readFile(leaseFile(p.state), 'utf8')).pid === process.pid) await fs.promises.unlink(leaseFile(p.state)); } catch { /* no lease file (or another's being written): nothing of ours to drop */ }
 }
 
 const NOTE_KINDS = new Set(['approval', 'verdict', 'done', 'show']);
@@ -246,7 +246,7 @@ function lastTurns(items) {
 /** the approval cards still waiting for the owner's tap: [{ id, title }] */
 async function waitingCards(state) {
   let names = [];
-  try { names = (await fs.promises.readdir(approvalsDir(state))).filter(n => /^AP-[0-9a-f]{8}\.json$/.test(n)).sort(); } catch { return []; }
+  try { names = (await fs.promises.readdir(approvalsDir(state))).filter(n => /^AP-[0-9a-f]{8}\.json$/.test(n)).sort(); } catch { return []; /* no approvals folder: no card was ever shown, none waits */ }
   const out = [];
   for (const id of names.map(n => n.slice(0, -5))) if (!(await readVerdict(state, id))) out.push({ id, title: (await readRequest(state, id))?.title ?? '' });
   return out;
@@ -622,7 +622,7 @@ export async function createChat(o) {
       for (const { kind, ...data } of evs) if (NOTE_KINDS.has(kind)) append(kind, data);
       return evs.length;
     });
-    drainQ = r.catch(() => {});
+    drainQ = r.catch(() => { /* the failure is the caller's (r): the next pass still runs */ });
     return r;
   }
   const drainFailed = e => process.emitWarning(`chat outbox drain failed: ${e.message}`);

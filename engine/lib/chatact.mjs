@@ -216,7 +216,7 @@ export async function drain(state) {
   for (const n of names) {
     const f = path.join(outboxDir(state), n);
     try { out.push(JSON.parse(await fs.promises.readFile(f, 'utf8'))); } catch { /* torn: dropped below */ }
-    try { await fs.promises.unlink(f); } catch { /* gone */ }
+    try { await fs.promises.unlink(f); } catch { /* another pass took it: its event is that pass's */ }
   }
   return out;
 }
@@ -226,7 +226,7 @@ const AP = /^AP-[0-9a-f]{8}$/;
 const reqFile = (state, id) => path.join(approvalsDir(state), `${id}.json`);
 const verdictFile = (state, id) => path.join(approvalsDir(state), `${id}.verdict.json`);
 // dash-speed S8a: the reads and the verdict write on fs.promises - the owner's tap runs on the dashboard's thread (the MCP server awaits them too)
-const readJson = async f => { try { return JSON.parse(await fs.promises.readFile(f, 'utf8')); } catch { return null; } };
+const readJson = async f => { try { return JSON.parse(await fs.promises.readFile(f, 'utf8')); } catch { return null; /* no file yet (or torn mid-write): read as not there, the caller asks again */ } };
 export const readVerdict = (state, id) => readJson(verdictFile(state, id));
 export const readRequest = async (state, id) => (AP.test(String(id)) ? readJson(reqFile(state, id)) : null);
 /** first writer wins (the owner's tap vs the timeout): the verdict, or null when one was there already */
