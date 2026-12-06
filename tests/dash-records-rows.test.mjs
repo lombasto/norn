@@ -12,7 +12,7 @@ import { record, readEvents } from '../engine/lib/records.mjs';
 import { recordWeights } from '../engine/lib/recordweight.mjs';
 import { wordsCalls } from '../engine/lib/dupdirs.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
-import { recView, REC_KINDS, REC_STATES, REC_AGES } from '../engine/dash/pages/ledger.mjs';
+import { recView, recordsLoad, REC_KINDS, REC_STATES, REC_AGES } from '../engine/dash/pages/ledger.mjs';
 
 const DAY = 864e5, iso = t => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
 const ROW_KEYS = ['id', 'kind', 'state', 'by', 'created', 'title', 'data', 'superseded_by', 'weight', 'home', 'pending'];
@@ -71,8 +71,8 @@ test('a row is the list part only; GET /api/record answers the record whole, a m
   } finally { await f.done(); }
 });
 
-// the page's chips and tables from the rows against the same filters over the whole records (GET /api/record per id): each count,
-// each table's ids and each weight cell
+// the page's chips and tables (the view's answer: records-speed S1 filters and counts on the server) against the same filters over the
+// whole records (GET /api/record per id): each count, each table's ids and each weight cell
 const IN_FORCE = ['active', 'in-force'];
 const AGE = { '': () => true, 7: d => d < 7, 30: d => d >= 7 && d <= 30, old: d => d > 30 };
 test('every count, filter and weight cell of the Records page is the same as from the whole records', async () => {
@@ -86,7 +86,7 @@ test('every count, filter and weight cell of the Records page is the same as fro
     for (const kinds of [['directive', 'decision'], ['directive'], ['decision']]) for (const states of [['force', 'ended'], ['force'], ['ended']])
       for (const [age] of REC_AGES) for (const lane of ['', ...lanes]) views.push({ ...recView, kinds: new Set(kinds), states: new Set(states), age, lane });
     for (const v of views) {
-      const html = renderTab('records', d, { project: 'kestrel', now: Date.now(), recView: v }), tag = JSON.stringify({ ...v, kinds: [...v.kinds], states: [...v.states] });
+      const dv = await recordsLoad('project=kestrel', async u => (await f.get(u)).data, v), html = renderTab('records', dv, { project: 'kestrel', now: Date.now(), recView: v }), tag = JSON.stringify({ ...v, kinds: [...v.kinds], states: [...v.states] });
       const pass = (r, skip) => (skip === 'kind' || v.kinds.has(r.kind)) && (skip === 'state' || v.states.has(IN_FORCE.includes(r.state) ? 'force' : 'ended'))
         && (skip === 'age' || r.weight.age_days === null || AGE[v.age](r.weight.age_days)) && (skip === 'lane' || !v.lane || r.data.lane === v.lane);
       const n = (skip, g) => full.filter(r => pass(r, skip) && g(r)).length;
@@ -157,7 +157,7 @@ test('1,000 decisions with long history: the rows answer is at most 250 KB', asy
   try {
     thousand(f.pa.state);
     const x = await f.get('/api/records?project=kestrel'), bytes = Buffer.byteLength(JSON.stringify(x.data));
-    assert.ok(x.data.decisions.length >= 1000, `${x.data.decisions.length} decisions`);
+    assert.ok(x.data.counts.shown.decision >= 1000, `${x.data.counts.shown.decision} decisions`);   // records-speed S1: a page of them, the newest
     assert.ok(bytes <= 250 * 1024, `${bytes} B`);
     const one = (await f.get('/api/record?project=kestrel&id=DEC-1500')).data.record;
     assert.equal(one.history.length, 5, 'the drawer still has the long history');

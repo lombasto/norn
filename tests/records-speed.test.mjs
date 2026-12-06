@@ -91,13 +91,13 @@ test('every count and filter of the Records page is the same as over all the row
     for (const v of views) {
       const { directive, decision, d } = await allOf(f, v), tag = JSON.stringify({ ...v, kinds: [...v.kinds], states: [...v.states] });
       const pass = (r, skip) => (skip === 'kind' || v.kinds.has(r.kind)) && (skip === 'state' || v.states.has(group(r))) && (skip === 'age' || AGE[v.age](r.weight.age_days)) && (skip === 'lane' || !v.lane || r.data.lane === v.lane);
-      const n = (skip, g) => full.filter(r => pass(r, skip) && g(r)).length;
+      const n = (skip, g) => full.filter(r => pass(r, skip) && g(r)).length, N = (skip, g) => n(skip, g).toLocaleString('en-US');   // N: as the page prints it (1,423)
       const order = rs => (v.sort === 'cited' ? [...rs].sort((a, b) => (b.weight?.cited ?? 0) - (a.weight?.cited ?? 0)) : rs);
       assert.deepEqual([directive.map(r => r.id), decision.map(r => r.id)], [order(whole.directive.filter(r => pass(r))).map(r => r.id), order(whole.decision.filter(r => pass(r))).map(r => r.id)], `${tag}: the rows over the pages`);
       const html = renderTab('records', { ...d, directives: directive.slice(0, d.size), decisions: decision.slice(0, d.size) }, { project: 'kestrel', now: NOW, recView: v });
-      for (const [k, t] of REC_KINDS) assert.match(html, new RegExp(`data-show="${k}"[^>]*>${t}[^<]*<[^>]*>${n('kind', r => r.kind === k)}<`), `${tag}: the ${t} count`);
-      for (const [k, t] of REC_STATES) assert.match(html, new RegExp(`data-show="${k}"[^>]*>${t}[^<]*<[^>]*>${n('state', r => group(r) === k)}<`), `${tag}: the ${t} count`);
-      for (const l of ['lane-1', 'lane-200', 'lane-299']) assert.match(html, new RegExp(`data-show="${l}"[^>]*>${l}[^<]*<[^>]*>${n('lane', r => r.data.lane === l)}<`), `${tag}: the lane ${l} count`);
+      for (const [k, t] of REC_KINDS) assert.match(html, new RegExp(`data-show="${k}"[^>]*>${t}[^<]*<[^>]*>${N('kind', r => r.kind === k)}<`), `${tag}: the ${t} count`);
+      for (const [k, t] of REC_STATES) assert.match(html, new RegExp(`data-show="${k}"[^>]*>${t}[^<]*<[^>]*>${N('state', r => group(r) === k)}<`), `${tag}: the ${t} count`);
+      for (const l of ['lane-1', 'lane-200', 'lane-299']) assert.match(html, new RegExp(`data-show="${l}"[^>]*>${l}[^<]*<[^>]*>${N('lane', r => r.data.lane === l)}<`), `${tag}: the lane ${l} count`);
       assert.equal((html.match(/data-act="rec-lane"/g) ?? []).length, lanes.length + 1, `${tag}: every lane a chip`);
       for (const [k, t] of REC_KINDS) if (v.kinds.has(k)) {   // the table's part of the page: its count, and "Show older" only with more rows than a page
         const seg = html.split(`id="rec-${k}s"`)[1].split('class="tablecard"')[0], total = n(null, r => r.kind === k);
