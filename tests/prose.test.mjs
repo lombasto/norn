@@ -286,9 +286,9 @@ test('the Inbox: a Q-4-like body shows chips, a shortened path, a before→after
       body: Q4.replace('D:/work/norn-public/state/solve-shack/notes/perf-audit/', deep),
       options: [{ key: 'A', text: 'Queue worker-gil and inspect-fast now; hold the other two', cost: 'two Claude runs' }, { key: 'B', text: 'Queue all four in listed order', cost: 'four runs, last two on synthetic evidence' }, { key: 'C', text: 'Queue none yet', cost: 'none' }],
       recommend: { key: 'A', why: 'the first two are measured on the real PF2 files (RUN-146); the last two rest on synthetic sizes' } } });
-    const ib = (await f.get('/api/inbox?project=kestrel')).data;
-    assert.ok(ib.prose?.kestrel?.lanes.includes('perf-audit'), 'the prose context carries the project lanes');
-    const h = renderTab('inbox', ib, { project: 'kestrel', now: Date.now() });
+    const ib = (await f.get('/api/inbox?project=kestrel')).data, keys = (await f.get('/api/prose?project=kestrel')).data;
+    assert.ok(keys.lanes.includes('perf-audit'), 'the page\'s keys (GET /api/prose, readable-text S7) carry the project lanes');
+    const h = renderTab('inbox', ib, { project: 'kestrel', now: Date.now(), prose: { kestrel: keys } });
     const q = h.slice(h.indexOf('<article class="q openq" id="q-Q-2"'), h.indexOf('</article>', h.indexOf('id="q-Q-2"')));
     assert.match(q, /<div class="qbody"><div class="prose pclamp" data-key="kestrel:Q-2">/);
     assert.match(q, /data-rid="RUN-146"/);

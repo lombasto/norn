@@ -1,6 +1,7 @@
 // The Ledger page's routes (PLAN-W9 3.4, stage D9): the ledger's lines a page at a time, and a synced project's Homes and Claims blocks
 // (async git on the local ledger repo only), which Settings > Sync reads too through cx.use('ledger').syncBlocks. server.mjs loads it
-// with every module of the folder. It imports neither server.mjs nor another route module.
+// with every module of the folder. It imports neither server.mjs nor another route module. The prose renderer's keys are no part of the
+// answer: the page reads them as ctx.prose (GET /api/prose, readable-text S7).
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -16,8 +17,7 @@ export default cx => {
     const count = Math.min(2000, Math.max(1, Number.parseInt(n ?? '', 10) || 100)), offset = Math.max(0, Number.parseInt(o ?? '', 10) || 0);
     const all = p.ledger ? await tail(p.ledger, Infinity) : [], end = Math.max(0, all.length - offset), start = Math.max(0, end - count);
     const sync = await syncBlocks(p);
-    const ledger = all.slice(start, end), prose = await cx.use('inbox').proseOf(p, [{ body: ledger.join('\n') }]);   // the prose renderer's lanes / repo / Docs keys
-    return { file: p.ledger ?? null, ledger, total: all.length, count, offset, more: start > 0, prose, ...sync };
+    return { file: p.ledger ?? null, ledger: all.slice(start, end), total: all.length, count, offset, more: start > 0, ...sync };
   }
   // RM-46 S3 (SPEC sec. 8 S3): a synced project's Ledger page carries the Homes block (each other home's fetched head, the last fetch, lag,
   // clock offset) and the Claims block (work claims with the stale flag on this home's clock, the merge leader). Async git on the local
