@@ -210,7 +210,7 @@ export default cx => {
   // o: laneRows' { all, pick } - which lanes get rows (dash-speed S13: the archived ones, or every other); their briefs primed first
   async function lanesWithSpend(ps, o) {
     const rows = sortLanes((await Promise.all(ps.map(async p => { const ls = rowsOf(p, o); await primeBriefs(p, ls.map(l => l.name)); return withDriver(p, ls); }))).flat());   // RM-19 S1: one order across projects; the page filters
-    const { apiOn, spendOf } = cx.use('spend');   // a page not moved yet: REST in server.mjs
+    const { apiOn, spendOf } = cx.use('spend');   // the kept API-billing $ per lane (routes/spend.mjs)
     if (!apiOn(ps)) return rows;
     const by = new Map((await Promise.all(ps.map(async p => (await spendOf(p)).lanes.map(g => [`${p.name}|${g.lane}`, g])))).flat());
     return rows.map(l => { const g = by.get(`${l.project}|${l.name}`); return { ...l, usd: g ? { total: g.total, live: g.live, runs: g.runs } : { total: 0, live: 0, runs: 0 } }; });
