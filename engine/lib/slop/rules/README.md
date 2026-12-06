@@ -39,7 +39,7 @@ those of the rule file.
 | `shim` | `files`, `exclude` | no |
 | `suppress` | `files`, `exclude`, `reason` (words that are no reason): a suppression the file's language pack finds (`# noqa`, `# type: ignore`, `#[allow]`, `eslint-disable`) with no reason on its line | yes |
 | `ast` | `tool: ast-grep`, `match` by language pack (`js`, `ts`, `py`, `rs`): a list of `{ rule, constraints?, message }` (ast-grep rule data; its `regex` is Rust regex), `shadow_langs` (packs whose findings are shadow, the rule id kept), `reason`, `files`, `exclude`, `allow` (`{ token, listed_in }` of a `key: match` rule: a token that matches `token` and is listed in that file passes; K21 names `^NORN_` and engine/lib/slop/env.md, a project sets its own); the old ESLint `selectors` form does not load | yes |
-| `model` | `question` (plain words), `files`, `on` (`code` / `tests`: which branch it reads), `hits` (rule ids whose findings it is sent), `context` (quality files) | no |
+| `model` | `question` (plain words), `files`, `on` (`code` / `tests`: which branch it reads), `hits` (rule ids whose findings it is sent), `leads` (regexes on one added code line: its hunk goes first, never a finding), `context` (quality files) | no |
 | `register` | `files` (the rule files beside the register's repo sources): K26, a new sentence no register row covers | no |
 | `companion` | `min_shared`, `min_share` (the rule's threshold, at or over the signals' own), `partners_exclude` (lock and generated files), `files`, `exclude`: a changed file whose usual partner in the code signals is not in the branch (K27) | no |
 | `hotpath` | `calls` (external process starts, matched by name in the changed files' code), `handlers` (`file:name`), `depth`, `files`, `exclude`: a chain of calls, the code graph's `callers()`, from a handler to a start that the merge base did not have, through a line the branch adds (HP1, WARN; its explain names what the graph cannot see, and one more it does not walk: a start in a file the branch leaves unchanged that only an unchanged caller reaches) | no |
@@ -174,7 +174,7 @@ Who reads is chosen, never derived from whatever executor the project has:
 A daily cap holds the quota: at most `policy.slop.voice_reads_per_day` calls (15 by
 default; Settings, beside the SloppaChoppa switch) per project and UTC day, counted from the stored checks (`voice_reads` on a
 check line); over it each model rule is the WARN "could not run: daily cap n reached". The input is ranked and capped
-(`VOICE`, `engine/lib/slop/voice.mjs`): the hunks other rules hit, then code, then tests, then the rest listed by name, plus the
+(`VOICE`, `engine/lib/slop/voice.mjs`): the hunks other rules hit or a rule's `leads` mark, then code, then tests, then the rest listed by name, plus the
 questions, the rule hits and the brief's Scope lines. A docs-only branch is not read; a test-only branch asks only the rules `on`
 `tests`. Every finding must quote an added line of its file verbatim, or the engine drops it; its fingerprint is rule + file +
 quote, so new-only and waivers work as for every rule. At most 10 findings. With no route (the doors, `norn slop check`) each
@@ -199,6 +199,13 @@ b % (l reads left, ~e diffs expected today)", and no read is spent. A rank that 
 landings) reads in arrival order with the reason said: the cap alone decides, as before. `endCheck` returns the one-line rank
 (`risk`) to the run end, a skipped diff's WARN quotes it, and the PR body (merge-land) prints it as "Risk rank: ...".
 
+**A short day reads shim-like diffs first** (no-shim S1, RM-38; `leadLines`, `engine/lib/slop/voice.mjs`). A model rule's `leads` are
+regexes on one added line of code (tests and docs are never a lead). M2's mark the shapes a shim takes: a two-key `??` on one object
+(`o.key ?? o.k`), words for an old format ("a log from before the ...", "null on old rows"), a two-name alternation (`(norn|meta)`).
+A hunk with a lead goes first into the diff budget, as a rule hit does, and when `left < expected` a diff with a lead is read under
+the bar too: "a shim-like line (<file>:<line>), M2 reads it first: read". The cap stays: at the cap a lead buys no read. A lead is
+never a finding: only the model makes one.
+
 The rank (`norn code risk <base>..<head> [--json]`): the diff from the merge base to head, and the same numbers for each of the last
 100 first-parent landings ending at that merge base - lines and files changed (git), the fixes 365 d of its files summed, their top
 `fix_first`, and the companions it leaves out (the code signals through `readSignals`, docs/code-signals.md; an untyped history drops
@@ -206,7 +213,8 @@ the two fix numbers and says why). Per number the Borda count over the landings 
 the landings with a lower sum plus half the equal ones. The line names the three numbers standing highest. `RISK_LIMITS`
 (engine/lib/coderisk.mjs, the one place): `landings` 100 (the pool), `min_landings` 10 (under it the rank is n/a), `why` 3.
 
-The `M*` rules ship `shadow: true`. A thumb on a model finding in the Guard records a rating (`<state>/slop/ratings.jsonl`, the
+M1 and M3 to M6 ship `shadow: true`: recorded, on the Slop page only. M2 (a compatibility shim kept alive) is a plain WARN (no-shim S1):
+its findings are in the PR body's WARN list (`doorWarns`) and hold nothing. A thumb on a model finding in the Guard records a rating (`<state>/slop/ratings.jsonl`, the
 last one counts); Slop › Rules shows each rule's precision. At 90 % over 20 rated a rule may go to `BLOCK`, under 50 % (over 20
 rated) to `TREND`: the owner or the controller records that in `overrides.json`; nothing changes a level by itself.
 

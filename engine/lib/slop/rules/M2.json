@@ -1,18 +1,18 @@
 {
   "id": "M2",
   "level": "WARN",
-  "shadow": true,
   "kind": "model",
   "title": "a compatibility shim kept alive",
-  "question": "Is a compatibility shim kept alive: an alias or redirect map, a fallback to an old format, a label that no longer matches its id, a deprecated option still accepted, code kept for old links?",
+  "question": "Is a compatibility shim kept alive: an alias or redirect map, a fallback to an old format, a label that no longer matches its id, a deprecated option still accepted, code kept for old links? Three cases: a name that is merely stale (one form only, nothing reads the old one) is no shim; a second source that current code still writes is no shim; quote the line that keeps the old form alive, not its caller.",
   "explain": {
     "what": "A model read the diff and found a compatibility shim kept alive: an alias, a fallback to an old format, a stale label or a deprecated option.",
     "why": "A shim keeps two ways to do one thing; every later change must keep both working, and the old way never goes away.",
-    "fix": "Change every caller, link, test and doc to the new form and delete the old one. The second voice is in shadow: it warns only. Rate the finding (thumbs up or down) so its precision can be measured."
+    "fix": "Change every caller, link, test and doc to the new form and delete the old one. It warns only (it is in the PR body's WARN list and holds nothing). Rate the finding (thumbs up or down) so its precision can be measured."
   },
   "files": ["**/*.mjs","**/*.js","**/*.cjs","**/*.ts","**/*.py","**/*.rs","**/*.md"],
   "on": ["code"],
   "hits": ["K11","K11A"],
+  "leads": ["\\b([A-Za-z_$][\\w$]*)\\.[A-Za-z_$][\\w$]*\\s*\\?\\?\\s*\\1\\.[A-Za-z_$]", "\\b(?:from|written|recorded) before (?:the|a|an|it|this|that)\\b|\\b(?:on|of|for) old (?:rows?|lines?|files?|records?|logs?|data)\\b|\\bold (?:format|layout|shape)\\b", "\\((?:\\?:)?[a-z]{3,}\\|[a-z]{3,}\\)"],
   "context": ["CLAUDE.md","AGENTS.md"],
   "fixture": {
     "hit": {

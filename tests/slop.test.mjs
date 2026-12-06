@@ -69,6 +69,18 @@ for (const rule of [...loadRules(), ...projectRules]) {
   });
 }
 
+// no-shim S1 (RM-38): M2 is a plain WARN (no shadow key) and its fixture's hit is a finding that is not shadow
+test('M2 loads without shadow and its fixture holds: the hit is a WARN finding, not shadow; the near-miss none', () => {
+  const m2 = loadRules().find(r => r.id === 'M2');
+  assert.equal('shadow' in m2, false);
+  assert.equal(m2.level, 'WARN');
+  for (const [which, n] of [['hit', 1], ['miss', 0]]) {
+    const fx = m2.fixture[which], r = slopCheck({ repo: fixtureRepo(fx), base: 'main', head: 'HEAD', rules: [m2], tool: recordedTool(fx.recorded) });
+    assert.deepEqual(r.findings.map(f => [f.rule, f.level, !!f.shadow]), Array(n).fill(['M2', 'WARN', false]), which);
+    assert.deepEqual(r.blocks, []);
+  }
+});
+
 // S1a (SPEC 1.3 F5 / F6, 3.4): the check fails closed - a rule that could not run and a file the linter cannot parse are BLOCK findings
 const LINT = loadRules().filter(r => (r.kind === 'lint' && r.tool === 'eslint') || r.kind === 'ast');   // the tool rules that read a.mjs (LP / LR: slop-lint.test.mjs)
 test('F5: a rule whose detector throws is one BLOCK finding of that rule ("could not run: <why>", fingerprint rule + could-not-run); the result has no skipped list', () => {
