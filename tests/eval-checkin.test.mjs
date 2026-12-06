@@ -237,3 +237,20 @@ test('CHECKIN.md 2 rules each pending dwarf lesson of the run: accept / promote 
   assert.ok(s.indexOf('dwarf lesson list') < s.indexOf('META runs review RUN-n'), 'ruled before the run is marked reviewed');
   assert.match(s, /--refs/);
 });
+
+// readable-text S9 (notes/readable-text/PLAN.md 5, DEC-b-392): the writers get one rule, the same sentence in the check-in, the controller
+// and the headless worker prompt, so a long record text arrives as a lead and a list; read by every run, so all three cost <= 60 words
+test('the writers\' rule: CHECKIN.md, CONTROLLER.md and HEADLESS.txt carry one sentence for texts over 400 characters, <= 60 words in all', () => {
+  const flat = f => fs.readFileSync(new URL(`../engine/prompts/${f}`, import.meta.url), 'utf8').replace(/\s+/g, ' ');
+  const words = s => s.split(' ').filter(Boolean).length;
+  let all = 0;
+  for (const f of ['CHECKIN.md', 'CONTROLLER.md', 'HEADLESS.txt']) {
+    const m = flat(f).match(/[^.:]*\b400 characters\b[^.]*\./g) || [];
+    assert.equal(m.length, 1, `${f}: one sentence names the 400 characters`);
+    assert.match(m[0], /lead sentence/, f);
+    assert.match(m[0], /\blist\b/, f);
+    assert.match(m[0], /files and commands in code spans/, f);
+    all += words(m[0].trim());
+  }
+  assert.ok(all <= 60, `the rule costs ${all} words in all`);
+});
