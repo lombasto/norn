@@ -284,7 +284,7 @@ export async function keepFindings(state, items, rows) {
   return wrote;
 }
 // snapshot-aware (lib/fsnap.mjs): the Guard's GET primes each fixer run's brief and notes, so its cards and declines read no file sync
-const readText = f => { try { return snapText(f) ?? ''; } catch { return ''; } };
+const readText = f => { try { return snapText(f) ?? ''; } catch { return ''; /* unreadable (a folder, no access): read as an empty brief / notes, as a missing one */ } };
 export const readRunBrief = r => readText(r?.data?.brief);
 
 // a spawn stamp (5 min): two ticks do not spawn the same command twice before its run is recorded / its check has run -> true = spawn now

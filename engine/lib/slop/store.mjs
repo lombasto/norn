@@ -5,15 +5,13 @@
 // Unlike livestate a line that does not parse is skipped, never a stop: the old readers skipped it too (scope.mjs refusals), and one
 // torn line of a hook's append must not hide every refusal after it. Only reads; the writers are host.mjs and the scope hook.
 import fs from 'node:fs';
-import crypto from 'node:crypto';
 import { key } from '../fsnap.mjs';
 
-const HEAD = 4096;   // the bytes hashed to tell an append from a rewrite of the same or a bigger size
-const sha1 = b => crypto.createHash('sha1').update(b).digest('hex');
+const HEAD = 4096;   // the first bytes kept to tell an append from a rewrite of the same or a bigger size
 const logs = new Map(), kept = new Map();   // key(file) -> its entry; k -> { sig, v }
 // one counter for every log: a version is never reused, so a log read anew never matches a sig made before
 let ver = 0;
-const blank = () => ({ size: 0, mtimeMs: 0, ino: null, offset: 0, head: null, headLen: 0, rows: [] });
+const blank = () => ({ size: 0, mtimeMs: 0, ino: null, offset: 0, head: null, rows: [] });
 
 async function readOn(e) {
   const st = await fs.promises.stat(e.file).catch(() => null);
@@ -21,17 +19,17 @@ async function readOn(e) {
   if (st.size === e.size && st.mtimeMs === e.mtimeMs && st.ino === e.ino) return;
   const fh = await fs.promises.open(e.file, 'r');
   try {
-    const head = async n => { const b = Buffer.alloc(n); const { bytesRead } = await fh.read(b, 0, n, 0); return sha1(b.subarray(0, bytesRead)); };
-    const anew = e.ino !== null && (st.ino !== e.ino || st.size < e.offset || (e.headLen > 0 && await head(e.headLen) !== e.head));
+    const head = async n => { const b = Buffer.alloc(n); const { bytesRead } = await fh.read(b, 0, n, 0); return b.subarray(0, bytesRead); };
+    const anew = e.ino !== null && (st.ino !== e.ino || st.size < e.offset || (e.head?.length > 0 && !(await head(e.head.length)).equals(e.head)));
     let rows = anew ? [] : e.rows, offset = anew ? 0 : e.offset;
     if (st.size > offset) {   // the complete lines appended; a torn last line waits for its newline
       const b = Buffer.alloc(st.size - offset); await fh.read(b, 0, b.length, offset);
       const nl = b.lastIndexOf(10);
-      if (nl >= 0) { let t = b.subarray(0, nl).toString('utf8'); if (!offset) t = t.replace(/^﻿/, '');
+      if (nl >= 0) { let t = b.subarray(0, nl).toString('utf8'); if (!offset) t = t.replace(/^\uFEFF/, '');
         rows = rows.concat(t.split('\n').flatMap(l => { try { return l.trim() ? [JSON.parse(l)] : []; } catch { return []; /* a bad line: no row, the lines after it read on */ } })); offset += nl + 1; }
     }
     const headLen = Math.min(HEAD, offset), changed = anew || rows !== e.rows;
-    Object.assign(e, { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, offset, rows, ...(anew || headLen > e.headLen ? { headLen, head: await head(headLen) } : {}), ...(changed ? { version: ++ver } : {}) });
+    Object.assign(e, { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino, offset, rows, ...(anew || headLen > (e.head?.length ?? 0) ? { head: await head(headLen) } : {}), ...(changed ? { version: ++ver } : {}) });
   } finally { await fh.close(); }
 }
 // one read of a log at a time: two at once would append the same [offset, size) twice
