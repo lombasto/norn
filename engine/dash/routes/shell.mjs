@@ -96,7 +96,7 @@ export default cx => {
   // strip-speed S1: the ledger config once per dashboard (machine is fixed in cx; ledgerConfig asks the OS for the host name, a slow
   // syscall on Windows, and the strip asked it three times an answer)
   let ledger0; const ledgerOf = () => (ledger0 === undefined ? (ledger0 = metaRootDir ? ledgerConfig(machine, { metaRoot: metaRootDir, machineFile }) : null) : ledger0);
-  const homeNamesOf = async () => { const cfg = ledgerOf(); if (!cfg) return {}; try { return JSON.parse(await readA(path.join(cfg.dir, 'home-names.json'), '{}')) || {}; } catch { return {}; } };
+  const homeNamesOf = async () => { const cfg = ledgerOf(); if (!cfg) return {}; try { return JSON.parse(await readA(path.join(cfg.dir, 'home-names.json'), '{}')) || {}; } catch { return {}; /* a torn or bad cache (sync rewrites it): no names, each home shows its id until the next fetch */ } };
   async function statusStrip(ps) {
     const m = policyOf(ps[0]), live = ps.flatMap(p => runsOf(st(p)).filter(r => r.state === 'running').map(r => ({ ...r, project: p.name })));
     const codexR = r => runHarness(r.data) === 'codex', agyR = r => runHarness(r.data) === 'agy', claudeR = r => !codexR(r) && !agyR(r) && (r.data.kind === 'worker' || r.data.kind === 'fake');
