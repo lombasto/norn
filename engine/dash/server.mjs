@@ -10,8 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { resultPath } from '../lib/result.mjs';
 import { spawn, execFile } from 'node:child_process';
-import { createFeeds, decodeCursor } from './feed.mjs';
-import { briefItems, namedDone } from './activity.mjs';
+import { decodeCursor } from './feed.mjs';
 import { createStreams } from './stream.mjs';
 import { createStore, digestOf, memo } from '../lib/livestate.mjs';
 import { createChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../lib/chat.mjs';
@@ -28,13 +27,12 @@ import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, PO
 import { reachOf, statusOf, serveOf } from '../lib/reach.mjs';
 import { possibleAnswers } from '../lib/qreconcile.mjs';
 import { messagesOf, seenOf, rulingOf, unanswered, pickOf, closingOf } from '../lib/qthread.mjs';
-import { ADAPTERS, harnessOf } from '../lib/harness/index.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
-import { hbPath, hbLate, stopRunAsync, parseIntent, intentWords, requeueRunAsync, queueOf, sweptCpu, loadPath, STALE_MS, noteCpuA, cpuLogFile, mergeWorkers } from '../lib/runs.mjs';
+import { hbPath, hbLate, stopRunAsync, intentWords, requeueRunAsync, sweptCpu, loadPath, STALE_MS, mergeWorkers } from '../lib/runs.mjs';
 import { isLandingStage } from '../lib/usageguard.mjs';
 import { SHARE_KEY, RESERVE, CEILING, shareOf } from '../lib/share.mjs';
-import { runSpeedA, isWorker, speedWords } from '../lib/speed.mjs';
-import { subListA, subOneA, subWorkA, subRows, teamSpeedA } from '../lib/subagents.mjs';
+import { runSpeedA, isWorker } from '../lib/speed.mjs';
+import { subWorkA } from '../lib/subagents.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../lib/deliverables.mjs';
 import { prFile, fixFacts, fixFiles } from '../lib/prcache.mjs';
 import { laneRows, sortLanes } from '../lib/lanes.mjs';
@@ -44,19 +42,13 @@ import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../lib/purpose
 import { laneIndex } from '../lib/laneindex.mjs';
 import { lanePolicy } from '../lib/lifecycle.mjs';
 import { overlapFile, overlapOn, githubRepo } from '../lib/overlap.mjs';
-import { agentsTree, primeAgents, runTalked, tailA, RUN_WINDOWS, RUN_PARTS, windowMs, stopOf, endedAt } from '../lib/agents.mjs';
-import { runClosure, actedOn } from '../lib/closure.mjs';
+import { primeAgents, runTalked, tailA } from '../lib/agents.mjs';
 import { runProgress, workInit, onWork, mergeWork, sessionsOf } from '../lib/progress.mjs';
-import { listProcsAsync } from '../lib/strays.mjs';
-import { agentSessions } from '../lib/agentprocs.mjs';
 import { testOwner } from '../lib/derelict.mjs';
 import { fileHistory, fileCommit, fileBlame, sourceFile } from '../lib/gitfile.mjs';
 import { loadMail } from '../lib/mail.mjs';
-import { findTranscriptA } from '../lib/harness/claude.mjs';
-import os from 'node:os';
-import { branchesFile, branchesView, prUrl, spawnRefresh, BRANCH_STATES } from '../lib/branches.mjs';
-import { ctxView } from '../lib/ctxlimit.mjs';
-import { quietFlag, tickLockRule } from '../lib/tick.mjs';
+import { branchesFile, prUrl, spawnRefresh, BRANCH_STATES } from '../lib/branches.mjs';
+import { quietFlag } from '../lib/tick.mjs';
 import { homeDir, realPath } from '../lib/config.mjs';
 import { executorExtra, capsOfRun, runHarness } from '../lib/executors.mjs';
 import { loadCatalogue, loadCatalogueA, coordinatorModels, isCoordinatorModel, LIVE_HARNESSES, listOf, listWords, availability, fallbackKey, listTime, ranOn, ranDiffers } from '../lib/models.mjs';
@@ -72,7 +64,7 @@ import { proposalOf, addRuleAsync, adoptDecideAsync, adoptApplyAsync, adoptClose
 import { lanePaths } from '../lib/lanenew.mjs';
 import { loadMachine, loadProject, ConfigError } from '../lib/config.mjs';
 const FIRST_LANE = 'first';   // META-OOTB F-1: the lane the first-task box opens
-import { dwarfOf, doerOf, lanePinsAsync } from '../lib/crew.mjs';
+import { dwarfOf, doerOf } from '../lib/crew.mjs';
 import { readHoldAsync, holdItem, noticeMin } from '../lib/holds.mjs';
 import { handEdits, takeBack, keepEdit, handEditDiff } from '../lib/handedits.mjs';
 import { notify as sendNotice, batchHours, ntfyServer, defaultTransport as notifyTransport } from '../lib/notify.mjs';
@@ -113,11 +105,9 @@ import { projectHome, subdirOf, inDir } from '../lib/monorepo.mjs';
 import { guardChips } from '../lib/guard.mjs';
 import { usageWeek } from '../lib/usageweek.mjs';
 import { usageReading, readingFile } from '../lib/status.mjs';
-import { runCounts, countsLine } from '../lib/runcount.mjs';
 import { classCost } from '../lib/classcost.mjs';
 import { advise, decidedKeys, writeAdviceCache, loadAdviceDataAsync } from '../lib/advice.mjs';
 import { replayReportFile } from '../lib/eval/report.mjs';
-import { GUARD_WORDS } from '../lib/checkinguards.mjs';
 import { guardRows, guardView, openRefusals } from '../lib/guardview.mjs';
 import { crossingsAsync, placeFiles, placeText, storedFindings } from '../lib/advisory.mjs';
 import { slopHist } from '../lib/slophist.mjs';
@@ -125,9 +115,9 @@ import { slopHolds, unwaived, slopFiles, slopDir, meterSeries, waiverCmd, voiceF
 import { meterDelta, loadMeter } from '../lib/slop/meter.mjs';
 import { effectiveRules, explainOf, primeRules } from '../lib/slop/check.mjs';
 import { lintersFiles } from '../lib/slop/linters.mjs';
-import { refusals, withRefusals, REFUSAL_DAYS, refusalsFile, HOOK_RULES, hookRules } from '../lib/scope.mjs';
+import { refusals, REFUSAL_DAYS, refusalsFile, HOOK_RULES, hookRules } from '../lib/scope.mjs';
 import { recordWeights } from '../lib/recordweight.mjs';
-import { pickHalf, nearEndMin, pauseState } from '../lib/pause.mjs';
+import { pauseState } from '../lib/pause.mjs';
 import { PAUSE_MODES, parsePause, stopsCheckins, holdsStarts } from '../lib/pausemode.mjs';
 import { nornVersion, diskSha, sameSha } from '../lib/version.mjs';
 import { setupOf as ctxSetupOf, keepUsed, setupDecision, setupLines, withLaunch, SETUP_Q } from '../lib/ctxsetup.mjs';
@@ -150,18 +140,23 @@ const typeOf = f => TYPES[f.split('.').pop()];
 const ROUTES = await loadFolder(new URL('./routes/', import.meta.url));
 /** list: [{ name, file, mod }]; cx: the core's services -> { mods (each module's built table + its file), routeOf(method, route) ->
  *  { run, rest } | null }. A module is built once, on its first cx.use or here; a `path/*` key takes the rest of the path. A key in two
- *  modules, a use of a name no module has, or a ring of uses while building stops the start, naming the files. */
-function routeModules(list, cx) {
+ *  modules, a use of a name no module has, or a ring of uses while building stops the start, naming the files. W9D2: rest = the pages
+ *  not moved yet (REST): cx.use answers a name with no module from it; a page with both stops the start (one home each); a stop
+ *  closes the modules already built (their timers). */
+function routeModules(list, cx, rest) {
   const by = new Map(list.map(m => [m.name, m])), built = new Map(), table = new Map();
-  cx.use = name => { const m = by.get(name); if (!m) throw new Error(`cx.use('${name}'): no route module ${name}.mjs`);
+  for (const n of Object.keys(rest)) if (by.has(n)) throw new Error(`createDashboard: ${n} has a route module (${by.get(n).file}) and a REST entry in server.mjs`);
+  cx.use = name => { const m = by.get(name); if (!m) { if (rest[name]) return rest[name](); throw new Error(`cx.use('${name}'): no route module ${name}.mjs and no REST entry`); }
     if (!built.has(name)) { built.set(name, null); built.set(name, { ...m.mod.default(cx), file: m.file }); }
     const b = built.get(name); if (!b) throw new Error(`cx.use('${name}'): a ring of uses while building ${m.file}`); return b.share ?? {}; };
-  const mods = list.map(m => (cx.use(m.name), built.get(m.name)));
-  for (const m of mods) for (const [k, run] of Object.entries(m.routes ?? {})) { if (table.has(k)) throw new Error(`createDashboard: the route ${k} is in ${table.get(k).file} and in ${m.file}`); table.set(k, { run, file: m.file }); }
-  const routeOf = (method, route) => { const k = `${method} ${route}`, x = table.get(k); if (x) return { run: x.run, rest: '' };
-    for (const [w, y] of table) if (w.endsWith('/*') && k.startsWith(w.slice(0, -1))) return { run: y.run, rest: k.slice(w.length - 1) };
-    return null; };
-  return { mods, routeOf };
+  try {
+    const mods = list.map(m => (cx.use(m.name), built.get(m.name)));
+    for (const m of mods) for (const [k, run] of Object.entries(m.routes ?? {})) { if (table.has(k)) throw new Error(`createDashboard: the route ${k} is in ${table.get(k).file} and in ${m.file}`); table.set(k, { run, file: m.file }); }
+    const routeOf = (method, route) => { const k = `${method} ${route}`, x = table.get(k); if (x) return { run: x.run, rest: '' };
+      for (const [w, y] of table) if (w.endsWith('/*') && k.startsWith(w.slice(0, -1))) return { run: y.run, rest: k.slice(w.length - 1) };
+      return null; };
+    return { mods, routeOf };
+  } catch (e) { for (const b of built.values()) b?.close?.(); throw e; }
 }
 export const TABS = ['controller', 'lanes', 'runs', 'inbox', 'spend', 'slop', 'tests', 'code', 'context', 'records', 'ledger', 'docs', 'roadmap', 'settings'];
 const hash = s => createHash('sha256').update(s).digest('hex');
@@ -320,11 +315,11 @@ export function createDashboard(o) {
   // (result.mjs readResult's rule); talked = its session's first model event (agents.mjs runTalked, the tree's tail cache)
   const wroteHandoff = p => id => { const j = readJsonS(resultPath(p.state, id)), r = st(p).items[id];
     return !!r && j?.run === id && j.outcome === 'handoff' && Date.parse(j.at) >= Date.parse(r.created) - 2000; };
-  const hoHooks = p => ({ wrote: wroteHandoff(p), talked: id => runTalked(txRun(st(p).items[id]), { projectsDir, codexDir, cache }) });
+  const hoHooks = p => ({ wrote: wroteHandoff(p), talked: id => runTalked(cx.use('runs').txRun(st(p).items[id]), { projectsDir, codexDir, cache }) });
   const hoOf = (p, r) => handoffOf(r, st(p).items, hoHooks(p));
   // the same outside a request (the feed head polls on a timer): the fold, then the chain's result files and session tails on fs.promises
   async function hoOfA(p, r) {
-    const s = await stAsync(p), chain = [r];
+    const s = await stAsync(p), chain = [r], { txFind, txRun } = cx.use('runs');
     for (let x = r; x?.resume?.next && s.items[x.resume.next] && !chain.includes(s.items[x.resume.next]);) chain.push(x = s.items[x.resume.next]);
     await Promise.all([prime({ files: chain.map(x => resultPath(p.state, x.id)) }), txFind(chain).then(() => primeAgents(chain.map(txRun), { projectsDir, codexDir, cache }))]);
     return hoOf(p, r);
@@ -356,9 +351,13 @@ export function createDashboard(o) {
   // W9D1 (PLAN-W9 3.4): the route modules, built before any timer starts, so one that stops the start leaves nothing running. cx is what
   // the core hands each: a service declared further down is reached through a call (built now, it would be read before its line), the
   // project list through a getter (reloadProjects replaces it: a copy goes stale at Add a project)
-  const cx = { o, fail, hash, kid, track, pick, META_CLI, RECORD_FILES, get projects() { return projects; }, projectOf: d => projectOf(d),
+  const cx = { o, fail, hash, kid, track, pick, one, st, stAsync, runsOf, hbAge, viewsA, wroteHandoff, hoOfA, metaCli, readA, iso, line, projectsDir, codexDir, cache, metaRootDir, META_CLI, RECORD_FILES,
+    get projects() { return projects; }, projectOf: d => projectOf(d), stCached: p => stCached(p), policyOf: p => policyOf(p), cliFail: r => cliFail(r),
     asRefresher: fn => asRefresher(fn), rmSig: p => rmSig(p), gitSig: p => gitSig(p) };
-  const { mods, routeOf } = routeModules(o.routes ?? ROUTES, cx), hooks = (k, ...a) => mods.filter(m => m[k]).map(m => m[k](...a));
+  // the pages not moved yet (PLAN-W9 3.4, open decision 1): what a module takes of them, built at its cx.use (a name declared further
+  // down is in place by then); the stage that moves a page deletes its entry, D10 the table
+  const REST = { lanes: () => ({ worldOf, rowsOf, withDriver, primeBriefs, progressOf, cardOf, stopSaid, plans }) };
+  const { mods, routeOf } = routeModules(o.routes ?? ROUTES, cx, REST), hooks = (k, ...a) => mods.filter(m => m[k]).map(m => m[k](...a));
   const stores = new Map();   // p.state -> { store, homes (the listing it follows), polled (ms) }
   const logsOf = (p, hs) => [...RECORD_FILES.map(f => path.join(p.state, f + '.jsonl')), crewFile(p.state), path.join(p.state, 'relay.jsonl'),
     ...hs.flatMap(h => [...[...RECORD_FILES, 'relay'].map(f => path.join(p.state, 'homes', h, f + '.jsonl')), ...RECORD_FILES.map(f => path.join(p.state, 'homes', h, 'copy', f + '.jsonl'))])];
@@ -412,7 +411,7 @@ export function createDashboard(o) {
       // each running run's notes and brief (the progress fact), relative to the state dir
       const told = live.flatMap(r => [r.data.notes, r.data.brief]).filter(Boolean).map(f => path.resolve(p.state, f));
       return Promise.all([prime({ files: [...auditFiles(p, x.items), ...live.map(r => resultPath(p.state, r.id)), ...told], stats: [...live.map(r => hbPath(p.state, r.id)), ...told] }),
-        txFind(live.filter(r => r.data.resume_of)).then(() => primeAgents(live.filter(r => r.data.resume_of).map(txRun), { projectsDir, codexDir, cache }))]); }),
+        cx.use('runs').txFind(live.filter(r => r.data.resume_of)).then(() => primeAgents(live.filter(r => r.data.resume_of).map(cx.use('runs').txRun), { projectsDir, codexDir, cache }))]); }),
     readA(p.file), readA(readingFile(path.dirname(path.resolve(p.state)))),   // the account's usage reading (usage-onereading S1)
     readdirA(path.join(p.state, 'homes')),
     prime({ files: [authFile(p.state), vendorCacheFile(p.state), overlapFile(p.state), ...fixFiles(p.state), path.join(p.state, AUTO_FILE), loadPath(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), ...pausedFiles(p), path.join(p.state, 'home.json'), path.join(p.state, 'tick.lock'), ...(p.policy_targets || [])],
@@ -608,7 +607,7 @@ export function createDashboard(o) {
     let beat = null, doing = null, due = null, why = null, last = null;
     if (live) {
       beat = await fs.promises.stat(hbPath(p.state, live.id)).then(x => new Date(x.mtimeMs).toISOString(), () => null);
-      try { const f = await transcriptOf(live), w = f ? (await tailA(f, pview(f), workInit, onWork))?.c : null, o = w ? Object.values(w.open).at(-1) : null;
+      try { const f = await cx.use('runs').transcriptOf(live), w = f ? (await tailA(f, pview(f), workInit, onWork))?.c : null, o = w ? Object.values(w.open).at(-1) : null;
         doing = o ? `running ${o.name}` : w?.last ? 'thinking' : null; } catch { doing = null; }
     } else {
       const g = await readA(gateFile(p.state), '').then(x => { try { return JSON.parse(x); } catch { return null; } }), pz = pauseOfP(p);
@@ -776,7 +775,7 @@ export function createDashboard(o) {
   // first in this snapshot's listing (the order of a directory listing means nothing).
   const spends = new Map();   // key -> { val, at (0: the first computation runs), folds, want, fn, first }
   const foldsNow = () => projects.map(p => stCached(p));
-  async function txSeed() { if (!projectsDir) return; const live = projects.flatMap(p => runsOf(stCached(p)).filter(r => r.state === 'running')); await txFind(live);
+  async function txSeed() { if (!projectsDir) return; const { txFind, txs } = cx.use('runs'), live = projects.flatMap(p => runsOf(stCached(p)).filter(r => r.state === 'running')); await txFind(live);
     const first = new Set(live.map(r => txs.get(r.data?.session_id)?.file).filter(Boolean).map(f => path.basename(path.dirname(f)))), ds = await readdirA(projectsDir);
     snap.getStore()?.dirs.set(snapKey(projectsDir), [...ds.filter(d => first.has(d.name)), ...ds.filter(d => !first.has(d.name))]); }
   async function spendStep(c) { try { await txSeed(); c.val = c.fn(); c.folds = foldsNow(); } finally { c.at = Date.now(); } }
@@ -814,51 +813,6 @@ export function createDashboard(o) {
         m.by.set(l.name, c = { driver: laneDriver(l.name, o), lane_type, output: laneOutput(lane_type.type, { deliverables: dv, notes: notesOf(p, l.name, o.ix), repo: p.root ? path.basename(p.root) : null }) }); }
       return { ...l, driver: c.driver, lane_type: c.lane_type, output: c.output }; });
   }
-  // RM-39: each run's progress against its brief, pace, why slow and alarms in words (progress.mjs). The files are read on
-  // fs.promises first (the brief, NOTES, every session's transcript - tailed into the shared cache under its own key), then the
-  // derivation runs on what was read. CPU = the os.cpus() deltas between two samples, null before the second. dash-speed S6: a timer
-  // samples every o.cpuMs (15 s) and appends to cpu.jsonl on fs.promises; a GET only reads cpuPct. Sampled inside the GET, the sample
-  // and its sync append + trim ran in every lanes / agents / home / overview answer once per 15 s. Not more often: os.cpus() costs
-  // real time on a loaded Windows box (a browser test saw 2 s of it in 23 s, unthrottled)
-  let cpuPrev = null, cpuPct = null;
-  const cpuSample = () => {
-    const t = os.cpus().reduce((s, c) => { const x = c.times; s.idle += x.idle; s.all += x.user + x.nice + x.sys + x.idle + x.irq; return s; }, { idle: 0, all: 0 });
-    if (cpuPrev && t.all > cpuPrev.all) { cpuPct = 100 * (1 - (t.idle - cpuPrev.idle) / (t.all - cpuPrev.all)); if (metaRootDir) track(noteCpuA(cpuPct, 'dash', { file: cpuLogFile(metaRootDir) })); }   // close() awaits it
-    cpuPrev = t;
-  };
-  cpuSample(); const cpuTimer = setInterval(cpuSample, o.cpuMs ?? 15000); cpuTimer.unref?.();
-  // a run that reads "stalled" may be in one long background test: its live child processes say so (progress.mjs testRunning). The
-  // listing costs seconds on Windows, so it is never awaited: a stalled run starts a refresh (at most every 30 s) and the next read
-  // of the dash uses it (null at first, like the CPU sample)
-  let procsAt = 0, procsNow = null, procsBusy = false;
-  // S13: a request only says it wants the listing (procsWant) and reads the last one; the refresher's tick takes it (sampleAgents)
-  let procsWant = 0;
-  const procsSample = () => { procsWant = Date.now(); return procsNow; };
-  // the header's worker pool (UI redesign item 1): the Claude Code / Codex CLI sessions on this machine, Norn's and the others
-  // (agentprocs.mjs), from a listing taken in the background at most once a minute (it also refreshes procsSample's); a request
-  // reads the last count (null until the first lands). Norn's pids: every project's live run heartbeats + this dashboard. A test
-  // never lists the machine's real processes (its fixture injects o.listProcs). S13: the listing is a process start (PowerShell on
-  // Windows), so the refresher takes it, never a request: /api/strip made 1-2 starts a minute through agentsSample
-  const listAgents = o.listProcs ?? (testOwner(o.env ?? process.env) ? null : listProcsAsync);
-  // header-agents S2: a sample that is not there says why (agentsWhy: the listing off in a test, not taken yet = null, the failed
-  // sample's error) - the live dashboard's count stayed null for good with no reason: hb/ holds the supervisor's `.sweep` stamp
-  // (no JSON), its parse threw inside the read's own handler and sank every sample. So: only the *.hb files, each parsed on its own.
-  let agentsAt = 0, agentsNow = null, agentsBusy = false, agentsWhy = listAgents ? null : 'process listing is off in a test';
-  const hbPids = async p => { const dir = path.join(p.state, 'hb'), names = (await fs.promises.readdir(dir).catch(() => [])).filter(n => n.endsWith('.hb'));
-    return (await Promise.all(names.map(n => fs.promises.readFile(path.join(dir, n), 'utf8').then(x => { const h = JSON.parse(x); return [h?.pid, h?.supervisor_pid]; }).catch(() => [])))).flat().filter(Number.isInteger); };
-  const agentsSample = () => agentsNow;
-  /** the refresher's step: the agents listing once a minute; between two, the plain listing a stalled run asked for, at most every 30 s */
-  function sampleAgents() {
-    if (listAgents && !agentsBusy && Date.now() - agentsAt >= 60000) {
-      agentsBusy = true;
-      Promise.all([listAgents(), Promise.all(projects.map(hbPids))]).then(([ps, pids]) => {
-        if (!ps.length) throw new Error('the process listing came back empty');   // listProcsAsync's answer to a failed listing: no counted zero
-        agentsNow = agentSessions(ps, { norn: new Set([process.pid, ...pids.flat()]) }); agentsWhy = null; procsNow = ps; procsAt = Date.now(); })
-        .catch(e => { agentsWhy = `the sample failed: ${e?.message ?? e}`; /* the pool keeps the last count; the next tick a minute on lists again */ }).finally(() => { agentsAt = Date.now(); agentsBusy = false; });
-    } else if (!procsBusy && procsWant > procsAt && Date.now() - procsAt >= 30000) { procsBusy = true; listProcsAsync().then(ps => { procsNow = ps; procsAt = Date.now(); procsBusy = false; }); }
-  }
-  /** the sample as headcount.mjs takes it: { sample, why, at (when it was last taken or last failed) } */
-  const agentsState = () => { const sample = agentsSample(); return { sample, why: agentsWhy, at: agentsAt ? new Date(agentsAt).toISOString() : null }; };
   // remote-header S1 (PLAN section 1): phone access's state. reach.mjs folds the sample; it is taken here, kept in memory and sent on
   // /api/strip as `reach` by agentsSample's rule: a strip request that finds it older than 60 s starts one in the background and answers
   // with the last, one at a time - no page open, no strip request, no tailscale call. A sample = `status --json` and `serve status --json`
@@ -880,29 +834,18 @@ export function createDashboard(o) {
   const reachStrip = () => { if (reachOn && !closing && !reachBusy && Date.now() - reachAt >= 60000) reachTake(); return reachNow && { state: reachNow.state, tone: reachNow.tone, words: reachNow.words, at: reachNow.at }; };
   const reachFresh = async () => { if (reachBusy || (reachOn && !closing && Date.now() - reachAt >= 5000)) await Promise.race([reachBusy ?? reachTake(), new Promise(r => setTimeout(r, 8000).unref())]); return reachNow; };
   const PKEY = '\u0000progress:', pview = f => ({ get: () => cache.get(PKEY + f), set: (_f, v) => cache.set(PKEY + f, v) });
-  // dash-speed S13: a session's transcript is found once. findTranscript stats <sid>.jsonl under every folder of the Claude projects dir
-  // (511 on home b), and the run tree, the speed line, the progress line and the spend each asked per run, per answer: most of
-  // /api/agents' time, a fifth of /api/lanes'. A found path is kept (a transcript never moves); a running run's miss is asked again at
-  // most every 5 s, an ended run's never. txRun hands a run to those readers with the path as data.transcript, the field they read first.
-  const txs = new Map();   // session id -> { file } | { at (the miss), final }
-  const txNeeds = r => r?.kind === 'run' && !!r.data?.session_id && !r.end?.transcript && !r.data.transcript && !['cli', 'agy', 'codex'].includes(runHarness(r.data));
-  const txFind = runs => Promise.all(runs.filter(txNeeds).map(async r => { const sid = r.data.session_id, c = txs.get(sid);
-    if (c && (c.file || c.final || Date.now() - c.at < 5000)) return;
-    const f = await findTranscriptA(projectsDir, sid); txs.set(sid, f ? { file: f } : { at: Date.now(), final: r.state !== 'running' }); }));
-  const txRun = r => { const f = txNeeds(r) ? txs.get(r.data.session_id)?.file : null; return f ? { ...r, data: { ...r.data, transcript: f } } : r; };
-  const transcriptOf = async r => r.end?.transcript || r.data?.transcript || (txNeeds(r) ? (await txFind([r]), txs.get(r.data.session_id)?.file ?? null) : null);
   /** run id -> its progress, for the worker runs among ids (a run with a brief and a lane); ctxOf(id) = its context now | null */
   async function progressOf(p, ids, ctxOf = () => null) {
     const items = st(p).items, rs = [...new Set(ids)].map(id => items[id]).filter(r => r?.kind === 'run' && r.data?.brief && r.data.lane && r.data.role !== 'helper');
     if (!rs.length) return new Map();
     const sess = new Map(rs.map(r => [r.id, sessionsOf(r, items)])), files = new Map();
     await Promise.all([prime({ files: rs.flatMap(r => [r.data.brief, r.data.notes].filter(Boolean)) }),
-      ...[...new Set([...sess.values()].flat())].map(async r => { const f = await transcriptOf(r); if (f) { files.set(r.id, f); await tailA(f, pview(f), workInit, onWork); } })]);
+      ...[...new Set([...sess.values()].flat())].map(async r => { const f = await cx.use('runs').transcriptOf(r); if (f) { files.set(r.id, f); await tailA(f, pview(f), workInit, onWork); } })]);
     // subfeed SUB1: a running run's subagents with the folds of their own transcripts - their moves and tests are the run's (runProgress subs)
     const subs = new Map(await Promise.all(rs.filter(r => r.state === 'running' && files.has(r.id)).map(async r => [r.id, await subWorkA(files.get(r.id), cache)])));
     let mails = [];
     try { mails = Object.values(loadMail(p.state)); } catch { mails = []; }
-    const gc = guardChips(p.state), cpu = cpuPct, out = new Map();
+    const gc = guardChips(p.state), cpu = cx.use('runs').cpuPct, out = new Map();
     for (const r of rs) {
       const work = mergeWork(sess.get(r.id).map(x => files.has(x.id) ? cache.get(PKEY + files.get(x.id)) : null));
       // notes_at: the notes speak for a running run only when written since it started (progress.mjs runProgress, lane-state S4a)
@@ -910,7 +853,7 @@ export function createDashboard(o) {
         mails: mails.filter(m => m.data?.to === `lane:${r.data.lane}`), guard: gc.get(r.id) || [] };
       let g = runProgress(r, o);
       if (g.pace.state === 'stalled') {   // the run's pid (its heartbeat) + the process sample: a background test is activity
-        const procs = procsSample(), pid = procs ? await fs.promises.readFile(hbPath(p.state, r.id), 'utf8').then(t => JSON.parse(t).pid, () => null) : null;
+        const procs = cx.use('runs').procsSample(), pid = procs ? await fs.promises.readFile(hbPath(p.state, r.id), 'utf8').then(t => JSON.parse(t).pid, () => null) : null;
         if (procs && Number.isInteger(pid)) g = runProgress(r, { ...o, procs, pid });
       }
       out.set(r.id, g);
@@ -950,35 +893,6 @@ export function createDashboard(o) {
     if (!apiOn(ps)) return rows;
     const by = new Map((await Promise.all(ps.map(async p => (await spendOf(p)).lanes.map(g => [`${p.name}|${g.lane}`, g])))).flat());
     return rows.map(l => { const g = by.get(`${l.project}|${l.name}`); return { ...l, usd: g ? { total: g.total, live: g.live, runs: g.runs } : { total: 0, live: 0, runs: 0 } }; });
-  }
-  async function agents(p, win, { homes = false, part = null, cl = null } = {}) {   // homes: + the other homes' runs (the Runs page; the map keeps its own); part: RUN_PARTS
-    const m = policyOf(p);
-    const gc = guardChips(p.state);   // META-GUARD R1: the open / ruled usage alarms of a run = chips on its node
-    const all = runsOf(st(p)); await txFind(all.filter(r => r.state === 'running' || (part !== 'live' && Date.now() - Date.parse(r.updated) <= (win || 7200000)))); const runs = all.map(txRun), byId = new Map(runs.map(r => [r.id, r]));
-    // META-CHECKIN-GUARDS R1: the moves a guard refused this run (its run `refuse` events) - a plain row each on the tab
-    const refused = id => (byId.get(id)?.history || []).filter(h => h.ev === 'refuse').map(h => ({ ts: h.ts, guard: h.data.guard, words: GUARD_WORDS[h.data.guard] ?? h.data.guard, why: h.data.why, lane: h.data.lane ?? null, stage: h.data.stage ?? null, answers: h.data.answers ?? null }));
-    await primeAgents(runs, { projectsDir, codexDir, cache, window: win, part });   // META-DASH-ASYNC R1: the tree's files on fs.promises first
-    const tree = agentsTree(runs, { projectsDir, codexDir, cache, window: win, part, policy: m.policy, wrote: wroteHandoff(p) });
-    // RM-39: a worker run's progress line + the lane overview card on its Lane cell (the lane's row data, this run's progress)
-    const pg = await progressOf(p, tree.map(n => n.id), id => tree.find(n => n.id === id)?.ctx ?? null), names = new Set(tree.map(n => n.lane).filter(Boolean));
-    await primeBriefs(p, [...names]);   // the lane card's driver reads the lanes' briefs: on fs.promises first
-    const rows = new Map(names.size ? withDriver(p, rowsOf(p, { all: true, pick: (_l, name) => names.has(name) })).map(l => [l.name, l]) : []);
-    // RM-46 S3: the other homes' runs from their read-only copies - running, queued, or ended inside the window; no feed, no actions
-    const now = Date.now(), away = (homes ? await copyItemsAsync(p.state, 'run') : []).filter(r => (r.state === 'running' || r.state === 'queued' ? part !== 'history' : part !== 'live' && (!win || now - Date.parse(r.updated) <= win)))
-      .map(r => ({ id: r.id, ...doerOf(r), kind: r.data.kind ?? 'worker', role: r.data.role ?? null, executor: r.data.executor ?? null, model: r.data.model ?? null, effort: r.data.effort ?? null,
-        lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.state === 'exited' ? r.history.findLast(h => h.ev === 'end')?.data?.outcome ?? null : null,
-        ...(stopSaid(r) ? { stop: stopSaid(r) } : {}), started: r.created, ended: r.state === 'running' || r.state === 'queued' ? null : r.updated, project: p.name, home: r.home, readonly: true, children: [] }));
-    // worker-speed: a worker run's tok/s and wall split (a live one: its last 10 min) - the same transcript tail, its own cache key;
-    // subfeed SUB1: its subagents' requests and tool time counted in (subagents.mjs teamSpeedA), so a delegating run is not 100 % idle
-    const sp = new Map(await Promise.all(tree.filter(n => isWorker(byId.get(n.id))).map(async n => [n.id, await teamSpeedA(byId.get(n.id), { projectsDir, cache, now })])));
-    const speedOf = id => { const s = sp.get(id), w = s?.last10 ?? s; return s?.requests ? { line: speedWords(w), rolling: !!s.last10, tok_s: w.tok_s, pct: w.pct } : null; };
-    // lane_acts: what can be done to the run's lane (lanestate.mjs `acts`; an archived lane has no row here and no act) - its
-    // finished run row offers Archive lane: an act, never advice
-    const cx = cl ?? await closureCtx(p), acts = new Map(lanesState(worldOf(p)).map(x => [x.lane, x.acts])), closureOf = n => { const r = byId.get(n.id), c = isWorker(r) ? runClosure(r, cx) : null;
-      return c ? { closure: c, ...(acts.get(r.data?.lane)?.length ? { lane_acts: acts.get(r.data.lane) } : {}) } : {}; };
-    return [...tree.map(n => { const rf = refused(n.id), g = pg.get(n.id), pz = pauseState(byId.get(n.id)), l = n.lane && n.kind !== 'checkin' ? rows.get(n.lane) : null, v = speedOf(n.id);
-      return { ...n, ...(stopSaid(byId.get(n.id)) ? { stop: stopSaid(byId.get(n.id)) } : {}), project: p.name, ...(gc.has(n.id) ? { guard: gc.get(n.id) } : {}), ...(rf.length ? { refused: rf } : {}), ...(g ? { progress: g } : {}), ...(pz ? { pause: pz } : {}), ...(v ? { speed: v } : {}),
-        ...(l ? { lane_card: cardOf({ ...l, stage: n.stage }, g) } : {}), ...closureOf(n) }; }), ...away];
   }
   // the Ledger tab (LEDGER-UX R1): `count` lines (default 100, max 2000) ending `offset` lines before the end ("show older" pages);
   // runs = the run ids the Runs page lists, so the tab links only those
@@ -1086,32 +1000,8 @@ export function createDashboard(o) {
   }
   // the Lanes page's Branches / Worktrees sub-views (branches.mjs): the cached git facts (<state>/branches.json, written by the tick's
   // detached `norn branches --refresh`) + the records as they are now (lanes, runs, live heartbeats, deliverables). No git in a poll.
-  // run-closure S4: the closure context (closure.mjs) of a project - the records, branches.json (one read), its branchesView rows, the
-  // deliverables, the live runs, the acted-on run ids. No git, no file read per row.
-  // dash-speed S1b: kept per project until an input changes - lanes, agents, home and overview each built it, and branchesView was most
-  // of their time. The key: the fold object by identity (a records change folds a NEW one), the branches.json text, the live ids, the
-  // deliverables, which lane worktrees exist (branchesView reads all five); at most a minute old (its ages are in days; `now` is fresh per ask)
-  const ctxMemo = new Map();
-  async function closureCtx(p) {
-    const text = await readA(branchesFile(p.state), 'null'), s = st(p), items = s.items, runs = runsOf(s).filter(r => r.state === 'running'), live = new Set(runs.filter(r => hbAge(p)(r.id) < STALE_MS).map(r => r.id)), dlvs = Object.values(loadDeliverables(p.state));
-    const wts = Object.values(items).filter(i => i.kind === 'lane' && i.state !== 'archived' && i.data?.worktree).map(i => i.data.worktree);
-    await prime({ stats: wts });
-    const key = [text, [...live].sort().join(' '), JSON.stringify(dlvs), wts.map(w => (existsS(w) ? 1 : 0)).join('')].join('\n'), m = ctxMemo.get(p.state);
-    if (m && m.s === s && m.key === key && Date.now() - m.cx.now < 60e3) return { ...m.cx, now: Date.now() };
-    let facts = null; try { facts = JSON.parse(text); } catch { facts = null; }
-    const view = branchesView({ facts, items, live, dlvs, project: p.name, exists: existsS });
-    const cx = { items, facts, view, rows: view.rows, dlvs, live, cited: actedOn(Object.values(items)), home: homeIdOf(p.state), now: Date.now() };   // home: another home's lane is never ready here
-    ctxMemo.set(p.state, { s, key, cx }); return cx;
-  }
-  // SPEC 2.3: the ended worker runs past the window whose work needs a look (dirty, lost, off main), from the records and branches.json only
-  // (no transcript): oldest first, at most LOOK_MAX; the last one listed carries look_more (the page's "n more": the client keeps only the tree)
-  const LOOK = ['dirty', 'lost', 'off-main'], LOOK_MAX = 50;
-  const lookRuns = (p, cx, seen) => runsOf(st(p)).filter(r => isWorker(r) && !seen.has(r.id)).map(r => [r, runClosure(r, cx)]).filter(([, c]) => c && LOOK.includes(c.state))
-    .map(([r, c]) => ({ id: r.id, ...doerOf(r), agent: r.data.agent ?? null, priority: r.data.priority ?? null, kind: r.data.kind ?? 'worker', executor: r.data.executor ?? null, model: r.end?.model ?? r.data.model ?? null,
-      effort: r.end?.effort ?? r.data.effort ?? null, lane: r.data.lane ?? null, stage: r.data.stage ?? null, state: r.state, outcome: r.end?.outcome ?? null, stop: stopSaid(r) ?? stopOf(r), started: r.created, ended: endedAt(r),
-      project: p.name, children: [], closure: c, look: true }));
   async function branchesOf(p) {
-    const { view: v } = await closureCtx(p);
+    const { view: v } = await cx.use('runs').closureCtx(p);
     return { ...v, project: p.name, rows: v.rows.map(r => ({ ...r, project: p.name, ...(r.acts.includes('pr') ? { pr_new: prUrl(v.github, v.main, r.name) } : {}) })) };
   }
   // DELIVERABLES-SPEC 3: `norn deliverables --json --all` in a child process (git never blocks a poll), per project, run by the
@@ -1225,7 +1115,7 @@ export function createDashboard(o) {
       home_names: await homeNamesOf(),
       model_aliases: (await catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
       headcount: await headcountOf(), reach: reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
-      usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: strip.checkin, strip, ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
+      usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: strip.checkin, strip, ...pauseView(ps), checkin_locked: ps.some(p => cx.use('runs').lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
       setup: ps.length === 1 ? setupOf(ps[0]) : null, slop: meterP ? meterView(meterP, { full: false }) : null, speed: (await speed.ready, speed.strip()), version: ver };
@@ -1259,12 +1149,12 @@ export function createDashboard(o) {
       return { name: p.name, runs: rs, beats, share: { reserve: sh.reserve, ceiling: Number.isInteger(budget[SHARE_KEY]?.[p.name]?.[CEILING]) ? sh.ceiling : null }, pause: pz ? parsePause(pz[1], pz[0]).mode : null, synced };
     }));
     return countHeads({ now: Date.now(), staleMs: STALE_MS, budget, projects: rows.sort((a, b) => a.name.localeCompare(b.name)), homes: [...away.values()].sort((a, b) => a.home.localeCompare(b.home)),
-      sync: cfg ? await js(path.join(cfg.dir, 'sync-fetch.json')) : null, sessions: agentsState(), me: self });
+      sync: cfg ? await js(path.join(cfg.dir, 'sync-fetch.json')) : null, sessions: cx.use('runs').agentsState(), me: self });
   }
   async function overview(ps) {
     const m = policyOf(ps[0]);
     const needs = [], tree = [];
-    for (const p of ps) { needs.push(...(await inbox(p)).filter(isNeed)); tree.push(...await agents(p)); }
+    for (const p of ps) { needs.push(...(await inbox(p)).filter(isNeed)); tree.push(...await cx.use('runs').agents(p)); }
     const live = tree.filter(n => n.state === 'running');
     const isCodex = n => runHarness(n) === 'codex', isAgy = n => runHarness(n) === 'agy', isClaude = n => !isCodex(n) && !isAgy(n) && (n.kind === 'worker' || n.kind === 'fake');
     const codex = live.filter(isCodex).length, agy = live.filter(isAgy).length;
@@ -1279,7 +1169,7 @@ export function createDashboard(o) {
     return { now: iso(), projects: ps.map(p => p.name), needs_you: needsYou(needs), needs,
       running: { ...claudePool(live.filter(isClaude).map(n => n.stage), m), codex: { n: codex, cap: m.max_codex ?? null }, agy: { n: agy, cap: m.max_agy ?? null }, lanes: running },
       burn: { usage: usage(ps[0], m, await spendDayOf(ps[0], m)), top: burners, executors: providerUsage(ps) },
-      strip: stripOf(ps, m), ...pauseView(ps), checkin_locked: ps.some(p => lockFresh(p)),
+      strip: stripOf(ps, m), ...pauseView(ps), checkin_locked: ps.some(p => cx.use('runs').lockFresh(p)),
       // META-OOTB F-1: a project with no records yet gets the first-task box (+ the caps in force; null = unset = no limit)
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
@@ -1442,7 +1332,7 @@ export function createDashboard(o) {
   // project in one turn: 160-300 ms of stall right after a start (dash-speedwatch's 90 ms case read it as a loop breach)
   const turn = () => new Promise(r => setImmediate(r));
   async function refresh() {
-    sampleAgents();
+    cx.use('runs').sampleAgents();
     await refreshSpend(); if (closing) return;
     for (const p of [...projects]) for (const step of [() => refreshDlv(p), () => repoRead(p), ...mods.filter(m => m.refresh).map(m => () => m.refresh(p)),
       async () => { const c = plans.get(p.name); if (!c || c.busy) return; const basis = await rmSig(p) + '#' + await gitSig(p); if (!c.at || (c.basis !== basis && Date.now() - c.at > (o.planTtlMs ?? 30000))) refreshPlan(p, c, basis); },
@@ -1653,7 +1543,7 @@ export function createDashboard(o) {
   async function testsRuntime(p) {
     const now = Date.now(), since = now - RUNTIME_DAYS * 86400e3, ended = r => (r.state === 'running' ? null : r.end?.at ?? r.updated);
     const ws = runsOf(await stAsync(p)).filter(r => isWorker(r) && (r.state === 'running' || Date.parse(ended(r)) >= since));
-    await txFind(ws);
+    const { txFind, txRun } = cx.use('runs'); await txFind(ws);
     const runs = await Promise.all(ws.map(async r => { const s = await runSpeedA(txRun(r), { projectsDir, cache, now }).catch(() => null);
       return { id: r.id, lane: r.data.lane ?? null, state: r.state, started: r.created, ended: ended(r), speed: s ? { wall_ms: s.wall_ms, test_ms: s.test_ms } : null }; }));
     return runtimePart({ runs, cache: cacheLog(cacheDirOf(p.state), { since }), policy: policyOf(p).policy, now });
@@ -1689,78 +1579,6 @@ export function createDashboard(o) {
     const batch = fixBatch(policyOf(p).policy);   // one run takes at most batch findings; the sheet counts the runs
     return { executor: e.executor ?? null, model: e.model ?? null, effort: e.effort ?? null, median_cache_read: med, runs: c?.measured ?? 0, run, batch, line: `One fixer run ${run}` };
   }
-  // a running tick: tick.mjs's lock rule (a dead holder's lock is free at once, else the age rule)
-  const lockFreshA = p => { const f = path.join(p.state, 'tick.lock'); return Promise.all([fs.promises.stat(f), fs.promises.readFile(f, 'utf8')]).then(([s, t]) => 'held' in tickLockRule(t, s.mtimeMs), () => false); };
-  function lockFresh(p) { const f = path.join(p.state, 'tick.lock'), x = statS(f), t = x && readText(f); return t != null && 'held' in tickLockRule(t, x.mtimeMs); }
-
-  // ---------- live feed: SSE per run through the run's harness adapter feed() ----------
-  const FEED_MAX = 4, feeds = createFeeds({ pollMs: o.feedPollMs ?? 2000, lingerMs: o.feedLingerMs ?? 10000, max: FEED_MAX });
-  const commits = new Map();   // worktree -> git log -1 (read-only, cached 30 s, async: never blocks a poll)
-  // CI-47312402564: asked by the feed head on the hub's timer, outside a request, so the child is a `kid`. `git -C <wt>` runs IN the
-  // worktree, and Windows removes no folder a live process runs in: left alive past close(), it failed the rmSync of a tree that holds
-  // the worktree (EPERM). close() kills and awaits it; once closing none starts.
-  function lastCommit(wt) {
-    if (!wt) return null;
-    let c = commits.get(wt);
-    if (!c) { c = { at: 0, val: null, busy: false }; commits.set(wt, c); }
-    if (!c.busy && Date.now() - c.at > 30000) {
-      c.busy = true;
-      kid('git', ['-C', wt, 'log', '-1', '--format=%h%x1f%s%x1f%cI'], { timeout: 5000 }).then(out => String(out).trim().split('\x1f'), () => []).then(([sha, subject, at]) => {
-        c.busy = false; c.at = Date.now();
-        c.val = sha ? { sha, subject: subject ?? '', at: at ?? null } : null;
-      });
-    }
-    return c.val ? { ...c.val, age_min: Math.max(0, Math.round((Date.now() - Date.parse(c.val.at)) / 60000)) } : null;
-  }
-  // the run's own result (gap #3: `norn done`, <state>/results/RUN-n/result.json) - its outcome chip (DONE / STOPPED / HANDOFF) once
-  // the worker wrote it; never a NOTES line (a lane's notes outlive its runs and are a log, not a control channel)
-  async function resultMarker(state, run) {   // META-DASH-ASYNC R1: fs.promises (the head is built every feed poll)
-    try {
-      const j = JSON.parse(await fs.promises.readFile(resultPath(state, run), 'utf8'));
-      return j?.run === run && ['done', 'stopped', 'handoff'].includes(j.outcome) ? j.outcome.toUpperCase() : null;
-    } catch { return null; }
-  }
-  // META-DASH-ASYNC R1 (DEC-338): a feed poll runs on a timer, outside any request - each source call reads on fs.promises in a
-  // snapshot of its own (the fold via stAsync; the settings files for the head's policy lines)
-  // subfeed SUB1: sub = a subagent of the run (subagents.mjs subOneA's row): the SAME adapter feed, handed the run with the subagent's
-  // transcript as its own - one feed implementation; its feed ends with the subagent (or its run). Each head lists the run's subagents
-  function feedSource(p, id, adapter, sub = null) {
-    const env = { projectsDir, codexDir, memo: new Map() }, run = async () => (await stAsync(p)).items[id];
-    const now = sub ? async () => { const r = await run(); return { ...r, data: { ...r.data, transcript: sub.file }, end: { ...r.end, transcript: null } }; } : run;
-    const subsOf = async r => { const f = runHarness(r.data || {}) === 'claude' ? await transcriptOf(r) : null; return f ? subRows(await subListA(f), r.state === 'running') : []; };
-    const inSnap = fn => snap.run(newSnap(), fn);
-    const policy = () => policyOf(p).policy;   // read per head: the run role's context lines follow a save
-    return {
-      // META-DOD 2: + the run's scope refusals; RM-36: full = a drawer's first poll reads the whole run (the activity view: every file it touched)
-      poll: (cur, full) => inSnap(async () => { const r = adapter.feed(await now(), cur, full ? { ...env, backlog: Infinity } : env); return sub ? r : withRefusals(r, p.state, id, cur); }),   // the scope refusals are the run's: its main feed's
-      ended: () => inSnap(async () => { const r = await run(); return r?.state !== 'running' || (!!sub && (await subsOf(r)).find(x => x.id === sub.id)?.state !== 'running'); }),
-      head: ({ ctx, peak, window }) => inSnap(async () => {
-        const [r] = await Promise.all([run(), readA(p.file), o.budgetFile ? readA(o.budgetFile, '{}') : null]);
-        const d = r.data || {}, end = r.end || {}, t1 = r.state === 'running' ? Date.now() : Date.parse(r.updated), marker = await resultMarker(p.state, r.id);
-        return { run: r.id, ...doerOf(r), project: p.name, lane: d.lane ?? null, kind: d.kind ?? null, role: d.role ?? null, executor: d.executor ?? null,
-          model: end.model ?? d.model ?? null, effort: end.effort ?? d.effort ?? null, state: r.state, outcome: end.outcome ?? null, started: r.created,
-          elapsed_min: Math.max(0, Math.round((t1 - Date.parse(r.created)) / 60000)), budget_min: d.budget_min ?? null, ctx, ctx_peak: peak ?? null,
-          ...(d.kind === 'interactive' ? { ctx_limit: null, ctx_hard: null } : (({ ctx_limit, ctx_hard, ctx_role }) => ({ ctx_limit, ctx_hard, ctx_role }))(ctxView(d, policy()))), ctx_window: window ?? null, commit: lastCommit(d.worktree), marker, handoff: await hoOfA(p, r), worktree: d.worktree ?? null, ...(await briefPlanOf(d)), sub: sub?.id ?? null, subagents: await subsOf(r) };
-      }),
-    };
-  }
-  // RM-36: the activity view's plan without a todo list - the brief's numbered items, and the ones the run's NOTES name as done
-  async function briefPlanOf(d) {
-    const [brief, notes] = await Promise.all([d.brief ? readA(d.brief) : '', d.notes ? readA(d.notes) : '']), items = briefItems(brief);
-    return { brief_items: items, notes_done: items.length ? namedDone(items, notes, { doneWord: true }) : [] };
-  }
-  async function openFeed(req, res, url) {
-    const p = one(url), id = url.searchParams.get('run') ?? '', r = stCached(p).items[id];
-    if (!r || r.kind !== 'run') throw fail(404, 'No such run');
-    const fam = harnessOf(r.data.executor, (p.executors || {})[r.data.executor]), adapter = fam ? ADAPTERS[fam] : null;
-    if (!adapter?.feed) throw fail(404, `No live feed for executor ${r.data.executor}`);
-    // &sub=<id>: one of the run's subagents (Claude Code: its own transcript under the session's subagents folder), by the folder's listing
-    const subId = url.searchParams.get('sub'), main = subId && fam === 'claude' ? await transcriptOf(r) : null, sub = main ? await subOneA(main, subId) : null;
-    if (subId && !sub) throw fail(404, `No subagent ${subId} of ${id}`);
-    const from = decodeCursor(req.headers['last-event-id'] ?? url.searchParams.get('from') ?? '');
-    if (!(await feeds.join(sub ? `${p.name}/${id}/${sub.id}` : `${p.name}/${id}`, () => feedSource(p, id, adapter, sub), res, from, { full: url.searchParams.get('full') === '1' }))) throw fail(429, `Too many live feeds: close one first (max ${FEED_MAX})`);
-  }
-
   // ---------- state stream: record appends + flags pushed to the page, so it never polls ----------
   const STREAM_MAX = 16, streams = createStreams({ pollMs: o.streamPollMs ?? 1000, pulseMs: o.streamPulseMs ?? 15000, deriveMs: o.deliverablesTtlMs ?? 60000, lingerMs: o.streamLingerMs ?? 10000, max: STREAM_MAX, boot });
   // META-DASH-ASYNC R1: the hub polls on its own timers, which inherit the opening request's snapshot (AsyncLocalStorage) - each call
@@ -1769,7 +1587,7 @@ export function createDashboard(o) {
   // dash-speed S5: poll = the hub's 1 s poll drives the project's store (the store's own timer then skips it); size = the store's stat
   const streamSource = p => ({ project: p.name, hbDir: path.join(p.state, 'hb'), poll: async () => { const s = await pollStore(p); hooks('polled', p); return f => s.entry(f)?.size ?? 0; },
     files: Object.fromEntries(RECORD_FILES.map(f => [f, path.join(p.state, f + '.jsonl')])),
-    flags: () => fresh(async () => { const [a, b, quiet, tick_locked] = await Promise.all([...pausedFiles(p).map(existsA), existsA(quietFlag(p)), lockFreshA(p)]); return { paused: a || b, quiet, tick_locked }; }),
+    flags: () => fresh(async () => { const [a, b, quiet, tick_locked] = await Promise.all([...pausedFiles(p).map(existsA), existsA(quietFlag(p)), cx.use('runs').lockFreshA(p)]); return { paused: a || b, quiet, tick_locked }; }),
     // what the tabs show besides records: the ledger, the account usage reading (burn), live usage, the docs, the branch scan (a landed Scan now /
     // tick refresh repaints the Branches view), and the async caches (git-derived deliverables, account usage) - one stat per file +
     // two timestamps per poll; kick() keeps the caches fresh while watched
@@ -1865,7 +1683,7 @@ export function createDashboard(o) {
       effort: pick?.effort ?? de, pick, defaults: { model: dm, effort: de }, choices: live?.choices ?? null, commands: chatCommands(lines), norn_commands: NORN_COMMANDS, raw_shell: live?.rawShell ?? 'off',
       ctx: usageLine?.ctx ?? null, handoff_k: cc.handoff_k ?? null, no_new_step_k: cc.no_new_step_k ?? null,
       cost: chatCost(lines, { since: day.getTime(), perPct: m.usd_per_pct || null }) };
-    const nodes = new Map((await agents(p)).map(n => [n.id, n])), today = new Date().toDateString(), byNew = (a, b) => String(b.created).localeCompare(String(a.created));
+    const nodes = new Map((await cx.use('runs').agents(p)).map(n => [n.id, n])), today = new Date().toDateString(), byNew = (a, b) => String(b.created).localeCompare(String(a.created));
     // + a run that just ended HANDOFF and waits for its resume verdict (handoffOf step 'ending'): the lane is not idle, it hands off
     const now = runs.filter(r => (['running', 'queued', 'claimed'].includes(r.state) || (r.end?.outcome === 'handoff' && !r.resume && hoOf(p, r)?.step === 'ending')) && r.data.kind !== 'checkin' && r.data.role !== 'helper')
       .map(r => { const n = nodes.get(r.id) ?? {}; return { run: r.id, lane: r.data.lane ?? null, ...doerOf(r), state: r.state, ran_min: n.ran_min ?? null, ctx: n.ctx ?? null, handoff: n.handoff ?? hoOf(p, r) }; })
@@ -2178,7 +1996,7 @@ data: ${JSON.stringify(l)}
   // INBOX-REPLIES: start the check-in that replies in a Q's thread now; a running one (or a pause) leaves it to the next tick
   async function replyNow(p) {
     if (pausedFiles(p).some(existsS)) return 'paused';
-    if (lockFresh(p) || checkinStarting) return 'next';
+    if (cx.use('runs').lockFresh(p) || checkinStarting) return 'next';
     checkinStarting = true;
     try { await platform.tick(p); return 'started'; } catch { return 'next'; } finally { const t = setTimeout(() => { checkinStarting = false; }, 5000); t.unref(); }
   }
@@ -2269,37 +2087,6 @@ data: ${JSON.stringify(l)}
         const r = await takeBack(p.state, data.file), v = await viewsA(p);
         return { ok: true, ...r, regenerated: v.written.some(f => path.resolve(f) === path.resolve(r.file)) };
       } catch (e) { if (e.code === 409) throw fail(409, e.message); throw e; }
-    }
-    if (route === '/api/pause') {
-      // every pause is `norn pause` / `norn resume` run as a child, so the dashboard and the CLI pause the same way. Exactly one of
-      // { mode, why? } | { runs: [run id], why? } (a safe pause of each) | { resume: run id | 'all' }
-      const runs = Array.isArray(data.runs) ? data.runs.map(String) : null, asks = ['mode', 'runs', 'resume'].filter(k => data[k] !== undefined);
-      if (asks.length !== 1) throw fail(400, 'give exactly one of mode | runs | resume');
-      if (runs && (!runs.length || !runs.every(r => RUN_ID_RE.test(r)))) throw fail(400, 'runs must be run ids');
-      if (data.resume !== undefined && !(data.resume === 'all' || RUN_ID_RE.test(String(data.resume)))) throw fail(400, 'resume must be a run id or all');
-      const args = data.mode !== undefined ? ['pause', '--mode', String(data.mode)] : runs ? ['pause', ...runs] : data.resume === 'all' ? ['resume', '--all'] : ['resume', String(data.resume)];
-      const r = await metaCli([...args, ...(data.why && data.resume === undefined ? ['--why', line(data.why)] : []), '--state', p.state, '--as', 'dashboard']);
-      if (r.code) throw cliFail(r);
-      return { ok: true, out: r.out.trim() };
-    }
-    // pause half only picks (reads): its confirm posts the runs to /api/pause { runs }
-    if (route === '/api/pause/half') return pickHalf(p.state, { nearEnd: nearEndMin(policyOf(p).policy) });
-    if (route === '/api/requeue') {   // MERGE-FIRST: the priority control of a queued run (Runs, Lanes) - re-queued at that priority, its after: kept
-      const r = st(p).items[String(data.run)];
-      if (!r || r.kind !== 'run' || r.state !== 'queued') throw fail(409, 'Run is not queued any more. Refresh.');
-      let out;
-      try { out = await requeueRunAsync({ state: p.state, run: r.id, by: 'dashboard', why: `priority ${data.priority} set on the dashboard`, priority: data.priority }); } catch (e) { throw fail(e.code === 3 ? 409 : 400, e.message); }
-      await viewsA(p);
-      if (plans.has(p.name)) plans.get(p.name).at = 0;   // the next Plan read asks again
-      return { ok: true, ...out };
-    }
-    if (route === '/api/stop') {
-      if (data.confirm !== true) throw fail(400, 'confirm must be true');
-      let intent; try { intent = parseIntent(String(data.intent ?? '')); } catch (e) { throw fail(400, e.message); }   // RM-a-134: a stop says what is meant by it
-      const r = st(p).items[String(data.run)];
-      if (!r || r.kind !== 'run' || r.state !== 'running') throw fail(409, 'Run is not running. Refresh.');
-      try { const ev = await stopRunAsync({ state: p.state, locksDir: o.locksDir ?? path.join(path.dirname(path.resolve(p.state)), 'locks'), run: r.id, by: 'dashboard', intent, ...(data.why ? { why: line(data.why) } : {}) }); return { ok: true, seq: ev.seq }; }
-      catch (e) { if (e instanceof RecordError) throw fail(409, e.message); throw e; }
     }
     if (route === '/api/settings') return saveSettings(p, data.changes, data.version, data.profile);
     if (route === '/api/guarantor') return switchGuarantor(p, data);   // doc-findings-view H4b: Docs > Guarantors' switch (H6: a proposal's Install / Discard)
@@ -2575,7 +2362,8 @@ data: ${JSON.stringify(l)}
           await primeFor(route === '/api/projects' || want === 'all' ? projects : projects.filter(x => x.name === want));
           tr.prime = performance.now() - t;
         }
-        const hit = routeOf('GET', route); if (hit) return send(200, await hit.run({ url, rest: hit.rest }));   // W9D1: a route module's GET
+        // W9D1: a route module's GET; one that answered itself (W9D2: the live feed's event stream on q.res) is not sent again
+        const hit = routeOf('GET', route); if (hit) { const v = await hit.run({ url, rest: hit.rest, req, res }); return res.headersSent ? undefined : send(200, v); }
         if (route === '/api/speed') { await speed.ready; return send(200, speed.view()); }   // every budget with its value, the open breaches
         if (route === '/api/test/block' && o.testBlockMs) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(Number(url.searchParams.get('ms')) || 0, o.testBlockMs)); return send(200, { ok: true }); }   // test only: a loop block
         if (route === '/api/timing') return send(200, { slow: timing.slow, stalls: timing.stalls, slow_ms: o.slowMs ?? 1000, stall_ms: o.stallMs ?? 250, file: timingFile(), file_lost: timing.lost, file_error: timing.error });
@@ -2614,20 +2402,6 @@ data: ${JSON.stringify(l)}
           const lanesOut = rows.map(l => by.get(`${l.project}|${l.name}`));
           return send(200, arch ? { lanes: lanesOut } : { lanes: lanesOut, backlog: backlogOf(ps), archived_n: ps.reduce((n, p) => n + Object.values(st(p).items).filter(i => i.kind === 'lane' && i.state === 'archived').length, 0) }); }
         if (route === '/api/lane') return send(200, await laneDetail(one(url), String(url.searchParams.get('lane') ?? '')));
-        if (route === '/api/agents') {   // ?window= 2h (default) | 12h | 24h | today: how long ended runs stay in the tree
-          // NORN-UI-RUNS: ?part=live (running runs + the queue: the Runs page's first paint) | history (the ended runs in the window) | none: all
-          const w = url.searchParams.get('window') ?? '2h'; if (!RUN_WINDOWS.includes(w)) throw fail(400, `window must be one of ${RUN_WINDOWS.join(', ')}`);
-          const part = url.searchParams.get('part'); if (part !== null && !RUN_PARTS.includes(part)) throw fail(400, `part must be one of ${RUN_PARTS.join(', ')}`);
-          const ps = pick(url, { all: true }), win = windowMs(w);
-          // OVERVIEW-TRUTH (6): the window's runs counted by the one rule (runcount.mjs): bookkeeping apart, hand-off chains as one piece
-          const inWin = ps.flatMap(p => runsOf(st(p)).filter(r => ['queued', 'claimed', 'running'].includes(r.state) || Date.now() - Date.parse(r.updated) <= win));
-          const rc = runCounts(inWin), counts = { ...rc, text: countsLine(rc), scope: `${ps.length > 1 ? 'all projects' : ps[0]?.name ?? 'this project'}, runs active or updated ${w === 'today' ? 'today' : `in the last ${w.replace('h', ' h')}`}` };
-          const cls = await Promise.all(ps.map(closureCtx)), win0 = (await Promise.all(ps.map((p, i) => agents(p, win, { homes: true, part, cl: cls[i] })))).flat();
-          const looks = part === 'live' ? [] : ps.flatMap((p, i) => lookRuns(p, cls[i], new Set(win0.filter(n => n.project === p.name).map(n => n.id)))).sort((a, b) => String(a.ended).localeCompare(String(b.ended)));
-          const listed = looks.slice(0, LOOK_MAX); if (looks.length > LOOK_MAX) listed[LOOK_MAX - 1] = { ...listed[LOOK_MAX - 1], look_more: looks.length - LOOK_MAX };
-          const tree = [...win0, ...listed];
-          return send(200, { window: w, at: iso(), ...(part ? { part } : {}), counts, tree, ...(part === 'history' ? {} : { queue: (await Promise.all(ps.map(async p => queueOf(runsOf(st(p)), await lanePinsAsync(p.state), fixFacts(p.state)).map(q => ({ ...q, agent: st(p).items[q.id]?.data.agent ?? null, priority: q.priority ?? null, project: p.name }))))).flat() }) });
-        }
         if (route === '/api/branches') {
           const vs = await Promise.all(pick(url, { all: true }).map(branchesOf)), counts = {};
           for (const v of vs) for (const [k, n] of Object.entries(v.counts)) counts[k] = (counts[k] || 0) + n;
@@ -2654,7 +2428,6 @@ data: ${JSON.stringify(l)}
         if (route === '/api/code') return send(200, await codeAt(one(url), url));   // dash-owner-1123 s.7: the Code page's summary or one part (codecli.mjs)
         if (route === '/api/ledger') return send(200, await ledgerPage(one(url), url));
         if (route === '/api/settings') { const p = one(url); await catalogueOf(p); const info = settingsInfo(p); return send(200, { ...info, sync: await syncInfo(p), capacity: await capacityOf(), routing_runs: await routingRuns(p, info), routing_peers: await routingPeers(p) }); }
-        if (route === '/api/feed') return await openFeed(req, res, url);
         if (route === '/api/stream') return await openStream(req, res, url);
         if (route === '/api/home') return send(200, await homeOf(one(url)));
         if (route === '/api/file') { const r = await fileOf(one(url), url); return send(200, r.data, r.type); }
@@ -2715,7 +2488,7 @@ data: ${JSON.stringify(l)}
       if (route === '/api/checkin') {
         const p = projectOf(data);
         if (stopsCheckins(pauseOfP(p))) throw fail(409, 'Check-ins are paused. Resume them first.');
-        if (lockFresh(p) || checkinStarting) throw fail(409, 'A check-in is already running or starting.');
+        if (cx.use('runs').lockFresh(p) || checkinStarting) throw fail(409, 'A check-in is already running or starting.');
         checkinStarting = true;
         try { return send(200, await platform.tick(p)); } finally { const t = setTimeout(() => { checkinStarting = false; }, 5000); t.unref(); }
       }
@@ -2741,7 +2514,7 @@ data: ${JSON.stringify(l)}
   const startSyncLoop = (m = machine) => { const cfg = machineFile ? ledgerConfig(m, { metaRoot: metaRootDir, machineFile }) : null;
     if (cfg?.remote) { syncL = loopOf(cfg, { cli: args => kid(process.execPath, [META_CLI, ...args], { env: cliEnv, timeout: 120000 }).then(out => ({ code: 0, out, err: '' }), e => ({ code: 1, out: '', err: e.message })) }); syncL.start(); } };
   startSyncLoop();
-  const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); clearInterval(cpuTimer); feeds.close(); streams.close();
+  const close = async () => { closing = true; const looped = syncL?.stop(); clearInterval(verT); clearInterval(storeTimer); clearInterval(refresher); clearInterval(parityTimer); hooks('close'); streams.close();
     while (inflight.size) await Promise.allSettled([...inflight]);   // a read that ends may start the next (a poll's roadmap rebuild): none past closing
     await Promise.all([...stores.values()].map(c => c.store.close())); await looped; await Promise.all([...kids].map(c => new Promise(r => { c.once('close', r); c.kill(); })));
     await speed.stop(); await timing.writes;
@@ -2749,5 +2522,5 @@ data: ${JSON.stringify(l)}
     await Promise.all([...chats.values()].map(c => c.close())); if (acct.worker) await acct.worker.terminate().catch(() => {});
     await Promise.all([...insWorkers].map(w => w.terminate()));
     return new Promise(r => { if (!server.listening) return r(); server.close(r); server.closeIdleConnections(); }); };
-  return { server, token, boot, feeds, streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => acct.running || accountRefresh() };
+  return { server, token, boot, feeds: cx.use('runs').feeds, streams, close, speed, parity, staleMs: STALE_MS, accountRefresh: () => acct.running || accountRefresh() };
 }
