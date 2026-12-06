@@ -64,7 +64,7 @@ test('math: >= <= != ~ x as symbols, values with units, $...$ monospace, money s
   assert.match(h, /<span class="pv">≈4\u00a0s<\/span>/);
   assert.match(h, /<span class="pv">3×<\/span> faster/);
   assert.match(h, /2 <span class="pop">×<\/span> 3/);
-  assert.match(h, /<code class="pmath">a_1 \+ b\^2<\/code>/);
+  assert.match(h, /<code class="pmath">a_1 \+ b<sup>2<\/sup><\/code>/, 'a power is a superscript inside $...$ too (readable-text S1 G1)');
   assert.match(h, /costs <span class="pv">\$3<\/span>/);
   assert.match(h, /<span class="pv">50%<\/span>/);
   assert.match(h, /<span class="pv prange">5–10\u00a0min<\/span>/);
@@ -108,6 +108,75 @@ test('long text clamps behind "more" only when asked; sanitize runs last; shortP
   assert.equal(shortPath('dash/ui.mjs'), 'dash/ui.mjs');
   const doc = renderProse('read `engine/prompts/CHECKIN.md`', { ...CTX, docs: { 'engine/prompts/CHECKIN.md': 'ins-7' } });
   assert.match(doc, /<button type="button" class="pp lnk" data-act="open-doc" data-doc="ins-7" data-project="solve-shack" title="engine\/prompts\/CHECKIN.md - open in Docs">…\/prompts\/CHECKIN.md<\/button>/);
+});
+
+// readable-text S1 (RM-b-30): the renderer's three faults (F1-F3) and the marks the records need (G1, G2, G4-G8, G11); every probe is
+// text from this home's records (state/norn/notes/readable-text/scripts/render.mjs part 1)
+const B = { project: 'norn', lanes: ['ci-fix', 'cache-warm', 'dash-speed'], homes: ['a', 'b'], repo: 'acme/norn' };
+test('S1 faults: a strict (in)equality stays as written, a pair leaves its comma outside, a rule id is no path', () => {
+  const f1 = renderProse('one strip request per render 2 !== 1, and a === b', B);
+  assert.doesNotMatch(f1, /≠=/);
+  assert.match(f1, /<span class="pv pcmp"><span class="pv">2<\/span><span class="pop pmono">!==<\/span><span class="pv">1<\/span><\/span>/, 'a number pair is one comparison, the operator as written');
+  assert.match(f1, /a <span class="pop pmono">===<\/span> b/);
+  const f2 = renderProse('K16 31->0, next 1,234 -> 12,379, server.mjs 1778 -> 1589', B);
+  assert.match(f2, /<span class="pv">31<\/span><span class="parr">→<\/span><span class="pv">0<\/span><\/span>, next/, 'the comma is outside the pair');
+  assert.match(f2, /<span class="pv">1,234<\/span><span class="parr">→<\/span><span class="pv">12,379<\/span>/, 'a thousands comma stays in the number');
+  const f3 = renderProse('1 BLOCK K10, rule K21.js.0 and K21.js', B);
+  assert.doesNotMatch(f3, /title="K21.js"[^>]*>K21.js<\/code><[^>]*>⧉<\/button><\/span>\.0/, 'K21.js.0 is no path chip');
+  assert.match(text(f3), /rule K21\.js\.0 and/);
+  assert.deepEqual(pathsIn('rule K21.js.0'), []);
+});
+
+test('S1 G1: a comparison is one value mark, a power a superscript, x_i untouched, the same inside $...$', () => {
+  const h = renderProse('loop_over 4 > 3 and loop_max 274>250; net >= 75; 719 s > 600 s; cost n^2 and 2^10 rows; x_i stays', B);
+  assert.match(h, /<span class="pv pcmp"><span class="pv">4<\/span><span class="pop">&gt;<\/span><span class="pv">3<\/span><\/span>/);
+  assert.match(h, /<span class="pv pcmp"><span class="pv">274<\/span><span class="pop">&gt;<\/span><span class="pv">250<\/span><\/span>/);
+  assert.match(h, /net <span class="pv">≥ 75<\/span>/);
+  assert.match(h, /<span class="pv pcmp"><span class="pv">719\u00a0s<\/span><span class="pop">&gt;<\/span><span class="pv">600\u00a0s<\/span><\/span>/);
+  assert.match(h, /cost <span class="ppow">n<sup>2<\/sup><\/span> and <span class="ppow">2<sup>10<\/sup><\/span> rows/);
+  assert.match(text(h), /x_i stays/);
+  assert.match(renderProse('loop stalled 27x >=1 s', B), /<span class="pv">27×<\/span> <span class="pv">≥1\u00a0s<\/span>/, 'a count of times is no side of a comparison (hand check)');
+  assert.match(renderProse('the bound is $t <= 2 n^2$ per pass', B), /<code class="pmath">t ≤ 2 n<sup>2<\/sup><\/code>/);
+  assert.match(renderProse('ms <= stallSeen, a != b', B), /ms <span class="pop">≤<\/span> stallSeen, a <span class="pop">≠<\/span> b/, 'an operator between words is typeset as before');
+});
+
+test('S1 G2: a path keeps its line inside the chip as data-line; pathsIn gives the path alone', () => {
+  const h = renderProse('windows shard 2/4: tests/dash-latency.test.mjs:82 failed; see ui.mjs:40-44 and `engine/dash/prose.mjs:12`.', B);
+  assert.match(h, /<span class="ppath" data-line="82"><code class="pp" title="tests\/dash-latency.test.mjs:82">tests\/dash-latency.test.mjs:82<\/code><button[^>]*data-copy="tests\/dash-latency.test.mjs:82"/);
+  assert.match(h, /<span class="ppath" data-line="40-44"><code class="pp" title="ui.mjs:40-44">ui.mjs:40-44<\/code>/);
+  assert.match(h, /<span class="ppath" data-line="12"><code class="pp" title="engine\/dash\/prose.mjs:12">…\/dash\/prose.mjs:12<\/code>/);
+  assert.deepEqual(pathsIn('tests/dash-latency.test.mjs:82 and ui.mjs:40-44 and `engine/dash/prose.mjs:12`'), ['tests/dash-latency.test.mjs', 'ui.mjs', 'engine/dash/prose.mjs']);
+  assert.match(renderProse('read ui.mjs:40-44', { ...B, docs: { 'ui.mjs': 'k-1' } }), /data-doc="k-1"/, 'the Docs key is of the path without its line');
+});
+
+test('S1 G4-G7: guard and CI ids, lanes of a home, id ranges, a sha after main / head / tip / at / red', () => {
+  const g4 = renderProse('GRD-b-239 raised; CI-47602361825 red', B);
+  assert.match(g4, /<span class="rid r-grd" title="norn rec show GRD-b-239">GRD-b-239<\/span>/);
+  assert.match(g4, /<a class="rid r-ci" href="https:\/\/github.com\/acme\/norn\/actions\/runs\/47602361825" target="_blank" rel="noopener noreferrer">CI-47602361825<\/a>/);
+  assert.match(renderProse('CI-47602361825', { ...B, repo: null }), /<span class="rid r-ci">CI-47602361825<\/span>/);
+  const g5 = renderProse('L:b/cache-warm parked; RUN-b-1976 on b/ci-fix; goes to a/outside-kills; c/ci-fix and src/ci-fix stay', B);
+  assert.match(g5, /<a class="rid r-l" href="#" data-rid="L:b\/cache-warm" data-project="norn">L:b\/cache-warm<\/a>/);
+  assert.match(g5, /<a class="rid r-l" href="#" data-rid="L:b\/ci-fix" data-project="norn" title="lane ci-fix of home b">b\/ci-fix<\/a>/);
+  assert.equal((g5.match(/data-rid="L:/g) || []).length, 2, 'an unknown lane or home stays plain');
+  const g6 = renderProse('applied Q-b-138..145 and GRD-b-237/238; RUN-b-12/3 is no range', B);
+  assert.match(g6, /data-rid="Q-b-138"[^>]*>Q-b-138<\/a>\.\.<a class="rid r-q" href="#" data-rid="Q-b-145" data-project="norn">145<\/a>/);
+  assert.match(g6, /title="norn rec show GRD-b-237">GRD-b-237<\/span>\/<span class="rid r-grd" title="norn rec show GRD-b-238">238<\/span>/);
+  assert.match(g6, /data-rid="RUN-b-12"[^>]*>RUN-b-12<\/a>\/3 is/, 'a second number below the first is no range');
+  const list = renderProse('idle RM-44/45/47/19 here', B);
+  assert.deepEqual([...list.matchAll(/data-rid="([^"]+)"[^>]*>([^<]+)</g)].map(m => `${m[1]}=${m[2]}`), ['RM-44=RM-44', 'RM-45=45', 'RM-47=47', 'RM-19=19'], 'a list is a chip per number');
+  const g7 = renderProse('landed on main 0f38d14 via PR #558; head 18e5bf7; tip 4127ac1; at b938a7b; main red 780bf19b; red team', B);
+  for (const s of ['0f38d14', '18e5bf7', '4127ac1', 'b938a7b', '780bf19']) assert.match(g7, new RegExp(`class="rid r-sha"[^>]*>${s}<`), s);
+});
+
+test('S1 G8 and G11: an agent is a quiet mark that opens nothing; an outcome after a run chip is its chip', () => {
+  const g8 = renderProse('role:checkin@b mailed role:controller@a; home b owns it; the home page and home c stay', B);
+  assert.match(g8, /<span class="pwho" title="the checkin role of home b">role:checkin@b<\/span> mailed <span class="pwho" title="the controller role of home a">role:controller@a<\/span>/);
+  assert.match(g8, /<span class="pwho" title="home b">home b<\/span> owns/);
+  assert.equal((g8.match(/pwho/g) || []).length, 3, 'an unknown home and the word home stay plain');
+  assert.doesNotMatch(g8, /<a [^>]*pwho/, 'opens nothing');
+  const g11 = renderProse('RUN-b-705 DONE; RUN-b-1965 STOPPED 5/6; RUN-b-9 KILLED, RUN-b-8 LOST; RUN-b-7 HANDOFF; HANDOFF carried; DEC-b-1 DONE', B);
+  for (const [r, o] of [['705', 'done'], ['1965', 'stopped'], ['9', 'killed'], ['8', 'lost'], ['7', 'handoff']]) assert.match(g11, new RegExp(`data-rid="RUN-b-${r}"[^>]*>RUN-b-${r}</a> <span class="chip ${o}">${o.toUpperCase()}</span>`), r);
+  assert.equal((g11.match(/class="chip /g) || []).length, 5, 'an outcome word not after a run chip stays plain');
 });
 
 test('the Inbox: a Q-4-like body shows chips, a shortened path, a before→after pair; options are cards; 390 px never scrolls sideways', async t => {

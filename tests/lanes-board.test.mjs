@@ -253,3 +253,54 @@ test('lanes-planned S3: under All projects the Planned rows go by horizon, then 
   assert.deepEqual([...g.matchAll(/id="plan-(\w+)\.(RM-[\w-]+)"/g)].map(m => `${m[1]}.${m[2]}`), ['kestrel.RM-b-1', 'kestrel.RM-b-2', 'zeta.RM-a-1', 'kestrel.RM-b-3', 'zeta.RM-a-2']);
   assert.match(g, /id="plan-zeta\.RM-a-1"[^]*?<div class="lhead"><span class="id">zeta<\/span> <a class="rid r-rm plan-rm" data-rid="RM-a-1" data-project="zeta"/, 'the project tag first, as on a lane row');
 });
+
+// lanes-planned S4 (PLAN 5.4, DEC-b-345): the horizon select on a planned row of one project - one POST /api/roadmap/edit with the row's rev,
+// the row moved from the reply's tree; a refusal said on the row and the rows reloaded; none clears; no control under All projects
+const TREE = hz => ({ themes: [{ kind: 'theme', id: 'RM-1', children: ['RM-10', 'RM-11', 'RM-12', 'RM-13', 'RM-14', 'RM-15'].map((id, i) => ({ kind: 'item', id, horizon: id in hz ? hz[id] : PLANNED[i].horizon, rev: id in hz ? 9 : 3, children: [] })) }] });
+const planC = (post, planned = PLANNED) => { const n = { post: [], render: 0, repaint: 0 }, S = { last: { lanes: [], planned: planned.map(r => ({ ...r })) }, laneRefused: {} };
+  return { n, S, c: { S, post: (u, b) => { n.post.push([u, b]); return post(u, b); }, render: async () => { n.render++; }, lanesRepaint: () => { n.repaint++; } } }; };
+const sel = (item, value, project = 'p') => ({ dataset: { project, item, rev: '3' }, value });
+
+test('lanes-planned S4: a planned row of one project has a horizon select (now / next / later / none) with its rev; none under All projects', () => {
+  const g = groupHtml(lanes({ lanes: [], planned: PLANNED }, ctx({ project: 'p' })), 'planned'), r11 = g.slice(g.indexOf('id="plan-p.RM-11"'), g.indexOf('</article>', g.indexOf('id="plan-p.RM-11"')));
+  assert.match(r11, /<select class="plan-hz" data-act="plan-hz" data-project="p" data-item="RM-11" data-rev="3" aria-label="horizon of RM-11"[^>]*>/);
+  assert.deepEqual([...r11.matchAll(/<option value="(\w*)"( selected)?>(\w+)<\/option>/g)].map(m => `${m[1]}:${m[3]}${m[2] ? '*' : ''}`), ['now:now*', 'next:next', 'later:later', ':none']);
+  const r14 = g.slice(g.indexOf('id="plan-p.RM-14"')); assert.match(r14, /<option value="" selected>none<\/option>/, 'no horizon: none selected');
+  assert.equal((g.match(/<select class="plan-hz"/g) || []).length, PLANNED.length, 'one per row, folded rows too');
+  assert.doesNotMatch(lanes({ lanes: [], planned: PLANNED }, ctx({ project: 'all' })), /plan-hz/, 'under All projects no control (the Roadmap draws no edit there)');
+});
+
+test('lanes-planned S4: a change posts { id, rev, horizon } once to /api/roadmap/edit; the row moves to its new place from the reply\'s tree; none clears', async () => {
+  const { planHz } = await import('../engine/dash/pages/lanes-acts.mjs');
+  let done; const { n, S, c } = planC(() => new Promise(r => { done = r; }));
+  const a = planHz(sel('RM-11', 'later'), c), b = planHz(sel('RM-11', 'later'), c);
+  assert.equal(n.post.length, 1, 'a second change while the first is out posts nothing');
+  assert.deepEqual(n.post[0], ['/api/roadmap/edit', { project: 'p', id: 'RM-11', rev: 3, horizon: 'later' }]);
+  done({ ok: true, id: 'RM-11', seq: 9, tree: TREE({ 'RM-11': 'later' }) }); await a; await b;
+  const r11 = S.last.planned.find(r => r.item === 'RM-11'); assert.deepEqual([r11.horizon, r11.rev], ['later', 9], 'horizon and rev from the reply\'s tree');
+  assert.deepEqual(S.last.planned.map(r => r.item), ['RM-10', 'RM-12', 'RM-13', 'RM-14', 'RM-11', 'RM-15'], 'the roadmap order: now, next, none, later, each in tree order');
+  assert.equal(n.repaint, 1); assert.equal(n.render, 0, 'repainted from the reply, nothing reloaded');
+  const g = groupHtml(lanes(S.last, ctx({ project: 'p' })), 'planned'), later = g.slice(g.indexOf('data-hz="later"'));
+  assert.match(later, /id="plan-p\.RM-11"[^]*?data-rev="9"/, 'drawn in the later fold with its new rev'); assert.doesNotMatch(g.split('<details')[0], /RM-11/, 'gone from horizon now');
+  const z = planC(async () => ({ ok: true, tree: TREE({ 'RM-12': null }) }));
+  await planHz(sel('RM-12', ''), z.c); assert.equal(z.n.post[0][1].horizon, '', 'none posts the empty horizon (the route stores null)');
+  assert.deepEqual(z.S.last.planned.filter(r => r.horizon === null).map(r => r.item), ['RM-12', 'RM-14'], 'cleared: with the no-horizon rows, in tree order');
+  const unchanged = planC(async () => ({})); await planHz(sel('RM-10', 'now'), unchanged.c); assert.equal(unchanged.n.post.length, 0, 'the same horizon posts nothing');
+});
+
+test('lanes-planned S4: a 409 shows its reason on the row and the rows reload', async () => {
+  const { planHz } = await import('../engine/dash/pages/lanes-acts.mjs'), why = 'RM-13 changed elsewhere (seq 7; the page saw 3). Reload and edit again.';
+  const { n, S, c } = planC(async () => { throw Object.assign(new Error(why), { status: 409 }); });
+  await planHz(sel('RM-13', 'now'), c);
+  assert.equal(n.render, 1, 'the rows reload'); assert.equal(S.last.planned.find(r => r.item === 'RM-13').horizon, 'next', 'nothing moved');
+  const h = lanes(S.last, ctx({ project: 'p', laneRefused: S.laneRefused })), r13 = h.slice(h.indexOf('id="plan-p.RM-13"'), h.indexOf('</article>', h.indexOf('id="plan-p.RM-13"')));
+  assert.match(r13, /<div class="lane-refused small">RM-13 changed elsewhere \(seq 7; the page saw 3\)\. Reload and edit again\.<\/div>/);
+  const ok = planC(async () => ({ ok: true, tree: TREE({ 'RM-13': 'now' }) })); ok.S.laneRefused = { ...S.laneRefused };
+  await planHz(sel('RM-13', 'now'), ok.c); assert.deepEqual(ok.S.laneRefused, {}, 'a later edit that lands clears the refusal');
+});
+
+test('lanes-planned S4 (the S3 gap): a planned row\'s item chip carries its project under All projects (index.html passes data-project to ridGo); the select posts on change', () => {
+  const html = fs.readFileSync(fileURLToPath(new URL('../engine/dash/index.html', import.meta.url)), 'utf8');
+  assert.match(html, /const rid = e\.target\.closest\('a\[data-rid\]'\);[^\n]*\n\s*if \(rid\) \{ e\.preventDefault\(\); ridGo\(rid\.dataset\.rid, rid\.dataset\.project\); return; \}/);
+  assert.match(html, /if \(e\.target\.matches\('\[data-act="plan-hz"\]'\)\) planHz\(e\.target, C\);/, 'a change, not a click, posts');
+});
