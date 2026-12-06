@@ -7,7 +7,7 @@ import { NID } from '../../lib/nid.mjs';
 import { sha } from '../../lib/views.mjs';
 import { ConfigError, fwd } from '../../lib/config.mjs';
 import { hbPath, STALE_MS, RunRefused, RunError, fillOrder } from '../../lib/runs.mjs';
-import { loadRoadmap, setCaveat, setLink, buildTree, renderTree, renderItem, renderAudit, auditOf, itemsOf, findNode, checkLinks, linkForm, planEvents, refTerm, writeRoadmapView, roadmapViewPath, RoadmapError, world, reach } from '../../lib/roadmap.mjs';
+import { loadRoadmap, hereLinks, setCaveat, setLink, buildTree, renderTree, renderItem, renderAudit, auditOf, itemsOf, findNode, checkLinks, linkForm, planEvents, refTerm, writeRoadmapView, roadmapViewPath, RoadmapError, world, reach } from '../../lib/roadmap.mjs';
 import { readStuck, reviewBrief, replayLines } from '../../lib/stuck.mjs';
 import { COL_ID_RE, collisions, staleCaveats, hitLines, ahead, otherOf, UNREADABLE, applyRefusal, applyNeed, needsDecision, menuOf, REMEDIES, partRefusal, narrowScope, takenBy, namesDropped, collidePolicy, pairKey, foldRefusal, replayPairs, replayLine, collideReport, reportLines } from '../../lib/collide.mjs';
 import { gatherIntents, briefIntent, casesOf, actionsOf, caseAction, caseView, historySides } from '../../lib/intents.mjs';
@@ -39,7 +39,7 @@ export function stuckCmd(argv, env, out, err) {
       flags[k] = argv[++i];
     }
     const { project, state } = where(flags, env);
-    const P = project || {}, R = loadRoadmap(state);
+    const P = project || {}, R = hereLinks(loadRoadmap(state), homeOf(state));   // S3a F1: the tree's reading (another home's lane links in this home's names)
     const nodes = id => { const xs = Object.values(R.items).filter(n => n.kind === 'item' && (!id || n.id === id)); if (id && !xs.length) throw new RunError(`${id} does not exist`); return xs; };
     if (flags.replay) {
       if (pos.length > 1) throw new RunError(`unexpected ${pos[1]}`);
