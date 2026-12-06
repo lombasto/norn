@@ -195,6 +195,28 @@ export function createPost({ fetch, token }) {
   }
   return { post, renew, sending: () => n };
 }
+// dash-speed S11d (PLAN-S11.md 4): the page's one GET. It holds each URL's last answer with its ETag (at most `max`, the oldest use
+// goes first) and sends If-None-Match; a 304 hands back the held object itself, so a render can tell by identity that nothing changed
+// (samePaint). A failed GET (an error answer, no answer, a 304 for nothing held) forgets the URL: the next one asks in full.
+export function createGet({ fetch, max = 40 }) {
+  const held = new Map();
+  async function get(u) {
+    const h = held.get(u);
+    try {
+      const r = await fetch(u, h ? { headers: { 'if-none-match': h.etag } } : {});
+      if (r.status === 304 && h) { if (held.get(u) === h) { held.delete(u); held.set(u, h); } return h.d; }   // the latest use goes last
+      const d = await r.json(); if (!r.ok) throw new Error(d.error || r.status);
+      const etag = r.headers.get('etag');
+      if (etag) { held.delete(u); held.set(u, { etag, d }); while (held.size > max) held.delete(held.keys().next().value); }
+      return d;
+    } catch (e) { held.delete(u); throw e; }
+  }
+  return { get, size: () => held.size };
+}
+// a render whose page reads are the objects the last paint used, on the same tab and view, paints nothing (a page of no reads always does)
+export const samePaint = (prev, next) => !!prev && prev.key === next.key && next.reads.size > 0 && prev.reads.size === next.reads.size && [...next.reads].every(([u, d]) => prev.reads.get(u) === d);
+// the Guard header (/api/guard ... part=header) is read on a direct render (no reasons), on `all` and on the stream key `guard` only
+export const guardDue = (why = []) => !why.length || why.includes('all') || why.includes('guard');
 // a page older than the running dashboard says so in one quiet line (#newer) and reloads by itself once nothing would be lost;
 // reloadHold names the first thing it waits for (null: nothing - it reloads now). "reload now" keeps the drafts.
 const HOLD = { sending: 'your send is answered', overlay: 'the open panel is closed', unsaved: 'no box holds unsaved text', typing: 'you stop typing' };

@@ -98,6 +98,7 @@ stream events: ${JSON.stringify(evs)}`);
 
 // CI-47602361825: a stream-poked render still waiting on the header when a tab is tapped (on a slow Windows runner the first instruction
 // scan's derived event re-rendered the Inbox 41 ms before the tap) - the tap's render joins those reads, never a second strip / Guard
+// (S11d: a state-poked render reads no Guard header, so the one /api/guard is the tap's own)
 test('the browser: a tap while a stream-poked render waits on the header joins its /api/strip and /api/guard', { skip: skipWhy, timeout: 180000 }, async () => {
   const f = await fixture(), pg = await openPage();
   try {
