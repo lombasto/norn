@@ -63,6 +63,7 @@ test('norn usage [--week] [--json]: the CLI prints the table (read-only)', () =>
   const j = JSON.parse(o.join('\n'));
   assert.ok(j.rows.length >= 3 && j.top.length === 5);
   assert.equal(main(['usage', '--bogus', '--state', st], process.env, () => {}, () => {}), 2);
+  assert.equal(main(['usage', '--by', 'stage', '--state', st], process.env, () => {}, () => {}), 2, '--by is lane | model');
 });
 
 test('--sources: the files the runs read, summed per project file (a worktree copy is the project\'s file), ranked by the cache reads they caused; the producers unchanged', () => {
