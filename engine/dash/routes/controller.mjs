@@ -4,7 +4,7 @@
 // loads it with every module of the folder. It imports neither server.mjs nor another route module.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
+import { createChat, leaseChat, readThread, threadFlushed, threadState, chatCost, chatPick, chatCommands, NORN_COMMANDS, CONTEXT_DEFAULT } from '../../lib/chat.mjs';
 import { ActError, showRoots, outboxDir, threadFile } from '../../lib/chatact.mjs';
 import { loadCatalogue, coordinatorModels, isCoordinatorModel } from '../../lib/models.mjs';
 import { RUN_ID_RE } from '../../lib/records.mjs';
@@ -43,24 +43,36 @@ export default cx => {
       // aliases that name one, so /model fable cannot reach a model the row does not offer), the usage estimate for /cost
       choices: { models: coordinatorModels(cat), efforts: EFFORTS, alias: Object.fromEntries(Object.entries(cat.aliases.claude).filter(([, id]) => isCoordinatorModel(cat, id))) }, perPct: b.usd_per_pct || null };
   }
-  function chatOf(p) {
+  function chatOf(p, leased = false) {
     let c = chats.get(p.name);
     if (!c) {
       chatConfig(p);   // a bad Settings value is a 400 before any chat exists
-      c = createChat({ project: p, config: () => chatConfig(p), spawnFn: o.chatSpawnFn, env: cliEnv });
+      c = createChat({ project: p, config: () => chatConfig(p), spawnFn: o.chatSpawnFn, env: cliEnv, leased });
       chats.set(p.name, c);
     }
     return c;
   }
-  // C3: the chat profile's outbox (cards, timeouts, shown files) reaches the thread on every read too - also while no process runs
-  function drainChat(p, any = true) { try { const c = chatOf(p); if (any) c.drain(); } catch (e) { if (!e.status) throw e; /* no chat-capable executor: nothing to drain into */ } }
+  // a GET makes the chat with its lease taken on fs.promises (leaseChat; the sync one blocked the loop on the first chat GET). Two first
+  // GETs share one making: the second would meet the first's lease, a 409. A POST that made it meanwhile (sync chatOf): its chat
+  const making = new Map();
+  function chatOfA(p) {
+    if (chats.has(p.name)) return Promise.resolve(chats.get(p.name));
+    if (!making.has(p.name)) making.set(p.name, (async () => {
+      chatConfig(p);
+      try { await leaseChat(p); } catch (e) { if (chats.has(p.name)) return chats.get(p.name); throw e; }
+      return chatOf(p, true);
+    })().finally(() => making.delete(p.name)));
+    return making.get(p.name);
+  }
   // META-DASH-ASYNC R1: a GET's drain - the outbox is listed on fs.promises; only events waiting there run the (sync, writing) drain;
   // the thread is read into the request snapshot first (readThread is a lookup after this; S13: a chat made by this GET read it sync
   // for its pick) and again after a drain that wrote to it
   async function drainChatA(p) {
     const any = (await readdirA(outboxDir(p.state))).some(e => e.name.endsWith('.json'));
     await readTextA(threadFile(p.state));
-    drainChat(p, any); if (any) { forget(threadFile(p.state)); await readTextA(threadFile(p.state)); }
+    // C3: the chat profile's outbox (cards, timeouts, shown files) reaches the thread on every read too - also while no process runs
+    try { const c = await chatOfA(p); if (any) c.drain(); } catch (e) { if (!e.status) throw e; /* no chat-capable executor: nothing to drain into */ }
+    if (any) { forget(threadFile(p.state)); await readTextA(threadFile(p.state)); }
   }
   const actFail = e => (e instanceof ActError ? fail(e.status, e.message) : e);
   // POST /api/chat/undo: the Undo of a done card - the verb the card names, written by the dashboard for the owner (no model)
@@ -146,7 +158,7 @@ export default cx => {
   // first (lines appended meanwhile wait), reads, replays, then sends the waiting lines past the replay (by line number: no repeat, no gap)
   async function openChat(p, res, from) {
     if (chatStreams.size >= STREAM_MAX) throw fail(429, `Too many chat streams open (max ${STREAM_MAX})`);
-    const c = chatOf(p), early = [];
+    const c = await chatOfA(p), early = [];
     let send = (l, i) => early.push([l, i]);
     const off = c.subscribe((l, i) => send(l, i));
     chatStreams.add(res);
