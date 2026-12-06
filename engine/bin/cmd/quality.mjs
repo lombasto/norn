@@ -345,7 +345,7 @@ function keepRun(c, id) {
 // ---------- META-GTP-MAIL: norn mail send | check [--inject] | ack | list (agent mail; engine/lib/mail.mjs) ----------
 // ---------- META-GTP-CV piece 2: norn cv (the worker track record per routing key; read-only but for views/CV.md via `norn rec views`) ----------
 // ---------- META-GUARD R1 item 2: norn usage - where the week's tokens went (per lane + stage, top 5 spenders, the context producers) ----------
-export const USAGE_USAGE = 'usage: norn usage [--week] [--json] [--sources] [--project project.json | --state D] [--machine F] [--budget F] [--now UTC]    (read-only; default the last 7 days to now, --week = the plan week since the budget reset, with the account readings now (weekly + each calibrated model; none on API billing); --sources reads every run\'s transcript for its context producers and the files it read)\n'
+export const USAGE_USAGE = 'usage: norn usage [--week] [--by lane|model] [--json] [--sources] [--project project.json | --state D] [--machine F] [--budget F] [--now UTC]    (read-only; default the last 7 days to now, --week = the plan week since the budget reset, with the account readings now (weekly + each calibrated model; none on API billing); --by model = one row per model version x window x effort and the lanes that ran on two of them (default lane: per lane + stage); --sources reads every run\'s transcript for its context producers and the files it read)\n'
   + `       norn usage --idle [--session <id>]... [--cap N] [--json] [--project project.json | --state D] [--machine F] [--now UTC]    (read-only: what idle gaps cost a session's prompt cache, from its CLI session log - cold returns per gap, the lifetime its writes were marked with, the replay of a ping every 50 idle minutes at most K in a row (* = --cap, default ${CAP}); no --session = the project's chat sessions; an id or its first characters)`;
 
 /** norn usage's command line -> flags (--session repeats: one report over several sessions) */
@@ -354,11 +354,12 @@ function usageFlags(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (['--week', '--json', '--sources', '--idle'].includes(a)) { flags[a.slice(2)] = true; continue; }
-    if (!['--project', '--state', '--machine', '--budget', '--now', '--session', '--cap'].includes(a)) throw new RunError(`unexpected ${a}`);
+    if (!['--project', '--state', '--machine', '--budget', '--now', '--session', '--cap', '--by'].includes(a)) throw new RunError(`unexpected ${a}`);
     if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
     if (a === '--session') flags.session.push(argv[++i]); else flags[a.slice(2)] = argv[++i];
   }
   if (!flags.idle && (flags.session.length || flags.cap)) throw new RunError('--session and --cap go with --idle');
+  if (flags.by && !['lane', 'model'].includes(flags.by)) throw new RunError(`--by must be lane | model (got ${flags.by})`);
   return flags;
 }
 
@@ -377,7 +378,7 @@ export function usageCmd(argv, env, out, err) {
     const readings = flags.week ? readingsNow({ budget: B, ...spendSources(m, env) }, new Date(now)) : null;   // model-limits S2c: the weekly estimate + model readings
     const u = usageWeek(targets.map(t => cvPart(t.project || {}, { state: t.state })), { now, week: !!flags.week, resetAt: B.reset, usdPerPct: B.usd_per_pct ?? null,
       projectsDir: projectsDirOf(m.machine, env), codexDir: path.join(env.USERPROFILE || env.HOME || '', '.codex', 'sessions'), sources: !!flags.sources, lean: true, readings });
-    out(flags.json ? JSON.stringify(u, null, 1) : formatUsageWeek(u));
+    out(flags.json ? JSON.stringify(u, null, 1) : formatUsageWeek(u, { by: flags.by }));
     return 0;
   } catch (e) {
     if (e instanceof RunError || e instanceof ConfigError) return fail(err, e.message, USAGE_USAGE);
