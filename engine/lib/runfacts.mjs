@@ -37,7 +37,7 @@ export function runFacts(stateDirs) {
 
 // ---------- DWARVES S2: box-score facts (pure) ----------
 // a numbered item of the Build list: "1. ..." / "2) ..." at the margin (a nested list is the item's own detail)
-const ITEM = /^ {0,3}\d+[.)]\s/;
+const ITEM = /^\d+[.)]\s/;
 /** a brief's size -> { bytes, items (numbered items under ## Build), scope_globs, tests (a Tests line is there), sha (sha1 of the text) } */
 export function briefStats(text) {
   const t = String(text ?? ''), r = parseReady(t);
