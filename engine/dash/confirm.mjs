@@ -9,7 +9,7 @@ export const confirmText = ({ does, undo }) => `${does}\n${undo ? `Undo: ${undo}
 export const confirmAct = (c, ask = globalThis.confirm) => !!ask(confirmText(c));
 
 // the acts whose inverse is an act the dashboard already has (no new server route): data-act -> the inverse's data-act + its keys
-const UNDO = { 'run-lane-archive': ['lane-undo', 'lane'], 'run-pause': ['run-resume', 'run'], 'pause-half-go': ['pause-resume-all'], 'pause-mode': ['pause-resume-all'] };
+const UNDO = { 'remote-on': ['remote-off'], 'run-lane-archive': ['lane-undo', 'lane'], 'run-pause': ['run-resume', 'run'], 'pause-half-go': ['pause-resume-all'], 'pause-mode': ['pause-resume-all'] };
 /** the Undo of a clicked control's dataset, or null */
 export const undoOf = d => { const u = d && UNDO[d.act]; if (!u) return null; const [act, key] = u; return { act, word: 'Undo', project: d.project, ...(key ? { [key]: d[key] } : {}) }; };
 /** the result line's html: "done: <what>" plus its Undo button */
