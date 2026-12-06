@@ -149,7 +149,7 @@ const laneRes = (lanes = [], homes = []) => {
     // the lane names listed a second time made the grammar too big to run fast)
     who: hs.length ? `\\b[Hh]ome (?<wh2>${hq})\\b(?![-/])` : null };
 };
-// one pass, leftmost match wins: an id range, ids (+ a run's outcome), CI-n, L:lane, PR #n, git word + sha, before -> after, a
+// one pass, leftmost match wins: ids (with a range, or a run's outcome after it), CI-n, L:lane, PR #n, git word + sha, before -> after, a
 // comparison, range, a power, value, a home's lane, a bare known lane, an agent, x between numbers, operators, a word arrow
 // built once per set of lanes and homes: a page renders hundreds of texts with the same keys, and compiling the grammar cost more
 // than matching it (matchAll copies the regex, so one shared instance is safe)
@@ -162,8 +162,7 @@ function inlineRe(ctx) {
 function buildRe(ctx) {
   const L = laneRes(ctx.lanes, ctx.homes);
   const alts = [
-    String.raw`(?<idr>\b(?<id1>${IDS})(?<isep>\.\.|\/)(?<idm>\d+)\b)`,
-    String.raw`(?<id>\b${IDS}\b)(?:(?<osp> )(?<out>${OUTCOME})\b)?`,
+    String.raw`(?<id>\b${IDS})(?:(?<isep>\.\.|\/)(?<idm>\d+)\b|\b(?:(?<osp> )(?<out>${OUTCOME})\b)?)`,   // Q-b-1..5, GRD-b-1/2; RUN-b-9 DONE
     String.raw`(?<ci>\bCI-(?<cin>\d{6,})\b)`,
     String.raw`(?<lane>\bL:(?:[a-z][a-z0-9]{0,15}\/)?[A-Za-z0-9][\w.-]*\w)`,
     String.raw`(?<pr>\bPR ?#(?<prn>\d+)\b)`,
@@ -186,7 +185,7 @@ function inline(text, ctx, re) {
   for (const m of text.matchAll(re)) {
     const g = m.groups;
     out += esc(text.slice(i, m.index)); i = m.index + m[0].length;
-    out += g.idr ? idRange(g, ctx)
+    out += g.isep ? idRange(g, ctx)
       : g.id ? idChip(g.id, ctx) + (!g.out ? '' : g.id.startsWith('RUN-') ? ` <span class="chip ${g.out.toLowerCase()}">${g.out}</span>` : esc(g.osp + g.out))
       : g.ci ? ciChip(g.cin, g.ci, ctx) : g.lane ? idChip(g.lane, ctx) : g.pr ? prChip(g.prn, g.pr, ctx) : g.sha ? esc(g.gw) + shaChip(g.sha, ctx)
       : g.a ? `<span class="pba" title="before → after">${val(g.a)}<span class="parr">→</span>${val(g.b)}</span>`
@@ -201,8 +200,8 @@ function inline(text, ctx, re) {
 }
 // Q-b-138..145, GRD-b-237/238: two chips, the second the first's prefix + its number; a second number not above the first is no range
 function idRange(g, ctx) {
-  if (+g.idm <= +g.id1.match(/\d+$/)[0]) return idChip(g.id1, ctx) + esc(g.isep + g.idm);
-  return idChip(g.id1, ctx) + esc(g.isep) + idChip(g.id1.replace(/\d+$/, g.idm), ctx, g.idm);
+  if (+g.idm <= +g.id.match(/\d+$/)[0]) return idChip(g.id, ctx) + esc(g.isep + g.idm);
+  return idChip(g.id, ctx) + esc(g.isep) + idChip(g.id.replace(/\d+$/, g.idm), ctx, g.idm);
 }
 function ciChip(n, label, ctx) { const u = gh(ctx, `actions/runs/${n}`); return u ? ext(u, 'rid r-ci', label, null) : `<span class="rid r-ci">${esc(label)}</span>`; }
 const unesc = s => s.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", '#x27': "'" }[e]));
