@@ -15,6 +15,7 @@ export const PING_MIN = 50;   // a ping slot: ten minutes inside the measured 1 
 export const CAP = 4;         // pings in a row: the replay's best with tails (PLAN 2.3), owner question 1 decided on it
 const KS = [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 48, Infinity], KTH = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24];
 const BUCKETS = [[0, 5], [5, 15], [15, 55], [55, 65], [65, 120], [120, 480], [480, Infinity]];
+const cold = c => c.share > 0.5;   // the call wrote over half its context: the cache had expired
 const n0 = v => +v || 0;   // a usage field absent or null counts 0
 
 /** the price row of a model in the table given: the longest id prefix, then an alias, then the table's default */
@@ -82,6 +83,28 @@ export function findSession(projectsDir, sid) {
   return null;
 }
 
+/** the replay at K pings in a row: over the idle gaps (he came back) and the tails (nobody did), alone and with a hand-off at the cap */
+function replayAt(K, idle, ss, { prices, now, pingMin, fresh, pingOut, handOut, wUsd, avoidOf }) {
+  const W1 = prices.cache_write_1h_x;
+  let pings = 0, pingUsd = 0, saved = 0, coldLeft = 0, hand = 0, handNet = 0, tailPings = 0, tailUsd = 0, tailHand = 0;
+  for (const c of idle) {
+    const p = rowOf(prices, c.model), slots = Math.floor(c.gap / pingMin), k = Math.min(K, slots), ctx = c.prevCtx ?? c.ctx;
+    pings += k; pingUsd += k * (ctx * p.cache_read + pingOut * p.output) / 1e6;
+    if (cold(c) && slots <= K) saved += avoidOf(c); else if (cold(c)) coldLeft++;   // kept: the last ping was under one slot before the return
+    if (slots > K) {   // past the cap: one warm hand-off turn; a cold return then writes a fresh session, not its whole context
+      hand++; const handUsd = (ctx * p.cache_read + handOut * p.output) / 1e6;
+      handNet += cold(c) ? wUsd(c) - Math.min(fresh, c.ctx) * W1 * p.input / 1e6 - handUsd : -handUsd;
+    }
+  }
+  for (const s of ss) {
+    const last = s.calls.at(-1), slots = Math.floor((now - last.t) / 60000 / pingMin), p = rowOf(prices, last.model), read = (last.ctx + last.out) * p.cache_read;
+    tailPings += Math.min(K, slots); tailUsd += Math.min(K, slots) * (read + pingOut * p.output) / 1e6;
+    if (slots > K) tailHand += (read + handOut * p.output) / 1e6;   // the tail's hand-off turn, written for nobody
+  }
+  const net = saved - pingUsd;
+  return { K, pings, coldLeft, pingUsd, saved, net, tailPings, tailUsd, netTails: net - tailUsd, hand, handNet: net + handNet, handNetTails: net + handNet - tailUsd - tailHand };
+}
+
 /**
  * sessions [{ sid, text }] -> the report: A the sessions, B the cold table per gap bucket, C the lifetime the writes were marked
  * with, D the replay of a capped ping (one every pingMin idle minutes, at most K in a row; a ping = a read of the context + pingOut
@@ -99,7 +122,7 @@ export function idleReport(sessions, { prices = PRICES, now = Date.now(), since 
   const wUsd = c => (c.w5 * W5 + (c.write - c.w5) * W1) * rowOf(prices, c.model).input / 1e6;   // what the write cost
   const avoidOf = c => wUsd(c) - c.write * rowOf(prices, c.model).cache_read / 1e6;              // a write over what a read of it costs
   const med = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-  const gapCalls = all.filter(c => c.gap !== null && !c.reason), cold = c => c.share > 0.5, cnt = (a, k) => a.filter(c => c.wake === k).length;
+  const gapCalls = all.filter(c => c.gap !== null && !c.reason), cnt = (a, k) => a.filter(c => c.wake === k).length;
   const A = ss.map(s => { const models = {}; for (const c of s.calls) models[c.model] = (models[c.model] || 0) + 1;
     return { sid: s.sid, from: s.calls[0].t, to: s.calls.at(-1).t, calls: s.calls.length, owners: s.owners, norn: s.norn, version: s.version, models,
       woken: { owner: cnt(s.calls, 'owner'), event: cnt(s.calls, 'event'), timer: cnt(s.calls, 'timer'), peer: cnt(s.calls, 'peer') }, peak: Math.max(...s.calls.map(c => c.ctx)) }; });
@@ -117,25 +140,7 @@ export function idleReport(sessions, { prices = PRICES, now = Date.now(), since 
   const edge = gapCalls.filter(c => c.gap >= 5 && c.gap < 55), over = gapCalls.filter(c => c.gap >= 65);
   const C = { written, w5, edge: edge.length, edgeCold: edge.filter(cold).length, over: over.length, overCold: over.filter(cold).length };
   const idle = gapCalls.filter(c => c.gap >= pingMin);
-  const D = KS.map(K => {
-    let pings = 0, pingUsd = 0, saved = 0, coldLeft = 0, hand = 0, handNet = 0, tailPings = 0, tailUsd = 0, tailHand = 0;
-    for (const c of idle) {
-      const p = rowOf(prices, c.model), slots = Math.floor(c.gap / pingMin), k = Math.min(K, slots), ctx = c.prevCtx ?? c.ctx;
-      pings += k; pingUsd += k * (ctx * p.cache_read + pingOut * p.output) / 1e6;
-      if (cold(c) && slots <= K) saved += avoidOf(c); else if (cold(c)) coldLeft++;   // kept: the last ping was under one slot before the return
-      if (slots > K) {   // past the cap: one warm hand-off turn; a cold return then writes a fresh session, not its whole context
-        hand++; const handUsd = (ctx * p.cache_read + handOut * p.output) / 1e6;
-        handNet += cold(c) ? wUsd(c) - Math.min(fresh, c.ctx) * W1 * p.input / 1e6 - handUsd : -handUsd;
-      }
-    }
-    for (const s of ss) {
-      const last = s.calls.at(-1), slots = Math.floor((now - last.t) / 60000 / pingMin), p = rowOf(prices, last.model), read = (last.ctx + last.out) * p.cache_read;
-      tailPings += Math.min(K, slots); tailUsd += Math.min(K, slots) * (read + pingOut * p.output) / 1e6;
-      if (slots > K) tailHand += (read + handOut * p.output) / 1e6;   // the tail's hand-off turn, written for nobody
-    }
-    const net = saved - pingUsd;
-    return { K, pings, coldLeft, pingUsd, saved, net, tailPings, tailUsd, netTails: net - tailUsd, hand, handNet: net + handNet, handNetTails: net + handNet - tailUsd - tailHand };
-  });
+  const D = KS.map(K => replayAt(K, idle, ss, { prices, now, pingMin, fresh, pingOut, handOut, wUsd, avoidOf }));
   const kth = KTH.map(k => ({ k, reach: idle.filter(c => Math.floor(c.gap / pingMin) >= k).length, kept: idle.filter(c => Math.floor(c.gap / pingMin) === k && cold(c)).length }));
   const total = all.reduce((s, c) => { const p = rowOf(prices, c.model); return s + (c.input * p.input + c.read * p.cache_read + c.out * p.output) / 1e6 + wUsd(c); }, 0);
   return { sessions: A, calls: all.length, buckets: B, reasons, first: { n: first.length, medCtx: med(first.map(c => c.ctx)), medRead: med(first.map(c => c.read)) },

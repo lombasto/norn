@@ -216,17 +216,23 @@ export function fixCmd(argv, env, out, err) {
 export const USAGE_USAGE = 'usage: norn usage [--week] [--json] [--sources] [--project project.json | --state D] [--machine F] [--budget F] [--now UTC]    (read-only; default the last 7 days to now, --week = the plan week since the budget reset; --sources reads every run\'s transcript for its context producers and the files it read)\n'
   + `       norn usage --idle [--session <id>]... [--cap N] [--json] [--project project.json | --state D] [--machine F] [--now UTC]    (read-only: what idle gaps cost a session's prompt cache, from its CLI session log - cold returns per gap, the lifetime its writes were marked with, the replay of a ping every 50 idle minutes at most K in a row (* = --cap, default ${CAP}); no --session = the project's chat sessions; an id or its first characters)`;
 
+/** norn usage's command line -> flags (--session repeats: one report over several sessions) */
+function usageFlags(argv) {
+  const flags = { session: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (['--week', '--json', '--sources', '--idle'].includes(a)) { flags[a.slice(2)] = true; continue; }
+    if (!['--project', '--state', '--machine', '--budget', '--now', '--session', '--cap'].includes(a)) throw new RunError(`unexpected ${a}`);
+    if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
+    if (a === '--session') flags.session.push(argv[++i]); else flags[a.slice(2)] = argv[++i];
+  }
+  if (!flags.idle && (flags.session.length || flags.cap)) throw new RunError('--session and --cap go with --idle');
+  return flags;
+}
+
 export function usageCmd(argv, env, out, err) {
   try {
-    const flags = { session: [] };
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
-      if (['--week', '--json', '--sources', '--idle'].includes(a)) { flags[a.slice(2)] = true; continue; }
-      if (!['--project', '--state', '--machine', '--budget', '--now', '--session', '--cap'].includes(a)) throw new RunError(`unexpected ${a}`);
-      if (i + 1 >= argv.length) throw new RunError(`${a} needs a value`);
-      if (a === '--session') flags.session.push(argv[++i]); else flags[a.slice(2)] = argv[++i];
-    }
-    if (!flags.idle && (flags.session.length || flags.cap)) throw new RunError('--session and --cap go with --idle');
+    const flags = usageFlags(argv);
     if (flags.idle) return idleCmd(flags, env, out, err);
     const m = machineOf(flags, env);
     let targets;
