@@ -2,7 +2,9 @@
 // its refresher step, its share for other pages (cx.use). Roadmap is the first module. The rows: its routes are answered from the module
 // and server.mjs names neither; a key in two modules or a use of a name no module has stops createDashboard; the context's project
 // list is live after a project is added; the refresher still rebuilds the tree after an item append; close leaves no child behind
-// (the fixture's folder is removed); no route module imports server.mjs or another route module. Temp dirs only.
+// (the fixture's folder is removed); no route module imports server.mjs or another route module. W9D2: the Runs page is the second
+// module: its keys, none of their literals nor the first helper of its stretches left in server.mjs, no REST entry for it, a page with a
+// module and a REST entry stops the start, the census counts its GETs. Temp dirs only.
 // reads: engine/dash/routes/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,6 +25,9 @@ const ROUTES = await loadFolder(pathToFileURL(ROUTES_DIR + path.sep));
 const extra = async mods => { const d = mkTmp('dash-routes-'); for (const [n, src] of Object.entries(mods)) fs.writeFileSync(path.join(d, n + '.mjs'), src); return loadFolder(pathToFileURL(d + path.sep)); };
 const until = async (fn, ms, what) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error(`not within ${ms} ms: ${what}`); await new Promise(r => setTimeout(r, 250)); } };
 const fwdp = p => p.replace(/\\/g, '/');
+// W9D2: the Runs page's keys; REST = server.mjs's table of the pages not moved yet (PLAN-W9 3.4), its keys read from its one line
+const RUNS_KEYS = ['GET /api/agents', 'GET /api/feed', 'POST /api/pause', 'POST /api/pause/half', 'POST /api/requeue', 'POST /api/stop'];
+const REST_LINE = /^ {2}const REST = \{(.*)\};$/m.exec(SERVER), REST_KEYS = REST_LINE ? [...REST_LINE[1].matchAll(/(\w+): \(\) =>/g)].map(m => m[1]) : [];
 
 test('server.mjs loads routes/ and names no roadmap route; roadmap.mjs carries both keys', () => {
   assert.deepEqual(loadsOf(SERVER), ['engine/dash/routes/*.mjs'], 'the pick sees a change of a route module (PLAN-W9 3.2)');
@@ -44,12 +49,34 @@ test('no route module imports server.mjs or another route module (pages share th
   }
 });
 
+test('the Runs page is routes/runs.mjs: its keys there, their literals and the first helper of each of its stretches gone from server.mjs, no REST entry', () => {
+  const runs = ROUTES.find(m => m.name === 'runs');
+  assert.ok(runs, 'routes/runs.mjs is loaded');
+  const built = runs.mod.default({ o: {}, projects: [], use: () => ({}), track: x => x });
+  try { assert.deepEqual(Object.keys(built.routes).sort(), RUNS_KEYS); } finally { built.close(); }   // close: its CPU timer and the feeds
+  for (const k of RUNS_KEYS) assert.ok(!SERVER.includes(`'${k.split(' ')[1]}'`), `server.mjs still names ${k}`);
+  for (const n of ['cpuSample', 'txNeeds', 'agents', 'closureCtx', 'lockFreshA'])   // regions.mjs MARKS of the runs stretches
+    assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
+  assert.ok(REST_LINE, 'server.mjs answers cx.use for the pages not moved yet from REST');
+  assert.ok(!REST_KEYS.includes('runs'), 'runs has a module: no REST entry');
+  for (const k of REST_KEYS) assert.ok(!ROUTES.some(m => m.name === k), `${k} has a module and a REST entry`);
+});
+
+test('the census counts every GET of the Runs page (the event stream aside)', () => {
+  const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
+  assert.ok(ROUTES.some(m => m.name === 'runs'), 'routes/runs.mjs is loaded');
+  for (const k of RUNS_KEYS.filter(x => x.startsWith('GET ') && x !== 'GET /api/feed')) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
+});
+
 test('a key in two modules stops createDashboard naming both files; so does cx.use of a name no module has', async () => {
   const meta = mkTmp('dash-routes-meta-');
   const dup = await extra({ dup: "export default () => ({ routes: { 'GET /api/roadmap': () => ({}) } });\n" });
   assert.throws(() => createDashboard({ metaRoot: meta, routes: [...ROUTES, ...dup] }), e => /GET \/api\/roadmap/.test(e.message) && /roadmap\.mjs/.test(e.message) && /dup\.mjs/.test(e.message));
   const lost = await extra({ lost: "export default cx => { cx.use('nope'); return {}; };\n" });
   assert.throws(() => createDashboard({ metaRoot: meta, routes: [...ROUTES, ...lost] }), /nope/);
+  assert.ok(REST_KEYS.length, 'a page not moved yet is in REST');   // W9D2: one home per page: a module beside its REST entry stops the start
+  const twin = await extra({ [REST_KEYS[0]]: 'export default () => ({});\n' });
+  assert.throws(() => createDashboard({ metaRoot: meta, routes: [...ROUTES, ...twin] }), e => e.message.includes(REST_KEYS[0]) && /REST/.test(e.message));
 });
 
 test('the route is the module\'s: without routes/roadmap.mjs both roadmap routes are 404; with it, 200', { timeout: 120000 }, async () => {
