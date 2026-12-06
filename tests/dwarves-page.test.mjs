@@ -1,0 +1,225 @@
+// DWARVES S4 (DWARVES.md 3.1, 3.2, 2.4): History > Dwarves - the Crew cards, the Box scores (one row per dwarf and per config, grey rows
+// under the gate, a field a run lacks "not recorded"), the Retired hall, and the dossier (&dwarf=<id>: the identity card with the figure,
+// 4 summary numbers, Career, Box score, the acts Pin / Look / Retire / Recall, each a crew event + a DEC, Undo the reverse + a DEC citing
+// the first). Every dwarf name chip links to its dossier; the route is a W9 module whose GET reads every project and is in the census.
+// The pure renders on made-up answers; the route and the acts on the shared dash fixture (temp state); the 390 px row in a browser (CI).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { TABS, renderTab } from '../engine/dash/ui.mjs';
+import { MORE, routeTab, PAGE_KEYS, renderMore } from '../engine/dash/shell.mjs';
+import { dwarves, DWARVES_SUBS } from '../engine/dash/pages/dwarves.mjs';
+import { dwarfName } from '../engine/dash/cells.mjs';
+import { iconSvg, figureSvg } from '../engine/dash/norn/dwarf.mjs';
+import { SUB_CAP } from '../engine/dash/subviews.mjs';
+import { rollLook, crewState, readCrew } from '../engine/lib/crew.mjs';
+import { loadFolder } from '../engine/lib/folder.mjs';
+import { loadState, record } from '../engine/lib/records.mjs';
+import { fixture } from './helpers/dash-fixture.mjs';
+import { openPage, skipWhy } from './helpers/cdp.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const look = id => rollLook(id, 0);
+const stat = (o = {}) => ({ index: null, range: null, verdict: null, shown: false, runs: 0, words: 'not recorded', ...o });
+const STATS = { done: stat({ runs: 6, too_few: [6, 10], words: 'too few (6 of 10)' }), handoff: stat({ runs: 12, shown: true, index: 112, range: [96, 130], verdict: 'level', words: '112 (96-130)' }),
+  err: stat(), scope: stat(), red: stat(), tokens: stat({ runs: 12, shown: true, index: 131, range: [110, 150], verdict: 'better', words: '131 (110-150) better' }), usd: stat() };
+const LABELS = [['done', 'DONE+'], ['handoff', 'HO+'], ['err', 'ERR+'], ['scope', 'SCOPE+'], ['red', 'RED+'], ['tokens', 'TOK+'], ['usd', '$+']];
+const card = (id, name, o = {}) => ({ id, name, state: 'active', look: look(id), pins: [], hired: '2026-11-20T10:00:00Z', busy: null, G: 12, avg: 0.447, usd7: 8.5, ...o });
+const grow = (group, o = {}) => ({ group, G: 12, avg: 0.447, rw: 0, q: 1, crash: 0, stopped: 1, lost: 0, stats: STATS, ...o });
+const answer = (o = {}) => ({ at: '2026-12-06T10:00:00Z',
+  crew: [card('brakdun', 'Brakdun Stonebeard', { busy: { run: 'RUN-212', project: 'norn', lane: 'capacity-ux' }, pins: ['norn/capacity-ux'] }), card('oddal', 'Oddal Ironfist', { G: 3, avg: 0, usd7: 0 })],
+  retired: [card('kolur', 'Kolur Ashdelve', { state: 'retired', retired: '2026-12-01T00:00:00Z', why: 'too slow' })],
+  box: { labels: LABELS, dwarves: [grow('Brakdun Stonebeard', { id: 'brakdun' }), grow('Oddal Ironfist', { id: 'oddal', G: 3 })], configs: [grow('claude-opus-5-5/medium')], one_config: true, runs: 15 },
+  dossier: null, ...o });
+const dossier = (o = {}) => ({ ...card('brakdun', 'Brakdun Stonebeard', { busy: { run: 'RUN-212', project: 'norn', lane: 'capacity-ux' }, pins: ['norn/capacity-ux'] }),
+  config: { role: 'implementer', model: 'claude-opus-5-5', effort: 'high' }, prev_look: true, lanes: ['norn/capacity-ux', 'norn/dwarves'],
+  numbers: { runs: 12, landed: 5, usd7: 8.5, best: { label: 'TOK+', index: 131, n: 12 } },
+  career: { places: [{ project: 'norn', lane: 'capacity-ux', n: 9 }, { project: 'solve', lane: 'gen', n: 3 }], n: 12,
+    rows: Array.from({ length: 12 }, (_, i) => ({ id: `RUN-${300 - i}`, project: 'norn', lane: 'capacity-ux', stage: 'S1', outcome: i % 2 ? 'handoff' : 'done', usd: 1.25, landed: !(i % 3), at: `2026-12-0${(i % 5) + 1}T10:00:00Z` })) },
+  box: grow('Brakdun Stonebeard', { id: 'brakdun' }), ...o });
+
+test('placement: Dwarves is the fourth History page (after Records, Ledger, Docs); one name for its label, id and URL; its refetch keys', () => {
+  assert.deepEqual(MORE.find(([g]) => g === 'History')[1], ['records', 'ledger', 'docs', 'dwarves']);
+  const i = TABS.findIndex(([k]) => k === 'dwarves');
+  assert.deepEqual(TABS[i], ['dwarves', 'Dwarves']); assert.equal(TABS[i - 1][0], 'docs');
+  assert.equal(routeTab('dwarves'), 'dwarves');
+  assert.match(renderMore('dwarves', { project: 'p' }), /<a href="\?project=p&amp;tab=dwarves" data-tab="dwarves" aria-current="page"><svg[^]*?<span class="bl">Dwarves<\/span><\/a>/);
+  assert.ok(PAGE_KEYS.dwarves.includes('runs'), 'a run start or end repaints the crew');
+});
+
+test('Crew: three views (Crew, Box scores, Retired) on subviewPage; a card per active dwarf - icon, name, working / free, the pin, G, AVG, $ 7 days', () => {
+  assert.deepEqual(DWARVES_SUBS.map(v => v[0]), ['crew', 'box', 'retired']);
+  const html = dwarves({ ...answer(), sub: 'crew' });
+  assert.match(html, /<div class="phead pagehead" id="dwarves-head"><h2 class="ptitle">Dwarves<\/h2>/);
+  assert.match(html, /id="dwarves-sub-crew"[^>]*aria-pressed="true"/); assert.match(html, /id="dwarves-sub-retired"[^>]*>Retired <span class="mute">1<\/span>/);
+  const cards = html.match(/<article class="dwcard[^]*?<\/article>/g);
+  assert.equal(cards.length, 2, 'the active dwarves only');
+  assert.ok(cards[0].includes(iconSvg(look('brakdun'))), 'the icon of its stored look');
+  assert.match(cards[0], /<a class="aname" href="\?tab=dwarves&amp;dwarf=brakdun" data-dwarf="brakdun">Brakdun Stonebeard<\/a>/);
+  assert.match(cards[0], /working <span class="id">RUN-212<\/span> norn \/ capacity-ux/); assert.match(cards[1], /<span class="chip idle">free<\/span>/);
+  assert.match(cards[0], /pinned norn\/capacity-ux/); assert.doesNotMatch(cards[1], /pinned/);
+  assert.match(cards[0], /<b>12<\/b> G/); assert.match(cards[0], /<b>\.447<\/b> AVG/); assert.match(cards[0], /<b>\$8\.50<\/b> 7 days/);
+  assert.match(cards[1], /<b>\.000<\/b> AVG/);
+  assert.match(dwarves({ ...answer({ crew: [] }), sub: 'crew' }), /no dwarf hired yet/);
+});
+
+test('Box scores: one row per dwarf and one per config, a + number with its range, grey rows under the gate, "not recorded", the plain words', () => {
+  const html = dwarves({ ...answer(), sub: 'box' });
+  const table = html.match(/<table class="dwbox"[^]*?<\/table>/g);
+  assert.equal(table.length, 2, 'the dwarves table and the config table');
+  assert.match(table[0], /<th[^>]*>DONE\+<\/th>[^]*<th[^>]*>\$\+<\/th>/);
+  assert.equal((table[0].match(/<tr class="dwrow/g) || []).length, 2); assert.equal((table[1].match(/<tr class="dwrow/g) || []).length, 1);
+  assert.match(table[0], /<a class="aname" href="\?tab=dwarves&amp;dwarf=brakdun" data-dwarf="brakdun">Brakdun Stonebeard<\/a>/);
+  assert.match(table[0], /<td class="gate"[^>]*>too few \(6 of 10\)<\/td>/, 'under the gate: grey, in words');
+  assert.match(table[0], /<td class="gate"[^>]*>not recorded<\/td>/, 'a field no run carries');
+  assert.match(table[0], /<td class="better"[^>]*>131 \(110-150\) better<\/td>/); assert.match(table[0], /<td[^>]*>112 \(96-130\)<\/td>/);
+  assert.match(html, /Each \+ number compares a dwarf with what the crew does on runs like its own/);
+  assert.match(html, /100 is the crew; above 100 is better\. A number shows only after 10 runs/);
+  assert.match(html, /id="dwbox-one"[^>]*>All active dwarves share one config/, 'one config: the config row is the real comparison');
+  assert.doesNotMatch(dwarves({ ...answer({ box: { ...answer().box, one_config: false } }), sub: 'box' }), /dwbox-one/);
+});
+
+test('Retired: the hall - the full figure of the stored look, the why, Recall', () => {
+  const html = dwarves({ ...answer(), sub: 'retired' });
+  const c = html.match(/<article class="dwcard dwretired[^]*?<\/article>/)[0];
+  assert.ok(c.includes(figureSvg(look('kolur'))), 'the full figure, not the icon');
+  assert.match(c, /retired <span[^>]*>[^<]*<\/span> · too slow/);
+  assert.match(c, /<button[^>]*data-act="dwarf-act" data-do="recall" data-dwarf="kolur"[^>]*>Recall<\/button>/);
+  assert.match(dwarves({ ...answer({ retired: [] }), sub: 'retired' }), /nobody retired/);
+});
+
+test('the dossier: identity card with the figure (4x, 3x on a phone), the config line, hired / runs / state / pin, 4 numbers, Career then Box score, the acts', () => {
+  const html = dwarves({ ...answer({ dossier: dossier() }), sub: 'crew' });
+  assert.match(html, /<h2 class="ptitle">Brakdun Stonebeard<\/h2>/); assert.match(html, /data-act="dwarf-close"[^>]*>Dwarves<\/button>/, 'back to the crew');
+  assert.match(html, /<div class="dwfig">[^]*?class="dwarf-fig"[^]*?role="img" aria-label="Brakdun Stonebeard"/, 'the figure carries the name (no name beside it in the picture)');
+  assert.match(html, /implementer · claude-opus-5-5 · effort high/);
+  assert.match(html, /hired <span[^>]*>[^<]+<\/span> · 12 runs · working <span class="id">RUN-212<\/span> norn \/ capacity-ux/);
+  assert.match(html, /pinned to <b>norn\/capacity-ux<\/b>/);
+  const sum = html.match(/<div class="subsum" id="dwarves-sum">[^]*?<\/div><\/div><\/div>/)?.[0] ?? html.match(/id="dwarves-sum"[^]*$/)[0];
+  assert.equal((sum.match(/class="subnum/g) || []).length, 4);
+  assert.match(sum, /12<\/b><span class="small mute">runs/); assert.match(sum, /5<\/b><span class="small mute">landed/); assert.match(sum, /\$8\.50<\/b><span class="small mute">\$ 7 days/);
+  assert.match(sum, /131<\/b><span class="small mute">TOK\+ \(12 runs\)/);
+  assert.doesNotMatch(html, /id="dwarves-subs"/, 'two parts, no view switch (a switch has 3 or 4 views; S5 adds Memory)');
+  const career = html.slice(html.indexOf('id="dw-career"'), html.indexOf('id="dw-box"'));
+  assert.ok(career.length > 0 && html.indexOf('id="dw-career"') < html.indexOf('id="dw-box"'), 'Career, then Box score');
+  assert.match(career, /norn \/ capacity-ux <b>9<\/b>[^]*solve \/ gen <b>3<\/b>/);
+  assert.ok(career.indexOf('RUN-300') < career.indexOf('RUN-299'), 'newest first');
+  assert.match(career, /<span class="chip done">done<\/span>/); assert.match(career, /\$1\.25/); assert.match(career, /landed/);
+  assert.match(html.slice(html.indexOf('id="dw-box"')), /too few \(6 of 10\)/);
+  for (const [k, w] of [['pin', 'Pin'], ['unpin', 'Unpin'], ['reroll', 'Re-roll'], ['back', 'Back'], ['retire', 'Retire']]) assert.match(html, new RegExp(`data-act="dwarf-act" data-do="${k}" data-dwarf="brakdun"[^>]*>${w}`), `${w}`);
+  assert.match(html, /<select id="dwarf-pick-layer"/); assert.match(html, /data-do="pick"/);
+  assert.match(html, /<select id="dwarf-pin-lane"[^>]*>[^]*<option>norn\/dwarves<\/option>/);
+  assert.doesNotMatch(html, /data-do="recall"/);
+  const gone = dwarves({ ...answer({ dossier: dossier({ state: 'retired', busy: null, pins: [], retired: '2026-12-01T00:00:00Z', why: 'w' }) }) });
+  assert.match(gone, /data-do="recall"/); assert.doesNotMatch(gone, /data-do="retire"/); assert.doesNotMatch(gone, /data-do="pin"/);
+});
+
+test('the dossier\'s Career is capped by SUB_CAP with "show more"', () => {
+  const rows = Array.from({ length: SUB_CAP }, (_, i) => ({ id: `RUN-${1000 - i}`, project: 'p', lane: 'l', outcome: 'done', usd: 1, landed: false, at: '2026-12-01T00:00:00Z' }));
+  const html = dwarves({ ...answer({ dossier: dossier({ career: { places: [], rows, n: SUB_CAP + 5 } }) }) });
+  assert.match(html, /showing 40 of 45 · <button class="lnk" data-act="sub-more">show more<\/button>/);
+});
+
+test('every dwarf name chip links to its dossier (cells.mjs dwarfName)', () => {
+  assert.equal(dwarfName({ id: 'dori', name: 'Dori' }), ' <a class="aname" href="?tab=dwarves&amp;dwarf=dori" data-dwarf="dori">Dori</a>');
+  assert.match(dwarfName({ id: 'x', name: 'X', look: look('x') }), /^ <a class="aname" href="\?tab=dwarves&amp;dwarf=x" data-dwarf="x"><span class="dwarf-tile" aria-hidden="true"><svg/);
+  const idx = fs.readFileSync(path.join(HERE, '..', 'engine', 'dash', 'index.html'), 'utf8');
+  assert.match(idx, /closest\('a\[data-dwarf\]'\)/, 'index.html opens the dossier in the page on a plain click');
+  assert.match(idx, /from '\/pages\/dwarves-acts\.mjs'/);
+});
+
+test('the route: a W9 module (routes/dwarves.mjs) - its keys, the GET reads every project, the census asks it; no server.mjs line', async () => {
+  const mods = await loadFolder(pathToFileURL(path.join(HERE, '..', 'engine', 'dash', 'routes') + path.sep));
+  const m = mods.find(x => x.name === 'dwarves'); assert.ok(m, 'routes/dwarves.mjs is loaded');
+  const built = m.mod.default({ o: {}, projects: [], use: () => ({}), fail: (s, t) => Object.assign(new Error(t), { status: s }) });
+  assert.deepEqual(Object.keys(built.routes).sort(), ['GET /api/dwarves', 'POST /api/dwarves/act', 'POST /api/dwarves/undo']);
+  assert.equal(built.routes['GET /api/dwarves'].every, true, 'a career spans every project');
+  assert.ok(!fs.readFileSync(path.join(HERE, '..', 'engine', 'dash', 'server.mjs'), 'utf8').includes('dwarves'), 'server.mjs names no Dwarves route');
+  const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
+  assert.ok(census.includes("'/api/dwarves?project=kestrel'") && census.includes("'/api/dwarves?project=kestrel&dwarf=harvald-marblekeg'"), 'the census asks the crew and a dossier');
+});
+
+const crewOf = f => path.join(path.dirname(f.pa.state), 'crew', 'crew.jsonl');
+const addLooks = f => fs.appendFileSync(crewOf(f), ['harvald-marblekeg', 'vondrak-torchgrip'].map((id, i) => JSON.stringify({ v: 1, seq: 3 + i, at: '2026-10-30T00:00:01Z', id, kind: 'dwarf', ev: 'look', by: 'launcher', data: { roll: 0, config: look(id), prev: null, act: 'hire' } }) + '\n').join(''));
+
+test('GET /api/dwarves: the crew (working / free, G), the box scores from runstats (not recorded, too few), the dossier with its career', { timeout: 120000 }, async () => {
+  const f = await fixture();
+  try {
+    addLooks(f);
+    const r = await f.get('/api/dwarves?project=kestrel'); assert.equal(r.status, 200);
+    const by = Object.fromEntries(r.data.crew.map(c => [c.id, c]));
+    assert.deepEqual(Object.keys(by).sort(), ['harvald-marblekeg', 'vondrak-torchgrip']);
+    assert.deepEqual(by['vondrak-torchgrip'].busy, { run: 'RUN-2', project: 'kestrel', lane: 'render' }); assert.equal(by['harvald-marblekeg'].busy, null);
+    assert.equal(by['harvald-marblekeg'].G, 1); assert.deepEqual(by['harvald-marblekeg'].look, look('harvald-marblekeg'));
+    const h = r.data.box.dwarves.find(g => g.id === 'harvald-marblekeg');
+    assert.equal(h.group, 'Harvald Marblekeg'); assert.equal(h.stats.done.words, 'too few (1 of 10)'); assert.equal(h.stats.done.shown, false);
+    assert.equal(h.stats.err.words, 'not recorded', 'no run of it has a diff or slop: not recorded, never 0');
+    assert.ok(r.data.box.configs.length >= 1); assert.deepEqual(r.data.box.labels.map(l => l[0]), ['done', 'handoff', 'err', 'scope', 'red', 'tokens', 'usd']);
+    assert.equal(r.data.dossier, null);
+    const d = (await f.get('/api/dwarves?project=kestrel&dwarf=harvald-marblekeg')).data.dossier;
+    assert.equal(d.id, 'harvald-marblekeg'); assert.deepEqual(d.career.places, [{ project: 'kestrel', lane: 'seabed', n: 1 }]);
+    assert.deepEqual(d.career.rows.map(x => [x.id, x.outcome]), [['RUN-1', 'stopped']]); assert.equal(d.numbers.runs, 1);
+    assert.ok(d.lanes.includes('kestrel/gen'), 'the lanes a pin can name');
+    assert.equal((await f.get('/api/dwarves?project=kestrel&dwarf=nobody')).status, 404);
+    const html = renderTab('dwarves', { ...(await f.get('/api/dwarves?project=kestrel')).data, sub: 'crew' }, { project: 'kestrel' });
+    assert.match(html, /^<div id="panel-dwarves">/);
+  } finally { await f.done(); }
+});
+
+test('the acts: Pin / Look / Retire / Recall each write crew events + a DEC by the dashboard; Undo writes the reverse and a DEC citing the first', { timeout: 120000 }, async () => {
+  const f = await fixture();
+  try {
+    addLooks(f);
+    const S = f.pa.state, st = () => crewState(readCrew(S)).dwarves['harvald-marblekeg'], dec = id => loadState(S).items[id];
+    const pin = await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'pin', lane: 'kestrel/gen' });
+    assert.equal(pin.status, 200, JSON.stringify(pin.data)); assert.match(pin.data.dec, /^DEC-/); assert.equal(pin.data.what, 'pin Harvald Marblekeg to kestrel/gen');
+    assert.deepEqual(st().pins, ['kestrel/gen']);
+    assert.deepEqual(dec(pin.data.dec).data.links, ['dwarf:harvald-marblekeg']); assert.equal(dec(pin.data.dec).history[0].by, 'dashboard');
+    const u = await f.post('/api/dwarves/undo', { project: 'kestrel', dec: pin.data.dec });
+    assert.equal(u.status, 200, JSON.stringify(u.data)); assert.deepEqual(st().pins, []);
+    assert.deepEqual(dec(u.data.dec).data.links, ['dwarf:harvald-marblekeg', `dec:${pin.data.dec}`], 'the undo cites the act it takes back');
+    // retire drops the pin in the same DEC; its undo recalls and pins again
+    await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'pin', lane: 'kestrel/gen' });
+    assert.equal((await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'retire' })).status, 409, 'retire needs a why');
+    const ret = await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'retire', why: 'too slow' });
+    assert.equal(ret.status, 200); assert.equal(st().state, 'retired'); assert.deepEqual(st().pins, []);
+    const back = await f.post('/api/dwarves/undo', { project: 'kestrel', dec: ret.data.dec });
+    assert.equal(back.status, 200, JSON.stringify(back.data)); assert.equal(st().state, 'active'); assert.deepEqual(st().pins, ['kestrel/gen']);
+    // look: re-roll, pick one layer, back; the undo of a re-roll is the look before it
+    const before = st().look.config;
+    const rr = await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'reroll' });
+    assert.equal(rr.status, 200); assert.equal(st().look.roll, 1); assert.deepEqual(st().look.config, rollLook('harvald-marblekeg', 1));
+    const pk = await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'pick', pick: 'headwear=crown' });
+    assert.equal(pk.status, 200); assert.equal(st().look.config.headwear, 'crown');
+    await f.post('/api/dwarves/undo', { project: 'kestrel', dec: pk.data.dec }); assert.deepEqual(st().look.config, rollLook('harvald-marblekeg', 1));
+    await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'back' }); assert.deepEqual(st().look.config, before);
+    assert.equal((await f.post('/api/dwarves/act', { project: 'kestrel', id: 'harvald-marblekeg', do: 'pick', pick: 'headwear=tophat' })).status, 409);
+    assert.equal((await f.post('/api/dwarves/act', { project: 'kestrel', id: 'nobody', do: 'recall' })).status, 409);
+    assert.equal((await f.post('/api/dwarves/undo', { project: 'kestrel', dec: 'DEC-1' })).status, 409, 'a DEC with no crew act has nothing to undo');
+    // every act is one DEC on the project's records, with the dwarf in its links
+    const decs = Object.values(loadState(S).items).filter(i => i.kind === 'decision' && (i.data.links || []).includes('dwarf:harvald-marblekeg'));
+    assert.equal(decs.length, 9);
+  } finally { await f.done(); }
+});
+
+test('the browser: the Crew page and a dossier at 390 px - nothing scrolls sideways; a name chip opens the dossier in the page', { skip: skipWhy, timeout: 300000 }, async () => {
+  const f = await fixture(), pg = await openPage([390, 844]);
+  try {
+    addLooks(f);
+    record(f.pa.state, { kind: 'lane', ev: 'create', by: 'controller', data: { name: 'a-very-long-lane-name-that-must-wrap-on-a-phone-screen' } });
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    for (const sub of ['crew', 'box', 'retired']) {
+      await pg.go(`${f.url}/?project=kestrel&tab=dwarves&sub=${sub}`);
+      await pg.until(`document.body.dataset.ready === 'dwarves'`, 60000);
+      assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, `${sub}: no sideways scroll at 390 px`);
+    }
+    await pg.go(`${f.url}/?project=kestrel&tab=dwarves`);
+    await pg.until(`document.body.dataset.ready === 'dwarves' && !!document.querySelector('#panel-dwarves a[data-dwarf="harvald-marblekeg"]')`, 60000);
+    await pg.ev(`document.querySelector('#panel-dwarves a[data-dwarf="harvald-marblekeg"]').click()`);
+    await pg.until(`location.search.includes('dwarf=harvald-marblekeg') && !!document.querySelector('.dwfig svg')`, 30000);
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'the dossier: no sideways scroll at 390 px');
+    assert.ok(await pg.ev(`document.querySelector('.dwfig svg').getBoundingClientRect().width`) <= 96 + 1, 'the figure at 3x on a phone');
+  } finally { await pg.close(); await f.done(); }
+});
