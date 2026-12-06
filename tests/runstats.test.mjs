@@ -12,7 +12,7 @@ let n = 0;
 /** an ended worker run: o.data / o.end merge over a S2-era start (brief_stats) that ended done after 30 min */
 function run(o = {}) {
   const id = o.id ?? `RUN-b-${++n}`, start = o.start ?? n, end = { outcome: 'done', ...o.end };
-  return { id, kind: 'run', project: o.project ?? 'p', state: o.state ?? 'exited', created: at(start), data: { lane: 'L', stage: 'S1', model: 'opus', effort: 'high', class: 'implementation', role: 'implementer', brief_stats: BS, ...o.data },
+  return { id, kind: 'run', project: o.project ?? 'p', state: o.state ?? 'exited', created: at(start), data: { lane: 'L', stage: 'S1', model: 'opus', effort: 'high', class: 'implementation', brief_stats: BS, ...o.data },
     end, history: [{ ev: 'start', ts: at(start) }, { ev: 'end', ts: at(start + 30) }, ...(o.history ?? [])], ...(o.landed ? { landed: { why: 'x' } } : {}) };
 }
 const stat = k => STATS.find(s => s.key === k);
@@ -28,6 +28,7 @@ test('rows: one per ended worker run with its facts; a check-in, a MERGE, a help
     class: 'implementation', brief_stats: BS, attempt: 'resume', outcome: 'done', landed: true, tokens: 400, usd: 1.5, diff: { files: 2, added: 30, removed: 5 },
     slop: { block: 0, warn: 1, info: 2 }, refusals: null, reds: 0, redo_of: null, redo_by: [], questions: null, minutes: 30, ctx_peak: 150000 });
   assert.equal(runRows({ runs: [run({ state: 'killed' })] })[0].outcome, 'killed', 'a killed or lost run is ended, its state its outcome');
+  assert.equal(runRows({ runs: [run({ data: { agent: 'norn-planner' } })] })[0].role, 'planner', 'the role is the resolved agent role (ctxRole)');
 });
 
 test('rows: redo_by, reds, scope refusals (not watch ones) and ask.run questions are counted per run, per project', () => {
@@ -48,11 +49,11 @@ test('rows: redo_by, reds, scope refusals (not watch ones) and ask.run questions
 });
 
 test('not recorded: an old run (no brief_stats, before the first refusal / ask.run line) reads null, never 0, and a stat leaves it out', () => {
-  const old = run({ id: 'RUN-b-1', start: 1, data: { brief_stats: undefined, role: undefined }, end: { usage: undefined } });
+  const old = run({ id: 'RUN-b-1', start: 1, data: { brief_stats: undefined }, end: { usage: undefined } });
   const neu = run({ id: 'RUN-b-2', start: 100, end: { diff: { files: 1, added: 10, removed: 0 }, slop: { block: 1, warn: 0, info: 0 } } });
   const rows = runRows({ runs: [old, neu], refusals: [{ project: 'p', run: 'RUN-b-2', at: at(50) }], questions: [{ project: 'p', created: at(50), data: { ask: { run: 'RUN-b-2' } } }] });
   const o = rows.find(r => r.id === 'RUN-b-1');
-  for (const f of ['brief_stats', 'reds', 'refusals', 'questions', 'diff', 'slop', 'tokens', 'role']) assert.equal(o[f], null, f);
+  for (const f of ['brief_stats', 'reds', 'refusals', 'questions', 'diff', 'slop', 'tokens']) assert.equal(o[f], null, f);
   assert.equal(o.redo_of, null);
   const m = missingOf(rows);
   assert.equal(m.brief_stats, 1); assert.equal(m.reds, 1); assert.equal(m.refusals, 1); assert.equal(m.diff, 1); assert.equal(m.usd, 2);

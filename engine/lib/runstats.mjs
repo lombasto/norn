@@ -6,8 +6,10 @@
 //   role) until 8 remain. Index = 100 (O + a) / (E + a), inverted for bad counts so above 100 is better; a = 5 runs at the crew's rate.
 //   Range from O +- 1.96 sqrt(O) (Poisson); "better" / "worse" only when it leaves out 100. Gates: 10 recorded runs (per-line stats:
 //   2,000 changed lines; reds: 10 landings). Tokens and $ compare with the stratum median, winsorized at the crew's p95.
+//   The role is the start's resolved agent role (ctxRole: implementer / planner / runner, from its agent; data.role names only a helper).
 //   Reds and redo links are S2-era facts: a run whose start has no brief_stats predates them and reads "not recorded" for both.
 import { takesDwarf } from './runs.mjs';
+import { ctxRole } from './ctxlimit.mjs';
 
 export const RS = { a: 5, min: 8, runs: 10, lines: 2000, z: 1.96 };
 export const RS_BY = ['lane', 'config', 'dwarf'];
@@ -40,7 +42,7 @@ export function runRows({ runs, refusals = [], questions = [], merged = [] }, { 
   for (const r of runs) if (r.data?.redo_of) { const k = key(r.project, r.data.redo_of); redoBy.set(k, [...(redoBy.get(k) || []), r.id]); }
   return runs.filter(r => r.kind === 'run' && ENDED.includes(r.state) && takesDwarf(r.data) && !(Date.parse(r.created) < since)).map(r => {
     const d = r.data, e = r.end || {}, k = key(r.project, r.id), s2 = !!d.brief_stats;
-    return { id: r.id, project: r.project ?? null, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf_name ?? d.dwarf ?? null, role: d.role ?? null,
+    return { id: r.id, project: r.project ?? null, lane: d.lane ?? null, stage: d.stage ?? null, dwarf: d.dwarf_name ?? d.dwarf ?? null, role: ctxRole(d),
       config: configOf(d), model: d.model ?? null, effort: d.effort ?? null, class: d.class ?? null, brief_stats: d.brief_stats ?? null,
       attempt: d.resume_of || d.resumes ? 'resume' : 'first', outcome: r.state === 'exited' ? e.outcome ?? null : r.state, landed: !!r.landed || landed.has(k),
       tokens: tokensOf(e), usd: typeof e.cost_usd === 'number' ? e.cost_usd : null, diff: e.diff ?? null, slop: e.slop ?? null,
@@ -50,13 +52,13 @@ export function runRows({ runs, refusals = [], questions = [], merged = [] }, { 
 }
 
 /** the fields a row may lack -> { field: runs that lack it } */
-export const MISSING = ['dwarf', 'role', 'brief_stats', 'diff', 'slop', 'refusals', 'reds', 'questions', 'tokens', 'usd', 'minutes', 'ctx_peak'];
+export const MISSING = ['dwarf', 'brief_stats', 'diff', 'slop', 'refusals', 'reds', 'questions', 'tokens', 'usd', 'minutes', 'ctx_peak'];
 export const missingOf = rows => Object.fromEntries(MISSING.map(f => [f, rows.filter(r => r[f] === null).length]));
 
 // the stratum keys, most general first: a fallback drops them from the end
 const sizeBin = b => (!b ? '?' : b.bytes < 1536 ? '<1.5kB' : b.bytes <= 4096 ? '1.5-4kB' : '>4kB');
 const scopeBin = b => (!Number.isFinite(b?.scope_files) ? '?' : b.scope_files <= 3 ? '1-3' : b.scope_files <= 10 ? '4-10' : '>10');
-export const STRATUM = [['role', r => r.role ?? '?'], ['config', r => r.config], ['class', r => r.class ?? '?'], ['size', r => sizeBin(r.brief_stats)],
+export const STRATUM = [['role', r => r.role], ['config', r => r.config], ['class', r => r.class ?? '?'], ['size', r => sizeBin(r.brief_stats)],
   ['scope', r => scopeBin(r.brief_stats)], ['attempt', r => r.attempt]];
 /** every row's stratum prefix at each depth (0 = the whole crew .. all keys) -> Map row -> [prefix]; keys: STRATUM less the grouping's own
  *  key (--by config compares configs: a stratum keyed on config would hold none of the crew) */
@@ -129,7 +131,7 @@ export const runStats = (src, { by = 'dwarf', since = 0 } = {}) => { const rows 
 const q = v => (v === null || v === undefined ? '?' : v);
 const kTok = n => (n === null ? '?' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1e3)}k`);
 const briefWords = b => (!b ? 'brief ?' : `brief ${(b.bytes / 1024).toFixed(1)}kB ${b.items} item(s) ${b.scope_globs} glob(s) ${q(b.scope_files)} file(s)${b.tests ? ' tests' : ''}`);
-const rowLine = r => [r.id, r.project ?? '-', `${r.lane ?? '-'}${r.stage ? '/' + r.stage : ''}`, r.dwarf ?? '?', r.role ?? '?', r.config, r.class ?? '?', r.attempt,
+const rowLine = r => [r.id, r.project ?? '-', `${r.lane ?? '-'}${r.stage ? '/' + r.stage : ''}`, r.dwarf ?? '?', r.role, r.config, r.class ?? '?', r.attempt,
   r.outcome ?? '?', r.landed ? 'landed' : '-', `tok ${kTok(r.tokens)}`, `$${r.usd === null ? '?' : r.usd.toFixed(2)}`,
   `diff ${r.diff ? `${r.diff.files}f +${r.diff.added}/-${r.diff.removed}` : '?'}`, `slop ${r.slop ? `${r.slop.block}/${r.slop.warn}/${r.slop.info}` : '?'}`,
   `refused ${q(r.refusals)}`, `reds ${q(r.reds)}`, `redo_by ${r.redo_by.join(',') || '-'}`, `q ${q(r.questions)}`, `${q(r.minutes)}m`,
