@@ -43,6 +43,7 @@ export const PARTS = [
   { key: 'base', label: 'harness base prompt + tool schemas', ours: false },
   { key: 'agent', label: 'agent (role) prompt', ours: true },
   { key: 'norn', label: "Norn's appended prompt", ours: true },
+  { key: 'dwarf_memory', label: 'dwarf memory', ours: true },   // dwarves S5b (DWARVES 1.4): its own part, next to the headless line it rides
   { key: 'claude_md', label: 'CLAUDE.md / AGENTS.md chain', ours: true },
   { key: 'memory', label: 'memory index', ours: true },
   { key: 'hooks', label: 'hook-injected text', ours: true },
@@ -347,7 +348,8 @@ export function measureRun(r, o = {}) {
   const d = r.data || {}, end = r.end || {}, cache = o.cache || new Map(), family = familyOf(d, o.project) ?? 'claude';
   const base = { id: r.id, role: roleOfRun(r), family, executor: d.executor || 'claude', agent: d.agent ?? null, profile: d.launch_profile ?? null, resumed: !!d.resume_of,
     model: d.model ?? null, version: null, day: String(r.created).slice(0, 10), created: r.created, live,
-    turn1: null, startup: null, create1: null, cache_read: null, turns: null, src: null, items: null, calls: null, used: null, unit_usd: null, transcript: null };
+    turn1: null, startup: null, create1: null, cache_read: null, turns: null, src: null, items: null, calls: null, used: null, unit_usd: null, transcript: null,
+    dwarf_memory: d.dwarf_memory ?? null };   // S5b: what the start loaded of its dwarf's memory (runs.mjs withDwarf), from the record: never stored
   const rec = !live && o.store?.runs.get(r.id);
   if (rec) {
     const v = { ...base, ...Object.fromEntries(REC_KEYS.filter(k => k in rec).map(k => [k, rec[k]])), items: o.store.set(rec.set) };
@@ -430,7 +432,7 @@ export function standingSummary(runs, { days: windowDays = 7 } = {}) {
     days.get(dk).rs.push(r);
     if (r.items && Number.isFinite(r.turn1) && (!pick[k] || (r.items.method === 'request') >= (pick[k].items.method === 'request'))) pick[k] = r;
   }
-  for (const [k, r] of Object.entries(pick)) parts[k] = { run: r.id, created: r.created, profile: r.profile || PROFILE_NONE, ...splitOf(r.items, r.turn1) };
+  for (const [k, r] of Object.entries(pick)) parts[k] = { run: r.id, created: r.created, profile: r.profile || PROFILE_NONE, ...splitOf(r.items, r.turn1), ...(r.dwarf_memory ? { dwarf_memory: r.dwarf_memory } : {}) };
   const sum = rs => rs.reduce((n, r) => n + (r.cache_read || 0), 0);
   const items = Object.fromEntries([...groups].filter(([k]) => parts[k]).map(([k, rs]) => [k, roleItems(rs, { days: windowDays })]));
   const never = k => { const u = items[k]?.use; return u ? { runs: u.runs, never_tokens: u.never_tokens, share: u.share, usd_week: u.usd_week } : null; };

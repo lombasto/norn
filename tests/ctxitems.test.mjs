@@ -10,6 +10,7 @@ import { record } from '../engine/lib/records.mjs';
 import { HEADLESS_CORE } from '../engine/lib/harness/common.mjs';
 import { itemsOf, tokensFor, inventoryOf, ITEM_KINDS, ctxStoreDir, openStore, setHash, roleItems, flagsOf, flagLines, ADVISE } from '../engine/lib/ctxitems.mjs';
 import { splitParts, standingRuns, standingSummary, toolsUsed } from '../engine/lib/standing.mjs';
+import { memoryBlock } from '../engine/lib/lessons.mjs';
 
 after(cleanTmp);
 const w = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); return f; };
@@ -115,6 +116,25 @@ test('items: each tool loaded up front is its own item (DEC-b-236); the items st
   assert.equal(one('mcp__claude_ai_Lantern__lamp_dim').chars, JSON.stringify(add('mcp__claude_ai_Lantern__lamp_dim', 500)).length);
   assert.ok(!set.items.some(x => x.name === 'tool_addition'), 'no block row');
   for (const t of [22002, 21675]) assert.equal(tokensFor(set, t).reduce((n, x) => n + x.tokens, 0), t, `turn 1 = ${t}`);
+});
+
+// dwarves S5b (DWARVES 1.4): a dwarf's memory block (lessons.mjs memoryBlock) is its own item, "dwarf memory" in its own part - carved out of the
+// headless line where the harness appends it (claude), out of the launch prompt's head elsewhere; names and sizes only, the sum still turn 1
+test('items: a dwarf\'s memory block is the "dwarf memory" item of its own part, out of the headless line or the prompt\'s head', () => {
+  const dw = { name: 'Brakdun Stonebeard', memory: { lessons: [{ n: 1, text: 'run one test file with norn tests run', where: 'any', state: 'accepted', since: 't' }, { n: 2, text: 'read by line range', where: 'any', state: 'accepted', since: 'u' }] } };
+  const block = memoryBlock(dw, { project: 'p', lane: 'l' }), h = homeWith();
+  const sys = hd => hd.shape.system[1];
+  const a = head(h); sys(a).text += '\n\n' + block;
+  const set = itemsOf(a, { inventory: inventoryOf(h.home) }), one = (s, n) => s.items.find(x => x.name === n);
+  assert.deepEqual([one(set, 'dwarf memory')?.kind, one(set, 'dwarf memory')?.part, one(set, 'dwarf memory')?.source, one(set, 'dwarf memory')?.chars], ['prompt part', 'dwarf_memory', 'norn', block.length]);
+  assert.equal(one(set, 'headless line (--append-system-prompt)').chars, HEADLESS_CORE.length + 2, 'the headless line keeps its own words');
+  assert.equal(tokensFor(set, 22002).reduce((n, x) => n + x.tokens, 0), 22002);
+  const b = head(h); b.messages[0].content[1].text = `${block}\n\n${PROMPT}`;
+  const pset = itemsOf(b, { inventory: inventoryOf(h.home) });
+  assert.equal(one(pset, 'dwarf memory')?.chars, block.length, 'a harness with no system-prompt flag: the head of the prompt');
+  assert.equal(one(pset, 'the launch prompt').chars, PROMPT.length + 2);
+  assert.ok(!JSON.stringify(set).includes('read by line range'), 'no lesson text is stored');
+  assert.equal(one(itemsOf(head(h), { inventory: inventoryOf(h.home) }), 'dwarf memory'), undefined, 'no block: no item');
 });
 
 test('items: no request shape (an older CLI) - the attachments are weighed, the rest is one row, the sum is still the turn 1', () => {

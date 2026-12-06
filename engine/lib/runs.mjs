@@ -36,7 +36,7 @@ import { floorOf, raiseToFloor, floorBinds } from './floor.mjs';
 import { pathKey, metaRoot, loadProject } from './config.mjs';
 import { headOf } from './gitfacts.mjs';
 import { withCrew, pickDwarf, readCrew, crewState, projectOf, CrewError } from './crew.mjs';
-import { memoryBlock, landedLessons, withMemory } from './lessons.mjs';
+import { memoryBlock, memoryLessons, landedLessons, withMemory } from './lessons.mjs';
 import { shareOf, slotVerdict } from './share.mjs';
 import { resultDir, readResult, NO_RESULT } from './result.mjs';
 import { readPause, holdsStarts, pauseTerm, heldPriority } from './pausemode.mjs';
@@ -46,7 +46,7 @@ import { touchedOf, workOf, gatherIntents, briefIntent, casesOf, rulingsOf, ring
 import { collisions, collidePolicy, holdsOf, holdTerm, workerLine, hitLines, caseKey, otherOf, ringsOf, ringWhy } from './collide.mjs';
 import { prompt as basePrompt } from './harness/common.mjs';
 export { touchedOf };   // the tick renews claims with it; intents.mjs gathers every git fact of open work
-import { syncPolicy, reservedHelpOn, POLICY_DEFAULTS, MACHINE_DEFAULTS } from './policy.mjs';
+import { syncPolicy, reservedHelpOn, crewMemoryOn, POLICY_DEFAULTS, MACHINE_DEFAULTS } from './policy.mjs';
 
 const fwd = p => String(p).replace(/\\/g, '/');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -537,18 +537,21 @@ export function dwarfWait(o, staleMs = STALE_MS) {
 // event carries its id and its name then (dwarf_name: what the other homes show, records.mjs copyItems); a busy pinned dwarf refuses
 // (exit 3: a --queue start and the fill wait on it), and so does an unreadable store; help: the project's CURRENT policy.crew.reserved_help.
 // S5 (1.4): the dwarf's memory as the run reads it - a promoted lesson whose line is now in its doc (the worktree) leaves the memory first,
-// then the block of its loaded lessons that match this run (mem.block, '' for none) -> the caller puts it in the spec (lessons.mjs withMemory)
+// then the block of its loaded lessons that match this run (mem.block, '' for none) -> the caller puts it in the spec (lessons.mjs withMemory).
+// S5b: only while the project's CURRENT policy.crew.memory is on (default off); a land still happens when off - the review goes on, only
+// the load is held. The start says which (dwarf_memory: { on, lessons, chars }): the Context page's dwarf memory part reads it (standing.mjs).
 function withDwarf(o, info, staleMs, write, mem = {}) {
   if (!takesDwarf({ ...o, kind: o.kind || info.kind })) return write({});
   try {
     return withCrew(o.state, c => {
-      const { busy, past } = crewLoad(o.state, staleMs);
-      const p = pickDwarf(c.state, { project: projectOf(o.state), lane: o.lane }, busy, past, { help: reservedHelpOn(specPolicy({ ctx_from: policySource(o) })) });
+      const { busy, past } = crewLoad(o.state, staleMs), pol = specPolicy({ ctx_from: policySource(o) });
+      const p = pickDwarf(c.state, { project: projectOf(o.state), lane: o.lane }, busy, past, { help: reservedHelpOn(pol) });
       if (p.wait) throw new RunRefused(p.wait, 3);
       const id = p.dwarf ?? c.hire(), run = { project: projectOf(o.state), lane: o.lane };
       for (const n of landedLessons(c.state.dwarves[id], o.worktree)) c.act('lesson', id, 'launcher', { act: 'land', n, prev: 'promoted' });
-      mem.block = memoryBlock(c.state.dwarves[id], run);
-      return write({ dwarf: id, dwarf_name: c.state.dwarves[id].name });
+      const on = crewMemoryOn(pol), d = c.state.dwarves[id];
+      mem.block = on ? memoryBlock(d, run) : '';
+      return write({ dwarf: id, dwarf_name: d.name, dwarf_memory: on ? { on, lessons: memoryLessons(d, run).length, chars: mem.block.length } : { on } });
     });
   } catch (e) { if (e instanceof CrewError) throw new RunRefused(e.message, 3); throw e; }
 }

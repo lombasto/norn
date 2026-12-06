@@ -4,7 +4,8 @@
 // figure with crossed tools over it, the why, Recall). &dwarf=<id> is its dossier: the identity card (the figure at 4x, 3x on a phone,
 // the config of its last run, hired / runs / state / pin, the acts), 4 numbers, then three views on subviewPage: Career, Box score and
 // (S5) Memory - its lessons with where / from / by / at, pending ones highlighted with Accept / Reject, the history counts, Reset memory
-// and Restore. Pure: the data is GET /api/dwarves (routes/dwarves.mjs); the acts are dwarves-acts.mjs.
+// and Restore; S5b: Edit on a pending or loaded lesson (its text, where and fault kind) and, for a lesson tied to a fault kind, the line
+// "since this lesson: n repeats in m runs". Pure: the data is GET /api/dwarves (routes/dwarves.mjs); the acts are dwarves-acts.mjs.
 import { esc, fin, chip, fmtDate, fmtTime, dwarfName } from '../cells.mjs';
 import { pickSub, subviewPage, subMore } from '../subviews.mjs';
 import { iconSvg, figureSvg } from '../norn/dwarf.mjs';
@@ -61,9 +62,18 @@ const LESSON_CHIP = { pending: ['warn', 'pending'], accepted: ['ok', 'accepted']
 // the buttons of one lesson by its state: a pending one is ruled, a loaded one goes to the docs or is dropped, an archived one comes back
 const lessonActs = (x, l) => ({ pending: [['accept', 'Accept', ''], ['reject', 'Reject', 'ghost']], accepted: [['promote', 'To the docs', 'ghost'], ['drop', 'Drop', 'ghost']],
   promoted: [['accept', 'Keep personal', 'ghost'], ['drop', 'Drop', 'ghost']], archived: [['lesson-restore', 'Restore', 'ghost']] }[l.state] || []).map(([k, w, c]) => actBtn(x, k, w, c, l.n)).join('');
+// S5b Edit: a pending or loaded lesson's text, where and fault kind in boxes of its own (ids by its number), saved as one crew event + a DEC
+// with Undo (dwarves-acts.mjs reads the boxes); folded shut so the list stays short
+const EDITABLE = ['pending', 'accepted', 'promoted'];
+const many = (n, w) => `${esc(n)} ${w}${n === 1 ? '' : 's'}`;
+// "since this lesson" (DWARVES 1.4): the route's count (lessons.mjs sinceLesson) of the dwarf's runs after the accept that hit its fault kind
+const sinceWords = s => `since this lesson: ${many(s.repeats, 'repeat')} in ${many(s.runs, 'run')}`;
+const lessonEdit = (x, l) => (!EDITABLE.includes(l.state) ? '' : `<details class="dwedit"><summary>Edit</summary><div class="acts dwmemin">
+  <input type="text" id="dwarf-edit-text-${esc(l.n)}" aria-label="The lesson's text" maxlength="200" value="${esc(l.text)}"><input type="text" id="dwarf-edit-where-${esc(l.n)}" aria-label="Where it holds: any, project:name or lane:project/lane" maxlength="200" value="${esc(l.where)}">
+  <select id="dwarf-edit-fault-${esc(l.n)}" aria-label="The fault kind it is tied to"><option value="">no fault kind</option>${Object.entries(x.memory.faults || {}).map(([k, w]) => `<option value="${esc(k)}"${l.fault === k ? ' selected' : ''}>${esc(w)}</option>`).join('')}</select>${actBtn(x, 'edit', 'Save', '', l.n)}</div></details>`);
 const lessonRow = (x, l) => `<li class="dwlesson${l.state === 'pending' ? ' dwpending' : ''}" data-state="${esc(l.state)}"><div class="dwltext">${esc(l.text)}</div>
-  <div class="small dwlmeta">${chip(...LESSON_CHIP[l.state])}<span class="mute">where</span> <b>${esc(l.where)}</b><span class="mute">from</span> <span class="id">${esc(l.from ?? '-')}</span>${l.of ? ` <span class="mute">copied from</span> ${esc(l.of)}` : ''}${l.by ? ` <span class="mute">by</span> ${esc(l.by)} <span class="mute">${esc(fmtTime(l.at))}</span>` : ''}${l.doc ? ` <span class="mute">doc</span> <span class="mono">${esc(l.doc)}</span>` : ''}</div>
-  ${x.state === 'retired' ? '' : `<div class="acts">${lessonActs(x, l)}</div>`}</li>`;
+  <div class="small dwlmeta">${chip(...LESSON_CHIP[l.state])}<span class="mute">where</span> <b>${esc(l.where)}</b><span class="mute">from</span> <span class="id">${esc(l.from ?? '-')}</span>${l.of ? ` <span class="mute">copied from</span> ${esc(l.of)}` : ''}${l.by ? ` <span class="mute">by</span> ${esc(l.by)} <span class="mute">${esc(fmtTime(l.at))}</span>` : ''}${l.doc ? ` <span class="mute">doc</span> <span class="mono">${esc(l.doc)}</span>` : ''}${l.fault ? ` <span class="mute">fault</span> ${esc(x.memory.faults?.[l.fault] ?? l.fault)}` : ''}</div>
+  ${l.since ? `<div class="small"><span class="dwsince">${sinceWords(l.since)}</span></div>` : ''}${x.state === 'retired' ? '' : `<div class="acts">${lessonActs(x, l)}</div>${lessonEdit(x, l)}`}</li>`;
 function memoryPart(x) {
   const m = x.memory, c = m.counts, pending = m.lessons.filter(l => l.state === 'pending'), rest = m.lessons.filter(l => l.state !== 'pending');
   const counts = `<p class="small" id="dw-mem-counts">${esc(m.loaded)} of ${esc(m.cap)} lessons loaded · history: ${esc(c.accepted)} accepted, ${esc(c.rejected)} rejected, ${esc(c.docs)} moved to the project docs${c.archived ? `, ${esc(c.archived)} archived` : ''}</p>`;
