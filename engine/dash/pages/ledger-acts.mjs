@@ -3,6 +3,7 @@
 // the record in the dashboard's drawer (#srcview, the code viewer's: the head and body are the record's).
 import DOMPurify from '/vendor/purify.es.mjs';
 import { recView, ledgerView, recordHead, renderRecord } from './ledger.mjs';
+import { proseKeys } from './inbox-acts.mjs';
 const flip = (set, k) => { if (set.has(k)) set.delete(k); else set.add(k); };
 const V = f => (b, { render }) => { f(b.dataset.show ?? ''); render(); };
 export const acts = {
@@ -12,10 +13,10 @@ export const acts = {
   'rec-lane': V(k => { recView.lane = k; }),
   'rec-sort': V(k => { recView.sort = k; }),
   'ledger-kind': V(k => flip(ledgerView.kinds, k)),
-  'rec-open': (b, { S, $ }) => {
-    const d = S.last || {}, r = [...(d.directives || []), ...(d.decisions || [])].find(x => x.id === b.dataset.id);
+  'rec-open': (b, c) => {
+    const { S, $ } = c, d = S.last || {}, r = [...(d.directives || []), ...(d.decisions || [])].find(x => x.id === b.dataset.id);
     $('#dlv').hidden = true; $('#rmed').hidden = true; $('#srcview').hidden = false;
-    $('#srcview-head').innerHTML = r ? DOMPurify.sanitize(recordHead(r)) : '';
-    $('#srcview-body').innerHTML = DOMPurify.sanitize(renderRecord(r, d, { project: S.project, now: Date.now() }));
+    $('#srcview-head').innerHTML = r ? DOMPurify.sanitize(recordHead(r)) : '';   // readable-text S7: the drawer's texts get the page's keys (ctx.prose), as the rows do
+    $('#srcview-body').innerHTML = DOMPurify.sanitize(renderRecord(r, d, { project: S.project, now: Date.now(), prose: proseKeys(c) }));
   },
 };

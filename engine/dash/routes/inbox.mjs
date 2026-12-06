@@ -1,6 +1,6 @@
 // The Inbox page's routes (PLAN-W9 3.4, stage D4): its rows (GET /api/inbox: the setup, hold, speed, context, hand-edit, login,
-// question, enforce, audit, fixer and Resolved rows, and the prose renderer's keys), the renderer's keys alone and what a page's chips name
-// (GET /api/prose, POST /api/prose/resolve: readable-text S2), the owner's answer in a thread and the check-in
+// question, enforce, audit, fixer and Resolved rows), the prose renderer's keys - their one source, every page reads them as ctx.prose
+// (readable-text S7) - and what a page's chips name (GET /api/prose, POST /api/prose/resolve: readable-text S2), the owner's answer in a thread and the check-in
 // that replies at once (replyNow), a directive, the first task, and the hand-edit card's take back / keep and its diff (regions.mjs
 // files those two under lanes; the Inbox's card is their caller). The world's needs by lane (laneNeeds, lanes.mjs worldOf) are written
 // here. server.mjs loads it with every module of the folder; the core and the other pages take its share through cx.use('inbox'). The
@@ -25,7 +25,6 @@ import { existsA, existsS } from '../../lib/fsnap.mjs';
 import { answererOf } from '../home.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
 import { docKey } from '../docparts.mjs';
-import { pathsIn } from '../prose.mjs';
 import { repoFile } from '../../lib/testtimes.mjs';
 import { projectHome } from '../../lib/monorepo.mjs';
 import { enforceCardsAsync } from '../../lib/rules.mjs';
@@ -133,8 +132,8 @@ export default cx => {
     laneNeeds.set(p.name, needs);
     return out;
   }
-  // RM-30 S1: what the prose renderer (prose.mjs) needs per project: its lane names, its GitHub repo (PR / commit links; the origin is
-  // read once per root, by the refresher: a GET before its answer links nothing) and the Docs key of each path the Inbox texts name that the Docs reader can show (a scan row or a project doc)
+  // RM-30 S1: the project's GitHub repo for the prose renderer's PR / commit links; the origin is read once per root, by the refresher
+  // (a GET before its answer links nothing)
   const repoOf = new Map();
   const repoSlug = p => repoOf.get(p.root) ?? null;
   const repoRead = p => { if (!repoOf.has(p.root)) repoOf.set(p.root, kid('git', ['-C', p.root || '.', 'remote', 'get-url', 'origin'], { timeout: 5000 }).then(out => githubRepo(String(out).trim()), () => null)); };
@@ -155,19 +154,16 @@ export default cx => {
     for (const w of want) { const k = /[\\/]/.test(w) ? byPath.get(fwdLow(path.resolve(p.root || '.', w))) : byName.get(w.toLowerCase()); if (k) docs[w] = k; }
     return docs;
   }
-  async function proseOf(p, items) {
-    const texts = items.flatMap(i => [i.body, i.title, i.why, i.answer?.text, i.recommend?.why, i.file && `\`${i.file}\``, i.card?.why, ...(i.options || []).flatMap(o => [o.text ?? o.t, o.cost ?? o.c])]).filter(x => typeof x === 'string');
-    const { lanes, repo } = await keysOf(p);   // the homes ride GET /api/prose only: /api/records is at its bytes-per-row budget (S7 drops this key)
-    return { lanes, repo, docs: docsOf(p, [...new Set(texts.flatMap(pathsIn))]) };
-  }
   // readable-text S2 (POST /api/prose/resolve): what a page drew and had no key for. A path: its Docs key as above, else a file of the repo as
   // { code: repo-relative path } (what Code's &file= and /api/source take; testtimes.repoFile: nothing outside the repo or under .git), else
-  // null - it stays a copy chip. A GRD id: the run it was raised on, else null.
+  // (S7) a bare name the one file of the Code page's index that carries it (cx.use('code').fileByName), else null - it stays a copy chip.
+  // A GRD id: the run it was raised on, else null.
   async function resolve(p, paths, grd) {
     const docs = docsOf(p, paths), repo = p.root ? projectHome(p) : null, root = repo && await fs.promises.realpath(repo).catch(() => null);
     const items = grd.length ? fold(await readEventsAsync(recordsFile(p.state, 'guard'))).items : {};   // guard.jsonl: its own file, not in the loadState fold
     const code = w => { const rel = path.isAbsolute(w) || /^[a-z]:[\\/]/i.test(w) ? path.relative(root, w) : w, real = repoFile(root, rel); return real ? { code: path.relative(root, real).split(path.sep).join('/') } : null; };
-    return { paths: Object.fromEntries(paths.map(w => [w, docs[w] ? { doc: docs[w] } : root ? code(w) : null])),
+    const named = root && paths.some(w => !/[\\/]/.test(w)) ? await cx.use('code').fileByName(p) : null, byName = w => (named?.get(w) ? code(named.get(w)) : null);
+    return { paths: Object.fromEntries(paths.map(w => [w, docs[w] ? { doc: docs[w] } : root ? code(w) ?? byName(w) : null])),
       grd: Object.fromEntries(grd.map(id => [id, (items[id]?.kind === 'guard' && items[id].data?.run) || null])) };
   }
   const listOf = (data, k, re) => { const v = data[k] ?? [];
@@ -183,8 +179,7 @@ export default cx => {
   return {
     routes: {
       'GET /api/inbox': async ({ url }) => { const ps = pick(url, { all: true }), per = await Promise.all(ps.map(inbox)), items = per.flat();
-        const prose = Object.fromEntries(await Promise.all(ps.map(async (p, i) => [p.name, await proseOf(p, per[i])])));
-        return { items, needs_you: needsYou(items), prose, stale_ms: STALE_MS }; },   // stale_ms: the Runs page's stale mark, for the Inbox's stall line
+        return { items, needs_you: needsYou(items), stale_ms: STALE_MS }; },   // stale_ms: the Runs page's stale mark, for the Inbox's stall line
       'GET /api/prose': async ({ url }) => keysOf(one(url)),
       'POST /api/prose/resolve': async ({ data }) => resolve(cx.projectOf(data), listOf(data, 'paths', /^[^\0]{1,1000}$/), listOf(data, 'grd', /^GRD-(?:[a-z][a-z0-9]{0,15}-)?\d+$/)),
       'GET /api/handedit/diff': async ({ url }) => {   // RM-35: last written by Norn vs now, for the diff viewer
@@ -247,6 +242,6 @@ export default cx => {
       },
     },
     refresh: p => repoRead(p),   // the origin read once per root (a git child): the refresher's step, at the place it had in the core's list
-    share: { inbox, lazy, laneNeeds, proseOf },
+    share: { inbox, lazy, laneNeeds },
   };
 };
