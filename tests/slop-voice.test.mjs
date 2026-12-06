@@ -1,6 +1,7 @@
 // SloppaChoppa stage F (RM-43): the second voice - the `model` rule kind. Temp git repos; the model is the fake executor (FAKE_RESULT =
 // the canned answer) or a recorded answer: no real model call. The quote check, the docs / test-only skips, the ranked budget, the
-// routing, the ratings and the Guard rows; RM-a-68: the risk gate that spends short reads on the riskiest diffs.
+// routing, the ratings and the Guard rows; RM-a-68: the risk gate that spends short reads on the riskiest diffs; no-shim S1 (RM-38): M2's
+// question, its leads, and a short day's reads spent on shim-like diffs first.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,7 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadRules, slopCheck, fingerprint, matchAny } from '../engine/lib/slop/check.mjs';
 import { makeTool } from '../engine/lib/slop/tools.mjs';
-import { VOICE, voicePrompt, parseHunks, voiceRoute, voiceCall, askVoice, branchClass, voiceGate, VOICE_GATE } from '../engine/lib/slop/voice.mjs';
+import { VOICE, voicePrompt, parseHunks, voiceRoute, voiceCall, askVoice, branchClass, voiceGate, VOICE_GATE, leadLines } from '../engine/lib/slop/voice.mjs';
 import { codeIndex } from '../engine/lib/codeindex.mjs';
 import { codeSignals, writeSignals } from '../engine/lib/codesignals.mjs';
 import { SETTINGS, applySettings, sectionOf } from '../engine/lib/policy.mjs';
@@ -33,9 +34,9 @@ const answer = findings => JSON.stringify({ findings });
 // a tool that records the model prompts it got and answers with `text`
 const asking = text => { const asked = []; const tool = (rule, _side) => { if (rule.kind !== 'model') return null; asked.push(rule); return text; }; tool.asked = asked; return tool; };
 
-test('the six questions ship as model rules, every one in shadow at WARN', () => {
+test('the six questions ship as model rules at WARN: M2 (shims, RM-38 S1) plain, so its findings reach the PR body; the other five in shadow', () => {
   assert.deepEqual(MODEL.map(r => r.id), ['M1', 'M2', 'M3', 'M4', 'M5', 'M6']);
-  for (const r of MODEL) { assert.equal(r.shadow, true, r.id); assert.equal(r.level, 'WARN', r.id); assert.ok(r.question.length > 20, r.id); }
+  for (const r of MODEL) { assert.equal(!!r.shadow, r.id !== 'M2', r.id); assert.equal(r.level, 'WARN', r.id); assert.ok(r.question.length > 20, r.id); }
   assert.deepEqual(MODEL.filter(r => r.on.includes('tests')).map(r => r.id), ['M3'], 'a test-only branch asks question 3 alone');
 });
 
@@ -89,6 +90,30 @@ test('the input is ranked and capped: rule-hit hunks first, then code, then test
   assert.ok(q.prompt.indexOf('--- src/plain.mjs') < q.prompt.indexOf('--- tests/t.test.mjs'), 'code before tests');
   assert.equal(branchClass(['docs/a.md', 'tests/b.test.mjs'], matchAny), 'tests');
   assert.equal(parseHunks('diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,3 @@\n a\n-b\n+c\n+d\n').map(h => h.added.map(a => a.line)).join(), '2,3');
+});
+
+// no-shim S1 (RM-38): M2's question carries the three cases the hand check found wrong or unclear, and its leads (rule data, never
+// findings) put a shim-like hunk first when the budget cuts
+const M2 = MODEL.find(r => r.id === 'M2');
+test('M2 asks with the three cases: a stale name is no shim, a second source current code still writes is no shim, quote the line that keeps the old form', () => {
+  const p = voicePrompt({ rules: [M2], hunks: [], match: matchAny }).prompt;
+  for (const re of [/a name that is merely stale[^.]*is no shim/i, /a second source that current code still writes is no shim/i, /quote the line that keeps the old form alive, not its caller/i]) { assert.match(M2.question, re); assert.match(p, re); }
+});
+
+test('M2\'s leads: a hunk with a two-key ?? on one object, words for an old format or a name alternation goes before a plain hunk when the budget cuts; a lead is never a finding', () => {
+  const big = 'x'.repeat(Math.floor(VOICE.diff_tokens * VOICE.bytes_per_token * 0.6));
+  const hunk = (file, line, text) => ({ file, text: `@@ -0,0 +${line},1 @@\n+${text}`, added: [{ line, text }] });
+  for (const lead of ['const key = o.key ?? o.k;', '// a log from before the origin field: plain text is the owner\'s', 'const re = /^(norn|meta) tests/;']) {
+    const p = voicePrompt({ rules: [M2], hunks: [hunk('src/plain.mjs', 1, big), hunk('src/inbox.mjs', 3, `${lead} // ${big}`)], match: matchAny });
+    assert.deepEqual(p.shown, ['src/inbox.mjs'], lead);
+  }
+  const plain = voicePrompt({ rules: [M2], hunks: [hunk('src/plain.mjs', 1, big), hunk('src/inbox.mjs', 3, `const key = o.key ?? fallback; // ${big}`)], match: matchAny });
+  assert.deepEqual(plain.shown, ['src/plain.mjs'], 'two objects: no lead, arrival order');
+  assert.deepEqual(leadLines([hunk('tests/a.test.mjs', 1, 'const k = o.key ?? o.k;'), hunk('docs/a.md', 1, 'a file from before the field'), hunk('src/a.mjs', 4, 'const k = o.key ?? o.k;')], [M2], matchAny),
+    [{ rule: 'M2', file: 'src/a.mjs', line: 4, text: 'const k = o.key ?? o.k;' }], 'code lines only: a test or a doc is no lead');
+  const repo = repoOf({ 'src/a.mjs': 'export const a = 1;\n' }, { 'src/a.mjs': 'export const a = 1;\nexport const k = o => o.key ?? o.k;\n' });
+  const r = slopCheck({ repo, base: 'main', rules: [M2], tool: asking(answer([])) });
+  assert.deepEqual(r.findings, [], 'the lead orders the input; only the model makes a finding');
 });
 
 test('the run end calls the routed executor once, no tools (the fake executor); with no route each model rule is a WARN could-not-run, never invented', () => {
@@ -215,6 +240,10 @@ test('the gate: enough reads left -> read; fewer than the diffs expected -> only
   assert.equal(voiceGate({ risk: lo, cap: 15, used: 15, checks, now: NOON }).read, true, 'at the cap the cap itself refuses (makeTool)');
   assert.equal(voiceGate({ risk: lo, cap: null, used: 99, checks, now: NOON }).read, true, 'no cap: always read');
   assert.equal(voiceGate({ risk: lo, cap: 1, used: 0, checks: [], now: NOON }).expected, 1, 'no history: this diff is the one expected');
+  const lead = { rule: 'M2', file: 'src/inbox.mjs', line: 31, text: 'const key = o.key ?? o.k;' }, first = voiceGate({ risk: lo, cap: 15, used: 13, checks, now: NOON, lead });
+  assert.deepEqual([first.read, first.bar], [true, 60], 'no-shim S1 (Q-b-150): a short day spends its reads on a shim-like diff first, under the bar');
+  assert.equal(first.why, '2 reads left, ~5 diffs expected today; a shim-like line (src/inbox.mjs:31), M2 reads it first: read');
+  assert.equal(voiceGate({ risk: lo, cap: 15, used: 15, checks, now: NOON, lead }).why, 'daily cap 15 reached', 'the cap stays: a lead never buys a read over it');
 });
 
 test('the run end: a low-rank diff on a short day is skipped with the gate\'s words and no call; a high-rank one is read; the run end says the rank line', () => {
@@ -246,6 +275,11 @@ test('the run end: a low-rank diff on a short day is skipped with the gate\'s wo
     assert.equal(high.check.voice_reads, 1);
     assert.match(high.risk, /^riskier than \d+ % of the last 13 landings/);
     assert.equal(endCheck({ repo, state, projectDir: pd, voice: route, now: NOON }).risk, high.risk, 'the stored check reused: the rank line still said');
+    branch('feat/shim', 'export const a = o => o.key ?? o.k;\n');
+    const shim = endCheck({ repo, state, projectDir: pd, voice: route, now: NOON });
+    assert.equal(shim.gate.read, true, shim.gate.why);
+    assert.match(shim.gate.why, /^1 reads left, ~5 diffs expected today; a shim-like line \(src\/a\.mjs:1\), M2 reads it first: read$/);
+    assert.equal(shim.check.voice_reads, 1, 'a low-rank diff with a shim-like line is read on a short day');
   } finally { if (was === undefined) delete process.env.FAKE_RESULT; else process.env.FAKE_RESULT = was; }
 });
 
@@ -280,7 +314,7 @@ test('precision per rule; at 90 % over 20 rated it may go to BLOCK, under 50 % t
   assert.equal(by.M3.suggest, null, 'fewer than 20 rated: no call yet');
   assert.equal(by.M4.suggest, 'TREND');
   assert.deepEqual([by.M5.rated, by.M5.precision, by.M5.suggest], [0, null, null]);
-  assert.ok(MODEL.every(r => r.shadow && r.level === 'WARN'), 'the rule files are untouched: the owner or the controller records the change');
+  assert.ok(MODEL.every(r => r.level === 'WARN'), 'the rule files are untouched: the owner or the controller records the change');
 });
 
 test('the Guard lists each unrated model finding with its thumbs (shadow: low, never a fix batch to send)', () => {
