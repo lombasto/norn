@@ -17,16 +17,18 @@ import { runHarness } from './executors.mjs';
 // every model: the relative token-type weights the class cost (classcost.mjs) and the replay test (outreplay.mjs) rank by. No %-of-week
 // uses them: that is the priced spend (usd: each type x its model's list price, livecost.usageUsd). A write without the 5m / 1h split = 1 h.
 export const WEIGHTS = { cache_read: 1, cache_create_5m: 12.5, cache_create_1h: 20, input: 10, output: 50 };
-const TYPES = ['cache_read', 'cache_create', 'input', 'output'], SUMS = [...TYPES, 'weighted', 'usd'];
-const zero = () => ({ cache_read: 0, cache_create: 0, input: 0, output: 0, weighted: 0, usd: 0 });
+const TYPES = ['cache_read', 'cache_create', 'input', 'output'], SUMS = [...TYPES, 'thinking', 'weighted', 'usd'];
+const zero = () => ({ cache_read: 0, cache_create: 0, input: 0, output: 0, thinking: 0, weighted: 0, usd: 0 });
 const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const add = (a, b) => { for (const k of SUMS) a[k] += b[k]; return a; };
 const sum4 = t => t.cache_read + t.cache_create + t.input + t.output;
 
-/** An API usage object (transcript message / CLI final json) on model -> { cache_read, cache_create, input, output, weighted, usd (list
- *  price, livecost.usageUsd; aggregate: a sum of many calls, so no long-prompt tier) }. */
+/** An API usage object (transcript message / CLI final json) on model -> { cache_read, cache_create, input, output, thinking, weighted, usd (list
+ *  price, livecost.usageUsd; aggregate: a sum of many calls, so no long-prompt tier) }. thinking (usage-context S7c, PLAN-effort 3.3) is the part
+ *  of output the model thought: billed inside output at the output price, so it is a display split - no weight, no price, never in a sum. */
 export function fromUsage(u = {}, model, { aggregate = false } = {}) {
   const t = { cache_read: num(u.cache_read_input_tokens), cache_create: num(u.cache_creation_input_tokens), input: num(u.input_tokens), output: num(u.output_tokens) };
+  t.thinking = Math.min(t.output, num(u.output_tokens_details?.thinking_tokens));
   const c5 = Math.min(t.cache_create, num(u.cache_creation?.ephemeral_5m_input_tokens));
   t.weighted = t.cache_read * WEIGHTS.cache_read + c5 * WEIGHTS.cache_create_5m + (t.cache_create - c5) * WEIGHTS.cache_create_1h
     + t.input * WEIGHTS.input + t.output * WEIGHTS.output;
