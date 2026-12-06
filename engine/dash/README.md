@@ -154,7 +154,7 @@ directives, overrules and stops become events; the generated views are re-render
 `engine/dash/ASK.md`): a reply line `DIRECTIVE: ...` becomes a directive record (via talk). Settings writes `local/budget.json`
 and the project's `project.json` and regenerates the marked policy lines (`<!-- policy:<key> -->`) in `project.policy_targets`.
 
-## API (GET, `?project=<name>`; overview / inbox / lanes / agents also take `all`)
+## API (GET, `?project=<name>`; strip / inbox / lanes / agents also take `all`)
 Every route is a module of `engine/dash/routes/` (PLAN-W9 3.4), loaded by folder: `server.mjs` names no route, only the gate (the
 127.0.0.1 / Host / Origin checks, a paired phone's cookie, an unpaired phone's pairing page and claim) and the POST token check run
 before them. A module's default export takes the core's context `cx` and returns `{ routes: { 'METHOD /path': q => body }, prime(p,

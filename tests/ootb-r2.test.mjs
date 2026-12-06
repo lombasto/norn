@@ -81,14 +81,12 @@ test('N-5 an auth exit: the CLI line names the login command; Overview counts a 
   try {
     const url = `http://127.0.0.1:${app.server.address().port}`, get = async x => (await fetch(url + x)).json();
     assert.deepEqual((await get('/api/projects')).projects.map(p => p.name), ['harbour']);   // re-reads machine.json
-    const ov = await get('/api/overview');
-    const row = ov.needs.find(i => i.type === 'login');
-    assert.ok(row, 'a needs-you login row\n' + JSON.stringify(ov.needs));
-    assert.ok(ov.needs_you >= 1);
+    const items = (await get('/api/inbox')).items, row = items.find(i => i.type === 'login');   // the header's count is the strip's; its rows are the Inbox's
+    assert.ok(row, 'a needs-you login row\n' + JSON.stringify(items));
+    assert.ok((await get('/api/strip')).needs_you >= 1);
     assert.equal(row.command, 'claude auth login');
     assert.match(row.title, /claude auth login/);
     assert.deepEqual(row.runs, ['RUN-2'], 'the re-queued run is the one held');
-    assert.ok((await get('/api/inbox')).items.some(i => i.type === 'login'), 'the inbox carries it too');
     // lane-state S2a: the lane's subject is the re-queued RUN-2; it waits for the login RUN-1 exited on, whatever the fill walk's row
     // names first (here the usage guard: the walk asks the login gate last) and before the walk is read - and you move it
     const lane = (await get('/api/lanes')).lanes.find(l => l.name === 'tide');
