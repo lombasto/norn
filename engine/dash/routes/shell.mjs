@@ -21,10 +21,12 @@ import { parsePause } from '../../lib/pausemode.mjs';
 import { runHarness } from '../../lib/executors.mjs';
 import { prime, statA } from '../../lib/fsnap.mjs';
 import { slopDir } from '../../lib/slop/host.mjs';
+import { authFile } from '../../lib/authguard.mjs';
+import { cacheFile as vendorCacheFile } from '../../lib/vendorstatus.mjs';
 import { isNeed, needsYou } from '../terms.mjs';
 
 export default cx => {
-  const { o, iso, st, stAsync, runsOf, read, readA, policyOf, pausedFiles, pauseView, reachStrip, machine, machineFile, metaRootDir, projectsDir, FIRST_LANE } = cx;
+  const { o, iso, st, stAsync, runsOf, read, readA, policyOf, pausedFiles, pauseView, machine, machineFile, metaRootDir, projectsDir, FIRST_LANE } = cx;
   // dash-speed S13: spend = the API-billing figures of the last 24 h (spendDayOf; null for any other billing)
   const spendDayOf = async (p, m) => billingOf(m)?.type === 'api' ? await cx.use('spend').spendCached('day|' + path.dirname(p.state), () => spendDay(path.dirname(p.state), Date.now(), { projectsDir })) : null;
   // usage-onereading S1 (RM-a-129): the account's ONE reading (status.mjs usageReading: <state root>/usage-reading.json, the newest tick of
@@ -101,7 +103,7 @@ export default cx => {
       running: { ...claudePool(live.filter(claudeR).map(r => r.data.stage), m), codex: { n: live.filter(codexR).length, cap: m.max_codex ?? null }, agy: { n: live.filter(agyR).length, cap: m.max_agy ?? null } },
       home_names: await homeNamesOf(),
       model_aliases: (await cx.use('settings').catalogueOf(ps[0])).aliases?.claude ?? {},   // the model chip names an alias run's version (cells.mjs exChip)
-      headcount: await headcountOf(), reach: reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
+      headcount: await headcountOf(), reach: cx.use('remote').reachStrip(),   // header-agents S6: the one count the Workers box reads (the old pool / share payload is gone)
       usage: usage(ps[0], m, await spendDayOf(ps[0], m)), checkin: strip.checkin, strip, ...pauseView(ps), checkin_locked: ps.some(p => cx.use('runs').lockFresh(p)),
       first_run: ps.length === 1 && !Object.keys(st(ps[0]).items).length ? { project: ps[0].name, lane: FIRST_LANE,
         caps: Object.fromEntries(['max_claude_workers', 'max_codex', ...(m.max_agy != null ? ['max_agy'] : []), 'weekly_stop_pct', 'usage_rate_cap_pct_per_h'].map(k => [k, m[k] ?? null])) } : null,
@@ -169,6 +171,8 @@ export default cx => {
       'GET /api/overview': ({ url }) => overview(cx.pick(url, { all: true })),
       'GET /api/strip': ({ url }) => statusStrip(cx.pick(url, { all: true })),
     },
+    // the core's GET snapshot (primeFor) asks it: the account's usage reading (usage-onereading S1), the auth guard, the vendor status, live usage
+    prime: p => prime({ files: [readingFile(path.dirname(path.resolve(p.state))), authFile(p.state), vendorCacheFile(p.state), ...(o.liveUsage ? [o.liveUsage] : [])] }),
     share: { readingOf, usage, spendDayOf },
   };
 };

@@ -92,6 +92,16 @@ test('the server: an interval with no request writes no line; served intervals w
   assert.equal(served.reduce((a, b) => a + b, 0), 2);
 });
 
+test('the server on a stalled loop: a request whose timer comes due with the end\'s is still served and counted before the end', () => {
+  const L = useLayout(), srv = path.join(FIX, 'server.mjs');
+  // a 700 ms stall from 450 ms: the 500 ms request, the 800 ms tick and the 1100 ms end fire in one timers phase, in that order
+  const r = run(srv, [], countedEnv(L, { CU_INTERVAL: '400', CU_REQ: '100,500', CU_END: '1100', CU_STALL: '450:700' }));
+  assert.equal(JSON.parse(r.stdout).counting, true, r.stdout + r.stderr);
+  const lines = spoolLines(L.state), served = lines.flatMap(l => l.files['tests/fixtures/codeuse/server.mjs']?.f.filter(([n]) => n === 'serve').map(x => x[2]) ?? []);
+  assert.ok(lines.length >= 1 && lines.length <= 2 && lines.every(l => l.kind === 'dash' && l.cmd === 'dash'), JSON.stringify(lines.map(l => l.kind)));
+  assert.equal(served.reduce((a, b) => a + b, 0), 2, r.stderr);
+});
+
 test('handOver on a folder it cannot write does not throw, and the command\'s exit code is unchanged', () => {
   const L = useLayout(), S = mkTmp('meta-cu-w-');
   fs.writeFileSync(path.join(S, 'code'), 'a file where the folder goes');

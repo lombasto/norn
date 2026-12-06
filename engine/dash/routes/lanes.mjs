@@ -11,7 +11,7 @@ import { homeOf as homeIdOf, laneId, copyItems, copyItemsAsync } from '../../lib
 import { hbPath, hbLate, intentWords, sweptCpu, STALE_MS } from '../../lib/runs.mjs';
 import { subWorkA } from '../../lib/subagents.mjs';
 import { mergeBacklog, backlogMax, loadDeliverables, prRows, AUTO_FILE } from '../../lib/deliverables.mjs';
-import { prFile, fixFacts } from '../../lib/prcache.mjs';
+import { prFile, fixFacts, fixFiles } from '../../lib/prcache.mjs';
 import { laneRows, sortLanes } from '../../lib/lanes.mjs';
 import { lanesState, stateLine, roadmapLeft, laneRulesFile, lanePathsFile, stopOf as stoppedBy, pauseSays } from '../../lib/lanestate.mjs';
 import { laneDriver, laneBriefFiles, laneType, laneOutput } from '../../lib/purpose.mjs';
@@ -310,6 +310,8 @@ export default cx => {
       'POST /api/lane/archive': ({ data }) => { const p = cx.projectOf(data);   // item 9: work not on main needs the owner's override (records.mjs)
         return rec(p, { kind: 'lane', ev: data.unarchive === true ? 'unarchive' : 'archive', id: laneId(String(data.lane), p.state), by: 'dashboard', data: data.override ? { override: String(data.override) } : {} }); },
     },
+    // the core's GET snapshot (primeFor) asks it: the deliverables cache, the PR fix cache, the lane rules and paths, the branch scan, the overlap, the briefs folder
+    prime: p => prime({ files: [path.join(p.state, AUTO_FILE), ...fixFiles(p.state), laneRulesFile(p.state), lanePathsFile(p.state), branchesFile(p.state), overlapFile(p.state)], stats: [briefsDirOf(p)] }),
     sig: p => [dlv.get(p.name)?.sig ?? '-', plans.get(p.name)?.hash ?? '-'].join('|'),   // the deliverables' and the plan's content hashes: the stream's `derived` event
     share: { worldOf, rowsOf, withDriver, primeBriefs, progressOf, cardOf, stopSaid, laneCounts, runningRows, briefsDirOf, backlogOf, deliverablesOf, refreshDlv, plans, refreshPlan },
   };

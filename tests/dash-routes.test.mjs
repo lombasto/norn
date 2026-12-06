@@ -13,7 +13,10 @@
 // controller (the chat, its event stream and close, the Home view, the thread's images, the check-in) and adopt (Add a project) are the
 // thirteenth and fourteenth: their POSTs outside the serial queue say `free`, the repo list `stateless`. W9D9: Settings (the save with
 // its schedule step, the review, Undo, the models refresh, the notify test, Settings > Sync's POSTs) and the Ledger page (the Homes
-// and Claims blocks Settings > Sync reads too) are the last: the REST table of the pages not moved yet is gone. Temp dirs only.
+// and Claims blocks Settings > Sync reads too) are the last: the REST table of the pages not moved yet is gone. W9D10, the end: the core
+// answers no /api path of its own outside the gate (the guarantor switch, phone access, the timings, the token, the served files and
+// the state stream are modules), primeFor reads only the core's files and asks each module's prime, pages/ and css/ are served by
+// folder, and server.mjs imports nothing it does not use. Temp dirs only.
 // reads: engine/dash/routes/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -99,8 +102,8 @@ test('the census counts every GET of the Lanes page', () => {
   for (const k of LANES_KEYS.filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
 });
 
-// W9D4: the Inbox page's keys (its rows, the answer, a directive, the first task, the hand-edit card's two) and the Records page's
-const INBOX_KEYS = ['GET /api/handedit/diff', 'GET /api/inbox', 'POST /api/answer', 'POST /api/directive', 'POST /api/first-task', 'POST /api/handedit'];
+// W9D4: the Inbox page's keys (its rows, the answer, a directive, the first task, the hand-edit card's two, the prose context and its resolve call: readable-text S2) and the Records page's
+const INBOX_KEYS = ['GET /api/handedit/diff', 'GET /api/inbox', 'GET /api/prose', 'POST /api/answer', 'POST /api/directive', 'POST /api/first-task', 'POST /api/handedit', 'POST /api/prose/resolve'];
 const RECORDS_KEYS = ['GET /api/records', 'POST /api/decision/overrule', 'POST /api/directive/revoke'];
 test('the Inbox and Records pages are routes/inbox.mjs and routes/records.mjs: their keys there, their literals and stretches gone from server.mjs', () => {
   for (const [name, keys, firsts] of [['inbox', INBOX_KEYS, ['lazy', 'replyNow']], ['records', RECORDS_KEYS, ['noteTexts']]]) {   // regions.mjs MARKS of their stretches
@@ -245,6 +248,63 @@ test('the census counts every GET of Settings and the Ledger page', () => {
   const census = fs.readFileSync(path.join(HERE, 'dash-async-census.test.mjs'), 'utf8');
   assert.ok(['settings', 'ledger'].every(n => ROUTES.some(m => m.name === n)), 'routes/settings.mjs and routes/ledger.mjs are loaded');
   for (const k of [...SETTINGS_KEYS, ...LEDGER_KEYS].filter(x => x.startsWith('GET '))) assert.ok(census.includes(`'${k.slice(4)}`), `the census does not ask ${k}`);
+});
+
+// W9D10: the core's own routes are modules too - the guarantor switch, phone access (the reach sample, pairing), the server's timings, the
+// files the browser loads (the page with its token, the token's renewal, the modules, sheets, vendor libs, the Norn look and art) and the
+// state stream; only the gate (an unpaired phone's pairing page and claim) stays in server.mjs
+const D10_KEYS = { guarantor: ['POST /api/guarantor'], remote: ['GET /api/remote', 'POST /api/remote/pair', 'POST /api/remote/revoke'],
+  speed: ['GET /api/speed', 'GET /api/test/block', 'GET /api/timing'], stream: ['GET /api/stream'] };
+const stub = () => ({ o: {}, projects: [], machine: {}, use: () => ({}), fail: (s, m) => Object.assign(new Error(m), { status: s }) });
+test('server.mjs has no route === test for an /api path outside the gate, no REST, no post; the core\'s routes are in their modules', () => {
+  assert.deepEqual([...SERVER.matchAll(/route === '(\/api[^']*)'/g)].map(m => m[1]), ['/api/remote/claim'], 'only the gate\'s claim (an unpaired phone) is tested by literal');
+  assert.ok(!/\bREST\b/.test(SERVER) && !/\bpost\(/.test(SERVER), 'no REST, no post()');
+  const built = {};
+  for (const [name, keys] of Object.entries(D10_KEYS)) {
+    const m = ROUTES.find(x => x.name === name); assert.ok(m, `routes/${name}.mjs is loaded`);
+    const b = built[name] = m.mod.default(stub());
+    try { assert.deepEqual(Object.keys(b.routes).sort(), keys); } finally { b.close?.(); }
+  }
+  for (const k of ['GET /api/remote', 'GET /api/speed', 'GET /api/test/block', 'GET /api/timing']) assert.equal(built[k.split('/')[2] === 'remote' ? 'remote' : 'speed'].routes[k].stateless, true, `${k} reads no project state`);
+  for (const k of ['POST /api/remote/pair', 'POST /api/remote/revoke']) assert.equal(built.remote.routes[k].free, true, `${k} runs outside the serial queue, as it did`);
+  assert.equal(built.guarantor.routes['POST /api/guarantor'].free, undefined, 'the guarantor switch waits in the serial queue, as it did');
+  const files = ROUTES.find(x => x.name === 'files'); assert.ok(files, 'routes/files.mjs is loaded');
+  const fk = Object.keys(files.mod.default(stub()).routes);
+  for (const k of ['GET /', 'GET /api/token', 'GET /ui.mjs', 'GET /pages/*', 'GET /css/*', 'GET /vendor/*', 'GET /norn/*', 'GET /lib/nid.mjs']) assert.ok(fk.includes(k), `routes/files.mjs answers ${k}`);
+  assert.equal(typeof built.remote.share?.reachStrip, 'function', 'the strip reads phone access through cx.use(\'remote\').reachStrip');
+  for (const n of ['switchGuarantor', 'proposalAct', 'registerApply', 'reachTake', 'reachStrip', 'remoteView', 'openStream', 'streamSource']) assert.ok(!new RegExp(`^ {2}(?:async )?(?:function|const|let) ${n}\\b`, 'm').test(SERVER), `server.mjs still declares ${n}`);
+  for (const n of ['NO_STATE', 'PAGES', 'SHEETS', 'VENDOR', 'NORN', 'ART', 'createStreams']) assert.ok(!new RegExp(`\\b${n}\\b(?!-)`).test(SERVER), `server.mjs still names ${n}`);   // (?!-): a tag such as NORN-UI-SYNC is no name
+  assert.ok(SERVER.split('\n').length < 500, `server.mjs is ${SERVER.split('\n').length} lines (under 500 asked)`);
+});
+
+test('primeFor names only the core\'s files and asks every module\'s prime', () => {
+  const pf = /^ {2}const primeFor = [\s\S]*?\n {2}(?=const |function |async function |let )/m.exec(SERVER)?.[0] ?? '';
+  assert.ok(pf, 'server.mjs declares primeFor');
+  assert.match(pf, /hooks\('prime'/, 'it asks each module\'s prime');
+  for (const n of ['cx.use', 'AUTO_FILE', 'laneRulesFile', 'lanePathsFile', 'branchesFile', 'overlapFile', 'fixFiles', 'auditFiles', 'authFile', 'vendorCacheFile', 'readingFile', 'loadPath', 'resultPath', 'hbPath', 'primeAgents', 'policy_targets', 'quietFile', 'liveUsage', 'docs'])
+    assert.ok(!pf.includes(n), `primeFor names ${n}: a module's file (its prime reads it)`);
+  for (const name of ['runs', 'lanes', 'context', 'shell', 'settings', 'slop']) {
+    const b = ROUTES.find(x => x.name === name).mod.default(stub());
+    try { assert.equal(typeof b.prime, 'function', `routes/${name}.mjs has a prime`); } finally { b.close?.(); }
+  }
+});
+
+test('a page module added to a temp copy of pages/ is served with no other file changed; a name outside the folders is 404', { timeout: 120000 }, async () => {
+  const d = mkTmp('dash-routes-pages-'); fs.cpSync(path.join(DASH, 'pages'), path.join(d, 'pages'), { recursive: true });
+  fs.writeFileSync(path.join(d, 'pages', 'probe.mjs'), 'export const probe = 1;\n');
+  const f = await fixture({ dash: { dashDir: d } });
+  try {
+    const x = await fetch(f.url + '/pages/probe.mjs');
+    assert.equal(x.status, 200); assert.match(x.headers.get('content-type'), /javascript/); assert.equal(await x.text(), 'export const probe = 1;\n');
+    assert.equal((await fetch(f.url + '/pages/lanes.mjs')).status, 200, 'a page of the copy');
+    for (const r of ['/pages/nope.mjs', '/server.mjs', '/syncwork.mjs', '/routes/files.mjs', '/pages/%2e%2e%2fserver.mjs', '/norn/make-palette.mjs']) assert.equal((await fetch(f.url + r)).status, 404, `${r} is 404`);
+  } finally { await f.done(); }
+});
+
+test('no import of server.mjs is unused', () => {
+  const body = SERVER.replace(/^import [\s\S]*?;$/gm, ''), names = [...SERVER.matchAll(/^import ([\s\S]*?) from /gm)].flatMap(m => m[1].replace(/[{}]/g, '').split(',').map(s => s.trim().split(/\s+as\s+/).pop()).filter(Boolean));
+  assert.ok(names.length > 5, 'the imports are read');
+  assert.deepEqual(names.filter(n => !new RegExp(`\\b${n}\\b`).test(body)), [], 'every imported name is used');
 });
 
 test('close ends the chat\'s event stream: the fixture\'s folder is removed with a live chat stream open', { timeout: 120000 }, async () => {
