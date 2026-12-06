@@ -2,7 +2,8 @@
 // (overrides.json, P-*.json) as it last wrote it (<state>/slop/rules-written.json, lib/slop/rulestore.mjs); a file whose bytes differ was
 // edited by hand: Slop > Rules says so on the rule's row, Accept records the difference as one decision. A row opens its history - each
 // decision in order, who, before, after, why - and Undo writes the earlier state as a new decision through the switch's writer (overridePlan).
-// The first run records the files as found (one decision). The shared dash fixture, temp dirs from mkTmp; the page row is a render.
+// The first run records the files as found (one decision). The shared dash fixture; the page row is a render, the 390 px row a page (CI).
+// reads: engine/dash/routes/slop.mjs, engine/dash/routes/guarantor.mjs, engine/dash/guardparts.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -16,6 +17,7 @@ import { writtenFile } from '../engine/lib/slop/rulestore.mjs';
 import { renderTab } from '../engine/dash/ui.mjs';
 import { SUB_CAP } from '../engine/dash/subviews.mjs';
 import { fixture } from './helpers/dash-fixture.mjs';
+import { openPage, skipWhy } from './helpers/cdp.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), PROJ = path.join(HERE, 'fixtures', 'slop-project');
 const ovFile = dir => path.join(dir, 'rules', 'slop', 'overrides.json'), ovText = dir => fs.readFileSync(ovFile(dir), 'utf8');
@@ -147,3 +149,17 @@ test('S3 page: a row says it was edited by hand (Accept), opens its history (Und
   const { acts } = await import('../engine/dash/pages/slop-acts.mjs');
   assert.equal(typeof acts['slop-store'], 'function');
 });
+
+test('S3 page row: at 390 px Slop > Rules with a hand-edit notice and an open history does not scroll sideways', { skip: skipWhy, timeout: 180000 }, () => withStore(async (f, dir) => {
+  let pg;
+  try {
+    await act(f, { act: 'found' });
+    fs.writeFileSync(ovFile(dir), JSON.stringify({ ...JSON.parse(ovText(dir)), K12: { params: { exclude: ['**/vendor/**', '**/third_party/**', 'gen/**', 'a/very/long/generated/folder/name/that/does/not/break/**'] } } }, null, 2) + '\n');
+    pg = await openPage([390, 844]);
+    await pg.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await pg.go(`${f.url}/?project=kestrel&tab=slop&sub=rules`);
+    assert.ok(await pg.until(`!!document.querySelector('#slop-rule-K12 .srule-edit') && !!document.querySelector('#slop-hist-K12')`, 60000), 'the notice and the history painted');
+    await pg.ev(`document.querySelectorAll('.srule-hist').forEach(d => { d.open = true; })`);
+    assert.equal(await pg.ev('document.documentElement.scrollWidth'), 390, 'no sideways scroll on a phone');
+  } finally { await pg?.close(); }
+}));
