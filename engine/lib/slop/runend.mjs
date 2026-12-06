@@ -79,7 +79,8 @@ export function endCheck({ repo, state, projectDir = null, voice = null, brief =
   const used = voice ? voiceReadsToday(state, now) : 0, gate = voice ? voiceGate({ risk: rk, cap: voice.cap, used, checks: slopChecks(state), now, lead: diffLead(repo, bb.base, head, rules) }) : null;
   const t = makeTool({ voice, used }), tool = gate && !gate.read ? Object.assign((rule, ...a) => { if (rule.kind === 'model') throw new Error(gate.why); return t(rule, ...a); }, { reads: 0 }) : t;   // the voice's daily cap: today's reads so far
   const c = checkBranch({ repo, state, base: bb.base, rules, projectDir, tool, brief });
-  return { branch: c.branch, ...hostWrite(state, { type: 'check', branch: c.branch, lane, run, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings, voice_reads: tool.reads }), result: c.result, risk, gate };
+  // dated by now, the clock voiceReadsToday counted on: a read spent here is in the next run end's day, so its gate says the reads left before its own
+  return { branch: c.branch, ...hostWrite(state, { type: 'check', branch: c.branch, lane, run, base: c.base, head: c.result.head, hash: c.result.hash, blocks: c.result.blocks, findings: c.result.findings, voice_reads: tool.reads, at: new Date(now).toISOString() }), result: c.result, risk, gate };
 }
 
 /** SPEC 1.3 F7: the hold of a run-end check that threw - one BLOCK "could not check" on the branch, stored under a hash no rule set has
