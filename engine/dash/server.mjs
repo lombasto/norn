@@ -11,7 +11,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { resultPath } from '../lib/result.mjs';
 import { spawn, execFile } from 'node:child_process';
 import { createStore, digestOf } from '../lib/livestate.mjs';
-import { withDefaults, merged, atomicWriteAsync } from '../lib/policy.mjs';
+import { withDefaults, merged } from '../lib/policy.mjs';
+import { gated, gatedRead, writeProject, projectArg } from './projgate.mjs';
 import { recordAsync, loadState, loadStateAsync, RecordError, KINDS, writeOrigin, homeOf as homeIdOf, laneNameIn, laneIdIn, homeOfId, HOME_RE, crewFile } from '../lib/records.mjs';
 import { remoteOf, classify, cookieOf, setCookie, createPairing, devicesFile, POSTS_PER_MIN } from '../lib/remote.mjs';
 import { writeViewsAsync } from '../lib/views.mjs';
@@ -80,29 +81,8 @@ const line = s => String(s).replace(/[\r\n\u0000-\u001f]+/g, ' ').trim();
 // on fs.promises (primeFor), so the handler's own reads are memory lookups and a stalled syscall delays only its own request, never
 // the event loop. read() outside a snapshot (CLI-shaped callers: a POST after its write, a timer) is the sync form.
 const read = (p, fallback = '') => { const t = readText(p); return t === null ? fallback : t; };
-// CI-47680823826: a project.json is written by renaming a temp file over it (atomicWriteAsync), and on Windows that rename fails EPERM
-// while any process has the file open. This server's own children are handed it (--project: the refresher's `norn deliverables` at boot
-// and each minute, road, plan; a route's CLI) and read it as they load, and its GETs read it async. So per project file (its gate, made
-// by its first write or child): one write at a time, none renames while such a child or read runs, and none starts while a write waits
-// or runs. A save waits out a running child (seconds) instead of failing on it.
-const GATES = new Map(), gkey = f => { const a = path.resolve(f); return process.platform === 'win32' ? a.toLowerCase() : a; };
-const gateOf = f => { const k = gkey(f); let g = GATES.get(k); if (!g) GATES.set(k, g = { users: new Set(), write: null }); return g; };
-/** start(): a child or read of `file` under its gate (no file: as it is) */
-async function gated(file, start) {
-  if (!file) return start();
-  const g = gateOf(file); while (g.write) await g.write;
-  const pr = start(), d = () => g.users.delete(pr); g.users.add(pr); pr.then(d, d); return pr;
-}
-/** the dash's ONE writer of a project.json: after the writes before it, once no child or read of the file runs */
-function writeProject(file, text) {
-  const g = gateOf(file), prev = g.write;
-  const w = (async () => { await prev; while (g.users.size) await Promise.allSettled([...g.users]); await atomicWriteAsync(file, text); })();
-  const mine = w.catch(() => { /* the caller gets the error */ }); g.write = mine; mine.then(() => { if (g.write === mine) g.write = null; });
-  return w;
-}
-const projectArg = args => { const i = args.indexOf('--project'); return i >= 0 ? args[i + 1] : null; };
 /** the async read: missing -> fallback; the text lands in the request's snapshot (a second read() of it is a lookup) */
-const readA = async (p, fallback = '') => { const t = await (p && GATES.has(gkey(p)) ? gated(p, () => readTextA(p)) : readTextA(p)); return t === null ? fallback : t; };
+const readA = async (p, fallback = '') => { const t = await gatedRead(p, () => readTextA(p)); return t === null ? fallback : t; };
 async function tail(p, count) {
   const text = await readA(p, null);
   if (text === null) return [];
