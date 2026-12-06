@@ -50,7 +50,7 @@ test('weekly table per lane + stage: runs, tokens by type, ~plan share, outcomes
   assert.equal(u.top[0].id, ids.w1);
   assert.match(u.top[0].why, /200 turns x ~100k context/);
   const txt = formatUsageWeek(u);
-  assert.match(txt, /water\s+S1\s+2\s+.*30\.0M/);
+  assert.match(txt, /water\s+S1\s+-\s+2\s+.*30\.0M/, 'no run named a model: the model column reads -');
   assert.match(txt, /~\d/, 'the plan share says ~');
   assert.match(txt, /Top 5 spenders/);
 });

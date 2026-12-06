@@ -25,9 +25,10 @@ import { sessionTranscripts } from '../../lib/readev.mjs';
 import { turnsOf, checkOf, refit, CHECK } from '../../lib/tokencheck.mjs';
 import { stageSizes, verdict, sizingThresholds } from '../../lib/sizing.mjs';
 import { usageWeek, formatUsageWeek, fileLine } from '../../lib/usageweek.mjs';
+import { readingsNow } from '../../lib/calib.mjs';
 import { speedReport, formatSpeed } from '../../lib/speed.mjs';
 import { fail } from '../../lib/clierr.mjs';
-import { shapeUsage, readJsonFile, where, machineOf, projectsDirOf, cvOf, readPrice, handoffOf } from './shared.mjs';
+import { shapeUsage, readJsonFile, where, machineOf, projectsDirOf, spendSources, cvOf, readPrice, handoffOf } from './shared.mjs';
 import { runSpec } from './run.mjs';
 
 // ---------- META-INSTRUCTIONS R1: norn instructions - every file that steers the agents, its load, ~tokens, cost today, hints ----------
@@ -211,7 +212,7 @@ export function fixCmd(argv, env, out, err) {
 // ---------- META-GTP-MAIL: norn mail send | check [--inject] | ack | list (agent mail; engine/lib/mail.mjs) ----------
 // ---------- META-GTP-CV piece 2: norn cv (the worker track record per routing key; read-only but for views/CV.md via `norn rec views`) ----------
 // ---------- META-GUARD R1 item 2: norn usage - where the week's tokens went (per lane + stage, top 5 spenders, the context producers) ----------
-export const USAGE_USAGE = 'usage: norn usage [--week] [--json] [--sources] [--project project.json | --state D] [--machine F] [--budget F] [--now UTC]    (read-only; default the last 7 days to now, --week = the plan week since the budget reset; --sources reads every run\'s transcript for its context producers and the files it read)';
+export const USAGE_USAGE = 'usage: norn usage [--week] [--json] [--sources] [--project project.json | --state D] [--machine F] [--budget F] [--now UTC]    (read-only; default the last 7 days to now, --week = the plan week since the budget reset, with the account readings now (weekly + each calibrated model; none on API billing); --sources reads every run\'s transcript for its context producers and the files it read)';
 
 export function usageCmd(argv, env, out, err) {
   try {
@@ -231,8 +232,9 @@ export function usageCmd(argv, env, out, err) {
     const now = flags.now ? Date.parse(flags.now) : Date.now();   // the caller's clock (tests pin it)
     if (!Number.isFinite(now)) throw new RunError(`--now ${flags.now} is not a date`);
     const B = withDefaults(m.budget || {});
+    const readings = flags.week ? readingsNow({ budget: B, ...spendSources(m, env) }, new Date(now)) : null;   // model-limits S2c: the weekly estimate + model readings
     const u = usageWeek(targets.map(t => cvPart(t.project || {}, { state: t.state })), { now, week: !!flags.week, resetAt: B.reset, usdPerPct: B.usd_per_pct ?? null,
-      projectsDir: projectsDirOf(m.machine, env), codexDir: path.join(env.USERPROFILE || env.HOME || '', '.codex', 'sessions'), sources: !!flags.sources, lean: true });
+      projectsDir: projectsDirOf(m.machine, env), codexDir: path.join(env.USERPROFILE || env.HOME || '', '.codex', 'sessions'), sources: !!flags.sources, lean: true, readings });
     out(flags.json ? JSON.stringify(u, null, 1) : formatUsageWeek(u));
     return 0;
   } catch (e) {
