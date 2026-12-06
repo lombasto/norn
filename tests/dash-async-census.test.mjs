@@ -75,11 +75,11 @@ test('no warmed GET route makes a sync fs call', async () => {
 
 // dash-speed S6 (PLAN.md 2.6, the rows marked S6): the GET paths that wrote sync, read a whole file sync or ran git sync, each with
 // what makes it run on a warmed ask: a Fix all directive (keepFindings), a transcript grown since the warm-up (the cost tail), a
-// usage window not asked before (usageView's cache key: adviceFor), a code index with token counts over a git repo (git show).
+// usage window not asked before (usageView's cache key: adviceFor), the whole guard build (part=summary: S2b needs a part), a code index with token counts over a git repo (git show).
 // The CPU sample runs on its own timer (o.cpuMs, short here: its writes land inside the counted asks)
 test('no warmed S6 GET route makes a sync fs call or starts a sync child process', async () => {
   const f = await fixture({ dash: { cpuMs: 20 } });
-  const routes = [['/api/usage?days=7', '/api/usage?days=8'], ['/api/guard?project=kestrel'], ['/api/guard?project=kestrel&part=sheet'],
+  const routes = [['/api/usage?days=7', '/api/usage?days=8'], ['/api/guard?project=kestrel&part=summary'], ['/api/guard?project=kestrel&part=sheet'],
     ['/api/code?project=kestrel&part=file&file=lib%2Fx.mjs'], ['/api/lanes'], ['/api/agents'], ['/api/home?project=kestrel'], ['/api/strip']];
   const out = [];
   try {   // the setup too: a throw in it still closes the dashboard (left open, it held the file to its 600 s cap)
