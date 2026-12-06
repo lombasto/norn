@@ -69,7 +69,7 @@ test('no warmed GET route makes a sync fs call', async () => {
 test('no warmed S6 GET route makes a sync fs call or starts a sync child process', async () => {
   const f = await fixture({ dash: { cpuMs: 20 } });
   const routes = [['/api/usage?days=7', '/api/usage?days=8'], ['/api/guard?project=kestrel'], ['/api/guard?project=kestrel&part=sheet'],
-    ['/api/code?project=kestrel&part=file&file=lib%2Fx.mjs'], ['/api/lanes'], ['/api/agents'], ['/api/home?project=kestrel'], ['/api/overview'], ['/api/strip']];
+    ['/api/code?project=kestrel&part=file&file=lib%2Fx.mjs'], ['/api/lanes'], ['/api/agents'], ['/api/home?project=kestrel'], ['/api/strip']];
   const out = [];
   try {   // the setup too: a throw in it still closes the dashboard (left open, it held the file to its 600 s cap)
     record(f.pa.state, { kind: 'directive', ev: 'create', by: 'dashboard', data: { text: 'fix all', via: 'dashboard', fixall: 'DEC-1', findings: ['S-census'] } });

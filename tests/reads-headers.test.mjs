@@ -82,7 +82,7 @@ const UNDECIDED = new Map([
   ['tests/notify-batch.test.mjs', 'reached by stem / graph: notify --flush (notify.mjs stem)'],
   ['tests/notify-setup.test.mjs', 'reached by stem / graph: setup --notify (notify.mjs stem)'],
   ['tests/notify.test.mjs', 'reached by stem / graph: notify (notify.mjs stem)'],
-  ['tests/ootb-r2.test.mjs', 'reached by stem / graph: setup, project new, init, road, rec, the overview routes (server.mjs imported reaches setup.mjs, adopt.mjs, roadmap.mjs)'],
+  ['tests/ootb-r2.test.mjs', 'reached by stem / graph: setup, project new, init, road, rec, the strip and Inbox routes (server.mjs imported reaches setup.mjs, adopt.mjs, roadmap.mjs)'],
   ['tests/ootb.test.mjs', 'reached by stem / graph: help, setup, doctor, dash, status, rec (setup.mjs, status.mjs imported; usage lines in norn.mjs, a hub)'],
   ['tests/overlap.test.mjs', 'reached by stem / graph: overlap (overlap.mjs stem)'],
   ['tests/pause.test.mjs', 'reached by stem / graph: pause, resume (pause.mjs stem)'],
